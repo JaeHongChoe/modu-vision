@@ -234,7 +234,11 @@ def test_advanced_journey(tmp_path, unlearned_is_kept):
         settings = api.get(base + f"/models/{models[1]}/results").json()[
             "trainingOptions"
         ]
-        assert all(settings[k] == v for k, v in candidates[1].items())
+        expected = candidates[1]
+        if settings.get("startNumber") == 2:
+            assert settings["firstSeed"] == expected["seed"]
+            expected = dict(expected, seed=expected["seed"] + 1)
+        assert all(settings[k] == v for k, v in expected.items())
         assert settings["effectiveBatch"] == 4 and settings["epochsRun"] == 20
         transforms = settings["transforms"]
         assert all(
@@ -267,7 +271,22 @@ def test_advanced_journey(tmp_path, unlearned_is_kept):
         assert api.patch(base + "/photos/" + edit["id"], json={"label": "NG" if edit["label"] == "OK" else "OK",
                                                               "revision": edit["revision"]}).status_code == 200
         assert api.delete(base + "/photos/" + remove["id"]).status_code == 200
-        assert api.get(results_url).json() == before
+        changed = api.get(results_url).json()
+        for key in ("evaluationOrientation", "evaluationRequired"):
+            notice = changed.pop(key)
+            assert (notice["status"], notice["change"], notice["photos"]) == ("inputs", "gone", 1)
+        earlier = before["operatingEvidence"]
+        evidence = changed.pop("operatingEvidence")
+        criterion = evidence["passCriterion"]
+        assert criterion["rule"] == "held" and criterion["facts"] is None
+        assert criterion["certification"]["reason"] == "other_criterion"
+        assert criterion["certification"]["notice"] == (
+            "평가한 사진 1장이 현재 목록에 없습니다. 자동 합격을 위해 다시 학습하십시오.")
+        assert criterion["approvalRevision"] != earlier["passCriterion"]["approvalRevision"]
+        assert criterion == dict(earlier["passCriterion"], facts=None, certification=criterion["certification"],
+                                 approvalRevision=criterion["approvalRevision"])
+        assert evidence == dict(earlier, passCriterion=criterion)
+        assert dict(changed, operatingEvidence=earlier) == before
         assert api.post(base + "/models/compare", json=dict(models=models)).json() == comparison
         url = base + f"/models/{models[1]}/evaluations"
         evaluated = api.post(url)
@@ -282,6 +301,7 @@ def test_advanced_journey(tmp_path, unlearned_is_kept):
         # decision must account for the newly recorded evaluation separately.
         original_evidence = before.pop("operatingEvidence")
         current_evidence = after.pop("operatingEvidence")
+        assert after.pop("currentEvaluation")["id"] == record["id"]
         assert after == before
         assert current_evidence["passCriterion"]["rule"] == "held"
         assert current_evidence["passCriterion"]["facts"] is None

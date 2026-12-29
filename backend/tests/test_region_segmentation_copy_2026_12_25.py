@@ -51,6 +51,7 @@ def test_the_overlays_of_a_masked_input_are_kept_for_the_project(tmp_path, monke
         np.zeros((8, 8), np.uint8), np.ones((8, 8), np.float32))})())
     model = tmp_path / "models" / "job_1"
     model.mkdir(parents=True)
+    (model / "segmenter.onnx").write_bytes(b"fixture")
     rows = []
     for number, folder in enumerate(("model-input-segmentation-x", "family-inputs/region-x")):
         place = tmp_path / "v2" / folder

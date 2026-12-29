@@ -23,6 +23,7 @@ from collections import defaultdict
 
 from pydantic import BaseModel
 
+from .duplicate_labels import picture
 from .errors import ApiV2Error
 
 SPLITS = ("train", "val", "test")
@@ -35,14 +36,14 @@ def default_ratios(count):
     return (.70, .15, .15) if count >= WITH_TEST else (.75, .25, 0.)
 
 
-def chosen(task, state):
+def chosen(task, state, *, total=None):
     """The shares stored for this project, ``{ratios, seed}``, or None when the default ones apply.
 
     Every reader of the stored shares asks here. From ``WITH_TEST`` photos on a stored test share of 0 counts as not
     set. An earlier version stored it by itself at the first patch or synthesis training of a small project, in the
     same form as a person's choice, so both end alike. Photos of earlier trainings keep their side."""
     stored = state.get("customSplit")
-    if stored and not stored["ratios"][2] and needs_test(task, state):
+    if stored and not stored["ratios"][2] and (total >= WITH_TEST if total is not None else needs_test(task, state)):
         return None
     return stored
 
@@ -61,7 +62,7 @@ def photos_for(task, state, split, count):
     return math.ceil(round(count / ratios[index], 6))
 
 
-def part_groups(photos):
+def part_groups(photos, state=None):
     """[[photo id, ...]] of photos that must share a split, in the same order as a project draw."""
     from . import store
     ordered = store.draw_order(photos)
@@ -76,9 +77,9 @@ def part_groups(photos):
     seen = {}
     for pid in ordered:
         photo = photos[pid]
-        for field in ("sha256", "pixelSha256", "groupKey"):
-            if value := photo.get(field):
-                first = seen.setdefault((field, value), pid)
+        for field, value in (("file", photo.get("sha256")), ("picture", picture(state, photo)),
+                             ("part", photo.get("groupKey"))):
+            if value and (first := seen.setdefault((field, value), pid)) != pid:
                 parent[root(pid)] = root(first)
     groups = defaultdict(list)
     for pid in ordered:
@@ -117,10 +118,10 @@ def _group_label(photos, ids):
     return "defect" if any(photos[pid].get("label") == "defect" for pid in ids) else None
 
 
-def changed_photos(task, photos, kept):
+def changed_photos(task, photos, kept, state=None):
     """Photos whose split differs from the one an earlier training recorded for them."""
     changed = []
-    for ids in part_groups(photos):
+    for ids in part_groups(photos, state):
         label = _group_label(photos, ids)
         for pid in ids:
             split, recorded = photos[pid].get("split"), kept.get(photos[pid].get("sha256"))
@@ -129,9 +130,9 @@ def changed_photos(task, photos, kept):
     return changed
 
 
-def divided_groups(photos):
+def divided_groups(photos, state=None):
     """Groups of the same picture or part whose photos are in more than one split."""
-    return [ids for ids in part_groups(photos) if len({photos[pid].get("split") for pid in ids} - {None}) > 1]
+    return [ids for ids in part_groups(photos, state) if len({photos[pid].get("split") for pid in ids} - {None}) > 1]
 
 
 def _listed(photos, ids):
@@ -139,23 +140,98 @@ def _listed(photos, ids):
     return ", ".join(names[:3]) + (f" 외 {len(names) - 3}장" if len(names) > 3 else "")
 
 
-def require_consistent(task, photos, kept):
+def require_recorded_groups(task, state, kept):
+    photos = state["photos"]
+    divided = []
+    for ids in part_groups(photos, state):
+        if len(ids) < 2:
+            continue
+        label = _group_label(photos, ids)
+        sides = {allowed(task, label, kept[p["sha256"]]) for pid in ids
+                 if takes_part(task, p := photos[pid]) and p.get("sha256") in kept}
+        if len(sides) > 1:
+            divided.append(ids)
+    _refuse_divided(photos, divided)
+
+
+def require_consistent(task, photos, kept, state=None):
     """The two checks before every training, one-button or advanced: no photo has left the split an earlier training
     recorded for it, and no picture or part is on two sides. ``assign`` satisfies both in ordinary use."""
-    changed = changed_photos(task, photos, kept)
+    changed = changed_photos(task, photos, kept, state)
     if changed:
         raise ApiV2Error(
             422, "split_record_changed",
             f"이전 학습에 쓴 사진의 분할이 기록과 다릅니다: {_listed(photos, changed)}. "
             "해당 사진의 이름표를 해제한 뒤 다시 지정하면 기록된 분할로 돌아갑니다. "
             "같은 안내가 이어지면 새 프로젝트에서 학습하십시오.")
-    divided = divided_groups(photos)
+    _refuse_divided(photos, divided_groups(photos, state))
+
+
+def _refuse_divided(photos, divided):
     if divided:
         raise ApiV2Error(
             422, "split_group_divided",
             f"같은 사진 또는 같은 부품의 사진이 이전 학습에서 서로 다른 분할에 쓰였습니다: {_listed(photos, divided[0])}"
             + (f" 등 {len(divided)}묶음" if len(divided) > 1 else "") + ". "
             "중복 사진 화면에서 한 장만 남기거나 부품 키를 고친 뒤 다시 시작하십시오.")
+
+
+def warm_assignment(project, state, parent, custom):
+    """Return a draw with the parent's sides reserved, or None to use the ordinary project draw.
+
+    Keep these constraints local to this start. The ordinary receipt remembers the files actually used only after
+    preparation succeeds. An old row can tie a returned picture to a different view of the same part.
+    """
+    from .model_manifests import learned_inputs
+
+    task, photos = project["task"], state["photos"]
+    learned = {f"ancestor:{i}": row for i, row in enumerate(learned_inputs(project, state, parent))}
+    if not learned:
+        return None
+    kept = dict(record(state))
+    reserved = []
+
+    def refuse(ids, reason):
+        raise ApiV2Error(422, "invalid_training_option",
+                         f"{_listed(photos, ids)} 사진은 이전 모델이 사용한 사진과 같거나 같은 부품을 찍은 사진입니다. "
+                         f"{reason} 다른 부품의 사진을 추가하거나 이전 모델을 선택하지 않고 학습하십시오.")
+
+    for ids in part_groups({**photos, **learned}, state):
+        sides = {learned[pid]["split"] for pid in ids if pid in learned}
+        if not sides:
+            continue
+        current = [pid for pid in ids if pid in photos and takes_part(task, photos[pid])]
+        if not current:
+            continue
+        label = _group_label(photos, current)
+        sides |= {kept[digest] for pid in current if (digest := photos[pid].get("sha256")) in kept}
+        sides = {allowed(task, label, side) for side in sides}
+        if len(sides) != 1:
+            refuse(current, "이전 학습의 분할 기록이 서로 다릅니다.")
+        side = sides.pop()
+        for pid in current:
+            if not (digest := photos[pid].get("sha256")):
+                refuse(current, "사진의 분할 기록을 확인할 수 없습니다.")
+            kept[digest] = side
+        reserved.extend(current)
+    if not reserved:
+        return None
+
+    ratios = custom["ratios"] if custom else default_ratios(sum(takes_part(task, p) for p in photos.values()))
+    required = {s for s, share in zip(SPLITS, ratios) if share}
+    sticky = task == "classification" and not custom
+    assigned = assign(task, photos, kept, sticky=sticky, state=state, **(custom or {}))
+    if sticky and required - set(assigned.values()):
+        # Untrained imports may still move to fill a part that the parent's pictures had to leave.
+        assigned = assign(task, photos, kept, state=state)
+    for split, name in zip(SPLITS, ("학습", "검증", "시험")):
+        if split in required and split not in assigned.values():
+            refuse(reserved, f"이전 분할을 유지하면 {name} 사진이 없습니다.")
+        if custom and split not in required and split in assigned.values():
+            refuse(reserved, f"이전 분할과 {name} 비율이 맞지 않습니다.")
+    for pid, side in assigned.items():
+        photos[pid]["split"] = side
+    return assigned
 
 
 def _names(task, photo):
@@ -181,7 +257,7 @@ def _goals(task, stratum, n, ratios, custom):
     return {split: n * share / total for split, share in zip(SPLITS, ratios) if share}
 
 
-def assign(task, photos, kept, *, ratios=None, seed=SEED, sticky=False, groups=None, placed=None, total=None):
+def assign(task, photos, kept, *, ratios=None, seed=SEED, sticky=False, groups=None, placed=None, total=None, state=None):
     """{photo id: split} for every photo a training would use. The photos themselves are not changed.
 
     ``ratios`` are a person's own shares; without them the default of the task applies. ``sticky`` also keeps the
@@ -192,7 +268,7 @@ def assign(task, photos, kept, *, ratios=None, seed=SEED, sticky=False, groups=N
     label already has in each split (``placed``) and how many labelled photos there are in ``total``."""
     custom = ratios is not None
     if groups is None:
-        groups = part_groups(photos)
+        groups = part_groups(photos, state)
     else:
         from . import store
         groups = [store.draw_order(photos, [pid for pid in ids if pid in photos]) for ids in groups]
@@ -334,7 +410,7 @@ def held_out_outlook(task, state, *, sample=None):
                      if (photo["label"] == "defect" if task == "anomaly" else _names(task, photo))}
     else:
         return None
-    kept, groups = record(state), part_groups(state["photos"])
+    kept, groups = record(state), part_groups(state["photos"], state)
 
     def split(ratios=None, seed=SEED):
         assigned = assign(task, photos, kept, ratios=ratios, seed=seed, groups=groups,
@@ -344,6 +420,9 @@ def held_out_outlook(task, state, *, sample=None):
             return sum(assigned.get(pid) == side for pid in of)
         # The default gives no test part when no defect can be spared for one.
         shares = ratios or default_ratios(len(photos) if "test" in assigned.values() else 0)
+        if task == "anomaly" and not ratios and 0 < len(assigned) < WITH_TEST:
+            # Even a small project holds back half its defects. There is no single default share for the two roles.
+            shares = [count(side) / len(assigned) for side in SPLITS]
         return assigned, SplitNumbers(
             ratios=list(shares), trainPhotos=count("train"), trainDefects=count("train", defective),
             validationDefects=count("val", defective), testDefects=count("test", defective))

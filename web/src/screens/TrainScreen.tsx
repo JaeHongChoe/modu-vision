@@ -739,14 +739,22 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           </p>
         </div>
         <Card pad>
-          {!stopping && automaticRunning && searchJob && (
+          {!stopping && job?.secondStart && job.status === 'running' ? (
             <p className="automatic-progress" role="status">
-              {S.automaticProgress(
-                automaticAt?.candidate ?? searchJob.runs,
-                searchJob.candidates.length,
-                queued,
-              )}
+              {P.secondStart}
             </p>
+          ) : (
+            !stopping &&
+            automaticRunning &&
+            searchJob && (
+              <p className="automatic-progress" role="status">
+                {S.automaticProgress(
+                  automaticAt?.candidate ?? searchJob.runs,
+                  searchJob.candidates.length,
+                  queued,
+                )}
+              </p>
+            )
           )}
           {job && (
             <StepList

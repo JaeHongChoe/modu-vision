@@ -282,14 +282,20 @@ class SegmentationEvaluation:
         return listed(root, ("val", "test"))
 
     @staticmethod
-    def run(project, model, monkeypatch, looked=None):
+    def run(project, model, monkeypatch, looked=None, *, with_files=True):
         looked, root = looked or Model(), Path(project["models_dir"]) / model
+        # Other users of the failed training supply their own model after opening the empty folder.
+        if with_files and not (root / "model_meta.json").exists():
+            write_model(root, "segmentation", classes=["background", "pit"])
         (root / "validation-only.json").write_text("[]", encoding="utf-8")
         monkeypatch.setattr(segmentation_runtime, "Segmenter", lambda _: SimpleNamespace(run=lambda image: looked.look(
             image) or (np.zeros((96, 96), np.uint8), np.ones((96, 96), np.float32))))
         try:
             training_options.finish_evidence(project, root, "segmentation")
             return len(json.loads((root / "segmentation-results.json").read_text(encoding="utf-8")))
+        except ApiV2Error:
+            assert not (root / "segmentation-results.json").exists()
+            raise
         finally:
             (root / "segmentation-results.json").unlink(missing_ok=True)
 
@@ -570,6 +576,18 @@ def test_a_record_that_cannot_be_read_ends_it(trainings, monkeypatch, change):
         with pytest.raises(MissingPicture, match="학습 입력 기록이 없거나 손상되어") as ended:
             SegmentationEvaluation.run(project, model, monkeypatch)
         assert ended.value.code == "manifest_integrity"
+
+
+def test_segmentation_does_not_store_an_evaluation_without_model_files(trainings, monkeypatch):
+    project, model = trainings("segmentation", "no region")
+    root = Path(project["models_dir"]) / model
+    files = [path for path in (root / "segmenter.onnx", root / "model_meta.json") if path.exists()]
+    with left_as_it_was(*files):
+        for path in files:
+            path.unlink()
+        with pytest.raises(ApiV2Error) as refused:
+            SegmentationEvaluation.run(project, model, monkeypatch, with_files=False)
+        assert (refused.value.status, refused.value.code) == (409, "evaluation_files_changed")
 
 
 def test_a_new_evaluation_reads_the_original_of_the_photo(trainings, monkeypatch):

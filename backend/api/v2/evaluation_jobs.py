@@ -82,6 +82,7 @@ class _Work:
     def __call__(self, fn, args):
         # The context is a copy of the one that asked: this is neither its page nor its preview of the assistant.
         _page.set(None)
+        _line.set(False)
         listed_files.leave()
         record_wait.background()
         previewing.set(False)
@@ -117,8 +118,8 @@ class _Work:
             if _shared.get(self.shared) is self:
                 del _shared[self.shared]
                 _failed.pop(self.shared, None)
-                if exc is not None:
-                    _failed[self.shared] = exc, time.monotonic()
+                if exc is not None and getattr(exc, "code", None) != "evaluation_files_changed":
+                    _remember(self.project, self.shared, exc)
 
     def answer(self, wait):
         try:
@@ -145,9 +146,58 @@ class _Work:
 
 
 _shared, _shared_lock = {}, threading.Lock()
-# What was evaluated -> why it ended, and when. A page that asks every few seconds starts it again once a minute.
+# Failed results use the same keys as the requests that share them. A missing
+# input cannot heal on a timer. Only its stamp, its model, or an explicit request
+# can warrant another try. A transient engine failure can be retried later.
 _failed = {}
 AGAIN_SECONDS, ASKED_AGAIN_SECONDS = 60, 5
+
+
+def _failure_marks(project, model_id, error):
+    from .model_binding import folder
+    root = folder(project, model_id)
+    paths = (*getattr(error, "inputs", ()), root / "getitune-input.json", root / "test-source.json",
+             root / "patchcore-input.json")
+    try:
+        marks = listed_files._marks(root)[0]
+    except (ValueError, OSError, RuntimeError):
+        marks = None
+    return marks, tuple(model_manifests._stamp(path) for path in paths)
+
+
+def _remember(project, key, exc):
+    # Never hold the traceback of an inference (or the model in its locals).
+    try:
+        error = type(exc).__new__(type(exc))
+        error.args = exc.args
+        error.__dict__.update(vars(exc))
+    except TypeError:
+        error = RuntimeError(str(exc))
+    if len(_failed) >= 1024:
+        _failed.pop(next(iter(_failed)))
+    _failed[key] = error, time.monotonic(), _failure_marks(project, key[1], error)
+
+
+def _failure(project, key, page):
+    record = _failed.get(key)
+    if not record:
+        return None
+    error, at, marks = record
+    if marks != _failure_marks(project, key[1], error):
+        _failed.pop(key, None)
+        return None
+    waiting = page and page.waiting
+    fixed = getattr(error, "code", None) in ("photo_integrity", "manifest_integrity", "evaluation_input_missing")
+    delay = ASKED_AGAIN_SECONDS if waiting else float("inf") if fixed else AGAIN_SECONDS
+    if time.monotonic() - at < delay:
+        if page and page.looking:
+            raise NotKnownYet(None, error)
+        # Re-raising a single retained exception would accumulate traceback frames.
+        clone = type(error).__new__(type(error))
+        clone.args = error.args
+        clone.__dict__.update(vars(error))
+        raise clone
+    return error
 
 
 def run(project, kind, fn, *args, wait=None, ended=None):
@@ -182,6 +232,17 @@ class _Page:
 
 
 _page = contextvars.ContextVar("page_request", default=None)
+_line = contextvars.ContextVar("line_measurement", default=False)
+
+
+@contextmanager
+def for_line():
+    """A line uses the recorded measurement, and never occupies its single slot to obtain one."""
+    token = _line.set(True)
+    try:
+        yield
+    finally:
+        _line.reset(token)
 
 
 class PageRequests:
@@ -262,7 +323,9 @@ def answered(read):
     except NotKnownYet as pending:
         try:
             answer = pending.work.answer(RESULTS_WAIT_SECONDS)
-        except Exception:
+        except Exception as exc:
+            if getattr(exc, "code", None) == "evaluation_files_changed":
+                raise
             answer = None   # kept in ``_failed``: ``read`` meets it where the evaluation would have failed
         return answer if isinstance(answer, JSONResponse) else read()
 
@@ -274,7 +337,7 @@ def in_a_job(project, model_id):
         project, store.job_entry(project, model_id)) > model_manifests.MANY
 
 
-def evaluated(project, model_id, what, have, make, *, job=None):
+def evaluated(project, model_id, what, have, make, *, job=None, together=None):
     """The stored evaluation of a model, or what ``make`` returns. The one place that decides who makes it.
 
     ``have``: reads the stored one, None when there is none. ``make``: makes and stores it, so that ``have`` finds it.
@@ -284,26 +347,70 @@ def evaluated(project, model_id, what, have, make, *, job=None):
     if found is not None:
         return found
     page = _page.get()
-    if page is None:
-        if listed_files.active():
-            raise NotKnownYet(None)
+    if page is None and listed_files.active():
+        raise NotKnownYet(None)
+    if page is None and (together is None or not project.get("id")):
         return make()
     entry = store.job_entry(project, model_id)
-    photos = model_manifests.compared(project, entry)
-    if page.photos + photos <= model_manifests.MANY and not listed_files.active():   # a list runs no model itself
+    base = str(project["project_dir"]), model_id, entry.get("manifestDigest")
+    if together and _line.get():
+        # The same worker and failure as a page, even for one evaluation photo.
+        # A synchronous measurement already running has the individual key.
+        with _shared_lock:
+            each, group = (*base, what), (*base, together)
+            if each not in _shared and group not in _shared:
+                try:
+                    _failure(project, each, _Page(looking=True))
+                    _failure(project, group, _Page(looking=True))
+                except NotKnownYet:
+                    pass
+                else:
+                    results(project, model_id, group, job or make)
+        return dict(countsComplete=False, confidenceThreshold=what, inclusiveCutoff=True, perClass={})
+    photos = model_manifests.compared(project, entry) if page else 0
+    locked = store.project_lock(project)._is_owned()
+    if page and (listed_files.active() or page.photos + photos > model_manifests.MANY or (together and locked)):
+        shared = (*base, together or what)
+        with _shared_lock:
+            failed = _failure(project, shared, page)
+            if page.waiting:
+                for each in together or (what,):
+                    _failed.pop((*base, each), None)
+            raise NotKnownYet(results(project, model_id, shared, job or make), failed if page.looking else None)
+    if page:
         page.photos += photos
+    if together is None:
         return make()
-    shared = str(project["project_dir"]), model_id, entry.get("manifestDigest"), what
+
+    # A worker for the page can make two thresholds. Join the individual
+    # measurement here even for a small page or a single inspection.
+    key = (*base, what)
     with _shared_lock:
-        found = have()   # a job may have ended since the first look
-        if found is not None:
-            return found
-        failed, at = _failed.get(shared, (None, 0))
-        if failed and time.monotonic() - at < (ASKED_AGAIN_SECONDS if page.waiting else AGAIN_SECONDS):
-            if page.looking:
-                raise NotKnownYet(None, failed)
-            raise failed
-        raise NotKnownYet(results(project, model_id, shared, job or make), failed if page.looking else None)
+        _failure(project, key, page)
+        current = _shared.get(key)
+        if current is None:
+            work = _shared[key] = _Work(project, "results", key)
+    if current is not None:
+        if locked:
+            # Its publisher may be waiting for this very project lock.
+            from backend.engine.training_files import MissingPicture
+            raise MissingPicture("평가가 끝나지 않았습니다. 잠시 후 다시 시도하십시오.")
+        current.future.result()
+        found = have()
+        if found is None:
+            from backend.engine import model_files
+            raise model_files.changed_during_evaluation()
+        return found
+    try:
+        found = have()
+        result = found if found is not None else make()
+    except BaseException as exc:
+        work.future.set_exception(exc)
+        work._leave(exc if isinstance(exc, Exception) else None)
+        raise
+    work.future.set_result(result)
+    work._leave(None)
+    return result
 
 
 # ---------------------------------------------------------------- evaluations that belong to no file of the model
@@ -345,7 +452,8 @@ def keep(project, model_id, threshold, evaluation, noted):
     ``noted``: the ``basis`` from before the evaluation read the first file of the model. An evaluation whose model
     changed meanwhile belongs to neither and is not stored."""
     if not noted or noted != basis(project, model_id):
-        return
+        from backend.engine import model_files
+        raise model_files.changed_during_evaluation()
     with closing(sqlite3.connect(store.v2_dir(project) / "evaluation-jobs.sqlite")) as db:
         db.execute("CREATE TABLE IF NOT EXISTS kept(model TEXT, threshold REAL, basis TEXT, body TEXT, "
                    "PRIMARY KEY(model, threshold))")

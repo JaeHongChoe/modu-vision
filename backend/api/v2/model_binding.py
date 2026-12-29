@@ -82,9 +82,15 @@ def _finish_detection(project, model_id):
         return
     try:
         Detector(project, model_id).finish_evaluation()
+    except ApiV2Error as exc:
+        if exc.code == "evaluation_files_changed":
+            raise
+        log.warning("The evaluation of model %s was refused", model_id, exc_info=True)
     except Exception as exc:  # the engines raise several unrelated types
         # Without it the model still rejects. No empty photo passes: nothing says that it finds locations.
-        _unfinished[key] = type(exc).__name__
+        from backend.engine.training_files import MissingPicture
+        if not isinstance(exc, MissingPicture):
+            _unfinished[key] = type(exc).__name__
         log.warning("The evaluation of model %s could not be made", model_id, exc_info=True)
 
 
@@ -117,6 +123,14 @@ def _finish(project, model_id, *, designating=False):
         _finish_detection(project, model_id)
 
 
+def after_measuring(project, model_id, before):
+    """The identity of the model now that it was measured, or None when it is not the model that the measurement began
+    with. ``before``: the digests of its files then. Scoring a candidate of a search first makes the stored evaluation
+    that it has not had yet: one more file of the same model."""
+    now = model_files.digests(folder(project, model_id))
+    return model_files.digest_of(now) if model_files.agree(before, now) else None
+
+
 def finish_evaluation(project, model_id):
     """Before the stamp of the folder is taken for a photo: a model without a recorded identity gets its evaluation
     now, so that writing it does not look like a change of the model."""
@@ -125,24 +139,26 @@ def finish_evaluation(project, model_id):
 
 
 def threshold_evaluation(project, model_id, cutoff, detector, files):
-    """The found and missed locations of the operating detector at another threshold than its own.
+    """The small projection of a recorded measurement for a bound detector.
 
-    They decide whether a photo without a box may pass, so they are kept in the project record with the identity they
-    were measured on, not in a file of the model folder. None for a model that is not the operating one. The photos with a
-    located defect belong to them (``localization_gate.inspection_refusal``): a record of an earlier version does not say
-    them, and the evaluation is made again."""
+    A missing projection falls through to Detector.saved_evaluation. Page and photo
+    then share the very same measurement, including its refusal and its job.
+    """
+    found = recorded(store.metadata(project)[0], model_id)
+    if not found or found.get("changedAt") or not model_files.same(found.get("digest"), files.digest):
+        return None
+    kept = found.get("thresholdEvaluation") or {}
+    if (found.get("measurement") and kept.get("confidenceThreshold") == cutoff and "defectivePhotos" in kept
+            and model_files.same(kept.get("measuredWith"), detector.identity())):
+        return kept
+    return None
+
+
+def _counts(result):
     from .localization_gate import detection_counts, incomplete, validation_part
 
-    found = recorded(store.metadata(project)[0], model_id)
-    if not found:
-        return None
-    kept = found.get("thresholdEvaluation")
-    if kept and kept["confidenceThreshold"] == cutoff and "defectivePhotos" in kept:
-        return kept
-    if detector.files is None:
-        model_files.bind(detector, files)
-    result = detector.evaluate(cutoff)
-    kept = dict(confidenceThreshold=cutoff, inclusiveCutoff=True, countsComplete=not incomplete(result),
+    kept = dict(confidenceThreshold=result["confidenceThreshold"], inclusiveCutoff=True,
+                measuredWith=result.get("measuredWith"), countsComplete=not incomplete(result),
                 perClass=detection_counts(result), defectivePhotos=result.get("defectivePhotos"),
                 photosWithMatchedDefect=result.get("photosWithMatchedDefect"))
     if "validation" in result:
@@ -150,17 +166,10 @@ def threshold_evaluation(project, model_id, cutoff, detector, files):
         kept["validation"] = dict(perClass=detection_counts(chosen), countsComplete=not incomplete(chosen),
                                   defectivePhotos=chosen.get("defectivePhotos"),
                                   photosWithMatchedDefect=chosen.get("photosWithMatchedDefect"))
-
-    def change(meta):
-        now = recorded(meta, model_id)
-        if now and now["digest"] == files.digest:
-            now["thresholdEvaluation"] = kept
-
-    _update(project, change)
     return kept
 
 
-def note_measurement(project, model_id, digest):
+def note_measurement(project, model_id, digest, result):
     """Keep which evaluation at another threshold the product made of the operating model. Its file lies in the model
     folder and is no part of the identity, so without this note it is no evidence (``Detector.recorded_evaluation``).
     Not noted when the files are not the designated ones."""
@@ -172,6 +181,7 @@ def note_measurement(project, model_id, digest):
         now = recorded(meta, model_id)
         if now and now["digest"] == found["digest"]:
             now["measurement"] = digest
+            now["thresholdEvaluation"] = _counts(result)
 
     _update(project, change)
 
@@ -264,6 +274,24 @@ def evaluation_files(project, model_id, entry, present=None):
     return EvaluationFiles(same, noted["origin"], noted["at"])
 
 
+def listed_evaluation(project, model_id, entry):
+    """A list may rely on the note only when no model file has changed since it.
+
+    A missing note or a pending background reading
+    cannot supply a figure. Do not turn a missing measurement into a note.
+    """
+    if project["task"] not in EVALUATED_TASKS:
+        return True
+    answer = evaluation_files(project, model_id, entry)
+    if answer.same is not None:
+        return answer.same
+    evaluation = entry.get("evaluation") or {}
+    noted = entry.get(NOTED) or {}
+    recorded = (evaluation[EVALUATED] if EVALUATED in evaluation else
+                noted.get("files"))
+    return bool(recorded) and listed_files.unchanged_since_note(folder(project, model_id))
+
+
 def other_files(project, model_id, entry=None):
     """Only a known difference invalidates an otherwise usable earlier result."""
     if project.get("task") not in EVALUATED_TASKS or not project.get("models_dir"):
@@ -273,6 +301,50 @@ def other_files(project, model_id, entry=None):
             return False  # No job record for an evaluation kept only in the model folder.
         entry = store.job_entry(project, model_id)
     return evaluation_files(project, model_id, entry).same is False
+
+
+class CurrentEvaluation(BaseModel):
+    """A list-sized view of a complete test measurement. No original training answers are replaced."""
+    id: str
+    evaluatedAt: str
+    evaluated: int
+    originalTotal: int
+    metrics: dict[str, int | None]
+
+
+def current_evaluation(project, model_id, entry, state=None, *, present=None, change=None):
+    from . import model_manifests, stored_results
+    if not entry.get("evaluations") or project.get("task") not in EVALUATED_TASKS or entry.get("deletedAt"):
+        return None
+    entry = stored_results.row(project, model_id, entry)
+    if entry.damaged:
+        return None
+    if state is None:
+        state = store.metadata(project)[0]
+    digest = None
+    for item in reversed(entry.get("evaluations") or []):
+        scores = item.get("metrics")
+        if (not scores or item.get("partial") is not False or not item.get("readUpright")
+                or not item.get(EVALUATED) or not item.get("manifestDigest")
+                or item.get("trainingManifestDigest") != entry.get("manifestDigest")
+                or not item.get("evaluatedAt")):
+            continue
+        difference = model_manifests.input_change(state, item)
+        if difference and difference["change"] != "criterion":
+            continue
+        if not digest:
+            digest = model_files.digest_of(present) if present is not None else fingerprint(project, model_id)
+        if digest and digest == item[EVALUATED]:
+            if difference:
+                if change is not None:
+                    change.update(difference, evaluatedAt=datetime.fromtimestamp(item["evaluatedAt"], timezone.utc).isoformat())
+                return None
+            fields = ("total", "correct", "wrong", "failed", "defects", "goods", "flaggedGood", "missed", "review", "falseRejects",
+                      "missedLocations", "misclassifiedDefects")
+            return dict(id=item["id"], evaluatedAt=datetime.fromtimestamp(item["evaluatedAt"], timezone.utc).isoformat(),
+                        evaluated=item["evaluated"], originalTotal=item["originalTotal"],
+                        metrics={key: scores[key] for key in fields if key in scores})
+    return None
 
 
 class EvaluationFilesNotice(BaseModel):
@@ -301,14 +373,11 @@ def evaluation_notice(project, model_id, entry, present=None):
     found = evaluation_files(project, model_id, entry, present)
     if found.same and found.origin != "upgrade":
         return None
-    digest = model_files.digest_of(present or {})
-    later = [item["evaluatedAt"] for item in entry.get("evaluations") or []
-             if isinstance(item, dict) and not item.get("partial") and item.get("evaluatedAt")
-             and digest and item.get(EVALUATED) == digest]
+    latest = current_evaluation(project, model_id, entry, present=present)
     return dict(status="noted" if found.same else "unrecorded" if found.same is None else "other",
                 notedAt=found.at if found.origin == "upgrade" else None,
                 evaluatedAt=(entry.get("evaluation") or {}).get("evaluatedAt"),
-                reevaluatedAt=datetime.fromtimestamp(max(later), timezone.utc).isoformat() if later else None,
+                reevaluatedAt=latest["evaluatedAt"] if latest else None,
                 canReevaluate=model_manifests.can_reevaluate(project, entry))
 
 

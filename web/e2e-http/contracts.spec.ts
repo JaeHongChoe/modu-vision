@@ -173,7 +173,7 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
   const bar = page.locator('.usebar');
   await expect(bar).toContainText('그 뒤 사진 2장의 이름표나 파일이 바뀌었습니다.');
   await expect(bar).toContainText('다음 학습부터 반영됩니다.');
-  const changeNotice = page.locator('.training-history-note');
+  const changeNotice = page.locator('#result-history-note');
   await expect(changeNotice).toContainText('학습 후 사진 2장의 이름표나 파일이 바뀌었습니다.');
   await expect(page.locator('.verdict-hero .eyebrow')).toContainText('학습 당시 이름표');
   await expect(page.locator('.verdict-hero .score .cap').first()).toContainText(
@@ -227,8 +227,13 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
   const boxes = page.getByRole('checkbox', { name: /비교에 넣기/ });
   await boxes.nth(0).check();
   await boxes.nth(1).check();
-  await expect(page.getByText('학습 당시 종류 분류', { exact: true })).toHaveCount(2);
-  await expect(page.getByText('놓친 불량 미측정', { exact: true })).toHaveCount(0);
+  // 다시 평가한 모델은 그 수치를, 다른 모델은 학습 당시 기록을 보인다. 종류 분류에는 놓친 불량이 없다.
+  const models = page.getByRole('table', { name: '완료한 모델' });
+  await expect(models.getByText('학습 당시 종류 분류', { exact: true })).toHaveCount(1);
+  await expect(models.locator('.metric-line').filter({ hasText: '재평가 ·' })).toContainText(
+    `정답 ${total - wrong} / ${total}장`,
+  );
+  await expect(models).not.toContainText('놓친 불량');
   const direct = await call<{ comparability?: string; differentLabelPhotos?: number }>(
     `/projects/${projectId}/models/compare`,
     {
@@ -324,7 +329,7 @@ test('종류 분류에서 다시 평가한 오분류 사진은 그 기록의 원
   const result = page.waitForResponse(
     (r) => r.url().includes(path + '/evaluations') && r.request().method() === 'POST',
   );
-  await page.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+  await page.locator('.usebar').getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
   const evaluation = (await (await result).json()) as ManifestEvaluation;
   const answers = await photos();
   const wrong = evaluation.metrics!.photos!.filter(

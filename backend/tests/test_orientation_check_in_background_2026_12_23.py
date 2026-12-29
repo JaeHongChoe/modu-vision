@@ -299,6 +299,19 @@ def test_the_assistant_gets_figures_that_stand_and_the_reason_of_the_hold(turned
     assert {key: summary["newTrainingRequired"][key] for key in LEARNED} == LEARNED
 
 
+def evaluated_again(project, metrics):
+    """A complete evaluation of the test photos of today with the files of today, as the product keeps it."""
+    from backend.api.v2 import model_binding
+    from backend.tests.stored_answers import reevaluated
+    live, trained = store.read_state(project), store.job_entry(project, MODEL)["manifestDigest"]
+    tested = {pid: photo for pid, photo in live["photos"].items() if photo["split"] == "test"}
+    digest = model_manifests.freeze(project, dict(live, photos=tested), {"evaluationOf": trained})
+    with store.transaction(project) as state:   # This write compares the evaluation with the catalogue.
+        state["jobs"][MODEL]["evaluations"] = [reevaluated(
+            metrics, id="upright", modelId=MODEL, trainingManifestDigest=trained, manifestDigest=digest, evaluatedAt=1.8e9,
+            readUpright=True, modelFiles=model_binding.fingerprint(project, MODEL))]
+
+
 @pytest.mark.parametrize("again", [False, True])
 def test_the_assistant_gets_no_figure_of_an_evaluation_that_does_not_stand(prepared, again):  # noqa: F811
     api, project, base = prepared
@@ -306,19 +319,19 @@ def test_the_assistant_gets_no_figure_of_an_evaluation_that_does_not_stand(prepa
     started(project)
     if again:
         # Evaluated again since: the notice of the figures is gone, the stored ones do not come back with it.
-        with store.edit_job(project, MODEL) as entry:
-            from backend.tests.stored_answers import reevaluated
-            entry["evaluations"] = [reevaluated(
-                id="upright", modelId=MODEL, trainingManifestDigest=entry["manifestDigest"],
-                manifestDigest=entry["manifestDigest"], evaluatedAt=1.8e9, readUpright=True,
-                metrics=dict(modelId=MODEL, total=len(earlier.TEST), missed=0))]
+        measured = dict(total=len(earlier.TEST), defects=31, missed=1)   # the stored evaluation has no miss
+        evaluated_again(project, dict(modelId=MODEL, **measured))
     result = fetch(api, f"{base}/models/{MODEL}/results")
-    assert result["evaluationOrientation"]["status"] == ("unaffected" if again else "affected")
-    assert result["evaluationRequired"]["photos"] == 2
     summary = evaluation_summary(result)
-    assert summary["evaluationFacts"] is None and "mistakeCount" not in summary
-    assert summary["reevaluationRequired"]["photos"] == 2 and summary["newTrainingRequired"]["photos"] == 2
-    assert bool(summary["reevaluationRequired"].get("reevaluatedAt")) is again
+    assert "mistakeCount" not in summary and summary["newTrainingRequired"]["photos"] == 2
+    if again:
+        assert result["evaluationOrientation"]["status"] == "unaffected" and "evaluationRequired" not in result
+        assert result["currentEvaluation"]["metrics"] == measured
+        assert summary["evaluationFacts"] == dict(measured, split="test") and "reevaluationRequired" not in summary
+    else:
+        assert result["evaluationOrientation"]["status"] == "affected" and result["evaluationRequired"]["photos"] == 2
+        assert summary["evaluationFacts"] is None and summary["reevaluationRequired"]["photos"] == 2
+        assert "reevaluatedAt" not in summary["reevaluationRequired"]
 
 
 @pytest.mark.parametrize("evaluation", [(), EVALUATED])

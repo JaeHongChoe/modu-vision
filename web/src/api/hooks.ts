@@ -239,6 +239,8 @@ export function useReviewThreshold(
     onSettled: async () => {
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
       await qc.invalidateQueries({ queryKey: keys.results(projectId) });
+      void qc.invalidateQueries({ queryKey: keys.models(projectId) });
+      void qc.invalidateQueries({ queryKey: ['home'] });
       void qc.invalidateQueries({ queryKey: evaluationChartsKey(projectId) });
     },
   });
@@ -1648,6 +1650,7 @@ export function useReevaluate(
         ...(old ?? []).filter((x) => x.id !== item.id),
       ]);
       void qc.invalidateQueries({ queryKey: keys.results(projectId) });
+      void qc.invalidateQueries({ queryKey: keys.models(projectId) });
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
       void qc.invalidateQueries({ queryKey: ['inspectionRegion', projectId] });
       void qc.invalidateQueries({ queryKey: ['operations-status', projectId] });

@@ -156,7 +156,7 @@ def test_a_rotated_model_is_designated_only_with_its_recorded_and_approved_weigh
     assert answer.status_code == (200 if known else 409), answer.text
     monkeypatch.setattr(field_evidence, "excluded_inputs", lambda *args: (set(), set(), True))
     evaluation = dict(perClass={"part": dict(found=9, missed=1)}, defectivePhotos=10, photosWithMatchedDefect=9)
-    held = localization_gate.policy(project, "rotated", {}, evaluation)
+    held = localization_gate.policy(project, "rotated", store.metadata(project)[0], evaluation)
     assert held["reviewAllNormal"] and held["reason"] == "rotated_pass_not_offered"
 
 

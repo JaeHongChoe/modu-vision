@@ -1042,6 +1042,16 @@ export type CsvImport = {
   csv: string;
 };
 
+export type CurrentEvaluation = {
+  id: string;
+  evaluatedAt: string;
+  evaluated: number;
+  originalTotal: number;
+  metrics: {
+    [key: string]: number | null;
+  };
+};
+
 export type CurvePoint = {
   epoch: number;
   trainLoss?: number | null;
@@ -1759,7 +1769,8 @@ export type EvaluationRequest = {
 };
 
 export type EvaluationRequired = {
-  status: "affected" | "unknown";
+  status: "affected" | "unknown" | "inputs" | "files";
+  change?: "good" | "labels" | "gone" | "photos" | "region" | "criterion" | "unreadable" | null;
   photos: number;
   unread: number;
   canReevaluate: boolean;
@@ -2483,6 +2494,7 @@ export type HoldoutSize = {
 };
 
 export type HomeProject = {
+  currentEvaluation?: CurrentEvaluation | null;
   access: EffectiveAccess;
   projectId: string;
   name: string;
@@ -2641,6 +2653,7 @@ export type InspectionCopy = {
     [key: string]: number;
   };
   regionHeld?: number;
+  restoredHeld?: number;
 };
 
 export type InspectionDevice = {
@@ -3501,6 +3514,8 @@ export type MailServer = {
 };
 
 export type ManifestEvaluation = {
+  passThreshold?: number | null;
+  failThreshold?: number | null;
   id: string;
   modelId: string;
   manifestDigest: string;

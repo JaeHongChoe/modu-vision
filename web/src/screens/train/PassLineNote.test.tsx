@@ -27,7 +27,7 @@ describe('합격선을 정할 수 없는 모델의 학습 전 안내', () => {
     await api.setNormalLabel(p.id, data.labels[0]!.name, data.settingsRevision);
     expect(await said()).toEqual({
       plan: NO_PASS_LINE,
-      models: ['efficientnet_b0', 'efficientnet_b3'],
+      models: (await api.getTrainingCatalogue(p.id)).models.map((m) => m.model),
     });
   });
 });

@@ -10,6 +10,7 @@ import threading
 from contextlib import ExitStack
 
 from backend.engine.process_isolation import session_isolation
+from backend.engine.training_rounds import FROM_NOTHING_EXIT, SWITCHED_OFF_EXIT, nothing_learned_exit
 from backend.engine.runtime_deadline import _terminate_owned
 
 from backend.engine import stay_offline, training_exit
@@ -187,9 +188,10 @@ def train(spec, callback, cancelled):
         from backend.api.v2.anomaly import part_groups
         manifest = Path(spec["dataset_path"]).parent / "manifest.json"
         if manifest.is_file():
-            photos = json.loads(manifest.read_text(encoding="utf-8"))["state"]["photos"]
+            state = json.loads(manifest.read_text(encoding="utf-8"))["state"]
+            photos = state["photos"]
             lookup = {(photos[pid]["label"], photos[pid]["file"]): min(ids)
-                      for ids in part_groups(photos) for pid in ids}
+                      for ids in part_groups(photos, state) for pid in ids}
             recipe["groups"] = {p: lookup[(label, Path(p).name)] for p,label,_ in recipe["rows"]}
     model = advanced.get("model")
     if spec["task"] == "classification" and not (patch or frozen or model):
@@ -202,7 +204,10 @@ def train(spec, callback, cancelled):
         recipe["targetReviewShare"] = options.get("targetReviewShare", .10)
     path = root / ("patchcore-input.json" if anomaly else "getitune-input.json")
     path.write_text(json.dumps(recipe, ensure_ascii=False), encoding="utf-8")
-    callback.on_training_start(dict(epochs=recipe["epochs"], device=recipe["device"]))
+    scratch = (spec["task"] == "classification" and not (patch or frozen or anomaly)
+               and recipe["normal_classes"] and nothing_learned_exit(recipe) in (FROM_NOTHING_EXIT, SWITCHED_OFF_EXIT))
+    config = dict(epochs=recipe["epochs"], device=recipe["device"])
+    callback.on_training_start(dict(config, scratchStart=1) if scratch else config)
     variable = "MODU_ANOMALY_PYTHON" if anomaly or patch or frozen else "MODU_GETITUNE_PYTHON"
     script = Path(__file__).with_name("patch_classifier_fit.py" if patch else "patchcore_fit.py" if anomaly else "getitune_fit.py")
     if frozen:
@@ -230,6 +235,62 @@ def train(spec, callback, cancelled):
             if worker_path is None:
                 return {"status": "aborted"}
             command[4] = str(worker_path)
+        code = _run_engine(command, environment, callback, cancelled, recipe, model)
+        if scratch and code in (FROM_NOTHING_EXIT, SWITCHED_OFF_EXIT):
+            # No model was exported. Keep the exact materialized photos, even with enhancement.
+            if cancelled.is_set() or (root / "local_cancel.json").exists():
+                return {"status": "aborted"}
+            first = advanced.get("seed", 472)
+            recipe.update(firstSeed=first, advanced=dict(advanced, seed=(first + 1) % (2 ** 31)))
+            path.write_text(json.dumps(recipe, ensure_ascii=False), encoding="utf-8")
+            if options.get("enhancement"):
+                worker = json.loads(worker_path.read_text(encoding="utf-8"))
+                worker.update(firstSeed=first, advanced=recipe["advanced"])
+                worker_path.write_text(json.dumps(worker, ensure_ascii=False), encoding="utf-8")
+            callback.on_training_start(dict(config, scratchStart=2))
+            if cancelled.is_set() or (root / "local_cancel.json").exists():
+                return {"status": "aborted"}
+            code = _run_engine(command, environment, callback, cancelled, recipe, model)
+    if cancelled.is_set():
+        return {"status": "aborted"}
+    if code:
+        raise RuntimeError(f"{options.get('engine', 'getitune')} 학습 엔진이 오류로 끝났습니다 (종료 코드 {code}). "
+                           "자세한 내용은 학습 작업 폴더의 local_worker.log에 있습니다.")
+    # The end of the training writes its origin into the model's settings. It is written before the evaluation, so that
+    # the files that the evaluation names are the files the model keeps (``model_files.measuring``).
+    from backend.engine.training_provenance import persist_model_binding
+    persist_model_binding(root, spec.get("dataset_binding"))
+    selection_only = options.get("validation_only", False)
+    if patch:
+        from backend.engine.model_files import measuring
+        from backend.engine.patch_runtime import evaluate
+        rows = [r for r in recipe["rows"] if r[2]=="val" or (not selection_only and r[2]=="test")]
+        with measuring(root,"patch-results.json") as written:
+            evidence = evaluate(root,recipe,rows,cancelled)
+            if cancelled.is_set():
+                return {"status":"aborted"}
+            written(lambda: (root/"patch-results.json").write_text(json.dumps(evidence),encoding="utf-8"))
+        require_learned(root, spec["task"], recipe, cancelled)
+        return {"status":"completed"}
+    if anomaly:
+        if selection_only:
+            (root / "test-source.json").write_text(json.dumps(str(source)), encoding="utf-8")
+        anomaly_evidence(root, source, [r for r in rows if not selection_only or r["split"] == "val"], cancelled,
+                         "validation-only.json" if selection_only else "anomaly-results.json")
+    if spec["task"] == "segmentation":
+        from backend.engine.segmentation_runtime import evaluate
+        evaluate(root, recipe, cancelled, validation_only=selection_only)
+    if spec["task"] == "classification":
+        from backend.engine.getitune_runtime import Classifier
+        Classifier(root).save_validation_scores(recipe["rows"])
+    require_learned(root, spec["task"], recipe, cancelled)
+    return {"status": "aborted" if cancelled.is_set() else "completed"}
+
+
+def _run_engine(command, environment, callback, cancelled, recipe, model):
+    """One owned process. Close its pipes and join both observers before returning its exit code."""
+    advanced = recipe.get("advanced") or {}
+    with ExitStack() as stack:
         memory = training_exit.MemoryEvidence()
         process = stack.enter_context(subprocess.Popen(
             command, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -276,7 +337,7 @@ def train(spec, callback, cancelled):
                 _terminate_owned(process)
             errors.join()
     if cancelled.is_set():
-        return {"status": "aborted"}
+        return process.returncode
     if process.returncode and (failure := memory.failure(process.returncode)):
         raise RuntimeError(failure)
     if process.returncode == 1 and synthesis_failure:
@@ -285,39 +346,7 @@ def train(spec, callback, cancelled):
         from backend.api.v2.training_options import DISPLAY_NAMES
         name = DISPLAY_NAMES.get(model or recipe.get("model") or recipe.get("backbone"))
         raise RuntimeError((f"‘{name}’ " if name else "") + stay_offline.SENTENCE)
-    if process.returncode:
-        raise RuntimeError(f"{options.get('engine', 'getitune')} 학습 엔진이 오류로 끝났습니다 (종료 코드 {process.returncode}). "
-                           "자세한 내용은 학습 작업 폴더의 local_worker.log에 있습니다.")
-    # The end of the training writes its origin into the model's settings. It is written before the evaluation, so that
-    # the files that the evaluation names are the files the model keeps (``model_files.measuring``).
-    from backend.engine.training_provenance import persist_model_binding
-    persist_model_binding(root, spec.get("dataset_binding"))
-    selection_only = options.get("validation_only", False)
-    if patch:
-        from backend.engine.model_files import measuring
-        from backend.engine.patch_runtime import evaluate
-        rows = [r for r in recipe["rows"] if r[2]=="val" or (not selection_only and r[2]=="test")]
-        with measuring(root,"patch-results.json") as written:
-            evidence = evaluate(root,recipe,rows,cancelled)
-            if cancelled.is_set():
-                return {"status":"aborted"}
-            (root/"patch-results.json").write_text(json.dumps(evidence),encoding="utf-8")
-            written()
-        require_learned(root, spec["task"], recipe, cancelled)
-        return {"status":"completed"}
-    if anomaly:
-        if selection_only:
-            (root / "test-source.json").write_text(json.dumps(str(source)), encoding="utf-8")
-        anomaly_evidence(root, source, [r for r in rows if not selection_only or r["split"] == "val"], cancelled,
-                         "validation-only.json" if selection_only else "anomaly-results.json")
-    if spec["task"] == "segmentation":
-        from backend.engine.segmentation_runtime import evaluate
-        evaluate(root, recipe, cancelled, validation_only=selection_only)
-    if spec["task"] == "classification":
-        from backend.engine.getitune_runtime import Classifier
-        Classifier(root).save_validation_scores(recipe["rows"])
-    require_learned(root, spec["task"], recipe, cancelled)
-    return {"status": "aborted" if cancelled.is_set() else "completed"}
+    return process.returncode
 
 
 def epoch_record(callback, text, epochs):
@@ -341,8 +370,7 @@ def anomaly_evidence(root, source, rows, cancelled, filename="anomaly-results.js
     with measuring(root, filename) as written:
         evidence = _anomaly_rows(root, source, rows, cancelled)
         if evidence is not None:
-            (root/filename).write_text(json.dumps(evidence),encoding="utf-8")
-            written()
+            written(lambda: (root/filename).write_text(json.dumps(evidence),encoding="utf-8"))
 
 
 def _anomaly_rows(root, source, rows, cancelled):

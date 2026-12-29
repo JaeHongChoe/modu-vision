@@ -133,7 +133,7 @@ def fit(path, work):
             rows = detection_rows(recipe, work)
         pending = []
         for image, label, split, *_ in rows:
-            if split == "test" and recipe.get("validation_only"):
+            if split == "test" and (not detection or recipe.get("validation_only")):
                 continue
             if detection:
                 boxes = np.array(label, dtype=np.float32).reshape(-1, 5)
@@ -429,6 +429,9 @@ def fit(path, work):
         metadata.update(tileSize=recipe["tileSize"], tileOverlap=recipe["tileOverlap"])
         effective.update(tileOverlap=recipe["tileOverlap"], tileReason="small_defects" if recipe.get("autoTile") else "explicit")
     effective.update(advanced)
+    if "firstSeed" in recipe:
+        # The original seed also records the split draw when custom shares were supplied.
+        effective.update(startNumber=2, firstSeed=recipe["firstSeed"])
     effective.update(effectiveBatch=batch, epochsRun=observed["epochsRun"],
                      patience=next((c.patience for c in callbacks if hasattr(c, "patience")), None))
     if oriented:

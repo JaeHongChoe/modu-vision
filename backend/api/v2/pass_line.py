@@ -10,6 +10,7 @@ from __future__ import annotations
 from . import store
 
 FROZEN = "frozen_resnet18"
+THREE_LABELS = "이름표가 3개 이상이어서 합격선을 정할 수 없습니다. 자동 합격이 열리지 않으며 양품으로 판정한 사진도 사람이 확인합니다."
 
 
 def _names():
@@ -17,10 +18,10 @@ def _names():
     return DISPLAY_NAMES
 
 
-def without_line(model):
+def without_line(model, labels=0):
     """Whether this classification recipe never gets a pass line."""
     from .training_options import MODELS
-    return model in MODELS["classification"]
+    return labels > 2 or model in MODELS["classification"]
 
 
 def default_refusal(state):
@@ -41,19 +42,18 @@ def default_refusal(state):
 def default_model(state):
     """The recipe a training without options would use now, with the shares that training would split by."""
     from . import splits, training_options
-    assigned = splits.assign("classification", state["photos"], splits.record(state), sticky=True,
-                             **(splits.chosen("classification", state) or dict(seed=store.SPLIT_SEED)))
+    custom = splits.chosen("classification", state)
+    assigned = splits.assign("classification", state["photos"], splits.record(state), state=state,
+                             sticky=not custom, **(custom or dict(seed=store.SPLIT_SEED)))
     photos = {pid: dict(label=photo.get("label"), split=assigned.get(pid)) for pid, photo in state["photos"].items()}
     return training_options.MODELS["classification"][0] if default_refusal(dict(state, photos=photos)) else FROZEN
 
 
-def _obstacle(labels):
+def _obstacle():
     """Why no training of this project can produce a pass line, or None when choosing the frozen classifier does.
 
     The limit on training photos decides the default only: a chosen frozen classifier trains with any number."""
     from . import training_options
-    if labels > 2:
-        return "이름표가 3개 이상이어서"
     return None if training_options.frozen_available() else f"이 서버에 ‘{_names()[FROZEN]}’가 설치되지 않아"
 
 
@@ -62,10 +62,12 @@ def before_training(state, model):
     project without a good label, where no photo passes automatically at all."""
     from .verdict import project_normal_classes
     labels = store.all_labels(state)
-    if not without_line(model) or not project_normal_classes(labels, state):
+    if not without_line(model, len(labels)) or not project_normal_classes(labels, state):
         return None
+    if len(labels) > 2:
+        return THREE_LABELS
     name = _names()[model]
-    if obstacle := _obstacle(len(labels)):
+    if obstacle := _obstacle():
         return (f"‘{name}’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않으며, {obstacle} "
                 "지금은 합격선을 정할 수 있는 모델을 학습할 수 없습니다.")
     return (f"‘{name}’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않으므로, 자동 합격을 사용하려면 "
@@ -97,11 +99,14 @@ def after_training(meta, labels):
     can open the pass. The cause is ``model_kind``, or ``training_photos`` when a model that normally gets a line
     found none in its training photos."""
     model = meta.get("recipe")
-    if not without_line(model):
+    if not without_line(model, labels):
         return dict(cause="training_photos", retrain=True, advice=(
             "학습 사진으로 합격선을 정하지 못했습니다. 학습 사진의 이름표가 맞는지 확인한 뒤 다시 학습하십시오."))
-    held = f"‘{_names()[model]}’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않습니다."
-    if obstacle := _obstacle(labels):
+    if labels > 2:
+        return dict(cause="model_kind", retrain=False, advice=THREE_LABELS)
+    name = _names()[model]
+    held = f"‘{name}’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않습니다."
+    if obstacle := _obstacle():
         return dict(cause="model_kind", retrain=False,
                     advice=f"{held} {obstacle} 지금은 합격선을 정할 수 있는 모델을 학습할 수 없습니다.")
     return dict(cause="model_kind", retrain=True,

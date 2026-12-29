@@ -161,6 +161,42 @@ def _usable(item):
         judged(item), recorded_pass(item), hash(initial_verdict(item))
 
 
+def arrival(record, moment):
+    received = record.get("receivedAt")
+    # A photo handed over before the criterion was fixed is not a later one, whenever it was judged.
+    return moment if type(received) not in (int, float) or received <= 0 else min(
+        moment, datetime.fromtimestamp(received, timezone.utc))
+
+
+def index_choice(db, identifier, raw):
+    """Share the trend lookup's write, invalidation and background fill. A NULL arrival cannot
+    contribute to an early refusal. Even a trial or a skip can move the criterion forward."""
+    try:
+        if not raw or not stored_values.named(raw) or not (moment := instant(raw.get("time"))):
+            raise ValueError
+        record = stored_values.record({k: v for k, v in raw.items()
+                                       if k not in ("regions", "inputStats", "alignment", "upright")})
+        if stored_values.marks(record):
+            raise ValueError
+        _assignment(record)
+        _usable({key: record.get(key) for key in KEPT})
+        criterion = criterion_of(record.get("policy"))
+        arrived = None
+        if (record.get("source") in ("api", "run", "watch") and not record.get("trial")
+                and record["verdict"] != "건너뜀" and not damaged(record)
+                and isinstance(record.get("overrideHistory") or [], list)
+                and isinstance(record.get("carriedDecision") or {}, dict)):
+            arrived = arrival(record, moment).isoformat()
+        model = record["modelId"]
+        model.encode()
+        key = json.dumps(criterion, sort_keys=True) if criterion is not None else None
+        values = model, moment.isoformat(), arrived, key, record.get("normalRevision")
+    except ODD:
+        db.execute("delete from mes.sheet_choices where id=?", (identifier,))
+    else:
+        db.execute("insert or replace into mes.sheet_choices values(?,?,?,?,?,?)", (identifier, *values))
+
+
 def _read_one(did, record, state, stops, modes, directory):
     record = stored_values.record(record)
     if stored_values.marks(record):
@@ -172,10 +208,7 @@ def _read_one(did, record, state, stops, modes, directory):
     item["moment"] = instant(record.get("time"))
     if item["moment"] is None:
         raise ValueError("The record has no time")
-    received = record.get("receivedAt")
-    # A photo handed over before the criterion was fixed is not a later one, whenever it was judged.
-    item["arrived"] = item["moment"] if type(received) not in (int, float) or received <= 0 else min(
-        item["moment"], datetime.fromtimestamp(received, timezone.utc))
+    item["arrived"] = arrival(record, item["moment"])
     item["history"] = [e for e in record.get("overrideHistory") or [] if isinstance(e, dict)]
     said = opinions.reading(record, state)
     shown = stored_values.Read(record)

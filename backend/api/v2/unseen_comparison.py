@@ -163,18 +163,15 @@ def read_photo(project, photo):
 
 def learned_photos(state, learned):
     """Ask about exposure by part, then count unique pictures within the remaining parts."""
-    upright = (state.get(duplicate_labels.UPRIGHT) or {}).get("hashes") or {}
     combined = {**state["photos"], **learned}
     aliases = {}
     for pid, photo in combined.items():
         digest = photo.get("sha256")
-        if digest in upright:
-            combined[pid] = dict(photo, pixelSha256=upright[digest])
         # The field ledger can identify the part under either name.
         if photo.get("partId") and digest:
             aliases[f"part:{pid}"] = dict(sha256=digest, groupKey=photo["partId"])
     combined.update(aliases)
-    return {pid for group in splits.part_groups(combined) if any(key in learned for key in group)
+    return {pid for group in splits.part_groups(combined, state) if any(key in learned for key in group)
             for pid in group if pid in state["photos"]}
 
 

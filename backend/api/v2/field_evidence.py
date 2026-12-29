@@ -20,7 +20,7 @@ from .field_reviews import sync as sync_reviews
 from .inspection_writes import prediction_write
 from .history_entries import BLANK, UNSUPPORTED_GOOD, blank, says
 from .sequential_gate import needed, upper95
-from .verdict import NO_VALID_CUTOFF
+from .verdict import UNSCORED
 
 DEFAULT_GOOD_ONLY_MODE = "hold_until_verified"
 DEFAULT_AUDIT_PERCENT = 5
@@ -40,7 +40,8 @@ REJECTED_STREAM = "rejected"
 MISS_STOPS = ("confirmed_pass_miss", "unmeasured_pass_miss")
 MODEL_STOPS = (*MISS_STOPS, "overdue_audit")
 CHECK_RUNNING = "evidence_check_running"
-AUTHORITY_REASONS = (*MODEL_STOPS, CHECK_RUNNING, DRIFT_HOLD, "unverifiable_inputs", REENTRY_REASON, "model_not_designated")
+AUTHORITY_REASONS = (*MODEL_STOPS, "label_added_after_training", CHECK_RUNNING, DRIFT_HOLD, "unverifiable_inputs", REENTRY_REASON,
+                     "model_not_designated")
 
 # Match the partial indexes exactly, including when upgrading an existing ledger.
 _OPENED = """(json_extract(body,'$.fieldAssignment.stream') not in ('held','rejected')
@@ -149,7 +150,7 @@ def _restore_direct_counts(db):
 
 
 # Raise the name with every change of what is counted: the stored figures are then rebuilt once more.
-RECOUNT_REASON = "stored_evidence_recounted_line_rejects"
+RECOUNT_REASON = "stored_evidence_recounted_added_label"
 
 
 def _recount_stored_evidence(db):
@@ -197,7 +198,7 @@ def configuration(model, facts, state):
     if facts.get("prospectiveOnly") or ("missRateUpper95" not in facts and not facts.get("onlyGoodCalibration")):
         return None
     cutoff = facts.get("effectiveThreshold", facts.get("threshold"))
-    if cutoff is None or facts.get("reason") in NO_VALID_CUTOFF:
+    if cutoff is None or facts.get("reason") in UNSCORED:
         return None
     dense = bool(facts.get("dense"))
     unit = [model, cutoff, facts.get("normalLabel"), "spatial-v2" if dense else "prospective-v2"]
@@ -783,7 +784,7 @@ def undrawn(project, config, state, would_pass, drift_held=False):
         if would_pass:
             gate = _present(db, gate)
     return dict(stream="unsampled", suspended=gate["reviewAllNormal"], reason=gate["reason"], wouldPass=would_pass,
-                passAuthority=authority(gate))
+                passAuthority=authority(gate), config=config)
 
 
 def reject_sampled(key, digest, percent):
@@ -818,8 +819,11 @@ def route(model_verdict, assignment, *, held_good=False):
         elif stream == "held" and not suspended and assignment.get("newBundle") is False:
             # The project is open, but re-inspecting a held unit cannot change its draw.
             reason = "inherited_review"
+        elif assignment["wouldPass"]:
+            region = reason == "stored_evaluation_required" and (assignment.get("config") or {}).get("storedPassRegion")
+            reason = inspection_region.CHANGED_REASON if region else "pass_candidate_held"
         else:
-            reason = "pass_candidate_held" if assignment["wouldPass"] else None
+            reason = None
     update = dict(verdict="REVIEW", heldModelGood=bool(assignment["wouldPass"] and suspended))
     if reason or model_verdict != "REVIEW":
         update["reason"] = reason or "low_confidence"
@@ -1020,6 +1024,14 @@ def _model_passed(assignment):
     return assignment.get("automaticPass", True) or bool(assignment.get("passWithheld"))   # (the very first version did not say it)
 
 
+def hold_new_label(assignment, reason):
+    """The label arrived between the draw and the final check. Retain
+    the score and its rule, but never count this draw as favorable."""
+    if assignment and reason == "label_added_after_training":
+        assignment.update(suspended=True, passAuthority="held", reason=reason,
+                          config=dict(assignment["config"], baseReason=reason))
+
+
 def withheld(assignment, given):
     """The answer that went out, on the assignment: ``given``: it was the model's own pass. A pass the model gave
     (``assign``) and a later hold took back is noted, so that a defect a person finds in the part is a miss of that pass."""
@@ -1055,7 +1067,9 @@ def word(row):
                  or truth == "NG" and verdicts.capture_unproven(row))
     # The files of the model changed around this photo, and nothing proves that the ones it is named after judged it: no
     # evidence for them, and a miss all the same.
-    held = drift or bool(a.get("filesUnproven") or row.get("storedUnreadable") or stored_values.marks(row))
+    added = "label_added_after_training"
+    held = (drift or a["config"].get("baseReason") == added or a.get("reason") == added
+            or bool(a.get("filesUnproven") or row.get("storedUnreadable") or stored_values.marks(row)))
     audit = a["stream"] == "audit"
     return dict(
         # A held-period reject no person confirmed neither counts nor waits. It still shows which photos are of one part.

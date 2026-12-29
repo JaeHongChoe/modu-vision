@@ -955,7 +955,7 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
     elif facts:
         missed_value = f"{facts['missed']:,}장"
         missed_note = (f"{SPLIT_NAMES.get(facts.get('split'), '평가')} 불량 사진 {facts['defects']:,}장 중 · "
-                       + ("저장 평가 기준 · 보류 전" if "savedThreshold" in policy or "savedNormalLabel" in policy
+                       + ("저장 평가 기준 · 보류 전" if "savedNormalLabel" in policy
                           else "자동 합격 보류 전 판정"))
         missed_tone = "fail" if facts["missed"] else "pass"
     else:

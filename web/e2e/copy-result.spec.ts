@@ -42,3 +42,23 @@ test('판정별 복사: 마치면 하위 폴더 이름과 판정별 장수를 �
   await page.waitForTimeout(6_000);
   await expect(result).toBeVisible();
 });
+
+test('판정별 복사: 복원한 서버에서 재검 폴더로 보낸 합격의 수를 한 문장으로 말한다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=restored-passes');
+  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
+  await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+  await page
+    .locator('.run-summary')
+    .getByRole('button', { name: '보고서·파일' })
+    .click({ timeout: 15_000 });
+  await page.getByLabel('판정별 복사 폴더').selectOption('검사 보관');
+  await page.getByRole('button', { name: '복사', exact: true }).click();
+  const result = page.getByRole('status').filter({ hasText: '판정별 복사를 마쳤습니다' });
+  await expect(result).toContainText(
+    /복원 뒤 첫 검사 때 입력 폴더에 있던 사진 \d+장은 사람이 다시 판정할 때까지 합격이나 분류 결과 대신 재검 폴더에 넣었습니다\./,
+  );
+  await expect(result).not.toContainText(/합격 \d+장 ·/);
+});

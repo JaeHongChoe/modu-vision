@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { expect, test, type Page } from '@playwright/test';
 
 // 길목을 하나 남기는 공통 준비(shared-test.ts)가 빠지면 실패한다. 남은 길목이 없으면 웹 서버가 대신 답한다.
@@ -76,4 +78,38 @@ test('길목을 모두 거두는 동안 일하던 처리 하나가 먼저 끝나
   release[1]!();
   await emptied;
   expect(await second).toBe('second');
+});
+
+test.describe('답을 기다리던 처리가 남은 채 창을 닫을 때', () => {
+  // 연결만 받고 답하지 않는 서버
+  const silent = createServer(() => undefined);
+  test.beforeAll(() => new Promise<void>((ready) => silent.listen(0, '127.0.0.1', ready)));
+  test.afterAll(() => {
+    silent.closeAllConnections();
+    silent.close();
+  });
+
+  test('그 처리의 오류가 시험의 실패가 되지 않는다', async ({ page, browser }) => {
+    const own = await browser.newPage();
+    for (const opened of [own, page]) {
+      let asked = 0;
+      await opened.goto('/');
+      await opened.route('**/never-answered', async (route) => {
+        asked += 1;
+        const { port } = silent.address() as AddressInfo;
+        await route.fetch({ url: `http://127.0.0.1:${port}/` });
+      });
+      await opened.evaluate(() => void fetch('/never-answered').catch(() => undefined));
+      await expect.poll(() => asked).toBe(1);
+    }
+    // 길목을 먼저 거두지 않으면 이 줄에서 "route.fetch: … has been closed"로 실패한다
+    await own.close();
+    await page.evaluate(() => undefined);
+    // page는 이 시험이 끝날 때 공통 준비가 닫는다
+  });
+
+  test('바로 다음 시험도 실패하지 않는다', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('body')).toBeVisible();
+  });
 });

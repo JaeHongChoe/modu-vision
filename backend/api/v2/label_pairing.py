@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 from PIL import Image
 
-from . import label_names, moves, routes, store
+from . import duplicate_labels, label_names, moves, routes, store
 from .errors import ApiV2Error
 
 MANIFEST = "photos.json"
@@ -292,12 +292,15 @@ class Stored:
         for pid, photo in self.photos.items():
             if photo.get("sha256"):
                 self.bytes[photo["sha256"]].append(pid)
-            if photo.get("pixelSha256"):
-                self.pixels[photo["pixelSha256"]].append(pid)
+            if pixels := duplicate_labels.picture(state, photo):
+                self.pixels[pixels].append(pid)
 
     def same(self, digest, pixels, size):
         if self.bytes.get(digest):
             return self.bytes[digest]
+        if self.project["task"] in ("classification", "anomaly"):
+            return self.pixels.get(pixels, [])
+        # A box or mask also needs the original coordinate system.
         return [pid for pid in self.pixels.get(pixels, ())
                 if (self.photos[pid].get("width"), self.photos[pid].get("height")) == size and self._upright(pid)]
 

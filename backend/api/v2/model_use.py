@@ -180,13 +180,32 @@ def other_files(project, model_id, entry=None):
                 action="다시 평가하십시오." if redo else "다시 학습하십시오.")
 
 
+def retested(latest):
+    """Use the same decision and denominators as the original model card."""
+    scores = latest["metrics"]
+    flagged, rejected = count(scores.get("flaggedGood")), count(scores.get("falseRejects"))
+    if scores.get("goods") is None and scores.get("defects") is None:
+        return None  # a sorting task
+    review_good = flagged - rejected if None not in (flagged, rejected) and flagged >= rejected else None
+    return answer(dict(total=scores.get("total"), good=scores.get("goods"), defects=scores.get("defects"),
+                       missed=scores.get("missed"), rejected=rejected, reviewGood=review_good,
+                       review=scores.get("review")))
+
+
 def display(project, state, model_id, result, policy, rows, known):
-    from . import model_binding
+    from . import model_binding, store
     from .sample_project import sample_owner
 
+    # A complete test of the new files has already answered the request to evaluate again.
+    # The training figures cannot tell whether the model should be used now.
+    if latest := result.get("currentEvaluation"):
+        return retested(latest)
     if use := other_files(project, model_id):
         return use
-    from . import evaluation_orientation
+    from . import evaluation_orientation, model_manifests
+    if result.get("evaluationRequired") or ("evaluationInputs" in state and
+            model_manifests.inputs_changed(state, store.job_entry(project, model_id))):
+        return None
     if model_binding.stopped(project, model_id, state) or not evaluation_orientation.stands(project, model_id):
         return None
     return from_evaluation(project, result, policy, rows, known,
@@ -201,6 +220,9 @@ def listed(project, state, folder, entry, assessment, recorded, mode, evaluation
     if entry.damaged or entry.get("inputFormatBlocked") or entry.get("validationOnly") or mode == "sorting":
         return None
     model = folder.name
+    from . import model_manifests
+    if model_manifests.inputs_changed(state, entry):
+        return None
     if use := other_files(project, model, entry):
         return use
     try:

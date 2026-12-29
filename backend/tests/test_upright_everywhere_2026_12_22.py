@@ -261,6 +261,7 @@ def test_segmentation_reads_the_same_pixels_everywhere(server, photo, monkeypatc
             return np.zeros(SIZE[::-1], np.uint8), np.zeros(SIZE[::-1], np.float32)
 
     monkeypatch.setattr(segmentation_runtime, "Segmenter", Reader)
+    (root / "segmenter.onnx").write_bytes(b"fixture")
     segmentation_runtime.evaluate(root, recipe, threading.Event())
     monkeypatch.setattr(routes, "_model", lambda *a, **k: {})
     monkeypatch.setattr(segmentation, "model_root", lambda *a: root)

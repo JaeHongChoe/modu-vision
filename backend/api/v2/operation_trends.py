@@ -73,13 +73,22 @@ def schema(db):
     db.execute("savepoint lookup_schema")
     try:
         db.execute("create table if not exists mes.trend_lookup_fill(id integer primary key, last integer, done integer)")
-        if not db.execute("select 1 from mes.sqlite_master where name='trend_lookup'").fetchone():
+        if db.execute("""select count(*) from mes.sqlite_master
+                         where name in ('trend_lookup','sheet_choices')""").fetchone()[0] != 2:
             db.execute("delete from mes.trend_lookup_fill")
         db.execute("""create table if not exists mes.trend_lookup(
             id text primary key, digest text, check_q text, dirty integer not null) without rowid""")
         db.execute("create index if not exists mes.trend_digest on trend_lookup(digest) where digest is not null")
         db.execute("create index if not exists mes.trend_checks on trend_lookup(check_q) where check_q is not null")
         db.execute("create index if not exists mes.trend_dirty on trend_lookup(id) where dirty=1")
+        # The same background fill and dirty bit cover the narrow evaluation selection, too.
+        db.execute("""create table if not exists mes.sheet_choices(
+            id text primary key, model text, moment text, arrived text, criterion text, revision integer)""")
+        db.execute("create index if not exists mes.sheet_newest on sheet_choices(model,moment,id)")
+        db.execute("""create trigger if not exists mes.sheet_delete after delete on decisions
+            begin delete from sheet_choices where id=old.id; end""")
+        db.execute("""create trigger if not exists mes.sheet_move after update of id on decisions
+            begin delete from sheet_choices where id=old.id; end""")
         # A repair or a write outside record() must still be seen immediately by both readers.
         for event in ("insert", "update"):
             db.execute(f"""create trigger if not exists mes.trend_lookup_{event} after {event} on decisions
@@ -123,6 +132,8 @@ def _lookup(db, identifier, item, row):
         return
     if not isinstance(digest, str) or not digest.isascii() and any(0xd800 <= ord(ch) <= 0xdfff for ch in digest):
         digest = None
+    from .evaluation_records import index_choice
+    index_choice(db, identifier, item)
     if digest or check:
         db.execute("insert or replace into mes.trend_lookup values(?,?,?,0)", (identifier, digest, check))
     else:
@@ -420,7 +431,8 @@ def record(db, item):
 # from yield decisions, and revision 7 let an undo change the first verdict and took values of another form as they stood.
 FILL_REVISION = 8
 # Raise when pass_held on a line changes (PASS_CONDITIONS, verdicts.line or stored_values.record).
-LOOKUP_REVISION = 1
+# Also raise for changes to the fields used by evaluation_records.index_choice.
+LOOKUP_REVISION = 2
 FILL_CHUNK = 2000
 FILL_SECONDS = 4.0
 # Pause after each chunk, longer than SQLite's longest busy-retry sleep (100 ms), so a line
@@ -825,6 +837,29 @@ def _prefix_range(text):
     return text, text + "\U0010ffff"
 
 
+# Bound the speculative walk even for a prefix with only old hits. Checking a held
+# verdict can open the decision body, so use a shorter walk for those searches.
+PART_WINDOW = 2048
+HELD_WINDOW = 512
+
+
+def _part_page(db, filters, args, bounds, times, size, window):
+    """None means use the original prefix search. Never join two partial pages."""
+    if not db.execute("""select 1 from mes.trend_facts indexed by trend_facts_part
+                         where part>=? and part<? limit 1 offset ?""", (*args[:2], size)).fetchone():
+        return None
+    # Find the edge using only the covering time index, including any incoming cursor.
+    where = " where " + " and ".join(bounds) if bounds else ""
+    edge = db.execute("select f.at,f.id from mes.trend_facts f indexed by trend_facts_at" + where
+                      + " order by f.at desc,f.id desc limit 1 offset ?", (*times, window - 1)).fetchone()
+    floor = " and (f.at,f.id)>=(?,?)" if edge else ""
+    rows = db.execute(
+        "select d.body from mes.trend_facts f indexed by trend_facts_at cross join mes.decisions d on d.id=f.id where "
+        + " and ".join(filters) + floor + " order by f.at desc,f.id desc limit ?",
+        (*args, *(edge or ()), size)).fetchall()
+    return rows if not edge or len(rows) == size else None
+
+
 @router.get("/decision-search", openapi_extra=policy("read"), response_model=DecisionSearchPage,
             responses={200: {"content": {"text/csv": {"schema": {"type": "string"}},
                                          "application/x-ndjson": {"schema": {"type": "string"}}}}})
@@ -890,6 +925,7 @@ def search_decisions(project_id: str, request: Request,
     if change is not None:
         filters.append("f.id in (select id from mes.notice_change_items where change=?)")
         args.append(change)
+    time_filter, time_arg = len(filters), len(args)
     for operator, bound in ((">=", lower), ("<", upper)):
         if bound is not None:
             filters.append("f.at " + operator + " ?")
@@ -912,8 +948,14 @@ def search_decisions(project_id: str, request: Request,
                 raise ApiV2Error(422, "invalid_cursor", "결정 ID를 확인하십시오.")
             filters.append("(f.at,f.id) < (?,?)")
             args.extend(cursor)
-        return [(item, body) for (body,) in db.execute(
-            "select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id where "
-            + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1)) if (item := readable(body))]
+        rows = None
+        if field == "part" and text and text.isascii():
+            rows = _part_page(db, filters, args, filters[time_filter:], args[time_arg:], limit + 1,
+                              HELD_WINDOW if verdict in ("재검", "합격") else PART_WINDOW)
+        if rows is None:
+            rows = db.execute(
+                "select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id where "
+                + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1))
+        return [(item, body) for (body,) in rows if (item := readable(body))]
 
     return decision_records.decision_answer(request, project, read, limit, format)

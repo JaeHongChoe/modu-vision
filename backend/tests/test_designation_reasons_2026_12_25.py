@@ -56,7 +56,7 @@ def test_a_miss_of_the_newest_evaluation_alone_asks_for_a_reason(candidate, monk
     assert before["candidate"]["missed"] == 0 and not before["reasonRequired"], before["warning"]
     evaluated_again(api, project, path, monkeypatch)
     preview = api.get(path + "/designation-preview").json()
-    assert preview["candidate"]["missed"] == 0
+    assert preview["candidate"]["missed"] == 2
     assert preview["passCriterion"]["regionEvaluation"]["missed"] == 2
     assert preview["warning"] == "missed_defects" and preview["reasonRequired"]
     refused = api.put(path + "/active", json={})

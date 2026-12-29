@@ -292,7 +292,7 @@ def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False, own
     db.create_function("stored_bad", 1, stored_values.bad_record, deterministic=True)
     damaged = """CASE WHEN id IN (SELECT id FROM mes.trend_line_reviews
                         UNION ALL SELECT run||'-'||photo FROM mes.trend_run_reviews WHERE pending)
-                       THEN stored_bad(body) ELSE 0 END"""
+                       THEN stored_bad(cast(body as blob)) ELSE 0 END"""
     # An older ledger may never have been opened for writing. Keep its read path read-only.
     held = "0"
     if db.execute("select 1 from mes.sqlite_master where name='restored_records'").fetchone():
@@ -472,7 +472,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                                   **({"secondCheckOn": True} if review_claims.checking(state) else {}),
                                   **({"lineSender": dict(id=sender, name=sender_name)} if sender else {}))
                 if restored:
-                    fields.update(reason="restored_pass_held", reasonText="복원 뒤 합격 통보를 보류했습니다. 부품과 판정 기록을 확인하십시오.")
+                    fields.update(reason="restored_pass_held", reasonText="복원 뒤 합격을 보류했습니다. 부품과 판정 기록을 확인하십시오.")
                 if damaged:
                     fields.update(reason=stored_values.UNREADABLE, reasonText=stored_values.MESSAGE)
                 yield row("line", did, **fields)

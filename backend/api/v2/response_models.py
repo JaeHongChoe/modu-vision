@@ -7,7 +7,7 @@ from backend.engine.oriented_geometry import RotatedBox
 from .access import EffectiveAccess
 from .designation import InspectionRefusal, PassCriterion, ValidationFacts
 from .evaluation_orientation import EvaluationOrientation, EvaluationRequired
-from .model_binding import EvaluationFilesNotice
+from .model_binding import CurrentEvaluation, EvaluationFilesNotice
 from .unstarted import StoppedProject
 from .evaluation_jobs import EvaluationPending  # noqa: F401  (output.EvaluationPending)
 from .inspection_contract import PatchCandidate
@@ -659,6 +659,7 @@ class CorrectionTarget(BaseModel):
 class ModelResultsResponse(Extensible):
     evaluationOrientation: EvaluationOrientation | None = None
     evaluationFiles: EvaluationFilesNotice | None = None
+    currentEvaluation: CurrentEvaluation | None = None
     evaluationRequired: EvaluationRequired | None = None
     """The stored figures in this answer do not describe inspection, whether or not a later re-evaluation has others."""
     pretrainedRequired: bool = False
@@ -871,6 +872,7 @@ class ModelResponse(BaseModel):
     """How this model would inspect now, without scoring its held-out photos."""
     testPhotoUses: list[Literal["comparison", "enhancement"]] | None = None
     """Known additional uses of the test cohort. Missing records do not prove the photos have never been seen."""
+    currentEvaluation: CurrentEvaluation | None = None
     evaluationRequired: EvaluationRequired | None = None
     """The stored evaluation did not measure what inspection judges. ``metrics`` then holds photo totals only."""
     recordedClassificationMode: Literal["sorting", "inspection"] | None = None
@@ -1042,6 +1044,8 @@ class RecordedMisses(BaseModel):
 
 
 class ManifestEvaluation(BaseModel):
+    passThreshold: float | None = None
+    failThreshold: float | None = None
     id: str
     modelId: str
     manifestDigest: str

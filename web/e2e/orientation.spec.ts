@@ -99,3 +99,30 @@ for (const scene of ['turned-checking', 'turned-learned', 'turned-photos']) {
     await expect(evidence.getByTestId('pass-progress')).toHaveCount(0);
   });
 }
+
+test('평가 사진이나 확정한 이름표가 달라지면 결과와 목록은 이전 수치를 보류한다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/result?fake=fast&record=changed-inputs');
+  await expect(page.getByTestId('evaluation-orientation')).toContainText(
+    '이전 평가 수치는 현재 검사 성능을 나타내지 않습니다.',
+  );
+  const history = page.getByTestId('previous-evaluation');
+  await expect(history).toContainText(/이전 평가 기록.*2026.*현재 검사 성능 아님/);
+  await expect(page.getByTestId('threshold-preview')).toContainText(
+    '학습 당시 사진과 이름표로 계산한 수치입니다.',
+  );
+  await page.goto('/p/recent-screw/operate/model?fake=fast&record=changed-inputs');
+  await expect(page.locator('#main').getByText('다시 평가 필요').first()).toBeVisible();
+  await expect(
+    page.locator('#main .metric-line').filter({ hasText: /(놓친 불량|정답|오분류) \d/ }),
+  ).toHaveCount(0);
+});
+
+test('평가 도중 모델을 교체하면 수치 대신 저장하지 않은 이유를 알린다', async ({ page }) => {
+  await page.goto('/p/recent-screw/result?fake=fast&record=evaluation-files-changed');
+  await expect(
+    page.getByText(/평가 중 모델 파일이 바뀌어 결과를 저장하지 않았습니다/),
+  ).toBeVisible();
+  await expect(page.locator('#main .facts li')).toHaveCount(0);
+});

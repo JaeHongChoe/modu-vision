@@ -95,7 +95,7 @@ def candidates(request, project, budget):
     else:
         labelled = [p for p in photos.values() if p.get("label")]
         if task == "anomaly":
-            for key, split in (assigned or anomaly.partitions(photos, splits.record(state))).items():
+            for key, split in (assigned or anomaly.partitions(photos, splits.record(state), state=state)).items():
                 photos[key]["split"] = split
         else:
             store.assign_splits(state)
@@ -108,7 +108,7 @@ def candidates(request, project, budget):
     else:
         val_labels = {p["label"] for p in validation}
     # A repeated part or duplicate photo must not support a claim about a new group.
-    if splits.divided_groups({pid: p for pid, p in photos.items() if splits.takes_part(task, p)}):
+    if splits.divided_groups({pid: p for pid, p in photos.items() if splits.takes_part(task, p)}, state):
         return []
     if len(val_labels) < 2 or not train:
         return []

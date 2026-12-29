@@ -24,7 +24,7 @@ from backend.engine.enhancement_runtime import LEARNED, Processor
 from backend.engine.enhancement_train import DEGRADATION_VERSION
 from backend.engine.process_isolation import session_isolation
 from backend.engine.runtime_deadline import _terminate_owned
-from . import routes, store
+from . import duplicate_labels, routes, store
 from .enhancement_options import EnhancementRecipe, ResolvedEnhancementRecipe, Strict, RestorationTraining
 from .errors import ApiV2Error
 from .response_models import CatalogueResponse, JobResponse, json_response
@@ -246,6 +246,8 @@ def split_pairs(project, state, opts):
         rows.append(dict(groupKeys=group_keys, highPhotoId=item.highPhotoId, lowPhotoId=item.lowPhotoId, seed=opts.seed + i,
                          highName=high["name"], lowName=low["name"] if low else None,
                          highSha256=high["sha256"], lowSha256=low["sha256"] if low else None,
+                         highPixels=duplicate_labels.picture(state, high),
+                         lowPixels=duplicate_labels.picture(state, low) if low else None,
                          high=str(store.photo_path(project, high)), low=str(store.photo_path(project, low)) if low else None))
     keys = sorted(groups)
     if len(keys) < 6:
@@ -483,7 +485,11 @@ def check_held_out(project, state, spec):
     rows = json.loads((root / "pairs.json").read_text(encoding="utf-8"))["pairs"]
     trained = {r[f"{side}Sha256"] for r in rows if r["split"] == "train" for side in ("high", "low")}
     trained_groups = {group for r in rows if r["split"] == "train" for group in r["groupKeys"]}
+    pixels = {duplicate_labels.picture(state, dict(pixelSha256=r.get(side + "Pixels")), r[side + "Sha256"])
+              for r in rows if r["split"] == "train" for side in ("high", "low")}
+    pixels.update(duplicate_labels.picture(state, p) for p in state["photos"].values() if p.get("sha256") in trained)
+    pixels.discard(None)
     if any(p.get("split") in ("val", "test") and
-           (p["sha256"] in trained or p.get("groupKey") in trained_groups)
+           (p["sha256"] in trained or p.get("groupKey") in trained_groups or duplicate_labels.picture(state, p) in pixels)
            for p in state["photos"].values()):
         raise ApiV2Error(422, "enhancement_split_overlap", "판정 검증·시험 사진을 복원 학습에 사용했습니다.")

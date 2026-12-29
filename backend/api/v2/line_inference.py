@@ -323,8 +323,10 @@ def evaluate(request, project, model_id, data, name):
 def _evaluate(request, project, model_id, data, name, keep):
     """``evaluate``, and a reject is written (``keep``) before anybody waits for it or has stopped waiting: as soon as the
     model has said it (``_rejected``), and again with what the comparison with earlier photos added."""
+    from . import evaluation_jobs
     _rejected.set(keep)
-    scored = evaluate(request, project, model_id, data, name)
+    with evaluation_jobs.for_line():
+        scored = evaluate(request, project, model_id, data, name)
     if keep is not None and line_answers.is_reject(scored):
         keep(scored)
     return scored
@@ -804,6 +806,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
                 item["policyVersion"] = inspection.carry.digest(policy)
             if criterion["rule"] == "held" or region_held:
                 reason = designation.held_reason(criterion) or inspection_region.CHANGED_REASON
+                field_evidence.hold_new_label(item.get("fieldAssignment"), reason)
                 item.update(verdict="재검", reasons=[reason])
                 if "fieldAssignment" in item:
                     item["fieldAssignment"]["automaticPass"] = False

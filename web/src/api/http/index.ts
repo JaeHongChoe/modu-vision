@@ -1554,7 +1554,15 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         | 'designatedUncompared'
         | 'unreadResults'
       >;
+      const { currentEvaluation, evaluationRequired, evaluationOrientation } = raw as Pick<
+        Results,
+        'currentEvaluation' | 'evaluationRequired' | 'evaluationOrientation'
+      >;
       const said = {
+        trainingEvaluatedAt: (raw as ServerEvaluation).evaluatedAt,
+        ...(currentEvaluation && { currentEvaluation }),
+        ...(evaluationRequired && { evaluationRequired }),
+        ...(evaluationOrientation && { evaluationOrientation }),
         ...(regionLostInTraining ? { regionLostInTraining } : {}),
         ...(designatedUncompared ? { designatedUncompared } : {}),
       };

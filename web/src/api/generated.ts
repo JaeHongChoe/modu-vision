@@ -964,6 +964,16 @@ export type CsvImport = {
   csv: string;
 };
 
+export type CurrentEvaluation = {
+  id: string;
+  evaluatedAt: string;
+  evaluated: number;
+  originalTotal: number;
+  metrics: {
+    [key: string]: number | null;
+  };
+};
+
 export type CurvePoint = {
   epoch: number;
   trainLoss?: number | null;
@@ -1625,7 +1635,8 @@ export type EvaluationFilesNotice = {
 };
 
 export type EvaluationOrientation = {
-  status: "affected" | "unknown" | "unaffected";
+  status: "affected" | "unknown" | "unaffected" | "inputs";
+  change?: "good" | "labels" | "gone" | "photos" | "region" | "criterion" | "unreadable" | null;
   photos: number;
   unread: number;
   canReevaluate: boolean;
@@ -1643,7 +1654,8 @@ export type EvaluationPending = {
 };
 
 export type EvaluationRequired = {
-  status: "affected" | "unknown";
+  status: "affected" | "unknown" | "inputs" | "files";
+  change?: "good" | "labels" | "gone" | "photos" | "region" | "criterion" | "unreadable" | null;
   photos: number;
   unread: number;
   canReevaluate: boolean;
@@ -2176,6 +2188,7 @@ export type HoldoutSize = {
 };
 
 export type HomeProject = {
+  currentEvaluation?: CurrentEvaluation | null;
   access: EffectiveAccess;
   projectId: string;
   name: string;
@@ -2300,6 +2313,7 @@ export type InspectionCopy = {
     [key: string]: number;
   };
   regionHeld?: number;
+  restoredHeld?: number;
 };
 
 export type InspectionDevice = {
@@ -3420,6 +3434,8 @@ export type MailServer = {
 };
 
 export type ManifestEvaluation = {
+  passThreshold?: number | null;
+  failThreshold?: number | null;
   id: string;
   modelId: string;
   manifestDigest: string;
@@ -3570,6 +3586,7 @@ export type ModelResponse = {
   inputFormatBlocked?: boolean;
   currentClassificationMode?: "sorting" | "inspection" | null;
   testPhotoUses?: Array<"comparison" | "enhancement"> | null;
+  currentEvaluation?: CurrentEvaluation | null;
   evaluationRequired?: EvaluationRequired | null;
   recordedClassificationMode?: "sorting" | "inspection" | null;
   pretrainedWeights?: PretrainedWeights | null;
@@ -3610,6 +3627,7 @@ export type ModelResponse = {
 export type ModelResultsResponse = {
   evaluationOrientation?: EvaluationOrientation | null;
   evaluationFiles?: EvaluationFilesNotice | null;
+  currentEvaluation?: CurrentEvaluation | null;
   evaluationRequired?: EvaluationRequired | null;
   pretrainedRequired?: boolean;
   inspectionRefusal?: InspectionRefusal | null;

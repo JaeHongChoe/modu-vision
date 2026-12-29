@@ -215,7 +215,8 @@
 .unjudged-names {
   columns: 16rem;
   margin: 0;
-  padding-left: 3.5rem;
+  padding-left: 0;
+  list-style: none;
   font-variant-numeric: tabular-nums;
 }
 .unjudged-names li {

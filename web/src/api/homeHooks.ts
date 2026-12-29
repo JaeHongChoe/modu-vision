@@ -61,7 +61,15 @@ export const passHold = (held: PassHolds, projectId: string): boolean | null =>
 export interface HomeState {
   entries: ReviewEntry[];
   /** 프로젝트별 다음 할 일. 서버 요약이 있을 때만 있다 */
-  next: Map<string, { action: NextAction; latestRunId: string | null; trial?: boolean }>;
+  next: Map<
+    string,
+    {
+      action: NextAction;
+      latestRunId: string | null;
+      trial?: boolean;
+      currentEvaluation?: HomeProject['currentEvaluation'];
+    }
+  >;
   held: PassHolds;
   rejectStops: Pick<HomeProject, 'projectId' | 'name'>[];
   losses: HomeProject[];
@@ -229,6 +237,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       const nextRun = item.nextAction === 'review_inspection' ? review : item.latestRun;
       next.set(item.projectId, {
         action: item.nextAction,
+        ...(item.currentEvaluation && { currentEvaluation: item.currentEvaluation }),
         latestRunId: nextRun?.id ?? item.reviewRunId ?? null,
         trial: Boolean(nextRun?.trial),
       });

@@ -402,9 +402,11 @@ def evaluation_summary(raw):
     if raw.get("task") in ("text_reading", "image_enhancement") or raw.get("restorationMetrics"):
         return out
     facts = raw.get("evaluationFacts")
+    latest = raw.get("currentEvaluation") or {}
+    if isinstance(latest, dict) and isinstance(latest.get("metrics"), dict):
+        out.pop("mistakeCount", None)
+        facts = dict(latest["metrics"], split="test")
     out["evaluationFacts"] = None
-    if not isinstance(facts, dict):
-        return out
     notice = raw.get("evaluationOrientation") or {}
     if learned := notice.get("training"):
         # The figures below may stand. The model learned from turned photos all the same: only a new training helps.
@@ -415,6 +417,8 @@ def evaluation_summary(raw):
         out.pop("mistakeCount", None)
         out["reevaluationRequired"] = {key: again[key] for key in (
             "status", "photos", "unread", "canReevaluate", "checking", "reevaluatedAt") if again.get(key) is not None}
+        return out
+    if not isinstance(facts, dict):
         return out
     defects, missed, total = (facts.get(key) for key in ("defects", "missed", "total"))
     if type(defects) is not int or type(missed) is not int or defects <= 0 or not 0 <= missed <= defects:
@@ -1270,6 +1274,8 @@ class Runtime:
                 result["runId"] = run_id
                 result["processed"] = operation["inspection"]["processed"]
                 result["copiedCount"] = sum(raw["copied"].values())
+                if raw.get("restoredHeld"):   # copied as re-checks: they wait for a person after a restore
+                    result["restoredHeld"] = raw["restoredHeld"]
             if name == "confirm_line":
                 result["undone"] = body["verdict"] is None
             elif name in decision_preview.DECISIONS or name == "inspection_results":

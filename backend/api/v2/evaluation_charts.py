@@ -298,7 +298,7 @@ def charts(request, project, model_id):
     # The photo pages are not read: the labels that name the normal class are the recorded ones and those in use.
     state = store.without_photos(state, counts)
     photos = _Photos(project, model_id, entry)
-    again = evaluation_orientation.required(project, model_id, entry)
+    again = evaluation_orientation.direction_required(project, model_id, entry)
     if again:
         preview, missing = None, "evaluation_not_upright"
     elif project["task"] == "classification":

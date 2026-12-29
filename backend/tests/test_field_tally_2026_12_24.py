@@ -417,7 +417,7 @@ COUNTED = frozenset((
     "deleted_inspection_reject", "carried_pass_ended", "settlement_open", "region_defect", "source_decision_waiting",
     "decision_undone", "first_answer_unknown", "legacy_history", "record_behind", "record_unmatched", "record_damaged",
     "inspection_unavailable", "unlinked_reject", "unverified_source", "operator_decision", "timeout", "sorted_by_model",
-    "no_verdict", "second_check_pending", "OK", "NG", "REVIEW"))
+    "no_verdict", "second_check_pending", "restored_pass_held", "OK", "NG", "REVIEW"))
 
 
 def test_every_reason_code_has_its_place_in_the_count():

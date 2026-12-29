@@ -50,6 +50,7 @@ class FieldNotice(BaseModel):
 
 
 class HomeProject(BaseModel):
+    currentEvaluation: model_binding.CurrentEvaluation | None = None
     access: access.EffectiveAccess
     projectId: str
     name: str
@@ -184,8 +185,10 @@ def model_action(project, state, model_id, designated, latest, last_inspected=No
     job = state["jobs"][model_id]
     if model_description.unreadable(project, model_id) or job.get("inputFormatBlocked") and not designated:
         return "retrain_model"
-    from . import model_binding, stored_results
-    if "training" in stored_results.unread(project, model_id, job) or model_binding.other_files(project, model_id, job):
+    from . import model_binding, model_manifests, stored_results
+    latest_test = model_binding.current_evaluation(project, model_id, job, state)
+    if ("training" in stored_results.unread(project, model_id, job) or not latest_test and (
+            model_binding.other_files(project, model_id, job) or model_manifests.inputs_changed(state, job))):
         return "review_model"
     required = needs_pretrained_file(project, model_id)
     retrain = should_retrain(project, model_id, approval_missing=required, state=state)
@@ -328,7 +331,8 @@ def summarize(project, actor=None):
         loss = ledger_mark.read(store.v2_dir(project)).get("loss")
         why = {folder["reason"] for folder in (live_copies.open_questions(project) or {"folders": ()})["folders"]}
         hold = next((reason for reason in ("unconfirmed", "missing", "other") if reason in why), None)
-    return dict(ledgerLoss=loss, copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
+    fresh = model_binding.current_evaluation(project, model_id, state["jobs"][model_id], state) if model_id else None
+    return dict(**({"currentEvaluation": fresh} if fresh else {}), ledgerLoss=loss, copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
                 trialReviewCount=trials, automaticPassHeld=held, automaticPassUnknown=unknown, automaticRejectHeld=reject_held,
                 passCriterion=criterion or None, passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,

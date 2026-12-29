@@ -182,7 +182,7 @@ def _reentry(raw):
 def _config(raw):
     config = Read(raw)
     config.child("storedPassFacts", evaluation)
-    config.fields(("driftHeld", "verified", "dense"), _boolean)
+    config.fields(("driftHeld", "verified", "dense", "storedPassRegion"), _boolean)
     config.fields(("missRateTarget", "reviewThreshold"), _number)
     return config
 

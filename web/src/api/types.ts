@@ -6,6 +6,7 @@ import type { fieldService } from './field';
 import type { SmartTools } from './smart';
 import type { LabelDraftsApi } from './labelDrafts';
 import type {
+  CurrentEvaluation,
   EvaluationCharts,
   EvaluationFilesNotice,
   EvaluationOrientation,
@@ -564,6 +565,7 @@ export interface TimeLeft {
 export type JobStatus = 'running' | 'stopping' | 'done' | 'cancelled' | 'failed';
 
 export interface TrainingJob {
+  secondStart?: boolean;
   /** 서버의 학습 작업 번호입니다. 후보·곡선 기록과 연결할 때 씁니다. */
   sourceId?: string;
   createdBy?: string;
@@ -754,6 +756,8 @@ export interface Results {
   /** 저장한 평가가 지금의 모델 파일로 한 것인지 확인되지 않을 때만 있다. */
   evaluationFiles?: EvaluationFilesNotice | null;
   /** 저장된 평가의 수치가 검사 성능이 아니다. 다시 평가해 위 안내가 없어진 뒤에도 남는다. */
+  trainingEvaluatedAt?: string | null;
+  currentEvaluation?: CurrentEvaluation | null;
   evaluationRequired?: EvaluationRequired | null;
   /** 평가를 읽은 모델과 당시의 운영 여부. 별도로 읽은 목록과 일치해야 함께 표시한다. */
   selection?: InspectionChoice;
@@ -939,6 +943,8 @@ export type ExclusionReason = 'removed' | 'replaced' | 'unlabelled' | 'processin
 
 /** 현재 이름표로 다시 평가한 기록 한 건 (학습 당시 결과는 그대로 남는다) */
 export interface Reevaluation {
+  passThreshold?: number | null;
+  failThreshold?: number | null;
   id: string;
   modelId: string;
   /** Unix 초 */

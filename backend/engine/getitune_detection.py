@@ -220,32 +220,72 @@ class Detector:
         def have():
             if beside():
                 return evaluation_jobs.kept(self.project, self.root.name, cutoff)
+            if files and not own:
+                # The bound counts already say which cutoff was measured. A
+                # different one requires a new measurement, never that file.
+                recorded = model_binding.recorded(store.metadata(self.project)[0], self.root.name)
+                small = (recorded or {}).get("thresholdEvaluation")
+                if small and small.get("confidenceThreshold") != cutoff:
+                    return None
             saved = self._read_evaluation(cutoff)
             if saved and (own or self._usable(saved, shown=True)):
                 return saved
             return None
 
+        managed = self.project.get("id") and (store.v2_dir(self.project) / "catalog.sqlite").is_file()
+
         def make():
-            detector, noted = self, None
-            if beside():
-                noted = evaluation_jobs.basis(self.project, self.root.name)
-                detector = Detector(self.project, self.root.name)   # its files are read after ``noted``
+            detector = self
+            if files and self.files is None:
+                model_files.bind(detector, files)
+
+            def basis():
+                # The training worker has no catalogue entry yet.
+                return (evaluation_jobs.basis(self.project, self.root.name) if managed
+                        else self.identity())
+
+            noted = basis()
+            identity = self.identity()
+
+            def measure():
                 result = detector.evaluate(cutoff)
+                if (not noted or noted != basis()
+                        or not model_files.same(identity, self.identity())
+                        or files and not model_binding.matches(self.project, self.root.name, files.digest)):
+                    raise model_files.changed_during_evaluation()
+                return dict(result, measuredWith=identity)
+
+            def publish(result):
+                if managed:
+                    from backend.api.v2.stored_results import publish_detector
+                    publish_detector(self.project, self.root.name, self.meta, result)
+                return result
+
+            if beside():
+                detector = Detector(self.project, self.root.name)   # its files are read after ``noted``
+                result = measure()
                 if not own:
                     self._write(path, result, None, lambda: None)
                 evaluation_jobs.keep(self.project, self.root.name, cutoff, result, noted)
-                return result
+                return publish(result)
             with model_files.measuring(self.root, path.name) if own else nullcontext(lambda: None) as written:
-                return self._write(path, detector.evaluate(cutoff), own, written)
+                result = self._write(path, measure(), own, written)
+            return publish(result)
 
         def job():
             """The results of a project with a threshold of its own read two evaluations. One job makes both."""
             for each in cutoffs:
                 self.saved_evaluation(each)
 
+        if not managed:
+            return have() or make()
         setting = store.metadata(self.project)[0].get("review_threshold")
         cutoffs = sorted({cutoff, detection_threshold(self.meta), detection_threshold(self.meta, setting)})
-        return evaluation_jobs.evaluated(self.project, self.root.name, tuple(cutoffs), have, make, job=job)
+        result = evaluation_jobs.evaluated(self.project, self.root.name, cutoff, have, make, job=job,
+                                           together=tuple(cutoffs))
+        if files and not own:
+            return model_binding.threshold_evaluation(self.project, self.root.name, cutoff, self, files) or result
+        return result
 
     def _write(self, path, result, own, written):
         """``own``: another reader may have finished the same evaluation first, and that one is kept."""
@@ -255,21 +295,22 @@ class Detector:
                 json.dump(result, stream, ensure_ascii=False)
             if own:
                 try:
-                    os.link(temporary, path)  # another reader may have finished the same evaluation first: keep that one
-                    written()
+                    written(lambda: os.link(temporary, path))
                     return result
                 except FileExistsError:
                     if saved := self._read_evaluation(result["confidenceThreshold"]):
                         return saved
                 except OSError:
                     pass  # a file system without links
-            os.replace(temporary, path)
-            written()
+            if own:
+                written(lambda: os.replace(temporary, path))
+            else:
+                os.replace(temporary, path)
         finally:
             Path(temporary).unlink(missing_ok=True)
         from backend.api.v2 import model_binding
         if not own:
-            model_binding.note_measurement(self.project, self.root.name, _digest(result))
+            model_binding.note_measurement(self.project, self.root.name, _digest(result), result)
         if getattr(self, "project", None):
             # The next cut-off replaces this file. What it shows a model would have passed is recorded first.
             from backend.api.v2 import missed_evidence

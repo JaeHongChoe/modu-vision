@@ -231,7 +231,7 @@ def forecast(request, project, model_id, seen=None):
     from .report_tables import model_rows
     state = store.read_state(project)  # the label helpers read the photo table
     percent = max(state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT), review_claims.percent(state))
-    result, model_state, _, applied, rows, known = model_rows(request, project, model_id)
+    result, model_state, entry, applied, rows, known = model_rows(request, project, model_id)
     held = applied.get("automaticPassSuspended") is not False
     split = result.get("split") or (rows[0].get("split") if rows else None)
     out = dict(modelId=model_id, held=held, auditPercent=percent, fastest=[])
@@ -261,13 +261,33 @@ def forecast(request, project, model_id, seen=None):
             return out
         rows = [dict(row, verdict="REVIEW") if row["verdict"] == "OK" else row for row in rows]
         gate = dict(gate, reviewAllNormal=True)
-    if project["task"] == "detection":
+    latest = result.get("currentEvaluation")
+    again = result.get("evaluationRequired")
+    if latest:
+        # Only the measured workload at this criterion. The model still needs training for automatic pass.
+        item = next((item for item in entry.get("evaluations", ()) if item["id"] == latest["id"]), {})
+        rows = (item.get("metrics") or {}).get("photos") or []
+        known = bool(rows and len(rows) == latest["evaluated"]
+                     and all(row.get("verdict") in ("OK", "NG", "REVIEW") for row in rows))
+        split, held = "test", True
+        out["held"] = True
+        if seen is not None:
+            seen["split"] = split
+    elif project["task"] == "detection":
         from .localization_gate import incomplete
         if incomplete(result) or any(row.get("truncated") for row in rows):
             return dict(out, held=True)
-    if again := evaluation_orientation.required(project, model_id):
-        out.update(held=True, evaluationOrientation=again)
-        known = False
+    if not latest:
+        again = again or evaluation_orientation.required(project, model_id, state=state)
+        # Corrections alone cannot change a routing decision. Do not reuse the old truth breakdown.
+        if (again and again.get("change") == "labels"
+                and (result.get("evaluationFiles") or {}).get("status") in (None, "noted")
+                and not evaluation_orientation.direction_required(project, model_id, entry)):
+            rows = [dict(row, defective=None) for row in rows]
+            held = out["held"] = True
+        elif again:
+            out.update(held=True, evaluationOrientation=again)
+            known = False
     if learned := evaluation_orientation.training(project, model_id):
         out.update(held=True, trainingOrientation=learned)
         held = True
@@ -275,7 +295,8 @@ def forecast(request, project, model_id, seen=None):
     if mismatch or applied.get("regionHold"):
         out.update(regionMismatch=mismatch, regionEvaluation=applied.get("regionEvaluation"),
                    regionHold=applied.get("regionHold"))
-        known = False
+        if not latest:
+            known = False
     reject_held = bool(known and rows and calibration.project_reject_hold(project, state, model_id))
     if seen is not None:
         seen.update(rows=rows, known=known, rejectHeld=reject_held)

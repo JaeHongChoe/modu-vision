@@ -73,7 +73,7 @@ def duplicate_frames(db):
     if not db.execute("select 1 from sqlite_master where name='watch_frames'").fetchone():
         return None
     length, alert = db.execute("select consecutive, last_alert from watch_frames").fetchone()
-    skipped = db.execute("select coalesce(max(id),0) from watch_skips").fetchone()[0]
+    skipped = db.execute("select count(*) from watch_skips").fetchone()[0]   # the numbers jump after a restore (``_frame``)
     recent = db.execute("select name from watch_skips order by id desc limit 5").fetchall()
     return dict(skipped=skipped, consecutive=length, lastAlertAt=alert, recentNames=[row[0] for row in recent])
 
@@ -456,7 +456,8 @@ def _frame(root, db, name, digest, seen, now, record_skip):
         return False
     number, = db.execute("select coalesce(max(id),0)+1 from watch_skips").fetchone()
     if _with_ledger(db):
-        number = record_recovery.free_skip(db, root.name, number)
+        # The original server can have given the next numbers of this inspection to other files since the backup.
+        number = record_recovery.free_skip(db, root.name, max(number, restored_passes.first_photo(db, root.name)))
     db.execute("insert into watch_skips(id,name,original_pid,at,seen) values(?,?,?,?,?)", (number, name, original[0], at, seen))
     if record_skip is not None:
         record_skip(number, name, digest, at, length == 3, seen)

@@ -110,8 +110,7 @@ def evaluate(root, recipe, cancelled, validation_only=False):
     with measuring(root, target) as written:
         rows = _rows(root, recipe, cancelled, validation_only)
         if rows is not None:
-            (root / target).write_text(json.dumps(rows), encoding="utf-8")
-            written()
+            written(lambda: (root / target).write_text(json.dumps(rows), encoding="utf-8"))
 
 
 def _rows(root, recipe, cancelled, validation_only):

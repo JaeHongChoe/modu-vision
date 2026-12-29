@@ -794,15 +794,16 @@ def test_forecast_reject_sample_is_the_inspection_draw_photo_by_photo(server, mo
 
 
 
-def test_forecast_never_proposes_shortcuts_past_an_unresolved_stop(monkeypatch):
+def test_forecast_never_proposes_shortcuts_past_an_unresolved_stop(monkeypatch, tmp_path):
     from backend.api.v2 import designation, field_evidence, report_tables, routing_forecast, store
 
+    project = {"task": "detection", "project_dir": str(tmp_path)}
+    monkeypatch.setattr(store, "job_entry", lambda _, model: dict(id=model, kind="training"))
     applied = {"automaticPassSuspended": True}
     monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, None, applied, [], False))
     monkeypatch.setattr(store, "read_state", lambda *_: {})
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: None)
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {})
-    project = {"task": "detection"}
     assert routing_forecast.forecast(None, project, "model")["fastest"] == ["add_defects_and_retrain"]
     for reason in field_evidence.MODEL_STOPS:
         applied["fieldReason"] = reason
@@ -816,9 +817,11 @@ def test_forecast_never_proposes_shortcuts_past_an_unresolved_stop(monkeypatch):
     assert estimate.held and estimate.holdReason == "rotated_pass_not_offered" and not estimate.fastest
 
 
-def test_forecast_of_a_previous_model_requires_new_confirmation_and_respects_existing_stops(monkeypatch):
+def test_forecast_of_a_previous_model_requires_new_confirmation_and_respects_existing_stops(monkeypatch, tmp_path):
     from backend.api.v2 import designation, field_evidence, report_tables, routing_forecast, store
 
+    project = {"task": "detection", "project_dir": str(tmp_path)}
+    monkeypatch.setattr(store, "job_entry", lambda _, model: dict(id=model, kind="training"))
     applied = {"automaticPassSuspended": False}
     state = {"activeModelId": "new", "designationHistory": [{"modelId": "old"}, {"modelId": "new"}]}
     rows = [{"verdict": "OK", "defective": False}, {"verdict": "NG", "defective": True}]
@@ -828,11 +831,11 @@ def test_forecast_of_a_previous_model_requires_new_confirmation_and_respects_exi
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {})
     monkeypatch.setattr(routing_forecast, "daily_volume", lambda *_: None)
     monkeypatch.setattr("backend.api.v2.calibration.project_reject_hold", lambda *_: False)
-    current = routing_forecast.forecast(None, {"task": "detection"}, "new")
+    current = routing_forecast.forecast(None, project, "new")
     assert not current["held"] and current["evaluation"]["passed"] == 1
     for reason in (None, *field_evidence.MODEL_STOPS):
         applied["fieldReason"] = reason
-        estimate = routing_forecast.forecast(None, {"task": "detection"}, "old")
+        estimate = routing_forecast.forecast(None, project, "old")
         assert estimate["held"] and estimate["holdReason"] == (reason or field_evidence.REENTRY_REASON)
         assert estimate["evaluation"]["passed"] == 0 and estimate["evaluation"]["review"] == 1
         assert estimate["evaluation"]["rejected"] == 1

@@ -341,12 +341,8 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await operator.goto(`/p/${id}/operate`);
   await expect(operator.getByText(/현재 검사 영역으로 평가하기 전에는/).first()).toBeVisible();
   await expect(operator.getByText(/학습 당시의 저장 평가는 현재 검사 영역/)).toBeVisible();
-  // 분류는 같은 평가의 '불량을 양품으로 오분류' 수를 저장 평가 앞에 보인다.
-  await expect(
-    operator.getByText(
-      /학습 당시 검사 영역 · (불량을 양품으로 오분류 [^·]+ · )?저장 평가 · 비교한 불량 사진/,
-    ),
-  ).toBeVisible();
+  // 이전 영역에서 센 수는 현재 영역의 조건 옆에 놓지 않는다.
+  await expect(operator.getByText(/저장 평가 · 비교한 불량 사진/)).toHaveCount(0);
   await expect(operator.getByText(/현장에서 확인한 불량 부품이 아직 없습니다/)).toBeVisible();
   await expect(operator.getByText(/현장에서 확인한 불량 부품이 아직 없습니다/)).not.toContainText(
     '미측정입니다. ·',
@@ -362,13 +358,13 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
     operator.getByRole('checkbox', { name: /기준 미충족 시 자동 합격 예외 허용/ }),
   ).toHaveCount(0);
   await operator.close();
-  await expect(estimate).toContainText('예측 보류');
-  await expect(estimate).toContainText('학습 때와 검사 영역이 다릅니다.');
+  await expect(estimate).toContainText('다시 평가 필요');
+  await expect(estimate).toContainText('평가한 뒤 검사 영역이 바뀌었습니다.');
   await expect(estimate).not.toContainText('1,000장 중');
-  await expect(exported.getByRole('link', { name: '검사 영역과 평가 상태 확인' })).toHaveAttribute(
-    'href',
-    `/p/${id}/settings/region`,
-  );
+  // 이 화면에서 바로 다시 평가한다. 검사 영역 설정으로 보내는 링크는 이 상태에 두지 않는다.
+  const again = exported.getByTestId('evaluation-orientation');
+  await expect(again).toContainText('평가한 뒤 검사 영역이 바뀌었습니다.');
+  await expect(again.getByRole('button', { name: '현재 이름표로 다시 평가' })).toBeEnabled();
   await exported.goto(`/p/${id}/operate/model/package`);
   await exported.getByRole('button', { name: '패키지 만들기' }).click();
   await expect(exported.locator('.package-ready')).toContainText(

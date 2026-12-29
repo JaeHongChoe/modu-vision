@@ -486,3 +486,45 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
   );
   await popup.close();
 });
+
+test('이름표를 고친 뒤에도 재평가 전후에 판정 기준을 저장한다', async ({ page }) => {
+  const id = (await seed(false, true)).classification;
+  await page.goto(`/p/${id}/result`);
+  await page
+    .locator('.wrong-group.falseAlarm')
+    .getByRole('button', { name: '이름표 바꾸기' })
+    .first()
+    .click();
+  const notice = page.getByTestId('evaluation-orientation');
+  await expect(notice).toBeVisible();
+  const panel = card(page);
+  const save = async () => {
+    const slider = panel.getByRole('slider', { name: '판정 기준' });
+    await expect(slider).toBeEnabled();
+    await expect(panel).toContainText('학습 당시 사진과 이름표로 계산한 수치입니다.');
+    await slider.press('ArrowRight');
+    await panel.getByRole('button', { name: '판정 기준 저장…' }).click();
+    const saved = page.waitForResponse(
+      (r) => r.request().method() === 'PATCH' && r.url().endsWith('/projects/' + id),
+    );
+    await page.getByRole('alertdialog').getByRole('button', { name: '저장', exact: true }).click();
+    expect((await saved).ok()).toBe(true);
+    await expect(slider).toBeEnabled();
+  };
+  await save();
+  await notice.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+  await expect(page.getByTestId('current-evaluation')).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  if (process.env.MV_CAPTURE_DIR) {
+    for (const width of [1366, 1920]) {
+      await page.setViewportSize({ width, height: width === 1366 ? 768 : 1080 });
+      await panel.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 78));
+      await page.screenshot({ path: `${process.env.MV_CAPTURE_DIR}/threshold-${width}.png` });
+    }
+  }
+  await save();
+  await expect(notice).toContainText('다시 평가한 뒤 판정 기준이 바뀌었습니다.');
+  await expect(page.getByTestId('current-evaluation')).toHaveCount(0);
+  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
+  await expect(page.locator('.record-history > summary').first()).toContainText('평가 당시 합격선');
+});

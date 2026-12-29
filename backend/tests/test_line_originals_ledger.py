@@ -371,7 +371,7 @@ def passing_at_backup(line, number):
 
     line.monkeypatch.setattr(designation, "pass_criterion", lambda *_, **__: dict(
         rule="stored_evaluation", reason=None, minimumDefects=0, facts=None, ruleRevision=0,
-        exceptionEnabled=False, exceptionReason=None))
+        certification=dict(met=True, cohort="test", reason=None), exceptionEnabled=False, exceptionReason=None))
     item = line.passed(png(number))
     state = store.metadata(line.project)[0]
     rewrite(line, item, lineKey=dict(id=line.key_id), normalRevision=state.get("normalRevision", 0),

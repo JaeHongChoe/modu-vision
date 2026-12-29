@@ -1,3 +1,4 @@
+import { record } from '../messages.record';
 import { useRemovalHolds } from '../api/lifecycleHooks';
 import { FEW_PHOTOS } from '../domain/resultOutcome';
 import { readingHolds, removalWarning } from '../messages.lifecycle';
@@ -837,6 +838,12 @@ function ResumeBlock({
                           </PassFlag>
                         )}
                       </span>
+                      {next.get(r.id)?.currentEvaluation && (
+                        <span className="small">
+                          <br />
+                          {record.currentEvaluation(next.get(r.id)!.currentEvaluation!)}
+                        </span>
+                      )}
                       {fewPhotos(r) && <span className="small warn-text">{fewPhotos(r)}</span>}
                     </span>
                     <span

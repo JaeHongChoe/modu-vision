@@ -104,7 +104,8 @@ def fraction_of(view):
     epoch = max(0, view.get("epoch") or 0)
     steps = view.get("steps") or 0
     inside = min(1.0, max(0.0, (view.get("step") or 0) / steps)) if steps and epoch < epochs else 0.0
-    return min(1.0, (epoch + inside) / epochs)
+    # Until a round can be kept, allow for another full start.
+    return min(1.0, (epoch + inside) / epochs) / (2 if view.get("engineStage") == "scratch_first" else 1)
 
 
 def paced_remaining(first, latest, now):
@@ -130,6 +131,10 @@ def training(view, history_seconds=None, key=None, now=None, *, single_pass=Fals
         return dict(elapsedSeconds=elapsed, remainingSeconds=None, basis="stopping")
     if state == "queued":
         return dict(elapsedSeconds=elapsed, remainingSeconds=None, basis="estimating")
+    if view.get("engineStage") == "scratch_first":
+        return dict(elapsedSeconds=elapsed, remainingSeconds=None, basis="estimating")
+    if view.get("engineStage") == "scratch_second":
+        history_seconds = None  # ordinary trainings cannot time the second start
     if single_pass and state == "running":
         return dict(elapsedSeconds=elapsed, remainingSeconds=None, basis="finishing" if stage == "finishing" else "unmeasured")
     if stage == "finishing":

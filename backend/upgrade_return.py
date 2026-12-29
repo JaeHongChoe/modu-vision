@@ -1081,6 +1081,8 @@ LEDGER_LABEL = "이전 데이터의 판정 기록"
 
 
 def _ledger_name(project):
+    if project == restore_notices.TOP:
+        return "line-decisions.sqlite"
     return f"projects/{project}/v2/line-decisions.sqlite"
 
 
@@ -1111,6 +1113,16 @@ def _broken(kept, counts):
             found[name] = dict(refuse=False, why="파일이 손상됨")
         elif there < kept_then:
             found[name] = dict(refuse=True, why=f"판정 기록 {kept_then:,}건 중 {there:,}건만 있음")
+    # The ledger that only an early version left directly in the data folder. No project reads it, so nobody is refused over
+    # it; a return that takes it along says that it is damaged, and writes nothing into it (``restore_notices``).
+    top = kept / _ledger_name(restore_notices.TOP)
+    if top.is_file() and not top.is_symlink():
+        try:
+            sound = _sound(top)
+        except (sqlite3.Error, OSError):
+            sound = False
+        if not sound:
+            found[restore_notices.TOP] = dict(refuse=False, why="파일이 손상됨")
     return found
 
 
@@ -1374,7 +1386,7 @@ def losses(data, broken=None, started=True):
                         _Losses(rows, project.name, title, since), broken.get(project.name), copies_only=not started)
         told.add(project.name)
     for name in sorted(broken.keys() - told):   # deleted since, so nothing else names it
-        _Losses(rows, name, upgrade_changes._title(kept / "projects" / name)).unread(
+        _Losses(rows, name, name and upgrade_changes._title(kept / "projects" / name)).unread(
             LEDGER_LABEL, broken[name]["why"], _ledger_name(name))
     rows = _look_at_copies(data, rows)
     if not started:
@@ -1463,6 +1475,7 @@ def _left_to_do(rows, damaged=()):
     """What a person has to do about the copies after a return, in one line: the lists are long, and the line that asks for
     it stands above them (``deploy/upgrade`` prints this one last)."""
     stays, gone, _ = map(len, _by_place(rows))
+    damaged = [name for name in damaged if name != restore_notices.TOP]   # that one no line waits for (``_damaged_text``)
     asked = [*([f"{PASS} 폴더에 그대로 남은 사본 {stays:,}장을 빼십시오."] if stays else []),
              *([f"{PASS} 폴더에 없는 사본 {gone:,}장의 부품을 찾아 확인하십시오."] if gone else []),
              *([f"손상된 판정 기록 파일 {len(damaged):,}개를 복원하십시오."] if damaged else [])]
@@ -1729,9 +1742,16 @@ def _end_sessions(data):
 def _damaged_text(damaged, archive):
     if not damaged:
         return []
-    return ["되돌린 판정 기록 파일이 손상되어 있습니다. 이 프로젝트의 합격은 확인할 수 없으므로, 라인 입력을 열기 전에 파일을 "
-            f"복원하십시오. 업그레이드 전 백업에 온전한 파일이 있는지 확인하십시오: {archive}",
-            *(f"- {_ledger_name(name)} · {facts['why']}" for name, facts in damaged.items())]
+    def files(names):
+        return [f"- {_ledger_name(name)} · {damaged[name]['why']}" for name in names]
+    projects = [name for name in damaged if name != restore_notices.TOP]
+    lines = ["되돌린 판정 기록 파일이 손상되어 있습니다. 이 프로젝트의 합격은 확인할 수 없으므로, 라인 입력을 열기 전에 파일을 "
+             f"복원하십시오. 업그레이드 전 백업에 온전한 파일이 있는지 확인하십시오: {archive}", *files(projects)] if projects else []
+    if restore_notices.TOP in damaged:
+        lines += ["초기 버전이 데이터 폴더에 바로 남긴 판정 기록 파일이 손상되어 있습니다. 어느 프로젝트의 판정에도 쓰지 않는 파일이어서 "
+                  f"되돌리기는 끝났습니다. 온전한 파일이 필요하면 업그레이드 전 백업을 확인하십시오: {archive}",
+                  *files([restore_notices.TOP])]
+    return lines
 
 
 def _by_backup(data, checkout, archive):

@@ -457,6 +457,8 @@ export interface InspectionCopy {
   copied?: Record<string, number>;
   /** 판정한 뒤 검사 영역이 바뀌었거나 가린 곳이 있어 합격 대신 재검 폴더에 넣은 사진 수 */
   regionHeld?: number;
+  /** 복원한 뒤 사람이 다시 판정하지 않아 합격이나 종류 대신 재검 폴더에 넣은 사진 수 */
+  restoredHeld?: number;
 }
 
 export const isActiveRun = (s: InspectionState): boolean =>

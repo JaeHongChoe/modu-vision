@@ -64,7 +64,7 @@ def _training_ids(project, state):
         assigned = apply_split(project, state, **stored)
     else:
         assigned = splits.assign(project["task"], state["photos"], splits.record(state),
-                                 sticky=project["task"] == "classification")
+                                 sticky=project["task"] == "classification", state=state)
 
     return {pid for pid, split in assigned.items() if split == "train"} - previous_held
 
