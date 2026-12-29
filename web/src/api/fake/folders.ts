@@ -41,6 +41,7 @@ export const fakeInputs = (names: readonly string[], outputs: readonly string[],
 export const withOwnOutput = (run: InspectionRun, outputs: readonly string[]): InspectionRun => ({
   ...run,
   ownOutput: run.folder !== null && outputs.includes(run.folder) ? run.folder : null,
+  ownOutputMark: run.folder !== null && outputs.includes(run.folder) ? run.folder : null,
 });
 
 export function createFakeFolders(speedUp: number): FolderApi {

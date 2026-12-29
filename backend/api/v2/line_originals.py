@@ -226,7 +226,16 @@ class _Writer:
         """The caller holds ``changed``. What waits must not stay in memory only because the thread has ended."""
         if self.jobs and (self.thread is None or not self.thread.is_alive()):
             self.thread = threading.Thread(target=self.run, name="LineOriginals", daemon=True)
-            self.thread.start()
+            try:
+                self.thread.start()
+            except RuntimeError:
+                self.thread = None
+                while self.jobs:
+                    _, identifier, digest, at, group, home = self.jobs.popleft()
+                    self.refuse(home, identifier, at, group, "write_failed", digest)
+                self.waiting.clear()
+                self.bytes = 0
+                self.changed.notify_all()
 
     def refuse(self, home, identifier, at, group, reason, digest):
         """The caller holds ``changed``."""

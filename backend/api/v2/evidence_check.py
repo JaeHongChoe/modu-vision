@@ -311,6 +311,16 @@ def start(directory, rules, stop):
     return job
 
 
+def launch(directory, make):
+    """Start another thread that works like ``Proof`` on this ledger (``field_reviews.Recount``). ``make``: of what ends it."""
+    from . import decision_records
+    app = _apps.get(directory.parent.parent)
+    job = make(app.state.inspection_shutdown.is_set if app else None)
+    job.start()
+    if app:
+        decision_records.background(app, job)
+
+
 class Proof(threading.Thread):
     failure = None
 
@@ -414,7 +424,7 @@ class Proof(threading.Thread):
             try:
                 # A reader waiting for a writer can spend the entire slice in
                 # SQLite before seeing even one row. Retry outside the transaction.
-                with closing(sqlite3.connect(":memory:", uri=True, timeout=SLICE)) as db:
+                with closing(sqlite3.connect(":memory:", uri=True, timeout=SLICE, factory=record_wait.Ledger)) as db:
                     record_recovery.as_text(db, self.directory)
                     db.execute("attach database ? as mes", (Path(self.path).as_uri() + "?mode=rw",))
                     if refresh:

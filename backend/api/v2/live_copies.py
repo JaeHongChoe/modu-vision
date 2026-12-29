@@ -110,7 +110,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
-from . import copy_records, decision_records, record_recovery, store, stored_values
+from . import copy_records, decision_reasons, decision_records, record_recovery, store, stored_values
 from .errors import ApiV2Error
 
 ALERT = "pass_copy_missing"
@@ -626,10 +626,14 @@ def _digests(root, pid):
             with original.open("rb") as stream:
                 digests.add(file_digest(stream, "sha256").hexdigest())
         if store.run_file(root) and not os.path.islink(root / "run.sqlite"):
-            with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+            with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
                 if "digest" in {row[1] for row in db.execute("pragma table_info(snapshots)")}:
                     digests |= {value for value, in db.execute("select digest from snapshots where pid=?", (pid,)) if value}
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error) as exc:
+        from . import record_wait
+        if record_wait.busy(exc):
+            # The caller can hold both stores for publication. A partial set cannot prove a different photo.
+            raise
         logging.getLogger(__name__).exception("The bytes of a photo could not be read for a comparison")
     return digests
 
@@ -1280,6 +1284,7 @@ def verdict_now(project, db, state, run, pid, *, stops=None, body=None, asker=No
         body = row[0] if row else None
     try:
         record = stored_values.record(json.loads(body))
+        decision_reasons.neutral_record(record)   # everybody may read the lists of the copies (R308)
         said, pixels = record.get("verdict"), record.get("pixels")
     except (TypeError, ValueError, AttributeError):
         return Now(REVIEW, pass_stops.UNREADABLE, depends=True, quiet=True)
@@ -1871,7 +1876,7 @@ def _started(root, snapshot=None):
     if root.is_symlink() or not store.run_file(root):
         return None
     try:
-        with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+        with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
             spec = stored_values.run_spec(db)
             made = (db.execute("select at from export_copies where snapshot=? limit 1", (snapshot,)).fetchone()
                     if snapshot and db.execute("select 1 from sqlite_master where name='export_copies'").fetchone() else None)
@@ -5531,6 +5536,20 @@ def issues(project, *, paths=False, offset=0):
                             **(dict(finding=finding, other=other) if finding else {}))
                        for run, pid, photo, folder, state, at, name, path, detail, publication, snapshot, label, target,
                        finding, other, out in rows])
+
+
+def away(project, run, photos):
+    """Of these photos of an inspection: the folder in which the file of a pass lies that is not in the pass folder, as long
+    as the project's notice names it (``ELSEWHERE``, ``issues``). A look only: a ledger is neither made nor upgraded."""
+    directory = store.v2_dir(project)
+    if not photos or not (directory / decision_records.FILE).is_file():
+        return {}
+    with decision_records.preview_connection(directory) as db:
+        if not db.execute("select 1 from mes.sqlite_master where name='copy_findings'").fetchone():
+            return {}
+        return dict(db.execute(f"""select f.pid,f.went from mes.copy_findings f where f.run=? and f.kind='{ELSEWHERE}'
+                                   and {_OPEN_FINDINGS} and f.pid in (select value from json_each(?)) order by f.id""",
+                               (run, json.dumps(list(photos)))))
 
 
 def upgraded(project):

@@ -27,7 +27,7 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
 from backend import webhook_transport
-from . import record_wait
+from . import record_wait, seen_values
 from . import (
     alert_retries, field_evidence, field_reviews, history_entries, leaving, ledger_mark, notice_body, opinions, read_form,
     record_recovery, review_claims, review_pace as pace, routes, store, stored_values, verdicts,
@@ -35,7 +35,7 @@ from . import (
 from .errors import ApiV2Error
 from .history_entries import RESTORING, checked_entry
 from .operation_time import midnight_utc, server_zone, zone_name
-from .decision_reasons import DecisionReason, reason_details
+from .decision_reasons import SOURCE_WAITING, DecisionReason, neutral_record, reason_details
 from .display_names import TRIAL_NOTICE, display_zone, model_number, model_reference, saved_model_name
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -94,7 +94,7 @@ def attach(db, directory):
         with ledger_mark.lock(directory):
             if not os.path.lexists(path):
                 created = ledger_mark.create(path, _schema)
-    db.execute("attach database ? as mes", (str(path),))
+    record_wait.first(db, "attach database ? as mes", (str(path),))
     seen = _shape(db, path)
     known = _sure.get(str(path)) or _pending_mark.get(str(path))
     if (created and seen[3]) or known == seen:
@@ -127,7 +127,7 @@ def attach(db, directory):
 
 
 def _shape(db, path):
-    count = db.execute("pragma mes.schema_version").fetchone()[0]   # the first reading makes a missing file
+    count = record_wait.first(db, "pragma mes.schema_version").fetchone()[0]   # the first reading makes a missing file
     file = path.stat()
     known = _sure.get(str(path)) or _pending_mark.get(str(path))
     if known and known[:3] == (file.st_dev, file.st_ino, count):
@@ -254,7 +254,7 @@ def attach_preview(db, directory, *, private=False, as_is=False):
             _schema(db)
             db.commit()
         return
-    db.execute("attach database ? as mes", (read_form.uri(path),))
+    record_wait.first(db, "attach database ? as mes", (read_form.uri(path),))
     if as_is or not private and complete(db):
         return
     db.execute("detach database mes")
@@ -319,7 +319,8 @@ def connection(directory):
         with preview_connection(directory) as db:
             yield db
         return
-    with closing(sqlite3.connect(":memory:", timeout=record_wait.seconds(directory, 15))) as db, db:
+    wait = record_wait.seconds(directory, 15)
+    with closing(sqlite3.connect(":memory:", timeout=wait, factory=record_wait.Ledger)) as db, db:
         attach(db, directory)
         yield db
 
@@ -478,10 +479,71 @@ def inspection_reason(item, details):
     return item.get("reason") or item.get("processingError")
 
 
+# A committing writer can already hold main exclusively while waiting for our ledger cursor.
+# Its frozen mode is the only fact we can borrow. Never use this for a verdict or a change mark.
+_run_modes = {}
+_mode_lock = threading.Lock()
+
+
+@contextmanager
+def run_connection(db):
+    """Keep the writer's note only until its inspection connection closes (including a failed commit)."""
+    with _mode_lock:
+        _run_modes[db] = None
+    try:
+        with db:
+            yield
+    finally:
+        with _mode_lock:
+            del _run_modes[db]
+
+
+def _file_id(path):
+    info = path.stat()
+    return info.st_dev, info.st_ino
+
+
+def reserve_run(db, root):
+    """Start a write, including an upgrade or a comparison which cannot yet update the change mark."""
+    db.execute("begin immediate")
+    # Before the first write, even a cache spill cannot yet block readers.
+    try:
+        key = _file_id(root / "run.sqlite")
+    except OSError:
+        return
+    try:
+        sorting = stored_values.run_spec(db).get("mode") == "sorting"
+    except (sqlite3.Error, *ODD):
+        sorting = None   # the ordinary checks decide whether the inspection can be written
+    with _mode_lock:
+        # A live connection can outlast many transactions. Only the latest reservation counts.
+        for writer, note in _run_modes.items():
+            if note and note[0] == key:
+                _run_modes[writer] = None
+        if db in _run_modes:
+            _run_modes[db] = key, sorting
+
+
+def _sorting(path):
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+            return stored_values.run_spec(db).get("mode") == "sorting"
+    except sqlite3.OperationalError as exc:
+        if not record_wait.busy(exc):
+            raise
+        key = _file_id(path)
+        with _mode_lock:
+            for note in _run_modes.values():
+                if note and note[0] == key and note[1] is not None:
+                    return note[1]
+        record_wait.later(path)
+        return False
+
+
 def begin_run_write(db, root):
     """Reserve both databases before reading either side of a decision update."""
     attach(db, root.parent.parent)
-    db.execute("begin immediate")
+    reserve_run(db, root)
     from . import carried
     carried.began_write(db)
 
@@ -527,9 +589,7 @@ def restore_sorting(record, directory, modes):
         if root.parent.is_symlink() or root.is_symlink() or os.path.islink(path) or not store.run_file(root):
             return
         try:
-            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                spec = stored_values.run_spec(db)
-                modes[run] = spec.get("mode") == "sorting"
+            modes[run] = _sorting(path)
         except (sqlite3.Error, TypeError, ValueError, OSError, AttributeError):
             return  # Preserve the original record if a run can no longer be read.
     if modes[run]:
@@ -559,8 +619,8 @@ def derive(db, root, project_id, spec, pid, data=None):
     item = runs.checked_result(item, details)
     decision = item.get("decision") or item.get("verdict")
     reasons = [inspection_reason(item, details) or decision or "no_verdict"]
-    if reasons == ["changed_evidence"] and details.get("returnedFor"):
-        reasons.append(details["returnedFor"])   # what sent it back, as its inspection says it
+    if reasons == ["changed_evidence"] and (waits := verdicts.waits_for(details)):
+        reasons.append(waits)   # what sent it back, as its inspection says it
     if details.get("needsReview"):
         decision = "REVIEW"
     did = f"{root.name}-{pid}"
@@ -615,7 +675,7 @@ def derive(db, root, project_id, spec, pid, data=None):
             # An undo brought an earlier decision back, or a pass that disputes a settled reject was what the
             # settlement waited for (verdicts rule 2). That decision is what stands and what a second person
             # checks (``checked_entry``), not the last row.
-            from . import photo_history, verdicts
+            from . import photo_history
             standing = photo_history.History(db, pid, raw, details, spec).standing()
             top = standing.get("top")
             if standing["kind"] == "decided" and top and top.get("kind") in (verdicts.DECIDE, verdicts.SETTLE):
@@ -667,6 +727,7 @@ def derive(db, root, project_id, spec, pid, data=None):
                   discovery="scan" if options else None, **({"trial": True} if spec.get("trial") else {}))
     if not withdrawn and item.get("rejectSample"):
         record["rejectSample"] = item["rejectSample"]
+        record["modelVerdict"] = "NG"  # initialVerdict still names the review requested by the draw.
     for field in ("rebuiltAt", "verdictTimeUnknown"):
         if field in previous:
             record[field] = previous[field]
@@ -693,6 +754,8 @@ def derive(db, root, project_id, spec, pid, data=None):
         record["saidPass"] = True
     if item.get("decision") is not None and (code := inspection_reason(dict(item, decision=None), {})):
         record["modelReason"] = code   # why the photo was a re-check before a person decided (``hidden_review``)
+    if details.get("needsReview") and details.get("returnedFor") == SOURCE_WAITING and (code := inspection_reason(item, {})):
+        record["reasonBefore"] = code   # what is told to whoever is not told that a first opinion waits (``neutral_record``)
     if withdrawn:
         record.update(fieldAssignment=_withdrawn_assignment(previous, details), modelWouldPass=None)
     if spec.get("mode") == "sorting":
@@ -806,6 +869,13 @@ def as_sent(record):
     return out
 
 
+class FirstAnswer(BaseModel):
+    """What the product said before any person decided, and why. Absent where nobody decided (``verdict`` says it) and for
+    a reader who may not know that somebody did."""
+    verdict: str
+    reasonDetails: list[DecisionReason] = []
+
+
 class DecisionRecord(BaseModel):
     rebuiltAt: str | None = None
     verdictTimeUnknown: bool | None = None
@@ -842,6 +912,8 @@ class DecisionRecord(BaseModel):
     @classmethod
     def _shown(cls, value):
         return shown_history(value)
+    # 사람이 판정하기 전의 자동 판정과 그 이유. 사람이 판정한 기록에만 있다.
+    firstAnswer: FirstAnswer | None = None
     # 사진을 보지 않고 합격으로 판정한 사람이 남긴 부품 직접 확인(지금 적용된 판정의 것).
     partCheck: PartCheck | None = None
     # 같은 NG라도 종류 이름과 처리 불가 마감은 다르다. 검사 당시의 모드를 따른다.
@@ -905,12 +977,15 @@ def operation_day(project_id: str, request: Request) -> OperationDay:
 
 
 class DecisionSummary(BaseModel):
+    humanPasses: seen_values.PassViews = Field(default_factory=seen_values.PassViews)
     inspected: int
     passed: int
     failed: int
     waiting: int
     sorted: int
     confirmed: int
+    # The part of ``confirmed`` that was decided within one second of the photo being on screen (``review_pace.quick``).
+    quick: int = 0
     trial: int
     lineLast: str | None
     lastByWatch: dict[str, str]
@@ -1002,6 +1077,7 @@ def decision_summary(project_id: str, request: Request,
                              confirmed=0, trial=0, lineLast=None, lastByWatch={})
     modes = {}
     last = {}
+    confirmed = []
 
     @lru_cache(maxsize=32)
     def judgement(raw, reasons, initial):
@@ -1110,6 +1186,8 @@ def decision_summary(project_id: str, request: Request,
             continue
         if verdict in ("합격", "OK"):
             counts.passed += 1
+            if human == "OK" and not sorting and not prior and not carried:
+                counts.humanPasses.count(standing if isinstance(standing, dict) else latest)
         elif verdict in ("불합격", "NG"):
             counts.failed += 1
             if counts.unreadable and counts.unreadable[-1] == identifier:
@@ -1122,6 +1200,10 @@ def decision_summary(project_id: str, request: Request,
             continue
         if not stored_values.marks(read) and prior is None and carried is None and _direct_change(latest):
             counts.confirmed += 1
+            confirmed.append(identifier)
+    if confirmed:
+        with reading(directory) as db:
+            counts.quick = len(pace.quick(db, settings, ids=confirmed))
     return counts
 
 
@@ -1214,6 +1296,15 @@ def uninterpreted(row):
                                             "sample assignment" if sample_unreadable(row) else "two-person check", name,
                                             exc_info=sys.exc_info()[0] is not None)
     return "unmatched"
+
+
+def unreadable_record(identifier):
+    """A ledger row that nobody can read as a record: named once, no pass and no reject, and left out of what is asked of all
+    the others (R28). The next start sets it aside (``record_recovery.set_aside``)."""
+    name = str(identifier)
+    if name not in _uninterpreted and len(_uninterpreted) < NAMED:
+        _uninterpreted.add(name)
+        logging.getLogger(__name__).warning("The decision record %s cannot be read; it counts as no pass and no reject", name)
 
 
 ODD = (AttributeError, IndexError, KeyError, TypeError, ValueError)   # what a record of another form raises
@@ -1641,9 +1732,20 @@ def show_verdict(row, state):
     stored = row.get("verdict")
     row.update(stored_values.record(row))
     _stands_now(row, state, stored)
+    if row.get("reasons") == ["changed_evidence"] and _people_differ(row):
+        row["reasons"] = ["changed_evidence", verdicts.DISPUTED]   # an earlier version kept no reason with it
     if verdicts.capture_unproven(row):
         _good_is_an_opinion(row)
     return row
+
+
+def _people_differ(row):
+    from . import opinions
+
+    try:
+        return row.get("source") in ("run", "watch") and opinions.disputed(row)
+    except ODD:
+        return False   # a history nobody can read names no reason
 
 
 def _good_is_an_opinion(row):
@@ -1852,17 +1954,16 @@ def ended_unmatched(db, state, reader, reasons):
 def _ends_with_the_second(directory, row, state):
     """Does the answer of a second person end what this record waits for? The inspection is asked as well: until a comparison
     the record is whole and knows nothing of an action there that nobody can read. A file that somebody else holds is
-    waited for a second, not the usual thirty: the reader gets the general sentence then."""
+    never waited for under the ledger cursor: the reader gets the general sentence then."""
     if row.get("source") == "api" or current_check(row, state) != "pending":
         return row.get("source") == "api"
-    from . import inspection
-
     run, pid = row.get("runId"), row.get("rowId")
     root = directory / "inspections" / run if isinstance(run, str) and re.fullmatch("[a-f0-9]{32}", run) else None
     if root is None or type(pid) is not int or root.is_symlink() or os.path.islink(root / "run.sqlite") or not store.run_file(root):
         return True
     try:
-        with inspection.connection(root, timeout=1) as db:
+        with closing(read_form.open_file(root / "run.sqlite", timeout=0)) as db:
+            db.row_factory = sqlite3.Row
             return (pid, "unmatched") not in list(review_claims.inspection_check_outcomes(db, state, run, [pid]))
     except (*ODD, sqlite3.Error):
         return True
@@ -1894,7 +1995,7 @@ SAID_FIRST = ("partCheck", "lineSecondCheck", "secondCheck", "secondOpinionBasis
               "regionHistory", "saidPass", "fieldReviewPolicy", "fieldOpenedAt", "driftReviewHeld", "initialVerdict",
               "initialReasons", "initialCarriedDecision", "legacyState", "changedAfterFirstReply")
 # What the record keeps for the server's own later questions.
-OWN_FACTS = ("passBasis", "pixels", "saidPass", "modelReason", "intake", opinions.KEPT)
+OWN_FACTS = ("passBasis", "pixels", "saidPass", "modelReason", "reasonBefore", "intake", opinions.KEPT)
 
 
 def _stops(project, rows, modes, moment=None):
@@ -1926,6 +2027,21 @@ def _sample_shown(row, assignment):
     it (``assigned``), read before anything of it is hidden from the reader (``hide_pending_prediction``)."""
     if row.get("fieldAssignment") is not None and (not assignment or assignment.get("withdrawn")):
         row["fieldAssignment"] = None
+
+
+def _before_the_pass(row, entries, state, reader):
+    """The history that a photo had before the pass that waits, as an undecided one shows its own: as many entries as the
+    number of the photo's last action for this reader says (``review_claims.shown_number``)."""
+    if row.get("source") == "api" or not all(
+            isinstance(entry, dict) and type(entry.get("revision")) is int for entry in entries):
+        return []
+    run, _, pid = str(row.get("decisionId")).rpartition("-")
+    said = [(entry["revision"], entry.get("decision"), entry.get("actor") == reader) for entry in entries]
+    number = review_claims.shown_number(said, said[-1][0], review_claims.numbers_shown(state, run, pid, reader)) if said else 0
+    kept = [entry for entry in entries if entry["revision"] <= number]
+    if kept and kept[-1].get("decision") is not None:
+        kept[-1] = {"revision": number}   # a decision that they knew and that is none any more
+    return kept
 
 
 def _held_now(row, stop, good=False):
@@ -1987,6 +2103,8 @@ def decision_response(request, project, rows, limit, format, moment=None):
 
     more = len(rows) > limit
     rows = rows[:limit]
+    from .operation_trends import initial_verdict
+
     zone = display_zone(request)
     model_names = {}
     modes = {}
@@ -2002,6 +2120,8 @@ def decision_response(request, project, rows, limit, format, moment=None):
         row.pop("inspectionDeleted", None)   # what the project says now, never what a record holds
         if row.get("source") != "api" and (row.get("runId") or str(row.get("decisionId")).rpartition("-")[0]) in deleted:
             row["inspectionDeleted"] = True
+        if blind:
+            neutral_record(row)
         ended = pass_stops.ended(row)   # asked of the record as it is kept: ``show_verdict`` changes its history
         row["overrideHistory"] = shown_history(row.get("overrideHistory"))   # one damaged record takes no list from the others
         # Both of the entries as they are kept, like ``ended``.
@@ -2011,6 +2131,10 @@ def decision_response(request, project, rows, limit, format, moment=None):
         if ended and row.get("verdict") == "재검":   # the same for every reader; left out below where a second person is asked
             row[pass_stops.RECORDED] = "합격"
         before = [row["modelReason"]] if row.get("modelReason") else row.get("initialReasons") or []
+        row.pop("firstAnswer", None)   # what this answer says, never what a record holds
+        # Asked of the record as it is kept, and of a page only: a file has the fields it always had.
+        first = (dict(verdict=initial_verdict(row), reasonDetails=reason_details(before, row.get("fieldAssignment"), row))
+                 if format == "json" and row.get("overrideHistory") and not row.get("sorting") else None)
         for key in OWN_FACTS:
             row.pop(key, None)
         row.pop("partCheck", None)
@@ -2031,7 +2155,8 @@ def decision_response(request, project, rows, limit, format, moment=None):
             row.update(humanVerdict=None, overrideHistory=[{"revision": index + 1} for index in range(len(entries))])
             if row.get("verdict") == "재검":
                 # That the record cannot be matched names nobody: the photo says it to everybody too.
-                row.update(reasons=row["reasons"] if _names(row, NOT_MATCHED) else list(before), overrideHistory=[])
+                row.update(reasons=row["reasons"] if _names(row, NOT_MATCHED) else list(before),
+                           overrideHistory=_before_the_pass(row, entries, review_state, blind))
             if row.get("regionDecisions"):
                 row["regionDecisions"] = unanswered_regions(row["regionDecisions"], blind)
             # The keys too are those of a record nobody decided. That of an inspected photo has its first answer and an
@@ -2042,6 +2167,9 @@ def decision_response(request, project, rows, limit, format, moment=None):
                     row.pop(key, None)
             if kept:
                 row["carriedDecision"] = None
+            first = None
+        if first and not undecided_sample(row):
+            row["firstAnswer"] = first
         if blind and row.get("source") == "api":
             # A line writes the first of the two only once somebody acted, and the second is empty until then. Every record
             # has the one and none has the other empty, at the same places: they tell nothing.

@@ -8,7 +8,7 @@ import type { RoleKey } from './messages.access';
 export const pages = [
   { slug: 'quick-start', title: '처음 10분' },
   { slug: 'quality', title: '품질 담당자 안내' },
-  { slug: 'data-organize', title: '자료 정리: 사진 찾기, 태그, 촬영 정보, 스냅샷' },
+  { slug: 'data-organize', title: '자료 정리: 사진 찾기, 태그, 촬영 정보, 자료 시점 저장' },
   { slug: 'inspector', title: '검사 작업자 안내' },
   { slug: 'auto-pass', title: '자동 합격이 열리기까지' },
   { slug: 'drift-watch', title: '변화 감지와 자동 합격 보류' },

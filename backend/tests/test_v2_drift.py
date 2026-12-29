@@ -30,6 +30,15 @@ def test_the_recheck_allowance_is_not_judged_while_automatic_pass_is_closed():
         assert judged["reviewJudged"] and [alert["metric"] for alert in judged["alerts"]] == ["reviewRate"]
 
 
+def test_the_recheck_allowance_is_not_judged_for_a_model_that_never_passes_by_itself():
+    """A model of three labels has no pass cutoff: it sends every good photo to a person, and never as a candidate."""
+    rows = [dict(row, policy=dict(noCutoffReason="more_than_two_labels")) for row in _rows(0, unsure=10)]
+    never = summarize(rows, None, Thresholds())
+    assert (never["reviewRate"], never["reviewJudged"], never["alerts"]) == (1, False, [])
+    for policy in (dict(noCutoffReason="another"), dict(noCutoffReason=["more_than_two_labels"]), "more_than_two_labels", None):
+        assert summarize([dict(row, policy=policy) for row in rows], None, Thresholds())["reviewJudged"]
+
+
 def test_drift_settings_keep_other_limits_and_reject_a_stale_edit(server, monkeypatch):
     from backend.api.v2 import photo_pages
 

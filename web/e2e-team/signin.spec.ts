@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { manage, openNewUser } from './users';
 import { randomBytes } from 'node:crypto';
 import { png, writeFolder } from '../e2e-http/images';
 import { userPages } from './user-pages';
@@ -482,6 +483,12 @@ test('저장하지 않은 박스가 있는 앞사람의 탭에 남기로 해도 
     await expect(page).toHaveURL('/');
     await expect(page.getByLabel(/계정 메뉴/)).toHaveAccessibleName(new RegExp(two.username));
     expect(questions).toHaveLength(1);
+    // 같은 사진을 열어도 앞사람의 복구본이나 복원 안내가 보이지 않는다.
+    await page.goto(`/p/${id}/data`);
+    await expect(canvas).toBeVisible();
+    await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
+    await expect(page.locator('.stage button.box')).toHaveCount(0);
+    await expect(page.locator('.mask-recovery')).toHaveCount(0);
   } finally {
     await context.close();
   }
@@ -745,6 +752,7 @@ test('사용 중지는 묻기 전에는 아무것도 하지 않고, 아니요면
     await page.goto('/admin/users');
     await signIn(page, ADMIN);
     const row = page.locator('.team-user-list tbody tr').filter({ hasText: target.username });
+    await manage(row);
     await row.getByRole('textbox').first().fill('김검사');
     await row.getByRole('button', { name: '이름 저장' }).click();
     await expect(row.getByRole('rowheader')).toContainText('김검사');
@@ -788,7 +796,7 @@ test('사용 중지는 묻기 전에는 아무것도 하지 않고, 아니요면
       `‘김검사 (${target.username})’의 사용을 중지하시겠습니까?`,
     );
     await expect(question).toContainText('다시 로그인할 수 없습니다');
-    await expect(question).toContainText('맡은 지 30분이 지나면 풀립니다');
+    await expect(question).toContainText('지금 맡은 확인이 없습니다.');
     await expect(question.getByRole('button', { name: '아니요' })).toBeFocused();
     await question.getByRole('button', { name: '아니요' }).click();
     await expect(question).toHaveCount(0);
@@ -827,6 +835,7 @@ test('만든 임시 비밀번호로 추가한 사람이 로그인하고, 비밀�
 }) => {
   await page.goto('/admin/users');
   await signIn(page, ADMIN);
+  await openNewUser(page);
   const form = page.locator('form.team-add');
   const username = 'hand-' + randomBytes(4).toString('hex');
   await form.getByLabel('로그인 아이디').fill(username);
@@ -901,6 +910,7 @@ test('사용자 목록에서 재설정한 임시 비밀번호로 그 사람이 �
     await page.goto('/admin/users');
     await signIn(page, ADMIN);
     const row = page.locator('.team-user-list tbody tr').filter({ hasText: username });
+    await manage(row);
     const field = row.getByLabel(username + '의 새 비밀번호');
     await expect(row.locator('input[type=password]')).toHaveCount(0);
     await expect(field).toHaveAttribute('autocomplete', 'off');
@@ -946,6 +956,7 @@ test('1366x768에서 새 사용자 양식의 추가 단추가 화면을 내리�
   await page.goto('/admin/users');
   await signIn(page, ADMIN);
   await expect(page.locator('.team-user-list')).toBeVisible();
+  await openNewUser(page);
   const add = page.getByRole('button', { name: '사용자 추가' });
   await expect(add).toBeEnabled();
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
@@ -1037,6 +1048,7 @@ test('150% 배율(911x512)에서도 사용자 줄의 단추와 입력란이 옆�
     );
     for (const row of await rows.all()) {
       await row.scrollIntoViewIfNeeded();
+      await manage(row);
       const name = await row.getByRole('rowheader').innerText();
       expect(await outside(row), name).toEqual([]);
     }
@@ -1090,6 +1102,8 @@ test('로그인 확인에 실패하면 사용자 추가와 변경을 보내지 �
   await page.goto('/admin/users');
   await signIn(page, ADMIN);
   const row = page.locator('.team-user-list tbody tr').first();
+  await manage(row);
+  await openNewUser(page);
   const display = row.locator('input[name=display_name]');
   await display.fill('보존할 이름');
   const form = page.locator('.team-add');

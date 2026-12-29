@@ -1,6 +1,7 @@
 """Public JSON shapes for the project, photo and model routes."""
 from typing import Literal
 
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict
 
 from backend.engine.oriented_geometry import RotatedBox
@@ -57,6 +58,8 @@ class TrainingRun(BaseModel):
     failure: TrainingFailure | None = None
     candidates: int | None = None
     failedCandidates: int | None = None
+    speed: str | None = None
+    """Chosen strength (fast, normal, precise), equal to the one in the list of models. None: not chosen or not recorded."""
 
 
 class LastTraining(TrainingRun):
@@ -90,6 +93,7 @@ class InputChanges(BaseModel):
 
 
 class ProjectResponse(Extensible):
+    idempotentReplay: bool | None = None
     inspectionRefusal: InspectionRefusal | None = None
     unlinkedInspections: int | None = None
     blockedModelIds: list[str] | None = None
@@ -978,7 +982,7 @@ class ComparedModel(ModelMetric):
     exact: int | None = None
 
 
-class ComparisonResponse(BaseModel):
+class ComparisonResponse(Receipt):
     photos: list[ComparedPhoto] | None = None
     """The compared photos in order, for the per-photo view; each model's calls are in models[].photos."""
     comparability: str | None = None
@@ -1057,7 +1061,7 @@ class RecordedMisses(BaseModel):
     unreadModels: int | None = None
 
 
-class ManifestEvaluation(BaseModel):
+class ManifestEvaluation(Receipt):
     passThreshold: float | None = None
     failThreshold: float | None = None
     id: str

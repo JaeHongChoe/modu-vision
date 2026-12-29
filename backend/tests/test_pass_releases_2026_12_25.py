@@ -494,6 +494,19 @@ def test_a_question_writes_nothing_and_leaves_the_page_as_it_is(session, monkeyp
             tables = [name for name, in db.execute("select name from mes.sqlite_master where type='table' order by name")]
             return {name: db.execute(f'select * from mes."{name}"').fetchall() for name in tables}
 
+    # The delivery loop records which settings it compared even without a webhook. Wait for that
+    # commit after the last decision, then compare every table, including the notice tables.
+    from backend.api.v2 import notice_follow
+    from backend.tests.test_crosscheck_paths import until
+
+    def compared():
+        directory = store.v2_dir(it.project)
+        with decision_records.connection(directory) as db:
+            row = db.execute("select mark from mes.notice_place where id=1").fetchone()
+            return row and row[0] == notice_follow.settings_mark(directory, db)
+
+    assert carried.idle(30)
+    until(compared)
     before = content()
     found = lifecycle.deletion_releases(it.project, jid, state)
     assert found == dict(photos=1, inspections=1, here=0, lines=0, total=1)

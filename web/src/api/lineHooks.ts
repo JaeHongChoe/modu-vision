@@ -1,3 +1,4 @@
+import { useOnePress } from './useOnePress';
 import { useMutationWithError, useSaveMutation } from './saveMutation';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ledgerFileName } from '../domain/ledgerFile';
@@ -27,7 +28,10 @@ export function useReviewRegion(projectId: string, runId: string) {
       index: number;
       decision: RegionChoice;
       evidenceHash: string;
-    }) => site.reviewRegion(projectId, runId, v.rowId, v.index, v.decision, v.evidenceHash),
+      /** 화면이 보여 준 이 영역의 답. 서버의 답이 그사이 바뀌었으면 기록하지 않고 거절한다. */
+      shown: RegionChoice | null;
+    }) =>
+      site.reviewRegion(projectId, runId, v.rowId, v.index, v.decision, v.evidenceHash, v.shown),
     // 근거가 바뀌어 거절되어도(409) 최신 상태를 다시 읽는다.
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: keys.inspection(projectId, runId) });
@@ -39,14 +43,19 @@ export function useReviewRegion(projectId: string, runId: string) {
 export function useStartWatch(projectId: string, expected: InspectionChoice) {
   const site = useSiteApi();
   const qc = useQueryClient();
-  return useMutationWithError({
-    mutationFn: (options: WatchRequest) => site.startWatch(projectId, options, expected),
+  const press = useOnePress('실시간 검사가');
+  const mutation = useMutationWithError({
+    mutationFn: (options: WatchRequest) =>
+      press.send([projectId, expected, options], (act) =>
+        site.startWatch(projectId, options, expected, act),
+      ),
     onError: (error) => inspectionStartError(qc, projectId, error),
     onSuccess: (run) => {
       qc.setQueryData(keys.inspection(projectId, run.id), run);
       void qc.invalidateQueries({ queryKey: keys.inspections(projectId) });
     },
   });
+  return { ...mutation, checking: press.checking };
 }
 
 export function useControlWatch(projectId: string) {

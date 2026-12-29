@@ -132,7 +132,7 @@ export const assistantLocal = {
     photos: (photos: number, excluded: number) =>
       `사진 ${num(photos)}장 · 제외한 사진 ${num(excluded)}장. 원본 파일과 이름표도 함께 삭제합니다.`,
     models: (models: number, snapshots: number) =>
-      `모델 ${num(models)}개와 평가 결과 · 스냅샷 ${num(snapshots)}개`,
+      `모델 ${num(models)}개와 평가 결과 · 저장한 시점 ${num(snapshots)}개`,
     originals: (n: number) => `사진 목록에는 없지만 모델 학습 기록에 보관한 원본 ${num(n)}장`,
     records: (inspections: number, decisions: number) =>
       `검사 ${num(inspections)}건(시험·보관 포함) · 결정 기록 ${num(decisions)}건`,
@@ -183,12 +183,15 @@ export const assistantLocal = {
     inspection: { name: '검사 결과', receive: () => '검사 결과 CSV 내려받기' },
     labels: { name: '이름표', receive: () => '이름표 ZIP 내려받기' },
     labelMe: { name: '영역 표시 LabelMe', receive: () => '영역 표시 LabelMe JSON 내려받기' },
-    snapshot: { name: '스냅샷 사진 목록', receive: () => '스냅샷 사진 목록 CSV 내려받기' },
+    snapshot: {
+      name: '저장한 시점 사진 목록',
+      receive: () => '저장한 시점 사진 목록 CSV 내려받기',
+    },
     run: (id: string) => '검사 번호 ' + id,
     modelNumber: (id: string) => '모델 번호 ' + id,
     reportNumber: (id: string) => '보고서 번호 ' + id,
     photo: (id: string) => '사진 번호 ' + id,
-    snapshotNumber: (id: string) => '스냅샷 번호 ' + id,
+    snapshotNumber: (id: string) => '저장한 시점 번호 ' + id,
     unavailable:
       '이 프로젝트에서 내려받을 파일을 확인하지 못했습니다. 대상을 확인하고 다시 요청하십시오.',
     prepare: '단추를 누르면 현재 권한으로 파일을 받습니다. 도우미는 내용을 보지 않습니다.',

@@ -23,7 +23,6 @@ import { ReadFailure } from '../StorageReadNotice';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 import { BackupCard } from './BackupCard';
 import { LineOriginalsCard } from './LineOriginalsCard';
-import { UpgradeComparisonCard } from './UpgradeComparisonCard';
 import { CopyReportCard } from './CopyReportCard';
 import { CopyRetentionCard } from './CopyRetentionCard';
 import { useSettingsAnchor } from './useSettingsAnchor';
@@ -44,12 +43,13 @@ import { reviewedReindex } from '../../domain/reindex';
 
 const M = lifecycle.disk;
 const R = lifecycle.retention;
+const BACKUP = '#backup-title';
 
 export function StoragePanel() {
   const backups = useBackups();
   const server = useServerDisk();
   const copies = useCopyReports();
-  const { hash } = useLocation();
+  const { hash, search } = useLocation();
   const projects = useProjects();
   const [params, setParams] = useSearchParams();
   const [initial, setInitial] = useState('');
@@ -73,9 +73,27 @@ export function StoragePanel() {
   const missingHeading = hash === '#retention-title' ? 'retention-title' : 'originals-title';
   useSettingsAnchor(missingHeading, requestedMissing);
 
+  // 백업은 따로 연다. 주소의 #backup-title이 고르므로 이전 링크도 그대로 백업을 연다.
+  const parts = (
+    <nav className="subnav" aria-label={M.parts}>
+      <Link to={{ search, hash: '' }} aria-current={hash === BACKUP ? undefined : 'page'}>
+        {M.capacityPart}
+      </Link>
+      <Link to={{ search, hash: BACKUP }} aria-current={hash === BACKUP ? 'page' : undefined}>
+        {M.backupPart}
+      </Link>
+    </nav>
+  );
+  if (hash === BACKUP)
+    return (
+      <div className="stack" data-storage-panel>
+        {parts}
+        <BackupCard />
+      </div>
+    );
   return (
     <div className="stack" data-storage-panel>
-      <p className="lead">{M.lead}</p>
+      {parts}
       <section aria-labelledby="disk-server" className="stack">
         <h2 id="disk-server" className="h3">
           {M.server}
@@ -92,6 +110,7 @@ export function StoragePanel() {
             <DiskCard
               server
               report={server.data}
+              afterUpgrade={server.data.afterUpgrade}
               unavailable={server.data.unavailableProjects}
               asked={copies.data?.items.reduce(
                 (sum, { question }) =>
@@ -103,8 +122,6 @@ export function StoragePanel() {
           )
         )}
       </section>
-      <BackupCard />
-      <UpgradeComparisonCard />
       <CopyRetentionCard team={Boolean(backups.data?.teamInstall)} />
       <CopyReportCard team={Boolean(backups.data?.teamInstall)} />
       <section aria-labelledby="disk-project" className="stack">
@@ -209,12 +226,14 @@ function ProjectStorage({
 function DiskCard({
   report,
   server = false,
+  afterUpgrade,
   unavailable = 0,
   asked = 0,
   retry,
 }: {
   report: DiskReport;
   server?: boolean;
+  afterUpgrade?: string | null;
   unavailable?: number;
   /** 확인을 기다리느라 지우지 못한 사본의 수 */
   asked?: number;
@@ -256,6 +275,7 @@ function DiskCard({
       {lowSpace && (
         <div role="alert" className="prelabel-note warn stack-sm">
           <p>{M.nearlyFull(free, minimum)}</p>
+          {afterUpgrade && <p>{afterUpgrade}</p>}
           {asked > 0 && (
             <p>
               {copyReports.lowSpace(asked)}{' '}

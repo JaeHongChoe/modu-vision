@@ -22,6 +22,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, File, Query, Request, UploadFile
 from fastapi.responses import Response
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
@@ -325,10 +326,10 @@ def joined(clauses) -> tuple[str, list]:
 
 def require_snapshot(db, sid):
     if not isinstance(sid, str) or not SNAPSHOT_ID.fullmatch(sid):
-        raise not_found("스냅샷")
+        raise not_found("저장한 시점")
     row = db.execute("SELECT id,name,note,created,author,summary FROM snapshots WHERE id=?", (sid,)).fetchone()
     if not row:
-        raise not_found("스냅샷")
+        raise not_found("저장한 시점")
     return row
 
 
@@ -932,7 +933,7 @@ class DataSnapshotDiff(BaseModel):
     unchanged: int
 
 
-class DataSnapshot(BaseModel):
+class DataSnapshot(Receipt):
     id: str
     name: str
     note: Optional[str]
@@ -1015,18 +1016,24 @@ def create_snapshot(project_id: str, request: Request, body: DataSnapshotBody):
     project = readable(request)
     name = " ".join(body.name.split())
     if not name or CONTROL.search(name):
-        raise ApiV2Error(422, "invalid_snapshot_name", "스냅샷 이름을 입력하십시오.")
+        raise ApiV2Error(422, "invalid_snapshot_name", "시점 이름을 입력하십시오.")
     note = " ".join(body.note.split()) if body.note else None
-    sid = "s_" + uuid.uuid4().hex
+    from . import one_press
+    key = one_press.number(request, "snapshot")
+    sid = "s_" + (key[:32] if key else uuid.uuid4().hex)
     with store.project_lock(project), photo_pages.connection(project) as db:
         ensure(db)
+        if key and db.execute("SELECT 1 FROM snapshots WHERE id=?", (sid,)).fetchone():
+            row = require_snapshot(db, sid)
+            one_press.check((row[1], row[2]), (name, note))
+            return dict(snapshot_view(row, request, compare(db, sid)), idempotentReplay=True)
         if db.execute("SELECT count(*) FROM snapshots").fetchone()[0] >= MAX_SNAPSHOTS:
             raise ApiV2Error(409, "too_many_snapshots",
-                             f"스냅샷은 프로젝트마다 {MAX_SNAPSHOTS}개까지 둘 수 있습니다. 쓰지 않는 스냅샷을 지우십시오.")
+                             f"저장한 시점은 프로젝트마다 {MAX_SNAPSHOTS}개까지 둘 수 있습니다. 쓰지 않는 시점을 지우십시오.")
         if db.execute("SELECT 1 FROM snapshots WHERE folded=?", (name.casefold(),)).fetchone():
-            raise ApiV2Error(409, "snapshot_name_taken", "같은 이름의 스냅샷이 있습니다. 다른 이름을 입력하십시오.")
+            raise ApiV2Error(409, "snapshot_name_taken", "같은 이름의 시점이 있습니다. 다른 이름을 입력하십시오.")
         if not db.execute("SELECT 1 FROM photos LIMIT 1").fetchone():
-            raise ApiV2Error(422, "no_photos", "사진이 없어 스냅샷을 만들 수 없습니다.")
+            raise ApiV2Error(422, "no_photos", "사진이 없어 자료 시점을 저장할 수 없습니다.")
         photo_pages.arrange(db, project)
         from . import photo_approval
         photo_approval.verify(photo_approval.snapshot, db)

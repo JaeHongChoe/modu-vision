@@ -1,4 +1,5 @@
 import { resultInspection } from '../e2e/result-actions';
+import { openNewUser } from './users';
 import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -64,6 +65,7 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
     );
     await page.goto('/admin/users');
     await expect(page.getByRole('heading', { level: 1, name: '사용자 관리' })).toBeVisible();
+    await openNewUser(page);
     await page.getByLabel('로그인 아이디').fill(member);
     await page.locator('#new-display-name').fill('검사 담당자');
     await page.getByLabel('비밀번호', { exact: true }).fill(memberPassword);

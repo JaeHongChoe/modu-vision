@@ -61,7 +61,10 @@ def test_every_write_binds_each_displayed_value_to_the_dispatched_payload(server
     app, _ = server
     entries = catalogue(app.openapi())
     tools = {k: e for k, e in entries.items() if e["approval"]}
-    assert tools.keys() == APPROVAL_FIELDS.keys()
+    # The catalogue includes tools registered when the project routes are installed.
+    from backend.assistant.approval_loss import LOSS
+
+    assert tools.keys() == APPROVAL_FIELDS.keys() == LOSS.keys()
     # These routes have no assistant card. They remain direct even with a concurrency guard.
     direct = {
         "set_acceleration": {"body.expectedRuntime", "body.expectedCheckId"},
@@ -248,7 +251,7 @@ def test_only_the_snapshot_with_the_exact_values_shown_can_reach_storage(session
     monkeypatch.setattr(runtime, "invoke", interfere)
     project, _, _ = two_classes(session)
     path = f"{API}/{project}/snapshots"
-    rid, _ = start_journey(session, "교대 전 스냅샷을 만들어 주십시오.", [
+    rid, _ = start_journey(session, "교대 전 자료 시점을 저장해 주십시오.", [
         ("create_snapshot", dict(project_id=project, body={"name": "  교대   전 ", "note": "첫  점검"})),
         ("final", {"text": "마쳤습니다."}),
     ], project=project)

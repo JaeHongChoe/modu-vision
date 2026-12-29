@@ -13,6 +13,27 @@ def partitions(photos, kept=None, *, state=None):
     return splits.assign("anomaly", photos, kept or {}, state=state, **(custom or {}))
 
 
+def _sides(photos, state):
+    """``({photo: another side}, {(label, side): photos})`` of the photos of a save (``photo_rows.Photos``)."""
+    return photos.drawn(state, **(splits.chosen("anomaly", state) or {}))
+
+
+def divide(state):
+    """Write the side of every photo."""
+    photos = state["photos"]
+    if hasattr(photos, "drawn"):
+        moved = _sides(photos, state)[0]
+        if moved is None:   # the draw is known, but not whether every photo has it
+            moved = splits.drawn("anomaly", state, **(splits.chosen("anomaly", state) or {}))[0]
+        photos.load(moved)
+        for pid, side in moved.items():
+            photos[pid]["split"] = side
+        return
+    assigned = partitions(photos, splits.record(state), state=state)
+    for pid, photo in photos.items():
+        photo["split"] = assigned.get(pid)
+
+
 def valid_score(value):
     return isinstance(value, (float, int)) and math.isfinite(value) and 0 <= value <= 1
 
@@ -58,6 +79,11 @@ def calibrate(rows):
 
 
 def readiness(photos, kept=None, *, state=None):
+    if hasattr(photos, "drawn") and photos is state["photos"]:
+        sides = _sides(photos, state)[1]
+        train = sum(n for (_, side), n in sides.items() if side == "train")
+        return readiness_counts(len(photos), train, sides.get(("good", "val"), 0),
+                                sum(n for (label, _), n in sides.items() if label == "defect"))
     assignments = partitions(photos, kept, state=state)
     train = sum(s == "train" for s in assignments.values())
     held_good = sum(

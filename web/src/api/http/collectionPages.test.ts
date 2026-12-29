@@ -69,12 +69,13 @@ it('오늘은 첫 다섯 프로젝트로 열기를 준비하고 마지막 쪽까
 });
 
 it.each([
-  { total: 262, maximum: 500, offsets: [0, 100] },
-  { total: 601, maximum: 500, offsets: [0, 100, 600] },
-  { total: 262, maximum: 100, offsets: [0, 100, 200] },
+  { total: 200, maximum: 500, offsets: [0, 100, 200], summary: [0] },
+  { total: 262, maximum: 500, offsets: [0, 100], summary: [0] },
+  { total: 601, maximum: 500, offsets: [0, 100, 600], summary: [0, 500] },
+  { total: 262, maximum: 100, offsets: [0, 100, 200], summary: [0, 100, 200] },
 ])(
   '오늘 목록을 빠짐없이 읽습니다 (전체 $total, 한 번에 최대 $maximum)',
-  async ({ total, maximum, offsets }) => {
+  async ({ total, maximum, offsets, summary }) => {
     const ids = Array.from({ length: total }, (_, i) => String(i));
     const calls: number[] = [];
     const api = createHttpApi({
@@ -98,7 +99,7 @@ it.each([
     expect(calls).toEqual(offsets);
     calls.length = 0;
     expect((await api.site?.getHome?.())?.items.map((p) => p.projectId)).toEqual(ids);
-    expect(calls).toEqual(offsets);
+    expect(calls).toEqual(summary);
   },
 );
 

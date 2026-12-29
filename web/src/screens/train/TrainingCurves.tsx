@@ -398,7 +398,14 @@ export function TrainingCurvesSection({ projectId }: { projectId: string }) {
   const [runId, setRunId] = useState<string | null>(null);
   const chosen = runs.find((r) => r.id === runId) ?? runs[0];
   // 이 프로젝트에서 시작한 학습이 없으면 칸을 두지 않는다 (모델마다의 곡선은 모델 목록에서 본다)
+  const live = chosen?.state === 'running' || chosen?.state === 'stopping';
+  const curves = useTrainingCurves(projectId, insight ? chosen?.id : null, live);
   if (!insight || (!chosen && !history.newer && !history.older)) return null;
+  // 하나뿐인 학습에 회차 기록이 없으면 빈 칸을 두지 않는다. 다른 학습이 있으면 고를 수 있게 남긴다.
+  const nothing =
+    curves.data &&
+    !curves.data.series.some((s) => s.points.length > 0 || s.method === 'single_fit');
+  if (nothing && !live && runs.length === 1 && !history.newer && !history.older) return null;
   return (
     <Card pad className="stack-sm curves-panel" aria-labelledby="training-curves-title">
       <h2 id="training-curves-title" className="h4">
@@ -432,12 +439,7 @@ export function TrainingCurvesSection({ projectId }: { projectId: string }) {
               </select>
             </div>
           </div>
-          <TrainingCurvesView
-            projectId={projectId}
-            runId={chosen.id}
-            showValidation
-            live={chosen.state === 'running' || chosen.state === 'stopping'}
-          />
+          <TrainingCurvesView projectId={projectId} runId={chosen.id} showValidation live={live} />
         </>
       )}
     </Card>

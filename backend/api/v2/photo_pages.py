@@ -206,7 +206,9 @@ def connection(project):
 
 def repair(db, project):
     """Bring a catalogue to the shape that this version reads: made whole first, then each later step of its own."""
+    from . import input_answers
     create(db, project)
+    upgrade(db, lambda: input_answers.ready(db), lambda: input_answers.make(db))
     legacy_inputs.ensure_index(db, project)
     if project.get("task") == "detection":
         ensure_reviewed_boxes(db)
@@ -268,16 +270,15 @@ def insert_photos(db, photos):
     )
 
 
-def insert_jobs(db, jobs, project=None, meta=None):
+def insert_jobs(db, jobs, project=None, meta=None, raw=None):
     """Write job rows. With a project, the misses their results show are appended to the record in the same commit."""
-    raw = {jid: json.dumps(j) for jid, j in jobs.items()}
+    raw = raw or {jid: json.dumps(j) for jid, j in jobs.items()}
     db.executemany(
         "INSERT INTO jobs VALUES(?,?,?,?)",
         (
             (
                 jid,
-                j.get("last_state") not in ("done", "stopped", "failed"),
-                j["kind"] == "import" and not j.get("finalized"),
+                *_job_marks(j),
                 raw[jid],
             )
             for jid, j in jobs.items()
@@ -289,19 +290,68 @@ def insert_jobs(db, jobs, project=None, meta=None):
 
 
 def replace(db, project, state, *, first=False):
-    db.execute("DELETE FROM photos")
-    db.execute("DELETE FROM jobs")
-    insert_photos(db, state["photos"])
-    if project["task"] == "anomaly":
-        from .anomaly import part_groups
+    """Store a whole state. Only the rows of photos and jobs that are other ones than in the catalogue are written."""
+    from . import input_answers, photo_rows
+    photos = state["photos"]
+    if isinstance(photos, photo_rows.Photos):
+        photos.write(db)
+        with photos.within(db):
+            _replaced(db, project, state, first, input_answers.regrouped(db, state))
+        photos.written(state.get(REVISION) or 0)
+        return
+    photo_rows.replace(db, project, photos)
+    _replaced(db, project, state, first, True)
 
-        db.execute("DELETE FROM parts")
-        for group in part_groups(state["photos"], state):
-            db.executemany(
-                "INSERT INTO parts VALUES(?,?)", ((pid, group[0]) for pid in group)
-            )
-    insert_jobs(db, state["jobs"], project, state)
+
+def save(project, state):
+    """The photos that a save of one label changed, and the settings. The jobs stay as they are."""
+    with connection(project) as db:
+        photos = state["photos"]
+        photos.write(db)
+        with photos.within(db):
+            write_metadata(db, project, state)
+        photos.written(state.get(REVISION) or 0)
+
+
+def _replaced(db, project, state, first, regrouped):
+    if project["task"] == "anomaly" and regrouped:
+        from . import input_answers
+        _write_parts(db, state)
+        input_answers.parted(db, state)
+    replace_jobs(db, state["jobs"], project, state)
     write_metadata(db, project, state, first=first)
+
+
+def _write_parts(db, state):
+    """The group of every photo. A photo that shares nothing is a group of its own, and only what changed is written."""
+    from .anomaly import part_groups
+    photos = state["photos"]
+    together = photos.linked(state) if hasattr(photos, "linked") else photos
+    first = {pid: group[0] for group in part_groups(together, state) for pid in group}
+    there = dict(db.execute("SELECT id,gid FROM parts"))
+    ids = [pid for pid, in db.execute("SELECT id FROM photos")]
+    db.executemany("INSERT OR REPLACE INTO parts VALUES(?,?)",
+                   [(pid, first.get(pid, pid)) for pid in ids if there.pop(pid, None) != first.get(pid, pid)])
+    db.executemany("DELETE FROM parts WHERE id=?", ((pid,) for pid in there))
+
+
+def replace_jobs(db, jobs, project, meta):
+    """``insert_jobs`` for all of them. A job that is the same keeps its row, and its results are read as before."""
+    raw = {jid: json.dumps(job) for jid, job in jobs.items()}
+    there = dict(db.execute("SELECT id,body FROM jobs"))
+    if [jid for jid in there if jid in jobs] != list(jobs)[:len(there)]:
+        there = {}
+        db.execute("DELETE FROM jobs")
+    db.executemany("DELETE FROM jobs WHERE id=?", ((jid,) for jid in there if jid not in jobs))
+    db.executemany("UPDATE jobs SET active=?,pending=?,body=? WHERE id=?",
+                   ((*_job_marks(jobs[jid]), raw[jid], jid) for jid, body in there.items() if jid in jobs and body != raw[jid]))
+    insert_jobs(db, {jid: job for jid, job in jobs.items() if jid not in there}, raw=raw)
+    from . import missed_evidence
+    missed_evidence.scan(db, project, meta, jobs, raw)
+
+
+def _job_marks(job):
+    return job.get("last_state") not in ("done", "stopped", "failed"), job["kind"] == "import" and not job.get("finalized")
 
 
 def _label_names(state, counts):
@@ -311,12 +361,14 @@ def _label_names(state, counts):
 def _stamp_labels(db, state, counts):
     """Count every creation, renaming and deletion of a label. The names alone are not enough: after three renamings
     two labels can have exchanged their names, and an answer about the names would then mean other photos."""
-    row = db.execute("SELECT body,counts FROM meta").fetchone()
+    row = db.execute("SELECT json_object('labels',json_extract(body,'$.labels'),'labelRevision',"
+                     "coalesce(json_extract(body,'$.labelRevision'),0)),counts FROM meta").fetchone()
     if row is None:
         return
     before = json.loads(row[0])
     # The stored number is never lowered by a caller that writes an older copy of the state.
     number = max(before.get("labelRevision", 0), state.get("labelRevision", 0))
+    before["labels"] = before["labels"] or []
     if _label_names(before, json.loads(row[1])) != _label_names(state, counts):
         number += 1
     if number:
@@ -326,7 +378,7 @@ def _stamp_labels(db, state, counts):
 def write_metadata(db, project, state, *, first=False):
     """``first``: the catalogue of a project of an earlier version is made. Its good label is looked at by ``designation.migrate``."""
     from . import pass_holds
-    from .routes import _counts, _duplicates
+    from .routes import _counts
 
     held = None if first else pass_holds.before(project, db, state)
     if not first:
@@ -340,23 +392,26 @@ def write_metadata(db, project, state, *, first=False):
     from .label_requests import settle
     settle(db, state)
     if project["task"] in ("classification", "anomaly", "detection", "segmentation"):
-        from . import model_manifests
-        model_manifests.compare_inputs(project, state, db)
+        from . import input_answers
+        input_answers.compare(project, state, db)
     counts = _counts(state, project)
     pass_holds.refuse(project, held, state, counts)
     bins = {}
-    for photo in state["photos"].values():
-        if photo.get("split") and photo["label"]:
-            row = bins.setdefault(photo["label"], dict(train=0, val=0, test=0))
-            row[photo["split"]] += 1
+    photos = state["photos"]
+    counted = sorted((*own, n) for own, n in photos.sides().items() if all(own)) if hasattr(photos, "sides") else db.execute(
+        "SELECT label,split,count(*) FROM photos WHERE label IS NOT NULL AND split IS NOT NULL GROUP BY label,split")
+    for label, split, n in counted:
+        if label and split:
+            bins.setdefault(label, dict(train=0, val=0, test=0))[split] += n
     counts["_label_splits"] = bins
     from .label_order import keep; keep(db, state, counts)
-    counts["_duplicates"] = len(_duplicates(state))
+    counts["_duplicates"] = len(duplicate_labels.copies(dict(state, photos=_linked(db, None, state, parts=False))))
     _stamp_labels(db, state, counts)
     meta = {k: v for k, v in state.items() if k not in ("photos", "jobs", "photoLabels")}
     state[REVISION] = next_revision(db, meta)
-    if not db.execute("UPDATE meta SET body=?,counts=? WHERE id=1", (json.dumps(meta), json.dumps(counts))).rowcount:
-        db.execute("INSERT INTO meta VALUES(1,?,?)", (json.dumps(meta), json.dumps(counts)))
+    body = json.dumps(meta)
+    if not db.execute("UPDATE meta SET body=?,counts=? WHERE id=1", (body, json.dumps(counts))).rowcount:
+        db.execute("INSERT INTO meta VALUES(1,?,?)", (body, json.dumps(counts)))
 
 
 def metadata(db):

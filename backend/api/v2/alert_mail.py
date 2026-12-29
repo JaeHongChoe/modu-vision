@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend import mail_transport
 from backend.assistant.catalogue import policy
-from . import alert_retries, mail_recipients, routes, store, unread_notices
+from . import alert_retries, mail_recipients, model_binding, routes, store, unread_notices
 from .alert_retries import AlertKind as MailAlertType
 from .display_names import local_timestamp
 from .errors import ApiV2Error, not_found
@@ -164,7 +164,7 @@ ACTIONS = {
     "copies_not_written": "출력 폴더가 있는 디스크의 연결과 여유 공간을 확인하십시오. 검사 입력이 중지되었으면 운영 → 현황에서 재개하십시오. 사본을 모두 저장하면 상태가 끝납니다.",
     "backups_unreadable": "관리 → 저장 공간의 백업에서 읽을 수 없는 백업의 이름을 확인하고 새 백업을 실행하십시오.",
     "designation_removed": "운영 → 모델에서 운영 모델을 다시 지정하기 전까지 자동 판정이 멈춥니다.",
-    "model_files_changed": "파일이 바뀐 이유를 확인하고 운영 → 현황에서 운영 모델을 다시 지정하십시오. 그때까지 들어오는 사진은 모두 재검으로 갑니다.",
+    "model_files_changed": model_binding.NOTICE,
     "drift_alert": "운영 → 변화 감지에서 해당 날짜의 근거 사진을 확인하십시오.",
     "drift_watch": "운영 → 현황의 변화 감지에서 무엇이 바뀌었는지 확인하고 카메라와 조명을 점검하십시오.",
     "reject_suspended": "운영 → 모델 → 첫날 기준 맞춤에서 확인한 사진으로 기준을 다시 맞추십시오. 그때까지 불합격 판정은 모두 재검으로 갑니다.",
@@ -328,6 +328,7 @@ def deliver(directory, origin=None):
         except ValueError:
             return
         _deliver_one(directory, origin)
+        return True
 
 
 def _put_aside(db, oid, attempts):
@@ -415,9 +416,21 @@ def _deliver_one(directory, origin):
                        (time.time() + min(3600, 2 ** min(attempts + 1, 12)), oid))
 
 
+def _dispatch_file(file, origin):
+    from . import unstarted
+
+    step = "Alert mail ledger unavailable"
+    try:
+        if file.is_symlink() or file.parent.parent.is_symlink() or _ledger().opening(file.parent):
+            return
+        if deliver(file.parent, origin):
+            unstarted.works(file.parent, step)
+    except Exception as exc:
+        unstarted.say(file.parent, step, exc)
+
+
 def dispatch(app):
     """A sender thread of its own, so a slow relay never delays the MES webhook."""
-    from . import unstarted
 
     stop = app.state.inspection_shutdown
 
@@ -428,10 +441,7 @@ def dispatch(app):
                 if stop.is_set():
                     return
                 # One damaged project never ends every project's mail.
-                with unstarted.logged(file.parent, "Alert mail ledger unavailable"):
-                    if file.is_symlink() or file.parent.parent.is_symlink() or _ledger().opening(file.parent):
-                        continue
-                    deliver(file.parent, origin)
+                _dispatch_file(file, origin)
 
     thread = threading.Thread(target=loop, name="AlertMail", daemon=True)
     thread.start()

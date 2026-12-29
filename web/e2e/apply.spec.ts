@@ -171,7 +171,7 @@ test('결과: 놓친 불량이 먼저이고 자동 합격 보류를 알리며, �
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await page.waitForURL(/\/result$/, { timeout: 20_000 });
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('시험 불량');
+  await expect(page.locator('.verdict-hero')).toContainText('시험 불량');
   await expect(
     page.getByRole('status').filter({ hasText: '모델 학습이 완료되었습니다.' }),
   ).toHaveCount(1);
@@ -255,12 +255,11 @@ test('결과: 놓친 불량이 먼저이고 자동 합격 보류를 알리며, �
   // 현장 적용: 이 장면의 모델은 검증 영역을 찾지 못해 제목이 검사하지 말라고 한다.
   // 그래서 폴더 검사는 두지 않고 다음 할 일 한 문장만 둔다. 모델 패키지는 운영 → 모델에 있다
   // (서버가 분할 좌표 모듈을 담은 패키지를 만든다).
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('하나도 찾지 못했습니다');
+  await expect(page.locator('.verdict-hero')).toContainText('하나도 찾지 못했습니다');
   const use = page.locator('.usebar');
-  await expect(use.getByRole('status').first()).toContainText('이 모델로 검사하지 마십시오');
+  await expect(use).toContainText('이 모델로 검사하지 마십시오');
   await expect(page.getByRole('button', { name: '폴더 검사 시작' })).toHaveCount(0);
-  await use.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await page.locator('details.other-actions > summary').click();
+  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
   await expect(page.getByRole('button', { name: '모델 패키지' })).toHaveCount(0);
   await expect(page.getByText(/패키지 내보내기는 아직 제공하지 않습니다/)).toHaveCount(0);
   await page
@@ -293,7 +292,9 @@ test.describe('폴더 검사', () => {
     );
     // 합격 수만으로 끝난 것으로 읽히지 않는다: 재검 대기와 확인 필요가 먼저 보인다
     const counts = page.getByRole('group', { name: '판정별 사진 수' });
-    await expect(counts).toContainText('확인 대기 8장');
+    const waiting = counts.locator('.c').filter({ hasText: '확인 대기' });
+    await expect(waiting.locator('span')).toHaveText('확인 대기');
+    await expect(waiting).toHaveText('확인 대기 8장');
     // 불합격과 재검이 먼저: 기본 필터는 확인 필요
     const first = page.locator('table.run-table tbody tr').first();
     await expect(first).toContainText('재검');
@@ -312,8 +313,7 @@ test.describe('폴더 검사', () => {
     await expect(page.locator('.review h2')).toContainText('No. 13');
     await page.keyboard.press('Escape');
     await page.getByRole('radio', { name: /^재검·불합격/ }).check({ force: true });
-    // 결과 파일 (보관·보고서·결과 저장 접힘 안)
-    await page.locator('details.run-fold > summary').last().click();
+    // 결과 파일은 장수 아래에 보고서와 함께 있다
     await expect(page.getByRole('link', { name: '결과 파일(CSV) 내려받기' })).toHaveAttribute(
       'download',
       /\.csv$/,
@@ -378,8 +378,9 @@ test.describe('폴더 검사', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('검사를 마쳤습니다', {
       timeout: 15_000,
     });
-    await expect(page.getByRole('group', { name: '판정별 사진 수' })).toContainText(
-      '확인 대기 0장',
+    // 끝난 검사에 기다리는 사진이 없으면 ‘확인 대기 0장’이라고 쓰지 않는다
+    await expect(page.getByRole('group', { name: '판정별 사진 수' })).not.toContainText(
+      '확인 대기',
     );
     await page.getByRole('radio', { name: '재검 0', exact: true }).check();
     const rows = page.locator('table.run-table tbody tr');

@@ -266,7 +266,7 @@ def test_a_project_without_an_address_names_the_passes_that_wait(case):  # noqa:
     percent(case.api, case.base, 0)
     drain(case)
     assert held(case) == dict(count=1, reason=restored_passes.HELD, message=restored_passes.WITHOUT_ADDRESS.format(1),
-                              items=[dict(decisionId=case.id, name="part.png", line=False)])
+                              items=[dict(decisionId=case.id, name="part.png", line=False, run=run_id(case.run), photoId=1)])
     assert len(case.receiver.sent) == sent
     said_by_a_person(case, PASS)
     drain(case)

@@ -150,7 +150,7 @@ export function ModelRecord({
   /** 모델 목록의 펼친 행: 기록 한 줄 없이 다시 평가와 기록만 */
   compact?: boolean;
 }) {
-  const person = usePersonName();
+  const person = usePersonName(true);
   const api = useApi();
   const history = useTrainingHistory(projectId, model);
   const { known, changed, items, failed, latest, changesFailed } = history;
@@ -207,7 +207,7 @@ export function ModelRecord({
           </LinkButton>
           {run.isPending && (
             <span className="small muted" role="status">
-              {stageText(run.stage, '')}
+              {run.checking ?? stageText(run.stage, '')}
             </span>
           )}
           {run.isSuccess && !run.isPending && (
@@ -322,7 +322,7 @@ export function RecordedMissLines({ misses }: { misses?: Reevaluation['recordedM
 
 /** 앞선 결과와 달라진 이름표 수와 바꾼 사람. 이 기능 전의 결과에는 기록이 없으므로 0으로 적지 않는다. */
 export function LabelChangeCell({ changes }: { changes: LabelChanges | null }) {
-  const person = usePersonName();
+  const person = usePersonName(true);
   if (!changes) return <span className="muted">{LC.notRecorded}</span>;
   const name = (who: string | null | undefined) => (who ? person(who) : LC.unknown);
   const lines = [

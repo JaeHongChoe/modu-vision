@@ -157,7 +157,7 @@ test.describe('서버 시계 UTC, 현장 서울, 브라우저 뉴욕', () => {
     await capture(page, 'operation');
 
     await page.goto(operate + '/inspect');
-    await expect(page.locator('.run-item').first()).toContainText(SITE);
+    await expect(page.locator('.inspector-runs tbody tr').first()).toContainText(SITE);
     await onlySiteClock(page, '검사 목록');
 
     await page.goto(`${operate}/inspect/${seeded.run}`);
@@ -177,7 +177,6 @@ test.describe('서버 시계 UTC, 현장 서울, 브라우저 뉴욕', () => {
     await tile.getByRole('link', { name: '백업 열기' }).click();
     const card = page.getByRole('region', { name: '백업', exact: true });
     await expect(card).toContainText(SITE);
-    await expect(card).toContainText('표시 시각은 현장 시간대(Asia/Seoul)를 따릅니다.');
     await expect(page.locator('body')).not.toContainText('America/New_York');
     await onlySiteClock(page, '백업');
     await capture(page, 'admin-backup');

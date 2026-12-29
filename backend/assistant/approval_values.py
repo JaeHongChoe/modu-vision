@@ -68,7 +68,7 @@ _PRECONDITIONS = {
     "stop_unseen": {"body.runId"},
     "set_acceleration": {"body.expectedRuntime", "body.expectedCheckId"},
     "delete_model": {"expectedName", "expectedNote"},
-    "delete_project": {"expectedName", "expectedPhotos", "expectedModels", "expectedHolds"},
+    "delete_project": {"expectedName", "expectedPhotos", "expectedExcluded", "expectedModels", "expectedHolds"},
     "set_recipe": {"body.expectedRecipe"},
     "purge_excluded": {"body.revisions"},
     "restore_photos": {"body.revisions"},
@@ -89,7 +89,7 @@ _PRECONDITIONS = {
     "review_prelabel": {"body.revision", "body.photoVersion"},
     "reevaluate": {"expectedRegionRevision"},
     "inspect_uploaded": {"handle"},
-    "review_region": {"body.evidenceHash"},
+    "review_region": {"body.evidenceHash", "body.expectedDecision"},
     # ``override`` says only that something is recorded on the photo already. From a reader who is not told that a first
     # opinion waits (``access.plain_reader``) it would be the one line that tells it.
     "review_inspection": {"body.revision", "body.policyRevision", "body.override"},

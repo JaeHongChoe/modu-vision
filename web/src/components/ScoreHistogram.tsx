@@ -51,6 +51,8 @@ export interface ScoreHistogramProps {
   summary: string;
   onThreshold?: (value: number) => void;
   onOpen: (photos: PreviewPhoto[], title: string) => void;
+  /** 점수 축의 자리(px). 그 아래의 기준 막대를 같은 폭으로 맞춘다 */
+  onAxis?: (axis: { left: number; width: number }) => void;
 }
 
 // 줄 제목, 저장한 기준, 손잡이가 서로 겹치지 않도록 고정된 자리를 둔다.
@@ -91,6 +93,7 @@ export function ScoreHistogram({
   summary,
   onThreshold,
   onOpen,
+  onAxis,
 }: ScoreHistogramProps) {
   const uid = useId().replace(/:/g, '');
   const box = useRef<HTMLDivElement>(null);
@@ -120,6 +123,7 @@ export function ScoreHistogram({
   const hasExact = lanes.some((l) => l.exact);
   const plotW = Math.max(100, width - plotLeft - RIGHT - (hasExact ? EXACT_W + NONE_GAP : 0));
   const exactLeft = plotLeft + plotW + NONE_GAP;
+  useLayoutEffect(() => onAxis?.({ left: plotLeft, width: plotW }), [onAxis, plotLeft, plotW]);
   const height = TOP + lanes.length * LANE_H + (lanes.length - 1) * LANE_GAP + BOTTOM;
   const x = (v: number) => plotLeft + domainFraction(domain, v) * plotW;
   const savedAtRight = saved !== null && x(saved) > plotLeft + plotW - 90;

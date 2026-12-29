@@ -40,7 +40,7 @@ const STATES: State[] = [
     prep: async (p) => {
       await sampleToTrain(p);
       await p.getByRole('button', { name: /다음: 학습/ }).click();
-      await expect(p.locator('.guide-card')).toBeVisible();
+      await expect(p.locator('.guide-card')).toHaveCount(1);
     },
   },
   {
@@ -145,7 +145,7 @@ const STATES: State[] = [
     path: '/p/recent-screw/operate/model?fake=fast&record=partial',
     ready: h1('고급 학습'),
     prep: async (p) => {
-      await p.getByRole('button', { name: '기록된 설정 보기' }).first().click();
+      await p.getByRole('button', { name: '평가·설정 보기' }).first().click();
       await expect(p.locator('details.record-history')).toBeVisible();
     },
   },

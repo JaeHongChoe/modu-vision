@@ -11,7 +11,7 @@ import {
 } from '../../api';
 import { Button } from '../../components/Button';
 import { ErrorBlock } from '../../components/StateMessage';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { ResultHero, type HeroFact } from '../../components/ResultHero';
 import { heroes } from '../../messages.review';
 import { enhancement as M } from '../../messages.enhancement';
@@ -61,31 +61,24 @@ export function EnhancementResult({
           eyebrow={`${M.resultsTitle} · ${project.name}`}
           headline={hero.headline}
           facts={hero.facts}
+          aside={
+            !requestedId && modelId ? (
+              <ReportButton
+                key={modelId}
+                compact
+                projectId={project.id}
+                target={{ kind: 'model', modelId }}
+                taskSummary
+              />
+            ) : undefined
+          }
           advice={<p>복원 수치는 자동 합격 근거로 쓰지 않습니다. {M.limits}</p>}
         />
       ) : (
-        <div>
-          <p className="eyebrow">{project.name}</p>
-          <PageHeading>{models.data?.length === 0 ? H.noModel : M.resultsTitle}</PageHeading>
-          <p className="lead">{M.limits}</p>
-        </div>
-      )}
-      {photos.isError && (
-        <ErrorBlock message={M.dataFailed} onRetry={() => void photos.refetch()} />
-      )}
-      <RestorationResults
-        models={models}
-        projectId={project.id}
-        photos={photos.data ?? []}
-        modelId={modelId}
-        onModelChange={choose}
-      />
-      {!requestedId && modelId && results.data && (
-        <ReportButton
-          key={modelId}
-          projectId={project.id}
-          target={{ kind: 'model', modelId }}
-          taskSummary
+        <PageHead
+          above={project.name}
+          title={models.data?.length === 0 ? H.noModel : M.resultsTitle}
+          lead={M.limits}
         />
       )}
       {!requestedId && (
@@ -104,11 +97,21 @@ export function EnhancementResult({
             </Button>
           )}
           <Button onClick={() => navigate(`/p/${project.id}/train`, { state })}>
-            ← {M.backToTrain}
+            {M.backToTrain}
           </Button>
         </div>
       )}
       {!requestedId && modelId && !models.isError && <p className="small muted">{M.usePackage}</p>}
+      {photos.isError && (
+        <ErrorBlock message={M.dataFailed} onRetry={() => void photos.refetch()} />
+      )}
+      <RestorationResults
+        models={models}
+        projectId={project.id}
+        photos={photos.data ?? []}
+        modelId={modelId}
+        onModelChange={choose}
+      />
     </section>
   );
 }

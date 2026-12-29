@@ -1,3 +1,4 @@
+# Not maintained since 2026-12-26: it sends a pass without having fetched the photo, which the server refuses now. Do not quote its numbers.
 """Take one plan through the product as a live folder inspection until automatic pass opens, then feed the unseen photos.
 
 A private server is started in this process with its own data folder. Everything goes through /api/v2 with default

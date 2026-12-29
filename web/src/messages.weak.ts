@@ -103,7 +103,7 @@ export const weak = {
     },
   },
   /** 검출은 위치(곳), 영역 분할은 영역(개)으로 센다 */
-  unit: { detection: '곳', segmentation: '개' },
+  unit: { detection: '곳', segmentation: '개' } as const,
   reliableTitle: (split = '검증') => `${split}에서 확인한 점`,
   unreliableTitle: '추가로 확인할 점',
   verify: '새 사진에서도 불량을 빠짐없이 찾는지 확인하십시오.',

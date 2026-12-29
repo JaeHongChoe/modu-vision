@@ -39,8 +39,10 @@ import tempfile
 import time
 
 if __package__:
+    from . import data_names
     from .kept_line_photos import kept_photo, which_kept
 else:  # the new release's comparison tools run beside an older installation
+    import data_names
     from kept_line_photos import kept_photo, which_kept
 
 REPORTS = Path("backups") / "upgrades"      # a return leaves the backups folder alone, so reports survive it
@@ -103,14 +105,14 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def write_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    scratch = path.with_name(path.name + ".tmp")
-    with scratch.open("w", encoding="utf-8") as stream:
-        json.dump(value, stream, ensure_ascii=False, allow_nan=False)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(scratch, path)
+def write_json(path, value, data=None):
+    """``data``: the data folder above ``path``, where the service may write. No folder below it is followed as a link."""
+    data_names.write_json(data or path.parent, path.relative_to(data or path.parent), value, make=data is not None)
+
+
+def _report(data, name):
+    """A report or an approval as it lies in the data folder, where the service may write."""
+    return json.loads(data_names.read(data, REPORTS / name))
 
 
 def readonly(path):
@@ -171,7 +173,7 @@ def in_use(data, unread=None):
 
 def references(data):
     try:
-        return json.loads((data / REFERENCES).read_text(encoding="utf-8")).get("references") or {}
+        return json.loads(data_names.read(data, REFERENCES)).get("references") or {}
     except FileNotFoundError:
         return {}
 
@@ -616,7 +618,7 @@ def approval_for(data, following, blocks):
     """The newest approval of the same release that covers every finding."""
     needed = {key(item) for item in blocks}
     for path in sorted((data / REPORTS).glob("*.approval.json"), reverse=True):
-        found = json.loads(path.read_text(encoding="utf-8"))
+        found = _report(data, path.name)
         if found["next"] == following and needed <= set(found["covers"]):
             return found
     return None
@@ -625,15 +627,14 @@ def approval_for(data, following, blocks):
 def finish(data, following, facts):
     """Write the report and say what it means. Returns the exit status."""
     folder = data / REPORTS
-    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     approval = approval_for(data, following, facts["blocks"]) if facts["blocks"] else None
     result = "passed" if not facts["blocks"] else "overridden" if approval else "blocked"
     identifier = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{following[:12]}"
     report = dict(facts, version=1, id=identifier, next=following, at=now(), result=result, outcome=None,
                   approval={name: approval[name] for name in ("by", "at", "reason", "report")} if approval else None)
-    write_json(folder / f"{identifier}.json", report)
+    write_json(folder / f"{identifier}.json", report, data)
     for old in report_files(data)[KEEP_REPORTS:]:
-        old.unlink()
+        data_names.remove(data, REPORTS / old.name)
     print("\n".join(summary(report)))
     if result == "blocked":
         print(f"보고서: {folder / (identifier + '.json')}")
@@ -721,7 +722,7 @@ def load(data, identifier):
     if not re.fullmatch(r"\d{8}T\d{12}Z-[0-9a-f]{7,12}", identifier):
         raise ValueError("보고서 번호를 확인하십시오.")
     try:
-        return json.loads((data / REPORTS / f"{identifier}.json").read_text(encoding="utf-8"))
+        return _report(data, f"{identifier}.json")
     except FileNotFoundError:
         raise ValueError("해당 보고서가 없습니다. 보고서 번호를 확인하십시오.") from None
 
@@ -737,7 +738,7 @@ def recent(data):
     found = []
     for path in report_files(data):
         try:
-            found.append(json.loads(path.read_text(encoding="utf-8")))
+            found.append(_report(data, path.name))
         except (OSError, ValueError):
             continue
     return found
@@ -745,7 +746,7 @@ def recent(data):
 
 def approval(data, identifier):
     try:
-        return json.loads((data / REPORTS / f"{identifier}.approval.json").read_text(encoding="utf-8"))
+        return _report(data, f"{identifier}.approval.json")
     except FileNotFoundError:
         return None
 
@@ -759,7 +760,7 @@ def approve(data, identifier, by, reason, *, accounts=None, actor=None):
     if report["result"] != "blocked":
         raise ValueError("전환을 막은 보고서만 승인할 수 있습니다.")
     # Serialize the terminal and web paths on the same Linux installation, including publication.
-    with (data / REPORTS / f"{identifier}.json").open("rb") as lock:
+    with data_names.opened(data, REPORTS / f"{identifier}.json") as lock:
         if os.name == "posix":
             import fcntl
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -774,7 +775,7 @@ def approve(data, identifier, by, reason, *, accounts=None, actor=None):
         audit(accounts, actor or by, found)
         path = data / REPORTS / f"{identifier}.approval.json"
         try:
-            write_json(path, found)
+            write_json(path, found, data)
         except Exception:
             accounts.record_action(actor or by, "upgrade.comparison.override", "failed", report=identifier,
                                    approvedAt=found["at"], reason="승인 파일을 저장하지 못했습니다.")
@@ -910,7 +911,8 @@ def main():
         elif args.action == "note":
             for report in recent(data):
                 if report["next"] == rest[0]:
-                    write_json(data / REPORTS / f"{report['id']}.json", dict(report, outcome=rest[1], outcomeAt=now()))
+                    write_json(data / REPORTS / f"{report['id']}.json",
+                               dict(report, outcome=rest[1], outcomeAt=now()), data)
                     break
         else:
             approve_in_terminal(data, rest[0])

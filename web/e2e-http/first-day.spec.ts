@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { InspectionPage } from '../src/api/generated';
 import type { InspectionRun } from '../src/api/inspection';
-import { thresholdPercent } from '../src/domain/thresholdText';
 import { emptyInspectionFolder, partImage, writeInspectionPhotos } from './images';
 import { api, call, fixture, trainFast, until, upload } from './site-helpers';
 
@@ -13,7 +12,7 @@ const MODEL = 'job_browser_saved_evaluation';
 const usebar = (page: Page) => page.locator('.usebar');
 /** 접힌 곳을 뺀, 눈에 보이는 단추를 순서대로 */
 const visibleActions = async (page: Page) =>
-  (await usebar(page).locator('.model-note > .row').getByRole('button').allInnerTexts()).map((t) =>
+  (await usebar(page).locator('.use-actions .row').getByRole('button').allInnerTexts()).map((t) =>
     t.trim(),
   );
 
@@ -34,18 +33,15 @@ test('결과 화면은 놓친 불량이 없으면 첫 폴더 검사를, 있으�
   const ids = JSON.parse(await fixture('evaluation_fixture', 'binary')) as Record<string, string>;
 
   await page.goto(`/p/${ids.zero}/result`);
-  await expect(usebar(page)).toContainText('놓친 불량 0장');
+  await expect(usebar(page)).toContainText('놓친 사진이 없습니다.');
   await expect.poll(() => visibleActions(page)).toEqual(['폴더 검사 시작', '운영 모델로 지정…']);
   await usebar(page).scrollIntoViewIfNeeded();
   await capture(page, '1-result-no-miss');
 
   await page.goto(`/p/${ids.missed}/result`);
-  await expect(usebar(page)).toContainText('놓친 불량 1장');
   // 비교한 불량 한 장을 놓쳤으므로 재학습을 먼저 권한다.
   await expect(page.getByTestId('decision-strip')).toContainText('불량 1장 중 1장을 놓쳤습니다.');
-  await expect
-    .poll(() => visibleActions(page))
-    .toEqual(['고급 학습으로 다시 학습', '운영 모델로 지정…']);
+  await expect.poll(() => visibleActions(page)).toEqual(['고급 학습으로 다시 학습']);
   await usebar(page).scrollIntoViewIfNeeded();
   await capture(page, '1-result-missed');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -65,7 +61,7 @@ test('결과 화면은 놓친 불량이 없으면 첫 폴더 검사를, 있으�
   // 이미 지정했으면 지정 단추 없이 검사만 권한다
   await api(`/projects/${ids.zero}/models/${MODEL}/active`, { reason: '첫 운영 시험' }, 'PUT');
   await page.goto(`/p/${ids.zero}/result`);
-  await expect(usebar(page)).toContainText('현재 운영 모델입니다. 폴더 검사를 시작하십시오.');
+  await expect(page.locator('.result-title')).toContainText('운영 중');
   await expect.poll(() => visibleActions(page)).toEqual(['폴더 검사 시작']);
 });
 
@@ -74,11 +70,11 @@ test('불량 위치를 찾지 못한 모델은 결과와 현황 어디에서도 
 }) => {
   const id = (await fixture('evaluation_fixture', 'no-location')).trim();
   await page.goto(`/p/${id}/result`);
-  await expect(usebar(page)).toContainText('놓친 불량 1장');
+  await expect(usebar(page)).toContainText('1장을 놓쳤습니다.');
   await expect(page.getByRole('button', { name: /검사 시작/ })).toHaveCount(0);
   await expect(
     usebar(page)
-      .locator('.model-note > .row')
+      .locator('.use-actions .row')
       .getByRole('button', { name: /운영 모델로 지정/ }),
   ).toHaveCount(0);
   await usebar(page).scrollIntoViewIfNeeded();
@@ -238,130 +234,45 @@ test('이상 영역 학습 환경이 없으면 사진을 올리기 전에 이유
   expect(refused.body).toMatchObject({ code: 'task_engine_unavailable', message: reason });
 });
 
-test('알릴 한계가 하나도 없을 때만 저장된 판정 기준을 한 줄로 접는다', async ({ page }) => {
+test('판정 기준은 접혀 있고, 놓친 불량이나 재지 못한 것이 남았으면 제목이 확인할 점이 있다고 한다', async ({
+  page,
+}) => {
   const ids = async (...args: string[]) =>
-    JSON.parse(await fixture('evaluation_charts_fixture', ...args)) as {
-      classification: string;
-      detection: string;
-    };
+    JSON.parse(await fixture('evaluation_charts_fixture', ...args)) as { classification: string };
   const card = page.getByTestId('threshold-preview');
-  const fold = page.getByTestId('threshold-fold');
-  const strip = page.getByTestId('decision-strip').locator('[data-figure="miss"]');
-  const next = usebar(page);
+  const summary = page.locator('[data-testid="threshold-fold"] > summary');
 
-  // 시험 사진이 없고 자동 합격을 보류한 모델은, 검증에서 놓친 불량이 0장이어도 접지 않는다
-  const { classification: calm } = await ids('--caught');
-  await page.goto(`/p/${calm}/result`);
-  await expect(card.locator('[data-tile="missed"]')).toContainText('0장');
-  await expect(fold).toHaveCount(0);
-  await card.scrollIntoViewIfNeeded();
-  await capture(page, '3-untested');
-
-  // 알릴 한계가 하나도 없을 때만 접는다. 시험 불량과 자동 합격 허용은 응답에서 바꾼다.
-  const { preview: saved } = await api<{
-    preview: { currentThreshold: number; sweep: { threshold: number }[] };
-  }>(`/projects/${calm}/models/${MODEL}/evaluation-charts`);
-  const at = saved.sweep.findIndex((p) => p.threshold === saved.currentThreshold);
-  expect(at).toBeGreaterThanOrEqual(0);
-  const stricter = saved.sweep[at + 1]!.threshold;
-  const charts = `**/api/v2/projects/${calm}/models/*/evaluation-charts*`;
-  type Counts = { missed: number; defects: number };
-  type Preview = {
-    automaticPassHeld: boolean;
-    photos: { score: number | null }[];
-    sweep: { opened: Counts; test?: Counts | null }[];
-  };
-  let change: (preview: Preview) => void = () => {};
-  await page.route(charts, async (route) => {
-    const response = await route.fetch();
-    const body = (await response.json()) as { preview: Preview };
-    const preview = body.preview;
-    preview.automaticPassHeld = false;
-    for (const point of preview.sweep) point.test = { ...point.opened, missed: 0, defects: 4 };
-    change(preview);
-    await route.fulfill({ response, json: body });
-  });
-  for (const [width, height] of [
-    [1366, 768],
-    [390, 844],
-  ] as const) {
-    await page.setViewportSize({ width, height });
-    await page.goto(`/p/${calm}/result`);
-    await expect(fold.locator('summary')).toHaveText(
-      '저장된 판정 기준 74.01% · 이 기준에서 놓친 불량 0장 (검증 불량 8장 중)',
-    );
-    await expect(card).toBeHidden();
-    await expect(strip).toContainText(/0\s*\/\s*8장/);
-    await fold.scrollIntoViewIfNeeded();
-    await capture(page, `3-folded-${width}`);
-    const folded = (await next.boundingBox())!.y - (await fold.boundingBox())!.y;
-    await fold.locator('summary').click();
-    await expect(card).toBeVisible();
-    await expect(card.locator('[data-tile="missed"]')).toContainText('0장');
-    const opened = (await next.boundingBox())!.y - (await fold.boundingBox())!.y;
-    expect(opened - folded).toBeGreaterThan(400);
-    test.info().annotations.push({
-      type: 'distance',
-      description: `${width}px: ${Math.round(opened)} → ${Math.round(folded)}`,
-    });
-  }
-  await page.setViewportSize({ width: 1366, height: 768 });
-  const limits: [string, (preview: Preview) => void][] = [
-    ['자동 합격 보류', (p) => (p.automaticPassHeld = true)],
-    ['점수 없는 사진', (p) => (p.photos[0]!.score = null)],
-    ['시험 미측정', (p) => p.sweep.forEach((point) => (point.test = null))],
-    ['시험 불량 0장', (p) => p.sweep.forEach((point) => (point.test = { missed: 0, defects: 0 }))],
-  ];
-  for (const [reason, apply] of limits) {
-    change = apply;
-    await page.goto(`/p/${calm}/result`);
-    await expect(card, reason).toBeVisible();
-    await expect(fold, reason).toHaveCount(0);
-  }
-  change = () => {};
-
-  // 접힌 채로 연 뒤 기준을 저장하면 접힘이 없어지고, 다시 열어도 펼쳐져 있다
-  await page.goto(`/p/${calm}/result`);
-  await fold.locator('summary').click();
-  await card.getByRole('slider', { name: '판정 기준' }).press('ArrowRight');
-  // 움직이기만 한 기준은 제목에 쓰지 않는다
-  await expect(fold.locator('summary')).toContainText('저장된 판정 기준 74.01%');
-  await card.getByRole('button', { name: '판정 기준 저장…' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: '저장', exact: true }).click();
-  await expect(page.getByText('판정 기준을 저장했습니다.')).toBeVisible();
-  await expect(card).toContainText(`저장된 판정 기준 ${thresholdPercent(stricter)}`);
-  await expect(card).toBeVisible();
-  await expect(fold).toHaveCount(0);
-  await page.reload();
-  await expect(card).toBeVisible();
-  await expect(fold).toHaveCount(0);
-  await page.unroute(charts);
-  await card.scrollIntoViewIfNeeded();
-  await capture(page, '3-changed');
-
-  // 놓친 불량이 있으면 접을 수 없다
-  const number = card.locator('[data-tile="missed"] .tp-num');
+  // 놓친 불량이 있다
   await page.goto(`/p/${(await ids('--test')).classification}/result`);
-  await expect(number).toHaveText('1장');
-  await expect(fold).toHaveCount(0);
+  await expect(summary).toContainText('확인할 점 있음');
+  await expect(card).toBeHidden();
+  await summary.focus();
+  await page.keyboard.press('Enter');
+  await expect(card.locator('[data-tile="missed"] .tp-num')).toHaveText('1장');
   await card.scrollIntoViewIfNeeded();
   await capture(page, '3-missed');
 
-  // 이 기준에서는 0장이어도 불량을 양품으로 오분류했거나, 판단 요약이 놓친 불량을 세면 펼친다
-  const seeded = await ids();
-  await page.goto(`/p/${seeded.classification}/result`);
-  await expect(number).toHaveText('0장');
-  await expect(card).toContainText('검증 불량 8장 중 불량을 양품으로 오분류 2장');
-  await expect(fold).toHaveCount(0);
-  await page.goto(`/p/${seeded.detection}/result`);
-  await expect(number).toHaveText('0장');
-  await expect(strip).toContainText(/2\s*\/\s*5장/);
-  await expect(fold).toHaveCount(0);
+  // 시험을 재지 않았다: 검증에서 놓친 불량이 0장이어도 확인할 점이 남는다
+  const { classification: calm } = await ids('--caught');
+  await page.goto(`/p/${calm}/result`);
+  await expect(summary).toContainText('확인할 점 있음');
+  await summary.click();
+  await expect(card.locator('[data-tile="missed"]')).toContainText('0장');
 
-  // 박스 한도 때문에 놓친 불량을 재지 못했을 때도 펼친다
-  await page.goto(`/p/${(await ids('--limit')).detection}/result`);
-  await expect(card.locator('[data-tile="missed"]')).toContainText('미측정');
-  await expect(fold).toHaveCount(0);
+  // 시험에서도 놓친 불량이 없으면 그 말이 없다. 시험 불량은 응답에서 바꾼다.
+  type Counts = { missed: number; defects: number };
+  await page.route(`**/api/v2/projects/${calm}/models/*/evaluation-charts*`, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as {
+      preview: { sweep: { opened: Counts; test?: Counts | null }[] };
+    };
+    for (const point of body.preview.sweep) point.test = { ...point.opened, missed: 0, defects: 4 };
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await expect(summary).toContainText('저장된 기준');
+  await expect(summary).not.toContainText('확인할 점 있음');
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 /** 학습 전의 물음과 그 주변 */
@@ -530,23 +441,22 @@ test('기본 학습은 지금 비교할 모든 후보의 기록이 있을 때만
   // 끝난 학습이 없으면 시간을 말하지 않는다
   const fresh = await goodbadProject({ OK: 8, NG: 8 }, ' (후보 시간)');
   expect(await (await open(fresh, 16)).json()).toMatchObject({ estimatedSeconds: null });
-  await expect(recap).not.toContainText('예상 시간 · 후보');
-  await expect(recap).toContainText('처음 하는 조건이라 예상 시간을 알 수 없습니다.');
+  await expect(recap).not.toContainText('후보 2개 전체');
+  await expect(recap).toContainText('이 조건으로 학습한 기록이 없습니다');
   await capture(page, '8-no-evidence');
 
   // 첫 후보만 기록이 있으면 일부만 더한 시간을 말하지 않는다
   await fixture('automatic_training_fixture', '--first-only');
   expect(await (await open(fresh, 16)).json()).toMatchObject({ estimatedSeconds: null });
-  await expect(recap).not.toContainText('예상 시간 · 후보');
+  await expect(recap).not.toContainText('후보 2개 전체');
 
   // 두 후보의 기록(35초와 12분 34초)을 더한다. 빨리 끝나는 첫 후보의 시간만 보이지 않는다.
   const { project: id } = JSON.parse(await fixture('automatic_training_fixture')) as {
     project: string;
   };
   await open(id, 16);
-  await expect(recap).toContainText('예상 시간 · 후보 2개 전체');
-  await expect(recap).toContainText('사진 수·사진 크기·속도·장치');
-  await expect(recap.locator('b').last()).toHaveText('13분 9초');
+  await expect(recap).toContainText('13분 9초 (후보 2개 전체)');
+  await expect(page.locator('.train-details')).toContainText('사진 수·사진 크기·속도·장치');
   await capture(page, '8-last-automatic');
   await page.setViewportSize({ width: 390, height: 844 });
   await capture(page, '8-last-automatic-narrow');
@@ -554,7 +464,7 @@ test('기본 학습은 지금 비교할 모든 후보의 기록이 있을 때만
 
   // 다른 프로젝트라도 사진 수·크기·장치가 같으면 이 서버의 같은 일이다
   expect(await (await open(fresh, 16)).json()).toMatchObject({ estimatedSeconds: 34.8 + 754.4 });
-  await expect(recap).toContainText('예상 시간 · 후보 2개 전체');
+  await expect(recap).toContainText('13분 9초 (후보 2개 전체)');
 
   // 후보 수가 다른 강도의 근거도 아니다
   await open(id, 16);
@@ -562,7 +472,7 @@ test('기본 학습은 지금 비교할 모든 후보의 기록이 있을 때만
   for (const speed of ['빠르게', '꼼꼼하게']) {
     await page.getByRole('radio', { name: speed }).check({ force: true });
     await expect(recap).toContainText('16장');
-    await expect(recap).not.toContainText('예상 시간 · 후보');
+    await expect(recap).not.toContainText('후보 2개 전체');
   }
 
   // 예상 시간을 읽지 못해도 학습은 시작할 수 있다
@@ -571,7 +481,7 @@ test('기본 학습은 지금 비교할 모든 후보의 기록이 있을 때만
     route.fulfill({ status: 500, json: { code: 'internal', message: '오류' } }),
   );
   await open(id, 16);
-  await expect(recap).not.toContainText('예상 시간 · 후보');
+  await expect(recap).not.toContainText('후보 2개 전체');
   await expect(
     page
       .locator('#main')
@@ -583,7 +493,7 @@ test('기본 학습은 지금 비교할 모든 후보의 기록이 있을 때만
   // 사진 수가 달라지면 같은 조건이 아니다
   await upload(id, [{ name: 'more.png', path: 'NG/more.png', buffer: partImage(1900, true) }]);
   await open(id, 17);
-  await expect(recap).not.toContainText('예상 시간 · 후보');
+  await expect(recap).not.toContainText('후보 2개 전체');
 });
 
 test('많은 사진을 옮긴 뒤에도 되돌리기와 양품 질문이 함께 보인다', async ({ page }) => {

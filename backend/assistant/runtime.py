@@ -16,7 +16,7 @@ from fastapi import HTTPException
 from backend.api.v2 import (approval_revision, line_keys, model_version, pass_holds, pass_releases, photo_approval, photo_tags,
                             prelabel, project_removal, read_form)
 from backend.api.v2.access import ACTION_DENIAL, CREATE_DENIAL, CREATING_ROUTES, PATCH_MANAGED_FIELDS
-from backend.api.v2.decision_reasons import MESSAGES, NEVER_OPENS
+from backend.api.v2.decision_reasons import MESSAGES, NEVER_OPENS, NEVER_OPENS_BEFORE
 from backend.api.v2.errors import ApiV2Error, storage_full
 from backend.api.v2.store import clean_label, named
 
@@ -40,6 +40,15 @@ from .label_preview import (
 )
 from .tool_help import AREAS, HELP, PROVIDER_NAMES, ROUTE_NAMES, TOOL_AREA, provider_schema
 
+RECEIPT_TOOLS = {
+    "create_project", "inspect_uploaded", "inspect_folder", "start_watch", "reevaluate",
+    "start_training", "search_models", "start_prelabel", "create_reader", "fine_tune",
+    "paired_training", "create_snapshot", "create_evaluation_sheet", "create_model_report",
+    "create_inspection_report", "create_evaluation_sheet_report", "compare_models",
+    "compare_field", "compare_unseen", "start_acceleration_check",
+    "copy_inspection", "add_defect_reference", "measure_model_timing",
+}
+RECEIPT_UNKNOWN = "응답을 받지 못해 접수 여부를 확인하지 못했습니다. 작업 기록을 확인하십시오."
 NORMAL_LABEL_MISSING = "양품 이름표를 찾을 수 없습니다. 사진과 이름표에서 등록된 이름표를 확인한 뒤 다시 요청하십시오."
 DESTINATION_CHANGED = "도우미 연결이 바뀌었습니다. 처리한 단계와 요청을 보낼 곳을 확인한 뒤 다시 요청하십시오."
 SAME_SETTINGS = "현재 설정과 같습니다. 바꿀 값이 없어 저장하지 않았습니다."
@@ -190,8 +199,8 @@ TITLES = dict(
     get_field_settings="표본 확인과 양품만으로 학습한 모델의 시작 설정 보기",
     field_settings="표본 확인과 양품만으로 학습한 모델의 시작 설정 변경",
     confirm_line="라인 검사 판정 확정 또는 되돌림",
-    get_review_settings="두 사람 확인 비율 보기",
-    review_settings="두 사람 확인 비율 변경",
+    get_review_settings="두 사람 확인 설정 보기",
+    review_settings="두 사람 확인 설정 변경",
     flag_expert="전문가 검토 요청",
     disagreements="교차 검토 불일치 조회",
     review_action="검토 대기열 항목 처리",
@@ -203,11 +212,11 @@ TITLES = dict(
     photo_facets="태그·촬영 정보별 사진 수",
     photo_selection_summary="고른 사진의 태그와 촬영 정보 확인",
     apply_photo_info="사진 태그·촬영 정보 지정",
-    list_snapshots="스냅샷 목록",
-    create_snapshot="스냅샷 만들기",
-    snapshot_detail="스냅샷과 지금 비교",
-    delete_snapshot="스냅샷 지우기",
-    export_snapshot="스냅샷 사진 목록 내려받기",
+    list_snapshots="저장한 시점 목록",
+    create_snapshot="자료 시점 저장",
+    snapshot_detail="저장한 시점과 지금 비교",
+    delete_snapshot="저장한 시점 지우기",
+    export_snapshot="저장한 시점 사진 목록 내려받기",
     assignable_people="사진을 맡을 수 있는 사람 조회",
     assign_photos="사진 맡기기",
     exclude_photos="사진 제외",
@@ -242,7 +251,8 @@ def no_pass_reason(row):
         return named
     details = row.get("reasonDetails")
     said = [one.get("message") for one in details if isinstance(one, dict)] if isinstance(details, list) else []
-    return next((code for code, sentence in NEVER_OPENS.items() if sentence in said), None)
+    known = {**NEVER_OPENS_BEFORE, **{sentence: code for code, sentence in NEVER_OPENS.items()}}
+    return next((known[sentence] for sentence in said if isinstance(sentence, str) and sentence in known), None)
 
 
 def standing_verdicts(shown, rows):
@@ -1122,6 +1132,8 @@ class Runtime:
                     if reviewed is None:
                         reject(412, approval_values.CHANGED)
                     reviewed.check(name, payload, r.get("pending_event"))
+                    if name in RECEIPT_TOOLS and (card := (r.get("pending_event") or {}).get("requestId")):
+                        kw.setdefault("headers", {})["Idempotency-Key"] = card
                     if name == "undo_inspection":
                         # The word of the card, whatever the model wrote or left out: the server records that or nothing.
                         args["records"] = reviewed_decision["review"]["recordedAs"]
@@ -1143,7 +1155,18 @@ class Runtime:
                 except httpx.RequestError:
                     if name == "cancel_job":
                         reject(422, job_preview.UNKNOWN)
+                    if "Idempotency-Key" in kw.get("headers", {}):
+                        reject(502, RECEIPT_UNKNOWN)
                     raise
+            if "Idempotency-Key" in kw.get("headers", {}):
+                # Only an explicit refusal settles the card. Never redispatch it on a gateway error.
+                if response.status_code in (502, 503, 504) or response.is_success:
+                    try:
+                        answer = response.json()
+                    except ValueError:
+                        reject(502, RECEIPT_UNKNOWN)
+                    if not response.is_success and not (isinstance(answer, dict) and answer.get("code")):
+                        reject(502, RECEIPT_UNKNOWN)
             # A status read can also need storage. Forget stale progress, retry only a GET
             # within the original run deadline and leave the original submission alone.
             if (response.status_code == 507 and op["method"] == "GET"
@@ -1605,7 +1628,13 @@ class Runtime:
 
     async def sensitive_target(self, r, name, target, project, args=None):
         """What the card of this act says. An act that only the person's own page may do ends here (``own_page``)."""
+        from .card_models import references
+
         found = await self._sensitive_target(r, name, target, project, args)
+        if name == "create_reader":
+            found["_sourceModel"] = project.get("activeModelId")
+        if ids := references(args or {}, found):
+            found["modelLines"] = await asyncio.to_thread(r["card_model_lines"], r["project"], ids)
         # The first call of an import only shows what it would do.
         if name in pass_holds.TOOLS and not (name.startswith("import_") and not args["body"].get("previewToken")):
             chosen = r["approved_photos"].ids if name in photo_approval.TOOLS else None
@@ -1647,7 +1676,7 @@ class Runtime:
             return task_preview.reader_change(r, project, args["body"], await asyncio.to_thread(r["model_ids"], r["project"]))
         if name == "start_prelabel":
             return await self.prelabel_target(r, args["body"])
-        if name in write_preview.WRITES:
+        if name in write_preview.WRITES or name in {"send_candidate", "freeze_holdout"}:
             return await self.write_target(r, name, args)
         if name in photo_edits.CLASS_CHANGES:
             return await asyncio.to_thread(r["check_class_change"], name, args)
@@ -1916,6 +1945,10 @@ class Runtime:
             project_args = {"project_id": args["project_id"]} if "project_id" in args else None
             with approval_revision.scope(name, resolved, preview=True):
                 preview = await self.invoke(r, "get_project", project_args) if project_args else {}
+            if name in {"patch_photo", "bulk_move"}:
+                resolved = dict(resolved, body=photo_edits.bind_destination(resolved["body"], r["project_settings"]))
+                if resolved["body"].get("expectedNormal"):
+                    target["destinationNormal"] = True
             if name == "patch_project" and "fieldSettings" in target:
                 r["approved_policy"] = r["policy_revision"]
             revision = r["revision"] if project_args else None
@@ -1932,6 +1965,8 @@ class Runtime:
             if name in write_preview.WRITES and not project_args:
                 with approval_revision.scope(name, resolved, preview=True):
                     sensitive = await self.write_target(r, name, resolved)
+            from .approval_loss import LOSS
+
             target.update(sensitive)
             if name == "compare_models" and target["comparisonSplit"] == "test" and comparison_preview.requests_validation(words):
                 reject(422, comparison_preview.VALIDATION_ONLY)
@@ -1965,7 +2000,8 @@ class Runtime:
                 operationTitle=title,
                 projectPhotoCount=preview.get("photoCount"),
                 projectModelCount=preview.get("modelCount"),
-                recoverable=False if name.startswith("delete") or name in {"purge_excluded", "revoke_inference_key"} else None,
+                recoverable=False if LOSS[name] else None,
+                loss=LOSS[name],
                 digest=digest,
             )
             if not approved or r.pop("grant", None) != (approved, digest):
@@ -1990,15 +2026,19 @@ class Runtime:
                 now = sensitive
                 # Reindex compares the approved inventory under lock at write time. A second
                 # preview would replace that revision with a fresh, unapproved one.
-                if not changed and name != "reindex_photos":
+                # A changed archive revision can itself mean deletion. Only its receipt proves it.
+                check_deleted = (name in operation_preview.RUNS or (name in decision_preview.DECISIONS and "jid" in target)
+                                 or name in {"send_candidate", "freeze_holdout", "create_inspection_report"})
+                if (not changed or check_deleted) and name != "reindex_photos":
                     try:
                         with approval_revision.scope(name, resolved, preview=True):
                             now = await self.sensitive_target(r, name, target, current, resolved)
-                        changed = now != sensitive
+                        changed = changed or now != sensitive
                     except HTTPException as exc:
                         if name in operation_preview.OPERATIONS and exc.detail == operation_preview.UNAVAILABLE:
                             reject(412, operation_preview.CHANGED)
-                        raise
+                        if not changed or exc.detail == operation_preview.DELETED:
+                            raise
                 if changed:
                     # Keep each tool's recovery code, but tell the reviewer exactly which
                     # dependencies moved even when the tool has a generic conflict notice.
@@ -2201,6 +2241,8 @@ class Runtime:
                 extra.update(reason="assistant_transcript_unavailable", tool=r.get("active_tool"))
             elif detail == transcript_preview.CHANGED:
                 extra.update(reason="assistant_transcript_changed", tool=r.get("active_tool"))
+            elif detail in (prelabel_preview.TOO_MANY, prelabel_preview.UNFIT):
+                extra.update(reason="assistant_drawing_unavailable", tool=r.get("active_tool"))
             elif detail in (prelabel_preview.UNAVAILABLE, prelabel_preview.CHANGED):
                 extra.update(reason="assistant_prelabel_unavailable", tool="review_prelabel")
             elif status == 422 and detail == NORMAL_LABEL_MISSING:
@@ -2306,7 +2348,10 @@ class Runtime:
             self.event(
                 r,
                 "result",
-                job_preview.UNKNOWN if unknown else self.entries[name]["title"] + " 작업을 마치지 못했습니다.",
+                job_preview.UNKNOWN if unknown else
+                exc.detail if isinstance(exc, HTTPException) and exc.status_code == 502 and
+                exc.detail == RECEIPT_UNKNOWN else
+                self.entries[name]["title"] + " 작업을 마치지 못했습니다.",
                 operationId=self.entries[name]["id"],
                 **({"reason": job_preview.ERRORS[job_preview.UNKNOWN]} if unknown else {}),
                 status=getattr(exc, "status_code", None),

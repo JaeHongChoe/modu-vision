@@ -1,3 +1,4 @@
+import { PageHeading } from '../../components/PageHeading';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -10,12 +11,12 @@ import {
   type ModelListItem,
 } from '../../api';
 import { Button } from '../../components/Button';
-import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { ErrorBlock, PageState } from '../../components/StateMessage';
 import { WarningBox } from '../../components/Warning';
 import { numberedModelTitle } from '../../domain/modelNames';
 import { unreportedTestCount, usableModel } from '../../domain/training';
 import { operation as O } from '../../messages.operation';
-import { result as M, server, train, training } from '../../messages';
+import { app, result as M, server, train, training } from '../../messages';
 import { DesignateDialog } from '../operation/DesignateDialog';
 import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
 import { AnomalyReview } from './AnomalyReview';
@@ -64,8 +65,14 @@ function Designate({
 export function NamedResult({ projectId, modelId }: { projectId: string; modelId: string }) {
   const project = useProject(projectId, { watchModels: true });
   if (project.isError)
-    return <ErrorBlock message={project.error.message} onRetry={() => void project.refetch()} />;
-  if (!project.data) return <LoadingBlock text={M.loading} />;
+    return (
+      <PageState
+        title={app.steps.result}
+        error={project.error.message}
+        onRetry={() => void project.refetch()}
+      />
+    );
+  if (!project.data) return <PageState title={app.steps.result} text={M.loading} />;
   return <Stored project={project.data} modelId={modelId} />;
 }
 
@@ -113,7 +120,13 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
     (models.isFetching && !models.isFetchedAfterMount) ||
     results.isPending
   )
-    return <LoadingBlock text={checking ? M.checking : M.loading} />;
+    return (
+      <PageState
+        title={app.steps.result}
+        project={project.name}
+        text={checking ? M.checking : M.loading}
+      />
+    );
   const empty = data?.tally?.total === 0;
   const partial = !!data?.unreadResults?.includes('training');
   const failed = error || !data || item?.filesUnreadable || !item || models.isError;
@@ -121,13 +134,16 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
     <NamedModel.Provider value={modelId}>
       <div className={partial ? 'result-page is-partial' : 'result-page'}>
         <div className="result-context">
-          <div className="row result-model-line" role="note">
-            <b>{numberedModelTitle(item ?? { id: modelId })}</b>
+          <div className="row result-title" role="note">
+            <PageHeading>{numberedModelTitle(item ?? { id: modelId })}</PageHeading>
             {item?.speed && training.speedWord[item.speed] && (
               <span>학습 강도 {training.speedWord[item.speed]}</span>
             )}
             {active ? (
-              <OperatingPill stopped={operatingStopped(project)} />
+              <OperatingPill
+                stopped={operatingStopped(project)}
+                replace={item?.modelUse?.code === 'not_usable'}
+              />
             ) : (
               <>운영 모델이 아닙니다.</>
             )}
@@ -164,7 +180,7 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
           />
         ) : empty ? (
           <section className="screen stack">
-            <h1>{server.noEvaluation}</h1>
+            <h2>{server.noEvaluation}</h2>
             <p>시험이나 검증에 쓸 사진을 추가한 뒤 다시 학습하십시오.</p>
             {operate && (
               <Link className="link" to={`/p/${project.id}/data`}>
@@ -184,7 +200,7 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
             )}
             {data.patch ? (
               <section className="screen anomaly-review">
-                <PatchSummary project={scoped} facts={data.patch} />
+                <PatchSummary facts={data.patch} />
                 <PatchTable facts={data.patch} />
               </section>
             ) : data.segmentation ? (

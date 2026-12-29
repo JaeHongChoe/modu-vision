@@ -144,6 +144,7 @@ test('등록 성공 안내가 다음 입력이나 거절 사유를 가리지 않
     await row.getByRole('textbox').first().fill('표면 검사');
     await row.getByRole('button', { name: '저장' }).click();
     await expect(saved).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.folder-receipt')).toBeFocused();
     await page.getByRole('button', { name: '목록에서 확인' }).click();
     await expect(row.getByRole('rowheader')).toBeFocused();
     await expect(row).toBeInViewport({ ratio: 1 });
@@ -152,6 +153,7 @@ test('등록 성공 안내가 다음 입력이나 거절 사유를 가리지 않
     expect(await saved.count()).toBe(0);
     await page.getByRole('alertdialog').getByRole('button', { name: '등록 해제' }).click();
     await expect(removed).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.folder-receipt')).toBeFocused();
     await expect(row).toHaveCount(0);
     await expect(form).toHaveValue(title);
     await expect(path).toHaveValue(source);

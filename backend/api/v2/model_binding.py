@@ -41,8 +41,8 @@ NOTED_ONCE = "evaluationFilesNotedAt"  # in the project record: the models from 
 EVALUATED_TASKS = ("classification", "anomaly", "detection", "segmentation")
 REASON = "model_files_changed"
 UNCONFIRMED = "model_files_unconfirmed"
-NOTICE = ("운영 모델의 파일이 지정한 뒤에 바뀌어 자동 판정을 멈췄습니다. 들어오는 사진은 모두 재검으로 보냅니다. "
-          "파일이 바뀐 이유를 확인하고, 운영 → 현황에서 운영 모델을 다시 지정하십시오.")
+RESTORE_FILES = "운영 모델 파일이 없거나 바뀌었습니다. 확인된 전체 사본을 되돌려 놓은 뒤 운영 모델을 다시 지정하십시오."
+NOTICE = RESTORE_FILES + " 자동 판정을 멈췄습니다. 들어오는 사진은 모두 재검으로 보냅니다."
 UNREADABLE = "모델 파일을 읽을 수 없어 운영 모델로 지정하지 못했습니다. 다시 시도해 주십시오."
 log = logging.getLogger(__name__)
 
@@ -347,7 +347,7 @@ def current_evaluation(project, model_id, entry, state=None, *, present=None, ch
                 if change is not None:
                     change.update(difference, evaluatedAt=datetime.fromtimestamp(item["evaluatedAt"], timezone.utc).isoformat())
                 return None
-            fields = ("total", "correct", "wrong", "failed", "defects", "goods", "flaggedGood", "missed", "review", "falseRejects",
+            fields = ("total", "correct", "wrong", "failed", "defects", "goods", "flaggedGood", "missed", "review", "modelReview", "falseRejects",
                       "missedLocations", "misclassifiedDefects")
             return dict(id=item["id"], evaluatedAt=datetime.fromtimestamp(item["evaluatedAt"], timezone.utc).isoformat(),
                         evaluated=item["evaluated"], originalTotal=item["originalTotal"],

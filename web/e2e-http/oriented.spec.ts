@@ -176,7 +176,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   await expect(page.getByRole('heading', { name: '회전 박스 지표' })).toBeVisible({
     timeout: 60_000,
   });
-  await expect(page.locator('.result-model-line')).toContainText('회전 박스 검출 (실험용)');
+  await expect(page.locator('.result-title')).toContainText('회전 박스 검출 (실험용)');
   const model = (await api<{ latestModelId: string }>(`/projects/${id}`)).latestModelId;
   const server = await api<{
     split: 'val' | 'test';
@@ -197,9 +197,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   if (row.angleMedian !== null)
     await expect(tr).toContainText(`${(Math.round(row.angleMedian * 10) / 10).toFixed(1)}°`);
   const decision = page.getByTestId('decision-strip');
-  await expect(decision.locator('[data-figure="use"] strong')).toHaveText(
-    /^(이 모델로 검사하지 마십시오|비운영 검사만 가능합니다)$/,
-  );
+  await expect(decision).toContainText(/이 모델로 검사하지 마십시오\.|비운영 검사만 가능합니다\./);
   await expect(decision).toContainText('승인된 사전 학습 파일을 사용하는 위치 검출 모델');
   await expect(page.locator('.usebar')).toContainText(
     '이 회전 박스 모델은 사전 학습을 지원하지 않아 운영 모델로 지정할 수 없습니다.',
@@ -388,7 +386,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   ).toBeVisible();
   await expect(page.getByRole('link', { name: '사전 학습 파일 등록' })).toHaveCount(0);
   await page.goto(`/p/${id}/operate/model`);
-  await page.getByRole('button', { name: '기록된 설정 보기' }).click();
+  await page.getByRole('button', { name: '평가·설정 보기' }).click();
   await expect(page.getByText(/사전 학습을 지원하지 않아 처음부터 학습했습니다/)).toBeVisible();
   await expect(page.getByRole('button', { name: '운영 모델로 지정…' })).toHaveCount(0);
   await page.getByRole('button', { name: '지정 제한 확인…', exact: true }).first().click();

@@ -19,6 +19,8 @@ A unit belongs to a returning model only if even its earliest receipt is recent 
 the two formats. Older sums are never used as if their parts had been converted."""
 import hashlib
 import json
+import sqlite3
+from contextlib import closing
 from datetime import datetime
 
 STREAMS = {"unsampled": 0, "audit": 1}   # any other one is reviewed like a sample, without its clock
@@ -309,9 +311,9 @@ def _put(db, rule, row, word, unit, names):
         rule, identifier, _place(row), unit, b"".join(names), *(facts[name] for name in FACTS)))
 
 
-def change(db, key, since, row, word, fetch):
+def change(db, key, since, row, word, fetch, *, totals=True):
     """The sums after one record was written, or None when they have to be counted anew. ``fetch(ids)``: those records as
-    the count reads them."""
+    the count reads them. ``totals`` False: more records follow, and what the sums say is asked after the last (``totals_of``)."""
     found = db.execute("select rule,since,sums from mes.field_tallies where key=?", (key,)).fetchone()
     if found is None or not (sums := json.loads(found[2])).get("receipts"):
         return None
@@ -342,7 +344,74 @@ def change(db, key, since, row, word, fetch):
         for measured in _measured(db, "unit=?", (unit,)):
             _add(sums, _store(db, rule, measured), 1)
     db.execute("update mes.field_tallies set sums=?,since=? where rule=?", (json.dumps(sums), since, rule))
-    return _totals(db, rule, sums, since)
+    return _totals(db, rule, sums, since) if totals else sums
+
+
+def _sums(db, key):
+    found = db.execute("select rule,sums from mes.field_tallies where key=?", (key,)).fetchone()
+    return (found[0], sums) if found and (sums := json.loads(found[1])).get("receipts") else None
+
+
+def totals_kept(db, key):
+    return _sums(db, key) is not None
+
+
+def totals_of(db, key, since):
+    """What the kept parts of a rule say, or None where none are kept."""
+    return _totals(db, *found, since) if (found := _sums(db, key)) else None
+
+
+def supposed(db, key, since, said):
+    """What the parts would say if the count read this of these records: ``said`` has each as ``(row, word)``. The ledger is only
+    read: the units that change, and what the totals ask of the others, are laid beside it in memory. None: it cannot be said
+    from the parts."""
+    if not (found := _sums(db, key)):
+        return None
+    rule, sums = found
+    with closing(sqlite3.connect(":memory:")) as own:
+        own.execute("attach database ':memory:' as mes")
+        schema(own)
+        own.execute("create table mes.decisions(id text primary key, body text)")
+
+        def lay(table, rows):
+            for row in rows:
+                own.execute(f"insert or replace into mes.{table} values({','.join('?' * len(row))})", row)
+
+        def members(unit):
+            lay("field_tally_rows", db.execute("select * from mes.field_tally_rows where unit=? and rule=?", (unit, rule)))
+
+        lay("field_tally_rows", db.execute("select * from mes.field_tally_rows where rule=? and missed=1 and counted=1", (rule,)))
+        units, after = set(), 0
+        while page := db.execute("""select * from (select * from mes.field_tally_units where unit>? order by unit limit 5000)
+                                    where rule=? and (pending=1 or caught=1 or eligible=1 or whole=1 or deadline is not null
+                                                      or changed is not null)""", (after, rule)).fetchall():
+            lay("field_tally_units", page)
+            after = page[-1][0]
+        for row, word in said:
+            kept = db.execute("select unit,names from mes.field_tally_rows where rule=? and id=?",
+                              (rule, row["decisionId"])).fetchone()
+            if kept is None:
+                continue   # it is none of this rule
+            if not word["seen"] or kept[1] != b"".join(_names(row)):
+                return None
+            if kept[0] not in units:
+                members(kept[0])
+                units.add(kept[0])
+            _put(own, rule, row, word, kept[0], _names(row))
+        for unit in units:
+            before = db.execute("select sums from mes.field_tally_units where unit=?", (unit,)).fetchone()
+            if before:
+                _add(sums, json.loads(before[0]), -1)
+            own.execute("delete from mes.field_tally_units where unit=?", (unit,))
+            for measured in _measured(own, "unit=?", (unit,)):
+                _add(sums, _store(own, rule, measured), 1)
+        if first := own.execute("""select unit from mes.field_tally_units where rule=? and pending=1
+                                   order by place limit 1""", (rule,)).fetchone():
+            if first[0] not in units:
+                members(first[0])
+            lay("decisions", db.execute("""select id,
+                json_object('runId',json_extract(body,'$.runId'),'rowId',json_extract(body,'$.rowId')) from mes.decisions where id in (select id from mes.field_tally_rows where unit=? and rule=?)""", (*first, rule)))
+        return _totals(own, rule, sums, since)
 
 
 # While a reader sums the units in slices, changes to units it already read have to travel with

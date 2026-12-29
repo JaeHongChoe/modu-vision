@@ -273,9 +273,17 @@ def target_digest(selected):
 @router.post("/prelabel-jobs", status_code=202, responses=json_response(PrelabelJobResponse, 202),
              openapi_extra=policy("compute"))
 def start_prelabel(project_id: str, request: Request, body: PrelabelStart):
+    project = project_for(request)
+    from . import one_press
+    return one_press.project_job(
+        request, project, "prelabel", body.model_dump(mode="json"),
+        lambda fields: _start_boxes(request, project, body, fields),
+        lambda jid, entry: job_view(jid, entry))
+
+
+def _start_boxes(request, project, body, fields):
     from . import routes
     from .inspection import actor
-    project = project_for(request)
     jid = "prelabel_" + uuid.uuid4().hex
     from backend.member_allowances import thread_slot
     with thread_slot() as wrap:
@@ -291,7 +299,7 @@ def start_prelabel(project_id: str, request: Request, body: PrelabelStart):
             if body.budget is not None:
                 if calibration["status"] != "ready" or calibration.get("modelVersion") != version:
                     code = calibration["status"] if calibration.get("modelVersion") == version else "calibration_required"
-                    raise ApiV2Error(409, code, "이 모델의 검증 사진으로 사전 박스 기준을 먼저 계산하십시오.")
+                    raise ApiV2Error(409, code, "이 모델의 초안 정확도를 먼저 맞추십시오.")
                 selected = target_photos(project, store.preview_state(project), body.photoIds)
                 if (reviewed := reviewed_targets.get()) is not None and reviewed != target_digest(selected):
                     raise ApiV2Error(412, "revision_changed", TARGETS_CHANGED)
@@ -300,7 +308,7 @@ def start_prelabel(project_id: str, request: Request, body: PrelabelStart):
             pending = {"jobs": {}}
             store.add_job(pending, jid, "prelabel", modelId=body.modelId, budget=body.budget,
                           modelVersion=version, targets=selected, last_state="queued", stage="queued",
-                          completedPhotos=0, totalPhotos=len(selected), createdAt=now(), created_by=actor(request))
+                          completedPhotos=0, totalPhotos=len(selected), createdAt=now(), created_by=actor(request), **fields)
             entry = pending["jobs"][jid]
             if body.budget is not None:
                 entry["calibration"] = calibration

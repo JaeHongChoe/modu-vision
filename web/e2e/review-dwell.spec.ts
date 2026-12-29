@@ -175,7 +175,7 @@ test('한 장씩 확인에서 늦은 두 번째 클릭은 합격을 기록하지
   await slowContinuation(pass);
   await expect(note).toBeVisible();
   await expect(heading).toHaveText(first);
-  await expect(page.locator('.review-last:not(.review-key-help)')).toHaveCount(0);
+  await expect(page.locator('.review-last:not(.no-last)')).toHaveCount(0);
   await pass.press('Enter');
   await expect(page.locator('.review-last')).toContainText(first + ' · 합격으로 확정');
 });
@@ -205,7 +205,7 @@ for (const input of ['키', '단추']) {
     await expect(pass).toBeEnabled();
     await expect(heading).toHaveText(first);
     await expect(note).toBeVisible();
-    await expect(page.locator('.review-last:not(.review-key-help)')).toHaveCount(0);
+    await expect(page.locator('.review-last:not(.no-last)')).toHaveCount(0);
     await pass.click();
     await expect(page.locator('.review-last')).toContainText(first + ' · 합격으로 확정');
   });

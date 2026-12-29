@@ -26,6 +26,20 @@ export function orderTrainingAlerts<T extends Pick<ProjectSummary, 'lastTraining
   return { ordered, rest, failed, stopped: rest.length - failed };
 }
 
+const DAY = 24 * 60 * 60 * 1000;
+
+/** 하루가 지난 실패와 중지를 가른다. 시각을 모르면 새것으로 본다. */
+export function splitByAge<T extends Pick<ProjectSummary, 'lastTraining'>>(
+  rows: readonly T[],
+  now: number,
+): { fresh: T[]; old: T[] } {
+  const past = (row: T) => {
+    const at = Date.parse(row.lastTraining?.finishedAt ?? row.lastTraining?.createdAt ?? '');
+    return now - at > DAY;
+  };
+  return { fresh: rows.filter((row) => !past(row)), old: rows.filter(past) };
+}
+
 /** 프로젝트가 어디까지 왔는지에 따른 다음 할 일과 여는 곳. 서버 요약이 있으면 그것을 따른다. */
 export function nextStep(
   p: Pick<
@@ -95,6 +109,20 @@ export function nextStep(
       if (!operate && p.resumeAt !== 'result') return photos;
       return { text: H.resume.next[p.resumeAt], path: `${base}/${p.resumeAt}` };
   }
+}
+
+/**
+ * 이어하기 줄의 다음 할 일. 위 확인 목록이 그 프로젝트의 첫 검사를 이미 권했으면 다른 검사를 또 권하지 않고
+ * 프로젝트만 연다.
+ */
+export function resumeStep(
+  p: Parameters<typeof nextStep>[0],
+  next: HomeState['next'],
+  listed: boolean,
+): { text: string; path: string } {
+  return listed && next.get(p.id)?.action === 'review_inspection'
+    ? { text: H.resume.openProject, path: `/p/${p.id}/operate` }
+    : nextStep(p, next);
 }
 
 /**

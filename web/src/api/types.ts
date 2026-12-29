@@ -1,3 +1,4 @@
+import type { Press } from './useOnePress';
 import type { DuplicateChoice, DuplicateReview } from '../domain/dataset';
 import type { CalibrationApi } from './calibration';
 import type { EvaluationSheetsApi } from './evaluationSheets';
@@ -395,7 +396,9 @@ export interface PhotoProgress {
   restarted?: boolean;
 }
 
-export type Dataset = ClassificationDataset | DetectionDataset | SegmentationDataset;
+export type Dataset = (ClassificationDataset | DetectionDataset | SegmentationDataset) & {
+  photoRevision?: string;
+};
 
 /** 검출·분할 사진 한 쪽과 그다음 쪽의 커서 (마지막 쪽이면 null) */
 export interface DatasetPage {
@@ -413,7 +416,11 @@ export interface DeleteProjectResult {
   models: number;
 }
 
+/** 확인된 묶음의 저장 경로. 응답을 놓친 묶음은 전송 없이 접수 내역만 다시 읽는다. */
+export type ImportReceipt = string[] | (() => Promise<string[] | null>);
+
 export interface ImportInput {
+  onReceipt?: (batch: number, receipt: ImportReceipt) => void;
   expectedNormalLabel?: string;
   /** 이름표는 별도 미리보기에서 처리한다. 사진 올리기가 JSON을 자동으로 확인하지 않는다. */
   photosOnly?: boolean;
@@ -1021,6 +1028,7 @@ export interface EvaluationApi {
     modelId: string,
     onWait?: (stage: EvaluationStage) => void,
     expectedRegionRevision?: number,
+    key?: string,
   ): Promise<Reevaluation>;
 }
 
@@ -1097,7 +1105,7 @@ export interface Api {
   readonly prelabel?: PrelabelApi;
   /** 이름표 교환·보관·보고서·현장 검사·문자 읽기·서버 상태. 서버가 제공할 때만 있다. */
   readonly site?: SiteApi;
-  /** 자료 정리: 이름 검색·태그·촬영 정보·스냅샷 (서버가 제공할 때만) */
+  /** 자료 정리: 이름 검색·태그·촬영 정보·저장한 시점 (서버가 제공할 때만) */
   readonly organize?: OrganizeApi;
   /** 가속 실행과 동등성 확인. 서버가 제공할 때만 있다. */
   readonly acceleration?: AccelerationApi;
@@ -1109,7 +1117,7 @@ export interface Api {
     first: (projects: ProjectSummary[]) => void;
   }): Promise<ProjectSummary[]>;
   getSampleInfo(): Promise<SampleInfo>;
-  createProject(input: CreateProjectInput): Promise<Project>;
+  createProject(input: CreateProjectInput, key?: string): Promise<Project>;
   createSampleProject(): Promise<Project>;
   getProject(id: string): Promise<Project>;
   /** 서버가 이 프로젝트를 찾는가. 파일을 잠시 읽지 못하는 프로젝트도 false일 수 있어, 한 번의 false로 지워졌다고 보지 않는다. */
@@ -1132,6 +1140,7 @@ export interface Api {
   /** 검출: 회전 박스의 머리 방향 지정(방향 있음)을 켜거나 끈다. 끄면 이미 지정한 방향은 서버가 보관한다. */
   setDirectionEnabled(id: string, enabled: boolean): Promise<Project>;
 
+  getPhotoRevision?(projectId: string): Promise<string | null>;
   getDataset(projectId: string, targetPhoto?: string): Promise<Dataset>;
   /** 읽기 전용 목록과 검사 영역에서는 사진 전체를 등록 순서로 넘긴다. */
   getPhotoPage?(
@@ -1185,7 +1194,7 @@ export interface Api {
   getTrainingPlan(projectId: string, speed: Speed): Promise<TrainingPlan>;
   /** 사람이 시작한 학습의 기록 (최근 것부터). 서버가 주지 않으면 없다 */
   getTrainingHistory?(projectId: string, limit?: number, before?: string): Promise<TrainingRun[]>;
-  startTraining(projectId: string, options: TrainingOptions): Promise<TrainingJob>;
+  startTraining(projectId: string, options: TrainingOptions, key?: string): Promise<TrainingJob>;
   getTrainingJob(jobId: string): Promise<TrainingJob>;
   watchTrainingJob(
     jobId: string,
@@ -1351,6 +1360,7 @@ export interface Api {
     projectId: string,
     source: InspectionSource,
     expected?: InspectionChoice,
+    act?: Press,
   ): Promise<InspectionRun>;
   listInspections(
     projectId: string,
@@ -1397,7 +1407,7 @@ export interface Api {
     reason: string,
     guard: DecisionGuard,
   ): Promise<InspectionRow>;
-  /** 기록한 확정을 되돌린다 (기계 판정은 재검으로 돌아간다). 되돌리기도 감사 기록이다. */
+  /** 기록한 확정을 되돌린다 (자동 판정은 재검으로 돌아간다). 되돌리기도 감사 기록이다. */
   undoInspection(
     projectId: string,
     runId: string,

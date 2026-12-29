@@ -34,7 +34,7 @@ export const routingReasons: Record<string, string> = {
   pass_rule_changed:
     '검사 중 판정 기준이나 자동 합격 목표가 바뀌었습니다. 사진을 확인하고 판정을 확정하십시오.',
   evidence_check_running:
-    '서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.',
+    '표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.',
   stored_evaluation_required:
     '저장 평가가 자동 합격 기준을 충족하지 않아 합격 후보도 사람이 확인합니다.',
   drift_hold: '변화 감지로 자동 합격을 보류했습니다. 합격 후보는 사람이 확인합니다.',

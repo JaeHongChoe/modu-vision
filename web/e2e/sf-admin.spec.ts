@@ -13,11 +13,10 @@ test('결정 기록의 기간·검색·판정은 표 위 한 줄에 있고 좁�
   const controls = [
     form.getByLabel('시작일'),
     form.getByLabel('종료일'),
-    form.getByRole('button', { name: '조회', exact: true }),
     form.getByRole('searchbox', { name: '검색어' }),
     form.getByLabel('찾을 곳'),
     form.getByLabel('판정'),
-    form.getByRole('button', { name: '검색', exact: true }),
+    form.getByRole('button', { name: '조회', exact: true }),
   ];
   const table = page.locator('table.decision-table');
   await expect(table).toBeVisible();
@@ -90,10 +89,9 @@ test('결정 기록을 키보드로 지날 때 초점이 놓인 칸은 가려지
     order.push(seen.id);
     await page.keyboard.press('Tab');
   }
-  expect(order.slice(0, 7)).toEqual([
+  expect(order.slice(0, 6)).toEqual([
     'records-from',
     'records-to',
-    'records-period',
     'records-q',
     'records-field',
     'records-verdict',

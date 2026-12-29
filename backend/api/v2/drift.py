@@ -17,6 +17,7 @@ from backend.assistant.catalogue import policy
 from . import alert_mail, decision_records, field_evidence, record_recovery, routes, store, stored_values, verdicts
 from .errors import ApiV2Error
 from .operation_time import midnight_utc, server_zone, zone_name
+from .verdict import NO_CUTOFF_FAMILY
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/projects/{project_id}/drift")
@@ -71,6 +72,8 @@ class DriftDay(BaseModel):
     verdictMix: dict[str, int]
     sortingCount: int = 0
     sortedByPerson: int = 0
+    unreadableRecords: int = Field(0, description="Ledger rows of this day that cannot be read, of any model. They are in no "
+                                                  "other number of the day.")
     reviewRate: float | None
     # False: automatic pass was closed all day, so every pass candidate went to a person. That share says nothing about the
     # model or the photos, and it is not compared with the allowance.
@@ -84,11 +87,17 @@ class DriftDay(BaseModel):
     scores: ScoreSummary | None
     inputs: dict[str, InputComparison]
     alerts: list[DriftAlert]
+    # Photos that another model judged as the operating model of that day, by the totals of the operation trends. They are in
+    # no other number of the day. None: these totals are still being made.
+    otherModels: int | None = None
 
 
 class DriftReport(BaseModel):
+    generatedAt: str
     timeZone: str
     activeModelId: str | None
+    # The day of the model's first designation: what is counted here begins there.
+    since: date | None = None
     thresholds: Thresholds
     days: list[DriftDay]
 
@@ -143,17 +152,24 @@ def _measured(row, key):
 
 def _passes_closed(rows):
     """Did automatic pass stay closed for all these photos: the model passed none by itself, and at least one that it saw
-    as good was held for a person? Where the model held them all by its own judgement, nothing was closed."""
+    as good was held for a person? Where the model held them all by its own judgement, nothing was closed. A model that never
+    derives a pass cutoff (``verdict.NO_CUTOFF_FAMILY``) has no candidate either: for it automatic pass is always closed."""
     held = False
     for row in rows:
         if field_evidence.passed_automatically(row) or row.get("verdict") == "합격" and not row.get("humanVerdict"):
             return False
-        held = held or (row.get("modelVerdict") == "REVIEW" and field_evidence.model_passed(row) is True
-                        and field_evidence.assigned(row).get("stream") != "audit")
+        rule = row.get("policy")
+        never = rule.get("noCutoffReason") if isinstance(rule, dict) else None
+        held = held or row.get("modelVerdict") == "REVIEW" and (
+            isinstance(never, str) and never in NO_CUTOFF_FAMILY
+            or field_evidence.model_passed(row) is True and field_evidence.assigned(row).get("stream") != "audit")
     return held
 
 
 def summarize(rows, baseline, limits):
+    # Earlier inspections recorded the draw as the model's verdict.
+    rows = [dict(r, modelVerdict="NG") if r.get("rejectSample") and r.get("modelVerdict") == "REVIEW" else r
+            for r in rows]
     mix = Counter(r["verdict"] for r in rows)
     # A class called OK or NG is not a pass or reject. Evidence holds and
     # rejected unreadable photos are not confirmed categories either.
@@ -212,7 +228,7 @@ def _with_active_job(db, state):
     return state.extended(jobs={state["activeModelId"]: json.loads(job[0])} if job else {})
 
 
-def day_rows(db, day, model, directory, modes, zone, checks=None, held=None):
+def day_rows(db, day, model, directory, modes, zone, checks=None, held=None, unread=None):
     """The day's records as they are shown (``decision_records.show_verdict``). ``checks``: catalogue state. A
     pass that waits for its second person counts as a review, and as reviewed by nobody yet. A record that cannot be
     interpreted is named and left out (its pass is held at every exit), and the others are shown. ``held``: the passes that
@@ -220,12 +236,20 @@ def day_rows(db, day, model, directory, modes, zone, checks=None, held=None):
     checks = held.settings(checks or {}) if held else checks
     lower = decision_records._ledger_bound(midnight_utc(day, zone))
     upper = decision_records._ledger_bound(midnight_utc(day + timedelta(days=1), zone))
-    # A row that is no record keeps the others from nobody: the operation status names it.
-    rows = [stored_values.record(json.loads(r[0])) for r in db.execute(
-        f"select body from mes.decisions where at>=? and at<? and case when {record_recovery.UNREADABLE} then 0 else "
+    # A row that is no record keeps the others from nobody. It is named once, and ``unread`` (a list) takes its identifier.
+    rows = []
+    for identifier, body in db.execute(
+        f"select id,case when not {record_recovery.UNREADABLE} then body end from mes.decisions where at>=? and at<? "
+        f"and case when {record_recovery.UNREADABLE} then 1 else "
         f"(json_extract(body,'$.modelId')=? or {stored_values.NO_MODEL}) and coalesce(json_extract(body,'$.trial'),0)=0 "
         "and json_extract(body,'$.verdict') is not '건너뜀' end order by at,id",
-        (lower, upper, model))]
+        (lower, upper, model)):
+        if body is None:
+            decision_records.unreadable_record(identifier)
+            if unread is not None:
+                unread.append(identifier)
+        else:
+            rows.append(stored_values.record(json.loads(body)))
     shown = []
     for row in rows:
         if not stored_values.named(row) or stored_values.marks(row):
@@ -258,6 +282,31 @@ def _dated(rows):
     return timed
 
 
+def _since(state, model, zone):
+    from .designation import history
+    for entry in history(state):
+        if model and entry.get("modelId") == model:
+            try:
+                return datetime.fromisoformat(entry["at"]).astimezone(zone).date()
+            except (KeyError, TypeError, ValueError):
+                return None
+    return None
+
+
+def _other_models(db, first, last, model, zone):
+    """``{day: photos}`` that other models judged, from the totals of the operation trends, so both pages add up."""
+    from . import operation_trends as trends
+    ready = db.execute("select done from mes.trend_ready where id=?", (trends.FILL_REVISION,)).fetchone()
+    if not ready or not ready[0]:
+        return None
+    found, cache = Counter(), {}
+    for quarter, number in db.execute(
+            "select q,sum(total) from mes.trend_totals where q>=? and q<? and model not in ('',?) group by q",
+            (trends.utc_bound(first, zone), trends.utc_bound(last + timedelta(days=1), zone), model or "")):
+        found[trends.local_day(quarter, zone, cache)] += number
+    return found
+
+
 @router.get("", openapi_extra=policy("read"))
 def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, le=90)) -> DriftReport:
     project = routes._project(request)
@@ -266,18 +315,24 @@ def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, l
     limits = Thresholds(**state.get("driftThresholds", {}))
     baseline = state["jobs"].get(model, {}).get("driftBaseline")
     zone = server_zone()
-    today = datetime.now(zone).date()
+    now = datetime.now(zone)
+    today = now.date()
     directory = store.v2_dir(project)
     from . import held_now
     held = held_now.read(project, state)
     with decision_records.reading(directory) as db:
         buckets = []
         modes = {}
+        others = _other_models(db, today - timedelta(days=days - 1), today, model, zone)
         for offset in reversed(range(days)):
             day = today-timedelta(days=offset)
-            rows = _dated(day_rows(db, day, model, directory, modes, zone, state, held))
-            buckets.append(dict(day=day.isoformat(), **summarize(rows, baseline, limits)))
-    return dict(timeZone=zone_name(zone), activeModelId=model, thresholds=limits.model_dump(), days=buckets)
+            unread = []
+            rows = _dated(day_rows(db, day, model, directory, modes, zone, state, held, unread))
+            buckets.append(dict(day=day.isoformat(), unreadableRecords=len(unread),
+                                otherModels=None if others is None else others[day],
+                                **summarize(rows, baseline, limits)))
+    return dict(timeZone=zone_name(zone), generatedAt=now.isoformat(), activeModelId=model, since=_since(state, model, zone),
+                thresholds=limits.model_dump(), days=buckets)
 
 
 @router.put("/thresholds", openapi_extra=policy("write", Thresholds))

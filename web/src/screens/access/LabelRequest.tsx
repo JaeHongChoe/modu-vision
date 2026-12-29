@@ -250,7 +250,12 @@ export interface AskBatch {
   photos: { photoId: string; revision: number }[];
   label: string;
   rest: number;
+  /** 놓친 불량이 어느 사진인지 창에서 바로 본다 */
+  pictures?: { id: string; file: string; url: string }[];
 }
+
+/** 창에 함께 보이는 사진 수. 나머지는 장수로 적혀 있다. */
+const ASK_PICTURES = 4;
 
 /**
  * 이름표 확인 요청 창. 지금 이름표와 제안, 사유를 적어 다른 사람에게 맡긴다.
@@ -364,6 +369,19 @@ export function AskLabelDialog({
                   <strong>{M.photos(batch.photos.length)}</strong>{' '}
                   <Pill tone="bad">{M.missed}</Pill> {M.proposal}: {batch.label}
                 </p>
+                {batch.pictures && batch.pictures.length > 0 && (
+                  <ul
+                    className="ask-pictures"
+                    data-alone={batch.pictures.length === 1 || undefined}
+                  >
+                    {batch.pictures.slice(0, ASK_PICTURES).map((p) => (
+                      <li key={p.id}>
+                        <img src={p.url} alt={p.file} />
+                        <span className="small mono">{p.file}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {already > 0 && <p className="small">{M.already(already)}</p>}
                 {batch.rest > 0 && (
                   <p className="small">{restOnly ? M.restOnly(batch.rest) : M.rest(batch.rest)}</p>

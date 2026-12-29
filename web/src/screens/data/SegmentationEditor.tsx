@@ -131,7 +131,8 @@ export function SegmentationEditor({
   const readiness = dataset.inputIssues
     ? { ...dataset.readiness, ready: false, reason: W.format.blocked(dataset.inputIssues.total) }
     : dataset.readiness;
-  const requested = (useLocation().state as { photoId?: string } | null)?.photoId;
+  const opened = useLocation().state as { photoId?: string; assignment?: unknown } | null;
+  const requested = opened?.photoId;
   const [photoId, setPhotoId] = useState(
     () => requested ?? firstEditorPhoto(photos, (id) => Boolean(masks[id]?.reviewed)),
   );
@@ -198,7 +199,7 @@ export function SegmentationEditor({
       ? lastCanvas
       : idle;
   const dirty = canvasState.count > 0;
-  useHoldEditor(dirty || canvasState.drawing || busySaving || assistBusy);
+
   useClaimedPhoto(photo?.id, {
     shown: canvasState.ready,
     unsaved: dirty || canvasState.drawing || busySaving,
@@ -214,6 +215,7 @@ export function SegmentationEditor({
     read: () => canvas.current?.strokes() ?? [],
   });
 
+  useHoldEditor(dirty || canvasState.drawing || busySaving || assistBusy || !!recovery.offer);
   const waiting = !canvasState.ready || recovery.checking;
   /** 사진이나 마스크를 아직 받는 중이다. 받지 못했으면 그 이유와 다시 불러오는 단추가 사진 자리에 있다. */
   const loading =
@@ -405,17 +407,27 @@ export function SegmentationEditor({
     // 획은 지금 읽는다 (획을 놓자마자 넘겨도 빠지지 않게). 영역이 바뀌는 저장은 저장 전 마스크를 되돌리기 한 단계로 남긴다.
     // 방금 그린 획이 있는데도 직전 화면의 '사진 확인 완료' 동작이 불릴 수 있다.
     const strokes = canvas.current.strokes();
+    const drawingSent = canvas.current.snapshot();
     const changes = strokes.length > 0;
     const id = photo.id;
     const from = info.revision;
-    void (changes ? history.capture() : Promise.resolve(null)).then((before) =>
+    // 복구본 저장이 멈춰도 서버에는 보낸다.
+    const backup = changes
+      ? Promise.race([recovery.keep(), new Promise((resolve) => setTimeout(resolve, 1000))])
+      : null;
+    void Promise.all([changes ? history.capture() : null, backup]).then(([before]) =>
       save.mutate(
         {
           photoId: id,
+          drawing: drawingSent,
           // 불량 없음은 빈 마스크를 확인하는 동작이다. 서버의 기존 마스크를 지우지 않는다.
           edit: { revision: from, reviewed, base: 'current', strokes },
         },
         {
+          onError: (error) => {
+            if (changes && error instanceof ApiError && error.code === 'revision_conflict')
+              recovery.checkAgain();
+          },
           onSuccess: (result) => {
             history.saved(id, before, from, result.mask.revision);
             recovery.saved(id);
@@ -585,7 +597,10 @@ export function SegmentationEditor({
     save.isError && !busySaving && (reloadFailed || save.variables?.photoId === photo.id) ? (
       <div className="save-line error" role="alert">
         <span>
-          {M.saveFailed} {save.error.message}
+          {!reloadFailed &&
+            !(save.error instanceof ApiError && save.error.code === 'mask_unknown') &&
+            M.saveFailed}{' '}
+          {save.error.message}
         </span>
         {reloadFailed && (
           <Button
@@ -594,8 +609,9 @@ export function SegmentationEditor({
             onClick={() =>
               reload.mutate(save.variables?.photoId ?? photo.id, {
                 onSuccess: (found) => {
+                  if (found && save.variables?.edit.strokes.length) recovery.checkAgain();
                   save.reset();
-                  if (found) toast(M.conflict);
+                  if (found) toast(M.reloaded);
                 },
               })
             }
@@ -830,7 +846,9 @@ export function SegmentationEditor({
               {M.prev} <kbd aria-hidden="true">[</kbd>
             </Button>
             <span className="muted self-center nav-pos">
-              {lightbox.position(positionOf(dataset, cur), totalPhotos(dataset))}
+              {opened?.assignment
+                ? lightbox.inData(lightbox.position(positionOf(dataset, cur), totalPhotos(dataset)))
+                : lightbox.position(positionOf(dataset, cur), totalPhotos(dataset))}
             </span>
             <Button
               disabled={
@@ -856,21 +874,11 @@ export function SegmentationEditor({
           <div className="detside side">
             {panels.collapsible && <CollapseButton which="side" onClick={panels.toggleSide} />}
             <Card pad className="stack">
-              {!assisting && <DraftShortcut state={drafts} />}
+              {!assisting && <DraftShortcut state={drafts} host={draftHost} />}
               <div>
                 <span className="flabel" id="seg-class-label">
                   {M.classPick}
                 </span>
-                <DetectionClasses
-                  projectId={projectId}
-                  cls={activeClass}
-                  canDelete={
-                    Boolean(activeClass) &&
-                    !Object.values(masks).some((m) => m.classes.includes(activeClass))
-                  }
-                  disabled={busySaving || reloadFailed || dirty}
-                  onBusy={setManagingClasses}
-                />
                 {classes.length === 0 ? (
                   <p className="small muted field-control">{M.classNone}</p>
                 ) : (
@@ -896,6 +904,16 @@ export function SegmentationEditor({
                     ))}
                   </div>
                 )}
+                <DetectionClasses
+                  projectId={projectId}
+                  cls={activeClass}
+                  canDelete={
+                    Boolean(activeClass) &&
+                    !Object.values(masks).some((m) => m.classes.includes(activeClass))
+                  }
+                  disabled={busySaving || reloadFailed || dirty}
+                  onBusy={setManagingClasses}
+                />
               </div>
               {assisting ? (
                 <>

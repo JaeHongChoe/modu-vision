@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { openFind } from '../e2e/label-page';
 import { api, detectionImage, upload } from './site-helpers';
 import { grayTiff, png, twoPageTiff } from './images';
 
@@ -226,7 +227,7 @@ test('이어하기 목록은 펼쳤다가 원래 목록으로 접는다', async 
     release = resolve;
   });
   await page.route(
-    '**/api/v2/home',
+    (url) => url.pathname === '/api/v2/home',
     async (route) => {
       await held;
       await route.continue();
@@ -257,10 +258,8 @@ test('이어하기 목록은 펼쳤다가 원래 목록으로 접는다', async 
   await close.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(rows).toHaveText(before);
-  await page.getByRole('button', { name: '프로젝트 찾기' }).click();
   const search = resume.getByRole('searchbox', { name: '이름으로 찾기' });
-  await expect(search).toBeFocused();
-  await expect(search).toBeInViewport();
+  await search.scrollIntoViewIfNeeded();
   await search.fill('  이어하기 검사 1  '.normalize('NFD'));
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('이어하기 검사 1');
@@ -281,7 +280,7 @@ test('오늘의 요약보다 먼저 새 검사를 열어도 고른 유형과 이
     release = resolve;
   });
   await page.route(
-    '**/api/v2/home',
+    (url) => url.pathname === '/api/v2/home',
     async (route) => {
       await held;
       await route.continue();
@@ -327,6 +326,7 @@ for (const task of ['classification', 'anomaly']) {
     await page.goto(`/p/${id}/data`);
     for (const filter of ['', 'center']) {
       if (filter) {
+        await openFind(page);
         await page.getByLabel('사진 이름 검색').fill(filter);
         await expect(status(page)).toHaveText('조건에 맞는 사진 1장 · 전체 2장');
       }
@@ -409,7 +409,7 @@ async function blockedPhoto(page: Page, large: boolean) {
   else await move.click();
   const error = dialog.getByRole('alert');
   await expect(error).toContainText('ng.png');
-  await expect(error).toContainText('서버에 연결하지 못했습니다');
+  await expect(error).toContainText('응답이 끊겨 사진 목록을 다시 읽었습니다');
   await expect(error).toBeInViewport();
   await expect(move).toBeEnabled();
   expect((await counts(id)).labels).toMatchObject({ 양품: 1, 불량: 1 });
@@ -797,6 +797,7 @@ test('이름표 상태 조건, 고른 사진 제외와 되돌리기, 제외한 �
 
   await page.goto(`/p/${id}/data`);
   await expect(thumbs(page)).toHaveCount(4);
+  await openFind(page);
   await pick(page, '이름표 상태').selectOption({ label: '이름표 없음 (1)' });
   await expect(status(page)).toHaveText('조건에 맞는 사진 1장 · 전체 4장');
   await bar(page).getByRole('button', { name: '조건 지우기' }).click();

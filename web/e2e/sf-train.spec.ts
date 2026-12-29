@@ -57,7 +57,7 @@ test('모델 목록은 이 서버에서 잰 시간이 있으면 그 값을, 없�
 
 test('모델의 처리 시간은 숫자 옆에서 포함하지 않은 일을 말한다', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/model?fake=fast');
-  await page.getByRole('button', { name: '기록된 설정 보기' }).first().click();
+  await page.getByRole('button', { name: '평가·설정 보기' }).first().click();
   const median = page.getByTestId('model-timing').locator('dd').first();
   await expect(median).toContainText(' ms');
   await expect(median).toContainText('사진 접수, 사본 저장, 기록 저장 시간은 포함하지 않습니다.');

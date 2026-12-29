@@ -179,6 +179,7 @@ export function mergedGroups(rows: MappingRows): Record<string, string[]> {
 /** 미리보기를 한 옵션과 지금 옵션이 같은가. 다르면 서버가 미리보기 번호를 거절하므로 다시 미리보기를 한다. */
 export function sameOptions(a: LabelImportOptions, b: LabelImportOptions): boolean {
   return (
+    a.expectedNormalLabel === b.expectedNormalLabel &&
     a.format === b.format &&
     a.reviewed === b.reviewed &&
     a.duplicatePolicy === b.duplicatePolicy &&

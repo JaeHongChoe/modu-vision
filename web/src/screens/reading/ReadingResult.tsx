@@ -115,16 +115,7 @@ export function ReadingResult({
 
   return (
     <section className="screen reading-result" key={modelId}>
-      <ReadingHero project={project} rec={rec} />
-      <ReaderSummary rec={rec} active={active} activeId={activeId} />
-      <ReportButton
-        key={modelId}
-        projectId={project.id}
-        target={{ kind: 'model', modelId }}
-        taskSummary
-      />
-      <ReadPhoto projectId={project.id} modelId={modelId} rec={rec} />
-      <Transcripts projectId={project.id} modelId={modelId} rec={rec} photos={photos.data ?? []} />
+      <ReadingHero project={project} rec={rec} report />
       <Card pad className="stack">
         <h2 className="h3">{R.useTitle}</h2>
         {active ? (
@@ -162,12 +153,23 @@ export function ReadingResult({
           </>
         )}
       </Card>
+      <ReaderSummary rec={rec} active={active} activeId={activeId} />
+      <ReadPhoto projectId={project.id} modelId={modelId} rec={rec} />
+      <Transcripts projectId={project.id} modelId={modelId} rec={rec} photos={photos.data ?? []} />
     </section>
   );
 }
 
 /** 첫 문장과 사실 세 줄. 읽은 정확도는 서버가 리더에 기록한 값만 쓰고, 지어내지 않는다. */
-function ReadingHero({ project, rec }: { project: Project; rec: ReaderRecord }) {
+function ReadingHero({
+  project,
+  rec,
+  report = false,
+}: {
+  project: Project;
+  rec: ReaderRecord;
+  report?: boolean;
+}) {
   const m = rec.metrics?.after?.all ?? rec.metrics?.before?.all;
   const off = rec.regions.filter((r) => r.threshold === null).length;
   const auto = rec.regions.length - off;
@@ -182,6 +184,17 @@ function ReadingHero({ project, rec }: { project: Project; rec: ReaderRecord }) 
           ? { text: HR.factOff(off, rec.regions.length), tone: 'bad' as const }
           : { text: HR.factAuto(auto), tone: 'ok' as const },
       ]}
+      aside={
+        report ? (
+          <ReportButton
+            key={rec.modelId}
+            compact
+            projectId={project.id}
+            target={{ kind: 'model', modelId: rec.modelId }}
+            taskSummary
+          />
+        ) : undefined
+      }
       advice={
         <p>
           {m &&

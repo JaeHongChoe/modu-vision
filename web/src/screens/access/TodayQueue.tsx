@@ -1,6 +1,6 @@
 import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   useApi,
@@ -24,14 +24,16 @@ import { claim as C, queue as M } from '../../messages.access';
 import { operation as O } from '../../messages.operation';
 import { home as H } from '../../messages.home';
 import { passHold, type PassHolds } from '../../api/homeHooks';
+import { keys } from '../../api/hooks';
+import { evidence as E } from '../../messages.evidence';
 import { queue as LQ, reasons as REASONS } from '../../messages.labelQuality';
 import { imported as IM } from '../../messages.secondlabel';
 import { operatePath } from '../operation/paths';
-import { ProjectHeldNote } from '../result/PassEvidence';
+import { evidencePath, isHeld } from '../result/PassEvidence';
 import { limitedHome as LH } from '../../messages.team';
 
 type Kind = QueueItem['kind'];
-/** 먼저 할 일부터: 두 사람 확인 → 이름표 변경 확인 → 전문가 확인 → 재검 → 다시 확인 → 이름표 확인 → 제안 확인 */
+/** 먼저 할 일부터: 두 사람 확인 → 이름표 확인 요청 → 전문가 확인 → 재검 → 다시 확인 → 이름표 확인 → 제안 확인 */
 const ORDER: Kind[] = [
   'second',
   'correction',
@@ -50,6 +52,8 @@ interface Group {
   kind: Kind;
   /** 사진을 보관하지 않은 라인 기록의 묶음 */
   noPhoto: boolean;
+  /** 사람들의 의견이 갈린 사진의 묶음 */
+  disputed: boolean;
   items: QueueItem[];
   mine: QueueItem[];
 }
@@ -60,14 +64,32 @@ const rowCount = (rows: QueueRows['rows']) => rows.reduce((n, r) => n + itemCoun
 const groupCount = (g: Group) => g.items[0]?.group?.total ?? g.items.length;
 const mineCount = (g: Group) => g.items[0]?.group?.mine ?? g.mine.length;
 
+/** 의견이 갈린 사진은 그 프로젝트의 다른 재검보다 먼저 둔다. */
+const place = (g: Group) =>
+  g.disputed ? ORDER.indexOf('inspection') - 0.5 : ORDER.indexOf(g.kind);
+
 /** 프로젝트와 할 일 종류로 묶는다. 한 줄이 "어느 프로젝트에서 무엇을 몇 건"이다. */
-function groupRows(rows: { project: ProjectSummary; item: QueueItem }[]): Group[] {
+export function groupRows(rows: { project: ProjectSummary; item: QueueItem }[]): Group[] {
   const map = new Map<string, Group>();
   for (const { project, item } of rows) {
     const noPhoto = item.kind === 'line' && item.photoAvailable === false;
+    const disputed = item.disputed === true;
     const key =
-      project.id + '/' + item.kind + (item.trial ? '/trial' : '') + (noPhoto ? '/no-photo' : '');
-    const g = map.get(key) ?? { key, project, kind: item.kind, noPhoto, items: [], mine: [] };
+      project.id +
+      '/' +
+      item.kind +
+      (item.trial ? '/trial' : '') +
+      (noPhoto ? '/no-photo' : '') +
+      (disputed ? '/disputed' : '');
+    const g = map.get(key) ?? {
+      key,
+      project,
+      kind: item.kind,
+      noPhoto,
+      disputed,
+      items: [],
+      mine: [],
+    };
     g.items.push(item);
     if (item.claimedBy) g.mine.push(item);
     map.set(key, g);
@@ -78,7 +100,7 @@ function groupRows(rows: { project: ProjectSummary; item: QueueItem }[]): Group[
     (a, b) =>
       Number(!!a.items[0]?.trial) - Number(!!b.items[0]?.trial) ||
       Number(!a.mine.length) - Number(!b.mine.length) ||
-      ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) ||
+      place(a) - place(b) ||
       Number(a.noPhoto) - Number(b.noPhoto) ||
       groupCount(b) - groupCount(a),
   );
@@ -136,7 +158,11 @@ export function blockedReason(first: QueueItem, count: number): string {
   return count === 1 || first.group?.sameReason ? first.reasonText : M.firstPhoto(first.reasonText);
 }
 
-function detail(g: Group, first: QueueItem, person: ReturnType<typeof usePersonName>): string {
+export function detail(
+  g: Group,
+  first: QueueItem,
+  person: ReturnType<typeof usePersonName>,
+): string {
   const opening = (text: string) => (groupCount(g) > 1 ? M.firstPhoto(text) : text);
   if (g.kind === 'second' && first.firstReviewer) {
     // 이전 서버의 응답에 첫 이름표가 있어도 독립 표시를 내기 전에는 가린다.
@@ -146,6 +172,11 @@ function detail(g: Group, first: QueueItem, person: ReturnType<typeof usePersonN
   }
   if ((g.kind === 'expert' || g.kind === 'correction') && first.reason)
     return opening(M.because(first.reason));
+  // 여는 사진이 어느 것인지 말한다. 까닭은 줄의 이름이 말한다.
+  if (g.disputed) {
+    const opens = M.opens(first.photoId ?? null, first.photoName ?? null);
+    return first.nobodyElse ? `${opens} · ${first.reasonText}` : opens;
+  }
   if (g.kind === 'blocked') return blockedReason(first, groupCount(g));
   if (g.noPhoto) return M.lineNoPhotoWhy;
   const rejected = g.items.filter((i) => i.rejection);
@@ -246,6 +277,101 @@ export function LeftOutNote({ leftOut }: Pick<QueueRows, 'leftOut'>) {
         </p>
       ))}
     </div>
+  );
+}
+
+const HELD_SHOWN = 3;
+
+/** 재검을 확인하는 프로젝트. 비운영 검사와 이름표의 줄은 자동 합격과 관계가 없다. */
+const passProjects = (rows: readonly { project: ProjectSummary; item?: QueueItem }[]) => [
+  ...new Map(
+    rows
+      .filter(({ item }) => !item || (item.kind === 'inspection' && !item.trial))
+      .map(({ project }) => [project.id, project]),
+  ).values(),
+];
+
+/** 재검 목록 위에 보류로 적은 프로젝트의 번호 */
+export const heldNamed = (
+  rows: readonly { project: ProjectSummary; item?: QueueItem }[],
+  held: PassHolds,
+): ReadonlySet<string> =>
+  new Set(
+    passProjects(rows)
+      .filter((p) => held.get(p.id) === true)
+      .map((p) => p.id),
+  );
+
+/**
+ * 재검 목록에 있는 프로젝트의 자동 합격 상태. 줄마다 되풀이하지 않고 목록 위에 한 번 적으며,
+ * 조건은 이름을 누르면 여는 결과 확인에 있다.
+ */
+export function HeldLine({
+  projects,
+  held,
+  uncounted,
+}: {
+  projects: readonly ProjectSummary[];
+  /** 없으면(이전 서버) 프로젝트의 상세에서 읽는다. null이면 요약을 읽지 못해 모두 모른다. */
+  held?: PassHolds | null;
+  uncounted?: HomeState['uncounted'];
+}) {
+  const api = useApi();
+  const details = useQueries({
+    queries: (held === undefined ? projects : []).map((p) => ({
+      queryKey: keys.project(p.id),
+      queryFn: () => api.getProject(p.id),
+    })),
+  });
+  const state = (p: ProjectSummary, index: number) => {
+    if (held === null || uncounted?.some((u) => u.projectId === p.id)) return null;
+    if (held) return passHold(held, p.id);
+    const detail = details[index]?.data;
+    return detail ? isHeld(detail) : false;
+  };
+  const list = (rows: readonly ProjectSummary[]) =>
+    rows.map((p) => (
+      <Link
+        key={p.id}
+        className="link"
+        aria-label={H.pass.resultAria(p.name)}
+        to={evidencePath(p.id)}
+      >
+        {p.name}
+      </Link>
+    ));
+  const line = (rows: readonly ProjectSummary[], known: boolean) => {
+    if (!rows.length) return null;
+    const label = known ? (
+      <Pill tone="warn">{E.flag.held}</Pill>
+    ) : (
+      <span className="pass-flag unknown">{H.passUnknown}</span>
+    );
+    return rows.length > HELD_SHOWN ? (
+      <details className="queue-held">
+        <summary>
+          {label} {H.pass.projects(rows.length)}
+        </summary>
+        <p className="held-note">{list(rows)}</p>
+      </details>
+    ) : (
+      <p className="held-note queue-held">
+        {label}
+        {list(rows)}
+      </p>
+    );
+  };
+  return (
+    <>
+      {line(
+        projects.filter((p, index) => state(p, index) === true),
+        true,
+      )}
+      {line(
+        projects.filter((p, index) => state(p, index) === null),
+        false,
+      )}
+    </>
   );
 }
 
@@ -471,6 +597,11 @@ function QueueBlock({
         <h2 id={id}>{title}</h2>
         <QueueNotice queue={queue} />
         {inspection && shared && <p className="small muted">{note}</p>}
+        <HeldLine
+          projects={passProjects(rows)}
+          {...(held !== undefined ? { held } : {})}
+          {...(uncounted ? { uncounted } : {})}
+        />
       </div>
       {kinds.length > 1 && (
         <div className="seg-fit">
@@ -499,7 +630,7 @@ function QueueBlock({
           <ul className="queue-list">
             {shown.map((g, index) => {
               const trial = g.items[0]?.trial;
-              const label = g.noPhoto ? M.lineNoPhoto : M.kinds[g.kind];
+              const label = g.disputed ? M.disputed : g.noPhoto ? M.lineNoPhoto : M.kinds[g.kind];
               const name = trial ? `${label} · ${O.trial.tag}` : label;
               const start = (shared && g.mine[0]) || g.items[0]!;
               const extra = detail(g, start, person);
@@ -541,17 +672,6 @@ function QueueBlock({
                       )}
                       {extra ? ` · ${extra}` : ''}
                     </span>
-                    {g.kind === 'inspection' &&
-                      !trial &&
-                      (held === null || uncounted?.some((u) => u.projectId === g.project.id) ? (
-                        <span className="queue-held pass-flag unknown">{H.passUnknown}</span>
-                      ) : (
-                        <ProjectHeldNote
-                          projectId={g.project.id}
-                          held={held && passHold(held, g.project.id)}
-                          className="queue-held"
-                        />
-                      ))}
                   </span>
                   <span className="acts">
                     {!shared ? (

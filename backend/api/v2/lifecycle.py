@@ -107,9 +107,14 @@ class RejectHolds(BaseModel):
 
 class RemovalSummary(BaseModel):
     name: str
+    excluded: int
     photos: int
     models: int
     holds: RejectHolds | None
+    # What still waits in the project, and whether a model is in operation. None: the records cannot be read.
+    undecided: int | None = None
+    secondChecks: int | None = None
+    operating: bool | None = None
 
 
 class ArtifactEvent(BaseModel):
@@ -148,6 +153,7 @@ class BackupStatus(BaseModel):
 
 
 class ServerDiskReport(DiskReport):
+    afterUpgrade: str | None = None
     backup: BackupStatus
     unavailableProjects: int = 0
 
@@ -349,7 +355,10 @@ def server_disk_usage(request: Request) -> ServerDiskReport:
         for category, size in project_bytes(project, seen, include_shared=False).items():
             totals[category] += size
     totals["caches"] += file_bytes(image_cache.THUMBNAIL_CACHE_DIR,seen)
-    return ServerDiskReport(**disk_report(root, totals).model_dump(), backup=backup_status(root.parent),
+    from . import upgrade_space
+    report = disk_report(root, totals)
+    kept = upgrade_space.notice(root.parent) if report.freeBytes < report.minimumFreeBytes else None
+    return ServerDiskReport(**report.model_dump(), backup=backup_status(root.parent), afterUpgrade=kept,
                             unavailableProjects=unavailable)
 
 
@@ -511,11 +520,14 @@ def verify_cleanup(entry, deleted_at):
 
 @router.get(PROJECT + "/removal-holds", openapi_extra=policy("direct", role="admin"))
 def removal_holds(project_id: str, request: Request, run: str | None = None, includeProject: bool = False) -> RejectHolds | RemovalSummary | None:
-    from .project_removal import ending_holds, summary
+    from .project_removal import ending_holds, open_work, summary
     project = routes._project(request)
     with store.project_lock(project):
         if includeProject and run is None:
-            return summary(project, store.read_state(project))
+            state = store.read_state(project)
+            work = open_work(project) or (None, None)
+            return dict(summary(project, state), secondChecks=work[0], undecided=work[1],
+                        operating=bool(state.get("activeModelId")))
         return ending_holds(project, store.metadata(project)[0], run)
 
 

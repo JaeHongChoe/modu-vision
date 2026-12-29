@@ -1,6 +1,7 @@
 """OpenAPI output contracts shared by inspection list and decision handlers."""
 from typing import Literal
 
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import unstarted
@@ -109,7 +110,7 @@ class InspectionPhoto(BaseModel):
     # Why an inherited decision was taken back: its original changed, or people decided the photo differently.
     returnedFor: Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "carried_pass_ended",
                          "decision_undone", "legacy_history", "record_behind", "settlement_open",
-                         "region_defect", "deleted_inspection_reject", "record_unmatched"] | None = None
+                         "region_defect", "deleted_inspection_reject", "record_unmatched", "opinions_differ"] | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
     # Whether the first person's name and opinion were displayed to the account until its second opinion was stored:
     # hidden (not displayed), readable (displayed, or not known), unknown (not recorded).
@@ -133,6 +134,16 @@ class InspectionPhoto(BaseModel):
     # ``disagreement`` is recorded for someone else's decision (it is not taken back, and the photo waits
     # for a person). None when no decision a person can act on stands.
     undoRecords: Literal["undo", "disagreement"] | None = None
+    # What a pass by the person asking would record on a photo that waits again: ``disagreement`` where somebody else's word
+    # against passing stands (``verdicts.decide_action``). Absent: their verdict decides the photo.
+    passRecords: Literal["disagreement"] | None = None
+    # The person asking made the difference this photo waits for (``opinions_differ``). Nobody else is told whose it is.
+    differenceOwn: bool = False
+    # Who agreed with the pass that stands, for managers and administrators only.
+    secondReviewer: str | None = None
+    # The file of this pass lies in this folder of the per-verdict copies and not in the pass folder. The server does not
+    # move it back; a person who confirms the pass again does (``live_copies.ELSEWHERE``). Absent: nothing to do.
+    copyFolder: str | None = None
     # Nobody can read an action in the history of this photo: only a reject is stored on it, and that one stays. A pass, an
     # undo, a settlement, an answer to a region and an agreement with a pass are refused (``record_unmatched``).
     rejectOnly: bool = False
@@ -172,8 +183,9 @@ class InspectionPhoto(BaseModel):
     reasonCode: str | None = None
     reasonMessage: str | None = None
     rejectSample: dict | None = None
-    passHoldReason: Literal["trained_from_nothing", "model_without_pass_cutoff", "more_than_two_labels"] | None = None
-    """The model called this photo good and never derives a pass cutoff: why."""
+    passHoldReason: Literal["trained_from_nothing", "model_without_pass_cutoff", "more_than_two_labels",
+                            "no_training_pass_cutoff"] | None = None
+    """The model called this photo good and has no pass cutoff: why."""
     processingError: str | None = None
     closureReason: str | None = None
     # A pass given without the photo: who stated that the part itself was checked, and how.
@@ -269,6 +281,9 @@ class InspectionStatus(BaseModel):
     # The part of reviewCount that a person passed and that waits for the author of a reject of the same picture, where that
     # is not the person asking. Absent when there is none.
     othersRejectCount: int | None = None
+    # On the page of one inspection: photos decided within one second of being on screen, the second check included
+    # (``review_pace.quick``). A reader who must not know who passed a waiting photo gets the number without those.
+    quickDecisionCount: int | None = None
     # Changes on every photo decision or undo, including confirmation of the machine verdict, and when a record
     # without a picture is closed as handled (which is no decision).
     decisionVersion: int = 0
@@ -285,6 +300,7 @@ class InspectionStatus(BaseModel):
     folder: str | None
     # The registration this run was started with, if it still has a copy folder. Null when the server cannot tell.
     ownOutput: str | None = None
+    ownOutputMark: str | None = None
     uploadedCount: int | None
     classes: list[str]
     policy: dict | None = None
@@ -312,7 +328,7 @@ class InspectionStatus(BaseModel):
     cleanupPending: bool = False
 
 
-class InspectionReceipt(BaseModel):
+class InspectionReceipt(Receipt):
     id: str
     modelId: str
     displayName: str | None = None
@@ -333,7 +349,7 @@ class InspectionFolders(BaseModel):
                                           "one takes copies.")
 
 
-class InspectionCopy(BaseModel):
+class InspectionCopy(Receipt):
     folder: str
     # 판정별 복사 폴더 안에 만든 하위 폴더 (프로젝트·검사 시각·검사 이름·복사 시각)
     snapshot: str

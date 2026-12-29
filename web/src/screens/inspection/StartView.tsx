@@ -16,27 +16,25 @@ import {
   useUnreadableInspections,
   useStartInspection,
   type InspectionArchiveFilter,
-  type InspectionRun,
   type Project,
 } from '../../api';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
 import { WarningBox } from '../../components/Warning';
-import { formatDateTime, formatRunName, formatShortId } from '../../domain/format';
-import { runSource, runStateText, unprocessedCount } from '../../domain/inspection';
+import { formatShortId } from '../../domain/format';
+import { runSource, runStateText } from '../../domain/inspection';
 import { inspectionSource } from '../../domain/inspectionSource';
 import { inspectionTask, TASKS } from '../../domain/tasks';
-import { lifecycle } from '../../messages.lifecycle';
 import { inspection as M } from '../../messages';
 import { operation as O } from '../../messages.operation';
 import { line as L } from '../../messages.line';
-import { RunStatus } from './RunStatus';
+import { RunsTable } from './RunsTable';
 import { runStart as RS } from '../../messages.review';
 import { ModelNote } from '../result/ModelNote';
 import { operatingStopped } from '../operation/FilesChangedNotice';
@@ -177,12 +175,12 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
 
   return (
     <section className="screen inspection">
-      <div>
-        <LinkButton onClick={onBack}>{M.back}</LinkButton>
-        <p className="eyebrow field-control">{M.eyebrow(project.name)}</p>
-        <PageHeading>{M.title}</PageHeading>
-        {hasModel && !model.blocked && <p className="lead">{sorting ? O.sorting.scope : M.lead}</p>}
-      </div>
+      <PageHead
+        back={{ onClick: onBack, label: M.back }}
+        above={M.eyebrow(project.name)}
+        title={M.title}
+        lead={hasModel && !model.blocked && sorting && O.sorting.scope}
+      />
 
       {/* 시작을 막는 저장소 오류와 진행 중인 검사는 시작 막대에 가리지 않도록 카드 위에 둔다 */}
       {!model.blocked && storage && <ErrorBlock message={storage} onRetry={retryStorage} />}
@@ -391,7 +389,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             </fieldset>
           </Card>
 
-          {start.isError && (
+          {start.isError && startError?.code !== 'outcome_unknown' && (
             <div ref={revealed} role="alert">
               <WarningBox
                 tone="warn"
@@ -419,6 +417,12 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
 
           <div className="footbar sticky start-bar">
             <div>
+              {start.checking && <p role="status">{start.checking}</p>}
+              {startError?.code === 'outcome_unknown' && (
+                <p role="alert" className="small warn-text">
+                  {startError.message}
+                </p>
+              )}
               <InputFolderAnswer folder={source} />
               {kind === 'upload' && !reading && !files.length && !gatePending && !forbidden && (
                 <p className="small" role="status">
@@ -473,7 +477,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             options={ARCHIVE_FILTERS.map((v) => ({ value: v, label: M.archiveFilter[v] ?? v }))}
           />
         </div>
-        <p className="small muted">{M.archiveFilterNote[filter]}</p>
+        {filter === 'deleted' && <p className="small muted">{M.deletedOnly}</p>}
         {listing.isLoading && <LoadingBlock />}
         {listing.isError && !initialReadFailed && (!storage || !listingStorage) && (
           <ErrorBlock
@@ -496,93 +500,16 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             </p>
           )}
         {!listing.isError && listing.data && (listing.data.length > 0 || unreadable.length > 0) && (
-          <ul className="run-list">
-            {unreadable.map((id) => (
-              <li className="warn" key={id}>
-                {M.unreadableRun(formatShortId(id))}
-              </li>
-            ))}
-            {listing.data.map((r) => (
-              <RunItem
-                key={r.id}
-                run={r}
-                manage={!project.access || project.access.actions.includes('manage')}
-                to={`/p/${project.id}/operate/inspect/${r.id}`}
-                onOpen={() => navigate(`/p/${project.id}/operate/inspect/${r.id}`)}
-              />
-            ))}
-          </ul>
+          <Card pad>
+            <RunsTable
+              projectId={project.id}
+              runs={listing.data}
+              unreadable={unreadable}
+              manage={!project.access || project.access.actions.includes('manage')}
+            />
+          </Card>
         )}
       </div>
     </section>
-  );
-}
-
-function RunItem({
-  run,
-  manage,
-  to,
-  onOpen,
-}: {
-  run: InspectionRun;
-  manage: boolean;
-  to: string;
-  onOpen: () => void;
-}) {
-  const unprocessed = unprocessedCount(run);
-  const number = RS.runIdTitle(formatShortId(run.id));
-  return (
-    <li className="run-item">
-      <div>
-        <b title={number}>{formatRunName(run.createdAt, run.id)}</b> <RunStatus run={run} />{' '}
-        {run.deletedAt ? (
-          <Pill tone="bad">{M.deletedTag}</Pill>
-        ) : run.archivedAt ? (
-          <Pill>{M.archivedTag}</Pill>
-        ) : null}
-        {/* 시작 시각은 이름에 이미 있다 (같은 시각을 두 번 쓰지 않는다) */}
-        <p className="small muted">
-          {runSource(run) && `${runSource(run)} · `}
-          {/* 번호도 ‘열기’와 같은 검사를 연다. 삭제한 검사는 열 수 없다 */}
-          {run.deletedAt ? (
-            number
-          ) : (
-            <Link className="link" to={to}>
-              {number}
-            </Link>
-          )}
-        </p>
-        <p className="small muted">
-          {M.runProgress(run.processed, run.total)}
-          {(run.reviewCount > 0 || unprocessed > 0) &&
-            ` · ${run.deletedAt ? M.unconfirmedReviews(run.reviewCount) : M.needsAttention(run.reviewCount)}`}
-          {unprocessed > 0 && ` · ${M.unprocessed(unprocessed)}`}
-          {run.deletedAt
-            ? ` · ${M.deletedAt(formatDateTime(run.deletedAt) ?? '')}`
-            : run.archivedAt
-              ? ` · ${M.archivedAt(formatDateTime(run.archivedAt) ?? '')}`
-              : ''}
-        </p>
-        {run.deletedAt && run.cleanupPending && (
-          <p className="small warn">
-            {lifecycle.pending} {!manage && lifecycle.pendingRole}
-          </p>
-        )}
-      </div>
-      {manage && run.deletedAt && run.cleanupPending ? (
-        <Button size="sm" aria-label={`${lifecycle.pendingAction} · ${number}`} onClick={onOpen}>
-          {lifecycle.pendingAction}
-        </Button>
-      ) : (
-        <Button
-          size="sm"
-          aria-label={`${M.runOpen} · ${number}`}
-          disabled={Boolean(run.deletedAt)}
-          onClick={onOpen}
-        >
-          {M.runOpen}
-        </Button>
-      )}
-    </li>
   );
 }

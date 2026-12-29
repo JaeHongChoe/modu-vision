@@ -96,7 +96,7 @@ LEFT = {store: set(names.split()) for store, names in {
     RESOURCES: "devices leases member_jobs",
     JOBS: "artifacts attempts cancel_intents events jobs member_jobs meta migrations quotas",
     CATALOG: """excluded_photos jobs label_order label_requests label_undo meta missed_defects missed_scans missed_truths
-        model_files original_transfer parts photo_assign photo_assignment_undo photo_info photo_tags photos prelabel_batches
+        model_files original_transfer parts photo_answers photo_assign photo_assignment_undo photo_changes photo_info photo_tags photos prelabel_batches
         prelabel_calibrations prelabel_events repaired_preview_models session_reuse snapshot_photos snapshots suffixes
         transfer_rate""",
     LEDGER: """alert_first_failure alert_round_start carry_index carry_lines carry_pending carry_returned carry_runs
@@ -108,7 +108,7 @@ LEFT = {store: set(names.split()) for store, names in {
         line_findings line_requests line_single_checked line_single_passes line_words live_copy_returns
         live_copy_returns_by_photo mail_accepted mail_active mail_attempts mail_coverage mail_failed mail_first_failure
         mail_manual_round mail_outbox mail_round_start manual_alert_round notice_change_items notice_changes notice_look
-        notice_place notice_receiver notice_told outbox photo_copies photo_decisions photo_disputes reject_alerts
+        notice_place notice_receiver notice_start notice_told outbox photo_copies photo_decisions photo_disputes reject_alerts
         removal_revision restored_at restored_copies restored_folders restored_numbers restored_records restored_revision
         restored_runs review_pace sheet_changes sheet_choices trend_facts trend_line_reviews trend_lookup trend_lookup_fill
         trend_ready trend_run_reviews trend_totals trend_types trend_waiting unread_notices""",
@@ -177,7 +177,7 @@ RECORDS = {
     "archivedInspections", "inspectionReviewRevision", "designationHistory", "passCriterionHistory", "autoOkHistory",
     "calibrationHistory", "inspectionRegionHistory", "driftHoldHistory", "accessHistory", "mapNotes", "artifactAudit",
     "artifactAuditOffset", "import_keys", "fieldCandidates", "fieldComparisons", "fieldFrozenAt", "fieldHoldout",
-    "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
+    "creationReceipt", "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
     "driftHoldNumber",    # how many holds there ever were: it only goes up; the hold itself is above
     "driftWatchStart",    # from which record on the watch compares
     "driftNotices",       # notices of the watch that are not queued yet

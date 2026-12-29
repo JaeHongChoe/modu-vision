@@ -19,6 +19,7 @@ from . import (
     stored_values, verdict,
 )
 from .access import person_formatter
+from .decision_reasons import SOURCE_WAITING
 from .display_names import (display_zone, inspection_model_name, local_timestamp, model_number, model_reference,
                             task_title, zone_label)
 from .inspection_evidence import read as read_evidence
@@ -250,6 +251,8 @@ def rows_for_model(project, model_id, result, entry, state, policy):
     normal = {policy["normalLabel"]} if policy.get("normalLabel") in classes else set()
     if not normal or policy.get("reviewThreshold") is None:
         return [dict(row, verdict=None, verdictAtThreshold=None, defective=None) for row in raw], False
+    # No pass line: the ordinary decision, and a defect called good is missed (``verdict.called_good_counts``).
+    ordinary = (result.get("validationPolicy") or {}).get("ordinaryThreshold")
     from .missed_evidence import still_missed
     kept = still_missed(project, model_id, {r["photoId"] for r in raw if r.get("photoId") and r["truth"] in normal})
     result_rows = []
@@ -261,8 +264,10 @@ def rows_for_model(project, model_id, result, entry, state, policy):
         before_guard = decision
         decision = verdict.routed(decision, policy.get("automaticPassSuspended"),
                                   reject_held=policy.get("automaticRejectHeld"))
-        result_rows.append(dict(row, verdict=decision, verdictAtThreshold=before_guard,
-                                defective=row["truth"] not in normal or row.get("photoId") in kept))
+        defective = row["truth"] not in normal or row.get("photoId") in kept
+        if ordinary is not None and row["prediction"] in normal:
+            before_guard = "OK" if defective else verdict.verdict(row["prediction"], row.get("confidence"), normal, ordinary)
+        result_rows.append(dict(row, verdict=decision, verdictAtThreshold=before_guard, defective=defective))
     return result_rows, bool(normal and raw)
 
 
@@ -325,6 +330,8 @@ def model_rows(request, project, model_id, *, recorded_result=None):
                     "normal_label_required" if recipe["policyState"].get("normalLabelRequired") else "normal_label_changed"))
         else:
             policy = inspection.run_policy(project, model_id, state) or {}
+    if (result.get("validationPolicy") or {}).get("noPassLine"):
+        policy["noPassLine"] = True
     if result.get("family") == "patch":
         policy["patch"] = True
     elif project["task"] == "classification" and policy.get("normalLabel"):
@@ -466,19 +473,25 @@ def make_model(request, project, model_id, generated, job_id=None):
         date = local_timestamp(fresh["evaluatedAt"], zone)
         judged = scores.get("goods") is not None or scores.get("defects") is not None   # as in model_use.retested
         numbers = [("시험 사진", fresh["evaluated"])]
+        if scores.get("defects") is not None:
+            numbers.append(("불량 사진", scores["defects"]))
         if scores.get("wrong") is not None:
             numbers.append(("정답과 같게 분류한 사진", fresh["evaluated"] - scores["wrong"]))
         # Without a good label there is no reject and no missed defect.
         if judged or scores.get("wrong") is None:
             numbers.append(("놓친 불량", scores.get("missed")))
+        if judged:
+            numbers.append(("과검출", scores.get("falseRejects")))
         numbers.append(("재검" if judged else "재검 예상", scores.get("review")))
         info.rows.extend([["현재 기준으로 다시 평가", date]] +
                          [[name, value if value is not None else "미측정"] for name, value in numbers])
         tables = Tables([info])
         cover = report_cover.model_cover(**cover_facts, rows=[], policy=policy, policy_known=False,
-                                         sources="시험 사진 재평가", learned=learned)
+                                         sources="시험 사진 재평가", learned=learned, evaluated=fresh["evaluated"])
         cover.kpis = [report_cover.Kpi(name, str(value) + "장" if value is not None else "미측정",
-                                      date, "review") for name, value in numbers]
+                                      date, "review") for name, value in numbers
+                      # The first page has room for five. The table above keeps this one.
+                      if name != "정답과 같게 분류한 사진" or not judged or scores.get("defects") is None]
         cover.notes = [f"{date}에 현재 기준으로 다시 평가했습니다. 자동 합격을 위해서는 다시 학습하십시오."]
         cover.charts = []
         tables.cover = cover
@@ -788,6 +801,12 @@ def blind_sample(value):
             or inspection.undecided_sample(value))
 
 
+def _good_answer(periods, pid):
+    """The good label of the model that judged this photo."""
+    policy = periods.specs[bisect_left(periods.ends, pid)].get("policy")
+    return policy.get("normalLabel") if isinstance(policy, dict) else None
+
+
 def inspection_prediction(value, task, *, processed=True):
     """Report the stored output, never infer a count from a held or corrected verdict."""
     if blind_sample(value):
@@ -843,8 +862,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             info.rows.insert(2, ["검사 기준 변경", f"{len(periods.ends):,}회 · 아래 모델과 기준은 마지막 구간입니다. 구간별로 ‘검사 기준 변경 기록’을 확인하십시오."])
         basis = "비운영 검사 및 사용자 확인 이력 · 현장 판정 아님" if spec.get("trial") else "현장 검사 및 사용자 판정 이력"
         info.rows.extend([["검사 작업",jid],["검사 접수 시각",timestamp(spec.get("createdAt"))],
-                          ["입력 폴더",spec.get("folder")],["집계 근거",basis],
-                          ["시험 사진","해당 없음"]])
+                          ["입력 폴더",spec.get("folder")],["집계 근거",basis]])
         if region := (spec.get("policyState") or {}).get(inspection_region.KEY):
             info.rows.append(["검사 영역", report_cover.region_label(region)])
         # Settings nobody can read say nothing of the region; the column of the stops says that they are not read.
@@ -924,6 +942,8 @@ def make_inspection(request, project, root, generated, job_id=None):
             for row in checks.rows:
                 row[3] = decision_records.with_assistant(row[3], (row[0], row[1]) in through)
             moments.extend(row[6] for row in checks.rows)
+        from .seen_values import PassViews
+        human_passes = PassViews()
         intake_holds = held_at_intake(db, actions)
         # A pass that waits for its second person is no pass yet: the report shows it as waiting.
         unconfirmed, stopped, heading, stops = set(), {}, pass_stops.HEADING, None
@@ -956,7 +976,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             stop = stopped.get(pid)
             state = ("미처리" if raw["result"] is None else
                      "두 사람 확인 대기" if waiting else
-                     report_first_page.withdrawn_state(details) or "재검토 필요" if blocked else
+                     report_first_page.withdrawn_state(details) or "재검토 필요" if blocked and details.get("returnedFor") != SOURCE_WAITING else
                      "합격 보류 · 재검 필요" if stop else None)
             if value.get("reason") == stored_values.UNREADABLE:
                 state = stored_values.MESSAGE
@@ -998,8 +1018,17 @@ def make_inspection(request, project, root, generated, job_id=None):
                 continue
             if said := now.get(pass_stops.RECORDED):
                 recorded[pid] = label(said)
+            if final == override == "OK" and not details.get("sourceRun") and raw["result"] is not None:
+                last = histories[pid][-1] if histories[pid] else None
+                revision = last["revision"] if last else None
+                if last and last["event"] in decision_records.RESTORING:
+                    # An undo can restore an earlier pass. Use the same action as the photo record.
+                    history = photo_history.History(db, pid, photo_history.row_of(db, pid), details, spec)
+                    revision = (history.standing().get("top") or {}).get("rev")
+                human_passes.count(actions.get((pid, revision)))
             taken.read(pid, automatic, value, final, waiting, details)
-            row = [pid,value["name"],model_value,label(now["automatic"]),label(final),label(now["override"]),
+            row = [pid,value["name"],model_value,label(now["automatic"]),label(final),
+                   review_claims.first_said("pending") if waiting and override == "OK" else label(now["override"]),
                    actor,timestamp(value["reviewedAt"]),details.get("sourceRun"),inspection.decision_revision(db,value),
                    state or settled_state(final, by_photo.get(pid))]
             criterion = value.get("passCriterion") or {}
@@ -1015,7 +1044,9 @@ def make_inspection(request, project, root, generated, job_id=None):
                 counts[("class", "미처리", "미처리")] += 1
                 counts["미처리"] += 1
             outcomes.append(dict(id=pid, automatic=automatic, first=first, final=final, override=override,
-                                 heldMiss=held_as == "held_ng", processed=processed))
+                                 heldMiss=held_as == "held_ng", processed=processed,
+                                 calledGood=(processed and final == "NG" and project["task"] == "classification"
+                                             and category is not None and category == _good_answer(periods, pid))))
             moments.append(timestamp(value["reviewedAt"]))
         decisions.rows = misses + others
         if progress:
@@ -1048,6 +1079,8 @@ def make_inspection(request, project, root, generated, job_id=None):
             opposing = report_cover.opposing_passes(outcomes)
             given = any(row["processed"] and row["first"] == "OK" for row in outcomes)
             info.rows.extend([["놓친 불량 정정", len(misses) if given else "자동 합격 없음"],
+                              *([[report_cover.CALLED_GOOD, sum(row["calledGood"] for row in outcomes)]]
+                                if project["task"] == "classification" else []),
                               ["모델 판단과 다르게 합격", len(opposing)],
                               ["처음 재검", counted["sent"]], ["확인 대기", counted["waiting"]]])
         info.rows.append(["검사 검토자",", ".join(sorted(reviewers)) or None])
@@ -1071,6 +1104,8 @@ def make_inspection(request, project, root, generated, job_id=None):
         generated=report_first_page.in_zone(local_timestamp(generated, zone), zone), document=document_number(job_id), person=person, zone=zone,
         current=current, title="현장 검사 보고서", switches=len(periods.ends),
         returned=returned)
+    if lines := human_passes.lines():
+        tables.cover.facts.append(["사람이 준 합격", " · ".join(lines)])
     if progress:
         tables.cover.facts.append(["현재 판정의 두 사람 확인", text])
     tables.cover.facts.extend(disputed)
@@ -1094,6 +1129,7 @@ def _standing(project, db, spec, jid, state, ledger):
     facts = (f"{inspection.PASS_FACTS} from photos p left join evidence e on e.pid=p.id"
              if table_exists(db, "evidence") else inspection.NO_FACTS)
     stops = pass_stops.Stops(project, state, ledger)
+    stops.ask_inspection(jid, db)
     # A pass whose record cannot be matched waits for no second person: it is named with that reason.
     asked = {pid for pid, outcome in review_claims.inspection_check_outcomes(db, state, jid, list(unconfirmed))
              if outcome == "pending"}

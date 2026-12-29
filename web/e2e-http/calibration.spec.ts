@@ -309,11 +309,11 @@ test('재검 예상량을 기다리는 중과 연결 실패를 구별하며 같�
         path: join(process.env.MV_CAPTURE_DIR, `http-forecast-${state}.png`),
       });
   };
-  const strip = page.getByTestId('decision-strip').locator('[data-figure="review"]');
+  const strip = page.locator('[data-figure="review"]');
   const card = page.getByRole('region', { name: '자동 합격' });
   const details = card.getByRole('button', { name: /근거 보기/ });
   await expect(strip).toContainText('재검 예상량을 계산하는 중');
-  const line = page.locator('.result-model-line');
+  const line = page.locator('.result-title');
   const number = '번호 ' + model.replace(/^job_browser_saved_/, '').slice(0, 6);
   await expect(line).toContainText(number);
   await expect(line).toContainText('모델의 이름을 확인하는 중');
@@ -326,7 +326,7 @@ test('재검 예상량을 기다리는 중과 연결 실패를 구별하며 같�
   await capture('waiting');
   modelsReady();
   await expect(line).toContainText(number);
-  await expect(page.locator('.result-model-line')).toContainText('운영 모델');
+  await expect(page.locator('.result-title')).toContainText('운영 모델');
   expect(Math.abs((await place()).y - before)).toBeLessThan(8);
   fail();
   await expect(strip).toContainText('재검 예상량을 계산하지 못했습니다');
@@ -485,6 +485,7 @@ test('첫날 기준 맞춤의 불합격 기준과 중지를 점수 분포의 장
     await expect(page.getByText('맞춘 기준을 적용했습니다.')).toBeVisible();
     await page.goto(`/p/${project}/result`);
     const preview = page.getByTestId('threshold-preview');
+    await page.locator('[data-testid="threshold-fold"] > summary').click();
     await expect(preview.locator('[data-tile="missed"]')).toBeVisible();
     if (process.env.MV_CAPTURE_DIR)
       await preview.screenshot({
@@ -507,6 +508,7 @@ test('정확히 100%는 별도 합격 칸을 열고 확대 중에도 기준을 �
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`/p/${project}/result`);
   const preview = page.getByTestId('threshold-preview');
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   const slider = preview.getByRole('slider', { name: '판정 기준' });
   await expect(preview.getByTestId('tp-value')).toHaveText('100%');
   expect

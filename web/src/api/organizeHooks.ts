@@ -10,7 +10,7 @@ import {
 } from '@tanstack/react-query';
 import { BIN_FIRST_PAGE } from '../domain/selection';
 import { useApi } from './context';
-import { keys } from './hooks';
+import { keys, usePhotoWrite } from './hooks';
 import type {
   DataSnapshotBody,
   OrganizeApi,
@@ -183,7 +183,7 @@ export function usePhotoSummary(
   });
 }
 
-/** 태그·촬영 정보·스냅샷을 바꾸면 정리 질의를 모두 다시 읽는다 (사진·이름표 질의는 바뀌지 않는다). */
+/** 태그·촬영 정보·저장한 시점을 바꾸면 정리 질의를 모두 다시 읽는다 (사진·이름표 질의는 바뀌지 않는다). */
 function useRefresh(projectId: string) {
   const qc = useQueryClient();
   return () => qc.invalidateQueries({ queryKey: organizeKeys.all(projectId) });
@@ -330,29 +330,33 @@ function useRefreshPhotos(projectId: string) {
 }
 
 export function useExcludePhotos(projectId: string) {
+  const write = usePhotoWrite(projectId);
   const organize = useApi().organize;
   const refresh = useRefreshPhotos(projectId);
   const onError = useSelectionError(projectId);
   return useSaveMutation({
     onError: (err) => {
+      if (err instanceof ApiError && err.code === 'photo_list_refreshed') return;
       onError(err);
       return refresh();
     },
     mutationKey: photoWorkKey(projectId, 'exclude'),
     mutationFn: (v: { selection: PhotoSelection; count: number }) =>
-      need(organize).exclude(projectId, v.selection),
+      write(() => need(organize).exclude(projectId, v.selection)),
     onSuccess: () => refresh(),
   });
 }
 
 export function useRestorePhotos(projectId: string) {
+  const write = usePhotoWrite(projectId);
   const organize = useApi().organize;
   const refresh = useRefreshPhotos(projectId);
   return useSaveMutation({
     mutationKey: photoWorkKey(projectId, 'restore'),
     mutationFn: ({ ids, revisions }: { ids: string[]; revisions: Record<string, number> }) =>
-      need(organize).restore(projectId, ids, revisions),
-    onError: () => refresh(),
+      write(() => need(organize).restore(projectId, ids, revisions)),
+    onError: (err) =>
+      err instanceof ApiError && err.code === 'photo_list_refreshed' ? undefined : refresh(),
     onSuccess: () => refresh(),
   });
 }
@@ -369,13 +373,15 @@ export function useExcludedPhotos(projectId: string, enabled: boolean) {
 }
 
 export function usePurgeExcluded(projectId: string) {
+  const write = usePhotoWrite(projectId);
   const organize = useApi().organize;
   const refresh = useRefresh(projectId);
   return useSaveMutation({
     mutationKey: photoWorkKey(projectId, 'purge'),
     mutationFn: ({ ids, revisions }: { ids: string[]; revisions: Record<string, number> }) =>
-      need(organize).purgeExcluded(projectId, ids, revisions),
-    onError: () => refresh(),
+      write(() => need(organize).purgeExcluded(projectId, ids, revisions)),
+    onError: (err) =>
+      err instanceof ApiError && err.code === 'photo_list_refreshed' ? undefined : refresh(),
     onSuccess: refresh,
   });
 }

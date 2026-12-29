@@ -1,3 +1,4 @@
+import { usePhotoRefresh } from './usePhotoRefresh';
 import { PhotoEvaluationNote } from '../train/StartChecks';
 import { retainedProject } from '../../api/projectFile';
 import { useEffect, useRef, useState } from 'react';
@@ -5,7 +6,8 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { InputIssues } from '../../api/generated';
 import { useApi, useCapabilities, useDataset, useMarkStep, useProject } from '../../api';
 import { pickFiles } from '../../components/files';
-import { ErrorBlock } from '../../components/StateMessage';
+import { ErrorBlock, PageState, RetryNotice } from '../../components/StateMessage';
+import { isUnknownOutcome } from '../../api/unknownOutcome';
 import { PageHeading } from '../../components/PageHeading';
 import { usePageToast } from '../../components/Toast';
 import { isEmptyDataset } from '../../domain/dataset';
@@ -139,6 +141,16 @@ function GenericDataScreen() {
   const hasSite = Boolean(useApi().site);
   const uploader = useUpload(projectId, {
     photosOnly: hasSite,
+    folderMode:
+      project.data?.task === 'anomaly'
+        ? 'anomaly'
+        : dataset.data?.kind === 'classification'
+          ? 'labels'
+          : 'flat',
+    labelName: (id) =>
+      dataset.data?.kind === 'classification'
+        ? (dataset.data.labels.find((label) => label.id === id)?.name ?? id)
+        : U.good,
     expectedNormalLabel:
       dataset.data?.kind === 'classification' ? (project.data?.normalLabel ?? '') : undefined,
     loneFolderLabels: () =>
@@ -173,6 +185,7 @@ function GenericDataScreen() {
   const [clipped, setClipped] = useState(0);
   /** 자료 정리: 조건(주소), 맞는 사진, 태그·촬영 정보 편집 창 */
   const org = useOrganize(projectId, project.data, dataset.data);
+  usePhotoRefresh(projectId, org.editorHeld || uploader.busy, dataset.data?.photoRevision);
   const [infoTarget, setInfoTarget] = useState<InfoTarget | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [fileSlot, setFileSlot] = useState<HTMLDivElement | null>(null);
@@ -217,14 +230,23 @@ function GenericDataScreen() {
       dismiss();
   }, [state, toast, dismiss]);
 
-  if ((project.isError && !retainedProject(project)) || dataset.isError)
+  const failed = (project.isError && !retainedProject(project)) || dataset.isError;
+  const retry = () => {
+    void project.refetch();
+    void dataset.refetch();
+  };
+  if (
+    failed &&
+    (!project.data ||
+      !dataset.data ||
+      (project.isError && !retainedProject(project) && !isUnknownOutcome(project.error)) ||
+      (dataset.isError && !isUnknownOutcome(dataset.error)))
+  )
     return (
-      <ErrorBlock
-        message={common.projectLoadFailed}
-        onRetry={() => {
-          void project.refetch();
-          void dataset.refetch();
-        }}
+      <PageState
+        title={M.title}
+        error={project.error?.message ?? dataset.error?.message ?? common.projectLoadFailed}
+        onRetry={retry}
       />
     );
   if (
@@ -241,11 +263,11 @@ function GenericDataScreen() {
     return dataset.isFetching ? (
       <DataSkeleton />
     ) : (
-      <ErrorBlock message={M.linkedMissing} onRetry={() => void dataset.refetch()}>
+      <PageState title={M.title} error={M.linkedMissing} onRetry={() => void dataset.refetch()}>
         <Link className="btn" to={`/p/${projectId}/data`}>
           {M.allPhotos}
         </Link>
-      </ErrorBlock>
+      </PageState>
     );
   const { task } = project.data;
   const ds = dataset.data;
@@ -253,7 +275,6 @@ function GenericDataScreen() {
 
   const openImport = () => {
     setPickError(null);
-    if (state.phase === 'error') dismiss();
     setTool('import');
   };
   const prepare = (files?: File[], labelId?: string) => {
@@ -304,7 +325,6 @@ function GenericDataScreen() {
     ) {
       const detected = anomalyFolderRoles(files);
       if (detected.good + detected.defect + detected.other > 0) {
-        if (state.phase === 'error') dismiss();
         setPending({ files, roles: detected, name: selectedFolder(files) });
         return;
       }
@@ -349,13 +369,14 @@ function GenericDataScreen() {
       ? { ...org.dataset, inputIssues: ds.inputIssues }
       : (org.dataset ?? ds);
   const organizing = org.available && !empty;
-  // 박스·마스크 편집기는 사진 칸이 남은 화면 높이를 채운다. 자료 정리 막대를 늘 펴 두면 사진이 화면 아래로 밀리므로,
-  // 조건이 없을 때는 머리글의 `사진 찾기` 단추 뒤에 접어 둔다. 조건이 있으면 늘 보인다.
-  const folding = organizing && (ds?.kind === 'detection' || ds?.kind === 'segmentation');
-  const finding = !folding || findOpen || org.active || Boolean(org.typed);
+  // 자료 정리 막대를 늘 펴 두면 사진이 화면 아래로 밀리므로, 조건이 없을 때는 머리글의 `사진 찾기` 단추 뒤에 접어 둔다.
+  // 조건이 있으면 늘 보인다.
+  const filtered = org.active || Boolean(org.typed);
+  if (filtered && !findOpen) setFindOpen(true);
+  const finding = findOpen || filtered;
   const labelFilesHint =
     task === 'location' ? ED.skippedLabels : task === 'segmentation' ? ED.skippedMasks : undefined;
-  const importError = state.phase === 'error' && (
+  const importError = !uploader.choice && state.phase === 'error' && (
     <ImportError
       error={state.error}
       onPick={() => pick(undefined, true)}
@@ -404,6 +425,18 @@ function GenericDataScreen() {
         onPick={pick}
         onImport={prepare}
         onReadError={() => setPickError(U.unreadableFolder)}
+        evaluation={
+          !ds.inputIssues &&
+          training.operate &&
+          !training.active &&
+          (task === 'anomaly' ||
+            (task === 'goodbad' &&
+              (project.data.normalLabel || project.data.legacyNormalLabels))) && (
+            <div className="photo-evaluation">
+              <PhotoEvaluationNote projectId={projectId} dataset={ds} />
+            </div>
+          )
+        }
       />
     );
   else if (shown.kind === 'segmentation')
@@ -473,9 +506,20 @@ function GenericDataScreen() {
     normal,
   );
   const needsLabels = showBoard && !ds.anomaly && labels.length < 2 && caps.emptyLabels;
+  // 사진이 있으면 화면을 설명하지 않는다. 비어 있거나 이름표가 모자랄 때만 할 일을 말한다.
+  const lead = empty
+    ? task === 'anomaly'
+      ? A.lead
+      : task === 'segmentation'
+        ? S.lead
+        : task === 'location'
+          ? M.leadLocation
+          : M.leadClassify
+    : needsLabels && (labels.length ? M.leadSecondLabel : M.leadFirstLabel);
   return (
     <section className={showBoard ? 'screen data-screen has-board' : 'screen data-screen'}>
       <div>
+        {failed && <RetryNotice message={common.projectLoadFailed} onRetry={retry} />}
         {/* 프로젝트 이름은 상단에 있다. 본문 머리에는 검사 유형만 둔다. */}
         {!showBoard && (
           <p className="eyebrow">{normal.setNormal.isPending ? M.normalPending : info.title}</p>
@@ -495,7 +539,7 @@ function GenericDataScreen() {
             <div ref={setFileSlot} className="editor-file-slot" role="status" />
           )}
           <ThumbSizeControl hidden={!showBoard} />
-          {folding && (
+          {organizing && (
             <Button
               className="title-find"
               size="sm"
@@ -518,37 +562,7 @@ function GenericDataScreen() {
         {!openingBoard && !ds.inputIssues && goodOnly && (
           <GoodOnlyLead confirmed={experiment === 'available'} />
         )}
-        {!openingBoard && !ds.inputIssues && !goodOnly && (
-          <p className="lead">
-            {task === 'anomaly'
-              ? A.lead
-              : task === 'segmentation'
-                ? S.lead
-                : task === 'location'
-                  ? M.leadLocation
-                  : empty
-                    ? M.leadClassify
-                    : needsLabels
-                      ? labels.length
-                        ? M.leadSecondLabel
-                        : M.leadFirstLabel
-                      : training.active || !training.operate
-                        ? M.leadClassifyEdit
-                        : M.leadClassifyFilled}
-          </p>
-        )}
-        {!empty &&
-          !openingBoard &&
-          !ds.inputIssues &&
-          training.operate &&
-          !training.active &&
-          (task === 'anomaly' ||
-            (task === 'goodbad' &&
-              (project.data.normalLabel || project.data.legacyNormalLabels))) && (
-            <div className="photo-evaluation">
-              <PhotoEvaluationNote projectId={projectId} dataset={ds} />
-            </div>
-          )}
+        {!openingBoard && !ds.inputIssues && !goodOnly && lead && <p className="lead">{lead}</p>}
       </div>
       {ds.inputIssues && (
         <FormatNotice

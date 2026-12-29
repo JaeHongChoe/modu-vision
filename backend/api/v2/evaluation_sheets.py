@@ -55,6 +55,7 @@ from statistics import median
 from typing import Literal, NamedTuple
 
 from fastapi import APIRouter, Query, Request
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.assistant.catalogue import policy
@@ -296,6 +297,9 @@ class SheetFigures(BaseModel):
     inputs: SheetInputs | None = None
     waitingPhotos: int | None = None
     """Every photo of the selection that waits for a person, the excluded ones included."""
+    waitingRejected: int | None = None
+    """Those of ``waitingPhotos`` that the product rejected and that nobody has confirmed: no re-check asks for them,
+    so ``load.waiting`` does not hold them. None on a sheet made before this was counted."""
     restores: list[restored_state.Restore] = []
     """Restores the selection reaches back over. What was judged between backup and restore is not in the records."""
 
@@ -304,7 +308,7 @@ Outdated = Literal["rules", "restore"] | None
 """Why a stored sheet is not a conclusion about today: it was counted by earlier rules, or made before a restore."""
 
 
-class EvaluationSheet(SheetFigures):
+class EvaluationSheet(SheetFigures, Receipt):
     id: str
     number: str
     createdAt: str
@@ -691,6 +695,7 @@ def _figures(project, state, first, last, now, progress, output, work, note_pixe
     field_stop = snapshot.shared[sheet_changes.STOP] if snapshot else field_evidence.model_stop(project, model, state)
     stop = field_stop or drift_watch.held(state, model)
     waiting = sum(row["waiting"] for row in rows)
+    waiting_rejected = sum([row.pop("rejected") for row in rows])
     restore = restored_state.last(project, state)
     holds = []
 
@@ -752,6 +757,7 @@ def _figures(project, state, first, last, now, progress, output, work, note_pixe
                     unanswered=counts["unanswered"], risks=counts["risk"]),
         evidence=evidence, load=load, reviewTime=review_time(reviews, state), holds=holds,
         conclusion="hold" if holds else "expandable", waitingPhotos=waiting,
+        waitingRejected=waiting_rejected,
         inputs=inputs_of(project, state, model, criterion, fixed, fixed_by),
         restores=restored_state.gaps(state, restore, start))
     appendix = work.ordered(chain(others.values(), (beside("unopened", item) for item in gaps), unread))
@@ -892,6 +898,9 @@ def classify(chosen, before, hashes, groups, copies=None, same=None, known=None,
                          files=sorted({i["photoHash"] for i in items if i.get("photoHash")}),
                          waiting=category == "unconfirmed" or any(
                              s in OPEN and i["now"] in REVIEW for i, s in zip(items, states)),
+                         rejected=category == "unconfirmed" and any(
+                             i["now"] in review_counts.REJECT for i in items)
+                                  and not any(i["now"] in REVIEW for i in items),
                          model="pass" if candidate else "none" if not any(map(judged, items)) else
                                "reject" if rejected else "review",
                          person=truths[-1] if truths and category != "unconfirmed" else None,
@@ -1216,8 +1225,20 @@ def require_unchanged(current, expected):
 @router.post("/evaluation-sheets", status_code=201, openapi_extra=policy("write", SheetRequest))
 def create_evaluation_sheet(project_id: str, request: Request, body: SheetRequest) -> EvaluationSheet:
     """Freeze the preview unless a later answer or setting speaks against it."""
+    from . import one_press
+    fields = one_press.stamp(request, "sheet", body.model_dump(mode="json"))
+    with one_press.admission(fields.get("requestDigest")):
+        project, state = _open(project_id, request)
+        if fields:
+            for entry in state.get(INDEX) or ():
+                if entry.get("requestDigest") == fields["requestDigest"]:
+                    one_press.check(entry["inputDigest"], fields["inputDigest"])
+                    return load(project, state, entry["id"])[0].model_copy(update={"idempotentReplay": True})
+        return _new_sheet(project, request, body, state, fields)
+
+
+def _new_sheet(project, request, body, state, fields):
     from . import lifecycle
-    project, state = _open(project_id, request)
     lifecycle.check_space(project["project_dir"])
     model, criterion = current_basis(project, state)
     if (model, version_of(criterion)) != (body.expected.modelId, body.expected.criterion):
@@ -1225,10 +1246,10 @@ def create_evaluation_sheet(project_id: str, request: Request, body: SheetReques
                           body.expected)
     key = str(store.v2_dir(project)), body.firstDay, body.lastDay
     with _saving(body.expected.previewId, key) as preview:
-        return _save_preview(project, request, state, body, model, criterion, preview)
+        return _save_preview(project, request, state, body, model, criterion, preview, **fields)
 
 
-def _save_preview(project, request, state, body, model, criterion, preview):
+def _save_preview(project, request, state, body, model, criterion, preview, **fields):
     from . import inspection
     result, output, guard = preview.result, preview.output, preview.guard
 
@@ -1257,7 +1278,7 @@ def _save_preview(project, request, state, body, model, criterion, preview):
         with store.transaction(project) as current:
             check(current, current_basis(project, current))
             current.setdefault(INDEX, []).append(dict(_entry(sheet), sha256=digest, rules=RULES,
-                                                      restore=result.inputs.restoreId))
+                                                      restore=result.inputs.restoreId, **fields))
             access.audit(current, request, "evaluation_sheet_created", sheetId=identifier, sha256=digest,
                          modelId=sheet.basis.modelId, conclusion=sheet.conclusion,
                          unnumberedParts=result.statement.model_dump() if result.statement else None)

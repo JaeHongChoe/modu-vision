@@ -1,3 +1,4 @@
+import type { PassViews } from '../api/generated';
 import type { Decision } from '../api/line';
 import { parseDay } from './format';
 
@@ -7,6 +8,7 @@ import { parseDay } from './format';
  * 비운영 검사(운영 모델이 아닌 모델의 일회 검사)는 운영의 수가 아니므로 따로 센다.
  */
 export interface TodayCounts {
+  humanPasses?: PassViews;
   inspected: number;
   pass: number;
   fail: number;
@@ -15,6 +17,8 @@ export interface TodayCounts {
   waiting: number;
   /** 이 검사에서 사람이 확정하거나 고친 판정이 남아 있는 사진 */
   confirmed: number;
+  /** 확정한 사진 중 사진이 나온 지 1초 안에 판정한 장수. 서버의 하루 집계만 알려 준다 */
+  quick?: number;
   /** 세지 않은 비운영 검사 사진 */
   trial: number;
   /** 라인 판정(source api)의 오늘 마지막 요청 시각 (UTC ISO) */

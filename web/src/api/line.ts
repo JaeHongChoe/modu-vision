@@ -1,3 +1,4 @@
+import type { Press } from './useOnePress';
 import type {
   DecisionPage,
   DecisionRecord,
@@ -83,12 +84,14 @@ export interface LineApi {
     index: number,
     decision: RegionChoice,
     evidenceHash: string,
+    shown: RegionChoice | null,
   ): Promise<InspectionRow>;
   /** 실시간 검사를 시작한다. 모델은 운영 모델(없으면 가장 최근 학습한 모델). 등록 폴더가 아니면 ApiError('not_found') */
   startWatch(
     projectId: string,
     options: WatchRequest,
     expected?: InspectionChoice,
+    act?: Press,
   ): Promise<InspectionRun>;
   controlWatch(
     projectId: string,

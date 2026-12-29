@@ -707,7 +707,7 @@ def test_snapshot_deletion_names_the_frozen_record_and_rechecks_it(session, chan
     path = f"{API}/{project}/snapshots"
     saved = client.post(path, json={"name": "교대 전"}).json()
     assert saved["summary"]["total"] == 2
-    rid, _ = start_journey(session, "교대 전 스냅샷을 지워 주십시오.", [
+    rid, _ = start_journey(session, "교대 전 저장한 시점을 지워 주십시오.", [
         ("delete_snapshot", dict(project_id=project, snapshot_id=saved["id"])),
         ("final", {"text": "마쳤습니다."}),
     ], project=project)
@@ -715,8 +715,8 @@ def test_snapshot_deletion_names_the_frozen_record_and_rechecks_it(session, chan
     assert card["tool"] == "delete_snapshot" and card["recoverable"] is False
     assert card["target"]["snapshot_id"] == saved["id"]
     assert card["target"]["writeChange"]["lines"] == [
-        "스냅샷 ‘교대 전’을 지웁니다. 기록한 사진은 2장입니다.",
-        "스냅샷 기록만 지워지며 사진과 이름표는 그대로입니다. 지운 스냅샷은 되돌릴 수 없습니다."]
+        "저장한 시점 ‘교대 전’을 지웁니다. 기록한 사진은 2장입니다.",
+        "저장한 시점 기록만 지워지며 사진과 이름표는 그대로입니다. 지운 시점은 되돌릴 수 없습니다."]
     assert [item["id"] for item in client.get(path).json()["items"]] == [saved["id"]]
     if change == "replace":
         assert client.delete(f"{path}/{saved['id']}").status_code == 204
@@ -736,8 +736,8 @@ def test_simple_writes_show_their_values_on_the_card(session):  # noqa: F811
     for message, call, expected in [
         ("이름표를 추가해 주십시오.", ("create_label", dict(project_id=project, body={"name": "찍힘"})),
          ["이름표 ‘찍힘’을 추가합니다.", "사진의 이름표는 바뀌지 않습니다."]),
-        ("스냅샷을 만들어 주십시오.", ("create_snapshot", dict(project_id=project, body={"name": "1차"})),
-         ["지금의 사진과 이름표로 스냅샷 ‘1차’를 만듭니다.", "사진과 이름표는 바뀌지 않습니다."]),
+        ("자료 시점을 저장해 주십시오.", ("create_snapshot", dict(project_id=project, body={"name": "1차"})),
+         ["지금의 사진과 이름표로 자료 시점 ‘1차’를 저장합니다.", "사진과 이름표는 바뀌지 않습니다."]),
     ]:
         rid, _ = start_journey(session, message, [call, ("final", {"text": "끝났습니다."})], project=project)
         card = wait(client, rid, "approval", "done", "failed")["events"][-1]

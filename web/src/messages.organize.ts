@@ -1,11 +1,11 @@
 /**
- * 자료 정리(사진 이름 검색·태그·촬영 정보 필터·스냅샷)의 문구. 어조와 용어는 messages.ts의 용어집을 따른다.
+ * 자료 정리(사진 이름 검색·태그·촬영 정보 필터·저장한 시점)의 문구. 어조와 용어는 messages.ts의 용어집을 따른다.
  *
  * 이 영역의 용어 — 같은 것은 한 이름으로만 부른다.
  *   태그          ← 라벨, 꼬리표, 표식 (사진에 붙이는 자유 문구. 이름표·불량 종류와 다르며 학습에 쓰이지 않는다)
  *   촬영 정보      ← 메타데이터, 속성 (LOT · 카메라 · 촬영 일시 세 가지)
  *   촬영 일시      ← 촬영 시간, 촬영 날짜 (필터의 날짜 칸만 `촬영일`)
- *   스냅샷        ← 버전, 데이터셋 버전 (사진 목록·이름표·박스·나눔·태그·촬영 정보를 이름 붙여 남긴 기록)
+ *   저장한 시점        ← 버전, 데이터셋 버전 (사진 목록·이름표·박스·나눔·태그·촬영 정보를 이름 붙여 남긴 기록)
  *   가져온 묶음    ← 업로드, 배치 (사진 추가 한 번에 들어온 사진들)
  *   조건          ← 필터 (화면 문장). 단추는 `조건 지우기`
  */
@@ -48,11 +48,11 @@ export const organize = {
     anyBatch: '가져온 묶음 전체',
     batchOption: (at: string | null, count: number) =>
       at ? `${at} 가져옴 · ${n(count)}장` : `가져온 시각 모름 · ${n(count)}장`,
-    snapshot: '스냅샷 비교',
-    anySnapshot: '스냅샷 비교 안 함',
+    snapshot: '저장한 시점과 비교',
+    anySnapshot: '비교 안 함',
     scope: '비교 방식',
     scopes: {
-      in: '스냅샷에 있던 사진',
+      in: '저장한 시점에 있던 사진',
       added: '추가된 사진',
       changed: '이름표 수정',
       infoChanged: '태그·촬영 정보만 변경',
@@ -73,7 +73,6 @@ export const organize = {
       '선택한 사진이 달라져 변경하지 않았습니다. 사진 목록을 확인한 뒤 다시 시도하십시오.',
     updateServer: '조건에 맞는 사진에 일괄 작업을 하려면 서버를 업데이트하십시오.',
     editMatches: (count: number) => `맞는 사진 ${n(count)}장에 태그·정보 지정…`,
-    idle: '이름, 태그, LOT, 카메라, 촬영일로 사진을 찾을 수 있습니다.',
     chip: {
       q: (q: string) => `이름에 “${q}”`,
       tag: (t: string) => `태그 ${t}`,
@@ -184,19 +183,19 @@ export const organize = {
   },
 
   snapshot: {
-    menu: '스냅샷',
-    title: '스냅샷',
+    menu: '자료 시점 저장',
+    title: '자료 시점 저장',
     lead: '지금의 사진 목록과 이름표, 학습·검증·시험 나눔, 태그와 촬영 정보를 기록합니다. 사진 파일은 복사하지 않습니다. 모델을 학습할 때 쓴 사진 묶음은 별도로 기록합니다.',
-    name: '스냅샷 이름',
+    name: '시점 이름',
     namePlaceholder: '예: 1차 학습 전 검토',
     note: '메모 (선택)',
-    create: '스냅샷 만들기',
+    create: '자료 시점 저장',
     creating: '만드는 중…',
-    created: (name: string) => `스냅샷 ‘${name}’${particle(name, '을/를')} 만들었습니다.`,
-    createFailed: '스냅샷을 만들지 못했습니다.',
-    readOnly: '스냅샷은 사진 등록 또는 라벨 권한이 있는 사람이 만듭니다.',
-    empty: '아직 스냅샷이 없습니다.',
-    listTitle: '만든 스냅샷',
+    created: (name: string) => `자료 시점 ‘${name}’${particle(name, '을/를')} 저장했습니다.`,
+    createFailed: '자료 시점을 저장하지 못했습니다.',
+    readOnly: '자료 시점은 사진 등록 또는 라벨 권한이 있는 사람이 저장합니다.',
+    empty: '아직 저장한 시점이 없습니다.',
+    listTitle: '저장한 시점',
     head: {
       name: '이름',
       created: '만든 시각',
@@ -213,18 +212,18 @@ export const organize = {
     downloadAria: (name: string) => `${name} 사진 목록 CSV 내려받기`,
     downloadFailed: '사진 목록을 내려받지 못했습니다.',
     remove: '지우기',
-    removeAria: (name: string) => `${name} 스냅샷 지우기`,
-    removeTitle: (name: string) => `스냅샷 ‘${name}’${particle(name, '을/를')} 지울까요?`,
+    removeAria: (name: string) => `${name} 저장한 시점 지우기`,
+    removeTitle: (name: string) => `저장한 시점 ‘${name}’${particle(name, '을/를')} 지울까요?`,
     removeBody:
-      '스냅샷 기록만 지워지며 사진과 이름표는 그대로입니다. 지운 스냅샷은 되돌릴 수 없습니다.',
+      '저장한 시점 기록만 지워지며 사진과 이름표는 그대로입니다. 지운 시점은 되돌릴 수 없습니다.',
     removeConfirm: '지우기',
-    removed: '스냅샷을 지웠습니다.',
-    removeFailed: '스냅샷을 지우지 못했습니다.',
-    manageOnly: '스냅샷 지우기는 프로젝트 담당자만 할 수 있습니다.',
+    removed: '저장한 시점을 지웠습니다.',
+    removeFailed: '저장한 시점을 지우지 못했습니다.',
+    manageOnly: '저장한 시점 지우기는 프로젝트 담당자만 할 수 있습니다.',
     diffTitle: (name: string) => `‘${name}’${particle(name, '와/과')} 지금 비교`,
     diffLoading: '비교하는 중…',
     diffFailed: '지금 사진과 비교하지 못했습니다.',
-    listFailed: '스냅샷 목록을 불러오지 못했습니다.',
+    listFailed: '저장한 시점 목록을 불러오지 못했습니다.',
     diff: {
       added: '추가된 사진',
       removed: '삭제된 사진',
@@ -234,7 +233,7 @@ export const organize = {
     },
     count: (v: number) => `${n(v)}장`,
     show: {
-      in: '스냅샷의 사진 보기',
+      in: '저장한 시점의 사진 보기',
       added: '추가된 사진 보기',
       changed: '이름표 수정 보기',
       infoChanged: '태그·촬영 정보 변경 보기',

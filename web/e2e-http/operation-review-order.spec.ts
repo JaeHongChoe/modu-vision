@@ -122,5 +122,4 @@ test('운영과 비운영 검사에 재검이 남으면 운영 검사부터 열�
   await expect(page.locator('.trends-kpis > div').last().locator('b')).toHaveText(
     pending.length + '장',
   );
-  await expect(page.getByTestId('yield-caution')).toContainText(closed);
 });

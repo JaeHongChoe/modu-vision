@@ -394,12 +394,30 @@ def _refuse_pass(db, target, name, root):
         raise own_page.photo_pass(target["jid"], target["pid"], _text(row["name"]))
 
 
+def _model_opinion(row, evidence, recipe):
+    """Only facts the review screen uses. LineReview asks for an independent decision."""
+    from backend.api.v2 import field_evidence, inspection
+
+    shown = inspection.checked_result(row, evidence)
+    if (field_evidence.audited(shown) or inspection.failed(shown)
+            or shown.get("reason") == "legacy_model_inputs"):
+        return {}
+    facts = {key: shown[key] for key in ("verdict", "prediction", "confidence", "score", "threshold",
+                                         "passThreshold", "failThreshold") if shown.get(key) is not None}
+    for key in ("boxes", "regions", "candidates"):
+        if isinstance(shown.get(key), list):
+            facts[key] = len(shown[key])
+    facts.update(task=recipe.get("task"), normal=(recipe.get("policy") or {}).get("normalLabel"))
+    return {"modelOpinion": facts}
+
+
 def _from_inspection(db, target, name, project=None, user=None, state=None, plain=None, reader=None, root=None):
     """``plain``: this account, when somebody's pass waits for the second person and they are not told so
     (``access.plain_reader``): an ordinary re-check for them. The card and every refusal are then made from the photo as
     it is shown to them; the route records the decision as their second opinion (``review_queue.second_in_review``).
     ``reader``: this account, whatever the photo is, when first opinions are hidden from it."""
     from backend.api.v2 import decision_records, inspection, pass_stops, review_claims
+    from backend.api.v2.decision_reasons import SOURCE_WAITING
     from backend.api.v2.errors import ApiV2Error
 
     pid, jid = target["pid"], target["jid"]
@@ -414,8 +432,13 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
     stored_values.apply_photo(row, recipe)
     _require(target.get("decision") != "OK" or row.get("reason") != stored_values.UNREADABLE, stored_values.MESSAGE)
     if plain:
+        revision = review_claims.shown_revisions(db, state or {}, jid, plain, [pid])[pid]   # as the photo gives it (R195)
         row = dict(row, verdict="REVIEW", decision=None, reviewer=None, reviewedAt=None)
         evidence = dict(evidence, regions=decision_records.unanswered_regions(evidence.get("regions"), plain))
+    if reader and evidence.get("needsReview") and evidence.get("returnedFor") == SOURCE_WAITING:
+        # As the photo is shown to them (``decision_reasons.neutral_rows``).
+        row = dict(row, verdict="REVIEW")
+        evidence = dict(evidence, needsReview=False, blockOnUndo=False, returnedFor=None, saidPass=None)
     previous = row.get("decision")
     failed = inspection.failed(row)
     sorting = recipe.get("mode") == "sorting"
@@ -440,6 +463,7 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
             "policyRevision": policy, "previous": previous, "initial": initial, "initialClass": class_prediction,
             "needsReview": bool(evidence.get("needsReview")), "inherited": bool(evidence.get("sourceRun")),
             "reviewAfterUndo": bool(evidence.get("blockOnUndo"))}
+    view.update(_model_opinion(row, evidence, recipe))
     if state is not None:
         if inspection.came_back(row, evidence, revision, jid, state.get("reviewResults", {})):
             view[RETURNED] = True
@@ -576,6 +600,9 @@ def decision_preview(core, user, name, target):
             state = store.metadata(project)[0]
             access.require_action(access.role(state, user), "inspect")
             owner = (user or {}).get("username", "process-token")
+            if name != "confirm_line" and target["jid"] in inspection.deleted_run_ids(state):
+                from .operation_preview import DELETED
+                raise HTTPException(422, DELETED)
             if claimed_by_other(state, name, target, owner):
                 raise HTTPException(409, CLAIMED)
             ident, second = _identifier(name, target), False
@@ -613,7 +640,7 @@ def decision_preview(core, user, name, target):
                         view["blind"] = True
                         view.pop(pass_stops.RECORDED, None)
                     _check_image(db, target, raw, view, root)
-                    second = unseen
+                    second = unseen and inspection.decision_revision(db, dict(id=target["pid"]))
             if not view.get("blind"):   # that one is not offered at all
                 if many:
                     raise own_page.releases(name, target, many=True)
@@ -629,8 +656,9 @@ def decision_preview(core, user, name, target):
 
 def _refuse_release(core, project, user, state, name, target, view, second):
     """No card for an act after which any other photo or line record counts as passed and does not now. The route itself
-    is asked (``pass_releases.asking``) and stores nothing; it asks again when it stores the approved act. ``second``: it
-    would record the decision as this person's second opinion (``review_queue.second_in_review``)."""
+    is asked (``pass_releases.asking``) and stores nothing; it asks again when it stores the approved act. ``second``: the
+    photo's own number, where the route would record the decision as this person's second opinion
+    (``review_queue.second_in_review``)."""
     from backend.api.v2 import access, inspection, line_inference, pass_releases, read_form
     from backend.api.v2.errors import ApiV2Error
 
@@ -650,7 +678,7 @@ def _refuse_release(core, project, user, state, name, target, view, second):
             elif name == "undo_inspection":
                 inspection.undo_inspection(*place, request, target["revision"], target["policyRevision"], view["recordedAs"])
             elif second:
-                inspection.change_decision(request, *place, None, view["revision"], None, override=True, disagreement=True,
+                inspection.change_decision(request, *place, None, second, None, override=True, disagreement=True,
                                            opinion=target["decision"])
             else:
                 inspection.change_decision(request, *place, target["decision"], view["revision"], view["policyRevision"],

@@ -92,6 +92,8 @@ export interface InspectionRun {
   reviewCount: number;
   /** reviewCount 가운데 두 번째 사람의 확인만 남은 합격. 그 사진이 일반 재검으로 나오는 검사자에게는 오지 않는다. */
   unconfirmedPassCount?: number | null;
+  /** 사진이 화면에 나온 지 1초 안에 판정한 장수 (두 번째 확인 포함) */
+  quickDecisionCount?: number | null;
   /** reviewCount 가운데 합격으로 판정했지만 다른 사람이 같은 사진에 준 불합격으로 보류한 사진. 그 사람만 끝낼 수 있다. */
   othersRejectCount?: number | null;
   /** 사진 없이 남아 사람이 처리 완료로 닫은 기록 수. counts.REVIEW와 processed에 그대로 들어 있고 reviewCount에는 없다. */
@@ -115,6 +117,7 @@ export interface InspectionRun {
   folder: string | null;
   /** 이 검사를 시작한 입력 폴더 등록에 딸린 복사 폴더의 지금 이름. 서버가 등록 번호로 찾으며, 알 수 없으면 null */
   ownOutput?: string | null;
+  ownOutputMark?: string | null;
   /** 올린 사진 수. 폴더 검사는 null */
   uploadedCount: number | null;
   /** 확정·되돌리기를 보낼 때 함께 보낸다. 검사 기준이 바뀌면 달라진다. */
@@ -245,7 +248,7 @@ export interface InspectionRow extends AnomalyThresholds {
   passCriterion?: PassCriterion;
   id: number;
   name: string;
-  /** 기계 판정. 종류 분류에서는 비어 있을 수 있다 (예측한 종류가 곧 답) */
+  /** 자동 판정. 종류 분류에서는 비어 있을 수 있다 (예측한 종류가 곧 답) */
   verdict: InspectionVerdict | null;
   prediction?: string;
   confidence?: number | null;
@@ -259,7 +262,11 @@ export interface InspectionRow extends AnomalyThresholds {
   reasonMessage?: string | null;
   /** 모델이 양품으로 본 사진을 재검으로 보낸 까닭이 모델에 있을 때: 합격 기준을 정하지 못하는 모델이라 근거가 쌓여도 열리지 않는다 */
   passHoldReason?:
-    'trained_from_nothing' | 'model_without_pass_cutoff' | 'more_than_two_labels' | null;
+    | 'trained_from_nothing'
+    | 'model_without_pass_cutoff'
+    | 'more_than_two_labels'
+    | 'no_training_pass_cutoff'
+    | null;
   /**
    * 서버가 매긴 불량 가능성 (분류: 양품 예측이면 1 − 확신도, 불량 예측이면 확신도, 이상 영역: 점수).
    * null은 점수가 없어 사람이 꼭 봐야 하는 사진(처리 오류 등), 없음(undefined)은 이전 서버다.
@@ -280,15 +287,24 @@ export interface InspectionRow extends AnomalyThresholds {
   decisionRevision: number;
   /** 두 사람의 판정이 갈려 바로 전 확정이 풀린 재검에만 해당합니다. */
   returnedForDisagreement?: boolean;
+  /** 읽는 사람의 합격이 판정이 아니라 다른 의견으로 기록되는 재검 사진 (다른 사람의 불합격이 남아 있다) */
+  passRecords?: 'disagreement' | null;
+  /** 이 사진의 의견이 갈린 것이 읽는 사람 본인의 의견 때문이다. 다른 사람에게는 알리지 않는다. */
+  differenceOwn?: boolean;
+  /** 두 사람이 확인한 합격에 동의한 사람 (담당자와 관리자에게만) */
+  secondReviewer?: string | null;
+  /** 이 합격의 사본이 합격 폴더가 아니라 이 폴더에 있다. 서버가 되돌리지 않으며 다시 합격으로 확정하면 옮긴다. */
+  copyFolder?: string | null;
   /**
    * 판정을 거두어 재검으로 되돌린 이유. 이어받은 판정의 원래 판정이 바뀌었거나 취소되었을 때, 같은 사진에
-   * 사람이 내린 판정이 서로 다를 때, 앞선 검사의 판정이 아직 두 사람 확인을 기다릴 때(그 판정은 알리지 않는다),
+   * 사람이 내린 판정이 서로 다를 때, 이 사진에 사람들의 의견이 갈렸을 때, 앞선 검사의 판정이 아직 두 사람 확인을 기다릴 때(그 판정은 알리지 않는다),
    * 사람이 내린 판정을 되돌려 자동 판정으로 돌아가지 않을 때, 이전 버전의 판정 기록으로 되돌린 판정을 알 수
    * 없을 때, 검사 파일이 결정 기록보다 오래되었거나 두 기록이 서로 다를 때, 담당자가 양품으로 정리했지만 불량 의견이 남아 있을 때, 같은 사진을 불합격으로 판정한 검사가 삭제되었을 때, 판정 기록을 확인할 수 없을 때 온다. 그 밖의 재검토에는 없다.
    */
   returnedFor?:
     | 'source_decision_changed'
     | 'conflicting_decisions'
+    | 'opinions_differ'
     | 'source_decision_waiting'
     | 'carried_pass_ended'
     | 'decision_undone'
@@ -339,7 +355,7 @@ export interface InspectionRow extends AnomalyThresholds {
    */
   undoneToRecheck?: boolean | null;
   /**
-   * 사진이 기다리는 이견: 효력이 남아 있는 판정(disputedDecision)과 다른 사람의 의견(disputedOpinion, 다른
+   * 사진이 기다리는 이견: 먼저 기록한 의견(disputedDecision)과 다른 사람의 의견(disputedOpinion, 다른
    * 사람의 확정을 되돌리려 해 기록된 이견이면 없다). 담당자가 이견 정리로 남길 판정과 사유를 기록한다.
    */
   disputedDecision?: string | null;

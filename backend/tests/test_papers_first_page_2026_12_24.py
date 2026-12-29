@@ -62,7 +62,7 @@ def first_sheet(path):
 def first_page(path):
     """The words of the HTML report's first page."""
     page = path.read_text(encoding="utf-8")
-    cover = page[page.index('<section class="cover"'):page.index('<section class="sign"')]
+    cover = page[page.index('<section class="cover"'):page.index('<main class="detail"')]
     return html.unescape(re.sub(r"<[^>]+>", " ", cover))
 
 
@@ -206,7 +206,7 @@ def test_both_kinds_in_one_inspection_are_two_sentences_with_two_numbers(reviewe
     assert not any("3장" in note for note in tables.cover.notes if TAKEN_BACK in note or SENT_BACK in note)
     assert [rows[n][pass_stops.RECORDED_HEADING] for n in (4, 5)] == ["합격", "합격"]
     reasons = {n: rows[n][pass_stops.HEADING] for n in (1, 4, 5)}
-    assert reasons[4] == reason_message("decision_undone") and reasons[5] == report_first_page.DISPUTED_HERE, reasons
+    assert reasons[4] == reason_message("decision_undone") and reasons[5] == reason_message("opinions_differ"), reasons
     assert reasons[1] and "합격" not in reasons[1], reasons
     page, cells = written(tables, tmp_path)
     for sentence in (taken, sent):
@@ -465,7 +465,7 @@ def model_report(server_, pid, model, tmp_path):
     for kind in ("html", "xlsx"):
         (tmp_path / f"model.{kind}").write_bytes(api.get(state["downloadUrls"][kind]).raise_for_status().content)
     whole = (tmp_path / "model.html").read_text(encoding="utf-8")
-    behind = whole[whole.index("</section>", whole.index('<section class="sign"')):]
+    behind = whole[whole.index('<main class="detail"'):]
     return first_page(tmp_path / "model.html"), first_sheet(tmp_path / "model.xlsx"), behind
 
 
@@ -595,6 +595,7 @@ def test_the_page_of_a_deleted_model_says_that_a_change_cannot_be_told(server, t
     api.get(url + "/results").raise_for_status()
     api.delete(url).raise_for_status()
     page, cells, _ = model_report(server, pid, model, tmp_path)
+    assert "확인 및 승인" not in page and all("성명·서명·일자" not in cell for cell in cells)
     assert UNKNOWN in page and any(UNKNOWN in cell for cell in cells)
 
 

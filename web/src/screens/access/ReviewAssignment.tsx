@@ -263,7 +263,7 @@ export function ReviewAssignment({
     return (
       <div className="claim-bar claim-photo small">
         <strong>{M.title}</strong>
-        <Pill>{Q.kinds[item.kind]}</Pill>
+        <Pill>{item.disputed ? Q.disputed : Q.kinds[item.kind]}</Pill>
         <LinkButton disabled={save.isPending} onClick={() => save.mutate({ action: 'release' })}>
           {M.release}
         </LinkButton>
@@ -363,13 +363,18 @@ export function ReviewAssignment({
     save.mutate({ action: 'resolve' });
   };
   const rejection = item.kind === 'photo' ? claim.data?.rejection : null;
+  // 오늘은 언제나 남은 요청의 첫 건을 연다. 장수는 서버가 센 이 묶음의 남은 수다.
+  const remaining = shared ? (claim.data?.group?.total ?? 0) : 0;
   return place(
     <Card className="claim-bar" aria-labelledby="claim-title">
       <div className="meta">
         <p className="row">
           <strong id="claim-title">{expert && !shared ? E.localTitle : M.title}</strong>
-          {(!expert || shared) && <Pill>{correction ? RD.title : Q.kinds[item.kind]}</Pill>}
+          {(!expert || shared) && (
+            <Pill>{correction ? RD.title : item.disputed ? Q.disputed : Q.kinds[item.kind]}</Pill>
+          )}
           {assignmentName}
+          {remaining > 1 && <span className="muted">{M.order(remaining)}</span>}
         </p>
         {item.kind === 'second' && item.firstReviewer && !blind && (
           <p className="small">{M.firstBy(person(item.firstReviewer), decision)}</p>

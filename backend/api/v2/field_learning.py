@@ -13,6 +13,7 @@ import time
 
 from fastapi import APIRouter, Query, Request, Response
 from PIL import Image, ImageOps
+from .one_press import Receipt
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
@@ -118,7 +119,7 @@ class FieldPrediction(BaseModel):
     trial: bool | None = None
 
 
-class FieldComparison(BaseModel):
+class FieldComparison(Receipt):
     activeModelId: str
     candidateId: str
     items: list[FieldPrediction]
@@ -221,7 +222,7 @@ def _origin(row, photo):
         elif verdict == "REVIEW":
             # A hold is a routing decision. Count an actual model verdict only
             # when we have evidence of it, including for previous releases.
-            if photo.get("sampleOf") == "NG" or photo.get("reason") == "reject_suspended":
+            if row.get("rejectSample") or photo.get("sampleOf") == "NG" or photo.get("reason") == "reject_suspended":
                 model = "NG"
             elif row.get("modelWouldPass") is True or inspection.held_model_good(photo, row):
                 model = "OK"
@@ -417,8 +418,47 @@ def designated_uncompared(project, state, model_id):
     return trained_with_field_photos(project, store.job_entry(project, model_id))
 
 
+def out_of_force(project, state, only=None):
+    """The candidates (their digests, among ``only``) whose proposed good rests on a pass that is none now: it waits for its
+    second person, a person or the project holds it, or its record cannot be read (R274). It was asked when the photo was sent
+    (``_require_pass``), and a pass can begin to wait afterwards. Such a label is offered to nobody and is in no count until
+    the record reads pass again; nothing stored is changed. The same for every reader."""
+    candidates = state.get("fieldCandidates", {})
+    asked = {digest: item["events"][-1] for digest, item in candidates.items()
+             if (only is None or digest in only) and item.get("events") and item["events"][-1].get("decision") == "OK"
+             and not item["events"][-1].get("sorting")}
+    if not asked:
+        return set()
+    held, read = set(asked), {}
+    with decision_records.reading(store.v2_dir(project)) as db:
+        for did, body in db.execute("select id,body from mes.decisions where id in (select value from json_each(?))",
+                                    (json.dumps([event["decisionId"] for event in asked.values()]),)):
+            read[did] = record_recovery.readable(body)
+        stops, modes = pass_stops.Stops(project, state, db), {}
+        with stops.originals():
+            for digest, event in asked.items():
+                if (row := read.get(event["decisionId"])) is None:
+                    continue
+                decision_records.restore_sorting(row, store.v2_dir(project), modes)
+                try:
+                    if row.get("sorting") or _reads(row, stops)[0] == inspection.LABEL["OK"]:
+                        held.discard(digest)
+                except decision_records.ODD:
+                    decision_records.uninterpreted(dict(row, decisionId=event["decisionId"]))
+    return held
+
+
+def leave_out_pending(project, state, items, photos):
+    """Take the label out of the photos (``items``, as a page gives them) whose proposal is not in force."""
+    offered = {photos[item["id"]].get("sha256"): item for item in items
+               if item.get("labelSource") == "field" and item.get("pendingLabel") is not None}
+    for digest in out_of_force(project, state, offered) if offered else ():
+        offered[digest]["pendingLabel"] = None
+
+
 def annotate_pending(project, state, items, photos):
     """Keep the proposal's source next to its label, even after a reload."""
+    leave_out_pending(project, state, items, photos)
     candidates = state.get("fieldCandidates", {})
     pending = {}
     for item in items:
@@ -450,7 +490,8 @@ def _require_proven(d):
         raise ApiV2Error(409, verdicts.CAPTURE_UNPROVEN, UNPROVEN)
 
 
-def record(project, did, expected=None, *, require_revision=False):
+def record(project, did, expected=None, *, require_revision=False, plain=None):
+    """``plain``: this account, when it is not told that a pass waits (``access.plain_reader``)."""
     with decision_records.connection(store.v2_dir(project)) as db:
         row = db.execute("select body from mes.decisions where id=?", (did,)).fetchone()
     if not row:
@@ -464,6 +505,7 @@ def record(project, did, expected=None, *, require_revision=False):
     decision_records.restore_sorting(d, store.v2_dir(project), {})
     run,pid=did.rsplit("-",1)
     root=inspection.receipt(project,run)
+    state = store.metadata(project)[0] if plain else None
     with inspection.connection(root) as db:
         db.execute("BEGIN")
         photo=inspection.photo(db,int(pid))
@@ -475,6 +517,8 @@ def record(project, did, expected=None, *, require_revision=False):
         # The browser uses the review revision it actually displayed, including for
         # each member of a holdout assembled over several pages.
         revision = inspection.decision_revision(db, photo)
+        if plain and photo.get("decision") == "OK" and review_claims.hidden_checks(db, state, run, plain, [int(pid)]):
+            revision = review_claims.shown_revisions(db, state, run, plain, [int(pid)])[int(pid)]   # what they were shown (R195)
         if expected is None and (require_revision or revision > 1):
             raise ApiV2Error(409, "revision_required", "판정을 다시 확인하십시오.",
                              details={"staleDecisionId": did})
@@ -765,7 +809,8 @@ UNNUMBERED = "부품 번호 없이 받은 사진이라 고정 평가에 넣을 �
 def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate:
     project=routes._project(request)
     d,photo,file=record(project, body.decisionId, body.decisionRevision,
-                        require_revision=bool(getattr(request.state, "team_actor", None)))
+                        require_revision=bool(getattr(request.state, "team_actor", None)),
+                        plain=getattr(request.state, "plain_reader", None))
     blind, read = getattr(request.state, "blind_reader", None), (d, photo)
     if hidden := decision_records.hidden_review(d, store.metadata(project)[0], blind):
         photo = dict(photo, decision=None, reviewer=None, reviewedAt=None)   # sent like a photo nobody decided
@@ -921,7 +966,8 @@ def field_summary(project_id:str,request:Request) -> FieldSummary:
     state = store.read_state(project)
     active = routes.active_model(project, state)
     since = state["jobs"].get(active, {}).get("created_at")
-    candidates = state.get("fieldCandidates", {}).values()
+    held = out_of_force(project, state)
+    candidates = [item for digest, item in state.get("fieldCandidates", {}).items() if digest not in held]
     records = _legacy_records(project, (c["events"][-1] for c in candidates))
     field, trial = _counts(), _counts()
     unknown = 0
@@ -972,7 +1018,8 @@ def freeze_holdout(project_id:str,request:Request,body:Freeze) -> HoldoutSize:
     def selected(did):
         try:
             return record(project, did, (body.decisionRevisions or {}).get(did),
-                          require_revision=body.decisionRevisions is not None or bool(getattr(request.state, "team_actor", None)))
+                          require_revision=body.decisionRevisions is not None or bool(getattr(request.state, "team_actor", None)),
+                          plain=getattr(request.state, "plain_reader", None))
         except ApiV2Error as exc:
             if exc.details is None:
                 exc.details = {"staleDecisionId": did}
@@ -1124,7 +1171,9 @@ def holdout_image(project_id: str, decision_id: str, request: Request):
              openapi_extra=policy("write"))
 def compare_field(project_id: str, model_id: str, request: Request) -> FieldComparison:
     project = routes._project(request)
-    return evaluation_jobs.run(project, "comparison", compare_holdout, request, project, model_id)
+    return evaluation_jobs.comparison(request, project, "field", model_id,
+        lambda receipt: evaluation_jobs.run(project, "comparison", compare_holdout, request, project, model_id,
+                                            receipt=receipt))
 
 
 def _at_threshold(prediction):

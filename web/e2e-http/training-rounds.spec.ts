@@ -352,7 +352,7 @@ test('샘플은 사전 학습 파일이 있든 없든 자동 학습이 모델로
   await page.goto(`/p/${id}/train`);
   await confirmScratchStart(page);
   // 파일 없이 처음부터 시작하는 학습은 길이가 하나라 후보도 하나다 (R161).
-  const fromNothing = await page.getByTestId('scratch-note').isVisible();
+  const fromNothing = (await page.getByTestId('scratch-note').count()) > 0;
   await capture(page, 'sample-start');
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/모델 학습 중/);

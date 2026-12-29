@@ -116,14 +116,14 @@ for (const c of CASES) {
       const conditions = page.locator('p', { hasText: '검색 조건:' });
       await search.getByRole('searchbox', { name: '검색어' }).fill('_0002');
       await search.getByLabel('찾을 곳').selectOption('name');
-      await search.getByRole('button', { name: '검색', exact: true }).click();
+      await search.getByRole('button', { name: '조회', exact: true }).click();
       await expect(conditions).toContainText('_0002');
       const rows = page.locator('table.decision-table tbody tr');
       await expect(rows).toHaveCount(1);
       const part = (await rows.first().locator('td').nth(2).innerText()).trim();
       await search.getByRole('searchbox', { name: '검색어' }).fill(part.slice(0, 7));
       await search.getByLabel('찾을 곳').selectOption('part');
-      await search.getByRole('button', { name: '검색', exact: true }).click();
+      await search.getByRole('button', { name: '조회', exact: true }).click();
       await expect(conditions).toContainText(part.slice(0, 7));
       await expect(rows).toHaveCount(24);
     });

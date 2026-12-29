@@ -48,7 +48,7 @@ from typing import Callable
 from backend.engine import model_files
 
 from . import (
-    designation, drift_watch, field_evidence, inspection_region, localization_gate, model_binding, photo_history, record_recovery, store, stored_values, verdicts,
+    designation, drift_watch, field_evidence, field_reviews, inspection_region, localization_gate, model_binding, photo_history, record_recovery, record_wait, store, stored_values, verdicts,
 )
 from .decision_reasons import MESSAGES, reason_message
 from .original_input import INPUT_GUIDANCE
@@ -116,8 +116,11 @@ SINCE = {
     inspection_region.HIDDEN_REASON: "지금 검사 영역에 가린 곳이 있어 모델의 합격을 합격으로 쓰지 않습니다.",
     inspection_region.UNREADABLE_REASON: "판정 당시의 검사 영역을 확인할 수 없습니다.",
     field_evidence.DRIFT_HOLD: "사진이 들어온 뒤 변화 감지로 자동 합격을 보류했습니다.",
-    model_binding.REASON: "판정한 뒤 운영 모델의 파일이 바뀌었습니다.",
+    model_binding.REASON: model_binding.RESTORE_FILES,
     verdicts.CONFLICT: "같은 사진에 합격이 아니라는 사람의 판정이 있습니다.",
+    # Nobody can decide the photo while the two differ, and the comparison that ends it is made by itself (``carried``).
+    record_recovery.BEHIND: "검사 파일과 결정 기록이 서로 달라 합격으로 두지 않습니다. 서버가 두 기록을 다시 대조해 맞추므로 지금 할 일은 "
+                            "없습니다. 잠시 뒤 다시 열어도 그대로이면 서버 관리자에게 알리십시오.",
 }
 
 
@@ -212,6 +215,7 @@ class Stops:
         self.project = with_models(project)
         self.state, self.ledger, self.gate, self.lasting = state, ledger, gate, lasting
         self._known, self._reads, self._ahead = {}, {}, {}
+        self._opened = None
         self.watched = {}   # each arrival that the drift watch let pass here (``watch_closed``)
         self.standing, self._kept_evidence = {}, kept
         self.pictures, self.names = set(), set()   # of the passes that a word elsewhere could end (``_rejected``)
@@ -284,10 +288,12 @@ class Stops:
         return reason in (verdicts.CONFLICT, verdicts.DELETED_REJECT)
 
     def momentary(self, record, why):
-        """Is ``why`` only the drift watch without an answer for a moment, so that what was given of this pass stays
-        (``drift_watch.momentary``)? Not where a person rejected the picture elsewhere, for a photo and a line answer alike:
+        """Is ``why`` only the drift watch without an answer for a moment, or the field evidence that is being counted with
+        other settings (``field_reviews.recounting``), so that what was given of this pass stays (``drift_watch.momentary``)?
+        Not where a person rejected the picture elsewhere, for a photo and a line answer alike:
         ``CONDITIONS`` names the watch first, and a person's reject never waits for it. Not for a record that is no pass, whatever its reason was."""
-        return (record.get("verdict") == verdicts.LABEL["OK"] and drift_watch.momentary(self.state, why)
+        return (record.get("verdict") == verdicts.LABEL["OK"]
+                and (why == field_evidence.CHECK_RUNNING or drift_watch.momentary(self.state, why))
                 and not self.rejected(record))
 
     def inspection(self, run):
@@ -367,7 +373,9 @@ class Stops:
     def _asked(self, question, *facts):
         try:
             return question(*facts)
-        except Exception:   # a record or a store of any other shape is no answer either
+        except Exception as exc:   # a record or a store of any other shape is no answer either
+            if record_wait.busy(exc):
+                return UNREADABLE
             logging.exception("Whether a stored pass can be handed out now could not be read")
             return UNREADABLE   # "cannot tell" is never "nothing in the way"
 
@@ -414,16 +422,18 @@ class Stops:
             self._kept_evidence[model, what] = source, found
         return found
 
-    def ask_inspection(self, run):
+    def ask_inspection(self, run, opened=None):
         """Ask now what a pass of this inspection asks of its file, which opens the file (``carried.follows``): for a
         caller that will hold a read transaction on it while the passes are asked about. The answer waits for the first
         pass that asks: without one, nothing rests on it (``asked_again``)."""
         known, self._known = self._known, {}
         reads, self._reads = self._reads, {}
         try:
+            self._opened = opened
             self._asked(lambda: _inspection(self, run))
             self._ahead.update(self._known)
         finally:
+            self._opened = None
             self._known, self._reads = known, reads
 
     def asked_again(self, state, ledger):
@@ -482,13 +492,15 @@ class Stops:
                 raise ValueError("Invalid inspection reference")
             if not store.run_file(path.parent):
                 return None, None, None
-            db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+            db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0)
             try:
                 db.row_factory = sqlite3.Row
                 db.execute("begin")
                 recipes = inspection.photo_recipes(db, stored_values.run_spec(db))
-            except BaseException:
+            except BaseException as exc:
                 db.close()
+                if record_wait.busy(exc):
+                    record_wait.later(path)
                 raise
             while len(opened) >= OPEN_ORIGINALS:
                 opened.pop(next(iter(opened)))[0].close()
@@ -580,7 +592,8 @@ def _inspection(stops, run):
             if exc := unstarted.does_not_open(root):
                 unstarted.inspection_unreadable(stops.project, run, exc)
             return record_recovery.UNAVAILABLE
-        found = carried.follows(stops.project, run, stops.ledger, waits=() if "behind" in stops._known else (.02, .1))
+        found = carried.follows(stops.project, run, stops.ledger, opened=stops._opened,
+                                waits=() if "behind" in stops._known else (.02, .1))
         if found == record_recovery.BEHIND:
             stops.once("behind", lambda: True)   # a ledger that was put back differs from many: waited for once
         return found
@@ -618,10 +631,12 @@ def _actions_read(stops, given):
 
 def _answered(stops, photo):
     """The ledger's record of an inspected photo, or None, and what in it or in a kept answer of a second person holds its pass."""
-    from . import decision_records
+    from . import carried, decision_records
 
     row = stops.ledger.execute("select body from mes.decisions where id=?", ("{}-{}".format(*photo),)).fetchone()
     record = record_recovery.readable(row[0]) if row else None
+    if row and record is None:
+        carried.unreadable_row(stops.project, row[0])
     if record and decision_records.unmatched(record, stops.state):
         return record, record_recovery.UNMATCHED   # asked first: a value of its history that nobody can read is this too
     if record and stored_values.marks(stored_values.record(record)):
@@ -782,6 +797,8 @@ def _field(stops, given):
         gate = field_evidence.permission(config, field_evidence.read(stops.ledger, config["key"]))
         if gate["reviewAllNormal"]:
             return gate["reason"] if gate["reason"] in MESSAGES else "pass_candidate_held"
+        if field_reviews.recounting(stops.ledger):
+            return field_evidence.CHECK_RUNNING
 
     return stops.once(("field", given.model, (given.intake or {}).get("input"),
                        json.dumps(given.config, sort_keys=True)), closed)
@@ -856,7 +873,7 @@ CONDITIONS = (
               ends=frozenset({"stop_unconfirmed"})),
     Condition("stored_evaluation", _of(PHOTO, by=(OWN,)), _stored_evaluation, every=True, ends=LASTS),
     Condition("region_evaluated", _of(PHOTO, by=(OWN,)), _region_evaluated, every=True, ends=LASTS),
-    Condition("field_evidence", _of(PHOTO, by=(OWN,)), _field, every=True, ends=LASTS),
+    Condition("field_evidence", _of(PHOTO, by=(OWN,)), _field, every=True, ends=frozenset({field_evidence.CHECK_RUNNING})),
     Condition("rejected_elsewhere", _of(LINE, PHOTO, by=(OWN, PERSON)), _rejected, every=False, ends=LASTS),
 )
 
@@ -889,10 +906,11 @@ REASONS = {
                      "unsupported_format", "derived_image", "synthetic", "invalid_request_key", "answer_unconfirmed",
                      "same_photo_other_part"), ANSWER),
     **dict.fromkeys((
-        BASIS_UNKNOWN, UNMATCHED, stored_values.UNREADABLE, NOT_CARRIED, verdicts.CONFLICT, verdicts.DELETED_REJECT, "changed_evidence", "source_decision_changed",
+        BASIS_UNKNOWN, UNMATCHED, stored_values.UNREADABLE, NOT_CARRIED, verdicts.CONFLICT, verdicts.DISPUTED, verdicts.DELETED_REJECT, "changed_evidence", "source_decision_changed",
         "source_decision_waiting", "decision_undone", "first_answer_unknown", "legacy_history", "record_damaged", "settlement_open",
         "region_defect", "drift_recheck", "unverified_source", "restored_pass_held", "operator_decision", "duplicate_content", "sorted_by_model", "no_verdict",
         # Said while the photo is judged, or written into its record by an upgrade: such a photo was no pass from then on.
+        # (Of an earlier pass the first one is only the answer until the count is done: ``Stops.momentary``.)
         field_evidence.CHECK_RUNNING, "field_confirmation", "inherited_review", "reject_suspended", "reject_sample", "audit_sample", "trial_run",
         "anomaly_review_band",
         "anomaly_no_reject", "suspected_capture_fault", "low_confidence", "too_large", "processing_failed", "unreadable",

@@ -25,7 +25,7 @@ import json
 import sqlite3
 from contextlib import closing
 
-from . import decision_records, live_copies, notice_follow, review_claims, store
+from . import carried, decision_records, live_copies, notice_follow, review_claims, store
 
 REASON, OFF = "second_check_pending", "second_check_off"
 FOLLOW = "secondCheckFollow"
@@ -57,6 +57,16 @@ def _spec(db):
         return {}
 
 
+def _inspected_passes(db):
+    """The records of inspected photos a person passed, from the index of the inspected ones and a page at a time: while a
+    reading of the ledger goes on, nothing can be stored there."""
+    after = ""
+    while page := db.execute(f"""select id,case when json_extract(body,'$.humanVerdict')='OK' then body end from mes.decisions
+                                 where {carried.INSPECTED} and id>? order by id limit 500""", (after,)).fetchall():
+        after = page[-1][0]
+        yield from (row for row in page if row[1])
+
+
 def single_passes(project, state, other):
     """The people's passes whose waiting for a second person differs between the two states of the project's settings, and
     those of them that wait with ``other``: two sets of record identifiers. Read from the ledger, which keeps the records
@@ -65,9 +75,7 @@ def single_passes(project, state, other):
     if not (directory / decision_records.FILE).is_file():
         return changed, waiting
     with decision_records.connection(directory) as db:
-        for identifier, body in db.execute("""select id,body from (select id,case when json_valid(body) then body end as body
-                                              from mes.decisions) where json_extract(body,'$.humanVerdict')='OK'
-                                              and json_extract(body,'$.source') in ('run','watch')"""):
+        for identifier, body in _inspected_passes(db):
             row = json.loads(body)
             decision_records.restore_sorting(row, directory, modes)
             if row.get("sorting"):

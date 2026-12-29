@@ -357,12 +357,9 @@ function heldOutOf({ project, dataset: d }: ProjectRecord, chosen?: number[]) {
   return fakeHeldOut(reviewed.length, bad.length, false, chosen, fixed);
 }
 
-/** 양품 이름표가 있고 이름표가 3개 이상인 분류 */
-const withoutPassLine = ({ project, dataset: d }: ProjectRecord) =>
-  project.task === 'kinds' &&
-  Boolean(project.normalLabel) &&
-  d.kind === 'classification' &&
-  d.labels.length > 2;
+/** 양품 이름표가 있는 종류 분류: 이 가짜 서버의 후보는 모두 합격선을 정할 수 없는 모델이다 */
+const withoutPassLine = ({ project }: ProjectRecord) =>
+  project.task === 'kinds' && Boolean(project.normalLabel);
 
 interface JobRecord {
   id: string;
@@ -3209,11 +3206,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           input: [...FOLDERS.input],
           output: ['2라인 입고'],
           outputNames: { '2라인 입고': '출하 검사 결과' },
+          outputMarks: { '2라인 입고': '2라인 입고' },
         };
       const { input, output } = FOLDERS;
       return {
         input: [...input],
         inputs: fakeInputs(input, output, access.role === 'admin'),
+        outputMarks: Object.fromEntries(output.map((name) => [name, name])),
         output: [...output],
         ...(scene.has('copy-folder-held') && {
           outputHolds: Object.fromEntries(output.map((name) => [name, 'unconfirmed' as const])),
@@ -3461,8 +3460,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         return inspections.startWatch(id, model, watch);
       },
       controlWatch: (id, runId, action) => inspections.control(id, runId, action),
-      reviewRegion: (id, runId, rowId, index, decision, hash) =>
-        inspections.reviewRegion(id, runId, rowId, index, decision, hash),
+      reviewRegion: (id, runId, rowId, index, decision, hash, shown) =>
+        inspections.reviewRegion(id, runId, rowId, index, decision, hash, shown),
     },
     createFakeGpu(
       opts.speedUp,

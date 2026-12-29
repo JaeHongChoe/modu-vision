@@ -32,9 +32,11 @@ const project = {
 function render({
   active = null as string | null,
   limit = '',
+  trainingHold = '',
   trial = 0,
   inspected = 0,
   alert = false,
+  background = false,
   unreadable = [] as string[],
   unreadableLines = [] as string[],
 } = {}) {
@@ -53,7 +55,14 @@ function render({
   cache.setQueryData(['operations-status', 'p1'], {
     activeModelId: active,
     ...(limit ? { passCriterion: { minimumDefects: 30, rule: 'held' } } : {}),
+    trainingHold,
     failedAlerts: [],
+    backgroundFailures: background
+      ? [
+          { step: '메일 통보 기록', since: DAY.start, cause: '기록 파일에 쓸 수 없습니다.' },
+          { step: '운영 변화 감지', since: DAY.now, cause: '저장 공간이 부족합니다.' },
+        ]
+      : [],
     storageIssues: alert ? ['backup_failed'] : [],
     lineKeys: [],
     watches: [],
@@ -94,9 +103,27 @@ function render({
 }
 
 describe('운영 현황', () => {
+  it('실패한 작업 두 건을 한 알림에 모으고 다시 성공하면 알리지 않는다', () => {
+    const html = render({ background: true });
+    expect(html.split(M.backgroundFailures.title)).toHaveLength(2);
+    expect(html).toContain('메일 통보 기록');
+    expect(html).toContain('운영 변화 감지');
+    expect(html).toContain('기록 파일에 쓸 수 없습니다.');
+    expect(render()).not.toContain(M.backgroundFailures.title);
+  });
+
+  it.each([
+    ['normal_label_changed', '현재 양품 이름표를 양품으로 배우지 못했습니다'],
+    ['no_field_gate', '이 운영 모델에는 학습할 때 정한 합격 기준이 없습니다'],
+  ])('운영 모델의 보류 사유와 다시 학습할 방법을 표시한다 (%s)', (trainingHold, note) => {
+    const html = render({ active: 'm1', trainingHold });
+    expect(html).toContain(note);
+    expect(html).toContain('다시 학습하십시오.');
+  });
+
   it.each([
     ['no_field_gate', '자동 합격을 사용하려면 현재 양품 이름표로 다시 학습하십시오'],
-    ['more_than_two_labels', '이 버전에서는 합격 후보를 모두 사람이 확인합니다'],
+    ['more_than_two_labels', '자동 합격을 사용하려면 ‘빠른 분류’로 다시 학습하십시오'],
   ])('현황과 자동 합격 기준에서 현장 확인으로 풀리지 않는 사유를 알린다 (%s)', (limit, note) => {
     const html = render({ active: 'm1', limit });
     expect(html.split(note)).toHaveLength(3);

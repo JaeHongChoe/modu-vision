@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { partImage } from './images';
 import { api, call, trainFast, until, upload } from './site-helpers';
 
-// 오늘 화면 이어하기의 한 줄: 다음 할 일 옆의 비운영 검사 표시와 작은 사진 칸.
+// 오늘 화면 이어하기의 한 줄: 확인 목록에 있는 프로젝트의 다음 할 일과 작은 사진 칸.
 
 /** MV_CAPTURE_DIR가 있으면 저장소 밖에 두 크기로 화면을 남긴다 (검토용) */
 async function look(page: Page, name: string) {
@@ -30,7 +30,7 @@ async function resumeRow(page: Page, name: string) {
   return row;
 }
 
-test('비운영 검사 표시는 그 검사를 여는 다음 할 일 옆에 있고, 운영 모델을 지정하면 없어진다', async ({
+test('비운영 검사 표시는 그 검사를 여는 확인 목록의 줄에 있고, 이어하기는 같은 검사를 다시 권하지 않는다', async ({
   page,
 }) => {
   test.setTimeout(600_000);
@@ -66,14 +66,17 @@ test('비운영 검사 표시는 그 검사를 여는 다음 할 일 옆에 있�
 
   const mark = '비운영 검사 · 현장 판정 아님';
   const row = await resumeRow(page, name);
-  await expect(row.locator('.next')).toContainText(mark);
-  await expect(row.locator('.next')).toContainText('다음: 확인 대기 사진 확인');
+  // 위 확인 목록이 그 검사를 이미 권하므로 이어하기는 검사를 한 번 더 권하지 않는다
+  const waiting = page.locator('.queue-row', { hasText: name });
+  await expect(waiting).toHaveCount(1);
+  await expect(waiting).toContainText(mark);
+  await expect(row.locator('.next')).toHaveText('프로젝트 열기');
   await expect(row.locator('.nm')).toHaveText(name);
   await look(page, 'start-trial-mark');
 
   await api(`${base}/models/${model}/active`, { reason: '비운영 표시 확인' }, 'PUT');
   const designated = await resumeRow(page, name);
-  await expect(designated.locator('.next')).toContainText('다음:');
+  await expect(designated.locator('.next')).toHaveText('프로젝트 열기');
   await expect(designated).not.toContainText(mark);
   await look(page, 'start-trial-designated');
 });

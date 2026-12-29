@@ -119,17 +119,18 @@ for (const labels of [
     await page.goto(`/p/${id}/train`);
     const start = page.getByRole('button', { name: '학습 시작', exact: true });
     await expect(start).toBeVisible();
+    // 안내는 접혀 있고, 부족한 것은 단추 위의 줄이 먼저 말한다
+    await expect(page.locator('.recap')).toContainText(facts ? '사전 학습 파일' : '40장 이상 권장');
+    await page.getByText('학습 방식과 안내').click();
     const scratch = page.getByTestId('scratch-note');
     const few = page.locator('.warn', { hasText: weak.fewPhotos.title });
     if (facts) {
       await expect(scratch).toContainText(rounds.scratch.cause[facts.reason]('빠른 분류'));
-      // 파일이 자동 합격까지 여는 것은 이름표 2개뿐이다 (S478).
-      await expect(scratch).toContainText(
-        labels.length > 2 ? rounds.scratch.resultAnyway.labels : rounds.scratch.result,
-      );
+      // 빠른 분류의 파일은 이름표 수와 관계없이 자동 합격까지 연다.
+      await expect(scratch).toContainText(rounds.scratch.result);
       await expect(scratch).toContainText(rounds.scratch.strength(facts.rounds));
       await expect(few).toHaveCount(0);
-      await expect(page.getByText('학습 방식')).toHaveCount(0);
+      await expect(page.getByRole('radiogroup', { name: '학습 강도' })).toHaveCount(0);
       await atBothSizes(page, `start-${labels.length}-nothing`, scratch);
     } else {
       // 장수가 같으면 어느 이름표를 들어도 맞다.
@@ -137,7 +138,7 @@ for (const labels of [
       expect(labels.filter((l) => said?.includes(weak.fewPhotos.body(l, 24)))).toHaveLength(1);
       await expect(scratch).toHaveCount(0);
       // 이 서버에는 다른 후보의 파일이 없어 모델은 하나다. 강도 대신 까닭을 말한다 (R283).
-      await expect(page.getByText('학습 방식')).toHaveCount(0);
+      await expect(page.getByRole('radiogroup', { name: '학습 강도' })).toHaveCount(0);
       await expect(page.getByText(sbStart.defaultStrength('보통'))).toBeVisible();
       await atBothSizes(page, `start-${labels.length}-few`, few);
     }
@@ -324,11 +325,25 @@ async function reportCover(page: Page, id: string, path: string) {
   return cover;
 }
 
-test('이름표가 셋인 모델의 결과 화면은 보류의 까닭으로 이름표 수를 말한다', async ({ page }) => {
+test('이름표가 셋이어도 빠른 분류는 합격선을 정하고, 결과 화면은 이름표 수를 보류의 까닭으로 말하지 않는다', async ({
+  page,
+}) => {
   test.setTimeout(1_200_000);
   const id = await project('이름표 셋의 결과', ['양품', '긁힘', '찍힘']);
   test.skip(Boolean(await fromNothing(id)), '빠른 분류의 파일이 필요하다');
-  await heldBy(page, id, await train(id, {}), 'more_than_two_labels');
+  const model = await train(id, {});
+  const { validationPolicy: policy } = await api<{
+    validationPolicy: { reason: string; effectiveThreshold: number; noPassLine?: boolean };
+  }>(`/projects/${id}/models/${model}/results`);
+  expect(policy.noPassLine).toBeUndefined();
+  expect(policy.effectiveThreshold).toBeGreaterThanOrEqual(0.6);
+  expect(Object.keys(evidence.summary.held)).toContain(policy.reason);
+  await page.goto(`/p/${id}/result`);
+  const strip = page.getByTestId('decision-strip');
+  await expect(strip).toBeVisible({ timeout: 120_000 });
+  await expect(strip).not.toContainText(result2.decision.verdictWhyNeverOpens);
+  await expect(page.locator('#main')).not.toContainText('이름표 3개 이상');
+  await atBothSizes(page, 'three-labels-line', strip);
 });
 
 // 사진 48장으로 처음부터 학습한다. 학습률이 0.01이면 이 나누기에서 배우지 못하고 끝난다(종료 코드 23).

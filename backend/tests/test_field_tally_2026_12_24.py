@@ -414,7 +414,7 @@ COUNTED = frozenset((
     "outside_inspection_region", "inspection_region_hidden", "inspection_region_unreadable", "inspection_region_changed",
     "independent_defect_missed", "no_independent_defect_check", "calibration_defect_missed", "legacy_model_inputs",
     "legacy_model_reviewed", "stop_unconfirmed", "changed_evidence", "pass_basis_unknown", "pass_unconfirmed",
-    "answer_unconfirmed", "same_photo_other_part", "source_decision_changed", "conflicting_decisions",
+    "answer_unconfirmed", "same_photo_other_part", "source_decision_changed", "conflicting_decisions", "opinions_differ",
     "deleted_inspection_reject", "carried_pass_ended", "settlement_open", "region_defect", "source_decision_waiting",
     "decision_undone", "first_answer_unknown", "legacy_history", "record_behind", "record_unmatched", "record_damaged",
     "inspection_unavailable", "unlinked_reject", "unverified_source", "operator_decision", "timeout", "sorted_by_model",

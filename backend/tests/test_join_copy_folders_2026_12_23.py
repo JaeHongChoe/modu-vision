@@ -706,8 +706,11 @@ def test_the_file_of_an_open_finding_moves_when_its_pass_is_confirmed_on_the_pag
     if check:
         floor.second(part, "OK")
     floor.check(part, PASS)
+    assert photo(floor.api, part.run, part.pid).get("copyFolder") is None
     lies_elsewhere(floor, part)
+    assert photo(floor.api, part.run, part.pid)["copyFolder"] == REVIEW   # the page of the photo says where the file is
     confirms_again(floor, part, checked=bool(check))
+    assert photo(floor.api, part.run, part.pid).get("copyFolder") is None
 
 
 def test_one_press_moves_the_file_of_an_open_finding_when_the_program_gave_the_pass(floor, monkeypatch):  # noqa: F811

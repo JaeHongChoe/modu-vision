@@ -728,7 +728,7 @@ def _receipt(directory, run):
     if path.is_symlink() or not path.is_file():
         return None
     try:
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
             spec = json.loads(db.execute("select spec from run").fetchone()[0])
     except (sqlite3.Error, TypeError, ValueError):
         return None
@@ -1463,7 +1463,7 @@ def recheck(project, request, expected):
     every photo in one state or the other, and asking again goes on with the rest. Each execution has a row of its own
     (``drift_recalls``: who, when, which hold, how many), counted up in the transaction that sends the photos: one that
     was cut off has its row and its count too. Returns how many were sent."""
-    from . import carried, decision_records, inspection, inspection_counts, live_copies, pass_recall, store
+    from . import carried, decision_records, inspection, inspection_counts, live_copies, pass_recall, record_recovery, store
     actor = (getattr(request.state, "team_actor", None) or {}).get("username", "process-token")
     directory, now = store.v2_dir(project), store.metadata(project)[0]
     runs, lines, unsent = {}, [], 0
@@ -1510,7 +1510,11 @@ def recheck(project, request, expected):
                 done = 0
                 for identifier in lines[start:start + RECALL_LINES]:
                     row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
-                    item = json.loads(row[0]) if row else {}
+                    item = record_recovery.readable(row[0]) if row else {}
+                    if item is None:   # no pass any more, and the others are sent back
+                        decision_records.unreadable_record(identifier)
+                        unsent += 1
+                        continue
                     if item.get("verdict") != "합격" or item.get("humanVerdict") or item.get("carriedDecision"):
                         continue  # a person or the line changed it since the list was read
                     # The record itself reaches the webhook and the CSV; one more notice per part would only repeat it.

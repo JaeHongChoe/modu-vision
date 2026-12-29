@@ -215,7 +215,8 @@ describe('검사 목록의 판정 출처', () => {
     const held = row(1, { verdict: 'REVIEW', reason: 'pass_candidate_held' });
     expect(reviewReason(held)).toContain('갖추어질 때까지');
     for (const [passHoldReason, says] of [
-      ['more_than_two_labels', '이름표가 3개 이상'],
+      ['more_than_two_labels', '이전 버전에서 이름표 3개 이상으로 학습한'],
+      ['no_training_pass_cutoff', '학습 사진으로 합격 기준을 정하지 못한'],
       ['trained_from_nothing', '사전 학습 파일 없이'],
       ['model_without_pass_cutoff', '합격 기준을 정하지 않는'],
     ] as const) {
@@ -260,7 +261,7 @@ describe('검사 목록의 판정 출처', () => {
       returnedForDisagreement: true,
       decisionRevision: 2,
     });
-    expect(decisionStatus(returned, null)).toBe('두 사람 확인에서 의견이 갈려 재검 대기');
+    expect(decisionStatus(returned, null)).toBe('의견이 갈려 재검 대기');
     expect(decisionStatus({ ...returned, decision: 'NG' }, null)).toBe('불합격으로 확정');
     expect(decisionStatus({ ...returned, needsReview: true }, null)).toBe('재검토 필요');
   });
@@ -562,9 +563,9 @@ describe('필터와 기준', () => {
   });
   it('두 사람 확인을 기다리는 합격은 합격 배지가 아니라 재검이며 낭독 문구도 같다', () => {
     const pass = row(1, { verdict: 'OK', decision: 'OK', reviewer: 'A' });
-    for (const [secondCheck, why] of [
-      ['pending', '두 사람 확인 대기'],
-      ['unmatched', '기록 대조 필요'],
+    for (const [secondCheck, why, now] of [
+      ['pending', '두 사람 확인 대기', '두 번째 확인 대기'],
+      ['unmatched', '기록 대조 필요', '기록 대조 필요'],
     ] as const) {
       // 서버는 지금의 판정을 verdict와 decision에, 당시 판정을 recordedVerdict에 준다.
       const waiting = {
@@ -583,9 +584,10 @@ describe('필터와 기준', () => {
       });
       expect(rowVerdictSpoken(waiting, false)).toContain('재검 · ');
       expect(rowVerdictSpoken(waiting, false)).toContain(why);
-      // 첫 사람의 판정은 보조 문구로 남는다.
-      expect(decisionStatus(waiting, null)).toContain('합격으로 확정');
-      expect(decisionStatus(waiting, null)).toContain(why);
+      // 첫 사람의 판정은 보조 문구로 남고, 확정이라고 적지 않는다.
+      expect(decisionStatus(waiting, null)).toContain('첫 판정: 합격');
+      expect(decisionStatus(waiting, null)).not.toContain('확정');
+      expect(decisionStatus(waiting, null)).toContain(now);
       expect(isPending(waiting)).toBe(false); // 첫 사람의 재검 목록에는 다시 넣지 않는다
       expect(recheckReason(waiting)).toBeNull();
     }
@@ -890,7 +892,7 @@ describe('이 검사가 쓴 판정 기준과 출처', () => {
 });
 
 describe('이어받은 판정과 재검토 필요', () => {
-  it('재검토가 필요한 사진은 기계 판정이 합격이어도 대기이고 검사는 끝난 것이 아니다', () => {
+  it('재검토가 필요한 사진은 자동 판정이 합격이어도 대기이고 검사는 끝난 것이 아니다', () => {
     const blocked = row(1, { needsReview: true, decisionSourceRun: null });
     expect(isPending(blocked)).toBe(true);
     expect(isCarried(blocked)).toBe(false);
@@ -1173,11 +1175,9 @@ it('양품으로 정리했지만 불량 의견이 남은 사진은 이전 검사
 
 it('첫 검사의 다른 의견은 이전 검사나 과거 판정이 없어도 재검 사유를 말한다', () => {
   const disputed = row(1, { needsReview: true, returnedForDisagreement: true });
-  expect(previousDecisionLine(disputed, 'row', false)).toBe(
-    '두 사람 확인에서 의견이 갈려 재검 대기',
-  );
+  expect(previousDecisionLine(disputed, 'row', false)).toBe('의견이 갈려 재검 대기');
   expect(previousDecisionLine(disputed, 'body', false)).toContain(
-    '첫 판정에 다른 의견이 나와 확정이 취소되었습니다.',
+    '이 사진에 사람들의 의견이 갈렸습니다.',
   );
 });
 
@@ -1339,7 +1339,10 @@ describe('기다리는 검사와 다른 사람의 불합격으로 보류한 합�
     expect(runStateText(run({ state: 'running', waitsForFile }))).toBe('저장 대기');
     expect(runStateText(run({ state: 'running' }))).toBe('검사 중');
     expect(runStateText(run({ state: 'stopping', waitsForFile }))).toBe('중지하는 중');
-    expect(runStateText(run({ state: 'paused', waitsForFile }))).toBe('일시 정지');
+    expect(runStateText(run({ state: 'paused', waitsForFile }))).toBe('멈춤');
+    const watch = { folder: '1라인' } as InspectionRun['watch'];
+    expect(runStateText(run({ state: 'running', watch }))).toBe('받는 중');
+    expect(runStateText(run({ state: 'running', watch }), true)).toBe('사진 없음');
     expect(reviewRunStatus(run({ state: 'running', waitsForFile }))?.text).toBe('저장 대기');
   });
 

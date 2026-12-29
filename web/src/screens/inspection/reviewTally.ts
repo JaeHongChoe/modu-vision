@@ -8,6 +8,7 @@ import {
   canDecide,
   isRecheck,
   isUnconfirmedReject,
+  opinionsDiffer,
   runHeadline,
   unprocessedCount,
 } from '../../domain/inspection';
@@ -40,7 +41,7 @@ export function waitOf(
 ): Wait {
   if (!canDecide(row)) return row.secondCheck === 'pending' ? 'second' : 'stopped';
   if (answered.has(row.id))
-    return row.returnedForDisagreement || row.disputedOpinion != null || row.settlement?.toSettle
+    return opinionsDiffer(row) || row.disputedOpinion != null || row.settlement?.toSettle
       ? 'disputed'
       : 'kept';
   return otherClaims.has(row.id) ? 'others' : 'mine';

@@ -13,11 +13,11 @@ export interface MaskRecovery {
   at: number;
 }
 
-export interface RecoveryStore {
-  get(key: string): Promise<MaskRecovery | null>;
-  put(key: string, value: MaskRecovery): Promise<void>;
+export interface RecoveryStore<T = MaskRecovery> {
+  get(key: string): Promise<T | null>;
+  put(key: string, value: T): Promise<void>;
   keys(base: string): Promise<string[]>;
-  delete(key: string, expected?: MaskRecovery): Promise<void>;
+  delete(key: string, expected?: T): Promise<void>;
 }
 
 // 팀의 옛 키에는 작성자 정보가 없다. 다른 계정으로 넘기거나 지우지 않는다.
@@ -43,7 +43,7 @@ export function recoveryWriter(): string {
   return writer;
 }
 
-export async function newestCopy(store: RecoveryStore, base: string) {
+export async function newestCopy<T extends { at: number }>(store: RecoveryStore<T>, base: string) {
   const copies = await Promise.all(
     (await store.keys(base)).map(async (key) => {
       const copy = await store.get(key);
@@ -51,6 +51,22 @@ export async function newestCopy(store: RecoveryStore, base: string) {
     }),
   );
   return copies.filter((copy) => copy !== null).sort((a, b) => b.at - a.at)[0] ?? null;
+}
+
+/** 브라우저 저장소가 답하지 않으면 이만큼만 기다리고 복구본 없이 편집을 연다. */
+export const LOOKUP_LIMIT_MS = 2000;
+
+/** 사진을 열 때의 첫 찾기. 늦게 온 복구본은 지우지 않으므로 사진을 다시 열면 다시 묻는다. */
+export async function openingCopy<T extends { at: number }>(store: RecoveryStore<T>, base: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), LOOKUP_LIMIT_MS);
+  });
+  try {
+    return await Promise.race([newestCopy(store, base), limit]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const DB = 'mv-mask-recovery';
@@ -108,60 +124,71 @@ const valid = (v: unknown): v is MaskRecovery =>
   typeof (v as MaskRecovery).at === 'number';
 
 /** 브라우저의 IndexedDB. 없거나 실패하면 조용히 넘어간다 (편집은 막지 않는다). */
-export const browserRecovery: RecoveryStore = {
-  async get(key) {
-    try {
-      if (typeof indexedDB === 'undefined') return null;
-      const v = await run('readonly', (s) => s.get(key));
-      return valid(v) && v.strokes.length > 0 ? v : null;
-    } catch {
-      return null;
-    }
-  },
-  async put(key, value) {
-    try {
-      if (typeof indexedDB === 'undefined') return;
-      await run('readwrite', (s) => s.put(value, key));
-      window.dispatchEvent(new Event(recoveryChange));
-    } catch {
-      /* 저장소를 못 쓰면 복구본 없이 편집한다 */
-    }
-  },
-  async keys(base) {
-    try {
-      const keys = await run('readonly', (s) =>
-        s.getAllKeys(IDBKeyRange.bound(base, base + '/\uffff')),
-      );
-      return keys.filter(
-        (k): k is string => typeof k === 'string' && (k === base || k.startsWith(base + '/')),
-      );
-    } catch {
-      return [];
-    }
-  },
-  async delete(key, expected) {
-    try {
-      if (typeof indexedDB === 'undefined') return;
-      await run('readwrite', (s) => {
-        const req = s.get(key);
-        req.onsuccess = () => {
-          // A writer in another tab may have added strokes since this offer.
-          if (
-            !expected ||
-            (req.result?.at === expected.at &&
-              req.result.revision === expected.revision &&
-              JSON.stringify(req.result.strokes) === JSON.stringify(expected.strokes))
-          )
-            s.delete(key);
-        };
-        return req;
-      });
-      window.dispatchEvent(new Event(recoveryChange));
-    } catch {
-      /* 무시 */
-    }
-  },
-};
+export function recoveryStore<T extends object>(
+  accept: (value: unknown) => value is T,
+): RecoveryStore<T> {
+  return {
+    async get(key) {
+      try {
+        if (typeof indexedDB === 'undefined') return null;
+        const v = await run('readonly', (s) => s.get(key));
+        return accept(v) ? v : null;
+      } catch {
+        return null;
+      }
+    },
+    async put(key, value) {
+      try {
+        if (typeof indexedDB === 'undefined') return;
+        await run('readwrite', (s) => s.put(value, key));
+        window.dispatchEvent(new Event(recoveryChange));
+      } catch {
+        /* 저장소를 못 쓰면 복구본 없이 편집한다 */
+      }
+    },
+    async keys(base) {
+      try {
+        const keys = await run('readonly', (s) =>
+          s.getAllKeys(IDBKeyRange.bound(base, base + '/\uffff')),
+        );
+        return keys.filter(
+          (k): k is string => typeof k === 'string' && (k === base || k.startsWith(base + '/')),
+        );
+      } catch {
+        return [];
+      }
+    },
+    async delete(key, expected) {
+      try {
+        if (typeof indexedDB === 'undefined') return;
+        await run('readwrite', (s) => {
+          const req = s.get(key);
+          req.onsuccess = () => {
+            // A writer in another tab may have added strokes since this offer.
+            if (
+              !expected ||
+              (req.result &&
+                Object.entries(expected).every(
+                  ([field, value]) =>
+                    field === 'key' ||
+                    field === 'base' ||
+                    JSON.stringify(req.result[field]) === JSON.stringify(value),
+                ))
+            )
+              s.delete(key);
+          };
+          return req;
+        });
+        window.dispatchEvent(new Event(recoveryChange));
+      } catch {
+        /* 무시 */
+      }
+    },
+  };
+}
+export const browserRecovery = recoveryStore(
+  (v): v is MaskRecovery => valid(v) && v.strokes.length > 0,
+);
 
 /** 시험용: 메모리에만 두는 저장소 */
 export function memoryRecovery(): RecoveryStore & { data: Map<string, MaskRecovery> } {

@@ -23,7 +23,7 @@ import os
 import time
 from typing import NamedTuple
 
-from . import carried, decision_records, inspection, opinions, pass_stops, record_recovery, review_claims, store, verdicts, waiting_records
+from . import carried, decision_reasons, decision_records, inspection, opinions, pass_stops, record_recovery, review_claims, store, verdicts, waiting_records
 
 MODEL = f"w.kind={waiting_records.PASSED} and w.id not in (select id from mes.trend_lookup where dirty=1)"
 
@@ -233,7 +233,10 @@ class _Watch:
 def name_words(db, project, jid, items, blind, *, ledger=None):
     """Say on each photo that a word about the same picture elsewhere holds which photo that word is on (``rejectElsewhere``).
     ``items``: with their verdict of now. ``blind``: the person asking, when they decide without being told of a first opinion;
-    they learn nothing here while this photo or the other one waits for their own (``decision_records.hidden_review``)."""
+    they learn nothing here while this photo or the other one waits for their own (``decision_records.hidden_review``), nor that
+    the decision of an earlier inspection waits (``decision_reasons.before_the_source``)."""
+    if blind:
+        decision_reasons.neutral_rows(items)
     asked = [item for item in items if verdicts.CONFLICT in (item.get("returnedFor") if item.get("needsReview") else None,
                                                              item.get("reasonCode"))]
     if not asked:

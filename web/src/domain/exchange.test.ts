@@ -165,6 +165,7 @@ it('중복을 제외해도 원래 이름을 정리할 수 있고 처리 방식�
     mapping: {},
     duplicatePolicy: 'skip' as const,
   };
+  expect(sameOptions(options, { ...options, expectedNormalLabel: '양품' })).toBe(false);
   expect(sameOptions(options, { ...options, duplicatePolicy: 'add' })).toBe(false);
   expect(sameOptions(options, { ...options, duplicatePolicy: 'attach' })).toBe(false);
 });

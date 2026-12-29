@@ -1,3 +1,5 @@
+import { newPhotoAsk, photoToCheck } from '../api/photoAsk';
+import { cardPhotoUrl, type CardPhoto } from './cardPhotos';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useDataset } from '../api';
@@ -166,6 +168,50 @@ function Targets({
               : T.open}
         </Button>
       )}
+    </div>
+  );
+}
+
+/** 화면에 올린 쪽의 사진만 요청한다. 이전 사용자의 사본을 쓰지 않는다. */
+export function SelectionPhotos({
+  project,
+  tool,
+  photos,
+}: {
+  project: string;
+  tool: string;
+  photos: CardPhoto[];
+}) {
+  const [start, page] = useState(0);
+  const [ask] = useState(newPhotoAsk);
+  const end = Math.min(start + T.max, photos.length);
+  return (
+    <div className="ap-targets" data-approval-targets>
+      <div className="tl-acts">
+        {photos.length > T.max && (
+          <Button size="sm" disabled={!start} onClick={() => page(start - T.max)}>
+            {L.writeChange.previous}
+          </Button>
+        )}
+        <span role="status">
+          전체 {photos.length.toLocaleString('ko-KR')}장
+          {photos.length > T.max && ' · ' + (start + 1) + '–' + end}
+        </span>
+        {photos.length > T.max && (
+          <Button size="sm" disabled={end === photos.length} onClick={() => page(end)}>
+            {L.writeChange.next}
+          </Button>
+        )}
+      </div>
+      <ul className="ap-target-list">
+        {photos.slice(start, end).map(({ id, name, label }) => (
+          <li key={id}>
+            <Thumbnail url={photoToCheck(cardPhotoUrl(project, tool, id), ask)} />
+            <bdi className="small mono">{name}</bdi>
+            <bdi className="small mono">{label}</bdi>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

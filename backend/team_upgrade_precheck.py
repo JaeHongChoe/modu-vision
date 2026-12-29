@@ -35,7 +35,7 @@ def readable_review(text):
 def weight_approved(cache, digest):
     path = cache / f"{digest}.approval.json"
     try:
-        receipt = json.loads(path.read_text(encoding="utf-8")) if not path.is_symlink() else {}
+        receipt = json.loads(path.read_text(encoding="utf-8")) if path.is_file() and not path.is_symlink() else {}
         note = receipt.get("licenceNote")
         return receipt.get("sha256") == digest and readable_review(note)
     except (OSError, ValueError, AttributeError):
@@ -46,7 +46,7 @@ def records_unapproved_weights(project_dir, model_id, cache, *, metadata=None):
     if not re.fullmatch(r"[A-Za-z0-9_-]+", model_id):
         return True
     model = project_dir / "models" / model_id / "model_meta.json"
-    if model.is_symlink() or model.parent.is_symlink():
+    if model.is_symlink() or model.parent.is_symlink() or metadata is None and not model.is_file():
         return True
     try:
         if metadata is None:  # The standalone upgrade check runs without the API.
@@ -81,7 +81,7 @@ def affected(data, cache, *, normal_checks=None, unread=None):
         if not legacy.is_file():
             continue
         manifest = directory / "project.json"
-        if manifest.is_symlink():
+        if manifest.is_symlink() or manifest.exists() and not manifest.is_file():   # a pipe would be read for ever
             continue
         try:
             project = json.loads(manifest.read_text(encoding="utf-8"))
@@ -238,7 +238,7 @@ LINE_UNLINKED = ("json_extract(body,'$.source')='api' and json_extract(body,'$.v
                  "and json_extract(body,'$.carriedDecision') is null "
                  "and json_extract(body,'$.initialCarriedDecision') is null "
                  "and json_extract(body,'$.sourceDecisionChanged') is null "
-                 "and json_extract(body,'$.initialReasons[0]')='operator_decision'")
+                 "and coalesce(json_extract(body,'$.initialReasons[0]'),json_extract(body,'$.initialReasons'))='operator_decision'")
 
 
 def _unlinked(item):

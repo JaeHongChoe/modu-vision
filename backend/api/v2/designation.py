@@ -119,7 +119,7 @@ class FieldAssessment(BaseModel):
 class HeldOutReplay(BaseModel):
     """A recorded held-out result whose rows could not be recomputed. The stored figures stand."""
     reason: Literal["missing_photo", "missing_confidence", "duplicate_photo", "incomplete_record",
-                    "confusion_mismatch", "fixed_results_mismatch", "used_for_selection"]
+                    "confusion_mismatch", "fixed_results_mismatch", "manifest_mismatch", "used_for_selection"]
     rows: int
     unmatched: int
 
@@ -159,6 +159,7 @@ class RegionStamp(BaseModel):
 
 
 class DesignationEntry(BaseModel):
+    viaAssistant: bool | None = None
     candidateField: FieldAssessment | None = None
     training: ClassificationTraining | None = None
     classificationMode: Literal["sorting", "inspection"] | None = None
@@ -1006,6 +1007,8 @@ def held_out_sentence(problem):
     """One plain sentence for a held-out result that could not be recomputed."""
     if not problem:
         return "시험 사진 결과를 다시 계산하지 못해 저장된 결과로 판단했습니다."
+    if problem.get("reason") == "manifest_mismatch":
+        return "저장된 시험 사진 번호가 학습 기록과 일치하는지 확인할 수 없습니다. 다시 평가하십시오."
     return (f"시험 사진 {problem['rows']:,}장 중 {problem['unmatched']:,}장의 기록을 대조하지 못해 "
             "시험 결과를 다시 계산하지 못했고 저장된 결과로 판단했습니다.")
 
@@ -1352,10 +1355,10 @@ def designate(request, project, model_id, body: Designation | None):
                                              "지금 지정하려면 사유를 적으십시오.",
                    "evaluation_files_unrecorded": "표시한 평가를 지금의 모델 파일로 한 것인지 기록이 없습니다. 지금 파일의 결과를 보려면 "
                                                   "다시 평가하고, 지금 지정하려면 사유를 적으십시오.",
-                   "model_files_changed": "지정한 뒤에 모델 파일이 바뀌었습니다. "
+                   "model_files_changed": model_binding.RESTORE_FILES + " "
                                           + ("표시한 평가는 바뀌기 전 파일의 결과입니다. "
                                              if preview.get("evaluationBeforeChange") else "")
-                                          + "파일이 바뀐 이유와 다시 지정하는 사유를 적으십시오."}.get(
+                                          + "다시 지정하는 사유를 적으십시오."}.get(
             preview["warning"], "비교할 검증 불량이 없는 모델입니다. 지정 사유를 적으십시오.")
         raise ApiV2Error(422, "reason_required", message, details={"warning": preview["warning"]})
     from . import drift_reference, drift_watch
@@ -1413,7 +1416,9 @@ def record_designation(project, state, request, model_id, *, origin, files, **fa
     state.pop("autoPassException", None)
     state.pop("legacyUnverifiedPass", None)
     state.pop("designationRemoval", None)
+    from .shown import by_assistant
     entry = _entry(project, model_id=model_id, actor=_actor(request), origin=origin, previous=current, **facts)
+    entry.update(by_assistant(request))
     if project["task"] == "classification":
         # Freeze the mode in effect here. A later role change must not reinterpret the designation.
         from .inspection import classification_mode
@@ -1444,6 +1449,8 @@ def designations(project_id: str, request: Request):
     items = []
     for record in reversed(history(state)):
         item = dict(record)
+        if item.get("viaAssistant") is not True:
+            item.pop("viaAssistant", None)
         if item.get("validation") and not item["validation"].get("defects"):
             item["validation"] = None
         for id_key, name_key in (("modelId", "modelDisplayName"), ("previousModelId", "previousModelDisplayName")):
