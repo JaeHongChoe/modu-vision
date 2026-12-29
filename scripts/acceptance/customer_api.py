@@ -1,4 +1,5 @@
 """Black-box checks for customer_life.sh. Only names of fields, never response bodies, go to stdout."""
+import csv
 import hashlib
 import io
 import json
@@ -204,6 +205,7 @@ def work(again=False):
         result("published version has no evaluation sheets route, exercising after upgrade")
     else:
         attempt("sheet", lambda: sheet(base))
+        attempt("existing pass copies", verify_passes)
     attempt("inspection report", lambda: report(base, run, "inspection"))
     if not again and os.environ["PART"] == "A":
         attempt("evaluation report", lambda: report(base, model, "evaluation"))
@@ -233,6 +235,10 @@ def routes():
                 continue
             path = template.replace("/projects/{project_id}", base)
             if "{" not in path:
+                if path.endswith("/decision-search"):
+                    path += "?q=.png"
+                    for fmt in ("csv", "jsonl"):
+                        yield "/api/v2" + path + "&format=" + fmt
                 if path.endswith("/decision-summary"):
                     day = datetime.now(timezone.utc).date()
                     path += f"?start={day}T00:00:00Z&end={day+timedelta(days=1)}T00:00:00Z"
@@ -246,9 +252,16 @@ def routes():
                            "pixels/0/0.png", "region-preview.jpg", "rotated-boxes", "ocr-proposals", "prelabel", "smart-proposal"):
                 if suffix.startswith("mask") and project["task"] != "segmentation":
                     continue
+                if suffix in ("label-drafts", "smart-proposal") and project["task"] not in ("detection", "segmentation"):
+                    continue
+                if suffix == "prelabel" and project["task"] != "detection":
+                    continue
                 if suffix in ("ocr-proposals", "rotated-boxes"):
                     continue  # No text-reading or oriented-box projects.
                 yield f"/api/v2{base}/photos/{item['id']}/{suffix}"
+        for item in get(base + "/snapshots")["items"]:
+            yield f"/api/v2{base}/snapshots/{item['id']}"
+            yield f"/api/v2{base}/snapshots/{item['id']}/export"
         for item in get(base + "/models")["items"]:
             mid = item["id"]
             for path in templates:
@@ -290,6 +303,26 @@ def changes(a, b, path=""):
             yield from changes(left, right, path + "[]")
     elif a != b or type(a) != type(b):
         yield path or "content"
+
+
+def csv_fields(before, after):
+    def rows(blob):
+        return list(csv.reader(io.StringIO(blob.decode("utf-8-sig"))))
+
+    left, right = rows(before), rows(after)
+    if not left or not right:
+        return {"empty export"}
+    old, new = left.pop(0), right.pop(0)
+    # Never log a data cell. Compare the common columns even if their order changed.
+    fields = {column + "-" for column in set(old) - set(new)}
+    fields.update(column + "+" for column in set(new) - set(old))
+    if len(left) != len(right):
+        fields.add("row count")
+    for column in set(old) & set(new):
+        a, b = old.index(column), new.index(column)
+        if [r[a:a+1] for r in left] != [r[b:b+1] for r in right]:
+            fields.add(column)
+    return fields or {"CSV layout"}
 
 
 def snapshot(name, save):
@@ -338,6 +371,9 @@ def snapshot(name, save):
                     continue
             differing += 1
             fields = diffs.setdefault(group, set())
+            if status == 200 and url.endswith((".csv", "format=csv")):
+                fields.update(csv_fields(before, content))
+                continue
             try:
                 left, right = json.loads(before), response.json()
                 fields.update(changes(left, right))
@@ -389,6 +425,14 @@ def snapshot(name, save):
         seen = {e["delivery"] for e in initial}
         if any(e["delivery"] in seen for e in received[len(initial):]):
             fail("previous delivery repeated")
+    verify_passes(copies)
+
+
+def verify_passes(copies=None):
+    if copies is None:
+        output = root / "line/out"
+        copies = {str(f.relative_to(output)): hashlib.sha256(f.read_bytes()).hexdigest()
+                  for f in output.rglob("*") if f.is_file()}
     run, snapshot_name = json.loads((root / "copy").read_text())
     rows = get(run + "/photos")["items"]
     result(f"decision revisions={[r['decisionRevision'] for r in rows]} "
