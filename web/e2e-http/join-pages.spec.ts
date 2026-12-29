@@ -14,7 +14,10 @@ async function capture(page: Page, view: string) {
     for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: theme });
       if (view === 'device') await page.getByTestId('inspection-device').scrollIntoViewIfNeeded();
-      await page.screenshot({ path: join(dir, `${view}-${width}-${theme}.png`), animations: 'disabled' });
+      await page.screenshot({
+        path: join(dir, `${view}-${width}-${theme}.png`),
+        animations: 'disabled',
+      });
     }
   }
 }

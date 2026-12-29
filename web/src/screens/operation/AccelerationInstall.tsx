@@ -2,7 +2,7 @@ import type { AccelerationView } from '../../api/acceleration';
 import { Card } from '../../components/Card';
 import { formatDateTime } from '../../domain/format';
 import { acceleration as X } from '../../messages.acceleration';
-import { operation } from '../../messages.operation';
+import { overview } from '../../messages.operation';
 import { install as I } from '../../messages.install';
 
 const runtimeName = (id: string) => X.runtimes.name[id] ?? id;
@@ -34,7 +34,7 @@ export function AccelerationInstall({
               {I.device.title} · {onGpu ? I.device.gpu : I.device.cpu}
             </span>{' '}
             {device.since
-              ? operation.inspectionFallback.body(
+              ? overview.inspectionFallback.body(
                   formatDateTime(device.since) ?? device.since,
                   device.message,
                 )
