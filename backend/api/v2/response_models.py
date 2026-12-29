@@ -811,6 +811,9 @@ class ActivatedModel(BaseModel):
 
 
 class ModelMetric(Extensible):
+    earlierMissed: int | None = None
+    earlierMissedLocations: int | None = None
+    """Known losses in an earlier evaluation, never usable to certify a pass."""
     total: int | None = None
     correct: int | None = None
     failed: int | None = None

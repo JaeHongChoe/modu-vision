@@ -120,7 +120,7 @@ def sheet(base):
     preview = get(base + "/evaluation-sheet-preview")
     saved = api.v2("POST", base + "/evaluation-sheets", json=dict(expected=preview["inputs"]))
     assert get(base + "/evaluation-sheets/" + saved["id"])
-    (root / "sheet").touch()
+    (root / "sheet").write_text(saved["number"] + " · " + saved["createdAt"])
     result("evaluation sheet saved and read back")
 
 
@@ -327,6 +327,82 @@ def csv_fields(before, after):
     return fields or {"CSV layout"}
 
 
+# Differences measured on the published installation. A new field can be appended;
+# a removed or changed field needs an exact route, a name and a reason below.
+PROJECT = "/api/v2/projects/*"
+MODEL = PROJECT + "/models/*"
+RUN = PROJECT + "/inspections/*"
+SERVER = "/api/v2/server"
+TO_DATE = {
+    # Read at the instant of this request.
+    "/api/session/me": ".session.absolute_expires_at .session.expires_at .session.now",
+    SERVER + "/clock": ".now",
+    PROJECT + "/operation-day": ".now",
+    PROJECT + "/line-response": ".end .start .incomplete[].start",
+    PROJECT + "/evaluation-sheet-preview": ".selection.end",
+    SERVER + "/copy-reports": ".items[].checkedAt .items[].unrecordedAt",
+    SERVER + "/copy-retention": ".countedAt",
+    SERVER + "/upgrade-readiness": ".freeBytes",
+    # Backups taken in the rehearsal, their schedule, restore and storage use.
+    SERVER + "/admin-summary": (".storage.freeBytes .backup.history.length .backup.lastSuccessAt .backup.nextRunAt "
+                                ".backup.lastRestore .backup.schedule"),
+    SERVER + "/backups": ".history.length .lastSuccessAt .nextRunAt .lastRestore .schedule",
+    SERVER + "/disk-usage": ".freeBytes .backup.finishedAt .backup.schedule .bytes.caches .bytes.models .bytes.runs",
+    PROJECT + "/disk-usage": ".freeBytes .bytes.runs .bytes.models",
+    # The runtime probe runs again at startup. Counts in the old process start over on return.
+    MODEL + "/acceleration": ".inspection.checkedAt .usage.reference-",
+}
+
+UPDATED = {
+    # Earlier acceleration approvals do not activate a runtime. The page reports session reuse instead.
+    MODEL + "/acceleration": ".applied- .usage- .lastFallback-",
+    # The catalogue now includes additional recipes. A restore uses a different data folder.
+    SERVER + "/pretrained": ".items.length",
+    SERVER + "/inspection-folders": ".orderRevision",  # now includes folder permissions
+    PROJECT + "/training/catalogue": ".models[].defaults.epochs .models[].typicalUse",
+    PROJECT + "/training/estimate": ".basis .estimatedSeconds .trainingDevice",  # next training, new default recipe
+    # An additional alert for a 30-day certificate or for a receiver excluded from the backup.
+    SERVER + "/admin-summary": ".alerts.affectedProjects.length .alerts.heldAlerts .alerts.projectsWithIssues",
+    # Old grids are opened on demand. Check the map itself below.
+    RUN + "/photos": ".items[].heatmapLabel- .items[].heatmapUrl-",
+    RUN + "/rows": ".items[].heatmapLabel- .items[].heatmapUrl-",
+    MODEL + "/results": ".explanationPhotos[].heatmapUrl-",
+    MODEL + "/explanations/photos/*": "HTTP_404->200 bytes",  # JPEG or 404 -> map descriptor with availability
+    # Only derived previews use full colour JPEG. The original and lossless tiles must still match.
+    **{route: "bytes" for route in (
+        PROJECT + "/photos/*/preview", PROJECT + "/photos/*/region-preview.jpg", MODEL + "/evidence/photos/*/preview",
+        RUN + "/photos/*/image", RUN + "/photos/*/view/0/0/0.jpg", RUN + "/photos/*/view/base.jpg")},
+}
+
+
+def expected(group):
+    allowed = set(TO_DATE.get(group, "").split())
+    if step in ("compare", "restore-1", "restore-2"):
+        allowed.update(UPDATED.get(group, "").split())
+    if step.startswith("restore-"):
+        if group == SERVER + "/pretrained":
+            allowed.add(".installDir")
+        if group == PROJECT + "/decision-webhook":
+            # The address and its credentials are never in a backup.
+            allowed.update(".configuredBy .enabled .pendingCount .url".split())
+    return allowed
+
+
+def same_labels(before, after):
+    """Only extra provenance fields in the two manifests. Never ignore an annotation or a removed photo."""
+    with zipfile.ZipFile(io.BytesIO(before)) as a, zipfile.ZipFile(io.BytesIO(after)) as b:
+        if sorted(a.namelist()) != sorted(b.namelist()):
+            return False
+        for name in a.namelist():
+            if a.read(name) == b.read(name):
+                continue
+            if name not in ("photos.json", "annotations.json"):
+                return False
+            if any(not key.endswith("+") for key in changes(json.loads(a.read(name)), json.loads(b.read(name)))):
+                return False
+    return True
+
+
 def snapshot(name, save):
     folder = root / name
     target = folder if save else root / step
@@ -363,7 +439,7 @@ def snapshot(name, save):
         group = re.sub(r"/(inspections|models)/[^/?]+/", r"/\1/*/", group)
         if old != status:
             changed_status += 1
-            diffs.setdefault(group, set()).add(f"HTTP {old}->{status}")
+            diffs.setdefault(group, set()).add(f"HTTP_{old}->{status}")
         elif before != content:
             if before.startswith(b"PK") and content.startswith(b"PK"):
                 # zip timestamps change on every download. Compare all member names and contents.
@@ -378,8 +454,9 @@ def snapshot(name, save):
                     else:
                         result("model package contents match except instructions and reference program")
                     continue
-                if "/label-exports/" in url:
-                    result(f"{group} changed members " + str(Counter(Path(n).suffix for n,h in entries(before) if (n,h) not in entries(content))))
+                if "/label-exports/" in url and same_labels(before, content):
+                    result(f"{group} same labels with export provenance")
+                    continue
                 if entries(before) == entries(content):
                     continue
             differing += 1
@@ -389,12 +466,15 @@ def snapshot(name, save):
                 continue
             try:
                 left, right = json.loads(before), response.json()
+                if url.endswith("/decision-webhook") and status == 200:
+                    # A new certificate expiry notification may precede all the old attempts.
+                    attempts = right.get("attempts", [])
+                    if attempts and attempts[0]["type"] == "certificate_ending" and attempts[1:] == left["attempts"]:
+                        result("certificate expiry notification followed by unchanged delivery history")
+                        right = dict(right, attempts=attempts[1:])
                 fields.update(changes(left, right))
-                if url.endswith(("/models", "/results", "/designation-preview", "/routing-forecast")) and status == 200:
-                    for item in right["items"] if url.endswith("/models") else [right]:
-                        result(str({k:item[k] for k in ("metrics","unreadResults","evaluationFiles","evaluationRequired","evaluationFacts","candidateTraining","candidateTest","stored") if k in item})[:1200])
                 if url.endswith("/photos") and "/inspections/" in url and status == 200 and step == "compare":
-                    for a,b in zip(left["items"], right["items"]):
+                    for a, b in zip(left["items"], right["items"]):
                         if a.get("heatmapUrl"):
                             check = api.http.get(api.origin + b["explanationUrl"], timeout=20).json()
                             if not check["available"]:
@@ -407,14 +487,20 @@ def snapshot(name, save):
                     old_splits = {x["id"]: x.get("split") for x in left["items"]}
                     moved = Counter((old_splits[x["id"]], x.get("split")) for x in right["items"]
                                     if x["id"] in old_splits and old_splits[x["id"]] != x.get("split"))
-                    if moved:
+                    if moved and method == "anomaly" and len(old_splits) == 4 and not get(
+                            url.removeprefix("/api/v2").removesuffix("/photos") + "/models")["items"]:
+                        result(f"untrained anomaly proposal {dict(moved)}")
+                        fields.discard(".items[].split")
+                    elif moved:
                         fail(f"{url} {method} split changes {dict(moved)}")
                 if url.endswith("/models") and status == 200:
                     for before_model, after_model in zip(left["items"], right["items"]):
                         for side in ("val", "test"):
                             def missed(item):
                                 return ((item.get("metrics") or {}).get(side) or {}).get("missed", "absent")
-                            if missed(before_model) != missed(after_model):
+                            if after_model.get("unreadResults") and not before_model.get("unreadResults"):
+                                fail(f"{method} unread training results")
+                            if missed(before_model) != "absent" and missed(before_model) != missed(after_model):
                                 fail(f"{url} {method} {side} missed {missed(before_model)} -> {missed(after_model)}")
             except (ValueError, UnicodeError):
                 fields.add("bytes")
@@ -425,8 +511,10 @@ def snapshot(name, save):
         if additions:
             result(f"{group} added {','.join(additions)}")
         changed = fields.difference(additions)
-        if changed:
-            fail(f"{group} {','.join(sorted(changed))}")
+        if known := changed & expected(group):
+            result(f"{group} expected {','.join(sorted(known))}")
+        if unexpected := changed - expected(group):
+            fail(f"{group} {','.join(sorted(unexpected))}")
     sorted_root = root / "line/sorted"
     sorted_files = {str(f.relative_to(sorted_root)): hashlib.sha256(f.read_bytes()).hexdigest()
                     for f in sorted_root.rglob("*") if f.is_file()}

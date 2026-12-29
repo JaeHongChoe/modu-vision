@@ -33,11 +33,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-24.04, part: A}
+          - {os: ubuntu-22.04, part: B}
     env:
       MV_THROWAWAY_MACHINE: '1'
       PART: ${{ matrix.part }}
-      THROUGH: ${{ inputs.through || '6' }}
+      THROUGH: ${{ inputs.through || '10' }}
       CASES: ${{ inputs.cases }}
       PARTS: ${{ inputs.parts || 'ABC' }}
     steps:

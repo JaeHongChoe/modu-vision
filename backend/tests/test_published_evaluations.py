@@ -127,3 +127,13 @@ def test_a_published_display_link_is_not_damaged_evidence(two):  # noqa: F811
     assert saved["frozenResults"]["explanationPhotos"] == [legacy]
     saved["frozenResults"]["explanationPhotos"][0]["heatmapUrl"] = "invalid"
     assert "frozenResults" in stored_results.check(project, HARMED, saved).damaged
+
+
+def test_check_in_progress_keeps_a_known_loss_separate(two, monkeypatch):  # noqa: F811
+    client, base, _ = two("classification", frozen=False)
+    monkeypatch.setattr(listed_files, "awaited", lambda _: True)
+    items = client.get(base + "/models").raise_for_status().json()["items"]
+    item = next(i for i in items if i["id"] == HARMED)
+    assert item["evaluationRequired"]["checking"]
+    metric = item["metrics"]["test"]
+    assert metric.get("missed") is None and metric["earlierMissed"] == 2

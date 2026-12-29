@@ -119,6 +119,8 @@ export interface AdvancedOptions {
 
 /** 저장된 평가 기록의 요약. 시험을 새로 하지 않고 읽은 값이라 없는 항목은 null이다. */
 export interface MetricSummary {
+  earlierMissed?: number | null;
+  earlierMissedLocations?: number | null;
   total: number | null;
   correct?: number | null;
   failed?: number | null;

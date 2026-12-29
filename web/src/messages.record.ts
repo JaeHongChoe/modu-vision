@@ -150,7 +150,7 @@ export const record = {
     f: Orientation & { evaluatedAt?: string | null; reevaluatedAt?: string | null },
   ) =>
     f.status === 'files' && f.checking
-      ? '파일 확인이 끝나면 평가 수치를 표시합니다.'
+      ? '파일 확인이 끝나면 현재 평가 수치를 표시합니다.'
       : f.status === 'files' || f.status === 'inputs'
         ? (f.status === 'files'
             ? '지금의 모델 파일로 평가했는지 확인할 수 없습니다.'
@@ -161,10 +161,10 @@ export const record = {
               ? ' 결과 확인에서 다시 평가하십시오.'
               : ' 다시 학습하십시오.')
         : f.checking
-          ? `평가 사진의 방향을 확인하고 있어 저장된 수치를 표시하지 않습니다. ${CHECKING}`
+          ? `평가 사진의 방향을 확인하고 있습니다. ${CHECKING}`
           : (f.status === 'affected'
-              ? `저장된 평가가 방향 정보가 있는 사진 ${num(f.photos)}장을 검사와 다른 방향으로 읽어 수치를 표시하지 않습니다.`
-              : `저장된 평가에서 사진 ${num(f.unread)}장의 방향을 확인하지 못해 수치를 표시하지 않습니다.`) +
+              ? `저장된 평가가 방향 정보가 있는 사진 ${num(f.photos)}장을 검사와 다른 방향으로 읽어 현재 검사 성능을 알 수 없습니다.`
+              : `저장된 평가에서 사진 ${num(f.unread)}장의 방향을 확인하지 못해 현재 검사 성능을 알 수 없습니다.`) +
             (f.reevaluatedAt
               ? ' 다시 평가한 수치는 결과 확인의 평가 기록에 있습니다. 자동 합격은 다시 학습한 뒤에 열 수 있습니다.'
               : f.canReevaluate

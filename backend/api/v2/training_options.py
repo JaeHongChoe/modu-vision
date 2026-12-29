@@ -1759,9 +1759,16 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
             again = dict(status="files", photos=0, unread=0, checking=checking, evaluatedAt=saved.get("evaluatedAt"),
                          canReevaluate=not checking and model_manifests.can_reevaluate(project, entry), reevaluatedAt=None)
         if again:
-            # These counts describe a previous measurement.
-            metrics = {split: metric and dict(total=metric.get("total"), correct=None, failed=None)
-                       for split, metric in metrics.items()}
+            # Never offer earlier figures as today's performance. Keep known misses
+            # visible even during the first file or orientation check after an upgrade.
+            for split, metric in metrics.items():
+                if metric:
+                    earlier = dict(total=metric.get("total"), correct=None, failed=None)
+                    if metric.get("missed"):
+                        earlier["earlierMissed"] = metric["missed"]
+                    if metric.get("missedLocations"):
+                        earlier["earlierMissedLocations"] = metric["missedLocations"]
+                    metrics[split] = earlier
         items.append(
             dict(
                 id=model,

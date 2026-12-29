@@ -2535,7 +2535,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         items: known.items.map((item) => ({
           ...item,
           evaluationRequired: required,
-          metrics: { val: bare(item.metrics.val), test: bare(item.metrics.test) },
+          metrics: {
+            val: bare(item.metrics.val),
+            test: required.checking ? { total: 4, earlierMissed: 2 } : bare(item.metrics.test),
+          },
         })),
       };
     },

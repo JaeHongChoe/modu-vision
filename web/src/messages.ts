@@ -3794,6 +3794,7 @@ export const training = {
   metricUnmeasured: '놓친 불량 미측정',
   metricSorting: '학습 당시 종류 분류',
   metricSortingUnknown: '오분류 미측정',
+  earlierMetric: '이전 평가',
   metricVal: (n: number) => `검증 ${num(n)}장`,
   metricTest: (n: number) => `시험 ${num(n)}장`,
   metricCorrect: (n: number) => `정답 ${num(n)}장`,

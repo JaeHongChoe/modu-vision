@@ -642,6 +642,11 @@ export function metricLine(split: 'val' | 'test', m: MetricSummary | null): stri
   if (!m || m.total === null) return null;
   const head = split === 'val' ? M.metricVal(m.total) : M.metricTest(m.total);
   const parts: string[] = [];
+  if (m.earlierMissed || m.earlierMissedLocations) {
+    if (m.earlierMissed) parts.push(M.metricMissed(m.earlierMissed));
+    if (m.earlierMissedLocations) parts.push(MC.locationsShort(m.earlierMissedLocations));
+    return `${M.earlierMetric} · ${head} · ${parts.join(' · ')}`;
+  }
   if (m.missed != null) parts.push(M.metricMissed(m.missed));
   if (m.missedLocations) parts.push(MC.locationsShort(m.missedLocations));
   if (m.falseRejects != null) parts.push(M.metricFalse(m.falseRejects));
