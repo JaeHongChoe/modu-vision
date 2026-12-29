@@ -223,7 +223,8 @@ def behind(plant):
 
 
 def beyond(plant):
-    """An inspection that is older than the ledger gets the ledger's entries, one nobody can read among them."""
+    """An inspection that is older than the ledger gets the ledger's entries, one nobody can read among them. No two people
+    end that one, also behind the undo that the start writes (R267): they disagree with it, and the manager settles it."""
     percent(plant.manager, plant.base, 0)
     run = inspected(plant, ("first", "OK"))
 
@@ -235,7 +236,9 @@ def beyond(plant):
 
     older(plant, run, went_on)
     agreed_again(plant, run)
-    return [run], ["other", "other", "other", "other", "rests"]
+    assert photo(plant.manager, run)["verdict"] == "REVIEW"
+    settles(plant, run)
+    return [run], ["other", "other", "other", "other", "supports", "supports", "rests"]
 
 
 def contradicted(plant):
@@ -292,7 +295,8 @@ STORIES = {   # what happens, and the entries it leaves: (event, kind)
     "another record": (another_record, [("decision", "decide")]),
     "recovered": (recovered, [("decision", "decide"), ("decision", "decide"), ("disagreement", "disagree"), ("settlement", "settle")]),
     "behind": (behind, [("decision", "decide"), ("undo", "return"), ("decision", "decide")]),
-    "beyond": (beyond, [("decision", "decide"), ("decision", "decide"), ("undo", "undo"), ("undo", "legacy"), ("decision", "decide")]),
+    "beyond": (beyond, [("decision", "decide"), ("decision", "decide"), ("undo", "undo"), ("undo", "legacy"),
+                        ("disagreement", "disagree"), ("disagreement", "disagree"), ("settlement", "settle")]),
     "contradicted": (contradicted, [("decision", "decide"), ("decision", "disagree"), ("disagreement", "disagree"), ("settlement", "settle")]),
     "undone by another": (undone_by_another, [("decision", "decide"), UNDO_OF_ANOTHER, ("decision", "decide")]),
 }
