@@ -416,7 +416,11 @@ export interface DeleteProjectResult {
   models: number;
 }
 
+/** 확인된 묶음의 저장 경로. 응답을 놓친 묶음은 전송 없이 접수 내역만 다시 읽는다. */
+export type ImportReceipt = string[] | (() => Promise<string[] | null>);
+
 export interface ImportInput {
+  onReceipt?: (batch: number, receipt: ImportReceipt) => void;
   expectedNormalLabel?: string;
   /** 이름표는 별도 미리보기에서 처리한다. 사진 올리기가 JSON을 자동으로 확인하지 않는다. */
   photosOnly?: boolean;
@@ -1101,7 +1105,7 @@ export interface Api {
   readonly prelabel?: PrelabelApi;
   /** 이름표 교환·보관·보고서·현장 검사·문자 읽기·서버 상태. 서버가 제공할 때만 있다. */
   readonly site?: SiteApi;
-  /** 자료 정리: 이름 검색·태그·촬영 정보·스냅샷 (서버가 제공할 때만) */
+  /** 자료 정리: 이름 검색·태그·촬영 정보·저장한 시점 (서버가 제공할 때만) */
   readonly organize?: OrganizeApi;
   /** 가속 실행과 동등성 확인. 서버가 제공할 때만 있다. */
   readonly acceleration?: AccelerationApi;
@@ -1403,7 +1407,7 @@ export interface Api {
     reason: string,
     guard: DecisionGuard,
   ): Promise<InspectionRow>;
-  /** 기록한 확정을 되돌린다 (기계 판정은 재검으로 돌아간다). 되돌리기도 감사 기록이다. */
+  /** 기록한 확정을 되돌린다 (자동 판정은 재검으로 돌아간다). 되돌리기도 감사 기록이다. */
   undoInspection(
     projectId: string,
     runId: string,

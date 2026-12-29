@@ -504,6 +504,13 @@ export const evidence = {
     auditCaveat:
       '표본에서 놓친 불량이 확인되면 즉시 알리고 자동 합격 허용 여부를 다시 계산합니다. 다만 모델이 조금씩 나빠지는 것은 아주 많은 사진을 검사한 뒤에야 드러납니다.',
     auditRange: '1~100 사이의 정수로 입력하십시오.',
+    /** 표본을 줄이면 놓친 불량을 찾을 사진이 줄어든다. 사유를 적고 한 번 더 누른다. */
+    lowerTitle: (from: number, to: number) =>
+      `표본 확인 비율을 ${from}%에서 ${to}%로 낮추시겠습니까?`,
+    lowerEffect: '사람이 확인하는 표본이 줄어 놓친 불량을 늦게 찾을 수 있습니다.',
+    lowerReason: '낮추는 사유 (두 글자 이상)',
+    lowerKeep: '취소',
+    lowerConfirm: (to: number) => `${to}%로 낮추기`,
     pendingHoursLabel: '표본 확인 기한 (시간)',
     pendingHoursHint:
       '무작위로 뽑힌 표본을 이 시간 안에 확인하지 않으면 자동 합격을 보류합니다. 1~168 사이로, 기본은 24시간입니다. 이미 뽑힌 표본의 기한은 늘어나지 않습니다.',

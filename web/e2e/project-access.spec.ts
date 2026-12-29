@@ -224,7 +224,7 @@ test('보기 전용은 사진·결과·변화 감지를 읽기만 한다', async
   await expect(page.getByRole('heading', { name: '사진과 이름표', level: 1 })).toBeVisible();
   await expect(page.locator('.view-grid li').first()).toBeVisible();
   await page.goto('/p/recent-screw/result?fake=fast&role=viewer');
-  await expect(page.getByRole('heading', { name: '결과 확인', level: 1 })).toBeVisible();
+  await expect(page.locator('.result-title').getByRole('heading', { level: 1 })).toBeVisible();
   // 검사 기록과 변화 감지는 운영에서 본다
   await page.getByRole('link', { name: '운영으로' }).click();
   await expect(page.getByRole('heading', { name: '운영 현황', level: 1 })).toBeVisible();

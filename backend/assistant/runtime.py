@@ -75,7 +75,7 @@ TITLES = dict(
     candidate_training_estimate="후보 설정의 예상 학습 시간",
     training_preflight="학습 전 메모리 확인",
     describe_model="모델 이름과 메모 변경",
-    undo_inspection="사진 판정 되돌리기",
+    undo_inspection="사진 확정 되돌리기",
     mask_labelme="LabelMe 영역 표시 내보내기",
     photo_preview="확대 미리보기",
     v2_capabilities="샘플 프로젝트 지원 확인",
@@ -110,7 +110,7 @@ TITLES = dict(
     get_job="작업 상태 확인",
     cancel_job="작업 중지",
     start_watch="실시간 검사 시작", watch_control="실시간 검사 일시 정지·다시 시작",
-    revoke_inference_key="생산 라인 키 회수", decisions="생산 판정 기록 조회",
+    revoke_inference_key="생산 라인 키 회수", decisions="결정 기록 확인",
     operation_day="서버의 검사 날짜 확인", decision_summary="하루 판정 집계 조회",
     inspection_folders="등록 폴더 확인", inspect_uploaded="첨부 사진 검사",
     inspect_folder="등록 폴더 검사", list_inspections="검사 목록 확인",
@@ -199,8 +199,8 @@ TITLES = dict(
     get_field_settings="표본 확인과 양품만으로 학습한 모델의 시작 설정 보기",
     field_settings="표본 확인과 양품만으로 학습한 모델의 시작 설정 변경",
     confirm_line="라인 검사 판정 확정 또는 되돌리기",
-    get_review_settings="두 사람 확인 비율 보기",
-    review_settings="두 사람 확인 비율 변경",
+    get_review_settings="두 사람 확인 설정 보기",
+    review_settings="두 사람 확인 설정 변경",
     flag_expert="전문가 확인 요청",
     disagreements="두 사람의 의견이 다른 사진 조회",
     review_action="확인할 일의 항목 처리",
@@ -212,11 +212,11 @@ TITLES = dict(
     photo_facets="태그·촬영 정보별 사진 수",
     photo_selection_summary="고른 사진의 태그와 촬영 정보 확인",
     apply_photo_info="사진 태그·촬영 정보 지정",
-    list_snapshots="스냅샷 목록",
-    create_snapshot="스냅샷 만들기",
-    snapshot_detail="스냅샷과 지금 비교",
-    delete_snapshot="스냅샷 지우기",
-    export_snapshot="스냅샷 사진 목록 내려받기",
+    list_snapshots="저장한 시점 목록",
+    create_snapshot="자료 시점 저장",
+    snapshot_detail="저장한 시점과 지금 비교",
+    delete_snapshot="저장한 시점 지우기",
+    export_snapshot="저장한 시점 사진 목록 내려받기",
     assignable_people="사진을 맡을 수 있는 사람 조회",
     assign_photos="사진 맡기기",
     exclude_photos="사진 제외",
@@ -311,7 +311,7 @@ KEY_UNKNOWN = "회수 결과를 확인하지 못했습니다. 다시 요청하�
 PROJECT_UNCONFIRMED = "승인한 프로젝트의 상태와 이름을 확인하지 못해 변경하지 않았습니다. 프로젝트를 다시 확인한 뒤 요청하십시오."
 WEBHOOK_CHANGED = "통보 설정이나 전송 대기 내역이 바뀌었습니다. 수신 주소와 대기 건수를 확인한 뒤 다시 요청하십시오."
 WEBHOOK_DISABLED = "이 프로젝트의 통보(웹훅)는 이미 꺼져 있습니다. 설정을 변경하지 않았습니다."
-DECISION_UNREAD = "어느 판정을 사용할지 확인할 수 없습니다. 판정 기록을 다시 조회한 뒤 요청하십시오."
+DECISION_UNREAD = "어느 판정을 사용할지 확인할 수 없습니다. 결정 기록을 다시 조회한 뒤 요청하십시오."
 WEBHOOK_INVALID = "통보 주소를 저장하지 않았습니다. 인증 정보가 없는 HTTPS 수신 주소와 허용 목록을 확인하십시오."
 WEBHOOK_MISSING = "먼저 라인 연동에서 통보 주소와 서명 암호를 설정하십시오."
 GPU_CHANGED = "학습 GPU 설정이 바뀌어 저장하지 않았습니다. 관리 → GPU에서 현재 설정을 확인하십시오."

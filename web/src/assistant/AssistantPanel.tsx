@@ -315,7 +315,7 @@ export function AssistantPanel({
               className={run.removal.complete ? 'tl-card' : 'tl-card ending warn'}
               role={run.removal.complete ? 'status' : 'alert'}
             >
-              <h3>{L.removal.project(run.removal.project)}</h3>
+              <h3>{run.removal.name ? L.removal.project(run.removal.name) : L.unnamed.project}</h3>
               <p>
                 {run.removal.complete === null
                   ? L.removal.unknown

@@ -77,6 +77,33 @@ def entries(db):
             yield json.loads(raw)
 
 
+def quick(db, state, *, run=None, ids=()):
+    """The decision numbers of one inspection, or of ``ids``, whose last answer, or a second person's on it, came within one
+    second of the photo being on screen. Without a measurement (an API client, an earlier version) nothing is said."""
+    from .decision_records import FAST_MS
+
+    def fast(visible):
+        return type(visible) is int and visible < FAST_MS
+
+    db.create_function("pace_entry", 1, _read)
+    found, ids = set(), set(ids)
+    for identifier, raw in db.execute("""select id,coalesce(events, (select pace_entry(cast(body as blob))
+            from mes.decisions d where d.id is p.id)) from mes.review_pace p where """
+            + ("id in (select value from json_each(?))" if run is None else "id>? and id<?"),
+            (json.dumps(list(ids)),) if run is None else (run + "-", run + ".")):   # "." follows "-"
+        events = json.loads(raw)[1] if raw else []
+        if events and fast(events[-1][2]):
+            found.add(identifier)
+    for key, answer in (state.get("reviewResults") or {}).items():
+        identifier = key.split("/")[2] if key.startswith("second/inspection/") else None
+        # ``second/inspection/<decision number>/<revision>``: an agreement leaves no row in the history of the photo.
+        if (identifier and isinstance(answer, dict)
+                and answer.get("action") in ("agree", "disagree") and fast(answer.get("visibleMs"))
+                and (identifier in ids if run is None else identifier.rpartition("-")[0] == run)):
+            found.add(identifier)
+    return found
+
+
 def _populate(db):
     db.create_function("pace_entry", 1, _read)
     # The old report's filter, including non-UTF8, non-objects and damaged

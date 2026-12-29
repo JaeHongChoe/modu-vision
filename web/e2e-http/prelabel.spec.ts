@@ -44,10 +44,8 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
       `/projects/${id}/models/${modelId}/prelabel-calibration`,
     );
     expect(server.status).toBe('not_calibrated');
-    await expect(panel).toContainText('아직 사전 박스 기준을 계산하지 않았습니다');
-    await page
-      .getByRole('button', { name: '검증 사진으로 사전 박스 기준 계산', exact: true })
-      .click();
+    await expect(panel).toContainText('마치면 사전 박스를 만들 수 있습니다');
+    await page.getByRole('button', { name: '초안 정확도 맞추기', exact: true }).click();
     await expect(page.getByRole('progressbar')).toBeVisible();
     await expect(panel.getByText('다른 개수 선택')).toBeVisible({ timeout: 300_000 });
     await expect(startRecommended).toHaveCount(0);

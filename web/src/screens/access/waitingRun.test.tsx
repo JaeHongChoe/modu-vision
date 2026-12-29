@@ -85,7 +85,7 @@ describe.each(['담당자', '검사자'] as const)('%s의 검사 화면', (role)
   it('실시간 검사가 기다리면 제목과 표지도 검사하는 중이라고 말하지 않는다', () => {
     const html = page(role, run({ watch, waitsForFile }));
     expect(html).toContain('저장 대기');
-    for (const word of ['실시간으로 검사하는 중입니다', '지켜보는 중', '>검사 중<'])
+    for (const word of ['실시간으로 검사하는 중입니다', '받는 중', '>검사 중<'])
       expect(html).not.toContain(word);
   });
 

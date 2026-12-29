@@ -41,7 +41,9 @@ test('학습이 도중에 끝나면 학습 화면과 오늘 화면이 실패 시
   await expect(history.getByRole('heading', { name: '학습 기록' })).toBeVisible();
   await expect(history.locator('tbody tr').first()).toContainText('자동 학습');
   await expect(history.locator('tbody tr').first()).toContainText('실패');
-  await expect(history.getByRole('columnheader', { name: '걸린 시간 (분:초)' })).toBeVisible();
+  await expect(
+    history.getByRole('columnheader', { name: '학습에 걸린 시간, 준비 포함 (분:초)' }),
+  ).toBeVisible();
   await expect(history.locator('tbody tr').first().locator('td').nth(3)).toHaveText(/^\d+:\d\d$/);
   // 팀에서 시작한 사람의 표시 이름과 긴 로그인 아이디가 함께 와도 표 안에 모두 보인다.
   const wrap = history.locator('.table-wrap');
@@ -167,7 +169,7 @@ test('불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 �
   await capture(page, 'home-location');
 
   await page.goto('/p/recent-bracket/train?fake=fast,no-pretrained');
-  await expect(main.locator('.location-notice')).toBeVisible();
+  await expect(main.locator('.location-notice')).toHaveCount(1);
   await expect(main.getByText('사전 학습 없이 처음부터 학습합니다')).toBeVisible();
   await expect(
     main.getByText('승인된 사전 학습 파일이 서버에 없어 처음부터 학습합니다.', {
@@ -218,7 +220,7 @@ test('학습 시작 단추와 확인란은 안내가 얼마나 길어도 함께 
       ).toBe(true);
     }
   };
-  // 안내 하나가 창만큼 길 때: 안내가 몇 개든 시작 줄의 제자리는 창 아래다
+  // 안내 하나가 창만큼 길어도 시작 줄은 세 줄 바로 아래에 그대로 있다
   const stretch = async (height: number) => {
     await page.addStyleTag({ content: `#main .warn { min-height: ${height}px !important; }` });
     const below = await main
@@ -245,19 +247,12 @@ test('학습 시작 단추와 확인란은 안내가 얼마나 길어도 함께 
     await expect(main.locator('#designation-reason')).toBeInViewport();
     await expect(confirm).not.toBeChecked();
     await stretch(height);
+    await page.evaluate(() => window.scrollTo(0, 0));
     await reachable(start, confirm);
     await confirm.focus();
     await page.keyboard.press('Space');
     await expect(start).toBeEnabled();
     await reachable(start, confirm);
-    // 끝까지 내려도 안내의 마지막 줄이 막대 뒤에 남지 않는다
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    const [note, bar] = await Promise.all([
-      main.locator('.warn').last().boundingBox(),
-      main.locator('.train-acts').boundingBox(),
-    ]);
-    expect(note!.y + note!.height).toBeLessThanOrEqual(bar!.y);
-
     // 확인이 필요 없으면 단추만 있다
     await page.goto('/p/recent-bracket/train?fake=fast');
     await expect(start).toBeEnabled();
@@ -265,7 +260,9 @@ test('학습 시작 단추와 확인란은 안내가 얼마나 길어도 함께 
     await reachable(start);
     await capture(page, `train-start-${width}x${height}-plain`, false);
     await expect(main.getByRole('link', { name: '까닭과 해결 방법 보기' })).toHaveCount(0);
+    await main.locator('.train-details > summary').click();
     await stretch(height);
+    await page.evaluate(() => window.scrollTo(0, 0));
     await reachable(start);
   }
 });

@@ -487,7 +487,7 @@ export function createFakeAssistant(
       if (scenario === 'approvals') {
         const steps = [
           ['exclude_photos', '사진 제외', '학습에서 제외할 사진 3장'],
-          ['create_snapshot', '스냅샷 만들기', '현재 사진과 이름표로 스냅샷 1개를 만듭니다.'],
+          ['create_snapshot', '자료 시점 저장', '현재 사진과 이름표로 자료 시점 1개를 저장합니다.'],
         ] as const;
         for (const [tool, name, line] of steps) {
           const ok = await approve({

@@ -1,5 +1,5 @@
 import type { InspectionRow } from '../api/inspection';
-import { recheckReason } from './inspection';
+import { opinionsDiffer, recheckReason } from './inspection';
 
 /** 서버의 문장에서 사유를 말하는 첫 문장. 할 일을 적은 뒤의 문장은 '당시 판정' 줄에 그대로 있다. */
 const firstSentence = (text: string): string => text.trim().split(/(?<=다)\.(?:\s|$)/)[0]!;
@@ -18,5 +18,5 @@ export const returnedWithoutCause = (row: InspectionRow): boolean =>
   row.recordedVerdict === 'OK' &&
   !row.secondCheck &&
   row.reasonCode !== 'second_check_pending' &&
-  !row.returnedForDisagreement &&
+  !opinionsDiffer(row) &&
   returnedCause(row) === null;

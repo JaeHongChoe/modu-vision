@@ -128,13 +128,14 @@ export const assistantLocal = {
   formatSkipped: (count: number, reason = '지원하지 않는 형식입니다') =>
     `제외한 파일 중 ${num(count)}개는 ${reason}.`,
   removal: {
+    project: (name: string) => `프로젝트 ‘${name}’`,
     created: (stamp: string) => `프로젝트를 만든 시각 · ${stamp}`,
     noCreated: '프로젝트를 만든 시각이 기록되지 않았습니다.',
     missing: '삭제 범위를 확인할 수 없습니다. 거절한 뒤 프로젝트와 기록을 확인하십시오.',
     photos: (photos: number, excluded: number) =>
       `사진 ${num(photos)}장 · 제외한 사진 ${num(excluded)}장. 원본 파일과 이름표도 함께 삭제합니다.`,
     models: (models: number, snapshots: number) =>
-      `모델 ${num(models)}개와 평가 결과 · 스냅샷 ${num(snapshots)}개`,
+      `모델 ${num(models)}개와 평가 결과 · 저장한 시점 ${num(snapshots)}개`,
     originals: (n: number) => `사진 목록에는 없지만 모델 학습 기록에 보관한 원본 ${num(n)}장`,
     records: (inspections: number, decisions: number) =>
       `검사 ${num(inspections)}건(시험·보관 포함) · 결정 기록 ${num(decisions)}건`,
@@ -184,7 +185,10 @@ export const assistantLocal = {
     inspection: { name: '검사 결과', receive: () => '검사 결과 CSV 내려받기' },
     labels: { name: '이름표', receive: () => '이름표 ZIP 내려받기' },
     labelMe: { name: '영역 표시 LabelMe', receive: () => '영역 표시 LabelMe JSON 내려받기' },
-    snapshot: { name: '스냅샷 사진 목록', receive: () => '스냅샷 사진 목록 CSV 내려받기' },
+    snapshot: {
+      name: '저장한 시점 사진 목록',
+      receive: () => '저장한 시점 사진 목록 CSV 내려받기',
+    },
     unavailable:
       '이 프로젝트에서 내려받을 파일을 확인하지 못했습니다. 대상을 확인하고 다시 요청하십시오.',
     prepare: '단추를 누르면 현재 권한으로 파일을 받습니다. 도우미는 내용을 보지 않습니다.',
@@ -449,7 +453,7 @@ export const assistantLocal = {
     ],
     preview: '질문을 받은 사진',
     verify: '사진과 질문을 확인했습니다.',
-    ending: '검토 항목을 처리하지 않았습니다',
+    ending: '확인할 일의 항목을 처리하지 않았습니다',
     endingBody: '확인할 일 목록에서 항목과 맡은 사람을 다시 확인하십시오.',
     today: '오늘 열기',
   },
@@ -570,7 +574,8 @@ export const assistantLocal = {
     model: '이름을 확인할 수 없는 모델',
     run: '이름을 확인할 수 없는 검사',
     photo: '이름을 확인할 수 없는 사진',
-    snapshot: '이름을 확인할 수 없는 스냅샷',
+    snapshot: '이름을 확인할 수 없는 저장한 시점',
+    project: '이름을 확인할 수 없는 프로젝트',
     thing: '이름을 확인할 수 없는 항목',
   },
   prelabelMissing:

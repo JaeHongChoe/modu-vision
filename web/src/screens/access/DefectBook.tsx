@@ -720,7 +720,11 @@ export function DefectBookPanel({
       {book.classes.map((entry) => {
         const name = className(book.task, entry.cls);
         return (
-          <details key={entry.cls} className="db-panel-item" open={entry.cls === focus}>
+          <details
+            key={entry.cls}
+            className="db-panel-item"
+            open={entry.cls === focus || book.classes.length === 1}
+          >
             <summary>
               {name}
               {!entry.definition && !entry.references.length && (

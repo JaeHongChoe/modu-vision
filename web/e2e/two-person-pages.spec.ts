@@ -61,7 +61,9 @@ for (const viewport of sizes)
         };
       });
       await confirmKey(page, 'f');
-      await expect(page.locator('.review')).toContainText('서버에 연결하지 못했습니다.');
+      // 저장을 기다리지 않고 다음 사진을 열었으므로, 어느 사진의 답이 저장되지 않았는지 이름으로 말한다.
+      await expect(page.locator('.review')).toContainText('저장되지 않은 판정이 1장 있습니다');
+      await expect(page.locator('.review')).not.toContainText(`${no} · 불합격으로 기록했습니다`);
       await today(page);
       const notice = page.getByRole('status').filter({ hasText: '저장되지 않은 판정' });
       await expect(notice).toContainText('저장되지 않은 판정이 1장 있습니다');

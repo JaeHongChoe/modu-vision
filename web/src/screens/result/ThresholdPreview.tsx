@@ -4,6 +4,7 @@ import {
   useEvaluationCharts,
   useReviewThreshold,
   type EvaluationCharts,
+  type Mark,
   type Photo,
   type PreviewPhoto,
   type Project,
@@ -59,6 +60,9 @@ export function chartPhotos(charts: EvaluationCharts, ids: readonly (string | nu
   });
 }
 
+/** 기준 막대의 손잡이 폭 (evalcharts.css의 .tp-control) */
+const THUMB = 16;
+
 interface Opened {
   title: string;
   photos: Photo[];
@@ -66,7 +70,15 @@ interface Opened {
 }
 
 /** 열린 사진 묶음 (그림의 칸, 숫자, 표의 칸, 혼동 행렬의 칸이 함께 쓴다) */
-export function PhotoSet({ opened, onClose }: { opened: Opened | null; onClose: () => void }) {
+export function PhotoSet({
+  opened,
+  marksOf,
+  onClose,
+}: {
+  opened: Opened | null;
+  marksOf?: ((photoId: string) => Mark[]) | undefined;
+  onClose: () => void;
+}) {
   const [index, setIndex] = useState(0);
   useEffect(() => setIndex(0), [opened]);
   if (!opened || opened.photos.length === 0) return null;
@@ -77,6 +89,7 @@ export function PhotoSet({ opened, onClose }: { opened: Opened | null; onClose: 
       index={Math.min(index, opened.photos.length - 1)}
       onIndex={setIndex}
       onClose={onClose}
+      {...(marksOf && { marksOf: (photo: Photo) => marksOf(photo.id) })}
       caption={(p) => (
         <span className="vs">
           {opened.title}
@@ -98,11 +111,14 @@ export function ThresholdPreviewCard({
   partial = false,
   trainingRecord = false,
   decided,
+  marksOf,
 }: {
+  /** 아래 목록과 같은 불량 위치 표시 */
+  marksOf?: ((photoId: string) => Mark[]) | undefined;
   project: Project;
   trainingRecord?: boolean;
   testFacts?: ValidationFacts;
-  /** 판단 요약이 보이는 놓친 불량과 오분류 수. 여기에 불량이 남으면 카드를 접지 않는다. */
+  /** 판단 요약이 보이는 놓친 불량과 오분류 수. 여기에 불량이 남으면 접힌 제목이 알린다. */
   decided: DecidedMisses;
   /** 저장된 평가의 일부를 읽을 수 없다: 놓친 불량이 없다고 표시하지 않는다 */
   partial?: boolean;
@@ -170,6 +186,7 @@ export function ThresholdPreviewCard({
       preview={data.preview}
       testFacts={testFacts}
       incomplete={partial}
+      marksOf={marksOf}
     />
   );
   return data.preview.previousRegion ? (
@@ -184,11 +201,7 @@ export function ThresholdPreviewCard({
   );
 }
 
-/**
- * 확인할 것이 없는 판정 기준은 제목 한 줄로 접는다. 처음부터 펼쳐야 하는 카드는 접힘 자체를 두지 않는다.
- * 접힌 채 시작한 뒤 기준을 저장하거나 알릴 한계가 생기면 접힘을 없애고 다시 접지 않는다.
- * 그때도 저장하던 화면을 다시 만들지 않도록 감싼 요소는 남기고 제목만 뺀다.
- */
+/** 점수 분포와 기준은 접어 둔다. 놓친 불량은 화면 맨 위의 카드가 말한다. */
 function PreviewFold({
   incomplete,
   preview: p,
@@ -200,28 +213,11 @@ function PreviewFold({
   children: ReactNode;
   incomplete: boolean;
 }) {
-  const calm = !incomplete && canFoldPreview(p, decided);
-  const [started] = useState(calm);
-  const [folds, setFolds] = useState(calm);
-  const [open, setOpen] = useState(false);
-  if (folds && !calm) setFolds(false);
-  if (!started) return children;
-  const counts =
-    pointAt(p, p.currentThreshold)?.opened ?? countOutcomes(p, p.currentThreshold, false);
+  // 접힌 제목은 수를 되풀이하지 않는다. 검증에서 놓친 불량이나 재지 못한 것이 남았으면 그 사실을 알린다.
+  const check = incomplete || !canFoldPreview({ ...p, automaticPassHeld: false }, decided);
   return (
-    <details
-      className={folds ? 'adv detail-metrics' : undefined}
-      data-testid={folds ? 'threshold-fold' : undefined}
-      open={open || !folds}
-      onToggle={(e) => setOpen(e.currentTarget.open)}
-    >
-      <summary hidden={!folds}>
-        {M.foldTitle(
-          cutoff(p.currentThreshold),
-          measuredPreview(p, p.currentThreshold, counts).missed,
-          counts.defects,
-        )}
-      </summary>
+    <details className="adv" data-testid="threshold-fold">
+      <summary>{M.foldTitle(cutoff(p.currentThreshold), check)}</summary>
       {children}
     </details>
   );
@@ -234,7 +230,9 @@ function PreviewBody({
   preview: p,
   testFacts,
   incomplete,
+  marksOf,
 }: {
+  marksOf?: ((photoId: string) => Mark[]) | undefined;
   project: Project;
   charts: EvaluationCharts;
   trainingRecord: boolean;
@@ -251,6 +249,7 @@ function PreviewBody({
     failed: (e) => toast(e instanceof ApiError ? e.message : M.saveFailed),
   });
   const [t, setT] = useState(p.currentThreshold);
+  const [axis, setAxis] = useState<{ left: number; width: number } | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [confirm, setConfirm] = useState<'save' | 'reset' | null>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
@@ -633,6 +632,7 @@ function PreviewBody({
             photoCount(shown.missed, shown.limited),
             fmt(t),
           )}
+          onAxis={setAxis}
           onThreshold={(v) => setT(p.sweep[sweepIndex(p.sweep, v)]?.threshold ?? v)}
           onOpen={(photos, title) => show(title, photos)}
         />
@@ -662,6 +662,10 @@ function PreviewBody({
             min={domain.from}
             max={domain.to}
             step="any"
+            // 손잡이의 가운데가 그래프의 기준선과 같은 자리에 온다
+            style={
+              axis ? { marginLeft: axis.left - THUMB / 2, width: axis.width + THUMB } : undefined
+            }
             value={t}
             disabled={save.isPending}
             aria-valuetext={M.control.value(fmt(t))}
@@ -848,7 +852,7 @@ function PreviewBody({
           else if (confirm === 'save' && saveBlock(p, t, canManage) === null) submit(t);
         }}
       />
-      <PhotoSet opened={opened} onClose={() => setOpened(null)} />
+      <PhotoSet opened={opened} marksOf={marksOf} onClose={() => setOpened(null)} />
     </Card>
   );
 }

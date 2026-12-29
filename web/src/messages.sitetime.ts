@@ -21,5 +21,4 @@ export const siteTime = {
 /** 시각 옆에 시간대를 밝히는 말 */
 export const siteZoneNote = {
   short: () => `현장 시간대 · ${siteZone()}`,
-  sentence: () => `표시 시각은 현장 시간대(${siteZone()})를 따릅니다.`,
 } as const;

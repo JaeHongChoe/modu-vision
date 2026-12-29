@@ -2,21 +2,11 @@
    카드·표·알약·단추는 layout.css·start.css·buttons.css의 것을 쓰고, 여기에는 이 화면들의 배치와 사진 위 표시만 둔다.
    색은 토큰만 쓴다. 사진 위 표시는 테마와 무관한 --mark-* 색이고 먼저 표시는 점선, 내 표시는 실선이다. */
 
-.lq-page {
-  max-width: 1240px;
-  width: 100%;
-  margin-inline: auto;
-}
-
 /* --- 독립 표시 화면 ---
    이름표 화면(박스·마스크 편집기)처럼 본문 폭 제한을 풀고, 제목과 안내는 옆 칸에 두어 사진이 창 높이를 쓰게 한다. */
 main:has(> .lq-review) {
-  max-width: 2400px;
   padding-top: var(--s-3);
   padding-bottom: var(--s-3);
-}
-:root:has(main > .lq-review) .top-in {
-  max-width: 2400px;
 }
 main:has(> .lq-review) > .claim-bar {
   margin-bottom: var(--s-2);

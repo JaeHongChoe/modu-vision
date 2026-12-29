@@ -36,7 +36,7 @@ def test_the_review_screens_blind_sample_and_withdrawn_score_are_absent_from_the
 def test_irreversible_operations_name_their_loss():
     from backend.assistant.approval_loss import LOSS
 
-    assert "스냅샷" in LOSS["delete_snapshot"]
+    assert "시점" in LOSS["delete_snapshot"]
     assert LOSS["patch_project"] is None and LOSS["exclude_photos"] is None
     assert "사진" in LOSS["purge_excluded"] and "모델 파일" in LOSS["delete_model"]
     assert "키" in LOSS["revoke_inference_key"]

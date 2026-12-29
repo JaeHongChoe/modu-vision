@@ -603,7 +603,9 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           await expect.poll(() => new URL(member.url()).pathname).toBe(path);
           await expect(member.getByRole('heading', { name: /검사|묶음/ }).first()).toBeVisible();
           await expect(member.getByText('올린 사진 2장', { exact: true })).toBeVisible();
-          await expect(member.getByRole('button', { name: '← 검사 목록' })).toBeVisible();
+          await expect(
+            member.getByRole('button', { name: '검사 목록', exact: true }),
+          ).toBeVisible();
           if (row.reviewCount > 0)
             await expect(
               member.getByRole('button', { name: '확인 시작', exact: true }),
@@ -2310,7 +2312,7 @@ test('삭제 응답을 잃은 관리자는 본인이 승인한 삭제의 저장�
     await expect(page).toHaveURL(MAIN() + '/');
     await expect(
       panel.getByRole('status').filter({ hasText: '프로젝트를 삭제했습니다.' }),
-    ).toContainText(id);
+    ).toContainText('프로젝트 ‘삭제 확인 자료’');
     await expect(page.locator('#main')).not.toContainText('삭제 확인 자료');
     expect(calls).toBe(1);
   } finally {
@@ -2396,7 +2398,7 @@ test('담당자가 기록 변경 뒤 다시 승인하면 삭제 결과만 받고
     await expect(member).toHaveURL(MAIN() + '/');
     await expect(
       panel.getByRole('status').filter({ hasText: '프로젝트를 삭제했습니다.' }),
-    ).toContainText(id);
+    ).toContainText('프로젝트 ‘정정한 프로젝트 이름’');
     await expect(panel).not.toContainText('이 기록을 열 수 없습니다');
     await expect(panel.locator('[data-approval]')).toHaveCount(0);
     await expect(member.locator('#main')).not.toContainText('정정한 프로젝트 이름');

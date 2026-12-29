@@ -6,7 +6,8 @@ import { designate } from './designate';
 // 학습 자료 준비와 원본 확인 실패, 기존 원본 옮기기, 맡은 확인과 넘겨받기, 두 사람 확인의 지금 비율,
 // 작은 결함용 타일, 허용량과 통보 주소 거절. 가짜 어댑터 위에서 돈다 (장면은 ?record=).
 
-const usebar = (page: Page) => page.locator('.usebar');
+const records = (page: Page) =>
+  page.locator('details', { has: page.locator('.model-record') }).last();
 
 test('샘플로 시작: 첫 화면이 시간을 말하고, 사진 → 학습 → 결과까지 다음 할 일을 하나씩 안내한다', async ({
   page,
@@ -19,10 +20,8 @@ test('샘플로 시작: 첫 화면이 시간을 말하고, 사진 → 학습 →
   await line.getByRole('button', { name: '샘플로 시작' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
   await expect(page.locator('.quiet-line')).toContainText('샘플 사진입니다.');
-  // 다음 할 일은 머리 안내에서 한 번만 말한다
-  await expect(page.locator('.data-screen p.lead')).toHaveText(
-    '이름표가 틀리면 사진을 선택해 옮기십시오. 크게 보기에서는 숫자 키로 옮길 수 있습니다. 정리가 끝나면 ‘다음: 학습’을 누르십시오.',
-  );
+  // 이름표가 모두 있는 사진 화면에는 제목 아래 설명을 두지 않는다
+  await expect(page.locator('.data-screen p.lead')).toHaveCount(0);
   await expect(page.locator('.quiet-line')).not.toContainText('다음: 학습');
   await expect(page.locator('.quiet-line')).not.toContainText('30초에서 몇 분');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
@@ -79,15 +78,15 @@ test('학습 중에도 사진을 고칠 수 있고, 고친 장수는 다음 학�
   await expect(page.getByText('이전에 시작한 후보 시험입니다.')).toHaveCount(0);
   await page.getByRole('button', { name: '새 모델 결과 보기' }).click();
   await expect(page).toHaveURL(/\/result\/model\//);
-  const line = page.locator('.result-model-line');
+  const line = page.locator('.result-title');
   await expect(line).toContainText('운영 모델이 아닙니다');
   await designate(page, line.getByRole('button', { name: '운영 모델로 지정…' }));
   await expect(line).toContainText('운영 중');
   await line.getByRole('link', { name: '운영 모델 결과 보기' }).click();
-  await expect(usebar(page)).toContainText('학습할 때 고정한 사진과 이름표로 낸 값입니다', {
+  await expect(records(page)).toContainText('학습할 때 고정한 사진과 이름표로 낸 값입니다', {
     timeout: 30_000,
   });
-  await expect(usebar(page)).toContainText('사진 4장의 이름표나 파일이 바뀌었습니다', {
+  await expect(records(page)).toContainText('사진 4장의 이름표나 파일이 바뀌었습니다', {
     timeout: 30_000,
   });
 });
@@ -96,9 +95,9 @@ test('현재 기준으로 다시 평가: 처음 결과는 그대로 두고 기�
   page,
 }) => {
   await page.goto('/p/recent-screw/result?fake=fast&record=changed,slow-eval');
-  const bar = usebar(page);
+  const bar = records(page);
   await expect(bar).toContainText('그 뒤 사진 3장의 이름표나 파일이 바뀌었습니다');
-  await bar.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
+  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
   await bar.getByRole('button', { name: '현재 기준으로 다시 평가' }).click();
   await expect(
     bar.getByRole('status').filter({ hasText: '평가 순서를 기다리는 중' }),
@@ -112,21 +111,21 @@ test('현재 기준으로 다시 평가: 처음 결과는 그대로 두고 기�
   await expect(history.getByRole('row').nth(1)).toContainText('6 / 7장');
   await expect(history.getByRole('row').nth(1)).toContainText('뺀 사진: 파일이 바뀜 1');
   // 학습 당시 숫자(제목)는 바뀌지 않는다
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(
+  await expect(page.locator('.result-figures .lead')).toContainText(
     '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
   );
 });
 
 test('기록 없는 이전 모델은 그렇다고 말하고 다시 평가 단추가 없다', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast&record=legacy');
-  await expect(usebar(page)).toContainText('학습 자료 기록이 없는 이전 모델입니다');
-  await expect(usebar(page).getByRole('button', { name: '현재 기준으로 다시 평가' })).toHaveCount(
+  await expect(records(page)).toContainText('학습 자료 기록이 없는 이전 모델입니다');
+  await expect(records(page).getByRole('button', { name: '현재 기준으로 다시 평가' })).toHaveCount(
     0,
   );
   await page.goto('/p/recent-screw/operate/model?fake=fast&record=legacy');
-  await expect(
-    page.getByRole('table', { name: '완료한 모델' }).getByText('자료 기록 없음'),
-  ).toHaveCount(2);
+  const models = page.getByRole('table', { name: '완료한 모델' });
+  await models.getByRole('button', { name: '평가·설정 보기' }).first().click();
+  await expect(models.locator('.recorded').getByText('자료 기록 없음')).toBeVisible();
 });
 
 async function compareTwo(page: Page, scene: string, project = 'recent-screw') {

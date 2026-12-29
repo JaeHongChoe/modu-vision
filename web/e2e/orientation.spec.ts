@@ -74,6 +74,9 @@ test('모델 목록: 검사 성능이 아닌 평가의 수치는 장수만 남�
   await page.goto('/p/recent-screw/operate/model?fake=fast&record=turned-photos');
   const main = page.locator('#main');
   await expect(main.getByText(/다시 평가 필요/).first()).toBeVisible();
+  await expect(main.locator('.model-table .miss')).toHaveCount(0);
+  await main.getByRole('button', { name: '평가·설정 보기' }).first().click();
+  await expect(main.locator('.recorded')).toBeVisible();
   await expect(
     main.locator('.metric-line').filter({ hasText: /(놓친 불량|정답|오분류) \d/ }),
   ).toHaveCount(0);
@@ -86,7 +89,6 @@ for (const scene of ['turned-checking', 'turned-learned', 'turned-photos']) {
     await page.goto(`/p/recent-screw/result?fake=fast&record=${scene}`);
     const evidence = page.locator('.pass-evidence').first();
     await expect(page.getByTestId('evaluation-orientation')).toBeVisible();
-    await expect(evidence.getByTestId('routing-forecast')).toBeVisible();
     if (scene !== 'turned-learned')
       await expect(page.getByTestId('threshold-preview')).toContainText(
         /방향 확인 중|다시 평가 필요/,
@@ -94,6 +96,7 @@ for (const scene of ['turned-checking', 'turned-learned', 'turned-photos']) {
     await expect(evidence).not.toContainText('자동 합격이 열립니다');
     await expect(evidence.getByTestId('pass-progress-line')).toHaveCount(0);
     await evidence.getByRole('button', { name: /근거 보기/ }).click();
+    await expect(evidence.getByTestId('routing-forecast')).toBeVisible();
     await expect(evidence).toContainText(/방향 확인 중|새로 학습할 때까지|다시 평가 필요/);
     await expect(evidence.locator('.routing-missing')).toHaveCount(0);
     await expect(evidence.getByTestId('pass-progress')).toHaveCount(0);
@@ -114,6 +117,8 @@ test('평가 사진이나 확정한 이름표가 달라지면 결과와 목록�
   );
   await page.goto('/p/recent-screw/operate/model?fake=fast&record=changed-inputs');
   await expect(page.locator('#main').getByText('다시 평가 필요').first()).toBeVisible();
+  await page.getByRole('button', { name: '평가·설정 보기' }).first().click();
+  await expect(page.locator('.recorded')).toBeVisible();
   await expect(
     page.locator('#main .metric-line').filter({ hasText: /(놓친 불량|정답|오분류) \d/ }),
   ).toHaveCount(0);
@@ -129,6 +134,7 @@ test('평가 도중 모델을 교체하면 수치 대신 저장하지 않은 이
 
 test('모델 목록은 방향 확인 중에도 이전 평가에서 놓친 불량을 알린다', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/model?fake=fast&record=turned-checking');
+  await page.getByRole('button', { name: '평가·설정 보기' }).first().click();
   const lines = page.locator('#main .metric-line');
   await expect(lines.filter({ hasText: '방향 확인 중' }).first()).toBeVisible();
   const earlier = lines.filter({ hasText: '이전 평가 · 시험 4장 · 놓친 불량 2장' }).first();

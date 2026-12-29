@@ -49,7 +49,7 @@ test('사람에게 보낸 라인 사진을 다시 열고 확정한 사진만 이
     page
       .getByRole('row')
       .filter({ hasText: name })
-      .getByRole('button', { name: /상세 보기|수정 이력 보기/ });
+      .getByRole('button', { name: /상세 보기|이력 보기/ });
   for (const name of ['line-timeout.png', 'line-reject.png', 'line-pass.png']) {
     await details(name).click();
     await loaded(page, `${name} 라인 사진`);

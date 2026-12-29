@@ -1,3 +1,5 @@
+import { inputState } from '../../messages.inputState';
+import { useSilentInputs } from './useSilentInputs';
 import { useState } from 'react';
 import {
   ApiError,
@@ -23,6 +25,7 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
   const cancel = useCancelInspection(projectId);
   const folders = useInspectionFolders(projectId);
   const [confirm, setConfirm] = useState(false);
+  const silent = useSilentInputs(projectId, run.state === 'running').has(run.id);
   const watch = run.watch;
   if (!watch) return null;
   const paused = run.state === 'paused';
@@ -39,7 +42,7 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
       <div className="run-head">
         <h2 id="watch-title" className="h3">
           {L.live.title}{' '}
-          <Pill tone={interrupted ? 'bad' : paused || stopping || waits ? 'warn' : 'ok'}>
+          <Pill tone={interrupted ? 'bad' : paused || stopping || waits || silent ? 'warn' : 'ok'}>
             {interrupted
               ? L.live.interrupted
               : stopping
@@ -48,7 +51,9 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
                   ? L.live.paused
                   : waits
                     ? runStateText(run)
-                    : L.live.watching}
+                    : silent
+                      ? inputState.silent
+                      : L.live.watching}
           </Pill>
         </h2>
         <div className="row">

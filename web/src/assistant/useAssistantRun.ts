@@ -9,7 +9,7 @@ import { assistantLocal as L } from '../messages.assistantLocal';
 import { assistant as M } from '../messages';
 import { userIsBusy, watchActivity } from './activity';
 import { forgetOthers, readStored, waitingCards, writeStored } from './remembered';
-import { savedRemoval } from './removal';
+import { savedRemoval, removedName } from './removal';
 import { useAssistantApi } from './context';
 import { useAccount } from '../screens/TeamSession';
 import { attachmentDenied } from './useAttachment';
@@ -75,7 +75,8 @@ export interface RunControls {
   unavailable: boolean;
   checkingRemoval: boolean;
   checkingDecision?: string;
-  removal: { project: string; complete: boolean | null } | null;
+  /** 삭제한 프로젝트. 이름은 승인 카드가 보여 준 그대로이며, 카드를 받지 못했으면 없다. */
+  removal: { name: string | null; complete: boolean | null } | null;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -193,13 +194,14 @@ export function useAssistantRun(project: string | undefined, connection?: string
       ])
         void qc.invalidateQueries({ queryKey });
       if (viewRef.current?.id !== id) return;
+      const name = removedName(viewRef.current.timeline.items);
       removalAttempt.current = null;
       followRef.current = false;
       commit(null);
       setAttached(null);
       setLost(false);
       setUnavailable(false);
-      setRemoval({ project: target, complete });
+      setRemoval({ name, complete });
       if (projectRef.current === target) {
         returningHome.current = true;
         navigateRef.current('/', { replace: true });

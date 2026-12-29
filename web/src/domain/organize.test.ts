@@ -54,7 +54,7 @@ describe('자료 정리 조건', () => {
     });
   });
 
-  it('스냅샷의 태그와 촬영 정보 변경 조건을 다시 연 뒤에도 지킨다', () => {
+  it('저장한 시점의 태그와 촬영 정보 변경 조건을 다시 연 뒤에도 지킨다', () => {
     const next = { ...EMPTY_FILTER, snapshot: 's_1', scope: 'infoChanged' as const };
     const params = writeParams(new URLSearchParams(), next);
     expect(filterFromParams(params)).toEqual(next);

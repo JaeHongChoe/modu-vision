@@ -45,7 +45,7 @@ import { storageWarning } from '../api/storageWarning';
 import { ReadFailure, StorageLink } from './StorageReadNotice';
 import { helpPath } from './help/manual';
 import { setupKeys } from '../api/setupHooks';
-import { PageHeading } from '../components/PageHeading';
+import { PageHead } from '../components/PageHeading';
 import { usePageTitle } from '../usePageTitle';
 import { sso as S } from '../messages.notify';
 import {
@@ -55,7 +55,9 @@ import {
   userList as U,
 } from '../messages.team';
 import { admin as A } from '../messages.admin';
-import { stopUser as Stop } from '../messages.signin';
+import { stopUser as Stop, userForm as UF } from '../messages.signin';
+import { formatDateTime } from '../domain/format';
+import { useApi } from '../api/context';
 import { ConfirmDialog } from '../components/Dialogs';
 import { NewUserForm } from './admin/UsersNewForm';
 import { DisplayNameForm } from './admin/AccountNames';
@@ -98,22 +100,33 @@ export const useAccount = (): User | null => useContext(Context);
 const People = createContext<Record<string, string> | undefined>(undefined);
 const peopleKey = ['session-people'];
 
-/** 기록에 남은 사용자 이름을 화면에 보일 이름으로. 표시 이름이 있으면 "표시 이름 (아이디)" */
+/**
+ * 기록에 남은 사용자 이름을 화면에 보일 이름으로. 표시 이름만 보이고, 같은 이름을 쓰는 사람이 또 있을 때와
+ * `withId`(사용자 관리와 기록)에서만 로그인 아이디를 괄호로 붙인다.
+ */
 export function personLabel(
   username: string | null | undefined,
   people: Record<string, string> | undefined,
+  withId = false,
 ): string {
   // 로그인 없는 단일 사용자 구성은 서버가 'process-token'으로 기록한다. 내부 이름 대신 화면 용어로 보인다.
   // 서버가 스스로 한 일은 'server'로 남는다. 이전 버전에서 같은 아이디로 만든 계정이 있으면 그 사람의 이름을 보인다.
   if (username === 'server' && !(people && Object.hasOwn(people, username))) return U.serverAction;
   if (username === 'process-token') return operation.history.localOperator;
   const display = username && people && Object.hasOwn(people, username) ? people[username] : null;
-  return display && display !== username ? `${display} (${username})` : (username ?? '');
+  if (!display || display === username) return username ?? '';
+  const shared =
+    withId ||
+    Object.entries(people!).some(
+      ([id, name]) => id !== username && (name.trim() || id) === display.trim(),
+    );
+  return shared ? `${display} (${username})` : display;
 }
 
-export function usePersonName() {
+/** `withId`: 누구였는지 나중에 따지는 기록에서는 로그인 아이디를 늘 함께 보인다. */
+export function usePersonName(withId = false) {
   const people = useContext(People);
-  return (username: string | null | undefined) => personLabel(username, people);
+  return (username: string | null | undefined) => personLabel(username, people, withId);
 }
 
 function PeopleProvider({ children }: { children: ReactNode }) {
@@ -710,6 +723,7 @@ const nameOf = (user: User) =>
   personLabel(
     user.username,
     user.display_name ? { [user.username]: user.display_name } : undefined,
+    true,
   );
 
 export function UsersScreen() {
@@ -728,8 +742,20 @@ export function UsersScreen() {
     setErrors((previous) => (previous[id] ? { ...previous, [id]: undefined } : previous));
   }
   const [draft, setDraft] = useState(0);
+  // 양식은 처음 열 때 만들고, 닫아도 입력한 내용을 지우지 않는다.
+  const [form, setForm] = useState<'unopened' | 'open' | 'closed'>('unopened');
+  const [managed, setManaged] = useState<ReadonlySet<string>>(new Set());
   const [unlinking, setUnlinking] = useState<User | null>(null);
   const [stopping, setStopping] = useState<User | null>(null);
+  const site = useApi().site;
+  const held = useQuery({
+    queryKey: ['held-work', stopping?.id],
+    queryFn: () => (site as NonNullable<typeof site>).getHeldWork(stopping?.id ?? ''),
+    enabled: stopping !== null && Boolean(site),
+    retry: false,
+    gcTime: 0,
+    staleTime: 0,
+  });
   const [handover, setHandover] = useState<HandoverPassword | null>(null);
   const busy = saving || !directory.isSuccess || directory.isFetching;
   const blocked = busy || !!message?.review;
@@ -856,8 +882,7 @@ export function UsersScreen() {
   if (!actor?.administrator)
     return (
       <section className="screen">
-        <PageHeading>{M.users}</PageHeading>
-        <p className="lead">{M.forbidden}</p>
+        <PageHead title={M.users} lead={M.forbidden} />
         <div>
           <Link className="btn primary" to="/">
             {adminMessages.home}
@@ -870,32 +895,18 @@ export function UsersScreen() {
       className="screen team-account"
       onInput={() => setMessage((current) => (current?.review ? current : null))}
     >
-      <div>
-        <p className="eyebrow">{A.title}</p>
-        <PageHeading>{M.users}</PageHeading>
-        <p className="lead">{M.usersLead}</p>
+      <div className="row between">
+        <PageHead above={A.title} title={M.users} />
+        <Button
+          variant={form === 'open' ? 'default' : 'primary'}
+          aria-expanded={form === 'open'}
+          aria-controls={form === 'unopened' ? undefined : 'new-user-form'}
+          onClick={() => setForm(form === 'open' ? 'closed' : 'open')}
+        >
+          {form === 'open' ? UF.close : M.add}
+        </Button>
       </div>
       {directory.isPending && <p role="status">{U.loading}</p>}
-      {directory.isSuccess && (
-        <div className="row between small">
-          <span>
-            <b>{SA.title}</b> ·{' '}
-            {sso
-              ? SA.provider(sso.name) + ' · ' + SA[sso.newAccounts]
-              : sso === null
-                ? SA.inactive
-                : SA.settingsUnknown}
-          </span>
-          <a
-            className="link"
-            target="_blank"
-            rel="noopener"
-            href={helpPath('administrator', '사내-계정-로그인')}
-          >
-            {SA.help}
-          </a>
-        </div>
-      )}
       {(directory.isError ||
         saving ||
         directory.isRefetching ||
@@ -925,27 +936,31 @@ export function UsersScreen() {
           )}
         </div>
       )}
-      <NewUserForm
-        key={draft}
-        users={all}
-        disabled={blocked}
-        onClear={() => {
-          setDraft((previous) => previous + 1);
-          setMessage(null);
-        }}
-        onSaving={(active) => {
-          setSaving(active);
-          if (active) setMessage(null);
-        }}
-        onDone={async ({ created, handover: added, ...result }) => {
-          setMessage(result);
-          if (added) setHandover(added);
-          if (created) {
-            setFilter('');
-            await afterWrite();
-          }
-        }}
-      />
+      {form !== 'unopened' && (
+        <div id="new-user-form" hidden={form === 'closed'}>
+          <NewUserForm
+            key={draft}
+            users={all}
+            disabled={blocked}
+            onClear={() => {
+              setDraft((previous) => previous + 1);
+              setMessage(null);
+            }}
+            onSaving={(active) => {
+              setSaving(active);
+              if (active) setMessage(null);
+            }}
+            onDone={async ({ created, handover: added, ...result }) => {
+              setMessage(result);
+              if (added) setHandover(added);
+              if (created) {
+                setFilter('');
+                await afterWrite();
+              }
+            }}
+          />
+        </div>
+      )}
       {ssoName && all.some((u) => u.sso_pending && !!u.disabled) && (
         <p className="small muted">{S.pendingNote}</p>
       )}
@@ -993,117 +1008,167 @@ export function UsersScreen() {
                   <th scope="col" className="cell-fit">
                     {M.colState}
                   </th>
-                  <th scope="col">{M.colActions}</th>
+                  <th scope="col" className="team-user-manage">
+                    {M.colActions}
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((u) => (
-                  <tr key={u.id} onInput={() => clearRow(u.id)}>
-                    <th scope="row" className="team-user-name">
-                      <div className="team-user-line" title={u.display_name ?? u.username}>
-                        {u.display_name ?? u.username}
-                      </div>
-                      {u.display_name && u.display_name !== u.username && (
-                        <div className="small muted team-user-line" title={u.username}>
-                          {u.username}
+                {rows.map((u) => {
+                  const open = managed.has(u.id);
+                  return (
+                    <tr key={u.id} onInput={() => clearRow(u.id)}>
+                      <th scope="row" className="team-user-name">
+                        <div className="team-user-line" title={u.display_name ?? u.username}>
+                          {u.display_name ?? u.username}
                         </div>
-                      )}
-                    </th>
-                    <td className="cell-fit">{u.administrator ? M.roleAdmin : M.roleMember}</td>
-                    {showMethods && (
-                      <td className="cell-fit">
-                        <div
-                          className="team-user-line"
-                          title={signInMethod(u, ssoName ?? SA.title)}
-                        >
-                          {signInMethod(u, ssoName ?? SA.title)}
-                        </div>
-                        {u.sso_linked && (
-                          <div
-                            className="small muted sso-identity team-user-line"
-                            title={u.sso_identity ?? undefined}
-                          >
-                            {u.sso_identity ? SA.identity(u.sso_identity) : SA.identityUnknown}
+                        {u.display_name && u.display_name !== u.username && (
+                          <div className="small muted team-user-line" title={u.username}>
+                            {u.username}
                           </div>
                         )}
-                      </td>
-                    )}
-                    <td className={u.disabled ? 'team-user-state muted' : 'team-user-state'}>
-                      {u.sso_pending && !u.disabled ? (
-                        <>
-                          <div>{SA.enabled}</div>
-                          <div className="small warn">{SA.pending}</div>
-                          {u.password_change_required && (
-                            <div className="small">{M.stateTemporary}</div>
+                      </th>
+                      <td className="cell-fit">{u.administrator ? M.roleAdmin : M.roleMember}</td>
+                      {showMethods && (
+                        <td className="cell-fit">
+                          <div
+                            className="team-user-line"
+                            title={signInMethod(u, ssoName ?? SA.title)}
+                          >
+                            {signInMethod(u, ssoName ?? SA.title)}
+                          </div>
+                          {u.sso_linked && (
+                            <div
+                              className="small muted sso-identity team-user-line"
+                              title={u.sso_identity ?? undefined}
+                            >
+                              {u.sso_identity ? SA.identity(u.sso_identity) : SA.identityUnknown}
+                            </div>
                           )}
-                        </>
-                      ) : u.sso_pending ? (
-                        S.statePending
-                      ) : u.disabled ? (
-                        M.stateDisabled
-                      ) : u.password_login === false && !u.sso_linked ? (
-                        SA.resetRequired
-                      ) : u.password_change_required ? (
-                        M.stateTemporary
-                      ) : (
-                        M.stateActive
+                        </td>
                       )}
-                    </td>
-                    <td>
-                      {errors[u.id] && (
-                        <p className="form-error" role="alert">
-                          {errors[u.id]}
-                        </p>
-                      )}
-                      {reviewRow === u && <div className="team-user-update">{result}</div>}
-                      <fieldset className="row user-actions" disabled={blocked}>
-                        <DisplayNameForm
-                          user={u}
-                          onSave={(seen, display_name, onChanged) =>
-                            save(seen, { kind: 'rename', display_name }, onChanged)
-                          }
-                        />
-                        <ResetPassword
-                          blocked={blocked}
-                          user={u}
-                          own={u.id === actor.id}
-                          onSave={(password) => save(u, { kind: 'reset', password })}
-                        />
-                      </fieldset>
-                      <fieldset className="row user-actions account-access" disabled={blocked}>
-                        {u.id !== actor.id && u.sso_pending && (
+                      <td className={u.disabled ? 'team-user-state muted' : 'team-user-state'}>
+                        {u.sso_pending && !u.disabled ? (
+                          <>
+                            <div>{SA.enabled}</div>
+                            <div className="small warn">{SA.pending}</div>
+                            {u.password_change_required && (
+                              <div className="small">{M.stateTemporary}</div>
+                            )}
+                          </>
+                        ) : u.sso_pending ? (
+                          S.statePending
+                        ) : u.disabled ? (
+                          M.stateDisabled
+                        ) : u.password_login === false && !u.sso_linked ? (
+                          SA.resetRequired
+                        ) : u.password_change_required ? (
+                          M.stateTemporary
+                        ) : (
+                          M.stateActive
+                        )}
+                      </td>
+                      <td>
+                        {errors[u.id] && (
+                          <p className="form-error" role="alert">
+                            {errors[u.id]}
+                          </p>
+                        )}
+                        {reviewRow === u && <div className="team-user-update">{result}</div>}
+                        <div className="row">
                           <Button
                             size="sm"
-                            onClick={() => void save(u, { kind: 'access', disabled: false })}
+                            aria-expanded={open}
+                            aria-label={UF.manageFor(nameOf(u))}
+                            onClick={() =>
+                              setManaged((previous) => {
+                                const next = new Set(previous);
+                                if (!next.delete(u.id)) next.add(u.id);
+                                return next;
+                              })
+                            }
                           >
-                            {S.approve}
+                            {M.colActions}
                           </Button>
+                          {u.id !== actor.id && u.sso_pending && (
+                            <Button
+                              size="sm"
+                              disabled={blocked}
+                              onClick={() => void save(u, { kind: 'access', disabled: false })}
+                            >
+                              {S.approve}
+                            </Button>
+                          )}
+                        </div>
+                        {open && (
+                          <>
+                            <fieldset className="row user-actions" disabled={blocked}>
+                              <DisplayNameForm
+                                user={u}
+                                onSave={(seen, display_name, onChanged) =>
+                                  save(seen, { kind: 'rename', display_name }, onChanged)
+                                }
+                              />
+                              <ResetPassword
+                                blocked={blocked}
+                                user={u}
+                                own={u.id === actor.id}
+                                onSave={(password) => save(u, { kind: 'reset', password })}
+                              />
+                            </fieldset>
+                            <fieldset
+                              className="row user-actions account-access"
+                              disabled={blocked}
+                            >
+                              {u.id !== actor.id && (!u.sso_pending || !u.disabled) && (
+                                <Button
+                                  size="sm"
+                                  variant={u.disabled ? 'default' : 'danger'}
+                                  onClick={() => {
+                                    if (u.disabled)
+                                      void save(u, { kind: 'access', disabled: false });
+                                    else setStopping(u);
+                                  }}
+                                >
+                                  {u.disabled ? M.enable : M.disable}
+                                </Button>
+                              )}
+                              {ssoName && u.sso_linked && (
+                                <Button size="sm" variant="ghost" onClick={() => setUnlinking(u)}>
+                                  {S.unlink(ssoName)}
+                                </Button>
+                              )}
+                            </fieldset>
+                          </>
                         )}
-                        {u.id !== actor.id && (!u.sso_pending || !u.disabled) && (
-                          <Button
-                            size="sm"
-                            variant={u.disabled ? 'default' : 'danger'}
-                            onClick={() => {
-                              if (u.disabled) void save(u, { kind: 'access', disabled: false });
-                              else setStopping(u);
-                            }}
-                          >
-                            {u.disabled ? M.enable : M.disable}
-                          </Button>
-                        )}
-                        {ssoName && u.sso_linked && (
-                          <Button size="sm" variant="ghost" onClick={() => setUnlinking(u)}>
-                            {S.unlink(ssoName)}
-                          </Button>
-                        )}
-                      </fieldset>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </fieldset>
         </>
+      )}
+      {directory.isSuccess && (
+        <div className="row between small">
+          <span>
+            <b>{SA.title}</b> ·{' '}
+            {sso
+              ? SA.provider(sso.name) + ' · ' + SA[sso.newAccounts]
+              : sso === null
+                ? SA.inactive
+                : SA.settingsUnknown}
+          </span>
+          <a
+            className="link"
+            target="_blank"
+            rel="noopener"
+            href={helpPath('administrator', '사내-계정-로그인')}
+          >
+            {SA.help}
+          </a>
+        </div>
       )}
       {!blocked && (
         <ConfirmDialog
@@ -1115,7 +1180,13 @@ export function UsersScreen() {
           body={
             <>
               <span className="team-stop-line">{Stop.effect}</span>
-              <span className="team-stop-line">{Stop.claims}</span>
+              <span className="team-stop-line" aria-live="polite">
+                {held.isError
+                  ? Stop.heldUnknown + ' ' + Stop.claims
+                  : !held.data
+                    ? Stop.heldReading
+                    : Stop.held(held.data, formatDateTime(held.data.freeAt))}
+              </span>
             </>
           }
           keepLabel={Stop.keep}

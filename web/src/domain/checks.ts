@@ -6,6 +6,7 @@ import type {
   Project,
 } from '../api/types';
 import { checks as M, errors } from '../messages';
+import { weak } from '../messages.weak';
 import {
   ambiguousLabel,
   boxCountsByClass,
@@ -16,7 +17,8 @@ import {
 } from './dataset';
 
 export const MIN_PHOTOS_TO_BUILD = 5;
-export const RECOMMENDED_PHOTOS = 20;
+/** 이름표마다 권하는 사진 수. 학습 화면의 안내와 같은 수이다. */
+export const RECOMMENDED_PHOTOS = weak.fewPhotos.enough;
 export const MIN_REVIEWED_PHOTOS = 10;
 export const RECOMMENDED_BOXES = 15;
 /** 가장 많은 이름표가 가장 적은 이름표의 이 배수 이상이면 불균형으로 알린다. */

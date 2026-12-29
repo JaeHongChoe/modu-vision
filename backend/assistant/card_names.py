@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 PHOTO, MODEL, RUN, JOB, RECORD, SNAPSHOT, PROJECT, PERSON, KEY, ITEM = (
-    "사진", "모델", "검사", "작업", "판정 기록", "스냅샷", "프로젝트", "사용자", "라인 키", "검토 항목")
+    "사진", "모델", "검사", "작업", "결정 기록", "저장한 시점", "프로젝트", "사용자", "라인 키", "항목")
 KINDS = {
     **dict.fromkeys(("photo_id", "photoId", "ids", "photoIds", "referencePhotoId", "highPhotoId", "lowPhotoId", "donorId"), PHOTO),
     **dict.fromkeys(("model_id", "modelId", "transcriptModelId", "models", "leftOut"), MODEL),

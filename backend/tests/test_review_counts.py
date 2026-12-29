@@ -53,6 +53,12 @@ def test_trends_use_the_same_rates():
     assert (shown["yieldRate"], shown["reviewRate"]) == (out["yieldRate"], out["reviewRate"])
 
 
+def test_there_is_no_yield_while_a_pass_candidate_waits():
+    shown = operation_trends.counts({"total": 5, "fail": 2, "pending": 3, "routed": 3, "held_open": 2})
+    assert (shown["candidates"], shown["yieldRate"], shown["reviewRate"]) == (2, None, 3 / 5)
+    assert operation_trends.counts({"total": 5, "fail": 2, "pending": 3, "routed": 3})["yieldRate"] == 0
+
+
 def test_the_forecast_and_the_opened_estimate_count_with_one_function():
     assert routing_forecast.routed_counts is review_counts.routed_counts is pass_progress.routed_counts
 

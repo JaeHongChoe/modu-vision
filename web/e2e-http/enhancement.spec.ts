@@ -110,13 +110,14 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
   await expect(run).toBeFocused();
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`/p/${id}/operate/model`);
-  await expect(page.getByText('별도 시험 사진 8장 · 시험 기록 없음')).toHaveCount(2);
   const numbers = page.locator('.model-table .model-fact').filter({ hasText: /번호 \w{6}/ });
   await expect(numbers).toHaveCount(2);
+  await page.getByRole('button', { name: '평가·설정 보기' }).first().click();
+  await expect(page.getByText('별도 시험 사진 8장 · 시험 기록 없음')).toBeVisible();
   const counts = page
     .locator('.model-table .metric-part')
     .filter({ hasText: '별도 시험 사진 8장' });
-  await expect(counts).toHaveCount(2);
+  await expect(counts).toHaveCount(1);
   for (const fact of await numbers.or(counts).all()) {
     expect(
       await fact.evaluate((el) => {
@@ -910,7 +911,7 @@ test('사진 복원 프로젝트: 시작에서 만들고 기준 사진과 합성
   const file = page.waitForEvent('download');
   await page.getByRole('link', { name: 'zip 내려받기' }).click();
   expect((await file).suggestedFilename()).toBe(`model-${number}.zip`);
-  await page.getByRole('button', { name: '← 결과 확인' }).click();
+  await page.locator('#main').getByRole('button', { name: '결과 확인', exact: true }).click();
   await expect(select).toHaveValue(model.id);
   expect(errors).toEqual([]);
 });

@@ -12,7 +12,7 @@ from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
 UNLISTED = "이 항목은 지금 확인할 일 목록에 없습니다. 이미 처리되었을 수 있습니다. 목록을 다시 확인하십시오."
-UNREAD = "검토 항목의 내용을 확인할 수 없어 처리하지 않았습니다. ‘오늘’에서 항목을 확인하십시오."
+UNREAD = "항목의 내용을 확인할 수 없어 처리하지 않았습니다. ‘오늘’에서 항목을 확인하십시오."
 HELD = "다른 사람이 맡은 항목입니다. 담당자나 관리자는 넘겨받을 수 있습니다."
 FREE = "이 항목을 맡은 사람이 없습니다. 맡기 상태를 바꾸지 않았습니다."
 OWN = "이미 직접 맡은 항목입니다. 넘겨받지 않고 확인을 이어서 하십시오."
@@ -23,7 +23,7 @@ ANSWERED = "질문에 이미 답이 있어 처리하지 않았습니다. 사진�
 WITHDRAWN = "질문이 취소되었거나 사진이 목록에서 빠져 처리하지 않았습니다. 사진을 다시 확인하십시오."
 QUESTION_CHANGED = "승인을 기다리는 동안 질문이 바뀌어 처리하지 않았습니다. 새 질문을 읽은 뒤 다시 요청하십시오."
 HOLDER_CHANGED = "승인을 기다리는 동안 맡은 사람이 바뀌어 처리하지 않았습니다. 누가 맡았는지 확인한 뒤 다시 요청하십시오."
-CHANGED = "승인을 기다리는 동안 검토 항목이 바뀌어 처리하지 않았습니다. 확인할 일 목록을 다시 확인하십시오."
+CHANGED = "승인을 기다리는 동안 항목이 바뀌어 처리하지 않았습니다. 확인할 일 목록을 다시 확인하십시오."
 REASONS = frozenset({UNLISTED, UNREAD, HELD, FREE, OWN, MANAGERS, TAKE_FIRST, NO_QUESTION, ANSWERED, WITHDRAWN,
                      QUESTION_CHANGED, HOLDER_CHANGED, CHANGED})
 

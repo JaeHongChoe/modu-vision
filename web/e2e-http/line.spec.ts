@@ -142,6 +142,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   await page.getByRole('button', { name: '실시간 검사 시작하기' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '실시간 검사' })).toBeVisible();
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
+  await page.locator('summary', { hasText: '고급 설정' }).click();
   await page.getByRole('radio', { name: /이름 바꾸기/ }).check();
   await expect(page.getByText(/임시 이름\(예: 사진\.jpg\.tmp\)/)).toBeVisible();
   await page.getByLabel('안정화 대기 시간(초)').fill('0.5');
@@ -168,7 +169,9 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   expect(six.processed).toBe(6);
   expect(six.state).toBe('running');
   await expect(page.getByTestId('inspection-pace')).toContainText('새 사진을 기다리는 중');
-  await expect(page.locator('.review-start')).toContainText('재검 사진을 한 장씩 확인합니다.');
+  await expect(
+    page.locator('.review-start').getByRole('button', { name: '확인 시작' }),
+  ).toBeEnabled();
   await expect(page.locator('.review-start')).not.toContainText('불합격으로만 마감');
   await shot(page, 'line-2-watch-running');
 

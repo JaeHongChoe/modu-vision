@@ -347,6 +347,12 @@ export type AutoSelectorOrigin = {
   created_at: string;
 };
 
+export type BackgroundFailure = {
+  step: string;
+  since: string;
+  cause: string;
+};
+
 export type BackupControls = {
   start: BackupStart;
   keep: KeepSetting;
@@ -1228,6 +1234,7 @@ export type DecisionRecord = {
   secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
+  firstAnswer?: FirstAnswer | null;
   partCheck?: PartCheck | null;
   sorting?: boolean | null;
   regionDecisions?: Array<{ [key: string]: unknown }> | null;
@@ -1257,6 +1264,7 @@ export type DecisionSummary = {
   waiting: number;
   sorted: number;
   confirmed: number;
+  quick?: number;
   trial: number;
   lineLast: string | null;
   lastByWatch: {
@@ -1585,6 +1593,7 @@ export type DriftDay = {
     [key: string]: InputComparison;
   };
   alerts: Array<DriftAlert>;
+  otherModels?: number | null;
 };
 
 export type DriftEvidence = {
@@ -1597,6 +1606,7 @@ export type DriftReport = {
   generatedAt: string;
   timeZone: string;
   activeModelId: string | null;
+  since?: string | null;
   thresholds: Thresholds;
   days: Array<DriftDay>;
 };
@@ -1824,6 +1834,7 @@ export type EvaluationSheet = {
   conclusion: "hold" | "expandable";
   inputs?: SheetInputs | null;
   waitingPhotos?: number | null;
+  waitingRejected?: number | null;
   restores?: Array<Restore>;
   id: string;
   number: string;
@@ -2215,6 +2226,7 @@ export type FieldSettingsChange = {
   fieldAuditPercent: number;
   goodOnlyStartingMode: "pass_while_unverified" | "hold_until_verified";
   expected?: FieldSettings | null;
+  reason?: string | null;
 };
 
 export type FieldSummary = {
@@ -2241,6 +2253,11 @@ export type FieldSummary = {
 
 export type FinishRun = {
   status: "completed" | "stopped";
+};
+
+export type FirstAnswer = {
+  verdict: string;
+  reasonDetails?: Array<DecisionReason>;
 };
 
 export type FixtureReferenceRequest = {
@@ -2510,6 +2527,19 @@ export type HeldOutReplay = {
   reason: "missing_photo" | "missing_confidence" | "duplicate_photo" | "incomplete_record" | "confusion_mismatch" | "fixed_results_mismatch" | "manifest_mismatch" | "used_for_selection";
   rows: number;
   unmatched: number;
+};
+
+export type HeldProject = {
+  id: string;
+  name: string;
+  count: number;
+};
+
+export type HeldWork = {
+  count: number;
+  freeAt?: string | null;
+  projects?: Array<HeldProject>;
+  unread?: number;
 };
 
 export type HoldComparison = {
@@ -3777,6 +3807,11 @@ export type ModelUse = {
   bound: string | null;
   wrongClasses: Array<string>;
   noPassLine?: boolean;
+  cells?: UseCells | null;
+  missUpper95?: number | null;
+  short?: Array<"defect" | "good">;
+  shortLabel?: string | null;
+  step?: "photos" | "settings" | "advanced" | "install" | "misses" | "inspect" | "records" | "evaluate" | null;
 };
 
 export type NamedPhoto = {
@@ -3870,6 +3905,7 @@ export type OperationTrends = {
 };
 
 export type OperationsStatus = {
+  backgroundFailures?: Array<BackgroundFailure>;
   trainingHold?: "normal_label_changed" | "no_field_gate" | null;
   inspectionFallback?: InspectionFallback | null;
   dailyRejections?: string | null;
@@ -3881,6 +3917,8 @@ export type OperationsStatus = {
   storageIssues?: Array<"backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "copies_confirm" | "copies_not_written" | "backups_unreadable">;
   copyQuestions?: Array<OpenQuestion>;
   backupScheduleRequired?: boolean;
+  backupScheduleOff?: boolean;
+  disputedMissCount?: number | null;
   passCriterion?: OverviewPassCriterion | null;
   passCriterionRevision?: string | null;
   designationRemoval?: string | null;
@@ -4810,6 +4848,7 @@ export type RegionChange = {
 export type RegionDecision = {
   decision: "confirm" | "dismiss";
   evidenceHash: string;
+  expectedDecision?: "confirm" | "dismiss" | null;
 };
 
 export type RegionDraftResponse = {
@@ -5057,6 +5096,8 @@ export type RestoredPass = {
   decisionId: string;
   name?: string | null;
   line?: boolean;
+  run?: string | null;
+  photoId?: number | null;
 };
 
 export type RestoredPasses = {
@@ -5188,6 +5229,8 @@ export type ReviewItem = {
   decision?: string | null;
   blind?: boolean;
   confirmsReject?: boolean;
+  disputed?: boolean;
+  nobodyElse?: boolean;
   sorting?: boolean;
   reason?: string | null;
   defectScore?: number | null;
@@ -5539,6 +5582,7 @@ export type SheetFigures = {
   conclusion: "hold" | "expandable";
   inputs?: SheetInputs | null;
   waitingPhotos?: number | null;
+  waitingRejected?: number | null;
   restores?: Array<Restore>;
 };
 
@@ -5977,6 +6021,7 @@ export type TrainingRun = {
   failure?: TrainingFailure | null;
   candidates?: number | null;
   failedCandidates?: number | null;
+  speed?: string | null;
 };
 
 export type TrainingStartRequest = {
@@ -6019,6 +6064,7 @@ export type TrendCounts = {
   failed: number;
   pending: number;
   routed: number;
+  candidates?: number;
   yieldRate: number | null;
   reviewRate: number | null;
 };
@@ -6029,6 +6075,7 @@ export type TrendDay = {
   failed: number;
   pending: number;
   routed: number;
+  candidates?: number;
   yieldRate: number | null;
   reviewRate: number | null;
   day: string;
@@ -6405,6 +6452,15 @@ export type UploadRequest = {
 export type UploadStart = {
   fileName: string;
   sizeBytes: number;
+};
+
+export type UseCells = {
+  defectPassed: number;
+  defectReview: number;
+  defectRejected: number;
+  goodPassed: number;
+  goodReview: number;
+  goodRejected: number;
 };
 
 export type UsersOverview = {
@@ -6855,6 +6911,7 @@ export interface ApiRequestBody {
         fieldAuditPercent: number;
         goodOnlyStartingMode: "pass_while_unverified" | "hold_until_verified";
       } | null;
+      reason?: string | null;
     } | null;
   };
   "PUT /api/v2/projects/{project_id}/access": AccessChange;
@@ -7440,6 +7497,7 @@ export interface ApiResponseBody {
   "GET /api/v2/server/gpus": GPUInventory;
   "GET /api/v2/server/gpus/settings": GPUSettingsView;
   "PUT /api/v2/server/gpus/settings": GPUSettingsView;
+  "GET /api/v2/server/held-work": HeldWork;
   "GET /api/v2/server/inspection-folders": FolderRegistry;
   "POST /api/v2/server/inspection-folders": RegisteredFolder;
   "POST /api/v2/server/inspection-folders/roots": AllowedFolder;

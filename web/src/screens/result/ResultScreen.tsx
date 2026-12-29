@@ -1,3 +1,4 @@
+import { PageState } from '../../components/StateMessage';
 import { retainedProject } from '../../api/projectFile';
 import { useEffect, useRef } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -12,7 +13,6 @@ import {
   useResults,
   useResultsChecking,
 } from '../../api';
-import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { app, result as M } from '../../messages';
 import { record } from '../../messages.record';
 import { operation } from '../../messages.operation';
@@ -32,7 +32,7 @@ import { MovedTo } from '../../components/MovedTo';
 import { movedFromResult } from '../operation/paths';
 import { matchesResultModel } from './useResultModel';
 import { ModelNotices } from './ModelNotices';
-import { ResultModelLine, ResultRegion } from './ResultModelLine';
+import { ResultRegion, ResultTitle } from './ResultModelLine';
 import { ResultReports } from './ReportButton';
 import { PatchReview } from './PatchReview';
 import { ReviewView } from './ReviewView';
@@ -52,14 +52,14 @@ export function ResultScreen() {
   const project = useProject(projectId);
   const enhancement = project.data?.task === 'enhancement';
   const moved = movedFromResult(projectId, sub);
-  if (moved && project.isPending) return <LoadingBlock text={M.loading} />;
+  if (moved && project.isPending) return <PageState title={app.steps.result} text={M.loading} />;
   if (project.data && moved && !(enhancement && sub === 'package')) return <MovedTo to={moved} />;
   const selected = /^model\/([^/]+)$/.exec(sub)?.[1];
   if (selected && project.data?.task === 'enhancement')
     return <EnhancementResult project={project.data} requestedId={selected} />;
   if (selected && project.data?.task === 'reading')
     return <ReadingResult project={project.data} requestedId={selected} />;
-  if (selected && project.isPending) return <LoadingBlock text={M.loading} />;
+  if (selected && project.isPending) return <PageState title={app.steps.result} text={M.loading} />;
   if (selected)
     return (
       <NamedResult key={projectId + '/' + selected} projectId={projectId} modelId={selected} />
@@ -67,7 +67,7 @@ export function ResultScreen() {
   const deleted = project.data && lastDeletedModel(project.data);
   if (!sub && project.data && deleted && !project.isError) {
     if (project.isFetching && !project.isFetchedAfterMount)
-      return <LoadingBlock text={M.loading} />;
+      return <PageState title={app.steps.result} project={project.data?.name} text={M.loading} />;
     return <DeletedResult project={project.data} modelId={deleted} />;
   }
   if (project.data?.task === 'reading') return <ReadingResult project={project.data} />;
@@ -150,8 +150,10 @@ function GenericResultScreen() {
 
   if ((project.isError && !retainedProject(project)) || (!apply && results.isError))
     return (
-      <ErrorBlock
-        message={
+      <PageState
+        title={app.steps.result}
+        project={project.data?.name}
+        error={
           project.error instanceof ApiError
             ? project.error.message
             : results.error instanceof ApiError
@@ -170,21 +172,30 @@ function GenericResultScreen() {
     (project.isFetching && !project.isFetchedAfterMount) ||
     (results.isFetching && !results.isFetchedAfterMount);
   if (!project.data || (!apply && (!results.data || opening)))
-    return <LoadingBlock text={checking ? M.checking : M.loading} />;
+    return (
+      <PageState
+        title={app.steps.result}
+        project={project.data?.name}
+        text={checking ? M.checking : M.loading}
+      />
+    );
 
   if (sub === 'package') return <PackageScreen project={project.data} />;
   const data = results.data;
-  if (!data) return <LoadingBlock text={M.loading} />;
+  if (!data)
+    return <PageState title={app.steps.result} project={project.data?.name} text={M.loading} />;
   // 처음 읽을 때는 이미 확인한 모델 번호로 평가와 예상량을 먼저 표시합니다.
   // 이전 방문에서 보관한 목록은 새 응답을 받은 뒤에만 이름과 비교에 씁니다.
   if (data.selection && models.data && models.isFetching && !models.isFetchedAfterMount)
-    return <LoadingBlock text={M.loading} />;
+    return <PageState title={app.steps.result} project={project.data?.name} text={M.loading} />;
   if (!matchesResultModel(project.data, models.data, data.selection)) {
     if (models.isFetching || results.isFetching || project.isFetching)
-      return <LoadingBlock text={M.loading} />;
+      return <PageState title={app.steps.result} project={project.data?.name} text={M.loading} />;
     return (
-      <ErrorBlock
-        message={M.modelChanged}
+      <PageState
+        title={app.steps.result}
+        project={project.data?.name}
+        error={M.modelChanged}
         onRetry={() => void refreshInspectionPolicy(qc, projectId)}
       />
     );
@@ -229,9 +240,8 @@ function GenericResultScreen() {
           </Link>
         </p>
       )}
-      <ModelNotices project={project.data} results={data} />
       <div className="result-context">
-        <ResultModelLine project={project.data} />
+        <ResultTitle project={project.data} />
         <ResultRegion
           compact
           awaitingAreaNote={(data.passEvidence ?? project.data.passEvidence)?.reason?.startsWith(
@@ -241,6 +251,7 @@ function GenericResultScreen() {
           modelId={project.data.activeModelId ?? project.data.latestModelId}
         />
       </div>
+      <ModelNotices project={project.data} results={data} />
       {!!data.unreadResults?.length && (
         <WarningBox
           tone="warn"

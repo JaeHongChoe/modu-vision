@@ -173,7 +173,7 @@ test('결함 생성: 양품에 만든 미리보기는 실제 사진에 세지 �
   expect(result.synthesisCounts.realDefectPhotos).toBe(0);
   await page.goto(`/p/${id}/operate/model`);
   await page
-    .getByRole('button', { name: /기록된 설정 보기/ })
+    .getByRole('button', { name: /평가·설정 보기/ })
     .first()
     .click();
   const record = page.getByRole('region', { name: '불량 사진 합성 기록' }).first();

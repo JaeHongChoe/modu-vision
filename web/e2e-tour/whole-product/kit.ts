@@ -1,5 +1,5 @@
 import { expect, type Browser, type Page } from '@playwright/test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const { WALK, SHOTS } = process.env as { WALK: string; SHOTS: string };
@@ -18,8 +18,8 @@ const people = () =>
 export type Who = 'admin' | 'quality' | 'inspector' | 'second' | 'labeller' | 'viewer';
 export type Look = '1366-light' | '1366-dark' | '1920-light' | '1920-dark';
 export const ALL: Look[] = ['1366-light', '1366-dark', '1920-light', '1920-dark'];
-/** 두 크기와 두 배색을 한 번씩 */
-export const PAIR: Look[] = ['1366-light', '1920-dark'];
+/** 두 크기와 두 배색을 한 번씩. EVERY_LOOK=1이면 모든 장면을 네 모습으로 찍는다 */
+export const PAIR: Look[] = process.env.EVERY_LOOK ? ALL : ['1366-light', '1920-dark'];
 export const size = (look: Look) =>
   look.startsWith('1366') ? { width: 1366, height: 768 } : { width: 1920, height: 1080 };
 
@@ -87,6 +87,7 @@ export async function snap(page: Page, name: string, look: Look, whole = false) 
   if (!whole) return;
   const { height } = size(look);
   const full = await page.evaluate(() => document.documentElement.scrollHeight);
+  appendFileSync(join(SHOTS, 'heights.tsv'), `${name}\t${look}\t${full}\n`);
   const step = height - 150; // 머리글 아래에 앞 화면의 끝이 조금 겹친다
   for (let i = 1; i <= 4 && i * step < full - 160; i++) {
     await page.evaluate((y) => window.scrollTo(0, y), i * step);

@@ -93,3 +93,10 @@ export function removalNeedsAttention(item: TimelineItem): boolean {
     item.result?.complete !== true
   );
 }
+
+/** 지금은 없는 프로젝트의 이름: 마지막 삭제 승인 카드에 있던 것 */
+export function removedName(items: readonly TimelineItem[]): string | null {
+  const card = items.findLast((i) => i.kind === 'approval' && i.tool === 'delete_project');
+  const name = card?.kind === 'approval' ? card.target.projectName : null;
+  return typeof name === 'string' && name.trim() ? name : null;
+}

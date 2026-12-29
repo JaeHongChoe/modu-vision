@@ -104,9 +104,11 @@ const ALLOWED_WITHOUT_CSS = new Set<string>([
   'reading-data',
   'reading-result',
   'report-box',
+  'result-figures', // 결과 확인의 `평가 수치` 접기: 브라우저 시험의 구역 표시
   'rotated-controls',
   'run-lifecycle',
   's2',
+  's3',
   's4',
   'same',
   'search-form',

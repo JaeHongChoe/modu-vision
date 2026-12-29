@@ -307,9 +307,9 @@ test('다시 연 초안을 제외하면 자동 생성이 같은 초안을 되살
   await expect(jump).toHaveCount(1);
   await page.reload();
   await expect(jump).toBeInViewport();
-  await jump.click();
-  const reject = bar(page).getByRole('button', { name: '모두 제외' });
+  const reject = page.getByRole('button', { name: '모두 제외' });
   await expect(reject).toBeInViewport();
+  await jump.click();
   await expect(bar(page)).toBeFocused();
   const posts: string[] = [];
   page.on('request', (request) => {

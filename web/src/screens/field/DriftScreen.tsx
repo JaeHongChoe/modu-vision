@@ -12,8 +12,9 @@ import { useProjectManager } from '../../api/lifecycleHooks';
 import { ApiError } from '../../api/types';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
+import { Fold } from '../../components/Fold';
 import { FormError } from '../../components/FormError';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { TrendChart, TrendSwatch, type TrendSeries } from '../../components/TrendChart';
@@ -33,6 +34,7 @@ import {
   type WindowSummary,
 } from '../../domain/drift';
 import { formatTimeOfDay } from '../../domain/format';
+import { dayText } from '../../domain/siteTime';
 import { drift as M } from '../../messages.field';
 import { trends as TR } from '../../messages.trends';
 import { usePageTitle } from '../../usePageTitle';
@@ -42,6 +44,7 @@ const SERIES = [
   { key: 'pass', label: M.verdict.pass, tone: 'pass' },
   { key: 'review', label: M.verdict.review, tone: 'review' },
   { key: 'fail', label: M.verdict.fail, tone: 'fail' },
+  { key: 'other', label: M.volume.other, tone: 'other' },
 ] as const satisfies readonly TrendSeries[];
 type Period = '7' | '30';
 const ALERTS_SHOWN = 5;
@@ -76,36 +79,38 @@ export function DriftScreen({ id }: { id: string }) {
       q.error.code,
     );
   const head = (
-    <div className="page-head">
-      <Link className="crumb" to={operate ? `/p/${id}/operate/model/field` : `/p/${id}/operate`}>
-        {operate ? M.back : M.backResult}
-      </Link>
-      <PageHeading>{M.title}</PageHeading>
+    <PageHead
+      back={
+        operate
+          ? { to: `/p/${id}/operate/model/field`, label: M.back }
+          : { to: `/p/${id}/operate`, label: M.backResult }
+      }
+      title={M.title}
+    >
       <p className="lead">
-        {M.lead}{' '}
+        {M.lead(q.data?.since ? dayText(q.data.since, { month: 'long', day: 'numeric' }) : null)}{' '}
         <Link className="link" to={`/p/${id}/operate/trends`}>
           {TR.overview.open}
         </Link>
       </p>
-      {q.data && !denied && <p className="small muted">{TR.zone(q.data.timeZone || 'UTC')}</p>}
       {q.data && stale && !denied && (
         <p className="form-error" role="alert">
           {M.through(q.data.generatedAt, q.data.timeZone, last)}
           {q.error && M.settings.stale}
         </p>
       )}
-    </div>
+    </PageHead>
   );
   if (q.error && (!q.data || denied))
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <ErrorBlock message={q.error.message} onRetry={() => void q.refetch()} />
       </section>
     );
   if (!q.data)
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <LoadingBlock />
       </section>
@@ -127,7 +132,7 @@ export function DriftScreen({ id }: { id: string }) {
   if (!report.activeModelId || !report.days.some((d) => d.volume > 0)) {
     const empty = report.activeModelId ? M.empty.noRecords : M.empty.noModel;
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <Card pad className="notice" aria-labelledby="drift-empty">
           <h2 id="drift-empty" className="h3">
@@ -153,7 +158,7 @@ export function DriftScreen({ id }: { id: string }) {
     );
   }
   return (
-    <section className="screen page-md">
+    <section className="screen">
       <div className="drift-head">
         {head}
         <div className="seg-fit">
@@ -225,13 +230,14 @@ function Overview({
   const labels = s.days.map((d) => dayLabel(d.day));
   const start = s.days[0]!.day;
   const sortingOnly = s.volume > 0 && s.volume === s.sortingCount;
-  const totals = { ...s.mix, category: s.classified };
+  const totals = { ...s.mix, category: s.classified, other: s.otherModels ?? 0 };
   const series = SERIES.filter(({ key }) => {
     if (key === 'category') return s.sortingCount > 0;
+    if (key === 'other') return totals.other > 0;
     return !sortingOnly || key === 'review' || totals[key] > 0;
   });
   const values = s.days.map((d) => {
-    const counts = { ...verdictMix(d), category: classifiedCount(d) };
+    const counts = { ...verdictMix(d), category: classifiedCount(d), other: d.otherModels ?? 0 };
     return series.map(({ key }) => counts[key]);
   });
   const busiest = s.days.reduce((a, b) => (b.volume > a.volume ? b : a), s.days[0]!);
@@ -244,9 +250,14 @@ function Overview({
           <h2 id="drift-state" className="h3">
             {s.state === 'out' ? M.headline.out(s.outCount) : M.headline[s.state]}
           </h2>
-          <p className="small muted">{M.headlineNote[s.state]}</p>
+          {M.headlineNote[s.state] && <p className="small muted">{M.headlineNote[s.state]}</p>}
         </div>
       </div>
+      <MetricTable
+        rows={sortingOnly ? s.rates.filter((m) => m.metric !== 'passToFailRate') : s.rates}
+        labels={labels}
+        period={period}
+      />
       <div className="drift-grid">
         <div>
           <h3 className="h4">{M.volume.title}</h3>
@@ -266,7 +277,6 @@ function Overview({
             <span>{dayLabel(s.days[0]!.day, 'short')}</span>
             <span>{dayLabel(s.days.at(-1)!.day, 'short')}</span>
           </div>
-          {start && !stale && <p className="small muted">{M.volume.start(start, zone)}</p>}
         </div>
         <div className="drift-facts">
           <span className="big">{M.volume.total(s.volume)}</span>
@@ -281,14 +291,16 @@ function Overview({
               <li key={key}>
                 <TrendSwatch tone={tone} />
                 <span className="lbl">
-                  {key !== 'category' && (
+                  {key !== 'category' && key !== 'other' && (
                     <VerdictShape
                       tone={key === 'pass' ? 'ok' : key === 'fail' ? 'bad' : 'recheck'}
                     />
                   )}{' '}
                   {label}
                 </span>
-                <span className="n">{share(totals[key])}</span>
+                <span className="n">
+                  {key === 'other' ? M.volume.count(totals.other) : share(totals[key])}
+                </span>
               </li>
             ))}
           </ul>
@@ -308,11 +320,6 @@ function Overview({
           )}
         </div>
       </div>
-      <MetricTable
-        rows={sortingOnly ? s.rates.filter((m) => m.metric !== 'passToFailRate') : s.rates}
-        labels={labels}
-        period={period}
-      />
       {s.sortingCount > 0 && (
         <p className="small muted">
           {M.volume.classified(s.sortingCount, s.sortedByPerson)} {M.volume.noPass}
@@ -321,7 +328,7 @@ function Overview({
       {!sortingOnly && (
         <p className="small muted">
           {M.overturned(s.reviewed, s.overturned)}
-          {s.reviewed > 0 && ` ${M.directions(s.passToFail, s.failToPass)}`}
+          {s.overturned > 0 && ` ${M.directions(s.passToFail, s.failToPass)}`}
         </p>
       )}
       <details className="adv">
@@ -332,6 +339,12 @@ function Overview({
           <MetricTable rows={s.inputs} labels={labels} period={period} />
         </div>
       </details>
+      <Fold summary={M.method}>
+        {!stale && <p className="small">{M.volume.start(start, zone)}</p>}
+        {totals.other > 0 && <p className="small">{M.volume.otherNote}</p>}
+        <p className="small">{M.closedNote}</p>
+        {!sortingOnly && <p className="small">{M.overturnedNote}</p>}
+      </Fold>
     </Card>
   );
 }
@@ -403,7 +416,9 @@ function MetricTable({
                   {m.state === 'unknown' && !closed(m) && (
                     <span className="why">{why(m.metric)}</span>
                   )}
-                  {m.closedDays > 0 && <span className="why">{M.closed(m.closedDays)}</span>}
+                  {m.closedDays > 0 && (
+                    <span className="why">{M.closed(m.closedDays, closed(m))}</span>
+                  )}
                   {m.missingDays > 0 && m.knownDays > 0 && (
                     <span className="why">{M.missing(m.missingDays)}</span>
                   )}
@@ -427,7 +442,6 @@ function Alerts({ s, period }: { s: WindowSummary; period: number }) {
           <h2 id="drift-alerts" className="h3">
             {M.alerts.title}
           </h2>
-          <p className="small muted">{M.alerts.lead}</p>
         </div>
       </div>
       {s.alerts.length === 0 ? (

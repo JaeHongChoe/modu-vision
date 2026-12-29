@@ -20,7 +20,7 @@ pytest_plugins = ["backend.tests.test_team_server"]
 
 # An id of a photo, model, snapshot, run, key or record, and any other long number of the server.
 NUMBER = re.compile(r"(?<![0-9a-zA-Z])(?:p_|s_|job_|label_)?[0-9a-f]{12,}(?![0-9a-zA-Z])|\b(?:job|p|s|label)_[0-9a-f]+")
-WORDS = re.compile(r"(?:사진|모델|검사|작업|프로젝트|보고서|스냅샷|결정|판정|수정) (?:번호|ID)\b|초안 버전")
+WORDS = re.compile(r"(?:사진|모델|검사|작업|프로젝트|보고서|스냅샷|저장한 시점|결정|판정|수정) (?:번호|ID)\b|초안 버전")
 CODE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
 # What people of this project have typed themselves, and the format that the page calls by the same word.
 TYPED = {"crack", "member", "admin"}

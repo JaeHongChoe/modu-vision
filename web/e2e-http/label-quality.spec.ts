@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openFind } from '../e2e/label-page';
 import { api, call, detectionImage, seedDetection, upload } from './site-helpers';
 import { partImage } from './images';
 
@@ -162,7 +163,7 @@ test('불량 정의서: 정의와 기준 사진은 서버에 판으로 남고, �
   );
   const me = stats.people[0]!;
   expect(me).toMatchObject({ confirmed: 6, labels: 3 });
-  await expect(page.locator('.lq-page tbody tr').first()).toContainText('6');
+  await expect(page.locator('#main tbody tr').first()).toContainText('6');
   expect(errors).toEqual([]);
 });
 
@@ -187,6 +188,7 @@ test('불량 정의서에서 첫 120장 밖의 사진을 찾고 미리 보기가
   ]);
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`/p/${id}/data`);
+  await openFind(page);
   await page.getByLabel('사진 이름 검색').fill('표면-126');
   await page.getByRole('button', { name: '표면-126.png', exact: true }).click();
   await page.getByRole('button', { name: '선택한 사진 1장의 태그와 촬영 정보 지정' }).click();
