@@ -12,6 +12,7 @@ type Photo = {
   id: string;
   name: string;
   revision: number;
+  reviewed: boolean;
   boxes: { id: string; cls: string; rotated?: { angle: number; direction?: boolean | null } }[];
 };
 
@@ -87,7 +88,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   await expect(box).toHaveAttribute('data-angle', '30');
 
   // 키보드: 마침표 1°, Shift+마침표 15°
-  await box.focus();
+  await box.click();
   await page.keyboard.press('.');
   await expect.poll(async () => (await list())[0]?.boxes[0]?.rotated?.angle).toBe(31);
   await page.keyboard.press('Shift+.');
@@ -142,6 +143,10 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   await expect.poll(async () => (await list())[0]?.boxes[0]?.rotated?.direction).toBe(false);
   await expect(page.locator('.head-arrow.back').first()).toBeVisible();
   await shot(page, 'oriented-2-direction');
+  // 그린 것만으로는 확인되지 않는다. C로 확인해야 이 사진도 학습에 쓰인다.
+  expect((await list())[0]!.reviewed).toBe(false);
+  await page.keyboard.press('c');
+  await expect.poll(async () => (await list())[0]!.reviewed).toBe(true);
 
   // 내보내기: 서버의 DOTA·YOLO OBB zip을 내려받고 안을 본다
   await openTool(page, '이름표 내보내기');
@@ -155,6 +160,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
 
   // 학습: 확인한 사진이 10장 이상이고 모든 박스가 회전 박스다. 첫 사진도 확인 완료 상태다.
   const job = await api<{ id: string }>(`/projects/${id}/training`, {
+    confirmations: ['pretrained_required'],
     advanced: { model: 'oriented_yolox_tiny', epochs: 40 },
   });
   const done = await until(
@@ -176,9 +182,10 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
     split: 'val' | 'test';
     orientedMetrics: { photos: number; budgets: { budget: number; angleMedian: number | null }[] };
   }>(`/projects/${id}/models/${model}/results`);
-  expect(server.split).toBe('val');
+  expect(server.split).toBe('test');
+  expect(server.orientedMetrics.photos).toBe(6);
   const panel = page.getByRole('heading', { name: '회전 박스 지표' }).locator('xpath=..');
-  await expect(panel).toContainText(`검증 사진 ${server.orientedMetrics.photos}장`);
+  await expect(panel).toContainText(`시험 사진 ${server.orientedMetrics.photos}장`);
   await expect(panel).not.toContainText('검사 정책의 점수 하한');
   await expect(page.getByText('비교하려면 학습을 한 번 더 진행하십시오.')).toBeVisible();
   await expect(page.getByRole('button', { name: '학습 기록과 비교' })).toHaveCount(0);
@@ -191,7 +198,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
     await expect(tr).toContainText(`${(Math.round(row.angleMedian * 10) / 10).toFixed(1)}°`);
   const decision = page.getByTestId('decision-strip');
   await expect(decision.locator('[data-figure="use"] strong')).toHaveText(
-    /^(이 모델로 검사하지 마십시오|시험 검사만 가능합니다)$/,
+    /^(이 모델로 검사하지 마십시오|비운영 검사만 가능합니다)$/,
   );
   await expect(decision).toContainText('승인된 사전 학습 파일을 사용하는 위치 검출 모델');
   await expect(page.locator('.usebar')).toContainText(
@@ -213,7 +220,11 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
     .click();
   await shot(page, 'oriented-4-results');
   const chart = page.getByTestId('threshold-preview');
-  const range = chart.getByRole('slider', { name: '기준값' });
+  // 놓친 불량이 없는 모델이면 판정 기준이 한 줄로 접혀 있다
+  await expect(chart).toBeAttached();
+  const folded = page.getByTestId('threshold-fold').locator('summary');
+  if (await folded.count()) await folded.click();
+  const range = chart.getByRole('slider', { name: '판정 기준' });
   await range.press('End');
   const scores = page.locator('.tp-cost-photos button > span:last-child');
   const missed = Number.parseInt(await chart.locator('[data-cell="defect-pass"]').innerText(), 10);
@@ -241,14 +252,14 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
     for (const count of await counts.all()) {
       expect((await count.boundingBox())!.y).toBeGreaterThan(zoneBottom);
     }
-    // 검증 사진 10장(두 줄)은 점수까지 한 번에 보인다.
+    // 검증 사진 6장은 점수까지 한 번에 보인다.
     expect(
       await chart.locator('.tp-cost-photos').evaluate((e) => e.scrollHeight <= e.clientHeight),
     ).toBe(true);
     await scores.first().scrollIntoViewIfNeeded();
     await shot(page, 'oriented-4-missed', false);
   }
-  await chart.getByRole('button', { name: /^저장된 기준 / }).click();
+  await chart.getByRole('button', { name: /^저장된 판정 기준 / }).click();
 
   // 새 사진 판정: 축 정렬 판정과 정방향 불가를 서버 응답대로 보인다
   const fresh = barImage(77);
@@ -280,7 +291,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   await expect(section).toBeVisible({ timeout: 60_000 });
   await expect(section.getByText('사용할 수 없음')).toBeVisible();
   const output = page.locator('#testres');
-  const trial = output.getByText('시험 검사 · 현장 판정 아님');
+  const trial = output.getByText('비운영 검사 · 현장 판정 아님');
   await expect(trial).toBeVisible();
   const badge = (await trial.boundingBox())!;
   const image = (await output.locator('.ph').boundingBox())!;
@@ -388,7 +399,13 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
     dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }),
   ).toBeDisabled();
   await dialog.getByText('자세히: 바뀌는 것과 판정 기준').click();
-  await expect(dialog.getByTestId('routing-forecast')).toContainText('사전 학습을 지원하지 않아');
+  await expect(dialog).not.toContainText('평가 사진의 불량 중 0장이 합격 후보입니다');
+  const forecast = dialog.getByTestId('routing-forecast');
+  // 지정할 수 없는 이유는 창 전체에서 한 번만 말한다.
+  await expect(dialog.getByText(/사전 학습을 지원하지 않아/)).toHaveCount(1);
+  await expect(forecast.locator('p').first()).toContainText(
+    '회전 박스 모델에는 자동 합격을 제공하지 않으므로 합격 후보도 사람이 확인합니다.',
+  );
   await expect(dialog).not.toContainText(/가장 빠른 방법|사유를 적으십시오|파일을 등록한 뒤/);
   expect(errors).toEqual([]);
 });

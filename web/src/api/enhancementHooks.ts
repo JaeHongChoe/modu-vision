@@ -1,3 +1,4 @@
+import { useMutationWithError } from './saveMutation';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
 import { keys } from './hooks';
@@ -47,7 +48,7 @@ export function useSetEnhancementRecipe(projectId: string) {
   const queryKey = ek.recipe(projectId);
   // 화면을 떠났다가 돌아와도 이전 저장이 끝나기 전에 다시 바꾸지 않는다.
   const changing = useIsMutating({ mutationKey: queryKey }) > 0;
-  const mutation = useMutation({
+  const mutation = useMutationWithError({
     mutationKey: queryKey,
     mutationFn: (recipe: EnhancementRecipe | null) => site.setEnhancementRecipe(projectId, recipe),
     onSuccess: async (r) => {

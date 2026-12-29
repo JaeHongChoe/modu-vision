@@ -93,7 +93,7 @@ def scope_device_holders(request, leases, devices):
                                        row["mode"], row["registry_root"], row["project_dir"], allow_path_key=True)
             if project and (not actor or actor["administrator"] or visible(project, actor)):
                 projects[job] = project["id"]
-        except (KeyError, TypeError, ValueError, HTTPException):
+        except (KeyError, TypeError, ValueError, HTTPException, ApiV2Error):
             continue
         except (OSError, sqlite3.DatabaseError) as exc:
             if storage_full(exc, request.app.state.project_dir):
