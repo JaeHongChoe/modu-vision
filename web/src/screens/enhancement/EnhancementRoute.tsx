@@ -1,3 +1,4 @@
+import { retainedProject } from '../../api/projectFile';
 import { useParams } from 'react-router-dom';
 import { useProject } from '../../api';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
@@ -8,7 +9,7 @@ import { EnhancementTrain } from './EnhancementTrain';
 export function EnhancementRoute() {
   const { projectId = '' } = useParams();
   const project = useProject(projectId);
-  if (project.isError)
+  if (project.isError && !retainedProject(project))
     return <ErrorBlock message={common.projectLoadFailed} onRetry={() => void project.refetch()} />;
   if (!project.data) return <LoadingBlock />;
   return <EnhancementTrain project={project.data} embedded={project.data.task === 'enhancement'} />;

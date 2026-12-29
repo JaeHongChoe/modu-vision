@@ -6,13 +6,25 @@ test('판정별 복사: 마치면 하위 폴더 이름과 판정별 장수를 �
 }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     '검사를 마쳤지만 확인할 사진이 남아 있습니다',
     { timeout: 15_000 },
   );
   // 확인할 사진이 남아 있으면 결과 저장은 접혀 있다
-  await page.locator('summary', { hasText: '보관 · 보고서 · 결과 저장' }).click();
+  await page.locator('.run-summary').getByRole('button', { name: '보고서·파일' }).click();
+  const summary = page.locator('summary', { hasText: '보고서 · 결과 파일 저장 · 보관' });
+  await expect(summary).toBeFocused();
+  await expect(summary).toBeInViewport({ ratio: 1 });
+  await expect(summary).toBeVisible();
+  expect(
+    await summary.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.left + 12, r.top + 2));
+    }),
+  ).toBe(true);
+  await page.getByLabel('판정별 복사 폴더').selectOption('검사 보관');
   await page.getByRole('button', { name: '복사', exact: true }).click();
   const result = page.getByRole('status').filter({ hasText: '판정별 복사를 마쳤습니다' });
   await expect(result).toBeVisible();

@@ -16,7 +16,7 @@ export function WarningBox({
   const cls = tone === 'warn' ? 'warn' : tone === 'info' ? 'warn info' : 'warn okk';
   return (
     <div className={cls}>
-      <b>{title}</b>
+      {title && <b>{title}</b>}
       <p>
         <RichText text={body} />
       </p>
