@@ -49,7 +49,9 @@ export MODU_OIDC_ISSUER="https://127.0.0.1:$(cat "$TMP/idp/port")" MODU_OIDC_CLI
   MODU_OIDC_CLIENT_SECRET_FILE="$TMP/idp/client-secret" MODU_OIDC_CA_FILE="$TMP/idp/cert.pem" \
   MODU_OIDC_NAME="사내 계정" MODU_OIDC_NEW_ACCOUNTS=approve
 # 서버 프로세스 자체의 번호를 잡는다 (하위 셸이 아니라). 끝날 때 이 프로세스만 정리한다.
-CUDA_VISIBLE_DEVICES="" PYTHONPATH="$REPO" "$PY" "$WEB/e2e-assistant/serve.py" \
+# 통보 수신기(e2e-team/notice_receiver.py)가 같은 프로세스에서 함께 뜬다. 받은 통보는 $TMP/notices에 남는다.
+mkdir -p "$TMP/notices"
+MV_NOTICE_DIR="$TMP/notices" CUDA_VISIBLE_DEVICES="" PYTHONPATH="$REPO" "$PY" -m web.e2e-team.notice_receiver \
   --data "$TMP/data" --dist "$TMP/dist" --port "$PORT" --origin "https://localhost:$PORT" \
   --cert "$TMP/cert.pem" --key "$TMP/key.pem" --no-provider >"$TMP/server.log" 2>&1 &
 PID=$!
@@ -66,7 +68,7 @@ for _ in $(seq 1 120); do curl -skf "https://localhost:$OPENED_PORT/" >/dev/null
 curl -skf "https://localhost:$OPENED_PORT/" >/dev/null || { tail -30 "$TMP/opened.log"; exit 1; }
 cd "$WEB"
 # 이전 버전이 남긴 상태는 경로로 만들 수 없으므로 명세가 임시 데이터 폴더에 직접 쓴다 (e2e-team/*_fixture.py).
-MV_TEAM_DATA="$TMP/data" MV_TEAM_PYTHON="$PY" \
+MV_TEAM_DATA="$TMP/data" MV_TEAM_PYTHON="$PY" MV_TEAM_NOTICES="$TMP/notices" \
 MV_TEAM_URL="https://localhost:$PORT" MV_OPENED__MV_TEAM_URL="https://localhost:$OPENED_PORT" \
   MV_TEAM_TEST_PASSWORD="${MV_E2E_PASSWORD:-fixture-password-123}" \
   npx playwright test -c playwright.team.config.ts "$@"

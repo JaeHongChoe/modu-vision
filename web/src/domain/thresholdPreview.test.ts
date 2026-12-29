@@ -21,14 +21,14 @@ import {
 it('저장과 되돌리기에서 접수 시점, 재검과 자동 합격 조건을 구분한다', () => {
   const save = evalCharts.confirmBody('59%', '58%', ['0장', '0장'], ['1장', '1장'], [2, 3]);
   const reset = evalCharts.confirmReset('60%', '60%');
-  expect(save).toContain('자동 합격을 가정한 검증 결과');
+  expect(save).not.toContain('자동 합격을 가정한');
   expect(reset).toContain('지금보다 합격이 쉬워지지 않습니다.');
   expect(reset).not.toContain('더 엄격');
   for (const message of [save, reset]) {
     expect(message).toContain('다음 접수부터');
     expect(message).toContain('새 판정 기준의 현장 근거는 처음부터 다시 모읍니다.');
     expect(message).toContain('이미 접수');
-    expect(message).toContain('자동 합격이 보류되고');
+    expect(message).toContain('판정 중인 사진의 합격 후보는 재검으로 넘어갑니다.');
     expect(message).toContain('재검');
     expect(message).not.toContain('운영 중인 검사에도 바로');
   }

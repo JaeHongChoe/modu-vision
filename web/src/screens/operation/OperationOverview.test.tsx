@@ -122,8 +122,8 @@ describe('운영 현황', () => {
   });
 
   it.each([
-    ['no_field_gate', '자동 합격을 사용하려면 현재 양품 이름표로 다시 학습하십시오'],
-    ['more_than_two_labels', '자동 합격을 사용하려면 ‘빠른 분류’로 다시 학습하십시오'],
+    ['no_field_gate', '기준을 정하려면 현재 양품 이름표로 다시 학습하십시오'],
+    ['more_than_two_labels', '기준을 정하려면 ‘빠른 분류’로 다시 학습하십시오'],
   ])('현황과 자동 합격 기준에서 현장 확인으로 풀리지 않는 사유를 알린다 (%s)', (limit, note) => {
     const html = render({ active: 'm1', limit });
     expect(html.split(note)).toHaveLength(3);

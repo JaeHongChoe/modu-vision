@@ -617,7 +617,7 @@ test('가린 곳이 있는 프로젝트에는 자동 합격이 없다: 그릴 �
   await expect(page.getByText('검사 영역 판 1을 저장했습니다.')).toBeVisible();
   const status = page.locator('.rg-side');
   await expect(status).toContainText('자동 합격 없음 · 가린 곳이 있습니다');
-  await expect(status).toContainText('검사 영역에서 가림을 해제하십시오.');
+  await expect(status).toContainText('합격 후보도 모두 사람이 확인합니다.');
   await shot(page, '3-saved');
 
   // 모델이 보는 사진은 서버가 회색으로 칠한 입력이다

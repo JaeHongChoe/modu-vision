@@ -82,7 +82,7 @@ it('영역을 바꾸고 허용 사유가 남아 있어도 실제 중지 사유�
   expect(fieldCounts({ caught: 0, missed: 0, deletedReview: 'false' })).not.toHaveProperty(
     'deletedReview',
   );
-  expect(summary('confirmed_pass_miss')).toContain('당시 검사 조건');
+  expect(summary('confirmed_pass_miss')).toContain('해당 검사 조건');
   expect(summary('unmeasured_pass_miss')).toContain('다른 모델을 지정');
   expect(summary('unmeasured_pass_miss')).toMatch(/담당자가 다시 학습해 다른 모델을 지정/);
   expect(summary('unmeasured_pass_miss')).not.toContain('지정하십시오');

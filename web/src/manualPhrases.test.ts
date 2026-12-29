@@ -109,7 +109,7 @@ const FROM_SERVER: Record<string, string> = {
   '재확인 필요 · 계정·권한 불일치': 'backend/team_restore.py',
   '로그인 초기화 · ...': 'backend/team_restore.py',
   '접근 권한 확인 · ...': 'backend/restored_access.py',
-  '사용할 수 있는 라인 키 · ...': 'backend/restored_access.py',
+  '회수하지 않은 라인 키 · ...': 'backend/restored_access.py',
   '계정 · ...': 'backend/restored_access.py',
   '팀 전체에 열린 프로젝트 · ...': 'backend/restored_access.py',
   'admin 계정의 로그인 차단을 해제했습니다': 'backend/accounts_cli.py',

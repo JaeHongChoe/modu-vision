@@ -154,7 +154,10 @@ export interface FakeOptions {
   /** 운영 현황 변화 감지 장면 (fake/driftWatch.ts) */
   watchScene?: string;
   role?: string;
-  /** 라인 연동과 자동 합격을 여는 서버 (`?fake=opened`). 기본은 나가는 값대로 둘 다 닫혀 있다. */
+  /**
+   * 라인 연동과 자동 합격을 여는 서버 (`?fake=opened`). 기본은 나가는 값대로 둘 다 닫혀 있다. 자동 합격이 열린 예시
+   * (record=auto-pass-open, field-evidence)는 연 서버의 것이고, `?fake=closed`이면 업그레이드한 뒤의 그 프로젝트다.
+   */
   opened?: boolean;
   importError: boolean;
   slow: boolean;
@@ -250,7 +253,7 @@ export function parseFakeOptions(search: string): FakeOptions {
     linePhotoScene: new URLSearchParams(search).get('line-photos') ?? '',
     watchScene: new URLSearchParams(search).get('watch') ?? '',
     role: new URLSearchParams(search).get('role') ?? 'admin',
-    opened: flags.has('opened'),
+    ...(flags.has('closed') ? { opened: false } : flags.has('opened') ? { opened: true } : {}),
     importError: flags.has('import-error'),
     slow: flags.has('slow'),
     speedUp: flags.has('fast') ? 10 : 1,
@@ -465,6 +468,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     return e ? runOf(projectId, e) : null;
   };
   const scene = new Set(opts.record ?? []);
+  const opened = opts.opened ?? (scene.has('auto-pass-open') || scene.has('field-evidence'));
   const retriedAlerts = new Set<string>();
   /** 담당자가 확인 내용을 기록한 사본 (검사 ID-사진 번호-사본 번호-확인할 일의 번호) */
   const acknowledgedCopies = new Set<string>();
@@ -939,7 +943,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         if (!fieldTracked(p)) return null;
         const e = fieldEvidenceOf(p);
         return {
-          suspended: !opts.opened || evidenceState(e) === 'held',
+          suspended: !opened || evidenceState(e) === 'held',
           everOpen: fieldStateOf(id).everOpen,
           percent: samplePercent(id),
           stride: Math.max(1, Math.round(100 / samplePercent(id))),
@@ -1189,7 +1193,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   /** 양품/불량 분류의 학습한 모델에만 근거가 있다 (실험용 패치 모델은 따로 보류한다). */
   const evidenceOf = (p: Project) => {
     const e = openedEvidenceOf(p);
-    return e && !opts.opened ? closedEvidence(e) : e;
+    return e && !opened ? closedEvidence(e) : e;
   };
   /** 자동 합격을 여는 서버의 근거. 닫힌 서버의 답은 위에서 이 값을 비워 만든다. */
   const openedEvidenceOf = (p: Project) =>
@@ -1631,7 +1635,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         charts.previewUnavailable = 'evaluation_not_upright';
         charts.evaluationOrientation = required;
       }
-      return opts.opened ? charts : closedCharts(charts);
+      return opened ? charts : closedCharts(charts);
     },
     async routingForecast(projectId, modelId) {
       const r = rec(projectId);
@@ -1656,7 +1660,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       );
       const { required, learned } = orientationOf();
       return {
-        ...(opts.opened ? forecast : closedForecast(forecast)),
+        ...(opened ? forecast : closedForecast(forecast)),
         ...(required
           ? { held: true, evaluationOrientation: required, evaluation: null, daily: null }
           : {}),
@@ -1915,7 +1919,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const ds = buildServerSample(f);
       const defects = ['', 'rust', '', 'scratch'];
       return {
-        release: { line: !!opts.opened, automaticPass: !!opts.opened },
+        release: { line: opened, automaticPass: opened },
         available: true,
         unavailableTasks,
         name: SAMPLE_NAME,
@@ -2238,7 +2242,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const heldOutOutlook = heldOutOf(r);
       const extra = {
         ...(heldOutOutlook ? { heldOutOutlook } : {}),
-        ...(withoutPassLine(r) ? { passLineNotice: noPassLine(!!opts.opened) } : {}),
+        ...(withoutPassLine(r) ? { passLineNotice: noPassLine(opened) } : {}),
         ...(opts.gpuOff ? { deviceProblem: FAKE_DEVICE_OFF } : {}),
         ...(opts.noPretrained && d.kind !== 'classification'
           ? {
@@ -2537,7 +2541,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       if (!withoutPassLine(r)) return catalogue;
       return {
         ...catalogue,
-        models: catalogue.models.map((m) => ({ ...m, passLineNotice: noPassLine(!!opts.opened) })),
+        models: catalogue.models.map((m) => ({ ...m, passLineNotice: noPassLine(opened) })),
       };
     },
     async listModels(projectId) {
@@ -3599,7 +3603,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   const calibration = createFakeCalibration(
     (id) => (records.has(id) ? (training.designations(id).activeModelId ?? null) : null),
     scene.has('reject-stop'),
-    !opts.opened,
+    !opened,
   );
   return { ...api, prelabel, site, organize, trainingInsight, calibration };
 }

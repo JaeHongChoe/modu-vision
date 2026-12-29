@@ -62,10 +62,10 @@ test('양품만으로 학습한 모델의 시작 방식은 보류 하나이고 �
   await page.goto('/p/' + id + '/settings#pass-targets');
   const group = page.getByRole('radiogroup', { name: '양품만으로 학습한 모델의 시작' });
   const pass = group.getByRole('radio', { name: '불량 검증 없음 · 합격 허용', exact: true });
-  const hold = group.getByRole('radio', { name: '검증될 때까지 보류 (기본)', exact: true });
+  const hold = group.getByRole('radio', { name: '합격 후보를 사람이 확인 (기본)', exact: true });
   await expect(hold).toBeChecked();
   await expect(pass).toHaveCount(0);
-  await expect(hold).toHaveAccessibleDescription(/합격 사진도 사람이 모두 확인/);
+  await expect(hold).toHaveAccessibleDescription(/양품으로 본 사진도 모두 사람이 확인합니다/);
   await expect(group).toContainText('불량 검증 없이 합격을 허용하는 시작 방식은 제공하지 않습니다');
   for (const width of [1366, 1920, 2560]) {
     await page.setViewportSize({ width, height: 768 });

@@ -357,7 +357,7 @@ function PreviewBody({
     setOpened({
       title:
         (p.previousRegion ? M.previousPhotos + ' · ' : '') +
-        M.caption.preview(title, fmt(t), p.automaticPassHeld),
+        M.caption.preview(title, fmt(t), automaticPass && p.automaticPassHeld),
       photos: list,
       caption: (photo) => {
         const row = byId.get(photo.id);
@@ -649,7 +649,7 @@ function PreviewBody({
           xLabel={M.xLabel[p.task]}
           noneLabel={M.noneLabel[p.task]}
           showNone={p.task === 'detection'}
-          held={p.automaticPassHeld}
+          held={!automaticPass || p.automaticPassHeld}
           summary={M.chartSummary(
             laneViews.map((l) => l.label).join(', '),
             opened_.total,

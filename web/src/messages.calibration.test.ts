@@ -363,9 +363,9 @@ describe('결과 화면 예측의 단서', () => {
   it.each([
     ['normal_label_changed', '양품 이름표를 확인'],
     ['unmeasured_pass_miss', '다른 모델을 지정'],
-    ['confirmed_pass_miss', '당시 검사 조건'],
+    ['confirmed_pass_miss', '해당 검사 조건'],
     ['overdue_audit', '대기 중인 표본을 확인'],
-    ['redesignation_confirmation_required', '새 부품의 양품·불량 판정을 확인'],
+    ['redesignation_confirmation_required', '다시 지정한 뒤 확인한 새 부품만으로는'],
     ['rotated_pass_not_offered', '회전 박스 모델에는 자동 합격을 제공하지 않으므로'],
   ] as const)('보류 사유 %s 대신 이전 평가의 충족·추가량을 내세우지 않습니다', (reason, action) => {
     const f: RoutingForecast = {

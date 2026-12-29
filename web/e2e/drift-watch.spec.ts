@@ -120,7 +120,7 @@ test('비교 기준 없음: 합격 후보를 사람이 확인하고, 담당자�
   await open(page, 'no-reference');
   const c = card(page);
   await expect(c.locator('.drift-watch-state')).toContainText('비교 기준 없음');
-  await expect(c).toContainText('비교 기준이 없는 동안에는 합격 후보를 모두 사람이 확인합니다.');
+  await expect(c).toContainText('비교 기준이 없어 최근 사진이 달라졌는지 판단할 수 없습니다.');
   await c.getByRole('button', { name: '비교 기준 만들기' }).click();
   await expect(c.locator('.drift-watch-state')).toContainText('판단 전');
 });

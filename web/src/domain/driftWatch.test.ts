@@ -131,16 +131,16 @@ describe('변화 감지의 상태 하나와 다음 할 일 하나', () => {
     });
     const folder = line({ key: 'run', name: null, photos: 200, cleared: true });
     expect(earningSentences(watch({ inputs: [line({}), folder] }))).toEqual([
-      '라인 서쪽: 사진 150장을 비교했습니다. 변화는 100장부터 판단하고, 합격 후보는 200장이 평가 사진과 같은 범위에 있을 때까지 사람이 확인합니다.',
+      '라인 서쪽: 사진 150장을 비교했습니다. 변화는 100장부터 판단하고, 200장을 확인할 때까지 비교를 계속합니다.',
     ]);
     expect(earningSentences(watch({ inputs: [line({ photos: 200 })] }))[0]).toContain(
-      '모두 평가 사진과',
+      '평가 사진의 범위를 벗어난 사진이 있어',
     );
     expect(earningSentences(watch({ passHold: 'drift_collecting' }))).toHaveLength(1);
     expect(earningSentences(watch({ passHold: 'stop_unconfirmed' }))[0]).toContain('저장하는 중');
     expect(
       earningSentences(watch({ passHold: 'drift_no_reference', reference: null }))[0],
-    ).toContain('비교 기준이 없는 동안');
+    ).toContain('비교 기준이 없어');
     expect(
       earningSentences(watch({ inputs: [line({})], settings: { holdAt: 'off', revision: 1 } })),
     ).toEqual([]);
