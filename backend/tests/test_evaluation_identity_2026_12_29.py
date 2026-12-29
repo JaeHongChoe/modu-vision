@@ -782,30 +782,32 @@ def test_a_retest_keeps_the_use_card_and_the_validation_warning(site, hidden):
         assert item["modelUse"]["missed"] == 6
 
 
-def test_sixty_trainings_keep_one_copy_of_a_mask_and_read_each_record_once(tmp_path, monkeypatch):
-    from backend.api.v2 import model_manifests as manifests
+def test_sixty_trainings_keep_no_mask_in_the_memory_and_read_each_record_once(tmp_path, monkeypatch):
+    from backend.api.v2 import input_index, model_manifests as manifests
 
-    reads = []
     mask = "A" * 10240
-
-    def read(project, digest):
-        reads.append(digest)
-        return dict(task="segmentation", state=dict(photos={"p": dict(
-            split="test", sha256="id", maskPng=mask, labelmeShapes=[{"text": mask}], reviewed=True)}))
-
-    monkeypatch.setattr(manifests, "read", read)
     project = dict(project_dir=str(tmp_path), task="segmentation")
-    entries = [f"{i:064x}" for i in range(60)]
+    entries = []
+    for i in range(60):
+        data = manifests.encoded(dict(task="segmentation", options=dict(number=i), state=dict(photos={"p": dict(
+            split="test", sha256="id", maskPng=mask, labelmeShapes=[{"text": mask}], reviewed=True)})))
+        entries.append(manifests.digest_bytes(data))
+        folder = manifests.directory(project, entries[-1])
+        folder.mkdir(parents=True)
+        (folder / "manifest.json").write_bytes(data)
+    reads, read = [], manifests.read
+    monkeypatch.setattr(manifests, "read", lambda project, digest: reads.append(digest) or read(project, digest))
     for _ in range(2):
         groups = [manifests._projection(project, key) for key in entries]
-    assert len(reads) == len(entries)
-    assert len({id(group.rows["p"]) for group in groups}) == 1
-    assert mask not in repr(groups[0].rows["p"].marks)
-    assert mask not in repr(manifests._compared_rows(read(project, "")["state"]["photos"]))
-    monkeypatch.setattr(manifests, "_ROW_LIMIT", 2)
-    for i in range(3):
-        manifests._projection(project, f"{i+100:064x}")
-    assert len(manifests._cohorts) <= 2
+    assert reads == entries
+    assert mask not in repr(groups[0].row(0))
+    assert mask not in repr(manifests._compared_rows(read(project, entries[0])["state"]["photos"]))
+    assert all((manifests.directory(project, key) / input_index.NAME).stat().st_size < 4096 for key in entries)
+    monkeypatch.setattr(input_index, "_CHECKED", 2)
+    monkeypatch.setattr(input_index, "_checked", type(input_index._checked)())
+    for key in entries[:3]:
+        manifests._projection(project, key)
+    assert len(input_index._checked) == 2 and len(reads) == len(entries)
 
 
 def test_forecast_counts_saved_verdicts_after_a_correction_and_a_retest(site):
@@ -839,7 +841,7 @@ def test_projection_uses_every_picture_key_of_the_miss_record(tmp_path, monkeypa
     record.names["extra:digest"] = "root"
     record.records["root"] = SimpleNamespace(active=True)
     cohort = model_manifests._projection(dict(project_dir=str(tmp_path)), "1" * 64)
-    assert record.of("photo", cohort.test["photo"]) is record.records["root"]
+    assert record.of("photo", cohort.identity(cohort.tables["tested"][0])) is record.records["root"]
 
 
 def test_no_training_cutoff_counts_a_defect_called_good_without_showing_a_pass_line(site):

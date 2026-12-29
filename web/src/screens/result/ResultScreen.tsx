@@ -172,11 +172,18 @@ function GenericResultScreen() {
     (project.isFetching && !project.isFetchedAfterMount) ||
     (results.isFetching && !results.isFetchedAfterMount);
   if (!project.data || (!apply && (!results.data || opening)))
-    return <PageState title={app.steps.result} project={project.data?.name} text={checking ? M.checking : M.loading} />;
+    return (
+      <PageState
+        title={app.steps.result}
+        project={project.data?.name}
+        text={checking ? M.checking : M.loading}
+      />
+    );
 
   if (sub === 'package') return <PackageScreen project={project.data} />;
   const data = results.data;
-  if (!data) return <PageState title={app.steps.result} project={project.data?.name} text={M.loading} />;
+  if (!data)
+    return <PageState title={app.steps.result} project={project.data?.name} text={M.loading} />;
   // 처음 읽을 때는 이미 확인한 모델 번호로 평가와 예상량을 먼저 표시합니다.
   // 이전 방문에서 보관한 목록은 새 응답을 받은 뒤에만 이름과 비교에 씁니다.
   if (data.selection && models.data && models.isFetching && !models.isFetchedAfterMount)

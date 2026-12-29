@@ -96,7 +96,7 @@ LEFT = {store: set(names.split()) for store, names in {
     RESOURCES: "devices leases member_jobs",
     JOBS: "artifacts attempts cancel_intents events jobs member_jobs meta migrations quotas",
     CATALOG: """excluded_photos jobs label_order label_requests label_undo meta missed_defects missed_scans missed_truths
-        model_files original_transfer parts photo_assign photo_assignment_undo photo_info photo_tags photos prelabel_batches
+        model_files original_transfer parts photo_answers photo_assign photo_assignment_undo photo_changes photo_info photo_tags photos prelabel_batches
         prelabel_calibrations prelabel_events repaired_preview_models session_reuse snapshot_photos snapshots suffixes
         transfer_rate""",
     LEDGER: """alert_first_failure alert_round_start carry_index carry_lines carry_pending carry_returned carry_runs
@@ -177,7 +177,7 @@ RECORDS = {
     "archivedInspections", "inspectionReviewRevision", "designationHistory", "passCriterionHistory", "autoOkHistory",
     "calibrationHistory", "inspectionRegionHistory", "driftHoldHistory", "accessHistory", "mapNotes", "artifactAudit",
     "artifactAuditOffset", "import_keys", "fieldCandidates", "fieldComparisons", "fieldFrozenAt", "fieldHoldout",
-    "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
+    "creationReceipt", "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
     "driftHoldNumber",    # how many holds there ever were: it only goes up; the hold itself is above
     "driftWatchStart",    # from which record on the watch compares
     "driftNotices",       # notices of the watch that are not queued yet

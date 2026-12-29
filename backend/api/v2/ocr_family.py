@@ -14,6 +14,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
@@ -77,7 +78,7 @@ class ReaderCalibration(BaseModel):
     enabled: bool
 
 
-class ReaderResponse(BaseModel):
+class ReaderResponse(Receipt):
     model_config = ConfigDict(extra="allow")
     modelId: str
     policyVersion: int
@@ -191,9 +192,16 @@ def catalogue():
     openapi_extra=policy("write", Reader),
 )
 def create_reader(project_id: str, request: Request, body: Reader):
-    from backend.engine import ocr_runtime as engine
-
     project = routes._project(request)
+    from . import one_press
+    return one_press.project_job(
+        request, project, "reader", body.model_dump(mode="json"),
+        lambda fields: _new_reader(request, project, body, fields),
+        lambda jid, entry: dict(modelId=jid, **read(project, jid)))
+
+
+def _new_reader(request, project, body, fields):
+    from backend.engine import ocr_runtime as engine
     if project["task"] != "text_reading":
         raise ApiV2Error(422, "wrong_task", "문자 읽기 프로젝트를 선택하십시오.")
     if body.transcriptModelId:
@@ -326,7 +334,7 @@ def create_reader(project_id: str, request: Request, body: Reader):
             ):
                 raise ApiV2Error(409, "calibration_changed", "보정 사진과 확정 전사를 다시 확인하십시오.")
             from . import designation, model_binding
-            store.add_job(fresh, model, "training", last_state="done", ocr=True)
+            store.add_job(fresh, model, "training", last_state="done", ocr=True, **fields)
             for sample in body.calibration:
                 fresh["photos"][sample.photoId].setdefault("ocrTranscripts", {})[model] = dict(
                     revision=1, draft=sample.texts, accepted=None, trainingTexts=sample.texts

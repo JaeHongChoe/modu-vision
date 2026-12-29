@@ -15,6 +15,7 @@ import time
 from typing import Literal
 
 from fastapi import APIRouter, Request
+from .one_press import Receipt
 from pydantic import BaseModel, Field
 
 from backend import backup_drill, backup_schedule, server_settings, upgrade_readiness
@@ -172,7 +173,7 @@ class UpgradeCommands(BaseModel):
     bundleCheck: str
 
 
-class UpgradeReadiness(BaseModel):
+class UpgradeReadiness(Receipt):
     # False: installed from an offline bundle. deploy/upgrade needs a git checkout.
     checkout: bool
     folder: str
@@ -629,9 +630,15 @@ def server_upgrade_readiness(request: Request) -> UpgradeReadiness:
 def check_upgrade_readiness(request: Request) -> UpgradeReadiness:
     action = _Action(request, "server.upgrade.check")
     revision = os.environ.get("MV_RUNNING_REVISION") or upgrade_readiness.source()[1]
-    thread = _check(request.app).start(action.username, revision)
-    if thread is None:
-        action.refuse(409, "check_running", "업그레이드 사전 점검이 이미 진행 중입니다.")
-    _background(request.app, thread)
-    action.record(revision=revision)
+    from . import one_press
+    number = one_press.number(request, "upgrade-check")
+    with one_press.admission(number):
+        check = _check(request.app)
+        if number and (check.record() or {}).get("requestDigest") == number:
+            return server_upgrade_readiness(request).model_copy(update={"idempotentReplay": True})
+        thread = check.start(action.username, revision, **({"request_digest": number} if number else {}))
+        if thread is None:
+            action.refuse(409, "check_running", "업그레이드 사전 점검이 이미 진행 중입니다.")
+        _background(request.app, thread)
+        action.record(revision=revision)
     return server_upgrade_readiness(request)

@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Box } from '../api/types';
 import { restoreKept } from './boxKeep';
-import { followRename, goneKinds, likelyRename, renamedKinds, sameExceptRenames } from './boxKinds';
+import {
+  sameDrawing,
+  followRename,
+  goneKinds,
+  likelyRename,
+  renamedKinds,
+  sameExceptRenames,
+} from './boxKinds';
 import { usualShape } from './boxShape';
 import { brushSize, START_BRUSH } from '../screens/data/useMaskTools';
 
@@ -147,4 +154,27 @@ it('브러시는 작은 불량에 맞는 크기로 시작하고 마지막으로 
   expect(brushSize(null, { width: 240, height: 160 })).toBe(4);
   expect(brushSize(30, { width: 1920, height: 1080 })).toBe(30);
   expect(brushSize(300, { width: 240, height: 160 })).toBe(60);
+});
+
+it('저장한 박스는 좌표 환산 오차, 순서, 식별자와 확인된 이름 변경만 무시한다', () => {
+  const a = box('1', '흠');
+  const b = box('2', '점');
+  const sent = { reviewed: false, boxes: [a, b] };
+  const saved = { reviewed: false, boxes: [b, { ...a, id: 'other', x: 1 + 1e-12 }] };
+  expect(sameDrawing(sent, saved, { width: 173, height: 87 })).toBe(true);
+  expect(sameDrawing(sent, { ...saved, reviewed: true })).toBe(false);
+  expect(sameDrawing(sent, { ...saved, boxes: [b, b] })).toBe(false);
+  saved.boxes[1]!.cls = '자국';
+  expect(sameDrawing(sent, saved)).toBe(false);
+  expect(sameDrawing(sent, saved, undefined, new Map([['흠', '자국']]))).toBe(true);
+});
+it('같은 외접 박스에서도 각도와 방향을 확인한다', () => {
+  const rotated = { cx: 10, cy: 10, width: 10, height: 5, angle: 30, direction: false };
+  const draw = (angle: number, direction = false) => ({
+    reviewed: true,
+    boxes: [box('box', '점', { rotated: { ...rotated, angle, direction } })],
+  });
+  expect(sameDrawing(draw(30), draw(30))).toBe(true);
+  expect(sameDrawing(draw(30), draw(-30))).toBe(false);
+  expect(sameDrawing(draw(30), draw(30, true))).toBe(false);
 });

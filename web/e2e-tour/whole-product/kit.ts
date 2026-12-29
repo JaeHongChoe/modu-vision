@@ -1,5 +1,5 @@
 import { expect, type Browser, type Page } from '@playwright/test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const { WALK, SHOTS } = process.env as { WALK: string; SHOTS: string };
@@ -87,6 +87,7 @@ export async function snap(page: Page, name: string, look: Look, whole = false) 
   if (!whole) return;
   const { height } = size(look);
   const full = await page.evaluate(() => document.documentElement.scrollHeight);
+  appendFileSync(join(SHOTS, 'heights.tsv'), `${name}\t${look}\t${full}\n`);
   const step = height - 150; // 머리글 아래에 앞 화면의 끝이 조금 겹친다
   for (let i = 1; i <= 4 && i * step < full - 160; i++) {
     await page.evaluate((y) => window.scrollTo(0, y), i * step);

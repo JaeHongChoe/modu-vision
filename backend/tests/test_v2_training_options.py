@@ -170,7 +170,7 @@ def test_advanced_journey(tmp_path, unlearned_is_kept):
         expected = "frozen_resnet18" if opts.frozen_available() else "efficientnet_b0"
         assert catalogue["default"] == expected
         fast = next(m for m in catalogue["models"] if m["model"] == "frozen_resnet18")
-        assert "이름표가 2개 이상일 때 기본으로" in fast["typicalUse"] and "자동 합격을 보류" in fast["typicalUse"]
+        assert "이름표가 2개 이상일 때 기본으로" in fast["typicalUse"] and "불량 종류의 수와 관계없이 학습하면서 합격선을 정합니다" in fast["typicalUse"]
         # R357: above that number only a server with the file of the other model takes the other model.
         assert "5,195장보다 많고 서버에 분류 경량형의 사전 학습 파일이 있으면 분류 경량형을" in fast["typicalUse"]
         candidates = [

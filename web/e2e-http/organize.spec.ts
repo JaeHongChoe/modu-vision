@@ -641,3 +641,34 @@ test('위치 프로젝트: 편집기 옆에서 지금 사진의 태그와 촬영
   await note.getByRole('button', { name: '조건 지우기' }).click();
   await expect(bar(page).getByRole('status')).toHaveCount(0);
 });
+
+test('접수를 확인하는 동안 앞에서 저장한 시점의 완료 알림과 겹치지 않는다', async ({ page }) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '접수 확인',
+    task: 'classification',
+  });
+  await upload(id, [{ name: '한장.png', buffer: blobPhoto(1).buffer }]);
+  await page.goto(`/p/${id}/data`);
+  await expect(thumbs(page)).toHaveCount(1);
+  await openTool(page, '자료 시점 저장');
+  const save = async (name: string) => {
+    await drawer(page).getByLabel('시점 이름').fill(name);
+    await drawer(page).getByRole('button', { name: '자료 시점 저장' }).click();
+  };
+  await save('검토 전');
+  const tray = page.locator('.toasts');
+  await expect(tray).toContainText('자료 시점 ‘검토 전’을 저장했습니다.');
+  await page.route('**/snapshots', (route) =>
+    route.request().method() === 'POST' ? route.abort('connectionreset') : route.continue(),
+  );
+  await save('검토 후');
+  const messages = tray.locator('.toast[data-over-photo]');
+  await expect(messages).toHaveCount(2);
+  await expect(tray).toContainText('시작되었는지 확인하고 있습니다.');
+  const [upper, lower] = await messages.evaluateAll((nodes) =>
+    nodes.map((node) => node.getBoundingClientRect().toJSON()),
+  );
+  expect(upper.bottom).toBeLessThanOrEqual(lower.top);
+  const edge = await drawer(page).evaluate((el) => el.getBoundingClientRect().left);
+  expect(Math.max(upper.right, lower.right)).toBeLessThanOrEqual(edge);
+});

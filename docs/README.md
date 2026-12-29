@@ -36,7 +36,8 @@
 - [시범 모델](pilot-model-matrix.md) — 모델군마다 무엇을 확인하려 했습니까?
 - [첫 사용 시험](pilot-playbook.md) — 첫 사용을 어떻게 관찰합니까?
 - [기록 양식](pilot-session-template.md) — 관찰한 결과를 어디에 기록합니까?
-- [소스 검사](source-ci-model-lanes.md) — CPU 검사와 모델 실행은 어떻게 구분합니까?
+- [기여와 검사](../CONTRIBUTING.md#4-변경과-검토) — PR의 빠른 검사와 병합 전 전체 검사는 언제 실행합니까?
+- [이전 앱 소스 검사](source-ci-model-lanes.md) — 수동 CPU 검사와 모델 실행은 어떻게 구분합니까?
 - [Windows 패키지](windows-packaged-qualification.md) — 호스팅 환경에서 서명 전 설치본을 어떻게 시험합니까?
 - [오프라인 신뢰](offline-release-trust.md) — 패키지의 신뢰 정보와 복구 조건은 무엇입니까?
 - [배포 대상](release-platform-matrix.md) — 운영체제별 패키지와 복구에 어떤 근거가 필요합니까?

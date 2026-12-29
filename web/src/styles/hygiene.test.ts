@@ -107,6 +107,7 @@ const ALLOWED_WITHOUT_CSS = new Set<string>([
   'rotated-controls',
   'run-lifecycle',
   's2',
+  's3',
   's4',
   'same',
   'search-form',

@@ -22,6 +22,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, File, Query, Request, UploadFile
 from fastapi.responses import Response
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
@@ -932,7 +933,7 @@ class DataSnapshotDiff(BaseModel):
     unchanged: int
 
 
-class DataSnapshot(BaseModel):
+class DataSnapshot(Receipt):
     id: str
     name: str
     note: Optional[str]
@@ -1017,9 +1018,15 @@ def create_snapshot(project_id: str, request: Request, body: DataSnapshotBody):
     if not name or CONTROL.search(name):
         raise ApiV2Error(422, "invalid_snapshot_name", "시점 이름을 입력하십시오.")
     note = " ".join(body.note.split()) if body.note else None
-    sid = "s_" + uuid.uuid4().hex
+    from . import one_press
+    key = one_press.number(request, "snapshot")
+    sid = "s_" + (key[:32] if key else uuid.uuid4().hex)
     with store.project_lock(project), photo_pages.connection(project) as db:
         ensure(db)
+        if key and db.execute("SELECT 1 FROM snapshots WHERE id=?", (sid,)).fetchone():
+            row = require_snapshot(db, sid)
+            one_press.check((row[1], row[2]), (name, note))
+            return dict(snapshot_view(row, request, compare(db, sid)), idempotentReplay=True)
         if db.execute("SELECT count(*) FROM snapshots").fetchone()[0] >= MAX_SNAPSHOTS:
             raise ApiV2Error(409, "too_many_snapshots",
                              f"저장한 시점은 프로젝트마다 {MAX_SNAPSHOTS}개까지 둘 수 있습니다. 쓰지 않는 시점을 지우십시오.")

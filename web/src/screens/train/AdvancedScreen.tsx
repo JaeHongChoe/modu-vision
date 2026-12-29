@@ -186,6 +186,7 @@ export function AdvancedScreen() {
           />
         </>
       )}
+      {start.checking && <p role="status">{start.checking}</p>}
       {!progressError && (
         <Routes>
           <Route index element={<Navigate to={`${base}/settings`} replace />} />
@@ -217,7 +218,6 @@ export function AdvancedScreen() {
                 blockedReason={plan.data?.blockedReason}
                 project={p}
                 estimatedSeconds={trainingEstimateSeconds(plan.data)}
-                labels={plan.data?.classCount ?? 0}
                 busy={searchActive || trainingBusy || plan.isError}
                 ready={!unavailable && !plan.data?.blockedReason && !needConfirm}
                 confirmations={confirmations}

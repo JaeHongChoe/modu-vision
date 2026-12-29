@@ -273,9 +273,17 @@ def target_digest(selected):
 @router.post("/prelabel-jobs", status_code=202, responses=json_response(PrelabelJobResponse, 202),
              openapi_extra=policy("compute"))
 def start_prelabel(project_id: str, request: Request, body: PrelabelStart):
+    project = project_for(request)
+    from . import one_press
+    return one_press.project_job(
+        request, project, "prelabel", body.model_dump(mode="json"),
+        lambda fields: _start_boxes(request, project, body, fields),
+        lambda jid, entry: job_view(jid, entry))
+
+
+def _start_boxes(request, project, body, fields):
     from . import routes
     from .inspection import actor
-    project = project_for(request)
     jid = "prelabel_" + uuid.uuid4().hex
     from backend.member_allowances import thread_slot
     with thread_slot() as wrap:
@@ -300,7 +308,7 @@ def start_prelabel(project_id: str, request: Request, body: PrelabelStart):
             pending = {"jobs": {}}
             store.add_job(pending, jid, "prelabel", modelId=body.modelId, budget=body.budget,
                           modelVersion=version, targets=selected, last_state="queued", stage="queued",
-                          completedPhotos=0, totalPhotos=len(selected), createdAt=now(), created_by=actor(request))
+                          completedPhotos=0, totalPhotos=len(selected), createdAt=now(), created_by=actor(request), **fields)
             entry = pending["jobs"][jid]
             if body.budget is not None:
                 entry["calibration"] = calibration

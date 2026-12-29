@@ -728,7 +728,7 @@ def _receipt(directory, run):
     if path.is_symlink() or not path.is_file():
         return None
     try:
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
             spec = json.loads(db.execute("select spec from run").fetchone()[0])
     except (sqlite3.Error, TypeError, ValueError):
         return None

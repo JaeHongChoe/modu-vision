@@ -19,6 +19,7 @@ FIELDS = {
     "expectedStop": "확인한 중지 번호",
     "folderMark": "확인한 등록 폴더", "copyToMark": "확인한 복사 폴더 등록 정보",
     "expectedDirectory": "확인한 복사 폴더",
+    "expectedExcluded": "확인한 제외 사진 수",
     "expectedPhotos": "확인한 사진 수",
     "expectedModels": "확인한 학습 모델 수",
     "expectedHolds": "확인한 합격 보류 건수",

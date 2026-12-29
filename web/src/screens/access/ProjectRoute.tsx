@@ -1,3 +1,4 @@
+import { isUnknownOutcome } from '../../api/unknownOutcome';
 import { retainedProject } from '../../api/projectFile';
 import { UseNotice } from '../result/ModelUse';
 import { DeletedRun } from '../inspection/RunLifecycle';
@@ -52,6 +53,7 @@ import { LinkedReadNotice, RunReadError, RunReadNotice } from '../inspection/Run
 import { Unsaved, useUnsavedDecisions } from '../inspection/unsaved';
 import { UnsavedNotice } from '../inspection/UnsavedNotice';
 import { keepsPage, missingRun } from '../inspection/keepRead';
+import { Segmented } from '../../components/Segmented';
 import { RowReason, RowThumb } from '../inspection/RowParts';
 import { RunStatus } from '../inspection/RunStatus';
 import { SecondCheckNotice } from '../inspection/SecondCheckNotice';
@@ -70,6 +72,8 @@ import {
   decisionStatus,
   heldPassCount,
   isPending,
+  isAuditSample,
+  type RowFilter,
   reviewReason,
   runReviewLead,
   rowVerdict,
@@ -163,7 +167,9 @@ function WorkingPage({
   } | null;
   const labelQuality = Boolean(useApi().labelQuality);
   const keptRun = path[1] === 'inspect' && path[2] && !['watch', 'line'].includes(path[2]);
-  if (p.error && !retainedProject(p) && !(keptRun && p.data && keepsPage(p.error))) {
+  // Keep the upload owner mounted while the data page shows its retry button.
+  const keepData = path[0] === 'data' && p.data && isUnknownOutcome(p.error);
+  if (p.error && !keepData && !retainedProject(p) && !(keptRun && p.data && keepsPage(p.error))) {
     const warning = training && storageWarning(p.error);
     if (!warning)
       return (
@@ -784,7 +790,10 @@ function ReadOnlyInspectionPhoto({
             <RecordedVerdict row={row} />
             <RejectElsewhere projectId={project.id} row={row} />
             <CarryMarker row={row} sorting={run.mode === 'sorting'} />
-            {row.reason === 'legacy_model_inputs' && <p className="small">{reviewReason(row)}</p>}
+            {(row.reason === 'legacy_model_inputs' ||
+              (row.reason && isPending(row) && !isAuditSample(row))) && (
+              <p className="small">{reviewReason(row)}</p>
+            )}
             {opinion && (
               <dl className="review-opinion">
                 <dt>{reviewFlow.opinionTitle}</dt>
@@ -915,7 +924,8 @@ function ClaimedReview({
 function Rows({ project, run, read }: { project: Project; run: InspectionRun; read: boolean }) {
   const person = usePersonName();
   const [active, setActive] = useState<number | null>(null);
-  const { list, rank, ranked, period } = useReviewRows(project, run, 'all', {
+  const [filter, setFilter] = useState<RowFilter>('all');
+  const { list, rank, ranked, period } = useReviewRows(project, run, filter, {
     reviewing: active !== null,
   });
   const first = list.firstPending;
@@ -1010,6 +1020,45 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
           target={{ kind: 'inspection', runId: run.id }}
           trial={!!run.trial}
           sorting={run.mode === 'sorting'}
+        />
+      )}
+      {!inspect && (
+        <Segmented<RowFilter>
+          label={inspection.filterLabel}
+          value={filter}
+          onChange={setFilter}
+          options={
+            run.mode === 'inspection'
+              ? [
+                  {
+                    value: 'attention',
+                    label: inspection.filterCount(
+                      inspection.filterAttention,
+                      (run.counts.NG ?? 0) + run.reviewCount,
+                    ),
+                  },
+                  {
+                    value: 'NG',
+                    label: inspection.filterCount(inspection.verdict.NG, run.counts.NG ?? 0),
+                  },
+                  {
+                    value: 'REVIEW',
+                    label: inspection.filterCount(inspection.verdict.REVIEW, run.reviewCount),
+                  },
+                  {
+                    value: 'OK',
+                    label: inspection.filterCount(inspection.verdict.OK, run.counts.OK ?? 0),
+                  },
+                  { value: 'all', label: inspection.filterAll },
+                ]
+              : [
+                  {
+                    value: 'REVIEW',
+                    label: inspection.filterCount(inspection.verdict.REVIEW, run.reviewCount),
+                  },
+                  { value: 'all', label: inspection.filterAll },
+                ]
+          }
         />
       )}
       {list.error && <ErrorBlock message={list.error.message} onRetry={list.retry} />}

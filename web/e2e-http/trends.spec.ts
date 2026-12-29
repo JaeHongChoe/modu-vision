@@ -455,19 +455,19 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   } finally {
     resume();
   }
-  await expect(today.getByRole('alert')).toContainText('오늘 판정을 불러오지 못했습니다.');
+  await expect(today).toContainText('오늘 판정을 불러오지 못했습니다.');
   await expect(inputs).toContainText('판정 기록을 읽지 못해 마지막 시각을 알 수 없습니다.');
-  await expect(fortnight.getByRole('alert')).toContainText('14일');
+  await expect(fortnight.getByRole('status')).toContainText('14일');
+  const retry = page.getByRole('button', { name: '다시 시도', exact: true });
+  await expect(retry).toHaveCount(1);
   await unrouteSettled(page);
-  await today.getByRole('button', { name: '다시 시도', exact: true }).click();
+  await retry.click();
   await expect(today.locator('.op-stats b')).toHaveText(
     [11, trends.totals.passed, trends.totals.failed, trends.totals.pending, decided.length].map(
       count,
     ),
   );
-  await expect(today).toContainText('전체 기간에 빠진 기록이 있는지는 아직 확인하지 못했습니다.');
-  await expect(fortnight.getByRole('alert')).toBeVisible();
-  await fortnight.getByRole('button', { name: '다시 시도', exact: true }).click();
+  await expect(retry).toHaveCount(0);
   await expect(fortnight).toContainText('전체 11장 중 ' + count(review.length));
   await expect(fortnight).toContainText(
     '판정 번호별로 마지막 판정만 셉니다. 같은 사진도 다시 검사하면 따로 셉니다.',

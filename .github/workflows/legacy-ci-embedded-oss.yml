@@ -1,10 +1,7 @@
-name: Embedded OSS CPU checks
+# Manual checks for the retired desktop application only.
+name: Legacy - Embedded OSS CPU checks
 
-# Additive coverage: the original full regression and CLI lanes are preserved.
 "on":
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

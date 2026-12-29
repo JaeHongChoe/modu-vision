@@ -163,6 +163,9 @@ def test_unavailable_action_is_refused_before_approval(session, inspection_proje
     assert view["state"] == "failed" and not any(e["type"] == "approval" for e in view["events"])
     end = view["events"][-1]
     expected = "assistant_folder_unavailable" if name == "copy_inspection" else "assistant_operation_unavailable"
+    if name == "delete_inspection":
+        expected = "assistant_archive_first"
+        assert "먼저 보관" in end["text"]
     assert end["reason"] == expected and end["tool"] == name
     assert provider.calls == [name]
 
@@ -358,3 +361,16 @@ def test_refused_operating_inspection_tells_the_reason(session, pair, inspection
     respond(client, rid, "approval", event, approve=True)
     end = wait(client, rid, "done", "failed")["events"][-1]
     assert end["reason"] == "model_may_not_inspect" and end["text"] == localization_gate.FEW_FOUND
+
+
+@pytest.mark.parametrize("tool", ["review_inspection", "archive_inspection", "create_inspection_report"])
+def test_inspection_deleted_while_approval_waits_is_named(session, inspection_project, tool):
+    _, client = session
+    args, path, _ = inspection_project
+    target = dict(args, body=dict(decision="NG")) if tool == "review_inspection" else run_target(inspection_project)
+    rid, _, card = pending(session, tool, target)
+    client.post(path + "/archive").raise_for_status()
+    client.delete(path, params=dict(expectedReviewCount=1)).raise_for_status()
+    respond(client, rid, "approval", card, approve=True)
+    end = wait(client, rid, "failed", "done")["events"][-1]
+    assert end["reason"] == "assistant_inspection_deleted" and "삭제" in end["text"]
