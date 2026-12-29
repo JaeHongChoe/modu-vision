@@ -339,8 +339,11 @@ def test_f4_unlearned_defect_label_does_not_hold_line_resend_or_pass_copies(site
         for item in state["photos"].values():
             if item["label"] == "찍힘":
                 item["label"] = SCRATCH
-    assert mark() == before and current() is None
-    assert infer(api, base, key, pic, request="k-before").raise_for_status().json()["verdict"] == PASS
+    # The settings are those of before, but the key that was refused stays refused. A new photo is judged by the state of today.
+    assert mark() == before and current() == reason
+    again = infer(api, base, key, pic, request="k-before").raise_for_status().json()
+    assert (again["verdict"], again["reasons"]) == ("재검", [reason])
+    assert infer(api, base, key, place.picture(), request="k-new").raise_for_status().json()["verdict"] == PASS
     live_copies.settle(place.project, retry=True, start=True, join=True)
     assert any(path.parent.name == PASS for path in out_dir.rglob("*") if path.is_file())
 

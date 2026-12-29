@@ -11,6 +11,7 @@ CALLERS = {
         api/v2/automatic_training.py:candidates
         api/v2/unseen_comparison.py:roles
         api/v2/enhancement_audit.py:cohort
+        api/v2/evidence_units.py:_good
         api/v2/inspection_region.py:evaluation_answers
         api/v2/label_requests.py:_changes_between
         api/v2/label_requests.py:is_good

@@ -45,6 +45,36 @@ describe('학습할 때와 달라진 사진', () => {
   });
 });
 
+describe('현재 이름표로 다시 평가한 수치', () => {
+  const said = (metrics: Record<string, number | null>) =>
+    record
+      .currentEvaluation({
+        id: 'e',
+        evaluatedAt: '2026-12-29T00:00:00Z',
+        evaluated: 1200,
+        originalTotal: 1200,
+        metrics,
+      })
+      .split(' · ')
+      .slice(2);
+  it('양품 이름표가 없는 종류 분류는 놓친 불량 대신 정답 수를 말한다', () => {
+    expect(said({ total: 1200, wrong: 3, missed: null, falseRejects: null, review: 5 })).toEqual([
+      '시험 사진 1,200장',
+      '정답 1,197 / 1,200장',
+    ]);
+  });
+  it('양품과 불량을 가르는 모델은 측정하지 못한 놓친 불량도 미측정으로 말한다', () => {
+    const counts = { total: 1200, wrong: 3, goods: 700, defects: 500, review: 5 };
+    expect(said({ ...counts, missed: 2 })).toEqual([
+      '시험 사진 1,200장',
+      '놓친 불량 2장',
+      '재검 5장',
+    ]);
+    expect(said({ ...counts, missed: null })[1]).toBe('놓친 불량 미측정');
+    expect(said({ total: 1200, wrong: null, missed: null, review: 5 })[1]).toBe('놓친 불량 미측정');
+  });
+});
+
 /** 저장한 평가가 지금의 모델 파일로 한 것인지 확인되지 않을 때 지정 창과 결과 확인이 함께 쓰는 말 */
 const other: EvaluationFilesNotice = { status: 'other', canReevaluate: true };
 const say = (facts: Partial<EvaluationFilesNotice>) =>

@@ -5,10 +5,10 @@ A pass by a person has one of two bases (``require``, ``require_part``), and whi
 ``photo``  The whole photo was sent to that account by this server start and at least ``MIN_SHOWN`` seconds went by
            before the pass. This record is the server's own; nothing the client sends stands for it. It is the only basis for an
            inspected photo (first decision, second one and settlement) and for the second decision on a line record.
-           It counts for the first decision on a line record too.
+           It counts for the first decision on a line record and for its settlement too.
 ``part``   The person states that the part itself was checked and writes down what was checked. It counts for the
-           first decision on a line record without a photo that can be shown, while the project takes it
-           (``partCheckAllowed``, ``require_part``), and nowhere else. On a line record with its photo the statement is
+           first decision on a line record without a photo that can be shown, and for a manager's settlement of one, while
+           the project takes it (``partCheckAllowed``, ``require_part``), and nowhere else. On a line record with its photo the statement is
            refused (``line_inference.confirm_line``, ``part_check_not_available``). A
            request that carries the statement for an inspected photo is refused whatever that setting says
            (``refuse_part``): the review page of inspected photos has no field for it. So nobody can pass an

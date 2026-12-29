@@ -25,8 +25,8 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
 
   try {
     // 불량을 전부 틀린 모델에서는 이름표 변경을 요청할 수 없다. 맞힌 불량이 있고 놓친 불량도 두 장 이상 나온 프로젝트로
-    // 진행하고, 세 번 안에 나오지 않으면 실패한다. 같은 사진은 언제나 같게 나뉘어 같은 결과가 나오므로, 다시 준비할 때는 다른
-    // 사진을 쓴다. 첫 묶음은 단일 설치 시험과 같은 장수와 사진으로 준비한다.
+    // 진행하고, 다섯 번 안에 나오지 않으면 실패한다. 같은 사진은 언제나 같게 나뉘어 같은 결과가 나오므로, 다시 준비할 때는 다른
+    // 사진을 쓴다. 첫 묶음은 단일 설치 시험과 같은 장수와 사진으로 준비한다. 결과는 CPU에 따라서도 달라진다.
     const prepare = async (set: number) => {
       const name = '확인 요청 시험 ' + randomBytes(3).toString('hex');
       const created = await send(page, '/projects', 'POST', { name, task: 'classification' });
@@ -61,7 +61,7 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
       return wrong >= 2 && wrong < recorded.evaluationFacts.defects;
     };
     let ready = await prepare(7);
-    for (const set of [1, 2]) if (!eligible(ready)) ready = await prepare(set);
+    for (const set of [6, 9, 5, 8]) if (!eligible(ready)) ready = await prepare(set);
     expect(eligible(ready)).toBe(true);
     const { name, id, project, model, results, recorded } = ready;
 
@@ -168,8 +168,11 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
       await done.scrollIntoViewIfNeeded();
       await shot(page, 'team-result-decided');
       expect((await send(page, results)).value.mistakes).toEqual(recorded.mistakes);
+      // 평가한 뒤 이름표가 바뀌었다고 말하는 곳에서 바로 다시 평가한다.
+      const orientation = page.getByTestId('evaluation-orientation');
+      await expect(orientation).toContainText('평가한 뒤 사진 1장의 이름표가 바뀌었습니다.');
+      await orientation.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
       await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-      await page.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
       const history = page.locator('.record-history');
       await expect(history).toBeVisible({ timeout: 120_000 });
       await history.locator('summary').first().click();

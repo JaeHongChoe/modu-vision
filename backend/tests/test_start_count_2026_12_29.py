@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from backend.api.v2 import carried, decision_records as ledger, evidence_check as check, field_evidence as field, store
+from backend.api.v2 import carried, decision_records as ledger, evidence_check as check, field_evidence as field, field_tally, store
 from backend.tests.test_field_evidence import config, opened
 from backend.tests.test_field_tally_2026_12_24 import decided, waiting
 
@@ -631,3 +631,16 @@ def test_rebuilt_rule_restarts_only_the_proof(tmp_path, monkeypatch):
     with ledger.connection(folder) as db:
         assert not check.running(db)
         assert field.read(db, cfg["key"]) == field._recount(db, cfg["key"], None)
+
+
+def test_the_unit_of_a_photo_is_found_by_its_names_however_many_units_there_are(tmp_path):
+    """Every record that is written asks for it. When it read the names of all units, counting 100,000 records anew took
+    314 s, and the time grew with the square of their number. The steps of the database are counted here, not the time."""
+    steps = []
+    with ledger.connection(tmp_path) as db:
+        db.executemany("insert into mes.field_tally_names values(1,1,?,?)",
+                       ((f"{unit}-{name}".encode(), unit) for unit in range(1, 5001) for name in range(3)))
+        db.set_progress_handler(lambda: steps.append(1), 100)
+        found = field_tally._unit_of(db, 1, 1, [b"7-0", b"4000-1", b"new"])
+        db.set_progress_handler(None, 0)
+    assert found == (7, {4000}) and len(steps) < 50

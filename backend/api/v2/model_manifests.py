@@ -534,7 +534,18 @@ def _names_of_marks(photo):
     return marks
 
 
-def _good_keys(names):
+def _good_in_force(state, labels):
+    """The named good label. A project of an earlier version may name none: then those of ``labels`` that the verdicts take for good."""
+    from backend.team_upgrade_precheck import implicit_goodbad
+    if state.get("normal_label") or store.explicit_roles(state) and not implicit_goodbad(state):
+        return [state["normal_label"]] if state.get("normal_label") else []
+    from .verdict import normal_classes
+    return sorted(normal_classes(labels, [], None))
+
+
+def _good_keys(state, names):
+    if names == []:
+        names = _good_in_force(state, store.all_labels(state))
     return [_name(name) for name in names] if names is not None else None
 
 
@@ -624,7 +635,7 @@ def compare_later(project, state, db, memo):
                 trained = _projection(project, job["manifestDigest"])
                 measured = _projection(project, item["manifestDigest"])
                 if not measured.measured or (project["task"] == "classification" and
-                                             measured.normal_names != _good_keys(store.normal_names(state))):
+                                             measured.normal_names != _good_keys(state, store.normal_names(state))):
                     continue
                 if evidence is None:
                     evidence = missed_evidence.load(project, state, db, stored=True)
@@ -643,12 +654,14 @@ class _Cohort(NamedTuple):
     signature: str
     start: int
     explicit: bool
-    good: str | None
+    good: list
+    labels: list
     region: str
     test: dict
     measured: dict | None
     normal_names: list | None
     settings: dict
+    trained: object
 
 
 def _projection(project, digest):
@@ -689,12 +702,18 @@ def _cohort(project_dir, digest, stamp):
 
 def _read_cohort(project_dir, digest):
     """A compact projection of an immutable input. The stamp also detects damage or replacement."""
-    from . import inspection_region, missed_evidence
+    from . import evidence_units, inspection_region, missed_evidence
+    from .model_description import catalogue_labels
 
     manifest = read({"project_dir": project_dir}, digest)
     frozen = manifest["state"]
     measured = (manifest.get("options") or {}).get("evaluationOf")
     rows, test, signatures = {}, {}, {}
+    # An old project could have two distinct classes with the same comparison key.
+    # Follow their exact spelling through renames before comparing today's labels.
+    spelled = {row["label"] for row in frozen["photos"].values() if row.get("label")}
+    twins = len({_name(label) for label in spelled}) != len(spelled)
+    labels = sorted(spelled.union(catalogue_labels(frozen)))   # those without a photo too, as ``store.all_labels``
     for pid, original in (() if measured else frozen["photos"].items()):
         if original.get("split") not in ("val", "test"):
             continue
@@ -703,6 +722,8 @@ def _read_cohort(project_dir, digest):
             identity = {key: original.get(key) for key, _ in missed_evidence.PICTURE_KEYS}
         old = missed_evidence.present(original)
         marks = _marks(old) if old is not None else None
+        if twins and marks and old.get("label"):
+            marks["originalLabel"] = old["label"]
         sha = original.get("sha256")
         carried = missed_evidence.flag(original, "carried")
         signature = signatures[pid] = digest_bytes(encoded([sha, marks, carried, identity]))
@@ -714,12 +735,13 @@ def _read_cohort(project_dir, digest):
         if identity is not None:
             test[pid] = row.test
     return _Cohort(rows, digest_bytes(encoded(signatures)), len(frozen.get("labelRenames") or ()),
-                   store.explicit_roles(frozen), frozen.get("normal_label"),
+                   store.explicit_roles(frozen), _good_in_force(frozen, labels), labels,
                    inspection_region.digest_of(frozen.get(inspection_region.APPLIED)), test,
                    _compared_rows(frozen["photos"]) if measured else None,
-                   _good_keys(store.normal_names(frozen)) if measured else None,
+                   _good_keys(frozen, store.normal_names(frozen)) if measured else None,
                    {k: v for k, v in frozen.items() if k in ("review_threshold", "missRateTarget", "autoOkOverride",
-                                                             "calibrations")} if measured else {})
+                                                             "calibrations")} if measured else {},
+                   None if measured else evidence_units.Trained(manifest))
 
 
 def _same_marks(old, photo, spatial):
@@ -738,13 +760,15 @@ def compare_inputs(project, state, db=None):
 
     A rename follows the same class. Unconfirmed edits still have their original marks.
     No model file or photo is opened. Only the digest and annotations of a named photo count.
+    Which of its test photos are independent evidence is asked at the same time (``evidence_units``).
     """
-    from . import missed_evidence
+    from . import evidence_units, missed_evidence
     digests = {job["manifestDigest"] for job in state["jobs"].values()
                if job.get("kind") == "training" and not job.get("deletedAt")
                and isinstance(job.get("manifestDigest"), str)}
     if not digests:
         state.pop("evaluationInputs", None)
+        state.pop(evidence_units.KEY, None)
         return
     photos = state["photos"]
     if state.get("labelRequests"):
@@ -761,11 +785,11 @@ def compare_inputs(project, state, db=None):
     def matches(digest):
         try:
             cohort = _projection(project, digest)
-            start, good, region = cohort.start, cohort.good, cohort.region
-            if project["task"] == "classification" and cohort.explicit:
-                if good:
-                    good = missed_evidence.present_name(state, good, names, renames=start)
-                if _name(good) != _name(state.get("normal_label")):
+            start, region = cohort.start, cohort.region
+            if project["task"] == "classification" and (cohort.explicit or state.get("normal_label") or store.explicit_roles(state)):
+                good, labels = ([missed_evidence.present_name(state, name, names, renames=start) for name in found]
+                                for found in (cohort.good, cohort.labels))
+                if {_name(name) for name in good} != {_name(name) for name in _good_in_force(state, labels)}:
                     return dict(change="good", photos=0)
             key = (cohort.signature, start)
             if key in compared:
@@ -792,7 +816,9 @@ def compare_inputs(project, state, db=None):
                     if missed_evidence.confirmed(project, photo):
                         labels += 1
                     continue
-                if renaming:
+                if renaming and "originalLabel" in old:
+                    old = dict(old, label=_name(missed_evidence.present_name(state, old["originalLabel"], names, renames=start)))
+                elif renaming:
                     old = missed_evidence.renamed(renamed_state, dict(old, renames=start), compared_names)
                 if not _same_marks(old, _marks(photo, memo), spatial):
                     labels += 1
@@ -807,6 +833,7 @@ def compare_inputs(project, state, db=None):
             return dict(change="unreadable", photos=0)
 
     state["evaluationInputs"] = {digest: matches(digest) for digest in digests}
+    evidence_units.compare(project, state, digests, lambda digest: _projection(project, digest).trained, db)
     compare_later(project, state, db, memo)
 
 
@@ -816,18 +843,17 @@ def check_catalogue(project, db, meta, jobs):
     A training can have started from a snapshot older than the last edit, so
     compare it with the catalogue being committed, not its own input.
     """
-    from . import photo_pages
+    from . import evidence_units, photo_pages
     if project["task"] not in ("classification", "anomaly", "detection", "segmentation"):
         return
-    answers = meta.get("evaluationInputs")
-    if not isinstance(answers, dict):
-        answers = {}
+    answers, units = ({} if not isinstance(meta.get(key), dict) else meta[key] for key in ("evaluationInputs", evidence_units.KEY))
     missing = {mid: job for mid, job in jobs.items() if job.get("kind") == "training" and not job.get("deletedAt")
-               and isinstance(job.get("manifestDigest"), str) and job["manifestDigest"] not in answers}
+               and isinstance(job.get("manifestDigest"), str) and not (job["manifestDigest"] in answers and job["manifestDigest"] in units)}
     if missing:
         snapshot = dict(meta, jobs=missing, photos=photo_pages.records(db, "photos"))
         compare_inputs(project, snapshot, db)
         meta["evaluationInputs"] = {**answers, **snapshot["evaluationInputs"]}
+        meta[evidence_units.KEY] = {**units, **snapshot[evidence_units.KEY]}
 
 
 def input_change(state, entry):

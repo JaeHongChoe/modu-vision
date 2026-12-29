@@ -203,6 +203,7 @@ export function createFakeOrganize(
       if (f.reviewer && f.reviewer !== options.actor) return false;
       if (f.checker) return false;
       if (f.assignee && s.assigned.get(photo.id) !== f.assignee) return false;
+      if (f.leftOut) return false; // 예시 자료에는 학습 사진과 겹치는 시험 사진이 없다
       if (f.unassigned && s.assigned.has(photo.id)) return false;
       if (snapshot) {
         const row = then.get(photo.id);

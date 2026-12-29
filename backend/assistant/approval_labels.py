@@ -35,7 +35,7 @@ FIELDS = {
     "leaveOutFaulty": "읽을 수 없는 이름표 파일 빼기",
     "selection": "선택 범위", "filter": "검색 조건", "selectionRevision": "선택 번호", "prepareUndo": "되돌리기 준비",
     "undoRevision": "되돌릴 묶음 번호", "q": "검색어", "batch": "가져온 묶음", "labelState": "이름표 상태",
-    "reviewer": "검토자", "checker": "확인자", "assignee": "담당자", "person": "담당자", "unassigned": "담당자 없음",
+    "reviewer": "검토자", "checker": "확인자", "leftOut": "독립 시험 불량으로 세지 않은 사진의 모델 번호", "assignee": "담당자", "person": "담당자", "unassigned": "담당자 없음",
     "snapshot": "스냅샷", "snapshotScope": "스냅샷 비교 범위", "missing": "없는 정보", "untagged": "태그 없음",
     "tags": "태그", "addTags": "더할 태그", "removeTags": "지울 태그", "lot": "LOT", "camera": "카메라",
     "taken": "촬영 시각", "takenFrom": "촬영 시작", "takenTo": "촬영 종료", "addedFrom": "등록 시작", "addedTo": "등록 종료",

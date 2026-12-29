@@ -336,7 +336,31 @@ def test_exchange_marks_the_kept_decisions_and_raises_both_numbers(site, monkeyp
     with sqlite3.connect(data / LEDGER) as db:
         assert db.execute("select id,agreed from restored_records").fetchall() == [("old", 0)]
         assert db.execute("select floor from restored_revision").fetchone()[0] >= 2_000_000_000_000 + clock.AHEAD
-        assert db.execute("insert into outbox(body) values('{}')").lastrowid > 42 + clock.NUMBERS_AHEAD
+        assert db.execute("insert into outbox(body) values('{}')").lastrowid > 42 + clock.AHEAD
+
+
+@pytest.mark.parametrize("queue", ("an empty queue", "no queue"))
+def test_a_return_keeps_the_first_delivery_number_also_without_an_address(site, queue):  # noqa: F811
+    """The new release got an address and told its receiver under the numbers 1, 2 and so on; the kept ledger knows none."""
+    import time
+
+    from backend.api.v2 import decision_records
+
+    data, checkout = site
+    for root in (data, data / upgrade_return.KEPT / "data"):
+        with sqlite3.connect(root / LEDGER) as db:   # the real tables, as the first notice of the project finds them
+            db.executescript("drop table hook; drop table reject_safety")
+        with decision_records.connection((root / LEDGER).parent) as db:
+            if queue == "no queue":
+                db.execute("drop table mes.outbox")
+    upgrade_return.mark(data, checkout, phase="opened")
+    before = int(time.time() * 1000)
+    upgrade_return.put_back(data, checkout, upgrade_return.loss_digest(upgrade_return.losses(data)))
+    with decision_records.connection((data / LEDGER).parent) as db:
+        assert db.execute("select count(*) from mes.outbox").fetchone()[0] == 0
+        db.execute("insert or replace into mes.hook(id,url,secret) values(1,'','')")   # the address is entered now
+        number = decision_records.queue_notice(db, "new", json.dumps(dict(decisionId="new", verdict="불합격")))
+    assert number > before + upgrade_return.restore_notices.AHEAD
 
 
 def test_a_backup_prepared_earlier_gets_the_time_of_the_exchange(site):  # noqa: F811
@@ -354,3 +378,16 @@ def test_a_backup_prepared_earlier_gets_the_time_of_the_exchange(site):  # noqa:
     exchanged = datetime.fromisoformat(restored["finishedAt"])
     assert before <= exchanged <= datetime.now(timezone.utc)
     assert any(exchanged.astimezone().strftime("이 서버의 시각은 %Y-%m-%d %H:%M:%S") in line for line in notes)
+
+
+@pytest.mark.parametrize("before,after", [(None, "part-1"), ("part-1", None), ("part-1", "part-2")])
+def test_a_part_key_that_a_return_loses_is_named_with_its_photo(site, before, after):  # noqa: F811
+    data, _ = site
+    for root, part in ((data / upgrade_return.KEPT / "data", before), (data, after)):
+        body = json.dumps({"name": "전면.png", **({"groupKey": part} if part else {})})
+        sql(root / CATALOG, ("insert into photos(id,label,body) values('p9','ok',?)", (body,)))
+    rows = upgrade_return.losses(data)
+    assert [(row["kind"], row["id"], row["name"]) for row in rows] == [("part_key", "p9", "전면.png")]
+    text = "\n".join(upgrade_return.loss_text(rows))
+    assert "부품 키를 바꾼 사진 1건" in text and "같은 부품 키를 다시 입력하십시오" in text
+    assert "부품 키를 바꾼 사진 · " in upgrade_return.again_text(rows) and "전면.png" in upgrade_return.again_text(rows)

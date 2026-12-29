@@ -66,7 +66,9 @@ The rules (a defective part is never passed; more review is acceptable):
    changes opinions and evidence only, and nothing on it waits for anybody; the part is inspected again with a new
    request. A record of which nobody can say what the line was first told (``firstAnswerUnknown``) is never a pass.
 10. An entry without an actor matches nothing: no undo and no later decision takes it back or replaces it. An entry of a
-    line record that nobody can read is one, whomever it names (``line_events``).
+    line record that nobody can read is one, whomever it names (``line_events``), and so is a row of an inspected photo
+    that says nothing (``photo_history.History``). Where it is a word against passing only a manager ends it, also when an
+    undo in the form of an earlier version came after it, which closes what people said before (``nobodys``).
 11. A repeated reject is the word of the person who gave it: on a photo that repeats it, someone else's pass is a
     disagreement with it as on the original photo. Its author can take it back here, and it ends when they no longer
     hold it on the original (``repeat_ended``). The photo is a re-check then, never the model's answer again. (Versions
@@ -148,6 +150,19 @@ def objects(event):
     return False
 
 
+def _holder(event):
+    """Whose word this is, as far as anybody can tell: of what an earlier version left, the person it names."""
+    if event["kind"] != LEGACY:
+        return event.get("actor")
+    return None if event.get("unread") else (event.get("state") or {}).get("reviewer") or event.get("actor")
+
+
+def nobodys(event):
+    """A word against passing that names nobody (rule 10): an entry that nobody can read, or a reject without a person."""
+    who = _holder(event)
+    return objects(event) and not (isinstance(who, str) and who.strip())
+
+
 def fold(events):
     """What stands after ``events`` (in order). Pure: the same history always gives the same answer.
 
@@ -217,7 +232,9 @@ def fold(events):
             continue
         said.append(event)
         if kind == LEGACY:
-            live = [event]   # what the earlier version left stands as stored; nothing before it is reopened
+            # What the earlier version left stands as stored, and nothing a person said before it is opened again. A word of
+            # nobody stays (rule 10): that version did not know what it was either, and only a manager ends it.
+            live = [*(earlier for earlier in live if nobodys(earlier)), event]
             continue
         if kind == CARRIED and not rejects(event):
             continue
@@ -278,8 +295,9 @@ def fold(events):
                 current = dict(current, kind="returned", decision=None, agreed=None, by=event, over=over)
         elif kind == LEGACY:
             state = event.get("state") or {}
-            objections = {_key(None if event.get("unread") else state.get("reviewer") or event.get("actor"), event):
-                          event} if objects(event) else {}
+            objections = {who: word for who, word in objections.items() if nobodys(word)}
+            if objects(event):
+                objections[_key(_holder(event), event)] = event
             current = dict(current, kind="legacy", decision=None, agreed=None, by=event)
         if settled is not None and (event is settled or current["kind"] == "disputed"):
             against = _defects_that_count(said[:said.index(event) + 1])

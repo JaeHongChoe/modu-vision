@@ -149,7 +149,9 @@ def conditions(project, model_id, state, applied, gate, held, facts=UNREAD):
     if certified.get("reason") in ("validation_only", "other_criterion", "no_evaluation"):
         facts = None
     compared = (facts or {}).get("defects") or 0
-    rows.append(count("stored_defects", designation.minimum_defects(state), facts["defects"] if facts else None, "photo"))
+    units = (facts or {}).get("units")
+    rows.append(count("stored_defects", designation.minimum_defects(state), facts["defects"] if facts else None, "photo")
+                if units is None else count("stored_defects", designation.minimum_defects(state), units, "part"))
     # No defect photo was compared: zero misses would be a claim nobody measured.
     rows.append(count("stored_missed", 0, facts.get("missed") if compared else None, "photo", limit=True))
     for key, name in (("stored_misclassified", "misclassifiedDefects"), ("stored_locations", "missedLocations")):

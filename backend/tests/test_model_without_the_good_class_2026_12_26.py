@@ -348,13 +348,59 @@ def test_a_project_for_which_sorting_was_chosen_sorts(site, monkeypatch):  # noq
     assert {place.api.get(run).json()["mode"] for run in place.runs} == {"sorting"}
 
 
-@pytest.mark.parametrize("good", ["good", OLD])
-def test_a_project_without_a_role_policy_keeps_its_fallback(site, monkeypatch, good):  # noqa: F811
-    place = site(good)
-    place.train()
+def without_a_role_policy(place):
+    """As a project of an earlier version: nothing says which label is good."""
     with store.transaction(place.project) as state:
         for key in ("normal_label", "explicit_roles", "variant"):
             state.pop(key, None)
+
+
+@pytest.mark.parametrize("named", ["good", CRACK])
+def test_naming_the_good_label_that_was_in_force_anyway_changes_nothing(site, monkeypatch, named):  # noqa: F811
+    """The known name was the good class when the model was evaluated. Naming another one is a change."""
+    place = site("good")
+    without_a_role_policy(place)
+    place.train()
+    found = lambda: designation.operating_criterion(place.project, place.state(), MODEL)  # noqa: E731
+    before = found()
+    assert before["rule"] == "stored_evaluation" and answers(place, monkeypatch, "good") == {"good": everywhere("OK")}
+
+    choose(place, named)
+
+    after = found()
+    if named == "good":
+        assert (after["rule"], after["facts"]) == ("stored_evaluation", before["facts"])
+        assert answers(place, monkeypatch, "good", CRACK) == {"good": everywhere("OK"), CRACK: everywhere("NG")}
+    else:
+        assert (after["rule"], after["facts"], after["certification"]["reason"]) == ("held", None, "other_criterion")
+        assert after["certification"]["notice"] == "평가한 뒤 양품 이름표가 바뀌었습니다. 자동 합격을 위해 다시 학습하십시오."
+        assert answers(place, monkeypatch, "good", CRACK) == {"good": everywhere("NG"), CRACK: everywhere(*ASKED)}
+
+
+def test_the_start_that_records_the_good_label_in_force_changes_nothing(site, monkeypatch):  # noqa: F811
+    """A good/bad project of an earlier version judged by the known name. The update writes that name down."""
+    place = site("good")
+    without_a_role_policy(place)
+    with store.transaction(place.project) as state:
+        state["variant"] = "goodbad"
+    place.train(passGate=dict(cutoff=.5, normalClass="good"))
+    assert store.normal_label(place.state()) is None
+
+    assert designation.migrate(place.project)
+    with store.transaction(place.project):
+        pass   # The next write of the photos compares again.
+
+    assert store.normal_label(place.state()) == "good"
+    found = designation.operating_criterion(place.project, place.state(), MODEL)
+    assert (found["rule"], found["facts"]["defects"], found["facts"]["missed"]) == ("stored_evaluation", 44, 0)
+    assert answers(place, monkeypatch, "good", CRACK) == {"good": everywhere("OK"), CRACK: everywhere("NG")}
+
+
+@pytest.mark.parametrize("good", ["good", OLD])
+def test_a_project_without_a_role_policy_keeps_its_fallback(site, monkeypatch, good):  # noqa: F811
+    place = site(good)
+    without_a_role_policy(place)
+    place.train()   # After that: no project loses a role policy that it once had.
     known = good == "good"   # a name that the product knows as good; "Fine" is none
     found = answers(place, monkeypatch, good, CRACK)
     assert found == {good: everywhere("OK" if known else None), CRACK: everywhere("NG" if known else None)}

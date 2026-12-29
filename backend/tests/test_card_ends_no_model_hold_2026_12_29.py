@@ -110,8 +110,8 @@ def test_the_last_photo_of_a_new_defect_label(held, tool):
     sentence = no_card(held.session, held.pid, ASK, *held.step(tool, row), screen="data", photos=[row["id"]])
     assert "운영 모델의 합격 보류가 끝나" in sentence and "직접 처리하십시오" in sentence
     assert held.now() == ("재검", "재검")
-    held.label(row, SCRATCH)   # the page goes on as before
-    assert held.now() == ("합격", "합격")
+    held.label(row, SCRATCH)   # the page goes on as before; the key of a request keeps the answer it was given
+    assert held.now() == ("합격", "재검")
 
 
 @pytest.mark.parametrize("tool", ["patch_photo", "bulk_move"])

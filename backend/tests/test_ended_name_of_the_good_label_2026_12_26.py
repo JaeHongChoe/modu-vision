@@ -16,9 +16,10 @@ from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_api_v2 import create, imported, server  # noqa: F401
 from backend.tests.test_crosscheck_verdict import project_of, terminal
 from backend.tests.test_earlier_name_of_the_good_label_2026_12_26 import GOOD, REJECTED, SCRATCH, choose, says, train
-from backend.tests.test_names_of_deleted_labels_2026_12_25 import CRACK, MODEL, PASSES, refused, site  # noqa: F401
+from backend.tests.test_names_of_deleted_labels_2026_12_25 import CRACK, DOORS, MODEL, PASSES, refused, site  # noqa: F401
 
 OLD, UPGRADE = "Fine", "이전 이름"
+MOVED = "평가한 뒤 사진 10장의 이름표가 바뀌었습니다."
 PRODUCT = {name: getattr(field_evidence, name) for name in ("read", "excluded_inputs", "DEFAULT_AUDIT_PERCENT")}
 
 
@@ -75,7 +76,10 @@ def test_no_act_makes_the_name_good_again(left, monkeypatch, act, name, repaired
     act(place, name)
 
     assert place.counted_good(GOOD, name, OLD, CRACK) == {GOOD}
-    assert place.rule() == ("held", 2)
+    if act is delete:
+        place.assert_changed(MOVED)
+    else:
+        assert place.rule() == ("held", 2)
     assert place.doors() == REJECTED
     policy = inspection.freeze_policy(place.project, MODEL)["policyState"]
     assert verdict.project_normal_classes([GOOD, name, OLD, CRACK], policy) == {GOOD}
@@ -115,7 +119,11 @@ def test_the_evidence_of_before_opens_no_pass_for_the_name(left, monkeypatch, ac
 
     act(place, OLD)
 
-    assert place.doors() == PASSES
+    if act is delete:   # The photos of the label had to go to another one first, and the evaluation speaks for the labels of then.
+        assert place.answers() == dict.fromkeys(DOORS, ("REVIEW", "pass_candidate_held"))
+        place.assert_changed(MOVED)
+    else:
+        assert place.doors() == PASSES
     says(monkeypatch, OLD)
     assert place.doors() == REJECTED
 

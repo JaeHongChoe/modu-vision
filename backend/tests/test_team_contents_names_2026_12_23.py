@@ -28,7 +28,7 @@ INSIDE = {
         anomaly-results.json patch-results.json segmentation-results.json detection_evaluation.json validation_scores.json
         validation-only.json validation-groups.json test-source.json heatmaps patch-heatmaps runtime-check.json
         local_job.json run.json runs progress.jsonl .journal.lock learning-check-failed""",
-    INSPECTION: "run.sqlite .worker.lock .spool .room",
+    INSPECTION: "run.sqlite .worker.lock .spool .room .read-again",
     "projects/p/v2/line-originals": "index.sqlite .*.part",
     "projects/p/v2/line-passes": ".*.part",
     "projects/p/v2/label-staging/key": "paths.json review-*",

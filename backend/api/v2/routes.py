@@ -41,7 +41,7 @@ from backend.api.v2 import segmentation, splits, store, training_options, search
 from backend.api.v2.errors import ApiV2Error, NotKnownYet, from_http, not_available, not_found
 from . import response_models as output
 from .access import DefaultRole
-from . import duplicate_labels, field_settings, label_names, missed_evidence, stored_results
+from . import duplicate_labels, evidence_units, field_settings, label_names, missed_evidence, stored_results
 from . import training_history, training_curves, model_timing
 from . import inspection_region, evaluation_orientation, inspection_writes, sample_recipe, scratch_recipe
 from backend.engine import model_files
@@ -2670,8 +2670,18 @@ def _training_view(request: Request, project: dict, job_id: str) -> dict:
             step = 0
         else:
             epoch -= 1
+    # Keep the job clock and round count across starts. The engine and the curve count from one each time.
+    metrics = status.get("metrics") if isinstance(status.get("metrics"), dict) else {}
+    previous = metrics.get("firstRounds", 0)
+    if type(previous) is not int or previous < 0:
+        previous = 0
+    if previous:
+        epoch, epochs = previous + (epoch or 0), previous + (epochs or 0)
+    pending = metrics.get("scratchPending") and phase != "completed"
     if state != "running":
         stage = {"queued": "waiting"}.get(state, state)
+    elif pending and (epoch or step):
+        stage = "training"
     elif phase == "completed" or (epochs and epoch and epoch >= epochs
                                   and not 0 < (step or 0) < (status.get("total_steps") or 0)):
         # every round ran (the last one's steps are done); the worker is saving the model and its receipt
@@ -2686,6 +2696,8 @@ def _training_view(request: Request, project: dict, job_id: str) -> dict:
             "steps": status.get("total_steps"), "device": status.get("device_name"),
             "cancel": {"requested": requested, "exitConfirmed": bool(cancel.get("exit_confirmed")),
                        "reservationReleased": bool(cancel.get("reservation_released"))}}
+    if state == "running" and stage in ("preparing", "training") and (pending or previous):
+        view["engineStage"] = "scratch_second" if previous else "scratch_first"
     if state == "queued":
         from . import waiting_trainings
         view["waitReason"] = status.get("wait_reason")
@@ -3457,11 +3469,18 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
         result = dict(result, designatedUncompared=True)
     # A held-out result that cannot be replayed keeps its stored figures (never fewer misses).
     replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(recorded))
+    counted = result
+    if project["task"] == "segmentation" and not unread:
+        # The photos stay as the training left them. What is counted of them is what the pass counts, at the criterion in use.
+        from .localization_gate import counted_at
+        counted = counted_at(result, store.review_threshold(state))
     evaluation = None if unread else (
-        assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result))
+        assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, counted))
     if evaluation and project["task"] == "classification":
         evaluation = missed_evidence.keep_misses(project, facts_state, model_id, recorded, evaluation,
                                                  assessment if replayed else None)
+    if evaluation:
+        evaluation = evidence_units.counted(state, entry, evaluation)
     notice = evaluation_orientation.notice(project, model_id, entry)
     files = model_binding.evaluation_notice(project, model_id, entry) if evaluation or result.get("photos") else None
     required = evaluation_orientation.required(project, model_id, entry, state=state)

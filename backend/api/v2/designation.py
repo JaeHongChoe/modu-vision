@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.assistant.catalogue import policy
 from backend.engine import model_files
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
-from . import inspection_region, evaluation_orientation, later_results, missed_evidence, model_binding, model_description, model_version, read_form, store, stored_results, stored_values
+from . import evidence_units, inspection_region, evaluation_orientation, later_results, missed_evidence, model_binding, model_description, model_version, read_form, store, stored_results, stored_values
 from .errors import ApiV2Error, NotKnownYet
 from .evaluation_jobs import EvaluationPending
 from .model_kind import active_model, designated, project_model_kind
@@ -71,6 +71,12 @@ class ValidationFacts(BaseModel):
     """Defects missed among the validation photos while the counts above describe the test photos. Blocks as well."""
     heldOutDefects: int | None = None
     """Defective test photos when the test part has none to show, so that the counts above describe validation."""
+    units: int | None = None
+    """The independent defects among the test photos, each part once (``evidence_units``). Only when it is another number
+    than ``defects``."""
+    leftOut: int | None = None
+    """Defective test photos that belong to a photo the model learned from or was selected with. A miss on one still counts."""
+    leftOutNames: list[str] | None = None
     criterion: CriterionInUse | None = None
     """Only for the stored-evaluation condition, and only when the criterion in use is another one."""
 
@@ -83,7 +89,8 @@ class Certification(BaseModel):
     reason: Literal["reevaluated", "no_evaluation", "validation_only", "other_criterion", "missed", "too_few"] | None = None
     notice: str | None = None
     basis: str | None = None
-    """One sentence when the counts were taken again at the criterion in use, met or not."""
+    """What else the counts need to be read: that they were taken again at the criterion in use, how many parts the photos
+    show, and which photos are no independent evidence. Met or not."""
 
 
 class KnownMisses(BaseModel):
@@ -538,9 +545,29 @@ def not_measured_here(criterion):
             "현재 기준에서 같은 시험 사진을 측정하기 전에는 자동 합격 근거로 인정하지 않습니다.")
 
 
-def test_defects_missing(defects, minimum):
+def _independent(defects, units):
+    return f"독립 시험 불량은 {defects:,}장이며 같은 부품을 한 번씩 세면 {units:,}건입니다."
+
+
+def _left_out(facts):
+    """Which test photos are no evidence, and why."""
+    count, names = facts.get("leftOut"), facts.get("leftOutNames")
+    if not count:
+        return None
+    names = [name for name in names if isinstance(name, str)] if isinstance(names, list) else []
+    listed = ", ".join(names) + (f" 외 {count - len(names):,}장" if count > len(names) else "") if names else ""
+    return (f"학습하거나 모델을 선택할 때 쓴 사진과 같은 부품이거나 같은 사진인 시험 불량 {count:,}장"
+            f"{f'({listed})' if listed else ''}은 독립 시험 불량으로 세지 않았습니다.")
+
+
+def test_defects_missing(defects, minimum, units=None):
     """The number now, the number needed and the steps that lead there. A new training alone changes nothing: photos
-    of earlier trainings keep their side, and only photos added afterwards fill the test part (splits.assign)."""
+    of earlier trainings keep their side, and only photos added afterwards fill the test part (splits.assign).
+    ``units``: the parts these photos show, when that is another number."""
+    if units is not None and units != defects:
+        return (f"독립 시험 불량은 {defects:,}장이며 같은 부품을 한 번씩 세면 {units:,}건입니다. 최소 {minimum:,}건이 필요합니다. "
+                "시험 사진은 앞으로 추가해 이름표를 확인한 사진으로 채웁니다. "
+                f"서로 다른 부품의 시험 불량이 {minimum:,}건 이상 모인 뒤 새로 학습해 주십시오.")
     return (f"독립 시험 불량은 {defects:,}장이며 최소 {minimum:,}장이 필요합니다. "
             "시험 사진은 앞으로 추가해 이름표를 확인한 사진으로 채웁니다. "
             f"시험 불량이 {minimum:,}장 이상 모인 뒤 새로 학습해 주십시오.")
@@ -551,17 +578,25 @@ def certification(facts, minimum, *, reevaluated=False) -> dict:
 
     Only photos that chose nothing count: not the checkpoint, not when to stop, not a cutoff. Those are the test
     photos. A result measured on validation photos is shown but never certifies, however good it is. A defect missed
-    in either cohort keeps the pass closed. The counts must speak for the criterion in use (``criterion``).
+    in either cohort keeps the pass closed. The counts must speak for the criterion in use (``criterion``). The number that
+    has to reach the minimum is that of independent parts (``units``).
     """
     if facts is not None:
         facts = stored_values.evaluation(facts)
         if stored_values.marks(facts):
             facts = None
     criterion = (facts or {}).get("criterion")
-    again = dict(basis=COUNTED_AGAIN) if criterion and criterion["counted"] else {}
+    left = (facts or {}).get("leftOut") or 0
+    photos = ((facts or {}).get("defects") or 0) - left
+    units = photos if (facts or {}).get("units") is None else facts["units"]
+    beside = [COUNTED_AGAIN if criterion and criterion["counted"] else None, _left_out(facts or {})]
+
+    def basis(*more):
+        said = " ".join(filter(None, (*beside, *more)))
+        return dict(basis=said) if said else {}
 
     def closed(reason, notice, cohort=None):
-        return dict(met=False, cohort=cohort, reason=reason, notice=notice, **(again if cohort else {}))
+        return dict(met=False, cohort=cohort, reason=reason, notice=notice, **(basis() if cohort else {}))
 
     if reevaluated:
         return closed("reevaluated", REEVALUATED)
@@ -575,7 +610,7 @@ def certification(facts, minimum, *, reevaluated=False) -> dict:
         return closed("validation_only", VALIDATION_ONLY + test_defects_missing(0, minimum))
     if criterion and not criterion["counted"]:
         return closed("other_criterion", not_measured_here(criterion), "test")
-    counted = f"독립 시험 불량 {defects:,}장"
+    counted = f"{'시험 불량' if left else '독립 시험 불량'} {defects:,}장"
     if facts.get("split") == "test":
         for key, text in (("missed", "놓친 불량"), ("misclassifiedDefects", "양품으로 오분류"),
                           ("missedLocations", "위치를 찾지 못한 불량")):
@@ -585,9 +620,12 @@ def certification(facts, minimum, *, reevaluated=False) -> dict:
             return closed("no_evaluation", "놓친 불량 수를 확인할 수 없는 평가 기록입니다.", "test")
     if facts.get("selectionMissed"):
         return closed("missed", f"모델 선택에 쓴 검증 사진 중 놓친 불량 {facts['selectionMissed']:,}장", "test")
-    if facts.get("split") != "test" or defects < minimum:
+    if facts.get("split") != "test":
         return closed("too_few", test_defects_missing(defects, minimum), "test")
-    return dict(met=True, cohort="test", reason=None, notice=None, **again)
+    if units < minimum:
+        return closed("too_few", test_defects_missing(photos, minimum, units), "test")
+    return dict(met=True, cohort="test", reason=None, notice=None,
+                **basis(_independent(photos, units) if units != photos else None))
 
 
 def _with_selection(facts, photos, anomaly):
@@ -715,6 +753,9 @@ def _preview_photo_counts(project, state, model_id, result):
     if task == "segmentation" and not patch:
         if not _segmentation_evaluation(result, sizes):
             return []
+        # The figures beside these counts are those at the criterion in use.
+        from .localization_gate import counted_at
+        photos = counted_at(result, store.review_threshold(state))["photos"]
     elif patch or task == "anomaly":
         if patch and (type(result.get("total")) is not int or result["total"] != len(photos)):
             return []
@@ -1513,7 +1554,8 @@ def _at_criterion_in_use(project, state, model_id, folder, saved):
     """``(result, criterion)``: the stored result of the training, counted at the criterion in use.
 
     ``criterion`` is None while the criterion in use is the measured one. Only what the training recorded for its own
-    photos is read. Anomaly and segmentation keep a score for each photo, so their verdicts are taken again. A detector
+    photos is read. Anomaly and segmentation keep a score for each photo, so their verdicts are taken again, and for a
+    segmentation the places as well (``localization_gate.counted_at``). A detector
     also has to find the marked places at the new cutoff: it uses the measurement the same model files made on the same
     photos (``Detector.recorded_evaluation``) and says so while there is none. Classification is counted in
     ``classification_assessment``."""
@@ -1544,30 +1586,31 @@ def _at_criterion_in_use(project, state, model_id, folder, saved):
     rows, measured = saved.get("photos"), saved.get("threshold")
     if not isinstance(rows, list) or measured is None and override is None:
         return saved, None
-    if task == "anomaly":
-        from .anomaly import assessment, verdict
-        text = model_files.stored(folder / "patchcore-input.json")
-        recipe = json.loads(text) if text is not None else {}
-        in_use = assessment([dict(row) for row in rows], state, model_id, recipe.get("targetReviewShare"),
-                            require_release=recipe.get("anomalyPolicyVersion") == 3)["threshold"]
-    else:
-        from .verdict import detection_verdict
+    if task == "segmentation":
+        # Also at the measured criterion: the training counted an area as found however unsure the model was of it.
+        from .localization_gate import counted_at
         in_use = store.review_threshold(state)
-
-        def verdict(score, threshold):
-            return detection_verdict([dict(confidence=score)] if score else [], threshold)
+        return counted_at(saved, in_use), dict(measured=measured, inUse=in_use, counted=True) if _differs(measured, in_use) else None
+    from .anomaly import assessment, verdict
+    text = model_files.stored(folder / "patchcore-input.json")
+    recipe = json.loads(text) if text is not None else {}
+    in_use = assessment([dict(row) for row in rows], state, model_id, recipe.get("targetReviewShare"),
+                        require_release=recipe.get("anomalyPolicyVersion") == 3)["threshold"]
     if measured is not None and not _differs(measured, in_use):
         return saved, None
     counted = dict(saved, threshold=in_use, photos=[dict(row, verdictAtThreshold=verdict(row.get("score"), in_use)) for row in rows])
     return counted, None if measured is None else dict(measured=measured, inUse=in_use, counted=True)
 
 
-def stored_pass_facts(project, state, model_id):
+def stored_pass_facts(project, state, model_id, but_region=False):
     """The counts behind the stored-evaluation condition at the criterion in use. ``certification`` says whether they
     may open it.
 
     A model evaluated again on corrected labels or with photos left out ends here, before any criterion is looked at:
-    those evaluations are kept with the job (``evaluations``) and never count."""
+    those evaluations are kept with the job (``evaluations``) and never count.
+
+    ``but_region``: the counts as if the inspection region were the measured one. They only say why a photo waits
+    (``model_criterion``) and allow nothing."""
     if model_id is None or project["task"] not in ("classification", "anomaly", "detection", "segmentation"):
         return None
     from backend.engine.checkpoint_paths import trusted_job_dir
@@ -1587,7 +1630,8 @@ def stored_pass_facts(project, state, model_id):
         if entry.get("manifestDigest") and "evaluationInputs" not in state:
             # A frozen inspection recipe carries its own thresholds, not the photo catalogue.
             current = store.metadata(project)[0]
-        if entry.damaged or model_manifests.inputs_changed(current, entry):
+        change = model_manifests.input_change(current, entry)
+        if entry.damaged or change and not (but_region and change["change"] == "region"):
             return None
         # An evaluation that read turned photos as stored did not measure what inspection judges.
         if not evaluation_orientation.stands(project, model_id, entry):
@@ -1598,7 +1642,9 @@ def stored_pass_facts(project, state, model_id):
             return None
 
         def of_these_files(facts):
-            facts = PassFacts(facts)
+            facts = PassFacts(evidence_units.counted(current, entry, facts, strict=True) or {})
+            if not facts:
+                return None
             facts.files = measured_files
             return facts
 
@@ -1692,14 +1738,22 @@ def model_criterion(project, state, model_id, facts):
             criterion["certification"]["reason"] = "other_criterion"
             criterion["certification"]["notice"] = (evaluation_orientation.sentence(dict(status="inputs", **change)) +
                                                        " 자동 합격을 위해 다시 학습하십시오.")
+            if change["change"] == "region":
+                measured = stored_pass_facts(project, state, model_id, True)
+                if (measured and measured.files.origin != "upgrade"
+                        and pass_criterion(state, model_id, measured)["rule"] != "held"):
+                    criterion["regionHold"] = inspection_region.CHANGED_REASON  # Nothing else holds this model.
     if reason := unlearned(project, state, model_id):
         criterion.update(rule="held", reason=reason)
     return criterion
 
 
 def held_reason(criterion):
+    """The reason of a photo that the criterion holds. The changed region is named only where it alone holds."""
     if criterion["rule"] == "held":
-        return "label_added_after_training" if criterion["reason"] == "label_added_after_training" else "pass_candidate_held"
+        if criterion["reason"] == "label_added_after_training":
+            return "label_added_after_training"
+        return inspection_region.CHANGED_REASON if criterion.get("regionHold") == inspection_region.CHANGED_REASON else "pass_candidate_held"
 
 
 def reevaluated(project, model_id):
@@ -2010,7 +2064,7 @@ def reconcile_pass_policy(project, *, app=None):
     from . import model_manifests, photo_pages
     with store.project_lock(project), photo_pages.connection(project) as db:
         meta = photo_pages.metadata(db)[0]
-        if "evaluationInputs" not in meta and db.execute(
+        if not {"evaluationInputs", evidence_units.KEY} <= meta.keys() and db.execute(
                 "select 1 from jobs where json_extract(body,'$.manifestDigest') is not null limit 1").fetchone():
             model_manifests.check_catalogue(project, db, meta, photo_pages.records(db, "jobs"))
             if "evaluationInputs" in meta:

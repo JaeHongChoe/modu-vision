@@ -65,8 +65,8 @@ def test_it_is_backed_up_and_named_and_restored_as_it_was(server, tmp_path, caps
 
     team_restore.restore(target, archive)   # the times of the other project's records are read as well
     line, = [line for line in capsys.readouterr().out.splitlines() if line.startswith("결정 기록 없음")]
-    # The copy without secrets of a file of no bytes is a database without tables.
-    assert line.startswith(said) and LEFT["never committed" if how == "no bytes" else how] in line
+    # Every restored ledger keeps the marks of its restore, so none of them is without tables any more.
+    assert line.startswith(said) and LEFT["another table"] in line
     receipt = json.loads((target / "backups" / team_restore.RESTORE_STATUS).read_bytes())
     assert (receipt["decisions"], receipt["latestDecisionAt"]) == (2, "2026-12-02T00:00:00+00:00")
     assert receipt["warnings"] == [] and receipt["verified"]

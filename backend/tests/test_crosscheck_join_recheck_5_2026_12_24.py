@@ -9,7 +9,7 @@ import pytest
 from backend.api.v2 import carried, decision_records, field_evidence, history_entries, store
 from backend.tests import test_history_entries_2026_12_24 as cases
 from backend.tests import test_history_entries_line_2026_12_24 as line_cases
-from backend.tests.photo_shown import keep_line_photo
+from backend.tests.photo_shown import keep_line_photo, settled_line
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import ledger, run_id
 from backend.tests.test_crosscheck_join_recheck_4_2026_12_24 import PASS, agreed, views, write
@@ -145,7 +145,7 @@ def test_line_kinds_the_generated_cases_reach(reviewers, line):
     generated = {kind for _, _, kinds in line_cases.STORIES.values() for _, kind in kinds}
     line_cases.act_on(other, url, 0, "NG")
     line_cases.act_on(api, url, 1, "OK")
-    api.put(url.rsplit("/", 1)[0] + "/settlement", json=dict(revision=2, verdict="OK", reason="checked")).raise_for_status()
+    settled_line(api, url, 2).raise_for_status()
     events = stored(project, line_cases.LINE)["overrideHistory"]
     kinds = {entry["act"]["kind"] for entry in events}
     assert kinds >= {"settle", "disagree"}

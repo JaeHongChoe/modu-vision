@@ -30,7 +30,7 @@ def record_pass(project, identifier, data, name="part.png", **fields):
                 photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], regions=[], reasons=["OK"], policy=dict(automaticPassSuspended=False),
                 verdict="합격", fieldScoreValid=True, modelVerdict="OK", **fields)
     allowed = dict(rule="stored_evaluation", reason=None, minimumDefects=0, facts=None, ruleRevision=0,
-                   exceptionEnabled=False, exceptionReason=None)
+                   certification=dict(met=True, cohort="test", reason=None), exceptionEnabled=False, exceptionReason=None)
     carried.ensure(project)   # as every request has it: nothing is passed in a project nobody compared yet
     with (mock.patch.object(designation, "pass_criterion", return_value=allowed),
           mock.patch.object(line_answers, "PASS_RELEASED", True)):

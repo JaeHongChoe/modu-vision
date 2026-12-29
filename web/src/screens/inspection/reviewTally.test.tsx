@@ -6,7 +6,7 @@ import { RunStatus } from './RunStatus';
 import { passConfirmation } from '../../domain/reviewOpinion';
 import { reviewLeft as RL } from '../../messages.reviewleft';
 import { ReviewWaits } from './ReviewWaits';
-import { reviewClosing, reviewTally } from './reviewTally';
+import { rejectsClosing, rejectsLeft, reviewClosing, reviewTally } from './reviewTally';
 import { pendingReason } from './SecondCheckNotice';
 
 const row = (id: number, over: Partial<InspectionRow> = {}): InspectionRow => ({
@@ -163,6 +163,52 @@ describe('마침 안내', () => {
   it('재검이 없다는 안내는 검사 요약도 그렇다고 할 때만 한다', () => {
     expect(reviewClosing(run({ reviewCount: 1 }), tally([]), 0, done)).toBe(false);
     expect(reviewClosing(run(), tally([]), 0, done)).toBe(true);
+  });
+});
+
+describe('불합격 사진을 확인한 뒤의 마침 안내', () => {
+  const reject = (id: number, over: Partial<InspectionRow> = {}) =>
+    row(id, { verdict: 'NG', ...over });
+  const none = { mine: 0, others: 0 };
+  const closing = (over: Partial<Parameters<typeof rejectsClosing>[0]> = {}) =>
+    rejectsClosing({
+      run: run(),
+      tally: tally([]),
+      left: none,
+      decided: true,
+      storing: false,
+      hasMore: false,
+      includesPending: true,
+      ...over,
+    });
+
+  it('이 화면에서 확정하지 않은 불합격 사진만 세고 다른 사람이 맡은 사진을 나눈다', () => {
+    const rows = [reject(1), reject(2), reject(3), reject(4, { decision: 'NG' }), row(5)];
+    expect(rejectsLeft(rows, new Set([1]), new Set([3]))).toEqual({ mine: 1, others: 1 });
+  });
+
+  it('이 목록에서 확정할 사진을 모두 확정하면 보인다', () => {
+    expect(closing()).toBe(true);
+    // 재검이 없는 목록에서는 다른 곳에 재검이 남아도 불합격 사진의 확인은 끝났다
+    expect(closing({ run: run({ reviewCount: 3 }), includesPending: false })).toBe(true);
+    expect(closing({ left: { mine: 0, others: 2 } })).toBe(true);
+  });
+
+  it('확정할 사진, 읽지 않은 쪽, 저장 중인 판정, 처리하지 못한 사진이 있으면 보이지 않는다', () => {
+    expect(closing({ decided: false })).toBe(false);
+    expect(closing({ left: { mine: 1, others: 0 } })).toBe(false);
+    expect(closing({ tally: tally([row(1)]), run: run({ reviewCount: 1 }) })).toBe(false);
+    expect(closing({ hasMore: true })).toBe(false);
+    expect(closing({ storing: true })).toBe(false);
+    expect(closing({ run: run({ state: 'running' }) })).toBe(false);
+    expect(closing({ run: run({ processed: 5 }) })).toBe(false);
+  });
+
+  it('검사 요약이 목록보다 많이 세면 다시 읽을 때까지 보이지 않는다', () => {
+    expect(closing({ run: run({ reviewCount: 1 }) })).toBe(false);
+    const uncheckedRejects = { count: 1, first: 9 };
+    expect(closing({ run: run({ uncheckedRejects }) })).toBe(false);
+    expect(closing({ run: run({ uncheckedRejects }), left: { mine: 0, others: 1 } })).toBe(true);
   });
 });
 

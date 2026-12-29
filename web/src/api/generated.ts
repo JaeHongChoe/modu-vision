@@ -2316,6 +2316,7 @@ export type InspectionCopy = {
     [key: string]: number;
   };
   regionHeld?: number;
+  restoredHeld?: number;
 };
 
 export type InspectionDevice = {
@@ -3294,6 +3295,10 @@ export type LineOriginalStatus = {
   check?: LineOriginalCheck | null;
 };
 
+export type LinePassBasis = {
+  statement: boolean;
+};
+
 export type LinePassStatus = {
   limitBytes: number;
   usedBytes: number;
@@ -3386,6 +3391,8 @@ export type LineSettlement = {
   revision: number;
   verdict: "OK" | "NG";
   reason: string;
+  partChecked?: boolean;
+  visibleMs?: number | null;
 };
 
 export type LineUndecidedRemoved = {
@@ -4311,6 +4318,7 @@ export type PhotoFilter = {
   checker?: string | null;
   assignee?: string | null;
   unassigned?: boolean;
+  leftOut?: string | null;
 };
 
 export type PhotoIds = {
@@ -4382,6 +4390,11 @@ export type PhotoRef = {
   name: string;
   thumbnailUrl: string;
   previewUrl: string;
+};
+
+export type PhotoRegion = {
+  include: Array<RegionShape>;
+  exclude: Array<RegionShape>;
 };
 
 export type PhotoReindex = {
@@ -4495,6 +4508,7 @@ export type PhotoView = {
   maxLevel: number;
   baseLongSide: number;
   photoContent: string;
+  region?: PhotoRegion | null;
 };
 
 export type PhotosDeleted = {
@@ -6027,6 +6041,8 @@ export type StoredEvidence = {
   missed?: number | null;
   misclassifiedDefects?: number | null;
   missedLocations?: number | null;
+  units?: number | null;
+  leftOut?: number | null;
   minimum: number;
   needed: number;
   met: boolean;
@@ -6654,6 +6670,9 @@ export type ValidationFacts = {
   misclassifiedDefects?: number | null;
   selectionMissed?: number | null;
   heldOutDefects?: number | null;
+  units?: number | null;
+  leftOut?: number | null;
+  leftOutNames?: Array<string> | null;
   criterion?: CriterionInUse | null;
 };
 
@@ -8430,6 +8449,16 @@ export interface Operations {
     body: LineConfirmation;
     responses: {
       "200": LineConfirmed;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/line-decisions/{decision_id}/pass-basis": {
+    path: {
+      project_id: string;
+      decision_id: string;
+    };
+    responses: {
+      "200": LinePassBasis;
       "422": HTTPValidationError;
     };
   };

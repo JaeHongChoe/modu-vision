@@ -14,7 +14,10 @@ release, so for its models only the evaluation is examined.
   model was evaluated. Neither a start nor a request waits for it or reads photo files for it: a model can have learned
   from many thousand large photos. Only a file whose content is the one recorded at training says anything
   (``_recorded``): a photo that was restored from elsewhere is no proof. The answer is kept with the model under
-  ``evaluationOrientation``. Until it is there the facts say ``checking``, and the model passes nothing.
+  ``evaluationOrientation``. Until it is there the model passes nothing. The facts say ``checking`` only while a check of
+  the project runs or waits (``checking``), and otherwise that it is not known.
+- What could not be read although it may be readable later (a file that is away or held open) is asked again by itself:
+  ``ask_again``, from the loop that follows the project, after a minute and then less and less often.
 - What was read is kept per photo (``_Looks``) until every model of the project is settled. After a stop, or when a
   photo is missing, the next start goes on from there: it looks for each open file and reads only what is new.
 - ``stands`` is the only question the pass rules ask. A record that is affected, undetermined or not yet checked does
@@ -35,6 +38,8 @@ import logging
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -50,6 +55,7 @@ KEY = "evaluationOrientation"
 READ = "readUpright"
 LOOKED = "photo-orientation.jsonl"
 KEEP_SECONDS = 2   # How often what was read is written down.
+AGAIN_SECONDS, AGAIN_AT_MOST = 60, 3600   # When what could not be read is asked again; each time that changes nothing doubles it.
 PNG = b"\x89PNG\r\n\x1a\n"
 
 
@@ -126,11 +132,45 @@ def _applies(project, entry, root):
             and not (root is not None and (root / "patch.onnx").is_file()))
 
 
+SOURCES = ("evaluation", "frozenResults", "resultSummary")
+
+
+def _source(entry):
+    return next((name for name in SOURCES if entry.get(name)), SOURCES[0])
+
+
+def evaluation_of(entry):
+    """THE stored evaluation of a model, for everything here that asks what was measured: the record of the evaluation
+    itself, or for a model that has none the results that were kept from it. The pass is opened by whichever of them is
+    there, so the check has to read the same one."""
+    return entry.get(_source(entry)) or {}
+
+
+def _found_turned(entry):
+    """(evaluation, training): did a check find turned photos in what is stored now? An open question is no finding."""
+    record = entry.get(KEY) or {}
+    return (record.get("status") == "affected" and _about(record, entry),
+            (record.get("training") or {}).get("status") == "affected")
+
+
+def _names(entry):
+    """What a record of a check says it speaks of (``_about``)."""
+    source = _source(entry)
+    return dict(evaluatedAt=_evaluated_at(entry), **(dict(source=source) if source != SOURCES[0] else {}))
+
+
+def _about(record, entry):
+    """Does this record of a check speak of the evaluation that is stored now? An earlier version looked at ``evaluation``
+    alone and said so of a model that has only the kept results as well: such a record names no source."""
+    return (record.get("evaluatedAt") == _evaluated_at(entry)
+            and record.get("source", SOURCES[0]) == _source(entry))
+
+
 def _pending(entry, root):
     """What has no record of an upright reading: (evaluation, validation scores)."""
     from backend.engine.getitune_runtime import Classifier
 
-    evaluation = entry.get("evaluation") or entry.get("frozenResults") or entry.get("resultSummary")
+    evaluation = evaluation_of(entry)
     return (bool(evaluation) and not evaluation.get(READ),
             root is not None and (root / "classifier.onnx").is_file() and not Classifier.scores_read_upright(root))
 
@@ -154,8 +194,27 @@ def _answers(project, model_id, entry):
         return True, True
     record = entry.get(KEY) or {}
     return (not any(_pending(entry, root))
-            or record.get("status") == "unaffected" and record.get("evaluatedAt") == _evaluated_at(entry),
+            or record.get("status") == "unaffected" and _about(record, entry),
             not _learned_as_stored(entry, root) or (record.get("training") or {}).get("status") == "unaffected")
+
+
+_but_for_the_check = ContextVar("but_for_the_check", default=False)
+
+
+@contextmanager
+def but_for_the_check():
+    """Within it ``stands`` says what it would say if the photos that nobody examined yet were upright. It gives nothing:
+    whoever has to end the passes that were given before asks with it whether the running check is the only open question
+    of a pass (``live_copies``, ``notice_follow``). Such a pass stays where it is and is asked again after the check."""
+    token = _but_for_the_check.set(True)
+    try:
+        yield
+    finally:
+        _but_for_the_check.reset(token)
+
+
+def supposing():
+    return _but_for_the_check.get()
 
 
 def stands(project, model_id, entry=None):
@@ -166,13 +225,28 @@ def stands(project, model_id, entry=None):
         entry = stored_results.row(project, model_id, entry)
         if "training" in stored_results.kinds(entry.damaged):
             return False
-        return all(_answers(project, model_id, entry))
+        answers = _answers(project, model_id, entry)
+        if supposing() and not all(answers):
+            answers = (answer or not found for answer, found in zip(answers, _found_turned(entry)))
+        return all(answers)
     except (ApiV2Error, OSError, ValueError, AttributeError, TypeError):
         return False
 
 
 def _evaluated_at(entry):
-    return (entry.get("evaluation") or {}).get("evaluatedAt")
+    return evaluation_of(entry).get("evaluatedAt")
+
+
+def _measured(entry):
+    """How many photos the stored evaluation measured; 0 when it does not say."""
+    evaluation = evaluation_of(entry)
+    total, rows = evaluation.get("total"), evaluation.get("predictionRows")
+    if type(total) is int and total > 0:
+        return total
+    if isinstance(rows, list) and rows:
+        return len(rows)
+    cells = (evaluation.get("confusion") or {}).get("cells")
+    return sum(map(sum, cells)) if cells else 0
 
 
 def _manifest(project, entry):
@@ -220,6 +294,7 @@ class _Looks:
     def __init__(self, project, stop=None):
         self.path, self.stop = store.v2_dir(project) / LOOKED, stop
         self.known, self.new, self.saved = {}, [], time.monotonic()
+        self.unread = False   # something could not be read now, which says nothing about later
         try:
             lines = self.path.read_text(encoding="utf-8").splitlines()
         except (OSError, UnicodeDecodeError):
@@ -279,20 +354,24 @@ def _examine(project, entry, root, looks):
     evaluation_pending, scores_pending = _pending(entry, root)
     frozen_state, upright = _manifest(project, entry)
     photos, region = frozen_state.get("photos") or {}, frozen_state.get(inspection_region.APPLIED)
+    looks.unread |= bool(entry.get("manifestDigest")) and not frozen_state
     # Such a training was given copies. What a copy proves depends on that training, a photo itself is the same to all.
     copies = bool(upright or region and region_geometry.has_mask(region))
     wanted, unread = set(), 0
     if evaluation_pending:
-        evaluation = entry.get("evaluation") or {}
+        evaluation = evaluation_of(entry)
         rows = evaluation.get("predictionRows")
         if isinstance(rows, list) and rows and evaluation.get("total", len(rows)) == len(rows):
             ids = [row.get("photoId") if isinstance(row, dict) else None for row in rows]
             wanted.update(pid for pid in ids if pid)
             unread += sum(not pid for pid in ids)
         else:
-            cohort = {pid for pid, photo in photos.items() if photo.get("split") == evaluation.get("split")}
+            # Without its rows the evaluation names a part. A photo that is in no part was not measured by anything.
+            part = evaluation.get("split")
+            cohort = {pid for pid, photo in photos.items() if part and photo.get("split") == part}
             wanted |= cohort
-            unread += 0 if cohort else max(1, evaluation.get("total") or 0)
+            # Of what it measured beyond that part nobody knows which photos they were.
+            unread += max(0 if cohort else 1, _measured(entry) - len(cohort))
     if scores_pending:
         scores = stored_results.file(project, root.name, "validation_scores.json")
         cohort = {pid for pid, photo in photos.items() if photo.get("split") == "val"}
@@ -325,6 +404,7 @@ def _examine(project, entry, root, looks):
                 key += f" {entry['manifestDigest']} {_written(original) if original.is_file() else '-'}"
             return looks.at(key, path, lambda data: turned(data) if _recorded(
                 data, digest, path, original, region, upright) else None)
+        looks.unread = True
         return None
 
     def counted(wanted, unread):
@@ -335,12 +415,12 @@ def _examine(project, entry, root, looks):
             except Stopped:
                 raise
             except Exception:  # Not readable now, or no valid record of the photo.
-                answer = None
+                looks.unread, answer = True, None
             found += answer is True
             unread += answer is None
         return dict(status="affected" if found else "unknown" if unread else "unaffected", photos=found, unread=unread)
 
-    record = dict(counted(wanted, unread), evaluatedAt=_evaluated_at(entry))
+    record = dict(counted(wanted, unread), **_names(entry))
     if _learned_as_stored(entry, root):
         cohort = {pid for pid, photo in photos.items() if photo.get("split") == "train" and photo.get("label")}
         # Without a frozen record it is unknown which photos the model learned from.
@@ -356,7 +436,7 @@ def _open_questions(entry, root):
     """What of this model is not settled: (evaluation and validation scores, training photos)."""
     kept, known = entry.get(KEY) or {}, ("affected", "unaffected")
     return (any(_pending(entry, root))
-            and not (kept.get("status") in known and kept.get("evaluatedAt") == _evaluated_at(entry)),
+            and not (kept.get("status") in known and _about(kept, entry)),
             _learned_as_stored(entry, root) and (kept.get("training") or {}).get("status") not in known)
 
 
@@ -372,18 +452,18 @@ def check(project, model_id, *, looks=None):
     entry = stored_results.row(project, model_id)
     if "training" in stored_results.kinds(entry.damaged):
         return False
+    looks = looks or _Looks(project)
     try:
         if _settled(project, model_id, entry):
             return True
         root = _folder(project, model_id)
-        record = _examine(project, entry, root, looks or _Looks(project))
+        record = _examine(project, entry, root, looks)
     except Stopped:
         raise
     except Exception:  # A person reads that it could not be determined, not that the check still runs.
         logging.getLogger(__name__).exception("Evaluation photos could not be checked for %s", model_id)
-        total = (entry.get("evaluation") or {}).get("total")
-        record = dict(status="unknown", photos=0, unread=total if type(total) is int else 0,
-                      evaluatedAt=_evaluated_at(entry))
+        looks.unread = True
+        record = dict(status="unknown", photos=0, unread=_measured(entry), **_names(entry))
         if not _readable(project, model_id, entry)[1]:
             record["training"] = dict(status="unknown", photos=0, unread=_training_count(entry))
     kept = entry.get(KEY) or {}
@@ -391,13 +471,14 @@ def check(project, model_id, *, looks=None):
         with store.edit_job(project, model_id) as current:
             # An evaluation saved meanwhile asks for its own check.
             checked = stored_results.row(project, model_id, current)
-            if "training" not in stored_results.kinds(checked.damaged) and _evaluated_at(checked) == record["evaluatedAt"]:
+            if "training" not in stored_results.kinds(checked.damaged) and _about(record, checked):
                 current[KEY] = dict(record, checkedAt=datetime.now(timezone.utc).isoformat())
     return "unknown" not in (record["status"], (record.get("training") or {}).get("status"))
 
 
 def check_project(project, stop=None):
-    """One pass over the project's models, the operating model first. A photo shared by several models is read once."""
+    """One pass over the project's models, the operating model first. A photo shared by several models is read once.
+    Returns whether something could not be read that may be readable later."""
     from . import photo_pages
 
     if project.get("task") != "classification" or not store.is_v2_project(Path(project["project_dir"])):
@@ -414,7 +495,7 @@ def check_project(project, stop=None):
             except Stopped:
                 raise
             except Exception:  # Left unchecked, so its evaluation does not stand.
-                settled = False
+                settled, looks.unread = False, True
                 logging.getLogger(__name__).exception("Evaluation photos could not be checked for %s", model_id)
         if settled:
             looks.drop()
@@ -422,17 +503,19 @@ def check_project(project, stop=None):
         pass
     finally:
         looks.keep()
+    return looks.unread
 
 
 _work = threading.Condition()
 _waiting = deque()   # Projects to examine, each once.
 _running = None      # (project, the event that ends its check)
 _worker = None
+_again = {}          # project folder -> when what could not be read is asked again, after how long, and for which app
 
 
 def checking(project):
     """A pending or running pass over this catalogue. A failed pass ends this wait as well."""
-    directory = str(project["project_dir"])
+    directory = str(project.get("project_dir"))
     with _work:
         return bool((_running and str(_running[0]["project_dir"]) == directory)
                     or any(str(item["project_dir"]) == directory for item in _waiting))
@@ -456,6 +539,25 @@ def schedule(project, *, app=None):
         _work.notify_all()
 
 
+def _ask_later(project, app, unread):
+    """Note after a pass over the project whether, and when, it is asked again."""
+    key = str(project["project_dir"])
+    with _work:
+        last = _again.pop(key, None)
+        if unread:
+            wait = min(last["wait"] * 2, AGAIN_AT_MOST) if last else AGAIN_SECONDS
+            _again[key] = dict(at=time.monotonic() + wait, wait=wait, app=app, project=dict(project))
+
+
+def ask_again(project):
+    """From the loop that follows the project (``carried.follow_up``): what the last check could not read is read now, if
+    its time has come. Costs nothing for a project without such a check."""
+    with _work:
+        due = _again.get(str(project["project_dir"]))
+    if due and time.monotonic() >= due["at"] and not checking(project):
+        schedule(due["project"], app=due["app"])   # the loop knows a project by its folder alone
+
+
 def _background():
     global _running
     while True:
@@ -465,15 +567,18 @@ def _background():
             while not _waiting:
                 _work.wait()
             project, stop = _running = _waiting.popleft(), threading.Event()
+        app = project.pop("_orientation_app", None)
+        unread = True
         try:
-            app = project.pop("_orientation_app", None)
-            check_project(project, stop)
+            unread = check_project(project, stop)
             if app is not None and not stop.is_set():
                 from . import drift_reference
                 drift_reference.after_orientation(app, project)
         except Exception:
             logging.getLogger(__name__).exception("Photo orientation check failed for %s",
                                                   Path(project["project_dir"]).name)
+        if not stop.is_set():
+            _ask_later(project, app, unread)
 
 
 def idle(timeout=None, *, drop=False):
@@ -509,8 +614,7 @@ def required(project, model_id, entry=None, *, state=None):
         if state is None:
             state = store.metadata(project)[0]
         if change := model_manifests.input_change(state, entry):
-            saved = entry.get("evaluation") or entry.get("frozenResults") or entry.get("resultSummary") or {}
-            return dict(status="inputs", **change, unread=0, evaluatedAt=saved.get("evaluatedAt"),
+            return dict(status="inputs", **change, unread=0, evaluatedAt=_evaluated_at(entry),
                         reevaluatedAt=None, canReevaluate=model_manifests.can_reevaluate(project, entry))
     return direction_required(project, model_id, entry)
 
@@ -522,11 +626,9 @@ def direction_required(project, model_id, entry):
             or _readable(project, model_id, entry)[0]):
         return None
 
-    total = (entry.get("evaluation") or {}).get("total")
     record = entry.get(KEY) or {}
     # A record of an earlier evaluation says nothing about this one.
-    told = _part(record if record and record.get("evaluatedAt") == _evaluated_at(entry) else None,
-                 total if type(total) is int else 0)
+    told = _part(record if record and _about(record, entry) else None, _measured(entry), checking(project))
     return dict(told, canReevaluate=model_manifests.can_reevaluate(project, entry), evaluatedAt=_evaluated_at(entry),
                 reevaluatedAt=None)
 
@@ -539,9 +641,10 @@ def _readable(project, model_id, entry):
         return False, True
 
 
-def _part(record, total):
+def _part(record, total, running):
+    """``running``: a check of the project runs or waits. Without a record nothing is known; that it will be is said only then."""
     if not record:
-        return dict(status="unknown", photos=0, unread=total, checking=True)
+        return dict(status="unknown", photos=0, unread=total, **(dict(checking=True) if running else {}))
     return dict(status="affected" if record.get("status") == "affected" else "unknown",
                 photos=record.get("photos", 0), unread=record.get("unread", total))
 
@@ -577,7 +680,7 @@ def training(project, model_id, entry=None):
     entry = stored_results.row(project, model_id, entry)
     if "training" in stored_results.kinds(entry.damaged) or _readable(project, model_id, entry)[1]:
         return None
-    return _part((entry.get(KEY) or {}).get("training"), _training_count(entry))
+    return _part((entry.get(KEY) or {}).get("training"), _training_count(entry), checking(project))
 
 
 def training_sentence(facts):

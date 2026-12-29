@@ -186,6 +186,7 @@ _compare_at = {}  # project store -> when its conditional passes are compared ag
 _kinds = {}       # project store -> the last row of the list that was asked, and a pass of each kind that stood (``_ended_together``)
 _entered = {}     # project store -> the photos whose file went into the pass folder since then
 _evidence = {}    # project store -> what the results and inputs of its models say (``pass_stops.Stops.evidence``)
+_beside = set()    # project stores whose passes were compared while the check of photo orientations ran (``_compare_due``)
 _starting = set()  # project stores whose whole list is compared once, after a start
 _unseen = {}       # project store -> what the look into the folders still has to ask since the start (``look``)
 _unnamed = {}      # project store -> the files that a start found where the list says, in a folder that was not recorded (``_name_folders``)
@@ -1257,12 +1258,14 @@ class Now:
     pixels: str | None = None
 
 
-def verdict_now(project, db, state, run, pid, *, stops=None, body=None, asker=None):
+def verdict_now(project, db, state, run, pid, *, stops=None, body=None, asker=None, snapshot=None):
     """The current verdict of a ledger record, as every list shows it: the stored word, and for a pass the second
     person (``decision_records.pass_held``) and every condition of ``pass_stops``. What cannot be read is no pass.
     The record outlives its inspection, so the copies of a deleted one follow too. ``db`` has the ledger attached.
-    ``asker``: gets what a pass rests on, as ``asker.rests`` (``pass_stops.Stops.rests``)."""
-    from . import pass_stops, verdicts
+    ``asker``: gets what a pass rests on, as ``asker.rests`` (``pass_stops.Stops.rests``). ``snapshot``: the file this is
+    asked for. After a restore a pass can wait for a person although every list shows it, and then only a file that lay in
+    the pass folder before stays there (``restored_passes.holds_copy``)."""
+    from . import pass_stops, restored_passes, verdicts
 
     if body is None:
         row = db.execute("select body from mes.decisions where id=?", (f"{run}-{pid}",)).fetchone()
@@ -1284,6 +1287,8 @@ def verdict_now(project, db, state, run, pid, *, stops=None, body=None, asker=No
     why = stops.reason(record)
     if asker is not None:
         asker.rests = stops.rests()
+    if why is None and restored_passes.holds_copy(db, f"{run}-{pid}", snapshot):
+        why = restored_passes.HELD
     label = pass_stops.current(PASS, why)
     return Now(label, why, depends=True,
                quiet=bool(why) and why not in (verdicts.CONFLICT, verdicts.DELETED_REJECT, pass_stops.NOT_CARRIED), pixels=pixels)
@@ -1298,18 +1303,18 @@ def _rejected_since(body, stops):
         return False
 
 
-def _standing(project, db, root, state, run, pid, *, asker=None):
+def _standing(project, db, root, state, run, pid, *, snapshot, asker=None):
     """The same for one photo, where its inspection is there to be asked as well: a file goes into the pass folder, or
     stays in it, only while the inspection and the ledger both say pass."""
     from . import inspection, pass_stops
 
-    now = verdict_now(project, db, state, run, pid, asker=asker)
+    now = verdict_now(project, db, state, run, pid, asker=asker, snapshot=snapshot)
     if now.label != PASS or root is None:
         return now
     if db.execute("select 1 from main.photos where id=? and result is not null", (pid,)).fetchone():
         spec = stored_values.run_spec(db)
         label = inspection.watch_copy_label(root, db, pid, -1, recipe=inspection.photo_recipe(db, spec, pid), project=project,
-                                            asker=asker)
+                                            asker=asker, snapshot=snapshot)
         if label == PASS:
             return now
         return replace(now, label=label if label in FOLDERS else REVIEW, why=pass_stops.UNREADABLE, depends=True)
@@ -1360,15 +1365,15 @@ def take_back(project, db, root, pid, reason, actor=None, *, upgrade=False, stat
     if copies:
         # The inspection is asked with the saved settings, which do not have the caller's change yet. Both are asked
         # again when the file is moved.
-        now = (verdict_now(project, db, state, root.name, pid) if given
-               else _standing(project, db, root, state, root.name, pid))
         for copy in copies:
+            now = (verdict_now(project, db, state, root.name, pid, snapshot=copy["snapshot"]) if given
+                   else _standing(project, db, root, state, root.name, pid, snapshot=copy["snapshot"]))
             if copy.get("apart") and now.depends and not judged:
                 copy["label"] = copy["apart"]   # nobody judged the photo: no reason to follow the file wherever it is
             queued = _queue(db, copy, now, reason, actor, upgrade=upgrade, leaving=leaving, compared=compared,
                             judged=judged) or queued
     for copy in same:
-        now = verdict_now(project, db, state, copy["run"], copy["pid"])
+        now = verdict_now(project, db, state, copy["run"], copy["pid"], snapshot=copy["snapshot"])
         queued = _queue(db, copy, now, now.why or reason, actor) or queued
     if queued:
         _wait_for(project)
@@ -1506,9 +1511,9 @@ def line_word_changed(project, db, pixels):
         return
     state, answers = _settings(project), {}
     for copy in copies:
-        key = copy["run"], copy["pid"]
+        key = _key(copy)
         if key not in answers:
-            answers[key] = verdict_now(project, db, state, *key)
+            answers[key] = verdict_now(project, db, state, *key[:2], snapshot=key[2])
         now = answers[key]
         if now.label != PASS and _queue(db, copy, now, now.why or "decision_changed", "server", compared=True):
             _wait_for(project)
@@ -1653,6 +1658,22 @@ def compare(project, where="1", values=(), *, again=False, actor="server"):
     return _compare(project, _settings(project), where, values, again=again, actor=actor) or 0
 
 
+def _now(project, db, state, run, pid, stops, body, but=None, *, snapshot):
+    """``verdict_now`` for a file that lies somewhere already. ``but``: the questions of the same moment without the check of
+    photo orientations that runs (``evaluation_orientation.but_for_the_check``). None: that check is the only open question of
+    the pass. Its file stays where it is, in the pass folder or outside of it, until the check has answered."""
+    from . import evaluation_orientation
+
+    if but is None:
+        return verdict_now(project, db, state, run, pid, stops=stops, body=body, snapshot=snapshot)
+    with evaluation_orientation.but_for_the_check():
+        now = verdict_now(project, db, state, run, pid, stops=but, body=body, snapshot=snapshot)
+    if now.label != PASS or verdict_now(project, db, state, run, pid, stops=stops, body=body,
+                                        snapshot=snapshot).label == PASS:
+        return now
+    return None
+
+
 _PASSES = "c.depends=1"   # the files whose record says pass
 _NO_KINDS = 0, {}, ()     # of ``_kinds``: nothing was compared yet
 
@@ -1661,14 +1682,14 @@ def _compare(project, state, where, values=(), *, again=False, listed=(), actor=
     """``compare`` with the settings that were read. None: it is to be made again, because they cannot be read now, or
     because a record raised (what could be compared is queued then).
     ``listed``: the files this start has just put into the list."""
-    from . import pass_stops
+    from . import evaluation_orientation, pass_stops
 
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return 0
     if state is None and pass_stops.unread_since(project) is None:
         return None
-    found, passes, failure = [], [], None
+    found, passes, failure, checking = [], [], None, evaluation_orientation.checking(project)
     with decision_records.connection(directory) as db:
         if whole := where in ("1", _PASSES):
             _kinds.pop(str(directory), None)
@@ -1679,6 +1700,7 @@ def _compare(project, state, where, values=(), *, again=False, listed=(), actor=
         stops = pass_stops.Stops(project, state or {}, db)
         if state is not None and stops.unread:
             return None
+        but = pass_stops.Stops(project, state or {}, db) if checking else None
         # All rows first: while they are read no decision can be stored, and each verdict is a question of its own.
         rows = db.execute(f"""select {','.join('c.' + column for column in _FILE)}, q.detail, q.target, coalesce(d.body,'')
                               from mes.copy_files c left join mes.decisions d on d.id=c.run||'-'||c.pid
@@ -1690,12 +1712,14 @@ def _compare(project, state, where, values=(), *, again=False, listed=(), actor=
         for row in rows:
             copy = dict(zip(_FILE, row))
             try:
-                now = verdict_now(project, db, state, copy["run"], copy["pid"], stops=stops, body=row[-1])
+                now = _now(project, db, state, copy["run"], copy["pid"], stops, row[-1], but, snapshot=copy["snapshot"])
             except Exception as exc:   # the others are compared all the same
                 failure = exc
                 if copy["label"] not in (None, PASS):
                     continue
                 now = Now(REVIEW, pass_stops.UNREADABLE, depends=True, quiet=True)   # what cannot be asked is no pass
+            if now is None:
+                continue   # asked again when the check of the photo orientations has ended
             if copy["label"] == now.label == PASS and _key(copy) in open_findings:
                 passes.append(copy)   # found while the settings could not be read: it was a pass all along
             if now.quiet and row[-2] == now.label and not again and not _rejected_since(row[-1], stops):
@@ -1708,7 +1732,9 @@ def _compare(project, state, where, values=(), *, again=False, listed=(), actor=
             if now.label != copy["label"] or int(now.depends) != copy["depends"]:
                 found.append((copy, now))
         if whole:
-            _kinds[str(directory)] = newest, stops.standing, pass_stops.ended_together(stops, stops.standing)
+            asked = but or stops
+            with evaluation_orientation.but_for_the_check() if but else nullcontext():
+                _kinds[str(directory)] = newest, asked.standing, pass_stops.ended_together(asked, asked.standing)
     if failure is not None:
         logging.getLogger(__name__).error("A record of the project %s could not be compared with its copies", project["id"],
                                           exc_info=failure)
@@ -1721,7 +1747,9 @@ def _compare(project, state, where, values=(), *, again=False, listed=(), actor=
         if current != [copy]:   # somebody judged the photo or moved the file since it was read
             if now is None or not current:
                 return 0
-            copy, now = current[0], _asked_again(project, db, current[0])
+            copy, now = current[0], _asked_again(project, db, current[0], checking)
+            if now is None:
+                return 0   # only the check of the photo orientations is open
         if now is None:
             return _settled(db, copy, FOUND)
         return _queue(db, copy, now, now.why or "decision_changed", actor, again=again, compared=True, listed=_key(copy) in listed)
@@ -1733,13 +1761,14 @@ def _compare(project, state, where, values=(), *, again=False, listed=(), actor=
     return queued if failure is None else None
 
 
-def _asked_again(project, db, copy):
+def _asked_again(project, db, copy, checking):
     from . import pass_stops
 
     try:
         state = _settings(project)
-        return verdict_now(project, db, state, copy["run"], copy["pid"],
-                           stops=pass_stops.Stops(project, state, db) if state is not None else None)
+        stops, but = (pass_stops.Stops(project, state, db) if state is not None else None for _ in range(2))
+        return _now(project, db, state, copy["run"], copy["pid"], stops, None, but if checking else None,
+                    snapshot=copy["snapshot"])
     except Exception:   # what cannot be asked is no pass
         return Now(REVIEW, pass_stops.UNREADABLE, depends=True, quiet=True)
 
@@ -3382,7 +3411,7 @@ def _landed_late(project, row, moved, known_pass, *, renamed=False):
             with _open(project, row["run"], write=True) as (db, root):
                 if not _record(project, db, root, row, moved, known_pass):
                     break
-                now = _standing(project, db, root, _settings(project), row["run"], row["pid"])
+                now = _standing(project, db, root, _settings(project), row["run"], row["pid"], snapshot=row["snapshot"])
             moved = _move(project, {**row, "target": None if now.label == PASS else now.label, "passes": now.depends},
                           known_pass)
     except Exception:
@@ -3594,7 +3623,7 @@ def _still_ended(project, db, ways):
     for way in ways:
         row = way[0]
         try:
-            passes = verdict_now(project, db, state, row["run"], row["pid"], stops=stops).label == PASS
+            passes = verdict_now(project, db, state, row["run"], row["pid"], stops=stops, snapshot=row["snapshot"]).label == PASS
         except Exception:   # what cannot be asked is no pass
             passes = False
         if not passes:
@@ -3714,7 +3743,7 @@ def _settle_file(project, row):
     """Move one queued file to where its record belongs. True: the verdict changed meanwhile, go on."""
     listed = bool(row["published"])
     with _open(project, row["run"], listed=listed) as (db, root):
-        now = _standing(project, db, root, _settings(project), row["run"], row["pid"])
+        now = _standing(project, db, root, _settings(project), row["run"], row["pid"], snapshot=row["snapshot"])
         place_unknown = row["label"] is None and (row["earlier"] or row["actor"] in (None, "server")) and _no_place(db, root, row)
     known_pass, row["seen"], row["passes"], row["tells"] = row["label"] == PASS, {}, now.depends, True
     blocked = _locate(project, row)
@@ -3806,7 +3835,7 @@ def _record(project, db, root, row, moved, known_pass):
         row.update(zip(("published", "stage", "label", "entering"), current))
         return True
     settings = _settings(project)
-    now = _standing(project, db, root, settings, row["run"], row["pid"])
+    now = _standing(project, db, root, settings, row["run"], row["pid"], snapshot=row["snapshot"])
     state, detail, place = moved
     if state == ELSEWHERE:
         return not now.depends or _stays_elsewhere(project, db, root, row, place, now)
@@ -3935,7 +3964,7 @@ def _enter(project, db, root, row, known_pass, now):
     else:
         _begin(project, db, root)
     given = SimpleNamespace(rests=None)
-    now = _standing(project, db, root, _settings(project), row["run"], row["pid"], asker=given)
+    now = _standing(project, db, root, _settings(project), row["run"], row["pid"], snapshot=row["snapshot"], asker=given)
     enters = _enters(project)
     if now.label != PASS or not enters:
         _put(db, row, row["label"], now)
@@ -4191,7 +4220,7 @@ def _unfinished_file(project, copy, found):
         row = db.execute(f"select state from mes.live_copy_returns where {_ROW}", _key(copy)).fetchone()
         reported = bool(row) and row[0] in (MISSING, UNCLEAR)
         if found[0] == MISSING and copy["label"] == PASS:
-            now = _standing(project, db, root, _settings(project), run, pid)
+            now = _standing(project, db, root, _settings(project), run, pid, snapshot="")
             if now.label != PASS and not now.quiet:
                 # Whoever rejected the part has to be told that a file may be on its way: the queue reports it.
                 if not reported and _queue(db, copy, now, now.why or "decision_changed", "server", compared=True):
@@ -4793,7 +4822,8 @@ def _correct(project, directory, state, changes):
                 continue
             row = db.execute("select body from mes.decisions where id=?", (f"{copy['run']}-{copy['pid']}",)).fetchone()
             record = record_recovery.readable(row[0]) if row else None
-            now = verdict_now(project, db, state, copy["run"], copy["pid"], stops=stops, body=row[0] if row else None)
+            now = verdict_now(project, db, state, copy["run"], copy["pid"], stops=stops, body=row[0] if row else None,
+                              snapshot=copy["snapshot"])
             was = before["label"] if before else None
             # A person said that it was taken out, or not there, and it is there: that row says nothing any more.
             again = here == PASS and db.execute(f"delete from mes.live_copy_returns where {_ROW} and {_TAKEN_OUT}", _key(copy)).rowcount
@@ -4879,9 +4909,20 @@ def _compare_due(project):
     from . import pass_stops, unstarted
 
     from . import evaluation_orientation
-    if evaluation_orientation.checking(project):
-        return 0  # keep the first comparison due until the orientation check ends
     key, state = str(store.v2_dir(project)), _settings(project)
+    if evaluation_orientation.checking(project):
+        # Nothing of what a start leaves to be done is done now: that stays due until the check has ended. The files of the
+        # passes are compared all the same, but for those of which the check is the only open question (``_now``).
+        with _guard:
+            first = key not in _beside
+            _beside.add(key)
+        if first:
+            _compare_at.pop(key, None)
+        return _compare_passes(project, key, state, checking=True)
+    with _guard:
+        if key in _beside:   # what waited for the check is asked now
+            _beside.discard(key)
+            _compare_at.pop(key, None)
     with _guard:
         starting = key in _starting
         _starting.discard(key)
@@ -4918,7 +4959,16 @@ def _compare_due(project):
         return done or 0
     with _guard:
         _corrected.discard(key)
-    began, rested = time.monotonic(), _rests_on(project, state)
+    return _compare_passes(project, key, state)
+
+
+def _compare_passes(project, key, state, *, checking=False):
+    """The files whose record says pass, when it is their turn or something that they rest on together changed."""
+    from . import evaluation_orientation, pass_stops
+
+    began = time.monotonic()
+    with evaluation_orientation.but_for_the_check() if checking else nullcontext():
+        rested = _rests_on(project, state)
     again, last = _compare_at.get(key, (0, None))
     if began < again and rested in (None, last):
         return 0
@@ -4957,14 +5007,14 @@ def _ended_together(project, state, db):
     its file lies in another folder than the pass folder: while a hold lasts every new photo is one, and none has to leave.
     The photos that entered the pass folder are asked for again until they are known to stand: also after a question, or the
     comparison that follows it, that raised."""
-    from . import pass_stops
+    from . import evaluation_orientation, pass_stops
 
     key = str(store.v2_dir(project))
     after, standing, left = _kinds.get(key, _NO_KINDS)
     with _guard:
         entered = again = _entered.pop(key, set())
     try:
-        stops, ended = pass_stops.Stops(project, state, db, kept=_evidence.setdefault(key, {})), set()
+        stops, ended = pass_stops.Stops(project, state, db, kept=_evidence.setdefault((key, evaluation_orientation.supposing()), {})), set()
         listed = f"""select c.rowid,c.run,c.pid,coalesce(d.body,''),c.label is null or c.label='{PASS}' or c.entering
                     from mes.copy_files c
                     left join mes.decisions d on d.id=c.run||'-'||c.pid where c.depends=1 and """

@@ -473,7 +473,7 @@ def photos_of_test(api, pid):
     return [p for p in photos_of(api, pid)["items"] if p["split"] == "test"]
 
 
-def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_training_time(server, tmp_path):  # noqa: F811
+def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_training_time(server, tmp_path, monkeypatch):  # noqa: F811
     _, api = server
     pid = create(api, "학습 당시 수치")
     imported(api, pid, per_label=20)
@@ -490,38 +490,49 @@ def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_train
     corrected = tested[0]
     relabel(api, pid, corrected, "OK" if corrected["label"] == "NG" else "NG").raise_for_status()
     page, cells, corrected_behind = model_report(server, pid, model, tmp_path)
-    sentence = ("학습 후 사진 1장의 이름표나 파일이 바뀌었습니다. 이 보고서의 평가 수치는 학습 당시 이름표로 낸 값이며 "
-                "현재 이름표의 수치가 아닙니다. 평가 사진 가운데 바뀌었거나 삭제된 사진은 1장입니다.")
+    again_needed, reason = "다시 평가 필요", "평가한 뒤 사진 1장의 이름표가 바뀌었습니다."
+    sentence = "학습 후 사진 1장의 이름표나 파일이 바뀌었습니다. 평가 사진 가운데 바뀌었거나 삭제된 사진은 1장입니다."
     never = "이 모델을 현재 이름표로 다시 평가하지 않았습니다."
-    for text in (sentence, never):
+    for text in (f"저장된 평가: {reason} 다시 평가하십시오.", sentence, never):
         assert text in page and text in cells
-    for name in tiles:
-        assert f"학습 당시 이름표 · {name}" in page and f"학습 당시 이름표 · {name}" in cells
-    # The label change moves no figure: each tile has the value and the denominator it had before.
-    assert {name: cells[cells.index(f"학습 당시 이름표 · {name}") + 1] for name in tiles} == values
-    assert values["평가 사진"].startswith(f"{len(photos_of_test(api, pid))}장")
-    rows_of = lambda text: re.findall(r"<tr>.*?</tr>", text.split("사진별", 1)[-1], re.S)  # noqa: E731
-    assert rows_of(behind) and rows_of(corrected_behind) == rows_of(behind)   # the frozen rows stay
+    # No figure stands as one of now. The figures of then are in a table that says so, with the values they had.
+    assert {name: cells[cells.index(name) + 1] for name in ("놓친 불량", "재검률", "과검출")} == dict.fromkeys(
+        ("놓친 불량", "재검률", "과검출"), f"{again_needed} ({reason})")
+    rows_of = lambda text: dict(re.findall(r"<tr><td>([^<]*)</td><td>([^<]*)</td></tr>", text))  # noqa: E731
+    then = rows_of(corrected_behind.split("이전 평가 기록 · 현재 검사 성능 아님", 1)[1])
+    assert f"{then['평가 사진']}장" == values["평가 사진"].split()[0] == f"{len(photos_of_test(api, pid))}장"
+    assert f"{then['놓친 불량']}장" == values["놓친 불량"].split()[0] and then["사용 제한"] == reason
+    assert then["놓친 불량"] == rows_of(behind)["놓친 불량"] and "사진별 결과" not in corrected_behind
 
-    # Evaluated again with the labels of now: its own figures stand beside those of then.
+    # Evaluated again with the labels of now: its own figures are the ones of the report.
     again = api.post(f"/api/v2/projects/{pid}/models/{model}/evaluations")
     assert again.status_code == 201, again.text
     report_, scores = again.json(), again.json()["metrics"]
-    page, cells, _ = model_report(server, pid, model, tmp_path)
-    if scores["missed"]:   # the training decides: the first tile is then the figure of this evaluation
-        assert "재평가 · 놓친 불량" in cells
-        sentence = sentence.replace("이 보고서의 평가 수치는", "재평가를 뺀 평가 수치는")
-    assert sentence in page and never not in page
-    line, = [cell for cell in cells if f"시험 사진 {report_['originalTotal']}장 중 {report_['evaluated']}장 사용" in cell]
-    defects = sum((corrected["id"] == p["id"]) != (p["label"] == "NG") for p in tested)
     known = lambda key: "미측정" if scores[key] is None else f"{scores[key]}장"  # noqa: E731
-    assert f"불량 사진 {defects}장 중 놓친 불량 {known('missed')} · 과검출 {known('falseRejects')}" in line, (line, scores)
-    assert line in page and line.startswith("마지막 평가 ") and "다시 평가한 결과" in cells and "다시 바뀌었습니다" not in line
+    assert report_["evaluated"] == report_["originalTotal"] == len(tested)
+    from backend.api.v2 import inspection_region
+    # The training decides whether that evaluation misses a defect. No sentence calls its figures those of then either way.
+    miss = dict(regionHold="inspection_region_missed", regionEvaluation=dict(evaluated=6, originalTotal=6, missed=1))
+    for held in (None, miss, {}):
+        with monkeypatch.context() as patched:
+            if held is not None:
+                patched.setattr(inspection_region, "pass_context", lambda *a, **k: dict(held))
+            page, cells, _ = model_report(server, pid, model, tmp_path)
+        line, = [cell for cell in cells if "현재 이름표로 다시 평가했습니다. 자동 합격을 위해서는 다시 학습하십시오." in cell]
+        day = line.split("에 현재", 1)[0]
+        assert {name: cells[cells.index(name) + 1] for name in ("시험 사진", "정답과 같게 분류한 사진", "놓친 불량", "재검")} == {
+            "시험 사진": f"{len(tested)}장 ({day})",
+            "정답과 같게 분류한 사진": f"{report_['evaluated'] - scores['wrong']}장 ({day})",
+            "놓친 불량": f"{known('missed')} ({day})", "재검": f"{known('review')} ({day})"}
+        assert line in page and sentence in cells
+        for text in (reason, never, again_needed, "학습 당시 이름표"):
+            assert text not in page and not any(text in cell for cell in cells)
 
     # Corrected once more after that evaluation: it is not of the labels of now either.
     relabel(api, pid, dict(id=tested[1]["id"]), "OK" if tested[1]["label"] == "NG" else "NG").raise_for_status()
-    page, _, _ = model_report(server, pid, model, tmp_path)
-    assert "학습 후 사진 2장의 이름표나 파일이 바뀌었습니다." in page
+    page, cells, _ = model_report(server, pid, model, tmp_path)
+    assert "평가한 뒤 사진 2장의 이름표가 바뀌었습니다." in page and "학습 후 사진 2장의 이름표나 파일이 바뀌었습니다." in page
+    assert cells[cells.index("놓친 불량") + 1] == f"{again_needed} (평가한 뒤 사진 2장의 이름표가 바뀌었습니다.)"
     assert "이 평가 뒤에 시험 사진 1장이 다시 바뀌었습니다." in page
 
 

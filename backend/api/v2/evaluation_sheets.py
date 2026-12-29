@@ -37,6 +37,7 @@ There is no route that changes or deletes one.
 from __future__ import annotations
 
 import hashlib
+import heapq
 import json
 import os
 import re
@@ -45,6 +46,7 @@ import time
 import uuid
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 from statistics import median
 from typing import Literal
 
@@ -491,6 +493,66 @@ def fixed_at(state, model, criterion, records, now):
     return *max(candidates, key=lambda entry: entry[0]), designated
 
 
+def _choices(db, model, lower):
+    """Merge this model and the records with a lost model name. Release the ledger between pages."""
+    from .evaluation_records import NAMELESS, PAGE
+    cursor = {}
+    while True:
+        where = "and (moment,id)<(:moment,:id)" if cursor else ""
+        select = f"""select moment,id,arrived,criterion,revision from mes.sheet_choices
+                     where model={{}} and moment>=:lower {where}"""
+        sql = select.format(":model")
+        if model != NAMELESS:
+            sql += " union all " + select.format(":lost")
+        rows = db.execute(sql + " order by moment desc,id desc limit :size",
+                          dict(model=model, lost=NAMELESS, lower=lower, size=PAGE, **cursor)).fetchall()
+        yield from rows
+        if len(rows) < PAGE:
+            return
+        cursor = dict(moment=rows[-1][0], id=rows[-1][1])
+
+
+def _too_many(db, state, model, criterion, first, last, now):
+    """Prove a refusal only. Every other sheet still needs read_records, even outside its period."""
+    from . import operation_trends
+    version = db.execute("pragma mes.data_version").fetchone()
+    if not operation_trends.lookup_ready(db) or operation_trends._dirty_lookup(db):
+        return False
+    # read_records treats a missing ledger time as unreadable, even when the body has one.
+    if (db.execute("select 1 from mes.decisions where at is null or at='' limit 1").fetchone()
+            or db.execute("select 1 from mes.decisions where id is null limit 1").fetchone()):
+        return False
+    fixed = max((at for at, _ in criterion_events(state, model)), default=datetime.min.replace(tzinfo=timezone.utc))
+    start, end, _ = _bounds(first, last, fixed, now)
+    start, end, fixed = start.isoformat(), end.isoformat(), fixed.isoformat()
+    role = state.get("normalRevision", 0)
+    policy = lru_cache(16)(json.loads)
+    # Keep the latest MAX_RECORDS+1 arrivals. A decision with an earlier receipt is not yet
+    # certain to count: an older decision, even a trial, can move fixed_at past its receipt.
+    latest = []
+    for moment, _, arrived, key, revision in _choices(db, model, start):
+        if len(latest) > MAX_RECORDS and latest[0] > moment:
+            break  # no remaining decision (including a tie) can change the answer
+        if moment <= fixed:
+            break
+        if revision not in (None, role) or key is not None and policy(key) != criterion:
+            fixed = moment
+            break
+        if arrived and arrived > fixed and start <= arrived and (last is None or arrived < end):
+            if len(latest) <= MAX_RECORDS:
+                heapq.heappush(latest, arrived)
+            else:
+                heapq.heappushpop(latest, arrived)
+    return (len(latest) > MAX_RECORDS and latest[0] > fixed
+            and db.execute("pragma mes.data_version").fetchone() == version)
+
+
+def _refuse_size(count):
+    raise ApiV2Error(409, "evaluation_sheet_too_large",
+                     f"한 평가표에는 {MAX_RECORDS:,}건까지 담을 수 있습니다. 기간을 나누어 지정하십시오.",
+                     details={"records": count, "maximum": MAX_RECORDS})
+
+
 def figures(project, state, first=None, last=None, *, now=None):
     """The sheet as the stored records support it now, one row per photo of the selection, and one row per photo outside
     its counts that holds it (a miss, an open risk, a record nobody can read, an earlier photo whose inspection cannot be
@@ -504,6 +566,8 @@ def figures(project, state, first=None, last=None, *, now=None):
     directory = store.v2_dir(project)
 
     with decision_records.connection(directory) as db:
+        if _too_many(db, state, model, criterion, first, last, now):
+            _refuse_size(MAX_RECORDS + 1)
         links, unread = [], []
         records = read_records(db, project, state, model, links, unread, criterion)
     fixed, fixed_by, designated = fixed_at(state, model, criterion, records, now)
@@ -517,9 +581,7 @@ def figures(project, state, first=None, last=None, *, now=None):
     skipped = [item for item in chosen_all if item.get("verdict") == "건너뜀"]
     chosen = [item for item in chosen_all if item.get("verdict") != "건너뜀"]
     if len(chosen) > MAX_RECORDS:
-        raise ApiV2Error(409, "evaluation_sheet_too_large",
-                         f"한 평가표에는 {MAX_RECORDS:,}건까지 담을 수 있습니다. 기간을 나누어 지정하십시오.",
-                         details={"records": len(chosen), "maximum": MAX_RECORDS})
+        _refuse_size(len(chosen))
 
     # What is known, over the whole ledger. The period plays no part in it.
     copies, same, compared, newness = evaluation_newness.compare(

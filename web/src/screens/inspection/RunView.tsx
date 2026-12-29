@@ -279,7 +279,6 @@ function Run({
               : {
                   ...list,
                   includesPending: list.includesPending && carriedView !== 'only',
-                  total: list.hasMore ? null : rows.length,
                 }
           }
           onClose={() => setReview(null)}
@@ -1362,6 +1361,7 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
           <span className="mono">{CR.where(copy.data.snapshot)}</span>
           {copy.data.copied && <span>{CR.counts(copy.data.copied)}</span>}
           {!!copy.data.regionHeld && <span>{CR.regionHeld(copy.data.regionHeld)}</span>}
+          {!!copy.data.restoredHeld && <span>{CR.restoredHeld(copy.data.restoredHeld)}</span>}
         </div>
       )}
       {active && <p className="small muted">{M.copyActive}</p>}

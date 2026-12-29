@@ -127,8 +127,8 @@ def test_a_second_opinion_on_a_line_record_claims_nothing_beside_an_entry_nobody
 
 def behind_an_earlier_undo(agreed, damaged):  # noqa: F811
     """An undo in the form of an earlier version stands as that version stored it, and nothing before it is opened again
-    (``verdicts.LEGACY``). A pass given after it waits for its second person, also when an entry before it cannot be read. The
-    earlier words are the second person's own, so only that entry decides what can be said of the first opinion."""
+    (``verdicts.LEGACY``), except a word of nobody (R267). The earlier words are the second person's own, so only that entry
+    decides what can be said of the first opinion."""
     second, _, shown = agreed
     own = dict(actor="member", at="2026-12-01T00:00:00+00:00")
 
@@ -144,12 +144,16 @@ def behind_an_earlier_undo(agreed, damaged):  # noqa: F811
 @pytest.mark.parametrize("damaged", [False, True], ids=["every entry can be read", "an entry nobody can read"])
 def test_the_same_where_a_second_opinion_is_still_asked_for_behind_such_an_entry(agreed, damaged):
     entry, shown = behind_an_earlier_undo(agreed, damaged)
-    assert entry["secondCheck"] == "agreed" and entry["firstOpinionHidden"] is not damaged, entry
-    assert shown["secondOpinionBasis"] == ("readable" if damaged else "hidden")
+    if damaged:
+        # Changed with R267: a word of nobody stays behind that undo, so the good given now is a disagreement with it, as
+        # it is without the undo (above). Nobody's second opinion is asked for.
+        assert (entry["event"], entry["act"]["target"], entry["opinion"], entry["decision"]) == ("disagreement", 1, "OK", None), entry
+        assert "secondCheck" not in entry and not shown.get("secondOpinionBasis"), (entry, shown)
+        return
+    assert entry["secondCheck"] == "agreed" and entry["firstOpinionHidden"] is True, entry
+    assert shown["secondOpinionBasis"] == "hidden"
 
 
-@pytest.mark.xfail(strict=True, reason="An earlier version's undo after an entry nobody can read: two people's good makes the "
-                                       "record a pass without a manager (verdicts.fold drops the word of nobody there; J6-6)")
 def test_an_entry_nobody_can_read_waits_for_a_manager_also_before_an_earlier_undo(agreed):
     assert behind_an_earlier_undo(agreed, True)[1]["verdict"] == "재검"
 

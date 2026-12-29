@@ -12,7 +12,7 @@ import pytest
 
 from backend.api.v2 import (
     carried, decision_records, designation, field_evidence, inspection, lifecycle, line_inference, model_binding,
-    pass_releases, pass_stops, record_recovery, review_claims, store, verdicts,
+    pass_releases, pass_stops, record_recovery, restored_passes, review_claims, store, verdicts,
 )
 from backend.assistant import decision_preview, own_page
 from backend.tests.test_assistant_approval_door_2026_12_24 import approve, missed, no_card, propose
@@ -193,6 +193,9 @@ def test_every_condition_says_whether_its_stop_ends_by_itself():
     assert None not in said.values(), said
     assert {name: set(ends) for name, ends in said.items() if ends} == ENDS
     assert pass_stops.ENDING == {pass_stops.UNREADABLE}.union(*ENDS.values())
+    # An action that nobody can read, and a pass held after a restore, wait for a person. A file that cannot be read for a
+    # moment says ``UNREADABLE``, like every other question.
+    assert not {pass_stops.UNMATCHED, restored_passes.HELD} & pass_stops.ENDING
 
 
 def ends_by_itself(patch, kind):

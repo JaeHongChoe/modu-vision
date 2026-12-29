@@ -180,6 +180,7 @@ export interface ServerTimeEstimate {
 }
 
 export interface ServerJob {
+  engineStage?: string | null;
   splitCounts?: { train: number; val: number; test: number } | null;
   validationOnly?: boolean | null;
   createdBy?: string | null;

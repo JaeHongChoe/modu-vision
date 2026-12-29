@@ -85,7 +85,7 @@ def test_tile_pyramid_is_upright_exact_and_bounded(server, monkeypatch):
 
     view = api.get(photo + "/view")
     assert view.status_code == 200, view.text
-    assert view.json() == {"photoContent": hashlib.sha256(jpeg(source, orientation=6)).hexdigest(), "width": H, "height": W, "tileSize": 1024, "maxLevel": 2, "baseLongSide": 2048}
+    assert view.json() == {"photoContent": hashlib.sha256(jpeg(source, orientation=6)).hexdigest(), "width": H, "height": W, "tileSize": 1024, "maxLevel": 2, "baseLongSide": 2048, "region": None}
 
     base = decode(api.get(photo + "/view/base.jpg").content)
     assert max(base.size) == 2048 and abs(base.width / base.height - H / W) < 0.01

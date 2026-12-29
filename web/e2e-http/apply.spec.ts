@@ -483,8 +483,8 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   await page.locator('summary', { hasText: '종류별 표, 사진별 판정과 판정 기준' }).click();
   await expect(page.getByRole('slider', { name: '불합격 기준 (영역 확률)' })).toHaveValue('80');
   if (Math.round(facts.threshold * 100) !== 80) {
-    await expect(criteria).toContainText('저장된 평가 결과는 학습 당시 기준');
-    await expect(criteria).toContainText('현재 기준 80%는 새 판정과 검사에 씁니다.');
+    await expect(criteria).toContainText('저장된 평가는 학습 당시 기준');
+    await expect(criteria).toContainText('현재 기준 80%에서 다시 계산한 결과입니다.');
   }
 
   await expect(page.getByRole('heading', { name: '단일 사진 판정', exact: true })).toBeVisible();

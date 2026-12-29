@@ -430,13 +430,21 @@ def line_fixture(mp, ready):
     line.key = api.post(line.base + "/inference-keys", json={"name":"측정"}).raise_for_status().json()["key"]
 
 
+def sweep_fixture(mp):
+    from backend.api.v2 import field_evidence
+    # enable_scoring suppresses random draws for the seed photos. Zero is not a project setting.
+    percent = field_evidence.DEFAULT_AUDIT_PERCENT
+    line_fixture(mp, True)
+    mp.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", percent)
+
+
 def get_sweep(mp):
     from backend.tests.test_crosscheck_verdict import upload, terminal
     from backend.tests.model_fixture import write_model
     from backend.tests.evaluation_record import with_measured_files
     from backend.api.v2 import decision_records
 
-    line_fixture(mp, True)
+    sweep_fixture(mp)
     sample_load()
     write_model(Path(line.project["models_dir"]) / "model")
     with_measured_files(line.project, "model")
@@ -482,6 +490,10 @@ def get_sweep(mp):
     paths += [run[len(line.base)+1:] + suffix for suffix in (
         "", "/archive", "/photos", "/photos/1/image", "/photos/1/view", "/photos/1/view/base.jpg",
         "/photos/1/pixels/0/0.png", "/photos/1/explanation", "/results.csv", "/unjudged")]
+    if "evaluation-sheet-preview?firstDay" in FILTER:
+        from backend.api.v2.operation_time import server_zone, midnight_utc
+        day = end.astimezone(server_zone()).date() - timedelta(days=2)
+        paths.append(f"evaluation-sheet-preview?firstDay={day}&lastDay={day}")
     if AFTER:
         paths = paths[next(i for i, path in enumerate(paths) if path.startswith(AFTER)) + 1:]
     for path in paths:
@@ -490,8 +502,17 @@ def get_sweep(mp):
         if FILTER and not any(f in path for f in FILTER.split(",")):
             continue
         url = line.base + ("" if not path or path.startswith("?") else "/") + path
+        period_sheet = path.startswith("evaluation-sheet-preview?firstDay")
+        if period_sheet:
+            # Keep exactly the last thousand of that day, without changing any line record.
+            stop = midnight_utc(day + timedelta(days=1), server_zone())
+            with decision_records.connection(folder) as db:
+                at, = db.execute("select at from mes.decisions where at<? order by at desc,id desc limit 1 offset 1000",
+                                 (stop.isoformat(),)).fetchone()
+            with store.transaction(line.project) as state:
+                state.setdefault(store.CRITERION_EVENTS, []).append(dict(kind="threshold", at=at))
         over = False
-        for attempt in range(1 if REPEATS else 0, 4):
+        for attempt in ([1] if ONCE else range(1 if REPEATS else 0, 4)):
             sample_load()
             restart(sweep=True)
             print("GET", path, flush=True)
@@ -499,8 +520,10 @@ def get_sweep(mp):
             for _ in range(1 if SMOKE or TRACE or attempt or REPEATS else 6):
                 with profile() if attempt == 1 and over else nullcontext():
                     elapsed, result = timed(lambda: line.api.get(url))
-                if elapsed > 1:
-                    print("duration", elapsed, flush=True)
+                if period_sheet:
+                    assert result.is_success and result.json()["selection"]["records"] == 1000
+                if elapsed > 1 or not result.is_success:
+                    print("duration", elapsed, "load", LOAD, os.getloadavg()[0], flush=True)
                 if not result.is_success:
                     print("SKIP", path, result.status_code, result.text[:160], flush=True)
                     break
@@ -522,7 +545,7 @@ def picture(width, height, i):
 
 
 def kept_review(mp):
-    from backend.api.v2 import line_inference, decision_records, line_originals as photos
+    from backend.api.v2 import line_inference, decision_records, line_originals as photos, operation_trends as trends
     seed(mp, False, True)
     with decision_records.connection(folder) as db, photos._index(folder, create=True) as index:
         ids = db.execute("select id,body from mes.decisions where json_extract(body,'$.verdict')='재검'").fetchall()
@@ -536,21 +559,20 @@ def kept_review(mp):
             digest = hashlib.sha256(data).hexdigest()
             row = dict(json.loads(body), decisionId=key, photoHash=digest, name=f"{i}.png", partId=key)
             db.execute("update mes.decisions set body=? where id=?", (json.dumps(row, ensure_ascii=False), key))
+            trends.record(db, row)
             (photos.folder(folder, photos.REVIEW) / digest).write_bytes(data)
             index.execute("insert into photos values(?,?,?,'kept',?,?)", (digest,len(data),time(),time(),photos.REVIEW))
             photos._note(index, key, digest, time(), None, photos.REVIEW)
 
     def check(i):
         page(line.base + "/review?limit=20", lambda x: len(x["items"]) == 20)(i)
-        assert len(line_inference._readable) == COUNT, len(line_inference._readable)
-    from backend.api.v2 import review_queue
-    verify = review_queue._unreadable_photos
-    def measured(db):
-        elapsed, _ = timed(lambda: verify(db))
-        if elapsed > .1:
-            print("photo check", elapsed, flush=True)
-    with patch.object(review_queue, "_unreadable_photos", measured):
-        series(f"kept-{COUNT}", check, setup=line_inference._readable.clear)
+        # Only the photos of the page are read (before 2026-12-29: all that wait).
+        assert len(line_inference._readable) == 20, len(line_inference._readable)
+    series(f"kept-{COUNT}", check, setup=line_inference._readable.clear)
+    series(f"kept-{COUNT}-later", page(line.base + f"/review?limit=20&offset={COUNT - 20}", lambda x: len(x["items"]) == 20),
+           setup=line_inference._readable.clear)
+    series(f"kept-{COUNT}-summary", page(line.base + "/review?kind=line&summary=true", lambda x: x["counts"] == {"line": COUNT}),
+           setup=line_inference._readable.clear)
 
 
 def line_answer(i):
@@ -1111,7 +1133,7 @@ def threshold(mp):
 
 
 def main():
-    global ROOT, LOAD, NEED_COUNT, SMOKE, N, TRACE, OFFSETS, COUNT, FILTER, SOURCE, AFTER, EXCLUDE, REPEATS
+    global ONCE, ROOT, LOAD, NEED_COUNT, SMOKE, N, TRACE, OFFSETS, COUNT, FILTER, SOURCE, AFTER, EXCLUDE, REPEATS
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("parts", nargs="+", type=int)
@@ -1122,11 +1144,13 @@ def main():
     parser.add_argument("--count", type=int, default=200)
     parser.add_argument("--filter", default="")
     parser.add_argument("--source", type=Path, help="a benchmark project left by an interrupted sweep")
+    parser.add_argument("--once", action="store_true", help="part 8: one call per route")
     parser.add_argument("--repeats", action="store_true", help="three repeat calls only")
     parser.add_argument("--exclude", default="", help="comma-separated route substrings to measure separately")
     parser.add_argument("--after", default="", help="start sweep after this route prefix")
     args = parser.parse_args()
     COUNT = 20 if args.smoke else args.count
+    ONCE = args.once
     REPEATS = args.repeats
     FILTER, SOURCE, AFTER, EXCLUDE = args.filter, args.source, args.after, args.exclude
     OFFSETS = [args.offset] if args.offset is not None else [0, 1000]

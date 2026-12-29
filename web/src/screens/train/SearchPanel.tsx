@@ -645,6 +645,10 @@ function Candidate({
   const timing = !waiting && !stopping && p ? candidateTime(p, overall) : '';
   // 회차를 보고하지 않는 단일 학습이 끝난 뒤에는 0 / 1회차라고 표시하지 않는다.
   const showRounds = p?.epochs && (p.epoch || p.stage === 'training');
+  const roundText =
+    p?.engineStage === 'scratch_first'
+      ? P.completedRounds(p.epoch ?? 0)
+      : M.candidateProgress(p?.epoch ?? 0, p?.epochs ?? 0);
   return (
     <li className={['candidate', selected && 'sel'].filter(Boolean).join(' ')}>
       <div className="row between">
@@ -683,18 +687,14 @@ function Candidate({
                 : p.state === 'done'
                   ? P.selecting
                   : (M.candidateStage[p.stage] ?? p.stage)}
-            {showRounds && p.epochs ? ` · ${M.candidateProgress(p.epoch ?? 0, p.epochs)}` : ''}
+            {showRounds ? ` · ${roundText}` : ''}
             {!stopping && p.elapsedSeconds != null
               ? ` · ${P.elapsed} ${formatClock(p.elapsedSeconds)}`
               : ''}
             {timing ? ` · ${timing}` : ''}
           </p>
-          {showRounds && p.epochs ? (
-            <ProgressBar
-              value={roundFraction(p)}
-              label={M.candidateProgress(p.epoch ?? 0, p.epochs)}
-            />
-          ) : null}
+          {!stopping && p.engineStage === 'scratch_second' && <p role="status">{P.secondStart}</p>}
+          {showRounds ? <ProgressBar value={roundFraction(p)} label={roundText} /> : null}
         </div>
       )}
       {c.validation?.failed ? (

@@ -373,6 +373,45 @@
   stroke-width: 3px;
 }
 
+/* 검사 영역의 경계: 찾은 영역의 이어진 선과 모양이 다른 가는 선 */
+.zs-region {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.zs-region :is(rect, polygon, path) {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.zs-region .halo {
+  stroke: rgba(0, 0, 0, 0.6);
+  stroke-width: 3px;
+}
+.zs-region .line {
+  stroke: var(--on-photo);
+  stroke-width: 1.5px;
+}
+.zs-region [data-region='include'] .line {
+  stroke-dasharray: 12 4 3 4;
+}
+.zs-region [data-region='exclude'] .line {
+  stroke-dasharray: 2 4;
+}
+.check.region-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.region-legend .zs-region {
+  position: static;
+  flex: none;
+  width: 28px;
+  height: 10px;
+}
+
 /* 미니맵 */
 /* 자리와 크기는 domain/stageView.ts가 정한다 (보는 자리가 그 모서리에 닿으면 비킨다) */
 .zs-nav {

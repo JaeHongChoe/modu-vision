@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from backend.api.v2.decision_reasons import MESSAGES
-from backend.tests.photo_shown import look
+from backend.tests.photo_shown import look, settled_line
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_carried_decisions import ledger, photo, run_id
 from backend.tests.test_crosscheck_verdict import decide, held_pass, passed, stand_in, terminal, upload
@@ -124,7 +124,7 @@ def test_a_line_disagreement_waits_in_review_until_a_manager_settles_it(reviewer
     assert refused.status_code == 403, refused.text
     blank = api.put(settlement, json=dict(revision=2, verdict="OK", reason=" "))
     assert blank.status_code == 422, blank.text
-    settled = api.put(settlement, json=dict(revision=2, verdict="OK", reason=REASON))
+    settled = settled_line(api, url, 2, reason=REASON)
     assert settled.status_code == 200, settled.text
     last = settled.json()["overrideHistory"][-1]
     assert (settled.json()["verdict"], settled.json()["reasons"], last["event"], last["decision"], last["reason"]) == (

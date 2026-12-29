@@ -28,6 +28,7 @@ import {
 } from '../inspection/useConfirmGate';
 import { MIN_DWELL_MS, type ConfirmToken } from '../inspection/confirmGate';
 import { shownFor } from '../../api/inspection';
+import { shortcutKey } from '../../domain/reviewKeys';
 import type { SeenRecord } from '../../domain/seenRecord';
 
 /** 동의·다른 의견, 또는 첫 확인자의 의견을 표시하지 않는 확인에서 직접 고른 합격·불합격 */
@@ -374,16 +375,9 @@ export function SecondInspectionCheck({
   );
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (
-        t instanceof HTMLInputElement ||
-        t instanceof HTMLTextAreaElement ||
-        t instanceof HTMLSelectElement ||
-        e.altKey
-      )
-        return;
+      const key = shortcutKey(e);
+      if (key === null || e.altKey) return;
       if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
-      const key = e.key.toLowerCase();
       if (key === 'z' && !e.shiftKey) {
         if (last) e.preventDefault();
         if (!e.repeat) undoLast();

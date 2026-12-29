@@ -40,7 +40,7 @@ def test_lists_never_read_weights_and_learn_of_replacement(two, task, monkeypatc
 
     def compared(path):
         if Path(path).parent == root.parent:
-            reads.append(("digests", threading.current_thread().name))
+            reads.append(("digests of " + Path(path).name, threading.current_thread().name))
         return digest(path)
 
     monkeypatch.setattr(Path, "open", opened)
@@ -56,7 +56,9 @@ def test_lists_never_read_weights_and_learn_of_replacement(two, task, monkeypatc
     assert get(base + "/models", "id", WHOLE)["modelUse"]["name"] == "평가 미측정"
     finished()
     assert reads and all(thread.startswith("listed-files") for _, thread in reads), reads
-    assert sum(name == "digests" for name, _ in reads) == 2  # two models, once each
+    # The replaced model, once. The files of the other one are older than the note of the server, which says enough.
+    assert [name for name, _ in reads if name.startswith("digests")] == [f"digests of {WHOLE}"]
+    assert {name for name, _ in reads if not name.startswith("digests")} == {graph.name}
 
 
 @pytest.mark.skipif(os.name == "nt", reason="no change time")

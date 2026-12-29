@@ -1760,7 +1760,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
             metrics = dict(val=None, test=latest["metrics"])
         elif not entry.damaged and (listed_files.awaited(folder) or
                                     not again and not model_binding.listed_evaluation(project, model, entry)):
-            saved = entry.get("evaluation") or entry.get("frozenResults") or {}
+            saved = evaluation_orientation.evaluation_of(entry)
             checking = listed_files.awaited(folder)
             again = dict(status="files", photos=0, unread=0, checking=checking, evaluatedAt=saved.get("evaluatedAt"),
                          canReevaluate=not checking and model_manifests.can_reevaluate(project, entry), reevaluatedAt=None)
@@ -1917,6 +1917,10 @@ def recorded_test_evidence(project, folder, entry, state):
         saved = _saved_results(project, folder, entry)
         if saved is None:
             return None, problem
+        if project["task"] == "segmentation":
+            from . import store
+            from .localization_gate import counted_at
+            saved = counted_at(saved, store.review_threshold(state))
         facts = designation.test_facts(project, state, saved)
         return missed_evidence.keep_misses(project, state, folder.name, entry, facts), problem
     except (ApiV2Error, OSError):

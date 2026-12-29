@@ -280,6 +280,7 @@ export interface SearchCandidate {
   failure?: TrainingFailure | null;
   /** 학습 중인 후보의 진행 (기존 학습 작업의 단계·회차) */
   progress?: {
+    engineStage?: string | null;
     state: string;
     stage: string;
     waitReason?: string | null;

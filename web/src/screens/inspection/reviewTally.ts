@@ -3,11 +3,18 @@
  * 이 사람이 더 확정할 수 있는 사진과 다른 사람을 기다리는 사진은 그 안에서 나눈다.
  */
 import type { InspectionRow, InspectionRun } from '../../api';
-import { canDecide, isRecheck, runHeadline, unprocessedCount } from '../../domain/inspection';
+import { isActiveRun } from '../../api/inspection';
+import {
+  canDecide,
+  isRecheck,
+  isUnconfirmedReject,
+  runHeadline,
+  unprocessedCount,
+} from '../../domain/inspection';
 import { remainingReview, type DecisionEvent } from './useDecisions';
 
 export interface ReviewTally {
-  /** 지금 재검인 사진 (`확인 대기`) */
+  /** 지금 재검인 사진 (머리의 `남은 사진`) */
   total: number;
   /** 두 번째 사람의 확인을 기다리는 합격 */
   second: number;
@@ -85,8 +92,7 @@ export function reviewTally(input: {
 }
 
 /**
- * 마침 안내를 보일 때인가. 처리 중이거나 자동 판정만 다시 확인한 경우, 이 사람이 확정할 사진이나 저장 중인
- * 판정이 남은 경우에는 보이지 않는다. 검사 요약이 목록보다 많은 재검을 세면 다른 사람이 돌려보낸 사진을 아직
+ * 재검을 확인한 뒤 마침 안내를 보일 때인가. 처리 중이거나 이 사람이 확정할 사진이나 저장 중인 판정이 남은 경우에는 보이지 않는다. 검사 요약이 목록보다 많은 재검을 세면 다른 사람이 돌려보낸 사진을 아직
  * 읽지 못한 것이므로, 목록이나 요약을 다시 읽어 맞을 때까지 기다린다.
  */
 export function reviewClosing(
@@ -94,10 +100,9 @@ export function reviewClosing(
   tally: ReviewTally,
   inFlight: number,
   events: readonly DecisionEvent[],
-  checkedReject = false,
 ): boolean {
   if (tally.mine > 0 || inFlight > 0) return false;
-  if (!checkedReject && !events.some((e) => e.delta <= 0)) return false;
+  if (!events.some((e) => e.delta <= 0)) return false;
   if (run.reviewCount > tally.total) return false;
   const headline = runHeadline(run);
   if (headline === 'done' || headline === 'secondCheck') return true;
@@ -106,4 +111,46 @@ export function reviewClosing(
     (headline === 'attention' || headline === 'needsReview') &&
     unprocessedCount(run) === 0
   );
+}
+
+/** 사람이 확정하지 않은 불합격 사진: 이 사람이 이어서 볼 사진과 다른 사람이 맡은 사진 */
+export interface RejectsLeft {
+  mine: number;
+  others: number;
+}
+
+export function rejectsLeft(
+  rows: readonly InspectionRow[],
+  /** 이 화면에서 확정을 보냈거나 확정한 사진 */
+  visited: ReadonlySet<number>,
+  otherClaims: ReadonlySet<number>,
+): RejectsLeft {
+  const left = { mine: 0, others: 0 };
+  for (const row of rows)
+    if (isUnconfirmedReject(row) && !visited.has(row.id))
+      left[otherClaims.has(row.id) ? 'others' : 'mine']++;
+  return left;
+}
+
+/**
+ * 불합격 사진을 확인한 뒤 마침 안내를 보일 때인가. 재검의 마침 안내와 같이 처리하지 못한 사진, 저장 중인 판정, 이 목록에서
+ * 이 사람이 확정할 사진이 남았으면 보이지 않는다. 검사 요약이 목록보다 많이 세면 맞을 때까지 기다린다.
+ */
+export function rejectsClosing(input: {
+  run: InspectionRun;
+  /** 읽은 목록의 재검 (목록에 재검이 없으면 0) */
+  tally: ReviewTally;
+  left: RejectsLeft;
+  decided: boolean;
+  storing: boolean;
+  hasMore: boolean;
+  /** 목록이 재검 사진도 담는다 */
+  includesPending: boolean;
+}): boolean {
+  const { run, tally, left } = input;
+  if (!input.decided || input.storing || input.hasMore) return false;
+  if (left.mine > 0 || tally.mine > 0) return false;
+  if (isActiveRun(run.state) || unprocessedCount(run) > 0) return false;
+  if ((run.uncheckedRejects?.count ?? 0) > left.others) return false;
+  return !input.includesPending || run.reviewCount <= tally.total;
 }

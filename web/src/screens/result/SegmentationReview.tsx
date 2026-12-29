@@ -36,6 +36,7 @@ import { useToast } from '../../components/Toast';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { WarningBox } from '../../components/Warning';
 import {
+  countedAt,
   groupSegmentationPhotos,
   hasDetectedRegion,
   independentCounts,
@@ -72,7 +73,7 @@ const tone = { OK: 'ok', NG: 'bad', REVIEW: 'recheck' } as const;
 /** 4. 확인하고 쓰기 — 영역 분할. 요약 → 자동 합격 보류 → 사진(놓친 불량 먼저) → 기준·새 사진 판정 */
 export function SegmentationReview({
   project,
-  facts,
+  facts: recorded,
   evidence,
   partial,
 }: {
@@ -84,6 +85,10 @@ export function SegmentationReview({
 }) {
   usePageTitle(app.steps.result, project.name);
   const pinned = useNamedModel();
+  const facts = useMemo(
+    () => countedAt(recorded, project.reviewThreshold ?? recorded.threshold),
+    [recorded, project.reviewThreshold],
+  );
   const dataset = useDataset(project.id, undefined, !facts.manifestDigest);
   const classes = useMemo(
     () =>
@@ -174,9 +179,9 @@ export function SegmentationReview({
           {!pinned && (
             <div className="s4-side">
               <PolicyCard
-                key={`${facts.modelId}:${facts.threshold}`}
+                key={`${recorded.modelId}:${recorded.threshold}`}
                 project={project}
-                facts={facts}
+                facts={recorded}
               />
               <Judge project={project} classes={classes} blocked={forbidden} />
             </div>
@@ -918,7 +923,7 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
     failed: (e) => toast(e instanceof ApiError ? e.message : M.policySaveFailed),
   });
   const [confirm, setConfirm] = useState(false);
-  // 결과의 기준은 학습 때 값이다. 고치는 칸은 프로젝트의 지금 기준을 읽는다.
+  // 저장된 평가의 기준은 학습 때 값이다. 고치는 칸은 프로젝트의 지금 기준을 읽는다.
   const current = project.reviewThreshold ?? facts.threshold;
   const [draft, setDraft] = useState(percent(current));
   // 저장한 뒤 서버가 준 지금 기준으로 칸을 맞춘다 (카드를 다시 만들지 않아 저장 알림이 남는다)
@@ -943,7 +948,7 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
       {!manage && <p className="small muted">{permission.manage}</p>}
       {percent(current) !== percent(facts.threshold) && (
         <p className="small" role="note">
-          {R.thresholdFrozen(`${percent(facts.threshold)}%`, `${percent(current)}%`)}
+          {R.countedAgain(`${percent(facts.threshold)}%`, `${percent(current)}%`)}
         </p>
       )}
       <label className="threshold-form">

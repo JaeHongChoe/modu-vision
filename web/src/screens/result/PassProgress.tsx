@@ -112,7 +112,9 @@ function ConditionTable({
           return (
             <tr key={row.key} data-condition={row.key} data-state={row.state}>
               <th scope="row">
-                {M.condition[row.key]}
+                {row.key === 'stored_defects' && row.unit === 'part'
+                  ? M.storedUnits
+                  : M.condition[row.key]}
                 {note && <span className="pass-condition-note">{note}</span>}
               </th>
               <td className="num">{cells.required}</td>

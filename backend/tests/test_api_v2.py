@@ -760,6 +760,8 @@ def test_wrong_photo_keeps_its_photo_after_it_is_moved(server):
     assert all(latest[pid] == split for pid, split in before.items())
     new_ids = latest.keys() - before.keys()
     assert len(new_ids) == 2 and all(latest[pid] in ("train", "val") for pid in new_ids)
+    # The newly added photos change only the catalogue indicator, not the evaluation.
+    _, _, added_sheets = files(api, api.post(report_url))
     wrong = first["mistakes"][0]["photo"]
     other = "NG" if wrong["label"] == "OK" else "OK"
     if other == "OK":
@@ -772,12 +774,17 @@ def test_wrong_photo_keeps_its_photo_after_it_is_moved(server):
     after = api.get(f"/api/v2/projects/{project}/models/{model}/results")
     assert after.status_code == 200, after.text
     body = after.json()
+    for key in ("evaluationOrientation", "evaluationRequired"):
+        notice = body.pop(key)
+        assert (notice["status"], notice["change"], notice["photos"]) == ("inputs", "labels", 1)
     assert body == first
     # A correction joins live revisions only on request. Its read must not alter the frozen evidence.
     edit_url = f"/api/v2/projects/{project}/models/{model}/results?includeCurrentLabels=true"
     editable = api.get(edit_url).json()
     target = editable.pop("currentLabels")[wrong["id"]]
     assert target == dict(label=other, revision=wrong["revision"] + 1, predictionAvailable=True)
+    for key in ("evaluationOrientation", "evaluationRequired"):
+        assert editable.pop(key) == after.json()[key]
     assert editable == first
     label_url = f"/api/v2/projects/{project}/photos/{wrong['id']}"
     stale = api.patch(label_url, json=dict(label=wrong["label"], revision=wrong["revision"], existingLabelOnly=True))
@@ -792,24 +799,51 @@ def test_wrong_photo_keeps_its_photo_after_it_is_moved(server):
     moved = next(m for m in body["mistakes"] if m["photo"]["id"] == wrong["id"])
     assert moved["photo"]["label"] == wrong["label"] and moved["truth"] == wrong["label"]  # truth as evaluated
     assert api.delete(f"/api/v2/projects/{project}/photos/{wrong['id']}").status_code == 200
-    gone = next(m for m in api.get(f"/api/v2/projects/{project}/models/{model}/results").json()["mistakes"]
-                if m["name"] == moved["name"])
+    removed = api.get(f"/api/v2/projects/{project}/models/{model}/results").raise_for_status().json()
+    for key in ("evaluationOrientation", "evaluationRequired"):
+        notice = removed.pop(key)
+        assert (notice["status"], notice["change"], notice["photos"]) == ("inputs", "gone", 1)
+    assert removed == first
+    gone = next(m for m in removed["mistakes"] if m["name"] == moved["name"])
     assert gone == moved
     assert api.get(edit_url).json()["currentLabels"][wrong["id"]] is None
     archived = api.get(gone["photo"]["thumbnailUrl"])
     assert archived.status_code == 200 and archived.headers["content-type"] == "image/jpeg"
 
-    _, _, later_sheets = files(api, api.post(report_url))
+    _, workbook, later_sheets = files(api, api.post(report_url))
     # All historical answers are identical. Apart from the document identity the live catalogue
     # indicator must change in exactly one cell, from unchanged to changed. The first sheet is the first page: it says
     # that its figures are of the training time (test_papers_first_page_2026_12_24.py).
     import re
-    original_sheets, later_sheets = (sheets.split("</worksheet>", 1)[1] for sheets in (original_sheets, later_sheets))
+    original_sheets, added_sheets = (sheets.split("</worksheet>", 1)[1] for sheets in (original_sheets, added_sheets))
     identity = r"\d{4}-\d{2}-\d{2}T[\d:.+-]+Z?|\d{4}-\d{2}-\d{2} \d{2}:\d{2}|RPT-[0-9A-F]{10}"
     indicator = r'(>데이터 변경</t></is></c><c [^>]+><is><t [^>]+>)없음(</t>)'
     expected, replacements = re.subn(indicator, r"\g<1>있음\g<2>", original_sheets)
     assert replacements == 1
-    assert re.sub(identity, "", later_sheets) == re.sub(identity, "", expected)
+    assert re.sub(identity, "", added_sheets) == re.sub(identity, "", expected)
+
+    # Once an evaluated photo is gone the workbook separates the dated record from today's figures.
+    from xml.etree import ElementTree
+    from backend.api.v2.display_names import local_timestamp
+
+    def rows(sheet):
+        return [tuple("".join(cell.itertext()) for cell in row)
+                for row in ElementTree.fromstring(sheet + "</worksheet>").findall(".//{*}row")]
+
+    assert "이전 평가 기록 · 현재 검사 성능 아님" in workbook
+    _, info, record, end = later_sheets.split("</worksheet>")
+    assert end == ""
+    reason = "평가한 사진 1장이 현재 목록에 없습니다."
+    now = rows(re.sub(identity, "", info))
+    previous = rows(re.sub(identity, "", expected.split("</worksheet>")[0]))
+    assert now[:-4] == previous[:previous.index(("시험 사진", str(first["splitCounts"]["test"]))) + 1]
+    assert now[-4:] == [("다시 평가 필요", reason + " 다시 평가할 시험 사진이 없으므로 다시 학습하십시오."),
+                        ("놓친 불량", "다시 평가 필요"), ("과검출", "다시 평가 필요"), ("재검", "다시 평가 필요")]
+    facts = first["evaluationFacts"]
+    assert rows(record) == [
+        ("항목", "값"), ("평가 시각", local_timestamp(first["evaluatedAt"])), ("평가 사진", str(first["total"])),
+        ("불량 사진", str(facts["defects"])), ("놓친 불량", str(facts["missed"])),
+        ("정답과 같게 분류한 사진", str(first["correct"])), ("사용 제한", reason)]
 
 
 # ---------------------------------------------------------------- label roles, review verdict, project delete, resend
