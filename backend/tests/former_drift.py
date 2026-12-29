@@ -1,0 +1,124 @@
+"""Frozen daily reference from before the ledger acquired daily facts."""
+from collections import Counter
+from datetime import timedelta
+import json
+from statistics import fmean, median
+
+from backend.api.v2.drift import (
+    FEATURES, decision_records, evidence, field_evidence, logger, midnight_utc, record_recovery,
+    stored_values, verdicts,
+)
+
+
+def _measured(row, key):
+    """One measurement of a photo. What is no number was not measured: the day's comparison is unknown then."""
+    stats = row.get("inputStats")
+    value = stats.get(key) if isinstance(stats, dict) else None
+    return value if isinstance(value, (int, float)) else None
+
+
+def _passes_closed(rows):
+    """Did automatic pass stay closed for all these photos: the model passed none by itself, and at least one that it saw
+    as good was held for a person? Where the model held them all by its own judgement, nothing was closed."""
+    held = False
+    for row in rows:
+        if field_evidence.passed_automatically(row) or row.get("verdict") == "합격" and not row.get("humanVerdict"):
+            return False
+        held = held or (row.get("modelVerdict") == "REVIEW" and field_evidence.model_passed(row) is True
+                        and field_evidence.assigned(row).get("stream") != "audit")
+    return held
+
+
+def summarize(rows, baseline, limits):
+    # Earlier inspections recorded the draw as the model's verdict.
+    rows = [dict(r, modelVerdict="NG") if r.get("rejectSample") and r.get("modelVerdict") == "REVIEW" else r
+            for r in rows]
+    mix = Counter(r["verdict"] for r in rows)
+    # A class called OK or NG is not a pass or reject. Evidence holds and
+    # rejected unreadable photos are not confirmed categories either.
+    sorting = [r for r in rows if r.get("sorting")]
+    sorted_by_person = sum(bool(r.get("humanVerdict")) and r["verdict"].startswith("분류 · ") for r in sorting)
+    reviewed = [r for r in rows if not r.get("sorting") and r.get("humanVerdict") in ("OK", "NG")
+                and not verdicts.passed_unproven(r) and r.get("modelVerdict") in ("OK", "NG", "REVIEW")]
+    passes = [r for r in reviewed if r["modelVerdict"] == "OK"]
+    pass_fail = [r for r in passes if r["humanVerdict"] == "NG"]
+    fail_pass = [r for r in reviewed if r["modelVerdict"] == "NG" and r["humanVerdict"] == "OK"]
+    reviews = [r for r in rows if r.get("modelVerdict") == "REVIEW"]
+    # A confident category prediction has a name and an explicit null verdict.
+    # Missing predictions and missing fields must still make the rate unknown.
+    model_known = all(r.get("modelVerdict") in ("OK", "NG", "REVIEW")
+                      or (r.get("sorting") and "modelVerdict" in r and r["modelVerdict"] is None
+                          and r.get("prediction") and r["verdict"].startswith("분류 · ")) for r in rows)
+    review_rate = len(reviews)/len(rows) if rows and model_known else None
+    pass_fail_rate = len(pass_fail)/len(passes) if passes else None
+    scores = [r["score"] for r in rows if isinstance(r.get("score"), (int,float))]
+    alerts = []
+    def check(metric, value, threshold, witnesses):
+        if value is not None and value > threshold:
+            alerts.append(dict(metric=metric, value=value, threshold=threshold, evidence=[evidence(r) for r in witnesses]))
+    judged = not _passes_closed(rows)
+    if judged:
+        check("reviewRate", review_rate, limits.reviewRate, reviews)
+    check("passToFailRate", pass_fail_rate, limits.passToFailRate, pass_fail)
+    inputs = {}
+    for key in FEATURES:
+        values = [_measured(r, key) for r in rows]
+        avg = fmean(values) if values and None not in values else None
+        ref = (baseline or {}).get(key)
+        relative = abs(avg-ref)/max(abs(ref), 1) if ref is not None and avg is not None else None
+        inputs[key] = dict(mean=avg, trainingMean=ref, relativeChange=relative)
+        check(key, relative, limits.inputRelativeChange, rows)
+    status = ("alert" if alerts else "unknown" if review_rate is None or not judged or pass_fail_rate is None
+              or len(scores) != len(rows) or any(v["relativeChange"] is None for v in inputs.values()) else "within_thresholds")
+    return dict(status=status, volume=len(rows), verdictMix=dict(mix), reviewRate=review_rate, reviewJudged=judged, reviewed=len(reviewed),
+                sortingCount=len(sorting), sortedByPerson=sorted_by_person,
+                overrideRate=sum(r["humanVerdict"] != r["modelVerdict"] for r in reviewed)/len(reviewed) if reviewed else None,
+                passToFailRate=pass_fail_rate, passReviewed=len(passes), passToFail=len(pass_fail), failToPass=len(fail_pass),
+                scores=dict(count=len(scores), min=min(scores), median=median(scores), max=max(scores)) if scores else None,
+                inputs=inputs, alerts=alerts)
+
+
+def day_rows(db, day, model, directory, modes, zone, checks=None, held=None):
+    """The day's records as they are shown (``decision_records.show_verdict``). ``checks``: catalogue state. A
+    pass that waits for its second person counts as a review, and as reviewed by nobody yet. A record that cannot be
+    interpreted is named and left out (its pass is held at every exit), and the others are shown. ``held``: the passes that
+    are a re-check now because of something outside their inspection (``held_now.read``); what the model said of them stays."""
+    checks = held.settings(checks or {}) if held else checks
+    lower = decision_records._ledger_bound(midnight_utc(day, zone))
+    upper = decision_records._ledger_bound(midnight_utc(day + timedelta(days=1), zone))
+    # A row that is no record keeps the others from nobody: the operation status names it.
+    rows = [stored_values.record(json.loads(r[0])) for r in db.execute(
+        f"select body from mes.decisions where at>=? and at<? and case when {record_recovery.UNREADABLE} then 0 else "
+        f"(json_extract(body,'$.modelId')=? or {stored_values.NO_MODEL}) and coalesce(json_extract(body,'$.trial'),0)=0 "
+        "and json_extract(body,'$.verdict') is not '건너뜀' end order by at,id",
+        (lower, upper, model))]
+    shown = []
+    for row in rows:
+        if not stored_values.named(row) or stored_values.marks(row):
+            # A photo of uncertain origin cannot prove a normal day for any model.
+            row.update(modelVerdict=None, score=None, humanVerdict=None)
+            if row.get("verdict") in ("OK", "합격"):
+                row.update(verdict="재검", reasons=[stored_values.UNREADABLE])
+        try:
+            decision_records.restore_sorting(row, directory, modes)
+            if decision_records.pass_held(row, checks or {}) is not None or verdicts.capture_unproven(row):
+                decision_records.show_verdict(row, checks or {})
+                row["humanVerdict"] = row.get("humanVerdict") if row["verdict"] == "불합격" else None
+            elif held and row.get("verdict") in ("합격", "OK") and (reason := held.record(row)):
+                row.update(verdict="재검", reasons=[reason])
+            readable = isinstance(row["verdict"], str) and isinstance(row["decisionId"], str)
+        except decision_records.ODD:
+            readable = False
+        if readable:
+            shown.append(row)
+        else:
+            decision_records.uninterpreted(row)
+    return shown
+
+
+def _dated(rows):
+    """An incomplete historical record cannot be assigned to an inspection day."""
+    timed = [row for row in rows if isinstance(row.get("time"), str) and row["time"].strip()]
+    if len(timed) != len(rows):
+        logger.warning("Drift excluded %d decision records without a time", len(rows) - len(timed))
+    return timed

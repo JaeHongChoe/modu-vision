@@ -1,4 +1,5 @@
 import { PHOTO_LOCATION_TARGET, RELIABLE } from './domain/denseReading';
+import { foundText as pct } from './domain/resultDecision';
 import { thresholdPercent } from './domain/thresholdText';
 import { num } from './domain/num';
 /**
@@ -28,8 +29,6 @@ const ko = (n: number) => n.toLocaleString('ko-KR');
 const eul = (unit: string) => (unit === '곳' ? '을' : '를');
 /** 내부 평가의 규모 가운데 이 프로젝트에 가장 가까운 것 */
 const studySize = (photos: number) => [50, 100, 300].find((size) => photos <= size) ?? 1000;
-const pct = (hit: number, total: number) =>
-  total > 0 ? `${Math.round((hit / total) * 100)}%` : '–';
 
 export const weak = {
   approvalMissing:
@@ -65,6 +64,16 @@ export const weak = {
   unreliableLocation:
     '표시된 위치를 신뢰하기 어렵습니다. 표시 밖을 포함해 사진 전체를 확인하십시오.',
   /**
+   * 분류를 사전 학습 파일로 시작하지만 사진이 적을 때. 근거: 실제 기판, 이름표 3개·4개에 20장씩, 권장 경로의 학습 6번
+   * (docs/rebuild/small-project-without-pretrained-2026-12-24.md 15절). 기준은 놓친 불량 2% 이하, 거른 양품 30% 이하다.
+   */
+  fewPhotos: {
+    enough: 40,
+    title: '사진이 적습니다',
+    body: (label: string, photos: number) =>
+      `가장 적은 이름표는 ‘${label}’ ${ko(photos)}장입니다. 이름표마다 40장보다 적으면 쓸 만한 모델이 나오지 않는 경우가 많습니다. 이름표 3~4개에 실제 기판 사진을 20장씩 넣은 시험에서는 학습 6번 모두 불량을 많이 놓치거나 양품을 많이 걸렀습니다.`,
+  },
+  /**
    * 학습 전에 보이는 규모별 안내. 수치는 내부 평가(docs/STATUS.md)에 두고, 화면에는 기대할 것만 쓴다.
    * 내부 평가: 사진 50·100·300·1,000장 규모 모두에서 위치 검출은 불량 위치를 일부만, 짧은 변 16픽셀 미만의
    * 작은 결함은 거의 찾지 못했고, 영역 분할은 1,000장에서도 불량 위치를 거의 찾지 못했다.
@@ -95,21 +104,21 @@ export const weak = {
   },
   /** 검출은 위치(곳), 영역 분할은 영역(개)으로 센다 */
   unit: { detection: '곳', segmentation: '개' },
-  reliableTitle: '검증에서 확인한 점',
+  reliableTitle: (split = '검증') => `${split}에서 확인한 점`,
   unreliableTitle: '추가로 확인할 점',
   verify: '새 사진에서도 불량을 빠짐없이 찾는지 확인하십시오.',
   readingGuide: `위치를 하나 이상 찾은 불량 사진 비율이 ${PHOTO_LOCATION_TARGET * 100}% 미만이거나 개별 불량을 찾은 비율이 ${RELIABLE * 100}% 미만이면 추가 확인을 안내합니다. 이 수치는 자동 합격 기준과 별개입니다.`,
   none: '없음',
   item: {
-    photo: (hit: number, total: number) =>
-      `불량 위치를 찾은 사진: 검증 불량 사진 ${ko(total)}장 중 ${ko(hit)}장에서 불량을 하나 이상 찾았습니다 (${pct(hit, total)}).`,
+    photo: (hit: number, total: number, split = '검증') =>
+      `불량 위치를 찾은 사진: ${split} 불량 사진 ${ko(total)}장 중 ${ko(hit)}장에서 불량을 하나 이상 찾았습니다 (${pct(hit, total)}).`,
     object: (hit: number, total: number, unit: string) =>
       `불량 하나하나의 위치: 불량 ${ko(total)}${unit} 중 ${ko(hit)}${unit}${eul(unit)} 찾았습니다 (${pct(hit, total)}).`,
     falseMarks: (n: number, unit: string, noisy: boolean) => {
       const mark = unit === '곳' ? '박스' : '영역';
       return `정답과 짝이 맞지 않은 ${mark}${unit === '곳' ? '가' : '이'} ${ko(n)}개 있습니다. ${noisy ? '맞게 찾은 수보다 많습니다.' : '같은 불량을 중복으로 표시한 경우도 포함합니다.'}`;
     },
-    noGood: '검증 사진에 양품이 없어 과검출을 확인하지 못했습니다.',
+    noGood: (split = '검증') => `${split} 사진에 양품이 없어 과검출을 확인하지 못했습니다.`,
   },
   /** 사전 학습 기록 한 줄 (사실 줄) */
   pretrainedFact: {
