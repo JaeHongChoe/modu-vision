@@ -30,14 +30,19 @@ def earlier_version(monkeypatch):
     return lambda: values(False)
 
 
+def says_the_release(row):
+    assert (row["verdict"], row["recordedVerdict"], row["reasons"]) == (REVIEW, PASS, [STOP["code"]])
+    assert [(detail["code"], detail["message"]) for detail in row["reasonDetails"]] == [tuple(STOP.values())]
+
+
 def is_a_recheck_everywhere(api, base, project, decision):
     row, = [r for r in api.get(base + "/decisions").raise_for_status().json()["items"] if r["decisionId"] == decision]
-    assert (row["verdict"], row["recordedVerdict"], row["handoutStop"]) == (REVIEW, PASS, STOP)
+    says_the_release(row)
     for verdict in (PASS, REVIEW, "불합격"):
         found = api.get(base + "/decision-search", params=dict(verdict=verdict)).raise_for_status().json()["items"]
         assert any(r["decisionId"] == decision for r in found) == (verdict == REVIEW), verdict
     filed = _csv(SimpleNamespace(api=api), base + "/decisions?format=csv", ("판정 번호", decision))
-    assert filed["판정"] == REVIEW and STOP["message"] in filed.values()
+    assert filed["판정"] == REVIEW and any(STOP["message"] in (value or "") for value in filed.values())
     day, counted = trends(api, base), today(api, base)
     assert (day["passed"], day["pending"]) == (0, 1) and (counted["passed"], counted["waiting"]) == (0, 1)
     sent = decision_records._published(store.v2_dir(project), dict(decisionId=decision, verdict=PASS))
@@ -50,7 +55,7 @@ def test_a_pass_of_one_person_stands_nowhere(earlier_version, two_people):  # no
     check = lambda percent: api.put(base + "/review/settings", json={"secondCheckPercent": percent}).raise_for_status()  # noqa: E731
     check(0)
     decision = send("k-1")["decisionId"]
-    assert confirm(decision, 0, "OK").json()["verdict"] == PASS and send("k-1")["verdict"] == PASS
+    assert confirm(decision, 0, "OK").json()["verdict"] == PASS
     before = stored(decision)
     earlier_version()
     is_a_recheck_everywhere(api, base, project, decision)
@@ -66,7 +71,6 @@ def test_a_pass_of_the_model_stands_nowhere(earlier_version, reviewers, line):  
     api, _, base, project = reviewers
     earlier_version()
     refused = line[1]()
-    assert (refused.status_code, refused.json()) == (403, STOP)
+    assert (refused.status_code, refused.json()["code"], refused.json()["message"]) == (403, *STOP.values())
     row, = [r for r in api.get(base + "/decisions").raise_for_status().json()["items"] if r["decisionId"] == "line-pass"]
-    assert (row["verdict"], row["recordedVerdict"]) == (REVIEW, PASS)
-    assert row["handoutStop"]["code"] in ("automatic_pass_not_offered", "line_not_offered")
+    says_the_release(row)

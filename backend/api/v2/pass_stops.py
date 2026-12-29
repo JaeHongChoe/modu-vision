@@ -214,9 +214,10 @@ class Stops:
         ``to_line``: the line that sent the photo asks. It gets a person's pass only while nothing changed since the photo
         arrived (``Condition.to_line``). The record then keeps that it was refused (``line_answers.keep_refusal``), and the
         entry ``refused`` says the same at every exit."""
-        if record.get("verdict") == "합격" and (view := stored_values.record(record))["verdict"] != "합격":
+        if record.get("verdict") in stored_values.PASS and (
+                view := stored_values.record(record))["verdict"] not in stored_values.PASS:
             return stored_values.UNREADABLE if stored_values.marks(view) else next(iter(view["reasons"]), stored_values.UNREADABLE)
-        if record.get("verdict") != verdicts.LABEL["OK"] or record.get("sorting"):
+        if record.get("verdict") not in stored_values.PASS or record.get("sorting"):
             return None
         if record.get("trial"):
             if counting or record.get("source") == "api":

@@ -76,7 +76,7 @@ def test_every_registered_route_that_reaches_the_line_is_closed_or_named(team):
     closed = {(method, path) for method, path, *_ in routes if line_keys.refused(method, filled(path))}
     assert {path.rpartition("}/")[2] for _, path in closed} >= {
         "infer", "line-commissioning", "line-answers/not-delivered", "confirmation", "settlement", "photo", "resume",
-        "field/line-photos", "line-response", "line-originals", "settings"}, sorted(closed)
+        "field/line-photos", "line-response", "line-originals", "line-originals/settings"}, sorted(closed)
     for method, path in sorted(closed):
         assert refused(client.request(method, filled(path))), (method, path)
 

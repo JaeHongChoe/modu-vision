@@ -51,6 +51,7 @@ COMBINATIONS = list(itertools.product(
     (None, "inspection_region_missed"), (False, True)))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_held_model_never_lists_every_condition_as_met(monkeypatch):
     """The dangerous error is a list that looks finished while photos are held, or the reverse. Compare it with the
     gates that decide, over every combination, and require that the cause has a name (never ``other``)."""
@@ -70,6 +71,14 @@ def test_a_held_model_never_lists_every_condition_as_met(monkeypatch):
         assert "other" not in by_key(rows), case
         seen.add(held)
     assert seen == {True, False}
+
+
+def test_the_lock_of_the_release_is_named_when_every_other_condition_is_met(monkeypatch):
+    state = {"photoLabels": [], "activeModelId": "m", "fieldAuditPercent": 100}
+    gate = gate_of(evidence.current_controls(dict(config(state), storedPassFacts=MET), state), at=10., caught=97)
+    assert gate["reviewAllNormal"] is True
+    unmet = [row for row in listed(monkeypatch, state, gate)[0] if row["state"] != "met"]
+    assert unmet == [dict(key="other", state="unmet", reason="automatic_pass_not_offered")]
 
 
 def test_a_hold_the_list_cannot_name_is_still_shown(monkeypatch):
@@ -102,7 +111,7 @@ def test_unmeasured_is_never_zero(monkeypatch):
 def test_an_evaluation_whose_files_an_upgrade_noted_meets_no_condition(monkeypatch):
     state = {"photoLabels": [], "activeModelId": "m"}
     facts = designation.PassFacts(MET)
-    for origin, shown in (("evaluation", "met"), ("upgrade", "unmet")):
+    for origin, shown in (("evaluation", "met"), ("upgrade", "unmeasured")):
         facts.files = SimpleNamespace(same=True, origin=origin)
         assert by_key(listed(monkeypatch, state, gate_of(config(state)), facts=facts)[0])["stored_defects"]["state"] == shown
 

@@ -382,6 +382,16 @@ MIXED_TABLES = (("trend_facts", "id"), ("decision_revisions", "id"), ("field_che
                 ("notice_told", "id"), ("notice_change_items", "id"), ("restored_records", "id"))
 NOTICE_TABLES = ("outbox", "failed_alerts", "mail_outbox", "mail_failed")
 NEWER_TABLES = ("earlier_lines", "earlier_line_requests", "unknown_records")
+# Every body of a ledger is read once. A mark in the ledger then says that this question (its version) was asked of all of
+# them and that none was a line's. Two triggers take the mark away with the first body that is not plainly a photo's: they
+# lie in the file, so an earlier version that writes there takes it away too. ``line_records`` writes them.
+# Another question about the bodies needs another number here.
+QUESTION, QUESTION_TABLE = 1, "line_question"
+_OF_A_PHOTO = """coalesce(case when json_valid(new.body) then json_type(new.body)='object'
+    and json_extract(new.body,'$.source') in ('run','watch') and json_extract(new.body,'$.recordFormat') is null end,0)"""
+QUESTION_TRIGGERS = {f"{QUESTION_TABLE}_{event.split()[0]}": (
+    f"{QUESTION_TABLE}_{event.split()[0]} after {event} on decisions when not {_OF_A_PHOTO} "
+    f"begin delete from {QUESTION_TABLE}; end") for event in ("insert", "update of id,body")}
 
 
 def _store(path):
@@ -424,6 +434,16 @@ def _tables(db):
             for name, in db.execute("select name from sqlite_master where type='table'")}
 
 
+def asked_before(db):
+    """Did this question read every body of the ledger already, and has nothing been written since that could answer it
+    differently? The mark counts only with both triggers as they were made."""
+    if not db.execute("select 1 from sqlite_master where type='table' and name=?", (QUESTION_TABLE,)).fetchone():
+        return False
+    made = dict(db.execute("select name,sql from sqlite_master where type='trigger' and tbl_name='decisions'"))
+    return (all(made.get(name) == "CREATE TRIGGER " + text for name, text in QUESTION_TRIGGERS.items())
+            and db.execute(f"select 1 from {QUESTION_TABLE} where version=?", (QUESTION,)).fetchone() is not None)
+
+
 def _line_records(db):
     """The numbers of the line records a ledger holds, and a word that no number can be when it is unreadable or newer."""
     tables, found, unnumbered = _tables(db), set(), False
@@ -437,7 +457,7 @@ def _line_records(db):
         row = db.execute("select version from carry_index where id=1").fetchone()
         if row and (type(row[0]) is not int or row[0] > LEDGER_VERSION):
             return NEWER, set()
-    if "decisions" in tables:
+    if "decisions" in tables and not asked_before(db):
         unread = False
         for identifier, readable, form in db.execute("""
                 select id, json is not null, json_extract(json,'$.recordFormat') is not null from (
@@ -517,7 +537,7 @@ def _raise(error):
     raise error
 
 
-def refusals(data, *, projects=None):
+def refusals(data, *, projects=None, ask=project_refusal):
     """``(name of the project's folder, UNKNOWN, NEWER or the number of its line records)``, for each that this release does
     not open. Read it to the end before the first change of the data."""
     projects = Path(data) / "projects" if projects is None else Path(projects)
@@ -529,7 +549,7 @@ def refusals(data, *, projects=None):
         yield projects.name, UNKNOWN
         return
     for folder in folders:
-        if (why := project_refusal(folder)) is not None:
+        if (why := ask(folder)) is not None:
             yield folder.name, why
 
 

@@ -24,11 +24,13 @@ from backend.engine import ocr_runtime
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests import test_hold_reasons_across_paths as paths
 from backend.tests import test_one_verdict_at_every_exit as exits
+from backend.tests import test_single_photo_door_2026_12_25 as doors
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import goodbad, model_pass, stand_in, stored_evaluation_pass, terminal  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
 from backend.tests.test_field_evidence import config, confirm, inspect, seed_catches
 from backend.tests.test_hold_reasons_across_paths import camera_root  # noqa: F401  (fixture)
+from backend.tests.test_names_of_deleted_labels_2026_12_25 import site  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
 CODE = "automatic_pass_not_offered"
@@ -172,17 +174,17 @@ def test_a_photo_that_was_a_recheck_keeps_its_own_reason(server, monkeypatch, va
 
 @pytest.mark.parametrize("task,answer,reason", [
     ("classification", dict(prediction="OK", confidence=.99, verdict="REVIEW", heldModelGood=True), HELD),
-    ("classification", dict(prediction="OK", confidence=.99, verdict="OK", heldModelGood=False), HELD),
-    ("detection", dict(boxes=[], verdict="OK", reason=None), HELD),
-    ("segmentation", dict(regions=[], verdict="OK", reason=None), HELD),
-    ("anomaly", dict(score=.1, regions=[], verdict="OK", reason=None), HELD),
-    ("text_reading", dict(readings=[], verdict="OK", reason=None), HELD),
+    ("classification", dict(prediction="OK", confidence=.99, verdict="OK", heldModelGood=False), "trial_run"),
+    ("detection", dict(boxes=[], verdict="OK", reason=None), "trial_run"),
+    ("segmentation", dict(regions=[], verdict="OK", reason=None), "trial_run"),
+    ("anomaly", dict(score=.1, regions=[], verdict="OK", reason=None), "trial_run"),
+    ("text_reading", dict(readings=[], verdict="OK", reason=None), "trial_run"),
     ("detection", dict(boxes=[], verdict="REVIEW", reason="unverified_empty_detection"), "unverified_empty_detection"),
     ("classification", dict(prediction="OK", confidence=.4, verdict="REVIEW", heldModelGood=False), "low_confidence"),
     ("text_reading", dict(readings=[], verdict="REVIEW", reason="ocr_engine_error", processingError="ocr_engine_error"),
      "ocr_engine_error"),
 ])
-def test_a_single_photo_is_no_pass_and_a_held_candidate_says_why(server, tmp_path, monkeypatch, task, answer, reason):  # noqa: F811
+def test_a_single_photo_of_a_model_that_is_not_in_operation_is_no_pass(server, tmp_path, monkeypatch, task, answer, reason):  # noqa: F811
     app, api = server
     for name in ocr_runtime.files("mobile", "mobile"):   # the reader counts as installed
         (tmp_path / name).touch()
@@ -190,13 +192,37 @@ def test_a_single_photo_is_no_pass_and_a_held_candidate_says_why(server, tmp_pat
     pid = create(api, "한 장 " + task, task)
     project = paths._project(app, pid)
     with store.transaction(project) as state:
-        store.add_job(state, "m", "training", last_state="done")
+        store.add_job(state, "m", "training", last_state="done", **(dict(ocr=True) if task == "text_reading" else {}))
     paths.stand_in_weights(project, "m")
     base = "/api/v2/projects/" + pid
     monkeypatch.setattr(inspection.routes, "_predict", lambda *_, **kw: dict(modelId="m", name="part.png", **answer))
     said = api.post(base + "/models/m/predict", files={"file": ("part.png", png())}).raise_for_status().json()
     assert (said["verdict"], said.get("reason")) == ("REVIEW", reason)
-    assert reason != HELD or reason_message(reason) == SENTENCE
+
+
+@pytest.mark.parametrize("meanwhile", (None, "another region"))
+def test_a_single_photo_of_the_operating_model_says_why(site, monkeypatch, meanwhile):  # noqa: F811
+    """Everything a pass needs is met. Only the lock holds the photo, or the region that changed while the model ran: that
+    reads as it does where the release is open."""
+    from backend.engine.getitune_runtime import Classifier
+    place = site(doors.NFC, doors.NFD, missed=0)
+
+    def judged(self, image):
+        if meanwhile:
+            doors.change(place.project, {inspection_region.KEY: doors.REGION})
+        return doors.NFC, .99
+    monkeypatch.setattr(Classifier, "predict", judged)
+
+    def ask(opened):
+        doors.change(place.project, {inspection_region.KEY: None})
+        monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", opened)
+        said = place.api.post(f"{place.base}/models/{doors.MODEL}/predict",
+                              files=dict(file=("part.png", place.picture(), "image/png"))).raise_for_status().json()
+        return said["verdict"], said.get("reason"), said["heldModelGood"]
+
+    before, now = ask(True), ask(False)
+    assert now == (before if meanwhile else ("REVIEW", HELD, True))
+    assert before[0] == ("REVIEW" if meanwhile else "OK") and reason_message(HELD) == SENTENCE
 
 
 def test_an_evaluation_keeps_the_models_own_word():

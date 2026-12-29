@@ -32,11 +32,11 @@ import time
 from contextlib import closing
 from datetime import datetime, timezone
 
-from . import store
+from . import store, stored_values
 from .decision_reasons import reason_details
 from .errors import ApiV2Error
 
-PASS = ("합격", "OK")
+PASS = stored_values.PASS
 KNOWN = (*PASS, "재검", "불합격", "REVIEW", "NG", "")   # what a notice can have said of a part
 STEP = 200           # records compared before one delivery while something changed
 ROLL = 50            # ... and otherwise, once in ``ROLL_SECONDS``
@@ -108,11 +108,9 @@ def _create(db):
              and p.pid=json_extract(body,'$.rowId')))
         from (select id,case when json_valid(body) then body end as body from mes.decisions)
         where json_extract(body,'$.verdict')='합격' and exists(select 1 from mes.hook)""")
-    # One comparison covers everything this version ships. The other names are for a ledger that an earlier version with
-    # these tables left: opened here too, they would count what is judged from now on as changed by the upgrade.
+    # The other names are for a ledger that an earlier version with these tables left: opened here too, they would count
+    # what is judged from now on as changed by the upgrade.
     _open(db, CHANGES[0])
-    db.executemany("insert or ignore into mes.notice_changes(change,kind,at,done) values(?,?,?,1)",
-                   ((change, UPGRADE, datetime.now(timezone.utc).isoformat()) for change in CHANGES[1:]))
     for table, row, pixels in (
             ("photo_decisions", "new", "new.pixels"), ("photo_decisions", "old", "old.pixels"),
             ("line_words", "new", "new.pixels"), ("line_words", "old", "old.pixels"),
@@ -512,15 +510,23 @@ def _queue(directory, looked, identifiers, page, place):
 # ---------------------------------------------------------------- one number and one list for many records
 
 def _open(db, change):
-    """Which records have to be compared with what the new version makes of them: those the receiver was told of, and
-    without a receiver those that say pass."""
+    """Which records have to be compared with what the new version makes of them: those the receiver was told of, and for
+    the people of the project all the others that say pass. A receiver may have been registered after such a pass, or never.
+    A record that ended being a pass with an earlier version is not counted again, unless somebody decided it since."""
     db.execute("insert or ignore into mes.notice_changes(change,kind,at,done) values(?,?,?,0)",
                (change, UPGRADE, datetime.now(timezone.utc).isoformat()))
     db.execute("""insert or ignore into mes.notice_change_items(change,id,before)
                   select ?,id,verdict from mes.notice_told""", (change,))
     db.execute("""insert or ignore into mes.notice_change_items(change,id,before)
-        select ?,id,'합격' from (select id,case when json_valid(body) then body end as body from mes.decisions)
-        where json_extract(body,'$.verdict')='합격' and not exists(select 1 from mes.hook)""", (change,))
+        select ?,id,'합격' from (select id,case when json_valid(body) then body end as body from mes.decisions) d
+        where json_extract(body,'$.verdict') in (?,?) and not exists(
+            select 1 from mes.notice_change_items i join mes.notice_changes c using(change)
+            where i.id=d.id and c.kind=? and c.done=1 and i.verdict='재검'
+              and coalesce(json_extract(d.body,'$.overrideHistory[#-1].at'),'')<=c.at)""", (change, *PASS, UPGRADE))
+    # One comparison covers everything this version ships, so the names that come after this one have nothing to add.
+    db.executemany("insert or ignore into mes.notice_changes(change,kind,at,done) values(?,?,?,1)",
+                   ((later, UPGRADE, datetime.now(timezone.utc).isoformat())
+                    for later in CHANGES[CHANGES.index(change) + 1:]))
 
 
 def first_start(directory, change):
@@ -558,6 +564,8 @@ def first_start(directory, change):
     try:
         with decision_records.connection(directory) as db:
             db.execute("begin immediate")
+            if db.execute("select done from mes.notice_changes where change=?", (change,)).fetchone() == (1,):
+                return True   # it was ended, and announced, since it was asked above
             rows = read(db)
             differs = _differing(directory, db, rows)
             if differs is None:
@@ -624,15 +632,28 @@ def _finish(directory, db, change, *, to_receiver, cause="새 버전의 기준�
     project = _project_id(directory)
     # A change of another setting is known only where a notice said something else before: that is what is counted then.
     was = "으로 통보한" if kind == SETTING and notices is None else "이던"
-    said = [f"합격{was} 기록 {ended:,}건이 재검으로 바뀌었습니다." if ended else "",
+
+    def message(ended, standing):
+        return " ".join(filter(None, (
+            cause, f"합격{was} 기록 {ended:,}건이 재검으로 바뀌었습니다." if ended else "",
             f"재검{was} 기록 {standing:,}건이 합격으로 확정되었습니다." if standing else "",
-            f"이 가운데 {notices:,}건은 통보 주소에 보냅니다." if notices is not None else ""]
+            f"이 가운데 {notices:,}건은 통보 주소에 보냅니다." if notices is not None else "")))
+
     body = dict(type=ALERT, time=at, project=project, change=change, cause=kind, ended=ended, standing=standing, lines=lines,
                 **(dict(notices=notices) if notices is not None else {}),
-                list=f"/api/v2/projects/{project}/decision-search?change={change}", message=" ".join(filter(None, (cause, *said))))
-    if to_receiver:
-        db.execute("insert into mes.outbox(body) select ? where exists(select 1 from mes.hook)",
-                   (json.dumps(body, ensure_ascii=False),))
+                list=f"/api/v2/projects/{project}/decision-search?change={change}", message=message(ended, standing))
+    if to_receiver:   # its number: the records it was told of (``first_start`` notes the change with each)
+        told = dict(db.execute("""select i.verdict,count(*) from mes.notice_change_items i join mes.notice_told t using(id)
+                                  where i.change=? and t.counted=? group by i.verdict""", (change, change)))
+        api = db.execute("""select count(*) from mes.notice_change_items i join mes.notice_told t using(id)
+                            join mes.decisions d using(id) where i.change=? and t.counted=?
+                            and case when json_valid(d.body) then json_extract(d.body,'$.source') end='api'""",
+                         (change, change)).fetchone()[0]
+        mine = (told.get("재검", 0), told.get("합격", 0))
+        if any(mine):
+            db.execute("insert into mes.outbox(body) select ? where exists(select 1 from mes.hook)",
+                       (json.dumps(dict(body, ended=mine[0], standing=mine[1], lines=api, message=message(*mine)),
+                                   ensure_ascii=False),))
     alert_mail.enqueue(db, dict(body, items=_items(db, change)))
 
 

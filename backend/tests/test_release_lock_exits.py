@@ -31,12 +31,12 @@ SENTENCE = "이번 버전은 자동 합격을 열지 않습니다. 합격 후보
 def earlier(monkeypatch):
     """``earlier(make, case)``: what an earlier version did, then this release as it ships."""
     def did(make, *args):
-        monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", True)
-        try:
+        with monkeypatch.context() as then:
+            then.setattr(release_gate, "AUTOMATIC_PASS", True)
+            then.setattr(release_gate, "LINE", True)
             return make(*args)
-        finally:
-            monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
     monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    monkeypatch.setattr(release_gate, "LINE", False)
     return did
 
 
@@ -52,7 +52,9 @@ def test_a_pass_of_an_earlier_version_reads_the_same_at_every_exit(state, review
     case = earlier(make, exits.Case(reviewers, monkeypatch))
     case.expected, case.state = expected, _ = _expected(make, before), state
     if happen is not None:
-        happen(case)
+        with monkeypatch.context() as then:   # what happened on a line is of the earlier version too
+            then.setattr(release_gate, "LINE", True)
+            happen(case)
     listed, handed, reason = expected
     said = {exit.__name__: exit(case) for exit in (*exits.SHOWN, *exits.HANDING_OUT)}
     wanted = {**{exit.__name__: (listed, reason) for exit in exits.SHOWN},
@@ -182,7 +184,7 @@ def test_an_evaluation_that_an_upgrade_noted_opens_no_pass_until_the_model_is_tr
     case.expected, case.state = (REVIEW, REVIEW, "pass_candidate_held"), "noted by an upgrade"
     assert exits.decision_list(case) == exits.photo_list(case) == (REVIEW, "pass_candidate_held")
     assert exits.notice(case) == exits.sorted_folder(case) == REVIEW
-    later = exits.Case(reviewers, monkeypatch)   # a photo judged now
-    run = stand.upload(later.api, later.base, ["another.png", "part-2.png"])
-    stand.terminal(later.api, run)
-    assert "OK" not in {row[0] for row in stand.rows(later.api, run).values()}
+    api, _, base, _ = reviewers
+    run = stand.upload(api, base, ["another.png", "part-2.png"])   # photos judged now
+    stand.terminal(api, run)
+    assert "OK" not in {row[0] for row in stand.rows(api, run).values()}

@@ -10,6 +10,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -35,14 +36,14 @@ def data(tmp_path):
     root = tmp_path / "data"
     home = root / "projects" / "part-12345678" / "v2"
     home.mkdir(parents=True)
-    (home.parent / "project.json").write_text(json.dumps(dict(id="12345678", name="검사", task="classification")), encoding="utf-8")
+    (home.parent / "project.json").write_text(json.dumps(dict(
+        id="12345678", name="검사", task="classification", project_dir=str(home.parent))), encoding="utf-8")
     with decision_records.connection(home) as db:
         line_answers._request_table(db)
         field_reviews.schema(db)
         carried_held(db)
         record_recovery.schema(db)
         notice_follow.schema(db)
-    write(root, "create table restored_records(id text primary key, said text not null)")
     return root
 
 
@@ -55,21 +56,31 @@ def ledger(root):
 
 
 def write(root, statement, *values):
-    with closing(sqlite3.connect(ledger(root))) as db, db:
+    with closing(sqlite3.connect(ledger(root), timeout=60)) as db, db:
         db.execute(statement, values)
 
 
 def row(table, **fields):
-    """One row of a table: the fields named, and something for each other column that must have a value."""
+    """One row of a table: the fields named, and something for each other column that must have a value. A trigger or an
+    index of the ledger that reads JSON goes first: text that is none can stand only where a disk or an earlier version
+    left it."""
     def put(root):
-        with closing(sqlite3.connect(ledger(root))) as db, db:
+        with closing(sqlite3.connect(ledger(root), timeout=60)) as db, db:
             columns = db.execute(f"pragma table_info({table})").fetchall()
             assert columns, table
             given = dict(fields)
             for _, name, kind, needed, default, _ in columns:
                 if needed and default is None and name not in given and kind.lower() != "integer primary key":
                     given[name] = 1 if kind.lower() in ("integer", "real") else "x"
-            db.execute(f"insert into {table}({','.join(given)}) values({','.join('?' * len(given))})", tuple(given.values()))
+            text = f"insert into {table}({','.join(given)}) values({','.join('?' * len(given))})"
+            try:
+                db.execute(text, tuple(given.values()))
+            except sqlite3.OperationalError as error:
+                assert "JSON" in str(error)
+                for kind, name in db.execute("select type,name from sqlite_master where type in ('trigger','index') "
+                                             "and tbl_name=? and sql is not null", (table,)).fetchall():
+                    db.execute(f"drop {kind} {name}")
+                db.execute(text, tuple(given.values()))
     put.table = table
     return put
 
@@ -160,7 +171,7 @@ def cut(root):
 
 
 def damaged_schema(root):
-    with closing(sqlite3.connect(ledger(root))) as db, db:
+    with closing(sqlite3.connect(ledger(root), timeout=60)) as db, db:
         db.execute("pragma writable_schema=1")
         db.execute("update sqlite_master set sql='create table decisions(' where name='decisions'")
 
@@ -192,7 +203,7 @@ OPENS = {
     "a notice about a folder": queued("outbox", source="run", decisionId=PHOTO),
     "a notice about the input of a line": queued("outbox", type="input_stopped", inputType="line"),
     "a commissioning only": lambda root: (row("commissioning_window", id=1)(root), row("commissioning_decisions", id=LINE, at=AT)(root)),
-    "the mark of a look at line passes": lambda root: write(root, "insert or replace into line_single_checked(id) values(1)"),
+    "the mark of a look at line passes": row("line_single_checked", id=1),
     "the form of this release": raw("insert or replace into carry_index(id,version,next) values(1,?,0)", carried.VERSION),
     "an earlier form": raw("insert or replace into carry_index(id,version,next) values(1,3,0)"),
     "an empty folder of line photos": lambda root: (ledger(root).parent / "line-originals").mkdir(),
@@ -284,6 +295,180 @@ def test_a_row_that_only_the_log_holds_is_seen(data):
         assert found(data) == [1] == found(copy)
     finally:
         held.close()
+
+
+# ---------------------------------------------------------------- the bodies are read once
+
+def photos_of(root, count=3):
+    for number in range(1, count + 1):
+        decision(f"{LINE}-{number}", source="run", verdict="합격")(root)
+
+
+def marked(root):
+    with closing(sqlite3.connect(ledger(root))) as db:
+        return precheck.asked_before(db)
+
+
+def without_the_mark(root):
+    """The ledger as an earlier version left it: it has neither the table nor the triggers."""
+    with closing(sqlite3.connect(ledger(root))) as db, db:
+        for name in precheck.QUESTION_TRIGGERS:
+            db.execute(f"drop trigger if exists {name}")
+        db.execute(f"drop table if exists {precheck.QUESTION_TABLE}")
+
+
+@pytest.fixture
+def bodies(monkeypatch):
+    """How often the bodies of a ledger were read."""
+    read, connect = [], sqlite3.connect
+
+    def connected(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        db.set_trace_callback(lambda text: read.append(1) if "json is not null" in text else None)
+        return db
+    monkeypatch.setattr(precheck.sqlite3, "connect", connected)
+    return read
+
+
+def long_ago(root):
+    for path in root.rglob("*"):
+        os.utime(path, (1_700_000_000, 1_700_000_000))
+    time.sleep(.2)   # ``ctime`` cannot be set
+
+
+def start(root):
+    line_records.refuse(root)
+    line_records.refuse(None, projects=root / "projects")
+    line_records.refuse(None, projects=root / "projects")
+    line_records.remember(root / "projects")
+
+
+def test_a_new_ledger_is_marked_when_it_is_made(data, bodies):
+    photos_of(data)
+    assert marked(data)
+    start(data)
+    assert bodies == []
+
+
+def test_the_first_start_reads_the_bodies_once_and_the_next_does_not(data, bodies):
+    photos_of(data)
+    without_the_mark(data)
+    long_ago(data)
+    start(data)
+    assert len(bodies) == 1 and marked(data)
+    line_records._none_found.clear()   # another process
+    start(data)
+    assert len(bodies) == 1
+
+
+def test_one_process_reads_again_what_was_written_since(data, bodies):
+    photos_of(data)
+    without_the_mark(data)
+    long_ago(data)
+    line_records.refuse(data)
+    line_records.refuse(data)
+    assert len(bodies) == 1
+    decision(PHOTO, source="watch")(data)
+    line_records.refuse(data)
+    assert len(bodies) == 2
+    decision(source="api")(data)
+    with pytest.raises(line_records.CannotOpen, match="라인 기록 1건"):
+        line_records.refuse(data)
+
+
+def test_a_change_beside_the_ledger_is_read_too(data):
+    long_ago(data)
+    line_records.refuse(data)
+    row("line_copies", id=LINE)(data)
+    with pytest.raises(line_records.CannotOpen):
+        line_records.refuse(data)
+
+
+@pytest.mark.parametrize("body", (
+    json.dumps(dict(source="api")), json.dumps(dict(verdict="합격")), json.dumps(dict(source="run", recordFormat=2)),
+    "[1]", "{", "", None))
+@pytest.mark.parametrize("way", ("a new record", "a record in the place of another", "a body changed in place"))
+def test_a_connection_that_knows_nothing_of_this_version_takes_the_mark_away(data, way, body):
+    photos_of(data)
+    assert marked(data)
+    with closing(sqlite3.connect(ledger(data))) as db, db:
+        for kind, name in db.execute("select type,name from sqlite_master where type='index' and tbl_name='decisions' "
+                                     "and sql is not null").fetchall():
+            db.execute(f"drop {kind} {name}")   # an index over JSON would refuse the text before the trigger sees it
+        for name, in db.execute("select name from sqlite_master where type='trigger' and tbl_name='decisions'").fetchall():
+            if name not in precheck.QUESTION_TRIGGERS:
+                db.execute(f"drop trigger {name}")
+        if way == "a new record":
+            db.execute("insert into decisions values(?,?,?)", (LINE, AT, body))
+        elif way == "a record in the place of another":
+            db.execute("insert or replace into decisions values(?,?,?)", (f"{LINE}-1", AT, body))
+        else:
+            db.execute("update decisions set body=? where id=?", (body, f"{LINE}-1"))
+    assert not marked(data)
+    assert found(data) != [] or body in ("", "{", None) and way != "a new record"   # the number says that it is a photo's
+
+
+@pytest.mark.parametrize("name", precheck.QUESTION_TRIGGERS)
+@pytest.mark.parametrize("change", ("dropped", "another one of that name"))
+def test_without_a_trigger_as_it_was_made_everything_is_read(data, name, change):
+    photos_of(data)
+    with closing(sqlite3.connect(ledger(data))) as db, db:
+        db.execute(f"drop trigger {name}")
+        if change != "dropped":
+            db.execute(f"create trigger {name} after insert on decisions begin select 1; end")
+    decision(source="api")(data)
+    if name.endswith("update"):   # the other trigger saw the record
+        assert not marked(data)
+    assert found(data) == [1]
+
+
+def test_a_mark_of_another_question_does_not_count(data, monkeypatch):
+    photos_of(data)
+    monkeypatch.setattr(precheck, "QUESTION", precheck.QUESTION + 1)
+    assert not marked(data)
+
+
+def test_a_stop_between_the_read_and_the_mark_leaves_none(data, bodies, monkeypatch):
+    photos_of(data)
+    without_the_mark(data)
+    long_ago(data)
+    line_records.refuse(data)
+    before = files(data)
+
+    class Stopped(BaseException):
+        pass
+
+    def stopped(db, schema="main"):
+        mark(db, schema)
+        raise Stopped
+    mark = line_records.mark
+    with monkeypatch.context() as patch:
+        patch.setattr(line_records, "mark", stopped)
+        with pytest.raises(Stopped):
+            line_records.remember(data / "projects")
+    assert not marked(data) and files(data) == before
+    line_records._none_found.clear()
+    start(data)
+    assert len(bodies) == 2 and marked(data)
+
+
+def test_a_line_record_that_came_after_the_question_gets_no_mark(data):
+    photos_of(data)
+    without_the_mark(data)
+    line_records.refuse(data)
+    decision(source="api")(data)
+    line_records.remember(data / "projects")
+    assert not marked(data) and found(data) == [1]
+
+
+def test_a_ledger_that_is_being_written_keeps_no_start_waiting(data, caplog):
+    photos_of(data)
+    without_the_mark(data)
+    with closing(sqlite3.connect(ledger(data), isolation_level=None)) as other:
+        other.execute("begin immediate")
+        line_records.remember(data / "projects")
+        other.execute("rollback")
+    assert not marked(data) and "reads every record" in caplog.text
 
 
 def test_the_newest_form_is_the_one_of_the_ledger():
@@ -394,7 +579,7 @@ def test_a_backup_with_line_records_is_not_restored_and_stays(data, tmp_path):
     with pytest.raises(line_records.CannotOpen) as refused:
         team_restore.restore(target, archive)
     assert str(refused.value).splitlines()[-1] == line_records.RESTORE
-    assert (target / team_restore.INCOMPLETE).exists()   # no server starts on it
+    assert not target.exists()   # what was unpacked is put away again: no server can start on it
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == kept
 
 

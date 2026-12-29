@@ -356,6 +356,7 @@ async def lifespan(app: FastAPI):
     with startup_admission():
         if hasattr(app.state, "project_dir"):   # what came in since the application was made
             line_records.refuse(None, projects=app.state.project_dir)
+            line_records.remember(app.state.project_dir)
         async with _admitted_lifespan(app):yield
 
 

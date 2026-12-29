@@ -1061,9 +1061,16 @@ def _single_policy(project, model_id, result, received_at, files):
     config = None if recipe["trial"] else policy.get("fieldConfig")
     if config and field_evidence.score_valid(result, recipe):
         assignment = field_evidence.undrawn(project, config, state, field_evidence.model_answer(result, recipe), drift_held)
-        result.update(field_evidence.route(result["verdict"], assignment) or {}, fieldAssignment=assignment)
+        routed = field_evidence.route(result["verdict"], assignment) or {}
+        if result["verdict"] == "REVIEW" and result.get("reason") and field_evidence.held_by_release_only(assignment):
+            routed = {}   # Something else stopped this photo already (the region changed meanwhile): its reason stays.
+        result.update(routed, fieldAssignment=assignment)
     good = result["verdict"] == "OK"
     hold_pass(result, project, recipe, state, config, files)
+    if result["verdict"] == "REVIEW" and result.get("reason") == "pass_candidate_held" and not recipe["trial"] and (
+            field_evidence.held_by_release_only(result.get("fieldAssignment") or {"reason": field_evidence.RELEASE_HOLD})):
+        # The region can have changed while the model ran: where nothing else holds the photo, that is its reason.
+        result["reason"] = pass_hold(policy) or result["reason"]
     if good:
         result["heldModelGood"] = True  # The row of a trial leaves this out. Here the page explains the hold with it.
     if state.get("normalLabelRequired"):

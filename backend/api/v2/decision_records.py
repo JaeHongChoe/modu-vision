@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, HttpUrl, field_validator
 from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
-from backend import release_gate, webhook_transport
+from backend import line_records, release_gate, webhook_transport
 from . import record_wait
 from . import (
     alert_retries, field_evidence, field_reviews, history_entries, leaving, ledger_mark, notice_body, record_recovery, review_claims,
@@ -151,7 +151,10 @@ REVIEWED_PHOTO = """case when json_valid(body) then json_extract(body,'$.source'
 
 
 def _schema(db):
+    new = db.execute("pragma mes.schema_version").fetchone()[0] == 0
     db.execute("create table if not exists mes.decisions(id text primary key, at text, body text)")
+    if new:
+        line_records.mark(db, "mes")   # there is no body to read: no start of this version has to
     db.execute("create index if not exists mes.decision_time on decisions(at,id)")
     db.execute(f"create index if not exists mes.decided_line_page on decisions({LINE_PAGE_ORDER},id) "
                f"where {LINE_PAGE_CANDIDATE}")
@@ -967,7 +970,7 @@ def decision_summary(project_id: str, request: Request,
         if verdict == "합격" and verdicts.capture_unproven({"source": source, verdicts.CAPTURE_FIELD: capture}):
             counts.waiting += 1
             continue
-        if verdict in ("재검", "REVIEW"):
+        if verdict in ("재검", "REVIEW") or _line_is_closed(dict(source=source, verdict=verdict), settings):
             counts.waiting += 1
             continue
         if verdict in ("합격", "OK"):
@@ -1368,7 +1371,7 @@ def _line_says_otherwise(row, state):
 def _line_is_closed(row, state):
     """The entry ``line_offered`` of ``pass_stops.CONDITIONS`` for the lists and the counts: a pass that a person gave a line
     record is held by nothing else there."""
-    if row.get("source") == "api" and row.get("verdict") == "합격" and not release_gate.line():
+    if row.get("source") == "api" and row.get("verdict") in stored_values.PASS and not release_gate.line():
         return [release_gate.LINE_CODE]
 
 
@@ -1629,7 +1632,7 @@ def _stops(project, rows, modes, moment=None):
     for row in rows:
         row.pop(pass_stops.FIELD, None)
         restore_sorting(row, directory, modes)
-        if row.get("verdict") == "합격" and not row.get("sorting"):
+        if row.get("verdict") in stored_values.PASS and not row.get("sorting"):
             passes.append(row)
     if not passes:
         return found
@@ -2532,12 +2535,12 @@ def _published(directory, notice):
         raise CannotTell(type(exc).__name__) from exc
     finally:
         lock.release()
-    if answer is not None and answer["verdict"] != "합격" and item.get("verdict") == "합격":
+    if answer is not None and answer["verdict"] not in stored_values.PASS and item.get("verdict") in stored_values.PASS:
         item.update(verdict=answer["verdict"], reasons=stored_values.reason_codes(answer.get("reasons")), humanVerdict=None,
                     reasonDetails=answer.get("reasonDetails") or [])
     if stopped == pass_stops.UNREADABLE and not lost:
         raise CannotTell(stopped)
-    if stopped and item.get("verdict") == "합격":
+    if stopped and item.get("verdict") in stored_values.PASS:
         # A stop that came after the answer does not change the record, but its pass is not handed out any more.
         item.update(verdict=pass_stops.current(item["verdict"], stopped), reasons=[stopped], humanVerdict=None)
         item["reasonDetails"] = [pass_stops.shown(stopped, item.get("fieldAssignment"))]

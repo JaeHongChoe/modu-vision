@@ -32,9 +32,13 @@ LOCK = notice_follow.CHANGES[-1]
 
 @pytest.fixture(autouse=True)
 def earlier(monkeypatch):
-    """The value is open, as in the version before. ``earlier()`` ends that time."""
-    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", True)
-    return lambda: monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    """Both values are open, as in the version before. ``earlier()`` ends that time."""
+    def values(opened):
+        monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", opened)
+        monkeypatch.setattr(release_gate, "LINE", opened)
+
+    values(True)
+    return lambda: values(False)
 
 
 def first_start(floor, listed):  # noqa: F811
@@ -109,6 +113,19 @@ def photos(count):
         yield "files", (f"{number:04}.png", out.getvalue(), "image/png")
 
 
+def settled(case):
+    """The server's loop compares every record for a change of the settings, and the people get a message of its own for
+    one. What it began for the settings of the fixture ends before the ledger is made the one of an earlier version."""
+    end = time.monotonic() + 300
+    while time.monotonic() < end:
+        decision_records.deliver(case.receiver.directory)
+        with decision_records.connection(case.receiver.directory) as db:
+            place = db.execute("select change from mes.notice_place").fetchone()
+            if place == (None,) and not db.execute("select 1 from mes.outbox").fetchone():
+                return
+    pytest.fail("the change of the settings is not compared to its end")
+
+
 @pytest.mark.parametrize("listed", (True, False), ids=("with a list", "without a list"))
 def test_files_that_were_taken_long_ago_are_one_number_and_no_message_each(floor, monkeypatch, earlier, listed):  # noqa: F811
     stand_in(monkeypatch, model_pass)
@@ -123,10 +140,9 @@ def test_files_that_were_taken_long_ago_are_one_number_and_no_message_each(floor
     for file in files[::2]:
         file.unlink()
     case = SimpleNamespace(receiver=receiver, project=floor.project, record_id=f"{run_id(run)}-1", api=floor.api, base=floor.base)
+    settled(case)
     notices.forget(case)
     notices.with_mail(case)
-    with decision_records.connection(store.v2_dir(floor.project)) as db:
-        db.execute("delete from mes.mail_outbox")
     earlier()
     first_start(floor, listed)
     left = sorted(floor.out.rglob("*.png"))
@@ -135,12 +151,13 @@ def test_files_that_were_taken_long_ago_are_one_number_and_no_message_each(floor
     number, = notices.numbers(case)
     assert (number["cause"], number["ended"], number["standing"]) == ("upgrade", MANY, 0)
     assert [n for n in receiver.sent[1:] if n.get("type") != "passes_changed"] == []   # [0]: what the earlier version sent
-    assert [mail["type"] for mail in notices.mails(case)] == ["passes_changed"]
+    assert [(mail["type"], mail.get("change"), mail.get("cause"), mail.get("ended")) for mail in notices.mails(case)] == [
+        ("passes_changed", number["change"], "upgrade", MANY)]
     with decision_records.connection(store.v2_dir(floor.project)) as db:
         assert db.execute("select count(*) from mes.copy_findings where settledAt is null").fetchone() == (0,)
         assert db.execute("select state,upgrade,count(*) from mes.live_copy_returns group by 1,2 order by 1").fetchall() == [
-            ("missing", live_copies.LISTED, MANY // 2), ("moved", live_copies.LISTED, MANY // 2)]
-    assert floor.issues()[:2] == (MANY // 2, 0)
+            ("gone", live_copies.LISTED, MANY // 2), ("moved", live_copies.LISTED, MANY // 2)]
+    assert floor.issues() is None   # nobody said anything against these parts: nobody has to look for their files
 
 
 def test_three_changes_of_one_update_are_one_notice_for_each_receiver(reviewers, line, monkeypatch, earlier):  # noqa: F811

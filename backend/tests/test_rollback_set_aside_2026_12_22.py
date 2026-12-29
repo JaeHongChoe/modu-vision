@@ -86,7 +86,7 @@ def project(site, monkeypatch):
             imported(api, pid, per_label=per_label, offset=offset)
         v2 = next((site.data / "projects").glob(f"*-{pid}/v2"))
         with decision_records.connection(v2) as db:
-            decision_records.save(db, dict(decisionId=decision, time="2026-12-03T00:00:00Z", modelId="none"))
+            decision_records.save(db, dict(decisionId=decision, time="2026-12-03T00:00:00Z", modelId="none", source="run"))
         return pid
 
     return add

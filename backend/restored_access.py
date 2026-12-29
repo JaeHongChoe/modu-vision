@@ -130,21 +130,26 @@ def _plain(text):
 
 
 def told(access):
+    from backend import release_gate
     from backend.api.v2.display_names import local_timestamp, zone_label
 
-    at = access["backedUpAt"]
+    opened, at = release_gate.line(), access["backedUpAt"]
+    listed = "사용할 수 있는 라인 키" if opened else "회수하지 않은 라인 키"
+    keys_back = ("회수했던 라인 키로 다시 판정을 요청할 수 있고, 사용 중지했던 계정과 이전 비밀번호로 다시 로그인할 수 있습니다. " if opened else
+                 "회수했던 라인 키도 회수하기 전으로 되돌아왔습니다. 이번 버전은 라인에 판정을 보내지 않지만 키는 남아 있으므로, 회수했던 키를 "
+                 "아래 '회수하지 않은 라인 키'에서 찾아 다시 회수하십시오. 사용 중지했던 계정과 이전 비밀번호로는 다시 로그인할 수 있습니다. ")
     when = f"백업 시각 {local_timestamp(at, seconds=True)}({zone_label()})" if at else "백업 시각(이 백업에서는 확인할 수 없음)"
     yield (f"접근 권한 확인 · {when} 뒤에 회수한 라인 키, 사용 중지한 계정, 변경한 비밀번호와 회수한 역할은 모두 백업할 때의 상태로 "
-           "되돌아왔습니다. 회수했던 라인 키로 다시 판정을 요청할 수 있고, 사용 중지했던 계정과 이전 비밀번호로 다시 로그인할 수 있습니다. "
+           f"되돌아왔습니다. {keys_back}"
            "아래 목록을 확인하고 라인 키 회수, 계정 사용 중지, 비밀번호와 역할 변경을 다시 하십시오.")
-    keys, accounts, opened = access["lineKeys"], access["accounts"], access["openProjects"]
+    keys, accounts, open_projects = access["lineKeys"], access["accounts"], access["openProjects"]
     if keys is None:
-        yield "재확인 필요 · 라인 키 저장소를 읽지 못해 사용할 수 있는 라인 키를 나열하지 못했습니다."
+        yield f"재확인 필요 · 라인 키 저장소를 읽지 못해 {listed}를 나열하지 못했습니다."
     elif not keys:
-        yield "사용할 수 있는 라인 키 · 없음"
+        yield f"{listed} · 없음"
     for key in keys or ():
         issued = local_timestamp(key["issuedAt"], seconds=True) or "확인 불가"
-        yield (f"사용할 수 있는 라인 키 · {_plain(key['name'] or '이름 없음')} · 프로젝트 {_plain(key['project'])} · "
+        yield (f"{listed} · {_plain(key['name'] or '이름 없음')} · 프로젝트 {_plain(key['project'])} · "
                f"발급 {issued} · 키 번호 {_plain(key['id'])}")
     if accounts is None:
         yield "재확인 필요 · 계정 저장소를 읽지 못해 계정과 역할을 나열하지 못했습니다."
@@ -157,7 +162,7 @@ def told(access):
             roles = ", ".join(f"{_plain(item['project'])} {ROLES.get(item['role'], _plain(item['role']))}"
                               for item in person["roles"]) or "개별 역할 없음"
         yield f"계정 · {_plain(person['username'])} · {'사용 중지' if person['disabled'] else '사용 중'} · {roles}"
-    if opened is None:
+    if open_projects is None:
         yield "재확인 필요 · 프로젝트의 접근 설정을 읽지 못해 역할을 나열하지 못했습니다."
-    for item in opened or ():
+    for item in open_projects or ():
         yield f"팀 전체에 열린 프로젝트 · {_plain(item['project'])} · 기본 역할 {ROLES[item['role']]}"
