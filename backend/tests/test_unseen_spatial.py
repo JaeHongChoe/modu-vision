@@ -1,10 +1,13 @@
 """Location differences must survive identical verdicts and identical numbers of misses."""
+import json
+
 import numpy as np
 import pytest
 from PIL import Image
 
 from backend.api.v2 import localization_gate, store, unseen_comparison as unseen, unseen_spatial as spatial
 from backend.engine import oriented_metrics, segmentation_runtime
+from backend.engine.getitune_detection import Detector
 from backend.engine.oriented_geometry import RotatedBox
 from backend.tests.stored_result_models import BOX, HARMED, WHOLE, two  # noqa: F401
 from backend.tests.test_api_v2 import server, wait  # noqa: F401
@@ -22,7 +25,22 @@ OTHER = dict(RIGHT, confidence=.8)
     ([LEFT, dict(LEFT, x=18)], [dict(MARK, w=20)], [1], 0),
     ([LEFT], [dict(MARK, cls="dent")], [0], 1),
 ])
-def test_box_correspondence(truth, marks, misses, wrong):
+def test_box_correspondence(tmp_path, truth, marks, misses, wrong):
+    path = tmp_path / "v2" / "image.png"
+    path.parent.mkdir()
+    IMAGE.save(path)
+    engine = object.__new__(Detector)
+    engine.root = tmp_path
+    engine.project = dict(project_dir=str(tmp_path))
+    engine.meta = dict(classes=["scratch", "dent"], confidence=.5)
+    targets = [[t["x"], t["y"], t["x"] + t["w"], t["y"] + t["h"], 0] for t in truth]
+    recipe = dict(rows=[[str(path), targets, "val", "photo", path.name]])
+    (tmp_path / "getitune-input.json").write_text(json.dumps(recipe))
+    engine.predict = lambda im: marks
+    result = engine.evaluate(.8)
+    counts = result["perClass"]
+    assert sum(c["missed"] for c in counts.values()) == len(misses)
+    assert sum(c["false"] for c in counts.values()) == wrong
     row, drawing = spatial.boxes(IMAGE, dict(boxes=truth), marks, .8, None)
     assert row == dict(answer="NG", places=len(truth), missed=misses)
     assert len(drawing["wrong"]) == wrong
@@ -141,3 +159,26 @@ def test_job_drawings_and_changed_annotations(two, monkeypatch, task):
             state["review_threshold"] = .95
     assert read()["stale"]
     assert api.get(url, params=dict(params, photoId=pid, revision=now["revision"])).status_code == 409
+
+
+def test_the_review_band_never_counts_as_finding_a_place_or_passing_the_part():
+    row, _ = spatial.boxes(IMAGE, dict(boxes=[LEFT]), [MARK], .9, None)
+    assert row == dict(answer="REVIEW", missed=[0], places=1)
+    report = unseen.summarize(dict(one=dict(name="example", defect=True)), dict(a=dict(one=row)), True)
+    counts = report["counts"]["a"]
+    assert counts["missed"] == counts["wrongPlacePhotos"] == 0
+    assert counts["review"] == counts["missedPlaces"] == 1
+
+
+def test_outside_mask_pixels_cannot_close_the_hole_or_supply_a_hit():
+    truth = np.zeros((64, 64), np.uint8)
+    truth[5:25, 5:25] = 1
+    pred = np.zeros_like(truth)
+    pred[5:25, 12:25] = 1
+    photo = dict(maskPng=spatial._png(Image.fromarray(truth)), maskClasses=["scratch"], defectPixels={"scratch": 400})
+    region = dict(exclude=[dict(kind="rect", points=[[.18, 0], [.5, 1]])])
+    row, _ = spatial.areas(IMAGE, photo, pred, pred * .9, ["background", "scratch"], .8, region)
+    assert row == dict(answer="REVIEW", missed=[0], places=1)
+    with pytest.raises(spatial.OutsideRegion):
+        spatial.areas(IMAGE, photo, pred, pred * .9, ["background", "scratch"], .8,
+                      dict(include=[dict(kind="rect", points=[[.5, .5], [1, 1]])]))

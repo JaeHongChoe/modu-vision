@@ -37,7 +37,7 @@ def compare(truth, pred, classes, confidence, *, correspondence=None):
             hits.add(i)
             used[j] = i
     if correspondence is not None:
-        correspondence.update(targets=targets, regions=regions, matches=used)
+        correspondence.update(targets=targets, regions=regions, matches=used, componentIds=p)
     missed = [r for i, r in enumerate(targets) if i not in hits]
     false = [r for j, r in enumerate(regions) if j not in used]
     counts = {}

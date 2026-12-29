@@ -8,6 +8,7 @@ import { Button } from '../../components/Button';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
 import { modelNumber } from '../../domain/modelNames';
 import { record } from '../../messages.record';
+import { conclusion } from '../../domain/unseen';
 import { UnseenPhoto } from './UnseenPhoto';
 import { operatePath } from '../operation/paths';
 
@@ -130,7 +131,10 @@ function Offer({ projectId, models, view, fallback }: Props) {
           {models
             .map((id, i) => {
               const c = result.counts[id]!;
-              const places = c.missedPlaces == null ? '' : ` · 놓친 위치 ${c.missedPlaces}곳 · 다른 곳만 표시 ${c.wrongPlacePhotos}장`;
+              const places =
+                c.missedPlaces == null
+                  ? ''
+                  : ` · 놓친 위치 ${c.missedPlaces}곳 · 다른 곳만 표시 ${c.wrongPlacePhotos}장`;
               return `${i === 0 ? '비교 모델 ' + modelNumber(id) : '후보 ' + modelNumber(id)} ${c.missed}/${defects} · ${c.rejected}/${good} · ${c.review}${places}`;
             })
             .join(' → ')}
@@ -181,7 +185,11 @@ function Offer({ projectId, models, view, fallback }: Props) {
         </p>
       )}
       <div>{offer}</div>
-      {few && total > 0 && !result && <p className="small warn-text">양품이나 불량이 {minimum}장 미만이면 어느 모델이 덜 놓치는지 판단할 수 없습니다.</p>}
+      {few && total > 0 && !result && (
+        <p className="small warn-text">
+          양품이나 불량이 {minimum}장 미만이면 어느 모델이 덜 놓치는지 판단할 수 없습니다.
+        </p>
+      )}
       {!compact && (
         <p className="small muted">
           현재 이름표와 모델별 판정 기준으로 자동 합격 보류 전의 판정을 비교합니다. 이 결과는 운영
@@ -190,17 +198,6 @@ function Offer({ projectId, models, view, fallback }: Props) {
       )}
     </div>
   );
-}
-
-function conclusion(models: string[], result: UnseenResult) {
-  const [a,b] = models.map(id => result.counts[id]!);
-  const photos = a!.missed - b!.missed;
-  const places = (a!.missedPlaces ?? 0) - (b!.missedPlaces ?? 0);
-  if (photos * places < 0) return '놓친 사진과 놓친 위치가 더 적은 모델이 달라 우열을 판단할 수 없습니다.';
-  if (!photos && !places) return '놓친 수가 같아 어느 모델이 더 나은지 판단할 수 없습니다.';
-  const winner = models[(photos || places) < 0 ? 0 : 1]!;
-  const delta = [photos && `불량 사진 ${Math.abs(photos)}장`, places && `불량 위치 ${Math.abs(places)}곳`].filter(Boolean);
-  return `이 사진에서 모델 번호 ${modelNumber(winner)}의 놓친 수가 더 적습니다 · ${delta.join(', ')} 차이`;
 }
 
 function Results({
@@ -218,7 +215,7 @@ function Results({
 }) {
   const [index, setIndex] = useState<number | null>(null);
   const [limit, setLimit] = useState(40);
-  const { good, defects, minimum } = data;
+  const { good, defects } = data;
   const { counts, differences } = result;
   const display = (id: string) => `모델 번호 ${modelNumber(id)}`;
   const photos = differences.map((row) => {
@@ -234,12 +231,18 @@ function Results({
     const row = differences[i]!;
     return [
       row.defect ? '불량' : '양품',
-      ...models.map((id) => display(id) + ' ' + word[row.answers[id]!] + (row.missedPlaces ? ` (놓친 위치 ${row.missedPlaces[id]}곳)` : '')),
+      ...models.map(
+        (id) =>
+          display(id) +
+          ' ' +
+          word[row.answers[id]!] +
+          (row.missedPlaces ? ` (놓친 위치 ${row.missedPlaces[id]}곳)` : ''),
+      ),
     ].join(' · ');
   };
   return (
     <section className="stack-sm" aria-label="학습하지 않은 사진 비교 결과">
-      <h3>{good < minimum || defects < minimum ? `양품과 불량이 각각 ${minimum}장 이상이어야 판단할 수 있습니다.` : conclusion(models, result)}</h3>
+      <h3>{conclusion(models, result, data)}</h3>
       <p>{title}</p>
       <table className="data-table">
         <thead>
@@ -259,16 +262,26 @@ function Results({
               </td>
             ))}
           </tr>
-          {result.places != null && <>
-            <tr>
-              <th>놓친 불량 위치</th>
-              {models.map(id => <td key={id} className={counts[id]!.missedPlaces ? 'warn-text' : ''}>{counts[id]!.missedPlaces} / {result.places}곳</td>)}
-            </tr>
-            <tr>
-              <th>다른 곳을 불량으로 본 사진</th>
-              {models.map(id => <td key={id}>{counts[id]!.wrongPlacePhotos} / {defects}장</td>)}
-            </tr>
-          </>}
+          {result.places != null && (
+            <>
+              <tr>
+                <th>놓친 불량 위치</th>
+                {models.map((id) => (
+                  <td key={id} className={counts[id]!.missedPlaces ? 'warn-text' : ''}>
+                    {counts[id]!.missedPlaces} / {result.places}곳
+                  </td>
+                ))}
+              </tr>
+              <tr>
+                <th>다른 곳을 불량으로 본 사진</th>
+                {models.map((id) => (
+                  <td key={id}>
+                    {counts[id]!.wrongPlacePhotos} / {defects}장
+                  </td>
+                ))}
+              </tr>
+            </>
+          )}
           <tr>
             <th>과검출</th>
             {models.map((id) => (
@@ -285,7 +298,12 @@ function Results({
           </tr>
         </tbody>
       </table>
-      {result.places != null && <p className="small muted">놓친 불량은 합격으로 본 불량 사진입니다. 불합격으로 보아도 정답과 맞지 않는 위치는 놓친 것으로 셉니다. 정답을 한 곳도 찾지 못하고 불합격으로 본 사진은 따로 표시합니다.</p>}
+      {result.places != null && (
+        <p className="small muted">
+          놓친 불량은 합격으로 본 불량 사진입니다. 불합격으로 보아도 정답과 맞지 않는 위치는 놓친
+          것으로 셉니다. 정답을 한 곳도 찾지 못하고 불합격으로 본 사진은 따로 표시합니다.
+        </p>
+      )}
       {models.map(
         (id) =>
           counts[id]!.bound && (
@@ -294,7 +312,9 @@ function Results({
             </p>
           ),
       )}
-      <h4>{result.places == null ? '판정' : '찾은 위치나 판정'}이 다른 사진 {differences.length}장</h4>
+      <h4>
+        {result.places == null ? '판정' : '찾은 위치나 판정'}이 다른 사진 {differences.length}장
+      </h4>
       {differences.slice(0, limit).map((row, i) => (
         <div className="row small" key={row.photoId}>
           <button type="button" className="link" onClick={() => setIndex(i)}>
@@ -302,6 +322,9 @@ function Results({
           </button>
           {row.defect && Object.values(row.answers).includes('OK') && (
             <strong className="warn-text">놓친 불량</strong>
+          )}
+          {row.missedPlaces && new Set(Object.values(row.answers)).size === 1 && (
+            <strong className="warn-text">찾은 위치 다름</strong>
           )}
           {caption(i)}
         </div>
@@ -311,7 +334,17 @@ function Results({
           사진 더 보기
         </Button>
       )}
-      {index !== null && result.places != null && <UnseenPhoto projectId={projectId} models={models} revision={data.revision} differences={differences} index={index} onIndex={setIndex} words={word}/>}
+      {index !== null && result.places != null && (
+        <UnseenPhoto
+          projectId={projectId}
+          models={models}
+          revision={data.revision}
+          differences={differences}
+          index={index}
+          onIndex={setIndex}
+          words={word}
+        />
+      )}
       {index !== null && result.places == null && photos[index] && (
         <PhotoLightbox
           photos={photos}

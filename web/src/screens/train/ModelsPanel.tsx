@@ -257,7 +257,7 @@ export function ModelsPanel({
   if (
     unseenApi &&
     picked.length < 2 &&
-    ['goodbad','anomaly','location','segmentation'].includes(project.task)
+    ['goodbad', 'anomaly', 'location', 'segmentation'].includes(project.task)
   ) {
     // 학습 입력 기록이 없는 모델은 무엇을 학습했는지 알 수 없어 서버가 이 비교도 하지 않는다.
     const known = items.filter((m) => usableModel(m) && !isLegacyModel(m));
@@ -271,7 +271,8 @@ export function ModelsPanel({
   }
   const unseen =
     picked.length === 2 &&
-    (['location','segmentation'].includes(project.task) || !canCompare ||
+    (['location', 'segmentation'].includes(project.task) ||
+      !canCompare ||
       (compare.error instanceof ApiError && compare.error.code === 'different_split')) &&
     !!unseenApi;
   const comparison = (
@@ -318,7 +319,12 @@ export function ModelsPanel({
           )}
         </div>
       )}
-      {project.task === 'reading' && !unseen && <p className="small muted">문자 읽기는 정답 문자열로 양품과 불량을 구분할 수 없어 학습하지 않은 사진으로 비교하지 않습니다.</p>}
+      {project.task === 'reading' && !unseen && (
+        <p className="small muted">
+          문자 읽기는 정답 문자열로 양품과 불량을 구분할 수 없어 학습하지 않은 사진으로 비교하지
+          않습니다.
+        </p>
+      )}
       {unseen && <UnseenComparison projectId={project.id} models={picked} view="models" />}
       {compare.isPending && (
         <p ref={focusFeedback} tabIndex={-1} role="status" className="small muted compare-feedback">

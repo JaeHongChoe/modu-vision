@@ -1,4 +1,4 @@
-import { onlyPeer } from '../train/trainingAction';
+import { onlyPeer } from '../../domain/unseen';
 import { UnseenComparison } from '../train/UnseenComparison';
 import { ModelReading } from '../result/ModelReading';
 import { recordedPretraining } from '../../domain/denseReading';
@@ -641,7 +641,10 @@ function Body({
           </table>
           {peer &&
             !sorting &&
-            (comparisonNote || spatial || project?.task === 'goodbad' || project?.task === 'anomaly') && (
+            (comparisonNote ||
+              spatial ||
+              project?.task === 'goodbad' ||
+              project?.task === 'anomaly') && (
               <UnseenComparison
                 view="dialog"
                 projectId={projectId}

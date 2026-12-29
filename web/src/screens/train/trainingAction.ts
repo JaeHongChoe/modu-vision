@@ -1,4 +1,4 @@
-import { usableModel } from '../../domain/training';
+import { onlyPeer } from '../../domain/unseen';
 import { useQuery } from '@tanstack/react-query';
 import {
   useApi,
@@ -58,16 +58,16 @@ export function useTrainingAction(project?: Project) {
     ),
     newResult: newer && !designated,
     unseen:
-      previous && latest && previous !== latest && byId(previous) && byId(latest) &&
-      (spatial || !byId(previous)?.splitDigest || byId(previous)?.splitDigest !== byId(latest)?.splitDigest)
+      previous &&
+      latest &&
+      previous !== latest &&
+      byId(previous) &&
+      byId(latest) &&
+      (spatial ||
+        !byId(previous)?.splitDigest ||
+        byId(previous)?.splitDigest !== byId(latest)?.splitDigest)
         ? [previous, latest]
         : null,
     compare: different || (models.data?.items.length ?? 0) > 1,
   };
-}
-
-/** 운영 모델이 없으면 비교 대상이 하나로 정해질 때만 제안한다. */
-export function onlyPeer(items: ModelListItem[] | undefined, id?: string | null) {
-  const peers = items?.filter(item => item.id !== id && usableModel(item));
-  return peers?.length === 1 ? peers[0]!.id : null;
 }

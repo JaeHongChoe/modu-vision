@@ -55,7 +55,8 @@ def exclusion(task, photo):
         return "class_only"
     if photo.get("reviewed") is not True or photo.get("pendingLabel"):
         return "unconfirmed_marks"
-    if kind not in photo or (task == "segmentation" and not photo.get("maskPng")):
+    if (not isinstance(photo.get(kind), list if task == "detection" else dict)
+            or task == "segmentation" and (not photo.get("maskPng") or not isinstance(photo.get("maskClasses"), list))):
         return "incomplete_marks"
     return None
 
@@ -144,9 +145,9 @@ def areas(image, photo, pred, confidence, classes, cutoff, region):
         truth[hidden] = 0
         if photo["defectPixels"] and not truth.any():
             raise OutsideRegion()
-        outside = verdict.detection_verdict(
-            [dict(confidence=float(confidence[(pred > 0) & hidden].max(initial=0)))], cutoff) != "OK" if (
-                (pred > 0) & hidden).any() else False
+        hidden_scores = confidence[(pred > 0) & hidden]
+        if hidden_scores.size:
+            outside = verdict.detection_verdict([dict(confidence=float(hidden_scores.max()))], cutoff) != "OK"
         pred = pred.copy()
         pred[hidden] = 0
     # Match all components first. Filtering before matching can assign the same target to another region.
@@ -163,8 +164,13 @@ def areas(image, photo, pred, confidence, classes, cutoff, region):
     matches = {j: links["matches"][i] for j, i in enumerate(keep) if i in links["matches"]}
     if len(matches) != sum(c["found"] for c in counted["perClass"].values()):
         raise ValueError("inconsistent region counts")
+    # The same visible regions supply the pixels and the boxes. Preserve holes and low-scoring pixels
+    # inside a retained region; the evaluator thresholds its peak rather than the individual pixels.
+    visible = np.zeros(len(regions) + 1, dtype=bool)
+    visible[np.asarray(keep, dtype=int) + 1] = True
+    overlay = np.where(visible[links["componentIds"]], pred, 0)
     return _drawing(image, links["targets"], [regions[i] for i in keep], matches, decision,
-                    mask=_png(Image.fromarray(truth)), predicted=_png(segmentation_runtime.overlay(pred, classes)))
+                    mask=_png(Image.fromarray(truth)), predicted=_png(segmentation_runtime.overlay(overlay, classes)))
 
 
 def measure(task, state, runtime, photo, data, mapping):

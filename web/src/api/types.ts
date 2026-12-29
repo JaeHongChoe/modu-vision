@@ -1220,7 +1220,11 @@ export interface Api {
   cancelSearch(projectId: string, searchId: string): Promise<SearchJob>;
   /** 현재 이름표로 비교한 참고용 결과. 운영 모델의 평가 기록과 분리합니다. */
   readonly unseen?: {
-    preview(projectId: string, models: string[], detail?: {photoId:string; revision:string}): Promise<UnseenPreview>;
+    preview(
+      projectId: string,
+      models: string[],
+      detail?: { photoId: string; revision: string },
+    ): Promise<UnseenPreview>;
     compare(
       projectId: string,
       body: UnseenRequest,

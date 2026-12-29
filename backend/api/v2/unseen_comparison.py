@@ -357,7 +357,7 @@ def preview_unseen(project_id: str, request: Request, first: str, second: str,
     return UnseenPreview(drawings=drawings, revision=current.revision, good=len(photos)-len(excluded)-defects, defects=defects,
                          processingFailed=failed,
                          minimum=model_use.MIN_COMPARED, excluded=current.skipped, stale=stale,
-                         result=previous["result"] if previous and not stale else None)
+                         result=previous["result"] if previous and not stale and photoId is None else None)
 
 
 def predict(request, project, current, mid, pid, runtime, data):
@@ -396,8 +396,9 @@ def score(request, project, current, mid, db, stop, excluded, *, prove):
     binding = current.basis["models"][mid]
     key = answer_key(current, mid)
     localized = project["task"] in spatial.TASKS
-    table = "localized" if localized else "answers"
-    kept = dict(db.execute(f"SELECT photo,answer FROM {table} WHERE basis=?", (key,)))
+    query = ("SELECT photo,answer FROM localized WHERE basis=?" if localized else
+             "SELECT photo,answer FROM answers WHERE basis=?")
+    kept = dict(db.execute(query, (key,)))
     runtime, calls = None, {}
     for pid, photo in current.basis["photos"].items():
         check_stop(stop)
