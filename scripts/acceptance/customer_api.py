@@ -305,7 +305,7 @@ def changes(a, b, path=""):
         yield path or "content"
 
 
-def csv_fields(before, after):
+def csv_fields(before, after, group):
     def rows(blob):
         return list(csv.reader(io.StringIO(blob.decode("utf-8-sig"))))
 
@@ -313,6 +313,16 @@ def csv_fields(before, after):
     if not left or not right:
         return {"empty export"}
     old, new = left.pop(0), right.pop(0)
+    # A documented rename may never hide a changed time in one of the rows.
+    renamed = []
+    for label in ("시각", "모델 생성 시각", "검토 시각"):
+        current = label + "(UTC)"
+        if old.count(label) == new.count(current) == 1 and label not in new and current not in old:
+            new[new.index(current)] = label
+            renamed.append(label)
+    if renamed:
+        result(f"{group} {', '.join(renamed)} docs/deploy.md §3: 내보낸 파일의 열 제목(예: "
+               "`검토 시각(Asia/Seoul)`)과 보고서 머리 표의 시각 표시 시간대 행에 시간대 이름을 적습니다.")
     # Never log a data cell. Compare the common columns even if their order changed.
     fields = {column + "-" for column in set(old) - set(new)}
     fields.update(column + "+" for column in set(new) - set(old))
@@ -322,7 +332,7 @@ def csv_fields(before, after):
         a, b = old.index(column), new.index(column)
         if [r[a:a+1] for r in left] != [r[b:b+1] for r in right]:
             fields.add(column)
-    return fields or {"CSV layout"}
+    return fields if fields or (renamed and old == new and left == right) else {"CSV layout"}
 
 
 def snapshot(name, save):
@@ -372,11 +382,18 @@ def snapshot(name, save):
             differing += 1
             fields = diffs.setdefault(group, set())
             if status == 200 and url.endswith((".csv", "format=csv")):
-                fields.update(csv_fields(before, content))
+                fields.update(csv_fields(before, content, group))
                 continue
             try:
                 left, right = json.loads(before), response.json()
-                fields.update(changes(left, right))
+                delta = set(changes(left, right))
+                if (step.startswith("restore-") and url.endswith("/decision-webhook") and status == 200
+                        and left.get("url") and not right.get("url") and right.get("enabled") is False):
+                    delta.discard(".url")
+                    result(f"{group} docs/deploy.md §6: TLS 개인 키를 비롯한 개인 키 파일(PEM, DER), 저장한 도우미 키, "
+                           "판정 통보 주소와 서명 암호, `secrets` 폴더, 서비스 환경 파일, 그 파일에 지정한 "
+                           "메일 암호와 사내 계정 클라이언트 암호 파일은 아카이브에 넣지 않습니다.")
+                fields.update(delta)
                 if url.endswith("/photos") and "/inspections/" not in url and status == 200:
                     old_splits = {x["id"]: x.get("split") for x in left["items"]}
                     moved = Counter((old_splits[x["id"]], x.get("split")) for x in right["items"]
