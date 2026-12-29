@@ -578,7 +578,7 @@ def test_gateway_retry_over_release(team, tmp_path, monkeypatch, real_watch):  #
 
     monkeypatch.setattr(client, "_within", within)
     frames = SimpleNamespace(take=lambda part: (shade(130), "sample.png"), ambiguous=lambda part: False,
-                             folder=tmp_path)
+                             folder=tmp_path, acknowledged=lambda part: None)
     part = gateway["Part"](1, "frame", time.monotonic() + 15)
     answer = gateway["Inspector"](client, frames)(part)
     assert statuses == [429, 200] and part.remaining() > 0, statuses

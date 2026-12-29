@@ -4,7 +4,7 @@ import random
 import pytest
 
 from backend.api.v2 import carried, decision_records as ledger, field_evidence as field
-from backend.tests.test_field_evidence import confirm, inspect, opened
+from backend.tests.test_field_evidence import confirm, inspect, opened, seed_catches
 from backend.tests.whole_records import drawn
 
 
@@ -39,6 +39,7 @@ def test_a_number_hands_on_no_draw_and_the_same_photo_only_a_review(tmp_path):
 def test_any_photo_of_a_part_that_was_not_drawn_takes_back_its_catch(tmp_path):
     with ledger.connection(tmp_path) as db:
         cfg = opened(db)
+        seed_catches(db, cfg, 1, "spare")   # the gate stays open when one catch falls away
         before = field.read(db, cfg["key"])["caught"]
         # Nobody looked at this photo of the part, whatever the model said of it: the stricter of two rules (merge of 2026-12-29).
         flagged = inspect(db, dict(cfg, percent=0), "flagged", group="part-0", digest="flagged", score=.9)

@@ -618,7 +618,7 @@ def test_carried_replay_after_release(team, monkeypatch):  # noqa: F811
         as_an_earlier_release_answered(earlier)
         first = send(part=False)
     first.raise_for_status()
-    assert first.json()["verdict"] == "합격" and first.json()["carriedDecision"]
+    assert first.json()["verdict"] == "합격" and first.json()["decisionSourceRun"]
     place(project)
     assert stopped(send(part=False))
     api.headers.update(login(api, "admin"))

@@ -13,6 +13,7 @@ import pytest
 
 from backend.api.v2 import line_originals, operation_trends as trends
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixture)
+from backend.tests.test_field_evidence import config as field_config
 from backend.tests.whole_records import drawn
 
 
@@ -34,7 +35,8 @@ def line(did, verdict, *, model_verdict="OK", human=None, when=None, part=None, 
     if would_pass is not None:
         item["modelWouldPass"] = would_pass
     if stream:
-        item["fieldAssignment"] = drawn(key='["m"]', config=dict(modelId="m", key='["m"]'), stream=stream)
+        rule = field_config()
+        item["fieldAssignment"] = drawn(key=rule["key"], config=rule, stream=stream)
     if human:
         item["initialVerdict"] = extra.get("initialVerdict", "재검")
     return item
