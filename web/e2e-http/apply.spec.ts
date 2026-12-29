@@ -982,7 +982,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   } else {
     await expect(review1.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();
     await confirmKey(page, 'p');
-    if ((await page.locator('.decide-armed').count()) > 0) await confirmKey(page, 'p');
+    if ((await page.locator('.decide-armed').count()) > 0) await confirmKey(page, 'Enter');
   }
   await expect(
     page.getByText(/다른 곳에서 먼저 확정되거나 되돌려져 기록하지 않았습니다/).first(),

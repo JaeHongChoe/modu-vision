@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import approval_revision, decision_records, ledger_mark, photo_pages, shown, store
+from . import approval_revision, decision_records, drift_gate, ledger_mark, photo_pages, shown, store
 from .errors import ApiV2Error, storage_full
 
 _log = logging.getLogger(__name__)
@@ -180,8 +180,9 @@ def _runs(directory):
 PROGRESS = {"original_transfer", "transfer_rate", "suffixes", "training_keys"}
 # Files whose content is compared as records, or that hold only measurements and progress of the server. The receipt of
 # the decision ledger (``ledger_mark``) is written when the ledger is next opened for writing, here by the deletion itself.
+# The change watch writes its last look every few seconds, and the pixels of inspected photos are read behind their answers.
 RECORDS = {"catalog.sqlite", decision_records.FILE, "run.sqlite", "acceleration.sqlite", "evaluation-jobs.sqlite",
-           shown.FILE, ledger_mark.FILE}
+           shown.FILE, ledger_mark.FILE, drift_gate.FILE, "photo-pixels.sqlite"}
 
 
 def _keeps(row):

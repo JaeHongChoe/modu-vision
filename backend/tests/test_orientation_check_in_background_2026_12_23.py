@@ -372,6 +372,38 @@ def test_reference_waits_for_the_same_models_check(prepared, seeded, slow, monke
     assert updated["notes"] == [] and updated["score"]["m"] == updated["calls"]["m"] == 1
 
 
+@pytest.mark.parametrize("first", ["inputs", "unproven"])
+def test_a_reference_without_scores_says_why_and_is_built_again_when_that_is_settled(  # noqa: F811
+        prepared, seeded, monkeypatch, first):
+    from backend.api.v2 import drift_reference, drift_watch, inspection
+
+    api, project, base = prepared
+    fast_model_from_before(project)
+    rows = [dict(defective=False, prediction="OK", confidence=.95, verdictAtThreshold="OK")]
+    monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, {}, {"normalLabel": "OK"}, rows, True))
+    facts = [dict(status="inputs", change="labels", photos=3, unread=0) if first == "inputs" else
+             dict(status="unknown", photos=0, unread=2)]
+    monkeypatch.setattr(orientation, "required", lambda *_, **__: facts[0])
+    app, request = seeded[0], inspection.project_request(seeded[0], project)
+    reference = drift_reference.build(request, project, MODEL)
+    with store.transaction(project) as state:
+        state["activeModelId"] = MODEL
+        drift_watch.designated(state, MODEL, reference)
+
+    def stored():
+        return store.metadata(project)[0][drift_watch.REFERENCE]
+
+    said = fetch(api, base + "/drift/watch")["reference"]["orientationNote"]
+    assert said == ("평가한 뒤 사진 3장의 이름표가 바뀌었습니다. 그래서 점수와 판정 비율을 비교하지 않았습니다." if first == "inputs"
+                    else "평가 사진 방향을 확인할 수 없어 점수와 판정 비율을 비교하지 않았습니다.")
+    drift_reference.after_orientation(app, project)
+    assert stored() == reference      # nothing is settled: what the inputs earned with it stays
+    facts[0] = None
+    drift_reference.resume_if_waiting(request, project, reference)
+    assert orientation.idle(60)
+    assert stored()["notes"] == [] and stored()["score"]["m"] == 1
+
+
 def test_report_keeps_a_split_change_visible_while_orientation_is_open(prepared, seeded, slow, monkeypatch):  # noqa: F811
     from backend.api.v2 import report_first_page
 

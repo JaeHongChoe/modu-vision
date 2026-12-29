@@ -64,6 +64,8 @@ def test_every_write_binds_each_displayed_value_to_the_dispatched_payload(server
     assert tools.keys() == APPROVAL_FIELDS.keys()
     # These routes have no assistant card. They remain direct even with a concurrency guard.
     direct = {
+        "set_acceleration": {"body.expectedRuntime", "body.expectedCheckId"},
+        "stop_unseen": {"body.runId"},
         "update_user": {"body.expected_display_name"},
         "set_upgrade_reference": {"body.expectedRunId"},
         "set_copy_retention": {"body.expectedDays", "body.expectedDaysSource"},

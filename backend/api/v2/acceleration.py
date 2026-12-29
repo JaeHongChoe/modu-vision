@@ -280,6 +280,8 @@ class ApplyRequest(BaseModel):
     """``runtime`` null removes the approval of an earlier version. A runtime is refused in this version."""
     runtime: Runtime | None
     checkId: str | None = None
+    expectedRuntime: str | None = None
+    expectedCheckId: str | None = None
 
 
 # ---------------------------------------------------------------- persistence
@@ -953,8 +955,14 @@ def set_acceleration(project_id: str, model_id: str, request: Request, body: App
         raise ApiV2Error(409, NOT_APPLIED, "이번 버전에서는 가속 실행을 판정에 쓰지 않습니다. 모든 사진은 기준 실행으로 판정하며, "
                                            "동등성 확인 결과는 측정 기록으로만 남습니다.")
     root = Path(project["models_dir"]) / model_id
-    record = runtime_session.read_record(root)
-    if record is not None:
-        (root / runtime_session.RECORD).unlink(missing_ok=True)
-        _event(project, model_id, inspection.actor(request), "released", record.get("runtime"), record.get("checkId"))
+    with store.project_lock(project):
+        record = runtime_session.read_record(root)
+        current = {key: (record or {}).get(key) for key in ("runtime", "checkId")}
+        if (("expectedRuntime" in body.model_fields_set and body.expectedRuntime != current["runtime"])
+                or ("expectedCheckId" in body.model_fields_set and body.expectedCheckId != current["checkId"])):
+            raise ApiV2Error(409, "acceleration_changed", "가속 적용 기록이 바뀌었습니다. 현재 기록을 다시 확인하십시오.",
+                             details=current)
+        if record is not None:
+            (root / runtime_session.RECORD).unlink(missing_ok=True)
+            _event(project, model_id, inspection.actor(request), "released", record.get("runtime"), record.get("checkId"))
     return acceleration_status(project_id, model_id, request)

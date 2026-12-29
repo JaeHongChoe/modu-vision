@@ -44,6 +44,10 @@ HELD_REASONS = {
     "evidence_check_running": "서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.",
     "stored_evaluation_required": "저장 평가의 자동 합격 기준을 충족하지 못했습니다.",
     "drift_hold": "최근 사진이 평가 사진과 달라져 변화 감지가 자동 합격을 보류했습니다.",
+    "drift_no_reference": "운영 모델에 변화 감지의 비교 기준이 없습니다.",
+    "drift_calculation_failed": "변화 감지가 최근 사진을 확인하지 못했습니다.",
+    "stop_unconfirmed": "변화 감지가 찾은 변화를 자동 합격 보류로 저장하는 중입니다.",
+    "drift_collecting": "변화 감지가 최근 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중입니다.",
     "model_not_designated": "운영 모델이 아닙니다.",
 }
 # A model that never derives a pass cutoff: what would open the pass, by ``classification_gate.cutoff_remedy``.
@@ -559,12 +563,19 @@ def stored_line(criterion, *, counted=True):
     return line + need + (f" · {why}" if why else "")
 
 
-def exception_rows(policy, criterion, person):
+def reason_word(criterion):
+    """What the reason of a pass criterion is: a criterion that holds the automatic pass gives no exception."""
+    return "보류 사유" if (criterion or {}).get("rule") == "held" else "예외 사유"
+
+
+def exception_rows(policy, criterion, person, held=()):
+    """``held``: the reasons of a hold that the page has named already."""
     rows = []
     override = policy.get("autoOkOverride") or {}
-    reason = override.get("writtenReason") or override.get("reason") or (criterion or {}).get("reason")
-    if reason:
+    if reason := override.get("writtenReason") or override.get("reason"):
         rows.append(["예외 사유", reason])
+    elif (reason := (criterion or {}).get("reason")) and reason not in held:
+        rows.append([reason_word(criterion), reason])
     if override.get("actor"):
         rows.append(["예외 승인자", person(override.get("actor"))])
     return rows
@@ -1024,6 +1035,11 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         target = evidence.get("missRateTarget")
         if evidence["independentDefects"] == 0:
             line = "확인한 불량 부품 0개 · 놓친 불량 미측정"
+        elif evidence.get("missedRecords") is not None:
+            missed = evidence["missedRecords"] + (evidence.get("missedRecordsOfOtherRules") or 0)
+            line = f"막은 불량 부품 {evidence.get('caughtParts') or 0:,}개 · 놓친 불량 검사 기록 {missed:,}건"
+            if unknown := evidence.get("missUnknownRecords"):
+                line += f" · 놓쳤는지 확인할 수 없는 기록 {unknown:,}건"
         elif evidence.get("independentMisses") is None:
             line = f"확인한 불량 부품 {evidence['independentDefects']:,}개 · 놓친 불량 기록 없음"
         else:
@@ -1042,7 +1058,8 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
                               evidence.get("reentryEvidence") or policy.get("reentryEvidence"))
                or ("저장 평가 기준을 충족하지 못했습니다." if (criterion or {}).get("rule") == "held" else "근거가 부족합니다."))
         basis.append(["보류 사유", why])
-    basis.extend(exception_rows(policy, criterion if active else None, person))
+    basis.extend(exception_rows(policy, criterion if active else None, person,
+                                [value for name, value in basis if name == "보류 사유"]))
     bars = [verdict_bar("양품 사진", [r["verdict"] for r in goods], False),
             verdict_bar("불량 사진", [r["verdict"] for r in defects], True, limited=limited)]
     if defects or goods:

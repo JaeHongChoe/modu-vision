@@ -36,6 +36,25 @@ async function shot(page: Page, name: string) {
   });
 }
 
+/**
+ * 양품 이름표를 되돌린다. 그동안 불량이던 사진 가운데 모델이 양품으로 본 것이 있으면 서버가 수를 확인하게 한다.
+ * 몇 장인지는 짧은 학습마다 다르므로, 화면의 확인 단추처럼 서버가 말한 수를 그대로 보내고 그 수를 돌려준다.
+ */
+async function normalLabelBack(id: string, normalLabel: string) {
+  const path = `/projects/${id}`;
+  const send = async (more: object) =>
+    call<{ code?: string; details?: { unsettledMisses: number } }>(path, {
+      method: 'PATCH',
+      json: { normalLabel, ...more },
+      headers: { 'If-Match': (await call(path)).headers.get('etag')! },
+    });
+  let answer = await send({});
+  const kept = answer.body.details?.unsettledMisses ?? 0;
+  if (answer.body.code === 'good_label_waiting') answer = await send({ unsettledMisses: kept });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+  return kept;
+}
+
 const stage = (page: Page) => page.getByTestId('region-stage');
 
 async function drag(page: Page, from: [number, number], to: [number, number]) {
@@ -495,7 +514,7 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await expect(revised.getByTestId('package-contract')).toContainText(
     '판 1 · 양품 이름표 변경 후 재평가 필요',
   );
-  await api(`/projects/${id}`, { normalLabel: '정상' }, 'PATCH');
+  const kept = await normalLabelBack(id, '정상');
   // 양품 기준을 되돌려도 영역 평가 이후의 변경 기록이 남습니다.
   await revised.goto(`/p/${id}/result`);
   await expect(decisions.locator('[data-figure="use"]')).toContainText(
@@ -511,9 +530,14 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await exported.reload();
   await expect(exported.locator('.rg-side')).toContainText('현재 기준으로 다시 평가하십시오.');
   await exported.getByRole('button', { name: '운영 모델 다시 평가' }).click();
-  await expect(exported.locator('.rg-side')).toContainText(`놓친 불량 ${measurement!.missed}장`, {
+  await expect(exported.locator('.rg-side')).toContainText('현재 영역에서 다시 평가한 시험 사진', {
     timeout: 60000,
   });
+  // 되돌릴 때 확정한 사진은 확인이 끝날 때까지 불량으로 센다. 그런 사진이 없으면 수는 처음과 같다.
+  const repeated = (await api<RegionState>(`/projects/${id}/inspection-region`)).activeModel!
+    .latestEvaluation;
+  await expect(exported.locator('.rg-side')).toContainText(`놓친 불량 ${repeated!.missed}장`);
+  if (!kept) expect(repeated!.missed).toBe(measurement!.missed);
   await exported.close();
 
   // 편집하지 않은 창과 수정 중인 창이 동시에 열린 상태

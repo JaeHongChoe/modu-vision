@@ -13,7 +13,8 @@ const SIZES = [
 ];
 const PART = '사진의 일부만 보았습니다. N으로 다음 부분을 보거나 0으로 전체 사진을 보십시오.';
 const ORIGINAL = '원본을 보지 못했습니다. ‘다시 받기’를 누르면 원본을 다시 받습니다.';
-const AGAIN = '그래도 양품이 확실할 때만 ‘합격으로 확정’(P)을 한 번 더 누르십시오.';
+const AGAIN =
+  '그래도 양품이 확실할 때만 Enter 키를 누르거나 ‘합격으로 확정’ 단추를 한 번 더 누르십시오.';
 const UNSEEN = '이 프로젝트의 가장 작은 불량은 이 크기에서 보이지 않습니다. 확대하여 확인하십시오.';
 const REDUCED = /^사진이 화면에 맞게 \d+(\.\d)?%로 줄어 보입니다\. 작은 불량은 확대해야 보입니다\./;
 
@@ -283,7 +284,7 @@ for (const size of SIZES)
       await expect(armed(page)).not.toContainText('원본을 보지 못했습니다');
       await page.waitForTimeout(500);
       await nothing(page, run, 'corner.png');
-      await page.keyboard.press('p');
+      await page.keyboard.press('Enter');
       const seen = await recorded(run, 'corner.png', 'OK');
       expect(seen).toMatchObject({
         ...window,
@@ -336,7 +337,7 @@ for (const size of SIZES)
       await expect(armed(page)).not.toContainText('사진의 일부만');
       await page.waitForTimeout(500);
       await nothing(page, run, 'lost.png');
-      await page.keyboard.press('p');
+      await page.keyboard.press('Enter');
       const seen = await recorded(run, 'lost.png', 'OK');
       expect(seen.originalNotSeen).toBe('not-loaded');
       expect(seen.reasons).toContain('original');
@@ -386,7 +387,7 @@ for (const size of SIZES)
       expect((await armed(page).innerText()).match(/한 번 더 누르십시오/g)).toHaveLength(1);
       await page.waitForTimeout(500);
       await nothing(page, run, 'both.png');
-      await page.keyboard.press('p');
+      await page.keyboard.press('Enter');
       const seen = await recorded(run, 'both.png', 'OK');
       expect(seen.reasons).toEqual(expect.arrayContaining(['part', 'original']));
     });
@@ -518,7 +519,7 @@ for (const [what, sizes, between] of MOVES)
         await page.waitForTimeout(800);
         const before = await name.innerText();
         await between(page, n);
-        await page.keyboard.press('p');
+        await page.keyboard.press('Enter');
         await page.waitForTimeout(500);
         left -= 1;
         if ((await name.count()) && (await name.innerText()) === before) continue;
@@ -640,7 +641,7 @@ async function passed(page: Page, run: Run, name: string, absent: string[]) {
   for (const text of absent) expect(said).not.toContain(text);
   expect(said).not.toContain(AGAIN);
   await nothing(page, run, name);
-  await page.keyboard.press('p');
+  await page.keyboard.press('Enter');
   return ['judgement'];
 }
 
@@ -660,7 +661,7 @@ test('라인 확인: 일부만 보았으면 늘 묻는 안내에 그 사유를 �
   await expect(armed(page)).toContainText(PART);
   await expect(armed(page)).toContainText('라인 재검은 모델의 판단을 표시하지 않으므로');
   await page.waitForTimeout(500);
-  await page.keyboard.press('p');
+  await page.keyboard.press('Enter');
   await expect(page.locator('.decide-status')).toContainText('합격으로 확정했습니다.');
   const { items } = await api<{ items: { overrideHistory: Record<string, unknown>[] }[] }>(
     `/projects/${id}/decisions`,

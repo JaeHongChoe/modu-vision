@@ -10,6 +10,7 @@ import {
   useDescribeModel,
   usePassTargets,
   useRemoveDuplicates,
+  useResolveWrongPhoto,
   useSaveFieldSettings,
   useStartInspection,
 } from './hooks';
@@ -77,6 +78,7 @@ const cases = [
   ['useSaveFieldSettings', useSaveFieldSettings, {}, 'fieldSettings', 'awaitError'],
   ['useDescribeModel', useDescribeModel, {}, 'models'],
   ['useRemoveDuplicates', useRemoveDuplicates, {}, 'dataset', 'error'],
+  ['useResolveWrongPhoto 거절', useResolveWrongPhoto, {}, 'results', 'inline'],
   ['useSetAlertMail', useSetAlertMail, {}, 'alertMail', 'error'],
   ['useSetEnhancementRecipe', useSetEnhancementRecipe, null, 'enhancementRecipe', 'inline'],
   ['useReleaseReservation', useReleaseReservation, {}, 'serverQueue'],
@@ -151,7 +153,10 @@ describe.each([false, true])('새로 읽기 전 알림 (화면 닫음 %s)', (gon
         return settled;
       });
 
-      const error = new ApiError('inspection_policy_changed', '변경');
+      const error = new ApiError(
+        name.startsWith('useResolveWrongPhoto') ? 'revision_conflict' : 'inspection_policy_changed',
+        '변경',
+      );
       const refused = mode === 'error' || mode === 'inline' || mode === 'awaitError';
       const saved = vi.fn();
       const failed = vi.fn();

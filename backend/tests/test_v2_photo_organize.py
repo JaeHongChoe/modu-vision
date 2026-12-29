@@ -455,3 +455,60 @@ def test_today_queue_includes_projects_beyond_the_first_page_and_isolates_errors
         assert data["otherProjects"][first][0]["group"]["total"] == 5
         assert set(data["otherProjects"]) == {*existing, first, *empty, latest} - {anchor}
         assert all(data["otherProjects"][pid] == [] for pid in empty)
+
+
+def test_overwrite_checks_values_even_when_the_number_is_unchanged(server, project):
+    _, api = server
+    ids = search(api, project)["ids"][:2]
+    selection = dict(ids=ids)
+    def preview():
+        return api.post(base(project) + "/photo-organize/summary",
+                        json=dict(selection=selection, proposed=dict(camera="new", lot=None))).json()
+    def save(view, status):
+        apply(api, project, selection, expect=status, expectedInfo=view["infoRevisions"],
+              expectedOverwritten=view["overwritten"], addTags=["edited"],
+              camera=dict(mode="set", value="new"), lot=dict(mode="clear"))
+    apply(api, project, dict(ids=ids[:1]), camera=dict(mode="set", value="one"), lot=dict(mode="set", value="x"))
+    seen = preview()
+    assert seen["overwritten"] == 1
+    apply(api, project, dict(ids=ids[:1]), camera=dict(mode="set", value="two"))
+    save(seen, 409)
+    assert search(api, project, tags=["edited"])["matched"] == 0
+    assert search(api, project, camera="two")["matched"] == 1
+    save(preview(), 200)
+    assert search(api, project, camera="new")["matched"] == 2
+
+
+def test_csv_preview_binds_old_values_and_matched_photos(server, project):
+    _, api = server
+    text = "파일,카메라\nOK-0.png,new\nOK-1.png,new\n"
+    def preview():
+        return csv_upload(api, project, text).json()["previewToken"]
+    def save(token):
+        return csv_upload(api, project, text, True, token=token)
+    old = preview()
+    pid = by_name(api, project)["OK-0.png"]["id"]
+    apply(api, project, dict(ids=[pid]), camera=dict(mode="set", value="other"))
+    assert save(old).status_code == 409 and search(api, project, camera="new")["matched"] == 0
+    fresh = preview()
+    api.post(base(project) + "/photos/exclude", json=dict(ids=[pid])).raise_for_status()
+    assert save(fresh).status_code == 409 and search(api, project, camera="new")["matched"] == 0
+    assert save(preview()).json()["matchedPhotos"] == 1
+
+
+def test_single_label_conflict_returns_the_current_photo_revision(server, project):
+    from backend.assistant.photo_edits import checked_labels
+    _, api = server
+    original = by_name(api, project)["OK-0.png"]
+    path = base(project) + "/photos/" + original["id"]
+
+    def correction(photo):
+        return checked_labels([dict(tool="list_photos", result=dict(items=[photo]))],
+                              "patch_photo", photo["id"], dict(label=None))
+
+    api.patch(path, json=dict(label="NG", revision=original["revision"])).raise_for_status()
+    refused = api.patch(path, json=correction(original))
+    current = by_name(api, project)["OK-0.png"]
+    assert refused.status_code == 409 and current["label"] == "NG"
+    assert refused.json()["details"] == dict(label="NG", revision=current["revision"])
+    assert api.patch(path, json=correction(current)).json()["photo"]["label"] is None

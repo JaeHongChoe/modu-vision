@@ -222,9 +222,9 @@ def summarize(project, actor=None):
         state["jobs"] = dict((jid, json.loads(body)) for jid, body in db.execute("select id, body from jobs"))
     archives = state.get("archivedInspections", {})
     required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")})
-    from . import carried
+    from . import held_now
 
-    runs, names, passes = [], {}, carried.held_passes(project, state)
+    runs, names, passes = [], {}, held_now.read(project, state)
     for root in inspection.home(project).glob("[!.]*"):
         if ((root.name in archives and root.name not in required)
                 or root.is_symlink() or not store.run_file(root)):

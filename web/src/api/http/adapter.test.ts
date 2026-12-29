@@ -977,3 +977,12 @@ it('나중에 프로젝트를 다시 읽어도 허용을 요청한 창에서 확
   expect(new Headers(call.headers).get('if-match')).toBe(shown);
   expect(call.body).toEqual(input);
 });
+
+it('잘못 분류한 사진을 볼 때 사진 판 번호가 없으면 수정 요청을 보내지 않는다', async () => {
+  const s = fakeServer(() => ({}));
+  const api = createHttpApi({ fetch: s.fetchImpl });
+  await expect(
+    api.resolveWrongPhoto('p', 'f', 'relabel', { label: '흠', revision: Number.NaN }),
+  ).rejects.toMatchObject({ code: 'revision_required' });
+  expect(s.calls).toHaveLength(0);
+});

@@ -8,6 +8,7 @@ from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
 from backend.api.v2 import field_tally
 from backend.api.v2.history_entries import timed
+from backend.tests.drift_seed import WATCH_OFF
 
 
 @pytest.fixture
@@ -51,6 +52,8 @@ def say(item, verdict, at, revision=None):
     entry = dict(pid=item.get("rowId", 1), event="decision", previous=None, decision=verdict, actor="first", at=at)
     while revision and len(history) < revision - 1:
         history.append(dict(entry, event="undo", revision=len(history) + 1, decision=None))
+    if verdict is None and history and history[-1]["decision"]:   # the person takes their last decision back
+        entry.update(event="undo", previous=history[-1]["decision"], act=dict(kind="undo", target=len(history)))
     history.append(dict(entry, revision=len(history) + 1))
     if item.get("source") == "api":   # an entry of a line record names no photo, and a decision has no ``event``
         history[:] = [{key: value for key, value in entry.items() if key != "pid" and value != "decision"} for entry in history]
@@ -74,7 +77,7 @@ def test_a_stored_exception_waives_nothing_not_even_the_saved_evaluation_minimum
     from backend.api.v2 import designation
 
     release = dict(modelId="m", enabled=True, reason="저장 평가 확인", ruleRevision=0)
-    state = dict(photoLabels=[], activeModelId="m", autoPassMinimumDefects=40, autoPassException=release)
+    state = dict(photoLabels=[], activeModelId="m", autoPassMinimumDefects=40, autoPassException=release, **WATCH_OFF)
     stored = dict(split="test", defects=35, missed=0, missedLocations=0)
     facts = dict(threshold=.6, dense=True, reason="miss_bound_exceeded", missRateUpper95=None)
     cfg = evidence.configuration("m", facts, state)
@@ -84,7 +87,7 @@ def test_a_stored_exception_waives_nothing_not_even_the_saved_evaluation_minimum
     # restore the authority the old recipe gave a stored-evaluation exception.
     legacy = dict(cfg, managerException=release, override=dict(release, reason="miss_bound_exceeded",
                   threshold=.6, independentMisses=0, independentDefects=0, missRateTarget=.05))
-    for item in (cfg, legacy, evidence.current_controls(legacy, state, enforce_designation=True)):
+    for item in (cfg, legacy, evidence.current_controls(legacy, state, enforce_designation=True, stream="run")):
         for defects in (0, 96):
             gate = evidence.permission(item, dict(evidence.empty(), caught=defects))
             assert gate["reviewAllNormal"] and not gate["autoOkOverride"] and not gate["verified"]
@@ -457,7 +460,7 @@ def test_good_only_modes_and_unsampled_miss(tmp_path):
     cfg = config(n=0, onlyGoodCalibration=True)
     assert evidence.permission(cfg, evidence.empty())["reviewAllNormal"]
     # The starting mode does not open the gate either: only evidence does.
-    cfg = evidence.current_controls(cfg, {"goodOnlyStartingMode": "pass_while_unverified"})
+    cfg = evidence.current_controls(cfg, {"goodOnlyStartingMode": "pass_while_unverified"}, stream="run")
     assert evidence.permission(cfg, evidence.empty())["reviewAllNormal"]
     with ledger.connection(tmp_path) as db:
         cfg = opened(db, onlyGoodCalibration=True)
@@ -465,7 +468,7 @@ def test_good_only_modes_and_unsampled_miss(tmp_path):
         assert row["fieldAssignment"]["automaticPass"]
         confirm(db, row, "NG")
         s = evidence.read(db, cfg["key"])
-        assert s["unsampledConfirmations"] == 1 and not s["missed"]
+        assert s["unsampledConfirmations"] == 1 and s["missed"] == 1
         assert evidence.permission(cfg,s)["reviewAllNormal"]
         notice = json.loads(db.execute("select body from mes.field_notices order by id desc limit 1").fetchone()[0])
         # The "passing while unverified" start no longer exists, so the notice never claims it.
@@ -709,7 +712,7 @@ def test_tighter_target_refreshes_stored_policy_and_preserves_passes(tmp_path, f
     assert evidence.change_target(project, {"missRateTarget": .02}) == ["old"]
     with ledger.connection(field_dir) as db:
         recorded = json.loads(db.execute("select gate from mes.field_policy").fetchone()[0])
-        tightened = evidence.current_controls(cfg, {"missRateTarget": .02})
+        tightened = evidence.current_controls(cfg, {"missRateTarget": .02}, stream="run")
         assert recorded == evidence.permission(tightened, evidence.summarize(evidence.assignments(db, cfg["key"])))
         assert inspect(db, tightened, "remaining", passed=True)["fieldAssignment"]["suspended"]
 
@@ -796,7 +799,8 @@ def test_area_or_threshold_change_does_not_reset_stops(tmp_path, monkeypatch):
         assert evidence.stop_notice(db, "m", .05, "confirmed_pass_miss")["decisionId"] == row["decisionId"]
         assert gate(other)["reviewAllNormal"] and not gate(other)["autoOkOverride"]
         assert gate(unrelated)["reason"] != "confirmed_pass_miss"
-        assert (gate(other)["independentMisses"], gate(other)["independentDefects"]) == (0, 97)
+        # The miss weighs on this rule's own bound too: it would have passed the photo as well.
+        assert (gate(other)["independentMisses"], gate(other)["independentDefects"]) == (1, 98)
         legacy = dict(other, managerException=None, override=dict(enabled=True, modelId="m",
             threshold=.9, reason="miss_bound_exceeded", independentDefects=0,
             independentMisses=0, missRateTarget=.05))
@@ -818,7 +822,7 @@ def test_unsampled_miss_stops_even_a_previously_verified_model(tmp_path):
         assert out["fieldAssignment"]["automaticPass"]
         confirm(db, out, "NG")
         data = evidence.read(db, cfg["key"])
-        assert data["observedPassMiss"] and not data["missed"]
+        assert data["observedPassMiss"] and data["missed"] == 1   # every miss is in the bound, sampled or not
         gate = evidence.permission(cfg, data)
         assert gate["reviewAllNormal"] and not gate["verified"]
         assert gate["reason"] == "unmeasured_pass_miss"

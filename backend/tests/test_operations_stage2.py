@@ -109,7 +109,8 @@ def test_a_b_a_holds_real_intake_paths(server, monkeypatch, tmp_path, source):
         monkeypatch.setattr(line_inference, "evaluate", lambda *args: dict(
             fieldScoreValid=True, fieldPhotoScore=.1, wouldPass=True, modelVerdict="OK", verdict="합격",
             policy=dict(fieldConfig=cfg), reasons=[]))
-        decision = line_inference.infer(pid, "a", request, UploadFile(BytesIO(png()), filename="a.png"), 1)
+        # The first opening of the key store writes its tables, which takes over a second on a busy disk.
+        decision = line_inference.infer(pid, "a", request, UploadFile(BytesIO(png()), filename="a.png"), 30)
         assert decision["verdict"] == "재검"
     else:
         inbox = tmp_path / "inbox"
@@ -137,6 +138,7 @@ def test_a_b_a_holds_real_intake_paths(server, monkeypatch, tmp_path, source):
 
         monkeypatch.setattr(inspection.registry, "registered", registered)
         monkeypatch.setattr(inspection.registry, "registry", registry)
+        monkeypatch.setattr(inspection.registry, "folder_id", lambda *_: None)
         monkeypatch.setattr(decision_records, "run_record", record)
         endpoint = "folder" if source == "folder" else "watch"
         body = {"folder": "input"}
@@ -849,6 +851,7 @@ def test_automatic_alert_readmission_respects_interval_and_first_failure(tmp_pat
 
 def test_line_publication_checks_the_current_stored_evaluation_minimum(server, monkeypatch):
     from backend.api.v2 import carried, decision_records, line_inference, store
+    from backend.tests.drift_seed import WATCH_OFF
     from backend.tests.test_api_v2 import create
     from backend.tests.test_operating_model import _project
 
@@ -859,12 +862,13 @@ def test_line_publication_checks_the_current_stored_evaluation_minimum(server, m
         # A missing model record independently holds a pass. This case varies only the evidence.
         store.add_job(state, "current", "training", last_state="done")
         state["activeModelId"] = "current"
+        state.update(WATCH_OFF)
     current_facts = {"split": "test", "defects": 30, "missed": 0}
     monkeypatch.setattr(line_inference.designation, "stored_pass_facts", lambda *_: current_facts)
     monkeypatch.setattr(decision_records, "save", lambda *_: None)
 
     def publish():
-        item = {"modelId": "current", "verdict": "합격",
+        item = {"modelId": "current", "verdict": "합격", "reasons": ["OK"],
                 "policy": {"passCriterion": {"rule": "stored_evaluation", "facts": {"split": "test", "defects": 30, "missed": 0}}}}
         line_inference.record_line(project, item,
                                    region_revision=None, wait_limit=None, deadline=None, answering=False)

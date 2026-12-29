@@ -54,7 +54,7 @@ async function pass(page: Page) {
   await confirmKey(page, 'p');
   if ((await number(page).innerText()) === no && (await page.locator('.decide-armed').count())) {
     await expect(page.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();
-    await confirmKey(page, 'p');
+    await confirmKey(page, 'Enter');
   }
   await expect(line(page)).toContainText(`${no} · 합격으로 확정`);
   await expect(number(page)).not.toHaveText(no);
@@ -390,7 +390,7 @@ for (const size of SIZES)
         await confirmKey(page, 'p');
         await expect(page.locator('.decide-armed')).toBeVisible();
         await expect(passed).toBeEnabled();
-        await page.keyboard.press('p');
+        await page.keyboard.press('Enter');
         await expect(line(page)).toContainText(`${no} · 합격으로 기록했습니다`);
         return no;
       };

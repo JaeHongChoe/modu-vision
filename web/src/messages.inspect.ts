@@ -6,6 +6,15 @@ import { num } from './domain/num';
 import { particle } from './domain/josa';
 import type { KeyRow } from './messages.editor';
 
+/** 합격을 기록하는 단추의 이름 (두 사람 확인은 이름이 다르다) */
+export const PASS_BUTTON = '합격으로 확정';
+/**
+ * 한 번 더 확인하는 합격을 기록하는 말. 합격 키와 다른 키(Enter)로만 확정한다: 박자를 타고 같은 키를 두 번 누른 것은
+ * 다시 본 것이 아니다. 단추는 마우스·터치로 다시 누를 수 있다. button은 그 화면에서 합격을 기록하는 단추의 이름이다.
+ */
+export const passAgain = (button: string = PASS_BUTTON) =>
+  `양품이 확실할 때만 Enter 키를 누르거나 ‘${button}’ 단추를 한 번 더 누르십시오.`;
+
 /**
  * 재검은 언제나 현재 판정이 재검인 사진 전체의 수다. 그 가운데 첫 판정만 가리킬 때는 전체에서 떼어 낸 수임을 밝힌다
  * (나머지는 두 번째 사람의 확인만 남은 합격).
@@ -28,8 +37,8 @@ export const watchHistory = {
     normal
       ? `이 사진의 양품 이름표는 ‘${normal}’입니다. 마지막 구간과 다릅니다.`
       : '이 사진에 적용한 양품 이름표를 확인할 수 없습니다. 어떤 부품이 양품인지 프로젝트 담당자에게 확인한 뒤 사진을 보고 판정하십시오.',
-  passAgain: (key: string, button = '합격으로 확정') =>
-    `양품 이름표가 바뀐 검사입니다. 사진과 기준을 확인한 뒤 양품이 확실할 때만 ‘${button}’(${key})을 한 번 더 누르십시오.`,
+  passAgain: (button?: string) =>
+    `양품 이름표가 바뀐 검사입니다. 사진과 기준을 확인한 뒤 ${passAgain(button)}`,
   entireImage: '이 구간의 위치 검출 성능을 확인할 수 없습니다. 사진 전체를 확인하십시오.',
   suspended: '이 구간을 시작할 때 자동 불합격이 중지되어 있었습니다.',
   previousRules:

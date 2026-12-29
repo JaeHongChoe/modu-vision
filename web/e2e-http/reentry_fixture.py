@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timezone
 
 from backend.api.v2 import decision_records as ledger
-from backend.api.v2 import designation, field_evidence, inspection, store
+from backend.api.v2 import designation, drift_watch, field_evidence, inspection, store
 
 from .evaluation_charts_fixture import project_of
 
@@ -30,8 +30,8 @@ def record(project_dir, project_id, model):
             at = datetime.now(timezone.utc).isoformat()
             digest = f"{7100 + i:064x}"
             run = f"{7100 + i:032x}"
-            assignment = field_evidence.assign(db, field_evidence.current_controls(config, state), digest, run,
-                                               "run", None, False, would_pass, photo_score=.99 if would_pass else .4)
+            controls = field_evidence.current_controls(config, state, stream=drift_watch.ANY_INPUT)
+            assignment = field_evidence.assign(db, controls, digest, run, "run", None, False, would_pass, photo_score=.99 if would_pass else .4)
             item = dict(source="run", modelVersion=None, policy=None, policyVersion=None, regions=[],
                         decisionId=run + "-1", time=at, modelId=model, project=project_id, reasons=["reentry"],
                         photoHash=digest, runId=run, rowId=1, name=f"reentry-{i}.png", fieldAssignment=assignment,

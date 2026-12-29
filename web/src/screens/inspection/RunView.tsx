@@ -45,6 +45,7 @@ import { ProgressBar } from '../../components/ProgressBar';
 import { Pill } from '../../components/Tag';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { RejectElsewhere } from './HeldElsewhere';
 import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { SortIcon, VerdictShape, type ShapeTone } from '../../components/icons';
@@ -578,6 +579,7 @@ function Run({
           )}
           <RunRejectNotice run={run} />
           <Results
+            projectId={project.id}
             run={run}
             machine={machine}
             onMachine={(checked) => {
@@ -841,6 +843,7 @@ function Policy({
 /* ---------- 결과 목록 ---------- */
 
 function Results({
+  projectId,
   run,
   machine,
   onMachine,
@@ -861,6 +864,7 @@ function Results({
   rank,
   onOpen,
 }: {
+  projectId: string;
   anomaly: boolean;
   ranked: boolean;
   rank: (row: InspectionRow) => number | null;
@@ -1053,6 +1057,7 @@ function Results({
                 {pageRows.map((r) => (
                   <Row
                     key={r.id}
+                    projectId={projectId}
                     row={r}
                     periodLabel={period(r).label}
                     claim={run.reviewClaims?.[r.id]}
@@ -1098,6 +1103,7 @@ function Results({
 }
 
 function Row({
+  projectId,
   claim,
   sorting,
   trial,
@@ -1107,6 +1113,7 @@ function Row({
   score,
   onOpen,
 }: {
+  projectId: string;
   row: InspectionRow;
   periodLabel: string | null;
   claim?: 'mine' | 'other';
@@ -1187,6 +1194,7 @@ function Row({
           <RowReason row={row} />
         </span>
         <RecordedVerdict row={row} />
+        <RejectElsewhere projectId={projectId} row={row} />
         {decided === 'NG' && row.closureReason && (
           <details className="note-line">
             <summary>{RF.closure.reason}</summary>

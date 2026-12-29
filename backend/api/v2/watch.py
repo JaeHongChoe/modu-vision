@@ -105,13 +105,13 @@ WITHOUT_PHOTO = (REPLACED, REMOVED, STOPPED_WITHOUT_COPY, KEPT_UNUSED)
 SPOOL = ".spool"
 
 
-_COPY = {"restore_hold": "integer", "seen": "real", "spool": "text", "digest": "text", "linked": "integer", "cause": "text", "unread": "real"}
+_COPY = {"driftSeen": "text", "restore_hold": "integer", "seen": "real", "spool": "text", "digest": "text", "linked": "integer", "cause": "text", "unread": "real"}
 PUBLICATION_TABLES = {
     "watch_replaced": """create table watch_replaced(pid integer primary key, name text not null, received real,
                          replaced real not null, cause text)""",
     "watch_superseded": """create table watch_superseded(id integer primary key, name text not null, signature text,
                            seen real, spool text, digest text, linked integer, cause text, reason text not null,
-                           at real not null, unread real, restore_hold integer)""",
+                           at real not null, unread real, restore_hold integer, driftSeen text)""",
 }
 PUBLICATION_COLUMNS = {"arrivals": {**_COPY, "mark": "text", "returned": "integer", "absent": "integer",
                                     "access": "text"},
@@ -122,6 +122,7 @@ def _ensure_publications(db):
     """``arrivals.done``: 0 waits, 1 is finished, 2 waits for a marker that was taken back. ``seen``: when the
     publication was first noted. ``spool``, ``digest``, ``linked``, ``cause``: its secured
     copy, or why there is none. ``unread``: when reading that copy first failed (``_waited_out``).
+    ``driftSeen``: what the drift holds were at the look before the one that found the photo (``scan``).
     ``mark``: the completion mark under which the bytes were last compared (``marked``),
     null while there is none. ``returned``: the photo was admitted before, its mark came back and its bytes could not be
     read then. ``absent``: a complete scan did not find the file any more; it is compared by content when it is there
@@ -221,10 +222,10 @@ def unrecorded(db, options):
 
 def _supersede(db, name, row, reason, now, quiet):
     """The photo of ``row`` is no longer in the folder. It keeps its own place in the queue, with or without a copy."""
-    db.execute("""insert into watch_superseded(name,signature,seen,spool,digest,linked,cause,reason,at,unread,restore_hold)
-                  values(?,?,?,?,?,?,?,?,?,?,?)""",
+    db.execute("""insert into watch_superseded(name,signature,seen,spool,digest,linked,cause,reason,at,unread,restore_hold,driftSeen)
+                  values(?,?,?,?,?,?,?,?,?,?,?,?)""",
                (name, row["signature"], _waiting_since(row, quiet), row["spool"], row["digest"], row["linked"],
-                row["cause"], reason, now, row["unread"], row["restore_hold"]))
+                row["cause"], reason, now, row["unread"], row["restore_hold"], row["driftSeen"]))
     db.execute("update arrivals set done=1,signature='',spool=null,returned=null,unread=null where name=?", (name,))
 
 
@@ -325,7 +326,7 @@ def clean_spool(root, db=None):
         log.warning("The kept copies of the inspection %s could not be tidied: %s", root.name, type(exc).__name__)
 
 
-def _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, before_commit, *, without_copy=False):
+def _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, before_commit, *, without_copy=False, taken_in_hold=None):
     """Inspect every secured publication that another one replaced, oldest first; record the others as not inspected.
     One whose copy cannot be read at the moment waits for the next round and holds up none behind it (``_waited_out``).
 
@@ -356,7 +357,8 @@ def _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, before_
                     continue
         if photo is not None:
             try:
-                _admit(root, db, row["name"], photo.data, photo.digest, failure, row["seen"], now, record_skip, row, before_commit)
+                _admit(root, db, row["name"], photo.data, photo.digest, failure, row["seen"], now, record_skip, row, before_commit,
+                       taken_in_hold=taken_in_hold)
             except OSError as exc:
                 db.rollback()
                 if not without_copy:
@@ -368,7 +370,8 @@ def _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, before_
             if reason != STOPPED_WITHOUT_COPY:
                 result["replacedAt"] = row["at"]
             pid = _new_photo(root, db, row["name"], json.dumps(result))
-            db.execute("insert into snapshots(pid,digest,receivedAt) values(?,null,?)", (pid, row["seen"]))
+            db.execute("insert into snapshots(pid,digest,receivedAt,driftSeen) values(?,null,?,?)",
+                       (pid, row["seen"], _came(row, taken_in_hold)))
             _register_hold(root, db, row, pid)
             if reason != STOPPED_WITHOUT_COPY:
                 db.execute("insert into watch_replaced(pid,name,received,replaced,cause) values(?,?,?,?,?)",
@@ -388,6 +391,7 @@ def admit_stopped(root, db, options, byte_limit, record_skip, *, without_copy=Fa
     in the folder, belongs to no inspection yet and keeps its waiting row. One that was quiet and could not be read was
     received."""
     ensure_activity(db)
+    ensure_seen(db)
     _ensure_frames(db)
     _ensure_publications(db)
     now = time.time()
@@ -396,6 +400,14 @@ def admit_stopped(root, db, options, byte_limit, record_skip, *, without_copy=Fa
             _supersede(db, row["name"], row, STOPPED_WITHOUT_COPY, now, options["quietSeconds"])
     db.commit()
     _admit_superseded(root, db, now, byte_limit, None, record_skip, lambda db: None, without_copy=without_copy)
+
+
+def _came(row, taken_in_hold):
+    """What the drift holds were when the photo of this waiting row came, as ``snapshots`` keeps it. ``null``: not known, or
+    the photo was taken in a hold and delivered after it."""
+    if taken_in_hold is not None and row["signature"] and taken_in_hold(json.loads(row["signature"])[3] / 1e9):
+        return "null"
+    return row["driftSeen"] or "null"
 
 
 def _new_photo(root, db, name, result):
@@ -432,7 +444,7 @@ def _with_ledger(db):
     return any(row[1] == "mes" for row in db.execute("pragma database_list"))
 
 
-def _admit(root, db, name, data, digest, failure, seen, now, record_skip, row, before_commit, *, kept=None):
+def _admit(root, db, name, data, digest, failure, seen, now, record_skip, row, before_commit, *, kept=None, taken_in_hold=None):
     """One received photo, waiting for its inspection. The caller commits it together with its arrival. ``kept``: the
     copy that gave no photo, by its name in the folder of the copies (``KEPT_UNUSED``)."""
     if not _frame(root, db, name, digest, seen, now, record_skip):
@@ -446,7 +458,8 @@ def _admit(root, db, name, data, digest, failure, seen, now, record_skip, row, b
             except OSError:
                 (root / str(pid)).unlink(missing_ok=True)  # not a part of it: the number is free again
                 raise
-        db.execute("insert into snapshots(pid,digest,receivedAt) values(?,?,?)", (pid, digest, seen))
+        db.execute("insert into snapshots(pid,digest,receivedAt,driftSeen) values(?,?,?,?)",
+                   (pid, digest, seen, _came(row, taken_in_hold)))
         _register_hold(root, db, row, pid)
     if data is not None:
         db.execute("update input_activity set last_photo=?", (now,))
@@ -540,6 +553,20 @@ def _unless_paused(db):
         raise Paused
 
 
+def ensure_seen(db):
+    """What the drift holds were at the last complete look at the folder (``name`` ""). For a file that is
+    found and not yet taken in it stands in its waiting row (``_ensure_publications``)."""
+    if "driftSeen" not in {column[1] for column in db.execute("pragma table_info(snapshots)")}:
+        db.execute("alter table snapshots add column driftSeen text")
+    db.execute("create table if not exists arrival_seen(name text primary key, body text)")
+    db.commit()
+
+
+def _arrival_seen(db, name):
+    row = db.execute("select body from arrival_seen where name=?", (name,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
 def marked(fd, name, info):
     """Which mark says that this photo is complete, or None. A mark that was made again is another one."""
     for marker in (name + ".ready", BATCH_MARK):
@@ -572,7 +599,7 @@ def _record_waiting(db, count):
 
 
 def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_admit=None, record_skip=None,
-         check=None, lying=0):
+         check=None, lying=0, arrival=None, first=None, taken_in_hold=None):
     """Look through the folder once and note what is there.
 
     THE RULE. Every photo that a complete scan saw in the folder ends as exactly one of
@@ -596,10 +623,16 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
     Outside the rule stay a file that came and went between two scans, one that was written again in place under the
     rename method, and two unreadable files in a row that differ in nothing but their permissions.
 
-    ``check`` refuses an open folder that must not be read, whatever is mounted below the input."""
+    ``check`` refuses an open folder that must not be read, whatever is mounted below the input.
+
+    ``arrival``: what the drift holds are, read before this call (``drift_watch.arrival``). A photo found now can have come at
+    any moment since the last complete look, so its own arrival is what that look read (``first``, the start of the watch,
+    before any look). It stands in the row of the photo and goes with it (``driftSeen``). ``taken_in_hold(modified)`` marks a
+    photo of a hold that was delivered after it."""
     released = []
     try:
-        _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, record_skip, check, lying, released)
+        _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, record_skip, check, lying, released,
+              arrival, first, taken_in_hold)
     except Paused:
         # These photos were committed before the pause. Their links are already gone.
         _released(db, released)
@@ -612,8 +645,12 @@ def _released(db, released):
         db.commit()
 
 
-def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, record_skip, check, lying, released):
+def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, record_skip, check, lying, released,
+          arrival, first, taken_in_hold):
     ensure_activity(db)
+    ensure_seen(db)
+    last = _arrival_seen(db, "")
+    before = last or first   # a file found now came at some moment since that look
     _ensure_frames(db)
     _ensure_publications(db)
     now = time.time()
@@ -702,7 +739,8 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
         if may_admit is not None and not may_admit():
             held = True
             return
-        _admit(root, db, relative, data, digest, failure, _waiting_since(row, quiet), now, record_skip, row, _unless_paused, kept=kept)
+        _admit(root, db, relative, data, digest, failure, _waiting_since(row, quiet), now, record_skip, row, _unless_paused, kept=kept,
+               taken_in_hold=taken_in_hold)
         db.execute("update arrivals set done=1,previous_digest=?,spool=null,returned=null,unread=null where name=?",
                    (digest, relative))
         _unless_paused(db)
@@ -712,7 +750,7 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
         else:
             discard()
 
-    _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, _unless_paused)
+    _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, _unless_paused, taken_in_hold=taken_in_hold)
     for directory, _, names, fd in os.fwalk(folder, follow_symlinks=False, onerror=scan_error, dir_fd=dir_fd):
         if check is not None:
             check(fd)
@@ -819,9 +857,11 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
                 spool, digest, linked, cause = kept or (None, None, None, None)
                 db.execute("""insert or replace into
                               arrivals(name,signature,due,attempts,done,previous_digest,seen,spool,digest,linked,cause,
-                              mark,returned,access,restore_hold) values(?,?,?,0,0,?,?,?,?,?,?,?,?,?,?)""",
+                              mark,returned,access,restore_hold,driftSeen) values(?,?,?,0,0,?,?,?,?,?,?,?,?,?,?,?)""",
                            (relative, encoded, now + quiet, returned or (row["previous_digest"] if row else None), seen,
-                            spool, digest, linked, cause, mark, returned and 1, access, 1 if hold else -floor))
+                            spool, digest, linked, cause, mark, returned and 1, access, 1 if hold else -floor,
+                            # A file still being written came when it was first found.
+                            row["driftSeen"] if row and not row["done"] else json.dumps(before)))
                 try:
                     _unless_paused(db)
                 except Paused:
@@ -860,10 +900,14 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
                 db.execute("update arrivals set done=1,signature='' where name=?", (name,))
                 _unless_paused(db)
                 db.commit()
-    _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, _unless_paused)
+    _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, _unless_paused, taken_in_hold=taken_in_hold)
     if inspected:
         db.executemany("""update arrivals set signature=?,mark=?,access=?,absent=? where name=? and signature!=''""",
                        inspected)
+        _unless_paused(db)
+        db.commit()
+    if not incomplete and arrival and last != arrival:
+        db.execute("insert or replace into arrival_seen(name,body) values('',?)", (json.dumps(arrival),))
         _unless_paused(db)
         db.commit()
     _released(db, released)

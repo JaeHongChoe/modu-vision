@@ -1732,7 +1732,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     async resolveWrongPhoto(projectId, wrongIdValue, action, correction) {
       if (action !== 'relabel') throw notReady(M.soonNames.thisAction);
       // Saving the newest revision fetched on click would overwrite an edit made after the page was displayed.
-      if (!correction)
+      if (!correction || !Number.isSafeInteger(correction.revision))
         throw new ApiError('revision_required', friendlyMessage('revision_required', ''));
       await http.patch(`/projects/${projectId}/photos/${encodeURIComponent(wrongIdValue)}`, {
         ...correction,

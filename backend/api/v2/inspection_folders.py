@@ -740,6 +740,25 @@ def _kept(value):
     return {key: item[:limits.get(key, 4096)] if isinstance(item, str) else item for key, item in value.items()}
 
 
+def folder_id(db, name):
+    """The registration that has this name now. The name can go to another folder later; this id cannot."""
+    row = db.execute("select id from folders where name=?", (name,)).fetchone()
+    return row and row[0]
+
+
+def registrations(directory):
+    """Every change of a registration's name as ``(time, id, name)``, oldest first; None: removed. ``directory``: the
+    ``v2`` folder of a project. Read without creating or changing the registry."""
+    path = directory.resolve().parents[2] / "inspection-folders.sqlite"
+    if not path.is_file():
+        return []
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+        if not db.execute("select 1 from sqlite_master where name='audit'").fetchone():
+            return []
+        return [(at, identifier, (json.loads(current or "null") or {}).get("name")) for at, identifier, current in db.execute(
+            "select at,folder_id,current from audit where event in ('add','migrate','rename','remove') order by rowid")]
+
+
 def audit(db, actor, event, identifier, previous=None, current=None):
     if event != "refused":
         db.execute("update folder_version set revision=? where id=1", (uuid4().hex,))

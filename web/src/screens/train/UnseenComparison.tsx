@@ -178,7 +178,7 @@ function Offer({ projectId, models, view, operating, fallback }: Props) {
         onClick={() => {
           setStage('waiting');
           cancel.reset();
-          comparison.mutate({ models, revision: data.revision });
+          comparison.mutate({ models, revision: data.revision, runId: crypto.randomUUID() });
         }}
       >
         {title}으로 비교

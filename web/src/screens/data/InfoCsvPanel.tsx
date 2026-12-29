@@ -89,6 +89,7 @@ export function InfoCsvPanel({ projectId, onDone }: { projectId: string; onDone:
             <b>{M.csv.summary(preview.rows, preview.matched)}</b>{' '}
             {M.csv.photos(preview.matchedPhotos)}
           </p>
+          <p>이미 다른 값이 있는 사진 {preview.overwritten ?? 0}장</p>
           <p className="small muted">
             {M.csv.columnsFound(preview.columns.map((c) => M.csv.columnName[c] ?? c))}
           </p>

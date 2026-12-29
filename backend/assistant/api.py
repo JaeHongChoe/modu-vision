@@ -612,7 +612,7 @@ def install(app, core, data, origin):
                     raise own_page.refused_rule(exc.message) from None
                 if routes.loosens_pass_rule(project, state, changes):
                     raise own_page.looser_rule()
-                if pass_stops.line_passes_return(project, state, dict(state, review_threshold=changes["reviewThreshold"])):
+                if pass_stops.line_passes_return(project, state, store.copied(state, review_threshold=changes["reviewThreshold"])):
                     raise own_page.returning_passes()
 
         def changed_settings(project_id, body):

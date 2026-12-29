@@ -4,7 +4,7 @@ import json
 import pytest
 from PIL import Image
 
-from backend.api.v2 import designation, localization_gate, report_cover, routes, routing_forecast, store
+from backend.api.v2 import designation, drift_watch, localization_gate, report_cover, routes, routing_forecast, store
 from backend.engine import checkpoint_paths
 from backend.engine.getitune_detection import Detector
 from backend.tests.evaluation_record import measured_files
@@ -30,11 +30,14 @@ def stored(tmp_path, monkeypatch, task, result, state=STATE, **entry):
     folder.mkdir(exist_ok=True)
     monkeypatch.setattr(checkpoint_paths, "trusted_job_dir", lambda *_, **__: folder)
     receipt = measured_files(folder)
+    result = dict(result, readUpright=True)   # as every evaluation of this version says of the photos it measured
     monkeypatch.setattr(store, "job_entry", lambda *_: dict(kind="training", frozenResults=result, **receipt, **entry))
     monkeypatch.setattr(designation.inspection_region, "pass_context", lambda *_: {})
     from backend.api.v2 import exception_policy
     monkeypatch.setattr(exception_policy, "describe", lambda *_: {})
     project = dict(id="p", task=task, models_dir=str(tmp_path), project_dir=str(tmp_path))
+    # What the evaluation allows is asked here. The change watch holds a model without a comparison set by itself.
+    state = {**state, drift_watch.SETTINGS: dict(holdAt="off")}
     return designation.operating_criterion(project, state, "m")
 
 
@@ -96,7 +99,7 @@ def test_detection_and_classification_follow_the_same_rule(tmp_path, monkeypatch
     boxes = dict(split=split, usedForSelection=split == "val", defectivePhotos=60, photosWithMatchedDefect=60, totalPhotos=80,
                  passEvidence=dict(falsePasses=0), validationPolicy=dict(counts=dict(rejected=0, total=80)),
                  perClass={"pit": dict(found=60, missed=0, false=0)})
-    names = dict(classified(["OK", "NG"], [[20, 0], [0, 60]], split), usedForSelection=split == "val", readUpright=True)
+    names = dict(classified(["OK", "NG"], [[20, 0], [0, 60]], split), usedForSelection=split == "val")
     for task, result in (("detection", boxes), ("classification", names)):
         criterion = stored(tmp_path, monkeypatch, task, result)
         assert criterion["rule"] == rule, task
@@ -173,7 +176,7 @@ def test_a_detector_is_held_until_the_same_photos_are_measured_at_the_criterion_
     monkeypatch.setattr(store, "job_entry", lambda *_: dict(kind="training", frozenResults=result, **receipt))
 
     def at(cutoff):
-        state = dict(STATE, activeModelId="model", review_threshold=cutoff)
+        state = {**STATE, "activeModelId": "model", "review_threshold": cutoff, drift_watch.SETTINGS: dict(holdAt="off")}
         facts = designation.stored_pass_facts(project, state, "model")
         return designation.model_criterion(project, state, "model", facts)
     measured = at(None)

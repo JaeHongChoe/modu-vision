@@ -92,6 +92,22 @@ def init_project(project: dict, *, team_default_role: str = "viewer") -> None:
         state_file(project).write_text(json.dumps(dict(_empty_state(), teamDefaultRole=team_default_role)), encoding="utf-8")
 
 
+class State(dict):
+    """A project's settings as they were read, and the project's ``v2`` folder. Facts about the project that are kept
+    outside its settings are found through it (drift_gate); a plain copy does not have it and finds none."""
+    directory: Path | None = None
+
+    def extended(self, **more):
+        state = State(self, **more)
+        state.directory = self.directory
+        return state
+
+
+def copied(state, **more) -> State:
+    """The same settings with other values in some places, of the same project (``State``)."""
+    return state.extended(**more) if isinstance(state, State) else State(state, **more)
+
+
 def read_legacy(project: dict) -> dict:
     path = state_file(project)
     if not path.is_file():
@@ -108,7 +124,7 @@ def preview_state(project: dict) -> dict:
 
     with project_lock(project), arranged_connection(project) as db:
         state, _ = metadata(db)
-        return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
+        return state.extended(photos=records(db, "photos"), jobs=records(db, "jobs"))
 
 
 def read_state(project: dict) -> dict:
@@ -116,7 +132,7 @@ def read_state(project: dict) -> dict:
     with project_lock(project), connection(project) as db:
         state, _ = metadata(db)
         finish_partitions(db,project,state)
-        return dict(state, photos=records(db,"photos"), jobs=records(db,"jobs"))
+        return state.extended(photos=records(db,"photos"), jobs=records(db,"jobs"))
 
 
 def write_state(project: dict, state: dict) -> None:
@@ -145,9 +161,9 @@ def _next_state(project: dict) -> dict:
     with connection(project) as db:
         state, _ = metadata(db)
         if not state.get("partitionsPending"):
-            return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
+            return state.extended(photos=records(db, "photos"), jobs=records(db, "jobs"))
     # The copy counted its own writes. The change is stored over the revision that the catalogue has.
-    return dict(preview_state(project), stateRevision=state.get("stateRevision", 0))
+    return preview_state(project).extended(stateRevision=state.get("stateRevision", 0))
 
 
 @contextmanager
@@ -201,8 +217,8 @@ def photo_labels(counts):
 def without_photos(settings: dict, counts: dict) -> dict:
     """The state of a project from its settings and counts alone (``metadata``): every label of today, and no photo."""
     from .model_description import catalogue_labels
-    return dict(settings, photos={}, photoLabels=photo_labels(counts),
-                labels=[*dict.fromkeys([*catalogue_labels(settings), *(counts.get("labels") or {})])])
+    return copied(settings, photos={}, photoLabels=photo_labels(counts),
+                  labels=[*dict.fromkeys([*catalogue_labels(settings), *(counts.get("labels") or {})])])
 
 
 def all_labels(state: dict) -> List[str]:
@@ -656,4 +672,4 @@ def snapshot_state(project):
     with photo_pages.connection(project) as db:
         db.execute("BEGIN")
         state, _ = photo_pages.metadata(db)
-        return dict(state,photos=photo_pages.records(db,"photos"),jobs=photo_pages.records(db,"jobs"))
+        return state.extended(photos=photo_pages.records(db,"photos"),jobs=photo_pages.records(db,"jobs"))

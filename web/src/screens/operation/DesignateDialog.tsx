@@ -38,6 +38,7 @@ import { result2 } from '../../messages.result2';
 import { useToast } from '../../components/Toast';
 import { operation as M, overview } from '../../messages.operation';
 import { record } from '../../messages.record';
+import { driftWatch } from '../../messages.drift';
 import { evaluationName } from '../../messages.calibration';
 import { missCounts as MC, training as T } from '../../messages';
 import { thresholdPercent } from '../../domain/thresholdText';
@@ -235,7 +236,9 @@ function Body({
   ].some((f) => f?.missedLocations != null);
   const stale =
     designate.error instanceof ApiError &&
-    ['designation_changed', 'region_changed'].includes(designate.error.code);
+    ['designation_changed', 'designation_evidence_changed', 'region_changed'].includes(
+      designate.error.code,
+    );
   const blocked =
     stale ||
     preview.alreadyDesignated ||
@@ -947,6 +950,8 @@ function Body({
               )}
               {preview.passCriterion.reason &&
                 ` ${overview.passCriterion.reason}: ${preview.passCriterion.reason}`}
+              <br />
+              {driftWatch.earning.none(100, 200)}
             </p>
           )}
           <p className="small muted">{M.dialog.validationNote}</p>

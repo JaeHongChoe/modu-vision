@@ -106,10 +106,9 @@ def test_a_word_against_a_pass_keeps_its_weight_when_its_action_cannot_be_read(r
 
 @pytest.mark.parametrize("damaged", [False, True])
 @pytest.mark.parametrize("count", [exits.summary_count, exits.pass_filter])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=exits.OPEN)
 def test_the_count_there_follows_the_word(reviewers, monkeypatch, count, damaged):
-    """A pass that a person gives after the word keeps its place in the count of that inspection, with a damaged action and
-    without one: the open point of every stop (``exits.OPEN``)."""
+    """A pass that a person gives after the word is a re-check in the count of that inspection too, with a damaged action and
+    without one (``held_now``)."""
     case = exits.Case(reviewers, monkeypatch).by_person()
     said_against(case, "undo", damaged=damaged)
     exits.compared_again(case)

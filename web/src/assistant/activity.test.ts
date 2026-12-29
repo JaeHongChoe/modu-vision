@@ -25,6 +25,11 @@ const LISTENERS: [file: string, event: string, phase: 'bubble' | 'capture', pane
   ['screens/help/HelpButton.tsx', 'keydown', 'capture', 'hears'],
   ['components/ShortcutSheet.tsx', 'keydown', 'capture', 'asks'],
   ['screens/inspection/SettlePanel.tsx', 'keydown', 'capture', 'asks'],
+  // 물은 합격을 확정하는 Enter 키.
+  ['screens/inspection/useSeenPass.ts', 'keydown', 'capture', 'asks'],
+  // 단추가 다른 것을 연 뒤 떼지 않은 키의 되풀이를 버린다. 새 누름은 그대로 둔다.
+  ['components/personAct.ts', 'keydown', 'capture', 'hears'],
+  ['components/personAct.ts', 'keyup', 'capture', 'hears'],
   // 뗀 키는 어디에서 떼도 뗀 것이다. 확정하거나 옮기지 않는다.
   ['screens/inspection/useConfirmGate.ts', 'keyup', 'capture', 'hears'],
   // 다음 동작에서 안내 한 줄을 지운다. 표시와 이름표는 바꾸지 않는다.
@@ -90,7 +95,8 @@ describe('도우미에서 누른 키', () => {
       'components/ZoomStage.tsx',
       // 누름을 한 동작씩 센다. 도우미의 단추도 이 셈을 쓴다.
       'components/personAct.ts',
-      // 카드로 옮겨 가는 스크롤을 멈춘다.
+      // 설정이나 카드로 옮겨 가는 스크롤을 멈춘다.
+      'screens/access/ProjectSettings.tsx',
       'screens/access/SmallestDefectCard.tsx',
       // 100% 단추가 사진 보기의 키를 대신 누른다. 창에서 시작하므로 도우미의 키가 아니다.
       'screens/access/useSeenAtFullSize.ts',

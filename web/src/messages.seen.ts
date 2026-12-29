@@ -5,6 +5,7 @@
 import { percentText, type Sight } from './domain/neededScale';
 import type { OriginalNotSeen } from './domain/stageView';
 import type { PassReason } from './domain/passReasons';
+import { passAgain } from './messages.inspect';
 import { reviewFlow as RF } from './messages.review';
 
 const reasonText = (reason: Exclude<PassReason, 'judgement'>, original: OriginalNotSeen): string =>
@@ -12,24 +13,26 @@ const reasonText = (reason: Exclude<PassReason, 'judgement'>, original: Original
     ? '색 표시를 껐습니다. 가려졌던 부분을 확인하십시오.'
     : reason === 'part'
       ? '사진의 일부만 보았습니다. N으로 다음 부분을 보거나 0으로 전체 사진을 보십시오.'
-      : original === 'loading'
-        ? '원본을 받는 중입니다. 원본이 모두 보이면 다시 확인하십시오.'
-        : original === 'preview-only'
-          ? '이 화면은 미리 보기만 제공하므로 원본은 보지 못했습니다.'
-          : '원본을 보지 못했습니다. ‘다시 받기’를 누르면 원본을 다시 받습니다.';
+      : reason === 'fast'
+        ? '바로 앞의 합격 3장을 모두 1초 안에 확정했습니다. 사진을 다시 보십시오.'
+        : original === 'loading'
+          ? '원본을 받는 중입니다. 원본이 모두 보이면 다시 확인하십시오.'
+          : original === 'preview-only'
+            ? '이 화면은 미리 보기만 제공하므로 원본은 보지 못했습니다.'
+            : '원본을 보지 못했습니다. ‘다시 받기’를 누르면 원본을 다시 받습니다.';
 
 /**
- * 합격 앞의 안내 하나. judgement는 판정의 사유 문장으로, 한 번 더 누르라는 말로 끝난다.
+ * 합격 앞의 안내 하나. judgement는 판정의 사유 문장으로, 무엇을 눌러야 하는지로 끝난다(passAgain).
  * 그 사유가 없으면 같은 말을 끝에 붙인다.
  */
 export function passNotice(
   reasons: readonly PassReason[],
   original: OriginalNotSeen,
   judgement: string | null,
-  { key, label = RF.passButton.label }: { key: string; label?: string },
+  { label = RF.passButton.label }: { label?: string },
 ): string {
   const seen = reasons.flatMap((r) => (r === 'judgement' ? [] : [reasonText(r, original)]));
-  const again = `그래도 양품이 확실할 때만 ‘${label}’(${key})을 한 번 더 누르십시오.`;
+  const again = `그래도 ${passAgain(label)}`;
   return [...seen, judgement ?? again].join(' ');
 }
 

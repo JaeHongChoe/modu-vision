@@ -50,7 +50,9 @@ def write_evaluation_csv(path, tables):
                     columns += ("불량을 양품으로 오분류",)
                 columns += ("놓친 불량", *retained)
             if "자동 합격 기준" in facts:
+                # The published name of the column. Where the pass is held it gives the reason of the hold.
                 columns += ("자동 합격 기준", "자동 합격 예외 사유")
+                facts["자동 합격 예외 사유"] = facts.get("자동 합격 보류 사유") or facts.get("자동 합격 예외 사유")
             for key in ("검사 구분", "검사 영역", "판정 집계 범위", "재평가 · 놓친 불량", AGAIN, WAITING):
                 if key in facts:
                     columns += (key,)
@@ -64,11 +66,11 @@ def write_evaluation_csv(path, tables):
 
 def printed_tables(tables):
     """Keep scores and dispositions together on A4. Both halves retain the photo number."""
-    from .report_tables import Table
+    from .report_tables import CRITERION_REASON, Table
 
     audit = {"검토자", "검토 시각", "이전 검사 ID", "변경 차수"}
     if not getattr(getattr(tables, "cover", None), "sorting", False):
-        audit.update(("자동 합격 기준", "자동 합격 예외 사유"))
+        audit.update(("자동 합격 기준", CRITERION_REASON))
     for table in tables:
         if table.name != "사진별 판정" or not audit.issubset(table.columns):
             yield table

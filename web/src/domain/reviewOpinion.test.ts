@@ -42,11 +42,10 @@ describe('합격을 한 번 더 누르는 조건 (첫 확인과 두 사람 확�
   });
   it('앞선 불합격만 사유이면 그 사실을 말하고, 화면의 단추 이름과 키를 쓴다', () => {
     const text = passConfirmation(row({ rejectedBefore: true }), good, false, null, {
-      key: 'A',
       label: '판정에 동의',
     });
     expect(text).toMatch(/^이 사진은 앞서 불합격으로 판정된 적이 있습니다[.]/);
-    expect(text).toContain('‘판정에 동의’(A)을 한 번 더 누르십시오.');
+    expect(text).toContain('Enter 키를 누르거나 ‘판정에 동의’ 단추를 한 번 더 누르십시오.');
   });
 });
 
@@ -81,7 +80,9 @@ describe('합격을 한 번 더 확인하는 사유', () => {
     const photo = { ...held, ...fields };
     const text = passConfirmation(photo, null, false, null);
     expect(text.startsWith(reason)).toBe(true);
-    expect(text).toContain('양품이 확실할 때만 ‘합격으로 확정’(P)을 한 번 더 누르십시오.');
+    expect(text).toContain(
+      '양품이 확실할 때만 Enter 키를 누르거나 ‘합격으로 확정’ 단추를 한 번 더 누르십시오.',
+    );
     if (!photo.returnedForDisagreement) {
       expect(previousDecisionLine(photo, 'row', false)).toContain(reason);
       expect(previousDecisionLine(photo, 'body', false)).toContain(reason);
@@ -189,9 +190,9 @@ describe('모델 판단과 합격 확정의 안전 규칙', () => {
     expect(reviewFlow.keys(true)).toContain('0.4초');
     expect(reviewFlow.keys(true)).toContain('O 모델 표시 숨기기·복원');
     expect(reviewFlow.keys(false)).not.toContain('O 모델 표시 숨기기·복원');
-    expect(reviewFlow.keys(false)).toContain('안내가 뜬 뒤 한 번 더');
+    expect(reviewFlow.keys(false)).toContain('안내가 뜬 뒤 Enter로 한 번 더');
     expect(shortcuts.reviewBinary(true).find(([key]) => key === 'P')?.[1]).toContain(
-      '안내가 뜬 뒤 한 번 더',
+      '안내가 뜬 뒤 Enter로 한 번 더',
     );
   });
 

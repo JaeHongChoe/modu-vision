@@ -200,7 +200,7 @@ async function openSecond(page: Page) {
   return project;
 }
 
-test('두 사람 확인: 반려하면 설정의 판정이 갈린 사진에 보인다', async ({ page }) => {
+test('두 사람 확인: 반려하면 설정의 이견이 있는 사진에 보인다', async ({ page }) => {
   const project = await openSecond(page);
   await expect(page.locator('#main img').first()).toBeVisible();
   // 독립 표시(이름표)를 먼저 낸다

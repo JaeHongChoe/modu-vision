@@ -492,6 +492,7 @@
 | `drift_no_reference` | `변화 감지의 비교 기준이 없어 최근 사진이 달라졌는지 알 수 없습니다.` | `rc-drift-1`. 담당자가 비교 기준을 만듦 |
 | `drift_calculation_failed` | `변화 감지가 최근 사진을 확인하지 못했습니다.` | `rc-drift-1`. 계산이 끝나면 저절로 풀림. 계속되면 서버 관리자에게 알림 |
 | `drift_collecting` | `변화 감지가 최근 사진 200장이 평가 사진과 같은 범위에 있는지 확인하고 있습니다.` | `rc-drift-1`. 입력마다 200장을 확인하면 저절로 판단함 |
+| `stop_unconfirmed` | `변화 감지가 찾은 변화를 자동 합격 보류로 저장하고 있습니다.` | `mg-drift-1`. 저장을 마치면 `drift_hold`가 됨 |
 | `inspection_region_hidden` | `가린 곳이 있어 자동 합격이 없습니다.` | 결정 (d). `ft-regionalign-1`. 가림을 해제한 뒤 현재 영역을 평가함 |
 | `inspection_region_changed` | `검사 영역을 바꾼 뒤 현재 영역으로 다시 평가하지 않았습니다.` | 현재 영역으로 다시 평가함 |
 | `inspection_region_normal_changed` | `검사 영역을 평가한 뒤 양품 이름표가 바뀌어 다시 평가해야 합니다.` | 현재 이름표로 다시 평가함 |

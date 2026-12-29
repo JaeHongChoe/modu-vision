@@ -304,3 +304,36 @@ def test_line_keeps_answering_without_passing(model):
     line_inference.record_line(project, item, data=data, region_revision=None, wait_limit=None, deadline=None,
                                answering=False)
     assert item["verdict"] == "재검" and item["fieldImageAvailable"]
+
+
+@pytest.mark.parametrize("task", DENSE)
+def test_inspection_reuses_only_the_same_evaluation_and_cutoff(task, tmp_path, monkeypatch):
+    from backend.api.v2.inspection_evidence import runtime_stamp
+    project = dict(task=task, models_dir=tmp_path)
+    root = tmp_path / MODEL
+    root.mkdir()
+    weights = root / "weights.bin"
+    weights.write_bytes(b"first")
+    monkeypatch.setattr(store, "catalogue_mark", lambda _: 1)
+    monkeypatch.setattr(store, "v2_dir", lambda _: tmp_path)
+    monkeypatch.setattr(localization_gate.model_binding, "other_files", lambda *_: False)
+    calls = []
+
+    def read(project, model, state):
+        calls.append(model)
+        return RESULT[task](*(ENOUGH if weights.read_bytes() == b"first" else MEASURED))
+
+    monkeypatch.setattr(localization_gate, "_recorded_evaluation", read)
+    gate = localization_gate.InspectionGate()
+    def check(cutoff, held):
+        config = dict(key=json.dumps([MODEL, cutoff, None, "spatial-v2"]), driftHeld=held)
+        result = gate.check(project, config, runtime_stamp(root))
+        assert result["driftHeld"] == held
+        return result.get("baseReason")
+    assert check(.5, False) is None and check(.5, True) is None and len(calls) == 1
+    check(.6, True)
+    assert len(calls) == 2
+    weights.write_bytes(b"second")
+    assert check(.5, False) == localization_gate.WEAK and len(calls) == 3
+    weights.write_bytes(b"first")
+    assert check(.5, False) is None and len(calls) == 4

@@ -179,6 +179,7 @@ TITLES = dict(
     drift_report="현장 데이터 변화 확인",
     drift_watch_status="변화 감지 상태 확인",
     line_response="라인 응답 시간과 과부하 확인",
+    drift_earlier_passes="보류 전에 합격한 사진 확인",
     operation_trends="운영 추이 확인", search_decisions="부품 번호·사진 이름으로 결정 기록 검색",
     drift_thresholds="변화 감지 허용 범위 변경",
     send_candidate="현장 사진을 학습 후보로 보내기",
@@ -1320,6 +1321,9 @@ class Runtime:
                 result["lines"] = [
                     {"line": self.alias(r, row["keyName"] or row["keyId"][:8]),
                      **{k: v for k, v in row.items() if k not in {"keyId", "keyName"}}} for row in raw["lines"][:100]]
+            elif name == "drift_earlier_passes":
+                # Which records, never the names of photos, parts, folders or line keys.
+                result = dict(total=raw["total"], photos=[{k: p[k] for k in ("decisionId", "time")} for p in raw["photos"]])
             elif name == "drift_report":
                 result = self.compact(r, {k: v for k, v in raw.items() if k != "timeZone"})
             else:

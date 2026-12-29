@@ -216,13 +216,21 @@ def answers_about(state, run, pid):
     return _by_photo(state).get(run, {}).get(str(pid), ())
 
 
-HELD_PASSES = "heldPasses"   # never stored: what a reader adds to the settings it holds (``carried.with_held``)
+HELD_PASSES = "heldPasses"   # never stored: ``{record: reason}``, what a reader adds to the settings it holds (``held_now.Held.settings``)
 
 
 def answered_photos(state):
     """The identifiers of the inspected photos about which a second person's answer is kept, whatever it says, and of those
-    that wait for the author of a reject where the reader has asked for them (``carried.with_held``)."""
-    return sorted({f"{run}-{pid}" for run, photos in _by_photo(state).items() for pid in photos} | (state or {}).get(HELD_PASSES, frozenset()))
+    that are held from outside their inspection where the reader has asked for them (``held_now.Held.settings``)."""
+    return sorted({f"{run}-{pid}" for run, photos in _by_photo(state).items() for pid in photos}.union((state or {}).get(HELD_PASSES, ())))
+
+
+def asked_photos(state):
+    """``answered_photos`` and those whose answers were all taken back: what the records keep of both
+    (``opinions.agreements``)."""
+    results = (state or {}).get("reviewResults")
+    return sorted({key[len(PREFIX):].partition(f"/{UNDONE}/")[0].rpartition("/")[0]
+                   for key in (results if isinstance(results, dict) else ()) if isinstance(key, str) and key.startswith(PREFIX)})
 
 
 def answered_against(state, run, pid):

@@ -387,3 +387,28 @@ def test_a_job_that_fails_before_it_compares_leaves_the_project_free(case, monke
         assert response.status_code == 507 or c.finish(response)["state"] == "failed"
     assert not c.calls
     assert run(c)
+
+
+def test_late_stop_does_not_stop_a_repeat_with_the_same_photos(case, monkeypatch):
+    c = case
+    entered, leave = Event(), Event()
+    def wait_for_stop(request, project, body, stop):
+        entered.set()
+        assert leave.wait(30)
+        unseen.check_stop(stop)
+        return dict(revision=body.revision)
+    monkeypatch.setattr(unseen, "evaluate", wait_for_stop)
+    first = dict(models=MODELS, revision=c.read()["revision"], runId="first")
+    for body in (first, dict(first, runId="next")):
+        entered.clear()
+        leave.clear()
+        job = c.api.post(c.base, json=body)
+        try:
+            assert job.status_code == 202 and entered.wait(10)
+            if body != first:
+                assert c.api.post(c.base + "/stop", json=first).status_code == 409
+                assert not unseen._running[c.project["project_dir"]][1].is_set()
+            c.api.post(c.base + "/stop", json=body).raise_for_status()
+        finally:
+            leave.set()
+        assert c.finish(job)["code"] == "unseen_stopped"

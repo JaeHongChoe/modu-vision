@@ -4,6 +4,8 @@ from datetime import date, datetime, timedelta
 import io
 import json
 import logging
+import sqlite3
+import time
 from statistics import fmean, median
 from typing import Literal
 
@@ -12,7 +14,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
-from . import alert_mail, decision_records, routes, store, stored_values, verdicts
+from . import alert_mail, decision_records, field_evidence, record_recovery, routes, store, stored_values, verdicts
 from .errors import ApiV2Error
 from .operation_time import midnight_utc, server_zone, zone_name
 
@@ -70,6 +72,9 @@ class DriftDay(BaseModel):
     sortingCount: int = 0
     sortedByPerson: int = 0
     reviewRate: float | None
+    # False: automatic pass was closed all day, so every pass candidate went to a person. That share says nothing about the
+    # model or the photos, and it is not compared with the allowance.
+    reviewJudged: bool = True
     reviewed: int
     overrideRate: float | None
     passToFailRate: float | None
@@ -123,10 +128,29 @@ def measurement(data):
 def evidence(row):
     did = row["decisionId"]
     url = None
-    if row["source"] in ("run", "watch"):
-        run, pid = did.rsplit("-", 1)
+    if row.get("source") in ("run", "watch") and row.get("project"):
+        run, _, pid = did.rpartition("-")
         url = f"/api/v2/projects/{row['project']}/inspections/{run}/photos/{pid}/image"
     return dict(decisionId=did, photoHash=row.get("photoHash"), imageUrl=url)
+
+
+def _measured(row, key):
+    """One measurement of a photo. What is no number was not measured: the day's comparison is unknown then."""
+    stats = row.get("inputStats")
+    value = stats.get(key) if isinstance(stats, dict) else None
+    return value if isinstance(value, (int, float)) else None
+
+
+def _passes_closed(rows):
+    """Did automatic pass stay closed for all these photos: the model passed none by itself, and at least one that it saw
+    as good was held for a person? Where the model held them all by its own judgement, nothing was closed."""
+    held = False
+    for row in rows:
+        if field_evidence.passed_automatically(row) or row.get("verdict") == "합격" and not row.get("humanVerdict"):
+            return False
+        held = held or (row.get("modelVerdict") == "REVIEW" and field_evidence.model_passed(row) is True
+                        and field_evidence.assigned(row).get("stream") != "audit")
+    return held
 
 
 def summarize(rows, baseline, limits):
@@ -153,19 +177,21 @@ def summarize(rows, baseline, limits):
     def check(metric, value, threshold, witnesses):
         if value is not None and value > threshold:
             alerts.append(dict(metric=metric, value=value, threshold=threshold, evidence=[evidence(r) for r in witnesses]))
-    check("reviewRate", review_rate, limits.reviewRate, reviews)
+    judged = not _passes_closed(rows)
+    if judged:
+        check("reviewRate", review_rate, limits.reviewRate, reviews)
     check("passToFailRate", pass_fail_rate, limits.passToFailRate, pass_fail)
     inputs = {}
     for key in FEATURES:
-        values = [(r.get("inputStats") or {}).get(key) for r in rows]
+        values = [_measured(r, key) for r in rows]
         avg = fmean(values) if values and None not in values else None
         ref = (baseline or {}).get(key)
         relative = abs(avg-ref)/max(abs(ref), 1) if ref is not None and avg is not None else None
         inputs[key] = dict(mean=avg, trainingMean=ref, relativeChange=relative)
         check(key, relative, limits.inputRelativeChange, rows)
-    status = ("alert" if alerts else "unknown" if review_rate is None or pass_fail_rate is None
+    status = ("alert" if alerts else "unknown" if review_rate is None or not judged or pass_fail_rate is None
               or len(scores) != len(rows) or any(v["relativeChange"] is None for v in inputs.values()) else "within_thresholds")
-    return dict(status=status, volume=len(rows), verdictMix=dict(mix), reviewRate=review_rate, reviewed=len(reviewed),
+    return dict(status=status, volume=len(rows), verdictMix=dict(mix), reviewRate=review_rate, reviewJudged=judged, reviewed=len(reviewed),
                 sortingCount=len(sorting), sortedByPerson=sorted_by_person,
                 overrideRate=sum(r["humanVerdict"] != r["modelVerdict"] for r in reviewed)/len(reviewed) if reviewed else None,
                 passToFailRate=pass_fail_rate, passReviewed=len(passes), passToFail=len(pass_fail), failToPass=len(fail_pass),
@@ -183,29 +209,45 @@ def model_state(project):
 
 def _with_active_job(db, state):
     job = db.execute("select body from jobs where id=?", (state.get("activeModelId"),)).fetchone()
-    return dict(state, jobs={state["activeModelId"]: json.loads(job[0])} if job else {})
+    return state.extended(jobs={state["activeModelId"]: json.loads(job[0])} if job else {})
 
 
-def day_rows(db, day, model, directory, modes, zone, checks=None):
+def day_rows(db, day, model, directory, modes, zone, checks=None, held=None):
     """The day's records as they are shown (``decision_records.show_verdict``). ``checks``: catalogue state. A
-    pass that waits for its second person counts as a review, and as reviewed by nobody yet."""
+    pass that waits for its second person counts as a review, and as reviewed by nobody yet. A record that cannot be
+    interpreted is named and left out (its pass is held at every exit), and the others are shown. ``held``: the passes that
+    are a re-check now because of something outside their inspection (``held_now.read``); what the model said of them stays."""
+    checks = held.settings(checks or {}) if held else checks
     lower = decision_records._ledger_bound(midnight_utc(day, zone))
     upper = decision_records._ledger_bound(midnight_utc(day + timedelta(days=1), zone))
+    # A row that is no record keeps the others from nobody: the operation status names it.
     rows = [stored_values.record(json.loads(r[0])) for r in db.execute(
-        f"select body from mes.decisions where at>=? and at<? and (json_extract(body,'$.modelId')=? or {stored_values.NO_MODEL}) "
-        "and coalesce(json_extract(body,'$.trial'),0)=0 and json_extract(body,'$.verdict') is not '건너뜀' order by at,id",
+        f"select body from mes.decisions where at>=? and at<? and case when {record_recovery.UNREADABLE} then 0 else "
+        f"(json_extract(body,'$.modelId')=? or {stored_values.NO_MODEL}) and coalesce(json_extract(body,'$.trial'),0)=0 "
+        "and json_extract(body,'$.verdict') is not '건너뜀' end order by at,id",
         (lower, upper, model))]
+    shown = []
     for row in rows:
         if not stored_values.named(row) or stored_values.marks(row):
             # A photo of uncertain origin cannot prove a normal day for any model.
             row.update(modelVerdict=None, score=None, humanVerdict=None)
             if row.get("verdict") in ("OK", "합격"):
                 row.update(verdict="재검", reasons=[stored_values.UNREADABLE])
-        decision_records.restore_sorting(row, directory, modes)
-        if decision_records.pass_held(row, checks or {}) is not None or verdicts.capture_unproven(row):
-            decision_records.show_verdict(row, checks or {})
-            row["humanVerdict"] = row.get("humanVerdict") if row["verdict"] == "불합격" else None
-    return rows
+        try:
+            decision_records.restore_sorting(row, directory, modes)
+            if decision_records.pass_held(row, checks or {}) is not None or verdicts.capture_unproven(row):
+                decision_records.show_verdict(row, checks or {})
+                row["humanVerdict"] = row.get("humanVerdict") if row["verdict"] == "불합격" else None
+            elif held and row.get("verdict") in ("합격", "OK") and (reason := held.record(row)):
+                row.update(verdict="재검", reasons=[reason])
+            readable = isinstance(row["verdict"], str) and isinstance(row["decisionId"], str)
+        except decision_records.ODD:
+            readable = False
+        if readable:
+            shown.append(row)
+        else:
+            decision_records.uninterpreted(row)
+    return shown
 
 
 def _dated(rows):
@@ -226,12 +268,14 @@ def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, l
     zone = server_zone()
     today = datetime.now(zone).date()
     directory = store.v2_dir(project)
+    from . import held_now
+    held = held_now.read(project, state)
     with decision_records.reading(directory) as db:
         buckets = []
         modes = {}
         for offset in reversed(range(days)):
             day = today-timedelta(days=offset)
-            rows = _dated(day_rows(db, day, model, directory, modes, zone, state))
+            rows = _dated(day_rows(db, day, model, directory, modes, zone, state, held))
             buckets.append(dict(day=day.isoformat(), **summarize(rows, baseline, limits)))
     return dict(timeZone=zone_name(zone), activeModelId=model, thresholds=limits.model_dump(), days=buckets)
 
@@ -255,7 +299,7 @@ def drift_thresholds(project_id: str, request: Request, body: Thresholds) -> Thr
         # same connection as the write without rewriting any photos or jobs.
         check = store.check_before_update.get()
         if check is not None:
-            check(project, dict(state, photos=photo_pages.records(db, "photos"), jobs=photo_pages.records(db, "jobs")))
+            check(project, store.copied(state, photos=photo_pages.records(db, "photos"), jobs=photo_pages.records(db, "jobs")))
         updated = current.applying(body)
         if updated == current:
             return current
@@ -269,8 +313,11 @@ def queue_alerts(directory):
     from . import unstarted
 
     with unstarted.logged(directory, "Drift watch unavailable"):   # the daily alerts below must still go out
-        from .drift_watch import tick
-        tick(directory)
+        from .drift_watch import Busy, tick
+        try:
+            tick(directory)
+        except Busy:
+            pass  # the watch's own loop comes back to it
     if not (directory / decision_records.FILE).is_file():
         return   # nothing was decided yet, so no day waits here
     with decision_records.connection(directory) as db:
@@ -280,6 +327,8 @@ def queue_alerts(directory):
         manifest = json.loads((directory.parent / "project.json").read_text(encoding="utf-8"))
         project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(directory.parent))
         state = model_state(project)
+        from . import held_now
+        held = held_now.read(project, state)
         db.execute("begin immediate")
         day, model = dirty
         db.execute("delete from mes.drift_dirty where day=? and model=?", dirty)
@@ -294,7 +343,7 @@ def queue_alerts(directory):
         last = first + timedelta(days=1) - timedelta(microseconds=1)
         modes = {}
         for local in sorted({first.astimezone(zone).date(), last.astimezone(zone).date()}):
-            rows = _dated(day_rows(db, local, model, directory, modes, zone, state))
+            rows = _dated(day_rows(db, local, model, directory, modes, zone, state, held))
             if not any(row["time"].startswith(day) for row in rows):
                 continue
             summary = summarize(rows, baseline, limits)
@@ -339,20 +388,92 @@ class WatchChart(BaseModel):
     recent: list[float]
 
 
+class WatchCause(BaseModel):
+    """An input whose photos reached the hold level."""
+    key: str
+    name: str | None = None
+    measures: list[WatchKey] = []
+    # The time of the first photo of the change, or of the whole last window when it could not be estimated. Null on
+    # a hold placed by an earlier version.
+    startedAt: str | None = None
+    estimated: bool = False
+
+
+class WatchRecheck(BaseModel):
+    at: str
+    actor: str
+    photos: int
+
+
+class WatchPasses(BaseModel):
+    """The operating model's own passes on the causing inputs that left before the hold."""
+    photos: int
+    # Passes of deleted inspections: they cannot be sent to a person any more.
+    unavailable: int = 0
+
+
+class WatchPass(BaseModel):
+    decisionId: str
+    name: str | None
+    time: str
+    input: str
+    inputName: str | None = None
+    partId: str | None = None
+    imageUrl: str | None = None
+
+
+class WatchPassList(BaseModel):
+    photos: list[WatchPass]
+    total: int
+
+
+class WatchInput(BaseModel):
+    """One input of the operating model: ``run`` (uploaded photos), ``folder:<registration>`` (a registered folder,
+    watched or inspected once; ``name`` is what it is called now) or ``line:<key>``. ``watch``: live photos of an earlier version whose folder is not known."""
+    key: str
+    name: str | None = None
+    state: Literal["normal", "caution", "severe", "collecting", "incomplete", "no_reference"]
+    level: int | None
+    photos: int
+    unscored: int
+    issues: list[Literal["missing", "unscored"]] = []
+    windowFrom: str | None
+    windowTo: str | None
+    changedAt: str | None
+    # A full window in range was seen since the designation or the last release: the watch no longer holds its passes.
+    cleared: bool = False
+
+
 class WatchHold(BaseModel):
     holdId: str
     placedAt: str
+    # number: the count of the holds could not be read, so nobody can tell which photos arrived under a hold.
+    cause: Literal["number"] | None = None
     level: int
     measures: list[WatchKey]
     photos: int | None = None
+    # The inputs that caused it, the first one first. Empty on a hold placed by an earlier version.
+    inputs: list[WatchCause] = []
+    # Passes that left before the hold and that nobody has looked at yet; null on a hold of an earlier version.
+    passes: WatchPasses | None = None
+    recheck: WatchRecheck | None = None
 
 
 class WatchEvent(BaseModel):
-    event: Literal["placed", "released", "designation_cleared"]
+    event: Literal["placed", "released", "designation_cleared", "rechecked", "restarted"]
     at: str
     actor: str | None = None
     note: str | None = None
     level: int | None = None
+    # rechecked: passes sent to a person; released: earlier passes nobody had looked at.
+    photos: int | None = None
+    # rechecked: passes that could not be sent (their inspection was deleted or does not open), and whether it was cut off half way.
+    unsent: int | None = None
+    interrupted: bool | None = None
+    # restarted: why every input is checked from the beginning. restored: the data come from the backup of ``backupAt``;
+    # ledger: the decision ledger is another one or lost records; store: the watch's own store could not be read.
+    cause: Literal["restored", "ledger", "store", "number"] | None = None
+    backupAt: str | None = None
 
 
 class WatchReference(BaseModel):
@@ -373,7 +494,16 @@ class DriftWatch(BaseModel):
     state: Literal["normal", "caution", "held", "collecting", "no_reference", "no_model", "incomplete"]
     issues: list[Literal["calculation", "notice", "missing", "unscored"]] = []
     unscored: int = 0
+    # Today's photos are nearly all rejected (``operations_status.daily_rejections``). The watch compares inputs, so it
+    # can call such a day normal.
+    dailyRejections: str | None = None
     modelId: str | None
+    # The input the figures below speak about; every input is in ``inputs``.
+    input: str | None = None
+    inputName: str | None = None
+    inputs: list[WatchInput] = []
+    # Why the watch lets no input of the model pass by itself although no hold stands.
+    passHold: Literal["drift_no_reference", "drift_calculation_failed", "drift_collecting", "stop_unconfirmed"] | None = None
     level: int | None
     photos: int
     required: int
@@ -392,6 +522,10 @@ class DriftWatch(BaseModel):
     history: list[WatchEvent]
 
 
+class PassRecheck(BaseModel):
+    holdId: str = Field(min_length=1)
+
+
 class HoldRelease(BaseModel):
     holdId: str = Field(min_length=1)
     note: str = Field(min_length=1, max_length=500)
@@ -407,23 +541,74 @@ def _require_manager(state, request):
         raise ApiV2Error(403, "forbidden", "변화 감지의 자동 합격 보류는 관리 담당자만 바꾸거나 해제할 수 있습니다.")
 
 
-def _watch(project, request, state):
-    from . import drift_watch as watch
+def _times(result):
+    times = [r["time"] for r in result["rows"] if isinstance(r.get("time"), str)]
+    return (min(times), max(times)) if times else (None, None)
+
+
+def _input_state(watch, result):
+    """What one input's window says, apart from any hold."""
+    photos, level = result["photos"], result["level"]
+    if photos < watch.MIN_WINDOW:
+        return "collecting"
+    if level is None:
+        return ("no_reference" if all(m.get("reason") == "reference_small" for m in result["measures"])
+                else "incomplete")
+    return ("severe" if level == 2 else "caution") if level else "incomplete" if watch.issues(result) else "normal"
+
+
+def _recovered(watch, hold, results):
+    """Every input that caused the hold is back in range on the measures that placed it. Photos nobody could judge
+    do not hide that; an input or measure that cannot be read now does."""
+    def back(cause):
+        result = results.get(cause["key"])
+        return bool(result and cause["measures"] and result["level"] == 0 and result["photos"] >= watch.MIN_WINDOW
+                    and set(cause["measures"]) <= {m["key"] for m in result["measures"] if m["level"] == 0})
+    # A hold of an earlier version names no input: every input then counts.
+    causes = hold.get("inputs") or [dict(key=key, measures=hold.get("measures")) for key in results]
+    return bool(causes) and all(map(back, causes))
+
+
+def _daily_rejections(project):
+    from .operations_status import daily_rejections
     try:
-        model, reference, result, rows = watch.evaluate(project, state)
-        issues = watch.issues(result)
-        if state.get(watch.ERROR):
-            issues.append("calculation")
+        with decision_records.reading(store.v2_dir(project)) as db:
+            return daily_rejections(db, time.time())[1]
+    except Exception:
+        # The overview's own first line says it too; what the watch itself found is not withheld for it.
+        logger.exception("Daily rejections unavailable")
+        return None
+
+
+def _watch(project, request, state):
+    from . import drift_gate, drift_watch as watch
+    from .approval_revision import previewing
+    try:
+        model, reference, results = watch.evaluate_inputs(project, state)
+        failed = watch.blind(state, model)
+    except watch.Unnumbered:
+        raise   # no failure of the watch: the page asks again
     except Exception:
         logger.exception("Drift assessment unavailable")
-        model, reference, result, rows = routes.active_model(project, state), None, None, []
-        issues = ["calculation"]
+        model, results, failed = routes.active_model(project, state), {}, True
+        if not previewing.get():
+            # What the screen could not compute the watch cannot either: closed until it can (T14).
+            directory = store.v2_dir(project)
+            try:
+                drift_gate.fail(directory, drift_gate.number(directory), model)
+            except sqlite3.Error:   # a store that cannot be read vouches for no input; the next look starts it again
+                logger.warning("The failure of the drift assessment is not stored", exc_info=True)
+        reference = state.get(watch.REFERENCE) if (state.get(watch.REFERENCE) or {}).get("modelId") == model else None
+    result, used = watch.headline(results, state), watch.active(results)
+    gaps = {gap for each in used for gap in watch.issues(each)}
+    issues = [*(gap for gap in ("unscored", "missing") if gap in gaps), *(["calculation"] if failed else []),
+              *(["notice"] if state.get(watch.PENDING) else [])]
     notes = (reference or {}).get("notes", [])
     orientation_note = ("사진 방향을 확인하는 동안 점수와 판정 비율의 비교를 보류합니다." if "orientation_check" in notes else
-                        "평가 사진 방향을 확인할 수 없어 점수와 판정 비율을 비교하지 않았습니다." if "orientation_unproven" in notes else None)
-    if state.get(watch.PENDING):
-        issues.append("notice")
+                        "평가 사진 방향을 확인할 수 없어 점수와 판정 비율을 비교하지 않았습니다." if "orientation_unproven" in notes else
+                        f"{reference['evaluationChange']} 그래서 점수와 판정 비율을 비교하지 않았습니다." if "evaluation_changed" in notes else None)
     stored = state.get(watch.WATCH) or {}
+    stored = stored if stored.get("modelId") == model else {}
     hold = state.get(watch.HOLD) if watch.held(state, model) else None
     photos = result["photos"] if result else 0
     level = result["level"] if result else None
@@ -431,39 +616,52 @@ def _watch(project, request, state):
         status = "no_model"
     elif hold:
         status = "held"
-    elif "calculation" in issues or orientation_note:
+    elif failed or orientation_note:
         status = "incomplete"
     elif reference is None:
         status = "no_reference"
-    elif photos >= watch.MIN_WINDOW and level is None:
-        status = ("no_reference" if all(m.get("reason") == "reference_small" for m in result["measures"])
-                  else "incomplete")
-    elif photos < watch.MIN_WINDOW:
-        status = "collecting"
     else:
-        status = "caution" if level else "incomplete" if issues else "normal"
+        status = _input_state(watch, result) if result else "collecting"
+        status = "caution" if status == "severe" else "incomplete" if status == "normal" and issues else status
     measures = (result or {}).get("measures", [])
     charted = sorted((m for m in measures if m.get("chart")), key=lambda m: (-(m["level"] or 0), m["key"] != "score"))
     chart = dict(key=charted[0]["key"], **charted[0]["chart"]) if charted else None
-    times = [r.get("time") for r in rows if isinstance(r.get("time"), str)]
+    known, cleared, lines = stored.get("inputs") or {}, watch.earned(state, model), []
+    for key, each in results.items():
+        first, last = _times(each)
+        lines.append(dict(key=key, name=each["name"], state=_input_state(watch, each), photos=each["photos"],
+                          level=each["level"] if each["photos"] >= watch.MIN_WINDOW else None,
+                          unscored=each["unscored"], issues=watch.issues(each), windowFrom=first, windowTo=last,
+                          changedAt=(known.get(key) or {}).get("changedAt"), cleared=key in cleared))
+    lines.sort(key=lambda line: (line["level"] or 0, line["windowTo"] or ""), reverse=True)
+    window_from, window_to = _times(result) if result else (None, None)
     inputs = (reference or {}).get("inputs") or {}
     events = [e for e in watch.history(state) if e.get("modelId") == model][-5:]
     return dict(
-        state=status, modelId=model, level=level if photos >= watch.MIN_WINDOW else None, photos=photos,
-        issues=issues, unscored=(result or {}).get("unscored", 0),
-        required=watch.MIN_WINDOW, window=watch.WINDOW, windowFrom=min(times) if times else None,
-        windowTo=max(times) if times else None, since=watch.since(state, model) if model else None,
-        changedAt=stored.get("changedAt") if stored.get("modelId") == model else None,
-        hold=dict(hold, holdId=watch.hold_id(hold)) if hold else None, recovered=bool(
-            hold and not issues and level == 0 and photos >= watch.MIN_WINDOW and hold.get("measures")
-            and set(hold["measures"]) <= {m["key"] for m in measures if m["level"] == 0}),
+        state=status, modelId=model, dailyRejections=_daily_rejections(project), input=(result or {}).get("input"), inputName=(result or {}).get("name"),
+        inputs=lines, passHold=None if hold else watch.unwatched(state, model, watch.ANY_INPUT), level=level if photos >= watch.MIN_WINDOW else None, photos=photos,
+        issues=issues, unscored=sum(each["unscored"] for each in used),
+        required=watch.MIN_WINDOW, window=watch.WINDOW, windowFrom=window_from,
+        windowTo=window_to, since=watch.since(state, model) if model else None,
+        changedAt=(known.get((result or {}).get("input")) or stored).get("changedAt"),
+        hold=dict(hold, holdId=watch.hold_id(hold), passes=_passes(project, state)) if hold else None,
+        recovered=bool(hold and not failed and _recovered(watch, hold, results)),
         measures=[{k: v for k, v in m.items() if k != "chart"} for m in measures], chart=chart,
         settings=watch.settings(state), canManage=_can_manage(state, request),
         reference=dict(builtAt=reference["builtAt"], orientationNote=orientation_note, evaluationPhotos=reference.get("evaluationPhotos", 0),
                        scorePhotos=(reference.get("score") or {}).get("m", 0),
                        inputPhotos=max((v.get("m", 0) for v in inputs.values() if isinstance(v, dict)), default=0),
                        inputSource=reference.get("inputSource")) if reference else None,
-        history=[{k: e.get(k) for k in ("event", "at", "actor", "note", "level")} for e in events])
+        history=[{k: e.get(k) for k in WatchEvent.model_fields} for e in events])
+
+
+def _passes(project, state):
+    """How many earlier passes wait to be looked at again, or None when the hold does not say since when."""
+    from . import drift_watch as watch
+    if not any(cause.get("startedSeq") for cause in state[watch.HOLD].get("inputs") or ()):
+        return None
+    sendable = [able for _, able in watch.earlier_passes(project, state)]
+    return dict(photos=sum(sendable), unavailable=len(sendable) - sum(sendable))
 
 
 @router.get("/watch", openapi_extra=policy("read"))
@@ -496,6 +694,34 @@ def drift_watch_settings(project_id: str, request: Request, body: WatchSettings)
     return _write(project, request, change)
 
 
+@router.get("/watch/passes", openapi_extra=policy("read"))
+def drift_earlier_passes(project_id: str, request: Request, limit: int = Query(200, ge=1, le=500)) -> WatchPassList:
+    """The passes that left before the standing hold and that a person should look at again, newest first."""
+    from . import drift_watch as watch
+    project = routes._project(request)
+    state = model_state(project)
+    found = ([row for row, able in watch.earlier_passes(project, state) if able]
+             if watch.held(state, routes.active_model(project, state)) else [])
+    found.sort(key=lambda row: row["time"], reverse=True)
+    return dict(total=len(found), photos=[
+        dict(decisionId=row["decisionId"], name=row.get("name"), time=row["time"], input=row["input"],
+             inputName=(row.get("lineKey") or {}).get("name") or row.get("inputName"), partId=row.get("partId"),
+             imageUrl=evidence(dict(row, project=project["id"]))["imageUrl"]) for row in found[:limit]])
+
+
+@router.post("/watch/recheck", openapi_extra=policy("direct", PassRecheck))
+def recheck_earlier_passes(project_id: str, request: Request, body: PassRecheck) -> DriftWatch:
+    """Send every listed pass to a person in one action. Never automatic: the parts may already have moved on."""
+    from . import drift_watch as watch
+    project = routes._project(request)
+    state = model_state(project)
+    _require_manager(state, request)
+    if not watch.held(state, routes.active_model(project, state)) or watch.hold_id(state[watch.HOLD]) != body.holdId:
+        raise ApiV2Error(409, "not_held", "보류 상태가 바뀌었습니다. 화면을 새로 고치고 현재 보류 사유를 확인하십시오.")
+    watch.recheck(project, request, body.holdId)
+    return _watch(project, request, model_state(project))
+
+
 @router.post("/watch/release", openapi_extra=policy("direct", HoldRelease))
 def release_drift_hold(project_id: str, request: Request, body: HoldRelease) -> DriftWatch:
     from . import drift_watch as watch
@@ -506,8 +732,9 @@ def release_drift_hold(project_id: str, request: Request, body: HoldRelease) -> 
         raise ApiV2Error(422, "reason_required", "확인한 내용을 읽을 수 있는 문자로 적으십시오.")
 
     def change(state, db):
+        unsent = (_passes(project, state) or {}).get("photos") if state.get(watch.HOLD) else None
         if not watch.held(state, routes.active_model(project, _with_active_job(db, state))) or not watch.release(
-                state, request, note, body.holdId):
+                state, request, note, body.holdId, unsent, watch.position(store.v2_dir(project))):
             raise ApiV2Error(409, "not_held", "보류 상태가 바뀌었습니다. 화면을 새로 고치고 현재 보류 사유를 확인하십시오.")
     _write(project, request, change)
     return _watch(project, request, model_state(project))

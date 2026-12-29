@@ -12,11 +12,13 @@ import json
 import marshal
 import sqlite3
 
+from backend.engine.sqlite_wal import use_no_journal
+
 
 @contextmanager
 def workspace():
     with closing(sqlite3.connect("")) as db:
-        db.execute("pragma journal_mode=off")
+        use_no_journal(db)
         db.execute("pragma temp_store=file")
         db.execute("pragma cache_size=-16384")
         yield Working(db)

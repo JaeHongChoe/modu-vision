@@ -62,7 +62,7 @@ test('재검과 불합격을 이어서 확인하고 돌아온 합격의 사유�
     // 모델이 합격으로 보지 않은 사진의 합격은 한 번 더 누른다.
     await confirmKey(page, 'p');
     await expect(page.locator('.decide-armed')).toBeVisible();
-    await confirmKey(page, 'p');
+    await confirmKey(page, 'Enter');
     await expect(page.locator('.review-last')).toContainText('No. 2');
     await expect(status).toContainText(
       '합격 의견을 냈습니다 · 같은 사진에 합격이 아니라는 사람의 판정이 있습니다',

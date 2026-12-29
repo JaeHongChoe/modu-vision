@@ -529,7 +529,7 @@ def get_project(project_id: str, request: Request, response: Response, latestInp
         _finalize_imports(request, project)
     with store.project_lock(project):
         state = store.preview_state(project) if preview else store.read_state(project)
-        view = _project_view(_project(request), state, getattr(request.state, "team_actor", None), request=request)
+        view = _project_view(project, state, getattr(request.state, "team_actor", None), request=request)
         used = view["activeModelId"] or view["latestModelId"]
         compare = view["latestModelId"] if latestInputs else used
         view["inputChanges"] = model_manifests.changes(project, state, compare)
@@ -1770,6 +1770,14 @@ def _set_part_key(request, project, state, photo_id, body):
     photo["groupKey"] = body.groupKey
 
 
+def _check_label_revision(photo, revision):
+    try:
+        detection.check_revision(photo, revision)
+    except ApiV2Error as exc:
+        exc.details = dict(revision=photo.get("revision", 0), label=photo.get("label"))
+        raise
+
+
 def _anomaly_patch(request, project, photo_id, body):
     with store.project_lock(project), moves.journaled(project), store.transaction(project) as state:
         _refuse_while_busy(request, project, "사진을 바꿀", photo_edit=True)
@@ -1779,7 +1787,7 @@ def _anomaly_patch(request, project, photo_id, body):
         if "label" in body.model_fields_set and body.revision is None:
             raise ApiV2Error(409, "revision_required", "사진을 다시 연 뒤 저장하십시오.")
         if body.revision is not None:
-            detection.check_revision(photo, body.revision)
+            _check_label_revision(photo, body.revision)
         if "groupKey" in body.model_fields_set:
             _set_part_key(request, project, state, photo_id, body)
         if "label" in body.model_fields_set:
@@ -1827,7 +1835,7 @@ def _patch_photo(request: Request, project: dict, photo_id: str, label: Optional
         # Two people can edit the same photo. A save must name the revision it read.
         if revision is None:
             raise ApiV2Error(409, "revision_required", "사진을 다시 연 뒤 저장하십시오.")
-        detection.check_revision(photo, revision)
+        _check_label_revision(photo, revision)
         from .access import check_photo_claim
         check_photo_claim(request, state, photo_id)
         legacy_inputs.require_readable(photo)
@@ -3650,7 +3658,8 @@ def _evidence_view(model_id, facts, target, *, tell_waiting=True):
     return dict(modelId=model_id, status=status, passCriterion=facts.get("passCriterion"), registeredUnits=facts.get("registeredUnits"),
                 verifiedOpenedUnits=facts.get("verifiedOpenedUnits"), missRateTarget=target,
                 independentDefects=n, independentMisses=misses, caught=n-misses,
-                **{key: facts.get(key) for key in ("reason", "remedy", "missRateUpper95", "additionalZeroMissDefectsNeeded",
+                **{key: facts.get(key) for key in ("caughtParts", "missedRecords", "missedRecordsOfOtherRules",
+                   "missUnknownRecords", "reason", "remedy", "missRateUpper95", "additionalZeroMissDefectsNeeded",
                    "autoOkOverride", "onlyGoodCalibration", "targetReviewShare", "validationReviewRanking",
                    "fieldEvidence", "reentryEvidence", "verified", "closedAgainReason", "passLine")},
                 validationDefects=(facts.get("fieldConfig") or {}).get("validationDefects", n),
@@ -3776,8 +3785,9 @@ def _model_results(request, project, model_id):
 @router.post("/projects/{project_id}/models/{model_id}/predict", responses=output.json_response(output.PredictionResponse), openapi_extra=policy('upload', upload='file'))
 async def predict(project_id: str, model_id: str, request: Request, explain: bool = False):
     """Multipart with one image in ``file``."""
-    received_at = time.time()
+    from . import drift_watch
     project = _project(request)
+    arrived = drift_watch.arrival((await run_in_threadpool(store.metadata, project))[0])
     if project["task"] not in ("detection","anomaly","segmentation","text_reading","image_enhancement"):
         _classification(project)
     try:
@@ -3837,7 +3847,7 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
         await run_in_threadpool(inspection_region.recheck, project, result)
         if project["task"] != "image_enhancement":
             with model_files.using(files), inspection_region.using(region):
-                result = await run_in_threadpool(inspection.judge_single, project, model_id, result, received_at, files, stamp)
+                result = await run_in_threadpool(inspection.judge_single, project, model_id, result, arrived, files, stamp)
     from .field_evidence import ANSWER
     result.pop(ANSWER, None)   # for the records of an inspection and of a line
     return dict(result, processingMs=judged)
@@ -3861,7 +3871,7 @@ def _files_for_answer(project, model_id):
 def _photo_state(project, model_id, entry):
     """The settings of now that judge one photo. No photo and no other model is read for it."""
     state, counts = store.metadata(project)
-    return dict(store.without_photos(state, counts), jobs={model_id: entry})
+    return store.copied(store.without_photos(state, counts), jobs={model_id: entry})
 
 
 def _predict(request: Request, project: dict, model_id: str, data: bytes, name: str, *, policy_state=None, runtime=None, audit=False) -> dict:
@@ -4030,7 +4040,8 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
     reason = "normal_label_changed" if prediction in normal and not own else None
     if held:
         decision = "REVIEW"
-        if (policy or {}).get("reason") == "label_added_after_training":
+        from .field_evidence import DRIFT_REASONS
+        if (policy or {}).get("reason") in ("label_added_after_training", *DRIFT_REASONS):
             reason = policy["reason"]
     return {"modelId": model_id, "name": name, "prediction": prediction, "confidence": confidence,
             "verdict": decision, "heldModelGood": held, **({"reason": reason} if reason else {})}

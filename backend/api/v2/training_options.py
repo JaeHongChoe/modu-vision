@@ -1046,7 +1046,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
     normal, misclassified = classification_comparison(state)
     if comparison:
         # Asked in one place for stored answers and for answers of now, or the same two models would be counted by two rules.
-        state = {**state, verdict.OF_TRAINING: True}
+        state = store.copied(state, **{verdict.OF_TRAINING: True})
 
     entries, proven = [], False
     for model in models:

@@ -148,6 +148,7 @@ def test_unknown_membership_cannot_release_a_pass():
 @pytest.mark.parametrize("task", ["detection", "anomaly"])
 def test_photo_labels_do_not_change_other_model_kinds(task):
     from backend.api.v2 import designation
-    state = dict(activeModelId=MODEL, photoLabels=["찍힘"])
+    from backend.tests.drift_seed import WATCH_OFF
+    state = dict(activeModelId=MODEL, photoLabels=["찍힘"], **WATCH_OFF)
     criterion = designation.model_criterion(dict(task=task), state, MODEL, dict(split="test", defects=100, missed=0))
     assert criterion["rule"] == "stored_evaluation"

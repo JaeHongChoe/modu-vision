@@ -346,7 +346,7 @@ function Current({
 }) {
   // 다른 화면과 같은 이름으로 사람을 적는다 (단일 사용자 구성의 내부 계정 이름을 그대로 보이지 않는다)
   const person = usePersonName();
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<AccelerationView['earlierApproval']>(null);
   const release = useReleaseAcceleration(projectId, modelId);
   const earlier = view.earlierApproval;
   return (
@@ -388,7 +388,7 @@ function Current({
       )}
       {earlier && canManage && (
         <div>
-          <Button size="sm" disabled={release.isPending} onClick={() => setConfirm(true)}>
+          <Button size="sm" disabled={release.isPending} onClick={() => setConfirm(earlier)}>
             {X.current.release}
           </Button>
         </div>
@@ -399,13 +399,15 @@ function Current({
         </p>
       )}
       <ConfirmDialog
-        open={confirm}
-        onOpenChange={setConfirm}
+        open={!!confirm}
+        onOpenChange={(open) => !open && setConfirm(null)}
         title={X.current.releaseTitle}
         body={X.current.releaseBody}
         keepLabel={X.current.keep}
         confirmLabel={X.current.releaseConfirm}
-        onConfirm={() => release.mutate(undefined)}
+        onConfirm={() => {
+          if (confirm) release.mutate(confirm);
+        }}
       />
     </Card>
   );

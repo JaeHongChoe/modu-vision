@@ -882,7 +882,7 @@ export function useResultsChecking(projectId: string) {
 export function useResolveWrongPhoto(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useMutationWithError({
     mutationFn: (v: {
       wrongId: string;
       action: WrongAction;

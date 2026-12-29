@@ -607,7 +607,28 @@ def select(db, selection: PhotoSelection, task: Optional[str] = None) -> int:
     return db.execute("SELECT count(*) FROM chosen").fetchone()[0]
 
 
+INFO_FIELDS = ("lot", "camera", "taken")
+
+
+def info_snapshot(db, proposed):
+    """Compare by photo, even when two values trade places or fall outside the displayed top values."""
+    digests = {key: hashlib.sha256() for key in INFO_FIELDS}
+    overwritten = 0
+    for pid, *values in db.execute("SELECT id,lot,camera,taken FROM chosen LEFT JOIN photo_info USING(id) ORDER BY id"):
+        different = False
+        for key, value in zip(INFO_FIELDS, values):
+            digests[key].update(json.dumps([pid, value]).encode())
+            if key in proposed and value is not None and value != proposed[key]:
+                different = True
+        overwritten += different
+    return dict(infoRevisions={k: d.hexdigest() for k, d in digests.items()}, overwritten=overwritten)
+
+
 class PhotoSelectionSummary(BaseModel):
+    assignmentCounts: dict[str, int] = {}
+    selectionRevision: Optional[str] = None
+    infoRevisions: dict[str, str] = {}
+    overwritten: int = 0
     photos: int
     tags: list[FacetCount]
     lots: list[FacetCount]
@@ -618,6 +639,7 @@ class PhotoSelectionSummary(BaseModel):
 
 class PhotoSelectionBody(OrganizeModel):
     selection: PhotoSelection
+    proposed: dict[Literal["lot", "camera", "taken"], Optional[str]] = {}
 
 
 @router.post("/photo-organize/summary", response_model=PhotoSelectionSummary, openapi_extra=policy("read", PhotoSelectionBody))
@@ -627,6 +649,13 @@ def photo_selection_summary(project_id: str, request: Request, body: PhotoSelect
     with photo_pages.connection(project) as db:
         ensure(db)
         n = select(db, body.selection, project.get("task"))
+        proposed = {k: parse_taken(v) if k == "taken" else clean_text(v, "LOT" if k == "lot" else "카메라")
+                    for k, v in body.proposed.items()}
+        snapshot = info_snapshot(db, proposed)
+        ensure_work(db)
+        snapshot["assignmentCounts"] = dict(db.execute(
+            "SELECT person,count(*) FROM photo_assign JOIN chosen USING(id) GROUP BY person"))
+        snapshot["selectionRevision"] = selection_revision(row[0] for row in db.execute("SELECT id FROM chosen ORDER BY id"))
         tags = db.execute(f"""SELECT min(t.tag), count(*) c FROM photo_tags t JOIN chosen USING(id)
                               GROUP BY t.folded ORDER BY c DESC, t.folded LIMIT {FACET_LIMIT}""").fetchall()
         values = {}
@@ -635,7 +664,7 @@ def photo_selection_summary(project_id: str, request: Request, body: PhotoSelect
                 WHERE i.{column} IS NOT NULL GROUP BY i.{column} COLLATE NOCASE ORDER BY c DESC LIMIT 50""").fetchall()
         present = db.execute("""SELECT count(i.lot), count(i.camera), count(i.taken), min(i.taken), max(i.taken)
                                 FROM photo_info i JOIN chosen USING(id)""").fetchone()
-    return dict(photos=n, tags=[dict(value=v, count=c) for v, c in tags],
+    return dict(photos=n, **snapshot, tags=[dict(value=v, count=c) for v, c in tags],
                 lots=[dict(value=v, count=c) for v, c in values["lot"]],
                 cameras=[dict(value=v, count=c) for v, c in values["camera"]],
                 taken=dict(first=present[3], last=present[4]),
@@ -649,6 +678,8 @@ class PhotoInfoField(OrganizeModel):
 
 
 class PhotoInfoChange(OrganizeModel):
+    expectedInfo: Optional[dict[str, str]] = None
+    expectedOverwritten: Optional[int] = Field(default=None, ge=0)
     selection: PhotoSelection
     addTags: list[str] = Field(default_factory=list, max_length=20)
     removeTags: list[str] = Field(default_factory=list, max_length=MAX_TAGS_PER_PHOTO)
@@ -710,6 +741,14 @@ def apply_photo_info(project_id: str, request: Request, body: PhotoInfoChange):
         photo_approval.verify_selected(db, body)
         if not n:
             raise ApiV2Error(422, "no_photos", "조건에 맞는 사진이 없습니다.")
+        touched = {key: values.get(key) for key in INFO_FIELDS if getattr(body, key).mode != "keep"}
+        if touched and (body.expectedInfo is not None or body.expectedOverwritten is not None):
+            current = info_snapshot(db, touched)
+            if ((body.expectedInfo is not None and any(body.expectedInfo.get(k) != current["infoRevisions"][k]
+                                                      for k in touched))
+                    or (body.expectedOverwritten is not None and body.expectedOverwritten != current["overwritten"])):
+                raise ApiV2Error(409, "photo_info_changed", "촬영 정보가 바뀌었습니다. 현재 값을 다시 확인하십시오.",
+                                 details=current)
         for folded in removing:
             db.execute("DELETE FROM photo_tags WHERE folded=? AND id IN (SELECT id FROM chosen)", (folded,))
         add_tags(db, adding)
@@ -756,6 +795,7 @@ class PhotoInfoCsvProblem(BaseModel):
 
 
 class PhotoInfoCsvResult(BaseModel):
+    overwritten: int = 0
     applied: bool
     rows: int
     matched: int
@@ -833,9 +873,19 @@ def import_photo_info_csv(project_id: str, request: Request, file: UploadFile = 
                 continue
             existing.update(additions)
             planned.append((line, name, pid, change, [(tag, key) for key, tag in additions.items()]))
-        token = hashlib.sha256(json.dumps([project_id, planned], ensure_ascii=False).encode()).hexdigest()
+        before, overwritten = {}, set()
+        for _, _, pid, change, _ in planned:
+            previous = db.execute("SELECT lot,camera,taken FROM photo_info WHERE id=?", (pid,)).fetchone()
+            for key, old in zip(INFO_FIELDS, previous or (None, None, None)):
+                if change[key] is not None:
+                    before.setdefault(pid, {})[key] = old
+                    if old is not None and old != change[key]:
+                        overwritten.add(pid)
+        token = hashlib.sha256(json.dumps([project_id, planned, before, problems, list(columns)],
+                                          ensure_ascii=False).encode()).hexdigest()
         if apply and previewToken != token:
-            raise ApiV2Error(409, "csv_preview_changed", "적용할 사진이나 값이 바뀌었습니다. 새 미리보기를 확인하십시오.")
+            raise ApiV2Error(409, "csv_preview_changed", "적용할 사진이나 값이 바뀌었습니다. 새 미리보기를 확인하십시오.",
+                             details=dict(matched=len(planned), overwritten=len(overwritten)))
         if apply:
             now = time.time()
             for line, name, pid, change, tags in planned:
@@ -853,7 +903,7 @@ def import_photo_info_csv(project_id: str, request: Request, file: UploadFile = 
                 raise ApiV2Error(422, "too_many_tags",
                                  f"사진 한 장에는 태그를 {MAX_TAGS_PER_PHOTO}개까지 붙일 수 있습니다. CSV의 태그를 줄이십시오.")
     return dict(applied=apply, rows=rows, matched=len(planned), matchedPhotos=len({p[2] for p in planned}),
-                previewToken=token, columns=sorted(columns, key=columns.get),
+                previewToken=token, overwritten=len(overwritten), columns=sorted(columns, key=columns.get),
                 problems=problems[:50], problemCount=len(problems))
 
 

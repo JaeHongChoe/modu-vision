@@ -376,27 +376,41 @@ test('처음부터 학습한 모델도 확인 비율이 100%면 불합격 사진
   page,
 }) => {
   test.setTimeout(1_200_000);
-  const id = await project('불합격 확인 표본', ['초록', '빨강']);
+  const id = await project('불합격 확인 표본', ['초록', '빨강'], 48);
   const model = await train(id, { advanced: FROM_NOTHING });
   const base = `/projects/${id}/models/${model}`;
   await api(base + '/active', { reason: '불합격 확인 표본 시험' }, 'PUT');
-  // 짧은 학습은 한 색만 답할 수도 있다. 저장하지 않는 단일 판정으로 색을 먼저 확인한 뒤
-  // 반대 색을 양품으로 정해 실제 불합격이 있는 조건에서 표본을 확인한다.
-  const photo = new Blob([new Uint8Array(png(64, () => [200, 60, 50]))]);
-  const probe = new FormData();
-  probe.append('file', photo, '색상.png');
-  const first = await call<{ prediction: string }>(base + '/predict', {
-    method: 'POST',
-    body: probe,
-  });
-  expect(first.status).toBe(200);
-  const defect = first.body.prediction;
+  // 짧은 학습은 한 색만 답하거나 확신이 낮을 수 있다. 저장하지 않는 단일 판정으로 가장 확신하는 색을 찾고
+  // 반대 색을 양품으로 정해, 판정 기준을 낮추지 않고도 모델의 불합격이 있는 조건에서 표본을 확인한다.
+  let sure: { photo: Blob; prediction: string; confidence: number } | undefined;
+  for (const colour of [
+    COLOURS.빨강!,
+    COLOURS.초록!,
+    [230, 20, 20],
+    [20, 200, 30],
+    [40, 60, 200],
+    [245, 245, 245],
+    [5, 5, 5],
+  ] as [number, number, number][]) {
+    const photo = new Blob([new Uint8Array(png(64, () => colour))]);
+    const probe = new FormData();
+    probe.append('file', photo, '색상.png');
+    const { status, body } = await call<{ prediction: string; confidence: number }>(
+      base + '/predict',
+      { method: 'POST', body: probe },
+    );
+    expect(status).toBe(200);
+    if (!sure || body.confidence > sure.confidence) sure = { photo, ...body };
+  }
+  const { photo, prediction: defect } = sure!;
   expect(['초록', '빨강']).toContain(defect);
   const normalLabel = defect === '빨강' ? '초록' : '빨강';
-  await api(`/projects/${id}`, { normalLabel, reviewThreshold: 0.5 }, 'PATCH');
+  await api(`/projects/${id}`, { normalLabel }, 'PATCH');
   const settings = `/projects/${id}/review/field-settings`;
   const before = await api<FieldSettings>(settings);
   await api(settings, { ...before, expected: before, fieldAuditPercent: 100 }, 'PUT');
+  const probe = new FormData();
+  probe.append('file', photo, '색상.png');
   const direct = await call(base + '/predict', { method: 'POST', body: probe });
   expect(direct.body).toMatchObject({ verdict: 'NG', prediction: defect });
   const form = new FormData();

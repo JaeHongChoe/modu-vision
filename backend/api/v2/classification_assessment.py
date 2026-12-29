@@ -137,13 +137,13 @@ def read(project, state, model_id, entry, *, recorded_roles=None):
     if recorded_roles is not None:
         from . import store
         # The recorded role belongs to the labels and history from the same snapshot.
-        state = dict(state, normal_label=recorded_roles.get("normal_label"),
-                     explicit_roles=store.explicit_roles(recorded_roles),
-                     normalLabelRequired=bool(recorded_roles.get("normalLabelRequired")),
-                     normal_aliases=recorded_roles.get("normal_aliases", []),
-                     labelRenames=recorded_roles.get("labelRenames", []),
-                     namesOfOthers=recorded_roles.get("namesOfOthers", []),
-                     labels=store.all_labels(recorded_roles), photos={})
+        state = store.copied(state, normal_label=recorded_roles.get("normal_label"),
+                             explicit_roles=store.explicit_roles(recorded_roles),
+                             normalLabelRequired=bool(recorded_roles.get("normalLabelRequired")),
+                             normal_aliases=recorded_roles.get("normal_aliases", []),
+                             labelRenames=recorded_roles.get("labelRenames", []),
+                             namesOfOthers=recorded_roles.get("namesOfOthers", []),
+                             labels=store.all_labels(recorded_roles), photos={})
     normal = verdict.project_normal_classes(model.metadata["classes"], state)
     if not normal:
         return None

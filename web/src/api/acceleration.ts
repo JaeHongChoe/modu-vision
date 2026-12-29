@@ -38,7 +38,7 @@ export interface AccelerationApi {
   ): Promise<CheckReport>;
   cancelCheck(projectId: string, modelId: string, checkId: string): Promise<CheckReport>;
   /** 이전 버전이 남긴 적용 기록을 지운다. 판정 방식은 바뀌지 않는다 */
-  release(projectId: string, modelId: string): Promise<AccelerationView>;
+  release(projectId: string, modelId: string, seen?: EarlierApproval): Promise<AccelerationView>;
 }
 
 export function accelerationService(http: Http): AccelerationApi {
@@ -49,11 +49,15 @@ export function accelerationService(http: Http): AccelerationApi {
     startCheck: (p, m, runtime) => http.post<CheckReport>(`${base(p, m)}/checks`, { runtime }),
     cancelCheck: (p, m, id) =>
       http.post<CheckReport>(`${base(p, m)}/checks/${encodeURIComponent(id)}/cancel`),
-    release: (p, m) =>
+    release: (p, m, seen) =>
       http.json<AccelerationView>(base(p, m), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ runtime: null }),
+        body: JSON.stringify({
+          runtime: null,
+          expectedRuntime: seen?.runtime,
+          expectedCheckId: seen ? (seen.checkId ?? null) : undefined,
+        }),
       }),
   };
 }

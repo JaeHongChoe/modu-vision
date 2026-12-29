@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.tests.model_fixture import write_model
-from backend.api.v2 import inspection, line_inference, routes, store
+from backend.api.v2 import inspection, line_inference, listed_files, routes, store
 from backend.api.v2.errors import ApiV2Error
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import CRACK, MODEL, OLD, site  # noqa: F401
 from backend.tests.stored_result_models import HARMED, WHOLE, two  # noqa: F401
@@ -243,7 +243,12 @@ def test_neighbour_and_replacement(two, kind, monkeypatch):  # noqa: F811
             replies.append(rows[neighbour["id"]])
         return replies
 
-    before = pages()
+    # The first list lets the files of a model be read behind it, and a read can bring the next one: until two lists agree.
+    for _ in range(20):
+        before = pages()
+        listed_files._reader.submit(lambda: None).result(timeout=30)
+        if pages() == before:
+            break
     path.unlink()
     try:
         assert pages() == before

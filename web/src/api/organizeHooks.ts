@@ -159,14 +159,20 @@ function useSelectionError(projectId: string) {
   };
 }
 
-export function usePhotoSummary(projectId: string, selection: PhotoSelection, enabled: boolean) {
+export function usePhotoSummary(
+  projectId: string,
+  selection: PhotoSelection,
+  enabled: boolean,
+  proposed?: Record<string, string | null>,
+) {
   const organize = useApi().organize;
   const onError = useSelectionError(projectId);
   return useQuery({
-    queryKey: organizeKeys.summary(projectId, JSON.stringify(selection)),
+    queryKey: organizeKeys.summary(projectId, JSON.stringify([selection, proposed])),
+    refetchOnWindowFocus: false,
     queryFn: async () => {
       try {
-        return await need(organize).summary(projectId, selection);
+        return await need(organize).summary(projectId, selection, proposed);
       } catch (error) {
         onError(error);
         throw error;
@@ -290,8 +296,12 @@ export function useAssignPhotos(projectId: string) {
   return useSaveMutation({
     onError,
     mutationKey: photoWorkKey(projectId, 'assign'),
-    mutationFn: (v: { selection: PhotoSelection; person: string | null; count: number }) =>
-      need(organize).assign(projectId, v.selection, v.person, true),
+    mutationFn: (v: {
+      selection: PhotoSelection;
+      person: string | null;
+      count: number;
+      expectedAssigned: number;
+    }) => need(organize).assign(projectId, v.selection, v.person, true, v.expectedAssigned),
     onSuccess: refresh,
   });
 }

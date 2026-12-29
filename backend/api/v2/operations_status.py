@@ -16,7 +16,7 @@ from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
 from . import (
     alert_mail, alert_retries, copy_records, designation, decision_records, field_evidence, inspection, line_commissioning, line_flights,
-    ledger_mark, line_keys, model_binding, notice_follow, photo_pages, restored_passes, routes, store, unread_notices, unstarted,
+    ledger_mark, line_keys, model_binding, notice_follow, photo_pages, restored_passes, review_claims, routes, store, unread_notices, unstarted,
 )
 from .model_kind import active_model
 from . import server_certificate, stored_values, watch
@@ -290,15 +290,16 @@ class WithdrawnLinePass(BaseModel):
     partId: str | None = None
     # The same reasons as the record's ``sourceDecisionChanged`` (decision_records.SourceDecisionChanged).
     reason: Literal["source_decision_changed", "conflicting_decisions", "unverified_source", "same_photo_other_part",
-                    "carried_pass_ended", "not_delivered", "record_damaged"] | None = None
+                    "carried_pass_ended", "not_delivered", "record_damaged", "drift_recheck"] | None = None
     at: str | None = None
     # False for a record whose photo was not kept: it cannot be opened in the review queue.
     reviewable: bool = True
 
 
 class WithdrawnLinePasses(BaseModel):
-    """Line answers that passed a part by repeating a person's decision which has since changed, or on a person's
-    decision that the device could not deliver, and that nobody has decided again yet. The line keeps the answer it received; the part has to be found."""
+    """Line answers that passed a part and no longer do (a repeated decision changed, the person's decision could not be
+    delivered by the device, or the drift watch's manager sent the pass back), and that nobody has decided again yet. The
+    line keeps the answer it received; the part has to be found."""
     count: int
     items: list[WithdrawnLinePass]
 
@@ -495,6 +496,8 @@ class OperationsStatus(BaseModel):
     omittedInspectionCount: int = 0
     # Inspections that cannot store their results for now and go on by themselves.
     waitingInspections: list[unstarted.WaitingInspections] = Field(default_factory=list)
+    # The two-person check is on where nobody signs in: no pass of a person ever ends its wait there.
+    secondCheckWithoutAccounts: bool = False
 
 
 class InputStoppedNotice(BaseModel):
@@ -717,17 +720,20 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
     if reset := state.get("minimumReset"):
         result["minimumReset"] = dict(at=reset["at"], previousMinimum=reset["previous"], minimum=reset["value"],
                                       message=reset["reason"], passedEarlier=reset.get("passedEarlier", 0))
-    if unstarted.unreadable_inspections(project):
-        result["stopped"] = unstarted.notice(project, unstarted.INSPECTIONS, getattr(request.state, "team_actor", None))
     result["omittedInspectionCount"] = unstarted.omitted_count(project)
     result["waitingInspections"] = unstarted.waiting(project)
-    if hasattr(request.app.state, "team_accounts"):
+    from . import access
+    if access.has_accounts(request):
         from .lifecycle import backup_timer_enabled
         result["backupScheduleRequired"] = not backup_timer_enabled()
-    directory = store.v2_dir(project)
+    else:
+        result["secondCheckWithoutAccounts"] = review_claims.checking(state)
+    directory, unread = store.v2_dir(project), {}
     if (directory / decision_records.FILE).is_file():
         from . import carried
         carried.ensure(project)
+        with decision_records.reading(directory) as db:
+            unread = decision_records.record_recovery.unread(db, inspection.deleted_run_ids(state))
         result["returnedInheritedDecisions"] = carried.returned(project)
         result["pendingInheritedReturns"], result["withdrawnLinePasses"] = carried.waiting(project)
         result["upgradedLinePasses"] = carried.adopted(project)
@@ -736,7 +742,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
         result["unlinkedRejects"] = carried.unlinked_rejects(project)
         result["displacedRejects"] = carried.displaced_rejects(project)
         result["unmatchedPasses"] = decision_records.unmatched_passes(project, state)
-        from . import access, live_copies
+        from . import live_copies
         # A server path is for those who can go and take the copy out.
         responsible = access.role(state, getattr(request.state, "team_actor", None)) in ("admin", "manager")
         result["passCopyIssues"] = live_copies.issues(project, paths=responsible)
@@ -780,6 +786,8 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
             else:
                 result["heldAlerts"] = alert_retries.held(db)
                 result["webhookBlocked"] = bool(result["failedAlerts"] or result["heldAlerts"])
+    if unread or unstarted.unreadable_inspections(project):
+        result["stopped"] = unstarted.notice(project, unstarted.INSPECTIONS, getattr(request.state, "team_actor", None), unread)
     return result
 
 
@@ -981,6 +989,11 @@ def _stopped(db):
             db.execute("select kind,id,last_photo from mes.input_stopped")}
 
 
+# A day of nothing but rejects: from how many photos, and from which share of them (percent). The first line of the
+# overview, its two messages a day and the change watch all read ``daily_rejections``.
+REJECT_DAY_PHOTOS, REJECT_DAY_PERCENT = 20, 90
+
+
 def daily_rejections(db, now):
     """Use the same production days and all-model totals as operation trends."""
     from datetime import timedelta
@@ -993,7 +1006,7 @@ def daily_rejections(db, now):
     total, failed = db.execute(
         "select sum(total), sum(fail) from mes.trend_totals where q>=? and q<?",
         (utc_bound(day, zone), utc_bound(day + timedelta(days=1), zone))).fetchone()
-    if total and total >= 20 and failed * 100 >= total * 90:
+    if total and total >= REJECT_DAY_PHOTOS and failed * 100 >= total * REJECT_DAY_PERCENT:
         return day, f"오늘 검사한 {total:,}장 중 {failed:,}장이 불합격입니다. 촬영 조건과 모델을 확인하십시오."
     return day, None
 

@@ -213,7 +213,17 @@ export const settings = {
     nowHint: (p: number) => `지금은 ${p ? '켜져' : '꺼져'} 있습니다.`,
     apply: '설정 적용',
     saved: (p: number, time: string) => `두 사람 확인을 ${p ? '켰습니다' : '껐습니다'} · ${time}`,
-    disagreements: '판정이 갈린 사진',
+    disagreements: '이견이 있는 사진',
+    photo: '사진',
+    photoState: '상태',
+    label: '반려한 이름표',
+    noName: '이름 없는 사진',
+    toSettle: '정리 대기',
+    toSettleWho: '담당자나 관리자가 사진을 열어 이견을 정리해야 합니다.',
+    settled: '정리함 · 다른 한 사람의 양품 확인 대기',
+    /** 정리한 사람도 불합격을 낸 사람도 아닌 사람의 양품이 하나 더 있어야 한다 */
+    settledWho: (rejecters: string[], settler: string | null) =>
+      `불합격을 낸 ${rejecters.length ? `${rejecters.join(', ')}님` : '사람'}이 판정을 거두거나, ${settler ? `정리한 ${settler}님` : '정리한 사람'}이 아닌 다른 한 사람이 양품으로 확인해야 합격이 됩니다.`,
     when: '날짜',
     first: '먼저 확인한 사람',
     second: '다시 확인한 사람',
@@ -223,7 +233,7 @@ export const settings = {
     basisLabel: '이름표 확인',
     noComment: '의견 없음',
     empty:
-      '판정이 갈린 사진이 없습니다. 두 번째 확인이나 검사 화면에서 사람들의 판정이 다르면 여기에 표시됩니다.',
+      '이견이 있는 사진이 없습니다. 두 번째 확인이나 검사 화면에서 사람들의 판정이 다르면 여기에 표시하고, 이견이 없어지면 뺍니다.',
     blind: '첫 확인자의 이름과 의견을 표시하지 않고 확인',
     blindHint:
       '켜 두면 두 번째 의견을 낼 수 있는 사람에게 본인 판정을 저장할 때까지 첫 확인자의 이름과 의견을 표시하지 않습니다. 판정 시각, 메모, 이력도 함께 표시하지 않습니다. 합격으로 판정해 기다리는 사진은 검사자에게 일반 재검으로 나오고, 프로젝트 담당자와 관리자에게는 두 번째 확인을 맡은 동안 표시하지 않습니다. 저장한 판정이 첫 의견과 같으면 동의로, 다르면 다른 의견으로 기록합니다. 사진의 현재 판정과 장수는 모든 사람에게 같습니다. 불합격은 바로 불합격으로, 합격은 두 번째 확인을 마칠 때까지 재검으로 표시하므로 첫 판정을 알 수 있습니다. 선별 검사의 두 사람 확인에는 적용하지 않습니다.',
@@ -338,6 +348,12 @@ export const queue = {
   totalsOnly: '불러온 항목만 표시합니다. 검사 요약에서 확인한 재검 수입니다.',
   progress: (loaded: number, total: number) =>
     `프로젝트 ${num(total)}개 중 ${num(loaded)}개를 불러왔습니다. 불러온 항목만 표시합니다.`,
+  /** 읽을 수 없는 검사의 사진은 목록과 건수에 없다. 이름은 운영 현황의 안내 '읽을 수 없는 검사가 있습니다'에 있다 */
+  leftOut: (project: string, inspections: number, photos: number) =>
+    photos
+      ? `${project}: 읽을 수 없는 검사 ${num(inspections)}건의 사진 ${num(photos)}장은 이 목록에 없습니다.`
+      : `${project}: 읽을 수 없는 검사 ${num(inspections)}건은 이 목록에서 확인하지 못했습니다.`,
+  leftOutLink: '운영 현황에서 검사 확인',
   titleReview: '재검 확인',
   scope:
     '이 목록에서는 다른 사람이 맡은 사진을 뺍니다. 검사를 열면 그 검사의 확인 대기를 모두 셉니다.',

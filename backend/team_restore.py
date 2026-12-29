@@ -50,6 +50,9 @@ SECRET_STORES = {
     "line-decisions.sqlite": (("hook", "delete from hook"), ("hook_actor", "delete from hook_actor")),
     # Not a secret, but an archive unpacked by hand must not bring back a permission either.
     "inspection-folders.sqlite": (("roots", folder_grants.suspend),),
+    # It holds no secret. The drift watch writes it several times a second, so it is copied through SQLite as well: its
+    # journal is gone before it could be read, and the file alone could be caught in the middle of a write.
+    "drift-watch.sqlite": (),
 }
 BACKUP_STATUS = "last-success.json"
 BACKUP_HISTORY = "history.json"
@@ -1232,9 +1235,9 @@ def _archive_tree(tar, root, folder, prefix, settings):
             if _in_flight(Path(relative)):
                 continue
             sidecar = next((relative.removesuffix(suffix) for suffix in ("-wal", "-shm", "-journal")
-                            if relative.endswith(suffix) and _secret_store(relative.removesuffix(suffix))), None)
+                            if relative.endswith(suffix) and _secret_store(relative.removesuffix(suffix)) is not None), None)
             if sidecar:
-                if not (root / sidecar).exists() and sidecar not in orphaned:
+                if _secret_store(sidecar) and not (root / sidecar).exists() and sidecar not in orphaned:
                     withheld.append({"kind": "secret_rows", "path": sidecar})
                     orphaned.add(sidecar)
                 continue
@@ -1243,7 +1246,7 @@ def _archive_tree(tar, root, folder, prefix, settings):
                     raise ValueError("결정 기록 저장소와 비밀 파일의 위치가 같습니다. 설정을 확인하십시오.")
                 continue
             statements = _secret_store(relative)
-            if statements and path.is_file() and not path.is_symlink():
+            if statements is not None and path.is_file() and not path.is_symlink():
                 with _scrubbed_copy(path, statements, folder, prefix) as (copy, removed):
                     if private_key(copy):
                         raise ValueError(f"설정 저장소 {relative}에 개인 키가 남아 있습니다. 내용을 점검한 뒤 다시 백업하십시오.")
@@ -2111,6 +2114,8 @@ def _restore_locked(root, archive, expected_sha256, *, acknowledged=False, earli
         waiting = _hold_notifications(root, manifest)
         if not for_return:  # the service can still issue decisions until the exchange
             restore_notices.apply(root)
+        from backend.api.v2 import drift_gate
+        drift_gate.restored(root / "projects", snapshot_at)   # no input passes by itself before new photos were checked
         actual = inventory(root)
         for pid in actual.keys() | manifest["projects"].keys():
             expected = manifest["projects"].get(pid, {})

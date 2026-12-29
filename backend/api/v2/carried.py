@@ -246,6 +246,8 @@ def born(db, directory):
         _empty.discard(str(directory))
     db.execute("insert or ignore into mes.carry_index values(1,?,1,0,null)", (VERSION,))
     db.execute("insert or ignore into mes.line_single_checked values(1,?,0)", (datetime.now(timezone.utc).isoformat(),))
+    from . import field_reviews
+    field_reviews.born(db)
 
 
 _KEYS = ("run", "pid", "pixels", "name", "decision", "seq", "trial", "sorting", "fingerprint", "disputed")
@@ -717,17 +719,6 @@ def held_passes(project, state, run=None, *, ledger=None):
             if people[pixels]:
                 found.setdefault(run, {})[pid] = people[pixels]
         return found
-
-
-def with_held(project, state, *, ledger=None):
-    """The settings for a sum or a search over many records, with the passes that wait for the author of a reject
-    (``held_passes``). Such a pass can have rested on that person's good in another inspection, whose record does not support
-    it any more: nothing changed in its own record, and nobody could write it down there without having to take it back when
-    the person says good again. The ledger alone answers it, so every sum asks it at its own moment
-    (``decision_records.held_by_answer``)."""
-    held = held_passes(project, state, ledger=ledger)
-    return dict(state, **{review_claims.HELD_PASSES: frozenset(
-        f"{run}-{pid}" for run, photos in held.items() for pid in photos)}) if held else state
 
 
 def objection_candidates(db, state):
@@ -2556,6 +2547,8 @@ def compare(project, *, line=False):
             running = _comparing[key] = (thread, time.monotonic() + START_WAIT_SECONDS)
             _checking[key] = dict(done=0, total=0)
             thread.start()
+    if store.project_lock(project)._is_owned():
+        return False   # the comparison waits for this very lock
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -2595,7 +2588,11 @@ def require_ready(project, *, named=False, line=False):
     (the first start after an upgrade or a restore can take a while): it is told to come back, with how far
     the check is. While the comparison cannot be done, nothing is answered either. ``named``: a request outside the
     project's own paths (the home summary) also names it."""
-    if ready(project) or not store.v2_dir(project).is_dir():
+    from . import drift_watch
+    directory = store.v2_dir(project)
+    if ready(project) or not directory.is_dir():
+        if drift_watch.numbering(directory, line=line):
+            raise record_in_use()
         return
     compare(project, line=line)
     with _guard:
@@ -2608,7 +2605,7 @@ def require_ready(project, *, named=False, line=False):
             _comparing[key] = (_comparing[key][0], 0.)
     if ready(project):
         return
-    if record_wait.busy(exc):
+    if record_wait.busy(exc) or drift_watch.numbering(directory, wait=False):
         raise record_in_use() from exc
     if isinstance(exc, sqlite3.OperationalError) and "disk is full" in str(exc).lower():
         from .lifecycle import DISK_MESSAGE
@@ -2665,13 +2662,14 @@ def ensure(project, *, stop=None, announce=False):
         reading = approval_revision.previewing.set(False)
         _mine.comparing = True
         try:
-            from . import inspection
+            from . import drift_watch, inspection
             # A rule is counted once, after the last record: nothing between here and ``finish`` reads what it counted.
             with decision_records.field_evidence.together():
                 # Before anything reads the ledger: a row that cannot be read is kept apart, and a re-check stands there.
                 if record_recovery.set_aside(store.v2_dir(project), decision_records.FILE, inspection.home(project), project.get("id")):
                     _unindexed.clear()   # the indexes over the ledger can be made now
                 record_recovery.no_text(store.v2_dir(project))   # what was met until here was looked at
+                drift_watch.number(store.v2_dir(project))   # before a request can need the numbers of the records
                 # No pass is carried: what an earlier version carried becomes a re-check before anything is
                 # counted again (``end_carried_passes``).
                 state = _catalogue(project)
@@ -2688,6 +2686,8 @@ def ensure(project, *, stop=None, announce=False):
                 except _WaitingForRuns as exc:
                     # The other inspections also left their field counts to this transaction.
                     pending = exc
+                # A ledger that was lost has its records only now. Without their numbers the first decision would be refused.
+                drift_watch.number(store.v2_dir(project))
             if (store.v2_dir(project) / decision_records.FILE).is_file():
                 with decision_records.connection(store.v2_dir(project)) as db:
                     db.execute("begin immediate")

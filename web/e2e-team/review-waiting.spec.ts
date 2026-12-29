@@ -69,7 +69,7 @@ async function decide(page: Page, key: 'p' | 'f') {
   await confirmKey(page, key);
   if (key === 'p') {
     const again = page.locator('#decide-armed-note');
-    if (await again.isVisible().catch(() => false)) await confirmKey(page, key);
+    if (await again.isVisible().catch(() => false)) await confirmKey(page, 'Enter');
   }
   const response = await answer;
   expect(response.status()).toBe(200);

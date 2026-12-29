@@ -29,6 +29,7 @@ for action in ("preview_unseen", "compare_unseen", "stop_unseen"):
 class UnseenRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     models: list[str] = Field(min_length=2, max_length=2)
+    runId: str | None = Field(default=None, min_length=1, max_length=64)
     revision: str = Field(pattern="^[a-f0-9]{64}$")
 
 
@@ -640,6 +641,9 @@ def stop_unseen(project_id: str, request: Request, body: UnseenRequest) -> Unsee
     project = routes._project(request)
     with _guard:
         running = _running.get(project["project_dir"])
+        if body.runId and (not running or running[0] != body):
+            raise ApiV2Error(409, "unseen_run_changed", "비교 작업이 바뀌었습니다. 진행 중인 작업을 다시 확인하십시오.",
+                             details=dict(runId=running[0].runId if running else None))
         if running and running[0] == body:
             running[1].set()
     return UnseenReceipt(revision=body.revision)

@@ -116,7 +116,7 @@ test('사진을 화면 밖에 둔 채 다음 장으로 넘긴 경우 합격 키�
   await page.keyboard.press('p');
   if (await page.locator('.decide-armed').count()) {
     await expect(picture).not.toBeInViewport();
-    await page.keyboard.press('p');
+    await page.keyboard.press('Enter');
   }
   await page.waitForTimeout(500);
   const saved = await page.locator('.review-last').allTextContents();

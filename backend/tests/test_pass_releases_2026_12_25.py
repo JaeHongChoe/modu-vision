@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import (
-    carried, decision_records, designation, field_evidence, inspection, lifecycle, line_inference, model_binding,
+    carried, decision_records, designation, drift_watch, field_evidence, inspection, lifecycle, line_inference, model_binding,
     pass_releases, pass_stops, record_recovery, restored_passes, review_claims, store, verdicts,
 )
 from backend.assistant import decision_preview, own_page
@@ -184,7 +184,7 @@ def test_a_line_reject_that_kept_the_model_back_has_no_card(session, monkeypatch
 
 
 ENDS = dict(ledger_agrees={record_recovery.BEHIND}, inspection_there={record_recovery.UNAVAILABLE},
-            model_files={model_binding.UNCONFIRMED}, being_written={line_inference.STOP_UNCONFIRMED})
+            model_files={model_binding.UNCONFIRMED}, being_written={line_inference.STOP_UNCONFIRMED}, change_watch=set(drift_watch.UNWATCHED))
 
 
 def test_every_condition_says_whether_its_stop_ends_by_itself():

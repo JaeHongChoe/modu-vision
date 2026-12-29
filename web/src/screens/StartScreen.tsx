@@ -11,11 +11,12 @@ import { accounts } from '../messages';
 import { HomeReadFailure, RowPicture } from './HomeReading';
 import { permission, roles } from '../messages.access';
 import { useAccount, usePersonName } from './TeamSession';
+import { UnsavedAnswers } from './inspection/UnsavedNotice';
 import { useGoneKeeps } from './data/useGoneKeeps';
 import { showsCreateBlock } from '../domain/teamStart';
 import { limitedHome as LH } from '../messages.team';
 import { ExpertAnswers, useExpertAnswers } from './access/ExpertAnswers';
-import { TodayQueue, useQueueRows } from './access/TodayQueue';
+import { LeftOutNote, TodayQueue, useQueueRows } from './access/TodayQueue';
 import { ProjectHeldNote, evidencePath } from './result/PassEvidence';
 import { evidence as E } from '../messages.evidence';
 import type { FieldNotice } from '../domain/fieldNotice';
@@ -183,6 +184,7 @@ export function StartScreen() {
           <InspectionHistoryWarning key={project.id} project={project} />
         ) : null,
       )}
+      <LeftOutNote leftOut={reviewQueue.leftOut} />
       <FieldNoticeLine notices={queue.notices} projects={projects.data ?? []} />
       {queue.uncounted.map(({ projectId, name }) => (
         <p className="held-note" key={projectId} role="status">
@@ -228,6 +230,7 @@ export function StartScreen() {
         </div>
       )}
       <TrainingAlerts projects={projects.data ?? []} />
+      <UnsavedAnswers projects={projects.data ?? []} />
       {access
         ? !combined && (
             <TodayQueue

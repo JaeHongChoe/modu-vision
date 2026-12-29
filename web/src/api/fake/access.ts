@@ -1,6 +1,7 @@
 import type { EffectiveAccess } from '../generated';
 import {
   CLAIM_MINUTES,
+  type Disagreement,
   type ProjectAccessApi,
   type TodayReview,
   type Snapshot,
@@ -38,10 +39,7 @@ export function fakeProjectAccess(
   percentages = new Map<string, number>(),
 ): ProjectAccessApi {
   const secondPick = new Map<string, string>();
-  const conflicts = new Map<
-    string,
-    { who: string; firstReviewer: string; note: string; at: string }[]
-  >();
+  const conflicts = new Map<string, Disagreement[]>();
   /** 첫 확인자의 이름과 의견을 표시하지 않는 두 번째 확인. 서버와 같이 처음에는 켜져 있다. */
   const blindChecks = new Map<string, boolean>();
   /** 부품 직접 확인만으로 하는 합격. 서버와 같이 처음에는 켜져 있다. */
@@ -105,6 +103,9 @@ export function fakeProjectAccess(
               ? 'review_origin_missing'
               : 'unavailable';
         }
+        // ?review=left-out: 검사 파일 두 개를 읽을 수 없다
+        if (scene === 'left-out')
+          result.leftOut = { ...result.leftOut, [id]: { inspections: 2, photos: 1284 } };
       }
       return result;
     },
@@ -393,7 +394,13 @@ export function fakeProjectAccess(
         if (b.action === 'disagree')
           conflicts.set(id, [
             ...(conflicts.get(id) ?? []),
-            { who: '나', firstReviewer: '민수', note: b.note ?? '', at: new Date().toISOString() },
+            {
+              who: '나',
+              firstReviewer: '민수',
+              note: b.note ?? '',
+              at: new Date().toISOString(),
+              source: b.item.split('/')[1],
+            },
           ]);
       }
       if (b.action === 'resolve' && claims.has(key)) flags.get(id)?.delete(b.item);

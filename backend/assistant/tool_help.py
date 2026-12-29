@@ -218,6 +218,10 @@ AREAS = {
             "all were judged in time, and name the parts. assumedSeconds applies only to the withoutDeadline requests. Requests are "
             "not parts."
         ),
+        "drift_earlier_passes": (
+            "While automatic pass is held, count and list the passes given before the hold that a person should check again, "
+            "newest first. Only a manager sends them back, on screen."
+        ),
         "operation_trends": (
             "Read production counts and rates by installation server calendar day and for the entire period, excluding trials. "
             "No figures while preparing. If partial, only report known failures and pending counts as minima. "

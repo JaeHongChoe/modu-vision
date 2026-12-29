@@ -742,10 +742,11 @@ def test_disagreement_with_a_pass_of_a_model_reject_does_not_restore_the_automat
     app, api = server
     _, base, _ = goodbad(app, api, "합격에 대한 다른 의견")
     stand_in(monkeypatch, model_pass)
-    api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
     run = upload(api, base, ["ng.png"])
     summary = terminal(api, run)
     assert api.get(run).json()["counts"] == {"NG": 1}  # the model's own reject
+    # Switched on only now: with it on, every reject of the model goes to a person first (``reject_samples``).
+    api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
     with monkeypatch.context() as person:
         person.setattr(inspection, "actor", lambda request: "first")
         assert decide(api, run, summary, 1, "OK", 0, override=True).status_code == 200  # first person: good

@@ -93,6 +93,7 @@ EXCLUSIONS = {
     "server_certificate": "서버 인증서의 만료일은 관리 화면 첫 화면에서 확인합니다.",
     "drift_watch_settings": "변화 감지의 자동 합격 보류 시점은 관리 담당자가 운영 현황에서 직접 정합니다.",
     "release_drift_hold": "변화 감지로 보류한 자동 합격은 관리 담당자가 원인을 확인하고 내용을 적어 직접 해제합니다.",
+    "recheck_earlier_passes": "보류하기 전의 자동 합격은 관리 담당자가 목록과 부품의 위치를 확인한 뒤 직접 다시 확인으로 보냅니다.",
     "build_drift_reference": "변화 감지의 비교 기준은 관리 담당자가 운영 현황에서 직접 만듭니다.",
 }
 
@@ -210,6 +211,7 @@ EXPOSED_RISKS = {
     "configure": "transfer",
     "drift_report": "read",
     "drift_watch_status": "read",
+    "drift_earlier_passes": "read",
     "drift_thresholds": "verdict",
     "send_candidate": "transfer",
     "field_summary": "read",

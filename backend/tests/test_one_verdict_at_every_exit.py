@@ -6,8 +6,8 @@ Rows (``STATES``) are what can happen to a pass that was given. Columns are the 
 - ``SHOWN``: the current verdict is read (lists, search, photos, files, a new report).
 
 All of them say the same: a pass that may not leave now is re-check, with the reason of the condition. What was said at
-the time stands in one place only, ``recordedVerdict`` (``당시 판정``). ``COUNTS`` and the filters read the stored word
-until the holds are kept with the records: their rows are strict and open.
+the time stands in one place only, ``recordedVerdict`` (``당시 판정``). ``COUNTS`` and the filters say it as well of what a
+person has to see to (``COUNTED``); the rows of the other stops are strict and open.
 
 A branch that adds a condition adds a named entry to ``pass_stops.CONDITIONS`` and a row to ``STATES``, and to
 ``NOT_ASKED`` the reason for each kind of pass it leaves out; one that adds an exit adds a function to its table and to ``WAYS_OUT``. The
@@ -47,6 +47,7 @@ from backend.tests.test_crosscheck_paths import today
 from backend.tests.test_crosscheck_verdict import goodbad, held_pass, model_pass, stand_in, stored_evaluation_pass, terminal, upload  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import enable_scoring, reviewers  # noqa: F401
 from backend.tests.test_drift_hold_paths import hold
+from backend.tests.test_field_evidence import config as field_config
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import (  # noqa: F401  (fixtures)
     STATED, Receiver, line, percent, second_person,
@@ -128,9 +129,26 @@ class Case:
 # ---------------------------------------------------------------- the states: name -> (how it comes about, expected)
 
 def released_hold(case):
-    """Held and released since the photo arrived: nothing holds now, but the photo came in during it."""
-    later = (datetime.now(timezone.utc) + timedelta(seconds=5)).isoformat()
-    return case.settings(**{drift_watch.HISTORY: [dict(at=later, event="released", modelId="model")]})
+    """Held and released since the photo arrived: nothing holds now, but the photo came in before it."""
+    hold(case.project)
+    watch = case.base + "/drift/watch"
+    held = case.api.get(watch).raise_for_status().json()["hold"]
+    case.api.post(watch + "/release", json=dict(note="카메라와 조명을 점검했습니다.", holdId=held["holdId"])).raise_for_status()
+    assert not drift_watch.held(store.metadata(case.project)[0], "model")
+
+
+def no_reference(case):
+    """The watch has nothing to compare new photos of the operating model with."""
+    case.settings(**{drift_watch.REFERENCE: None})
+
+
+def without_arrival(case):
+    """A record of an earlier version does not say what the watch said when its photo came in."""
+    case.record(lambda row: row.pop("intake"))
+    with inspection.connection(case.root) as db:
+        db.execute("update photos set result=json_remove(result,'$.driftSeen')")
+        db.commit()
+    followed(case)
 
 
 def rejected_elsewhere(case):
@@ -217,7 +235,7 @@ def judged_masked(case):
 def unreadable(case):
     def broken(*args):
         raise OSError("the store of the hold cannot be read")
-    case.monkeypatch.setattr(drift_watch, "overlaps", broken)
+    case.monkeypatch.setattr(drift_watch, "closed_since_intake", broken)
 
 
 def another_model(case):
@@ -338,6 +356,9 @@ STATES = {
     "the model's pass": (Case.automatic, None, (PASS, PASS, None)),
     "held by the drift watch": (Case.automatic, lambda case: hold(case.project), (REVIEW, REVIEW, "drift_hold")),
     "held and released since it arrived": (Case.automatic, released_hold, (REVIEW, REVIEW, "drift_hold")),
+    "the drift watch has no reference": (Case.automatic, no_reference, (REVIEW, REVIEW, "drift_no_reference")),
+    "no arrival kept": (Case.automatic, without_arrival, (REVIEW, REVIEW, pass_stops.BASIS_UNKNOWN)),
+    "a person's pass, held and released since it arrived": (Case.by_person, released_hold, (PASS, PASS, None)),
     "another operating model": (Case.automatic, another_model, (REVIEW, REVIEW, "model_not_designated")),
     "another pass criterion": (Case.automatic, lambda case: case.settings(passRuleRevision=7), (REVIEW, REVIEW, "pass_rule_changed")),
     "another good label": (Case.automatic, lambda case: case.settings(normalRevision=99), (REVIEW, REVIEW, "normal_label_changed")),
@@ -726,7 +747,9 @@ def day_count(case):
     day = trends(case.api, case.base)
     others = int(case.happened in (rejected_elsewhere, passed_again, rejected_without_identity))
     assert day["failed"] == others, day
-    return _count(day["passed"] - case.original_passes, day["pending"] - case.line_waits)
+    # The photo of the other inspection whose word was taken back waits as well (``removal_count``).
+    return _count(day["passed"] - case.original_passes,
+                  day["pending"] - case.line_waits - int(case.happened is word_taken_back_elsewhere))
 
 
 def pass_filter(case):
@@ -755,7 +778,10 @@ def removal_count(case):
 
 
 COUNTS = (summary_count, day_count, search_filter, pass_filter, to_confirm)
-OPEN = "open, locks series: the counts, filters and the queue read the stored word; it needs the holds kept with the records"
+OPEN = "open: a stop that ends the passes of a whole period is in no count, filter or list (``held_now``)"
+# What the counts, the filters and the work list say as well (``held_now``), but for a picture whose identity nobody kept.
+COUNTED = (*field_evidence.DRIFT_REASONS, pass_stops.BASIS_UNKNOWN, pass_stops.UNREADABLE, "unlinked_reject", verdicts.CONFLICT)
+UNNAMED = "a person's pass, no identity of the picture, then rejected"
 
 
 @pytest.mark.parametrize("state", STATES)
@@ -848,13 +874,36 @@ def _counted(state, counts, reviewers, monkeypatch):
     assert {count.__name__: count(case) for count in counts} == {count.__name__: expected[0] for count in counts}
 
 
-@pytest.mark.parametrize("state", [pytest.param(state, marks=STILL_OPEN if expected[2] else ())
+@pytest.mark.parametrize("state", [pytest.param(state, marks=STILL_OPEN if expected[2] and (expected[2] not in COUNTED or state == UNNAMED) else ())
                                    for state, (_, _, expected) in STATES.items()])
 def test_every_count_and_filter_says_the_same(state, reviewers, monkeypatch):
     _counted(state, COUNTS, reviewers, monkeypatch)
 
 
-@pytest.mark.parametrize("count", [pytest.param(count, marks=STILL_OPEN) for count in COUNTS])
+SAMPLES = {
+    "a reject that a person checks": lambda name: dict(
+        prediction="NG", confidence=.99, verdict="REVIEW", reason="reject_sample", heldModelGood=False, sampleOf="NG",
+        rejectSample=dict(percent=5, receivedAt=1., assignedAt=1.)),
+    "a photo of the blind sample": lambda name: dict(
+        prediction="OK", confidence=.99, verdict="REVIEW", reason="audit_sample", heldModelGood=True, fieldAssignment=dict(
+            key=field_config("model")["key"], config=field_config("model"), bundle="b", group=None, stream="audit", excluded=False,
+            wouldPass=True, photoScore=.98, rejected=False, reason="audit_sample"))}
+
+
+@pytest.mark.parametrize("first", ("nobody", "one of two"))
+@pytest.mark.parametrize("sample", SAMPLES)
+def test_every_count_and_filter_says_the_same_of_a_sample(sample, first, reviewers, monkeypatch):
+    """Drawn for a person, and no verdict of its own until the last one asked has answered."""
+    case = Case(reviewers, monkeypatch).automatic(SAMPLES[sample])
+    case.expected = REVIEW, REVIEW, None
+    if first != "nobody":
+        case.state = "waits for its second person"
+        percent(case.api, case.base, 100)
+        stand.decide(case.api, case.run, case.summary, 1, "OK", 0, visibleMs=600).raise_for_status()
+    assert {count.__name__: count(case) for count in COUNTS} == {count.__name__: REVIEW for count in COUNTS}
+
+
+@pytest.mark.parametrize("count", COUNTS)
 def test_each_count_and_filter_follows_a_stop(count, reviewers, monkeypatch):
     """One by one, so that none is forgotten when the others agree."""
     _counted("held by the drift watch", (count,), reviewers, monkeypatch)
@@ -2114,6 +2163,7 @@ WAYS_OUT = {
     "live_copies._record": (followed_copy,),
     "live_copies._ended_together": (followed_copy,),   # moves nothing: what it answers has the files compared
     "live_copies._still_ended": (followed_copy,),   # takes files out of the pass folder only
+    "live_copies._standing": (followed_copy,),
     "inspection.copy_watch_results": (live_folder,),
     "inspection._copy_label_now": (sorted_folder,),
     "inspection.sorted_copy": (sorted_folder,),

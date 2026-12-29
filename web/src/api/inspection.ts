@@ -311,6 +311,16 @@ export interface InspectionRow extends AnomalyThresholds {
   rejectIsOwn?: boolean;
   /** 답한 뒤의 변경으로 합격이 재검이 된 까닭. 없으면 없다. */
   handoutStop?: { code: string; message: string } | null;
+  /** 이 사진의 합격을 막는 같은 사진의 다른 기록. 첫 의견을 가린 채 답할 사람에게는 보내지 않는다. */
+  rejectElsewhere?: {
+    run?: string | null;
+    runDisplayName?: string | null;
+    photoId?: number | null;
+    lineDecisionId?: string | null;
+    photoName?: string | null;
+    /** 불합격 하나가 아니라 사람들의 판정이 서로 다르다 */
+    disputed?: boolean;
+  } | null;
   /** 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다. */
   recordedVerdict?: string | null;
   /**

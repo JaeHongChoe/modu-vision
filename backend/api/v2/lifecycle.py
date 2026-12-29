@@ -608,7 +608,7 @@ def _keep_words(project, db, jid, state):
 
     at, archives = record_recovery.now(), state["archivedInspections"]
     pass_releases.checked(project, db, lambda: carried.keep_words(db, jid, state, at), run=jid,
-                          after=dict(state, archivedInspections={**archives, jid: dict(archives[jid], deletedAt=at)}))
+                          after=store.copied(state, archivedInspections={**archives, jid: dict(archives[jid], deletedAt=at)}))
 
 
 def deletion_releases(project, jid, state):
@@ -630,7 +630,7 @@ def deletion_releases(project, jid, state):
 def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: str | None = None,
                       expectedReviewCount: int | None = None):
     project = routes._project(request)
-    from . import carried, decision_records, field_evidence, inspection_counts
+    from . import carried, decision_records, field_evidence, held_now, inspection_counts
     if not re.fullmatch("[a-f0-9]{32}", jid):
         raise ApiV2Error(404, "not_found", "검사 작업을 찾을 수 없습니다.")
     if cleanupOf is None:   # that one only removes what a finished deletion left
@@ -680,7 +680,7 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
             with store.transaction(project) as fresh:
                 # A pass that still waits for its second person is kept as waiting, never as a pass: nobody can
                 # confirm it any more once the photos are gone.
-                summary = inspection.status(root, check_state=fresh, held_passes=carried.held_passes(project, fresh, jid))
+                summary = inspection.status(root, check_state=fresh, held_passes=held_now.read(project, fresh))
                 for field in ("secondChecks", "unconfirmedPassCount", "othersRejectCount"):   # no check is left to do
                     summary.pop(field, None)
                 fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=summary)

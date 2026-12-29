@@ -83,6 +83,16 @@ class HandledRecord(BaseModel):
     at: str
 
 
+class RejectElsewhere(BaseModel):
+    """The photo of the same picture whose reject, or whose difference of opinion, keeps this one from being a pass."""
+    run: str | None = None
+    runDisplayName: str | None = None
+    photoId: int | None = None
+    lineDecisionId: str | None = None
+    photoName: str | None = None
+    disputed: bool = False   # people differ there; no reject stands alone
+
+
 class InspectionPhoto(BaseModel):
     appliedNormalLabel: str | None = None
     """Normal label in the policy that admitted this photo. It can change within a watch."""
@@ -112,6 +122,9 @@ class InspectionPhoto(BaseModel):
     # A person passed the photo, and a reject of the same picture that the person asking gave holds it (``carried.held_passes``):
     # their own verdict ends it, and nobody else's does.
     rejectIsOwn: bool = False
+    # Where the word stands that holds this photo (``held_now.name_words``). Absent: nothing elsewhere holds it, its inspection was
+    # deleted, or the asking person has still to give an independent second opinion on one of the two photos.
+    rejectElsewhere: RejectElsewhere | None = None
     # 답한 뒤의 변화로 합격이 재검이 된 까닭 (pass_stops). reasonCode와 같은 사유다.
     handoutStop: DecisionReason | None = None
     # 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다.

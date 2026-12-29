@@ -4,6 +4,7 @@ import json
 import sqlite3
 import time
 from contextlib import closing, contextmanager
+from pathlib import Path
 
 from . import record_wait
 from . import duplicate_labels, legacy_inputs, read_form, review_claims, store
@@ -165,6 +166,7 @@ def arranged_connection(project):
             return
         with closing(sqlite3.connect("", uri=True, factory=read_form.Reading)) as copy:
             db.backup(copy)
+            copy.directory = store.v2_dir(project)   # the project it is a copy of (``metadata``)
             store.register_search(copy)
             for name, sql in db.execute("SELECT name,sql FROM sqlite_temp_master WHERE type='table'").fetchall():
                 copy.execute(sql)   # the missing work tables are temporary and empty, and are not in the backup
@@ -358,9 +360,14 @@ def write_metadata(db, project, state, *, first=False):
 def metadata(db):
     raw, counts = db.execute("SELECT body,counts FROM meta").fetchone()
     from .access import DEFAULT_ROLE
-    state = json.loads(raw)
+    body = json.loads(raw)
+    if not isinstance(body, dict):
+        raise ValueError("the project's settings are no object")   # an empty list would read as settings without any entry
+    state = store.State(body)
     if isinstance(state.get("reviewResults"), dict):
         state["reviewResults"] = review_claims.Answers(state["reviewResults"])
+    file = next((row[2] for row in db.execute("PRAGMA database_list").fetchall() if row[1] == "main"), "")
+    state.directory = getattr(db, "directory", None) or (Path(file).parent if file else None)
     review_claims.reconcile_label_claims(db, state)
     state.setdefault("teamDefaultRole", DEFAULT_ROLE)
     counts = json.loads(counts)

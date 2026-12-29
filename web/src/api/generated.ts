@@ -187,6 +187,8 @@ export type AppliedInspectionRegion = {
 export type ApplyRequest = {
   runtime: "tensorrt" | "openvino" | null;
   checkId?: string | null;
+  expectedRuntime?: string | null;
+  expectedCheckId?: string | null;
 };
 
 export type ArchivedInspection = {
@@ -1429,6 +1431,7 @@ export type DriftDay = {
   sortingCount?: number;
   sortedByPerson?: number;
   reviewRate: number | null;
+  reviewJudged?: boolean;
   reviewed: number;
   overrideRate: number | null;
   passToFailRate: number | null;
@@ -1459,7 +1462,12 @@ export type DriftWatch = {
   state: "normal" | "caution" | "held" | "collecting" | "no_reference" | "no_model" | "incomplete";
   issues?: Array<"calculation" | "notice" | "missing" | "unscored">;
   unscored?: number;
+  dailyRejections?: string | null;
   modelId: string | null;
+  input?: string | null;
+  inputName?: string | null;
+  inputs?: Array<WatchInput>;
+  passHold?: "drift_no_reference" | "drift_calculation_failed" | "drift_collecting" | "stop_unconfirmed" | null;
   level: number | null;
   photos: number;
   required: number;
@@ -2442,6 +2450,7 @@ export type InspectionPhoto = {
   secondOpinionOwn?: boolean;
   settledPassAsks?: boolean;
   rejectIsOwn?: boolean;
+  rejectElsewhere?: RejectElsewhere | null;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   undoRecords?: "undo" | "disagreement" | null;
@@ -3140,6 +3149,11 @@ export type LedgerLoss = {
   foundAt: string;
   hadAddress: boolean;
   missingSince?: string | null;
+};
+
+export type LeftOut = {
+  inspections: number;
+  photos: number;
 };
 
 export type LegacyHistoryHeld = {
@@ -3909,6 +3923,10 @@ export type OperatingEvidence = {
   missRateTarget: number;
   independentDefects?: number | null;
   independentMisses?: number | null;
+  caughtParts?: number | null;
+  missedRecords?: number | null;
+  missedRecordsOfOtherRules?: number | null;
+  missUnknownRecords?: number | null;
   caught?: number | null;
   missRateUpper95?: number | null;
   additionalZeroMissDefectsNeeded?: number | null;
@@ -3989,6 +4007,7 @@ export type OperationsStatus = {
   stopped?: StoppedProject | null;
   omittedInspectionCount?: number;
   waitingInspections?: Array<WaitingInspections>;
+  secondCheckWithoutAccounts?: boolean;
 };
 
 export type OrientedBudget = {
@@ -4211,6 +4230,10 @@ export type PassProgress = {
   openedUnavailable?: "already_open" | "cannot_open" | "evaluation_missed" | "no_scores" | "missing_good" | "missing_defect" | null;
 };
 
+export type PassRecheck = {
+  holdId: string;
+};
+
 export type PassesChanged = {
   change: string;
   kind: "upgrade" | "setting";
@@ -4270,6 +4293,7 @@ export type PersonCount = {
 };
 
 export type PhotoAssign = {
+  expectedAssigned?: number | null;
   selection?: PhotoSelection | null;
   person?: string | null;
   undoRevision?: string | null;
@@ -4378,6 +4402,10 @@ export type PhotoIds = {
 };
 
 export type PhotoInfoChange = {
+  expectedInfo?: {
+    [key: string]: string;
+  } | null;
+  expectedOverwritten?: number | null;
   selection: PhotoSelection;
   addTags?: Array<string>;
   removeTags?: Array<string>;
@@ -4397,6 +4425,7 @@ export type PhotoInfoCsvProblem = {
 };
 
 export type PhotoInfoCsvResult = {
+  overwritten?: number;
   applied: boolean;
   rows: number;
   matched: number;
@@ -4532,9 +4561,20 @@ export type PhotoSelection = {
 
 export type PhotoSelectionBody = {
   selection: PhotoSelection;
+  proposed?: {
+    [key: string]: string | null;
+  };
 };
 
 export type PhotoSelectionSummary = {
+  assignmentCounts?: {
+    [key: string]: number;
+  };
+  selectionRevision?: string | null;
+  infoRevisions?: {
+    [key: string]: string;
+  };
+  overwritten?: number;
   photos: number;
   tags: Array<FacetCount>;
   lots: Array<FacetCount>;
@@ -5203,6 +5243,15 @@ export type RegisteredFolder = {
   revision?: string | null;
 };
 
+export type RejectElsewhere = {
+  run?: string | null;
+  runDisplayName?: string | null;
+  photoId?: number | null;
+  lineDecisionId?: string | null;
+  photoName?: string | null;
+  disputed?: boolean;
+};
+
 export type RejectHolds = {
   unidentified: number;
   fileNames: number;
@@ -5580,12 +5629,16 @@ export type ReviewQueueView = {
   unavailable?: {
     [key: string]: "review_origin_missing" | "upgrade_check_running" | "unavailable";
   };
+  leftOut?: {
+    [key: string]: LeftOut;
+  };
 };
 
 export type ReviewSettingsView = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
   partCheckAllowed?: boolean | null;
+  secondCheckUnavailable?: string | null;
   missRateTarget?: number | null;
   validationPolicy?: { [key: string]: unknown } | null;
 };
@@ -6026,7 +6079,7 @@ export type SnapshotChoice = {
 };
 
 export type SourceDecisionChanged = {
-  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged";
+  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged" | "drift_recheck";
   at: string;
   carriedDecision?: CarriedDecision | null;
 };
@@ -6564,6 +6617,7 @@ export type UnseenReceipt = {
 
 export type UnseenRequest = {
   models: Array<string>;
+  runId?: string | null;
   revision: string;
 };
 
@@ -6836,6 +6890,14 @@ export type Watch = {
   expectedIntervalSeconds?: number | null;
 };
 
+export type WatchCause = {
+  key: string;
+  name?: string | null;
+  measures?: Array<"score" | "brightness" | "contrast" | "sharpness" | "pixels" | "reviewRate" | "rejectRate">;
+  startedAt?: string | null;
+  estimated?: boolean;
+};
+
 export type WatchChart = {
   key: "score" | "brightness" | "contrast" | "sharpness" | "pixels" | "reviewRate" | "rejectRate";
   edges: Array<number>;
@@ -6844,19 +6906,42 @@ export type WatchChart = {
 };
 
 export type WatchEvent = {
-  event: "placed" | "released" | "designation_cleared";
+  event: "placed" | "released" | "designation_cleared" | "rechecked" | "restarted";
   at: string;
   actor?: string | null;
   note?: string | null;
   level?: number | null;
+  photos?: number | null;
+  unsent?: number | null;
+  interrupted?: boolean | null;
+  cause?: "restored" | "ledger" | "store" | "number" | null;
+  backupAt?: string | null;
 };
 
 export type WatchHold = {
   holdId: string;
   placedAt: string;
+  cause?: "number" | null;
   level: number;
   measures: Array<"score" | "brightness" | "contrast" | "sharpness" | "pixels" | "reviewRate" | "rejectRate">;
   photos?: number | null;
+  inputs?: Array<WatchCause>;
+  passes?: WatchPasses | null;
+  recheck?: WatchRecheck | null;
+};
+
+export type WatchInput = {
+  key: string;
+  name?: string | null;
+  state: "normal" | "caution" | "severe" | "collecting" | "incomplete" | "no_reference";
+  level: number | null;
+  photos: number;
+  unscored: number;
+  issues?: Array<"missing" | "unscored">;
+  windowFrom: string | null;
+  windowTo: string | null;
+  changedAt: string | null;
+  cleared?: boolean;
 };
 
 export type WatchMeasure = {
@@ -6876,6 +6961,32 @@ export type WatchMeasure = {
   above?: number | null;
   expected?: number | null;
   count?: number | null;
+};
+
+export type WatchPass = {
+  decisionId: string;
+  name: string | null;
+  time: string;
+  input: string;
+  inputName?: string | null;
+  partId?: string | null;
+  imageUrl?: string | null;
+};
+
+export type WatchPassList = {
+  photos: Array<WatchPass>;
+  total: number;
+};
+
+export type WatchPasses = {
+  photos: number;
+  unavailable?: number;
+};
+
+export type WatchRecheck = {
+  at: string;
+  actor: string;
+  photos: number;
 };
 
 export type WatchReference = {
@@ -6926,7 +7037,7 @@ export type WithdrawnLinePass = {
   decisionId: string;
   name?: string | null;
   partId?: string | null;
-  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged" | null;
+  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged" | "drift_recheck" | null;
   at?: string | null;
   reviewable?: boolean;
 };
@@ -6946,6 +7057,7 @@ export type backend__api__v2__response_models__FieldEvidence = {
   deletedReview?: boolean;
   deletedSecondChecks?: number;
   secondChecksPending?: number | null;
+  missUnknown?: number;
   pendingDeadline?: number | null;
   waitingForReview?: WaitingForFieldReview | null;
   caught: number;
@@ -7603,6 +7715,28 @@ export interface Operations {
     path: {
       project_id: string;
     };
+    responses: {
+      "200": DriftWatch;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/drift/watch/passes": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      limit?: number;
+    };
+    responses: {
+      "200": WatchPassList;
+      "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v2/projects/{project_id}/drift/watch/recheck": {
+    path: {
+      project_id: string;
+    };
+    body: PassRecheck;
     responses: {
       "200": DriftWatch;
       "422": HTTPValidationError;

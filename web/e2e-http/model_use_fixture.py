@@ -1,7 +1,9 @@
 """Stored test predictions and validation scores. No training or inference."""
 import json
+from contextlib import nullcontext
 from pathlib import Path
 import sys
+from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -16,7 +18,10 @@ from .evaluation_fixture import MODEL, record_files, save_scores
 
 def seed(directory, good, defects, missed, rejected):
     app = create_app(project_dir=directory)
-    with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
+    # The browser's server already holds this folder, and one folder has one server (backend/server_lock.py): this short
+    # second one only writes what the test starts from.
+    with patch("backend.server_lock.only_server", lambda folder: nullcontext()), TestClient(
+            app, headers={"X-Vision-Token": app.state.api_token}) as api:
         result = api.post("/api/v2/projects", json=dict(name=f"검사 평가 {uuid4().hex[:8]}",
                                                        task="classification", variant="goodbad"))
         result.raise_for_status()

@@ -85,6 +85,7 @@ class Pass:
     record: dict | None = None          # a line answer: the WHOLE record of the ledger
     # An inspected photo: does its history hold an action that nobody can read? None: nobody has asked its inspection yet.
     unread: bool | None = None
+    intake: dict | None = None          # model, input and holds when the photo came in (``drift_watch.intake``)
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,11 @@ def basis(recipe, item):
                 region=inspection_region.digest_of(frozen.get(inspection_region.KEY)))
 
 
+def arrival(recipe, item):
+    """What the drift watch said when an inspected photo came in, as its record keeps it (``intake``)."""
+    return drift_watch.intake(recipe.get("modelId"), drift_watch.input_of(recipe), item.get("driftSeen"))
+
+
 def current(word, held):
     """THE current verdict: the word a record holds, and re-check for a pass that ``held`` (a stop, a missing second
     person) keeps from being one now. Any other word stays: only a pass can be held."""
@@ -194,6 +200,7 @@ def with_models(project):
 class Stops:
     """The question asked of many passes at one moment: ``state`` is the project's catalogue state, ``ledger`` a
     connection that has the decision ledger attached (``mes``). What depends on the project alone is read once.
+    ``gate``: the drift watch's own store, opened and locked by an exit for its last check (``drift_gate.commit``).
 
     ``standing``: of each kind of pass of a photo that nothing held, one, without what is its own (``ended_together``).
     ``kept``: see ``evidence``. ``lasting``: a question about what an act would leave. It leaves out that a decision is
@@ -201,10 +208,11 @@ class Stops:
     one that ends by itself (``ENDING``): only where nothing lasting holds the pass is the answer such a one, and it means
     that nobody can say now."""
 
-    def __init__(self, project, state, ledger, *, kept=None, lasting=False):
+    def __init__(self, project, state, ledger, gate=None, *, kept=None, lasting=False):
         self.project = with_models(project)
-        self.state, self.ledger, self.lasting = state, ledger, lasting
+        self.state, self.ledger, self.gate, self.lasting = state, ledger, gate, lasting
         self._known, self._reads, self._ahead = {}, {}, {}
+        self.watched = {}   # each arrival that the drift watch let pass here (``watch_closed``)
         self.standing, self._kept_evidence = {}, kept
         self.pictures, self.names = set(), set()   # of the passes that a word elsewhere could end (``_rejected``)
         # What ``_rejected`` found out about the other photos of a picture. It is filled while passes are asked about, so it is
@@ -255,6 +263,12 @@ class Stops:
                 return stop
         return self._asked(check)
 
+    def watch_closed(self, state, gate):
+        """Asked by an exit that hands out many passes at once, right before it does, while neither the settings
+        (``state``) nor the store of the drift watch (``gate``) can change: is one of the inputs closed by now?"""
+        return any(drift_watch.closed_since_intake(state, record, ledger=self.ledger, gate=gate)
+                   for record in self.watched.values())
+
     def odd(self, record):
         """Is it this record alone that keeps ``reason`` from answering, and not the project around it?"""
         try:
@@ -269,32 +283,43 @@ class Stops:
         reason = self._asked(lambda: _rejected(self, self._given(record), picture_only=picture_only))
         return reason in (verdicts.CONFLICT, verdicts.DELETED_REJECT)
 
+    def momentary(self, record, why):
+        """Is ``why`` only the drift watch without an answer for a moment, so that what was given of this pass stays
+        (``drift_watch.momentary``)? Not where a person rejected the picture elsewhere, for a photo and a line answer alike:
+        ``CONDITIONS`` names the watch first, and a person's reject never waits for it. Not for a record that is no pass, whatever its reason was."""
+        return (record.get("verdict") == verdicts.LABEL["OK"] and drift_watch.momentary(self.state, why)
+                and not self.rejected(record))
+
     def inspection(self, run):
         """What is wrong with the file of an inspection, or None. It holds every pass that was given there."""
         return _inspection(self, run)
 
     def evidence_closed(self, model, config):
-        """Does what was found in the field keep the passes back that this model gave under this rule (``config``)?"""
-        return self._asked(lambda: _field(self, Pass(PHOTO, OWN, model, config=config))) is not None
+        """Does what was found in the field keep the passes back that this model gave under this rule (``config``)? What the
+        drift watch says is no such finding: no input is named here, and it fills only a place that nothing else holds."""
+        found = self._asked(lambda: _field(self, Pass(PHOTO, OWN, model, config=config)))
+        return found is not None and found not in field_evidence.DRIFT_REASONS
 
     def _given(self, record, *, kept=True):
-        """The pass of a record. A record that waits for its second person, or that its history does not say pass of any more, is shown as
-        re-check before (``decision_records.show_verdict``) and does not get here."""
+        """The pass of a record. A record that waits for its second person, or that its history does not say pass of any more,
+        is shown as re-check before (``decision_records.show_verdict``) and does not get here."""
         from . import decision_records
 
         repeated = bool(record.get("decisionSourceRun") or record.get("carriedDecision"))
         by = REPEATED if repeated else PERSON if record.get("humanVerdict") else OWN
         if record["source"] == "api":
-            return Pass(LINE, by, record["modelId"], record=record)
+            return Pass(LINE, by, record["modelId"], record=record, intake=record.get("intake"))
         run, _, pid = record["decisionId"].rpartition("-")
         photo, judged, pixels = (record.get("runId") or run, int(pid)), record.get("passBasis"), record.get("pixels")
+        intake = record.get("intake")
         if kept and judged is None and by != PERSON:
             # Written before a record kept its basis: what its inspection kept when it judged the photo.
-            judged, pixels = self._kept(*photo)
+            judged, pixels, intake = self._kept(*photo)
         return Pass(
             PHOTO, by, record.get("modelId"), judged, field_evidence.assigned(record).get("config"),
             waiting=by == PERSON and (decision_records.unmatched(record, self.state)
-                                      or decision_records.awaits_second(record, self.state)), photo=photo, pixels=pixels)
+                                      or decision_records.awaits_second(record, self.state)), photo=photo, pixels=pixels,
+            intake=intake)
 
     def photo(self, recipe, item, details, run, *, waiting, unread):
         """The same for the pass of a photo as its inspection holds it (``recipe``: what it was judged with;
@@ -311,7 +336,7 @@ class Stops:
         return self._asked(lambda: self._first(Pass(
             PHOTO, REPEATED if details.get("sourceRun") else PERSON if item.get("decision") else OWN,
             recipe.get("modelId"), basis(recipe, item), field_evidence.assigned(item).get("config"),
-            waiting=waiting, photo=(run, item["id"]), pixels=details.get("pixels"), unread=unread)))
+            waiting=waiting, photo=(run, item["id"]), pixels=details.get("pixels"), unread=unread, intake=arrival(recipe, item))))
 
     def _in_a_trial(self, photo, waiting):
         """A trial inspection hands nothing out, and nothing that changed since stops a pass there. What people say about the
@@ -334,7 +359,8 @@ class Stops:
         else:
             found = ending
         if found is None and given.source == PHOTO and not leaving:
-            kind = given.by, given.model if given.by == OWN else None, given.config and json.dumps(given.config, sort_keys=True)
+            kind = (given.by, given.model if given.by == OWN else None, given.config and json.dumps(given.config, sort_keys=True),
+                    given.intake and json.dumps(given.intake, sort_keys=True))
             self.standing.setdefault(kind, replace(given, photo=("", 0), pixels=None))
         return found
 
@@ -347,16 +373,24 @@ class Stops:
 
     def rests(self):
         """What the answers given so far rest on and no lock keeps as it was: the settings, which could be read, and the files
-        of the operating model where one of the passes asked for them (``MODEL_FILES``). The question that is returned is asked
+        of the operating model where one of the passes asked for them (``MODEL_FILES``). The change watch is asked once more as
+        well: whoever holds its store for these passes gives it back when the folder does not answer in time, and the
+        thread that makes the rename may still be there (``live_copies.in_time``). The question that is returned is asked
         ONCE MORE FOR ALL OF THEM right before a file of theirs becomes visible (``live_copies.may_appear``): None, or the
-        reason why none of them can be handed out by these answers any more. It uses no connection and takes no lock, because
-        the thread that asks it is not the one that holds them."""
+        reason why none of them can be handed out by these answers any more. It uses no connection of the caller and takes no
+        lock, because the thread that asks it is not the one that holds them; what it reads can be read beside a writer."""
         project, active, noted = self.project, (self.state or {}).get("activeModelId"), self._known.get(MODEL_FILES)
 
         def changed():
             if not settings_read(project):
                 return UNREADABLE
-            return model_binding.REASON if noted and not model_binding.matches(project, active, noted) else None
+            if noted and not model_binding.matches(project, active, noted):
+                return model_binding.REASON
+            if not self.watched:
+                return None
+            state = store.metadata(project)[0]
+            return next(filter(None, (drift_watch.closed_since_intake(state, record)
+                                      for record in list(self.watched.values()))), None)
 
         return lambda: self._asked(changed)
 
@@ -469,9 +503,9 @@ class Stops:
         with self.originals():
             db, spec, item = self._original(run, pid)
             if item is None:
-                return None, None
+                return None, None, None
             kept = (inspection.carry.read(db, pid) or {}).get("pixels")
-            return basis(spec, item), kept
+            return basis(spec, item), kept, arrival(spec, item)
 
 
 def _read_from(stops, model):
@@ -667,11 +701,21 @@ def _model_files(stops, given):
 
 
 def _change_watch(stops, given):
-    from . import line_inference
-
-    held = (line_inference.held_since_time(stops.state, given.model, line_inference.intake(given.record).received_at)
-            if given.source == LINE else drift_watch.overlaps(stops.state, given.model, given.judged["receivedAt"]))
-    return field_evidence.DRIFT_HOLD if held else None
+    """The drift watch, asked with what it said when this photo came in: a hold since then, also one that has ended, and
+    an input that it does not vouch for now."""
+    kept = given.intake
+    if not isinstance(kept, dict) or not kept.get("input") or not isinstance(kept.get("driftSeen"), dict):
+        return BASIS_UNKNOWN   # an earlier version kept nothing of it: what happened since cannot be told
+    key = json.dumps([given.model, kept], sort_keys=True)
+    record = dict(modelId=given.model, intake=kept)
+    held = stops.once(("watch", key), lambda: drift_watch.closed_since_intake(
+        stops.state, record, ledger=stops.ledger, gate=stops.gate))
+    if not held:
+        stops.watched[key] = record
+    if stops.lasting and held in drift_watch.UNWATCHED and drift_watch.hold_since_arrival(
+            stops.state, given.model, kept["driftSeen"]):
+        return field_evidence.DRIFT_HOLD   # it stays held when the watch can vouch for the input again
+    return held
 
 
 # The questions of a line answer are asked with the WHOLE record: what was read when its photo arrived is kept there
@@ -713,7 +757,9 @@ def _being_written(stops, given):
 def _stored_evaluation(stops, given):
     def held():
         facts = stops.evidence(given.model, "evaluation", lambda: designation.stored_pass_facts(stops.project, stops.state, given.model))
-        return designation.held_reason(designation.model_criterion(stops.project, stops.state, given.model, facts))
+        criterion = designation.model_criterion(stops.project, stops.state, given.model, facts)
+        # (What the drift watch holds is named by ``change_watch``, which every such pass was asked before.)
+        return None if drift_watch.held_by_watch(criterion) else designation.held_reason(criterion)
 
     return stops.once(("evaluation", given.model), held)
 
@@ -730,14 +776,15 @@ def _field(stops, given):
 
     def closed():
         config = dict(localization_gate.with_refusal(stops.project, field_evidence.current_controls(
-                          given.config, stops.state, enforce_designation=True)),
+                          given.config, stops.state, stream=(given.intake or {}).get("input"), enforce_designation=True)),
                       inputsKnown=stops.evidence(given.model, "inputs",
                                                  lambda: field_evidence.excluded_inputs(stops.project, given.model)[2]))
         gate = field_evidence.permission(config, field_evidence.read(stops.ledger, config["key"]))
         if gate["reviewAllNormal"]:
             return gate["reason"] if gate["reason"] in MESSAGES else "pass_candidate_held"
 
-    return stops.once(("field", given.model, json.dumps(given.config, sort_keys=True)), closed)
+    return stops.once(("field", given.model, (given.intake or {}).get("input"),
+                       json.dumps(given.config, sort_keys=True)), closed)
 
 
 def _rejected(stops, given, *, picture_only=False):
@@ -801,7 +848,10 @@ CONDITIONS = (
     Condition(MODEL_FILES, _of(LINE, PHOTO, by=(OWN,)), _model_files, to_line=True, every=True,
               ends=frozenset({model_binding.UNCONFIRMED})),
     Condition("line", _of(LINE, by=(OWN,)), _line, every=True, ends=LASTS),   # before the hold: it names a confirmed miss, for one
-    Condition("change_watch", _of(LINE, PHOTO, by=(OWN,)), _change_watch, to_line=True, every=True, ends=LASTS),
+    Condition("change_watch", _of(LINE, PHOTO, by=(OWN,)), _change_watch, to_line=True, every=True,
+              # A hold lasts until a person ends it, and still holds the passes given before it then. That the watch cannot
+              # vouch for the input ends with its next round or with new photos (NO_REFERENCE: also with a check that runs).
+              ends=frozenset(drift_watch.UNWATCHED)),
     Condition("being_written", _of(LINE, by=(OWN,)), _being_written, to_line=True, every=True,
               ends=frozenset({"stop_unconfirmed"})),
     Condition("stored_evaluation", _of(PHOTO, by=(OWN,)), _stored_evaluation, every=True, ends=LASTS),
@@ -829,19 +879,19 @@ REASONS = {
         # the settings: what the photo was judged by, and who has to confirm it
         "normal_label_required", "normal_label_changed", "pass_rule_changed", "model_not_designated", SECOND_PERSON, UNREADABLE,
         inspection_region.HIDDEN_REASON, inspection_region.CHANGED_REASON, inspection_region.UNREADABLE_REASON,
-        field_evidence.DRIFT_HOLD, field_evidence.REENTRY_REASON,
+        *field_evidence.DRIFT_REASONS, field_evidence.REENTRY_REASON,           # the change watch: a hold, or it cannot vouch
         model_binding.REASON, model_binding.UNCONFIRMED,                        # the files of the operating model
         "pass_candidate_held", "label_added_after_training",                    # evaluation and labels
         *field_evidence.MODEL_STOPS, "miss_bound_exceeded", "unverifiable_inputs",   # what was found in the field since
         record_recovery.UNLINKED), EVERY),
     **dict.fromkeys((record_recovery.UNAVAILABLE, record_recovery.BEHIND), INSPECTION),
-    **dict.fromkeys((verdicts.CAPTURE_UNPROVEN, "stop_unconfirmed", "line_pass_not_released", "not_delivered", "no_photo", "photo_incomplete",
+    **dict.fromkeys((verdicts.CAPTURE_UNPROVEN, "line_pass_not_released", "not_delivered", "no_photo", "photo_incomplete",
                      "unsupported_format", "derived_image", "synthetic", "invalid_request_key", "answer_unconfirmed",
                      "same_photo_other_part"), ANSWER),
     **dict.fromkeys((
         BASIS_UNKNOWN, UNMATCHED, stored_values.UNREADABLE, NOT_CARRIED, verdicts.CONFLICT, verdicts.DELETED_REJECT, "changed_evidence", "source_decision_changed",
         "source_decision_waiting", "decision_undone", "first_answer_unknown", "legacy_history", "record_damaged", "settlement_open",
-        "region_defect", "unverified_source", "restored_pass_held", "operator_decision", "duplicate_content", "sorted_by_model", "no_verdict",
+        "region_defect", "drift_recheck", "unverified_source", "restored_pass_held", "operator_decision", "duplicate_content", "sorted_by_model", "no_verdict",
         # Said while the photo is judged, or written into its record by an upgrade: such a photo was no pass from then on.
         field_evidence.CHECK_RUNNING, "field_confirmation", "inherited_review", "reject_suspended", "reject_sample", "audit_sample", "trial_run",
         "anomaly_review_band",

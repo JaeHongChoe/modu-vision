@@ -427,6 +427,12 @@ def person_formatter(request):
     return format_person
 
 
+def has_accounts(request):
+    """Whether people sign in to this server, each with an account of their own. An installation without a team has one
+    user, whoever sits at the screen: what needs two people can never be answered there."""
+    return getattr(request.app.state, "team_accounts", None) is not None
+
+
 def team_users(request, **options):
     accounts = getattr(request.app.state, "team_accounts", None)
     if accounts is None:
@@ -674,7 +680,7 @@ ROUTES = {
     "add_allowed_folder": "admin", "remove_allowed_folder": "admin",
     "drift_report":"read", "drift_thresholds":"manage", "operation_trends":"read", "search_decisions":"read",
     "drift_watch_status": "read", "drift_watch_settings": "manage", "release_drift_hold": "manage",
-    "build_drift_reference": "manage",
+    "build_drift_reference": "manage", "drift_earlier_passes": "read", "recheck_earlier_passes": "manage",
     "send_candidate":"review","field_summary":"read","freeze_holdout":"operate","compare_field":"operate",
     "holdout_image":"operate",
     "review_queue":"read", "review_settings":"manage", "get_review_settings":"manage", "review_settings_raise":"manage", "flag_expert":"label",

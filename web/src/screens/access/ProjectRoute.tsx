@@ -37,6 +37,7 @@ import {
   type Project,
 } from '../../api';
 import { Button } from '../../components/Button';
+import { RejectElsewhere } from '../inspection/HeldElsewhere';
 import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { PageHeading } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
@@ -751,6 +752,7 @@ function ReadOnlyInspectionPhoto({
               <p>{decisionStatus(row, person(row.reviewer), run.mode === 'sorting')}</p>
             )}
             <RecordedVerdict row={row} />
+            <RejectElsewhere projectId={project.id} row={row} />
             <CarryMarker row={row} sorting={run.mode === 'sorting'} />
             {row.reason === 'legacy_model_inputs' && <p className="small">{reviewReason(row)}</p>}
             {opinion && (
@@ -1041,6 +1043,7 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
                           decisionStatus(row, person(row.reviewer), run.mode === 'sorting')}
                         <RowReason row={row} />
                         <RecordedVerdict row={row} />
+                        <RejectElsewhere projectId={project.id} row={row} />
                         <CarryMarker row={row} sorting={run.mode === 'sorting'} />
                         {isPending(row) && run.reviewClaims?.[row.id] && (
                           <>

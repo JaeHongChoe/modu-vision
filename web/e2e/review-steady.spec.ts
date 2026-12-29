@@ -118,7 +118,7 @@ test.describe('한 장씩 확인', () => {
   test('확정한 사진은 꺼진 단추와 누가·언제를 보이고, Ctrl+Z로도 되돌린다', async ({ page }) => {
     await startReview(page);
     await confirmKey(page, 'p');
-    await confirmKey(page, 'p');
+    await confirmKey(page, 'Enter');
     await expect(page.locator('.review-last')).toContainText('합격으로 확정해');
     // 확정한 사진으로 돌아가면 단추는 숨지 않고 꺼진다
     // (확정한 재검은 목록 뒤쪽으로 옮겨 가므로 확정 문장이 나올 때까지 넘긴다)

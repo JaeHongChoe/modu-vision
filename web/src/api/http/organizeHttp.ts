@@ -107,8 +107,8 @@ export function createHttpOrganize(http: Http): OrganizeApi {
       );
     },
 
-    summary: (projectId, selection) =>
-      http.post(`${base(projectId)}/photo-organize/summary`, { selection }),
+    summary: (projectId, selection, proposed) =>
+      http.post(`${base(projectId)}/photo-organize/summary`, { selection, proposed }),
 
     applyInfo: (projectId, change) => http.post(`${base(projectId)}/photo-organize/apply`, change),
 
@@ -151,10 +151,10 @@ export function createHttpOrganize(http: Http): OrganizeApi {
       }
     },
 
-    assign: (projectId, selection, person, prepareUndo = false) =>
+    assign: (projectId, selection, person, prepareUndo = false, expectedAssigned) =>
       http.post(
         `${base(projectId)}/photo-organize/assign${prepareUndo ? '?prepareUndo=true' : ''}`,
-        { selection, person },
+        { selection, person, expectedAssigned },
       ),
     undoAssignment: (projectId, undoRevision) =>
       http.post(`${base(projectId)}/photo-organize/assign`, { undoRevision }),

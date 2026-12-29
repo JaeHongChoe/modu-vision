@@ -123,6 +123,11 @@ describe('보류의 주 행동은 원인을 따른다', () => {
       'scratch_initialization',
       'rotated_pass_not_offered',
       'insufficient_localization',
+      'drift_hold',
+      'drift_no_reference',
+      'drift_calculation_failed',
+      'drift_collecting',
+      'stop_unconfirmed',
     ]) {
       expect(E.reason[r]).toBeTruthy();
       expect(E.summary.held[r]).toBeTruthy();

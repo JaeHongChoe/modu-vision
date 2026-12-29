@@ -1,5 +1,5 @@
 import { num } from './domain/num';
-import { recheckPart } from './messages.inspect';
+import { PASS_BUTTON, passAgain, recheckPart } from './messages.inspect';
 /**
  * 확인·결과 화면의 안전하고 일정한 동작 (검토 4·7·10번, 상세 흐름 검토 6·7번).
  * 기존 용어는 바꾸지 않고 이 파일에서만 더한다.
@@ -25,9 +25,10 @@ export const lineReview = {
   savedPending:
     '합격으로 판정했습니다. 두 사람 확인 대상이어서 다른 사람이 확인할 때까지 재검으로 남습니다.',
   savedDisagreed:
-    '앞선 사람의 판정과 달라 다른 의견으로 기록하고 재검으로 남겼습니다. 판정한 사람이 판정을 바꾸거나 담당자가 이견을 정리할 때까지 합격으로 처리하지 않습니다.',
+    '앞선 사람의 판정과 달라 다른 의견으로 기록하고 재검으로 남겼습니다. 담당자가 양품으로 정리해도 불합격을 낸 사람이 판정을 거두거나 한 사람이 더 양품으로 확인해야 합격이 됩니다.',
   /** 사진이 해당 부품의 것임을 증명할 수 없는 기록: 양품 의견은 남지만 합격이 되지 않는다. */
   savedOpinion: '의견을 저장했습니다. 이 기록의 판정은 재검이며 합격으로 바뀌지 않습니다.',
+  savedBecause: (why: string) => `의견을 저장했습니다. ${why}`,
   savedCheck:
     '부품을 직접 확인한 기록을 남겼습니다. 이 기록의 판정은 재검이며 합격으로 바뀌지 않습니다.',
   more: (n: number) => `확인 대기 ${num(n)}장`,
@@ -91,7 +92,6 @@ export const lineReview = {
 } as const;
 
 /** 한 장씩 확인에서 합격을 기록하는 단추의 이름 */
-const PASS_BUTTON = '합격으로 확정';
 
 /** 사람이 합격으로 판정했지만 지금은 재검인 사진이 무엇을 기다리는가. 합격을 막은 다른 사유는 사유 줄이 말한다. */
 const PASS_NOW = {
@@ -104,10 +104,22 @@ const PASS_NOW = {
 const CAUSE_UNRECORDED = '재검이 된 사유가 기록에 없습니다';
 
 /** 한 장씩 확인: 제자리에 있는 확정 단추 */
+/** 합격이 재검이 된 사진: 어느 사진 때문인지와, 확인할 일 목록에 없을 때 누가 무엇을 하는지 */
+export const heldPass = {
+  rejected: '불합격으로 판정된 같은 사진',
+  disputed: '사람의 판정이 서로 다른 같은 사진',
+  inspection: (name: string) => `검사 ${name}`,
+  line: '라인 검사',
+  photoNumber: (id: number) => `사진 ${num(id)}번`,
+  noName: '이름 없는 사진',
+  actsHere:
+    '이 사진은 확인할 일 목록에 나오지 않습니다. 합격으로 처리하려면 판정 권한이 있는 사람이 이 화면에서 사진을 확인하고 판정하십시오.',
+};
+
 export const reviewFlow = {
   /** 확정 단추의 단축키 표기 (종류 분류는 번호) */
   keyHint: { pass: 'P', fail: 'F' },
-  passButton: { key: 'P', label: PASS_BUTTON },
+  passButton: { label: PASS_BUTTON },
   /**
    * 사람이 한 일과 사진의 지금 상태. waits는 판정한 합격이 지금은 재검일 때만 준다 (두 사람 확인의 상태, 그 밖의
    * 사유면 'other'). 재검은 사람이 확정한 것이 아니므로 확정한 판정으로 적지 않는다. cause는 두 사람 확인이 아닌
@@ -152,23 +164,21 @@ export const reviewFlow = {
   reasonTitle: '재검으로 온 이유',
   firstReasonTitle: '처음 재검한 이유',
   returned: '두 사람 확인에서 의견이 갈렸습니다. 사진을 다시 확인하십시오.',
-  /** 불량 쪽 사진을 합격으로 바꿀 때: 한 번 더 누르기 */
+  /** 불량 쪽 사진을 합격으로 바꿀 때: 한 번 더 확인하기 */
   /** button은 그 화면에서 합격을 기록하는 단추의 이름이다 (두 사람 확인은 이름이 다르다) */
-  passArmed: (key: string, button: string = PASS_BUTTON) =>
-    `모델 판단과 다르게 합격으로 확정합니다. 사진을 다시 보고 양품이 확실할 때만 ‘${button}’(${key})을 한 번 더 누르십시오.`,
-  passArmedRecheck: (reason: string, key: string, button: string = PASS_BUTTON) =>
-    `${reason} 원본 전체를 확인하고 양품이 확실할 때만 ‘${button}’(${key})을 한 번 더 누르십시오.`,
-  passArmedCarried: (key: string, button: string = PASS_BUTTON) =>
-    `이전 검사에서 사람이 불합격으로 확정한 사진입니다. 사진을 다시 보고 양품이 확실할 때만 ‘${button}’(${key})을 한 번 더 누르십시오.`,
+  passArmed: (button: string = PASS_BUTTON) =>
+    `모델 판단과 다르게 합격으로 확정합니다. 사진을 다시 보고 ${passAgain(button)}`,
+  passArmedRecheck: (reason: string, button: string = PASS_BUTTON) =>
+    `${reason} 원본 전체를 확인하고 ${passAgain(button)}`,
+  passArmedCarried: (button: string = PASS_BUTTON) =>
+    `이전 검사에서 사람이 불합격으로 확정한 사진입니다. 사진을 다시 보고 ${passAgain(button)}`,
   carriedTitle: (decision: string) => `이전 검사에서 사람이 확정한 판정 · ${decision}`,
   carriedNote: '다시 확정하면 새 판정을 사용하며 변경 내역을 기록합니다.',
-  passArmedUnknown: (key: string, button: string = PASS_BUTTON) =>
-    `모델이 판정하지 못한 사진을 합격으로 확정합니다. 사진을 다시 보고 양품이 확실할 때만 ‘${button}’(${key})을 한 번 더 누르십시오.`,
-  passArmedIndependent: (key: string) =>
-    `라인 재검은 모델의 판단을 표시하지 않으므로 합격을 한 번 더 확인합니다. 원본 전체를 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+  passArmedUnknown: (button: string = PASS_BUTTON) =>
+    `모델이 판정하지 못한 사진을 합격으로 확정합니다. 사진을 다시 보고 ${passAgain(button)}`,
+  passArmedIndependent: `라인 재검은 모델의 판단을 표시하지 않으므로 합격을 한 번 더 확인합니다. 원본 전체를 확인하고 ${passAgain()}`,
   /** 사진이 없거나 읽을 수 없는 라인 기록: 볼 원본이 없다. */
-  passArmedPart: (key: string) =>
-    `사진을 볼 수 없는 기록이므로 합격을 한 번 더 확인합니다. 부품을 직접 확인해 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+  passArmedPart: `사진을 볼 수 없는 기록이므로 합격을 한 번 더 확인합니다. 부품을 직접 확인해 ${passAgain()}`,
   passConfirm: '한 번 더 누르면 합격으로 확정',
   /** 이 사진의 앞선 판정: 누가 했는지와 몇 번인지는 말하지 않는다. 본인의 판정만 본인에게 말한다. */
   rejectedBefore: '이 사진은 앞서 불합격으로 판정된 적이 있습니다.',
@@ -220,7 +230,7 @@ export const reviewFlow = {
   browse: '한 장씩 보기',
   doneBack: '검사 결과로 돌아가기',
   keys: (overlay: boolean) =>
-    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진, 색 표시를 켰거나 일부만 보았거나 원본을 보지 못한 사진 등은 안내가 뜬 뒤 한 번 더) · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다 · Z 방금 확정 되돌리기${overlay ? ' · O 모델 표시 숨기기·복원' : ''} · Esc 닫기`,
+    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진, 색 표시를 켰거나 일부만 보았거나 원본을 보지 못한 사진 등은 안내가 뜬 뒤 Enter로 한 번 더 확인) · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다 · Z 방금 확정 되돌리기${overlay ? ' · O 모델 표시 숨기기·복원' : ''} · Esc 닫기`,
   machine: (word: string) => `기계 판정 ${word}`,
   /** 처리하지 못한 사진(열 수 없거나 판정하지 못한 사진)을 사유와 함께 불합격으로 닫기 */
   closure: {

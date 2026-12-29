@@ -57,7 +57,7 @@ async function passTwice(page: Page, key: 'p' | 'a', name: string) {
   await expect(heading).toHaveText(before);
   await expect(page.getByRole('button', { name, exact: false }).first()).toBeEnabled();
   const said = await armed.innerText();
-  await page.keyboard.press(key);
+  await page.keyboard.press('Enter');
   await expect(armed).toHaveCount(0);
   return said;
 }
@@ -283,7 +283,9 @@ test('두 사람 확인: 모델이 불량으로 본 사진의 첫 합격에 동�
   await expect(review).toContainText('민수님이 먼저 확정한 판정: 합격');
   await expect(position).toHaveText('1번째 · 남은 3장');
   const first = await heading.innerText();
-  expect(await passTwice(page, 'a', '판정에 동의')).toContain('‘판정에 동의’(A)');
+  expect(await passTwice(page, 'a', '판정에 동의')).toContain(
+    'Enter 키를 누르거나 ‘판정에 동의’ 단추를',
+  );
   await expect(position).toHaveText('2번째 · 남은 2장');
   await expect(review.locator('.review-last')).toContainText(`${first} · 동의로 기록했습니다`);
 

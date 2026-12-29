@@ -93,6 +93,7 @@ def clean_ids(ids) -> list[str]:
 
 
 class PhotoAssign(WorkModel):
+    expectedAssigned: Optional[int] = Field(default=None, ge=0)
     selection: Optional[photo_tags.PhotoSelection] = None
     # account name of the person; null removes the assignment
     person: Optional[str] = Field(default=None, max_length=200)
@@ -208,8 +209,14 @@ def assign_photos(project_id: str, request: Request, body: PhotoAssign, prepareU
             if person != body.person:
                 groups.setdefault(person, []).append(pid)
         result = dict(photos=n, previous=[dict(person=p, ids=ids) for p, ids in groups.items()])
-        # A repeat assignment to the same account is still a later decision. Keep at most one
-        # previous owner per photo, and only when the caller requested a reversible change.
+        assigned = sum(len(ids) for person, ids in groups.items() if person is not None)
+        if body.expectedAssigned is not None and assigned > body.expectedAssigned:
+            raise ApiV2Error(409, "assignment_increased", "이미 맡은 사람이 있는 사진이 늘었습니다. 수량을 다시 확인하십시오.",
+                             details=dict(assigned=assigned))
+        if not groups:
+            return result
+        # Keep the previous undo and timestamps for every unchanged member of a mixed batch.
+        db.execute("DELETE FROM chosen WHERE (SELECT person FROM photo_assign WHERE id=chosen.id) IS ?", (body.person,))
         db.execute("DELETE FROM photo_assignment_undo WHERE id IN (SELECT id FROM chosen)")
         if prepareUndo and groups:
             revision = uuid.uuid4().hex
