@@ -81,7 +81,9 @@ for (const [width, height] of [
       expect(await page.evaluate(() => localStorage.getItem('mv-assistant-open'))).toBe('1');
     });
 
-    test('보내지 않은 글이 있으면 연결을 따라가도 패널을 접지 않아 글이 남는다', async ({ page }) => {
+    test('보내지 않은 글이 있으면 연결을 따라가도 패널을 접지 않아 글이 남는다', async ({
+      page,
+    }) => {
       await page.goto('/p/recent-screw/data?fake=fast&assistant=idle');
       await page.locator('.assistant-toggle').click();
       const panel = page.locator('[data-assistant-panel]');
