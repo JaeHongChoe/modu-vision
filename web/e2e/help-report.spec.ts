@@ -338,7 +338,7 @@ test('모델 보고서 인쇄: 첫 쪽에 요약, 그래프 두 개, 서명란�
   expect(fg).not.toBe(bg);
 });
 
-test('현장 검사 보고서 인쇄: 첫 쪽에 놓친 불량 정정과 확인 없이 자동 합격한 수가 있다', async ({
+test('현장 검사 보고서 인쇄: 첫 쪽에 자동 합격이 없고 합격은 사람이 확정했다고 나온다', async ({
   page,
   context,
 }) => {
@@ -359,6 +359,8 @@ test('현장 검사 보고서 인쇄: 첫 쪽에 놓친 불량 정정과 확인 
     '확인 없이 자동 합격',
   ])
     await expect(cover.locator('.kpis')).toContainText(label);
+  await expect(cover.locator('.kpis')).toContainText('자동 합격 없음');
+  await expect(cover).toContainText('이번 버전은 자동 합격을 열지 않습니다.');
   await expect(cover).toContainText('사진 번호 3, 4');
   await expect(cover).toContainText('모델 판단대로였다면 놓쳤을 불량 3장');
   await expect(cover.locator('svg.chart')).toHaveCount(2);

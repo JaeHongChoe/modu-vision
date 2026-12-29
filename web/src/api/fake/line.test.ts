@@ -167,4 +167,13 @@ describe('가짜 어댑터: 실시간 검사와 라인', () => {
     expect(await site.setWebhook('p', null)).toEqual({ enabled: false });
     await expect(site.testWebhook('p')).rejects.toMatchObject({ code: 'webhook_disabled' });
   });
+
+  it('이번 버전의 결정 기록 장면에는 라인 기록이 없고 합격은 모두 사람이 확정했다', async () => {
+    const api = createFakeApi({ speedUp: 100, record: ['closed-release'] });
+    const { items } = await api.site!.listDecisions('recent-screw', { newestFirst: true, limit: 200 });
+    expect(new Set(items.map((d) => d.source))).toEqual(new Set(['run', 'watch']));
+    expect(new Set(items.map((d) => d.verdict))).toEqual(new Set(['합격', '불합격', '재검']));
+    for (const d of items.filter((row) => row.verdict === '합격'))
+      expect(d.overrideHistory.at(-1)).toMatchObject({ decision: 'OK', reviewer: expect.any(String) });
+  });
 });

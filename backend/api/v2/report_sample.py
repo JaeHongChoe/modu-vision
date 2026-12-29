@@ -55,59 +55,39 @@ def model_tables():
     return tables
 
 
+def inspection_photos():
+    """What this release records: the model rejects or asks, and every pass is a person's (synthetic)."""
+    def photos(number, first, final, *, person=True, model=None):
+        return [dict(automatic=model or first, first=first, final=final, override=final if person else None,
+                     processed=True, heldMiss=model == "OK" and final == "NG", calledGood=model == "OK" and final == "NG")
+                for _ in range(number)]
+
+    rows = (photos(1, "REVIEW", "NG", model="OK") + photos(1, "REVIEW", "OK", model="OK") + photos(2, "NG", "OK")
+            + photos(137, "REVIEW", "OK", model="OK") + photos(2, "REVIEW", "NG", model="OK")
+            + photos(22, "REVIEW", "OK") + photos(9, "REVIEW", "NG") + photos(4, "REVIEW", "REVIEW", person=False)
+            + photos(12, "NG", "NG"))
+    return [dict(row, id=number) for number, row in enumerate(rows, 1)]
+
+
 def inspection_tables():
-    photos = ([dict(automatic="OK", final="OK", override=None)] * 140
-              + [dict(automatic="REVIEW", final="OK", override="OK")] * 22
-              + [dict(automatic="REVIEW", final="NG", override="NG")] * 9
-              + [dict(automatic="REVIEW", final="REVIEW", override=None)] * 4
-              + [dict(automatic="NG", final="NG", override="NG")] * 12
-              + [dict(automatic="NG", final="OK", override="OK")] * 2
-              + [dict(automatic="OK", final="NG", override="NG")] * 1)
-    auto = [p["automatic"] for p in photos]
-    final = [p["final"] for p in photos]
-    cover = rc.Cover(
-        title="현장 검사 보고서", document="RPT-5F6A7B8C9D", generated=GENERATED,
-        kpis=[rc.Kpi("놓친 불량 정정", "1장", "자동 합격을 사람이 불합격으로 고친 사진", "fail"),
-              rc.Kpi("재검률", rc.percent(35, 190), "자동 판정 재검 35장 / 처리 190장 · 확인 대기 4장", "review"),
-              rc.Kpi("모델 판단과 다르게 합격", "2장", "모델이 불합격으로 본 사진을 사람이 합격으로 판정", "muted"),
-              rc.Kpi("확인 없이 자동 합격", "140장", "사람이 보지 않은 사진의 불량 여부는 알 수 없습니다", "muted")],
-        facts=[["대상", f"{PROJECT} · 양품/불량 분류 · 폴더 검사 · 2026-12-11 08:00 · 사진 190장"],
-               ["기간", "2026-12-11 08:00 ~ 2026-12-11 17:42"],
-               ["운영 모델", f"{MODEL} — 검사를 접수할 때의 운영 모델입니다."],
-               ["합격 보류", "모델 판단대로였다면 놓쳤을 불량 3장"],
-               ["모델 판단과 다르게 합격", "사진 번호 3, 4"],
-               ["판정 기준", rc.thresholds(dict(reviewThreshold=.42, defectThreshold=.42), "classification")
-                            + " (검사 접수 때 저장한 값)"],
-               ["검토자", "검사 작업자 1 (inspector1), 검사 작업자 2 (inspector2)"]],
-        basis_status=rc.status_text("open"),
-        basis=[["적용 시점", "접수 시점의 기준입니다. 자동 합격과 표본 확인에는 각 사진을 판정할 당시의 설정을 적용합니다."],
-               ["적용 규칙", rc.RULE_LABELS["stored_evaluation"]],
-               ["저장 평가", rc.stored_line(dict(minimumDefects=30, facts=dict(split="test", defects=36, missed=0)))],
-               ["현장 확인", "불량을 놓치는 비율 목표 충족"], ["불량을 놓치는 비율 목표", "5%"]],
-        charts=[rc.Chart("자동 판정과 현재 판정의 구성", "사진 수 (장)", "장",
-                         [rc.Bar(name, [(label, sum(v == key for v in values), tone)
-                                        for key, label, tone in rc.VERDICT_SEGMENTS[:3]], text=f"{len(values)}장")
-                          for name, values in (("자동 판정", auto), ("현재 판정", final))],
-                         legend=rc.legend(("합격", "pass"), ("재검", "review"), ("불합격", "fail"))),
-                rc.Chart("사람 확인 결과", "사진 수 (장)", "장",
-                         [rc.Bar("확인 후 유지", [("자동 판정 유지", 12, "accent")]),
-                          rc.Bar("놓친 불량 정정", [("자동 합격 → 불합격", 1, "miss")]),
-                          rc.Bar("불합격 → 합격", [("자동 불합격 → 합격", 2, "muted")]),
-                          rc.Bar("재검 → 합격", [("재검 → 합격", 22, "pass")]),
-                          rc.Bar("재검 → 불합격", [("재검 → 불합격", 9, "fail")]),
-                          rc.Bar("확인 대기", [("확인 대기", 4, "review")]),
-                          rc.Bar("확인 없이 합격", [("확인 없이 자동 합격", 140, "none")])],
-                         legend=rc.legend(("확인 후 유지", "accent"), ("놓친 불량 정정", "miss"),
-                                          ("불합격 → 합격", "muted"), ("재검 → 합격", "pass"),
-                                          ("재검 → 불합격", "fail"), ("확인 대기", "review"), ("확인 없이 합격", "none")),
-                         note="자동 판정과 사람이 확정한 판정을 비교합니다. 전체 사진에 독립 정답은 없습니다.")],
-        notes=["현장 검사에는 독립 정답이 없습니다. 놓친 불량 정정은 사람이 본 사진에서만 셀 수 있습니다.",
-               "사람 확인 없이 자동 합격한 140장은 표본 확인 외에는 다시 보지 않았습니다."],
-        tone="pass")
-    info = Table("보고서 정보", ("항목", "내용"), [["프로젝트", PROJECT], ["검사 사진", 190], ["놓친 불량 정정", 1]])
+    photos = inspection_photos()
+    policy = dict(reviewThreshold=.42, defectThreshold=.42, missRateTarget=.05, automaticPassSuspended=True, verified=False,
+                  fieldReason="miss_bound_exceeded",
+                  passCriterion=dict(rule="stored_evaluation", minimumDefects=30, facts=dict(split="test", defects=36, missed=0)))
+    cover = rc.inspection_cover(
+        project=dict(name=PROJECT, task="classification"), entry=None, photos=photos, current={}, person=str,
+        spec=dict(modelId="d9a32e", modelDisplayName=MODEL.rsplit(" · ", 1)[0], displayName="폴더 검사 · 2026-12-11 08:00",
+                  policy=policy),
+        reviewers=["검사 작업자 1 (inspector1)", "검사 작업자 2 (inspector2)"], started="2026-12-11 08:00",
+        ended="2026-12-11 17:42", generated=GENERATED, document="RPT-5F6A7B8C9D", zone=None, title="현장 검사 보고서")
+    cover.facts[0] = ["대상", f"{PROJECT} · 양품/불량 분류 · 폴더 검사 · 2026-12-11 08:00 · 사진 {len(photos)}장"]
+    # The zone in a report is that of the server that makes it; the sample is the same on every machine.
+    cover.facts[1] = ["기간", "2026-12-11 08:00 ~ 2026-12-11 17:42 (Asia/Seoul)"]
+    words = dict(OK="합격", REVIEW="재검", NG="불합격")
+    info = Table("보고서 정보", ("항목", "내용"), [["프로젝트", PROJECT], ["검사 사진", len(photos)],
+                                                ["확인 대기", sum(row["final"] == "REVIEW" for row in photos)]])
     decisions = Table("사진별 판정", ("번호", "사진", "자동 판정", "현재 판정"),
-                      [[1, "line-0001.png", "합격", "불합격"], [2, "line-0002.png", "재검", "합격"],
-                       [3, "line-0003.png", "불합격", "합격"], [4, "line-0004.png", "불합격", "합격"]])
+                      [[row["id"], f"part-{row['id']:04d}.png", words[row["first"]], words[row["final"]]] for row in photos[:4]])
     tables = Tables([info, decisions])
     tables.cover = cover
     return tables

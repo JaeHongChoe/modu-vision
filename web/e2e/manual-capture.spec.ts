@@ -381,7 +381,7 @@ test('검출 오판정 사진 격자와 운영 모델 지정 창', async ({ page
 });
 
 test('운영 추이', async ({ page }) => {
-  await page.goto('/p/recent-screw/operate/trends?fake=fast&days=30');
+  await page.goto('/p/recent-screw/operate/trends?fake=fast&days=30&field=closed-release');
   await h1(page, '운영 추이');
   await expect(page.getByRole('group', { name: /^확정분 수율\./ })).toBeVisible();
   await shot(page, 'trends');
@@ -459,7 +459,7 @@ test('관리 화면', async ({ page }) => {
     ['gpu', '/admin/gpus?fake=fast', '서버 GPU'],
     ['storage', '/admin/storage?fake=fast', /저장 공간/],
     ['line', '/admin/line-keys?fake=fast', '통보 설정'],
-    ['decisions', '/admin/decisions?fake=fast', /결정 기록/],
+    ['decisions', '/admin/decisions?fake=fast&record=closed-release', /결정 기록/],
   ] as const) {
     // 결정 기록의 표는 좁은 창에서 시각과 판정이 잘린다
     await page.setViewportSize({ width: name === 'decisions' ? 1920 : 1280, height: 900 });
