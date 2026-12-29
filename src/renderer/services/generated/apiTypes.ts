@@ -4207,6 +4207,8 @@ export type PhotoInfoCsvResult = {
   applied: boolean;
   rows: number;
   matched: number;
+  matchedPhotos: number;
+  previewToken: string;
   columns: Array<string>;
   problems: Array<PhotoInfoCsvProblem>;
   problemCount: number;
@@ -6713,6 +6715,7 @@ export interface ApiRequestBody {
     existingLabelOnly?: boolean;
     revision?: number | null;
     groupKey?: string | null;
+    expectedGroupKey?: string | null;
     label?: string | null;
   };
   "PUT /api/v2/projects/{project_id}/photos/{photo_id}/annotation": {

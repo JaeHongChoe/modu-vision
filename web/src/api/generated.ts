@@ -9484,6 +9484,7 @@ export interface Operations {
       existingLabelOnly?: boolean;
       revision?: number | null;
       groupKey?: string | null;
+      expectedGroupKey?: string | null;
       label?: string | null;
     };
     responses: {

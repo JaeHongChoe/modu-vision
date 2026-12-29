@@ -156,8 +156,9 @@ export const organize = {
     picked: (name: string) => `고른 파일: ${name}`,
     preview: '미리 보기',
     previewing: '확인하는 중…',
-    summary: (rows: number, matched: number, photos: number) =>
-      `${n(rows)}줄 중 ${n(matched)}줄이 사진과 맞습니다. 적용할 사진은 ${n(photos)}장입니다.`,
+    summary: (rows: number, matched: number) =>
+      `${n(rows)}줄 중 ${n(matched)}줄이 사진과 맞습니다.`,
+    photos: (photos: number) => `적용할 사진은 ${n(photos)}장입니다.`,
     columnsFound: (names: string[]) => `읽은 열: ${names.join(', ')}`,
     columnName: {
       file: '파일',

@@ -85,7 +85,7 @@ export function InfoCsvPanel({ projectId, onDone }: { projectId: string; onDone:
       {preview && (
         <div className="organize-group" role="status">
           <p>
-            <b>{M.csv.summary(preview.rows, preview.matched,preview.matchedPhotos)}</b>
+            <b>{M.csv.summary(preview.rows, preview.matched)}</b>{' '}{M.csv.photos(preview.matchedPhotos)}
           </p>
           <p className="small muted">
             {M.csv.columnsFound(preview.columns.map((c) => M.csv.columnName[c] ?? c))}
