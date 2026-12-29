@@ -147,8 +147,10 @@ export const acceleration = {
 
   running: {
     title: (runtime: string) => `${runtime} 동등성 확인 중`,
-    progress: (done: number, total: number) =>
-      `평가 사진 ${total.toLocaleString('ko-KR')}장 중 ${done.toLocaleString('ko-KR')}장 비교`,
+    progress: (done?: number | null, total?: number | null) =>
+      !total || done == null
+        ? '동등성을 확인하는 중입니다.'
+        : `평가 사진 ${total.toLocaleString('ko-KR')}장 중 ${done.toLocaleString('ko-KR')}장 비교`,
     note: '기준 실행과 가속 실행으로 같은 사진을 한 장씩 판정합니다. 첫 사진에서 가속 실행을 준비하는 데 시간이 걸릴 수 있습니다.',
     cancel: '확인 취소',
     busy: '다른 동등성 확인이 진행 중입니다. 끝난 뒤 다시 시도하십시오.',

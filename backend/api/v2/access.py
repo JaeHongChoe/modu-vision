@@ -268,6 +268,21 @@ def require_own_answer_first(project, state, params, reader):
             raise ApiV2Error(409, "blind_second_check", AWAITS_ANSWER)
 
 
+def second_checks(state):
+    """Whether a decision of this project may wait for a second person: the check is on now
+    (``review_claims.checking``), or it was on once, because a line record that waited then keeps waiting. A record of
+    changes that may be incomplete counts as yes."""
+    history = state.get("accessHistory") or []
+    return review_claims.checking(state) or len(history) >= HISTORY_LIMIT or any(
+        entry.get("event") == "second_check_percent" and entry.get("previous") for entry in history)
+
+
+def second_person_reader(project, state, actor):
+    """The account that is not told that a first opinion waits (``blind_reader``), where a decision may wait for a second
+    person at all; None for everybody else."""
+    return blind_reader(project, state, actor) if second_checks(state) else None
+
+
 HISTORY_LIMIT = 10_000
 
 CREATING_ROUTES = ("create_project", "create_sample_project")
@@ -354,6 +369,9 @@ def allowed_actions(assigned):
     return [action for action, roles in ALLOWED.items() if assigned == "admin" or assigned in roles]
 
 
+OWNER_ROLE = ("프로젝트 소유자에게는 개별 역할을 지정할 수 없습니다. 소유자의 역할을 바꾸려면 서버 관리자가 "
+              "프로젝트 설정에서 프로젝트 소유권을 다른 구성원에게 먼저 이전해야 합니다.")
+OWNER_ROLE_KEPT = "프로젝트 소유자의 개별 역할은 서버 관리자만 해제할 수 있습니다. 서버 관리자에게 요청하십시오."
 DEFAULT_ROLE_DENIAL = "서버 관리자 또는 담당자 권한이 있는 프로젝트 소유자만 기본 역할을 바꿀 수 있습니다."
 
 
@@ -518,13 +536,14 @@ def check_new_user_projects(app, administrator, expected):
     return [entry[0] for entry in entries]
 
 
-def reserve_roles(app, administrator, roles):
+def reserve_roles(app, administrator, roles, username=None):
     """Store the project roles chosen together with a new account, before that account exists.
 
     ``roles`` maps project ids to roles. Every project is checked first; then each role is stored under a fresh
     account id, which is returned with a function that removes them again. The caller creates the account with
     that id and calls the function when the account is refused, so an account is never left with only part of
     the roles its administrator chose (it would work under the project's default role instead).
+    ``username``: a project may name an owner who has no account yet; the owner gets no role here either (``assign_role``).
     Project locks are never held together with the account store, so this cannot wait on a request that reads
     accounts inside a project transaction."""
     import logging
@@ -553,11 +572,15 @@ def reserve_roles(app, administrator, roles):
     try:
         for project_id, chosen in roles.items():
             with store.transaction(found[project_id]) as state:
+                if is_owner(state, {"username": username}):
+                    raise ApiV2Error(409, "owner_role", OWNER_ROLE, details={"project": found[project_id]["name"]})
                 state.setdefault("projectRoles", {})[identifier] = chosen
                 audit(state, request, "assign", userId=identifier, role=chosen, withNewAccount=True)
             stored.append(project_id)
     except Exception as error:
         release()
+        if isinstance(error, ApiV2Error) and error.code == "owner_role":
+            raise
         raise ApiV2Error(503, "roles_not_saved", "프로젝트 역할을 저장하지 못해 계정을 만들지 않았습니다. 잠시 뒤 다시 시도하십시오.") from error
     return identifier, release
 
@@ -620,10 +643,19 @@ def transfer_ownership(project_id: str, request: Request, body: OwnershipTransfe
 @router.put("/access/assignment", openapi_extra=policy("destructive", Assignment))
 def assign_role(project_id: str, request: Request, body: Assignment) -> dict:
     from .routes import _project
-    if not any(user["id"] == body.userId for user in team_users(request)):
+    member = next((user for user in team_users(request) if user["id"] == body.userId), None)
+    if member is None:
         raise ApiV2Error(404,"unknown_user","사용자를 찾을 수 없습니다.")
     with store.transaction(_project(request)) as state:
-        require_action(role(state, getattr(request.state, "team_actor", None)), "manage")
+        actor = getattr(request.state, "team_actor", None)
+        require_action(role(state, actor), "manage")
+        if is_owner(state, member):
+            if body.role is not None:
+                # Anybody with this right could lower the owner, who could not undo it.
+                raise ApiV2Error(409, "owner_role", OWNER_ROLE)
+            if body.userId in state.get("projectRoles", {}) and actor and not actor["administrator"]:
+                # One that stands from an earlier version: taking it away gives the owner every right again.
+                raise ApiV2Error(403, "forbidden", OWNER_ROLE_KEPT)
         _check_review(request, state)
         assignments = state.setdefault("projectRoles", {})
         if body.role is None:
@@ -648,7 +680,7 @@ ROUTES = {
     "add_allowed_folder": "admin", "remove_allowed_folder": "admin",
     "drift_report":"read", "drift_thresholds":"manage", "operation_trends":"read", "search_decisions":"read",
     "drift_watch_status": "read", "drift_watch_settings": "manage", "release_drift_hold": "manage",
-    "build_drift_reference": "manage",
+    "build_drift_reference": "manage", "drift_earlier_passes": "read", "recheck_earlier_passes": "manage",
     "send_candidate":"review","field_summary":"read","freeze_holdout":"operate","compare_field":"operate",
     "holdout_image":"operate",
     "review_queue":"read", "review_settings":"manage", "get_review_settings":"manage", "review_settings_raise":"manage", "flag_expert":"label",

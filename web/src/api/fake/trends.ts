@@ -78,7 +78,7 @@ function yearOf(id: string, scene: string): DayFacts[] {
       heldOk: 0,
       heldNg: 0,
       heldOpen: 0,
-      types: {},
+      types: Object.create(null),
     };
     // 첫날: 오늘 하루만 검사했고 재검 대부분이 아직 확인을 기다린다 (확정분 수율이 낮게 보이는 장면)
     if (scene === 'first-day') {
@@ -225,7 +225,7 @@ export function createFakeTrends(deps: FakeTrendsDeps): TrendsApi {
           for (const [t, n] of Object.entries(f.types)) a.types[t] = (a.types[t] ?? 0) + n;
           return a;
         },
-        { ...blank(''), types: {} as Record<string, number> },
+        { ...blank(''), types: Object.create(null) as Record<string, number> },
       );
       const pareto: ParetoItem[] = Object.entries(sum.types)
         .map(([type, count]) => ({ type: type || null, count }))
@@ -288,6 +288,7 @@ export function createFakeTrends(deps: FakeTrendsDeps): TrendsApi {
           const name = searchText(d.name);
           const field = query.field ?? 'any';
           const ok =
+            (field === 'decision' && d.decisionId === text) ||
             ((field === 'any' || field === 'part') && part.startsWith(text)) ||
             ((field === 'any' || field === 'name') && name.includes(text));
           if (!ok) return false;
@@ -327,6 +328,6 @@ function blank(day: string): DayFacts {
     heldOk: 0,
     heldNg: 0,
     heldOpen: 0,
-    types: {},
+    types: Object.create(null),
   };
 }

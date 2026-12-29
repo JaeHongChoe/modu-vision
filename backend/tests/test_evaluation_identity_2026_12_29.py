@@ -15,7 +15,7 @@ from backend.engine import getitune_adapter, model_files, segmentation_runtime, 
 from backend.engine.getitune_detection import Detector
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import OLD, SCRATCH, site, MODEL as CLASSIFIER  # noqa: F401
 from backend.tests.test_line_prerequisites_2026_12_22 import infer, line_key, recorded
-from backend.tests.stored_result_models import two, WHOLE  # noqa: F401
+from backend.tests.stored_result_models import two, HARMED, WHOLE  # noqa: F401
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_evaluation_orientation_2026_12_22 import prepared, seeded  # noqa: F401
 from backend.tests.test_weak_model_no_pass_2026_12_25 import product  # noqa: F401
@@ -177,6 +177,42 @@ def test_the_comparison_key_names_the_good_role(two, monkeypatch):
         state.update(normal_label="NG", normalRevision=2)
     training_options.compare(None, here, [WHOLE])
     assert set(store.job_entry(here, WHOLE)["comparisonScores"]) > keys
+
+
+@pytest.mark.parametrize("refused", ["the second is not ready", "it knows no photos", "it saw other photos", "it cannot be scored"])
+def test_a_refused_comparison_stores_nothing(two, monkeypatch, refused):
+    """R183. The scores of the first model were stored before the second one was asked."""
+    _, _, here = two("classification")
+
+    def score(_request, _project, models, *_a, **_kw):
+        if refused == "it cannot be scored" and models == [HARMED]:
+            raise ApiV2Error(409, "model_not_ready", "")
+        return {"models": [dict(modelId=models[0])]}
+
+    monkeypatch.setattr(training_options, "_score", score)
+    if refused == "the second is not ready":
+        ready = routes._model
+
+        def lookup(request, project, model_id, *, kind=None, require_files=True):
+            if model_id == HARMED:
+                raise ApiV2Error(409, "model_not_ready", "")
+            return ready(request, project, model_id, kind=kind, require_files=require_files)
+        monkeypatch.setattr(routes, "_model", lookup)
+    elif refused == "it knows no photos":
+        with store.edit_job(here, HARMED) as entry:
+            entry.pop("manifestDigest")
+    elif refused == "it saw other photos":
+        cohort, asked = training_options.comparison_cohort, []
+
+        def fewer(state, split=None):
+            asked.append(split)
+            selected, photos = cohort(state, split)
+            return selected, photos if len(asked) == 1 else dict(list(photos.items())[1:])
+        monkeypatch.setattr(training_options, "comparison_cohort", fewer)
+    with pytest.raises(ApiV2Error) as answer:
+        training_options.compare(None, here, [WHOLE, HARMED])
+    assert answer.value.code == ("different_split" if refused.startswith("it knows") or refused.startswith("it saw") else "model_not_ready")
+    assert not any(store.job_entry(here, model).get("comparisonScores") for model in (WHOLE, HARMED))
 
 
 def scored(here, task, monkeypatch, *, another):
@@ -538,7 +574,7 @@ def test_new_evaluation_expires_only_when_its_own_inputs_change(site, monkeypatc
     from backend.assistant.runtime import evaluation_summary
     from backend.tests.test_every_page_answers_as_the_doors_2026_12_26 import report
     assert not evaluation_summary(current).get("reevaluationRequired")
-    assert "현재 이름표로 다시 평가" in report(place)
+    assert "현재 기준으로 다시 평가" in report(place)
     assert not place.api.get(model + "/routing-forecast").raise_for_status().json().get("evaluationOrientation")
     assert not place.api.get(model + "/evaluation-charts").raise_for_status().json().get("evaluationOrientation")
     place.api.get(place.base + "/models").raise_for_status()
@@ -695,7 +731,7 @@ def test_a_new_test_counts_at_the_present_cutoff(site):
         assert row["currentEvaluation"]["metrics"]["missed"] == 1
     preview = lambda: place.api.get(model + "/designation-preview").raise_for_status().json()
     assert preview()["candidate"]["missed"] == 1
-    assert "현재 이름표로 다시 평가" in report(place)
+    assert "현재 기준으로 다시 평가" in report(place)
     with store.transaction(place.project) as state:
         state["review_threshold"] = 1.
     result, item, home = pages()

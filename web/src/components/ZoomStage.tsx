@@ -1,3 +1,4 @@
+import { pageCovered } from '../domain/reviewKeys';
 import {
   useCallback,
   useEffect,
@@ -669,9 +670,7 @@ export function ZoomStage({
     const inScope = () => {
       const el = viewportRef.current;
       if (!el || !el.isConnected || el.offsetParent === null) return false;
-      const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
-      const top = dialogs[dialogs.length - 1];
-      return !top || top.contains(el);
+      return !pageCovered(el);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;

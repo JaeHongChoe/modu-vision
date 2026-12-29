@@ -242,7 +242,7 @@ def _view(request, lease, *, confirmation_recorded=False):
 
 
 def reservations(request, leases):
-    with leases.connect() as db:
+    with leases.reading() as db:
         held = [dict(row) for row in db.execute("SELECT * FROM leases WHERE uncertain=1 ORDER BY job_id")]
     return [item for lease in held if (item := _view(request, lease)) is not None]
 

@@ -47,18 +47,18 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
     };
     return { id, project, wrong, right, missed: mistakes.filter((m) => m.truth === right) };
   };
-  // 짧게 학습한 모델은 거의 모든 사진을 한 이름표로 판정하기도 하며, 어느 쪽인지는 사진에 따라 다르다.
+  // 짧게 학습한 모델은 거의 모든 사진을 한 이름표로 판정하기도 하며, 어느 쪽인지는 사진과 장비에 따라 다르다.
   // 모델이 고른 이름표를 양품으로 잘못 정한 쪽에서만 놓친 불량이 나오므로 두 쪽을 번갈아 준비한다.
-  let ready = await prepare('불량', '정상');
-  for (const [wrong, right] of [
+  const sides = [
     ['정상', '불량'],
     ['불량', '정상'],
-    ['정상', '불량'],
-  ] as const)
-    if (!ready.missed.length) {
-      turn += 1;
-      ready = await prepare(wrong, right);
-    }
+  ] as const;
+  let ready = await prepare('정상', '불량');
+  for (let again = 1; again < 8 && !ready.missed.length; again += 1) {
+    turn += 1;
+    const [wrong, right] = sides[again % 2]!;
+    ready = await prepare(wrong, right);
+  }
   const { id, project, missed, wrong, right } = ready;
   expect(missed.length).toBeGreaterThan(0);
 
@@ -153,12 +153,17 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
     await capture(page, 'good-label-4-result-groups');
   }
 
-  // 다시 평가하면 새 이름표로 예상한다. 새 양품 이름표의 사진이 모두 놓친 불량으로 남으면 시험 사진에 양품이 없다고 말한다
+  // 다시 평가하면 새 이름표로 예상한다. 새 양품 이름표의 사진이 모두 놓친 불량으로 남으면 시험 사진에 양품이 없다고 말하고,
+  // 짧게 학습한 모델에 자동 불합격 기준이 없으면 장수 대신 전부 재검한다고 말한다. 실패하면 요약의 글이 그대로 남는다.
   await page
     .getByTestId('evaluation-orientation')
-    .getByRole('button', { name: '현재 이름표로 다시 평가' })
+    .getByRole('button', { name: '현재 기준으로 다시 평가' })
     .click();
-  await expect(forecast).toBeVisible({ timeout: 120_000 });
+  await expect(summary).toContainText(
+    /시험 (\d+장 중 재검|사진에 양품이 없어)|신규 부품 전부|양품을 가리지 못합니다/,
+    { timeout: 120_000 },
+  );
+  await expect(summary).not.toContainText('평가한 뒤 양품 이름표가 바뀌었습니다');
   await expect(page.getByText(/^시험 양품 .*불합격 후보입니다/)).toHaveCount(0);
   await expect(page.getByText(`불량을 양품으로 오분류 ${grouped}장`).first()).toBeVisible();
   expect(errors).toEqual([]);

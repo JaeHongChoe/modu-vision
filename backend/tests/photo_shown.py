@@ -49,6 +49,12 @@ def look_line(api, base, decision_id):
     waited(api, base.rsplit("/", 1)[1], shown.line(decision_id))
 
 
+def look_line_of(api, url):
+    """``url`` is the path of the answer to a line record: ``…/line-decisions/<id>/confirmation``."""
+    base, rest = url.split("/line-decisions/")
+    look_line(api, base, rest.split("/")[0])
+
+
 def settled_line(api, url, revision, verdict="OK", reason="부품을 다시 확인했습니다."):
     """A manager settles a line record as the page sends it: as good, they have opened its photo, or state that they checked
     the part itself where no photo can be shown. ``url``: the record, or its confirmation."""

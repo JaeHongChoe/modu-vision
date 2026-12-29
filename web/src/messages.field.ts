@@ -75,7 +75,8 @@ export const drift = {
     pixels: '사진 크기 변화',
   } satisfies Record<Metric, string>,
   help: {
-    reviewRate: '검사 당시 재검으로 보낸 비율입니다. 이후 확정한 사진도 포함합니다.',
+    reviewRate:
+      '검사 당시 재검으로 보낸 비율입니다. 자동 합격을 보류해 보낸 사진과 이후 확정한 사진도 포함합니다.',
     passToFailRate:
       '모델이 합격으로 본 사진을 사람이 다시 확인한 경우 중 불합격으로 바꾼 비율입니다.',
     brightness: '학습 사진 평균과의 차이',
@@ -92,7 +93,10 @@ export const drift = {
     ok: '정상 범위',
     out: (days: number) => `벗어남 · ${num(days)}일`,
     unknown: '아직 알 수 없음',
+    closed: '비교하지 않음',
   },
+  closed: (days: number) =>
+    `자동 합격을 보류한 ${num(days)}일은 합격 후보를 모두 사람이 확인하므로 허용 범위와 비교하지 않습니다.`,
   unknownWhy: {
     reviewRate: '재검률을 계산할 수 있는 날이 없습니다.',
     passToFailRate: '모델이 합격으로 본 사진을 사람이 다시 확인한 기록이 아직 없습니다.',

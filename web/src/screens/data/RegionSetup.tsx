@@ -1,3 +1,4 @@
+import { editorKeysBlocked } from '../../domain/reviewKeys';
 import { inspectionTask } from '../../domain/tasks';
 import {
   useEffect,
@@ -73,8 +74,6 @@ const listOf = (tool: Tool): List => (tool.startsWith('include') ? 'include' : '
 const isPolygonTool = (tool: Tool) => tool.endsWith('Polygon');
 /** 다각형을 닫는 거리: 첫 점에서 사진 변의 1.5% 안 */
 const CLOSE = 0.015;
-const isTyping = (t: EventTarget | null) =>
-  t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
 const PHOTO_PAGE = 120;
 
@@ -322,7 +321,7 @@ function Editor({
         confirm ||
         blocker.state === 'blocked' ||
         save.isPending ||
-        isTyping(e.target)
+        editorKeysBlocked(e.target)
       )
         return;
       if (poly.length) {
@@ -523,7 +522,6 @@ function Editor({
                   onChange={(e) => {
                     setLoaded(null);
                     setModelView(e.target.checked);
-                    setPoly([]);
                   }}
                 />
                 {M.modelView}

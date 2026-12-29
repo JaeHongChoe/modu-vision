@@ -34,16 +34,17 @@ class Moment:
         return self.ledger is not None and restored_passes.holds_copy(self.ledger, f"{self.run}-{pid}", self.snapshot)
 
 
-def moment(db, project, run_id, recipe, *, ledger, photo_ids=None, snapshot=None):
+def moment(db, project, run_id, recipe, *, ledger, photo_ids=None, gate=None, snapshot=None):
     """``ledger``: a connection with the decision ledger attached (``db`` itself, when it has it reserved).
-    ``photo_ids``: only these photos will be asked about (None: any photo of the inspection)."""
+    ``photo_ids``: only these photos will be asked about (None: any photo of the inspection). ``gate``: the open store
+    of the drift watch, at the last check before the copy is published (``pass_stops.Stops``)."""
     state = store.metadata(project)[0] if project is not None else None
     waiting = (review_claims.unconfirmed_passes(db, state, run_id, photo_ids)
                if state is not None and recipe.get("mode") != "sorting" else ())
     held = ledger if project is not None and ledger is not None and restored_passes.floor(ledger) else None
     return Moment(run=run_id, recipe=recipe, state=state, waiting=frozenset(waiting),
                   unread=frozenset(photo_history.unreadable(db, photo_ids)),
-                  stops=pass_stops.Stops(project, state, ledger) if state is not None else None, ledger=held,
+                  stops=pass_stops.Stops(project, state, ledger, gate) if state is not None else None, ledger=held,
                   snapshot=snapshot)
 
 

@@ -621,9 +621,18 @@ function InputWarnings({
   const { site } = useApi();
   const canManage = site && (!project.access || project.access.actions.includes('manage'));
   const resume = useMutation({
-    mutationFn: async ({ id, line }: { id: string; line: boolean; source: string }) => {
-      if (line) await site!.resumeInferenceKey(project.id, id);
-      else await site!.controlWatch(project.id, id, 'resume');
+    mutationFn: async ({
+      id,
+      line,
+      number,
+    }: {
+      id: string;
+      line: boolean;
+      number: number;
+      source: string;
+    }) => {
+      if (line) await site!.resumeInferenceKey(project.id, id, number);
+      else await site!.controlWatch(project.id, id, 'resume', number);
     },
     onSettled: () => inputs.refetch(),
   });
@@ -1508,11 +1517,7 @@ function Today({ project, uncertain }: { project: Project; uncertain: number | n
       ) : today.isError ? (
         <ReadFailure
           error={today.error}
-          message={
-            today.error instanceof ApiError && today.error.code === 'decision_summary_unavailable'
-              ? today.error.message // 어느 기록인지 서버 문장이 말한다
-              : M.today.failed
-          }
+          message={M.today.failed}
           onRetry={() => void today.refetch()}
         />
       ) : !today.data ? (
@@ -1547,7 +1552,8 @@ function TodayFigures({
 }) {
   const c = state.counts;
   const incomplete = state.excluded || (uncertain ?? 0) > 0;
-  const lowerBound = state.capped || incomplete;
+  const uncounted = c.uncounted ?? 0;
+  const lowerBound = state.capped || incomplete || uncounted > 0;
   if (!lowerBound && c.inspected === 0 && c.trial === 0 && uncertain === null) return null;
   if (!lowerBound && c.inspected === 0 && c.trial === 0)
     return <p className="muted">{M.today.empty}</p>;
@@ -1565,21 +1571,40 @@ function TodayFigures({
           {M.today.capped(state.read)}
         </p>
       )}
+      {uncounted > 0 && (
+        <div className="warn small" role="status">
+          <p>{M.today.uncounted(uncounted)}</p>
+          <ul aria-label={M.today.uncountedList}>
+            {(c.uncountedRecords ?? []).slice(0, UNREADABLE_SHOWN).map((id) => (
+              <li key={id}>{id}</li>
+            ))}
+          </ul>
+          {uncounted > UNREADABLE_SHOWN && <p>{M.passCopy.more(uncounted - UNREADABLE_SHOWN)}</p>}
+        </div>
+      )}
       {(c.unreadable?.length ?? 0) > 0 && (
         <div className="warn small" role="status">
           <p>{M.today.unreadable(c.unreadable!.length)}</p>
           <ul aria-label={M.today.unreadableList}>
             {c.unreadable!.slice(0, UNREADABLE_SHOWN).map((id) => {
-              const cut = id.lastIndexOf('-');
+              const line = c.unreadableLines?.includes(id) ?? !id.includes('-');
+              const cut = line ? -1 : id.lastIndexOf('-');
               const run = cut > 0 ? id.slice(0, cut) : id;
               return (
                 <li key={id}>
                   <span title={id}>{formatShortId(run) + id.slice(run.length)}</span>{' '}
+                  {c.unreadableFailed?.includes(id) && <strong>{M.today.keptReject} </strong>}
                   <Link
                     className="link"
-                    to={operatePath(projectId, `inspect/${encodeURIComponent(run)}`)}
+                    to={
+                      line
+                        ? operatePath(projectId, 'records') +
+                          '?field=decision&q=' +
+                          encodeURIComponent(id)
+                        : operatePath(projectId, `inspect/${encodeURIComponent(run)}`)
+                    }
                   >
-                    {M.passCopy.link}
+                    {line ? M.today.records : M.passCopy.link}
                   </Link>
                 </li>
               );

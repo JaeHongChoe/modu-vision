@@ -11,6 +11,7 @@ import time
 import uuid
 
 from backend.member_allowances import local_slot
+from . import read_form
 from .errors import ApiV2Error, not_found
 
 _lock = threading.RLock()
@@ -23,7 +24,7 @@ INTERRUPTED = "서비스 연결이 끊겨 사진 가져오기를 완료하지 �
 @contextmanager
 def receipts(project):
     path = Path(project["project_dir"]) / "v2" / "upload-receipts.sqlite"
-    with closing(sqlite3.connect(path, timeout=10)) as db, db:
+    with closing(read_form.connect(path, timeout=10)) as db, db:
         db.execute("create table if not exists uploads(id text primary key, at real, paths text)")
         yield db
 

@@ -1,6 +1,6 @@
 """CPU only. python -m backend.tests.bench_scale_2026_12_28 ROOT 1 2
 ROOT must be a new directory. Use separate invocations for independent fixtures.
-8  --records 1000000   project GETs (optional --filter, --after, --exclude, --repeats)
+8  --records 1000000   project GETs (optional --filter, --after, --exclude, --repeats, --sheet-traffic, --sheet-write-cost)
 9  --records 10000 --count 200 or 2000   kept review pictures
 10 --records 100000 or 1000000   startup, index, alerts, copies (--filter start, ordinary or index)
 11 model list    12 home    13 --count 200 or 2000   proof before evaluation
@@ -397,6 +397,15 @@ def report():
     series("report", build)
 
 
+def counted_fixture(db, size):
+    """Every synthetic line photo has one assigned rule, including unanswered photos."""
+    from backend.api.v2 import evidence_check
+    counts = dict(db.execute("""select t.key,count(*) from mes.field_tallies t
+                             join mes.field_tally_rows r on r.rule=t.rule group by t.rule"""))
+    assert counts.keys() == evidence_check.keys(db) and sum(counts.values()) == size, (
+        "ordinary restart needs all rules counted", len(counts), sum(counts.values()), size)
+
+
 def line_fixture(mp, ready):
     """Reuse a finished synthetic build when a long sweep must be split into separate invocations."""
     if not SOURCE:
@@ -419,6 +428,8 @@ def line_fixture(mp, ready):
         size, = db.execute("select count(*) from mes.decisions where json_extract(body,'$.source')='api'").fetchone()
         # The last concurrent line photo in the baseline can have received a verdict.
         assert size == N or (FILTER == "ordinary" and size == N + 1)
+        if FILTER == "ordinary":
+            counted_fixture(db, size)
     # Match seed(): startup finished before the bulk inserts. Part 10 invalidates this mark.
     carried._built.add(str(folder))
     from backend.api.v2 import model_binding
@@ -436,6 +447,74 @@ def sweep_fixture(mp):
     percent = field_evidence.DEFAULT_AUDIT_PERCENT
     line_fixture(mp, True)
     mp.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", percent)
+
+
+def sheet_write_cost():
+    """Same stored line decision, on the benchmark copy. Include all ledger.save
+    work. Exclude commit and undo. Install journal triggers between the two runs:
+    schema changes inside a savepoint invalidate the statement cache on rollback."""
+    from backend.api.v2 import decision_records, evaluation_records
+    with decision_records.connection(folder) as db:
+        print("journal before first preview", evaluation_records.sheet_revision(db), flush=True)
+        assert not db.execute("select 1 from mes.sqlite_master where name glob 'sheet_changed_*'").fetchone(), (
+            "Measure on a fresh fixture that has never had a preview")
+        # Use the operating model's actual seed answer. The two older
+        # synthetic model keys have no initialized per-part tally: rolling
+        # back each sample would benchmark a full rebuild every time.
+        row = json.loads(db.execute("""select body from mes.decisions where rowid<=50
+                                      and json_extract(body,'$.humanVerdict')='OK' and json_extract(body,'$.modelId')='model'
+                                      order by rowid limit 1""").fetchone()[0])
+        key = row["fieldAssignment"]["key"]
+        assert db.execute("select 1 from mes.field_tallies where key=? and json_extract(sums,'$.receipts')", (key,)).fetchone()
+        print("initialized tally", os.getloadavg()[0], flush=True)
+        for enabled in (False, True):
+            if enabled:
+                evaluation_records.track_sheet_inputs(db)
+            db.execute("savepoint cost")
+            try:
+                decision_records.save(db, dict(row, decisionId="write-warmup"))
+                samples = []
+                for i in range(32):
+                    db.execute("savepoint one")
+                    sample = dict(row, decisionId=f"write-cost-{i}", time=datetime.now(timezone.utc).isoformat())
+                    samples.append(timed(lambda: decision_records.save(db, sample))[0])
+                    db.execute("rollback to one")
+                    db.execute("release one")
+                show(f"line-save-journal-{enabled}", samples)
+                print("median microseconds", round(median(samples[1:]) * 1e6), "load", os.getloadavg()[0], flush=True)
+            finally:
+                db.execute("rollback to cost")
+                db.execute("release cost")
+
+
+@contextmanager
+def sheet_traffic():
+    """One real line request a second, and confirmation of every other photo."""
+    from backend.tests.test_line_originals import Line
+    line.photo = lambda item: Line.photo(line, item)
+    done = threading.Event()
+
+    def run():
+        start = clock()
+        lines, decisions = [], []
+        while not done.wait(max(0, start + len(lines) - clock())):
+            elapsed, item = timed(lambda: send(20000 + len(lines)))
+            lines.append(elapsed)
+            if len(lines) % 2 == 0:
+                elapsed, result = timed(lambda: Line.decide(line, item, "OK"))
+                result.raise_for_status()
+                decisions.append(elapsed)
+        show("sheet-line", lines)
+        if decisions:
+            show("sheet-person", decisions)
+
+    with ThreadPoolExecutor(1) as pool:
+        writer = pool.submit(run)
+        try:
+            yield
+        finally:
+            done.set()
+            writer.result()
 
 
 def get_sweep(mp):
@@ -518,10 +597,43 @@ def get_sweep(mp):
             print("GET", path, flush=True)
             samples = []
             for _ in range(1 if SMOKE or TRACE or attempt or REPEATS else 6):
-                with profile() if attempt == 1 and over else nullcontext():
-                    elapsed, result = timed(lambda: line.api.get(url))
+                if period_sheet and SHEET_COST:
+                    sheet_write_cost()
+                with sheet_traffic() if period_sheet and SHEET_TRAFFIC else nullcontext():
+                    with profile() if attempt == 1 and over else nullcontext():
+                        elapsed, result = timed(lambda: line.api.get(url))
+                    if path.startswith("evaluation-sheet-preview") and result.status_code == 202:
+                        print("receipt", elapsed, "load", LOAD, os.getloadavg()[0], flush=True)
+                        receipt = line.base + "/jobs/" + result.json()["id"]
+                        began = clock()
+                        report_at = began + 60
+                        while clock() - began < 1200:
+                            job = line.api.get(receipt).raise_for_status().json()
+                            if job["state"] != "running":
+                                break
+                            if clock() >= report_at:
+                                print("read", job.get("progress"), round(clock() - began, 1), "load", os.getloadavg()[0], flush=True)
+                                report_at = clock() + 60
+                            sleep(.2)
+                        assert job["state"] == "done", job.get("error")
+                        preview = job["result"]
+                        print("finished", elapsed + clock() - began, "load", os.getloadavg()[0], flush=True)
+                        if ONCE:
+                            from backend.api.v2 import evaluation_sheets as sheets
+                            kept = sheets._previews[preview["inputs"]["previewId"]]
+                            print("preview bytes", kept.size, "index", kept.snapshot.disk_bytes(),
+                                  "eight", 8 * kept.size, "load", os.getloadavg()[0], flush=True)
+                            selected = {k: preview["selection"][k] for k in ("firstDay", "lastDay")}
+                            took, saved = timed(lambda: line.api.post(line.base + "/evaluation-sheets",
+                                                                     json=dict(selected, expected=preview["inputs"])))
+                            assert saved.status_code == 201, saved.text[:160]
+                            frozen = saved.json()
+                            assert preview == {name: frozen[name] for name in preview}
+                            print("saved", took, "load", os.getloadavg()[0], flush=True)
+                    else:
+                        preview = result.json() if period_sheet else None
                 if period_sheet:
-                    assert result.is_success and result.json()["selection"]["records"] == 1000
+                    assert result.is_success and preview["selection"]["records"] == 1000
                 if elapsed > 1 or not result.is_success:
                     print("duration", elapsed, "load", LOAD, os.getloadavg()[0], flush=True)
                 if not result.is_success:
@@ -1144,12 +1256,16 @@ def main():
     parser.add_argument("--count", type=int, default=200)
     parser.add_argument("--filter", default="")
     parser.add_argument("--source", type=Path, help="a benchmark project left by an interrupted sweep")
+    parser.add_argument("--sheet-traffic", action="store_true")
+    parser.add_argument("--sheet-write-cost", action="store_true")
     parser.add_argument("--once", action="store_true", help="part 8: one call per route")
     parser.add_argument("--repeats", action="store_true", help="three repeat calls only")
     parser.add_argument("--exclude", default="", help="comma-separated route substrings to measure separately")
     parser.add_argument("--after", default="", help="start sweep after this route prefix")
     args = parser.parse_args()
     COUNT = 20 if args.smoke else args.count
+    global SHEET_TRAFFIC, SHEET_COST
+    SHEET_TRAFFIC, SHEET_COST = args.sheet_traffic, args.sheet_write_cost
     ONCE = args.once
     REPEATS = args.repeats
     FILTER, SOURCE, AFTER, EXCLUDE = args.filter, args.source, args.after, args.exclude

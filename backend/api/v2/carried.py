@@ -48,7 +48,7 @@ from PIL import Image
 
 from backend.kept_line_photos import is_kept_soon, kept_picture, which_kept
 from . import record_wait
-from . import approval_revision, decision_records, doubted_values, history_entries, inspection_evidence, line_stops, live_copies, opinions, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
+from . import approval_revision, decision_records, doubted_values, history_entries, inspection_evidence, line_stops, live_copies, opinions, pass_invariant, pass_releases, photo_history, read_form, record_recovery, review_claims, store, verdicts
 from .errors import ApiV2Error, record_in_use
 from .verdicts import DELETED_REJECT
 
@@ -179,6 +179,9 @@ def schema(db):
     db.execute("""create table if not exists mes.carry_index(
         id integer primary key check(id=1), version integer not null, next integer not null,
         returned integer not null default 0, at text)""")
+    # Which photos ``returned`` counts (S60). A version before this table only counted them.
+    db.execute("""create table if not exists mes.carry_returned(
+        run text not null, pid integer not null, at text not null, primary key(run, pid)) without rowid""")
     db.execute("""create table if not exists mes.line_copies(
         id text primary key, source_run text not null, source_pid integer, pixels text,
         decision text not null, state text not null, reason text, at text)""")
@@ -234,9 +237,9 @@ def schema(db):
 
 
 def born(db, directory):
-    """In the transaction that makes a ledger. The comparison of a project without judgements and without a ledger writes
-    nothing down, so the ledger that is made later says it here: all its records are this version's, and the next start
-    does not take them for an earlier one's."""
+    """In the transaction that makes a ledger, or completes one with numbers only (``ledger_mark.numbers_only``). The
+    comparison of a project without judgements and without a ledger writes nothing down, so the ledger that is made later
+    says it here: all its records are this version's, and the next start does not take them for an earlier one's."""
     with _guard:
         if str(directory) not in _empty:
             return   # not compared yet, or a ledger that was lost: the comparison reads everything
@@ -562,7 +565,7 @@ def displaced_rejects(project, run=None):
     if not (directory / decision_records.FILE).is_file():
         return None
     first, last = (run + "#", run + "$") if run else ("", "\uffff")
-    with decision_records.preview_connection(directory) as db:   # a page waits for nobody who writes, and makes no table
+    with decision_records.preview_connection(directory, as_is=True) as db:   # a page waits for nobody who writes, and makes no table
         if not db.execute("select 1 from mes.sqlite_master where name='deleted_words'").fetchone():
             return None
         rows = db.execute("""select run,pid,pixels,max(at) from mes.deleted_words where instr(run,'#')>0 and run>=? and run<?
@@ -699,7 +702,7 @@ def held_passes(project, state, run=None, *, ledger=None):
     directory = store.v2_dir(project)
     if ledger is None and not (directory / decision_records.FILE).is_file():
         return {}
-    with nullcontext(ledger) if ledger else decision_records.preview_connection(directory) as db:   # a page waits for nobody who writes, and makes no table
+    with nullcontext(ledger) if ledger else decision_records.preview_connection(directory, as_is=True) as db:   # a page waits for nobody who writes, and makes no table
         if not db.execute("select 1 from mes.sqlite_master where name='deleted_words'").fetchone():
             return {}
         rows = db.execute("""select distinct p.run,p.pid,p.pixels from mes.deleted_words w join mes.photo_decisions p on p.pixels=w.pixels
@@ -1171,6 +1174,8 @@ def _identified(db, root, pid, details, rows):
 def _queued(project):
     """Called before the commit. From here until this thread has returned them itself (``flush``), no
     reader of the project's inspections skips the check for queued repeats."""
+    if pass_releases.only_asked():
+        return   # taken back at once: nothing is queued
     key = _key(project)
     keys = _mine.__dict__.setdefault("keys", set())
     with _guard:
@@ -2117,8 +2122,9 @@ def return_to_review(project, run, pid, reason, actor, found=0, *, timeout=None)
                     # A watch may have copied this photo as a pass. That copy leaves the pass folder with the decision.
                     live_copies.take_back(project, db, root, pid, reason, actor, upgrade=bool(found))
                     if found:
-                        db.execute("update mes.carry_index set returned=returned+1, at=? where id=1",
-                                   (datetime.now(timezone.utc).isoformat(),))
+                        at = datetime.now(timezone.utc).isoformat()
+                        db.execute("update mes.carry_index set returned=returned+1, at=? where id=1", (at,))
+                        db.execute("insert or replace into mes.carry_returned values(?,?,?)", (run, pid, at))
                     done = True
             db.execute("delete from mes.carry_pending where run=? and pid=?", (run, pid))
             db.execute("delete from mes.photo_copies where run=? and pid=?", (run, pid))
@@ -2345,7 +2351,10 @@ def unreadable_action(db, pids):
     and search follows from then on; the project goes on answering meanwhile. The folder of the inspection keeps the name
     (``OWED``), so that a stop before that forgets nothing: the comparison of the next start reads the inspection.
     Nothing is written into the inspection or the ledger here: the caller can hold either. Once for each photo until it was
-    read: a file that cannot be written is asked for again at the next start."""
+    read: a file that cannot be written is asked for again at the next start. A reading of the assistant leaves nothing in the
+    project and names nothing: the next reader of a page does."""
+    if read_form.active() or pass_releases.only_asked():
+        return
     file = next((row[2] for row in db.execute("pragma database_list") if row[1] == "main"), "")
     root = Path(file).parent
     if not file or Path(file).name != "run.sqlite" or root.parent.name != "inspections" or getattr(_mine, "reading", None) == root.name:
@@ -2575,7 +2584,11 @@ def require_ready(project, *, named=False, line=False):
     (the first start after an upgrade or a restore can take a while): it is told to come back, with how far
     the check is. While the comparison cannot be done, nothing is answered either. ``named``: a request outside the
     project's own paths (the home summary) also names it."""
-    if ready(project) or not store.v2_dir(project).is_dir():
+    from . import drift_watch
+    directory = store.v2_dir(project)
+    if ready(project) or not directory.is_dir():
+        if drift_watch.numbering(directory, line=line):
+            raise record_in_use()
         return
     compare(project, line=line)
     with _guard:
@@ -2588,7 +2601,7 @@ def require_ready(project, *, named=False, line=False):
             _comparing[key] = (_comparing[key][0], 0.)
     if ready(project):
         return
-    if record_wait.busy(exc):
+    if record_wait.busy(exc) or drift_watch.numbering(directory, wait=False):
         raise record_in_use() from exc
     if isinstance(exc, sqlite3.OperationalError) and "disk is full" in str(exc).lower():
         from .lifecycle import DISK_MESSAGE
@@ -2645,13 +2658,14 @@ def ensure(project, *, stop=None, announce=False):
         reading = approval_revision.previewing.set(False)
         _mine.comparing = True
         try:
-            from . import inspection
+            from . import drift_watch, inspection
             # A rule is counted once, after the last record: nothing between here and ``finish`` reads what it counted.
             with decision_records.field_evidence.together():
                 # Before anything reads the ledger: a row that cannot be read is kept apart, and a re-check stands there.
                 if record_recovery.set_aside(store.v2_dir(project), decision_records.FILE, inspection.home(project), project.get("id")):
                     _unindexed.clear()   # the indexes over the ledger can be made now
                 record_recovery.no_text(store.v2_dir(project))   # what was met until here was looked at
+                drift_watch.number(store.v2_dir(project))   # before a request can need the numbers of the records
                 # No pass is carried: what an earlier version carried becomes a re-check before anything is
                 # counted again (``end_carried_passes``).
                 state = _catalogue(project)
@@ -3099,12 +3113,12 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
              if not (root.name.startswith(".") or root.name in deleted or root.is_symlink()
                      or os.path.islink(root / "run.sqlite") or not store.run_file(root))]
     from . import ledger_mark
-    empty = not os.path.lexists(directory / decision_records.FILE) and not ledger_mark.expected(project, directory, roots)
+    empty = ledger_mark.nothing_judged(project, directory, roots)
     with _guard:
         _empty.discard(str(directory))
         if empty:
             _empty.add(str(directory))
-            return   # nothing to compare and nothing to store: no ledger is made
+            return   # nothing to compare and nothing to store: no ledger is made, and one with numbers only stays as it is
     with decision_records.connection(directory) as db:
         known = dict(db.execute("select run,mark from mes.carry_runs"))
         row = db.execute("select version from mes.carry_index where id=1").fetchone()
@@ -3339,13 +3353,21 @@ def unlinked_rejects(project):
 
 
 def returned(project):
-    """How many stored repeats the upgrade returned to review, for the operation status."""
+    """How many stored repeats the upgrade returned to review, and the latest of these photos, for the operation status.
+    A photo stays in the list whatever was decided on it since: that it left would tell a second person of the first."""
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return None
     with decision_records.connection(directory) as db:
         row = db.execute("select returned,at from mes.carry_index where id=1").fetchone()
-    return dict(count=row[0], at=row[1]) if row and row[0] else None
+        if not row or not row[0]:
+            return None
+        photos = db.execute("""select c.run,c.pid,c.at,case when json_valid(d.body) then json_extract(d.body,'$.name') end
+                               from mes.carry_returned c left join mes.decisions d on d.id=c.run||'-'||c.pid
+                               where c.run not in (select value from json_each(?)) order by c.at desc,c.run,c.pid limit ?""",
+                            (json.dumps(sorted(_deleted(project))), SHOWN)).fetchall()
+    return dict(count=row[0], at=row[1], items=[
+        dict(run=run, photoId=pid, name=name if isinstance(name, str) else None, at=at) for run, pid, at, name in photos])
 
 
 def waiting(project):
@@ -3394,6 +3416,8 @@ def follow_up(app):
                 if folder.is_symlink() or folder.parent.is_symlink():
                     continue
                 with unstarted.logged(folder, "Decision follow-up failed"):
+                    if decision_records.opening(folder):
+                        continue
                     unstarted.look_at_ledger(folder)
                     if (held := unstarted.held(folder.parent)) and not unstarted.start_again(app, folder.parent):
                         # Its pass files leave the pass folder all the same.

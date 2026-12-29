@@ -21,7 +21,7 @@ down = 0
 def child_has(parent, argument):
     # Read only the immediate children of our own upgrade shell.
     try:
-        children = Path(f"/proc/{parent}/task/{parent}/children").read_text().split()
+        children = Path(f"/proc/{parent}/task/{parent}/children").read_text(encoding="utf-8").split()
         for pid in children:
             if argument in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0"):
                 return True
@@ -90,7 +90,7 @@ if step.startswith("kill-") or step in ("fill", "port"):
         (root / "failed").touch()
 print(f"RESULT {step}: exit={job.returncode} elapsed={time.monotonic()-start:.1f}s downtime={down/60:.3f}min "
       f"start_free={initial} peak_extra={initial-least} bytes")
-lines = log.read_text(errors="replace").splitlines()
+lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
 for i, line in enumerate(lines):
     if step != "return-list" and i < len(lines)-6 and not re.search(r'동의|확인하고|교체 예정|직접 만든 인증서|\?|--ack-|--accept-loss|부족|목록|--approve-', line):
         continue

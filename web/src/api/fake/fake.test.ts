@@ -76,6 +76,23 @@ describe('가짜 어댑터', () => {
     expect(((await open.getInspection('recent-screw', run2.id)).counts.OK ?? 0) > 0).toBe(true);
   });
 
+  it('자동 합격 근거가 없어도 100%로 설정하면 모든 불합격 사진을 재검으로 보낸다', async () => {
+    const api = createFakeApi({ speedUp: 100 });
+    const id = 'recent-screw';
+    const before = await api.getFieldSettings!(id);
+    await api.setFieldSettings!(id, { ...before, expected: before, fieldAuditPercent: 100 });
+    const run = await api.startInspection(id, { kind: 'folder', folder: '2라인 입고' });
+    await new Promise((r) => setTimeout(r, 400));
+    const { items } = await api.listInspectionRows(id, run.id);
+    expect(items.some((r) => r.verdict === 'NG')).toBe(false);
+    const samples = items.filter((r) => r.rejectSample);
+    expect(samples.length).toBeGreaterThan(0);
+    for (const row of samples) {
+      expect(row).toMatchObject({ verdict: 'REVIEW', reason: 'reject_sample', sampleOf: 'NG' });
+      expect(row.fieldAssignment).toBeUndefined();
+    }
+  });
+
   it('현장 근거 보류 중: 불합격은 불합격으로 두고 표본만 재검이며, 재검마다 구체적인 이유가 있다', async () => {
     const api = createFakeApi({ speedUp: 100, record: ['field-evidence'] });
     const run = await api.startInspection('recent-screw', { kind: 'folder', folder: '2라인 입고' });

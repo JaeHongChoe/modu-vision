@@ -870,15 +870,34 @@ def test_a_reject_ends_it_too(plant):  # noqa: F811
     assert photo(plant.manager, run)["decision"] == "NG" and day(plant.manager, plant.base)["unreadable"] == []
 
 
-def test_a_day_that_cannot_be_summed_names_the_record(plant):  # noqa: F811
+def test_a_record_that_the_day_cannot_count_is_named(plant):  # noqa: F811
     run = inspected(plant, ("first", "OK"))
     identifier = run_id(run) + "-1"
     with decision_records.connection(plant.directory) as db:
         db.execute("update mes.decisions set body=json_set(body,'$.time','') where id=?", (identifier,))
     bounds = plant.manager.get(plant.base + "/operation-day").json()
-    refused = plant.manager.get(plant.base + "/decision-summary", params={key: bounds[key] for key in ("start", "end")})
-    assert refused.status_code == 409 and refused.json()["details"] == dict(decisionId=identifier)
-    assert refused.json()["code"] == "decision_summary_unavailable" and identifier in refused.json()["message"]
+    summed = plant.manager.get(plant.base + "/decision-summary", params={key: bounds[key] for key in ("start", "end")})
+    counts = summed.raise_for_status().json()
+    assert (counts["inspected"], counts["uncounted"], counts["uncountedRecords"]) == (0, 1, [identifier]), counts
+
+
+@pytest.mark.parametrize("checked", [100, 0], ids=["check on", "check off"])
+def test_the_operation_status_counts_the_passes_that_cannot_be_matched(plant, checked):  # noqa: F811
+    """S100. Such a pass was named in the log of the server only. The manager gets how many there are, and each one's photo."""
+    percent(plant.manager, plant.base, checked)
+    run = inspected(plant, ("first", "OK"), ("second", "OK"))
+
+    def told():
+        return plant.manager.get(plant.base + "/operations-status").raise_for_status().json()["unmatchedPasses"]
+
+    assert told() is None
+    spoil(plant, run, "the last entry is a number")
+    found = told()
+    item, = found["items"]
+    assert (found["count"], item["decisionId"], item["run"], item["photoId"]) == (1, run_id(run) + "-1", run_id(run), 1)
+    assert item["name"] == photo(plant.manager, run)["name"]
+    says(plant.second, run, "NG").raise_for_status()   # somebody decided it again
+    assert told() is None
 
 
 @pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])

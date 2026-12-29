@@ -144,6 +144,8 @@ export const result2 = {
     current: '지금 운영 모델',
     verdictOk: '평가에서 놓친 불량이 없습니다.',
     verdictHeld: '자동 합격 보류 중입니다. 합격 후보도 사람이 확인합니다.',
+    splitRisk: (test: number, validation: number) =>
+      `합격 후보로 본 불량 · 시험 ${n(test)}장 · 검증 ${n(validation)}장`,
     verdictMissed: (missed: number, needsReason: boolean) =>
       needsReason
         ? `불량 ${n(missed)}장이 합격 후보입니다. 지정하려면 사유를 적으십시오.`

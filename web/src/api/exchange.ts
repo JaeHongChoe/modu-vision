@@ -14,6 +14,7 @@ export type LabelFormat =
 export type LabelExportFormat = 'coco' | 'yolo' | 'yolo_obb' | 'dota' | 'labelme';
 
 export interface LabelImportOptions {
+  expectedNormalLabel?: string;
   format: LabelFormat;
   /** 참이면 가져온 이름표를 사람이 확인한 것으로 기록한다. 거짓이면 검토를 기다린다. */
   reviewed: boolean;
@@ -46,7 +47,7 @@ export interface LabelFolderInfo {
 export type LabelSource =
   | { kind: 'upload'; files: File[] }
   /** 서버에 등록된 입력 폴더의 이름 */
-  | { kind: 'folder'; folder: string };
+  | { kind: 'folder'; folder: string; folderMark?: string | undefined };
 
 /** 프로젝트 등록 전 서버 점검 결과. 미리보기용 원본은 임시 보관한다. 서버가 선언한 타입(생성) */
 export type { LabelPreview };

@@ -127,14 +127,14 @@ function Current({ project }: { project: Project }) {
           {/* 기간을 바꾸거나 다시 세는 동안 이전 결론을 남겨 두지 않는다. */}
           {refused ? null : preview.isError ? (
             <ErrorBlock message={errorText(preview.error)} onRetry={() => void preview.refetch()} />
-          ) : !preview.data || (preview.isFetching && !preview.isFetchedAfterMount) ? (
-            <LoadingBlock text={M.loading} />
+          ) : !preview.data ? (
+            <LoadingBlock text={preview.read === null ? M.loading : M.reading(preview.read)} />
           ) : (
             <SheetConclusion projectId={project.id} sheet={preview.data} />
           )}
           <Make
             project={project}
-            sheet={preview.isError || preview.isFetching ? undefined : preview.data}
+            sheet={preview.data}
             period={period}
             onPeriod={setPeriod}
             refused={refused}

@@ -239,7 +239,7 @@ def test_delivery_over_starttls_with_authentication(project, relay):
     assert message["Auto-Submitted"] == "auto-generated"
     assert message["Bcc"] is None
     text = message.get_content()
-    assert "입력: 라인 API 키 1라인 Bcc: x" in text
+    assert "입력: 라인 키 1라인 Bcc: x" in text
     assert "예상 사진 간격: 300초" in text
     assert f"화면: https://vision.plant.test/p/{pid}/operate" in text
     assert "relay-secret-value" not in received["data"].decode("utf-8", "replace")
@@ -833,6 +833,8 @@ def test_daily_rejections_include_the_boundary_and_alert_once_even_after_correct
                        (operation_trends.quarter(today.isoformat()), "m", total, failed))
         status = api.get(base + "/operations-status").raise_for_status().json()
         assert bool(status["dailyRejections"]) == expected
+        # The change watch says the same sentence by the same two numbers (S213 b).
+        assert api.get(base + "/drift/watch").raise_for_status().json()["dailyRejections"] == status["dailyRejections"]
         operations_status.queue_alerts(data)
     with decision_records.connection(directory) as db:
         db.execute("insert into mes.trend_totals(q,model,total,fail) values(?,?,20,20)",

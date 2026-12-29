@@ -8,19 +8,20 @@ import { formatEventTime } from '../../domain/format';
 import { care as C, copies as M } from '../../messages.serverCare';
 import { ReadFailure } from '../StorageReadNotice';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
+import { afterConflict, editSetting, type SettingDraft } from './settingDraft';
 import { CareForm, wholeNumber } from './CareForm';
 import { useSettingsAnchor } from './useSettingsAnchor';
 
 /** 저장 공간 화면의 출력 사본 보관 기한. 서비스 환경 값과 화면에서 저장한 값의 우선순위를 함께 보인다. */
 export function CopyRetentionCard({ team }: { team: boolean }) {
   const setting = useCopyRetention();
-  const save = useSetCopyRetention();
-  const [text, setText] = useState<string | null>(null);
+  const [draft, setDraft] = useState<SettingDraft>(null);
+  const save = useSetCopyRetention((current) => setDraft((d) => afterConflict(d, current)));
   const [include, setInclude] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   useSettingsAnchor('copy-retention-title', !setting.isPending, 'start');
   const s = setting.data;
-  const shown = text ?? (s?.days == null ? '' : String(s.days));
+  const shown = draft?.text ?? (s?.days == null ? '' : String(s.days));
   const days = wholeNumber(shown, 0, 36500);
   // 기간을 그대로 두면 이미 적용 중인 사본은 그대로 적용한다. 바꾸면 있는 사본 모두에 대해 다시 묻는다.
   const known = s?.appliesAfter != null || s?.includedCopies != null;
@@ -37,7 +38,7 @@ export function CopyRetentionCard({ team }: { team: boolean }) {
   };
   const saved = {
     onSuccess: () => {
-      setText(null);
+      setDraft(null);
       setInclude(false);
       setConfirmed(false);
     },
@@ -110,7 +111,12 @@ export function CopyRetentionCard({ team }: { team: boolean }) {
                       disabled: s.environmentDays == null,
                       onSubmit: (password) =>
                         save.mutate(
-                          { password, days: null, earlier: { includeEarlier: false } },
+                          {
+                            password,
+                            days: null,
+                            earlier: { includeEarlier: false },
+                            seen: { value: s.days ?? null, source: s.source },
+                          },
                           saved,
                         ),
                     }
@@ -121,6 +127,7 @@ export function CopyRetentionCard({ team }: { team: boolean }) {
                   {
                     password,
                     days,
+                    seen: draft?.seen ?? { value: s.days ?? null, source: s.source },
                     earlier: includes
                       ? { includeEarlier: true, earlierCopies: earlier, countedAt: s.countedAt }
                       : { includeEarlier: false },
@@ -133,6 +140,7 @@ export function CopyRetentionCard({ team }: { team: boolean }) {
                 <label htmlFor="copy-retention-days">{M.label}</label>
                 <input
                   id="copy-retention-days"
+                  disabled={save.isPending}
                   className="input care-number"
                   inputMode="numeric"
                   autoComplete="off"
@@ -141,7 +149,12 @@ export function CopyRetentionCard({ team }: { team: boolean }) {
                   aria-describedby="copy-retention-hint"
                   onChange={(event) => {
                     edit();
-                    setText(event.target.value);
+                    setDraft(
+                      editSetting(draft, event.target.value, {
+                        value: s.days ?? null,
+                        source: s.source,
+                      }),
+                    );
                   }}
                 />
                 <span className="hint" id="copy-retention-hint">

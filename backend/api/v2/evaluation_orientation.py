@@ -16,6 +16,8 @@ release, so for its models only the evaluation is examined.
   (``_recorded``): a photo that was restored from elsewhere is no proof. The answer is kept with the model under
   ``evaluationOrientation``. Until it is there the model passes nothing. The facts say ``checking`` only while a check of
   the project runs or waits (``checking``), and otherwise that it is not known.
+- A record of a check names every stored result that it looked at (``looked``). The model passes while they are the ones that
+  are stored, and while no photo was measured beyond those that are known. An earlier record is asked again.
 - What could not be read although it may be readable later (a file that is away or held open) is asked again by itself:
   ``ask_again``, from the loop that follows the project, after a minute and then less and less often.
 - What was read is kept per photo (``_Looks``) until every model of the project is settled. After a stop, or when a
@@ -135,43 +137,70 @@ def _applies(project, entry, root):
 SOURCES = ("evaluation", "frozenResults", "resultSummary")
 
 
+SAME = ("split", "total", "correct", "evaluatedAt", "confusion")   # what the result page copies of an evaluation
+
+
 def _source(entry):
     return next((name for name in SOURCES if entry.get(name)), SOURCES[0])
 
 
 def evaluation_of(entry):
-    """THE stored evaluation of a model, for everything here that asks what was measured: the record of the evaluation
-    itself, or for a model that has none the results that were kept from it. The pass is opened by whichever of them is
-    there, so the check has to read the same one."""
+    """The stored evaluation that this module dates and counts for a person: the record of the evaluation itself, or for a
+    model that has none the results that were kept from it. Whether the model may pass is asked of all (``_stored``)."""
     return entry.get(_source(entry)) or {}
 
 
-def _found_turned(entry):
-    """(evaluation, training): did a check find turned photos in what is stored now? An open question is no finding."""
-    record = entry.get(KEY) or {}
-    return (record.get("status") == "affected" and _about(record, entry),
-            (record.get("training") or {}).get("status") == "affected")
+def _stored(entry):
+    """``[(key, result)]``: every measurement that is stored with the model. Its readers do not all take the same one first
+    (docs/rebuild/seams-second-2026-12-29.md lists them), so each has to be of upright photos before the model passes
+    anything. The figures that the result page copied from one of them are no measurement of their own."""
+    found = []
+    for name in SOURCES:
+        result = entry.get(name)
+        if result and not any(all(result.get(key) == other.get(key) for key in SAME) for _, other in found):
+            found.append((name, result))
+    return found
 
 
 def _names(entry):
-    """What a record of a check says it speaks of (``_about``)."""
+    """What a record of a check says it speaks of (``_about``). ``looked``: every stored result, with its date, its part and
+    its number of photos."""
     source = _source(entry)
-    return dict(evaluatedAt=_evaluated_at(entry), **(dict(source=source) if source != SOURCES[0] else {}))
+    return dict(evaluatedAt=_evaluated_at(entry), **(dict(source=source) if source != SOURCES[0] else {}),
+                looked={name: [result.get("evaluatedAt"), result.get("split"), _count(result)] for name, result in _stored(entry)})
 
 
 def _about(record, entry):
-    """Does this record of a check speak of the evaluation that is stored now? An earlier version looked at ``evaluation``
-    alone and said so of a model that has only the kept results as well: such a record names no source."""
-    return (record.get("evaluatedAt") == _evaluated_at(entry)
-            and record.get("source", SOURCES[0]) == _source(entry))
+    """Does this record of a check speak of what is stored now? One of an earlier version names one result and nothing of
+    the photos beyond a part, which it did not count. What it found against the model stands. That it found nothing proves
+    nothing."""
+    names = _names(entry)
+    if "looked" in record:
+        return record["looked"] == names["looked"]
+    return (record.get("status") != "unaffected" and record.get("evaluatedAt") == names["evaluatedAt"]
+            and record.get("source", SOURCES[0]) == names.get("source", SOURCES[0]))
+
+
+def _learned(entry):
+    """What a check said about the training photos, or None. "Nothing found" of an earlier version is no answer (``_about``)."""
+    record = entry.get(KEY) or {}
+    told = record.get("training")
+    return told if told and ("looked" in record or told.get("status") != "unaffected") else None
+
+
+def _found_against(entry):
+    """(evaluation, training): did a finished check answer that what is stored now is not known to be upright? Turned photos,
+    or photos that nobody can name: either is an answer. Only what no check has answered is an open question."""
+    record = entry.get(KEY) or {}
+    return (record.get("status") in ("affected", "unknown") and _about(record, entry),
+            (_learned(entry) or {}).get("status") in ("affected", "unknown"))
 
 
 def _pending(entry, root):
-    """What has no record of an upright reading: (evaluation, validation scores)."""
+    """What has no record of an upright reading: (a stored evaluation, validation scores)."""
     from backend.engine.getitune_runtime import Classifier
 
-    evaluation = evaluation_of(entry)
-    return (bool(evaluation) and not evaluation.get(READ),
+    return (any(not result.get(READ) for _, result in _stored(entry)),
             root is not None and (root / "classifier.onnx").is_file() and not Classifier.scores_read_upright(root))
 
 
@@ -195,7 +224,7 @@ def _answers(project, model_id, entry):
     record = entry.get(KEY) or {}
     return (not any(_pending(entry, root))
             or record.get("status") == "unaffected" and _about(record, entry),
-            not _learned_as_stored(entry, root) or (record.get("training") or {}).get("status") == "unaffected")
+            not _learned_as_stored(entry, root) or (_learned(entry) or {}).get("status") == "unaffected")
 
 
 _but_for_the_check = ContextVar("but_for_the_check", default=False)
@@ -203,7 +232,8 @@ _but_for_the_check = ContextVar("but_for_the_check", default=False)
 
 @contextmanager
 def but_for_the_check():
-    """Within it ``stands`` says what it would say if the photos that nobody examined yet were upright. It gives nothing:
+    """Within it ``stands`` says what it would say if the photos of a model that its check has still to answer were upright.
+    An answer that a finished check gave holds at once, also while other models are examined (``_found_against``). It gives nothing:
     whoever has to end the passes that were given before asks with it whether the running check is the only open question
     of a pass (``live_copies``, ``notice_follow``). Such a pass stays where it is and is asked again after the check."""
     token = _but_for_the_check.set(True)
@@ -226,8 +256,8 @@ def stands(project, model_id, entry=None):
         if "training" in stored_results.kinds(entry.damaged):
             return False
         answers = _answers(project, model_id, entry)
-        if supposing() and not all(answers):
-            answers = (answer or not found for answer, found in zip(answers, _found_turned(entry)))
+        if supposing() and not all(answers) and not _settled(project, model_id, entry):   # else no check will answer
+            answers = (answer or not found for answer, found in zip(answers, _found_against(entry)))
         return all(answers)
     except (ApiV2Error, OSError, ValueError, AttributeError, TypeError):
         return False
@@ -238,8 +268,11 @@ def _evaluated_at(entry):
 
 
 def _measured(entry):
-    """How many photos the stored evaluation measured; 0 when it does not say."""
-    evaluation = evaluation_of(entry)
+    return _count(evaluation_of(entry))
+
+
+def _count(evaluation):
+    """How many photos this stored evaluation measured; 0 when it does not say."""
     total, rows = evaluation.get("total"), evaluation.get("predictionRows")
     if type(total) is int and total > 0:
         return total
@@ -351,33 +384,37 @@ def _written(path):
 def _examine(project, entry, root, looks):
     from . import inspection_region, model_manifests, region_geometry
 
-    evaluation_pending, scores_pending = _pending(entry, root)
+    scores_pending = _pending(entry, root)[1]
     frozen_state, upright = _manifest(project, entry)
     photos, region = frozen_state.get("photos") or {}, frozen_state.get(inspection_region.APPLIED)
     looks.unread |= bool(entry.get("manifestDigest")) and not frozen_state
     # Such a training was given copies. What a copy proves depends on that training, a photo itself is the same to all.
     copies = bool(upright or region and region_geometry.has_mask(region))
-    wanted, unread = set(), 0
-    if evaluation_pending:
-        evaluation = evaluation_of(entry)
-        rows = evaluation.get("predictionRows")
-        if isinstance(rows, list) and rows and evaluation.get("total", len(rows)) == len(rows):
+    # ``beyond``: part -> how many photos were measured that the record does not have in it. Nobody knows which they were.
+    # Without a record that is all of them. Two results of one part measured the same ones.
+    wanted, unread, beyond = set(), 0, {}
+
+    def cohort(part):
+        """The photos of this part. One that is in no part was not measured by anything."""
+        return {pid for pid, photo in photos.items() if part and photo.get("split") == part}
+
+    for name, result in _stored(entry):
+        if result.get(READ):
+            continue
+        rows, part = result.get("predictionRows"), result.get("split")
+        if isinstance(rows, list) and rows and result.get("total", len(rows)) == len(rows):
             ids = [row.get("photoId") if isinstance(row, dict) else None for row in rows]
             wanted.update(pid for pid in ids if pid)
             unread += sum(not pid for pid in ids)
-        else:
-            # Without its rows the evaluation names a part. A photo that is in no part was not measured by anything.
-            part = evaluation.get("split")
-            cohort = {pid for pid, photo in photos.items() if part and photo.get("split") == part}
-            wanted |= cohort
-            # Of what it measured beyond that part nobody knows which photos they were.
-            unread += max(0 if cohort else 1, _measured(entry) - len(cohort))
+        else:   # without its rows the evaluation names a part
+            wanted |= cohort(part)
+            beyond[part or name] = max(beyond.get(part or name, 0),
+                                       _count(result) - len(cohort(part)), 0 if cohort(part) else 1)
     if scores_pending:
-        scores = stored_results.file(project, root.name, "validation_scores.json")
-        cohort = {pid for pid, photo in photos.items() if photo.get("split") == "val"}
-        wanted |= cohort
-        # Without a frozen record it is unknown which photos these scores came from.
-        unread += len(scores) if scores and not cohort else 0
+        scores = stored_results.file(project, root.name, "validation_scores.json") or []
+        wanted |= cohort("val")
+        beyond["val"] = max(beyond.get("val", 0), len(scores) - len(cohort("val")))
+    unread += sum(beyond.values())
 
     frozen = {pid: relative for relative, pid in (entry.get("photos") or {}).items()}
     source = (model_manifests.directory(project, entry["manifestDigest"]) / "photos" if entry.get("manifestDigest")
@@ -422,9 +459,10 @@ def _examine(project, entry, root, looks):
 
     record = dict(counted(wanted, unread), **_names(entry))
     if _learned_as_stored(entry, root):
-        cohort = {pid for pid, photo in photos.items() if photo.get("split") == "train" and photo.get("label")}
-        # Without a frozen record it is unknown which photos the model learned from.
-        record["training"] = counted(cohort, 0 if cohort else _training_count(entry))
+        learned = {pid for pid in cohort("train") if photos[pid].get("label")}
+        # Without a frozen record it is unknown which photos the model learned from, and of those beyond it as well.
+        record["training"] = counted(learned, max(0, _training_count(entry) - len(cohort("train"))) if learned
+                                     else _training_count(entry))
     return record
 
 
@@ -435,9 +473,10 @@ def _training_count(entry):
 def _open_questions(entry, root):
     """What of this model is not settled: (evaluation and validation scores, training photos)."""
     kept, known = entry.get(KEY) or {}, ("affected", "unaffected")
+    whole = "looked" in kept or len(_stored(entry)) < 2   # one of an earlier version names only one of several results
     return (any(_pending(entry, root))
-            and not (kept.get("status") in known and _about(kept, entry)),
-            _learned_as_stored(entry, root) and (kept.get("training") or {}).get("status") not in known)
+            and not (kept.get("status") in known and whole and _about(kept, entry)),
+            _learned_as_stored(entry, root) and (_learned(entry) or {}).get("status") not in known)
 
 
 def _settled(project, model_id, entry):
@@ -670,7 +709,9 @@ def sentence(facts):
         return CHECKING
     if facts["status"] == "affected":
         return f"평가 사진 중 방향 정보가 있는 {facts['photos']:,}장을 검사와 다른 방향으로 읽었습니다."
-    return f"평가 사진 {facts['unread']:,}장의 방향 정보를 확인하지 못했습니다."
+    return (f"평가 사진 {facts['unread']:,}장의 방향 정보를 확인하지 못했습니다. "
+            "원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다. 이 안내가 계속 남으면 " +
+            ("다시 평가하십시오. 자동 합격에는 새 학습이 필요합니다." if facts.get("canReevaluate") else "다시 학습하십시오."))
 
 
 def training(project, model_id, entry=None):
@@ -680,7 +721,7 @@ def training(project, model_id, entry=None):
     entry = stored_results.row(project, model_id, entry)
     if "training" in stored_results.kinds(entry.damaged) or _readable(project, model_id, entry)[1]:
         return None
-    return _part((entry.get(KEY) or {}).get("training"), _training_count(entry), checking(project))
+    return _part(_learned(entry), _training_count(entry), checking(project))
 
 
 def training_sentence(facts):
@@ -691,7 +732,7 @@ def training_sentence(facts):
         return (f"학습 사진 중 방향 정보가 있는 {facts['photos']:,}장을 검사와 다른 방향으로 학습했습니다. "
                 "다시 학습하기 전까지 자동 합격은 보류됩니다.")
     return (f"학습 사진 {facts['unread']:,}장의 방향 정보를 확인하지 못했습니다. "
-            "다시 학습하기 전까지 자동 합격은 보류됩니다.")
+            "원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다. 이 안내가 계속 남으면 다시 학습하십시오. 그때까지 자동 합격은 보류됩니다.")
 
 
 def notice(project, model_id, entry):

@@ -373,7 +373,9 @@ def _readme(project, model, files):
         "2. 읽기", "   python predict.py photo.jpg", "   결과는 한 줄의 JSON으로 표준 출력에 나옵니다.", "",
         "3. 결과 읽기",
         "   readings는 위치별로 읽은 글자와 confidence입니다.",
-        "   verdict는 OK(합격), NG(불량), REVIEW(사람이 확인해야 함) 중 하나이며, reason에 까닭이 있습니다.", "",
+        "   verdict는 NG(불량), REVIEW(사람이 확인해야 함) 중 하나이며, reason에 까닭이 있습니다.",
+        "   이번 버전의 묶음은 합격을 내지 않습니다. 모든 위치가 맞아도 verdict는 REVIEW입니다.",
+        "   합격 후보의 reason은 automatic_pass_not_offered입니다.", "",
         "4. 들어 있는 파일",
         *(f"   {name.ljust(width)}  {roles.get(name, 'PP-OCRv5 검출·인식 모델 파일')}" for name in sorted(set(files))), "",
         "5. 이용 조건",
@@ -387,6 +389,7 @@ def package(project, model):
     directory = assets()
     try:
         recipe = read(project, model)
+        recipe["suspendOK"] = True
         recipe["manifestDigest"] = store.job_entry(project, model).get("manifestDigest")
         det, rec = recipe.get("detector", "mobile"), recipe.get("recognizer", "mobile")
         tuned = (

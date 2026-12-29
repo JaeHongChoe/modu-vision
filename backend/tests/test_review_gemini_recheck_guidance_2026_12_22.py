@@ -56,7 +56,9 @@ def _save_decision(db, cfg, decision_id, *, group, scope, would_pass, human_verd
         newBundle=True,
         rejected=False,
     )
-    history = [dict(at=at, decision=human_verdict)] if human_verdict is not None else []
+    number = int(decision_id.rpartition("-")[2]) + 1
+    history = [dict(event="decision", pid=number, revision=1, previous=None, actor="first", at=at,
+                    decision=human_verdict)] if human_verdict is not None else []
     body = dict(
         decisionId=decision_id,
         time=at,
@@ -67,7 +69,7 @@ def _save_decision(db, cfg, decision_id, *, group, scope, would_pass, human_verd
         overrideHistory=history,
         fieldAssignment=assignment,
         runId=scope,
-        rowId=decision_id,
+        rowId=number,
     )
     ledger.save(db, body)
 

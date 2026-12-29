@@ -7,7 +7,7 @@ import re
 import sqlite3
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -340,25 +340,35 @@ def ledger_of(part):
     return store.v2_dir(part.project) / decision_records.FILE
 
 
+@contextmanager
+def nobody_writes(file):
+    """The service runs and writes its ledger all the time. Bytes that change in the middle of a commit of it leave a file
+    that is damaged for good, on a slow disk every few times, whatever the test puts back."""
+    with closing(sqlite3.connect(file, timeout=60, isolation_level=None)) as db:
+        db.execute("begin exclusive")
+        yield
+        db.execute("rollback")   # this connection wrote nothing
+
+
 def damaged_ledger(part):
     """Its pages are other bytes. The heading stays, so that it opens.
     It is given back in the same file, which is never empty meanwhile. A running server that opens an empty one finds a valid
     ledger without tables, lays them out, and may start the project without the list of its copied files. And a live
     inspection keeps the file open: after a rename it would still read the damaged one, and stop at its next photo."""
     file = ledger_of(part)
-    with closing(sqlite3.connect(file)) as db:
-        db.execute("pragma wal_checkpoint(truncate)")
-    kept = file.read_bytes()
-    with file.open("r+b") as out:   # in place, as damage comes
-        out.seek(4096)
-        out.write(b"\xff" * (len(kept) - 4096))
+    with nobody_writes(file):
+        kept = file.read_bytes()
+        with file.open("r+b") as out:   # in place, as damage comes
+            out.seek(4096)
+            out.write(b"\xff" * (len(kept) - 4096))
 
     def back():
-        for more in file.parent.glob(file.name + "-*"):
-            more.unlink()
-        with file.open("r+b") as out:
-            out.write(kept)
-            out.truncate()
+        with nobody_writes(file):
+            for more in file.parent.glob(file.name + "-*"):
+                more.unlink()
+            with file.open("r+b") as out:
+                out.write(kept)
+                out.truncate()
     return back
 
 
@@ -573,8 +583,13 @@ def not_now(plant, ends):  # noqa: F811
     causes = [record for record in plant.caplog.records if "goes on without a project" in record.getMessage()]
     assert len(causes) == 1 and causes[0].exc_info   # the log has the cause, once
     ends()
-    home = plant.client.get("/api/v2/home").raise_for_status().json()
-    assert {item["name"] for item in home["items"]} == {"Odd", "Other"} and home["stoppedProjects"] == []
+
+    def whole():
+        home = plant.client.get("/api/v2/home").raise_for_status().json()
+        return {item["name"] for item in home["items"]} == {"Odd", "Other"} and home["stoppedProjects"] == []
+    # For five seconds after "database is locked" a page tries the file without waiting (``record_wait.remember``): something
+    # written behind the answers at that moment leaves the project out once more.
+    until(whole, 30)
     assert plant.folder(plant.odd) == PASS
 
 

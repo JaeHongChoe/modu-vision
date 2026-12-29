@@ -8,7 +8,7 @@ body alone and by the same conditions the lists ask, and decides nothing by itse
 - ``PHOTO``: an inspected photo that can wait whatever the settings say: a re-check, or a pass nobody can read.
 - ``CHECKED``: one that can wait only while the two-person check is on: a person's decision, a settled pass.
 - ``PASSED``: a pass the model gave. It waits only while something outside its inspection holds it (``held_now``), which the
-  row answers without its body: the model (``basis``), when the photo arrived (``at``, seconds) and its picture (``digest``).
+  row answers without its body: what the change watch is asked with (``basis``, ``arrival``) and its picture (``digest``).
 - ``UNREAD``: a body that is no JSON. It is read each time, and says there what it says without this table.
 - ``differs``: people can disagree on it.
 
@@ -20,6 +20,7 @@ the whole ledger, as they do for a ledger no version with this table has opened 
 A change of a condition here, of ``stored_values.record``, ``history_entries``, ``verdicts.line`` or the opinions on a line
 record needs another ``operation_trends.LOOKUP_REVISION``."""
 from functools import lru_cache
+import hashlib
 import json
 
 from . import history_entries, review_claims, stored_values
@@ -30,11 +31,44 @@ COLUMNS = "id,kind,at,basis,person,digest,revision,said,said_at,photo,differs"
 
 LINE_SECOND = "json_extract(body,'$.lineSecondCheck.state')='pending'"
 FIRST_PERSON = f"CASE WHEN {LINE_SECOND} THEN json_extract(body,'$.lineSecondCheck.first') END"
-# The line records that wait for a person: a stored re-check, and a stored pass whose own history does not support the good
-# it rests on. Every page shows that one as a re-check (``decision_records.pass_held``). Not a re-check that a person has
-# passed: it stays one because nothing proves its photo (``verdicts.line``), and there is nothing left to decide.
-LINE_ASKED = f"""(json_extract(body,'$.verdict')='재검' AND json_extract(body,'$.humanVerdict') IS NOT 'OK'
-    OR json_extract(body,'$.verdict')='합격' AND {history_entries.UNSUPPORTED_GOOD})"""
+# A person's good that was given knowing that the sample assignment of the line record says nothing, on a part whose photo was
+# not kept (``carried.store_line`` leaves the assignment there only then): the twin of ``decision_records.good_without_sample``.
+# The record is a re-check for good and waits for nobody. An undo is a new last entry, so the record waits again.
+GOOD_WITHOUT_SAMPLE = """coalesce(json_extract(body,'$.humanVerdict')='OK'
+    AND json_type(body,'$.overrideHistory[#-1].act.sampleUnreadable')='true',0)"""
+# ``field_evidence.ODD_ASSIGNMENT`` where it is asked of every pass of a ledger: its one reader in Python takes a quarter of
+# the time of some thirty conditions in SQL.
+ODD_SAMPLE = """CASE coalesce(json_type(body,'$.fieldAssignment'),'null') WHEN 'null' THEN 0
+    WHEN 'object' THEN sample_odd(cast(json_extract(body,'$.fieldAssignment') as blob)) ELSE 1 END"""
+
+
+@lru_cache(None)
+def line_asked():
+    """THE ONE ANSWER to "does this line record wait for a person", for the review list and every number of what waits. It is
+    another question than "is it a re-check". It waits: a stored re-check, and a stored pass that every page shows as one
+    (``pass_stops``) because its history does not support the good it rests on or its sample assignment says nothing. Not a
+    re-check that a person has passed: it stays one because nothing proves its photo (``verdicts.line``), or because the rest
+    of the record cannot be read (``GOOD_WITHOUT_SAMPLE``), and there is nothing left to decide."""
+    return f"""(json_extract(body,'$.verdict')='재검' AND json_extract(body,'$.humanVerdict') IS NOT 'OK'
+    OR json_extract(body,'$.verdict')='합격' AND ({history_entries.UNSUPPORTED_GOOD}
+        OR {ODD_SAMPLE} AND NOT {GOOD_WITHOUT_SAMPLE}))"""
+
+
+def asks(item):
+    """``line_asked`` of one record at hand, without a query: the filling asks this of every record."""
+    from .decision_records import good_without_sample
+    from .field_evidence import complete
+
+    if item.get("verdict") == "재검":
+        return item.get("humanVerdict") != "OK"
+    if item.get("verdict") != "합격":
+        return False
+    if item.get("humanVerdict") == "OK" and not history_entries.supports_good(item):
+        return True
+    assignment = item.get("fieldAssignment")
+    return assignment is not None and not complete(assignment) and not good_without_sample(item)
+
+
 # Only the candidates that a write or the filling has indexed already are read again by Python.
 LINE_DAMAGED = """CASE WHEN EXISTS (SELECT 1 FROM mes.trend_line_reviews WHERE trend_line_reviews.id=decisions.id)
     THEN stored_bad(cast(body as blob)) ELSE 0 END"""
@@ -54,6 +88,9 @@ SETTLED = """json_extract(body,'$.humanVerdict')='OK' AND (
 MODELS_OWN = """json_extract(body,'$.humanVerdict') IS NULL AND json_extract(body,'$.decisionSourceRun') IS NULL
     AND json_extract(body,'$.carriedDecision') IS NULL AND NOT coalesce(json_extract(body,'$.trial'),0)
     AND NOT coalesce(json_extract(body,'$.sorting'),0)"""
+# What ``arrival`` reads of a body, as bytes (``register``).
+ARRIVAL = """cast(json_array(json_extract(body,'$.modelId'),coalesce(json_type(body,'$.passBasis'),'null')='object',
+    json_extract(body,'$.intake')) as blob)"""
 # Two entries, or one and an answer to a region or a repeated reject: fewer than two people cannot differ.
 CAN_DIFFER = """(json_array_length(body,'$.overrideHistory')>1
     OR json_array_length(body,'$.overrideHistory')=1
@@ -66,14 +103,49 @@ def line_columns():
     """``(basis, waits)`` of a line record in SQL. ``waits`` leaves out what only ``restored_records`` knows."""
     from .line_inference import BASIS_SQL   # it imports the ledger, which imports this module
 
-    return BASIS_SQL, f"({BASIS_SQL}) IS NOT NULL AND ({LINE_ASKED} OR {LINE_DAMAGED})"
+    return BASIS_SQL, f"({BASIS_SQL}) IS NOT NULL AND ({line_asked()} OR {LINE_DAMAGED})"
 
 
 def register(db):
     """What the queries ask Python (``record_recovery.as_text``: every connection that reads the ledger). They hand over the
     bytes: a text that is no UTF-8 can be JSON to SQLite, and Python would refuse it together with the whole answer."""
     db.create_function("stored_bad", 1, lambda body: stored_values.bad_record(body), deterministic=True)
+    db.create_function("sample_odd", 1, _sample_odd, deterministic=True)
+    db.create_function("arrival_basis", 1, _arrival_basis, deterministic=True)
     db.create_function("line_differs", 2, _line_differs, deterministic=True)
+
+
+def arrival(model, known, intake):
+    """What of a record of a model's pass decides whether the change watch holds it, as text: ``[model, intake]``. The reader of
+    one record and the index of all of them ask with this. The intake is null where the record does not say how its photo came
+    in, or not what it was judged by (``known``): both are no pass (``pass_stops``, "basis" and "change_watch")."""
+    seen = intake.get("driftSeen") if isinstance(intake, dict) else None
+    kept = dict(modelId=intake.get("modelId"), input=intake["input"],
+                driftSeen={key: seen[key] for key in ("held", "holds") if key in seen}
+                ) if known and isinstance(seen, dict) and intake.get("input") else None
+    return json.dumps([model, kept], sort_keys=True)
+
+
+def arrived(raw):
+    """``ARRIVAL`` of a row as the arguments of ``arrival``."""
+    try:
+        return json.loads(raw)
+    except (RecursionError, ValueError):
+        return None, 0, None
+
+
+@lru_cache(4096)
+def _arrival_basis(raw):
+    return hashlib.blake2b(arrival(*arrived(raw)).encode(), digest_size=12).hexdigest()
+
+
+def _sample_odd(raw):
+    from .field_evidence import complete   # it imports the project's rules, which import this module
+
+    try:
+        return int(not complete(json.loads(raw)))
+    except (RecursionError, ValueError):
+        return 1
 
 
 def _line_differs(identifier, body):
@@ -99,7 +171,7 @@ def schema(db):
     db.execute(f"create index if not exists mes.trend_waiting_line on trend_waiting(at,id) where kind={LINE}")
     db.execute("create index if not exists mes.trend_waiting_kind on trend_waiting(kind)")
     db.execute(f"create index if not exists mes.trend_waiting_picture on trend_waiting(digest) where kind={PASSED}")
-    db.execute(f"create index if not exists mes.trend_waiting_model on trend_waiting(basis,at) where kind={PASSED}")
+    db.execute(f"create index if not exists mes.trend_waiting_model on trend_waiting(basis) where kind={PASSED}")
     db.execute("create index if not exists mes.trend_waiting_differs on trend_waiting(id) where differs=1")
     # Another number for a record, or none: what stood under the old one is about nothing any more.
     db.execute("""create trigger if not exists mes.trend_waiting_delete after delete on decisions
@@ -128,8 +200,8 @@ def _marks():
                          and json_extract(entry,'$.decision') is json_extract(body,'$.humanVerdict')
                     then json_extract(entry,'$.revision') end,
                json_extract(entry,'$.decision'),json_extract(entry,'$.at'),json_extract(entry,'$.pid'),differs
-        from (select id,case when kind={PASSED} then json_extract(body,'$.passBasis.receivedAt') else at end as at,body,kind,differs,
-                     case kind when {LINE} then {basis} when {PASSED} then json_extract(body,'$.modelId') end as basis,
+        from (select id,at,body,kind,differs,
+                     case kind when {LINE} then {basis} when {PASSED} then arrival_basis({ARRIVAL}) end as basis,
                      case when kind={LINE} then {FIRST_PERSON} end as person,
                      case when kind={CHECKED} then {CHECKED_ENTRY} end as entry,
                      case when kind={CHECKED} then {verdict}='합격' and {SETTLED} end as settled
@@ -203,6 +275,16 @@ def photo_candidates(db, state, own):
     db.executemany("insert or ignore into candidates values(?)", ((identifier,) for identifier in named))
     db.commit()
     return True
+
+
+# A row ``c`` of the candidates whose decision only waits for its second person: the index found its history whole and the
+# entry that stands signed, and no answer about it is kept. ``inspection_check_outcome`` says "pending" of such a one. Not
+# while the record has changed since it was indexed. Its one parameter: ``review_claims.answered_photos`` as JSON.
+ONLY_WAITS = f"""(c.id not in (select value from json_each(?))
+    and exists (select 1 from mes.trend_waiting w where w.id=c.id and w.kind={CHECKED} and w.revision>0
+                and w.said='OK' and w.person<>'' and w.said_at<>'' and w.photo>0
+                and substr(c.id,-length(w.photo)-1)='-'||w.photo)
+    and not exists (select 1 from mes.trend_lookup l where l.id=c.id and l.dirty=1))"""
 
 
 def _agreed(state, identifier, actor, revision, decision, at, photo):

@@ -23,7 +23,7 @@ from .training_cost import LargePhotoEstimate
 from .training_settings import Advanced
 
 ProjectTask = Literal["classification", "detection", "segmentation", "anomaly", "text_reading", "image_enhancement"]
-WorkflowJobKind = Literal["training", "import", "search", "prelabel", "comparison", "reevaluation"]
+WorkflowJobKind = Literal["training", "import", "search", "prelabel", "comparison", "reevaluation", "sheet"]
 WorkflowJobState = Literal["queued", "running", "stopping", "done", "failed", "stopped"]
 
 
@@ -90,6 +90,7 @@ class InputChanges(BaseModel):
 
 
 class ProjectResponse(Extensible):
+    inspectionRefusal: InspectionRefusal | None = None
     unlinkedInspections: int | None = None
     blockedModelIds: list[str] | None = None
     classificationMode: Literal["sorting", "inspection"] | None = None
@@ -121,6 +122,8 @@ class ProjectResponse(Extensible):
     normalLabelRequired: bool | None = None
     legacyNormalLabels: list[str] | None = None
     reviewThreshold: float | None = None
+    # What a reset of ``reviewThreshold`` leaves in force. Only the single project carries it.
+    defaultReviewThreshold: float | None = None
     missRateTarget: float | None = None
     targetReviewShare: float | None = None
     validationPolicy: dict | None = None
@@ -227,6 +230,7 @@ class InputIssues(BaseModel):
     samples: list[InputIssueSample]
     excludableCount: int
     excludableIds: list[str]
+    revisions: dict[str, int] | None = None
 
 
 class PhotoCountResponse(BaseModel):
@@ -539,7 +543,7 @@ class ExplanationResponse(BaseModel):
     target: str | None = None
     label: str
     reasonCode: Literal["unsupported_model", "model_missing", "no_prediction", "unreadable", "no_evidence",
-                        "time_limit", "busy", "failed", "second_check", "model_files_changed", "photo_changed",
+                        "time_limit", "busy", "failed", "second_check", "blind_sample", "model_files_changed", "photo_changed",
                         "unrecorded", "answer_changed"] | None = None
     reason: str | None = None
     photoContent: str | None = None
@@ -560,6 +564,7 @@ class FieldEvidence(BaseModel):
     deletedSecondChecks: int = 0
     # Absent when there is none, and for an account that is not told which photos wait for their second person.
     secondChecksPending: int | None = None
+    missUnknown: int = 0
     pendingDeadline: float | None = None
     waitingForReview: WaitingForFieldReview | None = None
     caught: int
@@ -614,8 +619,14 @@ class OperatingEvidence(BaseModel):
     remedy: Literal["fast_classifier"] | None = None
     """What would open the pass of a model that never derives a cutoff; null where no other training would."""
     missRateTarget: float
+    # Of field evidence the two numbers of the bound below: ``caughtParts`` + every missed record, and every missed
+    # record. Of a stored evaluation both are independent parts. The four counts after them name their unit.
     independentDefects: int | None = None
     independentMisses: int | None = None
+    caughtParts: int | None = None
+    missedRecords: int | None = None
+    missedRecordsOfOtherRules: int | None = None
+    missUnknownRecords: int | None = None
     caught: int | None = None
     missRateUpper95: float | None = None
     additionalZeroMissDefectsNeeded: int | None = None
@@ -811,6 +822,9 @@ class ActivatedModel(BaseModel):
 
 
 class ModelMetric(Extensible):
+    earlierMissed: int | None = None
+    earlierMissedLocations: int | None = None
+    """Known losses in an earlier evaluation, never usable to certify a pass."""
     total: int | None = None
     correct: int | None = None
     failed: int | None = None

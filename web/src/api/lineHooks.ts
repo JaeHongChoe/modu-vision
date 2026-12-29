@@ -53,8 +53,9 @@ export function useControlWatch(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { runId: string; action: WatchAction }) =>
-      site.controlWatch(projectId, v.runId, v.action),
+    mutationFn: (v: { runId: string; action: WatchAction; expectedStop?: number }) =>
+      site.controlWatch(projectId, v.runId, v.action, v.expectedStop),
+    onError: (_, v) => qc.invalidateQueries({ queryKey: keys.inspection(projectId, v.runId) }),
     onSuccess: (run) => {
       qc.setQueryData(keys.inspection(projectId, run.id), run);
       void qc.invalidateQueries({ queryKey: keys.inspections(projectId) });

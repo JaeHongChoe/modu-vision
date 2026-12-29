@@ -1,3 +1,4 @@
+import { editorKeysBlocked } from '../../domain/reviewKeys';
 import {
   forwardRef,
   useCallback,
@@ -36,7 +37,6 @@ import {
 } from '../../domain/mask';
 import { segmentation as M } from '../../messages';
 import { labelEdit as L } from '../../messages.labeledit';
-import { isTyping } from './DetectionEditor';
 import { largestBrush, type MaskTool, type MaskTools } from './useMaskTools';
 
 /** 화면에서 이보다 짧게 끈 것은 누른 것으로 본다 (박스 편집기와 같다) */
@@ -654,8 +654,8 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   const outsideKey = useRef<(e: globalThis.KeyboardEvent) => void>(() => undefined);
   outsideKey.current = (e) => {
     const t = e.target;
-    if (e.defaultPrevented || e.repeat || e.altKey || isTyping(t)) return;
-    if (t instanceof Element && t.closest('.maskedit, [role="alertdialog"], [role="menu"]')) return;
+    if (e.defaultPrevented || e.repeat || e.altKey || editorKeysBlocked(t)) return;
+    if (t instanceof Element && t.closest('.maskedit')) return;
     const key = e.key.toLowerCase();
     if (e.key === 'Escape' && draft.length > 0) {
       e.preventDefault();
@@ -687,7 +687,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     // 도구·크기·표시를 누른 뒤에도 글자 키는 그대로 동작한다. 글자를 쓰는 칸에서만 멈춘다.
-    if (isTyping(target)) return;
+    if (editorKeysBlocked(target)) return;
     const onStage = target === stage.current;
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();

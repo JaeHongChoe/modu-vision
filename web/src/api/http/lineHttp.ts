@@ -59,8 +59,11 @@ export function createHttpLine(
       return run(projectId, started.id);
     },
     // 서버는 일시 정지·재개에 검사 상태를 그대로 돌려준다.
-    controlWatch: (projectId, runId, action) =>
-      http.post<InspectionRun>(`${base(projectId)}/inspections/${enc(runId)}/watch/${action}`),
+    controlWatch: (projectId, runId, action, expectedStop) =>
+      http.post<InspectionRun>(
+        `${base(projectId)}/inspections/${enc(runId)}/watch/${action}` +
+          (expectedStop == null ? '' : `?expectedStop=${expectedStop}`),
+      ),
     async listInferenceKeys(projectId) {
       return (await http.collection<KeyList>(`${base(projectId)}/inference-keys`)).items;
     },
@@ -90,9 +93,10 @@ export function createHttpLine(
         throw new ApiError('line_key_unconfirmed', L.keys.settingsUnknown);
       }
     },
-    async resumeInferenceKey(projectId, keyId) {
+    async resumeInferenceKey(projectId, keyId, expectedError) {
       const resumed = await http.post<boolean>(
-        `${base(projectId)}/inference-keys/${enc(keyId)}/resume`,
+        `${base(projectId)}/inference-keys/${enc(keyId)}/resume` +
+          (expectedError == null ? '' : `?expectedError=${expectedError}`),
       );
       if (resumed !== true)
         throw new ApiError('line_key_unconfirmed', overview.alerts.resumeUnknown);

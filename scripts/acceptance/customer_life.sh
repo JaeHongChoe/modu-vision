@@ -94,7 +94,8 @@ register() {
     # The published unit exits with status 218 on stock Ubuntu 24.04 (docs/deploy.md §3).
     sleep 3
     if [[ $(systemctl --user show modu-team -p ExecMainStatus --value) == 218 ]]; then
-        fail "published unit status=218, retry without ProtectKernelModules as in section 3"
+        [[ $(git rev-parse HEAD 2>/dev/null || true) == "$old" ]] || fail "new unit failed with status 218"
+        result "published unit status=218, retry without ProtectKernelModules as in section 3"
         sed -i '/^ProtectKernelModules=yes$/d' "$units/modu-team.service"
         systemctl --user daemon-reload
         systemctl --user restart modu-team
@@ -124,6 +125,9 @@ first_day() {
     api login
     systemctl --user is-active --quiet modu-team-backup.timer || fail "timer off"
     result "scheduled backup=$(systemctl --user is-enabled modu-team-backup.timer)"
+    # The published daily backup stops the service. Do not let 03:00 interrupt
+    # training, or hold the backup lock when this run takes its own backup.
+    systemctl --user stop modu-team-backup.timer
     printf 'MODU_INSPECTION_ROOTS=%s\n' "$MODU_INSPECTION_ROOTS" >> "$config"
     if [[ $PART == A ]]; then listener; fi
     systemctl --user restart modu-team
@@ -159,7 +163,7 @@ return_old() {
         fail "expected loss list and exit 3, got $code"
         return 0
     fi
-    if [[ -e $LIFE/sheet ]] && ! grep -q '평가표' "$LIFE/$step.log"; then
+    if [[ -e $LIFE/sheet ]] && ! grep -Fq -f "$LIFE/sheet" "$LIFE/$step.log"; then
         fail "saved evaluation sheet missing from loss list"
     fi
     ready "$MV_RELEASE"
@@ -301,18 +305,41 @@ isolated() {
     deploy/uninstall > "$LIFE/uninstall" 2>&1
     mv "$config" "$LIFE/offline-env"
     step=offline-update
-    fail "offline-delivery.md (현장 운영자) gives a new path, no procedure to change an existing service"
+    cp "$LIFE/original-env" "$config"
     MV_DATA=$published
     cp "$MV_DATA/tls/server.crt" "$LIFE/tls/"
     offline_install
     api check-small
+    systemctl --user is-active --quiet modu-team-backup.timer
+    # Retire the earlier checkout only after checking the new service. Keep it for a return.
+    mv "$HOME/modu-vision" "$LIFE/retired"
+    ready null
+    step=offline-return
+    systemctl --user disable --now modu-team-backup.timer modu-team.service
+    deploy/backup "$LIFE/offline-new.tar.gz" > "$LIFE/new-backup" 2>&1
+    mv "$MV_DATA" "$LIFE/new-data"
+    mv "$LIFE/retired" "$HOME/modu-vision"
+    cd "$HOME/modu-vision"
+    sha256sum -c --status "$LIFE/offline-old.sha"
+    deploy/restore "$LIFE/offline-old.tar.gz" > "$LIFE/restore-offline" 2>&1
+    mkdir -p "$MV_DATA/tls"
+    cp "$LIFE/new-data"/tls/server.{crt,key} "$MV_DATA/tls/"
+    cp "$LIFE/original-env" "$config"
+    cp "$LIFE"/modu-team* "$units/"
+    systemctl --user daemon-reload
+    systemctl --user enable --now modu-team.service modu-team-backup.timer
+    ready "$old"
+    api check-small
+    systemctl --user is-active --quiet modu-team-backup.timer
+    result "offline return verified"
 }
 offline() {
     local start archive free rc=0
     first_day
     api small
-    backup offline-old
     systemctl --user disable --now modu-team-backup.timer modu-team > "$LIFE/disable" 2>&1
+    deploy/backup "$LIFE/offline-old.tar.gz" > "$LIFE/old-backup" 2>&1
+    sha256sum "$LIFE/offline-old.tar.gz" > "$LIFE/offline-old.sha"
     mv "$config" "$LIFE/original-env"
     mv "$units"/modu-team* "$LIFE/"
     systemctl --user daemon-reload
@@ -329,10 +356,15 @@ offline() {
     result "build exit=$rc elapsed=$((SECONDS-start))s start_free=$free"
     if ((rc)); then
         if grep -q 'Delivery blocked by licence review' "$LIFE/build"; then
-            fail "Delivery blocked by licence review. No customer archive was published."
+            result "Delivery blocked by licence review. No customer archive was published."
+            [[ -z $(find "$LIFE/delivery" -name '*.tar.gz' -print -quit) ]] || fail "unexpected archive"
+            grep -q '^RESULT offline-return: offline return verified' "$LIFE/build" || fail "offline rehearsal incomplete"
             result "review count=$(jq '.policy_flags | length' "$LIFE"/delivery/SBOM-*.json)"
             grep -E '^(RESULT|FAILED) ' "$LIFE/build" || fail "no pre-publication checks"
         else
+            # No installation data or full build output on the public runner.
+            grep -E '^(RESULT|FAILED) ' "$LIFE/build" || true
+            result "last build stages $(grep -Eo 'error TS[0-9]+|npm error|ERROR:|uv venv|vite v[0-9]+|Traceback|sha256sum|pip download' "$LIFE/build" | tail -4 | paste -sd ' ' || true)"
             fail "builder stopped before licence review"
         fi
         return 0

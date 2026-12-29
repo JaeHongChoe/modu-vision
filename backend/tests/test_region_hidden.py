@@ -498,8 +498,8 @@ def test_a_saved_policy_always_says_that_it_was_read(operating):
 
 
 def test_the_trends_count_a_pass_held_by_a_hidden_area_as_held():
-    from backend.api.v2 import operation_trends
-    assert {HIDDEN, CHANGED} <= operation_trends.HELD_REASONS
+    from backend.api.v2 import field_evidence
+    assert {HIDDEN, CHANGED} <= field_evidence.HELD_REASONS
 
 
 def listed(api, base, run, place):

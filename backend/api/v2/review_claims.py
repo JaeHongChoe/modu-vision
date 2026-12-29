@@ -225,6 +225,14 @@ def answered_photos(state):
     return sorted({f"{run}-{pid}" for run, photos in _by_photo(state).items() for pid in photos}.union((state or {}).get(HELD_PASSES, ())))
 
 
+def asked_photos(state):
+    """``answered_photos`` and those whose answers were all taken back: what the records keep of both
+    (``opinions.agreements``)."""
+    results = (state or {}).get("reviewResults")
+    return sorted({key[len(PREFIX):].partition(f"/{UNDONE}/")[0].rpartition("/")[0]
+                   for key in (results if isinstance(results, dict) else ()) if isinstance(key, str) and key.startswith(PREFIX)})
+
+
 def answered_against(state, run, pid):
     """Does the catalogue keep an answer about this inspected photo that is anything but a second person's agreement with a
     pass? Asked where the record of the photo cannot say what became of the answer (``carried.second_rejects``)."""
@@ -292,7 +300,8 @@ def basis_of(opinion):
     """Whether the first person's name and opinion were displayed to the account that gave this second opinion, as it
     was stored with it: ``hidden`` (not displayed), ``readable`` (displayed, or the server cannot say that they were
     not) or ``unknown`` for an opinion of a version that did not store it. It says nothing of what the person knew."""
-    return {True: "hidden", False: "readable"}.get(opinion.get("firstOpinionHidden"), "unknown")
+    kept = opinion.get("firstOpinionHidden")
+    return "hidden" if kept is True else "readable" if kept is False else "unknown"   # a damaged one says nothing
 
 
 BASIS_LABELS = {"hidden": "표시하지 않음", "readable": "표시했거나 확인할 수 없음", "unknown": "기록 없음"}

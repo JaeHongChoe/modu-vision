@@ -4,7 +4,7 @@
  * (재검, 합격 후보, 불합격, 운영 모델, 확신도, 과검출, 놓친 불량).
  */
 import { percentText } from './domain/scoreAxis';
-import { thresholdPercent as cutoff } from './domain/thresholdText';
+import { ruleLimit, thresholdPercent as cutoff } from './domain/thresholdText';
 import { formatStampSeconds } from './domain/format';
 import type { RejectSafety } from './api/generated';
 
@@ -33,7 +33,8 @@ export const calibrationReasons: Record<string, string> = {
 function rejectBound(lower: number | null | undefined, limit: number) {
   if (lower == null || !Number.isFinite(lower)) return '하한 계산 불가';
   // 반올림한 하한과 중지 기준이 같아 보여도 실제 초과 여부는 구별한다.
-  if (lower > limit && pct(lower) === pct(limit)) return `하한 ${pct(limit)} 초과`;
+  if (lower > limit && pct(lower) === pct(limit))
+    return `하한 ${ruleLimit(limit, '이하', true)}% 초과`;
   return `하한 ${pct(lower)}`;
 }
 
@@ -134,7 +135,8 @@ export const calibration = {
   fittedOnSamePhotos: '같은 사진으로 맞춘 값입니다. 실제 운영에서는 이보다 나쁠 수 있습니다.',
   fitLimit:
     '같은 사진으로 불합격 기준을 정하고 양품 비율을 계산했습니다. 이번에 목표를 충족해도 다음 묶음에서는 목표를 넘을 수 있습니다. 불합격 표본을 계속 확인하십시오.',
-  rowRejectPurity: (limit: number) => `자동 불합격 후보 중 양품 비율 (목표 ${pct(limit)} 이하)`,
+  rowRejectPurity: (limit: number) =>
+    `자동 불합격 후보 중 양품 비율 (목표 ${ruleLimit(limit, '이하', true)}% 이하)`,
   rowGoodShare: '전체 양품 중 자동 불합격 후보 비율',
   rowGoodRejected: '확인 없이 불합격되는 양품 (예상)',
   rowDefectCandidates: '합격 후보가 되는 불량',
@@ -163,7 +165,7 @@ export const calibration = {
   /** 규칙 */
   rulesTitle: '맞추는 규칙',
   rules: (limit: number, minimum: number, flagged: number) => [
-    `불합격 기준: 표본 확인 전 불합격 후보 가운데 양품이 ${pct(limit)} 이하가 되는 가장 낮은 값을 고릅니다(50%부터). 그런 값이 없으면 자동 불합격을 중지하고 불합격 판정을 모두 재검으로 보냅니다. 모델이 불량으로 본 사진 중 확신도 50% 이상인 사진을 ${ko(flagged)}장 이상 확인해야 바꿉니다.`,
+    `불합격 기준: 표본 확인 전 불합격 후보 가운데 양품이 ${ruleLimit(limit, '이하', true)}% 이하가 되는 가장 낮은 값을 고릅니다(50%부터). 그런 값이 없으면 자동 불합격을 중지하고 불합격 판정을 모두 재검으로 보냅니다. 모델이 불량으로 본 사진 중 확신도 50% 이상인 사진을 ${ko(flagged)}장 이상 확인해야 바꿉니다.`,
     '판정 기준은 낮추지 않습니다. 합격 후보가 된 불량의 양품 확신도보다 높게만 올립니다.',
     '자동 합격: 기준 맞춤으로 열리지 않습니다. 놓친 불량 없이 확정한 불량 부품이 쌓여야 열리는 기존 근거 규칙을 그대로 따르며, 판정 기준을 올리면 그 근거는 새 기준으로 다시 모읍니다.',
     `확인한 현장 사진이 ${ko(minimum)}장 이상일 때만 제안합니다. 학습·평가에 쓴 사진, 비운영 검사, 이전 판정을 이어받은 사진은 세지 않습니다.`,
@@ -235,7 +237,7 @@ export const calibration = {
   /** 자동 불합격 안전 장치 */
   safetyTitle: '불합격 표본 확인',
   safetyLead: (limit: number) =>
-    `불합격 후보 중 표본으로 뽑힌 사진을 사람이 확인합니다. 확인 비율이 100%이면 모두 확인합니다. 표본에서 양품으로 확인된 비율의 한쪽 95% 하한이 ${pct(limit)}를 넘으면 이 모델의 자동 불합격을 중지하고, 기준을 다시 맞출 때까지 불합격 판정을 모두 재검으로 보냅니다.`,
+    `불합격 후보 중 표본으로 뽑힌 사진을 사람이 확인합니다. 확인 비율이 100%이면 모두 확인합니다. 표본에서 양품으로 확인된 비율의 한쪽 95% 하한이 ${ruleLimit(limit, '초과', true)}%를 넘으면 이 모델의 자동 불합격을 중지하고, 기준을 다시 맞출 때까지 불합격 판정을 모두 재검으로 보냅니다.`,
   safetyLine: ({
     since,
     samples,

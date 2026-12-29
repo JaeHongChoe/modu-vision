@@ -492,7 +492,7 @@ def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_train
     page, cells, corrected_behind = model_report(server, pid, model, tmp_path)
     again_needed, reason = "다시 평가 필요", "평가한 뒤 사진 1장의 이름표가 바뀌었습니다."
     sentence = "학습 후 사진 1장의 이름표나 파일이 바뀌었습니다. 평가 사진 가운데 바뀌었거나 삭제된 사진은 1장입니다."
-    never = "이 모델을 현재 이름표로 다시 평가하지 않았습니다."
+    never = "이 모델을 현재 기준으로 다시 평가하지 않았습니다."
     for text in (f"저장된 평가: {reason} 다시 평가하십시오.", sentence, never):
         assert text in page and text in cells
     # No figure stands as one of now. The figures of then are in a table that says so, with the values they had.
@@ -518,7 +518,7 @@ def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_train
             if held is not None:
                 patched.setattr(inspection_region, "pass_context", lambda *a, **k: dict(held))
             page, cells, _ = model_report(server, pid, model, tmp_path)
-        line, = [cell for cell in cells if "현재 이름표로 다시 평가했습니다. 자동 합격을 위해서는 다시 학습하십시오." in cell]
+        line, = [cell for cell in cells if "현재 기준으로 다시 평가했습니다. 자동 합격을 위해서는 다시 학습하십시오." in cell]
         day = line.split("에 현재", 1)[0]
         assert {name: cells[cells.index(name) + 1] for name in ("시험 사진", "정답과 같게 분류한 사진", "놓친 불량", "재검")} == {
             "시험 사진": f"{len(tested)}장 ({day})",
@@ -858,7 +858,7 @@ def test_unmeasured_cover_keeps_photo_changes_without_claiming_evaluation_figure
     cover = report_cover.Cover(title="", document="", generated="", facts=[], basis_status="", basis=[], charts=[],
                                kpis=[report_cover.Kpi("놓친 불량", "미측정", ""), report_cover.Kpi("평가 사진", "8장", "")])
     since = dict(changed=True, word="있음", change=dict(count=1, added=0, removed=0, edited=1, splitOnly=0),
-                 evaluated=1, again=("다시 평가한 결과", "이 모델을 현재 이름표로 다시 평가하지 않았습니다."))
+                 evaluated=1, again=("다시 평가한 결과", "이 모델을 현재 기준으로 다시 평가하지 않았습니다."))
     report_first_page.of_training_time(cover, since)
     facts = dict(cover.facts)
     assert "사진 1장의 이름표나 파일이 바뀌었습니다." in facts["학습 후 변경"]

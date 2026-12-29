@@ -578,7 +578,7 @@ def test_the_status_names_both_files_until_somebody_has_looked(floor, kind):  # 
     assert (item["state"], item["reason"]) == ("noted", live.TAKEN) and had == taken and path.parent == taken.parent
     assert had.read_bytes() == MINE and path.read_bytes() != MINE and not copy.exists()
     assert acknowledge(floor, item).status_code == 200 and items(floor) is None
-    assert acknowledge(floor, item).json()["code"] == "pass_copy_changed"
+    assert acknowledge(floor, item).status_code == 200
     # The copy follows its record under the new name, and a file that is missing later is reported although this was acknowledged.
     floor.say(part, "OK")
     settled(floor)

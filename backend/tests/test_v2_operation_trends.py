@@ -13,6 +13,7 @@ import pytest
 
 from backend.api.v2 import line_originals, operation_trends as trends
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixture)
+from backend.tests.test_field_evidence import config as field_config
 from backend.tests.whole_records import drawn
 
 
@@ -34,7 +35,8 @@ def line(did, verdict, *, model_verdict="OK", human=None, when=None, part=None, 
     if would_pass is not None:
         item["modelWouldPass"] = would_pass
     if stream:
-        item["fieldAssignment"] = drawn(key='["m"]', config=dict(modelId="m"), stream=stream)
+        rule = field_config()
+        item["fieldAssignment"] = drawn(key=rule["key"], config=rule, stream=stream)
     if human:
         item["initialVerdict"] = extra.get("initialVerdict", "재검")
     return item
@@ -282,7 +284,7 @@ def test_trends_days_pareto_and_hold(server, monkeypatch):
         decided(line("h1", "합격", human="OK", when=at(1))),
         decided(line("h2", "불합격", human="NG", when=at(1), part="LOT-7781-A", fieldImageAvailable=True)),
         line("h3", "재검", when=at(2)),
-        line("audit", "합격", stream="audit", initialVerdict="재검", when=at(2)),
+        decided(line("audit", "합격", human="OK", stream="audit", when=at(2))),
         line("trial", "불합격", model_verdict="NG", trial=True, when=at(0)),
         line("old", "합격", when=at(40)),
     ]
@@ -836,7 +838,7 @@ def test_search_follows_trend_instants_across_midnight_offsets_and_page_boundari
     query = dict(q=".png", start="2026-12-12", end="2026-12-13", limit=2)
     page = api.get(url, params=query).json()
     assert [item["decisionId"] for item in page["items"]] == ["last", "second"]
-    assert page["nextCursor"] == "second" and page["items"][0]["time"] == times["last"]
+    assert page["nextCursor"] == "second" and page["items"][0]["time"] == "2026-12-12T23:59:59+00:00"
     rest = api.get(url, params=dict(query, after=page["nextCursor"])).json()
     assert [item["decisionId"] for item in rest["items"]] == ["first"] and rest["nextCursor"] is None
     exact = api.get(url, params=dict(query, start=times["first"], end=times["second"])).json()
@@ -893,6 +895,28 @@ def test_search_matches_canonical_spellings_without_merging_records(server, upgr
         assert db.execute("select sum(total),sum(pass),sum(fail),sum(pending),sum(held_ng) "
                           "from mes.trend_totals").fetchone() == (3, 1, 1, 1, 1)
         assert db.execute("select count(*) from mes.trend_line_reviews").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("item", (
+    dict(line("run-1", "합격"), source="run", fieldAssignment=dict(key="no model")),
+    dict(line("run-1", "합격"), source="watch", overrideHistory=["nobody can read this"]),
+    dict(line("run-1", "합격"), overrideHistory=["nobody can read this"]),
+), ids=("odd assignment", "odd history", "odd line history"))
+def test_a_pass_of_the_model_that_its_record_cannot_support_is_counted_and_found_as_its_row_reads(server, item):
+    """R41: one verdict at every exit. Nobody decided on the photo, and what the record says of it cannot be read."""
+    app, api = server
+    pid, project, directory, ledger = seed(app, api)
+    with ledger.connection(directory) as db:
+        for one in (item, line("run-2", "합격")):
+            db.execute("insert or replace into mes.decisions values(?,?,?)", (one["decisionId"], one["time"], json.dumps(one)))
+            trends.record(db, one)
+    base = f"/api/v2/projects/{pid}"
+    shown = {row["decisionId"]: row["verdict"] for row in api.get(base + "/decisions").raise_for_status().json()["items"]}
+    found = {verdict: [row["decisionId"] for row in api.get(base + "/decision-search", params=dict(q="run", verdict=verdict)
+                                                             ).raise_for_status().json()["items"]] for verdict in ("합격", "재검")}
+    totals = api.get(base + "/operation-trends").raise_for_status().json()["totals"]
+    assert shown["run-1"] == "재검" and found == {"합격": ["run-2"], "재검": ["run-1"]}
+    assert (totals["passed"], totals["pending"], totals["total"]) == (1, 1, 2)
 
 
 def test_search_by_part_name_type_and_held(server):

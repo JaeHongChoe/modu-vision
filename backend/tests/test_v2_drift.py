@@ -7,6 +7,29 @@ def test_missing_measurements():
     assert report["inputs"]["pixels"]["relativeChange"] is None
 
 
+def _rows(held, *, passed=0, unsure=0):
+    from backend.tests.whole_records import drawn
+
+    def row(n, model, verdict, **assignment):
+        return dict(decisionId=f"r-{n}", source="run", project="p", modelVerdict=model, verdict=verdict, humanVerdict=None, score=.9,
+                    inputStats=dict(brightness=100., sharpness=10., pixels=1000.),
+                    fieldAssignment=drawn(key='["m"]', config=dict(modelId="m"), **assignment))
+
+    return ([row(n, "REVIEW", "재검", stream="held", wouldPass=True, automaticPass=False) for n in range(held)]
+            + [row(100 + n, "OK", "합격", stream="unsampled", wouldPass=True, automaticPass=True) for n in range(passed)]
+            + [row(200 + n, "REVIEW", "재검", stream="held", wouldPass=False, automaticPass=False) for n in range(unsure)])
+
+
+def test_the_recheck_allowance_is_not_judged_while_automatic_pass_is_closed():
+    """S39: with automatic pass off every candidate goes to a person, and 100 % against 20 % says nothing."""
+    closed = summarize(_rows(10), None, Thresholds())
+    assert (closed["reviewRate"], closed["reviewJudged"], closed["alerts"], closed["status"]) == (1, False, [], "unknown")
+    # One pass of the model by itself, or no candidate at all: the model itself sends these photos to a person.
+    for rows in (_rows(10, passed=1), _rows(0, unsure=10)):
+        judged = summarize(rows, None, Thresholds())
+        assert judged["reviewJudged"] and [alert["metric"] for alert in judged["alerts"]] == ["reviewRate"]
+
+
 def test_drift_settings_keep_other_limits_and_reject_a_stale_edit(server, monkeypatch):
     from backend.api.v2 import photo_pages
 

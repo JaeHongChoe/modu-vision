@@ -341,7 +341,13 @@ def _row(db, project, meta, model_id, fact):
                 body=dict(cutoff=fact["cutoff"], manifestDigest=fact["manifest"], regions=fact["regions"],
                           good=fact["good"], renames=truth["renames"],
                           # When a person last said what this picture shows. A later agreement outweighs it.
-                          truthAt=max(photo.get("reviewedAt") or 0, photo.get("added_at") or 0)))
+                          truthAt=_said_at(photo)))
+
+
+def _said_at(photo):
+    """When a person last said what this picture shows. An earlier version or a copy may hold a text there: that is no
+    time, and no save may stop at it."""
+    return max(at if type(at) in (int, float) else 0 for at in (photo.get("reviewedAt"), photo.get("added_at")))
 
 
 def _append(db, row):
@@ -639,7 +645,26 @@ def agree(state, kind, photo_id, photo, request_id, asked, confirmed):
         body=dict(requestedBy=asked, confirmedBy=confirmed, requestId=request_id, renames=renames)))
 
 
+def keep_found(project, state, photos, found):
+    """A defect that a model called good (``later_results.found_misses``) is about to leave today's labels, by a deletion, an
+    exclusion or a cleared label. From now on the record has it, like a miss that an evaluation stored: ``settle`` writes it
+    in the same commit."""
+    renames, names = len(state.get("labelRenames") or ()), store.normal_names(state) or []
+    for pid, model_id in found.items():
+        photo = photos[pid]
+        truth = dict({k: v for k, v in photo.items() if k not in DROPPED}, renames=renames)
+        truth.setdefault("file", pid)
+        _keep_original(project, truth)
+        state.setdefault("missedAgreements", []).append(dict(
+            kind="missed", sha256=photo.get("sha256"), pixels=photo.get("pixelSha256"), photo=pid, model=model_id,
+            source=f"label:{photo.get('revision', 0)}", truth=truth, at=time.time(),
+            body=dict(cutoff=None, manifestDigest=None, regions=None, renames=renames,
+                      good=["good"] if project["task"] == "anomaly" else names,
+                      truthAt=_said_at(photo))))
+
+
 def settle(db, state):
+    """Writes what two people agreed on, and what ``keep_found`` kept, in the commit of the catalogue."""
     agreements = state.pop("missedAgreements", None)
     if agreements:
         _create(db)
@@ -1083,7 +1108,7 @@ def overlay(project, state, db=None):
             photos[photo_id] = row = counted(project, state, record, photo_id, photo)
             labels.extend(box["cls"] for box in row.get("boxes") or [] if box["cls"] not in labels)
             labels.extend(cls for cls in row.get("defectPixels") or {} if cls not in labels)
-    return dict(state, photos=photos, **({"labels": labels} if labels or "labels" in state else {}))
+    return store.copied(state, photos=photos, **({"labels": labels} if labels or "labels" in state else {}))
 
 
 def good_example(photo, says_good, record=None):
@@ -1101,7 +1126,7 @@ def trainable(project, state):
             if project.get("task") == "classification" else ())
     photos = {pid: photo for pid, photo in state["photos"].items()
               if not (flag(photo, "unknown") or photo.get("label") in good and not good_example(photo, True))}
-    return dict(state, photos=photos) if len(photos) < len(state["photos"]) else state
+    return store.copied(state, photos=photos) if len(photos) < len(state["photos"]) else state
 
 
 def still_missed(project, model_id, photo_ids, good=None):

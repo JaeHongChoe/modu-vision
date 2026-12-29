@@ -816,7 +816,8 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
             try:
                 name = _import_name(d["name"], file)
                 with file.open("rb") as stream:
-                    job=routes._import(request,project,[(Path(name),UploadFile(stream,filename=name))],None,None,jid)
+                    job=routes._import(request,project,[(Path(name),UploadFile(stream,filename=name))],
+                                       None,None,jid,part_key=part)
                 pid=job["keptPhotoIds"][0]
             except BaseException:
                 receiving.finish(project,jid,False)
@@ -835,8 +836,6 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
             if changed:
                 item["events"].append({**event, "sentAt": time.time()})
             p=state["photos"][pid]
-            if part and not existing:
-                p["groupKey"] = part  # the photos of one part stay together in every split
             pending = not p.get("label") and not p.get("reviewed") and proposed is not None
             if (proposed is None and event["decision"] == "NG" and not p.get("label") and not p.get("reviewed")
                     and p.get("labelSource") == "field" and p.get("pendingLabel")):

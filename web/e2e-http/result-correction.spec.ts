@@ -121,7 +121,7 @@ test('두 장을 연이어 고치고 다시 평가하면 새 시험 수치와 �
   }
   await expect(notice).toBeVisible();
   await capture('corrections');
-  await notice.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+  await notice.getByRole('button', { name: '현재 기준으로 다시 평가' }).click();
   await expect(notice).toHaveCount(0, { timeout: 120_000 });
   await expect(page.getByTestId('current-evaluation')).toContainText(/20\d\d.*시험 사진.*장/);
   await expect(previous).toBeVisible();

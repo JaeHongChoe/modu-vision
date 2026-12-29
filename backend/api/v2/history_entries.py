@@ -107,7 +107,7 @@ def _verdict(value, entry, graded):
 # What only some entries have, and what it is there. ``reason``: why a manager settled, null in an entry of another kind.
 # ``partChecked`` and its ``note``: a pass given on the part itself, which no request can write on a photo any more
 # (``shown.refuse_part``).
-OPTIONAL = dict(closureReason=_closure, visibleMs=_length, stands=_stands, partChecked=_flag,
+OPTIONAL = dict(closureReason=_closure, visibleMs=_length, stands=_stands, partChecked=_flag, viaAssistant=_flag,
                 # What a browser measured (``seen_values``): an object, whose keys no verdict rests on.
                 seen=lambda value, entry, graded: isinstance(value, dict),
                 note=lambda value, entry, graded: isinstance(value, str),
@@ -164,6 +164,7 @@ LINE_OPTIONAL = dict(
     reason=lambda value: value is None or says(value), firstReviewer=lambda value: value is None or says(value),
     partChecked=lambda value: value is True, photoUnreadable=lambda value: value is True, note=lambda value: isinstance(value, str),
     visibleMs=lambda value: type(value) is int and value >= 0, seen=lambda value: isinstance(value, dict),
+    viaAssistant=lambda value: value is True,
     # With a second opinion: was the first one not displayed to this person until then (``access.unaware``)?
     firstOpinionHidden=lambda value: isinstance(value, bool),
     # After an undo: whose decision stands again, and since when.

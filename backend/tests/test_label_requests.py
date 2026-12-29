@@ -561,19 +561,41 @@ def test_assistant_card_refuses_an_empty_annotation_of_a_missed_photo(team):
     assert class_change_preview(app.state.core, user, "put_annotation", args)["classChange"]["boxCount"] == 0
 
 
-def test_assistant_request_card_states_the_change_and_follows_the_same_rules(missed):
+def test_assistant_leads_a_request_to_its_page_and_refuses_it_by_the_same_rules(missed):
+    """AD-15: the second person reads the reason as the words of who asks. The assistant names the page and stores nothing.
+    What the route would refuse has the route's words and no page."""
     from fastapi import HTTPException
-    app, client, pid, base, _, photo = missed
+
+    from backend.assistant import own_page
+    app, client, pid, base, project, photo = missed
     user = next(u for u in app.state.accounts.users() if u["username"] == "admin")
-    body = dict(photos=[dict(photoId=photo["id"], revision=photo["revision"])],
-                proposal=dict(kind="label", label="OK"), reason=REASON)
-    lines = write_preview(app.state.core, user, "ask_label_confirmation",
-                          dict(project_id=pid, body=body))["writeChange"]["lines"]
-    assert any("‘NG’ → ‘OK’" in line and "찾지 못한 불량" in line for line in lines) and any(REASON in line for line in lines)
-    ask(client, base, photo, body["proposal"]).raise_for_status()
-    with pytest.raises(HTTPException) as refused:
-        write_preview(app.state.core, user, "ask_label_confirmation", dict(project_id=pid, body=body))
-    assert refused.value.status_code == 409
+    good = next(p for p in photos(client, pid)["items"] if p["label"] == "OK")
+
+    def led(row, label, reason=REASON):
+        body = dict(photos=[dict(photoId=row["id"], revision=row["revision"])], proposal=dict(kind="label", label=label))
+        with pytest.raises(HTTPException) as refused:
+            write_preview(app.state.core, user, "ask_label_confirmation",
+                          dict(project_id=pid, body=dict(body, reason=reason) if reason is not None else body))
+        assert REASON not in refused.value.detail
+        return refused.value
+
+    for reason in (REASON, "", None):   # it is not the person's, so nothing depends on it
+        end = led(photo, "OK", reason)
+        assert isinstance(end, own_page.OwnPage) and end.place == dict(screen="data", photos=[photo["id"]])
+        assert "사진과 이름표" in end.detail and "직접 요청하십시오" in end.detail
+    # The page of the photos asks only about a missed defect that is moved to the good label.
+    end = led(good, "NG")
+    assert isinstance(end, own_page.OwnPage) and end.place == dict(screen="result") and "결과 확인" in end.detail
+    # A change to the label it has, an earlier version of the photo, and a request that already waits.
+    unchanged, stale = led(good, "OK"), led(dict(photo, revision=photo["revision"] + 1), "OK")
+    assert not store.read_state(project).get("labelRequests")
+    made = ask(client, base, photo, dict(kind="label", label="OK")).raise_for_status().json()["items"]
+    waiting = led(photo, "OK")
+    for end, status in ((unchanged, 422), (stale, 409), (waiting, 409)):
+        assert not isinstance(end, own_page.OwnPage) and end.status_code == status, end.detail
+    assert "이미 있습니다" in waiting.detail
+    assert list(store.read_state(project)["labelRequests"]) == [made[0]["id"]]
+    assert one(client, base, photo["id"])["label"] == "NG"
 
 
 def test_assistant_never_decides_a_request():

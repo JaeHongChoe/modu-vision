@@ -1,5 +1,5 @@
 import { record } from '../messages.record';
-import { useRemovalHolds } from '../api/lifecycleHooks';
+import { useRemovalSummary } from '../api/lifecycleHooks';
 import { FEW_PHOTOS } from '../domain/resultOutcome';
 import { readingHolds, removalWarning } from '../messages.lifecycle';
 import { InspectionHistoryWarning } from './inspection/InspectionHistoryWarning';
@@ -20,7 +20,7 @@ import { LeftOutNote, TodayQueue, useQueueRows } from './access/TodayQueue';
 import { ProjectHeldNote, evidencePath } from './result/PassEvidence';
 import { evidence as E } from '../messages.evidence';
 import type { FieldNotice } from '../domain/fieldNotice';
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ApiError,
@@ -254,7 +254,9 @@ export function StartScreen() {
       {projects.isPending && !firstPage && (
         <section className="home-block" aria-labelledby="home-resume" aria-busy="true">
           <div className="home-head">
-            <h2 id="home-resume">{H.resume.title}</h2>
+            <h2 id="home-resume" tabIndex={-1}>
+              {H.resume.title}
+            </h2>
           </div>
           <p className="muted small" role="status">
             {common.loading}
@@ -662,18 +664,42 @@ function ResumeBlock({
   const toast = useToast();
   const [all, setAll] = useState(false);
   const [query, setQuery] = useState('');
-  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; name: string; before?: string } | null>(
+    null,
+  );
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
-  const preview = useRemovalHolds();
+  const preview = useRemovalSummary();
+  const recent = useRef<HTMLUListElement>(null);
+  const [focus, setFocus] = useState<{ id: string; removed?: string }>();
+  useEffect(() => {
+    if (!focus || !recent.current || preview.isPending || renaming) return;
+    if (focus.removed && everything.some((p) => p.id === focus.removed)) return;
+    const rows = [...recent.current.querySelectorAll<HTMLElement>('.recent-row')];
+    const row = rows.find((r) => r.dataset.project === focus.id);
+    const target =
+      row?.querySelector<HTMLElement>('[aria-haspopup="menu"]') ??
+      row?.querySelector<HTMLElement>('.recent-open') ??
+      document.getElementById('home-project-search') ??
+      document.getElementById('home-resume');
+    target?.focus();
+    setFocus(undefined);
+  }, [focus, everything, preview.isPending, renaming, pending]);
+  const reviewRemoval = (target: ProjectSummary) => {
+    setDeleting(target);
+    preview.mutate(target, {
+      onError: () => {
+        setFocus({ id: target.id });
+        setDeleting(null);
+        toast('삭제할 자료를 읽지 못했으니 다시 확인하십시오.');
+      },
+    });
+  };
   // 확인 창을 연 뒤 담당자나 프로젝트 이름이 바뀔 수 있다. 권한을 되찾아도 이전 요청은 되살리지 않는다.
   if (renaming && !everything.some((p) => p.id === renaming.id && canTrain(p))) setRenaming(null);
   if (
     deleting &&
     !everything.some(
-      (p) =>
-        p.id === deleting.id &&
-        p.name === deleting.name &&
-        (!p.access || p.access.actions.includes('manage')),
+      (p) => p.id === deleting.id && (!p.access || p.access.actions.includes('manage')),
     )
   )
     setDeleting(null);
@@ -683,7 +709,9 @@ function ResumeBlock({
     return (
       <section className="home-block" aria-labelledby="home-resume" aria-busy="true">
         <div className="home-head">
-          <h2 id="home-resume">{H.resume.title}</h2>
+          <h2 id="home-resume" tabIndex={-1}>
+            {H.resume.title}
+          </h2>
         </div>
         <p className="muted small" role="status">
           {H.resume.loading}
@@ -728,7 +756,9 @@ function ResumeBlock({
   return (
     <section className="home-block" aria-labelledby="home-resume" aria-busy={pending}>
       <div className="home-head row between">
-        <h2 id="home-resume">{H.resume.title}</h2>
+        <h2 id="home-resume" tabIndex={-1}>
+          {H.resume.title}
+        </h2>
         {(everything.length > RECENT_SHOWN || query !== '') && (
           <div className="row home-find">
             {searching && shown.length > 0 && (
@@ -754,9 +784,9 @@ function ResumeBlock({
         )}
       </div>
       <Card>
-        <ul className="recent">
+        <ul className="recent" ref={recent}>
           {shown.map((r) => (
-            <li key={r.id} className="recent-row">
+            <li key={r.id} data-project={r.id} className="recent-row">
               {renaming?.id === r.id ? (
                 <form
                   className="recent-rename"
@@ -765,18 +795,24 @@ function ResumeBlock({
                     const name = renaming.name.trim();
                     if (!name) return;
                     rename.mutate(
-                      { id: r.id, name },
+                      { id: r.id, name, expectedName: renaming.before ?? r.name },
                       {
                         onSuccess: () => {
+                          setFocus({ id: r.id });
                           setRenaming(null);
                           toast(M.renamed(name));
                         },
-                        onError: (err) =>
-                          toast(err instanceof ApiError ? err.message : M.renameFailed),
+                        onError: (err) => {
+                          setRenaming((draft) =>
+                            draft?.id === r.id ? { id: draft.id, name: draft.name } : draft,
+                          );
+                          toast(err instanceof ApiError ? err.message : M.renameFailed);
+                        },
                       },
                     );
                   }}
                 >
+                  {rename.isError && <span>현재 이름은 ‘{r.name}’입니다.</span>}
                   <input
                     className="input"
                     aria-label={M.renameInputAria(r.name)}
@@ -784,12 +820,25 @@ function ResumeBlock({
                     required
                     autoFocus
                     value={renaming.name}
-                    onChange={(e) => setRenaming({ id: r.id, name: e.target.value })}
+                    onChange={(e) =>
+                      setRenaming({
+                        id: r.id,
+                        name: e.target.value,
+                        before: renaming.before ?? r.name,
+                      })
+                    }
                   />
                   <Button size="sm" type="submit" disabled={rename.isPending}>
                     {M.save}
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setRenaming(null)}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setFocus({ id: r.id });
+                      setRenaming(null);
+                    }}
+                  >
                     {common.cancel}
                   </Button>
                 </form>
@@ -882,7 +931,10 @@ function ResumeBlock({
                           {
                             id: 'rename',
                             label: M.rename,
-                            onSelect: () => setRenaming({ id: r.id, name: r.name }),
+                            onSelect: () => {
+                              rename.reset();
+                              setRenaming({ id: r.id, name: r.name, before: r.name });
+                            },
                           },
                           ...(caps.teamSettings && r.access?.actions.includes('manage')
                             ? [
@@ -899,8 +951,7 @@ function ResumeBlock({
                                   id: 'delete',
                                   label: M.delete,
                                   onSelect: () => {
-                                    setDeleting({ id: r.id, name: r.name });
-                                    preview.mutate({ projectId: r.id });
+                                    reviewRemoval(r);
                                   },
                                 },
                               ]
@@ -927,21 +978,41 @@ function ResumeBlock({
         )}
       </Card>
       <ConfirmDialog
-        open={deleting !== null && !preview.isPending}
+        open={deleting !== null && preview.isSuccess}
         onOpenChange={(open) => {
-          if (!open) setDeleting(null);
+          if (!open && deleting) {
+            setFocus({ id: deleting.id });
+            setDeleting(null);
+          }
         }}
-        title={M.deleteTitle(deleting?.name ?? '')}
-        body={M.deleteBody + removalWarning(preview.data)}
+        title={M.deleteTitle(preview.data?.name ?? '')}
+        body={
+          `사진 ${preview.data?.photos}장과 학습 모델 ${preview.data?.models}개가 있습니다. ` +
+          M.deleteBody +
+          removalWarning(preview.data?.holds)
+        }
         keepLabel={common.cancel}
         confirmLabel={M.deleteConfirm}
         onConfirm={() => {
           const target = deleting;
-          if (!target) return;
-          remove.mutate(target.id, {
-            onSuccess: (r) => toast(M.deleted(r.name, r.photos, r.models)),
-            onError: (err) => toast(err instanceof ApiError ? err.message : M.deleteFailed),
-          });
+          if (!target || !preview.data) return;
+          remove.mutate(
+            { id: target.id, seen: preview.data },
+            {
+              onSuccess: (r) => {
+                const index = shown.findIndex((p) => p.id === target.id);
+                const next = shown[index + 1] ?? shown[index - 1];
+                setFocus({ id: next?.id ?? '', removed: target.id });
+                toast(M.deleted(r.name, r.photos, r.models));
+              },
+              onError: (err) => {
+                toast(err instanceof ApiError ? err.message : M.deleteFailed);
+                const row = everything.find((p) => p.id === target.id);
+                if (row && err instanceof ApiError && err.code === 'project_removal_changed')
+                  reviewRemoval(row);
+              },
+            },
+          );
         }}
       />
     </section>

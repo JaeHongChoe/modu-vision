@@ -65,6 +65,7 @@ CALLERS = {
         api/v2/label_names.py:theirs
         api/v2/label_names.py:unshared
         api/v2/missed_evidence.py:_good_names
+        api/v2/missed_evidence.py:keep_found
         api/v2/missed_evidence.py:require_all_read
         api/v2/model_use.py:listed
         api/v2/report_tables.py:model_rows
@@ -73,6 +74,8 @@ CALLERS = {
         api/v2/routes.py:_project_view
         api/v2/routes.py:_roles
         api/v2/label_pairing.py:_relabel
+        api/v2/pass_holds.py:_make
+        api/v2/pass_holds.py:_rename
         api/v2/missed_evidence.py:recorded_label
         api/v2/missed_evidence.py:names_in_use
         api/v2/search_jobs.py:_role_changed
@@ -80,6 +83,7 @@ CALLERS = {
         api/v2/store.py:normal_names
         api/v2/store.py:rename_label
         api/v2/verdict.py:project_normal_classes
+        assistant/api.py:install
         assistant/write_preview.py:_label_change""",
 }
 

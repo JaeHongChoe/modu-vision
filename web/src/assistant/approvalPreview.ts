@@ -1,3 +1,4 @@
+import { modelNumber } from '../domain/modelNames';
 import { knownReindex } from '../domain/reindex';
 import { record } from '../messages.record';
 import { assistantLocal as L } from '../messages.assistantLocal';
@@ -11,7 +12,7 @@ import { classChangeLines } from './classChange';
 import { removalPreview } from './removal';
 import { projectChanges } from './projectChanges';
 import { keyChange, webhookChange } from './deliveryApproval';
-import { settingsChange } from './settingsApproval';
+import { settingsChange, waitingChecks } from './settingsApproval';
 import { gpuChange, incompleteSettings } from './settingsSummary';
 import type { ApprovalItem } from './timeline';
 
@@ -120,6 +121,22 @@ function writeChange(target: ApprovalItem['target'], minimumLines = 1): Preview 
   )
     return { warning: L.writeChange.missing };
   return { lines: lines as string[] };
+}
+
+/** 승인할 사진의 번호와 파일 이름. 하나라도 빠지거나 겹치면 null */
+function namedPhotos(ids: unknown, names: unknown): { id: string; name: string }[] | null {
+  if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length) return null;
+  if (!names || typeof names !== 'object' || Array.isArray(names)) return null;
+  const known = names as Record<string, unknown>;
+  if (Object.keys(known).length !== ids.length) return null;
+  const photos = [];
+  for (const id of ids as unknown[]) {
+    if (typeof id !== 'string' || !/^[\w-]+$/.test(id) || !Object.hasOwn(known, id)) return null;
+    const name = known[id];
+    if (typeof name !== 'string' || !name.trim()) return null;
+    photos.push({ id, name });
+  }
+  return photos;
 }
 
 /** 승인 카드와 음성 안내가 같은 프로젝트와 변경 내역을 확인한다. */
@@ -244,6 +261,13 @@ function specificPreview(
       }
       return { photos, warning: L.prelabelMissing };
     }
+    case 'start_prelabel':
+      return writeChange(target);
+    case 'review_action':
+      // 두 번째 사람의 의견은 사진을 보는 검토 화면에서만 받는다. 서버도 이 카드를 만들지 않는다.
+      return ['agree', 'disagree', 'decide'].includes(String(target.action))
+        ? { warning: L.decision.secondCheck }
+        : {};
     case 'compare_models':
       return target.comparisonSplit === 'test' || target.comparisonSplit === 'val'
         ? writeChange(target, 3)
@@ -253,6 +277,17 @@ function specificPreview(
     case 'cancel_embeddings':
     case 'delete_region_draft':
       return writeChange(target, 2);
+    // 지금 모델과 새 모델, 평가 결과가 모두 있어야 한다. 이름이 같은 모델이 있으므로 새 모델의 번호를 함께 보인다.
+    case 'activate_model': {
+      const preview = writeChange(target, 3);
+      const number = target.model_id && modelNumber(target.model_id);
+      const [before, after] = (preview.lines ?? []).map((line) => line.split(' · ')[1]);
+      // 이름과 번호가 모두 같으면 어느 모델인지 알 수 없다.
+      if (preview.lines && before === after) return { warning: L.writeChange.missing };
+      if (!preview.lines || !number || preview.lines.some((line) => line.includes(number)))
+        return preview;
+      return { lines: [`지정할 모델 번호 · ${number}`, ...preview.lines] };
+    }
     case 'put_region_draft':
       return writeChange(target, 3);
     case 'rename_label':
@@ -295,35 +330,19 @@ function specificPreview(
     case 'delete_photo':
     case 'delete_photos': {
       const excluded = tool === 'purge_excluded';
-      const ids = tool === 'delete_photo' ? [target.photo_id] : target.ids;
-      const names = target.photoNames;
+      const photos = namedPhotos(
+        tool === 'delete_photo' ? [target.photo_id] : target.ids,
+        target.photoNames,
+      );
       const missing = { warning: L.deletionMissing };
       if (
         item.recoverable !== false ||
         (!excluded && !Number.isSafeInteger(item.photoCount)) ||
-        !Array.isArray(ids) ||
-        !ids.length ||
-        (!excluded && ids.length > (item.photoCount ?? 0)) ||
-        new Set(ids).size !== ids.length ||
-        (tool === 'delete_photo' ? target.ids !== undefined : target.photo_id !== undefined) ||
-        !names ||
-        typeof names !== 'object' ||
-        Array.isArray(names) ||
-        Object.keys(names).length !== ids.length
+        !photos ||
+        (!excluded && photos.length > (item.photoCount ?? 0)) ||
+        (tool === 'delete_photo' ? target.ids !== undefined : target.photo_id !== undefined)
       )
         return missing;
-      const photos = [];
-      for (const id of ids) {
-        if (
-          typeof id !== 'string' ||
-          !/^[\w-]+$/.test(id) ||
-          !Object.hasOwn(names, id) ||
-          typeof names[id] !== 'string' ||
-          !names[id]!.trim()
-        )
-          return missing;
-        photos.push({ id, name: names[id]! });
-      }
       if (excluded) {
         const change = writeChange(target);
         return change.warning ? change : { photos, ...change };
@@ -343,7 +362,13 @@ function specificPreview(
     case 'drift_thresholds':
     case 'set_retention': {
       const lines = settingsChange(item);
-      return lines ? { lines } : { warning: L.settingsChange.missing };
+      if (lines) return { lines };
+      return {
+        warning:
+          tool === 'review_settings' && !waitingChecks(target.waitingChecks)
+            ? L.settingsChange.waitingMissing
+            : L.settingsChange.missing,
+      };
     }
     case 'configure': {
       const lines = webhookChange(target);
@@ -376,7 +401,14 @@ function specificPreview(
     case 'bulk_move':
     case 'put_annotation': {
       const lines = classChangeLines(item);
-      return lines ? { lines } : { warning: L.classChange.missing };
+      const missing = { warning: L.classChange.missing };
+      if (!lines) return missing;
+      if (tool !== 'bulk_move') return { lines };
+      // 사진 이름을 함께 보내기 전에 결정한 기록은 장수만 남아 있다.
+      if (target.photoNames === undefined && item.decision) return { lines };
+      const photos = namedPhotos(target.ids, target.photoNames);
+      const count = (target.classChange as { photoCount?: unknown }).photoCount;
+      return photos && photos.length === count ? { photos, lines } : missing;
     }
     default: {
       if ((WRITE_TOOLS as readonly string[]).includes(tool)) return writeChange(target);

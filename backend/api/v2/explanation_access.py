@@ -1,6 +1,7 @@
 """When a map of where the model looked may be shown at all (``explanations`` draws it).
 
-Two rules. A photo that waits for its second person is judged independently: while any inspection or line record of
+Three rules. A photo drawn for the blind check is judged without the answer of the model: until it is decided nobody gets
+a map of that picture (``decision_records.undecided_sample``). A photo that waits for its second person is judged independently: while any inspection or line record of
 the project with the same picture waits, nobody but the person who made its first decision gets a map of that picture,
 at whichever stored address it is asked for. And a map of a past inspection explains what was inspected: the model
 files and the picture must still be the ones the inspection recorded.
@@ -23,6 +24,10 @@ from . import access, decision_records, inspection_evidence, model_binding, phot
 
 # A record that cannot be read as JSON is no waiting record, and it must not stop the index from being made.
 PENDING_LINE = ("json_extract(case when json_valid(body) then body end,'$.lineSecondCheck.state')='pending'")
+# The records of the blind sample, by their picture: the digest of its pixels, or of the file where a record has only that.
+_READ = "json_extract(case when json_valid(body) then body end,'$.%s')"
+SAMPLES = _READ % "fieldAssignment.stream" + "='audit'"
+SAMPLE_PICTURE = "coalesce(" + ",".join(_READ % name for name in ("pixels", "photoPixels", "photoHash")) + ")"
 LISTED = 20
 INTAKE = "photoPixels"  # in a line record: ``picture`` of the photo it was sent
 NOTES = "mapNotes"  # in the project record, beside the access history and with a limit of its own
@@ -34,6 +39,7 @@ _guard = threading.Lock()
 def schema(db):
     """Finds the few line records that wait for a second person without reading the whole ledger."""
     db.execute(f"create index if not exists mes.decisions_line_waiting on decisions(id) where {PENDING_LINE}")
+    db.execute(f"create index if not exists mes.decisions_blind_samples on decisions({SAMPLE_PICTURE}) where {SAMPLES}")
 
 
 def picture(data):
@@ -104,6 +110,35 @@ def _waiting_lines(db):
                           FROM mes.decisions WHERE {PENDING_LINE}""").fetchall()
 
 
+def undecided_samples(project, state, content, *, file=None):
+    """The photos of the blind sample with this picture that nobody decided yet, whoever asks. The ledger's index names the few
+    records of the picture; the inspection's own file says whether one is decided, a line record says it itself."""
+    ledger = _ledger(project)
+    if ledger is None:
+        return []
+    from .inspection import deleted_run_ids, undecided_samples as undecided
+    with closing(ledger) as db:
+        if "decisions" not in _tables(db):
+            return []
+        rows = db.execute(f"SELECT id, body FROM mes.decisions WHERE {SAMPLES} AND {SAMPLE_PICTURE} IN (?,?)",
+                          (content, file)).fetchall()
+    found, runs, gone = [], {}, deleted_run_ids(state)
+    for identifier, body in rows:
+        record = decision_records.record_recovery.readable(body)
+        if record is None or record.get("source") == "api":
+            if record is None or decision_records.undecided_sample(
+                    dict(record, secondCheck=(record.get("lineSecondCheck") or {}).get("state"))):
+                found.append(dict(lineDecision=identifier))
+            continue
+        run, _, pid = identifier.rpartition("-")
+        if run not in gone and pid.isdecimal():
+            runs.setdefault(run, []).append(int(pid))
+    for run, ids in runs.items():
+        waiting = _asked_of(project, run, ids, lambda db: undecided(db, state, run, ids))  # noqa: B023 (asked at once)
+        found.extend(dict(run=run, photoId=pid) for pid in sorted(waiting))
+    return found
+
+
 def waiting_rows(project, state, reader, content, *, file=None):
     """The records of this project with this picture that wait for a second person other than ``reader``.
 
@@ -134,6 +169,10 @@ def waiting_rows(project, state, reader, content, *, file=None):
 
 
 def _waiting_in(project, state, run, reader, ids):
+    return _asked_of(project, run, ids, lambda db: awaiting_second(db, state, run, reader, ids))
+
+
+def _asked_of(project, run, ids, question):
     """The inspection's own file decides, by the same rule as its screens. One that is gone waits for nobody. In one that
     is damaged or does not open nobody can say what waits: all of it does, and the operation page names the inspection."""
     from . import unstarted
@@ -148,7 +187,7 @@ def _waiting_in(project, state, run, reader, ids):
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
             db.row_factory = sqlite3.Row
-            return awaiting_second(db, state, run, reader, ids)
+            return question(db)
     except unstarted.UNREADABLE as exc:
         if unstarted.passing(exc):
             raise
@@ -158,16 +197,36 @@ def _waiting_in(project, state, run, reader, ids):
 
 def require_free(project, reader, data, *, row=None):
     """No record with this picture, nor the inspection photo ``row``, waits for a second person who could be
-    ``reader``."""
+    ``reader``, and none is a blind sample that nobody decided."""
     state = store.metadata(project)[0]
     if row and _waiting_in(project, state, row[0], reader, [row[1]]):
         raise Unavailable("second_check")
-    if waiting_rows(project, state, reader, picture(data), file=hashlib.sha256(data).hexdigest()):
-        raise Unavailable("second_check")
+    if why := held_by(project, state, reader, picture(data), file=hashlib.sha256(data).hexdigest()):
+        raise Unavailable(why)
+
+
+def held_by(project, state, reader, content, *, file=None):
+    """Why nobody, or not ``reader``, gets a map of this picture now, or None."""
+    if undecided_samples(project, state, content, file=file):
+        return "blind_sample"
+    return "second_check" if waiting_rows(project, state, reader, content, file=file) else None
+
+
+def anything_waits(project):
+    """Whether anything here can be waiting, and for what: asked only when the picture behind an address is unknown."""
+    if two_person_check_in_use(project):
+        return "second_check"
+    ledger = _ledger(project)
+    if ledger is None:
+        return None
+    with closing(ledger) as db:
+        open_sample = "decisions" in _tables(db) and db.execute(
+            f"SELECT 1 FROM mes.decisions WHERE {SAMPLES} AND json_extract(body,'$.verdict')='재검' LIMIT 1").fetchone()
+    return "blind_sample" if open_sample else None
 
 
 def two_person_check_in_use(project):
-    """Whether anything here can be waiting: asked only when the picture behind an address is unknown."""
+    """Whether any record here can be waiting for its second person."""
     if review_claims.checking(store.metadata(project)[0]):
         return True
     ledger = _ledger(project)
@@ -179,12 +238,14 @@ def two_person_check_in_use(project):
 
 def note_fresh_map(project, request, reader, model_id, data):
     """A person submitted a photo afresh and gets its map, although a record with that picture waits for its
-    second person. It cannot be prevented (they hold the file), so it is written where the project's access and
+    second person or is an undecided blind sample. It cannot be prevented (they hold the file), so it is written where the project's access and
     review settings are audited: one line for an account and a picture, however often it is asked for, in a list of
     its own that can never push out a change of roles."""
     state = store.metadata(project)[0]
     content = picture(data)
-    rows = waiting_rows(project, state, reader, content, file=hashlib.sha256(data).hexdigest())
+    file = hashlib.sha256(data).hexdigest()
+    rows = waiting_rows(project, state, reader, content, file=file)
+    rows += [row for row in undecided_samples(project, state, content, file=file) if row not in rows]
     if not rows:
         return
     with store.project_lock(project), photo_pages.connection(project) as db:

@@ -23,8 +23,9 @@ CASES = {
     ),
     "review_settings": (
         # C3 (adjusted by the worker): the check is off (0) or every pass (100); 88 is refused with 422.
-        "/review/settings", dict(secondCheckPercent=100, secondCheckBlind=True, partCheckAllowed=True),
-        dict(secondCheckPercent=0), dict(secondCheckPercent=0, secondCheckBlind=True, partCheckAllowed=True),
+        # AD-14: only the direction that makes a pass harder has a card.
+        "/review/settings", dict(secondCheckPercent=0, secondCheckBlind=True, partCheckAllowed=False),
+        dict(secondCheckPercent=100), dict(secondCheckPercent=100, secondCheckBlind=True, partCheckAllowed=False),
     ),
     "drift_thresholds": (
         "/drift/thresholds",

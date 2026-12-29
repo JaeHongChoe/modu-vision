@@ -6,6 +6,7 @@ This module also travels with the sealed return tools and must work with the sta
 from contextlib import closing
 import json
 import logging
+import os
 import sqlite3
 import time
 
@@ -61,18 +62,37 @@ def schema(db, place="mes"):
     db.execute(f"create table if not exists {place}.restored_numbers(name text primary key, last integer not null)")
 
 
+def follow_copies(db, place="mes"):
+    """A copy that lay in a pass folder when the backup was made stays there (``restored_copies``) until the ledger says that
+    it lies anywhere else. From then on it is a copy like any other. The ledger itself takes it off the list, in the same
+    write: whatever moved the file (a verdict, a setting, another pass line, a start, a look into the folders) says so in
+    ``copy_files.label``, and after a stop in between the next look does. Both tables are there (``decision_records``)."""
+    gone = "delete from restored_copies where id=new.run||'-'||new.pid and snapshot=new.snapshot;"
+    within = db.in_transaction
+    if not db.execute(f"select 1 from {place}.sqlite_master where type='trigger' and name='restored_copy_moved'").fetchone():
+        # A server that an earlier version restored: what lies elsewhere now has left the pass folder already.
+        db.execute(f"""delete from {place}.restored_copies where exists(select 1 from {place}.copy_files c
+                       where c.run||'-'||c.pid=id and c.snapshot=restored_copies.snapshot and c.label!='{PASS}')""")
+    for name, event in (("moved", "update of label"), ("listed", "insert")):
+        db.execute(f"""create trigger if not exists {place}.restored_copy_{name} after {event} on copy_files
+                       when new.label!='{PASS}' begin {gone} end""")
+    if not within:   # whoever opened the ledger begins their own transaction
+        db.commit()
+
+
 def count_on(db, place="mes"):
-    """Let the queues of notices that are there count on above their numbers of the restore. The ledger is made ready before
+    """Let the queues of notices count on above their numbers of the restore. The ledger is made ready before
     anything is written into it (``decision_records.attach``), and this is a part of that: whoever queues the first notice,
-    for an address that was entered long after the restore too, gets a number above it."""
-    there = {row[0] for row in db.execute(f"select name from {place}.sqlite_master where type='table'")}
+    for an address that was entered long after the restore too, gets a number above it. A queue that is not there yet counts
+    on from it as soon as it is made: SQLite keeps the number under its name."""
+    within = db.in_transaction
     for name, last in db.execute(f"select name,last from {place}.restored_numbers").fetchall():
-        if name not in there:
-            continue
         row = db.execute(f"select max(seq) from {place}.sqlite_sequence where name=?", (name,)).fetchone()
         if row[0] is None or row[0] < last:
             db.execute(f"delete from {place}.sqlite_sequence where name=?", (name,))
             db.execute(f"insert into {place}.sqlite_sequence(name,seq) values(?,?)", (name, last))
+    if not within:   # whoever opened the ledger begins their own transaction
+        db.commit()
 
 
 # ---------------------------------------------------------------- the restore (``team_restore``)
@@ -200,6 +220,26 @@ def _named(root, path):
     return TOP if path.parent == root else path.parent.parent.name
 
 
+def _give_ledgers(root, damaged=()):
+    """A project without a ledger gets one that holds nothing but its numbers. The original server can have made one after the
+    backup and told a receiver from number 1 on, and the only place that a later start, a second restore and the previous
+    release after a return all read is the ledger. The server completes it like one of an earlier version, and knows that
+    no decision was ever in it (``ledger_mark.numbers_only``)."""
+    for path in sorted(_decision_stores(root)):
+        project = path.parent.parent
+        if (path.parent == root or project.name.startswith(".") or os.path.lexists(path) or _named(root, path) in damaged
+                or not (path.parent / "state.json").is_file()):
+            continue
+        making = path.with_name(path.name + ".new")
+        try:
+            making.unlink(missing_ok=True)
+            with closing(sqlite3.connect(making)) as db, db:
+                db.execute("create table decisions(id text primary key, at text, body text)")
+            os.replace(making, path)
+        except (sqlite3.Error, OSError) as exc:
+            raise ValueError("재확인 필요 · 판정 기록이 없는 프로젝트에 첫 통보 번호를 적지 못했습니다.") from exc
+
+
 def _mark_restored(root, damaged=()):
     """No record of the backup is raised to a pass here before a person has decided it, and every new notice stands above
     what the original server can have sent (``restored_passes``)."""
@@ -222,8 +262,8 @@ def _renumber_notices(root, damaged=()):
     A receiver ignores a project and delivery number it has seen before. A restored server that counted on from the
     backup would repeat the numbers of the days since then, and those verdicts would be dropped without a word. EVERY ledger
     keeps the number, also one without an address or without a queue: the original server can have got its address after the
-    backup, and the restored one gets it again. What is there counts on from it at once, because after the return of an
-    update the previous version goes on with this ledger and does not know the kept number."""
+    backup, and the restored one gets it again. Its queues count on from it at once, also one that is made later, because after
+    the return of an update the previous version goes on with this ledger and does not know the kept number."""
     for path in sorted(_decision_stores(root)):
         if path.is_symlink() or not path.is_file() or _named(root, path) in damaged:
             continue
@@ -231,15 +271,18 @@ def _renumber_notices(root, damaged=()):
             with closing(sqlite3.connect(path)) as db, db:
                 schema(db, "main")
                 tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+                counted = "sqlite_sequence" in tables
                 for name in DELIVERIES:
                     used = [row[0] for row in db.execute("select last from restored_numbers where name=?", (name,))]
                     if name in tables:
                         used += [row[0] for row in db.execute(f"select coalesce(max(id),0) from {name}")]
-                    if "sqlite_sequence" in tables:
+                    if counted:
                         used += [row[0] for row in db.execute("select seq from sqlite_sequence where name=?", (name,))]
                     db.execute("insert or replace into restored_numbers values(?,?)", (name, ahead(max(used, default=0))))
-                if "sqlite_sequence" in tables:
-                    count_on(db, "main")
+                if not counted:   # SQLite makes it with the first table that counts, and keeps it
+                    db.execute("create table counted_first(id integer primary key autoincrement)")
+                    db.execute("drop table counted_first")
+                count_on(db, "main")
         except sqlite3.Error as exc:
             raise ValueError("재확인 필요 · 판정 통보 번호를 갱신하지 못했습니다.") from exc
 
@@ -303,6 +346,7 @@ def clock_notice(shown):
 
 
 def apply(root, damaged=()):
+    _give_ledgers(root, damaged)
     _mark_restored(root, damaged)
     _renumber_notices(root, damaged)
     _tell_again(root, damaged)

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import decision_records, store
+from . import approval_revision, decision_records, ledger_mark, photo_pages, shown, store
 from .errors import ApiV2Error, storage_full
 
 _log = logging.getLogger(__name__)
@@ -32,9 +32,18 @@ class Review:
     mail: tuple
     second_checks: int   # decisions that wait for a second person
     undecided: int       # rechecks nobody has decided
+    photos: int
+    excluded: int
+    models: int
+    snapshots: int
+    trainingOriginals: int
+    stored: str
+    files: str
 
     def counts(self):
-        return dict(inspections=len(self.runs), decisions=self.decisions,
+        return dict(photos=self.photos, excluded=self.excluded, models=self.models, snapshots=self.snapshots,
+                    inspections=len(self.runs), decisions=self.decisions,
+                    trainingOriginals=self.trainingOriginals,
                     pending=self.webhook[0] + self.mail[0], failed=self.webhook[1] + self.mail[1],
                     secondChecks=self.second_checks, undecided=self.undecided)
 
@@ -167,6 +176,79 @@ def _runs(directory):
     return tuple(sorted(rows))
 
 
+# Progress of work that the server does by itself. Nothing in them is a person's.
+PROGRESS = {"original_transfer", "transfer_rate", "suffixes", "training_keys"}
+# Files whose content is compared as records, or that hold only measurements and progress of the server. The receipt of
+# the decision ledger (``ledger_mark``) is written when the ledger is next opened for writing, here by the deletion itself.
+RECORDS = {"catalog.sqlite", decision_records.FILE, "run.sqlite", "acceleration.sqlite", "evaluation-jobs.sqlite",
+           shown.FILE, ledger_mark.FILE}
+
+
+def _keeps(row):
+    """Whether the file is compared as a file. A lock that the server makes when it first needs one keeps nothing (one
+    byte where the system locks bytes): it refused the approval of a card that was made just before."""
+    name, size, _ = row
+    name = name.rsplit("/", 1)[-1]
+    return re.sub("-(wal|shm|journal)$", "", name) not in RECORDS and not (name.endswith(".lock") and size <= 1)
+
+
+def inventory(project):
+    """Every file that the removal deletes, as ``(path in the project folder, size, time of the last change)``. The
+    deletion counts its bytes from this list, and the card its kept originals. Links are not followed."""
+    root = Path(project["project_dir"])
+    rows = []
+    for folder, _, names in os.walk(root, onerror=_unreadable):
+        for name in names:
+            path = Path(folder, name)
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode):
+                rows.append((path.relative_to(root).as_posix(), info.st_size, info.st_mtime_ns))
+    return sorted(rows)
+
+
+def _unreadable(exc):
+    raise exc
+
+
+def _digest(rows):
+    digest = hashlib.sha256()
+    for row in rows:
+        digest.update(json.dumps(row, default=repr).encode())
+    return digest.hexdigest()
+
+
+def _catalogue(db):
+    """The state by the parts of an approval, then every other table of the catalogue, one made later included."""
+    state = dict(photo_pages.metadata(db)[0], photos=photo_pages.records(db, "photos"),
+                 jobs=photo_pages.records(db, "jobs"))
+    yield approval_revision.parts(state)
+    for name, in db.execute("""select name from sqlite_master where type='table' and name not like 'sqlite!_%' escape '!'
+                               order by name""").fetchall():
+        if name not in PROGRESS | {"photos", "jobs", "meta", "parts"}:
+            for row in db.execute(f'select * from "{name}" order by rowid'):
+                yield name, *row
+
+
+def _stored(project):
+    """What the project folder keeps besides inspections and decisions. The digests notice a change to any part of it,
+    whichever table or file it is kept in."""
+    with photo_pages.arranged_connection(project) as db:
+        excluded = db.execute("select count(*) from excluded_photos").fetchone()[0]
+        snapshots = db.execute("select count(*) from snapshots").fetchone()[0]
+        photos = db.execute("select count(*) from photos").fetchone()[0]
+        models = sum(job.get("kind") == "training" and job.get("last_state") == "done" and not job.get("deletedAt")
+                     for job in photo_pages.records(db, "jobs").values())
+        listed = {row[0] for row in db.execute(
+            "select digest from photos union select json_extract(body,'$.sha256') from excluded_photos")}
+        stored = _digest(_catalogue(db))
+    files = inventory(project)
+    originals = (store.v2_dir(project) / "originals").relative_to(project["project_dir"]).as_posix() + "/"
+    # Originals that a model's training record still holds after their photo left the list.
+    kept = {name.rsplit("/", 1)[1] for name, _, _ in files if name.startswith(originals)} - listed
+    return dict(photos=photos, excluded=excluded, models=models, snapshots=snapshots, trainingOriginals=len(kept),
+                stored=stored, files=_digest(filter(_keeps, files)))
+
+
 @contextmanager
 def _read(project, *, preview):
     directory = store.v2_dir(project)
@@ -185,9 +267,12 @@ def _read(project, *, preview):
         for row in db.execute("select id, at, body from mes.decisions order by id"):
             digest.update(json.dumps(row).encode())
             decisions += 1
+        for table in ("hook", "mail_route"):
+            if db.execute("select 1 from mes.sqlite_master where name=?", (table,)).fetchone():
+                digest.update(_digest(db.execute(f"select * from mes.{table} order by rowid")).encode())
         yield Review(project["id"], name, _runs(directory), decisions, digest.hexdigest(),
                      decision_records.queue_state(db), decision_records.queue_state(db, mail=True),
-                     *_open_work(project, db))
+                     *_open_work(project, db), **_stored(project))
 
 
 def preview(project):
@@ -220,3 +305,11 @@ def guard_removal(project):
         if checked or storage_full(exc, project["project_dir"]):
             raise
         raise ApiV2Error(412, "revision_changed", CHANGED) from None
+
+
+def summary(project, state):
+    from backend.api import routes_project
+    name = routes_project._load_project(Path(project["project_dir"]))["name"]
+    models = sum(1 for job in state["jobs"].values() if job["kind"] == "training"
+                 and job.get("last_state") == "done" and not job.get("deletedAt"))
+    return dict(name=name, photos=len(state["photos"]), models=models, holds=ending_holds(project, state))

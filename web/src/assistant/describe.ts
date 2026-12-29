@@ -216,7 +216,7 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
         step.tool === 'cancel_inspection',
       );
     case 'review_region':
-      lines.push(L.decision.regionSaved);
+      lines.push(r.passEnded === true ? L.decision.regionPassEnded : L.decision.regionSaved);
       break;
     case 'confirm_line':
       lines.push(
@@ -229,12 +229,28 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
             : r.undone === true
               ? L.decision.lineUndone
               : L.decision.lineSaved,
+        ...recorded(r),
       );
       break;
     case 'review_inspection':
-      lines.push(secondWaits(r) ? L.decision.savedWaiting : M.results.inspection.decided);
+      lines.push(
+        r.recordedAs === 'disagreement'
+          ? L.decision.disagreed
+          : secondWaits(r)
+            ? L.decision.savedWaiting
+            : L.decision.saved,
+        ...recorded(r),
+      );
       break;
     case 'undo_inspection':
+      if (r.tookBack === 'agreement' || r.tookBack === 'opinion') {
+        const own = L.decision.ownUndo;
+        lines.push(
+          r.tookBack === 'agreement' ? own.agreementDone : own.opinionDone,
+          ...recorded(r),
+        );
+        break;
+      }
       lines.push(
         r.recordedAs === 'disagreement'
           ? L.decision.disagreed
@@ -299,6 +315,23 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
       lines.push(M.results.done);
   }
   return { title, lines };
+}
+
+/** 서버의 승인 상세(approval_labels.py)와 같은 이름을 쓴다. 두 표가 같은지는 시험이 대조한다. */
+export const REVIEW_ACTIONS: Record<string, string> = {
+  claim: '맡기',
+  release: '맡기 해제',
+  takeover: '인계받기',
+  resolve: '해결',
+  agree: '동의',
+  disagree: '의견 다름',
+  decide: '두 번째 판정 기록',
+};
+
+/** 저장한 뒤 서버가 답한 지금 판정. 의견과 다를 수 있다. */
+function recorded(r: Record<string, unknown>): string[] {
+  const verdict = typeof r.standing === 'string' ? M.results.verdict[r.standing] : undefined;
+  return verdict ? [L.decision.recorded(verdict)] : [];
 }
 
 /** 승인 카드가 말해야 할 것: 무엇이 영향을 받는가. 서버가 알려 준 값만 쓰고 모르는 값은 '?'로 둔다. */
@@ -398,15 +431,10 @@ export function describeApproval(
       if (target.decisionId) lines.push(`현장 사진 판정 ID · ${target.decisionId}`);
       break;
     case 'review_action': {
-      const actions: Record<string, string> = {
-        claim: '맡기',
-        release: '맡은 항목 놓기',
-        resolve: '전문가 검토 완료',
-        agree: '첫 검토에 동의',
-        disagree: '첫 검토에 이의 제기',
-      };
       if (target.item) lines.push(`검토 항목 · ${target.item}`);
-      if (target.action) lines.push(actions[target.action] ?? target.action);
+      if (target.action) lines.push(REVIEW_ACTIONS[target.action] ?? M.unknownTool);
+      if (target.action === 'decide' && target.verdict)
+        lines.push(`판정 · ${M.results.verdict[target.verdict] ?? target.verdict}`);
       break;
     }
     case 'revoke_inference_key':

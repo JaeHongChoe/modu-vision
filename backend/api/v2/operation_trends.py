@@ -6,7 +6,7 @@ then read from at most 35,136 small rows per model instead of the JSON bodies, a
 server's time zone. The comparison is a record of what people decided; it never changes, and is
 never a reason to change, the automatic pass rule.
 """
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta, timezone
 import json
 import logging
@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import which_kept
-from . import decision_records, field_evidence, leaving, line_flights, record_wait, review_claims, review_counts, routes, store, stored_values, verdicts, waiting_records
+from . import decision_records, field_evidence, leaving, line_flights, read_form, record_wait, review_claims, review_counts, routes, store, stored_values, verdicts, waiting_records
 from .decision_records import DecisionRecord
 from .operation_time import midnight_utc, server_zone, zone_name
 from .errors import ApiV2Error
@@ -32,10 +32,6 @@ router = APIRouter(prefix="/projects/{project_id}")
 
 FINAL = {"합격": "P", "불합격": "F"}
 MODEL_LABEL = {"OK": "합격", "NG": "불합격", "REVIEW": "재검"}
-# Reasons that send a photo the model itself passed to a person (for records that do not keep
-# `modelWouldPass`). Anything else routed to a person is not counted as held.
-HELD_REASONS = {"automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection",
-                "pass_candidate_held", "inspection_region_changed", "inspection_region_hidden", "line_pass_not_released"}
 TOTALS = ("total", "pass", "fail", "pending", "routed", "held", "held_ok", "held_ng", "held_open", "basis_unknown")
 MISS_EVIDENCE = 20
 MAX_DAYS = 366
@@ -46,13 +42,16 @@ def schema(db):
         id text primary key, at text not null, q text not null, model text not null, trial integer not null,
         final text not null, routed integer not null, would_pass integer, held integer not null,
         human text, part text collate nocase, name text collate nocase, types text not null,
-        disputed integer not null default 0)""")
-    if not any(row[1] == "disputed" for row in db.execute("pragma mes.table_info(trend_facts)")):
-        db.execute("alter table mes.trend_facts add column disputed integer not null default 0")
+        disputed integer not null default 0, miss integer)""")
+    present = {row[1] for row in db.execute("pragma mes.table_info(trend_facts)")}
+    for column in ("disputed integer not null default 0", "miss integer"):
+        if column.split()[0] not in present:
+            db.execute(f"alter table mes.trend_facts add column {column}")
     db.execute("create index if not exists mes.trend_facts_at on trend_facts(at, id)")
     db.execute("create index if not exists mes.trend_facts_part on trend_facts(part, at) where part is not null")
     db.execute("create index if not exists mes.trend_facts_name on trend_facts(name, at)")
-    db.execute("create index if not exists mes.trend_facts_miss on trend_facts(model, at) where held=1 and human='NG'")
+    db.execute("drop index if exists mes.trend_facts_miss")
+    db.execute("create index if not exists mes.trend_facts_held_miss on trend_facts(model, at) where held=1 and miss=1")
     db.execute(f"""create table if not exists mes.trend_totals(q text not null, model text not null,
         {", ".join(f"{column} integer not null default 0" for column in TOTALS)},
         primary key(q, model))""")
@@ -117,20 +116,23 @@ def lookup_ready(db):
 
 
 def _lookup(db, identifier, item, row, *, mark=True):
-    # A person's pass on a line depends only on the record (PASS_CONDITIONS). On an inspection
+    """Returns the quarter of a pass that may count as none now, or None."""
+    # A person's pass on a line depends only on the record (PASS_CONDITIONS), and so does what its sample assignment says
+    # of any line pass (``decision_records.line_sample_held``). On an inspection
     # it can depend on the current catalogue. Keep those candidates for the original live check.
     line = isinstance(item, dict) and item.get("source") == "api"
     digest = item.get("photoHash") if line else None
     check = None
-    if row and not row["trial"] and row["final"] == "P" and row["human"] == "OK":
+    if row and not row["trial"] and row["final"] == "P" and (
+            row["human"] == "OK" or line and decision_records.line_sample_held(item)):
         check = row["q"]
         try:
-            if line and decision_records.pass_held(item, {}) is None:
+            if line and not decision_records.counts_no_pass(item, {}):
                 check = None
         except decision_records.ODD:
             pass  # Keep a damaged pass for the live reader too.
     if identifier is None:
-        return
+        return check
     if mark:
         waiting_records.mark(db, "id=?", (identifier,))
     if not isinstance(digest, str) or not digest.isascii() and any(0xd800 <= ord(ch) <= 0xdfff for ch in digest):
@@ -141,6 +143,7 @@ def _lookup(db, identifier, item, row, *, mark=True):
         db.execute("insert or replace into mes.trend_lookup values(?,?,?,0)", (identifier, digest, check))
     else:
         db.execute("delete from mes.trend_lookup where id=?", (identifier,))
+    return check
 
 
 def _dirty_lookup(db):
@@ -184,8 +187,13 @@ def _fill_lookup(db):
                 left join mes.decisions d on d.id=l.id left join mes.trend_facts f on f.id=l.id
                 where l.dirty=1 order by l.id limit ?""", (size,)).fetchall()
         for identifier, body, trial, final, human, q, *_ in rows:
-            _lookup(db, identifier, decision_records.record_recovery.readable(body),
-                    dict(trial=trial, final=final, human=human, q=q), mark=not chunk)
+            item, facts = decision_records.record_recovery.readable(body), dict(trial=trial, final=final, human=human, q=q)
+            check = _lookup(db, identifier, item, facts, mark=not chunk)
+            # Of the passes only those that count as none (``check``) can wait, and no earlier version had a row for a pass:
+            # the filling leaves the many others alone.
+            if (trial is not None and isinstance(item, dict) and item.get("source") == "api"
+                    and (not chunk or final == "R" or check)):
+                _index_line_review(db, identifier, facts, "api", item)
         if len(rows) < size:
             break
     done = ready and not _dirty_lookup(db)
@@ -241,28 +249,6 @@ def initial_verdict(item):
     return MODEL_LABEL.get(item.get("modelVerdict"), "재검")
 
 
-def would_pass(item):
-    """Whether the model alone judged the photo good. None when the record cannot tell."""
-    value = item.get("modelWouldPass")
-    if isinstance(value, bool):
-        return value
-    verdict = item.get("modelVerdict")
-    if verdict is None and item.get("source") == "api":
-        return False  # the line request ended before the model gave a verdict
-    if verdict == "OK":
-        return True
-    if verdict == "NG":
-        return False
-    assignment = field_evidence.assigned(item)
-    if assignment.get("withdrawn"):
-        return None
-    if isinstance(assignment.get("wouldPass"), bool):
-        return assignment["wouldPass"]
-    if set(stored_values.reason_codes(item.get("initialReasons") or item.get("reasons"))) & HELD_REASONS:
-        return True
-    return None
-
-
 def defect_types(item, passed):
     names = {}
     for region in item.get("regions") or []:
@@ -298,7 +284,7 @@ def fact(item, *, sent=None):
     if item["source"] == "watch" and verdict == "건너뜀" and item.get("reasons") == ["duplicate_content"]:
         moment = decision_time_utc(item["time"])
         return dict(id=item["decisionId"], at=moment.isoformat(), q=_quarter(moment), model=item["modelId"],
-                    trial=0, final="X", routed=0, would_pass=None, held=0, human=None, part=None,
+                    trial=0, final="X", routed=0, would_pass=None, held=0, human=None, miss=0, part=None,
                     name=normalize("NFC", item["name"]), types="[]", disputed=0)
     initial = initial_verdict(item)
     initial = MODEL_LABEL.get(initial, initial)
@@ -307,7 +293,7 @@ def fact(item, *, sent=None):
                 and verdict.removeprefix("분류 · ").strip())
     if (not category and verdict not in (*FINAL, "재검")) or initial not in (*FINAL, "재검"):
         raise ValueError("unrecognized verdict")
-    passed = would_pass(item)
+    passed = field_evidence.model_passed(item)
     routed = initial == "재검" if sent is None else sent
     assignment = field_evidence.assigned(item)
     audit = assignment.get("stream") == "audit" and not assignment.get("withdrawn")
@@ -315,13 +301,23 @@ def fact(item, *, sent=None):
     unproven = verdicts.capture_unproven(item)
     if human == "OK" and unproven:
         human = None   # their opinion: it confirms no pass (``decision_records.show_verdict``)
+    # Beside the last decision, never in its place: one manager's later pass does not settle a defect somebody else
+    # found. None: a person found a defect and the record cannot tell what the model saw.
+    miss = field_evidence.missed_defect(item)
     final = FINAL.get(verdict, "R")
     if final == "P" and unproven:
         final = "R"   # no pass, whatever an earlier version stored
+    # A replaced watch photo closed with a note retains its review verdict and routing history.
+    handled = item.get("handled")
+    if (item["source"] == "watch" and verdict == "재검" and isinstance(handled, dict)
+            and all(isinstance(handled.get(k), str) and handled[k].strip() for k in ("note", "at", "by"))):
+        final = "H"
+    if final == "P" and human is None and _unsupported_pass(item):
+        final = "R"   # its row reads re-check at every exit, and nothing but the record itself says so
     if sorting:
         # Category assignments have no yield. Keep outstanding reviews searchable.
         final = "Q" if verdict == "재검" else "S"
-        human = None
+        human, miss = None, False
     # Only search keys use NFC. Keep decision bodies, grouping identifiers and filenames unchanged.
     part = normalize("NFC", item["partId"]) if item.get("partId") else None
     name = normalize("NFC", item.get("name", ""))
@@ -330,8 +326,19 @@ def fact(item, *, sent=None):
     return dict(id=item["decisionId"], at=moment.isoformat(), q=_quarter(moment), model=item.get("modelId") or "",
                 trial=int(bool(item.get("trial"))), final=final, routed=int(routed),
                 would_pass=None if passed is None else int(passed),
-                held=int(routed and passed is True and not audit), human=human, part=part,
+                held=int(routed and passed is True and not audit), human=human,
+                miss=None if miss is None else int(miss), part=part,
                 name=name, types=json.dumps(defect_types(item, passed), ensure_ascii=False), disputed=_disputed(item, verdict))
+
+
+def _unsupported_pass(item):
+    """Is this a pass of the model (or one it repeats) whose own record cannot be read as a pass? Every row, search and
+    export shows it as re-check (``decision_records.pass_held``). Without a person's good that answer depends on nothing
+    but the record, so it is kept with it; the passes of people are asked anew each time (``_waiting_passes``)."""
+    try:
+        return decision_records.pass_held(item, {}) is not None
+    except decision_records.ODD:
+        return True
 
 
 def _disputed(item, verdict):
@@ -348,9 +355,14 @@ def _disputed(item, verdict):
 def held_as(row):
     """Which of the three counts a held photo is in: ``held_ok`` (people passed it), ``held_ng`` (a miss) or
     ``held_open``. None: it was not held. The one place that says so: ``_apply`` counts by it, and only what it counted
-    as passed can be taken out of the passed again (a pass that waits for its second person)."""
+    as passed can be taken out of the passed again (a pass that waits for its second person).
+
+    A miss is one whatever the last decision says (``field_evidence.missed_defect``). A row of before the miss had a
+    column is taken out the way it was put in."""
     if not row["held"]:
         return None
+    if row["miss"]:
+        return "held_ng"
     return {"OK": "held_ok", "NG": "held_ng"}.get(row["human"], "held_open")
 
 
@@ -374,18 +386,21 @@ def _apply(db, row, sign):
 
 
 COLUMNS = ("id", "at", "q", "model", "trial", "final", "routed", "would_pass", "held", "human", "part", "name", "types",
-           "disputed")
+           "disputed", "miss")
 
 
 def _row(values):
     return dict(zip(COLUMNS, values))
 
 
-def _index_line_review(db, identifier, row, source):
-    """An unreadable record might be a line request. Never count it as resolved."""
+def _index_line_review(db, identifier, row, source, item=None):
+    """The line records that wait for a person, for the number of the overview: ``waiting_records.line_asked``, and the re-checks
+    nobody has decided that no page can offer. An unreadable record might be a line request. Never count it as resolved."""
     if row is None:
         db.execute("insert or replace into mes.trend_line_reviews values(?, 1)", (identifier,))
-    elif source == "api" and not row["trial"] and row["final"] == "R":
+    elif source == "api" and not row["trial"] and row["final"] in ("R", "P") and (
+            row["final"] == "R" and (item.get("humanVerdict") != "OK" or stored_values.marks(stored_values.record(item)))
+            or waiting_records.asks(item)):
         db.execute("insert or replace into mes.trend_line_reviews values(?, 0)", (identifier,))
     else:
         db.execute("delete from mes.trend_line_reviews where id=?", (identifier,))
@@ -398,7 +413,7 @@ def _index_run_review(db, identifier, row, source):
     run, photo = identifier.rsplit("-", 1)
     if row and source in ("run", "watch") and not row["trial"]:
         pending = row["final"] == "R"
-        held_open = row["held"] and row["human"] is None
+        held_open = row["held"] and row["human"] is None and row["miss"] != 1
         if pending or held_open:
             db.execute("insert or replace into mes.trend_run_reviews values(?, ?, ?, ?, ?, ?)",
                        (run, photo, row["q"], row["model"], int(pending), int(held_open)))
@@ -424,7 +439,7 @@ def _reconcile(db, identifier, item, *, keep_first=False):
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         row = None
     source = item["source"] if row else None
-    _index_line_review(db, identifier, row, source)
+    _index_line_review(db, identifier, row, source, item)
     _index_run_review(db, identifier, row, source)
     if keep_first or lookup_ready(db):
         _lookup(db, identifier, item, row)
@@ -451,20 +466,26 @@ def record(db, item):
 
 
 # Reconcile the older indexes. Revision 5 truncated long labels, revision 6 did not distinguish historical sorting runs
-# from yield decisions, and revision 7 let an undo change the first verdict and took values of another form as they stood.
-FILL_REVISION = 8
+# from yield decisions, revision 7 let an undo change the first verdict and took values of another form as they stood, and
+# revisions 8 to 11 were made by versions of which each lacked what another one counts: the first verdict of a photo, the
+# defect that one person found and another one passed (``miss``), a watch photo that was closed with a note (H), and a pass
+# of the model whose record cannot be read as one, which counts with the photos that wait, as its row says.
+FILL_REVISION = 12
 # One number for everything the lookup fill writes. Raise it when one of these would write another row for the same record:
 # - ``trend_lookup``: pass_held on a line (PASS_CONDITIONS, verdicts.line or stored_values.record; 4: a word of nobody behind
-#   an undo of the earlier form) and the photo's digest;
+#   an undo of the earlier form; 5: ``line_sample_held``) and the photo's digest;
 # - ``sheet_choices`` (since 2): the fields used by evaluation_records.index_choice;
-# - ``trend_waiting`` (since 3): a condition of ``waiting_records`` (5: ``PASSED``, and a settlement that leaves a reject standing).
+# - ``trend_waiting`` (since 3): a condition of ``waiting_records`` (5: a line pass whose sample assignment says nothing waits,
+#   and a re-check that a person passed is no longer among the waiting ones of ``trend_line_reviews``;
+#   6: ``PASSED``, the model's own passes by what the change watch is asked with, and a settlement that leaves a reject standing).
 # Revision 2 came with the partial index ``reviewed_photo_page`` too. SQLite keeps that one itself: it needs no fill.
-LOOKUP_REVISION = 5
+LOOKUP_REVISION = 6
 # A line decision waits while a chunk holds the ledger, and the line gets its answer within a second.
 FILL_CHUNK = 2000
 FILL_STEP = 100
 FILL_HOLD = 0.25
 FILL_SECONDS = 4.0
+READING_SECONDS = 20.0  # in a private copy, which starts from the beginning each time
 # Pause after each chunk, longer than SQLite's longest busy-retry sleep (100 ms), so a line
 # decision waiting for the write lock always gets it before the next chunk starts.
 FILL_PAUSE = 0.12
@@ -597,7 +618,7 @@ def prepare(db, budget=None, *, directory=None):
     state = db.execute("select last, done from mes.trend_ready where id=?", (FILL_REVISION,)).fetchone()
     if state and state[1]:
         return None
-    deadline = time.monotonic() + (FILL_SECONDS if budget is None else budget)
+    deadline = time.monotonic() + (budget if budget is not None else READING_SECONDS if read_form.active() else FILL_SECONDS)
     while True:
         db.execute("begin immediate")
         state = db.execute("select last, done from mes.trend_ready where id=?", (FILL_REVISION,)).fetchone() or (0, 0)
@@ -629,6 +650,26 @@ def prepare(db, budget=None, *, directory=None):
             total = db.execute("select max(rowid) from mes.decisions").fetchone()[0] or last
             return last, max(total, last)
         time.sleep(FILL_PAUSE)
+
+
+@contextmanager
+def prepared(directory):
+    """The ledger with its trend facts, and the progress of a fill that has not reached every record.
+
+    A read that may not write completes the facts in a private copy, and so does one of a project without a ledger, for
+    which none is made. When that takes too long, only the screen can finish the stored ones."""
+    if (directory / decision_records.FILE).is_file():
+        with decision_records.connection(directory) as db:
+            if not read_form.active():
+                yield db, prepare(db, directory=directory)
+                return
+            if db.execute("select 1 from mes.trend_ready where id=? and done", (FILL_REVISION,)).fetchone():
+                yield db, None
+                return
+    with decision_records.preview_connection(directory, private=True) as db:
+        with read_form.unsealed(db):
+            progress = prepare(db, directory=directory)
+        yield db, progress
 
 
 class Preparing(BaseModel):
@@ -736,24 +777,32 @@ def evidence_url(project_id, body, ledger):
     return None
 
 
+# ``decision_records.line_sample_held`` over ``mes.decisions``.
+SAMPLE_HELD = f"""(json_extract(body,'$.source')='api' and json_extract(body,'$.verdict')='합격'
+    and {field_evidence.ODD_ASSIGNMENT})"""
+
+
 def _waiting_passes(db, checks, where, args, runs=""):
     """The people's passes that are none now (``decision_records.PASS_CONDITIONS``: a second person is missing, the photo
-    is not proven to show the part), as facts. They wait, like the photos nobody decided."""
+    is not proven to show the part), as facts. They wait, like the photos nobody decided. With the lookup also every line pass
+    whose sample assignment says nothing; while that is being made the few automatic ones among them are left out."""
+    human = "f.human='OK'"
     if not runs and where == "f.q>=? and f.q<?" and lookup_ready(db):
         # Start at the quarter index, not at every fact in the selected period.
         runs = """(select id from mes.trend_lookup where check_q>=? and check_q<?
                    union all select id from mes.trend_lookup where dirty=1) c cross join"""
         where = "c.id=f.id and " + where
         args = (*args, *args)
+        human = f"(f.human='OK' or {SAMPLE_HELD.replace('body', 'd.body')})"
     for body, *fact in db.execute(
             f"""select d.body, {", ".join("f." + column for column in COLUMNS)}
                 from {runs} mes.trend_facts f join mes.decisions d on d.id=f.id
-               where {where} and f.final='P' and f.trial=0 and f.human='OK'
+               where {where} and f.final='P' and f.trial=0 and {human}
                and (? or json_extract(d.body,'$.source')='api' or {decision_records.ILLEGIBLE.replace("body", "d.body")}
                     or {decision_records.ANSWERED.replace("body", "d.body").replace("mes.decisions.", "d.")})""",
             (*args, review_claims.checking(checks), json.dumps(review_claims.answered_photos(checks)))):
         item = decision_records.record_recovery.readable(body)
-        if item is None or decision_records.pass_held(item, checks) is not None:
+        if item is None or decision_records.counts_no_pass(item, checks):
             yield _row(fact)
 
 
@@ -806,13 +855,13 @@ def hold_comparison(db, project_id, model, lower, upper, zone, deleted, deleted_
     held, ok, ng, open_, unknown = db.execute(
         f"select {columns} from mes.trend_totals where model=? and q>=? and q<?", (model, lower, upper)).fetchone()
     first = db.execute("select min(q) from mes.trend_totals where model=? and held>0", (model,)).fetchone()[0]
-    last = db.execute("select max(at) from mes.trend_facts where model=? and held=1 and human='NG' and trial=0",
+    last = db.execute("select max(at) from mes.trend_facts where model=? and held=1 and miss=1 and trial=0",
                       (model,)).fetchone()[0]
     cache = {}
     misses = []
     for (body,) in db.execute(
             """select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id
-               where f.model=? and f.held=1 and f.human='NG' and f.trial=0 and f.q>=? and f.q<?
+               where f.model=? and f.held=1 and f.miss=1 and f.trial=0 and f.q>=? and f.q<?
                order by f.at desc limit ?""", (model, lower, upper, MISS_EVIDENCE)):
         if (item := decision_records.record_recovery.readable(body)) is None:
             continue
@@ -855,8 +904,7 @@ def operation_trends(project_id: str, request: Request,
     totals = dict.fromkeys(TOTALS, 0)
     types = {}
     cache = {}
-    with decision_records.reading(store.v2_dir(project)) as db:
-        progress = prepare(db, directory=store.v2_dir(project))
+    with prepared(store.v2_dir(project)) as (db, progress):
         if progress:
             return dict(preparing=dict(counted=progress[0], total=progress[1]), timeZone=zone_name(zone),
                         start=start, end=end, activeModelId=model, days=[], totals=counts({}), pareto=[],
@@ -941,8 +989,8 @@ def _part_page(db, filters, args, bounds, times, size, window):
                                          "application/x-ndjson": {"schema": {"type": "string"}}}}})
 @leaving.complete
 def search_decisions(project_id: str, request: Request,
-                     q: str = Query("", max_length=128, description="Part number or photo name; matched at the start, or anywhere in a photo name."),
-                     field: Literal["any", "part", "name"] = "any",
+                     q: str = Query("", max_length=128, description="Part prefix, photo name substring or exact decision number."),
+                     field: Literal["any", "part", "name", "decision"] = "any",
                      defectType: str | None = Query(None, max_length=store.MAX_LABEL, description="Model's defect type; empty string for photos without one."),
                      verdict: Literal["합격", "불합격", "재검", "건너뜀"] | None = None,
                      held: bool = Query(False, description="Only photos the model judged good while the pass was held."),
@@ -964,6 +1012,9 @@ def search_decisions(project_id: str, request: Request,
         low, high = _prefix_range(text)
         escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         options = []
+        if field == "decision":
+            options.append("f.id=?")
+            args.append(text)
         if field in ("any", "part"):
             if text.isascii():
                 # Keep the indexed prefix lookup for ordinary scanner codes.
@@ -982,12 +1033,15 @@ def search_decisions(project_id: str, request: Request,
         args.extend((defectType, defectType))
     # The verdict searched for is the one the page shows to every reader (``decision_records.show_verdict``): a pass
     # that waits for its second person is found under 재검, never under 합격, and a reject under 불합격 at once.
-    waiting = ("((f.final='P' and f.human='OK' or f.final='S' and json_extract(d.body,'$.humanVerdict')='OK')"
+    waiting = ("((f.final='P' and f.human='OK' or f.final='S' and json_extract(d.body,'$.humanVerdict')='OK'"
+               # Found by the lookup: nobody reads the record of every automatic pass for a search.
+               " or f.final='P' and f.human is null and exists(select 1 from mes.trend_lookup l where l.id=f.id"
+               " and (l.check_q is not null or l.dirty=1)))"
                " and pass_held(cast(d.body as blob)))")
     # So is a pass the model gave that something outside its inspection holds now (``held_now``).
     models = "(f.final='P' and f.human is null and exists(select 1 from temp.held_models h where h.id=f.id))"
     if verdict == "재검":
-        filters.append(f"(f.final in ('R','Q') or {waiting} or {models})")
+        filters.append(f"(f.final in ('R','Q','H') or {waiting} or {models})")
     elif verdict == "건너뜀":
         filters.append("f.final='X'")
     elif verdict is not None:
@@ -1009,11 +1063,22 @@ def search_decisions(project_id: str, request: Request,
             filters.append("f.at " + operator + " ?")
             args.append(bound.isoformat().replace("+00:00", ""))
 
-    def read(db):
-        from . import held_now
-        if prepare(db, directory=store.v2_dir(project)):
+    def ready(progress):
+        if progress:
             # A search over part of the records could report a part as absent.
             raise ApiV2Error(503, "records_preparing", "이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 검색하십시오.")
+
+    @contextmanager
+    def looked_through(directory):
+        with prepared(directory) as (db, progress):
+            ready(progress)
+            yield db
+
+    def read(db):
+        from . import held_now
+        if not read_form.active():   # a reading has them from ``looked_through``
+            with read_form.unsealed(db):   # an empty ledger of a project without one
+                ready(prepare(db, directory=store.v2_dir(project)))
         db.execute("begin")
         state = None
         if verdict or defectType is not None:
@@ -1023,7 +1088,7 @@ def search_decisions(project_id: str, request: Request,
             holds.table(db)
         readable = decision_records.record_recovery.readable   # what is no record is no pass, and is on no page
         db.create_function("pass_held", 1, lambda body: int(
-            (item := readable(body)) is None or decision_records.pass_held(item, state) is not None))
+            (item := readable(body)) is None or decision_records.counts_no_pass(item, state)))
         if not text.isascii():
             store.register_search(db)
         if after:
@@ -1032,6 +1097,10 @@ def search_decisions(project_id: str, request: Request,
                 raise ApiV2Error(422, "invalid_cursor", "결정 ID를 확인하십시오.")
             filters.append("(f.at,f.id) < (?,?)")
             args.extend(cursor)
+        # The day page names damaged decisions too. They may have no usable trend fact.
+        if field == "decision" and text and len(filters) == 1:
+            rows = db.execute("select body from mes.decisions where id=?", (text,))
+            return [(item, body) for (body,) in rows if (item := readable(body))]
         rows = None
         if field == "part" and text and text.isascii():
             rows = _part_page(db, filters, args, filters[time_filter:], args[time_arg:], limit + 1,
@@ -1042,4 +1111,5 @@ def search_decisions(project_id: str, request: Request,
                 + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1))
         return [(item, body) for (body,) in rows if (item := readable(body))]
 
-    return decision_records.decision_answer(request, project, read, limit, format)
+    return decision_records.decision_answer(request, project, read, limit, format,
+                                            **(dict(opened=looked_through) if read_form.active() else {}))

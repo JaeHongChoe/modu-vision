@@ -15,7 +15,7 @@ import pytest
 
 from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import (
-    calibration, carried, decision_records, doubted_values, field_evidence, history_entries, inspection, inspection_evidence, photo_history, store, verdicts,
+    calibration, carried, decision_records, doubted_values, field_evidence, history_entries, inspection, inspection_evidence, pass_releases, photo_history, read_form, store, verdicts,
 )
 from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.errors import ApiV2Error
@@ -106,10 +106,9 @@ def test_a_word_against_a_pass_keeps_its_weight_when_its_action_cannot_be_read(r
 
 @pytest.mark.parametrize("damaged", [False, True])
 @pytest.mark.parametrize("count", [exits.summary_count, exits.pass_filter])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=exits.OPEN)
 def test_the_count_there_follows_the_word(reviewers, monkeypatch, count, damaged):
-    """A pass that a person gives after the word keeps its place in the count of that inspection, with a damaged action and
-    without one: the open point of every stop (``exits.OPEN``)."""
+    """A pass that a person gives after the word is a re-check in the count of that inspection too, with a damaged action and
+    without one (``held_now``)."""
     case = exits.Case(reviewers, monkeypatch).by_person()
     said_against(case, "undo", damaged=damaged)
     exits.compared_again(case)
@@ -1364,6 +1363,20 @@ def test_a_restart_forgets_no_finding_that_was_not_compared_yet(reviewers, monke
     assert started_again(case) == [run_id(case.run)]
     assert not owed(case) and stored(case.project, case.id)["verdict"] == REVIEW
     assert started_again(case) == []
+
+
+@pytest.mark.parametrize("question", [read_form.reading, pass_releases.asking], ids=["reading", "asking"])
+def test_a_question_of_the_assistant_leaves_no_mark(reviewers, monkeypatch, question):
+    """The mark is a file in the project. The next reader of a page leaves it."""
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+    asked, before = [], sorted(path.name for path in case.root.iterdir())
+    monkeypatch.setattr(carried, "_name", lambda *given: asked.append(given[1]))
+    with inspection.connection(case.root) as db:
+        with question():
+            assert photo_history.unreadable(db, [1]) == {1}
+        assert not owed(case) and asked == [] and sorted(path.name for path in case.root.iterdir()) == before
+        assert photo_history.unreadable(db, [1]) == {1}
+    assert owed(case) and asked == [run_id(case.run)]
 
 
 def test_a_finding_stays_owed_while_the_inspection_cannot_be_read_again(reviewers, monkeypatch):

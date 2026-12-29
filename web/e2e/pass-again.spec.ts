@@ -10,8 +10,8 @@ const armed = (page: Page) => page.locator('.review .decide-armed');
 const number = (page: Page) => page.locator('.review h2 .mono');
 const last = (page: Page) => page.locator('.review-last:not(.review-key-help)');
 
-async function openReview(page: Page) {
-  await page.goto('/p/recent-screw/operate/inspect?fake=fast');
+async function openReview(page: Page, more = '') {
+  await page.goto(`/p/recent-screw/operate/inspect?fake=fast${more}`);
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.getByRole('button', { name: '사진 선택', exact: true }).click(),
@@ -142,4 +142,22 @@ test('프로젝트 메뉴의 삭제에서 Enter를 누르고 있어도 이름 �
   await page.keyboard.up('Enter');
   await expect(page.getByRole('alertdialog')).toBeVisible();
   await expect(page.getByRole('textbox', { name: /이름/ })).toHaveCount(0);
+});
+
+test('도우미 안에서 누른 Enter는 물은 합격을 확정하지 않는다', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('mv-assistant-open', '1'));
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await openReview(page, '&assistant=idle');
+  const no = await to(page, '불량');
+  await confirmKey(page, 'p');
+  await expect(armed(page)).toBeVisible();
+  await page.waitForTimeout(500);
+  await page.locator('#assistant-panel').evaluate((panel: HTMLElement) => {
+    panel.tabIndex = -1;
+    panel.focus();
+  });
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(500);
+  await expect(number(page)).toHaveText(no);
+  await expect(last(page)).toHaveCount(0);
 });

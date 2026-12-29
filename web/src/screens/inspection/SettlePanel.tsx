@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ApiError, useApi, useUndoInspection } from '../../api';
 import type { InspectionRow, SettlementState } from '../../api/inspection';
 import type { QueueItem } from '../../api/projectAccess';
+import { inPanel } from '../../assistant/activity';
 import { Button } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { useToast } from '../../components/Toast';
@@ -73,6 +74,7 @@ function SettlementUndo({
         shortcutKey(e) !== 'z' ||
         e.altKey ||
         e.shiftKey ||
+        inPanel(e) ||
         document.querySelector('[role="alertdialog"], [role="dialog"]')
       )
         return;

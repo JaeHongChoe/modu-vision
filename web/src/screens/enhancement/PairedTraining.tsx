@@ -21,6 +21,7 @@ import {
   pairProblems,
   rangeOf,
   sceneCount,
+  sceneName,
   sceneFromName,
   type Degradation,
   type PairDraft,
@@ -130,7 +131,7 @@ export function PairedTraining({
 
   const addPair = () => {
     if (!good) return;
-    const name = scene.trim() || sceneFromName(byId.get(good)?.name ?? good);
+    const name = sceneName(scene) || sceneFromName(byId.get(good)?.name ?? good);
     setPairs([...pairs, { highPhotoId: good, lowPhotoId: bad || null, scene: name }]);
     setScene('');
   };
@@ -164,7 +165,7 @@ export function PairedTraining({
         pairs: pairs.map((p) => ({
           highPhotoId: p.highPhotoId,
           ...(mode === 'real' && p.lowPhotoId ? { lowPhotoId: p.lowPhotoId } : {}),
-          scene: p.scene.trim(),
+          scene: sceneName(p.scene),
         })),
         ...(mode === 'synthetic'
           ? {
@@ -422,7 +423,23 @@ export function PairedTraining({
                 <tbody>
                   {pairs.map((p, i) => (
                     <tr key={`${p.highPhotoId}-${p.lowPhotoId ?? ''}-${i}`}>
-                      <td>{p.scene}</td>
+                      <td>
+                        <input
+                          className="input"
+                          aria-label={`${M.sceneLabel} ${i + 1}`}
+                          value={p.scene}
+                          aria-invalid={
+                            !sceneName(p.scene) || Array.from(sceneName(p.scene)).length > 128
+                          }
+                          onChange={(e) =>
+                            setPairs(
+                              pairs.map((row, j) =>
+                                j === i ? { ...row, scene: e.target.value } : row,
+                              ),
+                            )
+                          }
+                        />
+                      </td>
                       <td>{photoCell(p.highPhotoId)}</td>
                       {mode === 'real' && <td>{photoCell(p.lowPhotoId)}</td>}
                       <td>

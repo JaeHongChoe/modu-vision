@@ -13,6 +13,8 @@ last visible one, because the training scheduler fills GPUs from the first.
 """
 
 import argparse
+import ctypes
+from importlib import metadata
 import json
 import locale
 import os
@@ -26,6 +28,9 @@ import tempfile
 
 STATE = "inspection-device.json"
 TOLERANCE = 1e-4
+PROBE_TIMEOUT = 120
+_PROBE_COMMAND = [sys.executable, "-c",
+                  "import json; from backend.inspection_device import probe; print(json.dumps(probe()))"]
 
 MESSAGES = {
     "gpu": "검사 판정은 GPU {index}({name})에서 실행합니다. 서버 프로세스의 CUDA 번호는 {logical}입니다.",
@@ -92,6 +97,16 @@ def preload():
     import onnxruntime as ort
 
     if "CUDAExecutionProvider" in ort.get_available_providers() and hasattr(ort, "preload_dlls"):
+        # ORT preloads CUDA 12, but the cuDNN shared with CUDA 13 torch opens its own
+        # cuBLAS by soname when it first runs a convolution. The wheel isn't on ld.so's path.
+        try:
+            metadata.distribution("nvidia-cudnn-cu13")
+            wheel = metadata.distribution("nvidia-cublas")
+            directory = Path(wheel.locate_file("nvidia/cu13/lib")).resolve()
+            for library in ("libcublasLt.so.13", "libcublas.so.13"):
+                ctypes.CDLL(str(directory / library))
+        except (metadata.PackageNotFoundError, OSError):
+            pass
         try:
             ort.preload_dlls(cuda=True, cudnn=True, msvc=False)
         except Exception:  # Missing libraries surface again, with their name, when the session opens.
@@ -100,7 +115,6 @@ def preload():
 
 def check_cudnn(pin):
     """Check the library selected by the same loader as inspection, including system overrides."""
-    import ctypes
     from importlib.metadata import version
 
     owner, expected = pin.split("==")
@@ -226,7 +240,8 @@ def write(data, result):
     expected = (str(previous.get("device")).startswith("cuda:") or previous.get("cpuSince")
                 or os.getenv("MODU_PATCH_ORT_DEVICE", "").startswith("cuda:")
                 or os.getenv("MV_INSPECTION_DEVICE") in ("gpu", "cuda"))
-    if expected and result["device"] == "cpu" and result["reason"] in FIX:
+    reason = result.get("reason")
+    if (expected or reason == "provider_failed") and result["device"] == "cpu" and reason in FIX:
         result = dict(result, cpuSince=previous.get("cpuSince") or result["checkedAt"])
 
     path = state_path(data)
@@ -237,6 +252,40 @@ def write(data, result):
     os.replace(scratch.name, path)
 
 
+def checked_probe():
+    """Isolate native driver failures. Only the parent writes the service's device record."""
+    def failed(reason, stderr):
+        lines = (stderr or b"").decode("utf-8", errors="replace").strip().splitlines()
+        detail = reason + (" " + lines[-1][:240] if lines else "")
+        return _finish(dict(device="cpu", gpuIndex=None, gpuName=None), "provider_failed", detail)
+
+    try:
+        child = subprocess.run(_PROBE_COMMAND, capture_output=True, timeout=PROBE_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        # run() kills and reaps the timed-out child before raising.
+        return failed("검사 장치 확인이 시간 안에 끝나지 않았습니다.", exc.stderr)
+    except OSError as exc:
+        return failed("검사 장치 확인을 시작하지 못했습니다.", str(exc).encode())
+
+    if child.returncode < 0:
+        return failed(f"검사 장치 확인이 신호 {-child.returncode}로 중단되었습니다.", child.stderr)
+    if child.returncode:
+        return failed(f"검사 장치 확인이 종료 코드 {child.returncode}로 끝났습니다.", child.stderr)
+    try:
+        # Native libraries may print diagnostics before the final line.
+        answer = json.loads(child.stdout.strip().splitlines()[-1])
+        reason = answer["reason"]
+        index = answer["gpuIndex"]
+        gpu = reason in ("gpu", "configured")
+        if (reason in MESSAGES and answer.get("message") and answer.get("checkedAt")
+                and "fix" in answer and (not gpu or type(index) is int and index >= 0)
+                and answer["device"] == (f"cuda:{index}" if gpu else "cpu")):
+            return answer
+    except (IndexError, ValueError, KeyError, TypeError):
+        pass
+    return failed("검사 장치 확인 결과를 읽을 수 없습니다.", child.stderr)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=["probe", "show"])
@@ -244,7 +293,7 @@ def main(argv=None):
     parser.add_argument("--print-device", action="store_true",
                         help="print only the chosen device (cpu or cuda:N) on standard output, the message on stderr")
     args = parser.parse_args(argv)
-    result = read(args.data) if args.command == "show" else probe()
+    result = read(args.data) if args.command == "show" else checked_probe()
     if result is None:
         print("검사 장치 기록이 없습니다. 서비스를 시작하면 기록됩니다.", file=sys.stderr)
         return 1

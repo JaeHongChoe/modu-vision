@@ -92,6 +92,22 @@ def init_project(project: dict, *, team_default_role: str = "viewer") -> None:
         state_file(project).write_text(json.dumps(dict(_empty_state(), teamDefaultRole=team_default_role)), encoding="utf-8")
 
 
+class State(dict):
+    """A project's settings as they were read, and the project's ``v2`` folder. Facts about the project that are kept
+    outside its settings are found through it (drift_gate); a plain copy does not have it and finds none."""
+    directory: Path | None = None
+
+    def extended(self, **more):
+        state = State(self, **more)
+        state.directory = self.directory
+        return state
+
+
+def copied(state, **more) -> State:
+    """The same settings with other values in some places, of the same project (``State``)."""
+    return state.extended(**more) if isinstance(state, State) else State(state, **more)
+
+
 def read_legacy(project: dict) -> dict:
     path = state_file(project)
     if not path.is_file():
@@ -104,25 +120,25 @@ def read_legacy(project: dict) -> dict:
 
 def preview_state(project: dict) -> dict:
     """Do not finalize partitions, migrate a legacy catalogue or refresh indexes for a card."""
-    from .photo_pages import preview_connection, metadata, records
+    from .photo_pages import arranged_connection, metadata, records
 
-    with project_lock(project), preview_connection(project) as db:
+    with project_lock(project), arranged_connection(project) as db:
         state, _ = metadata(db)
-        return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
+        return state.extended(photos=records(db, "photos"), jobs=records(db, "jobs"))
 
 
 def read_state(project: dict) -> dict:
     from .photo_pages import connection, metadata, records, finish_partitions
     with project_lock(project), connection(project) as db:
         state, _ = metadata(db)
-        from .approval_revision import previewing
-        if not previewing.get():
-            finish_partitions(db,project,state)
-        return dict(state, photos=records(db,"photos"), jobs=records(db,"jobs"))
+        finish_partitions(db,project,state)
+        return state.extended(photos=records(db,"photos"), jobs=records(db,"jobs"))
 
 
 def write_state(project: dict, state: dict) -> None:
+    from . import read_form
     from .photo_pages import connection, replace
+    read_form.require_write()
     with project_lock(project), connection(project) as db:
         replace(db,project,state)
 
@@ -131,14 +147,33 @@ def write_state(project: dict, state: dict) -> None:
 check_before_update: ContextVar[Callable[[dict, dict], None] | None] = ContextVar("check_before_update", default=None)
 
 
+def require_approved(project: dict, state: dict | None = None) -> None:
+    """The final check of an approval, under the project lock and before anything is stored."""
+    check = check_before_update.get()
+    if check is not None:
+        check(project, state if state is not None else preview_state(project))
+
+
+def _next_state(project: dict) -> dict:
+    """The state a change starts from. The splits that an import left open are arranged in a private copy here and
+    stored together with the change. A change that is refused stores neither."""
+    from .photo_pages import connection, metadata, records
+    with connection(project) as db:
+        state, _ = metadata(db)
+        if not state.get("partitionsPending"):
+            return state.extended(photos=records(db, "photos"), jobs=records(db, "jobs"))
+    # The copy counted its own writes. The change is stored over the revision that the catalogue has.
+    return preview_state(project).extended(stateRevision=state.get("stateRevision", 0))
+
+
 @contextmanager
 def transaction(project: dict) -> Iterator[dict]:
     """Read-modify-write of the project's state under its lock; written only when the block succeeds."""
+    from . import read_form
+    read_form.require_write()
     with project_lock(project):
-        state = read_state(project)
-        check = check_before_update.get()
-        if check is not None:
-            check(project, state)
+        state = _next_state(project)
+        require_approved(project, state)
         yield state
         write_state(project, state)
 
@@ -182,8 +217,8 @@ def photo_labels(counts):
 def without_photos(settings: dict, counts: dict) -> dict:
     """The state of a project from its settings and counts alone (``metadata``): every label of today, and no photo."""
     from .model_description import catalogue_labels
-    return dict(settings, photos={}, photoLabels=photo_labels(counts),
-                labels=[*dict.fromkeys([*catalogue_labels(settings), *(counts.get("labels") or {})])])
+    return copied(settings, photos={}, photoLabels=photo_labels(counts),
+                  labels=[*dict.fromkeys([*catalogue_labels(settings), *(counts.get("labels") or {})])])
 
 
 def all_labels(state: dict) -> List[str]:
@@ -576,14 +611,14 @@ def job_entry(project: dict, job_id: str) -> dict:
     """The job if it was started for this project through v2; any other id is 404."""
     if not isinstance(job_id, str) or len(job_id) > 128:
         raise ApiV2Error(404, "not_found", "작업을 이 프로젝트에서 찾을 수 없습니다.")
-    from .approval_revision import previewing
+    from . import read_form
     from .photo_pages import connection
-    mark = None if previewing.get() else catalogue_mark(project)  # Before the row, so a later commit is never missed.
+    mark = None if read_form.active() or read_form.collects() else catalogue_mark(project)  # Before the row, so a later commit is never missed.
     kept, key = _readings.get(), (str(project["project_dir"]), job_id)
     if kept is not None and mark and key in kept and kept[key].mark == mark:
         entry = JobRow(kept[key])
         entry.mark = mark
-        return entry
+        return entry   # nothing is collected here: there would be no mark
     with connection(project) as db:
         row = db.execute("SELECT body FROM jobs WHERE id=?", (job_id,)).fetchone()
     entry = json.loads(row[0]) if row else None
@@ -595,7 +630,7 @@ def job_entry(project: dict, job_id: str) -> dict:
         kept[key] = entry
         entry = JobRow(entry)
         entry.mark = mark
-    return entry
+    return read_form.as_recorded(job_id, entry)
 
 
 def safe_relative_path(raw: object) -> PurePosixPath:
@@ -616,7 +651,8 @@ def safe_relative_path(raw: object) -> PurePosixPath:
 
 @contextmanager
 def edit_job(project, jid):
-    from . import photo_pages
+    from . import photo_pages, read_form
+    read_form.require_write()
     with project_lock(project), photo_pages.connection(project) as db:
         entry = dict(job_entry(project,jid))
         yield entry
@@ -636,4 +672,4 @@ def snapshot_state(project):
     with photo_pages.connection(project) as db:
         db.execute("BEGIN")
         state, _ = photo_pages.metadata(db)
-        return dict(state,photos=photo_pages.records(db,"photos"),jobs=photo_pages.records(db,"jobs"))
+        return state.extended(photos=photo_pages.records(db,"photos"),jobs=photo_pages.records(db,"jobs"))

@@ -802,12 +802,14 @@ class StagedCopy:
     another file has in the pass folder is put into the review folder, and waits there as any pass does (``NAME_TAKEN``).
 
     ``opened``: the registered folder that ``output_fd`` belongs to; whoever has none says so. ``rests``: whoever answers ``verdict`` puts here what the
-    answer rests on (``inspection.watch_copy_label``). Both are asked right before the rename (``may_appear``)."""
+    answer rests on (``inspection.watch_copy_label``). Both are asked right before the rename (``may_appear``). ``why``: what held
+    the pass at the last answer. Where that is the drift watch the photo goes to a person, with its record
+    (``pass_recall.send_back``): the file is in the review folder and nothing would bring it back."""
 
     def __init__(self, project, db, root, pid, output_fd, *, opened, folder=None):
         self.project, self.db, self.root, self.pid, self.output_fd = project, db, root, pid, output_fd
         self.folder = folder if project is not None else None   # None: no list is kept (a copy that only sorts by class)
-        self.opened, self.rests = opened, None
+        self.opened, self.rests, self.why = opened, None, None
         self.publication = self.written = None
         self.stage = "." + uuid4().hex
         self.flushed = self.published = self.late = False
@@ -835,7 +837,9 @@ class StagedCopy:
         """The file appears in the folder of ``label``. ``verdict`` is the whole question of what may be handed out
         now, as the folder's label. It is asked once more inside a reservation of the run and the ledger, and the copy is
         planned in the same transaction. A decision stored before that gives another folder; one stored after it finds
-        the plan. False: the label has changed; the photo is sorted again next time."""
+        the plan. ``verdict(gate=)``: the last time, with the store of the drift watch held (``drift_gate.commit``). False: the label has changed; the photo is sorted again next time."""
+        from . import drift_gate, field_evidence, pass_recall
+
         passed = label == PASS
         assert self.flushed or not passed
         key = self.folder or identity(self.output_fd)
@@ -850,30 +854,34 @@ class StagedCopy:
             self.db.rollback()
             return False
         if self.folder is not None:
+            if self.why in field_evidence.DRIFT_REASONS:
+                pass_recall.send_back(self.project, self.db, self.root, self.pid, pass_recall.HOLD,
+                                      state=store.metadata(self.project)[0])
             plan(self.db, self.root.name, self.folder, [(self.pid, self.name, photo, self.label)], stage=self.stage,
                  registration=registration, output=output, inside={self.label: inside})
             self.db.execute(f"update main.snapshots set {','.join(f'{column}=?' for column in _RECEIPT)} where pid=?",
                             (self.label, self.name, self.stage, registration, output, inside, self.pid))
         self.db.commit()
-        if self.label == PASS and self.folder is not None:
-            # The plan had to be stored first. Now the question and the rename are one step (rule C5).
-            _begin(self.project, self.db, self.root)
-            if verdict() != label:
-                self.db.rollback()
+        with (drift_gate.commit(store.v2_dir(self.project)) if self.project is not None else nullcontext()) as gate:
+            if self.label == PASS and self.folder is not None:
+                # The plan had to be stored first. Now the question and the rename are one step (rule C5).
+                _begin(self.project, self.db, self.root)
+                if gate.shut(lambda held: verdict(gate=held) != label):
+                    self.db.rollback()
+                    return False
+            try:
+                in_time(key, self._appear, late=self.folder and (lambda: settle(self.project, retry=True, wait=0)))
+            except PassesChanged:
                 return False
-        try:
-            in_time(key, self._appear, late=self.folder and (lambda: settle(self.project, retry=True, wait=0)))
-        except PassesChanged:
-            return False
-        except FileNotFoundError:
-            if self.folder is None:
+            except FileNotFoundError:
+                if self.folder is None:
+                    raise
+                return False  # the record changed first and the staged copy was called off
+            except NoAnswer:
+                self.late = True
                 raise
-            return False  # the record changed first and the staged copy was called off
-        except NoAnswer:
-            self.late = True
-            raise
-        finally:
-            self.db.rollback()   # nothing was written since the plan
+            finally:
+                self.db.rollback()   # nothing was written since the plan
         self.published = True
         return True
 
@@ -1303,18 +1311,28 @@ def _rejected_since(body, stops):
         return False
 
 
-def _standing(project, db, root, state, run, pid, *, snapshot, asker=None):
+def _only_a_moment(body, why, stops):
+    """Nothing ends this pass but that the drift watch cannot answer for a moment (``pass_stops.Stops.momentary``)."""
+    try:
+        return stops.momentary(json.loads(body), why)
+    except (TypeError, ValueError, AttributeError, KeyError):
+        return False
+
+
+def _standing(project, db, root, state, run, pid, gate=None, *, snapshot, asker=None):
     """The same for one photo, where its inspection is there to be asked as well: a file goes into the pass folder, or
-    stays in it, only while the inspection and the ledger both say pass."""
+    stays in it, only while the inspection and the ledger both say pass. ``gate``: the open store of the drift watch at the
+    last check (``drift_gate.commit``)."""
     from . import inspection, pass_stops
 
-    now = verdict_now(project, db, state, run, pid, asker=asker, snapshot=snapshot)
+    now = verdict_now(project, db, state, run, pid, asker=asker, snapshot=snapshot,
+                      stops=pass_stops.Stops(project, state, db, gate) if gate is not None and state is not None else None)
     if now.label != PASS or root is None:
         return now
     if db.execute("select 1 from main.photos where id=? and result is not null", (pid,)).fetchone():
         spec = stored_values.run_spec(db)
         label = inspection.watch_copy_label(root, db, pid, -1, recipe=inspection.photo_recipe(db, spec, pid), project=project,
-                                            asker=asker, snapshot=snapshot)
+                                            asker=asker, gate=gate, snapshot=snapshot)
         if label == PASS:
             return now
         return replace(now, label=label if label in FOLDERS else REVIEW, why=pass_stops.UNREADABLE, depends=True)
@@ -1722,6 +1740,8 @@ def _compare(project, state, where, values=(), *, again=False, listed=(), actor=
                 continue   # asked again when the check of the photo orientations has ended
             if copy["label"] == now.label == PASS and _key(copy) in open_findings:
                 passes.append(copy)   # found while the settings could not be read: it was a pass all along
+            if state is not None and _key(copy) not in listed and _only_a_moment(row[-1], now.why, stops):
+                continue   # the drift watch says nothing for a moment: what lies in the pass folder stays until it does
             if now.quiet and row[-2] == now.label and not again and not _rejected_since(row[-1], stops):
                 continue   # taken from the pass folder, and looked for since the project holds it
             if row[-3] == RELEASED and row[-2] == now.label and not again:
@@ -3957,19 +3977,27 @@ def _enter(project, db, root, row, known_pass, now):
     """The rename into the pass folder, like a first publication: that it is about to be made is on record before it, and
     the verdict is asked once more in the reservation that holds until it is done. Returns what the move answers, or what
     ``_record`` returns."""
+    from . import drift_gate
+
     _put(db, row, row["label"], now, entering=1)
     if root is None:
         db.commit()
         db.execute("begin immediate")
     else:
         _begin(project, db, root)
-    given = SimpleNamespace(rests=None)
-    now = _standing(project, db, root, _settings(project), row["run"], row["pid"], snapshot=row["snapshot"], asker=given)
-    enters = _enters(project)
-    if now.label != PASS or not enters:
-        _put(db, row, row["label"], now)
-        return enters
-    moved = _into_pass_folder(project, row, known_pass, given.rests)
+    given, asked = SimpleNamespace(rests=None), []
+    # What the drift watch says is asked while nothing can be written there, until the file is renamed.
+    with drift_gate.commit(store.v2_dir(project)) as gate:
+        gate.shut(lambda held: asked.append(_standing(
+            project, db, root, _settings(project), row["run"], row["pid"], held, snapshot=row["snapshot"], asker=given)))
+        if not asked:
+            _put(db, row, row["label"], now)
+            return False   # its store does not answer: the file waits for a later round
+        now, enters = asked[0], _enters(project)
+        if now.label != PASS or not enters:
+            _put(db, row, row["label"], now)
+            return enters
+        moved = _into_pass_folder(project, row, known_pass, given.rests)
     if moved[0] == ELSEWHERE:   # somebody moved it since the look
         return _stays_elsewhere(project, db, root, row, moved[2], now)
     if moved[0] == PENDING or moved[0] == FAILED and moved[1] not in (*_NOT_TRIED, NO_PROOF, NAMESAKE):
@@ -4668,7 +4696,7 @@ def _proves(project, opened, copies, kept):
             if _unfit(project, copy, fd, place, name) is None:
                 inspection_folders.keep_mark(_owner(project), opened.registration, inspection_folders.write_mark(opened[1]))
                 return True
-        except OSError:   # it cannot be read or written: a person confirms it
+        except (OSError, ApiV2Error):   # it cannot be read or written: a person confirms it
             logging.getLogger(__name__).exception("An output folder of the project %s could not be confirmed", project["id"])
             return False
         finally:
@@ -5539,22 +5567,30 @@ def acknowledge(db, items, note, actor, *, removed=False):
     changed = ApiV2Error(409, "pass_copy_changed", "사본의 상태가 달라졌습니다. 화면을 새로 고친 뒤 다시 확인하십시오.")
     in_place = ApiV2Error(422, "copy_removal_required",
                           "서버가 옮길 수 없는 사본은 합격 폴더에서 꺼냈는지 확인한 뒤 기록하십시오.")
+    # A retry must name the whole batch with its original author and note. Never combine
+    # already acknowledged items and new ones, even when their notes happen to match.
+    previous = set()
     for run, pid, publication, *finding in items:
         if finding and finding[0] is not None:
-            row = db.execute(f"""select f.name,f.folder,f.went,f.publication,f.kind from mes.copy_findings f
-                                 where f.id=? and f.run=? and f.pid=? and {_OPEN_FINDINGS}""", (finding[0], run, pid)).fetchone()
-            if row is None:
+            row = db.execute("""select f.name,f.folder,f.went,f.publication,f.kind,f.ackAt,f.ackBy,f.ackNote
+                                 from mes.copy_findings f where f.id=? and f.run=? and f.pid=?
+                                 and f.settledAt is null and f.went is not null""", (finding[0], run, pid)).fetchone()
+            if (row is None or publication is not None and publication != (row[3] or "")
+                    or row[5] and (row[6] != actor or row[7] != note)):
                 raise changed
+            previous.add(row[5])
             if row[2] == PASS and row[4] == FOUND:
                 if not removed:
                     raise in_place
                 cleared.append(dict(run=run, photoId=pid, file=_file(row[0], row[3], PASS), folder=row[1], path=None))
-            db.execute("update mes.copy_findings set ackBy=?,ackAt=?,ackNote=? where id=?", (actor, at, note, finding[0]))
+            if not row[5]:
+                db.execute("update mes.copy_findings set ackBy=?,ackAt=?,ackNote=? where id=?", (actor, at, note, finding[0]))
             continue
-        rows = db.execute("""select state,detail,name,folder,place,publication,snapshot from mes.live_copy_returns
-                             where run=? and pid=? and publication=coalesce(?,publication) and ackAt is null and state not in (?,?)""",
-                          (run, pid, publication, MOVED, GONE)).fetchall()
-        row = rows[0] if len(rows) == 1 else None
+        rows = db.execute("""select state,detail,name,folder,place,publication,snapshot,ackAt,ackBy,ackNote
+                             from mes.live_copy_returns where run=? and pid=? and publication=coalesce(?,publication)
+                             and state not in (?,?)""", (run, pid, publication, MOVED, GONE)).fetchall()
+        candidates = [r for r in rows if not r[7]] or [r for r in rows if r[8] == actor and r[9] == note]
+        row = candidates[0] if len(candidates) == 1 else None
         by_hand = bool(row) and row[0] == FAILED and row[1] in _BY_HAND
         if not row or not (by_hand or row[0] in (MISSING, UNCLEAR)):
             raise changed
@@ -5562,9 +5598,19 @@ def acknowledge(db, items, note, actor, *, removed=False):
             if not removed:
                 raise in_place
             cleared.append(dict(run=run, photoId=pid, file=_file(row[2], row[6]), folder=row[3], path=row[4]))
-        db.execute("update mes.live_copy_returns set ackBy=?,ackAt=?,ackNote=? where run=? and pid=? and publication=?",
-                   (actor, at, note, run, pid, row[5]))
-    return at, cleared
+        previous.add(row[7])
+        if not row[7]:
+            db.execute("update mes.live_copy_returns set ackBy=?,ackAt=?,ackNote=? where run=? and pid=? and publication=?",
+                       (actor, at, note, run, pid, row[5]))
+    if len(previous) != 1:
+        raise changed
+    recorded = previous.pop()
+    if recorded:
+        count = db.execute("""select (select count(*) from mes.copy_findings where ackAt=?) +
+                              (select count(*) from mes.live_copy_returns where ackAt=?)""", (recorded, recorded)).fetchone()[0]
+        if count != len(items):
+            raise changed
+    return recorded or at, cleared
 
 
 def retry_waiting(project):
@@ -5585,10 +5631,12 @@ def retry_waiting(project):
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return 0
-    from . import pass_stops, second_check_raise
+    from . import drift_watch, pass_stops, second_check_raise
 
-    if pass_stops.settings_round(project):
-        _compare_at.pop(key, None)   # every pass file leaves the pass folder in this round, or can return to it
+    # Both are counted in every round. When one begins or ends, the files are compared in this round: they leave the pass
+    # folder, or can return to it.
+    if any([pass_stops.settings_round(project), drift_watch.silence_round(project)]):
+        _compare_at.pop(key, None)
     with decision_records.connection(directory) as db:
         if not (key in _starting or key in _unseen or key in _corrected or key in _unread_runs or second_check_raise.waits(project)
                 or db.execute("""select 1 from mes.live_copy_returns

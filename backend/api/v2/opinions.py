@@ -51,6 +51,8 @@ from . import history_entries, review_claims, verdicts
 from .verdicts import AGREE, CARRIED, DECIDE, DISAGREE, LEGACY, REGION, RETURN, SETTLE, UNDO
 
 GOOD, DEFECT = "OK", "NG"
+# Where a record keeps the second person's answers: what ``with_agreements`` reads.
+KEPT = "secondOpinions"
 # Written where an account name goes when nobody was logged in, and by the server itself.
 NOBODY = ("process-token", "server")
 
@@ -141,6 +143,37 @@ def reading(record, state):
     state, which keeps the second person's agreement with a decision on an inspected photo. Neither has a default:
     without the state an agreement would be missing and nobody would notice."""
     return read(_events(record, state))
+
+
+def agreements(record, state):
+    """The second person's answers to decisions on this inspected photo that the catalogue holds now, for the record to
+    keep (``field_reviews``): whatever ``with_agreements`` reads of the catalogue, each with its ``key`` there. Every one,
+    also about a decision that was replaced since (it is still that person's word) and one that its author took back."""
+    results = state.get("reviewResults")
+    if record.get("source") == "api" or not isinstance(results, dict):
+        return []   # a line record has them in its own history
+    run, pid = _photo_of(record)
+    found = []
+    for _, _, key, row in _asked(_photo_events(record), run, pid):
+        taken = ((f"{key}/{review_claims.UNDONE}/{number}", check)
+                 for number, check in enumerate(review_claims.undone_answers(state, key), 1))
+        found += [dict(check, key=place) for place, check in (*taken, (key, results.get(key)))
+                  if review_claims.second_check_matches(check, key, run, row)]
+    return found
+
+
+def kept(record):
+    """``state`` for whoever has the record and no catalogue (the counts of the field evidence, the trends): the answers
+    as the record keeps them. They are checked like those of the catalogue (``with_agreements``)."""
+    return dict(reviewResults={check.get("key") or check["id"]: {name: value for name, value in check.items() if name != "key"}
+                               for check in record.get(KEPT) or ()
+                               if isinstance(check, dict) and isinstance(check.get("id"), str)})
+
+
+def own_words(record):
+    """Did anybody answer this very record, its photo or one of its regions? (Whatever they said, also when it was taken
+    back.) Otherwise the record says at most what an earlier record's decision says."""
+    return bool(record.get("overrideHistory") or _region_answers(record))
 
 
 def whole(record):
@@ -242,17 +275,20 @@ def from_fold(events):
 
 def _events(record, state):
     """The history of a record as actions, with what its first answer repeated and the second person's agreements."""
-    source, identifier = record["source"], record["decisionId"]
+    source = record.get("source")   # one that does not say is read as an inspected photo, as everywhere else
     state.get("reviewResults")   # a caller without the state fails here also for a record that does not need it
     if source == "api":
         events = verdicts.line_events(record)
         events = _repeated(record.get("initialCarriedDecision") or record.get("carriedDecision")) + events
     else:
-        run = record.get("runId") or identifier.rpartition("-")[0]
         events = with_regions(_photo_events(record), _region_answers(record))
-        events = with_agreements(events, run, record.get("rowId") or identifier.rpartition("-")[2], state,
-                                 record.get("trial"))
+        events = with_agreements(events, *_photo_of(record), state, record.get("trial"))
     return events
+
+
+def _photo_of(record):
+    run, _, pid = record["decisionId"].rpartition("-")
+    return record.get("runId") or run, record.get("rowId") or pid
 
 
 def _name(actor):

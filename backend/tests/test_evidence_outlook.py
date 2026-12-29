@@ -816,7 +816,7 @@ def test_no_candidate_is_a_yield_of_zero_with_a_range():
 @pytest.mark.parametrize("stored,percent,passed", ((0, 5, 38), (1, 100, 0), (20, 100, 0), (100, 100, 0), ("?", 100, 0)))
 def test_no_part_is_a_first_pass_while_every_pass_needs_a_second_person(stored, percent, passed):
     """C3: the check is off or covers every pass. An earlier version's share is read as every pass."""
-    controls = field_evidence.current_controls(config(), dict(fieldAuditPercent=5, secondCheckPercent=stored))
+    controls = field_evidence.current_controls(config(), dict(fieldAuditPercent=5, secondCheckPercent=stored), stream="run")
     assert controls["percent"] == percent
     result = outlook.first_pass_yield(gate_with(fieldConfig=controls), opened(test_photos((40, 55, 5)), percent), WAITS)
     assert result.passed == passed and (result.ofAll.high == 0) == (result.ofGood.high == 0) == (passed == 0)

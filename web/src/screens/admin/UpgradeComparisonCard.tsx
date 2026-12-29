@@ -313,7 +313,12 @@ function RunChoice({ reference, onDone }: { reference: Reference; onDone: () => 
           disabled={!runId || change.isPending}
           onClick={() =>
             change.mutate(
-              { kind: 'reference', projectId: reference.projectId, runId },
+              {
+                kind: 'reference',
+                projectId: reference.projectId,
+                runId,
+                expectedRunId: reference.runId ?? null,
+              },
               { onSuccess: onDone },
             )
           }
@@ -366,6 +371,9 @@ function References({ data }: { data: UpgradeComparisons }) {
                           row.pinnedBy ?? null,
                         )
                       : M.defaultSet}
+                    {row.runId && (
+                      <span className="small muted"> · 검사 번호 {row.runId.slice(0, 6)}</span>
+                    )}
                     {row.runId && row.readable === false && (
                       <p role="alert" className="prelabel-note warn">
                         {M.referenceUnreadable}
@@ -395,6 +403,7 @@ function References({ data }: { data: UpgradeComparisons }) {
                                 kind: 'reference',
                                 projectId: row.projectId,
                                 runId: null,
+                                expectedRunId: row.runId ?? null,
                               })
                             }
                           >

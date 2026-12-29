@@ -1,3 +1,4 @@
+import { ruleLimit } from './domain/thresholdText';
 import { num } from './domain/num';
 /** 문자 읽기. 어조는 합니다체이고 용어는 영역·규칙·리더·판독문·전사로 통일한다. */
 
@@ -96,7 +97,7 @@ export const reading = {
       length: (n: number) => `${n}자`,
       checksum: '숫자 검증값',
     },
-    floor: (v: number) => `점수 하한 ${v.toFixed(2)}`,
+    floor: (v: number) => `점수 하한 ${ruleLimit(v, '이상')}`,
     freeFloor:
       '자유 전사는 점수 하한이 가장 높습니다(0.98). 가능하면 형식이나 기대값을 정하십시오.',
   },
@@ -138,14 +139,24 @@ export const reading = {
     transcriptModel: '확정 전사를 가진 리더',
     transcriptNone:
       '확정 전사가 있는 리더가 없습니다. 먼저 리더를 만들고 결과 화면에서 전사를 확정하십시오.',
+    transcriptFailed: '리더 또는 확정 전사를 읽지 못했습니다. 다시 시도하십시오.',
+    incomplete: '참조 사진의 모든 영역에 전사가 필요합니다. 결과 화면에서 먼저 확정하십시오.',
+    differentRegions: '참조 사진의 크기와 읽기 방식, 영역이 같은 리더를 선택하십시오.',
+    available: (name: string, n: number, total: number) =>
+      `${name} · 영역 ${total}개 중 ${n}개 전사 확정`,
     transcriptNote:
-      '선택한 리더에서 확정한 전사만 정답으로 씁니다. 영역과 참조 사진 크기가 같아야 합니다.',
+      '선택한 리더에서 확정한 모든 사진의 전사를 정답으로 씁니다. 영역과 참조 사진 크기가 같아야 합니다.',
     addPhotos: '정답 사진 추가',
     removeAnswer: '뺌',
     pickPhoto: '사진을 선택하십시오',
     pickReader: '리더를 선택하십시오',
     answerFor: (name: string, region: number) => `${name}의 영역 ${region} 정답`,
     answers: (n: number) => `정답 사진 ${num(n)}장`,
+    oldAnswers: '이전 초안은 정답을 순서대로 저장했습니다. 사진과 영역별 정답을 확인하십시오.',
+    unmatched: (texts: string[]) =>
+      `짝이 없는 정답을 필요한 영역에 옮기십시오. ${texts.join(' · ')}`,
+    checked: '영역별 정답을 확인했습니다',
+    dropUnmatched: '확인을 마치고 짝이 없는 정답 삭제',
     answerHint:
       '정답을 모든 영역에 입력해야 합니다. 많을수록 따로 확인이 확실해집니다. 허용 문자·글자 수 규칙과 자유 전사는 따로 확인에 29건이 필요합니다.',
     problems: {
@@ -173,7 +184,7 @@ export const reading = {
       region: '영역',
       threshold: '자동 판정 기준(점수)',
       off: '자동 판정 꺼짐',
-      on: (v: number) => `점수 ${v.toFixed(3)} 초과`,
+      on: (v: number) => `점수 ${ruleLimit(v, '초과')} 초과`,
       fit: '기준 선택 사진',
       audit: '따로 확인',
       auditResult: (passed: number, required: number, wrong: number) =>
@@ -194,12 +205,15 @@ export const reading = {
       id: (s: string) => `리더 ${s}`,
       results: '결과 보기',
       tuned: (parent: string) => `추가 학습 · 기준 리더 ${parent}`,
+      checking: '읽기 방식 확인 중',
+      unknown: '읽기 방식을 확인하지 못했습니다.',
       fixed: '고정 영역',
       auto: '자동 검출',
       loading: '리더를 불러오는 중입니다.',
       failed: '리더를 불러오지 못했습니다.',
     },
     tune: {
+      readFailed: '추가 학습 상태를 확인하지 못했습니다.',
       title: '추가 학습',
       lead: '확정한 전사로 글자 인식기를 추가로 학습합니다(CPU, 1~30회). 결과는 새 리더로 생기며 운영 리더는 바뀌지 않습니다.',
       parent: '학습할 리더',
@@ -258,7 +272,7 @@ export const reading = {
     autoLine: '매 사진에서 영역을 자동 검출',
     fixedLine: '고정 영역',
     regionRow: (n: number) => `영역 ${n}`,
-    thresholdOn: (v: number) => `점수 ${v.toFixed(3)} 초과면 자동 판정`,
+    thresholdOn: (v: number) => `점수 ${ruleLimit(v, '초과')} 초과면 자동 판정`,
     thresholdOff: '자동 판정 꺼짐 · 읽은 결과는 모두 재검',
     suspended:
       '자동 판정이 꺼진 영역이 있어 이 리더의 합격은 사람이 확인하기 전에 확정되지 않습니다.',
@@ -296,7 +310,10 @@ export const reading = {
     corrected: '학습 때 입력한 정답에서 수정했습니다.',
     draftValue: (texts: string[]) => `임시 저장: ${texts.join(' · ')}`,
     noTranscript: '아직 전사가 없습니다.',
-    conflict: '다른 곳에서 먼저 바뀌어 최신 전사를 다시 불러왔습니다. 확인한 뒤 다시 저장하십시오.',
+    conflict: '저장된 전사가 바뀌었습니다. 위의 저장 내용과 입력한 전사를 비교하고 선택하십시오.',
+    keep: '내 입력 유지 후 계속 편집',
+    discard: '내 입력 버리고 저장된 전사 사용',
+    unsaved: '저장하지 않은 전사가 있습니다.',
     importTitle: '전사 파일 가져오기',
     importLead:
       '사진마다 모든 영역을 담은 CSV 파일입니다. 아래 서식을 내려받아 정답을 채우면 됩니다. 한 줄이라도 틀리면 전체를 취소하며, 가져온 전사는 확정하기 전에는 정답으로 쓰지 않습니다.',
@@ -320,7 +337,7 @@ export const reading = {
     empty: '읽은 글자 없음',
     confidence: (v: string) => `가장 낮은 문자 점수 ${v}`,
     threshold: (v: number | null) =>
-      v === null ? '자동 판정 기준 없음' : `자동 판정 기준 ${v.toFixed(3)}`,
+      v === null ? '자동 판정 기준 없음' : `자동 판정 기준 ${ruleLimit(v, '초과')}`,
     weakest: (ch: string, v: string, i: number) => `가장 낮은 문자는 ${i + 1}번째 '${ch}' (${v})`,
     tableLabel: '글자별 확신도',
     char: '글자',

@@ -62,6 +62,7 @@ function formOf(files: File[]): FormData {
 function body(options: LabelImportOptions, extra: Partial<ImportBody> = {}): ImportBody {
   return {
     format: options.format,
+    expectedNormalLabel: options.expectedNormalLabel,
     reviewed: options.reviewed,
     ...(options.reviewEmpty ? { reviewEmpty: true } : {}),
     ...(options.duplicatePolicy ? { duplicatePolicy: options.duplicatePolicy } : {}),
@@ -86,7 +87,13 @@ export function createHttpExchange(http: Http): ExchangeApi {
       return http.json<ImportResponse>(`${base(projectId)}/label-imports/folder`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body(options, { ...extra, folder: source.folder })),
+        body: JSON.stringify(
+          body(options, {
+            ...extra,
+            folder: source.folder,
+            ...(source.folderMark ? { folderMark: source.folderMark } : {}),
+          }),
+        ),
         ...(signal ? { signal } : {}),
       });
     return http.postFormWithProgress<ImportResponse>(
@@ -132,6 +139,10 @@ export function createHttpExchange(http: Http): ExchangeApi {
             : await send(projectId, source, options, { previewToken, jobId: id }, signal);
         job = response.job;
       } catch (error) {
+        if (error instanceof ApiError && error.code === 'folder_changed') {
+          await http.post(`${jobPath}/cancel`).catch(() => undefined);
+          throw error;
+        }
         // 응답이 끊겨도 등록은 끝났을 수 있다. 다시 등록하지 않고 같은 작업 번호로 결과를 조회한다.
         if (
           error instanceof ApiError &&
@@ -272,9 +283,10 @@ export function createHttpSite(
         },
         body: JSON.stringify({ name, outputName }),
       }),
-    confirmServerFolder: (id, revision) =>
+    confirmServerFolder: (id, revision, directory) =>
       http.json<RegisteredFolder>(
-        `/server/inspection-folders/${encodeURIComponent(id)}/confirm-output`,
+        `/server/inspection-folders/${encodeURIComponent(id)}/confirm-output` +
+          (directory === undefined ? '' : `?expectedDirectory=${encodeURIComponent(directory)}`),
         {
           method: 'POST',
           headers: { ...(revision != null && { 'X-Modu-Folder-Revision': revision }) },

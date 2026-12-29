@@ -22,6 +22,7 @@ from backend.api.v2 import (
     decision_records, designation, field_evidence, inspection, line_flights, line_inference, line_keys, line_stops, model_manifests,
     operations_status, store,
 )
+from backend.tests import drift_seed
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import decide, goodbad, model_pass, stand_in, terminal, upload
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import (  # noqa: F401  (fixtures)
@@ -318,11 +319,11 @@ def drift_reaches_the_hold(monkeypatch, project):
     from backend.api.v2 import drift_watch
 
     with store.transaction(project) as state:
-        state[drift_watch.REFERENCE] = dict(modelId="model", builtAt="2026-12-01T00:00:00+00:00")
-    changed = dict(photos=drift_watch.WINDOW, level=2, unscored=0, measures=[dict(
+        state[drift_watch.REFERENCE] = drift_seed.baseline("model")
+    changed = dict(input=drift_watch.RUN, name=None, latest=drift_watch.now_iso(), photos=drift_watch.WINDOW, level=2, unscored=0, measures=[dict(
         key="brightness", level=2, n=drift_watch.WINDOW, m=200, value=.6, outside=120, direction="up")])
-    monkeypatch.setattr(drift_watch, "evaluate", lambda project, state: (
-        "model", state[drift_watch.REFERENCE], changed, []))
+    monkeypatch.setattr(drift_watch, "evaluate_inputs", lambda project, state: (
+        "model", state[drift_watch.REFERENCE], {drift_watch.RUN: changed}))
     return lambda: drift_watch.tick(store.v2_dir(project), force=True)
 
 

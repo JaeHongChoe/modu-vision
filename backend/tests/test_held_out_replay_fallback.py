@@ -46,7 +46,8 @@ def _break(entry, reason):
         rows[1]["prediction"] = "NG"
         return len(rows)
     if reason == "fixed_results_mismatch":
-        entry["frozenResults"] = dict(classified(CLASSES, [[0, 3], [0, 1]]), modelId=MODEL)
+        entry["frozenResults"] = dict(classified(CLASSES, [[0, 3], [0, 1]]), modelId=MODEL,
+                                       **{evaluation_orientation.READ: True})
         return len(rows)
     assert reason == "used_for_selection"
     evaluation["usedForSelection"] = True

@@ -15,7 +15,7 @@ from backend.engine.segmentation_geometry import components, run_mask
 REGION_MATCH_IOU = 0.1
 
 
-def compare(truth, pred, classes, confidence):
+def compare(truth, pred, classes, confidence, *, correspondence=None):
     t, targets = components(truth, classes)
     p, regions = components(pred, classes, confidence)
     both = (p > 0) & (t > 0) & (pred == truth)
@@ -31,11 +31,13 @@ def compare(truth, pred, classes, confidence):
         iou = n / (targets[i]["area"] + regions[j]["area"] - n)
         if iou >= REGION_MATCH_IOU:
             candidates.append((iou, i, j))
-    hits, used = set(), set()
+    hits, used = set(), {}
     for _, i, j in sorted(candidates, reverse=True):
         if i not in hits and j not in used:
             hits.add(i)
-            used.add(j)
+            used[j] = i
+    if correspondence is not None:
+        correspondence.update(targets=targets, regions=regions, matches=used, componentIds=p)
     missed = [r for i, r in enumerate(targets) if i not in hits]
     false = [r for j, r in enumerate(regions) if j not in used]
     counts = {}

@@ -1,3 +1,4 @@
+import { own } from './own';
 /**
  * 영역 분할 결과의 순수 계산. 서버(backend/engine/segmentation_runtime.py, api/v2/verdict.py)의 규칙을 그대로 따른다.
  * 판정: 영역의 최대 확률 score가 기준 이상이면 불합격, max(0.30, 기준−0.20) 이상이면 재검, 그 밖에는 합격이다.
@@ -166,12 +167,16 @@ export interface SegmentationGroup {
   items: SegmentationPhoto[];
 }
 
+/** 지금 쓰는 판정 기준에서 찾지 못한 정답 영역 수 (countedAt이 다시 센 수). 학습 때의 목록보다 많을 수 있다. */
+export const missedAreas = (p: SegmentationPhoto): number =>
+  Object.values(p.perClass).reduce((n, c) => n + c.missed, 0);
+
 /** 놓친 불량(기준으로는 합격인 불량) → 재검 → 과검출 → 영역을 놓친 사진 → 맞게 판정한 사진 */
 export function groupKind(p: SegmentationPhoto): SegmentationGroupKind {
   if (p.defective && p.verdictAtThreshold === 'OK') return 'missed';
   if (p.verdict === 'REVIEW') return 'review';
   if (p.verdict === 'NG' && !p.defective) return 'falseAlarm';
-  if (p.defective && p.missedRegions.length > 0) return 'missedRegions';
+  if (p.defective && missedAreas(p) > 0) return 'missedRegions';
   return 'correct';
 }
 
@@ -248,7 +253,7 @@ export function countedAt(facts: SegmentationResults, threshold: number): Segmen
   const split = photos.some((p) => p.split === 'test') ? 'test' : 'val';
   const shown = photos.filter((p) => p.split === split);
   const total = (cls: string, key: 'found' | 'missed') =>
-    shown.reduce((n, p) => n + (p.perClass[cls]?.[key] ?? 0), 0);
+    shown.reduce((n, p) => n + (own(p.perClass, cls)?.[key] ?? 0), 0);
   return {
     ...facts,
     threshold,

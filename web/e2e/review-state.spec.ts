@@ -390,7 +390,7 @@ test('운영 현황은 업데이트하면서 재검으로 되돌린 이어받은
     .locator('.warn')
     .filter({ hasText: '이어받은 판정 일부를 재검으로 되돌렸습니다' });
   await expect(notice).toContainText('이어받은 판정 3건을 재검으로 되돌렸습니다');
-  await expect(notice).toContainText('검사 목록에서 해당 사진을 다시 판정하십시오.');
+  await expect(notice).toContainText('해당 사진을 다시 판정하십시오.');
   await expect(notice.getByRole('link', { name: '검사 목록 보기' })).toHaveAttribute(
     'href',
     '/p/recent-screw/operate/inspect',

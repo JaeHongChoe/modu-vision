@@ -139,6 +139,7 @@ class UpgradeOverride(BaseModel):
 
 
 class UpgradeReferenceChange(BaseModel):
+    expectedRunId: str | None = None
     model_config = ConfigDict(extra="forbid")
     runId: str | None = Field(default=None, pattern="^[a-f0-9]{32}$")
 
@@ -256,11 +257,10 @@ def approve_upgrade_comparison(report_id: str, body: UpgradeOverride, request: R
     root, actor = data_root(request), request.state.team_actor
     with _pinning:
         try:
-            found = comparison.approve(root, report_id, actor["username"], body.reason)
+            accounts = getattr(request.state, "team_accounts", None) or request.app.state.team_accounts
+            comparison.approve(root, report_id, actor["username"], body.reason, accounts=accounts, actor=actor["id"])
         except ValueError as exc:
             raise ApiV2Error(409, "upgrade_comparison_not_approvable", str(exc)) from exc
-    accounts = getattr(request.state, "team_accounts", None) or request.app.state.team_accounts
-    comparison.audit(accounts, actor["id"], found)
     return overview(request)
 
 
@@ -281,6 +281,10 @@ def set_upgrade_reference(project_id: str, body: UpgradeReferenceChange, request
     actor = (getattr(request.state, "team_actor", None) or {}).get("username") or "process-token"
     with _pinning:
         pins = comparison.references(root)
+        current = pins.get(project_id, {}).get("runId")
+        if "expectedRunId" in body.model_fields_set and body.expectedRunId != current:
+            raise ApiV2Error(409, "upgrade_reference_changed", "기준 자료가 바뀌었으므로 고정한 검사를 다시 확인하십시오.",
+                             details=dict(runId=current))
         if body.runId is None:
             pins.pop(project_id, None)
         else:

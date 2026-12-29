@@ -3,10 +3,11 @@
 import json
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from pathlib import Path
 
 from . import record_wait
-from . import duplicate_labels, legacy_inputs, review_claims, store
+from . import duplicate_labels, legacy_inputs, read_form, review_claims, store
 
 PIXELS = "json_extract(body,'$.pixelSha256')"
 
@@ -65,10 +66,16 @@ def next_revision(db, body):
     return body[REVISION]
 
 
+def created(db):
+    """Whether the catalogue has its row in ``meta``. The creating transaction writes it last, so a file without it (just
+    opened, or left by an interrupted start of an earlier version) is not a catalogue yet."""
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone()
+                and db.execute("SELECT 1 FROM meta").fetchone())
+
+
 def complete(db):
     """Whether every table exists and the first row is in. `pending_jobs` is the last thing SCHEMA creates."""
-    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='pending_jobs'").fetchone()
-                and db.execute("SELECT 1 FROM meta").fetchone())
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='pending_jobs'").fetchone() and created(db))
 
 
 WAIT_SECONDS = 30
@@ -106,54 +113,85 @@ def create(db, project):
     Such a catalogue is completed here, and one from before the revision triggers gets them. An existing first row
     is never replaced.
     """
-    def done():
-        return complete(db) and db.execute("SELECT 1 FROM sqlite_master WHERE name='meta_revision' AND instr(sql,'photoLabels')").fetchone()
-
     def fill():
         replace(db, project, store.read_legacy(project), first=True)
 
-    upgrade(db, done, fill, SCHEMA + REVISION_SCHEMA)
+    upgrade(db, lambda: complete(db) and counts_writes(db), fill, SCHEMA + REVISION_SCHEMA)
     # Include projects that never receive another import. Use the same short lock waits as for the tables.
-    upgrade(db, lambda: db.execute("SELECT 1 FROM sqlite_master WHERE name='photo_pixels'").fetchone(),
-            lambda: db.execute(f"CREATE INDEX IF NOT EXISTS photo_pixels ON photos({PIXELS})"))
+    upgrade(db, lambda: has_pixels(db), lambda: db.execute(f"CREATE INDEX IF NOT EXISTS photo_pixels ON photos({PIXELS})"))
 
 
 @contextmanager
 def preview_connection(project):
-    """Use a read-only catalogue, with missing work tables local to this connection."""
+    """The stored catalogue as it is, read-only, with missing work tables local to this connection. What a card or a
+    tool result states is read through ``connection``, which also gives an older catalogue its current shape. One that
+    nobody has finished is refused here: read as it is, it would be a project without photos."""
+    with _stored(project) as db:
+        if not complete(db):
+            raise store.ApiV2Error(409, "catalog_unavailable", "사진 목록을 다시 확인하십시오.")
+        yield db
+
+
+@contextmanager
+def _stored(project):
     from . import photo_tags, photo_work
     path = store.v2_dir(project) / "catalog.sqlite"
-    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro" if path.exists() else ":memory:", uri=True)
+    db = sqlite3.connect(read_form.uri(path) if path.exists() else ":memory:", uri=True, factory=read_form.Reading)
     try:
+        if not path.exists():
+            db.executescript(SCHEMA)
+            store.register_search(db)
+            replace(db, project, store.read_legacy(project), first=True)
+            db.commit()
         store.register_search(db)
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if not complete(db):
-            if path.exists():
-                raise store.ApiV2Error(409, "catalog_unavailable", "사진 목록을 다시 확인하십시오.")
-            db.executescript(SCHEMA)
-            replace(db, project, store.read_legacy(project), first=True)
         for sql in (photo_tags.SCHEMA + photo_work.SCHEMA + photo_tags.ASSIGN_SCHEMA).split(";"):
             statement = sql.strip()
             if statement.startswith("CREATE TABLE") and statement.split("(")[0].split()[-1] not in tables:
                 db.execute(statement.replace("CREATE TABLE", "CREATE TEMP TABLE", 1))
-        yield db
+        db.commit()
+        yield db.seal()
     finally:
         db.close()
 
 
 @contextmanager
+def arranged_connection(project):
+    """The catalogue as the next write will find it. An older one is brought to its current shape, and the splits that
+    an import left open are arranged, in a private copy. One that nobody has finished is finished there from the
+    earlier records, as the next write will do. A card states and binds that, and the file stays as it was."""
+    with _stored(project) as db:
+        if repaired(db, project) and not metadata(db)[0].get("partitionsPending"):
+            yield db
+            return
+        with closing(sqlite3.connect("", uri=True, factory=read_form.Reading)) as copy:
+            db.backup(copy)
+            copy.directory = store.v2_dir(project)   # the project it is a copy of (``metadata``)
+            store.register_search(copy)
+            for name, sql in db.execute("SELECT name,sql FROM sqlite_temp_master WHERE type='table'").fetchall():
+                copy.execute(sql)   # the missing work tables are temporary and empty, and are not in the backup
+            repair(copy, project)
+            arrange(copy, project)
+            copy.commit()
+            yield copy.seal()
+
+
+def arrange(db, project):
+    """Finish the splits of an import inside the caller's transaction, before it selects or freezes photos by them."""
+    state, _ = metadata(db)
+    if state.get("partitionsPending"):
+        finish_partitions(db, project, state)
+
+
+@contextmanager
 def connection(project):
-    from .approval_revision import previewing
-    if previewing.get():
-        with preview_connection(project) as db:
+    if read_form.active():
+        with arranged_connection(project) as db:
             yield db
         return
     db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=record_wait.seconds(store.v2_dir(project), WAIT_SECONDS))
     try:
-        create(db, project)
-        legacy_inputs.ensure_index(db, project)
-        if project.get("task") == "detection":
-            ensure_reviewed_boxes(db)
+        repair(db, project)
         store.register_search(db)
         try:
             yield db
@@ -166,13 +204,35 @@ def connection(project):
         db.close()
 
 
+def repair(db, project):
+    """Bring a catalogue to the shape that this version reads: made whole first, then each later step of its own."""
+    create(db, project)
+    legacy_inputs.ensure_index(db, project)
+    if project.get("task") == "detection":
+        ensure_reviewed_boxes(db)
+
+
+def counts_writes(db):
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='meta_revision' AND instr(sql,'photoLabels')").fetchone())
+
+
+def has_pixels(db):
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='photo_pixels'").fetchone())
+
+
+def repaired(db, project):
+    return (complete(db) and counts_writes(db) and has_pixels(db) and legacy_inputs.indexed(db)
+            and not (project.get("task") == "detection" and needs_recount(db)))
+
+
+def needs_recount(db):
+    return db.execute("""SELECT 1 FROM meta WHERE json_type(counts, '$.reviewedBoxesPerClass') IS NULL
+                          AND json_type(counts, '$.boxesPerClass') = 'object'""").fetchone()
+
+
 def ensure_reviewed_boxes(db):
     """Repair earlier imports that counted unreviewed boxes toward training."""
     from .detection import readiness_counts
-
-    def needs_recount():
-        return db.execute("""SELECT 1 FROM meta WHERE json_type(counts, '$.reviewedBoxesPerClass') IS NULL
-                              AND json_type(counts, '$.boxesPerClass') = 'object'""").fetchone()
 
     def recount():
         counts = json.loads(db.execute("SELECT counts FROM meta").fetchone()[0])
@@ -187,7 +247,7 @@ def ensure_reviewed_boxes(db):
         counts.update(readiness_counts(counts["reviewed"], reviewed))
         db.execute("UPDATE meta SET counts=?", (json.dumps(counts),))
 
-    upgrade(db, lambda: not needs_recount(), recount)
+    upgrade(db, lambda: not needs_recount(db), recount)
 
 
 def insert_photos(db, photos):
@@ -265,8 +325,10 @@ def _stamp_labels(db, state, counts):
 
 def write_metadata(db, project, state, *, first=False):
     """``first``: the catalogue of a project of an earlier version is made. Its good label is looked at by ``designation.migrate``."""
+    from . import pass_holds
     from .routes import _counts, _duplicates
 
+    held = None if first else pass_holds.before(project, db, state)
     if not first:
         # Every write of the photos passes here. One that takes the last photo from a good label which is in no list (a photo
         # folder that is read again) ends the role as well.
@@ -279,6 +341,7 @@ def write_metadata(db, project, state, *, first=False):
         from . import model_manifests
         model_manifests.compare_inputs(project, state, db)
     counts = _counts(state, project)
+    pass_holds.refuse(project, held, state, counts)
     bins = {}
     for photo in state["photos"].values():
         if photo.get("split") and photo["label"]:
@@ -297,9 +360,14 @@ def write_metadata(db, project, state, *, first=False):
 def metadata(db):
     raw, counts = db.execute("SELECT body,counts FROM meta").fetchone()
     from .access import DEFAULT_ROLE
-    state = json.loads(raw)
+    body = json.loads(raw)
+    if not isinstance(body, dict):
+        raise ValueError("the project's settings are no object")   # an empty list would read as settings without any entry
+    state = store.State(body)
     if isinstance(state.get("reviewResults"), dict):
         state["reviewResults"] = review_claims.Answers(state["reviewResults"])
+    file = next((row[2] for row in db.execute("PRAGMA database_list").fetchall() if row[1] == "main"), "")
+    state.directory = getattr(db, "directory", None) or (Path(file).parent if file else None)
     review_claims.reconcile_label_claims(db, state)
     state.setdefault("teamDefaultRole", DEFAULT_ROLE)
     counts = json.loads(counts)
@@ -332,10 +400,14 @@ def segmentation_roles(db):
 
 def records(db, table, where=""):
     payload = "json_set(body,'$.split',split)" if table == "photos" else "body"
-    return {
+    rows = {
         pid: json.loads(body)
         for pid, body in db.execute(f"SELECT id,{payload} FROM {table} {where}")
     }
+    if table == "jobs":
+        for jid, entry in rows.items():
+            read_form.as_recorded(jid, entry)
+    return rows
 
 
 def finished_trainings(db):
@@ -352,8 +424,7 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
 
     with store.project_lock(project), connection(project) as db:
         state, counts = metadata(db)
-        from .approval_revision import previewing
-        if state.get("partitionsPending") and not previewing.get():
+        if state.get("partitionsPending"):
             finish_partitions(db, project, state)
             _, counts = metadata(db)
         counts.pop("_label_splits", None)

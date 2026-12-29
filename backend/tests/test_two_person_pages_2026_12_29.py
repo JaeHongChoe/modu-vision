@@ -3,10 +3,10 @@ import pytest
 
 from backend.api.v2 import review_queue, store
 from backend.tests.test_api_v2 import create, server  # noqa: F401  (fixture)
-from backend.tests.test_crosscheck_verdict import project_of
+from backend.tests.test_crosscheck_verdict import decide, project_of
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_one_verdict_at_every_exit import (  # noqa: F401  (fixture)
-    Case, _change, passed_again, percent, rejected_elsewhere, shift,
+    SAMPLES, Case, _change, passed_again, percent, rejected_elsewhere, shift,
 )
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
@@ -130,6 +130,30 @@ def test_who_gives_an_independent_opinion_is_not_told_of_it(reviewers, monkeypat
     assert manager["rejectElsewhere"]["photoName"] == "copy.png"
     assert "rejectElsewhere" not in inspector or inspector["rejectElsewhere"] is None
     assert inspector["reasonCode"] == manager["reasonCode"] == "conflicting_decisions"   # today's sentence
+
+
+@pytest.mark.parametrize("passed_by_one", (False, True))
+def test_a_photo_of_the_blind_sample_says_no_more_than_one_that_only_waits(passed_by_one, reviewers, monkeypatch):  # noqa: F811
+    """The same picture is rejected elsewhere. The one who still owes an answer cannot tell from it which photo was drawn."""
+    def drawn(name):
+        return SAMPLES["a photo of the blind sample"](name)
+
+    def waits(name):
+        said = drawn(name)
+        return dict(said, reason="low_confidence", fieldAssignment=dict(said["fieldAssignment"], stream="held", reason="low_confidence"))
+
+    case, runs = Case(reviewers, monkeypatch), []
+    percent(case.api, case.base, 100)
+    for answer in (drawn, waits):
+        case.automatic(answer)
+        runs.append(case.run)
+        if passed_by_one:
+            decide(case.api, case.run, case.summary, 1, "OK", 0, visibleMs=600).raise_for_status()
+    rejected_elsewhere(case)   # both have this picture
+    sample, other = (_first(case.other, run) for run in runs)
+    assert not sample.keys() - other.keys(), sorted(sample.keys() - other.keys())
+    about = ("rejectElsewhere", "returnedFor", "recordedVerdict", "handoutStop", "decision", "verdict", "needsReview", "secondCheck")
+    assert {key: sample.get(key) for key in about} == {key: other.get(key) for key in about}
 
 
 # ---------------------------------------------------------------- what the list had to leave out

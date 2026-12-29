@@ -143,7 +143,10 @@ function AngleEditor({
   if (!r) return null;
   const parsed = parseAngle(text);
   const apply = () => {
-    if (parsed !== null && parsed !== r.angle) onChange(setBoxAngle(box, parsed, size));
+    if (parsed === null) return;
+    const next = setBoxAngle(box, parsed, size);
+    setText(String(next.rotated?.angle ?? r.angle));
+    if (parsed !== r.angle) onChange(next);
   };
   const directed = r.direction !== undefined && r.direction !== null;
   return (

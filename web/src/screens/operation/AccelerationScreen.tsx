@@ -163,12 +163,14 @@ function Body({
           <div role="status" aria-live="polite" className="stack">
             <h2 className="h3">{X.running.title(runtimeName(view.running.runtime))}</h2>
             <ProgressBar
-              value={view.running.total ? (view.running.done ?? 0) / view.running.total : 0}
-              label={X.running.progress(view.running.done ?? 0, view.running.total ?? 0)}
+              value={
+                view.running.total && view.running.done != null
+                  ? view.running.done / view.running.total
+                  : null
+              }
+              label={X.running.progress(view.running.done, view.running.total)}
             />
-            <p className="small">
-              {X.running.progress(view.running.done ?? 0, view.running.total ?? 0)}
-            </p>
+            <p className="small">{X.running.progress(view.running.done, view.running.total)}</p>
             <p className="small muted">{X.running.note}</p>
           </div>
           {canCheck && (

@@ -5,7 +5,8 @@ photo of a project, so they ask here, of the ledger alone, and ALL OF THEM HERE:
 the overview, 오늘, the work list, the search and the trends. The three conditions, in the order in which ``CONDITIONS`` names them:
 
 - a reject that nobody can link to its photo (``mes.unlinked_words``): it holds every pass of the project;
-- the watch over changes (``drift_watch.overlaps``): it holds the passes the model gave;
+- the watch over changes (``pass_stops._change_watch``): it holds the passes the model gave, by what their photos' arrival
+  kept (``drift_watch.intake``). A record that kept nothing of it is no pass;
 - what people say of the same picture elsewhere (``carried.standing``): a reject, a dispute, a reject in an inspection that was
   deleted. It holds the model's passes and a person's own, also one given after that reject.
 
@@ -16,14 +17,16 @@ The passes the model gave are named by ``trend_waiting`` (``PASSED``). While tha
 counted as before; the photos themselves say re-check all the same."""
 from collections import defaultdict
 from contextlib import nullcontext
-from datetime import datetime
 from functools import cached_property
 import json
 from typing import NamedTuple
 
-from . import carried, decision_records, drift_watch, field_evidence, inspection, opinions, pass_stops, record_recovery, review_claims, store, verdicts, waiting_records
+from . import carried, decision_records, inspection, opinions, pass_stops, record_recovery, review_claims, store, verdicts, waiting_records
 
 MODEL = f"w.kind={waiting_records.PASSED} and w.id not in (select id from mes.trend_lookup where dirty=1)"
+
+
+UNINDEXED = 2000   # so many records that were written past the index are read by one question
 
 
 class Hold(NamedTuple):
@@ -38,7 +41,7 @@ class Held:
 
     def __init__(self, project=None, state=None, db=None):
         self.project, self.persons, self.rejected = project, {}, {}
-        self.drift, self.unlinked, self.exempt, self.ready = [], False, "", False
+        self.watch, self.closed, self.unlinked, self.exempt, self.ready = None, {}, False, "", False
         if db is None or not db.execute("select 1 from mes.sqlite_master where name='photo_decisions'").fetchone():
             return
         state = state or {}
@@ -48,7 +51,9 @@ class Held:
             photos = {f"{run}-{pid}" for run, pid in pass_stops.unlinked_holds(db, self.deleted)}
             self.unlinked = bool(photos)
             self.exempt = photos.pop() if len(photos) == 1 else ""   # it says nothing against itself
-        self.drift = _drift(state)
+        self.watch = _Watch(project, state)
+        if self.ready:
+            self.closed = self.watch.keys(db)
         self._by_picture(db, state)
         if self.unlinked:
             self.persons.update((identifier, Hold(record_recovery.UNLINKED, frozenset())) for identifier, in db.execute(
@@ -109,20 +114,29 @@ class Held:
                 words[pixels] = against(pixels, (run, int(pid)), False)
             if words[pixels]:
                 self.rejected[identifier] = Hold(words[pixels][0])
+        # A record that was written past the index says it itself, until the background has read it again.
+        for identifier, body in db.execute("""select d.id,d.body from mes.trend_lookup l cross join mes.decisions d on d.id=l.id
+                                              where l.dirty=1 limit ?""", (UNINDEXED,)).fetchall():
+            row, (run, _, pid) = record_recovery.readable(body), identifier.rpartition("-")
+            if row is None or row.get("trial") or run in self.deleted or not pid.isdecimal() or not _models_own(row):
+                continue
+            reason = self.record(row) or row.get("pixels") and (against(row["pixels"], (run, int(pid)), False) or [None])[0]
+            if reason:
+                self.rejected[identifier] = Hold(reason)
 
     def model(self, where="1", args=(), *, few=False):
         """``(query, arguments)`` for the model's passes that are held together: ``id`` and ``reason``. ``where``: about ``w``, the
         rows of ``trend_waiting``. ``few``: it names few of them, so they are found by their identifiers."""
-        if not self.ready or not (self.unlinked or self.drift):
+        if not self.together:
             return "select null as id,null as reason where 0", ()
-        if self.unlinked:
-            return (f"select w.id,'{record_recovery.UNLINKED}' as reason from mes.trend_waiting w where {MODEL} and w.id is not ? and {where}",
-                    (self.exempt, *args))
-        column = "+w.basis" if few else "w.basis"
-        whose = " or ".join(f"{column}=?" if until is None else f"{column}=? and cast(w.at as real)<=?" for _, until in self.drift)
-        said = [value for pair in self.drift for value in pair if value is not None]
-        return (f"select w.id,'{field_evidence.DRIFT_HOLD}' as reason from mes.trend_waiting w where {MODEL} and ({whose}) and {where}",
-                (*said, *args))
+        column = "+w.basis" if few or self.unlinked else "w.basis"
+        whose, said = f"{column} in ({','.join('?' * len(self.closed))})", list(self.closed)
+        reason = f"case w.basis{' when ? then ?' * len(self.closed)} end" if self.closed else "null"
+        named = [value for pair in self.closed.items() for value in pair]
+        if self.unlinked:   # it holds every pass but the one it may be about
+            whose, said = f"(w.id is not ? or {whose})", [self.exempt, *said]
+            reason, named = f"case when w.id is not ? then '{record_recovery.UNLINKED}' else {reason} end", [self.exempt, *named]
+        return f"select w.id,{reason} as reason from mes.trend_waiting w where {MODEL} and {whose} and {where}", (*named, *said, *args)
 
     def table(self, db):
         """All the passes of the model that are held, in ``temp.held_models`` of this connection, for a query over many records."""
@@ -135,22 +149,20 @@ class Held:
     @property
     def together(self):
         """Is there a hold over many of the model's passes at once?"""
-        return self.ready and bool(self.unlinked or self.drift)
+        return self.ready and bool(self.unlinked or self.closed)
 
-    def photo(self, identifier, model, received):
-        """The reason for this pass of the model, whose record is at hand. None: nothing here holds it."""
+    def photo(self, identifier, model, known, intake):
+        """The reason for this pass of the model, whose record is at hand (``known``: it keeps what it was judged by). None:
+        nothing here holds it."""
         if self.unlinked and identifier != self.exempt:
             return record_recovery.UNLINKED
-        if any(name == model and (until is None or received is not None and received <= until) for name, until in self.drift):
-            return field_evidence.DRIFT_HOLD
+        if self.watch and (reason := self.watch.reason(model, known, intake)):
+            return reason
         return self.rejected[identifier].reason if identifier in self.rejected else None
 
     def record(self, row):
         """``photo`` for a stored record that says pass: only a pass the model gave alone is asked about."""
-        if (row.get("source") not in ("run", "watch") or row.get("sorting") or row.get("humanVerdict") is not None
-                or row.get("decisionSourceRun") is not None or row.get("carriedDecision") is not None):
-            return None
-        return self.photo(row.get("decisionId"), row.get("modelId"), (row.get("passBasis") or {}).get("receivedAt"))
+        return None if not _models_own(row) else self.photo(row.get("decisionId"), row.get("modelId"), isinstance(row.get("passBasis"), dict), row.get("intake"))
 
     def of(self, run, *, ledger=None):
         """``{photo: Hold}`` of one inspection."""
@@ -171,21 +183,42 @@ class Held:
 
     def settings(self, state):
         """``state`` for a sum that asks ``decision_records.held_by_answer`` of the passes people gave."""
-        return dict(state, **{review_claims.HELD_PASSES: {key: hold.reason for key, hold in self.persons.items()}}) if self.persons else state
+        return store.copied(state, **{review_claims.HELD_PASSES: {key: hold.reason for key, hold in self.persons.items()}}) if self.persons else state
 
 
-def _drift(state):
-    """``[model, until]``: whose passes the watch over changes holds, of photos that arrived until then (None: all of them), as
-    ``drift_watch.overlaps`` says it of one photo."""
-    until = {}
-    for event in drift_watch.history(state):
-        if event.get("event") in ("released", "designation_cleared") and event.get("modelId"):
-            at = datetime.fromisoformat(event["at"]).timestamp()
-            until[event["modelId"]] = max(at, until.get(event["modelId"], at))
-    hold = state.get(drift_watch.HOLD)
-    if isinstance(hold, dict) and hold.get("modelId"):
-        until[hold["modelId"]] = None
-    return [[model, at] for model, at in until.items()]
+def _models_own(row):
+    """Of a record that is no trial: does the pass rest on the model alone (``waiting_records.MODELS_OWN``)?"""
+    return (row.get("verdict") in ("합격", "OK") and row.get("source") in ("run", "watch") and not row.get("sorting")
+            and all(row.get(key) is None for key in ("humanVerdict", "decisionSourceRun", "carriedDecision")))
+
+
+class _Watch:
+    """The watch over changes, asked once for all the passes whose photos came in alike (``waiting_records.arrival``)."""
+
+    def __init__(self, project, state):
+        # Without a connection of the caller: a record can be asked about after it is closed.
+        self.stops, self.said = pass_stops.Stops(project, state, None), {}
+
+    def reason(self, model, known, intake):
+        text = waiting_records.arrival(model, known, intake)
+        if text not in self.said:
+            model, intake = json.loads(text)
+            self.said[text] = self.stops._asked(pass_stops._change_watch, self.stops,
+                                                pass_stops.Pass(pass_stops.PHOTO, pass_stops.OWN, model, intake=intake))
+        return self.said[text]
+
+    def keys(self, db):
+        """``{basis: reason}`` of the rows of ``trend_waiting`` that it holds. One record says for all of a basis what was read
+        when its photo came in: the index leads from one basis to the next, whatever the number of the records."""
+        found, last = {}, ""
+        while row := db.execute(f"""select basis from mes.trend_waiting where kind={waiting_records.PASSED} and basis>?
+                                    order by basis limit 1""", (last,)).fetchone():
+            last, = row
+            example = db.execute(f"""select {waiting_records.ARRIVAL} from mes.trend_waiting w cross join mes.decisions d on d.id=w.id
+                                     where w.basis=? and {MODEL} limit 1""", (last,)).fetchone()
+            if example and (reason := self.reason(*waiting_records.arrived(example[0]))):
+                found[last] = reason
+        return found
 
 
 def name_words(db, project, jid, items, blind, *, ledger=None):
@@ -271,7 +304,8 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
                 first, after = record_recovery.keys(run)
                 query, args = held.model("w.id>=? and w.id<? and w.id not in (select value from json_each(?))",
                                          (first, after, json.dumps(list(without))), few=True)
-                least, reason, number = db.execute(f"select min(id),min(reason),count(*) from ({query})", args).fetchone()
+                # The reason of that very row: SQLite takes the other columns from the row of the only min().
+                least, reason, number = db.execute(f"select min(id),reason,count(*) from ({query})", args).fetchone()
                 if number:
                     runs[run] = [least, reason, number]
         for identifier in alone:

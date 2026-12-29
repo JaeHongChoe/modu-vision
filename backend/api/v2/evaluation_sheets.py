@@ -41,25 +41,29 @@ import heapq
 import json
 import os
 import re
+import sqlite3
+import tempfile
 import threading
 import time
 import uuid
 from collections import OrderedDict
+from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
+from itertools import chain
 from statistics import median
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
-from . import (access, decision_records, field_evidence, inspection_region, restored_state, review_counts, routes, store,
-               unnumbered_parts)
+from . import (access, decision_records, evaluation_jobs, field_evidence, inspection_region, restored_state, review_counts,
+               routes, sheet_changes, sheet_workspace, store, unnumbered_parts)
 from .errors import ApiV2Error, not_found
 from .evaluation_records import (OPEN, REVIEW, criterion_of, instant, judged, mark_risks, numbered, read_records,
-                                 recorded_pass, regions_of, group_of, units_of)
+                                 recorded_pass, regions_of, group_of, unit_lookup, sheet_revision)
 from .reports import ReportStatus, submit as submit_report
 from .sequential_gate import needed, upper95
 
@@ -257,6 +261,8 @@ class SheetInputs(BaseModel):
     """Everything the conclusion depends on besides the records, each with the time of its last change, so that a value
     that was changed and changed back is not the same. The save sends back the ones the person was looking at."""
     model_config = ConfigDict(extra="forbid")
+    previewId: str | None = None
+    """Opaque reference to the frozen rows. Older sheets have no preview reference."""
     modelId: str
     criterion: str
     fixedAt: str
@@ -273,6 +279,7 @@ class SheetInputs(BaseModel):
 
 
 class SheetFigures(BaseModel):
+    countedAt: str | None = None
     basis: SheetBasis
     selection: SheetSelection
     inputsVerified: bool
@@ -482,15 +489,21 @@ def fixed_at(state, model, criterion, records, now):
     candidates = criterion_events(state, model)
     designated = any(what == "designation" for _, what in candidates)
     role = state.get("normalRevision", 0)
+    latest = max(candidates, key=lambda entry: entry[0], default=None)
+    earliest = None
     for item in records:
+        if not latest and (earliest is None or item["arrived"] < earliest):
+            earliest = item["arrived"]
+        if latest and latest[0] >= item["moment"]:
+            continue
         if item["criterion"] is not None and item["criterion"] != criterion:
-            candidates.append((item["moment"], "criterion_change"))
+            latest = item["moment"], "criterion_change"
         elif item.get("normalRevision") not in (None, role):
-            candidates.append((item["moment"], "normal_label"))  # changed since, before the setting recorded a time
-    if not candidates:
-        earliest = min((item["arrived"] for item in records), default=instant(criterion["modelCreatedAt"]) or now)
-        candidates = [(earliest - timedelta(microseconds=1), "unknown")]
-    return *max(candidates, key=lambda entry: entry[0]), designated
+            latest = item["moment"], "normal_label"  # changed since, before the setting recorded a time
+    if not latest:
+        earliest = earliest or instant(criterion["modelCreatedAt"]) or now
+        latest = earliest - timedelta(microseconds=1), "unknown"
+    return *latest, designated
 
 
 def _choices(db, model, lower):
@@ -553,14 +566,22 @@ def _refuse_size(count):
                      details={"records": count, "maximum": MAX_RECORDS})
 
 
-def figures(project, state, first=None, last=None, *, now=None):
+IN_MEMORY = 4096
+
+
+def figures(project, state, first=None, last=None, *, now=None, progress=None, output=None, note_pixels=None, snapshot=None):
+    with sheet_workspace.workspace() as work:
+        return _figures(project, state, first, last, now, progress, output, work, note_pixels, snapshot)
+
+
+def _figures(project, state, first, last, now, progress, output, work, note_pixels, snapshot):
     """The sheet as the stored records support it now, one row per photo of the selection, and one row per photo outside
     its counts that holds it (a miss, an open risk, a record nobody can read, an earlier photo whose inspection cannot be
     opened) or that could not be judged again."""
     from . import display_names, drift_watch, evaluation_newness
     from .operation_time import zone_name
     now = now or datetime.now(timezone.utc)
-    model, criterion = current_basis(project, state)
+    model, criterion = (snapshot.model, snapshot.criterion) if snapshot else current_basis(project, state)
     hashes, groups, known = field_evidence.excluded_inputs(project, model)
     hashes = hashes | set(state.get("fieldHoldout") or {})
     directory = store.v2_dir(project)
@@ -568,30 +589,47 @@ def figures(project, state, first=None, last=None, *, now=None):
     with decision_records.connection(directory) as db:
         if _too_many(db, state, model, criterion, first, last, now):
             _refuse_size(MAX_RECORDS + 1)
-        links, unread = [], []
-        records = read_records(db, project, state, model, links, unread, criterion)
-    fixed, fixed_by, designated = fixed_at(state, model, criterion, records, now)
+        projection = None
+        if snapshot is not None:
+            now, projection = snapshot.scan(work, db, state, progress)
+        large = projection is not None or db.execute("select 1 from mes.decisions limit 1 offset ?", (IN_MEMORY,)).fetchone()
+        if large:
+            (fixed, fixed_by, designated, start, end, zone, chosen, skipped_count, outside_count, outside_waiting,
+             copies, compared, newness, picture, rows, tally, records, missed_records, unread) = (
+                sheet_workspace.project_records(work, db, project, state, model, criterion, first, last, now,
+                                                hashes, groups, progress, note_pixels, projection, snapshot))
+        else:
+            links, unread = [], []
+            records = read_records(db, project, state, model, links, unread, criterion, None, progress)
+    if not large:
+        fixed, fixed_by, designated = fixed_at(state, model, criterion, records, now)
+        start, end, zone = _bounds(first, last, fixed, now)
+        eligible = [item for item in records if item["arrived"] > fixed and not item.get("trial")]
+        seen = [item for item in records if item["arrived"] <= fixed or item.get("trial")]
+        # A record stamped after ``now`` by a wrong clock stays in: leaving it out could hide what holds the sheet.
+        inside = (lambda item: start <= item["arrived"] and (last is None or item["arrived"] < end))
+        chosen_all = [item for item in eligible if inside(item)]
+        skipped = [item for item in chosen_all if item.get("verdict") == "건너뜀"]
+        chosen = [item for item in chosen_all if item.get("verdict") != "건너뜀"]
+        if len(chosen) > MAX_RECORDS:
+            _refuse_size(len(chosen))
+
+        # What is known, over the whole ledger. The period plays no part in it.
+        copies, same, compared, newness = evaluation_newness.compare(
+            project, state, model, hashes, seen, [i for i in chosen if i["person"] == "NG"],
+            [i for i in eligible if not (inside(i) and i["person"] == "NG")], note_pixels)
+        picture = (lambda item: same.get(item.get("photoHash"), item.get("photoHash")) or item["decisionId"])
+        with decision_records.connection(directory) as db:
+            mark_risks(project["task"], records, criterion, picture, regions_of(db))
+        rows, tally = classify(chosen, seen, hashes, groups, copies, same, [*records, *links])
+
+        outside = [i for i in eligible if not inside(i) and i.get("verdict") != "건너뜀"]
+        skipped_count, outside_count = len(skipped), len(outside)
+        outside_waiting = sum(i["state"] in OPEN for i in outside)
+        missed_records = sum(i["miss"] for i in records)
+    if snapshot is not None:
+        require_unchanged(inputs_of(project, state, *current_basis(project, state), *snapshot.fixed), snapshot.expected)
     known = known and designated
-    start, end, zone = _bounds(first, last, fixed, now)
-    eligible = [item for item in records if item["arrived"] > fixed and not item.get("trial")]
-    seen = [item for item in records if item["arrived"] <= fixed or item.get("trial")]
-    # A record stamped after ``now`` by a wrong clock stays in: leaving it out could hide what holds the sheet.
-    inside = (lambda item: start <= item["arrived"] and (last is None or item["arrived"] < end))
-    chosen_all = [item for item in eligible if inside(item)]
-    skipped = [item for item in chosen_all if item.get("verdict") == "건너뜀"]
-    chosen = [item for item in chosen_all if item.get("verdict") != "건너뜀"]
-    if len(chosen) > MAX_RECORDS:
-        _refuse_size(len(chosen))
-
-    # What is known, over the whole ledger. The period plays no part in it.
-    copies, same, compared, newness = evaluation_newness.compare(
-        project, state, model, hashes, seen, [i for i in chosen if i["person"] == "NG"],
-        [i for i in eligible if not (inside(i) and i["person"] == "NG")])
-    picture = (lambda item: same.get(item.get("photoHash"), item.get("photoHash")) or item["decisionId"])
-    with decision_records.connection(directory) as db:
-        mark_risks(project["task"], records, criterion, picture, regions_of(db))
-    rows, tally = classify(chosen, seen, hashes, groups, copies, same, [*records, *links])
-
     for row in rows:
         row["compared"] = all(digest in compared for digest in row.pop("files"))
         if not row["numbered"]:
@@ -599,10 +637,10 @@ def figures(project, state, first=None, last=None, *, now=None):
     defects = [row for row in rows if row["category"] == "defect"]
     missed = {row["key"] for row in defects if row["passCandidate"]}
     undecided = {row["key"] for row in rows if row["category"] == "undetermined"}
-    others = {}
+    others = work.mapping() if large else {}
 
     def beside(kind, item):
-        return dict(kind=kind, name=item.get("name"), partId=item.get("partId"), time=item["arrived"].isoformat(),
+        return dict(kind=kind, name=item.get("name"), partId=item.get("partId"), time=item["arrived"] if large else item["arrived"].isoformat(),
                     decisionId=item["decisionId"], runId=item.get("runId"), rowId=item.get("rowId"))
 
     for kind in ("miss", "risk", "unanswered"):
@@ -650,7 +688,8 @@ def figures(project, state, first=None, last=None, *, now=None):
                 peakStart=datetime.fromtimestamp(peak_at, timezone.utc).isoformat() if peak_at else None,
                 observedHours=round(observed, 2) if observed is not None else None)
 
-    stop = field_evidence.model_stop(project, model, state) or drift_watch.held(state, model)
+    field_stop = snapshot.shared[sheet_changes.STOP] if snapshot else field_evidence.model_stop(project, model, state)
+    stop = field_stop or drift_watch.held(state, model)
     waiting = sum(row["waiting"] for row in rows)
     restore = restored_state.last(project, state)
     holds = []
@@ -682,12 +721,12 @@ def figures(project, state, first=None, last=None, *, now=None):
         hold("load_unobserved", observed < capacity.shiftHours)
         hold("load_over_limit", peak > capacity.reviewsPerShift, peak)
 
-    outside = [i for i in eligible if not inside(i) and i.get("verdict") != "건너뜀"]
     files = {i["photoHash"] for i in chosen if i.get("photoHash")}
     entry = store.job_entry(project, model)
     chosen_ids = sorted((i["decisionId"], i.get("photoHash") or "") for i in chosen)
     region = state.get(inspection_region.KEY)
     sheet = dict(
+        countedAt=now.isoformat(),
         basis=dict(modelId=model, modelName=display_names.model_reference(project, model, entry=entry, zone=zone),
                    modelNumber=display_names.model_number(model), modelCreatedAt=criterion["modelCreatedAt"],
                    criterion=dict({k: criterion[k] for k in ("passThreshold", "rejectThreshold", "normalLabel")},
@@ -695,28 +734,44 @@ def figures(project, state, first=None, last=None, *, now=None):
                                   regionRevision=inspection_region.current(state)["revision"] if region else None),
                    fixedAt=fixed.isoformat(), fixedBy=fixed_by),
         selection=dict(kind="period" if first else "all", firstDay=first, lastDay=last, start=start.isoformat(),
-                       end=end.isoformat(), timeZone=zone_name(zone), records=len(chosen), skipped=len(skipped),
-                       outsideRecords=len(outside),
-                       outsideUnconfirmed=sum(i["state"] in OPEN for i in outside),
+                       end=end.isoformat(), timeZone=zone_name(zone), records=len(chosen), skipped=skipped_count,
+                       outsideRecords=outside_count,
+                       outsideUnconfirmed=outside_waiting,
                        photoSet=hashlib.sha256(json.dumps(chosen_ids).encode()).hexdigest(),
                        lineRecords=sum(i.get("source") == "api" for i in chosen)),
         inputsVerified=known and not tally["unidentified"], statement=statement,
         newness=dict({k: newness[k] for k in ("knownPhotos", "knownWithPixels", "earlierPhotos", "earlierWithPixels")},
-                     compared=len(files & compared), notCompared=len(files - compared),
-                     copies=len(files & copies.keys())),
+                     compared=sum(f in compared for f in files), notCompared=sum(f not in compared for f in files),
+                     copies=sum(f in copies for f in files)),
         photos=dict(tally, total=len(rows), goodInDeletedRuns=good_in_deleted_runs(rows, chosen, picture, state)),
         misses=dict(defectiveParts=len(parts), missedParts=len(missed_parts),
                     defectivePhotos=tally["defect"], missedPhotos=len(missed),
                     numberedParts=len(numbered_parts), unnumberedPhotos=len(loose), allParts=len(every_part),
                     unnumberedCounted=bool(statement and loose), elsewhere=counts["miss"],
-                    missedRecords=sum(i["miss"] for i in records),
+                    missedRecords=missed_records,
                     unanswered=counts["unanswered"], risks=counts["risk"]),
         evidence=evidence, load=load, reviewTime=review_time(reviews, state), holds=holds,
         conclusion="hold" if holds else "expandable", waitingPhotos=waiting,
         inputs=inputs_of(project, state, model, criterion, fixed, fixed_by),
         restores=restored_state.gaps(state, restore, start))
-    return SheetFigures(**sheet), rows, sorted(
-        [*others.values(), *(beside("unopened", item) for item in gaps), *unread], key=lambda row: (row["kind"], row["time"] or "", row["decisionId"]))
+    appendix = work.ordered(chain(others.values(), (beside("unopened", item) for item in gaps), unread))
+    if output is None:
+        return SheetFigures(**sheet), rows, [json.loads(body) for body in appendix]
+    # Keep only the figures in memory. Saving streams these exact rows, even if
+    # every photo outside the chosen period has to be listed as a miss.
+    output.write(b', "rows": [')
+    for index, row in enumerate(rows):
+        if index:
+            output.write(b", ")
+        output.write(json.dumps(row, ensure_ascii=False, allow_nan=False).encode())
+    output.write(b'], "outside": [')
+    for index, body in enumerate(appendix):
+        if index:
+            output.write(b", ")
+        output.write(body.encode())
+    output.write(b"]}")
+    output.flush()
+    return SheetFigures(**sheet), None, None
 
 
 def good_in_deleted_runs(rows, chosen, picture, state):
@@ -730,29 +785,53 @@ def good_in_deleted_runs(rows, chosen, picture, state):
     return sum(row["category"] == "good" and row["key"] not in kept for row in rows)
 
 
-def classify(chosen, before, hashes, groups, copies=None, same=None, known=None):
+def classify(chosen, before, hashes, groups, copies=None, same=None, known=None, *, mapping=dict, snapshot=None):
     """Put every distinct photo of the selection in one group. Returns (rows, counts per group). ``copies`` and
     ``same`` name the photos that are another file of a known photo or of each other (evaluation_newness.compare).
     ``known`` is every record that may link two of them to one part, inside the selection or not."""
     copies, same = copies or {}, same or {}
     picture = (lambda item: same.get(item.get("photoHash"), item.get("photoHash")) or item["decisionId"])
     known = known if known is not None else [*before, *chosen]
-    units = units_of(known, picture)
-    unit_of = (lambda item: units[item["decisionId"]])
+    unit_of = unit_lookup(known, picture, mapping=mapping)
     passed = (lambda item: item["pass"] if "pass" in item else recorded_pass(item))
     is_miss = (lambda item: item["miss"] if "miss" in item else item.get("person") == "NG" and passed(item) is True)
-    seen_photos = {picture(i) for i in before if i.get("photoHash")}
-    seen_parts = {value for i in before for value in group_of(i)}
+    seen_photos, seen_parts = mapping(), mapping()
+    tainted, missed_parts = mapping(), mapping()
+    for i in before:
+        if i.get("photoHash"):
+            seen_photos[picture(i)] = True
+        for value in group_of(i):
+            seen_parts[value] = True
+        tainted[unit_of(i)] = True
 
     def trained(item):
         digest = item.get("photoHash")
         return digest in hashes or copies.get(digest) == "training" or any(g in groups for g in group_of(item))
 
     excluded = (lambda item: bool((item.get("fieldAssignment") or {}).get("excluded")))
-    tainted = {unit_of(i) for i in known if trained(i) or excluded(i)} | {unit_of(i) for i in before}
-    parts = units_of(known, picture, looks=False)
-    part_of = (lambda item: parts[item["decisionId"]])
-    missed_parts = {part_of(i) for i in known if is_miss(i)}
+    part_of = unit_lookup(known, picture, looks=False, mapping=mapping)
+    # Keep the exact groups that decide the sheet, including transitive
+    # links through a picture outside the selected period.
+    selected = {unit_of(i) for i in chosen} if snapshot else set()
+
+    related = []
+    for i in known:
+        ineligible = trained(i) or excluded(i)
+        if ineligible or selected:
+            unit = unit_of(i)
+            if ineligible:
+                tainted[unit] = True
+            if unit in selected:
+                related.append(i)
+                if len(related) == 500:
+                    snapshot.remember(related)
+                    related.clear()
+        if is_miss(i):
+            missed_parts[part_of(i)] = True
+    if snapshot:
+        snapshot.remember(related)
+        snapshot.index.commit()
+        snapshot.saving = True
     photos = {}
     for item in chosen:
         photos.setdefault(picture(item), []).append(item)
@@ -826,72 +905,180 @@ OLDEST = 60
 """Seconds after which a kept preview is computed again. Some stops of a pass change none of the files below: a model
 or an inspection file damaged on disk, settings that cannot be read."""
 SHARED = 8
-"""Results that are kept, over all projects. Only the figures: a sheet that is stored is always counted anew."""
+"""Recent preview questions held for repeat reads. The frozen rows live in anonymous files."""
 TICK = .05
 """Seconds within which a file could be written twice without showing it."""
 _guard = threading.Lock()
-_turns = {}
+_previews = OrderedDict()
 _shared = OrderedDict()
 
 
-def _stamp(project):
+class _Stamp(NamedTuple):
+    zone: str
+    day: date
+    ledger: tuple | None
+    catalogue: tuple
+    pixels: tuple
+    state: tuple
+    project: tuple
+    restore: tuple
+
+
+def _ledger_stamp(directory, quick):
+    path = directory / decision_records.FILE
+
+    def read(db):
+        file = path.stat()
+        # Installing the first preview's triggers is not a change of evidence.
+        return file.st_dev, file.st_ino, sheet_revision(db)
+
+    if quick:
+        # A writer may hold the database, or the first opening may require a
+        # schema upgrade. Neither belongs in the request's short wait.
+        try:
+            with closing(sqlite3.connect(":memory:", uri=True, timeout=.02)) as db:
+                db.execute("attach database ? as mes", (path.resolve().as_uri() + "?mode=ro",))
+                return read(db)
+        except (sqlite3.OperationalError, FileNotFoundError):
+            return None
+    with decision_records.connection(directory) as db:
+        return read(db)
+
+
+def _file_stamp(path):
+    def read(file):
+        try:
+            at = file.stat()
+        except OSError:
+            return None
+        if at.st_size or not file.name.endswith("-wal"):  # a read alone can leave an empty log
+            return at.st_ino, at.st_size, at.st_mtime_ns, at.st_ctime_ns
+
+    return read(path), read(path.with_name(path.name + "-wal"))
+
+
+def _stamp(project, *, quick=False):
     """What the figures are computed from, as the files say it: the ledger, the settings, the stored pixels, the receipt
     of a restore, and the day. Also whether all of it is older than one tick of the file system."""
     from backend.team_restore import RESTORE_STATUS
     from .evaluation_newness import FILE as PIXELS
     from .operation_time import server_zone
     directory = store.v2_dir(project)
-    files = [directory / decision_records.FILE, directory / "catalog.sqlite", directory / PIXELS,
+    ledger = _ledger_stamp(directory, quick)
+    files = [directory / "catalog.sqlite", directory / PIXELS,
              store.state_file(project), directory.parent / "project.json",
              directory.resolve().parents[2] / "backups" / RESTORE_STATUS]
-    found, newest = [], 0.
-    for path in [variant for path in files for variant in (path, path.with_name(path.name + "-wal"))]:
-        try:
-            at = path.stat()
-        except OSError:
-            found.append(None)
-            continue
-        if at.st_size or not path.name.endswith("-wal"):  # reading alone can leave an empty log beside a store
-            found.append((at.st_ino, at.st_size, at.st_mtime_ns))
-            newest = max(newest, at.st_mtime)
-        else:
-            found.append(None)
+    files = tuple(map(_file_stamp, files))
+    newest = max((mark[2] for pair in files for mark in pair if mark), default=0) / 1e9
     zone = server_zone()
-    return (str(zone), datetime.now(zone).date(), *found), newest + TICK < time.time()
+    return _Stamp(str(zone), datetime.now(zone).date(), ledger, *files), newest + TICK < time.time()
 
 
-def computed(project, first=None, last=None):
-    """``figures`` for whoever only reads them. One computation per project runs at a time; who asks meanwhile waits for
-    it, and gets its result unless something it was computed from has changed since. Under a line that writes all the
-    time, everybody who waited shares the one computation that started after they asked."""
-    asked = time.monotonic()
-    key = str(store.v2_dir(project)), first, last
+_now = time.monotonic
+LIFETIME = 3600
+DISK_LIMIT = 2_000_000_000
+
+
+class _Preview:
+    def __init__(self, key, result, output, snapshot):
+        self.key, self.result, self.output, self.snapshot = key, result, output, snapshot
+        self.users, self.guard = 0, threading.RLock()
+        self.size = os.fstat(output.fileno()).st_size + snapshot.disk_bytes()
+        self.expires = _now() + LIFETIME
+        self.timer = threading.Timer(LIFETIME, _expire)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def close(self):
+        self.timer.cancel()
+        self.output.close()
+        self.snapshot.index.close()
+
+
+def _trim(reserve=0, extra=0):
+    size = sum(entry.size for entry in _previews.values()) + extra
+    for identifier, entry in list(_previews.items()):
+        count = len(_previews) + reserve
+        over = count > SHARED or (count > 1 and size > DISK_LIMIT)
+        if not entry.users and (_now() >= entry.expires or over):
+            del _previews[identifier]
+            size -= entry.size
+            entry.close()
+
+
+def _expire():
     with _guard:
-        turn = _turns.setdefault(key[0], threading.Lock())
-    with turn:
-        stamp, settled = _stamp(project)
+        _trim()
+
+
+@contextmanager
+def _saving(identifier, key):
+    with _guard:
+        _trim()
+        entry = _previews.get(identifier)
+        if not entry or entry.key != key or _now() >= entry.expires:
+            sheet_changes.changed("이 미리 보기는 더 이상 저장할 수 없습니다.")
+        entry.users += 1
+    try:
+        with entry.guard:
+            yield entry
+    finally:
+        with _guard:
+            entry.users -= 1
+            _trim()
+
+
+def computed(project, first=None, last=None, *, wait=None):
+    key = str(store.v2_dir(project)), first, last
+    began = time.monotonic()
+    stamp, _ = _stamp(project, quick=wait is not None)
+
+    def recent():
         with _guard:
             kept = _shared.get(key)
-        fresh = kept and time.monotonic() - kept[1] < OLDEST
-        if kept and (fresh and kept[0] is not None and kept[0] == stamp or kept[1] >= asked):
-            return kept[2]
-        began = time.monotonic()
-        found = figures(project, store.read_state(project), first, last)[0]
-        with _guard:
-            # Whatever was written during the computation shows as another stamp to the next one who asks.
-            _shared[key] = stamp if settled else None, began, found
-            _shared.move_to_end(key)
-            while len(_shared) > SHARED:
-                _shared.popitem(last=False)
+            if (kept and kept[0] == stamp and kept[2].inputs.previewId in _previews
+                    and time.monotonic() - kept[1] < OLDEST):
+                return kept[2]
+
+    def make(identifier, progress):
+        if found := recent():
+            return found.model_dump(mode="json")
+        state = store.snapshot_state(project)
+        model, criterion = current_basis(project, state)
+        snapshot = sheet_changes.Snapshot(project, state, model, criterion)
+        snapshot.fixed = datetime.now(timezone.utc), "unknown"
+        snapshot.expected = inputs_of(project, state, model, criterion, *snapshot.fixed)
+        output = tempfile.TemporaryFile()
+        try:
+            result, _, _ = figures(project, state, first, last, progress=progress, output=output, snapshot=snapshot)
+            after = _stamp(project, quick=True)[0]
+            result.inputs.previewId = identifier
+            revision = store.metadata(project)[0].get("stateRevision")
+            entry = _Preview(key, result, output, snapshot)
+            with _guard:
+                _trim(reserve=1, extra=entry.size)
+                if len(_previews) >= SHARED:
+                    entry.timer.cancel()
+                    sheet_changes.changed("다른 평가표를 저장하고 있습니다.")
+                _previews[identifier] = entry
+                if (after.ledger and after.ledger[-1] == snapshot.seq and not any(hold.code == "comparing" for hold in result.holds)
+                        and state.get("stateRevision") == revision):
+                    _shared[key] = after, time.monotonic(), result
+                    _shared.move_to_end(key)
+                while len(_shared) > SHARED:
+                    _shared.popitem(last=False)
+            return result.model_dump(mode="json")
+        except BaseException:
+            output.close()
+            snapshot.index.close()
+            raise
+
+    if found := recent():
         return found
-
-
-def computed_whole(project, state, first, last):
-    """``figures`` with every row, for a sheet that is stored: never a kept result, and in the same turn."""
-    with _guard:
-        turn = _turns.setdefault(str(store.v2_dir(project)), threading.Lock())
-    with turn:
-        return figures(project, state, first, last)
+    if wait is not None:
+        wait = max(0., wait - (time.monotonic() - began))
+    answer = evaluation_jobs.sheet(project, (key, stamp), make, wait)
+    return SheetFigures.model_validate(answer) if isinstance(answer, dict) else answer
 
 
 # ---------------------------------------------------------------- the record
@@ -939,19 +1126,28 @@ def load(project, state, identifier):
     return sheet, saved["rows"], saved.get("outside", [])
 
 
-def _write(path, payload):
+def _write(path, payload, output, guard):
     path.parent.mkdir(parents=True, exist_ok=True)
     stage = path.with_name("." + path.name)
-    with stage.open("xb") as stream:
-        stream.write(payload)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(stage, path)
+    digest = hashlib.sha256(payload)
+    try:
+        with stage.open("xb") as stream, guard:
+            stream.write(payload)
+            output.seek(0)
+            while chunk := output.read(256 * 1024):
+                stream.write(chunk)
+                digest.update(chunk)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(stage, path)
+    finally:
+        stage.unlink(missing_ok=True)
     folder = os.open(path.parent, os.O_RDONLY)
     try:
         os.fsync(folder)
     finally:
         os.close(folder)
+    return digest.hexdigest()
 
 
 def _entry(sheet):
@@ -983,12 +1179,14 @@ def list_evaluation_sheets(project_id: str, request: Request) -> EvaluationSheet
         canManage="manage" in access.allowed_actions(role), restore=restore, unavailable=unavailable(project, state))
 
 
-@router.get("/evaluation-sheet-preview", openapi_extra=policy("read"))
+@router.get("/evaluation-sheet-preview", responses={202: {"model": evaluation_jobs.EvaluationPending}},
+            openapi_extra=policy("read"))
 def preview_evaluation_sheet(project_id: str, request: Request, firstDay: date | None = Query(None),
                              lastDay: date | None = Query(None)) -> SheetFigures:
-    """What a sheet made now would say. Nothing is stored."""
-    project, _ = _open(project_id, request)
-    return computed(project, firstDay, lastDay)
+    """What a sheet made now would say, or its numbered job. No sheet is published."""
+    deadline = time.monotonic() + 1.6
+    project = routes._project(request)
+    return computed(project, firstDay, lastDay, wait=max(0., deadline - time.monotonic()))
 
 
 CHANGED = (
@@ -1003,7 +1201,8 @@ CHANGED = (
 
 def require_unchanged(current, expected):
     """Refuse a save whose preview was computed from something else, naming what changed."""
-    differs = {name for name in SheetInputs.model_fields if getattr(current, name) != getattr(expected, name)}
+    differs = {name for name in SheetInputs.model_fields
+               if name != "previewId" and getattr(current, name) != getattr(expected, name)}
     if not differs:
         return
     if not differs & {"modelId", "criterion", "fixedAt", "fixedBy", "target", "targetAt", "safetyStop"}:
@@ -1016,33 +1215,47 @@ def require_unchanged(current, expected):
 
 @router.post("/evaluation-sheets", status_code=201, openapi_extra=policy("write", SheetRequest))
 def create_evaluation_sheet(project_id: str, request: Request, body: SheetRequest) -> EvaluationSheet:
-    """Freeze the sheet. Everything it depends on must still be what the person was looking at."""
-    from . import inspection, lifecycle
+    """Freeze the preview unless a later answer or setting speaks against it."""
+    from . import lifecycle
     project, state = _open(project_id, request)
     lifecycle.check_space(project["project_dir"])
     model, criterion = current_basis(project, state)
     if (model, version_of(criterion)) != (body.expected.modelId, body.expected.criterion):
         require_unchanged(body.expected.model_copy(update=dict(modelId=model, criterion=version_of(criterion))),
                           body.expected)
-    result, rows, outside = computed_whole(project, state, body.firstDay, body.lastDay)
-    require_unchanged(result.inputs, body.expected)
+    key = str(store.v2_dir(project)), body.firstDay, body.lastDay
+    with _saving(body.expected.previewId, key) as preview:
+        return _save_preview(project, request, state, body, model, criterion, preview)
+
+
+def _save_preview(project, request, state, body, model, criterion, preview):
+    from . import inspection
+    result, output, guard = preview.result, preview.output, preview.guard
+
+    checkpoint = None
+
+    def check(current, basis):
+        nonlocal checkpoint
+        events = max(criterion_events(current, model), default=None)
+        fixed = instant(result.basis.fixedAt), result.basis.fixedBy
+        if events and events[0] > fixed[0]:
+            fixed = events
+        require_unchanged(inputs_of(project, current, *basis, *fixed), body.expected)
+        require_unchanged(result.inputs, body.expected)
+        checkpoint = preview.snapshot.check_save(current, checkpoint)
+
+    check(state, (model, criterion))
     identifier, actor = uuid.uuid4().hex, inspection.actor(request)
     made = datetime.now(timezone.utc).isoformat()
     sheet = EvaluationSheet(**result.model_dump(), id=identifier, number=number(identifier), createdAt=made,
                             createdBy=actor)
-    payload = json.dumps(dict(version=RULES, sheet=sheet.model_dump(mode="json", exclude={"outdated"}), rows=rows,
-                              outside=outside), ensure_ascii=False, allow_nan=False).encode()
+    header = dict(version=RULES, sheet=sheet.model_dump(mode="json", exclude={"outdated"}))
+    payload = json.dumps(header, ensure_ascii=False, allow_nan=False).encode()[:-1]
     path = _path(project, identifier)
-    _write(path, payload)
-    digest = hashlib.sha256(payload).hexdigest()
+    digest = _write(path, payload, output, guard)
     try:
         with store.transaction(project) as current:
-            basis = current_basis(project, current)
-            events = max(criterion_events(current, model), default=None)
-            fixed = instant(result.basis.fixedAt), result.basis.fixedBy
-            if events and events[0] > fixed[0]:
-                fixed = events
-            require_unchanged(inputs_of(project, current, *basis, *fixed), body.expected)
+            check(current, current_basis(project, current))
             current.setdefault(INDEX, []).append(dict(_entry(sheet), sha256=digest, rules=RULES,
                                                       restore=result.inputs.restoreId))
             access.audit(current, request, "evaluation_sheet_created", sheetId=identifier, sha256=digest,

@@ -164,7 +164,7 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
 
   await test.step('다시 평가는 원래 이름표로 계산한 새 결과이고 이전 결과는 그대로다', async () => {
     await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-    await page.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+    await page.getByRole('button', { name: '현재 기준으로 다시 평가' }).click();
     const history = page.locator('.record-history');
     await expect(history).toBeVisible({ timeout: 120_000 });
     await history.locator('summary').first().click();

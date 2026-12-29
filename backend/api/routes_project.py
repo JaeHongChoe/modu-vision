@@ -100,9 +100,11 @@ def _activate_project(request: Request, project: Dict[str, Any]) -> Dict[str, An
 
 
 def _reconcile_pass_policy(project: Dict[str, Any]) -> None:
-    """A project opened or restored may carry automatic-pass releases or a looser target stored by an earlier version."""
+    """A project opened or restored may come from an earlier version: without a record of its operating model, with
+    automatic-pass releases, or with a looser target."""
     try:
         from backend.api.v2 import designation
+        designation.migrate(project)
         designation.reconcile_pass_policy(project)
     except Exception:
         logging.getLogger(__name__).exception("Pass policy reconciliation failed for %s", project.get("id"))

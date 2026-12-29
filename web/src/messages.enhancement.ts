@@ -1,3 +1,4 @@
+import { ruleLimit } from './domain/thresholdText';
 import type { EnhancementMethod, EnhancementAudit } from './api/enhancement';
 import type { NotRecommendedWhy } from './domain/enhancement';
 import { num } from './domain/num';
@@ -64,7 +65,7 @@ export const enhancement = {
   licenceWeight: '가중치',
   licenceNone: '가중치 없음',
   range: (lo: number, hi: number, exclusiveMin = false) =>
-    exclusiveMin ? `${lo} 초과 ${hi} 이하` : `${lo} ~ ${hi}`,
+    exclusiveMin ? `${ruleLimit(lo, '초과')} 초과 ${ruleLimit(hi, '이하')} 이하` : `${lo} ~ ${hi}`,
   gridLegend: '평탄장 교정 밝기 (3×3, 1~255)',
   gridHint:
     '카메라로 균일한 면을 찍어 잰 9칸의 밝기입니다. 왼쪽 위부터 오른쪽 아래까지 차례로 입력합니다.',

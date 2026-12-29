@@ -10,7 +10,11 @@ export interface SmallestDefectApi {
   inputs?: (projectId: string) => Promise<ModelInputSizes>;
   read: (projectId: string) => Promise<SmallestDefect>;
   /** 담당자가 정한 크기. null이면 정한 크기를 지운다. */
-  state: (projectId: string, pixels: number | null) => Promise<SmallestDefect>;
+  state: (
+    projectId: string,
+    pixels: number | null,
+    expectedPixels?: number | null,
+  ) => Promise<SmallestDefect>;
 }
 
 export function smallestDefectHttp(http: Http): SmallestDefectApi {
@@ -18,11 +22,11 @@ export function smallestDefectHttp(http: Http): SmallestDefectApi {
   return {
     inputs: (id) => http.get(path(id) + '/model-inputs'),
     read: (id) => http.get(path(id)),
-    state: (id, pixels) =>
+    state: (id, pixels, expectedPixels) =>
       http.json(path(id), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pixels }),
+        body: JSON.stringify({ pixels, expectedPixels }),
       }),
   };
 }
@@ -61,11 +65,12 @@ export function useSmallestDefect(projectId: string) {
   });
 }
 
-export function useStateSmallestDefect(projectId: string) {
+export function useStateSmallestDefect(projectId: string, expectedPixels?: number | null) {
   const api = useApi().smallestDefect;
   const cache = useQueryClient();
   return useMutation({
-    mutationFn: (pixels: number | null) => api!.state(projectId, pixels),
+    mutationFn: (pixels: number | null) => api!.state(projectId, pixels, expectedPixels),
+    onError: () => cache.invalidateQueries({ queryKey: keyOf(projectId) }),
     onSuccess: (now) => {
       cache.setQueryData(keyOf(projectId), now);
       void cache.invalidateQueries({ queryKey: ['results', projectId, 'input-sizes'] });

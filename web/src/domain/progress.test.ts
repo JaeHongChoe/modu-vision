@@ -50,7 +50,7 @@ describe('학습 회차와 최종 검증을 구분한 시간 표시', () => {
       '예상 시간 경과 · 다음 진행 기록을 기다립니다.',
     );
     expect(trainingTime({ basis: 'history', seconds: 180 }, 100)).toBe(
-      '약 3분 남음 (같은 조건의 지난 학습 기준)',
+      '남은 시간 미정 · 회차별 진행 기록이 더 필요합니다.',
     );
     expect(trainingTime({ basis: 'finishing' }, 150)).toBe('모델 검증·저장 중 · 남은 시간 미정');
     expect(trainingTime({ basis: 'done' }, 200)).toBe('');

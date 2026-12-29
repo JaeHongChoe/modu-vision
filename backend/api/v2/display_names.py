@@ -126,10 +126,25 @@ def inspection_model_name(spec, zone, entry=None):
     return saved_model_name(name, created, zone)
 
 
-def model_number(model_id):
+def model_number(model_id, among=()):
     """The short model number shown next to the name: the first six characters after the job prefix
-    (``job_``, ``job_ocr_``, ``job_enhance_``). The web screens use the same rule."""
-    return re.sub(r"^job_(?:[a-z]+_)*", "", model_id or "")[:6] or None
+    (``job_``, ``job_ocr_``, ``job_enhance_``). The web screens use the same rule.
+
+    ``among``: the other models it could be taken for. The number is then as long as it takes to tell them apart."""
+    def full(value):
+        return re.sub(r"^job_(?:[a-z]+_)*", "", value or "")
+
+    number = full(model_id)
+    others = {full(other) for other in among if other and other != model_id} - {number}
+    size = 6
+    while size < len(number) and any(other[:size] == number[:size] for other in others):
+        size += 1
+    return number[:size] or None
+
+
+def trained_models(state):
+    """The models of a project that a short number has to tell apart, deleted ones included."""
+    return [jid for jid, job in state.get("jobs", {}).items() if job.get("kind") == "training"]
 
 
 def model_reference(project, model_id, *, entry=None, zone=None):

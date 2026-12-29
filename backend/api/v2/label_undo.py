@@ -75,6 +75,12 @@ def _remembered(project, revisions, actor):
         return found
 
 
+def replaced(project, state, revisions, actor):
+    """{photo id: the label it had before the change that ``actor`` made to this revision}, under the names of today."""
+    return {pid: _present(state, before["label"], before["renames"])
+            for pid, before in _remembered(project, revisions, actor).items()}
+
+
 def _present(state, name, renames):
     """The name a kind has today, when it was renamed after the move."""
     for old, new in (state.get("labelRenames") or [])[renames:]:
@@ -109,7 +115,8 @@ def undo_label_move(project_id: str, request: Request, body: UndoLabelMove) -> d
         refuse_open(state, restore, identity(request))
         for label in {before["label"] for before in restore.values()}:
             # The rule that needs a second person holds for an undo too: a recorded miss does not become good here.
-            refuse_label(project, state, [pid for pid, before in restore.items() if before["label"] == label], label)
+            refuse_label(project, state, [pid for pid, before in restore.items() if before["label"] == label], label,
+                         identity(request))
         if restore:
             _restore(project, state, restore)
         duplicates = routes._duplicates(state)

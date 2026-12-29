@@ -53,3 +53,17 @@ export function shortcutKey(e: Pressed & Pick<KeyboardEvent, 'target'>): string 
   const name = keyName(e);
   return writesText(e.target) || ownKey(e.target, name) ? null : name;
 }
+
+/** 위에 열린 창이나 메뉴가 키를 받는다. 사진 뷰어 자체가 그 창 안에 있을 수도 있다. */
+export function pageCovered(scope?: Element): boolean {
+  const layers = document.querySelectorAll(
+    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"]',
+  );
+  const top = layers[layers.length - 1];
+  return !!top && (!scope || !top.contains(scope));
+}
+
+/** 사진 편집기는 닫힌 선택 칸에서도 글자 키를 가로채지 않는다. */
+export function editorKeysBlocked(target: EventTarget | null): boolean {
+  return pageCovered() || writesText(target) || target instanceof HTMLSelectElement;
+}

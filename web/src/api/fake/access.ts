@@ -36,10 +36,10 @@ export function fakeProjectAccess(
   labels?: FakeLabelHooks,
   /** 끝낸 확인 (되돌리면 fake/index가 다시 연다) */
   completed = new Set<string>(),
+  percentages = new Map<string, number>(),
 ): ProjectAccessApi {
   const secondPick = new Map<string, string>();
   const conflicts = new Map<string, Disagreement[]>();
-  const percentages = new Map<string, number>();
   /** 첫 확인자의 이름과 의견을 표시하지 않는 두 번째 확인. 서버와 같이 처음에는 켜져 있다. */
   const blindChecks = new Map<string, boolean>();
   /** 부품 직접 확인만으로 하는 합격. 서버와 같이 처음에는 켜져 있다. */

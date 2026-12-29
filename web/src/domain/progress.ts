@@ -37,15 +37,13 @@ export function trainingTime(
   if (t?.basis === 'unmeasured') return P.unmeasured;
   if (t?.basis === 'done' || t?.basis === 'stopping') return remainingText(t);
   const seconds = t?.seconds ?? t?.remainingSeconds;
-  if (seconds == null || t?.basis === 'estimating') {
+  if (seconds == null || t?.basis === 'estimating' || t?.basis === 'history') {
     if (elapsed == null || elapsed < 30) return P.estimating;
     if (stage === 'candidates') return P.waitingCandidates;
     return stage === 'preparing' ? P.preparing : P.measuringRounds;
   }
   if (seconds <= 0) return P.awaitingProgress;
-  return t?.basis === 'pace'
-    ? `${remainingText(t, true)} · ${P.roundsOnly}`
-    : remainingText(t, true);
+  return `${remainingText(t, true)} · ${P.roundsOnly}`;
 }
 
 /** 자동 학습과 고급 학습은 같은 후보 시험 응답에서 전체와 지금 후보의 시간을 함께 읽는다. */

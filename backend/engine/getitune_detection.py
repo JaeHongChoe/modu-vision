@@ -192,11 +192,12 @@ class Detector:
     def saved_evaluation(self, override=None, *, finish=False):
         """The evaluation at the model's own threshold is a file of the model and belongs to its identity: it is
         written once, before the model is designated, and never again while the model is the operating one. For
-        another threshold setting the counts that decide are kept in the project record (``model_binding``).
+        another threshold setting the counts that decide are kept in the project record (``model_binding``). A
+        reading for the assistant measures and keeps nothing (``read_form``).
 
         An operating model that lost this file is not the one that was designated, and every page says so. One
         whose identity was recorded without it keeps the evaluation outside its folder (``evaluation_jobs.keep``)."""
-        from backend.api.v2 import evaluation_jobs, model_binding, store
+        from backend.api.v2 import evaluation_jobs, model_binding, read_form, store
         from backend.api.v2.verdict import detection_threshold
         cutoff = detection_threshold(self.meta, override)
         own = cutoff == detection_threshold(self.meta)
@@ -261,6 +262,8 @@ class Detector:
                     publish_detector(self.project, self.root.name, self.meta, result)
                 return result
 
+            if read_form.active():
+                return read_form.once((str(self.root), noted, cutoff), measure)
             if beside():
                 detector = Detector(self.project, self.root.name)   # its files are read after ``noted``
                 result = measure()
@@ -282,7 +285,7 @@ class Detector:
         setting = store.metadata(self.project)[0].get("review_threshold")
         cutoffs = sorted({cutoff, detection_threshold(self.meta), detection_threshold(self.meta, setting)})
         result = evaluation_jobs.evaluated(self.project, self.root.name, cutoff, have, make, job=job,
-                                           together=tuple(cutoffs))
+                                           together=tuple(cutoffs), aside=make)
         if files and not own:
             return model_binding.threshold_evaluation(self.project, self.root.name, cutoff, self, files) or result
         return result
@@ -386,24 +389,19 @@ class Detector:
             defective += bool(truth)
             validation_scores.append([bool(truth), max((box["confidence"] for box in predictions), default=None),
                                       overflow])
-            remaining = list(enumerate(truth))
+            matches = box_matches(truth, predictions, classes, cutoff)
+            matched = set(matches.values())
+            remaining = [(i, t) for i, t in enumerate(truth) if i not in matched]
             rotated = recipe.get("orientedLabels", {}).get(name, [])
             false = []
-            for b in predictions:
+            for index, b in enumerate(predictions):
                 if b["confidence"] < cutoff:
                     continue
-                candidates = [(index, t) for index, t in remaining if classes[t[4]] == b["cls"]]
-                if candidates:
-                    overlap = iou(
-                        np.array([b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]]),
-                        np.array([t for _, t in candidates])[:, :4],
-                    )
-                    if max(overlap) >= 0.5:
-                        remaining.remove(candidates[overlap.argmax()])
-                        counts[b["cls"]]["found"] += 1
-                        continue
-                false.append(b)
-                counts[b["cls"]]["false"] += 1
+                if index in matches:
+                    counts[b["cls"]]["found"] += 1
+                else:
+                    false.append(b)
+                    counts[b["cls"]]["false"] += 1
             found_photos += len(remaining) < len(truth)
             missed = []
             for index, t in remaining:
@@ -450,3 +448,22 @@ class Detector:
             iouThreshold=0.5,
             evaluatedAt=datetime.now(timezone.utc).isoformat(),
         )
+
+def box_matches(truth, predictions, classes, cutoff):
+    """Evaluation order and ties matter. Return prediction index -> annotation index."""
+    remaining = list(enumerate(truth))
+    matches = {}
+    for j, b in enumerate(predictions):
+        if b["confidence"] < cutoff:
+            continue
+        candidates = [(i, t) for i, t in remaining if classes[t[4]] == b["cls"]]
+        if candidates:
+            overlap = iou(
+                np.array([b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]]),
+                np.array([t for _, t in candidates])[:, :4],
+            )
+            if max(overlap) >= 0.5:
+                target = candidates[overlap.argmax()]
+                matches[j] = target[0]
+                remaining.remove(target)
+    return matches

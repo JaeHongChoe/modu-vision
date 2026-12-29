@@ -17,6 +17,8 @@ AGAIN = "a person's pass given after that reject"
 UNLINKED = "a person's pass, a reject nobody can link to its photo"
 HELD = "held by the drift watch"
 RELEASED = "held and released since it arrived"
+UNWATCHED = "the drift watch has no reference"
+EARLIER = "no arrival kept"
 ELSEWHERE = "the same picture rejected in another inspection"
 MODELS_UNLINKED = "a reject nobody can link to its photo"
 
@@ -35,7 +37,7 @@ def case(request, reviewers, monkeypatch):  # noqa: F811
     return found
 
 
-each = pytest.mark.parametrize("case", [state for state in (HELD, RELEASED, ELSEWHERE, MODELS_UNLINKED, AGAIN, UNLINKED)], indirect=True)
+each = pytest.mark.parametrize("case", [state for state in (HELD, RELEASED, UNWATCHED, EARLIER, ELSEWHERE, MODELS_UNLINKED, AGAIN, UNLINKED)], indirect=True)
 
 
 def items(case, person, **query):

@@ -335,3 +335,26 @@ def test_do_not_retire_an_inspection_after_a_late_decision(session, inspection_p
         assert photo["regionDecisions"][0]["decision"] == "confirm"
     else:
         assert photo["decision"] == "NG"
+
+
+def test_refused_operating_inspection_tells_the_reason(session, pair, inspection_project):
+    from backend.api.v2 import localization_gate, store
+    from backend.tests.model_fixture import write_model
+    from backend.tests.test_may_inspect_2026_12_25 import MEASURED, detection
+    from backend.tests.test_operating_model import _project, mark_designated
+    app, client = session
+    pid = inspection_project[0]["project_id"]
+    model = "job_bcad1234"
+    project = _project(app.state.core, pid)
+    root = Path(project["models_dir"]) / model
+    write_model(root, "detection")
+    result = detection(*MEASURED)
+    (root / "detection_evaluation.json").write_text(json.dumps(result))
+    with store.transaction(project) as state:
+        store.add_job(state, model, "training", last_state="done", frozenResults=dict(result, modelId=model))
+    mark_designated(app.state.core.state.project_dir, pid, model)
+    args = dict(project_id=pid, model_id=model, body=dict(folder=pair[0]["name"]))
+    rid, _, event = pending(session, "inspect_folder", args)
+    respond(client, rid, "approval", event, approve=True)
+    end = wait(client, rid, "done", "failed")["events"][-1]
+    assert end["reason"] == "model_may_not_inspect" and end["text"] == localization_gate.FEW_FOUND

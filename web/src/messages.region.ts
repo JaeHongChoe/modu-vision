@@ -29,7 +29,7 @@ export const regionHold = {
     '가린 곳이 있어 자동 합격이 없습니다. 합격 후보도 모두 사람이 확인합니다. 자동 합격을 쓰려면 검사 영역에서 가림을 해제하십시오.',
   inspection_region_changed: '현재 검사 영역으로 평가하기 전에는 합격 후보도 사람이 확인합니다.',
   inspection_region_normal_changed:
-    '영역 평가 이후 양품 이름표가 바뀌어 자동 합격을 보류합니다. 현재 이름표로 다시 평가하십시오.',
+    '영역 평가 이후 양품 이름표가 바뀌어 자동 합격을 보류합니다. 현재 기준으로 다시 평가하십시오.',
   inspection_region_incomplete:
     '현재 검사 영역에서 시험 사진 전체의 놓침 여부를 확인하지 못해 자동 합격을 보류합니다.',
   inspection_region_missed:

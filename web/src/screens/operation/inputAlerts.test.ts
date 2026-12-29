@@ -84,7 +84,7 @@ it('이름과 번호 앞 여덟 글자가 같은 장비의 라인 입력 경고�
   ids.forEach((id, i) => {
     expect(alerts[i]?.text).toContain(row.displayName);
     expect(alerts[i]?.text).toContain(i === 2 ? id.slice(0, 8) : id);
-    expect(alerts[i]?.resume).toEqual({ id, line: true });
+    expect(alerts[i]?.resume).toEqual({ id, line: true, number: 0 });
   });
 });
 
@@ -118,7 +118,7 @@ it('중지 사유는 남기고 권한과 관계없이 재개하라고 하던 안
   };
   const labels = inputAlerts({ activeModelId: null, watches: [], lineKeys: [row] });
   expect(labels.map((a) => a.text)).toEqual(['라인 first · 모델이 변경되었습니다.']);
-  expect(labels[0]?.resume).toEqual({ id: 'first', line: true });
+  expect(labels[0]?.resume).toEqual({ id: 'first', line: true, number: 0 });
   const independent = inputAlerts({ activeModelId: null, watches: [row], lineKeys: [] });
   expect(independent[0]?.text).toContain(row.stopReason);
 });

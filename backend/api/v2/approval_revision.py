@@ -10,7 +10,7 @@ The revision is made of one digest per named part. A refusal can then say which 
 
 import hashlib
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 
 # Only the in-process caller sets the scope. HTTP clients cannot choose which
@@ -20,11 +20,28 @@ previewing = ContextVar("approval_preview", default=False)
 
 
 @contextmanager
+def dispatching():
+    """What is not a question to the product, inside a run whose every request is a reading: the call that a person
+    approved, and the provider's own turn."""
+    reading = previewing.set(False)
+    try:
+        yield
+    finally:
+        previewing.reset(reading)
+
+
+def scoped():
+    return _scope.get() is not None
+
+
+@contextmanager
 def scope(name, args, *, preview=False):
+    from . import read_form
     token = _scope.set((name, args))
     reading = previewing.set(preview)
     try:
-        yield
+        with read_form.collecting() if preview else nullcontext():
+            yield
     finally:
         previewing.reset(reading)
         _scope.reset(token)
@@ -79,6 +96,15 @@ def _jobs(jobs):
             for jid, job in jobs.items()}
 
 
+def _ended(job):
+    """A model as the tools that use one see it. The end of a training is stored by the next ordinary view of the job,
+    which can be the approved call itself, before it compares. Each of these tools refuses a model whose training still
+    runs, so when that end was written down is no change. Any other end (failed, stopped, deleted) is one."""
+    if isinstance(job, dict) and job.get("kind") == "training" and job.get("last_state") in ("queued", "running"):
+        return {**job, "last_state": "done"}
+    return job
+
+
 def parts(state):
     grouped = {code: {} for code, _, _ in PARTS} | {OTHER[0]: {}}
     owner = {key: code for code, _, keys in PARTS for key in keys}
@@ -100,9 +126,19 @@ FIELDS = {
     "missRateTarget": "목표 미검률", "targetReviewShare": "확인으로 보낼 양품 비율",
     "passRuleRevision": "자동 합격 기준", "autoPassException": "자동 합격 예외", "autoOkOverride": "자동 합격 허용",
     "reader": "운영 리더 지정", "source": "리더 기준 사진과 보정 사진",
+    "designationHistory": "운영 모델 지정 이력", "inspectionRegion": "검사 영역",
 }
 NAMES.update(FIELDS)
 FIELD_KEYS = {"fieldAuditPercent", "fieldPendingHours", "goodOnlyStartingMode"}
+# inspection.freeze_policy keeps these for the whole run, and they decide what the operating model may pass.
+SAMPLING = tuple(sorted(FIELD_KEYS | {"secondCheckPercent"}))
+# Alert and retention settings, the deletion log and upload receipts change neither a training nor an inspection.
+UNRELATED = ("keepRecentModels", "driftThresholds", "artifactAudit", "artifactAuditOffset", "import_keys")
+STARTS = {"inspect_folder", "inspect_uploaded", "start_watch", "activate_model"}
+# What an inspection decision is judged by. The history is bound as well as the model: a model that was replaced
+# and designated again is the same model under a new designation.
+JUDGED_BY = ("secondCheckPercent", "secondCheckBlind", "fieldAuditPercent", "passRuleRevision", "missRateTarget",
+             "normalRevision", "inspectionRegion", "activeModelId", "designationHistory")
 SETTINGS = {
     "review_settings": {"secondCheckPercent", "secondCheckBlind", "partCheckAllowed", "fieldAuditPercent"},
     "field_settings": FIELD_KEYS | {"secondCheckPercent", "variant"},
@@ -150,14 +186,17 @@ def _scoped_parts(state, name, args):
             return {"models": _digest(_jobs({jid: state.get("jobs", {}).get(jid)})),
                     "activeModelId": _digest(state.get("activeModelId"))}
         if name in {"review_inspection", "undo_inspection", "review_region", "confirm_line"}:
-            return {key: _digest(state.get(key)) for key in
-                    ("secondCheckPercent", "secondCheckBlind", "fieldAuditPercent", "passRuleRevision", "activeModelId")}
+            return {key: _digest(state.get(key)) for key in JUDGED_BY}
         if name in {"cancel_inspection", "delete_inspection", "archive_inspection", "watch_control",
                     "copy_inspection", "create_inspection_report"}:
             return {"reviews": _digest(state.get("archivedInspections", {}).get(args.get("jid")))}
         if name in {"review_action", "flag_expert", "send_candidate", "freeze_holdout", "cancel_embeddings"}:
             grouped = parts(relevant)
-            return {k: grouped[k] for k in ("photos", "labels", "reviews", "field")}
+            bound = {k: grouped[k] for k in ("photos", "labels", "reviews", "field")}
+            if name == "review_action":
+                # A second opinion on an inspected photo is a decision like the first one.
+                bound.update((key, _digest(state.get(key))) for key in JUDGED_BY)
+            return bound
         if name in {"create_label", "delete_label", "rename_label", "create_snapshot", "import_photos",
                     "import_labels_folder", "import_staged_labels", "start_embeddings", "reindex_photos",
                     "ask_label_confirmation", "reserve_import", "propagate_smart_prompt", "generate_synthetic_preview"}:
@@ -171,14 +210,24 @@ def _scoped_parts(state, name, args):
                     "search_models", "start_training", "start_prelabel", "paired_training", "set_recipe"}:
             # Training and inspection depend on the inputs, model and policy. Job status reads
             # outside the selected model and independent review settings cannot change them.
-            chosen = {args.get("model_id"), state.get("activeModelId"), *body.get("models", [])}
-            relevant["jobs"] = {key: job for key, job in state.get("jobs", {}).items() if key in chosen}
-            relevant.pop("keepRecentModels", None)
-            relevant.pop("driftThresholds", None)
+            chosen = {args.get("model_id"), body.get("modelId"), state.get("activeModelId"), *body.get("models", [])}
+            relevant["jobs"] = {key: _ended(job) for key, job in state.get("jobs", {}).items() if key in chosen}
+            for key in UNRELATED:
+                relevant.pop(key, None)
             grouped = parts(relevant)
-            return {k: grouped[k] for k in ("photos", "labels", "models", "criterion")}
+            # OTHER keeps the rule of parts(): a key that nobody has classified yet is still covered.
+            bound = {k: grouped[k] for k in ("photos", "labels", "models", "criterion", OTHER[0])}
+            if name in STARTS:
+                bound.update((k, _digest(state.get(k))) for k in SAMPLING)
+            return bound
         return parts(relevant)
-    return {key: _digest(state.get(key)) for key in sorted(keys)} or {"settings": _digest(name)}
+    bound = {key: _digest(state.get(key)) for key in sorted(keys)} or {"settings": _digest(name)}
+    if name == "patch_project" and "reviewThreshold" in body:
+        # The default threshold is the model's own. Without an operating model it is the latest finished one's.
+        bound["models"] = _digest(sorted(jid for jid, job in state.get("jobs", {}).items()
+                                         if job.get("kind") == "training" and job.get("last_state") == "done"
+                                         and not job.get("deletedAt")))
+    return bound
 
 
 def revision(state):

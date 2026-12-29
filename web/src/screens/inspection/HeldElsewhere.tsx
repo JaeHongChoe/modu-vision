@@ -31,6 +31,11 @@ const LISTED = new Set([
   'conflicting_decisions',
   'deleted_inspection_reject',
   'drift_hold',
+  'drift_no_reference',
+  'drift_calculation_failed',
+  'drift_collecting',
+  'stop_unconfirmed',
+  'pass_basis_unknown',
   'unlinked_reject',
   'second_check_pending',
 ]);

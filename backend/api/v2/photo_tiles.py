@@ -76,7 +76,8 @@ def levels(width, height):
 
 # Only the immutable machine result is used to paint overlays. While an operator
 # confirms photos, reading it back from run.sqlite can wait behind an exclusive
-# disk sync on every keystroke. Never cache decisions, evidence or permissions.
+# disk sync on every keystroke. Never cache decisions, evidence or permissions: whether
+# the marks may be painted at all is asked each time (``inspection.paints``).
 _predictions: OrderedDict[tuple, str] = OrderedDict()
 _PREDICTIONS = 1024
 _MAX_RESULT = 16 * 1024
@@ -228,8 +229,7 @@ def inspection_photo_base(project_id: str, jid: str, pid: int, request: Request,
                           content: Content = None):
     root, item = _row(request, jid, pid)
     now = image_cache.pinned(root / str(item["id"]), content)
-    if item.get("reason") == "legacy_model_inputs":
-        overlay = False
+    overlay = overlay and inspection.paints(request, root, item)
 
     def render():
         image = _render(root, item, overlay, now).copy()
@@ -261,8 +261,7 @@ def inspection_photo_tile(
     root, item = _row(request, jid, pid)
     path = root / str(item["id"])
     now = image_cache.pinned(path, content)
-    if item.get("reason") == "legacy_model_inputs":
-        overlay = False
+    overlay = overlay and inspection.paints(request, root, item)
     width, height = _size(path)
     span = TILE * 2 ** level
     if level > levels(width, height) or col * span >= width or row * span >= height:

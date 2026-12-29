@@ -983,8 +983,21 @@ export function ReviewMode({
   const confirmed = row.decision !== null && !row.decisionSourceRun && !row.needsReview;
   /** '이전'으로 되짚어 연, 이 창에서 판정한 사진 */
   const mine = opened.from !== null && last?.rowId === row.id;
+  const caution =
+    !blind &&
+    !independent &&
+    !check &&
+    !processFailed &&
+    row.prediction &&
+    row.confidence != null &&
+    (sorting || ((project.task === 'goodbad' || project.task === 'kinds') && normal)) ? (
+      <span className="small muted">
+        <br />
+        {RF.scoreCaution}
+      </span>
+    ) : null;
   const keyHelp = !check && !locked && (
-    <p className="small muted">
+    <Fold summary={RF.keyHelp}>
       {unavailable
         ? RF.unavailableKeys
         : rejectOnly
@@ -992,7 +1005,7 @@ export function ReviewMode({
           : sorting
             ? M.reviewKeysSorting(digitKeys, hasOverlay)
             : RF.keys(hasOverlay)}
-    </p>
+    </Fold>
   );
   return (
     <div
@@ -1351,6 +1364,7 @@ export function ReviewMode({
                   M.sortedKind(row.prediction),
                   row.confidence == null ? null : scorePercentText(row.confidence),
                 )}
+                {caution}
               </p>
             )}
             {opinion && (
@@ -1358,6 +1372,7 @@ export function ReviewMode({
                 <dt>{RF.opinionTitle}</dt>
                 <dd className={opinion.hidden ? 'muted' : undefined} title={opinion.exactLine}>
                   {opinion.line}
+                  {caution}
                 </dd>
                 {row.reason && !isAuditSample(row) && (
                   <>
@@ -1383,15 +1398,6 @@ export function ReviewMode({
                 <span>{row.fieldAssignment?.percent === 100 ? E.audit.all : E.audit.why}</span>
               </p>
             )}
-            {!blind &&
-              !independent &&
-              !check &&
-              !processFailed &&
-              row.prediction &&
-              row.confidence != null &&
-              (sorting || ((project.task === 'goodbad' || project.task === 'kinds') && normal)) && (
-                <p className="small muted">{RF.confidenceNote}</p>
-              )}
             {patch && (
               <p className="small">
                 <Pill tone="warn">{M.experimentalTag}</Pill> {M.experimentalNote}

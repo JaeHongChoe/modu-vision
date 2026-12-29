@@ -35,6 +35,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 
 if __package__:
@@ -93,7 +94,8 @@ INTERPRETERS = {"VISION_AI_PYTHON": ".team-backend", "MODU_GETITUNE_PYTHON": ".t
                 "MODU_RFDETR_OBB_PYTHON": ".team-rfdetr-obb", "MODU_ENHANCEMENT_PYTHON": ".team-enhancement"}
 WEIGHTS = {"MODU_ANOMALY_WEIGHTS": "resnet18.a1.safetensors", "MODU_RFDETR_OBB_WEIGHTS": "rfdetr/LibreRFDETRn-obb.pt",
            "MODU_REALESRNET_ONNX": "realesrnet/RealESRNet.onnx"}
-SETTINGS = ("CUDA_VISIBLE_DEVICES", "MV_DEVICE", "MODU_PATCH_ORT_SHARED", "MODU_OCR_WEIGHTS", "MODU_REALESRNET_ONNX_SHA256",
+SETTINGS = ("CUDA_VISIBLE_DEVICES", "MV_INSPECTION_DEVICE", "MODU_PATCH_ORT_DEVICE",
+            "MV_DEVICE", "MODU_PATCH_ORT_SHARED", "MODU_OCR_WEIGHTS", "MODU_REALESRNET_ONNX_SHA256",
             "PRETRAINED_WEIGHTS_CACHE_DIR", "OMP_NUM_THREADS", *WEIGHTS, *list(INTERPRETERS)[2:])
 
 
@@ -748,7 +750,7 @@ def approval(data, identifier):
         return None
 
 
-def approve(data, identifier, by, reason):
+def approve(data, identifier, by, reason, *, accounts=None, actor=None):
     """Record that an administrator, who has just proved the password, accepts exactly these findings, and what the
     report could not say: the records nobody could read, and that nothing was compared at all."""
     report, reason = load(data, identifier), " ".join(reason.split())
@@ -756,20 +758,35 @@ def approve(data, identifier, by, reason):
         raise ValueError("승인 사유를 10자 이상 1,000자 이하로 적으십시오.")
     if report["result"] != "blocked":
         raise ValueError("전환을 막은 보고서만 승인할 수 있습니다.")
-    if approval(data, identifier):
-        raise ValueError("이미 승인한 보고서입니다.")
-    found = dict(report=identifier, next=report["next"], by=by, at=now(), reason=reason,
-                 covers=sorted({key(item) for item in report["blocks"]}), unread=unread_records(report),
-                 withoutComparison=without_comparison(report))
-    write_json(data / REPORTS / f"{identifier}.approval.json", found)
-    return found
+    # Serialize the terminal and web paths on the same Linux installation, including publication.
+    with (data / REPORTS / f"{identifier}.json").open("rb") as lock:
+        if os.name == "posix":
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        if approval(data, identifier):
+            raise ValueError("이미 승인한 보고서입니다.")
+        if accounts is None:
+            from backend.engine.shared_accounts import AccountStore
+            accounts = AccountStore(data / "accounts" / "accounts.sqlite")
+        found = dict(report=identifier, next=report["next"], by=by, at=now(), reason=reason,
+                     covers=sorted({key(item) for item in report["blocks"]}), unread=unread_records(report),
+                     withoutComparison=without_comparison(report))
+        audit(accounts, actor or by, found)
+        path = data / REPORTS / f"{identifier}.approval.json"
+        try:
+            write_json(path, found)
+        except Exception:
+            accounts.record_action(actor or by, "upgrade.comparison.override", "failed", report=identifier,
+                                   approvedAt=found["at"], reason="승인 파일을 저장하지 못했습니다.")
+            raise
+        return found
 
 
 def audit(accounts, actor, found):
     """In the account store's own audit trail as well, next to the other actions that ask for the password."""
     with accounts._db() as db:
         accounts._audit(db, actor, "upgrade.comparison.override", None, "allowed", report=found["report"],
-                        next=found["next"], findings=len(found["covers"]), reason=found["reason"],
+                        next=found["next"], findings=len(found["covers"]), reason=found["reason"], approvedAt=found["at"],
                         unreadRecords=sum(len(row["records"]) for row in found["unread"]),
                         withoutComparison=bool(found["withoutComparison"]))
 
@@ -795,8 +812,7 @@ def approve_in_terminal(data, identifier):
     except AccountError as exc:
         raise ValueError("비밀번호를 여러 번 틀렸습니다. 잠시 뒤 다시 시도하십시오." if exc.code == "rate_limited"
                          else "사용 중인 관리자 계정과 비밀번호를 확인하십시오.") from None
-    found = approve(data, identifier, name, input("승인 사유(10자 이상) > "))
-    audit(accounts, row["id"], found)
+    found = approve(data, identifier, name, input("승인 사유(10자 이상) > "), accounts=accounts, actor=row["id"])
     print("승인을 기록했습니다. 같은 버전으로 업그레이드를 다시 실행하십시오. " + (
         "그때도 대조하지 못하면 대조 없이 전환합니다." if found["withoutComparison"]
         else "대조한 사진에서 승인한 항목 밖의 변화가 나오면 다시 막습니다."))
@@ -832,13 +848,20 @@ def environment(data, checkout):
     found.setdefault("XDG_CACHE_HOME", str(data / "cache"))
     if libraries := next((checkout / ".team-backend" / "lib").glob("python3*/site-packages/tensorrt_libs"), None):
         found["LD_LIBRARY_PATH"] = ":".join(filter(None, [str(libraries), found.get("LD_LIBRARY_PATH")]))
-    found["MODU_PATCH_ORT_DEVICE"] = "cpu"
+    device = "cpu"
     if (checkout / "backend" / "inspection_device.py").is_file():
-        probe = subprocess.run([sys.executable, "-m", "backend.inspection_device", "probe", "--data", str(data),
-                                "--print-device"], cwd=checkout, env=found, stdout=subprocess.PIPE,
-                               encoding="utf-8", errors="replace")
-        if probe.returncode == 0 and probe.stdout.strip():
-            found["MODU_PATCH_ORT_DEVICE"] = probe.stdout.split()[-1]
+        # The previous release also writes its answer to --data. A comparison never owns the
+        # live service's record, even on versions which have no read-only probe command.
+        with tempfile.TemporaryDirectory() as scratch:
+            try:
+                probe = subprocess.run([sys.executable, "-m", "backend.inspection_device", "probe", "--data", scratch,
+                                        "--print-device"], cwd=checkout, env=dict(found, MV_DATA=scratch),
+                                       stdout=subprocess.PIPE, encoding="utf-8", errors="replace", timeout=135)
+                if probe.returncode == 0 and re.fullmatch(r"cuda:[0-9]+", probe.stdout.strip()):
+                    device = probe.stdout.strip()
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    found["MODU_PATCH_ORT_DEVICE"] = device
     if found["MODU_PATCH_ORT_DEVICE"].startswith("cuda"):
         found.setdefault("MODU_PATCH_ORT_SHARED", "1")
     found["MODU_UPGRADE_COMPARISON"] = "1"

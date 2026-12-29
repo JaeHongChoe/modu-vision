@@ -582,6 +582,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
   const roles = split?.roleCounts;
   const testGood = roles && split ? roles.good - split.train - split.calibrationGood : null;
   const estimatedSeconds = trainingEstimateSeconds(plan.data);
+  const single = scratch || onlyDefault || speed === '빠르게';
   const recap = plan.isError ? (
     <ErrorBlock
       message={storageWarning(plan.error) ?? M.planFailed}
@@ -614,26 +615,32 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
             <span>{A.testGood}</span>
           </div>
         )}
-        {(scratch || onlyDefault || speed === '빠르게') &&
-          caps.trainingEstimate &&
-          estimatedSeconds != null && (
-            <div>
-              <b>{M.recapEstimateValue(estimatedSeconds)}</b>
-              <span>
-                {anomaly || scratch || onlyDefault ? M.recapEstimatePlain : M.recapEstimate(speed)}
-              </span>
-              {plan.data.estimateRuns ? (
-                <span className="small muted">{M.estimateBasis(plan.data.estimateRuns)}</span>
-              ) : null}
-            </div>
+        {caps.trainingEstimate &&
+          (single ? estimatedSeconds == null : automatic?.estimatedSeconds === null) && (
+            <span className="small muted">{M.firstEstimate}</span>
           )}
+        {single && caps.trainingEstimate && estimatedSeconds != null && (
+          <div>
+            <b>
+              {plan.data.estimateRange
+                ? M.estimateRange(plan.data.estimateRange)
+                : M.recapEstimateValue(estimatedSeconds)}
+            </b>
+            <span>
+              {anomaly || scratch || onlyDefault ? M.recapEstimatePlain : M.recapEstimate(speed)}
+            </span>
+            {plan.data.estimateRuns ? (
+              <span className="small muted">{M.estimateBasis(plan.data.estimateRuns)}</span>
+            ) : null}
+          </div>
+        )}
         {!scratch &&
           !onlyDefault &&
           speed !== '빠르게' &&
           automatic?.estimatedSeconds != null &&
           automatic.basis && (
             <div>
-              <b>{M.recapEstimateValue(automatic.estimatedSeconds)}</b>
+              <b>{M.estimateRange(automatic.basis)}</b>
               <span>{M.recapEstimateAll(automatic.basis.automaticRuns)}</span>
               <span className="small muted">{M.estimateAllBasis}</span>
             </div>
@@ -1134,7 +1141,9 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
                     onChange={(e) => setImageSize(e.target.value)}
                   >
                     {M.imageSizeOptions.map((o) => (
-                      <option key={o}>{o}</option>
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
                     ))}
                   </select>
                 </div>
@@ -1147,7 +1156,9 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
                     onChange={(e) => setDevice(e.target.value)}
                   >
                     {M.deviceOptions.map((o) => (
-                      <option key={o}>{o}</option>
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
                     ))}
                   </select>
                 </div>

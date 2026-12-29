@@ -70,12 +70,12 @@ async def draft_change(run, base, name, args):
     return {"writeChange": {"lines": lines}}
 
 
-def reader_change(run, project, body):
+def reader_change(run, project, body, models=()):
     from backend.api.v2.display_names import model_number
 
     lines = [f"영역 {len(body['regions'])}개로 리더를 만듭니다."]
     if active := project.get("activeModelId"):
-        lines.append(f"운영 리더 {model_number(active)}의 지정은 유지됩니다.")
+        lines.append(f"운영 리더 {model_number(active, models)}의 지정은 유지됩니다.")
     elif run["access"].get("canDesignate"):
         lines.append("운영 리더가 없어 새 리더를 운영 리더로 지정합니다.")
     else:

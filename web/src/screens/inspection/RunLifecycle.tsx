@@ -89,11 +89,20 @@ export function DeletedRun({ project, archive }: { project: Project; archive: In
 /** 검사 한 건의 보고서·보관·삭제. */
 export function RunLifecycle({ projectId, run }: { projectId: string; run: InspectionRun }) {
   const archive = useInspectionArchive(projectId, run.id);
-  const { archive: archiveRun, remove } = useArchiveActions(projectId, run.id);
   const admin = useProjectManager(projectId);
   const [confirm, setConfirm] = useState(false);
   const preview = useRemovalHolds();
   const [reviewCount, setReviewCount] = useState(run.reviewCount);
+  const { archive: archiveRun, remove } = useArchiveActions(
+    projectId,
+    run.id,
+    undefined,
+    (count) => {
+      setReviewCount(count);
+      setConfirm(true);
+      preview.mutate({ projectId, run: run.id });
+    },
+  );
   const active = isOpenRun(run);
   const info = archive.data;
   const archived = info?.archivedAt ? formatDateTime(info.archivedAt) : null;
@@ -164,10 +173,16 @@ export function RunLifecycle({ projectId, run }: { projectId: string; run: Inspe
         open={confirm && !preview.isPending}
         onOpenChange={setConfirm}
         title={M.deleteRunTitle}
-        body={deleteRun.body(reviewCount, M.deleteRunBody) + removalWarning(preview.data)}
+        body={
+          (error instanceof ApiError && error.code === 'open_reviews_increased'
+            ? error.message + ' '
+            : '') +
+          deleteRun.body(reviewCount, M.deleteRunBody) +
+          removalWarning(preview.data)
+        }
         keepLabel={M.deleteRunKeep}
         confirmLabel={M.deleteRunConfirm}
-        onConfirm={() => remove.mutate()}
+        onConfirm={() => remove.mutate(reviewCount)}
       />
     </Card>
   );

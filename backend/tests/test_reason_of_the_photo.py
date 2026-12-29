@@ -115,7 +115,7 @@ def test_a_pass_criterion_of_another_form_takes_no_table_of_decisions(inspected,
     api, project, base, _, _ = inspected
     _edit_record(project, "10.png", lambda body: dict(body, policy=dict(body["policy"], passCriterion=criterion)))
     _, rows = _decisions(api, base)
-    assert (rows["10.png"]["자동 합격 기준"], rows["10.png"]["자동 합격 예외 사유"]) == ("", reason)
+    assert (rows["10.png"]["자동 합격 기준"], rows["10.png"]["자동 합격 예외·보류 사유"]) == ("", reason)
 
 
 @pytest.mark.parametrize("stored, codes", [(5, []), (None, []), ([["x"]], []), ("low_confidence", ["low_confidence"]), ("", []),

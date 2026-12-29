@@ -73,13 +73,29 @@ export function WatchStartView({ project }: { project: Project }) {
   const forbidden = gateForbids(gate);
   const inputs = folders.data?.input ?? [];
   const outputs = folders.data?.output ?? [];
-  const { chosen, select: setFolder, missing: missingInput } = useFolderChoice(inputs);
+  const {
+    chosen,
+    mark,
+    select: setFolder,
+    missing: missingInput,
+  } = useFolderChoice(inputs, false, folders.data?.inputMarks);
   const {
     chosen: sorted,
+    mark: copyMark,
     select: setCopyTo,
     missing: missingOutput,
-  } = useFolderChoice(outputs, false);
-  const source = useInputFolder(project.id, folders.data, chosen, true);
+  } = useFolderChoice(outputs, false, folders.data?.outputMarks);
+  const [countError, setCountError] = useState('');
+  const changed = () => {
+    setFolder('');
+    // 새 목록에서 복사 폴더가 바뀌었으면 missingOutput으로 막는다. 복사하지 않음은 사람이 고른다.
+    void folders.refetch();
+  };
+  const countChanged = (message: string) => {
+    setCountError(message);
+    changed();
+  };
+  const source = useInputFolder(project.id, folders.data, chosen, true, countChanged);
   const watching =
     !runs.isError && runs.data?.find((r) => r.watch?.folder === chosen && isOpenRun(r));
   const validNumbers = inRange(quiet, 0.1, 3600, false) && inRange(attempts, 1, 100, true);
@@ -99,13 +115,20 @@ export function WatchStartView({ project }: { project: Project }) {
     start.mutate(
       {
         folder: chosen,
+        folderMark: mark ?? null,
+        copyToMark: copyMark ?? null,
         publication: mode,
         quietSeconds: Number(quiet),
         maxAttempts: Number(attempts),
         temporaryPattern: mode === 'rename' ? pattern.trim() : DEFAULT_PATTERN,
         copyTo: sorted || null,
       },
-      { onSuccess: (run) => navigate(`/p/${project.id}/operate/inspect/${run.id}`) },
+      {
+        onError: (error) => {
+          if (error instanceof ApiError && error.code === 'folder_changed') changed();
+        },
+        onSuccess: (run) => navigate(`/p/${project.id}/operate/inspect/${run.id}`),
+      },
     );
 
   return (
@@ -185,6 +208,7 @@ export function WatchStartView({ project }: { project: Project }) {
               <h2>
                 <span className="step-no">1</span> {L.watch.stepFolder}
               </h2>
+              {countError && <p role="alert">{countError}</p>}
               {folders.isLoading && <LoadingBlock />}
               {folders.isError && (
                 <ErrorBlock
@@ -214,7 +238,11 @@ export function WatchStartView({ project }: { project: Project }) {
                     id="watch-folder"
                     className="select"
                     value={chosen}
-                    onChange={(e) => setFolder(e.target.value)}
+                    onChange={(e) => {
+                      setCountError('');
+                      start.reset();
+                      setFolder(e.target.value);
+                    }}
                   >
                     {!chosen && (
                       <option disabled value="">
@@ -325,15 +353,15 @@ export function WatchStartView({ project }: { project: Project }) {
                     displayName={sorted ? outputFolderLabel(folders.data, sorted) : ''}
                     id="watch-sort"
                     className="select"
-                    value={missingOutput || sorted}
+                    value={missingOutput ? '' : sorted}
                     onChange={(e) => setCopyTo(e.target.value)}
                   >
                     {missingOutput && (
-                      <option disabled value={missingOutput}>
+                      <option disabled value="">
                         {I.outputAgain}
                       </option>
                     )}
-                    <option value="">{L.watch.sortNone}</option>
+                    {!missingOutput && <option value="">{L.watch.sortNone}</option>}
                     {outputs.map((o) => (
                       <option key={o} value={o}>
                         {outputFolderLabel(folders.data, o)}
@@ -396,11 +424,9 @@ export function WatchStartView({ project }: { project: Project }) {
               {folders.isSuccess && missingOutput && (
                 <div className="row small" role="alert">
                   <span className="form-error">{I.outputRemoved(missingOutput)}</span>
-                  {!outputs.length && (
-                    <Button size="sm" onClick={() => setCopyTo('')}>
-                      {I.outputReset}
-                    </Button>
-                  )}
+                  <Button size="sm" onClick={() => setCopyTo('')}>
+                    {I.outputReset}
+                  </Button>
                 </div>
               )}
               {usable && (

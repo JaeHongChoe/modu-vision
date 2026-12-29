@@ -22,7 +22,7 @@ def listen(root, host):
         def do_POST(self):
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             payload["delivery"] = self.headers.get("X-Modu-Delivery-Id")
-            with (root / "received").open("a") as stream:
+            with (root / "received").open("a", encoding="utf-8") as stream:
                 print(json.dumps(payload), file=stream)
             self.send_response(204)
             self.end_headers()
@@ -31,7 +31,7 @@ def listen(root, host):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(root / "ca.crt", root / "key")
     server.socket = context.wrap_socket(server.socket, server_side=True)
-    (root / "listener.pid").write_text(str(os.getpid()))
+    (root / "listener.pid").write_text(str(os.getpid()), encoding="utf-8")
     server.serve_forever()
 
 
@@ -91,7 +91,7 @@ def get(path):
 
 def notices():
     path = root / "received"
-    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
 
 def hook(base):
@@ -102,7 +102,7 @@ def hook(base):
         return {k: headers[k] for k in ("X-Modu-Webhook-Revision", "X-Modu-Queue-Revision")}
 
     start = len(notices())
-    api.v2("PUT", path, headers=revisions(), json=dict(url=(root / "url").read_text()))
+    api.v2("PUT", path, headers=revisions(), json=dict(url=(root / "url").read_text(encoding="utf-8")))
     api.v2("POST", path + "/test", headers=revisions())
     for _ in range(30):
         if any(event.get("type") == "test" for event in notices()[start:]):
@@ -120,7 +120,7 @@ def sheet(base):
     preview = get(base + "/evaluation-sheet-preview")
     saved = api.v2("POST", base + "/evaluation-sheets", json=dict(expected=preview["inputs"]))
     assert get(base + "/evaluation-sheets/" + saved["id"])
-    (root / "sheet").touch()
+    (root / "sheet").write_text(saved["number"] + " · " + saved["createdAt"], encoding="utf-8")
     result("evaluation sheet saved and read back")
 
 
@@ -146,7 +146,7 @@ def report(base, target, kind):
     links = done["downloadUrls"]
     if links.get("csv"):
         assert get(path + "/csv")
-    (root / f"report-{kind}").write_text(json.dumps(["/api/v2" + path, *filter(None, links.values())]))
+    (root / f"report-{kind}").write_text(json.dumps(["/api/v2" + path, *filter(None, links.values())]), encoding="utf-8")
     result(f"{kind} report opened {','.join(sorted(links))}")
 
 
@@ -165,11 +165,12 @@ def sorting():
 
 def work(again=False):
     if again:
-        base = (root / "base").read_text()
+        base = (root / "base").read_text(encoding="utf-8")
+        set_aside_unlisted_pass(base)
     else:
         project = api.project("goodbad")
         base = "/projects/" + project
-        (root / "base").write_text(base)
+        (root / "base").write_text(base, encoding="utf-8")
         api.prepare("goodbad", base)
         attempt("inspector", lambda: api.call("POST", "/api/session/users", json=dict(
             username="checker", password=secrets.token_hex(24), projectRoles={project: "inspector"})))
@@ -201,7 +202,7 @@ def work(again=False):
     result(f"inspected={len(rows)} decisions={'reject' if again else 'pass reject undo'}")
     if not again:
         copied = api.v2("POST", run + "/copy", json=dict(folder="검사"))
-        (root / "copy").write_text(json.dumps([run, copied["snapshot"]]))
+        (root / "copy").write_text(json.dumps([run, copied["snapshot"]]), encoding="utf-8")
         result("published version has no evaluation sheets route, exercising after upgrade")
     else:
         attempt("sheet", lambda: sheet(base))
@@ -221,7 +222,7 @@ def work(again=False):
 
 def routes():
     # Use the published web contract, including binary downloads. Only bind resources that exist.
-    contract = (Path("web/src/api/generated.ts")).read_text()
+    contract = (Path("web/src/api/generated.ts")).read_text(encoding="utf-8")
     templates = re.findall(r'"GET /api/v2([^"]*)"', contract)
     for url in ("/api/session/me", "/api/session/users", "/api/session/people"):
         yield url
@@ -286,7 +287,7 @@ def routes():
         for suffix in ("/decisions?format=csv", "/decisions?format=jsonl"):
             yield "/api/v2" + base + suffix
     for saved in root.glob("report-*"):
-        yield from json.loads(saved.read_text())
+        yield from json.loads(saved.read_text(encoding="utf-8"))
 
 
 def changes(a, b, path=""):
@@ -316,6 +317,8 @@ def csv_fields(before, after):
     # Never log a data cell. Compare the common columns even if their order changed.
     fields = {column + "-" for column in set(old) - set(new)}
     fields.update(column + "+" for column in set(new) - set(old))
+    if new[:len(old)] != old:
+        fields.add("published column order")
     if len(left) != len(right):
         fields.add("row count")
     for column in set(old) & set(new):
@@ -325,14 +328,123 @@ def csv_fields(before, after):
     return fields or {"CSV layout"}
 
 
+# Differences measured on the published installation. A new field can be appended;
+# a removed or changed field needs an exact route, a name and a reason below.
+PROJECT = "/api/v2/projects/*"
+MODEL = PROJECT + "/models/*"
+RUN = PROJECT + "/inspections/*"
+SERVER = "/api/v2/server"
+TO_DATE = {
+    # Read at the instant of this request.
+    "/api/session/me": ".session.absolute_expires_at .session.expires_at .session.now",
+    SERVER + "/clock": ".now",
+    PROJECT + "/operation-day": ".now",
+    PROJECT + "/line-response": ".end .start .incomplete[].start",
+    PROJECT + "/evaluation-sheet-preview": ".selection.end",
+    SERVER + "/copy-reports": ".items[].checkedAt .items[].unrecordedAt",
+    SERVER + "/copy-retention": ".countedAt",
+    SERVER + "/upgrade-readiness": ".freeBytes",
+    # Backups taken in the rehearsal, their schedule, restore and storage use.
+    SERVER + "/admin-summary": (".storage.freeBytes .backup.history.length .backup.lastSuccessAt .backup.nextRunAt "
+                                ".backup.lastRestore .backup.schedule"),
+    SERVER + "/backups": ".history.length .lastSuccessAt .nextRunAt .lastRestore .schedule",
+    SERVER + "/disk-usage": ".freeBytes .backup.finishedAt .backup.schedule .bytes.caches .bytes.models .bytes.runs",
+    PROJECT + "/disk-usage": ".freeBytes .bytes.runs .bytes.models",
+    # The runtime probe runs again at startup. Counts in the old process start over on return.
+    MODEL + "/acceleration": ".inspection.checkedAt .usage.reference-",
+}
+
+# A note made at update cannot certify the files measured in an earlier evaluation.
+# The stored misses must still agree on the other four surfaces. Only the release
+# gate clears facts. It explains the hold and invalidates the old approval.
+POLICY = (".validationPolicy.passCriterion.approvalRevision .validationPolicy.passCriterion.facts "
+          ".validationPolicy.passCriterion.reason .validationPolicy.releaseRevision .validationPolicy.reason")
+UPDATED = {
+    "/api/v2/home": ".items[].passCriterion.facts",
+    "/api/v2/projects": " ".join(".items[]" + field for field in POLICY.split()),
+    PROJECT: POLICY,
+    PROJECT + "/review/settings": POLICY,
+    PROJECT + "/operations-status": (".passCriterion.approvalRevision .passCriterion.exceptionEnabled "
+                                    ".passCriterion.facts .passCriterion.reason .passCriterionRevision"),
+    # Region information belongs to the recorded input. Validation scores are now replayed separately.
+    MODEL + "/designation-preview": (".candidateTraining.validationMissed .passCriterion.approvalRevision "
+                                    ".passCriterion.facts .passCriterion.reason .passCriterion.regionEvaluation- "
+                                    ".passCriterion.regionHold- .passCriterion.regionRevision-"),
+    MODEL + "/routing-forecast": ".defectPhotosToAdd .fastest.length .holdReason",  # recommendations after the hold
+    # Earlier acceleration approvals do not activate a runtime. The page reports session reuse instead.
+    MODEL + "/acceleration": ".applied- .usage- .lastFallback-",
+    # The catalogue now includes additional recipes. A restore uses a different data folder.
+    SERVER + "/pretrained": ".items.length",
+    SERVER + "/inspection-folders": ".orderRevision",  # now includes folder permissions
+    PROJECT + "/training/catalogue": ".models[].defaults.epochs .models[].typicalUse",
+    PROJECT + "/training/estimate": ".basis .estimatedSeconds .trainingDevice",  # next training, new default recipe
+    # An additional alert for a 30-day certificate or for a receiver excluded from the backup.
+    SERVER + "/admin-summary": ".alerts.affectedProjects.length .alerts.heldAlerts .alerts.projectsWithIssues",
+    # Old grids are opened on demand. Check the map itself below.
+    RUN + "/photos": ".items[].heatmapLabel- .items[].heatmapUrl-",
+    RUN + "/rows": ".items[].heatmapLabel- .items[].heatmapUrl-",
+    MODEL + "/results": (".explanationPhotos[].heatmapUrl- .operatingEvidence.passCriterion.approvalRevision "
+                         ".operatingEvidence.passCriterion.facts .operatingEvidence.passCriterion.reason "
+                         ".operatingEvidence.reason .validationPolicy.reason"),
+    MODEL + "/explanations/photos/*": "HTTP_404->200 bytes",  # JPEG or 404 -> map descriptor with availability
+    # Only derived previews use full colour JPEG. The original and lossless tiles must still match.
+    **{route: "bytes" for route in (
+        PROJECT + "/photos/*/preview", PROJECT + "/photos/*/region-preview.jpg", MODEL + "/evidence/photos/*/preview",
+        RUN + "/photos/*/image", RUN + "/photos/*/view/0/0/0.jpg", RUN + "/photos/*/view/base.jpg")},
+}
+
+
+def expected(group):
+    allowed = set(TO_DATE.get(group, "").split())
+    if step in ("compare", "restore-1", "restore-2"):
+        allowed.update(UPDATED.get(group, "").split())
+    if step.startswith("restore-"):
+        if group == SERVER + "/pretrained":
+            allowed.add(".installDir")
+        if group == PROJECT + "/decision-webhook":
+            # The address and its credentials are never in a backup.
+            allowed.update(".configuredBy .enabled .pendingCount .url".split())
+    return allowed
+
+
+def held_without_proof(left, right):
+    """Only a release gate can set its old figures aside, with a hold and a reason."""
+    if isinstance(left, list) and isinstance(right, list):
+        return all(held_without_proof(a, b) for a, b in zip(left, right))
+    if not (isinstance(left, dict) and isinstance(right, dict)):
+        return True
+    old, new = left.get("passCriterion") or {}, right.get("passCriterion") or {}
+    if old.get("facts") and new.get("facts") is None:
+        certified = new.get("certification") or {}
+        if new.get("rule") != "held" or certified.get("met") is not False or not certified.get("notice"):
+            return False
+    return all(held_without_proof(left[key], right[key]) for key in ("items", "validationPolicy", "operatingEvidence")
+               if key in left and key in right)
+
+
+def same_labels(before, after):
+    """Only extra provenance fields in the two manifests. Never ignore an annotation or a removed photo."""
+    with zipfile.ZipFile(io.BytesIO(before)) as a, zipfile.ZipFile(io.BytesIO(after)) as b:
+        if sorted(a.namelist()) != sorted(b.namelist()):
+            return False
+        for name in a.namelist():
+            if a.read(name) == b.read(name):
+                continue
+            if name not in ("photos.json", "annotations.json"):
+                return False
+            if any(not key.endswith("+") for key in changes(json.loads(a.read(name)), json.loads(b.read(name)))):
+                return False
+    return True
+
+
 def snapshot(name, save):
     folder = root / name
     target = folder if save else root / step
     target.mkdir(exist_ok=True)
     manifest = folder / "urls"
     if save:
-        manifest.write_text(json.dumps(sorted(set(routes()))))
-    urls = json.loads(manifest.read_text())
+        manifest.write_text(json.dumps(sorted(set(routes()))), encoding="utf-8")
+    urls = json.loads(manifest.read_text(encoding="utf-8"))
     projects = {"/api/v2/projects/" + p["id"]: p["name"].split()[-2] for p in get("/projects")["items"]}
     stats, diffs = Counter(), {}
     differing, changed_status = 0, 0
@@ -348,25 +460,37 @@ def snapshot(name, save):
         content = response.content
         dest = target / str(i)
         dest.write_bytes(content)
-        (target / f"{i}.status").write_text(str(status))
+        (target / f"{i}.status").write_text(str(status), encoding="utf-8")
         if save:
             continue
         if not (folder / str(i)).exists():
             fail(f"{url} missing baseline")
             continue
         before = (folder / str(i)).read_bytes()
-        old = int((folder / f"{i}.status").read_text())
+        old = int((folder / f"{i}.status").read_text(encoding="utf-8"))
         group = re.sub(r"/projects/[^/]+", "/projects/*", url)
         group = re.sub(r"/photos/[^/?]+", "/photos/*", group)
+        group = re.sub(r"/(inspections|models)/[^/?]+/", r"/\1/*/", group)
         if old != status:
             changed_status += 1
-            diffs.setdefault(group, set()).add(f"HTTP {old}->{status}")
+            diffs.setdefault(group, set()).add(f"HTTP_{old}->{status}")
         elif before != content:
             if before.startswith(b"PK") and content.startswith(b"PK"):
                 # zip timestamps change on every download. Compare all member names and contents.
                 def entries(blob):
                     with zipfile.ZipFile(io.BytesIO(blob)) as z:
                         return sorted((f.filename, hashlib.sha256(z.read(f)).digest()) for f in z.infolist())
+                if url.endswith("/package"):
+                    old_files, new_files = dict(entries(before)), dict(entries(content))
+                    if old_files.keys() != new_files.keys() or any(
+                            old_files[k] != new_files[k] for k in old_files if k not in ("README.txt", "predict.py")):
+                        fail("model package data changed")
+                    else:
+                        result("model package contents match except instructions and reference program")
+                    continue
+                if "/label-exports/" in url and same_labels(before, content):
+                    result(f"{group} same labels with export provenance")
+                    continue
                 if entries(before) == entries(content):
                     continue
             differing += 1
@@ -376,19 +500,55 @@ def snapshot(name, save):
                 continue
             try:
                 left, right = json.loads(before), response.json()
+                if status == 200 and not held_without_proof(left, right):
+                    fail(f"{group} earlier facts removed without an explained hold")
+                if status == 200 and step == "compare" and group == MODEL + "/results":
+                    result(f"evaluation files {(right.get('evaluationFiles') or {}).get('status')}, "
+                           f"misses {(left.get('evaluationFacts') or {}).get('missed')} -> "
+                           f"{(right.get('evaluationFacts') or {}).get('missed')}")
+                if url.endswith("/decision-webhook") and status == 200:
+                    # A new certificate expiry notification may precede all the old attempts.
+                    attempts = right.get("attempts", [])
+                    if attempts and attempts[0].get("type") == "certificate_ending" and attempts[1:] == left["attempts"]:
+                        result("certificate expiry notification followed by unchanged delivery history")
+                        right = dict(right, attempts=attempts[1:])
+                if group == MODEL + "/routing-forecast" and status == 200 and step != "return":
+                    a, b = left.get("stored") or {}, right.get("stored") or {}
+                    if a.get("missed") == 0 and b.get("missed") is None and not a.get("split") and not b.get("split") and (
+                            b.get("certification") or {}).get("reason") == "no_evaluation":
+                        result("no good class or defect cohort: forecast leaves an unmeasured count unknown")
+                        right = dict(right, stored=dict(b, missed=0))
                 fields.update(changes(left, right))
+                if url.endswith("/photos") and "/inspections/" in url and status == 200 and step == "compare":
+                    maps = 0
+                    for a, b in zip(left["items"], right["items"]):
+                        if a.get("heatmapUrl"):
+                            check = api.http.get(api.origin + b["explanationUrl"], timeout=20).json()
+                            if not check["available"]:
+                                fail(f"stored inspection map: {check['reasonCode']}")
+                            else:
+                                png = api.http.get(api.origin + check["mapUrl"], timeout=20)
+                                assert png.status_code == 200 and png.content.startswith(b"\x89PNG")
+                                maps += 1
+                    result(f"inspection maps checked={maps}")
                 if url.endswith("/photos") and "/inspections/" not in url and status == 200:
                     old_splits = {x["id"]: x.get("split") for x in left["items"]}
                     moved = Counter((old_splits[x["id"]], x.get("split")) for x in right["items"]
                                     if x["id"] in old_splits and old_splits[x["id"]] != x.get("split"))
-                    if moved:
+                    if moved and method == "anomaly" and len(old_splits) == 4 and not get(
+                            url.removeprefix("/api/v2").removesuffix("/photos") + "/models")["items"]:
+                        result(f"untrained anomaly proposal {dict(moved)}")
+                        fields.discard(".items[].split")
+                    elif moved:
                         fail(f"{url} {method} split changes {dict(moved)}")
                 if url.endswith("/models") and status == 200:
                     for before_model, after_model in zip(left["items"], right["items"]):
                         for side in ("val", "test"):
                             def missed(item):
                                 return ((item.get("metrics") or {}).get(side) or {}).get("missed", "absent")
-                            if missed(before_model) != missed(after_model):
+                            if after_model.get("unreadResults") and not before_model.get("unreadResults"):
+                                fail(f"{method} unread training results")
+                            if missed(before_model) != "absent" and missed(before_model) != missed(after_model):
                                 fail(f"{url} {method} {side} missed {missed(before_model)} -> {missed(after_model)}")
             except (ValueError, UnicodeError):
                 fields.add("bytes")
@@ -399,27 +559,29 @@ def snapshot(name, save):
         if additions:
             result(f"{group} added {','.join(additions)}")
         changed = fields.difference(additions)
-        if changed:
-            fail(f"{group} {','.join(sorted(changed))}")
+        if known := changed & expected(group):
+            result(f"{group} expected {','.join(sorted(known))}")
+        if unexpected := changed - expected(group):
+            fail(f"{group} {','.join(sorted(unexpected))}")
     sorted_root = root / "line/sorted"
     sorted_files = {str(f.relative_to(sorted_root)): hashlib.sha256(f.read_bytes()).hexdigest()
                     for f in sorted_root.rglob("*") if f.is_file()}
-    (target / "sorted").write_text(json.dumps(sorted_files))
-    if not save and sorted_files != json.loads((folder / "sorted").read_text()):
+    (target / "sorted").write_text(json.dumps(sorted_files), encoding="utf-8")
+    if not save and sorted_files != json.loads((folder / "sorted").read_text(encoding="utf-8")):
         fail("sorting copy paths or digests changed")
     if any("합격" in Path(name).parts for name in sorted_files):
         fail("category-only copy in pass")
     output = root / "line/out"
     copies = {str(f.relative_to(output)): hashlib.sha256(f.read_bytes()).hexdigest()
               for f in output.rglob("*") if f.is_file()}
-    (target / "copies").write_text(json.dumps(copies))
-    if not save and copies != json.loads((folder / "copies").read_text()):
+    (target / "copies").write_text(json.dumps(copies), encoding="utf-8")
+    if not save and copies != expected_copies():
         fail("copy paths or digests changed")
     received = notices()
-    (target / "events").write_text(json.dumps(received))
+    (target / "events").write_text(json.dumps(received), encoding="utf-8")
     result(f"listener={len(received)} types={dict(Counter(e.get('type', 'decision') for e in received))}")
     if not save:
-        initial = json.loads((folder / "events").read_text())
+        initial = json.loads((folder / "events").read_text(encoding="utf-8"))
         if received[:len(initial)] != initial:
             fail("listener history changed")
         seen = {e["delivery"] for e in initial}
@@ -428,12 +590,41 @@ def snapshot(name, save):
     verify_passes(copies)
 
 
+def expected_copies():
+    # Restoration and return must never put the file the operator took out back in pass.
+    original = json.loads((root / "before/copies").read_text(encoding="utf-8"))
+    move = root / "operator-move"
+    if move.exists():
+        old, new = json.loads(move.read_text(encoding="utf-8"))
+        original[new] = original.pop(old)
+    return original
+
+
+def set_aside_unlisted_pass(base):
+    # Published exports have no receipt linking the file to a decision. The
+    # server reports the directory, but only the site can identify the part.
+    # Rehearse the operator step BEFORE new work on the same parts.
+    _, snapshot_name = json.loads((root / "copy").read_text(encoding="utf-8"))
+    issues = get(base + "/operations-status")["passCopyIssues"]
+    assert any(item["state"] == "unlisted" and item["folder"] == "검사"
+               and item["file"] == f"{snapshot_name}/합격" for item in issues["items"])
+    copies = expected_copies()
+    old, = [name for name in copies if Path(name).parent == Path(snapshot_name) / "합격"]
+    new = str(Path(snapshot_name) / "재검" / Path(old).name)
+    output = root / "line/out"
+    assert not (output / new).exists() and hashlib.sha256((output / old).read_bytes()).hexdigest() == copies[old]
+    (output / old).rename(output / new)
+    (root / "operator-move").write_text(json.dumps([old, new]), encoding="utf-8")
+    result("unlisted pass folder reported; operator set the published pass aside for review")
+    verify_passes()
+
+
 def verify_passes(copies=None):
     if copies is None:
         output = root / "line/out"
         copies = {str(f.relative_to(output)): hashlib.sha256(f.read_bytes()).hexdigest()
                   for f in output.rglob("*") if f.is_file()}
-    run, snapshot_name = json.loads((root / "copy").read_text())
+    run, snapshot_name = json.loads((root / "copy").read_text(encoding="utf-8"))
     rows = get(run + "/photos")["items"]
     result(f"decision revisions={[r['decisionRevision'] for r in rows]} "
            f"effective={dict(Counter(r['decision'] or r['verdict'] for r in rows))}")
@@ -449,12 +640,15 @@ def verify_passes(copies=None):
             if row["needsReview"] or (row["decision"] or row["verdict"]) != "OK":
                 fail(f"copy {row['id']} in pass without a page pass")
     result(f"copies={len(rows)} passes={passes}")
-    assert passes
+    if (root / "operator-move").exists():
+        assert not passes and copies == expected_copies()
+    else:
+        assert passes == 1
 
 
 def records(save):
-    base = (root / "base").read_text()
-    run, _ = json.loads((root / "copy").read_text())
+    base = (root / "base").read_text(encoding="utf-8")
+    run, _ = json.loads((root / "copy").read_text(encoding="utf-8"))
     rows = get(run + "/photos")["items"]
     evidence = dict(projects=sorted((p["name"], p["id"]) for p in get("/projects")["items"]),
                     model=get(base + "/models")["activeModelId"],
@@ -463,8 +657,8 @@ def records(save):
                     reports=hashlib.sha256(get(run + "/results.csv")).hexdigest())
     path = root / "records"
     if save:
-        path.write_text(json.dumps(evidence))
-    assert json.loads(path.read_text()) == json.loads(json.dumps(evidence))
+        path.write_text(json.dumps(evidence), encoding="utf-8")
+    assert json.loads(path.read_text(encoding="utf-8")) == json.loads(json.dumps(evidence))
     result(f"projects={len(evidence['projects'])} rows={len(rows)} model, decisions and CSV match")
 
 
@@ -473,12 +667,12 @@ def small():
     with contextlib.redirect_stdout(io.StringIO()):
         base, model = api.run("goodbad")
     path = base + "/inspections/" + get(base + "/inspections")["items"][0]["id"]
-    (root / (step + "-small")).write_text(json.dumps([base, model, path, get(path + "/photos")["items"]]))
+    (root / (step + "-small")).write_text(json.dumps([base, model, path, get(path + "/photos")["items"]]), encoding="utf-8")
     result("training, designation, 8 inspected photos, HTML report")
 
 
 def check_small():
-    base, model, path, rows = json.loads((root / "first-day-small").read_text())
+    base, model, path, rows = json.loads((root / "first-day-small").read_text(encoding="utf-8"))
     assert model == get(base + "/models")["activeModelId"]
     after = get(path + "/photos")["items"]
     assert len(rows) == len(after) == 8
@@ -513,5 +707,5 @@ if __name__ == "__main__":
             "small": small, "check-small": check_small, "work": work, "again": lambda: work(True), "admin": admin, "login": lambda: result("administrator signed in"),
             "save": lambda: snapshot(args[0], True), "compare": lambda: snapshot(args[0], False),
             "freeze": lambda: records(True), "records": lambda: records(False),
-            "hook": lambda: hook((root / "base").read_text()),
+            "hook": lambda: hook((root / "base").read_text(encoding="utf-8")),
         }[action]())

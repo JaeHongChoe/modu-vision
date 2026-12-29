@@ -47,6 +47,7 @@ export function CornerHandles() {
 export function BoxCaption({
   box,
   name,
+  brief,
   selected,
   stage,
   size,
@@ -54,6 +55,7 @@ export function BoxCaption({
 }: {
   box: Pick<Box, 'x' | 'y' | 'w' | 'h' | 'rotated'>;
   name: string;
+  brief?: string;
   selected: boolean;
   stage: StagePx | null;
   size: Size | null;
@@ -97,7 +99,9 @@ export function BoxCaption({
           transform: `rotate(${-(box.rotated?.angle ?? 0)}deg) translate(${x}, ${y - cy}px)`,
         }}
       >
-        <span className="bl">{name}</span>
+        <span className="bl" title={name}>
+          {brief ?? name}
+        </span>
         {rotation && <span className="angle-badge">{Math.round(rotation.angle * 10) / 10}°</span>}
       </span>
       {handle && (

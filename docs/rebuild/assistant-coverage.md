@@ -48,6 +48,9 @@
 | `POST /api/v2/projects/{project_id}/decision-webhook/test` | 직접 사용 | direct | — | 구성원 | manage | 등록된 외부 주소에 실제 요청을 보냅니다. |
 | `GET /api/v2/projects/{project_id}/decisions` | `decisions` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/defect-book` | `defect_book` | read | — | 구성원 | read | — |
+| `DELETE /api/v2/projects/{project_id}/defect-book/classes` | 직접 사용 | write | — | 구성원 | manage | 불량 정의서는 담당자가 화면에서 기준 사진과 함께 직접 고칩니다. |
+| `PUT /api/v2/projects/{project_id}/defect-book/classes` | 직접 사용 | write | — | 구성원 | manage | 불량 정의서는 담당자가 화면에서 기준 사진과 함께 직접 고칩니다. |
+| `POST /api/v2/projects/{project_id}/defect-book/classes/references` | 직접 사용 | write | — | 구성원 | manage | 불량 정의서는 담당자가 화면에서 기준 사진과 함께 직접 고칩니다. |
 | `DELETE /api/v2/projects/{project_id}/defect-book/classes/{cls}` | 직접 사용 | write | — | 구성원 | manage | 불량 정의서는 담당자가 화면에서 기준 사진과 함께 직접 고칩니다. |
 | `PUT /api/v2/projects/{project_id}/defect-book/classes/{cls}` | 직접 사용 | write | — | 구성원 | manage | 불량 정의서는 담당자가 화면에서 기준 사진과 함께 직접 고칩니다. |
 | `POST /api/v2/projects/{project_id}/defect-book/classes/{cls}/references` | 직접 사용 | write | — | 구성원 | manage | 불량 정의서는 담당자가 화면에서 기준 사진과 함께 직접 고칩니다. |
@@ -58,6 +61,8 @@
 | `GET /api/v2/projects/{project_id}/drift` | `drift_report` | read | — | 구성원 | read | — |
 | `PUT /api/v2/projects/{project_id}/drift/thresholds` | `drift_thresholds` | verdict | 필수 | 구성원 | manage | — |
 | `GET /api/v2/projects/{project_id}/drift/watch` | `drift_watch_status` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/drift/watch/passes` | `drift_earlier_passes` | read | — | 구성원 | read | — |
+| `POST /api/v2/projects/{project_id}/drift/watch/recheck` | 직접 사용 | direct | — | 구성원 | manage | 보류하기 전의 자동 합격은 관리 담당자가 목록과 부품의 위치를 확인한 뒤 직접 다시 확인으로 보냅니다. |
 | `POST /api/v2/projects/{project_id}/drift/watch/reference` | 직접 사용 | direct | — | 구성원 | manage | 변화 감지의 비교 기준은 관리 담당자가 운영 현황에서 직접 만듭니다. |
 | `POST /api/v2/projects/{project_id}/drift/watch/release` | 직접 사용 | direct | — | 구성원 | manage | 변화 감지로 보류한 자동 합격은 관리 담당자가 원인을 확인하고 내용을 적어 직접 해제합니다. |
 | `PUT /api/v2/projects/{project_id}/drift/watch/settings` | 직접 사용 | direct | — | 구성원 | manage | 변화 감지의 자동 합격 보류 시점은 관리 담당자가 운영 현황에서 직접 정합니다. |
@@ -347,5 +352,5 @@
 | `GET /api/v2/server/upgrade-readiness` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 준비 상태와 명령은 관리 화면에서 확인합니다. |
 | `POST /api/v2/server/upgrade-readiness/check` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 사전 점검은 관리자가 화면에서 직접 실행합니다. |
 
-전체 342개 중 도구 182개.
+전체 347개 중 도구 183개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

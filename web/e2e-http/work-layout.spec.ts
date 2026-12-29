@@ -182,11 +182,7 @@ test('작업 화면이 1920×1080의 넓이·높이를 쓰고 1366×768에서도
     await expectInWindow(page, nav.getByRole('button', { name: '이전' }), '이전');
     await expectInWindow(page, nav.getByRole('button', { name: '다음' }), '다음');
     await expectInWindow(page, review.locator('.decide-buttons').first(), '확정 단추');
-    await expectInWindow(
-      page,
-      review.getByText(/Z 방금 확정 되돌리기.*Esc 닫기/),
-      '되돌리기와 닫기 키',
-    );
+    await expectInWindow(page, review.getByText('확인 단축키 보기'), '되돌리기와 닫기 키');
     // 오른쪽 칸이 넘쳐도 파일 이름 줄이 접히지 않는다
     expect((await box(review.locator('.review-side .name'))).height).toBeGreaterThan(10);
     await expectWide(page, size);

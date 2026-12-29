@@ -74,7 +74,9 @@ export function inputAlerts(
       ? [
           {
             key: kind + row.id,
-            resume: row.canResume ? { id: row.id, line: kind === A.line } : undefined,
+            resume: row.canResume
+              ? { id: row.id, line: kind === A.line, number: row.stopNumber ?? 0 }
+              : undefined,
             source,
             soloMonitor,
             text: `${source} · ${issues.join(' ')}`,

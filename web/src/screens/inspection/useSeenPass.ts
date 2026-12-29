@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { inPanel } from '../../assistant/activity';
 import type { StageHandle } from '../../components/ZoomStage';
 import { neededScale } from '../../domain/neededScale';
 import { PassRhythm, passReasons, type PassReason } from '../../domain/passReasons';
@@ -180,7 +181,7 @@ export function useSeenPass(
     const from = document.activeElement;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Enter' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      if (!latest.current.confirm || writesText(e.target)) return;
+      if (!latest.current.confirm || writesText(e.target) || inPanel(e)) return;
       if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
       const at = document.activeElement;
       if (at !== from && at?.closest(PRESSABLE)) return;

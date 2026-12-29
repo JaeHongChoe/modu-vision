@@ -1,6 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { join, resolve } from 'node:path';
 import { firstLogin, limitedHome, newUser, projectHeader } from '../src/messages.team';
+import { userPages } from './user-pages';
 
 // 팀을 시작하는 길: 사용자를 추가하면서 프로젝트 역할을 정하고, 처음 로그인한 사람은 방금 입력한
 // 임시 비밀번호를 다시 입력하지 않고 새 비밀번호를 정한다. 검사자의 오늘 화면에는 만들 수 없는
@@ -86,15 +89,16 @@ test('사용자를 추가하면서 프로젝트 역할을 정하고, 그 검사�
   await expect(mine).toHaveValue('');
 
   // 서버에 저장된 역할: 기본 역할이 아니라 지정한 검사자
-  const users = (await send(page, '/api/session/users')).value.users as {
+  const users = (await userPages(page)).users as {
     id: string;
     username: string;
   }[];
   const userId = users.find((u) => u.username === username)!.id;
-  const access = await send(page, `/api/v2/projects/${id}/access`);
-  expect(access.value.users.find((row: { userId: string }) => row.userId === userId)).toMatchObject(
-    { role: 'inspector', usesDefault: false },
-  );
+  const access = await userPages(page, `/api/v2/projects/${id}/access`);
+  expect(access.users.find((row: { userId: string }) => row.userId === userId)).toMatchObject({
+    role: 'inspector',
+    usesDefault: false,
+  });
 
   // 관리자는 프로젝트 머리글에서 바로 설정으로 간다. 설정에도 같은 역할이 보인다
   await page.goto(`/p/${id}/data`);
@@ -273,14 +277,24 @@ test('오늘을 열어 둔 동안 다른 사람이 추가한 프로젝트와 바
     const changed = 'lantern ' + randomBytes(10).toString('hex');
     await person.getByLabel('새 비밀번호', { exact: true }).fill(changed);
     await person.getByLabel('새 비밀번호 확인').fill(changed);
+    // 제목이 뜰 때에는 첫 다섯 개 다음 쪽을 아직 받는 중일 수 있다.
+    // 첫 목록을 읽기도 전에 시계를 넘기면 진행 중이던 요약을 다음 조회로 오인한다.
+    const projects = person.waitForResponse(async (r) => {
+      const url = new URL(r.url());
+      if (url.pathname !== '/api/v2/projects' || !r.ok() || r.request().method() !== 'GET')
+        return false;
+      return (await r.json()).items.length < Number(url.searchParams.get('limit') ?? 100);
+    });
     await person.getByRole('button', { name: '비밀번호 바꾸기' }).click();
     await expect(person.getByRole('heading', { name: '오늘' })).toBeVisible();
+    await projects;
     const refresh = async () => {
-      const response = person.waitForResponse(
-        (r) => new URL(r.url()).pathname === '/api/v2/home' && r.ok(),
-      );
+      // 앞서 보낸 요청에 뒤늦게 도착한 응답은 이번 변경을 확인한 조회가 아니다.
+      const sent = person.waitForRequest((r) => new URL(r.url()).pathname === '/api/v2/home');
       await person.clock.fastForward(16000);
-      await response;
+      const response = await (await sent).response();
+      expect(response?.ok()).toBe(true);
+      await response!.finished();
     };
     await refresh();
     const name = '위치 확인 ' + tag;
@@ -350,10 +364,20 @@ async function accessFixture(page: Page) {
   const id = created.value.id;
   const userId = person.value.id;
   const base = '/api/v2/projects/' + id + '/access';
-  const snapshot = async () => (await send(page, base)).value;
+  const snapshot = () => userPages(page, base);
   const setRole = async (role: string | null) => {
     expect((await send(page, base + '/assignment', 'PUT', { userId, role })).status).toBe(200);
   };
+  /** 이전 버전이 저장한 소유자의 개별 역할. 지금의 경로는 거절하므로 저장된 모양 그대로 쓴다. */
+  const leaveRole = (role: string) =>
+    execFileSync(
+      process.env.MV_TEAM_PYTHON!,
+      [
+        ...['-m', 'web.e2e-team.owner_role_fixture'],
+        ...[join(process.env.MV_TEAM_DATA!, 'projects'), id, userId, role, 'admin'],
+      ],
+      { cwd: resolve('..'), env: { ...process.env, CUDA_VISIBLE_DEVICES: '' } },
+    );
   const memberRole = async () =>
     (await snapshot()).users.find((u: { userId: string }) => u.userId === userId).role;
   return {
@@ -364,6 +388,7 @@ async function accessFixture(page: Page) {
     base,
     snapshot,
     setRole,
+    leaveRole,
     memberRole,
   };
 }
@@ -455,9 +480,17 @@ test('소유권 이전 대화상자를 연 뒤 권한이 바뀌면 이전을 중
 test('개별 역할이 있는 프로젝트 소유자의 권한을 표시하고 관리자 확인 후에만 담당자로 되돌린다', async ({
   page,
 }) => {
-  const { url, base, name, username, userId, memberRole, setRole } = await accessFixture(page);
+  test.skip(
+    !process.env.MV_TEAM_DATA,
+    'Writes what an earlier version stored; needs the server data.',
+  );
+  const { url, base, name, username, userId, memberRole, leaveRole } = await accessFixture(page);
   expect((await send(page, base + '/owner', 'PUT', { userId })).status).toBe(200);
-  await setRole('inspector');
+  const refused = await send(page, base + '/assignment', 'PUT', { userId, role: 'inspector' });
+  expect([refused.status, refused.value.code]).toEqual([409, 'owner_role']);
+  expect(await memberRole()).toBe('manager');
+  leaveRole('inspector');
+  expect(await memberRole()).toBe('inspector');
   await page.goto(url);
   await page.getByRole('searchbox', { name: '이름으로 찾기' }).fill(username);
   const owner = page.getByRole('row').filter({ hasText: '프로젝트 소유자' });

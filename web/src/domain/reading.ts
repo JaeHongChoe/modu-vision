@@ -202,10 +202,28 @@ export interface ReadingDraft {
   referencePhotoId: string | null;
   regions: RegionDraft[];
   calibration: CalibrationDraft[];
+  answerRegionIds?: string[] | null;
+  checkAnswers?: boolean;
   detector: 'mobile' | 'server';
   recognizer: 'mobile' | 'server';
   enhanced: boolean;
   automatic: boolean;
+}
+
+/** 정답 열의 기준은 영역 번호가 아니라 고유 ID다. 이전 초안의 짝 없는 값도 확인 전까지 보관한다. */
+export function answersFor(draft: ReadingDraft, regions: RegionDraft[]) {
+  const old = draft.answerRegionIds ?? sortReadingOrder(draft.regions).map((r) => r.id);
+  const ids = regions.map((r) => r.id);
+  const indices = ids.map((id) => old.indexOf(id));
+  return {
+    regions,
+    answerRegionIds: ids,
+    checkAnswers: draft.calibration.length > 0 && (draft.checkAnswers || !draft.answerRegionIds),
+    calibration: draft.calibration.map(({ photoId, texts }) => ({
+      photoId,
+      texts: [...indices.map((i) => texts[i] ?? ''), ...texts.slice(old.length)],
+    })),
+  };
 }
 
 export const emptyDraft = (): ReadingDraft => ({

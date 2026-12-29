@@ -427,7 +427,7 @@ for (const { width, height, panel } of [
     await page.getByRole('button', { name: '폴더 목록 다시 불러오기' }).click();
     const gone = page.locator('.start-bar').getByRole('alert');
     await expect(gone).toContainText(
-      `선택한 복사 폴더 ‘${LONG}’이 등록 목록에 없습니다. 복사할 곳을 다시 선택하십시오.`,
+      `선택한 복사 폴더 ‘${LONG}’의 등록 정보가 바뀌었습니다. 복사할 곳을 다시 선택하십시오.`,
     );
     await expect(start).toBeDisabled();
     await expect(settings(page)).toHaveCount(0);

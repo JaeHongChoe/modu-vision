@@ -601,7 +601,8 @@ def test_inspection_spatial_counts_are_recorded_not_inferred_from_verdict(server
     rows = list(csv.DictReader(io.StringIO(api.get(prefix + f"/inspections/{jid}/results.csv").content.decode("utf-8-sig"))))
     assert len(rows) == 7  # CSV exports processed rows only. The printed report also shows the interruption.
     assert list(rows[0])[:5] == ["번호", "사진", "모델 분류", "확신도", "점수"]
-    assert list(rows[0])[-1] == column
+    assert list(rows[0])[12:14] == [column, "당시 판정"]
+    assert list(rows[0])[-1].startswith("검토 시각(")
     for i, count in enumerate(["0", "2", "일부 2개", "확인 불가", "확인 불가", "표본 확인", "확인 불가", "미처리"], 1):
         assert f">{i}.png</td><td>{count}</td>" in decisions
         if i <= len(rows):

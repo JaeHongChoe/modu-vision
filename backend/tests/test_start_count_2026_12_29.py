@@ -173,7 +173,7 @@ def test_only_new_passes_wait_and_a_real_closure_is_told(tmp_path, monkeypatch):
             assert not json.loads(db.execute("select gate from mes.field_policy").fetchone()[0])["reviewAllNormal"]
             assert not db.execute("select 1 from mes.field_notices").fetchone()
             for a in (field.assign(db, cfg, "first", "x", None, None, False, True),
-                      field.undrawn(project, cfg, {}, True)):
+                      field.undrawn(project, cfg, {}, True, stream="run")):
                 assert field.route("OK", a) == dict(verdict="REVIEW", heldModelGood=True, reason="evidence_check_running")
             reject = field.assign(db, cfg, "ng", "y", None, None, False, False, rejected=True)
             assert (field.route("NG", reject) or {}).get("verdict", "NG") == "NG"
@@ -500,7 +500,7 @@ def test_busy_slice_retries_only_that_slice(tmp_path, monkeypatch, phase, caplog
         with ledger.connection(folder) as db:
             db.execute("begin exclusive")
             locked.set()
-            assert busy.wait(15)  # a real 0.5 s SQLite timeout
+            assert busy.wait(15)  # a real SQLite busy timeout
             assert carried.ready(project)
         still_open(project, cfg)
     finally:

@@ -73,6 +73,7 @@ describe('ids', () => {
   });
   it('이름표 id는 칸 이름과 겹치지 않는다', () => {
     expect(labelId('unlabeled')).not.toBe('unlabeled');
+    expect(labelNameOf(labelId('표면  흠'))).toBe('표면  흠');
     expect(labelNameOf(labelId('양품'))).toBe('양품');
   });
 });

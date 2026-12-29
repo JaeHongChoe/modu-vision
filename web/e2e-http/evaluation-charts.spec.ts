@@ -270,7 +270,7 @@ test('분류가 틀린 불량을 모두 재검하더라도 오분류를 먼저 �
   await expect(wrong.getByRole('button', { name: /사진 열기/ })).toHaveCount(2);
 });
 
-test('비교 묶음 기록이 없으면 다른 묶음이라고 단정하지 않고, 학습 기록이 있는 모델만 학습하지 않은 사진의 비교를 권한다', async ({
+test('사진 구성 기록이 없으면 다른 묶음이라고 단정하지 않고, 학습 기록이 있는 모델만 학습하지 않은 사진의 비교를 권한다', async ({
   page,
 }) => {
   const id = JSON.parse(
@@ -294,7 +294,7 @@ test('비교 묶음 기록이 없으면 다른 묶음이라고 단정하지 않�
   await expect(
     page.getByTestId('unseen').getByRole('button', { name: /학습하지 않은 사진 .*으로 비교/ }),
   ).toBeVisible();
-  await expect(page.getByText(/다른 묶음|비교 묶음이 다른 모델/)).toHaveCount(0);
+  await expect(page.getByText(/기호가 다른 모델/)).toHaveCount(0);
 
   // 무엇을 학습했는지 기록이 없는 모델은 서버가 비교하지 않으므로 목록도 권하지 않는다.
   await page.route(
@@ -310,7 +310,7 @@ test('비교 묶음 기록이 없으면 다른 묶음이라고 단정하지 않�
   await page.goto(url);
   await picks.first().check();
   await expect(compare).toBeDisabled();
-  await expect(page.getByText(/선택한 모델에 비교 묶음 기록이 없/)).toBeVisible();
+  await expect(page.getByText(/선택한 모델에 사진 구성 기록이 없/)).toBeVisible();
   await expect(page.getByText(/같은 사진과 이름표로 다시 학습/)).toBeVisible();
   await expect(page.getByText(/학습하지 않은 사진/)).toHaveCount(0);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
@@ -512,7 +512,7 @@ test('이름표를 고친 뒤에도 재평가 전후에 판정 기준을 저장�
     await expect(slider).toBeEnabled();
   };
   await save();
-  await notice.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+  await notice.getByRole('button', { name: '현재 기준으로 다시 평가' }).click();
   await expect(page.getByTestId('current-evaluation')).toBeVisible();
   await expect(notice).toHaveCount(0);
   if (process.env.MV_CAPTURE_DIR) {

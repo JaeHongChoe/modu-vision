@@ -636,7 +636,21 @@ def test_an_inspection_whose_repeat_is_not_returned_yet_is_not_shown_and_the_wai
         records = ledger(api, base)
         assert [records[f"{run_id(run)}-1"]["verdict"] for run in copies] == ["재검", "재검"]
         assert passed(api, copies[1]) == 0  # the one that could be written is returned
-        assert api.get(base + "/operations-status").json()["pendingInheritedReturns"] == 1
+        # The server goes on trying to correct the busy inspection and holds the ledger while it waits. A page waits five
+        # seconds for that at most, then it is told to ask again.
+        status = None
+
+        def reported():
+            nonlocal status
+            answer = api.get(base + "/operations-status")
+            if answer.status_code == 503:
+                assert answer.json()["code"] == "record_file_in_use", answer.text
+                return False
+            status = answer.raise_for_status().json()
+            return True
+
+        until(reported)
+        assert status["pendingInheritedReturns"] == 1
         # The inspection that could not be corrected yet is not shown as it was: a clear answer, not a pass.
         shown = api.get(copies[0])
         assert shown.status_code == 503 and shown.json()["code"] == "decision_change_pending", shown.text
@@ -746,7 +760,7 @@ def test_a_server_that_has_stopped_leaves_no_loop_opening_project_stores(tmp_pat
     monkeypatch.setattr(sqlite3, "connect", tracked)
     time.sleep(1.5)
     assert opened == []
-    loops = {"InspectionWebhook", "AlertMail", "DecisionFollowUp", "InspectionCopyRetention"}
+    loops = {"InspectionWebhook", "AlertMail", "DecisionFollowUp", "InspectionCopyRetention", "DriftWatch"}
     assert not [thread.name for thread in mine if thread.is_alive() and thread.name in loops]
 
 
@@ -1144,14 +1158,15 @@ def test_one_routine_rebuilds_every_derived_store_and_each_matches_a_recount_fro
     carried._built.clear()  # the service starts: the same routine as after an upgrade and at every start
     carried.ensure(project)
     assert stored_derivatives(project) == recounted_from_history(project) == history
-    totals = trends(api, base)
-    assert (totals["total"], totals["passed"], totals["failed"], totals["pending"]) == history["totals"]
-    shown = ledger(api, base)
+    totals, shown = trends(api, base), ledger(api, base)
     # A pass that may not leave now is listed as a re-check; the word the history gives stands beside it.
     assert {key: shown[key].get("recordedVerdict") or shown[key]["verdict"] for key in history["records"]} == {
         key: record[0] for key, record in history["records"].items()}
     held = {key: shown[key]["reasons"] for key in history["records"] if shown[key].get("recordedVerdict")}
     assert held == {run_id(copies[0]) + "-1": ["conflicting_decisions"]}   # confirmed while the original rejects it
+    total, given, failed, pending = history["totals"]   # the sums count that pass as the list shows it
+    assert (totals["total"], totals["passed"], totals["failed"], totals["pending"]) == (
+        total, given - len(held), failed, pending + len(held))
 
 
 def test_a_start_reads_again_only_the_inspections_whose_mark_the_ledger_does_not_follow(server, monkeypatch):  # noqa: F811

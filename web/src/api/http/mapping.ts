@@ -1,3 +1,4 @@
+import { own } from '../../domain/own';
 /**
  * 서버(/api/v2) 값 → 화면 계약(types.ts) 값. 순수 함수만 둔다 (시험 대상).
  * 서버에 없는 사실은 만들지 않는다: 문장은 서버가 준 숫자와 이름으로만 짓는다.
@@ -307,7 +308,7 @@ export function datasetFromServer(
     id: labelId(name),
     name,
     photoIds,
-    count: Math.max(counts.labels[name] ?? 0, photoIds.length),
+    count: Math.max(own(counts.labels, name) ?? 0, photoIds.length),
   }));
   return {
     kind: 'classification',

@@ -6,11 +6,12 @@ import time
 
 import pytest
 
+from backend.tests.drift_seed import WATCH_OFF, baseline
 from backend.tests.model_fixture import write_model
-from backend.api.v2 import designation, missed_evidence, photo_pages, store
+from backend.api.v2 import designation, drift_watch, missed_evidence, photo_pages, store
 from backend.tests.stored_answers import classified, found_or_lost, lost_box
 from backend.tests.test_api_v2 import save_good_label, create, imported, png, server, train, wait  # noqa: F401  (fixtures)
-from backend.tests.test_stored_misses_2026_12_24 import assert_changed_good, change_good
+from backend.tests.test_stored_misses_2026_12_24 import assert_changed_good, change_good, uncounted
 from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
@@ -68,6 +69,7 @@ def mark_designated(project_dir, pid, model_id):
     with photo_pages.connection(project) as db:
         meta, _ = photo_pages.metadata(db)
         meta["activeModelId"] = model_id
+        meta[drift_watch.REFERENCE] = baseline(model_id)   # the route makes one from the stored evaluation
         meta[designation.HISTORY] = [*meta.get(designation.HISTORY, []), dict(
             id="test", at="2026-12-08T00:00:00+00:00", actor="test", origin="designation", modelId=model_id)]
         db.execute("UPDATE meta SET body=? WHERE id=1", (json.dumps(meta),))
@@ -353,6 +355,10 @@ def test_older_project_is_migrated_once_with_its_effective_model(two_models):
     latest = train(api, other)["modelId"]
     project = _project(app, other)
     _forget_contract(project)
+    # Reading the project designates nothing. Bringing it in (or starting the server) does.
+    assert api.get(f"/api/v2/projects/{other}").json()["activeModelId"] is None
+    assert api.get(f"/api/v2/projects/{other}/designations").json()["items"] == []
+    assert designation.migrate(project) is True
     view = api.get(f"/api/v2/projects/{other}").json()
     assert view["activeModelId"] == latest
     items = api.get(f"/api/v2/projects/{other}/designations").json()["items"]
@@ -421,6 +427,7 @@ def test_watch_and_line_refuse_a_model_never_designated(two_models, monkeypatch,
     # The folder registration is checked first and is not what this test is about.
     monkeypatch.setattr(inspection.registry, "registered", registered)
     monkeypatch.setattr(inspection.registry, "registry", registry)
+    monkeypatch.setattr(inspection.registry, "folder_id", lambda *_: None)
     base = f"/api/v2/projects/{pid}"
     if api.get(base).json()["activeModelId"] != second:
         _designate(api, pid, second).raise_for_status()
@@ -577,9 +584,9 @@ def test_threshold_change_evaluates_the_operating_detector(server, monkeypatch):
         seen.append((model_id, threshold))
         return dict(validationScores=[], defaultThreshold=.4, perClass={})
     monkeypatch.setattr(routes, "_evaluate", evaluate)
-    response = api.patch(f"/api/v2/projects/{pid}", json={"reviewThreshold": .6})
+    response = api.patch(f"/api/v2/projects/{pid}", json={"reviewThreshold": .3})
     assert response.status_code == 200, response.text
-    assert seen == [("operating", .6)]
+    assert seen == [("operating", .3)]
 
 
 
@@ -634,7 +641,7 @@ def test_detection_threshold_reads_selected_evaluation_once_before_save(server, 
     pid = create(api, "검출 기준", "detection")
     project = _project(app, pid)
     root = Path(project["models_dir"]) / "job_operating"
-    write_model(root, "detection")
+    write_model(root, "detection", confidence=.6)   # as the evaluation says; .59 is the stricter one
     for name in ("getitune-input.json", "detection_evaluation.json"):
         (root / name).write_text("{}", encoding="utf-8")
     with store.transaction(project) as state:
@@ -939,7 +946,7 @@ def test_frozen_evaluation_across_model_views(server, monkeypatch, kind, cohort)
 ])
 def test_stored_automatic_pass_criterion(defects, missed, rule):
     facts = None if defects is None else {"split": "test", "defects": defects, "missed": missed}
-    state = {"photoLabels": [], "activeModelId": "current"}
+    state = {"photoLabels": [], "activeModelId": "current", **WATCH_OFF}
     assert designation.pass_criterion(state, "current", facts)["rule"] == rule
     assert designation.pass_criterion(state, "former", facts)["rule"] == "held"
 
@@ -1524,7 +1531,7 @@ def test_designation_checks_training_and_current_normal_roles(server, monkeypatc
     preview = api.get(path + "/designation-preview").json()
     item = api.get(base + "/models").json()["items"][0]
     assert item["recordedClassificationMode"] == "inspection"
-    assert_changed_good(item, preview, page, total)
+    assert_changed_good(item, preview, page, total, earlier=historic)
     refused = api.put(path + "/active", json={"reason": "  "})
     assert refused.status_code == 422 and refused.json()["code"] == "reason_required"
     assert api.get(base).json()["activeModelId"] is None
@@ -1548,7 +1555,7 @@ def test_designation_checks_training_and_current_normal_roles(server, monkeypatc
     monkeypatch.setattr(listed_files, "_readings", OrderedDict())
     pending = api.get(base + "/models").json()["items"][0]
     assert pending["evaluationRequired"]["checking"] is True
-    assert pending["metrics"][split] == dict(total=total, correct=None, failed=None)
+    assert pending["metrics"][split] == uncounted(total, historic)
     listed_files._reader.submit(lambda: None).result(timeout=10)
     item = api.get(base + "/models").json()["items"][0]
     assert item["currentEvaluation"]["id"] == fresh["id"] and item["metrics"]["test"]["missed"] == current
@@ -1563,7 +1570,7 @@ def test_designation_checks_training_and_current_normal_roles(server, monkeypatc
     save_good_label(api, base, None).raise_for_status()
     item = api.get(base + "/models").json()["items"][0]
     assert item["recordedClassificationMode"] == "inspection"
-    assert item["metrics"][split] == dict(total=total, correct=None, failed=None)
+    assert item["metrics"][split] == uncounted(total, historic)
     assert item["evaluationRequired"]["change"] == "good" and item["evaluationRequired"]["photos"] == 0
     assert designation.classification_training(project, store.read_state(project), model,
                                                store.job_entry(project, model))["evaluation"]["missed"] == historic

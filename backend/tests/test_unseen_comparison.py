@@ -35,7 +35,7 @@ def case(server, monkeypatch):
                       for j, k in enumerate(ids)}
             digest = model_manifests.freeze(project, dict(state, photos=frozen), {})
             store.add_job(state, mid, "training", last_state="done", manifestDigest=digest)
-    monkeypatch.setattr(routes, "_model", lambda *a: {})
+    monkeypatch.setattr(routes, "_model", lambda *a, **kwargs: {})
     monkeypatch.setattr(unseen.inspection, "open_runtime", lambda *a: Runtime())
     calls = []
 
@@ -172,6 +172,7 @@ def test_only_one_job_and_stop_during_prediction(case, monkeypatch):
     assert c.finish(first)["code"] == "unseen_stopped"
     assert len(c.calls) == 1 and c.read()["result"] is None
     assert run(c)
+    assert len(c.calls) == 8  # the completed photo survived the stop
 
 
 def test_unconfirmed_unknown_and_empty(case):

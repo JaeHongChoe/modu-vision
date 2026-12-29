@@ -1,6 +1,6 @@
 """Which photo the server sent to which account, and since when; and what a person's pass may rest on.
 
-A pass by a person has one of two bases (``require``), and which one counts depends on what is judged:
+A pass by a person has one of two bases (``require``, ``require_part``), and which one counts depends on what is judged:
 
 ``photo``  The whole photo was sent to that account by this server start and at least ``MIN_SHOWN`` seconds went by
            before the pass. This record is the server's own; nothing the client sends stands for it. It is the only basis for an
@@ -85,6 +85,12 @@ def assistant_app(app):
     async def call(scope, receive, send):
         await app({**scope, ASSISTANT: True}, receive, send)
     return call
+
+
+def by_assistant(request):
+    """What a history entry says of a decision that a person gave on a card of the assistant. Without it an entry says
+    nothing of the way: those of earlier versions have none."""
+    return {"viaAssistant": True} if getattr(request, "scope", {}).get(ASSISTANT) else {}
 
 
 def _open(path, mode):

@@ -58,6 +58,11 @@ TAKEN = {
 }
 
 
+def with_photo(project):
+    """The line kept the photo of the record: a second person can agree only on that."""
+    keep_line_photo(project, LINE, png(dot=0))
+
+
 def act_on(person, url, index, verdict):
     """As the screen: the photo is shown when one was kept, and the statement about the part is sent only when it is asked for."""
     def put(**stated):

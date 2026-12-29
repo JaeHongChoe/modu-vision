@@ -377,7 +377,9 @@ function SearchForm({
                     </option>
                   )}
                   {searchSizes(models[i]).map((v) => (
-                    <option key={v}>{v}</option>
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
                   ))}
                 </select>
               </label>

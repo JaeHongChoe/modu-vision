@@ -102,8 +102,8 @@ export const useRenameServerFolder = () =>
     site.renameServerFolder(v.id, v.name, v.outputName, v.revision),
   );
 export const useConfirmServerFolder = () =>
-  useFolderMutation((site, { id, revision }: FolderTarget) =>
-    site.confirmServerFolder(id, revision),
+  useFolderMutation((site, { id, revision, directory }: FolderTarget & { directory?: string }) =>
+    site.confirmServerFolder(id, revision, directory),
   );
 /** 허용 경로가 바뀌면 등록 폴더의 상태(허용 경로 밖)도 바뀌므로 같은 목록을 다시 읽는다. */
 export const useAddAllowedFolder = () =>

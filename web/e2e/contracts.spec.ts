@@ -92,14 +92,14 @@ test('학습 중에도 사진을 고칠 수 있고, 고친 장수는 다음 학�
   });
 });
 
-test('현재 이름표로 다시 평가: 처음 결과는 그대로 두고 기록과 부분 평가를 보인다', async ({
+test('현재 기준으로 다시 평가: 처음 결과는 그대로 두고 기록과 부분 평가를 보인다', async ({
   page,
 }) => {
   await page.goto('/p/recent-screw/result?fake=fast&record=changed,slow-eval');
   const bar = usebar(page);
   await expect(bar).toContainText('그 뒤 사진 3장의 이름표나 파일이 바뀌었습니다');
   await bar.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await bar.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+  await bar.getByRole('button', { name: '현재 기준으로 다시 평가' }).click();
   await expect(
     bar.getByRole('status').filter({ hasText: '평가 순서를 기다리는 중' }),
   ).toBeVisible();
@@ -120,7 +120,7 @@ test('현재 이름표로 다시 평가: 처음 결과는 그대로 두고 기�
 test('기록 없는 이전 모델은 그렇다고 말하고 다시 평가 단추가 없다', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast&record=legacy');
   await expect(usebar(page)).toContainText('학습 자료 기록이 없는 이전 모델입니다');
-  await expect(usebar(page).getByRole('button', { name: '현재 이름표로 다시 평가' })).toHaveCount(
+  await expect(usebar(page).getByRole('button', { name: '현재 기준으로 다시 평가' })).toHaveCount(
     0,
   );
   await page.goto('/p/recent-screw/operate/model?fake=fast&record=legacy');

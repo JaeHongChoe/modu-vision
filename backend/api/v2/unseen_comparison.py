@@ -15,8 +15,8 @@ from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
 from backend.engine import model_files
 from . import (access, duplicate_labels, evaluation_jobs, inspection, inspection_region, label_names, label_requests,
-               missed_evidence, model_binding, model_description, model_manifests, model_use, routes, splits, store,
-               training_options, verdict)
+               missed_evidence, model_binding, model_description, model_manifests, model_use, photo_pages, routes, splits, store,
+               training_options, unseen_spatial as spatial, verdict)
 from .errors import ApiV2Error
 from .model_manifests import digest_bytes, encoded
 
@@ -36,19 +36,27 @@ class UnseenCounts(BaseModel):
     missed: int
     rejected: int
     review: int
+    passed: int | None = None
+    failed: int | None = None
+    toPerson: float | None = None
+    held: bool | None = None
     bound: str | None
+    missedPlaces: int | None = None
+    wrongPlacePhotos: int | None = None
 
 
 class UnseenDifference(BaseModel):
     photoId: str
     name: str
     defect: bool
+    missedPlaces: dict[str, int] | None = None
     answers: dict[str, Literal["OK", "NG", "REVIEW"]]
 
 
 class UnseenResult(BaseModel):
     counts: dict[str, UnseenCounts]
     differences: list[UnseenDifference]
+    places: int | None = None
 
 
 class UnseenPreview(BaseModel):
@@ -60,6 +68,7 @@ class UnseenPreview(BaseModel):
     processingFailed: list[str]
     stale: bool
     result: UnseenResult | None
+    drawings: dict[str, spatial.UnseenDrawing] | None = None
 
 
 class UnseenReceipt(BaseModel):
@@ -135,7 +144,7 @@ def training_inputs(project, state, models):
         for pid, photo in frozen["photos"].items():
             if photo.get("split") == "test":
                 continue
-            if not photo.get("split") and not photo.get("label"):
+            if not photo.get("split") and not missed_evidence.confirmed(project, photo):
                 continue
             if photo.get("split") not in ("train", "val") or not re.fullmatch("[a-f0-9]{64}", photo["sha256"]):
                 raise unknown()
@@ -144,8 +153,16 @@ def training_inputs(project, state, models):
         if not files:
             raise unknown()
         meta = model_description.require(project, mid)
-        meaning.append(roles(state, frozen, meta) if project["task"] == "classification"
-                       else {"good": False, "defect": True})
+        if project["task"] in spatial.TASKS:
+            if meta.get("family") == "patch" or meta.get("engine") == "patch":
+                raise ApiV2Error(409, "unseen_unsupported", "패치 모델은 불량 위치를 평가하지 않아 비교할 수 없습니다.")
+            mapping = spatial.vocabulary(project["task"], state, meta)
+            if len(set(mapping.values())) != len(mapping):
+                raise unknown()
+            meaning.append(set(mapping.values()))
+        else:
+            meaning.append(roles(state, frozen, meta) if project["task"] == "classification"
+                           else {"good": False, "defect": True})
         bindings[mid] = dict(files=files, manifest=digest, calibration=(state.get("calibrations") or {}).get(mid),
                              enhancement=job.get("enhancement"), search=job.get("searchId"))
     return learned, meaning, bindings
@@ -198,27 +215,51 @@ def select(project, state, learned, meaning, stop):
         raise unknown()
     selected, stamps, candidates = {}, {}, {}
     root = store.photos_dir(project)
+    task = project["task"]
+    localized = task in spatial.TASKS
+    annotations = {}
     for group in groups:
         check_stop(stop)
-        labelled = [pid for pid in group if pid not in pending and missed_evidence.confirmed(project, photos[pid])]
-        skipped["unlabelled"] += len(group) - len(labelled)
+        labelled = []
+        for pid in group:
+            photo = photos[pid]
+            reason = "unlabelled" if pid in pending or not missed_evidence.confirmed(project, photo) else None
+            if localized and pid not in pending:
+                reason = spatial.exclusion(task, photo)
+            if reason:
+                skipped[reason] = skipped.get(reason, 0) + 1
+            else:
+                labelled.append(pid)
         if not labelled:
             continue
-        truths = {known.get(photos[pid]["label"]) for pid in labelled for known in meaning}
-        if (None in truths or len(truths) != 1 or
-                (False in truths and any(evidence.of(pid, photos[pid]) for pid in labelled))):
-            skipped["ambiguous"] += len(labelled)
-            continue
+        if localized:
+            for pid in labelled:
+                annotations[pid] = spatial.annotation(task, photos[pid])
+            marks = spatial.names(task, photos[labelled[0]])
+            truths = {bool(marks)}
+            if (len({annotations[pid] for pid in labelled}) > 1 or not all(marks <= known for known in meaning)
+                    or any((record := evidence.of(pid, photos[pid])) and
+                           not missed_evidence.shows_defect(project, state, record, photos[pid]) for pid in labelled)):
+                skipped["ambiguous"] += len(labelled)
+                continue
+        else:
+            truths = {known.get(photos[pid]["label"]) for pid in labelled for known in meaning}
+            if (None in truths or len(truths) != 1 or
+                    (False in truths and any(evidence.of(pid, photos[pid]) for pid in labelled))):
+                skipped["ambiguous"] += len(labelled)
+                continue
         # The request identifies the catalogue candidates, even if the first copy disappears
         # between the preview and the job and a different copy has to stand for this picture.
         defect = truths.pop()
         for pid in labelled:
             photo = photos[pid]
-            candidates[pid] = dict(sha256=photo["sha256"], label=photo["label"], defect=defect,
+            candidates[pid] = dict(sha256=photo["sha256"], label=photo.get("label"), defect=defect,
                                    name=photo.get("name") or photo["file"], group=labelled[0])
+            if localized:
+                candidates[pid]["annotation"] = annotations[pid]
         for i, pid in enumerate(labelled):
             photo = photos[pid]
-            path = root / store.photo_folder(photo) / photo["file"]
+            path = root / photo["file"] if localized else root / store.photo_folder(photo) / photo["file"]
             mark = stamp(path) if path.is_relative_to(root) and ".." not in path.parts else None
             if mark is None and i + 1 < len(labelled):
                 skipped["unavailable"] += 1
@@ -240,7 +281,9 @@ class Plan:
 
 
 def plan(request, project, models, stop=None):
-    if project["task"] not in ("classification", "anomaly"):
+    if project["task"] == "text_reading":
+        raise ApiV2Error(409, "unseen_unsupported", "문자 읽기는 정답 문자열로 양품과 불량을 구분할 수 없어 비교하지 않습니다.")
+    if project["task"] not in ("classification", "anomaly", *spatial.TASKS):
         raise ApiV2Error(409, "unseen_unsupported", "이 검사 유형에서는 학습하지 않은 사진으로 비교할 수 없습니다.")
     if len(set(models)) != 2:
         raise ApiV2Error(422, "invalid_request", "서로 다른 두 모델을 선택하십시오.")
@@ -281,14 +324,73 @@ def saved(project, models):
         return json.loads(row[0]) if row else None
 
 
+def open_difference(project, models, photo_id, revision, previous):
+    """Check the report and one original's record, without selecting the cohort again."""
+    if (project["task"] not in spatial.TASKS or not previous or not revision or previous.get("revision") != revision
+            or not any(row["photoId"] == photo_id for row in previous["result"]["differences"])):
+        raise changed()
+    basis = previous["basis"]
+    with photo_pages.connection(project) as db:
+        db.execute("BEGIN")
+        state, _ = photo_pages.metadata(db)
+        row = db.execute("SELECT body FROM photos WHERE id=?", (photo_id,)).fetchone()
+    if (not row or any(state.get(k) != v for k, v in basis["settings"].items())
+            or any(record["photoId"] == photo_id for record in label_requests.open_requests(state).values())):
+        raise changed()
+    photo = json.loads(row[0])
+    recorded = basis["photos"][photo_id]
+    if (spatial.exclusion(project["task"], photo) or photo["sha256"] != recorded["sha256"]
+            or spatial.annotation(project["task"], photo) != recorded["annotation"]
+            or stamp(store.photo_path(project, photo)) != previous["stamps"][photo_id]):
+        raise changed()
+    drawings = {}
+    with closing(sqlite3.connect(path_of(project))) as db:
+        for mid in models:
+            if model_binding.fingerprint(project, mid) != basis["models"][mid]["files"]:
+                raise changed()
+            row = db.execute("SELECT drawing FROM localized WHERE basis=? AND photo=?",
+                             (basis_key(basis, mid), spatial_key(recorded))).fetchone()
+            if not row or not row[0]:
+                raise changed()
+            drawings[mid] = dict(json.loads(row[0]), mask=photo.get("maskPng"))
+    return UnseenPreview(drawings=drawings, revision=revision, good=previous["good"], defects=previous["defects"],
+                         processingFailed=[], minimum=model_use.MIN_COMPARED, excluded={}, stale=False, result=None)
+
+
+def current_workload(request, project, report):
+    """Replay only the common photos. A cached comparison cannot cache today's holds or audit."""
+    from . import designation, routing_forecast
+
+    for mid, calls in report["calls"].items():
+        counts = report["result"]["counts"][mid]
+        counts.update(passed=sum(v == "OK" for v in calls.values()),
+                      failed=sum(v == "NG" for v in calls.values()))
+        seen = {}
+        try:
+            forecast = routing_forecast.forecast(request, project, mid, seen)
+            criterion = designation.model_criterion(project, seen["state"], mid, seen["facts"])
+        except (ApiV2Error, OSError, sqlite3.Error):
+            continue  # An unavailable forecast is not zero.
+        held = forecast["held"] or bool(designation.held_reason(criterion))
+        rows = [dict(photoId=pid, verdict="REVIEW" if (held and v == "OK") or
+                     (seen["rejectHeld"] and v == "NG") else v) for pid, v in calls.items()]
+        draw = routing_forecast.reject_draw(seen["applied"], report["basis"], seen["percent"], mid)
+        routed = routing_forecast.routed_counts(rows, held, seen["percent"], sampled=draw)
+        counts.update(held=held, toPerson=routed["toPerson"])
+
+
 @router.get("", openapi_extra=policy("read"))
-def preview_unseen(project_id: str, request: Request, first: str, second: str) -> UnseenPreview:
+def preview_unseen(project_id: str, request: Request, first: str, second: str,
+                   photoId: str | None = None, revision: str | None = None) -> UnseenPreview:
     project = routes._project(request)
     models = [first, second]
-    current = plan(request, project, models)
     previous = saved(project, models)
+    if photoId is not None:
+        return open_difference(project, models, photoId, revision, previous)
+    current = plan(request, project, models)
     old_marks = (previous or {}).get("stamps", {})
-    stale = previous is not None and (previous["basis"] != current.basis or old_marks != current.stamps)
+    stale = previous is not None and ("calls" not in previous or previous["basis"] != current.basis
+                                      or old_marks != current.stamps)
     excluded = dict(previous["excluded"]) if previous and not stale else {}
     for pid, mark in current.stamps.items():
         if mark is None or (old_marks.get(pid) and mark != old_marks[pid]
@@ -301,6 +403,8 @@ def preview_unseen(project_id: str, request: Request, first: str, second: str) -
         if reason == "processing_failed" and len(failed) < 3:
             failed.append(photos[pid]["name"])
     defects = sum(photo["defect"] for pid, photo in photos.items() if pid not in excluded)
+    if previous and not stale:
+        current_workload(request, project, previous)
     return UnseenPreview(revision=current.revision, good=len(photos)-len(excluded)-defects, defects=defects,
                          processingFailed=failed,
                          minimum=model_use.MIN_COMPARED, excluded=current.skipped, stale=stale,
@@ -331,18 +435,30 @@ def check_stop(stop):
         raise ApiV2Error(409, "unseen_stopped", "사진 비교를 중지했습니다.")
 
 
-def score(request, project, current, mid, db, stop, excluded, *, prove):
+def basis_key(basis, mid):
+    return digest_bytes(encoded([basis["models"][mid], basis["settings"], basis["pixels"]]))
+
+
+def spatial_key(photo):
+    return photo["sha256"] + ":" + photo["annotation"]
+
+
+def score(request, project, current, mid, db, stop, excluded, *, prove, redraw=None):
     binding = current.basis["models"][mid]
-    key = digest_bytes(encoded([binding, current.basis["settings"], current.basis["pixels"]]))
-    kept = dict(db.execute("SELECT photo,answer FROM answers WHERE basis=?", (key,)))
-    runtime, calls, fresh = None, {}, []
+    key = basis_key(current.basis, mid)
+    localized = project["task"] in spatial.TASKS
+    query = ("SELECT photo,answer FROM localized WHERE basis=?" if localized else
+             "SELECT photo,answer FROM answers WHERE basis=?")
+    kept = dict(db.execute(query, (key,))) if redraw is None else {}
+    runtime, calls = None, {}
     for pid, photo in current.basis["photos"].items():
         check_stop(stop)
-        if pid in excluded:
+        if pid in excluded or (redraw is not None and pid not in redraw):
             continue
-        sha = photo["sha256"]
+        data = None
+        sha = spatial_key(photo) if localized else photo["sha256"]
         answer = kept.get(sha)
-        cached = answer in ("OK", "NG", "REVIEW")
+        cached = answer is not None if localized else answer in ("OK", "NG", "REVIEW")
         # Even two cached answers need proof that the current original is still the same.
         if prove or not cached:
             try:
@@ -361,32 +477,98 @@ def score(request, project, current, mid, db, stop, excluded, *, prove):
                     raise unknown()
                 # A deferred session-open error belongs to the model, never to an individual photo.
                 model_files.require_open(runtime)
-            answer = predict(request, project, current, mid, pid, runtime, data)
-            if answer is None:
-                excluded[pid] = "processing_failed"
-                continue
-            fresh.append((key, sha, answer))
-        calls[pid] = answer
-    with db:
-        db.executemany("INSERT OR REPLACE INTO answers VALUES(?,?,?)", fresh)
+                if localized:
+                    mapping = spatial.vocabulary(project["task"], current.state, runtime.meta)
+            if localized:
+                try:
+                    summary, drawing = spatial.measure(project, current.state, runtime,
+                                                       current.state["photos"][pid], data, mapping)
+                    answer = encoded(summary)
+                    db.execute("INSERT OR REPLACE INTO localized VALUES(?,?,?,?)", (key, sha, answer, encoded(drawing)))
+                    del drawing
+                except spatial.NotCounted as exc:
+                    excluded[pid] = str(exc)
+                    continue
+                except (OSError, ValueError, KeyError, RuntimeError):
+                    excluded[pid] = "processing_failed"
+                    continue
+            else:
+                answer = predict(request, project, current, mid, pid, runtime, data)
+                if answer is None:
+                    excluded[pid] = "processing_failed"
+                    continue
+                db.execute("INSERT OR REPLACE INTO answers VALUES(?,?,?)", (key, sha, answer))
+            # Do not keep a rollback journal or an exclusive lock while the next photo is measured.
+            db.commit()
+        calls[pid] = json.loads(answer) if localized else dict(answer=answer)
     return calls
 
 
-def summarize(photos, answers):
+def summarize(photos, answers, localized=False):
     counts = {}
     defects = sum(p["defect"] for p in photos.values())
     for mid, calls in answers.items():
-        missed = sum(photo["defect"] and calls[pid] == "OK" for pid, photo in photos.items())
-        counts[mid] = dict(missed=missed, review=sum(calls[pid] == "REVIEW" for pid in photos),
-                           rejected=sum(not photo["defect"] and calls[pid] == "NG" for pid, photo in photos.items()),
+        missed = sum(photo["defect"] and calls[pid]["answer"] == "OK" for pid, photo in photos.items())
+        counts[mid] = dict(missed=missed, review=sum(calls[pid]["answer"] == "REVIEW" for pid in photos),
+                           rejected=sum(not p["defect"] and calls[pid]["answer"] == "NG" for pid, p in photos.items()),
                            bound=model_use.answer(dict(missed=missed, defects=defects))["bound"])
-    differences = []
+        if localized:
+            counts[mid].update(missedPlaces=sum(len(calls[pid]["missed"]) for pid in photos),
+                               wrongPlacePhotos=sum(calls[pid]["answer"] == "NG" and
+                                   len(calls[pid]["missed"]) == calls[pid]["places"]
+                                   for pid, p in photos.items() if p["defect"]))
+    differences, places = [], 0
     for pid, photo in photos.items():
-        row = {mid: calls[pid] for mid, calls in answers.items()}
-        if len(set(row.values())) > 1:
-            differences.append(dict(photoId=pid, name=photo["name"], defect=photo["defect"], answers=row))
-    differences.sort(key=lambda r: not (r["defect"] and "OK" in r["answers"].values()))
-    return dict(counts=counts, differences=differences)
+        row = {mid: calls[pid]["answer"] for mid, calls in answers.items()}
+        extra, differs = {}, False
+        if localized:
+            totals = {calls[pid]["places"] for calls in answers.values()}
+            if len(totals) != 1:
+                raise unknown()
+            places += totals.pop()
+            missed = {mid: tuple(calls[pid]["missed"]) for mid, calls in answers.items()}
+            differs = len(set(missed.values())) > 1
+            extra["missedPlaces"] = {mid: len(ids) for mid, ids in missed.items()}
+        if differs or len(set(row.values())) > 1:
+            priority = (not differs, not (photo["defect"] and "OK" in row.values()))
+            differences.append((priority, dict(photoId=pid, name=photo["name"], defect=photo["defect"], answers=row, **extra)))
+    differences.sort(key=lambda item: item[0])
+    return dict(counts=counts, differences=[row for _, row in differences], places=places if localized else None)
+
+
+def restore_drawings(request, project, current, db, stop, answers, result):
+    """A third model can make a previously equal answer into a difference."""
+    photos = current.basis["photos"]
+    for mid, calls in answers.items():
+        key = basis_key(current.basis, mid)
+        available = {r[0] for r in db.execute(
+            "SELECT photo FROM localized WHERE basis=? AND drawing IS NOT NULL", (key,))}
+        missing = {r["photoId"] for r in result["differences"] if spatial_key(photos[r["photoId"]]) not in available}
+        if missing:
+            fresh = score(request, project, current, mid, db, stop, {}, prove=True, redraw=missing)
+            if any(fresh.get(pid) != calls[pid] for pid in missing):
+                raise changed()
+
+
+def trim_answers(db):
+    """Keep the union of photo keys referenced by the current reports, sharing models across pairs."""
+    db.execute("CREATE TEMP TABLE keep(basis,photo,draw,PRIMARY KEY(basis,photo)) WITHOUT ROWID")
+    for body, in db.execute("SELECT body FROM reports"):
+        report = json.loads(body)
+        basis = report["basis"]
+        localized = basis["task"] in spatial.TASKS
+        differences = {d["photoId"] for d in report["result"]["differences"]}
+        for mid in basis["models"]:
+            key = basis_key(basis, mid)
+            db.executemany("INSERT INTO keep VALUES(?,?,?) ON CONFLICT(basis,photo) DO UPDATE SET draw=max(draw,excluded.draw)",
+                           ((key, spatial_key(photo) if localized else photo["sha256"], pid in differences)
+                            for pid, photo in basis["photos"].items() if pid not in report["excluded"]))
+    for table in ("answers", "localized"):
+        db.execute(f"""DELETE FROM {table} WHERE NOT EXISTS
+                       (SELECT 1 FROM keep WHERE keep.basis={table}.basis AND keep.photo={table}.photo)""")
+    db.execute("""UPDATE localized SET drawing=NULL WHERE drawing IS NOT NULL AND EXISTS
+                  (SELECT 1 FROM keep WHERE keep.basis=localized.basis AND keep.photo=localized.photo AND NOT keep.draw)""")
+    db.execute("DROP TABLE keep")
 
 
 _guard = Lock()
@@ -399,11 +581,19 @@ def evaluate(request, project, body, stop):
     if current.revision != body.revision or not photos:
         raise changed()
     with closing(sqlite3.connect(path_of(project))) as db:
+        if not db.execute("PRAGMA auto_vacuum").fetchone()[0]:
+            db.execute("PRAGMA auto_vacuum=FULL")
+            if not db.execute("PRAGMA auto_vacuum").fetchone()[0]:
+                db.execute("VACUUM")  # one-time upgrade of the older, verdict-only database
         db.execute("CREATE TABLE IF NOT EXISTS answers(basis,photo,answer,PRIMARY KEY(basis,photo))")
+        db.execute("CREATE TABLE IF NOT EXISTS localized(basis,photo,answer,drawing,PRIMARY KEY(basis,photo))")
         db.execute("CREATE TABLE IF NOT EXISTS reports(pair PRIMARY KEY,body)")
         excluded = {pid: "unavailable" for pid, mark in current.stamps.items() if mark is None}
         answers = {mid: score(request, project, current, mid, db, stop, excluded, prove=i == 0)
                    for i, mid in enumerate(body.models)}
+        if project["task"] in spatial.TASKS:
+            measured = {pid: p for pid, p in photos.items() if pid not in excluded}
+            restore_drawings(request, project, current, db, stop, answers, summarize(measured, answers, True))
         final = plan(request, project, body.models, stop)
         if final.revision != current.revision:
             raise changed()
@@ -413,12 +603,16 @@ def evaluate(request, project, body, stop):
                 excluded[pid] = "unavailable"
         excluded = {pid: reason for pid, reason in excluded.items() if pid in final.stamps}
         remaining = {pid: p for pid, p in final.basis["photos"].items() if pid not in excluded}
-        report = dict(basis=final.basis, stamps=final.stamps, excluded=excluded,
-                      result=summarize(remaining, answers))
+        defects = sum(p["defect"] for p in remaining.values())
+        report = dict(basis=final.basis, stamps=final.stamps, excluded=excluded, revision=final.revision,
+                      defects=defects, good=len(remaining)-defects,
+                      calls={mid: {pid: calls[pid]["answer"] for pid in remaining} for mid, calls in answers.items()},
+                      result=summarize(remaining, answers, project["task"] in spatial.TASKS))
         with _guard, db:
             check_stop(stop)
             db.execute("INSERT OR REPLACE INTO reports VALUES(?,?)",
                        (pair(body.models), encoded(report)))
+            trim_answers(db)
     # A receipt can outlive the comparison. Only the preview may return numbers, after checking the basis.
     return dict(revision=current.revision)
 
