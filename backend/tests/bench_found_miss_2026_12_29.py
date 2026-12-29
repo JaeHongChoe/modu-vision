@@ -91,40 +91,26 @@ def labels(root):
     assert not evidence.unread and _recorded(project) and len(label_requests.found_misses(
         project, state, {pid: state["photos"][pid] for pid in ids[8 * BATCH:9 * BATCH] if not evidence.of(
             pid, state["photos"][pid])})) == 24
-    real, inside = label_requests.keep_found_misses, []
-
-    def kept(*args, **more):
-        took, _ = timed(lambda: real(*args, **more))
-        inside.append(took)
-
     def batch(k, n=BATCH):
         return ids[k * BATCH:k * BATCH + n]
 
-    def revisions(chosen):
-        now = store.read_state(project)["photos"]
-        return {pid: now[pid]["revision"] for pid in chosen}
-
-    ways = dict(
-        one=(lambda chosen, revs: api.patch(f"{base}/photos/{chosen[0]}", json=dict(label=None, revision=revs[chosen[0]])), 1),
-        label=(lambda chosen, revs: api.post(base + "/photos/move", json=dict(ids=chosen, label=None, revisions=revs)), BATCH),
-        exclude=(lambda chosen, revs: api.post(base + "/photos/exclude", json=dict(ids=chosen)), BATCH),
-        delete=(lambda chosen, revs: api.post(base + "/photos/delete", json=dict(ids=chosen)), BATCH))
-    # batches 0 to 7: no miss that only the label of today shows. 8 to 15: 24 of them, two by each model.
-    for kind, first in (("no found miss", 0), ("24 found misses", 8)):
-        for place, (name, (send, n)) in enumerate(ways.items()):
-            for turn, with_it in enumerate((False, True)):
-                chosen = batch(first + 2 * place + turn, n)
-                revs = revisions(chosen)
-                before = _recorded(project)
-                inside.clear()
-                label_requests.keep_found_misses = kept if with_it else lambda *args, **more: None
-                try:
-                    took, answer = timed(lambda: send(chosen, revs))
-                finally:
-                    label_requests.keep_found_misses = real
-                answer.raise_for_status()
-                say(f"{kind}, {name} of {n}, {'with' if with_it else 'without'}", took, "inside", float(sum(inside)),
-                    "new in the record", _recorded(project) - before)
+    # What the save, the exclusion and the deletion do more than before is this one call: nothing of it is stored here.
+    # Batch 0: no miss that only the label of today shows. Batch 8: 24 of them, two by each model.
+    for kind, k in (("no found miss", 0), ("24 found misses", 8)):
+        for n in (1, BATCH):
+            for turn in range(3):
+                now = store.read_state(project)
+                took, _ = timed(lambda: label_requests.keep_found_misses(project, now, batch(k, n)))
+                say(f"{kind}, {n} photos, more time", took, "new", len(now.get("missedAgreements") or ()))
+    # The save as a whole, and the way back to good, which asks the same.
+    chosen = batch(9)
+    revisions = {pid: state["photos"][pid]["revision"] for pid in chosen}
+    before = _recorded(project)
+    took, answer = timed(lambda: api.post(base + "/photos/move", json=dict(ids=chosen, label="OK", revisions=revisions)))
+    say("refused, 1000 to good", took, answer.status_code, len(answer.json()["details"]["photoIds"]))
+    took, answer = timed(lambda: api.post(base + "/photos/move", json=dict(ids=chosen, label=None, revisions=revisions)))
+    answer.raise_for_status()
+    say("the whole save of 1000", took, "new in the record", _recorded(project) - before)
 
 
 def _recorded(project):
