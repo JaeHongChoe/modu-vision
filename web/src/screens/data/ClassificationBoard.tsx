@@ -778,11 +778,7 @@ export function ClassificationBoard({
       moveTo([photo.id], label.id, label, { from: photo, to: walk.next(photo.id) });
   };
   const refusal = (why: 'disabled' | 'loading') =>
-    inFlight.current !== null || undoing
-      ? K.saving
-      : why === 'loading'
-        ? K.loading
-        : K.working;
+    inFlight.current !== null || undoing ? K.saving : why === 'loading' ? K.loading : K.working;
 
   /** 칸 전체 선택: 서버가 칸을 나눠 주었다면 나머지 사진을 먼저 받는다. */
   const selectWholeBin = (key: string, select: boolean) => {
@@ -982,7 +978,8 @@ export function ClassificationBoard({
       if (!l || !shortcut) return [];
       const same = walk.place(p.id) === l.id;
       // 다른 사진을 저장하는 동안에는 한 번 더 받아 둔다 (pressDuringSave).
-      const free = !viewBlocked && !waiting && (!moving || (moving.advance?.from.id ?? p.id) !== p.id);
+      const free =
+        !viewBlocked && !waiting && (!moving || (moving.advance?.from.id ?? p.id) !== p.id);
       return {
         key: l.id,
         label: LB.moveTo(l.name),

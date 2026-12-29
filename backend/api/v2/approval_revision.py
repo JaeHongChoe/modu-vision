@@ -120,7 +120,7 @@ FIELDS = {
     "partCheckAllowed": "부품 직접 확인 합격",
     "fieldAuditPercent": "현장 표본 확인 비율",
     "fieldPendingHours": "현장 표본 확인 기한", "goodOnlyStartingMode": "양품만으로 학습한 모델의 시작 조건",
-    "driftThresholds": "변화 감지 기준", "keepRecentModels": "최근 모델 보관 수",
+    "driftThresholds": "변화 감지 기준", "watchBehindSeconds": "감시 지연 알림 기준", "keepRecentModels": "최근 모델 보관 수",
     "activeModelId": "운영 모델 지정", "directionEnabled": "방향 표시", "variant": "분류 방식",
     "normal_label": "양품 이름표", "labelRevision": "이름표 목록", "normalRevision": "양품 이름표 지정", "review_threshold": "판정 기준",
     "missRateTarget": "놓친 불량 비율 목표", "targetReviewShare": "확인으로 보낼 양품 비율",
@@ -133,7 +133,7 @@ FIELD_KEYS = {"fieldAuditPercent", "fieldPendingHours", "goodOnlyStartingMode"}
 # inspection.freeze_policy keeps these for the whole run, and they decide what the operating model may pass.
 SAMPLING = tuple(sorted(FIELD_KEYS | {"secondCheckPercent"}))
 # Alert and retention settings, the deletion log and upload receipts change neither a training nor an inspection.
-UNRELATED = ("keepRecentModels", "driftThresholds", "artifactAudit", "artifactAuditOffset", "import_keys")
+UNRELATED = ("keepRecentModels", "watchBehindSeconds", "driftThresholds", "artifactAudit", "artifactAuditOffset", "import_keys")
 STARTS = {"inspect_folder", "inspect_uploaded", "start_watch", "activate_model"}
 # What an inspection decision is judged by. The history is bound as well as the model: a model that was replaced
 # and designated again is the same model under a new designation.

@@ -508,7 +508,9 @@ for (const viewport of SIZES)
       await expect.poll(() => facts(id)).toEqual(before);
     });
 
-    test('되돌렸다고 말한 뒤에는 목록을 다시 읽는 중에도 다음 Z와 숫자 키를 받는다', async ({ page }) => {
+    test('되돌렸다고 말한 뒤에는 목록을 다시 읽는 중에도 다음 Z와 숫자 키를 받는다', async ({
+      page,
+    }) => {
       const id = await project('잇단 되돌리기', ['긁힘', '양품'], 4);
       const before = await facts(id);
       await open(page, id, 0);

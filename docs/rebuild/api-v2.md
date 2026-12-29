@@ -780,6 +780,22 @@ batch는 `jobId,photoId,photoVersion,modelId,modelVersion,calibrationId,budget,t
 `copyTo`는 생략할 수 있으며 입력과 겹치지 않는 판정별 복사 폴더(등록한 서버 폴더)다. 결과는 원본을 보존하여 합격·불합격·재검 하위 폴더로 복사한다.
 상태 조회의 `watch`는 접수 설정이며 `queueLength`는 안정화·재시도 또는 추론을 기다리는 파일 수다. `marker` 방식의 `waitingForMarker`는 같은 폴더에 유효한 완료 표시가 없어 아직 접수하지 않은 파일 수다. `queueLength`에는 포함하지 않는다. 폴더를 끝까지 확인하지 못했거나 이전 버전이라면 값이 없거나 `null`이다. 이미 처리한 파일은 그대로 두고 완료 표시만 제거해도 다시 세지 않는다. 일시 정지 중에는 폴더를 다시 읽지 않아 대기 수에 새 파일이 반영되지 않는다. `POST /inspections/{id}/watch/pause`와 `…/resume`으로 일시 정지·재개하며 기존 `…/cancel`로 종료한다. `rename`과 `marker` 방식은 게시된 사진을 처음 확인할 때 실행 폴더의 `.spool`에 확보하고(`rename`은 하드 링크, 링크할 수 없거나 `marker`이면 복사), 확보한 사진은 이름이 다시 쓰이거나 폴더에서 없어져도 모두 검사한다. `replacedPhotos`는 확보하지 못한 채 바뀌거나 없어진 사진이다. `count`는 전체 장수, `recent`는 최근 다섯 장의 `name`, `receivedAt`(처음 확인, 모르면 `null`), `replacedAt`, `removed`(폴더에서 없어짐), `cause`(`too_large, no_space, read_failed, rewritten` 또는 `null`)다. 이 사진은 `total`과 `processed`에 들어가고 이유 `replaced_before_inspection` 또는 `removed_before_inspection`의 재검으로 남지만 검사한 것은 아니며 판정할 수 없다(`…/decision`은 422 `no_picture`). `POST /inspections/{id}/photos/{pid}/handled` `{note}`(1~500자)로만 닫는다. 응답 행의 `handled`는 `{note, by, at}`이고 `decision`은 `null`이다. 재검 대기에서만 빠지고 총계와 `counts`는 그대로다. 닫은 기록의 현재 상태는 `HANDLED`(처리 완료)다. 상태 조회의 `handledCount`가 그 수이고 `GET …/photos?verdict=HANDLED&current=true`가 그 목록이다. 재검·합격·불합격의 현재 목록에는 나오지 않으며, 판정 조건 없는 목록과 원래 판정으로 거른 목록에는 그대로 나온다. 사진이 있는 기록은 422 `picture_exists`, 이미 닫은 기록은 409 `already_handled`다. 폴더를 확인하는 사이에 바뀐 사진은 셀 수 없으므로 하한이다. 이전 버전에서 만든 검사는 다시 확인하기 전까지 `null`이다.
 
+`watchProgress`는 감시가 얼마나 뒤처졌는지 알린다. 검사 상태 조회와 `GET /projects/{p}/operations-status`의 `watches[]`에 같은 항목으로 들어간다. 폴더를 감시하지 않는 검사와 라인에는 없다.
+
+| 항목 | 뜻 |
+|---|---|
+| `seen` | 지금까지 폴더에 게시된 내용의 수. 같은 이름이라도 내용이 바뀌면 다시 센다. 이전 버전이 세지 않았으면 `null` |
+| `unsecured` | 발견했으나 서버가 아직 자기 사본을 확보하지 못한 사진 수 |
+| `unjudged` | 사본을 확보했으나 아직 판정하지 않은 사진 수 |
+| `oldestWaitingAt` | 위 두 단계에서 가장 오래 기다린 사진을 처음 확인한 시각. 기다리는 사진이 없으면 `null` |
+| `lastLookAt` | 폴더 전체를 마지막으로 끝까지 확인한 시각. 서버를 켠 뒤 첫 확인 전이면 `null` |
+| `receivedPerMinute`, `finishedPerMinute` | 최근 5분 이내에 1분당 들어온 수와 끝낸 수(판정과 중복 확인). 관찰한 시간이 30초 미만이면 `null` |
+| `lost` | 사본을 확보하기 전에 내용이 바뀌거나 없어진 사진 수. 이름과 시각은 `replacedPhotos`에 있다 |
+| `behindLimitSeconds` | 지연으로 보는 기준(초). 프로젝트 설정이며 기본값은 300 |
+| `behind` | 실행 중이고 가장 오래 기다린 사진이 기준보다 오래되었는지. 일시 정지하거나 중지된 감시는 `false` |
+
+`seen`이 있으면 언제나 `seen = 끝낸 수 + unsecured + unjudged + lost`다. 끝낸 수는 `processed - replacedPhotos.count + duplicateFrames.skipped`다. 기준은 `PUT /projects/{p}/operations-status/watch-limit` `{seconds, expected?}`로 바꾼다(60~86,400초). 프로젝트 담당자와 서버 관리자만 바꿀 수 있고 이력에 `watch_limit_changed`로 남는다. `expected`가 현재 값과 다르면 409 `watch_limit_changed`다. 현재 값은 `operations-status`의 `watchBehindLimitSeconds`에도 있다.
+
 감시를 중지할 때 접수했지만 아직 검사하지 못한 사진은 이유 `stopped_before_inspection`의 재검으로 남는다. 확보한 사진이 있어 사람이 판정할 수 있고 총계, 목록, 결정 기록에 들어간다. 확보한 사진이 없으면 이유는 `stopped_without_copy`이고 위와 같이 처리 완료로만 닫는다. 중지한 검사는 다시 시작하지 않는다. `settled` 방식에서 아직 안정화를 기다리는 파일은 접수 전이므로 기록하지 않고 폴더에 그대로 둔다. 서버를 종료할 때는 중지로 보지 않으며 다시 켜면 이어서 검사한다. 중지는 접수한 사진이 모두 총계에 들어간 뒤에만 끝난다. 확보한 사진이 있는데 권한이나 입출력 오류로 읽지 못하면 실행 중에도 중지 중에도 다시 시도한다. 처음 실패한 때부터 60초 동안 읽지 못했거나, 중지할 때 읽었지만 검사 사진으로 쓰지 못하면(예: 저장 공간 부족) 이유 `kept_photo_unused`의 재검으로 남기고 위와 같이 처리 완료로만 닫는다. 확보한 파일은 지우지 않고 응답 행의 `keptFile`에 그 이름을 남기며, 검사를 삭제할 때 함께 지운다. `replacedPhotos`에는 넣지 않는다. 기록 자체를 쓸 수 없으면 `state`가 `stopping`에 머물며 10초마다, 그리고 서버를 다시 켤 때 이어서 시도한다. 작업의 잠금 파일이나 검사 설정을 읽지 못한 동안에도 중지를 끝내지 않는다. 접수·사진·결정 기록의 수를 대조해 모두 맞을 때만 끝낸다. 실행 중인 실시간 검사를 다시 시작할 때 같은 문제가 생기면 끝내지 않고 10초마다 다시 시도하며, 그동안 `state`는 `failed`, `stopReason`은 그 이유다.
 
 모든 입력은 디렉터리 탐색으로 발견한다. settled는 크기와 변경 시간이 일정한 뒤 사진 전체를 디코딩한다. 실패하면 다음 대기 기간 후 재시도하고 마지막 실패는 재검이다. 사진은 한 파일에 한 장씩, 채널당 8비트 흑백 또는 RGB로 저장한다. 저장 중간에도 사진이 열리는 형식은 쓰기가 잠시 멈추면 완성 전에 읽힐 수 있다. 생산자가 협조할 수 있는 현장은 rename 또는 marker를 사용한다. rename은 생산자가 임시 파일을 완성한 뒤 원자적으로 이름을 바꾼다는 운영 계약이다. 감시기는 임시 이름 패턴을 제외하고 최종 이름에 동일한 안정화·디코딩 검사를 한다. marker는 사진과 같은 디렉터리의 `사진이름.ready` 또는 묶음의 `.batch.ready`가 사진 이상으로 최신일 때 접수한다. NAS 및 재시작 후에도 같은 규칙이 적용된다.
@@ -1052,8 +1068,12 @@ type HomeProject = {
               state:string; createdAt:string|null} | null;
   reviewRunId: string | null;
   reviewCount: number; needsReviewCount: number; awaitingReviewCount: number;
+  watchBehind: {count:number; inputId:string; inputName:string|null; waiting:number; oldestWaitingAt:string;
+                receivedPerMinute:number|null; finishedPerMinute:number|null} | null;
 };
 ```
+
+`watchBehind`는 실행 중인 폴더 감시의 판정이 밀렸을 때만 값이 있다. 기준은 `watchProgress.behind`와 같다. `count`는 밀린 감시의 수이고 나머지는 그중 가장 오래 기다린 사진이 있는 감시의 값이다. `inputId`는 검사 번호, `inputName`은 등록한 폴더의 이름(경로 아님), `waiting`은 `unsecured + unjudged`다. 두 속도는 `watchProgress`와 같은 조건에서 null이다. 프로젝트를 볼 수 있는 모든 사람에게 준다. 입력 중단을 확인하려고 이미 읽은 감시 상태에서 만들며 따로 읽는 파일이 없다.
 
 보관하거나 삭제한 검사는 집계에서 제외한다. 일반 재검과 재검토 필요를 각각 세고 두 수를 `awaitingReviewCount`로 제공한다. `reviewRunId`는 확인할 사진이 남은 검사 중 가장 최근 실행이다. 모델이 아직 없는 프로젝트는 사진 등록 여부와 이름표 진행 상태를 보고 다음 작업을 정한다. 카탈로그와 검사 DB의 집계만 읽으며 원본 사진이나 결과 이미지를 열지 않는다.
 

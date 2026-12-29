@@ -19,7 +19,7 @@ from . import (
     ledger_mark, line_keys, model_binding, notice_follow, photo_pages, restored_passes, review_claims, routes, store, unread_notices, unstarted,
 )
 from .model_kind import active_model
-from . import release_answers, server_certificate, stored_values, watch
+from . import release_answers, server_certificate, stored_values, watch, watch_progress
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -53,6 +53,8 @@ class InputSource(BaseModel):
     canResume: bool = False
     duplicateFrames: watch.DuplicateFrames | None = None
     copiesWaiting: CopiesWaiting | None = None
+    # 폴더 감시가 얼마나 뒤처졌는지 (watch_progress). 라인에는 없다.
+    watchProgress: watch_progress.WatchProgress | None = None
 
 
 # copies_confirm: a clean-up waits for an administrator (copyQuestions). copies_not_written: the volume of an output
@@ -506,6 +508,8 @@ class OperationsStatus(BaseModel):
     waitingInspections: list[unstarted.WaitingInspections] = Field(default_factory=list)
     # The two-person check is on where nobody signs in: no pass of a person ever ends its wait there.
     secondCheckWithoutAccounts: bool = False
+    # From which age of its oldest waiting photo a watch is told to be behind (``PUT …/operations-status/watch-limit``).
+    watchBehindLimitSeconds: int = watch_progress.DEFAULT_LIMIT
 
 
 class InputStoppedNotice(BaseModel):
@@ -539,13 +543,13 @@ def input_status(identifier, model, active, last, since, interval, state, *, now
                 inputStopped=state == "running" and recent is not None and now - recent >= interval)
 
 
-def watch_sources(project, active, archives, default, *, now, unavailable=None):
+def watch_sources(project, active, archives, default, *, now, unavailable=None, settings=None):
     items = []
     for root in sorted(inspection.home(project).glob("[!.]*")):
         if root.name in archives or root.is_symlink() or not store.run_file(root):
             continue
         try:
-            item = _watch_source(project, root, active, default, now)
+            item = _watch_source(project, root, active, default, now, settings)
         except (*unstarted.UNREADABLE, OSError) as exc:
             if unavailable is not None:
                 unavailable.add(("watch", root.name))
@@ -560,7 +564,7 @@ def watch_sources(project, active, archives, default, *, now, unavailable=None):
     return items
 
 
-def _watch_source(project, root, active, default, now):
+def _watch_source(project, root, active, default, now, settings=None):
     """The state of the watch of one inspection, None when it has none or it ended."""
     # Whether a run watches a folder never changes: a folder inspection is skipped before the job ledger is
     # asked about it.
@@ -582,6 +586,8 @@ def _watch_source(project, root, active, default, now):
         paused = db.execute("select paused from watch_state").fetchone()[0]
         duplicates = watch.duplicate_frames(db)
         copies = inspection.waiting_copies(db)
+        progress = watch_progress.view(db, root, settings, now=now,
+                                       running=state == "running" and not error and not paused)
         activity = (db.execute("select last_photo,resumed from input_activity").fetchone()
                     if db.execute("select 1 from sqlite_master where name='input_activity'").fetchone()
                     else None)
@@ -592,7 +598,8 @@ def _watch_source(project, root, active, default, now):
                        options.get("expectedIntervalSeconds") or default, watch_state, now=now)
     reason = inspection.RESTORED_WATCH if state == "interrupted" else error or "실시간 검사가 중지되었습니다."
     return dict(row, displayName=spec.get("folder"), stopNumber=number, stopReason=reason if watch_state == "stopped" else None,
-                canResume=bool(error) or state == "interrupted", duplicateFrames=duplicates, copiesWaiting=copies)
+                canResume=bool(error) or state == "interrupted", duplicateFrames=duplicates, copiesWaiting=copies,
+                watchProgress=progress)
 
 
 def training_hold(project, state, model):
@@ -683,10 +690,11 @@ def status(project, *, now=None, state=None, unavailable=None):
     if model_binding.changed_at(state):
         issues.append("model_files_changed")
     needs_label = bool(state.get("normalLabelRequired"))
-    watches = watch_sources(project, active, state.get("archivedInspections", {}), default, now=now, unavailable=unavailable)
+    watches = watch_sources(project, active, state.get("archivedInspections", {}), default, now=now, unavailable=unavailable,
+                            settings=state)
     if any(row.get("copiesWaiting") for row in watches):
         issues.append("copies_not_written")
-    return dict(activeModelId=active, normalLabelRequired=needs_label, watches=watches, storageIssues=issues, afterUpgrade=kept,
+    return dict(activeModelId=active, normalLabelRequired=needs_label, watchBehindLimitSeconds=watch_progress.limit(state), watches=watches, storageIssues=issues, afterUpgrade=kept,
                 copyQuestions=copy_records.open_questions(data) if "copies_confirm" in issues else [],
                 lineKeys=line_sources(project, active, default, needs_label, now=now))
 
@@ -699,6 +707,25 @@ class ReviewedCriterionChange(designation.PassCriterionChange):
             openapi_extra=policy("direct", ReviewedCriterionChange))
 def save_reviewed_criterion(project_id: str, request: Request, body: ReviewedCriterionChange):
     return designation.save_pass_criterion(project_id, request, body)
+
+
+@router.put("/operations-status/watch-limit", openapi_extra=policy("direct", watch_progress.WatchLimitChange))
+def save_watch_limit(project_id: str, request: Request, body: watch_progress.WatchLimitChange) -> watch_progress.WatchLimit:
+    """From which age of the oldest waiting photo a watch of this project is told to be behind."""
+    from . import access
+
+    project = routes._project(request)
+    with store.transaction(project) as state:
+        if access.role(state, getattr(request.state, "team_actor", None)) not in ("admin", "manager"):
+            raise ApiV2Error(403, "forbidden", access.ACTION_DENIAL["manage"])
+        current = watch_progress.limit(state)
+        if body.expected is not None and body.expected != current:
+            raise ApiV2Error(409, "watch_limit_changed",
+                             "다른 담당자가 감시 지연 알림 기준을 변경했습니다. 화면을 새로 고친 뒤 다시 입력하십시오.")
+        if body.seconds != current:
+            access.audit(state, request, "watch_limit_changed", previous=current, current=body.seconds)
+            state[watch_progress.LIMIT_KEY] = body.seconds
+    return watch_progress.WatchLimit(seconds=body.seconds)
 
 
 def _copies_of_stopped(project):

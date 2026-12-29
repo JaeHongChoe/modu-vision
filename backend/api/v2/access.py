@@ -725,7 +725,7 @@ ROUTES = {
     "test_connection": "admin",
     "test_webhook": "manage",
     "acknowledge_ledger_loss": "manage",
-    "retry_operational_alert": "admin", "acknowledge_pass_copies": "manage", "acknowledge_upgrade_notices": "manage",
+    "retry_operational_alert": "admin", "acknowledge_pass_copies": "manage", "save_watch_limit": "manage", "acknowledge_upgrade_notices": "manage",
     "alert_mail_state": "manage", "set_alert_mail": "manage", "test_alert_mail": "manage",
     "alert_mail_failures": "read", "retry_alert_mail": "admin",
     "line_pass_basis": "read",

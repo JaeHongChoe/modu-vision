@@ -6,6 +6,7 @@ import type {
   PassCopyIssues,
   RoutingForecast,
   UnseenPreview,
+  WatchLimit,
 } from '../generated';
 import { createHttpCalibration } from '../calibration';
 import { createHttpEvaluationSheets } from '../evaluationSheets';
@@ -1514,6 +1515,12 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     },
     operationsStatus: (projectId) =>
       http.get<OperationsStatus>(`/projects/${projectId}/operations-status`),
+    saveWatchLimit: (projectId, input) =>
+      http.json<WatchLimit>(`/projects/${projectId}/operations-status/watch-limit`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      }),
     listDesignations: (projectId) =>
       http.get<DesignationHistory>(`/projects/${projectId}/designations`),
     startSearch(projectId, input, key) {

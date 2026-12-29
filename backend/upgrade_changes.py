@@ -165,6 +165,7 @@ SETTINGS = {
     "explicit_roles": "양품 이름표를 직접 지정", "labels": "이름표 목록", "variant": "분류 방식",
     "directionEnabled": "방향 표시", "enhancementRecipe": "화질 개선 설정", "customSplit": "학습·평가 분할 설정",
     "labelAgreementThreshold": "이름표 일치 기준", "defectBook": "불량 종류 설명", "keepRecentModels": "최근 모델 보관 수",
+    "watchBehindSeconds": "감시 지연 알림 기준",
     "projectRoles": "프로젝트 역할", "accessMode": "프로젝트 공개 범위", "teamDefaultRole": "팀 기본 역할",
     "projectOwner": "프로젝트 소유자", "members": "프로젝트 구성원의 역할",  # early releases kept the roles here
 }

@@ -9,6 +9,7 @@ from .decision_reasons import DecisionReason
 from .folder_facts import InspectionInput
 from .progress_estimate import InspectionPace
 from .watch import DuplicateFrames, ReplacedPhotos
+from .watch_progress import WatchProgress
 
 
 class PatchCandidate(BaseModel):
@@ -309,6 +310,8 @@ class InspectionStatus(BaseModel):
     stopNumber: int | None = None
     stopReason: str | None = None
     queueLength: int | None = None
+    # How far behind a watch is. Absent for an inspection that watches no folder.
+    watchProgress: WatchProgress | None = None
     # Files without a current completion marker are not yet in the inspection queue.
     waitingForMarker: int | None = None
     duplicateFrames: DuplicateFrames | None = None

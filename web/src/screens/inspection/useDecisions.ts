@@ -328,25 +328,22 @@ export function useDecisions(
             seen,
           },
         })
-        .then(
-          onStored,
-          async (e: unknown) => {
-            // 답만 잃었으면 저장되었을 수 있다. 묻는 동안은 기록하는 중이고, 같은 사진의 누름은 받지 않는다.
-            const found = await findStored(row.id, e, {
-              revision: row.decisionRevision,
-              choice: choice.decision,
-              closureReason: choice.closureReason,
-            });
-            if (found) return onStored(found);
-            sent.current.delete(row.id);
-            fail(row, choice.decision, e, choice.closureReason);
-            mark({ type: 'failed', id: row.id });
-            rowNotice.current = {
-              id: row.id,
-              dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
-            };
-          },
-        );
+        .then(onStored, async (e: unknown) => {
+          // 답만 잃었으면 저장되었을 수 있다. 묻는 동안은 기록하는 중이고, 같은 사진의 누름은 받지 않는다.
+          const found = await findStored(row.id, e, {
+            revision: row.decisionRevision,
+            choice: choice.decision,
+            closureReason: choice.closureReason,
+          });
+          if (found) return onStored(found);
+          sent.current.delete(row.id);
+          fail(row, choice.decision, e, choice.closureReason);
+          mark({ type: 'failed', id: row.id });
+          rowNotice.current = {
+            id: row.id,
+            dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
+          };
+        });
     },
     [decide, notify, sorting, fail, forget, findStored],
   );
@@ -366,23 +363,20 @@ export function useDecisions(
         }
         mark({ type: 'stored', row: closed, sorting });
       };
-      closeMutation.mutateAsync({ rowId: row.id, note }).then(
-        onClosed,
-        async (e: unknown) => {
-          const found = await findStored(row.id, e, {
-            revision: row.decisionRevision,
-            choice: null,
-          });
-          if (found) return onClosed(found);
-          sent.current.delete(row.id);
-          fail(row, null, e, note);
-          mark({ type: 'failed', id: row.id });
-          rowNotice.current = {
-            id: row.id,
-            dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
-          };
-        },
-      );
+      closeMutation.mutateAsync({ rowId: row.id, note }).then(onClosed, async (e: unknown) => {
+        const found = await findStored(row.id, e, {
+          revision: row.decisionRevision,
+          choice: null,
+        });
+        if (found) return onClosed(found);
+        sent.current.delete(row.id);
+        fail(row, null, e, note);
+        mark({ type: 'failed', id: row.id });
+        rowNotice.current = {
+          id: row.id,
+          dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
+        };
+      });
     },
     [closeMutation, notify, sorting, fail, forget, findStored],
   );
