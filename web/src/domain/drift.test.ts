@@ -49,6 +49,26 @@ describe('변화 감지 기간 요약', () => {
     expect(limitPercent(0.20019)).toBe('20.019%');
   });
 
+  it('자동 합격을 보류한 날의 재검률은 보이되 허용 범위와 비교하지 않습니다', () => {
+    const closed = day({
+      day: '2026-12-01',
+      volume: 10,
+      reviewRate: 1,
+      reviewJudged: false,
+      passToFailRate: 0,
+    });
+    const s = summarizeWindow([closed], t);
+    expect(s.rates[0]).toMatchObject({ overall: 1, outDays: 0, closedDays: 1, state: 'unknown' });
+    expect([s.state, s.outCount]).toEqual(['ok', 0]);
+    expect(summarizeWindow([{ ...closed, passToFailRate: null }], t).state).toBe('unknown');
+    const open = day({ day: '2026-12-02', volume: 10, reviewRate: 0.3 });
+    expect(summarizeWindow([closed, open], t).rates[0]).toMatchObject({
+      outDays: 1,
+      closedDays: 1,
+      state: 'out',
+    });
+  });
+
   it('재검률은 장수로 묶고, 하루라도 넘으면 벗어남입니다', () => {
     const s = summarizeWindow(
       [

@@ -38,7 +38,9 @@ test('운영 상태 읽기 중 저장 공간이 차면 진행으로 단정하지
   const disk = alert.getByRole('link', { name: '저장 공간 확인 (새 탭)' });
   await expect(disk).toHaveAttribute('href', '/admin/storage?project=' + id);
   await expect(disk).toHaveAttribute('target', '_blank');
-  await expect(page.getByText(/남은 재검과 실시간 검사 상태를 확인할 수 없습니다/)).toBeVisible();
+  await expect(
+    page.getByText(/확인 대기 장수와 실시간 검사 상태를 확인할 수 없습니다/),
+  ).toBeVisible();
   await expect(page.getByText(/장치 오류|No space/)).toHaveCount(0);
   expect(readBefore.size).toBe(4);
   await expect(page.getByRole('button', { name: '다시 시도' })).toHaveCount(0);
@@ -230,4 +232,36 @@ test('관리 요약의 공간 부족은 한 번만 알리고 오늘로 돌아갈
   await expect(home).toHaveAttribute('href', '/');
   await home.click();
   await expect(page).toHaveURL('/');
+});
+
+test('한 번 끊긴 운영 조회는 함께 읽고 별도 오류는 따로 남긴다', async ({ page }) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '운영 연결 확인',
+    task: 'classification',
+  });
+  const missed = new Set<string>();
+  const read = new Set<string>();
+  let online = false;
+  await page.route(/\/(operations-status|inspections)(?:\?.*)?$/, (route) => {
+    const path = route.request().url();
+    if (path.includes('archive=deleted'))
+      return route.fulfill({ status: 409, json: { code: 'record_file_in_use' } });
+    if (online) {
+      read.add(path);
+      return route.continue();
+    }
+    missed.add(path);
+    return route.abort('connectionreset');
+  });
+  await page.goto('/p/' + id + '/operate');
+  const retry = page.getByRole('alert').filter({ hasText: '서버에 연결하지 못했습니다.' });
+  await expect(retry).toHaveCount(1);
+  const own = page.getByRole('alert').filter({ hasText: '삭제한 검사의 미처리 내역' });
+  await expect(own.getByRole('button')).toBeVisible();
+  expect(missed.size).toBeGreaterThanOrEqual(2);
+  online = true;
+  await retry.getByRole('button', { name: '다시 시도' }).click();
+  await expect.poll(() => [...read].sort()).toEqual([...missed].sort());
+  await expect(retry).toHaveCount(0);
+  await expect(own).toBeVisible();
 });

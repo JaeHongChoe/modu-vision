@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BeforeDesignation } from './BeforeDesignation';
-import { common } from '../../messages';
 import { ApiError, useApi, useDesignations, type Project } from '../../api';
 import {
   useApplyCalibration,
@@ -14,7 +13,8 @@ import {
 } from '../../api/calibration';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
-import { PageHeading } from '../../components/PageHeading';
+import { operatingModel as OM } from '../../messages.operation';
+import { PageHead } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
 import { WarningBox } from '../../components/Warning';
@@ -29,9 +29,9 @@ import { RejectSafetyNotice } from './RejectSafetyNotice';
 import '../../styles/calibration.css';
 
 /**
- * 운영 → 모델 → 첫날 기준 맞춤. 사람이 확인한 현장 사진으로 맞춘 불합격·합격 후보 기준과, 같은 사진에서의 전후 비교.
+ * 운영 → 모델 → 첫날 기준 맞춤. 사람이 확인한 현장 사진으로 불합격 기준과 판정 기준을 맞추고 같은 사진에서 전후를 비교한다.
  * 적용과 되돌리기는 운영 모델을 지정하는 사람(관리자, 프로젝트 소유자)이 사유와 함께 한다. 기록은 지정 이력에 남는다.
- * 합격 후보 기준은 올리기만 하고, 자동 합격은 기존 근거 규칙이 정한다(backend/api/v2/calibration.py).
+ * 판정 기준은 올리기만 하고, 자동 합격은 기존 근거 규칙이 정한다(backend/api/v2/calibration.py).
  */
 export function CalibrationPanel({ project }: { project: Project }) {
   usePageTitle(M.title, project.name);
@@ -42,17 +42,20 @@ export function CalibrationPanel({ project }: { project: Project }) {
   const query = useCalibration(project.id, modelId);
   const modelName = designations.data?.items.find((e) => e.modelId === modelId)?.modelDisplayName;
   return (
-    <section className="screen calibration" aria-labelledby="calibration-title">
-      <div className="page-head">
-        <p className="eyebrow">{M.eyebrow(project.name)}</p>
-        <PageHeading id="calibration-title">{M.title}</PageHeading>
-        {supported && <p className="lead">{M.lead}</p>}
+    <section className="screen" aria-labelledby="calibration-title">
+      <PageHead
+        id="calibration-title"
+        back={{ to: operatePath(project.id, 'model'), label: OM.title }}
+        above={project.name}
+        title={M.title}
+        lead={supported && M.lead}
+      >
         {modelId && (
           <p className="small muted">
             {M.modelLine(numberedModelTitle({ id: modelId, displayName: modelName }))}
           </p>
         )}
-      </div>
+      </PageHead>
       {!supported ? (
         <div className="stack">
           <p role="status">{M.unavailable.unsupported_task}</p>
@@ -183,7 +186,7 @@ function Body({
   const conflict = c.passReason === 'conflicting_confirmations';
   const needMore = !conflict && (!c.ready || missingRejects > 0);
   return (
-    <div className="stack calibration-body">
+    <div className="stack">
       <RejectSafetyNotice projectId={project.id} modelId={modelId} withAction={false} />
       <Card pad className="stack">
         <h2 className="h3">{M.progressTitle}</h2>
@@ -273,12 +276,12 @@ function Body({
             )}
         </div>
       )}
-      {c.suggestRetrain && c.retrainReason && c.after && (
+      {c.suggestRetrain && c.retrainReason && (
         <WarningBox
           tone="info"
           title={M.retrainTitle}
           body={M.retrain[c.retrainReason]!(
-            pct(c.after.opened.review / c.after.opened.photos),
+            c.after?.opened ? pct(c.after.opened.review / c.after.opened.photos) : '',
             pct(c.reviewShareLimit),
           )}
         >
@@ -376,7 +379,7 @@ function Line({ label, a, b }: { label: string; a: string; b?: string | null | f
   );
 }
 
-function Compare({
+export function Compare({
   before,
   after,
   beforeOpen,
@@ -388,8 +391,9 @@ function Compare({
   limit: number;
   before: CalibrationRouted;
   after: CalibrationRouted;
-  beforeOpen: CalibrationRouted;
-  afterOpen: CalibrationRouted;
+  /** 자동 합격을 열지 않는 버전의 서버는 연 뒤의 수를 보내지 않는다 (notShown). 그 줄은 보이지 않는다. */
+  beforeOpen: CalibrationRouted | null | undefined;
+  afterOpen: CalibrationRouted | null | undefined;
 }) {
   const share = (r: CalibrationRouted) =>
     M.share(r.personShare, r.personShareLow, r.personShareHigh);
@@ -401,9 +405,12 @@ function Compare({
     r.defects ? M.photos(r.defectPassCandidates) : M.notMeasured;
   const missed = (r: CalibrationRouted) =>
     r.defects ? M.remaining(r.defectPassed, percent) : M.notMeasured;
-  const rows: [string, string, string, number?, number?][] = [
+  type Row = [string, string, string, number?, number?];
+  const rows: Row[] = [
     [M.rowShareHeld, share(before), share(after)],
-    [M.rowShareOpened, share(beforeOpen), share(afterOpen)],
+    ...(beforeOpen && afterOpen
+      ? [[M.rowShareOpened, share(beforeOpen), share(afterOpen)] satisfies Row]
+      : []),
     [M.rowRejectPurity(limit), rejectRate(before), rejectRate(after)],
     [M.rowGoodShare, goodRate(before), goodRate(after)],
     [M.rowGoodRejected, unreviewed(before), unreviewed(after)],
@@ -414,13 +421,17 @@ function Compare({
       before.defectPassCandidates,
       after.defectPassCandidates,
     ],
-    [
-      M.rowDefectPassed,
-      missed(beforeOpen),
-      missed(afterOpen),
-      percent < 100 ? beforeOpen.defectPassed : 0,
-      percent < 100 ? afterOpen.defectPassed : 0,
-    ],
+    ...(beforeOpen && afterOpen
+      ? [
+          [
+            M.rowDefectPassed,
+            missed(beforeOpen),
+            missed(afterOpen),
+            percent < 100 ? beforeOpen.defectPassed : 0,
+            percent < 100 ? afterOpen.defectPassed : 0,
+          ] satisfies Row,
+        ]
+      : []),
   ];
   return (
     <section className="stack" aria-labelledby="calibration-compare">
@@ -455,6 +466,9 @@ function Compare({
           </tbody>
         </table>
       </div>
+      <p className="small" data-testid="calibration-fitted-note">
+        {M.fittedOnSamePhotos}
+      </p>
       <p className="small muted">{percent === 100 ? M.sampleAll : M.sampleRate(percent)}</p>
       {after.rejected > 0 && <p className="small">{M.fitLimit}</p>}
     </section>
@@ -602,11 +616,6 @@ function Actions({
       <h2 id={`${id}-apply`} className="h3">
         {M.applyTitle}
       </h2>
-      {canChange && project.passEvidence?.passCriterion?.exceptionEnabled && (
-        <p className="small" role="note">
-          {common.revokePassException}
-        </p>
-      )}
       {apply.isSuccess && <ActionNotice message={M.applied} />}
       {rollback.isSuccess && <ActionNotice message={M.rolledBack} />}
       {!canChange && c.changed && mayEdit && <p className="small muted">{M.applyForbidden}</p>}

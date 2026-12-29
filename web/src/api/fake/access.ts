@@ -1,7 +1,9 @@
 import type { EffectiveAccess } from '../generated';
 import {
   CLAIM_MINUTES,
+  type Disagreement,
   type ProjectAccessApi,
+  type TodayReview,
   type Snapshot,
   type QueueItem,
 } from '../projectAccess';
@@ -32,14 +34,16 @@ export function fakeProjectAccess(
   inspection: (id: string) => QueueItem[],
   scene?: string,
   labels?: FakeLabelHooks,
+  /** 끝낸 확인 (되돌리면 fake/index가 다시 연다) */
+  completed = new Set<string>(),
+  percentages = new Map<string, number>(),
 ): ProjectAccessApi {
-  const completed = new Set<string>();
   const secondPick = new Map<string, string>();
-  const conflicts = new Map<
-    string,
-    { who: string; firstReviewer: string; note: string; at: string }[]
-  >();
-  const percentages = new Map<string, number>();
+  const conflicts = new Map<string, Disagreement[]>();
+  /** 첫 확인자의 이름과 의견을 표시하지 않는 두 번째 확인. 서버와 같이 처음에는 켜져 있다. */
+  const blindChecks = new Map<string, boolean>();
+  /** 부품 직접 확인만으로 하는 합격. 서버와 같이 처음에는 켜져 있다. */
+  const partChecks = new Map<string, boolean>();
   const projects = new Map<string, Snapshot>();
   const flags = new Map<string, Map<string, QueueItem>>();
   let nextFlag = 0;
@@ -74,10 +78,37 @@ export function fakeProjectAccess(
     }
     return s;
   }
+  /** 서버처럼: 첫 확인자의 이름과 의견을 표시하지 않는 설정이면 합격·불합격 검사의 첫 의견을 보내지 않는다. 이름은 맡은 뒤에 뺀다. */
+  function hideFirst(id: string, item: QueueItem): QueueItem {
+    if (item.kind !== 'second' || item.source !== 'inspection' || item.sorting) return item;
+    // ?review=second-inspection-shown: 첫 확인자의 이름과 의견을 표시하는 프로젝트
+    if ((blindChecks.get(id) ?? scene !== 'second-inspection-shown') === false) return item;
+    const rest = { ...item, blind: true };
+    delete rest.decision;
+    if (rest.claimedBy) delete rest.firstReviewer;
+    return rest;
+  }
   function manage() {
     if (!access.actions.includes('manage')) throw Error('이 작업에 필요한 권한이 없습니다.');
   }
-  return {
+  const api: ProjectAccessApi = {
+    async today(ids) {
+      const result: TodayReview = { groups: {}, unavailable: {} };
+      for (const id of ids) {
+        try {
+          result.groups[id] = (await api.queue(id, { summary: true })).items;
+        } catch (error) {
+          result.unavailable[id] =
+            error instanceof ApiError && error.code === 'review_origin_missing'
+              ? 'review_origin_missing'
+              : 'unavailable';
+        }
+        // ?review=left-out: 검사 파일 두 개를 읽을 수 없다
+        if (scene === 'left-out')
+          result.leftOut = { ...result.leftOut, [id]: { inspections: 2, photos: 1284 } };
+      }
+      return result;
+    },
     async flag(id, b) {
       if (!access.actions.includes('label')) throw Error('이 작업에 필요한 권한이 없습니다.');
       const items = flags.get(id) ?? new Map<string, QueueItem>();
@@ -133,10 +164,52 @@ export function fakeProjectAccess(
     async secondCheck(id, settings) {
       manage();
       percentages.set(id, settings.secondCheckPercent);
+      if (typeof settings.secondCheckBlind === 'boolean')
+        blindChecks.set(id, settings.secondCheckBlind);
+      if (typeof settings.partCheckAllowed === 'boolean')
+        partChecks.set(id, settings.partCheckAllowed);
+      return {
+        ...settings,
+        secondCheckBlind: blindChecks.get(id) ?? true,
+        partCheckAllowed: partChecks.get(id) ?? true,
+      };
     },
     async checkSettings(id) {
       manage();
-      return { secondCheckPercent: percentages.get(id) ?? 0 };
+      return {
+        secondCheckPercent: percentages.get(id) ?? 0,
+        secondCheckBlind: blindChecks.get(id) ?? scene !== 'second-inspection-shown',
+        partCheckAllowed: partChecks.get(id) ?? true,
+      };
+    },
+    async raisePreview(id, percent) {
+      manage();
+      const current = percentages.get(id) ?? 0;
+      // 데모 프로젝트에는 한 사람이 합격으로 확정한 이전 판정이 없다.
+      return {
+        secondCheckPercent: percent,
+        current,
+        waiting: 0,
+        fallen: 0,
+        ended: 0,
+        deleted: 0,
+        standing: 0,
+        passFolder: 0,
+        copies: 0,
+        lineAnswers: 0,
+        notices: 0,
+      };
+    },
+    async reviewPace(_id, start, end) {
+      manage();
+      return {
+        start,
+        end,
+        items: [
+          { reviewer: '민수', decisions: 42, underOneSecond: 3, unmeasured: 1 },
+          { reviewer: '관리자', decisions: 18, underOneSecond: 0, unmeasured: 0 },
+        ],
+      };
     },
     async disagreements(id) {
       manage();
@@ -213,7 +286,7 @@ export function fakeProjectAccess(
           ? inspection(id)
               .filter((item) => !completed.has(id + '/' + item.id))
               .map((item) => ({
-                ...item,
+                ...hideFirst(id, item),
                 claimedBy: claims.has(id + '/' + item.id) ? '나' : null,
                 claimedAt: mineAt(id + '/' + item.id),
               }))
@@ -266,6 +339,10 @@ export function fakeProjectAccess(
           )
           .map((item) => ({
             ...item,
+            // 서버처럼: 첫 의견을 표시하는 프로젝트의 두 사람 확인 목록에는 불합격 표시를 넣지 않는다 (오늘의 목록에는 있다)
+            ...(options?.source === 'inspection' && item.kind === 'second' && !item.blind
+              ? { confirmsReject: undefined }
+              : {}),
             // 서버처럼 자동 해제 시각을 준다 (맡은 시각 + 30분, 맡지 않았으면 null)
             claimExpiresAt:
               item.claimedBy && item.claimedAt
@@ -293,6 +370,23 @@ export function fakeProjectAccess(
           '검토 배정이 바뀌었습니다. 맡은 사람과 시각을 다시 확인하십시오.',
         );
       }
+      if (b.item.startsWith('second/inspection/') && claims.has(key)) {
+        const first = inspection(id).find((item) => item.id === b.item);
+        const blindCheck = !!first && hideFirst(id, first).blind === true;
+        if (b.action === 'decide') {
+          if (!first || first.sorting || (b.verdict !== 'OK' && b.verdict !== 'NG'))
+            throw new ApiError(
+              'invalid_review',
+              '합격·불합격 검사 사진의 두 사람 확인에서만 판정을 직접 고를 수 있습니다.',
+            );
+          b = { ...b, action: b.verdict === first.decision ? 'agree' : 'disagree' };
+        } else if ((b.action === 'agree' || b.action === 'disagree') && blindCheck) {
+          throw new ApiError(
+            'blind_second_check',
+            '첫 확인자의 이름과 의견을 표시하지 않는 설정입니다. 화면을 다시 열어 판정을 고르십시오.',
+          );
+        }
+      }
       if ((b.action === 'agree' || b.action === 'disagree') && claims.has(key)) {
         labels?.checkDecision(id, b.item, b.action, b.reasons ?? [], b.note ?? '');
         completed.add(key);
@@ -300,7 +394,13 @@ export function fakeProjectAccess(
         if (b.action === 'disagree')
           conflicts.set(id, [
             ...(conflicts.get(id) ?? []),
-            { who: '나', firstReviewer: '민수', note: b.note ?? '', at: new Date().toISOString() },
+            {
+              who: '나',
+              firstReviewer: '민수',
+              note: b.note ?? '',
+              at: new Date().toISOString(),
+              source: b.item.split('/')[1],
+            },
           ]);
       }
       if (b.action === 'resolve' && claims.has(key)) flags.get(id)?.delete(b.item);
@@ -325,6 +425,11 @@ export function fakeProjectAccess(
       }
       if (b.action === 'claim') {
         if (heldByOther.has(key)) throw new ApiError('claimed', '다른 사람이 검토 중입니다.');
+        if (
+          /^(second\/inspection|inspection|blocked)\//.test(b.item) &&
+          (completed.has(key) || !inspection(id).some((item) => item.id === b.item))
+        )
+          throw new ApiError('not_found', '검토 항목을 찾을 수 없습니다.');
         claims.add(key);
         if (!claimedAt.has(key)) claimedAt.set(key, new Date().toISOString());
       } else {
@@ -333,4 +438,5 @@ export function fakeProjectAccess(
       }
     },
   };
+  return api;
 }

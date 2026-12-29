@@ -44,7 +44,9 @@ const routed = (
   defectPassCandidates: 0,
 });
 
-const OUTCOME: Record<'current' | 'proposed', CalibrationOutcome> = {
+type Outcome = Required<{ [K in keyof CalibrationOutcome]: CalibrationOutcome['held'] }>;
+
+const OUTCOME: Record<'current' | 'proposed', Outcome> = {
   // 보류 중: 합격 후보도 사람이 본다. 불합격 기준을 올리면 불합격이 재검으로 옮겨 확인 비율은 조금 오른다.
   current: {
     held: routed(272, 68, 29, 0.7658, 0.8492),
@@ -56,6 +58,12 @@ const OUTCOME: Record<'current' | 'proposed', CalibrationOutcome> = {
   },
 };
 
+/** 서버처럼 맞춘 기준의 수치에는 95% 범위를 두지 않는다 (같은 사진으로 맞춘 값) */
+const fitted = (o: Outcome): Outcome => ({
+  held: { ...o.held, personShareLow: null, personShareHigh: null },
+  opened: { ...o.opened, personShareLow: null, personShareHigh: null },
+});
+
 const same = (a: CalibrationSetting, b: CalibrationSetting) =>
   a.passCutoff === b.passCutoff &&
   a.rejectCutoff === b.rejectCutoff &&
@@ -63,6 +71,7 @@ const same = (a: CalibrationSetting, b: CalibrationSetting) =>
 
 export function createFakeCalibration(
   activeModel: (projectId: string) => string | null,
+  stopped = false,
 ): CalibrationApi {
   const state = new Map<string, { current: CalibrationSetting; history: CalibrationEntry[] }>();
   const of = (projectId: string) => {
@@ -98,7 +107,7 @@ export function createFakeCalibration(
       rejectReason: 'fitted',
       passReason: 'no_defect_passes',
       before,
-      after: OUTCOME.proposed,
+      after: fitted(OUTCOME.proposed),
       suggestRetrain: false,
       retrainReason: null,
       canApply: changed,
@@ -172,7 +181,22 @@ export function createFakeCalibration(
       record(projectId, modelId, 'rollback', reason, last.before);
       return view(projectId, modelId);
     },
-    async rejectSafety() {
+    async rejectSafety(projectId) {
+      const modelId = activeModel(projectId);
+      if (stopped && modelId)
+        return {
+          items: [
+            {
+              modelId,
+              since: 0,
+              samples: 5,
+              overturned: 3,
+              limit: 0.05,
+              suspended: true,
+              suspendedAt: '2026-12-01T05:10:00Z',
+            },
+          ],
+        };
       return { items: [] };
     },
   };
