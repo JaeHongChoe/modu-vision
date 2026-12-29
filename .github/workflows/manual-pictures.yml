@@ -1,0 +1,46 @@
+name: Manual pictures
+
+"on":
+  push:
+    branches: ['ci/w-au-shortmanual-1']
+
+permissions:
+  contents: read
+
+jobs:
+  pages:
+    if: contains(github.event.head_commit.message, 'a workflow of a work branch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: mkdir -p out
+      - name: Formatting
+        run: |
+          npx prettier --write src e2e e2e-team > /dev/null
+          git diff > out/prettier.patch
+          echo "RESULT prettier: $(git diff --name-only | wc -l) files"
+      - name: Unit files
+        run: npx vitest run src/manualPhrases.test.ts src/screens/help src/messages.release.test.ts src/crosscheckPages.test.tsx --reporter=default --no-color 2>&1 | tee out/unit.log
+      - if: always()
+        run: npx playwright install --with-deps chromium && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: Pictures
+        if: always()
+        run: npx playwright test e2e/help-report.spec.ts e2e/manual-looks.spec.ts --reporter=line 2>&1 | tee out/browser.log
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pictures
+          path: web/out
+          retention-days: 3

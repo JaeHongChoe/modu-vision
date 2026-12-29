@@ -4,6 +4,7 @@ import { createFakeOrganize } from './organize';
 
 const dataset = (): ClassificationDataset => ({
   kind: 'classification',
+  settingsRevision: null,
   photos: Object.fromEntries(
     ['a', 'b', 'c', 'd'].map((id) => [id, { id, file: `${id}-part.png`, url: `u/${id}` }]),
   ),
@@ -27,7 +28,7 @@ describe('가짜 자료 정리', () => {
     }
   });
 
-  it('태그·LOT 지정, 조건 검색, 요약과 스냅샷 비교가 서버 규칙을 따른다', async () => {
+  it('태그·LOT 지정, 조건 검색, 요약과 저장한 시점 비교가 서버 규칙을 따른다', async () => {
     const ds = dataset();
     const api = createFakeOrganize(() => ds, { speedUp: 1000 });
     const facets = await api.facets('p');
@@ -161,7 +162,7 @@ describe('가짜 자료 정리', () => {
     expect(preview).toMatchObject({ applied: false, rows: 3, matched: 1, problemCount: 2 });
     expect(preview.problems.map((p) => p.reason)).toEqual(['not_found', 'invalid_value']);
     expect((await api.search('p', { lot: '시험로트-9' }, { withPhotos: false })).matched).toBe(0);
-    await api.importInfoCsv('p', file, true);
+    await api.importInfoCsv('p', file, true, preview.previewToken);
     const found = await api.search(
       'p',
       { lot: '시험로트-9', tags: ['야간'], takenFrom: '2026-11-02', takenTo: '2026-11-02' },
@@ -196,12 +197,17 @@ describe('가짜 사진 화면 일괄 작업', () => {
         ds = next as ClassificationDataset;
       },
     });
-    expect(await api.exclude('p', { ids: ['c'] })).toEqual({ excluded: ['c'] });
+    ds.photos.c!.revision = 8;
+    expect(await api.exclude('p', { ids: ['c'] })).toEqual({
+      excluded: ['c'],
+      revisions: { c: 8 },
+    });
     expect(ds.photos.c).toBeUndefined();
     expect(ds.labels[1]?.photoIds).toEqual([]);
     const page = await api.listExcluded('p', null);
     expect(page.items.map((i) => [i.id, i.label])).toEqual([['c', '불량']]);
-    await api.restore('p', ['c']);
+    expect(page.items[0]?.revision).toBe(8);
+    await api.restore('p', ['c'], { c: 8 });
     expect(ds.labels[1]?.photoIds).toEqual(['c']);
     expect((await api.listExcluded('p', null)).total).toBe(0);
     await api.exclude('p', { ids: ['d'] });

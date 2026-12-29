@@ -1,0 +1,39 @@
+import { useQuery } from '@tanstack/react-query';
+import { useApi } from '../../api';
+import type { InspectionRun } from '../../api';
+import type { Reception } from '../../domain/inspection';
+
+const live = (run: Pick<InspectionRun, 'watch' | 'state' | 'deletedAt'>) =>
+  Boolean(run.watch) && run.state === 'running' && !run.deletedAt;
+
+/**
+ * 실시간 검사에 새 사진이 오는가. 운영 현황과 같은 서버 판단(inputStopped)을 쓰므로 같은 입력을 화면마다 다르게 부르지
+ * 않는다. 서버의 답이 없으면 받는 중이라고 하지 않고 모른다고 하며, 15초마다 다시 묻는다. 지켜보는 검사가 없으면 묻지 않는다.
+ */
+export function useReception(
+  projectId: string,
+  runs: readonly Pick<InspectionRun, 'watch' | 'state' | 'deletedAt'>[],
+) {
+  const api = useApi();
+  const asked = runs.some(live);
+  const query = useQuery({
+    queryKey: ['operations-status', projectId],
+    queryFn: () => api.operationsStatus(projectId),
+    enabled: asked,
+    refetchInterval: 15_000,
+  });
+  const of = (runId: string): Reception => {
+    const source = query.data?.watches.find((w) => w.id === runId);
+    // 마지막 답이 끊김이면 그 뒤의 조회가 실패해도 경고를 거두지 않는다.
+    if (source?.inputStopped) return 'silent';
+    if (query.isError) return 'unknown';
+    if (!query.data) return 'checking';
+    return source ? 'receiving' : 'unknown';
+  };
+  return {
+    of,
+    /** 조회하지 못한 까닭. 화면은 이때 모른다는 문장과 다시 시도를 함께 보인다. */
+    error: asked ? query.error : null,
+    retry: () => void query.refetch(),
+  };
+}

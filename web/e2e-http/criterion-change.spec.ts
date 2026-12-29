@@ -1,12 +1,33 @@
 import { test, expect, type Page } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import { join, resolve } from 'node:path';
 import type { OperationsStatus, DesignationHistory } from '../src/api/generated';
-import { api, call, trainFast, upload, until } from './site-helpers';
+import { api, call, fixture, upload, until } from './site-helpers';
 import { partImage } from './images';
 
-const fresh = async () =>
-  (await api<{ id: string }>('/projects', { name: '운영 기준 확인', task: 'classification' })).id;
+/** 저장 평가의 최소 불량 장수는 누구도 30장보다 적게 정할 수 없다. 낮추는 시험은 먼저 높인 값에서 시작한다. */
+const RAISED = 60;
+
+const raise = async (id: string, model: string | null = null, minimum = RAISED) => {
+  const view = await api<OperationsStatus>('/projects/' + id + '/operations-status');
+  await api(
+    '/projects/' + id + '/pass-criterion',
+    {
+      expectedModelId: model,
+      expectedRevision: view.passCriterionRevision,
+      minimumDefects: minimum,
+      reason: '낮추는 시험의 시작 값',
+    },
+    'PUT',
+  );
+};
+
+const fresh = async (raised = false) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '운영 기준 확인',
+    task: 'classification',
+  });
+  if (raised) await raise(id);
+  return id;
+};
 
 const currentRevision = async (id: string) => {
   const view = await api<OperationsStatus>('/projects/' + id + '/operations-status');
@@ -14,11 +35,14 @@ const currentRevision = async (id: string) => {
   return view.passCriterionRevision;
 };
 
-const start = async (page: Page, id: string) => {
+/** seeded: 시작 값을 높이느라 이력에 먼저 남은 기록의 수 (시험이 세는 이력에서 뺀다) */
+const start = async (page: Page, id: string, seeded = 0) => {
   const path = '/projects/' + id;
   const view = () => api<OperationsStatus>(path + '/operations-status');
   const records = async () =>
-    (await api<DesignationHistory>(path + '/designations')).passCriterionHistory ?? [];
+    ((await api<DesignationHistory>(path + '/designations')).passCriterionHistory ?? []).slice(
+      seeded,
+    );
   const other = async (minimumDefects: number) =>
     api(
       path + '/pass-criterion',
@@ -32,7 +56,7 @@ const start = async (page: Page, id: string) => {
     );
   await page.goto('/p/' + id + '/operate#op-pass-criterion');
   const card = page.locator('.card', { has: page.locator('#op-pass-criterion') });
-  const edit = (await view()).activeModelId ? '기준 및 예외 변경' : '최소 불량 사진 수 변경';
+  const edit = (await view()).activeModelId ? '기준 변경' : '최소 불량 사진 수 변경';
   await card.getByText(edit, { exact: true }).click();
   const count = card.getByLabel('최소 불량 사진 수');
   const reason = card.getByLabel('변경 사유');
@@ -153,8 +177,8 @@ test('다른 사용자가 최소 장수를 바꾸면 이 화면에서 저장한 
   await page.clock.fastForward(16000);
   await expect(card).toContainText('90장 이상');
   await expect(card).not.toContainText('자동 합격 기준을 저장했습니다.');
-  await expect(notice).toContainText('이 화면에서 저장한 기준 · 최소 60장 · 예외 없음');
-  await expect(notice).toContainText('현재 기준 · 최소 90장 · 예외 없음');
+  await expect(notice).toContainText('이 화면에서 저장한 기준 · 최소 60장');
+  await expect(notice).toContainText('현재 기준 · 최소 90장');
   await expect(notice).toContainText('현재 기준과 다릅니다.');
   await expect(history).toBeVisible();
   await expect(history).not.toHaveAttribute('target', '_blank');
@@ -163,60 +187,14 @@ test('다른 사용자가 최소 장수를 바꾸면 이 화면에서 저장한 
   await expect(notice).toHaveCount(0);
 });
 
-test('다른 사용자가 예외 사유만 바꾸거나 해제해도 이 화면의 직전 저장과 구별한다', async ({
-  page,
-}) => {
-  const { ids, model } = await projectWithModel();
-  await page.clock.install();
-  const { card, reason, save, flag, typed, confirm, records } = await start(page, ids.zero);
-  const other = async (allowException: boolean) =>
-    api(
-      '/projects/' + ids.zero + '/pass-criterion',
-      {
-        expectedModelId: model,
-        expectedRevision: await currentRevision(ids.zero),
-        allowException,
-        confirmation: allowException ? '예외 유지' : undefined,
-        reason: '두 번째 서면 예외 확인',
-      },
-      'PUT',
-    );
-  await flag.check();
-  await reason.fill('원래 서면 예외 확인');
-  await save.click();
-  await typed.fill('자동 합격 허용');
-  await confirm.click();
-  const notice = card.getByRole('status').filter({ hasText: '이 화면에서 저장한 기준' });
-  await expect(card).toContainText('자동 합격 기준을 저장했습니다.');
-  await expect(notice).toContainText('이 화면에서 저장한 기준 · 최소 30장 · 예외 허용');
-  await expect(notice).not.toContainText('현재 기준과 다릅니다.');
-  await other(true);
-  await page.clock.fastForward(16000);
-  await expect(card).toContainText('두 번째 서면 예외 확인');
-  await expect(card).not.toContainText('자동 합격 기준을 저장했습니다.');
-  await expect(notice).toContainText('현재 기준과 다릅니다.');
-  const earlier = notice.getByText('저장 당시의 예외 사유 보기', { exact: true });
-  await expect(notice).toContainText('예외 사유가 바뀌었습니다.');
-  await earlier.click();
-  await expect(notice.getByText('원래 서면 예외 확인', { exact: true })).toBeVisible();
-  await other(false);
-  await page.clock.fastForward(16000);
-  await expect(flag).not.toBeChecked();
-  await expect(card).not.toContainText('두 번째 서면 예외 확인');
-  await expect(notice).toContainText('최소 30장 · 예외 허용');
-  await expect(notice).toContainText('현재 기준 · 최소 30장 · 예외 없음');
-  await expect(notice).not.toContainText('예외 사유가 바뀌었습니다.');
-  await expect(notice).toContainText('현재 기준과 다릅니다.');
-  expect(await records()).toHaveLength(3);
-});
-
 test('장수를 정확히 입력해야 하며 운영 모델 지정 전에도 완화는 다시 확인한다', async ({ page }) => {
   const { count, reason, save, dialog, confirm, typed, view, card, put, records } = await start(
     page,
-    await fresh(),
+    await fresh(true),
+    1,
   );
   await reason.fill('기준 수량 확인');
-  for (const n of ['9007199254740993', '-5', '30.2', '1e3', '0', '1 0', '3장', '1.0']) {
+  for (const n of ['9007199254740993', '-5', '30.2', '1e3', '0', '1 0', '3장', '1.0', '1', '29']) {
     await count.fill(n);
     await expect(count).toHaveAttribute('aria-invalid', 'true');
     await expect(count).toHaveValue(n);
@@ -224,15 +202,15 @@ test('장수를 정확히 입력해야 하며 운영 모델 지정 전에도 완
     await count.press('Enter');
     await expect(dialog).toHaveCount(0);
   }
-  await count.fill('30');
+  await count.fill('60');
   await expect(save).toBeDisabled();
-  await count.fill('20');
+  await count.fill('40');
   await save.click();
-  await expect(dialog).toContainText('30장 → 20장');
+  await expect(dialog).toContainText('60장 → 40장');
   await expect(dialog).toContainText('다음 운영 모델');
   await expect(dialog).toHaveAttribute(
     'data-help',
-    '/help/auto-pass#' + encodeURIComponent('저장-평가-기준과-예외-변경'),
+    '/help/auto-pass#' + encodeURIComponent('저장-평가-기준-변경'),
   );
   await typed.fill('기준');
   await typed.press('Enter');
@@ -251,23 +229,23 @@ test('장수를 정확히 입력해야 하며 운영 모델 지정 전에도 완
   await confirm.click();
   await expect(card.getByRole('alert')).toContainText('저장 공간');
   await expect(reason).toHaveValue('기준 수량 확인');
-  await expect(count).toHaveValue('20');
-  expect((await view()).passCriterion?.minimumDefects).toBe(30);
+  await expect(count).toHaveValue('40');
+  expect((await view()).passCriterion?.minimumDefects).toBe(60);
   await save.click();
   await expect(typed).toHaveValue('');
   await typed.fill('기준 완화');
   const submitted = page.waitForRequest(put);
   await confirm.click();
   expect((await submitted).postDataJSON().confirmation).toBe('기준 완화');
-  await expect(card).toContainText('20장 이상');
+  await expect(card).toContainText('40장 이상');
   expect(await records()).toHaveLength(1);
 });
 
 test('변경 사유를 자르지 않고 비어 보이는 사유와 500자 초과는 설명 후 저장을 막는다', async ({
   page,
 }) => {
-  const { count, reason, save, card, dialog, records } = await start(page, await fresh());
-  await count.fill('20');
+  const { count, reason, save, card, dialog, records } = await start(page, await fresh(true), 1);
+  await count.fill('40');
   const long = '근'.repeat(499) + '거';
   await reason.fill(long + '추가 확인');
   await expect(reason).toHaveValue(long + '추가 확인');
@@ -447,7 +425,7 @@ test('기준 저장 뒤 변경 권한이 사라지면 저장 안내와 변경 �
   });
   await save.click();
   await expect(card).toContainText('60장 이상');
-  await expect(card.getByText('기준 및 예외 변경', { exact: true })).toHaveCount(0);
+  await expect(card.getByText('기준 변경', { exact: true })).toHaveCount(0);
   await expect(card.getByText('최소 불량 사진 수 변경', { exact: true })).toHaveCount(0);
   await expect(history).toHaveCount(0);
   await expect(card).not.toContainText('이 화면에서 저장한 기준');
@@ -522,29 +500,31 @@ test('사진 복원 프로젝트의 저장값은 남지만 합격 판정에 쓰�
     name: '복원 저장값 확인',
     task: 'image_enhancement',
   });
+  await raise(id);
   const { card, save, count, reason, dialog, confirm, typed, view, records } = await start(
     page,
     id,
+    1,
   );
   const overview = page.locator('.op-overview');
   await expect(overview).toContainText('복원 학습에 쓸 기준 사진을 추가하십시오.');
   await expect(overview).not.toContainText('이름표');
   await expect(overview.getByRole('button', { name: '사진 추가' })).toBeVisible();
-  await expect(card).toContainText('최소 불량 사진 수 · 30장');
+  await expect(card).toContainText('최소 불량 사진 수 · 60장');
   await expect(card).toContainText('사진 복원 결과로 합격·불합격을 판정하지 않습니다.');
   await expect(card).not.toContainText('다음 운영 모델에도 적용됩니다.');
-  await count.fill('20');
+  await count.fill('40');
   await reason.fill('저장 항목 확인');
   await save.click();
-  await expect(dialog).toContainText('30장 → 20장');
+  await expect(dialog).toContainText('60장 → 40장');
   await expect(dialog).toContainText('저장한 값은 사진 복원에 적용되지 않습니다.');
   await expect(dialog).not.toContainText('불량이 사람 확인 없이 통과');
   await expect(dialog).not.toContainText('다음 운영 모델에도 적용됩니다.');
   await expect(confirm).toBeDisabled();
   await typed.fill('기준 완화');
   await confirm.click();
-  await expect(card).toContainText('최소 불량 사진 수 · 20장');
-  expect((await view()).passCriterion).toMatchObject({ minimumDefects: 20, rule: 'held' });
+  await expect(card).toContainText('최소 불량 사진 수 · 40장');
+  expect((await view()).passCriterion).toMatchObject({ minimumDefects: 40, rule: 'held' });
   expect(await records()).toHaveLength(1);
 });
 
@@ -603,6 +583,11 @@ test('복원 프로젝트의 운영 현황은 사진 쌍 학습과 이미 학습
 
 test('운영 기준을 대조할 수 없는 서버에 이전 방식으로 변경을 보내지 않는다', async ({ page }) => {
   const id = await fresh();
+  // 지금 서버는 기준 판 번호를 늘 보낸다. 판 번호가 없는 이전 서버의 응답은 실제 응답에서 그 값만 빼서 만든다.
+  const current = await api<{ passCriterionRevision?: string }>(
+    '/projects/' + id + '/operations-status',
+  );
+  expect(current.passCriterionRevision).toMatch(/^[0-9a-f]{64}$/);
   const pattern = '**/projects/' + id + '/operations-status';
   await page.route(pattern, async (route) => {
     const response = await route.fetch();
@@ -614,7 +599,7 @@ test('운영 기준을 대조할 수 없는 서버에 이전 방식으로 변경
   await expect(card).toContainText('기준의 변경 여부를 확인할 수 없습니다.');
   await expect(count).toBeDisabled();
   await expect(save).toBeDisabled();
-  await page.unroute(pattern);
+  await page.unrouteAll({ behavior: 'wait' });
   const check = card.getByRole('button', { name: '근거 다시 확인' });
   await expect(check).toBeVisible();
   await check.click();
@@ -622,13 +607,9 @@ test('운영 기준을 대조할 수 없는 서버에 이전 방식으로 변경
   expect(await records()).toHaveLength(0);
 });
 
-async function projectWithModel(method = 'binary') {
+async function projectWithModel(method = 'binary', second = false) {
   const ids = JSON.parse(
-    execFileSync(
-      (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
-      ['-m', 'web.e2e-http.evaluation_fixture', join(process.env.MV_E2E_TMP!, 'projects'), method],
-      { cwd: resolve('..'), encoding: 'utf8' },
-    ),
+    await fixture('evaluation_fixture', method, ...(second ? ['--second'] : [])),
   ) as { zero: string };
   const model = 'job_browser_saved_evaluation';
   await api(
@@ -639,100 +620,56 @@ async function projectWithModel(method = 'binary') {
   return { ids, model };
 }
 
-test('예외가 설정된 모델도 학습 사진을 확인할 수 없으면 상태에서 현재 보류를 분명히 알린다', async ({
+test('자동 합격 예외는 어떤 유형에도 없다: 기준 카드에 선택란이 없고 직접 요청은 서버가 거절한다', async ({
   page,
 }) => {
   const { ids, model } = await projectWithModel('detection');
   const id = ids.zero;
-  const url = '/projects/' + id + '/pass-criterion';
-  await api(
-    url,
-    {
-      allowException: true,
-      expectedModelId: model,
-      expectedRevision: await currentRevision(id),
-      confirmation: '자동 합격 허용',
-      reason: '저장 평가 예외 설정',
-    },
-    'PUT',
-  );
-  const { card } = await start(page, id);
-  const status = page.getByRole('region', { name: '상태', exact: true });
-  await expect(status).toContainText('자동 합격을 보류합니다.');
-  await expect(status).toContainText(
-    '예외 설정이 있어도 지금은 합격 후보를 사람이 확인해야 합니다.',
-  );
-  await expect(status).not.toContainText('담당자 서면 예외 허용');
-  await expect(card).toContainText('담당자 서면 예외 허용');
-  await expect(card).toContainText('저장 평가 예외 설정');
-  const rejected = await call<{ code: string }>(url, {
+  const { card, flag } = await start(page, id);
+  await expect(flag).toHaveCount(0);
+  await expect(card).toContainText('자동 합격 예외는 어떤 유형에서도 허용하지 않습니다');
+  await expect(card).not.toContainText('담당자 서면 예외 허용');
+  const refused = await call<{ code: string }>('/projects/' + id + '/pass-criterion', {
     method: 'PUT',
     json: {
       allowException: true,
       expectedModelId: model,
       expectedRevision: await currentRevision(id),
-      confirmation: '예외 유지',
-      reason: '\u200b',
+      confirmation: '자동 합격 예외 허용',
+      reason: '저장 평가 예외 설정',
     },
   });
-  expect(rejected.status).toBe(422);
-  expect(rejected.body.code).toBe('reason_required');
-  // 현재 경로로는 쓸 수 없는 예전 사유를 시험 저장소에만 재현한다.
-  execFileSync(
-    (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
-    [
-      '-m',
-      'web.e2e-http.evaluation_fixture',
-      join(process.env.MV_E2E_TMP!, 'projects'),
-      'legacy-reason',
-      id,
-    ],
-    { cwd: resolve('..') },
-  );
-  const legacy = await api<OperationsStatus>('/projects/' + id + '/operations-status');
-  expect(legacy.passCriterion?.exceptionReason).toBe('\u200b');
-  await page.reload();
-  await expect(card).toContainText('사유에 읽을 수 있는 문자가 없습니다.');
-  await expect(status).toContainText('지금은 합격 후보를 사람이 확인해야 합니다.');
-  // 문자열 일치 검사는 폭 없는 공백을 지우므로 DOM 원문에서 대조한다.
-  expect(await status.textContent()).not.toContain('\u200b');
+  expect(refused.status).toBe(409);
+  expect(refused.body.code).toBe('exception_unavailable');
+  const status = await api<OperationsStatus>('/projects/' + id + '/operations-status');
+  expect(status.passCriterion?.exceptionEnabled).toBe(false);
+  expect(status.passCriterion?.rule).toBe('held');
 });
 
-test('예외 확인 중 운영 모델이 바뀌면 원래 모델과 초안을 지키고 새 모델에 적용하지 않는다', async ({
+test('기준 완화 확인 중 운영 모델이 바뀌면 원래 모델과 초안을 지키고 새 모델에 적용하지 않는다', async ({
   page,
 }) => {
   test.setTimeout(300_000);
-  const { id } = await api<{ id: string }>('/projects', {
-    name: '서면 예외 확인',
-    task: 'classification',
-    normalLabel: '양품',
-  });
+  // 저장 평가가 있는 모델 두 개를 가진 검출 프로젝트로 시험한다.
+  const { ids, model: first } = await projectWithModel('detection', true);
+  const id = ids.zero;
+  await raise(id, first);
   const path = '/projects/' + id;
-  await upload(
-    id,
-    Array.from({ length: 20 }, (_, i) => ({
-      name: i + '.png',
-      path: (i < 10 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(i + 35, i >= 10),
-    })),
-  );
+  const next = 'job_2f9c41ab';
   const designate = (model: string) =>
     api(path + '/models/' + model + '/active', { reason: '검사 대상 변경' }, 'PUT');
-  const number = (m: string) => '모델 ' + m.replace(/^job_/, '').slice(0, 6);
-  const first = await trainFast(id);
-  await designate(first);
-  const next = await trainFast(id);
-  expect(next).not.toEqual(first);
+  const number = (m: string) => '모델 ' + m.replace(/^job_(?:[a-z]+_)*/, '').slice(0, 6);
+  expect(number(next)).not.toEqual(number(first));
   await page.clock.install();
-  const { records, card, flag, count, reason, save, dialog, confirm, typed, restart } = await start(
+  const { records, card, count, reason, save, dialog, confirm, typed, restart } = await start(
     page,
     id,
+    1,
   );
-  await flag.check();
-  await count.fill('25');
+  await count.fill('45');
   await reason.fill('지정 모델 검토');
   await save.click();
-  await typed.fill('자동 합격 허용');
+  await typed.fill('기준 완화');
   await expect(confirm).toBeEnabled();
   await expect(dialog).toContainText(number(first));
   await designate(next);
@@ -742,7 +679,7 @@ test('예외 확인 중 운영 모델이 바뀌면 원래 모델과 초안을 �
   await expect(dialog).toContainText('운영 모델을 다시 확인');
   await expect(dialog).not.toContainText('계속하려면');
   await expect(typed).toHaveAttribute('readonly', '');
-  await expect(typed).toHaveValue('자동 합격 허용');
+  await expect(typed).toHaveValue('기준 완화');
   await typed.press('Enter');
   await expect(dialog).toBeVisible();
   await typed.press('Escape');
@@ -750,10 +687,9 @@ test('예외 확인 중 운영 모델이 바뀌면 원래 모델과 초안을 �
   const warning = card.getByRole('alert');
   await expect(warning).toBeFocused();
   await expect(warning).toBeInViewport({ ratio: 1 });
-  await expect(card).not.toContainText('30장 이상');
+  await expect(card).not.toContainText('45장 이상');
   await expect(reason).toHaveValue('지정 모델 검토');
-  await expect(count).toHaveValue('25');
-  await expect(flag).toBeChecked();
+  await expect(count).toHaveValue('45');
   await expect(save).toBeDisabled();
   await expect(restart).toHaveCount(0);
   const check = card.getByRole('button', { name: '근거 다시 확인' });
@@ -775,10 +711,9 @@ test('예외 확인 중 운영 모델이 바뀌면 원래 모델과 초안을 �
   await restart.click();
   await expect(reason).toHaveValue('');
   await expect(count).toHaveValue('');
-  await expect(flag).not.toBeChecked();
   await expect(count).toBeFocused();
   expect(await records()).toHaveLength(0);
-  await flag.check();
+  await count.fill('45');
   await reason.fill('새 모델 재확인');
   await save.click();
   await expect(dialog).toContainText(number(next));
@@ -786,20 +721,21 @@ test('예외 확인 중 운영 모델이 바뀌면 원래 모델과 초안을 �
   await expect(confirm).toBeDisabled();
 });
 
-test('예외 확인 중 기준이 바뀌면 저장을 막고 초안 옆에서 현재 기준을 확인한다', async ({
+test('기준 완화 확인 중 기준이 바뀌면 저장을 막고 초안 옆에서 현재 기준을 확인한다', async ({
   page,
 }) => {
-  const { ids, model } = await projectWithModel();
+  const { ids, model } = await projectWithModel('detection');
+  await raise(ids.zero, model);
   await page.clock.install();
-  const { records, card, flag, count, reason, save, dialog, confirm, typed, restart } = await start(
+  const { records, card, count, reason, save, dialog, confirm, typed, restart } = await start(
     page,
     ids.zero,
+    1,
   );
-  await flag.check();
-  await count.fill('15');
+  await count.fill('35');
   await reason.fill('비교 사진 수 대조');
   await save.click();
-  await typed.fill('자동 합격 허용');
+  await typed.fill('기준 완화');
   await expect(confirm).toBeEnabled();
   await api(
     '/projects/' + ids.zero + '/pass-criterion',
@@ -817,79 +753,56 @@ test('예외 확인 중 기준이 바뀌면 저장을 막고 초안 옆에서 �
   await typed.press('Enter');
   await typed.press('Escape');
   await expect(reason).toHaveValue('비교 사진 수 대조');
-  await expect(count).toHaveValue('15');
-  await expect(flag).toBeChecked();
+  await expect(count).toHaveValue('35');
   await expect(save).toBeDisabled();
   await expect(card.getByRole('alert')).toHaveCount(1);
-  await expect(card).toContainText('입력할 때의 기준 · 최소 30장 · 예외 없음');
+  await expect(card).toContainText('입력할 때의 기준 · 최소 60장');
   const check = card.getByRole('button', { name: '근거 다시 확인' });
   await expect(check).toBeVisible();
   await check.click();
-  await expect(card).toContainText('현재 기준 · 최소 90장 · 예외 없음');
+  await expect(card).toContainText('현재 기준 · 최소 90장');
   // 재확인 응답이 도착해도 두 번째 Enter가 같은 자리의 초안 삭제를 실행하지 않는다.
   await page.keyboard.press('Enter');
   await expect(reason).toHaveValue('비교 사진 수 대조');
-  await expect(count).toHaveValue('15');
-  await expect(flag).toBeChecked();
+  await expect(count).toHaveValue('35');
   await expect(save).toBeDisabled();
   await restart.click();
-  await expect(flag).not.toBeChecked();
   await expect(count).toBeFocused();
   expect(await records()).toHaveLength(1);
 });
 
-test('자동 합격 예외를 허용하거나 유지할 때 대상과 불량 통과 위험을 확인하고 해제한다', async ({
-  page,
-}) => {
-  const { ids } = await projectWithModel();
+test('최소 장수를 낮출 때 대상과 불량 통과 위험을 확인하고 이력에 남긴다', async ({ page }) => {
+  const { ids, model } = await projectWithModel('detection');
+  await raise(ids.zero, model);
   const { view, records, card, flag, reason, count, save, dialog, confirm, typed } = await start(
     page,
     ids.zero,
+    1,
   );
   await page.setViewportSize({ width: 1366, height: 768 });
-  await flag.check();
-  await count.fill('10');
+  await expect(flag).toHaveCount(0);
+  await count.fill('30');
   await reason.fill('긴'.repeat(500));
   await save.click();
   await expect(dialog.getByRole('heading')).toBeInViewport({ ratio: 1 });
-  await expect(dialog.getByText(/불량이 사람 확인 없이 통과할 수 있습니다/)).toBeInViewport({
-    ratio: 1,
-  });
+  // 검출·분할의 확인 창은 근거 문단이 더 길어 창 안에서 스크롤한다. 확인 버튼은 스크롤하면 온전히 보인다.
+  await confirm.scrollIntoViewIfNeeded();
   await expect(confirm).toBeInViewport({ ratio: 1 });
-  await expect(dialog).toContainText('30장 → 10장');
-  await typed.press('Escape');
-  await expect(reason).toHaveValue('긴'.repeat(500));
-  await count.fill('');
-  await reason.fill('담당자 확인 후 변경');
-  await save.click();
-  await expect(dialog).toContainText('불량이 사람 확인 없이 통과할 수 있습니다.');
+  await expect(dialog).toContainText('60장 → 30장');
+  await expect(dialog).toContainText('불량이 사람 확인 없이 통과할 수 있습니다');
   await expect(dialog).toContainText('비교한 불량 사진 1장');
-  await expect(dialog).toContainText('최소 불량 사진 수 · 30장');
-  await expect(dialog).toContainText('담당자 확인 후 변경');
-  await expect(dialog).toContainText('평가 기록 binary zero');
+  await expect(dialog).toContainText('평가 기록 detection zero');
   await expect(confirm).toBeDisabled();
   expect(await records()).toHaveLength(0);
-  await typed.fill('자동 합격 허용');
-  await confirm.click();
-  await expect(card).toContainText('담당자 서면 예외 허용');
-  await expect(flag).toBeChecked();
-  expect((await view()).passCriterion?.exceptionEnabled).toBe(true);
-  await count.fill('90');
-  await expect(flag).not.toBeChecked();
-  await flag.check();
-  await reason.fill('최소 장수 강화');
+  await typed.press('Escape');
+  await expect(reason).toHaveValue('긴'.repeat(500));
+  await reason.fill('담당자 확인 후 변경');
   await save.click();
-  await expect(dialog).toContainText('예외 유지');
-  await typed.fill('예외 유지');
+  await typed.fill('기준 완화');
   await confirm.click();
-  await expect(card).toContainText('90장 이상');
-  expect((await view()).passCriterion?.exceptionReason).toBe('담당자 확인 후 변경');
-  expect((await records()).at(-1)).toMatchObject({ minimumDefects: 90, allowException: null });
-  await flag.uncheck();
-  await reason.fill('예외 해제 확인');
-  await save.click();
-  await expect(card).not.toContainText('담당자 서면 예외 허용');
-  await expect(flag).not.toBeChecked();
-  expect((await view()).passCriterion?.rule).toBe('held');
-  expect(await records()).toHaveLength(3);
+  await expect(card).toContainText('자동 합격 기준을 저장했습니다.');
+  const saved = (await view()).passCriterion;
+  expect(saved).toMatchObject({ minimumDefects: 30, exceptionEnabled: false });
+  expect(await records()).toHaveLength(1);
+  expect((await records()).at(-1)).toMatchObject({ minimumDefects: 30 });
 });

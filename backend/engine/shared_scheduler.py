@@ -16,27 +16,50 @@ _release_review = ContextVar("release_review", default=None)
 
 class ResourceLeases:
     RECOVERY_OWNER = "unconfirmed-local-journal"
+    ADDED = {'memory_budget_mb':'INTEGER NOT NULL DEFAULT 0','allow_sharing':'INTEGER NOT NULL DEFAULT 0',
+             'task':'TEXT','project_id':'TEXT','account_id':'TEXT',
+             'fence':'INTEGER','ledger_job':'INTEGER NOT NULL DEFAULT 0','app_schema':'INTEGER'}
 
     def __init__(self, path, *, owner=None, lease_seconds=30, cooperative=False):
         self.path = resolve_store_path(path); self.path.parent.mkdir(parents=True, exist_ok=True)
         self.owner = owner or f'{os.getpid()}:{uuid.uuid4().hex}'
         self.lease_seconds = lease_seconds
         self.cooperative = cooperative
+        if self._made():return
         with self.connect() as conn:
             conn.execute('CREATE TABLE IF NOT EXISTS leases(job_id TEXT PRIMARY KEY,host TEXT,selector TEXT,owner TEXT,expires REAL,remote INTEGER,uncertain INTEGER DEFAULT 0)')
             columns={row[1] for row in conn.execute('PRAGMA table_info(leases)')}
             # Additive only: an older app shares this file and keeps inserting with its own column list.
             # fence: the ledger attempt holding the row; ledger_job: written by the job scheduler;
             # app_schema: NULL for rows an older app wrote (its version predates the column).
-            for name,definition in {'memory_budget_mb':'INTEGER NOT NULL DEFAULT 0','allow_sharing':'INTEGER NOT NULL DEFAULT 0',
-                                    'task':'TEXT','project_id':'TEXT','account_id':'TEXT',
-                                    'fence':'INTEGER','ledger_job':'INTEGER NOT NULL DEFAULT 0','app_schema':'INTEGER'}.items():
+            for name,definition in self.ADDED.items():
                 if name not in columns:
                     try:conn.execute(f'ALTER TABLE leases ADD COLUMN {name} {definition}')
                     except sqlite3.OperationalError as exc:
                         if 'duplicate column' not in str(exc):raise
             conn.execute('CREATE TABLE IF NOT EXISTS devices(host TEXT NOT NULL,selector TEXT NOT NULL,uuid TEXT NOT NULL,parent_uuid TEXT,memory_mb INTEGER NOT NULL,PRIMARY KEY(host,selector))')
 
+
+    def _made(self):
+        """Is the store there in the shape of this version? Then opening it changes nothing, not even its log."""
+        if not self.path.is_file():return False
+        try:
+            with self.reading() as conn:
+                columns={row[1] for row in conn.execute('PRAGMA table_info(leases)')}
+                return self.ADDED.keys()<=columns and bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='devices'").fetchone())
+        except sqlite3.OperationalError:
+            return False
+
+    @contextmanager
+    def reading(self, timeout=10):
+        """For a reader. A writable connection that is the last one to close moves a log that was left into the file, and
+        a read-only one leaves the log that it made itself: read-only where a log lies there, writable where none does."""
+        path = self.path.resolve()
+        with store_admission(self.path, wait=self.cooperative):
+            mode = 'ro' if path.with_name(path.name+'-wal').exists() else 'rw'
+            conn = sqlite3.connect(f'{path.as_uri()}?mode={mode}', uri=True, timeout=timeout); conn.row_factory = sqlite3.Row
+            try:yield conn
+            finally:conn.close()
 
     @contextmanager
     def connect(self, timeout=10):
@@ -276,7 +299,7 @@ class ResourceLeases:
                     return False
             return conn.execute('DELETE FROM leases WHERE job_id=? AND uncertain=1 AND fence IS ?', (job_id, fence)).rowcount == 1
     def list(self):
-        with self.connect() as conn: return [dict(row) for row in conn.execute('SELECT * FROM leases ORDER BY host,job_id')]
+        with self.reading() as conn: return [dict(row) for row in conn.execute('SELECT * FROM leases ORDER BY host,job_id')]
 
 
 def shared_leases():

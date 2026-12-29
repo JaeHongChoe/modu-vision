@@ -33,7 +33,7 @@ export class PhotoFactory {
 export const emptyDataset = (task: TaskKind): ClassificationDataset | DetectionDataset =>
   task === 'location'
     ? { kind: 'detection', photos: [], classes: ['긁힘', '찍힘'], annotations: {} }
-    : { kind: 'classification', photos: {}, labels: [], unlabeled: [] };
+    : { kind: 'classification', photos: {}, labels: [], unlabeled: [], settingsRevision: null };
 
 function classification(
   photos: Photo[],
@@ -43,7 +43,13 @@ function classification(
   const map: Record<string, Photo> = {};
   for (const p of photos) map[p.id] = p;
   for (const p of unlabeled) map[p.id] = p;
-  return { kind: 'classification', photos: map, labels, unlabeled: unlabeled.map((p) => p.id) };
+  return {
+    kind: 'classification',
+    photos: map,
+    labels,
+    unlabeled: unlabeled.map((p) => p.id),
+    settingsRevision: null,
+  };
 }
 
 /**

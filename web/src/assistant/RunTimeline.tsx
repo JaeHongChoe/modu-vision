@@ -1,5 +1,9 @@
+import { PlaceNote } from '../screens/inspection/PlaceNote';
+import { acted, confirmButtonHandlers, useConfirmGate } from '../screens/inspection/useConfirmGate';
+import { shownFor } from '../api/inspection';
+import { lowWindow as LW } from '../messages.lowwindow';
 import { usePersonName } from '../screens/TeamSession';
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { FilesRequest } from './FilesRequest';
 import { DownloadAction } from './DownloadAction';
 import { stepFile } from './downloads';
@@ -9,6 +13,7 @@ import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
 import { friendlyMessage } from '../api/errors';
 import { record } from '../messages.record';
+import { release } from '../messages.release';
 import { type ActionProblem, spaceWarning } from '../api/storageWarning';
 import { ActionMessage } from '../screens/StorageReadNotice';
 import { assistant as M } from '../messages';
@@ -23,9 +28,12 @@ import { replyText, type ReplyText } from './reply';
 import { serverScope, stepScope } from './settingsSummary';
 import { removalNeedsAttention } from './removal';
 import { copyNeedsAttention } from './operationApproval';
-import { approvalPreview } from './approvalPreview';
+import { ownPageLink } from './ownPage';
+import { approvalPreview, type WriteValue } from './approvalPreview';
+import { cardValues, type CardValues } from './cardValues';
 import { DecisionCheck } from './DecisionCheck';
-import { ApprovalTargets } from './ApprovalTargets';
+import { BoxDrawing } from './BoxDrawing';
+import { ApprovalTargets, ExcludedTargets, SelectionPhotos } from './ApprovalTargets';
 import { isRevisionError, screenName, screenPath } from './sync';
 import {
   answerFor,
@@ -51,8 +59,13 @@ interface Props {
   isAdmin: boolean;
   unavailable: boolean;
   checkingRemoval?: boolean;
+  checkingDecision?: string;
   onAnswer: (requestId: string, text: string) => Promise<ActionProblem | null>;
-  onDecide: (requestId: string, approve: boolean) => Promise<ActionProblem | null>;
+  onDecide: (
+    requestId: string,
+    approve: boolean,
+    visibleMs?: number,
+  ) => Promise<ActionProblem | null>;
   /** 도우미가 요청한 사진을 올려 실행에 붙인다 */
   onAttach: (requestId: string, handles: string[]) => Promise<boolean>;
   /** 지금 중지할 수 있는 학습 작업 ID (도우미를 멈추는 것과 별개) */
@@ -193,15 +206,6 @@ function Item({
           <h3>{M.final.heading}</h3>
           <Reply reply={reply} />
           {stop && <JobStatusCheck key={stop.job.id} job={stop.job} admin={props.isAdmin} />}
-          <p className="muted small">
-            {item.usage === null
-              ? L.tokensMissing
-              : item.usageSource === 'estimated'
-                ? L.tokensEstimated(item.usage)
-                : item.usageSource === 'legacy'
-                  ? L.tokensLegacy(item.usage)
-                  : M.final.tokens(item.usage)}
-          </p>
         </div>
       );
     }
@@ -594,6 +598,149 @@ function Question({
   );
 }
 
+/** 값 하나를 화면의 말로: 저장된 값이나 기본값과 다르면 이전 → 이후 */
+function ValueRows({ rows }: { rows: readonly WriteValue[] }) {
+  return (
+    <dl>
+      {rows.map(({ path, label, value, defaultValue, storedValue }) => (
+        <div key={path}>
+          <dt>{label}</dt>
+          <dd>
+            {storedValue !== undefined && storedValue !== value ? (
+              <bdi>{L.writeChange.changed(storedValue, value)}</bdi>
+            ) : storedValue === undefined &&
+              defaultValue !== undefined &&
+              defaultValue !== value ? (
+              <bdi>{L.writeChange.fromDefault(defaultValue, value)}</bdi>
+            ) : (
+              <>
+                <bdi>{value}</bdi>
+                {(storedValue ?? defaultValue) !== undefined && (
+                  <span className="small muted">
+                    {storedValue === undefined ? L.writeChange.same : L.writeChange.kept}
+                  </span>
+                )}
+              </>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** 접어 두는 목록. 결정을 바꾸는 값은 여기에 넣지 않는다 (cardValues). */
+function FoldedValues({
+  rows,
+  title,
+  note,
+  kind,
+  expanded = false,
+}: {
+  rows: readonly WriteValue[];
+  title: string;
+  note?: string;
+  kind: 'files' | 'rest' | 'technical';
+  expanded?: boolean;
+}) {
+  const [start, setStart] = useState(0);
+  const details = useRef<HTMLDetailsElement>(null);
+  const size = 30;
+  const end = Math.min(start + size, rows.length);
+  const page = (next: number) => {
+    setStart(next);
+    const summary = details.current?.querySelector('summary');
+    summary?.focus({ preventScroll: true });
+    summary?.scrollIntoView({ block: 'start' });
+  };
+  if (!rows.length) return null;
+  return (
+    <details
+      ref={details}
+      className="tl-label-options tl-write-values"
+      open={expanded}
+      data-approval-rest={kind === 'rest' || undefined}
+      data-approval-files={kind === 'files' || undefined}
+      data-approval-technical={kind === 'technical' || undefined}
+    >
+      <summary>{title}</summary>
+      {note && <p className="small muted">{note}</p>}
+      <ValueRows rows={rows.slice(start, end)} />
+      {rows.length > size && (
+        <div className="tl-acts">
+          <Button size="sm" disabled={!start} onClick={() => page(start - size)}>
+            {L.writeChange.previous}
+          </Button>
+          <span role="status">{L.writeChange.range(start + 1, end, rows.length)}</span>
+          <Button size="sm" disabled={end === rows.length} onClick={() => page(end)}>
+            {L.writeChange.next}
+          </Button>
+        </div>
+      )}
+    </details>
+  );
+}
+
+function WriteValues({ values, admin }: { values: CardValues; admin: boolean }) {
+  const { open, rest, technical } = values;
+  return (
+    <>
+      {open.length > 0 && (
+        <div className="tl-write-values" data-approval-values>
+          <b>{L.writeChange.values}</b>
+          <ValueRows rows={open} />
+        </div>
+      )}
+      <FoldedValues
+        kind="rest"
+        rows={rest}
+        title={L.writeChange.rest}
+        note={L.writeChange.restNote}
+      />
+      {admin && <FoldedValues kind="technical" rows={technical} title={L.writeChange.technical} />}
+    </>
+  );
+}
+
+/** 사진 한 장의 판정을 기록하거나 되돌리는 작업 */
+const RECORDS = ['review_inspection', 'undo_inspection', 'review_region', 'confirm_line'];
+/** 그 작업에서 어느 사진의 몇 번째 기록인지만 말하는 값. 무엇을 기록하는지는 바꾸지 않는다. */
+const WHICH_RECORD = [
+  'modelLines',
+  'jid',
+  'pid',
+  'index',
+  'decision_id',
+  'recordDigest',
+  'evidenceHash',
+  'revision',
+  'policyRevision',
+];
+
+/** 열쇠의 순서와 상관없이 같은 값이면 같은 글 */
+const stable = (value: unknown) =>
+  JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v,
+  );
+
+/**
+ * 승인 카드의 단추가 하는 일: 작업과, 그 작업이 하는 일을 정하는 대상의 값 전체. 값을 골라 적지 않으므로 새 작업이나
+ * 새 값도 빠지지 않는다. 판정의 기록에서만 어느 사진인지를 뺀다: 같은 판정은 다음 사진에서도 같은 일이다.
+ */
+export function approvalAct(
+  { tool, target, writeValues }: Pick<ApprovalItem, 'tool' | 'target' | 'writeValues'>,
+  approve: boolean,
+) {
+  if (!approve) return 'decline';
+  if (!RECORDS.includes(tool)) return `approve:${tool}:${stable([target, writeValues])}`;
+  const { review, ...what } = target;
+  const kept = Object.entries(what).filter(([key]) => !WHICH_RECORD.includes(key));
+  // 되돌리기와 합격이 다른 의견으로 기록되면 다른 일이다
+  return `approve:${tool}:${stable([Object.fromEntries(kept), review?.recordedAs])}`;
+}
+
 function Approval({
   item,
   props,
@@ -607,21 +754,60 @@ function Approval({
   const [failed, setFailed] = useState<ActionProblem | null>(null);
   const person = usePersonName();
   const [checked, setChecked] = useState(false);
-  const { warning, lines, lists, photos, verification } = approvalPreview(
-    item,
-    props.project,
-    person,
-  );
+  const {
+    warning,
+    lines,
+    lists,
+    photos,
+    verification,
+    values,
+    attachments,
+    transcript,
+    outline,
+    drawing,
+    selection,
+  } = approvalPreview(item, props.project, person);
+  const checkingDecision = pending && props.checkingDecision === item.requestId;
   const checking = pending && item.tool === 'delete_project' && props.checkingRemoval;
+  const summary = warning
+    ? []
+    : [
+        ...(item.target.modelLines ?? []),
+        ...(lines ?? describeApproval(item, props.timeline, person)).filter(
+          (line) => !item.loss || line !== M.approval.irreversible,
+        ),
+      ];
+  const loss = item.loss;
+  const Targets = item.tool === 'purge_excluded' ? ExcludedTargets : ApprovalTargets;
   const projectEdit = item.tool === 'patch_project';
   const prompt = item.tool === 'cancel_job' ? L.jobApproval.ask : item.text;
   const projectName = item.target.projectName ?? props.projectName;
   const server = item.tool === 'set_gpu_settings';
-  const canApprove = !props.unavailable && !warning && (!verification || checked);
-  const decide = async (approve: boolean) => {
-    if (!pending || busy || checking || (approve && !canApprove)) return;
+  const [loaded, setLoaded] = useState(false);
+  const picture = pending && verification?.url ? item.requestId + verification.url : null;
+  // 사진이 없는 카드는 승인 단추가 놓인 줄이 화면에 나온 때부터 같은 시간을 잰다.
+  const shown = picture ?? (pending && !warning ? item.requestId : null);
+  const guard = useConfirmGate(picture && !loaded ? null : shown);
+  // 안내는 단추 아래에 두고 다음 누름에도 지우지 않는다. 누르는 동안 단추가 움직이면 그 누름을 잃는다.
+  const [tooEarly, setTooEarly] = useState(false);
+  if (!picture && guard.early && !tooEarly) setTooEarly(true);
+  // 같은 자리의 누름을 받지 않았다는 안내도 다음 누름을 받을 때까지 둔다. 누르는 순간에 지우면 카드가 줄어 단추가 포인터
+  // 아래에서 벗어나고, 포인터를 옮겨 다시 누른 승인이나 거절이 사라진다.
+  const [samePlace, setSamePlace] = useState(guard.refused);
+  if (guard.refused && samePlace !== guard.refused) setSamePlace(guard.refused);
+  const canApprove =
+    !checkingDecision &&
+    !props.unavailable &&
+    !warning &&
+    (!drawing || loaded) &&
+    (!verification || checked) &&
+    (!picture || guard.open);
+  const decide = async (approve: boolean, visibleMs?: number) => {
+    if (!pending || busy || checking || checkingDecision || (approve && !canApprove)) return;
+    acted(approvalAct(item, approve));
+    setSamePlace(null);
     setBusy(true);
-    setFailed(await props.onDecide(item.requestId, approve));
+    setFailed(await props.onDecide(item.requestId, approve, visibleMs));
     setBusy(false);
   };
   const request = (
@@ -637,14 +823,62 @@ function Approval({
           ) : (
             <p>{pending && projectEdit ? L.project.approve : prompt}</p>
           )}
-          {props.project && photos && (
-            <ApprovalTargets projectId={props.project} photos={photos} pending={pending} />
+          {pending && drawing && props.project && item.target.photo_id && (
+            <BoxDrawing
+              key={item.requestId}
+              project={props.project}
+              id={item.target.photo_id}
+              drawing={drawing}
+              onLoaded={setLoaded}
+            />
           )}
-          <ul className="tl-lines affected">
-            {(lines ?? describeApproval(item, props.timeline, person)).map((line, i) => (
-              <li key={i}>{line}</li>
-            ))}
-          </ul>
+          {pending && props.project && selection && (
+            <SelectionPhotos
+              key={item.requestId}
+              project={props.project}
+              tool={item.tool}
+              photos={selection}
+            />
+          )}
+          {props.project && photos && (
+            <Targets
+              projectId={props.project}
+              photos={photos}
+              pending={pending}
+              transcript={pending ? transcript : undefined}
+              outline={pending ? outline : undefined}
+            />
+          )}
+          {summary.length > 0 && (
+            <ul className="tl-lines affected">
+              {summary.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          )}
+          {pending && attachments && (
+            <FoldedValues
+              kind="files"
+              rows={attachments}
+              title={L.writeChange.files(attachments.length)}
+              expanded
+            />
+          )}
+          {values && (
+            <WriteValues
+              admin={props.isAdmin}
+              values={cardValues(item.tool, values, {
+                lines: [
+                  ...summary,
+                  ...(verification ? [verification.photo] : []),
+                  projectName ?? '',
+                ],
+                ids: new Set([...(selection ?? []), ...(photos ?? [])].map((p) => p.id)),
+                drawn: !!drawing && pending,
+                texts: !!transcript && pending,
+              })}
+            />
+          )}
         </>
       )}
       {lists?.map((list) => (
@@ -690,44 +924,72 @@ function Approval({
           {verification && (
             <DecisionCheck
               verification={verification}
+              viewport={guard.viewport}
+              onLoaded={setLoaded}
               disabled={busy || props.unavailable}
               checked={checked}
               onCheck={setChecked}
             />
           )}
-          {!verification &&
-            !warning &&
-            item.recoverable !== false &&
-            !(item.tool === 'import_labels_folder' && item.target.applying === false) && (
-              <p className="tl-note">{M.approval.lead}</p>
-            )}
-          <div className="tl-acts">
-            <Button size="sm" disabled={busy || checking} onClick={() => void decide(false)}>
+          {!warning && loss && !summary.some((line) => line.endsWith(loss)) && (
+            <p className="tl-note">{loss}</p>
+          )}
+          {picture && guard.covered && <p className="tl-note">{LW.approvalNotInView}</p>}
+          <div className="tl-acts" ref={picture ? undefined : guard.viewport}>
+            <Button
+              size="sm"
+              disabled={busy || checking || checkingDecision}
+              onClick={() => guard.takes(approvalAct(item, false)) && void decide(false)}
+            >
               {M.approval.reject}
             </Button>
             <Button
               size="sm"
               variant="danger"
               disabled={busy || !canApprove}
-              onClick={() => void decide(true)}
+              aria-disabled={!guard.open || undefined}
+              {...confirmButtonHandlers(
+                { ...guard, photo: shown },
+                shown,
+                (token) => void decide(true, picture ? shownFor(token.visibleMs) : undefined),
+                { act: approvalAct(item, true) },
+              )}
             >
               {M.approval.approve}
             </Button>
           </div>
-          {failed && (
-            <p className="tl-note" role="alert">
-              <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />
+          {samePlace && (
+            <p className="tl-note" role="status">
+              <PlaceNote by={samePlace} approval />
             </p>
+          )}
+          {tooEarly && !samePlace && (
+            <p className="tl-note" role="status">
+              {L.approvalTooEarly}
+            </p>
+          )}
+          {checkingDecision || (busy && !checking) ? (
+            <p className="tl-note" role="status">
+              {M.approval.checking}
+            </p>
+          ) : (
+            failed && (
+              <p className="tl-note" role="alert">
+                <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />
+              </p>
+            )
           )}
         </>
       ) : (
         <>
           <p className="tl-answer">
-            {item.decision === null
-              ? M.approval.closed
-              : item.decision === 'approved'
-                ? M.approval.approved
-                : M.approval.rejected}
+            {item.notExecuted
+              ? M.approval[item.notExecuted]
+              : item.decision === null
+                ? M.approval.closed
+                : item.decision === 'approved'
+                  ? M.approval.approved
+                  : M.approval.rejected}
           </p>
           <details>
             <summary>{M.approval.requestHistory}</summary>
@@ -787,6 +1049,8 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     ...L.removal.endings,
     ...L.lineKey.endings,
     ...L.jobApproval.endings,
+    ...L.ownPage.endings,
+    reviewItem: { title: L.reviewItem.ending, body: L.reviewItem.endingBody },
   };
   let key: keyof typeof endings | null = null;
   if (state === 'cancelled') key = 'cancelled';
@@ -796,6 +1060,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     if (last?.code === 'label_folder_unavailable') key = 'labelFolderUnavailable';
     else if (last?.code === 'label_preview_changed') key = 'labelPreviewChanged';
     else if (last?.code === 'inspection_files_missing') key = 'inspectionFilesMissing';
+    else if (last?.code === 'model_may_not_inspect') key = 'inspectionRefused';
     else if (last?.code === 'inspection_model_missing') key = 'inspectionModelMissing';
     else if (last?.code === 'assistant_job_unavailable') key = 'jobUnavailable';
     else if (last?.code === 'assistant_job_changed') key = 'jobChanged';
@@ -808,10 +1073,17 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     else if (last?.code === 'assistant_watch_busy') key = 'operationWatchBusy';
     else if (last?.code === 'assistant_copy_review') key = 'operationReview';
     else if (last?.code === 'assistant_copy_incomplete') key = 'operationIncomplete';
+    else if (last?.code === 'assistant_own_page') key = 'ownPage';
+    else if (last?.code === 'assistant_missed_defect') key = 'missedDefect';
+    else if (last?.code === 'assistant_review_item') key = 'reviewItem';
     else if (last?.code === 'assistant_decision_changed') key = 'decisionChanged';
+    else if (last?.code === 'assistant_drawing_unavailable') key = 'drawingUnavailable';
+    else if (last?.code === 'assistant_archive_first') key = 'operationArchiveFirst';
+    else if (last?.code === 'assistant_inspection_deleted') key = 'operationInspectionDeleted';
     else if (last?.code === 'assistant_decision_unavailable') key = 'decisionUnavailable';
     else if (last?.code === 'assistant_decision_blocked') key = 'decisionBlocked';
     else if (last?.code === 'assistant_decision_claimed') key = 'decisionClaimed';
+    else if (last?.code === 'assistant_decision_second_check') key = 'decisionSecondCheck';
     else if (last?.code === 'assistant_decision_image') key = 'decisionImage';
     else if (
       last?.code === 'assistant_removal_session_expired' &&
@@ -826,10 +1098,12 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     else if (last?.code === 'assistant_photo_check_failed') key = 'photoCheckFailed';
     else if (last?.code === 'assistant_reindex_busy') key = 'reindexBusy';
     else if (last?.code === 'assistant_settings_changed') key = 'settingsChanged';
+    else if (last?.code === 'assistant_same_settings') key = 'sameSettings';
     else if (last?.code === 'assistant_settings_incomplete') key = 'settingsIncomplete';
     else if (last?.code === 'assistant_key_changed') key = 'keyChanged';
     else if (last?.code === 'assistant_key_unavailable') key = 'keyUnavailable';
     else if (last?.code === 'assistant_key_unknown') key = 'keyUnknown';
+    else if (last?.code === 'project_open_required') key = 'openFirst';
     else if (last?.code === 'webhook_changed') key = 'webhookChanged';
     else if (last?.code === 'webhook_missing') key = 'webhookMissing';
     else if (last?.code === 'webhook_disabled') key = 'webhookDisabled';
@@ -837,9 +1111,33 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     else if (last?.code === 'gpu_settings_changed') key = 'gpuChanged';
     else if (last?.code === 'gpu_cpu_only') key = 'gpuCpuOnly';
     else if (last?.code === 'gpu_unavailable') key = 'gpuUnavailable';
+    else if (last?.code === 'assistant_validation_only') key = 'validationOnly';
+    else if (last?.code === 'assistant_not_comparable') key = 'notComparable';
+    else if (last?.code === 'assistant_reading_task') key = 'readingTask';
+    else if (last?.code === 'assistant_smart_task') key = 'smartTask';
+    else if (last?.code === 'assistant_smart_engine') key = 'smartEngine';
+    else if (last?.code === 'assistant_embedding_inactive') key = 'embeddingInactive';
+    else if (last?.code === 'assistant_embedding_unknown') key = 'embeddingUnknown';
+    else if (last?.code === 'assistant_reading_draft_changed') key = 'readingDraftChanged';
+    else if (last?.code === 'assistant_reading_engine') key = 'readingEngine';
+    else if (last?.code === 'assistant_reading_training') key = 'readingTraining';
+    else if (last?.code === 'assistant_restoration_task') key = 'restorationTask';
+    else if (last?.code === 'assistant_restoration_engine') key = 'restorationEngine';
+    else if (last?.code === 'assistant_recipe_task') key = 'recipeTask';
+    else if (last?.code === 'assistant_recipe_size') key = 'recipeSize';
     else if (last?.code === 'assistant_normal_label_missing') key = 'normalLabelMissing';
+    else if (last?.code === 'assistant_label_in_use') key = 'labelInUse';
+    else if (last?.code === 'assistant_label_unavailable') key = 'labelUnavailable';
+    else if (last?.code === 'assistant_good_label_unread') key = 'goodLabelUnread';
+    else if (last?.code === 'assistant_option_not_requested')
+      key = last.tool === 'patch_project' ? 'directionNotRequested' : 'roleNotRequested';
+    else if (last?.code === 'assistant_files_changed') key = 'attachmentChanged';
+    else if (last?.code === 'assistant_transcript_changed') key = 'transcriptChanged';
+    else if (last?.code === 'assistant_transcript_unavailable') key = 'transcriptUnavailable';
+    else if (last?.code === 'assistant_prelabel_unavailable') key = 'prelabelUnavailable';
     else if (last?.code === 'assistant_destination_changed') key = 'destinationChanged';
     else if (last?.code === 'assistant_setting_unavailable') key = 'settingUnavailable';
+    else if (last?.code === 'assistant_read_only_request') key = 'readOnly';
     else if (last?.code === 'assistant_deletion_unavailable') key = 'deletionUnavailable';
     else if (last?.code === 'assistant_reply_format') key = 'replyFormat';
     else if (last?.code === 'assistant_unconfirmed_action') key = 'unconfirmedAction';
@@ -853,13 +1151,23 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
       ? prior
       : undefined;
   const settingsError = key === 'settingsChanged' || key === 'settingsIncomplete';
+  const roleScreen =
+    last?.tool === 'set_access' ? 'settings#project-access' : 'settings#project-members';
+  // 사진·모델의 이름은 서버가 보낸 문장에 있다. 화면의 문장은 그 문장이 없을 때만 쓴다.
+  const onPage = key === 'ownPage' || key === 'missedDefect';
+  const own = onPage ? ownPageLink(project, last?.place) : null;
+  const told = (onPage || key === 'reviewItem') && last?.text ? last.text : undefined;
   const stop =
     key === 'jobChanged' || key === 'jobUnknown' ? reviewedStop(timeline, project) : null;
   const screen = stop
     ? stop.screen
     : settingsError
       ? settingScreen(last?.tool)
-      : key === 'operationWatchModel' || key === 'inspectionModelMissing'
+      : key === 'operationWatchModel' ||
+          key === 'inspectionRefused' ||
+          key === 'inspectionModelMissing' ||
+          key === 'validationOnly' ||
+          key === 'notComparable'
         ? 'operate/model'
         : key.startsWith('operation') && !(key === 'operationFolder' && isAdmin)
           ? 'operate/inspect'
@@ -907,9 +1215,13 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
       ? L.cannotCreate
       : last?.code === 'assistant_admin_required'
         ? L.adminRequired
-        : undefined);
+        : last?.code === 'line_not_offered'
+          ? release.line
+          : undefined);
   const body =
     (key === 'cancelled' && cancelledAdvice(timeline)) ||
+    told ||
+    (key === 'drawingUnavailable' && last?.text) ||
     permission ||
     (local
       ? isAdmin
@@ -923,16 +1235,33 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
   return (
     <li className={`tl-item ending ${key}`}>
       <div
-        className={`tl-card ending ${key === 'cancelled' ? '' : 'warn'}`}
+        className={`tl-card ending ${key === 'cancelled' || key === 'sameSettings' || onPage ? '' : 'warn'}`}
         role={last?.status === 412 ? 'alert' : undefined}
       >
         <h3>{ending.title}</h3>
+        {((last?.status === 412 && !told) ||
+          key === 'goodLabelUnread' ||
+          key === 'inspectionRefused') &&
+          last?.text && <p>{last.text}</p>}
         <p>{stop ? L.jobApproval.verify[key === 'jobChanged' ? 'changed' : 'unknown'] : body}</p>
         {stop && <JobStatusCheck key={stop.job.id} job={stop.job} admin={isAdmin} />}
         <div className="tl-acts">
-          {key === 'removalUnknown' && (
+          {own && (
+            <Link className="link" to={own.to} state={own.state}>
+              {own.label}
+            </Link>
+          )}
+          {(key === 'removalUnknown' ||
+            key === 'readingTask' ||
+            key === 'restorationTask' ||
+            key === 'recipeTask') && (
             <Link className="link" to="/">
               {L.removal.projects}
+            </Link>
+          )}
+          {key === 'reviewItem' && (
+            <Link className="link" to="/">
+              {L.reviewItem.today}
             </Link>
           )}
           {(key === 'removalChanged' || key === 'removalUnavailable' || key === 'removalExpired') &&
@@ -993,11 +1322,22 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
                 {M.endings.gpuChanged.link}
               </Link>
             )}
-          {(key === 'normalLabelMissing' || key === 'deletionUnavailable') && project && (
-            <Link className="link" to={screenPath(project, 'data')}>
-              {screenName('data')}
+          {key === 'roleNotRequested' && project && (
+            <Link className="link" to={screenPath(project, roleScreen)}>
+              {screenName(roleScreen)}
             </Link>
           )}
+          {(key === 'directionNotRequested' ||
+            key === 'normalLabelMissing' ||
+            key === 'deletionUnavailable' ||
+            key === 'labelInUse' ||
+            key === 'goodLabelUnread' ||
+            key === 'labelUnavailable') &&
+            project && (
+              <Link className="link" to={screenPath(project, 'data')}>
+                {screenName('data')}
+              </Link>
+            )}
           {(key === 'labelFolderUnavailable' ||
             key === 'ambiguousFolder' ||
             key === 'operationFolder' ||

@@ -24,8 +24,7 @@ test('renders exactly the available override preview fields, including false and
   expect(approval?.tool).toBe('anomaly_auto_ok');
   expect(describeApproval(approval!, timeline)).toEqual([
     '허용 해제',
-    '대상 프로젝트 p',
-    '대상 모델 m',
+    '이름을 확인할 수 없는 모델',
     '프로젝트 사진 6장',
     '프로젝트 모델 1개',
     '시험에 점수를 계산한 불량 사진이 없습니다.',
