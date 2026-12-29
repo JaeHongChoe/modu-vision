@@ -2,6 +2,9 @@ import type { fieldService } from '../field';
 import type { DriftAlert, DriftDay, FieldSummary, PhotoResponse, Thresholds } from '../generated';
 import { ApiError, type Dataset, type Photo } from '../types';
 import { rng } from './photoArt';
+import { createFakeWatch } from './driftWatch';
+import { dayList } from './trends';
+import { siteZone } from '../../domain/siteTime';
 
 type FieldApi = ReturnType<typeof fieldService>;
 
@@ -21,6 +24,9 @@ export interface FakeFieldDeps {
   dataset: (projectId: string) => Dataset;
   activeModel: (projectId: string) => string | null;
   reservations: (id: string) => Map<string, 'training' | 'holdout'>;
+  /** 운영 현황 변화 감지 장면 (주소의 `watch=`, fake/driftWatch.ts) */
+  watchScene?: string;
+  canManage?: boolean;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -28,15 +34,6 @@ const LIMITS = { reviewRate: 0.2, passToFailRate: 0.02, inputRelativeChange: 0.2
 
 function photosOf(d: Dataset): Photo[] {
   return Array.isArray(d.photos) ? d.photos : Object.values(d.photos);
-}
-
-/** 서버와 같이 세계 표준시 날짜 칸으로 오늘부터 거꾸로 n일 */
-function dayKeys(days: number): string[] {
-  const today = new Date();
-  const base = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-  return Array.from({ length: days }, (_, i) =>
-    new Date(base - (days - 1 - i) * 86_400_000).toISOString().slice(0, 10),
-  );
 }
 
 function emptyDay(day: string): DriftDay {
@@ -149,6 +146,12 @@ export function createFakeField(deps: FakeFieldDeps): FieldApi {
       throw new ApiError('network', '서버에 연결하지 못했습니다. 잠시 후 다시 시도하십시오.');
   };
   const active = (id: string) => (scene === 'none' ? null : (deps.activeModel(id) ?? 'model1'));
+  const watch = createFakeWatch({
+    scene: deps.watchScene ?? '',
+    canManage: deps.canManage ?? true,
+    activeModel: active,
+    wait: gate,
+  });
 
   const summary = (id: string): FieldSummary => {
     if (scene === 'empty' || scene === 'none')
@@ -174,6 +177,7 @@ export function createFakeField(deps: FakeFieldDeps): FieldApi {
   };
 
   return {
+    ...watch,
     async pending(id) {
       await gate();
       const d = deps.dataset(id);
@@ -215,9 +219,10 @@ export function createFakeField(deps: FakeFieldDeps): FieldApi {
       const t = thresholds.get(id) ?? LIMITS;
       const urls = photosOf(deps.dataset(id)).map((p) => p.url);
       return {
+        timeZone: siteZone(),
         activeModelId: active(id),
         thresholds: { ...LIMITS, ...t },
-        days: buildDays(scene, dayKeys(days), t, urls),
+        days: buildDays(scene, dayList(days), t, urls),
       };
     },
     async send(id, decisionId, flagged = false) {

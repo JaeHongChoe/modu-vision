@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { useProject, useAddLabel, useDeleteLabel, useRenameLabel } from '../../api';
 import { Button } from '../../components/Button';
-import { reservedMaskName } from '../../domain/exchange';
+import { labelLimit, labelTooLong, reservedMaskName } from '../../domain/exchange';
 import { detection as M } from '../../messages';
 
 export function DetectionClasses({
@@ -28,7 +28,7 @@ export function DetectionClasses({
   const [error, setError] = useState('');
   const errorId = useId();
   const reserved = mode && reservedMaskName(project?.task, name);
-  const issue = reserved ? M.reservedName : error;
+  const issue = labelTooLong(name) ? labelLimit : reserved ? M.reservedName : error;
   const busy = add.isPending || rename.isPending || remove.isPending;
   const options = {
     onSuccess: () => {
@@ -53,7 +53,7 @@ export function DetectionClasses({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!name.trim() || busy || reserved) return;
+            if (!name.trim() || busy || reserved || labelTooLong(name)) return;
             setError('');
             if (mode === 'add') add.mutate(name, { ...options, onSettled: undefined });
             else
@@ -77,7 +77,7 @@ export function DetectionClasses({
               disabled={busy}
             />
           </label>
-          <Button type="submit" size="sm" disabled={busy || !name.trim() || Boolean(reserved)}>
+          <Button type="submit" size="sm" disabled={busy || !name.trim() || Boolean(reserved) || labelTooLong(name)}>
             {M.saveClass}
           </Button>
           <Button
