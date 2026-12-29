@@ -198,7 +198,7 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
           if (text && text !== seen.at(-1)) seen.push(text);
         }).observe(document.body, { childList: true, subtree: true, characterData: true });
       });
-      await confirmKey(one.page, 'p');
+      await confirmKey(one.page, 'Enter');
       expect((await recorded).status()).toBe(200);
       const waits = await stored(first.run);
       expect([waits.decision, waits.secondCheck]).toEqual(['REVIEW', 'pending']);

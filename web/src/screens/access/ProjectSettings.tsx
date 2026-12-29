@@ -1439,7 +1439,7 @@ function SecondCheck({
   const disputes = useQuery({
     queryKey: ['access', id, 'disagreements'],
     queryFn: () => api.disagreements(id),
-    enabled: open && !!current.data && !current.data.secondCheckUnavailable,
+    enabled: open && !current.data?.secondCheckUnavailable,
   });
   const applied = current.isSuccess ? current.data.secondCheckPercent : undefined;
   const stale = draft && applied !== undefined && draft.before !== applied;
