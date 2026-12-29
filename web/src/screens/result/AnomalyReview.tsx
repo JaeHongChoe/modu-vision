@@ -69,6 +69,7 @@ export function AnomalyReview({
   facts,
   partial = false,
 }: {
+  project: Project;
   facts: AnomalyResults;
   /** 저장된 평가의 일부를 읽지 못했다. 수치는 읽은 사진만 센 것이다. */
   partial?: boolean;
@@ -138,11 +139,7 @@ export function AnomalyReview({
       )}
       <StoredEvidenceNotice project={project} />
       <Fold summary={M.detailFold}>
-        <AnomalySummary
-          facts={facts}
-          threshold={fmt(facts.threshold)}
-          partial={partial}
-        />
+        <AnomalySummary facts={facts} threshold={fmt(facts.threshold)} partial={partial} />
         {!evidence && (
           <p className="small muted">{M.matrixCaption(fmt(facts.threshold), facts.threshold)}</p>
         )}
@@ -206,7 +203,6 @@ function AnomalySummary({
   threshold,
   partial = false,
 }: {
-  project: Project;
   facts: AnomalyResults;
   threshold: string;
   partial?: boolean;

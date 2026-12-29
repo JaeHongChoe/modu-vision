@@ -345,8 +345,7 @@ function UseTable({
 function MissBound({ project, use }: { project: Project; use: ModelUse }) {
   const sheets = Boolean(useApi().evaluationSheets);
   // 이전에 저장한 답에는 수가 없다: 그때는 서버의 문장을 그대로 쓴다.
-  if (use.missUpper95 == null)
-    return use.bound ? <span>{use.bound}</span> : null;
+  if (use.missUpper95 == null) return use.bound ? <span>{use.bound}</span> : null;
   return (
     <span data-testid="miss-bound">
       <b>{D.bound(use.missUpper95.toLocaleString('ko-KR'))}</b> ({D.boundBasis}){' '}
