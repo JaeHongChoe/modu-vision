@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { openFind } from './label-page';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -43,6 +44,7 @@ test('자료 정리 그림', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
 
   // 조건으로 좁힌 화면
+  await openFind(page);
   await pick(page, '카메라').selectOption('시험 카메라 1');
   await bar(page).getByLabel('사진 이름 검색').fill('IMG_0');
   await expect(bar(page).getByRole('status')).toHaveText(/^조건에 맞는 사진 \d+장 · 전체 24장$/);
@@ -80,11 +82,11 @@ test('자료 정리 그림', async ({ page }) => {
   await drawer(page).getByRole('button', { name: '3장에 적용' }).click();
   await page.keyboard.press('Escape');
 
-  // 스냅샷을 만들고 이름표를 옮긴 뒤 비교
-  await openTool(page, '스냅샷');
-  await drawer(page).getByLabel('스냅샷 이름').fill('1차 학습 전');
+  // 자료 시점을 저장하고 이름표를 옮긴 뒤 비교
+  await openTool(page, '자료 시점 저장');
+  await drawer(page).getByLabel('시점 이름').fill('1차 학습 전');
   await drawer(page).getByLabel('메모 (선택)').fill('조명 점검 사진 확인 전');
-  await drawer(page).getByRole('button', { name: '스냅샷 만들기' }).click();
+  await drawer(page).getByRole('button', { name: '자료 시점 저장' }).click();
   await expect(drawer(page).getByRole('row', { name: /1차 학습 전/ })).toBeVisible();
   await page.keyboard.press('Escape');
   const good = page.locator('[id^="bin-"]', { has: page.locator('.tag', { hasText: /^양품$/ }) });
@@ -99,7 +101,7 @@ test('자료 정리 그림', async ({ page }) => {
     .first()
     .click();
   await expect(page.getByText(/^이름표 변경 완료/)).toBeVisible();
-  await openTool(page, '스냅샷');
+  await openTool(page, '자료 시점 저장');
   await drawer(page).getByRole('button', { name: '지금과 비교' }).click();
   await expect(drawer(page).locator('.snapshot-counts')).toBeVisible();
   await shot(page, 'organize-snapshot');
