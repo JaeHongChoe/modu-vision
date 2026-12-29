@@ -679,7 +679,7 @@ main:has(.inspection .review-grid) {
   }
   .review {
     --decide-h: 48px;
-    --last-h: 68px;
+    --last-h: 0px;
     gap: var(--s-2);
   }
   .review > .review-notes:not(:has(*)) {
@@ -692,11 +692,8 @@ main:has(.inspection .review-grid) {
   .review .review-info {
     gap: var(--s-2);
   }
-  /* 키 안내는 감추되 '방금 확정' 줄이 나올 자리는 비워 둔다: 첫 확정과 저장하는 동안에도 위의 글이 움직이지 않는다. */
   .review .review-last.review-key-help {
-    height: var(--last-h);
-    overflow: hidden;
-    visibility: hidden;
+    display: none;
   }
   .review .review-last {
     padding: var(--s-1) var(--s-2);
@@ -755,12 +752,26 @@ main:has(.inspection .review-grid) {
     padding: 0;
   }
 }
+/*
+ * 낮은 창(600~690px): 키 안내는 감추되 '방금 확정' 줄이 나올 자리는 비워 둔다. 첫 확정과 저장하는 동안에도 위의 글이
+ * 움직이지 않는다. 더 낮은 창과 영역 확인이 있는 사진에서는 그 자리를 정리 양식과 영역 확인 단추가 쓴다.
+ */
+@media (min-height: 600px) and (max-height: 690px) {
+  .review {
+    --last-h: 68px;
+  }
+  .review .review-last.review-key-help {
+    display: flex;
+    height: var(--last-h);
+    overflow: hidden;
+    visibility: hidden;
+  }
+}
+
 /* 영역 확인이 있는 사진: 파일 이름, 자동 판정, 재검 이유가 단축키 안내에 밀려 가려지지 않게 한다. */
 @media (max-height: 1000px) {
   .review .review-side:has(> .carry-panel) > .review-key-help {
-    height: var(--last-h, 5.5em);
-    overflow: hidden;
-    visibility: hidden;
+    display: none;
   }
 }
 @media (max-height: 800px) {

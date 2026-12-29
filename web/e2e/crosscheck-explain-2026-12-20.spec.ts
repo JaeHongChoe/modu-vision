@@ -48,7 +48,7 @@ test('두 사람 확인에서 모델이 본 곳을 표시하지 않습니다', a
   expect(maps).toBe(0);
 });
 
-test('재검에서 지도 조절에 초점이 있으면 확정하지 않고 사진에 돌아오면 한 번만 기록합니다', async ({
+test('재검에서 지도 조절에 초점이 있으면 화살표는 조절이 쓰고 F는 한 번만 기록합니다', async ({
   page,
 }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=auto-pass-open');
@@ -72,11 +72,10 @@ test('재검에서 지도 조절에 초점이 있으면 확정하지 않고 사�
   const slider = review.getByRole('slider', { name: /표시 진하기/ });
   await slider.focus();
   await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('f');
   await expect(heading).toContainText('No. 10');
-  await review.locator('.zs-viewport').focus();
+  await expect(review.locator('.saved-mark')).toHaveCount(0);
   await page.keyboard.press('f');
-  await expect(review.locator('.review-last')).toContainText('기록했습니다');
+  await expect(review.locator('.review-last')).toContainText('No. 10 · 불합격으로 확정');
   await expect(heading).not.toContainText('No. 10');
 });
 

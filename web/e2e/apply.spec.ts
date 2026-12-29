@@ -422,6 +422,8 @@ test.describe('폴더 검사', () => {
     await expect(review.locator('.review-done')).toHaveCount(0);
     await expect(review.getByRole('button', { name: '확정 되돌리기' })).toHaveCount(1);
     await expect(page.locator('.toast')).toHaveCount(0);
+    // 확정하면 다음 불합격이 열린다. 되돌리면 어떻게 되는지는 그 사진에 적혀 있다.
+    await page.keyboard.press('[');
     await expect(
       review.getByText(/모델이 불합격으로 본 사진의 합격을 되돌리면 자동 불합격으로 돌아갑니다/),
     ).toBeVisible();
