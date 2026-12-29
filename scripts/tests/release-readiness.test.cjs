@@ -50,9 +50,12 @@ for(const status of ['ok','ready']){
   }finally{f.close();}
  });
 }
-test('source workflow selects the owned parallel-intent cleanup regressions exactly once',()=>{
- const source=fs.readFileSync(path.resolve(__dirname,'../../.github/workflows/ci.yml'),'utf8');
- const selection=source.split('\n').filter(line=>line.trim()==='backend/tests/test_runtime_update_parallel_intent.py');
- assert.equal(selection.length,1);
- assert.ok(source.includes('backend/tests/test_application_backend_intent_composition.py'));
+test('desktop workflow selects the owned startup identity and admission regressions exactly once',()=>{
+ const source=fs.readFileSync(path.resolve(__dirname,'../../.github/workflows/legacy-ci.yml'),'utf8');
+ // Managed launch and both parallel-intent suites were retired together.
+ for(const name of ['runtime_deadline_identity','runtime_deadline_admission']){
+   const file='backend/tests/test_'+name+'.py';
+   assert.ok(fs.existsSync(path.resolve(__dirname,'../..',file)));
+   assert.equal(source.split(/\s+/).filter(word=>word===file).length,1);
+ }
 });

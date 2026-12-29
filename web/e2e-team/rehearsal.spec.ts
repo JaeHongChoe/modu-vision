@@ -1,10 +1,12 @@
 import { resultInspection } from '../e2e/result-actions';
+import { openNewUser } from './users';
 import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { partImage, writeFolder } from '../e2e-http/images';
+import { answerNormal } from '../e2e-http/site-helpers';
 
 const directory = process.env.MV_TEAM_REHEARSAL_DIR;
 const password = (root: string) =>
@@ -63,6 +65,7 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
     );
     await page.goto('/admin/users');
     await expect(page.getByRole('heading', { level: 1, name: '사용자 관리' })).toBeVisible();
+    await openNewUser(page);
     await page.getByLabel('로그인 아이디').fill(member);
     await page.locator('#new-display-name').fill('검사 담당자');
     await page.getByLabel('비밀번호', { exact: true }).fill(memberPassword);
@@ -141,12 +144,15 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
     await expect(page.getByText(/사진 32장을 가져왔습니다/)).toBeVisible();
     const imageURL = (await page.locator('.thumb img').first().getAttribute('src'))!;
     expect((await page.request.get(imageURL)).ok()).toBeTruthy();
+    await answerNormal(page, '양품');
     await page.getByRole('button', { name: /다음: 학습/ }).click();
     // GPU 수와 최대 메모리를 기록하는 엔진으로 장치 격리를 확인합니다.
     await page.goto('/p/' + project + '/train/advanced/settings');
     await page.locator('.model-card[title*="efficientnet_b0"]').click();
     await page.getByRole('button', { name: '이 설정으로 학습', exact: true }).click();
     await expect(page).toHaveURL(/\/result$/, { timeout: 220_000 });
+    // 맞힌 장수는 접힌 `평가 상세 수치`에 있다
+    await page.locator('.result-figures > summary').click();
     await expect(page.locator('.score')).toBeVisible();
     const trained = (await send(page, projectPath)).value;
     const projectFolder = readdirSync(join(root, 'projects')).find((name) =>
@@ -167,11 +173,12 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
       metadata.gpu_name,
     );
 
-    writeFileSync(join(root, 'incoming', 'generated.png'), partImage(901, true));
-    writeFileSync(join(root, 'incoming', 'unreadable.png'), 'generated invalid PNG');
+    const input = root + '-incoming';
+    writeFileSync(join(input, 'generated.png'), partImage(901, true));
+    writeFileSync(join(input, 'unreadable.png'), 'generated invalid PNG');
     await (await resultInspection(page)).click();
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
-    await expect(page.getByLabel('서버에 등록된 입력 폴더')).toHaveValue('시험 입력');
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('시험 입력');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await expect(page).toHaveURL(/\/inspect\/[^/]+$/);
