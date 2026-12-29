@@ -3,7 +3,9 @@
 Three rules. A photo drawn for the blind check is judged without the answer of the model: until it is decided nobody gets
 a map of that picture (``decision_records.undecided_sample``). A photo that waits for its second person is judged independently: while any inspection or line record of
 the project with the same picture waits, nobody but the person who made its first decision gets a map of that picture,
-at whichever stored address it is asked for. And a map of a past inspection explains what was inspected: the model
+at whichever stored address it is asked for. Whoever may be that second person and is not told that a first opinion waits
+(``access.plain_reader``) gets no map of an inspected photo until its decision is settled, whether somebody has answered or not
+(``unsettled``), and the maps of the same picture elsewhere as at any time (``held_by``): a map that disappears would tell it. And a map of a past inspection explains what was inspected: the model
 files and the picture must still be the ones the inspection recorded.
 
 Nothing here writes to a run or a decision. Whether somebody has already seen a map is not tracked, and a person who
@@ -20,7 +22,7 @@ import threading
 from PIL import Image
 
 from backend.engine.class_activation import Unavailable, check_deadline
-from . import access, decision_records, inspection_evidence, model_binding, photo_pages, review_claims, store
+from . import access, decision_records, inspection_evidence, model_binding, photo_pages, review_claims, store, stored_values
 
 # A record that cannot be read as JSON is no waiting record, and it must not stop the index from being made.
 PENDING_LINE = ("json_extract(case when json_valid(body) then body end,'$.lineSecondCheck.state')='pending'")
@@ -70,13 +72,33 @@ def awaiting_second(db, state, jid, reader, photo_ids):
         db, state, jid, photo_ids, exclude_actor=reader) if outcome == "pending"}
 
 
+def unsettled(db, state, jid, request, photo_ids):
+    """Of these photos of an inspection, those without a settled decision of people, for somebody who may be the second person
+    and is not told of a first opinion; nothing for anybody else. The first person is one of them: their own pass that waits
+    is not settled either. A reject counts at once and is shown to everybody: of one that waits ``awaiting_second`` says who gets
+    no map."""
+    if not access.plain_reader(state, getattr(request.state, "team_actor", None)) or stored_values.run_spec(db).get("mode") == "sorting":
+        return set()
+    decided = {pid: decision for pid, decision in db.execute(
+        "select id,decision from photos where decision is not null and id in (select value from json_each(?))", (json.dumps(list(photo_ids)),))}
+    passed = sorted(pid for pid, decision in decided.items() if decision == "OK")
+    waiting = {pid for pid, outcome in review_claims.inspection_check_outcomes(db, state, jid, passed)
+               if outcome in review_claims.UNCONFIRMED}
+    return set(photo_ids) - decided.keys() | waiting
+
+
+def reason_for(state, request, why):
+    """The reason as this person may read it: that somebody has confirmed the photo first is not told to them."""
+    return "undecided" if why == "second_check" and access.plain_reader(state, getattr(request.state, "team_actor", None)) else why
+
+
 def withhold(db, request, jid, items):
-    """Do not offer a map of a photo that is waiting for its second person."""
+    """Do not offer a map of a photo that is waiting for its second person, or that such a person has not to know of."""
     from .inspection import actor
     state = getattr(request.state, "inspection_check_state", {})
     offered = [item["id"] for item in items if item.get("explanationUrl")]
     if offered and review_claims.checking(state):
-        waiting = awaiting_second(db, state, jid, actor(request), offered)
+        waiting = awaiting_second(db, state, jid, actor(request), offered) | unsettled(db, state, jid, request, offered)
         for item in items:
             if item["id"] in waiting:
                 item.pop("explanationUrl", None)
@@ -195,21 +217,29 @@ def _asked_of(project, run, ids, question):
         return set(ids)
 
 
-def require_free(project, reader, data, *, row=None):
-    """No record with this picture, nor the inspection photo ``row``, waits for a second person who could be
-    ``reader``, and none is a blind sample that nobody decided."""
-    state = store.metadata(project)[0]
+def require_free(project, request, data, *, row=None):
+    """No record with this picture, nor the inspection photo ``row``, waits for a second person who could be the one who
+    asks, and none is a blind sample that nobody decided."""
+    from .inspection import actor
+    state, reader = store.metadata(project)[0], actor(request)
+    if row and _asked_of(project, row[0], [row[1]], lambda db: unsettled(db, state, row[0], request, [row[1]])):
+        raise Unavailable("undecided")
     if row and _waiting_in(project, state, row[0], reader, [row[1]]):
         raise Unavailable("second_check")
-    if why := held_by(project, state, reader, picture(data), file=hashlib.sha256(data).hexdigest()):
+    if why := held_by(project, state, request, picture(data), file=hashlib.sha256(data).hexdigest()):
         raise Unavailable(why)
 
 
-def held_by(project, state, reader, content, *, file=None):
-    """Why nobody, or not ``reader``, gets a map of this picture now, or None."""
+def held_by(project, state, request, content, *, file=None):
+    """Why nobody, or not the person who asks, gets a map of this picture now, or None. Whoever may be a second person and is
+    not told so gets it like before the first pass (R663): it holds only what the model computed, and one that disappears
+    here would tell of the pass. The photo itself is withheld from them by its own row (``unsettled``)."""
+    from .inspection import actor
     if undecided_samples(project, state, content, file=file):
         return "blind_sample"
-    return "second_check" if waiting_rows(project, state, reader, content, file=file) else None
+    if access.plain_reader(state, getattr(request.state, "team_actor", None)):
+        return None
+    return "second_check" if waiting_rows(project, state, actor(request), content, file=file) else None
 
 
 def anything_waits(project):

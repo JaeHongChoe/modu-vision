@@ -791,8 +791,8 @@ function Approval({
   // 안내는 단추 아래에 두고 다음 누름에도 지우지 않는다. 누르는 동안 단추가 움직이면 그 누름을 잃는다.
   const [tooEarly, setTooEarly] = useState(false);
   if (!picture && guard.early && !tooEarly) setTooEarly(true);
-  // 같은 자리의 누름을 받지 않았다는 안내도 다음 누름을 받을 때까지 둔다. 누르는 순간에 지우면 카드가 줄어 단추가 포인터
-  // 아래에서 벗어나고, 포인터를 옮겨 다시 누른 승인이나 거절이 사라진다.
+  // 같은 자리의 누름을 받지 않았다는 안내도 다음 누름을 받을 때까지 둔다. 누르는 순간에 지우면 카드가 줄어
+  // 단추가 포인터 아래에서 벗어날 수 있고, 그러면 포인터를 옮겨 다시 누른 승인이나 거절이 사라진다.
   const [samePlace, setSamePlace] = useState(guard.refused);
   if (guard.refused && samePlace !== guard.refused) setSamePlace(guard.refused);
   const canApprove =

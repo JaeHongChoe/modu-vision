@@ -247,6 +247,60 @@ def test_what_the_model_passed_is_open_while_something_holds_it(team, monkeypatc
     assert answers == ([403, 403] if held else [202, 202])
 
 
+@pytest.mark.parametrize("indexed", [True, False], ids=["indexed", "not indexed yet"])
+@pytest.mark.parametrize("body", ["[]", "null", "123", "{}"])
+def test_a_row_that_holds_no_record_may_be_a_photo_of_the_model(team, monkeypatch, body, indexed):
+    """R660. JSON that is no record names no model: while the index was not complete it was passed over like a record of another
+    model. A record that is one and names none is of no model, with the index and without it."""
+    from backend.api.v2 import waiting_records
+
+    app, api = team
+    base, run, summary = begun(app, api, monkeypatch, "기록이 아닌 값")
+    gives(api, "member", run, summary, 1, "OK", 0)
+    project = project_of(app.state.core, base.rsplit("/", 1)[1])
+    with decision_records.connection(store.v2_dir(project)) as db:
+        while not operation_trends._fill_lookup(db):
+            pass
+        db.execute("insert into mes.decisions values(?,'2026-12-30T00:00:00+00:00',?)", ("f" * 32 + "-1", body))
+        db.commit()
+        assert waiting_records.ready(db)
+    if not indexed:
+        monkeypatch.setattr(waiting_records, "ready", lambda db: False)
+    status, said = says(api.post(base + "/models/model/reports"))
+    assert (status, said and said["code"]) == ((202, None) if body == "{}" else (403, "decision_unreadable"))
+
+
+@pytest.mark.parametrize("door", ["inspection", "model"])
+@pytest.mark.parametrize("body", ["[]", '{"a":1,}'], ids=["no record", "no JSON"])
+def test_a_refusal_for_a_damaged_record_leaves_no_reading_open(team, monkeypatch, body, door):
+    """What was refused is kept until it was answered, and with it the place where it was refused. A reading left open there
+    locked the ledger: whoever stored next waited 15 seconds and was told that another program uses the file."""
+    from backend.api.v2 import report_access
+    from backend.api.v2.errors import ApiV2Error
+
+    app, api = team
+    base, run, summary = begun(app, api, monkeypatch, "열린 조회", ("a.png", "b.png"))
+    for number in (1, 2):
+        gives(api, "member", run, summary, number, "OK", 0)
+    project, job = project_of(app.state.core, base.rsplit("/", 1)[1]), run.rsplit("/", 1)[1]
+    with decision_records.connection(store.v2_dir(project)) as db:
+        while not operation_trends._fill_lookup(db):
+            pass
+        db.execute("update mes.decisions set body=? where id=?", (body, job + "-1"))
+
+    with store.transaction(project) as state:
+        state.setdefault("projectRoles", {})["them"] = "inspector"
+
+    class Asked:
+        state = type("State", (), dict(team_actor=dict(id="them", username="member", administrator=False)))()
+
+    with pytest.raises(ApiV2Error) as refused:   # it is kept in ``refused``, as the server keeps it
+        report_access.require_no_open_photo(Asked(), project, door, job if door == "inspection" else "model")
+    with sqlite3.connect(store.v2_dir(project) / decision_records.FILE, timeout=0) as other:
+        other.execute("create table if not exists stored_meanwhile(n)")
+    assert refused.value.code == "decision_unreadable"
+
+
 def test_without_the_check_by_two_persons_an_undecided_photo_is_no_reason(team, monkeypatch):
     app, api = team
     base, run, _ = begun(app, api, monkeypatch, "확인 꺼짐")

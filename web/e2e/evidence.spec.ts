@@ -6,7 +6,17 @@ import { expect, test, type Page } from '@playwright/test';
 const evidence = (page: Page) => page.getByRole('region', { name: '자동 합격' });
 const LOCKED = '이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.';
 const noPromise = async (page: Page) => {
-  for (const words of ['더 확인하고', '남은 조건', '예상 시점', '허용 후', '이후 버전', '열립니다'])
+  // `칸을 누르면 그 사진이 열립니다.`는 사진을 여는 말이다. 자동 합격이 언제 열리는지 말하는 문장만 찾는다
+  for (const words of [
+    '더 확인하고',
+    '남은 조건',
+    '예상 시점',
+    '허용 후',
+    '이후 버전',
+    '다음 버전',
+    /(자동 합격|합격 후보)[^.]*(열립니다|열 수 있습니다)/,
+    /때까지 (자동 합격|합격 후보)|전까지 자동 합격|자동 합격을 위해/,
+  ])
     await expect(page.locator('#main')).not.toContainText(words);
 };
 /** MV_CAPTURE_DIR가 있으면 화면을 그 폴더에 남긴다 (저장소 밖) */
@@ -40,11 +50,11 @@ test('보류: 접힌 카드는 표시 하나이고, 까닭과 숫자와 순위�
   await expect(box.locator('.btn')).toHaveCount(0);
   expect((await box.boundingBox())?.height ?? 999).toBeLessThan(90);
   await expect(page.locator('#main .btn.primary')).toHaveCount(1);
-  // 같은 수는 한 번만 쓴다: 놓친 수는 문장에, 불량 전체와 그 놓친 수는 바로 아래 표의 한 줄에 있다
+  // 같은 수는 한 번만 쓴다: 놓친 수는 문장에, 불량 전체와 그 놓친 수는 바로 아래 근거 한 줄에 있다
   await expect(page.locator('.usebar')).toContainText('불량 1장을 놓쳤습니다.');
-  const defects = page.locator('.use-table tr[data-row="defect"]');
-  await expect(defects.getByRole('rowheader')).toHaveText('불량 7장');
-  await expect(defects.getByRole('cell').first()).toHaveText(/^1\D/);
+  const summary = page.getByTestId('stored-summary');
+  await expect(summary).toBeVisible();
+  await expect(summary).toHaveText('시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출');
   await box.getByRole('button', { name: /근거 보기/ }).click();
   await expect(box).toContainText(
     '현장에서 확인한 결과만으로는 놓친 불량이 목표 범위 안에 있다고 판단할 수 없어 자동 합격을 보류합니다.',
@@ -115,12 +125,15 @@ for (const [name, query, checked] of [
       await noPromise(page);
       await capture(page, `criteria-${query.length}-${width}`);
       await page.goto(`/p/recent-screw/operate?${query}`);
-      // 잠금 문장은 기준 카드에 한 번만 있고, 그 카드에는 근거로 가는 길 하나뿐이다
+      // 서버가 합격 기준을 보내지 않은 현황에는 기준 카드가 없다: 잠금 문장은 상태 카드의 자동 합격 칸에 한 번만 있고,
+      // 그 칸에는 근거로 가는 길 하나뿐이다. 기준 카드의 문장은 e2e-http의 region과 operation-reentry가 본다.
       await expect(page.getByText(LOCKED)).toHaveCount(1);
-      const held = page.locator('.op-criterion');
+      const held = page
+        .getByRole('region', { name: '상태', exact: true })
+        .locator('dt:text-is("자동 합격") + dd');
       await expect(held).toContainText(LOCKED);
       await expect(held.getByRole('link')).toHaveText(['근거 보기']);
-      await expect(held).not.toContainText(/\d+장 이상|놓친 불량|오분류/);
+      await expect(held).not.toContainText(/\d+장 이상|\d+[개장]|오분류/);
       await noPromise(page);
       await capture(page, `overview-${query.length}-${width}`);
     });
@@ -344,15 +357,23 @@ test('이상 영역: 보류 근거와, 양품만으로 정한 모델의 불량 �
   await expect(caption).toBeVisible();
   await expect(thresholdLine).toHaveText(await caption.innerText());
   // 양품만으로 정한 모델은 기본으로 검증될 때까지 보류이고, 검증된 것처럼 보이지 않는다
-  await page.goto('/p/sample-anomaly/result?fake=fast&record=anomaly-good-only&role=manager');
   const box = evidence(page);
+  const unchecked = '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다.';
+  await page.goto('/p/sample-anomaly/result?fake=fast&record=anomaly-good-only&role=manager');
+  await expect(box.getByText('보류', { exact: true })).toBeVisible();
+  await expect(box).toContainText(LOCKED);
+  await expect(page.locator('.usebar')).toContainText(unchecked);
+  await box.getByRole('button', { name: /근거 보기/ }).click();
+  await noPromise(page);
+  // 현장 확인으로 가는 길과 그것만으로는 모자란다는 말은 자동 합격을 여는 서버에만 있다
+  await page.goto(
+    '/p/sample-anomaly/result?fake=fast,opened&record=anomaly-good-only&role=manager',
+  );
   await expect(box.getByText('보류', { exact: true })).toBeVisible();
   await expect(page.locator('#main .btn.primary')).toHaveCount(1);
   await box.getByRole('button', { name: /근거 보기/ }).click();
   await expect(box.getByRole('link', { name: '검사 결과 확인' })).toBeVisible();
-  await expect(page.locator('.usebar')).toContainText(
-    '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다.',
-  );
+  await expect(page.locator('.usebar')).toContainText(unchecked);
   await expect(box).toContainText('현장 확인만으로는 저장 평가 기준을 충족할 수 없습니다.');
   await expect(box).not.toContainText('하나도 놓치지 않으면 자동 합격이 열립니다');
   // 이상 영역에는 담당자 예외가 없다: 설정에 불량 검증 없이 합격하는 시작 방식이 없다

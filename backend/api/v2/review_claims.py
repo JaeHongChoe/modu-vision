@@ -586,7 +586,22 @@ def told_numbers(db, state, run_id, reader, decisions):
             if not untold(decision, previous, actor == reader):
                 own[pid] = number
         found.update((pid, own[pid]) for pid, number in last.items() if own.get(pid, number) != number)
+        # A pass that waited and that a comparison ended since, because it cannot be matched: the photo keeps the number it was
+        # shown with. The comparison can come between the list and the answer, and the real number would say that somebody acted.
+        if ended := _ended_unmatched(db, state, reader, list(last)):
+            found.update(shown_revisions(db, state, run_id, reader, ended))
     return found
+
+
+def _ended_unmatched(db, state, reader, photo_ids):
+    """``decision_records.ended_unmatched`` for photos without a decision: what each waits for is in its evidence."""
+    from . import decision_records
+
+    if not photo_ids or not db.execute("select 1 from main.sqlite_master where name='evidence' and type='table'").fetchone():
+        return set()
+    return decision_records.ended_unmatched(db, state, reader, dict(tuple(row) for row in db.execute(
+        """select pid,case when json_valid(details) then json_extract(details,'$.returnedFor') end from main.evidence
+           where pid in (select value from json_each(?))""", (json.dumps(photo_ids),))))
 
 
 def _ledger(db):

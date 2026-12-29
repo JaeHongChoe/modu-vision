@@ -10,7 +10,9 @@ export async function cleanHeight(page: Page, most: number): Promise<number> {
       if (r.width && r.height)
         lines.push({ top: r.top + window.scrollY, bottom: r.bottom + window.scrollY });
     };
-    for (const el of document.querySelectorAll('tr, img, svg, canvas, button, input, select, label'))
+    for (const el of document.querySelectorAll(
+      'tr, img, svg, canvas, button, input, select, label',
+    ))
       keep(el.getBoundingClientRect());
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     while (walk.nextNode()) {
@@ -21,9 +23,9 @@ export async function cleanHeight(page: Page, most: number): Promise<number> {
     }
     let y = limit;
     for (;;) {
-      const cut = lines.filter((l) => l.top < y && l.bottom > y - 2);
+      const cut = lines.filter((l) => l.top < y - 1 && l.bottom > y + 1);
       if (!cut.length) return y;
-      y = Math.floor(Math.min(...cut.map((l) => l.top))) - 2;
+      y = Math.floor(Math.min(...cut.map((l) => l.top)));
       if (y < limit / 2) throw new Error('자를 곳을 찾지 못했습니다');
     }
   }, most);

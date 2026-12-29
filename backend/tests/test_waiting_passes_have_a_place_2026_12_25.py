@@ -13,6 +13,10 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  #
 from backend.tests.test_one_verdict_at_every_exit import STATES, Case, passed_again, photo_list, rejected_elsewhere
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
+# A pass that waits exists only where the automatic pass is offered: this release holds every pass of the model
+# back as a re-check (``pass_candidate_held``), so the scenes of this file are built with the release opened.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 AGAIN = "a person's pass given after that reject"
 UNLINKED = "a person's pass, a reject nobody can link to its photo"
 HELD = "held by the drift watch"

@@ -521,7 +521,7 @@ def test_line_undo_names_the_blind_decision(reviewers, line, first):
     check(not any(e.get("sourceRun") == run_id(run) and e.get("decision") == first for e in evidence), evidence)
 
 
-@finding("Part B (C4): R6-22 대기 중인 첫 판정을 파일명이 같은 다른 그림의 보류 사유로 구별합니다")
+# R6-22: fixed by R308 (a reason that says that a first decision waits is not told to the second person).
 def test_unrelated_frame_with_same_name(reviewers):
     api, other, base, _ = reviewers
     percent(api, base, 100)
@@ -597,7 +597,9 @@ def test_unsettled_folder_to_line_and_folder(reviewers, first, state):
     row = photo(other, again)
     assert not passed(api, again) and not row["decision"] and not row.get("decisionSourceRun")
     if state == "pending":
-        assert not row.get("previousDecision") and row.get("returnedFor") == "source_decision_waiting"
+        # Whoever may be the second person is not told that a decision waits elsewhere (R308). The first person is.
+        assert not row.get("previousDecision") and not row.get("returnedFor"), row
+        assert photo(api, again).get("returnedFor") == "source_decision_waiting"
 
 
 @pytest.mark.parametrize("state", ["pending", "disputed", "undone", "reject"])
@@ -864,7 +866,9 @@ def _under_both_first_votes(reviewers):
         rows = other.get(run + "/rows?order=defect").raise_for_status().json()["items"]
         # The verdict of now is told to everybody (a reject at once), never who said it.
         assert {r["id"]: r.get("decision") for r in rows} == {pid: "NG" if v == "NG" else None for pid, v in enumerate(pair, 1)}
-        assert all(not r.get("reviewer") and r["decisionRevision"] == revision + 1 for r in rows)
+        # A pass on a photo nobody had decided does not move its number (R195). One after a reject ends what they knew.
+        number = {pid: revision + 1 if v == "NG" or revision else 0 for pid, v in enumerate(pair, 1)}
+        assert all(not r.get("reviewer") for r in rows) and {r["id"]: r["decisionRevision"] for r in rows} == number, rows
         assert all(not r.get("humanVerdict") and all(not e.get("decision") for e in r["overrideHistory"])
                    for r in ledger(other, base).values() if r.get("runId") == run_id(run))
         views.append(([r["photoId"] for r in queue], [r["id"] for r in rows], claimed[0]["photoId"]))

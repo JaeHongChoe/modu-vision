@@ -4,6 +4,7 @@ A report says who decided what, and cannot be taken back after it was handed out
 (``access.plain_reader``): so the answer is one and the same for a photo nobody decided and for one that somebody else has
 decided first. Asked when a report is ordered, ordered again, looked up and handed out, and once more when it is issued."""
 import json
+from contextlib import closing
 
 from . import access, decision_records, held_now, inspection, record_recovery, stored_values, store, waiting_records
 from .errors import ApiV2Error
@@ -48,7 +49,8 @@ def _every(db, model):
                                 order by rowid limit ?""", (last, PART)).fetchall():
         for last, identifier, at, body, valid in rows:
             text = body if isinstance(body, str) else ""
-            if not valid or text.startswith(record_recovery.NO_TEXT):   # it may be any photo of the model
+            # No JSON, no text, or JSON that is no record (R660): it may be any photo of the model.
+            if not valid or text.startswith(record_recovery.NO_TEXT) or not text.lstrip().startswith("{"):
                 raise ApiV2Error(403, "decision_unreadable", UNREADABLE)
             # Reading a body takes most of the time. One without the name of the model is of another one.
             if not (plain and text) or model in text or "\\u00" in text:
@@ -73,6 +75,7 @@ def _any_open(db, project, state, reader, kind, target, model, until):
         else:
             rows = _every(db, model)
     if unread:
+        rows.close()
         raise ApiV2Error(403, "decision_unreadable", UNREADABLE)
 
     def inside(identifier, at, of):
@@ -82,17 +85,19 @@ def _any_open(db, project, state, reader, kind, target, model, until):
 
     # What the model passed and a person is asked about now. While the index is not complete each record says it itself.
     held = held_now.read(project, state, ledger=db)
-    for identifier, at, body in rows:
-        if (row := record_recovery.readable(body)) is None:
-            raise ApiV2Error(403, "decision_unreadable", UNREADABLE)
-        if not inside(identifier, at, row.get("modelId")):
-            continue
-        decision_records.restore_sorting(row, directory, modes)
-        if row.get("sorting"):
-            continue
-        if (not row.get("humanVerdict") and stored_values.record(row)["verdict"] in ("재검", "REVIEW")
-                or decision_records.hidden_review(row, state, reader) or not ready and held.record(row)):
-            return True
+    # A refusal keeps this frame until it was answered; a reading left open in it would let nobody store meanwhile.
+    with closing(rows):
+        for identifier, at, body in rows:
+            if (row := record_recovery.readable(body)) is None:
+                raise ApiV2Error(403, "decision_unreadable", UNREADABLE)
+            if not inside(identifier, at, row.get("modelId")):
+                continue
+            decision_records.restore_sorting(row, directory, modes)
+            if row.get("sorting"):
+                continue
+            if (not row.get("humanVerdict") and stored_values.record(row)["verdict"] in ("재검", "REVIEW")
+                    or decision_records.hidden_review(row, state, reader) or not ready and held.record(row)):
+                return True
     if kind == "inspection":
         return any(hold.people is None for hold in held.of(target, ledger=db).values())
     for identifier in held.rejected:

@@ -701,6 +701,7 @@ export interface Explanation {
     | 'busy'
     | 'failed'
     | 'second_check'
+    | 'undecided'
     | 'blind_sample'
     | 'model_files_changed'
     | 'photo_changed'

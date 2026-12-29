@@ -24,7 +24,7 @@ mkdirSync(OUT, { recursive: true });
 const h1 = (page: Page, text: string | RegExp) =>
   expect(page.getByRole('heading', { name: text, level: 1 })).toBeVisible();
 
-async function shot(page: Page, name: string, target?: Locator) {
+async function shot(page: Page, name: string, target?: Locator, most = 1100) {
   // 알림은 3초 안에 사라진다. 머리글이 가운데에 끼지 않게 맨 위로 올린다.
   await page.waitForTimeout(3600);
   if (!target) await page.evaluate(() => window.scrollTo(0, 0));
@@ -41,16 +41,16 @@ async function shot(page: Page, name: string, target?: Locator) {
     await target.screenshot({ path: file });
     await bars('');
   } else {
-    // 머리글을 포함한 쪽 전체 (너무 길면 1100px까지). 아래에 붙은 막대가 있으면 막대가 가운데에 끼지 않게 한 화면만 찍는다.
+    // 머리글을 포함한 쪽 전체 (너무 길면 most까지). 아래에 붙은 막대가 있으면 막대가 가운데에 끼지 않게 한 화면만 찍는다.
     // 너무 길면 글줄이나 표의 줄 사이에서 자른다.
     const docked = await page.evaluate(() =>
       document.querySelector('.footdock, .footbar, [data-bottom-bar]') ? window.innerHeight : 0,
     );
-    const height = docked || (await cleanHeight(page, 1100));
+    const height = docked || (await cleanHeight(page, most));
     await page.screenshot({
       path: file,
       fullPage: true,
-      clip: { x: 0, y: 0, width: page.viewportSize()!.width, height: Math.min(height, 1100) },
+      clip: { x: 0, y: 0, width: page.viewportSize()!.width, height: Math.min(height, most) },
     });
   }
 }
@@ -256,9 +256,10 @@ test('실시간 검사와 재검토 필요', async ({ page }) => {
   }
   await page.getByRole('button', { name: /^9번 / }).click();
   await expect(page.getByText('재검토가 필요한 사진입니다', { exact: true })).toBeVisible();
-  // 옆 칸의 안내가 확정 단추 위에서 잘리지 않는 높이
-  await page.setViewportSize({ width: 1280, height: 1040 });
-  await shot(page, 'review-needed');
+  // 넓은 창에서는 옆 칸이 안에서 스크롤해 글이 잘린다. 위아래로 쌓이는 폭에서 쪽 전체를 찍는다.
+  await page.setViewportSize({ width: 1040, height: 1000 });
+  await expect(page.getByRole('button', { name: '이전 검사 열기' })).toBeVisible();
+  await shot(page, 'review-needed', undefined, 2000);
 });
 
 test('학습, 학습 중 편집, 결과, 다시 평가', async ({ page }) => {
@@ -357,7 +358,7 @@ test('사전 학습 파일이 없는 검출 학습, 낮은 검출 결과, 자동
   await shot(page, 'result-weak');
   await page.goto('/p/recent-screw/operate?fake=fast&record=today');
   await h1(page, '운영 현황');
-  await expect(page.getByRole('heading', { name: '자동 합격 기준' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '오늘 검사' })).toBeVisible();
   await shot(page, 'operate');
 });
 

@@ -1096,6 +1096,9 @@ class Runtime:
                 with approval_revision.scope("overview", {}, preview=True):
                     async with r["client"].stream(op["method"], path, params=args, **kw) as response:
                         if not response.is_success:
+                            await response.aread()
+                            if response.status_code == 403:   # why, as the page and every other call here says it
+                                reject(403, server_message(response) or self.permission_detail(r, name))
                             reject(response.status_code)
                         if response.status_code != 202:
                             break

@@ -223,7 +223,7 @@ def test_the_report_still_pairs_the_counts_of_one_assessment(judged, monkeypatch
     assert line.startswith("불량을 양품으로 오분류 3장")
 
 
-def test_every_view_of_a_replayed_evaluation_keeps_the_misses(seeded, opened_release):  # noqa: F811
+def test_every_view_of_a_replayed_evaluation_keeps_the_misses(seeded):  # noqa: F811
     """The scores of this model are stored, so its answers are replayed and not read from the confusion table."""
     _, client, project_of = seeded
     pid = create(client, "다시 계산한 평가", "classification")
@@ -235,6 +235,10 @@ def test_every_view_of_a_replayed_evaluation_keeps_the_misses(seeded, opened_rel
     of = {label: [key for key, photo in store.read_state(project)["photos"].items() if photo["label"] == label]
           for label in ("OK", "NG")}
     with store.transaction(project) as state:
+        for key in (*of["NG"][:3], *of["OK"]):   # the photos whose answers are stored are those of the test part
+            state["photos"][key]["split"] = "test"
+        for key in of["NG"][3:]:
+            state["photos"][key]["split"] = "train"
         state["activeModelId"] = MODEL
         state["jobs"][MODEL]["manifestDigest"] = model_manifests.freeze(project, state, {})
     store_results(project, (of["NG"][:3], "NG", "OK"), (of["OK"], "OK", "OK"))

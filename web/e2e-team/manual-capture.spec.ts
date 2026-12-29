@@ -59,6 +59,9 @@ test('로그인과 사용자 추가', async ({ page }) => {
     await page.getByRole('button', { name: '사용자 추가' }).click();
     await expect(page.getByRole('row').filter({ hasText: name })).toBeVisible();
   }
+  // 시험 비밀번호라도 그림에 남기지 않는다
+  await page.getByRole('button', { name: '화면에서 지우기' }).click();
+  await expect(page.getByText('fixture-password-ridge')).toHaveCount(0);
   // 세 번째 사람은 아이디와 역할까지만 적어 둔 채로 찍는다 (비밀번호 칸은 비워 둔다)
   await page.getByLabel('로그인 아이디').fill('line-operator-c');
   await page.locator('#new-display-name').fill('박검사');

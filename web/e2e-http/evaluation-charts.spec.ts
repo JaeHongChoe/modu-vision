@@ -532,6 +532,6 @@ test('이름표를 고친 뒤에도 재평가 전후에 판정 기준을 저장�
   await expect(page.getByTestId('current-evaluation')).toHaveCount(0);
   await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
   await expect(page.locator('.record-history > summary').first()).toContainText(
-    '평가 당시 판정 기준',
+    '평가 당시 합격으로 보는 기준',
   );
 });

@@ -2074,7 +2074,9 @@ def _before_the_pass(row, entries, state, reader):
     number = review_claims.shown_number(said, said[-1][0], review_claims.numbers_shown(state, run, pid, reader)) if said else 0
     kept = [entry for entry in entries if entry["revision"] <= number]
     if kept and kept[-1].get("decision") is not None:
-        kept[-1] = {"revision": number}   # a decision that they knew and that is none any more
+        # A decision that they knew and that is none any more. While it stood they read that there was one and not whose
+        # (a reject that waits for its second person), so it is not said now either.
+        return [{"revision": entry["revision"]} for entry in kept[:-1]] + [{"revision": number}]
     return kept
 
 
@@ -2189,9 +2191,12 @@ def decision_response(request, project, rows, limit, format, moment=None):
             entries = row.get("overrideHistory") or []
             row.update(humanVerdict=None, overrideHistory=[{"revision": index + 1} for index in range(len(entries))])
             if row.get("verdict") == "재검":
-                # That the record cannot be matched names nobody: the photo says it to everybody too.
-                row.update(reasons=row["reasons"] if _names(row, NOT_MATCHED) else list(before),
-                           overrideHistory=_before_the_pass(row, entries, review_state, blind))
+                # That the record cannot be matched names nobody: the photo says it to everybody too. Which of its entries
+                # this reader knew nobody can say then, so there are none.
+                if _names(row, NOT_MATCHED):
+                    row["overrideHistory"] = []
+                else:
+                    row.update(reasons=list(before), overrideHistory=_before_the_pass(row, entries, review_state, blind))
             if row.get("regionDecisions"):
                 row["regionDecisions"] = unanswered_regions(row["regionDecisions"], blind)
             # The keys too are those of a record nobody decided. That of an inspected photo has its first answer and an

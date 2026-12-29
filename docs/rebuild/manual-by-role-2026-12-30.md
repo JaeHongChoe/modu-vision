@@ -7,7 +7,7 @@
 | 쪽 | 전(바이트) | 후(바이트) | 바뀐 것 |
 |---|---:|---:|---|
 | `inspector.md` | 50,920 | 5,067 | 할 일 표 10줄과 절 6개. 인쇄하면 A4 2장 |
-| `inspector-details.md` | 없음 | 54,591 | 앞의 안내에 있던 조건과 예외 전부. A4 19장 |
+| `inspector-details.md` | 없음 | 55,088 | 앞의 안내에 있던 조건과 예외 전부. A4 19장 |
 | `README.md` | 5,733 | 6,925 | 두 문장 바로 뒤에 역할 표 5줄, 아래에 전체 목차 21줄 |
 | `quality.md` | 178,017 | 179,673 | 맨 위에 할 일 표 14줄 |
 | `administrator.md` | 337,586 | 339,301 | 맨 위에 할 일 표 15줄 |
@@ -18,6 +18,7 @@
 - 아직 판정하지 않은 사진이 있으면 보고서를 만들 수 없다는 사실이 없었습니다. 담당자와 관리자에게는 이 확인이 적용되지 않습니다.
 - `확대 없이 합격`의 합계를 누가 어디서 보는지 없었습니다. 합계는 모든 역할이 운영 현황과 검사 보고서 첫 쪽에서 봅니다. 사진 한 장의 기록은 내려받은 JSON 줄 파일에만 있고, 담당자와 관리자에게만 들어 있습니다.
 - 두 번째 사람이 보는 수를 맞췄습니다. 재검으로 남은 사진의 전체 수는 누구에게나 같습니다. 그 가운데 몇 장이 두 번째 사람을 기다리는지는 검사 작업자에게 알리지 않습니다. 지시문의 "몇 장이 남았는지 알린다"보다 좁으며, 코드를 따랐습니다.
+- 재검토할 사진의 단추 이름이 틀렸습니다. 이전 사진의 번호를 알면 단추는 `이전 사진과 비교`이고, 모를 때만 `이전 검사 열기`입니다.
 
 ## 3. 대조한 문구
 
@@ -49,7 +50,7 @@
 
 ## 5. 그림
 
-그림은 모두 캡처 시험이 가짜 값으로 새로 찍었습니다. 한 장씩 원래 크기로 열어 잘린 글, 기다리는 상태, 실제 이름이 없는지 보았습니다.
+`users`를 뺀 그림은 모두 캡처 시험이 가짜 값으로 새로 찍었습니다. 한 장씩 원래 크기로 열어 잘린 글, 기다리는 상태, 실제 이름이 없는지 보았습니다.
 
 | 파일 | 보이는 것 | 다시 찍은 까닭 |
 |---|---|---|
@@ -58,11 +59,14 @@
 | `live`, `copy-done`, `review-needed`, `second-check`, `review`, `inspection-pace` | 실시간 검사, 판정별 복사, 한 장씩 확인, 두 사람 확인 | 바뀐 검사 화면 |
 | `decisions`, `operate`, `trends`, `calibration`, `acceleration`, `acceleration-refused` | 결정 기록, 운영 현황, 추이, 첫날 기준 맞춤, 실행 가속 | 옛말과 바뀐 제목 줄 |
 | `access`, `access-preview`, `access-claims`, `backups`, `photos-checks` | 카드 하나 | 앞의 그림은 세 장이 같은 화면이었거나 머리글이 카드를 덮었습니다 |
-| `users`, `login` | 사용자 관리, 로그인 | 왼쪽 메뉴의 옛 이름(라인 연동), 새 안내 줄 |
+| `login` | 로그인 | 새 안내 줄 |
 | 나머지 | 오늘, 사진과 이름표, 학습, 이름표 품질, 자료 정리, 관리, 보고서 | 화면 폭과 머리글이 바뀌었습니다 |
 
 - 그림 옆의 글 9곳이 지금 화면과 달라 고쳤습니다. 결정 기록은 최신 기록부터 보이고, 판정 기준 67%에서는 양품 30장이 합격 후보이며, 사진 하나의 ‘과검출’은 화면대로 ‘잘못 검출’입니다.
-- 그림 75장 중 35장은 이번 작업 전부터 어느 쪽에도 걸려 있지 않습니다. 지우지 않았습니다. 지울지는 조정자가 정하십시오.
+- 그림 75장 중 32장은 어느 문서에도 걸려 있지 않습니다. 이번 작업 전부터 그랬고, 지우지 않았습니다. 조정자가 정합니다: `access`, `access-claims`, `access-preview`, `admin-summary`, `alert-mail`, `assistant`, `assistant-local`, `backups`, `calibration`, `compare-photos`, `data-during-training`, `editor-compact`, `folders`, `gpu`, `import`, `import-done`, `photos-checks`, `pretrained`, `queue-claimed`, `report-cover`, `result-weak`, `retention`, `review`, `review-claimed`, `sample-result`, `shortcuts`, `storage`, `team-queue`, `team-result`, `train-time-left`, `users`, `webhook`.
+- `operate`, `train-running`, `trends`는 설명서에는 없고 저장소의 `README.md`에만 걸려 있습니다.
+- 조정자가 본 뒤 `label-agreement`(표의 줄이 잘림), `designate`(뒤의 화면이 비침), `viewer`(긁힘이 보이지 않음)를 개발 서버에서 다시 찍었습니다. `decisions`와 `review-needed`도 그곳에서 찍었습니다. 글꼴은 공개 실행과 같은 Noto Sans CJK KR이며, `folders`로 줄바꿈과 글자 모양이 같은지 확인했습니다. 너비가 고정된 글꼴만 다릅니다. `review-needed`는 옆 칸의 글이 잘리지 않도록 폭 1040의 배치로 찍었습니다.
+- 그대로 두는 것: `second-check`와 `review-needed`의 같은 부품(가짜 어댑터는 모든 검사에 같은 부품을 그립니다. 옆의 글은 부품이 아니라 판정을 설명합니다), `train`(옆의 글이 바로 이 상태를 설명합니다). 설명서에 걸리지 않은 `calibration`, `folders`, `import`, `result-weak`, `storage`, `trends`는 아래에서 글이나 줄이 잘려 있고 `operate`는 백업 경고가 맨 위에 있습니다. `users`는 2026-12-13의 그림이며 왼쪽 메뉴에 옛 이름(라인 연동)이 있습니다. 캡처 시험은 고쳐 두었습니다. `users`와 `operate`의 고친 캡처는 아직 다시 돌리지 않았습니다.
 
 ## 6. 고치지 않고 알리는 화면의 잘못
 
@@ -71,6 +75,12 @@
 - `web/e2e/evidence.spec.ts`의 시험 6건이 결과 화면의 새 배치와 맞지 않습니다(31, 93의 네 건, 331줄). 93줄은 오판정 표의 ‘칸을 누르면 그 사진이 열립니다.’를 자동 합격의 약속으로 잘못 읽습니다.
 - `web/e2e-http/report-cover.spec.ts` 77줄: 결과 화면에서 보고서를 만든 뒤 `운영 모델로 지정…`을 누를 수 없습니다. `.result-context`의 상태 줄과 머리글이 단추 위에 놓입니다.
 - `web/e2e-team/roles.spec.ts` 44줄의 보기 전용 한 건과 `web/e2e-assistant/journey.spec.ts`의 다섯 건(131, 1427, 1717, 2422, 2617줄)도 실패합니다. 실패한 자리는 설정 카드의 이름과 글, 도우미 승인 카드의 단추와 작업 번호이며 바꾼 여덟 낱말은 아닙니다.
+- `web/e2e-http`에서 실패한 시험 가운데 낱말 때문인 것은 `evaluation-charts` 494줄 한 건이며 고쳤습니다. 나머지는 옮겨졌거나 없어진 화면의 부분을 찾습니다.
+  - `evaluation-charts` 54, 240, 323줄: 오판정 표의 칸, 놓친 사진의 문장, 비교표의 ‘시험 불량 사진 8장 중’.
+  - `evaluation-sheet` 67줄: 운영 모델 카드의 `품목 평가표`. 뒤의 아홉 건은 시험 자료를 만드는 `evaluation_sheet_fixture`가 멈춰 이어서 실패합니다.
+  - `operations-retry` 439, 476, 615줄: 학습 화면의 ‘20장’, 저장 공간의 읽기 실패 안내, 추이의 `자동 합격 기준 보기`.
+  - `setting-criteria` 103줄: 설정 카드의 프로젝트 이름. `training-facts` 195, 361줄: 자세히 안의 문장.
+- `backend/tests/test_after_live_walk_2026_12_25.py`의 세 건은 라인 연동을 제공하지 않는다는 답(403)을 받아 실패합니다.
 
 ## 7. 확인
 

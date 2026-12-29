@@ -1078,7 +1078,9 @@ def test_that_a_first_opinion_waits_is_told_to_everyone_but_the_person_who_can_g
         records = api.get(case.base + "/decisions?newestFirst=true").raise_for_status().json()["items"]
         inspected, recorded = _files(api, case)
         waiting = [row for row in rows if (row["decision"] or row["verdict"]) == "REVIEW"]
-        assert len(waiting) == 10 and all(row["decisionRevision"] == 1 for row in rows)
+        assert len(waiting) == 10
+        # Nor does the number say it to the person who can still decide second: a photo that nobody decided has 0 (R195).
+        assert all(row["decisionRevision"] == (0 if reader == "decides second" and row in waiting else 1) for row in rows), reader
         found = {
             "photo": [any(row.get("secondCheck") or row.get("reasonMessage") == sign for row in rows)],
             "record": [any(row.get("secondCheck") or pass_stops.SECOND_PERSON in row["reasons"] for row in records)],
@@ -1169,7 +1171,10 @@ def test_a_photo_taken_from_today_is_taken_once_and_decided_as_the_second_opinio
     second.post(act, json=dict(item=item, action="claim")).raise_for_status()
     policy = second.get(case.run).json()["policyRevision"]
     stand.look(second, case.run, 10)
-    answer = second.post(case.run + "/photos/10/decision", json=dict(decision="OK", revision=1, policyRevision=policy, visibleMs=700))
+    shown = _photos(second, case.run)["items"][9]
+    assert (shown["id"], shown["decisionRevision"]) == (10, 0), shown   # the number does not tell of the first pass
+    answer = second.post(case.run + "/photos/10/decision", json=dict(
+        decision="OK", revision=shown["decisionRevision"], policyRevision=policy, visibleMs=700))
     assert answer.raise_for_status().json()["secondCheck"] == "agreed"
     assert second.get(case.run).json()["reviewClaims"] == {"9": "other"}
     assert _today(second, case.base)[0] == dict(inspection=15)   # one agreed, one taken by the manager
@@ -2178,7 +2183,7 @@ WAYS_OUT = {
     "inspection.inspection_results": (photo_list, photo_rows),
     "inspection.shown_photo": (change_answer,),
     "inspection.change_decision": (change_answer,),
-    "inspection.review_region": (change_answer,),
+    "inspection._answered_region": (change_answer,),
     "inspection.csv_chunks": (inspection_file,),
     "report_tables._standing": (report,),
     # A file is compared once more when it is complete: it asks the same conditions again and gives no verdict itself.
@@ -2199,6 +2204,8 @@ WAYS_OUT = {
     "project_removal._open_work": (removal_count,),
     "line_originals.left_out": (omitted_from_backup,),
     "field_learning._require_pass": (line_example, photo_example, photo_truth),
+    # It hands nothing out: the labels whose pass is none any more are offered to nobody (``test_field_label_in_force_2026_12_29.py``).
+    "field_learning.out_of_force": (line_example, photo_example),
     "field_learning._present_truths": (kept_truth,),
     "line_inference.automatic_pass_stop": (line_answer, line_resend),
     # The one step that both answers to a person take: the record as it now stands.

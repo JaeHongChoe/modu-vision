@@ -29,10 +29,6 @@ MOVES = re.compile(r"\.(decisionVersion|secondCheckVersion|stateRevision|process
 SHARED = ("/api/v2/home", "/api/v2/projects")
 # Names of the two projects that stand in no sentence of the product, of one length.
 NAMES = "큐브갑", "큐브을"
-# The one exception: who may be the second person gets no map of where the model looked while a pass waits. That is an older
-# decision and stands in the manual with its limit (``docs/manual/where-the-model-looked.md``, 두 사람 확인 중의 지도).
-# (The number of the keys of a row says the same once more.)
-MAP = re.compile(r"/(photos|rows)(\?.*)? \S*(explanationUrl|items\[\d+\]\{\})$|/photos/1/explanation(\.png)?(\?\S*)? ")
 FILES = (("get", "/inspections/{jid}/results.csv"), ("post", "/inspections/{jid}/reports"), ("post", "/models/model/reports"))
 
 
@@ -77,7 +73,7 @@ def told(app, api, base, name, runs):
 def apart(one, other):
     return [(door, place, one.get(door, {}).get(place), other.get(door, {}).get(place)) for door in sorted({*one, *other})
             for place in sorted({*one.get(door, {}), *other.get(door, {})})
-            if one.get(door, {}).get(place) != other.get(door, {}).get(place) and not MAP.search(f"{door} {place}")]
+            if one.get(door, {}).get(place) != other.get(door, {}).get(place)]
 
 
 STEPS = {"passed": ([], ["OK"]), "passed again": (["OK", None], ["OK", None, "OK"]),

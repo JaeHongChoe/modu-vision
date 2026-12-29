@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { EvaluationSheetList, SheetFigures } from '../src/api/generated';
 import { api, fixture } from './site-helpers';
 
-// 진짜 백엔드의 품목 평가표: 새 부품 160개(evaluation_sheet_fixture)의 결론을 보고, 재검 한도를 정하고, 평가표로 남긴다.
+// 진짜 백엔드의 품목 평가표: 새 부품 160개(evaluation_sheet_fixture)를 폴더로 검사한 결론을 보고, 재검 한도를 정하고, 평가표로 남긴다.
 // 놓친 불량 1건, 근거 부족, 확인 전 사진은 확대를 보류해야 한다.
 
 const seed = async (...options: ('--missed' | '--waiting' | '--few' | '--unnumbered')[]) =>
@@ -22,6 +22,11 @@ async function onePage(paper: Page, name: string) {
     });
   return cover;
 }
+/** 운영 모델이 목록에 있으면 모델 목록의 제목 옆에 있다. */
+const toSheets = (page: Page) =>
+  page
+    .getByRole('region', { name: '모델 목록', exact: true })
+    .getByRole('link', { name: '품목 평가표' });
 const conclusion = (page: Page) => page.getByRole('region', { name: /결론/ });
 const shot = async (page: Page, name: string) => {
   if (!process.env.MV_CAPTURE_DIR) return;
@@ -72,7 +77,7 @@ test('재검 한도를 정한 뒤에만 확대 가능이 되고, 만든 평가�
   const project = await seed();
   await page.goto(`/p/${project}/operate/model`);
   await expect(page.getByRole('link', { name: '품목 평가표' })).toHaveCount(1);
-  await page.locator('.in-use').getByRole('link', { name: '품목 평가표' }).click();
+  await toSheets(page).click();
   await expect(page.getByRole('heading', { level: 1, name: '품목 평가표' })).toBeVisible();
 
   // 한도를 정하기 전: 놓친 불량이 없어도 보류한다.
@@ -120,6 +125,7 @@ test('재검 한도를 정한 뒤에만 확대 가능이 되고, 만든 평가�
   await page.getByText('사진 구분', { exact: true }).click();
   const groups = page.getByTestId('sheet-groups');
   await expect(groups.getByRole('row', { name: /^불량으로 확인/ })).toContainText('100장');
+  await expect(groups.getByRole('row', { name: /^양품으로 확인/ })).toContainText('60장');
   await expect(groups.getByRole('row', { name: /^합계/ })).toContainText('160장');
   const report = await signedReport(page, 'report');
   expect(report).toContain('확대 가능');
@@ -377,6 +383,8 @@ test('불량 다섯 개를 모두 찾은 결과는 근거로 부족하다', asyn
   await expect(page.locator('[data-tile="missed"]')).toContainText('불량 부품 5개 중 합격 후보');
   const now = await api<SheetFigures>(`/projects/${project}/evaluation-sheet-preview`);
   expect(now.evidence.upper95).toBeGreaterThan(0.5);
+  // 라인 기록이 있는 자료 폴더는 이번 버전이 열지 않는다. 뒤의 시험이 같은 폴더를 연다.
+  expect(now.selection.lineRecords).toBe(0);
   await shot(page, 'few');
 });
 
@@ -490,7 +498,7 @@ test('같은 프로젝트의 더 새로운 요청에 순서를 내준 화면은 
   );
   const answered = page.waitForResponse((response) => response.url().includes('/jobs/eval_1'));
   await page.goto(`/p/${project}/operate/model`);
-  await page.locator('.in-use').getByRole('link', { name: '품목 평가표' }).click();
+  await toSheets(page).click();
   await answered;
   await expect(page.getByText('나중에 요청한 평가표를 먼저')).toHaveCount(0);
   await expect(conclusion(page)).toContainText('확대 보류', { timeout: 20_000 });

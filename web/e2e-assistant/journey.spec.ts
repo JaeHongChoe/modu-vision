@@ -1451,7 +1451,13 @@ test('도우미가 가져오기 작업의 중지 승인 전후에 같은 작업�
         await ask(page, prompt);
         await expect(card).toContainText('이 작업을 중지하시겠습니까?');
         await expect(card).toContainText('사진 가져오기 · 대기 중');
-        await expect(card).not.toContainText(job);
+        // 작업의 종류를 알면서 이름이 없다고 말하지 않는다
+        await expect(card).not.toContainText('이름을 확인할 수 없는');
+        // 관리자의 접힌 기술 정보를 열기 전에는 작업 번호가 보이지 않는다
+        const technical = card.locator('[data-approval-technical]');
+        await expect(technical).not.toHaveAttribute('open');
+        await expect(technical.getByText(job, { exact: true })).toBeHidden();
+        await expect(card).not.toContainText(job, { useInnerText: true });
         await expect(card).not.toContainText('진행 중인 학습 작업');
         await expect(status()).resolves.toMatchObject({ id: job, kind: 'import', state: 'queued' });
         if (changed) {
@@ -1459,7 +1465,7 @@ test('도우미가 가져오기 작업의 중지 승인 전후에 같은 작업�
           expect(other.status()).toBe(202);
           await expect(status()).resolves.toMatchObject({ id: job, state: 'stopped' });
         }
-        await card.getByRole('button', { name: '승인하고 실행' }).click();
+        await pressApprove(card);
         if (changed) {
           const stale = panel.locator('.tl-card.ending');
           await expect(stale).toContainText('프로젝트나 작업 상태가 바뀌었습니다');
@@ -1491,7 +1497,9 @@ test('도우미가 가져오기 작업의 중지 승인 전후에 같은 작업�
           );
           await verify.click();
           await expect(warning).toContainText('승인한 작업을 찾을 수 없습니다.');
-          await expect(warning).toContainText('사진 가져오기 · 접수 시각 ');
+          // 예약만 한 가져오기에는 접수 시각이 없다. 안내는 화면에 있는 것만 알려 달라고 한다.
+          await expect(warning.getByText('사진 가져오기', { exact: true })).toBeVisible();
+          await expect(warning).not.toContainText(job);
           await expect(stale).not.toContainText('중지됨');
           await expect(current).toHaveCount(0);
           await check();
@@ -1756,7 +1764,7 @@ test('도우미는 분류를 바꾸기 전에 사진 수와 기존 → 새 분�
     await expect(approval).toContainText('‘이름표 없음’ → ‘확인’ · 사진 1장');
     await expect(approval).toContainText('바뀐 분류는 다음 학습의 정답으로 쓰입니다.');
     expect(await label()).toBeNull();
-    await approval.getByRole('button', { name: '승인하고 실행' }).click();
+    await pressApprove(approval);
     await expect(panel.locator('.tl-card.final')).toContainText('사진의 이름표를 변경했습니다.');
     expect(await label()).toBe('확인');
   } finally {

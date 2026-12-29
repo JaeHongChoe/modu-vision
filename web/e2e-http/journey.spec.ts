@@ -1518,7 +1518,11 @@ test('이상 영역 찾기: 양품 학습, 시험, 기준 미리 보기와 기�
   const passBox = page.getByRole('region', { name: '자동 합격' });
   await expect(passBox.getByText('보류', { exact: true })).toBeVisible();
   await passBox.getByRole('button', { name: /근거 보기/ }).click();
-  await expect(passBox.getByRole('link', { name: '검사 결과 확인' })).toBeVisible();
+  // 자동 합격을 열지 않는 버전은 여는 데 필요한 현장 확인으로 보내지 않고 잠금 문장을 말한다. 그 길은 e2e/evidence가 본다
+  await expect(passBox).toContainText(
+    '이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.',
+  );
+  await expect(passBox.getByRole('link', { name: '검사 결과 확인' })).toHaveCount(0);
   await page.locator('summary', { hasText: '사진별 판정과 판정 기준' }).click();
   await expect(page.locator('.anomaly-review .verdict-hero h3')).toContainText('불량 검증 없음');
   await expect(
