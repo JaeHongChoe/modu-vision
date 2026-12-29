@@ -21,10 +21,13 @@ export function useRoutingForecast(projectId: string, modelId: string | null | u
     queryFn: () => api.routingForecast!(projectId, modelId as string),
     enabled: Boolean(modelId && api.routingForecast),
     retry: false,
+    refetchInterval: 60_000,
   });
   // 다른 창에서 검사 영역이나 판정 기준을 바꿀 수 있다. 재확인 전에는 지난번 수치를 근거로 쓰지 않는다.
   return {
     data: isFetching || isError ? undefined : data,
+    // 이름표 단추만 같은 모델의 마지막 답을 유지한다. 판정과 운영 수치는 새 답을 기다린다.
+    ...(data ? { labelReview: data.modelUse ?? null } : {}),
     isFetching,
     isError,
     refetch,

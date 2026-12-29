@@ -1,4 +1,5 @@
 """The report's signed first page: summary, two charts, automatic-pass basis, signature block, A4 print layout."""
+import hashlib
 import io
 import json
 from datetime import datetime, timezone
@@ -29,7 +30,7 @@ def first_sheet(xlsx):
         return workbook, bundle.read("xl/worksheets/sheet1.xml").decode()
 
 
-def test_model_report_starts_with_signed_summary_page(server):  # noqa: F811
+def test_deleted_model_report_starts_with_unsigned_summary_page(server):  # noqa: F811
     api, project, prefix = context(server)
     model_id = uuid.uuid4().hex
     with store.transaction(project) as state:
@@ -41,15 +42,14 @@ def test_model_report_starts_with_signed_summary_page(server):  # noqa: F811
     html, workbook, sheets = files(api, response, expected_missed=1)
     page = cover_part(html)
     assert html.index('<section class="cover"') < html.index("<h2>보고서 정보</h2>")
-    for text in ("모델 결과 보고서", "요약", "대상", "기간", "운영 모델", "자동 합격 근거", "확인 및 승인",
-                 "작성", "검토", "승인", "서명", "문서 번호", "RPT-", "재검률", "놓친 불량"):
+    for text in ("모델 결과 보고서", "요약", "대상", "기간", "운영 모델", "자동 합격 근거", "문서 번호", "RPT-", "평가 재검률", "놓친 불량"):
         assert text in page, text
     assert page.count('<svg class="chart"') == 2
     assert "정답 종류별 분류 결과" in page and "사진 수 (장)" in page
     # The headline missed count is the model's recorded one (the same number every screen shows), even when
     # operating verdicts cannot be measured; those are never written as zero.
     assert re.search(r'k-label">놓친 불량</p><p class="k-value">1장', page)
-    assert re.search(r'k-label">재검률</p><p class="k-value">미측정', page)
+    assert re.search(r'k-label">평가 재검률</p><p class="k-value">미측정', page)
     assert "운영 모델이 아닙니다" in page and "보류" in page
     assert 'k-label">평가 사진</p><p class="k-value">4장' in page
     assert "삭제한 모델" in page and "모델 삭제 시각" in page
@@ -61,7 +61,8 @@ def test_model_report_starts_with_signed_summary_page(server):  # noqa: F811
     assert f"번호 {model_id[:6]}" in page
     first, summary = first_sheet(api.get(f"{prefix}/report-jobs/{response.json()['id']}/xlsx").content)
     assert re.search(r'<sheet name="요약" sheetId="1"', first)
-    assert "자동 합격 상태" in summary and "작성 (성명·서명·일자)" in summary
+    assert "자동 합격 상태" in summary and "성명·서명·일자" not in summary
+    assert "확인 및 승인" not in page and 'class="sign-table"' not in page
     assert f"번호 {model_id[:6]}" in summary
     assert "삭제한 모델" in summary and "4장" in summary
     assert "모델 번호와 삭제 시각을 대조" in page and "자동 합격 기준과 예외 허용" not in page
@@ -88,6 +89,7 @@ def test_retained_model_does_not_recount_removed_photos(server, record, count): 
     html, workbook, sheets = files(api, api.post(prefix + f"/models/{model_id}/reports"))
     page = cover_part(html)
     assert f'k-label">평가 사진</p><p class="k-value">{count}' in page
+    assert 'class="sign-table"' not in page and "성명·서명·일자" not in sheets
     assert "검증 미측정" in page and "시험 12장" in page
     assert "불량 종류별 집계" not in workbook and "사진별 결과" not in workbook
     assert "삭제한 모델" in sheets and "사진별 판정" in sheets
@@ -100,7 +102,8 @@ def test_retained_model_does_not_recount_removed_photos(server, record, count): 
         assert 'k-label">놓친 불량</p><p class="k-value">미측정' in page
 
 
-def test_deleted_category_model_keeps_class_counts_instead_of_defect_verdicts(server):  # noqa: F811
+def test_deleted_category_model_keeps_class_counts_instead_of_defect_verdicts(server, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
     api, project, prefix = context(server)
     model_id = uuid.uuid4().hex
     with store.transaction(project) as state:
@@ -121,17 +124,20 @@ def test_deleted_category_model_keeps_class_counts_instead_of_defect_verdicts(se
         assert phrase not in html + sheets + workbook
 
 
-def test_inspection_report_first_page_counts_corrections(server):  # noqa: F811
+def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  # noqa: F811
+    # The arithmetic of the page. Which passes may still leave is asked in test_one_verdict_at_every_exit.py; the
+    # records written here by hand name a model the project does not have.
+    monkeypatch.setattr(inspection, "handout_stops", lambda *_: {})
     api, project, prefix = context(server)
     run_id, model_id = uuid.uuid4().hex, uuid.uuid4().hex
     root = inspection.home(project) / run_id
     root.mkdir(parents=True)
     policy = {"normalLabel": "정상", "reviewThreshold": .4, "automaticPassSuspended": False,
-              "passCriterion": {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"defects": 31, "missed": 0}}}
+              "passCriterion": {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"split": "test", "defects": 31, "missed": 0}}}
     with inspection.connection(root) as db:
         db.execute("create table run(spec text)")
         db.execute("insert into run values(?)", (json.dumps(dict(modelId=model_id, policy=policy,
-                                                                createdAt="2026-12-02T00:30:00+00:00")),))
+                                                                mode="verdict", createdAt="2026-12-02T00:30:00+00:00")),))
         db.execute("create table photos(id integer primary key,name text,result text,decision text,reviewer text,reviewedAt text)")
         db.execute("insert into photos values(1,'a.png',?,'OK','process-token','2026-12-02T01:00:00Z')",
                    (json.dumps(dict(verdict="REVIEW", prediction="defect")),))
@@ -141,6 +147,9 @@ def test_inspection_report_first_page_counts_corrections(server):  # noqa: F811
                    (json.dumps(dict(verdict="OK", prediction="normal")),))
         db.execute("insert into photos values(4,'d.png',?,null,null,null)",
                    (json.dumps(dict(verdict="REVIEW", prediction="defect")),))
+        db.execute("create table decisions(pid integer,revision integer,event text,previous text,decision text,actor text,at text)")
+        db.execute("insert into decisions values(1,1,'decision',null,'OK','process-token','2026-12-02T01:00:00Z')")
+        db.execute("insert into decisions values(2,1,'decision',null,'NG','검토자','2026-12-02T02:00:00Z')")
     (root / "2").write_bytes(png())
     book = ledger()
     ref = book.submit(dict(workspace_id="local", project_id=project["id"], actor_id="test", mode="local"),
@@ -149,14 +158,23 @@ def test_inspection_report_first_page_counts_corrections(server):  # noqa: F811
     html, workbook, sheets = files(api, api.post(prefix + f"/inspections/{run_id}/reports"))
     page = cover_part(html)
     kpi = dict(re.findall(r'k-label">([^<]+)</p><p class="k-value">([^<]+)</p>', page))
-    assert kpi == {"놓친 불량 정정": "1장", "재검률": "50.0%", "과검출 정정": "0장", "확인 없이 자동 합격": "1장"}
-    assert "자동 판정 재검 2장 / 처리 4장 · 재검 대기 1장" in page
-    assert "자동 판정 재검 2장 / 처리 4장 · 재검 대기 1장" in sheets
+    assert kpi == {"놓친 불량 정정": "1장", "재검률": "50.0%", "모델 판단과 다르게 합격": "0장", "확인 없이 자동 합격": "1장"}
+    assert "자동 판정 재검 2장 / 처리 4장 · 확인 대기 1장" in page
+    assert "자동 판정 재검 2장 / 처리 4장 · 확인 대기 1장" in sheets
+    # The photo a person settled still counts as sent to review, and no longer as waiting.
+    text = re.sub(r"(<[^>]+>\s*)+", "|", html)
+    assert "|처음 재검|2|확인 대기|1|" in text and "현재 재검" not in text
+    # The live count is kept in SQL beside the settle paths; it must stay the report's 확인 대기.
+    assert inspection.status(root, project=project)["reviewCount"] == 1
+    with inspection.connection(root) as db:
+        db.execute("update photos set result=? where id=4", (json.dumps(dict(verdict="NG")),))
+        db.commit()
+    assert inspection.status(root, project=project, detail=True)["uncheckedRejects"] == dict(first=4, count=1)
     assert "미처리 1장" not in page
     assert f"번호 {model_id[:6]}" in page and f"번호 {model_id[:6]}" in sheets
     assert "None" not in page
     assert "각 사진을 판정할 당시의 설정" in page and "끝까지 적용" not in page
-    assert "확정 대기" in html and "확정 대기" in sheets
+    assert "확인 대기" in html and "확인 대기" in sheets
     assert "해당 기록이 없습니다." in html
     assert "2026-12-02" in page and "~" in page
     assert "허용 — 모델이 양품으로 본 사진을" in page and "저장 평가 기준 충족" in page
@@ -193,7 +211,7 @@ def test_stopped_inspection_reports_review_among_processed_photos(server, proces
     page = cover_part(html)
     assert f'k-label">재검률</p><p class="k-value">{rate}</p>' in page
     assert "재검률" in sheets and rate in sheets
-    for words in (f"자동 판정 재검 {processed}장 / 처리 {processed}장", f"재검 대기 {processed}장",
+    for words in (f"자동 판정 재검 {processed}장 / 처리 {processed}장", f"확인 대기 {processed}장",
                   f"미처리 {3 - processed}장", "다시 검사하십시오"):
         assert words in page and words in sheets, words
     assert f"<td>미처리</td><td>미처리</td><td>{3 - processed}</td>" in html
@@ -208,7 +226,8 @@ def test_report_percent_does_not_round_nonzero_risk_to_none():
     assert rc.percent(0, 0) == "미측정"
 
 
-def test_inspection_cover_names_the_run_in_the_readers_time_zone(server):  # noqa: F811
+def test_inspection_cover_names_the_run_in_the_site_time_zone(server, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
     """The saved run name carries the server's local time. On the signed page it must not disagree with the period."""
     api, project, prefix = context(server)
     run_id, model_id = uuid.uuid4().hex, uuid.uuid4().hex
@@ -241,7 +260,8 @@ def test_inspection_cover_names_the_run_in_the_readers_time_zone(server):  # noq
     assert sheets.count("빠른 분류 · 2026-12-02 08:14") >= 2
     revisions = set()
     for zone, when in (("Asia/Seoul", "2026-12-02 08:14"), ("UTC", "2026-12-01 23:14")):
-        headers = {"X-Modu-Timezone": zone}
+        monkeypatch.setenv("MV_TIMEZONE", zone)
+        headers = {"X-Modu-Timezone": "Europe/Berlin"}
         detail = api.get(prefix + f"/inspections/{run_id}", headers=headers).json()
         listed, = api.get(prefix + "/inspections", headers=headers).json()["items"]
         assert detail["modelDisplayName"] == listed["modelDisplayName"] == "빠른 분류 · " + when
@@ -255,6 +275,7 @@ def test_inspection_cover_names_the_run_in_the_readers_time_zone(server):  # noq
 
 
 def test_inspection_model_rename_keeps_both_names_and_pending_receipt_time(monkeypatch):
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
     trained = datetime(2026, 12, 1, 23, 14, tzinfo=timezone.utc)
     old = "빠른 분류 · " + display_names.local_timestamp(trained)
     saved = dict(modelDisplayName=old, policy=None)
@@ -271,6 +292,7 @@ def test_inspection_model_rename_keeps_both_names_and_pending_receipt_time(monke
     rows = dict(info.rows)
     assert rows["모델"] == localized and rows["현재 모델 이름"] == "새 이름"
     assert rows["모델 번호"] == "abcdef" and rows["모델 생성 시각"] == "2026-12-02 08:14"
+    assert rows["시각 표시 시간대"] == "Asia/Seoul"
 
 
 def test_chart_svg_escapes_labels_and_keeps_axis_for_empty_data():
@@ -283,7 +305,7 @@ def test_chart_svg_escapes_labels_and_keeps_axis_for_empty_data():
 
 
 def test_evidence_chart_marks_the_requirement_and_shows_misses():
-    chart = rc.evidence_chart({"minimumDefects": 30, "facts": {"defects": 15, "missed": 1}},
+    chart = rc.evidence_chart({"minimumDefects": 30, "facts": {"split": "test", "defects": 15, "missed": 1}},
                               {"independentDefects": 50, "independentMisses": 0, "additionalZeroMissDefectsNeeded": 47})
     svg = rc.chart_svg(chart, 2)
     assert chart.percent_axis and svg.count('class="mark"') == 2
@@ -318,7 +340,7 @@ def test_evidence_chart_keeps_the_actual_minimum_after_it_is_met():
         minimum = misses + needed(misses, misses, target)
         evidence = dict(independentDefects=defects, independentMisses=misses, missRateTarget=target,
                         additionalZeroMissDefectsNeeded=needed(misses, defects, target))
-        chart = rc.evidence_chart(dict(minimumDefects=30, facts=dict(defects=79, missed=0)), evidence)
+        chart = rc.evidence_chart(dict(minimumDefects=30, facts=dict(split="test", defects=79, missed=0)), evidence)
         assert minimum < defects and chart.bars[1].scale == minimum
         svg = rc.chart_svg(chart, 1)
         assert f"194 / {minimum}개" in svg
@@ -329,8 +351,8 @@ def test_evidence_chart_keeps_the_actual_minimum_after_it_is_met():
 
 @pytest.mark.parametrize(("task", "expected"), [
     ("classification", ("양품 확신도 100% 이상", "불량 확신도 60% 이상")),
-    ("detection", ("박스", "40% 미만", "60% 이상")),
-    ("segmentation", ("영역", "40% 미만", "60% 이상")),
+    ("detection", ("박스", "40% 미만", "60% 이상", "그 사이는 재검")),
+    ("segmentation", ("영역", "40% 미만", "60% 이상", "그 사이는 재검")),
 ])
 def test_signed_and_detailed_policy_use_named_cutoffs_and_units(task, expected):
     from backend.api.v2.report_tables import policy_rows
@@ -370,10 +392,10 @@ def test_trial_chart_names_the_evaluation_split(named, monkeypatch, split, selec
     monkeypatch.setattr(tables, "model_reference", display_names.model_reference)
     monkeypatch.setattr(tables.store, "metadata", lambda _: ({}, None))
     report = tables.make_model(None, dict(PROJECT, task="detection"), "m1", datetime.now(timezone.utc))
-    caption = f"{label} 사진의 정답별 판정 · 시험 검사"
+    caption = f"{label} 사진의 정답별 판정 · 비운영 검사"
     assert caption in rc.html(report.cover)
     assert any(row[0].startswith(caption) for row in report.cover.rows())
-    assert "시험 검사 결과" in report[-1].columns
+    assert "비운영 검사 결과" in report[-1].columns
     assert "운영 판정" not in report[-1].columns
 
 
@@ -438,7 +460,7 @@ def test_partial_box_counts_are_unmeasured_on_cover_and_spreadsheet(named, monke
     assert "박스 수 한도" in rc.html(report.cover)
     kpi = {k.label: k.value for k in report.cover.kpis}
     assert kpi["놓친 불량"] == kpi["과검출"] == "미측정"
-    assert kpi["재검률"] == "100.0%"
+    assert kpi["평가 재검률"] == "100.0%"
     assert "놓친 불량 (합격) 0장" not in str(report.cover.rows())
     assert "놓친 불량 (합격)" in str(rc.verdict_bar("불량 사진", ["OK", "REVIEW"], True, limited=True))
     info = dict(report[0].rows)
@@ -486,7 +508,7 @@ def test_previous_region_never_becomes_a_green_zero_or_the_current_headline(name
                          dict(defective=False, verdict="REVIEW", verdictAtThreshold="OK")], policy=policy,
                         evidence={"independentDefects": 0, "independentMisses": 0, "missRateTarget": .05})
     page, summary = rc.html(cover), dict(cover.rows())
-    for label in ("놓친 불량", "재검률", "과검출", "평가 사진"):
+    for label in ("놓친 불량", "평가 재검률", "과검출", "평가 사진"):
         assert f"이전 영역 · {label}" in page and f"이전 영역 · {label}" in summary
         assert label not in summary
     assert cover.kpis[0].value == "0장" and cover.kpis[0].tone == "muted"
@@ -536,12 +558,12 @@ def test_spreadsheet_distinguishes_saved_cutoff_from_missing_pass_evidence(named
 def test_model_cover_counts_missed_defects_and_never_claims_pass_when_held(named):
     rows = ([dict(defective=True, verdict="OK")] * 2 + [dict(defective=True, verdict="NG")] * 8
             + [dict(defective=False, verdict="OK")] * 9 + [dict(defective=False, verdict="REVIEW")])
-    criterion = {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"defects": 40, "missed": 0}}
+    criterion = {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"split": "test", "defects": 40, "missed": 0}}
     cover = model_cover(rows, policy={"automaticPassSuspended": True, "passCriterion": criterion},
                         evidence={"status": "open"})
     kpi = {k.label: k for k in cover.kpis}
     assert kpi["놓친 불량"].value == "2장" and kpi["놓친 불량"].tone == "fail"
-    assert kpi["재검률"].value == "5.0%"
+    assert kpi["평가 재검률"].value == "5.0%"
     assert cover.basis_status.startswith("보류")
     page = rc.html(cover)
     assert "놓친 불량 (합격)" in page and "불량 사진: " in page
@@ -556,6 +578,36 @@ def test_model_cover_counts_missed_defects_and_never_claims_pass_when_held(named
     assert any("불량을 놓치는 비율 목표 5%" in value for _, value in opened.basis)
     unknown = model_cover(rows, known=False)
     assert {k.label: k.value for k in unknown.kpis}["놓친 불량"] == "미측정"
+
+
+@pytest.mark.parametrize(("reason", "remedy", "opens"), [
+    ("more_than_two_labels", None, "사진을 늘려도 자동 합격은 열리지 않습니다."),
+    ("trained_from_nothing", "fast_classifier", "‘빠른 분류’ 모델로 다시 학습하십시오."),
+    ("model_without_pass_cutoff", "fast_classifier", "‘빠른 분류’ 모델로 다시 학습하십시오."),
+])
+@pytest.mark.parametrize("installed", [True, False], ids=["file installed", "no file"])
+def test_a_model_that_never_derives_a_cutoff_gets_its_reason_and_no_needed_number(
+        named, monkeypatch, reason, remedy, opens, installed):
+    from backend.api.v2 import training_options
+    monkeypatch.setattr(training_options, "available", lambda model: installed)
+    if remedy and not installed:  # as the result page: the advice cannot be followed before an administrator acts
+        opens = f"{opens} {rc.FILE_FIRST}"
+    rows = [dict(defective=True, verdict="NG")] * 6 + [dict(defective=False, verdict="REVIEW")] * 6
+    criterion = {"rule": "held", "minimumDefects": 30, "facts": {"defects": 6, "missed": 0}}
+    evidence = {"status": "held", "independentDefects": 6, "independentMisses": 0, "missRateTarget": .05}
+    policy = {"automaticPassSuspended": True, "passCriterion": criterion}
+    cover = model_cover(rows, policy=policy, evidence=dict(evidence, reason=reason, remedy=remedy))
+    why = dict(cover.basis)["보류 사유"]
+    assert why.startswith(rc.HELD_REASONS[reason]) and why.endswith(opens)
+    page = rc.html(cover)
+    assert "30장" not in page and "충족 정도" not in page and "현장 확인" not in dict(cover.basis)
+    assert page.count('<svg class="chart"') == 1
+    # Before the designation the same reason stands beside the one that ends with it.
+    waiting = model_cover(rows, policy=policy, evidence=dict(evidence, reason=reason, remedy=remedy), active=False)
+    assert dict(waiting.basis)["보류 사유"].startswith("운영 모델이 아닙니다.") and dict(waiting.basis)["보류 사유"].endswith(opens)
+    # A model whose evidence can still open the pass keeps the number and the figure.
+    counted = rc.html(model_cover(rows, policy=policy, evidence=dict(evidence, reason="miss_bound_exceeded")))
+    assert "기준: 최소 30장" in counted and "충족 정도" in counted
 
 
 @pytest.mark.parametrize("bound,expected", [
@@ -676,36 +728,82 @@ def test_original_geometry_with_corrected_labels_leads_with_the_reassessment(nam
 def test_current_photo_edits_and_original_scores_remain_distinct_in_model_exports(named, monkeypatch, tmp_path):
     import csv
     from datetime import datetime, timezone
-    from backend.api.v2 import model_manifests, photo_pages, report_files, report_tables as tables
+    from backend.api.v2 import model_manifests, report_files, report_tables as tables
+    from backend.tests.evaluation_record import project_with_model, with_compared_inputs
 
+    project = dict(project_with_model(tmp_path / "project", "m1", "classification"), name=PROJECT["name"])
+    photo = dict(file="a.png", name="a.png", label="양품", split="test", width=64, height=64, added_at=1000., revision=1,
+                 sha256=hashlib.sha256(png()).hexdigest())
+    store.photo_path(project, photo).parent.mkdir(parents=True, exist_ok=True)
+    store.photo_path(project, photo).write_bytes(png())
+    with store.transaction(project) as state:
+        state["photos"]["p"] = photo
+        state["jobs"]["m1"]["manifestDigest"] = digest = model_manifests.freeze(project, state, {})
+    with_compared_inputs(project, "m1")
     rows = [dict(name="a.png", truth="양품", defective=False, verdict="REVIEW", verdictAtThreshold="OK")]
     result = dict(split="test", total=1, stale=False, evaluationFacts=dict(split="test", total=1, defects=1, missed=0))
-    entry = dict(manifestDigest="training")
+    entry = dict(manifestDigest=digest)
     policy = dict(regionEvaluation=dict(evaluated=1, originalTotal=1, missed=1),
                   regionHold="inspection_region_missed", automaticPassSuspended=True)
-    project = dict(PROJECT, project_dir=str(tmp_path))
     monkeypatch.setattr(tables, "model_rows", lambda *a: (result, {}, entry, policy, rows, True))
     monkeypatch.setattr(tables, "report_person", lambda _: lambda actor: actor)
     monkeypatch.setattr(tables, "display_zone", lambda _: timezone.utc)
     monkeypatch.setattr(tables, "model_reference", display_names.model_reference)
-    monkeypatch.setattr(tables.store, "metadata", lambda _: ({}, None))
-    monkeypatch.setattr(model_manifests, "read", lambda *_: {"state": {"photos": {"p": {"label": "양품"}}}})
-    from contextlib import nullcontext
-    monkeypatch.setattr(photo_pages, "connection", lambda _: nullcontext(None))
 
-    for label, changes in (("양품", "없음"), ("불량", "있음")):
-        monkeypatch.setattr(photo_pages, "records", lambda *a: {"p": {"label": label}})
+    def exported():
         report = tables.make_model(None, project, "m1", datetime.now(timezone.utc))
-        info = dict(report[0].rows)
-        assert info["데이터 변경"] == changes
-        assert info["판정 집계 범위"] == "학습 당시 이름표"
-        assert info["재평가 · 놓친 불량"] == 1
-        assert "위치 수" not in " ".join(report[-1].columns)
-        assert len(report[-1].columns) == len(report[-1].rows[0]) == 5
-        assert report[-1].columns[1] == "학습 당시 정답"
         csv_path = tmp_path / "evaluation.csv"
         report_files.write_evaluation_csv(csv_path, report)
         with csv_path.open(encoding="utf-8-sig") as stream:
             record, = csv.DictReader(stream)
-        assert record["판정 집계 범위"] == "학습 당시 이름표"
-        assert record["놓친 불량"] == "0" and record["재평가 · 놓친 불량"] == "1"
+        return report, dict(report[0].rows), record
+
+    report, info, record = exported()
+    assert info["데이터 변경"] == "없음"
+    assert info["판정 집계 범위"] == "학습 당시 이름표"
+    assert info["재평가 · 놓친 불량"] == 1
+    assert "위치 수" not in " ".join(report[-1].columns)
+    assert len(report[-1].columns) == len(report[-1].rows[0]) == 5
+    assert report[-1].columns[1] == "학습 당시 정답"
+    assert record["판정 집계 범위"] == "학습 당시 이름표"
+    assert record["놓친 불량"] == "0" and record["재평가 · 놓친 불량"] == "1"
+    assert "다시 평가 필요" not in record
+
+    with store.transaction(project) as state:
+        state["photos"]["p"].update(label="불량", revision=2)
+    report, info, record = exported()
+    reason = "평가한 뒤 사진 1장의 이름표가 바뀌었습니다."
+    assert info["데이터 변경"] == "있음" and info["다시 평가 필요"].startswith(reason)
+    assert info["놓친 불량"] == info["과검출"] == info["재검"] == "다시 평가 필요"
+    assert record["놓친 불량"] == "다시 평가 필요" and record["다시 평가 필요"] == info["다시 평가 필요"]
+    assert report[-1].name == "이전 평가 기록 · 현재 검사 성능 아님"   # The original scores, with their date.
+    then = dict(report[-1].rows)
+    assert (then["평가 사진"], then["불량 사진"], then["놓친 불량"], then["사용 제한"]) == (1, 1, 0, reason)
+
+
+def test_held_passes_opposing_passes_and_trial_signature():
+    def page(trial, *rows):
+        return rc.inspection_cover(
+            project=PROJECT, spec=dict(modelId="m1", trial=trial), entry={}, photos=list(rows), reviewers=[],
+            started="", ended="", generated="", document="", person=str, zone=None, current={}, title="검사 보고서")
+
+    held = dict(id=1, processed=True, first="REVIEW", automatic="OK", final="NG", override="NG", heldMiss=True)
+    opposing = dict(id=7, processed=True, first="NG", automatic="NG", final="OK", override="OK")
+    returned = dict(id=8, processed=True, first="OK", automatic="OK", final="REVIEW", override=None)
+    report = page(False, held, opposing)
+    for text in (rc.html(report), str(report.rows())):
+        assert "모델 판단대로였다면 놓쳤을 불량 1장" in text and "자동 합격 없음" in text
+        assert "모델 판단과 다르게 합격" in text and "사진 번호 7" in text and "과검출 정정" not in text
+    initial, changes = report.charts
+    assert initial.bars[0].segments[:2] == [("합격", 0, "pass"), ("재검", 1, "review")]
+    assert ("불합격 → 합격", "muted") in changes.legend
+    assert ("재검 → 불합격", "fail") in changes.legend
+    sampled = page(False, held, dict(opposing, first="REVIEW"))
+    assert sampled.kpis[2].value == "1장"  # still against the model, but routed to review
+    assert {bar.label: bar.segments[0][1] for bar in sampled.charts[1].bars} == {
+        "확인 후 유지": 0, "불합격 → 합격": 0, "재검 → 합격": 1, "재검 → 불합격": 1, "확인 대기": 0, "확인 없이 합격": 0}
+    older = page(False, held, returned)
+    assert older.kpis[0].value == "0장" and "놓쳤을 불량 1장" in rc.html(older)
+    trial = page(True, held)
+    for text in (rc.html(trial), str(trial.rows())):
+        assert "서명" not in text and "확인 및 승인" not in text

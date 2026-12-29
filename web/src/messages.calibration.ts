@@ -1,11 +1,14 @@
 /**
- * 첫날 기준 맞춤: 사람이 확인한 현장 사진으로 불합격·합격 기준을 다시 맞추는 곳과, 자동 불합격 중지 알림.
+ * 첫날 기준 맞춤: 사람이 확인한 현장 사진으로 불합격 기준과 판정 기준을 다시 맞추는 곳과, 자동 불합격 중지 알림.
  * 서버: backend/api/v2/calibration.py. 용어는 messages.ts의 용어집을 따른다
  * (재검, 합격 후보, 불합격, 운영 모델, 확신도, 과검출, 놓친 불량).
  */
 import { percentText } from './domain/scoreAxis';
+import { ruleLimit, thresholdPercent as cutoff } from './domain/thresholdText';
 import { formatStampSeconds } from './domain/format';
 import type { RejectSafety } from './api/generated';
+
+export { cutoff };
 
 const ko = (n: number) => Math.round(n).toLocaleString('ko-KR');
 export const evaluationName = (split?: string | null) =>
@@ -17,8 +20,8 @@ export const pct = (v: number | null | undefined) =>
     : v > 0 && v < 0.0005
       ? '0.1% 미만'
       : `${Number(percentText(v, 1)).toLocaleString('ko-KR', { maximumFractionDigits: 6 })}%`;
-/** 기준값은 백분율 소수 둘째 자리까지 쓰되, 1 미만이 100%로 반올림되면 자릿수를 늘린다. */
-export const cutoff = (v: number) =>
+/** 판정이 엇갈린 사진의 원점수는 같은 자릿수로 대조한다. */
+const predictionScore = (v: number) =>
   `${v === 1 || v === 0 ? (v * 100).toFixed(2) : percentText(v, 2)}%`;
 
 /** 재검 이유 code → 문장 (messages.routing.ts의 재검 이유에 더한다). */
@@ -30,7 +33,8 @@ export const calibrationReasons: Record<string, string> = {
 function rejectBound(lower: number | null | undefined, limit: number) {
   if (lower == null || !Number.isFinite(lower)) return '하한 계산 불가';
   // 반올림한 하한과 중지 기준이 같아 보여도 실제 초과 여부는 구별한다.
-  if (lower > limit && pct(lower) === pct(limit)) return `하한 ${pct(limit)} 초과`;
+  if (lower > limit && pct(lower) === pct(limit))
+    return `하한 ${ruleLimit(limit, '이하', true)}% 초과`;
   return `하한 ${pct(lower)}`;
 }
 
@@ -46,12 +50,12 @@ export const calibration = {
     '운영 모델이 없습니다. 검증을 마친 모델을 지정하고 현장 사진의 판정을 확인하면 기준을 맞출 수 있습니다.',
   unavailable: {
     unsupported_task: '첫날 기준 맞춤은 양품/불량 분류 모델에서만 씁니다.',
-    no_pass_gate: '현재 정상 이름표에 적용할 수 있는 합격 기준이 없습니다.',
+    no_pass_gate: '현재 양품 이름표에 적용할 수 있는 판정 기준이 없습니다.',
     not_designated: '운영 모델만 기준을 맞춥니다.',
   } as Record<string, string>,
   checkNormal:
-    '정상 이름표와 학습 결과를 확인하십시오. 합격 기준을 정할 수 없었다면 사진과 이름표를 보강해 다시 학습하십시오.',
-  askNormal: '품질 담당자에게 정상 이름표와 학습 결과 확인을 요청하십시오.',
+    '양품 이름표와 학습 결과를 확인하십시오. 판정 기준을 정할 수 없었다면 사진과 이름표를 보강해 다시 학습하십시오.',
+  askNormal: '품질 담당자에게 양품 이름표와 학습 결과 확인을 요청하십시오.',
   resultLink: '모델 결과 확인',
   modelLine: (name: string) => `운영 모델: ${name}`,
   /** 진행 */
@@ -72,9 +76,9 @@ export const calibration = {
     `두 사람 확인에서 마지막 판정에 동의한 기록이 없는 사진 ${ko(photos)}장은 위 집계와 기준 맞춤에서 제외했습니다.`,
   conflictTitle: '같은 사진에서 마지막 판정을 확인할 수 없습니다.',
   conflictBody: (inspect: boolean) =>
-    '확정 시각이 같거나 확정 기록이 불완전해 어느 판정과 예측을 쓸지 알 수 없습니다. 해당 사진은 집계에서 제외했으며 기준을 적용할 수 없습니다. ' +
+    '확정 시각이 같거나, 확정 기록이 불완전하거나, 검사 당시의 검사 영역 기록을 읽을 수 없어 어느 판정과 예측을 쓸지 알 수 없습니다. 해당 사진은 집계에서 제외했으며 기준을 적용할 수 없습니다. ' +
     (inspect
-      ? '검사 기록을 확인해 잘못된 확정은 되돌린 뒤 다시 판정하십시오.'
+      ? '검사 기록을 확인해 잘못된 확정은 되돌린 뒤 다시 판정하십시오. 검사 영역 기록을 읽을 수 없는 사진은 다시 검사해 확정하십시오.'
       : '판정을 확정할 수 있는 담당자에게 확인을 요청하십시오.'),
   conflictCount: (photos: number, shown: number) =>
     photos > shown
@@ -83,8 +87,8 @@ export const calibration = {
   conflictVerdict: (verdict: 'OK' | 'NG', at: string | null) =>
     `${verdict === 'OK' ? '합격' : '불합격'} 확정 · ${at ?? '시각 확인 불가'}`,
   conflictPrediction: (name: string, score: number, scores: number[]) => {
-    const shown = cutoff(score);
-    const same = scores.some((other) => other !== score && cutoff(other) === shown);
+    const shown = predictionScore(score);
+    const same = scores.some((other) => other !== score && predictionScore(other) === shown);
     return `모델 예측 ‘${name}’ · 확신도 ${shown}${same ? ` (원점수 ${score})` : ''}`;
   },
   conflictMissingName: '사진 이름 기록 없음',
@@ -108,14 +112,14 @@ export const calibration = {
   colItem: '항목',
   colCurrent: '지금',
   colProposed: '맞춘 기준',
-  passCutoff: '합격 후보 기준(양품 확신도)',
+  passCutoff: '판정 기준(양품 확신도)',
   rejectCutoff: '불합격 기준(불량 확신도)',
   automaticReject: '자동 불합격',
   automaticOn: '사용',
   automaticOff: '중지 · 모두 재검',
   /** 저장된 기준은 '함'이지만 불합격 표본 확인이 멈춘 동안 */
   automaticSuspended: '중지 · 표본 확인 결과에 따라 모두 재검',
-  trainingCutoff: (v: string) => `학습 때 정한 합격 후보 기준: ${v}`,
+  trainingCutoff: (v: string) => `학습 때 정한 판정 기준 ${v}`,
   /** 전후 비교 */
   compareTitle: '확인한 현장 사진에서 바뀌는 것',
   compareCaption: (photos: number) =>
@@ -127,9 +131,12 @@ export const calibration = {
   sampleRate: (percent: number) =>
     `자동 판정 후보 중 ${percent}%를 표본으로 뽑아 확인합니다. 양품과 불량 비율이 달라지면 예상량도 달라집니다.`,
   sampleAll: '표본 확인 비율이 100%이므로 자동 판정 후보도 모두 사람이 확인합니다.',
+  /** 맞춘 기준 열의 수치에는 95% 범위를 두지 않는다. 그 까닭 */
+  fittedOnSamePhotos: '같은 사진으로 맞춘 값입니다. 실제 운영에서는 이보다 나쁠 수 있습니다.',
   fitLimit:
     '같은 사진으로 불합격 기준을 정하고 양품 비율을 계산했습니다. 이번에 목표를 충족해도 다음 묶음에서는 목표를 넘을 수 있습니다. 불합격 표본을 계속 확인하십시오.',
-  rowRejectPurity: (limit: number) => `자동 불합격 후보 중 양품 비율 (목표 ${pct(limit)} 이하)`,
+  rowRejectPurity: (limit: number) =>
+    `자동 불합격 후보 중 양품 비율 (목표 ${ruleLimit(limit, '이하', true)}% 이하)`,
   rowGoodShare: '전체 양품 중 자동 불합격 후보 비율',
   rowGoodRejected: '확인 없이 불합격되는 양품 (예상)',
   rowDefectCandidates: '합격 후보가 되는 불량',
@@ -158,10 +165,10 @@ export const calibration = {
   /** 규칙 */
   rulesTitle: '맞추는 규칙',
   rules: (limit: number, minimum: number, flagged: number) => [
-    `불합격 기준: 표본 확인 전 불합격 후보 가운데 양품이 ${pct(limit)} 이하가 되는 가장 낮은 값을 고릅니다(50%부터). 그런 값이 없으면 자동 불합격을 중지하고 불합격 판정을 모두 재검으로 보냅니다. 모델이 불량으로 본 사진 중 확신도 50% 이상인 사진을 ${ko(flagged)}장 이상 확인해야 바꿉니다.`,
-    '합격 후보 기준: 낮추지 않습니다. 확인한 불량이 합격 후보가 되면 그 불량보다 높게만 올립니다.',
-    '자동 합격: 기준 맞춤으로 열리지 않습니다. 놓친 불량 없이 확정한 불량 묶음이 쌓여야 열리는 기존 근거 규칙을 그대로 따르며, 합격 후보 기준을 올리면 그 근거는 새 기준으로 다시 모읍니다.',
-    `확인한 현장 사진이 ${ko(minimum)}장 이상일 때만 제안합니다. 학습·평가에 쓴 사진, 시험 검사, 이전 판정을 이어받은 사진은 세지 않습니다.`,
+    `불합격 기준: 표본 확인 전 불합격 후보 가운데 양품이 ${ruleLimit(limit, '이하', true)}% 이하가 되는 가장 낮은 값을 고릅니다(50%부터). 그런 값이 없으면 자동 불합격을 중지하고 불합격 판정을 모두 재검으로 보냅니다. 모델이 불량으로 본 사진 중 확신도 50% 이상인 사진을 ${ko(flagged)}장 이상 확인해야 바꿉니다.`,
+    '판정 기준은 낮추지 않습니다. 합격 후보가 된 불량의 양품 확신도보다 높게만 올립니다.',
+    '자동 합격: 기준 맞춤으로 열리지 않습니다. 놓친 불량 없이 확정한 불량 부품이 쌓여야 열리는 기존 근거 규칙을 그대로 따르며, 판정 기준을 올리면 그 근거는 새 기준으로 다시 모읍니다.',
+    `확인한 현장 사진이 ${ko(minimum)}장 이상일 때만 제안합니다. 학습·평가에 쓴 사진, 비운영 검사, 이전 판정을 이어받은 사진은 세지 않습니다.`,
   ],
   /** 이유 */
   rejectReason: {
@@ -174,8 +181,8 @@ export const calibration = {
   noConfirmedDefects:
     '확인한 불량 사진이 없어 합격 후보가 되는 불량을 측정할 수 없습니다. 불량 사진의 확인 결과가 필요합니다.',
   passReason: {
-    no_defect_passes: '합격 후보가 된 불량이 없어 합격 후보 기준은 그대로 둡니다.',
-    raised_above_defect: '합격 후보가 된 불량보다 높게 합격 후보 기준을 올립니다.',
+    no_defect_passes: '합격 후보가 된 불량이 없어 판정 기준은 그대로 둡니다.',
+    raised_above_defect: '합격 후보가 된 불량보다 높게 판정 기준을 올립니다.',
     defect_at_full_confidence:
       '확신도 100%로 양품이라고 본 불량이 있어 기준으로는 막을 수 없습니다. 모델을 다시 학습해야 합니다.',
   } as Record<string, string>,
@@ -185,7 +192,7 @@ export const calibration = {
     review_share: (share: string, limit: string) =>
       `자동 합격을 허용해도 표본을 제외한 재검 비율이 ${share}로 권고 기준 ${limit}를 넘습니다. 확인한 현장 사진을 학습에 추가해 재검 비율을 낮출 수 있는지 검토할 필요가 있습니다.`,
     defect_pass_blocked: () =>
-      '합격 후보 기준을 올려도 막을 수 없는 불량이 있습니다. 확인한 현장 사진을 더해 모델을 다시 학습해야 합니다.',
+      '판정 기준을 올려도 막을 수 없는 불량이 있습니다. 확인한 현장 사진을 더해 모델을 다시 학습해야 합니다.',
   } as Record<string, (share: string, limit: string) => string>,
   retrainLink: '현장에서 배운 것으로 다시 학습',
   askRetrain: '품질 담당자에게 위 내용을 전달해 재학습 검토를 요청하십시오.',
@@ -226,11 +233,11 @@ export const calibration = {
       ? `확인 사진 ${ko(photos)}장 · 불합격 후보인 양품(표본 확인 전) ${ko(before)}장 → ${ko(after)}장`
       : '',
   settingText: (passCut: number, rejectCut: number, automatic: boolean) =>
-    `합격 후보 ${cutoff(passCut)} · ${automatic ? '불합격 ' + cutoff(rejectCut) : '자동 불합격 중지'}`,
+    `판정 기준 ${cutoff(passCut)} · ${automatic ? '불합격 기준 ' + cutoff(rejectCut) : '자동 불합격 중지'}`,
   /** 자동 불합격 안전 장치 */
   safetyTitle: '불합격 표본 확인',
   safetyLead: (limit: number) =>
-    `불합격 후보 중 표본으로 뽑힌 사진을 사람이 확인합니다. 확인 비율이 100%이면 모두 확인합니다. 표본에서 양품으로 확인된 비율의 한쪽 95% 하한이 ${pct(limit)}를 넘으면 이 모델의 자동 불합격을 중지하고, 기준을 다시 맞출 때까지 불합격 판정을 모두 재검으로 보냅니다.`,
+    `불합격 후보 중 표본으로 뽑힌 사진을 사람이 확인합니다. 확인 비율이 100%이면 모두 확인합니다. 표본에서 양품으로 확인된 비율의 한쪽 95% 하한이 ${ruleLimit(limit, '초과', true)}%를 넘으면 이 모델의 자동 불합격을 중지하고, 기준을 다시 맞출 때까지 불합격 판정을 모두 재검으로 보냅니다.`,
   safetyLine: ({
     since,
     samples,
@@ -273,11 +280,13 @@ export const calibration = {
         : '불합격 표본에서 양품 비율이 중지 기준을 넘었습니다.';
     return why + ' 이 모델의 불합격 판정은 기준을 다시 맞출 때까지 모두 재검으로 갑니다.';
   },
-  noticeModel: (active: boolean, model: string) =>
-    active ? `자동 불합격 중지 · 운영 ${model}` : `자동 불합격 중지 · ${model} (운영 모델 아님)`,
+  noticeModel: (active: boolean, model: string, detail = false) =>
+    (detail ? '' : '자동 불합격 중지 · ') +
+    (active ? `운영 ${model}` : `${model} (운영 모델 아님)`),
   noticeView: '기준 맞춤 보기',
   noticeLoading: '자동 불합격 중지 여부를 확인하는 중입니다.',
-  noticeUnknown: (model: string) => `자동 불합격 중지 · 운영 모델 여부 미확인 · ${model}`,
+  noticeUnknown: (model: string, detail = false) =>
+    (detail ? '' : '자동 불합격 중지 · ') + `운영 모델 여부 미확인 · ${model}`,
   noticeFailed: '자동 불합격 중지 여부를 확인하지 못했습니다.',
   noticeTime: (at: string) => `중지 시각 ${at}`,
   noticeTrigger: (samples: number, overturned: number, pending = 0) =>
