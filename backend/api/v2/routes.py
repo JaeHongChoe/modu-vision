@@ -26,7 +26,7 @@ import uuid
 from functools import lru_cache
 from itertools import islice
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from backend.member_allowances import charge
 from .paging import Limit, Offset, visible_projects
@@ -103,6 +103,9 @@ class ConfirmedProjectPatch(ProjectPatchBody):
     """What a person can add and the assistant cannot: how many photos with a missed defect that is not settled have
     the label that becomes the good one (``label_requests.refuse_good_class``)."""
     unsettledMisses: Optional[int] = Field(default=None, ge=0)
+    # 사람의 수정 요청은 기존대로 _patch_project에서 권한 확인 후 상한을 검사한다.
+    missRateTarget: Optional[Annotated[float, Field(
+        ge=.001, json_schema_extra={"maximum": store.DEFAULT_MISS_RATE_TARGET})]] = None
 
 
 class LabelBody(BaseModel):

@@ -415,7 +415,7 @@ def test_team_default_does_not_grant_project_management(team):
     assert client.post(path + "/imports", headers=admin, files={"files": ("first.png", png())}).is_success
     photo = client.get(path + "/photos").json()["items"][0]["id"]
     member = login(client, "member")
-    for fields in ({"reviewThreshold": .75}, {"missRateTarget": .01}, {"targetReviewShare": .2},
+    for fields in ({"reviewThreshold": .75}, {"missRateTarget": .1}, {"targetReviewShare": .2},
                    {"normalLabel": "OK"}):
         assert client.patch(path, headers=member, json=fields).status_code == 403
     for endpoint in ("/inference-keys", "/models/missing/inspections/watch", "/models/missing/ocr/transcripts/import"):
