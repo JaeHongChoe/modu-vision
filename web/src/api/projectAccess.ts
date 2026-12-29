@@ -215,11 +215,7 @@ export interface ProjectAccessApi {
   ): Promise<{ running: boolean; done?: number | null; total?: number | null }>;
   confirmLine?(id: string, decisionId: string, body: LineAnswer): Promise<LineConfirmed>;
   /** 담당자의 이견 정리: 라인 기록에 남길 판정과 사유. 정리할 이견이 없으면 ApiError('nothing_to_settle'). */
-  settleLine?(
-    id: string,
-    decisionId: string,
-    body: LineSettlement,
-  ): Promise<LineDecision>;
+  settleLine?(id: string, decisionId: string, body: LineSettlement): Promise<LineDecision>;
   /** 이 기록을 합격으로 확정할 때 부품을 직접 확인했다는 표시가 필요한지. 서버만 정하며 화면은 따로 계산하지 않는다. */
   linePassBasis?(id: string, decisionId: string): Promise<LinePassBasis>;
 }

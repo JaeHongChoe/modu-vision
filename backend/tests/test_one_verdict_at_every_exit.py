@@ -2100,6 +2100,8 @@ WAYS_OUT = {
     "line_inference.automatic_pass_stop": (line_answer, line_resend),
     # The one step that both answers to a person take: the record as it now stands.
     "decision_records.stands_now": (line_decision,),
+    # Gives no verdict: whether a good only confirms that pass (``line_inference.needs_statement``).
+    "decision_records.passes_for_everybody": (line_decision,),
     "line_inference.confirm_line": (line_decision,),
     "line_inference.settle_line": (line_decision,),
 }

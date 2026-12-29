@@ -217,8 +217,7 @@ export function SettlePanel({
   const title = useId();
   const hint = useId();
   const statement = noPhoto && choice === 'OK';
-  const ready =
-    choice !== null && reason.trim().length > 0 && !busy && (!statement || partChecked);
+  const ready = choice !== null && reason.trim().length > 0 && !busy && (!statement || partChecked);
   const failure =
     error instanceof ApiError && error.code === 'nothing_to_settle'
       ? M.settle.nothing
@@ -243,7 +242,7 @@ export function SettlePanel({
     );
   return (
     <form
-      className="stack settle-form"
+      className={'stack settle-form' + (statement ? ' settle-form-part' : '')}
       // 알림이 사유 칸과 단추를 가리지 않게 한다 (Toast의 KEEP_CLEAR)
       data-keep-clear=""
       aria-labelledby={title}
@@ -326,7 +325,10 @@ export function SettlePanel({
       {armed ? (
         <ArmedNote
           id={hint + '-armed'}
-          text={seenPass.notice((noPhoto ? LR.noPhoto.settleArmed : M.settle.passArmed)(state?.rejects ?? 0), RF.passButton)}
+          text={seenPass.notice(
+            (noPhoto ? LR.noPhoto.settleArmed : M.settle.passArmed)(state?.rejects ?? 0),
+            RF.passButton,
+          )}
         />
       ) : (
         <div className="small muted" role="status">

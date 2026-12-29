@@ -20,13 +20,13 @@ env:
 
 jobs:
   backend-pick:
-    name: chosen backend tests ${{ matrix.part }}/2
+    name: chosen backend tests ${{ matrix.part }}/4
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1]
+        part: [0, 1, 2, 3]
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
@@ -61,7 +61,7 @@ jobs:
       - name: Chosen tests
         env:
           MV_PROCS: '3'
-          MV_SHARD: ${{ matrix.part }}/2
+          MV_SHARD: ${{ matrix.part }}/4
         run: |
           cat > "$RUNNER_TEMP/pick.py" <<'PICKPY'
           # Runs the chosen test files in several processes on this one machine, as the product's own whole-run
@@ -209,7 +209,7 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_notice_follow_2026_12_23.py' 'backend/tests/test_copy_folders_follow_2026_12_23.py' 'backend/tests/test_verdict_enumeration.py' 'backend/tests/test_history_entries_2026_12_24.py' 'backend/tests/test_history_entries_b_2026_12_24.py' 'backend/tests/test_crosscheck_followup_2026_12_19.py' 'backend/tests/test_unclear_answers_hold_2026_12_25.py' 'backend/tests/test_crosscheck_verdict_second_2026_12_19.py' 'backend/tests/test_first_opinion_reader_2026_12_23.py' 'backend/tests/test_history_belongs_together_2026_12_26.py' 'backend/tests/test_older_file_loses_no_reject_2026_12_25.py' 'backend/tests/test_round6_cut_2026_12_23.py' 'backend/tests/test_unreadable_files_2026_12_24.py' 'backend/tests/test_waiting_pass_outputs_2026_12_22.py' 'backend/tests/test_waiting_inspection_says_so_2026_12_25.py' 'backend/tests/test_start_count_2026_12_29.py' 'backend/tests/test_every_shared_reason_ends_in_a_round_2026_12_25.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_acceptance_route_matrix.py' 'backend/tests/test_assistant_approval_delivery.py' 'backend/tests/test_assistant_decision_preview.py' 'backend/tests/test_assistant_write_values.py' 'backend/tests/test_compare_readings.py' 'backend/tests/test_copy_folders_follow_2026_12_23.py' 'backend/tests/test_crosscheck_explain_round3_2026_12_22.py' 'backend/tests/test_crosscheck_followup_2026_12_19.py' 'backend/tests/test_crosscheck_guard_2026_12_22.py' 'backend/tests/test_crosscheck_join_2026_12_23.py' 'backend/tests/test_crosscheck_join_recheck_4_2026_12_24.py' 'backend/tests/test_crosscheck_join_recheck_5_2026_12_24.py' 'backend/tests/test_crosscheck_paths.py' 'backend/tests/test_crosscheck_verdict_round6_2026_12_22.py' 'backend/tests/test_crosscheck_verdict_second_2026_12_19.py' 'backend/tests/test_data_workbench_readonly_storage.py' 'backend/tests/test_doubted_values_2026_12_26.py' 'backend/tests/test_earlier_records_2026_12_24.py' 'backend/tests/test_edge_candidate_2026_12_27.py' 'backend/tests/test_evaluation_orientation_2026_12_22.py' 'backend/tests/test_every_shared_reason_ends_in_a_round_2026_12_25.py' 'backend/tests/test_field_evidence.py' 'backend/tests/test_field_learning_stops.py' 'backend/tests/test_field_tally_2026_12_24.py' 'backend/tests/test_first_opinion_join_2026_12_24.py' 'backend/tests/test_first_opinion_reader_2026_12_23.py' 'backend/tests/test_first_opinion_unseen_2026_12_22.py' 'backend/tests/test_held_files_2026_12_27.py' 'backend/tests/test_history_belongs_together_2026_12_26.py' 'backend/tests/test_history_entries_2026_12_24.py' 'backend/tests/test_history_entries_b_2026_12_24.py' 'backend/tests/test_history_entries_c_2026_12_24.py' 'backend/tests/test_history_entries_d_2026_12_24.py' 'backend/tests/test_history_entries_line_2026_12_24.py' 'backend/tests/test_intake_lineage.py' 'backend/tests/test_ledger_follows_2026_12_23.py' 'backend/tests/test_line_answers_2026_12_22.py' 'backend/tests/test_line_confirmation_join_2026_12_24.py' 'backend/tests/test_line_dispute_2026_12_24.py' 'backend/tests/test_line_first_reject_2026_12_22.py' 'backend/tests/test_line_good_rests_2026_12_29.py' 'backend/tests/test_line_inference.py' 'backend/tests/test_line_join_2026_12_23.py' 'backend/tests/test_line_originals.py' 'backend/tests/test_line_originals_ledger.py' 'backend/tests/test_line_pass_stop_2026_12_22.py' 'backend/tests/test_line_photo_needs_a_look_2026_12_25.py' 'backend/tests/test_line_photo_parts.py' 'backend/tests/test_notice_follow_2026_12_23.py' 'backend/tests/test_older_file_loses_no_reject_2026_12_25.py' 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_opinions_2026_12_22.py' 'backend/tests/test_papers_first_page_2026_12_24.py' 'backend/tests/test_product_data_workbench.py' 'backend/tests/test_project_roles.py' 'backend/tests/test_record_recovery_2026_12_23.py' 'backend/tests/test_rejected_picture_elsewhere_2026_12_25.py' 'backend/tests/test_review_claude_guard_2026_12_22.py' 'backend/tests/test_review_pace_2026_12_20.py' 'backend/tests/test_review_security_fixes_2026_12_17.py' 'backend/tests/test_review_verdict_fixes_2026_12_18.py' 'backend/tests/test_review_verdict_fourth_2026_12_19.py' 'backend/tests/test_review_verdict_third_2026_12_19.py' 'backend/tests/test_round6_cut_2026_12_23.py' 'backend/tests/test_scale_requests_2026_12_29.py' 'backend/tests/test_secondcheck_undo_2026_12_24.py' 'backend/tests/test_seen_values_2026_12_24.py' 'backend/tests/test_service_s0_06.py' 'backend/tests/test_service_s3_08.py' 'backend/tests/test_service_s3_08_extensions.py' 'backend/tests/test_shown_photo_2026_12_22.py' 'backend/tests/test_start_count_2026_12_29.py' 'backend/tests/test_team_assistant.py' 'backend/tests/test_unclear_answers_hold_2026_12_25.py' 'backend/tests/test_unmatched_records_2026_12_23.py' 'backend/tests/test_unproven_side_values_2026_12_22.py' 'backend/tests/test_unreadable_action_2026_12_25.py' 'backend/tests/test_unreadable_files_2026_12_24.py' 'backend/tests/test_upgrade_opinions_corpus.py' 'backend/tests/test_v2_operation_trends.py' 'backend/tests/test_verdict_enumeration.py' 'backend/tests/test_verdict_settlement_2026_12_20.py' 'backend/tests/test_waiting_inspection_says_so_2026_12_25.py' 'backend/tests/test_waiting_pass_outputs_2026_12_22.py' 'backend/tests/test_word_of_nobody_2026_12_29.py' 'integrations/tests/test_crosscheck_line_2026_12_22.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true

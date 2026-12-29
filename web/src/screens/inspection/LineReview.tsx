@@ -112,8 +112,17 @@ export function LineReview({ project, decisionId }: { project: Project; decision
     },
     onSettled: async () => {
       await Promise.all(
-        ['review-queue', 'decisions', 'project', 'projects', 'operations-status', 'results'].map(
-          (key) => cache.invalidateQueries({ queryKey: key === 'projects' ? [key] : [key, id] }),
+        // 판정이 거절되었을 때에도 표시가 필요한지 다시 묻는다: 그 사이에 합격이 보류되었을 수 있다.
+        [
+          'review-queue',
+          'decisions',
+          'project',
+          'projects',
+          'operations-status',
+          'results',
+          'line-pass-basis',
+        ].map((key) =>
+          cache.invalidateQueries({ queryKey: key === 'projects' ? [key] : [key, id] }),
         ),
       );
     },

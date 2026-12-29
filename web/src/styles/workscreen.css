@@ -740,6 +740,16 @@ main:has(.inspection .review-grid) {
   .review .settle-form .field > .muted {
     display: none;
   }
+  /* 볼 수 있는 사진이 없는 기록의 합격: 정리 사유가 부품을 확인한 근거이므로 안내를 보이고 칸을 줄이지 않는다. */
+  .review .settle-form.settle-form-part {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .review .settle-form.settle-form-part textarea {
+    height: auto;
+  }
+  .review .settle-form.settle-form-part .field > .muted {
+    display: block;
+  }
   .review .settle-form fieldset {
     min-width: 0;
     margin: 0;

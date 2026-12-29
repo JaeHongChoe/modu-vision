@@ -471,7 +471,9 @@ test('사진이 없는 라인 기록의 이견을 합격으로 정리하려면 �
   await expect(statement).toHaveCount(0);
   await expect(settle).toBeEnabled();
   await panel.getByRole('radio', { name: '합격', exact: true }).check();
-  await expect(panel).toContainText('부품을 확인한 방법과 결과를 정리 사유에 적으십시오.');
+  await expect(
+    panel.getByText('부품을 확인한 방법과 결과를 정리 사유에 적으십시오.'),
+  ).toBeVisible();
   await expect(settle).toBeDisabled();
   await statement.check();
   await settle.click();
@@ -518,11 +520,13 @@ test('부품을 직접 확인했다는 표시가 필요한지는 서버가 정�
   await page.reload();
   await expect(review).toContainText('라인에 답한 합격이 유효한 기록입니다.');
   await expect(statement).toHaveCount(0);
-  // 그 답이 더는 맞지 않으면 서버가 저장하지 않는다.
+  // 그 답이 더는 맞지 않으면 서버가 저장하지 않고, 화면은 다시 물어 표시를 요구한다.
+  await page.unroute('**/pass-basis');
   const pass = review.getByRole('button', { name: '합격으로 확정', exact: true });
   await pass.click();
   await expect(pass).toHaveClass(/armed/);
   await pass.click();
   await expect(review.getByRole('alert')).toContainText('부품을 직접 확인했음을 표시하고');
   expect(sent).toEqual([{ revision: 0, verdict: 'OK', visibleMs: expect.any(Number) }]);
+  await expect(statement).toBeVisible();
 });
