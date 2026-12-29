@@ -46,8 +46,7 @@ test('보고서 첫 쪽: 현장 검사', async ({ page, context }) => {
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 30_000 });
-  await page.locator('details.run-fold > summary').last().click();
-  const card = page.getByRole('heading', { name: '검사 보관' }).locator('..');
+  const card = page.getByRole('group', { name: '보고서와 CSV' });
   await card.getByRole('button', { name: '현장 검사 보고서' }).click();
   const cover = await openCover(context, card);
   await cover.screenshot({ path: join(OUT, 'report-cover-inspection.png') });

@@ -129,7 +129,7 @@ export function createHttpOrganize(http: Http): OrganizeApi {
       http.get<DataSnapshot>(`${base(projectId)}/snapshots/${encodeURIComponent(id)}`),
 
     createSnapshot: (projectId, body) =>
-      http.create('스냅샷 만들기가', `${base(projectId)}/snapshots`, body),
+      http.create('자료 시점 저장이', `${base(projectId)}/snapshots`, body),
 
     deleteSnapshot: (projectId, id) =>
       http.deleteEmpty(`${base(projectId)}/snapshots/${encodeURIComponent(id)}`),

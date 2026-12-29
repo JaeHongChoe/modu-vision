@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ApiError } from '../../api';
 import { useCopyRetention, useSetCopyRetention } from '../../api/setupHooks';
 import { Card } from '../../components/Card';
+import { Fold } from '../../components/Fold';
 import { FormError } from '../../components/FormError';
 import { LoadingBlock } from '../../components/StateMessage';
 import { formatEventTime } from '../../domain/format';
@@ -92,6 +93,9 @@ export function CopyRetentionCard({ team }: { team: boolean }) {
           )}
           {s.countError && <p className="prelabel-note warn">{s.countError}</p>}
           <p className="small muted">{M.precedence(s.environmentDays)}</p>
+          <Fold summary={M.installer}>
+            <p className="small">{M.installerNote}</p>
+          </Fold>
           {s.error && s.days == null && (
             <p role="alert" className="prelabel-note warn">
               {M.broken} {s.error}

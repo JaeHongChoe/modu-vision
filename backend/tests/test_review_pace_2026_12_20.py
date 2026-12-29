@@ -124,6 +124,12 @@ def test_a_pass_needs_the_photo_served_and_no_hasty_time_a_reject_neither_and_th
     assert pace.status_code == 200, pace.text
     mine, = [i for i in pace.json()["items"] if i["reviewer"] == "검사자"]
     assert mine == dict(reviewer="검사자", decisions=3, underOneSecond=2, unmeasured=1)
+    # The page of the inspection and today's figures count photos that are decided now, so not the one taken back.
+    assert api.get(run).json()["quickDecisionCount"] == 1
+    day = datetime.now(timezone.utc)
+    today = api.get(base + "/decision-summary", params=dict(start=(day - timedelta(hours=12)).isoformat(),
+                                                            end=(day + timedelta(hours=12)).isoformat())).json()
+    assert (today["confirmed"], today["quick"]) == (2, 1)
 
 
 def test_a_line_record_takes_the_same_rule_and_is_counted_with_the_photos(team, monkeypatch):  # noqa: F811

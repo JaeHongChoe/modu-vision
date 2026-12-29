@@ -20,10 +20,8 @@ test('샘플로 시작: 첫 화면이 시간을 말하고, 사진 → 학습 →
   await line.getByRole('button', { name: '샘플로 시작' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
   await expect(page.locator('.quiet-line')).toContainText('샘플 사진입니다.');
-  // 다음 할 일은 머리 안내에서 한 번만 말한다
-  await expect(page.locator('.data-screen p.lead')).toHaveText(
-    '이름표가 틀리면 사진을 선택해 옮기십시오. 크게 보기에서는 숫자 키로 옮길 수 있습니다. 정리가 끝나면 ‘다음: 학습’을 누르십시오.',
-  );
+  // 이름표가 모두 있는 사진 화면에는 제목 아래 설명을 두지 않는다
+  await expect(page.locator('.data-screen p.lead')).toHaveCount(0);
   await expect(page.locator('.quiet-line')).not.toContainText('다음: 학습');
   await expect(page.locator('.quiet-line')).not.toContainText('30초에서 몇 분');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
@@ -125,9 +123,9 @@ test('기록 없는 이전 모델은 그렇다고 말하고 다시 평가 단추
     0,
   );
   await page.goto('/p/recent-screw/operate/model?fake=fast&record=legacy');
-  await expect(
-    page.getByRole('table', { name: '완료한 모델' }).getByText('자료 기록 없음'),
-  ).toHaveCount(2);
+  const models = page.getByRole('table', { name: '완료한 모델' });
+  await models.getByRole('button', { name: '평가·설정 보기' }).first().click();
+  await expect(models.locator('.recorded').getByText('자료 기록 없음')).toBeVisible();
 });
 
 async function compareTwo(page: Page, scene: string, project = 'recent-screw') {

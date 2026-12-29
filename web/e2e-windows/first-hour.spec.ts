@@ -126,6 +126,7 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       const temporary = 'harbour ' + randomBytes(8).toString('hex');
       const own = 'lantern ' + randomBytes(8).toString('hex');
       await page.goto('/admin/users');
+      await page.getByRole('button', { name: '사용자 추가' }).click();
       await page.getByLabel('로그인 아이디').fill(username);
       await page.getByLabel('표시 이름', { exact: true }).fill('검사 담당 ' + tag);
       await page.getByLabel('비밀번호', { exact: true }).fill(temporary);

@@ -392,9 +392,10 @@ for (const viewport of [...sizes, { width: 1093, height: 768 }])
     });
     const stop = page.getByRole('button', { name: '감시 중지', exact: true });
     const start = page.getByRole('button', { name: '확인 시작', exact: true });
-    const empty = page.getByText('재검 대기 중인 사진이 없습니다.');
     const dialog = page.getByRole('alertdialog');
-    await expect(empty).toBeVisible();
+    // 기다리는 사진이 없으면 확인 시작도, 없다는 안내도 두지 않는다
+    await expect(stop).toBeEnabled();
+    await expect(start).toHaveCount(0);
     const place = await stop.boundingBox();
     await capture(page, 'empty');
     await stop.click();
@@ -426,11 +427,11 @@ for (const viewport of [...sizes, { width: 1093, height: 768 }])
     await capture(page, 'interrupted');
     await page.evaluate(() => delete document.body.dataset.interrupted);
     await readNow(page);
-    await expect(page.locator('.watch-panel')).toContainText('일시 정지');
+    await expect(page.locator('.watch-panel .pill')).toHaveText('멈춤');
     await start.click();
     await page.locator('.decide-btn.fail').click();
     await expect(page.locator('.review-last')).toContainText('서버에 기록했습니다');
     await page.keyboard.press('Escape');
-    await expect(empty).toBeVisible();
+    await expect(start).toHaveCount(0);
     expect(await stop.boundingBox()).toEqual(place);
   });

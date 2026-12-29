@@ -90,7 +90,7 @@ test('여정은 결과 확인과 운영을 나누고, 현황은 할 일 · 상�
   await page.getByRole('button', { name: '오래된 순으로 보기' }).click();
   await expect(position).toContainText('1쪽');
   await expect(rows.first()).toContainText('CAM_00001.jpg');
-  await tabs(page).getByRole('link', { name: '기록', exact: true }).click();
+  await tabs(page).getByRole('link', { name: '결정 기록', exact: true }).click();
   await expect(page.getByLabel('시작일')).toHaveValue('');
   await expect(page.getByLabel('종료일')).toHaveValue('');
   await page.goBack();
@@ -111,7 +111,8 @@ test('이전 주소는 운영의 새 주소로 넘어간다', async ({ page }) =
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 모델');
   await expect(page.getByRole('heading', { level: 2, name: '모델 목록' })).toBeVisible();
   const models = page.getByRole('table', { name: '완료한 모델' });
-  await expect(models.locator('tr.in-use')).toContainText('시험 40장: 놓친 불량 1장');
+  await expect(models.locator('tr.in-use')).toContainText('시험 사진 40장으로 평가');
+  await expect(models.locator('tr.in-use td.num').first()).toHaveText(/^1 \/ \d+장$/);
   await models.getByRole('button', { name: '운영 모델로 지정…' }).first().click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByRole('row', { name: /^놓친 불량/ })).toContainText(
@@ -151,7 +152,7 @@ test('검사자는 운영에서 할 일과 검사 기록, 지정 이력, 이 프
     '운영 모델이 언제, 왜 바뀌었는지 지정 이력에서 확인합니다.',
   );
   await expect(page.getByRole('button', { name: /운영 모델로 지정|되돌리기/ })).toHaveCount(0);
-  await tabs(page).getByRole('link', { name: '기록' }).click();
+  await tabs(page).getByRole('link', { name: '결정 기록' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
   await expect(page.locator('table.decision-table tbody tr').first()).toBeVisible();
   await page.goto('/p/recent-screw/operate/model/package?fake=fast&role=inspector');

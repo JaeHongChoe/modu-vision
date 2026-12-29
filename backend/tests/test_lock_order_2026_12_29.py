@@ -9,16 +9,22 @@ import traceback
 import weakref
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
 from backend.api.v2 import (
     carried, decision_records, drift_watch, held_now, inspection, inspection_evidence, live_copies, notice_follow,
-    pass_stops, read_form, record_recovery, store, verdicts,
+    pass_stops, read_form, record_recovery, report_tables, store, verdicts,
 )
 from backend.tests.test_assistant_cards_match_writes_2026_12_22 import line_record
 from backend.tests.test_crosscheck_paths import shade
-from backend.tests.test_crosscheck_verdict import held_pass, stand_in, stored_evaluation_pass  # noqa: F401
+from backend.tests.test_api_v2 import server  # noqa: F401
+from backend.tests.test_carried_decisions import photo
+from backend.tests.test_crosscheck_verdict import (  # noqa: F401
+    decide, goodbad, held_pass, stand_in, stored_evaluation_pass, terminal, upload,
+)
 from backend.tests.test_one_project_stops_no_start_2026_12_23 import Plant
 from backend.tests.test_team_server import http_routes, login, team  # noqa: F401
 
@@ -290,6 +296,31 @@ def factory(team, tmp_path_factory, monkeypatch, caplog):  # noqa: F811
         yield plant, plant.add("Factory", 1, monkeypatch)
 
 
+def _copies(plant, project, root, stopped, first, began):
+    count = 0
+    # Stage the next copy and make its rename durable, then record it in both files.
+    # No pause or change of journal or synchronous settings between commits.
+    staged = plant.place / "next"
+    folder = os.open(plant.place, os.O_RDONLY)
+    try:
+        while not stopped.is_set() and time.monotonic() - began < 40:
+            with staged.open("wb") as stream:
+                stream.write(shade(count % 256))
+                stream.flush()
+                os.fsync(stream.fileno())
+            staged.replace(plant.place / "copy")
+            os.fsync(folder)
+            with inspection.connection(root) as db, store.project_lock(project):
+                _change(db, root)
+                db.commit()
+            count += 1
+            first.set()
+    finally:
+        os.close(folder)
+    return count
+
+
+
 def test_every_project_page_during_commits(factory, monkeypatch):
     plant, part = factory
     project = part.project
@@ -305,29 +336,6 @@ def test_every_project_page_during_commits(factory, monkeypatch):
     violations = _guard(monkeypatch)
     stopped = threading.Event()
     first = threading.Event()
-
-    def write():
-        count = 0
-        # Stage the next copy and make its rename durable, then record it in both files.
-        # No pause or change of journal or synchronous settings between commits.
-        staged = plant.place / "next"
-        folder = os.open(plant.place, os.O_RDONLY)
-        try:
-            while not stopped.is_set() and time.monotonic() - began < 40:
-                with staged.open("wb") as stream:
-                    stream.write(shade(count % 256))
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                staged.replace(plant.place / "copy")
-                os.fsync(folder)
-                with inspection.connection(root) as db, store.project_lock(project):
-                    _change(db, root)
-                    db.commit()
-                count += 1
-                first.set()
-        finally:
-            os.close(folder)
-        return count
 
     def add():
         for i in range(1, 80):
@@ -355,7 +363,7 @@ def test_every_project_page_during_commits(factory, monkeypatch):
     samples = []
     began = time.monotonic()
     with ThreadPoolExecutor(3) as pool:
-        jobs = [pool.submit(fn) for fn in (write, add, watch)]
+        jobs = [pool.submit(_copies, plant, project, root, stopped, first, began), pool.submit(add), pool.submit(watch)]
         try:
             assert first.wait(5)
             for template in pages:
@@ -377,3 +385,232 @@ def test_every_project_page_during_commits(factory, monkeypatch):
     assert writes > 1 and rounds >= 1
     # This project has no masks or overlays. Those routes report 501 by design.
     assert not [s for s in samples if s[0] >= 2 or (s[2] >= 500 and s[2] != 501)]
+
+
+def test_a_commit_changes_no_answer(factory, monkeypatch):
+    plant, part = factory
+    client, project, base = plant.client, part.project, part.base
+    decide(client, part.watch, client.get(part.watch).json(), 1, "OK", 0, visibleMs=700).raise_for_status()
+    assert carried.idle(30)
+    directory = store.v2_dir(project)
+    root = directory / "inspections" / part.watch.rsplit("/", 1)[1]
+    _prepare(root)
+    day = client.get(base + "/operation-day").raise_for_status().json()
+    bounds = {key: day[key] for key in ("start", "end")}
+    generated = datetime.now(timezone.utc)
+
+    def read(path):
+        if path.endswith("/report"):
+            at = directory / "inspections" / path.split("/")[-2]
+            tables = report_tables.make_inspection(SimpleNamespace(app=plant.app.state.core), project, at, generated)
+            return [(t.columns, t.rows) for t in tables]
+        response = client.get(path, params=bounds if path.endswith("decision-summary") else {"q": ".png"} if path.endswith("decision-search") else None)
+        answer = response.raise_for_status().json()
+        answer.pop("now", None)
+        if answer.get("pace"):
+            answer["pace"].pop("photosPerMinute", None)
+        return answer
+
+    pages = [run + suffix for run in (part.watch, part.run) for suffix in ("", "/photos", "/report")]
+    pages.extend(base + "/" + path for path in (
+        "operation-day", "decision-summary", "decision-search", "operation-trends", "decisions"))
+    before = {page: read(page) for page in pages}
+    assert before[base + "/decision-summary"]["passed"] == 2
+    violations = _guard(monkeypatch)
+    stopped, first = threading.Event(), threading.Event()
+    began = time.monotonic()
+    differences, durations = [], []
+    with ThreadPoolExecutor(1) as pool:
+        job = pool.submit(_copies, plant, project, root, stopped, first, began)
+        try:
+            assert first.wait(5)
+            for _ in range(3):
+                for page in pages:
+                    start = time.monotonic()
+                    actual = read(page)
+                    durations.append((time.monotonic() - start, page))
+                    if actual != before[page]:
+                        if isinstance(actual, dict):
+                            fields = [k for k in actual if actual[k] != before[page].get(k)]
+                        else:
+                            fields = [i for i, t in enumerate(actual) if t != before[page][i]]
+                        differences.append((page, fields))
+        finally:
+            stopped.set()
+    print("reads", len(durations), "changed", len(differences), differences, "max", max(durations),
+          "commits", job.result(), "load", os.getloadavg()[0], flush=True)
+    assert not violations, violations[:2]
+    assert not differences
+    assert max(durations)[0] < 2
+
+
+def test_a_busy_source_retries_the_photo(server, monkeypatch):  # noqa: F811
+    app, api = server
+    _, base, project = goodbad(app, api, "원본 재확인")
+    stand_in(monkeypatch, held_pass)
+    first = upload(api, base, ["part.png"])
+    decide(api, first, terminal(api, first), 1, "NG", 0).raise_for_status()
+    calls = []
+    original = carried.source_facts
+
+    def held_once(project, row, fingerprint, ledger=None):
+        calls.append(row["run"])
+        if len(calls) == 1:
+            path = inspection.home(project) / row["run"] / "run.sqlite"
+            with closing(sqlite3.connect(path)) as other:
+                other.execute("begin exclusive")
+                return original(project, row, fingerprint, ledger)
+        return original(project, row, fingerprint, ledger)
+
+    monkeypatch.setattr(carried, "source_facts", held_once)
+    again = upload(api, base, ["part.png"])
+    assert terminal(api, again)["state"] in ("completed", "needs_review")
+    item = photo(api, again)
+    assert len(calls) >= 2
+    assert item["decision"] == "NG" and not item.get("processingError") and not item.get("needsReview")
+
+
+@pytest.mark.parametrize("released", [True, False])
+def test_only_a_file_still_busy_at_the_deadline_holds_a_page(tmp_path, monkeypatch, caplog, released):
+    import asyncio
+    from backend.api.v2 import evaluation_jobs, record_wait
+
+    project = dict(id="p", project_dir=str(tmp_path))
+    directory = store.v2_dir(project)
+    root = directory / "inspections" / ("c" * 32)
+    root.mkdir(parents=True)
+    _prepare(root)
+    with inspection.connection(root) as db:
+        db.execute("create table run(spec)")
+        db.execute("insert into run values('{}')")
+        db.execute("create table photos(id,result)")
+    calls, given = [], []
+    monkeypatch.setattr(record_wait, "READ_SECONDS", 1 if released else .025)
+    violations = _guard(monkeypatch)
+
+    async def app(scope, receive, send):
+        with decision_records.connection(directory) as db:
+            db.execute("begin")
+            db.execute("select * from mes.counter").fetchall()
+            stops = pass_stops.Stops(project, {}, db)
+            result = stops.inspection(root.name)
+            for _ in range(1000 if not released and not calls else 1):
+                original = stops._asked(lambda: stops._kept(root.name, 1))
+            calls.append((result, original))
+            if released:
+                holder.rollback()
+        await send(dict(type="http.response.start", status=200, headers=[(b"content-length", b"1")]))
+        await send(dict(type="http.response.body", body=str(len(calls)).encode()))
+
+    async def send(message):
+        given.append(message)
+
+    with closing(sqlite3.connect(root / "run.sqlite")) as holder:
+        holder.execute("begin exclusive")
+        asyncio.run(evaluation_jobs.PageRequests(app)(dict(type="http", method="GET", path="/api/v2/projects/p/decisions"),
+                                                     None, send))
+    assert not violations
+    assert calls[0] == (record_recovery.UNAVAILABLE, pass_stops.UNREADABLE)
+    if released:
+        assert calls[-1] == (None, (None, None, None))
+    else:
+        assert all(answer == calls[0] for answer in calls)
+    assert len(given) == 2 and given[-1]["body"] == str(len(calls)).encode()
+    assert not [r for r in caplog.records if r.exc_info]
+
+
+def test_a_stream_runs_once_and_a_page_sends_only_the_second_reading(tmp_path):
+    from starlette.responses import JSONResponse, StreamingResponse
+    from starlette.testclient import TestClient
+    from backend.api.v2 import evaluation_jobs, record_wait
+
+    path = tmp_path / "inspections" / "one" / "run.sqlite"
+    path.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("create table photos(id)")
+    for kind in ("stream", "download", "json"):
+        read, sent, ran = [], [], []
+
+        def blocks():
+            ran.append(1)
+            yield b"photo"
+
+        async def handler(scope, receive, send):
+            read.append(1)
+            if len(read) == 1:
+                record_wait.later(path)
+            response = JSONResponse({"read": len(read)}) if kind == "json" else StreamingResponse(
+                blocks(), headers={"Content-Disposition": "attachment", "Content-Length": "5"} if kind == "download" else {})
+            await response(scope, receive, send)
+
+        async def outer(scope, receive, send):
+            async def once(message):
+                if message["type"] == "http.response.start":
+                    sent.append(1)
+                await send(message)
+            await evaluation_jobs.PageRequests(handler)(scope, receive, once)
+
+        answer = TestClient(outer).get("/api/v2/projects/p/decisions")
+        assert sent == [1]
+        if kind == "json":
+            assert len(read) == 2 and answer.json() == {"read": 2}
+        else:
+            assert len(read) == len(ran) == 1 and answer.content == b"photo"
+
+
+def test_a_file_held_for_the_entire_budget_is_not_a_pass(factory, monkeypatch, caplog):
+    plant, part = factory
+    run = part.run.rsplit("/", 1)[1]
+    path = inspection.home(part.project) / run / "run.sqlite"
+    attempts = []
+    original = decision_records.decision_response
+
+    def read(*args, **kwargs):
+        attempts.append(time.monotonic())
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(decision_records, "decision_response", read)
+    with closing(sqlite3.connect(path)) as holder:
+        holder.execute("begin exclusive")
+        began = time.monotonic()
+        reply = plant.client.get(part.base + "/decisions")
+        print("held GET", time.monotonic() - began, "readings", len(attempts), "load", os.getloadavg()[0], flush=True)
+    assert len(attempts) == 2 and reply.status_code == 200
+    item, = [item for item in reply.json()["items"] if item["decisionId"] == run + "-1"]
+    assert item["verdict"] == "재검"
+    assert not [r for r in caplog.records if r.name == pass_stops.__name__ and r.exc_info]
+
+
+def test_first_read_keeps_the_callers_timeout(tmp_path):
+    from backend.api.v2 import record_wait
+
+    path = tmp_path / "run.sqlite"
+    tried = threading.Event()
+
+    class Reader(sqlite3.Connection):
+        def execute(self, sql, *args):
+            try:
+                return super().execute(sql, *args)
+            except sqlite3.OperationalError as exc:
+                if exc.sqlite_errorcode == sqlite3.SQLITE_BUSY:
+                    tried.set()
+                raise
+
+    def attach():
+        with closing(sqlite3.connect(":memory:", factory=Reader, timeout=2)) as db:
+            record_wait.first(db, "attach database ? as mes", (str(path),))
+            assert db.execute("pragma busy_timeout").fetchone() == (2000,)
+            assert db.execute("select * from mes.photos").fetchall() == [(1,)]
+
+    with ThreadPoolExecutor(1) as pool, closing(sqlite3.connect(path)) as writer:
+        writer.execute("create table photos(id)")
+        writer.execute("begin exclusive")
+        writer.execute("insert into photos values(1)")
+        with closing(sqlite3.connect(path, timeout=0)) as reader:
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                record_wait.first(reader, "select * from photos")
+            assert reader.execute("pragma busy_timeout").fetchone() == (0,)
+        job = pool.submit(attach)
+        assert tried.wait(1)
+        writer.commit()
+        job.result()

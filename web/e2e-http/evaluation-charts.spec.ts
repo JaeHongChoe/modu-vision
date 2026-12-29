@@ -441,6 +441,8 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
   await expect(headline).toHaveText(`불량 8장 중 ${heldOut}장을 놓쳤습니다.`);
   await page.goto(`/p/${id}/operate/model`);
   const models = page.getByRole('table', { name: '완료한 모델' });
+  await expect(models.locator('tbody td.num').first()).toHaveText(/^1 \/ (8|16)장$/);
+  await models.getByRole('button', { name: '평가·설정 보기' }).click();
   await expect(models).toContainText(`검증 16장: 놓친 불량 ${val}장 · 오분류 3장`);
   await expect(models).toContainText(`시험 16장: 놓친 불량 ${heldOut}장 · 오분류 3장`);
   await expect(models).toContainText(`불량을 양품으로 오분류 2장 · 검증 16장: 놓친 불량 ${val}장`);

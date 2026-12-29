@@ -465,7 +465,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(page.locator('.run-table')).not.toContainText('불량 가능성');
   if (done.reviewCount > 0) await page.getByText('이 검사의 판정 기준', { exact: true }).click();
   else {
-    await expect(page.getByRole('radio', { name: '전체', exact: true })).toBeChecked();
+    await expect(page.getByRole('radio', { name: '전체 3', exact: true })).toBeChecked();
     await expect(page.locator('.run-table tbody tr')).toHaveCount(3);
   }
   await expect(page.getByText(/종류 예측: 확신도/)).toBeVisible();
@@ -482,7 +482,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   // 기록: 이 프로젝트의 결정 기록
   await page
     .getByRole('navigation', { name: '운영 묶음' })
-    .getByRole('link', { name: '기록' })
+    .getByRole('link', { name: '결정 기록' })
     .click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
   await expect(page.locator('table.decision-table tbody tr')).toHaveCount(3);
@@ -583,11 +583,9 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   );
   await expect(review.locator('.decide-saved')).toHaveCount(0);
   await page.clock.resume();
-  // 가장 작은 불량의 크기를 모르는 프로젝트의 큰 사진: 줄어 보인다고 한 번 말하고 표시를 남긴다.
-  await expect(review.locator('.sight-note')).toContainText(
-    /사진이 화면에 맞게 \d+(\.\d)?%로 줄어 보입니다\. 작은 불량은 확대해야 보입니다\./,
-  );
-  await expect(review.locator('.sight-mark')).toHaveText(/^축소 표시/);
+  // 가장 작은 불량의 크기를 모르는 프로젝트의 큰 사진: 도구 막대에서 줄어 보인다고 말한다.
+  await expect(review.locator('.zs-toolbar .sight-note')).toContainText(/\d+(\.\d)?%로 줄여 표시/);
+  await expect(review.locator('.sight-mark')).toHaveText(/^100%로 확대/);
   const preview = review.getByRole('link', {
     name: '새 창에서 사진 보기 (긴 변 최대 2,560픽셀)',
     exact: true,
@@ -629,9 +627,9 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(verdict).toHaveText(unsure ? '재검' : `분류 · ${prediction}`);
   await expect(review).toContainText(`모델 예측 · 분류 · ${prediction}`);
   await expect(review.getByRole('button', { name: '종류 확정 · 갑' })).toContainText('분류 · 갑');
-  await review.getByText('확인 단축키 보기').click();
-  await expect(review.getByText(/1–2 종류로 확정/)).toBeVisible();
-  await review.getByText('확인 단축키 보기').click();
+  await page.keyboard.press('?');
+  await expect(page.getByRole('dialog').getByText('종류로 확정').first()).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(review.getByText(/100%여도 틀릴 수 있습니다/)).toBeVisible();
   // 원본 픽셀 확인과 사진 이동을 마쳐도 아직 확정 가능 시간이 되지 않았을 수 있다.
   await confirmKey(page, '1');
@@ -652,14 +650,14 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   ).toBeVisible();
   await page
     .getByRole('navigation', { name: '운영 묶음' })
-    .getByRole('link', { name: '기록' })
+    .getByRole('link', { name: '결정 기록' })
     .click();
-  const editLog = page.getByRole('dialog', { name: '수정 이력' });
-  await page.getByRole('button', { name: '손상.png · 1회 수정 이력 보기' }).click();
+  const editLog = page.getByRole('dialog', { name: '판정 이력' });
+  await page.getByRole('button', { name: '손상.png · 확인 · 이력 보기' }).click();
   await expect(editLog.getByRole('listitem')).toContainText('불합격 마감');
   await expect(editLog.getByRole('listitem')).toContainText('처리 불가 사유 · 다시 촬영합니다.');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: '넓은.png · 1회 수정 이력 보기' }).click();
+  await page.getByRole('button', { name: '넓은.png · 확인 · 이력 보기' }).click();
   await expect(editLog.getByRole('listitem')).toContainText('분류 · 갑 확정');
   const openPhoto = editLog.getByRole('button', { name: '검사 사진 보기' });
   await openPhoto.click();
@@ -668,10 +666,10 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await page.keyboard.press('Escape');
   await expect(viewer).toBeHidden();
   await expect(openPhoto).toBeFocused();
-  await editLog.getByRole('button', { name: '수정 이력 닫기' }).click();
+  await editLog.getByRole('button', { name: '판정 이력 닫기' }).click();
   await expect(editLog).toBeHidden();
   await page.getByRole('searchbox', { name: '검색어' }).fill('넓은');
-  await page.getByRole('button', { name: '검색', exact: true }).click();
+  await page.getByRole('button', { name: '조회', exact: true }).click();
   await expect(page.locator('table.decision-table tbody tr')).toHaveCount(1);
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
@@ -924,7 +922,11 @@ test('후보 지정 검토는 시험 사진으로 바로 평가하고 모델 비
   const candidateRow = models
     .getByRole('row')
     .filter({ hasText: '번호 ' + candidate.id.replace(/^job_/, '').slice(0, 6) });
-  await expect(candidateRow).toContainText(`별도 시험 사진 ${testCount}장 · 시험 기록 없음`);
+  await candidateRow.getByRole('button', { name: '평가·설정 보기' }).click();
+  await expect(models.locator('.recorded')).toContainText(
+    `별도 시험 사진 ${testCount}장 · 시험 기록 없음`,
+  );
+  await candidateRow.getByRole('button', { name: '평가·설정 접기' }).click();
   const candidateNumber = '번호 ' + candidate.id.replace(/^job_/, '').slice(0, 6);
   await expect(candidateRow.getByRole('checkbox')).toHaveAccessibleName(
     new RegExp(candidateNumber + '.*비교에 넣기'),

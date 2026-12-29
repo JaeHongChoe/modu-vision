@@ -104,7 +104,7 @@ const scenes: [string, Who, string, (p: Page) => Promise<unknown>][] = [
     `${main}/operate/inspect/${state.runs.main!.at(-1)}`,
     async (p) => {
       await review(p);
-      await p.getByText('확인 단축키 보기').first().click();
+      await p.keyboard.press('?');
     },
   ],
   [
@@ -129,7 +129,7 @@ const scenes: [string, Who, string, (p: Page) => Promise<unknown>][] = [
     'run-files',
     'quality',
     `${main}/operate/inspect/${state.runs.main![2]}`,
-    async (p) => button(p, '보고서·파일').or(p.getByText('보고서·파일')).first().click(),
+    async (p) => p.getByText('판정별 폴더로 복사 · 보관').click(),
   ],
   [
     'run-report',
@@ -167,7 +167,7 @@ const scenes: [string, Who, string, (p: Page) => Promise<unknown>][] = [
     `${main}/operate/records`,
     async (p) => {
       await p.getByLabel('검색어', { exact: true }).fill('D6-004.jpg');
-      await button(p, '검색').click();
+      await button(p, '조회').click();
       await p.waitForTimeout(1200);
     },
   ],

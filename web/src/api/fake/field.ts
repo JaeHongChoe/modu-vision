@@ -61,6 +61,8 @@ function buildDays(scene: string, keys: string[], t: Thresholds, urls: string[])
     const fromEnd = keys.length - 1 - i;
     if (scene === 'empty' || scene === 'none') return emptyDay(key);
     if (scene === 'short' && fromEnd > 3) return emptyDay(key);
+    // 나흘 전에 운영 모델을 바꿨다: 그 전 날은 이전 모델이 판정했다
+    if (scene === 'switched' && fromEnd > 3) return { ...emptyDay(key), otherModels: 36 };
     // 적게 검사하는 이틀은 요일이 아니라 오늘부터 거꾸로 센 날 수로 정한다 (5·6일 전, 12·13일 전…).
     // 요일로 정하면 난수를 쓰는 순서가 날마다 달라져 같은 장면의 값이 요일에 따라 바뀐다.
     const weekend = fromEnd % 7 === 5 || fromEnd % 7 === 6;
@@ -222,6 +224,7 @@ export function createFakeField(deps: FakeFieldDeps): FieldApi {
         timeZone: siteZone(),
         generatedAt: new Date().toISOString(),
         activeModelId: active(id),
+        since: dayList(scene === 'switched' ? 4 : 21)[0]!,
         thresholds: { ...LIMITS, ...t },
         days: buildDays(scene, dayList(days), t, urls),
       };

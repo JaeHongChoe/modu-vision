@@ -17,6 +17,7 @@ import {
   isAuditSample,
   isCarried,
   isProcessingFailed,
+  opinionsDiffer,
   recheckReason,
   saidDecision,
 } from './inspection';
@@ -141,7 +142,7 @@ export function passConfirmation(
 ) {
   const ownDefects = row.regionDecisions?.filter((r) => r.ownDefect && r.defectStands).length ?? 0;
   if (ownDefects) return RF.passArmedRecheck(RL.ownDefect(ownDefects), label);
-  if (row.returnedForDisagreement || row.needsReview || row.reason === 'legacy_model_inputs')
+  if (opinionsDiffer(row) || row.needsReview || row.reason === 'legacy_model_inputs')
     return RF.passArmedRecheck(recheckReason(row) ?? carryNotice.unknownReason, label);
   if (row.handoutStop) return RF.passArmedRecheck(row.handoutStop.message, label);
   if (isCarried(row) && row.decision === 'NG') return RF.passArmedCarried(label);

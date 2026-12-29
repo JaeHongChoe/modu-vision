@@ -333,7 +333,7 @@ test('검사 방식이 다른 운영 모델 때문에 멈춘 라인 입력을 �
     await page.goto(`/p/${project.id}/operate/records`);
     await page.getByRole('searchbox', { name: '검색어' }).fill('LINE-A');
     await page.getByLabel('찾을 곳').selectOption('part');
-    await page.getByRole('button', { name: '검색', exact: true }).click();
+    await page.getByRole('button', { name: '조회', exact: true }).click();
     const rows = page.locator('table.decision-table tbody tr');
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('LINE-A-0042');

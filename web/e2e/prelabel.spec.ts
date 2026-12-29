@@ -13,9 +13,8 @@ async function trainedLocation(page: Page, flags = 'fast') {
 }
 
 async function makeProposals(page: Page) {
-  await page
-    .getByRole('button', { name: '검증 사진으로 사전 박스 기준 계산', exact: true })
-    .click();
+  await page.locator('.prelabel-panel > summary').click();
+  await page.getByRole('button', { name: '초안 정확도 맞추기', exact: true }).click();
   // 권장 개수 한 단추 (다른 개수는 접힘 안)
   const start = page.getByRole('button', {
     name: /^사전 박스 만들기 \(잘못된 박스 사진당 평균 3개 이하 · 권장\)/,
@@ -34,11 +33,10 @@ test('예산을 계산하고 사진당 잘못된 박스 수를 골라 사전 박
   await trainedLocation(page);
   const next = page.getByRole('button', { name: '다음: 학습' });
   const panel = page.getByRole('region', { name: '사전 박스' }).or(page.locator('.prelabel-panel'));
-  await expect(panel).toContainText('아직 사전 박스 기준을 계산하지 않았습니다');
+  await expect(panel).toContainText('마치면 사전 박스를 만들 수 있습니다');
   await expect(next).toBeInViewport({ ratio: 1 });
-  await page
-    .getByRole('button', { name: '검증 사진으로 사전 박스 기준 계산', exact: true })
-    .click();
+  await page.locator('.prelabel-panel > summary').click();
+  await page.getByRole('button', { name: '초안 정확도 맞추기', exact: true }).click();
   await expect(page.getByRole('progressbar')).toBeVisible();
   const three = page.getByRole('radio', { name: /잘못된 박스 사진당 평균 3개 이하/ });
   await expect(
@@ -92,14 +90,17 @@ test('검증 사진이 부족하면 만들 수 없다고 장수와 함께 말한
   await expect(page.getByRole('button', { name: '사전 박스 만들기' })).toHaveCount(0);
 });
 
-test('기준 계산을 중지하면 처리한 검증 사진 수를 알리고 다시 계산할 수 있다', async ({ page }) => {
+test('초안 정확도 맞추기를 중지하면 처리한 검증 사진 수를 알리고 다시 계산할 수 있다', async ({
+  page,
+}) => {
   await trainedLocation(page);
   const panel = page.locator('.prelabel-panel');
-  const calculate = panel.getByRole('button', { name: '검증 사진으로 사전 박스 기준 계산' });
+  const calculate = panel.getByRole('button', { name: '초안 정확도 맞추기' });
+  await page.locator('.prelabel-panel > summary').click();
   await calculate.click();
   await panel.getByRole('button', { name: '중지', exact: true }).click();
   await expect(panel).toContainText(
-    /사전 박스 기준 계산을 중지했습니다. 사진 195장 중 \d+장을 처리했습니다/,
+    /초안 정확도 맞추기를 중지했습니다. 사진 195장 중 \d+장을 처리했습니다/,
   );
   await expect(panel).not.toContainText('이미 만든 사전 박스');
   await expect(calculate).toBeEnabled();
@@ -107,9 +108,8 @@ test('기준 계산을 중지하면 처리한 검증 사진 수를 알리고 다
 
 test('만드는 중에 중지할 수 있다', async ({ page }) => {
   await trainedLocation(page, 'fast');
-  await page
-    .getByRole('button', { name: '검증 사진으로 사전 박스 기준 계산', exact: true })
-    .click();
+  await page.locator('.prelabel-panel > summary').click();
+  await page.getByRole('button', { name: '초안 정확도 맞추기', exact: true }).click();
   const start = page.getByRole('button', { name: /^사전 박스 만들기/ });
   await expect(start).toBeVisible({ timeout: 20_000 });
   await start.click();

@@ -5,7 +5,7 @@ import { fixture } from './site-helpers';
 test('최근 학습 뒤에 추가한 사진 수와 다시 학습이 먼저 나온다', async ({ page }) => {
   const { pid } = JSON.parse(await fixture('named_result_fixture', '--changed'));
   await page.goto('/p/' + pid + '/train');
-  await expect(page.locator('#retrain-plan')).toContainText('새로 추가한 사진 1장');
+  await expect(page.locator('.recap')).toContainText('새로 추가한 사진 1장');
   await expect(page.locator('.train-acts button.primary')).toHaveText('다시 학습');
   await expect(page.getByTestId('unseen')).toContainText('두 모델이 학습하지 않은 사진 11장');
 });
@@ -78,10 +78,11 @@ for (const [width, height] of [
     await expect(designate).toHaveCount(0);
     await expect(strip.locator('[data-model-use]')).toHaveAttribute('data-model-use', 'misses');
     await line.getByRole('link', { name: '모델 목록' }).click();
-    const storedLink = page.getByRole('link', { name: '이 모델 결과 보기' }).first();
+    const storedLink = page.getByRole('link', { name: /결과 보기$/ }).first();
     await expect(storedLink).toHaveAttribute('href', path + '/result/model/' + active);
-    await expect(page.getByText(/사진을 256×256/).first()).toBeVisible();
-    await expect(page.locator('.model-table')).toContainText('꼼꼼하게');
+    await page.locator('tr.in-use').getByRole('button', { name: '평가·설정 보기' }).click();
+    await expect(page.locator('.recorded')).toContainText('사진을 256×256');
+    await expect(page.locator('.recorded')).toContainText('학습 강도 꼼꼼하게');
     await storedLink.scrollIntoViewIfNeeded();
     await capture('models');
     await page.route('**' + project, async (route) => {

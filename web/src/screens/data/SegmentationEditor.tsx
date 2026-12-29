@@ -131,7 +131,8 @@ export function SegmentationEditor({
   const readiness = dataset.inputIssues
     ? { ...dataset.readiness, ready: false, reason: W.format.blocked(dataset.inputIssues.total) }
     : dataset.readiness;
-  const requested = (useLocation().state as { photoId?: string } | null)?.photoId;
+  const opened = useLocation().state as { photoId?: string; assignment?: unknown } | null;
+  const requested = opened?.photoId;
   const [photoId, setPhotoId] = useState(
     () => requested ?? firstEditorPhoto(photos, (id) => Boolean(masks[id]?.reviewed)),
   );
@@ -845,7 +846,9 @@ export function SegmentationEditor({
               {M.prev} <kbd aria-hidden="true">[</kbd>
             </Button>
             <span className="muted self-center nav-pos">
-              {lightbox.position(positionOf(dataset, cur), totalPhotos(dataset))}
+              {opened?.assignment
+                ? lightbox.inData(lightbox.position(positionOf(dataset, cur), totalPhotos(dataset)))
+                : lightbox.position(positionOf(dataset, cur), totalPhotos(dataset))}
             </span>
             <Button
               disabled={
@@ -871,21 +874,11 @@ export function SegmentationEditor({
           <div className="detside side">
             {panels.collapsible && <CollapseButton which="side" onClick={panels.toggleSide} />}
             <Card pad className="stack">
-              {!assisting && <DraftShortcut state={drafts} />}
+              {!assisting && <DraftShortcut state={drafts} host={draftHost} />}
               <div>
                 <span className="flabel" id="seg-class-label">
                   {M.classPick}
                 </span>
-                <DetectionClasses
-                  projectId={projectId}
-                  cls={activeClass}
-                  canDelete={
-                    Boolean(activeClass) &&
-                    !Object.values(masks).some((m) => m.classes.includes(activeClass))
-                  }
-                  disabled={busySaving || reloadFailed || dirty}
-                  onBusy={setManagingClasses}
-                />
                 {classes.length === 0 ? (
                   <p className="small muted field-control">{M.classNone}</p>
                 ) : (
@@ -911,6 +904,16 @@ export function SegmentationEditor({
                     ))}
                   </div>
                 )}
+                <DetectionClasses
+                  projectId={projectId}
+                  cls={activeClass}
+                  canDelete={
+                    Boolean(activeClass) &&
+                    !Object.values(masks).some((m) => m.classes.includes(activeClass))
+                  }
+                  disabled={busySaving || reloadFailed || dirty}
+                  onBusy={setManagingClasses}
+                />
               </div>
               {assisting ? (
                 <>

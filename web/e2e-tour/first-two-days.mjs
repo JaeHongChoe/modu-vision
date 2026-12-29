@@ -133,7 +133,6 @@ async function train(label, end) {
   console.log('학습 대기(ms)', Date.now() - start, loadavg());
 }
 async function files(stage) {
-  if (!(await t('결과 파일(CSV) 내려받기').isVisible())) await c('보고서·파일');
   for (const kind of ['CSV', 'HTML', 'XLSX']) {
     if (kind === 'HTML') await c(p.getByRole('button', { name: /^현장 검사 보고서/ }));
     const name = kind === 'CSV' ? '결과 파일(CSV) 내려받기' : kind + '로 내려받기';
@@ -147,9 +146,9 @@ async function review() {
     .first()
     .waitFor();
   await shot('review');
-  await t('확인 단축키 보기').click();
+  await p.keyboard.press('?');
   await shot('keys');
-  await t('확인 단축키 보기').click();
+  await p.keyboard.press('Escape');
   while (seen.size < 20) {
     const text = await body();
     if (await t('검사 결과로 돌아가기').isVisible()) break;
@@ -164,7 +163,7 @@ async function review() {
   }
   await c((await t('남은 사진 없음').isVisible()) ? '목록으로' : '검사 결과로 돌아가기');
   await wait(600);
-  await c(p.getByRole('radio', { name: '전체', exact: true }));
+  await c(p.getByRole('radio', { name: /^전체/ }));
 }
 async function dayOne() {
   await p.goto(URL);
@@ -216,12 +215,9 @@ async function dayOne() {
   await p.getByText(/검사를 마쳤지만 확인할 사진이 남아 있습니다/).waitFor({ timeout: 120000 });
   await shot('inspect');
   await files('before');
-  await t('수량과 확인으로 돌아가기').scrollIntoViewIfNeeded();
   await shot('files');
-  await c('수량과 확인으로 돌아가기');
   await review();
   await files('after');
-  await c('수량으로 돌아가기');
   await c('검사 목록');
   await c('현황');
   await wait(850);
@@ -288,7 +284,7 @@ async function dayTwo() {
   await fill(p.getByRole('textbox'), '교체 연습을 마치고 첫 모델로 복귀');
   await c(b('이전 모델로 되돌리기'));
   await p.getByText('교체 연습을 마치고 첫 모델로 복귀').first().waitFor();
-  await c('기록');
+  await c('결정 기록');
   for (const [label, suffix] of [
     ['CSV', 'csv'],
     ['JSON 줄', 'jsonl'],
@@ -298,14 +294,14 @@ async function dayTwo() {
     await (await got).saveAs(WALK + '/' + p.viewportSize().width + '-record.' + suffix);
   }
   await fill(p.getByLabel('검색어', { exact: true }), 'inspect14.png');
-  await c(b('검색'));
-  await c('1회 수정');
+  await c(b('조회'));
+  await c(rx(/^확인 · /).first());
   await shot('history');
   await c('검사 사진 보기');
   await q('.lightbox .lb-title').filter({ hasText: 'inspect14.png' }).waitFor();
   await shot('recorded');
   await key('Escape');
-  await c(b('수정 이력 닫기'));
+  await c(b('판정 이력 닫기'));
 }
 
 async function watchAndSheet() {
@@ -362,6 +358,7 @@ async function admin() {
   await c('오늘로');
   await c('사용자 관리 열기');
   await b('사용자 추가').waitFor();
+  await c(b('사용자 추가'));
   await c(p.getByText(/프로젝트별 역할 선택/));
   await fill(input(0), colleague);
   await fill(input(2), temporary);
@@ -384,6 +381,7 @@ async function admin() {
   await shot('backup');
   await c(t('사용자 관리').first());
   const row = p.getByRole('row').filter({ hasText: colleague });
+  await c(row.getByRole('button', { name: / 관리$/ }));
   await fill(row.locator('input').last(), reset);
   await c(row.getByText('비밀번호 재설정'));
   await c('화면에서 지우기');

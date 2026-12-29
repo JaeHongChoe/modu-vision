@@ -175,7 +175,7 @@ function Held({ projectId, photo }: { projectId: string; photo: string }) {
 }
 
 /**
- * 담당자의 이견 정리. 서로 다른 두 판정(효력이 남아 있는 판정과 다른 사람의 의견)을 보이고, 남길 판정과
+ * 담당자의 이견 정리. 서로 다른 두 의견(먼저 기록한 의견과 다른 사람의 의견)을 보이고, 남길 판정과
  * 사유를 받아 기록한다. 기록한 판정과 사유는 판정 이력에 남는다. 검사 사진과 라인 기록이 함께 쓴다.
  */
 export function SettlePanel({
@@ -187,7 +187,7 @@ export function SettlePanel({
   noPhoto = false,
   onSettle,
 }: {
-  /** 효력이 남아 있는 판정 (OK·NG) */
+  /** 먼저 기록한 의견 (OK·NG). 재검인 사진에는 효력이 있는 판정이 없다. */
   standing: string;
   /** 다른 사람의 의견 (다른 사람의 확정을 되돌리려 해 기록된 이견이면 없다) */
   opinion?: string | null;

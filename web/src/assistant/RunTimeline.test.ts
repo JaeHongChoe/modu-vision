@@ -168,7 +168,7 @@ it('프로젝트 삭제 범위나 영구 삭제 여부가 불명확하면 승인
     '사진 100장과 모델 2개',
     '제외한 사진 6장',
     '원본 파일',
-    '스냅샷 1개',
+    '저장한 시점 1개',
     '모델 학습 기록에 보관한 원본 4장',
     '검사 4건',
     '시험·보관 포함',
@@ -1940,8 +1940,8 @@ it('두 사람의 의견이 다른 사진의 카드는 검토 화면의 문장�
         ...more,
       },
     });
-  const returned = '두 사람 확인에서 의견이 갈렸습니다. 사진을 다시 확인하십시오.';
-  const both = '효력이 남아 있는 판정은 합격, 다른 사람의 의견은 불합격입니다.';
+  const returned = '사람들의 의견이 갈린 사진입니다. 사진을 다시 확인하십시오.';
+  const both = '먼저 기록한 의견은 합격, 다른 사람의 의견은 불합격입니다.';
   expect(card({})).not.toContain(returned);
   const inspector = card({ returnedForDisagreement: true });
   expect(inspector).toContain(returned);
@@ -1953,7 +1953,7 @@ it('두 사람의 의견이 다른 사진의 카드는 검토 화면의 문장�
   expect(manager).toContain(returned);
   expect(manager).toContain(both);
   expect(card({ opinions: { standing: 'NG', opinion: null } })).toContain(
-    '불합격 판정에 다른 의견이 기록되어 있습니다.',
+    '먼저 기록한 의견은 불합격이며, 다른 의견이 기록되어 있습니다.',
   );
   for (const bad of [
     { returnedForDisagreement: 'yes' },
@@ -2973,8 +2973,8 @@ it('등록된 사진이 없어도 제외한 사진에서 영구 삭제할 파일
   }
 });
 
-it('스냅샷 삭제는 서버가 확인한 기록을 보여 주며 내용이 빠졌을 때는 거절만 할 수 있다', () => {
-  const line = '스냅샷 ‘교대 전’을 지웁니다. 기록한 사진은 2장입니다.';
+it('저장한 시점 삭제는 서버가 확인한 기록을 보여 주며 내용이 빠졌을 때는 거절만 할 수 있다', () => {
+  const line = '저장한 시점 ‘교대 전’을 지웁니다. 기록한 사진은 2장입니다.';
   const target = { project_id: 'demo', writeChange: { lines: [line] } };
   expect(roleChange('delete_snapshot', target)).toContain(line);
   for (const proposal of [{ project_id: 'demo' }, { ...target, project_id: 'other' }]) {

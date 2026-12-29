@@ -227,6 +227,38 @@ def keep_found_misses(project, state, ids, into=None):
         missed_evidence.keep_found(project, state if into is None else into, photos, found)
 
 
+def _with_excluded(project, state, db=None):
+    """Every photo of the project with the excluded ones, which come back with their label under its name of today."""
+    if db is None:
+        with photo_pages.connection(project) as opened:
+            return _with_excluded(project, state, opened)
+    labels, photos = store.all_labels(state), {}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='excluded_photos'").fetchone():
+        photos = {pid: missed_evidence.renamed(state, json.loads(body), labels)
+                  for pid, body in db.execute("SELECT id,body FROM excluded_photos")}
+    photos.update(state["photos"])
+    return photos
+
+
+def keep_all_found_misses(project, state, db=None):
+    """Call before the good label changes or ends, with the roles still in force: a miss that only today's labels show is one
+    under these roles only. Without its row in the record one person moves the photo to the former good label while that is
+    a defect class, and the way back makes it good (R546). The good label may be on no photo and in no list any more."""
+    if project["task"] != "classification" or not any(
+            job.get("evaluations") or job.get("comparisonScores") for job in state["jobs"].values()):
+        return
+    good = store.normal_label(state)
+    if good and good not in store.all_labels(state):
+        kept = store.copied(state, labels=[*(state.get("labels") or []), good])
+        keep_all_found_misses(project, kept, db)
+        if rows := kept.get("missedAgreements"):
+            state["missedAgreements"] = rows
+        return
+    photos, evidence = _with_excluded(project, state, db), missed_evidence.load(project, state, db)
+    missed_evidence.keep_found(project, state, photos, found_misses(
+        project, state, {pid: photo for pid, photo in photos.items() if not evidence.of(pid, photo)}))
+
+
 SLIP_SECONDS = 600
 
 
@@ -340,22 +372,22 @@ def refuse_label(project, state, ids, label, user=None):
                               {pid: dict(state["photos"][pid], label=label) for pid in ids}, user=user)
 
 
-def refuse_good_class(project, state, label, confirmed=None):
+def refuse_good_class(project, state, label, confirmed=None, *, keep=True):
     """A class does not become the good label while its photos wait for an answer, or one person makes good what two have
     to confirm. An open request always has to be ended first. A defect a model missed stays in its record whatever the
     role of its label, so the change goes once the person names how many there are (``confirmed``) and the number is still
-    right. Excluded photos count too, because they come back with their label and their request.
+    right. Excluded photos count too, because they come back with their label and their request. ``keep``: False for a look
+    that saves nothing.
 
     Returns the photos with an unsettled miss that the person confirmed."""
-    if project["task"] != "classification" or is_good(project, state, dict(label=label)):
+    if project["task"] != "classification":
+        return []
+    if is_good(project, state, dict(label=label)):
+        if keep and store.normal_label(state) != label:   # only its name says so until now, and maybe that of another label too
+            keep_all_found_misses(project, state)
         return []
     refuse_unread(project)
-    labels = store.all_labels(state)
-    with photo_pages.connection(project) as db:
-        photos = {pid: missed_evidence.renamed(state, json.loads(body), labels)
-                  for pid, body in db.execute("SELECT id,body FROM excluded_photos")} if db.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='excluded_photos'").fetchone() else {}
-    photos.update(state["photos"])
+    photos = _with_excluded(project, state)
     chosen = {pid: photo for pid, photo in photos.items() if store.same_label(photo.get("label") or "", label)}
     asked = sorted({record["photoId"] for record in standing(state, photos)} & chosen.keys())
     evidence = missed_evidence.load(project, state)
@@ -368,7 +400,8 @@ def refuse_good_class(project, state, label, confirmed=None):
                 "양품 이름표로 지정해도 이 사진들은 확정할 때까지 불량으로 셉니다. 사진 수를 확인한 뒤 지정하십시오.")
         raise ApiV2Error(409, "good_label_waiting", f"‘{label}’ 이름표에 {', '.join(kinds)}이 있습니다. {rest}",
                          details={"openRequests": len(asked), "unsettledMisses": len(missed)})
-    missed_evidence.keep_found(project, state, photos, since)
+    if keep:
+        keep_all_found_misses(project, state)
     return missed
 
 

@@ -149,6 +149,8 @@ EARLIER_ANSWERS = (_ANSWER, _ANSWER | {"reasons"})
 # The same about a photo of a trial inspection, from 89a3b7baf (2026-12-14) until 5ec5896c2, the published version included:
 # the row of the queue said ``trial: True`` as well, and the answer keeps the row. Every version that wrote it wrote ``reasons``.
 EARLIER_TRIAL_ANSWER = _ANSWER | {"reasons", "trial"}
+# R190. The same about a class in an inspection that only sorts: the row said ``sorting: True`` as well, from the same version on.
+EARLIER_CLASS_ANSWERS = (_ANSWER | {"reasons", "sorting"}, EARLIER_TRIAL_ANSWER | {"sorting"})
 
 
 def _pressed(check):
@@ -163,13 +165,17 @@ def earlier_answer(check):
     return isinstance(check, dict) and check.keys() in EARLIER_ANSWERS and _pressed(check)
 
 
-def earlier_difference(check, trial):
-    """Is this a different opinion that such a version stored? Also in the form it had for a photo of a trial inspection, where
-    ``trial`` says that the inspection it is about is one. (An agreement in that form proves nothing: ``consents``.)"""
+def earlier_difference(check, trial, sorting=False):
+    """Is this a different opinion that such a version stored? Also in the forms it had for a photo of a trial inspection and
+    of one that only sorts, where ``trial`` and ``sorting`` say that the inspection it is about is one. (An agreement in
+    these forms proves nothing: ``consents``.)"""
     if not isinstance(check, dict) or check.get("action") != "disagree":
         return False
-    return earlier_answer(check) or (bool(trial) and check.keys() == EARLIER_TRIAL_ANSWER and check["trial"] is True
-                                     and _pressed(check))
+    if earlier_answer(check):
+        return True
+    known = (bool(trial) and check.keys() == EARLIER_TRIAL_ANSWER) or (bool(sorting) and check.keys() in EARLIER_CLASS_ANSWERS)
+    return (known and ("trial" not in check or bool(trial) and check["trial"] is True)
+            and check.get("sorting", True) is True and _pressed(check))
 
 
 def earlier_trial_agreement(check, trial):
@@ -250,10 +256,10 @@ def answered_against(state, run, pid):
 
 def earlier_differences(state):
     """``{inspection: its photos}`` with an ``earlier_difference`` as far as the answer says it. Whoever opens the inspection
-    or its record compares whether it is a trial one (``opinions.different``)."""
+    or its record compares whether it is a trial one, and one that sorts (``opinions.different``)."""
     results, found = (state or {}).get("reviewResults"), {}
     for key, check in results.items() if isinstance(results, dict) else ():
-        if key.startswith("second/inspection/") and earlier_difference(check, trial=True):
+        if key.startswith("second/inspection/") and earlier_difference(check, trial=True, sorting=True):
             run, _, pid = key.removeprefix("second/inspection/").rpartition("/")[0].rpartition("-")
             if run and pid.isascii() and pid.isdecimal():
                 found.setdefault(run, set()).add(int(pid))
@@ -337,7 +343,8 @@ def agreed_by(db, state, jid, pid, revision, user):
         spec = json.loads(db.execute("select spec from run").fetchone()[0]) if "run" in tables else {}
         history = photo_history.History(db, pid, photo_history.row_of(db, pid), details_of(db, pid) or {}, spec,
                                         tables=tables)
-        events = opinions.from_fold(opinions.with_agreements(history.actions(), jid, pid, state, spec.get("trial")))
+        events = opinions.from_fold(opinions.with_agreements(history.actions(), jid, pid, state, spec.get("trial"),
+                                                              sorting=spec.get("mode") == "sorting"))
         mine = next((word for word in opinions.read(events).opinions if word.person == user), None)
         if mine is None or mine.act != verdicts.AGREE:
             return False   # they said something else since, or took it back
@@ -353,6 +360,14 @@ def _latest_opinion(state, jid, pid, revision):
         if isinstance(found := results.get(f"second/inspection/{jid}-{pid}/{number}"), dict):
             return found
     return None
+
+
+def agreeing(state, jid, pid, revision, first):
+    """The account whose agreement is the last answer to this decision, beside the ``first`` one. None where the last answer
+    is no agreement (a settlement went past it)."""
+    found = _latest_opinion(state, jid, pid, revision)
+    who = found.get("who") if found and found.get("action") == "agree" else None
+    return who if isinstance(who, str) and who != first else None
 
 
 ON = 100   # the two-person check of this release: off (0) or every pass (100)
@@ -505,6 +520,45 @@ def hidden_checks(db, state, run_id, reader, photo_ids=None):
         "select id,decision,reviewer from main.photos where id in (select value from json_each(?))", (json.dumps(odd),))} if odd else {}
     return {pid for pid, outcome in found.items() if withheld(outcome, said.get(pid, (None,))[0])
             and (outcome == "pending" or said[pid][1] != reader)}
+
+
+def shown_number(rows, current, told=()):
+    """The number a photo's last action has for somebody who is not told that a pass waits: that of the photo as it stood
+    before. ``rows``: ``(number, decision, actor is the reader)`` of its actions, oldest first; ``told``: the numbers at which
+    everybody, or this reader, was shown the pass because its second person had agreed; ``current``: the real number.
+    Never less than what the reader was shown before (the screens keep the newer of two answers by it). A decision that they
+    knew and that is none any more reads as taken back, one number later."""
+    last = max((number for number in told if number <= current), default=0)
+    decided = bool(last)
+    for number, decision, own in reversed(rows):
+        if number <= last:
+            break
+        if decision != "OK" or own:
+            last, decided = number, decision is not None
+            break
+    return min(last + decided, current)
+
+
+def numbers_shown(state, run_id, pid, reader):
+    """``told`` of ``shown_number``: the agreements that stand, and those that the reader gave and took back."""
+    item, results = f"{PREFIX}{run_id}-{pid}/", state.get("reviewResults")
+    found = [int(key.rpartition("/")[2]) for key in answers_about(state, run_id, pid)
+             if isinstance(results[key], dict) and results[key].get("action") == "agree" and key.rpartition("/")[2].isdecimal()]
+    return found + [answer["afterRevision"] for key, answer in (results.items() if isinstance(results, dict) else ())
+                    if key.startswith(item) and isinstance(answer, dict) and (answer.get("undone") or {}).get("who") == reader
+                    and type(answer.get("afterRevision")) is int]
+
+
+def shown_revisions(db, state, run_id, reader, photo_ids):
+    """``{photo: shown_number}`` of these photos of a run, whose pass waits and is not told to ``reader``. The number on the
+    row and the one a decision of theirs is compared with (R195): both are asked here."""
+    rows = {pid: [] for pid in photo_ids}
+    if db.execute("select 1 from main.sqlite_master where name='decisions' and type='table'").fetchone():
+        for pid, number, decision, actor in db.execute("""select pid,revision,decision,actor from main.decisions
+                where pid in (select value from json_each(?)) order by pid,revision""", (json.dumps(list(rows)),)):
+            rows[pid].append((number, decision, actor == reader))
+    return {pid: shown_number(said, said[-1][0] if said else 1, numbers_shown(state, run_id, pid, reader))
+            for pid, said in rows.items()}
 
 
 def _ledger(db):
@@ -799,6 +853,12 @@ def pending_check_page(db, state, run_id, *, after, before, limit):
         elif len(ids) < limit:
             ids.append(pid)
     return list(ids), preceding, total
+
+
+def first_said(outcome):
+    """What a file people open says in the column of the person's verdict while that pass waits: what the first person
+    said is no verdict in force, and nobody changed it to a re-check either (S59)."""
+    return f"첫 판정: 합격 · {'기록 대조 필요' if outcome == 'unmatched' else '두 번째 확인 대기'}"
 
 
 CHECK_LABELS = {"pending": "대기", "agreed": "동의", "disagreed": "다른 의견", "unmatched": "대조 불가"}

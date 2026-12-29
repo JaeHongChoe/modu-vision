@@ -384,8 +384,10 @@ def write_metadata(db, project, state, *, first=False):
     if not first:
         # Every write of the photos passes here. One that takes the last photo from a good label which is in no list (a photo
         # folder that is read again) ends the role as well.
+        from .label_requests import keep_all_found_misses
         store.end_missing_role(project, state, store.all_labels(state),
-                               lambda: any(job.get("kind") == "training" for job in state["jobs"].values()))
+                               lambda: any(job.get("kind") == "training" for job in state["jobs"].values()),
+                               before=lambda: keep_all_found_misses(project, state, db))
     review_claims.reconcile_label_claims(db, state, project["task"])
     from .label_requests import settle
     settle(db, state)

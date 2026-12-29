@@ -229,11 +229,16 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
   await boxes.nth(1).check();
   // 다시 평가한 모델은 그 수치를, 다른 모델은 학습 당시 기록을 보인다. 종류 분류에는 놓친 불량이 없다.
   const models = page.getByRole('table', { name: '완료한 모델' });
-  await expect(models.getByText('학습 당시 종류 분류', { exact: true })).toHaveCount(1);
-  await expect(models.locator('.metric-line').filter({ hasText: '재평가 ·' })).toContainText(
-    `정답 ${total - wrong} / ${total}장`,
-  );
-  await expect(models).not.toContainText('놓친 불량');
+  const rowOf = (modelId: string) =>
+    models
+      .locator('tbody > tr')
+      .filter({ hasText: `번호 ${modelId.replace(/^job_/, '').slice(0, 6)}` });
+  await expect(models.locator('td.num .miss')).toHaveCount(0);
+  await rowOf(first).getByRole('button', { name: '평가·설정 보기' }).click();
+  await expect(
+    models.locator('.recorded .metric-line').filter({ hasText: '재평가 ·' }),
+  ).toContainText(`정답 ${total - wrong} / ${total}장`);
+  await expect(models.locator('.recorded .metric-line').first()).not.toContainText('놓친 불량');
   const direct = await call<{ comparability?: string; differentLabelPhotos?: number }>(
     `/projects/${projectId}/models/compare`,
     {
@@ -245,11 +250,13 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
       },
     },
   );
-  const pending = await page
-    .getByRole('row')
-    .filter({ has: page.getByRole('checkbox', { checked: true }) })
-    .filter({ hasText: /별도 시험 사진 .+장 · 시험 기록 없음/ })
-    .count();
+  const pair = (
+    await api<{
+      items: { id: string; metrics: { test: unknown }; splitCounts: { test: number } | null }[];
+    }>(`/projects/${projectId}/models`)
+  ).items.slice(0, 2);
+  const waiting = pair.filter((m) => !m.metrics.test && (m.splitCounts?.test ?? 0) > 0);
+  const pending = waiting.length;
   await page.getByRole('button', { name: '선택한 모델 비교' }).click();
   if (pending) {
     const dialog = page.getByRole('alertdialog');
@@ -274,8 +281,14 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
   await shots(page, 'contracts-8-compare');
   if (direct.status !== 409) {
     await expect(view).toContainText('학습 당시 시험 사진 기준');
-    const used = page.getByRole('row').filter({ hasText: '시험 사진 사용 · 모델 비교' });
-    await expect(used).toHaveCount(2);
+    const details = models.locator('.recorded');
+    const openDetails = async (modelId: string) => {
+      const shown = models.getByRole('button', { name: '평가·설정 접기' });
+      if (await shown.count()) await shown.click();
+      await rowOf(modelId).getByRole('button', { name: '평가·설정 보기' }).click();
+      await expect(details).toContainText('시험 사진 사용 · 모델 비교');
+    };
+    for (const m of pair) await openDetails(m.id);
     const listed = await api<{ items: { testPhotoUses?: string[] }[] }>(
       `/projects/${projectId}/models`,
     );
@@ -284,15 +297,20 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
       ['comparison'],
     ]);
     if (pending) {
-      await expect(used.filter({ hasText: '저장된 시험 성적 없음' })).toHaveCount(pending);
+      for (const m of waiting) {
+        await openDetails(m.id);
+        await expect(details).toContainText('저장된 시험 성적 없음');
+      }
       await page.getByRole('button', { name: '선택한 모델 비교' }).click();
       const dialog = page.getByRole('alertdialog');
       await expect(dialog).toContainText('저장된 시험 성적이 없습니다.');
       await dialog.getByRole('button', { name: '취소', exact: true }).click();
     }
     await page.reload();
-    await expect(used).toHaveCount(2);
-    await expect(used.filter({ hasText: '시험 기록 없음' })).toHaveCount(0);
+    for (const m of pair) {
+      await openDetails(m.id);
+      await expect(details).not.toContainText('시험 기록 없음');
+    }
   }
   expect(errors).toEqual([]);
 });

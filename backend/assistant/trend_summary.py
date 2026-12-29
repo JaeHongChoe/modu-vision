@@ -5,7 +5,7 @@ from datetime import timedelta
 from fastapi import HTTPException
 
 COUNTS = {"total", "passed", "failed", "pending", "routed"}
-METRICS = COUNTS | {"yieldRate", "reviewRate"}
+METRICS = COUNTS | {"candidates", "yieldRate", "reviewRate"}
 COMPARISON = {"held", "confirmedPass", "confirmedFail", "open", "deletedOpen", "basisUnknown"}
 MAX_TYPES = 20
 
@@ -16,7 +16,8 @@ def consistent(row):
         all(getattr(row, key) >= 0 for key in COUNTS)
         and decided + row.pending == row.total
         and row.routed <= row.total
-        and row.yieldRate == (row.passed / decided if decided else None)
+        and 0 <= row.candidates <= row.pending
+        and row.yieldRate == (row.passed / decided if decided and not row.candidates else None)
         and row.reviewRate == (row.routed / row.total if row.total else None)
     )
 

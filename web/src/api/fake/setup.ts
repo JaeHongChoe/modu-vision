@@ -500,6 +500,9 @@ export function createFakeSetup(opts: {
       };
       return list();
     },
+    async getHeldWork() {
+      return { count: 0, freeAt: null, projects: [], unread: 0 };
+    },
     async getAdminSummary(): Promise<AdminSummary> {
       await sleep(80 / opts.speedUp);
       const items = (await list()).items;

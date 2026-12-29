@@ -176,7 +176,7 @@ test('설명서 화면: 목차와 절 이동, 쪽 사이 링크, 없는 쪽, 두
     '설명서 처음',
     '처음 10분',
     '품질 담당자 안내',
-    '자료 정리: 사진 찾기, 태그, 촬영 정보, 스냅샷',
+    '자료 정리: 사진 찾기, 태그, 촬영 정보, 자료 시점 저장',
     '검사 작업자 안내',
     '자동 합격이 열리기까지',
     '변화 감지와 자동 합격 보류',
@@ -347,8 +347,7 @@ test('현장 검사 보고서 인쇄: 첫 쪽에 놓친 불량 정정과 확인 
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 30_000 });
-  await page.locator('details.run-fold > summary').last().click();
-  const card = page.getByRole('heading', { name: '검사 보관' }).locator('..');
+  const card = page.getByRole('group', { name: '보고서와 CSV' });
   await card.getByRole('button', { name: '현장 검사 보고서' }).click();
   const popup = await printReport(context, card);
   const cover = popup.locator('section.cover');
@@ -959,6 +958,7 @@ test('백업에서 옮겨 간 사진 원본과 모델 자동 정리에서 각 �
 }) => {
   await page.goto('/admin/storage?fake=fast&project=recent-screw#backup-title');
   await expect(page.locator('#backup-title')).toBeFocused();
+  await page.getByRole('link', { name: '용량과 보관', exact: true }).click();
   const originals = page.locator('[aria-labelledby="originals-title"]');
   await originals.getByRole('button', { name: '재색인', exact: true }).click();
   await dialogHelp(page, '취소', '사진-원본과-재색인');

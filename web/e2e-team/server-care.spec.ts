@@ -16,7 +16,7 @@ async function login(page: Page) {
 
 test('예약이 없으면 설치 명령을 보이고, 백업 파일은 복원 점검으로 대조한다', async ({ page }) => {
   await login(page);
-  await page.goto('/admin/storage');
+  await page.goto('/admin/storage#backup-title');
   const card = page.getByRole('region', { name: '백업', exact: true });
   await expect(card).toContainText('설치된 백업 예약이 없습니다.');
   await expect(card.locator('pre').first()).toContainText('deploy/install-service');
@@ -45,7 +45,7 @@ test('출력 사본의 보관 기한은 우선순위를 밝히고, 빈 칸을 �
   await page.goto('/admin/storage');
   const card = page.getByRole('region', { name: '출력 사본 보관 기한' });
   await expect(card).toContainText('현재 자동으로 지우지 않음');
-  await expect(card).toContainText('MODU_INSPECTION_COPY_RETENTION_DAYS(0일)보다 우선합니다');
+  await expect(card).toContainText('설치 설정(0일)보다 우선합니다');
   const days = card.getByLabel('보관 일수');
   const save = card.getByRole('button', { name: '저장', exact: true });
   const password = card.getByLabel('본인 비밀번호 · 출력 사본 보관 기한');
@@ -62,7 +62,7 @@ test('출력 사본의 보관 기한은 우선순위를 밝히고, 빈 칸을 �
   await page.reload();
   await expect(card).toContainText('현재 30일');
   await password.fill(PASSWORD);
-  await card.getByRole('button', { name: '서비스 환경 값 사용' }).click();
+  await card.getByRole('button', { name: '설치 설정 값 사용' }).click();
   await expect(card).toContainText('현재 자동으로 지우지 않음');
 });
 

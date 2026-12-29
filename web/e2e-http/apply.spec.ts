@@ -644,7 +644,14 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   expect(run.trial).toBe(true);
   await expect(page.getByText('비운영 검사 · 현장 판정 아님').first()).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-    run.reviewCount > 0 ? '검사를 마쳤지만 확인할 사진이 남아 있습니다' : '검사를 마쳤습니다',
+    // 판정이 모두 같으면 첫 줄이 그렇게 말한다
+    run.reviewCount > 0
+      ? '검사를 마쳤지만 확인할 사진이 남아 있습니다'
+      : run.counts.OK === run.total
+        ? '검사한 사진이 모두 합격입니다'
+        : run.counts.NG === run.total
+          ? '검사한 사진이 모두 불합격입니다'
+          : '검사를 마쳤습니다',
   );
   // 서버가 행에 준 기준을 이 검사가 쓴 판정 기준으로 보인다
   await openFolds(page);
@@ -673,7 +680,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
       .toBe(true);
     await page.getByLabel('한 장씩 확인').scrollIntoViewIfNeeded();
     if (rows.find((row) => row.verdict === 'NG')?.regionDecisions?.length) {
-      await expect(page.getByText('영역 1 · 아직 정하지 않음', { exact: true })).toBeVisible();
+      await expect(page.getByText(/^영역 1( · [^·]+)? · 아직 정하지 않음$/)).toBeVisible();
       const confirm = page.getByRole('button', { name: '영역 1 불량 확인' });
       await confirm.hover();
       await expect(
@@ -1096,9 +1103,10 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     await page.waitForTimeout(400);
   }
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('검사를 마쳤습니다', {
-    timeout: 30_000,
-  });
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    /^(검사를 마쳤습니다|검사한 사진이 모두 불합격입니다)$/,
+    { timeout: 30_000 },
+  );
   const done = await api<InspectionRun>(runPath);
   expect(done.reviewCount).toBe(0);
   const decisions = (
@@ -1173,7 +1181,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   // 검사 기록: 돌아가면 이 검사가 남아 있다
   await page.getByRole('button', { name: '검사 목록', exact: true }).click();
   await expect(page.getByRole('heading', { name: '검사 기록' })).toBeVisible();
-  await expect(page.locator('.run-item')).toHaveCount(1);
+  await expect(page.locator('.inspector-runs tbody tr')).toHaveCount(1);
 
   // 중지: 사진이 많은 폴더를 검사하다 멈추면 처리한 사진까지만 남는다
   writeInspectionPhotos(inspectIn(), 1500, false);
@@ -1211,11 +1219,12 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(partialCsv.suggestedFilename()).toContain(`${trial}_미처리 ${omitted}장_`);
   await page.getByRole('button', { name: '검사 목록', exact: true }).click();
   const stoppedRow = page
-    .locator('.run-item')
+    .locator('.inspector-runs tbody tr')
     .filter({ hasText: `검사 번호 ${runId2.slice(0, 6)}` });
   await expect(stoppedRow).toContainText(`처리하지 못한 사진 ${omitted}장`);
-  await expect(stoppedRow).toContainText(
-    `확인 대기 ${stopped.reviewCount.toLocaleString('ko-KR')}장`,
+  // 합격, 불합격, 재검 장수는 서버의 검사 요약과 같다
+  await expect(stoppedRow.locator('td.num').last()).toHaveText(
+    stopped.reviewCount.toLocaleString('ko-KR'),
   );
 
   // 모델 패키지: 서버가 만든 zip을 내려받고, 화면의 내용·규격·이용 안내가 zip 안의 파일과 같다

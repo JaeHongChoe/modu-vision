@@ -156,6 +156,7 @@ test('검사 시작 직전 운영 모델이 바뀌면 사진과 감시 설정을
 
     await page.goto(path + '/watch');
     await page.getByLabel('서버에 등록된 입력 폴더').selectOption(folder);
+    await page.locator('summary', { hasText: '고급 설정' }).click();
     await page.getByLabel('안정화 대기 시간(초)').fill('0.5');
     await expect(page.locator('main')).toContainText('번호 ' + short(second));
     await expect(page.getByText(/이미 접수한 사진은 이전 모델로 처리/)).toBeVisible();
@@ -202,7 +203,7 @@ test('검사 시작 직전 운영 모델이 바뀌면 사진과 감시 설정을
     const row = (n: number) => page.locator(`[data-inspection-row="${n}"]`);
     await expect(status).toContainText('번호 ' + short(second));
     await expect(page.getByText(/진행 중인 사진을 처리한 뒤 새 운영 모델/)).toHaveCount(0);
-    await page.getByRole('radio', { name: '전체', exact: true }).check();
+    await page.getByRole('radio', { name: /^전체/ }).check();
     await expect(row(1)).toContainText(period(1, first));
     await expect(row(2)).toContainText(period(2, second));
     await page.getByText('운영 모델 및 검사 기준 변경 기록').click();
@@ -349,6 +350,7 @@ test('완료 표시 대기와 판정 대기를 구분하고 일시 정지 중 �
     await page.goto(`/p/${id}/operate/inspect/watch`);
     await page.getByLabel('서버에 등록된 입력 폴더').selectOption('완료 대기');
     await expect(page.getByText(/사진은 파일 하나에 한 장씩/)).toBeVisible();
+    await page.locator('summary', { hasText: '고급 설정' }).click();
     await page.getByRole('radio', { name: /완료 표시/ }).check();
     await expect(page.getByText(/하위 폴더에는 별도 표시/)).toBeVisible();
     await page.getByLabel('안정화 대기 시간(초)').fill('0.5');
@@ -385,14 +387,14 @@ test('완료 표시 대기와 판정 대기를 구분하고 일시 정지 중 �
       renameSync(input, original);
       mkdirSync(input);
       try {
-        await expect(panel).toContainText('입력 중단');
-        await expect(panel).not.toContainText('지켜보는 중');
+        await expect(panel).toContainText('멈춤');
+        await expect(panel).not.toContainText('받는 중');
         await expect(markers).toHaveText('—');
         await expect(page.getByRole('alert').filter({ hasText: '원인을 해결한 뒤' })).toBeVisible();
         await expect(panel.getByRole('button', { name: '감시 중지' })).toBeEnabled();
         await expect(panel.getByRole('button', { name: '다시 시작' })).toBeEnabled();
         await page.getByRole('link', { name: '현황', exact: true }).click();
-        await expect(inputs).toContainText('입력 중단');
+        await expect(inputs).toContainText('멈춤');
         await expect(inputs).not.toContainText('실행 중인 실시간 검사가 없습니다.');
         await expect(inputs).not.toContainText('완료 표시 대기 1개');
         await expect(inputs.getByRole('link', { name: /완료 대기 열기/ })).toHaveAttribute(
@@ -406,13 +408,13 @@ test('완료 표시 대기와 판정 대기를 구분하고 일시 정지 중 �
           page.getByRole('button', { name: '실시간 검사 시작', exact: true }),
         ).toBeDisabled();
         await page.getByRole('button', { name: '열기', exact: true }).click();
-        await expect(panel).toContainText('입력 중단');
+        await expect(panel).toContainText('멈춤');
       } finally {
         rmdirSync(input);
         renameSync(original, input);
       }
       await panel.getByRole('button', { name: '다시 시작' }).click();
-      await expect(panel).toContainText('지켜보는 중');
+      await expect(panel).toContainText('받는 중');
       await expect(markers).toHaveText('1');
       await expect(pace).toContainText('파일 1개의 완료 표시를 기다리는 중');
     });
@@ -494,6 +496,7 @@ test('같은 사진은 건너뜀으로 기록하고 세 장 연속이면 카메�
   try {
     await page.goto(path + '/inspect/watch');
     await page.getByLabel('서버에 등록된 입력 폴더').selectOption(folder);
+    await page.locator('summary', { hasText: '고급 설정' }).click();
     await page.getByLabel('안정화 대기 시간(초)').fill('0.5');
     await page.getByRole('button', { name: '실시간 검사 시작', exact: true }).click();
     const panel = page.locator('.watch-panel');
@@ -606,7 +609,7 @@ test('검사하기 전에 덮어쓴 사진을 재검으로 남기고 처리 내�
     await expect(tile('처리한 사진 (재검 포함)')).toHaveText('1');
     if (process.env.MV_E2E_SHOTS)
       await page.screenshot({ path: join(process.env.MV_E2E_SHOTS, 'live.png'), fullPage: true });
-    await page.getByRole('radio', { name: '전체', exact: true }).check();
+    await page.getByRole('radio', { name: /^전체/ }).check();
     await expect(page.locator('[data-inspection-row="1"]')).toContainText('재검');
     await page.locator('[data-inspection-row="1"]').getByRole('button').click();
     await expect(page.locator('.review')).toContainText('이 사진을 검사하지 못했습니다');

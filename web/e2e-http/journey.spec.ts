@@ -23,6 +23,7 @@ import type {
   DetectionCounts,
 } from '../src/api/http/serverTypes';
 import { expect, test, type Page } from '@playwright/test';
+import { openFind } from '../e2e/label-page';
 import { partImage, png, writeFolder } from './images';
 import { waitForMarks } from './label-photos';
 import { chooseTask, openMoreTasks } from '../e2e/home';
@@ -194,7 +195,7 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   await expect(page).toHaveURL(/\/train$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('학습 시작');
   const chosen = await pickStrength(page, '빠르게');
-  await expect(page.locator('.recap')).not.toContainText('예상 시간 · 후보');
+  await expect(page.locator('.recap')).not.toContainText('개 전체');
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/모델 학습 중|학습 완료/);
@@ -274,13 +275,13 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
     await expect(page.getByRole('radio', { name: '보통' })).toBeChecked();
     // 한 후보만 돌린 '빠르게'의 기록을 후보 둘을 비교하는 '보통'의 시간으로 쓰지 않는다.
     // (앞선 시험이 같은 조건의 후보 둘을 모두 기록했으면 '후보 2개 전체'는 보일 수 있다.)
-    await expect(page.locator('.recap')).not.toContainText('예상 시간 (');
+    await expect(page.locator('.recap')).toContainText(/기록이 없습니다|후보 2개 전체/);
     await expect(async () => {
       await page.getByRole('radio', { name: '빠르게' }).check({ force: true, timeout: 5_000 });
     }).toPass({ timeout: 30_000 });
   }
-  await expect(page.locator('.recap')).toContainText(chosen ? '예상 시간 (빠르게)' : '예상 시간');
-  await expect(page.locator('.recap')).toContainText(
+  await expect(page.locator('.recap')).toContainText(/예상 시간.*[0-9]+(초|분)/);
+  await expect(page.locator('.train-details')).toContainText(
     '같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습 1번',
   );
   await shot(page, '3-train-estimate');
@@ -689,6 +690,7 @@ test('양품 이름표: 이름은 제안만 하고, 확인하면 저장하며, �
   await expect(
     page.getByText('‘정상’이 양품 이름표입니다. 자동 합격은 별도 조건을 충족해야 합니다.'),
   ).toBeVisible();
+  await openFind(page);
   await expect(page.getByLabel('사진 이름 검색')).toHaveAttribute('placeholder', '사진 이름 일부');
   // 양품 이름표가 있으니 이름표에 의미 색이 적용된다
   await expect(bin(page, '정상').locator('.tag.ok')).toBeVisible();
@@ -1126,7 +1128,7 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
   };
   // 불량 종류가 없으면 끌어도 박스가 생기지 않으므로, 먼저 불량 종류를 만들라고 말한다
   const boxHint = page.locator('li.dashed');
-  await expect(boxHint).toContainText("먼저 위의 '불량 종류 추가'로 불량 종류를 만드십시오.");
+  await expect(boxHint).toContainText("먼저 '불량 종류 추가'로 불량 종류를 만드십시오.");
   await addClass('임시');
   await expect(boxHint).toContainText('사진 위에서 끌어 박스를 그리거나');
   await button('불량 종류 이름 바꾸기').click();
@@ -1507,7 +1509,7 @@ test('이상 영역 찾기: 양품 학습, 시험, 기준 미리 보기와 기�
   const strength = page.getByRole('radiogroup', { name: '학습 강도' });
   await expect(strength.getByRole('radio', { name: '보통' })).toBeChecked();
   await strength.getByRole('radio', { name: '빠르게' }).check();
-  await expect(page.getByText('기준 설정용 양품')).toBeVisible();
+  await expect(page.locator('.recap')).toContainText('기준 설정용 양품');
   await expect(
     page.getByText(/놓친 불량이 있는지 확인하려면 불량 사진을 추가하십시오/),
   ).toBeVisible();

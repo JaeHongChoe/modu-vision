@@ -313,8 +313,7 @@ test.describe('폴더 검사', () => {
     await expect(page.locator('.review h2')).toContainText('No. 13');
     await page.keyboard.press('Escape');
     await page.getByRole('radio', { name: /^재검·불합격/ }).check({ force: true });
-    // 결과 파일 (보관·보고서·결과 저장 접힘 안)
-    await page.locator('details.run-fold > summary').last().click();
+    // 결과 파일은 장수 아래에 보고서와 함께 있다
     await expect(page.getByRole('link', { name: '결과 파일(CSV) 내려받기' })).toHaveAttribute(
       'download',
       /\.csv$/,
@@ -379,8 +378,9 @@ test.describe('폴더 검사', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('검사를 마쳤습니다', {
       timeout: 15_000,
     });
-    await expect(page.getByRole('group', { name: '판정별 사진 수' })).toContainText(
-      '확인 대기 0장',
+    // 끝난 검사에 기다리는 사진이 없으면 ‘확인 대기 0장’이라고 쓰지 않는다
+    await expect(page.getByRole('group', { name: '판정별 사진 수' })).not.toContainText(
+      '확인 대기',
     );
     await page.getByRole('radio', { name: '재검 0', exact: true }).check();
     const rows = page.locator('table.run-table tbody tr');

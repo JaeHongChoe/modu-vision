@@ -36,6 +36,7 @@ import { evaluation as E } from '../../messages.evaluation';
 import { acceleration as X } from '../../messages.acceleration';
 import { ModelsPanel } from '../train/ModelsPanel';
 import { FilesChangedNotice } from './FilesChangedNotice';
+import { Fold } from '../../components/Fold';
 import { DesignationHistory } from './DesignationHistory';
 import { OperationOverview } from './OperationOverview';
 import { TrendsScreen } from './TrendsScreen';
@@ -189,16 +190,26 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
                   {OM.field}
                 </Link>
               )}
-              <Link className="btn" to={operatePath(project.id, 'model/acceleration')}>
-                {X.open}
-              </Link>
-              {supportsCalibration(project) && (
-                <Link className="btn" to={operatePath(project.id, 'model/calibration')}>
-                  {C.open}
-                </Link>
-              )}
               {!inList && sheet}
             </div>
+            <Fold summary={OM.advanced}>
+              <ul className="stack-sm small">
+                <li>
+                  <Link className="link" to={operatePath(project.id, 'model/acceleration')}>
+                    {X.open}
+                  </Link>{' '}
+                  · {OM.accelerationLine}
+                </li>
+                {supportsCalibration(project) && (
+                  <li>
+                    <Link className="link" to={operatePath(project.id, 'model/calibration')}>
+                      {C.open}
+                    </Link>{' '}
+                    · {OM.calibrationLine}
+                  </li>
+                )}
+              </ul>
+            </Fold>
           </section>
         </>
       ) : (
@@ -237,9 +248,7 @@ function RecordsView({ project }: { project: Project }) {
   const site = useApi().site;
   return (
     <section className="screen">
-      <PageHead above={A.eyebrow(project.name)} title={R.title} lead={R.lead}>
-        {project.access?.role === 'admin' && <p className="small muted">{R.adminNote}</p>}
-      </PageHead>
+      <PageHead above={A.eyebrow(project.name)} title={R.title} />
       {site ? (
         <div className="stack">
           <DecisionRecords projectId={project.id} />

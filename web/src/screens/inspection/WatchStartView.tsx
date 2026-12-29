@@ -16,6 +16,7 @@ import {
 } from '../../api';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
+import { Fold } from '../../components/Fold';
 import { PageHead } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { WarningBox } from '../../components/Warning';
@@ -60,6 +61,7 @@ export function WatchStartView({ project }: { project: Project }) {
   const runs = useInspections(project.id);
   const model = useModelGate(project);
   const start = useStartWatch(project.id, model.choice);
+  const [advanced, setAdvanced] = useState(false);
   const [mode, setMode] = useState<ArrivalMode>('settled');
   const [quiet, setQuiet] = useState('5');
   const [attempts, setAttempts] = useState('3');
@@ -204,9 +206,7 @@ export function WatchStartView({ project }: { project: Project }) {
             }}
           >
             <Card pad className="stack">
-              <h2>
-                <span className="step-no">1</span> {L.watch.stepFolder}
-              </h2>
+              <h2>{L.watch.stepFolder}</h2>
               {countError && <p role="alert">{countError}</p>}
               {folders.isLoading && <LoadingBlock />}
               {folders.isError && (
@@ -260,120 +260,114 @@ export function WatchStartView({ project }: { project: Project }) {
               )}
             </Card>
 
-            <Card pad className="stack">
-              <h2>
-                <span className="step-no">2</span> {L.watch.stepArrival}
-              </h2>
-              <fieldset className="budget-choice">
-                <legend className="sr">{L.watch.arrivalLabel}</legend>
-                <div className="budget-rows">
-                  {MODES.map((m) => (
-                    <label key={m} className={`budget-row${mode === m ? ' on' : ''}`}>
-                      <input
-                        type="radio"
-                        name="arrival"
-                        value={m}
-                        checked={mode === m}
-                        onChange={() => setMode(m)}
-                      />
-                      <span>
-                        <b>{L.watch.arrival[m].label}</b>
-                        <span className="small">{L.watch.arrival[m].body}</span>
-                        <span className="small muted">{L.watch.arrival[m].caution}</span>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-            </Card>
-
-            <Card pad className="stack">
-              <h2>
-                <span className="step-no">3</span> {L.watch.stepOptions}
-              </h2>
-              <div className="grid-fields">
-                <div className="field">
-                  <label htmlFor="watch-quiet">{L.watch.quiet}</label>
-                  <input
-                    id="watch-quiet"
-                    className="input"
-                    inputMode="decimal"
-                    value={quiet}
-                    aria-invalid={!inRange(quiet, 0.1, 3600, false)}
-                    onChange={(e) => setQuiet(e.target.value)}
-                  />
-                  <span className="hint">{L.watch.quietHint} (0.1 ~ 3600)</span>
-                </div>
-                <div className="field">
-                  <label htmlFor="watch-attempts">{L.watch.attempts}</label>
-                  <input
-                    id="watch-attempts"
-                    className="input"
-                    inputMode="numeric"
-                    value={attempts}
-                    aria-invalid={!inRange(attempts, 1, 100, true)}
-                    onChange={(e) => setAttempts(e.target.value)}
-                  />
-                  <span className="hint">{L.watch.attemptsHint} (1 ~ 100)</span>
-                </div>
-                {mode === 'rename' && (
+            <Fold
+              summary={L.watch.advanced}
+              open={advanced || !validNumbers || !validPattern || Boolean(missingOutput)}
+              onToggle={setAdvanced}
+            >
+              <div className="stack">
+                <h2 className="h3">{L.watch.stepArrival}</h2>
+                <fieldset className="budget-choice">
+                  <legend className="sr">{L.watch.arrivalLabel}</legend>
+                  <div className="budget-rows">
+                    {MODES.map((m) => (
+                      <label key={m} className={`budget-row${mode === m ? ' on' : ''}`}>
+                        <input
+                          type="radio"
+                          name="arrival"
+                          value={m}
+                          checked={mode === m}
+                          onChange={() => setMode(m)}
+                        />
+                        <span>
+                          <b>{L.watch.arrival[m].label}</b>
+                          <span className="small">{L.watch.arrival[m].body}</span>
+                          <span className="small muted">{L.watch.arrival[m].caution}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                <h2 className="h3">{L.watch.stepOptions}</h2>
+                <div className="grid-fields">
                   <div className="field">
-                    <label htmlFor="watch-pattern">{L.watch.pattern}</label>
+                    <label htmlFor="watch-quiet">{L.watch.quiet}</label>
                     <input
-                      id="watch-pattern"
-                      className="input mono"
-                      value={pattern}
-                      aria-invalid={!validPattern}
-                      onChange={(e) => setPattern(e.target.value)}
+                      id="watch-quiet"
+                      className="input"
+                      inputMode="decimal"
+                      value={quiet}
+                      aria-invalid={!inRange(quiet, 0.1, 3600, false)}
+                      onChange={(e) => setQuiet(e.target.value)}
                     />
-                    <span className="hint">{L.watch.patternHint}</span>
+                    <span className="hint">{L.watch.quietHint} (0.1 ~ 3600)</span>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="watch-attempts">{L.watch.attempts}</label>
+                    <input
+                      id="watch-attempts"
+                      className="input"
+                      inputMode="numeric"
+                      value={attempts}
+                      aria-invalid={!inRange(attempts, 1, 100, true)}
+                      onChange={(e) => setAttempts(e.target.value)}
+                    />
+                    <span className="hint">{L.watch.attemptsHint} (1 ~ 100)</span>
+                  </div>
+                  {mode === 'rename' && (
+                    <div className="field">
+                      <label htmlFor="watch-pattern">{L.watch.pattern}</label>
+                      <input
+                        id="watch-pattern"
+                        className="input mono"
+                        value={pattern}
+                        aria-invalid={!validPattern}
+                        onChange={(e) => setPattern(e.target.value)}
+                      />
+                      <span className="hint">{L.watch.patternHint}</span>
+                    </div>
+                  )}
+                </div>
+                <h2 className="h3">{L.watch.stepSort}</h2>
+                {folders.data && outputs.length === 0 ? (
+                  <p className="muted">
+                    {admin ? L.watch.sortNoOutputAdmin : L.watch.sortNoOutput}{' '}
+                    {admin && (
+                      <Link className="link" to="/admin/folders">
+                        {I.folderRegister}
+                      </Link>
+                    )}
+                  </p>
+                ) : (
+                  <div className="field">
+                    <label htmlFor="watch-sort">{L.watch.sortLabel}</label>
+                    <FolderSelect
+                      displayName={sorted ? outputFolderLabel(folders.data, sorted) : ''}
+                      id="watch-sort"
+                      className="select"
+                      value={missingOutput ? '' : sorted}
+                      onChange={(e) => setCopyTo(e.target.value)}
+                    >
+                      {missingOutput && (
+                        <option disabled value="">
+                          {I.outputAgain}
+                        </option>
+                      )}
+                      {!missingOutput && <option value="">{L.watch.sortNone}</option>}
+                      {outputs.map((o) => (
+                        <option key={o} value={o}>
+                          {outputFolderLabel(folders.data, o)}
+                        </option>
+                      ))}
+                    </FolderSelect>
+                    <span className="hint">
+                      {sorting ? L.watch.categoryFolders : L.watch.sortHint}
+                    </span>
+                    {sorted && <CopyFolderHold projectId={project.id} folder={sorted} />}
                   </div>
                 )}
               </div>
-            </Card>
-
-            <Card pad className="stack">
-              <h2>
-                <span className="step-no">4</span> {L.watch.stepSort}
-              </h2>
-              {folders.data && outputs.length === 0 ? (
-                <p className="muted">
-                  {admin ? L.watch.sortNoOutputAdmin : L.watch.sortNoOutput}{' '}
-                  {admin && (
-                    <Link className="link" to="/admin/folders">
-                      {I.folderRegister}
-                    </Link>
-                  )}
-                </p>
-              ) : (
-                <div className="field">
-                  <label htmlFor="watch-sort">{L.watch.sortLabel}</label>
-                  <FolderSelect
-                    displayName={sorted ? outputFolderLabel(folders.data, sorted) : ''}
-                    id="watch-sort"
-                    className="select"
-                    value={missingOutput ? '' : sorted}
-                    onChange={(e) => setCopyTo(e.target.value)}
-                  >
-                    {missingOutput && (
-                      <option disabled value="">
-                        {I.outputAgain}
-                      </option>
-                    )}
-                    {!missingOutput && <option value="">{L.watch.sortNone}</option>}
-                    {outputs.map((o) => (
-                      <option key={o} value={o}>
-                        {outputFolderLabel(folders.data, o)}
-                      </option>
-                    ))}
-                  </FolderSelect>
-                  <span className="hint">
-                    {sorting ? L.watch.categoryFolders : L.watch.sortHint}
-                  </span>
-                  {sorted && <CopyFolderHold projectId={project.id} folder={sorted} />}
-                </div>
-              )}
-            </Card>
+            </Fold>
           </fieldset>
           {start.isError && error?.code !== 'outcome_unknown' && (
             <div ref={revealed} role="alert">

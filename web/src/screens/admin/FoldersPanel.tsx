@@ -43,7 +43,12 @@ const M = A.folders;
 const emptyForm = { name: '', input: '', output: '', outputName: '' };
 function FolderProblem({ error }: { error: unknown }) {
   const admin = useCanAdminister();
-  const message = error instanceof ApiError ? error.message : M.failedAction;
+  const message =
+    error instanceof ApiError
+      ? error.code === 'folder_outside_roots'
+        ? M.outsideAllowed
+        : error.message
+      : M.failedAction;
   return <ActionMessage problem={actionProblem(error, message)} admin={admin} />;
 }
 
@@ -247,6 +252,7 @@ export function FoldersPanel() {
   const locked = busy || needsRefresh || !list.isSuccess || list.isFetching;
   const unknown = list.isError || needsRefresh || list.isFetching;
   const checked = receipt && list.isSuccess && !unknown ? checkReceipt(receipt, items) : null;
+  // 취소할 때만 편집하던 행으로 돌아간다. 저장과 등록 해제 뒤에는 안내가 초점을 받는다.
   const rowFocus = useRef<string | null>(null);
   const table = useRef<HTMLTableElement>(null);
   useEffect(() => {
@@ -255,13 +261,12 @@ export function FoldersPanel() {
       (r) => r.dataset.folder === rowFocus.current,
     );
     rowFocus.current = null;
-    if (!receipt || checked?.matches)
-      reveal(
-        row?.querySelector<HTMLButtonElement>('[data-rename]') ??
-          search.current ??
-          registration.current,
-      );
-  }, [edit, locked, receipt, checked]);
+    reveal(
+      row?.querySelector<HTMLButtonElement>('[data-rename]') ??
+        search.current ??
+        registration.current,
+    );
+  }, [edit, locked]);
   const readProblem =
     list.error instanceof ApiError && list.error.code === 'folder_list_changed'
       ? M.listChanged
@@ -307,8 +312,6 @@ export function FoldersPanel() {
   }
 
   function removed(target: RegisteredFolder) {
-    const index = rows.findIndex((r) => r.id === target.id);
-    rowFocus.current = (rows[index + 1] ?? rows[index - 1])?.id ?? '';
     setHeld(undefined);
     setQuery('');
     setReceipt({ folder: target, removed: true, text: M.removed(readableName(target.name)) });
@@ -582,7 +585,6 @@ export function FoldersPanel() {
                             {
                               onSuccess: (row) => {
                                 setQuery('');
-                                rowFocus.current = row.id;
                                 setEdit(null);
                                 setReceipt({ folder: row, text: renameNotice(edit.folder, row) });
                               },

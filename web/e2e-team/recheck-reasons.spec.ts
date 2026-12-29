@@ -166,7 +166,7 @@ test('되돌린 확정과 두 번째 사람을 기다리는 합격은 왜 재검
       await row.getByRole('button').first().click();
       await expect(side).toContainText(WAITS);
       await expect(side).not.toContainText('확정함:');
-      await expect(side).toContainText('재검으로 온 이유');
+      await expect(side).toContainText('처음 재검한 이유');
       await expect(status).toContainText('두 사람 확인 대기');
       await expect(status).toContainText('두 번째 확인은 다른 사람이 해야 하므로');
       await expect(side.getByRole('checkbox', { name: '모델이 본 곳 표시' })).not.toBeChecked();

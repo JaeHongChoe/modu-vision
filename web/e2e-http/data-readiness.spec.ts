@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { partImage, writeFolder } from './images';
 import { waitForMarks } from './label-photos';
 import { expect, test } from '@playwright/test';
+import { openFind } from '../e2e/label-page';
 import { api, confirmScratchStart, detectionImage, seedDetection, upload } from './site-helpers';
 
 for (const task of ['anomaly', 'segmentation'] as const) {
@@ -78,6 +79,7 @@ test('양품 이름표를 저장하면서 검색해도 첫 지정은 한 번만 
     expect(saved).toEqual([]);
     await question.getByRole('button', { name: '양품 · 6장' }).click();
     await expect(page.getByText('양품 이름표를 저장하고 있습니다.')).toBeVisible();
+    await openFind(page);
     await page.getByLabel('사진 이름 검색').fill('part-2');
     await expect(page.getByText('검색 결과 1장')).toBeVisible();
     await expect(page.getByRole('button', { name: '다음: 학습' })).toBeDisabled();
@@ -118,6 +120,7 @@ test('검색한 뒷장의 이름표를 같은 칸에 다시 저장해도 새 판
   await page.goto(`/p/${id}/data`);
   await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveValue('양품');
   await expect(page.getByRole('alert')).toHaveCount(0);
+  await openFind(page);
   await page.getByLabel('사진 이름 검색').fill(last.name);
   await expect(page.getByText('검색 결과 1장')).toBeVisible();
   await page.getByRole('button', { name: last.name, exact: true }).click();
@@ -205,13 +208,11 @@ test('이상 영역 학습 전에 학습·기준 설정·시험용 양품과 불
   );
   await page.goto(`/p/${id}/train`);
   const recap = page.locator('.recap');
-  const options = page.locator('details.adv > summary').filter({ hasText: '학습 방식' });
-  await expect(options).toContainText('학습 강도');
-  await expect(options).not.toContainText('사진 크기');
-  await expect(options).not.toContainText('장치');
-  await expect(recap).toContainText('7장학습용 양품');
-  await expect(recap).toContainText('2장기준 설정용 양품');
-  await expect(recap).toContainText('1장시험용 양품');
+  await expect(recap).toContainText('학습용 양품 7장');
+  await expect(recap).toContainText('기준 설정용 양품 2장');
+  await expect(recap).toContainText('시험용 양품 1장');
+  await page.getByText('학습 방식과 안내').click();
+  await expect(page.getByRole('radiogroup', { name: '학습 강도' })).toBeVisible();
   await expect(
     page.getByText(/불량 사진 6장은 학습에 쓰지 않고 기준 설정·시험에만 사용합니다/),
   ).toBeVisible();
@@ -247,8 +248,8 @@ test('사진을 확인하고 돌아오면 새 장수와 학습 조건이 도착�
   });
   try {
     await next.click();
-    await expect(page.getByText(/현재 사진 수와 학습 조건을 확인/)).toBeVisible();
-    await expect(recap).toHaveCount(0);
+    await expect(recap).toContainText('확인하는 중');
+    await expect(recap).not.toContainText('16장');
     await expect(start).toBeDisabled();
   } finally {
     release();
@@ -263,7 +264,7 @@ test('사진을 확인하고 돌아오면 새 장수와 학습 조건이 도착�
     await page.route(pattern, (route) => route.abort('connectionreset'));
     await next.click();
     await expect(page.getByText(/사진 수와 학습 조건을 확인하지 못했습니다/)).toBeVisible();
-    await expect(recap).toHaveCount(0);
+    await expect(recap).not.toContainText('17장');
     await expect(start).toBeDisabled();
     await page.unroute(pattern);
     await page.getByRole('alert').getByRole('button', { name: '다시 시도' }).click();

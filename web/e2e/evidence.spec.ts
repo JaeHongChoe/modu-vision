@@ -173,9 +173,10 @@ test('보류 중에는 폴더 검사도 합격 후보를 재검으로 보내고,
   );
   // 서버처럼 합격이 없다 (모두 재검 또는 불합격)
   await expect(page.locator('.run-counts > div').first()).toContainText('0');
-  await expect(page.locator('.held-note')).toContainText('자동 합격 보류 중');
+  await expect(page.locator('.held-note')).toContainText('자동 합격 보류');
+  // 재검의 몫을 말한다: 전부가 보류 때문이 아니면 ‘가운데’, 전부이면 ‘모두’
   await expect(page.locator('.held-note')).toContainText(
-    /검사 당시 이 때문에 재검으로 보낸 사진은 [0-9,]+장입니다/,
+    /재검 [0-9,]+장(은 모두| 가운데 [0-9,]+장은) 자동 합격 보류로 보낸 합격 후보입니다/,
   );
   // 순서를 만든 값이 열로 보인다
   await expect(page.locator('table.run-table thead')).toContainText('확인 우선순위');

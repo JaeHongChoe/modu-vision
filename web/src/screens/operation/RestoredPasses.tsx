@@ -16,28 +16,40 @@ export function RestoredPasses({
   projectId: string;
   compact?: boolean;
 }) {
+  const remaining = held.items.slice(5);
+  const row = (n: Held['items'][number]) => (
+    <li key={n.decisionId}>
+      {M.restoredPasses.item(n.name ?? null, n.decisionId)}
+      {(n.line || (n.run && n.photoId != null)) && (
+        <>
+          {' '}
+          <Link
+            className="link"
+            to={operatePath(
+              projectId,
+              n.line
+                ? `inspect/line/${encodeURIComponent(n.decisionId)}`
+                : `inspect/${encodeURIComponent(n.run!)}`,
+            )}
+            state={n.line ? undefined : { review: true, photoId: String(n.photoId) }}
+          >
+            {M.withdrawnLine.link}
+          </Link>
+        </>
+      )}
+    </li>
+  );
   return (
     <div className="warn" role="group" aria-label={M.restoredPasses.title}>
       {!compact && <b>{M.restoredPasses.title}</b>}
       <p>{held.message}</p>
-      <ul aria-label={M.restoredPasses.listLabel}>
-        {held.items.map((n) => (
-          <li key={n.decisionId}>
-            {M.restoredPasses.item(n.name ?? null, n.decisionId)}
-            {n.line && (
-              <>
-                {' '}
-                <Link
-                  className="link"
-                  to={operatePath(projectId, `inspect/line/${encodeURIComponent(n.decisionId)}`)}
-                >
-                  {M.withdrawnLine.link}
-                </Link>
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
+      <ul aria-label={M.restoredPasses.listLabel}>{held.items.slice(0, 5).map(row)}</ul>
+      {remaining.length > 0 && (
+        <details>
+          <summary>{M.restoredPasses.expand(remaining.length)}</summary>
+          <ul>{remaining.map(row)}</ul>
+        </details>
+      )}
       {held.count > held.items.length && (
         <p className="small">{M.restoredPasses.more(held.count - held.items.length)}</p>
       )}

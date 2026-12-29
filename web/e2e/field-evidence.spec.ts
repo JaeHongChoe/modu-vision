@@ -89,7 +89,7 @@ test('보류 → 현장 확인으로 열림 → 표본에서 놓친 불량으로
   // 2. 보류 중 검사: 모든 사진을 사람이 확인한다
   await (await resultInspection(page)).click();
   await inspectUploads(page, 5);
-  await expect(page.locator('.held-note').first()).toContainText('자동 합격 보류 중');
+  await expect(page.locator('.held-note').first()).toContainText('자동 합격 보류');
   await page.getByRole('button', { name: '확인 시작' }).click();
   const heading = page.locator('.review h2');
   // 불량 가능성이 가장 높은 사진(5번)이 먼저: 불량으로 확정. 앞선 사진이 확인되기 전에는 근거에 더하지 않는다.

@@ -184,7 +184,7 @@ def check_good_label(core, user, project_id, label):
 
     project, state = _state(core, user, project_id)
     try:
-        label_requests.refuse_good_class(project, state, label)
+        label_requests.refuse_good_class(project, state, label, keep=False)
     except ApiV2Error as exc:
         raise HTTPException(exc.status, GOOD_LABEL_ON_PAGE) from None
 
@@ -412,14 +412,14 @@ def preview(core, user, name, args, upload=None):
         title = " ".join(snapshot.name.split())
         if not title:
             raise HTTPException(422, UNAVAILABLE)
-        lines = [f"지금의 사진과 이름표로 스냅샷 {josa(_quote(title), '을/를')} 만듭니다."]
+        lines = [f"지금의 사진과 이름표로 자료 시점 {josa(_quote(title), '을/를')} 저장합니다."]
         if snapshot.note and snapshot.note.strip():
             lines.append("메모 · " + " ".join(snapshot.note.split()))
         lines.append("사진과 이름표는 바뀌지 않습니다.")
     elif name == "delete_snapshot":
         title, count = _snapshot_for_removal(core, user, project_id, args.get("snapshot_id"))
-        lines = [f"스냅샷 {josa(_quote(title), '을/를')} 지웁니다. 기록한 사진은 {_count(count)}입니다.",
-                 "스냅샷 기록만 지워지며 사진과 이름표는 그대로입니다. 지운 스냅샷은 되돌릴 수 없습니다."]
+        lines = [f"저장한 시점 {josa(_quote(title), '을/를')} 지웁니다. 기록한 사진은 {_count(count)}입니다.",
+                 "저장한 시점 기록만 지워지며 사진과 이름표는 그대로입니다. 지운 시점은 되돌릴 수 없습니다."]
     elif name == "describe_model":
         from backend.api.v2.training_options import ModelDescription
         from backend.api.v2.display_names import model_number, trained_models

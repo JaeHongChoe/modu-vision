@@ -90,7 +90,7 @@ describe('자료 정리 어댑터', () => {
     expect(calls[0]?.body).toMatchObject({ order: 'name', limit: 0, withIds: true });
   });
 
-  it('편집·스냅샷·CSV는 서버가 정한 주소로 보내고 내려받은 파일 이름을 머리글에서 읽는다', async () => {
+  it('편집·저장한 시점·CSV는 서버가 정한 주소로 보내고 내려받은 파일 이름을 머리글에서 읽는다', async () => {
     const { organize, calls } = setup((key) =>
       key.endsWith('/export')
         ? new Response('x', {

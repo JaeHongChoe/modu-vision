@@ -50,7 +50,10 @@ def schema(db):
     db.execute("create index if not exists mes.trend_facts_at on trend_facts(at, id)")
     db.execute("create index if not exists mes.trend_facts_part on trend_facts(part, at) where part is not null")
     db.execute("create index if not exists mes.trend_facts_name on trend_facts(name, at)")
+    # Under its own name: the one dropped here is of an earlier version. Making it again under that name would write to
+    # the ledger at every start.
     db.execute("drop index if exists mes.trend_facts_miss")
+    db.execute("create index if not exists mes.trend_facts_model_miss on trend_facts(model) where miss=1")
     db.execute("create index if not exists mes.trend_facts_held_miss on trend_facts(model, at) where held=1 and miss=1")
     db.execute(f"""create table if not exists mes.trend_totals(q text not null, model text not null,
         {", ".join(f"{column} integer not null default 0" for column in TOTALS)},
@@ -687,6 +690,9 @@ class TrendCounts(BaseModel):
     failed: int
     pending: int
     routed: int
+    # The part of ``pending`` that the model or a first person saw as good. While one waits there is no yield: the rejects
+    # are decided at once, and a yield of the decided photos alone would read as if nothing were good.
+    candidates: int = 0
     yieldRate: float | None
     reviewRate: float | None
 
@@ -753,8 +759,9 @@ class OperationTrends(BaseModel):
 
 def counts(values):
     total, passed, failed, pending, routed = (values.get(k, 0) for k in ("total", "pass", "fail", "pending", "routed"))
-    return dict(total=total, passed=passed, failed=failed, pending=pending, routed=routed,
-                **review_counts.rates(total, passed, failed, pending, routed))
+    candidates = min(pending, values.get("held_open", 0) + values.get("passes_waiting", 0))
+    return dict(total=total, passed=passed, failed=failed, pending=pending, routed=routed, candidates=candidates,
+                **review_counts.rates(total, passed, failed, pending, routed, candidates))
 
 
 def local_day(key, zone, cache):
@@ -931,11 +938,13 @@ def operation_trends(project_id: str, request: Request,
             for values in (bucket, totals) if bucket is not None else ():
                 values["pass"] -= 1
                 values["pending"] += 1
+                values["passes_waiting"] = values.get("passes_waiting", 0) + 1
         for quarter_of, number in _held_models(db, holds, "f.q>=? and f.q<?", (lower, upper)):
             bucket = buckets.get(local_day(quarter_of, zone, cache))
             for values in (bucket, totals) if bucket is not None else ():
                 values["pass"] -= number
                 values["pending"] += number
+                values["passes_waiting"] = values.get("passes_waiting", 0) + number
         for name, count in db.execute(
                 "select type, sum(n) from mes.trend_types where q>=? and q<? group by type", (lower, upper)):
             if count > 0:

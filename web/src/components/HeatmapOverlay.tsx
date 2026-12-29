@@ -7,7 +7,7 @@ import { anomaly as M } from '../messages';
 import { explanation as X } from '../messages.explanation';
 
 /**
- * 사진 위 겹침 표시를 켜고 끄는 단추와 진하기. 이상 영역(결과 화면)과 모델이 본 곳(분류)이 같은 조절을 쓴다.
+ * 사진 위 겹침 표시를 켜고 끄는 단추와, 켠 동안의 진하기. 이상 영역(결과 화면)과 모델이 본 곳(분류)이 같은 조절을 쓴다.
  * 문구를 주지 않으면 이상 영역의 문구다.
  */
 export function HeatmapControls({
@@ -31,19 +31,20 @@ export function HeatmapControls({
         <input type="checkbox" checked={overlay} onChange={(e) => onOverlay(e.target.checked)} />
         {label}
       </label>
-      <label className="range-field">
-        {M.opacity}
-        <input
-          type="range"
-          min={10}
-          max={100}
-          step={5}
-          value={opacity}
-          disabled={!overlay}
-          onChange={(e) => onOpacity(e.target.valueAsNumber)}
-        />
-        <span className="small muted">{opacity}%</span>
-      </label>
+      {overlay && (
+        <label className="range-field">
+          {M.opacity}
+          <input
+            type="range"
+            min={10}
+            max={100}
+            step={5}
+            value={opacity}
+            onChange={(e) => onOpacity(e.target.valueAsNumber)}
+          />
+          <span className="small muted">{opacity}%</span>
+        </label>
+      )}
       <span className="small muted">{hint}</span>
     </div>
   );

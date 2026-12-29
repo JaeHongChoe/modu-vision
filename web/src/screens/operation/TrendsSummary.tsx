@@ -6,6 +6,7 @@ import type { useOverviewTrends } from '../../api/trendsHooks';
 import { Card } from '../../components/Card';
 import { ReadFailure } from '../StorageReadNotice';
 import { countText, holdState, pendingShare, rateText } from '../../domain/trends';
+import type { TrendCounts } from '../../api/generated';
 import { deletedInspection } from '../../messages.deleted';
 import { designatedModel } from '../../messages.designated';
 import { trends as T } from '../../messages.trends';
@@ -21,6 +22,10 @@ export function TrendsLink({ project }: { project: Project }) {
     </div>
   ) : null;
 }
+
+/** 수율의 근거 장수. 합격 후보가 기다려 수율이 없으면 기다리는 장수를 적는다. */
+export const yieldBasis = (t: TrendCounts) =>
+  t.yieldRate === null && t.pending > 0 ? T.waiting(t.pending) : T.confirmed(t.passed, t.failed);
 
 /** 운영 현황의 운영 추이 칸: 최근 14일의 수율·재검률·불합격과 보류 기간 대조 한 줄 */
 export function TrendsSummary({
@@ -39,12 +44,9 @@ export function TrendsSummary({
   return (
     <Card pad className="stack" role="region" aria-labelledby="op-trends">
       <div className="row between">
-        <div>
-          <h2 id="op-trends" className="h3">
-            {O.title}
-          </h2>
-          <p className="small muted">{O.lead}</p>
-        </div>
+        <h2 id="op-trends" className="h3">
+          {O.title}
+        </h2>
         <Link className="btn" to={operatePath(project.id, 'trends')}>
           {O.open}
         </Link>
@@ -73,12 +75,12 @@ export function TrendsSummary({
                 <div>
                   <b>{rateText(data.totals.yieldRate)}</b>
                   <span>{O.yield}</span>
-                  <small className="muted">
-                    {T.confirmed(data.totals.passed, data.totals.failed)}
-                  </small>
-                  <small className="muted">
-                    {T.pendingShare(rateText(pendingShare(data.totals)))}
-                  </small>
+                  <small className="muted">{yieldBasis(data.totals)}</small>
+                  {data.totals.yieldRate !== null && data.totals.pending > 0 && (
+                    <small className="muted">
+                      {T.pendingShare(rateText(pendingShare(data.totals)))}
+                    </small>
+                  )}
                 </div>
                 <div>
                   <b>{rateText(data.totals.reviewRate)}</b>
@@ -89,22 +91,19 @@ export function TrendsSummary({
                 <div>
                   <b>{countText(data.totals.failed)}</b>
                   <span>{O.failedCount}</span>
-                  <small className="muted">{O.final}</small>
                 </div>
               </div>
               <PendingNotice data={data} />
               {hold && hold.basisUnknown > 0 && (
                 <p className="small muted">{T.hold.unknown(hold.basisUnknown)}</p>
               )}
-              {hold && state !== 'none' && (
+              {hold && (state === 'missed' || state === 'agreed') && (
                 <p className={state === 'missed' ? 'small hold-line miss' : 'small hold-line'}>
                   {state === 'missed'
                     ? O.hold.missed(hold.confirmedFail)
-                    : state === 'agreed'
-                      ? data.uncertainRecords
-                        ? T.partial.agreed(hold.confirmedPass)
-                        : O.hold.agreed(hold.confirmedPass)
-                      : O.hold.open(hold.open)}
+                    : data.uncertainRecords
+                      ? T.partial.agreed(hold.confirmedPass)
+                      : O.hold.agreed(hold.confirmedPass)}
                 </p>
               )}
               {hold?.earlier && (

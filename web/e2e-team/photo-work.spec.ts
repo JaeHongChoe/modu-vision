@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openFind } from '../e2e/label-page';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -187,7 +188,7 @@ test('분류의 첫 불량과 두 번째 양품을 첫 사람의 누락으로 �
     await bar.getByRole('button', { name: '반려 확정' }).click();
     await expect(other.getByRole('heading', { name: '오늘' })).toBeVisible();
     await page.getByRole('button', { name: '확인 상태 다시 읽기' }).click();
-    await expect(page.locator('.recap').getByText('11장', { exact: true })).toBeVisible();
+    await expect(page.locator('.recap')).toContainText('11장');
     await expect(warning).toHaveCount(0);
     await page.goto('/');
     const row = page
@@ -320,6 +321,7 @@ test('관리자가 사진을 라벨러에게 맡기고, 라벨러는 맡은 사�
     await expect(page.getByText(/사진 8장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
 
     // 다른 창에서 한 장을 맡긴 뒤 8장 확인 창의 남은 7장에 자동으로 적용하지 않는다.
+    await openFind(page);
     await bar(page).getByRole('button', { name: '조건 더 보기' }).click();
     await pick(page, '맡은 사람').selectOption({ label: '맡은 사람 없음 (8)' });
     await bar(page).getByRole('button', { name: '맞는 사진 8장 맡기기…' }).click();
@@ -418,6 +420,7 @@ test('관리자가 사진을 라벨러에게 맡기고, 라벨러는 맡은 사�
     await dialog.getByLabel('맡을 사람').selectOption(username);
     await dialog.getByRole('button', { name: '맡기기' }).click();
     await expect(page.locator('.toast')).toContainText(`사진 3장을 ${username}에게 맡겼습니다.`);
+    await openFind(page);
     await bar(page).getByRole('button', { name: '조건 더 보기' }).click();
     await pick(page, '맡은 사람').selectOption(username);
     await expect(status(page)).toHaveText('조건에 맞는 사진 3장 · 전체 8장');

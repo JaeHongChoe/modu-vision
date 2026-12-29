@@ -386,7 +386,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   ).toBeVisible();
   await expect(page.getByRole('link', { name: '사전 학습 파일 등록' })).toHaveCount(0);
   await page.goto(`/p/${id}/operate/model`);
-  await page.getByRole('button', { name: '기록된 설정 보기' }).click();
+  await page.getByRole('button', { name: '평가·설정 보기' }).click();
   await expect(page.getByText(/사전 학습을 지원하지 않아 처음부터 학습했습니다/)).toBeVisible();
   await expect(page.getByRole('button', { name: '운영 모델로 지정…' })).toHaveCount(0);
   await page.getByRole('button', { name: '지정 제한 확인…', exact: true }).first().click();

@@ -28,7 +28,7 @@ describe('가짜 자료 정리', () => {
     }
   });
 
-  it('태그·LOT 지정, 조건 검색, 요약과 스냅샷 비교가 서버 규칙을 따른다', async () => {
+  it('태그·LOT 지정, 조건 검색, 요약과 저장한 시점 비교가 서버 규칙을 따른다', async () => {
     const ds = dataset();
     const api = createFakeOrganize(() => ds, { speedUp: 1000 });
     const facets = await api.facets('p');
