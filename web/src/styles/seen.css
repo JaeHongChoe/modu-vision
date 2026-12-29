@@ -1,0 +1,61 @@
+/* 검토를 열 때의 안내와 도구 막대의 표시 (screens/inspection/ReviewSight.tsx) */
+.sight-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+  width: 100%;
+  padding: var(--s-1) var(--s-3);
+  border-left: 3px solid var(--review);
+  background: var(--review-bg);
+  color: var(--text);
+}
+.sight-note p {
+  flex: 1 1 24em;
+  margin: 0;
+}
+/* 낮은 창에서는 안내가 옆 칸의 글에 있다 (ReviewSight.tsx의 LOW). 가장 낮은 창에서도 여는 때 보이도록 파일 이름과 판정
+   바로 아래에 둔다. 영역이 표시된 사진은 자리가 더 좁아 재검 이유를 먼저 둔다. */
+.review-side:not(:has(> .carry-panel))
+  > .review-info:has(> .sight-note)
+  > :is(.name, .review-verdict) {
+  order: -2;
+}
+.review-side:not(:has(> .carry-panel)) > .review-info > .sight-note {
+  order: -1;
+}
+.zs-toolbar .btn.sight-mark {
+  color: var(--review);
+  font-weight: 600;
+  white-space: nowrap;
+}
+#smallest-defect {
+  scroll-margin-top: calc(var(--header-h) + var(--s-4));
+}
+.smallest-defect .input {
+  width: 8em;
+}
+
+/* 지도 설명은 켜고 끄는 칸 바로 아래에 둔다. */
+.review-info .heatmap-controls > .muted {
+  flex-basis: 100%;
+}
+.review-info .heatmap-controls .range-field {
+  order: 1;
+}
+
+/* 원본 조각은 단계에 따라 10까지 쓴다. 테두리는 그 위에 그린다. */
+.review-image .zs-overlay {
+  z-index: 11;
+}
+
+/* 긴 합격 안내가 떠도 사진 이름을 볼 수 있도록 단축키 설명과 영역 목록의 자리를 줄인다. */
+.review .review-side:has(> .carry-panel):has(.decide-armed) > .review-key-help {
+  display: none;
+}
+.review .review-side:has(> .review-decide:not(.review-check) .decide-armed) > .carry-panel {
+  max-height: 26%;
+}
+.zs-paint {
+  pointer-events: none;
+}

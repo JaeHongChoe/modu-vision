@@ -20,7 +20,7 @@ from PIL import Image, ImageOps
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
-from . import photo_tiles
+from . import image_cache, photo_tiles
 from .access import ROUTES
 from .errors import ApiV2Error, not_found
 
@@ -38,7 +38,7 @@ _guard = threading.Lock()
 
 
 def upright(path):
-    """The photo as the viewer shows it: EXIF orientation applied; grey stays one channel."""
+    """The photo as the viewer shows it: EXIF orientation applied; grey stays one channel. A path or a stream."""
     try:
         with Image.open(path) as source:
             grey = source.mode in _GREY
@@ -60,7 +60,7 @@ def _cached(key, path):
         with _guard:
             if key in _decoded:
                 return _decoded[key]
-        value = upright(path)
+        value = upright(path() if callable(path) else path)
         with _guard:
             _decoded[key] = value
             _decoded.move_to_end(key)
@@ -82,13 +82,13 @@ def block_png(image, bx, by):
     return out.getvalue()
 
 
-def _respond(key, path, bx, by, etag=None):
+def _respond(key, path, bx, by, etag=None, headers=None):
     image, kind = _cached(key, path)
     data = block_png(image, bx, by)
     if data is None:
         raise not_found("픽셀 블록")
     headers = {
-        "Cache-Control": "private, max-age=3600",
+        **(headers or {"Cache-Control": "private, max-age=3600"}),
         "X-Pixel-Format": kind,
         "X-Pixel-Size": f"{image.width}x{image.height}",
     }
@@ -131,8 +131,11 @@ def project_photo_pixels(project_id: str, photo_id: str, request: Request,
     openapi_extra=policy("read"),
 )
 def inspection_photo_pixels(project_id: str, jid: str, pid: int, request: Request,
-                            bx: int = Path(ge=0, le=4096), by: int = Path(ge=0, le=4096)):
+                            bx: int = Path(ge=0, le=4096), by: int = Path(ge=0, le=4096),
+                            content: photo_tiles.Content = None):
     """Original pixel values of one inspected photo (the stored input, never the painted overlay)."""
     root, item = photo_tiles._row(request, jid, pid)
     path = root / str(item["id"])
-    return _respond(("inspection", str(root), int(item["id"])), path, bx, by)
+    now = image_cache.pinned(path, content)
+    return _respond(("inspection", str(root), int(item["id"]), now), lambda: io.BytesIO(image_cache.read_as(path, now)),
+                    bx, by, headers=image_cache.headers(now, content))
