@@ -422,7 +422,7 @@ test('관리 화면', async ({ page }) => {
     ['folders', '/admin/folders?fake=fast', /서버 폴더/],
     ['gpu', '/admin/gpus?fake=fast', '서버 GPU'],
     ['storage', '/admin/storage?fake=fast', /저장 공간/],
-    ['line', '/admin/line-keys?fake=fast', /라인 연동/],
+    ['line', '/admin/line-keys?fake=fast', '통보 설정'],
     ['decisions', '/admin/decisions?fake=fast', /결정 기록/],
   ] as const) {
     await page.goto(path);

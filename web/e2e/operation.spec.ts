@@ -60,9 +60,7 @@ test('여정은 결과 확인과 운영을 나누고, 현황은 할 일 · 상�
   const today = page.getByRole('region', { name: '오늘 검사' });
   await expect(today.locator('.op-stats > div')).toHaveCount(5);
   await expect(today.getByText('운영 검사', { exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: '입력' })).toContainText(
-    /라인 판정 오늘 마지막 요청 \d\d:\d\d/,
-  );
+  await expect(page.getByRole('region', { name: '입력' })).not.toContainText('라인');
   const day = (await today.innerText()).match(/\d{4}-\d{2}-\d{2}/)?.[0];
   expect(day).toBeTruthy();
   await today.getByRole('link', { name: '기록 보기' }).click();

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { ApiProvider, type Api, type Project } from '../../api';
+import { opened } from '../../api/release.fixture';
 import { inspection } from '../../messages';
 import { lineReview } from '../../messages.review';
 import { LineReview } from './LineReview';
@@ -34,13 +35,14 @@ function page(reason: string) {
   current.reason = reason;
   const api = { projectAccess: { linePhotoUrl: () => '/image' } } as unknown as Api;
   return renderToStaticMarkup(
+ opened(
     <QueryClientProvider client={new QueryClient()}>
       <ApiProvider api={api}>
         <MemoryRouter>
           <LineReview project={{ id: 'p', name: '검사' } as Project} decisionId="part" />
         </MemoryRouter>
       </ApiProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>),
   );
 }
 

@@ -1463,7 +1463,8 @@ function Inputs({
 }) {
   const runs = useInspections(project.id);
   const today = useToday(project.id);
-  const lineShown = Boolean(useApi().site) && useRelease().line;
+  const { line } = useRelease();
+  const lineShown = Boolean(useApi().site) && line;
   const navigate = useNavigate();
   const manage = project.access?.actions.includes('manage') ?? true;
   const watches = (runs.data ?? []).filter(watching);

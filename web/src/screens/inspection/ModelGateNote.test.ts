@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { ModelGate } from '../../domain/nextStep';
+import { opened } from '../../api/release.fixture';
 import { evidence } from '../../messages.evidence';
 import { inspection } from '../../messages';
 import { operation } from '../../messages.operation';
@@ -9,11 +10,11 @@ import { ModelGateLine } from './ModelGateNote';
 
 function line(gate: ModelGate, sorting = false) {
   return renderToStaticMarkup(
-    createElement(ModelGateLine, {
+    opened(createElement(ModelGateLine, {
       gate,
       sorting,
       criterion: { rule: 'stored_evaluation', reason: null },
-    }),
+    })),
   );
 }
 
@@ -37,11 +38,11 @@ describe('검사 시작의 운영 모델 상태', () => {
 
   it('담당자의 기준 변경 사유는 긴 글이어도 별도 줄에 둔다', () => {
     const status = renderToStaticMarkup(
-      createElement(ModelGateLine, {
+      opened(createElement(ModelGateLine, {
         gate: 'held',
         sorting: false,
         criterion: { rule: 'manager_exception', reason: '재검 전량 실시' },
-      }),
+      })),
     );
     expect(status).toContain(inspection.gate.held);
     expect(status).toContain('담당자 서면 예외 허용');

@@ -88,7 +88,7 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
 test('라인 연동: 발급하면 키를 한 번만 보이고, 그 뒤에 호출 예를 보이며, 회수한다', async ({
   page,
 }) => {
-  await page.goto('/admin/line-keys?fake=fast');
+  await page.goto('/admin/line-keys?fake=fast,opened');
   await expect(page.getByRole('heading', { level: 1, name: '라인 연동' })).toBeVisible();
   // 호출 예는 키를 발급한 뒤에만, Python 하나로, 응답 기한은 한 값으로 보인다
   await expect(page.getByText(/requests\.post/)).toHaveCount(0);

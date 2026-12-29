@@ -2,7 +2,7 @@
  * 결과 확인의 평가 그래프: 점수 분포, 판정 기준 미리 보기, 누르는 혼동 행렬.
  * 용어는 messages.ts 머리말의 용어집을 따른다 (놓친 불량 / 과검출 / 재검 / 합격 / 불합격 / 확신도 / 검증 사진).
  */
-import type { OutcomeCounts, SweepPoint } from './api/evaluationCharts';
+import type { SweepPoint } from './api/evaluationCharts';
 import { shareText } from './domain/resultDecision';
 import type { Outcome, SaveBlock } from './domain/thresholdPreview';
 import { scorePercentText } from './domain/thresholdText';

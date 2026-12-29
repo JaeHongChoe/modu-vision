@@ -6,6 +6,7 @@ import { ApiProvider, type Api, type Project } from '../../api';
 import type { ModelUse } from '../../api/generated';
 import { routingForecastKey } from '../../api/routingForecast';
 import { evalCharts } from '../../messages.evalcharts';
+import { release } from '../../messages.release';
 import { ApplyBar } from './ApplyBar';
 import { DecisionStrip } from './DecisionStrip';
 
@@ -114,7 +115,7 @@ describe('결과 화면의 첫 카드', () => {
   it('합격 기준이 없는 모델의 첫 칸은 합격 후보가 아니다', () => {
     const html = show({ noPassLine: true, sentence: '불량 9장 중 4장을 양품으로 보았습니다.' });
     expect(html).toContain('양품으로 봄 · 사람이 확인');
-    expect(html).not.toContain('합격 후보');
+    expect(html.replaceAll(release.automaticPass, '')).not.toContain('합격 후보');
   });
 
   it.each([

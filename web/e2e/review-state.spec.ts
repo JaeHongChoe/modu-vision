@@ -430,7 +430,7 @@ test('운영 현황은 사진을 알 수 없는 불합격 기록마다 해결 �
 test('운영 현황은 근거 판정이 바뀐 라인 합격과 아직 반영하지 못한 되돌림을 알린다', async ({
   page,
 }) => {
-  await page.goto('/p/recent-screw/operate?fake=fast&record=line-pass-withdrawn');
+  await page.goto('/p/recent-screw/operate?fake=fast,opened&record=line-pass-withdrawn');
   const toggles = page.locator('#op-notices .op-notice-toggle');
   await expect(toggles).toHaveCount(5);
   for (const toggle of await toggles.all()) await toggle.click();

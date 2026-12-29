@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom';
 import { expect, it } from 'vitest';
 import { ApiProvider, type Api } from '../../api';
+import { opened } from '../../api/release.fixture';
 import type { LineResponseGap } from '../../api/generated';
 import type { LineResponse, LineResponseCounts } from '../../api/lineResponse';
 import { LineResponseLink, LineResponseView } from './LineResponseScreen';
@@ -160,16 +161,27 @@ it('기록이 없음, 기간에 없음, 기록이 완전하지 않음을 구분�
 it('서버가 제공할 때만 화면으로 잇는다', () => {
   const link = (api: Partial<Api>) =>
     renderToStaticMarkup(
+ opened(
       <StaticRouter location="/">
         <ApiProvider api={api as Api}>
           <LineResponseLink projectId="p" />
         </ApiProvider>
-      </StaticRouter>,
+      </StaticRouter>),
     );
   expect(link({ lineResponse: {} as Api['lineResponse'] })).toContain(
     'href="/p/p/operate/line-response"',
   );
   expect(link({})).toBe('');
+  // 나가는 값(라인 연동 없음)에서는 서버가 제공해도 잇지 않는다
+  expect(
+    renderToStaticMarkup(
+      <StaticRouter location="/">
+        <ApiProvider api={{ lineResponse: {} } as unknown as Api}>
+          <LineResponseLink projectId="p" />
+        </ApiProvider>
+      </StaticRouter>,
+    ),
+  ).toBe('');
 });
 
 it('기록하지 못한 요청이 있으면 전부 제시간에 판정했다고 단정하지 않는다', () => {

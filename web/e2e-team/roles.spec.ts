@@ -290,7 +290,7 @@ for (const [role, line] of [
         await person.goto(`/p/${id}/settings`);
         const card = person
           .locator('details')
-          .filter({ has: person.locator('summary').filter({ hasText: '라인 연동' }) });
+          .filter({ has: person.locator('summary').filter({ hasText: line ? '라인 연동' : '통보 설정' }) });
         await card.locator(':scope > summary').click();
         await expect(card.getByRole('table').first()).toBeVisible();
         await expect(card).not.toContainText('관리 화면에서');
@@ -304,10 +304,10 @@ for (const [role, line] of [
           .first()
           .getByRole('row')
           .filter({ hasText: '라인 키' });
-        await expect(keys).toContainText('없음');
-        await person.getByLabel('라인 키 이름', { exact: true }).fill('입고 카메라');
-        await person.getByRole('button', { name: '키 발급', exact: true }).click();
         if (line) {
+          await expect(keys).toContainText('없음');
+          await person.getByLabel('라인 키 이름', { exact: true }).fill('입고 카메라');
+          await person.getByRole('button', { name: '키 발급', exact: true }).click();
           await person.getByRole('button', { name: '복사했습니다. 닫기' }).click();
           await expect(keys).toContainText('사용 중 1개');
           // 프로젝트 설정에서는 이 목록 자체도 접혀 있다. 안쪽 화살표는 해당 항목을 따라야 한다.
@@ -340,7 +340,8 @@ for (const [role, line] of [
           await expect(
             person.getByText('이번 버전은 라인 연동을 제공하지 않습니다.'),
           ).toBeVisible();
-          await expect(keys).toContainText('없음');
+          await expect(keys).toHaveCount(0);
+          await expect(person.getByRole('button', { name: '키 발급', exact: true })).toHaveCount(0);
         }
         await person.goto(`/p/${id}/settings#alert-mail-title`);
         await expect(person.locator('#alert-mail-title')).toBeFocused();
@@ -598,7 +599,7 @@ test('표본 설정을 불러오지 못하면 목표를 보존하고 설정 카�
   await expect(save).toBeEnabled();
 });
 
-test('라인 연동에서 열던 프로젝트를 관리 화면으로 넘기고 연결 조회 중단을 복구한다', async ({
+test('통보 설정에서 열던 프로젝트를 관리 화면으로 넘기고 연결 조회 중단을 복구한다', async ({
   page,
 }) => {
   await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
@@ -619,18 +620,18 @@ test('라인 연동에서 열던 프로젝트를 관리 화면으로 넘기고 �
   await page.goto(`/p/${id}/settings`);
   const card = page
     .locator('details')
-    .filter({ has: page.locator('summary').filter({ hasText: '라인 연동' }) });
+    .filter({ has: page.locator('summary').filter({ hasText: '통보 설정' }) });
   await card.locator(':scope > summary').click();
-  await expect(card.getByRole('alert')).toContainText('라인 연동 상태를 읽지 못했습니다.');
+  await expect(card.getByRole('alert')).toContainText('통보 설정을 읽지 못했습니다.');
   await expect(card.getByRole('table')).toHaveCount(0);
   await page.unroute(path);
   await card.getByRole('button', { name: '다시 시도' }).click();
   await expect(card.getByRole('table')).toBeVisible();
   await card.getByRole('link', { name: '관리 화면에서 바꾸기' }).click();
-  await expect(page).toHaveURL('/admin/line-keys?project=' + id + '#line-key-title');
-  await expect(page.getByRole('heading', { name: '라인 연동', level: 1 })).toBeVisible();
+  await expect(page).toHaveURL('/admin/line-keys?project=' + id + '#webhook-title');
+  await expect(page.getByRole('heading', { name: '통보 설정', level: 1 })).toBeVisible();
   await expect(page.getByRole('combobox', { name: '프로젝트', exact: true })).toHaveValue(id);
-  await expect(page.locator('#line-key-title')).toBeFocused();
+  await expect(page.locator('#webhook-title')).toBeFocused();
   await expect(page.locator('[aria-labelledby="webhook-title"]')).toContainText(
     '프로젝트 · 상단 표면',
   );
