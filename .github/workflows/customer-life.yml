@@ -1,0 +1,52 @@
+name: Customer life
+
+"on":
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: 'A (customer), B (offline), C (interruptions) or ABC'
+        default: ABC
+  push:
+    branches: ['ci/gate-*', 'ci/w-xg-installed-1']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: customer-life-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  life:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, part: A}
+    env:
+      MV_THROWAWAY_MACHINE: '1'
+      PART: ${{ matrix.part }}
+      PARTS: ${{ inputs.parts || 'ABC' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - name: Prepare an ordinary service account
+        if: contains(env.PARTS, matrix.part)
+        run: |
+          pipx install uv==0.13.10 > /dev/null
+          sudo loginctl enable-linger "$USER"
+          for _ in $(seq 20); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+          bash -n scripts/acceptance/customer_life.sh
+      - name: Customer installation
+        if: contains(env.PARTS, matrix.part)
+        run: scripts/acceptance/customer_life.sh
+      - name: Shellcheck
+        if: always()
+        run: if command -v shellcheck >/dev/null; then shellcheck scripts/acceptance/customer_life.sh; fi

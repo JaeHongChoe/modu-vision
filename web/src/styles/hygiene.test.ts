@@ -133,6 +133,12 @@ describe('전역 스타일 위생', () => {
     expect(missing).toEqual([]);
   });
 
+  it('고정폭 글꼴 목록에도 Windows의 한글 글꼴이 있다 (없으면 옛 비트맵 글꼴인 굴림체로 그린다)', () => {
+    const tokens = readFileSync(join(SRC, 'styles', 'tokens.css'), 'utf8');
+    const mono = /--mono:([^;]+);/.exec(tokens)?.[1] ?? '';
+    expect(mono).toMatch(/Consolas, 'Malgun Gothic', monospace/);
+  });
+
   it('tokens.css 밖의 CSS에 색 리터럴(#rgb, #rrggbb)을 쓰지 않는다', () => {
     const offenders: string[] = [];
     for (const f of cssFiles) {

@@ -1,0 +1,311 @@
+"""Black-box checks for customer_life.sh. Only names of fields, never response bodies, go to stdout."""
+import hashlib
+import io
+import json
+import os
+import re
+import secrets
+import ssl
+import sys
+import time
+import traceback
+from collections import Counter
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+
+def listen(root, host):
+    class Receiver(BaseHTTPRequestHandler):
+        def do_POST(self):
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            with (root / "received").open("a") as stream:
+                print(json.dumps(payload), file=stream)
+            self.send_response(204)
+            self.end_headers()
+
+    server = HTTPServer((host, 9443), Receiver)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(root / "ca.crt", root / "key")
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    (root / "listener.pid").write_text(str(os.getpid()))
+    server.serve_forever()
+
+
+def result(fact):
+    print(f"RESULT {step}: {fact}", flush=True)
+
+
+def fail(fact):
+    print(f"FAILED {step}: {fact}", flush=True)
+    (root / "failed").touch()
+
+
+def attempt(name, action):
+    try:
+        return action()
+    except Exception as exc:
+        # Smoke exceptions can include the response, with site paths or secrets.
+        frames = traceback.extract_tb(exc.__traceback__)
+        code = re.search(r'"code"\s*:\s*"([a-z_]+)"', str(exc))
+        fail(f"{name} {type(exc).__name__} {code[1] if code else ''} at " +
+             " ".join(f"{f.name}:{f.lineno}" for f in frames[-4:]))
+
+
+def seed(method):
+    # The polygon and two photos per class from upgrade_fixture, without requiring pytest in the installation.
+    from PIL import Image, ImageDraw
+    base = "/projects/" + api.project(method)
+    files, paths = [], []
+    for i in range(4 if method == "anomaly" else 16):
+        if method == "anomaly":
+            kind = "good" if i < 2 else "defect"
+            name = f"{kind}-{i % 2}.png"
+            paths.append(f"data/{kind}/{name}")
+            im = Image.new("RGB", (64, 64), (100, 120, 60))
+            im.putpixel((i, 0), (0, 0, 0))
+        else:
+            im = Image.new("RGB", (96, 96), (20 + i, 25, 25))
+            x, y = 12 + i % 14 * 2, 15 + i % 10
+            points = [(x, y), (x + 34, y), (x + 34, y + 34), (x, y + 34)]
+            ImageDraw.Draw(im).polygon(points, (230, 50, 25))
+            name = f"{i}.png"
+            doc = dict(imageWidth=96, imageHeight=96, imagePath=name,
+                       shapes=[dict(label="pit", points=points, shape_type="polygon")])
+            files.append((f"{i}.json", json.dumps(doc), "application/json"))
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        files.append((name, buf.getvalue(), "image/png"))
+    api.import_photos(base, files, paths)
+    count = len(get(base + "/photos")["items"])
+    result(f"{method} photos={count}")
+    assert count == (len(paths) or 16)
+
+
+def get(path):
+    return api.v2("GET", path)
+
+
+def notices():
+    path = root / "received"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def hook(base):
+    path = base + "/decision-webhook"
+
+    def revisions():
+        headers = api.http.get(api.origin + "/api/v2" + path, timeout=10).headers
+        return {k: headers[k] for k in ("X-Modu-Webhook-Revision", "X-Modu-Queue-Revision")}
+
+    start = len(notices())
+    api.v2("PUT", path, headers=revisions(), json=dict(url=(root / "url").read_text()))
+    api.v2("POST", path + "/test", headers=revisions())
+    for _ in range(30):
+        if any(event.get("type") == "test" for event in notices()[start:]):
+            result("HTTPS notice received")
+            return
+        time.sleep(1)
+    fail("no test delivery")
+
+
+def sheet(base):
+    preview = get(base + "/evaluation-sheet-preview")
+    saved = api.v2("POST", base + "/evaluation-sheets", json=dict(expected=preview["inputs"]))
+    assert get(base + "/evaluation-sheets/" + saved["id"])
+    result("evaluation sheet saved and read back")
+
+
+def work(again=False):
+    if again:
+        base = (root / "base").read_text()
+    else:
+        project = api.project("goodbad")
+        base = "/projects/" + project
+        (root / "base").write_text(base)
+        api.prepare("goodbad", base)
+        attempt("inspector", lambda: api.call("POST", "/api/session/users", json=dict(
+            username="checker", password=secrets.token_hex(24), projectRoles={project: "inspector"})))
+        attempt("key", lambda: api.v2("POST", base + "/inference-keys", json=dict(name="검사 라인"))["key"])
+        attempt("listener", lambda: hook(base))
+        for task in ("detection", "segmentation", "anomaly"):
+            attempt(task, lambda: seed(task))
+        line = root / "line"
+        for i in range(6):
+            (line / "in" / f"part-{i}.png").write_bytes(photo(400 + i, "defect" if i % 2 else "good")[0])
+        api.v2("POST", "/server/inspection-folders", json=dict(name="검사", input=str(line / "in"), output=str(line / "out")))
+    job = api.v2("POST", base + "/training", json=dict(speed="fast"))
+    done = api.wait(base + "/jobs/" + job["id"], ("done",), seconds=2400)
+    model = base + "/models/" + (done.get("modelId") or done.get("bestModelId") or done["id"])
+    assert get(model + "/results")
+    api.v2("PUT", model + "/active", json=dict(reason="설치 확인을 위해 합성 사진으로 학습한 모델입니다."))
+    result("trained, evaluated and designated")
+    run = base + "/inspections/" + api.v2("POST", model + "/inspections/folder", json=dict(folder="검사"))["id"]
+    state = api.wait(run, ("completed", "needs_review"), seconds=600)
+    rows = get(run + "/photos")["items"]
+    assert len(rows) == 6 and all(r["verdict"] in ("REVIEW", "OK", "NG") and not r.get("processingError") for r in rows)
+    for i, verdict in enumerate(["NG"] if again else ["OK", "NG", "NG"]):
+        row = rows[i]
+        url = run + f"/photos/{row['id']}/decision"
+        guard = dict(policyRevision=state["policyRevision"], revision=row["decisionRevision"])
+        changed = api.v2("POST", url, json=dict(guard, decision=verdict))
+        assert changed["decision"] == verdict
+        if i == 2:
+            guard["revision"] = changed["decisionRevision"]
+            assert not api.v2("DELETE", url, params=guard)["decision"]
+    result(f"inspected={len(rows)} decisions={'reject' if again else 'pass reject undo'}")
+    if not again:
+        copied = api.v2("POST", run + "/copy", json=dict(folder="검사"))
+        (root / "copy").write_text(json.dumps([run, copied["snapshot"]]))
+        result("published version has no evaluation sheets route, exercising after upgrade")
+    else:
+        attempt("sheet", lambda: sheet(base))
+    report = api.v2("POST", run + "/reports")
+    path = base + "/report-jobs/" + report["id"]
+    api.wait(path, ("completed",), seconds=600)
+    assert b"<html" in get(path + "/html")[:2000].lower()
+    (root / "report").write_text(path)
+    result("HTML report opened")
+
+
+def routes():
+    # Use the published web contract, including binary downloads. Only bind resources that exist.
+    contract = (Path("web/src/api/generated.ts")).read_text()
+    templates = re.findall(r'"GET /api/v2([^"]*)"', contract)
+    for url in ("/api/session/me", "/api/session/users", "/api/session/people"):
+        yield url
+    for path in templates:
+        if "{" not in path:
+            yield "/api/v2" + path
+    for project in get("/projects")["items"]:
+        base = "/projects/" + project["id"]
+        for template in templates:
+            if not template.startswith("/projects/{project_id}"):
+                continue
+            path = template.replace("/projects/{project_id}", base)
+            if "{" not in path:
+                yield "/api/v2" + path
+        for item in get(base + "/photos")["items"]:
+            for suffix in ("thumbnail", "original", "preview", "full.jpg", "label-drafts", "mask", "mask/labelme",
+                           "pixels/0/0.png", "region-preview.jpg", "rotated-boxes", "ocr-proposals", "prelabel", "smart-proposal"):
+                yield f"/api/v2{base}/photos/{item['id']}/{suffix}"
+        for item in get(base + "/models")["items"]:
+            mid = item["id"]
+            for path in templates:
+                if "/models/{model_id}/" in path and path.count("{") == 2:
+                    yield "/api/v2" + path.format(project_id=project["id"], model_id=mid)
+            yield f"/api/v2{base}/jobs/{mid}"
+            yield f"/api/v2{base}/trainings/{mid}/curves"
+        for run in get(base + "/inspections")["items"]:
+            path = base + "/inspections/" + run["id"]
+            for suffix in ("", "/photos", "/results.csv", "/rows", "/archive"):
+                yield "/api/v2" + path + suffix
+            for row in get(path + "/photos")["items"]:
+                for suffix in ("image", "pixels/0/0.png", "view", "view/base.jpg", "view/0/0/0.jpg"):
+                    yield f"/api/v2{path}/photos/{row['id']}/{suffix}"
+        for suffix in ("/decisions?format=csv", "/decisions?format=jsonl"):
+            yield "/api/v2" + base + suffix
+    if (root / "report").exists():
+        for suffix in ("", "/html"):
+            yield "/api/v2" + (root / "report").read_text() + suffix
+
+
+def changes(a, b, path=""):
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in a.keys() | b.keys():
+            if k not in a or k not in b:
+                yield path + "." + k + ("+" if k in b else "-")
+            else:
+                yield from changes(a[k], b[k], path + "." + k)
+    elif isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            yield path + ".length"
+        for left, right in zip(a, b):
+            yield from changes(left, right, path + "[]")
+    elif a != b or type(a) != type(b):
+        yield path or "content"
+
+
+def snapshot(name, save):
+    folder = root / name
+    target = folder if save else root / step
+    target.mkdir(exist_ok=True)
+    manifest = folder / "urls"
+    if save:
+        manifest.write_text(json.dumps(sorted(set(routes()))))
+    urls = json.loads(manifest.read_text())
+    stats, diffs = Counter(), {}
+    for i, url in enumerate(urls):
+        response = api.http.get(api.origin + url, timeout=90)
+        status = response.status_code
+        stats[status] += 1
+        if status >= 500:
+            fail(f"{url} HTTP {status}")
+        content = response.content
+        dest = target / str(i)
+        dest.write_bytes(content)
+        (target / f"{i}.status").write_text(str(status))
+        if save:
+            continue
+        before = (folder / str(i)).read_bytes()
+        old = int((folder / f"{i}.status").read_text())
+        if old != status:
+            fail(f"{url} HTTP {old}->{status}")
+        elif before != content and status == 200:
+            group = re.sub(r"/projects/[^/]+", "/projects/*", url)
+            group = re.sub(r"/photos/[^/]+/", "/photos/*/", group)
+            fields = diffs.setdefault(group, set())
+            try:
+                fields.update(changes(json.loads(before), response.json()))
+            except (ValueError, UnicodeError):
+                fields.add("bytes")
+    result(f"GET {len(urls)} {dict(stats)}")
+    for group, fields in diffs.items():
+        if fields:
+            fail(f"{group} {','.join(sorted(fields))}")
+    output = root / "line/out"
+    copies = {str(f.relative_to(output)): hashlib.sha256(f.read_bytes()).hexdigest()
+              for f in output.rglob("*") if f.is_file()}
+    (target / "copies").write_text(json.dumps(copies))
+    if not save and copies != json.loads((folder / "copies").read_text()):
+        fail("copy paths or digests changed")
+    received = notices()
+    (target / "events").write_text(json.dumps(received))
+    result(f"listener={len(received)} types={dict(Counter(e.get('type') for e in received))}")
+    run, snapshot_name = json.loads((root / "copy").read_text())
+    rows = get(run + "/photos")["items"]
+    assert len(copies) == len(rows) == 6
+    passes = 0
+    for path, digest in copies.items():
+        file = Path(path)
+        row, = [r for r in rows if file.name == f"{r['id']}-{r['name']}"]
+        assert file.parts[0] == snapshot_name
+        assert hashlib.sha256((root / "line/in" / row["name"]).read_bytes()).hexdigest() == digest
+        if file.parent.name == "합격":
+            passes += 1
+            if row["needsReview"] or (row["decision"] or row["verdict"]) != "OK":
+                fail(f"copy {row['id']} in pass without a page pass")
+    result(f"copies={len(rows)} passes={passes}")
+    assert passes
+
+
+def admin():
+    for path in ("/server/gpus", "/server/upgrade-readiness", "/server/admin-summary"):
+        answer = api.http.get(api.origin + "/api/v2" + path, timeout=20)
+        values = {k: v for k, v in answer.json().items() if k in
+                  ("revision", "runningRevision", "ready", "state", "canReturn", "version") and not isinstance(v, dict)}
+        result(f"{path} HTTP {answer.status_code} {values}")
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "listen":
+        listen(Path(sys.argv[2]), sys.argv[3])
+    from scripts.rebuild.installed_smoke import Smoke, photo
+    step, action, *args = sys.argv[1:]
+    root = Path(os.environ["LIFE"])
+    api = attempt("login", lambda: Smoke("https://localhost:8443", root))
+    if api:
+        attempt(action, lambda: {
+            "work": work, "again": lambda: work(True), "admin": admin, "login": lambda: result("administrator signed in"),
+            "save": lambda: snapshot(args[0], True), "compare": lambda: snapshot(args[0], False),
+            "hook": lambda: hook((root / "base").read_text()),
+        }[action]())
