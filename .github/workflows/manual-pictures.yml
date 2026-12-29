@@ -74,7 +74,8 @@ jobs:
           python-version: '3.13'
           cache: pip
           cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
-      - run: python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
+      - run: |
+          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
       - run: |
           mkdir -p .team-backend/bin
           ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
