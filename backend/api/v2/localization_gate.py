@@ -1,10 +1,11 @@
 """Operating permission for spatial models. Checkpoint photos never add field evidence."""
+from contextlib import contextmanager
 import json
 from pathlib import Path
 
 from backend.engine.training_recipes import PINNED_WEIGHTS
 from . import field_evidence, missed_evidence, model_binding, store, stored_results
-from .errors import NotKnownYet
+from .errors import ApiV2Error, NotKnownYet
 
 
 def shown_scores(evaluation):
@@ -208,6 +209,38 @@ def recorded_refusal(project, model_id, state=None):
     if saved and model_binding.other_files(project, model_id):
         return None
     return inspection_refusal(project.get("task"), saved, store.review_threshold(state or {}))
+
+
+def operating_refusal(project, model_id, state):
+    """Only an adverse finding stops inspection. Missing or unreadable results still hold passes."""
+    refusal = recorded_refusal(project, model_id, state)
+    if refusal and refusal["reason"] in REFUSALS:
+        return refusal
+
+
+def _criteria(state):
+    return state.get("activeModelId"), state.get("review_threshold")
+
+
+@contextmanager
+def start_lock(project, model_id):
+    """Read the potentially large evaluation before locking the project for admission."""
+    if project["task"] not in ("detection", "segmentation"):
+        with store.project_lock(project):
+            yield None
+        return
+    from . import designation
+    for _ in range(2):
+        state, _counts = store.metadata(project)
+        # An earlier project can acquire its first designation in migrate, inside the lock.
+        operating = state.get("activeModelId") == model_id or designation.HISTORY not in state
+        refusal = operating_refusal(project, model_id, state) if operating else None
+        with store.project_lock(project):
+            if _criteria(store.metadata(project)[0]) == _criteria(state):
+                yield refusal
+                return
+    raise ApiV2Error(409, "inspection_policy_changed",
+                     "검사 모델이나 판정 기준이 바뀌었습니다. 현재 설정을 확인한 뒤 검사를 시작하십시오.")
 
 
 def _recorded_evaluation(project, model_id, state):

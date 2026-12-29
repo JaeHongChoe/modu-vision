@@ -35,7 +35,7 @@ export interface PhotoWork {
   busy: boolean;
   progress: string | null;
   /** 고른 사진을 바로 제외하고 `되돌리기` 알림을 띄운다 */
-  exclude: (ids: string[], after?: () => void) => void;
+  exclude: (ids: string[], revisions: Record<string, number>, after?: () => void) => void;
   /** 조건에 맞는 사진 모두를 확인한 뒤 제외한다 */
   excludeMatches: (selection: PhotoSelection, count: number) => void;
   /** 맡기기 창을 연다 */
@@ -70,7 +70,11 @@ export function usePhotoWork(
 
   if (!organize) return { work: null, dialogs: null };
 
-  const exclude = (selection: PhotoSelection, count: number, after?: () => void) => {
+  const exclude = (
+    selection: PhotoSelection & { revisions?: Record<string, number> },
+    count: number,
+    after?: () => void,
+  ) => {
     if (busy || count === 0) return;
     if ((selection.ids?.length ?? 0) > MAX_IDS) return toast(W.bulk.excludeTooMany(MAX_IDS));
     excludeM.mutate(
@@ -81,10 +85,13 @@ export function usePhotoWork(
           toast(W.bulk.excluded(r.excluded.length), {
             label: W.bulk.undo,
             run: () =>
-              restoreM.mutate(r.excluded, {
-                onSuccess: (back) => toast(W.bulk.undone(back.restored.length)),
-                onError: () => toast(W.bulk.undoFailed),
-              }),
+              restoreM.mutate(
+                { ids: r.excluded, revisions: r.revisions },
+                {
+                  onSuccess: (back) => toast(W.bulk.undone(back.restored.length)),
+                  onError: (err) => toast(errorText(err, W.bulk.undoFailed)),
+                },
+              ),
           });
         },
         onError: (err) => toast(errorText(err, W.bulk.excludeFailed)),
@@ -107,7 +114,7 @@ export function usePhotoWork(
     canAssign: manage && Boolean(list && list.length > 0),
     busy,
     progress: pending ? W.bulk.progress[pending.task](pending.count) : null,
-    exclude: (ids, after) => exclude({ ids }, ids.length, after),
+    exclude: (ids, revisions, after) => exclude({ ids, revisions }, ids.length, after),
     excludeMatches: (selection, count) => {
       if (busy) return;
       if (count > MAX_IDS) return toast(W.bulk.excludeTooMany(MAX_IDS));
@@ -255,10 +262,14 @@ export function ExcludedPanel({ projectId, project }: { projectId: string; proje
   const restore = useRestorePhotos(projectId);
   const purge = usePurgeExcluded(projectId);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const [confirmPurge, setConfirmPurge] = useState(false);
+  const [failure, setFailure] = useState('');
+  const [confirmPurge, setConfirmPurge] = useState<Record<string, number> | null>(null);
   const items = page.data?.pages.flatMap((p) => p.items) ?? [];
   const total = page.data?.pages[0]?.total ?? 0;
   const ids = [...picked].filter((id) => items.some((i) => i.id === id));
+  const revisions = Object.fromEntries(
+    items.filter((p) => picked.has(p.id)).map((p) => [p.id, p.revision]),
+  );
   const toggle = (id: string) =>
     setPicked((s) => {
       const next = new Set(s);
@@ -278,6 +289,11 @@ export function ExcludedPanel({ projectId, project }: { projectId: string; proje
   return (
     <div className="excluded">
       <p className="muted">{W.excluded.lead}</p>
+      {failure && (
+        <p role="alert" className="form-error">
+          {failure}
+        </p>
+      )}
       {items.length === 0 ? (
         <p role="status">{W.excluded.empty}</p>
       ) : (
@@ -349,17 +365,21 @@ export function ExcludedPanel({ projectId, project }: { projectId: string; proje
               variant="primary"
               disabled={ids.length === 0 || Boolean(pending)}
               onClick={() =>
-                restore.mutate(ids, {
-                  onSuccess: (r) => {
-                    setPicked(new Set());
-                    toast(
-                      r.labelsAdded.length
-                        ? `${W.excluded.restored(r.restored.length)} ${W.excluded.labelsAdded(r.labelsAdded)}`
-                        : W.excluded.restored(r.restored.length),
-                    );
+                restore.mutate(
+                  { ids, revisions },
+                  {
+                    onSuccess: (r) => {
+                      setFailure('');
+                      setPicked(new Set());
+                      toast(
+                        r.labelsAdded.length
+                          ? `${W.excluded.restored(r.restored.length)} ${W.excluded.labelsAdded(r.labelsAdded)}`
+                          : W.excluded.restored(r.restored.length),
+                      );
+                    },
+                    onError: (err) => setFailure(errorText(err, W.excluded.restoreFailed)),
                   },
-                  onError: (err) => toast(errorText(err, W.excluded.restoreFailed)),
-                })
+                )
               }
             >
               {W.excluded.restore}
@@ -368,7 +388,7 @@ export function ExcludedPanel({ projectId, project }: { projectId: string; proje
               <Button
                 variant="danger"
                 disabled={ids.length === 0 || Boolean(pending)}
-                onClick={() => setConfirmPurge(true)}
+                onClick={() => setConfirmPurge(revisions)}
               >
                 {W.excluded.purge}
               </Button>
@@ -377,20 +397,25 @@ export function ExcludedPanel({ projectId, project }: { projectId: string; proje
         </>
       )}
       <ConfirmDialog
-        open={confirmPurge}
-        onOpenChange={setConfirmPurge}
-        title={W.excluded.purgeTitle(ids.length)}
+        open={!!confirmPurge}
+        onOpenChange={(open) => !open && setConfirmPurge(null)}
+        title={W.excluded.purgeTitle(Object.keys(confirmPurge ?? {}).length)}
         body={W.excluded.purgeBody}
         keepLabel={common.cancel}
         confirmLabel={W.excluded.purgeConfirm}
         onConfirm={() =>
-          purge.mutate(ids, {
-            onSuccess: (r) => {
-              setPicked(new Set());
-              toast(W.excluded.purged(r.deleted.length));
+          confirmPurge &&
+          purge.mutate(
+            { ids: Object.keys(confirmPurge), revisions: confirmPurge },
+            {
+              onSuccess: (r) => {
+                setFailure('');
+                setPicked(new Set());
+                toast(W.excluded.purged(r.deleted.length));
+              },
+              onError: (err) => setFailure(errorText(err, W.excluded.purgeFailed)),
             },
-            onError: (err) => toast(errorText(err, W.excluded.purgeFailed)),
-          })
+          )
         }
       />
     </div>

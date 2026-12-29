@@ -15,7 +15,7 @@ from pathlib import Path
 from PIL import Image
 
 from backend.engine import training_files
-from . import designation, drift_watch, field_reviews, field_tally, inspection_region, review_claims, store, stored_values, verdicts
+from . import designation, drift_watch, field_reviews, field_tally, inspection_region, reject_samples, review_claims, store, stored_values, verdicts
 from .field_reviews import sync as sync_reviews
 from .inspection_writes import prediction_write
 from .history_entries import BLANK, UNSUPPORTED_GOOD, blank, says
@@ -88,6 +88,7 @@ def schema(db):
         json_extract(body,'$.fieldAssignment.key')) where {_OPENED}""")
     db.execute(f"""create index if not exists mes.field_requires_replay on decisions(
         json_extract(body,'$.fieldAssignment.key')) where {_REQUIRES_REPLAY}""")
+    reject_samples.schema(db)
     # calibration.sampled_rejects checks the suspension threshold on each draw.
     db.execute("""create index if not exists mes.field_checked_rejects on decisions(
         json_extract(body,'$.modelId')) where json_extract(body,'$.fieldAssignment.rejected')=1
@@ -896,7 +897,7 @@ def _unknown_and_waiting(item):
     """A photo that waits for a person, whose assignment is there and does not say whether the evidence needs it, counts as
     one that it needs: its inspection stays until somebody has decided it. (A pass whose assignment is not ``complete``
     waits as well: ``decision_records.legible``.)"""
-    return _required_photo(assigned(item), item.get("verdict")) is None and (
+    return not reject_samples.drawn(item) and _required_photo(assigned(item), item.get("verdict")) is None and (
         item.get("verdict") == "재검" or item.get("verdict") == "합격" and not complete(item.get("fieldAssignment")))
 
 
@@ -915,13 +916,14 @@ def pending_archives(project, run_ids):
             # ``json_object``: an assignment that is a text or a number stays one.
             rows = db.execute(f"""select json_object('modelId',json_extract(body,'$.modelId'),'verdict',json_extract(body,'$.verdict'),
                     'decisionId',id,'fieldAssignment',json_extract(body,'$.fieldAssignment'),
+                    'rejectSample',json_extract(body,'$.rejectSample'),
                     'decisionSourceRun',json_extract(body,'$.decisionSourceRun'),'carriedDecision',json_extract(body,'$.carriedDecision'))
                 from mes.decisions where id>=? and id<? and json_extract(body,'$.trial') is not 1
-                    and coalesce(json_type(body,'$.fieldAssignment'),'null')!='null'
+                    and (coalesce(json_type(body,'$.fieldAssignment'),'null')!='null' or ({reject_samples.DRAWN}))
                     and (json_extract(body,'$.verdict')='재검' or json_extract(body,'$.verdict')='합격' and {ODD_ASSIGNMENT})""",
                               (run + "-", run + "."))
             if any((not stored_values.named(item) or item["modelId"] not in retired) and (
-                    _unknown_and_waiting(item) or _direct(item) and _required_photo(assigned(item), item["verdict"]))
+                    _unknown_and_waiting(item) or _direct(item) and (reject_samples.drawn(item) or _required_photo(assigned(item), item["verdict"])))
                    for item in (json.loads(raw) for raw, in rows)):
                 pending.add(run)
     return pending
@@ -937,8 +939,8 @@ def pending_run_review(db, run_id, state):
 
     # The decision primary key is "<run>-<photo>". Bound the lookup to this
     # run, including old records without the separate runId field.
-    for body, in db.execute("""select body from mes.decisions where id>=? and id<?
-            and coalesce(json_type(body,'$.fieldAssignment'),'null')!='null'""", (run_id + "-", run_id + ".")):
+    for body, in db.execute(f"""select body from mes.decisions where id>=? and id<?
+            and (coalesce(json_type(body,'$.fieldAssignment'),'null')!='null' or ({reject_samples.DRAWN}))""", (run_id + "-", run_id + ".")):
         item = json.loads(body)
         if item.get("trial") is True or (stored_values.named(item)
                 and state.get("jobs", {}).get(item["modelId"], {}).get("deletedAt")):
@@ -950,7 +952,7 @@ def pending_run_review(db, run_id, state):
         if confirmed(item):
             if decision_records.needs_second_check(item, state):
                 return True
-        elif _required_photo(assigned(item), item.get("verdict")):
+        elif reject_samples.drawn(item) or _required_photo(assigned(item), item.get("verdict")):
             return True
     return False
 
@@ -1309,12 +1311,14 @@ def recovered(db):
     Capture the old membership before an inspection can replace the placeholder.
     Look at unresolved entries even after an interrupted start.
     """
+    from . import record_recovery
     for identifier, raw in db.execute("""select d.id,d.body from mes.damaged_decisions x
             join mes.decisions d on d.id=x.id where x.restored is null and json_valid(d.body)"""):
-        item = json.loads(raw)
+        # SQLite takes a text with a damaged byte for valid JSON. Python cannot read it, and it names no rule.
+        item = record_recovery.readable(raw)
         keys = {key for key, in db.execute("""select key from mes.field_tallies t where exists
                 (select 1 from mes.field_tally_rows r where r.rule=t.rule and r.id=?)""", (identifier,))}
-        if isinstance(item, dict):
+        if item is not None:
             keys.update(rules_of(db, item.get("fieldAssignment"), item.get("modelId")))
         for key in keys:
             _behind(db, key, identifier)
@@ -1547,7 +1551,8 @@ def apply(project, model_id, state, facts):
         config = current_controls(config, state)
     config["inputsKnown"] = excluded_inputs(project, model_id)[2]
     with prediction_write(), decision_records.connection(directory) as db:
-        field_reviews.ensure_current(db, project, state)
+        if not previewing.get():   # a preview of the assistant opens the ledger to read only
+            field_reviews.ensure_current(db, project, state)
         field = read(db, config["key"])
         if "waitingForReview" not in field:
             waiting = summarize(assignments(db, config["key"]))["waitingForReview"]

@@ -79,6 +79,8 @@ export interface ServerProject {
   normalLabelRequired?: boolean | null;
   legacyNormalLabels?: string[] | null;
   reviewThreshold?: number;
+  defaultReviewThreshold?: number | null;
+  inspectionRefusal?: InspectionRefusal | null;
   activeModelId?: string | null;
   modelFilesChangedAt?: string | null;
   blockedModelIds?: string[] | null;

@@ -3,7 +3,7 @@
 An evaluation compares its photos with the record of the training first, which takes tens of milliseconds a photo. No
 request of a page waits for that with many photos. Whoever needs a missing evaluation asks ``evaluated``, and only that
 function decides: a page gets ``NotKnownYet`` with the one job that makes the evaluation, everyone else makes it at
-once. What a reader does with ``NotKnownYet``:
+once. The assistant measures for itself and keeps it in memory only. What a reader does with ``NotKnownYet``:
 
 - It only shows a state (``only_looking``): it says that the state is not known, and after a job that failed that the
   passes are held, until an evaluation is there.
@@ -31,16 +31,17 @@ from pydantic import BaseModel
 from . import record_wait
 from . import listed_files, model_manifests, store
 from .approval_revision import previewing
-from .errors import NotKnownYet, not_found
+from .errors import ApiV2Error, NotKnownYet, not_found
 
 
 class EvaluationPending(BaseModel):
     id: str
     projectId: str
-    kind: Literal["comparison","reevaluation","results"]
+    kind: Literal["comparison","reevaluation","results","sheet"]
     state: Literal["running"]
     stage: Literal["waiting", "evaluating"]
     modelId: str | None = None
+    progress: dict[str, int] | None = None
 
 
 WAIT_SECONDS = 20
@@ -67,6 +68,14 @@ def status(project, jid):
     view = json.loads(row[0])
     if view.pop("instance") != _instance and view["state"] == "running":
         view.update(state="failed", stage="failed", error="서버가 다시 시작되었습니다.")
+    elif view["state"] == "running" and view["kind"] == "sheet":
+        # A live count need not be fsynced every few hundred records. The
+        # persisted receipt is enough to detect a restart and holds the final count.
+        with _shared_lock:
+            for work in _shared.values():
+                if work.view["id"] == jid:
+                    view["progress"] = work.view["progress"]
+                    break
     return view
 
 
@@ -99,7 +108,8 @@ class _Work:
                     _write(self.project, dict(self.view, state="done", stage="done", result=result))
                 self.future.set_result(result)
         except Exception as exc:
-            logging.getLogger(__name__).exception("Evaluation %s failed", self.view["id"])
+            if self.view["kind"] != "sheet" or not isinstance(exc, ApiV2Error):
+                logging.getLogger(__name__).exception("Evaluation %s failed", self.view["id"])
             self._leave(exc)
             with self.guard:
                 try:
@@ -118,7 +128,7 @@ class _Work:
             if _shared.get(self.shared) is self:
                 del _shared[self.shared]
                 _failed.pop(self.shared, None)
-                if exc is not None and getattr(exc, "code", None) != "evaluation_files_changed":
+                if self.view["kind"] != "sheet" and exc is not None and getattr(exc, "code", None) != "evaluation_files_changed":
                     _remember(self.project, self.shared, exc)
 
     def answer(self, wait):
@@ -203,8 +213,33 @@ def _failure(project, key, page):
 def run(project, kind, fn, *args, wait=None, ended=None):
     """``ended`` is called before anybody learns that the job is over, also when it failed before ``fn`` began."""
     work = _Work(project, kind, None, ended)
-    _workers.submit(contextvars.copy_context().run, work, fn, args)
+    try:
+        _workers.submit(contextvars.copy_context().run, work, fn, args)
+    except Exception as exc:
+        work._leave(exc)
+        raise ApiV2Error(503, "evaluation_start_failed", "평가를 시작하지 못했으니 다시 시도하십시오.") from exc
     return work.answer(WAIT_SECONDS if wait is None else wait)
+
+
+# The ledger scan has one slot across projects. It never occupies an evaluator
+# that a measurement or a line might need.
+_sheet_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="evaluation-sheet")
+
+
+def sheet(project, question, make, wait):
+    key = ("sheet", question)
+    with _shared_lock:
+        work = _shared.get(key)
+        if work is None:
+            work = _Work(project, "sheet", key)
+            work.view["progress"] = {"read": 0}
+
+            def progress(count):
+                work.view["progress"] = {"read": count}
+
+            _sheet_worker.submit(contextvars.copy_context().run, work, make, (work.view["id"], progress))
+            _shared[key] = work
+    return work.answer(wait)
 
 
 def results(project, model_id, shared, make):
@@ -216,9 +251,10 @@ def results(project, model_id, shared, make):
         make()
         return dict(modelId=model_id)
 
-    work = _shared[shared] = _Work(project, "results", shared)
+    work = _Work(project, "results", shared)
     work.view["modelId"] = model_id   # a page that asked for two models gets two jobs, one after the other
     _workers.submit(contextvars.copy_context().run, work, keep, ())
+    _shared[shared] = work
     return work
 
 
@@ -337,18 +373,23 @@ def in_a_job(project, model_id):
         project, store.job_entry(project, model_id)) > model_manifests.MANY
 
 
-def evaluated(project, model_id, what, have, make, *, job=None, together=None):
+def evaluated(project, model_id, what, have, make, *, job=None, together=None, aside=None):
     """The stored evaluation of a model, or what ``make`` returns. The one place that decides who makes it.
 
     ``have``: reads the stored one, None when there is none. ``make``: makes and stores it, so that ``have`` finds it.
     ``what``: which evaluation of the model it is, with the thresholds for one that depends on them. ``job``: what the
-    job does when the answer to a page needs more than this one."""
+    job does when the answer to a page needs more than this one. ``aside``: makes it and stores nothing. A card or a tool of
+    the assistant changes nothing and starts nothing (``read_form``), so it gets that one."""
     found = have()
     if found is not None:
         return found
     page = _page.get()
     if page is None and listed_files.active():
         raise NotKnownYet(None)
+    if aside is not None and previewing.get():
+        if listed_files.active() or page and page.looking and in_a_job(project, model_id):
+            raise NotKnownYet(None)   # it only shows a state, under a lock
+        return aside()
     if page is None and (together is None or not project.get("id")):
         return make()
     entry = store.job_entry(project, model_id)

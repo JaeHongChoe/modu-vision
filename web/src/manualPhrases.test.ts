@@ -40,16 +40,20 @@ const NOT_SCREEN: Record<string, string> = {
  * 파일 안의 문자열(f-문자열의 {…}는 자리)과 대조한다.
  */
 const FROM_SERVER: Record<string, string> = {
+  '백업하는 동안 파일이 계속 바뀌거나 없어졌습니다': 'backend/team_restore.py',
   '받은 사진의 판정이 끝나지 않습니다': 'backend/api/v2/operations_status.py',
   '다른 프로젝트의 라인': 'backend/api/v2/operations_status.py',
   '(보존 …)': 'backend/api/v2/live_copies.py',
   '등록 폴더의 이름표 미리보기': 'backend/assistant/label_preview.py',
+  '실물을 확인한 사람이 직접 기록해야 합니다': 'backend/assistant/decision_preview.py',
   '라인 응답 기록을 읽을 수 없습니다.': 'backend/api/v2/line_response.py',
   '요청 기한(초)': 'backend/api/v2/line_response.py',
   '가정한 기한(초)': 'backend/api/v2/line_response.py',
   '응답 시간(ms)': 'backend/api/v2/line_response.py',
   '빠졌을 수 있는 구간': 'backend/api/v2/line_response.py',
   '부품 직접 확인': 'backend/api/v2/decision_records.py',
+  '부품을 확인한 의견(양품)을 저장했습니다. 판정 기록의 일부를 읽을 수 없어 합격으로 내보내지 않습니다.':
+    'backend/api/v2/decision_reasons.py',
   '첫 확인자의 이름과 의견 표시 여부': 'backend/api/v2/decision_records.py',
   '표시하지 않음': 'backend/api/v2/review_claims.py',
   '표시했거나 확인할 수 없음': 'backend/api/v2/review_claims.py',
@@ -65,11 +69,14 @@ const FROM_SERVER: Record<string, string> = {
   '놓친 불량 정정': 'backend/api/v2/report_cover.py',
   '평가 사진의 재검': 'backend/api/v2/report_tables.py',
   '독립 시험 불량은 29장이며 최소 30장이 필요합니다.': 'backend/api/v2/designation.py',
+  '독립 시험 불량은 30장이며 같은 부품을 한 번씩 세면 1건입니다. 최소 30건이 필요합니다.':
+    'backend/api/v2/designation.py',
   '저장 평가를 같은 시험 사진으로 현재 판정 기준에서 다시 계산했습니다.':
     'backend/api/v2/designation.py',
   '합격 보류 · 재검 필요': 'backend/api/v2/report_tables.py',
   '두 사람 확인 이력': 'backend/api/v2/report_tables.py',
   '동의 후 되돌림': 'backend/api/v2/report_tables.py',
+  '당시 판정': 'backend/api/v2/pass_stops.py',
   '문자열 정확도': 'backend/api/v2/report_cover.py',
   '편집 거리': 'backend/api/v2/report_cover.py',
   '재설정 필요': 'backend/team_restore.py',
@@ -264,12 +271,14 @@ function manualQuotes(): { doc: string; quote: string }[] {
   return found;
 }
 
-/** 화면 문구가 있는 파일: messages*.ts와, 모델 이름표(domain/modelNames.ts) */
+/** 화면 문구가 있는 파일: messages*.ts, 모델 이름표와 학습 화면의 단추 */
 const corpus = [
   ...readdirSync(SRC)
     .filter((f) => /^messages.*\.ts$/.test(f) && !f.includes('.test.'))
     .map((f) => join(SRC, f)),
   join(SRC, 'domain', 'modelNames.ts'),
+  join(SRC, 'screens', 'TrainScreen.tsx'),
+  join(SRC, 'screens', 'train', 'UnseenComparison.tsx'),
 ]
   .flatMap((f) => literals(readFileSync(f, 'utf8')))
   .filter((s) => /[가-힣]/.test(s));

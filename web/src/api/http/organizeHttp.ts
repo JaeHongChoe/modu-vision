@@ -112,10 +112,13 @@ export function createHttpOrganize(http: Http): OrganizeApi {
 
     applyInfo: (projectId, change) => http.post(`${base(projectId)}/photo-organize/apply`, change),
 
-    importInfoCsv(projectId, file, apply) {
+    importInfoCsv(projectId, file, apply, previewToken) {
       const form = new FormData();
       form.append('file', file, file.name);
-      return http.postForm(`${base(projectId)}/photo-organize/csv?apply=${apply}`, form);
+      return http.postForm(
+        `${base(projectId)}/photo-organize/csv?apply=${apply}${previewToken ? '&previewToken=' + encodeURIComponent(previewToken) : ''}`,
+        form,
+      );
     },
 
     async listSnapshots(projectId) {
@@ -158,14 +161,15 @@ export function createHttpOrganize(http: Http): OrganizeApi {
 
     exclude: (projectId, selection) => http.post(`${base(projectId)}/photos/exclude`, selection),
 
-    restore: (projectId, ids) => http.post(`${base(projectId)}/photos/restore`, { ids }),
+    restore: (projectId, ids, revisions) =>
+      http.post(`${base(projectId)}/photos/restore`, { ids, revisions }),
 
     listExcluded: (projectId, cursor) =>
       http.get(
         `${base(projectId)}/photos/excluded?limit=60${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
       ),
 
-    purgeExcluded: (projectId, ids) =>
-      http.post(`${base(projectId)}/photos/excluded/delete`, { ids }),
+    purgeExcluded: (projectId, ids, revisions) =>
+      http.post(`${base(projectId)}/photos/excluded/delete`, { ids, revisions }),
   };
 }

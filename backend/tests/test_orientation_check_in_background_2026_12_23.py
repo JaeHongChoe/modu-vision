@@ -61,7 +61,7 @@ def reads(monkeypatch):
 @pytest.fixture
 def finished(monkeypatch):
     """The models here are records without an engine, so nothing asks a training engine about them."""
-    monkeypatch.setattr(routes, "_model", lambda request, project, model_id, *, kind=None: routes.require_model_kind(
+    monkeypatch.setattr(routes, "_model", lambda request, project, model_id, *, kind=None, require_files=True: routes.require_model_kind(
         project, model_id, kind=kind))
 
 
@@ -281,9 +281,10 @@ def test_the_report_gives_the_training_as_the_reason(prepared, seeded, evaluatio
     assert first["놓친 불량"] == ("다시 평가 필요" if evaluation else 0)
 
 
-def test_the_report_of_a_model_that_is_not_checked_says_that(prepared, seeded):  # noqa: F811
+def test_the_report_of_a_model_that_is_not_checked_says_that(prepared, seeded, slow):  # noqa: F811
     _, project, _ = prepared
     fast_model_from_before(project)
+    orientation.schedule(project)   # as every start and every opening does; the reading stands still in this case
     report = report_of(seeded[0], project)
     first = dict(report[0].rows)
     assert "데이터 변경" in first
@@ -350,10 +351,11 @@ def test_the_model_list_has_only_figures_that_stand(prepared, evaluation):  # no
         assert test["missed"] == 0 and test["wrong"] == 0
 
 
-def test_reference_waits_for_the_same_models_check(prepared, seeded, monkeypatch):
+def test_reference_waits_for_the_same_models_check(prepared, seeded, slow, monkeypatch):  # noqa: F811
     from backend.api.v2 import drift_reference, drift_watch, inspection
     _, project, _ = prepared
     fast_model_from_before(project)
+    orientation.schedule(project)
     rows = [dict(defective=False, prediction="OK", confidence=.95, verdictAtThreshold="OK")]
     monkeypatch.setattr(report_tables, "model_rows",
                         lambda *_: ({}, {}, {}, {"normalLabel": "OK"}, rows, True))
@@ -364,16 +366,18 @@ def test_reference_waits_for_the_same_models_check(prepared, seeded, monkeypatch
         state["activeModelId"] = MODEL
         drift_watch.designated(state, MODEL, reference)
     drift_reference.resume_if_waiting(request, project, reference)
+    slow.free.set()
     assert orientation.idle(60)
     updated = store.metadata(project)[0][drift_watch.REFERENCE]
     assert updated["notes"] == [] and updated["score"]["m"] == updated["calls"]["m"] == 1
 
 
-def test_report_keeps_a_split_change_visible_while_orientation_is_open(prepared, seeded, monkeypatch):
+def test_report_keeps_a_split_change_visible_while_orientation_is_open(prepared, seeded, slow, monkeypatch):  # noqa: F811
     from backend.api.v2 import report_first_page
 
     _, project, _ = prepared
     fast_model_from_before(project)
+    orientation.schedule(project)
     changed = dict(word="있음", change=dict(count=2, added=0, removed=0, edited=2, splitOnly=2),
                    evaluated=0, again=None, changed=True)
     monkeypatch.setattr(report_first_page, "since_training", lambda *_: changed)
@@ -381,3 +385,9 @@ def test_report_keeps_a_split_change_visible_while_orientation_is_open(prepared,
     first = dict(report[0].rows)
     assert first["데이터 변경"] == "있음" and first["놓친 불량"] == "방향 확인 중"
     assert "사진 2장의 학습·평가 배정만 바뀌었습니다." in dict(report.cover.rows())["학습 후 변경"]
+
+
+def test_unread_training_orientation_names_retry_and_persistent_hold():
+    sentence = orientation.training_sentence(dict(status="unknown", unread=2, photos=0))
+    assert sentence == ("학습 사진 2장의 방향 정보를 확인하지 못했습니다. 원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다. "
+                        "이 안내가 계속 남으면 다시 학습하십시오. 그때까지 자동 합격은 보류됩니다.")

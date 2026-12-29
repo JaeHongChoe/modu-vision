@@ -211,9 +211,9 @@ def test_taking_back_a_pass_of_somebody_else_that_waits_is_refused_and_leaves_no
 
 
 # The fields that carry who gave an opinion, when, and how long the photo was on their screen (keys, and CSV columns).
-WHO, WHEN, HOW_LONG = {"reviewer", "firstReviewer", "actor", "검토자"}, {"reviewedAt", "at", "검토 시각(UTC)"}, {"visibleMs"}
+WHO, WHEN, HOW_LONG = {"reviewer", "firstReviewer", "actor", "검토자"}, {"reviewedAt", "at", "검토 시각", "검토 시각(UTC)"}, {"visibleMs"}
 # The columns of the decisions CSV with a time of the inspection or the model: to the minute it is that of the opinion too.
-OTHER_TIMES = {"시각(UTC)", "모델", "모델 생성 시각(UTC)"}
+OTHER_TIMES = {"시각", "시각(UTC)", "모델", "모델 생성 시각", "모델 생성 시각(UTC)"}   # of the inspection and of the model
 
 
 def table(answer):
@@ -241,6 +241,32 @@ def carried(answer):
     return found
 
 
+def test_a_line_record_answers_an_undo_as_undecided_and_the_reject_of_the_same_person_is_an_objection(line_records):
+    """An undo says "somebody has decided" when it is taken as an objection (``verdicts.undo_action``). So it is that only
+    from who is shown the first opinion. The case for a photo is above; its reject is in ``test_first_opinion_reader``."""
+    app, api, by, put, first_pass, confirm = line_records
+    base, decision = put(True)
+    by("member")
+    undecided = confirm(base, decision, revision=0, verdict=None)
+    by("admin")
+    first_pass(base, decision, True)
+    record = lambda: api.get(base + "/decisions").json()["items"][0]
+    stored = record()
+    assert stored["lineSecondCheck"]["state"] == "pending"
+    by("member")
+    refused = confirm(base, decision, revision=1, verdict=None)
+    assert undecided.status_code == refused.status_code == 409 and refused.json() == undecided.json()
+    by("admin")
+    assert record() == stored
+    by("member")
+    assert confirm(base, decision, revision=1, verdict="NG").status_code == 200
+    by("admin")
+    said, told = record(), record()["overrideHistory"]
+    assert said["verdict"] != "합격" and (said.get("lineSecondCheck") or {}).get("state") != "pending"
+    assert (told[-1]["actor"], told[-1]["event"], told[-1]["secondCheck"]) == ("member", "disagreement", "disagreed"), told
+    assert [entry["actor"] for entry in told] == ["admin", "member"]
+
+
 def test_taking_back_a_reject_of_somebody_else_is_the_second_opinion_and_the_photo_a_recheck(team, monkeypatch):
     """A reject counts at once for every reader, so it is not hidden (ruling of 08:14, section 12 of the joined branch).
     What a second person takes back is stored as a different opinion, and nobody is named to them before or by it."""
@@ -254,7 +280,7 @@ def test_taking_back_a_reject_of_somebody_else_is_the_second_opinion_and_the_pho
     history = {("actor", "admin"), ("at", at), ("visibleMs", 617)}
     places = {
         run + "/photos": {("reviewer", "admin"), ("reviewedAt", at)}, run + "/rows": {("reviewer", "admin"), ("reviewedAt", at)},
-        run + "/results.csv": {("검토자", "admin"), ("검토 시각(UTC)", at[:16].replace("T", " "))},
+        run + "/results.csv": {("검토자", "admin"), *((column, at[:16].replace("T", " ")) for column in ("검토 시각", "검토 시각(UTC)"))},
         base + "/decisions": history, base + "/decisions?format=csv": history, base + "/decision-search?q=a": history,
         base + "/review": {("firstReviewer", "admin")}, base + "/review?kind=second": {("firstReviewer", "admin")}}
     # Where each answer says it: read by the administrator, who gave it, and by this same person once first opinions are
@@ -269,7 +295,7 @@ def test_taking_back_a_reject_of_somebody_else_is_the_second_opinion_and_the_pho
     assert (row["decision"], row["reviewer"], row["reviewedAt"], row.get("secondCheck")) == ("NG", None, None, None)
     assert before[3].json()["items"][0]["overrideHistory"] == [{"revision": 1}]
     (result,), (kept,) = table(before[2]), table(before[4])
-    assert (result["검토자"], result["검토 시각(UTC)"], kept["판정 변경 이력"]) == ("", "", [{"revision": 1}])
+    assert (result["검토자"], result["검토 시각"], result["검토 시각(UTC)"], kept["판정 변경 이력"]) == ("", "", "", [{"revision": 1}])
     item, = before[7].json()["items"]
     assert item["confirmsReject"] and item["blind"] and "decision" not in item
     undone = api.delete(run + "/photos/1/decision", params=dict(revision=1, policyRevision=summary["policyRevision"]))

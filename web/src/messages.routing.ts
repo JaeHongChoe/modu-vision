@@ -65,6 +65,8 @@ export const routingErrors = {
     const t = details?.trainingThreshold;
     return `학습 때 정한 판정 기준${typeof t === 'number' ? `(${thresholdPercent(t)})` : ''}보다 합격이 쉬워지는 기준은 저장할 수 없습니다. 같거나 더 엄격한 기준만 저장합니다.`;
   },
+  /** 저장한 값이 기준일 때와 기본값으로 되돌릴 때의 까닭을 서버가 문장으로 보낸다 */
+  looser_pass_rule: (server: string) => server,
 } as const;
 
 export const routing = {
@@ -133,8 +135,12 @@ export const routing = {
   classBlocked: '재검으로 보낸 오분류도 저장 평가 기준을 충족하지 못합니다.',
   storedLocations: (n: number) => `위치를 찾지 못한 불량 사진 ${ko(n)}장`,
   validationExcluded: '필요한 장수에는 독립 시험 사진만 세며 검증 사진은 포함하지 않습니다.',
-  storedLine: (defects: number, minimum: number, missed: number) =>
-    `평가 근거: 비교한 불량 사진 ${ko(defects)}장 / 필요 ${ko(minimum)}장 · 놓친 불량 ${ko(missed)}장`,
+  /** units: 같은 부품을 한 번씩 세고 독립이 아닌 사진을 뺀 수. 사진 수와 같으면 서버가 주지 않는다. */
+  storedLine: (defects: number, minimum: number, missed: number, units?: number | null) =>
+    units == null
+      ? `평가 근거: 비교한 불량 사진 ${ko(defects)}장 / 필요 ${ko(minimum)}장 · 놓친 불량 ${ko(missed)}장`
+      : `평가 근거: 독립 불량 ${ko(units)}건(비교한 불량 사진 ${ko(defects)}장) / 필요 ${ko(minimum)}건 · 놓친 불량 ${ko(missed)}장`,
+  leftOutPhotos: (n: number) => `세지 않은 시험 사진 ${ko(n)}장 보기`,
   storedNeed: (needed: number) =>
     `불량 비교 사진 ${ko(needed)}장이 더 필요하고, 놓친 불량은 0장이어야 합니다.`,
   storedMissedLocations: '위치를 찾지 못한 불량이 있어 이 모델로는 평가 근거를 채울 수 없습니다.',

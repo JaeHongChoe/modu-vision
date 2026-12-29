@@ -16,7 +16,7 @@ import os
 import sqlite3
 from pathlib import Path
 import threading
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import FileResponse
@@ -56,6 +56,7 @@ REASONS = {  # the same sentences as the screen (web/src/messages.explanation.ts
     "busy": "다른 사진을 계산하는 중입니다. 잠시 뒤 다시 켜십시오.",
     "failed": "이 사진은 표시할 수 없습니다.",
     "second_check": "두 사람 확인이 끝나면 볼 수 있습니다.",
+    "blind_sample": "같은 사진이 표본 확인을 기다립니다. 그 사진의 판정을 확정하면 볼 수 있습니다.",
     model_binding.REASON: "검사한 뒤에 모델 파일이 바뀌어 표시할 수 없습니다.",
     "photo_changed": "검사한 뒤에 보관된 사진이 바뀌어 표시할 수 없습니다.",
     "unrecorded": "검사할 때의 모델 파일 기록이 없어 표시할 수 없습니다. 사진을 다시 검사하면 볼 수 있습니다.",
@@ -70,7 +71,7 @@ EVALUATED = {
 }
 # A retry can succeed; every other reason is a property of the stored model and photo.
 TRANSIENT = {"time_limit", "busy", "failed"}
-WITHHELD = {"second_check", model_binding.REASON, "photo_changed", "unrecorded", "answer_changed"}
+WITHHELD = {"second_check", "blind_sample", model_binding.REASON, "photo_changed", "unrecorded", "answer_changed"}
 _known = OrderedDict()
 _known_guard = threading.Lock()
 
@@ -318,6 +319,21 @@ def _result_source(project, model_id, photo_id, reader):
     return model, current(), target, state.get(inspection_region.APPLIED), check
 
 
+class _SavedMap(NamedTuple):
+    grid: list
+
+
+def _saved_overlay(grid, data):
+    # Published inspections kept the grid for the recorded prediction, in bytes.
+    if (not isinstance(grid, list) or not grid or not isinstance(grid[0], list) or not grid[0]
+            or any(not isinstance(row, list) or len(row) != len(grid[0])
+                   or any(type(x) is not int or not 0 <= x <= 255 for x in row) for row in grid)
+            or min(map(min, grid)) != 0 or max(map(max, grid)) != 255):
+        raise Unavailable("unreadable")
+    with Image.open(io.BytesIO(data)) as source:
+        return overlay(grid, ImageOps.exif_transpose(source).size)
+
+
 def _inspection_source(project, jid, pid, archives, reader):
     from . import field_evidence
     from . import inspection, inspection_region
@@ -357,6 +373,18 @@ def _inspection_source(project, jid, pid, archives, reader):
     region = inspection.scored_region(spec, item)
     if not region and (item.get("inspectionRegion") or (spec.get("policyState") or {}).get(inspection_region.KEY)):
         raise Unavailable("unreadable")
+    if "classificationCAM" in item and "mapModel" not in details:
+        # The old release stored the drawing itself. No inference with today's files.
+        data = _read(path)
+
+        def check_saved():
+            if not details.get("pixels"):
+                raise Unavailable("unrecorded")
+            if _read(path) != data or explanation_access.picture(data) != details["pixels"]:
+                raise Unavailable("photo_changed")
+            explanation_access.require_free(project, reader, data, row=(jid, pid))
+
+        return _SavedMap(item["classificationCAM"]), data, item["prediction"], region, check_saved
     model = _load(project, model_id, details.get("mapModel"))
 
     def check():
@@ -384,6 +412,8 @@ def _answer(request, source, url, *, evaluation=False, picture=False, wanted=Non
         project = routes._project(request, read_only=True)
         model, data, target, region, check = source(project)
         check()
+        if isinstance(model, _SavedMap):
+            return _saved_overlay(model.grid, data), None, None, "reciprocam", target, check, hashlib.sha256(data).hexdigest()
         png, reason, outcome = _png([project["id"], model.root.name, method(model)], model, data, target,
                                     project=project, region=region)
         return png, reason, outcome, method(model), target, check, hashlib.sha256(data).hexdigest()
@@ -541,9 +571,9 @@ def _require_free_preview(project, request, path):
     if record and record["kind"] == "photo":
         return
     if record:
-        waiting = explanation_access.waiting_rows(project, store.metadata(project)[0], actor(request),
-                                                  record["picture"], file=record["file"])
+        waiting = explanation_access.held_by(project, store.metadata(project)[0], actor(request),
+                                             record["picture"], file=record["file"])
     else:  # saved by an earlier version, which did not write down whether it is a map and of which photo
-        waiting = explanation_access.two_person_check_in_use(project)
+        waiting = explanation_access.anything_waits(project)
     if waiting:
-        raise ApiV2Error(422, "explanation_unavailable", REASONS["second_check"])
+        raise ApiV2Error(422, "explanation_unavailable", REASONS[waiting])

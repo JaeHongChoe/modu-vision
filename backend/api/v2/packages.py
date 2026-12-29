@@ -56,28 +56,32 @@ FILE_ROLES = {
 
 
 def _criteria(meta):
+    from .rule_limit import rule_limit
+
     policy = meta["policy"]
     task = meta["task"]
     threshold = policy.get("threshold")
     if threshold is None:
         return ["기준 기록이 없습니다. 서버에서 확인하십시오."]
     if meta.get("engine") == "patch":
-        return [f"작은 불량용 타일의 불량 점수가 {threshold} 이상이면 불합격 후보입니다."]
+        return [f"작은 불량용 타일의 불량 점수가 {rule_limit(threshold, '이상')} 이상이면 불합격 후보입니다."]
     if task == "anomaly":
         fail = policy.get("failThreshold", threshold)
-        return [f"이상 점수가 {threshold} 미만이면 합격 후보입니다.",
-                f"이상 점수가 {fail} 이상이면 불합격 후보입니다." if fail is not None else "자동 불합격 기준이 없습니다.",
-                "두 후보에 들지 않는 사진은 재검으로 보냅니다."]
+        return [f"이상 점수가 {rule_limit(threshold, '미만')} 미만이면 합격 후보입니다.",
+                f"이상 점수가 {rule_limit(fail, '이상')} 이상이면 불합격 후보입니다." if fail is not None else "자동 불합격 기준이 없습니다.",
+                "두 후보에 들지 않는 사진은 재검으로 보냅니다. 정확한 기준값은 metadata.json에 있습니다."]
     if task == "classification":
         normal = ", ".join(policy["normal"])
         defect = policy["defectThreshold"]
-        return [f"양품 이름표({normal})로 분류하고 확신도가 {threshold} 이상이면 합격 후보입니다.",
-                f"불량 이름표로 분류하고 확신도가 {defect} 이상이면 불합격 후보입니다.",
-                "확신도가 해당 기준보다 낮으면 재검으로 보냅니다."]
+        return [f"양품 이름표({normal})로 분류하고 확신도가 {rule_limit(threshold, '이상')} 이상이면 합격 후보입니다.",
+                f"불량 이름표로 분류하고 확신도가 {rule_limit(defect, '이상')} 이상이면 불합격 후보입니다.",
+                "확신도가 해당 기준보다 낮으면 재검으로 보냅니다. 정확한 기준값은 metadata.json에 있습니다."]
     floor = min(threshold, max(0.3, threshold - 0.2))
-    item = "박스" if task == "detection" else "영역"
-    return [f"찾은 {item}의 가장 높은 확신도가 {threshold} 이상이면 불합격 후보입니다.",
-            f"확신도가 {floor:.6g} 이상인 {item}이 없으면 합격 후보입니다. 그 사이는 재검입니다."]
+    item, particle = ("박스", "가") if task == "detection" else ("영역", "이")
+    return [f"찾은 {item}의 가장 높은 확신도가 {rule_limit(threshold, '이상')} 이상이면 불합격 후보입니다.",
+            f"확신도가 {rule_limit(floor, '미만')} 이상인 {item}{particle} 없으면 합격 후보입니다."
+            + (" 그 사이는 재검입니다." if floor < threshold else "")
+            + " 정확한 기준값은 metadata.json에 있습니다."]
 
 
 def readme(project, meta, files):
@@ -171,7 +175,7 @@ def readme(project, meta, files):
                 lines.append("   가린 곳의 불량은 검사하지 않습니다. 가린 곳이 있으므로 합격을 내지 않고 합격 후보를 모두 REVIEW로 보냅니다.")
             lines.append("   검사 영역 밖에서만 찾은 불량 후보는 REVIEW(outside_inspection_region)로 나옵니다.")
         if not sorting and region.get("approvalBlockedBy") == "inspection_region_normal_changed":
-            lines.append("   자동 합격 보류 · 영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오.")
+            lines.append("   자동 합격 보류 · 영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 기준으로 다시 평가하십시오.")
         elif not region.get("evaluated"):
             lines.append("   이 모델은 이 검사 영역으로 평가되지 않았습니다. 서버에서 다시 평가한 뒤 쓰십시오.")
         if summary := region.get("latestEvaluation"):

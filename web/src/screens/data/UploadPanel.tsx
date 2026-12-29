@@ -28,14 +28,17 @@ export function UploadPanel({
   const { state } = uploader;
   if (state.phase === 'running') {
     const { done, total, bytesDone, bytesTotal, current, failed, phase } = state.progress;
-    const fraction = bytesTotal ? (bytesDone ?? 0) / bytesTotal : total ? done / total : 0;
+    const fraction =
+      bytesTotal && bytesDone != null ? bytesDone / bytesTotal : total ? done / total : null;
     const progress = (
       <div className="upload" role="region" aria-label={M.regionLabel}>
         <div className="upload-head">
           <b>{state.cancelling ? M.cancelling : M.running}</b>
           <span className="upload-count" aria-live="polite">
             {M.count(done, total || '?')}
-            {bytesTotal ? ` · ${formatBytes(bytesDone ?? 0)} / ${formatBytes(bytesTotal)}` : ''}
+            {bytesTotal && bytesDone != null
+              ? ` · ${formatBytes(bytesDone)} / ${formatBytes(bytesTotal)}`
+              : ''}
           </span>
           <span className="sp" />
           <Button size="sm" disabled={state.cancelling} onClick={uploader.cancel}>

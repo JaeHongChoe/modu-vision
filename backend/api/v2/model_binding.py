@@ -31,7 +31,7 @@ from typing import Literal, NamedTuple
 from pydantic import BaseModel
 
 from backend.engine import model_files
-from . import listed_files, photo_pages, store
+from . import listed_files, photo_pages, read_form, store
 from .errors import ApiV2Error
 
 KEY = "modelFiles"
@@ -183,7 +183,8 @@ def note_measurement(project, model_id, digest, result):
             now["measurement"] = digest
             now["thresholdEvaluation"] = _counts(result)
 
-    _update(project, change)
+    if not read_form.active():
+        _update(project, change)
 
 
 def _measurement(project, model_id):

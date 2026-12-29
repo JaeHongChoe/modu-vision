@@ -1,3 +1,4 @@
+import { editorKeysBlocked } from '../../domain/reviewKeys';
 import { useChangedSuggestions } from '../../components/useChangedSuggestions';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -80,13 +81,6 @@ function writeAuto(p: string, on: boolean) {
     /* 저장할 수 없으면 이번 화면에서만 기억한다 */
   }
 }
-
-const isTyping = (t: EventTarget | null) =>
-  t instanceof HTMLElement &&
-  (t.isContentEditable ||
-    /^(TEXTAREA|SELECT)$/.test(t.tagName) ||
-    (t instanceof HTMLInputElement && !['checkbox', 'radio', 'range', 'button'].includes(t.type)) ||
-    t.closest('[role="dialog"], [role="alertdialog"]') !== null);
 
 /** 사진 한 장의 초안과 그 위의 동작: 채택·제외, 비슷한 곳 찾기, 박스를 영역으로, 확인한 사진으로 만든 초안 */
 export function useLabelDrafts(host: DraftHost) {
@@ -437,7 +431,7 @@ export function useLabelDrafts(host: DraftHost) {
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
-      if (host.keysPaused || isTyping(e.target)) return;
+      if (host.keysPaused || editorKeysBlocked(e.target)) return;
       const key = e.key.toLowerCase();
       if (key === 'escape' && pick) {
         e.preventDefault();

@@ -698,7 +698,7 @@ def compare(request, project, models, split=None, policy_snapshot=None):
 
     if len(models) != len(set(models)):
         invalid("비교할 모델을 서로 다르게 선택하십시오.")
-    snapshots, metrics, digests = [], [], []
+    snapshots, metrics, digests, inputs, scored = [], [], [], [], []
     at_saved_criterion = split is None and project["task"] == "classification"
     regional = project["task"] in inspection_region.SUPPORTED
     settings = policy_snapshot
@@ -724,6 +724,15 @@ def compare(request, project, models, split=None, policy_snapshot=None):
             if project["task"] == "classification" else set()
         snapshots.append((selected, cohort, normal))
         digests.append(digest)
+        inputs.append((model, job, digest, state))
+    first_split, first, first_normal = snapshots[0]
+    keys = {(pid, p["sha256"]) for pid, p in first.items()}
+    if any(s != first_split or {(pid, p["sha256"]) for pid, p in cohort.items()} != keys
+           for s, cohort, _ in snapshots[1:]):
+        raise ApiV2Error(409, "different_split", "평가 사진 구성이 달라 비교할 수 없습니다.",
+                         details={"comparability": "not_comparable"})
+    # Every model has answered whether it can be compared. No score is stored before that, nor before the last is there.
+    for (model, job, digest, state), (selected, cohort, normal) in zip(inputs, snapshots):
         # "-timed": scores kept before per-photo times carried their device and photo size are scored again.
         # "-calls": scores kept before each photo's call (verdict before the hold, score, boxes) was recorded.
         cache_key = ("selection" if split == "val" else selected) + "-timed-calls"
@@ -786,17 +795,14 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                 raise model_files.changed_during_evaluation()
             # Not kept when the score had to make the stored evaluation first: the key names the files without it.
             if isinstance(kept, dict) and (files or not project.get("models_dir")) and now == files:
-                with store.edit_job(project,model) as entry:
-                    entry.setdefault("comparisonScores", {})[cache_key] = cached
+                scored.append((model, cache_key, cached))
         if at_saved_criterion:
             cached = _classification_comparison_facts(project, model, state, cohort, normal, cached)
         metrics.append(cached)
-    first_split, first, normal = snapshots[0]
-    keys = {(pid, p["sha256"]) for pid, p in first.items()}
-    if any(s != first_split or {(pid, p["sha256"]) for pid, p in cohort.items()} != keys
-           for s, cohort, _ in snapshots[1:]):
-        raise ApiV2Error(409, "different_split", "평가 사진 구성이 달라 비교할 수 없습니다.",
-                         details={"comparability": "not_comparable"})
+    for model, cache_key, cached in scored:
+        with store.edit_job(project, model) as entry:
+            entry.setdefault("comparisonScores", {})[cache_key] = cached
+    normal = first_normal
     # The same label can mean a pass for one model and a reject (or a category) for another.
     def answer(photo, good):
         label_good = photo.get("label") in good if good else None
@@ -1758,10 +1764,22 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
             checking = listed_files.awaited(folder)
             again = dict(status="files", photos=0, unread=0, checking=checking, evaluatedAt=saved.get("evaluatedAt"),
                          canReevaluate=not checking and model_manifests.can_reevaluate(project, entry), reevaluatedAt=None)
-        if again:
-            # These counts describe a previous measurement.
-            metrics = {split: metric and dict(total=metric.get("total"), correct=None, failed=None)
-                       for split, metric in metrics.items()}
+        # An upgrade records files only as they are now. Show the losses known
+        # from the earlier evaluation separately from the question of a pass.
+        prior = ((entry.get(model_binding.NOTED) or {}).get("origin") == "upgrade"
+                 and model_binding.EVALUATED not in (entry.get("evaluation") or {}))
+        if again or prior and not latest:
+            for split, metric in metrics.items():
+                if not metric:
+                    continue
+                if not again and project["task"] == "classification" and split != (entry.get("evaluation") or {}).get("split"):
+                    continue  # A replay of the validation scores, not the earlier evaluation.
+                shown = dict(total=metric.get("total"), correct=None, failed=None) if again else dict(metric)
+                if metric.get("missed"):
+                    shown["earlierMissed"] = metric["missed"]
+                if metric.get("missedLocations"):
+                    shown["earlierMissedLocations"] = metric["missedLocations"]
+                metrics[split] = shown
         items.append(
             dict(
                 id=model,

@@ -319,6 +319,36 @@ def test_designation_refuses_when_the_operating_model_changes_during_its_preview
     assert api.get(f"/api/v2/projects/{pid}").json()["activeModelId"] is None
 
 
+@pytest.mark.parametrize("setting,code", [("normal", "designation_changed"), ("region", "region_changed")])
+def test_designation_refuses_when_a_setting_changes_between_two_readings_of_its_preview(  # noqa: F811
+        server, monkeypatch, setting, code):
+    # The first reading of a model evaluates it, so the preview is read twice. The second reading took over whatever
+    # another manager had set in between, and the comparison under the lock then found nothing changed.
+    from backend.api.v2 import designation, store
+    from backend.tests.test_operating_model import _designate, _project, _train_pair
+
+    app, api, pid, first, second = _train_pair(server)
+    assert _designate(api, pid, first, expected=None).status_code == 200
+    original, readings = designation._preview, []
+
+    def changed_after_the_first_reading(*args):
+        result = original(*args)
+        readings.append(1)
+        if len(readings) == 1 and setting == "normal":
+            with store.transaction(_project(app, pid)) as state:
+                store.set_normal_label(state, "원형")
+        elif len(readings) == 1:
+            api.put(f"/api/v2/projects/{pid}/inspection-region", json=dict(expectedRevision=0, exclude=[
+                dict(kind="rect", points=[[0.75, 0.75], [1, 1]], handling="review")])).raise_for_status()
+        return result
+
+    monkeypatch.setattr(designation, "_preview", changed_after_the_first_reading)
+    refused = _designate(api, pid, second)
+    assert refused.status_code == 409 and refused.json()["code"] == code
+    assert len(readings) == 2
+    assert api.get(f"/api/v2/projects/{pid}").json()["activeModelId"] == first
+
+
 def test_a_pass_during_the_reentry_period_is_held_even_without_a_field_policy(server, monkeypatch, tmp_path):  # noqa: F811
     # Fault: the inspection's last hold for "field rule or re-entry, but no field assignment" was dropped; after a
     # redesignation a model without a field policy passed photos automatically during its re-entry period.
@@ -990,7 +1020,8 @@ def test_drift_alerts_are_sent_only_for_the_operating_model(tmp_path, monkeypatc
     directory.mkdir()
     (tmp_path / "project.json").write_text(json.dumps(dict(id="p", task="classification")), encoding="utf-8")
     done = dict(kind="training", last_state="done", driftBaseline=BASELINE)
-    monkeypatch.setattr(drift, "model_state", lambda project: dict(activeModelId="new", jobs=dict(new=done, old=done)))
+    monkeypatch.setattr(drift, "model_state", lambda project: dict(
+        activeModelId="new", designationHistory=[], jobs=dict(new=done, old=done)))
     rows = [_drift_row("OK", "OK") for _ in range(15)] + [_drift_row("REVIEW", "OK") for _ in range(5)]
     monkeypatch.setenv("TZ", "UTC")
     for row in rows:

@@ -10,6 +10,7 @@ from typing import Literal
 from uuid import uuid4
 
 import httpx
+from backend.api.v2 import approval_revision
 from backend.member_allowances import charge, local_slot
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, SecretStr
@@ -142,7 +143,8 @@ def install(app, core, data, origin):
         from backend.api.v2.access import visible
         try:
             selected = core.state.context_registry.local_project(project, Request({**request.scope, "app": core}))
-            return visible(selected, actor(request))
+            with approval_revision.scope("access", {}, preview=True):
+                return visible(selected, actor(request))
         except (HTTPException, ApiV2Error):
             return False
 
@@ -155,7 +157,9 @@ def install(app, core, data, origin):
         user = actor(request)
         scoped = Request({**request.scope, "app": core})
         if project is None:
-            if not access.may_create_project(scoped, user):
+            with approval_revision.scope("access", {}, preview=True):
+                may_create = access.may_create_project(scoped, user)
+            if not may_create:
                 reject(403, access.CREATE_DENIAL)
             assigned = "admin" if user["administrator"] else "manager"
         else:
@@ -165,7 +169,8 @@ def install(app, core, data, origin):
                 reject(404)
             if not store.is_v2_project(Path(selected["project_dir"])):
                 reject(404)
-            assigned = access.role(unstarted.settings(selected), user)
+            with approval_revision.scope("access", {}, preview=True):
+                assigned = access.role(unstarted.settings(selected), user)
             if not assigned:
                 reject(404)
         actions = access.allowed_actions(assigned)
@@ -548,7 +553,8 @@ def install(app, core, data, origin):
 
             # Keep only the caller identity and project registry for the live role check.
             scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
-            return may_create_project(scoped, user)
+            with approval_revision.scope("access", {}, preview=True):
+                return may_create_project(scoped, user)
 
         def check_operation(name, target):
             from .operation_preview import operation_preview
@@ -565,6 +571,103 @@ def install(app, core, data, origin):
 
             return decision_preview(core, user, name, target)
 
+        def check_model(project_id, model_id):
+            from backend.api.v2 import model_version
+
+            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+            project = core.state.context_registry.local_project(project_id, scoped)
+            if not isinstance(model_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", model_id):
+                return None  # the tool's own check refuses it
+            return model_version.version(project, model_id)
+
+        def check_threshold(project_id, changes, state=None):
+            from backend.api.v2 import read_form, routes, store
+
+            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+            project = core.state.context_registry.local_project(project_id, scoped)
+            with read_form.collecting():
+                return routes.default_review_threshold(project, state or store.read_state(project), changes)
+
+        def check_pass_rule(project_id, changes):
+            """A looser rule gets no card: the server refuses it, or the task's result page is where a person sets it. Nor
+            does one under which a pass that is held now would be one again, nor a good label that gives the results of a
+            model a meaning they do not have now."""
+            from . import own_page
+            from backend.api.v2 import pass_stops, read_form, routes, store
+            from backend.api.v2.errors import ApiV2Error
+
+            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+            project = core.state.context_registry.local_project(project_id, scoped)
+            with read_form.collecting():
+                state = store.read_state(project)
+                now, label = store.normal_label(state), changes.get("normalLabel")
+                if label and label != now and (now or state.get("normalLabelRequired") or state.get("activeModelId")
+                                               or routes.has_evaluation(state)):
+                    raise own_page.normal_label()
+                if "reviewThreshold" not in changes:
+                    return
+                try:
+                    routes.check_pass_rule(project, state, changes)
+                except ApiV2Error as exc:
+                    raise own_page.refused_rule(exc.message) from None
+                if routes.loosens_pass_rule(project, state, changes):
+                    raise own_page.looser_rule()
+                if pass_stops.line_passes_return(project, state, dict(state, review_threshold=changes["reviewThreshold"])):
+                    raise own_page.returning_passes()
+
+        def changed_settings(project_id, body):
+            """The values of a project change that differ from the stored ones, and the stored value where the page shows
+            another (``store.miss_rate_target``)."""
+            from backend.api.v2 import read_form, routes, store
+
+            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+            project = core.state.context_registry.local_project(project_id, scoped)
+            with read_form.collecting():
+                state = store.read_state(project)
+                stored = state.get("missRateTarget")
+                return (routes.changed_settings(project, state, body),
+                        {} if stored in (None, store.miss_rate_target(state)) else {"missRateTarget": stored})
+
+        def model_name(project_id, model_id):
+            """The model as the page names it, or None: the project has no such model now."""
+            from backend.api.v2 import display_names, store
+
+            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+            project = core.state.context_registry.local_project(project_id, scoped)
+            state = store.preview_state(project)
+            entry = state.get("jobs", {}).get(model_id) if isinstance(model_id, str) else None
+            if not entry or entry.get("kind") != "training" or entry.get("deletedAt"):
+                return None
+            number = display_names.model_number(model_id, display_names.trained_models(state))
+            return f"‘{display_names.model_reference(project, model_id, entry=entry)}’ (모델 번호 {number})"
+
+        def model_ids(project_id):
+            from backend.api.v2 import store
+            from backend.api.v2.display_names import trained_models
+
+            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+            return trained_models(store.preview_state(core.state.context_registry.local_project(project_id, scoped)))
+
+        def check_prelabel(project_id, body):
+            from backend.api.v2 import prelabel, store
+
+            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+            project = core.state.context_registry.local_project(project_id, scoped)
+            if body.get("budget") is None:
+                return None
+            found = prelabel.target_photos(project, store.preview_state(project), body.get("photoIds"))
+            return len(found), prelabel.target_digest(found)
+
+        def check_waiting(project_id, percent=None, state=None):
+            from .settings_preview import waiting_checks
+
+            return waiting_checks(core, user, project_id, percent, state)
+
+        def check_rules(name, target):
+            from .decision_preview import rules_now
+
+            return rules_now(core, user, name, target)
+
         def check_deletion(name, target):
             if name == "delete_project":
                 from .project_deletion import preview
@@ -578,6 +681,11 @@ def install(app, core, data, origin):
 
             return class_change_preview(core, user, name, args)
 
+        def check_hold(name, args, chosen=None):
+            from .photo_edits import refuse_end_of_hold
+
+            return refuse_end_of_hold(core, user, name, args, chosen)
+
         def check_write(name, args, upload=None):
             from .write_preview import preview
 
@@ -587,10 +695,20 @@ def install(app, core, data, origin):
             id=run_id,
             check_class_change=check_class_change,
             check_write=check_write,
+            check_hold=check_hold,
             destination=revision,
             check_destination=check_destination,
             check_deletion=check_deletion,
             check_decision=check_decision,
+            check_rules=check_rules,
+            check_threshold=check_threshold,
+            check_waiting=check_waiting,
+            check_prelabel=check_prelabel,
+            check_pass_rule=check_pass_rule,
+            changed_settings=changed_settings,
+            model_ids=model_ids,
+            model_name=model_name,
+            check_model=check_model,
             check_operation=check_operation,
             check_label_source=check_label_source,
             check_creation=can_create,

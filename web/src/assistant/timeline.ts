@@ -117,6 +117,8 @@ export interface ErrorItem {
   tool?: string;
   /** 사내 설치 모델 연결의 실패 코드 (assistant_local_…) */
   code?: string;
+  /** 도우미가 하지 않고 사람이 직접 처리할 화면 (assistant_own_page) */
+  place?: unknown;
 }
 export type TimelineItem =
   PlanItem | StepItem | QuestionItem | FilesItem | ApprovalItem | FinalItem | ErrorItem;
@@ -179,7 +181,9 @@ function linkFor(
       return 'settings#project-members';
     case 'patch_project':
       return approved &&
-        (Object.hasOwn(approved, 'missRateTarget') || Object.hasOwn(approved, 'targetReviewShare'))
+        ['missRateTarget', 'targetReviewShare', 'fieldSettings'].some((key) =>
+          Object.hasOwn(approved, key),
+        )
         ? 'settings#pass-targets'
         : 'data';
     case 'create_project':
@@ -634,6 +638,7 @@ export function foldEvents(
           reason: reasonFor(status, t.items[t.items.length - 1]),
           ...(ev.reason ? { code: ev.reason } : {}),
           ...(ev.tool ? { tool: ev.tool } : {}),
+          ...(ev.place ? { place: ev.place } : {}),
         });
         break;
       }

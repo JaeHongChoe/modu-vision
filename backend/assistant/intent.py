@@ -39,6 +39,7 @@ _CHANGE = re.compile(
     r"판정해|판정하|분류해|분류하|라벨링|라벨\s*(?:을|를)?\s*(?:달|붙)|이름표\s*(?:을|를)?\s*(?:달|붙)|붙여|붙이|달아|"
     r"묶어|묶|제외|빼|포함시|복원|되돌|복사|보관|발급|회수|승인|거절|확정|보내|전송|연결|해제|허용|배정|할당|맡겨|맡기|"
     r"내려받|다운로드|내보내|보고서\s*(?:를|을)?\s*(?:만들|작성|뽑)|초기화|갱신|교체|비교해|비교하|평가해|평가하|"
+    r"낮추|낮춰|높이|높여|늘리|늘려|줄이|줄여|"
     r"예측해|예측하|측정해|측정하|진행해|진행하|처리해|처리하|맞춰|맞추|"
     r"\b(?:change|move|delete|remove|rename|relabel|label|save|apply|train|start|run|create|add|import|upload|set|"
     r"assign|cancel|stop|pause|resume|fix|reindex|inspect|download|export|approve|reject|enable|disable|copy|"

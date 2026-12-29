@@ -324,8 +324,8 @@ test.describe('한 장씩 확인의 사진 칸은 일하는 동안 크기가 변
     // 검사 중: 진행 안내가 머리 줄에 있다. 줄을 바꾸지 않고, 넘치면 줄여 쓰며 전체 문장은 title에 있다.
     const progress = review.locator('.review-progress');
     await expect(progress).toHaveAttribute('title', '36장 검사 중 · 재검이 더 생길 수 있습니다.');
-    // 목록의 수가 두 자리가 되면 오른쪽 묶음이 넓어져, 진행 안내까지 한 줄에 다 들어가지 않는다.
-    await expect(review.getByRole('group', { name: '사진 넘기기' })).toContainText(/\/ \d{2}/, {
+    // 남은 사진의 수가 늘어도 오른쪽 묶음의 너비와 머리 줄은 그대로다.
+    await expect(review.locator('.review-remaining')).toHaveText(/^남은 사진 \d+장$/, {
       timeout: 30_000,
     });
     const value = review.locator('.zs-toolbar .zs-pixel');

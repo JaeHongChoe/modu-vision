@@ -4,6 +4,7 @@ when the pass was given sends nothing back, and neither does a line record that 
 import pytest
 
 from backend.api.v2 import carried, inspection, line_inference
+from backend.tests.photo_shown import settled_line
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import ledger, photo, trends
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
@@ -33,8 +34,7 @@ class Line:
     def tell(self, *story):
         for who, word in story:
             if word == "settle":
-                self.plant.manager.put(self.url + "/settlement", json=dict(
-                    revision=self.said, verdict="OK", reason="checked")).raise_for_status()
+                settled_line(self.plant.manager, self.url, self.said).raise_for_status()
             else:
                 act_on(getattr(self.plant, who), self.url + "/confirmation", self.said, word)
             self.said += 1

@@ -72,12 +72,16 @@ def test_one_assignment_with_a_damaged_key(plant):
 
 
 def take(plant, run):
-    """The second person takes the waiting pass by the number their list gives: an ordinary re-check. The claim is kept
-    under the number of the second check, which they are not told."""
+    """The second person takes the waiting decision by the number their list gives. A pass is an ordinary re-check there: the
+    claim is kept under the number of the second check, which they are not told. A reject is told to everybody."""
     listed = [i["id"] for i in plant.second.get(plant.base + "/review").raise_for_status().json()["items"]]
-    assert f"inspection/{key(run)}" in listed and not any(i.startswith("second/") for i in listed), listed
-    plant.second.post(plant.base + "/review/actions",
-                      json=dict(item=f"inspection/{key(run)}", action="claim")).raise_for_status()
+    if photo(plant.manager, run)["decision"] == "NG":
+        item, = [i for i in listed if i.startswith(f"second/inspection/{key(run)}/")]
+        assert f"inspection/{key(run)}" not in listed, listed
+    else:
+        item = f"inspection/{key(run)}"
+        assert item in listed and not any(i.startswith("second/") for i in listed), listed
+    return plant.second.post(plant.base + "/review/actions", json=dict(item=item, action="claim")).raise_for_status().json()
 
 
 def test_claim_with_no_time(plant):
@@ -120,10 +124,14 @@ def test_assistant_approval_moves_both_copies(floor, team):
         steps = [("review_settings", dict(project_id=pid, body=dict(secondCheckPercent=setting))),
                  ("final", dict(text="설정을 확인하십시오."))]
         rid, _ = start_journey(team, "두 사람 확인 설정을 변경하십시오.", steps, project=pid)
-        event = wait(floor.api, rid, "approval")["events"][-1]
+        event = wait(floor.api, rid, "approval", "failed")["events"][-1]
         assert event["tool"] == "review_settings"
-        respond(floor.api, rid, "approval", event, approve=True)
-        wait(floor.api, rid, "done")
+        if setting:
+            respond(floor.api, rid, "approval", event, approve=True)
+            wait(floor.api, rid, "done")
+        else:   # R148: one person's pass would stand by it, so the settings page turns the check off
+            assert (event["type"], event["reason"]) == ("error", "assistant_own_page"), event
+            floor.api.put(f"/api/v2/projects/{pid}/review/settings", json=dict(secondCheckPercent=0)).raise_for_status()
         state = store.metadata(floor.project)[0]
         assert state["secondCheckPercent"] == setting
         results.append((second_check_raise.FOLLOW in state, floor.files(part.run), want))

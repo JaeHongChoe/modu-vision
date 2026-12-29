@@ -15,6 +15,7 @@ import shutil
 import tempfile
 import time
 import unicodedata
+from functools import cache
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Literal
@@ -28,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 import yaml
 
 from backend.assistant.catalogue import policy
-from . import inspection_folders, label_names, labelme, receiving, routes, segmentation, store
+from . import inspection_folders, label_names, labelme, read_form, receiving, routes, segmentation, store
 from backend.engine.oriented_geometry import RotatedBox, minimum_box, mask_box
 from .errors import ApiV2Error
 from .original_input import require_original
@@ -60,9 +61,11 @@ class LabelImport(BaseModel):
     leaveOutFaulty: bool = False
     firstCornerAtHead: bool = False
     mapping: dict[str, str | None] = Field(default_factory=dict)
+    expectedNormalLabel: str | None = None
     previewToken: str | None = None
     jobId: str | None = None
     folder: str | None = None
+    folderMark: str | None = None
 
 
 class FaultyLine(BaseModel):
@@ -151,8 +154,19 @@ def valid_review(path, now):
     return not path.is_symlink() and path.is_file() and path.stat().st_mtime + STAGE_SECONDS > now
 
 
+@cache
+def _previewed():
+    return tempfile.TemporaryDirectory(prefix="modu-label-preview-")
+
+
+def staging(project):
+    """Where a preview keeps its files until the labels are applied. A preview by the assistant leaves the project as it
+    was, so its files wait in a private folder of this server process and are gone when it ends."""
+    return Path(_previewed().name) / project["id"] if read_form.active() else store.v2_dir(project) / "label-staging"
+
+
 def stage_upload(request, project, report, entries, checkpoint):
-    base = store.v2_dir(project) / "label-staging"
+    base = staging(project)
     base.mkdir(mode=0o700, exist_ok=True)
     # One private source per actor, project and set of path/content hashes. Each
     # preview still expires separately and run() checks its options and project state.
@@ -195,10 +209,11 @@ class StagedLabelApply(LabelImport):
 
 def apply_staged(request, project, body, jid):
     with store.project_lock(project):
-        base = store.v2_dir(project) / "label-staging"
         key = staging_key(request, body.previewToken)
         now = time.time()
-        live = prune_staging(base, now) if base.is_dir() else []
+        with read_form.collecting():
+            previewed = staging(project)
+        live = [path for base in (previewed, staging(project)) if base.is_dir() for path in prune_staging(base, now)]
         # A preview made before an upgrade uses the preview key for the directory.
         target = next((path for path in live if path.name == key or valid_review(path / ("review-" + key), now)), None)
         if target is None:
@@ -392,12 +407,21 @@ def match_image(path, token, images):
     return unique_name(images, base)
 
 
+def category_names(path, pairs):
+    names = {}
+    for number, name in pairs:
+        if number in names and names[number] != name:
+            raise name_conflict(path, f"종류 번호 {number}에 ‘{names[number]}’와 ‘{name}’이 함께 있습니다.")
+        names[number] = name
+    return names
+
+
 def coco(path, raw, images, rows, unmatched):
     doc = json.loads(raw)
     if not isinstance(doc, dict) or not {"images", "categories", "annotations"} <= doc.keys():
         unmatched.add(str(path))
         return
-    classes = {c["id"]: c["name"] for c in doc["categories"]}
+    classes = category_names(path, ((c["id"], c["name"]) for c in doc["categories"]))
     ids = {}
     for item in doc["images"]:
         name = match_image(path, item["file_name"], images)
@@ -434,6 +458,11 @@ def coco(path, raw, images, rows, unmatched):
         rows[name].append((classes[item["category_id"]], box, polygons, shape if isinstance(shape, dict) else None))
 
 
+def name_conflict(path, message):
+    return ApiV2Error(422, "invalid_labels", f"‘{path}’ {message} 이름을 확인하십시오.",
+                      details={"relativePath": str(path), "reason": "name_conflict"})
+
+
 def paired(path, images, *, voc_name=None):
     stem = path.with_suffix("")
     candidates = {stem}
@@ -444,14 +473,14 @@ def paired(path, images, *, voc_name=None):
     matches = [p for p in images if p.with_suffix("") in candidates]
     if len(matches) > 1:
         raise ValueError("ambiguous image")
-    if matches:
-        return matches[0]
-    if voc_name:
-        return match_image(path, voc_name, images)
-    # A label file in an unrelated folder: pair it with the one photo of the same stem, if there is exactly one.
-    if isinstance(images, Images):
-        return images.unique("by_stem", lambda p: p.stem.casefold(), stem.name.casefold())
-    return None
+    by_file = matches[0] if matches else None
+    named = match_image(path, voc_name, images) if voc_name else None
+    # An unresolved inner name must not attach this XML to a remote folder by stem alone.
+    if not by_file and (not voc_name or named) and isinstance(images, Images):
+        by_file = images.unique("by_stem", lambda p: p.stem.casefold(), stem.name.casefold())
+    if by_file and named and by_file != named:
+        raise name_conflict(path, f"파일 이름은 ‘{by_file}’, XML 내용은 ‘{named}’ 사진을 가리킵니다.")
+    return by_file or named
 
 
 def names_for_yolo(entries):
@@ -463,16 +492,26 @@ def names_for_yolo(entries):
     path = selected[0]
     raw = read(entries[path]).decode("utf-8-sig")
     if yaml_paths:
-        names = yaml.safe_load(raw)["names"]
+        # SafeLoader normally drops duplicate mapping keys before we can check them.
+        class CheckedLoader(yaml.SafeLoader):
+            def construct_mapping(self, node, deep=False):
+                self.flatten_mapping(node)
+                return category_names(path, self.construct_pairs(node, deep=True))
+
+        names = yaml.load(raw, Loader=CheckedLoader)["names"]
         if isinstance(names, dict):
-            names = {int(index): name for index, name in names.items()}
+            names = category_names(path, ((int(index), name) for index, name in names.items()))
         elif isinstance(names, list):
             names = dict(enumerate(names))
         else:
             raise ValueError("invalid YOLO names")
     else:
         names = dict(enumerate(raw.replace("\r\n", "\n").removesuffix("\n").split("\n")))
-    return {i: name for i, name in names.items()}, set(selected + classes_paths)
+    if yaml_paths:
+        for other in classes_paths:
+            text = read(entries[other]).decode("utf-8-sig").replace("\r\n", "\n").removesuffix("\n")
+            category_names(other, [*names.items(), *enumerate(text.split("\n"))])
+    return names, set(selected + classes_paths)
 
 
 def yolo_faults(raw, names, corners):
@@ -1081,7 +1120,7 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
         "existing": sorted((str(p), pid, state["photos"][pid].get("revision", 0), p in targets)
                            for p, ids in already.items() for pid in ids),
         "protected": sorted(protected.items()),
-        "options": options.model_dump(exclude={"previewToken","jobId"}),
+        "options": options.model_dump(exclude={"previewToken","jobId","expectedNormalLabel"}),
         "project": sorted((p.get("sha256") or "", p.get("label") or "") for p in state["photos"].values()),
         "labels": sorted(store.all_labels(state)),
     }, sort_keys=True).encode()).hexdigest()
@@ -1168,11 +1207,11 @@ class RegisteredSource(SeekableSource):
 
 
 @contextmanager
-def server_entries(request, project, folder, *, preview=False):
+def server_entries(request, project, folder, *, preview=False, mark=None):
     def unavailable(exc):
         raise ApiV2Error(422, "folder_unavailable", "서버에서 폴더와 파일을 모두 읽을 수 없습니다.") from exc
 
-    with inspection_folders.label_input(request, project, folder, preview=preview) as (root_fd, revision):
+    with inspection_folders.label_input(request, project, folder, preview=preview, mark=mark) as (root_fd, revision):
         entries = []
         own = inspection_folders.own_folders(request)
         for directory, dirs, files, fd in os.fwalk(".", dir_fd=root_fd, follow_symlinks=False, onerror=unavailable):
@@ -1208,6 +1247,8 @@ def run(request, project, options, entries, jid, *, stage=False, folder_revision
             if stage:
                 stage_upload(request, project, report, entries, checkpoint)
             return {"preview": report.model_dump(), "job": None}
+        if project["task"] == "classification" and "expectedNormalLabel" in options.model_fields_set:
+            routes.check_import_roles(state, report.labelsPerClass, options.expectedNormalLabel or "")
         if options.previewToken != report.previewToken:
             raise ApiV2Error(409, "preview_changed", "사진, 이름표 또는 프로젝트가 바뀌었습니다. 다시 미리보기를 실행하십시오.")
         unanswered(options, report)
@@ -1240,8 +1281,17 @@ async def import_labels_folder(project_id: str, request: Request, body: LabelImp
     if not body.folder:
         raise ApiV2Error(422, "invalid_request", "등록 폴더 이름이 필요합니다.")
 
+    if body.folderMark is not None:
+        # Reject a stale choice before reserving an import. Check again under the claim when opening it.
+        def check_choice():
+            with inspection_folders.registry(request, preview=True) as db:
+                row = db.execute("select * from folders where name=?", (body.folder,)).fetchone()
+                inspection_folders.check_folder(row, "input", body.folderMark)
+        await run_in_threadpool(check_choice)
+
     def from_folder(jid):
-        with server_entries(request, project, body.folder, preview=body.previewToken is None) as (entries, revision):
+        with server_entries(request, project, body.folder, preview=body.previewToken is None,
+                            mark=body.folderMark) as (entries, revision):
             try:
                 return run(request, project, body, entries, jid, folder_revision=revision)
             finally:

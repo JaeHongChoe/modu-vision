@@ -1,3 +1,4 @@
+import type { RemovalSummary } from './generated';
 import { useMutationWithError, useSaveMutation } from './saveMutation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -93,9 +94,21 @@ export function useAnomalyGroup(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useSaveMutation({
-    mutationFn: ({ photoId, groupKey }: { photoId: string; groupKey: string | null }) => {
+    mutationFn: ({
+      photoId,
+      groupKey,
+      expectedGroupKey,
+    }: {
+      photoId: string;
+      groupKey: string | null;
+      expectedGroupKey: string | null;
+    }) => {
       if (!api.setAnomalyGroup) throw new ApiError('not-available', common.soon);
-      return api.setAnomalyGroup(projectId, photoId, groupKey);
+      return api.setAnomalyGroup(projectId, photoId, groupKey, expectedGroupKey);
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.code === 'group_key_changed')
+        void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });
     },
     onSuccess: (dataset) => {
       qc.setQueryData(keys.dataset(projectId), dataset);
@@ -224,7 +237,10 @@ export function useAllowances() {
 export function useReviewThreshold(
   projectId: string,
   expectedRevision: string | undefined,
-  tell: { saved: (threshold: number | null) => void; failed: (error: Error) => void },
+  tell: {
+    saved: (threshold: number | null, refusal?: string) => void;
+    failed: (error: Error) => void;
+  },
 ) {
   const api = useApi();
   const qc = useQueryClient();
@@ -233,7 +249,7 @@ export function useReviewThreshold(
       if (!api.setAnomalyThreshold) throw new ApiError('not-available', common.soon);
       return api.setAnomalyThreshold(projectId, threshold, expectedRevision);
     },
-    onSuccess: (_, threshold) => tell.saved(threshold),
+    onSuccess: (refusal, threshold) => tell.saved(threshold, refusal || undefined),
     onError: (error) => tell.failed(error),
     // 거절(다른 곳에서 먼저 바뀜)돼도 최신 기준을 다시 읽는다. 그래프는 새 결과가 준비된 뒤에 읽는다.
     onSettled: async () => {
@@ -307,7 +323,9 @@ export function useRenameProject() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; name: string }) => api.renameProject(v.id, v.name),
+    mutationFn: (v: { id: string; name: string; expectedName: string }) =>
+      api.renameProject(v.id, v.name, v.expectedName),
+    onError: () => qc.invalidateQueries({ queryKey: keys.projects }),
     onSuccess: (p) => {
       qc.setQueryData(keys.project(p.id), p);
       void qc.invalidateQueries({ queryKey: keys.projects });
@@ -319,8 +337,9 @@ export function useDeleteProject() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => api.deleteProject(id),
-    onSuccess: (_r, id) => {
+    mutationFn: ({ id, seen }: { id: string; seen: RemovalSummary }) => api.deleteProject(id, seen),
+    onError: () => qc.invalidateQueries({ queryKey: keys.projects }),
+    onSuccess: (_r, { id }) => {
       qc.removeQueries({ queryKey: keys.project(id) });
       void qc.invalidateQueries({ queryKey: keys.projects });
     },
@@ -369,6 +388,7 @@ export function useSetDirectionEnabled(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (enabled: boolean) => api.setDirectionEnabled(projectId, enabled),
+    onError: () => qc.invalidateQueries({ queryKey: keys.project(projectId) }),
     onSuccess: (p) => {
       qc.setQueryData(keys.project(projectId), p);
       void qc.invalidateQueries({ queryKey: keys.projects });
@@ -463,6 +483,14 @@ function useDatasetMutation<V>(projectId: string, fn: (v: V) => Promise<Dataset>
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
+    onError: async (err) => {
+      if (!(err instanceof ApiError && err.code === 'photo_selection_changed')) return;
+      await Promise.all(
+        [keys.dataset(projectId), keys.photoMatches(projectId)].map((queryKey) =>
+          qc.invalidateQueries({ queryKey }),
+        ),
+      );
+    },
     onSuccess: (d) => {
       qc.setQueryData(keys.dataset(projectId), d);
       void qc.invalidateQueries({ queryKey: ['plan', projectId] });
@@ -503,7 +531,8 @@ export function useMovePhotos(projectId: string) {
       target: string;
       onProgress?: (done: number, total: number) => void;
       revisions?: Record<string, number>;
-    }) => api.movePhotos(projectId, v.ids, v.target, v.onProgress, v.revisions),
+      expectedNormal?: boolean;
+    }) => api.movePhotos(projectId, v.ids, v.target, v.onProgress, v.revisions, v.expectedNormal),
     onSuccess: (d) => {
       qc.setQueryData(keys.dataset(projectId), d);
       void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
@@ -514,7 +543,8 @@ export function useMovePhotos(projectId: string) {
       await Promise.all([
         qc.invalidateQueries({ queryKey: keys.dataset(projectId) }),
         // 다른 사람이 양품 이름을 바꾼 사이에 보낸 이동은 칸과 양품 지정이 함께 바뀐다.
-        ...(error instanceof ApiError && error.code === 'label_name_used'
+        ...(error instanceof ApiError &&
+        ['label_name_used', 'label_role_changed'].includes(error.code)
           ? [qc.invalidateQueries({ queryKey: keys.project(projectId) })]
           : []),
         ...(isRevisionConflict(error)
@@ -527,7 +557,9 @@ export function useMovePhotos(projectId: string) {
 
 export function useRemovePhotos(projectId: string) {
   const api = useApi();
-  return useDatasetMutation(projectId, (ids: string[]) => api.removePhotos(projectId, ids));
+  return useDatasetMutation(projectId, (revisions: Record<string, number>) =>
+    api.removePhotos(projectId, Object.keys(revisions), revisions),
+  );
 }
 
 export function useDuplicates(projectId: string) {
@@ -615,6 +647,8 @@ async function putSaved(qc: QueryClient, projectId: string, put: (d: Dataset) =>
   if (reading) await qc.cancelQueries({ queryKey });
   qc.setQueryData<Dataset>(queryKey, (previous) => previous && put(previous));
   if (reading) void qc.invalidateQueries({ queryKey });
+  void qc.invalidateQueries({ queryKey: keys.photoMatches(projectId) });
+  void qc.invalidateQueries({ queryKey: ['organize', projectId, 'facets'] });
 }
 
 export function useSaveAnnotation(projectId: string) {
@@ -657,35 +691,41 @@ export function useSaveAnnotation(projectId: string) {
 }
 
 /* ---------- 만들기 ---------- */
-/** 사진 편집 중에는 마지막 숫자를 유지하고, 저장된 변경만 10초마다 모아 다시 읽습니다.
+/** 사진 편집 중에는 이전 안내를 내리고, 저장된 변경만 10초마다 모아 다시 읽습니다.
  * 학습 화면은 이 답을 사용하지 않고 시작 전에 자체 점검을 합니다. */
 export function usePhotoEvaluationSample(projectId: string, dataset: Dataset) {
   const api = useApi();
-  const { data, refetch } = useQuery({
+  const revision = useMemo(() => Symbol(projectId + dataset.kind), [projectId, dataset]);
+  const { data, refetch, isFetching, isError } = useQuery({
     queryKey: ['photoEvaluationSample', projectId],
-    queryFn: async () => (await api.getTrainingPlan(projectId, '빠르게')).evaluationSample ?? null,
+    gcTime: 0,
+    queryFn: async () => ({
+      revision,
+      sample: (await api.getTrainingPlan(projectId, '빠르게')).evaluationSample ?? null,
+    }),
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
   });
-  const last = useRef<{ id: string; dataset: Dataset; at: number }>();
+  const last = useRef({ id: projectId, revision, at: Date.now() });
   useEffect(() => {
-    if (last.current?.id !== projectId) {
-      last.current = { id: projectId, dataset, at: Date.now() };
+    if (last.current.id !== projectId) {
+      last.current = { id: projectId, revision, at: Date.now() };
       return;
     }
-    if (last.current.dataset === dataset) return;
+    if (last.current.revision === revision || isFetching) return;
     const timer = window.setTimeout(
       () => {
-        last.current = { id: projectId, dataset, at: Date.now() };
+        last.current = { id: projectId, revision, at: Date.now() };
         void refetch();
       },
       Math.max(0, last.current.at + 10_000 - Date.now()),
     );
     return () => window.clearTimeout(timer);
-  }, [projectId, dataset, refetch]);
-  return data;
+  }, [projectId, revision, isFetching, refetch]);
+  if (isError && !isFetching && last.current.revision === revision) return null;
+  return data?.revision === revision ? data.sample : undefined;
 }
 
 export function useTrainingPlan(projectId: string, speed: Speed) {
@@ -854,7 +894,10 @@ export function useResolveWrongPhoto(projectId: string) {
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
     },
     onError: async (error) => {
-      if (!isRevisionConflict(error) && !(error instanceof ApiError && error.code === 'not_found'))
+      if (
+        !isRevisionConflict(error) &&
+        !(error instanceof ApiError && ['not_found', 'label_role_changed'].includes(error.code))
+      )
         return;
       await Promise.all(
         [
@@ -1331,7 +1374,8 @@ export function useCopyInspection(projectId: string, runId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (folder: string) => api.copyInspection(projectId, runId, folder),
+    mutationFn: ({ folder, mark }: { folder: string; mark: string | undefined }) =>
+      api.copyInspection(projectId, runId, folder, mark),
     onSettled: (result, error) => {
       if (
         result ||
@@ -1622,7 +1666,7 @@ export function useInputChanges(projectId: string, enabled = true, pollMs?: numb
   });
 }
 
-/** 현재 이름표로 다시 평가한 기록 (최신 순) */
+/** 현재 기준으로 다시 평가한 기록 (최신 순) */
 export function useReevaluations(projectId: string, modelId: string | null, enabled = true) {
   const api = useApi();
   return useQuery({
@@ -1632,7 +1676,7 @@ export function useReevaluations(projectId: string, modelId: string | null, enab
   });
 }
 
-/** 현재 이름표로 다시 평가. 큰 프로젝트는 작업으로 넘어가므로 stage로 기다림·채점 중을 알린다. */
+/** 현재 기준으로 다시 평가. 큰 프로젝트는 작업으로 넘어가므로 stage로 기다림·채점 중을 알린다. */
 export function useReevaluate(
   projectId: string,
   modelId: string | null,

@@ -126,6 +126,9 @@ test('등록할 수 있는 경로: 화면에서 추가하면 다시 시작 없�
       .click();
     await expect(card(page).getByRole('status')).toContainText(M.removed(share));
     await expect(card(page).getByRole('row').filter({ hasText: share })).toHaveCount(0);
+    await expect(card(page).locator('[data-remove]:focus, #allowed-folder-path:focus')).toHaveCount(
+      1,
+    );
     const again = await call(REGISTRY, {
       method: 'POST',
       json: { name: 'e2e 허용 입고', input: join(share, '입고') },

@@ -8,6 +8,7 @@ const change = (what: string, from: number, to: number) => `${what} ${num(from)}
 const minutes = (seconds: number) => `${num(Math.max(1, Math.round(seconds / 60)))}분`;
 
 export const startChecks = {
+  counting: '평가에 쓸 사진을 다시 세고 있습니다.',
   /** `brief`: 편집기 아래 막대에는 장수만 적는다. 문장이 길면 낮은 창에서 다음 단추를 밀어낸다. 나머지는 학습 화면이 말한다. */
   evaluation: ({ defects, good, minimum, split, passMinimum }: EvaluationSample, brief = false) => {
     const missing = [defects < minimum && '불량', good < minimum && '양품']

@@ -20,6 +20,52 @@ PAGE = 500
 """Records read by one statement. A longer read would keep the line from writing its next answer meanwhile."""
 
 
+CHANGE_LIMIT = 500_000
+"""Bounded journal. Each insert retires at most one old key, never a bulk purge."""
+
+
+def track_sheet_inputs(db):
+    """A record, a picture/name that can change a different answer, or an entire inspection.
+    A null key marks a shared question (for instance the model stop), compared by answer.
+    Delivery receipts and derived lookup indexes are deliberately absent.
+    """
+    if db.execute("select 1 from mes.sqlite_master where name='sheet_changed_decisions_insert'").fetchone():
+        return
+    keys = {
+        "decisions": "{r}.id,null,null,null",
+        "photo_decisions": "{r}.run||'-'||{r}.pid,{r}.pixels,{r}.name,null",
+        "photo_disputes": ("{r}.run||'-'||{r}.pid,"
+                           "(select pixels from photo_decisions where run={r}.run and pid={r}.pid),"
+                           "(select name from photo_decisions where run={r}.run and pid={r}.pid),null"),
+        "photo_copies": "{r}.run||'-'||{r}.pid,null,null,null",
+        "line_words": "{r}.id,case when {r}.word is not null then {r}.pixels end,null,null",
+        "line_copies": "{r}.id,null,null,null",
+        "deleted_words": "{r}.run||'-'||{r}.pid,{r}.pixels,null,null",
+        "carry_pending": "{r}.run||'-'||{r}.pid,null,null,null",
+        "unread_runs": "null,null,null,{r}.run",
+        "unlinked_words": "{r}.id,null,null,null",
+        "damaged_decisions": "{r}.id,null,null,null",
+        "field_summary": "null,null,null,null",
+        "field_checks": "{r}.check_id,null,null,null",
+        "restored_records": "{r}.id,null,null,null",
+    }
+    # Publish the entire trigger set atomically, before pinning the first
+    # cursor. No migration of the existing lookup rows is needed.
+    with db:
+        db.execute("begin immediate")
+        for table, fields in keys.items():
+            for event, images in (("insert", ("new",)), ("update", ("old", "new")), ("delete", ("old",))):
+                steps = "".join(f"""
+                    insert into sheet_changes(id,pixels,name,run) values({fields.format(r=image)});
+                    delete from sheet_changes where seq=last_insert_rowid()-{CHANGE_LIMIT};""" for image in images)
+                db.execute(f"""create trigger if not exists mes.sheet_changed_{table}_{event} after {event} on {table}
+                    begin {steps} end""")
+
+
+def sheet_revision(db):
+    return db.execute("select coalesce(max(seq),0) from mes.sheet_changes").fetchone()[0]
+
+
 def criterion_of(facts, model_created=None):
     """The part of a recorded policy that decides verdicts. Approvals, holds and evidence are not part of it."""
     if not isinstance(facts, dict) or "reviewThreshold" not in facts:
@@ -43,7 +89,7 @@ KEPT = ("decisionId", "source", "trial", "runId", "rowId", "photoHash", "name", 
         "reasons", "initialReasons", "modelVerdict", "modelWouldPass", "wouldPass", "capture", "score", "prediction",
         "fieldAssignment", "fieldScoreValid", "normalRevision")
 """What a sheet keeps of a record, as it is stored. ``verdict`` is the stored word; the current one is ``now``."""
-LINKS = ("decisionId", "photoHash", "partId", "fieldAssignment", "name", "runId")
+LINKS = ("decisionId", "photoHash", "partId", "fieldAssignment", "name", "runId", "pixels", "photoPixels", "humanVerdict", "verdict")
 LARGE = "'$.regions','$.inputStats','$.alignment','$.upright'"
 """Not read with a record: they say nothing about its verdict, and there can be thousands of areas on a photo."""
 
@@ -54,31 +100,45 @@ ODD = (*decision_records.ODD, ArithmeticError, OSError, RecursionError)
 """What a record of another form raises while it is read."""
 _told = set()   # the records named in the log already
 
-_READ = f"""select at, id, case when {record_recovery.UNREADABLE} then null
+_READ = f"""select at, id, case when at is null or {record_recovery.UNREADABLE} then null
         when {stored_values.NO_MODEL} then null
         else json_extract(body,'$.modelId') in (:model,'{NAMELESS}') end,
-    case when {record_recovery.UNREADABLE} then body
+    case when at is null or {record_recovery.UNREADABLE} then body
          when {stored_values.NO_MODEL} or json_extract(body,'$.modelId') in (:model,'{NAMELESS}') then json_remove(body,{LARGE},'$.policy')
          else json_extract(body,{",".join(f"'$.{name}'" for name in LINKS)}) end,
     case when json_valid(body) then case when json_extract(body,'$.modelId') in (:model,'{NAMELESS}')
          then json_quote(json_extract(body,'$.policy')) end end
-    from mes.decisions where (at,id)>(:at,:id) order by at, id limit :size"""
+    from mes.decisions where (at,id)>(:at,:id) and (at,id)<=(:end,:top) order by at, id limit :size"""
 
 
 def _pages(db, model):
     # NULL never compares greater than the cursor. Use the same time index for
     # this separate question, without coalescing the key on every ordinary page.
-    yield from db.execute("select at,id,null,body,null from mes.decisions where at is null order by id")
+    cursor = None
+    while True:
+        condition = " and id>?" if cursor is not None else ""
+        rows = db.execute(f"select at,id,null,body,null from mes.decisions where at is null{condition} order by id limit ?",
+                          (cursor, PAGE) if cursor is not None else (PAGE,)).fetchall()
+        yield from rows
+        if len(rows) < PAGE:
+            break
+        cursor = rows[-1][1]
+    # A busy line can append faster than a page is processed. The change
+    # journal covers everything beyond this fixed end, including backfills.
+    last = db.execute("select at,id from mes.decisions where at is not null order by at desc,id desc limit 1").fetchone()
+    if not last:
+        return
     at = did = ""
     while True:
-        rows = db.execute(_READ, dict(model=model, at=at, id=did, size=PAGE)).fetchall()
+        rows = db.execute(_READ, dict(model=model, at=at, id=did, size=PAGE, end=last[0], top=last[1])).fetchall()
         yield from rows
         if len(rows) < PAGE:
             return
         at, did = rows[-1][:2]
 
 
-def read_records(db, project, state, model, links=None, unread=None, criterion=None):
+def read_records(db, project, state, model, links=None, unread=None, criterion=None, sink=None, progress=None,
+                 capture=None, identifiers=None):
     """Every ledger record of the model, without pictures, areas or input statistics, in arrival order. ``links``
     receives what joins the records of other models to a part or a picture. Those are no evidence; they only join.
     ``unread`` receives the records nobody can read as one, by name: each could be a missed defect of this model.
@@ -87,10 +147,36 @@ def read_records(db, project, state, model, links=None, unread=None, criterion=N
     list shows it), ``held`` (why its pass is none now, ``pass_stops``), ``person`` (the person's verdict it shows) and
     what people say about the part (``state``, ``found``, ``fell``)."""
     from . import carried
-    possible, regions = carried.objection_candidates(db, state), regions_of(db)
+    # The optional shortlist materialises the entire set of pictures. For a large
+    # ledger ask the same authoritative check directly, using its picture indexes.
+    many = sink is not None and any(
+        db.execute(f"select 1 from mes.{table} limit 1 offset 4096").fetchone()
+        for table in ("line_words", "photo_decisions", "deleted_words"))
+    # A replay must see new objections, without rebuilding the shortlist
+    # for the whole ledger inside the short last transaction.
+    possible = None if many or identifiers is not None else carried.objection_candidates(db, state)
+    regions = regions_of(db)
     stops, modes, directory, rows = pass_stops.Stops(project, state, db), {}, store.v2_dir(project), []
     policy = stored_values.repeated_policies()
-    for at, did, own, raw, policy_text in _pages(db, model):
+    if identifiers is None:
+        source = _pages(db, model)
+    else:
+        select = _READ.partition("where (at,id)")[0] + "where id in (select value from json_each(:ids))"
+        source = db.execute(select, dict(model=model, ids=json.dumps(identifiers))).fetchall()
+
+    count = 0
+    for at, did, own, raw, policy_text in source:
+        count += 1
+        if count % PAGE == 0 and progress:
+            progress(count)
+        if capture is not None:
+            if (count - 1) % PAGE == 0:
+                stops, modes = capture.page(state, db), {}
+            stops.pictures.clear()
+            stops.names.clear()
+        elif sink is not None and (count - 1) % PAGE == 0:
+            stops, modes = pass_stops.Stops(project, state, db), {}
+
         record = None
         try:
             if own is None:
@@ -103,7 +189,9 @@ def read_records(db, project, state, model, links=None, unread=None, criterion=N
                 record = record if record is not None else dict(zip(LINKS, json.loads(raw), strict=True))
                 item = _link(did, record)
                 _usable(item)
-                if links is not None:
+                if capture is not None:
+                    capture.put(at, did, "link", item, record, stops, regions)
+                elif links is not None:
                     links.append(item)
                 continue
             if record is None:
@@ -112,21 +200,38 @@ def read_records(db, project, state, model, links=None, unread=None, criterion=N
             item = _read_one(did, record, state, stops, modes, directory)
             # Another hold can precede this one. Ask the door directly, even for a review
             # outside the period. Only a candidate under today's criterion becomes a risk.
-            if item["state"] in OPEN and not item["found"] and not item["fell"] and possible(record):
+            if item["state"] in OPEN and not item["found"] and not item["fell"]:
                 answer = passes_now(project["task"], item, criterion, regions) if criterion else None
                 if criterion is None or _candidate(item, answer):
-                    item["fell"] = stops.rejected(record, picture_only=True)
+                    if possible is None or possible(record) or (capture is not None and record["source"] != "api"):
+                        item["fell"] = stops.rejected(record, picture_only=True)
+                    elif capture is not None:
+                        # No objection yet. Preserve the line's indexed identity
+                        # for a later one, even if the body predates pixel keys.
+                        seen = db.execute("select pixels from mes.line_words where id=?", (did,)).fetchone()
+                        stops.pictures.update(seen or ())
             _usable(item)
         except ODD:
-            if unread is None:
+            if unread is None and capture is None:
                 raise
             if did not in _told and len(_told) < decision_records.NAMED:
                 _told.add(did)
                 logging.warning("The decision record %s cannot be read; every evaluation sheet of the project holds", did,
                                 exc_info=True)
-            unread.append(_named(did, at, record))
+            entry = _named(did, at, record)
+            if capture is not None:
+                capture.put(at, did, "unread", entry, {}, stops, regions)
+            else:
+                unread.append(entry)
             continue
-        rows.append(item)
+        if capture is not None:
+            capture.put(at, did, "row", item, record, stops, regions)
+        elif sink is None:
+            rows.append(item)
+        else:
+            sink(item, regions)
+    if progress:
+        progress(count)
     return rows
 
 
@@ -389,7 +494,9 @@ def regions_of(db):
 
 def _candidate(item, answer, *, caught=False):
     """An unknown answer keeps a former candidate until the picture is caught under today's criterion."""
-    return answer is True or (answer is None and not caught and recorded_pass(item) is True)
+    if answer is None and not caught:
+        return item["wasCandidate"] if "wasCandidate" in item else recorded_pass(item) is True
+    return answer is True
 
 
 def mark_risks(task, records, criterion, picture, regions):
@@ -408,11 +515,15 @@ def mark_risks(task, records, criterion, picture, regions):
     caught = {picture(item) for item in records if item.get("photoHash") and item["criterion"] == criterion
               and judged(item) and item["pass"] is False}
     for item in records:
-        caught_now = item["pass"] is None and picture(item) in caught
-        candidate = _candidate(item, item["pass"], caught=caught_now)
-        item["miss"] = item["found"] and candidate
-        item["risk"] = item["fell"] and candidate
-        item["unanswered"] = item["rejected"] and item["pass"] is None and not caught_now and not candidate
+        mark_one(item, picture, caught)
+
+
+def mark_one(item, picture, caught):
+    caught_now = item["pass"] is None and picture(item) in caught
+    candidate = _candidate(item, item["pass"], caught=caught_now)
+    item["miss"] = item["found"] and candidate
+    item["risk"] = item["fell"] and candidate
+    item["unanswered"] = item["rejected"] and item["pass"] is None and not caught_now and not candidate
 
 
 # ---------------------------------------------------------------- which records show one part
@@ -429,26 +540,37 @@ def numbered(item):
     return bool(item.get("partId") or (assignment.get("group") and not assignment.get("approximate")))
 
 
-def units_of(records, picture, looks=True):
-    """{decisionId: unit}. Records of one part number or folder, or of one picture, are one unit; with ``looks`` also
+def unit_lookup(records, picture, looks=True, mapping=dict):
+    """Look up the final unit of any item. One part number, folder or picture is one unit. With ``looks`` also
     records that look alike. Looking alike only takes evidence away: a photo that looks like a missed part is no proof
     of a miss, so what is known about a part is asked without it."""
-    parents = {}
+    parents = mapping()
 
     def root(tag):
-        while parents[tag] != tag:
-            parents[tag] = parents[parents[tag]]
-            tag = parents[tag]
+        # Roots need no entry. A single picture can be its own root in both maps.
+        while (parent := parents.get(tag)) is not None:
+            if (grand := parents.get(parent)) is None:
+                return parent
+            parents[tag] = grand
+            tag = grand
         return tag
 
-    first = {}
     for item in records:
         assignment = item.get("fieldAssignment") or {}
-        tags = [("picture", picture(item)), *(("number", value) for value in group_of(item)),
-                *(("bundle", value) for value in (assignment.get("bundle"), *(assignment.get("linkedBundles") or []))
-                  if looks and value)]
-        for tag in tags:
-            parents.setdefault(tag, tag)
-            parents[root(tag)] = root(tags[0])
-        first[item["decisionId"]] = tags[0]
-    return {did: root(tag) for did, tag in first.items()}
+        tags = [("number", value) for value in group_of(item)]
+        if looks:
+            tags.extend(("bundle", value) for value in (assignment.get("bundle"), *(assignment.get("linkedBundles") or []))
+                        if value)
+        if tags:
+            owner = root(("picture", picture(item)))
+            for tag in tags:
+                other = root(tag)
+                if other != owner:
+                    parents[other] = owner
+    return lambda item: root(("picture", picture(item)))
+
+
+def units_of(records, picture, looks=True):
+    records = list(records)
+    lookup = unit_lookup(records, picture, looks)
+    return {item["decisionId"]: lookup(item) for item in records}

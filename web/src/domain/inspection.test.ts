@@ -224,6 +224,11 @@ describe('검사 목록의 판정 출처', () => {
     }
   });
   it('접수 때의 표본 확인 비율이 100%면 전수 확인을 설명하며 점수와 무관한 표본은 판정을 숨긴다', () => {
+    const sample = row(1, {
+      reason: 'reject_sample',
+      rejectSample: { percent: 100, assignedAt: 1, receivedAt: 1 },
+    });
+    expect(reviewReason(sample)).toContain('100%');
     for (const reason of ['reject_sample', 'audit_sample']) {
       const full = row(1, { reason, fieldAssignment: { percent: 100 } });
       const partial = row(2, { reason, fieldAssignment: { percent: 99 } });
@@ -439,6 +444,21 @@ describe('검토 순서와 번호', () => {
     expect(nextPending([row(1), { ...waits, secondCheck: 'pending' as const }], 0)).toBe(-1);
     // 이 화면에서 이미 확정을 누른 번호는 목록이 다시 읽히기 전에도 건너뛴다
     expect(nextPending(sorted, 0, new Set([5]))).toBe(-1);
+  });
+  it('불합격 사진을 확인하는 중이면 다음 불합격 사진으로 가고 합격·확정한 사진은 열지 않는다', () => {
+    const list = [
+      row(1, { verdict: 'REVIEW', decision: 'OK' }),
+      row(2, { verdict: 'NG' }),
+      row(3, { verdict: 'NG', decision: 'NG' }),
+      row(4, { verdict: 'NG', reason: 'processing_failed' }),
+      row(5, { verdict: 'NG' }),
+      row(6),
+    ];
+    expect(nextPending(list, 1)).toBe(-1);
+    expect(nextPending(list, 1, new Set([2]), true)).toBe(4);
+    expect(nextPending(list, 1, new Set([2, 5]), true)).toBe(-1);
+    // 뒤에 남은 것이 없으면 앞의 재검으로 돌아간다
+    expect(nextPending([row(7, { verdict: 'REVIEW' }), ...list], 5, new Set([2, 5]), true)).toBe(0);
   });
   it('서로 다른 쿼리의 행은 번호로 합치고 뒤의 것이 앞의 것을 덮는다', () => {
     const merged = mergeRows([row(1)], [row(1, { decision: 'NG' }), row(2)]);

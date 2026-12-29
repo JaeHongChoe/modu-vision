@@ -46,6 +46,10 @@ describe('관리 · 서버 폴더와 첫 화면 요약', () => {
     expect(calls).toEqual([
       { method: 'POST', url: '/server/inspection-folders/f%201/confirm-output' },
     ]);
+    await site.confirmServerFolder('f 1', 'r1', 'actual');
+    expect(calls.at(-1)?.url).toBe(
+      '/server/inspection-folders/f%201/confirm-output?expectedDirectory=actual',
+    );
   });
 
   it('서버의 거절은 code와 문장으로 돌려준다', async () => {

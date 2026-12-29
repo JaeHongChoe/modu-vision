@@ -414,7 +414,7 @@ def _evaluated_again(project, entry, photos, zone):
 
     history = entry.get("evaluations") or []
     if not history:
-        return "다시 평가한 결과", "이 모델을 현재 이름표로 다시 평가하지 않았습니다."
+        return "다시 평가한 결과", "이 모델을 현재 기준으로 다시 평가하지 않았습니다."
     last = inspection_region.history_record(project, history[-1])
     scores = last.get("metrics") or {}
     at = local_timestamp(datetime.fromtimestamp(last["evaluatedAt"], timezone.utc), zone)

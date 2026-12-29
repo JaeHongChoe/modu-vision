@@ -1,6 +1,7 @@
 """Installation-owned credentials for the single-photo endpoint."""
 from collections import OrderedDict
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
+from contextvars import ContextVar
 import hashlib
 import re
 import json
@@ -14,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from backend.team_upgrade_precheck import readable_review
+from . import read_form
 from .errors import ApiV2Error
 
 KEY_REVISION = "X-Modu-Line-Key-Revision"
@@ -57,50 +59,70 @@ def _keep(path):
             _kept.popitem(last=False)[1].close()
 
 
+ERROR_COLUMNS = dict(found="real", number="integer not null default 0", first_number="integer")
+
+
+def _columns(db, table):
+    return {column[1] for column in db.execute(f"pragma table_info({table})")}
+
+
+def _arranged(db):
+    """Nothing is missing from the current shape: the table made last is there, and the columns that were added later."""
+    return (db.execute("select 1 from sqlite_master where name='key_model_switches'").fetchone()
+            and ERROR_COLUMNS.keys() <= _columns(db, "key_errors"))
+
+
+def _arrange(db):
+    db.execute("""create table if not exists keys(id text primary key, project text, digest text unique,
+               revoked integer default 0, window integer default 0, used integer default 0)""")
+    db.execute("create table if not exists audit(at real, key_id text, project text, event text, actor text)")
+    db.execute("create index if not exists audit_by_project_event on audit(project,event,key_id,at)")
+    db.execute("create index if not exists audit_by_time on audit(at)")
+    if db.execute("pragma user_version").fetchone()[0] == 0:
+        db.execute("begin immediate")
+        if db.execute("pragma user_version").fetchone()[0] == 0:
+            db.execute("""create table key_stats(id text primary key, creator text, created real,
+                       last_used real, total integer not null default 0)""")
+            db.execute("""insert into key_stats
+                select k.id, max(case when event='created' then actor end),
+                       min(case when event='created' then at end),
+                       max(case when event='200' then at end),
+                       count(case when event='200' then 1 end)
+                from keys k left join audit a on a.key_id=k.id group by k.id""")
+            db.execute("pragma user_version=1")
+        db.commit()
+    db.execute("""create table if not exists key_input(
+               id text primary key, last_photo real not null, model text not null)""")
+    db.execute("""create table if not exists key_settings(
+               id text primary key, name text not null, monitor_since real)""")
+    # at: when the request arrived that wrote the row last; found: when its error was found; number: how many errors
+    # this key has had. A resume clears what its person saw, by the number and not by either time.
+    db.execute("""create table if not exists key_errors(id text primary key, at real, message text,
+               found real, number integer not null default 0, first_number integer)""")
+    if ERROR_COLUMNS.keys() - _columns(db, "key_errors"):
+        db.execute("begin immediate")
+        present = _columns(db, "key_errors")
+        for column, kind in ERROR_COLUMNS.items():  # each by itself: a restored file can have one without the other
+            if column not in present:
+                db.execute(f"alter table key_errors add column {column} {kind}")
+        db.commit()
+    db.execute("""create table if not exists key_model_switches(
+               id text, at real, previous_model text, model text, primary key(id, at))""")
+
+
 @contextmanager
 def connect(projects_dir):
     path = projects_dir.parent / "line-keys.sqlite"
+    if read_form.active():
+        with read_form.shaped(path, _arranged, _arrange, timeout=10) as db:
+            yield db.seal()
+        return
     with closing(sqlite3.connect(path, timeout=10)) as db, db:
         # Never inherit a build's NORMAL default, even for usage and refusal records. EXTRA is FULL for the write-ahead
         # log; while the store still uses a rollback journal it also syncs the folder after the journal is removed,
         # without which a power cut can bring the journal back and undo a revocation.
         db.execute("pragma synchronous=extra")
-        db.execute("""create table if not exists keys(id text primary key, project text, digest text unique,
-                   revoked integer default 0, window integer default 0, used integer default 0)""")
-        db.execute("create table if not exists audit(at real, key_id text, project text, event text, actor text)")
-        db.execute("create index if not exists audit_by_project_event on audit(project,event,key_id,at)")
-        db.execute("create index if not exists audit_by_time on audit(at)")
-        if db.execute("pragma user_version").fetchone()[0] == 0:
-            db.execute("begin immediate")
-            if db.execute("pragma user_version").fetchone()[0] == 0:
-                db.execute("""create table key_stats(id text primary key, creator text, created real,
-                           last_used real, total integer not null default 0)""")
-                db.execute("""insert into key_stats
-                    select k.id, max(case when event='created' then actor end),
-                           min(case when event='created' then at end),
-                           max(case when event='200' then at end),
-                           count(case when event='200' then 1 end)
-                    from keys k left join audit a on a.key_id=k.id group by k.id""")
-                db.execute("pragma user_version=1")
-            db.commit()
-        db.execute("""create table if not exists key_input(
-                   id text primary key, last_photo real not null, model text not null)""")
-        db.execute("""create table if not exists key_settings(
-                   id text primary key, name text not null, monitor_since real)""")
-        # at: when the request arrived that wrote the row last; found: when its error was found; number: how many errors
-        # this key has had. A resume clears what its person saw, by the number and not by either time.
-        db.execute("""create table if not exists key_errors(id text primary key, at real, message text,
-                   found real, number integer not null default 0)""")
-        added = dict(found="real", number="integer not null default 0")
-        if added.keys() - {column[1] for column in db.execute("pragma table_info(key_errors)")}:
-            db.execute("begin immediate")
-            present = {column[1] for column in db.execute("pragma table_info(key_errors)")}
-            for column, kind in added.items():  # each by itself: a restored file can have one without the other
-                if column not in present:
-                    db.execute(f"alter table key_errors add column {column} {kind}")
-            db.commit()
-        db.execute("""create table if not exists key_model_switches(
-                   id text, at real, previous_model text, model text, primary key(id, at))""")
+        _arrange(db)
         yield db
     _keep(path)
 
@@ -219,15 +241,22 @@ def error_number(folder, kid):
     return row[0] if row else 0
 
 
-def resume(folder, project, kid, actor, *, seen):
+def resume(folder, project, kid, actor, *, seen, expected=None):
     """Clear the errors up to number ``seen``. An error found since then stays, and the line is not resumed."""
     with connect(folder) as db:
         db.execute("begin immediate")
         if not db.execute("select 1 from keys where id=? and project=? and revoked=0", (kid, project)).fetchone():
             return False
         now = time.time()
-        if db.execute("select 1 from key_errors where id=? and message is not null and number>?", (kid, seen)).fetchone():
-            raise ApiV2Error(409, "inference_busy", "재개를 확인하는 동안 새 오류가 발생했습니다. 오류를 확인한 뒤 다시 재개하십시오.")
+        error = db.execute("""select number,cast(message as blob),coalesce(first_number,number)
+                              from key_errors where id=?""", (kid,)).fetchone()
+        number = error[0] if error else 0
+        if expected is None:
+            if error and error[1] is not None and number > seen:
+                raise ApiV2Error(409, "inference_busy", "재개를 확인하는 동안 새 오류가 발생했습니다. 오류를 확인한 뒤 다시 재개하십시오.")
+        elif not ((error[2] if error and error[1] is not None else number) <= expected <= number):
+            raise ApiV2Error(409, "line_error_changed", "라인 오류가 바뀌었으므로 중지 사유를 다시 확인하십시오.",
+                             details=dict(stopNumber=number, stopReason=_shown(error[1], DAMAGED_ERROR) if error else None))
         db.execute("update key_errors set at=?,message=null,found=null where id=?", (now, kid))
         db.execute("update key_settings set monitor_since=? where id=? and monitor_since is not null", (now, kid))
         audit(db, kid, project, "resumed", actor)
@@ -336,8 +365,12 @@ def set_error(folder, kid, at, message):
                           where excluded.at>=case when key_errors.message is null then key_errors.at
                                                   else coalesce(key_errors.found,key_errors.at) end""", (kid, at))
         else:
-            db.execute("""insert into key_errors values(?,?,?,?,1) on conflict(id) do update
-                          set at=excluded.at,message=excluded.message,found=excluded.found,number=key_errors.number+1""",
+            # Parts keep arriving while the line is stopped. Only an uninterrupted run of
+            # the same message is one stop, even when the error text recurs after a clear.
+            db.execute("""insert into key_errors(id,at,message,found,number,first_number) values(?,?,?,?,1,1)
+                          on conflict(id) do update set at=excluded.at,message=excluded.message,found=excluded.found,
+                          number=key_errors.number+1, first_number=case when key_errors.message=excluded.message
+                          then coalesce(key_errors.first_number,key_errors.number) else key_errors.number+1 end""",
                        (kid, at, message, time.time()))
 
 
@@ -352,19 +385,48 @@ def _shown(raw, instead):
         return instead
 
 
+_page = ContextVar("line_input_page", default=None)
+
+
+@contextmanager
+def input_page():
+    """Home reads many projects of the same installation on one thread. Reuse only the connection.
+    Each SELECT still reads committed data at the time of the individual project's check. Never
+    share this handle with authorization, writes, another thread or the next request."""
+    with ExitStack() as stack:
+        token = _page.set((threading.get_ident(), stack, {}))
+        try:
+            yield
+        finally:
+            _page.reset(token)
+
+
+@contextmanager
+def _input_reader(folder):
+    page = _page.get()
+    if page is None or page[0] != threading.get_ident():
+        with connect(folder) as db:
+            yield db
+        return
+    _, stack, readers = page
+    if folder not in readers:
+        readers[folder] = stack.enter_context(connect(folder))
+    yield readers[folder]
+
+
 def input_sources(folder, project):
     """Every line of the project. One whose name or error cannot be read is listed and says so: its alerts, and those of
     the others, leave as before."""
     if not (folder.parent / "line-keys.sqlite").is_file():
         return []
-    with connect(folder) as db:
+    with _input_reader(folder) as db:
         rows = db.execute("""select k.id,k.revoked,c.monitor_since,i.last_photo,cast(i.model as blob),
-                                    cast(c.name as blob),cast(e.message as blob)
+                                    cast(c.name as blob),cast(e.message as blob),coalesce(e.number,0)
                              from keys k join key_stats s on k.id=s.id
                              left join key_input i on k.id=i.id
                              left join key_errors e on k.id=e.id
                              left join key_settings c on k.id=c.id
                              where k.project=? order by s.created,k.id""", (project,)).fetchall()
     return [(kid, revoked, armed, last, _text(model, "replace"),
-             _shown(name, f"이름을 읽을 수 없는 라인 {kid[:8]}"), _shown(error, DAMAGED_ERROR))
-            for kid, revoked, armed, last, model, name, error in rows]
+             _shown(name, f"이름을 읽을 수 없는 라인 {kid[:8]}"), _shown(error, DAMAGED_ERROR), number)
+            for kid, revoked, armed, last, model, name, error, number in rows]

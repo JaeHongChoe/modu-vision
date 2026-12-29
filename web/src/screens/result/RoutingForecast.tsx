@@ -386,7 +386,7 @@ export function ForecastView({
                         </strong>
                       )}
                       {stored.split === 'val' && <>{M.validationExcluded} </>}
-                      {M.storedLine(stored.defects, stored.minimum, stored.missed)}
+                      {M.storedLine(stored.defects, stored.minimum, stored.missed, stored.units)}
                       {!!stored.missedLocations &&
                         ` · ${M.storedLocations(stored.missedLocations)}`}
                       <span className="muted">

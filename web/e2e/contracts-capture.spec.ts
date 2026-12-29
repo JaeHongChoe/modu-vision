@@ -104,7 +104,7 @@ const STATES: State[] = [
     path: '/p/recent-screw/result?fake=fast&record=changed,partial',
     ready: (p) => expect(p.locator('.model-record')).toContainText('사진 3장'),
     prep: async (p) => {
-      await p.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+      await p.getByRole('button', { name: '현재 기준으로 다시 평가' }).click();
       await expect(p.getByText('다시 평가했습니다.')).toBeVisible();
       await p.locator('details.record-history summary').click();
     },
@@ -114,7 +114,7 @@ const STATES: State[] = [
     path: '/p/recent-screw/result?fake=fast&record=changed,slow-eval',
     ready: (p) => expect(p.locator('.model-record')).toContainText('사진 3장'),
     prep: async (p) => {
-      await p.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+      await p.getByRole('button', { name: '현재 기준으로 다시 평가' }).click();
       await expect(p.getByText('서버의 평가 순서를 기다리는 중입니다.')).toBeVisible();
     },
   },

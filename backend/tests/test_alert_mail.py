@@ -239,7 +239,7 @@ def test_delivery_over_starttls_with_authentication(project, relay):
     assert message["Auto-Submitted"] == "auto-generated"
     assert message["Bcc"] is None
     text = message.get_content()
-    assert "입력: 라인 API 키 1라인 Bcc: x" in text
+    assert "입력: 라인 키 1라인 Bcc: x" in text
     assert "예상 사진 간격: 300초" in text
     assert f"화면: https://vision.plant.test/p/{pid}/operate" in text
     assert "relay-secret-value" not in received["data"].decode("utf-8", "replace")

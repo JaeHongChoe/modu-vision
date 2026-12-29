@@ -8,6 +8,7 @@ from backend.api.v2 import calibration, carried, decision_records, field_evidenc
 from backend.tests import test_history_entries_2026_12_24 as cases
 from backend.tests import test_history_entries_line_2026_12_24 as lines
 from backend.tests.photo_shown import keep_line_photo
+from backend.tests.photo_shown import look_line_of
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
 from backend.tests.test_carried_decisions import ledger, trends
 from backend.tests.test_crosscheck_join_recheck_4_2026_12_24 import write
@@ -61,8 +62,13 @@ def test_the_number_of_lines_waiting_before_the_next_start(plant, line):
 
 
 def answer(person, url, index, word):
-    more = dict(partChecked=True, note="checked") if word == "OK" else {}
-    return person.put(url, json=dict(verdict=word, revision=index, **more)).status_code
+    if word == "OK":
+        look_line_of(person, url)
+    said = dict(verdict=word, revision=index)
+    answer = person.put(url, json=dict(said, **(dict(partChecked=True, note="checked") if word == "OK" else {})))
+    if answer.status_code == 422 and answer.json()["code"] == "part_check_not_available":
+        answer = person.put(url, json=said)   # there is a photo to decide on: no statement about the part is taken
+    return answer.status_code
 
 
 @finding("J6-3 재검으로 표시한 라인에서 새 합격과 철회를 모두 거절합니다")
@@ -192,7 +198,9 @@ def test_start_plans_and_an_unchanged_line(plant, line):
         db.set_trace_callback(statements.append)
         field_evidence.recount_unsupported(db)
         db.set_trace_callback(None)
-        query = next(s for s in statements if "select distinct" in s.lower())
+        query = next(s for s in statements if "indexed by field_records" in s.lower()
+                     and "limit 1" in s.lower() and "order by" in s.lower())
+        assert any("field_records" in step[-1] for step in db.execute("explain query plan " + query))
         plans = [f"select id,body from mes.decisions where {w}" for w in (
             carried.LINE_RESTATE, carried.LINE_REJECTED, carried.LINE_RECOVERED,
             f"{carried.LINE_GOOD} and {history_entries.UNSUPPORTED_GOOD}")]
@@ -352,8 +360,9 @@ def test_the_original_undated_good_still_stops_the_calibration(server, monkeypat
 
 
 @pytest.mark.parametrize("setting", [0, 100])
-@finding("J6-10 다른 기록이 끝내지 못한 불합격을 목록은 보류하고 합계는 합격으로 셉니다")
 def test_the_third_inspection_counts_what_its_photo_says(plant, setting):
+    # J6-10, repaired with R187 (a): whoever finds an action that nobody can read has the photo written as a re-check, and
+    # every sum and search follows its record.
     cases.counts_as_evidence(plant)
     (third, later), _ = cases.another_record(plant)
     percent(plant.manager, plant.base, setting)
@@ -369,6 +378,8 @@ def test_the_third_inspection_counts_what_its_photo_says(plant, setting):
 def test_who_stands_behind_the_new_good_after_a_start(plant, line, setting):
     url = line[0]
     held_line(plant, url)
+    if setting:
+        lines.with_photo(plant.project)
     percent(plant.manager, plant.base, setting)
     _restart(plant.project, service=True)
 

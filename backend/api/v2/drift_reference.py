@@ -161,17 +161,24 @@ def from_rows(task, rows, policy, inputs, *, model_id, input_source):
                 inputs=inputs or None, inputSource=input_source if inputs else None, notes=notes)
 
 
-def build(request, project, model_id):
-    """Reference of ``model_id``; None when its evaluation cannot be read. Never raises (designation goes on)."""
+def build(request, project, model_id, measured=None):
+    """Reference of ``model_id``; None when its evaluation cannot be read. Never raises (designation goes on).
+
+    Nothing is kept with the model by reading it here. ``measured``: a reference made just before, whose image
+    measurements are used again. They come from the model's own frozen photos, which cannot change."""
+    from . import read_form
     if project.get("task") not in ("classification", "detection", "segmentation", "anomaly"):
         return None
     try:
         from .report_tables import model_rows
-        _, state, entry, policy, rows, _ = model_rows(request, project, model_id)
+        with read_form.collecting():
+            _, state, entry, policy, rows, _ = model_rows(request, project, model_id)
         if policy.get("mode") == "sorting":
             rows = []
         inputs, source = training_inputs(entry), "training"
-        if not inputs:
+        if not inputs and measured:
+            inputs, source = measured["inputs"], "evaluation"
+        elif not inputs:
             inputs, source = evaluation_inputs(project, state, [r.get("photoId") for r in rows]), "evaluation"
         from . import evaluation_orientation
         required = evaluation_orientation.required(project, model_id)

@@ -79,7 +79,7 @@ function FormatNotice({
   const location = useLocation();
   const navigate = useNavigate();
   const exclude = () =>
-    work?.exclude(excludableIds, () => {
+    work?.exclude(excludableIds, issues.revisions ?? {}, () => {
       const state = location.state as { photoId?: string } | null;
       if (state?.photoId && excludableIds.includes(state.photoId))
         void navigate(location, { replace: true, state: { ...state, photoId: undefined } });
@@ -139,6 +139,8 @@ function GenericDataScreen() {
   const hasSite = Boolean(useApi().site);
   const uploader = useUpload(projectId, {
     photosOnly: hasSite,
+    expectedNormalLabel:
+      dataset.data?.kind === 'classification' ? (project.data?.normalLabel ?? '') : undefined,
     loneFolderLabels: () =>
       project.data?.task === 'goodbad' && dataset.data?.kind === 'classification'
         ? dataset.data.labels.map((l) => l.name)

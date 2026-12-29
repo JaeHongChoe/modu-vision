@@ -99,7 +99,7 @@ def test_every_operating_notice_has_a_body_mail_and_page_names(tmp_path, monkeyp
     assert {'inspection_on_cpu', 'certificate_ending', 'model_files_changed', 'passes_changed'} <= kinds
     assert kinds == unread_notices.ALERT_KINDS == alert_mail.MAIL_ALERTS
     assert kinds == set(alert_mail.ACTIONS) == set(alert_mail.TITLES) - {'test'}
-    manual = (root / 'docs/manual/administrator.md').read_text(encoding='utf-8').split('### 메일 알림', 1)[-1]
+    manual = (root / 'docs/manual/administrator.md').read_text(encoding='utf-8').split('### 통보(메일)', 1)[-1]
     pages = [(root / 'web/src' / f'messages.{name}.ts').read_text(encoding='utf-8')
              for name in ('notify', 'operation')]
     monkeypatch.setattr(alert_mail.mail_transport, 'settings', lambda: {'sender': address('sender')})

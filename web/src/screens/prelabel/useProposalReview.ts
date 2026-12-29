@@ -1,3 +1,4 @@
+import { editorKeysBlocked } from '../../domain/reviewKeys';
 import { useChangedSuggestions } from '../../components/useChangedSuggestions';
 import {
   useCallback,
@@ -78,9 +79,6 @@ const proposalMarks = (rows: Proposal[]) =>
   rows.length
     ? JSON.stringify(rows.map(({ cls, x, y, w, h, rotated }) => [cls, x, y, w, h, rotated]))
     : '';
-
-const isTyping = (t: EventTarget | null) =>
-  t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
 /**
  * 사진 한 장의 사전 박스 검수: 제안 고르기, 채택·수정 후 채택·제외·사진 확인, 키보드, 활성 시간.
@@ -355,7 +353,7 @@ export function useProposalReview({
   useLayoutEffect(() => {
     if (!enabled || paused || !batch) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.repeat || isTyping(e.target)) return;
+      if (e.defaultPrevented || e.metaKey || e.repeat || editorKeysBlocked(e.target)) return;
       if (editBox) {
         const stage = stagePx?.();
         const moved =

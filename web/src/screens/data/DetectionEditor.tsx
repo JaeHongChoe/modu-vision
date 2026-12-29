@@ -1,3 +1,5 @@
+import { shortLabel } from '../../domain/exchange';
+import { editorKeysBlocked } from '../../domain/reviewKeys';
 import { PhotoEvaluationNote } from '../train/StartChecks';
 import { AllowanceLine } from '../../components/AllowanceLine';
 import { labelEdit as L, type EarlyCause, type FoldedCause } from '../../messages.labeledit';
@@ -114,15 +116,6 @@ interface EditorProps {
   uploading?: boolean;
   fileSlot: HTMLDivElement | null;
 }
-
-/** 글자를 쓰거나 고르는 칸. 확인란·라디오·막대는 글자 키를 쓰지 않으므로 편집기의 키를 막지 않는다. */
-export const isTyping = (t: EventTarget | null) =>
-  t instanceof HTMLElement &&
-  (t.isContentEditable ||
-    /^(TEXTAREA|SELECT)$/.test(t.tagName) ||
-    (t instanceof HTMLInputElement &&
-      !['checkbox', 'radio', 'range', 'button', 'submit'].includes(t.type)) ||
-    t.closest('[role="dialog"], [role="alertdialog"]') !== null);
 
 /**
  * 위치 찾기: 사진 띠 + 큰 사진 위에서 박스 그리기 (마우스·터치·키보드).
@@ -858,7 +851,7 @@ export function DetectionEditor({
   // 모든 사진 편집 화면에 같은 키 (검토 4장 4번): [ ] 사진, 1–9 종류, Ctrl+Z 되돌리기, Shift+N 불량 없음, Esc, O
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (assistBusy || e.defaultPrevented || isTyping(e.target) || !photo) return;
+      if (assistBusy || e.defaultPrevented || editorKeysBlocked(e.target) || !photo) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       if (mod && !e.altKey && (key === 'z' || key === 'y')) {
@@ -899,7 +892,9 @@ export function DetectionEditor({
   if (!photo) return null;
 
   const server = dataset.readiness;
-  const doneN = server?.reviewed ?? reviewedCount(dataset);
+  const doneN = dataset.more
+    ? (server?.reviewed ?? reviewedCount(dataset))
+    : dataset.photos.filter((p) => reviewed(p.id)).length;
   const total = totalPhotos(dataset);
   const readiness = dataset.inputIssues
     ? { ready: false, reason: W.format.blocked(dataset.inputIssues.total) }
@@ -931,11 +926,12 @@ export function DetectionEditor({
           className="chip class-chip"
           aria-pressed={cls === c}
           title={`${c} (${i + 1})`}
+          aria-label={c}
           disabled={Boolean(locked)}
           onClick={() => pickClass(c)}
         >
           <i style={{ background: classColor(classes, c) }} aria-hidden="true" />
-          {c}
+          {shortLabel(c, classes)}
         </button>
       ))}
     </div>
@@ -1165,6 +1161,7 @@ export function DetectionEditor({
                             .join(' ')}
                           data-key={`bx-${b.id}`}
                           data-box-id={b.id}
+                          title={b.cls}
                           disabled={editingProposal || !image.ready}
                           data-angle={shown.rotated?.angle}
                           style={{ ...boxCss(shown, pixelSize), ...boxColorStyle(classes, b.cls) }}
@@ -1189,6 +1186,7 @@ export function DetectionEditor({
                           <BoxCaption
                             box={shown}
                             name={b.cls}
+                            brief={shortLabel(b.cls, classes)}
                             selected={selected}
                             stage={stageSize.size}
                             size={pixelSize}
@@ -1387,7 +1385,7 @@ export function DetectionEditor({
                                   style={{ background: classColor(classes, b.cls) }}
                                   aria-hidden="true"
                                 />
-                                {i + 1}. {b.cls}
+                                {i + 1}. <span title={b.cls}>{shortLabel(b.cls, classes)}</span>
                                 {b.rotated && (
                                   <span className="small muted">
                                     {' '}
@@ -1470,7 +1468,7 @@ export function DetectionEditor({
                 : S.retryBeforeTrain
               : readiness.ready && training.readyNote
                 ? training.readyNote
-                : (readiness.reason ?? M.ready(doneN))}
+                : (readiness.reason ?? M.ready(server?.reviewed ?? reviewedCount(dataset)))}
           {readiness.ready && training.operate && !training.active && (
             <PhotoEvaluationNote brief projectId={projectId} dataset={dataset} />
           )}

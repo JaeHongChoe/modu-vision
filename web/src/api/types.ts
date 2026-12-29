@@ -26,7 +26,7 @@ import type { LabelUndoApi } from './labelUndo';
 import type { AccelerationApi } from './acceleration';
 import type { EffectiveAccess, OperationsStatus, ShownNotice, ValidationFacts } from './generated';
 import type { PassEvidence } from './passEvidence';
-import type { RoutingForecast } from './generated';
+import type { RoutingForecast, RemovalSummary } from './generated';
 import type { DesignationHistory, DesignationInput, DesignationPreview } from './designation';
 import type { PassCopyAcknowledgement, PassCopyIssues, ReviewedCriterionChange } from './generated';
 import type { MemberAllowances, FieldSettings, FieldSettingsChange } from './generated';
@@ -196,6 +196,8 @@ export interface Project {
    * 기준을 고치는 화면은 이 값을 읽는다. 없으면(서버가 주지 않거나 기본값) 결과의 기준을 쓴다.
    */
   reviewThreshold?: number | null;
+  /** 직접 정한 판정 기준을 지우면 적용될 값. 서버가 저장과 같은 계산으로 구한다. */
+  defaultReviewThreshold?: number | null;
   /**
    * 이상 영역 찾기: 지금 기준에서의 자동 합격 보류 이유와 허용 기록 (프로젝트 상세의 validationPolicy).
    * 결과의 같은 값은 학습 때 기준의 것이라, 허용하고 끄는 자리는 이 값을 읽는다.
@@ -397,6 +399,7 @@ export interface DeleteProjectResult {
 }
 
 export interface ImportInput {
+  expectedNormalLabel?: string;
   /** 이름표는 별도 미리보기에서 처리한다. 사진 올리기가 JSON을 자동으로 확인하지 않는다. */
   photosOnly?: boolean;
   /** 드롭 한 번마다 하나. 같은 요청을 다시 보낼 때 같은 키를 쓰면 사진이 두 번 들어가지 않는다. */
@@ -548,6 +551,7 @@ export interface TrainingPlan {
   estimatedSeconds?: number;
   /** 예상 시간의 근거: 이 서버에서 같은 조건으로 끝난 학습 횟수 */
   estimateRuns?: number;
+  estimateRange?: { shortest: number; longest: number };
 }
 
 /**
@@ -644,7 +648,7 @@ export interface WrongPhoto {
   actions: { action: WrongAction; label: string }[];
   /** 학습 당시 정답과 따로 확인한 현재 자료. 이 화면에서 읽은 판만 저장한다. */
   currentLabelNote?: string;
-  correction?: { label: string; revision: number };
+  correction?: { label: string; revision: number; expectedNormal?: boolean };
   /** 이미 처리했다면 그 안내 문장 */
   resolution?: string;
   /** 모델이 본 곳을 묻는 주소 (분류 모델이 지도를 만들 수 있을 때만) */
@@ -672,6 +676,7 @@ export interface Explanation {
     | 'busy'
     | 'failed'
     | 'second_check'
+    | 'blind_sample'
     | 'model_files_changed'
     | 'photo_changed'
     | 'unrecorded'
@@ -941,7 +946,7 @@ export type EvaluationStage = 'waiting' | 'evaluating';
 
 export type ExclusionReason = 'removed' | 'replaced' | 'unlabelled' | 'processing_failed' | string;
 
-/** 현재 이름표로 다시 평가한 기록 한 건 (학습 당시 결과는 그대로 남는다) */
+/** 현재 기준으로 다시 평가한 기록 한 건 (학습 당시 결과는 그대로 남는다) */
 export interface Reevaluation {
   passThreshold?: number | null;
   failThreshold?: number | null;
@@ -1094,9 +1099,9 @@ export interface Api {
   /** 서버가 이 프로젝트를 찾는가. 파일을 잠시 읽지 못하는 프로젝트도 false일 수 있어, 한 번의 false로 지워졌다고 보지 않는다. */
   projectFound?(id: string): Promise<boolean>;
   markStep(id: string, step: Step): Promise<Project>;
-  renameProject(id: string, name: string): Promise<Project>;
+  renameProject(id: string, name: string, expectedName?: string): Promise<Project>;
   /** 사진과 모델을 서버에서 영구히 지운다. 학습·가져오기 중이면 ApiError. */
-  deleteProject(id: string): Promise<DeleteProjectResult>;
+  deleteProject(id: string, seen?: RemovalSummary): Promise<DeleteProjectResult>;
   /**
    * 양품 이름표를 정한다. null이면 지운다. 있는 이름표여야 한다.
    * revision은 사람이 본 이름표와 사진 수의 설정 번호(ClassificationDataset.settingsRevision)다.
@@ -1140,8 +1145,13 @@ export interface Api {
     target: string | 'unlabeled',
     onProgress?: (done: number, total: number) => void,
     revisions?: Record<string, number>,
+    expectedNormal?: boolean,
   ): Promise<Dataset>;
-  removePhotos(projectId: string, photoIds: string[]): Promise<Dataset>;
+  removePhotos(
+    projectId: string,
+    photoIds: string[],
+    revisions?: Record<string, number>,
+  ): Promise<Dataset>;
   listDuplicates(projectId: string): Promise<DuplicateReview[]>;
   removeDuplicates(projectId: string, choice: DuplicateChoice): Promise<RemoveDuplicatesResult>;
   /** 같은 이름이 있으면 ApiError('duplicate-label') */
@@ -1218,9 +1228,13 @@ export interface Api {
   startSearch(projectId: string, input: SearchInput, key: string): Promise<SearchJob>;
   getSearch(projectId: string, searchId: string): Promise<SearchJob>;
   cancelSearch(projectId: string, searchId: string): Promise<SearchJob>;
-  /** 현재 이름표로 비교한 참고용 결과. 운영 모델의 평가 기록과 분리합니다. */
+  /** 지금의 이름표를 기준으로 비교한 참고용 결과. 운영 모델의 평가 기록과 분리합니다. */
   readonly unseen?: {
-    preview(projectId: string, models: string[]): Promise<UnseenPreview>;
+    preview(
+      projectId: string,
+      models: string[],
+      detail?: { photoId: string; revision: string },
+    ): Promise<UnseenPreview>;
     compare(
       projectId: string,
       body: UnseenRequest,
@@ -1237,7 +1251,7 @@ export interface Api {
     modelIds: string[],
     onWait?: (stage: EvaluationStage) => void,
   ): Promise<ModelComparison>;
-  /** 현재 이름표로 다시 평가한 기록과 새 평가. 서버가 제공할 때만 있다. */
+  /** 현재 기준으로 다시 평가한 기록과 새 평가. 서버가 제공할 때만 있다. */
   readonly evaluations?: EvaluationApi;
   /** 학습 자료와 지금 사진·이름표의 차이. 서버가 제공할 때만 있다. */
   getInputChanges?(projectId: string, latest?: boolean): Promise<InputChange[]>;
@@ -1263,12 +1277,17 @@ export interface Api {
    */
   alignedCrop(projectId: string, input: JudgeInput): Promise<AlignedCrop>;
 
-  setAnomalyGroup?(projectId: string, photoId: string, groupKey: string | null): Promise<Dataset>;
+  setAnomalyGroup?(
+    projectId: string,
+    photoId: string,
+    groupKey: string | null,
+    expectedGroupKey: string | null,
+  ): Promise<Dataset>;
   setAnomalyThreshold?(
     projectId: string,
     threshold: number | null,
     expectedRevision?: string,
-  ): Promise<void>;
+  ): Promise<void | string>;
   setAnomalyOverride?(projectId: string, modelId: string, input: OverrideInput): Promise<void>;
   /**
    * 담당자: 목표 미검률(0.001~0.5)과 이상 영역의 확인할 양품 비율(0~1)을 바꾼다. 목표를 바꾸면 서버가
@@ -1406,7 +1425,12 @@ export interface Api {
   /** 결과 CSV의 내용. 서버가 거절하면 이유를 담은 ApiError */
   downloadInspectionCsv(projectId: string, runId: string): Promise<DownloadedFile>;
   /** 완료·중지된 검사를 판정별 폴더로 복사한다. */
-  copyInspection(projectId: string, runId: string, folder: string): Promise<InspectionCopy>;
+  copyInspection(
+    projectId: string,
+    runId: string,
+    folder: string,
+    folderMark?: string,
+  ): Promise<InspectionCopy>;
 
   /** 학습이 끝난 모델의 독립 실행 ONNX 패키지(zip)를 서버에서 만들어 받는다. */
   buildModelPackage(

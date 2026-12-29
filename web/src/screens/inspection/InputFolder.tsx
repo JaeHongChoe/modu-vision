@@ -1,4 +1,6 @@
-import type { InspectionFolders } from '../../api';
+import { useEffect } from 'react';
+import { own } from '../../domain/own';
+import { ApiError, type InspectionFolders } from '../../api';
 import { useFolderPhotos, type InspectionInputPhotos } from '../../api/folders';
 import { LinkButton } from '../../components/Button';
 import { sbStart } from '../../messages.sbStart';
@@ -36,9 +38,15 @@ export function useInputFolder(
   projectId: string,
   folders: InspectionFolders | undefined,
   chosen: string,
-  live = false,
+  live: boolean,
+  onChanged: (message: string) => void,
 ) {
-  const asked = useFolderPhotos(projectId, chosen);
+  const asked = useFolderPhotos(projectId, chosen, own(folders?.inputMarks, chosen));
+  const changed =
+    asked.error instanceof ApiError && asked.error.code === 'folder_changed' ? asked.error : null;
+  useEffect(() => {
+    if (changed) onChanged(changed.message);
+  }, [changed, onChanged]);
   const listed = folders?.inputs?.find((f) => f.name === chosen);
   const counting = asked.isFetching;
   const answer = counting ? undefined : asked.data;
@@ -50,7 +58,7 @@ export function useInputFolder(
     answer,
     refused,
     live,
-    hold: chosen !== '' && (counting || refused !== null),
+    hold: chosen !== '' && (counting || !!changed || refused !== null),
     recheck: () => void asked.refetch(),
   };
 }

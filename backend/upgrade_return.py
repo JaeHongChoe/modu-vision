@@ -9,6 +9,7 @@ deploy/upgrade runs this file of the new release with the Python of the old one,
     verify   DATA CHECKOUT                              the kept tools and the record are the ones that were written
     starting DATA CHECKOUT                              the verdicts were compared: the new release may start
     started  DATA REVISION [--named]                    wait until the started service answers; --named: with REVISION
+    projects DATA REVISION                             report project starts after confirming the revision
     opened   DATA CHECKOUT                              from now on only a person decides about a return
     discard  DATA CHECKOUT                              give up the way back, once the upgrade is through
     forget   DATA CHECKOUT                              the same after a return
@@ -524,10 +525,25 @@ def _settings_gone(project, ledger):
 
 
 def _photos(project):
-    """{photo: (its label, when it was confirmed, its record when that is damaged)}."""
+    """Keep one digest per annotation, never a project's masks or drawings in memory."""
+    path = project / "v2" / "catalog.sqlite"
+    if not path.is_file():
+        return {}
     good = "body is null or json_valid(body)"
-    return {row[0]: row[1:] for row in _catalogue(project, "photos", f"""select id, label,
-        case when {good} then json_extract(body,'$.reviewedAt') end, case when {good} then null else body end from photos""")}
+    query = f"""select id, label,
+        case when {good} then json_array(json_extract(body,'$.reviewedAt'), json_extract(body,'$.reviewed'),
+            json_extract(body,'$.boxes'), json_extract(body,'$.maskClasses'), json_extract(body,'$.maskPng'),
+            json_extract(body,'$.labelmeShapes')) end,
+        case when {good} then json_extract(body,'$.groupKey') end,
+        case when {good} then coalesce(json_extract(body,'$.name'),json_extract(body,'$.file')) end,
+        case when {good} then null else cast(body as blob) end from photos"""
+    found = {}
+    with _reading(path) as db:
+        if "photos" in _tables(db):
+            for pid, label, marks, part, name, damaged in db.execute(query):
+                found[pid] = (label, hashlib.sha256(marks.encode()).digest() if marks else None, part, name,
+                              hashlib.sha256(damaged).digest() if damaged is not None else None)
+    return found
 
 
 # What a job says about its end. A job that was running ends with every stop of the service, and nothing is lost by that.
@@ -540,7 +556,12 @@ def _job_losses(project, earlier, add):
                 for folder in (project, earlier))
     for identifier, text in sorted(now.items()):
         if identifier not in old:
-            add("job", identifier)
+            try:
+                job = json.loads(text)
+                trained = job.get("kind") == "training" and job.get("last_state") in DONE
+            except upgrade_changes.READING:
+                trained = False
+            add("model" if trained else "job", identifier)
         elif text != old[identifier]:
             try:
                 after, before = json.loads(text), json.loads(old[identifier])
@@ -549,6 +570,17 @@ def _job_losses(project, earlier, add):
             except upgrade_changes.READING:
                 add.unread("작업", "기록을 읽을 수 없음", identifier)
                 continue
+            if "evaluatedFiles" in differing and "evaluatedFiles" not in before and isinstance(
+                    after.get("evaluatedFiles"), dict) and after["evaluatedFiles"].get("origin") == "upgrade":
+                differing.remove("evaluatedFiles")  # The first startup inventories the files. Nobody changed the model.
+            if "evaluations" in differing:
+                try:
+                    known = {entry["id"] for entry in before.get("evaluations") or []}
+                    for entry in after.get("evaluations") or []:
+                        if entry["id"] not in known:
+                            add("reevaluation", entry["id"], time=entry.get("evaluatedAt"))
+                except upgrade_changes.READING:
+                    add.unread("다시 평가한 기록", "기록을 읽을 수 없음", identifier)
             if differing and not (state in ENDED and was not in ENDED | DONE and differing <= JOB_END):
                 # The start of the new release writes here too. Only a new result stops a return that asks nobody.
                 result = state in DONE and was not in DONE
@@ -767,16 +799,99 @@ def _stop_losses(ledger, ledger_before, add):
             add("hold", f"reject_safety:{model}", time=json.loads(body).get("suspendedAt"), details=body[:500])
 
 
+# Stored work, separate from the settings in upgrade_changes. Do not list
+# caches, counters, delivery queues or audit rows. Compare work by identity:
+# the same number of records can hide a replacement or an edited request.
+WORK = {
+    "reevaluation": "다시 평가한 기록", "prelabel_batches": "모델 제안과 확인", "prelabel_calibrations": "모델 제안 기준",
+    "evaluationSheets": "평가표", "fieldComparisons": "현장 비교", "fieldCandidates": "학습 후보",
+    "fieldHoldout": "현장 평가용 사진", "expertFlags": "전문가 확인 요청", "labelAgreements": "이름표 합의",
+    "labelRejections": "이름표 반려", "archivedInspections": "보관한 검사",
+    "snapshots": "저장한 사진 목록", "photo_assign": "작업자 배정", "photo_tags": "사진 태그",
+    "photo_info": "사진 정보", "excluded_photos": "제외한 사진", "label_requests": "이름표 확인 요청",
+    "comparison": "미사용 사진 비교", "draft": "이름표 초안", "region": "검사 영역 초안", "report": "보고서",
+}
+# Tables in the catalogue and separate per-project stores. The first column is the identity.
+WORK_TABLES = {
+    **{name: ("catalog.sqlite", name, "id") for name in (
+        "snapshots", "photo_assign", "photo_tags", "photo_info", "excluded_photos", "label_requests")},
+    "prelabel_batches": ("catalog.sqlite", "prelabel_batches", "photo"),
+    "prelabel_calibrations": ("catalog.sqlite", "prelabel_calibrations", "model"),
+    "comparison": ("unseen-comparisons.sqlite", "reports", "pair"),
+    "draft": ("label-drafts.sqlite", "drafts", "id"),
+    "region": ("reading-drafts.sqlite", "drafts", "user_id"),
+}
+
+
+def _work_table(project, kind):
+    file, table, key = WORK_TABLES[kind]
+    path = project / "v2" / file
+    if not path.is_file():
+        return {}
+    with _reading(path) as db:
+        if table not in _tables(db):
+            return {}
+        # Multiple tags on one photograph count as one photo.
+        found = {}
+        for identifier, *row in db.execute(f"select {key}, * from {table} order by rowid"):
+            # A draft can hold a mask. Keep only its identity and a comparison digest.
+            digest = hashlib.sha256(json.dumps(row, ensure_ascii=False).encode()).digest()
+            found.setdefault(identifier, []).append(digest)
+        return found
+
+
+def _work_losses(project, earlier, states, kind, add):
+    def read(folder, state):
+        if kind == "report":
+            return {p.name: True for p in (folder / "v2/reports").glob("[!.]*") if p.is_dir()}
+        if kind in WORK_TABLES:
+            table = _work_table(folder, kind)
+            if kind == "label_requests" and state:
+                # One open request can be in both the index and the table of original labels.
+                for identifier, summary in (state.get("labelRequests") or {}).items():
+                    table.setdefault(identifier, []).append(summary)
+            return table
+        if kind == "expertFlags":
+            # Each question has its own answer, even when they concern the same photo.
+            return {qid: question for pid, saved in (state.get(kind) or {}).items()
+                    for qid, question in saved.get("requests", {pid: saved}).items()}
+        records = state.get(kind, {})
+        if isinstance(records, list):
+            return {r["id"] if isinstance(r, dict) else r: r for r in records}
+        if not isinstance(records, dict):
+            raise ValueError(kind)
+        return records
+
+    now, old = read(project, states[0]), read(earlier, states[1])
+    for key in dict.fromkeys([*now, *old]):
+        if now.get(key) == old.get(key):
+            continue
+        row = now.get(key, old.get(key))
+        details = {}
+        if kind == "evaluationSheets":
+            details.update(name=row["number"], time=row["createdAt"])
+        elif kind == "region":
+            # The key identifies a person, not a document.
+            details.update(name=WORK[kind])
+        add(kind, key, **details)
+
+
 def _photo_losses(project, earlier, add):
     photos, old_photos = _photos(project), _photos(earlier)
     for identifier, facts in sorted(photos.items()):
         if identifier not in old_photos:
-            add("photo", identifier)
-        elif facts != old_photos[identifier]:
-            if facts[-1] is not None or old_photos[identifier][-1] is not None:
+            add("photo", identifier, name=facts[-2])
+            continue
+        *facts, name, damaged = facts
+        *old, _, old_damaged = old_photos[identifier]
+        if (damaged, old_damaged) != (None, None):
+            if (damaged, facts) != (old_damaged, old):
                 add.unread("사진", "기록을 읽을 수 없음", identifier)
-            else:
-                add("label", identifier)
+        else:
+            if facts[:2] != old[:2]:
+                add("label", identifier, name=name)
+            if (facts[2] or None) != (old[2] or None):
+                add("part_key", identifier, name=name)
 
 
 # ---------- the copies in the output folders ----------
@@ -1351,6 +1466,9 @@ def _project_losses(project, earlier, ledger_before, outputs, add, broken=None, 
     add.part("자동 불합격 중지", _stop_losses, ledger, ledger_before, add)
     add.part("사진", _photo_losses, project, earlier, add)
     add.part("작업", _job_losses, project, earlier, add)
+    for kind, label in WORK.items():
+        if kind != "reevaluation" and (None not in states or kind in WORK_TABLES or kind == "report"):
+            add.part(label, _work_losses, project, earlier, states, kind, add)
     add.part("`합격` 폴더의 사본", _copy_losses, ledger, ledger_before, earlier, states[1], outputs, add, broken)
 
 
@@ -1401,7 +1519,8 @@ def loss_digest(rows):
 
 KINDS = {"verdict": "새 판정", "decision": "기존 판정에 사람이 남긴 확인", "review": "재검 목록에서 남긴 확인",
          "miss": "놓침으로 확인한 불량", "hold": "자동 판정 보류",
-         "photo": "추가한 사진", "label": "이름표를 바꾼 사진", "job": "학습·가져오기 작업",
+         "photo": "추가한 사진", "label": "이름표를 바꾼 사진", "part_key": "부품 키를 바꾼 사진",
+         "model": "학습한 모델", **WORK, "job": "학습·가져오기 작업",
          "job_changed": "상태나 결과가 바뀐 학습·가져오기 작업", "project": "새 프로젝트"}
 COPIES_SHOWN = 50
 
@@ -1507,10 +1626,20 @@ def loss_text(rows):
     lines = _copy_text(rows, COPIES_SHOWN) + _reject_text(rows, COPIES_SHOWN)
     if any(counts.values()):
         lines.append("되돌리면 다음 기록이 이전 버전의 데이터에 없습니다.")
-        lines += [f"- {label} {counts[kind]:,}건" for kind, label in KINDS.items() if counts[kind]]
+        for kind, label in KINDS.items():
+            if not counts[kind]:
+                continue
+            lines.append(f"- {label} {counts[kind]:,}건")
+            if kind in WORK or kind in ("photo", "label", "part_key", "model", "job", "job_changed", "project"):
+                examples = [row for row in rows if row["kind"] == kind][:5]
+                lines.extend(f"  - {_facts(row)}" for row in examples)
+                if counts[kind] > 5:
+                    lines.append(f"  외 {counts[kind] - 5:,}건")
     if counts["miss"] or counts["hold"]:
         lines.append("  놓침과 보류의 기록이 빠지면 자동 합격의 근거가 실제보다 좋게 계산됩니다. 되돌린 뒤 같은 놓침을 다시 "
                      "기록하고, 보류했던 모델은 자동 합격을 다시 멈추십시오.")
+    if counts["part_key"]:
+        lines.append("  부품 키가 빠지면 같은 부품의 사진을 서로 다른 부품으로 셉니다. 되돌린 뒤 같은 부품 키를 다시 입력하십시오.")
     for kind, title in ((upgrade_changes.CHANGED, "되돌리면 권한과 판정 설정의 다음 변경이 취소됩니다."),
                         (upgrade_changes.UNREAD, "다음 항목은 비교하지 못했습니다. 바뀐 내용이 있는지 화면에서 확인하십시오.")):
         said = [f"- {upgrade_changes.sentence(row)}" for row in rows if row["kind"] == kind]
@@ -2018,9 +2147,36 @@ def started(data, revision, wait=300.0, longest=1800.0, named=False):
     raise Refused("서비스가 시작되지 않았습니다. 서비스 로그를 확인하십시오.")
 
 
+def projects(data, revision, longest=1800.0):
+    """Informational only. The version has already been confirmed and must never be rolled back here."""
+    data = data.resolve()
+    report = time.monotonic()
+    until = report + longest
+    while True:
+        pid = _server(data)
+        answer = _health(pid) if pid is not None else None
+        if not isinstance(answer, dict) or (answer.get("revision") and answer["revision"] != revision):
+            print("버전 확인 후 서비스 응답을 확인하지 못했습니다. 라인 입력을 열기 전에 서비스 상태와 로그를 확인하십시오.")
+            return
+        if "projectsTotal" not in answer:  # an earlier release
+            return
+        total, opening, failed = (answer[name] for name in ("projectsTotal", "projectsOpening", "projectsFailed"))
+        now = time.monotonic()
+        if not opening or now >= until:
+            if opening:
+                print(f"서비스가 실행 중입니다. 확인 중인 프로젝트 {opening}개는 확인이 끝나면 자동으로 열립니다.")
+            if failed:
+                print(f"프로젝트 {failed}개를 열지 못했습니다. 운영 현황과 서비스 로그에서 원인을 확인하십시오.")
+            return
+        if now >= report:
+            print(f"프로젝트 {total}개 중 {total - opening - failed}개가 열렸습니다.", flush=True)
+            report = now + 60
+        time.sleep(min(2, until - now))
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["room", "keep", "losses", "put-back", "verify", "ready", "starting", "started", "opened",
+    parser.add_argument("action", choices=["room", "keep", "losses", "put-back", "verify", "ready", "starting", "started", "projects", "opened",
                                            "discard", "forget", "expire"])
     parser.add_argument("data", type=Path)
     parser.add_argument("rest", nargs="*")
@@ -2031,7 +2187,7 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     data, rest = args.data.resolve(), args.rest
-    if rest and args.action != "started":
+    if rest and args.action not in ("started", "projects"):
         rest[0] = Path(rest[0]).resolve()
     try:
         if args.action == "room":
@@ -2051,6 +2207,8 @@ def main():
             ready(data, rest[0])
         elif args.action == "starting":
             mark(data, rest[0], phase="starting")
+        elif args.action == "projects":
+            projects(data, rest[0])
         elif args.action == "started":
             if not started(data, rest[0], float(os.environ.get("MV_UPGRADE_START_WAIT") or 300), named=args.named):
                 print("서비스가 응답합니다. 이 버전은 버전 번호를 알리지 않아 번호는 대조하지 못했습니다.")

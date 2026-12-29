@@ -364,7 +364,7 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   // 이 화면에서 바로 다시 평가한다. 검사 영역 설정으로 보내는 링크는 이 상태에 두지 않는다.
   const again = exported.getByTestId('evaluation-orientation');
   await expect(again).toContainText('평가한 뒤 검사 영역이 바뀌었습니다.');
-  await expect(again.getByRole('button', { name: '현재 이름표로 다시 평가' })).toBeEnabled();
+  await expect(again.getByRole('button', { name: '현재 기준으로 다시 평가' })).toBeEnabled();
   await exported.goto(`/p/${id}/operate/model/package`);
   await exported.getByRole('button', { name: '패키지 만들기' }).click();
   await expect(exported.locator('.package-ready')).toContainText(
@@ -485,7 +485,7 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
     '영역 평가 이후 양품 이름표가 바뀌어 자동 합격을 보류합니다.',
   );
   await expect(revised.locator('.pass-evidence .evidence-lead')).toContainText(
-    '영역 평가 이후 양품 이름표가 바뀌어 자동 합격을 보류합니다. 현재 이름표로 다시 평가하십시오.',
+    '영역 평가 이후 양품 이름표가 바뀌어 자동 합격을 보류합니다. 현재 기준으로 다시 평가하십시오.',
   );
   await revised.goto(`/p/${id}/operate/model/package`);
   await revised.getByRole('button', { name: '패키지 만들기' }).click();
@@ -505,11 +505,11 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
     '양품 이름표가 바뀌어 이전 평가로는 재검량을 예측할 수 없습니다.',
   );
   await expect(revised.locator('.pass-evidence .evidence-lead')).toContainText(
-    '현재 이름표로 다시 평가하십시오.',
+    '현재 기준으로 다시 평가하십시오.',
   );
   await revised.close();
   await exported.reload();
-  await expect(exported.locator('.rg-side')).toContainText('현재 이름표로 다시 평가하십시오.');
+  await expect(exported.locator('.rg-side')).toContainText('현재 기준으로 다시 평가하십시오.');
   await exported.getByRole('button', { name: '운영 모델 다시 평가' }).click();
   await expect(exported.locator('.rg-side')).toContainText(`놓친 불량 ${measurement!.missed}장`, {
     timeout: 60000,

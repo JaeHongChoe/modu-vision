@@ -106,7 +106,7 @@ import {
   result as R,
 } from '../../messages';
 import { toPixels } from '../../domain/detectionGeometry';
-import { envelope } from '../../domain/rotated';
+import { serverEnvelope } from '../../domain/rotated';
 import {
   detectionAnnotation,
   detectionDataset,
@@ -256,7 +256,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     id: string,
     settings:
       | { normalLabel: string | null; unsettledMisses?: number }
-      | { directionEnabled: boolean }
+      | { directionEnabled: boolean; expectedDirectionEnabled: boolean }
       | { reviewThreshold: number | null }
       | Omit<PassTargetsChange, 'expectedRevision'>,
     expectedRevision?: string,
@@ -326,6 +326,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     if (changes) out.inputChanges = changes;
     if (p.settingsRevision) out.settingsRevision = p.settingsRevision;
     if (typeof p.reviewThreshold === 'number') out.reviewThreshold = p.reviewThreshold;
+    if (typeof p.defaultReviewThreshold === 'number')
+      out.defaultReviewThreshold = p.defaultReviewThreshold;
     if (typeof p.missRateTarget === 'number') out.missRateTarget = p.missRateTarget;
     if (typeof p.targetReviewShare === 'number') out.targetReviewShare = p.targetReviewShare;
     if (Array.isArray(p.passesBeforeTightening))
@@ -711,17 +713,28 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       }
     },
 
-    async renameProject(id, name) {
+    async renameProject(id, name, expectedName) {
       requireProject(id);
       const p = await projectCall(() =>
-        http.patch<ServerProject>(`/projects/${id}`, { name: name.trim() }),
+        http.patch<ServerProject>(`/projects/${id}`, { name: name.trim(), expectedName }),
       );
       return toProject(p);
     },
 
-    async deleteProject(id) {
+    async deleteProject(id, seen) {
       requireProject(id);
-      const r = await projectCall(() => http.delete<ServerProjectDeleted>(`/projects/${id}`));
+      const query = seen
+        ? '?' +
+          new URLSearchParams({
+            expectedName: seen.name,
+            expectedPhotos: String(seen.photos),
+            expectedModels: String(seen.models),
+            expectedHolds: JSON.stringify(seen.holds),
+          })
+        : '';
+      const r = await projectCall(() =>
+        http.delete<ServerProjectDeleted>(`/projects/${id}${query}`),
+      );
       marked.delete(id);
       return { name: r.name, photos: r.removed.photos, models: r.removed.models };
     },
@@ -737,7 +750,9 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
 
     async setDirectionEnabled(id, enabled) {
       requireProject(id);
-      const p = await projectCall(() => patchSettings(id, { directionEnabled: enabled }));
+      const p = await projectCall(() =>
+        patchSettings(id, { directionEnabled: enabled, expectedDirectionEnabled: !enabled }),
+      );
       return toProject(p);
     },
 
@@ -875,8 +890,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               cancelCurrent();
               break;
             }
+            // 한 번의 드롭은 첫 묶음에서만 양품 지정을 확인한다. 뒤의 묶음은 이미 시작한 가져오기의 일부다.
+            const role =
+              b === 0 && input.expectedNormalLabel !== undefined
+                ? '&expectedNormalLabel=' + encodeURIComponent(input.expectedNormalLabel)
+                : '';
             const sent = await http.postFormWithProgress<ServerJob>(
-              `/projects/${projectId}/imports?jobId=${encodeURIComponent(current)}`,
+              `/projects/${projectId}/imports?jobId=${encodeURIComponent(current)}${role}`,
               form,
               (loaded, all) => {
                 const sentBytes = (loaded / all) * batchBytes;
@@ -893,6 +913,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
             if (input.signal?.aborted) break;
             const err =
               e instanceof ApiError ? e : new ApiError('unreachable', common.serverUnreachable);
+            if (err.code === 'label_role_changed') throw err;
             const connectionLost =
               err.code === 'unreachable' ||
               err.code === 'upload_interrupted' ||
@@ -1010,7 +1031,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       };
     },
 
-    async movePhotos(projectId, photoIds, target, onProgress, revisions) {
+    async movePhotos(projectId, photoIds, target, onProgress, revisions, expectedNormal) {
       const label = target === UNLABELED ? null : labelNameOf(target);
       // 서버가 한 번에 옮긴다: 모두 옮기거나, 오류가 나면 한 장도 옮기지 않는다.
       onProgress?.(0, photoIds.length);
@@ -1019,6 +1040,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           http.post(`/projects/${projectId}/photos/move`, {
             ids: photoIds,
             label,
+            expectedNormal,
             revisions,
           }),
         );
@@ -1036,13 +1058,15 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return (await loadDataset(projectId, false, target)).dataset;
     },
 
-    async removePhotos(projectId, photoIds) {
+    async removePhotos(projectId, photoIds, revisions) {
       if (photoIds.length === 1)
         await projectCall(() =>
-          http.delete(`/projects/${projectId}/photos/${encodeURIComponent(photoIds[0]!)}`),
+          http.delete(
+            `/projects/${projectId}/photos/${encodeURIComponent(photoIds[0]!)}${revisions ? `?revision=${revisions[photoIds[0]!]}` : ''}`,
+          ),
         );
       else if (photoIds.length > 1)
-        await http.post(`/projects/${projectId}/photos/delete`, { ids: photoIds });
+        await http.post(`/projects/${projectId}/photos/delete`, { ids: photoIds, revisions });
       return (await loadDataset(projectId)).dataset;
     },
     async listDuplicates(projectId) {
@@ -1124,7 +1148,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               // 회전 박스는 픽셀 좌표와 그 외접 사각형(서버가 1e-3 안에서 같아야 받는다)을 보낸다.
               // 축 정렬 박스는 null로 알린다: 빼고 보내면 서버는 외접 사각형이 같은 회전을 그대로 둔다.
               ...(b.rotated
-                ? { rotated: b.rotated, ...envelope(b.rotated) }
+                ? { rotated: b.rotated, ...serverEnvelope(b.rotated, size) }
                 : { rotated: null, ...toPixels(b, size) }),
             })),
           }),
@@ -1139,12 +1163,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       };
     },
 
-    async setAnomalyGroup(projectId, photoId, groupKey) {
-      await http.patch(`/projects/${projectId}/photos/${photoId}`, { groupKey });
+    async setAnomalyGroup(projectId, photoId, groupKey, expectedGroupKey) {
+      await http.patch(`/projects/${projectId}/photos/${photoId}`, { groupKey, expectedGroupKey });
       return (await loadDataset(projectId)).dataset;
     },
     async setAnomalyThreshold(projectId, reviewThreshold, expectedRevision) {
-      await patchSettings(projectId, { reviewThreshold }, expectedRevision);
+      const saved = await patchSettings(projectId, { reviewThreshold }, expectedRevision);
+      return saved.inspectionRefusal?.message;
     },
     async setPassTargets(projectId, { expectedRevision, ...targets }, revision) {
       // 편집을 시작한 뒤 다른 조회에서 받아 둔 수정 번호로 대신 저장하지 않습니다.
@@ -1192,6 +1217,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               estimatedSeconds: estimate.estimatedSeconds,
               estimatedMinutes: Math.max(1, Math.round(estimate.estimatedSeconds / 60)),
               estimateRuns: estimate.basis.samples.length,
+              estimateRange: estimate.basis.samples.reduce(
+                ({ shortest, longest }, { seconds }) => ({
+                  shortest: Math.min(shortest, seconds),
+                  longest: Math.max(longest, seconds),
+                }),
+                { shortest: estimate.estimatedSeconds, longest: estimate.estimatedSeconds },
+              ),
             }
           : { estimatedMinutes: null };
       const checks = {
@@ -1448,8 +1480,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       );
     },
     unseen: {
-      preview(projectId, models) {
-        const params = new URLSearchParams({ first: models[0]!, second: models[1]! });
+      preview(projectId, models, detail) {
+        const params = new URLSearchParams({ first: models[0]!, second: models[1]!, ...detail });
         return http.get<UnseenPreview>(`/projects/${projectId}/models/unseen?${params}`);
       },
       compare(projectId, body, wait) {
@@ -1830,6 +1862,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       const folders: InspectionFolders = {
         input: [],
         inputs,
+        inputMarks: Object.create(null),
+        outputMarks: Object.create(null),
         output: [],
         outputNames,
         outputHolds,
@@ -1842,6 +1876,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         folders.input.push(...page.input);
         inputs.push(...(page.inputs ?? []));
         folders.output.push(...page.output);
+        Object.assign(folders.inputMarks!, page.inputMarks);
+        Object.assign(folders.outputMarks!, page.outputMarks);
         Object.assign(outputNames, page.outputNames);
         Object.assign(outputHolds, page.outputHolds);
       }
@@ -1856,7 +1892,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       if (source.kind === 'folder') {
         started = await http.post<{ id: string }>(
           `${base}/folder`,
-          { folder: source.folder },
+          { folder: source.folder, folderMark: source.folderMark },
           headers,
         );
       } else {
@@ -1997,10 +2033,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/unjudged?after=${after}`,
       );
     },
-    copyInspection(projectId, runId, folder): Promise<InspectionCopy> {
+    copyInspection(projectId, runId, folder, folderMark): Promise<InspectionCopy> {
       return http.post<InspectionCopy>(
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/copy`,
-        { folder },
+        { folder, folderMark },
       );
     },
 

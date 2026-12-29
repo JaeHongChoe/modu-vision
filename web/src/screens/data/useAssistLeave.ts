@@ -1,3 +1,4 @@
+import { pageCovered } from '../../domain/reviewKeys';
 import { useEffect, useRef, useState } from 'react';
 import { assist as M } from '../../messages.assist';
 
@@ -15,7 +16,7 @@ export function useAssistLeave() {
   useEffect(() => {
     if (!note) return;
     const clear = (e: Event) => {
-      if (!(e instanceof KeyboardEvent && e.repeat)) setNote('');
+      if (!(e instanceof KeyboardEvent && (e.repeat || pageCovered()))) setNote('');
     };
     window.addEventListener('pointerdown', clear, true);
     window.addEventListener('keydown', clear, true);

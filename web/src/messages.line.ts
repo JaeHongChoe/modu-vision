@@ -637,6 +637,7 @@ export const line = {
     start: '시작일',
     end: '종료일',
     dayPlaceholder: 'yyyy-mm-dd',
+    projectUnavailable: '이 프로젝트의 기록을 열 수 없습니다. 프로젝트와 접근 권한을 확인하십시오.',
     dayFailed: '서버의 날짜 기준을 불러오지 못했습니다. 연결을 확인한 뒤 다시 시도하십시오.',
     includesDeleted: '삭제한 검사의 결정 기록도 포함합니다.',
     future: (zone: string, day: string) =>
@@ -668,6 +669,7 @@ export const line = {
     decisionNumber: '결정 번호',
     noChanges: '이 검사에 남은 수정 이력이 없습니다.',
     clock: (zone: string) => `시각은 ${zone} 기준입니다.`,
+    openPhoto: '검사 사진 보기',
     openHistory: (name: string, count: number) => `${name} · ${num(count)}회 수정 이력 보기`,
     editTitle: '수정 이력',
     closeHistory: '수정 이력 닫기',

@@ -8,7 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from backend.api.v2 import inspection
-from backend.assistant import decision_preview
+from backend.assistant import decision_preview, own_page
 from backend.assistant.runtime import approval_target
 from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import png
@@ -68,10 +68,11 @@ def approve(client, initiated, *, changed=False):
 def test_review_approval_records_the_screen_time_instead_of_tool_arguments(session, inspection_project):
     _, client = session
     args, path, policy = inspection_project
-    approve(client, pending(session, "review_inspection", dict(args, body=dict(decision="NG"))))
     look(client, path, 1)
+    client.post(path + "/photos/1/decision", json=dict(
+        decision="OK", revision=0, policyRevision=policy, visibleMs=900)).raise_for_status()
     rid, _, event = pending(session, "review_inspection", dict(args, body=dict(
-        decision="OK", override=True, policyRevision=policy, revision=1, visibleMs=9000)))
+        decision="NG", override=True, policyRevision=policy, revision=1, visibleMs=9000)))
     assert all(row["path"] != "body.visibleMs" for row in event["writeValues"]["rows"])
     time.sleep(.5)  # the card has to have been open for the time that is reported
     respond(client, rid, "approval", event, approve=True, visibleMs=471)
@@ -95,12 +96,11 @@ def test_decision_and_undo_preview_matches_a_single_stored_photo(session, inspec
     assert current()["decision"] is None
     approve(client, first)
     assert current()["decision"] == "NG" and current()["decisionRevision"] == 1
-    change = pending(session, "review_inspection", dict(args, body=dict(
-        decision="OK", override=True, policyRevision=policy, revision=1,
-    )))
-    assert change[-1]["target"]["review"]["previous"] == "NG"
-    respond(client, change[0], "approval", change[-1], approve=False)
-    wait(client, change[0], "failed")
+    # R148: a pass over it has no card.
+    rid, _ = start_journey(session, "합격으로 바꾸십시오.", [("review_inspection", dict(args, body=dict(
+        decision="OK", override=True, policyRevision=policy, revision=1))), ("final", {"text": "확인하십시오."})],
+        project=args["project_id"])
+    assert wait(client, rid, "failed", "approval")["events"][-1]["reason"] == "assistant_own_page"
     assert current()["decision"] == "NG"
     undo = pending(session, "undo_inspection", dict(args, policyRevision=policy, revision=1))
     assert undo[-1]["target"]["review"]["previous"] == "NG"
@@ -132,7 +132,7 @@ def test_another_reviewer_wins_even_if_the_geometry_is_unchanged(
         assert target["review"]["region"] == {
             "count": 1, "bounds": [1, 2, 8, 3], "previous": None, "inherited": False,
             "imageSize": [64, 64], "points": [[1, 2], [9, 2], [9, 5], [1, 5]],
-            "evidenceHash": fingerprint,
+            "evidenceHash": fingerprint, "endsPass": False,
         }
     writes = []
 
@@ -172,17 +172,17 @@ def test_another_reviewer_wins_even_if_the_geometry_is_unchanged(
 
 
 @pytest.mark.parametrize("tool,params", [
-    ("review_inspection", {"body": {"decision": "OK", "override": True}}),
+    ("review_inspection", {"body": {"decision": "NG", "override": True}}),
     ("review_inspection", {"body": {"decision": "OK", "override": 1}}),
-    ("review_inspection", {"body": {"decision": "OK", "revision": 0}}),
-    ("review_inspection", {"body": {"decision": "OK", "policyRevision": "a" * 64}}),
+    ("review_inspection", {"body": {"decision": "NG", "revision": 0}}),
+    ("review_inspection", {"body": {"decision": "NG", "policyRevision": "a" * 64}}),
     ("review_inspection", {"body": {"decision": "NG", "review": {"photoName": "다른 사진"}}}),
     ("review_inspection", {"body": {"decision": "NG"}, "pid": "01"}),
     ("undo_inspection", {"revision": 0, "policyRevision": "a" * 64}),
     ("undo_inspection", {"revision": 1, "policyRevision": "a" * 63}),
     ("review_region", {"index": -1, "body": {"decision": "confirm", "evidenceHash": "a" * 64}}),
     ("review_region", {"index": 1, "body": {"decision": "dismiss", "evidenceHash": "a" * 63}}),
-    ("confirm_line", {"body": {"verdict": "OK", "revision": -1}}),
+    ("confirm_line", {"body": {"verdict": "NG", "revision": -1}}),
     ("confirm_line", {"body": {"revision": 1}}),
     ("confirm_line", {"body": {"verdict": "NG", "revision": False}}),
 ], ids=["no-override-version", "numeric-override", "missing-policy", "missing-revision", "spoofed-preview",
@@ -250,6 +250,10 @@ def test_sorting_label_ok_is_not_an_accept_and_a_failed_photo_never_passes(monke
     monkeypatch.setattr(inspection.carry, "read", lambda *_: {})
     with closing(sqlite3.connect(":memory:")) as db:
         db.execute("create table run(spec text)")
+        # As a run file, or the copy of an older one that a card reads, always has them.
+        db.execute("create table evidence(pid integer primary key, details text)")
+        db.execute("""create index invalidated_model_ids on evidence(pid)
+                      where json_extract(details,'$.modelInputIssue')=1""")
         db.execute("insert into run values(?)", (json.dumps(spec),))
         view = decision_preview._from_inspection(db, target, "review_inspection")
         assert view["mode"] == "sorting" and view["initial"] == "REVIEW"
@@ -258,8 +262,10 @@ def test_sorting_label_ok_is_not_an_accept_and_a_failed_photo_never_passes(monke
             decision_preview._from_inspection(db, target, "review_inspection")
         assert exc.value.detail == decision_preview.BLOCKED
         closed = approval_target("review_inspection", {**args, "body": {"decision":"NG", "closureReason":"원본 판독 불가"}})
-        confirmed = decision_preview._from_inspection(db, closed, "review_inspection")
-        assert confirmed["processingFailed"] and not confirmed["imageAvailable"]
+        # AD-15: the page makes the person type why, so a photo that could not be processed is closed there.
+        with pytest.raises(own_page.OwnPage) as exc:
+            decision_preview._from_inspection(db, closed, "review_inspection")
+        assert exc.value.place == dict(screen="photo", run=args["jid"], photo=1) and "부품.png" in exc.value.detail
 
 
 def test_region_approvals_use_run_local_references_without_disclosing_pixels_or_reviewer():
@@ -296,7 +302,7 @@ def test_claim_or_unverifiable_photo_never_writes(session, inspection_project, m
     root = next(Path(app.state.core.state.project_dir).glob(f"*-{pid}")) / "v2" / "inspections" / jid
     photo = root / "1"
     tool = "review_inspection"
-    proposal = {**args, "body": {"decision": "OK"}}
+    proposal = {**args, "body": {"decision": "NG"}}
     before = client.get(path + "/photos").json()["items"][0]
     assert before["decision"] is None and before["decisionRevision"] == 0
     look(client, path, 1)

@@ -219,13 +219,15 @@ async def put_mask(project_id: str, photo_id: str, request: Request):
             reviewed = body.reviewed and (not body.strokes or bool(photo["defectPixels"]))
             photo.update(revision=body.revision + 1, reviewed=reviewed)
             if reviewed:
-                from .label_requests import refuse_missed_to_good
-                refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo})
+                from .label_requests import identity, refuse_missed_to_good
+                refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo}, user=identity(request))
                 import time
                 photo["reviewedAt"] = time.time()
                 photo.pop("pendingLabel", None)
                 photo["reviewedBy"] = getattr(request.state, "team_actor", {}).get("username", "process-token")
             else:
+                from .label_requests import keep_found_misses
+                keep_found_misses(project, dict(state, photos={photo_id: before}), [photo_id], into=state)
                 photo.pop("reviewedBy", None)
                 photo.pop("reviewedAt", None)
             return dict(inputChanges=_input_changes(project, state), photo=view(project, photo_id, photo), counts=counts(state))

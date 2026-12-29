@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 
 
 class Watch(BaseModel):
+    folderMark: str | None = None
+    copyToMark: str | None = None
     folder: str
     publication: Literal["settled", "rename", "marker"] = "settled"
     quietSeconds: float = Field(default=5, ge=0.1, le=3600)
@@ -73,9 +75,16 @@ def duplicate_frames(db):
     if not db.execute("select 1 from sqlite_master where name='watch_frames'").fetchone():
         return None
     length, alert = db.execute("select consecutive, last_alert from watch_frames").fetchone()
-    skipped = db.execute("select count(*) from watch_skips").fetchone()[0]   # the numbers jump after a restore (``_frame``)
     recent = db.execute("select name from watch_skips order by id desc limit 5").fetchall()
-    return dict(skipped=skipped, consecutive=length, lastAlertAt=alert, recentNames=[row[0] for row in recent])
+    return dict(skipped=_skipped(db), consecutive=length, lastAlertAt=alert, recentNames=[row[0] for row in recent])
+
+
+def _skipped(db):
+    """How many photos of this inspection were skipped, also those that only the project's record knows (``_frame``). The
+    numbers jump after a restore, so the count stands beside them; an earlier version kept none, and its numbers have no gap."""
+    counted = "total" in {row[1] for row in db.execute("pragma table_info(watch_skips)")}
+    last = db.execute(f"select id,{'total' if counted else 'null'} from watch_skips order by id desc limit 1").fetchone()
+    return 0 if last is None else last[0] if last[1] is None else last[1]
 
 
 # The reasons of a published photo whose bytes were gone before it could be read. Both are processing errors, so no path
@@ -106,7 +115,7 @@ PUBLICATION_TABLES = {
 }
 PUBLICATION_COLUMNS = {"arrivals": {**_COPY, "mark": "text", "returned": "integer", "absent": "integer",
                                     "access": "text"},
-                       "watch_superseded": _COPY, "watch_replaced": {"cause": "text"}, "watch_skips": {"seen": "real"}}
+                       "watch_superseded": _COPY, "watch_replaced": {"cause": "text"}, "watch_skips": {"seen": "real", "total": "integer"}}
 
 
 def _ensure_publications(db):
@@ -118,7 +127,8 @@ def _ensure_publications(db):
     read then. ``absent``: a complete scan did not find the file any more; it is compared by content when it is there
     again. ``access``: who may read the file (``access_of``), as the bytes were last compared.
     ``watch_superseded``: publications another one replaced, until they are recorded.
-    ``watch_skips.seen``: the same first sighting, for a publication that was skipped as a repeat.
+    ``watch_skips.seen``: the same first sighting, for a publication that was skipped as a repeat. ``total``: how many were
+    skipped with this one (``_skipped``).
 
     Each table, column and index is looked at by itself: another change may have added some of them already."""
     if not _missing_publications(db):
@@ -455,10 +465,16 @@ def _frame(root, db, name, digest, seen, now, record_skip):
     if not original:
         return False
     number, = db.execute("select coalesce(max(id),0)+1 from watch_skips").fetchone()
+    total = _skipped(db) + 1
     if _with_ledger(db):
         # The original server can have given the next numbers of this inspection to other files since the backup.
-        number = record_recovery.free_skip(db, root.name, max(number, restored_passes.first_photo(db, root.name)))
-    db.execute("insert into watch_skips(id,name,original_pid,at,seen) values(?,?,?,?,?)", (number, name, original[0], at, seen))
+        next_one = max(number, restored_passes.first_photo(db, root.name))
+        number = record_recovery.free_skip(db, root.name, next_one)
+        if number != next_one:   # this file came back older than the record, which knows the photos skipped since
+            total = 1 + db.execute("select count(*) from mes.decisions where id>=? and id<?",
+                                   (f"{root.name}-skip-", f"{root.name}-skip-:")).fetchone()[0]
+    db.execute("insert into watch_skips(id,name,original_pid,at,seen,total) values(?,?,?,?,?,?)",
+               (number, name, original[0], at, seen, total))
     if record_skip is not None:
         record_skip(number, name, digest, at, length == 3, seen)
     return True
@@ -466,6 +482,8 @@ def _frame(root, db, name, digest, seen, now, record_skip):
 
 def initialize(db):
     db.executescript("""
+        CREATE TABLE watch_stop(number integer not null);
+        INSERT INTO watch_stop VALUES(0);
         CREATE TABLE watch_state(paused integer not null);
         INSERT INTO watch_state VALUES(0);
         CREATE TABLE arrivals(name text primary key, signature text, due real, attempts integer, done integer, previous_digest text);
@@ -476,11 +494,26 @@ def initialize(db):
     """)
 
 
+def stop_number(db):
+    if not db.execute("select 1 from sqlite_master where name='watch_stop'").fetchone():
+        return 0
+    return db.execute("select number from watch_stop").fetchone()[0]
+
+
+def record_stop(db):
+    # An older inspection starts at zero. Create the counter in the pause/error transaction.
+    db.execute("create table if not exists watch_stop(number integer not null)")
+    if not db.execute("update watch_stop set number=number+1").rowcount:
+        db.execute("insert into watch_stop values(1)")
+
+
 def ensure_activity(db):
     query = "select 1 from sqlite_master where name='input_activity'"
     if db.execute(query).fetchone():
         return
-    db.execute("begin immediate")
+    own = not db.in_transaction
+    if own:
+        db.execute("begin immediate")
     if not db.execute(query).fetchone():
         db.execute("create table input_activity(last_photo real, resumed real)")
         db.execute("insert into input_activity values(null,null)")
@@ -489,7 +522,8 @@ def ensure_activity(db):
         if not db.execute("select 1 from sqlite_master where name='watch_state'").fetchone():
             db.execute("create table watch_state(paused integer not null)")
             db.execute("insert into watch_state values(0)")
-    db.commit()
+    if own:
+        db.commit()
 
 
 BATCH_MARK = ".batch.ready"

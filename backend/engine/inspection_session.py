@@ -204,7 +204,7 @@ def _providers(runtime, root):
     cache.mkdir(parents=True, exist_ok=True)
     return [("TensorrtExecutionProvider", {"device_id": index, "trt_fp16_enable": False, "trt_int8_enable": False,
                                            "trt_engine_cache_enable": True, "trt_engine_cache_path": str(cache)}),
-            ("CUDAExecutionProvider", {"device_id": index, "gpu_mem_limit": 2 * 1024**3}), "CPUExecutionProvider"]
+            ("CUDAExecutionProvider", {"device_id": index, "use_tf32": 0, "gpu_mem_limit": 2 * 1024**3}), "CPUExecutionProvider"]
 
 
 def open_accelerated(path, options, runtime):

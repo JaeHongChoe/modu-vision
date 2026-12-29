@@ -12,7 +12,9 @@ the new release with the Python of the old one.
 
 from contextlib import closing
 import filecmp
+from fnmatch import fnmatchcase
 import json
+import os
 from pathlib import Path
 import sqlite3
 from typing import NamedTuple
@@ -83,6 +85,7 @@ LEFT = {store: set(names.split()) for store, names in {
         projects quota_refusals selections sessions sso_pending""",
     FOLDERS: """audit data_folder folder_version former_names grants_review migration output_marks training_inputs
         training_recorded""",
+    # key_errors.first_number is the first occurrence of the current uninterrupted error.
     KEYS: "audit key_errors key_input key_model_switches key_stats",
     ASSISTANT: "events runs uploads",
     RESOURCES: "devices leases member_jobs",
@@ -91,8 +94,8 @@ LEFT = {store: set(names.split()) for store, names in {
         model_files original_transfer parts photo_assign photo_assignment_undo photo_info photo_tags photos prelabel_batches
         prelabel_calibrations prelabel_events repaired_preview_models session_reuse snapshot_photos snapshots suffixes
         transfer_rate""",
-    LEDGER: """alert_first_failure alert_round_start carry_index carry_lines carry_pending carry_runs commissioning_decisions
-        commissioning_window copy_files copy_findings damaged_decisions decision_revisions decisions deleted_read deleted_words
+    LEDGER: """alert_first_failure alert_round_start carry_index carry_lines carry_pending carry_returned carry_runs
+        commissioning_decisions commissioning_window copy_files copy_findings damaged_decisions decision_revisions decisions deleted_read deleted_words
         delivery_attempts drift_dirty drift_queued drift_sent export_copy_returns export_copy_started failed_alerts
         field_behind field_bundle_size field_checks field_image_writes field_images field_notices field_policy field_recounts
         field_repairs field_review_state field_summary field_tallies field_tally_cohorts field_tally_delta field_tally_names
@@ -102,13 +105,14 @@ LEFT = {store: set(names.split()) for store, names in {
         mail_manual_round mail_outbox mail_round_start manual_alert_round notice_change_items notice_changes notice_look
         notice_place notice_receiver notice_told outbox photo_copies photo_decisions photo_disputes reject_alerts
         removal_revision restored_at restored_copies restored_folders restored_numbers restored_records restored_revision
-        restored_runs sheet_choices trend_facts trend_line_reviews trend_lookup trend_lookup_fill trend_ready
-        trend_run_reviews trend_totals trend_types unread_notices""",
+        restored_runs review_pace sheet_changes sheet_choices trend_facts trend_line_reviews trend_lookup trend_lookup_fill
+        trend_ready trend_run_reviews trend_totals trend_types trend_waiting unread_notices""",
 }.items()}
 LABELS = {ACCOUNTS: "계정", FOLDERS: "검사 폴더", KEYS: "라인 키", ASSISTANT: "도우미", RESOURCES: "학습 자원", JOBS: "작업",
           CATALOG: "사진 목록과 설정", LEDGER: "판정 기록"}
-# The databases with nothing of this list in them, by the folder they lie in ({}: a project). team_contents.py has the names
-# of everything the product writes. A database that is neither here nor compared is told as not compared.
+# The databases with nothing of this list in them, by the folder they lie in ({}: a project, *: one folder of any name).
+# team_contents.py has the names of everything the product writes at the levels it lists. A database at any other place below
+# the data folder, or under any other name, is told as not compared.
 STORES = {
     "": "inspection-copies.sqlite line-decisions.sqlite line-timing.sqlite",
     "accounts": "", "assistant": "", "state": "", "state/jobs": "",
@@ -118,8 +122,19 @@ STORES = {
     "projects/{}/v2": """anomaly-score-maps.sqlite shown.sqlite acceleration.sqlite evaluation-jobs.sqlite
         unseen-comparisons.sqlite photo-pixels.sqlite label-drafts.sqlite reading-drafts.sqlite smallest-defect.sqlite
         upload-receipts.sqlite""",
+    "projects/{}/v2/inspections/*": "run.sqlite",
+    "projects/{}/v2/line-originals": "index.sqlite",
+    "projects/{}/delivery": "observability.sqlite3 operator_reviews.sqlite3",
+    "projects/{}/.retention": "retention.sqlite3",
+    "projects/{}/runtime_service": "runtime_deployments.sqlite3 inspection_service.sqlite3",
+    "projects/{}/fleet": "agents.sqlite3",
 }
 DATABASES = (".sqlite", ".sqlite3", ".db")
+# Folders without data of the product. At the top of the data folder: what a return leaves where it is (upgrade_return.LEFT)
+# and the small pictures, which are made again. Anywhere: an environment of Python or Node and what they keep for themselves.
+NO_DATA = {"backups", "tmp", "cache", "lost+found", "thumbs", ".before-upgrade"}
+ENVIRONMENT = {"__pycache__", ".cache", ".venv", "venv", "site-packages", "node_modules"}
+FILE_BROWSER = "thumbs.db"   # what Windows writes beside pictures
 FLAGS = {"revoked", "administrator", "disabled", "must_change_password", "approved", "password_login", "pending", "enabled",
          "suspended", "monitor_since"}
 
@@ -147,6 +162,7 @@ SETTINGS = {
     "projectOwner": "프로젝트 소유자", "members": "프로젝트 구성원의 역할",  # early releases kept the roles here
 }
 RECORDS = {
+    "uprightPixels",  # Derived duplicate index, rebuilt from the photos.
     "labelRevision", "criterionEvents", "reviewCapacityAt", "restoreConfirmations", "evaluationSheets",
     "labelRequests", "labelRenames", "missedAgreements", "modelFiles",
     "version", "photos", "jobs", "photoTombstones", "replacedPhotos", "partitionsPending", "frozenTrainingSplits",
@@ -156,6 +172,7 @@ RECORDS = {
     "artifactAuditOffset", "import_keys", "fieldCandidates", "fieldComparisons", "fieldFrozenAt", "fieldHoldout",
     "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
     "evaluationInputs",  # current photo contents and confirmed labels against each training manifest
+    "evidenceUnits",  # which test photos of each training manifest are independent evidence
     "evaluationFilesNotedAt",  # when the files behind the stored evaluations of earlier models were noted
     "stateRevision",      # counts the saves
     "secondCheckFollow",  # what turning the check on still has to do; the setting itself is above
@@ -323,19 +340,54 @@ def _unknown_tables(store, now_path, kept_path):
     return sorted(name for name in {*now, *kept} if now.get(name, []) != kept.get(name, []))
 
 
-def _unknown_stores(folder, now, kept):
-    """The same for the databases of one folder. ``folder``: its name in ``STORES``."""
-    below = folder.replace("projects/{}", "").strip("/")
-    prefix = f"{below}/" if below else ""
-    known = set(STORES[folder].split())
-    known |= {store.removeprefix(prefix) for store in LEFT if store.startswith(prefix)
-              and store.startswith("v2/") == folder.startswith("projects/{}")}
-    names = {path.name for root in (now, kept) if root is not None and (root / below).is_dir()
-             for path in (root / below).iterdir() if path.suffix in DATABASES and path.name not in known}
-    for name in sorted(names):
-        sides = [root / below / name if root is not None else None for root in (now, kept)]
-        if not (all(side is not None and _present(side) for side in sides) and filecmp.cmp(*sides, shallow=False)):
-            yield prefix + name
+def _databases(root, project):
+    """The names below ``root`` (the data folder, or a ``project``) of every database in it, at any depth. A link is followed
+    nowhere. A project is walked by itself, and one that is being deleted is none."""
+    def failed(error):
+        if not isinstance(error, FileNotFoundError):   # gone since its folder was read
+            raise error
+
+    for here, folders, files in os.walk(root, onerror=failed):
+        below = Path(here).relative_to(root)
+        folders[:] = [name for name in folders if name not in ENVIRONMENT and not (
+            not project and (not below.parts and (name in NO_DATA or name.startswith(".after-upgrade-"))
+                             or below.parts == ("projects",) and (not name.startswith(".") or name.startswith(".deleted-"))))]
+        for name in files:
+            if name.endswith(DATABASES) and name.lower() != FILE_BROWSER:
+                yield (below / name).as_posix()
+
+
+def _known_store(name, project):
+    if name in LEFT and name.startswith("v2/") == project:
+        return True
+    folder, _, file = name.rpartition("/")
+    place = "/".join(filter(None, ("projects/{}" if project else "", folder)))
+    return any(place.count("/") == known.count("/") and fnmatchcase(place, known) and file in names.split()
+               for known, names in STORES.items())
+
+
+def _same_store(now, kept):
+    """Would a return change nothing in this database? What was written last can lie in its log (``-wal``) only."""
+    if not (_present(now) and _present(kept) and filecmp.cmp(now, kept, shallow=False)):
+        return False
+    logs = [path.with_name(path.name + "-wal") for path in (now, kept)]
+    logs = [path.read_bytes() if path.is_file() else b"" for path in logs]
+    if logs[0] == logs[1]:
+        return True
+    with open_store(now) as after, open_store(kept) as before:   # a log can hold what the file has already
+        return list(after.iterdump()) == list(before.iterdump())
+
+
+def _unknown_stores(now, kept, project):
+    """The same for the databases themselves: every one below the data folder, or below a ``project``, that this file does not
+    know by its place and name."""
+    for name in sorted({name for root in (now, kept) for name in _databases(root, project) if not _known_store(name, project)}):
+        try:
+            same = _same_store(now / name, kept / name)
+        except (Unread, *READING):
+            same = False   # it is named all the more
+        if not same:
+            yield name
 
 
 def _settings(folder):
@@ -398,6 +450,7 @@ def _jobs(root):
 
 def _live(folder, states):
     """{live inspection: ended, paused or running}."""
+    # watch_stop.number identifies a pause or error for resume. It is not a change of operating state.
     found = {}
     for path in sorted(folder.glob("v2/inspections/[!.]*/run.sqlite")):
         if path.is_symlink() or path.parent.is_symlink():
@@ -499,19 +552,17 @@ def compare(data, kept):
             now, before = _server_setting(data, name), _server_setting(kept, name)
             return [_row(f"server:{name}", label, now, before, identifier=name)] if now != before else []
         add(label, server, code=f"server:{name}")
-    def unknown(stores, now, before, project=None, place=""):
+    def unknown(now, before, project=None, place=""):
         """What a newer release put beside the entries of this file: tables in the stores that are compared, and stores."""
         for store in LEFT:
             if store.startswith("v2/") == (project is not None):
                 add(LABELS[store], lambda store=store: [
                     unread(LABELS[store], f"이 도구가 모르는 표 {', '.join(map(plain, names))}", project=project)
                     for names in [_unknown_tables(store, now / store, before / store)] if names], project)
-        for folder in stores:
-            add("저장소", lambda folder=folder: [
-                unread("저장소", "이 도구가 모르는 저장소", project=project, identifier=place + name)
-                for name in _unknown_stores(folder, now, before)], project)
+        add("저장소", lambda: [unread("저장소", "이 도구가 모르는 저장소", project=project, identifier=place + name)
+                            for name in _unknown_stores(now, before, project is not None)], project)
 
-    unknown([folder for folder in STORES if "{}" not in folder], data, kept)
+    unknown(data, kept)
     for name in sorted({*now_projects, *kept_projects}):
         now, before, title = now_projects.get(name), kept_projects.get(name), titles[name]
         if before is None:
@@ -544,7 +595,7 @@ def compare(data, kept):
                     for label, count in _missing_ids(now, before).items()]
 
         add("프로젝트 설정", settings, title, "settings")
-        unknown([folder for folder in STORES if "{}" in folder], now, before, title, f"projects/{name}/")
+        unknown(now, before, title, f"projects/{name}/")
         for entry in TABLES:
             if entry.store.startswith("v2/"):
                 add(entry.label, lambda entry=entry, now=now, before=before, title=title: list(

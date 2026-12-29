@@ -821,19 +821,24 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     await expect(fullName).toBeVisible();
     await expect(fullName).toContainText(registeredName);
     expect(await fullName.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const start = page.getByRole('button', { name: '검사 시작', exact: true });
+    await expect(start).toBeEnabled();
     expect((await call(registry + '/' + folder.body.id, { method: 'DELETE' })).status).toBeLessThan(
       300,
     );
-    const start = page.getByRole('button', { name: '검사 시작', exact: true });
     await start.click();
-    await page.getByRole('button', { name: '폴더 목록 다시 불러오기' }).click();
+    await expect(
+      page.getByText('등록 정보가 바뀌었으므로 폴더를 다시 선택하십시오.'),
+    ).toBeVisible();
     await expect(list).toHaveValue('');
     await expect(fullName).toHaveCount(0);
     await expect(start).toBeDisabled();
-    await expect(page.getByRole('alert').filter({ hasText: '사라질 입력' })).toBeVisible();
+    await expect(list.getByRole('option', { name: registeredName })).toHaveCount(0);
     await list.selectOption({ label: '라인 1 입고' });
     await expect(start).toBeEnabled();
-    await expect(page.getByRole('alert').filter({ hasText: '사라질 입력' })).toHaveCount(0);
+    await expect(page.getByText('등록 정보가 바뀌었으므로 폴더를 다시 선택하십시오.')).toHaveCount(
+      0,
+    );
     await page.reload();
   });
   // 이 화면에는 판정 기준을 고르는 막대가 없다
@@ -1125,11 +1130,14 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(download.suggestedFilename().startsWith(trial + '_')).toBe(true);
   // 시각 열 이름에 표시 시간대를 적는다 (저장은 UTC, 표시와 내보내기만 바꾼다)
   expect(lines[0]).toMatch(
-    /^번호,사진,모델 분류,확신도,점수,자동 판정,사유,수정 판정,검토자,검토 시각\([A-Za-z_/+-]+\),현재 판정,재검토 사유,당시 판정,검사 구분,지금 합격으로 내보내지 않는 이유$/,
+    /^번호,사진,모델 분류,확신도,점수,자동 판정,사유,수정 판정,검토자,검토 시각,현재 판정,재검토 사유,검사 구분,당시 판정,지금 합격으로 내보내지 않는 이유,검토 시각\([A-Za-z_/+-]+\)$/,
   );
   expect(lines).toHaveLength(42);
-  // 비운영 검사는 합격을 내보내지 않으므로 마지막 열은 비어 있다
-  expect(lines.slice(1).every((line) => line.endsWith(`,${trial},`))).toBe(true);
+  // 비운영 검사에는 합격 보류 사유가 없고, 마지막 열에는 같은 검토 시각을 한 번 더 적는다.
+  for (const line of lines.slice(1)) {
+    const cells = line.split(',');
+    expect(cells.slice(-4)).toEqual([trial, '', '', cells[9]]);
+  }
   expect(lines.find((l) => l.includes('broken.png'))).toContain('사진을 열 수 없습니다.');
 
   // 판정별 폴더로 복사: 보관 폴더에 새 하위 폴더가 생기고 합격·불합격·재검으로 나뉜다

@@ -45,7 +45,7 @@ describe('학습할 때와 달라진 사진', () => {
   });
 });
 
-describe('현재 이름표로 다시 평가한 수치', () => {
+describe('현재 기준으로 다시 평가한 수치', () => {
   const said = (metrics: Record<string, number | null>) =>
     record
       .currentEvaluation({
@@ -105,4 +105,27 @@ describe('모델 파일과 평가', () => {
     expect(text).toContain('확인할 수 없습니다');
     expect(text).toMatch(/처음 시작한 2026-12-2\d/);
   });
+});
+
+it('열지 못한 원본만 자동으로 다시 확인하며 학습 방향이 계속 미확인이면 새 학습을 안내한다', () => {
+  const unread = { status: 'unknown', photos: 0, unread: 2 } as const;
+  for (const text of [record.orientationTraining(unread), record.trainingHold(unread)]) {
+    expect(text).toContain('2장');
+    expect(text).toContain('원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다.');
+    expect(text).toContain(
+      '이 안내가 계속 남으면 다시 학습하십시오. 그때까지 자동 합격은 보류됩니다.',
+    );
+  }
+});
+
+it('평가 방향이 계속 미확인이면 다시 평가할 수 있는지에 따라 다음 작업을 안내한다', () => {
+  const unread = { status: 'unknown', photos: 0, unread: 3 } as const;
+  const start =
+    '평가 사진 3장의 방향 정보를 확인하지 못해 이 평가의 수치가 검사 성능을 나타내는지 알 수 없습니다. 원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다. 이 안내가 계속 남으면 ';
+  expect(record.orientation({ ...unread, canReevaluate: true })).toBe(
+    start + '다시 평가하십시오. 자동 합격에는 새 학습이 필요합니다.',
+  );
+  expect(record.orientation({ ...unread, canReevaluate: false })).toBe(
+    start + '다시 학습하십시오.',
+  );
 });

@@ -85,8 +85,10 @@ def read_all(app, api, base, queries, **names):
             free = fields.pop(".freeBytes")
             assert type(free) is int and free >= 0, free
         if url == base + "/evaluation-sheet-preview" and answer.status_code == 200:
-            # When the preview was worked out: kept until the settings change, which the third reading does.
-            assert datetime.fromisoformat(fields.pop(".selection.end")).tzinfo
+            # When the preview was worked out, and its number: kept until the settings change, which the third reading does.
+            for clock in (".selection.end", ".countedAt"):
+                assert datetime.fromisoformat(fields.pop(clock)).tzinfo
+            assert re.fullmatch("eval_[0-9a-f]{32}", fields.pop(".inputs.previewId"))
         found[url.replace(project, "PROJECT")] = dict(fields, status=answer.status_code, **{
             name: answer.headers.get(name) for name in ("content-disposition", "x-total-count")})
     return found

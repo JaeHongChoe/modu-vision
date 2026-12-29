@@ -197,6 +197,7 @@ def assign_photos(project_id: str, request: Request, body: PhotoAssign, prepareU
             return _undo_assignment(db, body.undoRevision, who, eligible)
         if body.person is not None and body.person not in eligible:
             raise ApiV2Error(422, "invalid_person", "이 프로젝트에서 라벨링할 수 있는 사람에게만 맡길 수 있습니다.")
+        photo_pages.arrange(db, project)
         n = photo_tags.select(db, body.selection, project["task"])
         photo_approval.verify_selected(db, body)
         if not n:
@@ -229,10 +230,12 @@ def assign_photos(project_id: str, request: Request, body: PhotoAssign, prepareU
 
 
 class PhotoIds(WorkModel):
+    revisions: dict[str, int] | None = None
     ids: list[str] = Field(min_length=1, max_length=MAX_IDS)
 
 
 class PhotosExcluded(BaseModel):
+    revisions: dict[str, int]
     excluded: list[str]
 
 
@@ -243,6 +246,7 @@ class PhotosRestored(BaseModel):
 
 
 class ExcludedPhoto(BaseModel):
+    revision: int
     id: str
     name: str
     label: Optional[str]
@@ -284,8 +288,12 @@ def require_quiet(request, project) -> None:
     _refuse_while_busy(request, project, "사진을 제외하거나 되돌릴")
 
 
-@router.post("/photos/exclude", response_model=PhotosExcluded, openapi_extra=policy("write", photo_tags.PhotoSelection))
-async def exclude_photos(project_id: str, request: Request, body: photo_tags.PhotoSelection):
+class ExcludeSelection(photo_tags.PhotoSelection):
+    revisions: dict[str, int] | None = None
+
+
+@router.post("/photos/exclude", response_model=PhotosExcluded, openapi_extra=policy("write", ExcludeSelection))
+async def exclude_photos(project_id: str, request: Request, body: ExcludeSelection):
     """Take photos out of the project into its excluded list. They stop counting for training and evaluation and can
     be restored. All or nothing: an unknown photo, one claimed by someone else or one the caller may not remove
     refuses the whole request."""
@@ -296,14 +304,14 @@ async def exclude_photos(project_id: str, request: Request, body: photo_tags.Pho
 
 
 def _exclude(request, project, selection):
-    from .routes import _check_approval_revision, _photo
+    from .routes import _approved_state, _photo
     person = actor(request)
     with store.project_lock(project):
-        state = store.read_state(project)
-        _check_approval_revision(request, state)
+        state = _approved_state(request, project)
         access.require_action(access.role(state, person), "label")
         if selection.filter is None:
             ids = clean_ids(selection.ids or [])
+            moves.check_selected(state["photos"], ids, selection.revisions)
             if selection.selectionRevision is not None:
                 photo_tags.check_selection_revision(selection.selectionRevision, sorted(ids))
         else:
@@ -322,10 +330,12 @@ def _exclude(request, project, selection):
                 raise ApiV2Error(403, "forbidden", "본인이 등록한 사진만 제외할 수 있습니다.")
             access.check_photo_claim(request, state, pid)
         require_quiet(request, project)
+        from .label_requests import keep_found_misses
+        keep_found_misses(project, state, ids)
         folder = excluded_dir(project)
         folder.mkdir(parents=True, exist_ok=True)
         now, who = time.time(), actor_name(request)
-        rows, folders = [], set()
+        rows, folders, revisions = [], set(), {}
         # Every file move is journaled before it happens; a failure or a power cut before the catalogue commit puts
         # the files back where the committed catalogue says (moves.recover), as for a label save.
         with moves.journaled(project):
@@ -336,6 +346,8 @@ def _exclude(request, project, selection):
                 if source.is_file():
                     moves.record_exclusion(project, pid, source, target)
                     os.replace(source, target)
+                # A pending request still refers to this photo. Restoration advances its revision.
+                revisions[pid] = photo.get("revision", 0)
                 saved = dict(photo, renames=len(state.get("labelRenames") or ()))
                 rows.append((pid, now, who, json.dumps(saved)))
                 if source.parent not in (store.unlabeled_dir(project), store.photos_dir(project)):
@@ -353,7 +365,7 @@ def _exclude(request, project, selection):
             # an empty label folder would still be read as a class with no photos
             if path.is_dir() and not any(path.iterdir()):
                 path.rmdir()
-    return dict(excluded=ids)
+    return dict(excluded=ids, revisions=revisions)
 
 
 def _restore_record(project, state, photo) -> list[str]:
@@ -388,15 +400,14 @@ async def restore_photos(project_id: str, request: Request, body: PhotoIds):
     """Put excluded photos back with their id, label, split and annotation. A label or defect class deleted in the
     meantime is listed again (and named in the answer) rather than dropping the photo's annotation."""
     project = project_of(request)
-    return await run_in_threadpool(_restore, request, project, clean_ids(body.ids))
+    return await run_in_threadpool(_restore, request, project, clean_ids(body.ids), body.revisions)
 
 
-def _restore(request, project, ids):
-    from .routes import _check_approval_revision
+def _restore(request, project, ids, revisions=None):
+    from .routes import _approved_state
     person = actor(request)
     with store.project_lock(project):
-        state = store.read_state(project)
-        _check_approval_revision(request, state)
+        state = _approved_state(request, project)
         access.require_action(access.role(state, person), "label")
         with photo_pages.connection(project) as db:
             ensure(db)
@@ -404,6 +415,7 @@ def _restore(request, project, ids):
             found = {pid: json.loads(body) for pid, body in
                      db.execute(f"SELECT id, body FROM excluded_photos WHERE id IN ({marks})", ids)}
         photo_approval.verify(photo_approval.excluded, found)
+        moves.check_selected(found, ids, revisions, excluded=True)
         missing = [pid for pid in ids if pid not in found]
         if missing:
             raise not_found("제외한 사진")
@@ -465,7 +477,7 @@ def excluded_photos(project_id: str, request: Request, cursor: Optional[str] = N
     items = []
     for pid, at, by, raw in rows[:limit]:
         photo = json.loads(raw)
-        items.append(dict(id=pid, name=photo.get("name") or photo["file"], label=photo.get("label"), excludedAt=at,
+        items.append(dict(id=pid, revision=photo.get("revision", 0), name=photo.get("name") or photo["file"], label=photo.get("label"), excludedAt=at,
                           excludedBy=format_person(by) if by else None,
                           inputIssue=photo.get("inputIssue") or stored_issue(excluded_dir(project) / stored_name(pid, photo)),
                           thumbnailUrl=f"/api/v2/projects/{project['id']}/photos/excluded/{pid}/thumbnail",
@@ -500,20 +512,19 @@ def purge_excluded(project_id: str, request: Request, body: PhotoIds):
     """Delete excluded photos permanently (file and record). This cannot be undone."""
     project = project_of(request)
     ids = clean_ids(body.ids)
-    with store.project_lock(project), photo_pages.connection(project) as db:
-        ensure(db)
-        state, _ = photo_pages.metadata(db)
-        access.require_action(access.role(state, actor(request)), "manage")
-        marks = ",".join("?" * len(ids))
-        found = {pid: json.loads(raw) for pid, raw in
-                 db.execute(f"SELECT id, body FROM excluded_photos WHERE id IN ({marks})", ids)}
-        photo_approval.verify(photo_approval.excluded, found)
-        if len(found) != len(ids):
-            raise not_found("제외한 사진")
-        db.execute(f"DELETE FROM excluded_photos WHERE id IN ({marks})", ids)
-        db.commit()
-    for pid, photo in found.items():
-        (excluded_dir(project) / stored_name(pid, photo)).unlink(missing_ok=True)
+    with store.project_lock(project):
+        with photo_pages.connection(project) as db:
+            ensure(db)
+            state, _ = photo_pages.metadata(db)
+            access.require_action(access.role(state, actor(request)), "manage")
+            marks = ",".join("?" * len(ids))
+            found = {pid: json.loads(raw) for pid, raw in
+                     db.execute(f"SELECT id, body FROM excluded_photos WHERE id IN ({marks})", ids)}
+            photo_approval.verify(photo_approval.excluded, found)
+            moves.check_selected(found, ids, body.revisions, excluded=True)
+            if len(found) != len(ids):
+                raise not_found("제외한 사진")
+        moves.purge(project, {pid: excluded_dir(project) / stored_name(pid, photo) for pid, photo in found.items()})
     return dict(deleted=ids)
 
 

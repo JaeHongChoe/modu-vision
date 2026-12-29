@@ -249,7 +249,9 @@ def test_a_pass_withdrawn_after_the_release_is_shown_until_a_person_records_the_
     assert event["event"] == "pass_copy_acknowledged" and event["note"] == "합격 폴더에서 사본을 꺼냈습니다."
     assert event["removedCopies"] == [dict(run=item["run"], photoId=1, file=item["file"], folder="sorted",
                                            path=str(copies.folder))]
-    assert acknowledge(api, base, run, removed=True).status_code == 409
+    again = acknowledge(api, base, run, removed=True)
+    assert again.status_code == 200 and again.json() == done.json()
+    assert store.read_state(project)["accessHistory"][-1] == event
 
 
 def test_the_existing_alert_names_the_folder_and_the_file_once(released):

@@ -9,7 +9,11 @@ AREAS = {
                            "non-default setting if the user explicitly named that value. Ask if unsure."),
         "get_project": "Get project readiness, photo counts, and the latest model and job IDs.",
         "patch_project": ("Change only the requested project settings after approval. Omit unrequested options. "
-                          "A rename alone never enables direction display."),
+                          "A rename alone never enables direction display. A value that makes a pass easier "
+                          "is never saved here (a looser reviewThreshold, a higher missRateTarget, a lower targetReviewShare "
+                          "or fieldAuditPercent, a longer fieldPendingHours, another normalLabel once one is set or a model "
+                          "is trained): a person sets it on its own page, and calling this ends the run with a link. Values that are stored "
+                          "already are left out of the change; when none is left, the run ends and nothing is saved."),
         "delete_project": "Delete this project and its contents after approval by a user with project management permission.",
         "home_summary": "List accessible projects with their next action and pending review counts.",
     },
@@ -23,8 +27,8 @@ AREAS = {
         "detection_original": "Get a server-only handle for the original photo.",
         "verify_photos": "Check indexed originals for missing or changed files and report counts.",
         "reindex_photos": "Rebuild the photo index after administrator approval and return the changes.",
-        "bulk_move": "Assign selected photo IDs to a different classification label. Give every photo's current revision in revisions (read the photo list first); a stale or missing revision is refused.",
-        "patch_photo": "Change a photo's class, split, or grouping metadata. A class change names the photo's current revision (read the photo first); a stale or missing revision is refused.",
+        "bulk_move": "Assign selected photo IDs to a different classification label. Give no reason. A photo that a model wrongly called good is not made good here: the run ends with a link to the page. Give every photo's current revision in revisions (read the photo list first); a stale or missing revision is refused.",
+        "patch_photo": "Change a photo's class, split, or grouping metadata. Give no reason. A photo that a model wrongly called good is not made good here: the run ends with a link to the page. A class change names the photo's current revision (read the photo first); a stale or missing revision is refused.",
         "delete_photo": "Delete one project photo and its labels after approval.",
         "delete_photos": "Delete the specified photo IDs and their labels after approval.",
         "create_label": "Create a label in the current project and return the updated label list.",
@@ -88,11 +92,12 @@ AREAS = {
             "(저장한 판정 기준에서 놓친 불량, pass candidates before any hold). A positive first count "
             "and zero missed means those errors go to review. Unknown is not zero."
         ),
-        "activate_model": "Designate the operating model after approval. A reason is required when the preview warns.",
+        "activate_model": "Never designates by itself: a person designates the operating model on the model page. Calling it ends the run with a link to that page. Do not promise a designation or an approval for it.",
         "designations": "List who designated which operating model, when, why, and with what validation counts.",
         "designation_preview": "Show what designating a model changes and its validation counts next to the current model's.",
         "describe_model": "Change a model's display name or memo.",
-        "delete_model": "Delete a model's files after administrator approval.",
+        "delete_model": ("Delete a model's files after administrator approval. A model in operation is not deleted: "
+                         "calling this for it ends the run with a link."),
         "model_results": (
             "Open results only when requested. This can run a candidate's first test evaluation. "
             "Use project_models for recorded metrics or validation-only questions. Identify legacy records. Give the split and "
@@ -111,7 +116,7 @@ AREAS = {
         "missed_evaluation_photos": "List photo IDs from one saved evaluation. Use metric=missed for missed defects or metric=wrong for classification errors. Page by offset in groups of at most 100 and report the recorded total.",
         "reevaluate": "After approval, record a separate evaluation using current labels on the original test cohort. Report coverage and partial status.",
         "anomaly_heatmap": "Get a server-only handle for a saved anomaly heatmap.",
-        "anomaly_auto_ok": "Change the anomaly model's automatic-pass exception after approval.",
+        "anomaly_auto_ok": "Withdraw the automatic-pass exception after approval (enabled=false). An exception is never allowed: enabled=true ends the run. Do not promise it.",
     },
     "inspection": {
         "predict": "Inspect one attached photo with a model and return its verdict and evidence summary.",
@@ -132,11 +137,13 @@ AREAS = {
         "cancel_inspection": "Request cancellation of a specified inspection run after approval.",
         "inspection_results": "Page through inspection photo IDs, verdicts, and evidence reason codes. verdict is the "
                               "current one; recordedVerdict is what was said at the time of a pass that is a "
-                              "re-check now (reasonCode says why). Never report recordedVerdict as the verdict.",
+                              "re-check now (reasonCode says why). Never report recordedVerdict as the verdict. "
+                              "passHoldReason: this model never gives a pass by itself, whatever evidence is collected. "
+                              "Say its reasonMessage, and do not say that passes open later.",
         "inspection_image": "Get a server-only handle for an inspected photo and optional overlay.",
-        "review_region": "Use the requested photo's regionDecisions index and evidenceHash to record the human's explicit region decision after approval. A confirmed region is that person's defect opinion on the photo, so a passed photo waits for a check; dismissing a region does not decide the photo.",
-        "review_inspection": "Record the human's explicit photo decision after approval. Use the photo's decisionRevision and the run's policyRevision together. Never infer a pass.",
-        "undo_inspection": "Revert a specified inspection photo's human decision after approval. Use its decisionRevision and the run's policyRevision together. On someone else's decision it is recorded as a disagreement, not an undo, and the photo waits for review; say so.",
+        "review_region": "Use the requested photo's regionDecisions index and evidenceHash to record the human's explicit region decision after approval. A confirmed region is that person's defect opinion on the photo, so a passed photo waits for a check; dismissing a region does not decide the photo. Where this would let another photo or line record count as passed, the run ends with a link instead: a person does it on the page. Say so and do not try another tool for it.",
+        "review_inspection": "Record the human's explicit reject, or the class in a sorting project, after approval. Use the photo's decisionRevision and the run's policyRevision together. A pass (OK) is never recorded here: a person confirms it on the review screen, looking at the photo, and calling this with OK ends the run with a link to the photo. Do not promise a pass. A photo that could not be processed is closed there too, with a reason the person types: leave closureReason out.",
+        "undo_inspection": "Revert a specified inspection photo's human decision after approval. Use its decisionRevision and the run's policyRevision together. It takes back only what the user said: their decision, their agreement as the second person (the first decision stays and waits for a second person again; the result has tookBack \"agreement\") or their own opinion in a disagreement (tookBack \"opinion\"). On someone else's decision it is recorded as a disagreement, not an undo, and the photo waits for review; say so. records (undo or disagreement) is what the request is to record. Leave it out: the approved card's word is sent. Where this would let another photo or line record count as passed, the run ends with a link instead: a person does it on the page. Say so and do not try another tool for it.",
         "copy_inspection": "Copy inspected photos by verdict to the approved registered output folder.",
         "operation_day": "Read today's inspection date on the server and its inclusive start and exclusive end in UTC.",
         "decision_summary": "Count production verdicts and direct confirmations. For today use start and end from operation_day. Trials are separate.",
@@ -182,14 +189,14 @@ AREAS = {
     "review": {
         "review_queue": "List personal review items, optionally by kind. Use summary for the first available item and full counts per group. A visible focus ID selects its group representative. Always match the returned ID before acting. Only managers and administrators can include other claims or restrict the list to claimed items.",
         "get_field_settings": "Read the audit sample floor and the good-only model starting mode.",
-        "field_settings": "Change the sample floor and unverified-pass mode after manager approval.",
-        "confirm_line": "Record or revert the human reviewer's explicit line verdict at the specified revision after approval.",
+        "field_settings": "After manager approval, raise the sample floor or shorten its deadline. A lower floor or a longer deadline makes a pass easier: a person sets it on the settings page, and calling this then ends the run with a link.",
+        "confirm_line": "Record the human reviewer's explicit line reject, or revert their verdict, at the specified revision after approval. A pass (OK) is never recorded here: a person confirms it on the line review screen, and calling this with OK ends the run with a link to the record. Do not promise a pass. Where this would let another photo or line record count as passed, the run ends with a link instead: a person does it on the page. Say so and do not try another tool for it.",
         "get_review_settings": "Read whether the two-person check is on (secondCheckPercent 100: every person's pass waits for a second person who agrees) or off (0).",
-        "review_settings": "After approval, turn the two-person check on (secondCheckPercent 100) or off (0). No other value is accepted. Turning it off makes a pass that waited one person's final pass; it is recorded as the manager's act.",
-        "flag_expert": "Flag one photo for expert review with a reason after approval.",
+        "review_settings": "After approval, turn the two-person check on (secondCheckPercent 100; no other value than 0 or 100 is accepted), hide the first person's opinion (secondCheckBlind true) or end passes by checking the part itself (partCheckAllowed false). The other direction of each makes a pass easier: a person sets it on the settings page, and calling this then ends the run with a link.",
+        "flag_expert": "Never recorded here: the person types the question for the expert beside the photo. Calling this with the photoId ends the run with a link to the photo. Do not promise a request.",
         "disagreements": "List second-review disagreements and their item IDs.",
-        "review_action": "After approval, claim or release an item, or resolve an expert question. A second person’s agree, disagree or decide is refused here: it is given on the two-person check screen, looking at the photo. For releases use expectedClaim \"mine\". For a manager's approved handoff or release of someone else's claim send the displayed claimedBy and claimedAt together in expectedClaim. Never act as a second person for the first reviewer.",
-        "ask_label_confirmation": "Ask a different person to confirm a label change, with the user's reason, after approval. The label does not change until someone else confirms it. This is the only way to turn a defect that a model missed into a good photo. For boxes and masks propose no_defect or revise.",
+        "review_action": "After approval, claim or release an item, or resolve an expert question. A second person’s agree, disagree or decide is refused here: it is given on the two-person check screen, looking at the photo. Give no note: a person writes one on the page. For releases use expectedClaim \"mine\". For a manager's approved handoff or release of someone else's claim send the displayed claimedBy and claimedAt together in expectedClaim. Never act as a second person for the first reviewer.",
+        "ask_label_confirmation": "Never recorded here: the person types the reason on the page, for a different person who confirms the label change or not. Calling this ends the run with a link to the page, or says why these photos cannot be asked about. For boxes and masks propose no_defect or revise. Do not promise a request.",
         "list_label_requests": "List label confirmation requests with their state: open, confirmed, kept, withdrawn or outdated. Only a person can confirm one, on screen.",
         "label_queue": "Rank photos for labelling given a model and optional comparison model.",
         "label_quality": "Summarise blind second-label agreement per defect class, rejection reasons and each labeller's workload.",
@@ -221,10 +228,10 @@ AREAS = {
         ),
         "search_decisions": "Find decision records by part number, photo name, defect type or verdict, newest first. "
                             "verdict is the current one; recordedVerdict is history.",
-        "drift_thresholds": "Read drift_report first. After approval, send thresholds.revision and only the changed alert limits.",
-        "send_candidate": "Send the photo for one field decision ID into the project's candidate queue after approval.",
+        "drift_thresholds": "Read drift_report first. After approval, send thresholds.revision and only the changed alert limits. Only lower limits are saved here: a person raises them on the drift page, and calling this with a higher one ends the run with a link.",
+        "send_candidate": "Send the photo for one field decision ID into the project's candidate queue after approval. Give the decisionRevision read with that decision.",
         "field_summary": "Read the counts of field candidates and whether retraining is suggested.",
-        "freeze_holdout": "Freeze the specified field decision IDs as a holdout after approval.",
+        "freeze_holdout": "Freeze the specified field decision IDs as a holdout after approval. Give decisionRevisions: the revision read with each decision, by its ID.",
         "compare_field": "Compare a candidate model to the active model on the frozen field holdout after approval.",
     },
     "administration": {
@@ -232,7 +239,8 @@ AREAS = {
         "set_access": ("Change only explicitly requested project access using the exact losingAccess IDs from "
                        "project_access. The user must name the sharing scope and any new team default role."),
         "assign_role": ("Set or clear a project role after approval using a user ID from project_access. "
-                        "The user must specify both the account and the role or removal. Ask if unsure."),
+                        "The user must specify both the account and the role or removal. Ask if unsure. The project's owner "
+                        "gets no individual role: calling this for the owner ends the run with a link."),
         "configure": "Replace or clear a configured webhook URL after approval. First-time signing key setup takes place in the admin screen.",
         "get_gpu_settings": "Read the server GPU allowlist and concurrency limits.",
         "set_gpu_settings": "Change the server GPU allowlist and concurrency limits after administrator approval.",
@@ -245,7 +253,7 @@ AREAS = {
         "set_retention": "Change the project's automatic retention policy after administrator approval.",
         "inspection_archive_status": "Read whether an inspection is archived.",
         "archive_inspection": "Archive or restore a completed inspection after administrator approval.",
-        "delete_inspection": "Delete a previously archived inspection after administrator approval.",
+        "delete_inspection": "Delete a previously archived inspection after administrator approval. Where this would let another photo or line record count as passed, the run ends with a link instead: a person does it on the page. Say so and do not try another tool for it.",
         "list_inference_keys": "List line key records without reading secret key values.",
         "revoke_inference_key": "Revoke a line key after approval by a user with project management permission. Use the full public key ID, never the secret.",
         "webhook_state": "Read webhook configuration and delivery status without exposing destinations or secrets.",

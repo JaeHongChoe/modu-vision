@@ -62,7 +62,17 @@ def test_every_write_binds_each_displayed_value_to_the_dispatched_payload(server
     entries = catalogue(app.openapi())
     tools = {k: e for k, e in entries.items() if e["approval"]}
     assert tools.keys() == APPROVAL_FIELDS.keys()
-    assert set(approval_values._PRECONDITIONS) <= tools.keys()
+    # These routes have no assistant card. They remain direct even with a concurrency guard.
+    direct = {
+        "update_user": {"body.expected_display_name"},
+        "set_upgrade_reference": {"body.expectedRunId"},
+        "set_copy_retention": {"body.expectedDays", "body.expectedDaysSource"},
+        "set_backup_keep": {"body.expectedCount", "body.expectedCountSource"},
+        "resume_inference_key": {"expectedError"},
+        "confirm_output_folder": {"expectedDirectory"},
+    }
+    assert not direct.keys() & tools.keys()
+    assert {k: v for k, v in approval_values._PRECONDITIONS.items() if k not in tools} == direct
     for tool, entry in tools.items():
         schema = entry["schema"]
         args = fill(schema)

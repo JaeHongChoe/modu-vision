@@ -11,6 +11,7 @@ import {
   reservedMaskName,
   rowsFromPreview,
   sameOptions,
+  shortLabel,
   visibleSpelling,
 } from './exchange';
 
@@ -189,4 +190,10 @@ it('검출·분할 폴더에 이름표가 있으면 형식을 제안하고 일�
   expect(labelFormatHint('segmentation', files('a.tiff', '안내.txt', '.hidden.json'))).toBeNull();
   expect(labelFormatHint('goodbad', paired)).toBeNull();
   expect(labelFormatHint('anomaly', paired)).toBeNull();
+});
+
+it('열일곱 글자까지는 이름을 다 보이고, 더 긴 이름은 뒤쪽도 남긴다', () => {
+  expect(shortLabel('보호판 표면에 남은 푸른 얼룩', [])).toBe('보호판 표면에 남은 푸른 얼룩');
+  expect(shortLabel('가'.repeat(17), [])).toBe('가'.repeat(17));
+  expect(shortLabel('보호판 왼쪽 표면에 남은 푸른 얼룩', [])).toBe('보호판 왼쪽 표…푸른 얼룩');
 });

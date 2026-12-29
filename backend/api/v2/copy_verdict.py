@@ -57,7 +57,7 @@ def copy_verdict(label, item, facts, now):
         return label, None
     reason = (pass_stops.UNREADABLE if now.state is None   # what cannot be asked is not "nothing in the way"
               else pass_stops.UNMATCHED if item["id"] in now.unread
-              else now.stops.photo(now.recipe, item, facts, now.run, waiting=item["id"] in now.waiting))
+              else now.stops.photo(now.recipe, item, facts, now.run, waiting=item["id"] in now.waiting, unread=False))
     if reason is None and now.restored(item["id"]):
         reason = restored_passes.HELD
     return pass_stops.current(label, reason), reason

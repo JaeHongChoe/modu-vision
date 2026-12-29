@@ -350,8 +350,8 @@ def test_evidence_chart_keeps_the_actual_minimum_after_it_is_met():
 
 @pytest.mark.parametrize(("task", "expected"), [
     ("classification", ("양품 확신도 100% 이상", "불량 확신도 60% 이상")),
-    ("detection", ("박스", "40% 미만", "60% 이상")),
-    ("segmentation", ("영역", "40% 미만", "60% 이상")),
+    ("detection", ("박스", "40% 미만", "60% 이상", "그 사이는 재검")),
+    ("segmentation", ("영역", "40% 미만", "60% 이상", "그 사이는 재검")),
 ])
 def test_signed_and_detailed_policy_use_named_cutoffs_and_units(task, expected):
     from backend.api.v2.report_tables import policy_rows

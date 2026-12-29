@@ -8,6 +8,31 @@ from .write_preview import KINDS, METHODS
 
 
 FIELDS = {
+    "expectedReviewCount": "확인한 남은 재검 수",
+    "expected_display_name": "확인한 표시 이름",
+    "expectedRunId": "확인한 기준 검사 번호",
+    "expectedDaysSource": "확인한 보관 설정 출처",
+    "expectedDays": "확인한 보관 일수",
+    "expectedCountSource": "확인한 보관 설정 출처",
+    "expectedCount": "확인한 보관 개수",
+    "expectedError": "확인한 오류 번호",
+    "expectedStop": "확인한 중지 번호",
+    "folderMark": "확인한 등록 폴더", "copyToMark": "확인한 복사 폴더 등록 정보",
+    "expectedDirectory": "확인한 복사 폴더",
+    "expectedPhotos": "확인한 사진 수",
+    "expectedModels": "확인한 학습 모델 수",
+    "expectedHolds": "확인한 합격 보류 건수",
+    "expectedVersion": "확인한 정의서 판",
+    "expectedName": "기존 이름",
+    "expectedNote": "기존 메모",
+    "expectedPixels": "기존 최소 불량 크기",
+    "expectedRecipe": "기존 전처리",
+    "expectedDirectionEnabled": "기존 방향 설정",
+    "expectedVariant": "기존 검사 유형",
+    "expectedAgreementThreshold": "기존 라벨 일치 기준",
+    "expectedNormal": "대상 이름표의 기존 양품 지정",
+    "expectedNormalLabel": "기존 양품 이름표",
+    "revisions": "선택한 사진별 수정 번호",
     "project_id": "프로젝트 번호", "photo_id": "사진 번호", "photoId": "사진 번호", "model_id": "모델 번호",
     "modelId": "모델 번호", "job_id": "작업 번호", "jobId": "작업 번호", "snapshot_id": "스냅샷 번호",
     "decision_id": "결정 번호", "decisionId": "결정 번호", "decisionIds": "결정 번호", "kid": "라인 키 번호",
@@ -35,7 +60,7 @@ FIELDS = {
     "leaveOutFaulty": "읽을 수 없는 이름표 파일 빼기",
     "selection": "선택 범위", "filter": "검색 조건", "selectionRevision": "선택 번호", "prepareUndo": "되돌리기 준비",
     "undoRevision": "되돌릴 묶음 번호", "q": "검색어", "batch": "가져온 묶음", "labelState": "이름표 상태",
-    "reviewer": "검토자", "checker": "확인자", "assignee": "담당자", "person": "담당자", "unassigned": "담당자 없음",
+    "reviewer": "검토자", "checker": "확인자", "leftOut": "독립 시험 불량으로 세지 않은 사진의 모델 번호", "assignee": "담당자", "person": "담당자", "unassigned": "담당자 없음",
     "snapshot": "스냅샷", "snapshotScope": "스냅샷 비교 범위", "missing": "없는 정보", "untagged": "태그 없음",
     "tags": "태그", "addTags": "더할 태그", "removeTags": "지울 태그", "lot": "LOT", "camera": "카메라",
     "taken": "촬영 시각", "takenFrom": "촬영 시작", "takenTo": "촬영 종료", "addedFrom": "등록 시작", "addedTo": "등록 종료",
@@ -49,6 +74,7 @@ FIELDS = {
     "budget": "제안 수 한도", "activeMs": "작업 시간", "certainty": "검수 순서", "proposalId": "제안 번호",
     "operationId": "처리 번호", "photoVersion": "사진 버전", "referencePhotoId": "참조 사진 번호",
     "detector": "글자 줄 검출", "recognizer": "글자 인식", "enhanced": "영상 보정", "automatic": "매 사진에서 영역 자동 검출",
+    "answerRegionIds": "정답별 영역 번호", "checkAnswers": "이전 정답 확인 필요",
     "transcriptModelId": "확정 전사를 가져올 리더 번호", "calibration": "정답 사진", "regions": "영역", "draft": "초안",
     "rule": "판독 규칙", "pattern": "형식", "expected": "기대값", "checksum": "숫자 검증값",
     "allowed": "허용 문자", "texts": "문자", "length": "글자 수", "boxes": "박스", "box": "박스",
@@ -59,6 +85,7 @@ FIELDS = {
     "recipe": "전처리 설정", "method": "처리 방법", "scale": "배율", "strength": "강도", "sigma": "흐림 폭",
     "regularization": "정규화", "clipLimit": "대비 한도", "gamma": "감마", "referenceGrid": "기준 격자",
     "positive": "포함할 점", "negative": "제외할 점", "refine": "다듬기", "refineClass": "다듬을 종류",
+    "waitingChecks": "두 사람 확인을 기다리는 판정",
     "tile": "타일 사용", "seeds": "기준 표시", "target": "적용 대상", "falsePerPhoto": "사진당 잘못된 제안 수",
     "options": "설정", "synthesis": "불량 합성", "seed": "무작위 시작값", "confirmations": "확인한 제한", "roi": "관심 영역", "donorId": "참조 사진 번호",
     "donorClass": "참조 불량 종류", "targetClass": "적용할 불량 종류", "realFraction": "실제 사진 비율",
@@ -75,6 +102,7 @@ CHOICES = {
     **{key: label for key, (label, _) in {**TASKS, **VARIANTS, **ROLES}.items()},
     "manager": "담당자", "assigned": "지정한 사람만", "keep": "유지", "set": "지정", "clear": "지우기",
     "OK": "합격", "NG": "불합격", "confirm": "확정", "dismiss": "해제", "agree": "동의", "disagree": "의견 다름",
+    "decide": "두 번째 판정 기록",
     "claim": "맡기", "release": "맡기 해제", "takeover": "인계받기", "resolve": "해결", "add": "추가",
     "accept": "수락", "edit_accept": "수정 후 수락", "reject": "거절", "certainty": "확신도",
     "shown": "표시", "pause": "일시 정지", "resume": "다시 시작", "settled": "파일 크기 확인", "marker": "완료 표시",
@@ -114,6 +142,8 @@ def display(field, value, schema):
             return "팀 전체"
         if field == "action" and "edit_accept" in schema.get("enum", ()):
             return PRELABEL_ACTIONS.get(value, value)
+        if field == "verdict" and value in ("OK", "NG"):
+            return CHOICES[value]   # a verdict of a part; a sorting class called "NG" is a decision, not a verdict
         if field == "certainty":
             return PRELABEL_ORDER.get(value, value)
         if field == "variant" or schema.get("enum"):

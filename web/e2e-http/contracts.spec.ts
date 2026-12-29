@@ -18,7 +18,7 @@ import {
 
 /**
  * 진짜 백엔드로 걷는 새 계약: 서버가 알리는 샘플 프로젝트로 학습부터 결과까지, 학습 중에 이름표를 고치고
- * 그 장수가 다음 학습부터 반영된다는 안내, 사용 중인 모델의 기록 한 줄과 현재 이름표로 다시 평가, 두 모델 비교의 상태.
+ * 그 장수가 다음 학습부터 반영된다는 안내, 사용 중인 모델의 기록 한 줄과 현재 기준으로 다시 평가, 두 모델 비교의 상태.
  * 학습은 제품 기본(GetiTune, CPU)이다. 사진은 모두 시험이 만든 합성 PNG다.
  */
 
@@ -113,7 +113,7 @@ test('샘플로 시작: 서버가 알리면 첫 화면에 보이고, 이 서버�
   expect(errors).toEqual([]);
 });
 
-test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 현재 이름표로 다시 평가를 본다', async ({
+test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 현재 기준으로 다시 평가를 본다', async ({
   page,
 }) => {
   test.setTimeout(1_500_000);
@@ -181,7 +181,7 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
   );
   await expect(page.getByRole('heading', { name: /학습 당시 이름표 · 오판정 사진/ })).toBeVisible();
   await bar.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await bar.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+  await bar.getByRole('button', { name: '현재 기준으로 다시 평가' }).click();
   await expect(bar.getByText('다시 평가했습니다.')).toBeVisible({ timeout: 120_000 });
   const history = bar.locator('details.record-history');
   await expect(history.locator('summary')).toContainText('다시 평가한 기록 1건');
@@ -329,7 +329,7 @@ test('종류 분류에서 다시 평가한 오분류 사진은 그 기록의 원
   const result = page.waitForResponse(
     (r) => r.url().includes(path + '/evaluations') && r.request().method() === 'POST',
   );
-  await page.locator('.usebar').getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+  await page.locator('.usebar').getByRole('button', { name: '현재 기준으로 다시 평가' }).click();
   const evaluation = (await (await result).json()) as ManifestEvaluation;
   const answers = await photos();
   const wrong = evaluation.metrics!.photos!.filter(

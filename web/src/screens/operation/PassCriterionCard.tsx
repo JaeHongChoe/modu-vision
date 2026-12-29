@@ -10,6 +10,7 @@ import { useApi, type Project } from '../../api';
 import type { OperatingModel } from '../../messages.designated';
 import type { OverviewPassCriterion as PassCriterion } from '../../api/generated';
 import { Button } from '../../components/Button';
+import { LeftOutPhotos } from '../../components/LeftOutPhotos';
 import { Card } from '../../components/Card';
 import { missCounts } from '../../messages';
 import { overview as M } from '../../messages.operation';
@@ -202,6 +203,11 @@ export function PassCriterionCard({
           task={project.task}
           stopped={stopped}
         />
+      )}
+      {!modelPending && !!criterion.facts?.leftOut && (
+        <p className="small">
+          <LeftOutPhotos projectId={project.id} modelId={modelId} count={criterion.facts.leftOut} />
+        </p>
       )}
       {!modelPending && (
         <>

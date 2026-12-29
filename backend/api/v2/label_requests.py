@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
-from . import access, detection, label_quality, legacy_inputs, missed_evidence, model_manifests, photo_pages, review_claims, routes, store, stored_results
+from . import access, detection, label_quality, later_results, legacy_inputs, missed_evidence, model_manifests, photo_pages, review_claims, routes, store, stored_results
 from .errors import ApiV2Error, not_found
 from .paging import Limit, Offset
 
@@ -181,10 +181,67 @@ def missed_in_evaluations(project, state, ids, db=None):
     """Photos among ``ids`` whose picture has an open record of a defect a model would have passed.
 
     Matched by picture content, so another label, another photo number or a new class role does not hide the miss.
+    A miss that a person found by correcting the label since the evaluation counts like a recorded one (``found_misses``).
     """
     evidence = missed_evidence.load(project, state, db)
     found = {pid: evidence.of(pid, state["photos"].get(pid)) for pid in ids}
-    return {pid: dict(modelId=record.last["model"], truth=record.evaluated_label) for pid, record in found.items() if record}
+    missed = {pid: dict(modelId=record.last["model"], truth=record.evaluated_label) for pid, record in found.items() if record}
+    since = found_misses(project, state, {pid: state["photos"][pid] for pid in ids
+                                          if pid not in missed and pid in state["photos"]})
+    return missed | {pid: dict(modelId=model_id, truth=state["photos"][pid].get("label")) for pid, model_id in since.items()}
+
+
+def _goodness(project, state):
+    """``is_good`` for many photos of one save. For a class it reads every label of the project, so each is asked once."""
+    if project["task"] != "classification":
+        return lambda photo: is_good(project, state, photo)
+    known = {}
+
+    def good(photo):
+        key = photo.get("label"), bool(photo.get(missed_evidence.FLAG))
+        if key not in known:
+            known[key] = is_good(project, state, photo)
+        return known[key]
+    return good
+
+
+def found_misses(project, state, photos):
+    """The defects among ``photos`` that no record holds as a miss, although a model called them good: the label was
+    corrected after the evaluation or the comparison (``later_results.found_misses``). ``{photo id: model id}``."""
+    is_good_now = _goodness(project, state)
+    defects = {pid: photo for pid, photo in photos.items() if missed_evidence.confirmed(project, photo)
+               and not photo.get(missed_evidence.FLAG) and not is_good_now(photo)}
+    return later_results.found_misses(project, state, defects) if defects else {}
+
+
+def keep_found_misses(project, state, ids, into=None):
+    """Call before one person takes the label off these photos, or the photos out of the project: a miss that only their
+    label shows goes into the record of misses, so the way back to good still needs two people.
+    ``into``: the state that is saved, where ``state`` shows the photo as it was before the save."""
+    photos = {pid: state["photos"][pid] for pid in ids}
+    if not any(job.get("evaluations") or job.get("comparisonScores") for job in state["jobs"].values()):
+        return
+    # What the record has already is asked first: it is quick, and few defects are left for the results of every model.
+    evidence = missed_evidence.load(project, state)
+    if found := found_misses(project, state, {pid: photo for pid, photo in photos.items() if not evidence.of(pid, photo)}):
+        missed_evidence.keep_found(project, state if into is None else into, photos, found)
+
+
+SLIP_SECONDS = 600
+
+
+def _slips(project, state, before, after, user):
+    """The photos whose defect label ``user`` gave by a slip of the hand and takes back now: it is their own last word on the
+    photo, at most ten minutes old, and the label they give is the one the photo had before. Marks do not say what was there
+    before them: there the person and the time are enough. Asked only for a miss that no record holds."""
+    now = time.time()
+    own = {pid for pid in after if user and before[pid].get("reviewedBy") == user
+           and type(before[pid].get("reviewedAt")) in (int, float) and 0 <= now - before[pid]["reviewedAt"] <= SLIP_SECONDS}
+    if not own or project["task"] not in ("classification", "anomaly"):
+        return own
+    from .label_undo import replaced
+    earlier = replaced(project, state, {pid: before[pid].get("revision", 0) for pid in own}, user)
+    return {pid for pid in own if pid in earlier and earlier[pid] == after[pid].get("label")}
 
 
 def confirmation_required(ids, moved=False):
@@ -202,12 +259,13 @@ def refuse_unread(project):
                          "바꿀 수 없습니다. 잠시 뒤 다시 시도하십시오.")
 
 
-def refuse_missed_to_good(project, state, before, after, db=None):
+def refuse_missed_to_good(project, state, before, after, db=None, *, user=None):
     """Refuse a direct save after which the label no longer shows a recorded miss: a good photo, or marks that leave
     the recorded place. ``before`` and ``after`` map photo ids to records.
 
     A finished label that already said something else stays editable; evaluations use the record in any case. While
     marks are being corrected for an open request they may move, because they count only after it is confirmed.
+    ``user``: who saves. They take back their own slip of the hand alone (``_slips``).
     """
     if missed_evidence.reading(project):
         good = {label for label in {photo.get("label") for photo in (*before.values(), *after.values())}
@@ -216,9 +274,11 @@ def refuse_missed_to_good(project, state, before, after, db=None):
             refuse_unread(project)
     # What is still being read is a miss under today's good label: no other label takes such a photo out of the defects.
     evidence = missed_evidence.load(project, state, db, stored=missed_evidence.reading(project))
-    good, moved = [], []
+    good, moved, unrecorded, is_good_now = [], [], {}, _goodness(project, state)
     for pid, photo in after.items():
         record = evidence.of(pid, before[pid])
+        if record is None and missed_evidence.confirmed(project, photo) and is_good_now(photo):
+            unrecorded[pid] = before[pid]
         if (record is None or not missed_evidence.confirmed(project, photo)
                 or missed_evidence.shows_defect(project, state, record, photo)):
             continue
@@ -230,6 +290,9 @@ def refuse_missed_to_good(project, state, before, after, db=None):
             good.append(pid)
         elif not correcting:
             moved.append(pid)
+    if unrecorded:
+        slips = _slips(project, state, unrecorded, {pid: after[pid] for pid in unrecorded}, user)
+        good.extend(found_misses(project, state, {pid: photo for pid, photo in unrecorded.items() if pid not in slips}))
     if good or moved:
         raise confirmation_required(good or moved, moved=not good)
 
@@ -269,10 +332,12 @@ def follow(state, records, renamed=()):
             record["proposal"] = dict(record["proposal"], label=renamed[1])
 
 
-def refuse_label(project, state, ids, label):
+def refuse_label(project, state, ids, label, user=None):
+    if not label:
+        keep_found_misses(project, state, ids)
     if label and project["task"] in ("classification", "anomaly"):
         refuse_missed_to_good(project, state, {pid: state["photos"][pid] for pid in ids},
-                              {pid: dict(state["photos"][pid], label=label) for pid in ids})
+                              {pid: dict(state["photos"][pid], label=label) for pid in ids}, user=user)
 
 
 def refuse_good_class(project, state, label, confirmed=None):
@@ -294,7 +359,8 @@ def refuse_good_class(project, state, label, confirmed=None):
     chosen = {pid: photo for pid, photo in photos.items() if store.same_label(photo.get("label") or "", label)}
     asked = sorted({record["photoId"] for record in standing(state, photos)} & chosen.keys())
     evidence = missed_evidence.load(project, state)
-    missed = sorted(pid for pid, photo in chosen.items() if evidence.of(pid, photo))
+    since = found_misses(project, state, {pid: photo for pid, photo in chosen.items() if not evidence.of(pid, photo)})
+    missed = sorted(pid for pid, photo in chosen.items() if pid in since or evidence.of(pid, photo))
     if asked or missed and confirmed != len(missed):
         kinds = [f"이름표 확인 요청이 열린 사진 {len(asked)}장"] * bool(asked) + [
             f"모델이 찾지 못한 불량으로 남은 사진 {len(missed)}장"] * bool(missed)
@@ -302,6 +368,7 @@ def refuse_good_class(project, state, label, confirmed=None):
                 "양품 이름표로 지정해도 이 사진들은 확정할 때까지 불량으로 셉니다. 사진 수를 확인한 뒤 지정하십시오.")
         raise ApiV2Error(409, "good_label_waiting", f"‘{label}’ 이름표에 {', '.join(kinds)}이 있습니다. {rest}",
                          details={"openRequests": len(asked), "unsettledMisses": len(missed)})
+    missed_evidence.keep_found(project, state, photos, since)
     return missed
 
 

@@ -216,9 +216,13 @@ def answers_about(state, run, pid):
     return _by_photo(state).get(run, {}).get(str(pid), ())
 
 
+HELD_PASSES = "heldPasses"   # never stored: what a reader adds to the settings it holds (``carried.with_held``)
+
+
 def answered_photos(state):
-    """The identifiers of the inspected photos about which a second person's answer is kept, whatever it says."""
-    return sorted(f"{run}-{pid}" for run, photos in _by_photo(state).items() for pid in photos)
+    """The identifiers of the inspected photos about which a second person's answer is kept, whatever it says, and of those
+    that wait for the author of a reject where the reader has asked for them (``carried.with_held``)."""
+    return sorted({f"{run}-{pid}" for run, photos in _by_photo(state).items() for pid in photos} | (state or {}).get(HELD_PASSES, frozenset()))
 
 
 def answered_against(state, run, pid):
@@ -288,7 +292,8 @@ def basis_of(opinion):
     """Whether the first person's name and opinion were displayed to the account that gave this second opinion, as it
     was stored with it: ``hidden`` (not displayed), ``readable`` (displayed, or the server cannot say that they were
     not) or ``unknown`` for an opinion of a version that did not store it. It says nothing of what the person knew."""
-    return {True: "hidden", False: "readable"}.get(opinion.get("firstOpinionHidden"), "unknown")
+    kept = opinion.get("firstOpinionHidden")
+    return "hidden" if kept is True else "readable" if kept is False else "unknown"   # a damaged one says nothing
 
 
 BASIS_LABELS = {"hidden": "표시하지 않음", "readable": "표시했거나 확인할 수 없음", "unknown": "기록 없음"}

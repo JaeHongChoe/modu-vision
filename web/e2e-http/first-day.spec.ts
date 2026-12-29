@@ -530,13 +530,14 @@ test('기본 학습은 지금 비교할 모든 후보의 기록이 있을 때만
   // 끝난 학습이 없으면 시간을 말하지 않는다
   const fresh = await goodbadProject({ OK: 8, NG: 8 }, ' (후보 시간)');
   expect(await (await open(fresh, 16)).json()).toMatchObject({ estimatedSeconds: null });
-  await expect(recap).not.toContainText('예상 시간');
+  await expect(recap).not.toContainText('예상 시간 · 후보');
+  await expect(recap).toContainText('처음 하는 조건이라 예상 시간을 알 수 없습니다.');
   await capture(page, '8-no-evidence');
 
   // 첫 후보만 기록이 있으면 일부만 더한 시간을 말하지 않는다
   await fixture('automatic_training_fixture', '--first-only');
   expect(await (await open(fresh, 16)).json()).toMatchObject({ estimatedSeconds: null });
-  await expect(recap).not.toContainText('예상 시간');
+  await expect(recap).not.toContainText('예상 시간 · 후보');
 
   // 두 후보의 기록(35초와 12분 34초)을 더한다. 빨리 끝나는 첫 후보의 시간만 보이지 않는다.
   const { project: id } = JSON.parse(await fixture('automatic_training_fixture')) as {
@@ -545,7 +546,7 @@ test('기본 학습은 지금 비교할 모든 후보의 기록이 있을 때만
   await open(id, 16);
   await expect(recap).toContainText('예상 시간 · 후보 2개 전체');
   await expect(recap).toContainText('사진 수·사진 크기·속도·장치');
-  await expect(recap.locator('b').last()).toHaveText('약 13분');
+  await expect(recap.locator('b').last()).toHaveText('13분 9초');
   await capture(page, '8-last-automatic');
   await page.setViewportSize({ width: 390, height: 844 });
   await capture(page, '8-last-automatic-narrow');
@@ -561,7 +562,7 @@ test('기본 학습은 지금 비교할 모든 후보의 기록이 있을 때만
   for (const speed of ['빠르게', '꼼꼼하게']) {
     await page.getByRole('radio', { name: speed }).check({ force: true });
     await expect(recap).toContainText('16장');
-    await expect(recap).not.toContainText('예상 시간');
+    await expect(recap).not.toContainText('예상 시간 · 후보');
   }
 
   // 예상 시간을 읽지 못해도 학습은 시작할 수 있다
@@ -570,7 +571,7 @@ test('기본 학습은 지금 비교할 모든 후보의 기록이 있을 때만
     route.fulfill({ status: 500, json: { code: 'internal', message: '오류' } }),
   );
   await open(id, 16);
-  await expect(recap).not.toContainText('예상 시간');
+  await expect(recap).not.toContainText('예상 시간 · 후보');
   await expect(
     page
       .locator('#main')
@@ -582,7 +583,7 @@ test('기본 학습은 지금 비교할 모든 후보의 기록이 있을 때만
   // 사진 수가 달라지면 같은 조건이 아니다
   await upload(id, [{ name: 'more.png', path: 'NG/more.png', buffer: partImage(1900, true) }]);
   await open(id, 17);
-  await expect(recap).not.toContainText('예상 시간');
+  await expect(recap).not.toContainText('예상 시간 · 후보');
 });
 
 test('많은 사진을 옮긴 뒤에도 되돌리기와 양품 질문이 함께 보인다', async ({ page }) => {

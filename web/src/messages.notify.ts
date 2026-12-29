@@ -1,5 +1,5 @@
 /**
- * 메일 알림과 사내 계정 로그인(OIDC)의 문구. 어조와 용어는 messages.ts의 용어집을 따른다.
+ * 메일 통보와 사내 계정 로그인(OIDC)의 문구. 어조와 용어는 messages.ts의 용어집을 따른다.
  * 운영 알림의 이름은 messages.operation.ts의 deliveryFailures.types와 같게 쓴다.
  */
 import type { MailAttempt } from './api/alertMail';
@@ -166,7 +166,7 @@ export const mail = {
       rejected: '중계 서버가 메일을 거절했습니다',
       not_configured: '메일 중계 서버가 설정되지 않았습니다',
       recipients_unreadable:
-        '저장된 받을 주소를 읽을 수 없습니다. 메일 알림에서 주소를 다시 저장하십시오',
+        '저장된 받을 주소를 읽을 수 없습니다. 통보(메일)에서 주소를 다시 저장하십시오',
       notice_unreadable:
         '저장된 메일을 읽을 수 없어 대기열에서 뺐습니다. 운영 현황에서 확인하십시오',
       route_changed: '받을 주소가 바뀌어 시험 메일을 보내지 않았습니다. 현재 주소를 확인하십시오',
@@ -174,22 +174,22 @@ export const mail = {
     return `실패: ${reason[error ?? ''] ?? '보내지 못했습니다'}${code}`;
   },
   failures: {
-    loading: '메일 알림 전송 실패 여부를 확인하는 중입니다.',
-    unavailable: '메일 알림 전송 실패 여부를 확인하지 못했습니다.',
-    title: '메일 알림 전송 실패',
-    retried: '메일 알림 전송 실패 후 재전송',
-    retrying: '메일 알림 재전송 대기',
-    blocked: '메일 알림 전송 불가',
+    loading: '메일 통보 전송 실패 여부를 확인하는 중입니다.',
+    unavailable: '메일 통보 전송 실패 여부를 확인하지 못했습니다.',
+    title: '메일 통보 전송 실패',
+    retried: '메일 통보 전송 실패 후 재전송',
+    retrying: '메일 통보 재전송 대기',
+    blocked: '메일 통보 전송 불가',
     relay:
       '메일 중계 서버 설정을 확인할 수 없어 전송할 수 없습니다. 설치 관리자에게 설정 복구를 요청하십시오.',
-    recipients: '메일 알림이 꺼져 있습니다. 전송하려면 먼저 받을 주소를 저장하십시오.',
-    disabled: '메일 알림이 꺼져 있습니다. 서버 관리자에게 받을 주소 등록을 요청하십시오.',
+    recipients: '메일 통보가 꺼져 있습니다. 전송하려면 먼저 받을 주소를 저장하십시오.',
+    disabled: '메일 통보가 꺼져 있습니다. 서버 관리자에게 받을 주소 등록을 요청하십시오.',
     partial:
       '중계 서버가 일부 주소만 수락했습니다. 이미 수락한 주소에는 같은 전송 번호로 다시 보내지 않습니다.',
     lead: '메일 중계 서버와 받을 주소를 확인한 뒤 다시 보내십시오.',
     request: '관리자에게 전송 번호를 알려 메일을 다시 보내도록 요청하십시오.',
     settings: '메일 설정 확인',
-    unknown: '메일 알림',
+    unknown: '메일 통보',
     delivery: (id: number) => `메일 전송 번호 ${id}`,
     detail: (at: string, attempts: number, zone: string) =>
       `마지막 실패 (${zone}) ${at} · ${num(attempts)}회 시도`,

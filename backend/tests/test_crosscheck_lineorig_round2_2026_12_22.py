@@ -212,6 +212,7 @@ def test_remove_with_open_second_check(line):
     # An administrator's deletion is explicit (ruling on D-5). It is not silent: it says what goes with the project.
     from backend.api.v2 import project_removal
     assert project_removal.preview(line.project).counts() == dict(
+        photos=0, excluded=0, models=1, snapshots=0, trainingOriginals=0,
         inspections=0, decisions=2, pending=0, failed=0, secondChecks=1, undecided=1)
     response = line.api.delete(line.base)
     assert response.status_code == 200 and response.json()["complete"] and not path.exists()

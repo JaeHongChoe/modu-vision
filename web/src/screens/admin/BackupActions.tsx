@@ -8,6 +8,7 @@ import { formatEventTime, formatGiB } from '../../domain/format';
 import { ApiError } from '../../api';
 import { backups as B } from '../../messages.adminSetup';
 import { care as C, drill as D, keep as K, startBackup as S } from '../../messages.serverCare';
+import { afterConflict, editSetting, type SettingDraft } from './settingDraft';
 import { CareForm, wholeNumber } from './CareForm';
 
 /**
@@ -81,6 +82,7 @@ export function BackupActions() {
       )}
       <KeepCard
         setting={data.keep}
+        files={backups.isSuccess ? backups.data.files?.count : undefined}
         bytes={data.start.expectedBytes ?? null}
         upgrades={backups.data?.upgradeKeep}
       />
@@ -149,14 +151,17 @@ export function KeepCard({
   setting,
   bytes,
   upgrades,
+  files,
 }: {
+  files?: number | undefined;
   setting: BackupControls['keep'];
   bytes: number | null;
   upgrades?: number;
 }) {
-  const action = useBackupAction();
-  const [text, setText] = useState<string | null>(null);
-  const shown = text ?? (setting.count == null ? '' : String(setting.count));
+  const [draft, setDraft] = useState<SettingDraft>(null);
+  const action = useBackupAction((current) => setDraft((d) => afterConflict(d, current)));
+  const seen = { value: setting.count ?? null, source: setting.source };
+  const shown = draft?.text ?? (setting.count == null ? '' : String(setting.count));
   const count = wholeNumber(shown, 1, 9999);
   const changed = count !== null && (count !== setting.count || setting.source === 'environment');
   return (
@@ -195,20 +200,24 @@ export function KeepCard({
                   disabled: setting.environmentCount == null,
                   onSubmit: (password) =>
                     action.mutate(
-                      { kind: 'keep', password, count: null },
-                      { onSuccess: () => setText(null) },
+                      { kind: 'keep', password, seen, count: null },
+                      { onSuccess: () => setDraft(null) },
                     ),
                 }
               : undefined
           }
           onSubmit={(password) =>
-            action.mutate({ kind: 'keep', password, count }, { onSuccess: () => setText(null) })
+            action.mutate(
+              { kind: 'keep', password, seen: draft?.seen ?? seen, count },
+              { onSuccess: () => setDraft(null) },
+            )
           }
         >
           <div className="field">
             <label htmlFor="backup-keep-count">{K.label}</label>
             <input
               id="backup-keep-count"
+              disabled={action.isPending}
               className="input care-number"
               inputMode="numeric"
               autoComplete="off"
@@ -216,7 +225,7 @@ export function KeepCard({
               aria-invalid={count === null}
               onChange={(event) => {
                 action.reset();
-                setText(event.target.value);
+                setDraft(editSetting(draft, event.target.value, seen));
               }}
             />
           </div>
@@ -225,7 +234,7 @@ export function KeepCard({
             <p className="small muted">{K.size(count, formatGiB(bytes * count))}</p>
           )}
           {count !== null && setting.count != null && count < setting.count && (
-            <p className="prelabel-note warn">{K.fewer(setting.count, count)}</p>
+            <p className="prelabel-note warn">{K.fewer(files, count)}</p>
           )}
           {action.isSuccess && (
             <p className="small form-ok" role="status">

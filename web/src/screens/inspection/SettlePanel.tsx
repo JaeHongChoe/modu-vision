@@ -3,15 +3,17 @@ import { useQuery } from '@tanstack/react-query';
 import { ApiError, useApi, useUndoInspection } from '../../api';
 import type { InspectionRow, SettlementState } from '../../api/inspection';
 import type { QueueItem } from '../../api/projectAccess';
+import { inPanel } from '../../assistant/activity';
 import { Button } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { useToast } from '../../components/Toast';
 import { formatDateTime, formatTimeOfDay } from '../../domain/format';
 import { decisionWord } from '../../domain/inspection';
+import { shortcutKey } from '../../domain/reviewKeys';
 import type { SeenRecord } from '../../domain/seenRecord';
 import { inspection as M } from '../../messages';
 import { lowWindow as LW } from '../../messages.lowwindow';
-import { reviewFlow as RF } from '../../messages.review';
+import { lineReview as LR, reviewFlow as RF } from '../../messages.review';
 import { usePersonName } from '../TeamSession';
 import { ArmedNote } from './ArmedNote';
 import type { ConfirmToken } from './confirmGate';
@@ -68,14 +70,11 @@ function SettlementUndo({
   useEffect(() => {
     if (!fresh) return;
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target;
       if (
-        e.key.toLowerCase() !== 'z' ||
+        shortcutKey(e) !== 'z' ||
         e.altKey ||
         e.shiftKey ||
-        t instanceof HTMLInputElement ||
-        t instanceof HTMLTextAreaElement ||
-        t instanceof HTMLSelectElement ||
+        inPanel(e) ||
         document.querySelector('[role="alertdialog"], [role="dialog"]')
       )
         return;
@@ -185,6 +184,7 @@ export function SettlePanel({
   busy,
   error,
   asks,
+  noPhoto = false,
   onSettle,
 }: {
   /** 효력이 남아 있는 판정 (OK·NG) */
@@ -194,11 +194,14 @@ export function SettlePanel({
   busy: boolean;
   error?: unknown;
   asks: SettleAsks;
+  /** 볼 수 있는 사진이 없는 라인 기록: 합격 정리는 부품을 직접 확인했다는 표시가 있어야 하고, 정리 사유가 확인한 내용이다 */
+  noPhoto?: boolean;
   /** visibleMs: 합격으로 정리한 누름까지 사진이 보인 시간 (ms). seen: 누른 순간 화면에 있던 것 */
   onSettle: (decision: Verdict, reason: string, visibleMs?: number, seen?: SeenRecord) => void;
 }) {
   const [choice, setChoice] = useState<Verdict | null>(null);
   const [reason, setReason] = useState('');
+  const [partChecked, setPartChecked] = useState(false);
   /** 합격 정리의 첫 누름을 받았다: 무엇이 기록되는지 읽은 뒤 한 번 더 눌러야 기록한다 */
   const [armed, setArmed] = useState(false);
   const pendingPass = usePendingPass(armed ? 1 : null);
@@ -212,7 +215,8 @@ export function SettlePanel({
   }, [guard.open, guard.refused]);
   const title = useId();
   const hint = useId();
-  const ready = choice !== null && reason.trim().length > 0 && !busy;
+  const statement = noPhoto && choice === 'OK';
+  const ready = choice !== null && reason.trim().length > 0 && !busy && (!statement || partChecked);
   const failure =
     error instanceof ApiError && error.code === 'nothing_to_settle'
       ? M.settle.nothing
@@ -237,7 +241,7 @@ export function SettlePanel({
     );
   return (
     <form
-      className="stack settle-form"
+      className={'stack settle-form' + (statement ? ' settle-form-part' : '')}
       // 알림이 사유 칸과 단추를 가리지 않게 한다 (Toast의 KEEP_CLEAR)
       data-keep-clear=""
       aria-labelledby={title}
@@ -274,6 +278,20 @@ export function SettlePanel({
           </label>
         ))}
       </fieldset>
+      {statement && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={partChecked}
+            disabled={busy}
+            onChange={(e) => {
+              setPartChecked(e.target.checked);
+              setArmed(false);
+            }}
+          />
+          {LR.noPhoto.checked}
+        </label>
+      )}
       <label className="field">
         {M.settle.reason}
         <textarea
@@ -287,7 +305,7 @@ export function SettlePanel({
           }}
         />
         <span id={hint} className="small muted">
-          {M.settle.reasonHint}
+          {statement ? LR.noPhoto.settleHint : M.settle.reasonHint}
         </span>
       </label>
       {failure && <FormError>{failure}</FormError>}
@@ -306,7 +324,10 @@ export function SettlePanel({
       {armed ? (
         <ArmedNote
           id={hint + '-armed'}
-          text={seenPass.notice(M.settle.passArmed(state?.rejects ?? 0), RF.passButton)}
+          text={seenPass.notice(
+            (noPhoto ? LR.noPhoto.settleArmed : M.settle.passArmed)(state?.rejects ?? 0),
+            RF.passButton,
+          )}
         />
       ) : (
         <div className="small muted" role="status">

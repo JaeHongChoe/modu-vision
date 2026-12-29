@@ -636,7 +636,21 @@ def test_an_inspection_whose_repeat_is_not_returned_yet_is_not_shown_and_the_wai
         records = ledger(api, base)
         assert [records[f"{run_id(run)}-1"]["verdict"] for run in copies] == ["재검", "재검"]
         assert passed(api, copies[1]) == 0  # the one that could be written is returned
-        assert api.get(base + "/operations-status").json()["pendingInheritedReturns"] == 1
+        # The server goes on trying to correct the busy inspection and holds the ledger while it waits. A page waits five
+        # seconds for that at most, then it is told to ask again.
+        status = None
+
+        def reported():
+            nonlocal status
+            answer = api.get(base + "/operations-status")
+            if answer.status_code == 503:
+                assert answer.json()["code"] == "record_file_in_use", answer.text
+                return False
+            status = answer.raise_for_status().json()
+            return True
+
+        until(reported)
+        assert status["pendingInheritedReturns"] == 1
         # The inspection that could not be corrected yet is not shown as it was: a clear answer, not a pass.
         shown = api.get(copies[0])
         assert shown.status_code == 503 and shown.json()["code"] == "decision_change_pending", shown.text

@@ -41,7 +41,9 @@ test('보관 개수를 줄이면 지워질 백업을 알리고, 환경 값으로
   await expect(form).toContainText('1부터 9,999까지의 정수를 입력하십시오.');
   await expect(save).toBeDisabled();
   await count.fill('3');
-  await expect(form).toContainText('최대 4개가 지워집니다');
+  await expect(form).toContainText('새 백업을 포함해 최근 예약 백업 3개를 남기고');
+  await expect(form).toContainText('현재 백업 폴더의 파일은 모두');
+  await expect(form).not.toContainText('최대 4개');
   await form.getByLabel('본인 비밀번호 · 보관 개수').fill(PASSWORD);
   await save.click();
   await expect(form).toContainText('보관 개수를 저장했습니다.');

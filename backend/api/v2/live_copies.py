@@ -4668,7 +4668,7 @@ def _proves(project, opened, copies, kept):
             if _unfit(project, copy, fd, place, name) is None:
                 inspection_folders.keep_mark(_owner(project), opened.registration, inspection_folders.write_mark(opened[1]))
                 return True
-        except OSError:   # it cannot be read or written: a person confirms it
+        except (OSError, ApiV2Error):   # it cannot be read or written: a person confirms it
             logging.getLogger(__name__).exception("An output folder of the project %s could not be confirmed", project["id"])
             return False
         finally:
@@ -5539,22 +5539,30 @@ def acknowledge(db, items, note, actor, *, removed=False):
     changed = ApiV2Error(409, "pass_copy_changed", "사본의 상태가 달라졌습니다. 화면을 새로 고친 뒤 다시 확인하십시오.")
     in_place = ApiV2Error(422, "copy_removal_required",
                           "서버가 옮길 수 없는 사본은 합격 폴더에서 꺼냈는지 확인한 뒤 기록하십시오.")
+    # A retry must name the whole batch with its original author and note. Never combine
+    # already acknowledged items and new ones, even when their notes happen to match.
+    previous = set()
     for run, pid, publication, *finding in items:
         if finding and finding[0] is not None:
-            row = db.execute(f"""select f.name,f.folder,f.went,f.publication,f.kind from mes.copy_findings f
-                                 where f.id=? and f.run=? and f.pid=? and {_OPEN_FINDINGS}""", (finding[0], run, pid)).fetchone()
-            if row is None:
+            row = db.execute("""select f.name,f.folder,f.went,f.publication,f.kind,f.ackAt,f.ackBy,f.ackNote
+                                 from mes.copy_findings f where f.id=? and f.run=? and f.pid=?
+                                 and f.settledAt is null and f.went is not null""", (finding[0], run, pid)).fetchone()
+            if (row is None or publication is not None and publication != (row[3] or "")
+                    or row[5] and (row[6] != actor or row[7] != note)):
                 raise changed
+            previous.add(row[5])
             if row[2] == PASS and row[4] == FOUND:
                 if not removed:
                     raise in_place
                 cleared.append(dict(run=run, photoId=pid, file=_file(row[0], row[3], PASS), folder=row[1], path=None))
-            db.execute("update mes.copy_findings set ackBy=?,ackAt=?,ackNote=? where id=?", (actor, at, note, finding[0]))
+            if not row[5]:
+                db.execute("update mes.copy_findings set ackBy=?,ackAt=?,ackNote=? where id=?", (actor, at, note, finding[0]))
             continue
-        rows = db.execute("""select state,detail,name,folder,place,publication,snapshot from mes.live_copy_returns
-                             where run=? and pid=? and publication=coalesce(?,publication) and ackAt is null and state not in (?,?)""",
-                          (run, pid, publication, MOVED, GONE)).fetchall()
-        row = rows[0] if len(rows) == 1 else None
+        rows = db.execute("""select state,detail,name,folder,place,publication,snapshot,ackAt,ackBy,ackNote
+                             from mes.live_copy_returns where run=? and pid=? and publication=coalesce(?,publication)
+                             and state not in (?,?)""", (run, pid, publication, MOVED, GONE)).fetchall()
+        candidates = [r for r in rows if not r[7]] or [r for r in rows if r[8] == actor and r[9] == note]
+        row = candidates[0] if len(candidates) == 1 else None
         by_hand = bool(row) and row[0] == FAILED and row[1] in _BY_HAND
         if not row or not (by_hand or row[0] in (MISSING, UNCLEAR)):
             raise changed
@@ -5562,9 +5570,19 @@ def acknowledge(db, items, note, actor, *, removed=False):
             if not removed:
                 raise in_place
             cleared.append(dict(run=run, photoId=pid, file=_file(row[2], row[6]), folder=row[3], path=row[4]))
-        db.execute("update mes.live_copy_returns set ackBy=?,ackAt=?,ackNote=? where run=? and pid=? and publication=?",
-                   (actor, at, note, run, pid, row[5]))
-    return at, cleared
+        previous.add(row[7])
+        if not row[7]:
+            db.execute("update mes.live_copy_returns set ackBy=?,ackAt=?,ackNote=? where run=? and pid=? and publication=?",
+                       (actor, at, note, run, pid, row[5]))
+    if len(previous) != 1:
+        raise changed
+    recorded = previous.pop()
+    if recorded:
+        count = db.execute("""select (select count(*) from mes.copy_findings where ackAt=?) +
+                              (select count(*) from mes.live_copy_returns where ackAt=?)""", (recorded, recorded)).fetchone()[0]
+        if count != len(items):
+            raise changed
+    return recorded or at, cleared
 
 
 def retry_waiting(project):

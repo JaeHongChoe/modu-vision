@@ -171,7 +171,7 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
       // 평가한 뒤 이름표가 바뀌었다고 말하는 곳에서 바로 다시 평가한다.
       const orientation = page.getByTestId('evaluation-orientation');
       await expect(orientation).toContainText('평가한 뒤 사진 1장의 이름표가 바뀌었습니다.');
-      await orientation.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+      await orientation.getByRole('button', { name: '현재 기준으로 다시 평가' }).click();
       await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
       const history = page.locator('.record-history');
       await expect(history).toBeVisible({ timeout: 120_000 });

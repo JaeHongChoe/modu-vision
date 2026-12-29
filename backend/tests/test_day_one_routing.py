@@ -788,9 +788,11 @@ def test_forecast_reject_sample_is_the_inspection_draw_photo_by_photo(server, mo
     assert counts["rejectSample"] == len(sampled) and 0 < len(sampled) < len(photos)
     draw = routing_forecast.reject_draw(policy, model_state, 50)
     assert {row["name"] for row in rows if draw(row)} == sampled
-    # Without a field-evidence policy inspection samples no reject, and neither does the forecast.
-    bare = routing_forecast.routed_counts(rows, True, 50, "test", routing_forecast.reject_draw({}, model_state, 50))
-    assert bare["rejectSample"] == 0
+    # Without a pass rule the model id alone identifies the reject draw.
+    draw = routing_forecast.reject_draw({}, model_state, 50, "model")
+    bare = routing_forecast.routed_counts(rows, True, 50, "test", draw)
+    assert bare["rejectSample"] == sum(evidence.reject_sampled("model", photo["sha256"], 50)
+                                       for photo in model_state["photos"].values())
 
 
 

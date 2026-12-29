@@ -47,7 +47,7 @@ def older(tmp_path):
 
 
 def write(folder, paths):
-    (folder / "patchcore-input.json").write_text(json.dumps(dict(paths=paths, tileSize=256)), encoding="utf-8")
+    (folder / "patchcore-input.json").write_text(json.dumps(dict(paths=paths, tileSize=256, overlap=32)), encoding="utf-8")
 
 
 def recipe(root, pid):

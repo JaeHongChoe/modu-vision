@@ -488,10 +488,9 @@ def _named(directory, identifier, unreadable):
             "The record %s, told as a pass, cannot be read; its receiver is told a re-check", identifier)
 
 
-def _passes(directory, item, state, stops, modes):
-    """Would a notice of this record say pass now (``decision_records._published``)? None: it cannot be told, or the
-    record says no verdict of the part. ``state`` None: the settings are lost, and none does."""
-    from . import decision_records, pass_stops, record_recovery, unstarted
+def _says_pass(directory, item, state, stops, modes):
+    """Does this record say pass, whatever stops it (``Stops.reason``)? None: it says no verdict of the part."""
+    from . import decision_records
 
     decision_records.restore_sorting(item, directory, modes)
     if item.get("sorting"):
@@ -500,6 +499,16 @@ def _passes(directory, item, state, stops, modes):
         return False
     if stops.odd(item):
         raise ValueError("a field of the record is missing or of another kind")   # one of ``ODD``
+    return True
+
+
+def _passes(directory, item, state, stops, modes):
+    """Would a notice of this record say pass now (``decision_records._published``)? None: it cannot be told, or the
+    record says no verdict of the part. ``state`` None: the settings are lost, and none does."""
+    from . import pass_stops, record_recovery, unstarted
+
+    if not (said := _says_pass(directory, item, state, stops, modes)):
+        return said
     code = stops.reason(item)
     if code == record_recovery.UNAVAILABLE and unstarted.waited_for(stops.project, item.get("runId")):
         return None   # its file does not open for a moment: the next round says whether that is one

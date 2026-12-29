@@ -39,7 +39,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
 from backend.engine import similar_regions as engine
-from . import detection, photo_pages, routes, segmentation, smartlabel, store
+from . import detection, photo_pages, read_form, routes, segmentation, smartlabel, store
 from .access import ROUTES
 from .errors import ApiV2Error, not_found
 
@@ -225,7 +225,7 @@ def project_for(request):
 @contextmanager
 def drafts_db(project):
     path = store.v2_dir(project) / "label-drafts.sqlite"
-    with closing(sqlite3.connect(path, timeout=30)) as db, db:
+    with closing(read_form.connect(path)) as db, db:
         db.execute(
             "create table if not exists drafts(id text primary key, photo text not null, digest text not null,"
             " created real not null, body text not null)"
@@ -579,7 +579,6 @@ def start_job(project, kind, total, target):
                 started=time.time(),
             )
             _jobs[entry["id"]] = entry
-            store_job(project, entry)
 
             def run():
                 try:
@@ -595,7 +594,17 @@ def start_job(project, kind, total, target):
                 # State and stage change together so a poll never sees a finished state with a running stage.
                 entry.update(state=final, stage="finished")
 
-            threading.Thread(target=wrap(run), daemon=True).start()
+            try:
+                store_job(project, entry)
+                threading.Thread(target=wrap(run), daemon=True).start()
+            except Exception as exc:
+                _jobs.pop(entry["id"], None)
+                message = "초안 작업을 시작하지 못했으니 다시 시도하십시오."
+                try:
+                    entry.update(state="failed", stage="finished", error=message)
+                except (OSError, sqlite3.Error):
+                    pass
+                raise ApiV2Error(503, "draft_start_failed", message) from exc
             return job_view(entry)
 
 

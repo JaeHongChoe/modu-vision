@@ -465,6 +465,7 @@ def present_tones(bars):
 
 
 def thresholds(policy, task=None):
+    from .rule_limit import rule_limit
     from .report_sorting import confidence, valid_score
     cutoff = policy.get("reviewThreshold")
     if policy.get("patch"):
@@ -486,13 +487,14 @@ def thresholds(policy, task=None):
         part = "박스" if task == "detection" else "영역"
         if not confidence(cutoff):
             return f"{part} 확신도 기준 기록 없음"
-        floor = min(cutoff, max(.3, round(cutoff - .2, 12)))
+        floor = min(cutoff, max(.3, cutoff - .2))
         band = " · 그 사이는 재검" if floor < cutoff else ""
-        return (f"{part} 최고 확신도 · {confidence(floor)} 미만 또는 {part} 없음은 합격 후보 · "
-                f"{confidence(cutoff)} 이상은 불합격 후보{band}")
+        return (f"{part} 최고 확신도 · {rule_limit(floor, '미만', percent=True)} 미만 또는 {part} 없음은 합격 후보 · "
+                f"{rule_limit(cutoff, '이상', percent=True)} 이상은 불합격 후보{band}")
     if task == "classification":
-        good = confidence(cutoff)
-        bad = confidence(policy.get("defectThreshold"))
+        good = rule_limit(cutoff, "이상", percent=True) if valid_score(cutoff) else None
+        defect = policy.get("defectThreshold")
+        bad = rule_limit(defect, "이상", percent=True) if valid_score(defect) else None
         if not good and not bad:
             return "확신도 기준 기록 없음"
         parts = [f"양품 확신도 {good} 이상은 합격 후보" if good else "양품 기준 기록 없음",
@@ -542,14 +544,16 @@ def stored_line(criterion, *, counted=True):
     why = " ".join(text for text in (notice, answer.get("basis")) if text)
     if not facts:
         return why or "자동 합격 기준에 쓸 평가 기록이 없습니다."
-    need = f" · 기준: 최소 {minimum}장, 놓친 불량 0장" if minimum is not None else ""
+    # Where the photos show fewer parts, the parts have to reach the minimum (``evidence_units``).
+    least = f"최소 {minimum}장" if facts.get("units") is None else f"독립 불량 최소 {minimum}건"
+    need = f" · 기준: {least}, 놓친 불량 0장" if minimum is not None else ""
     if stored_values.marks(facts):
         return "저장 평가 수치 기록 없음 · " + stored_values.MESSAGE
     line = f"비교 불량 사진 {facts['defects']:,}장 중 놓친 불량 {facts['missed']:,}장"
     if facts.get("misclassifiedDefects") is not None:
         line = f"불량을 양품으로 오분류 {facts['misclassifiedDefects']:,}장 · " + line
         if minimum is not None:
-            need = f" · 기준: 최소 {minimum}장, 불량을 양품으로 오분류 0장, 놓친 불량 0장"
+            need = f" · 기준: {least}, 불량을 양품으로 오분류 0장, 놓친 불량 0장"
     if facts.get("missedLocations") is not None:
         line += f" · 위치를 찾지 못한 불량 사진 {facts['missedLocations']:,}장"
     return line + need + (f" · {why}" if why else "")
@@ -581,7 +585,11 @@ def stored_bar(criterion):
         return Bar("저장 평가 불량", [], text="검증 사진으로 측정 · 근거 제외")
     if ((criterion or {}).get("certification") or {}).get("reason") == "other_criterion":
         return Bar("저장 평가 불량", [], text="기록 없음")
-    defects, missed = facts["defects"], facts["missed"]
+    defects, missed, units = facts["defects"], facts["missed"], facts.get("units")
+    if units is not None:
+        # Parts reach the minimum, and a missed photo is not divided among them: the sentence names it.
+        return Bar("저장 평가 불량", [("막은 불량", 0 if missed else units, "pass")], mark=100.0, scale=minimum,
+                   text=f"독립 불량 {units:,} / {minimum:,}건" + (f" · 놓친 사진 {missed:,}장" if missed else ""))
     return Bar("저장 평가 불량", [("놓친 불량", missed, "miss"), ("막은 불량", max(0, defects - missed), "pass")],
                text=f"{defects:,} / {minimum:,}장" + (f" · 놓침 {missed:,}" if missed else ""),
                mark=100.0, scale=minimum)
@@ -682,7 +690,7 @@ def model_status(policy, evidence, active):
     if policy.get("regionHold") == "inspection_region_hidden":
         return "held", "가린 곳이 있는 프로젝트라 합격 후보를 모두 재검으로 보냅니다."
     if policy.get("regionHold") == "inspection_region_normal_changed":
-        return "held", "영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오."
+        return "held", "영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 기준으로 다시 평가하십시오."
     if policy.get("regionHold") == "inspection_region_missed":
         return "held", "현재 검사 영역에서 불량을 놓쳤습니다. 놓친 사진의 이름표와 검사 영역을 확인하십시오."
     if policy.get("regionHold") == "inspection_region_incomplete":

@@ -915,3 +915,13 @@
 .exchange-map .select + input {
   margin-top: var(--s-1);
 }
+
+.bin-head .inline-form {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.bin-head .tag,
+.class-chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

@@ -56,7 +56,13 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
             <Button
               size="sm"
               disabled={busy}
-              onClick={() => control.mutate({ runId: run.id, action: resume ? 'resume' : 'pause' })}
+              onClick={() =>
+                control.mutate({
+                  runId: run.id,
+                  action: resume ? 'resume' : 'pause',
+                  expectedStop: resume ? (run.stopNumber ?? 0) : undefined,
+                })
+              }
             >
               {resume ? L.live.resume : L.live.pause}
             </Button>

@@ -75,7 +75,19 @@ describe('새 경로의 표시 이름과 진행', () => {
     ]);
     expect(
       describeStep(stepOf([call('review_inspection'), ok('review_inspection', {})]), labels).lines,
-    ).toEqual(['재검 사진의 판정을 확정해 기록했습니다.']);
+    ).toEqual(['사진에 대한 의견을 기록했습니다.']);
+    expect(
+      describeStep(
+        stepOf([
+          call('review_inspection'),
+          ok('review_inspection', { standing: 'REVIEW', secondCheck: 'pending' }),
+        ]),
+        labels,
+      ).lines,
+    ).toEqual([
+      '합격 판정을 기록했습니다. 두 사람 확인이 끝날 때까지 이 사진은 재검입니다.',
+      '지금 판정 · 재검',
+    ]);
     expect(
       describeStep(
         stepOf([
@@ -625,13 +637,33 @@ it.each([
     { verdict: 'REVIEW', needsReview: true, recordedAs: 'disagreement' },
     '다른 의견으로 기록했습니다',
   ],
+  [
+    { verdict: 'REVIEW', needsReview: true, tookBack: 'agreement' },
+    '본인이 기록한 동의를 되돌렸습니다',
+  ],
+  [{ verdict: 'NG', needsReview: false, tookBack: 'opinion' }, '본인이 기록한 의견을 되돌렸습니다'],
 ] as const)('확정을 되돌린 뒤 응답에 따라 현재 판정을 알립니다 (%j)', (response, expected) => {
   const step = stepOf([call('undo_inspection'), ok('undo_inspection', response)]);
   const text = describeStep(step, labels).lines.join(' ');
   expect(text).toContain(expected);
   if (expected !== '재검 대기') expect(text).not.toContain('재검 대기');
   if (!expected.startsWith('자동')) expect(text).not.toContain('자동 판정');
-  if (expected.startsWith('다른 의견')) expect(text).not.toContain('확정을 되돌렸습니다');
+  if (/^(다른 의견|본인이)/.test(expected)) expect(text).not.toContain('확정을 되돌렸습니다');
+});
+
+it.each([
+  [
+    { needsReview: true, passEnded: true },
+    '합격이 끝나 재검으로 바뀌었습니다',
+    '이 영역의 판정을 기록했습니다',
+  ],
+  [{ needsReview: true }, '이 영역의 판정을 기록했습니다', '합격이 끝나'],
+  [{ verdict: 'NG' }, '이 영역의 판정을 기록했습니다', '합격이 끝나'],
+] as const)('영역을 기록한 뒤 사진의 합격이 끝났는지 구분합니다 (%j)', (result, said, not) => {
+  const step = stepOf([call('review_region'), ok('review_region', result)]);
+  const text = describeStep(step, labels).lines.join(' ');
+  expect(text).toContain(said);
+  expect(text).not.toContain(not);
 });
 
 it('다른 사람의 라인 판정에 남긴 다른 의견은 되돌렸다고 알리지 않습니다', () => {
@@ -664,7 +696,11 @@ it('대기 중인 판정 안내는 확인한 것으로 읽지 않고 다음 행�
         revision: 0,
         previous: null,
         initial: 'REVIEW',
+        standing: 'REVIEW',
+        outcome: { verdict: 'NG', secondCheck: null },
         imageAvailable: true,
+        partId: null,
+        lineAnswer: 'REVIEW',
       },
     },
   };

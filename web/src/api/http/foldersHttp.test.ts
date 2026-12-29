@@ -19,6 +19,8 @@ it('고른 폴더 하나의 사진 수를, 이름의 공백과 한글과 기호�
   const folders = createHttpFolders(new Http({ fetch }));
   expect(await folders.countFolderPhotos('p1', '1라인 & 2라인 입고 #3')).toEqual(answer);
   expect(calls).toHaveLength(1);
+  await folders.countFolderPhotos('p1', '7', 'chosen');
+  expect(calls[1]).toContain('?folder=7&folderMark=chosen');
   const asked = new URL(calls[0] as string, 'http://localhost');
   expect(asked.pathname).toMatch(/\/projects\/p1\/inspection-folders\/photos$/);
   expect([...asked.searchParams]).toEqual([['folder', '1라인 & 2라인 입고 #3']]);

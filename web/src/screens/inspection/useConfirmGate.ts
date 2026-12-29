@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { keyName } from '../../domain/reviewKeys';
 import type { PassButton } from '../../domain/reviewOpinion';
 import type { SeenSource } from './useSeenPass';
 import {
@@ -227,9 +228,13 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
   }, []);
   /** 확정 키를 눌렀다: 받으면 입력을 묶은 표, 아니면 null */
   const press = useCallback(
-    (e: Pick<KeyboardEvent, 'code' | 'key' | 'repeat'>, target: string, kind?: Press) => {
+    (
+      e: Pick<KeyboardEvent, 'code' | 'key' | 'shiftKey' | 'repeat'>,
+      target: string,
+      kind?: Press,
+    ) => {
       recheck.current?.();
-      const reject = kind?.reject ?? e.key.toLowerCase() === rejectKey;
+      const reject = kind?.reject ?? keyName(e) === rejectKey;
       const token = note(g.press(e.code || e.key, e.repeat, target, { reject }));
       if (token) setRefused(null);
       return token;

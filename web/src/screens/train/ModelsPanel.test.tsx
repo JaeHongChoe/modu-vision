@@ -27,6 +27,7 @@ it('파일을 읽을 수 없는 모델에만 결과 화면과 같은 안내를 �
       <ApiProvider api={{ site: {} } as Api}>
         <MemoryRouter>
           <ModelsPanel
+            sheet={<a>품목 평가표</a>}
             project={{ id: 'sample' } as Project}
             models={
               {
@@ -48,6 +49,8 @@ it('파일을 읽을 수 없는 모델에만 결과 화면과 같은 안내를 �
   expect(first).toContain(result.filesUnreadable);
   expect(first).not.toContain('운영 모델로 지정…');
   expect(first).toContain('자동 판정 중지');
+  expect(first).toContain('품목 평가표');
+  expect(second).not.toContain('품목 평가표');
   expect(first).toContain('disabled=""');
   expect(second).not.toContain(result.filesUnreadable);
   expect(second).toContain('운영 모델로 지정…');

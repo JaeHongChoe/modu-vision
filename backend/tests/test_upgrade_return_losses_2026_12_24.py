@@ -378,3 +378,80 @@ def test_a_backup_prepared_earlier_gets_the_time_of_the_exchange(site):  # noqa:
     exchanged = datetime.fromisoformat(restored["finishedAt"])
     assert before <= exchanged <= datetime.now(timezone.utc)
     assert any(exchanged.astimezone().strftime("이 서버의 시각은 %Y-%m-%d %H:%M:%S") in line for line in notes)
+
+
+def test_return_names_records_and_shows_first_five_sheets(site):  # noqa: F811
+    from backend.tests.test_upgrade_changes_2026_12_23 import settings
+
+    data, _ = site
+    sheets = [dict(id=str(n), number=f"S-{n}", createdAt=f"2026-12-29T0{n}:00Z") for n in range(7)]
+    settings(data, evaluationSheets=sheets, uprightPixels={"hashes": {}}, fieldComparisons={"model": {"count": 1}})
+    sql(data / CATALOG, "create table if not exists label_requests(id,photo,at,state,body)",
+        "insert into label_requests values('request','p1','today','open','{}')",
+        """update photos set body='{"boxes":[{"cls":"dent"}]}' where id='p1'""",
+        "insert into photos(id) values('new')")
+    job(data, "model", kind="training", last_state="done")
+    root = (data / CATALOG).parent
+    (root / "reports/report").mkdir(parents=True)
+    sql(root / "unseen-comparisons.sqlite", "create table reports(pair,body)", "insert into reports values('pair','{}')")
+    rows = upgrade_return.losses(data)
+    text = "\n".join(upgrade_return.loss_text(rows))
+    assert "평가표 7건" in text and "S-4 · 2026-12-29T04:00Z" in text and "S-5" not in text
+    assert "S-6" in upgrade_return.again_text(rows)
+    assert "uprightPixels" not in text and "비교하지 못함" not in text
+    for label in ("추가한 사진", "이름표를 바꾼 사진", "학습한 모델", "보고서", "현장 비교", "미사용 사진 비교", "이름표 확인 요청"):
+        assert label + " 1건" in text
+
+
+def test_questions_on_one_photo_and_a_remeasurement_are_distinct_work(site):  # noqa: F811
+    from backend.tests.test_upgrade_changes_2026_12_23 import settings
+
+    data, _ = site
+    job(data / upgrade_return.KEPT / "data", "trained", kind="training", last_state="done")
+    job(data, "trained", kind="training", last_state="done", evaluatedFiles={"origin": "upgrade"})
+    assert not upgrade_return.losses(data)
+    job(data, "trained", kind="training", last_state="done", evaluations=[{"id": "new"}])
+    settings(data, expertFlags={"photo": {"requests": {"q1": {}, "q2": {}}}}, labelRequests={"ask": {}})
+    sql(data / CATALOG, "create table if not exists label_requests(id,photo,at,state,body)",
+        "insert into label_requests values('ask','p1','today','open','{}')",
+        "create table if not exists prelabel_batches(job,photo,body)",
+        "insert into prelabel_batches values('batch','p1','{}')")
+    text = "\n".join(upgrade_return.loss_text(upgrade_return.losses(data)))
+    assert "전문가 확인 요청 2건" in text and "이름표 확인 요청 1건" in text
+    assert "다시 평가한 기록 1건" in text and "모델 제안과 확인 1건" in text
+
+
+@pytest.mark.parametrize("before,after", [(None, "part-1"), ("part-1", None), ("part-1", "part-2")])
+def test_a_part_key_that_a_return_loses_is_named_with_its_photo(site, before, after):  # noqa: F811
+    data, _ = site
+    for root, part in ((data / upgrade_return.KEPT / "data", before), (data, after)):
+        body = json.dumps({"name": "전면.png", **({"groupKey": part} if part else {})})
+        sql(root / CATALOG, ("insert into photos(id,label,body) values('p9','ok',?)", (body,)))
+    rows = upgrade_return.losses(data)
+    assert [(row["kind"], row["id"], row["name"]) for row in rows] == [("part_key", "p9", "전면.png")]
+    text = "\n".join(upgrade_return.loss_text(rows))
+    assert "부품 키를 바꾼 사진 1건" in text and "같은 부품 키를 다시 입력하십시오" in text
+    assert "부품 키를 바꾼 사진 · " in upgrade_return.again_text(rows) and "전면.png" in upgrade_return.again_text(rows)
+
+
+def test_masks_and_drafts_are_streamed_and_only_digests_remain(tmp_path):
+    project = tmp_path / "project"
+    root = project / "v2"
+    root.mkdir(parents=True)
+    mask = "a" * 20_000
+    body = json.dumps(dict(maskPng=mask, boxes=[dict(cls="흠집")], name="전면.png", groupKey="같은 부품"))
+    sql(root / "catalog.sqlite", "create table photos(id,label,body)",
+        ("insert into photos values('first','ng',?)", (body,)),
+        ("insert into photos values('second','ng',?)", (body.replace(mask, mask[:-1] + "b"),)))
+    sql(root / "label-drafts.sqlite", "create table drafts(id,body)",
+        ("insert into drafts values('d',?)", (body,)))
+    photos, drafts = upgrade_return._photos(project), upgrade_return._work_table(project, "draft")
+    assert photos["first"] != photos["second"]
+    assert len(repr(photos)) + len(repr(drafts)) < 1000
+    assert photos["first"][2:4] == ("같은 부품", "전면.png")
+
+
+def test_safety_counts_come_before_saved_work():
+    rows = [dict(kind=kind, projectName="검사", id=kind) for kind in ("evaluationSheets", "miss", "hold", "verdict")]
+    text = "\n".join(upgrade_return.loss_text(rows))
+    assert text.index("새 판정") < text.index("놓침으로 확인한 불량") < text.index("자동 판정 보류") < text.index("평가표")

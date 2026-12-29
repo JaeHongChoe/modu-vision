@@ -420,6 +420,25 @@ test('완료 표시 대기와 판정 대기를 구분하고 일시 정지 중 �
     });
     await panel.getByRole('button', { name: '일시 정지' }).click();
     await expect(panel).toContainText('마지막으로 폴더를 확인했을 때');
+    await test.step('먼저 연 창의 재개 요청이 다음 정지를 풀지 않는다', async () => {
+      const other = await page.context().newPage();
+      await other.goto(page.url());
+      const second = other.locator('.watch-panel');
+      await page.route(
+        '**/watch/resume*',
+        async (route) => {
+          await second.getByRole('button', { name: '다시 시작' }).click();
+          await second.getByRole('button', { name: '일시 정지' }).click();
+          await expect(second.getByRole('button', { name: '다시 시작' })).toBeEnabled();
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      await panel.getByRole('button', { name: '다시 시작' }).click();
+      await expect(panel.getByRole('alert')).toContainText('검사 중지 상태가 바뀌었으므로');
+      expect((await read()).state).toBe('paused');
+      await other.close();
+    });
     writeFileSync(join(input, 'other.png'), partImage(815, false));
     await expect(panel.getByText(/완료 표시 대기 .*마지막 확인 기준/)).toBeVisible();
     // 누르는 순간 돌던 폴더 확인 한 번은 끝까지 간다: 그 확인이 새 파일까지 보았으면 2개다. 판정은 하지 않는다.

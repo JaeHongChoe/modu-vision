@@ -661,6 +661,7 @@ class _Cohort(NamedTuple):
     measured: dict | None
     normal_names: list | None
     settings: dict
+    trained: object
 
 
 def _projection(project, digest):
@@ -701,7 +702,7 @@ def _cohort(project_dir, digest, stamp):
 
 def _read_cohort(project_dir, digest):
     """A compact projection of an immutable input. The stamp also detects damage or replacement."""
-    from . import inspection_region, missed_evidence
+    from . import evidence_units, inspection_region, missed_evidence
     from .model_description import catalogue_labels
 
     manifest = read({"project_dir": project_dir}, digest)
@@ -739,7 +740,8 @@ def _read_cohort(project_dir, digest):
                    _compared_rows(frozen["photos"]) if measured else None,
                    _good_keys(frozen, store.normal_names(frozen)) if measured else None,
                    {k: v for k, v in frozen.items() if k in ("review_threshold", "missRateTarget", "autoOkOverride",
-                                                             "calibrations")} if measured else {})
+                                                             "calibrations")} if measured else {},
+                   None if measured else evidence_units.Trained(manifest))
 
 
 def _same_marks(old, photo, spatial):
@@ -758,13 +760,15 @@ def compare_inputs(project, state, db=None):
 
     A rename follows the same class. Unconfirmed edits still have their original marks.
     No model file or photo is opened. Only the digest and annotations of a named photo count.
+    Which of its test photos are independent evidence is asked at the same time (``evidence_units``).
     """
-    from . import missed_evidence
+    from . import evidence_units, missed_evidence
     digests = {job["manifestDigest"] for job in state["jobs"].values()
                if job.get("kind") == "training" and not job.get("deletedAt")
                and isinstance(job.get("manifestDigest"), str)}
     if not digests:
         state.pop("evaluationInputs", None)
+        state.pop(evidence_units.KEY, None)
         return
     photos = state["photos"]
     if state.get("labelRequests"):
@@ -829,6 +833,7 @@ def compare_inputs(project, state, db=None):
             return dict(change="unreadable", photos=0)
 
     state["evaluationInputs"] = {digest: matches(digest) for digest in digests}
+    evidence_units.compare(project, state, digests, lambda digest: _projection(project, digest).trained, db)
     compare_later(project, state, db, memo)
 
 
@@ -838,18 +843,17 @@ def check_catalogue(project, db, meta, jobs):
     A training can have started from a snapshot older than the last edit, so
     compare it with the catalogue being committed, not its own input.
     """
-    from . import photo_pages
+    from . import evidence_units, photo_pages
     if project["task"] not in ("classification", "anomaly", "detection", "segmentation"):
         return
-    answers = meta.get("evaluationInputs")
-    if not isinstance(answers, dict):
-        answers = {}
+    answers, units = ({} if not isinstance(meta.get(key), dict) else meta[key] for key in ("evaluationInputs", evidence_units.KEY))
     missing = {mid: job for mid, job in jobs.items() if job.get("kind") == "training" and not job.get("deletedAt")
-               and isinstance(job.get("manifestDigest"), str) and job["manifestDigest"] not in answers}
+               and isinstance(job.get("manifestDigest"), str) and not (job["manifestDigest"] in answers and job["manifestDigest"] in units)}
     if missing:
         snapshot = dict(meta, jobs=missing, photos=photo_pages.records(db, "photos"))
         compare_inputs(project, snapshot, db)
         meta["evaluationInputs"] = {**answers, **snapshot["evaluationInputs"]}
+        meta[evidence_units.KEY] = {**units, **snapshot[evidence_units.KEY]}
 
 
 def input_change(state, entry):
@@ -954,6 +958,16 @@ def _training_input(photo):
     return {key: value for key, value in photo.items() if key not in ("inputIssue", "recordedMiss")}
 
 
+def _matches_baseline(photo, digest):
+    photo = _training_input(photo)
+    if digest_bytes(encoded(photo)) == digest:
+        return True
+    # Duplicate checks can add a pixel digest after training. Require the exact
+    # old record (including the source digest) without just that new field.
+    return bool(photo.get("sha256") and photo.get("pixelSha256")
+                and digest_bytes(encoded({k: v for k, v in photo.items() if k != "pixelSha256"})) == digest)
+
+
 def changes(project, state, active):
     result = []
     for model, job in state["jobs"].items():
@@ -972,8 +986,8 @@ def changes(project, state, active):
         split_only = None
         if "editBaseline" in manifest:
             frozen = manifest["editBaseline"]
-            current = {pid: digest_bytes(encoded(_training_input(photo))) for pid, photo in current.items()}
-            edited = sorted(pid for pid in current.keys() & frozen.keys() if current[pid] != frozen[pid])
+            edited = sorted(pid for pid in current.keys() & frozen.keys()
+                            if not _matches_baseline(current[pid], frozen[pid]))
         else:
             frozen = manifest["state"]["photos"]
             edited = []
@@ -981,6 +995,9 @@ def changes(project, state, active):
             for pid in current.keys() & frozen.keys():
                 before = _training_input(frozen[pid])
                 after = _training_input(current[pid])
+                if ("pixelSha256" not in before and after.get("pixelSha256")
+                        and before.get("sha256") and before["sha256"] == after.get("sha256")):
+                    after = {k: v for k, v in after.items() if k != "pixelSha256"}
                 if after == before:
                     continue
                 edited.append(pid)

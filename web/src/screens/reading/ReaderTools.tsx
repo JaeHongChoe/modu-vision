@@ -19,7 +19,7 @@ import { Button } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { Card } from '../../components/Card';
 import { ProgressBar } from '../../components/ProgressBar';
-import { LoadingBlock } from '../../components/StateMessage';
+import { RetryNotice, LoadingBlock } from '../../components/StateMessage';
 import { common } from '../../messages';
 import { reading as M } from '../../messages.reading';
 import { percent, readerResultPath } from '../../domain/reading';
@@ -33,7 +33,8 @@ export function ReaderTools({ project }: { project: Project }) {
   const readers = useReaders(project.id);
   const items = readers.data?.items ?? [];
   if (readers.isPending) return <LoadingBlock text={R.loading} />;
-  if (readers.isError) return <FormError>{R.failed}</FormError>;
+  if (readers.isError)
+    return <RetryNotice message={R.failed} onRetry={() => void readers.refetch()} />;
   if (items.length === 0) return <p className="muted">{R.none}</p>;
   return (
     <>
@@ -57,7 +58,8 @@ function ReaderRow({
   onUse?: () => void;
   busy: boolean;
 }) {
-  const reader = useReader(projectId, id).data;
+  const detail = useReader(projectId, id);
+  const reader = detail.isSuccess ? detail.data : undefined;
   const navigate = useNavigate();
   return (
     <li className="row between">
@@ -66,11 +68,17 @@ function ReaderRow({
         {active && <span className="pill ok">{R.active}</span>}
         <span className="small muted">
           {' '}
-          · {reader?.automatic ? R.auto : R.fixed}
+          ·{' '}
+          {detail.isError ? R.unknown : !reader ? R.checking : reader.automatic ? R.auto : R.fixed}
           {reader?.parent ? ` · ${R.tuned(modelNumber(reader.parent))}` : ''}
         </span>
       </span>
       <div className="row">
+        {detail.isError && (
+          <Button size="sm" onClick={() => void detail.refetch()}>
+            {common.retry}
+          </Button>
+        )}
         <Button size="sm" onClick={() => navigate(readerResultPath(projectId, id))}>
           {R.results}
         </Button>
@@ -139,21 +147,24 @@ function Tune({ project }: { project: Project }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job.data?.state]);
   const error = start.error instanceof ApiError ? start.error : null;
-  const loading = catalogue.isPending || reader.isPending;
   const failed = catalogue.isError || reader.isError;
   const source = reader.data;
   const unsupported =
     source && (source.automatic || source.recognizer === 'server' || source.parent);
   const available = catalogue.data?.models.some((model) => model.trainable);
-  const problem = loading
-    ? M.train.engineChecking
-    : failed
-      ? M.train.engineUnknown
-      : unsupported
-        ? TU.unsupported
-        : available
-          ? ''
-          : TU.missing;
+  const problem = reader.isError
+    ? R.unknown
+    : reader.isPending
+      ? R.checking
+      : catalogue.isError
+        ? M.train.engineUnknown
+        : catalogue.isPending
+          ? M.train.engineChecking
+          : unsupported
+            ? TU.unsupported
+            : available
+              ? ''
+              : TU.missing;
   return (
     <Card pad className="stack" role="region" aria-labelledby="tune-title">
       <h2 id="tune-title" className="h3">
@@ -222,15 +233,11 @@ function Tune({ project }: { project: Project }) {
           </Button>
         )}
       </div>
-      {job.data && (
+      {job.isError && <RetryNotice message={TU.readFailed} onRetry={() => void job.refetch()} />}
+      {job.data && !job.isError && (
         <div role="status" className="stack">
           <p>{TU.states[job.data.state]}</p>
-          {running && (
-            <ProgressBar
-              value={job.data.state === 'running' ? 0.5 : 0.1}
-              label={TU.states[job.data.state]}
-            />
-          )}
+          {running && <ProgressBar label={TU.states[job.data.state]} />}
           {job.data.error && <FormError>{job.data.error}</FormError>}
         </div>
       )}

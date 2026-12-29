@@ -16,6 +16,7 @@ from backend.api.v2 import (
     line_inference,
     opinions,
     pass_stops,
+    read_form,
     record_recovery,
     review_claims,
     store,
@@ -729,7 +730,7 @@ def test_the_pictures_of_the_corpus_that_hold_a_pass_elsewhere(check, tmp_path):
     """Each photo of an earlier version as X, and a photo of the same picture that people passed: it is held where X itself is
     held for the reject of its second person, 84 of them, and by no other photo whose people said good."""
     held = 0
-    with decision_records.preview_connection(tmp_path) as db:
+    with decision_records.preview_connection(tmp_path) as db, read_form.unsealed(db):
         for name in FILES:
             for record in corpus(name):
                 row = record["ledger"]
@@ -780,7 +781,7 @@ def test_the_rows_a_rebuild_adds_for_the_corpus(tmp_path):
     from backend.api.v2 import inspection_evidence, photo_history
 
     added, beside, agreed = Counter(), Counter(), Counter()
-    with decision_records.preview_connection(tmp_path) as index:
+    with decision_records.preview_connection(tmp_path) as index, read_form.unsealed(index):
         def held(own, disputes, state):
             index.execute("delete from mes.photo_decisions")
             index.execute("delete from mes.photo_disputes")
@@ -819,7 +820,7 @@ def test_the_ledger_alone_holds_the_picture_for_an_agreed_reject(tmp_path):
     """R301 where the inspection and the index are lost: 136 photos of the corpus get the row of a held photo from their record and
     the kept agreement, with which every one of them is a re-check or a reject. Without the settings they get what they got."""
     held = Counter()
-    with decision_records.preview_connection(tmp_path) as db:
+    with decision_records.preview_connection(tmp_path) as db, read_form.unsealed(db):
         for name in FILES:
             for record in corpus(name):
                 row, state = record["ledger"], state_of(record)

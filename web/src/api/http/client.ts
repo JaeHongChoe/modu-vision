@@ -142,8 +142,8 @@ export async function toApiError(res: Response): Promise<ApiError> {
     if (body && typeof body === 'object') {
       const b = body as { code?: unknown; message?: unknown; detail?: unknown; details?: unknown };
       if (typeof b.code === 'string') code = b.code;
-      if (typeof b.message === 'string') message = b.message;
-      else if (typeof b.detail === 'string') message = b.detail;
+      if (typeof b.message === 'string' && b.message.trim()) message = b.message;
+      else if (typeof b.detail === 'string' && b.detail.trim()) message = b.detail;
       if (b.details && typeof b.details === 'object')
         details = b.details as Record<string, unknown>;
     }
@@ -151,7 +151,8 @@ export async function toApiError(res: Response): Promise<ApiError> {
     /* 본문이 JSON이 아니면 기본 문구 */
   }
   if (res.status === 507) code = 'disk_nearly_full';
-  return serverError(code, message, details);
+  const error = serverError(code, message, details);
+  return error.message.trim() ? error : new ApiError(code, common.serverFailed, error.details);
 }
 
 /** 파일 이름: Content-Disposition의 filename*를 먼저 읽는다 */
@@ -265,6 +266,11 @@ export class Http {
   ): Promise<{ blob: Blob; headers: Headers }> {
     const res = await this.send(path, init);
     return { blob: await res.blob(), headers: res.headers };
+  }
+
+  /** 조회 결과가 작업이면 호출한 화면이 직접 진행 상황과 결과를 받는다. */
+  async getOnce<T>(path: string): Promise<T> {
+    return (await (await this.request(path, {})).json()) as T;
   }
 
   get<T>(path: string, signal?: AbortSignal): Promise<T> {

@@ -40,10 +40,13 @@ present_names() {
     openssl x509 -in "$cert" -noout -ext subjectAltName 2>/dev/null | sed -n '2p' | tr -d ' ' | tr ',' '\n' |
         sed -n 's/^DNS://p; s/^IPAddress://p'
 }
-# Made here: issued by itself, a common name alone, and the two names of this machine at the end of its list.
+# Every release of this generator puts at least one name before the two loopback
+# names, even for --name localhost. The manual openssl command in the published
+# guide has just the last two. Its certificate and key belong to the operator.
 made_here() {
     [[ -f $cert && -f $key && ! -L $cert && ! -L $key ]] && [[ -n $(field subject) ]] &&
         [[ $(field subject) == "$(field issuer)" && $(field subject) =~ ^CN=[^,+]+$ ]] &&
+        [[ $(present_names | wc -l) -ge 3 ]] &&
         [[ $(present_names | tail -n 2 | tr '\n' ' ') == "localhost 127.0.0.1 " ]]
 }
 if ((ask)); then

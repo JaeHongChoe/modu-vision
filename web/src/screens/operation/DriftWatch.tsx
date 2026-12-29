@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, type Project } from '../../api';
@@ -205,6 +205,10 @@ function NextStep({
     onSuccess: (data) => qc.setQueryData(['driftWatch', project.id], data),
   });
   const [released, setReleased] = useState(false);
+  const result = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (released) result.current?.focus();
+  }, [released, w.hold]);
   const text = M.next[action];
   const link =
     action === 'camera'
@@ -240,7 +244,7 @@ function NextStep({
         <Release key={w.hold.holdId} project={project} w={w} onReleased={() => setReleased(true)} />
       )}
       {released && !w.hold && (
-        <p className="small" role="status">
+        <p className="small" role="status" tabIndex={-1} ref={result}>
           {M.release.done}
         </p>
       )}
@@ -262,6 +266,12 @@ function Release({
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
   const noteId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !open) trigger.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
   const release = useMutation({
     mutationFn: () => field.releaseHold(project.id, note.trim(), w.hold!.holdId),
     onSuccess: (data) => {
@@ -276,7 +286,9 @@ function Release({
   if (!open)
     return (
       <div>
-        <Button onClick={() => setOpen(true)}>{M.release.open}</Button>
+        <Button ref={trigger} onClick={() => setOpen(true)}>
+          {M.release.open}
+        </Button>
       </div>
     );
   return (

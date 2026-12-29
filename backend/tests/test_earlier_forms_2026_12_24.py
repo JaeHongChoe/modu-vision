@@ -226,8 +226,10 @@ def test_a_start_enters_it_also_when_the_first_one_could_not_read_the_settings(p
 def one_difference(form, later=()):
     """A record whose first person passed the photo, with ``later``, and the second person's different opinion about that."""
     at = "2026-12-17T01:0{}:00+00:00"
-    history = [dict(pid=1, revision=place, event=event, previous=None, decision=decision, actor=actor, at=at.format(place))
-               for place, (event, decision, actor) in enumerate([("decision", "OK", "first"), *later], 1)]
+    history, before = [], None
+    for place, (event, decision, actor) in enumerate([("decision", "OK", "first"), *later], 1):
+        history.append(dict(pid=1, revision=place, event=event, previous=before, decision=decision, actor=actor, at=at.format(place)))
+        before = decision   # every version wrote what an undo took back; a row without either says nothing (R267)
     item = "second/inspection/run-1/1"
     check = dict.fromkeys(review_claims.EARLIER_ANSWERS[1]) | dict(
         id=item, item=item, kind="second", source="inspection", run="run", photoId="1", decision="OK", firstReviewer="first",
@@ -238,10 +240,12 @@ def one_difference(form, later=()):
 
 @pytest.mark.parametrize("later, found", [
     ([], 1),
-    ([("undo", None, "second")], 0),       # the version entered it itself: where the photo was in a sample
-    ([("decision", "OK", "second")], 0),   # its author decided since
+    ([("undo", None, "second")], 1),          # as the version entered it where the photo was in a sample: it does not say what it is (R295)
+    ([("disagreement", None, "second")], 0),
+    ([("decision", "OK", "second")], 0),      # its author decided since
     ([("undo", None, "first"), ("decision", "OK", "first")], 1),
-], ids=["it stands alone", "it is in the history", "its author said something else", "the first person said it again"])
+], ids=["it stands alone", "it is in the history as an undo", "it is in the history", "its author said something else",
+        "the first person said it again"])
 def test_which_of_them_are_entered(later, found):
     record, state, item = one_difference({}, later)
     check = state["reviewResults"][item]
@@ -448,8 +452,9 @@ def about_the_third(later=(), **form):
 
 
 @pytest.mark.parametrize("later, found", [
-    ((), True), ((("decision", "OK", "first"),), True), ((("decision", "OK", "second"),), False), ((("undo", None, "second"),), False),
-], ids=["nothing", "the first person's new verdict", "the objector's own verdict", "the objector's undo"])
+    ((), True), ((("decision", "OK", "first"),), True), ((("decision", "OK", "second"),), False), ((("undo", None, "second"),), True),
+    ((("disagreement", None, "second"),), False),
+], ids=["nothing", "the first person's new verdict", "the objector's own verdict", "the objector's undo", "the objection itself"])
 def test_what_was_said_after_the_answer_about_a_frozen_decision(later, found):
     record, state = about_the_third(later)
     assert opinions.not_entered(record, state) == found

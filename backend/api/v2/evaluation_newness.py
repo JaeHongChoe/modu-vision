@@ -26,6 +26,7 @@ or turned has other pixels and is not recognized.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import queue
 import re
@@ -228,7 +229,7 @@ def _run_pixels(root, items):
         if not db.execute("select 1 from sqlite_master where name='evidence'").fetchone():
             return {}
         return {wanted[pid]: pixels for pid, pixels in db.execute(
-            "select pid, json_extract(details,'$.pixels') from evidence").fetchall() if pixels and pid in wanted}
+            "select pid, json_extract(details,'$.pixels') from evidence") if pixels and pid in wanted}
 
 
 def _kept_line_photos(directory, items):
@@ -265,7 +266,10 @@ def _catch_up(project, items, extra):
             closed.add(root.name)  # the other inspections are still read
             logging.warning("The inspection %s could not be read for the evaluation sheet", root.name, exc_info=True)
 
-    noted = unopened(project)
+    with _open(project) as db:
+        noted = {key for key, in db.execute(
+            "select digest from unopened where digest in (select value from json_each(?))",
+            (json.dumps([item["photoHash"] for item in items]),))}
     shut = noted | {item["photoHash"] for item in items if item.get("runId") in closed}
     if shut - noted:
         with _open(project) as db:
@@ -345,7 +349,30 @@ def _reserved(project, state, pixels):
             if digest not in pixels and re.fullmatch("[0-9a-f]{64}", digest)}
 
 
-def compare(project, state, model, hashes, seen, first, rest):
+def sheet_pixels(project, digests, note=None):
+    """Read just the requested files. Mark the pixel store while the same
+    read transaction still holds both answers, including an earlier catch-up."""
+    if not (store.v2_dir(project) / FILE).is_file():
+        if note:
+            note()
+        return {}, set()
+    try:
+        with _open(project) as db:
+            keys = json.dumps(list(digests))
+            db.execute("begin")
+            found = {digest: (file, shown) for digest, file, shown in db.execute(
+                "select digest,file,shown from photos where digest in (select value from json_each(?))", (keys,))}
+            shut = {digest for digest, in db.execute(
+                "select digest from unopened where digest in (select value from json_each(?))", (keys,))}
+            if note:
+                note()
+            return found, shut - found.keys()
+    except sqlite3.DatabaseError as exc:
+        raise ApiV2Error(409, "photo_pixels_unavailable",
+                         "사진 대조 기록을 읽을 수 없어 평가표를 계산하지 못했습니다. 관리자에게 백업 확인을 요청하십시오.") from exc
+
+
+def compare(project, state, model, hashes, seen, first, rest, note_pixels=None):
     """What the stored pixels say. ``seen`` are the records from before the criterion was fixed; ``first`` those whose
     comparison matters most (they are read first), ``rest`` every other record.
 
@@ -353,7 +380,9 @@ def compare(project, state, model, hashes, seen, first, rest):
     the same pixels}) over all of them, ``compared`` (the file hashes with both values) and the counts of the sheet.
     ``gaps``, one record for each photo of ``seen`` whose inspection cannot be opened: while there is one, ``compared``
     is empty, because every other photo could be that picture in another file."""
-    pixels = stored(project)
+    wanted = {item.get("photoHash") for item in [*first, *seen, *rest]}
+    wanted.update(state.get("fieldHoldout") or {})
+    pixels, shut = sheet_pixels(project, wanted, note_pixels)
     missing = {}
     for item in [*first, *seen, *rest]:
         digest = item.get("photoHash")
@@ -362,8 +391,7 @@ def compare(project, state, model, hashes, seen, first, rest):
     reserved = _reserved(project, state, pixels)
     if missing or reserved:
         catch_up(project, list(missing.values()), reserved)
-        pixels = stored(project)
-    shut = unopened(project) - pixels.keys()
+        pixels, shut = sheet_pixels(project, wanted, note_pixels)
     unread = sum(digest not in pixels for digest in [*(missing.keys() - shut), *reserved])
     gaps = {item["photoHash"]: item for item in reversed(seen) if item.get("photoHash") in shut}
     trained, with_pixels = known_pixels(project, state, model, hashes, pixels)

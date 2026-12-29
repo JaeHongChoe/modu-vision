@@ -109,7 +109,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await expect(candidates.getByText('최근 학습')).toHaveCount(0);
   const hideCandidates = page.getByRole('checkbox', { name: /다른 후보 숨기기/ });
   const reveal = page.getByText(
-    '‘다른 후보 숨기기’를 해제하면 같은 묶음의 모델을 비교할 수 있습니다.',
+    '‘다른 후보 숨기기’를 해제하면 같은 기호의 모델을 비교할 수 있습니다.',
   );
   await expect(reveal).toHaveCount(0);
   await hideCandidates.check();
@@ -390,6 +390,8 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await advanced(page).getByText('학습 설정 바꾸기').click();
   await advanced(page).getByLabel('입력 크기', { exact: true }).selectOption('128');
   await advanced(page).getByLabel('최대 회차').fill('1');
+  // 이어받은 모델을 거의 그대로 둔다. 기본 학습률의 한 회차는 기계에 따라 구분하지 못하는 모델로 끝난다.
+  await advanced(page).getByLabel('학습률').fill('0.000001');
   await advanced(page).getByText('이전 모델에서 이어 학습').click();
   await advanced(page).getByLabel('이어 학습할 모델').selectOption(advancedModel);
   await advanced(page).getByRole('button', { name: '이 설정으로 학습' }).click();

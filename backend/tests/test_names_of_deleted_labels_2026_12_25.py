@@ -155,7 +155,7 @@ def site(tmp_path, monkeypatch, line_passes):
     monkeypatch.setattr(field_evidence, "read", lambda db, key: dict(counted(db, key), caught=500))
     monkeypatch.setattr(field_evidence, "excluded_inputs", lambda *a: (set(), set(), True))
     monkeypatch.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", 0)
-    monkeypatch.setattr(routes, "_model", lambda request, project, model_id, *, kind=None:
+    monkeypatch.setattr(routes, "_model", lambda request, project, model_id, *, kind=None, require_files=True:
                         routes.require_model_kind(project, model_id, kind=kind))
     team = make_app(tmp_path / "data", dist, ORIGIN)
     team.state.accounts.bootstrap("admin", PASSWORD)

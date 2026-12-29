@@ -191,7 +191,7 @@ describe('화면 안의 사용 설명서', () => {
   it('관리 안내의 역할별 경로와 확정분 수율 예시가 실제 화면과 일치한다', () => {
     const guide = read('administrator');
     expect(guide).toContain(`\`관리\` → \`${admin.users}\``);
-    const section = guide.split('### 메일 알림')[1]!.split('## 6.')[0]!;
+    const section = guide.split('### 통보(메일)')[1]!.split('## 6.')[0]!;
     expect(section).toContain(mail.types.reject_suspended);
     expect(guide).toContain('다시 보내기 전에 최근 전송 시도와 수신 기록을 대조합니다.');
     expect(section).toContain(mail.reviewRefused(2));
@@ -279,7 +279,7 @@ describe('화면 안의 사용 설명서', () => {
   it('검색과 내보내기의 범위, 한 파일의 한도와 다음 쪽을 구별한다', () => {
     const text = read('administrator')
       .split('## 5. 결정 기록과 웹훅')[1]
-      ?.split('### 결정 통보')[0];
+      ?.split('### 통보(웹훅)')[0];
     expect(text).toBeTruthy();
     for (const word of [
       line.decisions.csv,
@@ -301,7 +301,7 @@ describe('화면 안의 사용 설명서', () => {
   it('운영 추이에서 조회한 기간을 유지한 채 기록을 찾고 비운영 검사와 부품 번호를 파일에서 대조한다', () => {
     const guide = read('administrator');
     const chart = guide.split('### 운영 추이')[1]!.split('### 변화 감지')[0]!;
-    const records = guide.split('## 5. 결정 기록과 웹훅')[1]!.split('### 결정 통보')[0]!;
+    const records = guide.split('## 5. 결정 기록과 웹훅')[1]!.split('### 통보(웹훅)')[0]!;
     expect(chart).toContain('`' + search.title + '`을 펼칩니다');
     expect(chart).toContain('앞뒤 공백을 제외하고 128자');
     expect(chart).toContain('선택한 기간');
@@ -355,9 +355,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(guide).not.toContain('업로드·폴더 검사는 같은 `bundleId`를 보내야');
     for (const slug of ['administrator', 'pilot', 'glossary'])
       expect(read(slug)).toContain('(auto-pass.md#현장-확인을-묶는-기준)');
-    const example = read('administrator')
-      .split('## 4. 라인 API 키와 장비 연결')[1]!
-      .split('## 5.')[0]!;
+    const example = read('administrator').split('## 4. 라인 키와 장비 연결')[1]!.split('## 5.')[0]!;
     for (const term of [
       '`PART_ID`',
       '`REQUEST_ID`',
@@ -399,7 +397,7 @@ describe('화면 안의 사용 설명서', () => {
         expect(source).toContain(detail);
       expect(source).not.toContain('키는 계속 보류');
     }
-    const setup = admin.split('## 4. 라인 API 키와 장비 연결')[1]!.split('## 5.')[0]!;
+    const setup = admin.split('## 4. 라인 키와 장비 연결')[1]!.split('## 5.')[0]!;
     for (const name of ['LINE_KEY', 'REQUEST_ID', 'PART_ID']) {
       expect(setup).toContain('- `' + name + '`');
     }
@@ -683,10 +681,10 @@ describe('화면 안의 사용 설명서', () => {
     where('settings', '프로젝트-접근');
     const manager = { teamSettings: true, manage: true, administrator: false };
     for (const [hash, anchor] of [
-      ['#line-key-title', '4-라인-api-키와-장비-연결'],
-      ['#issued-keys-title', '4-라인-api-키와-장비-연결'],
-      ['#webhook-title', '결정-통보'],
-      ['#alert-mail-title', '메일-알림'],
+      ['#line-key-title', '4-라인-키와-장비-연결'],
+      ['#issued-keys-title', '4-라인-키와-장비-연결'],
+      ['#webhook-title', '통보웹훅'],
+      ['#alert-mail-title', '통보메일'],
     ] as const) {
       where('settings', anchor, { ...manager, hash });
       where('settings', '권한-요청', { ...manager, hash, manage: false });
@@ -888,7 +886,8 @@ describe('화면 안의 사용 설명서', () => {
       '`0장`이라고 표시돼도 확인할 사진이 없다는 뜻으로 해석하지 마십시오.',
     );
     expect(quality).not.toContain('모델 비교·보고서가 모두 같은 수를 보입니다');
-    expect(quality).toContain('다른 기준을 충족하지 못하면 계속 보류');
+    expect(quality).toContain('다시 평가해도 새로 학습할 때까지 합격 후보는 모두 재검입니다.');
+    expect(quality).toContain('다시 평가하면 이전 저장 평가는 자동 합격 근거에서 빠집니다.');
     expect(quality).not.toMatch(/images\/(?:compare-photos|result-weak)\.png/);
   });
   it('검출과 분할의 판단 요약은 놓친 사진과 위치를 구분하고 예전 결과의 단위도 설명한다', () => {
@@ -1791,7 +1790,7 @@ describe('화면 안의 사용 설명서', () => {
   it('검사 시작 요청의 접수와 입력 상태 확인을 구분한다', () => {
     const guide = read('quality')
       .split('**도우미로 검사와 사진 복사를 요청할 때**')[1]!
-      .split('**도우미로 결정 통보')[0]!;
+      .split('**도우미로 통보(웹훅)')[0]!;
     for (const label of [
       assistant.tool.start_watch,
       assistant.tool.inspect_folder,
@@ -2299,7 +2298,7 @@ describe('화면 안의 사용 설명서', () => {
   });
 
   it('입력 재개 응답이 끊겼을 때 현재 상태와 이전 사진의 판정을 따로 확인한다', () => {
-    const guide = read('administrator').split('## 4. 라인 API 키와 장비 연결')[0]!;
+    const guide = read('administrator').split('## 4. 라인 키와 장비 연결')[0]!;
     for (const text of [
       overview.alerts.resumeLine,
       overview.alerts.resumeUnknown,
@@ -2314,7 +2313,7 @@ describe('화면 안의 사용 설명서', () => {
 
   it('라인 키 번호와 원문을 구분하고 설정이 바뀐 때의 조치를 안내한다', () => {
     const keys = read('administrator')
-      .split('## 4. 라인 API 키와 장비 연결')[1]!
+      .split('## 4. 라인 키와 장비 연결')[1]!
       .split('## 5. 결정 기록과 웹훅')[0]!;
     for (const phrase of [
       line.keys.rename,
@@ -2339,8 +2338,8 @@ describe('화면 안의 사용 설명서', () => {
 
   it('처음 읽는 사람도 현재 통보 설정과 시험 전송 번호를 찾아 복구할 수 있다', () => {
     const guide = read('administrator');
-    const hook = guide.split('### 결정 통보')[1]!.split('### 메일 알림')[0]!;
-    const mailSection = guide.split('### 메일 알림')[1]!.split('## 6.')[0]!;
+    const hook = guide.split('### 통보(웹훅)')[1]!.split('### 통보(메일)')[0]!;
+    const mailSection = guide.split('### 통보(메일)')[1]!.split('## 6.')[0]!;
     for (const phrase of [
       '현재 설정 불러오기',
       '서명 암호 닫기',
@@ -2697,9 +2696,9 @@ describe('화면 안의 사용 설명서', () => {
     );
   });
 
-  it('모델 비교의 표와 좁은 화면에 맞춰 비교 묶음과 번호 확인 방법을 안내한다', () => {
+  it('모델 비교의 표와 좁은 화면에 맞춰 사진 구성 기호와 번호 확인 방법을 안내한다', () => {
     const section = read('quality').split('사진별 비교')[0]!;
-    expect(section).toMatch(/비교 묶음.{1,20}모델 2~5개.{1,6}비교.{1,6}열/);
+    expect(section).toMatch(/사진 구성 기호.{1,20}모델 2~5개.{1,6}비교.{1,6}열/);
     expect(section).toMatch(/좁은 화면.{1,18}비교에 넣기/);
     expect(read('quality')).toMatch(/같은 분에 학습한 모델.{1,80}번호를 확인/);
   });

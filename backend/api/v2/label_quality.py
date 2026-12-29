@@ -847,10 +847,20 @@ def label_quality(project_id: str, request: Request, days: int = Query(7, ge=1, 
     )
 
 
+class LabelQualityChange(LabelQualitySettings):
+    expectedAgreementThreshold: float | None = None
+
+
 @router.put("/label-quality/settings", summary="라벨 일치 기준 변경",
-            openapi_extra=policy("write", LabelQualitySettings))
-def label_quality_settings(project_id: str, request: Request, body: LabelQualitySettings) -> LabelQualitySettings:
+            openapi_extra=policy("write", LabelQualityChange))
+def label_quality_settings(project_id: str, request: Request, body: LabelQualityChange) -> LabelQualitySettings:
     with store.transaction(routes._project(request)) as state:
+        current = threshold(state)
+        if current == body.agreementThreshold:
+            return body
+        if "expectedAgreementThreshold" in body.model_fields_set and current != body.expectedAgreementThreshold:
+            raise ApiV2Error(409, "agreement_threshold_changed", "라벨 일치 기준이 바뀌었으니 현재 값을 다시 확인하십시오.",
+                             details={"agreementThreshold": current})
         access.audit(state, request, "label_agreement_threshold", previous=threshold(state),
                      current=body.agreementThreshold)
         state["labelAgreementThreshold"] = body.agreementThreshold

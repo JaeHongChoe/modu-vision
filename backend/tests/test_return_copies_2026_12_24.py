@@ -274,6 +274,7 @@ tool() {{ if [[ $2 == put-back ]]; then cat "$kept/told"; fi; }}
 git() {{ return 1; }}
 start_service() {{ :; }}
 confirm_start() {{ :; }}
+report_projects() {{ :; }}
 put_back""", "bash", str(tmp_path)], capture_output=True, encoding="utf-8")
     assert done.returncode == 0, done.stderr
     *before, started, last = done.stdout.splitlines()

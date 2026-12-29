@@ -901,7 +901,7 @@ test('시작한 사진을 불합격으로 확정해도 검사자의 확인은 �
   const first = await heading(page).innerText();
   await delayRejects(page);
   for (const left of [3, 2, 1]) {
-    await expect(remaining).toHaveText(`확인 대기 ${left}장`);
+    await expect(remaining).toHaveText(`남은 사진 ${left}장`);
     await expect(reject).toBeEnabled();
     if (left > 1) await reject.click();
   }
@@ -916,7 +916,7 @@ test('시작한 사진을 불합격으로 확정해도 검사자의 확인은 �
   await expect(heading(page)).toHaveText(last);
   // 마지막 확정을 되돌릴 수 있다.
   await page.keyboard.press('z');
-  await expect(remaining).toHaveText('확인 대기 1장');
+  await expect(remaining).toHaveText('남은 사진 1장');
   await expect(done).toHaveCount(0);
   await expect(heading(page)).toHaveText(last);
   await expect(reject).toBeEnabled();
@@ -1555,20 +1555,22 @@ for (const role of ['manager', 'inspector'] as const)
     await openWithLateRejects(page, role, 1);
     await page.getByRole('button', { name: '확인 시작', exact: true }).first().click();
     const reject = page.getByRole('button', { name: '불합격으로 확정', exact: true });
-    await expect(page.locator('.review-remaining')).toHaveText('확인 대기 1장');
+    await expect(page.locator('.review-remaining')).toHaveText('남은 사진 1장');
     await reject.click();
     const done = page.locator('.review-done');
     const link = done.getByRole('link', { name: '불합격 사진 확인' });
-    for (const n of [5, 4, 3, 2, 1]) {
-      await expect(done).toContainText(
-        `모델이 불합격으로 본 사진 ${n}장은 사람이 확인하지 않았습니다.`,
-      );
-      await expect(done).toHaveClass(/waiting/);
-      await link.click();
-      await expect(heading(page)).toContainText(`No. ${7 * (6 - n)}`);
+    await expect(done).toContainText('모델이 불합격으로 본 사진 5장은 사람이 확인하지 않았습니다.');
+    await expect(done).toHaveClass(/waiting/);
+    await link.click();
+    // 첫 불합격을 확정하면 목록으로 돌아가지 않고 다음 불합격이 열린다.
+    for (const [i, id] of [7, 14, 21, 28, 35].entries()) {
+      await expect(heading(page)).toContainText(`No. ${id}`);
+      await expect(page.locator('.review-remaining')).toHaveText(`남은 사진 ${5 - i}장`);
+      await expect(done).toHaveCount(0);
       await reject.click();
     }
-    await expect(done).toContainText('재검 사진을 모두 확정했습니다');
+    await expect(done).toContainText('불합격 사진을 모두 확인했습니다');
+    await expect(page.locator('.review-remaining')).toHaveText('남은 사진 없음');
     await expect(link).toHaveCount(0);
     await expect(done).not.toHaveClass(/waiting/);
     await expect(done).not.toContainText('사람이 확인하지 않았습니다');

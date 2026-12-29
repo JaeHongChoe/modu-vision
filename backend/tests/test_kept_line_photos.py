@@ -310,6 +310,8 @@ def test_a_restore_brings_both_histories_back_with_the_photos(line, tmp_path_fac
 # ------------------------------------------------------------------ nobody reads beside it
 
 OWNER = "backend/kept_line_photos.py"
+# The comparison of an update knows the names of the tables it leaves out, and reads none of them.
+NAMES_IT = {("backend/upgrade_changes.py", None)}
 
 
 def table_users(source):
@@ -338,7 +340,7 @@ def test_only_the_reader_reads_the_table_of_photos():
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         if "field_images" in text.lower():
-            users |= {(name, function) for function in table_users(text)}
+            users |= {(name, function) for function in table_users(text)} - NAMES_IT
     assert not users, ("These use the ledger's table of photos themselves and take a photo that is kept as a file for one "
                        f"that is not. Use {OWNER}: {sorted(users, key=str)}")
 

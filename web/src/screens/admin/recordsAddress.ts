@@ -10,7 +10,7 @@ export function searchFrom(params: URLSearchParams): DecisionSearchQuery | null 
   if (text) {
     q.q = text;
     const field = params.get('field');
-    if (field === 'part' || field === 'name') q.field = field;
+    if (field === 'part' || field === 'name' || field === 'decision') q.field = field;
   }
   if (params.has('type')) q.defectType = params.get('type') ?? '';
   const verdict = params.get('verdict');
@@ -50,5 +50,11 @@ export function withConditions(
   // 최신순이 기본이므로 오래된 순일 때만 적는다. 이미 적힌 newest=1은 그대로 둔다.
   if (!newestFirst) next.set('newest', '0');
   else if (next.get('newest') === '0') next.delete('newest');
+  return next;
+}
+
+export function withProject(params: URLSearchParams, projectId: string) {
+  const next = new URLSearchParams(params);
+  next.set('project', projectId);
   return next;
 }

@@ -12,6 +12,12 @@ import os
 from pathlib import Path
 import stat
 import tempfile
+from threading import RLock
+
+# The single server process handles concurrent administrator requests on different threads.
+# Hold through comparison and replacement, including the files describing the copy period.
+backup_lock = RLock()
+retention_lock = RLock()
 
 FOLDER = "server-settings"
 LIMITS = {"backup-keep": (1, 9999), "copy-retention-days": (0, 36500),

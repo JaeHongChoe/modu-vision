@@ -306,7 +306,8 @@ def make(request, project, identifier, generated, job_id):
     ])
     limit_table = Table("이 평가표의 한계", ("번호", "내용"), [[i, text] for i, text in enumerate(known_limits, 1)])
     record = Table("작성 근거", ("항목", "내용"), [
-        *facts, ["모델 생성 시각", stamp(basis.modelCreatedAt)], ["모델 번호 전체", basis.modelId],
+        *facts, ["기록을 읽은 때", stamp(sheet.countedAt or sheet.createdAt)],
+        ["모델 생성 시각", stamp(basis.modelCreatedAt)], ["모델 번호 전체", basis.modelId],
         ["양품 이름표", basis.criterion.normalLabel], ["사진 묶음 대조 값 (SHA-256)", s.photoSet],
         ["날짜 구분 시간대", s.timeZone], ["시각 표시 시간대", zone_label(shown_zone(zone))]])
     groups = Table("사진 구분", ("구분", "사진 수", "설명"),
