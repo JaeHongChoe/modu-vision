@@ -66,6 +66,10 @@
 .facts li.bad::before {
   background: var(--fail);
 }
+/* 저장된 평가의 일부만 읽은 결과: 맞힌 수를 합격 색으로 강조하지 않는다 */
+.result-page.is-partial .facts li.ok::before {
+  background: var(--text-3);
+}
 .advice {
   margin-top: var(--s-4);
   display: flex;
@@ -106,6 +110,26 @@
 .wrong .ph svg {
   width: 100%;
   height: 100%;
+}
+.wrong-copy {
+  min-width: 0;
+}
+.wrong-file {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  max-width: 100%;
+  margin-bottom: var(--s-1);
+  text-align: left;
+}
+.wrong-file span:first-child {
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.wrong-file span:last-child {
+  white-space: nowrap;
+  font-size: var(--fs-sm);
 }
 .wrong .vs {
   display: flex;
@@ -257,6 +281,9 @@ table.cm {
   background: var(--pass-bg);
   font-weight: 700;
 }
+.result-page.is-partial .cm td.hit {
+  background: none;
+}
 .cm td.miss {
   background: var(--fail-bg);
   font-weight: 700;
@@ -298,6 +325,12 @@ table.cm {
   margin-top: var(--s-2);
   padding-top: var(--s-3);
   overflow-wrap: anywhere;
+}
+/* 위에 나눌 내용이 없으면 구분선을 긋지 않는다 */
+.designation-candidate:first-child {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
 }
 .candidate-risk {
   color: var(--fail);
@@ -744,6 +777,14 @@ button.ph-zoom:focus-visible {
 .judge-reason {
   margin-top: var(--s-2);
 }
+/* 칸별 사진과 입력 크기를 읽는 동안에도 두 번째 줄의 자리를 유지한다. */
+.score .cm caption {
+  min-height: calc(2lh + var(--s-2));
+}
+.result-reading {
+  display: block;
+  min-height: 1lh;
+}
 .score caption {
   text-align: left;
   padding-bottom: var(--s-2);
@@ -816,6 +857,20 @@ button.ph-zoom:focus-visible {
 .evidence-toggle {
   margin-inline-start: auto;
   font-size: var(--fs-sm);
+}
+.evidence-toggle::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 var(--s-2) 0 2px;
+  border-right: 2px solid currentcolor;
+  border-bottom: 2px solid currentcolor;
+  vertical-align: 0.12em;
+  transform: rotate(-45deg);
+}
+.evidence-toggle[aria-expanded='true']::before {
+  transform: rotate(45deg);
 }
 .evidence-details {
   display: grid;
@@ -987,14 +1042,25 @@ button.ph-zoom:focus-visible {
   font-weight: 600;
 }
 
+.model-result-link {
+  display: inline-block;
+  white-space: nowrap;
+}
 /* 결과 화면 맨 위: 이 화면의 숫자가 어느 모델의 것인가 (운영 모델이 아니면 그렇다고 말한다) */
-/* 이름을 읽는 동안에도 운영 모델 표시와 같은 높이를 확보한다. */
+/* 이름을 읽는 동안에도 운영 모델 표시와 입력 크기 한 줄이 놓일 높이를 확보한다. */
 .result-model-line {
   min-height: 25px;
   margin: 0 0 var(--s-3);
 }
+.result-model-line:has(.result-reading) {
+  min-height: calc(25px + 1lh);
+}
 .region-check-link {
   display: inline-block;
+}
+/* 결과 위의 알림: 운영 모델 파일 변경, 가림 없이 학습한 모델, 비교하지 않고 지정한 모델 */
+.result-page > [role='status'] {
+  margin: 0 0 var(--s-3);
 }
 .result-context {
   display: flex;
@@ -1004,8 +1070,14 @@ button.ph-zoom:focus-visible {
   gap: var(--s-3);
   margin-bottom: var(--s-3);
 }
+.result-notice {
+  margin-bottom: var(--s-3);
+}
 .result-context .result-model-line {
   margin: 0;
+}
+.result-region-kept {
+  visibility: hidden;
 }
 .result-area-failed {
   font-weight: 600;
@@ -1030,11 +1102,57 @@ button.ph-zoom:focus-visible {
 .result-context:has(.result-region) {
   row-gap: var(--s-2);
 }
-.result-context:has(.result-region) + .screen {
+.result-context:has(.result-region) ~ .screen {
   gap: var(--s-4);
 }
+.result-context + .warn {
+  margin-bottom: var(--s-5);
+}
 
-/* ===== 판단 요약: 쓸 수 있는가 · 무엇을 놓치는가 · 사람이 얼마나 확인하는가 ===== */
+/* ===== 첫 카드와 표: 쓸 수 있는가 · 무엇을 놓치는가 · 다음 할 일 ===== */
+.result-title {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+}
+.result-title h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.result-title .result-model-line {
+  flex-basis: 100%;
+}
+/* 보고서 단추는 제목 줄의 오른쪽 끝에 있다. 결과 화면에서 만든 문서는 그 아래의 창에 놓여 판단을 밀지 않는다. */
+.result-title {
+  position: relative;
+}
+.report-panel {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 100%;
+  z-index: 10;
+  width: min(480px, 100%);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+.report-panel > .report-close {
+  align-self: flex-end;
+}
+/* 화면의 머리에 놓이면 모델의 이름 아래에 단추 하나만큼의 사이를 둔다. */
+.page-head > .report-box {
+  margin-top: var(--s-4);
+}
+.report-box.is-compact {
+  display: contents;
+}
+.report-box.is-compact > .row:first-child {
+  margin-inline-start: auto;
+}
+.report-box.is-compact > :not(.row:first-child) {
+  order: 1;
+  flex-basis: 100%;
+}
 .decision {
   display: flex;
   flex-direction: column;
@@ -1042,50 +1160,94 @@ button.ph-zoom:focus-visible {
   /* 도우미 창을 열면 본문이 좁아지므로 화면 폭이 아니라 이 칸의 폭으로 배치를 바꾼다 */
   container-type: inline-size;
 }
-.decision-cards {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--s-3);
-}
-.decision-card {
-  min-height: 120px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: var(--s-3) var(--s-4);
-  border: 1px solid var(--line);
+/* 판단을 읽는 동안과 읽은 뒤에 아래의 표가 움직이지 않도록 높이를 확보한다. */
+.use-card {
+  min-height: 132px;
+  align-items: flex-end;
+  padding-block: var(--s-4);
   border-left-width: 4px;
-  border-radius: var(--r);
-  background: var(--surface);
-  min-width: 0;
 }
-/* 사진 수와 표본을 불러와도 그 아래의 근거 보기 단추가 움직이지 않도록 한다. */
-.decision-card[data-figure='review'] {
-  min-height: 146px;
-}
-.decision-card.is-ok {
+.use-card.is-ok {
   border-left-color: var(--pass);
 }
-.decision-card.is-warn {
+.use-card.is-warn {
   border-left-color: var(--review);
 }
-.decision-card.is-bad {
+.use-card.is-bad {
   border-left-color: var(--fail);
 }
-.decision-q {
-  font-size: var(--fs-xs);
+.use-copy {
+  flex: 1 1 26em;
+  min-width: 0;
+  align-self: flex-start;
+}
+.use-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+}
+.use-head h2 {
+  margin: 0;
+  font-size: var(--fs-sm);
   font-weight: 600;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 .decision-verdict {
-  font-size: var(--fs-lg);
+  display: block;
+  margin-top: var(--s-1);
+  font-size: var(--fs-display);
   line-height: 1.3;
+  font-variant-numeric: tabular-nums;
 }
-.decision-card.is-ok .decision-verdict {
-  color: var(--pass);
+.use-actions {
+  flex: 0 1 auto;
+  max-width: 100%;
 }
-.decision-card.is-bad .decision-verdict {
+.use-actions .row {
+  flex-wrap: wrap;
+}
+.use-table {
+  table-layout: fixed;
+}
+.use-table caption {
+  text-align: left;
+  color: var(--text-2);
+  padding-bottom: var(--s-1);
+}
+.use-basis {
+  font-weight: 400;
+}
+.use-table td {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.use-table td.is-bad {
   color: var(--fail);
+}
+.use-num {
+  display: inline-flex;
+  flex-direction: row-reverse;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+.use-tag {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.use-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-4);
+}
+.use-notes:empty {
+  display: none;
+}
+/* 접힌 자세히 안에서는 카드의 테두리를 겹치지 않는다. */
+.body > .stack > .verdict-hero,
+details.adv > .threshold-preview {
+  border: 0;
+  box-shadow: none;
 }
 .decision-num {
   font-size: var(--fs-display);
@@ -1093,8 +1255,13 @@ button.ph-zoom:focus-visible {
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
-.decision-card[data-figure='miss'].is-bad .decision-num {
-  color: var(--fail);
+#wrong-good {
+  scroll-margin-block-start: calc(var(--header-h) + var(--s-4));
+}
+.decision-q {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-3);
 }
 .decision-sub {
   font-size: var(--fs-sm);
@@ -1103,62 +1270,6 @@ button.ph-zoom:focus-visible {
 .decision-sub.all-good-rejected {
   color: var(--fail);
 }
-.decision-improve {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr);
-  gap: var(--s-4);
-  align-items: start;
-  padding: var(--s-3) var(--s-4);
-  border: 1px solid var(--fail);
-  border-radius: var(--r);
-  background: var(--fail-bg);
-}
-.decision-improve.is-trial {
-  border-color: var(--review);
-  background: var(--review-bg);
-}
-@container (min-width: 721px) {
-  .decision-improve-list {
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-  }
-}
-.decision-improve h2 {
-  margin: 0;
-}
-.decision-improve p {
-  margin: var(--s-1) 0 0;
-}
-.decision-improve-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--s-3);
-}
-.decision-improve-list li {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--s-1);
-}
-.decision-improve-list li > button {
-  max-width: 100%;
-  white-space: normal;
-  text-align: left;
-}
-@container (max-width: 1000px) {
-  .decision-improve {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-@container (max-width: 720px) {
-  .decision-cards,
-  .decision-improve-list {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 /* ===== 검출 오판정 사진: 썸네일 격자와 쪽 나눔 ===== */
 .dm h2 {
   margin-bottom: var(--s-1);
@@ -1255,14 +1366,16 @@ button.ph-zoom:focus-visible {
   margin-top: var(--s-3);
 }
 
+.tp-tiles > .tp-raw {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.tp-effects:empty {
+  display: none;
+}
+
 /* ===== 넓은 화면의 결과 확인: 1,600px 이상에서 본문을 넓혀 길이를 줄인다 ===== */
 @media (min-width: 1600px) {
-  main:has(> .result-page) {
-    max-width: 1560px;
-  }
-  :root:has(main > .result-page) .top-in {
-    max-width: 1560px;
-  }
   .result-page .card.threshold-preview:has(> .tp-chart) {
     display: grid;
     grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
@@ -1285,9 +1398,7 @@ button.ph-zoom:focus-visible {
     grid-area: tiles;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .result-page .threshold-preview > .tp-unmeasured,
-  .result-page .threshold-preview > .tp-cost,
-  .result-page .threshold-preview > .tp-clear {
+  .result-page .threshold-preview > .tp-effects {
     grid-area: cost;
   }
   .result-page .threshold-preview > .tp-chart {
@@ -1380,11 +1491,85 @@ button.ph-zoom:focus-visible {
   gap: var(--s-3);
   padding: var(--s-4) var(--s-5);
 }
+/* 표, 설명, 사유가 한 덩어리로 스크롤되고 단추 줄만 창 아래에 남는다: 가운데에서 잘린 카드를 만들지 않는다. */
+.designation-dialog form.modal-in {
+  max-height: calc(100dvh - 34px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 0;
+  /* 초점을 받거나 불러온 칸이 아래에 남는 단추 줄 뒤에 가리지 않게 그 높이만큼 비운다 */
+  scroll-padding-bottom: 80px;
+}
+.dd-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+}
+.dd-evidence > *,
+.designation-dialog form.modal-in > * {
+  flex-shrink: 0;
+}
+.designation-dialog .modal-acts {
+  position: sticky;
+  bottom: 0;
+  margin-top: 0;
+  padding: var(--s-3) 0;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+/* 낮은 화면(1366×768)에서도 사유 칸이 단추 줄 위에 온전히 보이도록 사이와 안쪽 여백을 줄인다. */
+@media (max-height: 800px) {
+  .designation-dialog .modal-in {
+    gap: var(--s-2);
+    padding-top: var(--s-3);
+  }
+  .designation-dialog .dd-daily {
+    padding: var(--s-2) var(--s-3);
+  }
+  .designation-dialog .dd-evidence > .adv > summary {
+    padding-block: var(--s-2);
+  }
+  .designation-dialog .modal-acts {
+    padding: var(--s-2) 0;
+  }
+}
+/* 높은 화면에서는 자세한 내용을 넘기는 동안에도 필수 사유 칸이 단추 줄 바로 위에 남는다. */
+@media (min-height: 900px) {
+  .designation-dialog form.modal-in > .field {
+    position: sticky;
+    bottom: 4rem;
+    background: var(--surface);
+    padding-top: var(--s-2);
+  }
+  .designation-dialog .modal-acts {
+    z-index: 1;
+  }
+}
+/* 지정 단추가 꺼진 까닭은 단추 옆에 있다. */
+.dd-needed {
+  margin-right: auto;
+  align-self: center;
+  color: var(--text-2);
+}
+.designation-dialog .check {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+/* 표가 제 폭을 다 쓰고도 확인할 양이 옆에 들어갈 때만 나란히 두고, 아니면 표 아래로 내린다. */
 .dd-figures {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(228px, 0.62fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--s-3);
   align-items: stretch;
+}
+.dd-figures > .table-scroll {
+  flex: 2 1 auto;
+  min-width: 0;
+}
+.dd-table th:first-child {
+  min-width: 9em;
+  word-break: keep-all;
 }
 .dd-table td.num,
 .dd-table td.num > div {
@@ -1394,7 +1579,8 @@ button.ph-zoom:focus-visible {
 }
 .dd-table td.num > div {
   font-size: var(--fs-md);
-  white-space: nowrap;
+  word-break: keep-all;
+  text-wrap: balance;
 }
 .dd-table .dd-normal {
   display: block;
@@ -1407,11 +1593,15 @@ button.ph-zoom:focus-visible {
   font-size: var(--fs-sm);
   font-weight: 400;
 }
+.dd-table td.num .muted {
+  font-weight: 400;
+}
 .dd-table td .miss,
 .dd-table td.miss {
   color: var(--fail);
 }
 .dd-daily {
+  flex: 1 1 228px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -1431,6 +1621,9 @@ button.ph-zoom:focus-visible {
   border-left: 4px solid var(--pass);
   background: var(--pass-bg);
 }
+.dd-verdict p {
+  margin: 0;
+}
 .dd-verdict.is-held {
   border-left-color: var(--review);
   background: var(--review-bg);
@@ -1438,6 +1631,24 @@ button.ph-zoom:focus-visible {
 .dd-verdict.is-bad {
   border-left-color: var(--fail);
   background: var(--fail-bg);
+}
+/* 경고와 표의 칸 안에 있는 접기는 상자를 하나 더 두르지 않는다 */
+.dd-verdict > .adv,
+.designation-history td details {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.dd-verdict > .adv > summary,
+.designation-history td details > summary {
+  padding: var(--s-1) 0;
+  font-size: var(--fs-sm);
+}
+.dd-verdict > .adv > .body,
+.designation-history td details > .body {
+  padding: 0 0 var(--s-1);
+  border: 0;
 }
 .dd-details {
   padding-top: var(--s-2);
@@ -1447,12 +1658,6 @@ button.ph-zoom:focus-visible {
     gap: var(--s-2);
   }
 }
-@media (max-width: 730px) {
-  .dd-figures {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 /* ===== 불량 위치 검출 안내(학습·오늘 화면): 숫자 세 칸 (components/TrainingNotices.tsx LocationNotice) ===== */
 .notice-figures {
   display: grid;
@@ -1521,4 +1726,34 @@ button.ph-zoom:focus-visible {
 .patch-controls {
   gap: var(--s-2);
   overflow-wrap: anywhere;
+}
+/* 모델이 본 곳 (분류): 목록 칸의 작은 사진 위에 겹친다 */
+.wrong .ph {
+  position: relative;
+}
+.explanation-list-toggle {
+  gap: var(--s-2) var(--s-4);
+  flex-wrap: wrap;
+  margin-block: var(--s-2) var(--s-3);
+}
+.explanation-controls {
+  gap: var(--s-2);
+}
+.explanation-layer {
+  object-fit: fill;
+}
+.wrong .ph img.explanation-thumb {
+  background: transparent;
+  object-fit: cover;
+  opacity: 0.8;
+}
+
+.review-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.review-figure .decision-num {
+  font-size: var(--fs-lg);
+  line-height: 1.35;
 }

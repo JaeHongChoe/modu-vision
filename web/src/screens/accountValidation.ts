@@ -3,7 +3,8 @@ import { accounts as M } from '../messages';
 // 브라우저의 필수 입력·길이·형식 검사와 초점 이동은 그대로 두고 안내만 화면 언어에 맞춥니다.
 function message(field: HTMLInputElement): string | null {
   const v = field.validity;
-  if (field.type === 'password' && /^(current_|new_|confirm_)?password$/.test(field.name)) {
+  // 새 사용자의 임시 비밀번호는 전달할 수 있게 보이는 글자 칸이다. 칸의 종류가 아니라 이름으로 고른다.
+  if (/^(current_|new_|confirm_)?password$/.test(field.name)) {
     if (v.valueMissing) return M.passwordRequired;
     if (v.tooShort) return M.weak.too_short;
     if (v.tooLong) return M.weak.too_long;

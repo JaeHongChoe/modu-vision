@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openNewUser } from './users';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -40,6 +41,7 @@ test('로그인과 사용자 추가', async ({ page }) => {
   }, project);
   expect(created).toBeLessThan(300);
   await page.reload();
+  await openNewUser(page);
   await page.locator('.team-add summary').filter({ hasText: '프로젝트별 역할 선택' }).click();
   const role = page.getByLabel(`‘${project}’ 역할`);
   for (const name of ['line-operator-a', 'line-operator-b']) {

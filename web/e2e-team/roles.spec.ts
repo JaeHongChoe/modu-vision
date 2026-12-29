@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
+import { OPENED } from '../e2e-http/opened';
 import { permission } from '../src/messages.access';
 
 test.skip(!process.env.MV_TEAM_TEST_PASSWORD, 'Requires an isolated team server.');
@@ -29,16 +30,18 @@ async function login(page: Page, username: string, password: string) {
   await page.getByRole('button', { name: '로그인', exact: true }).click();
 }
 
-for (const role of [
-  'team',
-  'labeller',
-  'inspector',
-  'viewer',
-  'manager',
-  'owner',
-  'admin',
+for (const [role, line] of [
+  ['team', false],
+  ['labeller', false],
+  ['inspector', false],
+  ['viewer', false],
+  ['manager', false],
+  ['owner', false],
+  ['admin', false],
+  ['owner', true],
 ] as const) {
-  test(`${role} 프로젝트 권한`, async ({ page, browser }) => {
+  const title = `${role} 프로젝트 권한` + (line ? ' (라인 연동을 연 서버)' : '');
+  test(title, { tag: line ? OPENED : [] }, async ({ page, browser }) => {
     const username = 'role-' + randomBytes(4).toString('hex');
     const temporary = 'harbour ' + randomBytes(10).toString('hex');
     const password = 'lantern ' + randomBytes(10).toString('hex');
@@ -75,6 +78,13 @@ for (const role of [
           expect(extra.status).toBeLessThan(300);
         }
       }
+      // 보기만 맡은 프로젝트밖에 없는 사람은 새로 만들 수 없다. 연 서버에는 앞선 시험이 그런 프로젝트만 남긴다.
+      if (line)
+        await send(page, '/projects', 'POST', {
+          name: '팀이 함께 쓰는 검사',
+          task: 'classification',
+          teamDefaultRole: 'team',
+        });
       const creator = role === 'owner' ? person : page;
       const created = await send(creator, '/projects', 'POST', {
         name: '역할 확인',
@@ -171,7 +181,7 @@ for (const role of [
       }
       if (role === 'viewer' || role === 'labeller') {
         const screen = person.locator('.op-overview');
-        await expect(screen).toContainText('검사 기록과 남은 재검 수를 볼 수 있습니다.');
+        await expect(screen).toContainText('검사 기록과 확인 대기 장수를 볼 수 있습니다.');
         await expect(screen).not.toContainText('재검할 사진을 확인할 수 있습니다');
         expect(effective.actions).toContain('read');
         expect(effective.actions).not.toContain('inspect');
@@ -201,7 +211,7 @@ for (const role of [
           await expect(todo).toContainText('현재 역할로는 판정을 확정할 수 없습니다.');
           await expect(todo.getByRole('button', { name: /확인 시작/ })).toHaveCount(0);
           const link = todo.getByRole('link', {
-            name: trial ? '재검이 남은 최근 시험 검사 보기' : '재검이 남은 최근 운영 검사 보기',
+            name: trial ? '재검이 남은 최근 비운영 검사 보기' : '재검이 남은 최근 운영 검사 보기',
             exact: true,
           });
           await expect(link).toBeVisible();
@@ -278,50 +288,61 @@ for (const role of [
       await person.unroute(models);
       if (role === 'owner') {
         await person.goto(`/p/${id}/settings`);
-        await person.locator('summary').filter({ hasText: '웹훅과 메일 알림' }).click();
-        await expect(person.getByRole('heading', { name: '메일 알림', exact: true })).toBeVisible();
-        const card = person
-          .locator('details')
-          .filter({ has: person.locator('summary').filter({ hasText: '현장 연결' }) });
-        await card.locator('summary').click();
-        await expect(card.getByRole('table')).toBeVisible();
+        const card = person.locator('details').filter({
+          has: person.locator('summary').filter({ hasText: line ? '라인 연동' : '통보 설정' }),
+        });
+        await card.locator(':scope > summary').click();
+        await expect(card.getByRole('table').first()).toBeVisible();
         await expect(card).not.toContainText('관리 화면에서');
-        const jump = card.getByRole('link', { name: '라인 키와 알림 설정' });
+        await expect(card.getByRole('heading', { name: '통보(메일)', exact: true })).toBeVisible();
+        const jump = card.getByRole('link', { name: '라인 키', exact: true });
         await jump.click();
         await expect(person.locator('#line-key-title')).toBeFocused();
         await expect(person.locator('#line-key-title')).toBeInViewport();
-        const line = card.getByRole('row').filter({ hasText: '라인 키' });
-        await expect(line).toContainText('없음');
-        await person.getByLabel('라인 키 이름', { exact: true }).fill('입고 카메라');
-        await person.getByRole('button', { name: '키 발급', exact: true }).click();
-        await person.getByRole('button', { name: '복사했습니다. 닫기' }).click();
-        await expect(line).toContainText('사용 중 1개');
-        // 프로젝트 설정에서는 이 목록 자체도 접혀 있다. 안쪽 화살표는 해당 항목을 따라야 한다.
-        const number = person.getByText('전체 번호 보기', { exact: true });
-        const direction = () =>
-          number.evaluate(
-            (el) => new DOMMatrixReadOnly(getComputedStyle(el, '::before').transform).b,
-          );
-        const full = person.locator('.line-key-label details .mono');
-        await expect(number).toBeVisible();
-        await expect(full).toBeHidden();
-        await expect.poll(direction).toBeLessThan(0);
-        await number.press('Enter');
-        await expect(full).toBeVisible();
-        await expect.poll(direction).toBeGreaterThan(0);
-        await number.press('Enter');
-        await expect(full).toBeHidden();
-        await expect.poll(direction).toBeLessThan(0);
-        await person
+        const keys = card
+          .getByRole('table')
+          .first()
           .getByRole('row')
-          .filter({ hasText: '입고 카메라' })
-          .getByRole('button', { name: '회수' })
-          .click();
-        await person
-          .getByRole('alertdialog')
-          .getByRole('button', { name: '회수', exact: true })
-          .click();
-        await expect(line).toContainText('없음');
+          .filter({ hasText: '라인 키' });
+        if (line) {
+          await expect(keys).toContainText('없음');
+          await person.getByLabel('라인 키 이름', { exact: true }).fill('입고 카메라');
+          await person.getByRole('button', { name: '키 발급', exact: true }).click();
+          await person.getByRole('button', { name: '복사했습니다. 닫기' }).click();
+          await expect(keys).toContainText('사용 중 1개');
+          // 프로젝트 설정에서는 이 목록 자체도 접혀 있다. 안쪽 화살표는 해당 항목을 따라야 한다.
+          const number = person.getByText('전체 번호 보기', { exact: true });
+          const direction = () =>
+            number.evaluate(
+              (el) => new DOMMatrixReadOnly(getComputedStyle(el, '::before').transform).b,
+            );
+          const full = person.locator('.line-key-label details .mono');
+          await expect(number).toBeVisible();
+          await expect(full).toBeHidden();
+          await expect.poll(direction).toBeLessThan(0);
+          await number.press('Enter');
+          await expect(full).toBeVisible();
+          await expect.poll(direction).toBeGreaterThan(0);
+          await number.press('Enter');
+          await expect(full).toBeHidden();
+          await expect.poll(direction).toBeLessThan(0);
+          await person
+            .getByRole('row')
+            .filter({ hasText: '입고 카메라' })
+            .getByRole('button', { name: '회수' })
+            .click();
+          await person
+            .getByRole('alertdialog')
+            .getByRole('button', { name: '회수', exact: true })
+            .click();
+          await expect(keys).toContainText('없음');
+        } else {
+          await expect(
+            person.getByText('이번 버전은 라인 연동을 제공하지 않습니다.'),
+          ).toBeVisible();
+          await expect(keys).toHaveCount(0);
+          await expect(person.getByRole('button', { name: '키 발급', exact: true })).toHaveCount(0);
+        }
         await person.goto(`/p/${id}/settings#alert-mail-title`);
         await expect(person.locator('#alert-mail-title')).toBeFocused();
         await expect(person.locator('#alert-mail-title')).toBeInViewport();
@@ -404,7 +425,7 @@ for (const role of [
           await person.getByRole('button', { name: permission.saveDefaultRole }).click();
           await expect(person.getByText(permission.defaultRoleSaved)).toBeVisible();
           const noKey = await send(person, project + '/models/missing/infer', 'POST', {});
-          expect(noKey.status).toBe(401);
+          expect(noKey.status).toBe(line ? 401 : 403);
         }
         expect((await send(person, project, 'PATCH', { reviewThreshold: 0.75 })).status).toBe(200);
       }
@@ -509,14 +530,23 @@ test('미검률과 표본을 함께 바꾸다 충돌하면 두 기준 모두 그
     await quality.audit.fill('90');
     await quality.save.click();
     await expect(quality.card).toContainText('저장했습니다: 표본 확인 비율.');
-    await admin.miss.fill('10');
+    // 기본값 5%보다 느슨한 목표는 입력에서 막히므로 더 엄격한 2%로 충돌을 만든다.
+    await admin.miss.fill('2');
     await admin.audit.fill('20');
-    const blocked = page.waitForResponse((r) => r.status() === 409 && r.url().includes(path));
+    await expect(admin.save).toBeEnabled();
+    const blocked = page.waitForResponse(
+      (r) => r.request().method() === 'PATCH' && r.url().endsWith('/api/v2' + path),
+    );
     await admin.save.click();
-    await blocked;
+    const response = await blocked;
+    expect(response.status()).toBe(409);
+    expect(response.request().postDataJSON()).toMatchObject({
+      missRateTarget: 0.02,
+      fieldSettings: { fieldAuditPercent: 20, expected: { fieldAuditPercent: 5 } },
+    });
     expect((await send(page, path)).value.missRateTarget).toBe(0.05);
     expect((await send(page, path + '/review/field-settings')).value.fieldAuditPercent).toBe(90);
-    await expect(admin.miss).toHaveValue('10');
+    await expect(admin.miss).toHaveValue('2');
     await expect(admin.audit).toHaveValue('20');
     await expect(admin.save).toBeDisabled();
     const refresh = admin.card.getByRole('button', { name: '입력을 지우고 현재 기준 불러오기' });
@@ -525,7 +555,7 @@ test('미검률과 표본을 함께 바꾸다 충돌하면 두 기준 모두 그
     await expect(admin.card).toContainText(
       '현재 기준을 불러오지 못했습니다. 입력은 그대로 남아 있습니다.',
     );
-    await expect(admin.miss).toHaveValue('10');
+    await expect(admin.miss).toHaveValue('2');
     await expect(admin.audit).toHaveValue('20');
     await expect(admin.save).toBeDisabled();
     await refresh.click();
@@ -564,12 +594,12 @@ test('표본 설정을 불러오지 못하면 목표를 보존하고 설정 카�
   await card.getByRole('button', { name: '표본 설정 다시 불러오기' }).click();
   await expect(card.getByLabel('표본 확인 비율 (%)')).toHaveValue('5');
   await expect(card.getByLabel('표본 확인 기한 (시간)')).toHaveValue('24');
-  await expect(card.getByRole('radio', { name: /검증될 때까지 보류/ })).toBeChecked();
+  await expect(card.getByRole('radio', { name: /합격 후보를 사람이 확인/ })).toBeChecked();
   await expect(miss).toHaveValue('0.1');
   await expect(save).toBeEnabled();
 });
 
-test('현장 연결에서 열던 프로젝트를 관리 화면으로 넘기고 연결 조회 중단을 복구한다', async ({
+test('통보 설정에서 열던 프로젝트를 관리 화면으로 넘기고 연결 조회 중단을 복구한다', async ({
   page,
 }) => {
   await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
@@ -590,18 +620,18 @@ test('현장 연결에서 열던 프로젝트를 관리 화면으로 넘기고 �
   await page.goto(`/p/${id}/settings`);
   const card = page
     .locator('details')
-    .filter({ has: page.locator('summary').filter({ hasText: '현장 연결' }) });
-  await card.locator('summary').click();
-  await expect(card.getByRole('alert')).toContainText('현장 연결 상태를 읽지 못했습니다.');
+    .filter({ has: page.locator('summary').filter({ hasText: '통보 설정' }) });
+  await card.locator(':scope > summary').click();
+  await expect(card.getByRole('alert')).toContainText('통보 설정을 읽지 못했습니다.');
   await expect(card.getByRole('table')).toHaveCount(0);
   await page.unroute(path);
   await card.getByRole('button', { name: '다시 시도' }).click();
   await expect(card.getByRole('table')).toBeVisible();
   await card.getByRole('link', { name: '관리 화면에서 바꾸기' }).click();
-  await expect(page).toHaveURL('/admin/line-keys?project=' + id + '#line-key-title');
-  await expect(page.getByRole('heading', { name: '라인 연동', level: 1 })).toBeVisible();
+  await expect(page).toHaveURL('/admin/line-keys?project=' + id + '#webhook-title');
+  await expect(page.getByRole('heading', { name: '통보 설정', level: 1 })).toBeVisible();
   await expect(page.getByRole('combobox', { name: '프로젝트', exact: true })).toHaveValue(id);
-  await expect(page.locator('#line-key-title')).toBeFocused();
+  await expect(page.locator('#webhook-title')).toBeFocused();
   await expect(page.locator('[aria-labelledby="webhook-title"]')).toContainText(
     '프로젝트 · 상단 표면',
   );
