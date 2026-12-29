@@ -602,8 +602,10 @@ def deletion_releases(project, jid, state):
 
     if not (store.v2_dir(project) / decision_records.FILE).is_file():
         return None
-    with pass_releases.asking() as question, pass_releases.trial(project) as db:
-        _keep_words(project, db, jid, state)
+    with pass_releases.asking() as question:
+        pass_releases.require_countable(project)
+        with pass_releases.trial(project) as db:
+            _keep_words(project, db, jid, state)
     return question.found
 
 
@@ -614,6 +616,8 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
     from . import carried, decision_records, field_evidence, inspection_counts
     if not re.fullmatch("[a-f0-9]{32}", jid):
         raise ApiV2Error(404, "not_found", "검사 작업을 찾을 수 없습니다.")
+    if cleanupOf is None:   # that one only removes what a finished deletion left
+        pass_releases.require_countable(project)
     with store.project_lock(project):
         state = routes._approved_state(request, project)
         archive = state.get("archivedInspections", {}).get(jid)

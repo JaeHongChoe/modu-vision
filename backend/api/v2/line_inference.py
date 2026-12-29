@@ -1721,6 +1721,7 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
 
     # A question alone writes nowhere (``pass_releases.trial``).
     user = inspection.actor(request)
+    pass_releases.require_countable(project)
     # A card has looked at the photo before it took the lock that it asks this under.
     with (nullcontext() if pass_releases.only_asked() else
           looked_at(project, decision_id) if body.verdict is not None else without_photos(),

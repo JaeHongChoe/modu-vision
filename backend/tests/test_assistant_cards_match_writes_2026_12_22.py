@@ -197,7 +197,8 @@ def test_one_damaged_byte_in_the_ledger_ends_no_card(session, monkeypatch, cut):
         waited.append((answer.status_code, answer.text[:300]))
         time.sleep(1)
     assert card["type"] == "approval", (card, waited)
-    assert finish(client, rid, card, visibleMs=900)["state"] == "done"
+    ended = finish(client, rid, card, visibleMs=900)
+    assert ended["state"] == "done", (ended, waited)
 
 
 # ------------------------------------------------------------------------------------------------ project removal

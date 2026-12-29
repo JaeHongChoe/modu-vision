@@ -140,6 +140,8 @@ def test_no_tool_moves_a_log_that_was_left_beside_a_store(session, prelabel_proj
     it = Everything(session, prelabel_project, monkeypatch, tmp_path_factory.mktemp("folders"), decided=True)
     it.upload()
     stop_transport(it.app)
+    # Once a minute the sign-in, not a tool, notes in the accounts that the session is in use.
+    monkeypatch.setattr(it.app.state.accounts, "touch", lambda *args, **more: None)
     places = (tmp_path, Path(os.environ["VISION_AI_STUDIO_USER_DATA_DIR"]))
     left = []
     for path in (path for place in places for path in sorted(place.rglob("*"))):

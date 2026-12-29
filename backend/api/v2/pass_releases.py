@@ -12,6 +12,11 @@ rule here of what holds a pass: only which records have to be asked is chosen (`
 file or settings that cannot be read for a moment. Where only such a stop would hold a pass after the act, nobody can say
 now whether it counts then, and both callers are refused (``UNSURE``).
 
+**No question of a large ledger.** The question reads every record that says pass, up to three times, under the locks that
+every inspection and decision of the project waits for, and judges each one the act can concern. Above ``BOUND`` records, or
+``JUDGED`` of them to judge, it is not answered and both callers are refused (``MANY``). A route asks for the first before it
+takes its lock (``require_countable``).
+
 A route hands its writes to ``checked``. Without a question that only runs them: the act on its own page is not changed.
 Two callers ask:
 
@@ -31,6 +36,11 @@ from .errors import ApiV2Error
 
 CODE = "passes_released"
 UNSURE = "passes_unconfirmed"
+MANY = "passes_not_calculated"
+# So that the whole question holds the locks for less than a second: three readings of all records, and 1.5 ms for a record
+# that is judged with the act and without it (measured on the development server, 2026-12-29).
+BOUND = 20_000   # records of the decision ledger, whatever they say
+JUDGED = 200     # records of one reading that the act can concern
 
 
 class Answered(Exception):
@@ -108,6 +118,33 @@ def unsure():
                       "잠시 뒤 다시 시도하십시오.")
 
 
+def _many(db):
+    """Reads the numbers of at most ``BOUND`` + 1 records, never all."""
+    return db.execute("select id from mes.decisions limit 1 offset ?", (BOUND,)).fetchone() is not None
+
+
+def many(project):
+    """Whether the ledger has more records than the question may read. For a caller that holds no lock yet."""
+    from . import decision_records, inspection
+
+    directory = store.v2_dir(project)
+    if not (directory / decision_records.FILE).is_file():
+        return False
+    with inspection.store_busy(), decision_records.preview_connection(directory, as_is=True) as db:
+        return _many(db)
+
+
+def _too_many():
+    return ApiV2Error(409, MANY, "확인할 판정 기록이 많아 이 작업으로 합격이 되는 사진이나 라인 기록을 미리 계산하지 않습니다. "
+                      "화면에서 직접 처리하십시오.")
+
+
+def require_countable(project):
+    """For a route, before it takes its lock. Without a question nothing is counted: the act on its own page stays."""
+    if asked() and many(project):
+        raise _too_many()
+
+
 def _no_commit(action, first, *_):
     return sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_TRANSACTION and first == "COMMIT" else sqlite3.SQLITE_OK
 
@@ -172,9 +209,12 @@ def released(project, db, act, *, own=(), run=None, after=None):
     ``after``: the project's settings with the act, where it changes them as well.
 
     ``photos`` of ``inspections`` other than the acted-on one, ``here``: photos of the same inspection, the acted-on one
-    included, ``lines``: line records, and their sum, ``total``. Raises ``unsure`` where nobody can say it now."""
+    included, ``lines``: line records, and their sum, ``total``. Raises ``unsure`` where nobody can say it now, and
+    refuses what is above the two bounds here as well: records can have come since the route asked."""
     from .pass_stops import ENDING, Stops
 
+    if _many(db):
+        raise _too_many()
     state = store.metadata(project)[0]
     after = state if after is None else after
     directory = store.v2_dir(project)
@@ -185,6 +225,8 @@ def released(project, db, act, *, own=(), run=None, after=None):
 
     def passing(rows, settings, *, then=False):
         """``then``: with the act. A stop that ends by itself holds nothing for longer than this moment."""
+        if len(rows) > JUDGED:
+            raise _too_many()
         stops, modes, found = Stops(project, settings, db, lasting=True), {}, set()
         for identifier, body in rows:
             says, stop = _said(directory, body, settings, stops, modes)
@@ -285,13 +327,14 @@ def _pictures(db, own, run):
 def _asked(db, own, pictures, *, run=None, every=False, rules=()):
     """The records that say pass and that the act can concern: the acted-on ones, every one of the same pictures, and
     every one whose picture its record does not name. ``run``: also all of this inspection; ``every``: all there are;
-    ``rules``: only the model's passes judged by one of these."""
+    ``rules``: only the model's passes judged by one of these. One more than ``JUDGED`` at most."""
+    most = f"limit {JUDGED + 1}"
     if rules:
         return db.execute(f"""{_SAID_PASS} and json_extract(body,'$.humanVerdict') is null
-                              and json_extract(body,'$.fieldAssignment.config') in (select value from json_each(?))""",
+                              and json_extract(body,'$.fieldAssignment.config') in (select value from json_each(?)) {most}""",
                           (json.dumps(rules),)).fetchall()
     if not (pictures or run or every):
-        return db.execute(f"{_SAID_PASS} and id in (select value from json_each(?))", (json.dumps(own),)).fetchall()
+        return db.execute(f"{_SAID_PASS} and id in (select value from json_each(?)) {most}", (json.dumps(own),)).fetchall()
     return db.execute(f"""with pictures as (select value as pixels from json_each(:pictures)),
         another as (select run||'-'||pid as id from mes.photo_decisions
                     where pixels is not null and pixels not in (select pixels from pictures))
@@ -300,4 +343,4 @@ def _asked(db, own, pictures, *, run=None, every=False, rules=()):
             or json_extract(body,'$.pixels') in (select pixels from pictures)
             or json_extract(body,'$.pixels') is null and json_extract(body,'$.source') is not 'api'
                and id not in (select id from another))
-        """, dict(pictures=json.dumps(sorted(pictures)), own=json.dumps(own), run=run, every=int(every))).fetchall()
+        {most}""", dict(pictures=json.dumps(sorted(pictures)), own=json.dumps(own), run=run, every=int(every))).fetchall()

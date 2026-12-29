@@ -3741,6 +3741,7 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
     project = routes._project(request)
     user = actor(request)
     carried.ensure(project)
+    pass_releases.require_countable(project)
 
     def apply(db):
         row = photo(db, pid)
@@ -3897,6 +3898,7 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
     project, user = routes._project(request), actor(request)
     inspection_counts.ensure(root)
     carried.ensure(project)
+    pass_releases.require_countable(project)
 
     def apply(db):
         item = photo(db, pid)

@@ -246,6 +246,71 @@ def test_the_sentence_says_that_nobody_can_say_it_now(session, monkeypatch, act)
     assert "합격이 되는지 확인할 수 없습니다" in sentence and "직접 처리하십시오" in sentence
 
 
+@pytest.mark.parametrize("act", [*ACTS, "confirm_line"])
+@pytest.mark.parametrize("late", [False, True], ids=["before the card", "while it is stored"])
+def test_a_large_ledger_is_not_asked(session, monkeypatch, act, late):  # noqa: F811
+    """The question reads every record that says pass under the locks that the inspections wait for. Above the bound no
+    record is read for it, no card is made and no approved act is stored. The page goes on as before."""
+    _, client = session
+    it = scene(session, monkeypatch, act)
+    words = "앞서 말한 내용을 처리하십시오."
+    if late:
+        rid, card = propose(session, it.pid, words, it.step)
+        assert card["type"] == "approval", card
+
+    read = pass_releases._asked
+
+    def asked(*args, **more):
+        assert late and pass_releases.only_asked(), "the records were read"   # the last look came before they were many
+        return read(*args, **more)
+
+    with monkeypatch.context() as large:
+        large.setattr(pass_releases, "_asked", asked)
+        if late:   # the records came after the last look at the subject of the card
+            large.setattr(pass_releases, "many", lambda project: pass_releases.asked() and not pass_releases.only_asked())
+            respond(client, rid, "approval", card, approve=True)
+            end = wait(client, rid, "done", "failed")
+            told = end["events"][-1]
+            assert (end["state"], told["reason"], told["place"]) == ("failed", own_page.REASON, it.place), told
+            sentence = told["text"]
+        else:
+            large.setattr(pass_releases, "BOUND", 0)
+            sentence = no_card(session, it.pid, words, it.step, **it.place)
+        assert "확인할 판정 기록이 많아" in sentence and "직접 처리하십시오" in sentence
+    if it.others and act != "confirm_line":
+        it.give(it.others[0])
+        assert it.now(it.others[0]) == REVIEW   # the reject still holds it: nothing of the act was stored
+    monkeypatch.setattr(pass_releases, "BOUND", 0)
+    assert it.page().is_success
+
+
+def test_records_that_came_since_the_route_asked_are_counted_under_its_lock(session, monkeypatch):  # noqa: F811
+    it = scene(session, monkeypatch, "delete_inspection")
+    with decision_records.connection(store.v2_dir(it.project)) as db:
+        number = db.execute("select count(*) from mes.decisions").fetchone()[0]
+        act = lambda: None  # noqa: E731
+        monkeypatch.setattr(pass_releases, "BOUND", number)
+        assert not pass_releases.many(it.project) and pass_releases.released(it.project, db, act)["total"] == 0
+        db.rollback()
+        monkeypatch.setattr(pass_releases, "BOUND", number - 1)
+        assert pass_releases.many(it.project)
+        with pytest.raises(store.ApiV2Error) as refused:
+            pass_releases.released(it.project, db, act)
+    assert (refused.value.status, refused.value.code) == (409, pass_releases.MANY)
+
+
+def test_an_act_that_concerns_too_many_records_has_no_card(session, monkeypatch):  # noqa: F811
+    """The ledger is small enough to be read, and more of its passes would have to be judged than the locks allow."""
+    it = scene(session, monkeypatch, "delete_inspection", runs=2)
+    for path in it.others:
+        it.give(path)
+    monkeypatch.setattr(pass_releases, "JUDGED", 2)
+    assert lifecycle.deletion_releases(it.project, it.step[1]["jid"], store.metadata(it.project)[0])["total"] == 2
+    monkeypatch.setattr(pass_releases, "JUDGED", 1)
+    sentence = no_card(session, it.pid, "앞서 말한 내용을 처리하십시오.", it.step, **it.place)
+    assert "확인할 판정 기록이 많아" in sentence
+
+
 def test_a_stop_that_lasts_is_named_before_one_that_ends(session, monkeypatch):  # noqa: F811
     """A second reject of the same picture goes on holding the other pass, whether the ledger is behind or not."""
     it = scene(session, monkeypatch, "undo_inspection", runs=2)

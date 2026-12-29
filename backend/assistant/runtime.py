@@ -1143,9 +1143,10 @@ class Runtime:
         finally:
             staged_replay.reset(replay)
         if not response.is_success:
-            if response.status_code == 409 and response.json().get("code") in (pass_releases.CODE, pass_releases.UNSURE):
+            if response.status_code == 409 and (code := response.json().get("code")) in (
+                    pass_releases.CODE, pass_releases.UNSURE, pass_releases.MANY):
                 # Somebody passed the other photo after the card was shown, or nobody can say now: nothing was stored.
-                raise own_page.releases(name, path_args, response.json().get("details"))
+                raise own_page.releases(name, path_args, response.json().get("details"), many=code == pass_releases.MANY)
             if name in photo_approval.TOOLS and response.status_code in (409, 422):
                 code = response.json().get("code")
                 if code in {"selection_changed", "assignment_changed", "invalid_person"}:

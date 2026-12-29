@@ -5,7 +5,7 @@ and ``designationHistory`` (oldest first) in its catalogue metadata, so the reco
 through backup and restore. Projects from before this contract carry no history: when the server
 starts, or when such a project is opened from a folder or restored, it records the model they effectively used
 (the designated one, otherwise the latest completed model) as designated by migration, so nothing that worked
-stops on upgrade. No other request does this.
+stops on upgrade. A project that came onto the disk after the start gets it before its first request (``repair_once``).
 
 Line decisions and folder watches start only with a model that is currently designated. A one-off
 inspection with any other model is a trial (``비운영 검사``) whose results never become field evidence.
@@ -414,8 +414,8 @@ def repair_once(project) -> bool:
 def migrate(project) -> bool:
     """Record earlier designations and retire a known unsafe model without choosing a substitute.
 
-    Called when the server starts and when a project is brought in (opened from a folder or restored), never by a
-    request that reads, previews or inspects: until it has run, the project has no operating model and its
+    Called when the server starts, when a project is brought in (opened from a folder or restored) and before the first
+    request of one that came onto the disk since (``repair_once``): until it has run, the project has no operating model and its
     inspections are trials."""
     from . import photo_pages, routes
     if not store.is_v2_project(Path(project["project_dir"])):
@@ -1297,11 +1297,6 @@ def designate(request, project, model_id, body: Designation | None):
         if active_model(project, fresh) != current:
             raise _model_changed(active_model(project, fresh))
         _check_revision(fresh, preview.get("normalRevision"), preview.get("regionRevision"))
-        # Nothing read before the lock is saved: the same reading again, over the same records and model file.
-        with read_form.collecting() as recorded:
-            (_, _, preview), records = _reviewed(request, project, model_id)
-            if _evidence(project, model_id, preview, records) != evidence:
-                raise evidence_changed
         if preview.get("candidateField"):
             # A frozen photo may have been decided again, and the comparison made again as well: then its new figures were
             # neither shown nor explained, and may ask for a reason.
@@ -1310,6 +1305,11 @@ def designate(request, project, model_id, body: Designation | None):
             if (not comparison_stands(project, fresh, report)
                     or report.get("facts", {}).get(model_id) != preview["candidateField"]):
                 raise compare_first
+        # Nothing read before the lock is saved: the same reading again, over the same records and model file.
+        with read_form.collecting() as recorded:
+            (_, _, preview), records = _reviewed(request, project, model_id)
+            if _evidence(project, model_id, preview, records) != evidence:
+                raise evidence_changed
         read_form.record(fresh["jobs"], recorded)
         reference = drift_reference.build(request, project, model_id, reference)
         with read_form.with_recorded(recorded):

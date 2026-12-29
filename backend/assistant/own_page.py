@@ -54,9 +54,10 @@ RELEASING = {
 }
 
 
-def releases(name, target, found=None):
+def releases(name, target, found=None, *, many=False):
     """``found``: what would count as passed by the act (``pass_releases.released``). None: nobody can say it now
-    (``pass_releases.UNSURE``), and no card promises that nothing does."""
+    (``pass_releases.UNSURE``), and no card promises that nothing does. ``many``: there are too many records to
+    ask it of (``pass_releases.MANY``)."""
     from backend.api.v2.pass_releases import told
 
     act, refused = RELEASING[name]
@@ -66,6 +67,9 @@ def releases(name, target, found=None):
         where, place = "검사 화면", dict(screen=RUNS)
     else:
         where, place = "검토 화면", dict(screen="photo", run=target["jid"], photo=int(target["pid"]))
+    if many:
+        return OwnPage("확인할 판정 기록이 많아 이 작업으로 합격이 되는 사진이나 라인 기록을 미리 계산하지 않습니다. "
+                       f"도우미에서는 {refused} 않습니다. {where}에서 내용을 확인한 뒤 직접 처리하십시오.", **place)
     effect = (f"{told(found)}이 합격이 됩니다" if found else
               "다른 사진이나 라인 기록이 합격이 되는지 확인할 수 없습니다")
     return OwnPage(f"{act} 지금 합격이 아닌 {effect}. 도우미에서는 {refused} 않습니다. "

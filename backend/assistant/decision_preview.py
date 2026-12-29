@@ -556,7 +556,7 @@ def claimed_by_other(state, name, target, owner):
 
 def decision_preview(core, user, name, target):
     """Read the human-only context in one snapshot. Nothing here starts a stopped worker."""
-    from backend.api.v2 import access, decision_records, inspection, line_inference, pass_stops, read_form, review_claims, store
+    from backend.api.v2 import access, decision_records, inspection, line_inference, pass_releases, pass_stops, read_form, review_claims, store
     from backend.api.v2.errors import ApiV2Error
 
     request = Request({"type": "http", "app": core, "state": {"team_actor": user}})
@@ -568,6 +568,7 @@ def decision_preview(core, user, name, target):
         carried.require_ready(project)  # as every route of the project: not during the check after an upgrade
         # The photo of a line record is read before the lock that every answer to the line takes.
         look = line_inference.looked_at(project, target["decision_id"]) if name == "confirm_line" else nullcontext()
+        many = pass_releases.many(project)   # before the lock as well
         # Read as a card whoever calls this: an older record is brought to its current shape in a private copy.
         with read_form.collecting(), look, store.project_lock(project):
             state = store.metadata(project)[0]
@@ -612,6 +613,8 @@ def decision_preview(core, user, name, target):
                     _check_image(db, target, raw, view, root)
                     second = unseen
             if not view.get("blind"):   # that one is not offered at all
+                if many:
+                    raise own_page.releases(name, target, many=True)
                 _refuse_release(core, project, user, state, name, target, view, second)
     except (ValueError, TypeError, KeyError, IndexError, OverflowError):
         raise HTTPException(422, UNAVAILABLE) from None
@@ -651,8 +654,8 @@ def _refuse_release(core, project, user, state, name, target, view, second):
                 inspection.change_decision(request, *place, target["decision"], view["revision"], view["policyRevision"],
                                            target["override"])
     except ApiV2Error as exc:
-        if exc.code == pass_releases.UNSURE:
-            raise own_page.releases(name, target) from None
+        if exc.code in (pass_releases.UNSURE, pass_releases.MANY):
+            raise own_page.releases(name, target, many=exc.code == pass_releases.MANY) from None
         if exc.status >= 500 or exc.code == read_form.refused().code:
             raise
         return   # The route refuses the act as it is asked for. It asks this again before it would store it.

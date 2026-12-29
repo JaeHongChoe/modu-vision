@@ -1132,6 +1132,7 @@ def undo_agreement(request, project_id, jid, pid, revision, expected_policy, rec
     # Asked without the lock first: most undos are of a person's own decision.
     if mine(store.metadata(project)[0]) is None:
         return False
+    pass_releases.require_countable(project)
     with store.project_lock(project):
         if (item := mine(store.metadata(project)[0])) is None:
             return False

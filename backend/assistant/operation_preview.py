@@ -175,8 +175,8 @@ def _run(project, user, name, target, state):
             try:
                 found = lifecycle.deletion_releases(project, jid, state)
             except ApiV2Error as exc:
-                if exc.code == pass_releases.UNSURE:
-                    raise own_page.releases(name, target) from None
+                if exc.code in (pass_releases.UNSURE, pass_releases.MANY):
+                    raise own_page.releases(name, target, many=exc.code == pass_releases.MANY) from None
                 raise
             if found and found["total"]:
                 raise own_page.releases(name, target, found)
