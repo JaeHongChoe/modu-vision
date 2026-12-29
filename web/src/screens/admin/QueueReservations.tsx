@@ -95,45 +95,50 @@ export function QueueReservations({ items, devices, available, readError }: Prop
     setReason('');
     setProblem(null);
   };
-  const submit = async () => {
+  const submit = () => {
     if (!ready || !item || sent.current) return;
     sent.current = true;
-    try {
-      const result = await release.mutateAsync({ item, reason: reason.trim() });
-      const confirmed = result.jobId === item.jobId && result.released === true;
-      setNotice({
-        text: M.outcome(
-          item.jobId,
-          !confirmed ? M.unknown : result.outcomeRecorded ? M.done : M.partial,
-        ),
-        error: !confirmed || !result.outcomeRecorded,
-        project: item.projectId,
-      });
-      close();
-    } catch (error) {
-      const text =
-        error instanceof ApiError && error.code === 'reservation_changed'
-          ? M.changed
-          : error instanceof ApiError && ['reservation_held', 'forbidden'].includes(error.code)
-            ? error.message
-            : M.unknown;
-      const shortage = storageWarning(error);
-      setProblem({ text, storage: shortage });
-      setChecked(false);
-      setNotice({
-        text: M.outcome(item.jobId, text),
-        error: true,
-        project: item.projectId,
-        storage: shortage,
-      });
-    } finally {
-      sent.current = false;
-    }
+    release.mutate(
+      { item, reason: reason.trim() },
+      {
+        onSuccess: (result) => {
+          sent.current = false;
+          const confirmed = result.jobId === item.jobId && result.released === true;
+          setNotice({
+            text: M.outcome(
+              item.jobId,
+              !confirmed ? M.unknown : result.outcomeRecorded ? M.done : M.partial,
+            ),
+            error: !confirmed || !result.outcomeRecorded,
+            project: item.projectId,
+          });
+          close();
+        },
+        onError: (error) => {
+          sent.current = false;
+          const text =
+            error instanceof ApiError && error.code === 'reservation_changed'
+              ? M.changed
+              : error instanceof ApiError && ['reservation_held', 'forbidden'].includes(error.code)
+                ? error.message
+                : M.unknown;
+          const shortage = storageWarning(error);
+          setProblem({ text, storage: shortage });
+          setChecked(false);
+          setNotice({
+            text: M.outcome(item.jobId, text),
+            error: true,
+            project: item.projectId,
+            storage: shortage,
+          });
+        },
+      },
+    );
   };
   if (!items.length && !item && !notice && !release.isPending) return null;
   return (
     <>
-      {release.isPending && !item && <p role="status">{M.working}</p>}
+      {release.isPending && !item && !notice && <p role="status">{M.working}</p>}
       {notice && (
         <p role={notice.error ? 'alert' : 'status'} className={notice.error ? 'warn' : 'form-ok'}>
           <ReleaseMessage problem={notice} project={notice.project} />
@@ -185,7 +190,7 @@ export function QueueReservations({ items, devices, available, readError }: Prop
             className="stack"
             onSubmit={(e) => {
               e.preventDefault();
-              void submit();
+              submit();
             }}
           >
             <dl className="facts-list">
@@ -236,7 +241,7 @@ export function QueueReservations({ items, devices, available, readError }: Prop
               />
               <span>{M.check}</span>
             </label>
-            {currentError && !release.isPending && (
+            {currentError && (!release.isPending || release.isError) && (
               <p className="warn" role="alert">
                 <ReleaseMessage problem={currentError} project={item.projectId} />
               </p>
