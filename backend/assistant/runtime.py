@@ -13,7 +13,7 @@ from uuid import uuid4
 import httpx
 from fastapi import HTTPException
 
-from backend.api.v2 import (approval_revision, line_keys, model_version, pass_releases, photo_approval, photo_tags,
+from backend.api.v2 import (approval_revision, line_keys, model_version, pass_holds, pass_releases, photo_approval, photo_tags,
                             prelabel, project_removal, read_form)
 from backend.api.v2.access import ACTION_DENIAL, CREATE_DENIAL, CREATING_ROUTES, PATCH_MANAGED_FIELDS
 from backend.api.v2.decision_reasons import MESSAGES, NEVER_OPENS
@@ -1147,6 +1147,9 @@ class Runtime:
                     pass_releases.CODE, pass_releases.UNSURE, pass_releases.MANY):
                 # Somebody passed the other photo after the card was shown, or nobody can say now: nothing was stored.
                 raise own_page.releases(name, path_args, response.json().get("details"), many=code == pass_releases.MANY)
+            if response.status_code == 409 and response.json().get("code") == pass_holds.CODE:
+                # The photos changed after the card was shown. Nothing was stored.
+                raise own_page.model_hold(photo_edits.changed_photos(name, dict(path_args, body=body)), True)
             if name in photo_approval.TOOLS and response.status_code in (409, 422):
                 code = response.json().get("code")
                 if code in {"selection_changed", "assignment_changed", "invalid_person"}:
@@ -1579,6 +1582,15 @@ class Runtime:
         return visible
 
     async def sensitive_target(self, r, name, target, project, args=None):
+        """What the card of this act says. An act that only the person's own page may do ends here (``own_page``)."""
+        found = await self._sensitive_target(r, name, target, project, args)
+        # The first call of an import only shows what it would do.
+        if name in pass_holds.TOOLS and not (name.startswith("import_") and not args["body"].get("previewToken")):
+            chosen = r["approved_photos"].ids if name in photo_approval.TOOLS else None
+            await asyncio.to_thread(r["check_hold"], name, args, chosen)
+        return found
+
+    async def _sensitive_target(self, r, name, target, project, args=None):
         base = f"/api/v2/projects/{quote(r['project'], safe='')}"
         if name in task_preview.NEEDED:
             await asyncio.to_thread(task_preview.check, name, project.get("task"), args)

@@ -1658,10 +1658,25 @@ def _unread(project, model_id):
         return []  # The model is gone.
 
 
-def model_criterion(project, state, model_id, facts):
-    """Check the labels of today even when the evaluation itself was cached or frozen."""
+def unlearned(project, state, model_id):
+    """Why the labels of today hold the passes of this operating model: a defect label that it never learned, or a record
+    that does not say what it learned. None: they do not."""
     from . import classification_gate, model_description
 
+    spatial = project.get("task") in ("detection", "segmentation") and bool(project.get("models_dir"))
+    if not (model_id and state.get("activeModelId") == model_id and
+            (spatial or project.get("task") == "classification" and not state.get("normalLabelRequired"))
+            and state.get("photoLabels") != []):
+        return None
+    try:
+        classes = model_description.require(project, model_id).get("classes")
+    except model_description.Unread:
+        return UNREAD_RESULTS
+    return "label_added_after_training" if classification_gate.unlearned_defect(state, classes, spatial=spatial) else None
+
+
+def model_criterion(project, state, model_id, facts):
+    """Check the labels of today even when the evaluation itself was cached or frozen."""
     inventory = getattr(facts, "files", None) and facts.files.origin == "upgrade"
     if inventory:
         facts = None
@@ -1677,17 +1692,8 @@ def model_criterion(project, state, model_id, facts):
             criterion["certification"]["reason"] = "other_criterion"
             criterion["certification"]["notice"] = (evaluation_orientation.sentence(dict(status="inputs", **change)) +
                                                        " 자동 합격을 위해 다시 학습하십시오.")
-    spatial = project.get("task") in ("detection", "segmentation") and bool(project.get("models_dir"))
-    if (model_id and state.get("activeModelId") == model_id and
-            (spatial or project.get("task") == "classification" and not state.get("normalLabelRequired"))
-            and state.get("photoLabels") != []):
-        try:
-            classes = model_description.require(project, model_id).get("classes")
-        except model_description.Unread:
-            criterion.update(rule="held", reason=UNREAD_RESULTS)
-        else:
-            if classification_gate.unlearned_defect(state, classes, spatial=spatial):
-                criterion.update(rule="held", reason="label_added_after_training")
+    if reason := unlearned(project, state, model_id):
+        criterion.update(rule="held", reason=reason)
     return criterion
 
 

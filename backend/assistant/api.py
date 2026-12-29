@@ -681,6 +681,11 @@ def install(app, core, data, origin):
 
             return class_change_preview(core, user, name, args)
 
+        def check_hold(name, args, chosen=None):
+            from .photo_edits import refuse_end_of_hold
+
+            return refuse_end_of_hold(core, user, name, args, chosen)
+
         def check_write(name, args, upload=None):
             from .write_preview import preview
 
@@ -690,6 +695,7 @@ def install(app, core, data, origin):
             id=run_id,
             check_class_change=check_class_change,
             check_write=check_write,
+            check_hold=check_hold,
             destination=revision,
             check_destination=check_destination,
             check_deletion=check_deletion,

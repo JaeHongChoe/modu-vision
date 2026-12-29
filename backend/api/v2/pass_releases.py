@@ -221,7 +221,7 @@ def released(project, db, act, *, own=(), run=None, after=None):
     if not db.in_transaction:
         db.execute("begin immediate")
     own, pictures = tuple(own), _pictures(db, own, run)
-    rules, unlinked = _rules(db), _unlinked(db, state)
+    rules, unlinked, names = _rules(db), _unlinked(db, state), _names(db, own, run)
 
     def passing(rows, settings, *, then=False):
         """``then``: with the act. A stop that ends by itself holds nothing for longer than this moment."""
@@ -241,7 +241,8 @@ def released(project, db, act, *, own=(), run=None, after=None):
         # A deleted inspection is not opened any more: what its own file held is held no longer.
         opened = run is not None and _held(Stops(project, state, db, lasting=True), run) and not _held(
             Stops(project, after, db, lasting=True), run)
-        found = passing(_asked(db, own, pictures | _pictures(db, own, run), run=run if opened else None,
+        found = passing(_asked(db, own, pictures | _pictures(db, own, run), names=names | _names(db, own, run),
+                               run=run if opened else None,
                                every=bool(unlinked - _unlinked(db, after))), after, then=True)
         models = {json.loads(key)[0] for key, _ in rules ^ _rules(db)}
     if models:
@@ -324,16 +325,24 @@ def _pictures(db, own, run):
     return found - {None}
 
 
-def _asked(db, own, pictures, *, run=None, every=False, rules=()):
-    """The records that say pass and that the act can concern: the acted-on ones, every one of the same pictures, and
-    every one whose picture its record does not name. ``run``: also all of this inspection; ``every``: all there are;
+def _names(db, own, run):
+    """The file names of the photos in the acted-on place. A reject on a name holds the model's own passes on the line of
+    every photo with it, whatever the picture (``carried.standing``)."""
+    return {name for name, in db.execute("""select name from mes.photo_decisions
+                where run=:run or run||'-'||pid in (select value from json_each(:own))""",
+                                         dict(run=run, own=json.dumps(own))) if name}
+
+
+def _asked(db, own, pictures, *, names=(), run=None, every=False, rules=()):
+    """The records that say pass and that the act can concern: the acted-on ones, every one of the same pictures, every
+    one whose picture its record does not name, and the model's own on the line of a photo with one of these ``names``. ``run``: also all of this inspection; ``every``: all there are;
     ``rules``: only the model's passes judged by one of these. One more than ``JUDGED`` at most."""
     most = f"limit {JUDGED + 1}"
     if rules:
         return db.execute(f"""{_SAID_PASS} and json_extract(body,'$.humanVerdict') is null
                               and json_extract(body,'$.fieldAssignment.config') in (select value from json_each(?)) {most}""",
                           (json.dumps(rules),)).fetchall()
-    if not (pictures or run or every):
+    if not (pictures or names or run or every):
         return db.execute(f"{_SAID_PASS} and id in (select value from json_each(?)) {most}", (json.dumps(own),)).fetchall()
     return db.execute(f"""with pictures as (select value as pixels from json_each(:pictures)),
         another as (select run||'-'||pid as id from mes.photo_decisions
@@ -342,5 +351,8 @@ def _asked(db, own, pictures, *, run=None, every=False, rules=()):
             or :run is not null and id>=:run||'-' and id<:run||'.'
             or json_extract(body,'$.pixels') in (select pixels from pictures)
             or json_extract(body,'$.pixels') is null and json_extract(body,'$.source') is not 'api'
-               and id not in (select id from another))
-        {most}""", dict(pictures=json.dumps(sorted(pictures)), own=json.dumps(own), run=run, every=int(every))).fetchall()
+               and id not in (select id from another)
+            or json_extract(body,'$.source')='api' and json_extract(body,'$.humanVerdict') is null
+               and json_extract(body,'$.name') in (select value from json_each(:names)))
+        {most}""", dict(pictures=json.dumps(sorted(pictures)), own=json.dumps(own), run=run, every=int(every),
+             names=json.dumps(sorted(names)))).fetchall()

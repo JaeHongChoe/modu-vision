@@ -1,7 +1,7 @@
 """What a person does on its own page only (R148, AD-15).
 
 The assistant makes no card for an act after which an inspected part counts as passed and did not before, the acted-on
-one or another (``releases``), for the designation of an operating model, for a release of the automatic-pass
+one or another (``releases``), or that ends a hold of the operating model (``model_hold``), for the designation of an operating model, for a release of the automatic-pass
 exception, and for any value of a project setting under which a pass is easier than under the one in force
 (``settings_preview.EASIER``). Nor for an act for which the page makes a person type a reason (AD-15): a reason that the
 model proposes, or a piece of the request, is not the person's. The run ends with a sentence that names what was meant,
@@ -118,6 +118,15 @@ def missed_defects(message, photos, missed):
     ``message``: why nobody makes them good alone, as the route says it (``label_requests.confirmation_required``)."""
     return OwnPage(message + " 사진은 ‘사진과 이름표’ 화면에서 직접 확인하십시오.", code=MISSED, screen=DATA,
                    photos=sorted(photos, key=lambda pid: pid not in missed)[:MAX_PHOTOS])
+
+
+def model_hold(photos, known):
+    """``known``: the act ends a hold of the operating model (``pass_holds``). Otherwise nobody can say it before."""
+    effect = ("이 작업을 하면 운영 모델의 합격 보류가 끝나 지금 재검인 기록이 합격이 될 수 있습니다." if known else
+              "사진이나 이름표가 바뀌어 운영 모델의 합격을 보류하고 있습니다. 이 작업으로 보류가 끝나 지금 재검인 기록이 합격이 되는지 "
+              "미리 확인할 수 없습니다.")
+    return OwnPage(effect + " 도우미에서는 저장하지 않습니다. ‘사진과 이름표’ 화면에서 사진과 이름표를 확인한 뒤 직접 처리하십시오.",
+                   screen=DATA, **(dict(photos=photos[:MAX_PHOTOS]) if photos else {}))
 
 
 def label_confirmation(photos, on_board):

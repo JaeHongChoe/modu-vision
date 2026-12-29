@@ -156,6 +156,27 @@ def checked_labels(history, name, photo_id, body):
     return {**body, "revisions": {pid: checked(pid, supplied.get(pid)) for pid in ids}}
 
 
+def changed_photos(name, args, chosen=None):
+    """The photos on the board that a change of photos or labels names. ``chosen``: what a selection picked."""
+    if name in ("patch_photo", "put_annotation", "delete_photo", "review_prelabel"):
+        return [args["photo_id"]]
+    if name in ("bulk_move", "delete_photos", "exclude_photos"):
+        return list(chosen or args["body"].get("ids") or ())
+    return []   # a restored photo is not on the board yet; the others name no photo
+
+
+def refuse_end_of_hold(core, user, name, args, chosen=None):
+    """No card for a change that ends a hold of the operating model (``pass_holds``)."""
+    from backend.api.v2 import pass_holds, store
+
+    scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+    project = core.state.context_registry.local_project(args["project_id"], scoped)
+    if not store.is_v2_project(Path(project["project_dir"])):
+        return
+    if (ends := pass_holds.ends_hold(project, name, args, chosen)) is not False:
+        raise own_page.model_hold(changed_photos(name, args, chosen), ends)
+
+
 def import_counts(raw):
     # Filenames and free-form diagnostics must stay local even for partial imports.
     receipt = raw.get("import")

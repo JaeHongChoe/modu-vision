@@ -323,8 +323,10 @@ def _stamp_labels(db, state, counts):
 
 def write_metadata(db, project, state, *, first=False):
     """``first``: the catalogue of a project of an earlier version is made. Its good label is looked at by ``designation.migrate``."""
+    from . import pass_holds
     from .routes import _counts, _duplicates
 
+    held = None if first else pass_holds.before(project, db, state)
     if not first:
         # Every write of the photos passes here. One that takes the last photo from a good label which is in no list (a photo
         # folder that is read again) ends the role as well.
@@ -337,6 +339,7 @@ def write_metadata(db, project, state, *, first=False):
         from . import model_manifests
         model_manifests.compare_inputs(project, state, db)
     counts = _counts(state, project)
+    pass_holds.refuse(project, held, state, counts)
     bins = {}
     for photo in state["photos"].values():
         if photo.get("split") and photo["label"]:
