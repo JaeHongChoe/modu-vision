@@ -1,0 +1,103 @@
+/**
+ * 결과 화면 첫 카드의 말. 수와 문장은 서버의 ModelUse에서 오며 여기서 새로 세지 않는다.
+ * 큰 글자는 놓친 불량 하나이고, 서버 문장에서 같은 수를 되풀이하는 부분만 뺀다.
+ */
+import type { Project } from '../api';
+import type { ModelUse, RoutingForecast } from '../api/generated';
+import { result2 } from '../messages.result2';
+
+const D = result2.decision;
+
+export interface UseStatement {
+  headline: string;
+  /** 큰 글자가 말하지 않은 나머지 */
+  rest: string;
+  tone: 'ok' | 'warn' | 'bad';
+}
+
+const TONE = { usable: 'ok', misses: 'warn', too_few: 'warn', not_usable: 'bad' } as const;
+
+export function statementOf(use: ModelUse): UseStatement {
+  const { defects, missed, sentence, noPassLine } = use;
+  // 화면이 모르는 판단은 서버의 문장만 옮긴다. 합격으로도, 놓친 수로도 읽지 않는다.
+  if (!Object.hasOwn(TONE, use.code)) return { headline: sentence, rest: '', tone: 'warn' };
+  const tone = TONE[use.code];
+  const without = (...parts: string[]) =>
+    parts
+      .reduce((text, part) => text.replace(part, ''), sentence)
+      .replace(/\s+/g, ' ')
+      .trim();
+  if (use.code === 'too_few') {
+    const few = use.name === '사진 부족';
+    return { headline: few ? D.tooFew : D.unknown, rest: without('판단할 수 없습니다.'), tone };
+  }
+  if (use.code === 'not_usable' && !missed)
+    return { headline: `${D.verdict.improve}.`, rest: without(`${D.verdict.improve}.`), tone };
+  const headline = D.missed(defects, missed ?? 0, '장', noPassLine);
+  return {
+    headline,
+    rest: without(
+      headline,
+      D.missed(null, missed ?? 0, '장', noPassLine),
+      '현재 기준으로 평가에서 놓친 불량이 없습니다.',
+      '평가에서 불량을 양품으로 본 사진이 없습니다.',
+    ),
+    tone,
+  };
+}
+
+/**
+ * 카드의 채운 단추: 서버가 행동 문장과 함께 고른 걸음을 그대로 따른다. 걸음이 없는 이전 답만 판단으로 고른다.
+ * 화면이 모르는 걸음이나 판단에는 채운 단추를 두지 않는다(none).
+ */
+export type UseStep =
+  | { kind: 'photos'; label: string }
+  | {
+      kind:
+        | 'settings'
+        | 'advanced'
+        | 'install'
+        | 'misses'
+        | 'inspect'
+        | 'records'
+        | 'evaluate'
+        | 'none';
+    };
+
+const STEPS: readonly string[] = [
+  'settings',
+  'advanced',
+  'install',
+  'misses',
+  'inspect',
+  'records',
+  'evaluate',
+];
+
+/**
+ * 지금 따를 수 있는 서버의 판단. 판정을 멈췄거나 검사 영역이 달라졌으면 저장한 평가의 권고를 쓰지 않는다.
+ */
+export function adviceOf(
+  project: Pick<Project, 'modelFilesChangedAt'>,
+  forecast: RoutingForecast | null | undefined,
+): ModelUse | null {
+  if (project.modelFilesChangedAt || forecast?.regionMismatch || forecast?.regionHold) return null;
+  return forecast?.modelUse ?? null;
+}
+
+export function stepOf(use: ModelUse): UseStep {
+  const { step, short = [], shortLabel, code } = use;
+  if (step === 'photos')
+    return {
+      kind: 'photos',
+      label: shortLabel
+        ? D.addLabel(shortLabel)
+        : short.length === 1
+          ? D.addClass[short[0]!]
+          : D.addPhotos,
+    };
+  if (step) return { kind: STEPS.includes(step) ? step : 'none' };
+  if (!Object.hasOwn(TONE, code)) return { kind: 'none' };
+  if (code === 'not_usable' || use.wrongClasses.length) return { kind: 'advanced' };
+  return { kind: code === 'misses' ? 'misses' : 'inspect' };
+}

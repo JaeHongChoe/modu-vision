@@ -1,5 +1,6 @@
+import { sbStart } from '../../messages.sbStart';
 import { watchHistory } from '../../messages.inspect';
-import { storageWarning } from '../../api/errors';
+import { recordWarning } from '../../api/errors';
 import { NoInspectionModel } from '../operation/BeforeDesignation';
 import { ModelInputHold } from '../result/ModelInputHold';
 import { RejectSafetyNotice } from '../operation/RejectSafetyNotice';
@@ -12,31 +13,39 @@ import {
   useCanAdminister,
   useInspectionFolders,
   useInspections,
+  useUnreadableInspections,
   useStartInspection,
   type InspectionArchiveFilter,
-  type InspectionRun,
   type Project,
 } from '../../api';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
 import { WarningBox } from '../../components/Warning';
-import { formatDateTime, formatRunName, formatShortId } from '../../domain/format';
-import { runSource, unprocessedCount } from '../../domain/inspection';
+import { formatShortId } from '../../domain/format';
+import { runSource, runStateText } from '../../domain/inspection';
 import { inspectionSource } from '../../domain/inspectionSource';
 import { inspectionTask, TASKS } from '../../domain/tasks';
-import { lifecycle } from '../../messages.lifecycle';
 import { inspection as M } from '../../messages';
 import { operation as O } from '../../messages.operation';
 import { line as L } from '../../messages.line';
-import { RunStatus } from './RunStatus';
+import { RunsTable } from './RunsTable';
+import { useReception } from './useReception';
 import { runStart as RS } from '../../messages.review';
 import { ModelNote } from '../result/ModelNote';
+import { operatingStopped } from '../operation/FilesChangedNotice';
+import {
+  InputFolderAnswer,
+  InputFolderPath,
+  inputOptions,
+  revealed,
+  useInputFolder,
+} from './InputFolder';
 import { useFolderChoice } from './useFolderChoice';
 import { StartingRegion } from './InspectionRegionNotice';
 import { GateStatus, ModelGateLine, useModelGate } from './ModelGateNote';
@@ -53,6 +62,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
   const runs = useInspections(project.id);
   const [filter, setFilter] = useState<InspectionArchiveFilter>('available');
   const listing = useInspections(project.id, filter);
+  const unreadable = useUnreadableInspections(project.id, filter);
   const model = useModelGate(project);
   const start = useStartInspection(project.id, model.choice);
   // 기본은 내 컴퓨터의 사진이다. 서버 폴더는 사용자가 직접 고른다 (모르는 사이 서버의 다른 사진을 검사하지 않게).
@@ -74,21 +84,40 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
   const admin = useCanAdminister();
   const {
     chosen,
+    mark,
     select: setFolder,
     missing: removed,
-  } = useFolderChoice(choices, kind === 'folder');
-  const listingStorage = storageWarning(listing.error);
+  } = useFolderChoice(choices, false, folders.data?.inputMarks);
+  const [countError, setCountError] = useState('');
+  const changed = () => {
+    setFolder('');
+    void folders.refetch();
+  };
+  const countChanged = (message: string) => {
+    setCountError(message);
+    changed();
+  };
+  const source = useInputFolder(
+    project.id,
+    folders.data,
+    kind === 'folder' ? chosen : '',
+    false,
+    countChanged,
+  );
+  const listingStorage = recordWarning(listing.error);
   // 모델이 없으면 시작 단계도 없으므로 조회 실패는 기록 아래에 표시한다.
-  const storage = hasModel ? (storageWarning(runs.error) ?? listingStorage) : null;
+  const storage = hasModel ? (recordWarning(runs.error) ?? listingStorage) : null;
   const retryStorage = () => {
-    if (storageWarning(runs.error)) void runs.refetch();
+    if (recordWarning(runs.error)) void runs.refetch();
     if (filter !== 'available' && listingStorage) void listing.refetch();
   };
+  const initialReadFailed = hasModel && filter === 'available' && listing.isError && !storage;
   const active =
     !runs.isError &&
     (runs.data ?? []).find(
       (r) => r.state === 'accepted' || r.state === 'running' || r.state === 'stopping',
     );
+  const reception = useReception(project.id, active ? [active] : []);
   const canStart =
     hasModel &&
     !forbidden &&
@@ -96,14 +125,20 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
     !storage &&
     !locked &&
     (kind === 'folder'
-      ? chosen !== '' && !folders.isError && startError?.code !== 'not_found'
+      ? chosen !== '' && !source.hold && !folders.isError && startError?.code !== 'not_found'
       : files.length > 0 && !overLimit);
 
   const begin = () => {
     if (!canStart) return;
-    start.mutate(kind === 'folder' ? { kind, folder: chosen } : { kind: 'upload', files }, {
-      onSuccess: (run) => navigate(`/p/${project.id}/operate/inspect/${run.id}`),
-    });
+    start.mutate(
+      kind === 'folder' ? { kind, folder: chosen, folderMark: mark } : { kind: 'upload', files },
+      {
+        onError: (error) => {
+          if (error instanceof ApiError && error.code === 'folder_changed') changed();
+        },
+        onSuccess: (run) => navigate(`/p/${project.id}/operate/inspect/${run.id}`),
+      },
+    );
   };
 
   const clear = () => {
@@ -142,13 +177,40 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
 
   return (
     <section className="screen inspection">
-      <div>
-        <LinkButton onClick={onBack}>{M.back}</LinkButton>
-        <p className="eyebrow field-control">{M.eyebrow(project.name)}</p>
-        <PageHeading>{M.title}</PageHeading>
-        {hasModel && !model.blocked && <p className="lead">{sorting ? O.sorting.scope : M.lead}</p>}
-      </div>
+      <PageHead
+        back={{ onClick: onBack, label: M.back }}
+        above={M.eyebrow(project.name)}
+        title={M.title}
+        lead={hasModel && !model.blocked && sorting && O.sorting.scope}
+      />
 
+      {/* 시작을 막는 저장소 오류와 진행 중인 검사는 시작 막대에 가리지 않도록 카드 위에 둔다 */}
+      {!model.blocked && storage && <ErrorBlock message={storage} onRetry={retryStorage} />}
+      {initialReadFailed && (
+        <ErrorBlock message={M.runsFailed} onRetry={() => void listing.refetch()} />
+      )}
+      {!model.blocked && hasModel && active && (
+        <div className="warn info running-inspection">
+          <b>
+            <span title={runSource(active) ?? undefined}>{runSource(active)}</span>
+            {RS.runIdTitle(formatShortId(active.id))}
+          </b>
+          <p>
+            {runStateText(active, reception.of(active.id))} ·{' '}
+            {active.watch
+              ? watchHistory.processed(active.processed)
+              : M.runProgress(active.processed, active.total)}
+          </p>
+          <div className="acts">
+            <Button
+              size="sm"
+              onClick={() => navigate(`/p/${project.id}/operate/inspect/${active.id}`)}
+            >
+              {M.runOpen}
+            </Button>
+          </div>
+        </div>
+      )}
       {model.blocked ? (
         <ModelInputHold project={project} />
       ) : !hasModel ? (
@@ -178,7 +240,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                         compact
                       />
                     )}
-                  {!gatePending && (
+                  {!gatePending && !operatingStopped(project) && (
                     <ModelGateLine gate={gate} criterion={criterion} sorting={sorting} />
                   )}
                 </>
@@ -210,6 +272,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
               />
               {kind === 'folder' ? (
                 <div className="stack">
+                  {countError && <p role="alert">{countError}</p>}
                   {folders.isLoading && <LoadingBlock />}
                   {folders.isError && (
                     <div role="alert" className="stack">
@@ -247,6 +310,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                         value={chosen}
                         onChange={(e) => {
                           start.reset();
+                          setCountError('');
                           setFolder(e.target.value);
                         }}
                       >
@@ -255,10 +319,13 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                             {M.folderAgain}
                           </option>
                         )}
-                        {choices.map((c) => (
-                          <option key={c}>{c}</option>
+                        {inputOptions(folders.data).map((c) => (
+                          <option key={c.name} value={c.name}>
+                            {c.label}
+                          </option>
                         ))}
                       </FolderSelect>
+                      <InputFolderPath folder={source} />
                       <span className="hint">{M.folderNote}</span>
                       <span className="hint">{M.folderOnce}</span>
                     </div>
@@ -278,12 +345,12 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                     <span className="small muted">{M.uploadNote}</span>
                     {reading && <span role="status">{M.uploadReading}</span>}
                     {readFailed && (
-                      <span className="form-error" role="alert">
+                      <span ref={revealed} className="form-error" role="alert">
                         {M.uploadUnreadable}
                       </span>
                     )}
                     {selection && !files.length && (
-                      <span className="form-error" role="alert">
+                      <span ref={revealed} className="form-error" role="alert">
                         {M.uploadEmpty}
                       </span>
                     )}
@@ -304,7 +371,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                           <span className="small">{M.uploadSkipped(selection.skipped)}</span>
                         )}
                         {overLimit && (
-                          <span className="form-error" role="alert">
+                          <span ref={revealed} className="form-error" role="alert">
                             {M.uploadLimit}
                           </span>
                         )}
@@ -324,31 +391,8 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             </fieldset>
           </Card>
 
-          {storage && <ErrorBlock message={storage} onRetry={retryStorage} />}
-          {active && (
-            <WarningBox
-              tone="info"
-              title={[runSource(active), RS.runIdTitle(formatShortId(active.id))]
-                .filter(Boolean)
-                .join(' · ')}
-              body={[
-                M.state[active.state],
-                active.watch
-                  ? watchHistory.processed(active.processed)
-                  : M.runProgress(active.processed, active.total),
-              ].join(' · ')}
-            >
-              <Button
-                size="sm"
-                onClick={() => navigate(`/p/${project.id}/operate/inspect/${active.id}`)}
-              >
-                {M.runOpen}
-              </Button>
-            </WarningBox>
-          )}
-
-          {start.isError && (
-            <div role="alert">
+          {start.isError && startError?.code !== 'outcome_unknown' && (
+            <div ref={revealed} role="alert">
               <WarningBox
                 tone="warn"
                 title={M.startFailed}
@@ -373,14 +417,28 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             </div>
           )}
 
-          <div className="footbar">
+          <div className="footbar sticky start-bar">
             <div>
+              {start.checking && <p role="status">{start.checking}</p>}
+              {startError?.code === 'outcome_unknown' && (
+                <p role="alert" className="small warn-text">
+                  {startError.message}
+                </p>
+              )}
+              <InputFolderAnswer folder={source} />
+              {kind === 'upload' && !reading && !files.length && !gatePending && !forbidden && (
+                <p className="small" role="status">
+                  {sbStart.choosePhotos}
+                </p>
+              )}
               {!project.activeModelId && !gatePending && !forbidden && (
                 <p className="small">
                   <Pill tone="warn">{O.trial.tag}</Pill> {O.trial.before}
                 </p>
               )}
-              <GateStatus state={model} otherwise={sorting ? O.sorting.review : M.failClosed} />
+              {(gatePending || forbidden || !source.refused) && (
+                <GateStatus state={model} otherwise={sorting ? O.sorting.review : M.failClosed} />
+              )}
             </div>
             <Button
               variant="primary"
@@ -421,95 +479,39 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             options={ARCHIVE_FILTERS.map((v) => ({ value: v, label: M.archiveFilter[v] ?? v }))}
           />
         </div>
-        <p className="small muted">{M.archiveFilterNote[filter]}</p>
+        {filter === 'deleted' && <p className="small muted">{M.deletedOnly}</p>}
         {listing.isLoading && <LoadingBlock />}
-        {listing.isError && (!storage || !listingStorage) && (
+        {listing.isError && !initialReadFailed && (!storage || !listingStorage) && (
           <ErrorBlock
             message={listingStorage ?? M.runsFailed}
             onRetry={() => void listing.refetch()}
           />
         )}
-        {!listing.isError && listing.data && listing.data.length === 0 && (
-          <p className="muted">
-            {filter !== 'available'
-              ? M.runsEmptyFiltered
-              : project.unlinkedInspections
-                ? M.runsUnlinked
-                : project.reached.includes('result') || hasModel
-                  ? M.runsEmptyAvailable
-                  : M.runsEmpty}
-          </p>
-        )}
-        {!listing.isError && listing.data && listing.data.length > 0 && (
-          <ul className="run-list">
-            {listing.data.map((r) => (
-              <RunItem
-                key={r.id}
-                run={r}
-                manage={!project.access || project.access.actions.includes('manage')}
-                onOpen={() => navigate(`/p/${project.id}/operate/inspect/${r.id}`)}
-              />
-            ))}
-          </ul>
+        {!listing.isError &&
+          listing.data &&
+          listing.data.length === 0 &&
+          unreadable.length === 0 && (
+            <p className="muted">
+              {filter !== 'available'
+                ? M.runsEmptyFiltered
+                : project.unlinkedInspections
+                  ? M.runsUnlinked
+                  : project.reached.includes('result') || hasModel
+                    ? M.runsEmptyAvailable
+                    : M.runsEmpty}
+            </p>
+          )}
+        {!listing.isError && listing.data && (listing.data.length > 0 || unreadable.length > 0) && (
+          <Card pad>
+            <RunsTable
+              projectId={project.id}
+              runs={listing.data}
+              unreadable={unreadable}
+              manage={!project.access || project.access.actions.includes('manage')}
+            />
+          </Card>
         )}
       </div>
     </section>
-  );
-}
-
-function RunItem({
-  run,
-  manage,
-  onOpen,
-}: {
-  run: InspectionRun;
-  manage: boolean;
-  onOpen: () => void;
-}) {
-  const unprocessed = unprocessedCount(run);
-  const number = RS.runIdTitle(formatShortId(run.id));
-  return (
-    <li className="run-item">
-      <div>
-        <b title={number}>{formatRunName(run.createdAt, run.id)}</b> <RunStatus run={run} />{' '}
-        {run.deletedAt ? (
-          <Pill tone="bad">{M.deletedTag}</Pill>
-        ) : run.archivedAt ? (
-          <Pill>{M.archivedTag}</Pill>
-        ) : null}
-        {/* 시작 시각은 이름에 이미 있다 (같은 시각을 두 번 쓰지 않는다) */}
-        <p className="small muted">{[runSource(run), number].filter(Boolean).join(' · ')}</p>
-        <p className="small muted">
-          {M.runProgress(run.processed, run.total)}
-          {(run.reviewCount > 0 || unprocessed > 0) &&
-            ` · ${run.deletedAt ? M.unconfirmedReviews(run.reviewCount) : M.needsAttention(run.reviewCount)}`}
-          {unprocessed > 0 && ` · ${M.unprocessed(unprocessed)}`}
-          {run.deletedAt
-            ? ` · ${M.deletedAt(formatDateTime(run.deletedAt) ?? '')}`
-            : run.archivedAt
-              ? ` · ${M.archivedAt(formatDateTime(run.archivedAt) ?? '')}`
-              : ''}
-        </p>
-        {run.deletedAt && run.cleanupPending && (
-          <p className="small warn">
-            {lifecycle.pending} {!manage && lifecycle.pendingRole}
-          </p>
-        )}
-      </div>
-      {manage && run.deletedAt && run.cleanupPending ? (
-        <Button size="sm" aria-label={`${lifecycle.pendingAction} · ${number}`} onClick={onOpen}>
-          {lifecycle.pendingAction}
-        </Button>
-      ) : (
-        <Button
-          size="sm"
-          aria-label={`${M.runOpen} · ${number}`}
-          disabled={Boolean(run.deletedAt)}
-          onClick={onOpen}
-        >
-          {M.runOpen}
-        </Button>
-      )}
-    </li>
   );
 }
