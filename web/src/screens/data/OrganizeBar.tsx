@@ -159,6 +159,7 @@ function chipsOf(f: OrganizeFilter, facets: PhotoFacets | undefined): Chip[] {
     });
   if (f.unassigned)
     out.push({ key: 'unassigned', text: W.filter.chip.unassigned, patch: { unassigned: false } });
+  if (f.leftOut) out.push({ key: 'left-out', text: C.leftOut, patch: { leftOut: '' } });
   if (f.missing)
     out.push({ key: 'missing', text: M.bar.missingOption[f.missing], patch: { missing: '' } });
   if (f.batch) {

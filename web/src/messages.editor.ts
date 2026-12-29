@@ -33,7 +33,6 @@ export const keys = {
     '사전 박스 채택 / 제외 / 수정 후 채택 (Enter로 채택, Esc로 취소)',
   ] as KeyRow,
   proposalNext: ['N  /  P', '다음 / 이전 사전 박스'] as KeyRow,
-  proposalConfirm: ['C', '사전 박스를 모두 정한 사진의 확인 완료'] as KeyRow,
   maskTools: ['B  E  P  R  H', '브러시 · 지우개 · 다각형 · 사각형 · 화면 이동'] as KeyRow,
   maskBrush: [',  .', '브러시 크기 줄이기·늘리기'] as KeyRow,
   maskCursor: ['화살표 · Space · Enter', '십자 표시 옮기기 · 찍기 · 다각형 닫기'] as KeyRow,
