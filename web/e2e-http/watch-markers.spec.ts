@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmdirSync, utimesSync, writeFileSyn
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { partImage } from './images';
-import { api, trainFast, upload } from './site-helpers';
+import { api, releaseFolder, trainFast, upload } from './site-helpers';
 import type { InspectionRow, InspectionRun } from '../src/api/inspection';
 
 async function folderProject(name: string) {
@@ -20,7 +20,7 @@ async function folderProject(name: string) {
   );
   const model = await trainFast(id);
   await api(`/projects/${id}/models/${model}/active`, { reason: name }, 'PUT');
-  const root = join(process.env.MV_E2E_TMP as string, 'folders-e2e');
+  const root = join(process.env.MV_E2E_INSPECT_IN!, '..', '..', 'folders-e2e');
   mkdirSync(root, { recursive: true });
   const input = mkdtempSync(join(root, 'markers-'));
   const registered = await api<{ id: string }>('/server/inspection-folders', {
@@ -151,13 +151,14 @@ test('검사 시작 직전 운영 모델이 바뀌면 사진과 감시 설정을
     await expect(page.locator('.inspect-start')).toContainText('확인.png');
     expect((await api<{ items: InspectionRun[] }>(base + '/inspections')).items).toHaveLength(0);
     await button('검사 시작').click();
-    await expect(button('← 검사 목록')).toBeVisible();
+    await expect(button('검사 목록')).toBeVisible();
     const { items } = await api<{ items: InspectionRun[] }>(base + '/inspections');
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ modelId: second, total: 1, trial: false });
 
     await page.goto(path + '/watch');
     await page.getByLabel('서버에 등록된 입력 폴더').selectOption(folder);
+    await page.locator('.watch-advanced > summary').click();
     await page.getByLabel('안정화 대기 시간(초)').fill('0.5');
     await expect(page.locator('main')).toContainText('번호 ' + short(second));
     await expect(page.getByText(/이미 접수한 사진은 이전 모델로 처리/)).toBeVisible();
@@ -204,7 +205,7 @@ test('검사 시작 직전 운영 모델이 바뀌면 사진과 감시 설정을
     const row = (n: number) => page.locator(`[data-inspection-row="${n}"]`);
     await expect(status).toContainText('번호 ' + short(second));
     await expect(page.getByText(/진행 중인 사진을 처리한 뒤 새 운영 모델/)).toHaveCount(0);
-    await page.getByRole('radio', { name: '전체', exact: true }).check();
+    await page.getByRole('radio', { name: /^전체/ }).check();
     await expect(row(1)).toContainText(period(1, first));
     await expect(row(2)).toContainText(period(2, second));
     await page.getByText('운영 모델 및 검사 기준 변경 기록').click();
@@ -234,7 +235,7 @@ test('검사 시작 직전 운영 모델이 바뀌면 사진과 감시 설정을
       await expect(page.locator('.review-opinion dd').first()).toContainText(
         photo.prediction === label ? '양품' : '불량',
       );
-      await expect(page.locator('.review')).toContainText(`이 사진의 정상 이름표는 ‘${label}’`);
+      await expect(page.locator('.review')).toContainText(`이 사진의 양품 이름표는 ‘${label}’`);
       await button('목록으로').click();
     };
     await review(1, first, 'OK');
@@ -246,7 +247,7 @@ test('검사 시작 직전 운영 모델이 바뀌면 사진과 감시 설정을
     await expect(page.getByText(/구간 4 · .* · 접수 없음/)).toBeVisible();
     await expect(row(1).locator('.inspection-period')).toHaveCSS('white-space', 'nowrap');
     const watchingPath = page.url();
-    await button('← 검사 목록').click();
+    await button('검사 목록').click();
     const running = page.locator('.warn.info').filter({ hasText: '감시 모델 전환' });
     await expect(running).toContainText('실시간 검사');
     await expect(running).toContainText('검사 번호 ' + run.split('/').at(-1)!.slice(0, 6));
@@ -280,17 +281,13 @@ test('검사 시작 직전 운영 모델이 바뀌면 사진과 감시 설정을
     await download.click();
     expect((await ready).suggestedFilename()).toBe('model-' + short(second) + '.zip');
   } finally {
-    if (run && ['accepted', 'running', 'paused'].includes((await api<InspectionRun>(run)).state)) {
-      await api(run + '/cancel', {}, 'POST');
-      await expect.poll(async () => (await api<InspectionRun>(run)).state).toBe('aborted');
-    }
-    await api('/server/inspection-folders/' + registered.id, undefined, 'DELETE');
+    await releaseFolder(registered.id, run);
   }
 });
 
 test('서버 폴더를 다 읽지 못하면 합계 대신 원인과 새 검사 준비를 안내한다', async ({ page }) => {
   test.setTimeout(720_000);
-  const { id, input, registered } = await folderProject('접수 점검');
+  const { id, input, registered, model } = await folderProject('접수 점검');
   try {
     await page.goto(`/p/${id}/operate/inspect`);
     const start = async () => {
@@ -303,7 +300,15 @@ test('서버 폴더를 다 읽지 못하면 합계 대신 원인과 새 검사 �
     const failed = page
       .getByRole('alert')
       .filter({ hasText: '사진을 접수하지 못해 판정 결과가 없습니다.' });
-    await start();
+    await page.getByRole('radio', { name: '서버 폴더' }).check();
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('접수 점검');
+    await expect(page.locator('.start-bar')).toContainText('검사할 사진이 없습니다.');
+    await expect(page.getByRole('button', { name: '검사 시작', exact: true })).toBeDisabled();
+    // 접수 뒤 폴더가 비는 경우의 서버 응답도 계속 확인한다.
+    const empty = await api<{ id: string }>(`/projects/${id}/models/${model}/inspections/folder`, {
+      folder: '접수 점검',
+    });
+    await page.goto(`/p/${id}/operate/inspect/${empty.id}`);
     await expect(failed).toContainText('검사할 사진이 없습니다.');
     await expect(page.locator('.run-counts')).toHaveCount(0);
     await page.getByRole('button', { name: '새 검사 준비' }).click();
@@ -311,11 +316,21 @@ test('서버 폴더를 다 읽지 못하면 합계 대신 원인과 새 검사 �
     await start();
     await expect(page.getByRole('button', { name: '확인 시작' })).toBeEnabled();
     await expect(page.getByText('점수 없음').first()).toBeVisible();
-    await page.getByRole('button', { name: '← 검사 목록' }).click();
+    await page.getByRole('button', { name: '검사 목록', exact: true }).click();
     const sub = join(input, 'nested');
     mkdirSync(sub);
     for (let i = 0; i < 5000; i += 1) writeFileSync(join(sub, i + '.png'), '');
-    await start();
+    // 화면은 서버가 거절할 시작을 내주지 않는다. 서버의 거절은 같은 검사를 서버에 바로 요청해 확인한다
+    await page.getByRole('radio', { name: '서버 폴더' }).check();
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('접수 점검');
+    await expect(
+      page.getByText(/사진이 5,000장보다 많아 한 번에 검사할 수 없습니다/),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: '검사 시작', exact: true })).toBeDisabled();
+    const run = await api<{ id: string }>(`/projects/${id}/models/${model}/inspections/folder`, {
+      folder: '접수 점검',
+    });
+    await page.goto(`/p/${id}/operate/inspect/${run.id}`);
     await expect(failed).toContainText('5,000장, 4 GiB', { timeout: 60_000 });
     await page.reload();
     await expect(failed).toContainText('폴더를 나누어 검사하십시오.');
@@ -337,6 +352,7 @@ test('완료 표시 대기와 판정 대기를 구분하고 일시 정지 중 �
     await page.goto(`/p/${id}/operate/inspect/watch`);
     await page.getByLabel('서버에 등록된 입력 폴더').selectOption('완료 대기');
     await expect(page.getByText(/사진은 파일 하나에 한 장씩/)).toBeVisible();
+    await page.locator('.watch-advanced > summary').click();
     await page.getByRole('radio', { name: /완료 표시/ }).check();
     await expect(page.getByText(/하위 폴더에는 별도 표시/)).toBeVisible();
     await page.getByLabel('안정화 대기 시간(초)').fill('0.5');
@@ -373,14 +389,14 @@ test('완료 표시 대기와 판정 대기를 구분하고 일시 정지 중 �
       renameSync(input, original);
       mkdirSync(input);
       try {
-        await expect(panel).toContainText('입력 중단');
-        await expect(panel).not.toContainText('지켜보는 중');
+        await expect(panel).toContainText('멈춤');
+        await expect(panel).not.toContainText('받는 중');
         await expect(markers).toHaveText('—');
         await expect(page.getByRole('alert').filter({ hasText: '원인을 해결한 뒤' })).toBeVisible();
         await expect(panel.getByRole('button', { name: '감시 중지' })).toBeEnabled();
         await expect(panel.getByRole('button', { name: '다시 시작' })).toBeEnabled();
         await page.getByRole('link', { name: '현황', exact: true }).click();
-        await expect(inputs).toContainText('입력 중단');
+        await expect(inputs).toContainText('멈춤');
         await expect(inputs).not.toContainText('실행 중인 실시간 검사가 없습니다.');
         await expect(inputs).not.toContainText('완료 표시 대기 1개');
         await expect(inputs.getByRole('link', { name: /완료 대기 열기/ })).toHaveAttribute(
@@ -394,21 +410,43 @@ test('완료 표시 대기와 판정 대기를 구분하고 일시 정지 중 �
           page.getByRole('button', { name: '실시간 검사 시작', exact: true }),
         ).toBeDisabled();
         await page.getByRole('button', { name: '열기', exact: true }).click();
-        await expect(panel).toContainText('입력 중단');
+        await expect(panel).toContainText('멈춤');
       } finally {
         rmdirSync(input);
         renameSync(original, input);
       }
       await panel.getByRole('button', { name: '다시 시작' }).click();
-      await expect(panel).toContainText('지켜보는 중');
+      await expect(panel).toContainText('받는 중');
       await expect(markers).toHaveText('1');
       await expect(pace).toContainText('파일 1개의 완료 표시를 기다리는 중');
     });
     await panel.getByRole('button', { name: '일시 정지' }).click();
     await expect(panel).toContainText('마지막으로 폴더를 확인했을 때');
+    await test.step('먼저 연 창의 재개 요청이 다음 정지를 풀지 않는다', async () => {
+      const other = await page.context().newPage();
+      await other.goto(page.url());
+      const second = other.locator('.watch-panel');
+      await page.route(
+        '**/watch/resume*',
+        async (route) => {
+          await second.getByRole('button', { name: '다시 시작' }).click();
+          await second.getByRole('button', { name: '일시 정지' }).click();
+          await expect(second.getByRole('button', { name: '다시 시작' })).toBeEnabled();
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      await panel.getByRole('button', { name: '다시 시작' }).click();
+      await expect(panel.getByRole('alert')).toContainText('검사 중지 상태가 바뀌었으므로');
+      expect((await read()).state).toBe('paused');
+      await other.close();
+    });
     writeFileSync(join(input, 'other.png'), partImage(815, false));
     await expect(panel.getByText(/완료 표시 대기 .*마지막 확인 기준/)).toBeVisible();
-    expect(await read()).toMatchObject({ state: 'paused', waitingForMarker: 1, processed: 0 });
+    // 누르는 순간 돌던 폴더 확인 한 번은 끝까지 간다: 그 확인이 새 파일까지 보았으면 2개다. 판정은 하지 않는다.
+    const paused = await read();
+    expect(paused).toMatchObject({ state: 'paused', processed: 0 });
+    expect([1, 2]).toContain(paused.waitingForMarker);
     await panel.getByRole('button', { name: '다시 시작' }).click();
     await expect(markers).toHaveText('2');
     writeFileSync(file + '.ready', '');
@@ -444,7 +482,167 @@ test('완료 표시 대기와 판정 대기를 구분하고 일시 정지 중 �
     });
     run = '';
   } finally {
-    if (run) await api(run + '/cancel', {}).catch(() => undefined);
-    await api('/server/inspection-folders/' + registered.id, undefined, 'DELETE');
+    await releaseFolder(registered.id, run);
+  }
+});
+
+test('같은 사진은 건너뜀으로 기록하고 세 장 연속이면 카메라와 부품 확인을 안내한다', async ({
+  page,
+}) => {
+  test.setTimeout(720_000);
+  const folder = '연속 사진 확인';
+  const { id, input, registered } = await folderProject(folder);
+  const base = '/projects/' + id;
+  const path = '/p/' + id + '/operate';
+  let run = '';
+  try {
+    await page.goto(path + '/inspect/watch');
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption(folder);
+    await page.locator('.watch-advanced > summary').click();
+    await page.getByLabel('안정화 대기 시간(초)').fill('0.5');
+    await page.getByRole('button', { name: '실시간 검사 시작', exact: true }).click();
+    const panel = page.locator('.watch-panel');
+    await expect(panel).toBeVisible();
+    const live = page.url();
+    run = base + '/inspections/' + new URL(live).pathname.split('/').at(-1);
+    const read = () => api<InspectionRun>(run);
+    const put = (name: string, n: number) => writeFileSync(join(input, name), partImage(n, false));
+    put('첫째.png', 101);
+    await expect.poll(async () => (await read()).processed, { timeout: 60_000 }).toBe(1);
+    put('둘째.png', 102);
+    await expect.poll(async () => (await read()).processed, { timeout: 60_000 }).toBe(2);
+    put('중복.png', 101);
+    const skipped = page.getByRole('region', { name: '같은 내용으로 건너뜀' });
+    await expect(skipped).toContainText('같은 내용이라 건너뜀 1장', { timeout: 30_000 });
+    await expect(skipped).toContainText('중복.png');
+    await expect(skipped).toContainText('판정하지 않았습니다');
+    await expect(skipped).not.toContainText('카메라가 멈췄을 수 있습니다');
+    put('연속1.png', 103);
+    put('연속2.png', 103);
+    put('연속3.png', 103);
+    const alert = '카메라가 멈췄을 수 있습니다. 같은 사진이 3장 연속 들어왔습니다.';
+    await expect(skipped).toContainText(alert, { timeout: 30_000 });
+    await expect(skipped).toContainText('같은 내용이라 건너뜀 3장');
+    await expect(skipped.getByRole('listitem')).toHaveText(['연속3.png', '연속2.png', '중복.png']);
+    await expect(
+      panel.getByText('같은 내용으로 건너뜀', { exact: true }).locator('..').locator('b'),
+    ).toHaveText('3');
+    expect(await read()).toMatchObject({
+      total: 3,
+      processed: 3,
+      queueLength: 0,
+      duplicateFrames: { skipped: 3, consecutive: 3 },
+    });
+    await skipped.getByRole('link', { name: '이 프로젝트에서 건너뛴 기록 보기' }).click();
+    const table = page.locator('table.decision-table');
+    const rows = table.locator('tbody tr');
+    await expect(rows).toHaveCount(3);
+    for (const name of ['중복.png', '연속2.png', '연속3.png']) {
+      const row = rows.filter({ hasText: name });
+      await expect(row.getByRole('cell', { name: '건너뜀', exact: true })).toBeVisible();
+      await expect(row).toContainText(
+        '먼저 들어온 사진과 내용이 같아 건너뛰었습니다. 이 파일은 판정하지 않았습니다.',
+      );
+      await expect(row.getByRole('cell', { name: '합격', exact: true })).toHaveCount(0);
+    }
+    await page.goto(path);
+    const warning = page.getByRole('status').filter({ hasText: alert }).first();
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText(folder);
+    await page.goto(live);
+    await expect(skipped).toContainText(alert);
+    await panel.getByRole('button', { name: '감시 중지' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: '중지', exact: true }).click();
+    await expect.poll(async () => (await read()).state).toBe('aborted');
+    await expect(skipped).toContainText('같은 내용이라 건너뜀 3장');
+    run = '';
+  } finally {
+    await releaseFolder(registered.id, run);
+  }
+});
+
+test('검사하기 전에 덮어쓴 사진을 재검으로 남기고 처리 내용을 적어 닫는다', async ({ page }) => {
+  test.setTimeout(720_000);
+  const { id, input, registered, model } = await folderProject('같은 이름');
+  let run = '';
+  try {
+    const started = await api<{ id: string }>(
+      `/projects/${id}/models/${model}/inspections/watch`,
+      { folder: '같은 이름', publication: 'rename', quietSeconds: 4 },
+      'POST',
+    );
+    run = `/projects/${id}/inspections/${started.id}`;
+    const read = () => api<InspectionRun>(run);
+    await page.goto(`/p/${id}/operate/inspect/${started.id}`);
+    const panel = page.locator('.watch-panel');
+    await expect(panel).toBeVisible();
+    const notice = page.locator('.replaced-photos');
+    await expect(notice).toHaveCount(0);
+    // 이름을 바꿔 넣은 파일은 서버가 링크로 확보한다. 장비가 같은 파일을 제자리에서 다시 쓰면 확보한 사진도 바뀐다.
+    const publish = async (seed: number, before: number) => {
+      const photo = Buffer.concat([partImage(seed, false), Buffer.alloc(4000 - before * 2000)]);
+      if (before) writeFileSync(join(input, 'part.png'), photo);
+      else {
+        writeFileSync(join(input, 'part.tmp'), photo);
+        renameSync(join(input, 'part.tmp'), join(input, 'part.png'));
+      }
+      await expect
+        .poll(read, { timeout: 60_000 })
+        .toMatchObject(
+          before ? { queueLength: 1, replacedPhotos: { count: before } } : { queueLength: 1 },
+        );
+    };
+    await publish(901, 0);
+    await publish(902, 1);
+    await publish(903, 2);
+    await expect.poll(read, { timeout: 60_000 }).toMatchObject({ total: 3, processed: 3 });
+    const shown = async () => {
+      await expect(notice).toContainText('검사하기 전에 바뀌거나 없어진 사진 2장');
+      await expect(notice).toContainText('부품마다 다른 이름으로 저장하도록');
+      await expect(notice.getByRole('listitem')).toHaveCount(2);
+      await expect(notice.getByRole('listitem').first()).toHaveText(
+        /part\.png · 처음 확인 .*:\d\d:\d\d · 바뀜 .*:\d\d:\d\d · 사본을 만드는 동안 사진이 바뀜/,
+      );
+    };
+    await shown();
+    const tile = (label: string) =>
+      panel.getByText(label, { exact: true }).locator('..').locator('b');
+    await expect(tile('검사하지 못함 (사진 없음)')).toHaveText('2');
+    await expect(tile('처리한 사진 (재검 포함)')).toHaveText('1');
+    if (process.env.MV_E2E_SHOTS)
+      await page.screenshot({ path: join(process.env.MV_E2E_SHOTS, 'live.png'), fullPage: true });
+    await page.getByRole('radio', { name: /^전체/ }).check();
+    await expect(page.locator('[data-inspection-row="1"]')).toContainText('재검');
+    await page.locator('[data-inspection-row="1"]').getByRole('button').click();
+    await expect(page.locator('.review')).toContainText('이 사진을 검사하지 못했습니다');
+    await expect(page.locator('.review-image')).not.toContainText('불러오는 중');
+    await expect(page.locator('.review-image').getByRole('button')).toHaveCount(0);
+    if (process.env.MV_E2E_SHOTS)
+      await page.screenshot({ path: join(process.env.MV_E2E_SHOTS, 'row.png'), fullPage: true });
+    // 볼 사진이 없으므로 판정 단추가 없고, 부품을 어떻게 처리했는지 적어 닫기만 한다.
+    const review = page.locator('.review');
+    await expect(review.getByRole('button', { name: /합격|불합격/ })).toHaveCount(0);
+    const close = review.getByRole('button', { name: '처리 완료로 닫기' });
+    await expect(close).toBeDisabled();
+    await review.getByLabel('부품 처리 내용').fill('부품을 다시 촬영해 검사함');
+    await expect(close).toBeEnabled();
+    await close.click();
+    await page.getByRole('button', { name: '목록으로', exact: true }).click();
+    await expect(page.locator('[data-inspection-row="1"]')).toContainText(
+      '처리 완료 · 검사하지 못함',
+    );
+    const closed = (await api<{ items: InspectionRow[] }>(run + '/photos')).items[0]!;
+    expect(closed).toMatchObject({ verdict: 'REVIEW', decision: null });
+    expect(closed.handled?.note).toBe('부품을 다시 촬영해 검사함');
+    expect(await read()).toMatchObject({ total: 3, replacedPhotos: { count: 2 } });
+    await api(run + '/cancel', {}, 'POST');
+    await expect.poll(async () => (await read()).state).toBe('aborted');
+    await page.reload();
+    await expect(panel).toHaveCount(0);
+    await shown();
+    if (process.env.MV_E2E_SHOTS)
+      await page.screenshot({ path: join(process.env.MV_E2E_SHOTS, 'result.png'), fullPage: true });
+  } finally {
+    await releaseFolder(registered.id, run);
   }
 });

@@ -1,3 +1,4 @@
+import { lineMail } from '../../messages.notify';
 import { useAccount, usePersonName } from '../TeamSession';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
@@ -22,6 +23,8 @@ import { modelTitle } from '../../domain/modelNames';
 import { trends } from '../../messages.trends';
 import { lengthWarning } from '../../messages.input';
 import { line as L } from '../../messages.line';
+import { lineExample } from '../../messages.sfAdmin';
+import { Fold } from '../../components/Fold';
 import { ProjectPicker } from './ProjectPicker';
 import { LoadingBlock } from '../../components/StateMessage';
 import { useSettingsAnchor } from './useSettingsAnchor';
@@ -47,7 +50,9 @@ export function LineKeysPanel() {
   const project = projects.find((p) => p.id === selected);
   return (
     <div className="stack">
-      <p className="lead">{L.keys.intro}</p>
+      <p className="lead">
+        {L.keys.intro} {lineMail}
+      </p>
       {query.isPending && <LoadingBlock text={L.keys.loading} />}
       {query.isError && (
         <ReadFailure
@@ -140,7 +145,7 @@ export function ProjectLineKeys({
   projectId: string;
   projectName: string;
 }) {
-  const person = usePersonName();
+  const person = usePersonName(true);
   const team = useAccount() !== null;
   const { search } = useLocation();
   useSettingsAnchor('line-key-title', true);
@@ -166,6 +171,7 @@ export function ProjectLineKeys({
     active && editing && (active.revision !== editing.revision || changed(configure.error));
   const checkIssue = lineChangeUnconfirmed(create.error);
   const checkSettings = lineChangeUnconfirmed(configure.error);
+  const saving = configure.isPending && !configure.isError;
   const checkRevoke = lineChangeUnconfirmed(revoke.error);
   const checkingRevoke = revoke.isPending || (checkRevoke && list.isFetching);
   const issueNotice = nameIssue(name);
@@ -294,7 +300,8 @@ export function ProjectLineKeys({
             </label>
             <textarea
               id={groupId + '-new-key'}
-              rows={2}
+              rows={1}
+              wrap={issueNotice ? 'soft' : 'off'}
               className="input admin-evidence line-key-input"
               ref={nameInput}
               value={name}
@@ -569,7 +576,9 @@ export function ProjectLineKeys({
                           size="sm"
                           aria-describedby={groupId + k.id}
                           disabled={editing !== null || checkingRevoke || !canReview(k)}
+                          aria-disabled={configure.isPending || undefined}
                           onClick={(e) => {
+                            if (configure.isPending) return;
                             opener.current = e.currentTarget;
                             startEditing(k);
                           }}
@@ -581,7 +590,9 @@ export function ProjectLineKeys({
                         size="sm"
                         variant="danger"
                         aria-describedby={groupId + k.id}
-                        disabled={k.revoked || checkingRevoke || editing !== null || !canReview(k)}
+                        disabled={
+                          k.revoked || checkingRevoke || editing !== null || saving || !canReview(k)
+                        }
                         onClick={(e) => {
                           opener.current = e.currentTarget;
                           setMessage(null);
@@ -627,7 +638,7 @@ export function ProjectLineKeys({
               {L.keys.target(projectName, editing.previousName, editing.id)}
             </p>
             {list.isSuccess && !active && <p role="alert">{L.keys.revokedElsewhere}</p>}
-            {list.isSuccess && active && (stale || checkSettings) && !configure.isPending && (
+            {list.isSuccess && active && (stale || checkSettings) && !saving && (
               <div className="stack warn" role="alert">
                 {checkSettings ? (
                   <span>
@@ -665,7 +676,8 @@ export function ProjectLineKeys({
               <textarea
                 id={groupId + '-edit-key'}
                 ref={editInput}
-                rows={2}
+                rows={1}
+                wrap={editNotice ? 'soft' : 'off'}
                 aria-invalid={editNotice ? true : undefined}
                 aria-describedby={
                   editNotice ? groupId + '-edit ' + groupId + '-target' : groupId + '-target'
@@ -807,49 +819,54 @@ function Examples({ projectId }: { projectId: string }) {
           </Link>
         </div>
       )}
-      {!server && <p className="warn small">{L.keys.exampleAddress}</p>}
-      <div className="small">
-        <p>{L.keys.examplesLead}</p>
-        <ul>
-          <li>{L.keys.requestId}</li>
-          <li>{L.keys.partId}</li>
-        </ul>
-      </div>
-      <p className="small">
-        {L.keys.failClosed}{' '}
-        <a
-          className="link"
-          href={helpPath('administrator', '라인-판정-재전송')}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {L.keys.retryGuide}
-        </a>
-      </p>
-      <div className="row">
-        <Button
-          size="sm"
-          aria-expanded={expanded}
-          aria-controls={id}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? L.keys.fold : L.keys.expand}
-        </Button>
-        <Button size="sm" aria-controls={id} onClick={selectCode}>
-          {L.keys.select}
-        </Button>
-      </div>
-      <pre
-        id={id}
-        ref={example}
-        className="code-block line-example"
-        data-expanded={expanded}
-        tabIndex={0}
-        aria-label={L.keys.examplesTitle}
-      >
-        {L.examples.python(server, projectId, current?.id || 'operating')}
-      </pre>
-      <p className="small muted">{L.keys.limits}</p>
+      <Fold summary={lineExample.fold}>
+        <div className="stack">
+          {!server && <p className="warn small">{L.keys.exampleAddress}</p>}
+          <div className="small">
+            <p>{L.keys.examplesLead}</p>
+            <ul>
+              <li>{L.keys.requestId}</li>
+              <li>{L.keys.partId}</li>
+            </ul>
+          </div>
+          <p className="small">
+            {L.keys.failClosed}{' '}
+            <a
+              className="link"
+              href={helpPath('administrator', '라인-판정-재전송')}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {L.keys.retryGuide}
+            </a>
+          </p>
+          <div className="row">
+            <Button
+              size="sm"
+              aria-expanded={expanded}
+              aria-controls={id}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? L.keys.fold : L.keys.expand}
+            </Button>
+            <Button size="sm" aria-controls={id} onClick={selectCode}>
+              {L.keys.select}
+            </Button>
+          </div>
+          <pre
+            id={id}
+            ref={example}
+            className="code-block line-example"
+            data-expanded={expanded}
+            tabIndex={0}
+            aria-label={L.keys.examplesTitle}
+          >
+            {L.examples.python(server, projectId, current?.id || 'operating')}
+          </pre>
+          <p className="small">{L.keys.connectionAdvice}</p>
+          <p className="small muted">{L.keys.limits}</p>
+        </div>
+      </Fold>
     </Card>
   );
 }

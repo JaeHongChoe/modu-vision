@@ -145,7 +145,7 @@ export function ScoreHistogram({
   // 큰 숫자가 옆 칸을 가리면 세로로 쓴다. 기준을 끌어도 막대 눈금은 움직이지 않는다.
   const tooWide = (count: number) => count >= 10 && String(count).length * 8 + 2 > binW;
   const labelHeight = tooWide(peak) ? Math.max(14, String(peak).length * 8) : 14;
-  const barHeight = LANE_H - 32 - labelHeight;
+  const barHeight = LANE_H - 36 - labelHeight;
 
   const bin = (f: Focus) => {
     const lane = lanes[f.lane];

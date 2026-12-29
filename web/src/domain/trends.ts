@@ -1,9 +1,10 @@
 import type { HoldComparison, ParetoItem, TrendDay } from '../api/generated';
 import { parseDay } from './format';
+import { dayText } from './siteTime';
 
 /**
  * 운영 추이: 서버가 날마다 준 합계(TrendDay)를 화면의 점으로 묶는다.
- * 수율 = 합격 ÷ (합격 + 불합격). 확인을 기다리는 재검은 분모에 넣지 않는다.
+ * 수율 = 합격 ÷ (합격 + 불합격). 확인을 기다리는 재검은 분모에 넣지 않으며, 합격 후보가 기다리는 동안에는 없다(서버의 규칙).
  * 재검률 = 사람에게 보낸 장수 ÷ 검사 장수.
  */
 
@@ -23,6 +24,8 @@ export interface TrendPoint {
   passed: number;
   failed: number;
   pending: number;
+  /** 확인 대기 중 모델이나 첫 확인자가 합격으로 본 사진 */
+  candidates: number;
   routed: number;
   yieldRate: number | null;
   reviewRate: number | null;
@@ -35,16 +38,17 @@ function point(days: TrendDay[]): TrendPoint {
       passed: a.passed + d.passed,
       failed: a.failed + d.failed,
       pending: a.pending + d.pending,
+      candidates: a.candidates + (d.candidates ?? 0),
       routed: a.routed + d.routed,
     }),
-    { total: 0, passed: 0, failed: 0, pending: 0, routed: 0 },
+    { total: 0, passed: 0, failed: 0, pending: 0, candidates: 0, routed: 0 },
   );
   const decided = sum.passed + sum.failed;
   return {
     from: days[0]!.day,
     to: days.at(-1)!.day,
     ...sum,
-    yieldRate: decided ? sum.passed / decided : null,
+    yieldRate: decided && !sum.candidates ? sum.passed / decided : null,
     reviewRate: sum.total ? sum.routed / sum.total : null,
   };
 }
@@ -148,12 +152,9 @@ export function daysWithoutMiss(h: HoldComparison, today: string): number | null
 
 /** "2026-12-02" → "12월 2일 (수)" 또는 짧게 "12. 2." (날짜 그대로, 시간대 변환 없이) */
 export function dayName(day: string, style: 'long' | 'short' | 'full' = 'long'): string {
-  const d = new Date(day + 'T00:00:00Z');
-  if (Number.isNaN(d.getTime())) return day;
   return style === 'short'
-    ? d.toLocaleDateString('ko-KR', { timeZone: 'UTC', month: 'numeric', day: 'numeric' })
-    : d.toLocaleDateString('ko-KR', {
-        timeZone: 'UTC',
+    ? dayText(day, { month: 'numeric', day: 'numeric' })
+    : dayText(day, {
         year: style === 'full' ? 'numeric' : undefined,
         month: 'long',
         day: 'numeric',
@@ -163,14 +164,7 @@ export function dayName(day: string, style: 'long' | 'short' | 'full' = 'long'):
 
 /** 주마다 묶은 그림의 가로축 이름: 해가 바뀌는 기간이므로 연도를 붙인다 ("25. 12. 1.") */
 export function weekTick(day: string): string {
-  const d = new Date(day + 'T00:00:00Z');
-  if (Number.isNaN(d.getTime())) return day;
-  return d.toLocaleDateString('ko-KR', {
-    timeZone: 'UTC',
-    year: '2-digit',
-    month: 'numeric',
-    day: 'numeric',
-  });
+  return dayText(day, { year: '2-digit', month: 'numeric', day: 'numeric' });
 }
 
 /** 주별 표에서는 한 해 전 연말도 보인다. 해를 넘는 주는 양쪽 연도를 적는다. */

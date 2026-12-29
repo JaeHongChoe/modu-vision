@@ -46,6 +46,8 @@ components:
 
 # Vision AI Studio Design System
 
+> 이 문서는 더 이상 개발하지 않는 이전 제품 경로인 Electron 앱과 로컬 브라우저의 [데스크톱 화면](src/renderer/)을 설명합니다. 현재 팀 서버 화면을 변경할 때는 [색상·간격 등 스타일 기준](web/src/styles/tokens.css), [공통 구성 요소](web/src/components/), [문구 파일 첫머리의 용어 기준](web/src/messages.ts)을 따르십시오.
+
 ### Polygon precision controls
 
 `LabelingCanvas` owns point selection and the point-control row;
@@ -140,7 +142,7 @@ literals remain; this document does not certify all contrast or theme coverage.
 
 ## Typography
 
-Use the bundled Korean-capable Pretendard Variable face from `index.css` for headings, controls and body copy. The established hierarchy uses weight and spacing within that family. Technical records may use the existing mono stack; they remain selectable.
+`web/` ships no font file. `--font` in `web/src/styles/tokens.css` names Pretendard first and uses it only where it is installed on the computer; otherwise the system's Korean face is used (Apple SD Gothic Neo, Malgun Gothic, Noto Sans KR), so the letter shapes differ between computers. The established hierarchy uses size and weight, never a particular face. Technical records may use the existing mono stack; they remain selectable.
 
 Workspace body is `.875rem` (14px at the normal root), secondary copy `.8125rem` (13px), and workspace dialog title `1.125rem`. Task headings use the existing `workspace-section h3` 1rem recipe. Do not add a text size below 13px to the assistant. Existing global rules enlarge type on wide monitors and preserve tabular digits. Korean prose keeps words together; exceptional long identifiers may wrap anywhere.
 
@@ -358,7 +360,7 @@ uses the existing steel popup surface and keeps keyboard focus recoverable.
 The default simple view uses an application workspace: photos and the active work surface occupy the larger left region; one next-action panel occupies the right.
 
 - Warm paper `#F7F8F3`, white surfaces, forest `#245B43` actions, dark ink `#22392E`; no new gradients or decorative illustrations. Dark mode retains the same hierarchy with green-neutral tokens. Existing explicit theme preferences are preserved.
-- Pretendard Variable remains the bundled Korean/Latin typeface. Stage titles use 26px desktop / 22px compact, body 14px, supporting text 13px. Technical identifiers remain selectable.
+- `web/` bundles no typeface: it uses an installed Pretendard, else the system's Korean face (see Typography). Stage titles use 26px desktop / 22px compact, body 14px, supporting text 13px. Technical identifiers remain selectable.
 - Four goals: 사진 준비 → AI 만들기 → 결과 확인 → 검사 사용. The six underlying steps and guarded navigation remain authoritative. Full view exposes the six-step rail.
 - One persistent next-action panel replaces the footer and duplicated journey banner. It describes the required input, offers a truthful navigation action, details, optional automatic progress, and assistant access. It does not start a model just because its button is pressed.
 - Image gallery uses original aspect ratios, plain captions, selected state and a shared filter toolbar. Data management, specialist setup, comparisons and exports use named disclosures. Current errors, run/stop and connection recovery remain visible.
@@ -381,7 +383,7 @@ A project/source/actor/transport scope change resets navigation and retires old
 feedback. Native buttons with tab roles support arrow keys, Home/End, written
 status and explicit previous/next navigation. The rail scrolls within its own
 width on compact screens; it does not make the whole document wider. Shared
-workspace semantic tokens, Pretendard and the warm/forest adapters remain
+workspace semantic tokens, the font stack and the warm/forest adapters remain
 canonical. The new stylesheet contains layout and token references only.
 
 `TrainingDataSplitBlock` delegates to the existing dataset store and backend. An

@@ -91,7 +91,7 @@ test('보류 → 현장 확인으로 열림 → 표본에서 놓친 불량으로
   // 2. 보류 중 검사: 모든 사진을 사람이 확인한다
   await (await resultInspection(page)).click();
   await inspectUploads(page, 5);
-  await expect(page.locator('.held-note').first()).toContainText('자동 합격 보류 중');
+  await expect(page.locator('.held-note').first()).toContainText('자동 합격 보류');
   await page.getByRole('button', { name: '확인 시작' }).click();
   const heading = page.locator('.review h2');
   // 불량 가능성이 가장 높은 사진(5번)이 먼저: 불량으로 확정. 앞선 사진이 확인되기 전에는 근거에 더하지 않는다.
@@ -132,7 +132,9 @@ test('보류 → 현장 확인으로 열림 → 표본에서 놓친 불량으로
   // 표본이라고 모델 판정을 더 드러내지 않는다: 다른 재검과 같은 도장 하나, 모델이 양품으로 봤다는 문장 없음
   const side = page.locator('.review-side');
   await expect(side.locator('.review-verdict')).toContainText('재검');
-  await expect(side).not.toContainText('양품으로 보았습니다');
+  await expect(side).toContainText('표본 확인 사진이므로 모델 판단을 보이지 않습니다.');
+  await expect(side).not.toContainText('모델은 합격으로 보았습니다');
+  await expect(side).not.toContainText(/(양품|불량) · 확신도/);
   await expect(side).not.toContainText('불량 가능성');
   await expect(page.locator('.review-notes')).not.toContainText('불량 가능성이 높은 순서');
   await expect(side.locator('.suspicion')).toHaveCount(0);
@@ -147,10 +149,10 @@ test('보류 → 현장 확인으로 열림 → 표본에서 놓친 불량으로
   await expect(notice).toContainText(
     '표본 확인에서 놓친 불량이 확인되어 자동 합격을 다시 닫았습니다',
   );
-  // 담당자에게는 보류를 첫 화면 맨 위의 자동 합격 줄에서 한 번만 말한다 (이어하기 줄은 되풀이하지 않는다)
-  await expect(page.locator('.pass-line').filter({ hasText: '2라인 나사 검사' })).toContainText(
-    '보류',
-  );
+  // 보류는 재검 목록 위나 자동 합격 목록 가운데 한 곳에서만 말한다 (이어하기 줄은 되풀이하지 않는다)
+  const held = page.locator('.queue-held, .pass-line').filter({ hasText: '2라인 나사 검사' });
+  await expect(held).toHaveCount(1);
+  await expect(held).toContainText('보류');
   await openResume(page);
   await expect(resumeRow(page)).not.toContainText('자동 합격 보류');
 
@@ -219,15 +221,16 @@ test('프로젝트 설정: 표본 비율의 뜻과 한계, 양품만 시작의 �
   const hold = anomaly.getByRole('radio', { name: /검증될 때까지 보류/ });
   // 기본은 검증될 때까지 보류이고, 그 대가는 서버 규칙의 수(목표 5%에서 놓침 없이 97묶음)로 말한다
   await expect(hold).toBeChecked();
-  for (const radio of [pass, hold]) {
-    const offset = await radio.evaluate((input) => {
-      const hint = document.getElementById(input.getAttribute('aria-describedby')!);
-      return hint!.getBoundingClientRect().top - input.getBoundingClientRect().bottom;
-    });
-    expect(offset).toBeGreaterThan(0);
-  }
-  await expect(pass).toHaveAccessibleName('불량 검증 없음 · 합격 허용');
-  await expect(pass).toHaveAccessibleDescription(/불량이 합격으로 나갈 수 있습니다/);
+  // 이상 영역에는 불량 검증 없이 합격을 허용하는 시작 방식이 없고, 그 이유를 화면이 말한다
+  await expect(pass).toHaveCount(0);
+  await expect(anomaly).toContainText(
+    '불량 검증 없이 합격을 허용하는 시작 방식은 제공하지 않습니다',
+  );
+  const offset = await hold.evaluate((input) => {
+    const hint = document.getElementById(input.getAttribute('aria-describedby')!);
+    return hint!.getBoundingClientRect().top - input.getBoundingClientRect().bottom;
+  });
+  expect(offset).toBeGreaterThan(0);
   await expect(hold).toHaveAccessibleName('검증될 때까지 보류 (기본)');
   await expect(hold).toHaveAccessibleDescription(/놓친 불량 없이 불량 부품 97개/);
   const target = anomaly.getByRole('spinbutton', { name: '목표 미검률 (%)' });
@@ -239,15 +242,23 @@ test('프로젝트 설정: 표본 비율의 뜻과 한계, 양품만 시작의 �
   await expect(anomaly).toContainText(
     '놓친 불량 없이 불량 부품 97개를 확인해야 자동 합격이 열립니다',
   );
-  await expect(anomaly).toContainText(
-    '첫 놓친 불량이 확인될 때까지 불량이 합격으로 나갈 수 있습니다',
-  );
-  await pass.check({ force: true });
-  await anomaly.getByRole('button', { name: '저장', exact: true }).click();
-  await expect(anomaly).toContainText('저장했습니다: 양품만으로 학습한 모델의 시작.');
 });
 
 test('담당자가 아니면 프로젝트 설정 자체가 열리지 않는다 (표본 설정도 없다)', async ({ page }) => {
   await page.goto('/p/recent-screw/settings?fake=fast&role=team');
   await expect(page.getByRole('spinbutton', { name: '표본 확인 비율 (%)' })).toHaveCount(0);
+});
+
+test('근거에 들어가지 않은 놓침은 판정 정정과 모델 지정 두 곳을 안내한다', async ({ page }) => {
+  await page.goto(`/p/recent-screw/result${SCENE},unmeasured-miss&role=manager`);
+  const box = evidence(page);
+  await expect(box.getByRole('link', { name: '잘못 기록한 판정 바로잡기' })).toHaveAttribute(
+    'href',
+    '/p/recent-screw/operate/records',
+  );
+  await expect(box.getByRole('link', { name: '새 운영 모델 지정' })).toHaveAttribute(
+    'href',
+    '/p/recent-screw/operate/model',
+  );
+  await expect(box.getByRole('progressbar')).toHaveCount(0);
 });

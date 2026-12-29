@@ -76,19 +76,18 @@ test('사전 학습 파일: 다른 파일은 해시가 달라 설치하지 않�
   await expect(upload.getByText(/승인 대상 파일\(.+\)과 다릅니다/)).toBeVisible();
   await expect(det).toContainText('설치되지 않음');
 
-  // 2) 원본 파일: 이름이 달라도 내용이 같으면 설치·승인한다
+  // 2) 원본 파일: 이름과 내용이 모두 맞으면 설치·승인한다
   await upload
     .getByLabel('불량 위치 검출용 사전 학습 파일 선택')
-    .setInputFiles(filePayload('downloaded.pth', FAKE_PRETRAINED_CONTENT.yolox_tiny!));
-  await expect(upload.getByText('고른 파일 · downloaded.pth')).toBeVisible();
+    .setInputFiles(filePayload('yolox_tiny_8x8.pth', FAKE_PRETRAINED_CONTENT.yolox_tiny!));
+  await expect(upload.getByText('고른 파일 · yolox_tiny_8x8.pth')).toBeVisible();
   await expect(upload.getByRole('button', { name: '받은 파일 버리기' })).toBeVisible();
-  await expect(
-    upload.getByText('승인 대상 파일 이름(yolox_tiny_8x8.pth)과 다릅니다'),
-  ).toBeVisible();
   await expect(upload.getByText('파일을 모두 받았습니다.', { exact: false })).toBeVisible();
   await upload
     .getByLabel('라이선스와 승인 근거')
-    .fill('게시자의 Apache-2.0 표기 확인(2026-12-12, 품질팀). 사내 검사 모델 학습에만 사용.');
+    .fill(
+      '모델 코드와 가중치, 학습 자료의 사용 조건을 각각 확인한 시험 기록. 사내 검사 모델 학습에만 사용.',
+    );
   await upload.getByRole('button', { name: '해시 확인 후 승인' }).click();
   await expect(
     page.getByText(
@@ -150,7 +149,7 @@ test('검출·분할 프로젝트를 만들 때 승인된 파일이 없으면 �
   await page.goto('/?fake=fast,no-pretrained');
   await chooseTask(page, '불량 영역 분할');
   const warning = page.getByTestId('pretrained-create-warning');
-  await expect(warning).toContainText('승인된 사전 학습 파일이 없습니다');
+  await expect(warning).toContainText('사전 학습 파일 · 설치되지 않음');
   await expect(warning).toContainText('영역 분할에 필요한');
   await warning.getByRole('link', { name: '사전 학습 파일 등록' }).click();
   await expect(page).toHaveURL(/\/admin\/pretrained/);
