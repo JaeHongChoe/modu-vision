@@ -1060,8 +1060,8 @@ export function ReviewMode({
   const given = [...saved.keys()].map((id) => answers.current.get(id));
   const finished = !check && !more?.syncError && !undoing && closing;
   /** 확정할 것이 없는 마지막 사진: 단추 자리에서 마쳤다고 말한다. 되짚어 보는 사진에는 그 사진의 단추를
-   *  두고, 되짚어 가서 방금 확정한 사진이면 그 확정으로 마친 것이므로 여기에서 말한다. */
-  const endsHere = finished && !rowPending && (opened.from === null || mine);
+   *  두고, 되짚어 가서 맨 나중에 확정한 사진이면 그 확정으로 마친 것이므로 여기에서 말한다. */
+  const endsHere = finished && !rowPending && (opened.from === null || latest?.rowId === row.id);
   return (
     <div
       className="review"

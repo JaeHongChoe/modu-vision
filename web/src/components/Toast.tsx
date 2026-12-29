@@ -48,7 +48,7 @@ export function toastBottom(height = 0): number {
 const PHOTOS = '.zs-viewport, [data-photo-box]';
 /** 사진을 피해 옮길 때 함께 비켜 가는 것: 확정 단추와 그 안내, 방금 확정한 줄. 늘 있는 키 안내는 잠시 가려도 된다. */
 const KEEP_CLEAR =
-  '.review-opinion, .review-decide, .decide-definition, .review-info :is(a, button), .review-last:not(.no-last), .review-side form, .decide-armed, .decide-buttons, .decide-status, [data-keep-clear]';
+  '.review-opinion, .review-decide, .decide-definition, .review-info :is(a, button, label), .review-last:not(.no-last), .review-side form, .decide-armed, .decide-buttons, .decide-status, [data-keep-clear]';
 /** 사진 옆 칸이 이보다 좁으면 알림을 두지 않는다 */
 const MIN_STRIP = 240;
 

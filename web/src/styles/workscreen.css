@@ -791,6 +791,16 @@ main:has(.inspection .review-grid) {
   .review .review-done {
     padding: var(--s-1) var(--s-2);
   }
+  /* 되짚어 연 사진에서는 확정 단추와 함께 있다: 둘이 한 화면에 들어와 확정 단추가 밀려나지 않는다. */
+  .review .review-end {
+    gap: var(--s-1);
+  }
+  .review .review-end > .stack-sm {
+    gap: var(--s-1);
+  }
+  .review .review-end > .stack-sm > .btn {
+    min-height: 32px;
+  }
   .review .decide-armed {
     padding: var(--s-1) var(--s-2);
   }

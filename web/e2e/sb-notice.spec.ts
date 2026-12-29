@@ -19,7 +19,7 @@ async function checkNotice(page: Page, state: string) {
     await toast.evaluate((node) => {
       const r = node.getBoundingClientRect();
       const targets = document.querySelectorAll(
-        '.zs-viewport, .review-decide, .decide-definition, .review-last:not(.no-last), .review-side form, .decide-armed',
+        '.zs-viewport, .review-decide, .decide-definition, .review-info :is(a, button, label), .review-last:not(.no-last), .review-side form, .decide-armed',
       );
       return [...targets]
         .filter((target) => {
