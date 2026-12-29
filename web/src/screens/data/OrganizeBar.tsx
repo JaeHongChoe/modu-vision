@@ -159,6 +159,7 @@ function chipsOf(f: OrganizeFilter, facets: PhotoFacets | undefined): Chip[] {
     });
   if (f.unassigned)
     out.push({ key: 'unassigned', text: W.filter.chip.unassigned, patch: { unassigned: false } });
+  if (f.leftOut) out.push({ key: 'left-out', text: C.leftOut, patch: { leftOut: '' } });
   if (f.missing)
     out.push({ key: 'missing', text: M.bar.missingOption[f.missing], patch: { missing: '' } });
   if (f.batch) {
@@ -196,7 +197,7 @@ function withPerson(people: People, current: string) {
 
 /**
  * 자료 정리 막대: 사진 이름 검색, 이름표 상태, 태그·LOT·카메라·촬영일 조건, 더 보기(가져온 날짜·확인한 사람·
- * 두 번째 확인·맡은 사람·빠진 정보·가져온 묶음·스냅샷 비교). 조건이 있으면 맞는 수와 지울 수 있는 조건 칩,
+ * 두 번째 확인·맡은 사람·빠진 정보·가져온 묶음·저장한 시점 비교). 조건이 있으면 맞는 수와 지울 수 있는 조건 칩,
  * 맞는 사진 모두에 태그·정보 지정, 맡기기, 제외 단추를 보인다.
  */
 export function OrganizeBar({
@@ -248,6 +249,8 @@ export function OrganizeBar({
   const tags = withCurrent(facets?.tags ?? [], filter.tag);
   const lots = withCurrent(facets?.lots ?? [], filter.lot);
   const cameras = withCurrent(facets?.cameras ?? [], filter.camera);
+  // 값이 있는 사진이 하나도 없는 조건은 고를 것이 없으므로 보이지 않는다
+  const showTaken = Boolean(facets?.taken.first || days.takenFrom || days.takenTo || dayIssue?.range === 'taken');
   const count = (c: number) => (c ? ` (${c.toLocaleString('ko-KR')})` : '');
 
   return (
@@ -288,6 +291,7 @@ export function OrganizeBar({
             </select>
           </label>
         )}
+        {(tags.length > 0 || filter.untagged) && (
         <label className="organize-field" htmlFor={`${id}-tag`}>
           <span className="organize-cap">{M.bar.tag}</span>
           <select
@@ -314,6 +318,8 @@ export function OrganizeBar({
             ))}
           </select>
         </label>
+        )}
+        {lots.length > 0 && (
         <label className="organize-field" htmlFor={`${id}-lot`}>
           <span className="organize-cap">{M.bar.lot}</span>
           <select
@@ -332,6 +338,8 @@ export function OrganizeBar({
             ))}
           </select>
         </label>
+        )}
+        {cameras.length > 0 && (
         <label className="organize-field" htmlFor={`${id}-camera`}>
           <span className="organize-cap">{M.bar.camera}</span>
           <select
@@ -350,6 +358,8 @@ export function OrganizeBar({
             ))}
           </select>
         </label>
+        )}
+        {showTaken && (
         <div className="organize-field organize-dates" role="group" aria-labelledby={`${id}-taken`}>
           <span id={`${id}-taken`} className="organize-cap">
             {M.bar.takenRange}
@@ -370,6 +380,7 @@ export function OrganizeBar({
             />
           </div>
         </div>
+        )}
         <Button
           size="sm"
           variant="ghost"
@@ -627,11 +638,9 @@ export function OrganizeBar({
         <p className="small organize-idle" role="status">
           {work.progress}
         </p>
-      ) : (
-        <p className="small muted organize-idle">
-          {org.editorHeld ? M.bar.finishEditing : W.filter.idle}
-        </p>
-      )}
+      ) : org.editorHeld ? (
+        <p className="small muted organize-idle">{M.bar.finishEditing}</p>
+      ) : null}
     </section>
   );
 }

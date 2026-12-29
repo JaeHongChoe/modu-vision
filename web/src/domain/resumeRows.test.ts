@@ -1,8 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { matchingProjects, resumeRows } from './resumeRows';
+import { matchingProjects, operatingFirst, resumeRows } from './resumeRows';
 
 const projects = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `p${i + 1}` }));
 const ids = (rows: readonly { id: string }[]) => rows.map((r) => r.id);
+
+describe('operatingFirst', () => {
+  it('운영 중인 프로젝트를 먼저, 그다음은 최근에 검사한 순서로 두고 검사가 없으면 받은 순서를 지킨다', () => {
+    const rows = [
+      { id: 'empty' },
+      { id: 'stopped', activeModelId: 'm', modelFilesChangedAt: '2026-01-01' },
+      { id: 'tried', activeModelId: null },
+      { id: 'older', activeModelId: 'm' },
+      { id: 'newer', activeModelId: 'm' },
+      { id: 'empty2' },
+    ];
+    const at: Record<string, string> = {
+      tried: '2026-01-04T00:00:00Z',
+      older: '2026-01-02T00:00:00Z',
+      newer: '2026-01-03T00:00:00Z',
+    };
+    expect(ids(operatingFirst(rows, (row) => at[row.id]))).toEqual([
+      'newer',
+      'older',
+      'tried',
+      'empty',
+      'stopped',
+      'empty2',
+    ]);
+  });
+});
 
 describe('resumeRows', () => {
   it('프로젝트가 한도 이하이면 위 목록에 나온 프로젝트도 접지 않는다', () => {

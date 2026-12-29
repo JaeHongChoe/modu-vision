@@ -1,4 +1,4 @@
-import { storageWarning } from '../../api/errors';
+import { recordWarning } from '../../api/errors';
 import { RejectSafetyNotice } from '../operation/RejectSafetyNotice';
 import { FolderSelect } from '../../components/FolderSelect';
 import { useState } from 'react';
@@ -14,9 +14,9 @@ import {
   type ArrivalMode,
   type Project,
 } from '../../api';
-import { Button, LinkButton } from '../../components/Button';
+import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { WarningBox } from '../../components/Warning';
 import { formatRunName } from '../../domain/format';
@@ -24,12 +24,22 @@ import { inspection as I } from '../../messages';
 import { line as L } from '../../messages.line';
 import { operation as O } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
+import {
+  InputFolderAnswer,
+  InputFolderPath,
+  inputOptions,
+  revealed,
+  useInputFolder,
+} from './InputFolder';
 import { useFolderChoice } from './useFolderChoice';
 import { StartingRegion } from './InspectionRegionNotice';
+import { FilesChangedNotice, operatingStopped } from '../operation/FilesChangedNotice';
 import { GateStatus, ModelGateLine, useModelGate } from './ModelGateNote';
 import { ModelInputHold } from '../result/ModelInputHold';
 import { gateForbids } from '../../domain/nextStep';
+import { CopyFolderHold } from './CopyFolderHold';
 import { outputFolderLabel } from './folderNames';
+import { watchSettings } from './watchSettings';
 
 const DEFAULT_PATTERN = '*.tmp*';
 const MODES: ArrivalMode[] = ['settled', 'rename', 'marker'];
@@ -63,40 +73,72 @@ export function WatchStartView({ project }: { project: Project }) {
   const forbidden = gateForbids(gate);
   const inputs = folders.data?.input ?? [];
   const outputs = folders.data?.output ?? [];
-  const { chosen, select: setFolder, missing: missingInput } = useFolderChoice(inputs);
+  const {
+    chosen,
+    mark,
+    select: setFolder,
+    missing: missingInput,
+  } = useFolderChoice(inputs, false, folders.data?.inputMarks);
   const {
     chosen: sorted,
+    mark: copyMark,
     select: setCopyTo,
     missing: missingOutput,
-  } = useFolderChoice(outputs, false);
+  } = useFolderChoice(outputs, false, folders.data?.outputMarks);
+  const [countError, setCountError] = useState('');
+  const changed = () => {
+    setFolder('');
+    // 새 목록에서 복사 폴더가 바뀌었으면 missingOutput으로 막는다. 복사하지 않음은 사람이 고른다.
+    void folders.refetch();
+  };
+  const countChanged = (message: string) => {
+    setCountError(message);
+    changed();
+  };
+  const source = useInputFolder(project.id, folders.data, chosen, true, countChanged);
   const watching =
     !runs.isError && runs.data?.find((r) => r.watch?.folder === chosen && isOpenRun(r));
   const validNumbers = inRange(quiet, 0.1, 3600, false) && inRange(attempts, 1, 100, true);
   const validPattern = mode !== 'rename' || pattern.trim() !== '';
+  /** 고른 값과 폴더로 시작할 수 있다. 아니면 시작 막대에는 그 까닭만 둔다 */
+  const watchBlock = runs.isError
+    ? I.runsFailed
+    : !runs.isSuccess
+      ? L.watch.checking
+      : watching
+        ? L.watch.inUse
+        : null;
+  const usable = !watchBlock && validNumbers && validPattern && !missingOutput && !source.refused;
   const error = start.error instanceof ApiError ? start.error : null;
 
   const begin = () =>
     start.mutate(
       {
         folder: chosen,
+        folderMark: mark ?? null,
+        copyToMark: copyMark ?? null,
         publication: mode,
         quietSeconds: Number(quiet),
         maxAttempts: Number(attempts),
         temporaryPattern: mode === 'rename' ? pattern.trim() : DEFAULT_PATTERN,
         copyTo: sorted || null,
       },
-      { onSuccess: (run) => navigate(`/p/${project.id}/operate/inspect/${run.id}`) },
+      {
+        onError: (error) => {
+          if (error instanceof ApiError && error.code === 'folder_changed') changed();
+        },
+        onSuccess: (run) => navigate(`/p/${project.id}/operate/inspect/${run.id}`),
+      },
     );
 
   return (
     <section className="screen inspection">
-      <div>
-        <LinkButton onClick={back}>{L.watch.back}</LinkButton>
-        <p className="eyebrow field-control">{L.watch.eyebrow(project.name)}</p>
-        <PageHeading>{L.watch.title}</PageHeading>
-        {hasModel && !model.blocked && (
-          <p className="lead">{sorting ? O.sorting.live : L.watch.lead}</p>
-        )}
+      <PageHead
+        back={{ onClick: back, label: L.watch.back }}
+        above={L.watch.eyebrow(project.name)}
+        title={L.watch.title}
+        lead={hasModel && !model.blocked && (sorting ? O.sorting.live : L.watch.lead)}
+      >
         {hasModel && designated && model.name && !model.choice.trial && (
           <div className="small">
             <strong>{I.currentInspectionModel(model.name, false)}</strong>
@@ -109,10 +151,11 @@ export function WatchStartView({ project }: { project: Project }) {
           (project.task === 'goodbad' || project.task === 'kinds') && (
             <RejectSafetyNotice projectId={project.id} modelId={project.activeModelId} compact />
           )}
-        {hasModel && !gatePending && (
+        {hasModel && <FilesChangedNotice project={project} />}
+        {hasModel && !gatePending && !operatingStopped(project) && (
           <ModelGateLine gate={gate} criterion={criterion} sorting={sorting} />
         )}
-      </div>
+      </PageHead>
 
       {model.blocked ? (
         <ModelInputHold project={project} />
@@ -131,7 +174,7 @@ export function WatchStartView({ project }: { project: Project }) {
           )}
           {runs.isError && (
             <ErrorBlock
-              message={storageWarning(runs.error) ?? I.runsFailed}
+              message={recordWarning(runs.error) ?? I.runsFailed}
               onRetry={() => void runs.refetch()}
             />
           )}
@@ -164,10 +207,11 @@ export function WatchStartView({ project }: { project: Project }) {
               <h2>
                 <span className="step-no">1</span> {L.watch.stepFolder}
               </h2>
+              {countError && <p role="alert">{countError}</p>}
               {folders.isLoading && <LoadingBlock />}
               {folders.isError && (
                 <ErrorBlock
-                  message={storageWarning(folders.error) ?? I.loadFailed}
+                  message={recordWarning(folders.error) ?? I.loadFailed}
                   onRetry={() => void folders.refetch()}
                 />
               )}
@@ -193,17 +237,24 @@ export function WatchStartView({ project }: { project: Project }) {
                     id="watch-folder"
                     className="select"
                     value={chosen}
-                    onChange={(e) => setFolder(e.target.value)}
+                    onChange={(e) => {
+                      setCountError('');
+                      start.reset();
+                      setFolder(e.target.value);
+                    }}
                   >
                     {!chosen && (
                       <option disabled value="">
                         {I.folderAgain}
                       </option>
                     )}
-                    {inputs.map((c) => (
-                      <option key={c}>{c}</option>
+                    {inputOptions(folders.data).map((c) => (
+                      <option key={c.name} value={c.name}>
+                        {c.label}
+                      </option>
                     ))}
                   </FolderSelect>
+                  <InputFolderPath folder={source} />
                   <span className="hint">{L.watch.folderNote}</span>
                 </div>
               )}
@@ -279,32 +330,12 @@ export function WatchStartView({ project }: { project: Project }) {
                   </div>
                 )}
               </div>
-              {!validNumbers && (
-                <p role="alert" className="form-error">
-                  {L.watch.invalidNumber}
-                </p>
-              )}
-              {!validPattern && (
-                <p role="alert" className="form-error">
-                  {L.watch.invalidPattern}
-                </p>
-              )}
             </Card>
 
             <Card pad className="stack">
               <h2>
                 <span className="step-no">4</span> {L.watch.stepSort}
               </h2>
-              {folders.isSuccess && missingOutput && (
-                <div className="row" role="alert">
-                  <span className="form-error">{I.outputRemoved(missingOutput)}</span>
-                  {!outputs.length && (
-                    <Button size="sm" onClick={() => setCopyTo('')}>
-                      {I.outputReset}
-                    </Button>
-                  )}
-                </div>
-              )}
               {folders.data && outputs.length === 0 ? (
                 <p className="muted">
                   {admin ? L.watch.sortNoOutputAdmin : L.watch.sortNoOutput}{' '}
@@ -321,15 +352,15 @@ export function WatchStartView({ project }: { project: Project }) {
                     displayName={sorted ? outputFolderLabel(folders.data, sorted) : ''}
                     id="watch-sort"
                     className="select"
-                    value={missingOutput || sorted}
+                    value={missingOutput ? '' : sorted}
                     onChange={(e) => setCopyTo(e.target.value)}
                   >
                     {missingOutput && (
-                      <option disabled value={missingOutput}>
+                      <option disabled value="">
                         {I.outputAgain}
                       </option>
                     )}
-                    <option value="">{L.watch.sortNone}</option>
+                    {!missingOutput && <option value="">{L.watch.sortNone}</option>}
                     {outputs.map((o) => (
                       <option key={o} value={o}>
                         {outputFolderLabel(folders.data, o)}
@@ -339,12 +370,13 @@ export function WatchStartView({ project }: { project: Project }) {
                   <span className="hint">
                     {sorting ? L.watch.categoryFolders : L.watch.sortHint}
                   </span>
+                  {sorted && <CopyFolderHold projectId={project.id} folder={sorted} />}
                 </div>
               )}
             </Card>
           </fieldset>
           {start.isError && (
-            <div role="alert">
+            <div ref={revealed} role="alert">
               <WarningBox
                 tone="warn"
                 title={L.watch.startFailed}
@@ -369,11 +401,50 @@ export function WatchStartView({ project }: { project: Project }) {
             </div>
           )}
 
-          <div className="footbar">
-            <GateStatus
-              state={model}
-              otherwise={sorting ? O.sorting.liveReview : L.watch.failClosed}
-            />
+          <div className="footbar sticky start-bar">
+            <div>
+              {watchBlock ? (
+                <p className="small" role="status">
+                  {watchBlock}
+                </p>
+              ) : (
+                <InputFolderAnswer folder={source} marker={mode === 'marker'} />
+              )}
+              {!validNumbers && (
+                <p role="alert" className="form-error small">
+                  {L.watch.invalidNumber}
+                </p>
+              )}
+              {!validPattern && (
+                <p role="alert" className="form-error small">
+                  {L.watch.invalidPattern}
+                </p>
+              )}
+              {folders.isSuccess && missingOutput && (
+                <div className="row small" role="alert">
+                  <span className="form-error">{I.outputRemoved(missingOutput)}</span>
+                  <Button size="sm" onClick={() => setCopyTo('')}>
+                    {I.outputReset}
+                  </Button>
+                </div>
+              )}
+              {usable && (
+                <p className="small">
+                  {watchSettings({
+                    mode,
+                    seconds: Number(quiet),
+                    pattern: pattern.trim(),
+                    copyTo: sorted && outputFolderLabel(folders.data, sorted),
+                  })}
+                </p>
+              )}
+              {(gatePending || forbidden || usable) && (
+                <GateStatus
+                  state={model}
+                  otherwise={sorting ? O.sorting.liveReview : L.watch.failClosed}
+                />
+              )}
+            </div>
             <Button
               variant="primary"
               size="big"
@@ -387,6 +458,7 @@ export function WatchStartView({ project }: { project: Project }) {
                 Boolean(missingOutput) ||
                 error?.code === 'not_found' ||
                 chosen === '' ||
+                source.hold ||
                 start.isPending ||
                 forbidden ||
                 gatePending
