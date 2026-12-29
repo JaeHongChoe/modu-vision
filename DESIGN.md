@@ -46,6 +46,8 @@ components:
 
 # Vision AI Studio Design System
 
+> 이 문서는 더 이상 개발하지 않는 이전 제품 경로인 Electron 앱과 로컬 브라우저의 [데스크톱 화면](src/renderer/)을 설명합니다. 현재 팀 서버 화면을 변경할 때는 [색상·간격 등 스타일 기준](web/src/styles/tokens.css), [공통 구성 요소](web/src/components/), [문구 파일 첫머리의 용어 기준](web/src/messages.ts)을 따르십시오.
+
 ### Polygon precision controls
 
 `LabelingCanvas` owns point selection and the point-control row;

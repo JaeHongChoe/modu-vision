@@ -14,6 +14,7 @@ import { ErrorBlock } from '../../components/StateMessage';
 import { metricLine } from '../../domain/training';
 import { trainingRunNumber } from '../../domain/modelNames';
 import { common as actions, training } from '../../messages';
+import { record } from '../../messages.record';
 import { scorePercentText } from '../../domain/thresholdText';
 import { Card } from '../../components/Card';
 import { TrainingPages } from '../../components/TrainingPages';
@@ -24,6 +25,7 @@ import {
   type CurveTone,
 } from '../../components/CurveChart';
 import { formatDateTime } from '../../domain/format';
+import { foundText } from '../../domain/resultDecision';
 import { curves as M, type ScoreKey } from '../../messages.trainingCurves';
 import { trainingState as S } from '../../messages.trainingState';
 import '../../styles/curves.css';
@@ -150,6 +152,8 @@ export function SeriesCurves({
     label: M.score.labels[k],
     values: valuesOf(points, k),
     ...styleAt(i),
+    // 재현율은 찾은 비율이므로 올려 쓰지 않는다
+    ...(k === 'recall' ? { format: (v: number) => foundText(v, 1) } : {}),
   }));
   const verdict = present(
     has(points, 'missed') && {
@@ -258,6 +262,7 @@ function SingleFitValidation({ projectId, jobId }: { projectId: string; jobId: s
   const [open, setOpen] = useState(false);
   const models = useModels(projectId, open);
   const model = models.data?.items.find((m) => m.id === jobId);
+  const again = model?.evaluationRequired;
   const summary = metricLine('val', model?.metrics.val ?? null);
   return (
     <details className="adv" onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -270,6 +275,10 @@ function SingleFitValidation({ projectId, jobId }: { projectId: string; jobId: s
             </p>
           ) : models.isError ? (
             <ErrorBlock message={models.error.message} onRetry={() => void models.refetch()} />
+          ) : again ? (
+            <p className="small">
+              <strong>{record.reevaluateFirst(again)}.</strong> {record.reevaluateWhy(again)}
+            </p>
           ) : summary ? (
             <div className="stack-sm">
               <p>{summary}</p>

@@ -1,7 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import threading
 
-from backend.api.v2 import line_inference
+from backend.api.v2 import line_answers, line_inference
 from backend.tests.test_team_server import login, team
 
 
@@ -13,14 +13,14 @@ def test_retry_while_first_request_is_in_flight(team, monkeypatch):
     key = api.post(project + "/inference-keys", headers=admin, json={"name": "입고 라인"}).json()["key"]
     api.cookies.clear()
     entered, release = threading.Event(), threading.Event()
-    reserve = line_inference.reserve
-    def pause_first(*args):
-        previous = reserve(*args)
-        if previous is None:
+    take = line_answers.take_request
+    def pause_first(*args, **more):
+        taken = take(*args, **more)
+        if taken.answer is None:
             entered.set()
             assert release.wait(10)
-        return previous
-    monkeypatch.setattr(line_inference, "reserve", pause_first)
+        return taken
+    monkeypatch.setattr(line_answers, "take_request", pause_first)
     def post(image=b"first"):
         return api.post(project + "/models/missing/infer", files={"file": ("camera.jpg", image)},
                         headers={"Authorization":"Bearer " + key, "Idempotency-Key":"same-part"})

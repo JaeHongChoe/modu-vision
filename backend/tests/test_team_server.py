@@ -1,5 +1,9 @@
 """Public team listener, including every v2 method installed in the backend."""
+import os
 import re
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -30,6 +34,37 @@ def login(client, username):
     assert all(flag in response.headers.get_list('set-cookie')[0].lower()
                for flag in ('httponly', 'secure', 'samesite=strict'))
     return {'Origin': ORIGIN, 'X-CSRF-Token': response.json()['csrf_token']}
+
+
+STARTED = """
+import os, sys
+from pathlib import Path
+data, dist, origin = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+# As backend.team_server.main names them before it loads the server.
+for name, folder in [('VISION_AI_STUDIO_USER_DATA_DIR', 'state'), ('MODU_FLOW_TEMPLATE_DIR', 'flows'),
+                     ('MODU_SPLIT_MANIFEST_DIR', 'splits'), ('MODU_THUMBNAIL_CACHE_DIR', 'thumbs')]:
+    os.environ[name] = str(data / folder)
+from fastapi.testclient import TestClient
+from backend.team_server import make_app
+with TestClient(make_app(data, dist, origin), base_url=origin) as client:
+    assert client.get('/health').status_code == 200
+"""
+
+
+def test_a_start_writes_only_in_the_data_folder(tmp_path):
+    """The installed service sees its checkout, which is its working directory, and the home folder read-only: a folder
+    made there while the modules load ends the start (deploy/modu-team.service)."""
+    data, dist, checkout, home = (tmp_path / name for name in ('data', 'dist', 'checkout', 'home'))
+    for folder in (data, dist / 'assets', checkout, home):
+        folder.mkdir(parents=True)
+    (dist / 'index.html').write_text('frontend', encoding='utf-8')
+    env = {name: value for name, value in os.environ.items() if not name.startswith(('MODU_', 'MV_', 'VISION_', 'XDG_'))}
+    env.update(HOME=str(home), XDG_CACHE_HOME=str(data / 'cache'), PYTHONPATH=str(Path(__file__).parents[2]))
+    reply = subprocess.run([sys.executable, '-c', STARTED, str(data), str(dist), ORIGIN], cwd=checkout, env=env,
+                           capture_output=True, text=True, timeout=300)
+    assert reply.returncode == 0, reply.stderr[-3000:]
+    written = sorted(str(path.relative_to(tmp_path)) for place in (checkout, home) for path in place.rglob('*'))
+    assert written == []
 
 
 def test_display_names_and_account_refusals(team):
