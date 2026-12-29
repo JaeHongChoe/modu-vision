@@ -298,6 +298,10 @@ def _in_list(api, base, run):
     return [item for item in api.get(base + "/review?limit=100").raise_for_status().json()["items"] if item.get("run") == run_id(run)]
 
 
+def _passed(row):
+    return row["decision"] == "OK" and not row.get("handoutStop")
+
+
 def _agreed_reject_then_passed(plant):
     """``first`` passes and ``mgr`` agrees; ``first`` rejects and ``second`` agrees; ``first`` passes again. Then the check goes off."""
     share = lambda value: plant.admin.put(  # noqa: E731
@@ -325,7 +329,7 @@ def test_a_good_said_before_the_agreed_reject_takes_nobody_off_the_list(four):
     assert item["reason"] == "conflicting_decisions" and "지정하거나" not in item["reasonText"]
     assert not _in_list(four.first, four.base, run) and not _in_list(four.second, four.base, run)
     _says(four.mgr, run, "OK").raise_for_status()   # and what the list asks for ends it
-    assert _first(four.mgr, run)["verdict"] == "OK" and not _in_list(four.mgr, four.base, run)
+    assert _passed(_first(four.mgr, run)) and not _in_list(four.mgr, four.base, run)
 
 
 def test_when_nobody_is_left_to_say_good_the_manager_is_told_what_ends_it(four):
@@ -395,7 +399,7 @@ def test_its_author_alone_is_asked_while_they_can_act(four):
     assert _in_list(four.mgr, four.base, run)
     four.role("first", "inspector")   # what the sentence says ends it
     _says(four.first, run, "OK").raise_for_status()
-    assert _first(four.mgr, run)["verdict"] == "OK" and not _in_list(four.mgr, four.base, run)
+    assert _passed(_first(four.mgr, run)) and not _in_list(four.mgr, four.base, run)
 
 
 @pytest.mark.xfail(strict=True, reason="not built: a manager's settlement of a reject whose inspection is gone and whose author cannot act")
@@ -404,4 +408,4 @@ def test_a_manager_settles_such_a_reject_with_a_reason(four):
     run, _ = _rejected_and_gone(four, lambda plant: plant.role("first", "viewer"))
     answer = _says(four.mgr, run, "OK", settle="부품을 다시 확인했습니다.")
     assert answer.status_code == 200, answer.text
-    assert _first(four.mgr, run)["verdict"] == "OK"
+    assert _passed(_first(four.mgr, run))

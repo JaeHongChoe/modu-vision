@@ -61,7 +61,8 @@ class Ending:
         rows = db.execute("""select w.person,w.run,max(w.at) from mes.deleted_words w join mes.photo_decisions p on p.pixels=w.pixels
                              where p.run=? and p.pid=? and w.opinion='NG' group by w.person,w.run order by max(w.at)""",
                           (run, int(pid))).fetchall() if self.names else ()
-        archives, person_name = self.state.get("archivedInspections", {}), access.person_formatter(self.request) if self.names else None
+        archives = self.state.get("archivedInspections", {})
+        person_name = str if self.able is None else access.person_formatter(self.request)
         told = []
         for person, source, at in rows:
             if person not in stuck or not ("#" in source or archives.get(source, {}).get("deletedAt")):
