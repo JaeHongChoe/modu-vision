@@ -1326,6 +1326,7 @@ class Runtime:
                 raw = {} if response.status_code == 204 else response.json()
             if name == "get_project":
                 r["project_name"] = raw.get("name")
+                r["project_created"] = raw.get("createdAt")
                 r["access"] = raw["access"]
                 # Human-only preview. Keep labels and free text out of provider context.
                 r["project_labels"] = raw.get("labels", [])
@@ -1732,7 +1733,7 @@ class Runtime:
                     or review.project_id != r["project"]):
                 reject(412, project_removal.CHANGED)
             # Two projects may have the same name: when it was made tells them apart, as on the pages.
-            return {"removal": review.counts(), "projectCreatedAt": project.get("createdAt")}
+            return {"removal": review.counts(), "projectCreatedAt": r.get("project_created")}
         if name in {"delete_photo", "delete_photos"}:
             return await asyncio.to_thread(r["check_deletion"], name, target)
         if name == "patch_project":

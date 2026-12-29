@@ -114,7 +114,9 @@ def test_reader_card_explains_which_reader_will_be_in_use(session, reading, monk
         if number == 1:
             assert "새 리더를 운영 리더로 지정" in lines
         else:
-            assert "지정은 유지" in lines and first.removeprefix("job_ocr_")[:6] in lines
+            # One reader is in use at a time, so the sentence needs no number to say which.
+            assert "지금 운영 리더의 지정은 유지됩니다." in lines and first.removeprefix("job_ocr_")[:6] not in lines
+            assert any("현재 운영 모델" in line for line in card["target"]["modelLines"])
         respond(client, rid, "approval", card, approve=True)
         assert wait(client, rid, "done", "failed")["state"] == "done"
         models = client.get(f"{API}/{project}/models").json()

@@ -131,6 +131,7 @@ CHOICES = {
     "calibration_defect_missed": "기준을 맞출 때 놓친 불량 있음", "scratch_initialization": "사전 학습 파일 없이 학습",
     "pretrained_required": "사전 학습 파일 없이 학습해 운영 모델로 지정할 수 없음",
     "coco": "COCO", "yolo": "YOLO", "voc": "Pascal VOC", "labelme": "LabelMe", "yolo_obb": "YOLO 회전 박스",
+    "dota": "DOTA (회전 박스)", "label": "이름표 바꾸기",
 }
 
 

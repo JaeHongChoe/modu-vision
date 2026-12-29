@@ -2,6 +2,7 @@
 
 import json
 from contextlib import contextmanager
+from datetime import datetime
 
 import httpx
 import pytest
@@ -32,6 +33,11 @@ def step(session, pid, item, action, **more):  # noqa: F811
     return propose(session, pid, "review_action", body=dict(item=item, action=action, **more))
 
 
+def instant(holder):
+    """The same moment, however the queue and the claim write it."""
+    return dict(holder, at=datetime.fromisoformat(holder["at"]))
+
+
 def refused(card, reason):
     assert card["type"] == "error" and card["text"] == reason, card
     assert card["reason"] == "assistant_review_item", card
@@ -42,7 +48,7 @@ def asked(session):  # noqa: F811
     """``member`` asked about a photo; ``admin`` is signed in and has taken the question."""
     app, client = session
     client.headers.update(login(client, "admin"))
-    pid, base, _ = goodbad(app, client, "질문")
+    pid, base, _ = goodbad(app.state.core, client, "질문")
     client.post(base + "/imports", files=[("files", ("a.png", png(), "image/png"))]).raise_for_status()
     photo, = client.get(base + "/photos").json()["items"]
     assign(app, client, base)
@@ -60,8 +66,10 @@ def test_the_card_of_a_question_shows_what_was_asked(session, asked):  # noqa: F
     row, = [r for r in client.get(base + "/review").json()["items"] if r["id"] == item]
     assert view["kind"] == "expert" and view["listed"] is True
     assert view["photoId"] == photo["id"] and view["photoName"] == row["photoName"]
-    assert view["question"] == dict(text=QUESTION, askedBy="member", askedAt=row["at"])
-    assert view["holder"] == dict(who="admin", at=row["claimedAt"], mine=True)
+    question = dict(view["question"])
+    assert datetime.fromisoformat(question.pop("askedAt")) == datetime.fromisoformat(row["at"])
+    assert question == dict(text=QUESTION, askedBy="member")
+    assert instant(view["holder"]) == instant(dict(who="admin", at=row["claimedAt"], mine=True))
     end = finish(client, rid, card)
     assert end["state"] == "done", end["events"][-1]
     answer, = client.get(base + "/review/questions", params=dict(photoId=photo["id"])).json()["items"]
@@ -121,7 +129,7 @@ def test_the_card_names_the_photo_its_list_and_its_inspection(session, two_runs)
     assert finish(client, rid, card)["state"] == "done"
     held, = [r for r in client.get(base + "/review").json()["items"] if r["id"] == row["id"]]
     _, card = step(session, pid, row["id"], "release")
-    assert card["target"]["reviewItem"]["holder"] == dict(who="admin", at=held["claimedAt"], mine=True)
+    assert instant(card["target"]["reviewItem"]["holder"]) == instant(dict(who="admin", at=held["claimedAt"], mine=True))
     refused(step(session, pid, row["id"], "takeover")[1], review_preview.OWN)
 
 
@@ -134,7 +142,7 @@ def test_who_holds_the_item_stands_on_the_card(session, two_runs):  # noqa: F811
         refused(step(session, pid, row["id"], "claim")[1], review_preview.HELD)
         for action in ("release", "takeover"):
             _, card = step(session, pid, row["id"], action)
-            assert card["target"]["reviewItem"]["holder"] == dict(who="member", at=held["claimedAt"], mine=False)
+            assert instant(card["target"]["reviewItem"]["holder"]) == instant(dict(who="member", at=held["claimedAt"], mine=False))
         rid, card = step(session, pid, row["id"], "takeover")
         # The same person gives it back and takes it again: another assignment, and no longer the one of the card.
         for action in ("release", "claim"):
