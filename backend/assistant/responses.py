@@ -135,6 +135,23 @@ class AssistantEvent(BaseModel):
     tool: str | None = None
 
 
+class PendingFiles(BaseModel):
+    requestId: str
+    tool: Literal["import_photos", "inspect_uploaded"]
+    count: int
+    names: list[str]
+
+
+class PendingTranscript(BaseModel):
+    requestId: str
+    projectId: str
+    modelId: str
+    photoId: str
+    revision: int
+    texts: list[str]
+    accepted: list[str] | None
+
+
 class AssistantEvents(BaseModel):
     project: str | None
     state: str
@@ -142,6 +159,8 @@ class AssistantEvents(BaseModel):
     events: list[AssistantEvent]
     labelChoices: dict
     cursor: int
+    pendingFiles: PendingFiles | None = None
+    pendingTranscript: PendingTranscript | None = None
 
 
 class AssistantAccepted(BaseModel):

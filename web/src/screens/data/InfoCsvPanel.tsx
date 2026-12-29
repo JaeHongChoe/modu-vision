@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { ApiError, useImportInfoCsv, type PhotoInfoCsvResult } from '../../api';
 import { Button } from '../../components/Button';
 import { FormError } from '../../components/FormError';
@@ -17,19 +17,25 @@ export function InfoCsvPanel({ projectId, onDone }: { projectId: string; onDone:
   const [preview, setPreview] = useState<PhotoInfoCsvResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const run = (apply: boolean) => {
+  const generation = useRef(0);
+  const run = (apply: boolean, changed?: string) => {
     if (!file) return;
-    setError(null);
+    const request = ++generation.current;
+    setError(changed ?? null);
     csv.mutate(
-      { file, apply },
+      { file, apply, previewToken: apply ? preview?.previewToken : undefined },
       {
         onSuccess: (r) => {
+          if (request !== generation.current) return;
           if (!apply) return setPreview(r);
-          toast(M.csv.applied(r.matched));
+          toast(M.csv.applied(r.matchedPhotos));
           onDone();
         },
         onError: (e) => {
+          if (request !== generation.current) return;
           setPreview(null);
+          if (apply && e instanceof ApiError && e.code === 'csv_preview_changed')
+            return run(false, e.message);
           setError(e instanceof ApiError ? e.message : M.csv.failed);
         },
       },
@@ -62,7 +68,9 @@ export function InfoCsvPanel({ projectId, onDone }: { projectId: string; onDone:
           className="sr"
           type="file"
           accept=".csv,text/csv"
+          disabled={csv.isPending && csv.variables?.apply}
           onChange={(e) => {
+            generation.current++;
             setFile(e.target.files?.[0] ?? null);
             setPreview(null);
             setError(null);
@@ -78,7 +86,8 @@ export function InfoCsvPanel({ projectId, onDone }: { projectId: string; onDone:
       {preview && (
         <div className="organize-group" role="status">
           <p>
-            <b>{M.csv.summary(preview.rows, preview.matched)}</b>
+            <b>{M.csv.summary(preview.rows, preview.matched)}</b>{' '}
+            {M.csv.photos(preview.matchedPhotos)}
           </p>
           <p className="small muted">
             {M.csv.columnsFound(preview.columns.map((c) => M.csv.columnName[c] ?? c))}
@@ -120,7 +129,7 @@ export function InfoCsvPanel({ projectId, onDone }: { projectId: string; onDone:
           ) : (
             <div className="row acts">
               <Button variant="primary" disabled={csv.isPending} onClick={() => run(true)}>
-                {M.csv.apply(preview.matched)}
+                {M.csv.apply(preview.matchedPhotos)}
               </Button>
             </div>
           )}

@@ -54,6 +54,7 @@ for (const width of [1280, 820])
       // 한 장씩 확인: 서버가 위치 부족이라고 한 모델
       await page.goto('/p/sample-detection/operate/inspect?fake=fast&record=dense-poor');
       await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
       await page.getByRole('button', { name: '검사 시작', exact: true }).click();
       await page
         .getByRole('heading', { level: 1, name: /^검사를 마쳤/ })
@@ -69,6 +70,7 @@ for (const width of [1280, 820])
       await page.goto('/p/recent-screw/operate/inspect?fake=fast');
       for (let i = 0; i < 2; i++) {
         await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+        await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
         await page.getByRole('button', { name: '검사 시작', exact: true }).click();
         await page
           .getByRole('heading', { level: 1, name: /^검사를 마쳤/ })

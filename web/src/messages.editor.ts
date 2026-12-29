@@ -33,7 +33,6 @@ export const keys = {
     '사전 박스 채택 / 제외 / 수정 후 채택 (Enter로 채택, Esc로 취소)',
   ] as KeyRow,
   proposalNext: ['N  /  P', '다음 / 이전 사전 박스'] as KeyRow,
-  proposalConfirm: ['C', '사전 박스를 모두 정한 사진의 확인 완료'] as KeyRow,
   maskTools: ['B  E  P  R  H', '브러시 · 지우개 · 다각형 · 사각형 · 화면 이동'] as KeyRow,
   maskBrush: [',  .', '브러시 크기 줄이기·늘리기'] as KeyRow,
   maskCursor: ['화살표 · Space · Enter', '십자 표시 옮기기 · 찍기 · 다각형 닫기'] as KeyRow,
@@ -168,3 +167,12 @@ export const emptyDetection = {
   skippedLabels:
     '박스가 적힌 파일(JSON·XML·TXT)은 사진 올리기로는 들어오지 않습니다. 도구 → 이름표 가져오기에서 같은 폴더를 골라 사진과 박스를 함께 가져오십시오. 아직 작업하지 않은 사진에 이름표만 추가할 수도 있습니다.',
 } as const;
+
+export const boxRecovery = {
+  title:'이 브라우저에 저장을 확인하지 못한 박스 편집 내용이 있습니다.',
+  changed:'사진이 바뀌었습니다. 최신 박스에 새로 그린 박스만 더할 수 있습니다.',
+  preview:'복원한 박스를 확인한 뒤 저장하십시오.',
+  restore:'그리던 박스 복원',
+  save:'복원한 박스 저장',
+  discard:'복구본 버리기',
+};

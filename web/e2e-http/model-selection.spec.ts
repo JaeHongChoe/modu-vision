@@ -19,13 +19,20 @@ test('비교에 넣은 모델을 삭제하면 남은 두 모델만으로 바로 
   );
   const oldest = await trainFast(id);
   await trainFast(id);
-  await trainFast(id);
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`/p/${id}/operate/model`);
   const table = page.getByRole('table', { name: '완료한 모델' });
   const picks = table.getByRole('checkbox', { name: /비교에 넣기/ });
   const compare = page.getByRole('button', { name: '선택한 모델 비교' });
-  await expect(picks).toHaveCount(3);
+  await expect(picks).toHaveCount(2);
+  for (const pick of await picks.all()) await pick.check();
+  // 동료의 학습이 끝나도 목록을 떠나거나 선택을 다시 할 필요가 없습니다.
+  const latest = await trainFast(id);
+  await expect(picks).toHaveCount(3, { timeout: 35_000 });
+  const fresh = table.getByRole('row').filter({ hasText: latest.replace(/^job_/, '').slice(0, 6) });
+  await expect(fresh).toContainText('최근 학습');
+  await expect(fresh.getByRole('checkbox')).not.toBeChecked();
+  await expect(table.getByRole('checkbox', { checked: true })).toHaveCount(2);
   for (const pick of await picks.all()) await pick.check();
   await expect(compare).toBeEnabled();
   await expect(page.locator('.model-pickbar')).toContainText('모델 3개 선택');
@@ -53,4 +60,20 @@ test('비교에 넣은 모델을 삭제하면 남은 두 모델만으로 바로 
   expect(selected).toHaveLength(2);
   expect(selected).not.toContain(oldest);
   await expect(page.getByRole('table', { name: '모델별 비교' }).locator('tbody tr')).toHaveCount(2);
+
+  // 도우미의 비교 기록에서 돌아오면 같은 두 모델의 선택만 복구합니다.
+  const repeated: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().endsWith('/models/compare') && r.method() === 'POST') repeated.push(r.url());
+  });
+  await page.goto(`/p/${id}/operate/model?compare=${selected.join(',')}`);
+  await expect(table.getByRole('checkbox', { checked: true })).toHaveCount(2);
+  await expect(compare).toBeEnabled();
+  await table.getByRole('button', { name: '기록된 설정 보기' }).first().click();
+  const note = page.locator('.recorded form').getByLabel('메모', { exact: true });
+  await note.fill('비교 중 검토 사항');
+  await picks.first().uncheck();
+  await expect(compare).toBeDisabled();
+  await expect(note).toHaveValue('비교 중 검토 사항');
+  expect(repeated).toEqual([]);
 });
