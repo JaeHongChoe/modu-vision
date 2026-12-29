@@ -1,4 +1,5 @@
 // 팀 서버를 새로 띄우는 first-two-days.sh에서 실행합니다.
+import console from 'node:console';
 import process from 'node:process';
 import { chromium } from '@playwright/test';
 import { randomBytes } from 'node:crypto';

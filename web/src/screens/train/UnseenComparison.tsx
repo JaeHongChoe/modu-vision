@@ -45,6 +45,7 @@ export function UnseenComparison(props: Props) {
 }
 
 function Offer({ projectId, models, view, operating, fallback }: Props) {
+  const compact = view !== 'models';
   const api = useApi().unseen!;
   const cache = useQueryClient();
   const navigate = useNavigate();
@@ -87,7 +88,7 @@ function Offer({ projectId, models, view, operating, fallback }: Props) {
     );
   if (preview.isError)
     return (
-      <div className={view === 'models' ? 'card pad row small' : 'row small'} data-testid="unseen">
+      <div className={compact ? 'row small' : 'card pad row small'} data-testid="unseen">
         <span role="status">
           {preview.error instanceof ApiError
             ? preview.error.message
@@ -116,7 +117,6 @@ function Offer({ projectId, models, view, operating, fallback }: Props) {
     .filter(([, n]) => n > 0)
     .map(([k, n]) => `${skipped[k]} ${n}장`)
     .join(', ');
-  const compact = view !== 'models';
   const few = good < minimum || defects < minimum;
   const offer =
     total === 0 ? (
