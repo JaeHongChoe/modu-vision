@@ -861,12 +861,15 @@ _OF_THE_RECORD = frozenset({"capture", "refused", "change_watch", "rejected_else
 def line_passes_return(project, now, then):
     """Would a pass that the model gave on the line, held under the settings ``now``, be one again under ``then``? Asked
     before the assistant offers a change of the settings. A photo of an inspection never returns so: its settings are
-    compared by their numbers (``_settings``), while a line record is asked what a new request would be."""
-    from . import decision_records
+    compared by their numbers (``_settings``), while a line record is asked what a new request would be. A ledger with
+    more records than such a question may read (``pass_releases.BOUND``) is not read: the answer is yes there."""
+    from . import decision_records, pass_releases
 
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return False
+    if pass_releases.many(project):
+        return True
     with decision_records.connection(directory) as db:
         # One record answers for all that were judged by the same: the latest, which a later designation stops last.
         # Whether something else holds that one record is left out, and what holds it only until it ends by itself is no

@@ -55,6 +55,11 @@ def test_a_setting_that_brings_a_line_pass_back_is_seen_beside_older_records(sen
     assert recorded(project, new)["passRuleRevision"] != -1
     assert pass_stops.line_passes_return(project, state, dict(state, review_threshold=.2))
     assert not pass_stops.line_passes_return(project, state, dict(state, review_threshold=.3))
+    with decision_records.connection(store.v2_dir(project)) as db:
+        number, = db.execute("select count(*) from mes.decisions").fetchone()
+    for bound, yes in ((number, False), (number - 1, True)):   # a longer ledger is not read, and the answer is yes
+        monkeypatch.setattr(pass_releases, "BOUND", bound)
+        assert pass_stops.line_passes_return(project, state, dict(state, review_threshold=.3)) == yes
 
 
 @pytest.mark.parametrize("fault", ["after", "both", "folder"])

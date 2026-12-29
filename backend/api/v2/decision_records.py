@@ -1267,7 +1267,8 @@ def _files_now(directory):
 def unmatched_passes(project, state):
     """S100. The people's passes of this project that are held because their own record cannot be matched (``unmatched``), the
     newest first, for the operation status: ``{count, items}``, or None where there is none. Only what the review list has to
-    look at (``waiting_records.photo_candidates``) and the trends call a person's pass is read, never the whole ledger, and
+    look at (``waiting_records.photo_candidates``) and the trends call a person's pass is read, never the whole ledger nor a
+    pass that only waits for its second person (``waiting_records.ONLY_WAITS``), and
     once for each state of the two files: the page asks every half minute. Nothing is said while the index is being made.
     Those of a deleted inspection are left out: nobody can decide them again."""
     from . import inspection, waiting_records
@@ -1280,12 +1281,14 @@ def unmatched_passes(project, state):
     with reading(directory) as db:
         if not waiting_records.photo_candidates(db, state, ()):   # the passes that wait for one person are no such ones
             return None
+        answered = json.dumps(review_claims.answered_photos(state))
         for identifier, at, body in db.execute(
                 f"""select d.id,d.at,d.body from temp.candidates c cross join mes.trend_facts f on f.id=c.id
                     cross join mes.decisions d on d.id=c.id where f.final='P' and f.human='OK'
+                    and not {waiting_records.ONLY_WAITS}
                     and (? or {ILLEGIBLE.replace("body", "d.body")} or {ANSWERED.replace("body", "d.body").replace("mes.decisions.", "d.")})
                     order by d.at desc,d.id""",
-                (review_claims.checking(state), json.dumps(review_claims.answered_photos(state)))):
+                (answered, review_claims.checking(state), answered)):
             row = record_recovery.readable(body)
             if row is None or not unmatched(row, state):
                 continue

@@ -194,6 +194,16 @@ def photo_candidates(db, state, own):
     return True
 
 
+# A row ``c`` of the candidates whose decision only waits for its second person: the index found its history whole and the
+# entry that stands signed, and no answer about it is kept. ``inspection_check_outcome`` says "pending" of such a one. Not
+# while the record has changed since it was indexed. Its one parameter: ``review_claims.answered_photos`` as JSON.
+ONLY_WAITS = f"""(c.id not in (select value from json_each(?))
+    and exists (select 1 from mes.trend_waiting w where w.id=c.id and w.kind={CHECKED} and w.revision>0
+                and w.said='OK' and w.person<>'' and w.said_at<>'' and w.photo>0
+                and substr(c.id,-length(w.photo)-1)='-'||w.photo)
+    and not exists (select 1 from mes.trend_lookup l where l.id=c.id and l.dirty=1))"""
+
+
 def _agreed(state, identifier, actor, revision, decision, at, photo):
     run, _, pid = identifier.rpartition("-")
     entry = dict(event="decision", actor=actor, revision=revision, decision=decision, at=at, pid=photo)

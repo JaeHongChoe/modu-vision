@@ -572,12 +572,13 @@ def test_the_page_behind_the_line_records_goes_on_with_the_photos(plant):
         assert [item for page in pages for item in page] == everything
 
 
-@pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])
-def test_the_passes_without_a_doubt_are_not_read_to_find_the_one_with(plant, monkeypatch, check):
+@pytest.mark.parametrize("check, answered", [(100, True), (100, False), (0, False)],
+                         ids=["check on", "nobody answered yet", "check off"])
+def test_the_passes_without_a_doubt_are_not_read_to_find_the_one_with(plant, monkeypatch, check, answered):
     """S100 on the operation status: every 30 seconds, of a ledger with every pass people ever gave."""
     write(plant, [*(photo(n, "합격", [said(n, "OK")]) for n in range(1, 1000)),
                   photo(1000, "합격", [said(1000, "OK"), 5], humanVerdict="OK")])
-    state = dict(secondCheckPercent=check, photos={}, reviewResults=dict(agreement(n) for n in range(1, 1000)) if check else {})
+    state = dict(secondCheckPercent=check, photos={}, reviewResults=dict(agreement(n) for n in range(1, 1000)) if answered else {})
     read, readable = [], ledger.record_recovery.readable
     monkeypatch.setattr(ledger.record_recovery, "readable", lambda body: read.append(body) or readable(body))
     found = ledger.unmatched_passes(plant.project, state)
@@ -585,3 +586,16 @@ def test_the_passes_without_a_doubt_are_not_read_to_find_the_one_with(plant, mon
     with ledger.connection(plant.directory) as db:   # an index that is still being made says nothing
         db.execute("update mes.trend_lookup_fill set done=0")
     assert ledger.unmatched_passes(plant.project, state) is None
+
+
+@pytest.mark.parametrize("last", [dict(actor=""), dict(actor=None), dict(at=""), dict(at=None), dict(revision=0), dict(pid=7),
+                                  dict(revision="1"), dict(decision="NG"), dict(event="undo"), dict(event="something")],
+                         ids=lambda last: "-".join(f"{key} {value}" for key, value in last.items()))
+def test_a_pass_whose_entry_is_not_whole_is_found_although_nobody_answered(plant, last):
+    """What the index leaves out is what the record itself says only waits: both ask the same of every such entry."""
+    row = photo(12, "합격", [dict(said(12, "OK"), **last)], humanVerdict="OK")
+    write(plant, [photo(11, "합격", [said(11, "OK")]), row])
+    state = dict(secondCheckPercent=100, photos={}, reviewResults={})
+    found = ledger.unmatched_passes(plant.project, state)
+    assert ledger.unmatched(row, state)
+    assert found and [item["decisionId"] for item in found["items"]] == [f"{RUN}-12"]
