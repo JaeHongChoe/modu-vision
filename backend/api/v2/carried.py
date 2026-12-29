@@ -3254,6 +3254,8 @@ def follow_up(app):
                 if folder.is_symlink() or folder.parent.is_symlink():
                     continue
                 with unstarted.logged(folder, "Decision follow-up failed"):
+                    if decision_records.opening(folder):
+                        continue
                     unstarted.look_at_ledger(folder)
                     if (held := unstarted.held(folder.parent)) and not unstarted.start_again(app, folder.parent):
                         # Its pass files leave the pass folder all the same.

@@ -591,22 +591,36 @@ def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
         return actor
 
     revision = os.getenv("MV_RUNNING_REVISION") or None
+    opening_lock = threading.Lock()
 
     @app.get("/health")
     def health():
-        from backend.api.v2 import carried, pass_stops, unstarted
+        from backend.api.v2 import pass_stops, unstarted
 
-        # Keep liveness independent of an upgrade. Only confirm the initial
-        # opening once, without opening a database that may still be counting.
-        answer = {"status": "ok", "version": VERSION, "revision": revision}
-        pending = getattr(core.state, "opening_projects", set())
-        for directory in pending.copy():
-            project = dict(project_dir=str(directory))
-            if (pass_stops.starting(project) or unstarted.held(directory) or not carried.ready(project)):
-                answer["projectsOpening"] = True
-                break
-            pending.discard(directory)
-        return answer
+        # Liveness never depends on the result of a project start. Keep names
+        # private and never open a ledger (it may still be counting).
+        with opening_lock:
+            pending = getattr(core.state, "opening_projects", set())
+            opened = getattr(core.state, "opened_projects", 0)
+            failed = 0
+            for directory in pending.copy():
+                try:
+                    directory.stat()
+                except FileNotFoundError:
+                    pending.discard(directory)
+                    continue
+                except OSError:
+                    failed += 1
+                    continue
+                starting = pass_stops.starting(dict(project_dir=str(directory)))
+                if unstarted.held(directory):
+                    failed += 1
+                elif not starting:
+                    pending.discard(directory)
+                    opened += 1
+            core.state.opened_projects = opened
+            return dict(status="ok", version=VERSION, revision=revision, projectsTotal=opened + len(pending),
+                        projectsOpening=len(pending) - failed, projectsFailed=failed)
 
     @app.post('/api/session/login')
     def login(body: Credentials, request: Request):

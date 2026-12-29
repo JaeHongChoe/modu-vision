@@ -28,8 +28,8 @@ from backend.assistant.catalogue import policy
 from backend import webhook_transport
 from . import record_wait
 from . import (
-    alert_retries, field_evidence, field_reviews, history_entries, leaving, ledger_mark, notice_body, record_recovery, review_claims, review_pace as pace,
-    routes, store, stored_values, verdicts,
+    alert_retries, field_evidence, field_reviews, history_entries, leaving, ledger_mark, notice_body, record_recovery, review_claims,
+    review_pace as pace, routes, store, stored_values, verdicts,
 )
 from .errors import ApiV2Error
 from .history_entries import RESTORING, checked_entry
@@ -2712,6 +2712,12 @@ def _deliver_one(directory):
     return True
 
 
+def opening(directory):
+    """Leave this project's ledger to its start, without delaying other projects' deliveries."""
+    from . import carried
+    return carried.checking(dict(project_dir=str(directory.parent))) is not None
+
+
 def dispatch(app):
     stop = app.state.inspection_shutdown
     def loop():
@@ -2729,6 +2735,8 @@ def dispatch(app):
                     # One damaged project (any error, a record that is not an object included) is logged and
                     # skipped: it must never end this loop, which delivers every project's alerts.
                     with unstarted.logged(folder, "Inspection input status unavailable"):
+                        if opening(folder):
+                            continue
                         manifest = json.loads((folder.parent / "project.json").read_text(encoding="utf-8"))
                         project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(folder.parent))
                         line_answers.recover(project)
@@ -2737,7 +2745,7 @@ def dispatch(app):
                 if stop.is_set():
                     return
                 with unstarted.logged(file.parent, "Decision delivery ledger unavailable"):
-                    if not file.is_symlink() and not file.parent.parent.is_symlink():
+                    if not file.is_symlink() and not file.parent.parent.is_symlink() and not opening(file.parent):
                         from .drift import queue_alerts
                         with unstarted.logged(file.parent, "Drift evidence unavailable"):
                             queue_alerts(file.parent)

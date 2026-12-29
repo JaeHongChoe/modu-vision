@@ -9,6 +9,7 @@ deploy/upgrade runs this file of the new release with the Python of the old one,
     verify   DATA CHECKOUT                              the kept tools and the record are the ones that were written
     starting DATA CHECKOUT                              the verdicts were compared: the new release may start
     started  DATA REVISION [--named]                    wait until the started service answers; --named: with REVISION
+    projects DATA REVISION                             report project starts after confirming the revision
     opened   DATA CHECKOUT                              from now on only a person decides about a return
     discard  DATA CHECKOUT                              give up the way back, once the upgrade is through
     forget   DATA CHECKOUT                              the same after a return
@@ -1992,7 +1993,6 @@ def _health(pid):
 def started(data, revision, wait=300.0, longest=1800.0, named=False):
     """Wait for /health. A server that stays up may take long over its first start; one that keeps dying may not.
 
-    A matching revision may still be opening projects. Keep the same overall deadline.
     True when the answer names this revision. The first releases do not name theirs: False, or refused with named."""
     data = data.resolve()
     begin = time.monotonic()
@@ -2007,12 +2007,10 @@ def started(data, revision, wait=300.0, longest=1800.0, named=False):
             if answer is not None:
                 said = answer.get("revision")
                 if said == revision:
-                    if not answer.get("projectsOpening"):
-                        return True
-                elif said or named:
+                    return True
+                if said or named:
                     raise Refused(f"시작한 버전이 아닌 서버가 응답합니다: {said or '버전을 알리지 않음'}")
-                else:
-                    return False
+                return False
         elif time.monotonic() - begin > wait:
             break
         if len(seen) > 3:
@@ -2021,9 +2019,36 @@ def started(data, revision, wait=300.0, longest=1800.0, named=False):
     raise Refused("서비스가 시작되지 않았습니다. 서비스 로그를 확인하십시오.")
 
 
+def projects(data, revision, longest=1800.0):
+    """Informational only. The version has already been confirmed and must never be rolled back here."""
+    data = data.resolve()
+    report = time.monotonic()
+    until = report + longest
+    while True:
+        pid = _server(data)
+        answer = _health(pid) if pid is not None else None
+        if not isinstance(answer, dict) or (answer.get("revision") and answer["revision"] != revision):
+            print("버전 확인 후 서비스 응답을 확인하지 못했습니다. 라인 입력을 열기 전에 서비스 상태와 로그를 확인하십시오.")
+            return
+        if "projectsTotal" not in answer:  # an earlier release
+            return
+        total, opening, failed = (answer[name] for name in ("projectsTotal", "projectsOpening", "projectsFailed"))
+        now = time.monotonic()
+        if not opening or now >= until:
+            if opening:
+                print(f"서비스가 실행 중입니다. 확인 중인 프로젝트 {opening}개는 확인이 끝나면 자동으로 열립니다.")
+            if failed:
+                print(f"프로젝트 {failed}개를 열지 못했습니다. 운영 현황과 서비스 로그에서 원인을 확인하십시오.")
+            return
+        if now >= report:
+            print(f"프로젝트 {total}개 중 {total - opening - failed}개가 열렸습니다.", flush=True)
+            report = now + 60
+        time.sleep(min(2, until - now))
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["room", "keep", "losses", "put-back", "verify", "ready", "starting", "started", "opened",
+    parser.add_argument("action", choices=["room", "keep", "losses", "put-back", "verify", "ready", "starting", "started", "projects", "opened",
                                            "discard", "forget", "expire"])
     parser.add_argument("data", type=Path)
     parser.add_argument("rest", nargs="*")
@@ -2034,7 +2059,7 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     data, rest = args.data.resolve(), args.rest
-    if rest and args.action != "started":
+    if rest and args.action not in ("started", "projects"):
         rest[0] = Path(rest[0]).resolve()
     try:
         if args.action == "room":
@@ -2054,6 +2079,8 @@ def main():
             ready(data, rest[0])
         elif args.action == "starting":
             mark(data, rest[0], phase="starting")
+        elif args.action == "projects":
+            projects(data, rest[0])
         elif args.action == "started":
             if not started(data, rest[0], float(os.environ.get("MV_UPGRADE_START_WAIT") or 300), named=args.named):
                 print("서비스가 응답합니다. 이 버전은 버전 번호를 알리지 않아 번호는 대조하지 못했습니다.")

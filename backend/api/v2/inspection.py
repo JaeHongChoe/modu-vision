@@ -727,6 +727,7 @@ def recover_watches(app):
     app.state.unlinked_inspections = {}
     unstarted.forget(app)
     app.state.opening_projects = set()
+    app.state.opened_projects = 0
     waiting = []
     for directory in Path(app.state.project_dir).glob("*"):
         if directory.is_symlink() or not store.is_v2_project(directory) or (directory / "v2" / "inspections").is_symlink():
@@ -767,13 +768,16 @@ def start_project(app, directory, waiting=None):
         check = carried.start_check(project, stop=app.state.inspection_shutdown.is_set)
         if not runs:
             unstarted.settings(project)
+            if check is not None:
+                # Report a late exception even when there are no inspections to resume.
+                resume_after(app, [(check, directory, project)])
         elif check is None:
             resume_inspections(app, project_request(app, project), project)
         elif waiting is None:
             resume_after(app, [(check, directory, project)])
         else:
             waiting.append((check, directory, project))
-        if not runs or check is None:
+        if check is None:
             unstarted.started(project)
     except Exception as exc:
         unstarted.failed(directory, project, exc)
@@ -790,7 +794,8 @@ def resume_after(app, waiting):
             try:
                 if check.failure is not None:
                     raise check.failure
-                resume_inspections(app, project_request(app, project), project)
+                if (directory / "v2" / "inspections").is_dir():
+                    resume_inspections(app, project_request(app, project), project)
                 unstarted.started(project)
             except Exception as exc:
                 unstarted.failed(directory, project, exc)

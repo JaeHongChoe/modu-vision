@@ -192,7 +192,9 @@ def test_start_plans_and_an_unchanged_line(plant, line):
         db.set_trace_callback(statements.append)
         field_evidence.recount_unsupported(db)
         db.set_trace_callback(None)
-        query = next(s for s in statements if "select distinct" in s.lower())
+        query = next(s for s in statements if "indexed by field_records" in s.lower()
+                     and "limit 1" in s.lower() and "order by" in s.lower())
+        assert any("field_records" in step[-1] for step in db.execute("explain query plan " + query))
         plans = [f"select id,body from mes.decisions where {w}" for w in (
             carried.LINE_RESTATE, carried.LINE_REJECTED, carried.LINE_RECOVERED,
             f"{carried.LINE_GOOD} and {history_entries.UNSUPPORTED_GOOD}")]

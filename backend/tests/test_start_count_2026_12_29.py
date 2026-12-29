@@ -500,7 +500,7 @@ def test_busy_slice_retries_only_that_slice(tmp_path, monkeypatch, phase, caplog
         with ledger.connection(folder) as db:
             db.execute("begin exclusive")
             locked.set()
-            assert busy.wait(15)  # a real 0.5 s SQLite timeout
+            assert busy.wait(15)  # a real SQLite busy timeout
             assert carried.ready(project)
         still_open(project, cfg)
     finally:

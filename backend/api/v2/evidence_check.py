@@ -412,7 +412,9 @@ class Proof(threading.Thread):
         refresh, delay, opening = False, 60, .05
         while self.active():
             try:
-                with closing(sqlite3.connect(":memory:", uri=True, timeout=.5)) as db:
+                # A reader waiting for a writer can spend the entire slice in
+                # SQLite before seeing even one row. Retry outside the transaction.
+                with closing(sqlite3.connect(":memory:", uri=True, timeout=SLICE)) as db:
                     record_recovery.as_text(db, self.directory)
                     db.execute("attach database ? as mes", (Path(self.path).as_uri() + "?mode=rw",))
                     if refresh:
