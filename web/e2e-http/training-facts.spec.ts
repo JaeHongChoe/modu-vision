@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { FieldSettings, InspectionPage } from '../src/api/generated';
 import type { RoutingForecast } from '../src/api/routingForecast';
 import { inspection as inspectionText, train as trainText } from '../src/messages';
 import { evidence, holdAdvice } from '../src/messages.evidence';
@@ -47,6 +48,8 @@ async function atBothSizes(page: Page, name: string, at: Locator) {
 
 const COLOURS: Record<string, [number, number, number]> = {
   양품: [110, 130, 60],
+  초록: [110, 130, 60],
+  빨강: [200, 60, 50],
   긁힘: [200, 60, 50],
   찍힘: [50, 80, 200],
 };
@@ -68,7 +71,7 @@ async function project(name: string, labels: string[], each = 24) {
       }),
     ),
   );
-  await api(`/projects/${id}`, { normalLabel: '양품' }, 'PATCH');
+  await api(`/projects/${id}`, { normalLabel: labels[0] }, 'PATCH');
   return id;
 }
 
@@ -373,18 +376,31 @@ test('처음부터 학습한 모델도 확인 비율이 100%면 불합격 사진
   page,
 }) => {
   test.setTimeout(1_200_000);
-  const id = await project('불합격 확인 표본', ['양품', '긁힘']);
+  const id = await project('불합격 확인 표본', ['초록', '빨강']);
   const model = await train(id, { advanced: FROM_NOTHING });
   const base = `/projects/${id}/models/${model}`;
   await api(base + '/active', { reason: '불합격 확인 표본 시험' }, 'PUT');
+  // 짧은 학습은 한 색만 답할 수도 있다. 저장하지 않는 단일 판정으로 색을 먼저 확인한 뒤
+  // 반대 색을 양품으로 정해 실제 불합격이 있는 조건에서 표본을 확인한다.
+  const photo = new Blob([new Uint8Array(png(64, () => [200, 60, 50]))]);
+  const probe = new FormData();
+  probe.append('file', photo, '색상.png');
+  const first = await call<{ prediction: string }>(base + '/predict', {
+    method: 'POST',
+    body: probe,
+  });
+  expect(first.status).toBe(200);
+  const defect = first.body.prediction;
+  expect(['초록', '빨강']).toContain(defect);
+  const normalLabel = defect === '빨강' ? '초록' : '빨강';
+  await api(`/projects/${id}`, { normalLabel, reviewThreshold: 0.5 }, 'PATCH');
   const settings = `/projects/${id}/review/field-settings`;
-  const before = await api<import('../src/api/generated').FieldSettings>(settings);
+  const before = await api<FieldSettings>(settings);
   await api(settings, { ...before, expected: before, fieldAuditPercent: 100 }, 'PUT');
+  const direct = await call(base + '/predict', { method: 'POST', body: probe });
+  expect(direct.body).toMatchObject({ verdict: 'NG', prediction: defect });
   const form = new FormData();
-  for (const i of [1, 2, 3]) {
-    const photo = png(64, (x) => [200 + i, 60, 50 + (x === i ? 9 : 0)]);
-    form.append('files', new Blob([new Uint8Array(photo)]), `긁힘-${i}.png`);
-  }
+  form.append('files', photo, '색상.png');
   const run = await call<{ id: string }>(base + '/inspections/upload', {
     method: 'POST',
     body: form,
@@ -394,17 +410,13 @@ test('처음부터 학습한 모델도 확인 비율이 100%면 불합격 사진
   await expect
     .poll(async () => (await api<{ state: string }>(inspection)).state, { timeout: 180_000 })
     .toMatch(/completed|needs_review/);
-  const { items } = await api<import('../src/api/generated').InspectionPage>(
-    inspection + '/photos',
-  );
-  expect(items).toHaveLength(3);
-  for (const row of items) {
-    expect(row).toMatchObject({
-      verdict: 'REVIEW',
-      reason: 'reject_sample',
-      rejectSample: { percent: 100 },
-    });
-  }
+  const { items } = await api<InspectionPage>(inspection + '/photos');
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({
+    verdict: 'REVIEW',
+    reason: 'reject_sample',
+    rejectSample: { percent: 100 },
+  });
   await page.goto(`/p/${id}/operate/inspect/${run.body.id}`);
   await page.getByText(items[0]!.name, { exact: true }).first().click();
   await atBothSizes(page, 'reject-sample', page.getByText(evidence.audit.rejectAll).first());

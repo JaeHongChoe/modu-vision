@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { inspection } from '../src/messages';
 import { partImage } from './images';
 import { call, fixture } from './site-helpers';
 
@@ -34,13 +35,14 @@ test('새 기준은 저장하고 위치를 찾지 못하는 운영 모델의 검
     body: { code: 'model_may_not_inspect', details: { reason: 'few_located' } },
   });
   await page.goto(`/p/${id}/operate/inspect`);
-  const warning = page.getByText(/이 모델로 검사하지 마십시오/).first();
+  const warning = page.getByText(inspection.gate.recall).first();
   for (const [width, height] of [
     [1366, 768],
     [1920, 1080],
   ] as const) {
     await page.setViewportSize({ width, height });
     await expect(warning).toBeVisible();
+    await warning.scrollIntoViewIfNeeded();
     if (dir)
       await page.screenshot({ path: join(dir, `refusal-${width}.png`), animations: 'disabled' });
   }
