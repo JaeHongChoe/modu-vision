@@ -1,20 +1,25 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useApi } from '../../api/context';
 import { isRevisionConflict } from '../../api/errors';
-import type { DriftAlert, Thresholds } from '../../api/generated';
+import type { DriftAlert, DriftWatch, Thresholds } from '../../api/generated';
+import { periodicRead } from '../../api/siteRefresh';
+import { useOperationDay } from '../../api/operationDay';
 import { useProject } from '../../api/hooks';
 import { BeforeDesignation } from '../operation/BeforeDesignation';
 import { useProjectManager } from '../../api/lifecycleHooks';
 import { ApiError } from '../../api/types';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
+import { Fold } from '../../components/Fold';
 import { FormError } from '../../components/FormError';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { ReadFailure } from '../StorageReadNotice';
 import { TrendChart, TrendSwatch, type TrendSeries } from '../../components/TrendChart';
+import { Pill } from '../../components/Tag';
 import { VerdictShape } from '../../components/icons';
 import {
   DEFAULT_THRESHOLDS,
@@ -26,11 +31,13 @@ import {
   summarizeWindow,
   verdictMix,
   type Metric,
-  type MetricState,
   type MetricSummary,
   type WindowSummary,
 } from '../../domain/drift';
-import { formatDateTime, formatTimeOfDay } from '../../domain/format';
+import { formatTimeOfDay } from '../../domain/format';
+import { conclusion, stateTone } from '../../domain/driftWatch';
+import { dayText } from '../../domain/siteTime';
+import { driftWatch as W } from '../../messages.drift';
 import { drift as M } from '../../messages.field';
 import { trends as TR } from '../../messages.trends';
 import { usePageTitle } from '../../usePageTitle';
@@ -40,6 +47,7 @@ const SERIES = [
   { key: 'pass', label: M.verdict.pass, tone: 'pass' },
   { key: 'review', label: M.verdict.review, tone: 'review' },
   { key: 'fail', label: M.verdict.fail, tone: 'fail' },
+  { key: 'other', label: M.volume.other, tone: 'other' },
 ] as const satisfies readonly TrendSeries[];
 type Period = '7' | '30';
 const ALERTS_SHOWN = 5;
@@ -50,45 +58,58 @@ export function DriftScreen({ id }: { id: string }) {
   const service = useApi().field!;
   const canManage = useProjectManager(id);
   const [period, setPeriod] = useState<Period>('7');
-  // 현장에서 배운 것은 작업하는 역할만 연다. 보기 전용·검사자는 운영 현황으로 돌아간다.
   const project = useProject(id).data;
-  const actions = project?.access?.actions;
-  const operate = !actions || actions.includes('operate');
-  const q = useQuery({ queryKey: ['drift', id, 30], queryFn: () => service.drift(id, 30) });
+  const calendar = useOperationDay(id);
+  const q = useQuery({
+    queryKey: ['drift', id, 30],
+    queryFn: () => service.drift(id, 30),
+    ...periodicRead,
+  });
+  // 운영 현황의 칸과 같은 자료다. 두 화면이 같은 결론을 말한다.
+  const watch = useQuery({
+    queryKey: ['driftWatch', id],
+    queryFn: () => service.watch(id),
+    refetchInterval: 30_000,
+  });
+  const day = calendar.data?.legacy ? undefined : calendar.data?.day;
+  const last = q.data?.days.at(-1)?.day;
+  const previous = Boolean(day && last && day !== last);
+  const { refetch } = q;
+  useEffect(() => {
+    if (previous) void refetch();
+  }, [day, previous, refetch]);
+  const stale = previous || !!q.error || !!calendar.error || q.isPaused;
   const denied =
     q.error instanceof ApiError &&
     ['forbidden', 'unauthorized', 'not_found', 'http-401', 'http-403', 'http-404'].includes(
       q.error.code,
     );
   const head = (
-    <div className="page-head">
-      <Link className="crumb" to={operate ? `/p/${id}/operate/model/field` : `/p/${id}/operate`}>
-        {operate ? M.back : M.backResult}
-      </Link>
-      <PageHeading>{M.title}</PageHeading>
+    <PageHead back={{ to: `/p/${id}/operate`, label: M.back }} title={M.title}>
       <p className="lead">
-        {M.lead}{' '}
+        {M.lead(q.data?.since ? dayText(q.data.since, { month: 'long', day: 'numeric' }) : null)}{' '}
         <Link className="link" to={`/p/${id}/operate/trends`}>
           {TR.overview.open}
         </Link>
       </p>
-      {q.data && q.error && !denied && (
+      {q.data && stale && !denied && (
         <p className="form-error" role="alert">
-          {M.settings.stale}
+          {M.through(q.data.generatedAt, q.data.timeZone, last)}
+          {q.error && M.settings.stale}
         </p>
       )}
-    </div>
+    </PageHead>
   );
   if (q.error && (!q.data || denied))
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <ErrorBlock message={q.error.message} onRetry={() => void q.refetch()} />
       </section>
     );
   if (!q.data)
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <LoadingBlock />
       </section>
@@ -107,11 +128,17 @@ export function DriftScreen({ id }: { id: string }) {
       refresh={() => void q.refetch()}
     />
   );
+  const unread = s.unreadable > 0 && (
+    <p className="small warn" role="status">
+      {M.volume.unreadable(s.unreadable)}
+    </p>
+  );
   if (!report.activeModelId || !report.days.some((d) => d.volume > 0)) {
     const empty = report.activeModelId ? M.empty.noRecords : M.empty.noModel;
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
+        {unread}
         <Card pad className="notice" aria-labelledby="drift-empty">
           <h2 id="drift-empty" className="h3">
             {empty.title}
@@ -136,7 +163,7 @@ export function DriftScreen({ id }: { id: string }) {
     );
   }
   return (
-    <section className="screen page-md">
+    <section className="screen">
       <div className="drift-head">
         {head}
         <div className="seg-fit">
@@ -151,26 +178,31 @@ export function DriftScreen({ id }: { id: string }) {
           />
         </div>
       </div>
-      <Overview s={s} period={Number(period)} />
+      {unread}
+      <Overview
+        stale={stale}
+        s={s}
+        period={Number(period)}
+        zone={report.timeZone || 'UTC'}
+        watch={watch.isError ? null : watch.data}
+        unread={
+          watch.isError && (
+            <ReadFailure
+              error={watch.error}
+              message={W.failed}
+              onRetry={() => void watch.refetch()}
+            />
+          )
+        }
+      />
       <Alerts s={s} period={Number(period)} />
       {limits}
     </section>
   );
 }
 
-function StateMark({ state }: { state: MetricState }) {
-  return (
-    <span className={'state-mark ' + state} aria-hidden="true">
-      {state === 'unknown' ? (
-        <svg className="shape" viewBox="0 0 16 16" width="14" height="14">
-          <path d="M4 8h8" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" />
-        </svg>
-      ) : (
-        <VerdictShape tone={state === 'out' ? 'recheck' : 'ok'} />
-      )}
-    </span>
-  );
-}
+/** 값은 있지만 자동 합격을 보류한 날뿐이라 허용 범위와 비교하지 않는 항목 */
+const closed = (m: MetricSummary) => m.closedDays > 0 && m.closedDays === m.knownDays;
 
 /** 정상 범위 · 벗어남 · 아직 알 수 없음. 판정색을 쓰지 않고 모양과 굵기로 구별한다. */
 function StateBadge({ m }: { m: MetricSummary }) {
@@ -188,35 +220,73 @@ function StateBadge({ m }: { m: MetricSummary }) {
         {M.state.ok}
       </span>
     );
-  return <span className="pill quiet">{M.state.unknown}</span>;
+  return <span className="pill quiet">{closed(m) ? M.state.closed : M.state.unknown}</span>;
 }
 
-function Overview({ s, period }: { s: WindowSummary; period: number }) {
+function Overview({
+  s,
+  period,
+  zone,
+  stale,
+  watch,
+  unread,
+}: {
+  stale: boolean;
+  /** null: 읽지 못함, undefined: 읽는 중 */
+  watch: DriftWatch | null | undefined;
+  unread: ReactNode;
+  s: WindowSummary;
+  period: number;
+  zone: string;
+}) {
   const labels = s.days.map((d) => dayLabel(d.day));
-  const start = formatDateTime(s.days[0]!.day + 'T00:00:00Z');
+  const start = s.days[0]!.day;
   const sortingOnly = s.volume > 0 && s.volume === s.sortingCount;
-  const totals = { ...s.mix, category: s.classified };
+  const totals = { ...s.mix, category: s.classified, other: s.otherModels ?? 0 };
   const series = SERIES.filter(({ key }) => {
     if (key === 'category') return s.sortingCount > 0;
+    if (key === 'other') return totals.other > 0;
     return !sortingOnly || key === 'review' || totals[key] > 0;
   });
   const values = s.days.map((d) => {
-    const counts = { ...verdictMix(d), category: classifiedCount(d) };
+    const counts = { ...verdictMix(d), category: classifiedCount(d), other: d.otherModels ?? 0 };
     return series.map(({ key }) => counts[key]);
   });
   const busiest = s.days.reduce((a, b) => (b.volume > a.volume ? b : a), s.days[0]!);
   const share = (n: number) => M.volume.share(n, s.volume);
+  const names = [...s.rates, ...s.inputs]
+    .filter((m) => m.state === 'out')
+    .map((m) => M.metric[m.metric]);
+  const said = watch && conclusion(watch, names);
+  // 벗어난 항목은 아래 표가 이름과 값을 말한다. 상태를 읽지 못했어도 벗어난 항목은 알린다.
+  const state = said ? said.state : names.length ? 'out' : null;
+  const sentence =
+    state === 'out'
+      ? M.headline.out(s.outCount)
+      : said
+        ? said.sentence
+        : unread
+          ? M.headline.unread
+          : W.loading;
+  const tone = state && stateTone(state);
   return (
     <Card pad className="stack" aria-labelledby="drift-state">
-      <div className="drift-state">
-        <StateMark state={s.state} />
+      <div className="drift-watch-state">
+        {state && <Pill {...(tone ? { tone } : {})}>{W.states[state] ?? state}</Pill>}
         <div>
           <h2 id="drift-state" className="h3">
-            {s.state === 'out' ? M.headline.out(s.outCount) : M.headline[s.state]}
+            {sentence}
           </h2>
-          <p className="small muted">{M.headlineNote[s.state]}</p>
+          {said?.also && <p className="small">{said.also}</p>}
+          {names.length > 0 && <p className="small muted">{M.headline.outNote}</p>}
         </div>
       </div>
+      {unread}
+      <MetricTable
+        rows={sortingOnly ? s.rates.filter((m) => m.metric !== 'passToFailRate') : s.rates}
+        labels={labels}
+        period={period}
+      />
       <div className="drift-grid">
         <div>
           <h3 className="h4">{M.volume.title}</h3>
@@ -236,7 +306,6 @@ function Overview({ s, period }: { s: WindowSummary; period: number }) {
             <span>{dayLabel(s.days[0]!.day, 'short')}</span>
             <span>{dayLabel(s.days.at(-1)!.day, 'short')}</span>
           </div>
-          {start && <p className="small muted">{M.volume.start(start)}</p>}
         </div>
         <div className="drift-facts">
           <span className="big">{M.volume.total(s.volume)}</span>
@@ -251,14 +320,16 @@ function Overview({ s, period }: { s: WindowSummary; period: number }) {
               <li key={key}>
                 <TrendSwatch tone={tone} />
                 <span className="lbl">
-                  {key !== 'category' && (
+                  {key !== 'category' && key !== 'other' && (
                     <VerdictShape
                       tone={key === 'pass' ? 'ok' : key === 'fail' ? 'bad' : 'recheck'}
                     />
                   )}{' '}
                   {label}
                 </span>
-                <span className="n">{share(totals[key])}</span>
+                <span className="n">
+                  {key === 'other' ? M.volume.count(totals.other) : share(totals[key])}
+                </span>
               </li>
             ))}
           </ul>
@@ -278,20 +349,16 @@ function Overview({ s, period }: { s: WindowSummary; period: number }) {
           )}
         </div>
       </div>
-      <MetricTable
-        rows={sortingOnly ? s.rates.filter((m) => m.metric !== 'passToFailRate') : s.rates}
-        labels={labels}
-        period={period}
-      />
       {s.sortingCount > 0 && (
         <p className="small muted">
           {M.volume.classified(s.sortingCount, s.sortedByPerson)} {M.volume.noPass}
         </p>
       )}
+      {s.otherModels === null && <p className="small muted">{M.volume.otherUnknown}</p>}
       {!sortingOnly && (
         <p className="small muted">
           {M.overturned(s.reviewed, s.overturned)}
-          {s.reviewed > 0 && ` ${M.directions(s.passToFail, s.failToPass)}`}
+          {s.overturned > 0 && ` ${M.directions(s.passToFail, s.failToPass)}`}
         </p>
       )}
       <details className="adv">
@@ -302,14 +369,23 @@ function Overview({ s, period }: { s: WindowSummary; period: number }) {
           <MetricTable rows={s.inputs} labels={labels} period={period} />
         </div>
       </details>
+      <Fold summary={M.method}>
+        {!stale && <p className="small">{M.volume.start(start, zone)}</p>}
+        {totals.other > 0 && <p className="small">{M.volume.otherNote}</p>}
+        <p className="small">{M.closedNote}</p>
+        {!sortingOnly && <p className="small">{M.overturnedNote}</p>}
+      </Fold>
     </Card>
   );
 }
 
-function why(metric: Metric): string {
-  return metric === 'reviewRate' || metric === 'passToFailRate'
-    ? M.unknownWhy[metric]
-    : M.unknownWhy.input;
+/** rates: 자동 합격을 보류한 날이 있으면 보류한 후보에서 찾은 불량을 어디서 세는지 함께 말한다. */
+function why(metric: Metric, rates: MetricSummary[]): string {
+  if (metric !== 'reviewRate' && metric !== 'passToFailRate') return M.unknownWhy.input;
+  const review = rates.find((m) => m.metric === 'reviewRate');
+  if (metric === 'passToFailRate' && review?.closedDays)
+    return closed(review) ? M.unknownWhy.noPass : M.unknownWhy.someHeld;
+  return M.unknownWhy[metric];
 }
 
 function MetricTable({
@@ -370,7 +446,12 @@ function MetricTable({
                 <td className="val">{M.limit(limitPercent(m.limit))}</td>
                 <td>
                   <StateBadge m={m} />
-                  {m.state === 'unknown' && <span className="why">{why(m.metric)}</span>}
+                  {m.state === 'unknown' && !closed(m) && (
+                    <span className="why">{why(m.metric, rows)}</span>
+                  )}
+                  {m.closedDays > 0 && (
+                    <span className="why">{M.closed(m.closedDays, closed(m))}</span>
+                  )}
                   {m.missingDays > 0 && m.knownDays > 0 && (
                     <span className="why">{M.missing(m.missingDays)}</span>
                   )}
@@ -394,7 +475,6 @@ function Alerts({ s, period }: { s: WindowSummary; period: number }) {
           <h2 id="drift-alerts" className="h3">
             {M.alerts.title}
           </h2>
-          <p className="small muted">{M.alerts.lead}</p>
         </div>
       </div>
       {s.alerts.length === 0 ? (

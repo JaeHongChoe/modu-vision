@@ -1,3 +1,4 @@
+import { OPENED } from './opened';
 import { expect, test, type Route } from '@playwright/test';
 import { api } from './site-helpers';
 
@@ -38,7 +39,9 @@ test('운영 상태 읽기 중 저장 공간이 차면 진행으로 단정하지
   const disk = alert.getByRole('link', { name: '저장 공간 확인 (새 탭)' });
   await expect(disk).toHaveAttribute('href', '/admin/storage?project=' + id);
   await expect(disk).toHaveAttribute('target', '_blank');
-  await expect(page.getByText(/남은 재검과 실시간 검사 상태를 확인할 수 없습니다/)).toBeVisible();
+  await expect(
+    page.getByText(/확인 대기 장수와 실시간 검사 상태를 확인할 수 없습니다/),
+  ).toBeVisible();
   await expect(page.getByText(/장치 오류|No space/)).toHaveCount(0);
   expect(readBefore.size).toBe(4);
   await expect(page.getByRole('button', { name: '다시 시도' })).toHaveCount(0);
@@ -149,34 +152,38 @@ test('설정 저장 거절의 507은 입력을 남기고 임의로 다시 쓰지
   expect(writes).toBe(1);
 });
 
-test('공간 부족으로 기준을 다시 읽지 못해도 변경 사유는 남기고 저장을 막는다', async ({ page }) => {
-  const { id } = await api<{ id: string }>('/projects', {
-    name: '운영 기준 복구',
-    task: 'classification',
-  });
-  await page.clock.install();
-  await page.goto('/p/' + id + '/operate#op-pass-criterion');
-  const card = page.locator('.card', {
-    has: page.getByRole('heading', { name: '자동 합격 기준', exact: true }),
-  });
-  await card.getByText('최소 불량 사진 수 변경', { exact: true }).click();
-  const reason = card.getByLabel('변경 사유');
-  const save = card.getByRole('button', { name: '저장', exact: true });
-  await card.getByLabel('최소 불량 사진 수').fill('60');
-  await reason.fill('표본 추가 필요');
-  await expect(save).toBeEnabled();
-  await page.route('**/operations-status', full);
-  await page.clock.fastForward(16000);
-  const pressure = page.getByRole('alert').filter({ hasText: warning });
-  await expect(pressure).toBeVisible();
-  await expect(save).toBeDisabled();
-  await expect(card).toContainText('마지막으로 읽은 기준');
-  await page.unroute('**/operations-status');
-  await pressure.getByRole('button', { name: '상태 다시 읽기' }).click();
-  await expect(save).toBeEnabled();
-  await expect(reason).toHaveValue('표본 추가 필요');
-  await expect(card.getByLabel('최소 불량 사진 수')).toHaveValue('60');
-});
+test(
+  '공간 부족으로 기준을 다시 읽지 못해도 변경 사유는 남기고 저장을 막는다',
+  { tag: OPENED },
+  async ({ page }) => {
+    const { id } = await api<{ id: string }>('/projects', {
+      name: '운영 기준 복구',
+      task: 'classification',
+    });
+    await page.clock.install();
+    await page.goto('/p/' + id + '/operate#op-pass-criterion');
+    const card = page.locator('.card', {
+      has: page.getByRole('heading', { name: '자동 합격 기준', exact: true }),
+    });
+    await card.getByText('최소 불량 사진 수 변경', { exact: true }).click();
+    const reason = card.getByLabel('변경 사유');
+    const save = card.getByRole('button', { name: '저장', exact: true });
+    await card.getByLabel('최소 불량 사진 수').fill('60');
+    await reason.fill('표본 추가 필요');
+    await expect(save).toBeEnabled();
+    await page.route('**/operations-status', full);
+    await page.clock.fastForward(16000);
+    const pressure = page.getByRole('alert').filter({ hasText: warning });
+    await expect(pressure).toBeVisible();
+    await expect(save).toBeDisabled();
+    await expect(card).toContainText('마지막으로 읽은 기준');
+    await page.unroute('**/operations-status');
+    await pressure.getByRole('button', { name: '상태 다시 읽기' }).click();
+    await expect(save).toBeEnabled();
+    await expect(reason).toHaveValue('표본 추가 필요');
+    await expect(card.getByLabel('최소 불량 사진 수')).toHaveValue('60');
+  },
+);
 
 test('추이·사전 학습 파일과 백업의 독립 조회도 저장 공간을 열거나 다시 읽을 수 있다', async ({
   page,
@@ -230,4 +237,36 @@ test('관리 요약의 공간 부족은 한 번만 알리고 오늘로 돌아갈
   await expect(home).toHaveAttribute('href', '/');
   await home.click();
   await expect(page).toHaveURL('/');
+});
+
+test('한 번 끊긴 운영 조회는 함께 읽고 별도 오류는 따로 남긴다', async ({ page }) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '운영 연결 확인',
+    task: 'classification',
+  });
+  const missed = new Set<string>();
+  const read = new Set<string>();
+  let online = false;
+  await page.route(/\/(operations-status|inspections)(?:\?.*)?$/, (route) => {
+    const path = route.request().url();
+    if (path.includes('archive=deleted'))
+      return route.fulfill({ status: 409, json: { code: 'record_file_in_use' } });
+    if (online) {
+      read.add(path);
+      return route.continue();
+    }
+    missed.add(path);
+    return route.abort('connectionreset');
+  });
+  await page.goto('/p/' + id + '/operate');
+  const retry = page.getByRole('alert').filter({ hasText: '서버에 연결하지 못했습니다.' });
+  await expect(retry).toHaveCount(1);
+  const own = page.getByRole('alert').filter({ hasText: '삭제한 검사의 미처리 내역' });
+  await expect(own.getByRole('button')).toBeVisible();
+  expect(missed.size).toBeGreaterThanOrEqual(2);
+  online = true;
+  await retry.getByRole('button', { name: '다시 시도' }).click();
+  await expect.poll(() => [...read].sort()).toEqual([...missed].sort());
+  await expect(retry).toHaveCount(0);
+  await expect(own).toBeVisible();
 });

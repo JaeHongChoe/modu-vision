@@ -1,3 +1,4 @@
+import type { binaryEvaluation } from './binaryEvaluation';
 import { pretrainingBlocks } from '../../domain/denseReading';
 import { inspectionNeedsPretrained } from '../../messages.weak';
 import type {
@@ -22,6 +23,7 @@ import { friendlyMessage } from '../errors';
 import { modelTitle } from '../../domain/modelNames';
 import {
   designationWarning,
+  reasonGiven,
   type DesignationEntry,
   type DesignationHistory,
   type DesignationInput,
@@ -125,14 +127,14 @@ function orientedEntry(base: CatalogueModel): CatalogueModel {
   };
 }
 
-function rfdetrEntry(base: CatalogueModel): CatalogueModel {
+function rfdetrEntry(base: CatalogueModel, installed: boolean): CatalogueModel {
   return {
     ...base,
     model: 'rfdetr_nano_obb',
     displayName: DISPLAY.rfdetr_nano_obb ?? null,
     typicalUse: '실제 사진의 회전 박스 후보 검토',
-    engineAvailable: false,
-    trainable: false,
+    engineAvailable: installed,
+    trainable: installed,
     ranges: { inputSize: [384], epochs: [1, 200], batchSize: [2, 32], splitRatios: [0, 1] },
     defaults: {
       inputSize: 384,
@@ -142,7 +144,7 @@ function rfdetrEntry(base: CatalogueModel): CatalogueModel {
       pretrained: true,
       warmStart: null,
     },
-    pretrainedAvailable: false,
+    pretrainedAvailable: installed,
     pretrainedChoices: [true],
     warmStart: false,
     augmentationLevels: null,
@@ -239,7 +241,16 @@ function patchEntry(model: string, base: CatalogueModel, task: string): Catalogu
   };
 }
 
-export function fakeCatalogue(kind: TaskKind): TrainingCatalogue {
+/** 미세 조정하는 분류 모델: 합격선을 정할 수 없다 (backend/api/v2/pass_line.py) */
+export const noPassLine = (opened: boolean) =>
+  `‘분류 경량형’ 모델에는 합격선을 정할 수 없어 ${
+    opened
+      ? '자동 합격이 열리지 않으므로, 자동 합격을 사용하려면'
+      : '합격 후보를 내지 않으므로, 합격 후보를 보려면'
+  } 학습 설정에서 ‘빠른 분류’를 선택해 학습해야 합니다.`;
+export const NO_PASS_LINE = noPassLine(false);
+
+export function fakeCatalogue(kind: TaskKind, rfdetr = false): TrainingCatalogue {
   const task = taskOfKind(kind);
   const anomaly = task === 'anomaly';
   const [a, b] = NAMES[task] as [string, string];
@@ -317,8 +328,9 @@ export function fakeCatalogue(kind: TaskKind): TrainingCatalogue {
   });
   const base = entry(a, 0);
   const patch = anomaly ? [] : PATCH_MODELS.map((m) => patchEntry(m, base, task));
-  // 검출은 회전 박스 모델 두 가지가 더 있다. 서버가 말하는 용도 그대로이고, RF-DETR은 이 가짜 서버에 환경이 없다.
-  const rotated = task === 'detection' ? [orientedEntry(entry(b, 1)), rfdetrEntry(base)] : [];
+  // 검출은 회전 박스 모델 두 가지가 더 있다. 서버가 말하는 용도 그대로이고, RF-DETR은 보통 이 가짜 서버에 환경이 없다.
+  const rotated =
+    task === 'detection' ? [orientedEntry(entry(b, 1)), rfdetrEntry(base, rfdetr)] : [];
   return { task, default: a, models: [entry(a, 0), entry(b, 1), ...rotated, ...patch] };
 }
 
@@ -382,7 +394,10 @@ export class FakeTraining {
   /** 시험 장면 (fake ?record=): legacy 기록 없는 이전 모델 · labels 정답이 다른 비교 · same-photos 같은 시험 사진 */
   legacy = false;
   scene = new Set<string>();
+  /** files-changed 장면에서 다시 지정하여 지금 파일을 확인한 프로젝트 */
+  private readonly confirmedFiles = new Set<string>();
   private readonly seeded = new Set<string>();
+  private readonly binary = new Map<string, ReturnType<typeof binaryEvaluation>>();
   private readonly savedValidation = new Map<string, ValidationFacts>();
 
   constructor(
@@ -393,6 +408,9 @@ export class FakeTraining {
       stopping: boolean,
     ) => TrainingJob,
     private readonly automaticFinished: (projectId: string, state: SearchJob['state']) => void,
+    private readonly binaryFor?: (
+      projectId: string,
+    ) => ReturnType<typeof binaryEvaluation> | undefined,
   ) {}
 
   private rec(id: string): Rec {
@@ -457,6 +475,9 @@ export class FakeTraining {
     const r = this.rec(projectId);
     r.seq += 1;
     const id = fixedId ?? fakeJobId(`${projectId}:${r.seq}`, `job_${projectId}_${r.seq}`);
+    const binary =
+      !searchId && !model.startsWith('patch_') ? this.binaryFor?.(projectId) : undefined;
+    if (binary) this.binary.set(id, binary);
     r.items.unshift({
       id,
       model,
@@ -467,7 +488,7 @@ export class FakeTraining {
         warm &&
         Object.entries(NAMES).some(([task, names]) => task !== 'anomaly' && names.includes(model)),
       options,
-      counts: { train: 33, val: 7, test: searchId ? 7 : 7 },
+      counts: { train: 33, val: binary?.total ?? 7, test: binary?.total ?? 7 },
       name: null,
       note: null,
       searchId,
@@ -491,6 +512,7 @@ export class FakeTraining {
     const r = this.rec(projectId);
     return {
       items: r.items.map((i) => {
+        const search = i.searchId ? r.searches.get(i.searchId)?.job : null;
         const v = this.metrics(i.id);
         const saved = this.savedValidation.get(i.id);
         const counts = saved
@@ -500,7 +522,11 @@ export class FakeTraining {
           id: i.id,
           displayName: this.nameOf(projectId, i.id),
           model: i.model,
-          speed: i.speed,
+          speed: !i.searchId
+            ? i.speed
+            : search?.automatic && !search.singleReason
+              ? ({ 1: 'fast', 2: 'normal', 4: 'precise' }[search.maxRuns] ?? null)
+              : null,
           createdAt: i.createdAt,
           splitDigest: i.splitDigest,
           warmStart: i.warmStart,
@@ -511,6 +537,7 @@ export class FakeTraining {
           searchId: i.searchId,
           // 후보 시험이 만든 모델은 검증 사진으로만 평가한 기록이다.
           validationOnly: i.searchId !== null || !!saved,
+          learningCheckFailed: this.scene.has('unchecked') && i.id === r.items[0]?.id,
           // 학습할 때 고정한 자료의 기록. 시작 화면 예시 모델은 legacy 장면에서 기록 없는 이전 모델이다.
           ...(this.legacy && this.seeded.has(i.id)
             ? { legacyModel: true, manifestDigest: null }
@@ -563,15 +590,16 @@ export class FakeTraining {
       return { device: 'cuda:0', status: 'not_estimated', memory: null };
     const batch = adv?.batchSize ?? 8;
     const size = adv?.inputSize ?? 224;
-    const estimatedBytes = 2 * GIB + batch * size * size * 7000;
-    const availableBytes = 24 * GIB;
+    // Two example server replies. The measured model table belongs to the engine.
+    const estimatedBytes = (batch >= 24 && size >= 320 ? 11 : 3) * GIB;
+    const availableBytes = 8 * GIB;
     const limitBytes = Math.floor((availableBytes * 4) / 5);
-    const fits = !(batch >= 24 && size >= 320) && estimatedBytes <= limitBytes;
+    const fits = estimatedBytes <= limitBytes;
     return {
       device: 'cuda:0',
       status: fits ? 'fits' : 'insufficient',
       memory: {
-        estimatedBytes: fits ? estimatedBytes : Math.max(estimatedBytes, limitBytes + GIB),
+        estimatedBytes,
         availableBytes,
         limitBytes,
         fits,
@@ -590,6 +618,15 @@ export class FakeTraining {
   private facts(id: string): ValidationFacts {
     const saved = this.savedValidation.get(id);
     if (saved) return saved;
+    const binary = this.binary.get(id);
+    if (binary)
+      return {
+        split: 'val',
+        total: binary.total,
+        defects: binary.defects,
+        missed: binary.misses,
+        overcalls: binary.overcalls,
+      };
     const v = this.metrics(id);
     return { split: 'val', total: 7, defects: 3, missed: v.missed ?? 0, overcalls: v.falseRejects };
   }
@@ -613,7 +650,8 @@ export class FakeTraining {
     if (!reader && !r.items.some((i) => i.id === modelId))
       throw new ApiError('not_found', '모델을 찾을 수 없습니다.');
     const candidate = reader ? null : this.facts(modelId);
-    const warning = designationWarning(candidate);
+    const filesChanged = r.active === modelId && this.filesChangedAt(projectId) !== null;
+    const warning = filesChanged ? 'model_files_changed' : designationWarning(candidate);
     const previous = r.history[r.history.length - 1]?.previousModelId ?? null;
     return {
       modelId,
@@ -621,14 +659,29 @@ export class FakeTraining {
       currentModelId: r.active,
       currentModelDisplayName: this.nameOf(projectId, r.active),
       rollback: r.active !== null && previous === modelId,
-      alreadyDesignated: r.active === modelId,
+      alreadyDesignated: r.active === modelId && !filesChanged,
       candidate,
+      candidateMisses: {
+        missed: candidate?.missed ?? 0,
+        misclassifiedDefects: candidate?.misclassifiedDefects ?? 0,
+        missedLocations: candidate?.missedLocations ?? 0,
+      },
       current: !reader && r.active && r.active !== modelId ? this.facts(r.active) : null,
       warning,
       reasonRequired: warning !== null,
+      ...(filesChanged ? { evaluationBeforeChange: true } : {}),
       fieldComparisonRequired: false,
       pretrainedRequired: pretrainingBlocks(r.items.find((i) => i.id === modelId)),
     };
+  }
+
+  /** files-changed 장면: 지정한 뒤에 운영 모델의 파일이 바뀐 때 */
+  filesChangedAt(projectId: string): string | null {
+    return this.scene.has('files-changed') &&
+      this.rec(projectId).active &&
+      !this.confirmedFiles.has(projectId)
+      ? '2026-12-01T05:10:00Z'
+      : null;
   }
 
   setActive(
@@ -647,8 +700,8 @@ export class FakeTraining {
     if (p.alreadyDesignated) throw new ApiError('already_designated', '이미 운영 모델입니다.');
     if (p.pretrainedRequired) throw new ApiError('pretrained_required', inspectionNeedsPretrained);
     const reason = (input.reason ?? '').trim() || null;
-    if (p.reasonRequired && !reason)
-      throw new ApiError('reason_required', '지정 사유를 적으십시오.');
+    if (p.reasonRequired && !reasonGiven(reason ?? ''))
+      throw new ApiError('reason_required', '지정 사유를 두 글자 이상 적으십시오.');
     r.history.push({
       id: `${projectId}-${r.history.length + 1}`,
       at: new Date().toISOString(),
@@ -662,6 +715,7 @@ export class FakeTraining {
       warning: p.warning,
     });
     r.active = modelId;
+    this.confirmedFiles.add(projectId);
     return modelId;
   }
 
@@ -695,9 +749,9 @@ export class FakeTraining {
   }
 
   /** 사용할 모델(지정한 모델, 없으면 가장 최근 학습)이 실험용 패치 모델인가 */
-  isPatch(projectId: string): boolean {
+  isPatch(projectId: string, requested?: string): boolean {
     const r = this.rec(projectId);
-    const id = r.active ?? r.items.find((i) => i.searchId === null)?.id ?? null;
+    const id = requested ?? r.active ?? r.items.find((i) => i.searchId === null)?.id ?? null;
     return Boolean(r.items.find((i) => i.id === id)?.model?.startsWith('patch_'));
   }
 
@@ -707,9 +761,9 @@ export class FakeTraining {
   }
 
   /** 사용할 모델이 회전 박스 모델인가 */
-  isOriented(projectId: string): boolean {
+  isOriented(projectId: string, requested?: string): boolean {
     const r = this.rec(projectId);
-    const id = r.active ?? r.items.find((i) => i.searchId === null)?.id ?? null;
+    const id = requested ?? r.active ?? r.items.find((i) => i.searchId === null)?.id ?? null;
     const model = r.items.find((i) => i.id === id)?.model;
     return model === 'oriented_yolox_tiny' || model === 'rfdetr_nano_obb';
   }
@@ -727,7 +781,7 @@ export class FakeTraining {
         friendlyMessage('invalid_training_option', message),
       );
     };
-    if ((adv.batchSize ?? 0) >= 24 && (adv.inputSize ?? 224) >= 320)
+    if (this.preflight(adv).status === 'insufficient')
       refuse('GPU 메모리 여유가 부족합니다. 배치 또는 입력 크기를 줄이세요.');
     if (adv.warmStart) {
       const prev = this.rec(projectId).items.find((i) => i.id === adv.warmStart);
@@ -975,12 +1029,13 @@ export class FakeTraining {
 
   private metrics(id: string): CandidateValidation {
     const h = hash(metricSeeds.get(id) ?? id);
+    const binary = this.binary.get(id);
     return {
       modelId: id,
       // 개수는 음수일 수 없다: 부호 없는 시프트(>>>)를 쓴다.
-      missed: h % 3,
-      falseRejects: (h >>> 3) % 4,
-      review: (h >>> 5) % 12,
+      missed: binary?.misses ?? h % 3,
+      falseRejects: binary?.overcalls ?? (h >>> 3) % 4,
+      review: binary?.reviewList.length ?? (h >>> 5) % 12,
       wrong: null,
       msPerPhoto: 2 + (h % 20),
       sizeBytes: 17_000_000 + (h % 30_000_000),
@@ -998,6 +1053,7 @@ export class FakeTraining {
         'different_split',
         '동일한 분할·이름표 기록으로 학습한 모델만 비교할 수 있습니다.',
       );
+    const total = this.binaryFor?.(projectId)?.total ?? 66;
     const labels = this.scene.has('labels');
     const samePhotos = labels || this.scene.has('same-photos');
     return {
@@ -1008,7 +1064,7 @@ export class FakeTraining {
       splitDigest: [...digests][0] as string,
       usedForSelection: false,
       usedForPassPolicy: false,
-      total: 66,
+      total,
       photoIdsHash: hash(
         [...ids]
           .map((id) => metricSeeds.get(id) ?? id)
@@ -1021,7 +1077,7 @@ export class FakeTraining {
       models: ids.map((id) => ({
         ...this.metrics(id),
         msPerPhoto: 3 + (hash(metricSeeds.get(id) ?? id) % 9),
-        total: 66,
+        total,
       })),
     };
   }

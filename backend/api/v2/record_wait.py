@@ -1,0 +1,230 @@
+"""SQLite wait limits of a GET. Writers and workers have no reading budget."""
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
+from itertools import count
+import logging
+import re
+import sqlite3
+import sys
+from threading import Lock
+from time import monotonic
+
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+
+READ_SECONDS = 5
+PROJECT_SECONDS = 1.5
+PAGE_SECONDS = 4.5
+_pragmas = count()
+HELD_SECONDS = 2   # a transaction that writes to the ledger for longer is named in the log (``Ledger``)
+_WRITES = re.compile(r"""\s*(begin\s+(immediate|exclusive)|((insert|replace)\s+(or\s+\w+\s+)?into|update(\s+or\s+\w+)?|delete\s+from
+    |create\s[\w\s]+?|drop\s[\w\s]+?|alter\s+table)\s+mes\.)""", re.IGNORECASE | re.VERBOSE)
+_recent = {}
+_lock = Lock()
+_current = ContextVar("record_wait", default=None)
+
+
+def busy(exc):
+    if not isinstance(exc, sqlite3.OperationalError):
+        return False
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is not None:
+        return code & 255 in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+    return any(word in str(exc).lower() for word in ("locked", "busy"))
+
+
+def first(db, sql, *args):
+    """A first read or ATTACH, before taking a snapshot. SQLite's backoff reaches 100 ms.
+    Between successive commits the file can be free for only a few ms. Keep the caller's
+    limit (especially zero), but give the reader a chance to enter those gaps."""
+    limit = db.execute("pragma busy_timeout").fetchone()[0]
+    if limit <= 5:
+        return db.execute(sql, *args)
+    end = monotonic() + limit / 1000
+    # SQLite applies this pragma on prepare. Reusing Python's cached statement would leave
+    # the old handler installed on the next read through the same connection.
+    attempt = next(_pragmas)
+    db.execute(f"pragma busy_timeout=5 /*{attempt}*/")
+    try:
+        while True:
+            try:
+                return db.execute(sql, *args)
+            except sqlite3.OperationalError as exc:
+                code = getattr(exc, "sqlite_errorcode", 0)
+                # Recovery can end while we wait. A stale snapshot needs a new transaction.
+                if code & 255 != sqlite3.SQLITE_BUSY or code == sqlite3.SQLITE_BUSY_SNAPSHOT or monotonic() >= end:
+                    raise
+    finally:
+        db.execute(f"pragma busy_timeout={limit} /*{attempt}*/")
+
+
+@contextmanager
+def reading(scope):
+    path = scope["path"].rstrip("/")
+    across = path in ("/api/v2/home", "/api/v2/projects") or (
+        path.endswith("/review") and Request(scope).query_params.get("includeOtherProjects", "").lower()
+        in ("true", "1", "on", "yes", "y", "t"))
+    page = _Reading()
+    token = _current.set((monotonic() + PAGE_SECONDS if across else None, {}, page))
+    try:
+        yield page
+    finally:
+        _current.reset(token)
+
+
+def background():
+    _current.set(None)
+
+
+def remember(directory, exc):
+    """On the next page try the real file immediately. Never cache a failure or an access decision."""
+    if _current.get() is not None and busy(exc):
+        now = monotonic()
+        with _lock:
+            for key in list(_recent):
+                if _recent[key] <= now:
+                    del _recent[key]
+            _recent[str(directory)] = now + 5
+
+
+def seconds(directory, usual):
+    budget = _current.get()
+    if budget is None:
+        return usual
+    end, projects, _ = budget
+    now, key = monotonic(), str(directory)
+    if end is None:
+        return min(usual, READ_SECONDS)
+    with _lock:
+        if _recent.get(key, 0) > now:
+            return 0
+    until = projects.setdefault(key, min(end, now + PROJECT_SECONDS))
+    return max(0, min(usual, until - now))
+
+
+def later(path):
+    """A GET could only give the cautious answer. Remember the first busy file, not the answers."""
+    budget = _current.get()
+    if budget and budget[2].file is None:
+        budget[2].file = path
+
+
+class _Reading:
+    file = None
+
+    def __init__(self):
+        self.until = monotonic() + READ_SECONDS
+
+    def _remaining(self):
+        return seconds(self.file.parent.parent.parent, max(0, self.until - monotonic()))
+
+    def _wait(self):
+        # The handler has returned. Its cursors, write reservations and inspection readers are gone.
+        try:
+            with closing(sqlite3.connect(self.file.resolve().as_uri() + "?mode=ro", uri=True,
+                                         timeout=self._remaining())) as db:
+                first(db, "select 1 from sqlite_master limit 1").fetchone()
+        except (sqlite3.Error, OSError):
+            self.until = 0   # one final reading, with the normal conservative answer if still unavailable
+
+    async def answer(self, app, scope, receive, send):
+        # Decide before sending even the headers. Never splice two readings of a page or restart a stream.
+        async def deliver(message):
+            nonlocal retry
+            if self.file and message["type"] == "http.response.start" and message["status"] == 200:
+                # A spooled inspection CSV has a length too. A download must be sent exactly once.
+                headers = {key.lower() for key, _ in message.get("headers", ())}
+                retry = b"content-length" in headers and b"content-disposition" not in headers and self._remaining() > 0
+            if not retry:
+                await send(message)
+
+        initial = dict(scope, state=dict(scope.get("state", {})))
+        while True:
+            retry = False
+            await app(scope, receive, deliver)
+            if not retry:
+                return
+            await run_in_threadpool(self._wait)
+            self.file = None
+            scope = dict(initial, state=initial["state"].copy())
+
+
+class Ledger(sqlite3.Connection):
+    """A connection that can write to the decision ledger (attached as ``mes``). Nobody else can store there while its
+    transaction is open: one that lasted longer than ``HELD_SECONDS`` leaves one line with the functions that began it and
+    its duration (R184). Neither the statement nor a value is named: they are text of records."""
+    began = None
+
+    def _run(self, call, sql, *given):
+        if self.began or not _WRITES.match(sql):
+            return call(sql, *given)
+        start = monotonic()
+        try:
+            return call(sql, *given)
+        finally:
+            if self.in_transaction:
+                now, frame, codes = monotonic(), sys._getframe(2), []
+                while frame and len(codes) < 12:
+                    codes.append(frame.f_code)
+                    frame = frame.f_back
+                # The wait for another writer lies before the return of ``begin immediate``. A transaction that begins with a
+                # change itself does not tell the two apart.
+                opened = _WRITES.match(sql).group(2)
+                self.began = now if opened else start, 0 if opened else now - start, codes
+
+    def _ended(self):
+        if self.began and not self.in_transaction:
+            (start, first, codes), self.began = self.began, None
+            if (held := monotonic() - start) > HELD_SECONDS and self._has_ledger():
+                logging.getLogger(__name__).warning(
+                    "The decision ledger was held for writing for %.1f s by %s%s", held, _origin(codes),
+                    f" (its first change took {first:.1f} s, the wait for another writer included)" if first > 1 else "")
+
+    def _has_ledger(self):
+        """An inspection's file is written alone as well (nothing is attached inside a transaction)."""
+        try:
+            return any(name == "mes" and path for _, name, path in super().execute("pragma database_list"))
+        except sqlite3.Error:
+            return False
+
+    def execute(self, sql, *given):
+        try:
+            return self._run(super().execute, sql, *given)
+        finally:
+            self._ended()
+
+    def executemany(self, sql, *given):
+        try:
+            return self._run(super().executemany, sql, *given)
+        finally:
+            self._ended()
+
+    def commit(self):
+        try:
+            super().commit()
+        finally:
+            self._ended()
+
+    def rollback(self):
+        try:
+            super().rollback()
+        finally:
+            self._ended()
+
+    def __exit__(self, *exc):
+        try:
+            return super().__exit__(*exc)
+        finally:
+            self._ended()
+
+    def close(self):
+        if self.began:   # what is open is taken back by it
+            self.rollback()
+        super().close()
+
+
+def _origin(codes):
+    """The function that began it and the two that called it, without the helpers of the language."""
+    own = [f"{code.co_filename.replace(chr(92), '/').rpartition('/')[2].removesuffix('.py')}.{code.co_name}" for code in codes
+           if "/backend/" in code.co_filename.replace(chr(92), "/")]
+    return " < ".join(own[:3]) or "a function outside the product"
