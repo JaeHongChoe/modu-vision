@@ -18,8 +18,9 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.assistant.catalogue import policy
+from backend.engine import training_files
 from backend.engine.getitune_detection import Detector
-from . import detection, photo_pages, prelabel_metrics as metrics, store
+from . import detection, model_manifests, photo_pages, prelabel_metrics as metrics, splits, store
 from .errors import ApiV2Error, not_found
 from .response_models import Extensible, JobResponse, PhotoResponse, PhotoBox, json_response
 
@@ -82,6 +83,8 @@ class PrelabelCalibrationResponse(Extensible):
     defectivePhotos: int | None = None
     minimumPhotos: int | None = None
     minimumDefectivePhotos: int | None = None
+    photosNeeded: int | None = None
+    """Reviewed photos the project needs in all for ``minimumPhotos`` validation photos at the shares in use."""
     calibratedAt: str | None = None
     excludedTrainDuplicates: int | None = None
 
@@ -195,8 +198,13 @@ def get_prelabel_calibration(project_id: str, model_id: str, request: Request):
     version = model_version(detector)
     with connection(project) as db:
         saved = read_calibration(db, model_id)
-    return saved if saved.get("modelVersion") == version else dict(
-        modelId=model_id, status="not_calibrated", budgets=[])
+    if saved.get("modelVersion") != version:
+        return dict(modelId=model_id, status="not_calibrated", budgets=[])
+    if saved["status"] == "insufficient_validation":
+        # The shares and the number of photos may have changed since the check.
+        saved = dict(saved, photosNeeded=splits.photos_for(
+            project["task"], store.read_state(project), "val", metrics.MIN_PHOTOS))
+    return saved
 
 
 def job_view(jid, entry):
@@ -306,17 +314,16 @@ def calibration_rows(project, detector):
     manifest = (detector.root / "getitune-input.json").read_bytes()
     training = set()
     validation = []
-    recipe = json.loads(manifest)
+    recipe = training_files.recipe(project["project_dir"], json.loads(manifest), ("train", "val"))
     snapshot_digests = recipe.get("snapshotDigests", {})
+    model_manifests.prove(project, detector.root.name, [(row[0], row[3], row[4]) for row in recipe["rows"]],
+                          snapshot_digests)
     for name, truth, split, pid, _ in recipe["rows"]:
-        if split not in ("train", "val"):
-            continue
         path = Path(name).resolve()
         if not path.is_relative_to(root):
             raise ValueError("검증 사진 경로를 확인하십시오.")
-        digest = store.sha256_file(path)
-        if snapshot_digests.get(name, digest) != digest:
-            raise ValueError("학습 시점의 사진이 바뀌었습니다.")
+        # The digest of the photo, also where the file is its masked copy.
+        digest = snapshot_digests.get(name) or store.sha256_file(path)
         if split == "train":
             training.add(digest)
         else:
@@ -463,14 +470,16 @@ def run(project, jid, detector):
             propose(project, jid, entry, detector)
     except Interrupted:
         pass
-    except Exception:
+    except Exception as exc:
         LOG.exception("Prelabel job %s failed", jid)
+        reason = (str(exc) if isinstance(exc, training_files.MissingPicture) else
+                  "검증 또는 사진 처리에 실패했습니다. 모델과 사진을 확인하십시오.")
         with store.project_lock(project), connection(project) as db:
             entry = store.job_entry(project, jid)
             if entry["last_state"] in ("failed", "stopped"):
                 return
             if not entry.get("cancelRequested"):
-                finish(db, jid, entry, "failed", "검증 또는 사진 처리에 실패했습니다. 모델과 사진을 확인하십시오.")
+                finish(db, jid, entry, "failed", reason)
                 return
     with store.project_lock(project), connection(project) as db:
         entry = store.job_entry(project, jid)
@@ -495,7 +504,7 @@ def recover(app):
             continue
         try:
             recover_project(dict(project_dir=str(directory)))
-        except (OSError, sqlite3.Error, ValueError, KeyError):
+        except Exception:   # whatever one project holds, the others start
             LOG.exception("Could not recover prelabel jobs for %s", directory)
 
 
@@ -699,7 +708,12 @@ def review_prelabel(project_id: str, photo_id: str, job_id: str, request: Reques
                 or batch is not history[0]):
             raise ApiV2Error(409, "prelabel_stale", "사진 또는 라벨이 바뀌었습니다. 사진을 다시 여십시오.")
         at = now()
+        before = dict(photo)
         label_id = apply_review(photo, batch, body, state.get("labels", []), username, at)
+        from .label_requests import refuse_missed_to_good, refuse_open
+        if body.revision != photo["revision"] or body.action == "confirm":
+            refuse_open(dict(state, photos={photo_id: before}), [photo_id], username)
+        refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo}, db)
         db.execute("UPDATE prelabel_batches SET body=? WHERE job=? AND photo=?",
                    (json.dumps(batch), job_id, photo_id))
         event = dict(actor=username, at=at, request=payload, labelId=label_id)
