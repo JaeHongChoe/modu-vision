@@ -19,9 +19,9 @@ from pydantic.json_schema import SkipJsonSchema
 from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
-from . import access, carried, decision_records, display_names, inspection, label_quality, label_requests, line_inference, line_originals, line_stops, moves, opinions, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
+from . import access, carried, decision_records, display_names, history_entries, inspection, label_quality, label_requests, line_inference, line_originals, line_stops, moves, opinions, pass_stops, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
 from . import live_copies, second_check_raise, seen_values, stored_values, unstarted, waiting_records
-from .decision_reasons import SAMPLE_UNREADABLE, reason_message
+from .decision_reasons import LINE_SAMPLE_UNREADABLE, SAMPLE_UNREADABLE, reason_message
 from .errors import ApiV2Error
 from .inspection_contract import SettlementState
 from .legacy_inputs import require_readable
@@ -238,7 +238,8 @@ _LINE_COLUMNS = f"""{line_inference.BASIS_SQL} AS basis,
          WHEN json_extract(body,'$.modelVerdict')='NG' THEN '불합격' ELSE '재검' END AS automatic,
     CASE WHEN json_extract(body,'$.lineSecondCheck.state')='pending'
          THEN coalesce(json_extract(body,'$.sourceDecisionChanged.reason'), {stored_values.reason_sql("initialReasons")})
-         WHEN json_extract(body,'$.verdict')='합격' THEN '{verdicts.LEGACY_HELD}'
+         WHEN json_extract(body,'$.verdict')='합격' THEN
+             CASE WHEN {history_entries.UNSUPPORTED_GOOD} THEN '{verdicts.LEGACY_HELD}' ELSE '{pass_stops.UNMATCHED}' END
          ELSE {stored_values.reason_sql()} END AS reason,
     json_object('prediction', json_extract(body,'$.prediction'), 'policy', json_object(
         'normalLabel', json_extract(body,'$.policy.normalLabel'),
@@ -253,7 +254,7 @@ _LINE_COLUMNS = f"""{line_inference.BASIS_SQL} AS basis,
     CASE WHEN json_extract(body,'$.source')='api' AND ({stored_values.reason_sql()}='{verdicts.SETTLEMENT_OPEN}'
               OR json_extract(body,'$.overrideHistory[#-1].event')='disagreement') THEN body END AS said"""
 # For the list of the line passes that were taken back (``carried.waiting``).
-LINE_WAITS = f"({line_inference.BASIS_SQL}) IS NOT NULL AND {waiting_records.LINE_ASKED}"
+LINE_WAITS = f"({line_inference.BASIS_SQL}) IS NOT NULL AND {waiting_records.line_asked()}"
 UNREADABLE_IN_FRONT = 20   # a summary passes over so many photos that cannot be read before it shows the next one unread
 UNREADABLE = "unreadable"  # ``basis`` of a record whose kept photo cannot be read: decided like ``part``
 
@@ -361,6 +362,8 @@ def _line_items(project, state, actor, observed_at, choose):
                           **({"photoUnreadable": True} if basis == UNREADABLE else {}),
                           **({"secondCheckOn": True} if review_claims.checking(state) else {}),
                           **({"lineSender": dict(id=sender, name=sender_name)} if sender else {}))
+        if reason == pass_stops.UNMATCHED:   # with a photo as well: the line was told a pass, and nothing else says why it is here
+            fields.update(reason=reason, reasonText=LINE_SAMPLE_UNREADABLE)
         if restored:
             fields.update(reason="restored_pass_held", reasonText="복원 뒤 합격을 보류했습니다. 부품과 판정 기록을 확인하십시오.")
         if damaged:

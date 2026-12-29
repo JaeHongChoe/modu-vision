@@ -8,12 +8,14 @@ import pytest
 from backend.api.v2 import decision_records, explanation_access, explanations, inspection, store
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, saved_result
+from backend.tests.photo_shown import look
 from backend.tests.test_crosscheck_verdict import decide, stand_in, terminal
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import undo
 from backend.tests.test_review_claude_explain_2026_12_22 import join
 from backend.tests.test_review_pace_2026_12_20 import act, second_item
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
-BOX = dict(x=4, y=4, w=20, h=14)
+BOX = dict(x=48, y=4, w=20, h=12)   # on the dark quarter of the upright picture: a red line shows there
 MARKS = ("/photos/1/image", "/photos/1/view/base.jpg", "/photos/1/view/0/0/0.jpg")
 SAID = ("prediction", "confidence", "defectScore", "boxes", "regions", "readings", "candidates", "heatmapUrl", "explanationUrl",
         "passHoldReason", "photoScore")
@@ -24,7 +26,8 @@ def sample(saved, stream="audit"):
     reason = "audit_sample" if stream == "audit" else "low_confidence"
     return dict(prediction=saved, confidence=.98, verdict="REVIEW", reason=reason, boxes=[dict(BOX, cls=saved, confidence=.98)],
                 regions=[dict(BOX, cls=saved)],
-                fieldAssignment=dict(stream=stream, wouldPass=True, photoScore=.98, rejected=False, reason=reason))
+                fieldAssignment=dict(key=json.dumps([JOB, 1]), config=dict(modelId=JOB), bundle="b", group=None, stream=stream,
+                                     excluded=False, wouldPass=True, photoScore=.98, rejected=False, reason=reason))
 
 
 @pytest.fixture
@@ -67,7 +70,7 @@ def says_nothing(person, run, evaluation):
     meta = person.get(evaluation).raise_for_status().json()
     assert (meta["available"], meta["reasonCode"], meta["reason"], meta["target"]) == (False, "blind_sample", REASON, None)
     refused = person.get(evaluation + "/map.png")
-    assert refused.status_code != 200 and person.get(evaluation + ".png").status_code == 422
+    assert (refused.status_code, refused.json()["message"]) == (422, REASON), refused.text
 
 
 def says_all(person, run, evaluation):
@@ -89,25 +92,24 @@ def test_nobody_gets_the_answer_before_the_photo_is_decided_and_everybody_after(
     assert answer["prediction"]
     for person in (owner, other):
         says_all(person, run, evaluation)
-    undone = other.request("DELETE", f"{run}/photos/1/decision", params=dict(revision=1))
-    if undone.is_success:
-        assert not undone.json().get("prediction")
-        says_nothing(owner, run, evaluation)
+    undone = undo(other, run, summary, 1).raise_for_status().json()
+    assert not undone.get("prediction")
+    for person in (owner, other):
+        says_nothing(person, run, evaluation)
 
 
 def test_the_first_word_of_two_decides_no_sample(drawn):
     owner, other, base, _, evaluation, _, send = drawn
     owner.put(base + "/review/settings", json=dict(secondCheckPercent=100, secondCheckBlind=True)).raise_for_status()
     run, summary = send()
-    answer = decide(owner, run, summary, 1, "NG", 0).raise_for_status().json()
-    if answer.get("secondCheck") != "waiting" and not answer.get("awaitingSecond"):
-        pytest.skip("a reject waits for nobody under this setting")
+    answer = decide(owner, run, summary, 1, "OK", 0).raise_for_status().json()
     assert not answer.get("prediction")
     for person in (owner, other):
         says_nothing(person, run, evaluation)
     item = second_item(other, base)
     act(other, base, item, "claim").raise_for_status()
-    act(other, base, item, "decide", verdict="NG", visibleMs=900, note="사진 전체 확인").raise_for_status()
+    look(other, run, 1)
+    act(other, base, item, "decide", verdict="OK", visibleMs=900, note="사진 전체 확인").raise_for_status()
     says_all(owner, run, evaluation)
 
 
@@ -123,8 +125,9 @@ def test_a_photo_outside_the_sample_is_shown_as_before_and_asks_nothing(drawn, m
     (dict(verdict="재검"), False), (dict(verdict="불합격", humanVerdict="NG"), True),
     (dict(verdict="재검", humanVerdict="OK", lineSecondCheck=dict(state="pending", first="admin")), False)])
 def test_a_sample_from_the_line_holds_the_map_of_its_picture(drawn, found, free):
-    owner, _, _, project, evaluation, path, _ = drawn
-    data = path.read_bytes()
+    owner, _, _, project, evaluation, _, _ = drawn
+    original, = (store.v2_dir(project) / "originals").glob("*/*")   # the frozen copy is another file: it stands upright
+    data = original.read_bytes()
     for picture in (dict(photoPixels=inspection.carry.pixel_identity(data)), dict(photoHash=hashlib.sha256(data).hexdigest())):
         body = dict(source="api", humanVerdict=None, fieldAssignment=dict(stream="audit", wouldPass=True), **picture) | found
         with decision_records.connection(store.v2_dir(project)) as db:

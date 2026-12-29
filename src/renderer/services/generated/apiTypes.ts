@@ -1960,7 +1960,7 @@ export type ExplanationResponse = {
   method?: "class_activation" | "patch_similarity" | "reciprocam" | null;
   target?: string | null;
   label: string;
-  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
+  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "blind_sample" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
   reason?: string | null;
   photoContent?: string | null;
   milliseconds?: number | null;

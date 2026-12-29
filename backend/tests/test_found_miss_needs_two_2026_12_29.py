@@ -2,7 +2,7 @@
 import pytest
 
 from backend.api.v2 import label_requests, later_results, routes, store, training_options
-from backend.tests.test_api_v2 import create
+from backend.tests.test_api_v2 import create, seen
 from backend.tests.test_crosscheck_verdict import project_of
 from backend.tests.test_evaluation_orientation_2026_12_22 import model_from_before, started
 from backend.tests.test_label_requests import REASON, act, ask, corrections, one
@@ -110,7 +110,7 @@ def test_a_photo_that_leaves_the_project_leaves_its_miss(found, way):
 
 def test_the_label_of_the_miss_becomes_the_good_one_only_with_the_number(found):
     owner, other, base, project, pid = found
-    refused = owner.patch(base, json=dict(normalLabel="NG"))
+    refused = owner.patch(base, headers=seen(owner, base), json=dict(normalLabel="NG"))
     assert refused.status_code == 409 and refused.json()["details"]["unsettledMisses"] == 1, refused.text
 
 

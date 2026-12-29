@@ -195,6 +195,8 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
             continue
         if verdicts.passed_unproven(item):
             continue  # nothing proves that the photo shows the part the person passed
+        if decision_records.good_without_sample(item):
+            continue  # no further decision could end the conflict, and a good left out loosens no cut-off
         if item.get("sorting") or assignment.get("excluded") or not isinstance(prediction, str) or type(score) not in (int, float):
             continue
         if not 0 <= score <= 1:

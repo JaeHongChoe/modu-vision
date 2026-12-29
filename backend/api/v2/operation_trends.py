@@ -184,8 +184,10 @@ def _fill_lookup(db):
                 left join mes.decisions d on d.id=l.id left join mes.trend_facts f on f.id=l.id
                 where l.dirty=1 order by l.id limit ?""", (size,)).fetchall()
         for identifier, body, trial, final, human, q, *_ in rows:
-            _lookup(db, identifier, decision_records.record_recovery.readable(body),
-                    dict(trial=trial, final=final, human=human, q=q), mark=not chunk)
+            item, facts = decision_records.record_recovery.readable(body), dict(trial=trial, final=final, human=human, q=q)
+            _lookup(db, identifier, item, facts, mark=not chunk)
+            if trial is not None and isinstance(item, dict) and item.get("source") == "api":
+                _index_line_review(db, identifier, facts, "api", item)
         if len(rows) < size:
             break
     done = ready and not _dirty_lookup(db)
@@ -381,11 +383,14 @@ def _row(values):
     return dict(zip(COLUMNS, values))
 
 
-def _index_line_review(db, identifier, row, source):
-    """An unreadable record might be a line request. Never count it as resolved."""
+def _index_line_review(db, identifier, row, source, item=None):
+    """The line records that wait for a person, for the number of the overview: ``waiting_records.line_asked``, and the re-checks
+    nobody has decided that no page can offer. An unreadable record might be a line request. Never count it as resolved."""
     if row is None:
         db.execute("insert or replace into mes.trend_line_reviews values(?, 1)", (identifier,))
-    elif source == "api" and not row["trial"] and row["final"] == "R":
+    elif source == "api" and not row["trial"] and row["final"] in ("R", "P") and (
+            row["final"] == "R" and (item.get("humanVerdict") != "OK" or stored_values.marks(stored_values.record(item)))
+            or waiting_records.asks(db, item)):
         db.execute("insert or replace into mes.trend_line_reviews values(?, 0)", (identifier,))
     else:
         db.execute("delete from mes.trend_line_reviews where id=?", (identifier,))
@@ -424,7 +429,7 @@ def _reconcile(db, identifier, item, *, keep_first=False):
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         row = None
     source = item["source"] if row else None
-    _index_line_review(db, identifier, row, source)
+    _index_line_review(db, identifier, row, source, item)
     _index_run_review(db, identifier, row, source)
     if keep_first or lookup_ready(db):
         _lookup(db, identifier, item, row)
@@ -457,9 +462,10 @@ FILL_REVISION = 8
 # - ``trend_lookup``: pass_held on a line (PASS_CONDITIONS, verdicts.line or stored_values.record; 4: a word of nobody behind
 #   an undo of the earlier form) and the photo's digest;
 # - ``sheet_choices`` (since 2): the fields used by evaluation_records.index_choice;
-# - ``trend_waiting`` (since 3): a condition of ``waiting_records``.
+# - ``trend_waiting`` (since 3): a condition of ``waiting_records`` (5: a line pass whose sample assignment says nothing waits,
+#   and a re-check that a person passed is no longer among the waiting ones of ``trend_line_reviews``).
 # Revision 2 came with the partial index ``reviewed_photo_page`` too. SQLite keeps that one itself: it needs no fill.
-LOOKUP_REVISION = 4
+LOOKUP_REVISION = 5
 # A line decision waits while a chunk holds the ledger, and the line gets its answer within a second.
 FILL_CHUNK = 2000
 FILL_STEP = 100

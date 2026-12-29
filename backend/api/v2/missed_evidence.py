@@ -341,7 +341,13 @@ def _row(db, project, meta, model_id, fact):
                 body=dict(cutoff=fact["cutoff"], manifestDigest=fact["manifest"], regions=fact["regions"],
                           good=fact["good"], renames=truth["renames"],
                           # When a person last said what this picture shows. A later agreement outweighs it.
-                          truthAt=max(photo.get("reviewedAt") or 0, photo.get("added_at") or 0)))
+                          truthAt=_said_at(photo)))
+
+
+def _said_at(photo):
+    """When a person last said what this picture shows. An earlier version or a copy may hold a text there: that is no
+    time, and no save may stop at it."""
+    return max(at if type(at) in (int, float) else 0 for at in (photo.get("reviewedAt"), photo.get("added_at")))
 
 
 def _append(db, row):
@@ -654,7 +660,7 @@ def keep_found(project, state, photos, found):
             source=f"label:{photo.get('revision', 0)}", truth=truth, at=time.time(),
             body=dict(cutoff=None, manifestDigest=None, regions=None, renames=renames,
                       good=["good"] if project["task"] == "anomaly" else names,
-                      truthAt=max(photo.get("reviewedAt") or 0, photo.get("added_at") or 0))))
+                      truthAt=_said_at(photo))))
 
 
 def settle(db, state):

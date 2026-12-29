@@ -27,11 +27,32 @@ COLUMNS = "id,kind,at,basis,person,digest,revision,said,said_at,photo,differs"
 
 LINE_SECOND = "json_extract(body,'$.lineSecondCheck.state')='pending'"
 FIRST_PERSON = f"CASE WHEN {LINE_SECOND} THEN json_extract(body,'$.lineSecondCheck.first') END"
-# The line records that wait for a person: a stored re-check, and a stored pass whose own history does not support the good
-# it rests on. Every page shows that one as a re-check (``decision_records.pass_held``). Not a re-check that a person has
-# passed: it stays one because nothing proves its photo (``verdicts.line``), and there is nothing left to decide.
-LINE_ASKED = f"""(json_extract(body,'$.verdict')='재검' AND json_extract(body,'$.humanVerdict') IS NOT 'OK'
-    OR json_extract(body,'$.verdict')='합격' AND {history_entries.UNSUPPORTED_GOOD})"""
+# A person's good that was given knowing that the sample assignment of the line record says nothing, on a part whose photo was
+# not kept (``carried.store_line`` leaves the assignment there only then): the twin of ``decision_records.good_without_sample``.
+# The record is a re-check for good and waits for nobody. An undo is a new last entry, so the record waits again.
+GOOD_WITHOUT_SAMPLE = """coalesce(json_extract(body,'$.humanVerdict')='OK'
+    AND json_type(body,'$.overrideHistory[#-1].act.sampleUnreadable')='true',0)"""
+
+
+@lru_cache(None)
+def line_asked():
+    """THE ONE ANSWER to "does this line record wait for a person", for the review list and every number of what waits. It is
+    another question than "is it a re-check". It waits: a stored re-check, and a stored pass that every page shows as one
+    (``pass_stops``) because its history does not support the good it rests on or its sample assignment says nothing. Not a
+    re-check that a person has passed: it stays one because nothing proves its photo (``verdicts.line``), or because the rest
+    of the record cannot be read (``GOOD_WITHOUT_SAMPLE``), and there is nothing left to decide."""
+    from .field_evidence import ODD_ASSIGNMENT   # it imports the project's rules, which import this module
+
+    return f"""(json_extract(body,'$.verdict')='재검' AND json_extract(body,'$.humanVerdict') IS NOT 'OK'
+    OR json_extract(body,'$.verdict')='합격' AND ({history_entries.UNSUPPORTED_GOOD}
+        OR {ODD_ASSIGNMENT} AND NOT {GOOD_WITHOUT_SAMPLE}))"""
+
+
+def asks(db, item):
+    """``line_asked`` of one record at hand."""
+    return bool(db.execute(f"select {line_asked()} from (select ? as body)", (json.dumps(item),)).fetchone()[0])
+
+
 # Only the candidates that a write or the filling has indexed already are read again by Python.
 LINE_DAMAGED = """CASE WHEN EXISTS (SELECT 1 FROM mes.trend_line_reviews WHERE trend_line_reviews.id=decisions.id)
     THEN stored_bad(cast(body as blob)) ELSE 0 END"""
@@ -59,7 +80,7 @@ def line_columns():
     """``(basis, waits)`` of a line record in SQL. ``waits`` leaves out what only ``restored_records`` knows."""
     from .line_inference import BASIS_SQL   # it imports the ledger, which imports this module
 
-    return BASIS_SQL, f"({BASIS_SQL}) IS NOT NULL AND ({LINE_ASKED} OR {LINE_DAMAGED})"
+    return BASIS_SQL, f"({BASIS_SQL}) IS NOT NULL AND ({line_asked()} OR {LINE_DAMAGED})"
 
 
 def register(db):

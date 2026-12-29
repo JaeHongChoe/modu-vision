@@ -1127,6 +1127,17 @@ def sample_unreadable(row):
             and not rejected_unread(row))
 
 
+def good_without_sample(row):
+    """Did a person say good on this line record knowing that its sample assignment says nothing, with no photo kept that the
+    good could rest on? It is their stored opinion and never a pass, and the record waits for nobody
+    (``waiting_records.GOOD_WITHOUT_SAMPLE``, the same for a query). A reject and their own undo stay possible."""
+    history = row.get("overrideHistory")
+    last = history[-1] if isinstance(history, list) and history else None
+    act = last.get("act") if isinstance(last, dict) else None
+    return (row.get("source") == "api" and row.get("humanVerdict") == "OK" and sample_unreadable(row)
+            and isinstance(act, dict) and act.get("sampleUnreadable") is True)
+
+
 # The same for a query over ``mes.decisions``: the same function for the history, and the twin of ``complete`` for the sample.
 ILLEGIBLE = f"""({history_entries.UNREAD}
     or json_extract(body,'$.humanVerdict') is not 'NG' and {field_evidence.ODD_ASSIGNMENT})"""
@@ -1661,10 +1672,14 @@ def _sample_shown(row, assignment):
         row["fieldAssignment"] = None
 
 
-def _held_now(row, stop):
-    """A shown record with its current verdict: re-check and the reason of ``stop``, when there is one."""
+def _held_now(row, stop, good=False):
+    """A shown record with its current verdict: re-check and the reason of ``stop``, when there is one. ``good``: nobody is
+    asked any more (``good_without_sample``), and the page says so."""
     from . import pass_stops
+    from .decision_reasons import GOOD_WITHOUT_SAMPLE
 
+    if stop and good and stop["code"] == pass_stops.UNMATCHED:
+        stop = dict(stop, message=GOOD_WITHOUT_SAMPLE)
     if stop:
         pass_stops.put(row, stop)
         row.update({"reasons": [stop["code"]], pass_stops.FIELD: stop})
@@ -1686,8 +1701,9 @@ def stands_now(project, state, db, record):
 
     stop = pass_stops.shown(pass_stops.Stops(project, state, db).reason(record), record.get("fieldAssignment"))
     row = stored_values.record(record)
+    good = good_without_sample(row)
     _sample_shown(row, field_evidence.assigned(row))
-    return _held_now(row, stop)
+    return _held_now(row, stop, good)
 
 
 def decision_answer(request, project, read, limit, format, *, shown=None):
@@ -1772,8 +1788,9 @@ def decision_response(request, project, rows, limit, format, moment=None):
         assignment = field_evidence.assigned(row)
         if undecided_sample(row):
             hide_pending_prediction(row)
+        good = good_without_sample(row)
         _sample_shown(row, assignment)
-        _held_now(row, stops.get(row["decisionId"]) if row.get("verdict") == "합격" else None)
+        _held_now(row, stops.get(row["decisionId"]) if row.get("verdict") == "합격" else None, good)
         model_id = row.get("modelId")  # a record of an earlier version may have none, and empty fields are dropped above
         if row.get("modelDisplayName"):
             row["modelDisplayName"] = saved_model_name(row["modelDisplayName"], row.get("modelVersion"), zone)
