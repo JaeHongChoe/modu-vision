@@ -19,6 +19,7 @@ from . import (decision_records, evaluation_newness, evaluation_records as recor
 from .errors import ApiV2Error
 
 
+CATCH_UP_SECONDS = 60
 STOP = "자동 합격 보류 상태가 바뀌었습니다."
 
 
@@ -97,16 +98,23 @@ class Snapshot:
             pragma journal_mode=off;
             pragma temp_store=file;
             pragma cache_size=-4096;
-            create table refs(id text primary key, run text, file text, pixels text, name text, parts blob, answer blob);
+            create table refs(id text primary key, run text, file text, pixels text, name text, parts blob, answer blob,
+                              human integer);
             create table chosen(tag blob primary key) without rowid;
             create table caught(tag text primary key) without rowid;
             create table suppressed(id text primary key) without rowid;
             create table uncertain(file text, pixels text, problem text);
             create table dirty(id text primary key, direct integer) without rowid;
             create table touched(id text primary key) without rowid;
+            create table expanded(kind text, value text, primary key(kind,value)) without rowid;
         """)
         self.saving = False
         self.tail = None
+
+    def disk_bytes(self):
+        pages, = self.index.execute("pragma page_count").fetchone()
+        size, = self.index.execute("pragma page_size").fetchone()
+        return pages * size
 
     def page(self, state, db):
         if self.stops is None or self.saving:
@@ -139,7 +147,7 @@ class Snapshot:
             self._check_row(did, kind, item, keys, parts, answer)
             return
         packed = sheet_workspace.packed(item) if kind == "row" else item
-        ref = (did, *keys, marshal.dumps(parts), answer)
+        ref = (did, *keys, marshal.dumps(parts), answer, bool(record.get("humanVerdict") or item.get("history")))
         row = (did, at, kind, marshal.dumps(packed))
         if self.tail is not None:
             self.tail.append((ref, row))
@@ -149,7 +157,7 @@ class Snapshot:
             self._put(ref, row)
 
     def _put(self, ref, row):
-        self.index.execute("insert or replace into refs values(?,?,?,?,?,?,?)", ref)
+        self.index.execute("insert or replace into refs values(?,?,?,?,?,?,?,?)", ref)
         self.work.execute("insert or replace into projection values(?,?,?,?)", row)
 
     def _remove(self, ids):
@@ -167,6 +175,7 @@ class Snapshot:
         from . import evaluation_sheets as sheets
         self.work = work.db
         self.work.execute("create table projection(id text primary key, at text, kind text, body blob)")
+        records.track_sheet_inputs(db)
         self.seq = records.sheet_revision(db)
         self.stops = pass_stops.Stops(self.project, state, db)
         sheets.read_records(db, self.project, state, self.model, None, None, self.criterion, self.put, progress, self)
@@ -175,13 +184,17 @@ class Snapshot:
             self.index.execute(f"create index by_{col} on refs({col}) where {col} is not null")
         db.execute("attach database ? as sheet_catalog", (str(store.v2_dir(self.project) / "catalog.sqlite"),))
         timeout, = db.execute("pragma busy_timeout").fetchone()
+        self.until = time.monotonic() + CATCH_UP_SECONDS
         while True:
+            self._budget()
             current = store.snapshot_state(self.project)
             self._replay(db, current, self.seq, self.deleted, self.answers)
+            self._budget()
             # Do not wait for a gap between arrivals. Stage the last few
             # records at one snapshot and publish them only after rollback.
             self.index.execute("delete from dirty")
             self.index.execute("delete from touched")
+            self.index.execute("delete from expanded")
             db.execute("pragma busy_timeout=30")
             self.tail = tail = []
             self.deadline = time.monotonic() + .16
@@ -219,8 +232,17 @@ class Snapshot:
         self.work = None
         return moment, tuple(Rows(work.db, kind) for kind in ("row", "link", "unread"))
 
+    def _budget(self):
+        if not self.saving and time.monotonic() >= self.until:
+            changed("검사 기록의 변경이 계속되어 집계를 마치지 못했습니다. 변경이 줄어들면")
+
     def _touch(self, column, value):
         if value:
+            self._budget()
+            if self.tail is not None and time.monotonic() > self.deadline:
+                raise _MoreChanges
+            if not self.index.execute("insert or ignore into expanded values(?,?)", (column, value)).rowcount:
+                return
             limit = " limit 17" if self.tail is not None else ""
             self.index.execute(f"insert or ignore into dirty select id,0 from refs where {column}=?{limit}", (value,))
 
@@ -231,6 +253,7 @@ class Snapshot:
     def _replay(self, db, state, after, deleted, answers):
         idx = self.index
         idx.execute("delete from dirty")
+        idx.execute("delete from expanded")
         idx.execute("delete from touched")
         idx.execute("delete from caught")
         idx.execute("delete from uncertain")
@@ -238,6 +261,7 @@ class Snapshot:
         if end < after:
             changed("검사 기록을 복원했습니다.")
         while after < end:
+            self._budget()
             batch = db.execute("""select seq,id,pixels,name,run from mes.sheet_changes
                                 where seq>? and seq<=? order by seq limit 500""", (after, end)).fetchall()
             if not batch or batch[0][0] != after + 1:
@@ -252,34 +276,36 @@ class Snapshot:
                            (inspection.deleted_run_ids(state), _answers(state)))
         for run in removed ^ deleted:
             idx.execute("insert or replace into dirty select id,1 from refs where run=?", (run,))
+            pid = None
+            while True:
+                condition = " and pid>?" if pid is not None else ""
+                batch = db.execute(f"select pid,pixels,name from mes.photo_decisions where run=?{condition} order by pid limit 250",
+                                   (run, pid) if pid is not None else (run,)).fetchall()
+                for pid, pixels, name in batch:
+                    self._touch("pixels", pixels)
+                    self._touch("name", name)
+                if len(batch) < 250:
+                    break
         for did in (() if latest is answers else answers.keys() | latest.keys()):
             if answers.get(did) != latest.get(did):
-                self._direct(did.rsplit("/", 1)[0])
-        # Include the previous and current identities. A replacement can move
-        # from one picture to another, or move backwards across the scan cursor.
-        idx.execute("insert into touched select id from dirty where direct")
-        for ids in batched((row[0] for row in idx.execute("select id from touched")), 250):
-            for did in ids:
-                old = idx.execute("select file,pixels,name from refs where id=?", (did,)).fetchone()
-                if old:
-                    for col, key in zip(("file", "pixels", "name"), old):
-                        self._touch(col, key)
-            shown = []
-            for body, in db.execute("select body from mes.decisions where id in (select value from json_each(?))",
-                                    (json.dumps(ids),)).fetchall():
-                row = records.record_recovery.readable(body) or {}
-                if self.saving and isinstance(row.get("photoHash"), str):
-                    shown.append(row["photoHash"])
-                for field, col in (("photoHash", "file"), ("pixels", "pixels"), ("photoPixels", "pixels"), ("name", "name")):
-                    if isinstance(row.get(field), str):
-                        self._touch(col, row[field])
-            if shown:
-                for _, pixels in evaluation_newness.sheet_pixels(self.project, shown)[0].values():
+                record = did.rsplit("/", 1)[0]
+                self._direct(record)
+                run, _, pid = record.rpartition("-")
+                for pixels, name in db.execute("select pixels,name from mes.photo_decisions where run=? and pid=?",
+                                               (run, pid)).fetchall():
                     self._touch("pixels", pixels)
+                    self._touch("name", name)
+        # Only an inspection decision can speak against a file name.
+        # The journal names it and both the old and new picture of each
+        # standing objection. A camera can reuse both on every upload.
+        idx.execute("insert into touched select id from dirty where direct")
+        if self.saving:
+            self._check_neighbours(db)
         if self.tail is not None and (time.monotonic() > self.deadline or
                                       idx.execute("select 1 from dirty limit 1 offset 16").fetchone()):
             raise _MoreChanges
         for ids in batched((row[0] for row in idx.execute("select id from dirty")), 250):
+            self._budget()
             if self.saving:
                 files = (records.record_recovery.readable(body) or {} for body, in db.execute(
                     "select body from mes.decisions where id in (select value from json_each(?))", (json.dumps(ids),)))
@@ -296,6 +322,34 @@ class Snapshot:
         elif self.tail is None:
             self.seq, self.deleted, self.answers = end, removed, latest
         return end
+
+    def _check_neighbours(self, db):
+        # A person's answer can also remove or supply a catch under the
+        # present criterion. Include both picture identities, never the
+        # camera's filename, when checking the frozen evidence.
+        idx = self.index
+        for ids in batched((row[0] for row in idx.execute("select id from touched")), 250):
+            files = set()
+            for file, pixels in idx.execute("select file,pixels from refs where human and id in (select value from json_each(?))",
+                                            (json.dumps(ids),)):
+                self._touch("pixels", pixels)
+                if file:
+                    files.add(file)
+            for body, in db.execute("select body from mes.decisions where id in (select value from json_each(?))",
+                                    (json.dumps(ids),)).fetchall():
+                row = records.record_recovery.readable(body) or {}
+                if not (row.get("humanVerdict") or row.get("overrideHistory")):
+                    continue
+                if isinstance(row.get("photoHash"), str):
+                    files.add(row["photoHash"])
+                for key in ("pixels", "photoPixels"):
+                    if isinstance(row.get(key), str):
+                        self._touch("pixels", row[key])
+            for file in files:
+                self._touch("file", file)
+            if files:
+                for _, pixels in evaluation_newness.sheet_pixels(self.project, files)[0].values():
+                    self._touch("pixels", pixels)
 
     def tags(self, did, keys, parts):
         return (("id", did), ("file", keys[1]), ("pixels", keys[2]), *parts)

@@ -29,13 +29,17 @@ def track_sheet_inputs(db):
     A null key marks a shared question (for instance the model stop), compared by answer.
     Delivery receipts and derived lookup indexes are deliberately absent.
     """
+    if db.execute("select 1 from mes.sqlite_master where name='sheet_changed_decisions_insert'").fetchone():
+        return
     keys = {
         "decisions": "{r}.id,null,null,null",
         "photo_decisions": "{r}.run||'-'||{r}.pid,{r}.pixels,{r}.name,null",
-        "photo_disputes": "{r}.run||'-'||{r}.pid,null,null,null",
-        "photo_copies": "{r}.run||'-'||{r}.pid,{r}.pixels,null,null",
-        "line_words": "{r}.id,{r}.pixels,null,null",
-        "line_copies": "{r}.id,{r}.pixels,null,null",
+        "photo_disputes": ("{r}.run||'-'||{r}.pid,"
+                           "(select pixels from photo_decisions where run={r}.run and pid={r}.pid),"
+                           "(select name from photo_decisions where run={r}.run and pid={r}.pid),null"),
+        "photo_copies": "{r}.run||'-'||{r}.pid,null,null,null",
+        "line_words": "{r}.id,case when {r}.word is not null then {r}.pixels end,null,null",
+        "line_copies": "{r}.id,null,null,null",
         "deleted_words": "{r}.run||'-'||{r}.pid,{r}.pixels,null,null",
         "carry_pending": "{r}.run||'-'||{r}.pid,null,null,null",
         "unread_runs": "null,null,null,{r}.run",
@@ -45,19 +49,17 @@ def track_sheet_inputs(db):
         "field_checks": "{r}.check_id,null,null,null",
         "restored_records": "{r}.id,null,null,null",
     }
-    db.execute("create table if not exists mes.sheet_changes(seq integer primary key, id text, pixels text, name text, run text)")
-    old = db.execute("select 1 from mes.sqlite_master where name='sheet_revision'").fetchone()
-    for table, fields in keys.items():
-        for event, images in (("insert", ("new",)), ("update", ("old", "new")), ("delete", ("old",))):
-            if old:
-                db.execute(f"drop trigger if exists mes.sheet_revision_{table}_{event}")
-            steps = "".join(f"""
-                insert into sheet_changes(id,pixels,name,run) values({fields.format(r=image)});
-                delete from sheet_changes where seq=last_insert_rowid()-{CHANGE_LIMIT};""" for image in images)
-            db.execute(f"""create trigger if not exists mes.sheet_changed_{table}_{event} after {event} on {table}
-                begin {steps} end""")
-    if old:
-        db.execute("drop table mes.sheet_revision")
+    # Publish the entire trigger set atomically, before pinning the first
+    # cursor. No migration of the existing lookup rows is needed.
+    with db:
+        db.execute("begin immediate")
+        for table, fields in keys.items():
+            for event, images in (("insert", ("new",)), ("update", ("old", "new")), ("delete", ("old",))):
+                steps = "".join(f"""
+                    insert into sheet_changes(id,pixels,name,run) values({fields.format(r=image)});
+                    delete from sheet_changes where seq=last_insert_rowid()-{CHANGE_LIMIT};""" for image in images)
+                db.execute(f"""create trigger if not exists mes.sheet_changed_{table}_{event} after {event} on {table}
+                    begin {steps} end""")
 
 
 def sheet_revision(db):
@@ -150,7 +152,9 @@ def read_records(db, project, state, model, links=None, unread=None, criterion=N
     many = sink is not None and any(
         db.execute(f"select 1 from mes.{table} limit 1 offset 4096").fetchone()
         for table in ("line_words", "photo_decisions", "deleted_words"))
-    possible = None if many or identifiers is not None else carried.objection_candidates(db, state)
+    # A future objection can target the indexed pixels of an older line
+    # record which never stored them in its body. Capture that identity too.
+    possible = None if many or capture is not None else carried.objection_candidates(db, state)
     regions = regions_of(db)
     stops, modes, directory, rows = pass_stops.Stops(project, state, db), {}, store.v2_dir(project), []
     policy = stored_values.repeated_policies()

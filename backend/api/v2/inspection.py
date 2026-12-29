@@ -642,13 +642,13 @@ def live_copy_label(item, facts, recipe, limit):
     return label
 
 
-def watch_copy_label(root, db, pid, limit, *, recipe, project, asker=None):
+def watch_copy_label(root, db, pid, limit, *, recipe, project, asker=None, snapshot=None):
     """The folder a live copy of a photo belongs in, from its verdict as it stands now. ``asker``: gets what the answer rests
-    on, as ``asker.rests`` (``pass_stops.Stops.rests``)."""
+    on, as ``asker.rests`` (``pass_stops.Stops.rests``). ``snapshot``: ``copy_verdict.Moment``."""
     item = values(db.execute("select * from photos where id=?", (pid,)).fetchone())
     facts = carry.read(db, pid) or {}
     item = stored_values.apply_photo(checked_result(item, facts), recipe)
-    now = copy_verdict.moment(db, project, root.name, recipe, ledger=db, photo_ids=[pid])
+    now = copy_verdict.moment(db, project, root.name, recipe, ledger=db, photo_ids=[pid], snapshot=snapshot)
     label = copy_verdict.copy_verdict(live_copy_label(item, facts, recipe, limit), item, facts, now)[0]
     if asker is not None and now.stops is not None:
         asker.rests = now.stops.rests()
@@ -1716,7 +1716,9 @@ def pass_hold(facts):
     A held pass criterion names the photo a held pass candidate. The region is the reason only when it alone holds."""
     if facts and facts.get("automaticPassSuspended") is False:
         return None
-    region_only = facts and facts.get("regionHeld") and (facts.get("passCriterion") or {}).get("rule") != "held"
+    criterion = (facts or {}).get("passCriterion") or {}
+    region_only = facts and facts.get("regionHeld") and (
+        criterion.get("rule") != "held" or designation.held_reason(criterion) == inspection_region.CHANGED_REASON)
     return inspection_region.CHANGED_REASON if region_only else "pass_candidate_held"
 
 
@@ -2315,6 +2317,8 @@ def policy_view(project, model_id, state):
     criterion = designation.model_criterion(project, current_state, model_id, designation.stored_pass_facts(project, state, model_id))
     if "fieldConfig" in field_policy:
         field_policy["fieldConfig"]["storedPassFacts"] = criterion["facts"]
+        if criterion.get("regionHold"):
+            field_policy["fieldConfig"]["storedPassRegion"] = True   # without counts because of the region alone
     from .verdict import NO_CUTOFF_FAMILY
     if (facts or {}).get("reason") in NO_CUTOFF_FAMILY:
         # What a held pass candidate of this run is told (decision_reasons), and the first page of its report.
@@ -4392,6 +4396,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
     before anything is visible (``live_copies.may_appear``)."""
     inspection_counts.ensure(root)
     region_held = 0   # copies that the inspection region alone keeps out of the pass folder
+    restored_held = 0   # ... and those that wait for a person after a restore
     stage = "." + uuid.uuid4().hex
     copied = {}
     written, folders = [], {}
@@ -4427,6 +4432,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
                 files.append((pid, file_name, name, label))
                 copied[label] = copied.get(label, 0) + 1
                 region_held += reason in inspection_region.STOPS
+                restored_held += reason == restored_passes.HELD
             if not copied:
                 raise ApiV2Error(409, "copy_originals_missing",
                                  "검사에 저장된 원본 사진이 없어 복사하지 못했습니다. 입력 폴더와 검사 기록을 확인하십시오.")
@@ -4498,4 +4504,4 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
         raise
     if listed:
         live_copies.settle(project)
-    return dict(folder=folder, snapshot=snapshot, copied=copied, regionHeld=region_held)
+    return dict(folder=folder, snapshot=snapshot, copied=copied, regionHeld=region_held, restoredHeld=restored_held)

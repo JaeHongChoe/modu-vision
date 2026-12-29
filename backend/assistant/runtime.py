@@ -1274,6 +1274,8 @@ class Runtime:
                 result["runId"] = run_id
                 result["processed"] = operation["inspection"]["processed"]
                 result["copiedCount"] = sum(raw["copied"].values())
+                if raw.get("restoredHeld"):   # copied as re-checks: they wait for a person after a restore
+                    result["restoredHeld"] = raw["restoredHeld"]
             if name == "confirm_line":
                 result["undone"] = body["verdict"] is None
             elif name in decision_preview.DECISIONS or name == "inspection_results":

@@ -779,7 +779,7 @@ REASONS = {
     **dict.fromkeys((
         BASIS_UNKNOWN, UNMATCHED, stored_values.UNREADABLE, NOT_CARRIED, verdicts.CONFLICT, verdicts.DELETED_REJECT, "changed_evidence", "source_decision_changed",
         "source_decision_waiting", "decision_undone", "first_answer_unknown", "legacy_history", "record_damaged", "settlement_open",
-        "region_defect", "unverified_source", "operator_decision", "duplicate_content", "sorted_by_model", "no_verdict",
+        "region_defect", "unverified_source", "restored_pass_held", "operator_decision", "duplicate_content", "sorted_by_model", "no_verdict",
         # Said while the photo is judged, or written into its record by an upgrade: such a photo was no pass from then on.
         field_evidence.CHECK_RUNNING, "field_confirmation", "inherited_review", "reject_suspended", "reject_sample", "audit_sample", "trial_run",
         "anomaly_review_band",

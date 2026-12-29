@@ -252,6 +252,10 @@ export const record = {
   thresholdFrozen: (training: string, current: string) =>
     `저장된 평가 결과는 학습 당시 기준 ${training}로 계산했습니다. 현재 기준 ${current}는 새 판정과 검사에 씁니다.`,
 
+  /** 영역 분할: 저장된 평가를 지금 기준에서 다시 센다 */
+  countedAgain: (training: string, current: string) =>
+    `저장된 평가는 학습 당시 기준 ${training}로 계산했습니다. 이 화면의 수치는 현재 기준 ${current}에서 다시 계산한 결과입니다.`,
+
   /* 모델 비교의 상태: 한 문장씩 */
   compare: {
     sameManifest: '같은 사진·이름표·설정으로 학습한 모델들입니다.',

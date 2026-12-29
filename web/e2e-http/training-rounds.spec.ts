@@ -85,6 +85,48 @@ async function train(id: string, advanced: object) {
   return { id: job.id, state: ended.state, error: ended.error ?? null };
 }
 
+test('첫 학습에서 구분하지 못하면 같은 작업에서 한 번 더 학습하고 중지할 수 있다', async ({
+  page,
+}) => {
+  test.setTimeout(600_000);
+  const id = await project('두 번째 시작', true);
+  const job = await api<{ id: string }>(`/projects/${id}/training`, {
+    speed: 'fast',
+    advanced: {
+      model: 'efficientnet_b0',
+      inputSize: 128,
+      pretrained: false,
+      seed: 7,
+      epochs: 5,
+      learningRate: 0.000001,
+    },
+    confirmations: ['pretrained_required'],
+  });
+  const path = `/projects/${id}/jobs/${job.id}`;
+  await page.goto(`/p/${id}/train`);
+  const live = await untilWhileMoving(
+    '두 번째 시작',
+    () => api<{ state: string; engineStage: string; epoch: number; step: number }>(path),
+    (j) => j.engineStage === 'scratch_second' || ['failed', 'done'].includes(j.state),
+    (j) => [j.state, j.engineStage, j.epoch, j.step].join('|'),
+    300_000,
+  );
+  expect(live.engineStage).toBe('scratch_second');
+  expect(live.epoch).toBeGreaterThanOrEqual(5);
+  const note = page.getByText(/시작값을 바꿔 한 번 더 학습하고 있습니다/);
+  await expect(note).toBeVisible();
+  await capture(page, 'second-start', note);
+  await api(path + '/cancel', {});
+  const stopped = await untilWhileMoving(
+    '학습 중지',
+    () => api<{ state: string }>(path),
+    (j) => ['failed', 'done', 'stopped'].includes(j.state),
+    (j) => j.state,
+    120_000,
+  );
+  expect(stopped.state).toBe('stopped');
+});
+
 test('남길 회차가 없는 학습은 실패로 끝나고, 학습 화면과 오늘 화면이 까닭과 할 일을 말한다', async ({
   page,
 }) => {

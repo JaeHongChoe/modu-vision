@@ -355,8 +355,9 @@ def _forget(db, sums, unit):
 def _unit_of(db, rule, space, names):
     """The unit that has these names from now on, and those that became part of it: the one with the most names stays."""
     marks = ",".join("?" * len(names))
+    # ``+unit``: grouped by the bare column SQLite walks the names of ALL units (``field_tally_named``) for every record.
     found = [unit for unit, in db.execute(f"""select unit from mes.field_tally_names where rule=? and space=? and name in ({marks})
-                                              group by unit""", (rule, space, *names))]
+                                              group by +unit""", (rule, space, *names))]
     if len(found) > 1:
         found.sort(key=lambda unit: -db.execute("select count(*) from mes.field_tally_names where space=? and unit=?",
                                                 (space, unit)).fetchone()[0])

@@ -929,7 +929,8 @@ def _ledger_stamp(directory, quick):
 
     def read(db):
         file = path.stat()
-        return file.st_dev, file.st_ino, db.execute("pragma mes.schema_version").fetchone(), sheet_revision(db)
+        # Installing the first preview's triggers is not a change of evidence.
+        return file.st_dev, file.st_ino, sheet_revision(db)
 
     if quick:
         # A writer may hold the database, or the first opening may require a
@@ -975,12 +976,14 @@ def _stamp(project, *, quick=False):
 
 _now = time.monotonic
 LIFETIME = 3600
+DISK_LIMIT = 2_000_000_000
 
 
 class _Preview:
     def __init__(self, key, result, output, snapshot):
         self.key, self.result, self.output, self.snapshot = key, result, output, snapshot
         self.users, self.guard = 0, threading.RLock()
+        self.size = os.fstat(output.fileno()).st_size + snapshot.disk_bytes()
         self.expires = _now() + LIFETIME
         self.timer = threading.Timer(LIFETIME, _expire)
         self.timer.daemon = True
@@ -992,10 +995,14 @@ class _Preview:
         self.snapshot.index.close()
 
 
-def _trim(reserve=0):
+def _trim(reserve=0, extra=0):
+    size = sum(entry.size for entry in _previews.values()) + extra
     for identifier, entry in list(_previews.items()):
-        if not entry.users and (_now() >= entry.expires or len(_previews) + reserve > SHARED):
+        count = len(_previews) + reserve
+        over = count > SHARED or (count > 1 and size > DISK_LIMIT)
+        if not entry.users and (_now() >= entry.expires or over):
             del _previews[identifier]
+            size -= entry.size
             entry.close()
 
 
@@ -1047,11 +1054,13 @@ def computed(project, first=None, last=None, *, wait=None):
             after = _stamp(project, quick=True)[0]
             result.inputs.previewId = identifier
             revision = store.metadata(project)[0].get("stateRevision")
+            entry = _Preview(key, result, output, snapshot)
             with _guard:
-                _trim(reserve=1)
+                _trim(reserve=1, extra=entry.size)
                 if len(_previews) >= SHARED:
+                    entry.timer.cancel()
                     sheet_changes.changed("다른 평가표를 저장하고 있습니다.")
-                _previews[identifier] = _Preview(key, result, output, snapshot)
+                _previews[identifier] = entry
                 if (after.ledger and after.ledger[-1] == snapshot.seq and not any(hold.code == "comparing" for hold in result.holds)
                         and state.get("stateRevision") == revision):
                     _shared[key] = after, time.monotonic(), result

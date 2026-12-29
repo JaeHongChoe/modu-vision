@@ -70,7 +70,7 @@ export function SheetConclusion({
         </h2>
         <ConclusionPill conclusion={sheet.conclusion} outdated={outdated} />
         {counted && (
-          <span className="small muted">{M.counted(formatStampSeconds(counted) ?? counted)}</span>
+          <span className="small muted">{M.countedAt(formatStampSeconds(counted) ?? counted)}</span>
         )}
       </div>
       {outdated && <p role="note">{M.outdatedNote[outdated]}</p>}

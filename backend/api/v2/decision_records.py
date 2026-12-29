@@ -204,10 +204,12 @@ def _schema(db):
     carried.schema(db)
     live_copies.schema(db)
     restored_passes.schema(db)
+    restored_passes.count_on(db)   # after both queues were made
     notice_follow.schema(db)
     unread_notices.schema(db)
-    from .evaluation_records import track_sheet_inputs
-    track_sheet_inputs(db)
+    # Install the journal writers only at the first sheet. An upgrade can
+    # rebuild millions of derived picture rows before any preview exists.
+    db.execute("create table if not exists mes.sheet_changes(seq integer primary key, id text, pixels text, name text, run text)")
 
 
 @contextmanager
@@ -2252,6 +2254,8 @@ def queue_notice(db, identifier, body, *, after=0, follow=False):
     if not waits:
         restored_passes.let_go(db, identifier)
     if not db.execute("select 1 from mes.hook").fetchone():
+        if waits:   # nobody is told, and its copies are held: the overview says so (``restored_passes.listed``)
+            restored_passes.hold(db, identifier)
         return None
     oid = revision = sent = None
     if waits:

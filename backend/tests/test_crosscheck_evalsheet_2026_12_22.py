@@ -468,10 +468,12 @@ def test_model_switch_and_size_limit(item, monkeypatch):
     assert item.preview()["basis"]["modelId"] == "next"
     changed = item.api.post(item.base + "/evaluation-sheets", json=request_of(old))
     assert changed.status_code == 409 and changed.json()["code"] == "evaluation_basis_changed"
-    now = datetime.now(timezone.utc)
-    row = dict(arrived=now, moment=now, criterion=None)
-    monkeypatch.setattr(sheets, "read_records", lambda *_: [row] * 100_001)
-    sheets._shared.clear()  # the mocked reader changed without a ledger write
+    # Exercise the actual streaming reader and its selection limit. It hands
+    # rows to the projection as it goes, without returning a list.
+    assert sheets.MAX_RECORDS == 100_000
+    monkeypatch.setattr(sheets, "MAX_RECORDS", 1)
+    item.clock = datetime.now(timezone.utc)
+    item.add(None, modelId="next", count=2, policy=None)
     refused = item.api.get(item.base + "/evaluation-sheet-preview")
     assert refused.status_code == 409 and refused.json()["code"] == "evaluation_sheet_too_large"
 

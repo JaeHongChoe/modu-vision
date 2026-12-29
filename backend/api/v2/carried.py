@@ -3240,8 +3240,9 @@ def waiting(project):
 
 def follow_up(app):
     """What a decision leaves to be done afterwards, away from the alert delivery loop: repeats an
-    inspection was too busy to take back, and pass copies whose folder could not be reached."""
-    from . import unstarted
+    inspection was too busy to take back, and pass copies whose folder could not be reached. What the check of the photo
+    orientations could not read is asked again from here as well."""
+    from . import evaluation_orientation, unstarted
 
     stop = app.state.inspection_shutdown
 
@@ -3265,6 +3266,7 @@ def follow_up(app):
                         compare(project)   # no request may come that asks for it
                     if _key(project) in _dirty:
                         _flush(project, timeout=RETRY_SECONDS)
+                    evaluation_orientation.ask_again(project)
                     live_copies.retry_waiting(project)
 
     thread = threading.Thread(target=loop, name="DecisionFollowUp", daemon=True)

@@ -441,9 +441,19 @@ def sweep_fixture(mp):
 def sheet_write_cost():
     """Same stored line decision, on the benchmark copy. Include all ledger.save
     work. Exclude commit and undo. Drop triggers only inside a rolled-back test."""
-    from backend.api.v2 import decision_records
+    from backend.api.v2 import decision_records, evaluation_records
     with decision_records.connection(folder) as db:
-        row = json.loads(db.execute("select body from mes.decisions where id='d000000060'").fetchone()[0])
+        print("journal before first preview", evaluation_records.sheet_revision(db), flush=True)
+        evaluation_records.track_sheet_inputs(db)
+        # Use the operating model's actual seed answer. The two older
+        # synthetic model keys have no initialized per-part tally: rolling
+        # back each sample would benchmark a full rebuild every time.
+        row = json.loads(db.execute("""select body from mes.decisions where rowid<=50
+                                      and json_extract(body,'$.humanVerdict')='OK' and json_extract(body,'$.modelId')='model'
+                                      order by rowid limit 1""").fetchone()[0])
+        key = row["fieldAssignment"]["key"]
+        assert db.execute("select 1 from mes.field_tallies where key=? and json_extract(sums,'$.receipts')", (key,)).fetchone()
+        print("initialized tally", os.getloadavg()[0], flush=True)
         for enabled in (True, False):
             db.execute("savepoint cost")
             try:
@@ -453,6 +463,7 @@ def sheet_write_cost():
                     assert names
                     for name, in names:
                         db.execute(f"drop trigger mes.{name}")
+                decision_records.save(db, dict(row, decisionId="write-warmup"))
                 samples = []
                 for i in range(32):
                     db.execute("savepoint one")
@@ -585,15 +596,23 @@ def get_sweep(mp):
                         print("receipt", elapsed, "load", LOAD, os.getloadavg()[0], flush=True)
                         receipt = line.base + "/jobs/" + result.json()["id"]
                         began = clock()
+                        report_at = began + 60
                         while clock() - began < 1200:
                             job = line.api.get(receipt).raise_for_status().json()
                             if job["state"] != "running":
                                 break
+                            if clock() >= report_at:
+                                print("read", job.get("progress"), round(clock() - began, 1), "load", os.getloadavg()[0], flush=True)
+                                report_at = clock() + 60
                             sleep(.2)
                         assert job["state"] == "done", job.get("error")
                         preview = job["result"]
                         print("finished", elapsed + clock() - began, "load", os.getloadavg()[0], flush=True)
                         if ONCE:
+                            from backend.api.v2 import evaluation_sheets as sheets
+                            kept = sheets._previews[preview["inputs"]["previewId"]]
+                            print("preview bytes", kept.size, "index", kept.snapshot.disk_bytes(),
+                                  "eight", 8 * kept.size, "load", os.getloadavg()[0], flush=True)
                             selected = {k: preview["selection"][k] for k in ("firstDay", "lastDay")}
                             took, saved = timed(lambda: line.api.post(line.base + "/evaluation-sheets",
                                                                      json=dict(selected, expected=preview["inputs"])))

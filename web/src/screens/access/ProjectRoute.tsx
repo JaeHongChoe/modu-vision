@@ -85,6 +85,7 @@ import { DeletedResult, lastDeletedModel } from '../result/DeletedModel';
 import { HeldResult } from '../result/ModelInputHold';
 import { ReadOnlyAnomaly } from '../result/AnomalyReview';
 import { PatchSummary, PatchTable } from '../result/PatchReview';
+import { countedAt } from '../../domain/segmentation';
 import { SegmentationSummary } from '../result/SegmentationReview';
 import { PassEvidencePanel } from '../result/PassEvidence';
 import { EvaluationOrientationNotice } from '../result/EvaluationOrientationNotice';
@@ -328,7 +329,7 @@ function StoredEvaluation({ project, data }: { project: Project; data: Results }
     return (
       <SegmentationSummary
         project={project}
-        facts={data.segmentation}
+        facts={countedAt(data.segmentation, project.reviewThreshold ?? data.segmentation.threshold)}
         embedded
         showLegacyBound={!data.passEvidence}
         holdReason={data.passEvidence?.reason}

@@ -21,6 +21,9 @@ get one message for the whole change, with the number and the list (``_tell_peop
 corrected like after a change of a setting that holds every pass; they are told again when the settings are read again and
 the pass stands. While they cannot be read for a moment nothing is compared.
 
+**While the check of photo orientations runs** (``_beside``) only what ended a pass for another reason is told. A pass of
+which that check is the only open question is compared when it has ended, and so is whatever began to stand meanwhile.
+
 **An upgrade** is counted, not told record by record: see ``CHANGES`` and ``first_start``."""
 from __future__ import annotations
 
@@ -229,11 +232,13 @@ def follow(directory):
     if not lost and pass_stops.starting(project):
         return   # a pass that is one again is told when the start of the project is made
     from . import evaluation_orientation
-    if carried.checking(project) or evaluation_orientation.checking(project):
+    if carried.checking(project):
         return
     # Where the passes are lost nothing has to be compared to say so: the project may never have come to its comparison.
     if not lost and (not (directory / "catalog.sqlite").is_file() or not carried.ready(project)):
         return
+    if evaluation_orientation.checking(project):
+        return _beside(directory, lost)
     for change in CHANGES:
         if not first_start(directory, change):
             return   # what the new version changed is told with its number; nothing else is compared before
@@ -244,6 +249,7 @@ def follow(directory):
         if not db.execute("select 1 from mes.hook").fetchone():
             if place["changed"]:
                 _keep(db, dict(place, change=None, after=""))   # nobody to tell
+            _held_without_address(directory, db, place["changed"])
             return
         looked = [pixels for pixels, in db.execute("select pixels from mes.notice_look limit 50")]
         rows = db.execute("""select t.id,t.verdict,t.sure,t.queued,d.body from mes.notice_told t left join mes.decisions d using(id)
@@ -266,6 +272,85 @@ def follow(directory):
         place = dict(place, after="" if done else page[-1][0], done=done,
                      every=_changed(directory, place["change"]) if done else None)
     _queue(directory, looked, answered, {row[0] for row in page}, place)
+
+
+def _beside(directory, lost):
+    """``follow`` while the check of photo orientations runs. The passes that ended for another reason are told now. How far a
+    change was compared is not moved on, so that every record is compared once more after the check, and what a new version
+    changed is counted then, as before."""
+    from . import decision_records
+
+    with decision_records.connection(directory) as db:
+        opened = {change for change, in db.execute("select change from mes.notice_changes where done=1")}
+        if not opened.issuperset(CHANGES) or not db.execute("select 1 from mes.hook").fetchone():
+            return
+        place = _place(directory, db)
+        if place["change"] and not lost and not _evidence_follows(directory, db):
+            return
+        looked = [pixels for pixels, in db.execute("select pixels from mes.notice_look limit 50")]
+        rows = db.execute("""select t.id,t.verdict,t.sure,t.queued,d.body from mes.notice_told t left join mes.decisions d using(id)
+                             where t.pixels in (select value from json_each(?))""", (json.dumps(looked),)).fetchall() if looked else []
+        seen = _seen.setdefault(str(directory), {})
+        # After a change every record once as fast as it goes, then the slow round.
+        if seen.get("beside", (None,))[0] != place["mark"]:
+            seen["beside"] = place["mark"], "", False
+        mark, after, whole = seen["beside"]
+        size = STEP if not whole else ROLL if time.monotonic() - seen.get("at", -ROLL_SECONDS) >= ROLL_SECONDS else 0
+        page = db.execute("""select t.id,t.verdict,t.sure,t.queued,d.body from mes.notice_told t
+                             left join mes.decisions d using(id) where t.id>? order by t.id limit ?""",
+                          (after, size)).fetchall() if size else []
+        ended = _ended(directory, db, rows + page)
+    if ended is None or ended and not _queue(directory, [], set(ended), {row[0] for row in page}, place, only=_ended):
+        return   # the same records again
+    if size:
+        seen["at"] = time.monotonic()
+        seen["beside"] = mark, page[-1][0] if len(page) == size else "", whole or len(page) < size
+
+
+def _ended(directory, db, rows):
+    """``_differing`` while the check runs: only what is no pass now even if the check finds nothing."""
+    from . import evaluation_orientation
+
+    with evaluation_orientation.but_for_the_check():
+        differs = _differing(directory, db, rows)
+    return differs and {identifier: passes for identifier, passes in differs.items() if not passes}
+
+
+def _held_without_address(directory, db, changed):
+    """A project that was restored and has no address: which passes wait for a person since, for the overview
+    (``restored_passes.listed``). What is judged now is noted when it is saved (``decision_records.queue_notice``). Here a
+    page of the restored records that say pass is compared: one that was none and is one again is held, and one that ended
+    leaves the list. ``notice_told`` says 재검 of a record that was none: that is what a receiver would have been told."""
+    from . import record_recovery, restored_passes
+
+    if not restored_passes.floor(db):
+        return
+    seen = _seen.setdefault(str(directory), {})
+    if changed:   # from the first on, and at once
+        seen.update(heldRoll="", heldFast=True)
+    fast = seen.get("heldFast", True)
+    if not fast and time.monotonic() - seen.get("heldAt", -ROLL_SECONDS) < ROLL_SECONDS:
+        return
+    size = STEP if fast else ROLL
+    page = db.execute("""select r.id,r.held,t.verdict,d.body from
+                         (select id,held from mes.restored_records where id>? order by id limit ?) r
+                         left join mes.notice_told t using(id) left join mes.decisions d using(id)""",
+                      (seen.get("heldRoll", ""), size)).fetchall()
+    differs = _differing(directory, db, [
+        (identifier, before or PASS[0], 1, None, body) for identifier, held, before, body in page
+        if held or (record_recovery.readable(body) or {}).get("verdict") in PASS])
+    if differs is None:
+        return   # nothing can be said about any pass now
+    whole = len(page) < size
+    seen.update(heldAt=time.monotonic(), heldRoll="" if whole else max(row[0] for row in page), heldFast=fast and not whole)
+    for identifier, passes in differs.items():
+        if passes:
+            restored_passes.hold(db, identifier)
+        else:
+            restored_passes.let_go(db, identifier)
+            # Not sure: the receiver of an address that is entered later can have been told the pass, and gets the re-check.
+            db.execute("""insert into mes.notice_told(id,verdict,sure) values(?,'재검',0)
+                          on conflict(id) do update set verdict='재검',sure=0""", (identifier,))
 
 
 def _lost(directory):
@@ -463,9 +548,10 @@ def _line_agrees(directory, identifier, passes):
     return answer is None or answer.get("verdict") in PASS
 
 
-def _queue(directory, looked, identifiers, page, place):
+def _queue(directory, looked, identifiers, page, place, *, only=None):
     """Ask again where nothing can change, and queue, in one step with how far the comparison came. A project that is
-    busy does not keep the notices of the others waiting: the same records are compared again."""
+    busy does not keep the notices of the others waiting: the same records are compared again. ``only``: what asks instead
+    of ``_differing``. Returns whether it was stored."""
     from . import decision_records, restored_passes, unread_notices
 
     lock = store.project_lock(dict(project_dir=str(directory.parent)))
@@ -481,7 +567,7 @@ def _queue(directory, looked, identifiers, page, place):
                               (json.dumps(sorted(identifiers)), json.dumps(looked))).fetchall()
             bodies, before = {row[0]: row[4] for row in rows}, {row[0]: row[1] for row in rows}
             sure = {row[0] for row in rows if row[2]}
-            differs = _differing(directory, db, rows)
+            differs = (only or _differing)(directory, db, rows)
             if differs is None:
                 return
             for identifier, passes in differs.items():
@@ -503,6 +589,7 @@ def _queue(directory, looked, identifiers, page, place):
                 _tell_people(directory, db, place["change"], place["every"], lost=place["mark"].startswith(UNREAD))
                 place = dict(place, change=None)
             _keep(db, place)
+        return True
     except sqlite3.OperationalError:
         logging.getLogger(__name__).warning("The notices of a project are compared again later", exc_info=True)
     finally:

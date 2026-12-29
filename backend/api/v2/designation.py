@@ -712,6 +712,9 @@ def _preview_photo_counts(project, state, model_id, result):
     if task == "segmentation" and not patch:
         if not _segmentation_evaluation(result, sizes):
             return []
+        # The figures beside these counts are those at the criterion in use.
+        from .localization_gate import counted_at
+        photos = counted_at(result, store.review_threshold(state))["photos"]
     elif patch or task == "anomaly":
         if patch and (type(result.get("total")) is not int or result["total"] != len(photos)):
             return []
@@ -1425,7 +1428,8 @@ def _at_criterion_in_use(project, state, model_id, folder, saved):
     """``(result, criterion)``: the stored result of the training, counted at the criterion in use.
 
     ``criterion`` is None while the criterion in use is the measured one. Only what the training recorded for its own
-    photos is read. Anomaly and segmentation keep a score for each photo, so their verdicts are taken again. A detector
+    photos is read. Anomaly and segmentation keep a score for each photo, so their verdicts are taken again, and for a
+    segmentation the places as well (``localization_gate.counted_at``). A detector
     also has to find the marked places at the new cutoff: it uses the measurement the same model files made on the same
     photos (``Detector.recorded_evaluation``) and says so while there is none. Classification is counted in
     ``classification_assessment``."""
@@ -1456,30 +1460,31 @@ def _at_criterion_in_use(project, state, model_id, folder, saved):
     rows, measured = saved.get("photos"), saved.get("threshold")
     if not isinstance(rows, list) or measured is None and override is None:
         return saved, None
-    if task == "anomaly":
-        from .anomaly import assessment, verdict
-        text = model_files.stored(folder / "patchcore-input.json")
-        recipe = json.loads(text) if text is not None else {}
-        in_use = assessment([dict(row) for row in rows], state, model_id, recipe.get("targetReviewShare"),
-                            require_release=recipe.get("anomalyPolicyVersion") == 3)["threshold"]
-    else:
-        from .verdict import detection_verdict
+    if task == "segmentation":
+        # Also at the measured criterion: the training counted an area as found however unsure the model was of it.
+        from .localization_gate import counted_at
         in_use = store.review_threshold(state)
-
-        def verdict(score, threshold):
-            return detection_verdict([dict(confidence=score)] if score else [], threshold)
+        return counted_at(saved, in_use), dict(measured=measured, inUse=in_use, counted=True) if _differs(measured, in_use) else None
+    from .anomaly import assessment, verdict
+    text = model_files.stored(folder / "patchcore-input.json")
+    recipe = json.loads(text) if text is not None else {}
+    in_use = assessment([dict(row) for row in rows], state, model_id, recipe.get("targetReviewShare"),
+                        require_release=recipe.get("anomalyPolicyVersion") == 3)["threshold"]
     if measured is not None and not _differs(measured, in_use):
         return saved, None
     counted = dict(saved, threshold=in_use, photos=[dict(row, verdictAtThreshold=verdict(row.get("score"), in_use)) for row in rows])
     return counted, None if measured is None else dict(measured=measured, inUse=in_use, counted=True)
 
 
-def stored_pass_facts(project, state, model_id):
+def stored_pass_facts(project, state, model_id, but_region=False):
     """The counts behind the stored-evaluation condition at the criterion in use. ``certification`` says whether they
     may open it.
 
     A model evaluated again on corrected labels or with photos left out ends here, before any criterion is looked at:
-    those evaluations are kept with the job (``evaluations``) and never count."""
+    those evaluations are kept with the job (``evaluations``) and never count.
+
+    ``but_region``: the counts as if the inspection region were the measured one. They only say why a photo waits
+    (``model_criterion``) and allow nothing."""
     if model_id is None or project["task"] not in ("classification", "anomaly", "detection", "segmentation"):
         return None
     from backend.engine.checkpoint_paths import trusted_job_dir
@@ -1499,7 +1504,8 @@ def stored_pass_facts(project, state, model_id):
         if entry.get("manifestDigest") and "evaluationInputs" not in state:
             # A frozen inspection recipe carries its own thresholds, not the photo catalogue.
             current = store.metadata(project)[0]
-        if entry.damaged or model_manifests.inputs_changed(current, entry):
+        change = model_manifests.input_change(current, entry)
+        if entry.damaged or change and not (but_region and change["change"] == "region"):
             return None
         # An evaluation that read turned photos as stored did not measure what inspection judges.
         if not evaluation_orientation.stands(project, model_id, entry):
@@ -1589,6 +1595,11 @@ def model_criterion(project, state, model_id, facts):
             criterion["certification"]["reason"] = "other_criterion"
             criterion["certification"]["notice"] = (evaluation_orientation.sentence(dict(status="inputs", **change)) +
                                                        " 자동 합격을 위해 다시 학습하십시오.")
+            if change["change"] == "region":
+                measured = stored_pass_facts(project, state, model_id, True)
+                if (measured and measured.files.origin != "upgrade"
+                        and pass_criterion(state, model_id, measured)["rule"] != "held"):
+                    criterion["regionHold"] = inspection_region.CHANGED_REASON  # Nothing else holds this model.
     spatial = project.get("task") in ("detection", "segmentation") and bool(project.get("models_dir"))
     if (model_id and state.get("activeModelId") == model_id and
             (spatial or project.get("task") == "classification" and not state.get("normalLabelRequired"))
@@ -1604,8 +1615,11 @@ def model_criterion(project, state, model_id, facts):
 
 
 def held_reason(criterion):
+    """The reason of a photo that the criterion holds. The changed region is named only where it alone holds."""
     if criterion["rule"] == "held":
-        return "label_added_after_training" if criterion["reason"] == "label_added_after_training" else "pass_candidate_held"
+        if criterion["reason"] == "label_added_after_training":
+            return "label_added_after_training"
+        return inspection_region.CHANGED_REASON if criterion.get("regionHold") == inspection_region.CHANGED_REASON else "pass_candidate_held"
 
 
 def reevaluated(project, model_id):

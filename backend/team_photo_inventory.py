@@ -71,7 +71,9 @@ def _catalogue(project):
         else:
             _legacy(db, project)
         db.execute("begin")
-        if db.execute("select id from meta").fetchmany(2) != [(1,)]:
+        # A server that was stopped while it created the project leaves the file without its tables (photo_pages.create).
+        there = db.execute("select 1 from sqlite_master where type='table' and name='meta'").fetchone()
+        if not there or db.execute("select id from meta").fetchmany(2) != [(1,)]:
             raise ValueError(f"재확인 필요 · 프로젝트 {project['id']} · 사진 목록 정보 누락")
         yield db
 

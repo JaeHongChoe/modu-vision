@@ -784,7 +784,7 @@ def undrawn(project, config, state, would_pass, drift_held=False):
         if would_pass:
             gate = _present(db, gate)
     return dict(stream="unsampled", suspended=gate["reviewAllNormal"], reason=gate["reason"], wouldPass=would_pass,
-                passAuthority=authority(gate))
+                passAuthority=authority(gate), config=config)
 
 
 def reject_sampled(key, digest, percent):
@@ -819,8 +819,11 @@ def route(model_verdict, assignment, *, held_good=False):
         elif stream == "held" and not suspended and assignment.get("newBundle") is False:
             # The project is open, but re-inspecting a held unit cannot change its draw.
             reason = "inherited_review"
+        elif assignment["wouldPass"]:
+            region = reason == "stored_evaluation_required" and (assignment.get("config") or {}).get("storedPassRegion")
+            reason = inspection_region.CHANGED_REASON if region else "pass_candidate_held"
         else:
-            reason = "pass_candidate_held" if assignment["wouldPass"] else None
+            reason = None
     update = dict(verdict="REVIEW", heldModelGood=bool(assignment["wouldPass"] and suspended))
     if reason or model_verdict != "REVIEW":
         update["reason"] = reason or "low_confidence"

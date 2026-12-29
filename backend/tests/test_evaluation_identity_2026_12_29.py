@@ -754,8 +754,8 @@ def test_sixty_trainings_keep_one_copy_of_a_mask_and_read_each_record_once(tmp_p
 
     def read(project, digest):
         reads.append(digest)
-        return dict(state=dict(photos={"p": dict(split="test", sha256="id", maskPng=mask,
-                                                labelmeShapes=[{"text": mask}], reviewed=True)}))
+        return dict(task="segmentation", state=dict(photos={"p": dict(
+            split="test", sha256="id", maskPng=mask, labelmeShapes=[{"text": mask}], reviewed=True)}))
 
     monkeypatch.setattr(manifests, "read", read)
     project = dict(project_dir=str(tmp_path), task="segmentation")
@@ -798,7 +798,7 @@ def test_projection_uses_every_picture_key_of_the_miss_record(tmp_path, monkeypa
 
     monkeypatch.setattr(missed_evidence, "PICTURE_KEYS", (*missed_evidence.PICTURE_KEYS, ("extraHash", "extra:")))
     row = dict(split="test", sha256="sha", extraHash="digest")
-    monkeypatch.setattr(model_manifests, "read", lambda *_: dict(state=dict(photos=dict(photo=row))))
+    monkeypatch.setattr(model_manifests, "read", lambda *_: dict(task="detection", state=dict(photos=dict(photo=row))))
     record = missed_evidence.Evidence()
     record.names["extra:digest"] = "root"
     record.records["root"] = SimpleNamespace(active=True)

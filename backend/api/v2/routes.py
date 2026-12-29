@@ -2579,8 +2579,18 @@ def _training_view(request: Request, project: dict, job_id: str) -> dict:
             step = 0
         else:
             epoch -= 1
+    # Keep the job clock and round count across starts. The engine and the curve count from one each time.
+    metrics = status.get("metrics") if isinstance(status.get("metrics"), dict) else {}
+    previous = metrics.get("firstRounds", 0)
+    if type(previous) is not int or previous < 0:
+        previous = 0
+    if previous:
+        epoch, epochs = previous + (epoch or 0), previous + (epochs or 0)
+    pending = metrics.get("scratchPending") and phase != "completed"
     if state != "running":
         stage = {"queued": "waiting"}.get(state, state)
+    elif pending and (epoch or step):
+        stage = "training"
     elif phase == "completed" or (epochs and epoch and epoch >= epochs
                                   and not 0 < (step or 0) < (status.get("total_steps") or 0)):
         # every round ran (the last one's steps are done); the worker is saving the model and its receipt
@@ -2595,6 +2605,8 @@ def _training_view(request: Request, project: dict, job_id: str) -> dict:
             "steps": status.get("total_steps"), "device": status.get("device_name"),
             "cancel": {"requested": requested, "exitConfirmed": bool(cancel.get("exit_confirmed")),
                        "reservationReleased": bool(cancel.get("reservation_released"))}}
+    if state == "running" and stage in ("preparing", "training") and (pending or previous):
+        view["engineStage"] = "scratch_second" if previous else "scratch_first"
     if state == "queued":
         from . import waiting_trainings
         view["waitReason"] = status.get("wait_reason")
@@ -3342,8 +3354,13 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
         result = dict(result, designatedUncompared=True)
     # A held-out result that cannot be replayed keeps its stored figures (never fewer misses).
     replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(recorded))
+    counted = result
+    if project["task"] == "segmentation" and not unread:
+        # The photos stay as the training left them. What is counted of them is what the pass counts, at the criterion in use.
+        from .localization_gate import counted_at
+        counted = counted_at(result, store.review_threshold(state))
     evaluation = None if unread else (
-        assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result))
+        assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, counted))
     if evaluation and project["task"] == "classification":
         evaluation = missed_evidence.keep_misses(project, facts_state, model_id, recorded, evaluation,
                                                  assessment if replayed else None)

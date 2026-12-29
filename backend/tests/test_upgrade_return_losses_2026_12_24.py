@@ -336,7 +336,31 @@ def test_exchange_marks_the_kept_decisions_and_raises_both_numbers(site, monkeyp
     with sqlite3.connect(data / LEDGER) as db:
         assert db.execute("select id,agreed from restored_records").fetchall() == [("old", 0)]
         assert db.execute("select floor from restored_revision").fetchone()[0] >= 2_000_000_000_000 + clock.AHEAD
-        assert db.execute("insert into outbox(body) values('{}')").lastrowid > 42 + clock.NUMBERS_AHEAD
+        assert db.execute("insert into outbox(body) values('{}')").lastrowid > 42 + clock.AHEAD
+
+
+@pytest.mark.parametrize("queue", ("an empty queue", "no queue"))
+def test_a_return_keeps_the_first_delivery_number_also_without_an_address(site, queue):  # noqa: F811
+    """The new release got an address and told its receiver under the numbers 1, 2 and so on; the kept ledger knows none."""
+    import time
+
+    from backend.api.v2 import decision_records
+
+    data, checkout = site
+    for root in (data, data / upgrade_return.KEPT / "data"):
+        with sqlite3.connect(root / LEDGER) as db:   # the real tables, as the first notice of the project finds them
+            db.executescript("drop table hook; drop table reject_safety")
+        with decision_records.connection((root / LEDGER).parent) as db:
+            if queue == "no queue":
+                db.execute("drop table mes.outbox")
+    upgrade_return.mark(data, checkout, phase="opened")
+    before = int(time.time() * 1000)
+    upgrade_return.put_back(data, checkout, upgrade_return.loss_digest(upgrade_return.losses(data)))
+    with decision_records.connection((data / LEDGER).parent) as db:
+        assert db.execute("select count(*) from mes.outbox").fetchone()[0] == 0
+        db.execute("insert or replace into mes.hook(id,url,secret) values(1,'','')")   # the address is entered now
+        number = decision_records.queue_notice(db, "new", json.dumps(dict(decisionId="new", verdict="불합격")))
+    assert number > before + upgrade_return.restore_notices.AHEAD
 
 
 def test_a_backup_prepared_earlier_gets_the_time_of_the_exchange(site):  # noqa: F811

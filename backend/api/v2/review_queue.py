@@ -472,7 +472,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                                   **({"secondCheckOn": True} if review_claims.checking(state) else {}),
                                   **({"lineSender": dict(id=sender, name=sender_name)} if sender else {}))
                 if restored:
-                    fields.update(reason="restored_pass_held", reasonText="복원 뒤 합격 통보를 보류했습니다. 부품과 판정 기록을 확인하십시오.")
+                    fields.update(reason="restored_pass_held", reasonText="복원 뒤 합격을 보류했습니다. 부품과 판정 기록을 확인하십시오.")
                 if damaged:
                     fields.update(reason=stored_values.UNREADABLE, reasonText=stored_values.MESSAGE)
                 yield row("line", did, **fields)

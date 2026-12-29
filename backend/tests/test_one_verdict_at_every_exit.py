@@ -2089,6 +2089,7 @@ WAYS_OUT = {
     # A file is compared once more when it is complete: it asks the same conditions again and gives no verdict itself.
     "leaving.Moment": (inspection_file, exported, decision_file),
     "evaluation_records.read_records": (evaluation_sheet,),
+    "sheet_changes.Snapshot": (evaluation_sheet,),  # the same holds again at the count and at the save
     "runtime.Runtime": (assistant_photos, assistant_records),
     "decision_preview._from_inspection": (approval_card,),
     "line_inference.infer": (line_answer, line_resend),

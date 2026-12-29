@@ -434,7 +434,7 @@ export const evaluation = {
   missedOf: (missed: number, parts: number) =>
     parts ? `${ko(missed)}개 / ${ko(parts)}개` : '미측정',
   made: (at: string, by: string) => `${at} · ${by}`,
-  counted: (at: string) => `기록을 읽은 때 · ${at}`,
+  countedAt: (at: string) => `기록을 읽은 때 · ${at}`,
   frozen: '기록을 읽은 뒤에 들어온 사진과 판정은 이 평가표에 반영되지 않습니다.',
   guide: '평가표 읽는 방법',
 } as const;

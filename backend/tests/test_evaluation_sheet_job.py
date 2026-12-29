@@ -341,3 +341,103 @@ def test_a_late_reject_already_caught_outside_the_sheet_allows_save(item):
              policy=dict(item.policy, inspectionRegion=dict(digest="another")))
     result = item.api.post(item.base + "/evaluation-sheets", json=dict(expected=before["inputs"]))
     assert result.status_code == 201, result.text
+
+
+def test_a_running_camera_reuses_the_same_picture_and_name(item, monkeypatch):
+    """Another unanswered upload touches only itself. A person's reject touches all peers."""
+    from datetime import datetime
+    from backend.api.v2 import decision_records
+    from backend.tests.test_scale_requests_2026_12_29 import put
+    directory = store.v2_dir(item.project)
+    row, = item.add(None, candidate=True, name="image.jpg")
+    def add(db, n):
+        did = f"camera-{n:06d}"
+        put(db, dict(row, decisionId=did))
+        db.execute("insert into mes.line_words(id,pixels) values(?,?)", (did, row["pixels"]))
+
+    with decision_records.connection(directory) as db:
+        for n in range(3000):
+            add(db, n)
+    ready, sent, stop = threading.Event(), threading.Event(), threading.Event()
+    pages = records._pages
+
+    def scan(*args):
+        for n, value in enumerate(pages(*args)):
+            if n == 1500:
+                ready.set()
+                assert sent.wait(5)
+            yield value
+
+    def push():
+        assert ready.wait(8)
+        with decision_records.connection(directory) as db:
+            db.execute("insert into mes.photo_decisions values('seen',1,?,?,'NG',1,0,0,null)",
+                       (row["pixels"], row["name"]))
+            n = 3000
+            while not stop.is_set():
+                add(db, n)
+                db.commit()
+                sent.set()
+                n += 1
+                stop.wait(.025)
+        return n
+
+    with ThreadPoolExecutor(2) as pool, monkeypatch.context() as patch:
+        patch.setattr(records, "_pages", scan)
+        writer = pool.submit(push)
+        try:
+            previewed = pool.submit(sheets.computed, item.project).result(10)
+        finally:
+            stop.set()
+        assert writer.result() > 3001
+    preview = sheets._previews[previewed.inputs.previewId]
+    # Restore the exact cut by undoing only the appends beyond its journal cursor.
+    with decision_records.connection(directory) as db:
+        ids = db.execute("select distinct id from mes.sheet_changes where seq>?", (preview.snapshot.seq,)).fetchall()
+        db.executemany("delete from mes.line_words where id=?", ids)
+        db.executemany("delete from mes.decisions where id=?", ids)
+    state = store.read_state(item.project)
+    expected, rows, outside = sheets.figures(item.project, state, now=datetime.fromisoformat(previewed.countedAt))
+    assert expected.misses.risks == 1
+    saved = item.api.post(item.base + "/evaluation-sheets", json=dict(expected=previewed.inputs.model_dump()))
+    assert saved.status_code == 201, saved.text
+    _, actual, rest = sheets.load(item.project, store.read_state(item.project), saved.json()["id"])
+    assert (previewed.model_copy(update={"inputs": previewed.inputs.model_copy(update={"previewId": None})}),
+            actual, rest) == (expected, rows, outside)
+
+
+def test_a_busy_ledger_releases_the_sheet_worker(item, monkeypatch):
+    from backend.api.v2 import sheet_changes
+    item.add("OK")
+    with monkeypatch.context() as patch:
+        patch.setattr(sheet_changes, "CATCH_UP_SECONDS", 0, raising=False)
+        with pytest.raises(sheets.ApiV2Error, match="변경") as exc:
+            sheets.computed(item.project)
+        assert exc.value.code == "evaluation_sheet_changed"
+    assert item.preview()["selection"]["records"] == 1
+
+
+def test_first_open_does_not_journal_the_lookup_fill(item):
+    from backend.api.v2 import decision_records
+    with decision_records.connection(store.v2_dir(item.project)) as db:
+        start = records.sheet_revision(db)
+        db.executemany("insert into mes.line_words values(?,?,?,?)",
+                       [(str(i), "same", "reject", i) for i in range(50)])
+        db.executemany("insert into mes.photo_decisions values('made',?,'same','image.jpg','NG',?,0,0,null)",
+                       [(i, i) for i in range(50)])
+        assert records.sheet_revision(db) == start
+    item.preview()
+    with decision_records.connection(store.v2_dir(item.project)) as db:
+        start = records.sheet_revision(db)
+        db.execute("delete from mes.line_words where id='1'")
+        assert records.sheet_revision(db) > start
+
+
+def test_preview_bytes_evict_the_oldest_before_eight(item, monkeypatch):
+    item.add("OK")
+    first = item.preview()
+    monkeypatch.setattr(sheets, "DISK_LIMIT", 1, raising=False)
+    item.add("OK")
+    newest = item.preview()
+    assert first["inputs"]["previewId"] not in sheets._previews
+    assert newest["inputs"]["previewId"] in sheets._previews
