@@ -62,7 +62,7 @@ install() {  # the installer as docs/deploy.md describes it for a GPU server, in
         MV_ENABLE_OCR_TRAIN=1 deploy/install)
 }
 
-for step in "${@:-install photos train clean torch-patch failed-device ocr judge lease compare nogpu train-cpu same-verdicts retry 8 12 during unseen smart trt quality}"; do
+for step in "${@:-install photos train clean torch-patch failed-device ocr judge lease compare nogpu train-cpu same-verdicts retry 8 12 during unseen smart trt quality hold}"; do
     for one in $step; do
         case $one in
             install) run "${INSTALL_LABEL:-install}" bash "$0" setup; ((bad == 0)) || exit 1;;
@@ -73,6 +73,18 @@ for step in "${@:-install photos train clean torch-patch failed-device ocr judge
                 CUDA_VISIBLE_DEVICES=0 run "$one" "$python" scripts/rebuild/gpu_install_check.py "$action";;
             clean|updated|path-control|torch-patch|failed-device)
                 CUDA_VISIBLE_DEVICES=0 run "$one" "$python" scripts/rebuild/gpu_install_check.py "$one";;
+            hold) run hold "$python" scripts/rebuild/gpu_hold.py;;
+            quality-wide)
+                file=wide_resnet50_2.racm_in1k.safetensors
+                source=${GPU_WIDE_WEIGHTS:?path of the offline Wide-ResNet-50-2 file}
+                expected=$("$python" -c 'from backend.engine.dense_backbones import WIDE_RESNET; print(WIDE_RESNET[2])') || exit 1
+                [[ $(sha256sum "$source" | cut -d" " -f1) == "$expected" ]] || exit 1
+                dest="$GPU_SET_DATA/weights/$file"
+                [[ -e $dest ]] || command install -m 600 "$source" "$dest" || exit 1
+                [[ $(sha256sum "$dest" | cut -d" " -f1) == "$expected" ]] || exit 1
+                GPU_METHODS=reference GPU_SEEDS=41 GPU_REQUIRE_WIDE=1 GPU_LANE_OUT="$GPU_LANE_OUT/wide" \
+                    GPU_CATEGORIES="macaroni2 capsules pcb1 macaroni1 pcb2 cashew pcb3 candle chewinggum fryum pcb4 pipe_fryum" \
+                    bash "$0" quality || bad=1;;
             quality)
                 export MODU_ANOMALY_PYTHON=$GPU_SET_INSTALL/.team-anomaly/bin/python
                 export MODU_ANOMALY_WEIGHTS=$GPU_SET_DATA/weights/resnet18.a1.safetensors
@@ -82,6 +94,10 @@ for step in "${@:-install photos train clean torch-patch failed-device ocr judge
                     [[ $method == reference ]] && seeds="41 42 43"
                     for category in ${GPU_CATEGORIES:-candle capsules cashew chewinggum fryum macaroni1 macaroni2 pcb1 pcb2 pcb3 pcb4 pipe_fryum}; do
                         for seed in ${GPU_SEEDS:-$seeds}; do
+                            if [[ ${GPU_REQUIRE_WIDE:-} == 1 && $SECONDS -ge 3250 ]]; then
+                                echo "GPU time limit approaching, remaining categories not measured"
+                                exit 1
+                            fi
                             run "quality-$method-$category-$seed" "$python" -m scripts.rebuild.gpu_quality "$method" "$category" "$seed"
                         done
                     done
@@ -93,6 +109,10 @@ for step in "${@:-install photos train clean torch-patch failed-device ocr judge
             train) for family in $families; do run "train-$family" "$python" scripts/rebuild/gpu_set.py train --family "$family"; done;;
             judge) for place in ${GPU_PLACES:-gpu cpu}; do run "judge-$place" "$python" scripts/rebuild/gpu_set.py judge --as $place; done;;
             compare|nogpu) run "$one" "$python" scripts/rebuild/gpu_set.py "$one";;
+            trt-verdicts)
+                libs=$(compgen -G "$GPU_SET_INSTALL/.team-backend/lib/python3*/site-packages/tensorrt_libs") || exit 1
+                CUDA_VISIBLE_DEVICES=0 LD_LIBRARY_PATH="$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+                    bash scripts/rebuild/numeric_path.sh accelerated 2>&1 | tee "$GPU_LANE_OUT/trt-verdicts.console" || bad=1;;
             same-verdicts) bash scripts/rebuild/numeric_path.sh 2>&1 | tee "$GPU_LANE_OUT/same-verdicts.console" || bad=1;;
             lease) run lease "$python" scripts/rebuild/gpu_set.py lease;;
             *) echo "unknown step: $one" >&2; exit 2;;

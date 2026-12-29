@@ -210,6 +210,7 @@ def passing(row_score, line):
 
 def score(args):
     product = Product(args.device)
+    from backend.engine import inspection_session
     source = Path(args.photos).resolve() if args.photos else folder("NUMERIC_PHOTOS") / "judge"
     files = sorted(p for p in source.iterdir() if p.suffix == ".png")
     chosen = load(args.names) if args.names else {}
@@ -223,12 +224,20 @@ def score(args):
             first, parts = map(int, args.part.split("/"))
             some = some[first::parts]
         for f in some[::-1] if args.order == "reverse" else some:
-            rows[f.name] = model.row(f.name, f.read_bytes())
+            if args.device == "tensorrt":
+                with inspection_session.forced("tensorrt") as ledger:
+                    rows[f.name] = model.row(f.name, f.read_bytes())
+                if not any(key[0] == "run" and key[-1] == "tensorrt" for key in ledger):
+                    raise RuntimeError(f"TensorRT was not used on {family} {f.name}")
+            else:
+                rows[f.name] = model.row(f.name, f.read_bytes())
             if rows[f.name]["error"] or not np.isfinite(rows[f.name]["s"]):
                 raise ValueError(f"invalid score {family} {f.name}")
         providers = model.tap.get_providers() if model.tap else None
-        if args.device == "gpu" and "CUDAExecutionProvider" not in (providers or []):
+        if args.device == "gpu" and (not providers or providers[0] != "CUDAExecutionProvider"):
             raise SystemExit(f"{family} did not run on the GPU: {providers}")
+        if args.device == "tensorrt":
+            providers = ["TensorrtExecutionProvider (forced ledger)"]
         answer["families"][family] = rows
         print("SCORED", args.out, family, len(rows), f"{time.time() - begin:.0f} s", providers, flush=True)
         if args.device == "gpu":
@@ -290,7 +299,7 @@ def compare(args):
             above += applies and value > limit["bound"]
             print(f"      {limit['statistic']} {value:.3g}, bound {limit['bound']:.2g}:",
                   "does not apply" if not applies else "ABOVE" if value > limit["bound"] else "kept")
-    if args.bounds:
+    if args.bounds or a["settings"]["device"] == "tensorrt":
         print(f"NOT THE SAME: {changed} photos change verdict or side" if changed else "GPU AND CPU GIVE THE SAME VERDICTS")
         if above:
             print(f"STOP: {above} families are above their bound. The computing path has changed: explain it before the gate goes on.")
@@ -302,7 +311,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     commands = dict(photos=photos, score=score, join=join, compare=compare)
     parser.add_argument("command", choices=commands)
-    parser.add_argument("--device", choices=("gpu", "cpu"), default="gpu")
+    parser.add_argument("--device", choices=("gpu", "cpu", "tensorrt"), default="gpu")
     parser.add_argument("--families", default=SMALL)
     parser.add_argument("--sample", type=int)
     parser.add_argument("--bounds", action="store_true")

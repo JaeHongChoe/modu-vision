@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 from sklearn.metrics import roc_auc_score
 
-from backend.api.v2 import anomaly, classification_gate, verdict
+from backend.api.v2 import anomaly, classification_gate, field_evidence, verdict
 from backend.engine import patchcore_runtime
 from backend.engine.getitune_runtime import Classifier
 from scripts.rebuild.visa_anomaly import manifest
@@ -25,6 +25,12 @@ def fit(name, file, recipe):
     config.write_text(json.dumps(recipe))
     subprocess.run([os.environ["MODU_ANOMALY_PYTHON"], "-I", f"backend/engine/{name}_fit.py", str(config)],
                    check=True)
+
+
+def starting_policy(policy, state):
+    # Same calculation as field_evidence.apply, with no field inspections or approvals yet.
+    config = field_evidence.configuration("m", policy, state)
+    return policy | field_evidence.permission(config, field_evidence.empty()) if config else policy
 
 
 def classification():
@@ -46,7 +52,9 @@ def classification():
         if split == "test":
             ranks.append(confidence if prediction == "ng" else 1 - confidence)
     groups = json.loads((dest / "validation-groups.json").read_text())
-    policy = classification_gate.policy(scores["val"], {"ok"}, model.metadata, groups, {}, "m")
+    state = dict(labels=["ng", "ok"], photoLabels=["ng", "ok"], normal_label="ok")
+    policy = classification_gate.policy(scores["val"], {"ok"}, model.metadata, groups, state, "m")
+    policy = starting_policy(policy, state)
     actual = verdict.validation_counts(scores["test"], {"ok"}, policy["effectiveThreshold"],
                                        policy["effectiveDefectThreshold"], policy["reviewAllNormal"])
     assert actual["defects"] == 40 and policy["counts"]["defects"] == 12
@@ -68,19 +76,43 @@ def reference():
         anomalyPolicyVersion=3, targetReviewShare=.10, advanced=dict(seed=seed)))
     recipe = json.loads((dest / "patchcore-input.json").read_text())
 
+    if os.environ.get("GPU_REQUIRE_WIDE"):
+        assert recipe["backbone"] == "wide_resnet50_2.racm_in1k"
+
     def score(p):
         value = float(patchcore_runtime.evaluate(dest, root / p)[0].max())
         assert np.isfinite(value)
         return value
 
     calibration = [dict(photoId=p, label="good", split="val", score=score(p)) for p in val]
-    policy = anomaly.assessment(calibration, {}, "m", .10, require_release=True)
+    policy = anomaly.assessment(calibration, {}, "m", .10, require_release=True, field_gate=True)
     test = [(r["label"] == "anomaly", score(r["image"])) for r in rows if r["split"] == "test"]
+    high = {r["image"]: r["split"] for r in manifest(root, category, "2cls_highshot.csv")}
+    names = [r["image"] for r in rows if r["split"] == "test"]
+    records = [dict(photoId=p, label="defect" if bad else "good", score=value)
+               for p, (bad, value) in zip(names, test, strict=True)]
+    held = [r for r in records if high[r["photoId"]] == "test"]
+    training = sorted((r for r in records if r["label"] == "defect" and high[r["photoId"]] == "train"),
+                      key=lambda r: r["photoId"])
+    random.Random(42).shuffle(training)
+    evidence = [dict(r, split="test" if i % 2 else "val") for i, r in enumerate(training)]
+    assert not {r["photoId"] for r in held}.intersection([*paths, *val, *(r["photoId"] for r in evidence)])
+    mixed = anomaly.assessment(calibration + evidence, {}, "m", .10, require_release=True, field_gate=True)
+
+    def intersection(rule):
+        return counts([(r["label"] == "defect", anomaly.decision(r["score"], rule)) for r in held])
+
+    independent = dict(normalOnly=intersection(policy), normalField=intersection(starting_policy(policy, {})),
+                       calibrated=intersection(mixed), calibratedField=intersection(starting_policy(mixed, {})),
+                       auc=float(roc_auc_score([r["label"] == "defect" for r in held], [r["score"] for r in held])))
+    assert independent["normalOnly"]["defects"] == 40
+    model_only = counts([(bad, anomaly.decision(value, policy)) for bad, value in test])
+    policy = starting_policy(policy, {})
     actual = counts([(bad, anomaly.decision(value, policy)) for bad, value in test])
     assert actual["defects"] == 100
     (dest / "scores.json").write_text(json.dumps(test))
     return dict(**actual, auc=float(roc_auc_score(*zip(*test))), backbone=recipe["backbone"],
-                mode=recipe["inputMode"], hold=policy["reason"])
+                mode=recipe["inputMode"], size=recipe["tileSize"], budget=recipe.get("featureBudget"), hold=policy["reason"], modelOnly=model_only, intersection=independent)
 
 
 if __name__ == "__main__":

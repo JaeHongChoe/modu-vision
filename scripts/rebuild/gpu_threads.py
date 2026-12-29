@@ -16,6 +16,15 @@ def limit():
     ort.InferenceSession.__init__ = start
 
     import os
+    import sys
+    budget = os.environ.get("GPU_LANE_FREE_GIB")
+    if budget and "serve" in sys.argv:
+        # Own the allocation in the server, whose shared GPU sessions the scheduler allows.
+        # Both nvidia-smi and the isolated preflight must see the same free memory.
+        import torch
+        global reservation
+        free, _ = torch.cuda.mem_get_info()
+        reservation = torch.empty(max(0, free - int(budget) * 1024**3), dtype=torch.uint8, device="cuda")
     evidence = os.environ.get("GPU_LANE_PROVIDERS")
     if evidence:
         run = ort.InferenceSession.run

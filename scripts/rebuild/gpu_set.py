@@ -474,8 +474,8 @@ def ocr(args):
         config = dict(referencePhotoId=photos[0]["id"], regions=[dict(box=[0, 0, 320, 72], rule=dict(length=9))])
         parent = api.v2("POST", base + "/ocr/readers", json=config)["modelId"]
         model = base + "/models/" + parent
-        csv = "photoId,region,text,revision\\n" + "".join(
-            f"{p['id']},1,{rows[p['name']][0]},0\\n" for p in photos)
+        csv = "photoId,region,text,revision\n" + "".join(
+            f"{p['id']},1,{rows[p['name']][0]},0\n" for p in photos)
         api.v2("POST", model + "/ocr/transcripts/import", json={"csv": csv})
         for p in photos:
             api.v2("POST", model + "/photos/" + p["id"] + "/transcript/accept", json={"revision": 1})

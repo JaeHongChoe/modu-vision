@@ -17,23 +17,14 @@ def launch(mode, arguments):
     import torch
     sys.argv = arguments
     if mode.isdigit():
-        free, total = torch.cuda.mem_get_info()
-        limit = int(mode) * 1024**3
-        torch.cuda.set_per_process_memory_fraction(limit / total)
-        if arguments[0] == "-c":
-            # The allocator fraction alone leaves mem_get_info unchanged. Occupy the difference
-            # only inside this short-lived probe, so that the real API sees the intended headroom.
-            # Reset the allocator budget for this reservation only.
-            torch.cuda.set_per_process_memory_fraction(1.)
-            reserved = torch.empty(max(0, free - limit), dtype=torch.uint8, device="cuda")
-            sys.argv = ["-c", *arguments[2:]]
-            exec(arguments[1], {"__name__": "__main__"})
-            return
+        _, total = torch.cuda.mem_get_info()
+        torch.cuda.set_per_process_memory_fraction(int(mode) * 1024**3 / total)
     elif arguments[0].endswith("getitune_fit.py"):
         source = Path(arguments[1])
         recipe = json.loads(source.read_text())
         if mode == "retry" and not recipe.get("firstSeed"):
             recipe["advanced"]["learningRate"] = 0.
+            recipe["epochs"] = 1
         elif mode.startswith("seed-"):
             recipe.setdefault("advanced", {})["seed"] = int(mode.split("-")[1])
         changed = source.with_name("lane-input.json")
@@ -47,7 +38,7 @@ def instrument(args, mode):
     root = args.install.parent / ("probe-" + mode)
     engine = root / ".team-engine/bin/python"
     engine.parent.mkdir(parents=True, exist_ok=True)
-    for name in ("deploy", "backend", "web", ".team-backend", ".team-anomaly", ".team-rfdetr-obb"):
+    for name in ("deploy", "backend", "scripts", "web", ".team-backend", ".team-anomaly", ".team-rfdetr-obb"):
         if not (root / name).is_symlink():
             (root / name).symlink_to(args.install / name)
     real = shlex.quote(str(args.install / ".team-engine/bin/python"))
@@ -55,9 +46,6 @@ def instrument(args, mode):
     engine.write_text(f"""#!/bin/bash
 if [[ "$1 $2 $3" == "-I -u "*getitune_fit.py ]]; then
     shift 2
-    exec {real} -I -u {script} launch {mode} "$@"
-elif [[ {mode} =~ ^[0-9]+$ && "$1 $2" == "-I -c" && "$3" == *mem_get_info* ]]; then
-    shift
     exec {real} -I -u {script} launch {mode} "$@"
 fi
 exec {real} "$@"
@@ -75,7 +63,10 @@ def receipt(api, base, answer):
 def probe(args, mode):
     if mode == "retry" or mode.isdigit():
         instrument(args, mode)
-    with gate.server(args, log="service-" + mode, extra={"MODU_SMARTLABEL_DEVICE": "cuda"}) as origin:
+    extra = {"MODU_SMARTLABEL_DEVICE": "cuda"}
+    if mode.isdigit():
+        extra["GPU_LANE_FREE_GIB"] = mode
+    with gate.server(args, log="service-" + mode, extra=extra) as origin:
         api = gate.client(args, origin)
         made = lambda family: json.loads((args.results / f"train-{family}.json").read_text())
         first = made("quick")
@@ -102,19 +93,37 @@ def probe(args, mode):
             for suffix in ("/training/preflight", "/training"):
                 result = api.http.post(api.origin + "/api/v2" + base + suffix, json=options, timeout=120)
                 print("MEMORY", mode, suffix, result.status_code, result.text[:1500], flush=True)
-                if suffix == "/training" and result.ok:
-                    print(gate.follow(api, base, result.json()["id"]))
-                    raise AssertionError("oversized request admitted")
-            assert result.status_code == 422 and "메모리" in result.text
+                if suffix.endswith("preflight"):
+                    facts = result.json()["memory"]
+                    assert not facts["fits"] and 0 < facts["availableBytes"] <= int(mode) * 1024**3
+                    continue
+                assert result.status_code == 202
+                job = result.json()["id"]
+                started = time.monotonic()
+                state, seen = gate.follow(api, base, job, seconds=180, until=lambda j: (
+                    j.get("waitReason") == "insufficient_gpu_memory" or time.monotonic() - started > 60))
+                print("QUEUED", state.get("waitReason"), seen)
+                print("LAST", state, flush=True)
+                if state["state"] in ("done", "failed", "stopped"):
+                    raise AssertionError("request was not held in the queue")
+                api.v2("POST", base + "/jobs/" + job + "/cancel")
+                final, _ = gate.follow(api, base, job, seconds=90)
+                print("STOP", final["state"], final.get("cancel"))
+                assert state.get("waitReason") == "insufficient_gpu_memory" and final["state"] == "stopped"
         elif mode == "during":
             run = api.v2("POST", model + "/inspections/folder", json=dict(folder="judge"))["id"]
             watch = base + "/inspections/" + run
             before = api.v2("GET", watch)
+            deadline = time.monotonic() + 240
+            while not before["processed"] and time.monotonic() < deadline:
+                time.sleep(.5)
+                before = api.v2("GET", watch)
+            assert 0 < before["processed"] < before["total"]
             answer = receipt(api, base, api.v2("POST", model + "/evaluations"))
             after = api.v2("GET", watch)
             final = api.wait(watch, ("completed", "needs_review"))
             print("DURING", before, after, answer, final)
-            assert before["state"] not in ("completed", "needs_review")
+            assert final["processed"] == final["total"] == 360 and after["processed"] > before["processed"]
         elif mode == "unseen":
             job = api.v2("POST", base + "/training", json=dict(advanced=dict(model="patch_resnet18", epochs=3)))["id"]
             final, _ = gate.follow(api, base, job)

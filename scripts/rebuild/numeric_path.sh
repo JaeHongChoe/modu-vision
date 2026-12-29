@@ -10,6 +10,10 @@ cores=${NUMERIC_CORES:-4-7}
 n() { nice taskset -c "$cores" "$python" scripts/rebuild/numeric_path.py "$@" 2>&1 | grep --line-buffered -v 'onnxruntime:'; return "${PIPESTATUS[0]}"; }
 families=${GPU_SET_FAMILIES:-quick classifier patch detection segmentation oriented rfdetr anomaly}
 families=${families//,/ }
+if [[ ${1:-} == tensorrt ]]; then
+    n score --device tensorrt --families "$family" --out "trt$tag"
+    exit $?
+fi
 if [[ ${1:-} == gpu ]]; then
     n score --families "$family" --out "gpu$tag"
     exit $?
@@ -24,6 +28,11 @@ for training in ${NUMERIC_TRAINING:-gpu cpu}; do
     tag="-$family$TRAIN_SUFFIX"
     export tag family
     export TRAIN_SUFFIX
+    if [[ ${1:-} == accelerated ]]; then
+        bash scripts/rebuild/gpu_lane.sh "trt$tag" bash "$0" tensorrt &&
+            n compare --a "trt$tag" --b "gpu$tag" || bad=1
+        continue
+    fi
     bash scripts/rebuild/gpu_lane.sh "numeric$tag" bash "$0" gpu || { bad=1; continue; }
     pids=()
     for part in 0 1 2 3; do
