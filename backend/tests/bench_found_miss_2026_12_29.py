@@ -1,9 +1,10 @@
 """CPU only, never collected. The times behind docs/rebuild/blind-sample-and-found-miss-2026-12-29.md.
 
 python -m backend.tests.bench_found_miss_2026_12_29 labels NEW_FOLDER      a defect loses its label: 100,000 photos, 12 models
-python -m backend.tests.bench_found_miss_2026_12_29 ledger COPIED_PROJECT  the first opening and the filling of a ledger
+python -m backend.tests.bench_found_miss_2026_12_29 ledger COPIED_PROJECT  the first opening of a ledger
+python -m backend.tests.bench_found_miss_2026_12_29 filling COPIED_PROJECT the filling of its index, twice
 
-The second changes the ledger it is given: give it a copy. It runs on an earlier version of the server too.
+The last two change the ledger they are given: give it a copy. They run on an earlier version of the server too.
 """
 import json
 import os
@@ -119,14 +120,42 @@ def _recorded(project):
         return db.execute("select count(*) from missed_defects").fetchone()[0]
 
 
-def ledger(folder):
-    from backend.api.v2 import decision_records, operation_trends
-
-    directory = folder / "v2"
+def _raw(directory):
+    from backend.api.v2 import decision_records
 
     def raw(*statements):
         with closing(sqlite3.connect(directory / decision_records.FILE)) as db, db:
             return [db.execute(*statement).fetchall() for statement in statements]
+    return raw
+
+
+def filling(folder):
+    from backend.api.v2 import decision_records, operation_trends
+
+    directory = folder / "v2"
+    raw = _raw(directory)
+    with decision_records.connection(directory):
+        pass   # the version makes what this ledger lacks
+    for turn in range(2):
+        raw(["update trend_lookup_fill set last=0,done=0"])
+        holds = []
+        with decision_records.connection(directory) as db:
+            while operation_trends.prepare(db, budget=0, directory=directory) is not None:
+                pass
+            done = False
+            while not done:
+                took, done = timed(lambda: operation_trends._fill_lookup(db))
+                holds.append(took)
+        waiting, = raw(["select count(*) from trend_waiting"], )
+        reviews, = raw(["select count(*) from trend_line_reviews"])
+        say("filling", float(sum(holds)), "longest hold", max(holds), "holds", len(holds), "waiting", waiting[0][0], reviews[0][0])
+
+
+def ledger(folder):
+    from backend.api.v2 import decision_records
+
+    directory = folder / "v2"
+    raw = _raw(directory)
 
     def opening(name):
         def work():
@@ -149,19 +178,6 @@ def ledger(folder):
         for turn in range(3):
             raw(["drop index decisions_blind_samples"])
             opening("opening, the index of the blind samples is made")
-    for turn in range(2):
-        raw(["update trend_lookup_fill set last=0,done=0"])
-        holds = []
-        with decision_records.connection(directory) as db:
-            while operation_trends.prepare(db, budget=0, directory=directory) is not None:
-                pass
-            done = False
-            while not done:
-                took, done = timed(lambda: operation_trends._fill_lookup(db))
-                holds.append(took)
-        waiting, = raw(["select count(*) from trend_waiting"], )
-        reviews, = raw(["select count(*) from trend_line_reviews"])
-        say("filling", float(sum(holds)), "longest hold", max(holds), "holds", len(holds), "waiting", waiting[0][0], reviews[0][0])
     if "decisions_blind_samples" in names:
         # A record cut off by a bad block. The other indexes are left out as ``record_recovery`` leaves them out.
         for name, in raw(["select name from sqlite_master where type='index' and tbl_name='decisions' and sql like '%json%'"])[0]:
@@ -175,4 +191,4 @@ def ledger(folder):
 
 
 if __name__ == "__main__":
-    dict(labels=labels, ledger=ledger)[sys.argv[1]](Path(sys.argv[2]).resolve())
+    dict(labels=labels, ledger=ledger, filling=filling)[sys.argv[1]](Path(sys.argv[2]).resolve())

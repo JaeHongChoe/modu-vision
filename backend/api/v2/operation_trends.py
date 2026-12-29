@@ -392,7 +392,7 @@ def _index_line_review(db, identifier, row, source, item=None):
         db.execute("insert or replace into mes.trend_line_reviews values(?, 1)", (identifier,))
     elif source == "api" and not row["trial"] and row["final"] in ("R", "P") and (
             row["final"] == "R" and (item.get("humanVerdict") != "OK" or stored_values.marks(stored_values.record(item)))
-            or waiting_records.asks(db, item)):
+            or waiting_records.asks(item)):
         db.execute("insert or replace into mes.trend_line_reviews values(?, 0)", (identifier,))
     else:
         db.execute("delete from mes.trend_line_reviews where id=?", (identifier,))

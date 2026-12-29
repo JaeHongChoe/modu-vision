@@ -32,6 +32,10 @@ FIRST_PERSON = f"CASE WHEN {LINE_SECOND} THEN json_extract(body,'$.lineSecondChe
 # The record is a re-check for good and waits for nobody. An undo is a new last entry, so the record waits again.
 GOOD_WITHOUT_SAMPLE = """coalesce(json_extract(body,'$.humanVerdict')='OK'
     AND json_type(body,'$.overrideHistory[#-1].act.sampleUnreadable')='true',0)"""
+# ``field_evidence.ODD_ASSIGNMENT`` where it is asked of every pass of a ledger: its one reader in Python takes a quarter of
+# the time of some thirty conditions in SQL.
+ODD_SAMPLE = """CASE coalesce(json_type(body,'$.fieldAssignment'),'null') WHEN 'null' THEN 0
+    WHEN 'object' THEN sample_odd(cast(json_extract(body,'$.fieldAssignment') as blob)) ELSE 1 END"""
 
 
 @lru_cache(None)
@@ -41,25 +45,24 @@ def line_asked():
     (``pass_stops``) because its history does not support the good it rests on or its sample assignment says nothing. Not a
     re-check that a person has passed: it stays one because nothing proves its photo (``verdicts.line``), or because the rest
     of the record cannot be read (``GOOD_WITHOUT_SAMPLE``), and there is nothing left to decide."""
-    from .field_evidence import ODD_ASSIGNMENT   # it imports the project's rules, which import this module
-
     return f"""(json_extract(body,'$.verdict')='재검' AND json_extract(body,'$.humanVerdict') IS NOT 'OK'
     OR json_extract(body,'$.verdict')='합격' AND ({history_entries.UNSUPPORTED_GOOD}
-        OR {ODD_ASSIGNMENT} AND NOT {GOOD_WITHOUT_SAMPLE}))"""
+        OR {ODD_SAMPLE} AND NOT {GOOD_WITHOUT_SAMPLE}))"""
 
 
-def asks(db, item):
-    """``line_asked`` of one record at hand. Most have one answer without the query: the filling asks this of every record."""
+def asks(item):
+    """``line_asked`` of one record at hand, without a query: the filling asks this of every record."""
+    from .decision_records import good_without_sample
     from .field_evidence import complete
 
-    if item.get("humanVerdict") != "OK":
-        if item.get("verdict") == "재검":
-            return True
-        if item.get("verdict") != "합격" or item.get("fieldAssignment") is None or complete(item["fieldAssignment"]):
-            return False
-    elif item.get("verdict") != "합격":
+    if item.get("verdict") == "재검":
+        return item.get("humanVerdict") != "OK"
+    if item.get("verdict") != "합격":
         return False
-    return bool(db.execute(f"select {line_asked()} from (select ? as body)", (json.dumps(item),)).fetchone()[0])
+    if item.get("humanVerdict") == "OK" and not history_entries.supports_good(item):
+        return True
+    assignment = item.get("fieldAssignment")
+    return assignment is not None and not complete(assignment) and not good_without_sample(item)
 
 
 # Only the candidates that a write or the filling has indexed already are read again by Python.
@@ -96,7 +99,17 @@ def register(db):
     """What the queries ask Python (``record_recovery.as_text``: every connection that reads the ledger). They hand over the
     bytes: a text that is no UTF-8 can be JSON to SQLite, and Python would refuse it together with the whole answer."""
     db.create_function("stored_bad", 1, lambda body: stored_values.bad_record(body), deterministic=True)
+    db.create_function("sample_odd", 1, _sample_odd, deterministic=True)
     db.create_function("line_differs", 2, _line_differs, deterministic=True)
+
+
+def _sample_odd(raw):
+    from .field_evidence import complete   # it imports the project's rules, which import this module
+
+    try:
+        return int(not complete(json.loads(raw)))
+    except (RecursionError, ValueError):
+        return 1
 
 
 def _line_differs(identifier, body):

@@ -114,7 +114,8 @@ def test_the_query_and_the_program_ask_the_same(reviewers, line):  # noqa: F811
     last = [None, 7, {}, dict(act=None), dict(act=dict(kind="decide")), dict(act=dict(kind="decide", sampleUnreadable=True)),
             dict(act=dict(kind="decide", sampleUnreadable=1)), dict(act=dict(kind="undo"))]
     with decision_records.connection(store.v2_dir(project)) as db:
-        for found in (whole["fieldAssignment"], None, 7, {}, dict(stream="held")):
+        for found in (whole["fieldAssignment"], None, 7, {}, dict(stream="held"), json.dumps(whole["fieldAssignment"]), [1],
+                      dict(whole["fieldAssignment"], key="none"), dict(whole["fieldAssignment"], group=3)):
             for human in ("OK", "NG", None):
                 for entry in last:
                     item = dict(whole, fieldAssignment=found, humanVerdict=human, overrideHistory=[entry])
@@ -126,4 +127,4 @@ def test_the_query_and_the_program_ask_the_same(reviewers, line):  # noqa: F811
                     for verdict in ("합격", "재검", "불합격"):
                         body = json.dumps(dict(item, verdict=verdict))
                         asked, = db.execute(f"select {waiting_records.line_asked()} from (select ? as body)", (body,)).fetchone()
-                        assert waiting_records.asks(db, json.loads(body)) is bool(asked), body
+                        assert waiting_records.asks(json.loads(body)) is bool(asked), body
