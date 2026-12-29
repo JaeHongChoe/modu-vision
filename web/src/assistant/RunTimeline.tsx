@@ -913,7 +913,7 @@ function Approval({
               {L.approvalTooEarly}
             </p>
           )}
-          {checkingDecision ? (
+          {checkingDecision || (busy && !checking) ? (
             <p className="tl-note" role="status">
               {M.approval.checking}
             </p>

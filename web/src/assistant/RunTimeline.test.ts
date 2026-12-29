@@ -3480,16 +3480,19 @@ it('이전 로그인에서 실행하지 못한 카드에는 승인 문구와 승
   };
   const accepted: ServerEvent = { type: 'decision', requestId: 'a', approved: true, text: '' };
   const ended: ServerEvent = { type: 'error', status: 401, text: '' };
+  const recheck = [call('get_project'), failed('get_project', 401)];
   for (const events of [
     [card, ended],
     [card, accepted, ended],
+    [card, accepted, ...recheck, ended],
   ]) {
     const html = render(events, 'failed');
     expect(html).toContain('로그인이 끝나 작업을 실행하지 않았습니다.');
     expect(html).not.toContain('승인했습니다.');
     expect(html).not.toContain('승인하고 실행');
   }
-  expect(render([card, accepted], 'running')).toContain('승인했습니다.');
+  const done = [call('patch_project'), ok('patch_project', {})];
+  expect(render([card, accepted, ...done, ...recheck, ended], 'failed')).toContain('승인했습니다.');
   expect(render([card, { type: 'decision', text: '알 수 없음' }], 'failed')).not.toContain(
     '승인했습니다.',
   );

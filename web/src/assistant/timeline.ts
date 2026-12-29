@@ -638,14 +638,16 @@ export function foldEvents(
         break;
       case 'error': {
         const status = ev.status ?? null;
-        const previous = t.items.at(-1);
-        // 예전 서버는 끝난 로그인에도 승인을 기록한 다음 실행을 거부했다.
+        // 승인 직후 실행 전에 프로젝트를 다시 읽는다. 그 조회에서 거부된 일도 카드에 알린다.
+        // 승인한 작업 자체의 실행 기록이 있으면 그 뒤의 실패로 앞선 결정을 바꾸지 않는다.
+        const index = lastIndex((item) => item.kind !== 'step' || item.tool !== 'get_project');
+        const previous = t.items[index];
         if (
           previous?.kind === 'approval' &&
           previous.decision !== 'rejected' &&
           (status === 401 || status === 403 || status === 412 || status === 422)
         )
-          replace(t.items.length - 1, {
+          replace(index, {
             ...previous,
             notExecuted: status === 401 ? 'expired' : 'refused',
           });
