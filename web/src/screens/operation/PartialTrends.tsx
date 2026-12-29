@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { OperationTrends } from '../../api/generated';
+import { designatedModel } from '../../messages.designated';
 import { trends as T } from '../../messages.trends';
 import { PENDING_CAUTION, pendingShare, rateText } from '../../domain/trends';
 
@@ -22,6 +23,7 @@ export function PartialTrends({ data, children }: { data: OperationTrends; child
   const count = data.uncertainRecords;
   if (!count) return <>{children}</>;
   const missed = data.hold?.confirmedFail ?? 0;
+  const earlier = data.hold?.earlier;
   return (
     <>
       <div role="alert" className="prelabel-note warn">
@@ -37,6 +39,7 @@ export function PartialTrends({ data, children }: { data: OperationTrends; child
             <strong>{T.hold.headline.missed(missed)}</strong>
           </p>
         )}
+        {!!earlier?.confirmedFail && <p>{designatedModel.earlier(earlier)}</p>}
       </div>
       {data.totals.total > 0 ? (
         <details className="adv">
