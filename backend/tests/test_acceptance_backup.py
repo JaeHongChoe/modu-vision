@@ -96,6 +96,15 @@ def installation(tmp_path, monkeypatch):
                        json={"provider": "local", "local_url": "https://127.0.0.1:9/v1", "local_model": "m",
                              "local_key": planted["assistant local key"]})
     assert local.status_code == 200, local.text
+    # A member's personal assistant subscription sign-in, in the folder the product uses for it.
+    from backend.assistant.subscription_sandbox import credential_home
+
+    admin = next(user for user in app.state.accounts.users() if user["username"] == "admin")
+    planted["personal assistant subscription"] = "refresh-" + secrets.token_urlsafe(24)
+    subscription = credential_home(data / "assistant", admin["id"]) / "auth.json"
+    subscription.write_text(json.dumps({"tokens": {"refresh_token": planted["personal assistant subscription"]}}),
+                            encoding="utf-8")
+    subscription.chmod(0o600)
     for _ in range(100):
         rows = client.get(f"/api/v2/projects/{project}/photos", headers=headers).json()["items"]
         if rows:
@@ -138,6 +147,8 @@ def test_a_restored_installation_starts_and_asks_for_the_secrets_it_did_not_carr
     restore(target, archive)
     told = capsys.readouterr().out
     assert "재설정 필요" in told, told
+    assert "개인 구독을 다시 연결해야 합니다" in told, told
+    assert not (target / "assistant" / "assistant-subscriptions").exists()
     app = make_app(target, tmp_path / "dist", ORIGIN)
     client = TestClient(app, base_url=ORIGIN)
     login = client.post("/api/session/login", headers={"Origin": ORIGIN},
@@ -179,18 +190,19 @@ def manifest(version):
     return json.dumps(dict(version=version, root="/srv/old", projects={}, weights={}, model_files={})).encode()
 
 
-@pytest.mark.parametrize("case", ["newer version", "older version", "foreign tar", "zip file", "empty file",
+@pytest.mark.parametrize("case", ["newer version", "older version", "no list of stores", "foreign tar", "zip file", "empty file",
                                   "symlink outside", "symlink absolute", "hardlink outside", "device node",
                                   "fifo", "absolute path", "parent path"])
 def test_a_hostile_or_foreign_archive_is_refused_and_writes_nothing_outside(tmp_path, case):
-    from backend.team_restore import restore
+    from backend.team_restore import FORMAT, restore
 
     outside = tmp_path / "outside"
     absolute = tmp_path / "absolute-target.txt"
     projects = {"name": "projects", "type": tarfile.DIRTYPE, "mode": 0o700}
-    if case in ("newer version", "older version"):
+    versions = {"newer version": FORMAT + 1, "older version": 0, "no list of stores": FORMAT}
+    if case in versions:
         archive = archive_with(tmp_path, [(dict(projects), None), ({"name": ".team-backup.json"},
-                                          manifest(2 if case == "newer version" else 0))])
+                                          manifest(versions[case]))])
     elif case == "foreign tar":
         archive = archive_with(tmp_path, [({"name": "README.txt"}, b"not a team backup"),
                                           ({"name": "photos/a.jpg"}, b"\xff\xd8\xff")])
@@ -221,8 +233,10 @@ def test_a_hostile_or_foreign_archive_is_refused_and_writes_nothing_outside(tmp_
     else:
         archive = archive_with(tmp_path, [(dict(projects), None), ({"name": "../outside/planted.txt"}, b"planted")])
     target = tmp_path / "restored"
-    with pytest.raises(Exception):
+    with pytest.raises(Exception) as refused:
         restore(target, archive)
+    if case in versions:  # the version is the reason, not something else this small archive lacks
+        assert ("기록 저장소 목록이 없습니다" if case == "no list of stores" else "지원하지 않는 백업 버전") in str(refused.value)
     assert not target.exists(), sorted(str(p) for p in target.rglob("*"))
     assert not outside.exists() and not absolute.exists()
     assert not any(p.name.startswith("restored") and p != archive for p in tmp_path.iterdir()), \
