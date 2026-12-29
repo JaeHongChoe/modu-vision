@@ -37,6 +37,7 @@ from backend.api.v2 import (
 from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.errors import ApiV2Error
 from backend.tests import test_crosscheck_verdict as stand
+from backend.tests.photo_shown import settled_line
 from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import run_id, trends
@@ -1785,8 +1786,7 @@ def test_a_line_record_first_answered_with_a_reject_is_a_reject_at_every_exit(st
     acts, word = REJECTED_FIRST[state]
     for revision, (who, what) in enumerate(acts):
         if who == "settle":
-            answer = api.put(confirm.replace("/confirmation", "/settlement"),
-                             json=dict(revision=revision, verdict=what, reason="다시 확인"))
+            answer = settled_line(api, confirm, revision, what)
         else:
             answer = dict(first=api, second=other)[who].put(confirm, json=dict(revision=revision, **what))
         assert answer.status_code == 200, answer.text
@@ -2100,6 +2100,8 @@ WAYS_OUT = {
     "line_inference.automatic_pass_stop": (line_answer, line_resend),
     # The one step that both answers to a person take: the record as it now stands.
     "decision_records.stands_now": (line_decision,),
+    # Gives no verdict: whether a good only confirms that pass (``line_inference.needs_statement``).
+    "decision_records.passes_for_everybody": (line_decision,),
     "line_inference.confirm_line": (line_decision,),
     "line_inference.settle_line": (line_decision,),
 }
@@ -2320,6 +2322,7 @@ NOT_ASKED = {
                       photo_own: "nobody decided: there is no second person to wait for"},
     "inspection_there": {**REPEATS, line_own: THE_ONLY_COPY, line_person: THE_ONLY_COPY},
     "ledger_agrees": {**REPEATS, line_own: THE_ONLY_COPY, line_person: THE_ONLY_COPY},
+    "actions_read": {**REPEATS, line_own: THE_ONLY_COPY, line_person: THE_ONLY_COPY},
     "unlinked_reject": REPEATS,
     "basis": JUDGED_BY,
     "settings": JUDGED_BY,
@@ -2396,7 +2399,7 @@ def test_the_answer_to_a_settlement_is_the_current_verdict(held, reviewers, line
     other.put(line[0], json=dict(revision=1, **TAKEN_BACK)).raise_for_status()
     if held:
         later_condition()
-    answer = api.put(line[0].replace("/confirmation", "/settlement"), json=dict(revision=2, verdict="OK", reason="다시 확인"))
+    answer = settled_line(api, line[0], 2)
     assert _row(answer) == ((REVIEW, LATER, PASS) if held else (PASS, None, None))
     assert line_list(SimpleNamespace(api=api, base=base)) == _row(answer)[:2]
 

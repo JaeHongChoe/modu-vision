@@ -8,7 +8,9 @@ import type { StoredEvidence } from '../generated';
 const MINIMUM = 30;
 
 /** 서버 designation.test_defects_missing과 같은 문장 */
-export function testDefectsMissing(defects: number) {
+export function testDefectsMissing(defects: number, units = defects) {
+  if (units !== defects)
+    return `독립 시험 불량은 ${defects.toLocaleString('ko-KR')}장이며 같은 부품을 한 번씩 세면 ${units.toLocaleString('ko-KR')}건입니다. 최소 ${MINIMUM}건이 필요합니다. 시험 사진은 앞으로 추가해 이름표를 확인한 사진으로 채웁니다. 서로 다른 부품의 시험 불량이 ${MINIMUM}건 이상 모인 뒤 새로 학습해 주십시오.`;
   return `독립 시험 불량은 ${defects.toLocaleString('ko-KR')}장이며 최소 ${MINIMUM}장이 필요합니다. 시험 사진은 앞으로 추가해 이름표를 확인한 사진으로 채웁니다. 시험 불량이 ${MINIMUM}장 이상 모인 뒤 새로 학습해 주십시오.`;
 }
 

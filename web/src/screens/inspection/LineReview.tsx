@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { photoToCheck, useApi, usePhotoAsk, type Project } from '../../api';
 import { isRevisionConflict } from '../../api/errors';
 import { useOperationDay } from '../../api/operationDay';
-import { expectedClaim, type LineAnswer, type QueueItem } from '../../api/projectAccess';
+import {
+  expectedClaim,
+  type LineAnswer,
+  type LineSettlement,
+  type QueueItem,
+} from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { FormError } from '../../components/FormError';
@@ -21,6 +26,7 @@ import { shortcuts } from '../../messages.workscreen';
 import { usePageTitle } from '../../usePageTitle';
 import { useFitHeight } from '../data/useFitHeight';
 import { operationStamp } from '../../domain/operationTime';
+import { shortcutKey } from '../../domain/reviewKeys';
 import { inputZone } from '../operation/inputAlerts';
 import { LineIdentity, LinePending } from './LinePending';
 import { LastSettlement, SettlePanel } from './SettlePanel';
@@ -107,8 +113,17 @@ export function LineReview({ project, decisionId }: { project: Project; decision
     },
     onSettled: async () => {
       await Promise.all(
-        ['review-queue', 'decisions', 'project', 'projects', 'operations-status', 'results'].map(
-          (key) => cache.invalidateQueries({ queryKey: key === 'projects' ? [key] : [key, id] }),
+        // 판정이 거절되었을 때에도 표시가 필요한지 다시 묻는다: 그 사이에 합격이 보류되었을 수 있다.
+        [
+          'review-queue',
+          'decisions',
+          'project',
+          'projects',
+          'operations-status',
+          'results',
+          'line-pass-basis',
+        ].map((key) =>
+          cache.invalidateQueries({ queryKey: key === 'projects' ? [key] : [key, id] }),
         ),
       );
     },
@@ -120,8 +135,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
    */
   const manager = !project.access || project.access.actions.includes('manage');
   const settle = useMutation({
-    mutationFn: (v: { revision: number; verdict: 'OK' | 'NG'; reason: string }) =>
-      api!.settleLine!(id, decisionId, v),
+    mutationFn: (v: LineSettlement) => api!.settleLine!(id, decisionId, v),
     onSuccess: (result, { verdict }) => {
       if (!current || !result.reasons.includes('settlement_open')) return void leave();
       setSaved({
@@ -146,6 +160,15 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   const revision = item?.revision;
   const rejectOnly = item?.reason === 'stored_unreadable';
   const noPhoto = item?.photoAvailable === false;
+  // 표시가 필요한지는 서버가 정한다. 답을 받기 전이거나 받지 못하면 표시를 요구한다.
+  const basis = useQuery({
+    queryKey: ['line-pass-basis', id, decisionId, revision],
+    queryFn: () => api!.linePassBasis!(id, decisionId),
+    enabled: Boolean(ready && noPhoto && api?.linePassBasis),
+    staleTime: 0,
+  });
+  const needsStatement =
+    noPhoto && !(basis.data?.statement === false && basis.isFetchedAfterMount && !basis.isError);
   // 이유가 있으면 보관하지 않은(또는 기간이 지나 삭제한) 사진이다. 손상된 사진과 구별해 적는다.
   const unreadable = noPhoto && item?.photoUnreadable === true && !item.originalNote;
   const noPhotoTitle = unreadable ? M.noPhoto.unreadableTitle : M.noPhoto.title;
@@ -204,7 +227,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
       return;
     }
     if (!canDecide || (verdict === 'OK' && (rejectOnly || !passReady))) return;
-    const statement = noPhoto && verdict === 'OK';
+    const statement = needsStatement && verdict === 'OK';
     if (statement && !(partChecked && note.trim())) {
       // 사진을 본 사람이 없는 부품이다. 직접 확인했다는 표시와 내용 없이는 합격으로 보내지 않는다.
       setNeedStatement(true);
@@ -237,15 +260,13 @@ export function LineReview({ project, decisionId }: { project: Project; decision
       if (
         e.defaultPrevented ||
         e.altKey ||
-        e.isComposing ||
         e.repeat ||
         busy ||
-        (e.target instanceof HTMLElement &&
-          (e.target.isContentEditable || e.target.closest('input,select,textarea'))) ||
         document.querySelector('[role="dialog"],[role="alertdialog"]')
       )
         return;
-      const key = e.key.toLowerCase();
+      const key = shortcutKey(e);
+      if (key === null) return;
       if ((e.metaKey || e.ctrlKey) && (key !== 'z' || e.shiftKey)) return;
       if (key === 'escape') leave();
       else if (key === 'p' || key === 'f') {
@@ -422,8 +443,8 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                 </p>
               ) : noPhoto ? (
                 <div className="stack-sm">
-                  <p className="small">{M.noPhoto.rule}</p>
-                  {!saved && (
+                  <p className="small">{needsStatement ? M.noPhoto.rule : M.noPhoto.ruleGiven}</p>
+                  {!saved && needsStatement && (
                     <>
                       {item.secondCheckOn && <p className="small">{M.noPhoto.secondCheck}</p>}
                       <label className="check">
@@ -551,7 +572,16 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                       guard: { ...guard, seen: seenFrom },
                       state: item.disagreement.settlement,
                     }}
-                    onSettle={(verdict, reason) => settle.mutate({ revision, verdict, reason })}
+                    noPhoto={noPhoto}
+                    onSettle={(verdict, reason, visibleMs, seen) =>
+                      settle.mutate({
+                        revision,
+                        verdict,
+                        reason,
+                        ...(verdict === 'OK' && { visibleMs: shownFor(visibleMs) }),
+                        ...(verdict === 'OK' && (noPhoto ? { partChecked: true } : { seen })),
+                      })
+                    }
                   />
                 )}
               {error && (

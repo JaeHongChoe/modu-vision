@@ -24,7 +24,7 @@ from PIL.PngImagePlugin import PngInfo
 
 from backend.api.v2 import decision_records, field_evidence, inspection, line_answers, line_inference, live_copies, store
 from backend.tests.line_photos import file_of
-from backend.tests.photo_shown import look, look_line
+from backend.tests.photo_shown import look, look_line, settled_line
 from backend.tests.test_api_v2 import create, png, server, wait  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
@@ -1292,8 +1292,7 @@ def test_a_line_reject_takes_effect_at_once_and_a_disagreement_waits_for_a_perso
     # a reason. Both good opinions are the same person's: the other's reject counts until its author takes it back.
     again = confirm(decision, 2, "OK")
     assert again.status_code == 200 and again.json()["reasons"] == ["conflicting_decisions"], again.text
-    settled = api.put(f"{base}/line-decisions/{decision}/settlement",
-                      json=dict(revision=3, verdict="OK", reason="부품을 다시 확인했습니다."))
+    settled = settled_line(api, f"{base}/line-decisions/{decision}", 3)
     assert (settled.status_code, settled.json()["verdict"], settled.json()["reasons"]) == (200, "재검", ["settlement_open"])
     by("member")
     assert send("k-2", dot=2)["verdict"] == "재검"
@@ -1544,6 +1543,8 @@ def test_the_route_the_queue_and_the_assistant_agree_on_every_kind_of_line_recor
             decision_preview.decision_preview(app.state.core, admin, "confirm_line", approval_target(
                 "confirm_line", {"project_id": pid, "decision_id": ids[name, "OK"], "body": dict(revision=0, verdict="OK")}))
         assert refusal.value.detail == reason, name
+    from backend.tests.test_carried_decisions import ledger
+
     statement = dict(partChecked=True, note="부품을 꺼내 표면을 직접 확인했습니다.")
     answers = {}
     for (name, verdict), decision in ids.items():
@@ -1557,7 +1558,10 @@ def test_the_route_the_queue_and_the_assistant_agree_on_every_kind_of_line_recor
         # The statement cannot be made through the assistant at all.
         assert not card(decision, verdict, **statement)
         url = f"{base}/line-decisions/{decision}/confirmation"
-        needed = part and verdict == "OK" and record["verdict"] != "합격"
+        # A stored pass that is held for every reader is none that a good only confirms (R15).
+        held = record["verdict"] != "합격" or api.get(f"{base}/line-decisions/{decision}/pass-basis").json().get("statement", False)
+        assert record["verdict"] != "합격" or held == (ledger(api, base)[decision]["verdict"] != "합격"), name
+        needed = part and verdict == "OK" and held
         if needed:
             # Turning a record without a photo into a pass needs the statement and the note, both.
             for missing in (dict(), dict(partChecked=True), dict(partChecked=True, note="  "), dict(note="확인함")):

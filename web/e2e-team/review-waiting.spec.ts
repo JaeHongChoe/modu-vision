@@ -8,7 +8,7 @@ import { partImage, writeFolder } from '../e2e-http/images';
 
 /**
  * 두 사람 확인을 쓰는 프로젝트의 한 장씩 확인: 한 사람이 합격으로 확정해도 그 사진은 재검이므로 머리의
- * `확인 대기`에서 빠지지 않는다. 답을 받은 뒤 저장 중이라는 말과 이유 없이 꺼진 단추가 남지 않고, 직접 확정할
+ * `남은 사진`에서 빠지지 않는다. 답을 받은 뒤 저장 중이라는 말과 이유 없이 꺼진 단추가 남지 않고, 직접 확정할
  * 사진을 다 보면 남은 사진이 누구를 기다리는지 말한다. 사진은 시험이 만든 합성 PNG다.
  */
 test.skip(!process.env.MV_TEAM_TEST_PASSWORD, 'Requires an isolated team server.');
@@ -169,14 +169,14 @@ test('한 사람이 합격으로 확정한 사진은 확인 대기에 남고, �
       await test.step(`${label}: 합격 세 장은 재검 수를 줄이지 않는다`, async () => {
         await page.goto(path);
         await page.getByRole('button', { name: '확인 시작', exact: true }).click();
-        await expect(count).toHaveText('확인 대기 6장');
+        await expect(count).toHaveText('남은 사진 6장');
         for (let n = 1; n <= 3; n++) {
           await decide(page, 'p');
           await page.waitForTimeout(1_000);
           await expect(recording).toHaveCount(0);
           const left = await waiting();
           expect(left).toBe(6);
-          await expect(count).toHaveText(`확인 대기 ${left}장`);
+          await expect(count).toHaveText(`남은 사진 ${left}장`);
           await expect(head).toContainText(`이 중 ${n}장은 두 번째 사람의 확인을 기다립니다`);
           await expect(closing).toHaveCount(0);
           await expect(pass).toBeEnabled();
@@ -190,14 +190,14 @@ test('한 사람이 합격으로 확정한 사진은 확인 대기에 남고, �
           await expect(recording).toHaveCount(0);
           const left = await waiting();
           expect(left).toBe(6 - n);
-          await expect(count).toHaveText(`확인 대기 ${left}장`);
+          await expect(count).toHaveText(`남은 사진 ${left}장`);
         }
         await expect(head).toContainText('모두 두 번째 사람의 확인을 기다립니다');
         await expect(closing).toContainText('직접 확정할 사진을 모두 확인했습니다');
         await expect(closing).toContainText('재검 사진 3장이 남아 있습니다.');
         await expect(closing).toContainText('두 번째 사람의 확인을 기다리는 사진 3장');
         await expect(closing).toContainText('‘오늘’에서 확인합니다.');
-        await expect(review).not.toContainText('확인 대기 없음');
+        await expect(review).not.toContainText('남은 사진 없음');
         await expect(review).not.toContainText('재검 사진을 모두 확정했습니다');
       });
       await test.step(`${label}: 자신이 합격으로 확정한 사진은 이유를 말하고 두 번째 확인을 받지 않는다`, async () => {
@@ -230,23 +230,23 @@ test('한 사람이 합격으로 확정한 사진은 확인 대기에 남고, �
         const left = other.locator('.review-remaining');
         await second.goto(path);
         await second.getByRole('button', { name: '확인 시작', exact: true }).click();
-        await expect(left).toHaveText('확인 대기 3장');
+        await expect(left).toHaveText('남은 사진 3장');
         // 검사자에게는 몇 장이 두 번째 확인을 기다리는지 알리지 않는다
         await expect(other.locator('.review-head')).not.toContainText('두 번째 사람');
         await decide(second, 'p');
-        await expect(left).toHaveText('확인 대기 2장');
+        await expect(left).toHaveText('남은 사진 2장');
         expect(await waiting()).toBe(2);
         for (let n = 1; n <= 2; n++) {
           await decide(second, 'f');
           await second.waitForTimeout(1_000);
           await expect(other.getByText('서버에 기록하는 중입니다.')).toHaveCount(0);
           expect(await waiting()).toBe(2);
-          await expect(left).toHaveText('확인 대기 2장');
+          await expect(left).toHaveText('남은 사진 2장');
         }
         await expect(other.locator('.review-done')).toContainText(
           '의견이 갈린 사진 2장: 프로젝트 담당자가 해당 사진의 ‘이견 정리’에서 남길 판정을 정합니다.',
         );
-        await expect(other).not.toContainText('확인 대기 없음');
+        await expect(other).not.toContainText('남은 사진 없음');
         // 이 사람이 다시 판정할 수 있는 사진이므로 단추가 켜져 있다
         await expect(
           other.getByRole('button', { name: '불합격으로 확정', exact: true }),

@@ -257,9 +257,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       await second.getByRole('button', { name: '확인 시작', exact: true }).click();
       await expect(heading).toBeVisible();
       await expect(heading).not.toHaveText(first);
-      await expect(second.getByRole('group', { name: '사진 넘기기' })).toContainText(
-        '전체 목록 위치',
-      );
+      await expect(second.getByRole('group', { name: '사진 넘기기' })).toContainText('전체');
       await second.getByRole('button', { name: '목록으로', exact: true }).click();
       await assigned.getByRole('button').click();
       await expect(heading).toHaveText(first);
@@ -631,7 +629,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     await second.goto(`/p/${id}/operate/inspect/${upload.value.id}`);
     await second.getByRole('button', { name: '확인 시작', exact: true }).click();
     for (let left = pendingAfterDisagreement; left > 0; left--) {
-      await expect(review.locator('.review-remaining')).toHaveText(`확인 대기 ${left}장`);
+      await expect(review.locator('.review-remaining')).toHaveText(`남은 사진 ${left}장`);
       await review.getByRole('button', { name: '불합격으로 확정', exact: true }).click();
     }
     const finish = review.locator('.review-done');

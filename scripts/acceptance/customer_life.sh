@@ -125,6 +125,9 @@ first_day() {
     api login
     systemctl --user is-active --quiet modu-team-backup.timer || fail "timer off"
     result "scheduled backup=$(systemctl --user is-enabled modu-team-backup.timer)"
+    # The published daily backup stops the service. Do not let 03:00 interrupt
+    # training, or hold the backup lock when this run takes its own backup.
+    systemctl --user stop modu-team-backup.timer
     printf 'MODU_INSPECTION_ROOTS=%s\n' "$MODU_INSPECTION_ROOTS" >> "$config"
     if [[ $PART == A ]]; then listener; fi
     systemctl --user restart modu-team

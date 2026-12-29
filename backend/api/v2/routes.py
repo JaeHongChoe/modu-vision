@@ -41,7 +41,7 @@ from backend.api.v2 import segmentation, splits, store, training_options, search
 from backend.api.v2.errors import ApiV2Error, NotKnownYet, from_http, not_available, not_found
 from . import response_models as output
 from .access import DefaultRole
-from . import duplicate_labels, field_settings, label_names, missed_evidence, stored_results
+from . import duplicate_labels, evidence_units, field_settings, label_names, missed_evidence, stored_results
 from . import training_history, training_curves, model_timing
 from . import inspection_region, evaluation_orientation, inspection_writes, sample_recipe, scratch_recipe
 from backend.engine import model_files
@@ -3364,6 +3364,8 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     if evaluation and project["task"] == "classification":
         evaluation = missed_evidence.keep_misses(project, facts_state, model_id, recorded, evaluation,
                                                  assessment if replayed else None)
+    if evaluation:
+        evaluation = evidence_units.counted(state, entry, evaluation)
     notice = evaluation_orientation.notice(project, model_id, entry)
     files = model_binding.evaluation_notice(project, model_id, entry) if evaluation or result.get("photos") else None
     required = evaluation_orientation.required(project, model_id, entry, state=state)

@@ -16,6 +16,8 @@ export const home = {
   heldLocations: (n: number) => `위치를 찾지 못한 불량 사진 ${num(n)}장`,
   heldMinimum: (n: number, minimum: number) =>
     `저장 평가의 불량 사진 ${num(n)}장 · 기준 ${num(minimum)}장 이상`,
+  heldUnits: (n: number, minimum: number) =>
+    `저장 평가의 독립 불량 ${num(n)}건 · 기준 ${num(minimum)}건 이상`,
   passUnknown: '자동 합격 상태 미확인',
   retrySummary: '다시 읽기',
   readFailed: '오늘 화면의 일부 내용을 불러오지 못했습니다.',

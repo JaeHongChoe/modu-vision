@@ -2967,7 +2967,7 @@ def handout_stops(db, stops, spec, jid, rows, waiting):
         if (item.get("decision") or item.get("verdict")) != "OK":
             continue
         code = pass_stops.UNMATCHED if row["id"] in unread else stops.photo(
-            recipe_of(row["id"]), item, dict(sourceRun=row["source_run"], pixels=row["pixels"]), jid, waiting=False)
+            recipe_of(row["id"]), item, dict(sourceRun=row["source_run"], pixels=row["pixels"]), jid, waiting=False, unread=False)
         if code:
             found[row["id"]] = pass_stops.shown(code, item.get("fieldAssignment"))
     return found

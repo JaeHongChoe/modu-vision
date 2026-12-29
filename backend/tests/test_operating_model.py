@@ -981,7 +981,7 @@ def test_stored_segmentation_uses_the_frozen_photo_verdicts_and_matches(server):
     assert small["rule"] == "held"
     assert small["facts"] == dict(split="val", total=24, defects=14, missed=0, missedLocations=0,
                                   misclassifiedDefects=None, overcalls=None, selectionMissed=None, heldOutDefects=None,
-                                  criterion=None)
+                                  criterion=None, units=None, leftOut=None, leftOutNames=None)
     assert criterion(val[:29] + good)["rule"] == "held"
     assert criterion(val[:15] + [photo(i, "test") for i in range(15)])["rule"] == "held"
     # Thirty validation defects chose the model and certify nothing; thirty test defects do.

@@ -279,7 +279,6 @@ function Run({
               : {
                   ...list,
                   includesPending: list.includesPending && carriedView !== 'only',
-                  total: list.hasMore ? null : rows.length,
                 }
           }
           onClose={() => setReview(null)}

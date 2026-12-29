@@ -84,6 +84,10 @@ class StoredEvidence(BaseModel):
     misclassifiedDefects: int | None = None
     missedLocations: int | None = None
     """Detection and segmentation: defective photos whose marked location was not found (separate from missed)."""
+    units: int | None = None
+    """The independent defects, each part once, where that is another number than ``defects`` (``evidence_units``)."""
+    leftOut: int | None = None
+    """Defective test photos that belong to a photo the model learned from or was selected with."""
     minimum: int
     needed: int
     met: bool
@@ -320,7 +324,7 @@ def forecast(request, project, model_id, seen=None):
     minimum = designation.minimum_defects(state)
     certified = designation.certification(facts, minimum, reevaluated=not facts and designation.reevaluated(project, model_id))
     defects = facts["defects"] if facts else 0
-    independent = defects if facts and facts.get("split") == "test" else 0
+    independent = (facts.get("units", defects) if facts and facts.get("split") == "test" else 0)
     missed = facts["missed"] if defects else None
     located = (facts.get("missedLocations") if facts else None) or 0
     class_errors = (facts or {}).get("misclassifiedDefects")
@@ -328,6 +332,7 @@ def forecast(request, project, model_id, seen=None):
         out["stored"] = dict(split=facts.get("split") if facts else None, defects=defects, missed=missed,
                              **({"misclassifiedDefects": class_errors} if class_errors is not None else {}),
                              **({"missedLocations": facts["missedLocations"]} if facts and facts.get("missedLocations") is not None else {}),
+                             **{key: facts[key] for key in ("units", "leftOut") if facts and facts.get(key) is not None},
                              minimum=minimum, needed=max(0, minimum - independent),
                              met=certified["met"], certification=certified)
     # Only a gate that counts defect bundles a person confirmed has field evidence to report. A detection or

@@ -545,7 +545,7 @@ def picture(width, height, i):
 
 
 def kept_review(mp):
-    from backend.api.v2 import line_inference, decision_records, line_originals as photos
+    from backend.api.v2 import line_inference, decision_records, line_originals as photos, operation_trends as trends
     seed(mp, False, True)
     with decision_records.connection(folder) as db, photos._index(folder, create=True) as index:
         ids = db.execute("select id,body from mes.decisions where json_extract(body,'$.verdict')='재검'").fetchall()
@@ -559,21 +559,20 @@ def kept_review(mp):
             digest = hashlib.sha256(data).hexdigest()
             row = dict(json.loads(body), decisionId=key, photoHash=digest, name=f"{i}.png", partId=key)
             db.execute("update mes.decisions set body=? where id=?", (json.dumps(row, ensure_ascii=False), key))
+            trends.record(db, row)
             (photos.folder(folder, photos.REVIEW) / digest).write_bytes(data)
             index.execute("insert into photos values(?,?,?,'kept',?,?)", (digest,len(data),time(),time(),photos.REVIEW))
             photos._note(index, key, digest, time(), None, photos.REVIEW)
 
     def check(i):
         page(line.base + "/review?limit=20", lambda x: len(x["items"]) == 20)(i)
-        assert len(line_inference._readable) == COUNT, len(line_inference._readable)
-    from backend.api.v2 import review_queue
-    verify = review_queue._unreadable_photos
-    def measured(db):
-        elapsed, _ = timed(lambda: verify(db))
-        if elapsed > .1:
-            print("photo check", elapsed, flush=True)
-    with patch.object(review_queue, "_unreadable_photos", measured):
-        series(f"kept-{COUNT}", check, setup=line_inference._readable.clear)
+        # Only the photos of the page are read (before 2026-12-29: all that wait).
+        assert len(line_inference._readable) == 20, len(line_inference._readable)
+    series(f"kept-{COUNT}", check, setup=line_inference._readable.clear)
+    series(f"kept-{COUNT}-later", page(line.base + f"/review?limit=20&offset={COUNT - 20}", lambda x: len(x["items"]) == 20),
+           setup=line_inference._readable.clear)
+    series(f"kept-{COUNT}-summary", page(line.base + "/review?kind=line&summary=true", lambda x: x["counts"] == {"line": COUNT}),
+           setup=line_inference._readable.clear)
 
 
 def line_answer(i):

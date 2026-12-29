@@ -191,14 +191,13 @@ test('작업 화면이 1920×1080의 넓이·높이를 쓰고 1366×768에서도
     expect((await box(review.locator('.review-side .name'))).height).toBeGreaterThan(10);
     await expectWide(page, size);
     expect((await box(v)).height).toBeGreaterThan(size.width === 1920 ? 720 : 400);
-    await expect(nav.getByText('목록 위치', { exact: true })).toBeVisible();
-    const position = nav.locator('.muted[aria-live="polite"]');
-    await expect(position).toHaveText(/^\d+ \/ \d+$/);
-    const before = await position.textContent();
+    await expect(nav).not.toContainText(/\d+ \/ \d+/);
+    const open = review.getByRole('heading').locator('.mono');
+    const before = await open.innerText();
     await page.keyboard.press(']');
-    await expect(position).not.toHaveText(before ?? '');
+    await expect(open).not.toHaveText(before);
     await page.keyboard.press('[');
-    await expect(position).toHaveText(before ?? '');
+    await expect(open).toHaveText(before);
   }
 });
 

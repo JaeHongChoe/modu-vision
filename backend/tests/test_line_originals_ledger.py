@@ -449,8 +449,8 @@ def test_a_photo_that_was_read_once_is_read_again_only_after_another_write_of_it
         with decision_records.connection(home) as db:
             db.execute("create table if not exists mes.field_images(digest text primary key, data blob not null)")
             db.execute("insert into mes.field_images values(?,?)", (sha(data), data))
-    real = line_inference.kept_photo
-    monkeypatch.setattr(line_inference, "kept_photo", lambda *args: read.append(1) or real(*args))
+    real = line_inference.unverified_photo
+    monkeypatch.setattr(line_inference, "unverified_photo", lambda *args: read.append(1) or real(*args))
 
     def bad():
         with decision_records.connection(home) as db:

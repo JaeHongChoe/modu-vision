@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import access, carried, decision_records, inspection, live_copies, review_claims, store
-from backend.tests.photo_shown import keep_line_photo, look_line
+from backend.tests.photo_shown import keep_line_photo, look_line, settled_line
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import as_an_earlier_release_answered, ledger, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import until, watching  # noqa: F401
@@ -421,8 +421,7 @@ def test_restore_line_settlement_over_reject(reviewers, line):
     run = later(api, base)
     other.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
     api.put(url, json=dict(revision=1, verdict="OK", **STATED)).raise_for_status()
-    resolution = url.rsplit("/", 1)[0] + "/settlement"
-    api.put(resolution, json=dict(revision=2, verdict="OK", reason="현품 확인")).raise_for_status()
+    settled_line(api, url, 2).raise_for_status()
     api.put(url, json=dict(revision=3, verdict="NG")).raise_for_status()
     decide(other, run, terminal(other, run), 1, "NG", 0, override=True).raise_for_status()
     answer = api.put(url, json=dict(revision=4, verdict=None)).raise_for_status().json()

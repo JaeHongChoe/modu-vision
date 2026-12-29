@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
-from . import image_cache, inspection, routes, shown
+from . import image_cache, inspection, inspection_region, routes, shown, stored_values
 from .access import ROUTES
 from .errors import ApiV2Error, not_found
 from .original_input import INPUT_GUIDANCE, stored_issue
@@ -41,6 +41,15 @@ _locks: dict[tuple, threading.Lock] = {}
 _guard = threading.Lock()
 
 
+class PhotoRegion(BaseModel):
+    """The inspection region this photo was judged with, in 0..1 of the upright photo. Shapes alone: what somebody
+    wrote about them stays in the settings."""
+
+    include: list[inspection_region.RegionShape]
+    """Empty: the whole photo but for ``exclude``."""
+    exclude: list[inspection_region.RegionShape]
+
+
 class PhotoView(BaseModel):
     """Original pixel size and tile pyramid of one inspected photo (after EXIF orientation)."""
 
@@ -51,6 +60,8 @@ class PhotoView(BaseModel):
     baseLongSide: int
     photoContent: str
     """SHA-256 of the stored file. The base picture and the tiles take it as ``content``; a map names its own."""
+    region: PhotoRegion | None = None
+    """None: the whole photo was inspected, or the region of the day cannot be told."""
 
 
 Content = Annotated[str | None, Query(pattern="^[0-9a-f]{64}$")]
@@ -115,6 +126,38 @@ def display_item(root, pid):
     return item
 
 
+# A region never changes under its digest, so each run is read once for each region (see ``_predictions``).
+_regions: OrderedDict[tuple, PhotoRegion] = OrderedDict()
+_REGIONS = 256
+
+
+def _region(root, item):
+    recorded = item.get("inspectionRegion")
+    digest = recorded.get("digest") if isinstance(recorded, dict) else None
+    if not isinstance(digest, str) or digest == inspection_region.digest_of(None):
+        return None
+    key = (*_identity(root), digest)
+    with _guard:
+        if key in _regions:
+            return _regions[key]
+    try:
+        with inspection.connection(root) as db:
+            region = inspection.scored_region(
+                inspection.photo_recipe(db, stored_values.run_spec(db), item["id"]), item)
+    except (ValueError, TypeError):
+        return None   # nobody can read the settings of this inspection: its photo is shown all the same
+    if region is None:
+        return None
+    drawn = inspection_region.geometry.canonical(region)
+    found = PhotoRegion(**{name: [dict(kind=shape["kind"], points=shape["points"]) for shape in drawn[name]]
+                           for name in ("include", "exclude")})
+    with _guard:
+        _regions[key] = found
+        while len(_regions) > _REGIONS:
+            _regions.popitem(last=False)
+    return found
+
+
 def _size(data):
     try:
         with Image.open(data) as source:
@@ -172,7 +215,7 @@ def inspection_photo_view(project_id: str, jid: str, pid: int, request: Request)
     content = image_cache.content_id(path)
     width, height = _size(path)
     return PhotoView(photoContent=content, width=width, height=height, tileSize=TILE, maxLevel=levels(width, height),
-                     baseLongSide=min(BASE, max(width, height)))
+                     baseLongSide=min(BASE, max(width, height)), region=_region(root, item))
 
 
 @router.get(

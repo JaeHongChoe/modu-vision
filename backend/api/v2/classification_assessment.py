@@ -116,7 +116,10 @@ class Assessment:
         # The published summary counted a good top class on a defect, even when a
         # later cutoff would send it to review. A replay is not a new measurement.
         missed = max(errors, counts["missed"]) if self.published_split == split else counts["missed"]
-        return dict(split=split, total=counts["total"], defects=counts["defects"], missed=missed,
+        # The validation misses at the criterion in use also close the pass.
+        chosen = self.policy["counts"]["missed"] if split == "test" else 0
+        return dict(split=split, **(dict(selectionMissed=chosen) if chosen else {}),
+                    total=counts["total"], defects=counts["defects"], missed=missed,
                     overcalls=counts["rejected"] if counts["good"] else None, missedLocations=None,
                     misclassifiedDefects=errors)
 

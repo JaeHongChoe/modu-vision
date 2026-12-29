@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from backend import line_timing
 from backend.assistant.catalogue import policy
-from backend.kept_line_photos import kept_photo, mark_image_writes, unverified_photo, which_kept
+from backend.kept_line_photos import mark_image_writes, unverified_photo, which_kept
 from . import calibration, decision_records, designation, drift_watch, evaluation_newness, field_evidence, field_reviews, history_entries, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_originals, line_photo, line_stops, localization_gate, model_binding, pass_invariant, pass_stops, review_claims, routes, shown, store, stored_values, verdicts
 from . import carried as repeats, seen_values
 from .errors import ApiV2Error, not_found
@@ -1085,10 +1085,9 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
                     return replay
                 if replay["verdict"] == "합격" and line_answers.PASS_RELEASED:  # when not, ``handed_out`` answers
                     stopped = _pass_refused(project, replay, data=data, name=name, deadline=deadline)
-                    if stopped == "label_added_after_training":
-                        # A temporary hold on the model, cleared when its labels match again.
-                        return _resend_not_passed(replay, stopped)
                     if stopped:
+                        # Kept for every reason, also for a hold that ends later (a label that is gone again): a key never
+                        # gets a better answer than the one it was given. A new photo has a new key.
                         kept = line_answers.keep_refusal(project, replay["decisionId"], stopped, data=data)
                         return _resend_not_passed(replay, stopped, kept)
                     def late_resend():
@@ -1318,6 +1317,7 @@ def line_answer_not_delivered(project_id: str, body: NotDelivered, request: Requ
 
 # (ledger file, digest, mark of its last write, size) of the kept photos this process has read and decoded once
 _readable = set()
+_broken = set()   # the same keys, of files that were read and are not the photo that was judged or cannot be decoded
 _readable_guard = threading.Lock()
 
 
@@ -1406,6 +1406,17 @@ def _review_bytes(db, item):
     return data
 
 
+def photos_gone(db, digests):
+    """``(gone, broken)`` of these kept line photos, without reading one: what a list of thousands can ask. ``broken``: still
+    there, and ``unreadable_photos`` has read this very file before and could not show it. Another write of it is another file."""
+    if _looked.get() is not None:
+        return unreadable_photos(db, digests), set()
+    ledger, kept = _ledger(db), which_kept(db, digests)
+    with _readable_guard:
+        broken = {digest for digest, photo in kept.items() if (ledger, digest, photo.mark, photo.size) in _broken}
+    return set(digests) - kept.keys(), broken
+
+
 def unreadable_photos(db, digests):
     """Which of the kept line photos named by ``digests`` cannot be shown or compared any more (gone, not
     the bytes that were judged, or not decodable): the same answer as ``_review_bytes``, for the review
@@ -1435,8 +1446,12 @@ def unreadable_photos(db, digests):
             with _readable_guard:
                 if key is not None and key in _readable:
                     continue
-        if photo is None or _photo_fault(kept_photo(db, digest), digest):
+        data = unverified_photo(db, digest) if photo is not None else None   # None: it cannot be read this time
+        if data is None or _photo_fault(data, digest):
             bad.add(digest)
+            if data is not None and photo.mark[0] not in ("ledger", "arriving"):
+                with _readable_guard:
+                    _broken.add(key)
         elif key:
             with _readable_guard:
                 _readable.add(key)
@@ -1503,6 +1518,8 @@ BASIS_SQL = f"""CASE WHEN json_extract(body,'$.source') IS NOT 'api' THEN NULL
 PART_CHECK = "사진이 보관되지 않은 기록입니다. 부품을 직접 확인했음을 표시하고 확인한 내용을 입력하십시오."
 PART_CHECK_NOT_AVAILABLE = "이 기록에는 부품 직접 확인을 남길 수 없습니다."
 PART_CHECK_KEPT, PART_CHECK_UNCHANGED = " 판정은 재검으로 유지됩니다.", " 판정은 바뀌지 않았습니다."
+SETTLE_PART = "사진이 보관되지 않은 기록입니다. 합격으로 정리하려면 부품을 직접 확인했음을 표시하고 확인한 내용을 사유에 입력하십시오."
+SETTLE_UNREADABLE = "보관한 사진을 읽을 수 없는 기록입니다. 합격으로 정리하려면 부품을 직접 확인했음을 표시하고 확인한 내용을 사유에 입력하십시오."
 PART_CHECK_UNREADABLE = "보관한 사진을 읽을 수 없는 기록입니다. 부품을 직접 확인했음을 표시하고 확인한 내용을 입력하십시오."
 
 
@@ -1622,6 +1639,36 @@ def after_undo(item, user):
     return {"합격": "OK", "불합격": "NG"}.get(out["verdict"], "REVIEW")
 
 
+def needs_statement(project, state, db, item, basis, restored=False):
+    """Does a person's good on this record need the statement that the part itself was checked? Nobody saw a photo of this
+    part, and the good turns it into a pass. Confirming a pass the line was already given makes nothing more lenient and
+    needs none, as long as every reader is told that pass now: one that is held is a re-check, and the good ends it."""
+    return basis == "part" and (restored or not decision_records.passes_for_everybody(project, state, db, item))
+
+
+class LinePassBasis(BaseModel):
+    """``statement``: a person's good on this record needs the statement that the part itself was checked, and how. Else it
+    rests on the kept photo, or it confirms a pass that stands for everybody (``needs_statement``)."""
+    statement: bool
+
+
+@router.get("/line-decisions/{decision_id}/pass-basis", openapi_extra=policy("read"))
+def line_pass_basis(project_id: str, decision_id: str, request: Request) -> LinePassBasis:
+    """What a good on this record rests on now, for the page that asks for the statement. The same is asked again when the
+    good is stored (``confirm_line``)."""
+    from . import restored_passes
+
+    project = routes._project(request)
+    with looked_at(project, decision_id), decision_records.connection(store.v2_dir(project)) as db:
+        row = db.execute("select body from mes.decisions where id=?", (decision_id,)).fetchone()
+        item = json.loads(row[0]) if row else {}
+        restored = item.get("source") == "api" and restored_passes.held(db, decision_id)
+        basis = decision_basis(db, item)[0] or ("part" if restored else None)
+        if basis is None:
+            raise not_found("현장 검사")
+        return LinePassBasis(statement=needs_statement(project, store.metadata(project)[0], db, item, basis, restored))
+
+
 def part_check_not_available(item):
     return ApiV2Error(422, "part_check_not_available", PART_CHECK_NOT_AVAILABLE + (
         PART_CHECK_KEPT if item.get("verdict") == "재검" else PART_CHECK_UNCHANGED))
@@ -1676,9 +1723,7 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
             # The kept photo was compared with the record just now (``looked_at``). One that cannot be read
             # any more is no photo to decide on: the record is decided like one whose photo was not kept.
             basis, unreadable = decision_basis(db, item)
-        # Nobody saw a photo of this part. Turning it into a pass says that the part itself was checked, and
-        # how. Confirming a pass the line was already given makes nothing more lenient and needs no statement.
-        asked = basis == "part" and body.verdict == "OK" and (restored or item.get("verdict") != "합격")
+        asked = body.verdict == "OK" and needs_statement(project, state, db, item, basis, restored)
         if sent and body.verdict == "OK" and not asked and not (basis == "part" and stated):
             raise part_check_not_available(item)   # with a photo to decide on, and an incomplete one that nobody asked for
         # A pass on a kept photo rests on that photo, sent to this account. Without one it rests on the statement, which
@@ -1761,15 +1806,22 @@ class LineSettlement(BaseModel):
     revision: int = Field(ge=1)
     verdict: Literal["OK", "NG"]
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    # As good without a photo that can be shown: the manager states that the part itself was checked. How, says ``reason``.
+    partChecked: bool = False
+    visibleMs: int | None = Field(default=None, ge=0, le=86_400_000)   # as in ``LineConfirmation``
+    seen: seen_values.Hidden = None
 
 
 @router.put("/line-decisions/{decision_id}/settlement", openapi_extra=policy("write", LineSettlement))
 @line_stops.announces(lambda given: given["body"].verdict != "OK")
 def settle_line(project_id: str, decision_id: str, body: LineSettlement, request: Request) -> LineDecision:
-    """A manager settles a disagreement on a line record (이견 정리) with a decision and a written reason."""
+    """A manager settles a disagreement on a line record (이견 정리) with a decision and a written reason. A settlement as good
+    asks what a decision as good asks (``confirm_line``): the kept photo, sent to this account, or without one the statement
+    that the part itself was checked, where the project takes it. One as defect needs neither."""
     project = routes._project(request)
     repeats.ensure(project)  # before the ledger is reserved below
-    with store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db:
+    good = body.verdict == "OK"
+    with looked_at(project, decision_id) if good else without_photos(), store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db:
         state = store.metadata(project)[0]
         db.execute("begin immediate")
         row = db.execute("select body from mes.decisions where id=?", (decision_id,)).fetchone()
@@ -1784,10 +1836,30 @@ def settle_line(project_id: str, decision_id: str, body: LineSettlement, request
         standing = verdicts.line(item)["standing"]
         if not verdicts.unsettled(standing):
             raise ApiV2Error(409, "nothing_to_settle", "정리할 이견이 없습니다. 최신 판정을 다시 확인하십시오.")
+        user = inspection.actor(request)
+        if good and stored_values.marks(stored_values.record(item)):
+            raise ApiV2Error(409, stored_values.UNREADABLE, stored_values.MESSAGE)
+        inspection.refuse_hasty_pass(body.visibleMs, good)
+        rests = {}
+        if good:
+            basis, unreadable = decision_basis(db, item)
+            if basis == "photo":
+                if body.partChecked:
+                    raise part_check_not_available(item)
+                shown.require(project, user, shown.line(decision_id))
+            else:
+                shown.require_part(state, second=False)
+                if not body.partChecked:
+                    raise ApiV2Error(422, "part_check_required", SETTLE_UNREADABLE if unreadable else SETTLE_PART)
+                rests = dict(partChecked=True, note=body.reason, **({"photoUnreadable": True} if unreadable else {}))
         disputed = (standing["by"] or {}).get("verdict") if standing["kind"] == "disputed" else item.get("humanVerdict")
-        event = dict(actor=inspection.actor(request), at=datetime.now(timezone.utc).isoformat(),
+        if body.visibleMs is not None:
+            rests["visibleMs"] = body.visibleMs
+        if body.seen is not None:
+            rests["seen"] = body.seen.model_dump()
+        event = dict(actor=user, at=datetime.now(timezone.utc).isoformat(),
                      revision=len(history) + 1, event="settlement", decision=body.verdict, previous=disputed,
-                     reason=body.reason, act=dict(kind=verdicts.SETTLE, verdict=body.verdict))
+                     reason=body.reason, act=dict(kind=verdicts.SETTLE, verdict=body.verdict), **rests)
         was_pass = item.get("verdict") == "합격"
         history.append(event)
         out, returned = repeats.derive_line(db, item, deleted=lambda: inspection.deleted_run_ids(state),

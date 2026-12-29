@@ -298,6 +298,9 @@ describe('저장 평가와 현장 확인이 동시에 부족할 때', () => {
     expect(storedFirst(held, forecast)).toEqual(recorded);
     expect(storedFirst({ reason: 'stored_evaluation_required' }, forecast)).toEqual(recorded);
     expect(E.storedFirst(recorded)).toContain('검증 불량 사진 14장 / 필요 30장 · 놓친 불량 0장');
+    expect(E.storedFirst({ ...recorded, split: 'test', units: 5 })).toContain(
+      '시험 불량 사진 14장(독립 불량 5건) / 필요 30건',
+    );
     const missed = { ...recorded, defects: 31, needed: 0, missedLocations: 1, split: 'test' };
     expect(
       storedFirst(held, { ...forecast, stored: missed, fastest: ['retrain_without_misses'] }),

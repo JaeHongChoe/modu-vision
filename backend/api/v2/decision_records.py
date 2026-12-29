@@ -528,10 +528,13 @@ def derive(db, root, project_id, spec, pid, data=None):
     if unusable(item) and item.get("decision") is not None:
         # Nobody can say any more what an earlier word was asked for, an ordinary photo or one of a sample: the record
         # keeps the damaged assignment and waits (``sample_unreadable``), whoever writes it. Only the decision a person
-        # gave knowing of it ends that, for as long as it is the one that stands; the record is no evidence then.
+        # gave knowing of it ends that, for as long as it is the one that stands; the record is no evidence then. What is
+        # left of the assignment stays while a reject stands or is disputed (R469, as R468 on a line record): the model may
+        # have missed that defect, and only that makes its rule say so (``field_evidence.feared``, ``rejected_unread``).
         from . import photo_history
         standing = photo_history.History(db, pid, raw, details, spec).standing()
-        if any((acts.get(act["rev"]) or {}).get("sampleUnreadable") for act in (standing.get("decision"), standing.get("top")) if act):
+        knowing = any((acts.get(act["rev"]) or {}).get("sampleUnreadable") for act in (standing.get("decision"), standing.get("top")) if act)
+        if knowing and item["decision"] != "NG" and not standing["objections"]:
             item = dict(item, fieldAssignment=None)
     facts = spec.get("policy") or {}
     assignment = field_evidence.assigned(item)
@@ -880,7 +883,9 @@ def decision_summary(project_id: str, request: Request,
     # A local day that includes the end of daylight saving time can be 25 hours long.
     if not timedelta(0) < upper - lower <= timedelta(hours=25):
         raise ApiV2Error(422, "invalid_range", "종료 시각은 시작 시각보다 늦고 25시간 이내여야 합니다.")
-    settings = store.metadata(project)[0]
+    from . import carried
+
+    settings = carried.with_held(project, store.metadata(project)[0])
     rows = _daily_rows(directory, _ledger_bound(lower), _ledger_bound(upper), review_claims.answered_photos(settings))
     checks = settings if review_claims.checking(settings) else None
     from . import verdicts
@@ -1103,8 +1108,8 @@ def unusable(item):
 
 
 def rejected_unread(row):
-    """Did a person reject this photo knowing that its sample assignment says nothing (``sampleUnreadable``)? A line record
-    keeps what is left of it then (R468, ``carried.store_line``), for the count of its rule and for nothing else: it holds up
+    """Did a person reject this photo knowing that its sample assignment says nothing (``sampleUnreadable``)? Its record
+    keeps what is left of it then (R468 ``carried.store_line``, R469 ``derive``), for the count of its rule and for nothing else: it holds up
     no training, no example and no proposal of a pass line, since no further decision could end that."""
     history = row.get("overrideHistory")
     return row.get("humanVerdict") == "NG" and isinstance(history, list) and any(
@@ -1215,9 +1220,12 @@ def unclear_answer(row, state):
 
 def held_by_answer(row, state):
     """What a second person answered, and the catalogue alone keeps, holds this person's pass: the reason, or None. Asked with
-    the two-person check on or off (``reject_agreed``, ``unclear_answer``)."""
+    the two-person check on or off (``reject_agreed``, ``unclear_answer``). For a sum or a search also what the author of a
+    reject elsewhere has still to answer (``carried.with_held``): an exit that shows the record asks ``pass_stops`` for it."""
     from . import verdicts
 
+    if not callable(state) and _persons_pass(row) and _whole(row)["decisionId"] in (state or {}).get(review_claims.HELD_PASSES, ()):
+        return verdicts.DELETED_REJECT
     return verdicts.CONFLICT if reject_agreed(row, state) else unclear_answer(row, state)
 
 
@@ -1652,6 +1660,14 @@ def _held_now(row, stop):
         row.update({"reasons": [stop["code"]], pass_stops.FIELD: stop})
     row["reasonDetails"] = [stop] if stop else reason_details(row.get("reasons", []), row.get("fieldAssignment"), row)
     return row
+
+
+def passes_for_everybody(project, state, db, record):
+    """Is this line record a pass for every reader at this moment? The stored word alone does not say it."""
+    from . import pass_stops
+
+    return (record.get("verdict") == "합격" and pass_held(record, state) is None
+            and pass_stops.Stops(project, state, db).reason(record) is None)
 
 
 def stands_now(project, state, db, record):

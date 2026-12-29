@@ -46,6 +46,8 @@ export const progress = {
     drift: '변화 감지 보류',
     other: '그 밖의 보류 사유',
   },
+  /** 시험 사진의 불량을 부품으로 셀 때 (서버가 단위를 part로 준다) */
+  storedUnits: '저장 평가의 독립 불량 부품',
   /** 수로 세지 않는 조건의 필요·현재 값 */
   fact: {
     designated: { required: '지정', met: '지정함', unmet: '지정 전' },

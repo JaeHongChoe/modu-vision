@@ -235,7 +235,8 @@ _named = set()
 def unreadable(db, pids=None, tables=None):
     """The photos with an action in their history that nobody can read (``action``), on whatever row. It could have been a
     dispute, an undo or a reject, so nothing that stands above it is proven: such a photo is a re-check until somebody
-    rejects it, and nothing but a reject is stored on it (``inspection.change_decision``). The row stays as it is.
+    rejects it, and nothing but a reject is stored on it (``inspection.change_decision``). The row stays as it is. Where the
+    inspection still stores a pass, whoever asks here names it to be compared (``carried.unreadable_action``).
     ``pids`` None: of the whole inspection."""
     if "decision_actions" not in (_tables(db) if tables is None else tables) or pids is not None and not pids:
         return set()
@@ -248,7 +249,22 @@ def unreadable(db, pids=None, tables=None):
                 logging.getLogger(__name__).warning(
                     "An action in the history of photo %s of the inspection %s cannot be read; its pass is held",
                     pid, Path(file).parent.name)
+        from . import carried
+
+        carried.unreadable_action(db, found)
     return found
+
+
+def damaged(db, pid):
+    """The same of one photo, for whoever asks about many of them one by one: most have no action at all."""
+    try:
+        if db.execute("select 1 from main.decision_actions where pid=? limit 1", (pid,)).fetchone() is None:
+            return False
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc):
+            raise
+        return False
+    return pid in unreadable(db, [pid])
 
 
 def schema(db):
@@ -415,6 +431,8 @@ class History:
             if item["kind"] == verdicts.LEGACY:
                 # What its author said with it (``opinions``). Of an action nobody can read, nothing.
                 item["plain"] = decision if event == "decision" and revision not in self.damaged else None
+                if decision is None and previous is None and revision not in self.damaged:
+                    item.update(actor=None, unread=True)   # the row says nothing: a word of nobody (``verdicts.nobodys``)
             self.events.append(item)
         raw = db.execute("select decision,reviewer,reviewedAt from main.photos where id=?", (pid,)).fetchone()
         if not self.rows and raw and raw[0] is not None and self.base.get("source"):

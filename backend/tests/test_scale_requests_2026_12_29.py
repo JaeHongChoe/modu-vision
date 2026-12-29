@@ -164,7 +164,8 @@ def earlier_line_answers():
 
 
 def test_line_pass_rules_match_lookup_revision():
-    kept = {2: "4d1a08b22c587039cd9c5bd58233c2c2a34adea0e097ae332c512983907cb767"}
+    # Revision 4 (R267, a word of nobody behind an earlier undo): no record of the corpus has one, so its answers are the same.
+    kept = dict.fromkeys((2, 3, 4), "4d1a08b22c587039cd9c5bd58233c2c2a34adea0e097ae332c512983907cb767")
     assert earlier_line_answers() == kept.get(trends.LOOKUP_REVISION), (
         "If line pass answers changed, raise operation_trends.LOOKUP_REVISION and record the new digest here.")
 

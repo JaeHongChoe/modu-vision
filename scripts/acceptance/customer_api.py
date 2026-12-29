@@ -406,6 +406,21 @@ def expected(group):
     return allowed
 
 
+def held_without_proof(left, right):
+    """Only a release gate can set its old figures aside, with a hold and a reason."""
+    if isinstance(left, list) and isinstance(right, list):
+        return all(held_without_proof(a, b) for a, b in zip(left, right))
+    if not (isinstance(left, dict) and isinstance(right, dict)):
+        return True
+    old, new = left.get("passCriterion") or {}, right.get("passCriterion") or {}
+    if old.get("facts") and new.get("facts") is None:
+        certified = new.get("certification") or {}
+        if new.get("rule") != "held" or certified.get("met") is not False or not certified.get("notice"):
+            return False
+    return all(held_without_proof(left[key], right[key]) for key in ("items", "validationPolicy", "operatingEvidence")
+               if key in left and key in right)
+
+
 def same_labels(before, after):
     """Only extra provenance fields in the two manifests. Never ignore an annotation or a removed photo."""
     with zipfile.ZipFile(io.BytesIO(before)) as a, zipfile.ZipFile(io.BytesIO(after)) as b:
@@ -484,6 +499,8 @@ def snapshot(name, save):
                 continue
             try:
                 left, right = json.loads(before), response.json()
+                if status == 200 and not held_without_proof(left, right):
+                    fail(f"{group} earlier facts removed without an explained hold")
                 if status == 200 and step == "compare" and group == MODEL + "/results":
                     result(f"evaluation files {(right.get('evaluationFiles') or {}).get('status')}, "
                            f"misses {(left.get('evaluationFacts') or {}).get('missed')} -> "
@@ -514,6 +531,7 @@ def snapshot(name, save):
                         right = dict(right, stored=dict(b, missed=0))
                 fields.update(changes(left, right))
                 if url.endswith("/photos") and "/inspections/" in url and status == 200 and step == "compare":
+                    maps = 0
                     for a, b in zip(left["items"], right["items"]):
                         if a.get("heatmapUrl"):
                             check = api.http.get(api.origin + b["explanationUrl"], timeout=20).json()
@@ -522,7 +540,8 @@ def snapshot(name, save):
                             else:
                                 png = api.http.get(api.origin + check["mapUrl"], timeout=20)
                                 assert png.status_code == 200 and png.content.startswith(b"\x89PNG")
-                    result("inspection maps checked")
+                                maps += 1
+                    result(f"inspection maps checked={maps}")
                 if url.endswith("/photos") and "/inspections/" not in url and status == 200:
                     old_splits = {x["id"]: x.get("split") for x in left["items"]}
                     moved = Counter((old_splits[x["id"]], x.get("split")) for x in right["items"]

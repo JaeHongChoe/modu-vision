@@ -524,12 +524,25 @@ def _settings_gone(project, ledger):
 
 
 def _photos(project):
-    """{photo: (its label, when it was confirmed, its record when that is damaged)}."""
+    """Keep one digest per annotation, never a project's masks or drawings in memory."""
+    path = project / "v2" / "catalog.sqlite"
+    if not path.is_file():
+        return {}
     good = "body is null or json_valid(body)"
-    return {row[0]: row[1:] for row in _catalogue(project, "photos", f"""select id, label,
+    query = f"""select id, label,
         case when {good} then json_array(json_extract(body,'$.reviewedAt'), json_extract(body,'$.reviewed'),
             json_extract(body,'$.boxes'), json_extract(body,'$.maskClasses'), json_extract(body,'$.maskPng'),
-            json_extract(body,'$.labelmeShapes'), json_extract(body,'$.groupKey')) end, case when {good} then null else body end from photos""")}
+            json_extract(body,'$.labelmeShapes')) end,
+        case when {good} then json_extract(body,'$.groupKey') end,
+        case when {good} then coalesce(json_extract(body,'$.name'),json_extract(body,'$.file')) end,
+        case when {good} then null else cast(body as blob) end from photos"""
+    found = {}
+    with _reading(path) as db:
+        if "photos" in _tables(db):
+            for pid, label, marks, part, name, damaged in db.execute(query):
+                found[pid] = (label, hashlib.sha256(marks.encode()).digest() if marks else None, part, name,
+                              hashlib.sha256(damaged).digest() if damaged is not None else None)
+    return found
 
 
 # What a job says about its end. A job that was running ends with every stop of the service, and nothing is lost by that.
@@ -819,8 +832,10 @@ def _work_table(project, kind):
             return {}
         # Multiple tags on one photograph count as one photo.
         found = {}
-        for identifier, *row in db.execute(f"select {key}, * from {table} order by {key}, rowid"):
-            found.setdefault(identifier, []).append(row)
+        for identifier, *row in db.execute(f"select {key}, * from {table} order by rowid"):
+            # A draft can hold a mask. Keep only its identity and a comparison digest.
+            digest = hashlib.sha256(json.dumps(row, ensure_ascii=False).encode()).digest()
+            found.setdefault(identifier, []).append(digest)
         return found
 
 
@@ -864,12 +879,18 @@ def _photo_losses(project, earlier, add):
     photos, old_photos = _photos(project), _photos(earlier)
     for identifier, facts in sorted(photos.items()):
         if identifier not in old_photos:
-            add("photo", identifier)
-        elif facts != old_photos[identifier]:
-            if facts[-1] is not None or old_photos[identifier][-1] is not None:
+            add("photo", identifier, name=facts[-2])
+            continue
+        *facts, name, damaged = facts
+        *old, _, old_damaged = old_photos[identifier]
+        if (damaged, old_damaged) != (None, None):
+            if (damaged, facts) != (old_damaged, old):
                 add.unread("사진", "기록을 읽을 수 없음", identifier)
-            else:
-                add("label", identifier)
+        else:
+            if facts[:2] != old[:2]:
+                add("label", identifier, name=name)
+            if (facts[2] or None) != (old[2] or None):
+                add("part_key", identifier, name=name)
 
 
 # ---------- the copies in the output folders ----------
@@ -1495,9 +1516,10 @@ def loss_digest(rows):
     return hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
 
 
-KINDS = {**WORK, "model": "학습한 모델", "verdict": "새 판정", "decision": "기존 판정에 사람이 남긴 확인", "review": "재검 목록에서 남긴 확인",
+KINDS = {"verdict": "새 판정", "decision": "기존 판정에 사람이 남긴 확인", "review": "재검 목록에서 남긴 확인",
          "miss": "놓침으로 확인한 불량", "hold": "자동 판정 보류",
-         "photo": "추가한 사진", "label": "이름표를 바꾼 사진", "job": "학습·가져오기 작업",
+         "photo": "추가한 사진", "label": "이름표를 바꾼 사진", "part_key": "부품 키를 바꾼 사진",
+         "model": "학습한 모델", **WORK, "job": "학습·가져오기 작업",
          "job_changed": "상태나 결과가 바뀐 학습·가져오기 작업", "project": "새 프로젝트"}
 COPIES_SHOWN = 50
 
@@ -1607,7 +1629,7 @@ def loss_text(rows):
             if not counts[kind]:
                 continue
             lines.append(f"- {label} {counts[kind]:,}건")
-            if kind in WORK or kind in ("photo", "label", "model", "job", "job_changed", "project"):
+            if kind in WORK or kind in ("photo", "label", "part_key", "model", "job", "job_changed", "project"):
                 examples = [row for row in rows if row["kind"] == kind][:5]
                 lines.extend(f"  - {_facts(row)}" for row in examples)
                 if counts[kind] > 5:
@@ -1615,6 +1637,8 @@ def loss_text(rows):
     if counts["miss"] or counts["hold"]:
         lines.append("  놓침과 보류의 기록이 빠지면 자동 합격의 근거가 실제보다 좋게 계산됩니다. 되돌린 뒤 같은 놓침을 다시 "
                      "기록하고, 보류했던 모델은 자동 합격을 다시 멈추십시오.")
+    if counts["part_key"]:
+        lines.append("  부품 키가 빠지면 같은 부품의 사진을 서로 다른 부품으로 셉니다. 되돌린 뒤 같은 부품 키를 다시 입력하십시오.")
     for kind, title in ((upgrade_changes.CHANGED, "되돌리면 권한과 판정 설정의 다음 변경이 취소됩니다."),
                         (upgrade_changes.UNREAD, "다음 항목은 비교하지 못했습니다. 바뀐 내용이 있는지 화면에서 확인하십시오.")):
         said = [f"- {upgrade_changes.sentence(row)}" for row in rows if row["kind"] == kind]

@@ -799,7 +799,6 @@ function ClaimedReview({
   const opened = location.state as {
     assignment?: QueueItem;
     ownAnswer?: boolean;
-    checkingRejects?: boolean;
   } | null;
   const item = opened?.assignment;
   const [answered, setAnswered] = useState(false);
@@ -864,7 +863,6 @@ function ClaimedReview({
         rows={rows}
         startId={claimed.id}
         linkedError={readError}
-        checkingRejects={opened?.checkingRejects === true}
         prepended={prepended}
         listLabel={filter === 'attention' ? inspection.filterAttention : inspection.filterAll}
         assignment={item ? <ReviewAssignment onPhoto /> : null}

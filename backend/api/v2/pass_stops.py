@@ -23,7 +23,14 @@ place of a value that is missing there.
 A further condition is one more named entry of ``CONDITIONS``: which passes it is about, and one function
 ``(stops, given) -> reason code or None``. Every exit asks it from then on; neither the exits nor their arguments
 change. What it needs of the photo's judging and ``Pass`` does not have goes into ``basis`` (kept with the record of an
-inspected photo) or into the record of a line answer, never read from the present."""
+inspected photo) or into the record of a line answer, never read from the present.
+
+THE LIMIT of an action that nobody can read (``_actions_read``). A file that was damaged says nothing of it by itself. An exit
+about one photo looks at the history of that photo and says re-check at once. A sum, a search and a count follow the
+ledger and open no inspection. The first reader who meets the photo, on whatever page, in a list, a notice or a copy, names
+it (``carried.unreadable_action``), a comparison of that photo in the background writes its record, and everything says the
+same from then on. If the server stops in between, the comparison of its next start does it. Until somebody has met the
+photo the sums can count it as the pass it was."""
 from __future__ import annotations
 
 import json
@@ -41,7 +48,7 @@ from typing import Callable
 from backend.engine import model_files
 
 from . import (
-    designation, drift_watch, field_evidence, inspection_region, localization_gate, model_binding, record_recovery, store, stored_values, verdicts,
+    designation, drift_watch, field_evidence, inspection_region, localization_gate, model_binding, photo_history, record_recovery, store, stored_values, verdicts,
 )
 from .decision_reasons import MESSAGES, reason_message
 from .original_input import INPUT_GUIDANCE
@@ -76,6 +83,8 @@ class Pass:
     photo: tuple | None = None          # an inspected photo: ``(run, pid)``
     pixels: str | None = None           # ... and the identity of its picture
     record: dict | None = None          # a line answer: the WHOLE record of the ledger
+    # An inspected photo: does its history hold an action that nobody can read? None: nobody has asked its inspection yet.
+    unread: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -220,7 +229,8 @@ class Stops:
         if record.get("trial"):
             if counting or record.get("source") == "api":
                 return None
-            return self._asked(lambda: self._original_stop(record, required=False))
+            return self._asked(lambda: self._original_stop(record, required=False)
+                               or _actions_read(self, self._given(record, kept=False)))
         if self.unread:
             return UNREADABLE
         if record.get("fieldAssignment") is not None and not field_evidence.complete(record["fieldAssignment"]):
@@ -228,7 +238,8 @@ class Stops:
 
         def check():
             if counting:
-                return self._first(self._given(record, kept=False), to_line)
+                # A sum opens no inspection: it follows the ledger (THE LIMIT above).
+                return self._first(replace(self._given(record, kept=False), unread=False), to_line)
             with self.originals():
                 given = self._given(record)
                 stop = self._first(given, to_line)
@@ -270,21 +281,22 @@ class Stops:
             waiting=by == PERSON and (decision_records.unmatched(record, self.state)
                                       or decision_records.awaits_second(record, self.state)), photo=photo, pixels=pixels)
 
-    def photo(self, recipe, item, details, run, *, waiting):
+    def photo(self, recipe, item, details, run, *, waiting, unread):
         """The same for the pass of a photo as its inspection holds it (``recipe``: what it was judged with;
-        ``waiting``: it is a person's pass that a second person has still to confirm)."""
+        ``waiting``: it is a person's pass that a second person has still to confirm; ``unread``: its history holds an
+        action that nobody can read. The caller says it, who has the inspection open: ``photo_history.unreadable``)."""
         if stored_values.marks(recipe) or item.get("reason") == stored_values.UNREADABLE:
             return stored_values.UNREADABLE
         if recipe.get("mode") == "sorting":
             return None
         if recipe.get("trial"):
-            return self._in_a_trial((run, item["id"]), waiting) if item.get("decision") else None
+            return UNMATCHED if unread else self._in_a_trial((run, item["id"]), waiting) if item.get("decision") else None
         if self.unread:
             return UNREADABLE
         return self._asked(lambda: self._first(Pass(
             PHOTO, REPEATED if details.get("sourceRun") else PERSON if item.get("decision") else OWN,
             recipe.get("modelId"), basis(recipe, item), field_evidence.assigned(item).get("config"),
-            waiting=waiting, photo=(run, item["id"]), pixels=details.get("pixels"))))
+            waiting=waiting, photo=(run, item["id"]), pixels=details.get("pixels"), unread=unread)))
 
     def _in_a_trial(self, photo, waiting):
         """A trial inspection hands nothing out, and nothing that changed since stops a pass there. What people say about the
@@ -530,6 +542,23 @@ def _ledger_agrees(stops, given):
     return reason or (None if record and record.get("verdict") == verdicts.LABEL["OK"] else record_recovery.BEHIND)
 
 
+def _actions_read(stops, given):
+    """Nobody can read an action in the history of this very photo (``photo_history.unreadable``): a dispute, an undo or a
+    reject could have been there. The inspection says it, and the ledger only after a comparison: the damage moved no mark.
+    One question about one photo, whatever the size of its inspection."""
+    from . import inspection
+
+    unread = given.unread
+    if unread is None:
+        run, pid = given.photo
+        if run in stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state)):
+            return None   # read and archived before it was deleted
+        with stops.originals():
+            db = stops._original(run, pid)[0]
+            unread = db is not None and photo_history.damaged(db, pid)
+    return UNMATCHED if unread else None
+
+
 def _answered(stops, photo):
     """The ledger's record of an inspected photo, or None, and what in it or in a kept answer of a second person holds its pass."""
     from . import decision_records
@@ -734,6 +763,7 @@ CONDITIONS = (
     Condition("refused", _of(LINE, by=(OWN, PERSON)), _refused, every=False),
     Condition("inspection_there", _of(PHOTO, by=(OWN, PERSON)), _inspection_there, every=False),
     Condition("ledger_agrees", _of(PHOTO, by=(OWN, PERSON)), _ledger_agrees, every=False),
+    Condition("actions_read", _of(PHOTO, by=(OWN, PERSON)), _actions_read, every=False),
     Condition("unlinked_reject", _of(LINE, PHOTO, by=(OWN, PERSON)), _unlinked_reject, every=True),
     Condition("basis", _of(PHOTO, by=(OWN,)), _basis, every=False),
     Condition("settings", _of(PHOTO, by=(OWN,)), _settings, every=True),
