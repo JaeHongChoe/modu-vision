@@ -117,6 +117,7 @@ def lookup_ready(db):
 
 
 def _lookup(db, identifier, item, row, *, mark=True):
+    """Returns the quarter of a pass that may count as none now, or None."""
     # A person's pass on a line depends only on the record (PASS_CONDITIONS), and so does what its sample assignment says
     # of any line pass (``decision_records.line_sample_held``). On an inspection
     # it can depend on the current catalogue. Keep those candidates for the original live check.
@@ -132,7 +133,7 @@ def _lookup(db, identifier, item, row, *, mark=True):
         except decision_records.ODD:
             pass  # Keep a damaged pass for the live reader too.
     if identifier is None:
-        return
+        return check
     if mark:
         waiting_records.mark(db, "id=?", (identifier,))
     if not isinstance(digest, str) or not digest.isascii() and any(0xd800 <= ord(ch) <= 0xdfff for ch in digest):
@@ -143,6 +144,7 @@ def _lookup(db, identifier, item, row, *, mark=True):
         db.execute("insert or replace into mes.trend_lookup values(?,?,?,0)", (identifier, digest, check))
     else:
         db.execute("delete from mes.trend_lookup where id=?", (identifier,))
+    return check
 
 
 def _dirty_lookup(db):
@@ -187,8 +189,11 @@ def _fill_lookup(db):
                 where l.dirty=1 order by l.id limit ?""", (size,)).fetchall()
         for identifier, body, trial, final, human, q, *_ in rows:
             item, facts = decision_records.record_recovery.readable(body), dict(trial=trial, final=final, human=human, q=q)
-            _lookup(db, identifier, item, facts, mark=not chunk)
-            if trial is not None and isinstance(item, dict) and item.get("source") == "api":
+            check = _lookup(db, identifier, item, facts, mark=not chunk)
+            # Of the passes only those that count as none (``check``) can wait, and no earlier version had a row for a pass:
+            # the filling leaves the many others alone.
+            if (trial is not None and isinstance(item, dict) and item.get("source") == "api"
+                    and (not chunk or final == "R" or check)):
                 _index_line_review(db, identifier, facts, "api", item)
         if len(rows) < size:
             break
