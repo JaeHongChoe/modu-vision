@@ -995,9 +995,10 @@ test('후보 지정 검토는 시험 사진으로 바로 평가하고 모델 비
   await expect(open).toBeFocused();
   await page.getByRole('button', { name: '비교 닫기' }).click();
   await expect(compare).toBeFocused();
-  await page.route('**/models/compare', (route) => route.abort(), { times: 1 });
+  await page.route('**/models/compare', (route) => route.abort(), { times: 4 });
   await compare.press('Enter');
-  await expect(page.locator('.compare-feedback[role="alert"]')).toBeFocused();
+  await expect(page.locator('.toast')).toContainText('모델 비교가 시작되었는지 확인하고 있습니다.');
+  await expect(page.locator('.compare-feedback[role="alert"]')).toBeFocused({ timeout: 30000 });
 });
 
 test('학습 자료를 추가한 뒤 사진 변경 내역과 운영 모델 지정의 비교 범위를 구별한다', async ({

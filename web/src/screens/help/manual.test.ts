@@ -2386,7 +2386,7 @@ describe('화면 안의 사용 설명서', () => {
     const report = read('reports');
     expect(read('quality')).toContain(assistant.endings.webhookChanged.link);
     expect(read('quality')).toContain('기존 서명 암호를 유지합니다');
-    expect(report).toContain('보고서 · 결과 파일 저장 · 보관');
+    expect(report).toContain('장수 아래의 `현장 검사 보고서`');
     expect(report).toContain('제목 아래');
     expect(report).not.toContain('`검사 보관`의');
     expect(read('quality')).not.toContain('`GPU`의 `검출·분할 사전 학습 파일`');

@@ -264,7 +264,6 @@ export function WatchStartView({ project }: { project: Project }) {
 
             <Fold
               summary={L.watch.advanced}
-              className="watch-advanced"
               open={advanced || !validNumbers || !validPattern || Boolean(missingOutput)}
               onToggle={setAdvanced}
             >
@@ -372,7 +371,7 @@ export function WatchStartView({ project }: { project: Project }) {
               </div>
             </Fold>
           </fieldset>
-          {start.isError && (
+          {start.isError && error?.code !== 'outcome_unknown' && (
             <div ref={revealed} role="alert">
               <WarningBox
                 tone="warn"
@@ -400,6 +399,12 @@ export function WatchStartView({ project }: { project: Project }) {
 
           <div className="footbar sticky start-bar">
             <div>
+              {start.checking && <p role="status">{start.checking}</p>}
+              {error?.code === 'outcome_unknown' && (
+                <p role="alert" className="small warn-text">
+                  {error.message}
+                </p>
+              )}
               {watchBlock ? (
                 <p className="small" role="status">
                   {watchBlock}

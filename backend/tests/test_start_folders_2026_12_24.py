@@ -525,6 +525,8 @@ def test_the_copy_folder_of_an_inspection_is_found_by_its_registration(site):
     project = create(api)
     run, summary = inspect(api, project, "1라인 입고")
     assert summary["state"] == "completed" and summary["ownOutput"] == "1라인 입고"
+    marks = api.get(f"/api/v2/projects/{project}/inspection-folders").json()["outputMarks"]
+    assert summary["ownOutputMark"] == marks["1라인 입고"]
     # The same folder under a new name.
     assert admin.patch(f"{REGISTRY}/{first}", json=dict(name="1라인")).is_success
     assert api.get(run).json()["ownOutput"] == "1라인"
@@ -648,7 +650,7 @@ def test_a_failed_lookup_of_the_copy_folder_changes_nothing_else_in_the_answer(l
                 reply = {"status": lambda: api.get(run), "pause": lambda: api.post(run + "/watch/pause"),
                          "cancel": lambda: api.post(run + "/cancel")}[action]()
                 assert reply.status_code == 200, reply.text
-                assert reply.json() == dict(json.loads(json.dumps(answers[-1])), ownOutput=None)
+                assert reply.json() == dict(json.loads(json.dumps(answers[-1])), ownOutput=None, ownOutputMark=None)
             if action == "cancel":
                 assert terminal(api, run)["state"] == "aborted"
         # Every cause is in the log once, however often the page asks. A missing id is no failure.

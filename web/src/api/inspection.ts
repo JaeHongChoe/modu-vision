@@ -92,6 +92,8 @@ export interface InspectionRun {
   reviewCount: number;
   /** reviewCount 가운데 두 번째 사람의 확인만 남은 합격. 그 사진이 일반 재검으로 나오는 검사자에게는 오지 않는다. */
   unconfirmedPassCount?: number | null;
+  /** 사진이 화면에 나온 지 1초 안에 판정한 장수 (두 번째 확인 포함) */
+  quickDecisionCount?: number | null;
   /** reviewCount 가운데 합격으로 판정했지만 다른 사람이 같은 사진에 준 불합격으로 보류한 사진. 그 사람만 끝낼 수 있다. */
   othersRejectCount?: number | null;
   /** 사진 없이 남아 사람이 처리 완료로 닫은 기록 수. counts.REVIEW와 processed에 그대로 들어 있고 reviewCount에는 없다. */
@@ -115,6 +117,7 @@ export interface InspectionRun {
   folder: string | null;
   /** 이 검사를 시작한 입력 폴더 등록에 딸린 복사 폴더의 지금 이름. 서버가 등록 번호로 찾으며, 알 수 없으면 null */
   ownOutput?: string | null;
+  ownOutputMark?: string | null;
   /** 올린 사진 수. 폴더 검사는 null */
   uploadedCount: number | null;
   /** 확정·되돌리기를 보낼 때 함께 보낸다. 검사 기준이 바뀌면 달라진다. */
@@ -259,7 +262,11 @@ export interface InspectionRow extends AnomalyThresholds {
   reasonMessage?: string | null;
   /** 모델이 양품으로 본 사진을 재검으로 보낸 까닭이 모델에 있을 때: 합격 기준을 정하지 못하는 모델이라 근거가 쌓여도 열리지 않는다 */
   passHoldReason?:
-    'trained_from_nothing' | 'model_without_pass_cutoff' | 'more_than_two_labels' | null;
+    | 'trained_from_nothing'
+    | 'model_without_pass_cutoff'
+    | 'more_than_two_labels'
+    | 'no_training_pass_cutoff'
+    | null;
   /**
    * 서버가 매긴 불량 가능성 (분류: 양품 예측이면 1 − 확신도, 불량 예측이면 확신도, 이상 영역: 점수).
    * null은 점수가 없어 사람이 꼭 봐야 하는 사진(처리 오류 등), 없음(undefined)은 이전 서버다.

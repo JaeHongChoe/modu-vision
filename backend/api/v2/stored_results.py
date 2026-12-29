@@ -245,7 +245,7 @@ OWN_FILES = {
 
 # One photo of a later evaluation or of a comparison, and what was counted over them.
 CALL = Record(dict(photoId=TEXT), dict(missed=FLAG))
-COUNTED = _each(COUNT, "total", "missed", "wrong", "failed", "defects", "misclassifiedDefects", "falseRejects", "review", "flaggedGood")
+COUNTED = _each(COUNT, "total", "missed", "wrong", "failed", "defects", "misclassifiedDefects", "falseRejects", "review", "modelReview", "flaggedGood")
 LATER = Record(dict(**_each(TEXT, "id", "modelId", "manifestDigest"), **_each(COUNT, "originalTotal", "evaluated", "excluded")),
                dict(metrics=Record(dict(modelId=TEXT), COUNTED)))
 COMPARISON = Record({}, dict(split=TEXT, classificationCriterion=OBJECT, reviewThresholdOverride=NUMBER,

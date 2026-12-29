@@ -93,7 +93,9 @@ export interface ApprovalItem {
   photoCount: number | null;
   modelCount: number | null;
   recoverable: boolean | null;
+  loss?: string;
   decision: 'approved' | 'rejected' | null;
+  notExecuted?: 'expired' | 'refused';
 }
 export interface FinalItem {
   kind: 'final';
@@ -599,6 +601,7 @@ export function foldEvents(
           photoCount: ev.projectPhotoCount ?? null,
           modelCount: ev.projectModelCount ?? null,
           recoverable: ev.recoverable ?? null,
+          ...(ev.loss ? { loss: ev.loss } : {}),
           decision: null,
         });
         break;
@@ -613,7 +616,12 @@ export function foldEvents(
         if (index >= 0)
           replace(index, {
             ...(t.items[index] as ApprovalItem),
-            decision: (ev.approved ?? !ev.text.includes('거절')) ? 'approved' : 'rejected',
+            decision:
+              ev.approved === true || (ev.approved == null && ev.text === '작업을 승인했습니다.')
+                ? 'approved'
+                : ev.approved === false || ev.text.includes('거절')
+                  ? 'rejected'
+                  : null,
           });
         break;
       }
@@ -630,6 +638,19 @@ export function foldEvents(
         break;
       case 'error': {
         const status = ev.status ?? null;
+        // 승인 직후 실행 전에 프로젝트를 다시 읽는다. 그 조회에서 거부된 일도 카드에 알린다.
+        // 승인한 작업 자체의 실행 기록이 있으면 그 뒤의 실패로 앞선 결정을 바꾸지 않는다.
+        const index = lastIndex((item) => item.kind !== 'step' || item.tool !== 'get_project');
+        const previous = t.items[index];
+        if (
+          previous?.kind === 'approval' &&
+          previous.decision !== 'rejected' &&
+          (status === 401 || status === 403 || status === 412 || status === 422)
+        )
+          replace(index, {
+            ...previous,
+            notExecuted: status === 401 ? 'expired' : 'refused',
+          });
         t.items.push({
           kind: 'error',
           id,

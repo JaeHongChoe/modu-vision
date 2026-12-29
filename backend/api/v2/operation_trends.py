@@ -232,6 +232,8 @@ def repeated_decision(item):
 
 def initial_verdict(item):
     """The verdict before any person decided: 합격, 불합격 or 재검. No later decision or undo changes it."""
+    if item.get("rejectSample"):
+        return "재검"
     if (item.get("source") in ("run", "watch") and item.get("overrideHistory")
             and item.get("modelVerdict") in ("OK", "NG")):
         # ``initialVerdict`` of such a record follows the re-check that stands now, so after an undo it says 재검 of a

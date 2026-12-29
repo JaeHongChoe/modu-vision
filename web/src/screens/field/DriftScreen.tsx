@@ -1,9 +1,11 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useApi } from '../../api/context';
 import { isRevisionConflict } from '../../api/errors';
 import type { DriftAlert, Thresholds } from '../../api/generated';
+import { periodicRead } from '../../api/siteRefresh';
+import { useOperationDay } from '../../api/operationDay';
 import { useProject } from '../../api/hooks';
 import { BeforeDesignation } from '../operation/BeforeDesignation';
 import { useProjectManager } from '../../api/lifecycleHooks';
@@ -57,7 +59,20 @@ export function DriftScreen({ id }: { id: string }) {
   const project = useProject(id).data;
   const actions = project?.access?.actions;
   const operate = !actions || actions.includes('operate');
-  const q = useQuery({ queryKey: ['drift', id, 30], queryFn: () => service.drift(id, 30) });
+  const calendar = useOperationDay(id);
+  const q = useQuery({
+    queryKey: ['drift', id, 30],
+    queryFn: () => service.drift(id, 30),
+    ...periodicRead,
+  });
+  const day = calendar.data?.legacy ? undefined : calendar.data?.day;
+  const last = q.data?.days.at(-1)?.day;
+  const previous = Boolean(day && last && day !== last);
+  const { refetch } = q;
+  useEffect(() => {
+    if (previous) void refetch();
+  }, [day, previous, refetch]);
+  const stale = previous || !!q.error || !!calendar.error || q.isPaused;
   const denied =
     q.error instanceof ApiError &&
     ['forbidden', 'unauthorized', 'not_found', 'http-401', 'http-403', 'http-404'].includes(
@@ -80,9 +95,10 @@ export function DriftScreen({ id }: { id: string }) {
           {TR.overview.open}
         </Link>
       </p>
-      {q.data && q.error && !denied && (
+      {q.data && stale && !denied && (
         <p className="form-error" role="alert">
-          {M.settings.stale}
+          {M.through(q.data.generatedAt, q.data.timeZone, last)}
+          {q.error && M.settings.stale}
         </p>
       )}
     </PageHead>
@@ -159,7 +175,7 @@ export function DriftScreen({ id }: { id: string }) {
           />
         </div>
       </div>
-      <Overview s={s} period={Number(period)} zone={report.timeZone || 'UTC'} />
+      <Overview stale={stale} s={s} period={Number(period)} zone={report.timeZone || 'UTC'} />
       <Alerts s={s} period={Number(period)} />
       {limits}
     </section>
@@ -202,7 +218,17 @@ function StateBadge({ m }: { m: MetricSummary }) {
   return <span className="pill quiet">{closed(m) ? M.state.closed : M.state.unknown}</span>;
 }
 
-function Overview({ s, period, zone }: { s: WindowSummary; period: number; zone: string }) {
+function Overview({
+  s,
+  period,
+  zone,
+  stale,
+}: {
+  stale: boolean;
+  s: WindowSummary;
+  period: number;
+  zone: string;
+}) {
   const labels = s.days.map((d) => dayLabel(d.day));
   const start = s.days[0]!.day;
   const sortingOnly = s.volume > 0 && s.volume === s.sortingCount;
@@ -318,7 +344,7 @@ function Overview({ s, period, zone }: { s: WindowSummary; period: number; zone:
         </div>
       </details>
       <Fold summary={M.method}>
-        <p className="small">{M.volume.start(start, zone)}</p>
+        {!stale && <p className="small">{M.volume.start(start, zone)}</p>}
         {totals.other > 0 && <p className="small">{M.volume.otherNote}</p>}
         <p className="small">{M.closedNote}</p>
         {!sortingOnly && <p className="small">{M.overturnedNote}</p>}

@@ -80,6 +80,11 @@ def same_pictures(state):
     return [ids for ids in members.values() if len(ids) > 1]
 
 
+def copies(state):
+    """{photo id: id of the first photo with identical bytes or identical pixels}."""
+    return {pid: ids[0] for ids in same_pictures(state) for pid in ids[1:]}
+
+
 def review_path(project_id):
     return f"/p/{project_id}/data?duplicates=1"
 

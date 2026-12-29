@@ -81,8 +81,9 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
 
   // 검사 목록: 번호를 눌러도 ‘열기’와 같은 검사가 열린다
   await page.goto(`/p/${id}/operate/inspect`);
-  const listed = page.locator('.run-list .run-item');
-  await listed.getByRole('link', { name: `검사 번호 ${run.id.slice(0, 6)}`, exact: true }).click();
+  const listed = page.locator('.inspector-runs tbody tr');
+  await listed.getByRole('rowheader')
+    .getByRole('link', { name: `검사 번호 ${run.id.slice(0, 6)}` }).click();
   await expect(page).toHaveURL(new RegExp(`/operate/inspect/${run.id}$`));
   // 사진만 여는 창의 제목은 파일 이름이다
   await page.goto(`/p/${id}/operate/inspect/${run.id}`);
@@ -290,14 +291,14 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
 
   // 검사 목록의 보관 필터: 삭제한 검사는 기본 목록에서 빠지고 삭제 기록에서만 보인다
   await page.goto(`/p/${id}/operate/inspect`);
-  // 검사 이름은 시작 시각이고, 검사 번호는 이름의 title에 있다
-  const runs = page.locator('.run-list .run-item');
+  // 검사 이름은 시작 시각이고, 검사 번호가 그 뒤에 있다
+  const runs = page.locator('.inspector-runs tbody tr');
   const deleted = await api<{
     items: { id: string; deletedAt: string | null; reviewCount: number }[];
   }>(`/projects/${id}/inspections?archive=deleted`);
   const waited = deleted.items.find((r) => r.id === run.id)!.reviewCount;
   expect(waited).toBeGreaterThan(0);
-  await expect(runs.filter({ has: page.locator(`b[title*="${run.id.slice(0, 6)}"]`) })).toHaveCount(
+  await expect(runs.filter({ hasText: run.id.slice(0, 6) })).toHaveCount(
     0,
   );
   await page
@@ -305,7 +306,7 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
     .getByText('삭제 기록', { exact: true })
     .click();
   await expect(page.getByRole('radio', { name: '삭제 기록' })).toBeChecked();
-  const gone = runs.filter({ has: page.locator(`b[title*="${run.id.slice(0, 6)}"]`) });
+  const gone = runs.filter({ hasText: run.id.slice(0, 6) });
   await expect(gone).toHaveCount(1);
   await expect(gone).toContainText('삭제됨');
   await expect(gone).toContainText('삭제 당시');

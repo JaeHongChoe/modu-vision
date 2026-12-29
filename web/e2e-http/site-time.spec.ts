@@ -157,7 +157,7 @@ test.describe('서버 시계 UTC, 현장 서울, 브라우저 뉴욕', () => {
     await capture(page, 'operation');
 
     await page.goto(operate + '/inspect');
-    await expect(page.locator('.run-item').first()).toContainText(SITE);
+    await expect(page.locator('.inspector-runs tbody tr').first()).toContainText(SITE);
     await onlySiteClock(page, '검사 목록');
 
     await page.goto(`${operate}/inspect/${seeded.run}`);

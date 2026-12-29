@@ -226,7 +226,7 @@ test('이어하기 목록은 펼쳤다가 원래 목록으로 접는다', async 
     release = resolve;
   });
   await page.route(
-    '**/api/v2/home',
+    (url) => url.pathname === '/api/v2/home',
     async (route) => {
       await held;
       await route.continue();
@@ -279,7 +279,7 @@ test('오늘의 요약보다 먼저 새 검사를 열어도 고른 유형과 이
     release = resolve;
   });
   await page.route(
-    '**/api/v2/home',
+    (url) => url.pathname === '/api/v2/home',
     async (route) => {
       await held;
       await route.continue();
@@ -407,7 +407,7 @@ async function blockedPhoto(page: Page, large: boolean) {
   else await move.click();
   const error = dialog.getByRole('alert');
   await expect(error).toContainText('ng.png');
-  await expect(error).toContainText('서버에 연결하지 못했습니다');
+  await expect(error).toContainText('응답이 끊겨 사진 목록을 다시 읽었습니다');
   await expect(error).toBeInViewport();
   await expect(move).toBeEnabled();
   expect((await counts(id)).labels).toMatchObject({ 양품: 1, 불량: 1 });

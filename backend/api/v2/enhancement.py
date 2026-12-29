@@ -396,6 +396,14 @@ def train_worker(project, model, rows, opts, python, stop):
 
 
 def submit(request, project, opts):
+    from . import one_press
+    return one_press.project_job(
+        request, project, "restoration", opts.model_dump(mode="json"),
+        lambda fields: _start_restoration(request, project, opts, fields),
+        lambda jid, entry: routes._job_view(request, project, jid, entry))
+
+
+def _start_restoration(request, project, opts, fields):
     from .lifecycle import check_space
     python = engine()
     if not python:
@@ -428,7 +436,7 @@ def submit(request, project, opts):
 
         with thread_slot() as wrap, photo_pages.connection(project) as db:
             return training_preparation.dispatch(request,project,db,model,prepare,wrap=wrap,
-                                                 enhancementFit=True,epochs=opts.epochs,epoch=0)
+                                                 enhancementFit=True,epochs=opts.epochs,epoch=0, **fields)
 
 
 @router.post(BASE + "/enhancement/training", status_code=202, responses=json_response(JobResponse, 202),

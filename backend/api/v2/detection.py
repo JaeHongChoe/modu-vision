@@ -30,6 +30,15 @@ class Annotation(BaseModel):
 def counts(state):
     classes = dict.fromkeys(state.get("labels", []), 0)
     verified = dict.fromkeys(classes, 0)
+    if hasattr(state["photos"], "scan"):
+        from . import input_answers
+        sums = input_answers.sums(state["photos"])
+        for name, n in sums.items():
+            kind, _, cls = name.partition(":")
+            if kind in ("all", "done"):
+                (classes if kind == "all" else verified)[cls] += n
+        return dict(total=sums["total"], reviewed=sums["reviewed"], boxesPerClass=classes, reviewedBoxesPerClass=verified,
+                    train=sums["split:train"], val=sums["split:val"], **readiness_counts(sums["reviewed"], verified))
     photos = state["photos"].values()
     reviewed = sum(p.get("reviewed", False) for p in photos)
     for photo in photos:

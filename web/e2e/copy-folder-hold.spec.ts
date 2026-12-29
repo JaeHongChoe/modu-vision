@@ -80,7 +80,7 @@ test('실시간 검사의 시작 화면과 결과 화면은 고른 복사 폴더
   await page.getByRole('button', { name: '실시간 검사 시작하기' }).click();
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await expect(page.getByText(HOLD)).toHaveCount(0); // 복사할 폴더를 고르기 전
-  await page.locator('.watch-advanced > summary').click();
+  await page.locator('summary', { hasText: '고급 설정' }).click();
   await page.getByLabel('판정한 사진을 복사할 폴더').selectOption('검사 보관');
   await expect(page.getByText(HOLD)).toBeVisible();
   await page.getByRole('button', { name: '실시간 검사 시작', exact: true }).click();

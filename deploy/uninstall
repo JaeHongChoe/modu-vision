@@ -26,6 +26,7 @@ esac
 # Ask before removing anything, so a mistyped answer leaves the installation as it was.
 if ((purge)) && [[ -d $data ]]; then
     echo "데이터 폴더도 지웁니다: $data"
+    [[ ! -L $data ]] || echo "이 경로는 바로 가기입니다. 가리키는 폴더를 지웁니다: $(realpath -e -- "$data")"
     echo "프로젝트, 모델, 판정 기록, 계정, 인증서, 백업이 모두 사라지며 되돌릴 수 없습니다."
     read -r -p "지우려면 데이터 폴더 경로를 그대로 입력하십시오: " typed
     if [[ $typed != "$data" ]]; then
@@ -82,8 +83,11 @@ rm -f -- .team-install-lock.log .team-service-stopped.log
 echo "삭제: 웹 빌드와 웹 패키지"
 
 if ((purge)) && [[ -d $data ]]; then
-    chmod -R u+rwX -- "$data" 2>/dev/null || true
-    rm -rf -- "$data"
+    # Folders only: a file can have a second name outside, and its rights are not needed to remove it here.
+    folder=$(realpath -e -- "$data")
+    find "$folder" -type d -exec chmod u+rwx -- {} \; 2>/dev/null || true
+    rm -rf -- "$folder"
+    [[ ! -L $data ]] || rm -f -- "$data"
     echo "삭제: $data"
 else
     echo "유지: 데이터 폴더 $data (지우려면 deploy/uninstall --purge-data)"

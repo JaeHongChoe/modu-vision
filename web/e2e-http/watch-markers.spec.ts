@@ -158,7 +158,7 @@ test('검사 시작 직전 운영 모델이 바뀌면 사진과 감시 설정을
 
     await page.goto(path + '/watch');
     await page.getByLabel('서버에 등록된 입력 폴더').selectOption(folder);
-    await page.locator('.watch-advanced > summary').click();
+    await page.locator('summary', { hasText: '고급 설정' }).click();
     await page.getByLabel('안정화 대기 시간(초)').fill('0.5');
     await expect(page.locator('main')).toContainText('번호 ' + short(second));
     await expect(page.getByText(/이미 접수한 사진은 이전 모델로 처리/)).toBeVisible();
@@ -352,7 +352,7 @@ test('완료 표시 대기와 판정 대기를 구분하고 일시 정지 중 �
     await page.goto(`/p/${id}/operate/inspect/watch`);
     await page.getByLabel('서버에 등록된 입력 폴더').selectOption('완료 대기');
     await expect(page.getByText(/사진은 파일 하나에 한 장씩/)).toBeVisible();
-    await page.locator('.watch-advanced > summary').click();
+    await page.locator('summary', { hasText: '고급 설정' }).click();
     await page.getByRole('radio', { name: /완료 표시/ }).check();
     await expect(page.getByText(/하위 폴더에는 별도 표시/)).toBeVisible();
     await page.getByLabel('안정화 대기 시간(초)').fill('0.5');
@@ -498,7 +498,7 @@ test('같은 사진은 건너뜀으로 기록하고 세 장 연속이면 카메�
   try {
     await page.goto(path + '/inspect/watch');
     await page.getByLabel('서버에 등록된 입력 폴더').selectOption(folder);
-    await page.locator('.watch-advanced > summary').click();
+    await page.locator('summary', { hasText: '고급 설정' }).click();
     await page.getByLabel('안정화 대기 시간(초)').fill('0.5');
     await page.getByRole('button', { name: '실시간 검사 시작', exact: true }).click();
     const panel = page.locator('.watch-panel');

@@ -482,7 +482,7 @@ class Stops:
                 raise ValueError("Invalid inspection reference")
             if not store.run_file(path.parent):
                 return None, None, None
-            db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+            db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0)
             try:
                 db.row_factory = sqlite3.Row
                 db.execute("begin")

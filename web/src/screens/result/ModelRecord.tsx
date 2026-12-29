@@ -207,7 +207,7 @@ export function ModelRecord({
           </LinkButton>
           {run.isPending && (
             <span className="small muted" role="status">
-              {stageText(run.stage, '')}
+              {run.checking ?? stageText(run.stage, '')}
             </span>
           )}
           {run.isSuccess && !run.isPending && (

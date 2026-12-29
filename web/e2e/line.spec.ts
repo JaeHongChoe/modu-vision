@@ -11,7 +11,7 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
   await expect(page.getByRole('heading', { level: 1, name: '실시간 검사' })).toBeVisible();
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   // 골라야 하는 것은 폴더뿐이다. 나머지는 고급 설정에 있고, 세 가지 방식이 모두 문장으로 설명된다
-  await page.locator('.watch-advanced > summary').click();
+  await page.locator('summary', { hasText: '고급 설정' }).click();
   await expect(page.getByText(/크기와 수정 시각이 정해진 시간 동안 바뀌지 않고/)).toBeVisible();
   await page.getByRole('radio', { name: /이름 바꾸기/ }).check();
   await expect(page.getByRole('textbox', { name: '임시 이름 패턴' })).toBeVisible();

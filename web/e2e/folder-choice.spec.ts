@@ -297,7 +297,7 @@ test('실시간 검사: 이미 있는 사진도 검사한다고 시작 전에 �
   await input(page).selectOption('1라인 입고');
   await expect(start).toBeEnabled();
   // 완료 표시 방식은 완료 표시가 있는 사진만 검사한다
-  await page.locator('.watch-advanced > summary').click();
+  await page.locator('summary', { hasText: '고급 설정' }).click();
   await page.locator('input[name="arrival"][value="marker"]').check({ force: true });
   await expect(answer(page)).toContainText('이 가운데 완료 표시가 있는 사진도 검사합니다.');
 });
@@ -397,7 +397,7 @@ for (const { width, height, panel } of [
     await expect(settings(page)).toHaveText(
       '사진이 들어오는 방식: 기본, 5초 동안 바뀌지 않으면 판정 · 판정한 사진을 복사할 폴더: 복사하지 않음',
     );
-    await page.locator('.watch-advanced > summary').click();
+    await page.locator('summary', { hasText: '고급 설정' }).click();
     await pick('rename');
     await page.getByLabel('안정화 대기 시간(초)').fill('7');
     await copyTo.selectOption(LONG);

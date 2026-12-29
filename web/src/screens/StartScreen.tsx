@@ -63,7 +63,7 @@ import {
 } from '../domain/resumeStep';
 import { startJoin } from '../messages.sfStart';
 import { seesNoProject } from '../domain/startJoin';
-import { common, inspection, start as M } from '../messages';
+import { onePress, common, inspection, start as M } from '../messages';
 import { operation as O, overview } from '../messages.operation';
 import { home as H } from '../messages.home';
 import { TASKS, defaultProjectName } from '../domain/tasks';
@@ -412,9 +412,7 @@ function TrainingList({
   );
   if (folded)
     return (
-      <Fold
-        summary={(readOnly ? TS.home.readOnly : TS.home.past)(ordered.length)}
-      >
+      <Fold summary={(readOnly ? TS.home.readOnly : TS.home.past)(ordered.length)}>
         {list(ordered)}
       </Fold>
     );
@@ -1031,6 +1029,7 @@ function ResumeBlock({
         title={M.deleteTitle(preview.data?.name ?? '')}
         body={
           `사진 ${preview.data?.photos}장과 학습 모델 ${preview.data?.models}개가 있습니다. ` +
+          (preview.data?.excluded ? `제외한 사진 ${preview.data.excluded}장도 삭제됩니다. ` : '') +
           projectRemovalWork(preview.data) +
           M.deleteBody +
           removalWarning(preview.data?.holds)
@@ -1065,7 +1064,7 @@ function ResumeBlock({
 
 /* ---------- 새 검사 ---------- */
 // 선택이 바뀌어 양식이 새로 붙을 때만 움직인다. 키보드 초점은 검사 유형에 둔다.
-function revealProjectForm(node: HTMLDivElement | null) {
+function revealProjectForm(node: HTMLElement | null) {
   node?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -1111,11 +1110,13 @@ function CreateBlock({
   const task: TaskKind | null = card === 'goodbad' ? classify : card;
 
   const onCreate = () => {
-    if (!task || unavailable?.[task]) return;
+    if (!task || unavailable?.[task] || create.isPending) return;
+    const sent = name.trim() || defaultProjectName(task, new Date());
+    setName(sent);
     create.mutate(
       {
         task,
-        name: name.trim() || defaultProjectName(task, new Date()),
+        name: sent,
         teamDefaultRole: caps.teamSettings ? teamDefaultRole : undefined,
       },
       { onSuccess: (p) => navigate(`/p/${p.id}/data`) },
@@ -1138,6 +1139,7 @@ function CreateBlock({
               <input
                 type="radio"
                 name="classify"
+                disabled={create.isPending}
                 value={v}
                 checked={classify === v}
                 onChange={() => setClassify(v)}
@@ -1153,6 +1155,7 @@ function CreateBlock({
           <label htmlFor="pname">{M.nameLabel}</label>
           <input
             id="pname"
+            readOnly={create.isPending}
             className="input"
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -1167,6 +1170,7 @@ function CreateBlock({
             <select
               className="select fit"
               value={teamDefaultRole}
+              disabled={create.isPending}
               onChange={(e) => setTeamDefaultRole(e.target.value as typeof teamDefaultRole)}
             >
               {/* 프로젝트 설정의 기본 역할 목록과 같은 순서 */}
@@ -1178,15 +1182,21 @@ function CreateBlock({
             </select>
           </label>
         )}
-        <Button type="submit" variant="primary" disabled={create.isPending}>
+        <Button
+          type="submit"
+          variant="primary"
+          aria-disabled={create.isPending}
+          aria-busy={create.isPending}
+        >
           {create.isPending ? M.creating : M.create}
         </Button>
       </div>
       <span className="hint" id="pname-hint">
-        {M.nameHint(defaultProjectName(task, new Date()))}
+        {!create.isPending && M.nameHint(defaultProjectName(task, new Date()))}
+        <span role="status">{create.isPending && (create.checking ?? onePress.creating)}</span>
       </span>
       {create.isError && (
-        <p role="alert" className="form-error">
+        <p role="alert" className="form-error" ref={revealProjectForm}>
           {create.error instanceof ApiError ? create.error.message : M.createFailed}
         </p>
       )}
@@ -1206,6 +1216,7 @@ function CreateBlock({
             name="task"
             value={k}
             disabled={
+              create.isPending ||
               Boolean(unavailable?.[k]) ||
               (hasSite &&
                 !sample.data &&

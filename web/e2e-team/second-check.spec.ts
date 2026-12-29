@@ -169,7 +169,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       const list = `/p/${id}/operate/inspect`;
       const number = `검사 번호 ${upload.value.id.slice(0, 6)}`;
       await page.goto(list);
-      const managerRow = page.locator('.run-item').filter({ hasText: '올린 사진 12장' });
+      const managerRow = page.locator('.inspector-runs tbody tr').filter({ hasText: '올린 사진 12장' });
       await expect(managerRow).toContainText(number);
       await managerRow.getByRole('link', { name: new RegExp(`열기 · ${number}`) }).click();
       await expect(page.locator('.inspection .eyebrow').first()).toContainText(number);

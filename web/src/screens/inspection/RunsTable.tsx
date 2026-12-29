@@ -32,7 +32,7 @@ export function RunsTable({
   );
   return (
     <div className="table-scroll">
-      <table className="data-table inspector-runs run-list" aria-label={M.runsTitle}>
+      <table className="data-table inspector-runs" aria-label={M.runsTitle}>
         <thead>
           <tr>
             <th scope="col">{L.result.run}</th>
@@ -59,22 +59,22 @@ export function RunsTable({
           {runs.map((r) => {
             const to = `/p/${projectId}/operate/inspect/${r.id}`;
             const number = RS.runIdTitle(formatShortId(r.id));
+            const name = formatRunName(r.createdAt, r.id);
             const cleanup = Boolean(r.deletedAt && r.cleanupPending);
             const unprocessed = unprocessedCount(r);
             const inspected = r.mode === 'inspection';
             return (
-              <tr key={r.id} className="run-item">
+              <tr key={r.id}>
                 <th scope="row">
-                  <b title={number}>{formatRunName(r.createdAt, r.id)}</b>
-                  <div className="small">
-                    {r.deletedAt ? (
-                      number
-                    ) : (
-                      <Link className="link" to={to}>
-                        {number}
-                      </Link>
-                    )}
-                  </div>
+                  {r.deletedAt ? (
+                    <>
+                      {name} <span className="small">· {number}</span>
+                    </>
+                  ) : (
+                    <Link className="link" to={to}>
+                      {name} <span className="small">· {number}</span>
+                    </Link>
+                  )}
                 </th>
                 <td>{runSource(r) || '—'}</td>
                 <td>

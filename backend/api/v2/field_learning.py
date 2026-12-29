@@ -13,6 +13,7 @@ import time
 
 from fastapi import APIRouter, Query, Request, Response
 from PIL import Image, ImageOps
+from .one_press import Receipt
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
@@ -118,7 +119,7 @@ class FieldPrediction(BaseModel):
     trial: bool | None = None
 
 
-class FieldComparison(BaseModel):
+class FieldComparison(Receipt):
     activeModelId: str
     candidateId: str
     items: list[FieldPrediction]
@@ -221,7 +222,7 @@ def _origin(row, photo):
         elif verdict == "REVIEW":
             # A hold is a routing decision. Count an actual model verdict only
             # when we have evidence of it, including for previous releases.
-            if photo.get("sampleOf") == "NG" or photo.get("reason") == "reject_suspended":
+            if row.get("rejectSample") or photo.get("sampleOf") == "NG" or photo.get("reason") == "reject_suspended":
                 model = "NG"
             elif row.get("modelWouldPass") is True or inspection.held_model_good(photo, row):
                 model = "OK"
@@ -1124,7 +1125,9 @@ def holdout_image(project_id: str, decision_id: str, request: Request):
              openapi_extra=policy("write"))
 def compare_field(project_id: str, model_id: str, request: Request) -> FieldComparison:
     project = routes._project(request)
-    return evaluation_jobs.run(project, "comparison", compare_holdout, request, project, model_id)
+    return evaluation_jobs.comparison(request, project, "field", model_id,
+        lambda receipt: evaluation_jobs.run(project, "comparison", compare_holdout, request, project, model_id,
+                                            receipt=receipt))
 
 
 def _at_threshold(prediction):

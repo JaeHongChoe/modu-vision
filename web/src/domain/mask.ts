@@ -286,3 +286,17 @@ export function sameAreas(a: Raster, before: string[], b: Raster, after: string[
   for (let i = 0; i < a.data.length; i++) if (map[a.data[i]!] !== b.data[i]) return false;
   return true;
 }
+
+export type MaskDrawing = { raster: Raster; classes: string[] };
+
+export function sameMask(
+  sent: MaskDrawing,
+  edit: { reviewed: boolean; strokes: MaskStroke[] },
+  saved: MaskDrawing & { reviewed: boolean },
+) {
+  // An eraser clearing the final area also clears the confirmation on the server.
+  const reviewed = edit.reviewed && (!edit.strokes.length || sent.raster.data.some(Boolean));
+  return (
+    reviewed === saved.reviewed && sameAreas(sent.raster, sent.classes, saved.raster, saved.classes)
+  );
+}

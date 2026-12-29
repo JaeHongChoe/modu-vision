@@ -171,12 +171,14 @@ class Check:
         # Still "running" in the file: that server stopped in the middle.
         return row if isinstance(row, dict) and row.get("state") != "running" else None
 
-    def start(self, by, revision):
+    def start(self, by, revision, *, request_digest=None):
         with self.lock:
             if self.running():
                 return None
             self.current = dict(state="running", startedAt=datetime.now(timezone.utc).isoformat(), by=by,
                                 revision=revision)
+            if request_digest:
+                self.current["requestDigest"] = request_digest
             _write_record(self.root, self.current)
             self.thread = threading.Thread(target=self._run, name="UpgradeCheck", daemon=True)
             self.thread.start()

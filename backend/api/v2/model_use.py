@@ -24,16 +24,23 @@ class ModelUse(BaseModel):
     rangeOnly: bool
     bound: str | None
     wrongClasses: list[str]
+    # This model has no pass line: a person confirms every photo it calls good, and ``missed`` counts every defect it
+    # called good. Absent in stored answers, which reads as False.
+    noPassLine: bool = False
 
 
 def count(value):
     return value if type(value) is int and value >= 0 else None
 
 
-def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=False, units=None):
+def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=False, units=None, no_line=False,
+           helps=None):
     """Take validation_counts, never heldCounts. An absent denominator is distinct from an empty class.
-    ``units``: the independent parts behind the defects, when that is another number (``evidence_units``)."""
+    ``units``: the independent parts behind the defects, when that is another number (``evidence_units``).
+    ``no_line``: the model has no pass line and ``counts`` are ``verdict.called_good_counts``.
+    ``helps``: the step that changes something for a classification model (``pass_line.helps``), before every other."""
     from .calibration import upper95
+    from .pass_line import CONFIRMED
 
     good, defects, missed, review, rejected, deferred, total = (
         count(counts.get(key)) for key in ("good", "defects", "missed", "review", "rejected", "reviewGood", "total"))
@@ -51,7 +58,7 @@ def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=Fa
                 wrong.append(label)
     bound = None
     if defects and missed == 0:
-        bound = f"불량 {defects:,}장 중 합격으로 본 사진은 없습니다."
+        bound = f"불량 {defects:,}장 중 {'양품' if no_line else '합격'}으로 본 사진은 없습니다."
         counted = defects if units is None else min(units, defects)
         if counted:
             pct = math.ceil(upper95(0, counted) * 1000) / 10
@@ -61,9 +68,12 @@ def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=Fa
     def show(code, name, sentence, action):
         return ModelUse(code=code, name=name, sentence=sentence, action=action, good=good, goodPassed=passed,
                         defects=defects, missed=missed, review=review, noGoodPass=no_pass,
-                        rangeOnly=good is None or good < MIN_COMPARED, bound=bound, wrongClasses=wrong).model_dump()
+                        rangeOnly=good is None or good < MIN_COMPARED, bound=bound, wrongClasses=wrong,
+                        noPassLine=no_line).model_dump()
 
-    retrain = "고급 학습에서 다시 학습하십시오."
+    retrain = helps or "고급 학습에서 다시 학습하십시오."
+    confirmed = f" {CONFIRMED}" if no_line else ""
+    lost = "양품으로 보았습니다" if no_line else "놓쳤습니다"
     if pretrained:
         return show("not_usable", "운영 검사 불가", "승인된 사전 학습 파일을 확인할 수 없습니다.",
                     "승인된 사전 학습 파일로 다시 학습하십시오.")
@@ -73,25 +83,28 @@ def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=Fa
     if all_review:
         reasons.append(f"사진 {total:,}장을 모두 재검으로 보냈습니다.")
     elif no_pass:
-        reasons.append(f"양품 {good:,}장 중 합격으로 본 사진이 없습니다.")
+        reasons.append(f"양품 {good:,}장 중 {'양품으로 알아본' if no_line else '합격으로 본'} 사진이 없습니다.")
     if missed and defects and 2 * missed >= defects:
-        reasons.append(f"불량 {defects:,}장 중 {missed:,}장을 놓쳤습니다.")
+        reasons.append(f"불량 {defects:,}장 중 {missed:,}장을 {lost}.")
     if reasons:
         return show("not_usable", "검사 부적합", "이 모델로 검사하지 마십시오. " + " ".join(reasons), retrain)
     if missed:
-        return show("misses", "불량 놓침", f"불량 {missed:,}장을 놓쳤습니다.",
-                    retrain if wrong else "놓친 불량 사진을 확인하십시오.")
+        return show("misses", "불량 놓침", f"불량 {missed:,}장을 {lost}.{confirmed}",
+                    helps or (retrain if wrong else "놓친 불량 사진을 확인하십시오."))
     missing = [f"{label} {n:,}장" for label, n in (("불량", defects), ("양품", good))
                if n is not None and n < MIN_COMPARED]
     if missing:
         action = "샘플은 검사 절차를 익히기 위한 예시입니다." if sample else (
             "·".join(item.split()[0] for item in missing) + " 사진을 추가하십시오.")
-        return show("too_few", "사진 부족", f"판단할 수 없습니다. 비교한 {', '.join(missing)}으로는 부족합니다.",
+        return show("too_few", "사진 부족", f"판단할 수 없습니다. 비교한 {', '.join(missing)}으로는 부족합니다.{confirmed}",
                     retrain if wrong else action)
     if (None in (passed, defects, good, missed, review, deferred, total) or total != good + defects
             or not deferred <= review <= deferred + defects - missed):
-        return show("too_few", "평가 미측정", "판단할 수 없습니다. 현재 기준의 평가 수를 확인할 수 없습니다.",
+        return show("too_few", "평가 미측정", "판단할 수 없습니다. 현재 기준의 평가 수를 확인할 수 없습니다." + confirmed,
                     "평가 기록을 확인하십시오.")
+    if no_line:
+        return show("usable", "평가 통과", f"평가에서 불량을 양품으로 본 사진이 없습니다.{confirmed}",
+                    helps or (retrain if wrong else "검사에서 재검 사진을 확인하십시오."))
     return show("usable", "평가 통과", "현재 기준으로 평가에서 놓친 불량이 없습니다.",
                 retrain if wrong else "자동 합격 조건을 확인하십시오.")
 
@@ -114,12 +127,17 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
                or bool(photo.get("total") and (photo.get("rate") if photo.get("rate") is not None else
                                               photo.get("hit", 0) / photo["total"]) < .7))
     validation = result.get("validationPolicy") or {}
-    pretrained = (any(reason in ("trained_from_nothing", "scratch_initialization")
-                      for reason in (policy.get("fieldReason"), validation.get("reason"), evidence.get("reason")))
-                  or result.get("pretrainedRequired") or policy.get("trainingNotice")
-                  or (result.get("pretrainedWeights") or {}).get("used") is False)
+    no_line = bool(validation.get("noPassLine"))
+    # Only detection and segmentation need the file to be the operating model (``designation.needs_pretrained_file``).
+    # A classifier without one may be it: it has no pass line and its figures say what it is worth, whichever record
+    # tells that no file was used.
+    pretrained = task != "classification" and bool(
+        any(reason in ("trained_from_nothing", "scratch_initialization")
+            for reason in (policy.get("fieldReason"), validation.get("reason"), evidence.get("reason")))
+        or result.get("pretrainedRequired") or policy.get("trainingNotice")
+        or (result.get("pretrainedWeights") or {}).get("used") is False)
     if result.get("unreadResults") or result.get("countsComplete") is False:
-        return answer({}, pretrained=pretrained)
+        return answer({}, pretrained=pretrained, no_line=no_line)
     facts = result.get("evaluationFacts") or {}
     counts = {}
     selection = None
@@ -166,7 +184,8 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
         if selection:
             selection = measured_counts(selection)
     use = answer(counts, sample=sample, confusion=result.get("confusion") if task == "classification" else None,
-                 pretrained=pretrained, blocked=blocked,
+                 pretrained=pretrained, blocked=blocked, no_line=no_line,
+                 helps=_helps(project, validation) if task == "classification" else None,
                  units=facts.get("units") if count(counts.get("defects")) == facts.get("defects") else None)
     # A clean test cannot erase validation misses. Name the cohort and never pool its counts with the test.
     if selection and selection.get("missed") and use["code"] != "not_usable":
@@ -174,6 +193,13 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
         if other["code"] == "not_usable" or not use["missed"]:
             return dict(other, sentence="검증 사진에서 확인한 결과입니다. " + other["sentence"])
     return use
+
+
+def _helps(project, validation):
+    from . import pass_line, store
+    # A caller may ask about figures alone, without a project behind them.
+    labels = store.metadata(project)[1].get("labels") if project.get("project_dir") else None
+    return pass_line.helps(labels, validation)
 
 
 def other_files(project, model_id, entry=None):
@@ -186,16 +212,31 @@ def other_files(project, model_id, entry=None):
                 action="다시 평가하십시오." if redo else "다시 학습하십시오.")
 
 
-def retested(latest):
+def retested(project, state, model_id, latest):
     """Use the same decision and denominators as the original model card."""
     scores = latest["metrics"]
     flagged, rejected = count(scores.get("flaggedGood")), count(scores.get("falseRejects"))
     if scores.get("goods") is None and scores.get("defects") is None:
         return None  # a sorting task
     review_good = flagged - rejected if None not in (flagged, rejected) and flagged >= rejected else None
+    validation = {}
+    if project["task"] == "classification":
+        from . import store
+        from pathlib import Path
+        from backend.engine.getitune_runtime import classifier
+        from .routes import _validation_policy
+        if "photos" not in state:   # the report reads the settings alone
+            state = store.without_photos(state, store.metadata(project)[1])
+        validation = _validation_policy(classifier(model_id, Path(project["models_dir"])), state) or {}
+    no_line = bool(validation.get("noPassLine"))
+    if no_line and scores.get("modelReview") is None:
+        # An evaluation from before counted every good photo as sent to a person: which of them the model recognised
+        # is not in the record. What it called good among the defects is.
+        flagged = rejected = review_good = None
     return answer(dict(total=scores.get("total"), good=scores.get("goods"), defects=scores.get("defects"),
                        missed=scores.get("missed"), rejected=rejected, reviewGood=review_good,
-                       review=scores.get("review")))
+                       review=scores.get("review") if scores.get("modelReview") is None else scores["modelReview"]),
+                  no_line=no_line, helps=_helps(project, validation) if project["task"] == "classification" else None)
 
 
 def display(project, state, model_id, result, policy, rows, known):
@@ -205,7 +246,7 @@ def display(project, state, model_id, result, policy, rows, known):
     # A complete test of the new files has already answered the request to evaluate again.
     # The training figures cannot tell whether the model should be used now.
     if latest := result.get("currentEvaluation"):
-        return retested(latest)
+        return retested(project, state, model_id, latest)
     if use := other_files(project, model_id):
         return use
     from . import evaluation_orientation, model_manifests

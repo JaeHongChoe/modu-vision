@@ -107,6 +107,7 @@ class RejectHolds(BaseModel):
 
 class RemovalSummary(BaseModel):
     name: str
+    excluded: int
     photos: int
     models: int
     holds: RejectHolds | None
@@ -152,6 +153,7 @@ class BackupStatus(BaseModel):
 
 
 class ServerDiskReport(DiskReport):
+    afterUpgrade: str | None = None
     backup: BackupStatus
     unavailableProjects: int = 0
 
@@ -353,7 +355,10 @@ def server_disk_usage(request: Request) -> ServerDiskReport:
         for category, size in project_bytes(project, seen, include_shared=False).items():
             totals[category] += size
     totals["caches"] += file_bytes(image_cache.THUMBNAIL_CACHE_DIR,seen)
-    return ServerDiskReport(**disk_report(root, totals).model_dump(), backup=backup_status(root.parent),
+    from . import upgrade_space
+    report = disk_report(root, totals)
+    kept = upgrade_space.notice(root.parent) if report.freeBytes < report.minimumFreeBytes else None
+    return ServerDiskReport(**report.model_dump(), backup=backup_status(root.parent), afterUpgrade=kept,
                             unavailableProjects=unavailable)
 
 
