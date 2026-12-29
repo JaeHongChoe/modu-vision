@@ -91,23 +91,26 @@ test('첫 복구본 조회만 키 입력을 막고 같은 사진을 다시 조�
   await paint(page, 0.32);
   await expect(page.locator('html')).toHaveAttribute('data-recorded', 'yes');
   // 실제 편집기에서 이 사진의 복구본 목록만 붙잡는다. 다른 사진 조회와 쓰기는 그대로 둔다.
-  await page.addInitScript((base) => {
-    const keys = IDBObjectStore.prototype.getAllKeys;
-    let reads = 0;
-    IDBObjectStore.prototype.getAllKeys = function (query, count) {
-      if (query instanceof IDBKeyRange && query.lower === base) {
-        const tx = this.transaction;
-        tx.addEventListener('complete', (event) => {
-          event.stopImmediatePropagation();
-          document.documentElement.dataset.reads = String(++reads);
-          window.addEventListener('release-read', () => tx.oncomplete?.call(tx, event), {
-            once: true,
+  await page.addInitScript(
+    (base) => {
+      const keys = IDBObjectStore.prototype.getAllKeys;
+      let reads = 0;
+      IDBObjectStore.prototype.getAllKeys = function (query, count) {
+        if (query instanceof IDBKeyRange && query.lower === base) {
+          const tx = this.transaction;
+          tx.addEventListener('complete', (event) => {
+            event.stopImmediatePropagation();
+            document.documentElement.dataset.reads = String(++reads);
+            window.addEventListener('release-read', () => tx.oncomplete?.call(tx, event), {
+              once: true,
+            });
           });
-        });
-      }
-      return keys.call(this, query, count);
-    };
-  }, id + '/' + photo!.id);
+        }
+        return keys.call(this, query, count);
+      };
+    },
+    id + '/' + photo!.id,
+  );
   const release = () => page.evaluate(() => window.dispatchEvent(new Event('release-read')));
   const pending = (n: number) =>
     expect(page.locator('html')).toHaveAttribute('data-reads', String(n));
