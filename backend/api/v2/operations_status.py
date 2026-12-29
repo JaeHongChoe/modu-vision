@@ -19,7 +19,7 @@ from . import (
     ledger_mark, line_keys, model_binding, notice_follow, photo_pages, restored_passes, review_claims, routes, store, unread_notices, unstarted,
 )
 from .model_kind import active_model
-from . import release_answers, server_certificate, stored_values, watch, watch_progress
+from . import release_answers, server_certificate, stored_values, watch, watch_journal, watch_progress
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -577,6 +577,7 @@ def _watch_source(project, root, active, default, now, settings=None):
         return None
     if state not in ("accepted", "running", "interrupted", "failed"):
         return None
+    intake = watch_journal.snapshot(root)
     with inspection.connection(root) as db:  # read after the ledger state, as before
         db.execute("begin")
         number = watch.stop_number(db)
@@ -586,7 +587,7 @@ def _watch_source(project, root, active, default, now, settings=None):
         paused = db.execute("select paused from watch_state").fetchone()[0]
         duplicates = watch.duplicate_frames(db)
         copies = inspection.waiting_copies(db)
-        progress = watch_progress.view(db, root, settings, now=now,
+        progress = watch_progress.view(db, root, settings, intake, now=now,
                                        running=state == "running" and not error and not paused)
         activity = (db.execute("select last_photo,resumed from input_activity").fetchone()
                     if db.execute("select 1 from sqlite_master where name='input_activity'").fetchone()

@@ -129,7 +129,7 @@ STORES = {
     "projects/{}/v2": """anomaly-score-maps.sqlite shown.sqlite acceleration.sqlite evaluation-jobs.sqlite
         unseen-comparisons.sqlite drift-watch.sqlite photo-pixels.sqlite label-drafts.sqlite reading-drafts.sqlite smallest-defect.sqlite
         upload-receipts.sqlite""",
-    "projects/{}/v2/inspections/*": "run.sqlite",
+    "projects/{}/v2/inspections/*": "run.sqlite intake.sqlite",
     "projects/{}/v2/line-originals": "index.sqlite",
     "projects/{}/delivery": "observability.sqlite3 operator_reviews.sqlite3",
     "projects/{}/.retention": "retention.sqlite3",
