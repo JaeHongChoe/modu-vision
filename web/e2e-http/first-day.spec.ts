@@ -183,7 +183,8 @@ test('양품만 있으면 불량 사진 추가를 먼저 권하고 합성 실험
   const reason = await anomalyReason();
   await expect(anomalyLink(page)).toHaveCount(reason ? 0 : 1);
   await expect(main).toContainText(
-    reason ?? '불량을 놓치는지는 불량 사진으로만 확인할 수 있습니다. 합격 후보는 사람이 확인합니다.',
+    reason ??
+      '불량을 놓치는지는 불량 사진으로만 확인할 수 있습니다. 합격 후보는 사람이 확인합니다.',
   );
   await capture(page, reason ? '2-good-only-no-engine' : '2-good-only');
 

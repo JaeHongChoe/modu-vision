@@ -40,8 +40,7 @@ const notices = (decision: string) => {
     .sort((a, b) => a.noticeRevision! - b.noticeRevision!)
     .map((notice) => (PASS.includes(notice.verdict!) ? '합격' : notice.verdict!));
 };
-const told = (decision: string) =>
-  expect.poll(() => notices(decision).at(-1), { timeout: 60_000 });
+const told = (decision: string) => expect.poll(() => notices(decision).at(-1), { timeout: 60_000 });
 
 const cells = (line: string) =>
   line
@@ -81,8 +80,18 @@ test('폴더 검사에서 사람의 합격 확정, 복사, 통보, CSV, 새 보�
     const id: string = created.value.id;
     const project = '/projects/' + id;
     const seeds = Array.from({ length: 8 }, (_, i) => i);
-    await importPhotos(page, id, seeds.map((i) => photo(2100 + i, false)), '양품');
-    await importPhotos(page, id, seeds.map((i) => photo(2500 + i, true)), '불량');
+    await importPhotos(
+      page,
+      id,
+      seeds.map((i) => photo(2100 + i, false)),
+      '양품',
+    );
+    await importPhotos(
+      page,
+      id,
+      seeds.map((i) => photo(2500 + i, true)),
+      '불량',
+    );
     expect((await saveGoodLabel(page, project, '양품')).status).toBe(200);
     const model = await train(page, id, { speed: 'fast' });
     for (const [path, method, body] of [
@@ -165,6 +174,18 @@ test('폴더 검사에서 사람의 합격 확정, 복사, 통보, CSV, 새 보�
       if (!done) await confirmKey(as, 'Enter');
       expect((await recorded).status()).toBe(200);
     };
+    /** 확정한 합격이 없는 동안의 사본: 이 사진들은 재검 폴더에 있고 합격 폴더는 생기지 않는다. */
+    const copiedForReview = async (path: string, names: string[]) => {
+      const before = readdirSync(output);
+      const copy = await send(page, path + '/copy', 'POST', { folder: inputName });
+      expect(copy.status, JSON.stringify(copy.value)).toBe(200);
+      const [made, ...more] = readdirSync(output).filter((name) => !before.includes(name));
+      expect(more).toEqual([]);
+      expect(readdirSync(join(output, made!))).not.toContain('합격');
+      const waiting = readdirSync(join(output, made!, '재검'));
+      for (const name of names)
+        expect(waiting.some((file) => file.includes(name.replace('.png', '')))).toBe(true);
+    };
     /** 결과를 내보낸다: 판정별 복사, CSV, 새 보고서. 합격은 사람이 확정한 두 장뿐이다. */
     const handOut = async (run: string) => {
       const before = readdirSync(output);
@@ -238,8 +259,7 @@ test('폴더 검사에서 사람의 합격 확정, 복사, 통보, CSV, 새 보�
       const row = await one(first.path, a);
       expect([row.verdict, row.decision]).toEqual(['REVIEW', null]);
       await told(`${first.run}-${a}`).toBe('재검');
-      const refused = await send(page, first.path + '/copy', 'POST', { folder: outputName });
-      expect([refused.status, refused.value.code]).toEqual([409, 'needs_review']);
+      await copiedForReview(first.path, ['p-3100.png']);
     });
 
     await test.step('두 번째 확인을 끈 설정: 한 사람이 확정한 합격이 모든 곳으로 나간다', async () => {
@@ -277,8 +297,7 @@ test('폴더 검사에서 사람의 합격 확정, 복사, 통보, CSV, 새 보�
       await page.goto('/');
       await page.goto(`/p/${id}/operate/inspect/${next.run}`);
       await expect(badge(next.no('p-3100.png'))).toHaveText('재검');
-      const refused = await send(page, next.path + '/copy', 'POST', { folder: outputName });
-      expect([refused.status, refused.value.code]).toEqual([409, 'needs_review']);
+      await copiedForReview(next.path, ['p-3100.png', 'p-3200.png']);
     });
 
     await test.step('다른 사람이 동의하면 합격이 모든 곳으로 나간다', async () => {

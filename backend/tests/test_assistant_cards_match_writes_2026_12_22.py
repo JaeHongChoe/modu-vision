@@ -42,6 +42,7 @@ def line_record(project, pid, ident, verdict, dot):
             modelVerdict={"합격": "OK", "불합격": "NG"}.get(verdict, "REVIEW")))
 
 
+@pytest.mark.usefixtures("opened_release")   # a line record is decided on a card only where the line is offered
 @pytest.mark.parametrize("percent", [0, 100])
 @pytest.mark.parametrize("first", [None, "OK", "NG"])
 def test_line_card_tells_the_verdict_that_the_record_will_have(session, percent, first):  # noqa: F811

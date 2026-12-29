@@ -578,3 +578,17 @@ def test_an_all_good_candidate_misses_the_recorded_defect(tmp_path, monkeypatch,
         failed, = opts._score(None, project, ["m"], "val", state, ranking_candidates=True)["models"]
         assert failed["total"] == 2 and failed["failed"] == 1 and failed["missed"] is None
         assert "defects" not in failed and "goods" not in failed
+
+
+def test_a_comparison_names_the_two_parts_of_what_a_person_sees():
+    from backend.api.v2.training_options import review_parts
+
+    def call(verdict, model, missed=False):
+        return dict(verdict=verdict, modelVerdict=model, missed=missed)
+
+    photos = [call("REVIEW", "OK"), call("REVIEW", "OK", missed=True), call("REVIEW", "REVIEW"),
+              # Called good without being sure: a missed defect, and no photo of the model's own doubt.
+              call("REVIEW", "REVIEW", missed=True), call("NG", "NG"), call("OK", "OK")]
+    assert review_parts(dict(photos=photos, review=4)) == dict(modelReview=1, heldPasses=3)
+    # A record that does not add up, or that has no calls, gives no parts.
+    assert review_parts(dict(photos=photos, review=5)) == review_parts(dict(review=0)) == {}

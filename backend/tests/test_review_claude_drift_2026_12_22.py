@@ -1053,8 +1053,10 @@ def test_a_manager_sends_the_earlier_passes_to_a_person_in_one_action(watching, 
     assert photos["a.png"]["reasonCode"] == "drift_recheck" and photos["a.png"]["needsReview"]
     assert (photos["a.png"]["verdict"], photos["a.png"]["recordedVerdict"], photos["a.png"]["decision"]) == ("REVIEW", "OK", None)
     assert not photos["b.png"]["needsReview"] and passed(api, folder) == 1
-    assert passed(api, before) == 1 and passed(api, run) == 0
+    # While the hold stands every pass of the model is a re-check, also one from before the change. The action writes nothing on it.
+    assert passed(api, before) == passed(api, run) == 0
     kept = {row["name"]: row for row in records(project)}
+    assert kept["before.png"]["verdict"] == "합격" and not kept["before.png"].get("overrideHistory")
     assert (kept["live.png"]["verdict"], kept["live.png"]["reasons"]) == ("재검", ["drift_recheck"])
     for name in ("a.png", "live.png"):      # what the action wrote is taken by the one reader of an entry
         assert history_entries.whole(kept[name], words=True), kept[name]["overrideHistory"]

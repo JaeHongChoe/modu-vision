@@ -337,6 +337,9 @@ details.prelabel-panel > summary {
 .decision-fields {
   column-gap: var(--s-4);
 }
+.card:has(> .decision-fields) {
+  padding-block: var(--s-3);
+}
 .decision-fields label {
   display: grid;
   gap: var(--s-1);
@@ -345,7 +348,7 @@ details.prelabel-panel > summary {
   max-width: 16rem;
 }
 .decision-fields .input {
-  height: 40px;
+  height: 36px;
 }
 .decision-fields .day-input {
   width: 8.5em;
@@ -354,7 +357,7 @@ details.prelabel-panel > summary {
   width: auto;
 }
 .decision-fields .btn {
-  min-height: 40px;
+  min-height: 36px;
 }
 .decision-position {
   scroll-margin-block-start: calc(var(--header-h) + var(--s-4));
@@ -366,7 +369,7 @@ details.prelabel-panel > summary {
   table-layout: fixed;
   min-width: 760px;
 }
-/* 한 기록이 한 줄이다: 1366x768에서 열두 건이 보인다. 잘린 이유와 이름은 상세에 온전히 있다. */
+/* 1366x768에서 열두 건이 보인다. 긴 이유만 두 줄까지 쓰고, 나머지는 상세에 온전히 있다. */
 .data-table.decision-table th,
 .data-table.decision-table td {
   overflow: hidden;
@@ -387,21 +390,28 @@ details.prelabel-panel > summary {
   flex-wrap: nowrap;
   gap: var(--s-1);
 }
+.decision-why {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
 .decision-table th:nth-child(1) {
-  width: 13%;
+  width: 11%;
 }
 .decision-table th:nth-child(2) {
-  width: 18%;
+  width: 12%;
 }
 .decision-table th:nth-child(3),
 .decision-table th:nth-child(5) {
-  width: 11%;
-}
-.decision-table th:nth-child(4) {
   width: 8%;
 }
+.decision-table th:nth-child(4) {
+  width: 6%;
+}
 .decision-table th:nth-child(7) {
-  width: 15%;
+  width: 16%;
 }
 .decision-name {
   overflow-wrap: anywhere;

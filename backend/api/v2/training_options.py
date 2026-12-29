@@ -820,7 +820,7 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                    previewUrl=evidence and f"{evidence}/{pid}/preview")
               for pid in sorted(first)]
     return {**{k: v for k, v in metrics[0].items() if k not in ("reviewThresholdOverride", "classificationCriterion")},
-            "models": [r["models"][0] for r in metrics],
+            "models": [dict(r["models"][0], **review_parts(r["models"][0])) for r in metrics],
             "regionRevision": inspection_region.revision(settings) if region else None,
             "photos": photos,
             "comparability": "same_manifest" if len(set(digests)) == 1 else "same_photos",
@@ -829,6 +829,18 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                                         - set.intersection(*(set(answer(cohort[pid], good)) for _, cohort, good in snapshots))) for pid in changes),
             "rankingAllowed": not changes and not any(r["models"][0].get("failed") for r in metrics),
             "canReevaluate": first_split == "test"}
+
+
+def review_parts(score):
+    """The two reasons why a person sees a photo of this comparison, as the list of models counts them: the model was not
+    sure (``modelReview``), or it called the photo good and the pass is held (``heldPasses``). Read from the recorded
+    calls. Nothing as long as the parts do not add up to ``review``."""
+    calls = [c for c in score.get("photos") or [] if isinstance(c, dict) and c.get("verdict") == "REVIEW"]
+    held = sum(c.get("modelVerdict") == "OK" or bool(c.get("missed")) for c in calls)
+    unsure = sum(c.get("modelVerdict") == "REVIEW" and not c.get("missed") for c in calls)
+    if not score.get("photos") or score.get("failed") or held + unsure != score.get("review"):
+        return {}
+    return dict(modelReview=unsure, heldPasses=held)
 
 
 def compared_photo(task, photo_id, photo, normal):

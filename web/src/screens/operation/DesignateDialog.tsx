@@ -295,9 +295,7 @@ function Body({
   const holdReason = isModelStop(preview.holdReason)
     ? preview.holdReason
     : (forecast.data?.holdReason ?? preview.holdReason);
-  // 이번 버전의 보류는 모델의 상태가 아니다. 창은 그 문장을 `지정 후 자동 합격` 줄에서 한 번 말한다.
-  const releaseOnly = holdReason === 'automatic_pass_not_offered';
-  const holdNotice = releaseOnly ? null : routingHold(holdReason);
+  const holdNotice = routingHold(holdReason);
   const regionHold = sorting
     ? null
     : (preview.passCriterion?.regionHold ?? forecast.data?.regionHold);

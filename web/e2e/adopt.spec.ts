@@ -54,7 +54,9 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await startRun(page);
     await expect(page.getByText(/서버 폴더 '2라인 입고'/).first()).toBeVisible();
     await expect(page.getByRole('heading', { name: '이 검사가 쓴 판정 기준' })).toBeVisible();
-    await expect(page.getByText(/각 사진은 판정할 때의 운영 모델과 설정으로 판정합니다/)).toBeVisible();
+    await expect(
+      page.getByText(/각 사진은 판정할 때의 운영 모델과 설정으로 판정합니다/),
+    ).toBeVisible();
     await expect(page.getByText('양품 이름표: 양품')).toBeVisible();
     await expect(page.getByText(/합격으로 예측한 사진: 확신도 60% 미만이면 재검/)).toBeVisible();
     const thumbs = page.locator('table.run-table img.run-thumb');

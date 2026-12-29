@@ -367,12 +367,10 @@ test('만들기의 중지는 접수(중지하는 중) 뒤 서버 확인이 와�
   });
   await expect(page.locator('.lead')).toContainText('장치 반납을 확인했습니다');
 
-  // 오늘의 목록에 샘플 표지가 붙는다
+  // 오늘의 목록에 샘플 표지가 붙는다. 운영 중인 프로젝트가 먼저라 맨 윗줄은 아니다
   await page.getByRole('link', { name: '모두비전 오늘로' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('오늘');
-  await expect(
-    page.locator('.recent-row').first().getByText('샘플', { exact: true }),
-  ).toBeVisible();
+  await expect(page.locator('.recent-row').getByText('샘플', { exact: true })).toBeVisible();
 });
 
 test('기본 학습은 빠른 분류로 기록되고 걸린 시간을 보이며, 이어 학습할 수 없는 모델은 고르는 목록에서 빠진다', async ({

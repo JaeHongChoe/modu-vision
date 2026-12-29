@@ -220,7 +220,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       await page.goto(`/p/${id}/operate/inspect/${sent.value.id}`);
       await expect(row.locator('.vbadge')).toHaveText('재검');
       await expect(row.locator('.vbadge.ok')).toHaveCount(0);
-      await expect(row).toContainText('당시 판정 합격');
+      await expect(row).toContainText('당시 판정: 합격');
     });
     await test.step('두 번째 사람이 평소의 한 장씩 확인에서 내린 판정은 두 번째 의견으로 기록된다', async () => {
       const blind = { secondCheckPercent: 100, secondCheckBlind: true };

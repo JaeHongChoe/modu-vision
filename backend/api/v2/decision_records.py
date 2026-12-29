@@ -2165,6 +2165,7 @@ def decision_response(request, project, rows, limit, format, moment=None):
         if ended and row.get("verdict") == "재검":   # the same for every reader; left out below where a second person is asked
             row[pass_stops.RECORDED] = "합격"
         before = [row["modelReason"]] if row.get("modelReason") else row.get("initialReasons") or []
+        row_reasons = row.get("initialReasons") or []
         row.pop("firstAnswer", None)   # what this answer says, never what a record holds
         # Asked of the record as it is kept, and of a page only: a file has the fields it always had.
         first = (dict(verdict=initial_verdict(row), reasonDetails=reason_details(before, row.get("fieldAssignment"), row))
@@ -2203,6 +2204,8 @@ def decision_response(request, project, rows, limit, format, moment=None):
                 row["carriedDecision"] = None
             if row.get("source") == "api" or row.get("verdict") != "재검" or not row["overrideHistory"]:
                 first = None   # (a photo with a history that they know has one, as where nobody passed it since)
+            elif first:   # with the reason that a photo has which nobody has passed since
+                first["reasonDetails"] = reason_details(row_reasons, row.get("fieldAssignment"), row)
         if first and not undecided_sample(row):
             row["firstAnswer"] = first
         if blind and row.get("source") == "api":
@@ -3125,6 +3128,9 @@ def _deliver_one(directory):
         elif notice.get("type") in OPERATIONAL_ALERTS:
             from .operations_status import STORAGE_MESSAGES
             notice["message"] = STORAGE_MESSAGES[notice["type"]]
+        elif notice.get("type") in notice_body.FIELD_NOTICES:   # it can have waited while a version took the place of another
+            from .field_evidence import notice_now
+            notice = notice_now(notice)
         kept = notice_body.alert(notice)
         if kept != json.loads(body):
             body = json.dumps(kept, ensure_ascii=False)

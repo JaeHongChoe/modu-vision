@@ -988,6 +988,7 @@ def _said_by(api, case):
         words[WORDS[verdict]] = (page["total"], len(page["items"]))
     heading = api.get(case.run).raise_for_status().json()
     listed, = [run for run in api.get(case.base + "/inspections").raise_for_status().json()["items"] if run["id"] == run_id(case.run)]
+    summed = trends(api, case.base)   # first: the change watch adds these totals, and names none while they are being made
     drift = api.get(case.base + "/drift").raise_for_status().json()
     [drift.pop(key, None) for key in ("generatedAt", "checkedAt")]
     return {
@@ -1001,7 +1002,7 @@ def _said_by(api, case):
             case.base + "/decisions?newestFirst=true").raise_for_status().json()["items"]),
         "search": {verdict: len(api.get(case.base + "/decision-search", params=dict(verdict=verdict)).raise_for_status().json()["items"])
                    for verdict in (PASS, REJECT, REVIEW)},
-        "trends": trends(api, case.base),
+        "trends": summed,
         "today": today(api, case.base),
         "change watch": drift,
         **{f"assistant, {name}": Counter(row.get("decision") or row["verdict"] for row in _for_the_assistant(

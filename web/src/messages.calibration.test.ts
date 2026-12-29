@@ -12,6 +12,7 @@ import { ForecastBasis } from './screens/operation/ForecastBasis';
 import { Compare } from './screens/operation/CalibrationPanel';
 import { createFakeCalibration } from './api/fake/calibration';
 import type { RoutingForecast } from './api/routingForecast';
+import { opened } from './api/release.fixture';
 
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
@@ -334,7 +335,7 @@ describe('결과 화면 예측의 단서', () => {
     for (const variant of ['summary', 'dialog', 'full'] as const) {
       const html = text(
         renderToStaticMarkup(
-          createElement(ForecastView, { forecast: f, variant, titleId: 'empty' }),
+          opened(createElement(ForecastView, { forecast: f, variant, titleId: 'empty' })),
         ),
       );
       expect(html).toContain(`검증 사진에 ${label}이 없어 현장 재검량을 예측할 수 없습니다.`);
@@ -377,7 +378,7 @@ describe('결과 화면 예측의 단서', () => {
     for (const variant of ['dialog', 'full'] as const) {
       const html = text(
         renderToStaticMarkup(
-          createElement(ForecastView, { forecast: f, variant, titleId: 'stop' }),
+          opened(createElement(ForecastView, { forecast: f, variant, titleId: 'stop' })),
         ),
       );
       expect(html).toContain(action);
@@ -399,7 +400,7 @@ describe('결과 화면 예측의 단서', () => {
     };
     const html = text(
       renderToStaticMarkup(
-        createElement(ForecastView, { forecast: f, variant: 'full', titleId: 'waiting' }),
+        opened(createElement(ForecastView, { forecast: f, variant: 'full', titleId: 'waiting' })),
       ),
     );
     expect(html).toContain('이후에 확정한 불량을 현장 근거에 반영');
@@ -417,7 +418,9 @@ describe('결과 화면 예측의 단서', () => {
     };
     const html = text(
       renderToStaticMarkup(
-        createElement(ForecastView, { forecast: f, variant: 'dialog', titleId: 'location' }),
+        opened(
+          createElement(ForecastView, { forecast: f, variant: 'dialog', titleId: 'location' }),
+        ),
       ),
     );
     expect(html).not.toContain('NaN');
@@ -435,7 +438,7 @@ describe('결과 화면 예측의 단서', () => {
     const display = (forecast: RoutingForecast, variant: 'full' | 'summary') =>
       text(
         renderToStaticMarkup(
-          createElement(ForecastView, { forecast, variant, titleId: 'active-days' }),
+          opened(createElement(ForecastView, { forecast, variant, titleId: 'active-days' })),
         ),
       );
     expect(display(f, 'summary')).toContain('최근 14일 중 운영 검사 2일 평균');
@@ -465,7 +468,7 @@ describe('결과 화면 예측의 단서', () => {
     };
     const html = text(
       renderToStaticMarkup(
-        createElement(ForecastView, { forecast: f, variant: 'full', titleId: 'check' }),
+        opened(createElement(ForecastView, { forecast: f, variant: 'full', titleId: 'check' })),
       ),
     );
     expect(html).toContain(
@@ -509,7 +512,7 @@ describe('결과 화면 예측의 단서', () => {
     expect(reviewLoad(f)).toEqual({ per: 1000, all: true });
     const html = text(
       renderToStaticMarkup(
-        createElement(ForecastView, { forecast: f, variant: 'full', titleId: 'held' }),
+        opened(createElement(ForecastView, { forecast: f, variant: 'full', titleId: 'held' })),
       ),
     );
     expect(html).toContain('자동 불합격 기준이 없어');

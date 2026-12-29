@@ -258,9 +258,10 @@ export function PassCriterionCard({
               {field.field?.secondChecksPending && (
                 <> {E.field.secondPending(field.field.secondChecksPending)}</>
               )}
-              {automaticPass && !field.field?.deletedReview && field.needed != null && field.needed > 0 && (
-                <> {routing.fieldNeed(field.needed)}</>
-              )}
+              {automaticPass &&
+                !field.field?.deletedReview &&
+                field.needed != null &&
+                field.needed > 0 && <> {routing.fieldNeed(field.needed)}</>}
               {automaticPass && sample && field.verified && <> {routing.fieldMet}</>}
             </p>
           )}

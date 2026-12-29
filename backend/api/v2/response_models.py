@@ -971,6 +971,9 @@ class ComparedModel(ModelMetric):
     goods: int | None = None
     rejectedGoods: int | None = None
     """Good photos the model answered at least as strictly as its strictest answer to a defect, before any hold."""
+    modelReview: int | None = None
+    heldPasses: int | None = None
+    """The two parts of ``review``: the model was not sure, or it called the photo good and the pass is held."""
     locationHits: int | None = None
     photos: list[ComparedPhotoResult] | None = None
     timing: ModelTiming | None = None

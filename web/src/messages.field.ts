@@ -11,8 +11,7 @@ const n = (v: number) => v.toLocaleString('ko-KR');
 
 export const drift = {
   title: '변화 감지',
-  back: '현장에서 배운 것',
-  backResult: '운영 현황',
+  back: '운영 현황',
   /** 무엇을 세는지: 날짜는 서버가 준 지정일 */
   lead: (since: string | null) =>
     `현재 운영 모델이 판정한 사진만 셉니다${since ? `(${since}부터)` : ''}.`,

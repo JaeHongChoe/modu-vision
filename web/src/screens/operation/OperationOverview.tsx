@@ -1463,7 +1463,8 @@ function Inputs({
 }) {
   const runs = useInspections(project.id);
   const today = useToday(project.id);
-  const lineShown = Boolean(useApi().site) && useRelease().line;
+  const { line } = useRelease();
+  const lineShown = Boolean(useApi().site) && line;
   const navigate = useNavigate();
   const manage = project.access?.actions.includes('manage') ?? true;
   const watches = (runs.data ?? []).filter(watching);
@@ -1764,7 +1765,11 @@ function TodayFigures({
       )}
       {(c.quick ?? 0) > 0 && <p className="small">{M.today.quick(c.quick!)}</p>}
       <Fold summary={M.today.method}>
-        {[...(c.trial > 0 ? [T.apart] : []), ...M.today.methodLines, ...(line ? [M.today.methodLine] : [])].map((line) => (
+        {[
+          ...(c.trial > 0 ? [T.apart] : []),
+          ...M.today.methodLines,
+          ...(line ? [M.today.methodLine] : []),
+        ].map((line) => (
           <p key={line} className="small">
             {line}
           </p>

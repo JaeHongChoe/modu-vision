@@ -653,8 +653,7 @@ export const board = {
     `다음 학습에서 양품으로 볼 이름표는 ${names.map((n) => '‘' + n + '’').join(', ')}입니다.`,
   normalLegacyEmpty: '현재 사진으로 학습하면 양품에 해당하는 이름표가 없어 종류만 분류합니다.',
   normalLegacyStop: '자동 구분을 끄고 종류만 분류',
-  normalSet: (name: string) =>
-    `‘${name}’${particle(name, '이/가')} 양품 이름표입니다.`,
+  normalSet: (name: string) => `‘${name}’${particle(name, '이/가')} 양품 이름표입니다.`,
   normalRequired: '양품 이름표를 지정할 때까지 사진을 재검으로 보냅니다.',
   normalUnset: '지정하지 않으면 모델이 판단한 이름표만 표시되며 합격 / 불합격은 표시되지 않습니다.',
   /** 학습 전에 한 번 묻는다 (양품/불량 분류인데 양품 이름표가 없을 때) */
@@ -839,8 +838,7 @@ export const detection = {
     `${split} 사진${n ? ' ' + num(n) + '장' : ''}에서 박스 수가 한도를 넘어 평가를 마치지 못했습니다`,
   partial: (text: string) => `남은 박스만 집계 · ${text}`,
   noDefects: (split: string) => `${split} 사진에 표시된 불량이 없어 위치 성능을 확인할 수 없습니다`,
-  passFromField:
-    '현장 근거는 운영 모델을 지정한 뒤 쌓입니다. 비운영 검사는 제외합니다.',
+  passFromField: '현장 근거는 운영 모델을 지정한 뒤 쌓입니다. 비운영 검사는 제외합니다.',
   stale:
     '학습 후 사진이나 박스가 바뀌었습니다. 평가 당시 기록된 누락과 잘못 검출한 위치를 표시합니다.',
   legendTruth: '정답 (실선)',
@@ -2652,8 +2650,7 @@ export const segResult = {
     correct: '맞게 판정한 사진',
   },
   groupBody: {
-    missed:
-      '모델이 찾지 못해 합격 후보가 된 불량입니다. 가장 먼저 확인하십시오.',
+    missed: '모델이 찾지 못해 합격 후보가 된 불량입니다. 가장 먼저 확인하십시오.',
     review: '',
     falseAlarm: '양품을 버리거나 다시 검사하게 되는 오류입니다.',
     missedRegions: '불량 사진은 잡았지만 칠해 둔 영역 중 일부를 모델이 찾지 못했습니다.',
@@ -3894,7 +3891,7 @@ export const training = {
   metricReview: (n: number) => `재검 ${num(n)}장`,
   metricFailed: (n: number) => `판정 실패 ${num(n)}장`,
   metricNote:
-    '같은 사진·이름표·분할로 학습한 모델에는 같은 기호(A, B…)가 붙습니다. ‘재평가’는 표시된 시각의 사진과 이름표로 낸 시험 결과입니다. 나머지 수치는 학습 당시 사진과 이름표를 기준으로 합니다. 검증 수치는 모델을 고르는 데 쓰였습니다.',
+    '같은 사진·이름표·분할로 학습한 모델에는 같은 기호(A, B…)가 붙습니다. ‘재평가’는 표시된 시각의 사진과 이름표로 낸 시험 결과입니다. 나머지 수치는 학습 당시 사진과 이름표를 기준으로 합니다. 검증 수치는 모델을 고르는 데 쓰였습니다. 재검은 모델이 확신하지 못한 사진입니다.',
   renameOpen: '이름·메모 바꾸기',
   renameTitle: '이름과 메모',
   renameName: '이름',
@@ -4126,8 +4123,8 @@ export const training = {
   conclusionShared: (n: number, defects: number | null, sorting: boolean) =>
     `${sorting ? '오분류가' : '놓친 불량이'} ${ofDefects(n, defects)}으로 가장 적은 모델이 둘 이상입니다.`,
   conclusionWork: (name: string, n: number, all: number[]) =>
-    `사람이 확인할 재검은 ‘${name}’에서 ${num(n)}장으로 가장 적습니다(${all.map((v) => `${num(v)}장`).join(', ')}).`,
-  conclusionSameWork: (n: number) => `사람이 확인할 재검은 모두 ${num(n)}장으로 같습니다.`,
+    `사람이 확인할 사진은 ‘${name}’에서 ${num(n)}장으로 가장 적습니다(${all.map((v) => `${num(v)}장`).join(', ')}).`,
+  conclusionSameWork: (n: number) => `사람이 확인할 사진은 모두 ${num(n)}장으로 같습니다.`,
   badgeVal: '검증 사진 기준',
   badgeTest: '시험 사진 기준',
   bannerVal: '검증 사진 기준 (모델을 고르는 데 쓰인 숫자)',
@@ -4158,6 +4155,9 @@ export const training = {
   msNone: '이 비교의 처리 시간 기록 없음',
   otherTiming: '목록의 측정 기록 보기',
   comparisonTimed: '이 비교에서 측정',
+  colPersonReview: '사람이 확인할 사진',
+  reviewParts: (unsure: number, held: number) =>
+    `재검 ${num(unsure)} + 보류한 합격 후보 ${num(held)}`,
   reviewShareNote: (pct: number | string) => `전체의 ${pct}${typeof pct === 'number' ? '%' : ''}`,
   countOf: (n: number) => `${num(n)}장`,
   compareOwn: (total: number) =>

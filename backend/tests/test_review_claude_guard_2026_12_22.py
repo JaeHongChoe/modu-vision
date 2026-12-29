@@ -138,7 +138,7 @@ def test_a_script_cannot_pass_a_photo_that_was_never_opened(team, monkeypatch, p
         decide(api, run, summary, photo, "OK", 0, visibleMs=900, seen=False).raise_for_status()
     api.headers.update(login(api, "member"))
     if path == "second":
-        reply = decide(api, run, summary, photo, "OK", 1, **times, seen=False)
+        reply = decide(api, run, summary, photo, "OK", 0, **times, seen=False)   # the number that they are shown (R195)
         assert reply.status_code == 422 and reply.json()["code"] == "photo_not_shown", reply.text
         accepted = waiting(app, api, run)["agreed"]
     else:

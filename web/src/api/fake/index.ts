@@ -71,7 +71,7 @@ import { fakeEvaluationCharts } from './evaluationCharts';
 import { fakeExplanation } from './explanation';
 import { fakeRoutingForecast } from './routingForecast';
 import { createFakeCalibration } from './calibration';
-import { closedCalibration, closedCharts, closedEvidence, closedForecast } from './closedRelease';
+import { closedCharts, closedEvidence, closedForecast } from './closedRelease';
 import { fakePatchPrediction, fakePatchResults } from './patch';
 import { fake as F } from './messages';
 import { photoDataUrl, type PhotoSpec } from './photoArt';

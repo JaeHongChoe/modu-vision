@@ -122,6 +122,11 @@ def test_the_screens_before_a_training_say_when_the_default_cannot_get_a_pass_li
     good_label(project, None)
     assert shown() == (None, None) and not any(models().values())
     good_label(project)
+    from backend.api.v2 import automatic_training
+    # Where the server trains one model alone, no fine-tuned one can be chosen by a comparison.
+    monkeypatch.setattr(automatic_training, "single_reason", lambda *_: "others_from_nothing")
+    assert shown() == (None, None)
+    monkeypatch.setattr(automatic_training, "single_reason", lambda *_: None)
     notice, comparison = shown()
     from backend.api.v2 import store
     with store.transaction(project) as state:

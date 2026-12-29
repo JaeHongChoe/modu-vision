@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fieldCounts, passEvidenceFromOperating } from '../../api/passEvidence';
+import { opened } from '../../api/release.fixture';
 import { holdAction } from '../../domain/nextStep';
 import { evidence as M } from '../../messages.evidence';
 import { evidenceSummary, ReentryDetails, refusalReason, totalNeed } from './PassEvidence';
@@ -113,7 +114,7 @@ it('다른 중지 사유가 있거나 놓친 불량이 있으면 새 불량 수�
     if (reason === reentry) expect(total).toBeNull();
     else expect(total).toContain('다른 보류 조건');
     expect(totalNeed({ ...evidence, reentry: undefined }, null)).toContain('다른 보류 조건');
-    return renderToStaticMarkup(createElement(ReentryDetails, { evidence }));
+    return renderToStaticMarkup(opened(createElement(ReentryDetails, { evidence })));
   };
   const active = render(reentry);
   expect(active).toContain('양품 0개 · 불량 1개 (1개 막음 · 0개 놓침)');

@@ -18,7 +18,7 @@ from backend.tests.test_review_pace_2026_12_20 import period
 SAID = re.compile(
     r"\.(decision|humanVerdict|previousDecision|recordedVerdict|reviewer|reviewedAt|reviewerNote|note|partCheck|settlement|"
     r"secondCheck|secondChecks|secondOpinionBasis|firstReviewer|unconfirmedPassCount|trialUnconfirmedPassCount|"
-    r"secondChecksPending|saidPass|undoRecords|fieldReviewPolicy|initialVerdict|initialReasons|reasonDetails|lineSecondCheck)(\b|\{|\[)|\.overrideHistory(\[|$)|\.(reasonCode|reasonMessage|reasons|handoutStop)(\b|\{|\[)"
+    r"secondChecksPending|saidPass|undoRecords|fieldReviewPolicy|initialVerdict|initialReasons|reasonDetails|firstAnswer|lineSecondCheck)(\b|\{|\[)|\.overrideHistory(\[|$)|\.(reasonCode|reasonMessage|reasons|handoutStop)(\b|\{|\[)"
     r"|\.(수정 판정|검토자|검토 시각.*|당시 판정|두 사람 확인|첫 확인자의 이름과 의견 표시 여부|사유|재검토 사유|판정 이력|판정 변경 이력|부품 직접 확인|"
     r"확정한 사람|확정 시각.*|비고|사유 상세)$|\{\}$")   # ``{}``: how many of those fields a row has at all
 # In a total, only how many second opinions wait is kept from who is not told that one waits.
@@ -31,7 +31,8 @@ TAKEN = re.compile(r"\.reviewClaims\.\d+$")
 # A report says who decided what: it is refused, whole, to who is not shown the first opinion.
 REPORT = re.compile(r"/report-jobs/[^/]+/[^/]+$")
 # The queue offers a second check only to who is shown that one waits; the setting is what the comparison switches.
-APART = re.compile(r"/review(\?|$|/)|awaitingSecond=true|/access")
+# What changed since is asked with the photos of the actions that a person is told of (R195).
+APART = re.compile(r"/review(\?|$|/)|awaitingSecond=true|/access|changedAfter=")
 
 
 def leaves(value, at=""):
@@ -127,8 +128,9 @@ def only_what_was_said(found, *expected):
     found = [entry for entry in found if not (entry[0] == "/api/v2/home" and WORK.search(entry[1]))]
     found = [entry for entry in found if not (TAKEN.search(entry[1]) and entry[2] == "mine")]
     refused = [entry for entry in found if REPORT.search(entry[0])]
-    assert not refused or {entry[1]: entry[2] for entry in refused}.items() >= {
-        "status": 403, ".code": "report_photos_open"}.items(), refused
+    # (A manager who holds a second check is told that one waits, and reads why; a photo that is open is said to the others.)
+    assert {entry[2] for entry in refused if entry[1] == "status"} <= {403}, refused
+    assert {entry[2] for entry in refused if entry[1] == ".code"} <= {"report_photos_open", "blind_second_check"}, refused
     found = [entry for entry in found if entry not in refused]
     other = [entry for entry in found if not (WAITING if TOTAL.search(entry[0]) else SAID).search(entry[1])]
     assert not other, other[:20]

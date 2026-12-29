@@ -856,15 +856,11 @@ function PreviewBody({
                     photoCount(saved.rejected, saved.limited),
                     photoCount(shown.rejected, shown.limited),
                   ],
-                  automaticPass
-                    ? [base.review, opened_.review]
-                    : [heldBase.review, held_.review],
+                  automaticPass ? [base.review, opened_.review] : [heldBase.review, held_.review],
                   automaticPass,
                 )}
             {test && (
-              <strong
-                className={proposedMissed ? 'bad tp-confirm-test' : 'tp-confirm-test'}
-              >
+              <strong className={proposedMissed ? 'bad tp-confirm-test' : 'tp-confirm-test'}>
                 {testErrors != null && <>{classReview.count(testErrors)} · </>}
                 {M.testImpact(proposed, now, automaticPass)}
               </strong>

@@ -133,6 +133,12 @@ describe('변화 감지의 상태 하나와 다음 할 일 하나', () => {
     expect(earningSentences(watch({ inputs: [line({}), folder] }))).toEqual([
       '라인 서쪽: 사진 150장을 비교했습니다. 변화는 100장부터 판단하고, 200장을 확인할 때까지 비교를 계속합니다.',
     ]);
+    // 입력이 둘이면 두 조건을 되풀이하지 않는다
+    expect(
+      earningSentences(watch({ inputs: [line({}), line({ key: 'run', name: null, photos: 9 })] })),
+    ).toEqual([
+      '입력마다 비교한 사진: 라인 서쪽 150장, 올린 사진 9장. 변화는 100장부터 판단하고, 200장을 확인할 때까지 비교를 계속합니다.',
+    ]);
     expect(earningSentences(watch({ inputs: [line({ photos: 200 })] }))[0]).toContain(
       '평가 사진의 범위를 벗어난 사진이 있어',
     );

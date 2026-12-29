@@ -1700,37 +1700,37 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
               // 부품 직접 확인은 라인 기록에만 적용하는 설정이다.
               .filter(([name]) => line || name !== 'partCheckAllowed')
               .map(([name, value, label, hint]) => {
-              const saving = saveSwitch.variables?.name === name;
-              const done = switchDone?.name === name ? switchDone.message : '';
-              return (
-                <div className="field" key={name}>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={value ?? true}
-                      disabled={value === undefined || saveSwitch.isPending || save.isPending}
-                      aria-describedby={field + '-' + name}
-                      onChange={(e) => {
-                        if (value === undefined) return;
-                        setSwitchDone(undefined);
-                        saveSwitch.mutate({ name, before: value, on: e.target.checked });
-                      }}
-                    />
-                    {label}
-                  </label>
-                  <p className="hint" id={field + '-' + name}>
-                    {hint}
-                  </p>
-                  {((saving && (saveSwitch.isPending || saveSwitch.error)) || done) && (
-                    <SaveLine
-                      pending={saving && saveSwitch.isPending}
-                      error={saving ? saveSwitch.error : null}
-                      done={done}
-                    />
-                  )}
-                </div>
-              );
-            })}
+                const saving = saveSwitch.variables?.name === name;
+                const done = switchDone?.name === name ? switchDone.message : '';
+                return (
+                  <div className="field" key={name}>
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={value ?? true}
+                        disabled={value === undefined || saveSwitch.isPending || save.isPending}
+                        aria-describedby={field + '-' + name}
+                        onChange={(e) => {
+                          if (value === undefined) return;
+                          setSwitchDone(undefined);
+                          saveSwitch.mutate({ name, before: value, on: e.target.checked });
+                        }}
+                      />
+                      {label}
+                    </label>
+                    <p className="hint" id={field + '-' + name}>
+                      {hint}
+                    </p>
+                    {((saving && (saveSwitch.isPending || saveSwitch.error)) || done) && (
+                      <SaveLine
+                        pending={saving && saveSwitch.isPending}
+                        error={saving ? saveSwitch.error : null}
+                        done={done}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             {open && api.reviewPace && <ReviewPace id={id} read={api.reviewPace} />}
             <h3 className="h4">{M.second.disagreements}</h3>
             {disputes.error ? (

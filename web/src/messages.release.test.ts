@@ -76,7 +76,8 @@ describe('이번 버전이 제공하지 않는 것의 문장', () => {
   it('설명서는 자동 합격이 언제 열리는지 말하지 않는다', () => {
     // 평가표의 표본 수(97개)는 평가표가 스스로 내리는 결론의 기준이고, 대조 기록은 날짜가 박힌 기록이다.
     const own = new Set(['evaluation-sheet.md', 'verification-findings.md']);
-    const wrong = /97개|127개|25일이 걸|자동 합격이 열리(는|기|려)|자동 합격을 시작합니다|남은 조건/;
+    const wrong =
+      /97개|127개|25일이 걸|자동 합격이 열리(는|기|려)|자동 합격을 시작합니다|남은 조건/;
     for (const name of readdirSync(join(REPO, 'docs/manual')).filter((n) => n.endsWith('.md')))
       if (!own.has(name)) expect(text(`docs/manual/${name}`), name).not.toMatch(wrong);
   });

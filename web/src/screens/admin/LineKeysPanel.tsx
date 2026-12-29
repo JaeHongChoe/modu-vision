@@ -53,9 +53,7 @@ export function LineKeysPanel() {
   const project = projects.find((p) => p.id === selected);
   return (
     <div className="stack">
-      <p className="lead">
-        {offered ? `${L.keys.intro} ${lineMail}` : L.keys.introNotices}
-      </p>
+      <p className="lead">{offered ? `${L.keys.intro} ${lineMail}` : L.keys.introNotices}</p>
       {query.isPending && <LoadingBlock text={L.keys.loading} />}
       {query.isError && (
         <ReadFailure

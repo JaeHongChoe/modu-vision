@@ -49,7 +49,9 @@ def test_a_photo_disagreement_waits_until_a_manager_settles_it_with_a_reason(rev
     # Recorded as a disagreement: the reject keeps its weight and both decisions are shown.
     assert row["needsReview"] and (row["disputedDecision"], row["disputedOpinion"]) == ("NG", "OK"), row
     shown = surfaces(api, base, run)
-    assert shown[2] == 0 and shown[4] != "합격" and shown[5], shown
+    assert shown[2] == 0 and shown[4] != "합격", shown
+    # Whoever made the difference is not asked for a word again (S87): it stands in the list of what people differ about.
+    assert not shown[5] and [str(item["photoId"]) for item in api.get(base + "/review/disagreements").json()["items"]] == ["1"]
 
     refused = settle(other, run, summary, "OK", 2)   # an inspector does not settle
     assert refused.status_code == 403, refused.text
@@ -178,10 +180,9 @@ def test_a_repeated_reject_is_the_word_of_its_author_until_they_take_it_back(tak
     assert row["decision"] is None and passed(author, run) == 0   # taking a reject back passes nothing by itself
     answer = decide(second, run, author.get(run).json(), 1, "OK", row["decisionRevision"], visibleMs=600)
     assert answer.status_code == 200, answer.text
-    ended = taken_back in ("here", "on the original")
     row = photo(author, run)
     # Taken back only here, the original still rejects the same picture: the pass is a re-check at every exit.
     assert (row["decision"], row.get("recordedVerdict"), row["reasonCode"] == "conflicting_decisions") == {
         "here": ("REVIEW", "OK", True), "on the original": ("OK", None, False)}.get(
             taken_back, (None, None, row["reasonCode"] == "conflicting_decisions")), row
-    assert passed(author, run) == int(ended)
+    assert passed(author, run) == int(taken_back == "on the original")   # the total says what the photo says

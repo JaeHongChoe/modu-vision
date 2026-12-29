@@ -104,7 +104,7 @@ class Held:
 
 
 @pytest.fixture
-def held(site, monkeypatch, line_passes):  # noqa: F811
+def held(site, monkeypatch, opened_release, line_passes):  # noqa: F811
     return Held(site, monkeypatch)
 
 

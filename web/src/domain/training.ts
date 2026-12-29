@@ -695,9 +695,10 @@ export function listedFigures(item: ModelListItem) {
     total: m.total,
     missed: m.missed ?? null,
     missedOf: same ? use.defects : m.total,
-    falseRejects: m.falseRejects ?? null,
+    falseRejects: m.falseRejects ?? (same ? use.cells?.goodRejected : null) ?? null,
     falseOf: same ? use.good : m.total,
-    review: m.review ?? (same ? use.review : null),
+    // 자동 합격 보류로 사람에게 보낸 사진은 빼고 센다. 다시 평가한 기록의 review에는 그 사진이 들어 있다.
+    review: (same ? use.review : null) ?? m.review ?? null,
     wrong: m.wrong ?? sortingCounts({ ...m, total: m.total })?.wrong ?? null,
     missedLocations: m.missedLocations ?? null,
     earlierMissed: m.earlierMissed ?? null,

@@ -86,15 +86,15 @@ export const rounds = {
     },
   },
   compare: {
-    order: '놓친 불량이 적은 순서이고, 같으면 과검출, 재검이 적은 순서입니다.',
+    order: '놓친 불량이 적은 순서이고, 같으면 과검출, 사람이 확인할 사진이 적은 순서입니다.',
     criterionOrder:
-      '저장한 판정 기준에서 놓친 불량이 적은 순서입니다. 같으면 과검출, 재검이 적은 순서입니다.',
+      '저장한 판정 기준에서 놓친 불량이 적은 순서입니다. 같으면 과검출, 사람이 확인할 사진이 적은 순서입니다.',
     lastPlace: '양품을 모두 불량으로 본 모델은 놓친 불량이 적어도 맨 아래에 둡니다.',
     everyGood: (goods: number) =>
       goods === 1 ? '양품 1장을 불량으로 봄' : `양품 ${num(goods)}장을 모두 불량으로 봄`,
     fewestRejects: '동률 중 과검출 최소',
     reviewMostly: (name: string, review: number, total: number) =>
-      `‘${name}’ 모델은 비교한 ${num(total)}장 중 ${num(review)}장을 재검으로 보냈습니다.`,
+      `‘${name}’ 모델은 비교한 ${num(total)}장 중 ${num(review)}장을 사람이 확인해야 합니다.`,
     reviewAdvice: '놓친 불량 수와 함께 사람이 확인해야 하는 장수도 살펴보십시오.',
   },
 } as const;

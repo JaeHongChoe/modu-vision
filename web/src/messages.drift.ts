@@ -117,11 +117,14 @@ export const driftWatch = {
     drift_no_reference: '비교 기준이 없어 최근 사진이 달라졌는지 판단할 수 없습니다.',
     drift_calculation_failed:
       '변화 감지가 최근 사진을 아직 확인하지 못했습니다. 자동으로 다시 확인합니다. 계속되면 서버 관리자에게 알리십시오.',
-    stop_unconfirmed:
-      '최근 사진이 평가 사진과 달라져 자동 합격 보류를 저장하는 중입니다.',
+    stop_unconfirmed: '최근 사진이 평가 사진과 달라져 자동 합격 보류를 저장하는 중입니다.',
     /** required장부터 변화를 판단하고, window장을 확인할 때까지 비교를 계속한다 */
     count: (name: string, n: number, required: number, window: number) =>
       `${name}: 사진 ${num(n)}장을 비교했습니다. 변화는 ${num(required)}장부터 판단하고, ${num(window)}장을 확인할 때까지 비교를 계속합니다.`,
+    /** 입력이 여럿이면 장수만 따로 적고 두 조건은 한 번만 적는다 */
+    counted: (name: string, n: number) => `${name} ${num(n)}장`,
+    counts: (inputs: string, required: number, window: number) =>
+      `입력마다 비교한 사진: ${inputs}. 변화는 ${num(required)}장부터 판단하고, ${num(window)}장을 확인할 때까지 비교를 계속합니다.`,
     range: (name: string, window: number) =>
       `${name}: 최근 사진 ${num(window)}장 중 평가 사진의 범위를 벗어난 사진이 있어 비교를 계속합니다.`,
     none: (required: number, window: number) =>

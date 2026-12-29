@@ -175,7 +175,7 @@ export function ComparisonView({
               )}
               {!sorting && (
                 <th scope="col" className="num">
-                  {M.colReview}
+                  {M.colPersonReview}
                 </th>
               )}
               {showWrong && (
@@ -290,7 +290,11 @@ export function ComparisonView({
                   {!sorting && (
                     <Count
                       value={r.review}
-                      note={M.reviewShareNote(share)}
+                      note={
+                        r.modelReview != null && r.heldPasses != null
+                          ? M.reviewParts(r.modelReview, r.heldPasses)
+                          : M.reviewShareNote(share)
+                      }
                       diff={diff(r, (m) => m.review)}
                     />
                   )}

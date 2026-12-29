@@ -303,7 +303,9 @@ test.describe('폴더 검사', () => {
     // 이 검사가 쓴 판정 기준: 서버가 접수 때 기록한 값과 출처·시각 (확인할 사진이 남아 있어 접혀 있다)
     await page.locator('details.run-fold > summary').first().click();
     await expect(page.getByRole('heading', { name: '이 검사가 쓴 판정 기준' })).toBeVisible();
-    await expect(page.getByText(/각 사진은 판정할 때의 운영 모델과 설정으로 판정합니다/)).toBeVisible();
+    await expect(
+      page.getByText(/각 사진은 판정할 때의 운영 모델과 설정으로 판정합니다/),
+    ).toBeVisible();
     await expect(page.getByText(/합격으로 예측한 사진: 확신도 60% 미만이면 재검/)).toBeVisible();
     // 판정으로 거르기
     await page.getByRole('radio', { name: /^불합격/ }).check({ force: true });

@@ -249,9 +249,11 @@ export function PassEvidencePanel({
       </div>
 
       <PassNote said={summary} />
-      {automaticPass && full && state === 'held' && e.passLine && !summary.includes(e.passLine.advice) && (
-        <p className="small">{e.passLine.advice}</p>
-      )}
+      {automaticPass &&
+        full &&
+        state === 'held' &&
+        e.passLine &&
+        !summary.includes(e.passLine.advice) && <p className="small">{e.passLine.advice}</p>}
       {unavailable && <p className="small evidence-closed">{M.field.deletedReview}</p>}
       {automaticPass && open && canOperate && stored && (
         <p className="small">{collectFirst ? M.goodOnlyFirst : M.storedFirst(stored)}</p>
@@ -286,7 +288,9 @@ export function PassEvidencePanel({
         )}
 
       {automaticPass && open && !orientationHold && <PassProgressLine forecast={forecast.data} />}
-      {automaticPass && open && !orientationHold && <PassProgressDetails forecast={forecast.data} />}
+      {automaticPass && open && !orientationHold && (
+        <PassProgressDetails forecast={forecast.data} />
+      )}
 
       {(open || forecast.isError) && canOperate && e.reason !== 'normal_label_changed' && (
         <RoutingForecastBlock
@@ -465,7 +469,8 @@ function EvidenceDetails({
                 <dd>{M.field.unitsValue(e.units.registered, e.units.opened)}</dd>
               </div>
             )}
-            {(ff.audit || (automaticPass && (state === 'open' || state === 'unverified' || again))) && (
+            {(ff.audit ||
+              (automaticPass && (state === 'open' || state === 'unverified' || again))) && (
               <div>
                 <dt>{M.field.audit}</dt>
                 <dd>

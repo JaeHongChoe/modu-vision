@@ -106,7 +106,8 @@ def test_a_second_check_is_stored_without_values_that_do_not_fit(waiting, word):
 
 @pytest.mark.parametrize("word", ["OK", "NG"])
 def test_a_second_check_in_the_review_is_stored_without_values_that_do_not_fit(waiting, word):  # noqa: F811
-    press(waiting.other, waiting.run, word, misfit(dict(betweenPressesMs=86_400_001)), REVIEW, 1).raise_for_status()
+    press(waiting.other, waiting.run, word, misfit(dict(betweenPressesMs=86_400_001)), REVIEW,
+          photo(waiting.other, waiting.run, REVIEW)["decisionRevision"]).raise_for_status()
     if word == "OK":
         kept = store.metadata(waiting.project)[0]["reviewResults"][waiting.key(REVIEW)]
         assert kept["visibleMs"] == 700 and kept["seen"] is None

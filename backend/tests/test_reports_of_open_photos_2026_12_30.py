@@ -6,14 +6,16 @@ import time
 
 import pytest
 
-from backend.api.v2 import decision_records, report_access, reports, store
+from backend.api.v2 import decision_records, operation_trends, reports, store
 from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_review_guard_2026_12_20 import assign
 from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, project_of, stand_in, terminal, upload
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
-REFUSED = 403, dict(code=report_access.OPEN, message=report_access.SENTENCE)
+OPEN = "report_photos_open"
+SENTENCE = "아직 판정하지 않은 사진이 있어 보고서를 만들 수 없습니다. 남은 사진을 모두 판정한 뒤 만들거나 관리자에게 요청하십시오."
+REFUSED = 403, dict(code=OPEN, message=SENTENCE)
 
 
 def begun(app, api, monkeypatch, name, photos=("a.png",)):
@@ -120,7 +122,7 @@ def test_a_report_that_was_ordered_before_the_photo_was_open_again(team, monkeyp
     assert says(api.get(f"{base}/report-jobs/{job['id']}/html")) == REFUSED
     api.headers.update(login(api, "admin"))
     told = api.get(f"{base}/report-jobs/{job['id']}").raise_for_status().json()
-    assert (told["state"], told["error"], told["downloadUrls"]) == ("failed", report_access.SENTENCE, None), told
+    assert (told["state"], told["error"], told["downloadUrls"]) == ("failed", SENTENCE, None), told
 
 
 class Later:
@@ -145,12 +147,19 @@ def test_a_report_that_was_issued_is_not_handed_out_while_the_photo_is_open_agai
     assert open_again == REFUSED == says(api.get(job["downloadUrls"]["html"]))
 
 
-def test_a_sheet_counts_what_its_model_had_judged_until_then(team, monkeypatch):
+@pytest.mark.parametrize("indexed", [True, False], ids=["indexed", "not indexed yet"])
+def test_a_sheet_counts_what_its_model_had_judged_until_then(team, monkeypatch, indexed):
     """A photo that came in after the sheet was stored is not in it."""
+    from backend.api.v2 import access, report_access
+
+    monkeypatch.setattr(access, "plain_reader", lambda state, actor: None if actor == "admin" else actor)
     app, api = team
     base, run, summary = begun(app, api, monkeypatch, "평가표 보고서")
     project = project_of(app.state.core, base.rsplit("/", 1)[1])
     record = f"{run.rsplit('/', 1)[1]}-1"
+    from backend.api.v2 import waiting_records
+    if not indexed:
+        monkeypatch.setattr(waiting_records, "ready", lambda db: False)
     with sqlite3.connect(store.v2_dir(project) / decision_records.FILE) as db:
         arrived, = db.execute("select at from decisions where id=?", (record,)).fetchone()
 
@@ -164,14 +173,50 @@ def test_a_sheet_counts_what_its_model_had_judged_until_then(team, monkeypatch):
 
     class Asked:
         def __init__(self, name):
-            self.state = type("State", (), dict(team_actor=dict(username=name, administrator=name == "admin")))()
+            self.state = type("State", (), dict(team_actor=name))()
 
     api.last = Asked("member")
     earlier = re.sub(r"^\d{4}", "2020", arrived)
     assert [asked("2100-01-01T00:00:00+00:00"), asked(earlier), asked("2100-01-01T00:00:00+00:00", "other")] == [
-        report_access.OPEN, None, None]
+        OPEN, None, None]
     api.last = Asked("admin")
     assert asked("2100-01-01T00:00:00+00:00") is None
+
+
+@pytest.mark.usefixtures("opened_release")
+@pytest.mark.parametrize("indexed", [True, False], ids=["indexed", "not indexed yet"])
+@pytest.mark.parametrize("held", [True, False])
+def test_what_the_model_passed_is_open_while_something_holds_it(team, monkeypatch, held, indexed):
+    from backend.api.v2 import held_now, waiting_records
+
+    app, api = team
+    api.headers.update(login(api, "admin"))
+    stand_in(monkeypatch, lambda name: dict(prediction="OK", confidence=.99, verdict="OK"))
+    _, base, _ = goodbad(app.state.core, api, "모델 합격")
+    assign(app, api, base)
+    api.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
+    run = upload(api, base, ["a.png"])
+    terminal(api, run)
+    project = project_of(app.state.core, base.rsplit("/", 1)[1])
+    with decision_records.connection(store.v2_dir(project)) as db:
+        kept, = db.execute("select body from mes.decisions").fetchone()
+        db.execute("update mes.decisions set body=json_set(body,'$.verdict','합격','$.humanVerdict',null)")
+        while not operation_trends._fill_lookup(db):
+            pass
+        assert db.execute("select kind from mes.trend_waiting").fetchall() == [(waiting_records.PASSED,)], kept
+    if not indexed:
+        monkeypatch.setattr(waiting_records, "ready", lambda db: False)
+    ask = held_now.read
+
+    def read(*args, **kwargs):
+        found = ask(*args, **kwargs)
+        found.release, found.closed, found.unlinked, found.rejected = "automatic_pass_not_offered" if held else None, {}, False, {}
+        return found
+
+    monkeypatch.setattr(held_now, "read", read)
+    api.headers.update(login(api, "member"))
+    answers = [api.post(door + "/reports").status_code for door in (run, base + "/models/model")]
+    assert answers == ([403, 403] if held else [202, 202])
 
 
 def test_without_the_check_by_two_persons_an_undecided_photo_is_no_reason(team, monkeypatch):

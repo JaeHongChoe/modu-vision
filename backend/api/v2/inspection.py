@@ -2934,7 +2934,8 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
                 continue
             try:
                 if category == "deleted":
-                    summary = info["summary"]
+                    held = held_now.read(project, state) if held is None else held
+                    summary = release_answers.record(held.deleted_run(jid, info))
                     if not getattr(request.state, "tell_waiting", True) and summary.get("mode") != "sorting":
                         summary = {key: value for key, value in summary.items()
                                    if key not in ("secondChecks", "unconfirmedPassCount")}

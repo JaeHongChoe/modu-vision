@@ -122,13 +122,17 @@ export function ModelGateLine({
       {!automaticPass && !gateForbids(gate) && (
         <span className={status ? 'note-line' : undefined}>{release.automaticPass}</span>
       )}
-      {automaticPass && !sorting && criterion && !storedHeld && !(gate && criterion.rule === 'held') && (
-        <span className="note-line">
-          {gate === 'held' && criterion.rule === 'manager_exception'
-            ? overview.passCriterion.storedException
-            : overview.passCriterion[criterion.rule]}
-        </span>
-      )}
+      {automaticPass &&
+        !sorting &&
+        criterion &&
+        !storedHeld &&
+        !(gate && criterion.rule === 'held') && (
+          <span className="note-line">
+            {gate === 'held' && criterion.rule === 'manager_exception'
+              ? overview.passCriterion.storedException
+              : overview.passCriterion[criterion.rule]}
+          </span>
+        )}
       {!sorting && criterion?.reason && (
         <span className="note-line">
           {overview.passCriterion.reason} · {criterion.reason}

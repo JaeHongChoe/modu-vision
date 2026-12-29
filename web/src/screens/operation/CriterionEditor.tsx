@@ -487,7 +487,11 @@ export function CriterionEditor({
               </strong>
             </p>
             <p className="warn small">
-              {recheckModel ? M.draftPending : restoration ? M.enhancementScope : M.relaxHint(automaticPass)}
+              {recheckModel
+                ? M.draftPending
+                : restoration
+                  ? M.enhancementScope
+                  : M.relaxHint(automaticPass)}
             </p>
             {plan.input.minimumDefects == null ? (
               <p>{M.existing(shownMinimum(input.reviewed))}</p>
@@ -511,13 +515,10 @@ export function CriterionEditor({
                 {M.reason} · <bdi>{plan.input.reason}</bdi>
               </p>
             )}
-            {!recheckModel && input.modelId && !restoration && (
-              automaticPass ? (
-                <p className="small muted">{M.approvalHint}</p>
-              ) : (
-                <PassNote />
-              )
-            )}
+            {!recheckModel &&
+              input.modelId &&
+              !restoration &&
+              (automaticPass ? <p className="small muted">{M.approvalHint}</p> : <PassNote />)}
           </div>
         </TypedConfirmDialog>
       )}

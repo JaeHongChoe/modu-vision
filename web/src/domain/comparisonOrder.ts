@@ -3,7 +3,7 @@ import { training as M } from '../messages';
 
 /**
  * 모델 비교표의 줄 순서와 표시. 학습이 회차를 고르는 규칙(backend/engine/training_rounds.py)과 같다.
- * 놓친 불량, 과검출, 재검이 적은 순서이고, 양품을 모두 불량으로 본 모델은 맨 아래에 둔다.
+ * 놓친 불량, 과검출, 사람이 확인할 사진이 적은 순서이고, 양품을 모두 불량으로 본 모델은 맨 아래에 둔다.
  */
 type Row = CandidateValidation;
 

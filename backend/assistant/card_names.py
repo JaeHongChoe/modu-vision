@@ -18,9 +18,10 @@ KINDS = {
     **dict.fromkeys(("job_id", "jobId"), JOB),
     "jid": RUN, "project_id": PROJECT, "kid": KEY, "item": ITEM,
 }
-# What the server needs to find the same record again. It names nothing that a person decides.
+# What the server needs to find the same record again, also a mark of a photo (``id``: the card names a mark by its class and
+# place, as the pages do). It names nothing that a person decides.
 TECHNICAL = frozenset({"revision", "revisions", "operationId", "photoVersion", "proposalId", "answerRegionIds", "selectionRevision",
-                       "policyRevision", "evidenceHash", "pid", "index", "undoRevision", "runId", "visibleMs", "activeMs"})
+                       "policyRevision", "decisionRevision", "decisionRevisions", "evidenceHash", "id", "pid", "index", "undoRevision", "runId", "visibleMs", "activeMs"})
 JOBS = {"training": "모델 학습", "search": "후보 학습", "import": "사진 가져오기", "prelabel": "사전 박스 만들기"}
 
 

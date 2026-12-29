@@ -461,8 +461,7 @@ function PassNotice({ facts }: { facts: SegmentationResults }) {
   // 이 버전에서는 근거를 갖춘 모델도 보류다. 시험 사진에 놓친 불량이 있을 때만 그 이유를 말한다.
   if (
     !automaticPass &&
-    (!reason ||
-      (reason === 'independentMissed' && !independentCounts(facts.photos).missedDefects))
+    (!reason || (reason === 'independentMissed' && !independentCounts(facts.photos).missedDefects))
   )
     return (
       <div role="status">
@@ -485,7 +484,11 @@ function PassNotice({ facts }: { facts: SegmentationResults }) {
         : M.suspendedReasons.independentMissed;
   return (
     <div role="status">
-      <WarningBox tone="warn" title={M.suspended} body={`${body} ${automaticPass ? M.suspendedHow : release.automaticPass}`} />
+      <WarningBox
+        tone="warn"
+        title={M.suspended}
+        body={`${body} ${automaticPass ? M.suspendedHow : release.automaticPass}`}
+      />
     </div>
   );
 }

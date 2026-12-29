@@ -33,6 +33,13 @@ from backend.tests.test_verdict_enumeration import _copy, _put_back
 pytest_plugins = ["backend.tests.test_team_server"]
 PASS, REVIEW = ("OK", "합격"), ("REVIEW", "재검")
 ACTS = ["undo_inspection", "review_region", "delete_inspection"]
+OF_THE_LINE = pytest.mark.usefixtures("opened_release")   # a person confirms a line record only where the line is offered
+
+
+@pytest.fixture(autouse=True)
+def _the_line_for_its_act(request):
+    if getattr(request.node, "callspec", None) and request.node.callspec.params.get("act") == "confirm_line":
+        request.getfixturevalue("opened_release")
 
 
 def scene(session, monkeypatch, act, runs=1):  # noqa: F811
@@ -139,6 +146,7 @@ def test_an_act_that_lets_nothing_pass_keeps_its_card(session, monkeypatch, act)
     assert it.now(it.others[0]) == (None, "재검")
 
 
+@OF_THE_LINE
 @pytest.mark.parametrize("by", ["card", "page"])
 def test_a_line_reject_that_is_taken_back_still_holds_the_picture(session, monkeypatch, by):  # noqa: F811
     """The line record waits for a person after the undo, and what waits holds the same picture elsewhere
@@ -156,6 +164,7 @@ def test_a_line_reject_that_is_taken_back_still_holds_the_picture(session, monke
     assert (row["humanVerdict"], row["verdict"], it.now(other)) == (None, "재검", REVIEW)
 
 
+@OF_THE_LINE
 @pytest.mark.parametrize("late", [False, True], ids=["before the card", "while it is stored"])
 def test_a_line_reject_that_kept_the_model_back_has_no_card(session, monkeypatch, late):  # noqa: F811
     """What the question finds for a line record, a miss that was the model's only one for example, ends the same way."""
@@ -184,7 +193,8 @@ def test_a_line_reject_that_kept_the_model_back_has_no_card(session, monkeypatch
 
 
 ENDS = dict(ledger_agrees={record_recovery.BEHIND}, inspection_there={record_recovery.UNAVAILABLE},
-            model_files={model_binding.UNCONFIRMED}, being_written={line_inference.STOP_UNCONFIRMED}, change_watch=set(drift_watch.UNWATCHED))
+            model_files={model_binding.UNCONFIRMED}, being_written={line_inference.STOP_UNCONFIRMED}, change_watch=set(drift_watch.UNWATCHED),
+            field_evidence={field_evidence.CHECK_RUNNING})
 
 
 def test_every_condition_says_whether_its_stop_ends_by_itself():
@@ -210,7 +220,7 @@ def ends_by_itself(patch, kind):
 
 
 @pytest.mark.parametrize("act", ACTS)
-@pytest.mark.parametrize("kind", [record_recovery.BEHIND, record_recovery.UNAVAILABLE, "settings", "raises"])
+@pytest.mark.parametrize("kind", [record_recovery.BEHIND, record_recovery.UNAVAILABLE, field_evidence.CHECK_RUNNING, "settings", "raises"])
 @pytest.mark.parametrize("late", [False, True], ids=["before the card", "while it is stored"])
 def test_no_card_rests_on_a_stop_that_ends_by_itself(session, monkeypatch, act, kind, late):  # noqa: F811
     """Beside the reject something that is over in a moment holds the other photo's pass. The act would leave only that:
@@ -331,6 +341,7 @@ def test_a_stop_that_lasts_is_named_before_one_that_ends(session, monkeypatch): 
     assert found["total"] == 0 and codes == [record_recovery.BEHIND, verdicts.CONFLICT]
 
 
+@OF_THE_LINE
 def test_a_card_for_a_claimed_line_record_leaves_the_claim(session, monkeypatch):  # noqa: F811
     """The question tries the act one to three times and takes it back. What ends the claim of the record is written through
     a connection of its own, which nothing would take back, so it comes after the question (``line_inference._claim_ends``)."""

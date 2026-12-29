@@ -25,7 +25,9 @@ export const ReleaseValue = ReleaseContext.Provider;
 /** 두 값을 서버에 묻는 곳은 여기 하나다. 답을 받기 전이거나 읽지 못하면 제공하지 않는 것으로 본다. */
 export function ReleaseProvider({ children }: { children: ReactNode }) {
   const { data } = useSampleInfo();
-  return <ReleaseContext.Provider value={data?.release ?? CLOSED}>{children}</ReleaseContext.Provider>;
+  return (
+    <ReleaseContext.Provider value={data?.release ?? CLOSED}>{children}</ReleaseContext.Provider>
+  );
 }
 
 /** 화면은 이 값으로만 판단한다. 다른 자료에서 짐작하지 않는다. */

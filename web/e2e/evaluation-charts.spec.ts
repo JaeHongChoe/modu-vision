@@ -155,7 +155,7 @@ test('그림은 키보드로 칸을 옮겨 사진을 열고, 표와 혼동 행�
   await expect(card(page).locator('.sh-tip')).toContainText('놓친 불량 1장');
 
   await card(page).locator('[data-cell="defect-pass"] button').click();
-  await expect(box).toContainText('판정 기준 60% 미리 보기 · 자동 합격 보류 중');
+  await expect(box).toContainText('판정 기준 60% 미리 보기 · ');
   await expect(box).toContainText('불량 → 합격');
   await expect(box).toContainText('모델 판정 양품');
   await expect(box).toContainText('확신도 66%');

@@ -692,10 +692,11 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
             with store.transaction(project) as fresh:
                 # A pass that still waits for its second person is kept as waiting, never as a pass: nobody can
                 # confirm it any more once the photos are gone.
-                summary = inspection.status(root, check_state=fresh, held_passes=held_now.read(project, fresh))
+                held = held_now.read(project, fresh)
+                summary = inspection.status(root, check_state=fresh, held_passes=held)
                 for field in ("secondChecks", "unconfirmedPassCount", "othersRejectCount"):   # no check is left to do
                     summary.pop(field, None)
-                fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=summary)
+                fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=summary, passesHeld=held.release)
                 append_audit(fresh, row)
         root = inspection.home(project) / jid
         if root.parent.is_symlink():

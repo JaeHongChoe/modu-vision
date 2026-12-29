@@ -69,13 +69,18 @@ export function earningSentences(w: DriftWatch): string[] {
   const measured = ['normal', 'caution', 'collecting', 'incomplete'].includes(w.state);
   if (!measured || w.settings.holdAt === 'off' || !w.modelId) return [];
   if (!w.inputs?.length) return w.passHold ? [M.earning.none(w.required, w.window)] : [];
-  return w.inputs
-    .filter((i) => !i.cleared)
-    .map((i) =>
-      i.photos < w.window
-        ? M.earning.count(inputLabel(i.key, i.name), i.photos, w.required, w.window)
-        : M.earning.range(inputLabel(i.key, i.name), w.window),
-    );
+  const open = w.inputs.filter((i) => !i.cleared);
+  const few = open.filter((i) => i.photos < w.window);
+  const ranges = open
+    .filter((i) => i.photos >= w.window)
+    .map((i) => M.earning.range(inputLabel(i.key, i.name), w.window));
+  if (few.length < 2)
+    return [
+      ...few.map((i) => M.earning.count(inputLabel(i.key, i.name), i.photos, w.required, w.window)),
+      ...ranges,
+    ];
+  const counted = few.map((i) => M.earning.counted(inputLabel(i.key, i.name), i.photos));
+  return [M.earning.counts(counted.join(', '), w.required, w.window), ...ranges];
 }
 
 /** 화면의 한 문장: 무엇이 바뀌었는지 (사진 수 포함). 바뀐 것이 없으면 null */

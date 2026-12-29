@@ -40,7 +40,9 @@ const saveStricter = async (page: Page, key: 'ArrowRight' | 'ArrowLeft', from: n
   await save.click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText(`판정 기준을 ${value(from)}에서`);
-  await expect(dialog).toContainText('이미 접수해 판정 중인 사진의 합격 후보는 재검으로 넘어갑니다.');
+  await expect(dialog).toContainText(
+    '이미 접수해 판정 중인 사진의 합격 후보는 재검으로 넘어갑니다.',
+  );
   await expect(dialog).not.toContainText('자동 합격');
   await expect(dialog).toContainText('다음 접수부터');
   await expect(dialog).toContainText('새 판정 기준의 현장 근거는 처음부터 다시 모읍니다.');
@@ -95,7 +97,9 @@ test('분류: 서버가 계산한 분포·놓친 불량을 보여 주고, 엄격
     const rawBox = (await raw.boundingBox())!;
     const criterionBox = (await card(page).locator('[data-tile="missed"]').boundingBox())!;
     expect(rawBox.y + rawBox.height).toBeLessThanOrEqual(criterionBox.y);
-    await expect(card(page).locator('[data-tile="missed"]')).toContainText(`${at.passCandidateDefects}장`);
+    await expect(card(page).locator('[data-tile="missed"]')).toContainText(
+      `${at.passCandidateDefects}장`,
+    );
     const review = card(page).locator('[data-tile="review"]');
     await expect(review).toContainText(`${at.held.review}장`);
     await expect(review).toContainText('합격 후보 포함');
@@ -177,7 +181,9 @@ test('위치 검출: 서버의 점수 분포를 보여 주고, 낮은 쪽이 엄
     await expect(card(page).locator('[data-lane="all"]')).toHaveCount(1);
     await expect(card(page).locator('g[data-bin="none"]')).toHaveCount(1);
     await expect(card(page).getByTestId('tp-value')).toHaveText(value(p.currentThreshold));
-    await expect(card(page).locator('[data-tile="missed"]')).toContainText(`${at.passCandidateDefects}장`);
+    await expect(card(page).locator('[data-tile="missed"]')).toContainText(
+      `${at.passCandidateDefects}장`,
+    );
     if (process.env.MV_CAPTURE_DIR)
       await card(page).screenshot({
         path: join(process.env.MV_CAPTURE_DIR, `http-detection-${theme}-1366.png`),

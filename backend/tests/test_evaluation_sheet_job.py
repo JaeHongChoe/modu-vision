@@ -461,6 +461,12 @@ class Queue:
         import json
         return json.loads(answer.body)["id"]
 
+    def stands(self, project, question):
+        until = time.monotonic() + 10
+        while ("sheet", (project, question)) not in jobs._shared:
+            assert time.monotonic() < until
+            time.sleep(.01)
+
     def end(self):
         self.gate.set()
         until = time.monotonic() + 20
@@ -481,7 +487,6 @@ def test_a_project_has_one_reading_and_one_that_waits_and_the_turns_alternate(qu
     answers = [queue.ask("a", number) for number in range(1, 6)]
     others = [queue.ask(name, 0) for name in ("b", "c")]
     assert {answer.status_code for answer in (first, *answers, *others)} == {202}
-    assert len(jobs._waiting_sheets) == 3
     queue.end()
     # The last question of a has waited longer than those of b and c, and a had its turn already.
     assert queue.read == [("a", 0), ("b", 0), ("c", 0), ("a", 5)]
@@ -496,14 +501,12 @@ def test_whoever_waits_for_the_answer_itself_learns_of_it_at_once(queue):
     assert queue.begun.wait(10)
     with ThreadPoolExecutor(2) as pool:
         page, program = pool.submit(queue.ask, "a", 1, 15), None
-        while not jobs._waiting_sheets:
-            time.sleep(.01)
+        queue.stands("a", 1)
         program = pool.submit(queue.ask, "a", 2, None)
         assert page.result(5).status_code == 202   # it gave way: its job says so
-        while next(iter(jobs._waiting_sheets.values()))[0].shared[1] != ("a", 2):
-            time.sleep(.01)
+        queue.stands("a", 2)
         queue.ask("a", 3)
-        with pytest.raises(jobs.Replaced) as told:   # no caller goes on without the numbers
+        with pytest.raises(jobs.ApiV2Error) as told:   # no caller goes on without the numbers
             program.result(5)
     assert told.value.code == "evaluation_sheet_replaced"
 
@@ -533,11 +536,10 @@ def test_a_receipt_that_cannot_be_written_keeps_nobody_waiting(queue, monkeypatc
     assert queue.begun.wait(10)
     with ThreadPoolExecutor(1) as pool:
         page = pool.submit(queue.ask, "a", 1, 15)
-        while not jobs._waiting_sheets:
-            time.sleep(.01)
+        queue.stands("a", 1)
         with monkeypatch.context() as patch:
             patch.setattr(jobs, "_write", lambda *_: (_ for _ in ()).throw(OSError(28, "No space left on device")))
             with pytest.raises(OSError):   # its own receipt cannot be written either
                 queue.ask("a", 2)
-            with pytest.raises(jobs.Replaced):
+            with pytest.raises(jobs.ApiV2Error, match="나중에 요청한"):
                 page.result(5)

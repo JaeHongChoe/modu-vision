@@ -300,7 +300,9 @@ def summarize(project, actor=None):
             with decision_records.connection(store.v2_dir(project)) as db:
                 last = db.execute("select body from mes.field_notices where key=? order by id desc limit 1",
                                   (config["key"],)).fetchone()
-                notice = json.loads(last[0]) if last else None
+                notice = field_evidence.notice_now(json.loads(last[0])) if last else None
+                if notice and notice.get("history"):   # an opening of an earlier version, beside the hold of this one
+                    notice = None
                 if facts.get("fieldReason") in field_evidence.MODEL_STOPS:
                     notice = field_evidence.stop_notice(db, designated, config["target"], facts["fieldReason"])
                 if notice and notice.get("type") == "field_pass_miss":

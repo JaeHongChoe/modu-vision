@@ -765,7 +765,9 @@ for (const open of [false, true])
         return under;
       });
     expect(await covered()).toEqual([]);
-    await expect(page.locator('.review .held-note').first()).toContainText('자동 합격 보류 중');
+    await expect(page.locator('.review .held-note').first()).toContainText(
+      '이번 버전은 자동 합격을 열지 않습니다.',
+    );
     await page.locator('.review').getByText('근거 보기').first().click({ trial: true });
     // 확정 단추는 안내가 있어도 첫 화면에 다 보인다.
     for (const name of ['합격으로 확정', '불합격으로 확정'])
@@ -986,7 +988,7 @@ test('없는 검사는 두 역할이 같은 문장과 목록으로 가는 단추
     await expect(page.getByRole('heading', { name: '검사 번호 run-no' })).toBeVisible();
     await expect(block).toContainText('이 검사를 찾을 수 없습니다. 검사 목록에서 다시 여십시오.');
     await expect(block.getByRole('button', { name: '다시 시도' })).toHaveCount(0);
-    await block.getByRole('link', { name: '검사 목록', exact: true }).click();
+    await page.locator('.page-head').getByRole('link', { name: '검사 목록', exact: true }).click();
     await expect(page).toHaveURL(/\/operate\/inspect$/);
   }
 });

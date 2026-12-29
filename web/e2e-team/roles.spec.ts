@@ -288,9 +288,9 @@ for (const [role, line] of [
       await person.unroute(models);
       if (role === 'owner') {
         await person.goto(`/p/${id}/settings`);
-        const card = person
-          .locator('details')
-          .filter({ has: person.locator('summary').filter({ hasText: line ? '라인 연동' : '통보 설정' }) });
+        const card = person.locator('details').filter({
+          has: person.locator('summary').filter({ hasText: line ? '라인 연동' : '통보 설정' }),
+        });
         await card.locator(':scope > summary').click();
         await expect(card.getByRole('table').first()).toBeVisible();
         await expect(card).not.toContainText('관리 화면에서');

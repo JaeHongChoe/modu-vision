@@ -446,6 +446,22 @@ def hold_for_release(gate):
                 additionalZeroMissDefectsNeeded=None)
 
 
+def notice_now(event):
+    """A stored notice of this ledger as it is told now, to the receiver outside and on 오늘. What an earlier version opened is
+    closed while this release opens no automatic pass: a notice that calls the gate open names that hold, and one about an
+    opening says beside it that it is history. No notice says how much evidence was still missing."""
+    from . import release_answers
+
+    gate = event.get("gate")
+    if release_answers.closed() and isinstance(gate, dict) and not gate.get("reviewAllNormal"):
+        before = event.get("previousGate")
+        event = dict(event, gate=hold_for_release(dict(gate, reason=None)),
+                     previousGate=hold_for_release(before) if isinstance(before, dict) else before)
+        if event.get("type") == "field_gate_opened":
+            event.update(history=True, message=release_gate.AUTOMATIC_PASS_MESSAGE)
+    return release_answers.public(event)
+
+
 def held_by_release_only(gate):
     """Is this gate (or the assignment made by it) held by the release lock and by nothing else?"""
     return gate.get("reason") == RELEASE_HOLD
@@ -1755,8 +1771,9 @@ def _announce(db, item, before, totals, *, missed, reviewed_at=None):
     if field_reviews.recounting(db):   # what opens or closes the gate then is the count that is not done: nothing passes
         opened = closed = False
     kinds = ["field_gate_opened"] if opened else []
-    if closed or (missed and (a["stream"] == "audit"
-                              or (a["config"].get("goodOnly") and (_model_passed(a) or passed_automatically(item)))
+    # A defect that left as good is told whatever the state of the rule: closed long before, or by the release itself.
+    if closed or (missed and (a["stream"] == "audit" or passed_automatically(item)
+                              or (a["config"].get("goodOnly") and _model_passed(a))
                               or a["config"].get("driftHeld") or item.get("driftReviewHeld")
                               or verdicts.capture_unproven(item))):
         kinds.append("field_pass_miss" if missed else "field_gate_closed")

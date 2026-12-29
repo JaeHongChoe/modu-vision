@@ -116,10 +116,11 @@ def before_training(state, model):
             f"학습 설정에서 ‘{_names()[FROZEN]}’를 선택해 학습해야 합니다.")
 
 
-def before_default(state):
+def before_default(state, single=False):
     """Both sentences for a start without options: ``passLineNotice`` for the training itself and
     ``comparisonPassLineNotice`` for the automatic comparison, whose further candidates are fine-tuned classifiers
-    even where the default is the frozen one. Nothing is said before two labels have photos: the kind is open then."""
+    even where the default is the frozen one. Nothing is said before two labels have photos: the kind is open then.
+    ``single``: nothing is compared here (``automatic_training.single_reason``), so none of them can be chosen."""
     from .training_options import search_choices
     from .verdict import project_normal_classes
     if len({p["label"] for p in state["photos"].values() if p.get("label")}) < 2:
@@ -127,7 +128,7 @@ def before_default(state):
     model = default_model(state)
     notice = before_training(state, model)
     out = dict(passLineNotice=notice)
-    if not notice and not without_line(model) and project_normal_classes(store.all_labels(state), state):
+    if not single and not notice and not without_line(model) and project_normal_classes(store.all_labels(state), state):
         kinds = dict.fromkeys(plan.model for plan in search_choices(dict(task="classification"), state))
         names = " 또는 ".join(f"‘{_names()[kind]}’" for kind in kinds if without_line(kind))
         out["comparisonPassLineNotice"] = (

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { evalCharts } from '../messages.evalcharts';
-import type { ThresholdPreview } from '../api/evaluationCharts';
+import type { OutcomeCounts, SweepPoint, ThresholdPreview } from '../api/evaluationCharts';
 import {
   binOf,
   canFoldPreview,
@@ -44,7 +44,7 @@ it('놓친 불량 사진에서 기준 근처의 점수를 0%나 100%로 반올�
 });
 
 it('시험에서 놓칠 불량과 재검, 미측정을 구분하고 검증의 수로 대체하지 않는다', () => {
-  const test = {
+  const counts = {
     total: 12,
     defects: 6,
     missed: 1,
@@ -54,15 +54,18 @@ it('시험에서 놓칠 불량과 재검, 미측정을 구분하고 검증의 �
     reviewGood: 2,
     reviewDefect: 3,
   };
+  const at = (test: OutcomeCounts | null) => ({ test }) as SweepPoint;
+  const test = at(counts);
   expect(evalCharts.testImpact(test)).toContain(
     '시험 사진 12장 · 불량 6장 중 1장이 합격 후보입니다.',
   );
   expect(evalCharts.testImpact(test)).toContain('재검 5장 · 과검출 2장');
-  expect(evalCharts.testImpact(test)).toContain('불량이 통과할 수 있습니다.');
-  expect(evalCharts.testImpact({ ...test, missed: 0 }, test)).toContain(
+  expect(evalCharts.testImpact(test, undefined, true)).toContain('불량이 통과할 수 있습니다.');
+  expect(evalCharts.testImpact(test)).toContain('합격 후보는 사람이 확인합니다.');
+  expect(evalCharts.testImpact(at({ ...counts, missed: 0 }), test)).toContain(
     '저장된 판정 기준에서는 1장',
   );
-  for (const sample of [null, undefined, { ...test, defects: 0 }]) {
+  for (const sample of [at(null), undefined, at({ ...counts, defects: 0 })]) {
     expect(evalCharts.testImpact(sample)).toContain('미측정');
     expect(evalCharts.testImpact(sample)).not.toContain('0장이 합격');
   }

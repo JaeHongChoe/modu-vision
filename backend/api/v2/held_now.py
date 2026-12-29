@@ -198,6 +198,19 @@ class Held:
                                  (*record_recovery.keys(run), json.dumps([f"{run}-{pid}" for pid in named])), few=True)
         return len(named) + db.execute(f"select count(id) from ({query})", args).fetchone()[0]
 
+    def deleted_run(self, run, entry):
+        """The summary that was stored when an inspection was deleted (``entry``: of ``archivedInspections``). A deletion before
+        this release counted what the model alone had passed as passed; the records of the photos stay, so those are counted as
+        waiting here. A deletion under this release has done so itself and says it (``passesHeld``)."""
+        summary = entry["summary"]
+        passes = (summary.get("counts") or {}).get("OK")
+        if not (passes and self.release and self.ready) or entry.get("passesHeld") == self.release or summary.get("mode") == "sorting":
+            return summary
+        with opened(self.project) as db:
+            number = min(passes, self.number(run, db))
+        counts = {**summary["counts"], "OK": passes - number, "REVIEW": summary["counts"].get("REVIEW", 0) + number}
+        return dict(summary, counts={key: n for key, n in counts.items() if n}, reviewCount=summary["reviewCount"] + number)
+
     @cached_property
     def _runs(self):
         found = defaultdict(dict)
@@ -240,15 +253,28 @@ class _Watch:
     def keys(self, db):
         """``{basis: reason}`` of the rows of ``trend_waiting`` that it holds. One record says for all of a basis what was read
         when its photo came in: the index leads from one basis to the next, whatever the number of the records."""
-        found, last = {}, ""
-        while row := db.execute(f"""select basis from mes.trend_waiting where kind={waiting_records.PASSED} and basis>?
-                                    order by basis limit 1""", (last,)).fetchone():
-            last, = row
-            example = db.execute(f"""select {waiting_records.ARRIVAL} from mes.trend_waiting w cross join mes.decisions d on d.id=w.id
-                                     where w.basis=? and {MODEL} limit 1""", (last,)).fetchone()
-            if example and (reason := self.reason(*waiting_records.arrived(example[0]))):
-                found[last] = reason
+        found = {}
+        for basis, example in _bases(db):
+            if reason := self.reason(*waiting_records.arrived(example)):
+                found[basis] = reason
         return found
+
+
+def _bases(db):
+    """``(basis, what was read when the photo came in)`` of the model's passes, one example for all that came in alike."""
+    last = ""
+    while row := db.execute(f"""select basis from mes.trend_waiting where kind={waiting_records.PASSED} and basis>?
+                                order by basis limit 1""", (last,)).fetchone():
+        last, = row
+        example = db.execute(f"""select {waiting_records.ARRIVAL} from mes.trend_waiting w cross join mes.decisions d on d.id=w.id
+                                 where w.basis=? and {MODEL} limit 1""", (last,)).fetchone()
+        if example:
+            yield last, example[0]
+
+
+def bases(db, model):
+    """The ``basis`` of every row of ``trend_waiting`` that is a pass of this model."""
+    return [basis for basis, example in _bases(db) if waiting_records.arrived(example)[0] == model]
 
 
 def name_words(db, project, jid, items, blind, *, ledger=None):
@@ -328,7 +354,9 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
         return
     alone = sorted(identifier for identifier in held.rejected if identifier not in among and identifier not in without)
     if grouped:
-        runs = {}
+        runs, rejected = {}, defaultdict(list)
+        for identifier in among:
+            rejected[identifier.rpartition("-")[0]].append(identifier)
         with opened(project) as db:
             # From one inspection to the next: sorting all the rows by their inspection would take most of the time.
             after = ""
@@ -346,7 +374,10 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
                     number, = db.execute(f"select count(*) from ({query})", given).fetchone()
                 if number:
                     order = "w.at,w.id" if held.release else "w.id"
-                    runs[run] = [*db.execute(f"{query} order by {order} limit 1", given).fetchone(), number]
+                    # A picture somebody rejected elsewhere stands for the others: what was said of it is never covered.
+                    shown, reason = db.execute(f"{query} order by w.id in (select value from json_each(?)) desc,{order} limit 1",
+                                               (*given, json.dumps(rejected[run]))).fetchone()
+                    runs[run] = [shown, held.first(shown, reason), number]
         tops = Counter()
         for identifier in alone:
             run, _, pid = identifier.rpartition("-")

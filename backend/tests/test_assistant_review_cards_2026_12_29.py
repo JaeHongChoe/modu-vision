@@ -51,7 +51,8 @@ def asked(session):  # noqa: F811
     pid, base, _ = goodbad(app.state.core, client, "질문")
     client.post(base + "/imports", files=[("files", ("a.png", png(), "image/png"))]).raise_for_status()
     photo, = client.get(base + "/photos").json()["items"]
-    assign(app, client, base)
+    user = assign(app, client, base)
+    client.put(base + "/access/assignment", json=dict(userId=user["id"], role="labeller")).raise_for_status()
     with member(client) as peer:
         peer.post(base + "/review/flag", json=dict(photoId=photo["id"], reason=QUESTION)).raise_for_status()
     item, = [row["id"] for row in client.get(base + "/review").json()["items"] if row["kind"] == "expert"]

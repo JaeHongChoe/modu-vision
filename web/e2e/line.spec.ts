@@ -159,7 +159,7 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await expect(stopped.getByRole('cell', { name: '합격', exact: true })).toHaveCount(0);
   const why = '검사 영역이 바뀐 뒤 운영 모델을 다시 평가하지 않아 자동 합격을 보류했습니다.';
   const once = async (place: Locator) => {
-    for (const said of ['당시 판정 합격', why])
+    for (const said of ['당시 판정: 합격', why])
       expect((await place.innerText()).split(said)).toHaveLength(2);
   };
   await expect(stopped).toContainText(why);

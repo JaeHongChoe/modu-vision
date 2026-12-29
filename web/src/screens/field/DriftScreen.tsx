@@ -55,10 +55,7 @@ export function DriftScreen({ id }: { id: string }) {
   const service = useApi().field!;
   const canManage = useProjectManager(id);
   const [period, setPeriod] = useState<Period>('7');
-  // 현장에서 배운 것은 작업하는 역할만 연다. 보기 전용·검사자는 운영 현황으로 돌아간다.
   const project = useProject(id).data;
-  const actions = project?.access?.actions;
-  const operate = !actions || actions.includes('operate');
   const calendar = useOperationDay(id);
   const q = useQuery({
     queryKey: ['drift', id, 30],
@@ -79,14 +76,7 @@ export function DriftScreen({ id }: { id: string }) {
       q.error.code,
     );
   const head = (
-    <PageHead
-      back={
-        operate
-          ? { to: `/p/${id}/operate/model/field`, label: M.back }
-          : { to: `/p/${id}/operate`, label: M.backResult }
-      }
-      title={M.title}
-    >
+    <PageHead back={{ to: `/p/${id}/operate`, label: M.back }} title={M.title}>
       <p className="lead">
         {M.lead(q.data?.since ? dayText(q.data.since, { month: 'long', day: 'numeric' }) : null)}{' '}
         <Link className="link" to={`/p/${id}/operate/trends`}>

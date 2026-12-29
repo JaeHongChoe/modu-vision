@@ -19,6 +19,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
+from backend import release_gate
 from backend.api.v2 import stored_values
 
 from . import own_page
@@ -586,6 +587,9 @@ def decision_preview(core, user, name, target):
     from backend.api.v2 import access, decision_records, inspection, line_inference, pass_releases, pass_stops, read_form, review_claims, store
     from backend.api.v2.errors import ApiV2Error
 
+    if name == "confirm_line" and not release_gate.line():
+        # The route refuses it as well. A card would ask a person for a decision that nothing can store.
+        raise HTTPException(403, release_gate.LINE_MESSAGE)
     request = Request({"type": "http", "app": core, "state": {"team_actor": user}})
     project = core.state.context_registry.local_project(target["project_id"], request)
     _require(store.is_v2_project(Path(project["project_dir"])))

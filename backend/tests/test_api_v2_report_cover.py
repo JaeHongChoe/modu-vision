@@ -5,6 +5,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 import re
+from types import SimpleNamespace
 import uuid
 import zipfile
 from zoneinfo import ZoneInfo
@@ -129,6 +130,7 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
     # The arithmetic of the page. Which passes may still leave is asked in test_one_verdict_at_every_exit.py; the
     # records written here by hand name a model the project does not have.
     monkeypatch.setattr(inspection, "handout_stops", lambda *_: {})
+    nothing_held = SimpleNamespace(of=lambda _: {})
     api, project, prefix = context(server)
     run_id, model_id = uuid.uuid4().hex, uuid.uuid4().hex
     root = inspection.home(project) / run_id
@@ -166,11 +168,12 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
     text = re.sub(r"(<[^>]+>\s*)+", "|", html)
     assert "|처음 재검|2|확인 대기|1|" in text and "현재 재검" not in text
     # The live count is kept in SQL beside the settle paths; it must stay the report's 확인 대기.
-    assert inspection.status(root, project=project)["reviewCount"] == 1
+    assert inspection.status(root, project=project, held_passes=nothing_held)["reviewCount"] == 1
     with inspection.connection(root) as db:
         db.execute("update photos set result=? where id=4", (json.dumps(dict(verdict="NG")),))
         db.commit()
-    assert inspection.status(root, project=project, detail=True)["uncheckedRejects"] == dict(first=4, count=1)
+    counted = inspection.status(root, project=project, detail=True, held_passes=nothing_held)
+    assert counted["uncheckedRejects"] == dict(first=4, count=1)
     assert "미처리 1장" not in page
     assert f"번호 {model_id[:6]}" in page and f"번호 {model_id[:6]}" in sheets
     assert "None" not in page

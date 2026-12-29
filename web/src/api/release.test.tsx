@@ -90,7 +90,9 @@ describe('이번 버전이 제공하는 것을 묻는 한 곳', () => {
     expect(draw(state, <Probe />)).toBe(`<i>${closed.replaceAll('"', '&quot;')}</i>`);
     const html = draw(state, pages);
     expect(html).toContain(release.automaticPass);
-    expect(html).not.toMatch(/더 확인하고|남은 조건|예상 시점|허용 후|이후 버전|열립니다|96개|97개/);
+    expect(html).not.toMatch(
+      /더 확인하고|남은 조건|예상 시점|허용 후|이후 버전|열립니다|96개|97개/,
+    );
   });
 
   it('두 값이 열린 서버에서는 같은 자료로 남은 수를 말한다', () => {

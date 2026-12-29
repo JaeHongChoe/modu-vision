@@ -2,7 +2,7 @@
  * 결과 확인의 평가 그래프: 점수 분포, 판정 기준 미리 보기, 누르는 혼동 행렬.
  * 용어는 messages.ts 머리말의 용어집을 따른다 (놓친 불량 / 과검출 / 재검 / 합격 / 불합격 / 확신도 / 검증 사진).
  */
-import type { OutcomeCounts, SweepPoint } from './api/evaluationCharts';
+import type { SweepPoint } from './api/evaluationCharts';
 import { shareText } from './domain/resultDecision';
 import type { Outcome, SaveBlock } from './domain/thresholdPreview';
 import { scorePercentText } from './domain/thresholdText';
@@ -141,9 +141,7 @@ export const evalCharts = {
     if (!defects) return `${basis}에 불량이 없어 놓친 불량은 미측정입니다.`;
     const earlier = previous?.test?.missed ?? previous?.testPassCandidateDefects;
     const before =
-      earlier != null && earlier !== missed
-        ? ` (저장된 판정 기준에서는 ${num(earlier)}장)`
-        : '';
+      earlier != null && earlier !== missed ? ` (저장된 판정 기준에서는 ${num(earlier)}장)` : '';
     const impact = `불량 ${num(defects)}장 중 ${num(missed)}장이 합격 후보입니다${before}.`;
     return (
       `${basis} · ${impact}` +
@@ -205,8 +203,7 @@ export const evalCharts = {
   saving: '저장 중…',
   reset: '자동 판정 기준으로 되돌리기',
   resetLooser: '자동 판정 기준은 저장된 판정 기준보다 합격이 쉬워 이 화면에서 적용할 수 없습니다.',
-  saved:
-    '판정 기준을 저장했습니다. 새 기준의 저장 평가와 현장 근거를 결과 확인에서 확인하십시오.',
+  saved: '판정 기준을 저장했습니다. 새 기준의 저장 평가와 현장 근거를 결과 확인에서 확인하십시오.',
   savedBeforeWarning: '판정 기준을 저장했습니다.',
   resetDone: '자동 판정 기준으로 되돌렸습니다.',
   saveFailed: '판정 기준을 저장하지 못했습니다.',

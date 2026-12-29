@@ -418,6 +418,67 @@ def designated_uncompared(project, state, model_id):
     return trained_with_field_photos(project, store.job_entry(project, model_id))
 
 
+ONE_BY_ONE = 100   # so many passes at most are asked about each by itself
+
+
+def _persons_passes(project, state, db, stops, rows):
+    """``{record: does it read pass now}`` of the passes that people gave to inspected photos (``rows``: the records), as
+    ``_reads`` says it of one. What was said elsewhere is asked for all at once (``held_now``), and each inspection is opened
+    once for all of its photos. A record that is not in the answer has to be asked by itself: the model gave the pass, it
+    came from the line, or its picture is not indexed."""
+    from . import held_now, photo_history
+
+    found, runs = {}, {}
+    if stops.unread:
+        return found
+    outside = held_now.read(project, state, ledger=db)
+    deleted = inspection.deleted_run_ids(state)
+    keys = [(key[1], int(key[2])) for key in map(record_recovery.KEY.fullmatch, rows) if key]
+    indexed = {f"{run}-{pid}" for run, pid in db.execute(
+        """select p.run,p.pid from json_each(?) asked cross join mes.photo_decisions p
+           on p.run=json_extract(asked.value,'$[0]') and p.pid=json_extract(asked.value,'$[1]')
+           where p.pixels is not null and p.decision='OK' and p.trial=0 and p.sorting=0""", (json.dumps(keys),))}
+    for did, row in rows.items():
+        key = record_recovery.KEY.fullmatch(did)
+        if (row is None or did not in indexed or not key or row.get("source") not in ("run", "watch") or row.get("humanVerdict") != "OK"
+                or row.get("runId") not in (None, key[1]) or row.get("sorting") or row.get("trial")
+                or row.get("decisionSourceRun") or row.get("carriedDecision")):
+            continue
+        try:
+            found[did] = (row.get("verdict") == inspection.LABEL["OK"] and not stored_values.marks(stored_values.record(row))
+                          and decision_records.pass_held(row, state) is None
+                          and (row.get("fieldAssignment") is None or field_evidence.complete(row["fieldAssignment"]))
+                          and did not in outside.persons and (not outside.unlinked or did == outside.exempt))
+        except decision_records.ODD:
+            continue   # asked by itself, which names it in the log
+        if found[did] and key[1] not in deleted:
+            runs.setdefault(key[1], {})[int(key[2])] = did
+    with stops.originals():
+        for run, photos in runs.items():
+            for pid in _not_shown(stops, run, list(photos), photo_history):
+                found[photos[pid]] = False
+    return found
+
+
+def _not_shown(stops, run, pids, photo_history):
+    """The photos of one inspection whose pass its file does not bear out: the file or an action in the history cannot be read,
+    the ledger does not follow it, or the stored result is none."""
+    def ask():
+        if stops.inspection(run):
+            return pids
+        db, spec, _ = stops._original(run, pids[0])
+        if db is None:
+            return pids
+        there = {pid: result for pid, result in db.execute(
+            "select id,result from photos where id in (select value from json_each(?))", (json.dumps(pids),))}
+        recipe, unread = stops._originals[run][1], photo_history.unreadable(db, pids)
+        return [pid for pid in pids if pid in unread or there.get(pid) is None or stored_values.marks(recipe(pid))
+                or stored_values.marks(stored_values.photo(json.loads(there[pid])))]
+
+    answer = stops._asked(ask)
+    return pids if isinstance(answer, str) else answer
+
+
 def out_of_force(project, state, only=None):
     """The candidates (their digests, among ``only``) whose proposed good rests on a pass that is none now: it waits for its
     second person, a person or the project holds it, or its record cannot be read (R274). It was asked when the photo was sent
@@ -435,9 +496,14 @@ def out_of_force(project, state, only=None):
                                     (json.dumps([event["decisionId"] for event in asked.values()]),)):
             read[did] = record_recovery.readable(body)
         stops, modes = pass_stops.Stops(project, state, db), {}
+        together = _persons_passes(project, state, db, stops, read) if len(asked) > ONE_BY_ONE else {}
         with stops.originals():
             for digest, event in asked.items():
                 if (row := read.get(event["decisionId"])) is None:
+                    continue
+                if event["decisionId"] in together:
+                    if together[event["decisionId"]]:
+                        held.discard(digest)
                     continue
                 decision_records.restore_sorting(row, store.v2_dir(project), modes)
                 try:

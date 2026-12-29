@@ -749,7 +749,7 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
   const changes = verdictChanges(d.overrideHistory);
   const first = changes === 0 && editors.length === 1 ? editors[0] : undefined;
   const said = changes ? L.decisions.changedTimes(changes) : L.decisions.confirmedBy(first);
-  // 한 줄에 다 들어가지 않는 이유는 상세와 이 칸의 title에 온전히 있다.
+  // 두 줄에 다 들어가지 않는 이유는 상세와 이 칸의 title에 온전히 있다.
   const why = [
     d.recordedVerdict && I.recordedVerdict(verdictLabel(d.recordedVerdict)),
     d.secondCheck && secondCheckText(d.secondCheck, d.secondOpinionBasis),
@@ -771,7 +771,7 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
         <RecordBadge verdict={d.verdict} trial={Boolean(d.trial)} />
       </td>
       <td className="small" title={why}>
-        {why}
+        <div className="decision-why">{why}</div>
       </td>
       <td className="small" title={editors.join(', ') || undefined}>
         <LinkButton

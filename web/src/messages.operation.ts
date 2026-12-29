@@ -766,12 +766,10 @@ export const overview = {
       `현재 ${reject ? '불합격' : '판정'} 기준 ${threshold}.`,
     ruleScope:
       '이 기준은 현재 검사 조건의 저장 평가에 적용합니다. 판정 기준이나 검사 영역을 바꾸면 평가를 다시 확인해야 합니다.',
-    beforeRaise:
-      '자동 합격을 보류하는 동안에는 높인 최소 불량 사진 수를 다시 낮출 수 없습니다.',
+    beforeRaise: '자동 합격을 보류하는 동안에는 높인 최소 불량 사진 수를 다시 낮출 수 없습니다.',
     noLowering:
       '지금은 최소 불량 사진 수를 낮출 수 없습니다. 자동 합격을 보류한 사유를 확인하십시오.',
-    unavailable:
-      '자동 합격 예외는 허용하지 않습니다. 합격 후보는 사람이 확인합니다.',
+    unavailable: '자동 합격 예외는 허용하지 않습니다. 합격 후보는 사람이 확인합니다.',
     confirmModel: (project: string, number: string) => `${project} · 운영 모델 번호 ${number}`,
     confirmMinimum: (count: number) => `최소 불량 사진 수 ${num(count)}장`,
     unknownField: '현장에서 확인한 불량과 놓친 불량은 미측정입니다.',
@@ -779,8 +777,7 @@ export const overview = {
     revisionUnavailable:
       '기준의 변경 여부를 확인할 수 없습니다. 다시 확인해도 같으면 서버 관리자에게 업데이트 여부를 문의하십시오.',
     digits: '소수점과 기호를 빼고 숫자만 입력하십시오.',
-    belowFloor:
-      '최소 불량 사진 수는 30장보다 적게 정할 수 없습니다. 30장 이상으로 입력하십시오.',
+    belowFloor: '최소 불량 사진 수는 30장보다 적게 정할 수 없습니다. 30장 이상으로 입력하십시오.',
     tooMany: '정확히 저장할 수 있는 장수를 넘었습니다. 더 작은 수를 입력하십시오.',
     noChange: '장수가 현재 기준과 같습니다.',
     oldMinimum:

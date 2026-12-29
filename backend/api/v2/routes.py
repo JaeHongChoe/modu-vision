@@ -2416,11 +2416,12 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
         "classification", "anomaly", "detection", "segmentation") else {}
     from . import duplicate_labels
     init = initialization(project["task"])
+    single = automatic_training.single_reason(request, project, state)
     return dict(durations.estimate(request, project_id, basis, lambda: _duration_device(request, project)), **init,
                 trainingDevice=device, fromNothing=scratch, **model_use.evaluation_plan(project, state),
-                singleReason=automatic_training.single_reason(request, project, state), **checks, designationBlocker=_designation_blocker(project["task"]),
+                singleReason=single, **checks, designationBlocker=_designation_blocker(project["task"]),
                 largePhotos=_large_photos(project, state),
-                **(pass_line.before_default(state) if project["task"] == "classification"
+                **(pass_line.before_default(state, bool(single)) if project["task"] == "classification"
                    and _training_profile(request) not in ("legacy", "smoke") else {}),
                 conflictingDuplicates=duplicate_labels.conflicts(project, state))
 

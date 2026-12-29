@@ -5,7 +5,7 @@ A report says who decided what, and cannot be taken back after it was handed out
 decided first. Asked when a report is ordered, ordered again, looked up and handed out, and once more when it is issued."""
 import json
 
-from . import access, decision_records, held_now, inspection, record_recovery, stored_values, store
+from . import access, decision_records, held_now, inspection, record_recovery, stored_values, store, waiting_records
 from .errors import ApiV2Error
 
 OPEN = "report_photos_open"
@@ -29,44 +29,60 @@ def require_no_open_photo(request, project, kind, target):
 
 
 def _content(state, kind, target):
-    """``(condition, arguments)`` of the records that are in the report. A sheet counts what its model had judged until then."""
-    if kind == "inspection":
-        return "d.id>=? and d.id<?", record_recovery.keys(target)
-    if kind == "model":
-        return "json_extract(d.sound,'$.modelId')=?", (target,)
-    entry = next((entry for entry in state.get("evaluationSheets") or [] if entry["id"] == target), None)
-    return entry and ("json_extract(d.sound,'$.modelId')=? and substr(d.at,1,19)<=?", (entry["modelId"], entry["createdAt"][:19]))
+    """``(model, until)`` of the records that are in the report; of an inspection, nothing more is needed. A sheet counts what
+    its model had judged until then."""
+    if kind == "evaluation":
+        entry = next((entry for entry in state.get("evaluationSheets") or [] if entry["id"] == target), None)
+        return entry and (entry["modelId"], entry["createdAt"][:19])
+    return (target, None) if kind == "model" else (None, None)
 
 
-def _any_open(db, project, state, reader, kind, target, where, args):
+def _any_open(db, project, state, reader, kind, target, model, until):
     deleted, directory, modes = inspection.deleted_run_ids(state), store.v2_dir(project), {}
-    records = "(select id,at,body,case when json_valid(body) then body end as sound from mes.decisions)"
-    # A record that cannot be read may be any photo of the model; that of an inspection names it.
-    if db.execute(f"select 1 from {records} d where d.sound is null and {where if kind == 'inspection' else '1'} limit 1",
-                  args if kind == "inspection" else ()).fetchone():
+    ready = waiting_records.ready(db)
+    if kind == "inspection":
+        among, args = "d.id>=? and d.id<?", record_recovery.keys(target)
+        unread = db.execute(f"select 1 from mes.decisions d where {among} and not coalesce(json_valid(body),0) limit 1", args).fetchone()
+        rows = db.execute(f"select id,at,body from mes.decisions d where {among}", args)
+    else:
+        unread = waiting_records.unread(db)   # a record that cannot be read may be any photo of the model
+        if ready:
+            # One small row stands for each record that can wait, so the ledger is not read for this.
+            db.execute("drop table if exists temp.candidates")
+            waiting_records.photo_candidates(db, state, ())
+            db.execute(f"insert or ignore into temp.candidates select id from mes.trend_waiting where kind={waiting_records.LINE}")
+            rows = db.execute("select d.id,d.at,d.body from temp.candidates c cross join mes.decisions d on d.id=c.id")
+        else:
+            rows = db.execute("select id,at,body from mes.decisions")
+    if unread:
         raise ApiV2Error(403, "decision_unreadable", UNREADABLE)
 
-    def there(identifier):
+    def inside(identifier, at, of):
         """Nobody is asked about a photo of an inspection that was deleted."""
-        return identifier.rpartition("-")[0] not in deleted
+        return (identifier.rpartition("-")[0] not in deleted and (kind == "inspection" or of == model)
+                and (until is None or (at or "")[:19] <= until))
 
-    for identifier, raw in db.execute(f"""select d.id,d.sound from {records} d where {where}
-            and (json_extract(d.sound,'$.humanVerdict') is not null or json_extract(d.sound,'$.verdict') in ('재검','REVIEW')
-                 or json_extract(d.sound,'$.lineSecondCheck.state')='pending')""", args):
-        if not there(identifier):
+    # What the model passed and a person is asked about now. While the index is not complete each record says it itself.
+    held = held_now.read(project, state, ledger=db)
+    for identifier, at, body in rows:
+        if (row := record_recovery.readable(body)) is None:
+            raise ApiV2Error(403, "decision_unreadable", UNREADABLE)
+        if not inside(identifier, at, row.get("modelId")):
             continue
-        row = json.loads(raw)
         decision_records.restore_sorting(row, directory, modes)
         if row.get("sorting"):
             continue
         if (not row.get("humanVerdict") and stored_values.record(row)["verdict"] in ("재검", "REVIEW")
-                or decision_records.hidden_review(row, state, reader)):
+                or decision_records.hidden_review(row, state, reader) or not ready and held.record(row)):
             return True
-    # What the model passed and a person is asked about now.
-    held = held_now.read(project, state, ledger=db)
     if kind == "inspection":
         return any(hold.people is None for hold in held.of(target, ledger=db).values())
-    query, given = held.model()
-    return any(there(identifier) for identifier, in db.execute(
-        f"""select d.id from (select id from ({query}) union select value from json_each(?)) h
-            cross join {records} d on d.id=h.id where {where}""", (*given, json.dumps(list(held.rejected)), *args)))
+    for identifier in held.rejected:
+        row = db.execute("select at,body from mes.decisions where id=?", (identifier,)).fetchone()
+        if row and inside(identifier, row[0], (record_recovery.readable(row[1]) or {}).get("modelId")):
+            return True
+    if not held.together:
+        return False
+    query, given = held.model("w.basis in (select value from json_each(?)) and (? is null or substr(w.at,1,19)<=?)",
+                              (json.dumps(held_now.bases(db, model)), until, until))
+    return any(identifier.rpartition("-")[0] not in deleted for identifier, _ in db.execute(query, given))

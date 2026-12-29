@@ -801,6 +801,8 @@ export type ComparedModel = {
   defects?: number | null;
   goods?: number | null;
   rejectedGoods?: number | null;
+  modelReview?: number | null;
+  heldPasses?: number | null;
   locationHits?: number | null;
   photos?: Array<ComparedPhotoResult> | null;
   timing?: ModelTiming | null;
@@ -1448,6 +1450,7 @@ export type DriftDay = {
   };
   sortingCount?: number;
   sortedByPerson?: number;
+  unreadableRecords?: number;
   reviewRate: number | null;
   reviewJudged?: boolean;
   reviewed: number;

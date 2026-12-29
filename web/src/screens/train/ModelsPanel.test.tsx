@@ -166,4 +166,15 @@ it('숫자 칸은 기록이 있는 것만 둔다: 종류 분류는 오분류, �
     ['놓친 불량', '과검출', '재검'],
     ['0 / 12장', '4 / 12장', '미측정'],
   ]);
+  // 서버의 판단이 같은 평가를 말하면 과검출과 재검은 그 수다. 보류한 합격 후보는 재검에 넣지 않는다.
+  const use = { missed: 0, good: 8, defects: 4, review: 2, cells: { goodRejected: 1 } };
+  expect(
+    heads({
+      modelUse: use as unknown as ModelListItem['modelUse'],
+      metrics: { val: null, test: { total: 12, missed: 0, review: 9 } },
+    }),
+  ).toEqual([
+    ['놓친 불량', '과검출', '재검'],
+    ['0 / 4장', '1 / 8장', '2 / 12장'],
+  ]);
 });

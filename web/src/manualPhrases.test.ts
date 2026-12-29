@@ -85,6 +85,7 @@ const FROM_SERVER: Record<string, string> = {
   '변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중이어서 자동 합격을 보류합니다':
     'backend/api/v2/decision_reasons.py',
   '데이터 디스크의 여유 공간이 부족합니다.': 'backend/api/v2/lifecycle.py',
+  '아직 판정하지 않은 사진이 있어 보고서를 만들 수 없습니다.': 'backend/api/v2/report_access.py',
   '저장된 평가를 읽지 못해 놓친 불량을 확인하지 못했습니다': 'backend/api/v2/missed_evidence.py',
   '<프로젝트 ID> 일치 · 사진 N · 이름표 M · 모델 K · 판정 P · 모델 해시 H개':
     'backend/team_restore.py',
@@ -118,7 +119,6 @@ const FROM_SERVER: Record<string, string> = {
   '이 프로젝트의 검사 기록과 판정을 대조하지 못했습니다.': 'backend/api/v2/carried.py',
   '판정 기록이 사용 중이라 저장하지 못했습니다. 잠시 뒤 다시 시도하십시오.':
     'backend/api/v2/inspection.py',
-  '업그레이드 시 라인 합격 확인 예정': 'backend/team_upgrade_precheck.py',
   '업그레이드 시 이어받은 판정 재검 예정': 'backend/team_upgrade_precheck.py',
   '업그레이드 시 라인 합격 두 사람 확인 안내 예정': 'backend/team_upgrade_precheck.py',
   '한 사람이 합격으로 판정했습니다. 두 사람 확인 대상이어서 다른 사람이 확인할 때까지 재검으로 둡니다.':

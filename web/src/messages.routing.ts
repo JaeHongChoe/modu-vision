@@ -38,7 +38,8 @@ export const routingReasons: Record<string, string> = {
     '표본 집계를 판정 기록과 대조하고 있습니다. 합격 후보는 재검으로 보냅니다.',
   stored_evaluation_required:
     '저장 평가가 자동 합격 기준을 충족하지 않아 합격 후보도 사람이 확인합니다.',
-  drift_hold: '변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인해야 합니다. 합격 후보는 사람이 확인합니다.',
+  drift_hold:
+    '변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인해야 합니다. 합격 후보는 사람이 확인합니다.',
   drift_no_reference:
     '운영 모델에 비교 기준이 없어 최근 사진이 달라졌는지 알 수 없습니다. 합격 후보는 사람이 확인합니다.',
   drift_calculation_failed:
@@ -50,8 +51,7 @@ export const routingReasons: Record<string, string> = {
   pass_candidate_held: `모델은 합격으로 보았습니다. ${release.automaticPass}`,
   automatic_pass_not_offered: release.automaticPass,
   line_not_offered: release.line,
-  inherited_review:
-    '같은 사진이 이전 검사에서 확인 대상으로 정해져 사람이 확인합니다.',
+  inherited_review: '같은 사진이 이전 검사에서 확인 대상으로 정해져 사람이 확인합니다.',
   reject_sample:
     '모델이 불합격으로 본 사진 중 무작위로 고른 확인 표본입니다. 판정이 맞는지 확인하십시오.',
   audit_sample: '무작위로 고른 확인 표본입니다. 판정이 맞는지 확인하십시오.',

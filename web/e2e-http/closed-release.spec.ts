@@ -64,7 +64,9 @@ for (const [width, height] of [
       // 운영 모델이 있는 현황은 operation-reentry.spec.ts가 같은 서버에서 본다.
       await expect(page.getByText('학습을 마친 모델이 없습니다')).toBeVisible();
       await expect(page.getByText(SENTENCE)).toHaveCount(0);
-      await expect(page.locator('a[href*="line-response"], a[href*="line-key-title"]')).toHaveCount(0);
+      await expect(page.locator('a[href*="line-response"], a[href*="line-key-title"]')).toHaveCount(
+        0,
+      );
       await shot(page, 'overview');
     });
 

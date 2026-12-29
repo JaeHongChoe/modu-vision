@@ -13,6 +13,7 @@ import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
 import { friendlyMessage } from '../api/errors';
 import { record } from '../messages.record';
+import { release } from '../messages.release';
 import { type ActionProblem, spaceWarning } from '../api/storageWarning';
 import { ActionMessage } from '../screens/StorageReadNotice';
 import { assistant as M } from '../messages';
@@ -790,6 +791,10 @@ function Approval({
   // 안내는 단추 아래에 두고 다음 누름에도 지우지 않는다. 누르는 동안 단추가 움직이면 그 누름을 잃는다.
   const [tooEarly, setTooEarly] = useState(false);
   if (!picture && guard.early && !tooEarly) setTooEarly(true);
+  // 같은 자리의 누름을 받지 않았다는 안내도 다음 누름을 받을 때까지 둔다. 누르는 순간에 지우면 카드가 줄어 단추가 포인터
+  // 아래에서 벗어나고, 포인터를 옮겨 다시 누른 승인이나 거절이 사라진다.
+  const [samePlace, setSamePlace] = useState(guard.refused);
+  if (guard.refused && samePlace !== guard.refused) setSamePlace(guard.refused);
   const canApprove =
     !checkingDecision &&
     !props.unavailable &&
@@ -800,6 +805,7 @@ function Approval({
   const decide = async (approve: boolean, visibleMs?: number) => {
     if (!pending || busy || checking || checkingDecision || (approve && !canApprove)) return;
     acted(approvalAct(item, approve));
+    setSamePlace(null);
     setBusy(true);
     setFailed(await props.onDecide(item.requestId, approve, visibleMs));
     setBusy(false);
@@ -952,12 +958,12 @@ function Approval({
               {M.approval.approve}
             </Button>
           </div>
-          {guard.refused && (
+          {samePlace && (
             <p className="tl-note" role="status">
-              <PlaceNote by={guard.refused} approval />
+              <PlaceNote by={samePlace} approval />
             </p>
           )}
-          {tooEarly && !guard.refused && (
+          {tooEarly && !samePlace && (
             <p className="tl-note" role="status">
               {L.approvalTooEarly}
             </p>
@@ -1209,7 +1215,9 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
       ? L.cannotCreate
       : last?.code === 'assistant_admin_required'
         ? L.adminRequired
-        : undefined);
+        : last?.code === 'line_not_offered'
+          ? release.line
+          : undefined);
   const body =
     (key === 'cancelled' && cancelledAdvice(timeline)) ||
     told ||
