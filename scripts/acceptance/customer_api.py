@@ -166,6 +166,7 @@ def sorting():
 def work(again=False):
     if again:
         base = (root / "base").read_text()
+        set_aside_unlisted_pass(base)
     else:
         project = api.project("goodbad")
         base = "/projects/" + project
@@ -511,18 +512,6 @@ def snapshot(name, save):
                     if attempts and attempts[0].get("type") == "certificate_ending" and attempts[1:] == left["attempts"]:
                         result("certificate expiry notification followed by unchanged delivery history")
                         right = dict(right, attempts=attempts[1:])
-                if step == "compare" and group == PROJECT:
-                    for a, b in zip(left.get("inputChanges", []), right.get("inputChanges", [])):
-                        if a["count"] != b["count"]:
-                            import sqlite3
-                            catalog = next(Path(os.environ["MV_DATA"]).glob(f"projects/*-{left['id']}/v2/catalog.sqlite"))
-                            manifest_path = catalog.parent / "manifests" / b["manifestDigest"] / "manifest.json"
-                            frozen = json.loads(manifest_path.read_bytes())["state"]["photos"]
-                            with sqlite3.connect(catalog.as_uri() + "?mode=ro", uri=True) as db:
-                                current = {k: json.loads(v) for k, v in db.execute("select id,body from photos")}
-                            for edited in (a["edited"], b["edited"]):
-                                result("input changes " + str(Counter(field for pid in edited for field in
-                                       changes(frozen[pid], current[pid]))))
                 if group == MODEL + "/routing-forecast" and status == 200 and step != "return":
                     a, b = left.get("stored") or {}, right.get("stored") or {}
                     if a.get("missed") == 0 and b.get("missed") is None and not a.get("split") and not b.get("split") and (
@@ -586,7 +575,7 @@ def snapshot(name, save):
     copies = {str(f.relative_to(output)): hashlib.sha256(f.read_bytes()).hexdigest()
               for f in output.rglob("*") if f.is_file()}
     (target / "copies").write_text(json.dumps(copies))
-    if not save and copies != json.loads((folder / "copies").read_text()):
+    if not save and copies != expected_copies():
         fail("copy paths or digests changed")
     received = notices()
     (target / "events").write_text(json.dumps(received))
@@ -599,6 +588,35 @@ def snapshot(name, save):
         if any(e["delivery"] in seen for e in received[len(initial):]):
             fail("previous delivery repeated")
     verify_passes(copies)
+
+
+def expected_copies():
+    # Restoration and return must never put the file the operator took out back in pass.
+    original = json.loads((root / "before/copies").read_text())
+    move = root / "operator-move"
+    if move.exists():
+        old, new = json.loads(move.read_text())
+        original[new] = original.pop(old)
+    return original
+
+
+def set_aside_unlisted_pass(base):
+    # Published exports have no receipt linking the file to a decision. The
+    # server reports the directory, but only the site can identify the part.
+    # Rehearse the operator step BEFORE new work on the same parts.
+    _, snapshot_name = json.loads((root / "copy").read_text())
+    issues = get(base + "/operations-status")["passCopyIssues"]
+    assert any(item["state"] == "unlisted" and item["folder"] == "검사"
+               and item["file"] == f"{snapshot_name}/합격" for item in issues["items"])
+    copies = expected_copies()
+    old, = [name for name in copies if Path(name).parent == Path(snapshot_name) / "합격"]
+    new = str(Path(snapshot_name) / "재검" / Path(old).name)
+    output = root / "line/out"
+    assert not (output / new).exists() and hashlib.sha256((output / old).read_bytes()).hexdigest() == copies[old]
+    (output / old).rename(output / new)
+    (root / "operator-move").write_text(json.dumps([old, new]))
+    result("unlisted pass folder reported; operator set the published pass aside for review")
+    verify_passes()
 
 
 def verify_passes(copies=None):
@@ -622,7 +640,10 @@ def verify_passes(copies=None):
             if row["needsReview"] or (row["decision"] or row["verdict"]) != "OK":
                 fail(f"copy {row['id']} in pass without a page pass")
     result(f"copies={len(rows)} passes={passes}")
-    assert passes
+    if (root / "operator-move").exists():
+        assert not passes and copies == expected_copies()
+    else:
+        assert passes == 1
 
 
 def records(save):

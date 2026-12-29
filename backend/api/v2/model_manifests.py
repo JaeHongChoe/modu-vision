@@ -958,6 +958,16 @@ def _training_input(photo):
     return {key: value for key, value in photo.items() if key not in ("inputIssue", "recordedMiss")}
 
 
+def _matches_baseline(photo, digest):
+    photo = _training_input(photo)
+    if digest_bytes(encoded(photo)) == digest:
+        return True
+    # Duplicate checks can add a pixel digest after training. Require the exact
+    # old record (including the source digest) without just that new field.
+    return bool(photo.get("sha256") and photo.get("pixelSha256")
+                and digest_bytes(encoded({k: v for k, v in photo.items() if k != "pixelSha256"})) == digest)
+
+
 def changes(project, state, active):
     result = []
     for model, job in state["jobs"].items():
@@ -976,8 +986,8 @@ def changes(project, state, active):
         split_only = None
         if "editBaseline" in manifest:
             frozen = manifest["editBaseline"]
-            current = {pid: digest_bytes(encoded(_training_input(photo))) for pid, photo in current.items()}
-            edited = sorted(pid for pid in current.keys() & frozen.keys() if current[pid] != frozen[pid])
+            edited = sorted(pid for pid in current.keys() & frozen.keys()
+                            if not _matches_baseline(current[pid], frozen[pid]))
         else:
             frozen = manifest["state"]["photos"]
             edited = []
@@ -985,6 +995,9 @@ def changes(project, state, active):
             for pid in current.keys() & frozen.keys():
                 before = _training_input(frozen[pid])
                 after = _training_input(current[pid])
+                if ("pixelSha256" not in before and after.get("pixelSha256")
+                        and before.get("sha256") and before["sha256"] == after.get("sha256")):
+                    after = {k: v for k, v in after.items() if k != "pixelSha256"}
                 if after == before:
                     continue
                 edited.append(pid)
