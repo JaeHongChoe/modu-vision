@@ -531,7 +531,7 @@ def without_opened(left, right, policy_of):
             a["currentThreshold"] == 1 and b["currentThreshold"] == policy["ordinaryThreshold"]):
         # Shown at the ordinary decision, with the misses of every other page.
         missed = {b["currentThreshold"]: policy["counts"]["missed"]}
-        b = dict(b, currentThreshold=1)
+        b = dict(b, currentThreshold=a["currentThreshold"])
     points = list(zip(a["sweep"], b["sweep"]))
     if all(new["opened"] is None and new["passCandidateDefects"] == missed.get(new["threshold"], old["opened"]["missed"])
            for old, new in points):   # the defects that a pass would let through are still told at every threshold
