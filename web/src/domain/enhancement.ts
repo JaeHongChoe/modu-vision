@@ -1,3 +1,4 @@
+import { ruleLimit } from './thresholdText';
 import { particle } from './josa';
 import type {
   EnhancementAudit,
@@ -94,7 +95,7 @@ export function recipeProblem(
       return `${label}${particle(label, '은/는')} 정수로 입력하십시오.`;
     const r = rangeOf(model, p.key);
     if (r && !inParameterRange(v, r, p.exclusiveMin))
-      return `${label}${particle(label, '은/는')} ${p.exclusiveMin ? `${r[0]} 초과` : `${r[0]} 이상`} ${r[1]} 이하로 입력하십시오.`;
+      return `${label}${particle(label, '은/는')} ${p.exclusiveMin ? `${ruleLimit(r[0], '초과')} 초과` : `${ruleLimit(r[0], '이상')} 이상`} ${ruleLimit(r[1], '이하')} 이하로 입력하십시오.`;
   }
   if (draft.method === 'flat_field') {
     const g = draft.grid.map((x) => (x.trim() === '' ? NaN : Number(x)));
@@ -184,7 +185,17 @@ export const DEFAULT_DEGRADATION: Degradation = {
   downscale: 2,
 };
 
-export const sceneKey = (scene: string): string => scene.trim().toLowerCase();
+// Python str.strip()은 U+001C~001F도 공백으로 본다. 전송과 장면 집계에 같은 이름을 쓴다.
+export const sceneName = (scene: string) =>
+  scene.replace(/^[\p{White_Space}\u001c-\u001f]+|[\p{White_Space}\u001c-\u001f]+$/gu, '');
+
+// 단어 끝 시그마가 달라지지 않도록 글자 단위로 접는다. 점 없는 ı는 I와 다르다.
+export const sceneKey = (scene: string): string => Array.from(sceneName(scene), (c) => {
+  if (c === 'ı') return c;
+  if (c === 'ẞ') return 'ss';
+  if (/\p{Script=Cherokee}/u.test(c)) return c.toUpperCase();
+  return c.toUpperCase().toLowerCase();
+}).join('');
 
 export function sceneCount(pairs: readonly PairDraft[]): number {
   return new Set(pairs.map((p) => sceneKey(p.scene)).filter(Boolean)).size;
@@ -194,7 +205,9 @@ export function sceneCount(pairs: readonly PairDraft[]): number {
 export function pairProblems(mode: PairMode, pairs: readonly PairDraft[]): string[] {
   const out: string[] = [];
   if (pairs.length > MAX_PAIRS) out.push(`쌍은 ${MAX_PAIRS}개까지 쓸 수 있습니다.`);
-  if (pairs.some((p) => !p.scene.trim())) out.push('장면 이름이 비어 있는 쌍이 있습니다.');
+  if (pairs.some((p) => Array.from(sceneName(p.scene)).length > 128))
+    out.push('장면 이름이 너무 깁니다. 표에서 128자 이하로 고치십시오.');
+  if (pairs.some((p) => !sceneName(p.scene))) out.push('장면 이름이 비어 있는 쌍이 있습니다.');
   if (mode === 'real') {
     if (pairs.some((p) => !p.lowPhotoId)) out.push('모든 쌍에 복원할 사진이 필요합니다.');
     if (pairs.some((p) => p.lowPhotoId === p.highPhotoId))
@@ -249,7 +262,7 @@ export function matchPhotoPairs(
         added.push({
           highPhotoId: high.id,
           lowPhotoId: low.id,
-          scene: sceneFromName(name).slice(0, 128),
+          scene: sceneFromName(name),
         });
         continue;
       }

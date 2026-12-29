@@ -5,13 +5,13 @@ export function ProgressBar({
   style,
   className = 'prog',
 }: {
-  value: number;
+  value?: number | null;
   label: string;
   valueText?: string;
   style?: React.CSSProperties;
   className?: 'prog' | 'loading-bar';
 }) {
-  const pct = Math.max(0, Math.min(1, value)) * 100;
+  const pct = value == null || !Number.isFinite(value) ? undefined : Math.max(0, Math.min(1, value)) * 100;
   return (
     <div
       className={className}
@@ -19,11 +19,11 @@ export function ProgressBar({
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={valueText ? pct : Math.round(pct)}
-      aria-valuetext={valueText}
+      aria-valuenow={pct === undefined || valueText ? pct : Math.round(pct)}
+      aria-valuetext={pct === undefined ? undefined : valueText}
       style={style}
     >
-      <i style={{ width: `${pct}%` }} />
+      <i style={pct === undefined ? undefined : { width: `${pct}%` }} />
     </div>
   );
 }

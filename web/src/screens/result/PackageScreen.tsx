@@ -11,6 +11,7 @@ import {
   type Project,
 } from '../../api';
 import { Button, LinkButton } from '../../components/Button';
+import { ProgressBar } from '../../components/ProgressBar';
 import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
 import { PageHeading } from '../../components/PageHeading';
@@ -18,7 +19,7 @@ import { WarningBox } from '../../components/Warning';
 import { anomaly, modelPackage as M, training as T } from '../../messages';
 import { hasTrainedModel, modelInputBlocked } from '../../domain/tasks';
 import { ModelInputHold } from './ModelInputHold';
-import { confidencePercent } from '../../domain/num';
+import { ruleLimit } from '../../domain/thresholdText';
 import { modelNumber, recordedModelName } from '../../domain/modelNames';
 import { SupportIds, seesSupportIds } from '../../components/SupportIds';
 import { usePageTitle } from '../../usePageTitle';
@@ -145,13 +146,11 @@ export function PackageScreen({ project }: { project: Project }) {
             </Card>
           )}
 
-          {build.isPending && (
+          {build.isPending && !build.isError && (
             <Card pad className="stack" aria-busy="true">
               <div role="status" aria-live="polite" className="stack">
                 <h2>{M.building}</h2>
-                <div className="loading-bar" aria-hidden="true">
-                  <i style={{ width: '40%' }} />
-                </div>
+                <ProgressBar label={M.building} className="loading-bar" />
                 <p className="small muted">{M.buildingNote}</p>
               </div>
               <div>
@@ -163,7 +162,7 @@ export function PackageScreen({ project }: { project: Project }) {
           {build.isError && (
             <div role="alert" className="stack">
               <WarningBox tone="warn" title={M.failedTitle} body={error?.message ?? M.failedTitle}>
-                <Button size="sm" onClick={run}>
+                <Button size="sm" disabled={build.isPending} onClick={run}>
                   {M.retry}
                 </Button>
               </WarningBox>
@@ -194,7 +193,7 @@ export function PackageScreen({ project }: { project: Project }) {
   );
 }
 
-function Ready({
+export function Ready({
   pkg,
   onRebuild,
   rebuilding,
@@ -221,6 +220,7 @@ function Ready({
   const sorting = c.sorting ?? project.classificationMode === 'sorting';
   const normalChanged =
     !sorting && c.region?.approvalBlockedBy === 'inspection_region_normal_changed';
+  const hidden = !sorting && c.region?.approvalBlockedBy === 'inspection_region_hidden';
   const role = (file: string) =>
     ((restoration || sorting) && M.otherRoles[file]) || M.roles[file] || M.roleOther;
   return (
@@ -234,19 +234,21 @@ function Ready({
           <WarningBox
             tone="warn"
             title={M.regionMissing}
-            body={c.region.masked ? M.regionMask + ' ' + M.regionCheck : M.regionCheck}
+            body={c.region.masked && !hidden ? M.regionMask + ' ' + M.regionCheck : M.regionCheck}
           />
         )}
-        {!sorting && (c.region?.evaluated || normalChanged) && c.region?.approvalBlockedBy && (
-          <WarningBox
-            tone="warn"
-            title={M.regionHeld}
-            body={
-              (normalChanged && c.region.masked ? M.regionMask + ' ' : '') +
-              region.status.hold[c.region.approvalBlockedBy]
-            }
-          />
-        )}
+        {!sorting &&
+          (c.region?.evaluated || normalChanged || hidden) &&
+          c.region?.approvalBlockedBy && (
+            <WarningBox
+              tone="warn"
+              title={M.regionHeld}
+              body={
+                ((normalChanged || hidden) && c.region.masked ? M.regionMask + ' ' : '') +
+                region.status.hold[c.region.approvalBlockedBy]
+              }
+            />
+          )}
         {c.automaticRejectHeld && (
           <WarningBox tone="warn" title={M.rejectHeld} body={M.rejectHeldBody} />
         )}
@@ -388,7 +390,9 @@ function Ready({
             <p className="small">
               {restoration
                 ? M.runRestore
-                : sorting
+                : project.task === 'reading'
+                  ? M.runReading
+                  : sorting
                   ? M.runSort
                   : c.automaticRejectHeld
                     ? M.runHeld
@@ -437,20 +441,15 @@ function PackageCriteria({
         : fail === value
           ? anomaly.equalBand(format(value))
           : anomaly.band(format(value), fail === null ? null : format(fail));
-    // 두 경계가 같아지거나 0·1로 보일 때는 반올림하지 않는다.
-    const scores = [value, fail].filter((n): n is number => n !== null);
-    const close =
-      value !== null && fail !== null && value !== fail && value.toFixed(4) === fail.toFixed(4);
-    const abbreviated = (n: number) => {
-      const short = Number(n.toFixed(4));
-      return close || short === n || short === 0 || short === 1 ? String(n) : M.approxScore(short);
-    };
+    const pass = value === null ? null : ruleLimit(value, '미만');
+    const reject = fail === null ? null : ruleLimit(fail, '이상');
+    const rounded = pass !== value || reject !== fail;
     return (
       <>
         <dt>{M.contractScore}</dt>
         <dd>
-          {describe(abbreviated)}
-          {scores.some((n) => abbreviated(n) !== String(n)) && (
+          {rounded && pass !== null ? M.anomalyLimits(pass, reject) : describe(String)}
+          {rounded && (
             <Fold summary={M.exactScore}>
               <p className="small">{describe(String)}</p>
             </Fold>
@@ -463,7 +462,7 @@ function PackageCriteria({
     return (
       <>
         <dt>{M.contractPatch}</dt>
-        <dd>{value === null ? M.contractUnknown : M.contractPatchValue(value)}</dd>
+        <dd>{value === null ? M.contractUnknown : M.contractPatchValue(ruleLimit(value, '이상'))}</dd>
       </>
     );
   }
@@ -475,8 +474,8 @@ function PackageCriteria({
           {value === null
             ? M.contractUnknown
             : M.contractLocation(
-                confidencePercent(value),
-                confidencePercent(Math.min(value, Math.max(0.3, value - 0.2))),
+                ruleLimit(value, '이상', true),
+                ruleLimit(Math.min(value, Math.max(0.3, value - 0.2)), '미만', true),
               )}
         </dd>
       </>
@@ -486,13 +485,13 @@ function PackageCriteria({
     <>
       <dt>{M.contractPass}</dt>
       <dd>
-        {value === null ? M.contractUnknown : M.contractThresholdValue(confidencePercent(value))}
+        {value === null ? M.contractUnknown : M.contractThresholdValue(ruleLimit(value, '이상', true))}
       </dd>
       <dt>{M.contractReject}</dt>
       <dd>
         {c.defectThreshold === null
           ? M.contractUnknown
-          : M.contractDefectValue(confidencePercent(c.defectThreshold))}
+          : M.contractDefectValue(ruleLimit(c.defectThreshold, '이상', true))}
         <p className="small muted">{M.contractPassNote}</p>
       </dd>
     </>

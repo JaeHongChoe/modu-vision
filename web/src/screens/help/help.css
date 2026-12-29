@@ -415,8 +415,9 @@ div.modal.help-picture {
 }
 
 /* 처음 로그인한 사용자의 역할별 안내 */
-.first-guide-error,
+.first-guide-space,
 .first-guide {
+  min-height: 12rem;
   margin-bottom: var(--s-5);
 }
 .first-guide {
