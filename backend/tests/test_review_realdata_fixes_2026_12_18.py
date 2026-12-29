@@ -462,6 +462,7 @@ def test_upgrade_recounts_stored_evidence_and_closes_a_gate_that_no_longer_holds
         assert db.execute("select count(*) from mes.field_recounts").fetchone()[0] == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_good_without_a_history_stops_the_count_at_its_photo_until_somebody_decides_it_again(tmp_path):
     """The catches count in the order in which the photos came, up to the first one that waits. A good that its own record does
     not support waits like a photo nobody has looked at: the gate closes, the evidence names that photo, and one decision on it

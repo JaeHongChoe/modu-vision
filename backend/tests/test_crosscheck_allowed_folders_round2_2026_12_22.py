@@ -255,6 +255,7 @@ def status_of_copy(project):
     return tuple(row)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_double_rename_without_reuse(sorted_pass):
     api, project, run, _, _, registration, copy = sorted_pass
     for name in ("중간", "마지막"):
@@ -263,6 +264,7 @@ def test_double_rename_without_reuse(sorted_pass):
     assert not copy.exists() and (copy.parents[1] / "불합격" / copy.name).exists()   # adjusted: a reject is in 불합격
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("how", ["current", "former", "reregister"])
 def test_reused_name(sorted_pass, how):
     api, project, run, share, root, registration, copy = sorted_pass
@@ -287,6 +289,7 @@ def test_reused_name(sorted_pass, how):
     assert not copy.exists() or live_copies.issues(project)[left] == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_reconnected_share_with_empty_pass_subfolder(sorted_pass):
     api, project, run, share, _, _, copy = sorted_pass
     away, back = replace_folder(share / "out")
@@ -300,6 +303,7 @@ def test_reconnected_share_with_empty_pass_subfolder(sorted_pass):
     assert not copy.exists()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_unavailable_is_not_acknowledgeable(sorted_pass):
     api, project, run, share, _, _, copy = sorted_pass
     away, back = replace_folder(share / "out")
@@ -318,6 +322,7 @@ def test_unavailable_is_not_acknowledgeable(sorted_pass):
     assert not copy.exists()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_moved_means_the_pass_entry_is_gone(sorted_pass):
     api, project, run, share, _, _, copy = sorted_pass
     review = share / "out" / "재검"
@@ -330,6 +335,7 @@ def test_moved_means_the_pass_entry_is_gone(sorted_pass):
     assert not copy.exists() or live_copies.issues(project)["waiting"] == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_symlink_is_not_proof_of_a_move(sorted_pass, tmp_path):
     api, project, run, share, _, _, copy = sorted_pass
     outside = tmp_path / "elsewhere"
@@ -344,6 +350,7 @@ def test_symlink_is_not_proof_of_a_move(sorted_pass, tmp_path):
     assert live_copies.issues(project) is not None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_full_output_retries_and_blocks_release_during_move(sorted_pass, monkeypatch):
     api, project, run, _, _, registration, copy = sorted_pass
     original = live_copies._rename
@@ -364,6 +371,7 @@ def test_full_output_retries_and_blocks_release_during_move(sorted_pass, monkeyp
     assert not copy.exists() and status_of_copy(project)[0] == "moved"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_full_receipt_then_reject_and_resume(line, monkeypatch):
     api, project, run, share, _, _ = line
     failed = Event()
@@ -616,6 +624,7 @@ def test_assistant_approval_cannot_be_reused_for_another_registration(local):
     assert error.value.status == 412
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_restart_after_publish_before_recheck(tmp_path, monkeypatch):
     data, share = tmp_path / "data", tmp_path / "share"
     for directory in (data / "projects", share / "in", share / "out"):

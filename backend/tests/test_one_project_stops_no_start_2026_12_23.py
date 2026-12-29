@@ -517,6 +517,7 @@ def _damage(project, run, how):
     file.write_bytes(b"\xff" * len(kept) if how == "whole" else kept[:4096] + b"\xff" * (len(kept) - 4096))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damage", ("whole", "pages"))
 def test_a_damaged_inspection_holds_by_its_records_and_stops_no_new_one(reviewers, monkeypatch, caplog, damage):
     """The person's reject and the open photo of the damaged inspection still hold their pictures and names, in a new

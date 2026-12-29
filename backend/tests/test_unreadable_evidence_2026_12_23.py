@@ -78,6 +78,7 @@ def named(caplog):
     return lambda run: sum("evidence of photo 1 of inspection " + run_id(run) in record.getMessage() for record in caplog.records)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("undone", [False, True], ids=["rejected", "the reject is taken back"])
 @pytest.mark.parametrize("how", ODD)
 def test_a_new_inspection_runs_to_its_end_and_the_reject_still_holds(reviewers, monkeypatch, named, how, undone):
@@ -107,6 +108,7 @@ def test_a_new_inspection_runs_to_its_end_and_the_reject_still_holds(reviewers, 
     assert named(run) == (0 if how == "no identity of the picture" else 1)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("how", ODD)
 def test_the_line_goes_on_and_gives_no_pass_for_the_rejected_picture(reviewers, monkeypatch, how):
     from backend.tests.test_api_v2 import png
@@ -126,6 +128,7 @@ def test_the_line_goes_on_and_gives_no_pass_for_the_rejected_picture(reviewers, 
         spoil(project, run, how)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("how", [how for how in ODD if how != "no identity of the picture"])
 def test_a_photo_nobody_judged_is_no_pass_by_evidence_that_cannot_be_read(reviewers, monkeypatch, how):
     """The model passed it. What the evidence may have held against it is not known any more, for it and for its name."""

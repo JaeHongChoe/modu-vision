@@ -107,6 +107,7 @@ def test_settings_that_change_while_an_answer_is_computed_start_it_again():
     assert error.value.status == 503
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_photo_held_at_its_inspection_was_sent_to_a_person_whatever_happens_later(server, monkeypatch):  # noqa: F811
     app, api = server
     _, base, project = goodbad(app, api, "검사할 때 보류한 사진")

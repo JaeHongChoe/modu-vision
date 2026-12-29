@@ -63,6 +63,7 @@ def test_the_bound_is_the_one_the_gate_shows_at_that_count(target, misses):
     assert 0 < known.upper95 <= target < sequential_gate.upper95(misses, known.defects - 1)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("target", TARGETS)
 @pytest.mark.parametrize("misses", (0, 1, 2, 3))
 def test_the_gate_itself_opens_at_exactly_that_count(target, misses):
@@ -482,6 +483,7 @@ def test_after_an_opening_the_forecast_says_that_every_candidate_goes_to_a_perso
     assert "received_while_held" in first.assumes
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_record_itself_shows_that_automatic_pass_had_been_allowed(tmp_path):
     cfg = config()
     with ledger.connection(tmp_path) as db:
@@ -491,6 +493,7 @@ def test_the_record_itself_shows_that_automatic_pass_had_been_allowed(tmp_path):
         assert seen(db, cfg).opened
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_rate_follows_a_gate_that_counts_only_live_photos_received_while_held(tmp_path, monkeypatch):
     """``settled`` asks the gate, so it needs no change of its own when the gate takes the rule over."""
     cfg = config()

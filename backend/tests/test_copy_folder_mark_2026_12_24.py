@@ -63,6 +63,7 @@ def exported(share):
 
 # ------------------------------------------------------------------ the four cases of a registration without a mark
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_folder_of_an_earlier_version_with_a_copy_on_record_is_marked_by_the_server(sorted_pass):  # noqa: F811
     api, project, run, share, _, registration, _ = sorted_pass
     earlier_version(project)
@@ -73,6 +74,7 @@ def test_a_folder_of_an_earlier_version_with_a_copy_on_record_is_marked_by_the_s
     assert export(api, run).status_code == 200 and len(exported(share)) == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_file_with_other_bytes_proves_nothing(sorted_pass):  # noqa: F811
     api, project, run, share, _, registration, copy = sorted_pass
     earlier_version(project)
@@ -84,6 +86,7 @@ def test_a_file_with_other_bytes_proves_nothing(sorted_pass):  # noqa: F811
     assert not exported(share) and due(api, run) == {"검사": "unconfirmed"}
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_empty_folder_of_an_earlier_version_waits_for_an_administrator(line):  # noqa: F811
     api, project, run, share, _, registration = line
     earlier_version(project)
@@ -111,6 +114,7 @@ def test_a_confirmation_after_the_watch_was_stopped_ends_the_notice(line):  # no
     assert due(api, run) is None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_two_registrations_of_one_output_folder_share_its_id(sorted_pass):  # noqa: F811
     api, project, run, share, _, registration, _ = sorted_pass
     first = mark_of(share)
@@ -130,6 +134,7 @@ def test_two_registrations_of_one_output_folder_share_its_id(sorted_pass):  # no
         assert export(api, run, name).status_code == 200, name
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_folder_whose_mark_was_removed_is_not_written_to_until_confirmed(sorted_pass):  # noqa: F811
     api, project, run, share, _, registration, _ = sorted_pass
     first = mark_of(share)
@@ -147,6 +152,7 @@ def test_a_folder_whose_mark_was_removed_is_not_written_to_until_confirmed(sorte
 
 # ------------------------------------------------------------------ another folder, and a share that is away
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_folder_with_another_id_cannot_be_confirmed(sorted_pass):  # noqa: F811
     api, project, run, share, _, registration, _ = sorted_pass
     file = share / "out" / folders.MARK
@@ -158,6 +164,7 @@ def test_a_folder_with_another_id_cannot_be_confirmed(sorted_pass):  # noqa: F81
     assert mark_of(share) == "f" * 32 and not exported(share)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_share_that_is_not_mounted_stays_due_until_it_is_back(sorted_pass):  # noqa: F811
     api, project, run, share, *_ = sorted_pass
     _, back = replace_folder(share / "out")
@@ -171,6 +178,7 @@ def test_a_share_that_is_not_mounted_stays_due_until_it_is_back(sorted_pass):  #
     assert due(api, run) is None
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.unconfirmed_folders
 def test_a_folder_of_the_settings_file_is_confirmed_once(watching):  # noqa: F811
     from backend.tests.folder_admin import admin_client
@@ -190,6 +198,7 @@ def test_a_folder_of_the_settings_file_is_confirmed_once(watching):  # noqa: F81
 
 # ------------------------------------------------------------------ the first publication never holds a decision up
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kind", ["watch", "export"])
 def test_a_decision_is_stored_while_the_folder_does_not_take_a_new_copy(line, monkeypatch, kind):  # noqa: F811
     api, project, run, share, *_ = line
@@ -243,6 +252,7 @@ def test_a_decision_is_stored_while_the_folder_does_not_take_a_new_copy(line, mo
 
 # ------------------------------------------------------------------ what could not be compared stays due and shows
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_folder_that_does_not_answer_is_shown_until_it_was_compared(sorted_pass, monkeypatch):  # noqa: F811
     api, project, run, share, *_ = sorted_pass
     limit = copies.MOVE_SECONDS
@@ -271,6 +281,7 @@ def test_a_folder_that_does_not_answer_is_shown_until_it_was_compared(sorted_pas
     assert due(api, run) is None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_inspection_whose_receipts_cannot_be_read_is_counted_until_they_were_read(sorted_pass, monkeypatch):  # noqa: F811
     _, project, *_ = sorted_pass
 
@@ -294,6 +305,7 @@ def acknowledge(api, run, item, **more):
         items=[dict(run=item["run"], photoId=item["photoId"], finding=item["finding"])], note="파일을 확인했습니다.", **more))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_files_of_an_unknown_inspection_are_shown_and_settle_when_they_are_gone(sorted_pass):  # noqa: F811
     api, project, run, _, _, _, path = sorted_pass
     unknown = path.with_name("a" * 32 + "-1-part.png")
@@ -313,6 +325,7 @@ def test_the_files_of_an_unknown_inspection_are_shown_and_settle_when_they_are_g
     assert copies.issues(project)["unlisted"] == 1   # another time
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_file_in_another_folder_is_left_when_it_is_not_the_photo(sorted_pass):  # noqa: F811
     api, project, run, share, _, _, path = sorted_pass
     away, _ = replace_folder(share / "out")
@@ -326,6 +339,7 @@ def test_a_file_in_another_folder_is_left_when_it_is_not_the_photo(sorted_pass):
     assert acknowledge(api, run, item).status_code == 200
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_photo_itself_leaves_the_pass_folder_of_another_folder(sorted_pass):  # noqa: F811
     api, project, run, share, _, _, path = sorted_pass
     away, _ = replace_folder(share / "out")
@@ -340,6 +354,7 @@ def test_the_photo_itself_leaves_the_pass_folder_of_another_folder(sorted_pass):
     assert copies.issues(project)["waiting"] == 1 and (away / copies.PASS / path.name).exists()
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("how, cause", [("bytes", "other_file"), ("name", "name_taken")])
 def test_a_copy_that_may_not_go_into_the_pass_folder_says_why(sorted_pass, how, cause):  # noqa: F811
     api, project, run, _, _, _, path = sorted_pass
@@ -356,6 +371,7 @@ def test_a_copy_that_may_not_go_into_the_pass_folder_says_why(sorted_pass, how, 
     assert not path.exists() or path.read_bytes() == shade(10) and how == "name"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_row_that_raises_leaves_the_others_to_be_compared(sorted_pass, monkeypatch):  # noqa: F811
     _, project, _, _, _, _, path = sorted_pass
     with decision_records.connection(store.v2_dir(project)) as db:
@@ -375,6 +391,7 @@ def test_a_row_that_raises_leaves_the_others_to_be_compared(sorted_pass, monkeyp
         assert not path.exists()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_staged_copy_whose_inspection_could_not_be_read_is_still_known_as_never_published(sorted_pass, monkeypatch):  # noqa: F811
     """The staged folder is the proof that nothing was handed out. It goes only after that is on record."""
     api, project, run, share, *_ = sorted_pass

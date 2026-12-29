@@ -516,8 +516,9 @@ def _explains(record, history, *, indexed):
         own, disputes, _ = carried.index_rows(None, None, None, None, out, False)
         return bool(disputes) and (own[0][4], own[0][7]) == ("NG", 0)
     # The undo of a version that wrote no ``act`` does not say what it left. The record does: the photo waits.
+    # And a photo that the model did not pass waits by itself once nobody's word stands on it.
     standing = verdicts.fold(events)
-    return out["needsReview"] or standing["kind"] == "legacy" and standing["by"].get("plain") is None
+    return out["needsReview"] or out["decision"] is None and history.base.get("verdict") == "REVIEW" or standing["kind"] == "legacy" and standing["by"].get("plain") is None
 
 
 def lost_reject(db, run, pid, record, history, *, asked=False):

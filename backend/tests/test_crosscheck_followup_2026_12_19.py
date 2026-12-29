@@ -212,6 +212,7 @@ def test_a_check_stopped_with_the_service_is_done_again_at_the_next_use(server, 
 
 # ------------------------------------------------------------------ a kept photo that cannot be read
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_record_whose_kept_photo_cannot_be_read_is_decided_like_one_without_a_photo(two_people):  # noqa: F811
     api, base, project, send, by, confirm, queued, stored = two_people
     sent = send("k-1")
@@ -262,6 +263,7 @@ def test_a_record_whose_kept_photo_cannot_be_read_is_decided_like_one_without_a_
     assert shown["partCheck"]["note"] == statement["note"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_reject_of_a_record_whose_kept_photo_cannot_be_read_is_one_action(two_people):  # noqa: F811
     api, base, project, send, by, confirm, queued, stored = two_people
     decision = send("k-1")["decisionId"]

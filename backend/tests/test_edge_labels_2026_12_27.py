@@ -11,6 +11,7 @@ from backend.tests.test_line_prerequisites_2026_12_22 import infer, line_key
 ADDED = "label_added_after_training"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_unlearned_label_holds_pass(site, monkeypatch, line_passes):
     place = site(OLD)
     place.train()

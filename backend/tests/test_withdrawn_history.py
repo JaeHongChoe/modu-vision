@@ -8,6 +8,8 @@ from backend.tests.test_line_confirmation_join_2026_12_24 import (
 from backend.tests.test_review_claude_guard_2026_12_22 import line_records  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 @pytest.mark.usefixtures("line_passes")
 @pytest.mark.parametrize("field", ["at", "actor"])

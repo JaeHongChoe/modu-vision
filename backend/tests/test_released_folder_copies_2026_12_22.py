@@ -220,6 +220,7 @@ def acknowledge(api, base, run, **extra):
         items=[dict(run=run.rsplit("/", 1)[1], photoId=1)], note="합격 폴더에서 사본을 꺼냈습니다.", **extra))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_pass_withdrawn_after_the_release_is_shown_until_a_person_records_the_removal(released):
     api, _, base, project, copies, run, reject = released
     reject()
@@ -252,6 +253,7 @@ def test_a_pass_withdrawn_after_the_release_is_shown_until_a_person_records_the_
     assert acknowledge(api, base, run, removed=True).status_code == 409
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_existing_alert_names_the_folder_and_the_file_once(released):
     api, _, base, project, copies, _, reject = released
     with decision_records.connection(store.v2_dir(project)) as db:
@@ -275,6 +277,7 @@ def test_the_mail_does_not_call_a_copy_that_is_still_there_missing(tmp_path, mon
     assert "사본 없음" not in message["Subject"] + text and "run-1-a.png" in text and "직접 꺼내고" in text
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_registering_the_same_folder_again_takes_the_copy_out(released):
     api, admin, base, project, copies, _, reject = released
     reject()
@@ -290,6 +293,7 @@ def test_registering_the_same_folder_again_takes_the_copy_out(released):
     assert copies() == {"불합격": ["a.png"]} and notice(api, base) is None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_another_folder_under_the_released_name_does_not_hide_the_copy(released):
     api, admin, base, project, copies, _, reject = released
     other, inbox = copies.folder.parent / "새 공유", copies.folder.parent / "in2"

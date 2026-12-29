@@ -152,6 +152,7 @@ def said_then(case, reader):
     return {**found, "file": {"": None, exits.PASS: "OK"}[line["당시 판정"]]}
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("model", ["re-check", "good"])
 @pytest.mark.parametrize("name", ENDED)
 def test_that_the_photo_had_been_a_pass_is_the_word_of_the_first_person(reviewers, monkeypatch, name, model):
@@ -174,6 +175,7 @@ SAID_ANOTHER = {
 }
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("started", [False, True])
 @pytest.mark.parametrize("model", ["re-check", "good"])
 @pytest.mark.parametrize("name", SAID_ANOTHER)

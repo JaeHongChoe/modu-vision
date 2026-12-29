@@ -101,6 +101,7 @@ def agreed(line_records):  # noqa: F811
     return second, write, lambda: ledger(api, base)[decision]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damaged", [False, True], ids=["every entry can be read", "an entry nobody can read"])
 def test_a_second_opinion_on_a_line_record_claims_nothing_beside_an_entry_nobody_can_read(agreed, damaged):
     """``firstOpinionHidden``: an entry nobody can read could have been a word of this person, or have told them the first."""
@@ -141,6 +142,7 @@ def behind_an_earlier_undo(agreed, damaged):  # noqa: F811
     return second(odd)["overrideHistory"][-1], shown()
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damaged", [False, True], ids=["every entry can be read", "an entry nobody can read"])
 def test_the_same_where_a_second_opinion_is_still_asked_for_behind_such_an_entry(agreed, damaged):
     entry, shown = behind_an_earlier_undo(agreed, damaged)
@@ -154,6 +156,7 @@ def test_an_entry_nobody_can_read_waits_for_a_manager_also_before_an_earlier_und
     assert behind_an_earlier_undo(agreed, True)[1]["verdict"] == "재검"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_what_an_entry_says_of_the_first_opinion_counts_only_where_the_entry_is_taken(agreed):
     second, write, shown = agreed
     record = second()
@@ -165,6 +168,7 @@ def test_what_an_entry_says_of_the_first_opinion_counts_only_where_the_entry_is_
         assert (shown()["verdict"], shown()["secondOpinionBasis"]) == ("재검", "unknown"), (name, value)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_damaged_entry_of_one_line_record_takes_the_list_from_nobody(agreed):
     """What an undo says of the decision that stands again is read only where ``history_entries`` takes the entry."""
     second, write, shown = agreed

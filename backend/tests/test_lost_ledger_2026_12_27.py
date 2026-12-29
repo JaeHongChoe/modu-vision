@@ -406,10 +406,12 @@ def without_ledger(project):
 
 
 @pytest.mark.parametrize("evidence", ["inspection", "line", "old line"])
-def test_start_without_ledger_or_receipt_still_notices_earlier_use(reviewers, monkeypatch, evidence):
+def test_start_without_ledger_or_receipt_still_notices_earlier_use(reviewers, monkeypatch, evidence, request):
     from backend.tests.test_api_v2 import png
     from backend.tests.test_line_prerequisites_2026_12_22 import enable_scoring, infer, line_key
 
+    if evidence != "inspection":
+        request.getfixturevalue("opened_release")
     api, _, base, project = reviewers
     if evidence == "inspection":
         first_pass(api, base)
@@ -431,13 +433,15 @@ def test_start_without_ledger_or_receipt_still_notices_earlier_use(reviewers, mo
 
 
 @pytest.mark.parametrize("evidence", ["unused key", "empty watch", "staged photo"])
-def test_no_loss_before_the_first_judgement_or_on_it(reviewers, monkeypatch, tmp_path_factory, evidence):
+def test_no_loss_before_the_first_judgement_or_on_it(reviewers, monkeypatch, tmp_path_factory, evidence, request):
     from backend.api.v2 import inspection
     from backend.tests.test_api_v2 import png
     from backend.tests.test_crosscheck_paths import until
     from backend.tests.test_crosscheck_verdict import terminal, upload
     from backend.tests.test_line_prerequisites_2026_12_22 import enable_scoring, infer, line_key
 
+    if evidence == "unused key":
+        request.getfixturevalue("opened_release")
     api, _, base, project = reviewers
     if evidence == "unused key":
         enable_scoring(monkeypatch, project)

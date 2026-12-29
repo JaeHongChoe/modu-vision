@@ -231,6 +231,7 @@ def test_a_different_person_takes_a_released_claim(plant, cause):
     check(seen == [200, 200, 200] and owner and owner != previous, (seen, owner == previous))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_what_the_ledger_holds_when_the_file_is_closed(reviewers, monkeypatch):
     from backend.tests.test_crosscheck_verdict import allow_exception, model_pass, stand_in
     from backend.tests.test_unreadable_evidence_2026_12_23 import PART, SAME_NAME, OTHER, inspect, words

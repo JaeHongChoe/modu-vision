@@ -58,6 +58,7 @@ def test_rejected_before_plan(line, monkeypatch):  # noqa: F811
     assert not observed
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_ambiguous_rename_error(line, monkeypatch):  # noqa: F811
     api, project, run, share, _, _ = line
     replace, renamed = live_copies._rename, Event()
@@ -86,6 +87,7 @@ def test_ambiguous_rename_error(line, monkeypatch):  # noqa: F811
     assert not copy.exists()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_separate_pass_volume(sorted_pass):  # noqa: F811
     api, project, run, _, _, _, copy = sorted_pass
     _, reconnect = replace_folder(copy.parent)
@@ -100,6 +102,7 @@ def test_separate_pass_volume(sorted_pass):  # noqa: F811
     assert not copy.exists()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_legacy_duplicate_output(sorted_pass):  # noqa: F811
     api, project, run, share, _, _, copy = sorted_pass
     root = inspection.home(project) / run.split("/")[-1]
@@ -123,6 +126,7 @@ def test_legacy_duplicate_output(sorted_pass):  # noqa: F811
     assert not copy.exists() or shown(api, run)["waiting"] == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_failed_move_flush(sorted_pass, monkeypatch):  # noqa: F811
     api, project, run, _, _, _, copy = sorted_pass
     sync, failed = os.fsync, []
@@ -142,6 +146,7 @@ def test_failed_move_flush(sorted_pass, monkeypatch):  # noqa: F811
     assert shown(api, run)["waiting"] == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_stage_lost_before_publication(line, monkeypatch):  # noqa: F811
     api, project, run, share, _, _ = line
     with monkeypatch.context() as patch:
@@ -158,6 +163,7 @@ def test_stage_lost_before_publication(line, monkeypatch):  # noqa: F811
         raise Discrepancy("The only staged file was lost, yet the watch claims to have copied a pass")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_two_withdrawals_across_resort(line, monkeypatch):  # noqa: F811
     api, project, run, share, _, _ = line
 
@@ -187,6 +193,7 @@ def test_two_withdrawals_across_resort(line, monkeypatch):  # noqa: F811
     assert not copy.exists()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_released_file_behind_waiting_rows(sorted_pass):  # noqa: F811
     api, project, run, _, _, registration, copy = sorted_pass
     assert api.delete(registration).status_code == 204
@@ -208,6 +215,7 @@ def test_released_file_behind_waiting_rows(sorted_pass):  # noqa: F811
         raise Discrepancy("No visible file, folder or removal action for the released copy")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_same_input_name_two_inspections(sorted_pass):  # noqa: F811
     api, project, first, share, _, _, original = sorted_pass
     base = first.rsplit("/inspections", 1)[0]

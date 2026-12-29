@@ -79,6 +79,7 @@ def staged(share):
     return [path.name for path in (share / "out").iterdir() if path.name.startswith(".")]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("verdict", ["OK", "NG"])
 def test_a_stop_before_publication_leaves_a_plan_that_the_resumed_watch_settles(line, monkeypatch, verdict):  # noqa: F811
     api, project, run, share, _, _ = line
@@ -98,6 +99,7 @@ def test_a_stop_before_publication_leaves_a_plan_that_the_resumed_watch_settles(
     assert verdict == "OK" or not list((share / "out" / "합격").glob("*.png"))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_pass_taken_back_right_before_publication_never_reaches_the_pass_folder(line, monkeypatch):  # noqa: F811
     api, project, run, share, _, _ = line
     seen, planned, plan, begin = [], [], live_copies.plan, live_copies._begin
@@ -125,6 +127,7 @@ def test_a_pass_taken_back_right_before_publication_never_reaches_the_pass_folde
     assert returns(project) == [] and live_copies.issues(project) is None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_published_copy_without_a_receipt_is_not_published_twice(line, monkeypatch):  # noqa: F811
     api, project, run, share, _, _ = line
     listen(project)
@@ -147,6 +150,7 @@ def test_a_published_copy_without_a_receipt_is_not_published_twice(line, monkeyp
 
 # ------------------------------------------------------------------ the folder the copy was put in
 
+@pytest.mark.usefixtures("opened_release")
 def test_another_folder_in_its_place_is_reported_once_and_cannot_be_recorded_as_dealt_with(sorted_pass):  # noqa: F811
     api, project, run, share, _, registration, copy = sorted_pass
     listen(project)
@@ -170,6 +174,7 @@ def test_another_folder_in_its_place_is_reported_once_and_cannot_be_recorded_as_
     assert status_of_copy(project) == ("missing", "not_in_pass_folder") and len(alerts(project)) == 2
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_copy_found_in_another_folder_is_taken_out_and_the_original_still_looked_for(sorted_pass):  # noqa: F811
     api, project, run, share, _, _, copy = sorted_pass
     away, back = replace_folder(share / "out")
@@ -182,6 +187,7 @@ def test_a_copy_found_in_another_folder_is_taken_out_and_the_original_still_look
     assert not copy.exists() and status_of_copy(project) == ("moved", None)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("recorded", [True, False])
 @pytest.mark.parametrize("there", [True, False])
 def test_a_share_connected_again_is_known_by_both_of_its_folders(sorted_pass, recorded, there):  # noqa: F811
@@ -206,6 +212,7 @@ def test_a_share_connected_again_is_known_by_both_of_its_folders(sorted_pass, re
                                        ("moved", None) if there else ("missing", "not_in_pass_folder"))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_registration_that_took_the_name_is_not_opened(sorted_pass):  # noqa: F811
     """The registry was replaced and has no history: the name is all that is left, and it is not enough."""
     api, project, run, share, _, _, copy = sorted_pass
@@ -241,6 +248,7 @@ def shown(api, run):
     return api.get(run.rsplit("/inspections", 1)[0] + "/operations-status").json()["passCopyIssues"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_move_that_outlasts_its_request_is_shown_as_waiting_until_it_is_on_record(sorted_pass, slow_drive):  # noqa: F811
     """The request answers after REQUEST_SECONDS. The part is a reject from then on, its copy has left the pass
     folder, and nothing says that the copy is dealt with before the drive has the move."""
@@ -260,6 +268,7 @@ def test_a_move_that_outlasts_its_request_is_shown_as_waiting_until_it_is_on_rec
     assert not copy.exists() and shown(api, run) is None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_retry_while_the_earlier_move_is_still_ending_does_not_finish_it(sorted_pass, slow_drive, monkeypatch):  # noqa: F811
     api, project, run, share, _, _, copy = sorted_pass
     reached, go = slow_drive
@@ -424,6 +433,7 @@ def test_a_deep_part_of_the_data_folder_is_recognised_wherever_it_is_mounted(tmp
     deep = tmp_path / "data" / "projects" / "one" / "v2" / "inspections" / "run"
     deep.mkdir(parents=True)
     (deep / "1.png").write_bytes(shade(15))
+    (deep.parents[2] / "project.json").write_text("{}")   # a project without one is not opened
     alias = tmp_path / "share" / "a b" / "alias"
     alias.mkdir(parents=True)
     result = subprocess.run(["unshare", "-Urm", "bash", "-c", 'mount --bind "$1" "$2" && exec "$3" -c "$4" "$5"', "bash",

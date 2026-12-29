@@ -28,6 +28,7 @@ from backend.tests.test_watch_replaced_photos import digest, digests, inbox, pic
 pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_stop_after_scoring_blocks_both_ledger_and_reply(classifier, station, monkeypatch):
     project, mid, root = classifier
     write_model(root, (0, 9))
@@ -54,6 +55,7 @@ def test_stop_after_scoring_blocks_both_ledger_and_reply(classifier, station, mo
     require(pair == ("재검", "재검"), str(pair))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_replay_after_exclusion_with_real_classifier(classifier, station):
     project, _, root = classifier
     write_model(root, (0, 9))
@@ -158,6 +160,7 @@ def test_stop_resumed_with_unwritable_lock(quiet_watch, monkeypatch):
     require(status["state"] == "stopping" or counts == (1, 1, 0, 1), str((status["state"], counts)))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_passed_measurement_and_older_approval_never_choose_the_runtime(
         classifier, station, server, tmp_path, fake_openvino, monkeypatch):
     project, mid, root = classifier
@@ -199,6 +202,7 @@ def test_measured_session_returns_to_reference_even_with_old_approval(tmp_path, 
     assert inspection_session.usage(tmp_path) == ({"reference": 2}, None)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_equal_comparisons_do_not_override_a_random_operator(classifier, monkeypatch, tmp_path):
     project, mid, root = classifier
     (root / "classifier.onnx").write_bytes(conditional_graph())

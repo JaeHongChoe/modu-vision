@@ -496,6 +496,7 @@ def test_an_earlier_copy_with_unknown_folder_during_two_settings_changes(floor, 
     check(seen == [["재검"]] * 3, seen)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_number_in_place_of_the_evidence_flag(reviewers, monkeypatch):
     from backend.api.v2 import inspection
     from backend.tests.test_crosscheck_verdict import allow_exception, model_pass, stand_in

@@ -19,6 +19,8 @@ from backend.tests.test_every_shared_reason_ends_in_a_round_2026_12_25 import an
 from backend.tests.test_pass_copy_place_2026_12_22 import no_round_by_itself  # noqa: F401
 from backend.tests.test_replaced_copy_2026_12_25 import saved_again
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 TIMES = 600   # as many files as 600 per-verdict copies of these five photos
 
 

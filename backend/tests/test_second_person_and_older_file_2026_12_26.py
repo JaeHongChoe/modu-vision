@@ -29,6 +29,7 @@ def third(older):  # noqa: F811
     return client
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_reject_that_the_second_person_agreed_with_holds_its_picture_when_the_photo_is_judged_again(older):  # noqa: F811
     """The first person took the reject back, and the photo is at its model's re-check: only the catalogue says that somebody
     else rejected it as well. The file comes back from before the photo was judged, so ``first_record`` writes its row."""

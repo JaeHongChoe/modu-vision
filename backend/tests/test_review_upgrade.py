@@ -94,6 +94,7 @@ def test_camera_preview_is_one_label_import_and_one_defect_reference(server):  #
     assert ref["inputVerified"] and api.get(ref["imageUrl"]).status_code == 200
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_reads_the_camera_primary_once(server, monkeypatch):  # noqa: F811
     from fastapi import Request, UploadFile
     from backend.api.v2 import line_inference, store

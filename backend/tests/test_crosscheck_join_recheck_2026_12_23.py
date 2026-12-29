@@ -1,6 +1,8 @@
 """Checks adjacent to the joined verdict fixes. Only the final comparison can xfail."""
 from types import SimpleNamespace
 
+import pytest
+
 from backend.api.v2 import live_copies, store
 from backend.tests.test_carried_decisions import ledger, photo
 from backend.tests.test_copy_folders_follow_2026_12_23 import floor  # noqa: F401
@@ -300,6 +302,7 @@ def test_late_rename_after_a_reject(floor, monkeypatch):
     check(folders == [(1, "불합격")], (saved_first, folders))
 
 
+@pytest.mark.usefixtures("opened_release")
 @finding("JR13 (R16) 보고서 마지막 쓰기 동안 라인 재요청이 기본 제한 시간을 넘깁니다")
 def test_line_waits_during_the_last_report_write(reviewers, line, monkeypatch):
     """Pause at the last write, the third, for the default seven seconds of the gateway."""

@@ -70,6 +70,7 @@ def camera_root(tmp_path_factory):
     return tmp_path_factory.mktemp("camera")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("source", ["folder", "watch", "line"])
 def test_a_b_a_holds_real_intake_paths(server, monkeypatch, tmp_path, source):
     from contextlib import contextmanager
@@ -161,6 +162,7 @@ def test_a_b_a_holds_real_intake_paths(server, monkeypatch, tmp_path, source):
     assert decision["fieldAssignment"]["stream"] == "held"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_input_stop_queues_once_then_rearms(server, monkeypatch):
     from pathlib import Path
     from types import SimpleNamespace
@@ -206,6 +208,7 @@ def test_line_input_stop_queues_once_then_rearms(server, monkeypatch):
     assert not operations_status.status(project, now=300.)["lineKeys"][0]["inputStopped"]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damaged", ["name", "error"])
 def test_one_damaged_text_of_a_line_key_hides_no_line_and_stops_no_alert(server, monkeypatch, damaged):
     """One byte that is not UTF-8 in the name or the error text of a line: the page answers, the alerts of that line and of
@@ -478,6 +481,7 @@ def test_live_sorting_copies_class_names_separately_from_verdicts_and_keeps_revi
     assert not (output / "합격").exists() and not (output / "불합격").exists()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_operational_alerts_reach_receiver_once_after_retry(server, tmp_path, monkeypatch):
     from collections import Counter
     from http.server import BaseHTTPRequestHandler, HTTPServer

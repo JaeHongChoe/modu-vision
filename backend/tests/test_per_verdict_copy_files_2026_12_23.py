@@ -17,6 +17,8 @@ from backend.tests.test_pass_copy_place_2026_12_22 import alerts, listen
 from backend.tests.test_pass_copy_publications_2026_12_22 import base_of, record
 from backend.tests.test_review_claude_allowed_folders_2026_12_22 import replace_folder
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 @pytest.fixture
 def two_copies(sorted_pass):  # noqa: F811

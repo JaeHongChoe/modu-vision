@@ -23,6 +23,7 @@ def infer(api, base, token, run=None, key="part-1"):
                     headers=dict(token, **{"Idempotency-Key": key}))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_commissioning_requests_stay_out_of_production(team, tmp_path):
     app, api = team
     base, token = setup(api)
@@ -90,6 +91,7 @@ def test_commissioning_records_are_bounded_and_late_requests_never_push_out_a_ru
         assert "commissioning_kind" in plan and "TEMP B-TREE" not in plan   # one more record does not sort them all
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_window_expires_and_is_bound_to_one_run_and_key(tmp_path):
     with decision_records.connection(tmp_path) as db:
         assert line_commissioning.change(db, "k", "검사 라인", RUN, 60, now=1000)["expiresAt"] == 1060

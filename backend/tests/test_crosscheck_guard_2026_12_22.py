@@ -679,6 +679,7 @@ def test_pace_during_assignment(copy, role):
 
 
 # With a kept photo a statement is refused for everybody, so nothing is told there any more.
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kept", [True, pytest.param(False, marks=known(
     "X10 (G6), closes with the trunk's switch of the part statement. The same part statement discloses that another person passed this line record"))])
 def test_line_statement(line_records, kept):  # noqa: F811

@@ -55,6 +55,7 @@ def begun(older):  # noqa: F811
     return older
 
 
+@pytest.mark.usefixtures("opened_release")
 @either_way
 @pytest.mark.parametrize("look", ("", "/photos", "the list"), ids=("page", "photos", "list"))
 def test_a_look_at_it_does_not_fail_it(begun, look, way):
@@ -74,6 +75,7 @@ def test_a_look_at_it_does_not_fail_it(begun, look, way):
     assert begun.model.judged[before:] == ["two.png", "three.png", "four.png"]   # each once: photo 2 had no verdict yet
 
 
+@pytest.mark.usefixtures("opened_release")
 @either_way
 def test_the_file_goes_while_a_photo_is_judged(begun, way):
     back = way(begun.file)
@@ -91,6 +93,7 @@ def test_the_file_goes_while_a_photo_is_judged(begun, way):
     whole(begun)
 
 
+@pytest.mark.usefixtures("opened_release")
 @either_way
 def test_the_file_goes_when_the_worker_starts(older, monkeypatch, way):  # noqa: F811
     back, real = [], inspection_counts.ensure
@@ -112,6 +115,7 @@ def test_the_file_goes_when_the_worker_starts(older, monkeypatch, way):  # noqa:
     assert older.model.judged == list(NAMES)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("says", ("database is locked", "attempt to write a readonly database", "database or disk is full"))
 def test_a_file_that_takes_no_writes_for_a_moment(older, monkeypatch, says):  # noqa: F811
     monkeypatch.setattr(inspection, "STOP_RETRY_SECONDS", .5)
