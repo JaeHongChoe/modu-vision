@@ -21,7 +21,7 @@ export function folderChoice(
 ) {
   const wanted = picked ?? own ?? '';
   const chosen = options.includes(wanted) ? wanted : '';
-  return { chosen, missing: chosen ? '' : (picked ?? '') };
+  return { chosen, missing: chosen ? '' : wanted };
 }
 
 /**
