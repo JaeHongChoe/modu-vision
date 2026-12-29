@@ -645,7 +645,7 @@ export function metricLine(split: 'val' | 'test', m: MetricSummary | null): stri
   if (m.earlierMissed || m.earlierMissedLocations) {
     if (m.earlierMissed) parts.push(M.metricMissed(m.earlierMissed));
     if (m.earlierMissedLocations) parts.push(MC.locationsShort(m.earlierMissedLocations));
-    if (m.missed != null) parts.push(M.earlierFiles);
+    if (m.missed != null || m.missedLocations != null) parts.push(M.earlierFiles);
     return `${M.earlierMetric} · ${head} · ${parts.join(' · ')}`;
   }
   if (m.missed != null) parts.push(M.metricMissed(m.missed));

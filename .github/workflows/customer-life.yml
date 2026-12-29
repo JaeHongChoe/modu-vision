@@ -33,7 +33,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-22.04, part: B}
+          - {os: ubuntu-24.04, part: A}
     env:
       MV_THROWAWAY_MACHINE: '1'
       PART: ${{ matrix.part }}

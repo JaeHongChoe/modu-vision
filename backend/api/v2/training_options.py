@@ -1758,21 +1758,22 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
             checking = listed_files.awaited(folder)
             again = dict(status="files", photos=0, unread=0, checking=checking, evaluatedAt=saved.get("evaluatedAt"),
                          canReevaluate=not checking and model_manifests.can_reevaluate(project, entry), reevaluatedAt=None)
-        if not again and not latest and assessment and assessment.published_split:
-            metric = metrics.get(assessment.published_split)
-            if metric and metric.get("missed"):
-                metric["earlierMissed"] = metric["missed"]
-        if again:
-            # Never offer earlier figures as today's performance. Keep known misses
-            # visible even during the first file or orientation check after an upgrade.
+        # An upgrade records files only as they are now. Show the losses known
+        # from the earlier evaluation separately from the question of a pass.
+        prior = ((entry.get(model_binding.NOTED) or {}).get("origin") == "upgrade"
+                 and model_binding.EVALUATED not in (entry.get("evaluation") or {}))
+        if again or prior and not latest:
             for split, metric in metrics.items():
-                if metric:
-                    earlier = dict(total=metric.get("total"), correct=None, failed=None)
-                    if metric.get("missed"):
-                        earlier["earlierMissed"] = metric["missed"]
-                    if metric.get("missedLocations"):
-                        earlier["earlierMissedLocations"] = metric["missedLocations"]
-                    metrics[split] = earlier
+                if not metric:
+                    continue
+                if not again and project["task"] == "classification" and split != (entry.get("evaluation") or {}).get("split"):
+                    continue  # A replay of the validation scores, not the earlier evaluation.
+                shown = dict(total=metric.get("total"), correct=None, failed=None) if again else dict(metric)
+                if metric.get("missed"):
+                    shown["earlierMissed"] = metric["missed"]
+                if metric.get("missedLocations"):
+                    shown["earlierMissedLocations"] = metric["missedLocations"]
+                metrics[split] = shown
         items.append(
             dict(
                 id=model,
