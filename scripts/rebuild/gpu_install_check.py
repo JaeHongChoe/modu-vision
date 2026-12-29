@@ -50,6 +50,58 @@ def check(args, name):
         assert original == libraries, (original, libraries)
 
 
+def failed_device(args):
+    # nvidia-smi still answers. Ask the installer and server about a nonexistent logical index.
+    env = {"MODU_PATCH_ORT_DEVICE": "cuda:999"}
+    where = args.install.parent / "bad-device"
+    where.mkdir(exist_ok=True)
+    result = subprocess.run(["deploy/install-runtime", "gpu"], cwd=args.install,
+                            env=dict(os.environ, MV_DATA=str(where), **env),
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True)
+    record = json.loads((where / "state/inspection-device.json").read_text())
+    print(result.stdout[-800:])
+    assert record["device"] == "cpu" and record["reason"] == "provider_failed"
+    assert result.stdout.strip().endswith(record["message"] + "\n" + record["fix"])
+    with gate.server(args, log="bad-device", extra=env) as origin:
+        api = gate.client(args, origin)
+        made = json.loads((args.results / "train-quick.json").read_text())
+        model = made["base"] + "/models/" + made["model"]
+        shown = api.v2("GET", model + "/acceleration")["inspection"]
+        print("FALLBACK", shown)
+        assert shown["device"] == "cpu" and shown["reason"] == "provider_failed" and shown["fix"]
+
+
+def upgrade(args, action):
+    # The upgrade command runs the incoming comparison tool against both installed versions.
+    script = Path("backend/upgrade_comparison.py").resolve()
+    before = args.results / "upgrade-before.json"
+    state = args.data / "state/inspection-device.json"
+    original = state.read_bytes() if state.is_file() else None
+    hooks = args.results / "threads"
+    hooks.mkdir(exist_ok=True)
+    (hooks / "sitecustomize.py").write_bytes(Path(__file__).with_name("gpu_threads.py").read_bytes())
+    env = dict(os.environ, MV_COMPARE_PHOTOS="10", MV_DATA=str(args.data), MV_DEVICE="cuda",
+               MODU_SERVICE_ENV="/dev/null", PYTHONPATH=os.pathsep.join(map(str, [args.install, hooks])))
+    owners = sorted(p.name for p in (args.install / ".team-backend/lib").glob("python*/site-packages/nvidia_cudnn*.dist-info"))
+    print("OWNERS", owners, flush=True)
+    assert len(owners) == (2 if action == "capture" else 1)
+    target = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    extra = [target] if action == "capture" else []
+    answer = subprocess.run([sys.executable, str(script), action, str(args.data), *extra, str(before)],
+                            env=env, cwd=args.install)
+    assert (state.read_bytes() if state.is_file() else None) == original
+    if action == "capture":
+        result = json.loads(before.read_text())
+        devices = [result["device"]]
+    else:
+        latest = max((args.data / "backups/upgrades").glob("*.json"))
+        result = json.loads(latest.read_text())
+        devices = [result["deviceBefore"], result["deviceAfter"]]
+    print("COMPARISON", devices, len(result["models"]), flush=True)
+    assert all(d and d.startswith("cuda:") for d in devices)
+    answer.check_returncode()
+
+
 def torch_patch(args):
     # Replay the synthetic patch recipe with the backend interpreter instead of the normal anomaly interpreter.
     made = json.loads((args.results / "train-patch.json").read_text())
@@ -69,7 +121,11 @@ def torch_patch(args):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "torch-patch":
+    if sys.argv[1] == "failed-device":
+        failed_device(settings())
+    elif sys.argv[1] in ("capture", "compare"):
+        upgrade(settings(), sys.argv[1])
+    elif sys.argv[1] == "torch-patch":
         torch_patch(settings())
     else:
         check(settings(), sys.argv[1])

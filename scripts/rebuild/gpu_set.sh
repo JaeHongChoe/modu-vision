@@ -2,7 +2,7 @@
 # The GPU set of the release gate: what the product does on a real NVIDIA GPU, in one go.
 # Recipe and times: docs/rebuild/gpu-lane-2026-12-29.md. Starts and collects only; it changes no product file.
 #
-#   scripts/rebuild/gpu_set.sh [STEP...]     default: install photos train judge lease compare same-verdicts nogpu train-cpu
+#   scripts/rebuild/gpu_set.sh [STEP...]     default: see the loop below
 #
 #   GPU_SET_ROOT      a folder for this check only: installation, data, photos (about 16 GB)   [required]
 #   GPU_LANE_OUT      a folder for the evidence of every run                                   [required]
@@ -62,12 +62,16 @@ install() {  # the installer as docs/deploy.md describes it for a GPU server, in
         MV_ENABLE_OCR_TRAIN=1 deploy/install)
 }
 
-for step in "${@:-install photos train ocr judge lease compare nogpu train-cpu same-verdicts}"; do
+for step in "${@:-install photos train clean torch-patch failed-device ocr judge lease compare nogpu train-cpu same-verdicts retry 8 12 during unseen smart trt quality}"; do
     for one in $step; do
         case $one in
             install) run "${INSTALL_LABEL:-install}" bash "$0" setup; ((bad == 0)) || exit 1;;
             setup) install || exit 1;;
-            clean|updated|path-control|torch-patch)
+            upgrade-before|upgrade-after)
+                action=capture
+                [[ $one == upgrade-before ]] || action=compare
+                CUDA_VISIBLE_DEVICES=0 run "$one" "$python" scripts/rebuild/gpu_install_check.py "$action";;
+            clean|updated|path-control|torch-patch|failed-device)
                 CUDA_VISIBLE_DEVICES=0 run "$one" "$python" scripts/rebuild/gpu_install_check.py "$one";;
             quality)
                 export MODU_ANOMALY_PYTHON=$GPU_SET_INSTALL/.team-anomaly/bin/python

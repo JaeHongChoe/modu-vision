@@ -240,7 +240,8 @@ def write(data, result):
     expected = (str(previous.get("device")).startswith("cuda:") or previous.get("cpuSince")
                 or os.getenv("MODU_PATCH_ORT_DEVICE", "").startswith("cuda:")
                 or os.getenv("MV_INSPECTION_DEVICE") in ("gpu", "cuda"))
-    if (expected or result["reason"] == "provider_failed") and result["device"] == "cpu" and result["reason"] in FIX:
+    reason = result.get("reason")
+    if (expected or reason == "provider_failed") and result["device"] == "cpu" and reason in FIX:
         result = dict(result, cpuSince=previous.get("cpuSince") or result["checkedAt"])
 
     path = state_path(data)

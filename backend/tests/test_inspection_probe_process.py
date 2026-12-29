@@ -66,12 +66,16 @@ def test_failed_probe_replaces_old_gpu_record(tmp_path, monkeypatch, capsys, bod
     code = f"""
 import os, sys, time
 from pathlib import Path
+if os.name == 'posix':
+    import resource
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 Path({str(pid_file)!r}).write_text(str(os.getpid()))
 print('earlier line', file=sys.stderr)
 print('loader detail', file=sys.stderr, flush=True)
 {body}
 """
-    monkeypatch.setattr(device, "PROBE_TIMEOUT", 1, raising=False)
+    if body == "time.sleep(60)":
+        monkeypatch.setattr(device, "PROBE_TIMEOUT", 1, raising=False)
     monkeypatch.setattr(device, "_PROBE_COMMAND", [sys.executable, "-c", code], raising=False)
     assert device.main(["probe", "--data", str(tmp_path), "--print-device"]) == 0
     out = capsys.readouterr()
