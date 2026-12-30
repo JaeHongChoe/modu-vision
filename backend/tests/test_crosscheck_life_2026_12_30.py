@@ -1040,7 +1040,6 @@ def clean_card(split):
                             split=split)
 
 
-@gap("K52")
 def test_substituted_cohort(check, monkeypatch):
     from backend.api.v2 import model_use
 
@@ -1054,7 +1053,6 @@ def test_substituted_cohort(check, monkeypatch):
     reject(check(P + "/models", old, dict(items=[dict(model, modelUse=clean_card("val"))])))
 
 
-@gap("K53")
 def test_incomplete_cohort(check, monkeypatch):
     from backend.api.v2 import model_use
 
@@ -1071,7 +1069,6 @@ def queued_body(body, **values):
                  texts=[[1, body]], bodies=[[1, life.digest(body)]], **values)
 
 
-@gap("K54")
 def test_old_number_after_reinstall(check, tmp_path, monkeypatch):
     # The removal snapshot and the reinstall are both on the closed release.
     body = dict(decisionId="a", verdict="합격", humanVerdict=None, modelVerdict="OK", reasons=["OK"])
@@ -1083,7 +1080,6 @@ def test_old_number_after_reinstall(check, tmp_path, monkeypatch):
     reject(check(P + "/access", {}, {}, step="reinstall"))
 
 
-@gap("K55")
 def test_uncounted_summary_member():
     # A corrupted membership cannot make a second pass disappear into a count of one.
     earlier = queued_body(dict(decisionId="a", verdict="합격"))
@@ -1095,7 +1091,6 @@ def test_uncounted_summary_member():
     reject(delivery(earlier, after, []))
 
 
-@gap("K56")
 def test_existing_number_does_not_replace_a_lost_one():
     body = dict(decisionId="a", verdict="불합격")
     second = [2, "decision", 0, "a"]
@@ -1108,7 +1103,6 @@ def test_existing_number_does_not_replace_a_lost_one():
     reject(delivery(first, after, []))
 
 
-@gap("K57")
 @pytest.mark.parametrize("key, fact", [
     ("rejectSample", dict(percent=5, receivedAt=1, assignedAt=2)),
     ("sourceDecisionChanged", dict(reason="withdrawn", at=2)),
@@ -1119,7 +1113,6 @@ def test_missing_known_fact(key, fact):
     reject(delivery(queued_body(body), queue(waiting=[], attempts=[tried()]), [sent]))
 
 
-@gap("K58")
 def test_hold_still_says_ok():
     body = dict(decisionId="a", verdict="합격", humanVerdict=None,
                 reasons=["OK"], reasonDetails=[dict(code="OK", message="모델이 합격으로 판정했습니다.")])
@@ -1127,7 +1120,6 @@ def test_hold_still_says_ok():
     reject(delivery(queued_body(body), queue(waiting=[], attempts=[tried()]), [sent]))
 
 
-@gap("K59")
 def test_hidden_field_in_reason():
     from backend.api.v2 import notice_body
 
@@ -1137,7 +1129,6 @@ def test_hidden_field_in_reason():
     reject(delivery(queued_body(body), queue(waiting=[], attempts=[tried()]), [dict(sent, delivery="1")]))
 
 
-@gap("K60")
 def test_gate_forgets_a_miss():
     from backend.api.v2 import field_evidence
 
@@ -1148,7 +1139,6 @@ def test_gate_forgets_a_miss():
     reject(delivery(queued_body(body), queue(waiting=[], attempts=[attempt]), [sent]))
 
 
-@gap("K61")
 @pytest.mark.parametrize("step", ["compare", "continue"])
 def test_reread_keeps_old_pass_reason(tmp_path, monkeypatch, step):
     copies, rows, errors, _ = inspect_copies(tmp_path, monkeypatch, step)
@@ -1160,7 +1150,6 @@ def test_reread_keeps_old_pass_reason(tmp_path, monkeypatch, step):
     reject(errors)
 
 
-@gap("K62")
 @pytest.mark.parametrize("form", ["refusal", "mixed", "save"])
 def test_open_sentence_outside_plain_success(check, monkeypatch, form):
     words = life.OPENED[1]
@@ -1184,7 +1173,6 @@ def test_open_sentence_outside_plain_success(check, monkeypatch, form):
         reject(errors)
 
 
-@gap("K63")
 def test_open_sentence_in_report(check, monkeypatch):
     from backend import release_gate
     from backend.api.v2 import field_evidence, report_cover
@@ -1198,7 +1186,6 @@ def test_open_sentence_in_report(check, monkeypatch):
     reject(check(P + "/report-jobs/r/html", html, html))
 
 
-@gap("K64")
 def test_open_fragment_before_training(monkeypatch):
     import ast
     from backend import release_gate
@@ -1218,7 +1205,6 @@ def test_open_fragment_before_training(monkeypatch):
                for call in ast.walk(tree)))
 
 
-@gap("K65")
 def test_receipt_before_live_queue_read(tmp_path, monkeypatch):
     # The first POST is received but its acknowledgement is lost. The row still waits
     # when this project's ledger is read. No new receipt follows the live boundary.
@@ -1246,12 +1232,10 @@ def test_receipt_before_live_queue_read(tmp_path, monkeypatch):
     reject(errors)
 
 
-@gap("K66")
 def test_catalogue_addition_cannot_delete_a_recipe(check):
     reject(check("/server/pretrained", dict(items=[dict(model="frozen_resnet18")]), dict(items=[])))
 
 
-@gap("K67")
 @pytest.mark.parametrize("change", [dict(modelDisplayName="수정한 이름"), dict(regions=[dict(label="균열")])])
 def test_unmasked_list_facts(tmp_path, monkeypatch, change):
     from backend.api.v2 import decision_records, display_names, notice_body

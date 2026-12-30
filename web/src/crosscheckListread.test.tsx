@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeAll, expect, it, vi } from 'vitest';
 import { ApiProvider, type Api, type Project, type ProjectSummary } from './api';
+import { useHome } from './api/homeHooks';
 import { ApiError } from './api/types';
 import { waitForRecords } from './screens/access/recordPreparation';
 import { AfterSettlement } from './screens/inspection/ReviewNext';
@@ -332,7 +333,7 @@ let combinedHome: Awaited<ReturnType<typeof projectOnTwoPages>>;
 beforeAll(async () => {
   combinedHome = await projectOnTwoPages();
 });
-it.fails('Y13 이후 쪽에서 미집계로 바뀐 프로젝트에 앞쪽의 0장을 쓰지 않는다', () => {
+it('Y13 이후 쪽에서 미집계로 바뀐 프로젝트에 앞쪽의 0장을 쓰지 않는다', () => {
   expect(combinedHome).toEqual({ counted: false, unknown: true });
 });
 
@@ -397,7 +398,7 @@ beforeAll(() => {
   expect(mixedCounts.length).toBeGreaterThan(0);
 });
 
-it.fails('Y17 오늘 같은 검사의 일반 재검 한 장과 이전 합격 네 장을 모두 센다', () => {
+it('Y17 오늘 같은 검사의 일반 재검 한 장과 이전 합격 네 장을 모두 센다', () => {
   expect(mixedCounts.reduce((sum, n) => sum + n, 0)).toBe(5);
 });
 
@@ -473,4 +474,127 @@ beforeAll(async () => {
 
 it.fails('Y18 저장 뒤 새 검사 목록을 기다리는 운영 현황에서 이전 한 장을 열지 않는다', () => {
   expect(duringRefresh).not.toContain('재검 1장 확인 시작');
+});
+
+it('오늘의 줄과 전체·종류 단추가 대표 사진 순서와 관계없이 같은 장수를 쓴다', () => {
+  const first = {
+    id: 'inspection/r-1',
+    kind: 'inspection',
+    run: 'r',
+    claimedBy: 'me',
+    group: { total: 1, mine: 1, rejected: 0, runCount: 1 },
+  };
+  const earlier = {
+    ...first,
+    id: 'inspection/r-2',
+    earlierPass: true,
+    group: { total: 4, mine: 2, rejected: 0, runCount: 4 },
+  };
+  const other = { id: 'blocked/r-9', kind: 'blocked', run: 'r', claimedBy: null };
+  for (const items of [
+    [first, earlier, other],
+    [earlier, first, other],
+  ]) {
+    const html = today(items, {})[0]!;
+    expect(html).toContain('전체 6');
+    expect(html).toContain('재검 5');
+    expect(html).toContain('다시 확인 1');
+    expect(html).toContain('class="st">5장');
+    expect(html).toContain('내가 맡음 3건');
+    expect(html).not.toContain('장이 있는 검사부터');
+  }
+});
+
+it('목록이 미확인이면 이전 검사의 합계를 대신 내보내지 않는다', () => {
+  const p = project as unknown as ProjectSummary;
+  const entry = {
+    project: p,
+    runId: 'r',
+    runName: null,
+    runCreatedAt: null,
+    runCount: 5,
+    total: 5,
+    trialCount: 0,
+    runs: 1,
+  };
+  const cache = new QueryClient();
+  const queue = {
+    total: 1,
+    loaded: 0,
+    pending: false,
+    failed: true,
+    rows: [],
+    leftOut: [],
+    retry: () => {},
+    missing: [{ project: p, noPhoto: false, checking: false }],
+  };
+  try {
+    const html = view(cache, <TodayQueue queue={queue} inspectionTotals={[entry]} />);
+    expect(html).toContain('aria-labelledby="home-review"');
+    expect(html).toContain('일부 프로젝트의 할 일을 불러오지 못했습니다.');
+    expect(html).toContain('다시 시도');
+    expect(html).not.toContain('5장');
+    expect(html).not.toContain('0장');
+    const pending = { ...queue, failed: false, missing: [], pending: true };
+    expect(view(cache, <TodayQueue queue={pending} inspectionTotals={[entry]} />)).toContain('5장');
+    expect(
+      view(
+        cache,
+        <TodayQueue
+          queue={pending}
+          inspectionTotals={[entry]}
+          uncounted={[{ projectId: p.id, name: p.name }]}
+        />,
+      ),
+    ).not.toContain('5장');
+  } finally {
+    cache.clear();
+  }
+});
+
+it('홈을 다시 읽다 실패해도 미집계가 남고 새 집계가 오면 장수를 갱신한다', async () => {
+  const cache = new QueryClient({ defaultOptions: { queries: { refetchOnMount: false } } });
+  const queryKey = ['home'];
+  const api = { capabilities: {}, site: { getHome: vi.fn() } } as unknown as Api;
+  const p = { projectId: project.id, name: project.name };
+  const counted = { ...p, reviewRunId: 'r', awaitingReviewCount: 5 };
+  function Home() {
+    const state = useHome([project as unknown as ProjectSummary]);
+    return (
+      <>
+        {state.uncounted.map((row) => row.name)}
+        {state.entries.map((row) => row.total)}
+      </>
+    );
+  }
+  const render = () =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={cache}>
+        <ApiProvider api={api}>
+          <Home />
+        </ApiProvider>
+      </QueryClientProvider>,
+    );
+  received.add(JSON.stringify(queryKey));
+  try {
+    cache.setQueryData(queryKey, { items: [counted] });
+    expect(render()).toBe('5');
+    cache.setQueryData(queryKey, { items: [counted], uncounted: [p] });
+    expect(render()).toBe(p.name);
+    await expect(
+      cache.fetchQuery({
+        queryKey,
+        queryFn: async () => {
+          throw new Error('중단');
+        },
+        retry: false,
+      }),
+    ).rejects.toThrow('중단');
+    expect(render()).toBe(p.name);
+    cache.setQueryData(queryKey, { items: [{ ...counted, awaitingReviewCount: 3 }] });
+    expect(render()).toBe('3');
+  } finally {
+    received.clear();
+    cache.clear();
+  }
 });

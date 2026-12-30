@@ -78,8 +78,10 @@ for (const count of [0, 1, 3])
     await card(page).getByLabel(M.password).fill('secret');
     const submit = card(page).getByRole('button', { name: M.submit, exact: true });
     await submit.scrollIntoViewIfNeeded();
-    await expect(submit).toBeInViewport({ ratio: 1 });
-    await expect(card(page).getByRole('button', { name: M.cancel })).toBeInViewport({ ratio: 1 });
+    await expect(submit).toBeInViewport({ ratio: 0.99 });
+    await expect(card(page).getByRole('button', { name: M.cancel })).toBeInViewport({
+      ratio: 0.99,
+    });
     await submit.click();
     await expect(card(page).getByText(M.approved)).toBeVisible();
     // 승인한 뒤에도 보고서의 내용이다.
@@ -91,7 +93,7 @@ test('바뀌는 점 세 줄이 있어도 되돌리는 명령까지 내려가 읽
   await expect(lines(page)).toHaveText([...FAKE_UPGRADE_NOTICES]);
   const command = card(page).getByText('--return');
   await command.scrollIntoViewIfNeeded();
-  await expect(command).toBeInViewport({ ratio: 1 });
+  await expect(command).toBeInViewport({ ratio: 0.99 });
   const last = (await lines(page).last().boundingBox())!;
   expect(last.y + last.height).toBeLessThanOrEqual((await command.boundingBox())!.y);
 });

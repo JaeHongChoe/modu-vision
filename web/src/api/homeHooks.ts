@@ -274,8 +274,11 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const notices: HomeState['notices'] = [];
   const waiting: HomeState['waiting'] = new Set();
   if (!fallback) {
-    // 다른 사람이 판정을 마쳤을 수 있습니다. 오늘로 돌아온 뒤 받은 요약만 작업 단추로 씁니다.
+    // 재시도 중에는 이전 장수를 쓰지 않는다. 이 화면에서 받은 미집계 표시는 새 답까지 남긴다.
+    const uncounted = summary.isFetchedAfterMount ? (summary.data?.uncounted ?? []) : [];
+    const unknown = new Set(uncounted.map((p) => p.projectId));
     for (const item of current?.items ?? []) {
+      if (unknown.has(item.projectId)) continue;
       const review =
         item.reviewRun ?? (item.latestRun?.id === item.reviewRunId ? item.latestRun : null);
       const nextRun = item.nextAction === 'review_inspection' ? review : item.latestRun;
@@ -339,7 +342,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       rejectStops,
       losses,
       copyHolds,
-      uncounted: current?.uncounted ?? [],
+      uncounted,
       passAuthority,
       passReasons,
       waiting,
