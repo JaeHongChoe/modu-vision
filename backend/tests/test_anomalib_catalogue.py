@@ -9,6 +9,7 @@ import pytest
 from backend.api.v2.errors import ApiV2Error
 from backend.api.v2.training_options import Advanced, MODELS, resolve
 from backend.engine.anomalib_recipes import RECIPES
+from backend.tests.evaluation_record import named_by_the_engine
 from backend.tests.test_api_v2 import create, wait
 from backend.tests.test_api_v2_patchcore import upload
 from backend.tests.test_getitune_journey import daemon
@@ -42,7 +43,9 @@ def test_padim_journey(daemon, tmp_path):
     job = wait(api, project, accepted.json()["id"], timeout=360)
     assert job["state"] == "done", job
     model = base + "/models/" + job["modelId"]
-    assert api.get(model + "/results").json()["reason"] == "no_independent_defect_check"
+    result = api.get(model + "/results").json()
+    assert result["reason"] == "no_independent_defect_check"
+    named_by_the_engine(tmp_path, job["modelId"], result)
     api.patch(base, json={"reviewThreshold": 1}).raise_for_status()
     prediction = api.post(model + "/predict", files={"file": images[0][1]}).json()
     assert prediction["verdict"] == "REVIEW", prediction

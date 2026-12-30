@@ -219,6 +219,7 @@ const shots: {
       await p.getByRole('button', { name: '폴더 검사 시작' }).click();
       await p.getByRole('heading', { name: '폴더 검사', level: 1 }).waitFor();
       await p.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await p.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
       await p.getByRole('button', { name: '검사 시작', exact: true }).click();
       await p.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor();
     },
@@ -264,6 +265,7 @@ const shots: {
     setup: async (p) => {
       await p.goto(`${BASE}/p/recent-screw/operate/inspect?fake=fast`);
       await p.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await p.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
       await p.getByRole('button', { name: '검사 시작', exact: true }).click();
       await p.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor();
       await p.locator('table.run-table tbody tr').first().waitFor();
@@ -278,6 +280,7 @@ const shots: {
       await segmentationResult(p);
       await p.getByRole('button', { name: '폴더 검사 시작' }).click();
       await p.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await p.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
       await p.getByRole('button', { name: '검사 시작', exact: true }).click();
       await p.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor();
       await p.getByRole('radio', { name: /^불합격/ }).check({ force: true });
@@ -294,6 +297,7 @@ const shots: {
       await segmentationResult(p);
       await p.getByRole('button', { name: '폴더 검사 시작' }).click();
       await p.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await p.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
       await p.getByRole('button', { name: '검사 시작', exact: true }).click();
       await p.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor();
       await p.getByRole('radio', { name: /^전체/ }).check({ force: true });
@@ -370,6 +374,7 @@ const shots: {
     setup: async (p) => {
       await p.goto(`${BASE}/p/recent-screw/operate/inspect?fake=fast`);
       await p.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await p.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
       await p.getByRole('button', { name: '검사 시작', exact: true }).click();
       await p.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor();
       await p.getByRole('button', { name: '확인 시작' }).click();
@@ -387,6 +392,7 @@ const shots: {
     setup: async (p) => {
       await p.goto(`${BASE}/p/recent-screw/operate/inspect?fake=fast,stale-policy`);
       await p.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await p.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
       await p.getByRole('button', { name: '검사 시작', exact: true }).click();
       await p.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor();
       await p.getByRole('button', { name: '확인 시작' }).click();
@@ -421,7 +427,7 @@ const shots: {
       await p.getByRole('heading', { name: '후보 시험을 마쳤습니다' }).waitFor({ timeout: 20_000 });
       await p.getByRole('link', { name: '모델 목록과 비교' }).click();
       await p.getByRole('table', { name: '완료한 모델' }).waitFor();
-      await p.getByRole('button', { name: '기록된 설정 보기' }).first().click();
+      await p.getByRole('button', { name: '평가·설정 보기' }).first().click();
       await p.getByLabel('이름', { exact: true }).fill('라인 2 시험 모델');
       await p.getByLabel('메모').fill('조명을 바꾼 뒤 학습');
       await p.getByRole('button', { name: '저장', exact: true }).click();
@@ -475,6 +481,7 @@ const shots: {
       await trainPatch(p);
       await p.getByRole('button', { name: '폴더 검사 시작' }).click();
       await p.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await p.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
       await p.getByRole('button', { name: '검사 시작', exact: true }).click();
       await p.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 20_000 });
       await p.getByRole('radio', { name: /^불합격/ }).check({ force: true });
@@ -499,6 +506,7 @@ const shots: {
     setup: async (p) => {
       await p.goto(`${BASE}/p/recent-screw/operate/inspect?fake=fast`);
       await p.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await p.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
       await p.getByRole('button', { name: '검사 시작', exact: true }).click();
       await p.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 20_000 });
       await p.getByRole('link', { name: /처음 화면/ }).click();
