@@ -376,7 +376,8 @@ def _line_read(db, state, actor, observed_at, choose):
 def _line_items(project, state, actor, observed_at, choose, deadline=None, read=None):
     """The line records ``choose`` picks from the heads, whole. ``choose(heads, unreadable)``: ``unreadable(head)`` reads
     the photo; None instead of it asks for every record that can be picked, whatever the photos say. ``read`` (``_line_read``): what the
-    ledger said at the moment of which the caller tells the rest. Nobody who writes waits while photos are read."""
+    ledger said at the moment of which the caller tells the rest. Every statement is read to its end, so nobody who writes waits while
+    photos are read."""
     with _ledger(project) as db:
         if db is None:
             return
@@ -385,16 +386,20 @@ def _line_items(project, state, actor, observed_at, choose, deadline=None, read=
             """The photos of these records that are gone, are not what was judged or cannot be decoded."""
             return line_inference.unreadable_photos(db, {head["digest"] for head in heads if head["photoAvailable"]})
 
-        if read is None:
-            if deadline is None:
-                db.execute("begin")
-            else:
+        if read is not None:
+            heads, records = read
+            chosen = choose(heads, unreadable)
+        for _ in range(3 if read is None else 0):   # a decision stored between the two readings leaves a place that another record takes
+            if deadline is not None:
                 from .operation_trends import begin_complete
                 begin_complete(db, project, deadline)
-            read = _line_read(db, state, actor, observed_at, choose)
-            db.rollback()
-        heads, records = read
-        chosen = choose(heads, unreadable)
+            heads = _line_heads(db, state, actor, observed_at)
+            if deadline is not None:
+                db.rollback()
+            chosen = choose(heads, unreadable)
+            records = _line_records(db, chosen)
+            if len(records) == len({head["id"] for head in chosen}):
+                break
         bad = unreadable(*chosen)
     # Of the ones that are shown together, those whose photo turns out unreadable stand behind the others.
     for head in sorted(chosen, key=lambda head: not head["photoAvailable"] or head["digest"] in bad):
@@ -646,13 +651,16 @@ SPECS = 10_000
 def _spec(root):
     """What an inspection was started with. A file that did not change since says the same."""
     file = root / "run.sqlite"
-    found = file.stat()
-    stamp = found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns
-    if (kept := _specs.get(str(file))) and kept[0] == stamp:
+    try:
+        found = file.stat()
+        stamp = found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns
+    except OSError:
+        found = stamp = None   # opening it says why
+    if stamp and (kept := _specs.get(str(file))) and kept[0] == stamp:
         return kept[1]
     with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=record_wait.seconds(root.parent.parent, 5))) as db:
         spec = stored_values.run_spec(db)
-    if time.time_ns() - found.st_mtime_ns > held_now.SETTLED:
+    if stamp and time.time_ns() - found.st_mtime_ns > held_now.SETTLED:
         while len(_specs) >= SPECS:
             _specs.pop(next(iter(_specs)), None)
         _specs[str(file)] = stamp, spec

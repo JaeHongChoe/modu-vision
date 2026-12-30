@@ -3,6 +3,7 @@
 The large list is compared with the walk through the ledger that a small one takes. Counted are the steps SQLite takes, the photos and
 the folders asked for, never the seconds."""
 import json
+import os
 import random
 import sqlite3
 from collections import Counter
@@ -184,6 +185,8 @@ def test_a_page_costs_the_same_wherever_it_lies(project, monkeypatch):  # noqa: 
         for n in gone:
             (inspection.home(project) / RUNS[n % 3] / str(n)).unlink(missing_ok=True)
         total = number - len(gone)
+        for run in RUNS:   # a folder that nobody wrote to just now is listed once
+            os.utime(inspection.home(project) / run, (1_700_000_000, 1_700_000_000))
         read(project, limit=10, offset=total - 10)   # the first one reads the order
         with monkeypatch.context() as patch:
             watched = Watched(patch)
@@ -245,14 +248,15 @@ def test_a_decision_is_saved_between_all_that_a_list_reads(project, monkeypatch)
     between(waiting_order.Order, "_part")
     for run in RUNS:
         with sqlite3.connect(inspection.home(project) / run / "run.sqlite") as db:
-            db.execute("create table if not exists meta(id integer primary key, body text)")
+            db.execute("create table run(spec text)")
+            db.execute("insert into run values('{}')")
     try:
         for offset in (0, 30, 70):
             assert read(project, limit=10, offset=offset)["items"]
         read(project, summary=True, today=True)
     finally:
         writer.close()
-    assert written["photos_there"] and written["shown"] and written["_part"], written
+    assert all(written[name] for name in ("photos_there", "_spec", "shown", "_part")), written
 
 
 def test_an_answer_that_holds_the_ledger_for_too_long_is_refused_and_lets_go(project, monkeypatch):  # noqa: F811
@@ -324,6 +328,7 @@ def test_a_record_that_is_none_leaves_its_photo_waiting_once(project, monkeypatc
     fill(project, [photo(n, "합격" if n < 3 else "재검") for n in range(1, 5)])
     with ledger.connection(store.v2_dir(project)) as db:
         db.execute("update mes.decisions set body=? where id=?", (body, f"{RUNS[0]}-1"))
+        db.commit()
         if filled:
             assert trends._fill_lookup(db)
     listed = read(project)["items"]

@@ -166,10 +166,14 @@ class Held:
             if words[pixels]:
                 self.rejected[identifier] = Hold(words[pixels][0])
         # A record that was written past the index says it itself, until the background has read it again.
-        for identifier, body, illegible, damaged in db.execute(
-                f"""select id,body,case when json_valid(body) then {decision_records.ILLEGIBLE} end,
-                           case when json_valid(body) then {waiting_records.PHOTO_DAMAGED} end
-                    from mes.decisions where id in (select id from mes.trend_lookup where dirty=1) limit ?""", (UNINDEXED,)).fetchall():
+        late = db.execute("""select d.id,d.body from mes.trend_lookup l cross join mes.decisions d on d.id=l.id
+                             where l.dirty=1 limit ?""", (UNINDEXED,)).fetchall()
+        doubts = {identifier: said for identifier, *said in db.execute(
+            f"""select id,case when json_valid(body) then {decision_records.ILLEGIBLE} end,
+                       case when json_valid(body) then {waiting_records.PHOTO_DAMAGED} end
+                from mes.decisions where id in (select value from json_each(?))""", (json.dumps([identifier for identifier, _ in late]),))} if late else {}
+        for identifier, body in late:
+            illegible, damaged = doubts[identifier]
             row, (run, _, pid) = record_recovery.readable(body), identifier.rpartition("-")
             if row is None or row.get("trial") or run in self.deleted or not pid.isdecimal() or not _models_own(row):
                 continue
@@ -596,7 +600,7 @@ def waiting_models(project, held, *, grouped=False, only=None, without=(), ledge
     number of its photos that can be opened (``photos_there``). ``only``: of these records. ``without``: not these. ``counted``:
     ``{inspection: (its first record, number)}`` of the ones that are held together, where they were counted already. The ledger is let
     go of before a row is given."""
-    if not held.rejected and not held.together:
+    if not held.rejected and not held.together or only is not None and not only:
         return
     asked = held.rejected.keys() if only is None else only
     with opened(project, ledger) as db:
