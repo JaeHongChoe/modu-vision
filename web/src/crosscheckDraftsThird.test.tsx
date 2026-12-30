@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { RegionDraftState } from './api/reading';
+import type * as SessionApi from './api/session';
 import { ApiError } from './api/types';
 import { emptyDraft, readUnsent, writeUnsent, type ReadingDraft } from './domain/reading';
 import { DraftSaveLine } from './screens/reading/DraftSaveLine';
@@ -110,7 +111,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it.fails('Q28 서버 보기의 답이 오기 전에 누른 선택으로 새 판을 확정하지 않는다', async () => {
+it('Q28 서버 보기의 답이 오기 전에 누른 선택으로 새 판을 확정하지 않는다', async () => {
   const { s, d } = await conflict();
   s.replace('unseen');
   const read = gate();
@@ -125,7 +126,7 @@ it.fails('Q28 서버 보기의 답이 오기 전에 누른 선택으로 새 판�
   expect(d.get().sync.question?.mine.regions[0]?.id).toBe('mine');
 });
 
-it.fails('Q29 서버 쪽을 고를 때 기한이 지났으면 이 창의 초안을 보내지 않는다', async () => {
+it('Q29 서버 쪽을 고를 때 기한이 지났으면 이 창의 초안을 보내지 않는다', async () => {
   const { s, d } = await conflict();
   s.calls.length = 0;
   s.replace(null);
@@ -171,7 +172,7 @@ async function documentFor(session: ReturnType<typeof store>) {
 
 const place = { projectId: 'p', owner: 'one', own: () => true };
 
-it.fails('Q30 저장소가 나중에 가득 차도 취소한 지우기를 다시 불러와 보내지 않는다', async () => {
+it('Q30 저장소가 나중에 가득 차도 취소한 지우기를 다시 불러와 보내지 않는다', async () => {
   const { s, api, open } = setup();
   const d = await open('one');
   s.down = true;
@@ -191,7 +192,7 @@ it.fails('Q30 저장소가 나중에 가득 차도 취소한 지우기를 다시
   expect(s.saved()).toBe('start');
 });
 
-it.fails('Q31 서버가 거절한 내용을 화면을 옮기는 것만으로 다시 보내지 않는다', async () => {
+it('Q31 서버가 거절한 내용을 화면을 옮기는 것만으로 다시 보내지 않는다', async () => {
   const { api, open } = setup();
   const d = await open();
   const put = vi
@@ -247,7 +248,7 @@ it('만료 뒤 저장 공간이 없어도 같은 문서에서 본인만 자기 �
   expect([s.calls, doc.warns()]).toEqual([['p/memory'], false]);
 });
 
-it.fails('Q32 보내는 중과 고르는 중에도 닫으면 이 창의 변경이 사라진다고 알린다', async () => {
+it('Q32 보내는 중과 고르는 중에도 닫으면 이 창의 변경이 사라진다고 알린다', async () => {
   const { s, open } = setup();
   const d = await open();
   s.replace('other');
@@ -260,7 +261,7 @@ it.fails('Q32 보내는 중과 고르는 중에도 닫으면 이 창의 변경�
   expect([saving, question].every((line) => line.includes('창을 닫으면'))).toBe(true);
 });
 
-it.fails('Q33 로그아웃 응답을 기다리며 새로 그린 영역까지 묻지 않고 버리지 않는다', async () => {
+it('Q33 로그아웃 응답을 기다리며 새로 그린 영역까지 묻지 않고 버리지 않는다', async () => {
   const { api, s } = setup();
   const doc = await documentFor(s.stores.unsent);
   const d = doc.windowDraft(api, place);
@@ -273,7 +274,7 @@ it.fails('Q33 로그아웃 응답을 기다리며 새로 그린 영역까지 묻
     return { logged_out: true };
   });
   vi.doMock('./api/session', async () => ({
-    ...(await vi.importActual<typeof import('./api/session')>('./api/session')),
+    ...(await vi.importActual<typeof SessionApi>('./api/session')),
     session,
   }));
   vi.doMock('./screens/signInKeeping', () => ({
@@ -305,7 +306,7 @@ it.fails('Q33 로그아웃 응답을 기다리며 새로 그린 영역까지 묻
   }
 });
 
-it.fails('Q34 새 창에 복사된 옛 편집을 그 창에서 보지도 않고 전송하지 않는다', async () => {
+it('Q34 새 창에 복사된 옛 편집을 그 창에서 보지도 않고 전송하지 않는다', async () => {
   const { s, api, open } = setup();
   const original = await open('one');
   original.update({ regions: [] });
@@ -320,24 +321,21 @@ it.fails('Q34 새 창에 복사된 옛 편집을 그 창에서 보지도 않고 
   expect(s.saved()).toBe('start');
 });
 
-it.fails(
-  'Q35 일시적으로 본인 확인이 안 된 뒤 연결이 돌아오면 예고한 대로 다시 보낸다',
-  async () => {
-    const { s, open } = setup();
-    let ready = true;
-    const d = await open('one', 'p', () => ready);
-    ready = false;
-    d.update(drawing('waiting'));
-    d.flush();
-    await d.settled();
-    const message = words(d);
-    ready = true;
-    d.reconnected();
-    await vi.advanceTimersByTimeAsync(31000);
-    console.info('Q35', message, s.calls, d.get().sync.state);
-    expect(s.saved()).toBe('waiting');
-  },
-);
+it('Q35 일시적으로 본인 확인이 안 된 뒤 연결이 돌아오면 예고한 대로 다시 보낸다', async () => {
+  const { s, open } = setup();
+  let ready = true;
+  const d = await open('one', 'p', () => ready);
+  ready = false;
+  d.update(drawing('waiting'));
+  d.flush();
+  await d.settled();
+  const message = words(d);
+  ready = true;
+  d.reconnected();
+  await vi.advanceTimersByTimeAsync(31000);
+  console.info('Q35', message, s.calls, d.get().sync.state);
+  expect(s.saved()).toBe('waiting');
+});
 
 it('다른 계정은 깨우지 않고 저장이 거절되면 남겨 두되 반복하지 않는다', async () => {
   const { s, api } = setup();
@@ -360,7 +358,7 @@ it('다른 계정은 깨우지 않고 저장이 거절되면 남겨 두되 반�
 
 const legacy = 'mv-reading-draft:p';
 
-it.fails('Q36 옛 사본의 첫 초안이 서버와 같아도 함께 남은 다른 영역을 버리지 않는다', async () => {
+it('Q36 옛 사본의 첫 초안이 서버와 같아도 함께 남은 다른 영역을 버리지 않는다', async () => {
   const { s, open } = setup();
   s.stores.old.setItem(
     legacy,
@@ -376,7 +374,7 @@ it.fails('Q36 옛 사본의 첫 초안이 서버와 같아도 함께 남은 다�
   expect(left.join(' ')).toContain('only-copy');
 });
 
-it.fails('Q37 첫 창에서 버린 옛 사본을 둘째 창에서 다시 사용하도록 권하지 않는다', async () => {
+it('Q37 첫 창에서 버린 옛 사본을 둘째 창에서 다시 사용하도록 권하지 않는다', async () => {
   const { s, open, api } = setup();
   s.stores.old.setItem(legacy, JSON.stringify({ ...drawing('old'), unsent: {} }));
   const a = await open();

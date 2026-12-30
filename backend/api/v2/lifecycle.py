@@ -642,7 +642,7 @@ def deletion_releases(project, jid, state):
 def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: str | None = None,
                       expectedReviewCount: int | None = None):
     project = routes._project(request)
-    from . import carried, decision_records, field_evidence, held_now, inspection_counts
+    from . import carried, decision_records, field_evidence, held_now, inspection_counts, record_recovery
     if not re.fullmatch("[a-f0-9]{32}", jid):
         raise ApiV2Error(404, "not_found", "검사 작업을 찾을 수 없습니다.")
     if cleanupOf is None:   # that one only removes what a finished deletion left
@@ -677,12 +677,15 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
             from .project_removal import ending_holds
             holds = dict(unidentified=0, fileNames=0, pictures=0)
             directory = store.v2_dir(project)
+            owed = set()
             if (directory / decision_records.FILE).is_file():
                 with decision_records.connection(directory) as db:
                     if field_evidence.pending_run_review(db, jid, state):
                         raise ApiV2Error(409, "inspection_evidence_pending",
                                          "현장 근거에 필요한 확인이 남아 있어 삭제하지 않았습니다. "
                                          "이 검사의 재검과 필요한 두 사람 확인을 먼저 마치십시오.")
+                owed = carried.settle_before_removal(project, root, state)
+                with decision_records.connection(directory) as db:
                     # Its rejects go on stopping a pass of the same picture. They count from the deletion on, below.
                     holds = ending_holds(project, state, jid, db)
                     _keep_words(project, db, jid, state)
@@ -693,6 +696,7 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
                 # A pass that still waits for its second person is kept as waiting, never as a pass: nobody can
                 # confirm it any more once the photos are gone.
                 held = held_now.read(project, fresh)
+                held.persons.update((key, held_now.Hold(record_recovery.UNMATCHED)) for key in owed)
                 summary = inspection.status(root, check_state=fresh, held_passes=held)
                 for field in ("secondChecks", "unconfirmedPassCount", "othersRejectCount"):   # no check is left to do
                     summary.pop(field, None)

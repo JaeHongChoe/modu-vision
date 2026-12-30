@@ -36,74 +36,136 @@ MARKERS = {'engine': 'MODU_GETITUNE_PYTHON', 'anomaly': 'MODU_ANOMALY_', 'smartl
 ELSEWHERE = {'test_getitune_cuda.py': 'engine'}
 
 
+def _root(path: Path) -> Path:
+    """The folder that ``backend.tests`` is imported from."""
+    return next((folder.parent.parent for folder in path.parents if folder.name == 'tests' and folder.parent.name == 'backend'),
+                path.parent)
+
+
+def _imported(node, path: Path):
+    """The full dotted names of an import: ``(name in the file, or '*', what it stands for)``."""
+    if isinstance(node, ast.Import):
+        for name in node.names:
+            yield (name.asname, name.name) if name.asname else (name.name.split('.')[0],) * 2
+        return
+    package = node.module or ''
+    if node.level:
+        folder = path.parents[node.level - 1].relative_to(_root(path)).parts
+        package = '.'.join([*folder, *([node.module] if node.module else [])])
+    for name in node.names:
+        yield (name.name, package) if name.name == '*' else (name.asname or name.name, f'{package}.{name.name}')
+
+
 @lru_cache(maxsize=None)
 def _module(path: Path):
-    """``({name: its source}, {imported name: (test module, name in it or None)}, its tree)`` of a test file. An import inside a
-    function counts as well."""
+    """``({name: [its statement and source]}, {imported name: what it stands for}, [modules of which it has every name],
+    its tree)`` of a test file. An import inside a function counts as well."""
     text = path.read_text(encoding='utf-8')
     tree, lines = ast.parse(text), text.splitlines()
-    own, brought = {}, {}
+    own, brought, whole = {}, {}, []
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             names = [node.name]
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+        else:   # also a name that is set below an ``if`` or a ``try``
             names = [part.id for part in ast.walk(node) if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)]
-        else:
-            continue
+            if isinstance(node, (ast.If, ast.Try, ast.With)):
+                names += [part.name for part in ast.walk(node) if isinstance(part, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
         first = min([node.lineno, *(mark.lineno for mark in getattr(node, 'decorator_list', ()))])
-        own.update(dict.fromkeys(names, (node, '\n'.join(lines[first - 1:node.end_lineno]))))
+        for name in dict.fromkeys(names):
+            own.setdefault(name, []).append((node, '\n'.join(lines[first - 1:node.end_lineno])))
+        if 'pytest_plugins' in names:   # their fixtures are fixtures of this file
+            whole += [part.value for part in ast.walk(node) if isinstance(part, ast.Constant) and isinstance(part.value, str)]
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == 'backend.tests':
-            brought.update({name.asname or name.name: (name.name, None) for name in node.names})
-        elif isinstance(node, ast.ImportFrom) and (node.module or '').startswith('backend.tests.'):
-            brought.update({name.asname or name.name: (node.module.removeprefix('backend.tests.'), name.name) for name in node.names})
-    return own, brought, tree
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for name, target in _imported(node, path):
+                if target == 'backend' or target == 'backend.tests' or target.startswith('backend.tests.'):
+                    if name == '*':
+                        whole.append(target)
+                    else:
+                        brought[name] = target
+    return own, brought, [name for name in whole if name.startswith('backend.tests.')], tree
 
 
-def _mentioned(node, brought):
+def _mentioned(node):
+    """Every name in it with the attributes that follow: ``a.b.c`` gives ``a``, ``a.b`` and ``a.b.c``."""
     for part in ast.walk(node):
-        if isinstance(part, ast.Name):
-            yield part.id, None
-        elif isinstance(part, ast.Attribute) and isinstance(part.value, ast.Name) and brought.get(part.value.id, ('', ''))[1] is None:
-            yield part.value.id, part.attr
+        rest, base = [], part
+        while isinstance(base, ast.Attribute):
+            rest.insert(0, base.attr)
+            base = base.value
+        if isinstance(base, ast.Name):
+            yield base.id, tuple(rest)
+
+
+def _file(root: Path, dotted: str):
+    """The test module that a dotted name begins with, and the rest of the name."""
+    parts = dotted.split('.')
+    for end in range(len(parts), 2, -1):
+        path = root.joinpath(*parts[:end])
+        for file in (path.with_name(path.name + '.py'), path / '__init__.py'):
+            if file.is_file():
+                return file, tuple(parts[end:])
+    return None, ()
+
+
+@lru_cache(maxsize=None)
+def _step(where: Path, name: str, rest: tuple):
+    """The source of this name in this file, and the names that it rests on: ``(sources, ((file, name, attributes), ...))``."""
+    own, brought, whole, _ = _module(where)
+    if name in brought:
+        file, left = _file(_root(where), '.'.join([brought[name], *rest]))
+        return (), ((file, left[0], left[1:]),) if file and left else ()
+    if name in own:
+        return (tuple(text for _, text in own[name]),
+                tuple(dict.fromkeys((where, *other) for node, _ in own[name] for other in _mentioned(node))))
+    files = [_file(_root(where), module)[0] for module in whole]
+    return (), tuple((file, name, rest) for file in files if file)
 
 
 def _behind(path: Path, names) -> str:
     """The source of these names, and of every name of the test modules that they rest on."""
-    found, waiting, texts = set(), [(path, *name) for name in names], []
+    found, waiting, texts = set(), [(path, *name) for name in names], {}
     while waiting:
-        where, name, attribute = waiting.pop()
-        if (where, name, attribute) in found or not where.is_file():
-            continue
-        found.add((where, name, attribute))
-        own, brought, _ = _module(where)
-        if name in brought:
-            module, original = brought[name]
-            if original or attribute:
-                waiting.append((where.parent / (module.replace('.', '/') + '.py'), original or attribute, None))
-        elif name in own and attribute is None:
-            node, text = own[name]
-            texts.append(text)
-            waiting += [(where, *other) for other in _mentioned(node, brought)]
+        place = waiting.pop()
+        if place not in found:
+            found.add(place)
+            sources, more = _step(*place)
+            texts.update(dict.fromkeys(sources))
+            waiting += more
     return '\n'.join(texts)
+
+
+def _skips(node, words=('skip', 'skipif')):
+    return any(isinstance(part, ast.Call) and getattr(part.func, 'attr', getattr(part.func, 'id', None)) in words for part in ast.walk(node))
 
 
 def skips(path: Path) -> str:
     """What decides whether cases of this file are skipped: the conditions of its marks and the functions that skip, with
     everything they take from other test modules."""
-    _, brought, tree = _module(path)
+    own_names, brought, whole, tree = _module(path)
     names, own = [], []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'skipif':
-            names += _mentioned(node, brought)
-            own.append(ast.unparse(node))
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
-                isinstance(part, ast.Call) and isinstance(part.func, ast.Attribute) and part.func.attr == 'skip' for part in ast.walk(node)):
-            names += _mentioned(node, brought)
+        if (isinstance(node, ast.Call) and getattr(node.func, 'attr', getattr(node.func, 'id', None)) == 'skipif'
+                or isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _skips(node, ('skip',))
+                or isinstance(node, ast.If) and node in tree.body and _skips(node, ('skip',))):   # the whole file
+            names += _mentioned(node)
             own.append(ast.unparse(node))
     # A mark or a fixture that was made in another test module skips here too.
-    for name in brought:
-        if 'skip' in (text := _behind(path, [(name, None)])):
+    used = {(name, ()) for name in brought}
+    used.update(place for place in _mentioned(tree) if place[1] and place[0] in brought)
+    waiting, seen = [_file(_root(path), module)[0] for module in whole], set()
+    if whole:
+        used.update(place for place in _mentioned(tree) if place[0] not in own_names and place[0] not in brought)
+    while waiting:   # a fixture is asked for by the name of an argument
+        file = waiting.pop()
+        if file and file not in seen:
+            seen.add(file)
+            there, _, more, _ = _module(file)
+            arguments = {part.arg for part in ast.walk(tree) if isinstance(part, ast.arg)}
+            used.update((name, ()) for name in there if name in arguments and name not in own_names)
+            waiting += [_file(_root(file), module)[0] for module in more]
+    for place in sorted(used):
+        if 'skip' in (text := _behind(path, [place])):
             own.append(text)
     return '\n'.join([*own, _behind(path, names)])
 

@@ -1697,8 +1697,10 @@ export type EvaluationPending = {
   id: string;
   projectId: string;
   kind: "comparison" | "reevaluation" | "results" | "sheet";
-  state: "running";
-  stage: "waiting" | "evaluating";
+  state: "running" | "failed";
+  stage: "waiting" | "evaluating" | "failed";
+  code?: string | null;
+  error?: string | null;
   modelId?: string | null;
   progress?: {
     [key: string]: number;

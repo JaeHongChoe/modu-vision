@@ -169,3 +169,72 @@ The migration notes specify newest only. Q36 is a silent loss outside the accept
 On mvr, both focused Vitest runs (`8bc6243e52` and formatted `b9b8f86ec`) of `web/src/crosscheckDraftsThird.test.tsx` and `web/src/crosscheckLate.test.tsx` had 22 passes, 10 expected failures (Q28–Q37), 0 skips and 0 unexpected failures each. I checked each logged observation against the table. Prettier passed on the new file. My first standalone TypeScript check omitted the project's ES2023 library and reported TS2339 and TS7006 at thresholdPreview.ts:209. The focused check passed with the configured ES2023 and DOM libraries.
 
 I did not run live browsers, login or access changes, actual storage exhaustion or cloning, the full web or backend suite. Q34 assumes a duplicated session store. Q33 uses the logout hook with a simulated reply and redirect. The storage, document events, revisioned API and clock were simulated. The installer, test runners, formatter, diff and compiler exited. Only the checking shell remained in the checkout process list. No services or detached processes needed stopping. `mvr --drop` removed the checkout and temporary directory.
+
+## Repair of the third reading: Q28–Q37
+
+All ten are repaired. Their cases in `web/src/crosscheckDraftsThird.test.tsx` pass as written and carry no mark. Bare file names refer to `web/src/screens/reading`. The rules and states are in [the note on the drafts](reading-drafts-2026-12-30.md).
+
+| ID | What happens now | Further cases |
+|---|---|---|
+| Q28 | From the press until the server's copy has been read, neither choice nor preview can be pressed. A press that still arrives is dropped. If the copy changed, the new question is shown. | useDraft.cases: a choice during the reading is not taken |
+| Q29 | If the server's copy is gone when it is chosen, nothing is sent. The line says it expired and offers to use or discard this window's draft. | both answers after expiry |
+| Q30 | If the replacement of a pending write cannot be stored, the older one is removed before the line changes. | the case itself |
+| Q31 | A refusal for size is kept with the draft, across pages and a reload, until the content changes or retry is pressed. | reload, then retry |
+| Q32 | The saving line and the choosing line both say that closing loses the content. | the case itself |
+| Q33 | The editor is locked from the press on sign-out to the reply, and opens again on a refusal, an error or an open question. | lock and refusal |
+| Q34 | Each window has a name and writes it with its pending draft. A copied window gets a new name, so an inherited draft is never sent before a person chooses it in the editor. If the window that made it answers, the inherited draft is dropped and the server's is shown. | reload, maker open, maker closed (both answers), one browser case |
+| Q35 | The owner check is repeated five times at 2, 4, 8, 16 and 30 seconds. Then the line says a press is needed. A returning connection also starts it again. | the limit and the press |
+| Q36 | Every real branch that differs from the server is asked in turn. The old slot stays until all are answered. | two real branches, asked one by one |
+| Q37 | The old slot is read again before an offer is shown and before its answer is applied. If it is gone or rewritten, the offer is withdrawn and the line says so. | both answers after the copy went |
+
+**Q33.** The case adds an edit to the object directly, past the locked editor. The object therefore still takes such an edit and keeps the browser's leave question if the window's storage refused it.
+
+**Q34, first window closed before the copy starts.** Nobody answers within one second. Nothing is sent from outside the editor, and the editor asks with the inherited draft beside the server's. No loss is added. If the closing window's last write did reach the server, both are equal and nothing is asked.
+
+### Accepted losses
+
+The list in the note had six points and has seven now; the ruling speaks of nine, so please check that the same list is meant. None was removed.
+
+- Q30 adds one: when the window's storage refuses new content, the older stored content goes too, so a reload loses everything unsent in that window. The line says so.
+- Q32 makes the line announce the first loss (closing with unsent or unanswered content) in every state.
+- Q36 ends the silent loss of other branches, which was never on the list.
+
+### Findings of my own
+
+| ID | Severity | Finding | State |
+|---|---|---|---|
+| Q38 | MEDIUM | A click that only selected a region counted as a move by zero (`RegionCanvas.tsx`). It wrote the unchanged draft, gave the server a new revision, added an empty undo step, and could make another window with unsent work ask for no reason. | Repaired: an unchanged box is not a change. The browser case for copied windows clicks a region and expects no write. |
+| Q39 | MINOR | A window the browser has put to sleep cannot answer within one second. Its copy then asks as if it were closed. Nothing is sent unseen, and the sleeping window's own later write is refused as stale and asks. | Left, by reasoning only; not tried in a browser |
+| Q40 | MINOR | A reload in the middle of answering several old branches asks again about those already discarded, because the old slot is never rewritten. | Left, stated in the note |
+
+### Changes to existing cases
+
+- `crosscheckLate.test.tsx`, Q23: the assertion that the line before the choice does not say 사라집니다 is removed. Q32 now requires that warning.
+- The same file reads the question's text from its new place in the messages.
+- `crosscheckDraftsThird.test.tsx`: besides the marks, one type annotation changed. ESLint (`consistent-type-imports`) failed on the file as merged.
+
+`web/src/domain/reading.ts` also changed. It is outside the folders named in the limits, but holds the storage functions that Q30, Q31, Q34 and Q36 concern.
+
+### Checks
+
+All on the development server through `mvr`.
+
+| Lane | Result |
+|---|---|
+| prettier, ESLint, tsc | passed on the final files |
+| Vitest, 30 files (drafts, domain/reading, the crosscheck files that use them, messages, manual phrases) | 285 passed |
+| Browser, real server, `reading-draft` | 8 passed; the copied-window case 4 more times, 4 passed |
+| Browser, real server, `reading` | 1 passed |
+| Browser, simulated server, `reading-draft` and `reading` | 8 passed |
+| Browser, team server, `signin` | 20 passed |
+
+The Vitest, `reading`, simulated-server and team runs came before the last two edits of `reading-draft.spec.ts`; nothing else changed after them.
+
+Failures on the way:
+
+- The first unit run had two failures: a branch equal to the server was asked about later (repaired), and a new case of mine counted the window's name as a draft.
+- `복제한 창은 따라온 옛 변경을 보내지 않고, 남긴 창이 닫혔으면 편집기에서 묻는다` failed in three runs. The first failure was Q38. The others came from the test: the closing window's last write reached the server after the test's network block had ended with its page, as a log of the requests and of the server's draft showed. The case now cuts the network inside that document. It also keeps the second copy offline until then. No assertion was weakened.
+
+Looked at in 1366x768 and 1920x1080: question from another window and from another PC, server changed meanwhile, old copy alone and beside a server draft, copied window, storage refused, not saved, not read, and not saved on the training page. The lines for an expired server copy, a stopped owner check, a withdrawn old copy and the sign-out lock were checked by unit cases only, not looked at.
+
+Not run: the whole web suite, the backend suite, other browsers than Chromium, a real full disk. The copied window was made with `window.open`, not with the browser's own duplicate command. No process of mine is left; the servers ended with their test runs, and `mvr --drop` removed the checkout.

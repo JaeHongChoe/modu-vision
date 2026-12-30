@@ -1003,11 +1003,12 @@ def operation_trends(project_id: str, request: Request,
     cache = {}
     deadline = time.monotonic() + FILL_SECONDS
     with prepared(store.v2_dir(project)) as (db, progress):
+        # A progress report about facts must not mask an incomplete waiting index.
+        begin_complete(db, project, deadline)
         if progress:
             return dict(preparing=dict(counted=progress[0], total=progress[1]), timeZone=zone_name(zone),
                         start=start, end=end, activeModelId=model, days=[], totals=counts({}), pareto=[],
                         failedPhotos=0, hold=None)
-        begin_complete(db, project, deadline)
         for key, *values in db.execute(
                 f"select q, {', '.join(f'sum({c})' for c in TOTALS)} from mes.trend_totals where q>=? and q<? group by q",
                 (lower, upper)):

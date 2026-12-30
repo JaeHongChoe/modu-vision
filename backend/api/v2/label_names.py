@@ -171,16 +171,30 @@ def of_others(state, names=None):
 
 def apart(state):
     """The names that look like the good label, or like an earlier name of its own, and are another label's: a project of an
-    earlier version can hold the good label twice, in two spellings of the same letters. ``verdict.project_normal_classes``
-    says which of them is good."""
+    earlier version can hold the good label twice, in two spellings of the same letters. The one that was named is good."""
     good = store.normal_names(state)
     if not good:
         return frozenset()
-    from .verdict import project_normal_classes
     like = {store.label_key(name) for name in good}
     known = {*store.all_labels(state), *theirs(state, store.normal_label(state)), *(state.get("namesOfOthers") or ())}
-    alike = {name for name in known if store.label_key(name) in like}
-    return frozenset(alike - project_normal_classes(alike, state)) if alike else frozenset()
+    return frozenset(name for name in known.difference(good) if store.label_key(name) in like)
+
+
+def called_good(name, good, others):
+    """The one answer to "does this class of a model, or this name from outside, mean the good label", for the verdict and
+    for the evaluation. ``good``: ``store.normal_names``; ``others``: ``apart``. One of the good names means it exactly.
+    Another spelling means it too, but not where the project has or had another label of the same letters: nobody can tell
+    then which of them it is, and what is not known to be good passes nothing."""
+    if name in good or name in others:
+        return name in good
+    key = store.label_key(name)
+    return any(store.label_key(own) == key for own in good) and all(store.label_key(other) != key for other in others)
+
+
+def is_good(state, label):
+    """Whether this name is the good label of today itself, not one that only looks like it."""
+    good = store.normal_label(state)
+    return bool(good and label) and called_good(label, [good], apart(state))
 
 
 def meaning(name, others=frozenset()):

@@ -104,6 +104,27 @@ def seconds(directory, usual):
     return max(0, min(usual, until - now))
 
 
+@contextmanager
+def before_inspections(directory):
+    """Leave the project its remaining file wait while home reads the ledger.
+
+    The shared page deadline and the fast retry for a recently busy file
+    still apply. A retry cannot restore time already spent on inspections.
+    """
+    budget = _current.get()
+    if not budget or budget[0] is None:
+        yield
+        return
+    end, projects, _ = budget
+    key = str(directory)
+    began = monotonic()
+    try:
+        yield
+    finally:
+        if key in projects:
+            projects[key] = min(end, projects[key] + (monotonic() - began))
+
+
 def later(path):
     """A GET could only give the cautious answer. Remember the first busy file, not the answers."""
     budget = _current.get()

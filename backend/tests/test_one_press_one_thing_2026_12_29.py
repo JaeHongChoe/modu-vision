@@ -455,7 +455,9 @@ def test_comparison(action, monkeypatch, kind):
             return field_learning.compare_field(pid, str(value), request)
         if kind == "compare_models":
             return training_options.compare_models(pid, request, SimpleNamespace(models=["base", str(value)]))
-        return unseen_comparison.compare_unseen(pid, request, body_with(value))
+        body = body_with(value)
+        body.models, body.revision = [], "same"   # what every real body has besides
+        return unseen_comparison.compare_unseen(pid, request, body)
 
     assert_once(compare)
     compute.assert_called_once()

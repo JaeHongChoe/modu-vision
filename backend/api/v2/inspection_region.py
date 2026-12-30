@@ -341,7 +341,7 @@ class EvaluationAnswers(NamedTuple):
 
     def called_good(self, name):
         """Whether a model that gave this name to a photo called it good."""
-        return label_names.meaning(name, self.others) in {label_names.meaning(own, self.others) for own in self.good}
+        return label_names.called_good(name, self.good, self.others)
 
 
 def evaluation_answers(task, state, source=None):
