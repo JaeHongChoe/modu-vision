@@ -9,9 +9,10 @@ import {
   useProject,
   type Project,
 } from '../../api';
-import { Button, LinkButton } from '../../components/Button';
-import { PageHeading } from '../../components/PageHeading';
+import { Button } from '../../components/Button';
+import { PageHead } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { training } from '../../messages';
 import { enhancement as M } from '../../messages.enhancement';
 import { usePageTitle } from '../../usePageTitle';
 import { useRestorationChoice } from './useRestorationChoice';
@@ -57,7 +58,7 @@ export function EnhancementTrain({ project, embedded }: { project: Project; embe
   );
 
   const recipe = useEnhancementRecipe(project.id, inspection && tab === 'recipe');
-  const setRecipe = useSetEnhancementRecipe(project.id);
+  const setRecipe = useSetEnhancementRecipe(project.id, recipe.data ?? null);
   const manage = live.access?.actions.includes('manage') ?? true;
 
   // 쌍을 고르는 목록은 이름순(장면02 다음 장면10)으로 둔다. 서버 순서는 넣은 순서와 다를 수 있다.
@@ -88,16 +89,14 @@ export function EnhancementTrain({ project, embedded }: { project: Project; embe
   const restoration = catalogue.data.models.find((m) => m.model === 'restoration');
   return (
     <section className="screen s3">
-      <div>
-        <p className="eyebrow">{project.name}</p>
-        <PageHeading>{M.trainTitle}</PageHeading>
-        <p className="lead">{inspection ? M.trainLead : M.restorationTrainLead}</p>
-        {inspection && (
-          <LinkButton onClick={() => navigate(`/p/${project.id}/train`)}>
-            ← {M.backToTrain}
-          </LinkButton>
-        )}
-      </div>
+      <PageHead
+        {...(inspection
+          ? { back: { to: `/p/${project.id}/train`, label: training.backToTrain } }
+          : {})}
+        above={project.name}
+        title={M.trainTitle}
+        lead={inspection ? M.trainLead : M.restorationTrainLead}
+      />
       <div className="subnav" role="tablist" aria-label={M.trainTitle}>
         {(
           [

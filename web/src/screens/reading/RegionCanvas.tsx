@@ -65,11 +65,14 @@ export function RegionCanvas({
     width: `${((b[2] - b[0]) / width) * 100}%`,
     height: `${((b[3] - b[1]) / height) * 100}%`,
   });
-  const update = (id: string, box: ReadingBox, group?: string) =>
+  // 고르기만 한 누름은 옮긴 것이 아니다. 저장하면 서버의 판이 바뀌어 다른 창이 까닭 없이 묻는다
+  const update = (id: string, box: ReadingBox, group?: string) => {
+    if (regions.find((r) => r.id === id)?.box?.every((v, i) => v === box[i])) return;
     onChange(
       regions.map((r) => (r.id === id ? { ...r, box } : r)),
       group,
     );
+  };
 
   const preview = (): { id: string | null; box: ReadingBox } | null => {
     if (!drag) return null;
@@ -136,8 +139,14 @@ export function RegionCanvas({
       );
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
+      const boxes = Array.from(
+        stage.current?.querySelectorAll<HTMLElement>('.region-box[role="button"]') ?? [],
+      );
+      const index = boxes.indexOf(e.currentTarget as HTMLElement);
+      const next = boxes[index + 1] ?? boxes[index - 1];
+      if (!next) onSelect(null);
+      (next ?? stage.current)?.focus();
       onChange(regions.filter((x) => x.id !== r.id));
-      onSelect(null);
     } else if (e.key === 'Escape') onSelect(null);
   };
 
@@ -147,6 +156,7 @@ export function RegionCanvas({
       style={{ aspectRatio: `${width} / ${height}` }}
       ref={stage}
       role="application"
+      tabIndex={-1}
       aria-label={M.data.stageLabel}
       aria-roledescription="영역 편집 영역"
       onPointerDown={(e) => {

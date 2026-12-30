@@ -156,6 +156,8 @@ def test_cancel_during_photo_preparation(server, monkeypatch, tmp_path, family, 
     base = f"/api/v2/projects/{pid}"
     endpoint = base + "/training"
     payload = {"advanced": {"epochs": 2}} if advanced else {}
+    if family in ("detection", "segmentation"):
+        payload["confirmations"] = ["pretrained_required"]
     if family == "classification":
         imported(api, pid, per_label=3)
     else:

@@ -1,4 +1,4 @@
-import { searchText } from './searchText';
+import { sameLabel, searchText } from './searchText';
 import type { ClassificationDataset, Dataset, DetectionDataset, Label, Photo } from '../api/types';
 
 export const UNLABELED = 'unlabeled';
@@ -229,7 +229,7 @@ export function addLabel(
 
 /** 위치 찾기: 이름표(불량 종류)별 박스 수 */
 export function boxCountsByClass(ds: DetectionDataset): Record<string, number> {
-  const counts: Record<string, number> = {};
+  const counts: Record<string, number> = Object.create(null);
   for (const a of Object.values(ds.annotations))
     for (const b of a.boxes) counts[b.cls] = (counts[b.cls] ?? 0) + 1;
   return counts;
@@ -260,7 +260,7 @@ export function recognisedNormalLabel(names: readonly string[]): string | null {
   return hits.length === 1 ? (hits[0] ?? null) : null;
 }
 
-/** 정상 이름표가 있는 프로젝트에서만 이름표에 의미 색을 쓴다. 없으면 undefined(중립). */
+/** 양품 이름표가 있는 프로젝트에서만 이름표에 의미 색을 쓴다. 없으면 undefined(중립). */
 export function labelTone(
   normalLabel: string | null | undefined,
   name: string,
@@ -269,5 +269,5 @@ export function labelTone(
   if (!normalLabel && legacyNormalLabels?.length)
     return legacyNormalLabels.includes(name) ? 'ok' : 'bad';
   if (!normalLabel) return undefined;
-  return name.trim().toLowerCase() === normalLabel.trim().toLowerCase() ? 'ok' : 'bad';
+  return sameLabel(name, normalLabel) ? 'ok' : 'bad';
 }
