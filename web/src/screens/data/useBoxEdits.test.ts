@@ -75,8 +75,11 @@ import {
   ApiError,
   keys,
   REREAD_LIMIT_MS,
-  useReloadEditedPhoto,
-  type Annotation, type Box, type DetectionDataset } from '../../api';
+  useReloadEditedPhoto as reloadHook,
+  type Annotation,
+  type Box,
+  type DetectionDataset,
+} from '../../api';
 import { detection as M } from '../../messages';
 import { saveState as S } from '../../messages.editor';
 import { SAVE_DELAY_MS, useBoxEdits as hook } from './useBoxEdits';
@@ -151,7 +154,7 @@ function open() {
   h.qc = qc;
   h.api = api;
   let edits!: ReturnType<typeof hook>;
-  let reload!: ReturnType<typeof useReloadEditedPhoto>;
+  let reload!: ReturnType<typeof reloadHook>;
   const draw = () => {
     h.at = 0;
     edits = hook({
@@ -160,7 +163,7 @@ function open() {
       stripDirection: true,
       say: () => {},
     });
-    reload = useReloadEditedPhoto('p');
+    reload = reloadHook('p');
     for (const run of h.effects.splice(0)) run();
   };
   let asked = false;

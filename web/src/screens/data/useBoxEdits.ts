@@ -361,11 +361,7 @@ export function useBoxEdits({
       if (latest.kind !== 'detection' || !base || inflight.current.has(photoId)) return;
       const fresh = latest.annotations[photoId];
       const size = latest.photos.find((p) => p.id === photoId)?.original;
-      if (
-        fresh &&
-        (fresh.revision ?? 0) > (base.revision ?? 0) &&
-        arrived(photoId, fresh, size)
-      )
+      if (fresh && (fresh.revision ?? 0) > (base.revision ?? 0) && arrived(photoId, fresh, size))
         void putFound(photoId, fresh);
     },
     [arrived, putFound],
@@ -777,6 +773,9 @@ export function useBoxEdits({
     },
     /** 저장하려던 변경 대신 다른 사람이 바꾼 박스가 이 사진에 나온 횟수. 늘었으면 그 박스를 본 뒤의 확인만 센다. */
     renewals: (photoId: string) => renewals.current.get(photoId) ?? 0,
-    clearError: (id: string) => setStatus(id, { kind: 'idle' }),
+    // 다시 읽은 목록에서 이미 저장됨으로 맺었으면 그대로 둔다.
+    clearError: (id: string) => {
+      if (statesRef.current.get(id)?.kind === 'error') setStatus(id, { kind: 'idle' });
+    },
   };
 }

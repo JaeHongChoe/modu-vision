@@ -736,7 +736,7 @@ async function putAnnotation(
   projectId: string,
   photoId: string,
   annotation: Annotation,
-  counted?: Pick<DetectionDataset, 'readiness'>,
+  counted?: Pick<Extract<Dataset, { kind: 'detection' }>, 'readiness'>,
 ) {
   await putSaved(qc, projectId, (previous) =>
     previous.kind === 'detection'
