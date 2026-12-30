@@ -1,26 +1,33 @@
 import { Link } from 'react-router-dom';
 import { region } from '../../messages.region';
-import { routing } from '../../messages.routing';
+import { classReview, routing } from '../../messages.routing';
 import { evidence as E } from '../../messages.evidence';
 import { evidenceState, isModelStop } from '../../domain/passEvidence';
-import { ReentryDetails } from '../result/PassEvidence';
+import { CountStopped, evidencePath, ReentryDetails } from '../result/PassEvidence';
+import { useFieldLimit } from './useFieldLimit';
 import { fieldSample } from './evidenceSample';
-import { useApi, type Project } from '../../api';
+import { useApi, useInspections, type Project } from '../../api';
+import { reviewQueue } from '../../domain/inspection';
+import { useRelease } from '../../api/release';
+import { release } from '../../messages.release';
+import { inspectionWork } from './inspectionWork';
+import type { OperatingModel } from '../../messages.designated';
 import type { OverviewPassCriterion as PassCriterion } from '../../api/generated';
 import { Button } from '../../components/Button';
+import { LeftOutPhotos } from '../../components/LeftOutPhotos';
 import { Card } from '../../components/Card';
 import { missCounts } from '../../messages';
 import { overview as M } from '../../messages.operation';
 import { useSettingsAnchor } from '../admin/useSettingsAnchor';
 import { cardHelpProps, CardHelpLink } from '../help/CardHelp';
-import { hasException, readableCriterion, readableReason, shownMinimum } from './criterion';
+import { readableCriterion, shownMinimum } from './criterion';
 import { CriterionEditor, OriginalMinimum } from './CriterionEditor';
 import { useAccount } from '../TeamSession';
 
 const copy = M.passCriterion;
 
 function ComparedPhotos({ criterion, task }: { criterion: PassCriterion; task: Project['task'] }) {
-  const { facts, regionHold, regionEvaluation } = criterion;
+  const { facts, regionHold, regionEvaluation, certification } = criterion;
   const different = regionHold === 'inspection_region_changed';
   const dense = task === 'location' || task === 'segmentation';
   if (!facts && (regionEvaluation || different))
@@ -35,15 +42,22 @@ function ComparedPhotos({ criterion, task }: { criterion: PassCriterion; task: P
         ? copy.enhancement
         : task === 'reading'
           ? copy.reading
-          : copy.unmeasured}
+          : certification?.reason === 'reevaluated'
+            ? certification.notice
+            : copy.unmeasured}
     </p>
   ) : (
     <>
       <p className="small">
-        {different && (
+        {(different || regionHold === 'inspection_region_hidden') && (
           <>
-            {copy.differentArea} {region.status.originalMiss} ·{' '}
+            {different && copy.differentArea} {region.status.originalMiss} ·{' '}
           </>
+        )}
+        {facts.misclassifiedDefects != null && (
+          <strong className={facts.misclassifiedDefects ? 'warn-text' : undefined}>
+            {classReview.count(facts.misclassifiedDefects)} ·{' '}
+          </strong>
         )}
         {copy.measured(facts.defects, facts.missed)} ·{' '}
         {facts.split === 'test'
@@ -51,10 +65,19 @@ function ComparedPhotos({ criterion, task }: { criterion: PassCriterion; task: P
           : facts.split === 'val'
             ? copy.validation
             : copy.unknownSplit}
+        {!!facts.misclassifiedDefects && (
+          <>
+            {' · '}
+            {facts.missed === 0 && <>{classReview.reviewed} </>}
+            {routing.classBlocked}
+          </>
+        )}
         {facts.missedLocations != null && (
           <> · {missCounts.locationsPhotos(facts.missedLocations)}</>
         )}
       </p>
+      {certification?.notice && <p className="small">{certification.notice}</p>}
+      {certification?.basis && <p className="small">{certification.basis}</p>}
       {facts.missedLocations != null ? (
         <p className="small muted">{copy.overlap}</p>
       ) : dense ? (
@@ -82,20 +105,13 @@ export function SavedCriterion({
         {copy.invalid}
       </p>
     );
-  const { rule, exceptionReason, reason } = criterion;
-  const exception = exceptionReason || reason;
+  const { rule } = criterion;
   return (
     <>
       <p>
-        {rule !== 'held' && !stopped && !criterion.regionHold && (
+        {rule === 'stored_evaluation' && !stopped && !criterion.regionHold && (
           <>
-            <strong>
-              {rule !== 'stored_evaluation' && <>{copy.savedAllowance} · </>}
-              {rule === 'manager_exception' && (task === 'segmentation' || task === 'location')
-                ? copy.storedException
-                : copy[rule]}
-            </strong>{' '}
-            ·{' '}
+            <strong>{copy.stored_evaluation}</strong> ·{' '}
           </>
         )}
         {task === 'enhancement'
@@ -116,24 +132,61 @@ export function SavedCriterion({
       ) : (
         <ComparedPhotos criterion={criterion} task={task} />
       )}
-      {(criterion.exceptionEnabled || exception || rule === 'legacy_allowance') && (
-        <p className="small warn">
-          {stopped || criterion.regionHold
-            ? exception
-              ? copy.savedException
-              : copy.savedAllowance
-            : task === 'segmentation' || task === 'location'
-              ? copy.storedAllow
-              : copy.allow}
-          {exception && (
-            <>
-              {' '}
-              · <bdi>{readableReason(exception) ? exception : copy.unreadableReason}</bdi>
-            </>
-          )}
-        </p>
-      )}
     </>
+  );
+}
+
+interface CardProps {
+  project: Project;
+  modelId: string | null;
+  /** 현장 확인 수가 어느 모델의 수인지 (지정 이력) */
+  operating?: OperatingModel | null;
+  criterion: PassCriterion;
+  revision?: string | null;
+  stale: boolean;
+  conflict: boolean;
+  modelPending: boolean;
+  onCheck: () => Promise<unknown>;
+}
+
+/** 자동 합격을 열지 않는 버전에서는 이 기준으로 되는 일이 없다. 한 문장과 지금 기다리는 사진 수, 근거로 가는 길만 둔다. */
+export function PassCriterionCard(props: CardProps) {
+  return useRelease().automaticPass ? (
+    <OpenCriterionCard {...props} />
+  ) : (
+    <HeldCriterion {...props} />
+  );
+}
+
+function HeldCriterion({ project, modelId }: CardProps) {
+  useSettingsAnchor('op-pass-criterion', true);
+  const runs = useInspections(project.id);
+  const removed = useInspections(project.id, 'deleted');
+  const Heading = modelId ? 'h3' : 'h2';
+  const restoration = project.task === 'enhancement';
+  // '지금 할 일'의 재검과 같은 수다. 목록을 다 읽지 못했으면 수를 말하지 않는다.
+  const work = inspectionWork(runs.data ?? [], removed.data ?? []);
+  const waiting =
+    runs.isSuccess && removed.isSuccess && !work.unknownReviews ? reviewQueue(work.open).total : 0;
+  const operate = project.access?.actions.includes('operate') ?? true;
+  return (
+    <Card pad className="stack op-criterion">
+      <Heading id="op-pass-criterion" tabIndex={-1} className="h3">
+        {copy.title}
+      </Heading>
+      <p className="small">
+        {restoration ? copy.enhancement : release.automaticPass}
+        {!restoration && waiting > 0 && <> {copy.waiting(waiting)}</>}
+        {!restoration && modelId && operate && (
+          <>
+            {' '}
+            <Link className="link" to={evidencePath(project.id)}>
+              {M.state.evidence}
+            </Link>
+          </>
+        )}
+      </p>
+    </Card>
   );
 }
 
@@ -141,7 +194,7 @@ export function SavedCriterion({
  * 자동 합격 기준과 그 변경. 지금 보류인지 열렸는지는 바로 위 상태 카드가 한 번 말하므로, 여기서는 기준과 잰 값만 보인다
  * (보류 규칙의 이름 "기준 미충족 · 합격 후보 재검"을 되풀이하지 않는다).
  */
-export function PassCriterionCard({
+function OpenCriterionCard({
   project,
   modelId,
   criterion,
@@ -150,16 +203,8 @@ export function PassCriterionCard({
   conflict,
   modelPending,
   onCheck,
-}: {
-  project: Project;
-  modelId: string | null;
-  criterion: PassCriterion;
-  revision?: string | null;
-  stale: boolean;
-  conflict: boolean;
-  modelPending: boolean;
-  onCheck: () => Promise<unknown>;
-}) {
+  operating,
+}: CardProps) {
   useSettingsAnchor('op-pass-criterion', true);
   const api = useApi();
   const invalid = !readableCriterion(criterion, modelId);
@@ -168,7 +213,7 @@ export function PassCriterionCard({
   const authority: unknown = project.access?.canDesignate;
   const canChange = authority === true || authority === 1 || (!account && !project.access);
   const Heading = modelId ? 'h3' : 'h2';
-  const spatial = project.task === 'segmentation' || project.task === 'location';
+  const limit = useFieldLimit(project, modelId);
   const evidence = project.passEvidence;
   const field = modelId && evidence?.modelId === modelId && evidence.field ? evidence : null;
   const sample = field ? fieldSample(field) : null;
@@ -179,7 +224,6 @@ export function PassCriterionCard({
   const stopped =
     !!project.normalLabelRequired ||
     (!!modelId && (roleChanged || (evidence?.modelId === modelId && isModelStop(evidence.reason))));
-  const exception = hasException(criterion);
   const syncing = stale || conflict || modelPending || invalid;
   return (
     <Card pad className="stack op-criterion" {...cardHelpProps('criterion')}>
@@ -207,6 +251,11 @@ export function PassCriterionCard({
           stopped={stopped}
         />
       )}
+      {!modelPending && !!criterion.facts?.leftOut && (
+        <p className="small">
+          <LeftOutPhotos projectId={project.id} modelId={modelId} count={criterion.facts.leftOut} />
+        </p>
+      )}
       {!modelPending && (
         <>
           {(criterion.regionEvaluation || criterion.regionHold) && (
@@ -220,33 +269,31 @@ export function PassCriterionCard({
               </Link>
             </p>
           )}
-          {stopped && (roleChanged || evidence?.reason) && (
+          {limit && !syncing && <p className="small warn-text">{limit}</p>}
+          {!limit && stopped && (roleChanged || evidence?.reason) && (
             <p className="small">
               {roleChanged
                 ? E.reason.normal_label_changed
                 : field?.field?.deletedReview && evidence?.reason === 'overdue_audit'
                   ? E.field.deletedOverdue
                   : E.reason[evidence!.reason!]}{' '}
-              {criterion.exceptionEnabled && copy.paused}
             </p>
           )}
           {field && !syncing && (
             <p className="small">
               {stopped && <strong>{copy.currentEvidence} · </strong>}
-              {!stopped && evidenceState(field) === 'held' && (
-                <strong>{spatial && exception ? copy.fieldRequired : copy.fieldLabel} </strong>
+              {!limit && !stopped && evidenceState(field) === 'held' && (
+                <strong>{copy.fieldLabel} </strong>
               )}
               {sample
                 ? (!field.field?.waitingForReview || sample.defects > 0) &&
-                  copy.field(sample.defects, sample.missed)
+                  copy.field(sample.defects, sample.missed, operating)
                 : copy.unknownField}
               {field.field?.deletedReview && <> {E.field.deletedCount}</>}
               {!field.field?.deletedReview && field.field?.waitingForReview && (
                 <>
                   {' '}
-                  {field.field.waitingForReview.secondCheck
-                    ? E.field.earlierSecond
-                    : routing.fieldPending}
+                  <CountStopped projectId={project.id} waiting={field.field.waitingForReview} />
                 </>
               )}
               {field.field?.secondChecksPending && (
@@ -286,7 +333,9 @@ export function PassCriterionCard({
               <ComparedPhotos criterion={criterion} task={project.task} />
               {project.task !== 'enhancement' && (
                 <p className="small">
-                  {sample ? copy.field(sample.defects, sample.missed) : copy.unknownField}
+                  {sample
+                    ? copy.field(sample.defects, sample.missed, operating)
+                    : (limit ?? copy.unknownField)}
                 </p>
               )}
             </>

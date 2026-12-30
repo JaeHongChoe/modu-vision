@@ -1,6 +1,7 @@
+import { waitForRecords } from '../access/recordPreparation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { useApi, useCapabilities, type Project } from '../../api';
+import { useApi, useCapabilities, useRelease, type Project } from '../../api';
 import type { QueueItem } from '../../api/projectAccess';
 import { lineReview as M } from '../../messages.review';
 import { target } from '../access/TodayQueue';
@@ -12,8 +13,10 @@ export function useLineQueue(project: Project, focus?: string) {
   const navigate = useNavigate();
   const id = project.id;
   const canInspect = project.access?.actions.includes('inspect') ?? true;
-  const enabled = canInspect && Boolean(api?.linePhotoUrl && api.confirmLine);
+  const offered = useRelease().line;
+  const enabled = offered && canInspect && Boolean(api?.linePhotoUrl && api.confirmLine);
   const query = useQuery({
+    ...waitForRecords,
     queryKey: ['review-queue', id, 'line', focus ?? 'start'],
     queryFn: () => api!.queue(id, { kind: 'line', summary: true, focus }),
     enabled,
@@ -34,6 +37,11 @@ export function useLineQueue(project: Project, focus?: string) {
   const items = enabled ? (query.data?.items.filter((item) => item.kind === 'line') ?? []) : [];
   const first = items.find((item) => item.claimedBy) ?? items[0];
   const current = items.find((item) => item.id === focus);
-  const total = first?.group?.total ?? items.length;
-  return { query, canInspect, enabled, shared, open, first, current, total };
+  // 사진이 있는 묶음과 사진 없는 묶음을 합한 수
+  const total = items.reduce((sum, item) => sum + (item.group?.total ?? 1), 0);
+  const withoutPhoto = items.reduce(
+    (sum, item) => sum + (item.photoAvailable === false ? (item.group?.total ?? 1) : 0),
+    0,
+  );
+  return { query, canInspect, enabled, shared, open, first, current, total, withoutPhoto };
 }

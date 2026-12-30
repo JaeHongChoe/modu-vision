@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { api, detectionImage, trainFast, upload } from './site-helpers';
 import { partImage } from './images';
 
-type Listed = { items: { id: string; name: string }[] };
+type Listed = { items: { id: string; name: string; revision: number }[] };
 
 test.afterEach(async ({ page }) => {
   // 화면을 옮기며 시작한 새로 고침도 응답을 마친 뒤 시험용 경로를 해제한다.
@@ -115,6 +115,7 @@ for (const task of ['detection', 'segmentation']) {
           total: 1,
           excludableCount: 1,
           excludableIds: [first!.id],
+          revisions: { [first!.id]: first!.revision },
           samples: [{ ...first, reason }],
         };
       await route.fulfill({ response, json });

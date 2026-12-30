@@ -32,7 +32,7 @@ test('편집기: 회전 박스를 그리고 숫자·키보드·손잡이로 돌�
   await picker.getByRole('radio', { name: '축 정렬' }).check({ force: true });
   await expect(box).toHaveAttribute('data-angle', '30');
   await expect(page.getByRole('button', { name: '축 정렬 박스로 바꾸기' })).toBeVisible();
-  await box.focus();
+  await box.click();
   await page.keyboard.press('.');
   await expect(box).toHaveAttribute('data-angle', '31');
   await page.keyboard.press(',');
@@ -83,7 +83,9 @@ test('편집기: 회전 박스를 그리고 숫자·키보드·손잡이로 돌�
   await expect(page.getByText('첫 꼭짓점이 머리 쪽이라는 작성 규약을 확인했습니다')).toBeVisible();
   await page.keyboard.press('Escape');
   await openTool(page, '이름표 내보내기');
-  for (const name of ['DOTA로 내보내기', 'YOLO OBB로 내보내기', 'LabelMe(회전)로 내보내기'])
+  await expect(page.getByText(/LabelMe는 축 정렬 박스와 회전 박스를 함께/)).toBeVisible();
+  await expect(page.getByText(/DOTA와 YOLO OBB는 모든 박스가 회전 박스일 때만/)).toBeVisible();
+  for (const name of ['DOTA로 내보내기', 'YOLO OBB로 내보내기', 'LabelMe로 내보내기'])
     await expect(page.getByRole('button', { name })).toBeVisible();
 });
 
@@ -137,6 +139,45 @@ test('모델 카탈로그의 회전 박스 모델 둘, 결과의 각도 지표, 
   await expect(section.getByText(/정방향은 해당하지 않습니다/)).toBeVisible();
   await expect(section.getByText('축 정렬 크롭을 정방향이라고 부르지 않습니다')).toBeVisible();
   await expect(page.getByText('정방향 크롭')).toHaveCount(0);
+});
+
+test('승인되지 않은 파일로 시작하는 회전 박스 모델은 시작을 누르면 확인을 요구하고, 확인한 뒤에만 시작한다', async ({
+  page,
+}) => {
+  const main = page.locator('#main');
+  const confirm = main.locator('.start-confirm input[type=checkbox]');
+  await page.goto('/p/recent-bracket/train/advanced/settings?fake=fast,rotated-unapproved');
+  await main.getByText(/실험용 모델 \d+개 보기/).click();
+  await main.getByRole('radio', { name: /RF-DETR/ }).check({ force: true });
+  await expect(confirm).toHaveCount(0);
+  const start = main.getByRole('button', { name: '이 설정으로 학습' });
+  await start.click();
+  await expect(main.getByText(/deploy\/register-pretrained 명령으로/)).toBeVisible();
+  await expect(confirm).not.toBeChecked();
+  // 확인하지 않고 다시 누르면 다시 묻는다
+  await start.click();
+  await expect(confirm).not.toBeChecked();
+  await expect(page).toHaveURL(/\/train\/advanced\/settings/);
+  await confirm.check();
+  await start.click();
+  await expect(page).toHaveURL(/\/(train|result)$/, { timeout: 40_000 });
+});
+
+test('후보 시험도 승인되지 않은 파일로 시작하는 회전 박스 후보가 있으면 확인한 뒤에만 시작한다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-bracket/train/advanced/search?fake=fast,rotated-unapproved');
+  const search = page.locator('#main').getByRole('region', { name: '후보 시험' });
+  await search.getByRole('radio', { name: '직접 지정' }).check({ force: true });
+  await search.locator('.candidate-row select').first().selectOption({ value: 'rfdetr_nano_obb' });
+  const start = search.getByRole('button', { name: '후보 시험 시작' });
+  await start.click();
+  const confirm = search.locator('.start-confirm input[type=checkbox]');
+  await expect(confirm).not.toBeChecked();
+  await expect(search.getByText(/deploy\/register-pretrained 명령으로/)).toBeVisible();
+  await confirm.check();
+  await start.click();
+  await expect(search.getByRole('heading', { name: '후보 시험 진행 중' })).toBeVisible();
 });
 
 test('위쪽 가장자리의 회전 박스도 손잡이를 직접 끌 수 있다', async ({ page }) => {

@@ -606,8 +606,17 @@ def busy(next_path):
     return RedirectResponse(_with_query(safe_next(next_path), "sso_error", "sso_busy"), 303)
 
 
-def install(app, accounts, policy, origin, set_session_cookies, environ=None, provider=None):
-    """Register the sign-in routes on the team application. Returns the SingleSignOn or None."""
+def install(app, accounts, policy, origins, set_session_cookies, environ=None, provider=None):
+    """Register the sign-in routes on the team application. Returns the SingleSignOn or None.
+
+    The provider knows one return address, at the first of the server's addresses (``origins``). An attempt that
+    begins at another of them is sent there first: its cookie would not travel to the return address."""
+    origin = origins[0]
+    elsewhere = {address.removeprefix("https://") for address in origins[1:]}
+
+    def main_address_only(request):
+        return request.headers.get("host", "").lower() in elsewhere
+
     try:
         config = from_environment(origin, environ)
     except SsoConfigError as exc:
@@ -635,9 +644,11 @@ def install(app, accounts, policy, origin, set_session_cookies, environ=None, pr
         return {"sso": {"name": config["name"]} if sso else None}
 
     @app.get("/api/session/sso/start")
-    def start(next: str = "/"):
+    def start(request: Request, next: str = "/"):
         if sso is None:
             return JSONResponse(dict(code="sso_unconfigured", message="사내 계정 로그인이 설정되지 않았습니다."), 404)
+        if main_address_only(request):
+            return RedirectResponse(origin + FLOW_PATH + "/start?" + urlencode({"next": safe_next(next)}), 303)
         try:
             url, browser = sso.start(next)
         except SsoRefused as exc:
@@ -649,10 +660,16 @@ def install(app, accounts, policy, origin, set_session_cookies, environ=None, pr
     def link(body: LinkStart, request: Request):
         if sso is None:
             return JSONResponse(dict(code="sso_unconfigured", message="사내 계정 로그인이 설정되지 않았습니다."), 404)
+        if main_address_only(request):
+            return JSONResponse(dict(code="sso_main_address", message="사내 계정은 " + origin
+                                     + " 주소로 로그인한 뒤 연결하십시오.", details={"address": origin}), 409)
         actor = request.state.account_user
         # A second way into the account is added only by the person who knows its password: a session
         # left open or taken over cannot attach another identity. Wrong answers count towards the lockout.
-        accounts.verify_password(actor["id"], body.password)
+        from backend.team_server import client_address, device_marker
+
+        accounts.verify_password(actor["id"], body.password, client_address(request),
+                                 device_marker(request, actor["username"]))
         try:
             url, browser = sso.start(body.next, link_user=actor["id"],
                                      session_token=request.state.account_session_token)

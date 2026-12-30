@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { passEvidenceFromPolicy } from '../../api/passEvidence';
+import { opened } from '../../api/release.fixture';
 import { ReadOnlyEvidence } from './ReadOnlyEvidence';
 import { supportsOpenSummary } from './evidenceSample';
 import { fieldUpper95 } from '../../domain/sequentialGate';
@@ -15,13 +16,30 @@ const show = (changes: Record<string, unknown>) => {
   });
   if (!e) throw new Error('근거 없음');
   return renderToStaticMarkup(
-    <MemoryRouter>
-      <ReadOnlyEvidence label="근거 보기" evidence={e} />
-    </MemoryRouter>,
+    opened(
+      <MemoryRouter>
+        <ReadOnlyEvidence label="근거 보기" evidence={e} />
+      </MemoryRouter>,
+    ),
   );
 };
 
 describe('운영 현황의 열람용 근거', () => {
+  it('자동 합격을 열지 않는 버전은 확인한 수만 남기고 상한과 목표를 말하지 않는다', () => {
+    const e = passEvidenceFromPolicy({
+      independentDefects: 6,
+      independentMisses: 1,
+      fieldEvidence: { caught: 5, missed: 1, approximateUnits: false },
+      missRateUpper95: 0.6,
+    });
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <ReadOnlyEvidence label="근거 보기" evidence={e!} />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('5개 막음 · 1개 놓침');
+    expect(html).not.toMatch(/신뢰 상한|놓친 불량 비율 목표/);
+  });
   it('현장 묶음을 따로 센 경우에는 중복 가능성과 확인 경로를 보인다', () => {
     const grouped = show({
       independentDefects: 6,
