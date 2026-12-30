@@ -191,11 +191,11 @@ test('답의 갈래: 속도, 잃은 사진과 그 이름, 모르는 값을 아�
   };
   const setStatus = await switchableRoute(page, `**/projects/${id}/operations-status`);
   const setRun = await switchableRoute(page, `**${run}`);
-  const answer = (watchProgress: WatchProgress, more: object = {}) => {
+  const answer = (watchProgress: WatchProgress, more: object = {}, watch: object = {}) => {
     setStatus(async (route) => {
       const response = await route.fetch();
       const body = (await response.json()) as OperationsStatus;
-      body.watches = body.watches.map((w) => ({ ...w, watchProgress }));
+      body.watches = body.watches.map((w) => ({ ...w, ...watch, watchProgress }));
       await route.fulfill({ response, json: body });
     });
     setRun(async (route) => {
@@ -267,6 +267,44 @@ test('답의 갈래: 속도, 잃은 사진과 그 이름, 모르는 값을 아�
   await expect(lost(page)).toContainText('앞면 1.png');
   await expect(lost(page)).toContainText('앞면 2.png');
   await look(page, 'run-lost', lost(page));
+
+  // 기본 방식에서 완성된 사진이었는지 알 수 없는 파일은 0장으로 말하지 않고, 셀 수 있는 두 방식을 알린다
+  answer({
+    ...base,
+    behind: false,
+    unsecured: 0,
+    unjudged: 0,
+    oldestWaitingAt: null,
+    lostUnknown: 3,
+    keptCopies: 2,
+  });
+  for (const url of both) {
+    await page.goto(url);
+    await expect(lost(page)).toHaveText(M.lostUnknown(3));
+    await expect(page.locator('[data-watch-kept]')).toHaveText(M.keptCopies(2));
+    await page.getByText(M.summary(0, 0)).click();
+    await expect(figure(page.locator(`dl[aria-label="${M.figures}"]`), M.lostLabel)).toHaveText(
+      M.lostValue(0, 3),
+    );
+    await look(page, url === both[0] ? 'status-unknown' : 'run-unknown', lost(page));
+  }
+
+  // 오류로 멈춘 감시가 가진 사진은 두 화면에서 세고, 멈췄다고 말한다
+  answer(
+    { ...base, behind: false },
+    { state: 'failed', stopReason: '입력 폴더를 읽을 수 없습니다.' },
+    { state: 'stopped' },
+  );
+  const held = page.locator('[data-watch-stopped]');
+  for (const url of both) {
+    await page.goto(url);
+    await expect(held).toHaveCount(1);
+    await expect(held.getByRole('alert')).toContainText(M.stoppedTitle);
+    await expect(held).toContainText(M.stoppedWaiting(42));
+    await expect(page.getByText(M.summary(12, 30, 42))).toBeVisible();
+    await expect(page.getByText(M.summary(0, 0))).toHaveCount(0);
+    await look(page, url === both[0] ? 'status-stopped' : 'run-stopped', held);
+  }
 });
 
 test('오늘: 뒤처진 감시가 있는 프로젝트를 알리고 그 검사를 연다', async ({ page }) => {

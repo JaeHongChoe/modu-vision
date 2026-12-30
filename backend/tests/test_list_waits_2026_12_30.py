@@ -54,7 +54,7 @@ def test_no_answer_while_incomplete(inspection, monkeypatch, tail):
     for n, answer in enumerate(answers(case), 1):
         if n == 2:  # Today aggregates projects, including a primary project that cannot be counted.
             body = answer.raise_for_status().json()
-            assert body["unavailable"] == {case.project["id"]: "unavailable"}
+            assert body["unavailable"] == {case.project["id"]: "records_preparing"}
             assert not body["items"] and body["counts"] == {}
         else:
             assert (answer.status_code, answer.json().get("code")) == (503, "records_preparing"), answer.text

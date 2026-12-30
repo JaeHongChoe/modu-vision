@@ -155,7 +155,7 @@ def test_a_large_ledger_gives_no_work_list_before_its_records_are_counted(review
                 assert case.project["id"] not in [item["projectId"] for item in body["items"]]
             elif "includeOtherProjects" in url:
                 body = answer.raise_for_status().json()
-                assert body["unavailable"][case.project["id"]] == "unavailable"
+                assert body["unavailable"][case.project["id"]] == "records_preparing"
                 assert not body["items"] and body["counts"] == {}
             else:
                 assert answer.status_code == 503 and answer.json()["code"] == "records_preparing", answer.text

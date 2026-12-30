@@ -652,3 +652,148 @@ With both K67 probes added, the entire review file at `ab231dd590` ran again on 
 I used synthetic answers, queue histories and product functions. No live installation, hosted journey, external receiver, real backup, browser, training or whole backend suite ran in this review. These are gaps in what the comparison can prove. I did not observe a customer loss. All four mvr pytest commands and their children finished. The development checkout and scratch process inventory was empty. I started no detached listener or service. `mvr --drop` removed the server checkout and scratch folder. Only the review file and this report changed permanently.
 
 **I do not sign the customer-life comparison at `ffcd016f71` because K52–K56, K60 and K65 allow an unproved usable model, a hidden miss, a pass without a person or a lost notice.**
+
+## Fifth reading · `b766914bb6`
+
+I merged the requested joint head and read `b64b7725b2` and §§12–13. The review file lost exactly 16 decorator lines. Places below are in `scripts/acceptance/customer_api.py` on the joint head. Case names omit `test_` in `backend/tests/test_crosscheck_life_2026_12_30.py`.
+
+### Counterexamples
+
+| ID | Severity | Place | Synthetic input | Accepted as | Required | Case |
+|---|---|---|---|---|---|---|
+| K68 | MAJOR | 1466–76,1490–1506 | Person approves at second 1 and undoes at 2. Listener gets a pass at 0 or 4 with history through 1. | Valid history prefix. | A prefix cannot date its own delivery. In particular no pass can precede the decision. | pass_outside_approval_interval |
+| K69 | MAJOR | 231–38,1464–69,3341–43 | The journey rejects new-1, then receives a pass for new-1. | Absent from the published list, hence skipped. | Check the continued inspection and its known human reject before return. | pass_for_the_new_rejected_photo |
+| K70 | MAJOR | 264–81,1493–96,1509–16 | Initial review, pass at 2, correction at 3 that names the future rejection at 10. No subsequent correction. | Last receipt has a higher number and revision. | Require the receiver to see the correction after the withdrawal. | correction_before_rejection |
+| K71 | MAJOR | 250,270–81,1491–92,3338 | Another pass arrives after the correction poll, before return, as revision 3. | Published pass still matches. | Enforce the withdrawal through the end of the updated server's operation. | pass_repeated_after_correction |
+| K72 | MEDIUM | 1490–1506,1543–44 | Earlier published pass changes the actor in the first of two history entries. | A projected prefix matches, then MOVING copies the receipt's history into the expected record. | Compare full original fields for a published prefix. | published_actor_in_a_prefix |
+| K73 | MAJOR | 1099–1102,1590–1605 | Pending model-only pass delivered at update, old number, no ledger opening time. | No opening time means no evidence of a new sender, so pass accepted. | Require proof the old server sent it. With an earlier opening timestamp the same receipt is refused. | unproved_old_sender |
+| K74 | MEDIUM | 1262–67,1543–44,1587–89,3338–43 | A decision first seen on return contains published-only policy or actor fields identical to the published record. | Equality licenses the raw fields even for the continued run. | Check sender and permitted projection for the interval after compare. Return lacks its attempts, but the listener was still recording. | continued_receipt_with_old_inner_fields |
+| K75 | MAJOR | 2394–2417 | Results name test but give no figures, no confusion table and no metrics. New card supplies ten good, ten defects, zero missed and usable. | The checked card supplies its own evidence to the product. | Without numbers model_use.from_evaluation gives too_few and unknown misses. A split name proves no denominator. | split_name_without_counts |
+| K76 | MEDIUM | 508,540–42,584–94 | Only one of basis and estimatedSeconds becomes null. | Independent exceptions. | durations.py:68–89 returns the pair together or both null. | only_half_the_estimate_disappears |
+| K77 | MEDIUM | 481,550,586–94,1049–54 | Restore replaces a valid backup time with “not a time”. | Another nonempty string. | The new folder has no backup. Allow null there and require an actual timestamp wherever one is claimed. | restore_invents_backup_time |
+| K78 | MEDIUM | 554–81,3212–15 | A row has a registered recipe and an invented field only. | The entire new row is removed before comparison. | A registered name only justifies a corresponding registration row. Check its fields too. | new_recipe_with_no_registration_facts |
+| K79 | MAJOR | 1094–98,1407–18 | Summary 1 already counts a as re-check. A subsequent human pass for a waits as 2. Only 1 survives. | The unchanged old summary covers the later pass. | Require a summary of that change after the notice, with the right resulting verdict. | summary_already_waited_before_the_new_pass |
+| K80 | MAJOR | 1269–76,1587–92 | After the recorded opening time of this closed server, an old gate alert is delivered unchanged with reviewAllNormal=false and verified=true. | Either version's body accepted at compare. | When the sender is known, require field_evidence.notice_now, which closes this gate. | open_gate_from_known_closed_sender |
+| K81 | MEDIUM | 270–81 | Only pass and correction, no initial review. | The two receipts suffice, including in the author's positive test. | §13.1 claims all three. Require the first or document when supersession permits two. | no_initial_receipt_before_the_pass |
+| K82 | MAJOR | 270–81,1466–69,1493–96,1509–16 | The only correction is typed as a field alert, or records another human OK with the conflict reason alone. | Last row has the right ID, re-check and conflict code. | Require an actual decision correction carrying the withdrawal history and both reasons. | no_decision_correction |
+
+### K52–K67 on the joined head
+
+The last column counts deliberate failures after reverting the checker and the companion sentence test together to the parent of `b64b7725b2`. K64 tests the companion file itself. All 21 failures were `Silent: wrong answer accepted`, with the coverage check using the same signal. The group rollback left all product code at the joined version. Both temporarily restored files were put back.
+
+| ID | Original case | Place on joined head | Failures |
+|---|---|---|---|
+| K52 | Closed | 2394–2417 supply the published split to model_use.from_evaluation | 1 |
+| K53 | Closed | 2386–87,2416–17 preserve countsComplete=false | 1 |
+| K54 | Closed | 1288–90,1590–1605 require a person on reinstall | 1 |
+| K55 | Closed | 1407–09,1427–33 require a unique counted category | 1 |
+| K56 | Closed | 1402–03,1416–18 require a new supersession attempt in a complete history | 1 |
+| K57 | Closed | 1224–25,1241–42 allow only an absent field to join empty | 2 |
+| K58 | Closed | 1210–21,1253,1282–85 check retained OK reasons too | 1 |
+| K59 | Closed | 1180–83,1264–67 reject an extra nested fact | 1 |
+| K60 | Closed | 1194–96,1272–76 preserve measured misses in both allowed bodies | 1 |
+| K61 | Closed | 3488–99 require the coherent change on a row carrying reasonCode | 2 |
+| K62 | Closed | 633–51,3094–96 scan mixed escapes, refusals and the saved removal answer | 3 |
+| K63 | Closed | 624–26 include report phrases | 1 |
+| K64 | Closed | sentence tests 139–70 ask before_training too | 1 |
+| K65 | Closed | 1127–30,1158–62 timestamp each ledger after reading | 1 |
+| K66 | Closed | 554–81 preserve all old recipe rows in order | 1 |
+| K67 | Closed | 1537–61 ask the product about masking and automatic names | 2 |
+
+### Deliberately wrong products
+
+I temporarily mutated four product files together and ran the seven named §12.2 product tests, including every parameter. The faults affected different branches. The failing assertions below distinguish them. This was one grouped mutation, with no changes to those tests. I restored all four files before running the same nodes on the joined product.
+
+| ID | Fault injected into the product | Observed failure | Cases |
+|---|---|---|---|
+| K52 | model_use.from_evaluation selected the other split on a classification miss | Wrong split with zero misses instead of one | 2 |
+| K53 | Same function skipped the incomplete and unreadable guard | usable instead of too_few | 8 |
+| K54 | decision_records._deliver_one emitted 합격 for a model OK held for a person | Receiver observed four passes after restart | 1 |
+| K55 | notice_follow._finish subtracted one ended pass from the summary | Four covered rows versus three counted | 1 |
+| K56 | decision_records._discard deleted a superseded entry without recording its attempt | No attempt for removed number 2 | 1 |
+| K60 | field_evidence.notice_now set independentMisses to zero | Zero versus two across all three kinds in both release states | 6 |
+| K65 | decision_records._deliver_one deleted the row on a missing response | The query for the pending row returned None. Indexing it raised TypeError at the intended retention check, before the retry. | 1 |
+
+Only **model_use.from_evaluation** and **field_evidence.notice_now** among the product functions called directly by this checker received deliberate faults in these seven tests. The other faults exercised the delivery and summary machinery. The following calls have no comparable mutation result from this second net. This does not imply the repository lacks ordinary tests for them.
+
+- Notice projection, wording and masking use notice_body.decision and alert, pass_stops.shown, decision_reasons.reason_message and reason_details, decision_records.undecided_sample and hide_pending_prediction, display_names.saved_model_name.
+- Evaluation, verdicts and presentation use verdict.validation_counts and called_good_counts, operation_trends.initial_verdict, calibration.interval95, review_counts.rates, routing_forecast.told and label_order.shown_before.
+- The checker also imports constants and registries for conflicts, field notices, operational alert wording, upgrade markers, attempt and watch limits and recipe names. The §12.3 substitutions show that checker output follows the changed product. They cannot independently detect an incorrect product rule.
+
+### Route A and the exception tables
+
+The refusal loop no longer shadows the snapshot name. The original detection of a changed body, a missing supersession attempt within a complete list and receipt timestamps per project all hold on the original examples. The evidence still needs an independent time boundary. The only check at continue is a poll. The next full reconciliation follows return, uses the published decisions, and skips receipts_match there. It cannot reconstruct the new inspection from that list. A delayed receipt alone cannot prove a late send. In K68 the receipt *before* approval is decisive, while the late variant shows the absence of timing evidence. The listener timestamp and action times are on the same synthetic clock.
+
+rejected_since requires the named photo's new state, review flag, reason, revision, prior reject, reviewer reset and link to the other inspection. The decision history revision and the transport revision are different. decision_records.py:2766–73 issues a monotonically increasing number with a clock floor. Requiring noticeRevision to equal 1 and 2 literally would be wrong. The missing checks concern the actual action sequence, identity, body and timing. I did not have the author's eighteen original receipts or independently measure the reported delay.
+
+The new duration key explains losing both estimate values. The exception is wider than the pair (K76). A fresh restore explains a missing last-backup time, with the null exception limited to restores. The surrounding time allowance still accepts invalid values (K77). A whole published policy or history can legitimately match its source. A changed full policy is refused when the stored value is available. The prefix and sender exceptions go further (K72, K74). K74 isolates the return comparison. Absence of a continue-end listener boundary prevents proving the sender from that snapshot alone.
+
+I traced TO_DATE, UPDATED, AGAIN, EMPTIED, GROWING, ADDED and ON_THE_WAY through their call sites. Tests of existing rows do not constrain the contents of newly removed rows (K78). The notice exceptions must respect when a summary existed and which release sent the alert (K79–K80). The missing sender timestamp in K73 is an unknown. The model test in K75 uses no sample rows or measured counts as evidence. Supplying facts from the card itself turns that absence into usable.
+
+### What to inspect in hosted run 52792053242
+
+For A on each system I would check the published and returned revisions, the refusal before loss acceptance, successful return and update again, the listener history at compare and continue, the three decision stages for photo 1 and the actual delivery numbers. Both restores must stay silent until registration. The second registration should deliver a test and no old decision. Compare removal backup and retained snapshot queues separately at reinstall. Check measured write restriction against the running service after each registration, including reinstall. Check the receiver and comparison failure markers as well as process exits.
+
+For B check offline restoration and return without assuming any receiver. For C check dirty and low-space refusals with unchanged main process, the fill and occupied-port failures, all three interrupted stages and recovery commands where required, the old revision and settings and all saved records after recovery. A green total alone cannot establish the chronology missing above.
+
+### Development-server results
+
+- mvr group rollback of the review file before adding new cases, **81 passed, 21 deliberately failed, 0 expected failures, 0 skipped**.
+- mvr product mutation of the seven named nodes, **0 passed, 20 deliberately failed, 0 expected failures, 0 skipped**.
+
+<details>
+<summary>Exact failed node IDs for both deliberate runs, rollback first</summary>
+
+```text
+backend/tests/test_crosscheck_life_2026_12_30.py::test_catalogue_addition_cannot_delete_a_recipe
+backend/tests/test_crosscheck_life_2026_12_30.py::test_existing_number_does_not_replace_a_lost_one
+backend/tests/test_crosscheck_life_2026_12_30.py::test_gate_forgets_a_miss
+backend/tests/test_crosscheck_life_2026_12_30.py::test_hidden_field_in_reason
+backend/tests/test_crosscheck_life_2026_12_30.py::test_hold_still_says_ok
+backend/tests/test_crosscheck_life_2026_12_30.py::test_incomplete_cohort
+backend/tests/test_crosscheck_life_2026_12_30.py::test_missing_known_fact[rejectSample-fact0]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_missing_known_fact[sourceDecisionChanged-fact1]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_old_number_after_reinstall
+backend/tests/test_crosscheck_life_2026_12_30.py::test_open_fragment_before_training
+backend/tests/test_crosscheck_life_2026_12_30.py::test_open_sentence_in_report
+backend/tests/test_crosscheck_life_2026_12_30.py::test_open_sentence_outside_plain_success[mixed]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_open_sentence_outside_plain_success[refusal]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_open_sentence_outside_plain_success[save]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_receipt_before_live_queue_read
+backend/tests/test_crosscheck_life_2026_12_30.py::test_reread_keeps_old_pass_reason[compare]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_reread_keeps_old_pass_reason[continue]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_substituted_cohort
+backend/tests/test_crosscheck_life_2026_12_30.py::test_uncounted_summary_member
+backend/tests/test_crosscheck_life_2026_12_30.py::test_unmasked_list_facts[change0]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_unmasked_list_facts[change1]
+
+backend/tests/test_field_evidence.py::test_a_notice_never_lowers_the_measured_misses[field_gate_closed-False]
+backend/tests/test_field_evidence.py::test_a_notice_never_lowers_the_measured_misses[field_gate_closed-True]
+backend/tests/test_field_evidence.py::test_a_notice_never_lowers_the_measured_misses[field_gate_opened-False]
+backend/tests/test_field_evidence.py::test_a_notice_never_lowers_the_measured_misses[field_gate_opened-True]
+backend/tests/test_field_evidence.py::test_a_notice_never_lowers_the_measured_misses[field_pass_miss-False]
+backend/tests/test_field_evidence.py::test_a_notice_never_lowers_the_measured_misses[field_pass_miss-True]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out0-anomaly]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out0-classification]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out0-detection]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out0-segmentation]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out1-anomaly]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out1-classification]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out1-detection]
+backend/tests/test_model_use.py::test_a_model_with_incomplete_counts_is_never_usable[left_out1-segmentation]
+backend/tests/test_model_use.py::test_only_the_evaluated_photos_speak_for_a_model[test-val]
+backend/tests/test_model_use.py::test_only_the_evaluated_photos_speak_for_a_model[val-test]
+backend/tests/test_notice_follow_2026_12_23.py::test_a_number_counts_each_record_that_it_covers_once
+backend/tests/test_release_lock_exits.py::test_no_number_of_an_earlier_version_sends_the_models_pass_after_another_start
+backend/tests/test_waiting_pass_outputs_2026_12_22.py::test_a_notice_whose_answer_was_lost_waits_and_is_sent_again_under_its_number
+backend/tests/test_waiting_pass_outputs_2026_12_22.py::test_no_number_leaves_the_queue_without_an_attempt_that_says_why
+```
+
+</details>
+
+- mvr with the checker, sentence suite and all product code restored, **1,211 passed, 0 failed, 16 strict expected failures, 0 skipped**. I ran the seven product nodes above and all of `test_crosscheck_life_2026_12_30.py`, `test_acceptance_guards_2026_12_30.py`, `test_life_sentences_2026_12_30.py`, `test_held_passes_answers_2026_12_30.py` and `test_journey_notices_2026_12_30.py`. This included the new controls and K68–K80 as committed in `d5e7d60f95`. All 20 product parameters and all 102 original review cases passed.
+- mvr with the final review file at `01167fcda8`, **103 passed, 0 failed, 19 strict expected failures, 0 skipped**. This includes the valid chronological control and all cases for **9 MAJOR and 6 MEDIUM** findings. The strict cases fail only on completed acceptance of the synthetic differences.
+
+I did not start a hosted journey, collect real receiver traffic, re-record the fixture, install a service, interrupt an upgrade or run the whole backend suite. I did not verify the result of run 52792053242. These examples establish what the comparison accepts, without establishing an actual customer loss. All four mvr pytest commands and their children exited. No process remained in the development checkout or scratch folder. I started no detached jobs. `mvr --drop` removed both folders. Only the review cases and this report changed permanently.
+
+**I do not sign the customer-life comparison at `b766914bb6` because it can accept a pass before approval, a missing decision correction, an old summary in place of a new notice and zero misses without a measured cohort.**

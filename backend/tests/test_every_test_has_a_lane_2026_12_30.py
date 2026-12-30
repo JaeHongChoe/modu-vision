@@ -1,5 +1,6 @@
 """No test of the tree is skipped in every lane, however it says what it needs. ``scripts/ci/nowhere.py`` tells how that
 is computed and what it cannot see."""
+import json
 import re
 import sys
 from pathlib import Path
@@ -54,3 +55,28 @@ def test_what_no_lane_runs_is_told(tmp_path, conftest, source, told):
         (folder / name).write_text(text, encoding="utf-8")
     assert nowhere.nowhere(tmp_path, processes=1) == ([("backend/tests/test_use.py", *told)] if told else [])
     assert (suite.discover("engine", tmp_path) == []) is (told is not None or ENGINE not in conftest + source)
+
+
+SITE = "import pytest\n@pytest.fixture\ndef site(): pytest.skip('no')\n"
+
+
+def test_the_exception_of_an_unpublished_file_lies_beside_it(tmp_path):
+    folder = tmp_path / "backend/tests"
+    folder.mkdir(parents=True)
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    (folder / "test_local.py").write_text(SITE + "def test_body(site): pass\n")
+    assert nowhere.nowhere(tmp_path, processes=1) == [("backend/tests/test_local.py", "site", "the fixture skips")]
+    beside = folder / "test_local.nowhere.json"
+    beside.write_text(json.dumps(dict(site="on Linux")))
+    assert nowhere.nowhere(tmp_path, processes=1) == []
+    for name, entry in (("test_local", dict(other="on Linux")), ("test_local", dict(site="")), ("test_gone", dict(site="on Linux"))):
+        beside.unlink()
+        beside = folder / f"{name}.nowhere.json"
+        beside.write_text(json.dumps(entry))
+        with pytest.raises(ValueError, match="there is no"):
+            nowhere.nowhere(tmp_path, processes=1)
+
+
+def test_the_published_list_names_only_files_of_this_tree():
+    """A file that is left out of the published tree would be named there and be missing."""
+    assert [name for name, _ in nowhere.FIXTURES if not (ROOT / f"backend/tests/test_{name}.py").is_file()] == []

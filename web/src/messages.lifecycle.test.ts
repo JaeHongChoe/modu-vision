@@ -15,6 +15,10 @@ describe('프로젝트 삭제와 정정 통보', () => {
   it('삭제 전과 후에 각각 건수를 밝히고 직접 알리도록 안내한다', () => {
     const before = projectRemovalWork({ undeliveredCorrections: 2 });
     const after = correctionWarning(3, true);
+    const message = '판정 번호 test-1 외 2건을 수신처에 직접 알려 주십시오.';
+    expect(
+      projectRemovalWork({ correctionMessage: message, undeliveredCorrections: 3 }).trim(),
+    ).toBe(message);
     expect(before).toContain('2건을 보낼 수 없습니다');
     expect(after).toContain('3건을 보내지 못했습니다');
     for (const message of [before, after]) expect(message).toContain('수신처에 직접 알려');

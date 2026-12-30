@@ -120,7 +120,7 @@ jobs:
         run: |
           python scripts/ci/related_checks.py select --kind pytest --base "$BASE" > "$RUNNER_TEMP/files"
           python -m scripts.ci.suite backend --plan --selection "$RUNNER_TEMP/files" --part ${{ matrix.shard }}/4 --processes 3
-      # Too long a selection is not started. ci-merge-gate.yml keeps such a head from merging without the full regression.
+      # Too long a selection is not started. The check of ci-merge-gate.yml fails for such a head until the full regression passed on it.
       - name: Related backend tests and source guards
         if: steps.select.outputs.fits != 'false'
         run: |
@@ -190,4 +190,4 @@ jobs:
           PYTHONPATH: integrations/python:integrations/gateway:integrations/collector:integrations/tests
         run: |
           mapfile -t files < "$RUNNER_TEMP/line"
-          python -m pytest -q -rfEs "${files[@]}"
+          python -m pytest -q -rfEs -p scripts.ci.record --record "$RUNNER_TEMP/names.xml" "${files[@]}"

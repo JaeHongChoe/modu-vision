@@ -284,7 +284,7 @@ def test_subscription_ends_with_the_server_receipt_when_a_project_is_removed(acc
     approval = wait(admin, rid, "approval")["events"][-1]
     result = admin.post(BASE + f"/runs/{rid}/approval",
                         json={"requestId": approval["requestId"], "approve": True})
-    assert result.json() == dict(accepted=True, removal=dict(project=project, complete=True))
+    assert result.json() == dict(accepted=True, removal=dict(project=project, complete=True, undeliveredCorrections=0, correctionIds=[], correctionMessage=""))
     events = wait(admin, rid, "done")["events"]
     assert events[-1]["type"] == "final" and events[-1]["text"] == "프로젝트를 삭제했습니다."
     assert admin.get("/api/v2/projects/" + project).status_code == 404

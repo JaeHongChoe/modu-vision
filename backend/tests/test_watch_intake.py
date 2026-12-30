@@ -104,7 +104,8 @@ def test_previous_content_under_reused_name_retries_the_whole_skip(tmp_path):
         assert db.execute("select count(*) from photos").fetchone()[0] == 2
 
 
-def test_unpublished_file_stops_counting_and_can_return(tmp_path):
+def test_a_secured_photo_is_judged_although_its_marker_was_taken_back(tmp_path):
+    """Ruling on Z5 of 2026-12-30: it does not go back to waiting for its marker."""
     import sqlite3
     from contextlib import closing
     from backend.api.v2 import watch
@@ -127,7 +128,8 @@ def test_unpublished_file_stops_counting_and_can_return(tmp_path):
         marker.unlink()
         watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
         assert db.execute("select count(*) from arrivals where done=0").fetchone()[0] == 0
-        assert watch.waiting_for_marker(db) == 1
+        assert watch.waiting_for_marker(db) == 0
+        assert db.execute("select count(*) from photos").fetchone()[0] == 1
         marker.touch()
         watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
         watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)

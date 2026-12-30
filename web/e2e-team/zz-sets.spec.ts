@@ -12,7 +12,7 @@ test('sets', async ({ page }) => {
   await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
   await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
   const said: string[] = [String(cpus()[0]?.model)];
-  const measure = async (name: string, good: number, bad: number, doubt: number, moved: number) => {
+  const measure = async (name: string, good: number, bad: number, doubt: number, moved: number, speed = 'fast') => {
     const created = await send(page, '/projects', 'POST', {
       name: 'sets ' + randomBytes(3).toString('hex'),
       task: 'classification',
@@ -45,7 +45,7 @@ test('sets', async ({ page }) => {
     const sides = answer.value.items.map((p: { split: string }) => p.split);
     expect(sides).toEqual(Array(moved).fill('test'));
     const began = Date.now();
-    const model = await train(page, id, { speed: 'fast' });
+    const model = await train(page, id, { speed });
     const took = Math.round((Date.now() - began) / 1000);
     const got = await send(page, `/projects/${id}/models/${model}/results`);
     const r = got.value;
@@ -65,12 +65,12 @@ test('sets', async ({ page }) => {
     const folder = join(process.env.MV_TEAM_DATA!, found[0] ?? '', '..');
     const json = (file: string) => JSON.parse(readFileSync(join(folder, file), 'utf8'));
     const meta = json('model_meta.json');
-    const recipe = json('getitune-input.json');
-    const facts = [meta.checkpoint_selection, meta.epochsRun, meta.validation_metrics, meta.trainingOptions?.seed, meta.trainingOptions?.startNumber, recipe.normal_classes, meta.classes];
+    const facts = [meta.engine, meta.backbone, meta.best_epoch, meta.best_metric];
     said.push(
       `${name}: missed ${wrong.length} of ${r.evaluationFacts?.defects} (doubt ${wrong.filter((m: M) => held.some((p) => JSON.stringify(m).includes(p.id))).length}), false ${r.mistakes.length - wrong.length}, sure ${sure[0]}..${sure.at(-1)}, ${took} s kept ${JSON.stringify(facts)}`,
     );
   };
-  for (let i = 0; i < 34; i++) await measure('S160-160+8', 160, 160, 0, 8);
+  for (let i = 0; i < 6; i++) await measure('P80-80+4', 80, 80, 0, 4, 'precise');
+  for (let i = 0; i < 6; i++) await measure('P160-152+8', 160, 152, 0, 8, 'precise');
   throw new Error(said.join('\n'));
 });

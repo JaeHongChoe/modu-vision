@@ -319,7 +319,7 @@ export function correctionWarning(n: number | null | undefined, deleted: boolean
 /** 프로젝트 삭제 확인: 남은 일과 운영 모델. 서버가 세지 못한 수는 세지 못했다고 말한다 */
 export function projectRemovalWork(seen?: Partial<RemovalSummary>) {
   const { undecided, secondChecks, operating, undeliveredCorrections } = seen ?? {};
-  const warning = correctionWarning(undeliveredCorrections, false);
+  const warning = seen?.correctionMessage || correctionWarning(undeliveredCorrections, false);
   const waiting = [
     undecided && `사람이 판정하지 않은 재검 ${count(undecided)}장`,
     secondChecks && `두 번째 사람의 확인을 기다리는 ${count(secondChecks)}장`,

@@ -263,18 +263,25 @@ def changed_files(base: str, head: str, root: Path = ROOT) -> list[str]:
 
 
 def gate_decision(runs: list[dict], sha: str) -> tuple[bool, str]:
-    """Pass only for a completed, successful full regression run on exactly `sha`."""
+    """The full regression on exactly `sha` that was started last decides, in whatever state it is. Only its success passes.
+
+    An older success does not count beside a newer run that still runs, failed or was cancelled. A run that was started
+    again counts from that start. GitHub lists the newest run first, which decides between two of the same second."""
     exact = [run for run in runs if run.get('head_sha') == sha]
-    if any(run.get('status') == 'completed' and run.get('conclusion') == 'success' for run in exact):
-        return True, f'Full regression passed on {sha}.'
-    running = [run for run in exact if run.get('status') != 'completed']
-    if running:
-        return False, f'Full regression is still running on {sha}: {running[0].get("html_url", "")}'
-    failed = [run for run in exact if run.get('status') == 'completed']
-    if failed:
-        return False, f'Full regression did not pass on {sha} ({failed[0].get("conclusion")}): {failed[0].get("html_url", "")}'
-    return False, (f'Full regression has not run on {sha}. Before merging, run it on this exact head: '
-                   f'gh workflow run ci.yml --ref <this branch>; then re-run this check.')
+    if not exact:
+        return False, (f'Refused: the full regression has not run on {sha}. Before merging, run it on this exact head: '
+                       f'gh workflow run ci.yml --ref <this branch>; then re-run this check.')
+    last = max(exact, key=lambda run: run.get('run_started_at') or run.get('created_at') or '')
+    named = (f'run {last.get("id", "without a number")}, attempt {last.get("run_attempt", 1)}, started '
+             f'{last.get("run_started_at") or last.get("created_at") or "at an unknown time"}, is the newest full regression on {sha}')
+    page = last.get('html_url', '')
+    if last.get('status') != 'completed':
+        return False, f'Waiting: {named}, and it is not finished ({last.get("status")}). Re-run this check when it is. {page}'
+    if last.get('conclusion') == 'success':
+        return True, f'Passed: {named}, and it succeeded. {page}'
+    if last.get('conclusion') == 'cancelled':
+        return False, f'Refused: {named}, and it was cancelled, which proves nothing. An older success does not count. Start a new full run. {page}'
+    return False, f'Refused: {named}, and it ended with {last.get("conclusion")}. {page}'
 
 
 def full_regression_runs(repo: str, sha: str) -> list[dict]:

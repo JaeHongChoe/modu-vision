@@ -632,3 +632,134 @@ All runs used `mvr` on the development server. These counts are for the outer py
 **Final focused runs total 143 passes, 0 unexpected failures, 6 strict expected failures and 0 skips.** The initial `backend/tests/test_crosscheck_late_seventh_2026_12_30.py::test_reused_name_at_orientation_check` failed its setup assertion both with and without the plugin. The synthetic project placed the first photo in a legacy folder, so the second move could not reuse its path. I gave the first row the storage folder used by current moves and verified actual pathname reuse before checking the missing hash. The six expected failures cover five findings, including two checks of Q60.
 
 No whole backend suite, hosted workflow, real job retry, Windows run, browser, GPU or model training. No product changes. I did not verify repository settings, the entire exceptions list, the author's unrelated failures or the outcome of the new hosted run. All pytest processes and their children ended. The final process listing showed only the checking shell. I dropped the development checkout.
+
+## Eighth reading — the server and the record of each test
+
+**Do not sign.** On `cda253aaba` (including `87261304ce`) the five original reproductions are fixed. The photo change holds. The join still certifies a skipped parameter combination and a test whose decorator never called it. Both examples use ordinary pytest runs, unmodified recorder output and an empty exceptions list. These are synthetic counterexamples. I did not inspect hosted results.
+
+| Finding | Severity | Place | Input, actual answer and required answer | Strict case in `test_crosscheck_late_eighth_2026_12_31.py` |
+|---|---|---|---|---|
+| Q63 | MAJOR | `scripts/ci/record.py:50–51,84–91`, `outcomes.py:71–81` | Stack two parameter decorators. The pairs (`a-b`, `c`) and (`a`, `b-c`) both display as `a-b-c`. The first skips in setup and the second passes. Of four collected combinations only three reach the XML, all passes. The join says all ran. Refuse ambiguous names or preserve distinct identities through collection and join. | `test_two_combinations_one_name` |
+| Q64 | MAJOR | `scripts/ci/record.py:33–35,63–71` | A conditional decorator without `__wrapped__` returns when a camera is absent. Its wrapper is credited with `entered=yes` and the join goes green. The original test never wrote its entry marker. Require an identifiable original function or reject opaque decorators from this proof. | `test_decorator_without_wrapped` |
+| Q65 | MEDIUM | `scripts/ci/record.py:21–30,79–82`, `outcomes.py:115–132` | An absolute path with a space in its first directory survives in the skip reason, the XML and the printed exception report. The promised removal should work for that directory too. | `test_spaces_in_skip_path` |
+| Q66 | MEDIUM | `scripts/ci/related_checks.py:270–275` | Start a run after a green result on the same commit. During that run and after cancellation the gate still uses the older success. This follows the author's documented exception. Under the literal newest-run ruling the gate must wait for a new success. | `test_latest_start_after_success[None]`, `[cancelled]` |
+| Q67 | MINOR | `scripts/ci/outcomes.py:84–87` | One lane said “camera” and the other “driver”. Both now say “camera / driver”. The list still passes because joining the old set prints the new sentence. Compare a set of distinct reasons with unambiguous boundaries. The test remains visibly listed. Both a combined reason and ordinary prose containing this separator occur in the current list (lines 10 and 46). | `test_skip_words` |
+
+### Which repairs held
+
+- **Q58 closed for distinct IDs.** `test_deselected_parameter` shows collection precedes deselection and the missing result turns the join red. Q63 occurs earlier, when two collected items share an ID.
+- **Q59 closed for setup.** `test_setup_xfail` and `test_setup_and_inside_body` distinguish an expected failure in setup (`no`) from one inside the test (`yes`). An ordinary skip inside still needs a list entry. The author's decorator with `functools.wraps` is detected. Q64 has no link for `inspect.unwrap` to follow.
+- **Q60 closed for the reported mismatch.** `test_wrong_prerequisite` rejects a different reason. The device-hiding case left the list, `suite.discover` now selects its file for the engine and the case ran with devices hidden. The list checks the normalized words, subject to Q67. It cannot establish that those words are true.
+- **Q61 closed.** `test_empty_lane_result` and the joined-outcomes cases reject a missing or empty file even with coverage elsewhere. `test_partial_retry_and_full_retry` wrote a failure in attempt 1. That body counts as executed but pytest returned 1. Replacing only the failed producer in attempt 2 left the join red with “Run all jobs again”. Replacing both turned it green. A third join with both old files failed. The join checks execution, while each producer must independently succeed.
+- **Q62 closed.** `test_reused_name_at_orientation_check` moved the rotated original and then its upright copy onto the vacated path. Both new labels remained, and the upright digest was recorded. `duplicate_labels.py:153–176,282–298` looks up the current ID and byte digest and reads the header under the same lock. For rotation it checks the bytes and retries a moved file. A missing or changed row leaves the scan incomplete. `_keep_pixels` updates existing matching rows only, and `settle` merges hashes into current state. Neither reapplies old labels or inserts a row. I found no lost or doubled label. A file replaced outside the catalogue with a plain header remains outside this guarantee.
+
+### Gate and changes to the seventh file
+
+I compared `d54929d662` with the join. Only the six strict marks, the helper, two local JUnit path assignments and the final gate assertion changed. The helper sets the repository import path, drops the JUnit prefix, keeps JUnit separately and puts the plugin's record in the lane directory. No assertion was dropped. `test_result_fields` still demonstrates why publishing raw JUnit would be unsafe. The author's `test_a_record_holds_four_fields_and_nothing_else` checks the new upload.
+
+The reversed assertion is right for its ordered input of a failure followed by an older success. Both dates are absent, so that case alone tests a tie. With explicit start times and the older result first, `test_latest_red_and_no_completed_run` independently rejects a newer failure, an empty history, a running job alone and a cancellation alone. The implementation picks the newest **completed, non-cancelled** result among the 50 returned for that commit. Q66 records the difference from “newest run” and conflicts intentionally with the author's two fallback expectations. For a pull request, `ci-merge-gate.yml` uses the base branch's checker and the proposed head SHA. Recheck after a new run. The workflow does not itself require the check in repository settings.
+
+### What is public and what to check on the hosted run
+
+The XML has one attempt number and per collected item a name, with outcome and entry status if decided, plus an optional reason. No ordinary failure message, captured output, JUnit property or machine field. Names include relative filenames and raw parameter IDs. Skip text is its first normalized line up to 200 characters with a host substitution and limited path removal. Q65 shows why this is insufficient. Words in either field can reach the artifact and the join log or summary. Separately, `suite.py:295–316` prints filenames and pytest logs including failures and skips. Integration jobs also print pytest output. Do not put sensitive values in names, skips or failure output. The unpublished fixture exception now lives beside its source. Its absence from the public tree depends on omitting both files.
+
+For the same commit and attempt, check all of the following.
+
+1. **Backend** 1–8 must each finish three pytest processes with exit 0 and upload three XML files under `outcomes-backend-1` through `-8`.
+2. **Engine** 1–3 must each pass and upload one XML under `outcomes-engine-1` through `-3`. Check the selected device file and its hidden-device case for `passed` and `entered=yes` in the record. **Anomaly** and **smartlabel** must each pass and upload one XML.
+3. **Integrations** must pass with one XML. **Line PC Windows** needs both the full integration run and the separate client run to pass, with two XML files. A cancelled producer or cancelled join provides no proof.
+4. **Every test ran in some lane** must download all 15 artifacts (32 XML files). Check every producer's counts, no missing, empty, older-attempt, uncollected, unlisted or stale entries, the line ending `109 on the list of what no lane runs` on this tree, and `Every test ran in at least one lane or is on the list.` Require the whole workflow to pass. A green join alone permits a failed body. Re-run all jobs together when retrying the proof.
+
+Even that output proves only recorded pytest identities, subject to Q63 and Q64. It excludes browser and web unit jobs, cases never collected inside an otherwise collected file and the 109 listed exceptions. It cannot attest that the assertions were reached.
+
+### Eighth reading runs
+
+Development server via `mvr`, one invocation per row, each with `-p scripts.ci.record --record`. Counts are for the outer pytest jobs. The small child packages deliberately produce failures, skips and expected failures to exercise the recorder.
+
+| Scope | Passed | Failed | Strict expected failures | Skipped | Deselected |
+|---|---:|---:|---:|---:|---:|
+| Seventh reader and `test_joined_outcomes_2026_12_30.py` | 43 | 0 | 0 | 0 | 0 |
+| Eighth reader, `test_opened_server.py`, `test_release_gate.py`, `test_service_text_encoding.py`, `test_repository_checks.py`, `test_every_test_has_a_lane_2026_12_30.py` | 109 | 0 | 6 | 0 | 0 |
+| Six photo cases and one device case with devices hidden | 7 | 0 | 0 | 0 | 164 |
+| **Total** | **159** | **0** | **6** | **0** | **164** |
+
+The last row of tests selected `test_fill_during_rename` from the sixth reader, `test_cuda_request_with_hidden_devices_fails_before_admission` from `test_getitune_cuda.py`, and five from `test_late_requests_second_2026_12_30.py` — `test_a_photo_that_gets_another_label_in_between_has_its_hash_too` (also deletes a row), `test_a_photo_that_moves_twice_while_it_is_looked_for_has_its_hash`, `test_a_save_in_between_and_a_changed_file_are_kept`, `test_an_older_photo_that_moves_has_its_upright_hash_in_the_same_fill` and `test_the_name_that_a_moved_photo_left_can_be_another_photos`.
+
+I read the three outer records. All 159 passes and six expected failures had `entered=yes`. The 164 deselections had names only. The Q63 child record contained exactly three passes. I also confirmed 109 entries in the current list. No whole backend suite, hosted workflow or real job rerun, repository settings, Windows, full engine lane, model training, GPU or browser checks. I did not reproduce the four unrelated failures. All test processes ended, the final process list showed only the checking shell, and I dropped the development checkout. Only this report and the eighth reader file changed.
+
+## Ninth reading — what the hosted checks can prove
+
+**Do not sign.** I reviewed `00deefb7d7` with `4554b61995` and `f51e8b5854`. The five original cases are repaired. Two synthetic collections still pass the join without the intended work. One credits a different parameter combination from another lane. The other credits a function from a different module. The refined output rule also leaves machine identifiers in public text. Q75 affects the author’s own tests on this tree, even when pytest exits successfully. These examples show what the checks allow, without claiming any particular hosted test was missed or any actual account exposed.
+
+| Finding | Severity | Place | Input and observation | Strict case in `test_crosscheck_late_ninth_2026_12_31.py` |
+|---|---|---|---|---|
+| Q68 | MAJOR | `scripts/ci/record.py:139–156,211–218,269–279`, `scripts/ci/outcomes.py:92–101` | Same source, different available devices. One lane collects only (`a-b`, `c`) and skips. Another collects only (`a`, `b-c`) and passes. Each collects exactly one `test_pair[a-b-c]`. Both guards accept it. The join says all ran. Preserve parameter boundaries across records or refuse the ambiguous identity. | `test_distinct_pairs_in_separate_collections` |
+| Q69 | MAJOR | `scripts/ci/record.py:159–166,182–191` | A camera decorator returns an imported stand-in called `test_image` from a different directory's `test_sample.py`. Only the stand-in writes its marker. Equal basenames and qualified names earn `entered=yes` and a green join. Verify the defining source before crediting a call. | `test_decorator_uses_standin_from_another_directory` |
+| Q70 | MEDIUM | `scripts/ci/record.py:52–66,93–121` | A synthetic user survives in a role's suffix and as a plain value in captured failure output or a skip. Only the special pytest temporary directory handles the user. Protect the machine identity independently of folder substitution. | `test_user_in_output` (two inputs), `test_failure_printing_environment` |
+| Q71 | MEDIUM | `scripts/ci/record.py:99–110,202–215`, `scripts/ci/outcomes.py:130–153` | An environment-derived parameter contains an outside mount or a host. The XML preserves it, a missing-case line repeats it and pytest can protect the parameter from filtering as if it were a literal route. Test authors can supply public stable IDs. The recorder cannot infer from brackets that a string is public source. | `test_runtime_parameter_in_record_and_summary`, `test_dynamic_host_in_id` |
+| Q72 | MEDIUM | `scripts/ci/record.py:81,104–106` | Under a recognized work directory, `test files/../../other-mount/data` survives after `<work>/`. The space stops the check for parent components. This path leaves the run folder and should cut the line. | `test_space_before_parent_segments` |
+| Q73 | MINOR | `scripts/ci/related_checks.py:274–279` | A queued run with no start time says “started” at its creation time. Waiting is correct. Say “created” or “queued” when only creation is known. | `test_unstarted_queue_entry` |
+| Q74 | MEDIUM | `scripts/ci/related_checks.py:287–290` | Mock history ordered by original creation, 51 runs on one commit. The oldest has a later failed retry. All rows give Refused. The single page of 50 returns Passed. Follow the remaining pages before declaring the newest start. This is conditional on pagination order and history size. I did not observe it on the hosted service. | `test_later_retry_on_an_older_page` |
+| Q75 | MEDIUM | `scripts/ci/record.py:202–218,237–243,256–263`, `backend/tests/test_joined_outcomes_2026_12_30.py:179–203` | Six real passing cases change `_known` while running. The recorder recomputes each name. The original row has no outcome. A new row says `passed` with `entered=no`. A green pytest process can therefore make the join red. Freeze each identity at collection. Explicit stable IDs keep the role tests from triggering it. | `test_identity_across_changes_of_roles` |
+
+### Collection and body entry
+
+**Q63 closed within a collection.** The developer sees exit 4, “two collected tests have one name. Give their parameters ids that differ”, the file and node, and both tuples `('a-b', 'c')` and `('a', 'b-c')`. No body runs. That is actionable. Give unambiguous IDs to the component values. The recorder also emits `doubled`, which cannot be excused by another lane or a list entry. I checked a local definition, an inherited method and an imported test with the real backend hook.
+
+| Selection with the collision in one file | What happens |
+|---|---|
+| Directory with `-k pair` or `-k plain` | Both stop. The hook runs before keyword deselection, even when the keyword excludes the bad test. |
+| The offending file, or the colliding full node ID | Both stop. |
+| Another file, a plain test in the offending file, or a unique parameter ID there | The requested test runs. The other combinations did not reach the hook. |
+
+Equal function names in two different modules have different node IDs. Two ordinary definitions of the same function in one module leave only the last binding before pytest starts collecting. That is outside this check. Selecting the same item twice is allowed. The Linux integration hook imports the backend hook. Windows declares its own equivalent.
+
+**Q64 closed for the original opaque wrapper.** For methods inherited from a base class, two linked decorators produce `yes`. With one opaque layer in either position, the status is `unknown` and the join reports “its own function cannot be identified”. Normal imported functions and aliases are covered by the author's tests. The same-basename exception in Q69 needs no modified record or forged metadata.
+
+### What reaches public text
+
+**Q65 closed for an ordinary outside path with spaces.** I used synthetic values. No actual account, machine environment dump or credentials were inspected.
+
+| Input | Result and where it can appear |
+|---|---|
+| Two files beneath known roots on the same line | `<work>/a == <tmp>/b` and `<home>/a != <python>/tool`. The comparison survives. A recognized pytest temporary directory containing the user is itself rewritten. |
+| An unrelated absolute path, including a first directory with a space, or an immediate parent escape | `<path>` ends the line. Q72 gives a missed escape. A neighboring name starting with a known root followed by a space also leaves its suffix. |
+| Plain machine host, user and environment values | A standalone exact host becomes `<host>`. A username and arbitrary non-path values remain, including in public failure text. I saw the host replaced and the synthetic account retained in a child test's captured output. The XML excludes failure text. It can still contain such values through the first 200 normalized characters of a skip or a test ID. The join repeats fields from the record without another identity check. |
+| Product routes, HTTP URLs and parameter IDs | Routes and URLs stay readable. IDs substitute some known roots, then preserve path-like values including ones produced at runtime. A bracketed host can bypass even the ordinary host replacement. See Q71. |
+| Windows test base under the common application-data folder | Today it becomes `<path>` and the rest is lost. I support adding just the dedicated, resolved pytest base as `<tmp>` in the recorder and the output filter. Exclude the shared parent and require component boundaries and containment, including with spaces and parent components. |
+
+The terminal writer filters pytest text, and `suite.run` filters the completed log once more. That second filter is absent from the direct integration commands. Step headers, direct writes outside pytest's writer there and non-test steps are outside this check.
+
+### Gate, skip reasons and earlier expectations
+
+**Q66 closed for the two fallbacks.** On the same SHA a later queued or running job gives Waiting, a cancellation, failure or timeout gives Refused, and only a completed success gives Passed. An empty history or only another SHA gives Refused. A second attempt with a later start beats a newer creation. The run number, attempt and selected timestamp agree for known starts. Equal start times favor the first returned entry, even when reversing the order reverses the verdict. This is the documented tie break. A timestamp alone cannot establish an order within that second. See Q73 and Q74 for limits.
+
+**Q67 closed.** One bracket containing `camera / driver` accepts that one sentence and rejects two distinct skips. Adjacent brackets for camera and driver accept the two. The comparison uses a set of normalized strings. It does not establish whether a stated reason is true.
+
+My eighth file lost exactly five marks, leaving all assertions intact. The two later-cancellation and in-progress fallbacks in the joined tests and the cancellation assertion in `test_source_ci_model_lanes.py` now reject older green results. None is weaker than the ruling. The model-lanes example lacks dates and therefore checks input order. The separate dated examples matter.
+
+### What the next hosted run can establish
+
+The five proposed observations are useful checks on a run. They cannot by themselves prove the five rules.
+
+1. **Names.** Look for successful producers and join, with no duplicate diagnostic. Logs show detected collisions only. Q68 has none even in the two records considered separately.
+2. **Bodies.** A zero count of `not provable` and no identification warning can be checked in the job output. Also check `not entered`, skipped and deselected records against other lanes and the list. A wrongly credited body such as Q69 looks like an ordinary pass. Q75 instead produces both an orphan and “passed before its body”, with no `not provable` count.
+3. **Latest run.** Waiting and Passed need separate gate invocations. Compare against the history of that SHA, including retries, cancellations and failures. The printed winner alone cannot show which runs were omitted.
+4. **Public output.** Inspect actual downloads as well as step logs and the summary. Searching for only three root prefixes cannot find a user, host or arbitrary mount elsewhere. Check both sides of comparisons and exercise synthetic examples without publishing real identifiers.
+5. **Reasons.** The line with 109 exceptions, the final success sentence and no stale entries are visible. For independent confirmation compare each listed name and set of reasons with the actual records. Require all 15 producer artifacts and 32 nonempty records from the same attempt, and passing producers. The join measures entry even for a failed body.
+
+### Ninth reading runs and the unexpected join result
+
+Development server via `mvr`, once per row, with the recorder active. The last row repeats the first two scopes together and includes the added Q75 case. Counts refer to the outer pytest processes. Their small synthetic children deliberately produce collection errors, failures and skips.
+
+| Scope | Passed | Failed | Strict expected failures | Skipped |
+|---|---:|---:|---:|---:|
+| Eighth reader and `test_joined_outcomes_2026_12_30.py` on `00deefb7d7` | 162 | 0 | 0 | 0 |
+| Ninth reader on `dcdd1d8996` and the guards below | 89 | 0 | 10 | 0 |
+| Final combined rerun on `f959996a1` with `-p no:mv_free_apps` | 251 | 0 | 11 | 0 |
+
+The guards were `test_opened_server.py`, `test_service_text_encoding.py`, `test_release_gate.py` and `test_source_ci_model_lanes.py::test_exact_head_gate_passes_only_for_a_successful_full_regression_on_that_commit`. The final ninth file itself had 20 passes and 11 strict expected failures.
+
+**Q75 is visible in both real recordings.** I read the XML and ran `outcomes.join` on each focused record with the list restricted to collected names. The first and last runs each produced 12 unresolved names, all belonging to `backend/tests/test_joined_outcomes_2026_12_30.py::test_a_folder_of_this_run_becomes_its_role_and_the_line_goes_on`. Six say “collected, and then deselected or never started” and six say “passed before its body”. In the final record 245 passes and all 11 expected failures had `entered=yes`. The other six passes had `entered=no`. The six additional rows had no outcome. The terminal showed no failed or deselected case. Disabling the app cleanup plugin did not change these diagnostics.
+
+In my initial ninth run the path parameter of `test_user_in_output` also produced one extra name. I gave its two inputs explicit IDs and reproduced the split in an isolated child. The final join had zero unresolved names from this reader. Check the hosted join specifically for the author's role cases even when the backend job passes. I did not run the actual hosted workflow, inspect its artifacts, check repository settings, start a real retry, or run Windows, integration suites, the full backend suite, engine lanes or browser tests. All test processes ended. Only the checking shell remained at the final listing, and I dropped the development checkout.

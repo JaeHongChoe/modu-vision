@@ -249,8 +249,9 @@ def test_home_waits_for_the_files_of_a_recorded_evaluation(two, monkeypatch):  #
 
 
 def test_home_tells_a_recorded_stop_while_the_files_are_checked(two, monkeypatch):  # noqa: F811
-    """The digests are held back: the allowance is not known, and every stop on record is told at once (R781)."""
-    from backend.api.v2 import calibration, decision_records, field_evidence
+    """The digests are held back: the allowance is not known, and every stop on record is told at once (R781). Such an answer
+    is not kept for the next page: the end of the reading changes no file."""
+    from backend.api.v2 import at_rest, calibration, decision_records, field_evidence
     from backend.engine import model_files
 
     monkeypatch.setattr(model_files, "_settled", lambda stamp: False)
@@ -266,6 +267,7 @@ def test_home_tells_a_recorded_stop_while_the_files_are_checked(two, monkeypatch
         return dict(policy(*args), fieldReason="overdue_audit", fieldConfig=dict(key="none", target=.05))
     monkeypatch.setattr(inspection, "run_policy", stopped)
     monkeypatch.setattr(field_evidence, "stop_notice", lambda db, model, target, reason: dict(type=reason, modelId=model))
+    monkeypatch.setattr(at_rest, "settled", lambda *_: True)   # the files were left alone for long
     go = threading.Event()
     listed_files._reader.submit(go.wait, 60)
     try:
@@ -317,7 +319,7 @@ def test_neighbour_and_replacement(two, kind, monkeypatch):  # noqa: F811
         return replies
 
     before = pages()
-    if before[2]["automaticPassUnknown"]:
+    if before[2]["passCriterion"] is None:   # its files are being read
         listed_files._reader.submit(int).result(timeout=30)
         before = pages()
     assert not before[2]["automaticPassUnknown"]

@@ -119,10 +119,12 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
       break;
     }
     case 'delete_project':
+      if (typeof r.correctionMessage === 'string' && r.correctionMessage)
+        lines.push(r.correctionMessage);
       if (r.complete !== true) {
         return {
           title,
-          lines: [r.complete === false ? L.removal.leftover : L.removal.unknown],
+          lines: [r.complete === false ? L.removal.leftover : L.removal.unknown, ...lines],
           warningLines: [0],
         };
       }

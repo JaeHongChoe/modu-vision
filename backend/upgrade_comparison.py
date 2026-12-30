@@ -58,6 +58,7 @@ BUSY = 5
 RETRY_AFTER = 5     # seconds, as in the server's Retry-After for record_file_in_use
 BUSY_LIMIT = 30    # seconds from the start of the first busy request, including time spent in requests
 BUSY_RETRIES = 5
+DEVICE_WARNING = "확인 필요 · 서비스의 판정 장치"
 
 # Reasons that hold a pass because of the inputs seen so far, not because of the photo or the criterion.
 WATCH_HOLDS = {"drift_hold", "drift_no_reference", "drift_calculation_failed", "drift_collecting"}
@@ -583,7 +584,7 @@ def capture(data, following):
                 models=chosen)
 
 
-def _removed_credits(data, directory):
+def _removed_credits(data, directory, name):
     """Only a complete decision table can supply evidence. Do not create a ledger after record loss."""
     from backend.api.v2 import decision_records, field_evidence, record_wait
 
@@ -596,7 +597,12 @@ def _removed_credits(data, directory):
         with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True)) as db:
             if not {"id", "at", "body"} <= {row[1] for row in db.execute("pragma table_info(decisions)")}:
                 return None
+            if "field_repairs" not in tables(db) or not db.execute(
+                    "select 1 from field_repairs where name=?", (field_evidence.RECOUNT_REASON,)).fetchone():
+                print(f"{name} · 판정 기록을 다시 집계하고 있습니다.", flush=True)
         with decision_records.connection(directory) as db:
+            if db.execute("select 1 from mes.field_repairs where name=?", (field_evidence.RECOUNT_REPORTED,)).fetchone():
+                return (0, 0)
             return field_evidence.removed_credits(db)
     except json.JSONDecodeError:
         return None
@@ -610,8 +616,10 @@ def _removed_credits(data, directory):
         raise
 
 
-def recount_notices(data):
+def recount_notices(data, pending=None):
     """Open even ledgers without an operating model. Do not create one for a project that lost its records."""
+    from backend.api.v2 import decision_records, ledger_mark
+
     projects = data / "projects"
     if not projects.is_dir() or projects.is_symlink():
         return
@@ -621,13 +629,21 @@ def recount_notices(data):
         project = json.loads(data_names.read(data, folder.relative_to(data) / "project.json"))
         name = " ".join((project.get("name") or project.get("id") or folder.name).split())
         directory = folder / "v2"
-        removed = _removed_credits(data, directory) if directory.is_dir() else None
-        if removed is None or None in removed:
+        if not os.path.lexists(directory / decision_records.FILE):
+            inspections = directory / "inspections"
+            runs = (run for run in inspections.glob("*/run.sqlite") if not run.is_symlink() and not run.parent.is_symlink())
+            if ledger_mark.nothing_judged(project, directory, (run.parent for run in runs)):
+                continue
+        removed = _removed_credits(data, directory, name) if directory.is_dir() else None
+        if removed is None or None in removed or "loss" in ledger_mark.read(directory, report=False):
             yield (f"{name} · 판정 기록이 부족해 현장 근거에서 제외한 양품과 불량 수를 알 수 없습니다. "
                    "판정 기록과 백업을 확인하십시오.")
-        else:
+        elif any(removed):
             good, caught = removed
-            yield f"{name} · 판정 기록을 다시 집계해 확인한 양품 {good:,}개와 검출한 불량 {caught:,}개를 현장 근거에서 제외했습니다."
+            if pending is not None:
+                pending.append(folder.name)
+            yield (f"{name} · 점수 보정이 적용되지 않아 보류한 판정을 다시 집계해 확인한 양품 {good:,}개와 "
+                   f"검출한 불량 {caught:,}개를 현장 근거에서 제외했습니다. 놓친 불량은 계속 집계합니다.")
 
 
 def compare(data, before):
@@ -689,8 +705,16 @@ def compare(data, before):
     rows.sort(key=lambda row: weight[row["what"]])
     keep = sum(row["what"] in ("new_pass", "not_compared") for row in rows)
     # The comparison's requests go first: they already know when to retry a busy project.
-    notices = list(recount_notices(data))
-    return dict(models=models, blocks=blocks, rows=rows[:max(keep, LISTED)], rowsTotal=len(rows), notices=notices,
+    pending = []
+    notices = list(recount_notices(data, pending))
+    if ask:
+        from backend import inspection_device
+
+        service = (inspection_device.read(data) or {}).get("device")
+        for device in dict.fromkeys((before["device"], ask.device)):
+            if service and device and service != device:
+                notices.append(f"{DEVICE_WARNING} {service}에서 대조하지 못해 {device}에서 대조했습니다.")
+    return dict(_recounted=pending, models=models, blocks=blocks, rows=rows[:max(keep, LISTED)], rowsTotal=len(rows), notices=notices,
                 capturedAt=before["capturedAt"], deviceBefore=before["device"], deviceAfter=ask.device if ask else None)
 
 
@@ -718,10 +742,21 @@ def finish(data, following, facts):
     approval = approval_for(data, following, facts["blocks"]) if facts["blocks"] else None
     result = "passed" if not facts["blocks"] else "overridden" if approval else "blocked"
     identifier = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{following[:12]}"
+    facts = dict(facts)
+    pending = facts.pop("_recounted", ())
     report = dict(facts, version=1, id=identifier, next=following, at=now(), result=result, outcome=None,
                   notices=[*RELEASE_NOTICES, *facts.get("notices", ())],
                   approval={name: approval[name] for name in ("by", "at", "reason", "report")} if approval else None)
     write_json(folder / f"{identifier}.json", report, data)
+    # A failed report must not consume the notice. Leave the count itself available to later starts.
+    if pending:
+        from backend.api.v2 import decision_records, field_evidence
+
+        for name in pending:
+            directory = Path("projects") / name / "v2"
+            path = data_names.own_store(data, directory / decision_records.FILE)
+            with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True)) as db, db:
+                db.execute("insert or ignore into field_repairs values(?)", (field_evidence.RECOUNT_REPORTED,))
     for old in report_files(data)[KEEP_REPORTS:]:
         data_names.remove(data, REPORTS / old.name)
     print("\n".join(summary(report)))
@@ -751,7 +786,8 @@ def basis_text(model):
 
 
 def summary(report):
-    lines = [f"업그레이드 전후 판정 대조 · {report['next'][:12]}"]
+    warning = " · 장치 확인 필요" if any(line.startswith(DEVICE_WARNING) for line in report.get("notices", ())) else ""
+    lines = [f"업그레이드 전후 판정 대조 · {report['next'][:12]}{warning}"]
     if not report["models"] and not report["blocks"]:
         lines.append("운영 모델을 지정한 프로젝트가 없어 대조할 판정이 없습니다.")
     for row in report.get("unread") or ():

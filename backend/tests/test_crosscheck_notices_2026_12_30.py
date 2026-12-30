@@ -623,7 +623,6 @@ def broken(case):
     (case.root / "run.sqlite").write_bytes(b"damaged" * 1000)
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W8")
 @pytest.mark.parametrize("receiver", ["none", "answers"])
 def test_a_project_with_a_broken_inspection_can_still_be_deleted(reviewers, monkeypatch, receiver):  # noqa: F811
     """As before the repair of W3. No pass was ever told, so nothing is owed to anybody."""
@@ -657,7 +656,6 @@ def test_the_three_counts_agree(reviewers, monkeypatch):  # noqa: F811
     assert (before, removed, recorded(case)["undeliveredCorrections"]) == (1, 1, 1)
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W10")
 def test_an_unreadable_record_is_not_counted_as_nothing_owed(reviewers, monkeypatch):  # noqa: F811
     case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
     spoil(case.project, case.id)
@@ -670,7 +668,6 @@ def test_an_unreadable_record_is_not_counted_as_nothing_owed(reviewers, monkeypa
         raise Finding(before, after, line)
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W10")
 def test_a_lost_ledger_is_not_counted_as_nothing_owed(reviewers, monkeypatch):  # noqa: F811
     case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
     for file in case.receiver.directory.glob(decision_records.FILE + "*"):
@@ -684,7 +681,6 @@ def test_a_lost_ledger_is_not_counted_as_nothing_owed(reviewers, monkeypatch):  
         raise Finding(before, after, line)
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W11")
 def test_a_count_that_cannot_be_read_is_unknown_at_every_place(reviewers, monkeypatch):  # noqa: F811
     """The page says that the number is unknown and lets the person approve."""
     case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
@@ -702,7 +698,6 @@ def test_a_count_that_cannot_be_read_is_unknown_at_every_place(reviewers, monkey
     assert answer.json()["removed"].get("undeliveredCorrections") is None and recorded(case)["undeliveredCorrections"] is None
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W12")
 def test_an_approval_holds_for_the_corrections_it_was_shown(reviewers, monkeypatch):  # noqa: F811
     """The preview says that nothing is lost. The notice is switched off before the approval arrives."""
     case = exits.Case(reviewers, monkeypatch).by_person()
@@ -719,7 +714,6 @@ def test_an_approval_holds_for_the_corrections_it_was_shown(reviewers, monkeypat
     assert answer.status_code == 409
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W9")
 def test_the_card_of_the_assistant_names_the_corrections(reviewers, monkeypatch):  # noqa: F811
     from backend.assistant import project_deletion
 
@@ -732,7 +726,6 @@ def test_the_card_of_the_assistant_names_the_corrections(reviewers, monkeypatch)
         raise Finding(sorted(shown), sorted(receipt))
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W13")
 def test_the_first_approval_through_the_assistant_stands(reviewers, monkeypatch):  # noqa: F811
     """``project_removal.reviewed_removal`` holds what the card showed. The settlement itself changes the ledger."""
     case = exits.Case(reviewers, monkeypatch).by_person()
