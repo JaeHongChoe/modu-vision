@@ -20,9 +20,13 @@ env:
 
 jobs:
   backend-pick:
-    name: chosen backend tests
+    name: chosen backend tests ${{ matrix.part }}/3
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
@@ -57,6 +61,7 @@ jobs:
       - name: Chosen tests
         env:
           MV_PROCS: '3'
+          MV_SHARD: ${{ matrix.part }}/3
         run: |
           cat > "$RUNNER_TEMP/pick.py" <<'PICKPY'
           # Runs the chosen test files in several processes on this one machine, as the product's own whole-run
@@ -204,14 +209,14 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_disk_samples_card.py' 'backend/tests/test_disk_samples_copy.py' 'backend/tests/test_disk_order_probe.py' 'backend/tests/test_card_ends_no_model_hold_2026_12_29.py' 'backend/tests/test_crosscheck_drift_round3_2026_12_22.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_acceptance_body_admission.py' 'backend/tests/test_acceptance_disk_faults.py' 'backend/tests/test_acceptance_input.py' 'backend/tests/test_acceptance_kill_backup.py' 'backend/tests/test_acceptance_kill_exclude.py' 'backend/tests/test_acceptance_kill_import.py' 'backend/tests/test_acceptance_kill_label.py' 'backend/tests/test_acceptance_kill_operation.py' 'backend/tests/test_acceptance_kill_restore.py' 'backend/tests/test_acceptance_kill_training.py' 'backend/tests/test_acceptance_line_burst.py' 'backend/tests/test_acceptance_load.py' 'backend/tests/test_acceptance_object_ids.py' 'backend/tests/test_alert_mail.py' 'backend/tests/test_anomalib_catalogue.py' 'backend/tests/test_api_v2_detection.py' 'backend/tests/test_api_v2_lifecycle.py' 'backend/tests/test_api_v2_patchcore.py' 'backend/tests/test_api_v2_reports.py' 'backend/tests/test_api_v2_segmentation.py' 'backend/tests/test_api_v2_upload_controls.py' 'backend/tests/test_archive_import_worker.py' 'backend/tests/test_assistant_product_journeys.py' 'backend/tests/test_automatic_training.py' 'backend/tests/test_automatic_training_restart.py' 'backend/tests/test_backup_restore_review_2026_12_22.py' 'backend/tests/test_backup_while_writing_2026_12_24.py' 'backend/tests/test_browser_project_mode.py' 'backend/tests/test_candidate_before_its_answer.py' 'backend/tests/test_card_ends_no_model_hold_2026_12_29.py' 'backend/tests/test_certifying_cohort_2026_12_22.py' 'backend/tests/test_compute_capacity.py' 'backend/tests/test_copy_removal_question_2026_12_24.py' 'backend/tests/test_crosscheck_deploy_2026_12_22.py' 'backend/tests/test_crosscheck_drift_round3_2026_12_22.py' 'backend/tests/test_crosscheck_evalsheet_2026_12_22.py' 'backend/tests/test_crosscheck_explain_2026_12_20.py' 'backend/tests/test_crosscheck_lineorig_2026_12_22.py' 'backend/tests/test_crosscheck_lineorig_round2_2026_12_22.py' 'backend/tests/test_crosscheck_paths.py' 'backend/tests/test_crosscheck_verdict_second_2026_12_19.py' 'backend/tests/test_day_input_reads.py' 'backend/tests/test_drift_and_cards_2026_12_29.py' 'backend/tests/test_drift_at_size_2026_12_29.py' 'backend/tests/test_drift_intake.py' 'backend/tests/test_evaluation_after_a_move_2026_12_25.py' 'backend/tests/test_evaluation_files_2026_12_25.py' 'backend/tests/test_evaluation_sheet_basis.py' 'backend/tests/test_evaluation_sheets.py' 'backend/tests/test_every_shared_reason_ends_in_a_round_2026_12_25.py' 'backend/tests/test_finished_apps_are_freed.py' 'backend/tests/test_geometry_flow_completion.py' 'backend/tests/test_getitune_cuda.py' 'backend/tests/test_getitune_journey.py' 'backend/tests/test_gpu_pool.py' 'backend/tests/test_inspection_region.py' 'backend/tests/test_installer_first_day.py' 'backend/tests/test_line_inference.py' 'backend/tests/test_line_originals.py' 'backend/tests/test_line_originals_ledger.py' 'backend/tests/test_line_pass_not_released_2026_12_22.py' 'backend/tests/test_local_host_remote.py' 'backend/tests/test_masked_frozen_photos_2026_12_25.py' 'backend/tests/test_model_identity_after_a_move_2026_12_24.py' 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_opened_server.py' 'backend/tests/test_operations_stage2.py' 'backend/tests/test_pass_line_2026_12_23.py' 'backend/tests/test_patch_classification.py' 'backend/tests/test_project_migration.py' 'backend/tests/test_quality_real_data.py' 'backend/tests/test_release_gate.py' 'backend/tests/test_release_lock_line.py' 'backend/tests/test_restore_ends_carried_passes_2026_12_23.py' 'backend/tests/test_restore_followup.py' 'backend/tests/test_rollback_set_aside_2026_12_22.py' 'backend/tests/test_seen_values_2026_12_24.py' 'backend/tests/test_select_tests.py' 'backend/tests/test_server_care_2026_12_22.py' 'backend/tests/test_server_setup.py' 'backend/tests/test_service_s0_08.py' 'backend/tests/test_service_s1_09.py' 'backend/tests/test_service_s3_01_archive.py' 'backend/tests/test_site_time_2026_12_24.py' 'backend/tests/test_site_time_guard.py' 'backend/tests/test_start_count_2026_12_29.py' 'backend/tests/test_steady_disk.py' 'backend/tests/test_storage_waits_2026_12_24.py' 'backend/tests/test_team_account_storage.py' 'backend/tests/test_team_operational_storage.py' 'backend/tests/test_test_store_isolation.py' 'backend/tests/test_training_after_a_move_2026_12_25.py' 'backend/tests/test_training_rounds_engine.py' 'backend/tests/test_unmatched_records_2026_12_23.py' 'backend/tests/test_unread_notices_2026_12_23.py' 'backend/tests/test_upgrade_return_2026_12_22.py' 'backend/tests/test_v2_enhancement.py' 'backend/tests/test_v2_operation_trends.py' 'backend/tests/test_v2_oriented.py' 'backend/tests/test_v2_synthetic_defects.py' 'backend/tests/test_v2_training_options.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-backend-pick
+          name: junit-backend-pick-${{ matrix.part }}
           path: junit-pick
           retention-days: 7
           if-no-files-found: ignore
