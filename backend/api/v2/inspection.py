@@ -3481,7 +3481,7 @@ def inspection_results(
         visible = rows[:limit]
         reviews = getattr(request.state, "inspection_review_results", None)
         items = [photo_view(db, root, project_id, values(row), spec, reviews=reviews) for row in visible]
-        photo_tiles.remember_predictions(root, visible, items)
+        photo_tiles.remember_predictions(root, db, visible, items)
         attach_settlements(db, project, request, jid, items)
         attach_region_answers(db, request, items)
         attach_second_checks(db, request, jid, items)

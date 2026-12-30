@@ -1097,13 +1097,16 @@ def test_a_photo_without_its_digest_is_held_and_its_file_stays(release, live, mo
     assert live.judged == [again]
 
 
-def test_every_way_to_a_picture_refuses_a_file_that_was_replaced_after_the_verdict(release, live):
+@pytest.mark.parametrize("listed", [False, True])
+def test_every_way_to_a_picture_refuses_a_file_that_was_replaced_after_the_verdict(release, live, listed):
     """Z23: the image, the tiles of the large view, its size and its pixels."""
     live.start()
     ready(live)
     live.publish("part.bmp", 1)
     until(lambda: live.judged)
     idle(live)
+    if listed:   # the answers below then come without a read of the inspection
+        live.api.get(live.run + "/photos").raise_for_status()
     ways = ["image", "view", "view/base.jpg", "view/0/0/0.jpg", "pixels/0/0.png"]
     assert {live.api.get(f"{live.run}/photos/1/{way}").status_code for way in ways} == {200}
     (live.root / "1").write_bytes(picture(2))

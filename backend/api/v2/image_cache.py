@@ -55,12 +55,9 @@ def pinned(path, content):
 def judged(root, item, content):
     """``pinned`` for a photo of an inspection. A watch keeps the digest that each photo had when it was secured. A file with
     other bytes is not the photo that was judged, whether the caller asks for a content or not."""
-    from . import inspection
+    from . import inspection, photo_tiles
     now = pinned(root / str(item["id"]), content)
-    with inspection.connection(root) as db:
-        row = None
-        if db.execute("select 1 from sqlite_master where name='snapshots'").fetchone():
-            row = db.execute("select digest from snapshots where pid=?", (item["id"],)).fetchone()
+    row = photo_tiles.recorded_digest(root, item)
     if row and (row[0] is None and inspection.without_photo(item) or row[0] not in (None, now)):
         raise ApiV2Error(409, "photo_changed", NOT_JUDGED)
     return now
