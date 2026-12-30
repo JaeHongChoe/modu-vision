@@ -24,12 +24,24 @@ describe('생산 라인 어댑터', () => {
     const { line, calls } = setup((key) =>
       key.startsWith('POST') ? { id: 'run1' } : { id: 'run1', state: 'running', watch: {} },
     );
-    const run = await line.startWatch('p1', { folder: 'camera', publication: 'marker' });
+    const run = await line.startWatch('p1', {
+      folder: 'camera',
+      publication: 'marker',
+      folderMark: 'input',
+      copyTo: 'copies',
+      copyToMark: 'output',
+    });
     expect(run.id).toBe('run1');
     expect(calls[0]).toMatchObject({
       method: 'POST',
       url: '/projects/p1/models/m1/inspections/watch',
-      body: { folder: 'camera', publication: 'marker' },
+      body: {
+        folder: 'camera',
+        publication: 'marker',
+        folderMark: 'input',
+        copyTo: 'copies',
+        copyToMark: 'output',
+      },
     });
     expect(calls[1]?.url).toBe('/projects/p1/inspections/run1');
   });
@@ -157,9 +169,13 @@ describe('생산 라인 어댑터', () => {
     const { line, calls } = setup((key) =>
       key.includes('format=') ? new Response('item') : { items: [], nextCursor: null },
     );
-    const after = { after: 'row-3', newestFirst: true };
+    const after = { after: 'row-3', newestFirst: true, timeZone: 'Asia/Seoul' };
     await line.listDecisions('p1', after);
     await line.exportDecisions('p1', after, 'csv');
+    expect(calls.map((r) => r.headers.get('X-Modu-Timezone'))).toEqual([
+      'Asia/Seoul',
+      'Asia/Seoul',
+    ]);
     expect(calls.map((r) => r.url)).toEqual([
       '/projects/p1/decisions?after=row-3&newestFirst=true',
       '/projects/p1/decisions?format=csv&after=row-3&newestFirst=true',
@@ -208,11 +224,11 @@ describe('생산 라인 어댑터', () => {
 
   it('영역 확인·해제는 위치와 근거 해시를 보낸다', async () => {
     const { line, calls } = setup(() => ({ id: 3 }));
-    await line.reviewRegion('p1', 'run1', 3, 1, 'dismiss', 'a'.repeat(64));
+    await line.reviewRegion('p1', 'run1', 3, 1, 'dismiss', 'a'.repeat(64), null);
     expect(calls[0]).toMatchObject({
       method: 'PUT',
       url: '/projects/p1/inspections/run1/photos/3/regions/1/decision',
-      body: { decision: 'dismiss', evidenceHash: 'a'.repeat(64) },
+      body: { decision: 'dismiss', evidenceHash: 'a'.repeat(64), expectedDecision: null },
     });
   });
 

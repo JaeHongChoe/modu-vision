@@ -1,4 +1,11 @@
 import type { ReadingBox, Reading, TextRule } from '../api/reading';
+import { sfResult } from '../messages.sfResult';
+
+export function readerResultPath(projectId: string, modelId: string, photoId?: string) {
+  const params = new URLSearchParams({ reader: modelId });
+  if (photoId) params.set('photo', photoId);
+  return `/p/${encodeURIComponent(projectId)}/result?${params}`;
+}
 
 /** 문자 읽기의 순수 계산: 상자 편집, 규칙, 신뢰도, 초안 보관. */
 
@@ -169,7 +176,16 @@ export function confidenceLevel(score: number, threshold: number | null): Confid
   return score >= 0.5 ? 'mid' : 'low';
 }
 
-export const percent = (v: number): string => `${(v * 100).toFixed(1)}%`;
+/** 확신도의 백분율. 정답 수를 센 비율이 아니므로 반올림한 값을 그대로 쓴다 */
+export const confidenceText = (v: number): string => `${(v * 100).toFixed(1)}%`;
+
+/** 읽기 정확도의 백분율. 보고서(report_cover.percent)와 같이, 틀린 것이 남아 있으면 100.0%로 쓰지 않는다 */
+export function percent(v: number): string {
+  const text = confidenceText(v);
+  if (v > 0 && text === '0.0%') return sfResult.rate.belowPointOne;
+  if (v < 1 && text === '100.0%') return sfResult.rate.overNinetyNine;
+  return text;
+}
 
 /** 한 사진의 읽은 글자를 영역 순서대로 이은 한 줄 */
 export const readingLine = (readings: readonly Reading[]): string =>
@@ -186,10 +202,28 @@ export interface ReadingDraft {
   referencePhotoId: string | null;
   regions: RegionDraft[];
   calibration: CalibrationDraft[];
+  answerRegionIds?: string[] | null;
+  checkAnswers?: boolean;
   detector: 'mobile' | 'server';
   recognizer: 'mobile' | 'server';
   enhanced: boolean;
   automatic: boolean;
+}
+
+/** 정답 열의 기준은 영역 번호가 아니라 고유 ID다. 이전 초안의 짝 없는 값도 확인 전까지 보관한다. */
+export function answersFor(draft: ReadingDraft, regions: RegionDraft[]) {
+  const old = draft.answerRegionIds ?? sortReadingOrder(draft.regions).map((r) => r.id);
+  const ids = regions.map((r) => r.id);
+  const indices = ids.map((id) => old.indexOf(id));
+  return {
+    regions,
+    answerRegionIds: ids,
+    checkAnswers: draft.calibration.length > 0 && (draft.checkAnswers || !draft.answerRegionIds),
+    calibration: draft.calibration.map(({ photoId, texts }) => ({
+      photoId,
+      texts: [...indices.map((i) => texts[i] ?? ''), ...texts.slice(old.length)],
+    })),
+  };
 }
 
 export const emptyDraft = (): ReadingDraft => ({
@@ -202,34 +236,128 @@ export const emptyDraft = (): ReadingDraft => ({
   automatic: false,
 });
 
-const storageKey = (projectId: string) => `mv-reading-draft:${projectId}`;
+// 팀에서는 계정마다 따로 둔다. 작성자가 없는 이전 버전의 초안은 누구에게도 보이지 않고 지우지도 않는다.
+// 로그인 없이 쓰는 설치는 이전 키를 그대로 쓴다.
+export const draftKey = (projectId: string, owner?: string) =>
+  owner === undefined
+    ? `mv-reading-draft:${projectId}`
+    : `mv-reading-draft:team/${encodeURIComponent(owner)}/${projectId}`;
 
 /** 영역과 정답은 리더를 만들기 전에는 서버에 없다. 화면을 오가도 남도록 이 브라우저에만 보관한다. */
 export function loadDraft(
   projectId: string,
   storage: Pick<Storage, 'getItem'> | null,
+  owner?: string,
 ): ReadingDraft {
+  const { unsent, copy } = readSlot(projectId, storage, owner);
+  return unsent[0]?.draft ?? copy?.draft ?? emptyDraft();
+}
+
+/**
+ * 서버가 받았다고 답하지 않은 변경. revision은 그 변경을 시작한 서버 초안이다. 서버에 초안이 없었으면 null이고,
+ * 서버를 읽지 못해 모르면 없다. sent는 이 내용의 앞선 내용 가운데 보낸 것이다. 서버가 그중 하나를 받았다고 이 브라우저에
+ * 답하면 revision이 그 판으로 바뀐다. 서버의 초안과 내용이 같은 것만으로는 본인이 저장한 것이라고 보지 않는다(Q15).
+ */
+export interface Unsent {
+  revision?: string | null;
+  sent?: string[];
+}
+
+/** 이 브라우저에 남은, 서버가 받았다고 답하지 않은 내용 하나. writer는 그것을 남긴 화면이다. 이전 버전의 사본에는 없다. */
+export interface UnsentDraft extends Unsent {
+  draft: ReadingDraft;
+  writer?: string;
+}
+
+/**
+ * 저장소의 모양. 칸은 프로젝트에(팀에서는 계정마다) 하나이고 여러 창이 함께 쓴다.
+ * 맨 바깥은 가장 최근의 내용이고, base는 서버와 같은 사본이 어느 서버 초안인지 적는다.
+ * others는 다른 창이 남긴 보내지 못한 내용이다. 이전 버전의 사본에는 없다.
+ */
+interface StoredDraft extends ReadingDraft {
+  unsent?: Unsent & { writer?: string };
+  base?: string | null;
+  others?: UnsentDraft[];
+}
+
+/** 한 칸의 내용. unsent가 있으면 맨 앞이 가장 최근의 것이고, 없으면 copy가 서버와 같은 사본이다. */
+export interface DraftSlot {
+  unsent: UnsentDraft[];
+  copy?: { draft: ReadingDraft; base?: string | null };
+}
+
+const asDraft = (v: Partial<ReadingDraft>): ReadingDraft => ({
+  ...emptyDraft(),
+  ...v,
+  regions: Array.isArray(v.regions) ? v.regions : [],
+});
+
+export function readSlot(
+  projectId: string,
+  storage: Pick<Storage, 'getItem'> | null,
+  owner?: string,
+): DraftSlot {
   try {
-    const raw = storage?.getItem(storageKey(projectId));
-    if (!raw) return emptyDraft();
-    const v = JSON.parse(raw) as Partial<ReadingDraft>;
-    return { ...emptyDraft(), ...v, regions: Array.isArray(v.regions) ? v.regions : [] };
+    const raw = storage?.getItem(draftKey(projectId, owner));
+    if (!raw) return { unsent: [] };
+    const { unsent, base, others, ...rest } = JSON.parse(raw) as Partial<StoredDraft>;
+    const draft = asDraft(rest);
+    const more = (Array.isArray(others) ? others : []).map((o) => ({
+      ...o,
+      draft: asDraft(o.draft),
+    }));
+    return unsent
+      ? { unsent: [{ ...unsent, draft }, ...more] }
+      : { unsent: more, copy: { draft, base } };
   } catch {
-    return emptyDraft();
+    return { unsent: [] };
   }
 }
 
-export function saveDraft(
+/** 이 브라우저에 남겼으면 true. 저장 공간이 없거나 막혀 있으면 false이며, 이전 내용이 그대로 남는다. */
+export function writeSlot(
+  projectId: string,
+  slot: DraftSlot,
+  storage: Pick<Storage, 'setItem'> | null,
+  owner?: string,
+): boolean {
+  if (!storage) return false;
+  const [top, ...others] = slot.unsent;
+  let value: StoredDraft;
+  if (top) {
+    const { draft, ...unsent } = top;
+    value = { ...draft, unsent, ...(others.length > 0 && { others }) };
+  } else value = { ...(slot.copy?.draft ?? emptyDraft()), base: slot.copy?.base };
+  try {
+    storage.setItem(draftKey(projectId, owner), JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 이 브라우저에 남은 사본이 서버에 저장되지 못한 것이면 그 사본과 시작한 서버 초안 */
+export const loadUnsent = (
+  projectId: string,
+  storage: Pick<Storage, 'getItem'> | null,
+  owner?: string,
+): UnsentDraft | null => readSlot(projectId, storage, owner).unsent[0] ?? null;
+
+/** 칸을 이 내용 하나로 바꾼다. 다른 창의 내용을 남겨야 하는 화면은 readSlot과 writeSlot을 쓴다. */
+export const saveDraft = (
   projectId: string,
   draft: ReadingDraft,
   storage: Pick<Storage, 'setItem'> | null,
-): void {
-  try {
-    storage?.setItem(storageKey(projectId), JSON.stringify(draft));
-  } catch {
-    /* 저장할 수 없어도 화면은 그대로 쓴다 */
-  }
-}
+  owner?: string,
+  unsent?: Unsent,
+  base?: string | null,
+): boolean =>
+  writeSlot(
+    projectId,
+    unsent ? { unsent: [{ ...unsent, draft }] } : { unsent: [], copy: { draft, base } },
+    storage,
+    owner,
+  );
 
 export function browserStorage(): Storage | null {
   try {

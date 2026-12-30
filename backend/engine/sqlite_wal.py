@@ -38,3 +38,9 @@ def use_rollback_journal(connection) -> None:
     """Run PRAGMA journal_mode=DELETE on a private copy (a backup's scrubbed store), so the copy is one file with no
     write-ahead log beside it. Nothing else opens such a copy, so no concurrent switch can meet it."""
     connection.execute('PRAGMA journal_mode=DELETE')
+
+
+def use_no_journal(connection) -> None:
+    """Run PRAGMA journal_mode=OFF on a private working space: a database without a name that nobody else can open and that
+    is gone when it is closed. Nothing in it is ever taken back."""
+    connection.execute('PRAGMA journal_mode=OFF')
