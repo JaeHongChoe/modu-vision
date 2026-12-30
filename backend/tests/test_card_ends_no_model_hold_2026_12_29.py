@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from backend.api.v2 import designation, model_manifests, pass_holds, photo_pages, store, verdicts
+from backend.api.v2 import designation, drift_watch, model_manifests, pass_holds, photo_pages, store, verdicts
 from backend.assistant import own_page
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_api_v2_prelabel import prelabel_project, submit, wait as job_ends  # noqa: F401

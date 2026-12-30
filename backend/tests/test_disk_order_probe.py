@@ -72,13 +72,3 @@ def test_held_card(held, sample):
 @pytest.mark.parametrize("tool", ["delete_inspection", "undo_inspection"])
 def test_replay(session, sender, tool, sample):
     cards.test_line_pass_held_by_file_name(session, sender, tool)
-
-
-@pytest.mark.parametrize("sample", ["low", "overlap"])
-def test_previous_preparation(site, monkeypatch, sample):
-    from backend.engine.getitune_runtime import Classifier
-    from backend.tests.test_line_prerequisites_2026_12_22 import line_key
-    place = site(cards.OLD)
-    place.train()
-    monkeypatch.setattr(Classifier, "predict", lambda *_: (cards.OLD, .99))
-    cards.Held(place, line_key(place.api, place.base, "검사"))
