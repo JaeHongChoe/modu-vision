@@ -45,7 +45,14 @@ test('sets', async ({ page }) => {
     const began = Date.now();
     const model = await train(page, id, { speed: 'fast' });
     const took = Math.round((Date.now() - began) / 1000);
-    const r = (await send(page, `/projects/${id}/models/${model}/results`)).value;
+    const got = await send(page, `/projects/${id}/models/${model}/results`);
+    const r = got.value;
+    if (!r?.mistakes) {
+      const jobs = (await send(page, `/projects/${id}`)).value;
+      throw new Error(
+        `${name} ${got.status} ${JSON.stringify(r).slice(0, 1500)} MODEL ${model} ${JSON.stringify(jobs).slice(0, 1500)} ${said.join(' | ')}`,
+      );
+    }
     type M = { truth?: string; name?: string; photoId?: string; confidence?: number };
     said.length === 1 && said.push(JSON.stringify(r.mistakes[0]));
     const wrong = r.mistakes.filter((m: M) => m.truth === '불량');
