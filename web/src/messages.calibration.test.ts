@@ -9,7 +9,10 @@ import { reviewLoad } from './domain/resultDecision';
 import { region } from './messages.region';
 import { ForecastView, ReviewFigure } from './screens/result/RoutingForecast';
 import { ForecastBasis } from './screens/operation/ForecastBasis';
+import { Compare } from './screens/operation/CalibrationPanel';
+import { createFakeCalibration } from './api/fake/calibration';
 import type { RoutingForecast } from './api/routingForecast';
+import { opened } from './api/release.fixture';
 
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
@@ -35,11 +38,36 @@ describe('첫날 기준 맞춤 문구', () => {
     expect(pct(0)).toBe('0%');
     expect(pct(null)).toBe('—');
     expect(cutoff(0.9976)).toBe('99.76%');
-    expect(cutoff(0.6)).toBe('60.00%');
+    expect(cutoff(0.6)).toBe('60%');
+    expect(cutoff(0.8739)).toBe('87.39%');
+    expect(M.passCutoff).toBe('판정 기준(양품 확신도)');
+    expect(M.trainingCutoff(cutoff(0.93))).toBe('학습 때 정한 판정 기준 93%');
     expect(cutoff(0.99996)).toBe('99.996%');
-    expect(cutoff(1)).toBe('100.00%');
+    expect(cutoff(1)).toBe('100%');
     expect(pct(0.99996)).toBe('99.996%');
     expect(pct(1 / 5000)).toBe('0.1% 미만');
+  });
+
+  it('맞춘 기준의 수치에는 95% 범위를 두지 않고 같은 사진으로 맞춘 값임을 적습니다', async () => {
+    const c = await createFakeCalibration(() => 'm').calibration('p', 'm');
+    const html = renderToStaticMarkup(
+      createElement(Compare, {
+        before: c.before!.held,
+        after: c.after!.held,
+        beforeOpen: c.before!.opened,
+        afterOpen: c.after!.opened,
+        percent: 5,
+        limit: 0.05,
+      }),
+    );
+    const shares = [...html.matchAll(/<tr>(.*?)<\/tr>/gs)]
+      .map((row) => [...row[1]!.matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map((cell) => text(cell[1]!)))
+      .filter((cells) => cells[0]?.includes('95% 범위'));
+    expect(shares).toHaveLength(2);
+    for (const [, fitted] of shares) expect(fitted).not.toContain('95%');
+    expect(text(html)).toContain(
+      '같은 사진으로 맞춘 값입니다. 실제 운영에서는 이보다 나쁠 수 있습니다.',
+    );
   });
 
   it('사람이 확인하는 비율은 95% 범위가 있을 때만 범위를 붙입니다', () => {
@@ -67,12 +95,15 @@ describe('첫날 기준 맞춤 문구', () => {
     expect(M.conflictReview(false, '142')).toBe('검사 보기 · 142번');
     expect(M.conflictBody(false)).toContain('담당자에게 확인을 요청');
     expect(M.conflictBody(true)).toContain('다시 판정');
+    for (const inspect of [true, false])
+      expect(M.conflictBody(inspect)).toContain('검사 영역 기록을 읽을 수 없어');
+    expect(M.conflictBody(true)).toContain('다시 검사해 확정');
     expect(M.conflictVerdict('NG', null)).toBe('불합격 확정 · 시각 확인 불가');
   });
 
   it('기준 맞춤 이력도 자동 불합격 중지로 표시합니다', () => {
-    expect(M.settingText(0.98, 0.88, true)).toBe('합격 후보 98.00% · 불합격 88.00%');
-    expect(M.settingText(0.98, 0.88, false)).toBe('합격 후보 98.00% · 자동 불합격 중지');
+    expect(M.settingText(0.98, 0.88, true)).toBe('판정 기준 98% · 불합격 기준 88%');
+    expect(M.settingText(0.98, 0.88, false)).toBe('판정 기준 98% · 자동 불합격 중지');
   });
 
   it('두 사람 확인을 기다리지 않고 중지한 당시 표본을 현재 확인 수와 구분합니다', () => {
@@ -209,7 +240,7 @@ describe('결과 화면 예측의 단서', () => {
       expect(renderFigure({ split: 'test', goodRejected: 3 }, dialog)).toContain(
         '시험 양품 16장 중 3장이 불합격 후보',
       );
-      expect(renderFigure({ goodRejected: 0 }, dialog)).not.toContain('불합격 후보');
+      expect(renderFigure({ goodRejected: 0 }, dialog)).not.toContain('검증 양품 16장');
       expect(renderFigure({}, dialog, true)).not.toContain('양품 16장');
     }
   });
@@ -304,13 +335,13 @@ describe('결과 화면 예측의 단서', () => {
     for (const variant of ['summary', 'dialog', 'full'] as const) {
       const html = text(
         renderToStaticMarkup(
-          createElement(ForecastView, { forecast: f, variant, titleId: 'empty' }),
+          opened(createElement(ForecastView, { forecast: f, variant, titleId: 'empty' })),
         ),
       );
       expect(html).toContain(`검증 사진에 ${label}이 없어 현장 재검량을 예측할 수 없습니다.`);
       expect(html).not.toMatch(/하루 1,000장|95% 범위|놓친 불량 0장|설정이면|비율은 평가/);
       if (variant !== 'summary') {
-        expect(html).toContain('시험 검사는 제외합니다');
+        expect(html).toContain('비운영 검사는 제외합니다');
         expect(html).toContain('저장 평가가 없습니다');
         expect(html).toContain('불량 사진 30장 이상');
       }
@@ -331,11 +362,12 @@ describe('결과 화면 예측의 단서', () => {
   });
 
   it.each([
-    ['normal_label_changed', '정상 이름표를 확인'],
+    ['normal_label_changed', '양품 이름표를 확인'],
     ['unmeasured_pass_miss', '다른 모델을 지정'],
-    ['confirmed_pass_miss', '당시 검사 조건'],
+    ['confirmed_pass_miss', '해당 검사 조건'],
     ['overdue_audit', '대기 중인 표본을 확인'],
-    ['redesignation_confirmation_required', '새 부품의 양품·불량 판정을 확인'],
+    ['redesignation_confirmation_required', '다시 지정한 뒤 확인한 새 부품만으로는'],
+    ['rotated_pass_not_offered', '회전 박스 모델에는 자동 합격을 제공하지 않으므로'],
   ] as const)('보류 사유 %s 대신 이전 평가의 충족·추가량을 내세우지 않습니다', (reason, action) => {
     const f: RoutingForecast = {
       ...base,
@@ -346,11 +378,13 @@ describe('결과 화면 예측의 단서', () => {
     for (const variant of ['dialog', 'full'] as const) {
       const html = text(
         renderToStaticMarkup(
-          createElement(ForecastView, { forecast: f, variant, titleId: 'stop' }),
+          opened(createElement(ForecastView, { forecast: f, variant, titleId: 'stop' })),
         ),
       );
       expect(html).toContain(action);
       expect(html).not.toMatch(/가장 빠른 방법|자동 합격에 필요한 근거를 갖추었습니다/);
+      if (reason === 'rotated_pass_not_offered')
+        expect(html).not.toContain('자동 합격에 아직 필요한 근거');
       if (reason === 'normal_label_changed')
         expect(html).not.toMatch(/340장|95% 범위|자동 합격 0장/);
     }
@@ -366,7 +400,7 @@ describe('결과 화면 예측의 단서', () => {
     };
     const html = text(
       renderToStaticMarkup(
-        createElement(ForecastView, { forecast: f, variant: 'full', titleId: 'waiting' }),
+        opened(createElement(ForecastView, { forecast: f, variant: 'full', titleId: 'waiting' })),
       ),
     );
     expect(html).toContain('이후에 확정한 불량을 현장 근거에 반영');
@@ -384,7 +418,9 @@ describe('결과 화면 예측의 단서', () => {
     };
     const html = text(
       renderToStaticMarkup(
-        createElement(ForecastView, { forecast: f, variant: 'dialog', titleId: 'location' }),
+        opened(
+          createElement(ForecastView, { forecast: f, variant: 'dialog', titleId: 'location' }),
+        ),
       ),
     );
     expect(html).not.toContain('NaN');
@@ -402,7 +438,7 @@ describe('결과 화면 예측의 단서', () => {
     const display = (forecast: RoutingForecast, variant: 'full' | 'summary') =>
       text(
         renderToStaticMarkup(
-          createElement(ForecastView, { forecast, variant, titleId: 'active-days' }),
+          opened(createElement(ForecastView, { forecast, variant, titleId: 'active-days' })),
         ),
       );
     expect(display(f, 'summary')).toContain('최근 14일 중 운영 검사 2일 평균');
@@ -432,7 +468,7 @@ describe('결과 화면 예측의 단서', () => {
     };
     const html = text(
       renderToStaticMarkup(
-        createElement(ForecastView, { forecast: f, variant: 'full', titleId: 'check' }),
+        opened(createElement(ForecastView, { forecast: f, variant: 'full', titleId: 'check' })),
       ),
     );
     expect(html).toContain(
@@ -441,7 +477,7 @@ describe('결과 화면 예측의 단서', () => {
     expect(html).not.toContain('1,000장');
     expect(html).toContain('표본 확인에 적용하는 비율이 100%');
     expect(html.match(/표본 확인에 적용하는 비율/g)).toHaveLength(1);
-    expect(html).toContain('같은 부품으로 묶인 사진은 처음 정한 표본 구분을 따를 수 있습니다.');
+    expect(html).toContain('한 번 확인 대상이 된 사진은 다시 검사해도 사람이 확인합니다.');
     expect(html).not.toContain('표본 설정');
     expect(html).toContain('‘표본 확인 비율’과 ‘두 사람 확인’ 중 높은 비율을 씁니다.');
     expect(html).toContain('모두 사람이 확인합니다');
@@ -476,7 +512,7 @@ describe('결과 화면 예측의 단서', () => {
     expect(reviewLoad(f)).toEqual({ per: 1000, all: true });
     const html = text(
       renderToStaticMarkup(
-        createElement(ForecastView, { forecast: f, variant: 'full', titleId: 'held' }),
+        opened(createElement(ForecastView, { forecast: f, variant: 'full', titleId: 'held' })),
       ),
     );
     expect(html).toContain('자동 불합격 기준이 없어');

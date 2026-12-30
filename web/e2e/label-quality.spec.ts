@@ -108,9 +108,10 @@ test('박스 두 사람 확인: 직접 그린 박스와 먼저 박스를 종류�
   // 고른 박스를 지운다
   await page.getByRole('button', { name: '고른 표시 지우기' }).click();
   await expect(page.getByText('내 표시 1개')).toBeVisible();
-  await page.getByRole('button', { name: '2배' }).click();
-  await expect(page.getByRole('button', { name: '2배' })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: '맞춤' }).click();
+  const actual = page.getByRole('button', { name: '100%', exact: true });
+  await actual.click();
+  await expect(actual).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: '맞춤', exact: true }).click();
   await page.getByRole('button', { name: '내 표시 제출' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '제출' }).click();
   const table = page.locator('.lq-table');
@@ -130,6 +131,10 @@ test('박스 두 사람 확인: 직접 그린 박스와 먼저 박스를 종류�
   // 담당자: 일치 점수와 사람별 작업량
   await page.goto('/p/recent-bracket/label-quality?fake=fast&role=manager&view=agreement');
   await expect(page.getByRole('heading', { name: '이름표 품질', level: 1 })).toBeVisible();
+  // 설정과 검사 영역처럼 단계 줄이 있어 다른 단계로 갈 수 있다. 지금 있는 단계는 없다
+  const steps = page.getByRole('navigation', { name: '진행 단계' });
+  await expect(steps.getByRole('button', { name: '사진과 이름표', exact: true })).toBeEnabled();
+  await expect(steps.locator('[aria-current="step"]')).toHaveCount(0);
   // 가짜 어댑터의 지난 기록 6건 (새로 열면 방금 낸 기록은 사라진다)
   await expect(page.getByText('독립 표시 6건 · 결정 6건 · 반려 2건')).toBeVisible();
   await expect(page.getByRole('row', { name: /작은 찍힘이 빠졌습니다/ })).toContainText(

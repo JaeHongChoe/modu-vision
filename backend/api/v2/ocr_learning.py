@@ -145,7 +145,7 @@ class Tune(family.Strict):
 _running = {}
 
 
-def status(project, model):
+def recover(project, model):
     from . import training_preparation
     with store.project_lock(project):
         entry = store.job_entry(project, model)
@@ -156,6 +156,11 @@ def status(project, model):
         ):
             with store.edit_job(project,model) as entry:
                 entry.update(last_state="failed", error="학습 서버가 중단되었습니다.")
+
+
+def status(project, model):
+    with store.project_lock(project):
+        entry = store.job_entry(project, model)
         return dict(
             id=model,
             projectId=project["id"],
@@ -180,12 +185,13 @@ def cancel(project, model):
 
 
 def run_worker(cmd, stop):
-    with subprocess.Popen(
+    from backend.engine.training_exit import missing_from_log
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
         cmd,
         cwd=Path(__file__).resolve().parents[3],
         env={**os.environ, "CUDA_VISIBLE_DEVICES": ""},
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=errors,
         **session_isolation(),
     ) as proc:
         deadline = time.monotonic() + 3600
@@ -197,6 +203,8 @@ def run_worker(cmd, stop):
                     raise InterruptedError
                 raise TimeoutError
         if proc.returncode:
+            if proc.returncode == 1 and (message := missing_from_log(errors)):
+                raise ApiV2Error(409, "training_package_missing", message)
             raise subprocess.CalledProcessError(proc.returncode, cmd)
 
 
@@ -206,12 +214,20 @@ def run_worker(cmd, stop):
 )
 def fine_tune(project_id: str, model_id: str, request: Request, body: Tune):
     project = routes._project(request)
+    from . import one_press
+    return one_press.project_job(
+        request, project, "ocr-tune", [model_id, body.model_dump(mode="json")],
+        lambda fields: _start_tune(project, model_id, request, body, fields),
+        lambda jid, entry: routes._job_view(request, project, jid, entry))
+
+
+def _start_tune(project, model_id, request, body, fields):
     routes._model(request, project, model_id, kind="ocr")
     if project["task"] != "text_reading":
         raise ApiV2Error(422, "wrong_task", "문자 읽기 프로젝트를 선택하십시오.")
     recipe = family.read(project, model_id)
-    python = os.getenv("MODU_OCR_TRAIN_PYTHON")
-    if not python or not Path(python).is_file():
+    python = family.training_engine()
+    if not python:
         raise ApiV2Error(409, "ocr_engine_unavailable", "OCR 학습 환경을 설치하십시오.")
     if (
         recipe.get("automatic")
@@ -249,7 +265,7 @@ def fine_tune(project_id: str, model_id: str, request: Request, body: Tune):
     with store.project_lock(project), photo_pages.connection(project) as db:
         routes._refuse_while_busy(request,project,"새로 학습")
         with thread_slot() as wrap:
-            return training_preparation.dispatch(request,project,db,model,prepare,wrap=wrap,ocr=True,ocrTune=True,parent=model_id)
+            return training_preparation.dispatch(request,project,db,model,prepare,wrap=wrap,ocr=True,ocrTune=True,parent=model_id, **fields)
 
 
 def train(project, model_id, body, model, recipe, python, stop):
@@ -261,9 +277,9 @@ def train(project, model_id, body, model, recipe, python, stop):
             rows, manifest = [], []
             groups = {"fit": [], "audit": []}
             from . import model_manifests
-            for key, (photo, texts) in accepted(
-                project, model_id, model_manifests.model_state(project, model)
-            ):
+            confirmed = accepted(project, model_id, model_manifests.model_state(project, model))
+            model_manifests.prove_originals(project, [photo for _, (photo, _) in confirmed])
+            for key, (photo, texts) in confirmed:
                 if stop.is_set():
                     raise InterruptedError
                 if key in recipe.get("calibrationPhotos", []):
@@ -287,7 +303,8 @@ def train(project, model_id, body, model, recipe, python, stop):
                     ):
                         path = work / f"{key}-{i}.png"
                         im.crop(region["box"]).save(path)
-                        rows.append(dict(path=str(path), text=text, split=split))
+                        rows.append(dict(path=str(path), text=text, split=split,
+                                         policyVersion=recipe.get("policyVersion"), rule=region["rule"]))
             if len(rows) > 4096:
                 raise ApiV2Error(
                     422, "too_many_crops", "한 번에 학습할 영역은 4096개까지입니다."
@@ -371,7 +388,9 @@ def score_current(project, model_id, parent, photos):
     from backend.engine.ocr_train import distance
     from . import model_manifests
     crops = characters = edits = exact = 0
-    for digest, (photo, truth) in accepted(project, parent, {"photos": photos}):
+    rows = accepted(project, parent, {"photos": photos})
+    model_manifests.prove_originals(project, [photo for _, (photo, _) in rows])
+    for digest, (photo, truth) in rows:
         data = model_manifests.object_path(project, digest).read_bytes()
         prediction = family.prediction(project, model_id, data, photo["name"])
         readings = prediction.get("readings", [])
@@ -387,6 +406,13 @@ def score_current(project, model_id, parent, photos):
                 wholeStringAccuracy=exact/crops if crops else None)
 
 
+def comparison_digest(jobs, model):
+    # A pretrained reader's baseline is the before score saved by its tuned child.
+    source = model if jobs[model].get("ocrTune") else next(
+        (child for child in jobs if jobs[child].get("parent") == model), None)
+    return jobs.get(source, {}).get("manifestDigest")
+
+
 def compare(request, project, models):
     if len(set(models)) != len(models):
         raise ApiV2Error(422, "invalid_models", "서로 다른 모델을 선택하십시오.")
@@ -398,10 +424,7 @@ def compare(request, project, models):
     children = [r for r in recipes.values() if r.get("splitDigest")]
     digests, cohorts, transcripts = [], [], []
     for mid in models:
-        # A pretrained reader's baseline is the before score saved by its tuned child.
-        source = mid if jobs[mid].get("ocrTune") else next(
-            (c for c in models if jobs[c].get("parent") == mid), None)
-        digest = jobs.get(source, {}).get("manifestDigest")
+        digest = comparison_digest(jobs, mid)
         if not digest:
             raise ApiV2Error(409, "different_split", "같은 시험 자료의 평가 기록이 없습니다.",
                              details={"comparability": "not_comparable"})

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { dropHeldKey } from './personAct';
 import { Pill } from './Tag';
 
 export interface MenuItem {
@@ -11,7 +12,7 @@ export interface MenuItem {
 
 /**
  * 단추 하나로 여는 메뉴. 화살표 위·아래·Home·End로 옮기고 Enter·Space로 고르며 Esc나 바깥 누르기로 닫는다.
- * 닫으면 초점은 단추로 돌아간다. 항목을 고르면 메뉴를 닫은 뒤 onSelect를 부른다.
+ * 닫으면 초점은 단추로 돌아간다. 항목을 고르면 메뉴를 닫은 뒤 onSelect를 부른다. 누르고 있는 키는 한 번만 받는다.
  */
 export function MenuButton({
   label,
@@ -73,7 +74,10 @@ export function MenuButton({
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         aria-label={ariaLabel}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          dropHeldKey();
+          setOpen((v) => !v);
+        }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' && !open) {
             e.preventDefault();
@@ -124,6 +128,7 @@ export function MenuButton({
               tabIndex={-1}
               className="menu-item"
               onClick={() => {
+                dropHeldKey();
                 close(true);
                 item.onSelect();
               }}
