@@ -7,7 +7,11 @@ was not checked, nothing was recorded, and the next request is served. Any other
 """
 import sqlite3
 
+import pytest
+
 from backend.tests.test_team_server import ORIGIN, team  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 
 def locked(name="database is locked", code=sqlite3.SQLITE_BUSY):

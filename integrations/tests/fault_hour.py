@@ -50,7 +50,7 @@ def main():
             [sys.executable, "-m", "pytest", "-q", "-p", "randomly", f"--randomly-seed={seed}",
              "-p", "no:cacheprovider", f"--junitxml={report}", f"--basetemp={basetemp}",
              str(HERE / "test_faults.py")] + (["-k", os.environ["MODU_FAULT_HOUR_K"]] if os.environ.get("MODU_FAULT_HOUR_K") else []),
-            capture_output=True, text=True)
+            capture_output=True, encoding="utf-8")
         cases = read_report(report) if report.exists() else []
         counts = {key: sum(1 for _, outcome in cases if outcome == key) for key in totals}
         for key in totals:
@@ -60,17 +60,17 @@ def main():
                "failures": [name for name, outcome in cases if outcome in ("failed", "error")],
                "first_in_order": [name for name, _ in cases[:5]],
                "elapsed_total": round(time.monotonic() - started, 1)}
-        with out.open("a") as handle:
+        with out.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(row) + "\n")
         if not cases:
             # Nothing ran (a collection or usage error): stop instead of spinning empty rounds.
-            (out.parent / f"{out.stem}-round{number}.log").write_text(process.stdout[-200000:] + process.stderr[-50000:])
+            (out.parent / f"{out.stem}-round{number}.log").write_text(process.stdout[-200000:] + process.stderr[-50000:], encoding="utf-8")
             break
         if not row["failures"] and process.returncode == 0:
             shutil.rmtree(basetemp, ignore_errors=True)
         else:
-            (out.parent / f"{out.stem}-round{number}.log").write_text(process.stdout[-200000:] + process.stderr[-50000:])
-    with out.open("a") as handle:
+            (out.parent / f"{out.stem}-round{number}.log").write_text(process.stdout[-200000:] + process.stderr[-50000:], encoding="utf-8")
+    with out.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps({"summary": True, "master_seed": master, "rounds": number,
                                  "seconds": round(time.monotonic() - started, 1), **totals}) + "\n")
 
