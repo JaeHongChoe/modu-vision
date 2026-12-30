@@ -50,6 +50,7 @@ import {
   useLoadBin,
   useMovePhotos,
   useRemovePhotos,
+  saidInOutcome,
   type ClassificationDataset,
   keys,
   type Dataset,
@@ -627,7 +628,8 @@ export function ClassificationBoard({
               sent,
             });
             readConflict(sent);
-          } else notifyPhoto(real[0]!, err instanceof ApiError ? err.message : M.moveFailed, true);
+          } else if (zoomOpen.current || !saidInOutcome(err))
+            notifyPhoto(real[0]!, err instanceof ApiError ? err.message : M.moveFailed, true);
         },
         onSettled: () => {
           inFlight.current = null;
@@ -1870,7 +1872,9 @@ export function ClassificationBoard({
               setSelected((s) => pruneSelection(s, (id) => !Object.hasOwn(confirmRemove, id)));
               toast(M.removed(n));
             },
-            onError: (err) => toast(err instanceof ApiError ? err.message : M.removeFailed),
+            onError: (err) => {
+              if (!saidInOutcome(err)) toast(err instanceof ApiError ? err.message : M.removeFailed);
+            },
           });
         }}
       />

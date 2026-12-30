@@ -2594,11 +2594,19 @@ def settle_before_removal(project, root, state):
         else:
             _paid(root, since, pids)
             return set()
+    return settle_from_ledger(project, root, pids)
+
+
+def settle_from_ledger(project, root, pids=None):
+    """With no readable inspection, withdraw every pass the ledger still knows for this run."""
     held = set()
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("begin immediate")
-        for pid in pids:
-            key = f"{root.name}-{pid}"
+        if pids is None:
+            keys = [key for key, in db.execute("select id from mes.decisions where id glob ?", (root.name + "-*",))]
+        else:
+            keys = [f"{root.name}-{pid}" for pid in pids]
+        for key in keys:
             row = db.execute("select body from mes.decisions where id=?", (key,)).fetchone()
             item = record_recovery.readable(row[0]) if row else None
             if item and item.get("verdict") == "재검" and record_recovery.UNMATCHED in item.get("reasons", []):
@@ -2689,6 +2697,12 @@ def _compared(project):
         decision_records.forget(store.v2_dir(project))
         ledger_exchanged(key)
     return key in _built and key not in _stale
+
+
+def known(directory):
+    """What only the memory of the service says of the comparison of this project (``at_rest.by_heart``)."""
+    key = str(directory)
+    return key in _built, key in _stale, key in _checking and checking(dict(project_dir=str(directory.parent))) is not None
 
 
 def ready(project):
@@ -2862,7 +2876,7 @@ def ensure(project, *, stop=None, announce=False):
         try:
             from . import drift_watch, inspection
             # A rule is counted once, after the last record: nothing between here and ``finish`` reads what it counted.
-            with decision_records.field_evidence.together():
+            with decision_records.field_evidence.together(progress=progress):
                 # Before anything reads the ledger: a row that cannot be read is kept apart, and a re-check stands there.
                 if record_recovery.set_aside(store.v2_dir(project), decision_records.FILE, inspection.home(project), project.get("id")):
                     _unindexed.clear()   # the indexes over the ledger can be made now

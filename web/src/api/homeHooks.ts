@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, useCapabilities } from './context';
 import { keys } from './hooks';
 import { preparingRecords, waitForRecords } from './recordPreparation';
@@ -7,7 +7,7 @@ import { useRelease } from './release';
 import { isOpenRun, type InspectionRun } from './inspection';
 import type { HomeOverview, HomeProject } from './gpu';
 import type { TrainingDeviceState } from './generated';
-import { ApiError, type ProjectSummary } from './types';
+import { type Api, ApiError, type ProjectSummary } from './types';
 import { fieldLimit } from '../messages.evidence';
 import { home } from '../messages.home';
 import { overview } from '../messages.operation';
@@ -121,8 +121,12 @@ export interface HomeState {
  */
 /** 서버의 첫 화면 요약 (`GET /home`). 서버가 주지 않으면 읽지 않는다. */
 export function useHomeSummary() {
-  const site = useApi().site;
-  return useQuery({
+  return useQuery(homeQuery(useApi().site));
+}
+
+/** 답이 15초보다 오래 걸리면 그 답을 기다린다. 간격이 지나도 같은 화면이 두 번째 조회를 겹쳐 보내지 않는다. */
+export function homeQuery(site: Api['site']) {
+  return queryOptions({
     ...waitForRecords,
     queryKey: ['home'],
     queryFn: ({ signal }) => site!.getHome!(signal),
@@ -275,7 +279,18 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const waiting: HomeState['waiting'] = new Set();
   if (!fallback) {
     // 재시도 중에는 이전 장수를 쓰지 않는다. 이 화면에서 받은 미집계 표시는 새 답까지 남긴다.
-    const uncounted = summary.isFetchedAfterMount ? (summary.data?.uncounted ?? []) : [];
+    // 쪽 사이에서 앞의 프로젝트가 사라지면 경계의 한 곳은 어느 쪽에도 오지 않는다.
+    // 최신 요약과 별도로 읽은 프로젝트 목록을 대조한다. 중단 안내가 있는 곳은 되풀이하지 않는다.
+    const last = summary.isFetchedAfterMount ? summary.data : undefined;
+    const uncounted = [...(last?.uncounted ?? [])];
+    if (last) {
+      const named = new Set(last.items.map((p) => p.projectId));
+      for (const p of last.stoppedProjects ?? []) if (p.projectId) named.add(p.projectId);
+      for (const p of uncounted) named.add(p.projectId);
+      for (const p of projects ?? []) {
+        if (!named.has(p.id)) uncounted.push({ projectId: p.id, name: p.name });
+      }
+    }
     const unknown = new Set(uncounted.map((p) => p.projectId));
     for (const item of current?.items ?? []) {
       if (unknown.has(item.projectId)) continue;

@@ -1,5 +1,6 @@
 """Independent interleavings at the folder, journal, inspection and notice boundaries."""
 from contextlib import closing
+from datetime import datetime
 import errno
 import hashlib
 import io
@@ -79,7 +80,6 @@ def intake(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("elapsed", [1, 10])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z1 two observed complete images collapse into one")
 def test_same_size_in_place_overwrite(intake, elapsed):
     c = intake
     c.path.write_bytes(picture(1))
@@ -120,7 +120,6 @@ def test_new_look_during_cleanup(intake, monkeypatch):
     assert [r[0] for r in c.db.execute("select digest from snapshots")] == [digest(picture(3))]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z3 wall clock rollback stalls intake without warning")
 def test_clock_back_after_observation(intake):
     c = intake
     c.path.write_bytes(picture(4))
@@ -201,7 +200,6 @@ def test_burst_keeps_every_distinct_digest(intake):
 
 
 @pytest.mark.parametrize("seen_before", [True, False])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z4 mixed intake and inspection snapshots")
 def test_read_straddles_admission(intake, seen_before):
     c = intake
     c.path.write_bytes(picture(7))
@@ -227,7 +225,6 @@ def test_read_straddles_keyed_handoff(intake):
     assert p["seen"] == p["unjudged"] == 1
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z5 secured but no age or warning after marker withdrawal")
 def test_withdrawn_marker(intake):
     c = intake
     c.mode = "marker"
@@ -239,11 +236,13 @@ def test_withdrawn_marker(intake):
     c.scan(301)
     snap = watch_journal.snapshot(c.root)
     p = c.progress(snap)
-    assert snap["marker"] == 1 and watch.queue_length(c.db, snap) == 0
-    assert not p["unjudged"] or (p["oldestWaitingAt"] and p["behind"])
+    # Ruling on Z5 of 2026-12-30: a photo stands in exactly one state (seen, secured, judged) and keeps its first time until it
+    # is judged. Its marker taken away after it was secured changes nothing. The case first expected marker 1 and queue 0.
+    assert snap["marker"] == 0 and watch.queue_length(c.db, snap) == 1
+    assert p["unjudged"] == 1 and p["behind"]
+    assert datetime.fromisoformat(p["oldestWaitingAt"]).timestamp() == 10000
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z6 rename counted twice in the receipt rate")
 def test_rename_rate(intake):
     c = intake
     c.path.write_bytes(picture(10))
@@ -267,7 +266,6 @@ def test_spool_replaced_before_handoff(intake):
     assert c.db.execute("select json_extract(result,'$.verdict') from photos").fetchone()[0] == "REVIEW"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z8 run writer held across inspection file write")
 def test_run_writer_during_copy(intake, monkeypatch):
     c = intake
     c.path.write_bytes(picture(13))
@@ -403,7 +401,6 @@ def notices(c, state="running"):
     return operations_status.behind_notices(dict(id="project"), dict(watches=[row]), c.now)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z9 growing file loses its first observation time")
 def test_growing_age(intake):
     c = intake
     for i in range(77):
@@ -414,7 +411,6 @@ def test_growing_age(intake):
     assert p["unsecured"] == 1 and p["behind"] and notices(c)[0], p
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z10 equality ends a delay too early")
 def test_half_is_not_below(intake):
     c = intake
     c.path.write_bytes(picture(19))
@@ -423,7 +419,6 @@ def test_half_is_not_below(intake):
     assert ("watch_behind", "run") in notices(c)[1]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z11 a delay starting and ending between polls leaves no notice")
 def test_between_checks(intake):
     c = intake
     c.path.write_bytes(picture(20))
@@ -468,7 +463,6 @@ def wait_for(predicate):
     pytest.fail("worker did not reach the requested interleaving")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z12 error predating a pause stops a repaired watch")
 def test_pause_repair_resume_during_prediction(worker, monkeypatch):
     import threading
     from backend.api.v2 import routes, watch_looks
@@ -511,7 +505,6 @@ def test_pause_repair_resume_during_prediction(worker, monkeypatch):
 
 
 @pytest.mark.parametrize("worker", [60], indirect=True)
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z13 stopped watch disappears from the operations progress total")
 def test_stopped_progress_filter(worker):
     """Match a real stopped response to the card's source guard. This is not a browser test."""
     def status():
@@ -542,7 +535,6 @@ def rehearsal_counts(c, monkeypatch):
     return Rehearsal.result(plant)[0]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z14 rehearsal credits a missing inspection file as judged")
 def test_rehearsal_processing_error(intake, monkeypatch):
     c = intake
     c.path.write_bytes(picture(25))
@@ -591,7 +583,6 @@ def test_restart_before_queue_insert(intake, monkeypatch):
 # Second reading of the three copy repairs. All interruption points use the public
 # scanner or the real worker, and the next opening gets a fresh SQLite connection.
 @pytest.mark.parametrize("mode", ["marker", "rename"])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z16 cleanup removes the directory before the copy is named")
 def test_cleanup_between_mkdir_and_note(intake, monkeypatch, mode):
     c = intake
     c.mode = mode
@@ -616,7 +607,6 @@ def test_cleanup_between_mkdir_and_note(intake, monkeypatch, mode):
     assert [r[0] for r in c.db.execute("select digest from snapshots")] == [digest(picture(27))], c.progress()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z17 replay deletes the sole copy named by keptFile")
 def test_replay_kept_file_after_commit(intake, monkeypatch):
     c = intake
     c.path.write_bytes(picture(28))
@@ -646,7 +636,6 @@ def test_replay_kept_file_after_commit(intake, monkeypatch):
     assert path.is_file() and path.read_bytes() == picture(28)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z18 relocated pending link loses the only image")
 def test_move_pending_rename_to_new_inode(intake):
     import shutil
     c = intake
@@ -670,7 +659,6 @@ def test_move_pending_rename_to_new_inode(intake):
 
 
 @pytest.mark.parametrize("old_copy", [True, False])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z19 startup erases unmatched previous-version and foreign files")
 def test_unclaimed_file_on_upgrade(intake, old_copy):
     c = intake
     spool = c.root / watch.SPOOL
@@ -691,7 +679,6 @@ def test_unclaimed_file_on_upgrade(intake, old_copy):
     assert any(p.read_bytes() == picture(30) for p in [path, c.root / "1"] if p.is_file()), c.progress()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z20 quarantine replaces a pre-existing file")
 def test_prior_quarantine_survives(intake):
     c = intake
     earlier = c.root / "1.changed"
@@ -702,7 +689,6 @@ def test_prior_quarantine_survives(intake):
     assert earlier.read_bytes() == picture(31)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z21 marked photo read in full but not yet counted")
 def test_stop_after_read_before_marker_copy_note(intake, monkeypatch):
     c = intake
     c.mode = "marker"
@@ -811,13 +797,11 @@ def swap_pending(worker, monkeypatch, *, missing_digest=False):
     return first, source, replacement
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z22 missing snapshot digest lets new bytes reach prediction")
 def test_unverified_pending_watch_photo(worker, monkeypatch):
     record, _, replacement = swap_pending(worker, monkeypatch, missing_digest=True)
     assert digest(replacement) not in worker.judged, (worker.judged, record.get("photoHash"))
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z23 image without a content parameter shows other bytes after judgement")
 def test_display_after_replacement(worker):
     source, replacement = picture(38), picture(239)
     (worker.folder / "one.bmp").write_bytes(source)
@@ -834,7 +818,6 @@ def test_display_after_replacement(worker):
         answer.status_code, answer.headers.get("X-Photo-Content"), digest(replacement))
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z24 failed quarantine credits a replacement and blocks resubmission")
 def test_cannot_move_bad_copy(worker, monkeypatch):
     original, failed = os.replace, []
 
@@ -872,7 +855,6 @@ def test_relocated_hashed_queue_survives(intake):
     assert watch.secured_bytes(c.root, 1, value) == picture(39)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z25 valid second copy discarded against a damaged pending first one")
 def test_two_pending_copies_before_first_digest_check(worker, monkeypatch):
     original, admit = watch.admit_portion, watch._admit
     source, replacement = picture(40), picture(241)

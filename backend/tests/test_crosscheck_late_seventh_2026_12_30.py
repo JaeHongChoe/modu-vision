@@ -32,9 +32,9 @@ def run(package, source, *, more=(), expected=0):
     root, results = package
     (root / FILE).write_text("import pytest\n" + source, encoding="utf-8")
     result = results / "outcomes-backend/0.xml"
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "MV_", "MODU_"))}
-    job = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitprefix=backend",
-                          f"--junitxml={result}", f"--basetemp={root / 'temp'}", "backend/tests", *more], cwd=root, env=env, capture_output=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "MV_", "MODU_"))} | {"PYTHONPATH": str(related_checks.ROOT)}
+    job = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={root / 'junit.xml'}",
+                          "-p", "scripts.ci.record", f"--record={result}", f"--basetemp={root / 'temp'}", "backend/tests", *more], cwd=root, env=env, capture_output=True)
     assert job.returncode == expected
     return result
 
@@ -46,7 +46,6 @@ def must_notice(package, listed=None):
         raise Unnoticed(lines)
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q58 deselection removes one collected parameter from the proof")
 def test_deselected_parameter(package):
     root, _ = package
     (root / "backend/tests/conftest.py").write_text(
@@ -61,17 +60,16 @@ def test_deselected_parameter(package):
     must_notice(package)
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q59 xfail during fixture setup counts as a run")
 def test_setup_xfail(package):
     root, _ = package
     xml = run(package, "@pytest.fixture\ndef device(): pytest.xfail('not installed')\n"
                        "def test_use(device):\n    from pathlib import Path\n    Path('entered').touch()\n")
+    xml = root / "junit.xml"
     assert not (root / "entered").exists()
     assert ET.parse(xml).find(".//skipped").get("type") == "pytest.xfail"
     must_notice(package)
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q60 a skip exception survives a different prerequisite")
 def test_wrong_prerequisite(package):
     root, _ = package
     xml = run(package, "@pytest.mark.skip(reason='missing camera')\ndef test_use(): pass\n")
@@ -80,7 +78,6 @@ def test_wrong_prerequisite(package):
     must_notice(package, {name: "needs a GPU"})
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q61 an existing but empty lane result counts")
 def test_empty_lane_result(package, monkeypatch):
     root, results = package
     run(package, "def test_use(): pass\n")
@@ -115,6 +112,7 @@ def test_result_fields(package):
                        "    record_property('example', 'synthetic-attribute')\n"
                        "    print('synthetic-output')\n"
                        "    assert False, 'synthetic-value ' + str(tmp_path)\n", expected=1)
+    xml = root / "junit.xml"
     tree = ET.parse(xml)
     assert tree.find(".//testsuite").get("hostname")
     assert tree.find(".//property").get("value") == "synthetic-attribute"
@@ -136,10 +134,9 @@ def test_real_fast_selection(tmp_path, monkeypatch):
     sha = "a" * 40
     assert not related_checks.gate_decision([], sha)[0]
     success = dict(head_sha=sha, status="completed", conclusion="success")
-    assert related_checks.gate_decision([dict(success, conclusion="failure"), success], sha)[0]
+    assert not related_checks.gate_decision([dict(success, conclusion="failure"), success], sha)[0]
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q62 orientation check trusts a different file under the old name")
 def test_reused_name_at_orientation_check(tmp_path, monkeypatch):
     site = Site(tmp_path, "classification", 3)
     rows = sorted(site.rows().items(), key=lambda item: item[1]["added_at"])
@@ -195,7 +192,6 @@ def test_reused_name_at_orientation_check(tmp_path, monkeypatch):
     assert kept["hashes"][digest] == expected
 
 
-@pytest.mark.xfail(strict=True, raises=Unnoticed, reason="Q60 a test with devices hidden is listed as requiring a free GPU")
 def test_hidden_devices_reason():
     name = "backend/tests/test_getitune_cuda.py::test_cuda_request_with_hidden_devices_fails_before_admission"
     reason = outcomes.known().get(name, "")

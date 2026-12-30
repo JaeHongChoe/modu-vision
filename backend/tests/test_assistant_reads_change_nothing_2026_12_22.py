@@ -94,6 +94,20 @@ NO_CARD_STEP = {
 
 
 @pytest.fixture
+def own_stores(tmp_path_factory, monkeypatch):
+    """Leave the session's jobs and reservations (including logs from earlier tests) untouched.
+
+    The job ledger follows the environment. The training manager captured its lease store at
+    import, so point it at the same new folder before the team server starts.
+    """
+    from backend.api.routes_training import training_job_manager
+    from backend.engine.shared_scheduler import shared_leases
+
+    monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(tmp_path_factory.mktemp("stores")))
+    monkeypatch.setattr(training_job_manager, "_leases", shared_leases())
+
+
+@pytest.fixture
 def session_clock(team, monkeypatch):
     # The POST that starts a run counts as session activity. Keep the account clock at sign-in
     # so no renewal falls inside the file comparison. Compare the whole account file as before.
@@ -115,18 +129,27 @@ def test_starting_a_read_renews_only_the_session_after_a_minute(session_clock, s
             return tuple(row)
 
     seen, expires, limit = times()
+    before = listing(accounts.path.parent)
     session_clock[0] += 59
     call_every(session, pid, [])
     assert times() == (seen, expires, limit)
     session_clock[0] += 1
     client.get("/api/session/me").raise_for_status()
     assert times() == (seen, expires, limit)
-    observed = []
-    call_every(session, pid, [("list_photos", dict(project_id=pid))], lambda *_: observed.append(times()))
+    assert listing(accounts.path.parent) == before
+    observed, files = [], []
+
+    def record(*_):
+        observed.append(times())
+        files.append(listing(accounts.path.parent))
+
+    call_every(session, pid, [("list_photos", dict(project_id=pid))], record)
+    assert changes(before, files[0]) == [accounts.path.as_posix()]
+    assert files[0] == files[1] == listing(accounts.path.parent)
     assert observed == [(seen + 60, min(limit, expires + 60), limit)] * 2
 
 
-@pytest.mark.usefixtures("opened_release", "session_clock")
+@pytest.mark.usefixtures("opened_release", "own_stores", "session_clock")
 @pytest.mark.parametrize("who", ["admin", "member"])
 @pytest.mark.parametrize("state", STATES, ids=lambda f: f.__name__)
 def test_no_preview_read_or_refused_card_changes_a_file(  # noqa: F811
@@ -181,7 +204,7 @@ def leave_log(path):
     path.write_bytes(kept[0]), log.write_bytes(kept[1])
 
 
-@pytest.mark.usefixtures("opened_release", "session_clock")
+@pytest.mark.usefixtures("opened_release", "own_stores", "session_clock")
 def test_no_tool_moves_a_log_that_was_left_beside_a_store(session, prelabel_project, monkeypatch, tmp_path, tmp_path_factory):  # noqa: F811
     """A reader that opens a store for writing, and is the last to close it, moves such a log into the file. The content is
     the same and the file is another one: a reading changes no file. Its index (``-shm``) is made anew by whoever reads."""

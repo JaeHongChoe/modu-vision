@@ -36,10 +36,14 @@ def product(name):
 
 
 def listen(root, host):
+    place = len((root / "received").read_text(encoding="utf-8").splitlines()) if (root / "received").exists() else 0
+
     class Receiver(BaseHTTPRequestHandler):
         def do_POST(self):
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            payload.update(delivery=self.headers.get("X-Modu-Delivery-Id"), arrivedAt=time.time())
+            nonlocal place   # the order of arrival, given here: nothing that is sent can say it
+            payload.update(delivery=self.headers.get("X-Modu-Delivery-Id"), arrivedAt=time.time(), place=place)
+            place += 1
             with (root / "received").open("a", encoding="utf-8") as stream:
                 print(json.dumps(payload), file=stream)
             self.send_response(204)
@@ -130,6 +134,96 @@ def notices():
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
 
+# ---------- What the journey did, in the order of the listener (docs/rebuild/customer-life-2026-12-30.md, section 14, rule 1).
+# Each act is noted when it starts and when it is done, with the number of notices that had arrived by then. The listener gives
+# each notice its place in the same count. So whether a notice came before an act is read from these two numbers, and from no
+# word of the notice. ``serving``: which release runs the server that knows the receiver. "none": no server knows it.
+PUBLISHED, RELEASED, NOBODY = "published", "this release", "none"
+LISTENER = ("delivery", "arrivedAt", "place")   # what the listener adds to a notice
+
+
+def mark(act, phase, **facts):
+    now = dict(act=act, phase=phase, at=time.time(), place=len(notices()), **facts)
+    with (root / "acts").open("a", encoding="utf-8") as stream:
+        print(json.dumps(now), file=stream)
+
+
+@contextlib.contextmanager
+def acting(act, **facts):
+    mark(act, "start", **facts)
+    try:
+        yield
+    finally:
+        mark(act, "end", **facts)
+
+
+def acts(act):
+    """[(its facts, the mark of its start, the one of its end)]. An act that never ended has no end."""
+    folder = globals().get("root")
+    file, found = folder and folder / "acts", []
+    for line in file.read_text(encoding="utf-8").splitlines() if file and file.exists() else ():
+        one = json.loads(line)
+        if one["act"] != act:
+            continue
+        facts = {key: value for key, value in one.items() if key not in ("act", "phase", "at", "place", "opened")}
+        if one["phase"] == "start":
+            found.append([facts, one, None])
+        else:
+            found[-1][2] = one
+    return found
+
+
+def earlier(event, point):
+    """Did this notice arrive before that mark? By the two counts, or by the two clocks where a mark has a time alone (the record
+    that the published server saved). None: nothing tells it."""
+    if point is None:
+        return True
+    if type(event.get("place")) is int and "place" in point:
+        return event["place"] < point["place"]
+    return event["arrivedAt"] < point["at"] if type(event.get("arrivedAt")) is float else None
+
+
+def serving(release, phase):
+    """Called around everything that starts or stops a server (customer_life.sh). ``opened``: when this release opened the ledger."""
+    queue = notices_in(os.environ["MV_DATA"]) if release == RELEASED and phase == "end" else None
+    mark("serving", phase, release=release, opened=(queue or {}).get("opened"))
+
+
+def sender(event, now=None):
+    """Rule 2: which release sent it. Between two marks of ``serving`` it is the server that ran. While one takes the place of
+    the other it is this release from the moment at which it opened the ledger, and the published one before that, or one whose
+    ledger has the attempt. None: nothing proves it, and then nothing is excused by it."""
+    opened, runs = [(now or {}).get("opened")], acts("serving")
+    if not runs:
+        if released_on_both_sides():
+            return RELEASED
+        if opened[0] and type(event.get("arrivedAt")) is float:
+            return RELEASED if event["arrivedAt"] > datetime.fromisoformat(opened[0]).timestamp() else PUBLISHED
+        return None
+    current = NOBODY
+    for facts, start, end in runs:
+        if earlier(event, start) is not False:
+            break
+        if end is not None and earlier(event, end) is False:
+            current = facts["release"]
+            continue
+        if facts["release"] == current or current == NOBODY:
+            return facts["release"]
+        if facts["release"] == RELEASED:   # the update: its ledger says when it began
+            for one in (*opened, (end or {}).get("opened")):
+                at = one and datetime.fromisoformat(one).timestamp()
+                if at and start["at"] <= at and (end is None or at <= end["at"]) and type(event.get("arrivedAt")) is float:
+                    return RELEASED if event["arrivedAt"] > at else PUBLISHED
+        elif facts["release"] == PUBLISHED and any(   # the return: the ledger at hand is that of the server that came back
+                str(row[0]) == str(event.get("delivery")) and row[3] and 200 <= row[3] < 300
+                and start["at"] <= datetime.fromisoformat(row[1]).timestamp() for row in (now or {}).get("attempts", ())):
+            return PUBLISHED
+        elif facts["release"] == NOBODY:
+            return current   # the server that knew the receiver is being stopped
+        return None
+    return None if current == NOBODY else current
+
+
 def hook(base):
     path = base + "/decision-webhook"
 
@@ -138,7 +232,8 @@ def hook(base):
         return {k: headers[k] for k in ("X-Modu-Webhook-Revision", "X-Modu-Queue-Revision")}
 
     start = len(notices())
-    api.v2("PUT", path, headers=revisions(), json=dict(url=(root / "url").read_text(encoding="utf-8")))
+    with acting("serving", release=RELEASED if step.startswith("restore") else PUBLISHED):
+        api.v2("PUT", path, headers=revisions(), json=dict(url=(root / "url").read_text(encoding="utf-8")))
     api.v2("POST", path + "/test", headers=revisions())
     for _ in range(30):
         if any(event.get("type") == "test" for event in notices()[start:]):
@@ -232,13 +327,16 @@ def work(again=False):
         row = rows[i]
         url = run + f"/photos/{row['id']}/decision"
         guard = dict(policyRevision=state["policyRevision"], revision=row["decisionRevision"])
-        changed = api.v2("POST", url, json=dict(guard, decision=verdict, override=True))
-        assert changed["decision"] == verdict
-        if again:   # the same picture as the first photo of the first inspection, which a person had passed
+        identifier = f"{run.rpartition('/')[2]}-{row['id']}"
+        if again:   # the same picture as the first photo of the first inspection, which a person had passed. Noted before it is done
             (root / "rejected").write_text(json.dumps([run, row["id"], row["name"]]), encoding="utf-8")
+        with acting("decide", decision=identifier, verdict=verdict):
+            changed = api.v2("POST", url, json=dict(guard, decision=verdict, override=True))
+        assert changed["decision"] == verdict
         if i == 2:
             guard["revision"] = changed["decisionRevision"]
-            assert not api.v2("DELETE", url, params=guard)["decision"]
+            with acting("decide", decision=identifier, verdict=None):
+                assert not api.v2("DELETE", url, params=guard)["decision"]
     result(f"inspected={len(rows)} decisions={'reject' if again else 'pass reject undo'}")
     if not again:
         copied = api.v2("POST", run + "/copy", json=dict(folder="검사"))
@@ -248,6 +346,7 @@ def work(again=False):
         attempt("sheet", lambda: sheet(base))
         attempt("existing pass copies", verify_passes)
         attempt("the pass taken back", lambda: taken_back_told(base))
+        attempt("everything inspected since the update", lambda: reconcile(base))
     attempt("inspection report", lambda: report(base, run, "inspection"))
     if not again and os.environ["PART"] == "A":
         attempt("evaluation report", lambda: report(base, model, "evaluation"))
@@ -262,23 +361,96 @@ def work(again=False):
 
 
 def taken_back_told(base):
-    """The receiver had been told of the pass that the reject of the same picture took back. The correction arrives after it, under
-    a later number and with a higher revision, and no pass of this photo follows."""
+    """Rule 4. The receiver had been told of the first photo: to be reviewed, then passed. The reject of the same picture took the
+    pass back, and that is told after it, as a decision, with the withdrawal in its history and both reasons (``corrects``).
+
+    All three are asked for. The published server puts each state of a record into the queue as a notice of its own and replaces
+    none, so the first review is told although a person decided soon after. Only under this release can two be enough: a notice
+    that says something else by the time it leaves goes out as the later one, and its attempt says ``superseded``. No photo that
+    was told by the published server is such a case; of the photos inspected since, ``reconcile`` asks for the last word."""
     if not (root / "url").exists():
         return
-    decision = json.loads((root / "copy").read_text(encoding="utf-8"))[0].rpartition("/")[2] + "-1"
+    identifier = json.loads((root / "copy").read_text(encoding="utf-8"))[0].rpartition("/")[2] + "-1"
     for _ in range(30):
-        told = [event for event in notices() if event.get("decisionId") == decision]
+        told = [event for event in notices() if event.get("decisionId") == identifier and event.get("type", "decision") == "decision"]
         if told and told[-1]["verdict"] not in PASSES:
             break
         time.sleep(1)
     result("photo 1 was told as " + " then ".join(f"{one['verdict']} (notice revision {one.get('noticeRevision')})" for one in told))
-    passed_, last = [one for one in told if one["verdict"] in PASSES], told[-1] if told else {}
+    passed_ = [n for n, one in enumerate(told) if one["verdict"] in PASSES]
     if not passed_:
-        fail("photo 1: the receiver was never told of the pass")
-    elif last["verdict"] != "재검" or last.get("humanVerdict") is not None or product("verdicts").CONFLICT not in last.get("reasons", ()) or not (
-            event_number(last) > event_number(passed_[-1]) and (last.get("noticeRevision") or 0) > (passed_[-1].get("noticeRevision") or 0)):
+        return fail("photo 1: the receiver was never told of the pass")
+    if not any(one["verdict"] not in PASSES and not one.get("overrideHistory") for one in told[:passed_[0]]):
+        fail("photo 1: the receiver was not told of the review before the pass")
+    last, before = told[-1], told[passed_[-1]]
+    if not corrects(last) or earlier(last, withdrawal()) is not False or not (
+            event_number(last) > event_number(before) and (last.get("noticeRevision") or 0) > (before.get("noticeRevision") or 0)):
         fail("photo 1: the receiver was not told that the pass was taken back")
+
+
+def withdrawal():
+    """The mark at which the journey began to reject the picture that it had passed. Without the acts it is the note of it, which
+    is written before the reject is sent."""
+    run, photo, _ = json.loads((root / "rejected").read_text(encoding="utf-8"))
+    identifier = f"{run.rpartition('/')[2]}-{photo}"
+    return next((start for facts, start, _ in acts("decide") if facts["decision"] == identifier), dict(at=(root / "rejected").stat().st_mtime))
+
+
+def corrects(event):
+    """Is this the notice that takes a pass back because the same picture was rejected elsewhere? A decision, which nobody made in
+    the place of the pass, with the withdrawal as the last entry of its history and both reasons (decision_records, verdicts)."""
+    told = event.get("overrideHistory") or [{}]
+    last, named_ = told[-1], any("previous" in one for one in told)   # what it took back is said where the history says such a thing
+    return (event.get("type", "decision") == "decision" and event.get("verdict") == "재검" and event.get("humanVerdict") is None
+            and last.get("event") == "undo" and last.get("decision", ABSENT) is None and (last.get("previous") == "OK" or not named_)
+            and event.get("reasons") == ["changed_evidence", product("verdicts").CONFLICT])
+
+
+def reconcile(base):
+    """Rule 3: what was inspected since the update is in no published answer, and a return takes it away. So the list of the server
+    is kept here, and every receipt is held against it now and at every later stage (``against_the_record``, ``last_word``)."""
+    if not (root / "url").exists():
+        return
+    for _ in range(30):
+        queue = notices_in(os.environ["MV_DATA"])
+        if queue and not queue["waiting"]:
+            break
+        time.sleep(1)
+    else:
+        fail("notices: the queue does not empty after the inspection")
+    listed = get(base + "/decisions")["items"]
+    (root / "inspected").write_text(json.dumps(listed), encoding="utf-8")
+    run, photo, _ = json.loads((root / "rejected").read_text(encoding="utf-8"))
+    names = {row["decisionId"] for row in listed}
+    if not {f"{run.rpartition('/')[2]}-{row['id']}" for row in get(run + "/photos")["items"]} <= names:
+        fail("notices: a photo of the new inspection is in no list of decisions")
+    received = notices_of(journeyed(), notices())
+    wrong = sorted(against_the_record(journeyed(), received, queue) | last_word(received))
+    left = [*no_warning_left(base, [json.loads((root / "copy").read_text(encoding="utf-8"))[0], run])]
+    for one in (*(f"notices: {one}" for one in wrong), *left):
+        fail(one)
+    result(f"notices since the update: {len(names)} decisions listed, {len({e.get('decisionId') for e in received} & names)} of them told, "
+           + ("differences are listed" if wrong or left else "the last word of each is the one of the list, and no page warns of a correction or a copy any more"))
+
+
+def last_word(received):
+    """While a server runs that knows the receiver, the last thing told of each decision is what its record says. ``received`` ends
+    with the run of the updated server: what a returned server holds is an earlier state, and the operator accepted that loss."""
+    if not (root / "inspected").exists():
+        return set()
+    runs = [(facts["release"], start) for facts, start, _ in acts("serving")]
+    updated = next((n for n, (release, _) in enumerate(runs) if release == RELEASED), len(runs))
+    wrong, runs = set(), [start for release, start in runs[updated:] if release != RELEASED]
+    told = {event["decisionId"]: event for event in received if event.get("type", "decision") == "decision" and event.get("decisionId")
+            and not (runs and earlier(event, runs[0]) is False)}
+    for record in json.loads((root / "inspected").read_text(encoding="utf-8")):
+        event = told.get(record["decisionId"])
+        if event is None:
+            wrong.add(f"photo {record.get('rowId')} was inspected and the receiver was never told")
+        elif event["verdict"] != as_listed("verdict", record, event) or len(event.get("overrideHistory") or ()) != len(record.get("overrideHistory") or ()):
+            wrong.add(f"the last word on photo {record.get('rowId')} is not what its record says; verdict {record.get('verdict')} -> {event['verdict']}, "
+                      f"revision {len(record.get('overrideHistory') or ())} -> {len(event.get('overrideHistory') or ())}")
+    return wrong
 
 
 def routes():
@@ -551,6 +723,10 @@ EMPTIED = {
     # The address of the receiver is in no backup, and nobody configured the restored server yet.
     ".configuredBy": CLOSED[1:], ".url": CLOSED[1:],
 }
+# What the product gives together goes together (durations.estimate, server_setup, decision_records): one of them alone is no
+# answer that the cause in ``EMPTIED`` explains.
+TOGETHER = ((".basis", ".estimatedSeconds"), (".configuredBy", ".url"),
+            *(tuple(outer + name for name in (".lastArchive", ".lastArchiveSha256", ".lastSuccessAt")) for outer in ("", ".backup")))
 GROWING = {   # {group: {the list: (the names of a row, the steps at which one can join; None: all)}}
     SERVER + "/pretrained": {("items",): (("recipe", "model"), CLOSED)},   # pretrained_registry.registration_files: one row for each recipe
     SERVER + "/admin-summary": {("alerts", "affectedProjects"): (("id",), CLOSED), ("backup", "history"): (("finishedAt",), None)},
@@ -572,8 +748,8 @@ def without_new_rows(group, left, right):
         known, listed = [*map(name, old)], [*map(name, new)]
         if None in listed or len({*listed}) != len(listed) or [one for one in listed if one in known] != known:
             continue
-        if group == SERVER + "/pretrained" and not {*listed} <= {*known, *product("server_setup").registry.RECIPES}:
-            continue   # a recipe that this release does not have
+        if not all(joins(group, place, row, right) for row, one in zip(new, listed) if one not in known):
+            continue   # a row that nothing of this journey explains stays in the comparison
         if len(new) > len(old):
             joined_rows += len(new) - len(old)
             right = json.loads(json.dumps(right))
@@ -581,10 +757,52 @@ def without_new_rows(group, left, right):
     return right, joined_rows
 
 
+LATER_BACKUP = {"archiveSha256", "skippedFiles", "warnings", "requestedBy"}   # what this release adds to a row; the published version names none of it
+
+
+def joins(group, place, row, answer):
+    """Is a new row what its cause makes it, field by field?"""
+    setup = product("server_setup")
+    if group == SERVER + "/pretrained":
+        # The registration alone: nobody brought a file on this journey (pretrained_registry.status of a folder without files).
+        with tempfile.TemporaryDirectory() as folder:
+            due = {one["recipe"]: one for one in setup.registry.status(cache=Path(folder))["items"]}.get(row.get("recipe"))
+        return due is not None and same({key: value for key, value in due.items() if key != "required"}, row)
+    if place[-1] == "affectedProjects":
+        if (saved := published("/projects")) is None:   # a journey always saves it; without it nothing but the two names can be asked for
+            return row.keys() == {"id", "name"} and all(map(text, row.values()))
+        known = {one["id"]: one["name"] for one in saved["items"]}
+        return row.get("id") in known and same(row, dict(id=row["id"], name=known[row["id"]]))
+    # A backup of this journey: whole, by the product's own form, done after it began and not later than now.
+    try:
+        setup.BackupRecord.model_validate(row)
+    except ValueError:
+        return False
+    if row.keys() != setup.BackupRecord.model_fields.keys() - (LATER_BACKUP if step in OLD_SERVER else set()) or row["result"] != "succeeded" or not (moment(row["startedAt"]) and moment(row["finishedAt"])):
+        return False
+    start, end = (datetime.fromisoformat(row[key]) for key in ("startedAt", "finishedAt"))
+    # What the program writes of one that succeeded (team_restore.backup). The published one told no digest and skipped nothing it
+    # knew of; the journey has no button for a backup, puts no file of its own into the folder and loses no photo of the line.
+    return (start <= end <= clock() and type(row["durationSeconds"]) is float and abs(row["durationSeconds"] - (end - start).total_seconds()) <= 1
+            and re.fullmatch(r"[\w.-]+\.tar\.gz", str(row["archive"])) is not None and all(row[key] for key in ("sizeBytes", "projects", "photos", "models"))
+            and row["decisions"] is not None and row["error"] is row["photoProjectId"] is row.get("requestedBy") is None and row.get("warnings", []) == [])
+
+
 def beyond(group, left, right, allowed):
     """The places of the exceptions where more changed than an exception allows."""
+    for places in TOGETHER:
+        if allowed.isdisjoint(places):
+            continue
+        pairs = [(at(left, place.split(".")[1:]), at(right, place.split(".")[1:])) for place in places]
+        pairs = [(old, new) for old, new in pairs if ABSENT not in (old, new)]
+        if any(old is not None and new is None for old, new in pairs) and any(new is not None for _, new in pairs):
+            yield "+".join(places) + " do not go together"
     for place, old, new in moved(left, right):
-        if place not in allowed or old is None or place.endswith(".length"):
+        if place not in allowed or place.endswith(".length"):
+            continue
+        if old is None:
+            if place.endswith("At") and new is not None and not moment(new):
+                yield place + " is no time"   # it told none, and what it tells now has to be one
             continue
         if new is None and step not in EMPTIED.get(place, ()):
             yield place + " is gone"
@@ -595,6 +813,9 @@ def beyond(group, left, right, allowed):
 
 
 def kind_of(value):
+    """What a value claims to be. A text that was a time, a day or a digest is still one."""
+    if isinstance(value, str):
+        return "a time" if moment(value) else "a day" if re.fullmatch(r"\d{4}-\d\d-\d\d", value) else "a digest" if digits(64)(value) else str
     return float if type(value) is int else type(value)
 
 
@@ -1253,29 +1474,35 @@ ON_THE_WAY = {
 DUE = ("reasons", "reasonDetails", "humanVerdict")
 
 
-def differing(kept, sent, *, arrived=True):
+EITHER = "either"   # where only the content is asked for: ``receipts_match`` and ``against_the_record`` ask who sent it
+
+
+def differing(kept, sent, *, arrived=True, by=EITHER):
     """The fields in which ``sent`` is another record than ``kept`` and that no entry of ``ON_THE_WAY`` allows.
-    ``arrived``: a body of a queue also holds what never leaves the server; one that arrived may hold nothing of it."""
-    sent = {key: value for key, value in sent.items() if key not in ("delivery", "arrivedAt")}
+    ``arrived``: a body of a queue also holds what never leaves the server; one that arrived may hold nothing of it.
+    ``by``: the release that sent it (``sender``). Each has one form. Of an unknown one (None) nothing is excused by either."""
+    sent = {key: value for key, value in sent.items() if key not in LISTENER}
     if not arrived:
         sent = named_body(sent)
+    elif by in (EITHER, None) and released_on_both_sides():
+        by = RELEASED
     # A field that does not leave this release. Inside another one it may stand as it waited: the published version sent the
-    # body whole (``receipts_match`` asks which of the two sent it).
+    # body whole.
     named_ = named_body(sent)
     wrong = {key for key in sent if key not in named_ or not same(sent[key], named_[key]) and (
-        released_on_both_sides() or not arrived or not same(sent[key], kept.get(key, ABSENT)))}
+        by not in (EITHER, PUBLISHED) or not arrived or not same(sent[key], kept.get(key, ABSENT)))}
     sent = named_   # what is more than that is as it waited, or stands in ``wrong``
     before = named_body(kept)
     if kept.get("type"):
         # As it waited, with the sentence of the version that sends, or as this release sends it: whole in either case. What
         # waited while this release ran can only leave as this release sends it.
-        told = as_it_leaves(kept)
-        found = [differs(told, sent, {} if kept["type"] != "input_stopped" else ON_THE_WAY["an alert"])]
-        if not (arrived and released_on_both_sides()):
-            found.append(differs(before, sent, ON_THE_WAY["an alert"] if "message" in before else {}))
-        return wrong | min(found, key=len)
-    held = before.get("verdict") in PASSES and sent.get("verdict") == "재검"
+        now = differs(as_it_leaves(kept), sent, {} if kept["type"] != "input_stopped" else ON_THE_WAY["an alert"])
+        then = differs(before, sent, ON_THE_WAY["an alert"] if "message" in before else {})
+        return wrong | (now if by == RELEASED else then if by == PUBLISHED else now | then if by is None else min(now, then, key=len))
+    held = before.get("verdict") in PASSES and sent.get("verdict") == "재검" and by != PUBLISHED
     table = ON_THE_WAY["a decision"] | (ON_THE_WAY["a pass that is held"] if held else {})
+    if by == PUBLISHED:
+        table = {key: rule for key, rule in table.items() if key != "noticeRevision"}   # it gives none
     return wrong | differs(before, sent, table, DUE if held else ())
 
 
@@ -1297,14 +1524,14 @@ def holds_for(rule, *seen):
         return False
 
 
-def says_otherwise(queue, number, sent, *, arrived=True):
+def says_otherwise(queue, number, sent, *, arrived=True, by=EITHER):
     """Is ``sent`` another record than the notice ``number`` that waited in this queue (``differing``)? A number that the queue
     does not know says nothing. Where only its digest is known, nothing may differ."""
     kept = dict(queue.get("texts", ())).get(number)
     if kept is None:
         known = dict(queue.get("bodies", ())).get(number)
-        return known is not None and known != digest({key: value for key, value in sent.items() if key not in ("delivery", "arrivedAt")})
-    return bool(differing(kept, sent, arrived=arrived))
+        return known is not None and known != digest({key: value for key, value in sent.items() if key not in LISTENER})
+    return bool(differing(kept, sent, arrived=arrived, by=by))
 
 
 def continued(old, new, waiting=None):
@@ -1372,7 +1599,7 @@ def notices_follow(backup, now, received, proof=None):
     if any(texts.get(number) != kept.get(number) for number in waits.keys() & then) or any(   # one that fails is kept as it was sent
             number in bodies and says_otherwise(backup, number, bodies[number], arrived=False) for number in failed.keys() & then):
         wrong.add("a waiting notice says something else")   # the queue never writes the text of a notice again
-    if any(says_otherwise(backup, event_number(event), event) for event in received):
+    if any(says_otherwise(backup, event_number(event), event, by=sender(event, now) if acts("serving") else EITHER) for event in received):
         wrong.add("a notice arrived that says something else than the one that waited")
     if not now["address"]:   # nothing can be sent: everything is as the backup held it, and an alert may join
         if now["attempts"] != backup["attempts"]:
@@ -1404,17 +1631,19 @@ def notices_follow(backup, now, received, proof=None):
     later = [(number, row[3], bodies.get(number), False) for number, row in waits.items() if row[1] == "decision"]
     later += [(event_number(event), event.get("decisionId"), event, True) for event in proof if event.get("type", "decision") == "decision"]
     known = dict(backup.get("texts", ()))
-    summed = {row[1] for row in now.get("covered", ()) if (counted := counted_by(now["covered"], row[0])) and any(
-        notice.get("change") == row[0] and [notice["ended"], notice["standing"]] == counted
-        for notice in (*now["summaries"], *(event for event in proof if event.get("type") == PASSES_CHANGED)))}
+    # A notice of an update that counts records: its number, and the records. It speaks of what was queued before it alone.
+    counts = [(number, notice) for number, notice in (*bodies.items(), *((event_number(event), event) for event in proof))
+              if notice.get("type") == PASSES_CHANGED]
+    summed = [(number, row[1]) for row in now.get("covered", ()) if (counted := counted_by(now["covered"], row[0]))
+              for number, notice in counts if notice.get("change") == row[0] and [notice.get("ended"), notice.get("standing")] == counted]
     # Such a notice counts passes. It takes the place of no notice that said something else.
-    summed -= {body.get("decisionId") for body in known.values() if not body.get("type") and body.get("verdict") not in PASSES}
+    other = {body.get("decisionId") for body in known.values() if not body.get("type") and body.get("verdict") not in PASSES}
     for number, kind, attempts, decision in backup["waiting"]:
         if number in waits:
             if waits[number][2] < attempts or (waits[number][1], waits[number][3]) != (kind, decision):
                 wrong.add("a waiting notice changed")
         elif not (failed.get(number) == kind or (number, kind, decision) in told or kind == "decision" and (
-                decision in summed or (number in replaced or cut) and any(other == decision and new > number and not (
+                decision not in other and any(later_one > number and one == decision for later_one, one in summed) or (number in replaced or cut) and any(other == decision and new > number and not (
                     number in known and body is not None and says_otherwise(backup, number, body, arrived=came)) for new, other, body, came in later))):
             wrong.add("a waiting notice is lost")
     for number, kind in backup["failed"]:
@@ -1454,66 +1683,124 @@ ANOTHER = "one arrived with another fact than the published record of the photo"
 MOVING = ("verdict", "humanVerdict", "reasons", "reasonDetails", "overrideHistory")   # what a decision of a person changes in a record
 
 
-def against_the_record(project, received):
-    """What is wrong with the decisions that arrived beside the published record of the same photo, whatever their number is and
-    whichever server sent them. A notice is held against the record as it stood when the notice was written (``as_it_stood``).
-    Each field that both name is the same, but for what a list shows in another way (``as_listed``). A pass can leave as a
-    re-check. What is found is told once, at the stage at which it is seen first (``told_once``)."""
+def against_the_record(project, received, now=None):
+    """What is wrong with the decisions that arrived, whatever their number is and whichever server sent them. Rule 1: each came
+    while a decision stood that justifies it (``out_of_time``). Rule 3: beside the published list stands the one of everything
+    inspected since (``reconcile``), and a notice that belongs to neither is refused. The record is the one that stood when the
+    notice was written (``as_it_stood``), and each field that both name is the same, but for what a list shows in another way
+    (``as_listed``). What is found is told once, at the stage at which it is seen first (``told_once``)."""
     if not (root / "before/urls").exists():
         return set()
     listed = (published(f"/projects/{project}/decisions") or {}).get("items", [])
     records, wrong = {row["decisionId"]: row for row in listed if row.get("decisionId")}, set()
+    since = {row["decisionId"]: row for row in json.loads((root / "inspected").read_text(encoding="utf-8"))} if (root / "inspected").exists() else {}
     for event in received:
-        record = records.get(event.get("decisionId"))
-        if record is None or event.get("type", "decision") != "decision":
+        identifier = event.get("decisionId")
+        if identifier is None or event.get("type", "decision") != "decision":
             continue
-        stood, fields = as_it_stood(record, event), set()
-        if stood is None:   # a history that the record does not have
-            fields, stood = {"overrideHistory"}, record
-        both = stood.keys() & event.keys()
-        if event.get("verdict") in PASSES and stood["verdict"] not in PASSES:
+        record, by, passes = records.get(identifier), sender(event, now), event.get("verdict") in PASSES
+        line = decided(identifier, record or since.get(identifier))
+        stood, fields = as_it_stood(record, event, since.get(identifier)), set()
+        said = out_of_time(event, line, record, by)
+        if said is None and record is None and identifier not in since:
+            if not passes and not (since and acts("serving")):
+                continue   # before the list of the new inspection is there: ``reconcile`` asks again
+            said = "one arrived for a photo that no list of the journey has"
+        elif stood is None:   # a history that no record of it has
+            fields, stood = {"overrideHistory"}, record or since.get(identifier)
+        if said is None and passes and stood["verdict"] not in PASSES:
             said = "one arrived as a pass for a photo that the published record does not pass"
-        elif fields := fields | differing({key: as_listed(key, stood, event) for key in both}, {key: event[key] for key in both}):
-            said = ANOTHER
-        else:
-            continue
-        revision = lambda one: len(one.get("overrideHistory") or ())
-        told_once(wrong, event, f"{said}: first at {first_seen(event)}, photo {record.get('rowId')}, {','.join(sorted(fields) or ['verdict'])}; "
-                                f"verdict {stood['verdict']} -> {event.get('verdict')}, revision {revision(record)} -> {revision(event)}")
+        if said is None:
+            both = stood.keys() & event.keys()
+            fields |= differing({key: as_listed(key, stood, event) for key in both}, {key: event[key] for key in both}, by=by)
+            said = ANOTHER if fields else None
+        if said:
+            whole = record or since.get(identifier) or {}
+            before = stood or whole
+            told_once(wrong, event, f"{said}: first at {first_seen(event)}, photo {before.get('rowId', event.get('rowId'))}, {','.join(sorted(fields) or ['verdict'])}; "
+                                    f"verdict {before.get('verdict')} -> {event.get('verdict')}, revision {len(whole.get('overrideHistory') or ())} -> "
+                                    f"{len(event.get('overrideHistory') or ())}")
     return wrong
 
 
-def as_it_stood(record, event):
-    """The published record when this notice was written: the history of the notice is the beginning of the one of the record, and
-    the verdict is that of its last decision, or the one before any person (operation_trends.initial_verdict). None: it is not.
-    After the backup only the journey itself decided: it rejected the picture of the photo it had passed (``taken_back_told``)."""
-    known, told = ([*(named_body(one).get("overrideHistory") or ())] for one in (record, event))
-    if same(known, told) or "overrideHistory" not in event:
-        return record
-    if len(told) > len(known):
-        if not (same(told[:len(known)], known) and len(told) == len(known) + 1 and withdrawn(record, event)):
+def decided(identifier, record):
+    """What persons decided of a photo, and when: [(the decision, the mark before it, the mark after it)]. The journey knows its own
+    acts. Of what it did not mark the saved record says the time. The reject of the same picture ends the pass of the first one."""
+    own = [(facts["verdict"], start, end or start) for facts, start, end in acts("decide") if facts["decision"] == identifier]
+    line = own or [(one.get("decision"), at_, at_) for one in (record or {}).get("overrideHistory") or ()
+                   if (at_ := dict(at=datetime.fromisoformat(one["at"]).timestamp()) if one.get("at") else None)]
+    if (root / "rejected").exists():
+        run, photo, name = json.loads((root / "rejected").read_text(encoding="utf-8"))
+        ends = [end or start for facts, start, end in acts("decide") if facts["decision"] == f"{run.rpartition('/')[2]}-{photo}"] or [withdrawal()]
+        if not own and identifier == f"{run.rpartition('/')[2]}-{photo}":
+            line = [("NG", withdrawal(), ends[0])]
+        elif record and record.get("name") == name and line and line[-1][0] == "OK" and not identifier.startswith(run.rpartition("/")[2] + "-"):
+            line = [*line, (None, withdrawal(), ends[0])]
+    return line
+
+
+def out_of_time(event, line, record, by):
+    """Rule 1. A notice names no decision that was not made yet, or that nobody made. A pass came while the approval of a person
+    stood: from the moment it was given until it was taken back, and after that only if it was given again. Without a person only
+    the published server passed a photo, and only one that its record calls passed. None: it is in time."""
+    told = event.get("overrideHistory")
+    if told is not None:
+        if [one.get("decision") for one in told] != [one[0] for one in line[:len(told)]]:
+            return "one arrived with a decision that nobody made"
+        if told and earlier(event, line[len(told) - 1][1]) is not False:
+            return "one arrived before the decision that it names"
+    if event.get("verdict") not in PASSES:
+        return None   # a review or a reject can be late; that it is the last word is asked for by ``last_word``
+    began = sum(earlier(event, start) is False for _, start, _ in line)
+    ended = sum(earlier(event, end) is False for _, _, end in line)
+    states = {line[n - 1][0] if n else ABSENT for n in range(ended, began + 1)}
+    if "OK" in states:
+        return None
+    if ABSENT in states and by == PUBLISHED and record and not record.get("overrideHistory") and record["verdict"] in PASSES:
+        return None
+    return "one arrived as a pass while no approval of a person stood"
+
+
+def as_it_stood(record, event, since=None):
+    """The record when this notice was written: the history of the notice is the beginning of the one of the published record, or of
+    the one that the list of ``reconcile`` has, in every field that the record has, or in all those that leave this release. The
+    verdict is that of its last decision, or the one before any person (operation_trends.initial_verdict). None: it is not."""
+    if "overrideHistory" not in event:
+        return record or since
+    told = event["overrideHistory"] or []
+    for one in (record, since):
+        known = (one or {}).get("overrideHistory") or []
+        if one is not None and len(told) <= len(known) and any(
+                same(form[:len(told)], told) for form in (known, named_body(one).get("overrideHistory") or [])):
+            break
+    else:
+        if record is None or since is not None or not withdrawn(record, event):
             return None
         return record | {key: event[key] for key in MOVING if key in event}
-    if not same(known[:len(told)], told):
-        return None
+    if len(told) == len(known):
+        return one
     last = told[-1]["decision"] if told else None
     if last is not None:
         verdict = {"OK": "합격", "NG": "불합격"}.get(last)
     else:   # an undo gives no pass back, so what the model alone had passed can stand as a re-check
-        verdict = product("operation_trends").initial_verdict(json.loads(json.dumps(record)))
+        verdict = product("operation_trends").initial_verdict(json.loads(json.dumps(one)))
         if told and event.get("verdict") == "재검":
             verdict = "재검"
-    return record | {key: event[key] for key in MOVING if key in event} | dict(verdict=verdict, humanVerdict=last)
+    why = event.get("reasons")
+    if why is not None and (why[:1] != ["operator_decision"] if last is not None else not why or "operator_decision" in why or verdict == "재검" and "OK" in why):
+        return None   # the reasons are those of a person's decision, or those that stood before one
+    return one | {key: event[key] for key in MOVING if key in event} | dict(verdict=verdict, humanVerdict=last)
 
 
 def withdrawn(record, event):
-    """Is this the correction of the pass that the journey took back?"""
+    """Is this the correction of the pass that the journey took back? Everything before the withdrawal is the published history."""
     if not (root / "rejected").exists() or not (root / "copy").exists():
         return False
     run = json.loads((root / "copy").read_text(encoding="utf-8"))[0].rpartition("/")[2]
     _, _, name = json.loads((root / "rejected").read_text(encoding="utf-8"))
-    return (record.get("decisionId") == run + "-1" and record.get("name") == name and record["verdict"] in PASSES and event.get("verdict") == "재검"
-            and event.get("humanVerdict") is None and product("verdicts").CONFLICT in (event.get("reasons") or ()))
+    known, told = record.get("overrideHistory") or [], event["overrideHistory"]
+    return (record.get("decisionId") == run + "-1" and record.get("name") == name and record["verdict"] in PASSES and corrects(event)
+            and any(same(form, told[:-1]) for form in (known, named_body(record).get("overrideHistory") or [])))
 
 
 def first_seen(event):
@@ -1582,14 +1869,15 @@ def receipts_match(backup, now, received, since, seen=None):
         if (any(str(row[0]) == number and row[5] not in (None, kind) for row in rows)
                 or number in queued and [kind, event.get("decisionId")] != [queued[number][1], queued[number][3]]):
             wrong.add("a notice arrived with another content than its number")
-        if any(says_otherwise(queue, event_number(event), event) for queue in (backup, now)):
+        by = sender(event, now)
+        if any(says_otherwise(queue, event_number(event), event, by=by) for queue in (backup, now)):
             wrong.add("a notice arrived that says something else than the one that waited")
-        told = {key: value for key, value in event.items() if key not in ("delivery", "arrivedAt")}
-        if by_this_release(event, now) and not same(told, named_body(told)):
+        told = {key: value for key, value in event.items() if key not in LISTENER}
+        if by == RELEASED and not same(told, named_body(told)):
             wrong.add("this release sent a field that does not leave the server")
         if kind == "decision" and event.get("verdict") in PASSES and event.get("humanVerdict") not in PASSES and (
-                event_number(event) > backup["last"] or by_this_release(event, now)):
-            wrong.add("a pass went out that no person gave")   # an old number excuses it only on the published server
+                event_number(event) > backup["last"] or by != PUBLISHED):
+            wrong.add("a pass went out that no person gave")   # only the published server gave one, and it has to be proven that it did
     arrived = {str(event["delivery"]) for event in received}
     for number, _, _, status, *_ in now["attempts"]:
         if status and 200 <= status < 300 and (str(number) in waiting or str(number) not in arrived):
@@ -1598,11 +1886,8 @@ def receipts_match(backup, now, received, since, seen=None):
 
 
 def by_this_release(event, now):
-    """Did this release send it? It noted in the ledger when it opened that first, and between two installations of it no other
-    server sent anything."""
-    opened = now.get("opened")
-    return released_on_both_sides() or bool(opened) and type(event.get("arrivedAt")) is float and (
-        event["arrivedAt"] > datetime.fromisoformat(opened).timestamp())
+    """Is it proven that this release sent it? What is not proven is no answer to the opposite question either: see ``sender``."""
+    return sender(event, now) == RELEASED
 
 
 def told_of_alert(item, backup, now, received):
@@ -2405,13 +2690,18 @@ def usable(value, was, now, url):
             facts[key] = max(known)
     result.update(evaluationFacts=facts, validationPolicy=policy)
     if ("counts",) not in says or split != "val":
-        cells = told.get("cells") if isinstance(told.get("cells"), dict) else {}
-        figures = dict(good=told["good"], defects=told["defects"], missed=told["missed"], review=told["review"], total=told["total"],
-                       rejected=cells.get("goodRejected"), reviewGood=cells.get("goodReview"))
-        figures |= {key: facts[key] for key in ("defects",) if type(facts.get(key)) is int} | tested(result, evaluated(*place), policy["noPassLine"])
-        if figures["missed"] is None:
-            figures["missed"] = facts.get("missed")
-        policy[{"test": "testCounts", "val": "counts"}.get(split, "")] = figures
+        # Rule 5: how many good photos and defects there were is counted from the journey's own photos, and the misses are those
+        # that the published evaluation had. Without them no number of the card is taken, and the product says so.
+        shown = tested(result, evaluated(*place), policy["noPassLine"]) or cohort(project, split, evaluated(*place).normal)
+        due = dict(shown, **{key: facts[key] for key in ("defects",) if type(facts.get(key)) is int})
+        misses = due.get("missed", facts.get("missed"))
+        if None not in (due.get("good"), due.get("defects"), misses):
+            # How many of them wait for a person is in no published answer of a test. It is taken from the card, inside these counts.
+            cells = told.get("cells") if isinstance(told.get("cells"), dict) else {}
+            missed = max(misses, told["missed"]) if type(told["missed"]) is int else misses
+            waiting = dict(review=told["review"], rejected=cells.get("goodRejected"), reviewGood=cells.get("goodReview"))
+            policy[{"test": "testCounts", "val": "counts"}.get(split, "")] = waiting | due | dict(
+                missed=due.get("missed", missed), total=due["good"] + due["defects"])
     task = (published(f"/projects/{project}") or {}).get("task") or "classification"
     said = [product("model_use").from_evaluation(dict(task=task), one, {}, [], False) for one in (result, without_figures(result))]
     return any(one is not None and same({**value, **{key: one.get(key) for key in ADVICE if key in value and text_of_advice(value)}}, one) for one in said)
@@ -2446,7 +2736,14 @@ def tested(result, evaluation, without):
         return {}
     rows = [(truth, name, 1.) for truth, row in zip(labels, matrix["cells"]) for n, name in zip(row, labels) for _ in range(n)]
     counts = product("verdict").called_good_counts(rows, normal, evaluation.ordinary)
-    return {key: counts[key] for key in ("good", "defects", "total", *(("missed",) if without else ()))}
+    return {**counts} if without else {key: counts[key] for key in ("good", "defects", "total")}
+
+
+def cohort(project, split, normal):
+    """The good photos and the defects of a split, counted from the photos that the journey brought and labelled."""
+    rows = [row for row in (published(f"/projects/{project}/photos") or {}).get("items", []) if row.get("split") == split and row.get("label")]
+    good = sum(row["label"] in normal for row in rows) if normal else 0
+    return dict(good=good, defects=len(rows) - good, total=len(rows)) if rows and normal else {}
 
 
 UNKNOWN_COUNT = either(none, count)
@@ -2528,6 +2825,64 @@ def copies_told(value, was, now, url):
                  unlisted=exactly(1), settingsUnreadSince=none, notCompared=none, next=none, items=each(UNLISTED))(
         value, was, now, url) and [one["file"] for one in value["items"]] == [
         json.loads((root / "copy").read_text(encoding="utf-8"))[1] + "/합격"]
+
+
+# The two warnings about a pass that was taken back, on the operation page and on the photo. Each stands exactly as long as its
+# cause does, and the cause is read from the journey's own evidence: the listener, and the files in the folder.
+WARNINGS = {"correctionWarning": ("decision_records", "CORRECTION_WARNING"), "passCopyWarning": ("live_copies", "WITHDRAW_WARNING")}
+
+
+def warning(key):
+    module, name = WARNINGS[key]
+    return getattr(product(module), name)
+
+
+def correction_warned(value, was, now, url):
+    """decision_records.correction_due: the receiver was told of a pass last, and the record has none any more. A restored server
+    knows what the published one told (its ledger is in the backup), and nothing that was told or taken back since."""
+    project = model_of(now, url)[0]
+    if not (root / "base").exists() or project != journeyed():
+        return value is None
+    told = {event["decisionId"]: event["verdict"] for event in notices_of(project, notices()) if event.get("decisionId")
+            and event.get("type", "decision") == "decision" and (step == "compare" or sender(event) == PUBLISHED)}
+    records = (published(f"/projects/{project}/decisions") or {}).get("items", [])
+    due = any(told.get(row.get("decisionId")) in PASSES and row["verdict"] not in PASSES for row in records)
+    return same(value, warning("correctionWarning") if due else None)
+
+
+def copy_warned(value, was, now, url):
+    """live_copies.WITHDRAW_WARNING: a file of a pass that was taken back lies in the pass folder. The files are counted here."""
+    if not (root / "copy").exists() or model_of(now, url)[0] != journeyed():
+        return value is None
+    run, _ = json.loads((root / "copy").read_text(encoding="utf-8"))
+    ended = {f"{row['id']}-{row['name']}" for row in (published(run + "/photos") or {}).get("items", []) if not passed(row)}
+    return same(value, warning("passCopyWarning") if any(file.name in ended for file in (root / "line/out").glob("*/합격/*")) else None)
+
+
+def corrected(identifier):
+    """Has the receiver been told that this photo is no pass any more? The last thing that it was told of it says so."""
+    told = [event["verdict"] for event in notices() if event.get("decisionId") == identifier and event.get("type", "decision") == "decision"]
+    return bool(told) and told[-1] not in PASSES
+
+
+def warned_until_told(row, settled, arrived):
+    """What a photo whose pass was taken back says of its correction: the warning until the receiver has it, and nothing at the
+    first reading after that. ``settled``: before the reading the receiver had it and the queue was empty. ``arrived``: after it.
+    Between the two the answer can be either. The file of the copy was put aside before, so no warning speaks of one."""
+    sentence = warning("correctionWarning")
+    if not arrived or not settled and same(row.get("correctionWarning", ABSENT), sentence):
+        return dict(correctionWarning=sentence)
+    return {}
+
+
+def no_warning_left(base, runs):
+    """The receiver has every correction (the queue is empty): neither warning stands on any page that can show one."""
+    for path in (base + "/operations-status", *runs, *(run + "/photos" for run in runs)):
+        answer, page = get(path), grouped("/api/v2" + path)
+        for one in answer["items"] if path.endswith("/photos") else [answer]:
+            for key in WARNINGS:
+                if one.get(key) is not None:
+                    yield f"{key} still stands on {page} although the receiver has every correction"
 
 
 def split_shares(value, *_):
@@ -2760,6 +3115,7 @@ ADDED = {
                          ".unreadNotices", ".upgradedLinePasses", ".waitingInspections", ".withdrawnLinePasses",
                          ".legacyHistoryHeld", ".upgradedPassCopies"), quiet),
         ".receiverReentry": asks_for_receiver, ".passCopyIssues": copies_told,
+        ".correctionWarning": correction_warned, ".passCopyWarning": copy_warned,
         ".disputedMissCount": either(none, zero), ".omittedInspectionCount": zero, ".pendingInheritedReturns": either(none, zero),
         ".watchBehindLimitSeconds": lambda value, *_: same(value, product("watch_progress").DEFAULT_LIMIT),
         **within(".passCriterion", {**CRITERION, ".exceptionAvailable": exactly(False, None), ".exceptionNotice": exception_told})},
@@ -3315,6 +3671,8 @@ def snapshot(name, save):
             kept_until_the_snapshot(taken, queue)
         (target / "notices").write_text(json.dumps(queue or {}), encoding="utf-8")
     received = notices()
+    for one in the_order_holds(received, save):
+        fail(f"notices: {one}")
     if not (save or backup) and (root / "url").exists():
         fail("notices: no queue of the backup to hold them against")
     if backup:
@@ -3335,7 +3693,11 @@ def snapshot(name, save):
             for number, (then, waits) in queues.items():
                 own = "" if number == journeyed() else f" of project {list(queues).index(number)}"
                 arrived, new = notices_of(number, received), notices_of(number, fresh)
-                wrong = notices_follow(then, waits, new, arrived_after(then, new, backup)) | against_the_record(number, arrived)
+                wrong = notices_follow(then, waits, new, arrived_after(then, new, backup)) | against_the_record(number, arrived, waits)
+                if acts("serving") and any(sender(event, waits) is None for event in new):
+                    wrong.add("one arrived and nothing proves which server sent it")
+                if not own:
+                    wrong |= last_word(arrived) | ({*every_state_told(then, arrived)} if step == "compare" else set())
                 if new and not waits["address"] and (own or not step.startswith("restore-")):   # the journey's own one: below
                     wrong.add("one arrived for a project that has no receiver")
                 if step in ("compare", "reinstall"):
@@ -3361,6 +3723,9 @@ def snapshot(name, save):
                     fail(f"{group} does not say what the queue holds {','.join(sorted(wrong))}")
     (target / "events").write_text(json.dumps(received), encoding="utf-8")
     result(f"listener={len(received)} types={dict(Counter(e.get('type', 'decision') for e in received))}")
+    if (root / "url").exists():
+        by = Counter(sender(event, backup and now) or "unproven" for event in received)
+        result(f"marks: {len(acts('serving'))} runs of a server, {len(acts('decide'))} decisions; receipts by the release that sent them: {dict(sorted(by.items()))}")
     if step.startswith("restore-"):
         # From the moment the updated server was stopped (customer_life.sh, ``restore``) no server knows the address.
         for file in (root / f"{step}.received", root / "restore-1/events"):
@@ -3376,6 +3741,34 @@ def snapshot(name, save):
         if any(e["delivery"] in seen for e in received[len(initial):]):
             fail("previous delivery repeated")
     verify_passes(copies)
+
+
+def the_order_holds(received, save):
+    """The evidence itself: the listener counted without a gap, and what the published server recorded of the journey's decisions
+    lies inside the marks of these decisions, on the same clock."""
+    if not acts("serving"):
+        return
+    if any(type(event.get("place")) is not int or event["place"] != n for n, event in enumerate(received)):
+        yield "the listener lost the order of arrival"
+    rows = (published(f"/projects/{journeyed()}/decisions") or {}).get("items", []) if not save else []
+    for row in rows:
+        known = row.get("overrideHistory") or []
+        own = [(facts["verdict"], start, end) for facts, start, end in acts("decide") if facts["decision"] == row.get("decisionId")]
+        if [one["decision"] for one in known] != [one[0] for one in own] or not all(end and start["at"] - 1 <= datetime.fromisoformat(
+                one["at"]).timestamp() <= end["at"] + 1 for one, (_, start, end) in zip(known, own)):
+            yield f"the record of photo {row.get('rowId')} does not have the decisions of the journey"
+
+
+def every_state_told(backup, received):
+    """The published server tells each state of a record with a notice of its own, in order, and replaces none. With an empty queue
+    all of them have arrived: the review, and each decision after it."""
+    if not acts("serving") or backup["waiting"] or backup["failed"]:
+        return
+    for row in (published(f"/projects/{journeyed()}/decisions") or {}).get("items", []):
+        told = [len(event.get("overrideHistory") or ()) for event in received if event.get("decisionId") == row["decisionId"]
+                and event.get("type", "decision") == "decision" and sender(event) == PUBLISHED]
+        if told != [*range(len(row.get("overrideHistory") or ()) + 1)]:
+            yield f"the published server did not tell each state of photo {row.get('rowId')} once and in order: revisions {told}"
 
 
 def since_the_queue(name, received):
@@ -3500,13 +3893,22 @@ def another_photo(earlier, row, url, rules=None):
     return wrong
 
 
+def told_as(row, key):
+    value = row.get(key, ABSENT)
+    return "absent" if value is ABSENT or value is None else "the sentence of the product" if same(value, warning(key)) else "another text"
+
+
 def verify_passes(copies=None):
     if copies is None:
         output = root / "line/out"
         copies = {str(f.relative_to(output)): hashlib.sha256(f.read_bytes()).hexdigest()
                   for f in output.rglob("*") if f.is_file()}
     run, snapshot_name = json.loads((root / "copy").read_text(encoding="utf-8"))
+    since = json.loads((root / "rejected").read_text(encoding="utf-8")) if step == "continue" and (root / "rejected").exists() else None
+    first, receiver = run.rpartition("/")[2] + "-1", since and (root / "url").exists()   # the photo whose pass that reject took back
+    settled = receiver and corrected(first) and not notices_in(os.environ["MV_DATA"])["waiting"]
     rows = get(run + "/photos")["items"]
+    arrived = receiver and corrected(first)
     result(f"decision revisions={[r['decisionRevision'] for r in rows]} "
            f"effective={dict(Counter(r['decision'] or r['verdict'] for r in rows))}")
     assert len(copies) == len(rows) == 6
@@ -3530,12 +3932,15 @@ def verify_passes(copies=None):
     if step not in ("work", "snapshot"):
         if [row["id"] for row in rows] != [*before]:
             fail("the photos of the inspection are others or stand in another order")
-        since = json.loads((root / "rejected").read_text(encoding="utf-8")) if step == "continue" and (root / "rejected").exists() else None
         for row in rows:
             earlier, url = before.get(row["id"], {}), f"/api/v2{run}/photos"
             due = rejected_since(earlier, *since) if since and since[2] == row["name"] and earlier.get("decision") == "OK" else earlier
+            if receiver and due is not earlier:
+                due |= warned_until_told(row, settled, arrived)
+                result(f"photo {row['id']}: its correction {'had' if arrived else 'had not'} arrived when it was read, correctionWarning is {told_as(row, 'correctionWarning')}")
             if other := another_photo(due, row, url):
-                shown = lambda one: f"{one.get('decision') or one.get('verdict')} at revision {one.get('decisionRevision')}"
+                shown = lambda one: f"{one.get('decision') or one.get('verdict')} at revision {one.get('decisionRevision')}" + "".join(
+                    f", {key} {told_as(one, key)}" for key in WARNINGS if key in other)
                 fail(f"photo {row['id']} came back with another {','.join(sorted(other))}: {shown(due)} -> {shown(row)}")
     if step not in ("work", "snapshot", *OLD_SERVER):   # the new release answers: a pass without a person waits for one
         for row in rows:
@@ -3613,6 +4018,9 @@ if __name__ == "__main__":
     from scripts.rebuild.installed_smoke import Smoke, photo
     step, action, *args = sys.argv[1:]
     root = Path(os.environ["LIFE"])
+    if action == "serving":   # also where no server answers
+        attempt(action, lambda: serving({"published": PUBLISHED, "released": RELEASED, "nobody": NOBODY}[args[0]], args[1]))
+        sys.exit()
     api = attempt("login", lambda: Smoke("https://localhost:8443", root))
     if api:
         attempt(action, lambda: {

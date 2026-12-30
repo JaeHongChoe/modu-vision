@@ -1,6 +1,7 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { useSiteClockReady } from './siteClock';
 import type { Api, Capabilities } from './types';
+import { withWithdrawals } from './withdrawalWarnings';
 
 const ApiContext = createContext<Api | null>(null);
 
@@ -8,7 +9,8 @@ const ApiContext = createContext<Api | null>(null);
 export function ApiProvider({ api, children }: { api: Api; children: ReactNode }) {
   // 어느 화면도 현장 시간대를 알기 전에 시각을 그리지 않는다.
   const ready = useSiteClockReady();
-  return <ApiContext.Provider value={api}>{ready ? children : null}</ApiContext.Provider>;
+  const watched = useMemo(() => withWithdrawals(api), [api]);
+  return <ApiContext.Provider value={watched}>{ready ? children : null}</ApiContext.Provider>;
 }
 
 export function useApi(): Api {

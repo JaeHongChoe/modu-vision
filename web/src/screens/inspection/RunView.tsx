@@ -128,6 +128,7 @@ import { operation as O } from '../../messages.operation';
 import { useFolderChoice } from './useFolderChoice';
 import { UnsavedNotice } from './UnsavedNotice';
 import { ReviewMode } from './ReviewMode';
+import { WithdrawalMark, WithdrawalWarnings } from './WithdrawalWarnings';
 import { DisplacedRejectNotice, WaitingNotice } from '../operation/RecordNotices';
 import { useReviewRows, type useRunRows } from './useRunRows';
 import { outputFolderLabel } from './folderNames';
@@ -389,6 +390,7 @@ function Run({
           />
         )}
       </div>
+      <WithdrawalWarnings projectId={project.id} run={run.id} />
 
       {!run.watch && (active || run.processed < run.total || finishedHere) && (
         <Card pad className={watchedHere ? 'stack run-progress-kept' : 'stack'}>
@@ -1092,6 +1094,7 @@ function Results({
                   <Row
                     key={r.id}
                     projectId={projectId}
+                    runId={run.id}
                     row={r}
                     periodLabel={period(r).label}
                     claim={run.reviewClaims?.[r.id]}
@@ -1139,6 +1142,7 @@ function Results({
 
 function Row({
   projectId,
+  runId,
   claim,
   sorting,
   trial,
@@ -1150,6 +1154,7 @@ function Row({
   onOpen,
 }: {
   projectId: string;
+  runId: string;
   row: InspectionRow;
   periodLabel: string | null;
   claim?: 'mine' | 'other';
@@ -1205,6 +1210,7 @@ function Row({
           <SuspicionCell score={score} />
         ))}
       <td className="small">
+        <WithdrawalMark projectId={projectId} run={runId} photo={row.id} />{' '}
         <span>
           {row.needsReview ? (
             <CarryMarker row={row} sorting={sorting} />

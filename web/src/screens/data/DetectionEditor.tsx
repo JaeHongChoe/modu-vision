@@ -32,7 +32,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import {
   useEditorDataset,
-  useReloadEditedPhoto,
+  useReloadInTime,
   useProject,
   type Box,
   type DetectionDataset,
@@ -127,7 +127,6 @@ export function DetectionEditor({
 }: EditorProps) {
   const navigate = useNavigate();
   const toast = usePageToast();
-  const reload = useReloadEditedPhoto(projectId);
   const cache = useQueryClient();
   const { photos, classes, annotations } = dataset;
   const projectQuery = useProject(projectId);
@@ -140,6 +139,7 @@ export function DetectionEditor({
     stripDirection: projectQuery.isSuccess && !directionEnabled,
     say: toast,
   });
+  const reload = useReloadInTime(projectId, edits.readLate);
 
   const opened = useLocation().state as { photoId?: string; assignment?: unknown } | null;
   const requested = opened?.photoId;
@@ -1428,6 +1428,8 @@ export function DetectionEditor({
                       </Button>
                     )}
                   </div>
+                  {/* 저장하지 못한 이유와 단추는 박스가 많아도 보이는 자리에 둔다 */}
+                  {saveLine}
                   {addedBox && (
                     <p className="small" role="status">
                       {L.addedOpen}
@@ -1498,7 +1500,6 @@ export function DetectionEditor({
                       <i style={{ width: `${(doneN / Math.max(1, total)) * 100}%` }} />
                     </div>
                   </div>
-                  {saveLine}
                   {droppedLine}
                   {!outdated && <p className="small muted">{E.help}</p>}
                   <RotatedControls

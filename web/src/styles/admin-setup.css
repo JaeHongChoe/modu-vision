@@ -162,6 +162,12 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
+/* 승인하기 전에 모두 읽어야 하므로 안에서 스크롤하지 않는다. */
+.upgrade-notices {
+  margin: 0;
+  padding-left: var(--s-4);
+  overflow-wrap: anywhere;
+}
 .care-form fieldset .radio-line,
 .care-form .check {
   display: flex;

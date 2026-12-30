@@ -35,8 +35,6 @@ def seconds(path: str, lane: str, root: Path = ROOT) -> int:
 
 # How a test file names the engine (or the weights) that a lane has.
 MARKERS = {'engine': 'MODU_GETITUNE_PYTHON', 'anomaly': 'MODU_ANOMALY_', 'smartlabel': 'MV_SAM_COLD_'}
-# Asked for on a machine with a GPU only.
-ELSEWHERE = {'test_getitune_cuda.py': 'engine'}
 
 
 def _root(path: Path) -> Path:
@@ -244,8 +242,6 @@ def discover(lane: str, root: Path = ROOT) -> list[str]:
     marker = MARKERS[lane]
     selected = []
     for path in paths:
-        if ELSEWHERE.get(Path(path).name) == lane:
-            continue
         source = (root / path).read_text(encoding='utf-8')
         if marker in source and (lane != 'anomaly' or 'skip' in source) or marker in skips(root / path):
             selected.append(path)
@@ -279,7 +275,7 @@ def plan(paths: list[str], count: int, processes: int, root: Path = ROOT) -> boo
     text = (f'{len(paths)} related test files, about {needed:.0f} minutes for each part.' if fits else
             f'This change selects more than the fast lane runs: {len(paths)} test files, about {needed:.0f} minutes for each '
             f'part, where {FAST_MINUTES} are possible. None of them was started here. The full regression on this exact head '
-            'decides, and the change cannot be merged without it.')
+            'decides: the merge check fails until it has passed.')
     print(text)
     for name, line in (('GITHUB_OUTPUT', f'fits={str(fits).lower()}'), ('GITHUB_STEP_SUMMARY', text)):
         if os.environ.get(name):
@@ -289,6 +285,7 @@ def plan(paths: list[str], count: int, processes: int, root: Path = ROOT) -> boo
 
 
 def run(parts: list[list[str]], outcomes: Path | None = None) -> int:
+    from scripts.ci.record import names, public   # needs pytest, which a job that only plans or joins does not have
     # conftest.py releases FastAPI caches after each test. Separate logs and
     # basetemps keep concurrently running files independent.
     with tempfile.TemporaryDirectory() as folder:
@@ -301,12 +298,13 @@ def run(parts: list[list[str]], outcomes: Path | None = None) -> int:
             command = [sys.executable, '-m', 'pytest', '-q', '-rfEs', '--tb=short',
                        '--durations=25', '-p', 'no:cacheprovider', '-o', 'faulthandler_timeout=3000',
                        '--basetemp', str(Path(folder) / f'tmp-{number}'), *paths]
-            if outcomes:   # for scripts/ci/outcomes.py. pytest names the files from backend/ on, where its settings are.
-                command += [f'--junitxml={outcomes.resolve() / f"{number}.xml"}', '--junitprefix=backend']
+            # For scripts/ci/outcomes.py. The fast lane joins nothing and needs only the names in it.
+            record = (outcomes.resolve() if outcomes else Path(folder)) / f'{number}.xml'
+            command += ['-p', 'scripts.ci.record', '--record', str(record)]
             with log.open('wb') as output:
-                jobs.append((subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT), log))
+                jobs.append((subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT), log, record))
         failed = False
-        for process, log in jobs:
+        for process, log, record in jobs:
             while True:
                 try:
                     status = process.wait(timeout=300)
@@ -314,7 +312,8 @@ def run(parts: list[list[str]], outcomes: Path | None = None) -> int:
                 except subprocess.TimeoutExpired:
                     print(f'{log.name} still running', flush=True)
             print(f'::group::{log.name} (exit {status})')
-            print(log.read_text(encoding='utf-8', errors='replace'))
+            # Once more, for what did not come from pytest itself.
+            print(public(log.read_text(encoding='utf-8', errors='replace'), names(record) if record.is_file() else ()))
             print('::endgroup::', flush=True)
             failed |= status != 0
         return int(failed)

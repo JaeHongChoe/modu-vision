@@ -247,7 +247,8 @@ it('합격이 끝난 사진의 사본이 아직 합격 폴더에 있으면 남�
     items: [{ ...item, state: 'waiting', place: '합격', target: '재검' }],
   });
   expect(shown).toContain(line);
-  expect(shown).toContain('합격 폴더의 파일을 다음 공정에 쓰지 마십시오.');
+  // 쓰지 말라는 말은 화면 위의 경고가 서버의 문장으로 한 번만 한다 (WithdrawalWarnings)
+  expect(shown).not.toContain('쓰지 마십시오');
   expect(shown.indexOf(line)).toBeLessThan(shown.indexOf('아직 옮기지 못했습니다'));
   // 옮기지 못한 사본이 모두 다른 폴더에 있으면 말하지 않는다
   expect(show({ waiting: 1300, inPassFolder: 0 })).not.toContain('아직 합격 폴더에 있습니다');

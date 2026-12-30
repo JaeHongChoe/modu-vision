@@ -125,3 +125,121 @@
 - 정비를 뺀 실행 여섯 번: 21·9·22·4·1·1건 실패. 매번 제품 파일을 되돌렸다.
 - 측정용 시험 파일은 커밋하지 않고 지웠다. 측정 자료도 서버에서 지웠다.
 - 끝난 뒤 서버에서 이 작업의 프로세스를 나열했다. 확인용 셸뿐이어서 종료할 것이 없었고, 작업 폴더를 지웠다.
+
+---
+
+# 두 번째 검토 · 2026-12-31
+
+**서명하지 않는다.** LR1–LR5는 닫혔고, 대기 중인 사진이 합격으로 나가는 경로도 찾지 못했다. 그러나 프로젝트 목록이 한 프로젝트의 잠금(LR7)과 이미 닫힌 페이지의 집계(LR8)를 기다린다. "목록과 시작 양식은 집계를 기다리지 않는다"는 기준에 어긋난다. 80만 건에서 세 사람이 목록의 맨 뒤를 함께 열면 판정 저장도 3초 한도를 넘는다(LR12).
+
+기준은 `41c4c96def`이다. 읽은 범위는 두 번째 인계(`01bca85c4a..eb03fc34e5`), 시작 화면 정비(`90da2e207f..c3f3718d1e`), 목록 화면(`c3f3718d1e..a4aae1506b`) 중 서버 답이 결정하는 부분이다. 제품 파일은 바꾸지 않았다.
+
+## A. 프로젝트가 많을 때의 목록과 홈
+
+개발 서버에서 실제 수신 포트를 열고 프로세스를 코어 4개로 제한해 측정했다. 서버에는 다른 작업이 함께 돌고 있었다. 프로젝트는 150개이고 시간은 초이다.
+
+|상황|`01bca85c4a` (부하 24–45)|`41c4c96def` (부하 23–40)|
+|---|---|---|
+|목록만|1.1–2.0|0.9–1.5|
+|홈만|11.1–12.6|10.7–11.8|
+|페이지 셋을 함께 열 때 목록 / 홈|2.4 / 20.0|3.6 / 23.9|
+|프로젝트 8개를 더 만드는 동안 최대 목록 / 홈|4.1 / 25.9|4.2 / 30.7|
+|변화 감시를 뺐을 때 목록 / 홈|0.2–0.45 / 2.3–2.7|0.55–0.58 / 3.2–4.4|
+|모든 원장이 이전 색인일 때 목록 / 홈|3.3 / 25|3.9 / 26|
+|원장 하나가 끝내 준비되지 않을 때 홈|전체 503(27)|나머지 표시, 하나는 미확인(24.5)|
+|홈 요청 20개를 0.5초 뒤 닫은 다음의 목록 / 홈|11.5 / 108|**17.5 / 92**|
+|닫힌 요청이 서버를 쓰는 시간|120 (CPU 371)|110 (CPU 327)|
+
+- 호스팅 브라우저 시험의 정지는 이 결과와 들어맞는다. 그 시험은 사례마다 페이지를 열고 닫으며, 홈은 15초마다 다시 묻는다. 홈이 15초를 넘으면 요청이 쌓인다. 다만 호스팅 기록만으로 원인을 증명할 수는 없다.
+- 시작 화면 정비는 효과가 있다. 120개에서 홈이 `e702f46855`의 7.2–8.2초에서 3.4–4.6초로 줄었다. 150개에서는 두 기준의 차이가 부하에 따른 차이보다 작다.
+- 변화 감시는 바뀐 것이 없어도 프로젝트 100개에서 코어 1.0개, 150개에서 1.3–2.4개를 쓴다.
+
+## 발견
+
+|번호|심각도|내용|시험|
+|---|---|---|---|
+|LR7|MAJOR|프로젝트 목록(`routes._list_card`)이 각 프로젝트의 잠금을 시간 제한 없이 기다린다. 원장을 4초 기다리는 판정 옆에서 목록이 3.7초 걸렸다. 가져오기는 이 잠금을 몇 분 동안 잡는다고 코드에 적혀 있다(`inspection.py:1976`).|`test_the_project_list_waits_for_no_decision_of_one_project`|
+|LR8|MAJOR|홈 요청은 페이지가 닫힌 뒤에도 끝까지 집계하며 요청 처리 자리를 차지한다. 45개가 겹치면 목록이 시작되지 못한다.|`test_the_project_list_waits_for_no_page_that_counts`|
+|LR9|MAJOR|변화 감시가 바뀌지 않은 프로젝트마다 2초에 한 번 SQLite 파일 일곱 개를 연다. 페이지를 답하는 프로세스 안에서 돌기 때문에 위 표의 홈 시간 대부분이 여기에서 나온다.|`test_a_look_of_the_watch_at_an_unchanged_project_is_cheap`|
+|LR12|MEDIUM|LR6의 나머지. 80만 건에서 세 사람이 맨 뒤 페이지를 함께 열면 판정 저장이 13.9–19.8초 걸린다. 거절된 판정은 없었다.|아래 측정. 큰 원장이 필요해 시험으로 남기지 않았다|
+|LR10|MINOR|출시 설정에서 운영 모델 파일을 확인하지 못해 모든 사진이 대기해도 홈, 오늘, 목록, 프로젝트, 운영 현황에는 그 원인이 없다. 사진 페이지만 한 장씩 말한다.|`test_the_one_cause_of_many_photos_is_said_somewhere_above_the_photo`|
+|LR11|MINOR|오늘은 준비 중인 프로젝트를 손상된 프로젝트와 같은 `unavailable`로 답한다. 화면은 "확인하지 못한 프로젝트"라고만 적고 30초 뒤에야 다시 묻는다.|`test_today_says_that_a_project_is_being_prepared`|
+
+## LR1–LR5
+
+정비를 뺀 코드로 시험이 실패하는지 확인하고 매번 되돌렸다.
+
+|번호|상태|정비를 빼면 실패하는 시험|
+|---|---|---|
+|LR1|닫힘|`test_deleting_a_project_counts_what_waits` 두 건, 작성자 `test_removal_counts_both_line_spellings` 두 건|
+|LR2|닫힘|`test_one_damaged_record_refuses_no_other_work`(출시 설정 두 건), `test_unknown_cause_stays_in_the_list`(연 설정)|
+|LR3|출시 설정에서 닫힘. 연 설정은 예상 실패로 남음|`test_the_cause_put_right_gives_the_photos_back`(출시 설정 두 건), `test_the_line_counts_only_photos_that_are_there`(출시 설정)|
+|LR4|닫힘|`test_the_line_counts_only_photos_that_are_there`(연 설정)|
+|LR5, 홈의 답|닫힘|`test_the_overview_goes_on_beside_a_project_that_is_filled`|
+|LR5, 페이지 하나의 채우기 한도|닫힘|작성자 `test_two_refills_share_the_wait_and_leave_a_third_project_visible`|
+|LR5, 오늘의 답|닫힘|`test_today_names_or_refuses_a_project_that_is_filled`, `test_today_shows_no_number_of_a_project_that_is_filled` 두 건|
+|시작 화면, 연결 재사용 조건|닫힘|작성자 `test_a_replaced_catalogue_is_read_anew_even_inside_one_card`|
+|시작 화면, 저장 공간 확인|닫힘|작성자 `test_storage_keeps_no_failed_reading_or_project_local_warning`|
+
+## LR6: 판정이 기다리는 시간
+
+작성자의 측정은 별도 연결로 원장을 독점하는 방식이다. 원장을 잡은 시간을 재는 방법으로는 타당하다. 그러나 읽는 사람이 한 명인 경우만 재고, 실제 판정이 거치는 잠금은 포함하지 않는다. 그래서 실제 판정 요청을 보내 다시 쟀다. 조건은 짧은 합성 기록, 색인 밖 변경 2,000건, 파일 없는 사진 1 %, 코어 4개이다.
+
+|판정과 함께 도는 읽기|20만 건 (0.51 GB, 부하 22–23)|80만 건 (2.04 GB, 부하 26–31)|
+|---|---|---|
+|없음|0.2 (첫 번 0.94)|0.18–0.19 (첫 번 2.08)|
+|첫 페이지|0.25 이하|0.31 이하|
+|맨 뒤 페이지, 한 명|0.73 이하|0.25–2.22|
+|맨 뒤 페이지, 세 명|1.2–5.2|**13.9–19.8**|
+
+- 잡는 시간은 원장과 함께 늘어난다. 한 명이면 80만 건까지 3초 한도 안이다. 세 명이면 20만 건에서도 한도를 넘는다.
+- 실제 크기의 기록으로 채운 20만 건(1.25 GB, 부하 40–46)에서는 한 명 0.61초 이하, 세 명 3.19초 이하였다.
+- 모든 판정이 200으로 저장됐다. 원장을 기다리는 한도는 15초이므로 더 큰 원장에서는 거절될 수 있으나 재지 않았다.
+- 200만 건은 재지 않았다. 서버가 한가하지 않았고 원장이 2 GB를 넘는다. 80만 건의 원장도 2.04 GB로 2 GB 한도를 조금 넘었으며, 읽은 뒤 지웠다.
+
+## 기존 시험에서 바꾼 조건 27행
+
+행마다 이전과 이후를 비교했다. **조건이 약해진 행은 없고, 시험에서 빠진 상태도 없다.** 되돌린 것은 없다. 조건이 달라진 행은 다음과 같다.
+
+|행|판단|
+|---|---|
+|`test_line_and_list_hold_each_pass_once`, `test_the_line_counts_only_photos_that_are_there`, `test_unknown_cause_stays_in_the_list`, `test_photos_of_one_arrival_…`, `test_a_deleted_inspection_…`, `test_no_line_of_a_project_…`, `test_one_action_for_the_model`, `test_a_pass_has_only_one_place_…`, `test_the_review_list_keeps_them_…`|출시 설정은 (0,4)에서 (4,0)이 됐다. 사진마다 사람이 확인하므로 불량을 놓치지 않는 쪽이다. 이전 조건은 연 설정에서 그대로 시험한다.|
+|`test_today_names_or_refuses_…`, `test_no_answer_while_incomplete`, `test_a_large_ledger_gives_no_work_list_…`, `test_no_exit_says_pass`|503에서 200과 미확인 표시로 바뀌었다. 옳은 동작이지만 미확인 프로젝트의 수가 새지 않는다는 조건이 필요하다. `test_today_shows_no_number_of_a_project_that_is_filled`를 추가했고 두 설정에서 통과한다. 합계, 사진, 조치 줄 어디에도 그 프로젝트가 없다.|
+|`test_the_cause_put_right_gives_the_photos_back`|연 설정의 두 건은 예상 실패로 남는다. 같은 시험의 출시 설정은 변경 전후 모두 (4,0)이므로 **출시본에서는 이 상태가 생기지 않는다.** 자동 합격을 열기 전에는 고쳐야 한다.|
+|나머지 13행|같거나 더 엄격하다.|
+
+`test_a_pass_with_a_second_cause_stands_in_one_place`는 지금 모습이 옳다. 두 설정 모두 (4,0)이고 예상 실패 표시 없이 통과한다.
+
+## 모델 전체가 멈춘 경우의 묶음
+
+- **읽는 쪽:** `modelStops`를 기본값 없이 읽는 곳은 `test_upgrade_report_words_2026_12_30.py`의 20행뿐이다. 웹과 다른 시험은 없는 경우를 처리한다.
+- **수:** 출시 설정에서 목록, 오늘, 검색, 홈, 검사의 수가 모두 4로 같다. 모델 파일, 합격 기준, 다른 모델의 세 원인으로 확인했다(`test_one_number_of_a_model_wide_stop_in_the_shipped_release`).
+- **원인을 알리는 곳:** 출시 설정에서는 사진 페이지뿐이다(LR10). 파일이 실제로 바뀐 경우는 운영 화면이 따로 알린다.
+- **그 시험이 말해야 할 조건:** 출시 설정에서는 답에 `modelStops`가 없고, 목록의 사진이 검색의 대기 사진과 같다. 연 설정에서는 `modelStops`가 한 줄(`model_files_unconfirmed`, 모델 페이지, 장수)이고 그 사진은 목록에 없다. 요청대로 시험은 고치지 않았다.
+
+## 시작 화면 정비
+
+다른 프로젝트, 다른 사람, 이전 시점의 값으로 답하는 경우는 찾지 못했다. 연결은 같은 스레드와 프로젝트에서 파일의 장치, inode, 크기, 시각이 모두 같을 때만 다시 쓴다. 권한은 요청마다 다시 읽는다. 시험으로 확인한 것은 권한 변경(`test_the_start_page_reads_rights_at_every_request`)과 카탈로그 교체(`test_the_start_page_follows_a_decision_and_a_catalogue_put_in_place`)이다. 같은 이름으로 다시 만든 프로젝트와 원장 교체는 코드로만 읽었다.
+
+작성자가 적은 100개와 300개의 시간은 확인하지 못했다. 서버가 한가한 때가 없었고, 내 측정은 150개까지이다.
+
+## 출시 질문
+
+**찾은 경로가 없다.** `test_no_exit_says_pass`는 출시 설정과 연 설정에서 색인 재작성, 색인 밖 변경 2,000건 초과, 저장값 `OK`·`REVIEW`를 시험한다. 외부 통지, 합격 폴더, 판정별 복사본, 내보내기, 인쇄 보고서, 사람이 보고 움직이는 수가 모두 재검이라고 답하거나, 거절하거나, 미확인으로 표시한다. 외부 통지는 실제 외부 수신처로 보내지 않았다. 첫 검토에서 코드로만 읽은 출구는 이번에도 시험하지 않았다.
+
+## 실행하지 않은 것
+
+- 200만 건, 프로젝트 300개, 한가한 서버에서의 시간.
+- 전체 백엔드 시험, 웹 시험, 브라우저, 호스팅 CI, GPU.
+
+## 검증 이력
+
+모두 개발 서버에서 한 번에 하나씩 실행했다.
+
+- 마지막 실행: 내 시험 파일, `test_opened_server.py`, `test_service_text_encoding.py`, `test_release_gate.py`, `test_start_page_time_2026_12_30.py`, `test_upgrade_report_words_2026_12_30.py`에서 **149 통과, 7 예상 실패, 실패 1**.
+- 실패 한 건은 `test_upgrade_report_words_2026_12_30.py::test_the_release_comes_first_without_changing_which_photos_wait`의 `KeyError: 'modelStops'`이다. 위에 적은 이전 조건 때문이며 제품의 결함이 아니다.
+- 예상 실패 일곱 건: LR7, LR8, LR9, LR10, LR11, 자동 합격을 열기 전에 고칠 LR3 두 건.
+- 정비를 뺀 실행 네 번: 23·4·7·2건 실패. 매번 제품 파일을 되돌렸다.
+- 첫 측정은 측정용 스레드와 코어 제한 누락으로 시간이 부풀었다. 버리고 다시 쟀으며 위 표에는 없다.
+- 측정용 시험 파일은 커밋하지 않고 지웠다.
+- 끝난 뒤 서버의 작업 폴더에서 도는 프로세스를 나열했다. 확인용 셸뿐이어서 종료할 것이 없었다. 측정 자료와 작업 폴더를 지웠다.

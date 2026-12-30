@@ -2,13 +2,20 @@ import { useRef } from 'react';
 import type { MaskInfo, useSaveMask } from '../../api';
 import { emptyHistory, record, undo, redo, type History } from '../../domain/editHistory';
 import { reviewedAfter } from '../../domain/reviewedState';
+import { REREAD_LIMIT_MS, within } from '../../domain/within';
 
 export interface Snapshot {
   png: string;
   classes: string[];
   reviewed: boolean;
 }
+/** 되돌리기 단계로 남길 서버 마스크. 정한 시간 안에 읽지 못하면 던진다: 저장이 이 읽기를 끝없이 기다리지 않게 한다. */
 async function snapshot(info: MaskInfo): Promise<Snapshot> {
+  const read = await within(REREAD_LIMIT_MS, () => readSnapshot(info));
+  if (!read) throw new Error('현재 영역을 읽지 못했습니다.');
+  return read;
+}
+async function readSnapshot(info: MaskInfo): Promise<Snapshot> {
   const response = await fetch(info.maskUrl, { cache: 'no-store' });
   if (!response.ok) throw new Error('현재 영역을 읽지 못했습니다.');
   const blob = await response.blob();

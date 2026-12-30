@@ -11,6 +11,7 @@ import { reviewLeft as RL } from '../../messages.reviewleft';
 import { limited } from '../../messages.access';
 import { runPages } from '../../messages.inspect';
 import { useAccount, usePersonName } from '../TeamSession';
+import { WithdrawalMark } from './WithdrawalWarnings';
 
 interface Props {
   projectId: string;
@@ -235,7 +236,10 @@ function PendingPhotos({ projectId, run }: Props) {
                 return (
                   <tr key={row.id}>
                     <td className="mono">{M.rowNo(row.id)}</td>
-                    <th scope="row">{row.name}</th>
+                    <th scope="row">
+                      {row.name}{' '}
+                      <WithdrawalMark projectId={projectId} run={run.id} photo={row.id} />
+                    </th>
                     <td>
                       {row.decision == null ? (
                         RF.answerFirst

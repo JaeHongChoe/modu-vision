@@ -22,6 +22,7 @@ import pytest
 
 from backend import backup_rotation, backup_schedule, return_from_backup, team_restore, upgrade_changes
 from backend import upgrade_comparison as comparison, upgrade_return as undo
+from backend.tests.prepared_installation import prepare
 from backend.tests.test_install_guards import linux, run, service, site  # noqa: F401 (fixtures)
 
 REPO = Path(__file__).resolve().parents[2]
@@ -39,7 +40,7 @@ def database(path, *statements):
 
 
 class Place:
-    def __init__(self, tmp):
+    def __init__(self, tmp, *, prepared=False):
         self.data, self.checkout, self.outside = tmp / "data", tmp / "checkout", tmp / "account"
         for folder in ("backups/scheduled", "backups/upgrades/records", "server-settings", "projects/p/v2", BESIDE / "projects/p/v2"):
             (self.data / folder).mkdir(parents=True)
@@ -48,7 +49,10 @@ class Place:
         for name in ("projects/p", BESIDE / "projects/p"):
             (self.data / name / "project.json").write_text('{"id": "p", "name": "p"}')
             database(self.data / name / "v2/line-decisions.sqlite", "create table decisions(id text primary key, at text, body text)")
-        database(self.data / "accounts/accounts.sqlite", "create table sessions(id text)", "insert into sessions values('one')")
+        if prepared:
+            prepare(self.data)
+        else:
+            database(self.data / "accounts/accounts.sqlite", "create table sessions(id text)", "insert into sessions values('one')")
         database(self.data / BESIDE / "inspection-copies.sqlite", "create table copies(output text, path text)")
         self.archive = self.data / "backups/before.tar.gz"
         (tmp / "original").write_bytes(b"bytes of the backup")
@@ -183,7 +187,7 @@ def plant(place, name, kind):
 def test_no_tool_leaves_the_data_folder_or_waits_for_ever(tmp_path, monkeypatch, tool, name, kind):
     monkeypatch.delenv("MODU_BACKUP_MAX_AGE_SECONDS", raising=False)
     monkeypatch.setattr(undo, "_git", lambda *_: "")   # the kept release is on record
-    place = Place(tmp_path)
+    place = Place(tmp_path, prepared=tool == "scheduled backup")
     outside = plant(place, name, kind)
     before, there = facts(outside), sorted(path.name for path in outside.parent.iterdir())
 
@@ -285,7 +289,7 @@ def test_the_scripts_share_one_function():
 @pytest.mark.parametrize("tool", ["backup", "resume-after-backup", "upgrade"])
 def test_a_script_does_not_open_a_foreign_lock(service, tmp_path, tool, kind):  # noqa: F811
     root, env, tmp = service
-    place = Place(tmp_path / "of")
+    place = Place(tmp_path / "of", prepared=True)
     shutil.rmtree(tmp / "data")
     place.data.rename(tmp / "data")
     place.data = tmp / "data"

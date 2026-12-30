@@ -111,6 +111,7 @@ import { fieldSample, supportsOpenSummary } from './evidenceSample';
 import { FieldGroupingNote, ReadOnlyEvidence } from './ReadOnlyEvidence';
 import { TrendsLink, TrendsSummary } from './TrendsSummary';
 import { WatchDelay } from './WatchDelay';
+import { WithdrawalWarnings } from '../inspection/WithdrawalWarnings';
 
 /**
  * 운영 → 현황 (운영의 첫 화면). 작업자가 먼저 볼 것은 일감이다:
@@ -287,6 +288,7 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
           project.task === 'enhancement' && <p className="lead">{M.restoration.lead}</p>
         )}
       </PageHead>
+      <WithdrawalWarnings projectId={project.id} />
       {outage}
       {storageNotice}
       {(status.data?.normalLabelRequired || project.normalLabelRequired) && (
@@ -880,6 +882,15 @@ function Todo({
       <h2 id="op-todo" className="h3">
         {M.todo.title}
       </h2>
+      {!secondPreparing &&
+        second.read &&
+        second.query.isFetchedAfterMount &&
+        second.query.isSuccess &&
+        second.query.data.modelWarnings?.[project.id] === 'model_files_unconfirmed' && (
+          <p className="small" role="status">
+            {modelHold.fileWarning}
+          </p>
+        )}
       {stops.map((stop) => (
         <ModelHoldLine key={stop.reason} stop={stop} />
       ))}
@@ -902,7 +913,7 @@ function Todo({
           {M.loading}
         </p>
       ) : stops.length ? (
-        available > 0 && (
+        available > 0 ? (
           <div className="op-todo-row">
             <div>
               <p className="op-big">{M.todo.review(available)}</p>
@@ -918,6 +929,8 @@ function Todo({
               </Link>
             )}
           </div>
+        ) : second.lists.length ? null : (
+          <p className="small muted">{modelHold.unavailable}</p>
         )
       ) : total > 0 && first ? (
         <div className="op-todo-row">

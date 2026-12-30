@@ -278,7 +278,7 @@ def test_first_certificate_and_optional_files_can_precede_the_first_account(laun
     assert made.returncode == 0 and (data / "tls/server.crt").read_bytes() == saved, made.stderr
 
 
-@pytest.mark.parametrize("registered", [False, True])
+@pytest.mark.parametrize("registered", [False, True, "stopped"])
 def test_restore_command_can_create_a_missing_destination(launch, tmp_path, registered, monkeypatch):
     from backend import team_restore
     from backend.tests.prepared_installation import prepare
@@ -292,12 +292,20 @@ def test_restore_command_can_create_a_missing_destination(launch, tmp_path, regi
     receipt = tmp_path / "install/.team-backend/.installed-data"
     if registered:
         receipt.write_text(f"{data}\n")
+        if registered == "stopped":
+            settings = tmp_path / "config/modu-team/env"
+            settings.parent.mkdir(parents=True)
+            settings.write_text(f'MV_DATA="{data}"\n')
+            (tmp_path / "tools/systemctl").write_text(
+                '#!/bin/sh\n[ "$2" = show ] || touch "$HOME/unexpected-command"\necho inactive\n')
         before = tree(data.parent)
         for _ in range(2):
             refused = start("restore", archive)
             assert refused.returncode == 78 and tree(data.parent) == before and "--new-installation" in refused.stderr
     result = start("restore", *(["--new-installation"] if registered else []), archive)
     assert result.returncode == 0 and (data / "accounts/accounts.sqlite").is_file(), result.stderr
+    assert not (tmp_path / "unexpected-command").exists()
+    assert "라인 키" in result.stdout and "계정 권한" in result.stdout and "시작하기 전에" in result.stdout
 
 
 def test_unreadable_account_journal_blocks_recovery_without_a_write(tmp_path):
@@ -331,3 +339,20 @@ def test_a_restore_marker_alone_never_allows_an_upgrade_return(launch, tmp_path)
         result = start("upgrade", "--return", ".", "deploy/teamctl")
         assert result.returncode == 78 and "복원" in result.stderr
         assert tree(data.parent) == before
+
+
+@pytest.mark.parametrize("state", ["active", "activating", "deactivating"])
+def test_restore_waits_for_a_stopped_service_without_writing(launch, tmp_path, state):
+    data, start = launch
+    settings = tmp_path / "config/modu-team/env"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(f'MV_DATA="{data}"\n')
+    (tmp_path / "tools/systemctl").write_text(f'#!/bin/sh\n[ "$2" = show ] || exit 91\necho {state}\n')
+    for present in (False, True):
+        if present:
+            data.mkdir()
+        before = tree(tmp_path)
+        for _ in range(2):
+            result = start("restore", "--new-installation", tmp_path / "unused.tar.gz")
+            assert result.returncode == 78 and "deploy/teamctl stop" in result.stderr
+            assert tree(tmp_path) == before

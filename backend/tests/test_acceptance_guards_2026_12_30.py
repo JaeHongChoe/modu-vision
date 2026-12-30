@@ -10,6 +10,8 @@ from pathlib import Path
 import re
 import sqlite3
 import subprocess
+import tempfile
+import time
 from types import SimpleNamespace
 import zipfile
 
@@ -408,7 +410,7 @@ return_old
 echo finished
 """)
     assert (done.returncode == 0) is right, done
-    assert ("api compare before\nupgrade\nfinished" in done.stdout) is right and ("FAILED" in done.stdout) is not right
+    assert ("api serving published end\napi compare before\nupgrade\nfinished" in done.stdout) is right and ("FAILED" in done.stdout) is not right
 
 
 @pytest.mark.parametrize("fault", [None, "wrong pass", "other content", "a third pass"])
@@ -845,10 +847,10 @@ def test_the_facts_are_those_that_the_product_sends():
 def test_a_photo_that_was_no_pass_never_arrives_as_one(compare, tmp_path, monkeypatch, step):  # noqa: F811
     """Whatever the number is: also for a decision that had not waited."""
     old = {P + "/decisions": dict(items=[dict(decisionId="a", verdict="불합격", reasons=["NG"]), dict(decisionId="b", verdict="합격", reasons=["HUMAN"])])}
-    idle = queue(waiting=[], last=0, address=not step.startswith("restore"))
-    for decision, verdict, right in (("a", "합격", False), ("a", "OK", False), ("a", "불합격", True), ("b", "합격", True), ("c", "합격", True)):
-        observe(tmp_path, monkeypatch, idle, idle, [dict(delivery="3", decisionId=decision, verdict=verdict, humanVerdict=verdict)])
-        said = [error for error in compare(old, old, step=step) if "does not pass" in error]
+    idle = queue(waiting=[], last=0, address=not step.startswith("restore"), opened="2026-12-30T01:00:00+00:00")
+    for decision, verdict, right in (("a", "합격", False), ("a", "OK", False), ("a", "불합격", True), ("b", "합격", True), ("c", "합격", False)):
+        observe(tmp_path, monkeypatch, idle, idle, [dict(delivery="3", decisionId=decision, verdict=verdict, humanVerdict=verdict, arrivedAt=1.)])
+        said = [error for error in compare(old, old, step=step) if "as a pass" in error]
         assert (not said) is right, (decision, verdict)
 
 
@@ -1068,7 +1070,10 @@ def told_use(split="test", **counts):
     (0, dict(told_use(), rangeOnly=True), False), (0, dict(told_use(), noGoodPass=True), False), (0, dict(told_use(), bound=None), False)])
 def test_what_is_said_of_a_model_stays_inside_what_was_compared(monkeypatch, known, use, right):
     facts = dict(missed=known, defects=10)
-    monkeypatch.setattr(life, "published", {M + "/results": dict(split="test", evaluationFacts=facts)}.get)
+    # Ten good photos and ten defects that the journey brought: the card is held against these, and gives no number itself.
+    photos = [dict(split="test", label="양품" if i % 2 else "불량") for i in range(20)]
+    monkeypatch.setattr(life, "published", {M + "/results": dict(split="test", evaluationFacts=facts), P + "/photos": dict(items=photos),
+                                            M + "/evaluation-charts": dict(preview=dict(normalLabels=["양품"]))}.get)
     assert life.usable(use, {}, ({},), "/api/v2" + M + "/routing-forecast") is right
 
 
@@ -1151,7 +1156,7 @@ class Sent:
         self.records = {row["decisionId"]: row for row in listed}
         for _ in range(6):
             case.receiver.deliver(due=True)
-        self.events = [dict(body, delivery=number, arrivedAt=9.) for body, number in zip(case.receiver.sent, case.receiver.numbers)]
+        self.events = [dict(body, delivery=number, arrivedAt=time.time() + 1) for body, number in zip(case.receiver.sent, case.receiver.numbers)]
 
 
 @pytest.mark.parametrize("name", ["by_person", "by_person_with_region", "repeated", "rejected"])
@@ -1295,7 +1300,7 @@ def test_a_decision_that_arrives_says_what_the_published_list_says(tmp_path, mon
 
 def test_a_summary_takes_the_place_of_a_pass_only():
     told = dict(change="c", ended=1, standing=0)
-    now = queue(last=2, waiting=[[2, "passes_changed", 0, None]], covered=[["c", "a", "재검"]], summaries=[told])
+    now = queue(last=2, waiting=[[2, "passes_changed", 0, None]], covered=[["c", "a", "재검"]], summaries=[told], **filed(n2=dict(told, type="passes_changed")))
     for verdict, right in (("합격", True), ("불합격", False), ("재검", False)):
         assert ("a waiting notice is lost" in life.notices_follow(queue(texts=[[1, text(verdict=verdict)]]), now, [])) is not right
 
@@ -1478,19 +1483,34 @@ def test_an_exception_of_a_photo_allows_one_change_and_no_other(monkeypatch):
         assert "more" in life.another_photo(old, dict(new, more=1), url)
 
 
+def new_rows(monkeypatch, group, place):
+    """Three rows as this release gives them for the list."""
+    if group == life.SERVER + "/pretrained":
+        with tempfile.TemporaryDirectory() as folder:
+            items = life.product("server_setup").registry.status(cache=Path(folder))["items"]
+        return [{key: value for key, value in row.items() if key != "required"} for row in items][:3]
+    if place[-1] == "affectedProjects":
+        rows = [dict(id=name, name=name.upper()) for name in "abc"]
+        monkeypatch.setattr(life, "published", {"/projects": dict(items=rows)}.get)
+        return rows
+    fields = life.product("server_setup").BackupRecord(result="succeeded", kind="upgrade", startedAt="2026-12-01T01:00:00+00:00", finishedAt="2026-12-01T01:00:09+00:00", durationSeconds=9., sizeBytes=5,
+                                                             archive="a.tar.gz", projects=1, photos=2, models=1, decisions=0).model_dump(mode="json")
+    return [dict(fields, startedAt=f"2026-12-0{n}T01:00:00+00:00", finishedAt=f"2026-12-0{n}T01:00:09+00:00") for n in (3, 2, 1)]
+
+
 @pytest.mark.parametrize("group", sorted(life.GROWING))
 def test_a_list_that_grows_keeps_every_row(monkeypatch, group):
     monkeypatch.setattr(life, "step", "compare", raising=False)
-    recipes = [*life.product("server_setup").registry.RECIPES]
     for place, (names, _) in life.GROWING[group].items():
-        rows = [{names[0]: name, "a": 1} for name in recipes[:3]]
+        rows = new_rows(monkeypatch, group, place)
         def left(old, new):
             old, new = (built("." + ".".join(place), listed) for listed in (old, new))
             joined, _ = life.without_new_rows(group, old, new)
             return {*life.changes(old, joined)} - life.expected(group)
         assert not left(rows[:2], rows) and not left(rows[1:], rows)
-        for new in (rows[1:], [], [rows[1], rows[0], rows[2]], [dict(rows[0], a=2), *rows[1:]], [dict(rows[0], more=1), *rows[1:]],
-                    [{**rows[0], "a": None}, *rows[1:]], [rows[0], rows[0], rows[1]]):
+        for new in (rows[1:], [], [rows[1], rows[0], rows[2]], [dict(rows[0], more=1), *rows[1:]], [{names[0]: rows[0][names[0]]}, *rows[1:]],
+                    [rows[0], rows[0], rows[1]], [*rows[:2], dict(rows[2], more=1)], [*rows[:2], {names[0]: rows[2][names[0]]}],
+                    *([*rows[:2], dict(rows[2], **{key: "x"})] for key in rows[2])):
             assert left(rows[:2], new), (place, new)
     if group == life.SERVER + "/pretrained":
         assert life.without_new_rows(group, dict(items=[]), dict(items=[dict(recipe="unknown")]))[1] == 0
@@ -1526,7 +1546,7 @@ def order(kind, place):
     if kind == "a summary that counts each record once":
         covered = [["c", "a", "재검"], *([] if place else [["c", "a", "합격"]])]
         told = dict(change="c", ended=1, standing=0 if place else 1)
-        now = queue(last=2, waiting=[[2, "passes_changed", 0, None]], covered=covered, summaries=[told])
+        now = queue(last=2, waiting=[[2, "passes_changed", 0, None]], covered=covered, summaries=[told], **filed(n2=dict(told, type="passes_changed")))
         return {one for one in life.notices_follow(with_first(PASS_), now, []) if "lost" in one}
     # a pass of the model alone, that the published server sent before this release opened the ledger
     event = dict(PASS_, delivery="1", arrivedAt=datetime(2026, 12, 30, 1 if place else 3, tzinfo=timezone.utc).timestamp())
@@ -1573,14 +1593,17 @@ def test_each_queue_is_read_at_its_own_moment(tmp_path, monkeypatch):
 # ---------- what the fourth hosted life showed (section 13)
 
 def said(revision, decision, event="decision"):
-    return dict(pid=1, revision=revision, event=event, previous=None, decision=decision, actor="admin", at=f"2026-12-30T01:00:0{revision}+00:00")
+    return dict(pid=1, revision=revision, event=event, previous="OK" if event == "undo" else None, decision=decision, actor="admin", at=f"2026-12-30T01:00:0{revision}+00:00")
+
+
+BEGAN = datetime(2026, 12, 30, 1, tzinfo=timezone.utc).timestamp()
 
 
 def recorded(*history, **values):
     """A record of the published version: a photo that waited for a person at first."""
     last = history[-1]["decision"] if history else None
     return dict(decisionId="r-1", rowId=1, name="part-0.png", photoHash="1", source="run", modelVerdict="REVIEW", initialVerdict="재검", humanVerdict=last,
-                verdict={"OK": "합격", "NG": "불합격", None: "재검"}[last], reasons=["HUMAN" if last else "low_confidence"], overrideHistory=[*history]) | values
+                verdict={"OK": "합격", "NG": "불합격", None: "재검"}[last], reasons=["operator_decision" if last else "low_confidence"], overrideHistory=[*history]) | values
 
 
 @pytest.fixture
@@ -1591,9 +1614,13 @@ def beside(tmp_path, monkeypatch):
     monkeypatch.setattr(life, "root", tmp_path, raising=False)
     monkeypatch.setattr(life, "step", "compare", raising=False)
 
+    # The published server ran from the beginning on. Each notice arrives half a second after the last decision that it names.
+    (tmp_path / "acts").write_text("".join(json.dumps(dict(act="serving", release=life.PUBLISHED, phase=phase, at=1.)) + "\n" for phase in ("start", "end")))
+
     def read(record, *events):
         monkeypatch.setattr(life, "published", lambda path: dict(items=[record]))
-        return life.against_the_record("p", [dict(event, delivery=str(number), project="p", arrivedAt=1.) for number, event in enumerate(events, 1)])
+        return life.against_the_record("p", [dict(event, delivery=str(number), project="p", arrivedAt=BEGAN + .5 + len(event["overrideHistory"]))
+                                             for number, event in enumerate(events, 1)])
     return read
 
 
@@ -1607,7 +1634,7 @@ def test_a_notice_is_held_against_the_record_as_it_stood(beside):
     for record, event in ((passed, dict(waits, verdict="합격")), (refused, dict(refused, verdict="합격")), (recorded(ok, undone), dict(recorded(ok, undone), verdict="합격")),
                           (recorded(ng, undone), dict(refused, verdict="합격"))):
         found, = beside(record, event)
-        assert found.startswith("one arrived as a pass for a photo that the published record does not pass"), (record, event)
+        assert "as a pass" in found or "that nobody made" in found, (record, event, found)
     for change in (dict(photoHash="2"), dict(modelVerdict="OK"), dict(verdict="불합격"), dict(humanVerdict="NG"), dict(overrideHistory=[said(1, "NG")])):
         assert beside(passed, dict(waits, **change)), change
 
@@ -1675,9 +1702,364 @@ def test_the_receiver_is_told_that_a_pass_was_taken_back(tmp_path, monkeypatch, 
     errors = []
     (tmp_path / "url").write_text("registered")
     (tmp_path / "copy").write_text(json.dumps([R, "x"]))
-    sent = [dict(decisionId="r-1", verdict=verdict, humanVerdict=human, delivery=str(number), noticeRevision=revision,
-                 reasons=["changed_evidence", "conflicting_decisions"]) for verdict, human, number, revision in notices]
+    (tmp_path / "rejected").write_text(json.dumps([P + "/inspections/new", 1, "part-0.png"]))
+    os.utime(tmp_path / "rejected", (5.5, 5.5))
+    history = {None: [], "OK": [said(1, "OK")], "NG": [said(1, "OK"), said(2, "NG")]}
+    sent = [dict(decisionId="r-1", verdict=verdict, humanVerdict=human, delivery=str(number), noticeRevision=revision, arrivedAt=float(revision),
+                 overrideHistory=history[human] if human else [said(1, "OK"), said(2, None, "undo")], reasons=["changed_evidence", "conflicting_decisions"])
+            for verdict, human, number, revision in [("재검", "first", 1, 0), *notices] if human != "first"]
+    sent.insert(0, dict(decisionId="r-1", verdict="재검", humanVerdict=None, delivery="1", arrivedAt=1., overrideHistory=[], reasons=["low_confidence"]))
     for name, value in dict(root=tmp_path, step="continue", fail=errors.append, notices=lambda: sent, time=SimpleNamespace(sleep=lambda seconds: None)).items():
         monkeypatch.setattr(life, name, value, raising=False)
     life.taken_back_told(P)
     assert (errors == []) is right, errors
+
+
+# ---------- the sixth round (section 14): one case for each rule, with the neighbours of the record that showed it
+
+class Journal:
+    """A small journey with the marks of its acts and the order of the listener. Second n is place n of the listener."""
+
+    def __init__(self, root, monkeypatch, *, marked=True):
+        self.root, self.events, self.records, self.errors = root, [], [], []
+        (root / "before").mkdir()
+        (root / "before/urls").write_text("[]")
+        (root / "base").write_text(P)
+        (root / "url").write_text("registered")
+        (root / "copy").write_text(json.dumps([R, "copy"]))
+        for name, value in dict(root=root, step="continue", fail=self.errors.append, notices=lambda: self.events, result=lambda fact: None,
+                                published=lambda path: dict(items=self.records), time=SimpleNamespace(sleep=lambda seconds: None)).items():
+            monkeypatch.setattr(life, name, value, raising=False)
+        if marked:
+            self.act("serving", 0, 0, release=life.PUBLISHED)
+
+    def act(self, name, start, end, opened=None, **facts):
+        with (self.root / "acts").open("a") as stream:
+            for phase, second in (("start", start), ("end", end)):
+                stream.write(json.dumps(dict(act=name, phase=phase, at=BEGAN + second, place=second, opened=phase == "end" and opened or None, **facts)) + "\n")
+
+    def arrives(self, second, record, **values):
+        event = dict(record, delivery=str(second + 1), arrivedAt=BEGAN + second, place=second) | values
+        self.events.append(event)
+        return event
+
+    def story(self):
+        """Reviewed at 1, passed by a person at 2, told at 3; the update from 10 to 12; the same picture rejected at 20, told at 22."""
+        ok = dict(said(1, "OK"), at=at_second(2))
+        self.first, self.passed = recorded(), recorded(ok)
+        self.taken = recorded(ok, dict(said(2, None, "undo"), at=at_second(20)), reasons=["changed_evidence", "conflicting_decisions"])
+        self.records.append(self.passed)
+        self.act("decide", 2, 3, decision="r-1", verdict="OK")
+        self.act("serving", 10, 12, release=life.RELEASED, opened=at_second(11))
+        (self.root / "rejected").write_text(json.dumps([P + "/inspections/new", 1, "part-0.png"]))
+        self.act("decide", 20, 21, decision="new-1", verdict="NG")
+        self.arrives(1, self.first)
+        self.arrives(3, self.passed)
+        self.arrives(22, life.named_body(self.taken), noticeRevision=9)
+        return self
+
+    def found(self):
+        (self.root / "reported").unlink(missing_ok=True)
+        return life.against_the_record("p", self.events)
+
+
+def at_second(second):
+    return datetime.fromtimestamp(BEGAN + second, timezone.utc).isoformat()
+
+
+@pytest.fixture
+def journal(tmp_path, monkeypatch):
+    return Journal(tmp_path, monkeypatch)
+
+
+def test_rule_1_a_verdict_is_placed_by_the_listener_and_by_no_word_of_the_notice(journal):
+    story = journal.story()
+    assert story.found() == set()
+    # The same pass at every place: only while the approval stood. Its own words and its own times say nothing.
+    for second, right in ((1, False), (2, True), (3, True), (9, True), (13, True), (20, True), (21, False), (23, False), (40, False)):
+        for words in ({}, dict(time=at_second(3)), dict(noticeRevision=99)):
+            by = life.named_body(story.passed) if second > 11 else story.passed
+            journal.events[1] = dict(by, delivery="2", place=second, arrivedAt=BEGAN + 3, **(words if second > 11 or "time" not in words else {}))
+            if "noticeRevision" in words and second < 11:
+                continue
+            assert (story.found() == set()) is right or words.get("time") and "time" not in story.passed, (second, words, story.found())
+    journal.events[1] = dict(story.passed, delivery="2")   # no place and no time: it is not excused
+    assert story.found()
+
+
+def test_rule_1_a_new_approval_opens_the_way_again(journal):
+    story = journal.story()
+    again = recorded(*story.taken["overrideHistory"], dict(said(3, "OK"), at=at_second(30)))
+    (journal.root / "inspected").write_text(json.dumps([again]))
+    event = journal.arrives(31, life.named_body(again), noticeRevision=10)
+    assert story.found()   # nobody approved it again
+    (journal.root / "acts").write_text("")
+    journal.act("serving", 0, 0, release=life.PUBLISHED)
+    journal.act("serving", 10, 12, release=life.RELEASED, opened=at_second(11))
+    for second, verdict in ((2, "OK"), (20, None), (30, "OK")):
+        journal.act("decide", second, second + 1, decision="r-1", verdict=verdict)
+    assert story.found() == set()
+    event.update(place=29)
+    assert story.found()
+
+
+def test_rule_1_the_listener_gives_the_order(journal, monkeypatch):
+    story = journal.story()
+    for number, event in enumerate(journal.events):
+        event["place"] = number
+    assert not [one for one in life.the_order_holds(journal.events, True)]
+    for change in (lambda events: events.pop(0), lambda events: events.reverse(), lambda events: events[1].pop("place"), lambda events: events[1].update(place=True)):
+        events = deepcopy(journal.events)
+        change(events)
+        assert [*life.the_order_holds(events, True)] == ["the listener lost the order of arrival"]
+    assert not [*life.the_order_holds(journal.events, False)]
+    for history in ([], [dict(said(1, "NG"), at=at_second(2))], [dict(said(1, "OK"), at=at_second(9))]):   # another act, or another time
+        monkeypatch.setattr(life, "published", lambda path, history=history: dict(items=[dict(story.passed, overrideHistory=history)]))
+        assert [*life.the_order_holds(journal.events, False)] == ["the record of photo 1 does not have the decisions of the journey"]
+
+
+def test_rule_1_the_listener_counts_what_arrives(tmp_path, monkeypatch):
+    """The program itself, without its certificate: the place goes on after a start, and a sender cannot name one."""
+    import http.client
+    import threading
+    servers = []
+
+    class Plain(life.HTTPServer):
+        def __init__(self, address, handler):
+            super().__init__(("127.0.0.1", 0), handler)
+            servers.append(self)
+    monkeypatch.setattr(life, "HTTPServer", Plain)
+    monkeypatch.setattr(life.ssl, "SSLContext", lambda kind: SimpleNamespace(load_cert_chain=lambda *files: None, wrap_socket=lambda plain, server_side: plain))
+    for start in (0, 2):
+        thread = threading.Thread(target=life.listen, args=(tmp_path, "127.0.0.1"), daemon=True)
+        thread.start()
+        while len(servers) <= start // 2:
+            time.sleep(.01)
+        for number in (start, start + 1):
+            body = json.dumps(dict(place=70, arrivedAt=1., delivery="9")).encode()
+            link = http.client.HTTPConnection("127.0.0.1", servers[-1].server_port, timeout=10)
+            link.request("POST", "/", body, {"X-Modu-Delivery-Id": str(number)})
+            assert link.getresponse().status == 204
+            link.close()
+        servers[-1].shutdown()
+        thread.join(10)
+        servers[-1].server_close()
+    received = [json.loads(line) for line in (tmp_path / "received").read_text().splitlines()]
+    assert [(one["place"], one["delivery"]) for one in received] == [(n, str(n)) for n in range(4)] and all(one["arrivedAt"] > 1 for one in received)
+
+
+def test_rule_2_a_receipt_has_a_proven_sender(journal):
+    journal.act("serving", 10, 14, release=life.RELEASED, opened=at_second(12))
+    journal.act("serving", 20, 24, release=life.PUBLISHED)
+    journal.act("serving", 30, 34, release=life.RELEASED, opened=at_second(32))
+    journal.act("serving", 40, 42, release=life.NOBODY)
+    journal.act("serving", 50, 52, release=life.RELEASED)
+    returned = dict(attempts=[[22, at_second(22), 1, 204, None, "drift_alert"]])
+    old, new = life.PUBLISHED, life.RELEASED
+    for second, due in ((5, old), (10, old), (11, old), (13, new), (15, new), (19, new), (22, None), (25, old), (31, old), (33, new), (35, new), (41, new), (45, None), (51, new), (60, new)):
+        assert life.sender(dict(place=second, arrivedAt=BEGAN + second, delivery="22")) == due, second
+    assert life.sender(dict(place=22, arrivedAt=BEGAN + 22, delivery="22"), returned) == old   # the ledger of the server that came back has it
+    assert life.sender(dict(place=22, arrivedAt=BEGAN + 22, delivery="23"), returned) is None
+    assert life.sender(dict(arrivedAt="soon")) is None
+
+
+def test_rule_2_nothing_is_excused_by_an_unknown_sender(monkeypatch):
+    monkeypatch.setattr(life, "root", None, raising=False)
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    gate = dict(type="field_gate_opened", gate=dict(reviewAllNormal=False, verified=True), message="이전 기준")
+    cases = ((PASS_, PASS_, (True, False, False)), (gate, gate, (True, False, False)), (gate, life.as_it_leaves(gate), (False, True, False)),
+             (text(overrideHistory=[said(1, "NG")]), text(overrideHistory=[said(1, "NG")]), (True, False, False)),
+             (REJECT, REJECT, (True, True, True)))
+    for kept, sent, due in cases:
+        made = [[*attempt()[:-1], kept.get("type", "decision")]]
+        for opened, right in zip(("2026-12-30T02:00:00+00:00", "2026-12-30T00:30:00+00:00", None), due):
+            now = queue(waiting=[], attempts=made, opened=opened, **filed(n1=kept))
+            assert (life.receipts_match(with_first(kept), now, [dict(sent, delivery="1", arrivedAt=BEGAN)], 0) == set()) is right, (sent, opened)
+
+
+def test_rule_3_everything_inspected_is_held_against_a_list(journal, monkeypatch):
+    story = journal.story()
+    refused = recorded(dict(said(1, "NG"), at=at_second(20)), decisionId="new-1", runId="new")
+    waits = recorded(decisionId="new-2", runId="new", rowId=2, name="part-1.png")
+    since = [story.taken, refused, waits]
+    told = [journal.arrives(second, life.named_body(row), noticeRevision=second) for second, row in ((18, dict(refused, **{
+        key: recorded()[key] for key in ("verdict", "humanVerdict", "reasons", "overrideHistory")})), (19, waits), (23, refused))]
+    journal.events.sort(key=lambda event: event["place"])
+    monkeypatch.setattr(life, "notices_in", lambda source: queue(waiting=[]))
+    monkeypatch.setattr(life, "get", lambda path: dict(items=since) if path.endswith("/decisions") else dict(items=[dict(id=1), dict(id=2)]))
+    monkeypatch.setattr(life, "journeyed", lambda: "p")
+    monkeypatch.setenv("MV_DATA", str(journal.root))
+    events = deepcopy(journal.events)
+
+    def left(change=lambda: None, step="continue"):
+        journal.errors.clear()
+        journal.events[:] = deepcopy(events)
+        (journal.root / "reported").unlink(missing_ok=True)
+        monkeypatch.setattr(life, "step", step)
+        change()
+        life.reconcile(P)
+        return [*journal.errors]
+
+    assert left() == []
+    for step in ("continue", "return"):   # one photo, another, one that is in no list, the last word missing, a later one that says less
+        for change in (lambda: journal.events[-1].update(verdict="합격"), lambda: journal.events[3].update(verdict="합격"), lambda: journal.events[3].update(photoHash="2"),
+                       lambda: journal.events.append(dict(told[1], decisionId="new-9", place=30)), lambda: journal.events.pop(-1), lambda: journal.events.pop(3),
+                       lambda: journal.events.append(dict(journal.events[2], place=31)), lambda: since.append(dict(waits, decisionId="new-3"))):
+            assert left(change, step), step
+            del since[3:]
+
+
+def test_rule_4_a_correction_is_a_decision_that_takes_the_pass_back(journal):
+    story = journal.story()
+
+    def left(change=lambda events: None):
+        journal.errors.clear()
+        events, kept = deepcopy(journal.events), journal.events[:]
+        change(events)
+        journal.events[:] = events
+        life.taken_back_told(P)
+        journal.events[:] = kept
+        return [*journal.errors]
+
+    assert story and left() == []
+    history = journal.events[2]["overrideHistory"]
+    for change in (dict(type="field_pass_miss"), dict(type="drift_alert"), dict(verdict="불합격"), dict(humanVerdict="OK"), dict(humanVerdict="NG"), dict(reasons=["conflicting_decisions"]),
+                   dict(reasons=["changed_evidence"]), dict(reasons=[]), dict(overrideHistory=history[:1]), dict(overrideHistory=[]), dict(overrideHistory=None),
+                   dict(overrideHistory=[history[0], dict(history[1], decision="OK")]),
+                   dict(overrideHistory=[history[0], dict(history[1], previous="NG")]), dict(overrideHistory=[history[0], {key: value for key, value in history[1].items() if key != "previous"}]), dict(overrideHistory=[history[0], dict(history[1], event="decision")]),
+                   dict(decisionId="r-2"), dict(place=19), dict(noticeRevision=None), dict(delivery="1")):
+        assert left(lambda events: events[2].update(change)), change
+    for gone in (0, 1, 2):   # the first review, the pass, the correction
+        assert left(lambda events: events.pop(gone)), gone
+    assert left(lambda events: events.insert(1, events.pop(0))) and left(lambda events: events.append(dict(events[1], place=30)))
+
+
+def test_rule_4_the_published_server_tells_every_state(journal):
+    story, idle = journal.story(), queue(waiting=[])
+    assert not [*life.every_state_told(idle, journal.events)]
+    for change in (lambda events: events.pop(0), lambda events: events.pop(1), lambda events: events.insert(0, events[1]), lambda events: events.insert(0, events.pop(1)),
+                   lambda events: events[0].update(place=30)):
+        events = deepcopy(journal.events)
+        change(events)
+        assert [*life.every_state_told(idle, events)] and story
+        assert not [*life.every_state_told(queue(), events)]   # one still waits: then nothing is said here
+
+
+def test_rule_5_no_number_comes_from_the_card_alone(monkeypatch):
+    url = "/api/v2" + M + "/routing-forecast"
+    photos = [dict(split="test", label="양품" if i % 2 else "불량") for i in range(20)]
+    matrix = dict(labels=["불량", "양품"], cells=[[10, 0], [0, 10]])
+    charts = {M + "/evaluation-charts": dict(preview=dict(normalLabels=["양품"]))}
+    for facts, brought, confusion, right in (
+            (dict(missed=0, defects=10), photos, None, True), (dict(missed=0), photos, None, True), (dict(missed=0, defects=10), [], matrix, True),
+            ({}, photos, None, False), ({}, [], None, False), (dict(missed=0), [], None, False), (dict(missed=0, defects=10), photos[:18], None, False),
+            (dict(missed=0, defects=10), [dict(one, split="val") for one in photos], None, False), (dict(missed=0, defects=10), [dict(one, label=None) for one in photos], None, False)):
+        monkeypatch.setattr(life, "published", {M + "/results": dict(split="test", evaluationFacts=facts, confusion=confusion), P + "/photos": dict(items=brought), **charts}.get)
+        assert life.usable(told_use(), {}, ({},), url) is right, (facts, len(brought), confusion)
+
+
+def test_rule_6_an_exception_is_as_narrow_as_its_cause(monkeypatch):
+    """The pair, the kind of a value, and the row that joins; the summary and the beginning of a history stand in cases of their own."""
+    estimate, restore = life.PROJECT + "/training/estimate", life.SERVER + "/disk-usage"
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    old = dict(basis=dict(samples=[1]), estimatedSeconds=12)
+    allowed = life.expected(estimate)
+    assert not [*life.beyond(estimate, old, dict(basis=None, estimatedSeconds=None), allowed)] and not [*life.beyond(estimate, old, dict(old, estimatedSeconds=13), allowed)]
+    for new in (dict(old, basis=None), dict(old, estimatedSeconds=None)):
+        assert "does" not in "".join(found := [*life.beyond(estimate, old, new, allowed)]) and any("go together" in one for one in found)
+    for step, was, new, right in (("restore-1", "2026-12-29T01:00:00Z", None, True), ("compare", "2026-12-29T01:00:00Z", None, False),
+                                  ("restore-1", "2026-12-29T01:00:00Z", "2026-12-30T01:00:00Z", True), ("restore-1", "2026-12-29T01:00:00Z", "2026-12-30", False),
+                                  ("compare", None, "2026-12-30T01:00:00Z", True), ("compare", None, "soon", False), ("compare", None, "2026-12-30T01:00:00", False), ("compare", None, 5, False)):
+        monkeypatch.setattr(life, "step", step)
+        found = [*life.beyond(restore, dict(backup=dict(finishedAt=was)), dict(backup=dict(finishedAt=new)), life.expected(restore))]
+        assert (found == []) is right, (step, was, new, found)
+    assert len({life.kind_of(one) for one in ("a", "2026-12-30", "2026-12-30T01:00:00Z", "a" * 64, 1, True, [], {}, None)}) == 9
+
+
+def test_rule_6_a_summary_speaks_of_what_was_queued_before_it():
+    summary = dict(type="passes_changed", change="c", ended=1, standing=0)
+    for covering, waiting, right in ((3, 2, True), (1, 2, False), (2, 2, False)):
+        backup = queue(last=3, waiting=[[waiting, "decision", 0, "a"]], texts=[[waiting, text(verdict="합격")]])
+        for now, proof in ((queue(last=3, waiting=[[covering, "passes_changed", 0, None]], texts=[[covering, summary]], summaries=[summary], covered=[["c", "a", "재검"]]), []),
+                           (queue(last=3, waiting=[], covered=[["c", "a", "재검"]]), [dict(summary, delivery=str(covering), arrivedAt=1.)])):
+            assert bool(life.notices_follow(backup, now, proof) & {"a waiting notice is lost", "a waiting notice changed"}) is not right, (covering, waiting)
+
+
+def test_rule_6_the_beginning_of_a_history_is_whole(journal):
+    ok, undone = (dict(said(n, decision, event), at=at_second(n)) for n, decision, event in ((1, "OK", "decision"), (2, None, "undo")))
+    record = recorded(ok, undone)
+    journal.records.append(record)
+    beginning = recorded(ok)
+    event = journal.arrives(1, beginning)
+    assert journal.found() == set()
+    for key in ("pid", "revision", "event", "decision", "actor", "at"):
+        for value in ("x", life.ABSENT):
+            changed = {one: old for one, old in ok.items() if one != key} | ({} if value is life.ABSENT else {key: value})
+            event.update(overrideHistory=[changed])
+            assert journal.found(), (key, value)
+    event.update(overrideHistory=[ok], reasons=["low_confidence"])   # a person decided, and the reason says that nobody did
+    assert journal.found()
+
+
+# ---------- the two warnings about a pass that was taken back (the fifth hosted life)
+
+def test_the_warning_of_a_correction_stands_until_the_receiver_has_it(journal, monkeypatch):
+    """Both of its places, before and after the notice, and with another text than that of the product."""
+    story, url = journal.story(), "/api/v2" + P + "/operations-status"
+    sentence, rule = life.warning("correctionWarning"), life.ADDED[life.PROJECT + "/operations-status"][".correctionWarning"]
+    monkeypatch.setattr(life, "step", "compare")
+
+    def says(records, events):
+        journal.records[:], journal.events[:] = records, events
+        return [rule(value, life.ABSENT, {}, url) for value in (None, sentence, "a sentence", "")]
+
+    first, passed_, taken = story.events
+    none, due = [True, False, False, False], [False, True, False, False]
+    assert says([story.passed], [first, passed_]) == none and says([story.first], [first]) == none
+    assert says([story.taken], [first, passed_]) == due and says([story.taken], [first, passed_, taken]) == none
+    assert says([story.taken], [first]) == none                              # it was never told of the pass
+    assert says([story.taken], [dict(passed_, type="field_pass_miss")]) == none
+    assert says([story.taken], [dict(passed_, decisionId="r-2")]) == none
+    monkeypatch.setattr(life, "step", "restore-1")                            # what was told since is not in the backup
+    assert says([story.passed], [first, passed_, taken]) == none and says([story.taken], [first, passed_, taken]) == due
+    assert [rule(value, life.ABSENT, {}, url.replace(P, "/projects/other")) for value in (None, sentence)] == [True, False]
+    row = {}
+    for arrived, settled, absent, there in ((False, False, False, True), (True, False, True, True), (True, True, True, False)):
+        assert (life.warned_until_told(row, settled, arrived) == {}) is absent
+        assert (life.warned_until_told(dict(correctionWarning=sentence), settled, arrived) == dict(correctionWarning=sentence)) is there
+        assert life.warned_until_told(dict(correctionWarning="a sentence"), settled, arrived) != dict(correctionWarning="a sentence")
+
+
+@pytest.mark.parametrize("folder, photo, due", [
+    ("합격", 2, True), ("합격", 1, False), ("재검", 2, False), ("불합격", 2, False), (None, 2, False)])
+def test_the_warning_of_a_copy_stands_while_the_file_lies_in_the_pass_folder(journal, monkeypatch, folder, photo, due):
+    rows = [dict(id=1, name="a.png", decision="OK", verdict="REVIEW", needsReview=False), dict(id=2, name="b.png", decision=None, verdict="REVIEW", needsReview=True)]
+    monkeypatch.setattr(life, "published", lambda path: dict(items=rows))
+    if folder:
+        file = journal.root / "line/out/copy" / folder / f"{photo}-{rows[photo - 1]['name']}"
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b"x")
+    rule, url = life.ADDED[life.PROJECT + "/operations-status"][".passCopyWarning"], "/api/v2" + P + "/operations-status"
+    assert [rule(value, life.ABSENT, {}, url) for value in (None, life.warning("passCopyWarning"), "a sentence")] == [not due, due, False]
+
+
+@pytest.mark.parametrize("key", ["correctionWarning", "passCopyWarning"])
+def test_no_warning_stays_when_the_receiver_has_every_correction(monkeypatch, key):
+    clean = {P + "/operations-status": dict(correctionWarning=None, passCopyWarning=None), R: {}, R + "/photos": dict(items=[{}, {}])}
+    monkeypatch.setattr(life, "get", lambda path: clean[path])
+    assert not [*life.no_warning_left(P, [R])]
+    for path, one in [(path, answer) for path, answer in clean.items() if "items" not in answer] + [("photos", clean[R + "/photos"]["items"][1])]:
+        one[key] = life.warning(key)
+        found = [*life.no_warning_left(P, [R])]
+        one.pop(key)
+        assert len(found) == 1 and key in found[0], path
+
+
+def test_a_backup_is_told_by_each_release_with_its_own_fields(monkeypatch):
+    row = new_rows(monkeypatch, life.SERVER + "/backups", ("history",))[0]
+    earlier_form = {key: value for key, value in row.items() if key not in life.LATER_BACKUP}
+    for step, whole, short in (("compare", True, False), ("return", False, True)):
+        monkeypatch.setattr(life, "step", step, raising=False)
+        assert [life.joins(life.SERVER + "/backups", ("history",), one, {}) for one in (row, earlier_form)] == [whole, short]
+        for key, value in dict(result="failed", durationSeconds=60., archive="../a.tar.gz", photos=0, error="x", finishedAt="soon", startedAt="2999-01-01T00:00:00+00:00").items():
+            assert not life.joins(life.SERVER + "/backups", ("history",), dict(row if whole else earlier_form, **{key: value}), {}), key

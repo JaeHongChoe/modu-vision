@@ -582,6 +582,8 @@ export const upgradeComparison = {
     capture_failed: '이전 버전의 답을 기록하지 못함',
     comparison_failed: '새 버전에서 대조를 마치지 못함',
   },
+  /** 보고서의 notices: 대조 결과와 관계없이 이 버전이 바꾸는 것. 문장은 서버가 쓴 그대로 보인다. */
+  noticesTitle: '업그레이드 뒤 달라지는 점',
   findingsTitle: '전환을 막은 항목',
   photosTitle: '판정이 바뀐 사진',
   change: {
@@ -606,6 +608,9 @@ export const upgradeComparison = {
   photos: (judged: number, photos: number) => `${ko(judged)} / ${ko(photos)}장`,
   notPassed: (n: number) =>
     n ? `당시 판정이 불합격·재검 ${ko(n)}장` : '당시 판정이 불합격·재검인 사진 없음',
+  /** held: 두 버전 모두 합격 후보여서 사람이 확인하는 사진. 이 수를 세기 전의 보고서는 모른다(null). */
+  unchanged: (n: number, held: number | null) =>
+    `판정이 같은 사진 ${ko(n)}장 · 그중 합격 후보 ${held === null ? '기록 없음' : `${ko(held)}장`}`,
   count: (n: number) => `${ko(n)}장`,
   score: (n: number, most: number) => (n ? `${ko(n)}장 · 최대 ${most.toFixed(4)}` : '없음'),
   basis: {

@@ -17,7 +17,7 @@ from PIL import Image
 
 from backend import release_gate
 from backend.engine import training_files
-from . import designation, drift_watch, field_links, field_reviews, field_tally, inspection_region, opinions, reject_samples, review_claims, store, stored_values, verdicts
+from . import designation, drift_watch, field_links, field_reviews, field_tally, inspection_region, opinions, reject_samples, review_claims, shared_cards, store, stored_values, verdicts
 from .field_reviews import sync as sync_reviews
 from .inspection_writes import prediction_write
 from .history_entries import BLANK, UNSUPPORTED_GOOD, blank, of_line, says
@@ -163,6 +163,7 @@ def _restore_direct_counts(db):
 
 # Raise the name with every change of what is counted: the stored figures are then rebuilt once more.
 RECOUNT_REASON = "stored_evidence_without_uncalibrated_credit"
+RECOUNT_REPORTED = RECOUNT_REASON + "_reported"
 
 
 def removed_credits(db):
@@ -202,7 +203,12 @@ def _recount_stored_evidence(db):
                 configs = {key: json.loads(raw) for key, raw in db.execute("select key,config from mes.field_policy")
                            if key in keys}
                 before = {key: not held_on_evidence(permission(config, read(db, key))) for key, config in configs.items()}
-                recount_withdrawals(db, {key: configs.get(key) for key in keys})
+                # Even when startup batches later changes, this receipt needs the new count in this savepoint.
+                token = _together.set(False)
+                try:
+                    recount_withdrawals(db, {key: configs.get(key) for key in keys})
+                finally:
+                    _together.reset(token)
                 closed = sum(opened and held_on_evidence(permission(configs[key], read(db, key)))
                              for key, opened in before.items())
                 db.execute("insert into mes.field_recounts values(?,?,?,?)", (time.time(), len(keys), closed, RECOUNT_REASON))
@@ -345,6 +351,8 @@ def stop_reason(records, target, at):
         since = source.get("pendingSince")
         if deadline is not None and (at >= deadline or (since is not None and since > at + CLOCK_SLACK)):
             return "overdue_audit"
+        if deadline is not None:
+            shared_cards.until(deadline)   # a page that is kept says no longer than this that the sample is in time
         if not source.get("observedPassMiss"):
             continue
         misses = source["missed"]
@@ -1496,9 +1504,24 @@ def change_target(project, state):
             where json_extract(body,'$.fieldAssignment.automaticPass')=1 order by at,id""")]
 
 
+def _counting_rows(db, key):
+    """Report work within one large rule, including old ledgers that do not yet keep per-unit receipts."""
+    progress = _recount_progress.get()
+    if not progress:
+        yield from _records(db, key)
+        return
+    total = db.execute("""select count(*) from mes.decisions indexed by field_records
+        where json_extract(body,'$.fieldAssignment.key') is not null
+        and json_extract(body,'$.fieldAssignment.key')=?""", (key,)).fetchone()[0]
+    for done, row in enumerate(_records(db, key), 1):
+        yield row
+        if done % field_tally.PROGRESS_EVERY == 0:
+            progress(done, max(done, total))  # damaged assignments can also belong to this rule
+
+
 def _recount(db, key, since):
     """The count of a rule from all its records: what the count is (``summarize``)."""
-    return _totals(list(_records(db, key)), since)
+    return _totals(list(_counting_rows(db, key)), since)
 
 
 def _totals(rows, since):
@@ -1512,9 +1535,9 @@ def _count_again(db, key, since):
     """The same, and its parts are kept from here on (``field_tally``), unless they say something else."""
     from . import evidence_check
     if evidence_check.large(db):
-        rows = ((row, word(row)) for row in _records(db, key))
-        return field_tally.build(db, key, since, rows, stream=True)
-    rows = list(_records(db, key))
+        rows = ((row, word(row)) for row in _counting_rows(db, key))
+        return field_tally.build(db, key, since, rows, stream=True, progress=_recount_progress.get())
+    rows = list(_counting_rows(db, key))
     totals = _totals(rows, since)
     if field_tally.build(db, key, since, [(row, word(row)) for row in rows]) != totals:
         logging.getLogger(__name__).error("The parts of the count of a rule do not give its count: it is counted anew each time")
@@ -1552,15 +1575,18 @@ def _count_one(db, key, since, identifier, reads=True, *, totals=True):
 # Set while a start (or a restore) writes many records: they are counted once at its end (``finish``), and what each of
 # them changed is kept in ``mes.field_behind`` with the record.
 _together: ContextVar[bool] = ContextVar("field_evidence_together", default=False)
+_recount_progress = ContextVar("field_evidence_progress", default=None)
 
 
 @contextmanager
-def together():
-    """Count no rule until ``finish``."""
+def together(*, progress=None):
+    """Batch changes until ``finish``, except for the upgrade recount and its receipt."""
     token = _together.set(True)
+    report = _recount_progress.set(progress)
     try:
         yield
     finally:
+        _recount_progress.reset(report)
         _together.reset(token)
 
 
@@ -1604,10 +1630,13 @@ def recount_withdrawals(db, affected):
         for key, fallback in affected.items():
             _behind(db, key, ((fallback or {}).get("onlyRecord") or ("",))[0])
         return
-    for key, fallback in affected.items():
+    progress = _recount_progress.get()
+    for index, (key, fallback) in enumerate(affected.items(), 1):
         one = (fallback or {}).get("onlyRecord")
         since = _since(db, key, fallback)
         _keep(db, key, _count_one(db, key, since, *one) if one else _after_change(db, key, since))
+        if progress:
+            progress(index, len(affected))
     _policies(db, {json.loads(key)[0] for key in affected})
 
 

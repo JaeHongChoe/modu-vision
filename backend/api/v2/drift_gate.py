@@ -25,9 +25,10 @@ import time
 import uuid
 from contextlib import closing, contextmanager
 
-from . import record_wait
+from . import record_wait, shared_cards
 
 logger = logging.getLogger(__name__)
+_spoken = {}   # store -> (number of its last look, until when that look speaks): see ``refresh``
 
 FILE = "drift-watch.sqlite"
 RUN = uuid.uuid4().hex   # this run of the service: times below are its monotonic clock and mean nothing to another run
@@ -99,6 +100,11 @@ def read(directory, db=None):
     look, lost = (next((dict(zip(COLUMNS[table], row)) for row in _rows(db, table)), None) for table in ("look", "lost"))
     if look and not (type(look["number"]) is int and type(look["at"]) in (int, float) and type(look["seq"]) is int):
         raise sqlite3.DatabaseError("The last look is not one of the watch")
+    if look and look["run"] == RUN and not look["failed"]:
+        shared_cards.watched()
+        number, at = _spoken.get(str(directory), (None, 0.))
+        if number == look["number"]:
+            look["at"] = max(look["at"], at)
     try:
         found = {model: dict(_change(body), number=number, basis=basis) for model, number, basis, body in _rows(db, "found")}
     except (TypeError, ValueError) as exc:
@@ -137,11 +143,13 @@ def finish(directory, look, model, begun, *, ledger, basis, confirmed, at, full=
                        ((model, key, basis, at) for key in confirmed))
 
 
-def refresh(directory, begun):
-    """Nothing was recorded since the last look, which stands: it speaks for this moment too. Written only every few
-    seconds, so an idle project costs next to nothing."""
-    with _write(directory) as db:
-        db.execute("update look set at=? where failed=0 and run=? and at<?", (begun, RUN, begun))
+def refresh(directory, begun, number):
+    """Nothing was recorded since the look with this number, which stands: it speaks for this moment too. That is kept in
+    the memory of this run of the service, the only one for which the time of a look means anything (``RUN``), so an idle
+    project costs no write. It belongs to this one look: a later one, one that failed, or a store that was lost, exchanged or
+    restored has another number or none, and nothing is lent to it."""
+    kept, at = _spoken.get(str(directory), (None, 0.))
+    _spoken[str(directory)] = number, max(begun, at) if kept == number else begun
 
 
 def fail(directory, look, model):

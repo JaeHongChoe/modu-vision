@@ -75,7 +75,7 @@ import {
   ApiError,
   keys,
   REREAD_LIMIT_MS,
-  useReloadEditedPhoto as reloadHook,
+  useReloadInTime as reloadHook,
   type Annotation,
   type Box,
   type DetectionDataset,
@@ -163,7 +163,7 @@ function open() {
       stripDirection: true,
       say: () => {},
     });
-    reload = reloadHook('p');
+    reload = reloadHook('p', edits.readLate);
     for (const run of h.effects.splice(0)) run();
   };
   let asked = false;
@@ -335,6 +335,25 @@ describe('저장의 답을 잃은 뒤의 읽기', () => {
     await page.reload();
     savedOnce(page);
     expect(page.server.puts).toEqual(['a0', 'a0']);
+  });
+
+  it('다시 불러오기도 답이 없으면 같은 시간에 끝나 다시 누를 수 있고, 문장은 남으며, 늦은 답이 저장을 보인다', async () => {
+    const page = await refusedUnread();
+    const failed = page.status();
+    let ended = false;
+    const again = page.reload().catch(() => (ended = true));
+    await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
+    expect(ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await again;
+    expect(ended).toBe(true);
+    expect(page.status()).toEqual(failed);
+    unsaved(page);
+
+    // 앞의 두 읽기는 끝내 답이 없다. 단추가 시작한 읽기만 늦게 답한다.
+    page.server.held.at(-1)!();
+    await soon();
+    savedOnce(page);
   });
 
   it.each(['늦은 답', '다시 불러오기'])(

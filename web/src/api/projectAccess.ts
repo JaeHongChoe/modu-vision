@@ -132,9 +132,9 @@ export function forgetVerdicts(cache: QueryClient, id: string) {
   });
 }
 
-type WorkList = Pick<ReviewQueueView, 'modelStops'> & { items: QueueItem[] };
+type WorkList = Pick<ReviewQueueView, 'modelStops' | 'modelWarnings'> & { items: QueueItem[] };
 
-export type TodayReview = Pick<ReviewQueueView, 'modelStops'> & {
+export type TodayReview = Pick<ReviewQueueView, 'modelStops' | 'modelWarnings'> & {
   groups: Record<string, QueueItem[]>;
   unavailable: NonNullable<ReviewQueueView['unavailable']>;
   /** 지금 읽을 수 없어 목록과 건수에 넣지 못한 검사와 사진 */
@@ -389,6 +389,7 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
         groups: { ...result.otherProjects, [first]: result.items },
         unavailable: result.unavailable ?? {},
         modelStops: result.modelStops,
+        modelWarnings: result.modelWarnings,
         leftOut: result.leftOut ?? {},
       };
     },

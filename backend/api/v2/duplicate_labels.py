@@ -150,20 +150,27 @@ def _keep_pixels(project, state, found):
     return len(rows), tied
 
 
+def _recorded(project, pid, digest):
+    """The row of this photo, or None when it is gone or has another content. Under the project's lock the file lies where the
+    row says: a move holds that lock until the catalogue has the new place."""
+    from . import photo_pages
+    with photo_pages.connection(project) as db:
+        row = db.execute("SELECT body FROM photos WHERE id=?", (pid,)).fetchone()
+    photo = json.loads(row[0]) if row else {}
+    return photo if photo.get("sha256") == digest else None
+
+
 def _content(project, pid, digest, path):
     """The bytes of this photo, or None when its file is not the recorded one. A new label moves the file, and the name is
-    free for another photo then. The move holds the project's lock until the catalogue has the new place, so under the lock
-    the place and the file belong together, however often the photo was moved."""
-    from . import model_manifests, photo_pages, store
+    free for another photo then, so the place is read again under the lock, however often the photo was moved."""
+    from . import model_manifests, store
     try:
         if model_manifests.digest_bytes(data := path.read_bytes()) == digest:
             return data
     except FileNotFoundError:
         pass
     with store.project_lock(project):
-        with photo_pages.connection(project) as db:
-            row = db.execute("SELECT body FROM photos WHERE id=?", (pid,)).fetchone()
-        if row is None or (photo := json.loads(row[0])).get("sha256") != digest:
+        if (photo := _recorded(project, pid, digest)) is None:
             return None
         data = store.photo_path(project, photo).read_bytes()
     return data if model_manifests.digest_bytes(data) == digest else None
@@ -203,7 +210,7 @@ def fill_pixel_hashes(project, stop=None):
             if photo.get("sha256") and not photo.get("pixelSha256") and photo.get("file")]
     # Photos hashed before the upright rule. The marker is set only when every one of them could be answered.
     checked = (state.get(UPRIGHT) or {}).get("checked", False)
-    stored = {} if checked else {photo["sha256"]: (pid, store.photo_path(project, photo)) for pid, photo in state["photos"].items()
+    stored = {} if checked else {photo["sha256"]: pid for pid, photo in state["photos"].items()
                                  if photo.get("sha256") and photo.get("pixelSha256") and photo.get("file")}
     filled, unsettled = 0, (state.get(UPRIGHT) or {}).get("unsettled", False)
 
@@ -264,7 +271,8 @@ def fill_pixel_hashes(project, stop=None):
 
 def _upright_hashes(project, stored, stop):
     """Read the header of each photo once and decode only those that carry an orientation. ``({file: pixels}, every one of
-    them could be answered)``."""
+    them could be answered)``. The header is read under the project's lock: outside it another photo can have the name by now,
+    and its "not turned" would answer for this one."""
     from PIL import Image
 
     from . import store
@@ -272,17 +280,17 @@ def _upright_hashes(project, stored, stop):
 
     known = (store.metadata(project)[0].get(UPRIGHT) or {}).get("hashes") or {}
     found, complete = {}, True
-    for digest, (pid, path) in stored.items():
+    for digest, pid in stored.items():
         if stop is not None and stop.is_set():
             complete = False
             break
         if digest in known:
             continue
         try:
-            try:
-                look = turned(path)
-            except FileNotFoundError:   # moved since the list was read
-                look = True
+            with store.project_lock(project):
+                if (photo := _recorded(project, pid, digest)) is None:
+                    raise ValueError("the photo is not there any more")
+                look = turned(path := store.photo_path(project, photo))
             if look:
                 if (data := _content(project, pid, digest, path)) is None:
                     raise ValueError("the file is not the recorded one")

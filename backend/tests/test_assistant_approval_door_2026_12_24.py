@@ -314,13 +314,13 @@ def test_every_setting_of_the_table_has_a_row():
     assert {row[1] for row in DIRECTIONS} == EASIER.keys()
 
 
-@pytest.mark.parametrize(("tool", "key", "now", "easier", "stricter", "screen"), DIRECTIONS)
-@pytest.mark.parametrize("nested", [False, True])
+# Only the field settings travel inside another tool, so only they have a second case. ``easier`` is named by its row.
+@pytest.mark.parametrize(("nested", "tool", "key", "now", "easier", "stricter", "screen"), [
+    pytest.param(nested, *row, id=f"{nested}-{row[0]}-{row[1]}-{row[2]}-easier{at}-{row[4]}-{row[5]}")
+    for nested in (False, True) for at, row in enumerate(DIRECTIONS) if not nested or row[0] == "field_settings"])
 def test_a_card_moves_a_setting_only_to_where_a_pass_is_harder(  # noqa: F811
         session, tool, key, now, easier, stricter, screen, nested):
     """AD-14. ``nested``: the same setting inside the change of the targets (``patch_project.fieldSettings``)."""
-    if nested and tool != "field_settings":
-        pytest.skip("only the field settings travel inside another tool")
     _, client = session
     base = f"{API}/" + (pid := client.post(API, json=dict(name="설정 방향")).json()["id"])
     path = {"patch_project": "", "review_settings": "/review/settings", "field_settings": "/review/field-settings",

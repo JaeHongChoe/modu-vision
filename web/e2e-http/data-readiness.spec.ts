@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { partImage, writeFolder } from './images';
-import { waitForMarks } from './label-photos';
+import { waitForMarks, waitForSeen } from './label-photos';
 import { expect, test } from '@playwright/test';
 import { openFind } from '../e2e/label-page';
 import { api, confirmScratchStart, detectionImage, seedDetection, upload } from './site-helpers';
@@ -235,6 +235,7 @@ test('사진을 확인하고 돌아오면 새 장수와 학습 조건이 도착�
   await expect(page.getByRole('button', { name: '불량 없음', exact: true })).toBeEnabled();
   await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
   await waitForMarks(page); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+  await waitForSeen(page);
   await page.keyboard.press('Shift+N');
   await expect(page.getByText(/확인한 사진 17장/).first()).toBeVisible();
   const estimate = '**/training/estimate?*';
