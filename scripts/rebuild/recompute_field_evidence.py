@@ -8,7 +8,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from backend.api.v2 import decision_records, field_evidence, field_reviews
+from backend.api.v2 import decision_records, drift_watch, field_evidence, field_reviews
 
 
 def main():
@@ -40,7 +40,7 @@ def main():
             elif rows and rows[-1]["fieldAssignment"]["config"].get("version") == 2:
                 config, at, gate = rows[-1]["fieldAssignment"]["config"], time.time(), None
                 if state is not None:
-                    config = field_evidence.current_controls(config, state)
+                    config = field_evidence.current_controls(config, state, stream=drift_watch.ANY_INPUT)
             else:
                 config = None
             stored = field_evidence.read(db, key)
@@ -56,7 +56,9 @@ def main():
             if config is None:
                 continue
             recomputed = field_evidence.permission(config, dict(expected, _otherStops=other_stops), at=at)
-            if recomputed != gate:
+            # A gate that an earlier version stored open is held by this release for the lock alone (release_gate.py)
+            # until its next photo: that is no damage to the evidence.
+            if recomputed != gate and (gate is None or recomputed != field_evidence.hold_for_release(gate)):
                 mismatches += 1
                 if args.repair:
                     db.execute("insert or replace into mes.field_policy values(?,?,?,?)",

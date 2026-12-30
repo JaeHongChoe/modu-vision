@@ -10,6 +10,7 @@ from backend.api.v2 import (
     decision_records, designation, field_evidence, inspection, inspection_counts, model_manifests,
     original_input, photo_work, store,
 )
+from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import png, server
 from backend.tests.test_api_v2_lifecycle import routes_project
 from backend.tests.test_field_evidence import config
@@ -102,6 +103,7 @@ def test_existing_hold_restores_the_actual_human_result_and_never_replays_it(ser
         before = terminal(api, run)
         item, = api.get(run + "/photos").json()["items"]
         target = run + "/photos/1/decision"
+        look(api, run, 1)
         accepted = api.post(target, json=dict(revision=item["decisionRevision"],
                             policyRevision=before["policyRevision"], decision="OK")).json()
         assert accepted.get("decision") == "OK"

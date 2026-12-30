@@ -10,6 +10,7 @@ import {
   useExcludePhotos,
   usePurgeExcluded,
   usePendingPhotoWork,
+  usePhotoSummary,
   useRestorePhotos,
   useUndoAssignment,
   type PhotoSelection,
@@ -35,7 +36,7 @@ export interface PhotoWork {
   busy: boolean;
   progress: string | null;
   /** 고른 사진을 바로 제외하고 `되돌리기` 알림을 띄운다 */
-  exclude: (ids: string[], after?: () => void) => void;
+  exclude: (ids: string[], revisions: Record<string, number>, after?: () => void) => void;
   /** 조건에 맞는 사진 모두를 확인한 뒤 제외한다 */
   excludeMatches: (selection: PhotoSelection, count: number) => void;
   /** 맡기기 창을 연다 */
@@ -68,9 +69,14 @@ export function usePhotoWork(
     after?: () => void;
   } | null>(null);
 
+  const summary = usePhotoSummary(projectId, assigning?.selection ?? {}, !!assigning);
   if (!organize) return { work: null, dialogs: null };
 
-  const exclude = (selection: PhotoSelection, count: number, after?: () => void) => {
+  const exclude = (
+    selection: PhotoSelection & { revisions?: Record<string, number> },
+    count: number,
+    after?: () => void,
+  ) => {
     if (busy || count === 0) return;
     if ((selection.ids?.length ?? 0) > MAX_IDS) return toast(W.bulk.excludeTooMany(MAX_IDS));
     excludeM.mutate(
@@ -81,10 +87,13 @@ export function usePhotoWork(
           toast(W.bulk.excluded(r.excluded.length), {
             label: W.bulk.undo,
             run: () =>
-              restoreM.mutate(r.excluded, {
-                onSuccess: (back) => toast(W.bulk.undone(back.restored.length)),
-                onError: () => toast(W.bulk.undoFailed),
-              }),
+              restoreM.mutate(
+                { ids: r.excluded, revisions: r.revisions },
+                {
+                  onSuccess: (back) => toast(W.bulk.undone(back.restored.length)),
+                  onError: (err) => toast(errorText(err, W.bulk.undoFailed)),
+                },
+              ),
           });
         },
         onError: (err) => toast(errorText(err, W.bulk.excludeFailed)),
@@ -107,14 +116,17 @@ export function usePhotoWork(
     canAssign: manage && Boolean(list && list.length > 0),
     busy,
     progress: pending ? W.bulk.progress[pending.task](pending.count) : null,
-    exclude: (ids, after) => exclude({ ids }, ids.length, after),
+    exclude: (ids, revisions, after) => exclude({ ids, revisions }, ids.length, after),
     excludeMatches: (selection, count) => {
       if (busy) return;
       if (count > MAX_IDS) return toast(W.bulk.excludeTooMany(MAX_IDS));
       setConfirm({ selection, count });
     },
     assign: (selection, count, after) => {
-      if (!busy) setAssigning({ selection, count, after });
+      if (!busy) {
+        assignM.reset();
+        setAssigning({ selection, count, after });
+      }
     },
   };
 
@@ -135,13 +147,31 @@ export function usePhotoWork(
       {assigning && (
         <AssignDialog
           count={assigning.count}
+          notice={
+            assignM.error instanceof ApiError && assignM.error.code === 'assignment_increased'
+              ? assignM.error.message
+              : undefined
+          }
+          assignments={
+            summary.isFetching || summary.isError ? undefined : summary.data?.assignmentCounts
+          }
+          failed={summary.isError || (!!summary.data && summary.data.photos !== assigning.count)}
+          retry={() => void summary.refetch()}
           people={list ?? []}
           busy={busy}
           onClose={() => setAssigning(null)}
-          onAssign={(person, name) => {
+          onAssign={(person, name, expectedAssigned) => {
             const { selection, after, count } = assigning;
             assignM.mutate(
-              { selection, person, count },
+              {
+                selection: {
+                  ...selection,
+                  selectionRevision: summary.data?.selectionRevision ?? selection.selectionRevision,
+                },
+                person,
+                count,
+                expectedAssigned,
+              },
               {
                 onSuccess: (r) => {
                   setAssigning(null);
@@ -158,6 +188,8 @@ export function usePhotoWork(
                 },
                 onError: (err) => {
                   if (isSelectionChanged(err)) setAssigning(null);
+                  if (err instanceof ApiError && err.code === 'assignment_increased')
+                    return void summary.refetch();
                   toast(errorText(err, W.bulk.assignFailed));
                 },
               },
@@ -171,6 +203,10 @@ export function usePhotoWork(
 }
 
 function AssignDialog({
+  assignments,
+  failed,
+  retry,
+  notice,
   count,
   people,
   busy,
@@ -181,11 +217,20 @@ function AssignDialog({
   people: { value: string; name: string }[];
   busy: boolean;
   onClose: () => void;
-  onAssign: (person: string | null, name: string) => void;
+  assignments?: Record<string, number>;
+  notice?: string;
+  failed: boolean;
+  retry: () => void;
+  onAssign: (person: string | null, name: string, assigned: number) => void;
 }) {
   const id = useId();
   const [person, setPerson] = useState('');
   const NONE = '\u0000none';
+  const assigned = Object.entries(assignments ?? {}).reduce(
+    (sum, [who, n]) => sum + (who === person ? 0 : n),
+    0,
+  );
+  const disabled = busy || failed || !assignments || !person;
   const chosen = people.find((p) => p.value === person);
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
@@ -196,9 +241,9 @@ function AssignDialog({
             className="modal-in"
             onSubmit={(e) => {
               e.preventDefault();
-              if (busy) return;
-              if (person === NONE) onAssign(null, '');
-              else if (chosen) onAssign(chosen.value, chosen.name);
+              if (disabled) return;
+              if (person === NONE) onAssign(null, '', assigned);
+              else if (chosen) onAssign(chosen.value, chosen.name, assigned);
             }}
           >
             <Dialog.Title asChild>
@@ -230,12 +275,30 @@ function AssignDialog({
                 </select>
               </label>
             )}
+            {notice && (
+              <p className="form-error" role="alert">
+                {notice}
+              </p>
+            )}
+            {failed ? (
+              <p role="alert">
+                선택한 사진과 담당자를 다시 확인하십시오.{' '}
+                <Button onClick={retry}>{common.retry}</Button>
+              </p>
+            ) : (
+              person &&
+              assignments && (
+                <p role="status">
+                  {person === NONE ? '맡은 사람이 있는 사진' : '다른 사람이 맡은 사진'} {assigned}장
+                </p>
+              )
+            )}
             {busy && <p role="status">{W.bulk.progress.assign(count)}</p>}
             <div className="modal-acts">
               <Dialog.Close asChild>
                 <Button>{common.cancel}</Button>
               </Dialog.Close>
-              <Button type="submit" variant="primary" disabled={busy || !person}>
+              <Button type="submit" variant="primary" disabled={disabled}>
                 {person === NONE ? W.bulk.assignNone : W.bulk.assignConfirm}
               </Button>
             </div>
@@ -255,10 +318,14 @@ export function ExcludedPanel({ projectId, project }: { projectId: string; proje
   const restore = useRestorePhotos(projectId);
   const purge = usePurgeExcluded(projectId);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const [confirmPurge, setConfirmPurge] = useState(false);
+  const [failure, setFailure] = useState('');
+  const [confirmPurge, setConfirmPurge] = useState<Record<string, number> | null>(null);
   const items = page.data?.pages.flatMap((p) => p.items) ?? [];
   const total = page.data?.pages[0]?.total ?? 0;
   const ids = [...picked].filter((id) => items.some((i) => i.id === id));
+  const revisions = Object.fromEntries(
+    items.filter((p) => picked.has(p.id)).map((p) => [p.id, p.revision]),
+  );
   const toggle = (id: string) =>
     setPicked((s) => {
       const next = new Set(s);
@@ -278,6 +345,11 @@ export function ExcludedPanel({ projectId, project }: { projectId: string; proje
   return (
     <div className="excluded">
       <p className="muted">{W.excluded.lead}</p>
+      {failure && (
+        <p role="alert" className="form-error">
+          {failure}
+        </p>
+      )}
       {items.length === 0 ? (
         <p role="status">{W.excluded.empty}</p>
       ) : (
@@ -349,17 +421,21 @@ export function ExcludedPanel({ projectId, project }: { projectId: string; proje
               variant="primary"
               disabled={ids.length === 0 || Boolean(pending)}
               onClick={() =>
-                restore.mutate(ids, {
-                  onSuccess: (r) => {
-                    setPicked(new Set());
-                    toast(
-                      r.labelsAdded.length
-                        ? `${W.excluded.restored(r.restored.length)} ${W.excluded.labelsAdded(r.labelsAdded)}`
-                        : W.excluded.restored(r.restored.length),
-                    );
+                restore.mutate(
+                  { ids, revisions },
+                  {
+                    onSuccess: (r) => {
+                      setFailure('');
+                      setPicked(new Set());
+                      toast(
+                        r.labelsAdded.length
+                          ? `${W.excluded.restored(r.restored.length)} ${W.excluded.labelsAdded(r.labelsAdded)}`
+                          : W.excluded.restored(r.restored.length),
+                      );
+                    },
+                    onError: (err) => setFailure(errorText(err, W.excluded.restoreFailed)),
                   },
-                  onError: (err) => toast(errorText(err, W.excluded.restoreFailed)),
-                })
+                )
               }
             >
               {W.excluded.restore}
@@ -368,7 +444,7 @@ export function ExcludedPanel({ projectId, project }: { projectId: string; proje
               <Button
                 variant="danger"
                 disabled={ids.length === 0 || Boolean(pending)}
-                onClick={() => setConfirmPurge(true)}
+                onClick={() => setConfirmPurge(revisions)}
               >
                 {W.excluded.purge}
               </Button>
@@ -377,20 +453,25 @@ export function ExcludedPanel({ projectId, project }: { projectId: string; proje
         </>
       )}
       <ConfirmDialog
-        open={confirmPurge}
-        onOpenChange={setConfirmPurge}
-        title={W.excluded.purgeTitle(ids.length)}
+        open={!!confirmPurge}
+        onOpenChange={(open) => !open && setConfirmPurge(null)}
+        title={W.excluded.purgeTitle(Object.keys(confirmPurge ?? {}).length)}
         body={W.excluded.purgeBody}
         keepLabel={common.cancel}
         confirmLabel={W.excluded.purgeConfirm}
         onConfirm={() =>
-          purge.mutate(ids, {
-            onSuccess: (r) => {
-              setPicked(new Set());
-              toast(W.excluded.purged(r.deleted.length));
+          confirmPurge &&
+          purge.mutate(
+            { ids: Object.keys(confirmPurge), revisions: confirmPurge },
+            {
+              onSuccess: (r) => {
+                setFailure('');
+                setPicked(new Set());
+                toast(W.excluded.purged(r.deleted.length));
+              },
+              onError: (err) => setFailure(errorText(err, W.excluded.purgeFailed)),
             },
-            onError: (err) => toast(errorText(err, W.excluded.purgeFailed)),
-          })
+          )
         }
       />
     </div>

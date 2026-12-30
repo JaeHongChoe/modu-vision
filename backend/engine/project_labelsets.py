@@ -40,7 +40,17 @@ def labelset_root(project_dir: Path, set_id: str) -> Path:
     return project_dir / "labelsets" / set_id / "annotations"
 
 
-def load_labelsets(project_dir: Path) -> dict[str, Any]:
+def recorded_labelset(manifest: dict[str, Any]) -> str:
+    """The label set the project file itself names as selected."""
+    parts = re.split(r"[\\/]", str(manifest.get("annotations_dir") or "").rstrip("\\/"))
+    if len(parts) > 2 and parts[-3] == "labelsets" and parts[-1] == "annotations" and _SET_ID.fullmatch(parts[-2]):
+        return parts[-2]
+    saved = manifest.get("active_labelset_id")
+    return saved if isinstance(saved, str) and _SET_ID.fullmatch(saved) else "default"
+
+
+def load_labelsets(project_dir: Path, *, create: bool = True) -> dict[str, Any]:
+    """``create=False``: only read. A missing registry is answered with the default one and not written."""
     project_dir = Path(project_dir).resolve()
     path = project_dir / "labelsets.json"
     if not path.exists():
@@ -50,7 +60,8 @@ def load_labelsets(project_dir: Path) -> dict[str, Any]:
             "labelsets": [{"id": "default", "name": "기본 라벨", "source_id": None,
                            "created_at": ""}],
         }
-        _atomic_json(path, registry)
+        if create:
+            _atomic_json(path, registry)
         return registry
     try:
         registry = json.loads(path.read_text(encoding='utf-8'))
