@@ -35,7 +35,7 @@ LATER = dict(address=True, last=5, failed=[], retried=[4, 5],
              waiting=[[3, "decision", 2, "p3"], [4, "drift_alert", 2, None], [5, "certificate_ending", 1, None]],
              attempts=[tried(5, 40, 1, kind="certificate_ending"), tried(4, 35, 2, kind="drift_alert"), tried(3, 33, 2),
                        tried(2, 30, 3, 204, None), *BACKUP["attempts"]])
-RECEIVED = [dict(delivery="1", type="test"), dict(delivery="2", decisionId="p2")]
+RECEIVED = [dict(delivery="1", type="test", arrivedAt=1.), dict(delivery="2", decisionId="p2", arrivedAt=30.)]
 # A restore of the backup has no address. The certificate of the restored server is one alert more.
 RESTORED = BACKUP | dict(address=False, last=9, waiting=[*BACKUP["waiting"], [9, "certificate_ending", 0, None]])
 
@@ -126,7 +126,7 @@ def answers(queue):
         status["receiverReentry"] = dict(heldCount=len(queue["waiting"]))
     return {WEBHOOK: dict(pendingCount=len(queue["waiting"]), attempts=[dict(zip(keys, row)) for row in queue["attempts"]]),
             STATUS: status,
-            SERVER: dict(alerts=dict(numbers, projectIdsByAlert=named, projectsWithIssues=bool(named),
+            SERVER: dict(alerts=dict(numbers, projectIdsByAlert=named, projectsWithIssues=len(named),
                                      affectedProjects=[dict(id="project1")] if named else []))}
 
 
@@ -257,9 +257,13 @@ def test_a_service_that_cannot_be_read_is_not_a_missing_one(monkeypatch):
     assert journey.restriction_told(dict(writeRestriction="unknown"), journey.service())
 
 
-def test_the_reasons_of_a_hold_are_those_of_the_product():
-    text = (Path(__file__).parents[1] / "api/v2/designation.py").read_text(encoding="utf-8")
-    assert all(f'"{notice}"' in text for notice in journey.UNPROVEN)
+def test_the_reasons_of_a_hold_are_those_of_the_product(monkeypatch):
+    """The product puts the first one together by the release, so it is asked for it (test_life_sentences_2026_12_30.py)."""
+    from backend.api.v2 import designation
+    from backend.tests.test_upgrade_report_words_2026_12_30 import _upgrade_notice
+
+    nothing = designation.model_criterion({}, dict(activeModelId=None), None, None)
+    assert (_upgrade_notice(monkeypatch), nothing["certification"]["notice"]) == journey.UNPROVEN
 
 
 @pytest.fixture
@@ -272,7 +276,7 @@ def journeyed(tmp_path, monkeypatch, capsys):
                 "/server/admin-summary": told[SERVER]}
 
     read = comparison(said(BACKUP), tmp_path, monkeypatch, capsys)
-    (tmp_path / "before.notices").write_text(json.dumps(BACKUP), encoding="utf-8")
+    (tmp_path / "before.notices").write_text(json.dumps(dict(BACKUP, at=10)), encoding="utf-8")
     (tmp_path / "received").write_text("".join(json.dumps(event) + "\n" for event in RECEIVED), encoding="utf-8")
     monkeypatch.setenv("MV_DATA", str(tmp_path))
     monkeypatch.setattr(journey, "service", lambda: None)

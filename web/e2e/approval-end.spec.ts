@@ -58,11 +58,11 @@ test('긴 승인 카드는 끝을 보기 전의 누름으로 아무 일도 하�
   await expect(card).toHaveCount(1);
   await expect(panel).not.toContainText(RUNS);
   const more = panel.getByRole('button', { name: '승인 내용 더 보기' });
-  // 떠 있는 단추 줄 위로 보이는 높이씩 내려간다. 남은 거리에 드는 만큼보다 더 누르게 하지 않는다.
+  // 글이 보이는 높이씩 내려간다. 남은 거리에 드는 만큼보다 더 누르게 하지 않는다.
   const presses = await card.evaluate((el) => {
-    const area = el.closest('.ap-body')!.getBoundingClientRect();
-    const seen = area.height - el.querySelector<HTMLElement>('.tl-actbar')!.offsetHeight;
-    const rest = el.getBoundingClientRect().bottom - area.bottom + 8;
+    const area = el.closest('.ap-body')!;
+    const seen = area.clientHeight;
+    const rest = el.getBoundingClientRect().bottom - area.getBoundingClientRect().top - seen + 8;
     return rest <= seen ? 1 : 1 + Math.ceil((rest - seen) / (seen - 24));
   });
   for (let press = 0; press < presses; press += 1) {
@@ -95,7 +95,7 @@ test('끝을 본 뒤에 승인 카드의 내용이 바뀌면 새 끝을 볼 때�
 }) => {
   const { card, yes, no, body } = await asked(page, 560, true);
   const end = () => body.evaluate((el) => (el.scrollTop = el.scrollHeight));
-  /** 카드 안에서 끝이 단추 뒤로 들어갈 만큼만 되돌아간다. 맨 위까지 가면 카드가 창 밖에 있다. */
+  /** 카드 안에서 끝이 보이지 않을 만큼만 되돌아간다. 맨 위까지 가면 카드가 창 밖에 있다. */
   const back = () =>
     body.evaluate((el) => {
       const below =
@@ -107,6 +107,7 @@ test('끝을 본 뒤에 승인 카드의 내용이 바뀌면 새 끝을 볼 때�
   await expect(yes).not.toHaveAttribute('aria-disabled');
   // 되돌아가 읽어도 이미 본 내용은 다시 묻지 않는다
   await back();
+  expect(await covered(card)).toBeGreaterThan(24);
   await expect(yes).not.toHaveAttribute('aria-disabled');
   await card
     .locator('.tl-lines.affected li')
@@ -122,7 +123,7 @@ test('끝을 본 뒤에 승인 카드의 내용이 바뀌면 새 끝을 볼 때�
   await expect(card).toHaveCount(0);
 });
 
-/** 내용의 끝이 단추 줄의 위 끝 아래로 들어간 높이 */
+/** 아직 내려야 보이는 끝의 높이: 글이 보이는 자리의 끝은 단추 줄의 위 끝이다 */
 const covered = (card: Locator) =>
   card.evaluate((el) => {
     const bar = el.querySelector('.tl-actbar')!;
@@ -132,7 +133,7 @@ const covered = (card: Locator) =>
   });
 
 for (const scale of [1, 2]) {
-  test(`내용의 끝이 단추 줄에 조금이라도 가리면 누름도 Enter도 받지 않고, 다 보이면 받는다 (화면 ${scale}배)`, async ({
+  test(`글의 끝까지 내리기 전에는 누름도 Enter도 받지 않고, 다 내리면 받는다 (화면 ${scale}배)`, async ({
     page,
   }) => {
     const { card, yes, body, panel } = await asked(page, 560, true);
@@ -141,14 +142,14 @@ for (const scale of [1, 2]) {
       await session.send('Emulation.setPageScaleFactor', { pageScaleFactor: scale });
       await page.waitForFunction(() => window.visualViewport!.scale > 1.5);
     }
-    /** 끝을 이만큼 가린 자리로 내린다 */
+    /** 끝이 이만큼 남은 자리로 내린다 */
     const cover = async (px: number) => {
       const now = await covered(card);
       await body.evaluate((el, dy) => (el.scrollTop += dy), now - px);
       await expect.poll(() => covered(card)).toBeLessThan(px + 0.6);
       return covered(card);
     };
-    // 확대하면 보이는 창 안에 단추 줄 전체가 있어야 단추가 열린다. 여기서 보는 것은 가린 내용이므로 먼저 줄을 보인다.
+    // 확대하면 보이는 창 안에 단추 줄 전체가 있어야 단추가 열린다. 여기서 보는 것은 남은 글이므로 먼저 줄을 보인다.
     const press = async () => {
       await yes.evaluate((el) => {
         el.parentElement!.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -179,3 +180,43 @@ for (const scale of [1, 2]) {
     await expect(panel).toContainText(RUNS);
   });
 }
+
+/** 스크롤되는 글의 자리와 단추 줄이 겹치지 않는가 */
+const apart = (card: Locator) =>
+  card.evaluate((el) => {
+    const area = el.closest('.ap-body')!;
+    const end = area.getBoundingClientRect().top + area.clientTop + area.clientHeight;
+    const bar = el.querySelector('.tl-actbar')!.getBoundingClientRect();
+    return bar.top >= end - 1 && bar.bottom <= area.getBoundingClientRect().bottom + 1;
+  });
+
+test('낮은 창에서도 단추 줄은 글과 다른 자리에 있고, 까닭을 읽고 키보드만으로 승인한다 (V22)', async ({
+  page,
+}) => {
+  const { card, yes, no, body, panel } = await asked(page, 560, true);
+  // 200% 확대한 작은 창의 크기
+  await page.setViewportSize({ width: 683, height: 336 });
+  await body.evaluate((el) => (el.scrollTop = 0));
+  await card.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await expect(card.getByText(SENTENCE)).toBeInViewport({ ratio: 1 });
+  await expect(no).toBeInViewport({ ratio: 1 });
+  await expect(yes).toBeInViewport({ ratio: 1 });
+  expect(await apart(card)).toBe(true);
+  await expect(yes).toHaveAttribute('aria-disabled', 'true');
+  await yes.focus();
+  await page.keyboard.press('End');
+  await expect(yes).not.toHaveAttribute('aria-disabled');
+  await expect(yes).toBeFocused();
+  expect(await apart(card)).toBe(true);
+  // 단추 줄 위에서도 휠로 글을 옮기고, 되돌아가 읽은 뒤에도 같은 글이면 받는다 (V23)
+  const at = await body.evaluate((el) => el.scrollTop);
+  await yes.hover();
+  await page.mouse.wheel(0, -40);
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeLessThan(at);
+  await page.keyboard.press('Home');
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+  await expect(yes).not.toHaveAttribute('aria-disabled');
+  await page.waitForTimeout(700);
+  await page.keyboard.press('Enter');
+  await expect(panel).toContainText(RUNS);
+});

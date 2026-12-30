@@ -677,15 +677,29 @@ def line_sources(project, active, default, needs_label, *, now):
     return items
 
 
+def _installation_storage(project, data, now):
+    """Home asks once about the whole installation, including all output-folder reports.
+    Keep project-specific issues in the caller's own list. Never remember a failed reading."""
+    from . import upgrade_space
+    page = project.storage if isinstance(project, store.ListedProject) else None
+    if page is not None and data in page:
+        issues, kept, questions = page[data]
+        return list(issues), kept, questions
+    questions = copy_records.open_questions(data) if page is not None else None
+    issues = storage_issues(data, now) if page is None else storage_issues(data, now, questions=questions)
+    kept = upgrade_space.notice(data) if "low_disk_space" in issues else None
+    if page is not None:
+        page[data] = tuple(issues), kept, questions
+    return issues, kept, questions
+
+
 def status(project, *, now=None, state=None, unavailable=None):
     now = time.time() if now is None else now
     state = catalog_state(project) if state is None else state
     active = active_model(project, state)
     default = expected_interval()
     data = Path(project["project_dir"]).parent.parent
-    from . import upgrade_space
-    issues = storage_issues(data, now)
-    kept = upgrade_space.notice(data) if "low_disk_space" in issues else None
+    issues, kept, questions = _installation_storage(project, data, now)
     if state.get("designationRemoval"):
         issues.append("designation_removed")
     if model_binding.changed_at(state):
@@ -695,8 +709,10 @@ def status(project, *, now=None, state=None, unavailable=None):
                             settings=state)
     if any(row.get("copiesWaiting") for row in watches):
         issues.append("copies_not_written")
+    if questions is None:
+        questions = copy_records.open_questions(data) if "copies_confirm" in issues else []
     return dict(activeModelId=active, normalLabelRequired=needs_label, watchBehindLimitSeconds=watch_progress.limit(state), watches=watches, storageIssues=issues, afterUpgrade=kept,
-                copyQuestions=copy_records.open_questions(data) if "copies_confirm" in issues else [],
+                copyQuestions=questions,
                 lineKeys=line_sources(project, active, default, needs_label, now=now))
 
 
@@ -1046,7 +1062,7 @@ def _storage_notices(current):
     return found
 
 
-def storage_issues(root, now):
+def storage_issues(root, now, *, questions=None):
     from backend import backup_schedule
     from .lifecycle import backup_finished_at, capacity
 
@@ -1054,7 +1070,9 @@ def storage_issues(root, now):
     _, free, minimum = capacity(root)
     if free < minimum:
         issues.append("low_disk_space")
-    if copy_records.open_questions(root):
+    if questions is None:
+        questions = copy_records.open_questions(root)
+    if questions:
         issues.append("copies_confirm")
     if backup_schedule.unread_backups(root):
         issues.append("backups_unreadable")

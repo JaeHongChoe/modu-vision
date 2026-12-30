@@ -128,6 +128,17 @@ export const serverTrialOnly = (reading: ReadingGate): boolean =>
   pretrainedForbids(reading) && inspectionBlock(reading) === null;
 
 /**
+ * 결과 화면의 첫 카드에 넘기는 검출·분할 결과의 조건. 개별 결과, 일반 결과, 조회자의 결과가 같은 값을 넘긴다.
+ * 비운영 검사만 되는 모델은 언제나 사전 학습 조건에도 해당한다 (V16).
+ */
+export const decisionLimits = (reading: ReadingGate) => ({
+  boxLimit: reading?.next === 'boxLimit',
+  trialOnly: serverTrialOnly(reading),
+  pretraining: reading?.pretrained,
+  pretrained: pretrainedForbids(reading) && inspectionBlock(reading) !== 'recall',
+});
+
+/**
  * 검사 시작 화면 첫 카드의 한 줄 종류. 결과 화면과 같다.
  * 검사 금지(recall, pretrainedFile)가 가장 앞서고, 처음부터 학습한 모델의 보류(scratch), 그 밖의 보류(held) 순이다.
  * 검사 금지만 검사 시작을 막는다.

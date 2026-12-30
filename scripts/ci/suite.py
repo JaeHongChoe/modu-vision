@@ -56,6 +56,12 @@ def _imported(node, path: Path):
         yield (name.name, package) if name.name == '*' else (name.asname or name.name, f'{package}.{name.name}')
 
 
+def _given(node):
+    """The names that ``@fixture(name=…)`` gives this function."""
+    return [word.value.value for mark in getattr(node, 'decorator_list', ()) if isinstance(mark, ast.Call)
+            for word in mark.keywords if word.arg == 'name' and isinstance(word.value, ast.Constant)]
+
+
 @lru_cache(maxsize=None)
 def _module(path: Path):
     """``({name: [its statement and source]}, {imported name: what it stands for}, [modules of which it has every name],
@@ -65,8 +71,7 @@ def _module(path: Path):
     own, brought, whole = {}, {}, []
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            names = [node.name, *(word.value.value for mark in node.decorator_list if isinstance(mark, ast.Call)   # fixture(name=…)
-                                  for word in mark.keywords if word.arg == 'name' and isinstance(word.value, ast.Constant))]
+            names = [node.name, *_given(node)]
         else:   # also a name that is set below an ``if`` or a ``try``
             names = [part.id for part in ast.walk(node) if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)]
             if isinstance(node, (ast.If, ast.Try, ast.With)):
@@ -104,10 +109,41 @@ def _asked(tree):
             yield from (name.value for name in part.args if isinstance(name, ast.Constant) and isinstance(name.value, str))
 
 
-def _for_all(node):
-    """A fixture that nobody has to ask for."""
-    return any(word.arg == 'autouse' and getattr(word.value, 'value', True) for mark in getattr(node, 'decorator_list', ())
-               if isinstance(mark, ast.Call) for word in mark.keywords)
+def _autouse(node):
+    """``@fixture(autouse=…)`` over a function, or ``name = fixture(autouse=…)(function)``."""
+    made = getattr(node, 'decorator_list', None)
+    return any(word.arg == 'autouse' and getattr(word.value, 'value', True)
+               for part in ([node] if made is None else made) for call in ast.walk(part) if isinstance(call, ast.Call)
+               for word in call.keywords)
+
+
+def _origin(path: Path, name: str):
+    """The statements that give this name its value, in the test module that the file has it from."""
+    found, waiting = set(), [(path, name)]
+    while waiting:
+        file, name = place = waiting.pop()
+        if place in found:
+            continue
+        found.add(place)
+        own, brought, whole, _ = _module(file)
+        if name in own:
+            yield from (node for node, _ in own[name])
+        elif name in brought:
+            file, rest = _file(_root(file), brought[name])
+            waiting += [(file, rest[0])] if file and rest else []
+        else:
+            waiting += [(file, name) for file in (_file(_root(file), module)[0] for module in whole) if file]
+
+
+def _for_all(path: Path, name: str):
+    """A fixture that nobody has to ask for, wherever the file has it from, or a hook."""
+    return name.startswith('pytest_') and name != 'pytest_plugins' or any(map(_autouse, _origin(path, name)))
+
+
+@lru_cache(maxsize=None)
+def _named(path: Path):
+    """``{the name= of an imported fixture: its name in this file}``."""
+    return {given: name for name in _module(path)[1] for node in _origin(path, name) for given in _given(node)}
 
 
 def _mentioned(node):
@@ -143,6 +179,8 @@ def _step(where: Path, name: str, rest: tuple):
         return (tuple(text for _, text in own[name]),
                 tuple(dict.fromkeys((where, *other) for node, _ in own[name]
                                     for other in (*_mentioned(node), *((asked, ()) for asked in _asked(node))))))
+    if name in _named(where):
+        return (), ((where, _named(where)[name], rest),)
     files = [*(_file(_root(where), module)[0] for module in whole), *_conftests(where)]
     return (), tuple((file, name, rest) for file in files if file)
 
@@ -187,8 +225,8 @@ def skips(path: Path) -> str:
         if file and file not in seen:
             seen.add(file)
             there, taken, more, _ = _module(file)
-            used.update((name, ()) for name in {*there, *taken} if name not in own_names and name not in brought
-                        and (name in arguments or any(_for_all(node) for node, _ in there.get(name, ()))))
+            used.update((name, ()) for name in {*there, *taken, *_named(file)} if name not in own_names and name not in brought
+                        and (name in arguments or _for_all(file, name)))
             waiting += [_file(_root(file), module)[0] for module in more]
     for place in sorted(used):
         if 'skip' in (text := _behind(path, [place])):

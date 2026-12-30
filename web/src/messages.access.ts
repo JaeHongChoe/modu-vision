@@ -350,7 +350,39 @@ export const settings = {
   },
 } as const;
 
+export const modelHold = {
+  count: (n: number) => `합격 ${num(n)}장 보류`,
+  unknown: '보류 사유와 조치 방법을 프로젝트 담당자에게 확인하십시오.',
+  reason: {
+    model_not_designated: '운영 모델이 바뀌었습니다. 현재 운영 모델을 확인하십시오.',
+    pass_rule_changed: '판정 기준이나 자동 합격 목표가 바뀌었습니다. 저장한 기준을 확인하십시오.',
+    normal_label_required: '양품 이름표가 없습니다. 양품 이름표를 지정하십시오.',
+    normal_label_changed: '양품 이름표가 바뀌었습니다. 학습 때의 이름표와 대조하십시오.',
+    inspection_region_hidden: '검사 영역에 가린 곳이 있습니다. 가린 영역을 확인하십시오.',
+    inspection_region_changed: '검사 영역이 바뀌었습니다. 현재 영역으로 모델을 다시 평가하십시오.',
+    inspection_region_unreadable:
+      '판정 당시의 검사 영역을 읽을 수 없습니다. 영역 설정을 확인하십시오.',
+    model_files_changed:
+      '운영 모델 파일이 없거나 바뀌었습니다. 확인된 사본을 복원하고 모델을 다시 지정하십시오.',
+    model_files_unconfirmed:
+      '운영 모델 파일이 판정 당시와 같은지 확인할 수 없습니다. 모델 파일을 확인하십시오.',
+    pass_candidate_held:
+      '저장한 평가가 자동 합격 기준에 미치지 못합니다. 평가 결과를 확인하십시오.',
+    label_added_after_training:
+      '학습 뒤 새 불량 이름표가 추가되었습니다. 평가 근거를 확인하고 다시 학습하십시오.',
+  } as Record<string, string>,
+  link: {
+    model: '운영 모델 확인',
+    settings: '자동 합격 기준 확인',
+    region: '검사 영역 확인',
+    evidence: '자동 합격 근거 확인',
+    normal: '양품 이름표 확인',
+  },
+  available: '이 목록에서 직접 확인할 수 있는 사진만 셉니다.',
+} as const;
+
 export const queue = {
+  preparing: '이전 결정 기록을 정리하는 중입니다. 잠시 후 자동으로 다시 확인합니다.',
   /** 오늘의 확인 목록은 할 수 있는 일로 나눈다: 검사 사진(재검)이 먼저, 그다음 이름표 */
   loading: '재검과 이름표 확인 목록을 불러오고 있습니다.',
   partial: '불러온 항목',

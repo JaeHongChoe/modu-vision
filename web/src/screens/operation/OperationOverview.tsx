@@ -1,3 +1,4 @@
+import { PreparingRecords, preparingRecords } from '../access/recordPreparation';
 import { canTrain } from '../../domain/resumeStep';
 import { PassNote } from '../../components/ReleaseNote';
 import { release } from '../../messages.release';
@@ -19,6 +20,8 @@ import { stoppedRun } from '../../messages.inspect';
 import { FormError } from '../../components/FormError';
 import { useModelGate } from '../inspection/ModelGateNote';
 import { useLineQueue } from '../inspection/useLineQueue';
+import { ModelHoldLine, target } from '../access/TodayQueue';
+import { modelHold } from '../../messages.access';
 import { useSecondQueue } from '../inspection/useSecondQueue';
 import { useReception } from '../inspection/useReception';
 import { receptionFailed } from '../../messages.inputState';
@@ -826,16 +829,25 @@ function Todo({
   const line = useLineQueue(project);
   const shared = useContext(SharedReadCode);
   const linePending = line.enabled && line.query.isPending;
+  const linePreparing = line.enabled && preparingRecords(line.query.failureReason);
   const lineError = line.enabled && line.query.isError;
   const second = useSecondQueue(project);
-  const secondError = second.enabled && second.query.isError;
-  const secondPending = second.enabled && !secondError && !second.query.isFetchedAfterMount;
+  const secondPreparing = second.read && preparingRecords(second.query.failureReason);
+  const secondError = second.read && second.query.isError;
+  const secondPending = second.read && !secondError && !second.query.isFetchedAfterMount;
+  const stops = secondPreparing ? [] : second.stops;
+  const available = second.photos.reduce((sum, item) => sum + (item.group?.total ?? 1), 0);
+  const photo = second.photos[0];
+  const route = photo && target(project.id, photo);
 
   const field = operating && showSamples ? project.passEvidence?.field : null;
   // 두 번째 확인을 기다리는 수는 담당자와 보기 전용에게만 말한다. 판정하는 검사자에게는 모두 평소의 재검이다.
   const manage = project.access?.actions.includes('manage') ?? true;
   const otherChecks = inspect && !manage ? 0 : (field?.secondChecksPending ?? 0);
   const empty =
+    !stops.length &&
+    !linePreparing &&
+    !secondPreparing &&
     !linePending &&
     !lineError &&
     line.total === 0 &&
@@ -867,6 +879,9 @@ function Todo({
       <h2 id="op-todo" className="h3">
         {M.todo.title}
       </h2>
+      {stops.map((stop) => (
+        <ModelHoldLine key={stop.reason} stop={stop} />
+      ))}
       {field?.deletedReview && (
         <p className="small" role="status">
           {field.deletedSecondChecks
@@ -881,10 +896,28 @@ function Todo({
           retryLabel={M.todo.reload}
           onRetry={() => void runs.refetch()}
         />
-      ) : !runs.data ? (
+      ) : secondPreparing || (secondPending && runs.data) ? null : !runs.data ? (
         <p className="small muted" role="status">
           {M.loading}
         </p>
+      ) : stops.length ? (
+        available > 0 && (
+          <div className="op-todo-row">
+            <div>
+              <p className="op-big">{M.todo.review(available)}</p>
+              <p className="small muted">{modelHold.available}</p>
+            </div>
+            {route && (
+              <Link
+                className="btn primary"
+                to={route.path}
+                state={{ review: true, photoId: route.state.photoId }}
+              >
+                {M.todo.start}
+              </Link>
+            )}
+          </div>
+        )
       ) : total > 0 && first ? (
         <div className="op-todo-row">
           <div>
@@ -949,12 +982,17 @@ function Todo({
           )}
         </div>
       )}
-      {(linePending || secondPending) && !runs.isPending && (
-        <p className="small muted" role="status">
-          {M.loading}
-        </p>
+      {linePreparing || secondPreparing ? (
+        <PreparingRecords />
+      ) : (
+        (linePending || secondPending) &&
+        !runs.isPending && (
+          <p className="small muted" role="status">
+            {M.loading}
+          </p>
+        )
       )}
-      {lineError ? (
+      {linePreparing ? null : lineError ? (
         <div className="row">
           <FormError>{M.todo.lineError}</FormError>
           {!shared?.(line.query.error) && !storageWarning(line.query.error) && (
@@ -989,9 +1027,9 @@ function Todo({
         )
       )}
       {line.open.error && <FormError>{line.open.error.message}</FormError>}
-      {secondError ? (
+      {secondPreparing ? null : secondError ? (
         <div className="row">
-          <FormError>{M.todo.secondError}</FormError>
+          <FormError>{second.enabled ? M.todo.secondError : M.runsFailed}</FormError>
           {!shared?.(second.query.error) && !storageWarning(second.query.error) && (
             <Button
               size="sm"
@@ -1014,13 +1052,17 @@ function Todo({
                 {list.rejects ? (
                   <> {M.todo.rejectsApart}</>
                 ) : (
-                  total > 0 && <> {M.todo.secondIncluded}</>
+                  !stops.length && total > 0 && <> {M.todo.secondIncluded}</>
                 )}
               </p>
               {list.trialCount > 0 && <Pill tone="warn">{O.trial.count(list.trialCount)}</Pill>}
             </div>
             <Button
-              variant={total > waiting || line.total || index > 0 ? 'default' : 'primary'}
+              variant={
+                (stops.length ? available : total - waiting) > 0 || line.total || index > 0
+                  ? 'default'
+                  : 'primary'
+              }
               size="big"
               aria-label={(list.rejects ? M.todo.rejectsStartAria : M.todo.secondStartAria)(
                 list.total,

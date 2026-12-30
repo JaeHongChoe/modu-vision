@@ -2,8 +2,10 @@
 
 import json
 import sqlite3
+import threading
 import time
 from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from . import record_wait
@@ -183,16 +185,74 @@ def arrange(db, project):
         finish_partitions(db, project, state)
 
 
+_card = ContextVar("catalogue_reader", default=None)
+
+
+class _Reader:
+    """At most one idle connection. No cursor, transaction or answer passes from one question to the next."""
+
+    db = None
+    uses = 0
+
+    def __init__(self, project):
+        self.project = project
+        self.owner = threading.get_ident()
+
+    def close(self):
+        if self.db is not None:
+            self.db.close()
+            self.db = None
+
+
+@contextmanager
+def card(project):
+    reader = _Reader(project)
+    token = _card.set(reader)
+    try:
+        yield
+    finally:
+        reader.owner = None
+        _card.reset(token)
+        reader.close()
+
+
+def _stamp(path):
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
 @contextmanager
 def connection(project):
     if read_form.active():
         with arranged_connection(project) as db:
             yield db
         return
-    db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=record_wait.seconds(store.v2_dir(project), WAIT_SECONDS))
+    directory = store.v2_dir(project)
+    path = directory / "catalog.sqlite"
+    reader = _card.get()
+    if reader and (reader.project is not project or reader.owner != threading.get_ident()):
+        reader = None
+    stamp = _stamp(path) if reader else None
+    timeout = record_wait.seconds(directory, WAIT_SECONDS)
+    reuse = reader and reader.db is not None and stamp and stamp == reader.stamp
+    if reuse:
+        db, reader.db = reader.db, None
+    else:
+        if reader:
+            reader.close()
+        db = sqlite3.connect(path, timeout=timeout)
     try:
-        repair(db, project)
-        store.register_search(db)
+        if reuse:
+            # PRAGMA takes effect at prepare time. Never reuse a prepared timeout, nor
+            # restore time already spent on other files of this project.
+            reader.uses += 1
+            db.execute(f"pragma busy_timeout={int(timeout * 1000)} /*card {reader.uses}*/")
+        else:
+            repair(db, project)
+            store.register_search(db)
         try:
             yield db
         except sqlite3.IntegrityError as error:
@@ -200,8 +260,12 @@ def connection(project):
                 raise stale() from error
             raise
         db.commit()
+        if reader and stamp and reader.db is None:
+            reader.db, reader.stamp = db, stamp
+            db = None
     finally:
-        db.close()
+        if db is not None:
+            db.close()
 
 
 def repair(db, project):

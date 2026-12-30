@@ -225,6 +225,8 @@ code=exited, status=226/NAMESPACE
 | `test_a_start_after_a_power_failure_in_a_write_of_the_accounts` | OM9 예상 실패 표시 제거 | 복구 가능한 저널로 두 번 시작하고 자동 복구를 확인했습니다. |
 | `test_a_repeated_installation_does_not_begin_a_second_one_on_a_missing_disk` | OM1 표시 제거, 설치 대역의 인터프리터 교체 대상 줄을 현재 대역에 맞춤 | 공통 대역도 준비된 저장소를 만듭니다. 이 사례는 계속 실제 계정 프로그램을 사용합니다. |
 | `test_no_entry_writes_where_the_disk_is_not_mounted` | OM2·OM3의 매개변수별 표시와 표시용 사전 제거 | 쓰기 전후 비교와 명령별 매개변수를 모두 유지했습니다. |
+| `test_no_entry_writes_where_the_disk_is_not_mounted`의 두 서비스 등록 경로 | 설치 자료를 저장소 안의 임시 폴더로 옮기고 78과 경로·디스크 안내까지 확인 | 호스팅 환경의 임시 경로는 서비스에서 볼 수 없어 디스크 확인보다 먼저 거절됐습니다. 기존 비교를 통과해도 OM3가 해결됐다는 뜻은 아니었습니다. |
+| `test_a_chosen_model_is_asked_and_recorded_under_the_same_basis`, `test_a_file_that_vanishes_after_the_last_check_ends_the_job_without_a_model` | 두 모델에 대해 이 사례 안에서만 사전 학습 금지 설정을 해제 | CPU 실행에서 요청 자체가 422로 끝났습니다. 앞 사례는 파일 확인을 대역으로 처리하고 뒤 사례는 임시 파일을 만들었다가 없앱니다. 기존 검증은 유지했습니다. |
 | `test_an_upgrade_leaves_an_empty_mount_point_as_it_is` | OM2 표시 제거 | 백업 폴더보다 먼저 설치를 확인합니다. |
 | `test_a_start_beside_an_account_store_that_cannot_be_used`, `test_a_start_on_a_folder_that_became_read_only` | OM4 표시 제거 | 계정과 폴더의 이상을 장치 기록 전에 거절합니다. |
 | `test_a_restore_into_a_folder_the_operator_made_says_what_path_to_name` | OM5 표시 제거 | 복원할 수 있는 경로를 안내합니다. |
@@ -325,3 +327,67 @@ backend/tests/test_no_page_compares_photos_2026_12_25.py::test_what_is_not_known
 ```
 
 `1472924435`에서 `mvg web` 52750624170은 형식 확인, 린트, 단위 시험과 빌드를 모두 통과했습니다. 이 작업의 출력에는 단위 시험 수가 없습니다.
+
+### R359 후속 · 사유의 분류와 표본 집계
+
+`36c2a15d93`에서 다섯 거절 사유(`model_deleted`, `not_found`, `line_model_mode`, `enhancement_mismatch`, `unsupported_model`)를 모델이 판정하지 못한 경우로 분류했습니다. 라인 시간의 실패 목록과 현장 근거의 판정 없음 목록, 알림과 공유 사유 처리 시험, 재검 안내 설계표에 반영했습니다. `learned_enhancement_requires_review`, `calibration_processing_failed`, `insufficient_good_score_variation`은 모델 답이나 점수가 있어 기존 라인 시간 분류를 유지했습니다. 여덟 사유의 통지와 확인 절차는 개별 기록을 따릅니다.
+
+학습한 화질 개선 모델 때문에 재검이 된 사진은 실제 정책에서 표본에 들지 않았습니다. 나머지 두 점수 보류 사유는 사람이 확인하면 양품이나 검출한 불량으로 집계됐습니다. `b3f1362899`에서 `field_evidence.word`가 표본을 뽑을 때의 사유를 확인해 해당 부품을 두 수에서 뺐습니다. 사람의 결정으로 화면의 사유가 바뀌어도 이 규칙이 적용됩니다. 모델이 양품으로 보았으나 사람이 불량으로 확인한 경우에는 놓친 검사 기록 한 건이 그대로 남습니다.
+
+#### 개발 서버에서 수정 전후 확인한 경우
+
+- `mvr`에서 `1472924435`의 빈 가중치 폴더 15개 파일은 583개 통과, 1개 실패였습니다. `backend/tests/test_no_page_compares_photos_2026_12_25.py::test_the_time_of_a_new_model_is_measured_after_the_job_of_its_page[anomaly]`가 평가 작업 두 개를 보았습니다. 플러그인을 끈 단독 재확인과 기본 설정으로 파일 전체를 다시 실행했을 때는 통과했습니다. 원인을 단정하지 않았습니다.
+- `mvr`에서 `17b9c188b0`의 사유 분류 시험은 686개 통과, 10개 예상 실패입니다. `test_line_timing` 81개, `test_field_tally_2026_12_24` 180개, `test_notice_fields_2026_12_23` 32개, `test_every_shared_reason_ends_in_a_round_2026_12_25` 60개, `test_acceptance_service_unit` 4개가 모두 통과했습니다. 나머지는 `test_no_page_compares_photos_2026_12_25` 26개, 라인 시간 교차 확인 두 파일 29개와 37개, `test_evidence_outlook` 237개 통과와 10개 예상 실패입니다.
+- `mvr`에서 `17b9c188b0`의 표본 시험과 위 이상 탐지 한 사례를 플러그인 없이 실행해 9개 통과, 6개 실패였습니다. 이 중 화질 개선 두 사례는 실제 정책을 건너뛰고 표본을 만든 준비가 잘못됐습니다. `6f8d5817d2`에서 실제 정책을 거치도록 고치고 `e01c24f85c`에서 확인한 결과 9개 통과, 아래 화질 개선 이외의 네 사례가 실패했습니다. 이 네 사례에서 점수 보류의 유리한 집계를 재현했습니다.
+
+```text
+backend/tests/test_answer_of_the_model_2026_12_25.py::test_a_held_score_can_charge_a_miss_but_never_give_credit[True-OK-insufficient_good_score_variation]
+backend/tests/test_answer_of_the_model_2026_12_25.py::test_a_held_score_can_charge_a_miss_but_never_give_credit[False-NG-insufficient_good_score_variation]
+backend/tests/test_answer_of_the_model_2026_12_25.py::test_a_held_score_can_charge_a_miss_but_never_give_credit[False-NG-learned_enhancement_requires_review]
+backend/tests/test_answer_of_the_model_2026_12_25.py::test_a_held_score_can_charge_a_miss_but_never_give_credit[True-OK-learned_enhancement_requires_review]
+backend/tests/test_answer_of_the_model_2026_12_25.py::test_a_held_score_can_charge_a_miss_but_never_give_credit[False-NG-calibration_processing_failed]
+backend/tests/test_answer_of_the_model_2026_12_25.py::test_a_held_score_can_charge_a_miss_but_never_give_credit[True-OK-calibration_processing_failed]
+```
+
+#### 사전 학습 파일 없이 실행한 과정
+
+`mvr`에서 `e01c24f85c`의 가중치 캐시 두 곳을 비우고 GPU와 이상 탐지 엔진을 끈 채 자동 학습, 도우미, 자동 학습 재시작, 실제 CPU 엔진, 샘플 프로젝트, 후보의 평가 전 상태, 처음부터 학습, 여섯 번째 교차 확인을 실행했습니다. 8개 파일 171개 통과, 3개 건너뜀, 실패와 예상 실패 없음입니다. 건너뛴 것은 `test_getitune_journey`의 오프라인 특징 추출 1개와 `test_sample_project`의 특징 모델 2개입니다. 분류 가중치가 없어 건너뛴 과정은 없습니다.
+
+`mvr`에서 `5bd7f52250`의 가중치 폴더를 비우고 호스팅 CPU 실행과 같이 `MODU_GETITUNE_PRETRAINED=0`을 지정했습니다. 검토자의 `test_crosscheck_openmarks_2026_12_30`은 105개 모두 통과했습니다. 경량형과 정밀형의 시간 산정 및 파일 소실 네 사례도 실행했습니다. 두 서비스 설치 사례는 호스팅 환경에서 경로가 임시 폴더라는 이유만으로 먼저 중단되는 일을 막고, 폴더가 없거나 비어 있을 때 디스크 안내와 78을 확인했습니다.
+
+### 현장 근거 재집계와 업그레이드 안내
+
+`62be646661`에서 처음 여는 프로젝트별 판정 저장소의 `field_repairs`에 새 집계 기준 `stored_evidence_without_uncalibrated_credit`을 남깁니다. `field_evidence._recount_stored_evidence`가 이전 요약과 부품별 집계, 판정 기록에 나타난 기준을 함께 찾습니다. 운영 모델이 없는 프로젝트도 새 버전의 `upgrade_comparison.compare`가 보고서를 쓰기 전에 저장소를 엽니다. 기존 프로젝트에 저장소가 없으면 빈 저장소를 만들지 않습니다. 비교 전의 점검이나 이전 버전의 답을 기록할 때에는 이 절차를 실행하지 않습니다.
+
+이전 수와 새 수의 차이를 기준별로 구해 줄어든 양품과 검출한 불량을 각각 합합니다. 다른 기준에서 늘어난 수로 감소분을 상쇄하지 않습니다. 집계 결과와 기준 표시, `field_credit_recounts`의 두 수는 같은 저장점 안에서 바뀝니다. 이 표는 `backend/upgrade_changes.py`에 다시 만들 수 있는 집계로 등록했습니다. `test_held_score_recount`는 기록을 쓰는 순간에 오류를 일으켜 옛 요약만 남는지, 다음 시작에서 한 번만 다시 계산하는지, 시작과 비교를 반복해도 같은 숫자를 한 번만 기록하는지 확인합니다. 이전 요약의 기준을 뒷받침할 판정이 없거나 기존 집계에 포함된 판정 일부가 없어졌으면 두 수 모두 미상으로 남깁니다. `8447e4f838`은 손상된 판정의 색인을 만들지 못하는 경우에도 미상으로 안내하고, 기존 보고서가 읽지 못한 기록 목록을 유지합니다. 잠금이나 쓰기 실패를 완료로 처리하지 않습니다.
+
+업그레이드 명령의 출력과 저장한 보고서의 `notices` 및 기존 API에 추가한 문구는 다음 두 가지입니다. 관리자 화면의 기존 대조 카드는 이 목록을 표시하지 않습니다. 해당 화면과 응답 형식은 변경하지 않았습니다.
+
+- {name} · 판정 기록을 다시 집계해 확인한 양품 {good:,}개와 검출한 불량 {caught:,}개를 현장 근거에서 제외했습니다.
+- {name} · 판정 기록이 부족해 현장 근거에서 제외한 양품과 불량 수를 알 수 없습니다. 판정 기록과 백업을 확인하십시오.
+
+| 집계가 쓰이는 곳 | 보류한 점수로 할 수 없는 일 | 이번 배포에서 가능한 일 |
+| --- | --- | --- |
+| `field_evidence.permission`, `authority`, 검사·라인의 합격 조건 | 같은 모델과 기준으로 보정에 성공한 뒤에도 예전 검출 수로 목표를 충족하거나 자동 합격을 열 수 없습니다. | 자동 합격은 배포 설정으로도 닫혀 있습니다. 실제 배포 설정과 잠금을 푼 시험 설정에서 모두 확인합니다. |
+| `reentry_facts`, `pass_progress.conditions` | 재지정 뒤의 양품 한 개나 필요한 검출 수를 채울 수 없습니다. | 부품 집계와 사람 확인은 계속합니다. 재지정으로 자동 합격이 열리지 않습니다. |
+| `evidence_outlook.settled`와 `plan`, `routing_forecast.forecast` | 확인을 마친 검출 수나 목표 충족 여부를 부풀려 남은 검사량을 줄이지 못합니다. | 현재 배포는 자동 합격까지의 전망을 내지 않습니다. 잠금을 풀어도 근거가 된 불량이 없다고 답합니다. |
+| `routes._evidence_view`, `home_summary`, `report_cover.inspection_cover` | 검증된 모델이나 목표 충족으로 표시할 수 없습니다. | 새 검사 보고서와 현장 수는 표시됩니다. 과거 검사 시점의 기록 및 이미 출력한 문서는 바꾸지 않습니다. |
+| `calibration.proposal` | 이 표의 두 수를 사용해 기준 완화를 제안하는 경로가 없습니다. 별도로 확인한 분류 사진을 읽습니다. | 문제가 된 두 사유는 이상 탐지에서 나오며 이 제안은 분류만 지원합니다. |
+
+`5bd7f52250`의 개발 서버 `mvr` 15개 파일은 1,057개 통과, 10개 예상 실패, 2개 실패, 건너뜀 없음입니다. 위 교차 확인 외에 `test_held_score_recount`, `test_journey_notices_2026_12_30`, `test_life_sentences_2026_12_30`, `test_upgrade_changes_2026_12_23`, `test_upgrade_comparison`, `test_release_lock_upgrade`, `test_upgrade_report_words_2026_12_30`, `test_answer_of_the_model_2026_12_25`, `test_field_tally_2026_12_24`, `test_pass_progress`, `test_field_evidence`, `test_evidence_outlook`, `test_release_lock_pass`, `test_review_realdata_fixes_2026_12_18`을 실행했습니다.
+
+- `backend/tests/test_upgrade_comparison.py::test_an_approval_names_the_records_nobody_could_read`에서 잘린 판정 때문에 색인을 만들지 못했습니다. 위의 손상된 기록 처리로 이어진 사례입니다.
+- `backend/tests/test_upgrade_report_words_2026_12_30.py::test_the_release_comes_first_without_changing_which_photos_wait`에서 문구 비교 전에 검토 대기열의 `modelStops` 키가 없어 중단됐습니다. 공유 브랜치의 대기열 변경과 겹치는 사례여서 담당자에게 알렸습니다.
+
+`a5630980d0`에서 개발 서버 `mvr`의 `mv_free_apps`를 끄고 위 두 실패를 다시 확인했습니다. 같은 두 사례가 실패했고 8개가 통과했습니다. 현장 근거와 새 검사 보고서의 문구를 확인하는 다섯 사례는 모두 통과했습니다.
+
+#### 판정 100만 건의 첫 집계
+
+`2eb76271c8`의 개발 서버에서 `mvr`로 한 번 측정했습니다. 시험 대기열을 거치지 않은 단일 측정이며 이 작업의 다른 서버 실행은 없었습니다. 시작할 때 데이터 볼륨의 여유 공간은 321.881 GiB였습니다. 임시 프로젝트 한 곳에 판정마다 별도의 부품을 두고 보정에 실패한 점수와 사람이 확인한 불량을 100만 건 넣었습니다. 저장된 옛 요약은 검출 100만 개였습니다. 부품별 집계는 새로 구성했습니다. 기록 생성 시간과 애플리케이션의 나머지 초기화 시간은 포함하지 않았습니다.
+
+| 개발 서버에서 측정한 구간 | 시작 당시 부하 평균(1·5·15분) | 판정 저장소를 열고 집계와 변경 기록을 읽은 시간 | 제외한 양품·검출한 불량 | 남은 검출 수 |
+| --- | --- | --- | --- | --- |
+| 업데이트 후 첫 열기 | 20.27 · 39.54 · 45.45 | 152.167초 | 0개 · 1,000,000개 | 0개 |
+| 다시 열기 | 46.46 · 38.88 · 44.07 | 0.006초 | 0개 · 1,000,000개 | 0개 |
+
+프로세스의 저장소 준비 표시를 비운 뒤 두 번째로 열었습니다. 임시 폴더에 할당된 디스크 블록을 0.2초마다 확인한 최대 크기는 2,549,088,256바이트입니다. 측정 직후 판정 기록과 집계를 포함한 임시 폴더를 지웠고 여유 공간은 323.517 GiB였습니다. 실제 현장의 사진과 모델, 사용자 데이터는 사용하지 않았습니다.

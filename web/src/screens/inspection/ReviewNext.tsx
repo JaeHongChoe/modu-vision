@@ -1,3 +1,4 @@
+import { PreparingRecords, preparingRecords, waitForRecords } from '../access/recordPreparation';
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
@@ -44,6 +45,7 @@ export function AfterSettlement({ projectId }: { projectId: string }) {
   const shared = Boolean(useCapabilities().teamSettings);
   const navigate = useNavigate();
   const left = useQuery({
+    ...waitForRecords,
     queryKey: ['review-queue', projectId, 'disputed'],
     queryFn: () => access!.queue(projectId, { summary: true, kind: 'blocked' }),
     enabled: Boolean(access),
@@ -53,6 +55,7 @@ export function AfterSettlement({ projectId }: { projectId: string }) {
     mutationFn: (item: QueueItem) =>
       access!.act(projectId, { item: item.id, action: 'claim' } satisfies Action),
   });
+  if (preparingRecords(left.failureReason)) return <PreparingRecords />;
   if (!left.data) return null;
   const { first, total } = disputes(left.data.items);
   const to = first && target(projectId, first);

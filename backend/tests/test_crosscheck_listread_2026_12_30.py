@@ -100,15 +100,21 @@ def test_refill_keeps_model_pass(project):
 def test_one_waiting_photo_at_both_instants(project, monkeypatch, before):
     a, b = photo(1), photo(1, reasons=["changed_evidence", "low_confidence"])
     put(project, a if before else b)
-    original = index.open_runs
+    original, changed = queue.routes.unlinked_inspections, []
+    expected = read(project, summary=True)
 
     def between(*args):
-        put(project, b if before else a)
+        # The names have been captured and the ledger detached. This write
+        # must affect the next request alone, in either direction.
+        if not changed:
+            changed.append(True)
+            put(project, dict(b if before else a, name="later.png"))
         return original(*args)
 
-    monkeypatch.setattr(index, "open_runs", between)
-    counts = read(project, summary=True)["counts"]
-    assert sum(counts.values()) == 1, counts
+    monkeypatch.setattr(queue.routes, "unlinked_inspections", between)
+    found = read(project, summary=True)
+    assert changed and sum(found["counts"].values()) == 1 and found == expected
+    assert read(project, summary=True)["items"][0]["photoName"] == "later.png"
 
 
 def test_only_files_count(project):
@@ -220,11 +226,13 @@ def test_second_check_and_mismatched_counter(project):
     assert held.deleted_run(RUN, old)["counts"] == {"OK": 1, "REVIEW": 1}
 
 
-def test_dirty_order(project):
+@pytest.mark.parametrize("dirty", [1, 2])
+def test_dirty_order(project, dirty):
     put(project, photo(1, "합격"), photo(2, "합격", time="2026-12-02T00:00:00+00:00"))
     with ledger.connection(store.v2_dir(project)) as db:
-        db.execute("update mes.decisions set at=at where id=?", (f"{RUN}-2",))
+        db.execute("update mes.decisions set at=at where id=?", (f"{RUN}-{dirty}",))
     assert [i["photoId"] for i in read(project)["items"]] == ["1", "2"]
+    assert read(project, summary=True)["items"][0]["photoId"] == "1"
 
 
 def test_refill_hold_input_to_overview(project):
@@ -337,10 +345,15 @@ def test_growth_budget_catches_full_projection(project, monkeypatch):
         assert large - small < 300 <= after - before
 
 
-def test_skip_avoids_per_photo_lookups(project, monkeypatch):
-    put(project, *(photo(n, "합격") for n in range(1, 25)))
-    original = store.file_there
-    touched = []
+@pytest.mark.parametrize("word", ["합격", "재검"])
+def test_skip_avoids_per_photo_lookups(project, monkeypatch, word):
+    put(project, *(photo(n, word) for n in range(1, 26)))
+    original, keep = store.file_there, queue._keep_names
+    touched, kept = [], []
+
+    def names(db, identifiers):
+        kept.extend(identifiers)
+        return keep(db, identifiers)
 
     def count(path):
         if path.name.isdecimal():
@@ -348,7 +361,10 @@ def test_skip_avoids_per_photo_lookups(project, monkeypatch):
         return original(path)
 
     monkeypatch.setattr(store, "file_there", count)
-    read(project, offset=24, limit=1)
+    monkeypatch.setattr(queue, "_keep_names", names)
+    row, = read(project, offset=24, limit=1)["items"]
+    assert kept == [row["id"].removeprefix("inspection/")]
+    assert row["photoName"] == row["photoId"] + ".png"
     assert len(set(touched)) < 24
 
 

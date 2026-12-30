@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, useCapabilities } from './context';
 import { keys } from './hooks';
+import { preparingRecords, waitForRecords } from './recordPreparation';
 import { useRelease } from './release';
 import { isOpenRun, type InspectionRun } from './inspection';
 import type { HomeOverview, HomeProject } from './gpu';
@@ -107,6 +108,7 @@ export interface HomeState {
   /** 서버 요약을 읽었다 (held에 없는 프로젝트는 보류가 아니다) */
   summarized: boolean;
   loading: boolean;
+  preparing?: boolean;
   failed: boolean;
   unreachable: boolean;
   retry: () => void;
@@ -118,9 +120,10 @@ export interface HomeState {
  * 검사 목록을 읽어 재검이 남은 검사를 고른다. 검사 목록은 검사 화면과 같은 캐시 키를 쓴다.
  */
 /** 서버의 첫 화면 요약 (`GET /home`). 서버가 주지 않으면 읽지 않는다. */
-function useHomeSummary() {
+export function useHomeSummary() {
   const site = useApi().site;
   return useQuery({
+    ...waitForRecords,
     queryKey: ['home'],
     queryFn: ({ signal }) => site!.getHome!(signal),
     enabled: Boolean(site?.getHome),
@@ -226,7 +229,9 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const site = api.site;
   const { automaticPass } = useRelease();
   const summary = useHomeSummary();
-  const current = summary.isFetchedAfterMount && summary.isSuccess ? summary.data : undefined;
+  const preparing = summary.isFetching && preparingRecords(summary.failureReason);
+  const current =
+    !preparing && summary.isFetchedAfterMount && summary.isSuccess ? summary.data : undefined;
   useProjectChanges(current, summary.dataUpdatedAt);
   const fallback = !site?.getHome;
   const refresh = summary.refetch;
@@ -344,7 +349,8 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       stoppedProjects: current?.stoppedProjects,
       summarized: Boolean(current),
       loading: !summary.isFetchedAfterMount || summary.isPending,
-      failed: summary.isFetchedAfterMount && summary.isError,
+      preparing,
+      failed: !preparing && summary.isFetchedAfterMount && summary.isError,
       unreachable: summary.error instanceof ApiError && summary.error.code === 'unreachable',
       retry: () => void summary.refetch({ cancelRefetch: false }),
     };

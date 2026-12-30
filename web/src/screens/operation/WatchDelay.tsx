@@ -2,6 +2,7 @@ import { Fragment, useId, useState, type FormEvent, type ReactNode } from 'react
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ApiError, useApi, type InspectionRun, type Project } from '../../api';
+import { useHomeSummary } from '../../api/homeHooks';
 import type { InspectionStatus, WatchProgress } from '../../api/generated';
 import { Button } from '../../components/Button';
 import { Fold } from '../../components/Fold';
@@ -125,15 +126,8 @@ export function RunWatchProgress({
 
 /** 오늘: 뒤처진 감시가 있는 프로젝트마다 하나. 요약을 읽은 값만 쓰고 프로젝트마다 따로 묻지 않는다. */
 export function WatchBehindToday() {
-  const site = useApi().site;
-  // 오늘의 다른 칸과 같은 조회다. 같은 열쇠이므로 서버에 한 번 더 묻지 않는다.
-  const summary = useQuery({
-    queryKey: ['home'],
-    queryFn: ({ signal }) => site!.getHome!(signal),
-    enabled: Boolean(site?.getHome),
-    networkMode: 'always',
-    refetchInterval: 15_000,
-  });
+  // 먼저 조회하는 칸에 따라 준비 중 재시도가 달라지지 않도록 같은 설정을 쓴다.
+  const summary = useHomeSummary();
   const items = summary.data?.items ?? [];
   return items.map(({ projectId, name, watchBehind: late }) =>
     late ? (

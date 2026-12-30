@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import pytest
@@ -22,8 +23,14 @@ def tree(folder):
 # ---------------------------------------------------------------- A. the data folder is not there
 
 @pytest.fixture
-def server(tmp_path):
+def server(tmp_path, request):
     """A copy of the scripts beside the real programs. The service is registered; systemd and the network are stand-ins."""
+    case = getattr(request.node, "callspec", None)
+    if case and case.params.get("name") in ("install-service", "install-service-self-signed"):
+        # The service cannot see /tmp or /var/tmp. A refusal of a temporary path would hide the disk check.
+        place = TemporaryDirectory(dir=REPO)
+        request.addfinalizer(place.cleanup)
+        tmp_path = Path(place.name)
     install, home, tools = tmp_path / "install", tmp_path / "home", tmp_path / "bin"
     shutil.copytree(REPO / "deploy", install / "deploy")
     (install / ".offline-device").write_text("cpu\n")
@@ -102,6 +109,8 @@ def test_no_entry_writes_where_the_disk_is_not_mounted(server, name, state):
     before = tree(server.volume)
     result = called(server, name)
     assert tree(server.volume) == before, (result.returncode, result.stdout[-600:], result.stderr[-600:])
+    if name in ("install-service", "install-service-self-signed"):
+        assert result.returncode == 78 and str(server.data) in result.stderr and "디스크" in result.stderr, result.stderr
 
 
 PASSWORD = "a first installation phrase\n"
@@ -527,6 +536,13 @@ def test_the_list_of_results_counts_only_photos_with_an_answer(evaluated):
 
 # ---------------------------------------------------------------- the time estimate
 
+@pytest.fixture
+def pretraining_enabled(monkeypatch):
+    # The CPU journey lane disables all classifier pretraining. These cases explicitly request it.
+    monkeypatch.delenv("MODU_GETITUNE_PRETRAINED", raising=False)
+
+
+@pytest.mark.usefixtures("pretraining_enabled")
 @pytest.mark.parametrize("model", ["efficientnet_b0", "efficientnet_b3"])
 def test_a_chosen_model_is_asked_and_recorded_under_the_same_basis(api_server, monkeypatch, model):  # noqa: F811
     """The author's case leaves the model to the server. Here a person chooses it in the form."""
@@ -604,6 +620,7 @@ ENGINE = os.environ.get("MODU_GETITUNE_PYTHON", "")
 
 
 @pytest.mark.skipif(not Path(ENGINE).is_file(), reason="Set MODU_GETITUNE_PYTHON to the separate GetiTune interpreter")
+@pytest.mark.usefixtures("pretraining_enabled")
 @pytest.mark.parametrize("model, name", [("efficientnet_b0", "분류 경량형"), ("efficientnet_b3", "분류 정밀형")])
 def test_a_file_that_vanishes_after_the_last_check_ends_the_job_without_a_model(api_server, tmp_path, monkeypatch, model, name):  # noqa: F811
     """The whole way: the training is accepted, the file goes when the engine process begins, and the real engine reads it."""

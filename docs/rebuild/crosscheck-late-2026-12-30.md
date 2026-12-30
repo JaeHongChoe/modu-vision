@@ -456,3 +456,86 @@ The fifth cases are in `backend/tests/test_crosscheck_late_fifth_2026_12_30.py`,
   - `e2e-team/crosscheck-decision-fifth.spec.ts:20:1 › Q47 확정 답을 받은 뒤 목록을 기다리는 동안에도 결정을 알린다`
 
 **Limits.** No full suites, hosted replay, real browser cache eviction or OS crash, real full storage, company sign-in journey, live downgrade, large-mask timing or GPU work. The historical hosted failure's cause remains unverified. No product screens changed. The browser, isolated team servers and identity provider ran under the team wrapper and exited with it. The build, Python, measurement, Node and test processes ended. The final listing found only the checking shell and no listener on either test port. No detached work to stop. `mvr --drop` removed the checkout.
+
+## Sixth reading
+
+Reviewed joint head `0278251968c7`, including `cf7513eb87` and `294a77d12f`.
+**A — Do not sign.** Q50–52 are closed, but the guard misses tests skipped in every lane (Q53, Q54, Q56).
+**B — Sign.** The confirmation now precedes the list refresh and cached documents can no longer send or overwrite newer drafts, with only a delayed undo message left on the test-only line screen (Q57).
+
+### Server and CI
+
+| Finding | Severity | Place | Input, observed result and required result | Strict case in `backend/tests/test_crosscheck_late_sixth_2026_12_30.py` |
+|---|---|---|---|---|
+| Q53 | MAJOR | `scripts/ci/nowhere.py:169–181` | An unconditional `pytest.skip('waiting')` precedes an assertion. Collection sees no mark. The function names no variable and is not a fixture, so the guard reports nothing. The assertion cannot run in any lane. Require an explicit exception or report it. This is the documented blind spot. | `test_body_that_always_skips` |
+| Q54 | MAJOR | `scripts/ci/nowhere.py:28,150–151` | A legal bare `@pytest.mark.skip` never reaches the collector because the text filter requires an opening parenthesis. Discovery lists the file and the guard gives an empty answer. Report this skip as for a mark with parentheses. | `test_plain_skip_mark` |
+| Q55 | MEDIUM | `backend/api/v2/duplicate_labels.py:153–158,217–228`, `moves.py:230–239` | Move an older photo to another label. Between the rename and catalogue commit both file reads use the old path. The label and file digest survive, but the pixel hash is missing and a different PNG of the same pixels under the other label escapes the duplicate conflict check. After a second fill both hash and conflict appear. Resolve the new path after the move commits. No verdict change demonstrated. | `test_fill_during_rename` |
+| Q56 | MAJOR | `scripts/ci/nowhere.py:155–168` | Without the engine, pytest skips an entire module. With it, the module opens and one test runs, but a second test still has an unconditional skip mark. Both collectors report the skips. The guard checks only the original module name against the engine results and reports nothing. Check the newly visible tests individually. | `test_module_opens_but_test_stays_closed` |
+
+**Before and after, development server.** The only three lines deleted in the fifth Python file were its three expected-failure decorators. In one group rollback to `cf7513eb87^1` of `suite.py`, `related_checks.py` and `duplicate_labels.py`, two controls passed and these four failed in `backend/tests/test_crosscheck_late_fifth_2026_12_30.py`. With those files restored all six passed.
+
+- Q50 closed. `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_imported_autouse` missed the engine file before. Discovery now follows the imported fixture to its decorator.
+- Q51 closed. `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_changed_fixture[support]` and `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_changed_fixture[conftest]` selected nothing before. The consumer walk now includes the package, conftest and its imports.
+- Q52 closed. `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_historical_photos_are_not_all_read_per_chunk` counted four full comparisons over 301 rows before and two now. Chunks update current rows under the project lock only for matching file digests and missing pixel hashes. A full save settles dependent data at the end and can also run earlier for new duplicates. I found no label overwrite or cross-photo hash assignment. Q55 concerns a hash never filled during this run.
+
+**Time limit.** A real overrun ends red. `ci-fast.yml:69–121` gives each of four parts 25 minutes. `suite.py:252–327` uses estimated seconds only to distribute files. It waits for every nonempty process and returns a failure for a nonzero exit. A wait timeout prints progress and continues waiting. There is no cutoff that counts the unrun remainder as passed. I did not time a hosted run.
+
+**Five skips.** All five belong to `backend/tests/test_late_requests_second_2026_12_30.py::test_a_fixture_of_a_conftest_is_followed`. None reaches the discovery assertion in any lane. Line 802 skips these parameter combinations unconditionally, before even creating the fixture package. Other placements exercise their individual features. The fifth placement adds an intermediate fixture. All five independent checks in `test_five_omitted_combinations` passed. These deliberate omissions are distinguishable from a silently missing test if someone reads the pytest skips. A green guard alone cannot establish coverage.
+
+| Parameter suffix | Runs in any lane in the author's case? | Independent check |
+|---|---|---|
+| `[through-another--import pytest\n@pytest.fixture\ndef train(): pass\ndef test_it(train): pass\n-False]` | No | `shadowed` |
+| `[through-another--import pytest\n@pytest.fixture\ndef model(train): pass\ndef test_it(model): pass\n-True]` | No | `nested` |
+| `[through-another-(autouse=False)-def test_it(): pass\n-False]` | No | `manual` |
+| `[through-another-(autouse=True)-def test_it(): pass\n-True]` | No | `auto` |
+| `[through-another-(name='engine')-def test_it(engine): pass\n-True]` | No | `named` |
+
+### Pages
+
+| Finding | Severity | Place | Input, observed result and required result | Strict case |
+|---|---|---|---|---|
+| Q57 | MEDIUM | `web/src/screens/inspection/LineReview.tsx:111–132,167,542–547` | With the line gate opened for testing, reject a photo, wait for the next button, press Z and hold the new queue GET. The PUT succeeds and a separate queue read already contains the photo again. The page still says “확정을 되돌리는 중입니다.” until refresh finishes. Acknowledge the stored undo immediately and keep navigation locked separately. The distinction added for a saved verdict excludes undo (`verdict: null`). | `web/e2e-http/crosscheck-decision-sixth.spec.ts:6:1 › Q57 되돌림을 저장한 뒤의 안내 @opened` |
+
+**Rollback evidence on mvr.** I restored the production files from `294a77d12f^1` separately for the decision and for the two draft tests together. The assertions stayed intact. All temporary rollbacks were undone.
+
+- Q47 closed. `e2e-team/crosscheck-decision-fifth.spec.ts:20:1 › Q47 확정 답을 받은 뒤 목록을 기다리는 동안에도 결정을 알린다` failed once on rollback. Both versions returned 200 and an independent read confirmed the change. Previously the warning cleared and the success appeared only when I released the queue. Now `ReviewAssignment.tsx:220–242` shows success before invalidation. The controlled case and all nine cases in `web/e2e-team/second-label.spec.ts` passed, including the region at 1366×768 and 1920×1080.
+- Q48 closed. `src/crosscheckDraftsFifth.test.tsx > Q48 떠날 때 시작한 본인 확인이 뒤로 가기 뒤에 끝나면 보내기 전에 묻는다` sent one PUT after restoration on rollback. `windowDraft.ts:375–405,679–686` now checks the permanent flag both before and after waiting for the owner, and ignores a late write answer.
+- Q49 closed. `src/crosscheckDraftsFifth.test.tsx > Q49 되살린 문서가 같은 창의 다음 문서에 남긴 영역을 확인 없이 덮지 않는다` erased the next document's copy and put the earlier edit on the server on rollback. The cached document now refuses edits, reads cannot clear a newer copy, and restoration requests a reload even for a previously clean editor. Normal sign-out needs no warning on the sign-in page about unknown windows under the stated ruling. The account-link text and manual points 4–5 cover the browser-only question and repeated questions if answers could not be saved.
+
+### Box editor follow-up
+
+The unchanged `web/e2e-http/editor-history.spec.ts:535` case passed five times at `0278251968c7`. Neither a silent retry nor a false confirmation occurred. Four new browser controls in `web/e2e-http/crosscheck-decision-sixth.spec.ts` count every annotation PUT and independently read both server records. The original spec resets **before** forwarding.
+
+| Reset or intervention | Server and screen |
+|---|---|
+| Before forwarding | One PUT attempt, both original records unchanged, first photo still open, retry visible. Clicking it made the second attempt with the same original revision. Only the first photo became reviewed and its revision rose once. No saved time appeared on the next photo. |
+| After a successful commit | One PUT. A fresh read found a newer revision with the same drawing and confirmation. Only then did the editor advance. The second photo remained untouched. |
+| Hold only the following counts GET | The hosted symptom is reproducible. After 16 seconds there was one attempted PUT, no button, “저장 중…”, the first photo still open and neither photo reviewed. Releasing the read exposed the button. Manual retry then worked as above. |
+| A second editor saves a box before retry | The retry still carried revision zero. The server refused the stale write, the page reported the conflict, the other editor's box survived at revision one and the second photo stayed unchanged. |
+
+`useBoxEdits.ts:389–449,471–491` waits for the read on an uncertain outcome and stops the flush on failure. `api/hooks.ts:659–681` and `api/http/index.ts:414–420,457–467` read counts and photos. The request has no application deadline (`api/http/client.ts:224–245`). A pending read can therefore delay retry until the network answers or fails. It does not mark the work saved. The button is the error state, not evidence that a write began. Check the attempted PUT, then the completed verification GETs before asserting the retry. The pre-send key guard can also decline early input. The hosted log alone cannot identify which event occurred. These controls pass and do not assert a new 15-second product deadline.
+
+`detection.py:106–120` checks the submitted revision inside the transaction in `routes.py:4236–4250`. `DetectionEditor.tsx:854–883` checks the current photo ID and the saved confirmation and boxes before moving. Save status belongs to the photo and revision (`useBoxEdits.ts:716–731`). These paths have no dependency on the reading draft lifecycle. I did not delay a successful answer across a separate manual navigation.
+
+### Sixth reading runs
+
+Development server (`mvr`) only, synthetic projects and isolated pytest trees. Each row is a separate run. Counts separate expected failures from ordinary passes.
+
+| Scope | Passed | Failed | Expected failures | Skipped |
+|---|---:|---:|---:|---:|
+| Fifth Python file on the group rollback | 2 | 4 | 0 | 0 |
+| Fifth draft file on rollback, Q48 and Q49 only | 0 | 2 | 0 | 2 filtered |
+| Controlled Q47 on rollback | 0 | 1 | 0 | 0 |
+| Restored team browser, controlled Q47 and second-label | 10 | 0 | 0 | 0 |
+| Fifth and sixth Python files plus three static guards, before adding Q56 and five controls | 74 | 0 | 3 | 0 |
+| Author's second late-request file, selected fixture, dependency, fallback, runner and concurrent fill tests | 50 | 0 | 0 | 5 (116 deselected) |
+| Final fifth and sixth Python files with `test_opened_server.py`, `test_service_text_encoding.py`, `test_release_gate.py` | 79 | 0 | 4 | 0 |
+| Vitest, `crosscheckDraftsFifth`, `useDraft.cases`, `decisionTold`, `LineReview`, `crosscheckListread` | 87 | 0 | 1 | 0 |
+| Opened HTTP line screen, Q57 initial probe | 0 | 0 | 1 | 0 |
+| Opened HTTP line screen, Q57 after formatting and allowing time for a render | 0 | 0 | 1 | 0 |
+| Unchanged editor-history case at line 535, five repeats | 5 | 0 | 0 | 0 |
+| Final HTTP reader file, four box controls and Q57 | 4 | 0 | 1 | 0 |
+
+Across the final runs, counting each selected case once except the five requested repeats, **235 passed, 0 unexpected failures, 6 expected failures and 5 skipped**. Playwright counts Q57 in its passing total. Vitest's existing expected failure was `src/crosscheckListread.test.tsx > Y9 미리 읽은 뒤 더 앞선 불합격이 도착하면 현재 첫 사진을 맡고 연다`. The rollback failures and their exact names appear above. An intermediate Python collection stopped at a stray period in the added controls before running tests. I removed it. The first formatting and lint checks flagged a tuple layout and an unused initializer. After correction and again after the box additions, Prettier and ESLint passed for the reader spec and project `tsc --noEmit` passed.
+
+No full backend or web suite, hosted jobs, engine training, private data, actual browser crash or forced cache eviction. The draft checks used simulated lifecycle events. The team and HTTP cases used real isolated servers. All pytest, Node, browser and test-server processes finished. A final process listing found only the checking shell and neither fixed port listening. The development checkout was dropped.
