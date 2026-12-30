@@ -316,20 +316,20 @@ def summarize(project, actor=None):
                 facts = inspection.run_policy(project, designated, policy_state)
                 # A list may trust the date of a training note for display. Certification
                 # needs actual digests. Ask for them even if the note is newer than the files.
+                # Only the pass side is unknown until then: a recorded stop stays as the policy gave it.
                 if facts and (facts.get("passCriterion") or {}).get("certification", {}).get("reason") == "no_evaluation":
                     root = model_binding.folder(project, designated)
                     if listed_files.unchanged_since_note(root):
                         listed_files.digests(root)
-                        raise NotKnownYet(None)
-                    if listed_files.awaited(root):
-                        raise NotKnownYet(None)
+                        unknown = True
+                    unknown = unknown or listed_files.awaited(root)
             except NotKnownYet as pending:
                 facts, unknown = None, not pending.failed
         # Without a policy an inspection leaves every pass to a person, so the page says "held".
         held = None if unknown else True if facts is None else facts.get("automaticPassSuspended")
         facts = facts or {}
         reject_held = facts.get("automaticRejectHeld")
-        criterion = facts.get("passCriterion") or {}
+        criterion = {} if unknown else facts.get("passCriterion") or {}
         pass_reason = criterion.get("reason") if held is False else None
         if held:
             training_hold = operations_status.training_hold(project, policy_state, designated)

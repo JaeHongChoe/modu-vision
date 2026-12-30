@@ -1,5 +1,6 @@
 """A lost description belongs to one model. No other project or choice depends on it."""
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -245,6 +246,44 @@ def test_home_waits_for_the_files_of_a_recorded_evaluation(two, monkeypatch):  #
     known = home()
     assert not known["automaticPassUnknown"]
     assert known["passCriterion"]["certification"]["met"] is True
+
+
+def test_home_tells_a_recorded_stop_while_the_files_are_checked(two, monkeypatch):  # noqa: F811
+    """The digests are held back: the pass side is not known, and the stop of the rejects and of the passes is told at once (R781)."""
+    from backend.api.v2 import calibration, decision_records, field_evidence
+    from backend.engine import model_files
+
+    monkeypatch.setattr(model_files, "_settled", lambda stamp: False)
+    client, _, project = two("classification")
+    model = store.read_state(project)["activeModelId"]
+    with decision_records.connection(store.v2_dir(project)) as db:
+        calibration.schema(db)
+        db.execute("insert into mes.reject_safety values(?,?)", (model, json.dumps(dict(
+            since=0., suspended=True, suspendedAt="2026-12-13T00:00:00+00:00"))))
+    policy = inspection.run_policy
+
+    def stopped(*args):   # the policy as it is, with a stop of the automatic pass on record as well
+        return dict(policy(*args), fieldReason="overdue_audit", fieldConfig=dict(key="none", target=.05))
+    monkeypatch.setattr(inspection, "run_policy", stopped)
+    monkeypatch.setattr(field_evidence, "stop_notice", lambda db, model, target, reason: dict(type=reason, modelId=model))
+    go = threading.Event()
+    listed_files._reader.submit(go.wait, 60)
+    try:
+        def home():
+            rows = client.get("/api/v2/home").raise_for_status().json()["items"]
+            return next(row for row in rows if row["projectId"] == project["id"])
+
+        for row in (home(), home()):
+            assert row["automaticPassUnknown"] and row["automaticPassHeld"] is None and row["passCriterion"] is None, row
+            assert row["passAuthority"] is None and row["passReason"] is None, row
+            assert row["automaticRejectHeld"] is True, row
+            assert row["latestFieldNotice"]["type"] == "overdue_audit", row
+    finally:
+        go.set()
+    listed_files._reader.submit(int).result(timeout=30)
+    known = home()
+    assert not known["automaticPassUnknown"] and known["automaticRejectHeld"] is True
+    assert known["latestFieldNotice"]["type"] == "overdue_audit"
 
 
 @pytest.mark.parametrize("kind", ["classification", "detection", "segmentation", "anomaly"])
