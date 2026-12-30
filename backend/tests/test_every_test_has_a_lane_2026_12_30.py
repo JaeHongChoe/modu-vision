@@ -17,7 +17,7 @@ BODY = "def test_body(): pass\n"
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the lanes run on Linux")
 def test_every_test_runs_in_some_lane():
-    assert nowhere.nowhere() == [], "write down in scripts/ci/nowhere.py where it runs, or let scripts/ci/suite.py find its lane"
+    assert nowhere.nowhere() == [], "let scripts/ci/suite.py find its lane, or write it down. " + nowhere.PROOF
 
 
 def test_the_variables_of_a_lane_are_those_of_its_hosted_job():
@@ -37,9 +37,15 @@ def test_the_variables_of_a_lane_are_those_of_its_hosted_job():
      ("pytest_runtest_setup", "asks for MV_NEW")),
     ("import os, pytest\n@pytest.fixture(autouse=True)\ndef engine():\n" + SKIPS, BODY, None),
     ("", f"import os, pytest\n@pytest.mark.skipif(not os.getenv('{ENGINE}'), reason='engine')\n" + BODY, None),
-    ("", "import pytest\n@pytest.mark.skipif(True, reason='Metal device unavailable')\n" + BODY, None),
+    ("", "import pytest\n@pytest.mark.skipif(True, reason='this machine has the command')\n" + BODY, None),
     ("", BODY, None),
-], ids=["made", "mark", "module", "fixture", "variable", "hook", "found fixture", "found mark", "written down", "plain"])
+    ("", "import unittest\nclass TestIt(unittest.TestCase):\n    def test_body(self):\n        self.skipTest('no')\n",
+     ("test_body", "always skips: self.skipTest('no')")),
+    ("", "import pytest\ndef test_body(tmp_path):\n    with open(__file__):\n        pytest.skip('no')\n", ("test_body", "always skips: pytest.skip('no')")),
+    ("", "import pytest\ndef test_body():\n    with pytest.raises(BaseException):\n        pytest.skip('no')\n", None),
+    ("", "import shutil, pytest\ndef test_body():\n    if not shutil.which('no-such-tool'):\n        pytest.skip('no')\n", None),   # the joined result tells
+], ids=["made", "mark", "module", "fixture", "variable", "hook", "found fixture", "found mark", "written down", "plain", "case",
+        "with", "caught", "a tool"])
 def test_what_no_lane_runs_is_told(tmp_path, conftest, source, told):
     folder = tmp_path / "backend/tests"
     folder.mkdir(parents=True)

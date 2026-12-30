@@ -4,9 +4,14 @@ umask 077
 cd "$(dirname "$0")/../.."
 data=$(realpath -m "${MV_DATA:-$HOME/.local/share/modu-team}")
 export MV_DATA="$data"
-# Let the ordinary launcher report an absent installation before even creating the weights folder.
-if [[ ${1:-} != --init-only && ! -f $data/accounts/accounts.sqlite ]]; then
-    exec deploy/run "$@"
+init=0
+if [[ ${1:-} == --init-only ]]; then
+    init=1
+    shift
+    [[ $# == 0 || ( $# == 1 && $1 == --new-installation ) ]] || exit 2
+    deploy/require-data "$data" --prepare "$@"
+else
+    deploy/require-data "$data"
 fi
 read -r MV_DEVICE < .offline-device
 export MV_DEVICE
@@ -33,8 +38,8 @@ while IFS= read -r -d '' source; do
         )
     fi
 done < <(find .offline-weights -type f -print0)
-if [[ ${1:-} == --init-only ]]; then
-    exec .team-backend/bin/python -m backend.team_server init --data "$data" --admin "${MV_ADMIN:-admin}"
+if ((init)); then
+    exec .team-backend/bin/python -m backend.team_server init --data "$data" --admin "${MV_ADMIN:-admin}" "$@"
 fi
 given=${MV_TIMEZONE:-}
 MV_TIMEZONE=$(deploy/site-zone)

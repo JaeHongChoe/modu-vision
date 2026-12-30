@@ -9,7 +9,7 @@ name: Installed service
   pull_request:
     paths: ['deploy/**', 'scripts/acceptance/installed_service.sh', '.github/workflows/installed-service.yml']
   push:
-    branches: [main, 'ci/gate-*', 'ci/w-fx-deploy-1']
+    branches: [main, 'ci/gate-*', 'ci/w-fx-deploy-1', 'ci/w-fx-openmarks-1']
 
 permissions:
   contents: read
@@ -58,3 +58,62 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           scripts/acceptance/service_settings.sh
           MV_EXPECT_RESTRICTION=yes scripts/acceptance/installed_service.sh register
+      - name: Wait for a late data disk and recover without a start command
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $GITHUB_ACTIONS == true && $RUNNER_ENVIRONMENT == github-hosted && $MV_THROWAWAY_MACHINE == 1 ]]
+          export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+          data="$HOME/.local/share/modu-team"
+          unit=modu-team.service
+          away=$(mktemp -d "$HOME/.local/share/late-disk.XXXXXXXX")
+          put_back() {
+            [[ -d $away/original ]] || return 0
+            if [[ -e $data ]]; then mv -T "$data" "$away/unexpected"; fi
+            mv -T "$away/original" "$data"
+          }
+          trap put_back EXIT
+          listing() {
+            if [[ -e $data ]]; then
+              find "$data" -printf '%P %y %i %s %T@\n' | sort | sha256sum
+            else
+              echo absent
+            fi
+          }
+          systemctl --user stop modu-team-backup.timer modu-team-backup.service
+          for shape in empty absent; do
+            systemctl --user stop "$unit"
+            mv -T "$data" "$away/original"
+            reason="찾을 수 없습니다"
+            if [[ $shape == empty ]]; then
+              mkdir "$data"
+              reason="설치가 완료된 기록이 없습니다"
+            fi
+            before=$(listing)
+            since=$(date +%s)
+            systemctl --user start --no-block "$unit"
+            deadline=$((SECONDS+35))
+            while :; do
+              tries=$(sudo journalctl --no-pager -o cat --since "@$since" "_SYSTEMD_USER_UNIT=$unit" |
+                awk -v reason="$reason" 'index($0,"데이터 폴더") && index($0,reason) { n++ } END { print n+0 }')
+              if (( tries >= 2 )) && [[ $(systemctl --user show "$unit" -p ExecMainStatus --value) == 78 ]] &&
+                 ! systemctl --user is-active --quiet "$unit"; then break; fi
+              (( SECONDS < deadline )) || { echo "FAILED $shape: expected two Korean refusals with exit 78"; exit 1; }
+              sleep 1
+            done
+            [[ $(listing) == "$before" ]] || { echo "FAILED $shape: changed data path"; exit 1; }
+            if [[ $shape == empty ]]; then rmdir "$data"; fi
+            put_back
+            restored=$SECONDS
+            until systemctl --user is-active --quiet "$unit" &&
+                  curl --silent --fail --max-time 2 --cacert "$data/tls/server.crt" https://localhost:8443/health >/dev/null; do
+              (( SECONDS - restored < 40 )) || { echo "FAILED $shape: no automatic recovery"; exit 1; }
+              sleep 1
+            done
+            echo "RESULT $shape: $tries refusals, unchanged path, automatic recovery in $((SECONDS-restored)) s"
+          done
+          rmdir "$away"
+          systemctl --user start modu-team-backup.timer
+          systemctl --user is-active --quiet "$unit"
+          echo "RESULT service active on its original data folder"

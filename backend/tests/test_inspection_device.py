@@ -114,6 +114,8 @@ def test_cli_writes_the_state_and_prints_the_device(monkeypatch, tmp_path, capsy
     monkeypatch.delenv("MV_INSPECTION_DEVICE", raising=False)
     monkeypatch.setattr(device, "_PROBE_COMMAND",
                         [sys.executable, "-c", f"print({json.dumps(device.probe())!r})"])
+    from backend.tests.prepared_installation import prepare
+    prepare(tmp_path)
     assert device.main(["probe", "--data", str(tmp_path), "--print-device"]) == 0
     out = capsys.readouterr()
     assert out.out.strip() == "cuda:0" and "GPU 0" in out.err
@@ -161,6 +163,8 @@ def test_continuing_fallback_and_recovery(tmp_path, monkeypatch):
     monkeypatch.delenv("MV_INSPECTION_DEVICE", raising=False)
     monkeypatch.delenv("MODU_PATCH_ORT_DEVICE", raising=False)
     cpu = dict(device="cpu", checkedAt="first", reason="no_gpu")
+    from backend.tests.prepared_installation import prepare
+    prepare(tmp_path)
     device.write(tmp_path, cpu)
     assert device.fallback() is None
     device.write(tmp_path, dict(device="cuda:0", reason="gpu"))
@@ -199,3 +203,16 @@ def test_session_reports_the_provider_that_returned_the_answer(tmp_path, monkeyp
     engine.cuda = True
     session.run(None, {})
     assert device.fallback() is None
+
+
+def test_read_only_probe_needs_no_installation_and_never_writes(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MV_DATA", raising=False)
+    monkeypatch.setattr(device, "checked_probe", lambda: dict(device="cuda:2", message="검사 장치를 확인했습니다."))
+    monkeypatch.setattr(device, "write", lambda *_: pytest.fail("unexpected record"))
+    assert device.main(["probe-read-only", "--print-device"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "cuda:2\n" and captured.err == "검사 장치를 확인했습니다.\n"
+    with pytest.raises(SystemExit) as rejected:
+        device.main(["probe-read-only", "--data", "missing"])
+    assert rejected.value.code == 2 and not list(tmp_path.iterdir())

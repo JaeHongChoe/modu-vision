@@ -31,10 +31,16 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
 mkdir -p "$TMP/data/projects" "$TMP/data/backups/scheduled"
 cd "$REPO"
 # 복원 점검(server-care.spec.ts)이 대조할 예약 백업 하나. 서버가 켜진 뒤에는 만들 수 없다.
+# 서버 시험 도구가 첫 계정을 직접 만들므로 백업에 쓸 계정은 따로 준비합니다.
+"$PY" -c 'from backend.engine.shared_accounts import AccountStore
+from pathlib import Path
+import secrets, sys
+AccountStore(Path(sys.argv[1])).bootstrap("admin", secrets.token_urlsafe(24))' "$TMP/data/accounts/accounts.sqlite"
 # No service runs here, so there is no file of its settings to ask which secrets a backup leaves out.
 PYTHONPATH="$REPO/backend/tests/steady_disk:$REPO" MODU_SERVICE_ENV=/dev/null "$PY" -m backend.team_restore backup "$TMP/data" \
   "$TMP/data/backups/scheduled/20261221T030000000000000Z.tar.gz" >"$TMP/backup.log" 2>&1 ||
   { cat "$TMP/backup.log"; exit 1; }
+mv "$TMP/data/accounts" "$TMP/backup-accounts"
 # 사내 계정 로그인: 이 서버의 127.0.0.1에서만 받는 시험용 OIDC 공급자. 팀 서버(localhost)와 다른 사이트다.
 # 클라이언트 암호는 실행할 때마다 새로 만들어 임시 폴더에만 둔다.
 mkdir -p "$TMP/idp"

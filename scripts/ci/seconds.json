@@ -436,6 +436,7 @@
   "join_labels_2026_12_26": {"backend": 120},
   "join_repaired_copies_2026_12_24": {"backend": 119},
   "join_secondlabel_2026_12_26": {"backend": 80},
+  "joined_outcomes_2026_12_30": {"backend": 180},
   "kept_line_photos": {"backend": 49},
   "korean_condition_vlm": {"backend": 1},
   "label_candidate_api": {"backend": 1},

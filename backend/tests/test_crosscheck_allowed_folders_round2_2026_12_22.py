@@ -412,6 +412,7 @@ def test_explicit_migrate_of_raw_copy(tmp_path, layout):
         # Only the registry was brought over. Neither a location record nor a project names the source.
         raw = tmp_path / "copy"
         (raw / "projects").mkdir(parents=True)
+        shutil.copytree(data / "accounts", raw / "accounts")
         shutil.copy2(data / "inspection-folders.sqlite", raw)
     with client_for(data) as api:
         assert api.delete(root).status_code == 204

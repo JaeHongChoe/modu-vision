@@ -15,6 +15,9 @@ from scripts.ci.related_checks import GUARD_ONLY, ROOT, full_pytest_references
 
 # Hosted seconds from the release snapshot. Keys omit test_ and .py.
 SECONDS = json.loads(Path(__file__).with_name('seconds.json').read_text(encoding='utf-8'))
+# A part of the fast lane has 25 minutes, and its installation takes some of them. A selection that needs longer by the
+# seconds above is not started there: the full regression decides.
+FAST_MINUTES = 18
 
 
 def seconds(path: str, lane: str, root: Path = ROOT) -> int:
@@ -263,7 +266,29 @@ def split(paths: list[str], count: int, lane: str, root: Path = ROOT) -> list[li
     return parts
 
 
-def run(parts: list[list[str]]) -> int:
+def minutes(paths: list[str], count: int, processes: int, root: Path = ROOT) -> float:
+    """How long the longest of so many parts takes, by the seconds of the hosted run."""
+    return max((sum(seconds(path, 'backend', root) for path in own) for part in split(paths, count, 'backend', root)
+                for own in split(part, processes, 'backend', root)), default=0) / 60
+
+
+def plan(paths: list[str], count: int, processes: int, root: Path = ROOT) -> bool:
+    """Whether the fast lane starts this selection. The answer goes to the later steps of the job, the reason to its page."""
+    needed = minutes(paths, count, processes, root)
+    fits = needed <= FAST_MINUTES
+    text = (f'{len(paths)} related test files, about {needed:.0f} minutes for each part.' if fits else
+            f'This change selects more than the fast lane runs: {len(paths)} test files, about {needed:.0f} minutes for each '
+            f'part, where {FAST_MINUTES} are possible. None of them was started here. The full regression on this exact head '
+            'decides, and the change cannot be merged without it.')
+    print(text)
+    for name, line in (('GITHUB_OUTPUT', f'fits={str(fits).lower()}'), ('GITHUB_STEP_SUMMARY', text)):
+        if os.environ.get(name):
+            with open(os.environ[name], 'a', encoding='utf-8') as stream:
+                print(line, file=stream)
+    return fits
+
+
+def run(parts: list[list[str]], outcomes: Path | None = None) -> int:
     # conftest.py releases FastAPI caches after each test. Separate logs and
     # basetemps keep concurrently running files independent.
     with tempfile.TemporaryDirectory() as folder:
@@ -276,6 +301,8 @@ def run(parts: list[list[str]]) -> int:
             command = [sys.executable, '-m', 'pytest', '-q', '-rfEs', '--tb=short',
                        '--durations=25', '-p', 'no:cacheprovider', '-o', 'faulthandler_timeout=3000',
                        '--basetemp', str(Path(folder) / f'tmp-{number}'), *paths]
+            if outcomes:   # for scripts/ci/outcomes.py. pytest names the files from backend/ on, where its settings are.
+                command += [f'--junitxml={outcomes.resolve() / f"{number}.xml"}', '--junitprefix=backend']
             with log.open('wb') as output:
                 jobs.append((subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT), log))
         failed = False
@@ -299,7 +326,11 @@ def main() -> int:
     parser.add_argument('--part', default='1/1', help='one-based index/count')
     parser.add_argument('--processes', type=int, choices=[1, 2, 3], default=1)
     parser.add_argument('--selection', type=Path, help='PR selection, one test path per line')
+    parser.add_argument('--plan', action='store_true', help='only say whether the fast lane starts the selection')
+    parser.add_argument('--outcomes', type=Path, help='folder for the result files')
     args = parser.parse_args()
+    if args.plan and not args.selection:
+        parser.error('only a selection is planned')
     index, count = map(int, args.part.split('/'))
     if not 1 <= index <= count:
         parser.error('part outside the matrix')
@@ -312,6 +343,9 @@ def main() -> int:
         if chosen.difference(paths, allowed):
             parser.error('selection contains unknown files')
         paths = sorted(chosen)
+    if args.plan:
+        plan(paths, count, args.processes)
+        return 0
     mine = split(paths, count, args.lane)[index - 1]
     if not mine:
         if not args.selection:
@@ -325,7 +359,7 @@ def main() -> int:
         os.environ['TORCH_HOME'] = tempfile.mkdtemp(prefix='torch-')
         os.environ['HF_HUB_OFFLINE'] = '1'
         parts = [sorted(mine)]
-    return run(parts)
+    return run(parts, args.outcomes)
 
 
 if __name__ == '__main__':

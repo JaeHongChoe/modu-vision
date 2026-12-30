@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 from types import SimpleNamespace
 import unicodedata
 
@@ -780,7 +781,7 @@ ENGINE_FIXTURE = ("import os\nimport pytest\n@pytest.fixture{}\ndef train():\n"
                   "    if not os.getenv('MODU_" + "GETITUNE_PYTHON'):\n        pytest.skip('')\n")
 
 
-@pytest.mark.parametrize("fixture, source, chosen", [
+FOLLOWED = [
     ("", "def test_it(train): pass\n", True),
     ("", "import pytest\n@pytest.mark.usefixtures('train')\ndef test_it(): pass\n", True),
     ("", "def test_it(request): request.getfixturevalue('train')\n", True),
@@ -790,16 +791,19 @@ ENGINE_FIXTURE = ("import os\nimport pytest\n@pytest.fixture{}\ndef train():\n"
     ("", "def test_it(): pass\n", False),
     ("(autouse=False)", "def test_it(): pass\n", False),
     ("", "import pytest\n@pytest.fixture\ndef train(): pass\ndef test_it(train): pass\n", False),
-])
-@pytest.mark.parametrize("place", ["beside", "above", "imported", "all-of-it", "through-another"])
+]
+
+
+# Through another fixture one way of writing it is enough. The others are not made, so that none is skipped.
+@pytest.mark.parametrize("place, fixture, source, chosen", [
+    (place, *case) for place in ("beside", "above", "imported", "all-of-it", "through-another") for case in FOLLOWED
+    if place != "through-another" or not case[0] and "def model" not in case[1] and "def train" not in case[1]])
 def test_a_fixture_of_a_conftest_is_followed(tmp_path, place, fixture, source, chosen):
     from scripts.ci import suite
     text = ENGINE_FIXTURE.format(fixture)
     if place in ("imported", "all-of-it"):
         _tests(tmp_path, support=text, conftest=f"from .support import {'train' if place == 'imported' else '*'}\n")
     elif place == "through-another":
-        if fixture or "def model" in source or "def train" in source:
-            pytest.skip("one way of writing it is enough here")
         _tests(tmp_path, conftest=text.replace("def train", "def engine") + "@pytest.fixture\ndef train(engine): pass\n")
     else:
         _tests(tmp_path, conftest=text)
@@ -1025,6 +1029,75 @@ def test_a_photo_that_gets_another_label_in_between_has_its_hash_too(tmp_path, m
     monkeypatch.setattr(duplicate_labels, "_keep_pixels", between)
     assert duplicate_labels.fill_pixel_hashes(place.project) == 300
     assert all(photo.get("pixelSha256") for photo in place.rows().values())
+
+
+def test_a_photo_that_moves_twice_while_it_is_looked_for_has_its_hash(tmp_path, monkeypatch):
+    """Q55. Each move is held between its rename and its save."""
+    place = _unhashed(tmp_path, count=30)
+    (pid, photo), _ = list(place.rows().items())[10:12]
+    first = store.photo_path(place.project, photo)
+    others = [name for name in place.classes if name != photo["label"]]
+    read, replace, looked, renamed, commits = Path.read_bytes, os.replace, threading.Event(), threading.Event(), []
+
+    def read_bytes(path):
+        if path == first and not looked.is_set():
+            looked.set()
+            assert renamed.wait(15)
+        return read(path)
+
+    def rename(src, dst, *args, **kwargs):
+        done = replace(src, dst, *args, **kwargs)
+        if Path(dst).name == first.name and Path(src) != Path(dst) and Path(dst).suffix == ".png":
+            commits.append(Path(dst))
+            renamed.set()
+            time.sleep(.5)   # the fill looks for the photo now, and has to wait for the save
+        return done
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(os, "replace", rename)
+    filling = threading.Thread(target=duplicate_labels.fill_pixel_hashes, args=(place.project,))
+    filling.start()
+    assert looked.wait(15)
+    for label in others:
+        move_photos(place.api, place.id, [pid], label).raise_for_status()
+    filling.join(60)
+    assert len(commits) == 2 and not filling.is_alive()
+    row = place.rows()[pid]
+    assert row["label"] == others[-1] and row["pixelSha256"]
+    assert all(other.get("pixelSha256") for other in place.rows().values())
+
+
+def test_the_name_that_a_moved_photo_left_can_be_another_photos(tmp_path):
+    """Q55. The file at the listed place is there and is not this photo."""
+    place = _unhashed(tmp_path, count=30)
+    (pid, photo), (_, other) = list(place.rows().items())[10:12]
+    listed = store.photo_path(place.project, other)
+    data = duplicate_labels._content(place.project, pid, photo["sha256"], listed)
+    assert hashlib.sha256(data).hexdigest() == photo["sha256"]
+    assert duplicate_labels._content(place.project, "p_gone", photo["sha256"], listed) is None
+    store.photo_path(place.project, photo).write_bytes(b"changed")
+    assert duplicate_labels._content(place.project, pid, photo["sha256"], listed) is None
+
+
+def test_an_older_photo_that_moves_has_its_upright_hash_in_the_same_fill(tmp_path, monkeypatch):
+    """Q55, for photos that were hashed before the upright rule."""
+    place = _unhashed(tmp_path, count=30, checked=False)
+    pid, photo = list(place.rows().items())[10]
+    exif = Image.Exif()
+    exif[274] = 6
+    with store.transaction(place.project) as state:
+        _write(place, state["photos"][pid], Image.new("RGB", (32, 24), (9, 9, 9)), exif=exif)
+        for row in state["photos"].values():
+            row["pixelSha256"] = "0" * 39 + "1"
+    label = next(name for name in place.classes if name != photo["label"])
+    inner, moved = duplicate_labels._upright_hashes, []
+
+    def before(*args):
+        moved.append(move_photos(place.api, place.id, [pid], label).raise_for_status())
+        return inner(*args)
+    monkeypatch.setattr(duplicate_labels, "_upright_hashes", before)
+    assert duplicate_labels.fill_pixel_hashes(place.project) == 1 and moved
+    kept = place.meta()[duplicate_labels.UPRIGHT]
+    assert kept["checked"] and set(kept["hashes"]) == {place.rows()[pid]["sha256"]}
 
 
 def test_a_save_in_between_and_a_changed_file_are_kept(tmp_path, monkeypatch):

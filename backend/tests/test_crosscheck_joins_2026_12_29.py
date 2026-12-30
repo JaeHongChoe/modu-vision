@@ -317,6 +317,8 @@ def test_device_after_runtime_fallback(tmp_path, monkeypatch):
     gpus(monkeypatch, ["A"])
     probe = device.probe({})
     assert probe["device"] == "cuda:0"
+    from backend.tests.prepared_installation import prepare
+    prepare(tmp_path)
     device.write(tmp_path, probe)
     monkeypatch.setenv("MODU_PATCH_ORT_DEVICE", probe["device"])
     engine = FakeSession(ort, ["CUDAExecutionProvider"])
@@ -526,6 +528,8 @@ def test_failed_device_child_falls_back_once(tmp_path, monkeypatch, capsys, fail
             raise subprocess.TimeoutExpired(argv, timeout)
         return subprocess.CompletedProcess(argv, -9, b"", b"")
 
+    from backend.tests.prepared_installation import prepare
+    prepare(tmp_path)
     with monkeypatch.context() as patch:
         patch.setattr(device.subprocess, "run", child)
         assert device.main(["probe", "--data", str(tmp_path), "--print-device"]) == 0

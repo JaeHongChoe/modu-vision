@@ -32,12 +32,10 @@ def check_guard(root, source):
         raise UnseenSkip(source)
 
 
-@pytest.mark.xfail(strict=True, raises=UnseenSkip, reason="Q53 unconditional skip inside the body")
 def test_body_that_always_skips(tmp_path):
     check_guard(tmp_path, "def test_use():\n    pytest.skip('waiting')\n    assert False\n")
 
 
-@pytest.mark.xfail(strict=True, raises=UnseenSkip, reason="Q54 the skip decorator needs no parentheses")
 def test_plain_skip_mark(tmp_path):
     check_guard(tmp_path, "@pytest.mark.skip\ndef test_use(): assert False\n")
 
@@ -46,7 +44,6 @@ class MissingHash(AssertionError):
     pass
 
 
-@pytest.mark.xfail(strict=True, raises=MissingHash, reason="Q55 the path lookup precedes the catalogue commit")
 def test_fill_during_rename(tmp_path, monkeypatch):
     site = Site(tmp_path, "classification", 3)
     photos = sorted(site.rows().items(), key=lambda item: item[1]["added_at"])
@@ -108,7 +105,6 @@ def test_fill_during_rename(tmp_path, monkeypatch):
         raise MissingHash("Only a later fill sees the new path")
 
 
-@pytest.mark.xfail(strict=True, raises=UnseenSkip, reason="Q56 a skipped module hides individual skips in the engine collection")
 def test_module_opens_but_test_stays_closed(tmp_path):
     path = "backend/tests/test_use.py"
     file = tmp_path / path

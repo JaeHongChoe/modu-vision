@@ -86,3 +86,80 @@ All on the development server, at most 4 processes in one run.
 | the author's `test_copy_waiting_receipt.py` | 4 passed |
 
 **Not run:** the whole backend suite, the web tests, a browser, the 12-hour run, native Windows, the hosted lane. The two busy errors of LL7 and the three of the second start were injected; the locks of the other cases are real.
+
+---
+
+# Second reading: the repair of LL1 to LL9
+
+**Not signed.** LL1 to LL8 are closed. LL9 is closed for a pass that a person withdraws and for one rejected through the same photo elsewhere. LL11 and LL12 hold the signature: in both, a receiver can still hold 합격 for a photo that is 재검, and nobody is told.
+
+Read at `e7c3a3c1d1`, which holds the hand-in `4e3d2afbb1`. No product file was changed. New cases: `backend/tests/test_crosscheck_longlocks_second_2026_12_30.py`; open findings are strict expected failures.
+
+LL11 and LL12 are major by the rule given for this round (a missing warning is not accepted, and nobody else is told). By effect alone I would call them medium, because the correction itself is still sent and tried again.
+
+| No. | Severity | For whom | What happens | Place |
+|---|---|---|---|---|
+| LL12 | major | the person responsible after an update from a version before 2026-12-23 | Such a ledger has no list of what was told. Only records that are 합격 now are written into it, so a pass withdrawn before the update gets no warning although its correction waits in the queue. The operation page has no word of it. | `notice_follow.py` `_create`; `decision_records.py` `_correction_receipts` |
+| LL11 | major | the person responsible after a restore | The backup says 재검, confirmed. The restore marks it as not sure, because 합격 may have been told since, and tells it again. Until the receiver confirms, there is no warning, also after 20 refused attempts. It is the same whether the backup has the new table or not. | `restore_notices.py` `_tell_again`; `_correction_receipts` asks `notice_pass_due`, where the confirmed record is gone |
+| LL10 | medium | the person who relies on the photo page | Raising the second check to 100 % ends a told pass without rewriting its record. Photo, inspection and operation page give no `correctionWarning`, and the first fill leaves it out. The operation page does name the photo in `passesChanged`, so it is not hidden. | `decision_records.py` `save`, `_correction_receipts` |
+| LL14 | minor | whoever opens the first page after the update | Two first openings at once: one is refused immediately with "database is locked", without its wait (every pair tried). Without `e765f6a41b` both succeed. The table is complete, and the next opening works. | `_correction_receipts`: it reads the table list first and then has to write |
+| LL13 | minor | the person whose withdrawal was refused | If the commit fails after the rename, the record says 합격 and the file lies in 재검. Three full rounds show nothing; after a restart the operation page names it. The next word on the photo repairs it. | `live_copies.py` `_before_commit` |
+
+## 1. LL1 to LL9
+
+The marked cases of my first file are the proof. They failed at `d04445850c`, before the repair, and pass now. That is a rollback of the whole group, not of single commits.
+
+| No. | State | Proof |
+|---|---|---|
+| LL1, LL2 | closed | three marked cases, now passing |
+| LL3, LL4, LL5, LL7, LL8 | closed | one marked case each, now passing |
+| LL6 | closed as an observation | It had no failing case. The author's case only fails without the repair because it replaces a function that did not exist before. My measurements are in section 2. |
+| LL9 | closed for the two causes above, open for LL10, LL11 and LL12 | my marked case passes. Without `e765f6a41b`, four of the author's update cases fail |
+
+**The author's changes to my first file.** Beside the marks there are three, and all are right:
+
+- The export and report case puts a real obstacle into the target folders and removes it at the end. Without it the file would leave at once and the case would test nothing. Its assertions are the same.
+- The receiver case now expects the withdrawn file in 재검. That is what the repair of LL2 promises.
+- One import for the obstacle.
+
+## 2. What is new in the changed places
+
+**LL1 and LL2, a stop between rename and commit**
+
+- *Record 합격, file out:* the file is not put back by itself. After a restart it is shown to a person, before that it is not (LL13). A withdrawal, a reject or a new confirmation puts file and record together again (6 cases).
+- *Record withdrawn, file in the pass folder:* this happens when the folder does not answer within 250 ms. The answer carries the warning, and the file leaves later. A rename that lands late never left a withdrawn photo in the pass folder (3 cases).
+- *The short round* placed no file whose digest could not be read. Twelve rounds during one slow rename gave one rename in all.
+
+**LL9, the first fill**
+
+| State | Warning |
+|---|---|
+| withdrawn, or rejected through the same photo elsewhere; correction not sent or refused | yes |
+| current record missing or unreadable (author's case) | yes |
+| correction confirmed, pass only queued, pass still valid (author's cases) | no, right |
+| ended by the second check | **no, LL10** |
+| told as not sure after a restore | **no, LL11** |
+| ledger without the list of what was told | **no, LL12** |
+
+- Cut off in the middle (process killed before the release): the table is not there, and the next opening fills it whole. A second opening adds and removes nothing.
+- Two processes at once: LL14. It also happens inside one service, between the delivery loop and a page. It made the author's `test_upgrade_recovers_the_receivers_outstanding_correction` fail twice here, once as `[only queued]` and once as `[still passed]`.
+- Time: 0.150 s and 0.184 s for 1,000 warnings among 100,000 told passes and 1,000,000 decisions (load 25.2 and 23.2). The server was not quiet. This agrees with the author's 0.173 s.
+
+**LL9, when the warning ends.** Only a confirmed correction of the present state or a newer pass ends it. A failed attempt, a start, a restore of that state, a change to 불합격, a second withdrawal and the answer to an older correction all leave it. By reading only: after a change of the receiver's address, the confirmation of the new receiver ends it as well.
+
+**LL6.** Reads keep their 5 ms. Among six ordinary writers, 0 of 30 reservations were refused, with a worst wait of 0.714 s and 0.096 s in two runs (load 25), and no read answered zero. When the time runs out the busy error is raised as before.
+
+**LL7 and LL8.** The protection covers only the bookkeeping. With a broken clock and with a broken table, the error of the work came through unchanged. One question to the database for the timings is also protected; the work uses the same connection next and meets a real fault there. The totals of ended watches are now kept without a limit until the service stops; they are small.
+
+## 3. Runs
+
+Development server, at most 4 processes at a time.
+
+| Run | Result |
+|---|---|
+| my first file, 48 cases | 48 passed |
+| my second file, 38 cases | 25 passed, 13 expected failures (LL10 three, LL11 two, LL12 two, LL13 three, LL14 three), run in parts |
+| lock order, opened server, text encoding, release gate | 90 passed, 1 expected failure (known before) |
+| the author's cases: `test_copy_waiting_receipt.py`, `test_long_decision`, `test_long_ledger_waits`, `test_long_pace`, `test_long_status`, `test_watch_timing`, `test_day_run_traces` | 36 passed, 1 failed by LL14 |
+
+No case was skipped. **Not run:** the whole backend suite, the web tests, a browser, the 12-hour run, native Windows, the hosted lane. A complete restore was not run either: LL11 calls the step of the restore that marks the notices. LL12 removes the later tables from a ledger of today; no ledger of an old installation was used.

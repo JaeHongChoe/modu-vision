@@ -14,11 +14,7 @@ if grep -qs '"phase": "switching"' "$kept" ||
     echo "  MV_DATA=$(printf %q "$data") $(printf %q "$PWD/.team-previous/tools/upgrade") --return $(printf %q "$PWD") $(printf %q "$PWD/deploy/teamctl")" >&2
     exit 1
 fi
-# Before the device probe can create state on an unmounted disk. The offline launcher delegates a refusal here too.
-if [[ ! -f $data/accounts/accounts.sqlite ]]; then
-    printf '데이터 폴더 ‘%s’에 계정 저장소가 없습니다. 디스크가 마운트되지 않았거나 설치가 끝나지 않았을 수 있습니다. 디스크 연결과 서비스 설정의 경로, 폴더 이동 여부를 확인하십시오. 처음 설치할 때만 deploy/install 또는 deploy/offline/start --init-only로 설치를 완료하십시오.\n' "$data" >&2
-    exit 78
-fi
+deploy/require-data "$data" --remember --starting
 # A port another program (often another installation) already answers on: say what to change instead of a traceback.
 previous=
 for argument in "$@"; do

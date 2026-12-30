@@ -137,7 +137,10 @@ def test_name_and_score_coexist(project, monkeypatch):
 
     monkeypatch.setattr(queue, "_photo_names", between)
     item, = read(project)["items"]
-    assert (item["photoName"], item["defectScore"]) in {("1.png", .5), ("new.png", .1)}
+    assert (item["photoName"], item["defectScore"]) == ("1.png", .5)
+    monkeypatch.setattr(queue, "_photo_names", original)
+    later, = read(project)["items"]
+    assert (later["photoName"], later["defectScore"]) == ("new.png", .1)
 
 
 def test_dirty_tail(project):
@@ -346,8 +349,9 @@ def test_growth_budget_catches_full_projection(project, monkeypatch):
 
 
 @pytest.mark.parametrize("word", ["합격", "재검"])
-def test_skip_avoids_per_photo_lookups(project, monkeypatch, word):
-    put(project, *(photo(n, word) for n in range(1, 26)))
+@pytest.mark.parametrize("size", [24, 25])
+def test_skip_avoids_per_photo_lookups(project, monkeypatch, word, size):
+    put(project, *(photo(n, word) for n in range(1, size + 1)))
     original, keep = store.file_there, queue._keep_names
     touched, kept = [], []
 
@@ -362,9 +366,13 @@ def test_skip_avoids_per_photo_lookups(project, monkeypatch, word):
 
     monkeypatch.setattr(store, "file_there", count)
     monkeypatch.setattr(queue, "_keep_names", names)
-    row, = read(project, offset=24, limit=1)["items"]
-    assert kept == [row["id"].removeprefix("inspection/")]
-    assert row["photoName"] == row["photoId"] + ".png"
+    rows = read(project, offset=24, limit=1)["items"]
+    if size == 24:
+        assert rows == [] and kept == []
+    else:
+        row, = rows
+        assert kept == [row["id"].removeprefix("inspection/")]
+        assert row["photoName"] == row["photoId"] + ".png"
     assert len(set(touched)) < 24
 
 
@@ -394,3 +402,150 @@ def test_open_photo_boundary(project):
     rows = read(project)["items"]
     assert [item["photoId"] for item in rows] == ["1", "3"]
     assert rows[1]["reason"] == "stored_unreadable"
+
+
+class Observation(AssertionError):
+    """Only a mismatch in the returned answer is an expected failure."""
+
+
+@pytest.mark.parametrize("name", ["home_summary", "review_queue"])
+@pytest.mark.xfail(strict=True, raises=Observation, reason="Y12 assistant cannot tell incomplete and empty answers apart")
+def test_assistant_knows_a_project_is_uncounted(name):
+    from backend.assistant import collection_pages
+    from backend.assistant.runtime import Runtime
+
+    runtime = object.__new__(Runtime)
+
+    def answer(raw):
+        result = runtime.compact({}, raw)
+        if name == "review_queue":
+            result.update(items=[], counts=raw["counts"])
+        collection_pages.check(name, {}, raw, result, None)
+        return result
+
+    if name == "home_summary":
+        complete = dict(items=[], places=0, uncounted=[])
+        missing = dict(items=[], places=1, uncounted=[dict(projectId="p", name="검사")])
+    else:
+        complete = dict(items=[], counts={}, otherProjects={}, unavailable={})
+        missing = dict(complete, unavailable={"p": "unavailable"})
+    if answer(missing) == answer(complete):
+        raise Observation(answer(missing))
+
+
+@pytest.mark.xfail(strict=True, raises=Observation, reason="Y14 line and inspection snapshots together say no work")
+def test_handoff_between_line_and_inspection(project, monkeypatch):
+    put(project, photo(1, "합격"))
+    assert read(project, summary=True)["counts"] == {"inspection": 1}
+    original = queue._line_items
+    wrote = []
+
+    def between(*args, **kwargs):
+        yield from original(*args, **kwargs)
+        if wrote:
+            return
+        wrote.append(True)
+        line = dict(decisionId="line1", source="api", project="p", modelId="active", time=NOW, name="1.png",
+                    verdict="재검", modelVerdict="OK", humanVerdict=None, reasons=[], regions=[], overrideHistory=[],
+                    answerState="unconfirmed")
+        with ledger.connection(store.v2_dir(project)) as db:
+            db.execute("insert into mes.decisions values(?,?,?)", (line["decisionId"], NOW, json.dumps(line)))
+            trends.record(db, line)
+        # Even across separate commits there was never a moment with no work.
+        put(project, photo(1, "불합격", humanVerdict="NG"))
+
+    monkeypatch.setattr(queue, "_line_items", between)
+    mixed = read(project, summary=True)
+    assert wrote and read(project, summary=True)["counts"] == {"lineWithoutPhoto": 1}
+    if not mixed["counts"] and not mixed["items"]:
+        raise Observation(mixed)
+
+
+def test_shipped_four_photos_two_criteria_and_unavailable_work(project):
+    from backend import release_gate
+
+    assert not release_gate.automatic_pass()
+
+    def basis(revision):
+        return dict(task="classification", createdAt=NOW, designationRevision=1, normalRevision=0,
+                    passRuleRevision=revision, region={})
+
+    put(project, *(photo(i, "합격", passBasis=basis(i % 2)) for i in range(1, 5)))
+    with ledger.connection(store.v2_dir(project)) as db:
+        assert len(numbers(db)) == 2
+
+    def expect(ids):
+        page, summary = read(project), read(project, summary=True)
+        assert not page.get("modelStops") and not summary.get("modelStops")
+        assert [item["photoId"] for item in page["items"]] == ids
+        assert sum(summary["counts"].values()) == len(ids)
+        assert all(row["earlierPass"] for row in page["items"])
+
+    for revision in (0, 1, 2):
+        with store.transaction(project) as state:
+            state["passRuleRevision"] = revision
+        expect(["1", "2", "3", "4"])
+    (inspection.home(project) / RUN / "2").unlink()
+    expect(["1", "3", "4"])
+    with store.transaction(project) as state:
+        state.update(accessMode="assigned", projectRoles={})
+    request = SimpleNamespace(state=SimpleNamespace(team_actor=dict(id="7", username="reader", administrator=False)))
+    assert queue._read_queue(project, request, summary=True, today=True) is None
+    with store.transaction(project) as state:
+        state["archivedInspections"] = {RUN: dict(at=NOW, deletedAt=NOW)}
+    expect([])
+
+
+def test_unfinished_single_and_today(project, monkeypatch):
+    from backend.api.v2.errors import ApiV2Error
+
+    put(project, photo(1, "합격"))
+    with ledger.connection(store.v2_dir(project)) as db:
+        db.execute("update mes.trend_lookup_fill set done=0,last=0")
+    monkeypatch.setattr(trends, "FILL_SECONDS", 0)
+    for summary in (False, True):
+        with pytest.raises(ApiV2Error) as exc:
+            read(project, summary=summary)
+        assert (exc.value.status, exc.value.code) == (503, "records_preparing")
+    monkeypatch.setattr(queue.carried, "require_ready", lambda _: None)
+    monkeypatch.setattr(queue, "visible_projects", lambda _: ())
+    answer = queue._today(project, SimpleNamespace(state=SimpleNamespace()))
+    assert answer["unavailable"] == {"p": "unavailable"}
+    assert not answer["items"] and not answer["counts"] and not answer.get("modelStops")
+
+
+@pytest.mark.xfail(strict=True, raises=Observation, reason="Y15 a damaged sample outside the index is also a model hold")
+def test_dirty_illegible_pass_once(project):
+    put(project, photo(1, "합격"))
+    with ledger.connection(store.v2_dir(project)) as db:
+        db.execute("update mes.decisions set body=json_set(body,'$.fieldAssignment',json('{}'))")
+    page = read(project)
+    count = read(project, summary=True)["counts"]
+    with ledger.connection(store.v2_dir(project)) as db:
+        assert trends._fill_lookup(db)
+    assert read(project, summary=True)["counts"] == {"inspection": 1}
+    ids = [r["id"] for r in page["items"]]
+    if ids != [f"inspection/{RUN}-1"] or count != {"inspection": 1}:
+        raise Observation((ids, count))
+
+
+@pytest.mark.xfail(strict=True, raises=Observation, reason="Y16 unreadable record leaves an unqualified empty list")
+def test_no_empty_answer_for_unreadable_pass(project):
+    put(project, photo(1, "합격"))
+    with ledger.connection(store.v2_dir(project)) as db:
+        # Still valid JSON, but no record can be read from it. The file and last fact remain.
+        db.execute("update mes.decisions set body='[]'")
+        assert db.execute("select final from mes.trend_facts").fetchone()[0] == "P"
+    assert (inspection.home(project) / RUN / "1").is_file()
+    result = read(project, summary=True)
+    if not any(result.get(key) for key in ("items", "counts", "leftOut", "unavailable", "modelStops")):
+        raise Observation(result)
+
+
+def test_today_separates_ordinary_and_earlier_pass_groups(project):
+    put(project, photo(1), *(photo(i, "합격") for i in range(2, 6)))
+    answer = read(project, today=True, summary=True)
+    assert sum(answer["counts"].values()) == 5
+    assert [(r["kind"], r.get("earlierPass", False), r["group"]["total"]) for r in answer["items"]] == [
+        ("inspection", False, 1), ("inspection", True, 4),
+    ]

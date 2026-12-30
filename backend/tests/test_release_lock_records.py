@@ -609,6 +609,8 @@ def test_what_came_in_after_the_application_was_made_stops_its_start(data, monke
     ("backend.team_restore", ["migrate", "{data}"], line_records.MOVE)])
 def test_a_command_over_line_records_ends_with_one_and_moves_nothing(data, tmp_path, module, arguments, said):
     decision(source="api")(data)
+    from backend.tests.prepared_installation import prepare
+    prepare(data)
     (data / ".team-data-root.json").write_text(json.dumps({"root": "/earlier/place"}), encoding="utf-8")
     before = files(data)
     done = subprocess.run([sys.executable, "-m", module, *(text.format(data=data) for text in arguments)], capture_output=True,

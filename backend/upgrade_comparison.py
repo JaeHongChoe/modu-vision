@@ -20,8 +20,8 @@ picture. Holds are set aside, because after an upgrade the watch on input change
 enough photos: read as answered, every photo would then be a re-check and the comparison would pass without comparing
 anything. For the same reason a photo without a model verdict on the new side counts as not compared, and that blocks.
 
-Only ``Answers`` uses the product's code, over the predict request that every release has. The rest is the standard
-library reading the stores directly, so it means the same on both sides.
+``Answers`` uses the predict request that every release has. Only on the new side, open each existing decision ledger
+with that release before reporting the evidence removed in its recount.
 """
 
 import argparse
@@ -583,6 +583,53 @@ def capture(data, following):
                 models=chosen)
 
 
+def _removed_credits(data, directory):
+    """Only a complete decision table can supply evidence. Do not create a ledger after record loss."""
+    from backend.api.v2 import decision_records, field_evidence, record_wait
+
+    path = data_names.own_store(data, directory.relative_to(data) / decision_records.FILE)
+    if not path.is_file() or not path.stat().st_size:
+        return None
+    try:
+        # The ordinary existing-file opening can recover a rollback journal. Do not migrate a partial restore
+        # that no longer has decision bodies: creating an empty table would turn missing records into zero.
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True)) as db:
+            if not {"id", "at", "body"} <= {row[1] for row in db.execute("pragma table_info(decisions)")}:
+                return None
+        with decision_records.connection(directory) as db:
+            return field_evidence.removed_credits(db)
+    except json.JSONDecodeError:
+        return None
+    except sqlite3.DatabaseError as exc:
+        # A damaged record can stop index creation before the recount. Preserve the comparison's list of
+        # unread records. A busy store or a failed write must still interrupt the comparison.
+        if record_wait.busy(exc):
+            raise RecordsBusy("서버가 바빠 판정 기록을 확인하지 못했습니다. 잠시 후 업그레이드를 다시 시도하십시오.") from exc
+        if str(exc) == "malformed JSON" or getattr(exc, "sqlite_errorcode", None) in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+            return None
+        raise
+
+
+def recount_notices(data):
+    """Open even ledgers without an operating model. Do not create one for a project that lost its records."""
+    projects = data / "projects"
+    if not projects.is_dir() or projects.is_symlink():
+        return
+    for folder in sorted(projects.iterdir()):
+        if folder.is_symlink() or not (folder / "project.json").is_file():
+            continue
+        project = json.loads(data_names.read(data, folder.relative_to(data) / "project.json"))
+        name = " ".join((project.get("name") or project.get("id") or folder.name).split())
+        directory = folder / "v2"
+        removed = _removed_credits(data, directory) if directory.is_dir() else None
+        if removed is None or None in removed:
+            yield (f"{name} · 판정 기록이 부족해 현장 근거에서 제외한 양품과 불량 수를 알 수 없습니다. "
+                   "판정 기록과 백업을 확인하십시오.")
+        else:
+            good, caught = removed
+            yield f"{name} · 판정 기록을 다시 집계해 확인한 양품 {good:,}개와 검출한 불량 {caught:,}개를 현장 근거에서 제외했습니다."
+
+
 def compare(data, before):
     ask = Answers(data) if any(target["photos"] for target in before["models"]) else None
     current = {target["project"]: target for target in in_use(data)}
@@ -641,7 +688,9 @@ def compare(data, before):
     weight = {"new_pass": 0, "not_compared": 1, "both_none": 2, "lost_pass": 3, "changed": 4}
     rows.sort(key=lambda row: weight[row["what"]])
     keep = sum(row["what"] in ("new_pass", "not_compared") for row in rows)
-    return dict(models=models, blocks=blocks, rows=rows[:max(keep, LISTED)], rowsTotal=len(rows),
+    # The comparison's requests go first: they already know when to retry a busy project.
+    notices = list(recount_notices(data))
+    return dict(models=models, blocks=blocks, rows=rows[:max(keep, LISTED)], rowsTotal=len(rows), notices=notices,
                 capturedAt=before["capturedAt"], deviceBefore=before["device"], deviceAfter=ask.device if ask else None)
 
 
@@ -669,7 +718,8 @@ def finish(data, following, facts):
     approval = approval_for(data, following, facts["blocks"]) if facts["blocks"] else None
     result = "passed" if not facts["blocks"] else "overridden" if approval else "blocked"
     identifier = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{following[:12]}"
-    report = dict(facts, version=1, id=identifier, next=following, at=now(), result=result, outcome=None, notices=list(RELEASE_NOTICES),
+    report = dict(facts, version=1, id=identifier, next=following, at=now(), result=result, outcome=None,
+                  notices=[*RELEASE_NOTICES, *facts.get("notices", ())],
                   approval={name: approval[name] for name in ("by", "at", "reason", "report")} if approval else None)
     write_json(folder / f"{identifier}.json", report, data)
     for old in report_files(data)[KEEP_REPORTS:]:
@@ -741,7 +791,8 @@ def summary(report):
             if len(found) > 10:
                 lines.append(f"    … 나머지 {len(found) - 10}건은 보고서에 있습니다.")
     if notices := report.get("notices"):   # a report of an earlier release has none
-        lines.append(" ".join(notices))
+        lines.append(" ".join(notices[:len(RELEASE_NOTICES)]))
+        lines.extend(notices[len(RELEASE_NOTICES):])
     if report["result"] == "blocked" and without_comparison(report):
         lines.append(WITHOUT_TEXT)
     if report["result"] == "blocked" and unread_records(report):
@@ -893,18 +944,24 @@ def environment(data, checkout):
     if libraries := next((checkout / ".team-backend" / "lib").glob("python3*/site-packages/tensorrt_libs"), None):
         found["LD_LIBRARY_PATH"] = ":".join(filter(None, [str(libraries), found.get("LD_LIBRARY_PATH")]))
     device = "cpu"
-    if (checkout / "backend" / "inspection_device.py").is_file():
-        # The previous release also writes its answer to --data. A comparison never owns the
-        # live service's record, even on versions which have no read-only probe command.
-        with tempfile.TemporaryDirectory() as scratch:
-            try:
-                probe = subprocess.run([sys.executable, "-m", "backend.inspection_device", "probe", "--data", scratch,
-                                        "--print-device"], cwd=checkout, env=dict(found, MV_DATA=scratch),
-                                       stdout=subprocess.PIPE, encoding="utf-8", errors="replace", timeout=135)
-                if probe.returncode == 0 and re.fullmatch(r"cuda:[0-9]+", probe.stdout.strip()):
-                    device = probe.stdout.strip()
-            except (OSError, subprocess.TimeoutExpired):
-                pass
+    # Ask that checkout. Only argparse rejecting the new command identifies an older interface.
+    command = [sys.executable, "-B", "-m", "backend.inspection_device"]
+    options = dict(cwd=checkout, capture_output=True, encoding="utf-8", errors="replace", timeout=135)
+    settings = dict(found, PYTHONDONTWRITEBYTECODE="1")
+    settings.pop("MV_DATA", None)
+    try:
+        probe = subprocess.run([*command, "probe-read-only", "--print-device"], env=settings, **options)
+        if probe.returncode == 2 and not probe.stdout and re.search(
+                r"(?m)^.*: error: argument command: invalid choice: 'probe-read-only'(?: \(choose from .*\))?$",
+                probe.stderr):
+            # Older probes always save their answer. Keep their writes away from the live record.
+            with tempfile.TemporaryDirectory() as scratch:
+                probe = subprocess.run([*command, "probe", "--data", scratch, "--print-device"],
+                                       env=dict(settings, MV_DATA=scratch), **options)
+        if probe.returncode == 0 and re.fullmatch(r"cuda:[0-9]+", probe.stdout.strip()):
+            device = probe.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
     found["MODU_PATCH_ORT_DEVICE"] = device
     if found["MODU_PATCH_ORT_DEVICE"].startswith("cuda"):
         found.setdefault("MODU_PATCH_ORT_SHARED", "1")

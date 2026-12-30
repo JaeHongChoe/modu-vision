@@ -582,6 +582,8 @@ export const upgradeComparison = {
     capture_failed: '이전 버전의 답을 기록하지 못함',
     comparison_failed: '새 버전에서 대조를 마치지 못함',
   },
+  /** 보고서의 notices: 대조 결과와 관계없이 이 버전이 바꾸는 것. 문장은 서버가 쓴 그대로 보인다. */
+  noticesTitle: '업그레이드 뒤 달라지는 점',
   findingsTitle: '전환을 막은 항목',
   photosTitle: '판정이 바뀐 사진',
   change: {

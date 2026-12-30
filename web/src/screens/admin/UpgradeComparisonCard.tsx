@@ -43,6 +43,7 @@ function UnreadList({ rows, most }: { rows: Unread[]; most?: number }) {
 function ReportFacts({ report }: { report: Report }) {
   const unresolved = report.outcome === 'kept' || report.outcome === 'return_failed';
   const unread = report.unreadRecords ?? [];
+  const notices = report.notices ?? [];
   return (
     <div className="stack-sm">
       <p>
@@ -59,6 +60,16 @@ function ReportFacts({ report }: { report: Report }) {
           {M.approvedBy(report.approval.by, formatEventTime(report.approval.at) ?? '')} ·{' '}
           {report.approval.reason}
         </p>
+      )}
+      {notices.length > 0 && (
+        <>
+          <h4 className="h4">{M.noticesTitle}</h4>
+          <ul className="upgrade-notices">
+            {notices.map((line, index) => (
+              <li key={index}>{line}</li>
+            ))}
+          </ul>
+        </>
       )}
       {report.models.length > 0 && (
         <div className="table-scroll">

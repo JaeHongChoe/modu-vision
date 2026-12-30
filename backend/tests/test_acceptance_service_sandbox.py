@@ -45,6 +45,8 @@ def install(tmp_path, *, systemd_run=None, data=None, roots="/srv/line-in:/srv/l
     python.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     python.chmod(0o755)
     if data.is_relative_to(tmp_path):
+        from backend.tests.prepared_installation import prepare
+        prepare(data)
         (data / "tls").mkdir(parents=True)
         for name in ("server.crt", "server.key"):
             (data / "tls" / name).write_text("test", encoding="utf-8")
@@ -74,7 +76,7 @@ def test_the_installer_makes_the_data_folder_and_inspection_roots_the_only_writa
     found, data = installed
     assert found["ProtectSystem"] == "strict"
     assert found["ProtectHome"] == "read-only" and found["PrivateUsers"] == "yes"
-    assert found["ReadWritePaths"].split() == [str(data), "-/srv/line-in", "-/srv/line-out"]
+    assert found["ReadWritePaths"].split() == [f"-{data}", "-/srv/line-in", "-/srv/line-out"]
 
 
 def test_a_service_started_with_the_rendered_sandbox_writes_its_data_folder_and_nothing_else(installed, tmp_path):
@@ -122,7 +124,7 @@ def test_the_installer_confirms_a_restriction_that_holds(tmp_path):
     assert "Environment=MODU_SERVICE_WRITE_RESTRICTION=applied" in unit.read_text()
     assert done.returncode == 0 and "쓰기 제한 확인" in done.stdout and "쓰기 제한" not in done.stderr
     asked = (tmp_path / "bin/systemd-run.log").read_text(encoding="utf-8")
-    for line in ("PrivateUsers=yes", "ProtectHome=read-only", "ProtectSystem=strict", f"ReadWritePaths={data} "):
+    for line in ("PrivateUsers=yes", "ProtectHome=read-only", "ProtectSystem=strict", f"ReadWritePaths=-{data} "):
         assert f"--property={line}" in asked
 
 
@@ -168,4 +170,4 @@ def test_the_weight_folder_outside_the_data_folder_stays_writable(tmp_path):
     done, unit, data = install(tmp_path, systemd_run="exit 1", kept_env="PRETRAINED_WEIGHTS_CACHE_DIR=/srv/weights")
     assert done.returncode == 0, done.stderr
     writable = settings(unit.read_text(encoding="utf-8"))["ReadWritePaths"].split()
-    assert writable == [str(data), "-/srv/line-in", "-/srv/line-out", "-/srv/weights"]
+    assert writable == [f"-{data}", "-/srv/line-in", "-/srv/line-out", "-/srv/weights"]
