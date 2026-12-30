@@ -1,5 +1,7 @@
 # UX Contract
 
+> 이 문서는 더 이상 개발하지 않는 이전 제품 경로인 Electron 앱과 로컬 브라우저의 [데스크톱 화면](src/renderer/)을 설명합니다. 현재 팀 서버 화면을 변경할 때는 [색상·간격 등 스타일 기준](web/src/styles/tokens.css), [공통 구성 요소](web/src/components/), [문구 파일 첫머리의 용어 기준](web/src/messages.ts)을 따르십시오.
+
 ## Product context
 
 The audience is Korean-speaking people preparing images, reviewing labels, training models and checking inspection results in Electron or the local browser. The task assistant reduces menu discovery and runs scoped user work continuously when inputs are ready. Automated policy decisions and human truth/review records remain distinct. Interface locale is Korean; counts use `ko-KR`. The task card formats no timestamps and introduces no timezone/calendar policy. Locale alone does not establish a deployment market. Accessibility target is WCAG 2.2 AA; source/component checks do not establish a full accessibility audit.

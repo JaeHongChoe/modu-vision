@@ -25,6 +25,7 @@ cd "$root/install"
 git checkout --quiet --detach "$old"
 export MV_DATA="$root/data" MV_DEVICE=cpu CUDA_VISIBLE_DEVICES=""
 export OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2
+export MV_TIMEZONE=UTC  # the time heading of the new CSV; the old release cannot tell its zone
 unset VISION_AI_PYTHON
 for flag in ANOMALY OCR OCR_SERVER OCR_TRAIN RFDETR_OBB ENHANCEMENT; do
     export "MV_ENABLE_$flag=0"
@@ -83,6 +84,8 @@ health() {
 
 "$root/controller" start
 health "$old"
+# This installation has no service environment file; a backup refuses unless that is said.
+export MODU_SERVICE_ENV=/dev/null
 git show "$new:deploy/upgrade" > "$root/upgrade"
 chmod 700 "$root/upgrade"
 set +e
@@ -93,10 +96,29 @@ echo "upgrade exit $rc"
 if [[ $rc -eq 3 ]]; then
     "$root/upgrade" --ack-pretrained-removal "$PWD" "$root/controller" "$new" >> "$root/upgrade.log" 2>&1
     echo "upgrade with acknowledgement exit 0"
+elif [[ $rc -eq 4 ]]; then
+    # The new release refuses the model that was trained on 16-bit photos, so its photos have no answer to compare. The
+    # switch is blocked and returned until an administrator accepts exactly that; here the script does, without a terminal.
+    health "$old"
+    mkdir "$root/tools"
+    git show "$new:backend/upgrade_comparison.py" > "$root/tools/upgrade_comparison.py"
+    .team-backend/bin/python - "$root/tools" "$MV_DATA" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import upgrade_comparison as comparison
+data = Path(sys.argv[2])
+report = comparison.recent(data)[0]
+assert {(item["kind"], item["projectName"]) for item in report["blocks"]} == {
+    ("not_compared", "갱신 16비트"), ("too_few", "갱신 16비트")}, report["blocks"]
+comparison.approve(data, report["id"], "admin", "16비트 사진으로 학습한 모델은 새 버전에서 쓰지 않습니다.")
+PY
+    "$root/upgrade" "$PWD" "$root/controller" "$new" >> "$root/upgrade.log" 2>&1
+    echo "blocked for the 16-bit model only, returned, accepted; upgrade exit 0"
 elif [[ $rc -ne 0 ]]; then
     exit "$rc"
 fi
-grep -q '정상 이름표 확인 예정' "$root/upgrade.log"
+grep -q '양품 이름표 확인 예정' "$root/upgrade.log"
 health "$new"
 "$root/controller" stop
 .team-backend/bin/python "$here/repro_review_astra_2_upgrade.py" compare "$MV_DATA" "$root/snapshot.json" > "$root/compare.json" 2> "$root/compare.err"
