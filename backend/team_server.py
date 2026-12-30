@@ -837,25 +837,22 @@ def main():
                          ('MODU_SPLIT_MANIFEST_DIR', 'splits'), ('MODU_THUMBNAIL_CACHE_DIR', 'thumbs')]:
         os.environ[name] = str(data / folder)
     from backend import data_names
-    from backend.team_restore import BINDING, data_lock, migrate, old_root, write_json
+    from backend.team_restore import BINDING, DataFolderError, data_lock, require_accounts, write_json
 
     if args.command == "init":
         data.mkdir(parents=True, exist_ok=True)
-    if args.command == "reset-admin-password":
-        if not args.admin:
-            parser.error("비밀번호를 재설정할 관리자 로그인 아이디를 --admin으로 지정하십시오.")
-        if not sys.stdin.isatty():
-            parser.error("관리자 비밀번호는 서버 터미널에서 직접 재설정하십시오.")
-        if not (data / "accounts" / "accounts.sqlite").is_file():
-            parser.error("계정 저장소를 찾을 수 없습니다. 설치할 때 사용한 데이터 폴더를 확인하십시오.")
+    if args.command == "reset-admin-password" and not args.admin:
+        parser.error("비밀번호를 재설정할 관리자 로그인 아이디를 --admin으로 지정하십시오.")
     try:
         with data_lock(data):
-            if args.command in ("init", "reset-admin-password"):   # run by the administrator, outside the service's isolation
-                data_names.own_store(data, "accounts/accounts.sqlite")
             if args.command == "reset-admin-password":
+                require_accounts(data)
+                if not sys.stdin.isatty():
+                    parser.error("관리자 비밀번호는 서버 터미널에서 직접 재설정하십시오.")
                 reset_administrator(data, args.admin)
                 return
             if args.command == "init":
+                data_names.own_store(data, "accounts/accounts.sqlite")
                 if not (data / "projects").exists():
                     write_json(data / BINDING, {"root": str(data)})
                 account = AccountStore(data / "accounts" / "accounts.sqlite")
@@ -866,11 +863,9 @@ def main():
                 return
             from backend import line_records
             line_records.refuse(data)
-            if (data / BINDING).is_file() and (previous := old_root(data)) != str(data):
-                migrate(data, previous, restore=True)
-            from backend.team_installation import running_installation
-            with running_installation(data):
-                serve(parser, args, data)
+            serve(parser, args, data)
+    except DataFolderError as exc:
+        parser.exit(getattr(os, "EX_CONFIG", 78), f"{exc}\n")
     except (ValueError, OSError) as exc:
         parser.exit(1, f"{exc}\n")
 
@@ -942,19 +937,30 @@ def reset_administrator(data, admin):
 
 
 def serve(parser, args, data):
-    import uvicorn
-
     os.environ["MODU_REQUIRE_DENSE_REGISTRATION"] = "1"
     try:
         origins = link_first(map(own_address, args.origin or ['https://localhost:8443']),
                              args.link_origin and own_address(args.link_origin))
     except ValueError as error:
         parser.error(str(error))
+    from backend.team_installation import running_installation
+    from backend.team_restore import BINDING, migrate, old_root, require_accounts
+
+    require_accounts(data)
     if args.behind_proxy:
         if args.host != '127.0.0.1':
             parser.error('Proxy mode requires a loopback listener')
     elif not (args.cert and args.key):
         parser.error('Supply --cert and --key or --behind-proxy')
+    if (data / BINDING).is_file() and (previous := old_root(data)) != str(data):
+        migrate(data, previous, restore=True)
+    with running_installation(data):
+        _listen(args, data, origins)
+
+
+def _listen(args, data, origins):
+    import uvicorn
+
     app = make_app(data, Path(__file__).resolve().parents[1] / 'web/dist', origins, args.device,
                    SessionPolicy.from_environment(), behind_proxy=args.behind_proxy)
     from backend.api.v2 import server_certificate

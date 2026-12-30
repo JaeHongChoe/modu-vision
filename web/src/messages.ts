@@ -3104,6 +3104,8 @@ export const inspection = {
       '검사 전에 중지되었습니다. 보관한 사진이 없어 이 사진을 검사하지 못했습니다.',
     kept_photo_unused:
       '보관한 사진을 검사에 쓰지 못해 이 사진을 검사하지 못했습니다. 보관한 파일은 삭제하지 않았습니다.',
+    secured_copy_changed:
+      '사본을 확보한 뒤 파일 내용이 바뀌거나 파일이 없어져 이 사진을 검사하지 못했습니다.',
     model_files_changed: modelFilesNotice,
     model_files_unconfirmed:
       '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',
@@ -3859,7 +3861,6 @@ export const training = {
   state: {
     replace: '운영 중 · 교체 필요',
     unreadable: '파일 읽기 불가',
-    again: '다시 평가 필요',
     refused: '운영 모델 지정 불가',
     unchecked: '학습 확인 필요',
     none: '평가 기록 없음',

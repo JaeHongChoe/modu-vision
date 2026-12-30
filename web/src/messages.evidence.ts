@@ -3,7 +3,7 @@ import type { CutoffRemedy } from './api/passEvidence';
 import { neverOpens } from './domain/nextStep';
 import { regionHold } from './messages.region';
 import { formatUnix } from './domain/format';
-import { labelRequired } from './messages.evalcharts';
+import { labelRequired, labelRequiredRead } from './messages.evalcharts';
 import { release } from './messages.release';
 import { classReview, rotatedPassNotOffered, routing } from './messages.routing';
 
@@ -613,11 +613,24 @@ const FROM_EVALUATION = new Set([
   'inspection_region_normal_changed',
 ]);
 
-/** 평가를 다시 할 때까지도 사실인 보류 사유: 가린 곳, 현장에서 확인한 놓침, 기한을 넘긴 표본 등. 같은 사유는 한 번만 준다. */
+/** 읽기만 하는 사람에게 보이는 보류 문장. 이름표를 정하거나 학습하라고 시키지 않고 담당자가 할 일을 말한다 (V7). */
+const HELD_READ: Record<string, string> = {
+  normal_label_required: labelRequiredRead,
+  normal_label_changed:
+    '학습 당시와 양품 이름표가 달라 자동 합격을 보류합니다. 담당자가 양품 이름표를 확인하고, 새 기준을 사용하려면 다시 학습해야 합니다.',
+};
+/** 보류 한 문장. `trains`: 학습할 수 있는 사람인가 */
+export const heldSaid = (reason: string, trains: boolean): string | undefined =>
+  (trains ? undefined : HELD_READ[reason]) ?? evidence.summary.held[reason];
+
+/**
+ * 평가를 다시 할 때까지도 사실인 보류 사유: 가린 곳, 현장에서 확인한 놓침, 기한을 넘긴 표본 등. 같은 사유는 한 번만 준다.
+ * 읽기만 하는 역할의 결과 화면이 쓴다.
+ */
 export const standingHolds = (reasons: readonly (string | null | undefined)[]): string[] =>
   [...new Set(reasons)].flatMap((reason) =>
     reason && !FROM_EVALUATION.has(reason) && Object.hasOwn(evidence.summary.held, reason)
-      ? [evidence.summary.held[reason]!]
+      ? [heldSaid(reason, false)!]
       : [],
   );
 
@@ -643,14 +656,26 @@ export function fieldLimit(
   reason: string | null | undefined,
   automaticPass: boolean,
   remedy?: CutoffRemedy,
+  /** 학습할 수 있는 사람인가. 아니면 담당자가 할 일로 말한다 (V7) */
+  trains = true,
 ): string | null {
   switch (reason) {
     case 'normal_label_required':
-      return labelRequired;
+      return trains ? labelRequired : labelRequiredRead;
     case 'normal_label_changed':
-      return '이 운영 모델은 현재 양품 이름표를 양품으로 배우지 못했습니다. 모든 사진을 사람이 확인합니다. 양품 이름표를 확인한 뒤 다시 학습하십시오.';
+      return (
+        '이 운영 모델은 현재 양품 이름표를 양품으로 배우지 못했습니다. 모든 사진을 사람이 확인합니다. ' +
+        (trains
+          ? '양품 이름표를 확인한 뒤 다시 학습하십시오.'
+          : '담당자가 양품 이름표를 확인한 뒤 다시 학습해야 합니다.')
+      );
     case 'label_added_after_training':
-      return '학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다. 새 불량 사진을 포함해 다시 학습하십시오.';
+      return (
+        '학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다. ' +
+        (trains
+          ? '새 불량 사진을 포함해 다시 학습하십시오.'
+          : '담당자가 새 불량 사진을 포함해 다시 학습해야 합니다.')
+      );
     case 'no_training_pass_cutoff':
       return automaticPass
         ? `${NO_LINE[reason]} 학습 사진의 이름표를 확인한 뒤 다시 학습하십시오.`

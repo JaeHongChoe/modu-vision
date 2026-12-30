@@ -480,7 +480,7 @@ def _publish_project(request, body, number):
                 one_press.check(receipt.get("inputDigest"), one_press.digest(body.model_dump(exclude_unset=True)))
                 return dict(receipt["result"], access=effective_access(state, actor), idempotentReplay=True)
             from .project_removal import made_and_deleted
-            if made_and_deleted(root, number):
+            if made_and_deleted(root, number, request.app.state.context_registry):
                 raise one_press.deleted("프로젝트")
         return _publish_new(request, body, number)
 
@@ -1051,9 +1051,17 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         from .inspection import actor
         from .project_removal import guard_removal, open_work, write_record
         holds = shown["holds"]
+        from .decision_records import settle_removal
+        settle_removal(project, removed)
         work = open_work(project)
         if work:
             removed.update(secondChecks=work[0], undecided=work[1])
+        if number:   # Before the folder goes: a deletion that nobody can tell of later is not begun.
+            try:
+                request.app.state.context_registry.request_deleted(number, project["id"])
+            except (OSError, sqlite3.Error) as exc:
+                raise ApiV2Error(503, "storage_unavailable",
+                                 "삭제 기록을 저장하지 못해 프로젝트를 지우지 않았습니다. 저장 공간을 확인한 뒤 다시 시도하십시오.") from exc
         with guard_removal(project):
             os.replace(folder, tombstone)
         write_record(root, project, actor(request), removed, work, holds, request=number)
@@ -1273,6 +1281,36 @@ def register_imported_classes(state, annotation):
             state["labels"].append(cls)
 
 
+def _import_receipt(db, state, number):
+    """What this number of a request imported, however long ago."""
+    if found := (state.get("import_keys") or {}).get(number):
+        return found
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_receipts'").fetchone():
+        if row := db.execute("SELECT body FROM import_receipts WHERE number=?", (number,)).fetchone():
+            return json.loads(row[0])
+
+
+def _sent_by(db, job_id, request):
+    """Whether the person of this request sent an import whose number was kept without the person. Its photos tell it, the
+    excluded ones too. Where none does, the request is refused: a second import and another person's answer are both wrong."""
+    actor = getattr(request.state, "team_actor", None)
+    row = db.execute("SELECT body FROM jobs WHERE id=?", (job_id,)).fetchone()
+    ids = json.dumps((json.loads(row[0]).get("kept") if row else None) or [])
+    owners = set()
+    for table in ("photos", "excluded_photos"):
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+            owners.update(owner for owner, in db.execute(
+                f"SELECT DISTINCT json_extract(body,'$.addedById') FROM {table} WHERE id IN (SELECT value FROM json_each(?))", (ids,)))
+    owners.discard(None)
+    if owners:
+        return actor is not None and owners == {actor["id"]}
+    if actor is None:
+        return True   # a server without accounts has one person
+    raise ApiV2Error(409, "import_sender_unknown",
+                     "이전 버전에서 받은 요청 번호라 누가 보냈는지 확인할 수 없어 가져오지 않았습니다. "
+                     "사진 목록에 이미 있는지 확인한 뒤, 없으면 새 요청으로 가져오십시오.")
+
+
 def _import(request: Request, project: dict, entries, forced_label: Optional[str], key: Optional[str], jid: str,
             *, exchange=None, part_key=None, expected_normal=None) -> dict:
     from PIL import Image, UnidentifiedImageError
@@ -1287,10 +1325,11 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
         state, counts = photo_pages.metadata(db)
         state.update(photos={}, jobs={})
         if key is not None:
-            keys = state.get("import_keys", {})
-            seen = keys.get(number)
-            if seen is None and (keys.get(key) or {}).get("fingerprint") == fingerprint:
-                seen = keys[key]  # An earlier version kept the bare number: only the same photos are its repetition.
+            seen = _import_receipt(db, state, number)
+            if seen is None:   # An earlier version kept the bare number: only the same photos of the same person repeat it.
+                bare = _import_receipt(db, state, key)
+                if bare and bare["fingerprint"] == fingerprint and _sent_by(db, bare["job_id"], request):
+                    seen = bare
             if seen is not None:
                 if seen["fingerprint"] != fingerprint:
                     raise ApiV2Error(409, "idempotency_conflict",
@@ -1304,7 +1343,7 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
             (exchanged[path].get("label"), path.name, upload) for path, upload in entries
         ]
         if project["task"] == "classification":
-            check_import_roles(state, (label for label, _, _ in planned), expected_normal)
+            check_import_roles(store.without_photos(state, counts), (label for label, _, _ in planned), expected_normal)
         from backend.api.v2 import labelme
         annotations, sidecars = (labelme.annotations(entries, MAX_FILE_BYTES)
                                  if exchange is None and project["task"] in ("anomaly","detection","segmentation") else ({}, set()))
@@ -1511,8 +1550,12 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
             if key is not None:
                 keys = state.setdefault("import_keys", {})
                 keys[number] = {"job_id": job_id, "fingerprint": fingerprint, "at": time.time()}
-                for old in sorted(keys, key=lambda k: keys[k]["at"])[:-IDEMPOTENCY_KEPT]:
-                    del keys[old]  # the newest keys are kept; a resend comes soon after its request
+                # The settings of the project keep the newest. The others go to a table, and none is ever forgotten.
+                older = sorted(keys, key=lambda k: keys[k]["at"])[:-IDEMPOTENCY_KEPT]
+                if older:
+                    db.execute("CREATE TABLE IF NOT EXISTS import_receipts(number TEXT PRIMARY KEY, body TEXT NOT NULL)")
+                    db.executemany("INSERT OR REPLACE INTO import_receipts VALUES(?,?)",
+                                   [(old, json.dumps(keys.pop(old))) for old in older])
             batch_files.publish()
             photo_pages.append(db,project,state,counts)
             db.commit()
@@ -1794,17 +1837,19 @@ def _record_corrections(request, project, state, ids, label, reason):
 def check_destination(state, label, expected):
     if expected is None or not label:
         return
-    current = store.role_key(label) == store.role_key(state.get("normal_label") or "")
+    current = label_names.is_good(state, label)
     if current != expected:
         raise ApiV2Error(409, "label_role_changed", "양품 지정이 바뀌었으니 대상 이름표를 다시 확인하십시오.",
                          details={"label": label, "normal": current, "normalLabel": state.get("normal_label")})
 
 
 def check_import_roles(state, labels, expected):
+    """``expected``: the good label that the person saw. Is each of these names good by it, and by the one of now?"""
     if expected is not None:
+        seen = dict(state, normal_label=expected or None, normal_aliases=[])
         for name in set(labels):
             if name:
-                check_destination(state, name, store.role_key(name) == store.role_key(expected))
+                check_destination(state, name, label_names.is_good(seen, name))
 
 
 def _bulk_move(request, project, body):
@@ -2044,7 +2089,9 @@ def _label(state: dict, name: str) -> str:
 async def create_label(project_id: str, request: Request):
     """``{"name"}``: an empty label. It has no folder until a photo gets it, so training never sees a class without
     photos; training refuses while any label has fewer than two photos (422 not_enough_photos)."""
-    project = _project(request)
+    # The first line record can be getting its sequence number. On the event
+    # loop require_ready cannot wait for that writer, even for a single row.
+    project = await run_in_threadpool(_project, request)
     if project["task"] not in ("detection","segmentation"):
         _classification(project)
     body = await _body(request, LabelBody)
@@ -2379,8 +2426,12 @@ def _duration_device(request, project):
 def _scratch_facts(request, project, state, speed, advanced=None):
     """What the page says before a one-click classification training that starts from nothing; None for all others.
     With ``advanced`` the same question about a further candidate of the automatic training."""
+    return _scratch_and_backbone(request, project, state, speed, advanced)[0]
+
+
+def _scratch_and_backbone(request, project, state, speed, advanced=None):
     if project["task"] != "classification":
-        return None
+        return None, None
     state = {**state, "photos": {pid: dict(p) for pid, p in state["photos"].items()}}
     try:
         _prepare_split(project, state, None)
@@ -2388,13 +2439,14 @@ def _scratch_facts(request, project, state, speed, advanced=None):
                                    input_state=state, advanced=advanced,
                                    model=(advanced.model or "recipe") if advanced else None)
     except ApiV2Error:  # no engine or no usable GPU: the page says that instead
-        return None
+        return None, None
     chosen = sample_recipe.settings(project, state, config, advanced, advanced is not None)
-    return scratch_recipe.facts(state, config.config_overrides or {}, chosen and chosen.model_dump(exclude_none=True))
+    defaults = config.config_overrides or {}
+    return scratch_recipe.facts(state, defaults, chosen and chosen.model_dump(exclude_none=True)), defaults.get("backbone")
 
 
-def _duration_basis(request, project, state, speed, scratch=None):
-    basis = durations.basis(request,project,state,speed,_training_profile(request))
+def _duration_basis(request, project, state, speed, scratch=None, backbone=None):
+    basis = durations.basis(request, project, state, speed, _training_profile(request), backbone)
     if scratch:  # every strength trains alike; times of the shorter trainings from before this rule do not count
         basis.update(preset="precise", scratchRounds=scratch["rounds"])
     if sample_recipe.is_sample(project, state):
@@ -2413,8 +2465,8 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
     if measuredTimes:  # the settings page asks only for the per-photo times this server recorded for each model kind
         return dict(estimatedSeconds=None, basis=None, measuredTimes=model_timing.measured_times(request, project))
     state = store.read_state(project)
-    scratch = _scratch_facts(request, project, state, speed)
-    basis = _duration_basis(request, project, state, speed, scratch)
+    scratch, backbone = _scratch_and_backbone(request, project, state, speed)
+    basis = _duration_basis(request, project, state, speed, scratch, backbone)
     from backend.engine.training_recipes import initialization
     from . import model_use, review_queue, task_availability, training_device
     # The training screen states an unusable GPU before anyone presses start (same sentence as the preflight).
@@ -2557,7 +2609,7 @@ def _candidate_estimate(request, project, body, validation_only, *, automatic=Fa
         return dict(estimatedSeconds=None,basis=None)
     state, defaults, options, _ = _training_preview(request, project, body, automatic=automatic)
     scratch = scratch_recipe.facts(state, defaults, options)
-    basis = dict(_duration_basis(request, project, state, body.speed, scratch),
+    basis = dict(_duration_basis(request, project, state, body.speed, scratch, defaults.get("backbone")),
                  device=durations.device_kind(defaults.get("getitune_device") or _server_device(request)))
     if body.advanced is not None:  # a one-button run records the sample and rounds, not advanced options
         basis["advanced"] = options
@@ -2799,7 +2851,8 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
                   **training_importers(state["photos"].values()),
                   reviewedBy=sorted({p["reviewedBy"] for p in state["photos"].values() if not imported_label(p)
                                      if p.get("split") and p.get("reviewedBy")}),
-                  durationBasis={**_duration_basis(request,project,state,speed,scratch),
+                  durationBasis={**_duration_basis(request, project, state, speed, scratch,
+                                                    (config.config_overrides or {}).get("backbone")),
                                  "device": durations.device_kind((config.config_overrides or {}).get("getitune_device") or config.device), **({"advanced": given} if advanced and (given := config.config_overrides.get("advanced")) else {}),
                                  **({"validationOnly": True} if validation_only else {})},
                   created_by=getattr(request.state, "team_actor", {}).get("username", "process-token"))
@@ -4700,7 +4753,7 @@ def reevaluate(project_id: str, model_id: str, request: Request,
             number = one_press.digest([number, evaluation_jobs.asked_now(project)])
             fingerprint = one_press.digest([model_id, expectedRegionRevision])
             request.state.evaluation_key = [number, fingerprint]
-            pending = evaluation_jobs.previous(project, number, fingerprint)
+            pending = evaluation_jobs.previous(project, number, fingerprint, [model_id])
             if isinstance(pending, dict):
                 return pending
             # A restart between publishing the evaluation and updating the polling receipt
@@ -4709,6 +4762,7 @@ def reevaluate(project_id: str, model_id: str, request: Request,
             for report in entry.get("evaluations") or ():
                 if report.get("requestDigest") == number:
                     one_press.check(report["inputDigest"], fingerprint)
+                    evaluation_jobs.require_models(project, [model_id])
                     return dict({k: v for k, v in report.items() if k not in ("requestDigest", "inputDigest")},
                                 idempotentReplay=True)
             if pending is not None:

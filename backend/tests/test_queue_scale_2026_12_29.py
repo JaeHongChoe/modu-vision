@@ -558,8 +558,8 @@ def test_a_group_counts_and_opens_only_photos_whose_file_is_there(plant, monkeyp
         assert group() == ([left] if left else []) and len(listed(plant)) == (left[1] if left else 0), gone
     files(plant, *range(1, 13))
     os.utime(root, (1, 1))   # nothing changed it for a while: it is listed once
-    asked, real = [], os.listdir
-    monkeypatch.setattr(held_now.os, "listdir", lambda path: asked.append(path) or real(path))
+    asked, real = [], os.scandir
+    monkeypatch.setattr(held_now.os, "scandir", lambda path: asked.append(path) or real(path))
     assert [group(), group()] == [[(f"inspection/{RUN}-1", 12)]] * 2 and asked == [root]
     (root / "3").unlink()
     assert group() == [(f"inspection/{RUN}-1", 11)] and len(asked) == 2

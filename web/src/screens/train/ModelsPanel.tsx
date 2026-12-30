@@ -648,7 +648,8 @@ function ModelState({
         {item.modelUse.name}
       </Pill>
     );
-  if (item.evaluationRequired) return <Pill tone="warn">{M.state.again}</Pill>;
+  if (item.evaluationRequired)
+    return <Pill tone="warn">{R.reevaluateFirst(item.evaluationRequired)}</Pill>;
   if (item.inspectionRefusal)
     return (
       <Pill tone="warn" title={item.inspectionRefusal.message}>

@@ -525,13 +525,17 @@ def _help_lookup(project):
         with closing(sqlite3.connect(":memory:", uri=True, timeout=0, factory=record_wait.Ledger)) as db:
             decision_records.record_recovery.as_text(db, directory)
             db.execute("attach database ? as mes", (path.as_uri() + "?mode=rw",))
-            if not db.execute("select 1 from mes.sqlite_master where name='trend_lookup_fill'").fetchone():
+            if db.execute("""select count(*) from mes.sqlite_master where
+                    name in ('trend_lookup_fill','trend_waiting','trend_lookup','trend_facts','sheet_choices')""").fetchone()[0] != 5:
                 return
             row = db.execute("select last,done from mes.trend_lookup_fill where id=?", (LOOKUP_REVISION,)).fetchone()
             if not row or (not row[1] and db.execute(
                     "select 1 from mes.decisions where rowid>? limit 1 offset ?", (row[0], FILL_CHUNK)).fetchone()):
                 return
-            _fill_lookup(db)
+            # Unlinked rejects use trend_facts to find the human passes they hold.
+            # Never publish a new lookup ahead of its facts, even on a first start.
+            if prepare(db, budget=0, directory=directory) is None:
+                _fill_lookup(db)
     except sqlite3.OperationalError as exc:
         if not record_wait.busy(exc):
             raise
@@ -557,7 +561,7 @@ def begin_complete(db, project, deadline=None):
             raise ApiV2Error(503, "records_preparing", held_now.PREPARING)
         if left > FILL_HOLD:
             _help_lookup(project)
-        time.sleep(min(FILL_PAUSE, left))
+        time.sleep(max(0, min(FILL_PAUSE, deadline - time.monotonic())))
 
 
 def _ledger_stamp(file):
@@ -865,7 +869,7 @@ def evidence_url(project_id, body, ledger):
 
 
 # ``decision_records.line_sample_held`` over ``mes.decisions``.
-SAMPLE_HELD = f"""(json_extract(body,'$.source')='api' and json_extract(body,'$.verdict')='합격'
+SAMPLE_HELD = f"""(json_extract(body,'$.source')='api' and {stored_values.verdict_sql()}='합격'
     and {field_evidence.ODD_ASSIGNMENT})"""
 
 
@@ -999,11 +1003,12 @@ def operation_trends(project_id: str, request: Request,
     cache = {}
     deadline = time.monotonic() + FILL_SECONDS
     with prepared(store.v2_dir(project)) as (db, progress):
+        # A progress report about facts must not mask an incomplete waiting index.
+        begin_complete(db, project, deadline)
         if progress:
             return dict(preparing=dict(counted=progress[0], total=progress[1]), timeZone=zone_name(zone),
                         start=start, end=end, activeModelId=model, days=[], totals=counts({}), pareto=[],
                         failedPhotos=0, hold=None)
-        begin_complete(db, project, deadline)
         for key, *values in db.execute(
                 f"select q, {', '.join(f'sum({c})' for c in TOTALS)} from mes.trend_totals where q>=? and q<? group by q",
                 (lower, upper)):

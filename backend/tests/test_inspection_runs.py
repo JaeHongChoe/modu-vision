@@ -901,25 +901,37 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
         ready.append((path, getattr(acquired, "inside", False)))
         ensure(path)
 
-    @contextmanager
-    def enter(_):
-        barrier.wait(timeout=10)
-        with lock:
-            acquired.inside = True
-            try:
-                yield
-            finally:
-                acquired.inside = False
+    class Turn:
+        def __init__(self, _):
+            self.queued = False
+
+        def __enter__(self):
+            assert self.acquire(timeout=10)
+
+        def __exit__(self, *args):
+            self.release()
+
+        def acquire(self, *, timeout):
+            # A caller can check for its peer's answer more than once.
+            if not self.queued:
+                barrier.wait(timeout=10)
+                self.queued = True
+            acquired.inside = lock.acquire(timeout=timeout)
+            return acquired.inside
+
+        def release(self):
+            acquired.inside = False
+            lock.release()
 
     @contextmanager
-    def commit(path):
+    def commit(path, **options):
         groups.append(path)
-        with connect(path) as db:
+        with connect(path, **options) as db:
             yield db
             if interrupt:
                 raise OSError("interrupted during save")
 
-    monkeypatch.setattr(inspection.store, "project_lock", enter)
+    monkeypatch.setattr(inspection.store, "project_lock", Turn)
     monkeypatch.setattr(inspection.inspection_counts, "ensure", check_ready)
     monkeypatch.setattr(inspection.routes, "_project", lambda request: project)
     monkeypatch.setattr(inspection, "context", lambda request, jid: root)

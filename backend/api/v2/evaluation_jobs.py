@@ -41,8 +41,10 @@ class EvaluationPending(Receipt):
     id: str
     projectId: str
     kind: Literal["comparison","reevaluation","results","sheet"]
-    state: Literal["running"]
-    stage: Literal["waiting", "evaluating"]
+    state: Literal["running", "failed"]   # failed: only the repetition of a request whose job failed
+    stage: Literal["waiting", "evaluating", "failed"]
+    code: str | None = None
+    error: str | None = None
     modelId: str | None = None
     progress: dict[str, int] | None = None
 
@@ -80,19 +82,33 @@ def asked_now(project):
     return one_press.digest([photos.hexdigest(), approval_revision.measured(state)])
 
 
-def comparison(request, project, kind, inputs, begin, now=lambda: None):
-    """``now``: what the question is about beside its ``inputs``."""
+def comparison(request, project, kind, inputs, begin, now=lambda: None, models=()):
+    """``now``: what the question is about beside its ``inputs``. ``models``: whose answer it is."""
     from . import one_press
     fields = one_press.stamp(request, kind, inputs)
     if not fields:
         return begin(None)
     with one_press.admission(fields["requestDigest"]):
         receipt = (one_press.digest([fields["requestDigest"], now()]), fields["inputDigest"])
-        saved = previous(project, *receipt)
+        saved = previous(project, *receipt, models)
         return saved if saved is not None else begin(receipt)
 
 
-def previous(project, number, fingerprint):
+def require_models(project, models):
+    """A kept answer about a model is none any more when the model was deleted since. A deleted model keeps its row; an id
+    without one was never a model that anybody deleted."""
+    for mid in models:
+        try:
+            gone = store.job_entry(project, mid).get("deletedAt")
+        except ApiV2Error as exc:
+            if exc.status != 404:
+                raise
+            gone = False
+        if gone:
+            raise ApiV2Error(410, "request_item_deleted", "이 요청으로 평가한 모델이 삭제되어 평가 결과가 없습니다.")
+
+
+def previous(project, number, fingerprint, models=()):
     from . import one_press
     try:
         view = status(project, "eval_" + number[:32], internal=True)
@@ -101,11 +117,14 @@ def previous(project, number, fingerprint):
             return None
         raise
     one_press.check(view.pop("inputDigest", None), fingerprint)
+    require_models(project, models)
     if view["state"] == "done":
         return dict(view["result"], idempotentReplay=True)
-    return JSONResponse(status_code=202, content=dict(
-        id=view["id"], projectId=view["projectId"], kind=view["kind"], state="running",
-        stage="waiting", idempotentReplay=True))
+    told = dict(id=view["id"], projectId=view["projectId"], kind=view["kind"], state="running", stage="waiting")
+    if view["state"] == "failed":   # also one that a restart ended (``status``)
+        told.update(state="failed", stage="failed", code=view.get("code", "evaluation_failed"),
+                    error=view.get("error", "평가에 실패했습니다."))
+    return JSONResponse(status_code=202, content=dict(told, idempotentReplay=True))
 
 
 def status(project, jid, *, internal=False):

@@ -54,7 +54,7 @@ class Shut(Exception):
 @contextmanager
 def _write(directory, timeout=BUSY):
     with closing(sqlite3.connect(directory / FILE, timeout=timeout, isolation_level=None)) as db:
-        db.execute("begin immediate")
+        record_wait.first(db, "begin immediate")
         try:
             for statement in SCHEMA.split(";"):
                 db.execute(statement)

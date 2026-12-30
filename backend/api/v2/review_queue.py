@@ -370,17 +370,18 @@ def _line_items(project, state, actor, observed_at, choose, deadline=None):
         if db is None:
             return
 
-        if deadline is not None:
-            from .operation_trends import begin_complete
-            begin_complete(db, project, deadline)
-            db.rollback()
-
         def unreadable(*heads):
             """The photos of these records that are gone, are not what was judged or cannot be decoded."""
             return line_inference.unreadable_photos(db, {head["digest"] for head in heads if head["photoAvailable"]})
 
         for _ in range(3):   # a decision stored between the two readings leaves a place that another record takes
-            chosen = choose(_line_heads(db, state, actor, observed_at), unreadable)
+            if deadline is not None:
+                from .operation_trends import begin_complete
+                begin_complete(db, project, deadline)
+            heads = _line_heads(db, state, actor, observed_at)
+            if deadline is not None:
+                db.rollback()
+            chosen = choose(heads, unreadable)
             records = _line_records(db, chosen)
             if len(records) == len({head["id"] for head in chosen}):
                 break
@@ -566,7 +567,7 @@ def one_line(item):
 
 
 def entries(project, state, request, *, photos=None, catalog=None, only_line=False, only_inspection=False, lines=_every, deadline=None, model_stops=None,
-            held="each", focus=None, left_out=None, passed_over=None, apart=(), enough=None, cut=None):
+            held="each", focus=None, left_out=None, passed_over=None, remaining=None, apart=(), enough=None, cut=None):
     """Everything that waits. The line records come first, those ``lines`` picks (``_line_items``). None: none of them.
 
     ``held``: of the model's passes that are held now (``held_now``, there can be as many as the project has) ``each`` one, last
@@ -605,12 +606,32 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
     ending = who_can_end.Ending(project, state, request)
     alone = {item.removeprefix("inspection/") for item in (*state.get("reviewClaims", {}), *apart, focus or "") if item.startswith("inspection/")}
 
+    @cache
+    def root_of(run):
+        return inspection.home(project) / run
+
+    @cache
+    def files_of(run):
+        # At a deep offset, one directory read replaces a path lookup per skipped record.
+        try:
+            with os.scandir(root_of(run)) as entries:
+                return {entry.name for entry in entries if entry.name.isdecimal() and held_now.photo_there(entry)}
+        except OSError:
+            return None   # a folder may allow looking up a name but not listing it
+
+    def present(run, pid):
+        if deep and (files := files_of(run)) is not None:
+            return pid in files
+        return held_now.photo_there(root_of(run) / pid)
+
+    deep = False
+
     def spec_of(run):
         """What an inspection was started with: None where it has no file any more, whose photos are shown all the same, and
         False where the file is there and cannot be read now. Such an inspection is named (``inspection_unreadable``) and
         its photos are left out, since none can be opened; the list goes on with every other one."""
         if run not in specs:
-            root = inspection.home(project) / run
+            root = root_of(run)
             specs[run] = None
             try:
                 if not root.is_symlink() and (closed := unstarted.does_not_open(root)):
@@ -651,7 +672,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 continue
             if spec_of(run) is False:
                 left_out[run] += 1
-            elif held_now.photo_there(folder_of(run) + str(photo)):
+            elif present(run, str(photo)):
                 yield recheck(run, photo, rank, basis)
         if enough is not None and len(rows) > enough:
             rank, run, photo, _ = rows[enough]
@@ -677,10 +698,6 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
             found.append(recheck(run, photo, rank, basis, **({"stands": number} if number > 1 else {})))
         return sorted(found, key=lambda entry: entry[0])
 
-    @cache
-    def folder_of(run):
-        return str(inspection.home(project) / run) + os.sep
-
     names, places, coming = {}, {}, []   # ``coming``: the ordinary re-checks that were read, in their order
 
     def named(db, item):
@@ -696,7 +713,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
         with _ledger(project) as db:
             if db is None:
                 return
-            nonlocal models
+            nonlocal models, deep
             whole = set(review_claims.answered_photos(state))
             # A lazy stream. It reads nothing until the snapshot and its exclusions are fixed.
             runs = waiting_records.open_runs(db, whole) if held == "grouped" else ()
@@ -733,14 +750,23 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 passes.extend(held_now.waiting_models(project, models, grouped=True, without=alone, ledger=db))
             elif held is not None:
                 passes.extend(held_now.waiting_models(project, models, only=[held.removeprefix("inspection/")], ledger=db))
+            # Cursor into each ordered stream. Even if every earlier candidate is visible,
+            # the records before these positions cannot reach the page. Missing photos,
+            # claims and exclusions only move its start further back.
+            skip = remaining() if remaining is not None else 0
+            deep = skip >= 16
+            before = db.execute("select count(*) from review_items").fetchone()[0] if skip else 0
+            ordinary_start = max(0, skip - before)
+            pass_start = max(0, ordinary_start - len(rechecks) - len(own_rejects))
             ids = [f"{run}-{photo}" for run, photo, *_ in groups]
-            ids.extend(f"{run}-{photo}" for _, run, photo, _ in rechecks)
-            ids.extend(did for did, *_ in passes)
+            ids.extend(f"{run}-{photo}" for _, run, photo, _ in rechecks[ordinary_start:])
+            pass_ids = [did for did, *_ in passes[pass_start:]]
+            ids.extend(pass_ids)
             _keep_names(db, ids)
             db.commit()  # the ledger cannot be detached inside a transaction
             db.execute("DETACH DATABASE mes")
-            if passes:
-                names.update(_photo_names(db, [did for did, *_ in passes]))
+            if pass_ids:
+                names.update(_photo_names(db, pass_ids))
             unavailable = inspection.deleted_run_ids(state).union(routes.unlinked_inspections(request, project))
             left_out.update(unread)
             # Earlier ledger rows only recorded scores while automatic pass was held.
@@ -792,7 +818,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 if (spec := spec_of(run)) is False:
                     left_out[run] += 1
                     continue
-                if not held_now.photo_there(inspection.home(project) / run / pid):
+                if not present(run, pid):
                     continue
                 spec = spec or {}
                 if run not in run_names:
@@ -888,7 +914,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 if (spec := spec_of(run)) is False:
                     left_out[run] += number
                     continue
-                if number == 1 and not held_now.photo_there(inspection.home(project) / run / pid):   # one row for many: the others stand
+                if number == 1 and not present(run, pid):   # one row for many: the others stand
                     continue
                 if passed_over is not None and passed_over("inspection/" + did):
                     continue
@@ -1195,7 +1221,7 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
                 project, state, request, photos=rows, catalog=db, only_line=kind == "line",
                 only_inspection=source == "inspection", lines=lines,
                 held="grouped" if summary else "each", deadline=deadline, model_stops=stops, focus=focus, left_out=left_out, apart=without, enough=enough, cut=cut,
-                passed_over=passed_over if plain else None)) as queue:
+                passed_over=passed_over if plain else None, remaining=(lambda: skip) if plain else None)) as queue:
             # The filters see an item as it is shown: a waiting pass is no second check for who decides photos.
             available = (item for item in map(public_item, queue) if wanted(item))
             if summary:

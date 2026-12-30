@@ -38,8 +38,8 @@ MODEL = f"w.kind={waiting_records.PASSED} and w.id not in (select id from mes.tr
 # The same passes while ``trend_waiting`` is not complete. One that repeats a decision is among them: it is none either.
 BY_FACTS = """(select id,at,'' as basis from mes.trend_facts
     where final='P' and human is null and trial=0 and instr(id,'-')>0) w"""
-SAYS_PASS = """case when json_valid(body) then
-    json_extract(body,'$.verdict') in ('합격','OK') and json_extract(body,'$.source') in ('run','watch')
+SAYS_PASS = f"""case when json_valid(body) then
+    {stored_values.verdict_sql()}='합격' and json_extract(body,'$.source') in ('run','watch')
     and json_extract(body,'$.humanVerdict') is null and not coalesce(json_extract(body,'$.trial'),0)
     and not coalesce(json_extract(body,'$.sorting'),0) end"""
 BY_RECORDS = f"(select id,at,'' as basis from mes.decisions where {SAYS_PASS}) w"
@@ -93,7 +93,7 @@ class Held:
         # this one, and could see another moment. The answer outlives the ledger, so it keeps what the watch asks of it.
         self.watch.stops.ledger = drift_watch.LedgerSeen(self.watch.stops.state, db)
         self.rest = self.release or (None if self.ready else UNFILLED)
-        self.facts = self.ready or _counted(db)
+        self.facts = _counted(db)
         if self.ready:
             self.closed = self.watch.keys(db)
             made = {name for name, in db.execute(
@@ -105,9 +105,9 @@ class Held:
             self.persons.update((identifier, Hold(record_recovery.UNLINKED, frozenset())) for identifier, in db.execute(
                 """select p.run||'-'||p.pid from mes.photo_decisions p join mes.trend_facts f on f.id=p.run||'-'||p.pid
                    where p.decision='OK' and p.trial=0 and p.sorting=0 and f.final='P' and f.human='OK'""" if self.facts else
-                """select d.id from mes.photo_decisions p join mes.decisions d on d.id=p.run||'-'||p.pid
+                f"""select d.id from mes.photo_decisions p join mes.decisions d on d.id=p.run||'-'||p.pid
                    where p.decision='OK' and p.trial=0 and p.sorting=0 and case when json_valid(d.body) then
-                       json_extract(d.body,'$.verdict') in ('합격','OK') and json_extract(d.body,'$.humanVerdict')='OK' end""")
+                       {stored_values.verdict_sql("d.body")}='합격' and json_extract(d.body,'$.humanVerdict')='OK' end""")
                 if identifier != self.exempt and identifier.rpartition("-")[0] not in self.deleted)
 
     def _by_picture(self, db, state):
@@ -197,6 +197,10 @@ class Held:
             # A separate word on this picture must still be settled.
             whose = f"({whose}) and (w.basis not in (select value from json_each(?)) or w.id in (select value from json_each(?)))"
             said.extend((json.dumps(sorted(self.model_only)), json.dumps(list(self.rejected))))
+            if self.unlinked:
+                # Only the reject itself can be exempt from an unlinked word.
+                whose = f"(w.id is not ? or ({whose}))"
+                said.insert(0, self.exempt)
         return f"select w.id,{reason} as reason from {passes} where {named_so} and {whose} and {where}", (*named, *said, *args)
 
     def passes(self, index=""):
@@ -477,13 +481,25 @@ def model_stops(held, db, state):
                     raise ApiV2Error(503, "records_preparing", PREPARING)
                 return code if code in MODEL_PAGE else None
 
+    # The broad release lock gives way to one remedy for a whole model. A
+    # particular reject, an unlinked word or a watch hold still needs the photo.
     counts, reasons = Counter(), {}
-    for basis, body in _bases(db, records=True):
-        if code := reason(record_recovery.readable(body) or {}):
+    if held.unlinked:
+        # At most one record is free of the objection. Do not walk every pass.
+        if not held.exempt or held.exempt.rpartition("-")[0] in held.deleted:
+            return []
+        examples = db.execute(f"""select w.basis,d.body from mes.trend_waiting w join mes.decisions d on d.id=w.id
+                                 where w.id=? and {MODEL}""", (held.exempt,))
+    else:
+        examples = _bases(db, records=True)
+    for basis, body in examples:
+        if basis not in held.closed and (code := reason(record_recovery.readable(body) or {})):
             reasons[basis] = code
-    if reasons:
-        if not held.unlinked:
-            held.model_only = reasons.keys() - held.closed.keys()
+    held.model_only = set(reasons)
+    if held.unlinked:
+        if reasons and held.exempt not in held.rejected:
+            counts.update(reasons.values())
+    elif reasons:
         if held.unkept:
             for identifier, basis in db.execute(f"select id,basis from mes.trend_waiting where kind={waiting_records.PASSED}"):
                 if basis in reasons and identifier.rpartition("-")[0] not in held.deleted:
@@ -492,19 +508,26 @@ def model_stops(held, db, state):
             for run, basis, n in db.execute("select run,basis,n from mes.trend_run_passes"):
                 if basis in reasons and run not in held.deleted:
                     counts[reasons[basis]] += n
+        # The counters include every indexed pass. Subtract only clean named
+        # objections here. Dirty replacements are accounted for once below.
+        for identifier, basis in db.execute(f"""select w.id,w.basis from json_each(?) j
+                cross join mes.trend_waiting w on w.id=j.value where {MODEL}""", (json.dumps(list(held.rejected)),)):
+            if basis in reasons and identifier.rpartition("-")[0] not in held.deleted:
+                counts[reasons[basis]] -= 1
     if held.late:
         for identifier, basis, body in db.execute(f"""select l.id,w.basis,d.body from mes.trend_lookup l
                 left join mes.trend_waiting w on w.id=l.id and w.kind={waiting_records.PASSED}
                 left join mes.decisions d on d.id=l.id where l.dirty=1"""):
             if identifier.rpartition("-")[0] in held.deleted:
                 continue
-            if basis in reasons:
+            if not held.unlinked and basis in reasons:
                 counts[reasons[basis]] -= 1
+            if identifier in held.rejected and held.rejected[identifier].reason != held.release:
+                continue
             record = record_recovery.readable(body) or {}
             if _models_own(record) and not record.get("trial") and (code := reason(record)):
                 counts[code] += 1
-                if held.release and held.rejected.get(identifier) == Hold(held.release):
-                    del held.rejected[identifier]
+                held.rejected.pop(identifier, None)
     return [dict(projectId=held.project["id"], reason=code, count=n, page=MODEL_PAGE[code])
             for code, n in sorted(counts.items()) if n > 0]
 
@@ -513,7 +536,7 @@ def _countable(held, db):
     """Until the facts of the trends name every record, a list of the passes that wait reads them all: not those of a large ledger."""
     from . import pass_releases
 
-    if held.together and not held.facts and pass_releases._many(db):
+    if held.together and not held.ready and not held.facts and pass_releases._many(db):
         raise ApiV2Error(503, "records_preparing", PREPARING)
 
 

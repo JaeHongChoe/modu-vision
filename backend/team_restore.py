@@ -95,6 +95,32 @@ ACTIVE = {
 }
 
 
+class DataFolderError(ValueError):
+    """The configured data disk is missing or has no installation."""
+
+
+SETUP = "처음 설치할 때만 deploy/install 또는 deploy/offline/start --init-only로 설치를 완료하십시오."
+
+
+def missing_folder(root):
+    return DataFolderError(f"데이터 폴더 ‘{root}’를 찾을 수 없습니다. 디스크가 연결되고 마운트되었는지, "
+                           f"폴더를 다른 위치로 옮겼는지, 서비스 설정의 폴더 경로가 맞는지 확인하십시오. {SETUP}")
+
+
+def unprepared_folder(root):
+    return DataFolderError(f"데이터 폴더 ‘{root}’에 설치가 완료된 기록이 없습니다. "
+                           "데이터 디스크가 마운트되지 않았거나 설치가 끝나지 않았을 수 있습니다. "
+                           f"디스크 연결과 서비스 설정의 폴더 경로를 확인하십시오. {SETUP}")
+
+
+def require_accounts(root):
+    # init writes the location and creates the database before it has a first administrator.
+    data_names.own_store(root, "accounts/accounts.sqlite")
+    summary = account_summary(root)
+    if not summary or not summary["accounts"]:
+        raise unprepared_folder(root)
+
+
 @contextmanager
 def data_lock(root, *, busy=None, wait=0.0, waiting=None):
     """Exclusive installation lock, held through service shutdown or archiving.
@@ -104,7 +130,10 @@ def data_lock(root, *, busy=None, wait=0.0, waiting=None):
     """
     import fcntl
 
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise missing_folder(root) from exc
     try:
         deadline = time.monotonic() + max(0.0, wait)
         told = False
@@ -2242,6 +2271,12 @@ def main():
     os.umask(0o077)
     os.environ["VISION_AI_STUDIO_USER_DATA_DIR"] = str(root / "state")
     try:
+        if args.action != "restore":
+            # Keep older project-only folders eligible for backup and migration.
+            if not root.is_dir():
+                raise missing_folder(root)
+            if not any(root.iterdir()):
+                raise unprepared_folder(root)
         if args.action == "check":
             usable()
             ready_to_back_up(root)
@@ -2294,6 +2329,8 @@ def main():
                     raise
             else:
                 if root.exists() and not (root / INCOMPLETE).is_file() and not is_mount(root):
+                    if root.is_dir() and not any(root.iterdir()):
+                        raise unprepared_folder(root)
                     raise ValueError("복원 대상이 이미 있습니다. 아직 없는 새 데이터 경로를 지정하십시오.")
                 restore(root, archive, args.sha256, acknowledged=args.ack_pretrained_removal, earlier_clock=args.ack_earlier_clock)
     except PretrainedReview as exc:

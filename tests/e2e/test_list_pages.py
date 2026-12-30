@@ -16,12 +16,7 @@ def opened_release(monkeypatch):
     monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", True)
 
 
-class Overlap(AssertionError):
-    """Only a repeated count can satisfy the expected failure."""
-
-
 @pytest.mark.parametrize("today", [False, True], ids=["review", "today"])
-@pytest.mark.xfail(strict=True, raises=Overlap, reason="LP1: the same pass appears in both groups")
 def test_held_pass_has_one_place(case, monkeypatch, today):  # noqa: F811
     grow(case, 2, 5)
     another_model(case)
@@ -38,6 +33,4 @@ def test_held_pass_has_one_place(case, monkeypatch, today):  # noqa: F811
     assert sum(before) == 4 and before == (4, 0)
     unlinked_reject(case)
     after = totals()
-    if after == (4, 4):
-        raise Overlap(after)
     assert sum(after) == 4 and after == (0, 4)

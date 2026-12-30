@@ -206,9 +206,10 @@ def connection(project):
 
 def repair(db, project):
     """Bring a catalogue to the shape that this version reads: made whole first, then each later step of its own."""
-    from . import input_answers
+    from . import input_answers, label_order
     create(db, project)
     upgrade(db, lambda: input_answers.ready(db), lambda: input_answers.make(db))
+    upgrade(db, lambda: label_order.ready(db), lambda: label_order.make(db))   # before any commit can add or rename a kind
     legacy_inputs.ensure_index(db, project)
     if project.get("task") == "detection":
         ensure_reviewed_boxes(db)
@@ -223,7 +224,8 @@ def has_pixels(db):
 
 
 def repaired(db, project):
-    return (complete(db) and counts_writes(db) and has_pixels(db) and legacy_inputs.indexed(db)
+    from . import label_order
+    return (complete(db) and counts_writes(db) and has_pixels(db) and legacy_inputs.indexed(db) and label_order.ready(db)
             and not (project.get("task") == "detection" and needs_recount(db)))
 
 
@@ -296,7 +298,7 @@ def replace(db, project, state, *, first=False):
     if isinstance(photos, photo_rows.Photos):
         photos.write(db)
         with photos.within(db):
-            _replaced(db, project, state, first, input_answers.regrouped(db, state))
+            _replaced(db, project, state, first, project["task"] == "anomaly" and input_answers.regrouped(db, state))
         photos.written(state.get(REVISION) or 0)
         return
     photo_rows.replace(db, project, photos)

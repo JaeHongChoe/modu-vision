@@ -42,6 +42,8 @@ def started(tmp_path, **chosen):
     python = checkout / ".team-backend/bin/python"
     for folder in (checkout / "deploy", python.parent, out, tmp_path / "data"):
         folder.mkdir(parents=True)
+    (tmp_path / "data/accounts").mkdir()
+    (tmp_path / "data/accounts/accounts.sqlite").touch()
     shutil.copy2(ROOT / "deploy/run", checkout / "deploy/run")
     (tmp_path / "server.py").write_text(SERVER.format(root=str(ROOT), out=str(out)), encoding="utf-8")
     python.write_text(f'#!/bin/sh\n[ "$2" = backend.team_server ] || exit 1\nshift 2\nexec "{sys.executable}" "{tmp_path}/server.py" "$@"\n',

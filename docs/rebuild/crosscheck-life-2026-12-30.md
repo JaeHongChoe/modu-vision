@@ -1,3 +1,109 @@
+**Do not sign the comparison at `3214ae75cf`.** A backup can lose a pending notice and still serve as the reference for its own restore.
+
+## Second reading
+
+Places refer to `scripts/acceptance/customer_api.py` unless otherwise named. Cases omit `test_` in `backend/tests/test_crosscheck_life_2026_12_30.py`. The inputs below are synthetic.
+
+| ID | Severity | Place | Input | Accepted as | Required | Case |
+|---|---|---|---|---|---|---|
+| K23 | MAJOR | 2388–90,2556–60,2574–82,2614–21 | Decision 2 waits at snapshot and update. Archive ends at 1, with no attempt or receipt for 2. Restore reports 0 pending. | Archive sets the baseline. Only attempts are read from the earlier queue. | Account for every pending notice from snapshot through backup. | lost_in_backup |
+| K24 | MAJOR | 938–44,1076 | Receipt 1 loses the photo hash or a drift alert loses its measured value. | Same notice. Only supplied facts are compared. | Require the queued facts named by `notice_body.py:16–59` to arrive. | missing_notice_fact |
+| K25 | MAJOR | 1006–23,2579–82 | Decision 1 waits through update as 불합격. At return its first successful delivery says 합격. | Number and decision match. Return skips receipt contents. | Compare the retained body for this ID even when attempts cannot be replayed. | return_delivery |
+| K26 | MAJOR | 1095,1120–29,1179–81 | Only decision 2 arrived. Last number 2. Page says drift alert 99 was tried 88 times. | One possible retry. | Require an alert of that ID and feasible attempts. | impossible_retry |
+| K27 | MAJOR | 581–86 | One of two goes to a person. Share .5000000001, daily volume 5. | 3 per day. | Round from the counts. `round(5 × 1/2)` gives 2 under `routing_forecast.py:330`. | rounded_daily_load |
+| K28 | MAJOR | 2471–80 | Reinstall the same release with the same two rejects and 5% rule. Sample changes 0 → 1, daily workload 0 → 2. | Update exception. | No new sample on a reinstall of the same records. | reinstall_sample |
+| K29 | MAJOR | 1892–95,1999,2030 | Run with history, model NG, initial 불합격. New firstAnswer.verdict says 합격. | Enum is valid. | Require 불합격 under `operation_trends.py:240–54` and `decision_records.py:2173`. | first_verdict |
+| K30 | MAJOR | 1775–83,1821–31,2051–55,2068 | Test facts report one defect and one miss. modelUse says usable with zero misses, or misclassifiedDefects is 2. | No validation replay, so both pass. | Preserve at least the known miss (`model_use.py:200–207`) and at most one misclassification. | test_misses, more_miscalls_than_defects |
+| K31 | MAJOR | 302–15,2139–48,2527–39 | Existing label `A+` count changes 1 → 0 on return. | Trailing + means addition. No added key reaches the added-field rules. | Compare stored values regardless of the last character of the label. | label_ending_in_plus |
+| K32 | MEDIUM | 687–99,2441–43 | A white 64×64 JPEG loses a two-pixel black mark. | Preview within the documented block tolerance. | Flag loss of local evidence even when block means agree. Original bytes are checked separately. | missing_speck |
+| K33 | MEDIUM | 2213–31,2417–20 | A readable PNG becomes unavailable for reason `anything`. | Explained, no map fetched. | Require a supported reason that applies to this photo. | explanation_disappears |
+| K34 | MEDIUM | 1207–09 | Only a quoted NOTE value contains the space followed by `MODU_SERVICE_WRITE_RESTRICTION=disabled`. | Measured disabled. | Parse environment assignments. This service has no such setting. | restriction_inside_value |
+| K35 | MEDIUM | 2303–17,2360–67,2461 | OCR draft 404 gains a second code, forbidden then not_found. | Same permitted refusal by last key. | Reject duplicate keys in refusals as in successful answers. | ambiguous_refusal |
+| K36 | MAJOR | 2665–91 | After return, the original pass copy is set aside. A previously NG photo now reads OK on the final reread. | Six expected copies. Verdict check skips return. | Match the published verdict per ID on the return reread. | defect_passes_after_return |
+| K37 | MEDIUM | 2668–87 | One held copy, last row NG. | Log omits the held count because the loop overwrites it with False. | Report one held copy. | held_count |
+| K38 | MAJOR | 2234–60 | YOLO manifest gains confirmedEmpty=true for a reviewed photo with a box in its unchanged label file. | Provenance only. Marks checked only in annotations.json. | Check the marks for this photo before accepting empty (`label_pairing.py:32–52`). | marked_photo_called_empty |
+| K39 | MEDIUM | 2093–95 | Earlier label order 불량, 양품. New labelOrder reverses both. | Sorted lists agree. | Preserve the two keyboard assignments (`label_order.py:1–10`, published `mapping.ts` uses Object.keys). | class_order |
+
+### Disposition of the original inputs at `3214ae75cf`
+
+Closed means the original input is rejected. Adjacent cases are separate findings above.
+
+| ID | Status | Place and reason |
+|---|---|---|
+| K1 | Closed | 930–44,1071–77 compare the delivered verdict with the queued text or digest during update. See K24–25. |
+| K2 | Closed | 1055–70,2556–60,2574–82 subtract attempts already seen when counting new receipts. |
+| K3 | Closed | 865–67,1013–15,1031–35 count ended and standing separately by stored verdict. |
+| K4 | Closed | 1009–22 require another decision for that record or a counted summary. An alert is insufficient. |
+| K5 | Closed | 631–43,653–67,2360–62 reject duplicate keys in the successful JSONL stream. See K35 for refusals. |
+| K6 | Closed | 1667–76 keep validationMissed unknown without a replayable policy and photos. |
+| K7 | Closed | 1507–16,1527–38 reject a nonempty decision on the new blocked row. |
+| K8 | Closed | 2213–31,2417–20 require the exact map URL and a decodable PNG if available. See K33. |
+| K9 | Closed | 1155–73,2385–90 count listed projects before filtering moving alerts. |
+| K10 | Closed | 2680–86 require a previous and current human pass for an effective OK at the update reread. See K36. |
+| K11 | Closed | 1491–95 recompute the full verdict mix even without held passes. |
+| K12 | Closed | 769–87 refuse rollover of a day with unreadable records. Line 2038 also rejects a new nonzero unreadable count. |
+| K13 | Closed | 551–60,580,1547–49 enforce none at 0% and all at 100%. Intermediate draws are only bounded. See K27–28. |
+| K14 | Closed | `customer_life.sh:218–20`, 2597–2603 freeze the listener on stop and check both restores. |
+| K15 | Closed | 646–50,678–83,2441–43 require decodable pictures. See K32 for the tolerance. |
+| K16 | Closed | 2284–2317,2363–66,2540–41 neither required administrative route allows 403. |
+| K17 | Closed | `customer_life.sh:197–213` requires checkout and health to show the published revision before comparing. |
+| K18 | Closed | `upgrade_comparison.sh:217–26,228–48` compare names, destinations and hashes with the pre-return manifest. Development script only. |
+| K19 | Closed | 1207–09 refuse the prefixed variable name. See K34 for quoted values. |
+| K20 | Closed | 884–917,2344–46,2571–94 compare all projects in either queue by project ID. See K23 for an earlier boundary. |
+| K21 | Closed | 1600–25,1740 replay held-out counts from the confusion matrix and mistake scores or withhold them without evidence. |
+| K22 | Closed | 1254,1587–91,1724–40 handle a changed good class as no line. All points then include every defect called good. |
+
+The K12 control calls `over_midnight` separately. The original K18 case alone fails for a missing manifest on the repaired script. The author's `test_the_copies_after_a_return_are_followed_by_photo_and_content` builds the manifest and changes the file or its contents. The extra K21 and K22 controls provide the missing test matrix and the ordinary threshold point respectively, then change just one missed count.
+
+### Development-server verification
+
+After fast-forwarding to `3214ae75cf`, I kept its 37 unmarked tests and temporarily restored only the three acceptance scripts from `dd69b0bd8`. This removes the repairs as a group. It tests whether the cases detect their absence, without claiming which single line is necessary. I restored the joined scripts after the development copy was made. No change to those scripts is committed.
+
+**mvr rollback, review file only** — 11 passed, 26 intentionally failed, 0 skipped, 0 xfailed. All 18 cases of the 17 MAJOR findings (K3 has two inputs) and all 8 cases of the 5 MEDIUM findings failed specifically with `Silent: wrong answer accepted`. No failure was due to a missing helper, an exception in the comparison or unavailable resources.
+
+<details>
+<summary>Exact failed node IDs in the rollback run</summary>
+
+```text
+backend/tests/test_crosscheck_life_2026_12_30.py::test_alert_replaces_decision
+backend/tests/test_crosscheck_life_2026_12_30.py::test_blocked_pass
+backend/tests/test_crosscheck_life_2026_12_30.py::test_changed_good_class_has_no_valid_line
+backend/tests/test_crosscheck_life_2026_12_30.py::test_defect_passes_on_reread
+backend/tests/test_crosscheck_life_2026_12_30.py::test_delivered_verdict
+backend/tests/test_crosscheck_life_2026_12_30.py::test_delivery_during_restore
+backend/tests/test_crosscheck_life_2026_12_30.py::test_drift_new_pass
+backend/tests/test_crosscheck_life_2026_12_30.py::test_entire_sample
+backend/tests/test_crosscheck_life_2026_12_30.py::test_html_instead_of_picture[/inspections/r/photos/1/image]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_html_instead_of_picture[/photos/1/preview]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_impossible_test_misses
+backend/tests/test_crosscheck_life_2026_12_30.py::test_issues_total
+backend/tests/test_crosscheck_life_2026_12_30.py::test_missing_required_answer[/capabilities]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_missing_required_answer[/server/admin-summary]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_noop_return
+backend/tests/test_crosscheck_life_2026_12_30.py::test_old_attempt
+backend/tests/test_crosscheck_life_2026_12_30.py::test_restriction_substring
+backend/tests/test_crosscheck_life_2026_12_30.py::test_second_project
+backend/tests/test_crosscheck_life_2026_12_30.py::test_summary_direction[10]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_summary_direction[1]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_two_json_verdicts
+backend/tests/test_crosscheck_life_2026_12_30.py::test_unknown_miss
+backend/tests/test_crosscheck_life_2026_12_30.py::test_unreadable_moves_to_tomorrow
+backend/tests/test_crosscheck_life_2026_12_30.py::test_wrong_copy_survives
+backend/tests/test_crosscheck_life_2026_12_30.py::test_wrong_map[404]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_wrong_map[422]
+```
+
+</details>
+
+**mvr restored, test code at `0e46262df7`** — 425 passed, 19 strict xfailed, 0 skipped, 0 failed, 0 xpassed on the development server. `backend/tests/test_crosscheck_life_2026_12_30.py` had 37 original passes, 3 new control passes and 19 strict xfails. `backend/tests/test_acceptance_guards_2026_12_30.py` had 385 passes. Only a completed check that misses the specified discrepancy raises `Silent`, the sole exception accepted for an xfail. K24 and K30 have two cases each.
+
+**K1–K22 closed on their original inputs. K23–K39 remain open, 11 MAJOR and 6 MEDIUM.** The comparison can report agreement after a decision is lost in the backup, a receipt reverses its verdict, or a known test miss is reported as zero. These are synthetic counterexamples. They do not show that any of those losses occurred in a hosted run.
+
+I read the changes to all three scripts and the author's guard cases. Only the review file and this report changed permanently. No hosted journey, installation, live service, browser, network delivery, actual customer archive or whole backend suite was run. Both mvr pytest commands, their workers and shell children exited. The checkout and scratch process inventory was empty, no processes needed stopping, and `mvr --drop` removed both directories.
+
+## Original review
+
+
 **Do not sign.** A receipt for the right decision can report the opposite verdict.
 
 Review of `99d4fd249c`. Places without a filename are in `scripts/acceptance/customer_api.py`. Cases omit `test_` in `backend/tests/test_crosscheck_life_2026_12_30.py`. These are counterexamples to the acceptance evidence, not observed customer incidents.

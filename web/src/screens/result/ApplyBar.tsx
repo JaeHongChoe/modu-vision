@@ -131,7 +131,9 @@ export function ApplyBar({
         improves: step.kind !== 'inspect',
         outdated,
         action,
-        secondary: usable && step.kind !== 'inspect' ? inspect(false) : null,
+        // 판정을 멈춘 모델로는 검사를 시작하라고 하지 않는다 (V15)
+        secondary:
+          usable && !operatingStopped(project) && step.kind !== 'inspect' ? inspect(false) : null,
       }}
     />
   );

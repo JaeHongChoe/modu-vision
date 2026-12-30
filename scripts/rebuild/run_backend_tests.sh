@@ -22,8 +22,11 @@ for name in MV_TEST_NO_FSYNC MV_TEST_ONE_API_DESCRIPTION; do
 done
 export LC_ALL=C.UTF-8 CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 unset MODU_TEST_DATA_DIR
+# The files of the hosted run: also those in folders below, and each of them once.
+found=$("$VISION_AI_PYTHON" -c 'from scripts.ci.related_checks import full_pytest_references as files; print(*files(), sep="\n")')
+[[ -n $found ]] || { echo "no test file found in backend/tests" >&2; exit 1; }
+mapfile -t files <<<"$found"
 out=$(mktemp -d "${TMPDIR:?}/full-suite.XXXXXXXX")
-files=(backend/tests/test_*.py)
 pids=()
 cleanup() {
   local rc=$? pid

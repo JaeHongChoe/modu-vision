@@ -31,7 +31,7 @@ import { DraftSaveLine } from './DraftSaveLine';
 import { RegionCanvas } from './RegionCanvas';
 import { RuleEditor } from './RuleEditor';
 import { useDraft } from './useDraft';
-import { isLocked } from './windowDraft';
+import { isLocked, settledContent } from './windowDraft';
 import { readingDraftSync as RS } from '../../messages.editorFrame';
 import { emptyHistory, record, redo, undo, type History } from '../../domain/editHistory';
 import { KeyHelp, regionKeyRows } from '../data/KeyHelp';
@@ -80,6 +80,9 @@ export function ReadingData({ project }: { project: Project }) {
   // 서버의 초안을 읽기 전과 두 초안 가운데 고르는 동안에는 고칠 수 없다
   const locked = isLocked(draftSync.sync);
   const unread = draftState === 'reading' || draftState === 'unread';
+  // 남아 있던 초안은 서버를 읽지 못하는 동안에도 보인다
+  const hidden = unread && !draftSync.sync.unsent;
+  const settled = settledContent(draftSync.sync);
   const hold = locked ? { inert: '' } : {};
   useEffect(() => {
     if (!locked && !draft.referencePhotoId && list[0])
@@ -116,10 +119,10 @@ export function ReadingData({ project }: { project: Project }) {
   };
   // 고칠 수 없는 동안 화면의 초안이 통째로 바뀔 수 있다. 앞 초안의 이력으로 되돌리지 않는다
   useEffect(() => {
-    if (!locked) return;
+    if (settled) return;
     history.current = emptyHistory();
     setHistoryTick((n) => n + 1);
-  }, [locked]);
+  }, [settled]);
   const stepRef = useRef(stepHistory);
   stepRef.current = stepHistory;
   useEffect(() => {
@@ -172,11 +175,13 @@ export function ReadingData({ project }: { project: Project }) {
     ? RS[draftState]
     : draftState === 'question'
       ? RS.chooseFirst
-      : !reference
-        ? M.data.needReference
-        : draft.regions.length === 0
-          ? M.data.needRegion
-          : M.data.ready(draft.regions.length);
+      : locked
+        ? RS.signingOut
+        : !reference
+          ? M.data.needReference
+          : draft.regions.length === 0
+            ? M.data.needRegion
+            : M.data.ready(draft.regions.length);
 
   return (
     <section className="screen reading-data">
@@ -233,7 +238,7 @@ export function ReadingData({ project }: { project: Project }) {
               </Button>
               <DraftSaveLine {...draftSync} />
             </div>
-            {unread ? null : reference ? (
+            {hidden ? null : reference ? (
               <div
                 {...hold}
                 className="region-fit"
@@ -358,7 +363,7 @@ export function ReadingData({ project }: { project: Project }) {
 
               <Card {...hold} pad className="stack">
                 <h2 className="h3">{M.data.regionsTitle}</h2>
-                {unread ? null : sorted.length === 0 ? (
+                {hidden ? null : sorted.length === 0 ? (
                   <p className="muted">{M.data.regionsEmpty}</p>
                 ) : (
                   <>

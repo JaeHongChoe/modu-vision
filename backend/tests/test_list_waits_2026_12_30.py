@@ -117,3 +117,15 @@ def test_stop_notice_uses_the_current_role(plant):  # noqa: F811
     with store.transaction(plant.project) as state:
         state["projectRoles"] = {"7": "viewer"}
     assert unstarted.notice(plant.project, unstarted.INSPECTIONS, actor).projectId == plant.project["id"]
+
+
+def test_fact_progress_cannot_mask_a_lookup_refill(inspection, monkeypatch):
+    case = inspection
+    write(case, [photo(1, "OK"), photo(2, "REVIEW")])
+    with ledger.connection(case.directory) as db:
+        db.execute("delete from mes.trend_ready")
+        db.execute("update mes.trend_lookup_fill set last=0,done=0")
+    monkeypatch.setattr(trends, "FILL_SECONDS", 0)
+    monkeypatch.setattr(trends, "FILL_CHUNK", 1)
+    answer = case.api.get(case.base + "/operation-trends")
+    assert answer.status_code == 503 and answer.json()["code"] == "records_preparing", answer.text

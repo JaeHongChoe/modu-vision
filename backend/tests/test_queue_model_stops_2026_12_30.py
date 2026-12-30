@@ -27,3 +27,73 @@ def test_one_action_for_the_model(case, monkeypatch, change, page, shipped):  # 
         answer = case.api.get(case.base + "/review", params=options).raise_for_status().json()
         assert answer["modelStops"] == [dict(projectId=case.project["id"], reason=reason, count=4, page=page)]
         assert not [item for item in answer["items"] if item.get("run") == case.root.name], answer
+
+
+@pytest.mark.parametrize("model_pass", [False, True])
+def test_overview_and_list_with_both_stored_spellings(reviewers, monkeypatch, opened_release, model_pass):  # noqa: F811
+    from backend.api.v2 import carried, decision_records, operation_trends, store
+    from backend.tests import test_crosscheck_verdict as stand
+    from backend.tests.test_drift_hold_paths import hold
+    from backend.tests.test_one_verdict_at_every_exit import Case
+
+    inspected = Case(reviewers, monkeypatch).automatic(stand.model_pass if model_pass else stand.held_pass)
+    assert carried.idle(30)
+    monkeypatch.setattr(carried, "follows", lambda *_, **__: None)
+    monkeypatch.setattr(carried, "ready", lambda *_, **__: True)
+    if model_pass:
+        hold(inspected.project)
+    folder = store.v2_dir(inspected.project)
+    for word in (("합격", "OK") if model_pass else ("재검", "REVIEW")):
+        inspected.record(lambda item: item.update(verdict=word))
+        with decision_records.connection(folder) as db:
+            while operation_trends.prepare(db, directory=folder) is not None or not operation_trends._fill_lookup(db):
+                pass
+            assert db.execute("select coalesce(sum(n),0) from mes.trend_run_passes").fetchone()[0] == int(model_pass)
+        for shipped in (False, True):
+            monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", not shipped)
+            for options in ({}, dict(summary=True, includeOtherProjects=True)):
+                queue = inspected.api.get(inspected.base + "/review", params=options).raise_for_status().json()
+                assert [row["id"] for row in queue["items"] if row.get("run")] == ["inspection/" + inspected.id]
+            home = inspected.api.get("/api/v2/home").raise_for_status().json()
+            assert [p["awaitingReviewCount"] for p in home["items"] if p["projectId"] == inspected.project["id"]] == [1]
+
+
+@pytest.mark.parametrize("shipped", [False, True])
+def test_a_pass_has_only_one_place_until_the_photo_obligation_ends(case, monkeypatch, shipped):  # noqa: F811
+    from backend.api.v2 import decision_records, store
+    from backend.tests.test_one_verdict_at_every_exit import another_model, unlinked_reject
+    from backend.tests.test_crosscheck_heldjoin_2026_12_30 import _reject
+
+    grow(case, 2, 5)
+    another_model(case)
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", not shipped)
+    folder = store.v2_dir(case.project)
+
+    def check(model, photos):
+        for options in (dict(summary=True), dict(summary=True, includeOtherProjects=True), {}):
+            answer = case.api.get(case.base + "/review", params=options).raise_for_status().json()
+            stops = [row for row in answer.get("modelStops", []) if row["projectId"] == case.project["id"]]
+            assert [(row["reason"], row["count"]) for row in stops] == ([("model_not_designated", model)] if model else [])
+            group = sum(row.get("group", {}).get("total", 1) for row in answer["items"] if row.get("run") == case.root.name)
+            assert group == photos and model + group == 4, answer
+
+    check(4, 0)
+    unlinked_reject(case)
+    check(0, 4)
+    # Withdraw exactly the objection this synthetic fixture added.
+    with decision_records.connection(folder) as db:
+        db.execute("delete from mes.unlinked_words where id=?", ("f" * 32 + "-1",))
+    check(4, 0)
+    # A known picture only takes its own place back. A repair marks it dirty
+    # before the next fill and must not subtract it a second time.
+    other = "b" * 32
+    with decision_records.connection(folder) as db:
+        _reject(db, other, f"{2:064x}"[::-1])
+    check(3, 1)
+    with decision_records.connection(folder) as db:
+        db.execute("update mes.decisions set at=at where id=?", (case.root.name + "-2",))
+    check(3, 1)
+    with decision_records.connection(folder) as db:
+        db.execute("delete from mes.photo_decisions where run=?", (other,))
+        db.execute("delete from mes.decisions where id=?", (other + "-1",))
+    check(4, 0)

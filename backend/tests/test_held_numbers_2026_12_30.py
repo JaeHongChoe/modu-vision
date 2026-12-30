@@ -225,8 +225,9 @@ def test_the_pages_of_the_work_list_are_its_parts(plant):  # noqa: F811
     whole = [item["id"] for item in page(plant, 0, 500)]
     assert len(whole) > 400 and len(set(whole)) == len(whole)
     for size in (17, 200):
-        parts = [item["id"] for offset in range(0, len(whole) + size, size) for item in page(plant, offset, size)]
-        assert parts == whole
+        parts = [item for offset in range(0, len(whole) + size, size) for item in page(plant, offset, size)]
+        assert [item["id"] for item in parts] == whole
+        assert all(item["photoName"] == item["photoId"] + ".png" for item in parts)
 
 
 @pytest.mark.parametrize("lost", [True, False])

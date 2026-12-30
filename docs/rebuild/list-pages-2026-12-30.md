@@ -30,7 +30,7 @@
 | 프로젝트 목록과 홈 요약, 오늘의 review 요약 | 첫 화면은 불러오는 안내가 남는다. 새 확인 목록을 받기 전에 이전 화면의 맡기 단추를 다시 열지 않는다. 이미 열린 화면에서 갱신 중이면 이전 목록이 남을 수 있다. |
 | 질문을 가리킨 review focus, 끝난 맡기의 focus와 다음 두 건 | 지정한 질문으로 초점을 옮기지 못하거나 종료 사유와 다음 건이 나타나지 않는다. |
 | 이름표 품질, 사진 질문 | 품질 화면은 조회 중이거나 이전 값이 남는다. 사진은 받은 질문만 보여 주며 첫 응답이 없으면 질문 목록이 비어 보인다. 둘 다 저장된 전문가 답의 이동을 막지 않는다. |
-| 맡기·해제·전문가 답 쓰기, 일반 이름표 확정 뒤 자료·결과 갱신 | 쓰기 중 단추가 잠긴다. 성공 응답이 오기 전에는 저장됐다고 알리지 않는다. 전문가 답 이외의 확정은 기존처럼 후속 조회를 기다린다. |
+| 맡기·해제·전문가 답 쓰기, 일반 이름표 확정 뒤 자료·결과 갱신 | 쓰기 중 단추가 잠긴다. 성공 응답이 오기 전에는 저장됐다고 알리지 않는다. 병합 뒤 일반 확정도 후속 조회를 기다리지 않는다. |
 | 운영 현황의 두 사람 확인·라인 요약, 라인 목록 쪽 읽기 | 첫 조회 중 안내가 남고 해당 시작 단추나 다음 쪽이 열리지 않는다. |
 | 한 장씩 확인의 이견 정리 후 다음 묶음·맡기 만료 시각, 검사 사진과 판정 변경분 | 다음 건이나 만료 시각이 나타나지 않는다. 사진을 기다리거나 기존 판정이 남는다. |
 | 두 번째 확인의 남은 수, 미리 읽기, 다음 목록·맡기, 판정 저장, 되돌리기 전 검사와 행 읽기·삭제·다시 맡기 | 남은 수나 미리 받을 사진이 없을 수 있다. 저장 후 다음 목록이나 맡기가 지연되면 여는 중에 머문다. 불합격 저장 중에는 다음 사진에서 저장 중으로 표시할 수 있다. 되돌리는 동안 확정은 잠긴다. |
@@ -112,3 +112,18 @@
 - `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_no_sum_says_pass_where_the_photo_does_not[another pass criterion]`
 
 mvr에서 위 15건만 `-p no:mv_free_apps`로 다시 실행했다. 같은 15건이 실패했고 0통과, 0건너뜀이다.
+
+## 추가 회귀 시험
+
+- mvr 4c85a99d56에서 이 브랜치에 있는 공개 실행 제외 보안 시험 파일 14개를 실행했다. 41통과, 2예상 실패, 0일반 실패, 0건너뜀이다.
+- mvg team 52710207693, 58f294d1fc에서 90통과, 0실패, 0오류, 0건너뜀이다. 팀 서버에서 실행한 21개 파일은 `class-board.spec.ts`, `confirmed-pass.spec.ts`, `crosscheck-guard.spec.ts`, `label-claim.spec.ts`, `label-confirmation.spec.ts`, `label-correction.spec.ts`, `label-quality.spec.ts`, `line-resume.spec.ts`, `line-review.spec.ts`, `open-totals.spec.ts`, `photo-work.spec.ts`, `review-pages.spec.ts`, `review-waiting.spec.ts`, `roles.spec.ts`, `second-check-undo.spec.ts`, `second-check.spec.ts`, `second-label-answers.spec.ts`, `second-label-marks.spec.ts`, `second-label.spec.ts`, `undo-keys.spec.ts`, `waiting-pass.spec.ts`이다.
+- mvg browser 52716711533, 15c0172014에서 418통과, 0실패, 0오류, 27건너뜀이다. 대역 서버에서 실행한 24개 파일은 `assistant-keys.spec.ts`, `contracts-capture.spec.ts`, `contracts.spec.ts`, `crosscheck-explain-2026-12-20.spec.ts`, `design-capture.spec.ts`, `evidence.spec.ts`, `label-quality.spec.ts`, `low-window.spec.ts`, `manual-capture.spec.ts`, `operation-notices.spec.ts`, `operation.spec.ts`, `pass-state.spec.ts`, `phone-width.spec.ts`, `project-access.spec.ts`, `review-state.spec.ts`, `review-walk.spec.ts`, `run-page.spec.ts`, `same-place.spec.ts`, `second-check.spec.ts`, `stage-pages.spec.ts`, `stage.spec.ts`, `today.spec.ts`, `two-person-pages.spec.ts`, `undo-keys.spec.ts`이다.
+- mvr HTTP 15c0172014에서 64통과, 1실패, 1건너뜀이다. `web/e2e-http/` 아래 큰 목록 시험, `routing.spec.ts`, `operation.spec.ts`, `operation-review-order.spec.ts`, `operation-samples.spec.ts`, `operation-unprocessed.spec.ts`, `today-aggregate.spec.ts`, `today-single.spec.ts`, `start-rows.spec.ts`, `line-review.spec.ts`, `line.spec.ts`, `photo-work.spec.ts`, `label-confirmation.spec.ts`, `site-time.spec.ts`, `watch-progress.spec.ts`를 실행했다. `[opened-part] › A1 자동 합격을 연 서버에서도 판정 근거가 없는 한 장을 요약에서 합격으로 세지 않는다 @opened`는 앞선 시험이 만든 라인 기록을 자료 준비 도구가 열 수 없어 화면에 들어가기 전에 멈췄다. B1은 현장 자정을 넘기는 시계가 없는 서버여서 건너뛰었다.
+- LP3 · 같은 15c0172014에서 큰 목록 시험만 새 자료 폴더로 mvr HTTP에서 다시 실행했다. 6통과, 0실패, 1건너뜀이다. 앞선 A1도 통과했다. 라인 기록이 남은 폴더에서 자료 준비가 실패하는 조합은 시험 담당자가 확인할 부분이다.
+
+## 병합 전 실행 범위
+
+- mvg HTTP 52718076361, 15c0172014에서 `alert-mail.spec.ts`, `calibration.spec.ts`, `line-example.spec.ts`, `region.spec.ts`, `training-facts.spec.ts`, `watch-markers.spec.ts` 실행했다. 52통과, 0실패, 0오류, 0건너뜀이다.
+- 공통 사유 코드 11개를 사용하는 기존 시험을 넓게 검색한 결과 백엔드 108개와 연동 1개 파일이 있었다. 목록은 통합 담당자에게 전달했다. 이 작업에서는 사유를 화면에 표시하는 부분을 변경했고 서버 모듈과 코드 정의는 변경하지 않았다. 전체 백엔드와 연동 전체는 실행하지 않았다. 서버 변경과 합친 뒤 LP1의 두 예상 실패 표시를 걷고 실제 합계와 두 생성기를 다시 확인해야 한다.
+- 개발 서버에서 시작한 pytest, 생성기, 타입 검사, ESLint, Prettier, Vitest, 빌드와 브라우저, 시험 서버와 하위 작업은 끝났다. 작업 폴더와 임시 폴더를 쓰는 프로세스를 나열하니 확인용 셸만 있었고 사용한 포트에 대기 중인 서버는 없었다. `mvr --drop`으로 작업 폴더와 임시 자료를 지웠다. 화면 캡처는 저장소 밖에만 두었다.
+- 로컬에서 실행한 mvg 결과 대기 프로세스는 이 작업의 로그를 연 PID를 확인해 종료했다. 호스팅 작업은 취소하지 않았다.

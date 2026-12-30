@@ -35,7 +35,7 @@ export function DraftSaveLine({
           {again}
         </Button>
       )}
-      {question && <Choice question={question} choose={choose} show={show} />}
+      {question && <Choice question={question} locked={sync.closing} choose={choose} show={show} />}
     </div>
   );
 }
@@ -44,11 +44,13 @@ function text(sync: DraftSync): string {
   const { state, question: q, expiresAt } = sync;
   const lines: string[] = [];
   if (q) {
-    lines.push(!q.old ? RS.question : q.server ? RS.questionOld : RS.questionOldOnly);
+    const { differs, alone } = RS.origin[q.from];
+    lines.push(q.expired ? RS.expired : q.server ? differs : alone);
     if (q.server) lines.push(RS.differs(q.differs.map((part) => RS.parts[part])));
     if (q.changed) lines.push(RS.changed);
     if (q.unread) lines.push(RS.serverUnread);
-    lines.push(q.server ? RS.choose : RS.chooseOld);
+    lines.push(q.server ? RS.choose : RS.chooseAlone);
+    if (sync.unsent) lines.push(RS.closeUnanswered);
   } else if (state === 'saved') {
     if (sync.at) lines.push(RS.saved(clockText(new Date(sync.at))));
     const until = expiresAt ? Date.parse(expiresAt) : NaN;
@@ -56,21 +58,29 @@ function text(sync: DraftSync): string {
       until - Date.now() < KEPT_NOTICE_MS ? RS.keptUntil(formatDay(new Date(until))) : RS.savedNote,
     );
   } else if (state === 'rejected') lines.push(RS.rejected(sync.reason));
+  else if (state === 'failed' || state === 'unread')
+    lines.push(RS[state], sync.manual ? RS.byHand[state] : RS.byItself);
   else if (state !== 'question') lines.push(RS[state]);
+  if (sync.unsent && (state === 'reading' || state === 'unread')) lines.push(RS.waiting);
+  if (sync.gone) lines.unshift(RS.gone);
   if (sync.unsent && !sync.held) lines.push(RS.notHeld);
   return lines.join(' ');
 }
 
 function Choice({
   question: q,
+  locked,
   choose,
   show,
 }: {
   question: DraftQuestion;
+  locked: boolean;
   choose: (side: Side) => void;
   show: (side: Side) => void;
 }) {
-  const mine = q.mine.regions.length;
+  const { side, use } = RS.origin[q.from];
+  // 새로 읽는 동안에 누른 것은 아직 보지 못한 초안에 대한 답이 된다
+  const wait = q.busy || locked;
   return (
     <div className="row">
       {q.server && (
@@ -78,17 +88,17 @@ function Choice({
           label={RS.sides}
           value={q.side}
           options={[
-            { value: 'mine', label: q.old ? RS.old(mine) : RS.mine(mine) },
+            { value: 'mine', label: side(q.mine.regions.length) },
             { value: 'server', label: RS.server(q.server.regions.length) },
           ]}
           onChange={show}
         />
       )}
-      <Button size="sm" onClick={() => choose('mine')}>
-        {q.old ? RS.useOld : RS.useMine}
+      <Button size="sm" disabled={wait} onClick={() => choose('mine')}>
+        {use}
       </Button>
-      <Button size="sm" onClick={() => choose('server')}>
-        {q.server ? RS.useServer : RS.discardOld}
+      <Button size="sm" disabled={wait} onClick={() => choose('server')}>
+        {q.server ? RS.useServer : RS.discard}
       </Button>
     </div>
   );

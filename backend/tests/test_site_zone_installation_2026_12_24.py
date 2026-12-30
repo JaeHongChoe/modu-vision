@@ -505,6 +505,8 @@ def bundle(tmp_path):
     script(root / ".team-backend/bin/python", f'#!/bin/sh\n[ "$1" = -m ] && exit 0\nexec "{sys.executable}" "$@"\n')
     (root / ".offline-device").write_text("cpu\n")
     (root / ".offline-weights").mkdir()
+    (tmp_path / "data/accounts").mkdir(parents=True)
+    (tmp_path / "data/accounts/accounts.sqlite").touch()
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "LANG": "C.UTF-8", "MV_DATA": str(tmp_path / "data")}
 
     def start(*arguments, **extra):
@@ -552,6 +554,7 @@ COPY . /opt/modu
 WORKDIR /opt/modu
 RUN UV_PYTHON_INSTALL_DIR=/opt/python uv venv --python {python} .team-backend
 USER 10001:10001
+RUN mkdir -p /data/accounts && touch /data/accounts/accounts.sqlite
 ENTRYPOINT ["deploy/offline/start"]
 """
 

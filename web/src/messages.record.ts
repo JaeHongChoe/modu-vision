@@ -90,7 +90,12 @@ const RETRAIN = '다시 평가할 시험 사진이 없으므로 다시 학습하
 
 const RETRY_ORIGINAL =
   '원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다. 이 안내가 계속 남으면 ';
-const RETRY_TRAINING = RETRY_ORIGINAL + '다시 학습하십시오. 이 모델의 자동 합격은 보류됩니다.';
+
+/** 학습 사진의 방향이 맞지 않는 모델에는 새 학습만 남는다. 학습할 수 없는 사람에게는 누가 하는지 말한다 (R745) */
+const trainAgain = (readOnly: boolean) =>
+  readOnly ? '담당자가 다시 학습해야 합니다.' : '다시 학습하십시오.';
+const retryTraining = (readOnly: boolean) =>
+  `${RETRY_ORIGINAL}${trainAgain(readOnly)} 이 모델의 자동 합격은 보류됩니다.`;
 
 export const record = {
   learningCheckFailed:
@@ -141,19 +146,19 @@ export const record = {
                 ? '다시 평가하십시오. 다시 평가한 결과는 자동 합격의 근거로 쓰지 않습니다.'
                 : '다시 학습하십시오.'),
   /* 학습 사진의 방향 정보를 반영하지 않은 모델. 새로 학습할 때까지 남는다. */
-  orientationTraining: ({ status, photos, unread, checking }: Learned) =>
+  orientationTraining: ({ status, photos, unread, checking }: Learned, readOnly = false) =>
     checking
       ? `이 모델이 검사와 같은 방향의 사진으로 학습되었는지 확인하고 있습니다. ${CHECKING}`
       : status === 'affected'
-        ? `이 모델은 학습 사진 중 ${num(photos)}장의 방향 정보가 반영되지 않은 상태로 학습되었습니다. 검사에서는 방향을 바로잡은 사진을 봅니다. 다시 학습하십시오. 이 모델의 자동 합격은 보류됩니다.`
-        : `학습 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 모델이 검사와 같은 방향의 사진으로 학습되었는지 알 수 없습니다. ${RETRY_TRAINING}`,
+        ? `이 모델은 학습 사진 중 ${num(photos)}장의 방향 정보가 반영되지 않은 상태로 학습되었습니다. 검사에서는 방향을 바로잡은 사진을 봅니다. ${trainAgain(readOnly)} 이 모델의 자동 합격은 보류됩니다.`
+        : `학습 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 모델이 검사와 같은 방향의 사진으로 학습되었는지 알 수 없습니다. ${retryTraining(readOnly)}`,
   /** 평가 수치는 기준을 충족해도 자동 합격이 열리지 않는 이유. 지정 창과 예상량이 수치 옆에 쓴다. */
   trainingHold: ({ status, photos, unread, checking }: Learned) =>
     checking
       ? '학습 사진의 방향을 확인하고 있어 자동 합격을 보류합니다. 확인은 자동으로 진행됩니다.'
       : status === 'affected'
         ? `학습 사진 ${num(photos)}장을 검사와 다른 방향으로 학습한 모델입니다. 평가 수치와 관계없이 이 모델의 자동 합격은 보류되며 합격 후보는 사람이 확인합니다. 다시 학습하십시오.`
-        : `학습 사진 ${num(unread)}장의 방향 정보를 확인하지 못한 모델입니다. ${RETRY_TRAINING}`,
+        : `학습 사진 ${num(unread)}장의 방향 정보를 확인하지 못한 모델입니다. ${retryTraining(false)}`,
   trainingHeld: '학습 사진의 방향으로 인한 보류 · 합격 후보 재검',
 
   /**

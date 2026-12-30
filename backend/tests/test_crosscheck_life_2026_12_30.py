@@ -4,6 +4,7 @@ import io
 import json
 import sqlite3
 import subprocess
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -557,3 +558,270 @@ def test_changed_good_class_has_no_valid_line(check, monkeypatch):
     # The previous normal class is no longer normal. The old 1 is only a placeholder for a gate without a usable line.
     path, old, new = preview_pair(monkeypatch, "normal_label_changed")
     reject(check(path, old, new))
+
+
+# Second reading. A notice has to survive both boundaries, from snapshot into the
+# archive, and from its outbox row into the body that reaches the receiver.
+def test_lost_in_backup(check, tmp_path, monkeypatch):
+    live = queue(last=2, waiting=[[2, "decision", 0, "a"]])
+    archive = queue(waiting=[], address=False)
+    (tmp_path / "before/notices").write_bytes(blob(live))
+    monkeypatch.setattr(life, "step", "backup", raising=False)
+    monkeypatch.setattr(life, "notices_in", lambda source: archive)
+    errors = []
+    monkeypatch.setattr(life, "fail", errors.append)
+    life.keep_notices("before", tmp_path)
+    path = P + "/decision-webhook"
+    before = dict(enabled=True, url="first", configuredBy="a", attempts=[], pendingCount=1)
+    monkeypatch.setattr(life, "notices_in", lambda source: live)
+    errors += check(path, before, dict(before, reentryRequired=False))
+    monkeypatch.setattr(life, "notices_in", lambda source: archive)
+    restored = dict(enabled=False, url=None, configuredBy=None, attempts=[], pendingCount=0, reentryRequired=True)
+    errors += check(path, before, restored, step="restore-1")
+    reject(errors)
+
+
+@pytest.mark.parametrize("field", ["photoHash", "value"])
+def test_missing_notice_fact(field):
+    body = (dict(decisionId="a", verdict="불합격", photoHash="a" * 64) if field == "photoHash"
+            else dict(type="drift_alert", metric="volume", value=8, threshold=5))
+    kind = body.get("type", "decision")
+    backup = queue(waiting=[[1, kind, 0, body.get("decisionId")]], texts=[[1, body]], bodies=[[1, life.digest(body)]])
+    now = queue(waiting=[], attempts=[[*tried()[:-1], kind]])
+    receipt = dict(body, delivery="1")
+    assert not delivery(backup, now, [receipt])
+    del receipt[field]
+    reject(delivery(backup, now, [receipt]))
+
+
+def test_return_delivery(check, tmp_path, monkeypatch):
+    body = dict(decisionId="a", verdict="불합격")
+    saved = queue(texts=[[1, body]], bodies=[[1, life.digest(body)]])
+    (tmp_path / "before.notices").write_bytes(blob(dict(saved, address=False)))
+    (tmp_path / "before/notices").write_bytes(blob(saved))
+    monkeypatch.setattr(life, "notices_in", lambda source: saved)
+    path = P + "/decision-webhook"
+    before = dict(enabled=True, attempts=[], pendingCount=1)
+    assert not check(path, before, dict(before, reentryRequired=False))
+    event = dict(delivery="1", decisionId="a", verdict="합격")
+    (tmp_path / "received").write_bytes(blob(event))
+    now = queue(waiting=[], attempts=[tried()])
+    assert "a notice arrived that says something else than the one that waited" in delivery(saved, now, [event])
+    monkeypatch.setattr(life, "notices_in", lambda source: now)
+    attempt = dict(zip(("deliveryId", "attemptedAt", "attempt", "status", "error", "type"), tried()))
+    reject(check(path, before, dict(before, attempts=[attempt], pendingCount=0), step="return"))
+
+
+def test_impossible_retry(check, tmp_path, monkeypatch):
+    earlier = queue(waiting=[])
+    now = queue(waiting=[], last=2, attempts=[[2, *tried()[1:]]])
+    (tmp_path / "before.notices").write_bytes(blob(dict(earlier, address=False)))
+    (tmp_path / "received").write_bytes(blob(dict(delivery="2", decisionId="b", verdict="불합격")))
+    monkeypatch.setattr(life, "notices_in", lambda source: now)
+    old = dict(lineKeys=[], retryingAlerts=[])
+    answer = dict(old, retryingAlerts=[dict(deliveryId=99, type="drift_alert", attempts=88)])
+    reject(check(P + "/operations-status", old, answer))
+
+
+def sample_pair(share):
+    evaluation = dict(photos=2, passed=0, rejected=2, review=0, good=0, goodRejected=0, rejectSample=0,
+                      toPerson=0, personShare=0., personShareLow=0., personShareHigh=life.interval95(0, 2)[1])
+    old = dict(held=True, auditPercent=5, evaluation=evaluation, notShown=life.NOT_SHOWN,
+               daily=dict(photos=5, toPerson=0, toPersonLow=0, toPersonHigh=round(5 * evaluation["personShareHigh"])))
+    low, high = life.interval95(1, 2)
+    return old, dict(old, evaluation=dict(evaluation, rejectSample=1, toPerson=1, personShare=share,
+                                          personShareLow=low, personShareHigh=high),
+                     daily=dict(photos=5, toPerson=round(share * 5), toPersonLow=round(low * 5), toPersonHigh=round(high * 5)))
+
+
+def test_rounded_daily_load(check):
+    old, new = sample_pair(.5000000001)
+    del old["notShown"]
+    assert new["daily"]["toPerson"] == 3 and round(5 * 1 / 2) == 2
+    reject(check(M + "/routing-forecast", old, new))
+
+
+def test_reinstall_sample(check):
+    old, new = sample_pair(.5)
+    reject(check(M + "/routing-forecast", old, new, step="reinstall"))
+
+
+def test_first_verdict(check):
+    record = dict(source="run", modelVerdict="NG", initialVerdict="불합격", verdict="불합격",
+                  overrideHistory=[dict(revision=1, decision="NG")])
+    old = dict(items=[record])
+    new = dict(items=[dict(record, firstAnswer=dict(verdict="합격", reasonDetails=[]))])
+    reject(check(P + "/decisions", old, new))
+
+
+def test_test_misses(check, monkeypatch):
+    item = dict(id="m", metrics=dict(test=dict(missed=1, defects=1)))
+    results = dict(split="test", evaluationFacts=dict(split="test", missed=1, defects=1))
+    monkeypatch.setattr(life, "published", {M + "/results": results}.get)
+    use = dict(name="모델", sentence="판정", action="확인", code="usable", good=1, goodPassed=1, defects=1,
+               missed=0, review=0, missUnits=0, total=2, noGoodPass=False, rangeOnly=False, noPassLine=False,
+               wrongClasses=[], split="test", short=[])
+    reject(check(P + "/models", dict(items=[item]), dict(items=[dict(item, modelUse=use)])))
+
+
+def test_more_miscalls_than_defects(check):
+    facts = dict(split="test", defects=1, missed=1)
+    reject(check(M + "/results", dict(evaluationFacts=facts),
+                 dict(evaluationFacts=dict(facts, misclassifiedDefects=2))))
+
+
+def test_label_ending_in_plus(check):
+    def answer(n):
+        return dict(counts=dict(labels={"A+": n}))
+
+    assert check(P + "/photos/counts", dict(counts=dict(labels={"A": 1})), dict(counts=dict(labels={"A": 0})))
+    reject(check(P + "/photos/counts", answer(1), answer(0), step="return"))
+
+
+def preview(speck):
+    image = Image.new("RGB", (64, 64), "white")
+    if speck:
+        image.putpixel((20, 20), (0, 0, 0))
+        image.putpixel((21, 20), (0, 0, 0))
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=100, subsampling=0)
+    return out.getvalue()
+
+
+def test_missing_speck(check):
+    original, blank = preview(True), preview(False)
+    assert life.picture(original).getpixel((20, 20))[0] < 5
+    assert check(P + "/photos/1/original", original, blank)
+    reject(check(P + "/photos/1/preview", original, blank))
+
+
+def test_explanation_disappears(check):
+    heatmap = io.BytesIO()
+    life.picture(preview(True)).save(heatmap, "PNG")
+    reject(check(M + "/explanations/photos/1", heatmap.getvalue(), dict(available=False, reasonCode="anything")))
+
+
+def test_restriction_inside_value(monkeypatch):
+    shown = 'MainPID=42\nEnvironment="NOTE=state MODU_SERVICE_WRITE_RESTRICTION=disabled"\n'
+    monkeypatch.setenv("MV_TEAM_UNIT", "test.service")
+    monkeypatch.setenv("MV_DATA", "/data")
+    monkeypatch.setattr(life.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout=shown))
+    monkeypatch.setattr(Path, "read_text", lambda *a, **kw: "1 0 8:1 / / rw - ext4 root rw\n")
+    reject(life.restriction_told(dict(writeRestriction="disabled"), life.service()))
+
+
+
+def test_ambiguous_refusal(check):
+    path = P + "/ocr/region-draft"
+    earlier = dict(code="not_found")
+    ambiguous = b'{"code":"forbidden","code":"not_found"}'
+    assert check(path, earlier, dict(code="forbidden"), previous=404, status=404)
+    reject(check(path, earlier, ambiguous, previous=404, status=404))
+
+
+def inspect_copies(tmp_path, monkeypatch, step):
+    (tmp_path / "before").mkdir()
+    (tmp_path / "before/urls").write_text("[]")
+    (tmp_path / "copy").write_bytes(blob([R, "사본"]))
+    inputs = tmp_path / "line/in"
+    inputs.mkdir(parents=True)
+    original, copies = [], {}
+    for i in range(6):
+        name = f"{i}.png"
+        (inputs / name).write_bytes(bytes([i]))
+        folder = "불합격" if i else "재검" if step == "return" else "합격"
+        copies[f"사본/{folder}/{i}-{name}"] = hashlib.sha256(bytes([i])).hexdigest()
+        original.append(dict(id=i, name=name, decision=None, verdict="NG" if i else "OK",
+                             decisionRevision=0, needsReview=False))
+    rows = [dict(row) for row in original]
+    if step == "return":
+        (tmp_path / "operator-move").touch()
+        monkeypatch.setattr(life, "expected_copies", lambda: copies)
+    else:
+        rows[0]["verdict"] = "REVIEW"
+    issues = [] if step == "return" else [dict(state="unlisted", file="사본/합격")]
+    answers = {R + "/photos": dict(items=rows), P + "/operations-status": dict(passCopyIssues=dict(items=issues))}
+    errors, log = [], []
+    monkeypatch.setattr(life, "root", tmp_path, raising=False)
+    monkeypatch.setattr(life, "step", step, raising=False)
+    monkeypatch.setattr(life, "get", answers.__getitem__)
+    monkeypatch.setattr(life, "published", lambda path: dict(items=original))
+    monkeypatch.setattr(life, "fail", errors.append)
+    monkeypatch.setattr(life, "result", log.append)
+    life.verify_passes(copies)
+    assert not errors
+    return copies, rows, errors, log
+
+
+def test_defect_passes_after_return(tmp_path, monkeypatch):
+    copies, rows, errors, _ = inspect_copies(tmp_path, monkeypatch, "return")
+    rows[1]["verdict"] = "OK"
+    life.verify_passes(copies)
+    reject(errors)
+
+
+def test_held_count(tmp_path, monkeypatch):
+    _, _, _, log = inspect_copies(tmp_path, monkeypatch, "compare")
+    assert "copies=6 passes=1" in log[-1]
+    reject("held since the update=1" in log[-1])
+
+
+def test_marked_photo_called_empty(check):
+    def exported(**extra):
+        record = dict(id=1, photoId="1", file_name="images/1-a.png", originalName="a.png",
+                      reviewed=True, width=64, height=64, **extra)
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("photos.json", blob([record]))
+            archive.writestr("labels/1-a.txt", "0 0.5 0.5 0.3 0.3")
+        return data.getvalue()
+
+    reject(check(P + "/label-exports/yolo", exported(), exported(confirmedEmpty=True)))
+
+
+def test_class_order(check):
+    path = P + "/photos/counts"
+    old = dict(counts=dict(labels={"불량": 1, "양품": 1}))
+    for order in (["불량", "양품"], ["양품", "불량"]):
+        errors = check(path, old, dict(counts=dict(old["counts"], labelOrder=order)))
+        if order[0] == "불량":
+            assert not errors
+        else:
+            reject(errors)
+
+
+def test_departing_day_with_unreadable_record(monkeypatch):
+    monkeypatch.setenv("MV_TIMEZONE", "UTC")
+    monkeypatch.setattr(life, "clock", lambda: datetime.fromisoformat("2026-12-30T12:00:00+00:00"))
+    group = life.PROJECT + "/drift"
+    for count in (0, 1):
+        earlier = dict(days=[day(28, unreadableRecords=count), day(29)])
+        shifted = dict(days=[day(29), day(30, unreadableRecords=count)])
+        assert life.over_midnight(group, earlier, shifted) == (earlier if count else shifted)
+
+
+def test_test_sweep_with_known_defect(check, monkeypatch):
+    path, old, new = preview_pair(monkeypatch)
+    results = dict(split="test", confusion=dict(labels=["OK", "NG"], cells=[[0, 0], [1, 0]]),
+                   mistakes=[dict(truth="NG", prediction="OK", confidence=.85)])
+    monkeypatch.setattr(life, "published", {path: old, M + "/results": results}.get)
+    for point in new["preview"]["sweep"]:
+        point.update(testDefects=1, testPassCandidateDefects=int(point["threshold"] <= .85))
+    assert not check(path, old, new)
+    new["preview"]["sweep"][0]["testPassCandidateDefects"] = 0
+    assert any(".preview.sweep[].testPassCandidateDefects" in e for e in check(path, old, new))
+
+
+def test_changed_class_with_ordinary_point(check, monkeypatch):
+    reason = "normal_label_changed"
+    path, old, new = preview_pair(monkeypatch, reason)
+    old["preview"]["sweep"].insert(0, dict(threshold=.6, opened=dict(missed=1)))
+    preview = new["preview"]
+    preview.update(noPassLine=True, fixedReason=reason, currentThreshold=.6, zeroMissThreshold=None)
+    preview["sweep"].insert(0, dict(threshold=.6, opened=None))
+    for point in preview["sweep"]:
+        point["passCandidateDefects"] = 1
+    assert not check(path, old, new)
+    preview["sweep"][-1]["passCandidateDefects"] = 0
+    assert any(".preview.sweep[].passCandidateDefects" in e for e in check(path, old, new))
+

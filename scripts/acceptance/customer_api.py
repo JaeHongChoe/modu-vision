@@ -9,6 +9,7 @@ import math
 import os
 import re
 import secrets
+import shlex
 import sqlite3
 import ssl
 import subprocess
@@ -91,6 +92,24 @@ def seed(method):
     count = len(get(base + "/photos")["items"])
     result(f"{method} photos={count}")
     assert count == (len(paths) or 16)
+
+
+def numbered():
+    """Kinds that are named by whole numbers. The board of a browser shows them first and by value, the counts hold them by
+    name, and a number key means the place on the board: here the two orders differ (``board_order``)."""
+    base = "/projects/" + api.v2("POST", "/projects", json=dict(
+        name=f"설치본 연기 시험 numbers {secrets.token_hex(3)}", task="classification", variant="kinds"))["id"]
+    files, paths = [], []
+    for i in range(12):
+        kind = ("dent", "10", "2")[i % 3]
+        files.append((f"{kind}-{i}.png", photo(500 + i, "dent")[0], "image/png"))
+        paths.append(f"사진/{kind}/{kind}-{i}.png")
+    api.import_photos(base, files, paths)
+    api.v2("POST", base + "/labels", json=dict(name="02"))
+    labels = get(base + "/photos/counts")["counts"]["labels"]
+    assert labels == {"02": 0, "10": 4, "2": 4, "dent": 4} and [*labels] != board_order(labels) == ["2", "10", "02", "dent"]
+    result("numbers photos=12 kinds=4, the board shows them in another order than the counts")
+    return base
 
 
 def get(path):
@@ -193,6 +212,7 @@ def work(again=False):
             attempt("listener", lambda: hook(base))
         for task in ("detection", "segmentation", "anomaly"):
             attempt(task, lambda: seed(task))
+        attempt("numbers", numbered)
         line = root / "line"
         for i in range(6):
             (line / "in" / f"part-{i}.png").write_bytes(photo(400 + i, "defect" if i % 2 else "good")[0])
@@ -299,13 +319,19 @@ def routes():
         yield from json.loads(saved.read_text(encoding="utf-8"))
 
 
+def named(key):
+    """A name of the data as a step of a place. The signs of a place itself (+ joined, - gone, a dot, a list) can stand in the
+    name of a label or of a folder, so such a name is quoted: what is said of its value is never read as an addition."""
+    return json.dumps(key, ensure_ascii=False) if re.search(r'[-+.\[\]",]|^(length|content|)$', key) else key
+
+
 def changes(a, b, path=""):
     if isinstance(a, dict) and isinstance(b, dict):
         for k in a.keys() | b.keys():
             if k not in a or k not in b:
-                yield path + "." + k + ("+" if k in b else "-")
+                yield f"{path}.{named(k)}" + ("+" if k in b else "-")
             else:
-                yield from changes(a[k], b[k], path + "." + k)
+                yield from changes(a[k], b[k], f"{path}.{named(k)}")
     elif isinstance(a, list) and isinstance(b, list):
         if len(a) != len(b):
             yield path + ".length"
@@ -321,9 +347,9 @@ def joined(a, b, path="", around=()):
     if isinstance(a, dict) and isinstance(b, dict):
         for k in b:
             if k not in a:
-                yield f"{path}.{k}+", b[k], a, (b, *around)
+                yield f"{path}.{named(k)}+", b[k], a, (b, *around)
             else:
-                yield from joined(a[k], b[k], f"{path}.{k}", (b, *around))
+                yield from joined(a[k], b[k], f"{path}.{named(k)}", (b, *around))
     elif isinstance(a, list) and isinstance(b, list):
         for left, right in zip(a, b):
             yield from joined(left, right, path + "[]", around)
@@ -351,8 +377,8 @@ def csv_fields(before, after):
         return {"empty export"}
     old, new = left.pop(0), right.pop(0)
     # Never log a data cell. Compare the common columns even if their order changed.
-    fields = {column + "-" for column in set(old) - set(new)}
-    fields.update(column + "+" for column in set(new) - set(old))
+    fields = {named(column) + "-" for column in set(old) - set(new)}
+    fields.update(named(column) + "+" for column in set(new) - set(old))
     if new[:len(old)] != old:
         fields.add("published column order")
     if len(left) != len(right):
@@ -360,7 +386,7 @@ def csv_fields(before, after):
     for column in set(old) & set(new):
         a, b = old.index(column), new.index(column)
         if [r[a:a+1] for r in left] != [r[b:b+1] for r in right]:
-            fields.add(column)
+            fields.add(named(column))
     return fields or {"CSV layout"}
 
 
@@ -580,8 +606,9 @@ def sampled_rejects(left, right):
     ends = person_ends(a["review"], drawn, a["rejected"], total, right["auditPercent"], (a["personShareLow"], a["personShareHigh"]))
     if not (ends and all(math.isclose(told, end, rel_tol=1e-9, abs_tol=1e-12) for told, end in zip((low, high), ends))
             and abs(b["personShare"] - (a["review"] + drawn) / total) < 1e-9
+            # The load of a day is rounded from the counts, never from the share that the answer names.
             and [b["toPerson"], *(y[key] for key in loads)] ==
-            [a["review"] + drawn, *(round(y["photos"] * share) for share in (b["personShare"], low, high))]):
+            [a["review"] + drawn, *(round(y["photos"] * share) for share in ((a["review"] + drawn) / total, *ends))]):
         return right
     return dict(right, evaluation=dict(b, **{key: a[key] for key in moved}), daily=dict(y, **{key: x[key] for key in loads}))
 
@@ -685,18 +712,22 @@ def unread(url, blob):
 
 
 def same_picture(before, after):
-    """Do two files show the same photo? They were compressed in different ways, so blocks of 8 x 8 points are compared, and
-    each colour of a block may differ by CLOSE of 255."""
+    """Do two files show the same photo? They keep the colour in different ways, so there are two measures. Each colour of a
+    block of 8 x 8 points may differ by CLOSE of 255. The brightness is kept in the same way on both sides, at every point and
+    at the same quality, so no single point may differ by more than SPECK: a small dark or bright mark that is gone hardly moves
+    its block. What this does not see, and what it costs: customer-life-2026-12-30.md, 9.3."""
     from PIL import Image, ImageChops
     a, b = picture(before), picture(after)
     if a.size != b.size:
         return False
     blocks = [max(1, side // 8) for side in a.size]
     off = ImageChops.difference(*(image.resize(blocks, Image.Resampling.BOX) for image in (a, b)))
-    return max(high for _, high in off.getextrema()) <= CLOSE
+    bright = ImageChops.difference(a.convert("L"), b.convert("L"))
+    return max(high for _, high in off.getextrema()) <= CLOSE and bright.getextrema()[1] <= SPECK
 
 
 CLOSE = 12
+SPECK = 24   # the photos of this journey differ by at most 8 between the two ways, at each quality that the previews have
 
 
 def listed(url, blob):
@@ -855,6 +886,9 @@ def queue_of(file):
         if not db.execute("select 1 from sqlite_master where name='hook'").fetchone():
             return None
         waiting, bodies, texts, summaries, covered = [], [], [], [], []
+        if any(row[1] == "body" for row in db.execute("pragma table_info(failed_alerts)")):   # it can wait again under its number
+            texts = [[number, json.loads(body)] for number, body in db.execute("select id,body from failed_alerts order by id")]
+            bodies = [[number, digest(notice)] for number, notice in texts]
         for number, body, attempts in db.execute("select id,body,attempts from outbox order by id"):
             notice = json.loads(body)
             waiting.append([number, notice.get("type", "decision"), attempts, notice.get("decisionId")])
@@ -927,19 +961,47 @@ ABOUT = ("decisionId", "type", "project", "source", "runId", "rowId", "name", "p
 PASSES = ("합격", "OK")
 
 
+# The facts of a decision that a notice carries (notice_body.DECISION, without the revision that is written when it leaves).
+# Each one that the queue held arrives. Those of ``TAKEN_OVER`` say why the photo is a pass by an earlier decision: they go
+# with the pass where it leaves as a re-check.
+DECISION_FACTS = (*(key for key in ABOUT if key != "type"), *(
+    "time receivedAt approximatePart modelVersion modelDisplayName policyVersion verdict initialVerdict modelVerdict modelWouldPass "
+    "reasons prediction score defectScore regions inputStats alignment upright sorting trial publication discovery reasonDetails "
+    "overrideHistory lineKey policy rejectSample fieldAssignment").split())
+TAKEN_OVER = ("carriedDecision", "decisionSourceRun", "regionDecisions", "sourceDecisionChanged", "humanVerdict")
+# The facts of every other notice by its type (notice_body.ALERTS, without the sentence, which is written when it leaves).
+ALERT_FACTS = {kind: ("type", "project", "time", *facts.split()) for kind, facts in {
+    "test": "", "input_stopped": "inputType inputId modelId lastPhotoAt expectedIntervalSeconds",
+    "watch_behind": "inputType inputId modelId oldestWaitingAt waiting lost limitSeconds",
+    "frozen_camera": "inputType inputId modelId consecutive", "drift_watch": "eventId modelId state level photos",
+    "reject_suspended": "modelId decisionId samples overturned overturnLower95 pendingAtStop limit",
+    "pass_copy_missing": "runId photoId name folder reason file folderChanged folderUnconfirmed folderReleased",
+    "line_pass_withdrawn": "decisionId name partId reason", "passes_changed": "change cause ended standing lines notices list",
+    **dict.fromkeys(("field_gate_opened", "field_gate_closed", "field_pass_miss"), "modelId decisionId runId rowId lineDecisionId "
+                    "goodOnlyUnverified goodOnlyFirstMiss gate previousGate history")}.items()} | {
+    "drift_alert": ("type", "project", "day", "timeZone", "modelId", "metric", "value", "threshold", "evidence")}
+STAMPED = {"frozen_camera": dict(inputType="watch", consecutive=3)}   # decision_records._deliver_one writes these when it leaves
+
+
 def says_otherwise(queue, number, sent):
     """Does ``sent`` say something else than the notice ``number`` that waited in this queue? A decision is told as it was
     queued. One change is the rule of this release (decision_records._published): a pass that nothing proves any more leaves
-    as a re-check. No re-check and no reject becomes anything else under the same decision."""
+    as a re-check. No re-check and no reject becomes anything else under the same decision. A fact that was queued and does
+    not arrive is something else as well."""
     kept = dict(queue.get("texts", ())).get(number)
     if kept is None:
         known = dict(queue.get("bodies", ())).get(number)
         return known is not None and known != digest({key: value for key, value in sent.items() if key != "delivery"})
-    if any(kept.get(key) is not None and key in sent and sent[key] != kept[key] for key in ABOUT):
+    if any(kept.get(key) is not None and sent.get(key) != kept[key] for key in ABOUT):
         return True
-    if kept.get("type"):   # an alert: its sentence is written when it leaves, its facts stand
-        return any(key not in kept or kept[key] != value for key, value in sent.items() if key not in ("message", "delivery"))
+    if kind := kept.get("type"):   # an alert: its sentence is written when it leaves, its facts stand
+        stamped = STAMPED.get(kind, {})
+        return any(kept.get(key) is not None and key not in sent for key in ALERT_FACTS.get(kind, ("type", "project", "time"))) or any(
+            stamped.get(key, ABSENT) != value and (key not in kept or kept[key] != value)
+            for key, value in sent.items() if key not in ("message", "delivery"))
     before, now = kept.get("verdict"), sent.get("verdict")
+    if any(kept.get(key) is not None and key not in sent for key in (*DECISION_FACTS, *(TAKEN_OVER if now == before else ()))):
+        return True
     same = sent.get("humanVerdict") == kept.get("humanVerdict") or now not in PASSES and not sent.get("humanVerdict")
     return not (now == before and same or before in PASSES and now == "재검" and not sent.get("humanVerdict"))
 
@@ -979,12 +1041,18 @@ def continued(old, new, waiting=None):
 
 
 def notices_follow(backup, now, received):
-    """What is wrong with the queue of a server that continues the one in the backup."""
+    """What is wrong with the queue of a server that continues the one in the backup. ``received``: what arrived since. No
+    server gives a number of the backup to another notice, so its text is held against every one of them, whichever server
+    sent it: also after a return, where the attempts of the update are unknown, and before a receiver is registered again."""
     wrong, waits, before = set(), {row[0]: row for row in now["waiting"]}, {row[0]: row for row in backup["waiting"]}
     failed = {number: kind for number, kind in now["failed"]}
     texts, kept = dict(now.get("bodies", ())), dict(backup.get("bodies", ()))
-    if any(texts.get(number) != kept.get(number) for number in waits.keys() & before.keys()):
+    then, bodies = before.keys() | {number for number, _ in backup["failed"]}, dict(now.get("texts", ()))
+    if any(texts.get(number) != kept.get(number) for number in waits.keys() & then) or any(   # one that fails is kept as it was sent
+            number in bodies and says_otherwise(backup, number, bodies[number]) for number in failed.keys() & then):
         wrong.add("a waiting notice says something else")   # the queue never writes the text of a notice again
+    if any(says_otherwise(backup, event_number(event), event) for event in received):
+        wrong.add("a notice arrived that says something else than the one that waited")
     if not now["address"]:   # nothing can be sent: everything is as the backup held it, and an alert may join
         if now["attempts"] != backup["attempts"]:
             wrong.add("the attempts are not those of the backup")
@@ -1006,7 +1074,6 @@ def notices_follow(backup, now, received):
     told = {(event_number(event), event.get("type", "decision"), event.get("decisionId")) for event in received}
     # A decision can go out under a later number, or be counted by the one notice of an update that says how many it covers.
     # The later one is a decision itself, of the same record, and says what the earlier one said (``says_otherwise``).
-    bodies = dict(now.get("texts", ()))
     later = [(number, row[3], bodies.get(number)) for number, row in waits.items() if row[1] == "decision"]
     later += [(event_number(event), event.get("decisionId"), event) for event in received if event.get("type", "decision") == "decision"]
     known = dict(backup.get("texts", ()))
@@ -1052,6 +1119,15 @@ def uncounted(backup, now):
         {before[number]} if number in before else copied) for number, _, attempts, _ in now["waiting"])
 
 
+def rejects_passed(received):
+    """The decisions that arrived as a pass although the published record of the photo is none. Nobody passes a photo of the
+    published inspections after the snapshot, so such a notice is wrong whichever server sent it and whatever its number is."""
+    listed = (published(f"/projects/{journeyed()}/decisions") or {}).get("items", [])
+    verdicts = {row["decisionId"]: row["verdict"] for row in listed if row.get("decisionId")}
+    return sorted({event["decisionId"] for event in received if event.get("type", "decision") == "decision" and event.get("verdict") in PASSES
+                   and verdicts.get(event.get("decisionId"), PASSES[0]) not in PASSES})
+
+
 def receipts_match(backup, now, received, since, seen=None):
     """What is wrong with the notices that arrived (``received``, new from ``since`` on), by the attempts of the server that
     sent them: each new receipt has an attempt of its own, made since ``seen``, the attempts at the time of ``since`` (without
@@ -1085,6 +1161,32 @@ def receipts_match(backup, now, received, since, seen=None):
     return wrong
 
 
+def told_of_alert(item, backup, now, received):
+    """Is an alert that a page names as tried again one that the queues or the receipts know under this number, of this kind,
+    and can it have been tried so often?"""
+    number, kinds, most = item["deliveryId"], set(), 0
+    for queue in (backup, now):
+        for one, kind, attempts, _ in queue["waiting"]:
+            if one == number:
+                kinds.add(kind)
+                most = max(most, attempts)
+        for one, _, attempt, status, _, kind in queue["attempts"]:
+            if one == number:   # the attempt that delivered it took it from the page
+                kinds.add(kind)
+                most = max(most, attempt - bool(status and 200 <= status < 300))
+        for one, kind in queue["failed"]:
+            if one == number:
+                kinds.add(kind)
+                most = max(most, ALERT_ATTEMPTS)
+    if not kinds:   # its attempts are no longer listed. After a return the update can have used the number for another notice
+        kinds, most = {event.get("type", "decision") for event in received if event_number(event) == number}, ALERT_ATTEMPTS
+    return (kinds - {None} == {item["type"]} and not kinds & {"decision", "test"}
+            and type(item["attempts"]) is int and 0 <= item["attempts"] <= most)
+
+
+ALERT_ATTEMPTS = 10   # decision_records.ALERT_ATTEMPT_LIMIT: then it counts as failed
+
+
 def alerts_told(backup, now):
     """How many alerts a page may name as tried again (at least, at most), and how many it has to name as held."""
     early, late = ({row[0]: row for row in queue["waiting"]} for queue in (backup, now))
@@ -1092,12 +1194,14 @@ def alerts_told(backup, now):
     if not now["address"]:
         return set(), 0, len(alerts)
     must = sure & alerts & {*backup["retried"]} & {*now["retried"]}   # tried again before the answer and after it
-    return must, len(sure | alerts | {row[0] for row in now["attempts"] if row[0] > backup["last"]}), 0
+    since = {row[0] for row in now["attempts"] if row[0] > backup["last"] and row[5] not in ("decision", "test")}
+    return must, len(sure | alerts | since), 0
 
 
-def notices_told(group, answer, backup, now):
+def notices_told(group, answer, backup, now, received=()):
     """What an answer says of the notices and the queue does not. Behind the answer the queue can have moved on: ``backup``
-    was read before it, ``now`` after it. The page of the server is held against the queues of all projects."""
+    was read before it, ``now`` after it, and ``received`` arrived in between. The page of the server is held against the
+    queues of all projects."""
     wrong, (early, late) = set(), ({row[0]: row for row in queue["waiting"]} for queue in (backup, now))
     if group == PROJECT + "/decision-webhook":
         said = [[item[key] for key in ("deliveryId", "attemptedAt", "attempt", "status", "error")] for item in answer["attempts"]]
@@ -1124,7 +1228,7 @@ def notices_told(group, answer, backup, now):
             wrong.add(".retryingAlerts")
         for item in said:
             first, last = (queue.get(item["deliveryId"]) for queue in (early, late))
-            if (not (first or last or item["deliveryId"] > backup["last"]) or any(row and row[1] != item["type"] for row in (first, last))
+            if (not (first or last or item["deliveryId"] > backup["last"]) or not told_of_alert(item, backup, now, received) or any(row and row[1] != item["type"] for row in (first, last))
                     or first and item["attempts"] < first[2] or last and item["attempts"] > last[2]):
                 wrong.add(".retryingAlerts")
         if not now["address"] and answer.get("receiverReentry") and answer["receiverReentry"]["heldCount"] != len(late):
@@ -1204,10 +1308,12 @@ def service():
         shown = subprocess.run(["systemctl", "--user", "show", "modu-team.service", "-p", "MainPID", "-p", "Environment"],
                                capture_output=True, encoding=locale.getpreferredencoding(False), errors="replace", timeout=20,
                                check=True).stdout
-        # The whole assignment: another name can end with this one. Two that differ are no answer.
-        held = {*re.findall(r'(?:^Environment=|[ "])MODU_SERVICE_WRITE_RESTRICTION=([^\s"]*)', shown, re.MULTILINE)}
+        # Whole assignments, as systemd quotes them: this name can stand in the value of another one. Two that differ are no answer.
+        told = [one.partition("=") for line in shown.splitlines() if line.startswith("Environment=")
+                for one in shlex.split(line.partition("=")[2])]
+        held = {value for name, _, value in told if name == "MODU_SERVICE_WRITE_RESTRICTION"}
         mounts = (Path("/proc") / re.search(r"MainPID=([1-9]\d*)", shown)[1] / "mountinfo").read_text(encoding="utf-8")
-    except (OSError, subprocess.SubprocessError, TypeError) as error:
+    except (OSError, subprocess.SubprocessError, TypeError, ValueError) as error:
         # The journey registers the service (customer_life.sh exports its name), so there everything has to be readable.
         absent = isinstance(error, (FileNotFoundError, subprocess.CalledProcessError, TypeError)) and not os.environ.get("MV_TEAM_UNIT")
         return None if absent else dict(unread=type(error).__name__)
@@ -1564,9 +1670,12 @@ def workload_says(left, right, policy, calibration):
 def catalogue_says(left, right):
     """The recipes of this release where weights are installed: the feature classifier is the default for any number of
     names, and a network that can start from an installed file is offered that way first."""
+    # The share of a part without photos: 0 in the published program, 0.0 since splits.default_ratios. The same number.
+    says = {("models", i, "defaults", "splitRatios", part): 0. for i, model in enumerate(left["models"])
+            for part, share in enumerate(model["defaults"].get("splitRatios") or ()) if type(share) is int and share == 0}
     if not any(model["model"] == "frozen_resnet18" and model["engineAvailable"] for model in left["models"]):
-        return {}
-    says = {("default",): "frozen_resnet18"}
+        return says
+    says["default",] = "frozen_resnet18"
     for i, model in enumerate(left["models"]):
         if model["defaults"].get("inputSize") == 256:
             says["models", i, "defaults", "inputSize"] = 224
@@ -1699,8 +1808,7 @@ def release_says(group, url, left, right):
         if group == PROJECT + "/review":
             return queue_says(left, right, records)
         if group == PROJECT + "/decision-summary":
-            start, end = (datetime.fromisoformat(time) for time in re.findall(r"(?:start|end)=([^&]+)", url))
-            held = sum(start <= records.time(*photo) < end for photo in records.held())
+            held = held_between(url, records)
             return {("passed",): left["passed"] - held, ("waiting",): left["waiting"] + held}
         return days_say(group, left, records)
     evaluation = evaluated(project, model)
@@ -1780,7 +1888,8 @@ def called_good(split=None):
         facts, evaluation = now[0], evaluated(*model_of(now, url))
         if (split or facts.get("split")) == "val" and evaluation:
             return type(value) is int and value == evaluation.missed(0)
-        return count(value) and value >= (facts.get("missed") or 0) if facts.get("missed") is not None else value is None
+        most = next((facts[key] for key in ("defects", "total") if type(facts.get(key)) is int), math.inf)
+        return count(value) and (facts.get("missed") or 0) <= value <= most if facts.get("missed") is not None else value is None
     return rule
 
 
@@ -1818,6 +1927,16 @@ def known_misses(value, was, now, url):
         count(value.get(key)) and value[key] >= least for key, least in found.items())
 
 
+def known_miss(split, was, now, url):
+    """The highest number of missed defects that the published version told of these photos of the model (model_use.answer)."""
+    project, model = model_of(now, url)
+    results = (published(f"/projects/{project}/models/{model}/results") if model else None) or {}
+    facts = results.get("evaluationFacts") or {}
+    told = [((was.get("metrics") or {}).get(split) or {}).get("missed") if split else None,
+            facts.get("missed") if facts.get("split", results.get("split")) == split else None]
+    return max((number for number in told if type(number) is int), default=0)
+
+
 def usable(value, was, now, url):
     """model_use.answer: what the evaluation says of the model. Its figures are those of the photos, and add up."""
     if value is None:
@@ -1825,6 +1944,9 @@ def usable(value, was, now, url):
     if not USE(value, was, now, url):
         return False
     cells, counts = value.get("cells"), own_counts(*model_of(now, url)) if value.get("split") == "val" else None
+    least = known_miss(value.get("split"), was, now, url)
+    if least > (value["missed"] or 0) and (value["missed"] is not None or value["code"] == "usable"):
+        return False   # a miss that a record of these photos knows does not go away
     return (value["code"] in ("misses", "not_usable") if value["missed"] else value["code"] != "misses") and (
             (value["noPassLine"] is without_a_line(was, now, url))
             and (not cells or sum(cells.values()) == value["total"] and cells["defectPassed"] == (value["missed"] or 0))
@@ -1889,10 +2011,37 @@ def stored_certificate(value, was, now, url):
         holds(met=exactly(False), cohort=exactly("test"), reason=exactly("missed"), notice=text, basis=either(none, text))(value, was, now, url))
 
 
+def first_verdict(row):
+    """operation_trends.initial_verdict of the published record: the verdict before any person decided."""
+    model, assigned = {"OK": "합격", "NG": "불합격"}.get(row.get("modelVerdict")), row.get("fieldAssignment") or {}
+    if row.get("rejectSample"):
+        return "재검"
+    if row.get("source") in ("run", "watch") and row.get("overrideHistory") and model:
+        try:   # a decision that is older than the inspection was taken over by it
+            repeated = instant(row["overrideHistory"][0]["at"]) < instant(row["time"])
+        except (KeyError, TypeError, ValueError):
+            repeated = bool(row.get("decisionSourceRun"))
+        automatic = assigned.get("automaticPass")
+        held = automatic is False or automatic is None and row.get("initialVerdict") == "재검"
+        return "재검" if model == "합격" and held and not repeated else model
+    if row.get("initialVerdict"):
+        return row["initialVerdict"]
+    if row.get("source") == "api":
+        return row.get("verdict") if row.get("humanVerdict") is None else "재검"
+    return model or "재검"
+
+
+def instant(told):
+    return datetime.fromisoformat(told).astimezone(timezone.utc)
+
+
 def first_answer(value, was, now, url):
-    """What the product said before the first person: told of a record with a history, and only there."""
-    return holds(verdict=exactly("합격", "불합격", "재검"), reasonDetails=lambda told, *_: isinstance(told, list))(
-        value, was, now, url) if was.get("overrideHistory") else value is None
+    """What the product said before the first person: told of a record with a history, and only there. It follows from the
+    published record. A photo of the random sample that waits says nothing (decision_records.undecided_sample)."""
+    if not was.get("overrideHistory") or was.get("sorting") or value is None and (
+            (was.get("fieldAssignment") or {}).get("sampled") and not was.get("humanVerdict")):
+        return value is None
+    return holds(verdict=exactly(first_verdict(was)), reasonDetails=lambda told, *_: isinstance(told, list))(value, was, now, url)
 
 
 def asks_for_receiver(value, was, now, url):
@@ -1971,8 +2120,58 @@ COUNTS = holds(**dict.fromkeys(("total", "good", "defects", "missed", "rejected"
 
 
 def human_passes(value, was, now, url):
-    """seen_values.PassViews: this journey decides without a screen, so nobody knows how large a passed photo was shown."""
-    return holds(withoutEnlargement=zero, unknownScale=count)(value, was, now, url) and value.get("unknownScale", 0) <= was["passed"]
+    """seen_values.PassViews: this journey decides without a screen, so nobody knows how large a passed photo was shown. Each
+    pass of a person is one of these: the published passes without those that nobody had given."""
+    records = Records(model_of(now, url)[0])
+    held = held_between(url, records) if records.complete and "start=" in url else None
+    return holds(withoutEnlargement=zero, unknownScale=count)(value, was, now, url) and (
+        value["unknownScale"] <= was["passed"] if held is None else value["unknownScale"] == was["passed"] - held)
+
+
+def held_between(url, records):
+    """The photos passed without a person in the period that a summary was asked for."""
+    start, end = (datetime.fromisoformat(time) for time in re.findall(r"(?:start|end)=([^&]+)", url))
+    return sum(start <= records.time(*photo) < end for photo in records.held())
+
+
+def mistake_kind(value, was, now, url):
+    """missed_evidence: which of the two mistakes it is follows from the names of the mistake and the good ones."""
+    normal = evaluated(*model_of(now, url)).normal
+    if not normal:
+        return value in ("missed", "falseAlarm")
+    good = was["truth"] in normal, was["prediction"] in normal
+    return value == {(False, True): "missed", (True, False): "falseAlarm"}.get(good, "other")
+
+
+def without_pass_line(value, was, now, url):
+    """decision_reasons.never_opens: only of a photo that a model without a pass line judged."""
+    project, run = re.match("/api/v2/projects/([^/]+)/inspections/([^/]+)/", url).groups()
+    model = (published(f"/projects/{project}/inspections/{run}") or {}).get("modelId")
+    policy = (published(f"/projects/{project}/models/{model}/results") or {}).get("validationPolicy") or {}
+    return value is None or value == LINE_MISSING[0] == policy.get("reason", LINE_MISSING[0])
+
+
+def rejected_before(value, was, now, url):
+    """inspection.attach_earlier: somebody rejected the photo once, also if that was taken back. The published history says so."""
+    project, run = re.match("/api/v2/projects/([^/]+)/inspections/([^/]+)/", url).groups()
+    record = next((row for row in (published(f"/projects/{project}/decisions") or {}).get("items", [])
+                   if row.get("decisionId") == f"{run}-{was['id']}"), {})
+    if was["decision"] == "NG" or any(NG in (one.get("decision"), one.get("previous")) for one in record.get("overrideHistory") or [] for NG in ("NG", "불합격")):
+        return value is True
+    return type(value) is bool and (not value or (was["decisionRevision"] or 0) > 0)
+
+
+def content_of(value, was, now, url):
+    """The digest of a photo in an export is the one that the published list of the photos gave, where it gave one."""
+    project = re.match("/api/v2/projects/([^/]+)/", url)
+    rows = (published(f"/projects/{project[1]}/photos") or {}).get("items", []) if project else []
+    known = next((row.get("photoVersion") for row in rows if row["id"] == was.get("photoId")), None)
+    return digits(64)(value) and known in (None, value)
+
+
+def among(key):
+    """A count of some of the photos that ``key`` of the same figures counts."""
+    return lambda value, was, now, url: value is None or count(value) and (type(now[0].get(key)) is not int or value <= now[0][key])
 
 
 def of_other_models(value, was, now, url):
@@ -1983,6 +2182,13 @@ def of_other_models(value, was, now, url):
     if published(f"/projects/{project}/inspections") is None:
         return count(value)
     return count(value) and value == sum(run["modelId"] != records.model for run, _ in records.photos(day=was["day"]))
+
+
+def board_order(labels):
+    """The kinds as the published board showed them, a number key for each place: ``Object.keys`` of a browser gives the names
+    that are whole numbers first, by size, and then the others as they were sent."""
+    numbers = sorted((name for name in labels if re.fullmatch("0|[1-9][0-9]*", name) and int(name) < 2 ** 32 - 1), key=int)
+    return [*numbers, *(name for name in labels if name not in numbers)]
 
 
 def listed_once(key):
@@ -2002,8 +2208,7 @@ DECISION_FILE = {".당시 판정": quiet, ".지금 합격으로 내보내지 않
                  ".부품 직접 확인": quiet, ".삭제한 검사": quiet, ".시각(UTC)": like("시각"), ".모델 생성 시각(UTC)": like("모델 생성 시각")}
 PHOTO_ROW = {**dict.fromkeys((".disputedDecision", ".disputedOpinion", ".ownEarlierVerdict", ".settlement", ".returnedFor", ".recordedVerdict",
                               ".handoutStop"), none),
-             ".passHoldReason": exactly(None, LINE_MISSING[0]), ".rejectedBefore": lambda value, was, *_: value is True if was["decision"] == "NG" else (
-                 type(value) is bool and (not value or (was["decisionRevision"] or 0) > 0)),
+             ".passHoldReason": without_pass_line, ".rejectedBefore": rejected_before,
              ".undoneToRecheck": lambda value, was, *_: value is None or value is True and was["decision"] is None and (was["decisionRevision"] or 0) >= 2,
              ".undoRecords": lambda value, was, *_: value == ("undo" if was["decision"] else None), ".explanationUrl": photo_address}
 FACTS = {".misclassifiedDefects": called_good(), ".selectionMissed": missed_when_chosen}
@@ -2050,8 +2255,8 @@ ADDED = {
     RUN + "/photos/*/view": {".photoContent": original_of, ".region": none},
     PROJECT + "/models": within(".items[]", {
         ".inspectionRefusal": none, ".learningCheckFailed": exactly(False), ".recordedMissesLeftOut": either(none, zero), ".modelUse": usable,
-        ".metrics.val.misclassifiedDefects": called_good("val"), ".metrics.val.missed": counted_again("missed"), ".metrics.val.wrong": UNKNOWN_COUNT,
-        ".metrics.test.misclassifiedDefects": called_good("test"), ".metrics.test.wrong": UNKNOWN_COUNT,
+        ".metrics.val.misclassifiedDefects": called_good("val"), ".metrics.val.missed": counted_again("missed"), ".metrics.val.wrong": among("total"),
+        ".metrics.test.misclassifiedDefects": called_good("test"), ".metrics.test.wrong": among("total"),
         ".metrics.test.earlierMissed": like("missed")}),
     MODEL + "/acceleration": {".earlierApproval": quiet, ".inspection.since": either(none, moment),
                               ".sessionReuse": reuse_told},
@@ -2065,7 +2270,7 @@ ADDED = {
     # The pass line, the figures of the test photos and why there are none: ``release_says``. The rest of that reason:
     MODEL + "/evaluation-charts": {".preview.testUnavailable": holds(reason=text, rows=count, unmatched=count)},
     MODEL + "/results": {
-        **within(".evaluationFacts", FACTS), ".explanationPhotos[].explanationUrl": explained_at, ".mistakes[].kind": exactly("missed", "falseAlarm"), ".evaluationFiles": NOTED,
+        **within(".evaluationFacts", FACTS), ".explanationPhotos[].explanationUrl": explained_at, ".mistakes[].kind": mistake_kind, ".evaluationFiles": NOTED,
         **dict.fromkeys((".operatingEvidence" + name for name in (".caughtParts", ".missUnknownRecords", ".missedRecords",
                                                                   ".missedRecordsOfOtherRules")), none),
         ".operatingEvidence.notShown": exactly(NOT_SHOWN), ".operatingEvidence.remedy": VALIDATION[".remedy"], ".operatingEvidence.passLine": VALIDATION[".passLine"],
@@ -2092,7 +2297,7 @@ ADDED = {
         **within(".passCriterion", {**CRITERION, ".exceptionAvailable": exactly(False, None), ".exceptionNotice": exception_told})},
     PROJECT + "/photos/*": {   # /photos/counts
         ".counts.importedLabels": quiet,
-        ".counts.labelOrder": lambda value, was, *_: each(text)(value, was, (), "") and sorted(value) == sorted(was["labels"])},
+        ".counts.labelOrder": lambda value, was, *_: value == board_order(was["labels"])},
     PROJECT + "/report-jobs/*": {".issuedAt": either(none, moment)},
     PROJECT + "/training/catalogue": {
         ".searchRefusal": none, ".models[].passLineNotice": either(none, text),
@@ -2129,7 +2334,7 @@ ADDED = {
 def new_columns(group, before, after):
     """The columns of a CSV file that no rule names."""
     old, new = ({*next(csv.reader(io.StringIO(blob.decode("utf-8-sig"), newline="")), [])} for blob in (before, after))
-    return {f"{name}+" for name in new - old if step not in CLOSED or f".items[].{name}" not in ADDED.get(group, {})}
+    return {f"{named(name)}+" for name in new - old if step not in CLOSED or f".items[].{named(name)}" not in ADDED.get(group, {})}
 
 
 def unnamed(group, url, left, right):
@@ -2188,7 +2393,7 @@ def at(answer, place):
 
 
 def spelt(place):
-    return "".join("[]" if isinstance(key, int) else "." + key for key in place)
+    return "".join("[]" if isinstance(key, int) else "." + named(key) for key in place)
 
 
 def opens(answer, path=""):
@@ -2200,7 +2405,7 @@ def opens(answer, path=""):
     if not isinstance(answer, dict):
         return
     for key, value in answer.items():
-        place = f"{path}.{key}"
+        place = f"{path}.{named(key)}"
         if (key in ("automaticPassHeld", "held", "reviewAllNormal") and value is False
                 or key in ("offered", "exceptionEnabled", "verified") and value not in (False, None)
                 or key in ("passAuthority", "opened") and value is not None
@@ -2220,7 +2425,25 @@ def explained(group, before, after, url=None):
         return False
     if new["available"]:   # explanations.result_heatmap
         return new.get("reasonCode") is None and new.get("mapUrl") == f"{url}/map.png"
-    return new.get("mapUrl") is None and isinstance(new.get("reasonCode"), str) and re.fullmatch("[a-z_]+", new["reasonCode"]) is not None
+    reasons = {*NO_MAP, *NOT_EVALUATED} if before.lstrip()[:1] == b"{" else NOT_EVALUATED if outside_evaluation(url) else NO_MAP[:1]
+    return new.get("mapUrl") is None and new.get("reasonCode") in reasons and text(new.get("reason"))
+
+
+# Why this release shows no map for a photo of an evaluation of the published version, in the order in which it asks
+# (explanations._result_source). That version kept no digest of the files it evaluated. Where it drew the map itself, the kind
+# of the model is there, and so is the call for each photo of the evaluation: only the missing digest is left. It also drew the
+# photos of the other part, validation or test, for which the evaluation holds no call. Every other reason of the product is
+# a loss here: files, photos or answers that changed, or a map that was not ready in time.
+NO_MAP = ("unrecorded", "unsupported_model", "no_prediction")
+NOT_EVALUATED = ("not_evaluated",)   # the photo is not in the part, validation or test, that was evaluated
+
+
+def outside_evaluation(url):
+    """Did the published results list this photo with a map, but in another part than the one that was evaluated?"""
+    model, _, photo = url.removeprefix("/api/v2").partition("/explanations/photos/")
+    results = published(model + "/results") or {}
+    part = next((row.get("split") for row in results.get("explanationPhotos") or [] if row["photoId"] == photo), None)
+    return {part, results.get("split")} == {"val", "test"}
 
 
 def drawn(url, told):
@@ -2232,13 +2455,55 @@ def drawn(url, told):
 
 
 # label_pairing.exported: which file it is, who confirmed it and when, that a photo has no mark, and who drew each box.
-PROVENANCE = {".sha256": digits(64), ".confirmedEmpty": lambda value, was, *_: value is True and was.get("reviewed") is True,
+PROVENANCE = {".sha256": content_of, ".confirmedEmpty": lambda value, was, *_: value is True and was.get("reviewed") is True,
               ".reviewedBy": lambda value, was, now, _: text(value) and moment(now[0].get("reviewedAt")),
               ".reviewedAt": lambda value, was, now, _: moment(value) and text(now[0].get("reviewedBy")),
               ".boxAuthors": each(holds(cls=text, **dict.fromkeys("xywh", number), createdBy=text, createdAt=either(none, moment)))}
 
 
-def same_labels(before, after):
+def marks_in(archive, record):
+    """The marks of one photo in every form that this export has them: [(kind, x, y, w, h)], only (kind,) for a mark of another
+    shape. None: no file of the export says anything of the photo."""
+    names, found, told = archive.namelist(), [], False
+    kinds = archive.read("classes.txt").decode("utf-8").splitlines() if "classes.txt" in names else []
+    for name in names:
+        if name == "annotations.json":
+            told, whole = True, parsed(archive.read(name))
+            called = {one["id"]: one["name"] for one in whole.get("categories") or []}
+            found += [(called.get(one.get("category_id")), *(one.get("bbox") or ())) for one in whole["annotations"]
+                      if one.get("image_id") == record["id"]]
+        elif name != "photos.json" and Path(name).stem == Path(record["file_name"]).stem:
+            told, body = True, archive.read(name)
+            if name.endswith(".json"):
+                for one in parsed(body)["shapes"]:
+                    (left, right), (top, low) = ((min(side), max(side)) for side in zip(*one["points"]))
+                    found.append((one["label"], left, top, right - left, low - top))
+            elif name.endswith(".txt"):
+                for kind, *numbers in map(str.split, filter(str.strip, body.decode("utf-8").splitlines())):
+                    kind = kinds[int(kind)] if kind.isdecimal() and int(kind) < len(kinds) else None
+                    if len(numbers) == 4:
+                        x, y, w, h = (float(n) * record[side] for n, side in zip(numbers, ("width", "height") * 2))
+                        numbers = x - w / 2, y - h / 2, w, h
+                    found.append((kind, *numbers) if len(numbers) == 4 else (kind,))
+            else:
+                found.append((None,))   # a picture of the marks
+    return found if told else None
+
+
+def drawn_by(authors, marks):
+    """Is each box with an author one of the marks, and each mark that of one author at most?"""
+    left = list(marks or ())
+    for one in authors:
+        place = [one[key] for key in "xywh"]
+        same = next((mark for mark in left if mark[0] == one["cls"] and len(mark) == 5
+                     and all(math.isclose(a, b, abs_tol=.01) for a, b in zip(mark[1:], place))), None)   # label_pairing.TOLERANCE
+        if same is None:
+            return False
+        left.remove(same)
+    return True
+
+
+def same_labels(before, after, url=""):
     """Only where a photo and its labels come from may join the two manifests (label_pairing.exported). Never ignore an
     annotation, a removed photo or a field without a name here."""
     if step not in CLOSED:
@@ -2252,12 +2517,15 @@ def same_labels(before, after):
             if name not in ("photos.json", "annotations.json"):
                 return False
             old, new = parsed(a.read(name)), parsed(b.read(name))
-            marked = {one.get("image_id") for one in new["annotations"]} if name == "annotations.json" else None
             if any(not key.endswith("+") for key in changes(old, new)):
                 return False
             for place, value, was, now, *_ in joined(old, new):
                 rule = PROVENANCE.get(re.sub(r"^(\.images)?\[\]", "", place)[:-1])
-                if not (rule and rule(value, was, now, "") and (value is not True or marked is None or was["id"] not in marked)):
+                if not (rule and rule(value, was, now, url)):
+                    return False
+                if place.endswith(".confirmedEmpty+") and ("classId" in was or marks_in(b, was) != []):
+                    return False   # label_pairing.has_marks: a photo with a mark is not empty, in whatever file it stands
+                if place.endswith(".boxAuthors+") and not drawn_by(value, marks_in(b, was)):
                     return False
     return True
 
@@ -2309,9 +2577,11 @@ def may_refuse(url, status, code, tasks):
 
 
 def refusal(content):
-    """The code of a refusal."""
+    """The code of a refusal, read as strictly as an answer: one that names two codes says neither."""
     try:
-        code = json.loads(content).get("code")
+        code = parsed(content).get("code")
+    except Twice:
+        return "with a key twice"
     except (ValueError, AttributeError):
         code = None
     return code if isinstance(code, str) and re.fullmatch("[a-z_]+", code) else "without a code"
@@ -2375,6 +2645,8 @@ def snapshot(name, save):
         before = (folder / str(i)).read_bytes()
         old = int((folder / f"{i}.status").read_text(encoding="utf-8"))
         group = grouped(url)
+        if old != 200 and refusal(before) == "with a key twice":
+            unreadable.setdefault(f"{group} the earlier refusal names a key twice", True)
         if old == 200 and (wrong := unread(url, before)):
             broken = unreadable.setdefault(f"{group} the earlier answer {wrong}", True)
         if broken:   # nothing that is read from it can be told
@@ -2419,25 +2691,30 @@ def snapshot(name, save):
             differing += old == status
             diffs.setdefault(group, set()).add("place of the decision told+" if drawn(url, content) else "map of the decision")
         elif old != status:
+            if status == 200 and rule == MODEL + "/explanations/photos/*":
+                result(f"{group} no map, or for a reason that does not apply: {shape(json.loads(content))}")
             changed_status += 1
             diffs.setdefault(group, set()).add(f"HTTP_{old}->{status}")
         elif before != content or ruled:
             if before.startswith(b"PK") and content.startswith(b"PK"):
                 if url.endswith("/package"):
                     old_files, new_files = dict(entries(before)), dict(entries(content))
-                    if old_files.keys() != new_files.keys() or any(
-                            old_files[k] != new_files[k] for k in old_files if k not in ("README.txt", "predict.py")):
+                    other = {k for k in {*old_files, *new_files} if old_files.get(k) != new_files.get(k)}
+                    if old_files.keys() != new_files.keys() or other - ({"README.txt", "predict.py"} if step in CLOSED else set()):
                         fail("model package data changed")
                     else:
-                        result("model package contents match except instructions and reference program")
+                        result(f"model package contents match{' except instructions and reference program' if other else ''}")
                     continue
-                if "/label-exports/" in url and same_labels(before, content):
+                if "/label-exports/" in url and same_labels(before, content, url):
                     result(f"{group} same labels with export provenance")
                     continue
                 if entries(before) == entries(content):
                     continue
             differing += before != content
             fields = diffs.setdefault(group, set())
+            if status == 200 and rule == MODEL + "/explanations/photos/*" and before.lstrip()[:1] != b"{" and step in CLOSED:
+                fields.add(f"a map is gone for a reason that does not apply: {json.loads(content).get('reasonCode')}")
+                continue
             if status == 200 and due(url) == "picture":
                 fields.add("bytes" if same_picture(before, content) else "another picture")
                 continue
@@ -2468,7 +2745,7 @@ def snapshot(name, save):
                     result(f"evaluation files {(right.get('evaluationFiles') or {}).get('status')}, "
                            f"misses {(left.get('evaluationFacts') or {}).get('missed')} -> "
                            f"{(right.get('evaluationFacts') or {}).get('missed')}")
-                if group == MODEL + "/routing-forecast" and status == 200 and step != "return":
+                if group == MODEL + "/routing-forecast" and status == 200 and step in CLOSED:   # what the update changes, once
                     a, b = left.get("stored") or {}, right.get("stored") or {}
                     if a.get("missed") == 0 and b.get("missed") is None and not a.get("split") and not b.get("split") and (
                             b.get("certification") or {}).get("reason") == "no_evaluation":
@@ -2502,7 +2779,7 @@ def snapshot(name, save):
                     old_splits = {x["id"]: x.get("split") for x in left["items"]}
                     moved = Counter((old_splits[x["id"]], x.get("split")) for x in right["items"]
                                     if x["id"] in old_splits and old_splits[x["id"]] != x.get("split"))
-                    if moved and method == "anomaly" and len(old_splits) == 4 and not get(
+                    if moved and step in CLOSED and method == "anomaly" and len(old_splits) == 4 and not get(
                             url.removeprefix("/api/v2").removesuffix("/photos") + "/models")["items"]:
                         result(f"untrained anomaly proposal {dict(moved)}")
                         fields.discard(".items[].split")
@@ -2554,11 +2831,16 @@ def snapshot(name, save):
     if not save and copies != expected_copies():
         fail("copy paths or digests changed")
     if save and (root / "base").exists():   # before the receipts are counted: what is sent in between has a new attempt
+        (target / "arrived").write_text(str(len(notices())), encoding="utf-8")   # and what arrived before did not wait any more
         queue = notices_in(os.environ["MV_DATA"])
         if (root / "url").exists() and not queue:
             fail("the server holds no queue of notices")
+        elif queue and kept.exists() and (taken := json.loads(kept.read_text(encoding="utf-8"))):
+            kept_until_the_snapshot(taken, queue)
         (target / "notices").write_text(json.dumps(queue or {}), encoding="utf-8")
     received = notices()
+    if not (save or backup) and (root / "url").exists():
+        fail("notices: no queue of the backup to hold them against")
     if backup:
         now = notices_in(os.environ["MV_DATA"])
         (target / "notices").write_text(json.dumps(now), encoding="utf-8")
@@ -2569,14 +2851,17 @@ def snapshot(name, save):
                    f"{len(now['failed'])}, address {now['address']}")
             since = len(json.loads((folder / "events").read_text(encoding="utf-8")))
             queues = {number: pair for number, *pair in each_queue(backup, now)}
+            if turned := rejects_passed(notices_of(journeyed(), since_the_queue(name, received))) if name == "before" else ():
+                fail(f"notices: {len(turned)} arrived as a pass for a photo that the published record does not pass")
             if any(event.get("project", journeyed()) not in queues for event in received):
                 fail("notices: one arrived for a project that has no queue")
             # The queue at the time of ``events``. Without it an attempt of the backup can belong to a new receipt.
             saved = json.loads((folder / "notices").read_text(encoding="utf-8")) if (folder / "notices").exists() else {}
+            fresh = since_the_queue(name, received)
             for number, (then, waits) in queues.items():
                 own = "" if number == journeyed() else f" of project {list(queues).index(number)}"
                 arrived = notices_of(number, received)
-                wrong = notices_follow(then, waits, arrived)
+                wrong = notices_follow(then, waits, notices_of(number, fresh))
                 if step in ("compare", "reinstall"):
                     seen = (saved if number == journeyed() else saved.get("others", {}).get(number, {})).get("attempts", [])
                     wrong |= receipts_match(then, waits, arrived, len(notices_of(number, received[:since])), seen)
@@ -2590,7 +2875,7 @@ def snapshot(name, save):
                     fail(f"notices{own}: {one}")
             for url, (group, answer) in moving.items():
                 if wrong := notices_told(group, answer, *queues.get(places[url], (backup, now))
-                                         if group != SERVER + "/admin-summary" else (backup, now)):
+                                         if group != SERVER + "/admin-summary" else (backup, now), notices_of(places[url], fresh)):
                     fail(f"{group} does not say what the queue holds {','.join(sorted(wrong))}")
     (target / "events").write_text(json.dumps(received), encoding="utf-8")
     result(f"listener={len(received)} types={dict(Counter(e.get('type', 'decision') for e in received))}")
@@ -2611,14 +2896,44 @@ def snapshot(name, save):
     verify_passes(copies)
 
 
+def since_the_queue(name, received):
+    """What arrived since the queue of the snapshot was read. A notice that waited in it can only be among these."""
+    counted = root / name / "arrived"
+    return received[int(counted.read_text(encoding="utf-8")) if counted.exists() else 0:]
+
+
+def kept_whole(earlier, later, arrived):
+    """The queue of the server and the one in its backup, whichever was read first: nothing that waited may be missing."""
+    for number, then, now in each_queue(earlier, later):
+        # The backup leaves out the address alone, so both are read as the queue of the server that made it.
+        known = then["address"] or now["address"]
+        wrong = notices_follow(dict(then, address=known), dict(now, address=known), notices_of(number, arrived))
+        if now is QUIET and then is not QUIET:
+            wrong.add("the queue is gone")
+        for one in sorted(wrong):
+            fail(f"notices in the backup{'' if number == journeyed() else ' of another project'}: {one}")
+
+
+def kept_until_the_snapshot(backup, live):
+    """The journey takes the backup before the installation is removed first and the snapshot after it. What arrived in
+    between has an attempt that the backup does not know; an earlier server can have used its number for something else."""
+    last = {}
+    for number, then, now in each_queue(backup, live):
+        made = {row[0] for row in now["attempts"] if row not in then["attempts"]}
+        last |= {(number, event_number(event)): event for event in notices_of(number, notices()) if event_number(event) in made}
+    kept_whole(backup, live, [*last.values()])
+
+
 def keep_notices(name, archive):
-    """The queue in the backup that the later answers are held against."""
-    held = notices_in(archive)
+    """The queue in the backup that the later answers are held against. It is held against the one of the server at the
+    snapshot first: a notice that waited then waits in the backup, or arrived in between. Nothing later could show its loss."""
+    held, live = notices_in(archive), root / name / "notices"
     (root / f"{name}.notices").write_text(json.dumps(held), encoding="utf-8")
-    if held:
-        result(f"notices in the backup: waiting={len(held['waiting'])} failed={len(held['failed'])} attempts={len(held['attempts'])}")
-    else:
-        fail("the backup holds no queue of notices")
+    if not held:
+        return fail("the backup holds no queue of notices")
+    result(f"notices in the backup: waiting={len(held['waiting'])} failed={len(held['failed'])} attempts={len(held['attempts'])}")
+    if live.exists() and (earlier := json.loads(live.read_text(encoding="utf-8"))):   # else the snapshot follows (``snapshot``)
+        kept_whole(earlier, held, since_the_queue(name, notices()))
 
 
 def expected_copies():
@@ -2677,12 +2992,16 @@ def verify_passes(copies=None):
                 held += 1
                 if row["decision"] or row["verdict"] != "REVIEW" or not passed(before[row["id"]]) or not told:
                     fail(f"copy {row['id']} in pass without a page pass")
-    if step not in ("work", "snapshot", "return"):   # the new release answers: a pass without a person waits for one
+    if step == "return":   # the published version on the data of the backup: what it said, photo by photo
+        for row in rows:
+            if other := [key for key in ("verdict", "decision", "decisionRevision", "needsReview") if row[key] != before[row["id"]][key]]:
+                fail(f"photo {row['id']} came back with another {','.join(other)}")
+    elif step not in ("work", "snapshot"):   # the new release answers: a pass without a person waits for one
         for row in rows:
             earlier = before[row["id"]]
-            held = alone(earlier) and row["decision"] != "NG" and (row["decision"] or row["verdict"] != "REVIEW")
+            open_ = alone(earlier) and row["decision"] != "NG" and (row["decision"] or row["verdict"] != "REVIEW")
             # Wherever its copy lies: a pass is one that a person had given before, nobody passes a photo of this inspection since.
-            if held or (row["decision"] or row["verdict"]) == "OK" and not row["decision"] == earlier["decision"] == "OK":
+            if open_ or row["verdict"] == "OK" != earlier["verdict"] or (row["decision"] or row["verdict"]) == "OK" and not row["decision"] == earlier["decision"] == "OK":
                 fail(f"photo {row['id']} is a pass that no person gave")
     result(f"copies={len(rows)} passes={passes}" + (f" held since the update={held}, folder reported" if held else ""))
     if (root / "operator-move").exists():

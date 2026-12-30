@@ -618,6 +618,7 @@ def _planned(db, root, pid):
 
 def _digests(root, pid):
     """What the inspection says about this photo's bytes."""
+    from . import record_wait
     digests = set()
     if root.is_symlink():
         return digests
@@ -627,11 +628,14 @@ def _digests(root, pid):
             with original.open("rb") as stream:
                 digests.add(file_digest(stream, "sha256").hexdigest())
         if store.run_file(root) and not os.path.islink(root / "run.sqlite"):
-            with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
-                if "digest" in {row[1] for row in db.execute("pragma table_info(snapshots)")}:
+            # Only the unlocked comparison in _bounded may wait. Publication and callers
+            # holding either file must still fail immediately, without a partial answer.
+            wait = max(0, getattr(_asking, "read_until", 0) - time.monotonic())
+            with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=wait)) as db:
+                db.execute("begin")
+                if "digest" in {row[1] for row in record_wait.first(db, "pragma table_info(snapshots)")}:
                     digests |= {value for value, in db.execute("select digest from snapshots where pid=?", (pid,)) if value}
     except (OSError, sqlite3.Error) as exc:
-        from . import record_wait
         if record_wait.busy(exc):
             # The caller can hold both stores for publication. A partial set cannot prove a different photo.
             raise
@@ -3411,8 +3415,19 @@ def _bounded(project, row, known_pass, seconds=None):
         elif row.get("prove"):
             _release(project, row)
 
-    return _in_time(row.get("open") or row["folder"], lambda: _move(project, row, known_pass),
-                    MOVE_SECONDS if seconds is None else seconds, late=late)
+    limit = MOVE_SECONDS if seconds is None else seconds
+    until = time.monotonic() + min(limit, 5)
+
+    def compare():
+        # _question is cleared as soon as the rename ends. The digest check in
+        # _replaced still belongs to this unlocked move and needs the same deadline.
+        _asking.read_until = until
+        try:
+            return _move(project, row, known_pass)
+        finally:
+            del _asking.read_until
+
+    return _in_time(row.get("open") or row["folder"], compare, limit, late=late)
 
 
 def _into_pass_folder(project, row, known_pass, rests):

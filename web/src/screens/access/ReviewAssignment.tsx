@@ -9,7 +9,7 @@ import {
   type RemovedMarksSeen,
 } from './ExpertSlot';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { keys } from '../../api/hooks';
 import { common } from '../../messages';
 import { useApi, useCapabilities, useProject } from '../../api';
@@ -236,33 +236,29 @@ export function ReviewAssignment({
       void cache.invalidateQueries({ queryKey: ['review-queue', projectId] });
       if (expert || correction) void claim.refetch();
     },
-    onSuccess: async (_, { action, extraMarks }) => {
-      // 답의 저장은 끝났다. 각 화면의 새 조회가 오늘 이동과 저장 안내를 늦추지 않게 한다.
-      const refresh = (queryKey: readonly string[]) => cache.invalidateQueries({ queryKey });
-      if (expert && action === 'resolve') {
-        void refresh(['review-queue', projectId]);
-        void refresh(['label-quality', projectId]);
-        void refresh(questionsKey(projectId));
-      } else {
-        await refresh(['review-queue', projectId]);
-        await refresh(['label-quality', projectId]);
-        if (expert) await refresh(questionsKey(projectId));
-      }
-      if (correction || extraMarks === 'add') {
-        // 확정하거나 내 표시를 더하면 이름표가 바뀐다. 자료와 결과의 현재 이름표를 다시 읽는다.
-        for (const queryKey of [
+    onSuccess: (_, { action, extraMarks }) => {
+      // 서버가 저장했으므로 바로 알리고 돌아간다. 어느 목록도 기다리지 않는다. 오늘은 새로 읽은 목록만 보인다.
+      const line = outcome(action, extraMarks);
+      if (line) toast(line);
+      const changed: QueryKey[] = [
+        ['review-queue', projectId],
+        ['label-quality', projectId],
+      ];
+      if (expert) changed.push(questionsKey(projectId));
+      // 확정하거나 내 표시를 더하면 이름표가 바뀐다. 자료와 결과의 현재 이름표를 다시 읽는다.
+      if (correction || extraMarks === 'add')
+        changed.push(
           requestsKey(projectId),
           keys.dataset(projectId),
           keys.project(projectId),
           keys.results(projectId),
-        ])
-          await cache.invalidateQueries({ queryKey });
-      }
-      const line = outcome(action, extraMarks);
-      if (line) toast(line);
+        );
+      for (const queryKey of changed) void cache.invalidateQueries({ queryKey });
       navigate('/');
     },
   });
+  // 저장된 뒤 오늘이 열릴 때까지도 같은 결정을 다시 누르지 못한다
+  const deciding = save.isPending || save.isSuccess;
   // 표시를 고쳐 저장하면 고치기 전의 거절 사유는 더 맞지 않는다.
   const refused = save.isError;
   const clearRefusal = save.reset;
@@ -291,7 +287,7 @@ export function ReviewAssignment({
       <div className="claim-bar claim-photo small">
         <strong>{M.title}</strong>
         <Pill>{item.disputed ? Q.disputed : Q.kinds[item.kind]}</Pill>
-        <LinkButton disabled={save.isPending} onClick={() => save.mutate({ action: 'release' })}>
+        <LinkButton disabled={deciding} onClick={() => save.mutate({ action: 'release' })}>
           {M.release}
         </LinkButton>
         {save.error && <FormError>{save.error.message}</FormError>}
@@ -338,7 +334,7 @@ export function ReviewAssignment({
   const noteNeeded = blind && ((rejecting && picked.includes('other')) || (!rejecting && below));
   const name = (cls: string) =>
     labelCheck.data?.task === 'anomaly' ? (anomalyNames[cls] ?? cls) : cls;
-  const canDecide = !!result && labelReady && !save.isPending;
+  const canDecide = !!result && labelReady && !deciding;
   const agree = () => {
     if (!canDecide) return;
     setTried(true);
@@ -576,7 +572,7 @@ export function ReviewAssignment({
         {item.kind === 'expert' && (
           <Button
             variant="primary"
-            disabled={save.isPending || (answering ? !showing : expertHost?.ready === false)}
+            disabled={deciding || (answering ? !showing : expertHost?.ready === false)}
             onClick={answer}
             onKeyDown={(e) => e.repeat && e.preventDefault()}
           >
@@ -592,14 +588,14 @@ export function ReviewAssignment({
                   ? undefined
                   : 'primary'
               }
-              disabled={save.isPending || Boolean(hold)}
+              disabled={deciding || Boolean(hold)}
               onClick={confirmChange}
               // Enter를 누르고 있는 동안 이어지는 누르기는 새 결정이 아니다
               onKeyDown={(e) => e.repeat && e.preventDefault()}
             >
               {RD.confirm}
             </Button>
-            <Button disabled={save.isPending || Boolean(hold)} onClick={keepOriginal}>
+            <Button disabled={deciding || Boolean(hold)} onClick={keepOriginal}>
               {RD.keep}
             </Button>
           </>
@@ -608,12 +604,12 @@ export function ReviewAssignment({
           <>
             <Button
               variant="primary"
-              disabled={save.isPending}
+              disabled={deciding}
               onClick={() => save.mutate({ action: 'agree' })}
             >
               {M.agree}
             </Button>
-            <Button disabled={save.isPending} onClick={() => save.mutate({ action: 'disagree' })}>
+            <Button disabled={deciding} onClick={() => save.mutate({ action: 'disagree' })}>
               {M.disagree}
             </Button>
           </>
@@ -635,7 +631,7 @@ export function ReviewAssignment({
               </Button>
               <Button
                 variant="ghost"
-                disabled={save.isPending}
+                disabled={deciding}
                 onClick={() => {
                   setAsking(false);
                   save.reset();
@@ -650,7 +646,7 @@ export function ReviewAssignment({
                 {D.reject}
               </Button>
               <Button
-                disabled={save.isPending}
+                disabled={deciding}
                 onClick={() => {
                   setRejecting(false);
                   setTried(false);
@@ -682,7 +678,7 @@ export function ReviewAssignment({
             </>
           ))}
         {(!expert || shared) && (
-          <LinkButton disabled={save.isPending} onClick={() => save.mutate({ action: 'release' })}>
+          <LinkButton disabled={deciding} onClick={() => save.mutate({ action: 'release' })}>
             {M.release}
           </LinkButton>
         )}

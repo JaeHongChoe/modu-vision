@@ -57,6 +57,9 @@ export const drift = {
     noPass: '종류 분류에서는 합격·불합격 변경률을 계산하지 않습니다.',
     unreadable: (count: number) =>
       `이 기간의 판정 기록 중 ${n(count)}건을 읽지 못했습니다. 아래 숫자에는 들어 있지 않으며 합격으로도 불합격으로도 세지 않았습니다.`,
+    /** 기본 7일만 보일 때, 그 앞의 날에서 읽지 못한 기록 */
+    unreadableEarlier: (count: number) =>
+      `최근 30일 가운데 이 기간보다 앞선 날의 판정 기록 ${n(count)}건을 읽지 못했습니다.`,
     share: (count: number, of: number) => {
       if (!of) return `${n(count)}장`;
       const ratio = count / of;
@@ -153,6 +156,10 @@ export const drift = {
     },
     /** 이전 모델이 판정한 사진 수를 아직 모르므로 기록이 없다고 하지 않는다. */
     noneByModel: '현재 운영 모델이 최근 30일 동안 판정한 사진이 없습니다',
+    /** 읽지 못한 기록이 있으면 검사하지 않았다고도, 판정한 사진이 없다고도 하지 않는다. */
+    unread: '최근 30일의 검사 기록을 모두 확인하지 못했습니다',
+    unreadCount: (count: number) =>
+      `최근 30일의 판정 기록 중 ${n(count)}건을 읽지 못했습니다. 합격으로도 불합격으로도 세지 않았습니다.`,
     noRecords: {
       title: '최근 30일 동안 검사한 기록이 없습니다',
       body: '운영 모델로 검사하면, 그날부터 검사량과 판정이 여기에 날마다 쌓입니다. 허용 범위는 지금 정해 둘 수 있습니다.',

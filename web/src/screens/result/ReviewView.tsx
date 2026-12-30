@@ -50,6 +50,7 @@ import { Pill, Tag } from '../../components/Tag';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { labelTone } from '../../domain/dataset';
 import { mapStartsOn } from '../../domain/explanation';
+import { canTrain } from '../../domain/resumeStep';
 import { inspectionTask } from '../../domain/tasks';
 import { groupWrong, wrongKind } from '../../domain/wrong';
 import { classReview } from '../../messages.routing';
@@ -169,8 +170,11 @@ export function ReviewView({ project, results: R }: ReviewProps) {
     !!classErrors && R.wrong.some((photo) => wrongKind(photo, project.normalLabel) === 'missed');
   const labelReview = forecast.labelReview ?? model?.modelUse;
   const waiting = forecast.labelReview === undefined && !labelReview && forecast.isFetching;
-  const wrongClasses = labelReview?.wrongClasses ?? [];
-  const passed = (forecast.data?.modelUse ?? model?.modelUse)?.code === 'usable';
+  // 이름표 단추만 지난 답을 쓴다. 문장과 색은 지금의 답만 따른다: 읽지 못했거나 확인 중이면 아무 말도 하지 않는다 (V5).
+  const present =
+    forecast.isError || forecast.isFetching ? null : (forecast.data?.modelUse ?? model?.modelUse);
+  const wrongClasses = present?.wrongClasses ?? [];
+  const passed = present?.code === 'usable';
   const headline = `${R.headline.before}${R.headline.highlight}${R.headline.after}`;
   const facts = (
     <>
@@ -234,8 +238,10 @@ export function ReviewView({ project, results: R }: ReviewProps) {
       )}
       {wrongClasses.length > 0 && (
         <p className="warn-text">
-          모델이 ‘{wrongClasses.join('’, ‘')}’ 사진을 모두 잘못 분류했습니다. 이름표를 바꾸지 말고
-          모델을 다시 학습하십시오.
+          모델이 ‘{wrongClasses.join('’, ‘')}’ 사진을 모두 잘못 분류했습니다.{' '}
+          {canTrain(project)
+            ? '이름표를 바꾸지 말고 모델을 다시 학습하십시오.'
+            : '담당자가 모델을 다시 학습해야 합니다.'}
         </p>
       )}
 

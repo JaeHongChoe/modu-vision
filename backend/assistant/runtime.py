@@ -861,6 +861,8 @@ class Runtime:
                 "recommended",
                 "derived",
                 "review",
+                "modelReview",
+                "heldPasses",
                 "falseRejects",
                 "wrong",
                 "runs",
@@ -1975,7 +1977,7 @@ class Runtime:
             with approval_revision.scope(name, resolved, preview=True):
                 preview = await self.invoke(r, "get_project", project_args) if project_args else {}
             if name in {"patch_photo", "bulk_move"}:
-                resolved = dict(resolved, body=photo_edits.bind_destination(resolved["body"], r["project_settings"]))
+                resolved = dict(resolved, body=photo_edits.bind_destination(resolved["body"], r["project_settings"], r["project_labels"]))
                 if resolved["body"].get("expectedNormal"):
                     target["destinationNormal"] = True
             if name == "patch_project" and "fieldSettings" in target:

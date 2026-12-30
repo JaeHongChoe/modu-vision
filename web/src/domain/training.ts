@@ -18,7 +18,7 @@ import { isPatchModel, isExperimentalModel } from '../api/training';
 import { missCounts as MC, training as M } from '../messages';
 import { classReview } from '../messages.routing';
 import { modelName, optionValueLabel } from './modelNames';
-import { unsure } from './comparisonOrder';
+import { by, unsure } from './comparisonOrder';
 
 /**
  * 사전 학습 없이 시작하면서 직접 넣은 회차가 서버가 요구하는 최소 단계보다 짧은가. 한 단계는 배치 하나이고, 한 회차는
@@ -414,7 +414,9 @@ export function sortComparison<T extends CandidateValidation>(models: readonly T
   return [...models].sort((a, b) => {
     const first = (m: CandidateValidation) => (m.missed === null ? (m.wrong ?? 0) : m.missed);
     return (
-      first(a) - first(b) || unsure(a) - unsure(b) || (a.falseRejects ?? 0) - (b.falseRejects ?? 0)
+      first(a) - first(b) ||
+      by(unsure(a), unsure(b)) ||
+      (a.falseRejects ?? 0) - (b.falseRejects ?? 0)
     );
   });
 }
@@ -441,7 +443,8 @@ export function bestMarks<T extends CandidateValidation>(
   }
   for (const m of tied) marks.set(m.modelId, 'tied');
   const second = tied[1];
-  if (second && unsure(top) < unsure(second)) marks.set(top.modelId, 'tiedFirst');
+  if (second && tied.every((m) => unsure(m) !== Infinity) && unsure(top) < unsure(second))
+    marks.set(top.modelId, 'tiedFirst');
   return marks;
 }
 

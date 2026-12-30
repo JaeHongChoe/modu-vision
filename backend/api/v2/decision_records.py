@@ -60,6 +60,8 @@ NOTICE_DECISION = ("case when json_valid(body) and json_extract(body,'$.type') i
 NOTICE_REVISION = "noticeRevision"
 # How long a decision notice waits for its next look when the record cannot be read as settled right now.
 NOTICE_HOLD_SECONDS = 5
+# One ordinary re-read interval for a named photo. The original deadline survives a stop and a retry.
+ACTION_WAIT_SECONDS = 5
 # How long one project's notices are sent before the next project has its turn.
 ROUND_SECONDS = 1
 
@@ -124,6 +126,28 @@ def attach(db, directory):
         db.commit()
     if not db.in_transaction:   # what is not committed yet can still be taken back
         _remember(db, directory, _shape(db, path))
+
+
+def _pass_receipts(db):
+    """Remember a queued pass until a correction is accepted. Its outbox row can be superseded,
+    or removed when the receiver is disabled. No address or notice body is kept here."""
+    if db.execute("select 1 from mes.sqlite_master where name='notice_pass_due'").fetchone():
+        return
+    db.execute("savepoint pass_receipts")
+    try:
+        db.execute("create table if not exists mes.notice_pass_due(id text primary key) without rowid")
+        db.execute("""insert or ignore into mes.notice_pass_due select id from mes.notice_told
+                      where verdict in ('합격','OK') or sure=0""")
+        db.execute(f"""insert or ignore into mes.notice_pass_due select {NOTICE_DECISION} from mes.outbox
+                       where case when json_valid(body) then json_extract(body,'$.verdict') end in ('합격','OK')""")
+        db.execute("""create trigger if not exists mes.queued_pass after insert on outbox
+                      when case when json_valid(new.body) then json_extract(new.body,'$.verdict') end in ('합격','OK')
+                      begin insert or ignore into notice_pass_due values(json_extract(new.body,'$.decisionId')); end""")
+    except BaseException:
+        db.execute("rollback to pass_receipts")
+        raise
+    finally:
+        db.execute("release pass_receipts")
 
 
 def _shape(db, path):
@@ -193,9 +217,10 @@ def _schema(db):
     db.execute("create table if not exists mes.hook(id integer primary key, url text, secret text)")
     db.execute("""create table if not exists mes.outbox(id integer primary key autoincrement,
                body text, attempts integer default 0, due real default 0, revision integer, sent text,
-               held integer not null default 0, follow integer not null default 0)""")
+               held integer not null default 0, follow integer not null default 0, action_until real)""")
     columns = {row[1] for row in db.execute("pragma mes.table_info(outbox)")}
-    for column in ("revision integer", "sent text", "held integer not null default 0", "follow integer not null default 0"):   # an outbox of an earlier version
+    for column in ("revision integer", "sent text", "held integer not null default 0", "follow integer not null default 0",
+                   "action_until real"):   # an outbox of an earlier version
         if column.split()[0] not in columns:
             try:
                 within = db.in_transaction
@@ -229,6 +254,7 @@ def _schema(db):
     restored_passes.count_on(db)   # after both queues were made
     restored_passes.follow_copies(db)   # after ``copy_files`` was
     notice_follow.schema(db)
+    _pass_receipts(db)
     unread_notices.schema(db)
     # Install the journal writers only at the first sheet. An upgrade can
     # rebuild millions of derived picture rows before any preview exists.
@@ -529,7 +555,7 @@ def _file_id(path):
 
 def reserve_run(db, root):
     """Start a write, including an upgrade or a comparison which cannot yet update the change mark."""
-    db.execute("begin immediate")
+    record_wait.first(db, "begin immediate")
     # Before the first write, even a cache spill cannot yet block readers.
     try:
         key = _file_id(root / "run.sqlite")
@@ -2913,6 +2939,10 @@ def _answered(directory, notice):
     return line_inference.current_answer(_manifest(directory), item)
 
 
+class _Comparing(dict):
+    """A complete re-check ready for transport if the worker cannot finish it in time."""
+
+
 def _published(directory, notice):
     """A decision notice as it is sent now: the record as it stands, with the verdict every listing shows
     (``show_verdict``). The queued body is never sent as it was stored: the person's pass in it can wait for a
@@ -2978,7 +3008,7 @@ def _published(directory, notice):
             held = show_verdict(item, settings).get("verdict") != stored
         except ODD:
             return unreadable()
-        stopped, moment = None, False
+        stopped, moment, comparing = None, False, False
         if item.get("verdict") in ("합격", "OK") and lost:
             stopped = pass_stops.UNREADABLE
         elif item.get("verdict") in ("합격", "OK"):
@@ -2987,8 +3017,7 @@ def _published(directory, notice):
                 stopped = stops.reason(item)
                 # Reading the actions can itself start a comparison. Its transaction queues the
                 # complete re-check under a newer revision. Keep this row as fallback until then.
-                if stopped == pass_stops.UNMATCHED and carried.comparing_action(project, run, item.get("rowId")):
-                    return None
+                comparing = stopped == pass_stops.UNMATCHED and carried.comparing_action(project, run, item.get("rowId"))
                 if stopped == pass_stops.UNREADABLE and stops.odd(item):
                     return unreadable()
                 moment = stops.momentary(item, stopped)
@@ -3005,13 +3034,16 @@ def _published(directory, notice):
         # A stop that came after the answer does not change the record, but its pass is not handed out any more.
         item.update(verdict=pass_stops.current(item["verdict"], stopped), reasons=[stopped], humanVerdict=None)
         item["reasonDetails"] = [pass_stops.shown(stopped, item.get("fieldAssignment"))]
+        if stopped == pass_stops.UNMATCHED and run and carried.action_owed(project, run, item.get("rowId")):
+            item["reasons"] = ["changed_evidence", stopped]
+            item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"))
     if held or item.get("reasons") == [SECOND_CHECK_PENDING] or stored_values.UNREADABLE in item.get("reasons", []):
         # One person's word is in the history. It is not the verdict of the part.
         item["humanVerdict"] = None
         item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"))
     for key in (*OWN_FACTS, pass_stops.RECORDED):   # a notice says the verdict of now; the history of the record says the rest
         item.pop(key, None)
-    return item
+    return _Comparing(item) if comparing else item
 
 
 def _settings(directory):
@@ -3075,21 +3107,122 @@ def _still_newest(directory, oid, attempts, notice, settings):
             lock.release()
 
 
-def _deliver_one(directory):
+def _corrections(db, project, state):
+    """Current re-checks and rejects for a pass which is or was on the way to this receiver."""
+    from . import pass_stops
+
+    stops = pass_stops.Stops(project, state, db)
+    with stops.originals():
+        for identifier, body in db.execute("""select p.id,d.body from mes.notice_pass_due p
+                                              join mes.decisions d on d.id=p.id"""):
+            item = record_recovery.readable(body)
+            if item is None or item.get("sorting"):
+                continue
+            if (item.get("verdict") in NO_PASS or item.get("verdict") in stored_values.PASS
+                    and (pass_held(item, state) is not None or stops.reason(item))):
+                yield identifier, body
+
+
+def _queue_corrections(db, pending):
+    """Keep the newest correction and its retry number. Only a waiting pass needs replacing."""
+    queued = {}
+    for oid, identifier, revision, attempts in db.execute(f"select id,{NOTICE_DECISION},revision,attempts from mes.outbox").fetchall():
+        if identifier not in pending:
+            continue
+        if revision != _notice_revision(db, identifier):
+            _discard(db, oid, attempts, "superseded")
+        else:
+            queued[identifier] = oid
+    for identifier, body in pending.items():
+        if identifier not in queued:
+            queued[identifier] = queue_notice(db, identifier, body)
+    return list(queued.values())
+
+
+def settle_removal(project, removed):
+    """The caller holds the project lock, after checking authority and before counting the work removed.
+    Approval never sends a pass. A receiver which did not accept a correction keeps the project intact."""
+    from backend.engine.runtime_process_control import runtime_state_lock
+    from . import carried, inspection, project_removal
+
+    directory = store.v2_dir(project)
+    if not (directory / FILE).is_file():
+        return
+    if project_removal.reviewed_removal.get() is not None:
+        with project_removal.guard_removal(project):
+            pass   # check the card before changing anything; the rename checks it again
+    state = store.metadata(project)[0]
+    for root in inspection.home(project).glob("[!.]*"):
+        if re.fullmatch("[a-f0-9]{32}", root.name) and not root.is_symlink() and store.run_file(root):
+            carried.settle_before_removal(project, root, state)
+    with connection(directory) as db:
+        db.execute("begin immediate")
+        pending = dict(_corrections(db, project, state))
+        if not pending:
+            return
+        if not db.execute("select 1 from mes.hook where url is not null").fetchone():
+            removed["undeliveredCorrections"] = len(pending)
+            return
+        queued = _queue_corrections(db, pending)
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(runtime_state_lock(directory, filename="alert-delivery.lock"))
+        except ValueError:
+            pass   # another dispatcher has the queue
+        else:
+            until = time.monotonic() + ROUND_SECONDS
+            for oid in queued:
+                _deliver_one(directory, correction=oid)
+                if time.monotonic() >= until:
+                    break
+    with connection(directory) as db:
+        left = db.execute("select count(*) from mes.notice_pass_due where id in (select value from json_each(?))",
+                          (json.dumps(list(pending)),)).fetchone()[0]
+    if left:
+        raise ApiV2Error(409, "corrections_pending",
+                         f"전송하지 못한 판정 정정 통보가 {left}건 있어 프로젝트를 삭제하지 않았습니다. "
+                         "전송이 끝난 뒤 다시 승인하거나 설정에서 통보를 해제하십시오.", details=dict(count=left))
+
+
+def _waiting_action(directory, oid, notice, until):
+    """Store the safe answer itself so an expired wait never has to take the worker's lock.
+    _claim and _still_newest still check its revision before the transport starts."""
+    from . import carried
+
+    now = time.time()
+    if until is None:
+        until = now + ACTION_WAIT_SECONDS
+    elif not (now < until <= now + ACTION_WAIT_SECONDS and carried.comparing_action(
+            dict(project_dir=str(directory.parent)), notice.get("runId"), notice.get("rowId"))):
+        return False
+    with connection(directory) as db:
+        db.execute("""update mes.outbox set body=?,held=1,action_until=?,due=? where id=?""",
+                   (json.dumps(notice_body.decision(notice), ensure_ascii=False), until,
+                    min(until, now + NOTICE_HOLD_SECONDS), oid))
+    return True
+
+
+def _deliver_one(directory, *, correction=None):
     """Send the next notice that is due. Returns False when there is none."""
     from . import carried, notice_follow
 
     with connection(directory) as db:
-        if not _anything_due(db, time.time()):
+        if correction is None and not _anything_due(db, time.time()):
             return False
         db.execute("begin immediate")
         readmit_alerts(db, time.time())
         now = time.time()
         # No decision leaves while the project's records are compared with its inspections after an upgrade.
-        row = _next_notice(db, now, not carried.checking(dict(project_dir=str(directory.parent))))
+        if correction is None:
+            row = _next_notice(db, now, not carried.checking(dict(project_dir=str(directory.parent))))
+        else:
+            row = db.execute("""select o.id,o.body,o.attempts,h.url,h.secret,o.revision from mes.outbox o, mes.hook h
+                                where h.url is not null and o.id=? and (o.due<=? or o.due>?)""",
+                             (correction, now, now + DUE_HORIZON)).fetchone()
         if not row:
             return False
         oid, body, attempts, url, secret, _ = row
+        until = db.execute("select action_until from mes.outbox where id=?", (oid,)).fetchone()[0]
         destination_revision = _hook_revision(db)
         # Release the write lock before contacting the receiver. Another dispatcher
         # may reclaim this attempt if the sender dies during its bounded delivery.
@@ -3100,8 +3233,13 @@ def _deliver_one(directory):
     notice = json.loads(body)
     if _attempt_kind(notice) == "decision":
         try:
-            settings = _settings(directory)   # before the verdict is read: a change in between is seen
-            published = _published(directory, notice)
+            if until is not None and notice.get("verdict") == "재검" and record_recovery.UNMATCHED in notice.get("reasons", []):
+                settings, published = None, _Comparing(notice)
+            else:
+                settings = _settings(directory)   # before the verdict is read: a change in between is seen
+                published = _published(directory, notice)
+            if isinstance(published, _Comparing) and _waiting_action(directory, oid, published, until):
+                return True
         except (CannotTell, *ODD) as exc:   # one record: its notice waits, the others go on
             logging.warning("A queued pass cannot be compared with its project (%s); its notice is held", exc)
             with connection(directory) as db:
@@ -3110,6 +3248,8 @@ def _deliver_one(directory):
                 if held:
                     db.execute("update mes.outbox set held=held+1,due=? where id=?", (time.time() + retry_delay(held[0] + 1), oid))
             return True
+        if correction is not None and published and published.get("verdict") not in NO_PASS:
+            published = None
         if not published:
             with connection(directory) as db:
                 db.execute("begin immediate")
@@ -3179,6 +3319,8 @@ def _deliver_one(directory):
         if destination_revision == _hook_revision(db):
             if error is None and _attempt_kind(notice) == "decision":
                 notice_follow.delivered(db, notice)
+                if notice.get("verdict") in NO_PASS and _notice_revision(db, notice["decisionId"]) == notice[NOTICE_REVISION]:
+                    db.execute("delete from mes.notice_pass_due where id=?", (notice["decisionId"],))
             if not _attempt_has_kind(db):
                 db.execute("alter table mes.delivery_attempts add column kind text")
             db.execute("""insert into mes.delivery_attempts(outbox_id,at,attempt,http_status,error,kind)

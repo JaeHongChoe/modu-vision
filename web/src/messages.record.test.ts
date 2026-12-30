@@ -118,6 +118,18 @@ it('열지 못한 원본만 자동으로 다시 확인하며 학습 방향이 �
   }
 });
 
+it('학습할 수 없는 사람에게는 새 학습을 시키지 않고 누가 하는지 말한다 (R745)', () => {
+  for (const learned of [
+    { status: 'affected', photos: 12, unread: 0 },
+    { status: 'unknown', photos: 0, unread: 2 },
+  ] as const) {
+    expect(record.orientationTraining(learned)).toContain('다시 학습하십시오.');
+    const told = record.orientationTraining(learned, true);
+    expect(told).toContain('담당자가 다시 학습해야 합니다. 이 모델의 자동 합격은 보류됩니다.');
+    expect(told).not.toContain('하십시오');
+  }
+});
+
 it('평가 방향이 계속 미확인이면 다시 평가할 수 있는지에 따라 다음 작업을 안내한다', () => {
   const unread = { status: 'unknown', photos: 0, unread: 3 } as const;
   const start =

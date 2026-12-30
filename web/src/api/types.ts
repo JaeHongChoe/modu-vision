@@ -696,6 +696,7 @@ export interface Explanation {
     | 'unsupported_model'
     | 'model_missing'
     | 'no_prediction'
+    | 'not_evaluated'
     | 'unreadable'
     | 'no_evidence'
     | 'time_limit'

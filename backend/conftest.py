@@ -137,6 +137,13 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 
+# Before collection imports any model code. Ordinary Python workers load the same
+# setup at startup, including grandchildren launched by a test server.
+from backend.tests.thread_limits import sitecustomize as _pools  # noqa: E402
+
+os.environ['PYTHONPATH'] = _pools.worker_path(os.environ)
+
+
 SHIPPED = '--shipped-release'
 _shipped = {}
 
