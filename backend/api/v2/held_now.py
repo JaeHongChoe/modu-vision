@@ -29,7 +29,7 @@ from typing import NamedTuple
 
 from backend import release_gate
 from .errors import ApiV2Error
-from . import carried, decision_reasons, decision_records, drift_watch, inspection, opinions, pass_stops, record_recovery, record_wait, review_claims, store, verdicts, waiting_records
+from . import carried, decision_reasons, decision_records, drift_watch, inspection, opinions, pass_stops, record_recovery, record_wait, review_claims, store, stored_values, verdicts, waiting_records
 
 # Named in the queries: SQLite takes the index of the kinds instead and reads every pass of the model.
 BASIS = "indexed by trend_waiting_model"
@@ -38,8 +38,8 @@ MODEL = f"w.kind={waiting_records.PASSED} and w.id not in (select id from mes.tr
 # The same passes while ``trend_waiting`` is not complete. One that repeats a decision is among them: it is none either.
 BY_FACTS = """(select id,at,'' as basis from mes.trend_facts
     where final='P' and human is null and trial=0 and instr(id,'-')>0) w"""
-SAYS_PASS = """case when json_valid(body) then
-    json_extract(body,'$.verdict') in ('합격','OK') and json_extract(body,'$.source') in ('run','watch')
+SAYS_PASS = f"""case when json_valid(body) then
+    {stored_values.verdict_sql()}='합격' and json_extract(body,'$.source') in ('run','watch')
     and json_extract(body,'$.humanVerdict') is null and not coalesce(json_extract(body,'$.trial'),0)
     and not coalesce(json_extract(body,'$.sorting'),0) end"""
 BY_RECORDS = f"(select id,at,'' as basis from mes.decisions where {SAYS_PASS}) w"
@@ -67,6 +67,7 @@ class Held:
 
     def __init__(self, project=None, state=None, db=None):
         self.project, self.persons, self.rejected = project, {}, {}
+        self.model_only = set()  # only for the work list, after model_stops()
         self.watch, self.closed, self.unlinked, self.exempt, self.ready = None, {}, False, "", False
         # The reason of this release, which holds what nothing else does. It rests on nothing that is stored.
         self.release = None if release_gate.automatic_pass() else release_gate.AUTOMATIC_PASS_CODE
@@ -92,7 +93,7 @@ class Held:
         # this one, and could see another moment. The answer outlives the ledger, so it keeps what the watch asks of it.
         self.watch.stops.ledger = drift_watch.LedgerSeen(self.watch.stops.state, db)
         self.rest = self.release or (None if self.ready else UNFILLED)
-        self.facts = self.ready or _counted(db)
+        self.facts = _counted(db)
         if self.ready:
             self.closed = self.watch.keys(db)
             made = {name for name, in db.execute(
@@ -104,9 +105,9 @@ class Held:
             self.persons.update((identifier, Hold(record_recovery.UNLINKED, frozenset())) for identifier, in db.execute(
                 """select p.run||'-'||p.pid from mes.photo_decisions p join mes.trend_facts f on f.id=p.run||'-'||p.pid
                    where p.decision='OK' and p.trial=0 and p.sorting=0 and f.final='P' and f.human='OK'""" if self.facts else
-                """select d.id from mes.photo_decisions p join mes.decisions d on d.id=p.run||'-'||p.pid
+                f"""select d.id from mes.photo_decisions p join mes.decisions d on d.id=p.run||'-'||p.pid
                    where p.decision='OK' and p.trial=0 and p.sorting=0 and case when json_valid(d.body) then
-                       json_extract(d.body,'$.verdict') in ('합격','OK') and json_extract(d.body,'$.humanVerdict')='OK' end""")
+                       {stored_values.verdict_sql("d.body")}='합격' and json_extract(d.body,'$.humanVerdict')='OK' end""")
                 if identifier != self.exempt and identifier.rpartition("-")[0] not in self.deleted)
 
     def _by_picture(self, db, state):
@@ -192,6 +193,10 @@ class Held:
             reason, named = f"case when w.id is not ? then '{record_recovery.UNLINKED}' else {reason} end", [self.exempt, *named]
         index = index or BASIS if whole and not few and not self.unlinked and not self.rest else index
         passes, named_so = self.passes(index)
+        if self.model_only:
+            # A separate word on this picture must still be settled.
+            whose = f"({whose}) and (w.basis not in (select value from json_each(?)) or w.id in (select value from json_each(?)))"
+            said.extend((json.dumps(sorted(self.model_only)), json.dumps(list(self.rejected))))
         return f"select w.id,{reason} as reason from {passes} where {named_so} and {whose} and {where}", (*named, *said, *args)
 
     def passes(self, index=""):
@@ -329,7 +334,7 @@ def _arrival(row):
 
 def _models_own(row):
     """Of a record that is no trial: does the pass rest on the model alone (``waiting_records.MODELS_OWN``)?"""
-    return (row.get("verdict") in ("합격", "OK") and row.get("source") in ("run", "watch") and not row.get("sorting")
+    return (stored_values.verdict(row.get("verdict")) == "합격" and row.get("source") in ("run", "watch") and not row.get("sorting")
             and all(row.get(key) is None for key in ("humanVerdict", "decisionSourceRun", "carriedDecision")))
 
 
@@ -366,13 +371,13 @@ class _Watch:
         return found
 
 
-def _bases(db):
+def _bases(db, *, records=False):
     """``(basis, what was read when the photo came in)`` of the model's passes, one example for all that came in alike."""
     last = ""
     while row := db.execute(f"""select basis from mes.trend_waiting {BASIS} where kind={waiting_records.PASSED} and basis>?
                                 order by basis limit 1""", (last,)).fetchone():
         last, = row
-        example = db.execute(f"""select {waiting_records.ARRIVAL} from mes.trend_waiting w {BASIS} cross join mes.decisions d on d.id=w.id
+        example = db.execute(f"""select {"d.body" if records else waiting_records.ARRIVAL} from mes.trend_waiting w {BASIS} cross join mes.decisions d on d.id=w.id
                                  where w.basis=? and {MODEL} limit 1""", (last,)).fetchone()
         if example:
             yield last, example[0]
@@ -439,11 +444,76 @@ def _run_name(project, run):
         return None
 
 
+MODEL_PAGE = {
+    "model_not_designated": "model", "pass_rule_changed": "settings",
+    "normal_label_required": "settings", "normal_label_changed": "settings",
+    "inspection_region_hidden": "region", "inspection_region_changed": "region", "inspection_region_unreadable": "region",
+    "model_files_changed": "model", "model_files_unconfirmed": "model",
+    "pass_candidate_held": "evidence", "label_added_after_training": "evidence",
+}
+
+
+def model_stops(held, db, state):
+    """For a review answer only. A change to the model has one remedy for a whole set of passes.
+    Compare one representative per set, including the settings in force when it was inspected
+    (lookup revision 9). A dirty row replaces its old contribution, even if the new verdict is no pass."""
+    if not held.ready:
+        return []
+    stops = pass_stops.Stops(held.project, state, db)
+    checks = [condition for condition in pass_stops.CONDITIONS if condition.name in (
+        "settings", "inspection_region", "model_files", "stored_evaluation", "region_evaluated")]
+
+    def reason(record):
+        basis = record.get("passBasis")
+        if not isinstance(basis, dict) or not {"task", "createdAt", "designationRevision", "normalRevision", "passRuleRevision"} <= basis.keys():
+            return None   # an earlier record: no model-wide change inferred from absent settings
+        identifier = record.get("decisionId")
+        if not isinstance(identifier, str) or not identifier.rpartition("-")[2].isdecimal():
+            return None
+        given = stops._given(record, kept=False)
+        for condition in checks:
+            if code := stops._asked(condition.ask, stops, given):
+                if code == pass_stops.UNREADABLE:
+                    raise ApiV2Error(503, "records_preparing", PREPARING)
+                return code if code in MODEL_PAGE else None
+
+    counts, reasons = Counter(), {}
+    for basis, body in _bases(db, records=True):
+        if code := reason(record_recovery.readable(body) or {}):
+            reasons[basis] = code
+    if reasons:
+        if not held.unlinked:
+            held.model_only = reasons.keys() - held.closed.keys()
+        if held.unkept:
+            for identifier, basis in db.execute(f"select id,basis from mes.trend_waiting where kind={waiting_records.PASSED}"):
+                if basis in reasons and identifier.rpartition("-")[0] not in held.deleted:
+                    counts[reasons[basis]] += 1
+        else:
+            for run, basis, n in db.execute("select run,basis,n from mes.trend_run_passes"):
+                if basis in reasons and run not in held.deleted:
+                    counts[reasons[basis]] += n
+    if held.late:
+        for identifier, basis, body in db.execute(f"""select l.id,w.basis,d.body from mes.trend_lookup l
+                left join mes.trend_waiting w on w.id=l.id and w.kind={waiting_records.PASSED}
+                left join mes.decisions d on d.id=l.id where l.dirty=1"""):
+            if identifier.rpartition("-")[0] in held.deleted:
+                continue
+            if basis in reasons:
+                counts[reasons[basis]] -= 1
+            record = record_recovery.readable(body) or {}
+            if _models_own(record) and not record.get("trial") and (code := reason(record)):
+                counts[code] += 1
+                if held.release and held.rejected.get(identifier) == Hold(held.release):
+                    del held.rejected[identifier]
+    return [dict(projectId=held.project["id"], reason=code, count=n, page=MODEL_PAGE[code])
+            for code, n in sorted(counts.items()) if n > 0]
+
+
 def _countable(held, db):
     """Until the facts of the trends name every record, a list of the passes that wait reads them all: not those of a large ledger."""
     from . import pass_releases
 
-    if held.together and not held.facts and pass_releases._many(db):
+    if held.together and not held.ready and not held.facts and pass_releases._many(db):
         raise ApiV2Error(503, "records_preparing", PREPARING)
 
 
@@ -458,25 +528,39 @@ def waiting_rows(held, db, limit=None):
     query, args = held.model("w.id in (select value from json_each(?))", (asked,), few=True)
     among = {identifier for identifier, _ in db.execute(query, args)}   # named one by one, and held together with all the others
     rows = [(identifier, held.rejected[identifier].reason) for identifier in sorted(held.rejected) if identifier not in among]
+    tail, rows = rows, []
     if held.together:
         # A record without a time has no place among the oldest.
-        parts = [("w.at is not null", "w.at,w.id"), ("w.at is null", "w.id")] if held.rest else [("1", "w.id")]
+        parts = [("w.at is not null", "w.at,w.id"), ("w.at is null", "w.id")]
         for where, order in parts:
             if limit is None or len(rows) < limit:
                 query, args = held.model(where, index=held.oldest if held.rest else "")
                 rows += ((identifier, held.first(identifier, reason)) for identifier, reason in db.execute(
                     f"{query} order by {order} limit ?", (*args, -1 if limit is None else limit - len(rows))).fetchall())
+    if tail:
+        rows.extend(tail)
+        times = _times(db, [identifier for identifier, _ in rows])
+        rows.sort(key=lambda pair: _oldest(times, pair[0]))
     return rows if limit is None else rows[:limit]
 
 
-def waiting_models(project, held, *, grouped=False, only=None, without=()):
+def _times(db, identifiers):
+    return dict(db.execute("select id,at from mes.decisions where id in (select value from json_each(?))",
+                           (json.dumps(identifiers),)))
+
+
+def _oldest(times, identifier):
+    return times.get(identifier) is None, times.get(identifier), identifier
+
+
+def waiting_models(project, held, *, grouped=False, only=None, without=(), ledger=None):
     """The same for a list that shows sums or some of them: ``(record, reason, number)``. ``grouped``: one of each inspection, with the
     number of its photos that can be opened (``photos_there``). ``only``: of these records. ``without``: not these. The ledger is let go
     of before a row is given."""
     if not held.rejected and not held.together:
         return
     asked = held.rejected.keys() if only is None else only
-    with opened(project) as db:
+    with opened(project, ledger) as db:
         query, args = held.model("w.id in (select value from json_each(?))", (json.dumps(list(asked)),), few=True)
         among = dict(db.execute(query, args).fetchall())   # of these, the ones that are held together with all the others
         if only is None:
@@ -492,7 +576,7 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
         runs, rejected = {}, defaultdict(list)
         for identifier in among:
             rejected[identifier.rpartition("-")[0]].append(identifier)
-        with opened(project) as db:
+        with opened(project, ledger) as db:
             # From one inspection to the next: sorting all the rows by their inspection would take most of the time.
             after = ""
             while held.together and (found := db.execute(
@@ -508,28 +592,36 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
                                               (*args, folder.last, json.dumps(sorted(folder.gone))), few=True)
                     number, = db.execute(f"select count(*) from ({query})", given).fetchone()
                 if number:
-                    order = "w.at,w.id" if held.rest else "w.id"
+                    order = "w.at is null,w.at,w.id"
                     # A picture somebody rejected elsewhere stands for the others: what was said of it is never covered.
                     shown, reason = db.execute(f"{query} order by w.id in (select value from json_each(?)) desc,{order} limit 1",
                                                (*given, json.dumps(rejected[run]))).fetchone()
                     runs[run] = [shown, held.first(shown, reason), number]
+        with opened(project, ledger) as db:
+            times = _times(db, [*alone, *(row[0] for row in runs.values())])
+
+        def place(identifier):
+            # A specific reject still represents the group before an ordinary held pass.
+            reason = held.rejected.get(identifier)
+            return not reason or reason.reason in (held.rest, *held.closed.values()), _oldest(times, identifier)
+
         tops = Counter()
         for identifier in alone:
             run, _, pid = identifier.rpartition("-")
             tops[run] = max(tops[run], int(pid))
+        folders = {run: photos_there(project, run, top) for run, top in tops.items()}
         for identifier in alone:
             run, _, pid = identifier.rpartition("-")
-            if not (folder := photos_there(project, run, tops[run])) or int(pid) <= folder.last and int(pid) not in folder.gone:
-                runs.setdefault(run, [identifier, held.rejected[identifier].reason, 0])[2] += 1
-        found = [row for _, row in sorted(runs.items())]
-        if held.rest:
-            with opened(project) as db:
-                times = dict(db.execute(f"select w.id,w.at from {passes} where w.id in (select value from json_each(?))",
-                                        (json.dumps([identifier for identifier, *_ in found]),)))
-            found.sort(key=lambda row: times.get(row[0]) or "")
+            folder = folders[run]
+            if folder and int(pid) <= folder.last and int(pid) not in folder.gone:
+                row = runs.setdefault(run, [identifier, held.rejected[identifier].reason, 0])
+                row[2] += 1
+                if place(identifier) < place(row[0]):
+                    row[:2] = identifier, held.rejected[identifier].reason
+        found = sorted(runs.values(), key=lambda row: _oldest(times, row[0]))
         yield from map(tuple, found)
         return
-    with opened(project) as db:
+    with opened(project, ledger) as db:
         rows = waiting_rows(held, db)
     yield from ((identifier, reason, 1) for identifier, reason in rows if identifier not in without)
 
@@ -545,6 +637,14 @@ _folders = {}   # folder of an inspection -> ``_Folder``
 KEPT, SETTLED = 4096, 2 * 10**9   # so many of them; so long (ns) after its last change the state of a folder names one content
 
 
+def photo_there(path):
+    """A numeric entry stands for one photo only when it is a regular file."""
+    try:
+        return path.is_file() if isinstance(path, os.DirEntry) else store.file_there(path)
+    except OSError:
+        return False
+
+
 def photos_there(project, run, top):
     """Which photos of an inspection up to number ``top`` can be opened: those whose file is there. The folder is listed once for all of them, and
     again when it changed. None: it cannot be read, which whoever asks says of the inspection itself."""
@@ -554,7 +654,9 @@ def photos_there(project, run, top):
         state = found.st_dev, found.st_ino, found.st_mtime_ns
         if (kept := _folders.get(str(root))) and kept.state == state and kept.asked >= top:
             return kept
-        there = {int(name) for name in os.listdir(root) if name.isascii() and name.isdecimal() and int(name) <= top}
+        with os.scandir(root) as entries:
+            there = {int(e.name) for e in entries if e.name.isascii() and e.name.isdecimal()
+                     and not e.name.startswith("0") and int(e.name) <= top and photo_there(e)}
     except FileNotFoundError:
         return _Folder((), top, 0, frozenset())
     except OSError:
@@ -575,7 +677,7 @@ def _spoken(db, identifier, state):
     record = record_recovery.readable(row[0]) if row else None
     if record is None:
         return None
-    if record.get("humanVerdict") == "OK" and record.get("verdict") != verdicts.LABEL["OK"]:
+    if record.get("humanVerdict") == "OK" and stored_values.verdict(record.get("verdict")) != verdicts.LABEL["OK"]:
         return None
     try:
         return {person: opinion for person, opinion, _ in carried._people(opinions.reading(dict(record, decisionId=identifier), state))}
@@ -623,8 +725,18 @@ class Moment:
 
     def read(self, ledger=None):
         """The first question, through the connection that reads the records. Without one, for a page that sums over inspections."""
+        from .operation_trends import begin_complete
+
         self.mark = self._written()
-        self.held = read(self.project, self.state, ledger=ledger) if ledger else read(self.project, self.state, sums=True)
+        if ledger is None and not (store.v2_dir(self.project) / decision_records.FILE).is_file():
+            self.held = Held(self.project)
+            return self.held
+        with opened(self.project, ledger) as db:
+            begin_complete(db, self.project)
+            try:
+                self.held = read(self.project, self.state, ledger=db, sums=ledger is None)
+            finally:
+                db.rollback()
         return self.held
 
     def _written(self):

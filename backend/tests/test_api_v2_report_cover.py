@@ -130,7 +130,7 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
     # The arithmetic of the page. Which passes may still leave is asked in test_one_verdict_at_every_exit.py; the
     # records written here by hand name a model the project does not have.
     monkeypatch.setattr(inspection, "handout_stops", lambda *_: {})
-    nothing_held = SimpleNamespace(of=lambda _: {}, counted=lambda _: None)
+    nothing_held = SimpleNamespace(inside=lambda *_: {}, counted=lambda _: None)
     api, project, prefix = context(server)
     run_id, model_id = uuid.uuid4().hex, uuid.uuid4().hex
     root = inspection.home(project) / run_id

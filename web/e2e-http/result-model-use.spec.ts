@@ -252,7 +252,9 @@ for (const width of [1366, 1920]) {
         window.dispatchEvent(new Event('online'));
       });
       await reading;
-      await expect(page.getByTestId('result-region')).toHaveText('검사 영역을 확인하고 있습니다.');
+      // 이미 보인 답은 새 답이 올 때까지 그대로다 (R742)
+      await expect(strip.locator('[data-verdict]')).toHaveAttribute('data-model-use', 'too_few');
+      await expect(page.getByTestId('result-region')).toHaveCount(0);
       await expect(edit).toBeVisible();
       const after = (await edit.boundingBox())!;
       // 스크롤 위치는 정수이고 본문의 줄 높이는 소수일 수 있다. 원래 자리에서 직접 누른다.
@@ -269,3 +271,72 @@ for (const width of [1366, 1920]) {
     await expect(page.locator('.wrong.fixed')).toHaveCount(1);
   });
 }
+
+test('같은 답을 다시 묻는 동안과 그 뒤에 첫 단추와 초점이 그대로이고, 바뀐 답의 단추는 누르던 손에 눌리지 않는다 (R742)', async ({
+  page,
+}) => {
+  const { misses: id } = JSON.parse(await fixture('model_use_fixture')) as Record<string, string>;
+  const url = '**/routing-forecast';
+  const first = page.waitForResponse(url);
+  await page.goto(`/p/${id}/result`);
+  const answer = (await (await first).json()) as { modelUse: Record<string, unknown> };
+  const strip = page.getByTestId('decision-strip');
+  await expect(strip.locator('[data-verdict]')).toHaveAttribute('data-model-use', 'misses');
+  const button = strip.locator('.use-actions button').first();
+  await button.focus();
+  await expect(button).toBeFocused();
+  const node = (await button.elementHandle())!;
+  const state = () =>
+    node.evaluate((el) => ({
+      connected: el.isConnected,
+      focused: document.activeElement === el,
+      text: el.closest('[data-testid="decision-strip"]')?.textContent,
+      top: Math.round(el.getBoundingClientRect().top),
+    }));
+  const before = await state();
+  expect(before).toMatchObject({ connected: true, focused: true });
+
+  /** 다시 묻고, 답이 오기 전에 한 일을 마친 뒤 이 답을 준다 */
+  const askAgain = async (json: object, meanwhile: () => Promise<void>) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(url, async (route) => {
+      await held;
+      await route.fulfill({ json });
+    });
+    const reading = page.waitForRequest(url);
+    const read = page.waitForResponse(url);
+    try {
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event('offline'));
+        window.dispatchEvent(new Event('online'));
+      });
+      await reading;
+      await meanwhile();
+    } finally {
+      release();
+    }
+    await (await read).finished();
+    await page.unroute(url);
+  };
+  await askAgain(answer, async () => expect(await state()).toEqual(before));
+  // 답을 받은 뒤의 그리기까지 기다린다
+  await page.evaluate(
+    () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+  );
+  expect(await state()).toEqual(before);
+
+  const box = (await button.boundingBox())!;
+  const here = page.url();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await askAgain({ ...answer, modelUse: { ...answer.modelUse, step: 'settings' } }, () =>
+    page.mouse.down(),
+  );
+  await expect.poll(async () => (await state()).connected).toBe(false);
+  await page.mouse.up();
+  expect(page.url()).toBe(here);
+  await button.click();
+  await expect(page).toHaveURL(/\/train\/advanced\/settings/);
+});

@@ -51,18 +51,20 @@ def digest_now(directory_fd, basename, expected, byte_limit, *, first=None):
         return None
 
 
-def secure(folder, directory_fd, basename, expected, byte_limit, *, link):
+def secure(folder, directory_fd, basename, expected, byte_limit, *, link, note=lambda name, digest, linked: None):
     """Keep a published photo that is still in a customer's folder: ``(name, digest, linked, cause)``.
 
     ``link``: publication by rename leaves the file itself alone, so a hard link keeps its bytes when another photo
     takes the name, without reading it. A file that is published by a marker can be written again in place, and a link
     would share those bytes: it is copied, as is every file on another file system. ``cause`` says why there is no copy.
+    ``note(name, digest, linked)`` stores which copy is about to be made: a service that ends right after it finds the copy.
     """
     kept = uuid.uuid4().hex
     target = folder / kept
     try:
         folder.mkdir(exist_ok=True)
         if link:
+            note(kept, None, 1)
             try:
                 os.link(basename, target, src_dir_fd=directory_fd, follow_symlinks=False)
             except FileNotFoundError:
@@ -80,8 +82,10 @@ def secure(folder, directory_fd, basename, expected, byte_limit, *, link):
             data = stream.read(byte_limit + 1) if signature(os.fstat(stream.fileno())) == expected else None
             if data is None or len(data) != expected[2] or signature(os.fstat(stream.fileno())) != expected:
                 return None, None, None, "rewritten"
+        digest = hashlib.sha256(data).hexdigest()
+        note(kept, digest, 0)
         target.write_bytes(data)
-        return kept, hashlib.sha256(data).hexdigest(), 0, None
+        return kept, digest, 0, None
     except OSError as exc:
         target.unlink(missing_ok=True)
         return None, None, None, "no_space" if exc.errno in (errno.ENOSPC, errno.EDQUOT) else "read_failed"

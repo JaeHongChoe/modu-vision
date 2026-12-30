@@ -338,7 +338,8 @@ finish() {
     exit "$status"
 }
 unverified=
-tool_note() { [[ -z ${next:-} ]] || tool upgrade_comparison.py note "$data" "$next" "$1" || true; }
+comparison_busy=
+tool_note() { [[ -z ${next:-} || -n $comparison_busy ]] || tool upgrade_comparison.py note "$data" "$next" "$1" || true; }
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
@@ -490,6 +491,7 @@ comparison() {  # goes on with 0; a run that ends without an answer is a missing
     shift
     rm -f -- "$stage/cause"
     tool upgrade_comparison.py "$@" --cause "$stage/cause" || rc=$?
+    if ((rc == 5)); then return "$rc"; fi  # busy, nothing to approve
     if ((rc != 0 && rc != 4)); then
         rc=0
         tool upgrade_comparison.py missing "$data" "$next" "$kind" --cause "$stage/cause" || rc=$?
@@ -549,6 +551,10 @@ if [[ -f $stage/before.json ]]; then
     rc=0
     rm -f -- "$stage/cause"
     compare_new || rc=$?
+    if ((rc == 5)); then
+        comparison_busy=1  # no new report: leave any earlier outcome for this release alone
+        exit "$rc"
+    fi
     if ((rc != 0 && rc != 4)); then
         rc=0
         tool upgrade_comparison.py missing "$data" "$next" comparison_failed --cause "$stage/cause" || rc=$?
@@ -594,3 +600,14 @@ fi
 # Only the service manager knows when the backup runs now. Asked at every upgrade of an installation with a service.
 if [[ -f $stage/site-zone ]]; then bash "$stage/site-zone" --backup "$zone" || true; fi
 if [[ -n $alert_notice ]]; then echo "$alert_notice"; fi
+# The upgrade keeps the registered service. Ask the manager about this checkout's
+# active unit only. Neither log the environment nor read settings from its files.
+if systemctl --user show -p ActiveState -p WorkingDirectory -p Environment -- "${MV_TEAM_UNIT:-modu-team.service}" 2>/dev/null |
+    awk -v root="$checkout" '
+        /^ActiveState=active$/ { active=1 }
+        /^WorkingDirectory=/ { here=(substr($0,18)==root) }
+        /^Environment=/ { sub(/^Environment=/,""); if (/(^|[[:space:]])"?MODU_SERVICE_WRITE_RESTRICTION=/) noted=1 }
+        END { exit !(active && here && !noted) }
+    '; then
+    printf '현재 서비스에 쓰기 제한 확인 기록이 없습니다. 관리자 안내의 ‘서비스 쓰기 제한’에 따라 출력 폴더를 확인하고 서비스를 중지한 뒤 처음 등록할 때와 같은 인수로 서비스 등록 명령(MV_DATA=%q %q)을 다시 실행하십시오.\n' "$data" "$checkout/deploy/install-service"
+fi

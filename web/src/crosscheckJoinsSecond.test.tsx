@@ -4,11 +4,10 @@ import type * as React from 'react';
 import { planUpload } from './domain/uploadPlan';
 import { useUpload as openUpload } from './screens/data/useUpload';
 import { upload } from './messages';
-import { emptyDraft, loadDraft, loadUnsent } from './domain/reading';
-import { SAVE_DELAY_MS, useDraft as openDraft } from './screens/reading/useDraft';
+import { emptyDraft } from './domain/reading';
+import { SAVE_DELAY_MS, WindowDraft } from './screens/reading/windowDraft';
 
-// Run the hook's initial effects and apply functional updates synchronously. The test
-// discards the first page while the server has not yet answered the first save.
+// Run the upload hook's initial effects and apply functional updates synchronously.
 const { getRegionDraft, putRegionDraft, importPhotos, slots } = vi.hoisted(() => ({
   getRegionDraft: vi.fn(),
   putRegionDraft: vi.fn(),
@@ -21,11 +20,10 @@ vi.mock('@tanstack/react-query', async (load) => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 vi.mock('./api', () => ({
-  useApi: () => ({ site: { getRegionDraft, putRegionDraft }, importPhotos }),
+  useApi: () => ({ importPhotos }),
   keys: { dataset: vi.fn(), project: vi.fn(), projects: [] },
   ApiError: class extends Error {},
 }));
-vi.mock('./screens/TeamSession', () => ({ useAccount: () => undefined }));
 vi.mock('react', async (load) => ({
   ...(await load<typeof React>()),
   useState(initial: unknown) {
@@ -75,30 +73,31 @@ beforeAll(async () => {
     asked = openUpload('p').choice;
 
     const data = new Map<string, string>();
-    vi.stubGlobal('localStorage', {
+    const unsent = {
       getItem: (key: string) => data.get(key) ?? null,
-      setItem: (key: string, value: string) => data.set(key, value),
-    });
-    const page = new EventTarget();
-    vi.stubGlobal('window', Object.assign(page, { setTimeout, clearTimeout }));
+      setItem: (key: string, value: string) => void data.set(key, value),
+      removeItem: (key: string) => void data.delete(key),
+    };
     getRegionDraft.mockResolvedValue({
       revision: 'r1',
       draft: { ...emptyDraft(), referencePhotoId: 'before' },
     });
     putRegionDraft.mockReturnValue(new Promise(() => {}));
-    const [, edit] = openDraft('p');
+    const open = () =>
+      new WindowDraft(
+        { getRegionDraft, putRegionDraft },
+        { projectId: 'p', own: () => true },
+        { unsent, old: null },
+      );
+    const page = open();
+    page.open();
     await vi.advanceTimersByTimeAsync(0);
-    edit({ referencePhotoId: 'first' });
+    page.update({ referencePhotoId: 'first' });
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
     expect(putRegionDraft).toHaveBeenCalledTimes(1);
-    expect(loadUnsent('p', localStorage)?.draft.referencePhotoId).toBe('first');
-    edit({ referencePhotoId: 'second' });
-    page.dispatchEvent(new Event('pagehide'));
-    expect(loadDraft('p', localStorage).referencePhotoId).toBe('second');
-    vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout }));
-    openDraft('p');
-    await vi.advanceTimersByTimeAsync(0);
-    restored = loadDraft('p', localStorage).referencePhotoId ?? '';
+    page.update({ referencePhotoId: 'second' });
+    // 답을 받기 전에 다시 불러온다
+    restored = open().get().draft.referencePhotoId ?? '';
   } finally {
     vi.unstubAllGlobals();
     vi.useRealTimers();

@@ -2,11 +2,13 @@ import { expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import type { Project } from '../../api';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ApiProvider, type Api, type Project } from '../../api';
 import { fieldCounts, passEvidenceFromOperating } from '../../api/passEvidence';
 import { opened } from '../../api/release.fixture';
 import { holdAction } from '../../domain/nextStep';
 import { evidence as M } from '../../messages.evidence';
+import { PassCriterionCard } from '../operation/PassCriterionCard';
 import {
   EvidenceDetails,
   evidenceSummary,
@@ -172,4 +174,79 @@ it.each([true, false])('근거의 수는 부품이고 평가 표는 사진이라
   );
   expect(html).toContain('부품 8개');
   expect(html.split('평가 표는 사진으로 셉니다')).toHaveLength(2);
+});
+
+/** 앞선 사진 한 장이 사람을 기다려 뒤의 불량이 수에서 빠졌을 때 (R728) */
+function counted(waitingForReview: object | null) {
+  const evidence = passEvidenceFromOperating({
+    modelId: 'm',
+    status: 'held',
+    reason: 'miss_bound_exceeded',
+    missRateTarget: 0.05,
+    independentDefects: 2,
+    independentMisses: 0,
+    fieldEvidence: { caught: 2, missed: 0, waitingForReview },
+  })!;
+  const project = { id: 'p', task: 'goodbad', activeModelId: 'm', passEvidence: evidence };
+  const draw = (node: ReturnType<typeof createElement>) =>
+    renderToStaticMarkup(
+      createElement(ApiProvider, {
+        api: { capabilities: {} } as unknown as Api,
+        children: createElement(
+          QueryClientProvider,
+          { client: new QueryClient() },
+          createElement(MemoryRouter, null, node),
+        ),
+      }),
+    );
+  return [
+    draw(
+      createElement(EvidenceDetails, {
+        project: project as unknown as Project,
+        evidence,
+        state: 'held',
+        manager: false,
+        noLine: false,
+      }),
+    ),
+    draw(
+      opened(
+        createElement(PassCriterionCard, {
+          project: project as unknown as Project,
+          modelId: 'm',
+          criterion: { minimumDefects: 30, rule: 'held' } as never,
+          stale: false,
+          conflict: false,
+          modelPending: false,
+          onCheck: () => Promise.resolve(),
+        }),
+      ),
+    ),
+  ];
+}
+
+it('사람을 기다리는 사진에서 수가 멈추면 그 카드가 어느 사진인지와 기다리는 수, 가는 길을 한 번 말한다', () => {
+  const photo = { runId: 'r', rowId: 4, decisionId: 'r-4' };
+  for (const html of counted({ ...photo, returnedFor: 'legacy_history', heldCaught: 101 })) {
+    expect(
+      html.split(
+        '이전 버전의 기록으로는 되돌린 판정을 알 수 없는 사진에서 현장 확인의 집계가 멈췄으며, 이 사진을 판정하면 집계를 기다리는 불량 부품 101개를 차례대로 집계합니다.',
+      ),
+    ).toHaveLength(2);
+    expect(html.split('href="/p/p/operate/inspect/r"')).toHaveLength(2);
+  }
+  // 서버가 까닭과 수를 주지 않으면 지어내지 않는다.
+  for (const html of counted(photo)) {
+    expect(html.split('사람의 확인을 기다리는 앞선 사진에서')).toHaveLength(2);
+    expect(html).toContain('집계를 기다리는 불량을 차례대로 집계합니다.');
+    expect(html).not.toContain('이전 버전');
+    expect(html.split('href="/p/p/operate/inspect/r"')).toHaveLength(2);
+  }
+});
+
+it('기다리는 사진이 없으면 수 옆에 아무 말도 더하지 않는다', () => {
+  for (const html of counted(null)) {
+    expect(html).toContain('2개');
+    expect(html).not.toMatch(/집계가 멈췄으며|operate\/inspect/);
+  }
 });

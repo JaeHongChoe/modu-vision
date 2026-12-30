@@ -460,6 +460,8 @@ def test_a_commit_changes_no_answer(factory, monkeypatch):
         answer.pop("now", None)
         if answer.get("pace"):
             answer["pace"].pop("photosPerMinute", None)
+        for field in ("lastLookAt", "receivedPerMinute", "finishedPerMinute"):   # of this moment, like the pace
+            (answer.get("watchProgress") or {}).pop(field, None)
         return answer
 
     pages = [run + suffix for run in (part.watch, part.run) for suffix in ("", "/photos", "/report")]

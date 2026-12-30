@@ -87,7 +87,7 @@ def test_a_reject_that_comes_in_between_is_in_all_of_the_answer_or_in_nothing(co
 def test_an_answer_under_steady_change_is_refused_and_not_mixed(monkeypatch):
     held = iter([held_now.Held() for _ in range(6)])
 
-    def read(*_):
+    def read(*_, **__):
         found = next(held)
         found.persons = {object(): 1}
         return found

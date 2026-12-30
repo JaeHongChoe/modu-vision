@@ -409,7 +409,7 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
                 if access.role(store.metadata(project)[0], actor):
                     uncounted.append(dict(projectId=project["id"], name=project["name"]))
         except Exception as exc:
-            if getattr(exc, "code", None) == CHECK_RUNNING:
+            if getattr(exc, "code", None) in (CHECK_RUNNING, "records_preparing"):
                 raise
             # The project keeps its place. The log has the cause and the follow-up loop checks it again.
             if not isinstance(exc, _UnknownInspection):

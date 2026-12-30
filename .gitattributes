@@ -4,3 +4,5 @@ public/third-party/radix-popover/LICENSES.txt -text whitespace=blank-at-eol,blan
 deploy/RELEASE export-subst
 # A server with the locks of the release open is for the browser tests only: no delivery carries it.
 web/e2e-line export-ignore
+# The deterministic disk reading belongs only to test processes.
+backend/tests/steady_disk export-ignore

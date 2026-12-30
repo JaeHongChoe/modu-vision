@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { answersFor, emptyDraft, type ReadingDraft } from '../../domain/reading';
-import { fromServer, toServer } from './useDraft';
+import { fromServer, toServer } from './windowDraft';
 
 describe('서버에 두는 영역 초안', () => {
   const draft: ReadingDraft = {

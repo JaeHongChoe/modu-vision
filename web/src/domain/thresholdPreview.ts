@@ -62,20 +62,14 @@ export function modelCounts(p: ThresholdPreview, t: number): PreviewCounts {
 
 /**
  * 합격 기준이 없는 모델은 양품으로 본 불량을 확신도와 관계없이 모두 놓친 것으로 센다 (서버 verdict.called_good_counts).
- * 서버가 센 수가 점수로 가른 수와 다르고 양품으로 본 불량의 수와 같을 때 그 규칙이다.
+ * 그런 모델인지는 서버가 말한다(noPassLine). 수를 맞추어 짐작하지 않는다.
  */
-export function countsCalledGood(p: ThresholdPreview, t: number): boolean {
-  const given = pointAt(p, t)?.passCandidateDefects;
-  if (p.task !== 'classification' || given == null) return false;
-  const called = p.photos.filter((photo) => photo.defective && judgedNormal(p, photo));
-  return (
-    called.length === given && called.some((photo) => photoOutcome(p, photo, t, false) !== 'pass')
-  );
-}
+export const countsCalledGood = (p: ThresholdPreview): boolean =>
+  p.task === 'classification' && p.noPassLine === true;
 
 /** 사진마다의 모델 판단. 놓친 불량으로 보이는 사진이 서버가 센 수와 같은 규칙을 따른다. */
 export function modelOutcome(p: ThresholdPreview, t: number): (photo: PreviewPhoto) => Outcome {
-  const all = countsCalledGood(p, t);
+  const all = countsCalledGood(p);
   return (photo) =>
     all && photo.defective && judgedNormal(p, photo) ? 'pass' : photoOutcome(p, photo, t, false);
 }

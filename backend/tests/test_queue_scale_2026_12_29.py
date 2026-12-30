@@ -558,8 +558,8 @@ def test_a_group_counts_and_opens_only_photos_whose_file_is_there(plant, monkeyp
         assert group() == ([left] if left else []) and len(listed(plant)) == (left[1] if left else 0), gone
     files(plant, *range(1, 13))
     os.utime(root, (1, 1))   # nothing changed it for a while: it is listed once
-    asked, real = [], os.listdir
-    monkeypatch.setattr(held_now.os, "listdir", lambda path: asked.append(path) or real(path))
+    asked, real = [], os.scandir
+    monkeypatch.setattr(held_now.os, "scandir", lambda path: asked.append(path) or real(path))
     assert [group(), group()] == [[(f"inspection/{RUN}-1", 12)]] * 2 and asked == [root]
     (root / "3").unlink()
     assert group() == [(f"inspection/{RUN}-1", 11)] and len(asked) == 2
@@ -679,3 +679,14 @@ def test_a_pass_whose_entry_is_not_whole_is_found_although_nobody_answered(plant
     found = ledger.unmatched_passes(plant.project, state)
     assert ledger.unmatched(row, state)
     assert found and [item["decisionId"] for item in found["items"]] == [f"{RUN}-12"]
+
+
+def test_shipped_release_counts_the_tail_in_arrival_order(plant):  # noqa: F811
+    files(plant, 1, 2, 3)
+    write(plant, [photo(1, "합격"), photo(2, "OK", time="2026-12-02T00:00:00+00:00"), photo(3, "REVIEW")])
+    with ledger.connection(plant.directory) as db:
+        db.execute("update mes.decisions set at=at where id=?", (f"{RUN}-2",))
+    page = plant.api.get(plant.base + "/review").raise_for_status().json()
+    summary = plant.api.get(plant.base + "/review", params=dict(summary=True)).raise_for_status().json()
+    assert [row["photoId"] for row in page["items"]] == ["3", "1", "2"]
+    assert page["counts"] == summary["counts"] == {"inspection": 3}

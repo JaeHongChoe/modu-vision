@@ -46,7 +46,7 @@ const use: ModelUse = {
 
 function show(
   change: Partial<ModelUse>,
-  { actions = ['read', 'operate'], active = true, held = true, more = {} } = {},
+  { actions = ['read', 'operate'], active = true, held = true, more = {}, answer = {} } = {},
 ) {
   const project = {
     id: 'p',
@@ -69,6 +69,7 @@ function show(
     modelId: 'm',
     held,
     modelUse: { ...use, ...change },
+    ...answer,
   });
   return renderToStaticMarkup(
     <MemoryRouter>
@@ -198,6 +199,35 @@ describe('결과 화면의 첫 카드', () => {
     expect(viewer).not.toContain('모든 사진을 사람이');
     // 자동 합격이 보류되지 않았으면 합격 후보를 모두 사람이 확인한다고 말하지 않는다
     expect(show(change, { actions: ['read'], held: false })).not.toContain('모두 사람이');
+  });
+
+  it('다시 평가해 놓친 불량으로 보류한 모델도 서버의 `검사하지 마십시오`를 감추지 않는다', () => {
+    const change = {
+      code: 'not_usable' as const,
+      name: '검사 부적합',
+      sentence: '이 모델로 검사하지 마십시오. 불량 20장 중 11장을 놓쳤습니다.',
+      defects: 20,
+      missed: 11,
+      step: 'advanced' as const,
+    };
+    const again = { evaluationId: 'e', originalTotal: 33, evaluated: 33, defectPhotos: 20 };
+    const hold = (missed: number) => ({
+      answer: {
+        regionHold: 'inspection_region_missed',
+        regionEvaluation: { ...again, missed },
+      },
+    });
+    const html = show(change, hold(11));
+    expect(html).toContain('data-model-use="not_usable"');
+    expect(html).toContain('이 모델로 검사하지 마십시오.');
+    expect(html).toContain('불량 20장 중 11장을 놓쳤습니다.');
+    expect(html).not.toContain('폴더 검사 시작');
+    // 처음 평가의 수는 처음 평가의 이름으로만 남는다
+    expect(html).toContain('학습 당시 이름표 · 불량 9장 중 4장을 놓쳤습니다.');
+    // 판단이 다른 평가를 말하면 다시 평가한 수만 쓴다
+    const other = show(change, hold(3));
+    expect(other).not.toContain('data-model-use');
+    expect(other).toContain('불량 20장 중 3장을 놓쳤습니다.');
   });
 
   it('사진이 적으면 좋은 색으로 보이지 않는다', () => {

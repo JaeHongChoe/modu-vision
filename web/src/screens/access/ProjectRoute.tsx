@@ -494,7 +494,7 @@ function ResultView({ project }: { project: Project }) {
           )}
           {again && ready.evaluationOrientation?.status !== again.status && (
             <p className="warn" role="status">
-              <strong>{record.reevaluateFirst(again)}.</strong> {record.reevaluateWhy(again)}
+              <strong>{record.reevaluateFirst(again)}.</strong> {record.reevaluateWhy(again, true)}
             </p>
           )}
           {/* 다시 평가할 때까지 결론과 자동 합격 카드가 없다. 합격 후보를 사람이 확인한다는 말은 남긴다. */}

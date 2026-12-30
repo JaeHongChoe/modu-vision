@@ -1,7 +1,7 @@
 """What the last save found out about the photos, so that the next one asks only about the photos that changed since.
 
 A save compares the photos of the project with the input record of every model (``model_manifests.compare_inputs``). With
-100,000 photos and twelve models that is more than a million rows, and one label changes one of them. Two tables lie beside
+100,000 photos and twelve models that is more than a million rows, and one label changes one of them. Three tables lie beside
 the photos in the catalogue and are written in the same commit:
 
 - ``photo_answers``: how many photos of each record differ and in what, the photos that a later evaluation would see in
@@ -13,8 +13,10 @@ So the answers always belong to the photos of today minus ``photo_changes``, and
 were. The settings an answer rests on (names, good label, upright pictures, requests, misses) are kept with it and compared
 by their values. Where one of them is another one, where a record is new, or where too much changed, everything is compared
 anew by the same functions. Every answer carries a proof of its own text: one that was damaged on the disk is no answer, and
-everything is compared anew. Nothing here is read by a verdict: ``evaluationInputs`` and ``evidenceUnits`` stand in the
-settings as before.
+everything is compared anew. Every answer also names the commit it was given in, and ``photo_writes`` counts every write of a
+photo and every commit of answers: an answer that is older than the last commit, or beside which one write of a photo is not
+among ``photo_changes``, is no answer either (``_current``). Nothing here is read by a verdict: ``evaluationInputs`` and
+``evidenceUnits`` stand in the settings as before.
 """
 import hashlib
 import json
@@ -26,7 +28,7 @@ from pathlib import Path
 from . import evidence_units, input_index, missed_evidence, model_manifests, store
 from .duplicate_labels import UPRIGHT, picture
 
-FORM = 2           # Raised when a kept answer gets another meaning (``test_label_save_form_2026_12_29.py`` watches this).
+FORM = 3           # Raised when a kept answer gets another meaning (``test_label_save_form_2026_12_29.py`` watches this).
 CHANGED = 20_000   # Changed photos beyond which everything is compared anew.
 WRONG = 5_000      # Photos of one later evaluation that are kept by name.
 BASE = "base"
@@ -42,6 +44,15 @@ def _trigger(name, event, row, values):
         BEGIN INSERT INTO photo_changes SELECT {values} WHERE NOT EXISTS(SELECT 1 FROM photo_changes WHERE id={row}.id); END"""
 
 
+def _counter(name, event, row):
+    return f"""CREATE TRIGGER IF NOT EXISTS {name} AFTER {event} ON photos BEGIN
+        INSERT INTO photo_writes SELECT {row}.id,0 WHERE {_OPEN} AND NOT EXISTS(SELECT 1 FROM photo_writes WHERE id={row}.id);
+        UPDATE photo_writes SET n=n+1 WHERE id IN ('',{row}.id); END"""
+
+
+# Not from 0: the count of another catalogue, or one that is made again, does not meet the number of an old answer.
+_FIRST = "INSERT OR IGNORE INTO photo_writes VALUES('',abs(random() % 1000000000000))"
+
 # A trigger that is made otherwise needs another name as well: a catalogue keeps the one it has under this name.
 SCHEMA = (
     "CREATE TABLE IF NOT EXISTS photo_answers(name TEXT PRIMARY KEY, body TEXT NOT NULL)",
@@ -50,12 +61,18 @@ SCHEMA = (
     _trigger("photo_added", "INSERT", "NEW", "NEW.id,NULL,NULL"),
     _trigger("photo_removed", "DELETE", "OLD", "OLD.id,OLD.split,OLD.body"),
     _trigger("photo_changed", "UPDATE", "OLD", "OLD.id,OLD.split,OLD.body"),
+    # '' counts all writes and commits and is never lowered; a photo has its writes since the last commit of answers.
+    "CREATE TABLE IF NOT EXISTS photo_writes(id TEXT PRIMARY KEY, n INTEGER NOT NULL)",
+    _FIRST,
+    _counter("photo_added_counted", "INSERT", "NEW"),
+    _counter("photo_removed_counted", "DELETE", "OLD"),
+    _counter("photo_changed_counted", "UPDATE", "NEW"),
 )
 
 
 def ready(db):
     """The last thing of ``SCHEMA`` is there. A card reads a catalogue as it is, also one without it."""
-    return db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='photo_changed'").fetchone() is not None
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='photo_changed_counted'").fetchone() is not None
 
 
 def make(db):
@@ -65,14 +82,30 @@ def make(db):
 
 def kept(db):
     """There are answers of this version."""
-    return ready(db) and _load(db, BASE) is not None
+    return ready(db) and _current(db, BASE) is not None
 
 
 def forget(db):
     """No answer belongs to the photos any more. While there is none, the triggers write nothing down."""
     if ready(db):
         db.execute("DELETE FROM photo_answers")
-        db.execute("DELETE FROM photo_changes")
+        _next_commit(db)
+
+
+def _next_commit(db):
+    """No answer of before is current any more, also one that comes back later, and the changes are counted from here."""
+    db.execute(_FIRST)
+    db.execute("UPDATE photo_writes SET n=n+1 WHERE id=''")
+    db.execute("DELETE FROM photo_writes WHERE id<>''")
+    db.execute("DELETE FROM photo_changes")
+
+
+def _commit(db):
+    """The number of the last commit of answers: all that was counted but for the writes whose photos are in
+    ``photo_changes``. A write that is missing there gives a number that no answer has."""
+    row = db.execute("""SELECT n - (SELECT coalesce(sum(n),0) FROM photo_writes WHERE id<>'' AND id IN (SELECT id FROM photo_changes))
+                        FROM photo_writes WHERE id=''""").fetchone()
+    return row and row[0]
 
 
 PROOF = ', "proof": "'
@@ -92,6 +125,17 @@ def _load(db, name):
     except ValueError:
         return None
     return found if isinstance(found, dict) and found.get("form") == FORM else None
+
+
+def _current(db, name):
+    """A kept answer that belongs to the photos of now minus ``photo_changes``. One of an earlier commit proves its own text
+    as well (a row that was put back from a copy), so the text alone is not enough."""
+    found = _load(db, name)
+    return found if found is not None and type(found.get("commit")) is int and found["commit"] == _commit(db) else None
+
+
+def _keep(db, name, body):
+    _store(db, name, dict(body, commit=_commit(db)))
 
 
 def _store(db, name, body):
@@ -150,7 +194,7 @@ class _Answers:
         self.project, self.state, self.db, self.base = project, state, db, base or {}
         self.tallies, self.chains, self.again, self.later, self.found, self._evidence = {}, {}, {}, {}, {}, None
         self.jobs = state.get("jobs") or {}
-        self.before, self.now, self.waiting = {}, {}, {}
+        self.before, self.now, self.waiting, self.folded = {}, {}, {}, {}
         if base:
             for pid, split, body, now_split, now_body in db.execute(
                     "SELECT c.id,c.split,c.body,p.split,p.body FROM photo_changes c LEFT JOIN photos p ON p.id=c.id"):
@@ -362,31 +406,31 @@ class _Answers:
     def fold_edits(self, digests):
         names = [name for name, in self.db.execute("SELECT name FROM photo_answers WHERE name LIKE ?", (EDITS + "%",))]
         for name in names:
-            found, digest = _load(self.db, name), name[len(EDITS):]
+            found, digest = _current(self.db, name), name[len(EDITS):]
             try:
                 if found is None or digest not in digests:
                     raise ValueError
-                if self.before:
-                    _store(self.db, name, _edits_after(found, self.read(digest), self.now))
+                self.folded[name] = _edits_after(found, self.read(digest), self.now) if self.before else found
             except model_manifests.UNREAD:
                 self.db.execute("DELETE FROM photo_answers WHERE name=?", (name,))
 
     def fold_sums(self):
-        found = _load(self.db, SUMS)
-        if found is not None and self.before:
-            _store(self.db, SUMS, dict(sums=_sums_after(self.project["task"], found["sums"], self.before, self.now)))
+        found = _current(self.db, SUMS)
+        if found is not None:
+            self.folded[SUMS] = dict(sums=_sums_after(self.project["task"], found["sums"], self.before, self.now))
 
     def keep(self, waiting=None):
         """Written in the commit of the photos. ``waiting``: photos whose evidence nobody has asked about yet."""
-        _store(self.db, BASE, dict(tallies=self.tallies, chains=self.chains, again=self.again, later=self.later,
-                                   corrected=self.corrected, misses=self.misses, rests=getattr(self, "rests", None),
-                                   waiting=waiting or {}))
-        if (parts := _load(self.db, PARTS)) is not None:
-            if parts["changes"] != _changes(self.db) and _tied_otherwise(self.db):
-                self.db.execute("DELETE FROM photo_answers WHERE name=?", (PARTS,))   # written by the next save that writes parts
-            elif parts["changes"]:
-                _store(self.db, PARTS, dict(parts, changes=0))
-        self.db.execute("DELETE FROM photo_changes")
+        db, folded = self.db, dict(self.folded)
+        if (parts := _current(db, PARTS)) is not None and (parts["changes"] == _changes(db) or not _tied_otherwise(db)):
+            folded[PARTS] = dict(parts, changes=0)   # otherwise written by the next save that writes parts
+        db.execute("DELETE FROM photo_answers")
+        _next_commit(db)
+        _keep(db, BASE, dict(tallies=self.tallies, chains=self.chains, again=self.again, later=self.later,
+                             corrected=self.corrected, misses=self.misses, rests=getattr(self, "rests", None),
+                             waiting=waiting or {}))
+        for name, body in folded.items():
+            _keep(db, name, body)
 
 
 def tied(photo):
@@ -412,7 +456,7 @@ def _upright(state):
 
 def regrouped(db, state):
     """Whether the parts of the photos may be other ones than those that were written last (``parted``)."""
-    if not ready(db) or _load(db, BASE) is None or (parts := _load(db, PARTS)) is None:
+    if not ready(db) or _current(db, BASE) is None or (parts := _current(db, PARTS)) is None:
         return True
     return parts["upright"] != _upright(state) or _tied_otherwise(db)
 
@@ -420,7 +464,7 @@ def regrouped(db, state):
 def parted(db, state):
     """The parts were written for the photos as they are now in ``db``."""
     if ready(db):
-        _store(db, PARTS, dict(upright=_upright(state), changes=_changes(db)))
+        _keep(db, PARTS, dict(upright=_upright(state), changes=_changes(db)))
 
 
 def compare(project, state, db):
@@ -428,7 +472,7 @@ def compare(project, state, db):
     digests = model_manifests.compared_digests(state)
     if not ready(db):
         return model_manifests.compare_inputs(project, state, db)
-    base = _load(db, BASE)
+    base = _current(db, BASE)
     if base is None or _changes(db) > CHANGED:
         forget(db)
         base = None
@@ -457,7 +501,7 @@ def prepare(project):
     if project["task"] not in ("classification", "anomaly", "detection", "segmentation"):
         return
     with photo_pages.connection(project) as db:
-        mark, known = store.catalogue_mark(project), _load(db, BASE) is not None
+        mark, known = store.catalogue_mark(project), _current(db, BASE) is not None
         meta, _ = photo_pages.metadata(db)
         state = dict(meta, jobs=photo_pages.records(db, "jobs"))
         digests = model_manifests.compared_digests(state)
@@ -478,6 +522,7 @@ def prepare(project):
             db.execute("BEGIN IMMEDIATE")
             if mark is None or store.catalogue_mark(project) != mark:
                 return
+            forget(db)   # What lies there belongs to no commit, or to an earlier one.
             kept.keep()
             db.commit()
     few = store.read_state(project, few=True)
@@ -514,7 +559,7 @@ def joining(project, db, meta):
     if not ready(db):
         yield None
         return
-    base = _load(db, BASE)
+    base = _current(db, BASE)
     if base is None or _changes(db) > CHANGED:
         forget(db)
         base = None
@@ -618,10 +663,10 @@ def edits(project, state, digest):
     with photos.reading() as db:
         if not ready(db):
             return None
-        found, waiting = _load(db, EDITS + digest), {pid for pid, in db.execute("SELECT id FROM photo_changes")}
+        found, waiting = _current(db, EDITS + digest), {pid for pid, in db.execute("SELECT id FROM photo_changes")}
         if found is None:
             found = _edits_of_all(record, photo_pages.records(db, "photos"))
-            if _load(db, BASE) is not None and not waiting:
+            if _current(db, BASE) is not None and not waiting:
                 photos.note(EDITS + digest, found)
             waiting = ()
     ids = {*waiting, *photos.changed()}
@@ -669,8 +714,8 @@ def sums(photos):
     from . import photo_pages
     task = photos.project["task"]
     with photos.reading() as db:
-        kept = ready(db) and _load(db, BASE) is not None
-        found = _load(db, SUMS) if kept else None
+        kept = ready(db) and _current(db, BASE) is not None
+        found = _current(db, SUMS) if kept else None
         waiting = {pid: (_photo(split, body)) for pid, split, body in db.execute(
             "SELECT id,split,body FROM photo_changes")} if found else {}
         if found is None:

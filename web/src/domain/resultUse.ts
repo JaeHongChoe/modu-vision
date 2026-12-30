@@ -75,13 +75,31 @@ const STEPS: readonly string[] = [
 ];
 
 /**
+ * 지금의 검사 영역과 이름표로 다시 평가해 불량을 놓쳤고, 서버의 판단이 바로 그 평가를 말하는가.
+ * 이때의 보류는 판단과 같은 사실이다. `이 모델로 검사하지 마십시오`를 보류 때문에 감추지 않는다.
+ */
+export function judgedAgain(forecast: RoutingForecast | null | undefined): boolean {
+  const use = forecast?.modelUse;
+  const again = forecast?.regionEvaluation;
+  return (
+    forecast?.regionHold === 'inspection_region_missed' &&
+    !forecast.regionMismatch &&
+    !!use &&
+    !!again?.missed &&
+    use.missed === again.missed &&
+    use.defects === again.defectPhotos
+  );
+}
+
+/**
  * 지금 따를 수 있는 서버의 판단. 판정을 멈췄거나 검사 영역이 달라졌으면 저장한 평가의 권고를 쓰지 않는다.
  */
 export function adviceOf(
   project: Pick<Project, 'modelFilesChangedAt'>,
   forecast: RoutingForecast | null | undefined,
 ): ModelUse | null {
-  if (project.modelFilesChangedAt || forecast?.regionMismatch || forecast?.regionHold) return null;
+  if (project.modelFilesChangedAt) return null;
+  if ((forecast?.regionMismatch || forecast?.regionHold) && !judgedAgain(forecast)) return null;
   return forecast?.modelUse ?? null;
 }
 

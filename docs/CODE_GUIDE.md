@@ -62,7 +62,7 @@ Linux x86_64 한 대가 화면과 API를 함께 제공합니다. Windows PC에�
 | --- | --- | --- |
 | 프로젝트 | v2/catalog.sqlite의 meta, photos, jobs가 현재 상태입니다. v2/state.json은 이전 상태를 옮기는 출발점입니다. [photo_pages.metadata, records와 replace](../backend/api/v2/photo_pages.py) | 롤백 |
 | 사진 | v2/photos와 v2/unlabeled에 원본을 두고 카탈로그에 사진 번호, 분할과 해시를 둡니다. [저장 규칙](../backend/api/v2/store.py) | 파일 이동은 별도 [복구 기록](../backend/api/v2/moves.py) |
-| 검사 | v2/inspections 아래 각 검사의 run.sqlite에 사진별 결과와 사람의 조치를 둡니다. 실시간 검사의 arrivals, watch_frames, watch_models와 임시 보관 폴더 .spool도 검사별입니다. [검사 연결](../backend/api/v2/inspection.py) | 롤백 |
+| 검사 | v2/inspections 아래 각 검사의 run.sqlite에 사진별 결과와 사람의 조치를 둡니다. 실시간 검사의 watch_frames, watch_models와 임시 보관 폴더 .spool도 검사별입니다. 폴더에서 본 파일(arrivals)과 판정을 기다리는 사본의 목록은 같은 폴더의 intake.sqlite에 있으며 폴더를 확인하는 쪽만 추가합니다. [접수 기록](../backend/api/v2/watch_journal.py), [폴더 확인](../backend/api/v2/watch_looks.py) [검사 연결](../backend/api/v2/inspection.py) | 롤백 |
 | 결정 기록 | v2/line-decisions.sqlite에 폴더·실시간·라인 판정, 조회표와 통보 대기열을 둡니다. [원장 연결](../backend/api/v2/decision_records.py) | 롤백 |
 | 서버 폴더 | inspection-folders.sqlite는 감시할 폴더 등 입출력 등록부입니다. [registry](../backend/api/v2/inspection_folders.py) | 롤백 |
 | 출력 사본 | inspection-copies.sqlite에 서버가 복사한 경로와 파일 정보를 남깁니다. [copy_records.connection](../backend/api/v2/copy_records.py) | 롤백 |

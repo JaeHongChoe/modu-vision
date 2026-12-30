@@ -1,5 +1,6 @@
 import { dailyForecast, noGoodPass, workloadRange } from '../../domain/workloadRange';
-import { reviewLoad } from '../../domain/resultDecision';
+import { goodUnknown, reviewLoad } from '../../domain/resultDecision';
+import { judgedAgain } from '../../domain/resultUse';
 import { useId } from 'react';
 import { regionHold } from '../../messages.region';
 import { Link } from 'react-router-dom';
@@ -60,6 +61,7 @@ export function ReviewFigure({
   const f = query.isError || query.isFetching ? undefined : query.data;
   const ev = f?.evaluation;
   const { per, all, gap } = reviewLoad(f);
+  const unknown = !all && goodUnknown(f);
   const { range, only, none } = workloadRange(f);
   return (
     <>
@@ -92,7 +94,7 @@ export function ReviewFigure({
               : M.normalChanged}
           </span>
         </>
-      ) : f?.regionMismatch || f?.regionHold ? (
+      ) : (f?.regionMismatch || f?.regionHold) && !(judgedAgain(f) && ev) ? (
         <>
           <strong className="decision-num">{M.deferred}</strong>
           <span className="decision-sub">
@@ -140,6 +142,7 @@ export function ReviewFigure({
               {f?.held ? countScope.held : countScope.allowed})
             </span>
           )}
+          {unknown && <span className="decision-sub">{M.goodUnknown(ev?.split)}</span>}
           {trial && (f?.auditPercent ?? 0) > 0 && <span className="decision-sub">{M.trial}</span>}
         </>
       ) : (
@@ -232,6 +235,7 @@ export function ForecastView({
   const ev = f.evaluation;
   const daily = f.daily;
   const { all, gap } = reviewLoad(f);
+  const unknown = !all && goodUnknown(f);
   const allBySampling = all && f.auditPercent === 100;
   const { none, only, dailyRange } = workloadRange(f);
   const dailyText = dailyForecast(f, afterDesignation);
@@ -329,6 +333,7 @@ export function ForecastView({
           </p>
         )
       )}
+      {unknown && !regionNote && !none && <p className="small">{M.goodUnknown(ev?.split)}</p>}
       {!compact && <ForecastBasis forecast={f} projectId={projectId} />}
       <p className="small">{allBySampling ? M.samplingAll : f.held ? M.held : M.opened}</p>
       {ev && !compact && (
@@ -340,7 +345,10 @@ export function ForecastView({
             </dt>
             <dd>
               <span className="routing-count pass">
-                {all ? M.passCandidates(ev.passed) : M.breakdownPass(ev.passed)}
+                {/* 자동 합격이 보류된 동안 합격으로 센 사진은 자동 합격이 아니다 */}
+                {all || (f.held && ev.passed > 0)
+                  ? M.passCandidates(ev.passed)
+                  : M.breakdownPass(ev.passed)}
               </span>
               <span className="routing-count fail">
                 {all ? M.rejectCandidates(ev.rejected) : M.breakdownReject(ev.rejected)}

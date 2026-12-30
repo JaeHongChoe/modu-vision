@@ -2149,6 +2149,12 @@ def return_to_review(project, run, pid, reason, actor, found=0, *, timeout=None)
                 db.execute("delete from mes.photo_copies where run=? and pid=?", (run, pid))
                 return False
             decision_records.begin_run_write(db, root)
+            # An older reader of this inspection can hold up COMMIT. Once both
+            # writers are reserved, do not keep the project and ledger for the
+            # full background retry interval. On rollback the queue entry and
+            # the ledger's re-check stay durable for the next attempt.
+            if timeout is not None and db.execute("pragma busy_timeout").fetchone()[0] > 100:
+                db.execute("pragma busy_timeout=100")
             photo = db.execute("select decision,result from photos where id=?", (pid,)).fetchone()
             details = inspection.carry.read(db, pid)
             done = False
@@ -2426,8 +2432,11 @@ def comparing_action(project, run, pid):
     """Only defer a notice while the worker can still replace it. A failed comparison leaves the notice due."""
     key = _key(project)
     with _work:
-        return bool(_worker and _worker.is_alive() and (
-            pid in _named.get(key, {}).get(run, ()) or pid in _comparing_named.get((key, run), ())))
+        # _background keeps the running project at the head until it has attempted every name.
+        # A failed start or idle(drop=True) can leave names but no task for this project.
+        return bool(_worker and _worker.is_alive()
+                    and (pid in _named.get(key, {}).get(run, ()) or pid in _comparing_named.get((key, run), ()))
+                    and any(_key(task) == key for task, _ in _tasks))
 
 
 def _owed(root):
@@ -2535,30 +2544,100 @@ def _as_it_reads(project, root, pid):
     """One photo is written from its own history, and with it its index, its record and what rested on it."""
     from . import inspection
 
-    state = store.metadata(project)[0]
-    if root.name in (deleted := inspection.deleted_run_ids(state)):
-        return
-    token = decision_records.check_before_save.set(None)   # nobody's own request
+    with line_stops.writing(project), store.project_lock(project):
+        if root.is_symlink() or not store.run_file(root):
+            return   # deletion won the lock; never open or recreate the project
+        state = store.metadata(project)[0]
+        if root.name not in inspection.deleted_run_ids(state) and action_owed(project, root.name, pid):
+            _compare_photos(project, root, state, [pid], RETRY_SECONDS)
+
+
+def action_owed(project, run, pid):
+    folder = os.path.realpath(store.v2_dir(project) / "inspections" / run)
+    with _guard:
+        return (folder, pid) in _found
+
+
+# One larger batch took more than five seconds under the project lock. For a deletion the
+# ledger and archived count suffice. The worker still owns a file left by a refused removal.
+REMOVAL_COMPARE_LIMIT = 100
+
+
+def settle_before_removal(project, root, state):
+    """Called with the project lock. A name survives a failed worker in _found, a restart in OWED.
+    Settle the whole batch in one transaction. A busy inspection cannot delay its deletion: its
+    ledger records and the archived count then say re-check without writing the inspection."""
+    from . import inspection
+
+    here = os.path.realpath(root)
+    with _guard:
+        pids = {pid for folder, pid in _found if folder == here}
+    since = _owed(root)
+    if since is not None:
+        with _reading(root.name), inspection.preview_connection(root) as db:
+            pids.update(photo_history.unreadable(db))
+    if not pids:
+        return set()
+    if len(pids) <= REMOVAL_COMPARE_LIMIT:
+        try:
+            _compare_photos(project, root, state, sorted(pids), .05, removing=True)
+        except (sqlite3.Error, OSError, ValueError, KeyError, TypeError, ApiV2Error):
+            logging.getLogger(__name__).warning("Keeping unreadable actions as re-checks in the ledger", exc_info=True)
+        else:
+            _paid(root, since, pids)
+            return set()
+    held = set()
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("begin immediate")
+        for pid in pids:
+            key = f"{root.name}-{pid}"
+            row = db.execute("select body from mes.decisions where id=?", (key,)).fetchone()
+            item = record_recovery.readable(row[0]) if row else None
+            if item and item.get("verdict") == "재검" and record_recovery.UNMATCHED in item.get("reasons", []):
+                held.add(key)  # a previous removal was refused after settling the ledger
+            if item and item.get("verdict") in stored_values.PASS:
+                item.update(verdict="재검", humanVerdict=None, reasons=["changed_evidence", record_recovery.UNMATCHED])
+                _save(db, project, item)
+                _already_told(db, key)
+                held.add(key)
+    return held
+
+
+def _already_told(db, key):
+    """Deletion may finish a comparison whose full fallback has already reached the receiver.
+    A follow-up checks the acknowledged verdict again at transport, including any later reject."""
+    db.execute("""update mes.outbox set follow=1 where id=(select queued from mes.notice_told where id=?)
+                  and json_extract(body,'$.decisionId')=? and json_extract(body,'$.verdict')='재검'
+                  and not exists(select 1 from mes.notice_pass_due where id=?)""", (key, key, key))
+
+
+def _compare_photos(project, root, state, pids, timeout, *, removing=False):
+    from . import inspection
+
+    deleted = inspection.deleted_run_ids(state)
+    token = decision_records.check_before_save.set(None)
     try:
-        with (line_stops.writing(project), store.project_lock(project), _reading(root.name),
-              inspection.connection(root, timeout=RETRY_SECONDS) as db):
+        with _reading(root.name), inspection.connection(root, timeout=timeout) as db:
             decision_records.begin_run_write(db, root)
-            if db.execute("select 1 from main.photos where id=? and result is not null", (pid,)).fetchone() is None:
-                return
-            unlinked = {}
-            *rows, _, held = _scan(db, root.name, state, write=True, root=root, unlinked=unlinked, only=pid)
-            record_recovery.note_unlinked(db, root.name, unlinked, only=pid)
-            _hold_legacy(db, root.name, held)
-            db.execute("insert or ignore into mes.carry_runs(run) values(?)", (root.name,))
-            _index(db, root.name, pid, *rows)
-            spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
-            result = json.loads(db.execute("select result from main.photos where id=?", (pid,)).fetchone()[0])
-            decision_records.run_record(db, root, project["id"], inspection.photo_recipe(db, spec, pid), pid,
-                                        field_state=state if result.get("fieldAssignment") else None)
-            _returns(project, db, root, only=pid)
-            if _queue_unsupported(db, project, root.name, pid, (inspection.carry.read(db, pid) or {}).get("pixels"), None, deleted):
-                with _guard:
-                    _dirty.add(_key(project))
+            for pid in pids:
+                if db.execute("select 1 from main.photos where id=? and result is not null", (pid,)).fetchone() is None:
+                    continue
+                unlinked = {}
+                *rows, _, held = _scan(db, root.name, state, write=True, root=root, unlinked=unlinked, only=pid)
+                record_recovery.note_unlinked(db, root.name, unlinked, only=pid)
+                _hold_legacy(db, root.name, held)
+                db.execute("insert or ignore into mes.carry_runs(run) values(?)", (root.name,))
+                _index(db, root.name, pid, *rows)
+                spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
+                result = json.loads(db.execute("select result from main.photos where id=?", (pid,)).fetchone()[0])
+                decision_records.run_record(db, root, project["id"], inspection.photo_recipe(db, spec, pid), pid,
+                                            field_state=state if result.get("fieldAssignment") else None)
+                if removing:
+                    _already_told(db, f"{root.name}-{pid}")
+                _returns(project, db, root, only=pid)
+                if _queue_unsupported(db, project, root.name, pid, (inspection.carry.read(db, pid) or {}).get("pixels"), None, deleted):
+                    with _guard:
+                        _dirty.add(_key(project))
     finally:
         decision_records.check_before_save.reset(token)
 

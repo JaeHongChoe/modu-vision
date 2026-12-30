@@ -244,13 +244,13 @@ def _several(reviewers, monkeypatch, earlier, runs):  # noqa: F811
     with decision_records.connection(store.v2_dir(case.project)) as db:
         for age, identifier in enumerate(names):
             at = f"2026-11-{20 - age:02d}T00:00:00"
-            db.execute("update mes.trend_waiting set at=? where id=?", (at, identifier))
+            for table in ("decisions", "trend_waiting"):   # the record and its row in the index have one time
+                db.execute(f"update mes.{table} set at=? where id=?", (at, identifier))
     return case, names
 
 
 def test_the_review_list_keeps_them_in_a_group_of_their_own_the_oldest_first(reviewers, monkeypatch, earlier):  # noqa: F811
     case, names = _several(reviewers, monkeypatch, earlier, 3)
-    stand._STORED_EVALUATION_PASSES["on"] = False
     stand.stand_in(monkeypatch, stand.held_pass)
     new = stand.upload(case.api, case.base, ["new-0.png", "new-1.png", "new-2.png", "new-3.png", "new-4.png"])
     stand.terminal(case.api, new)
@@ -264,6 +264,19 @@ def test_the_review_list_keeps_them_in_a_group_of_their_own_the_oldest_first(rev
     groups = {bool(item.get("earlierPass")): item for item in today["items"] if item["kind"] == "inspection"}
     assert set(groups) == {False, True} and groups[True]["id"] == "inspection/" + names[-1]
     assert groups[True]["group"]["total"] == len(old) and today["counts"]["inspection"] == len(items)
+    assert not today.get("modelStops")
+
+
+def test_the_earlier_passes_that_the_evaluation_stops_too_are_one_line_with_their_number(reviewers, monkeypatch, earlier):  # noqa: F811
+    """A cause of the whole model has one remedy (``held_now.model_stops``): they leave the list of photos, and never without that line."""
+    case, names = _several(reviewers, monkeypatch, earlier, 3)
+    stand._STORED_EVALUATION_PASSES["on"] = False
+    for asked in ({}, dict(summary=True)):
+        answer = case.api.get(case.base + "/review", params=asked).raise_for_status().json()
+        listed = [item["id"] for item in answer["items"] if item.get("earlierPass")]
+        stops = [stop for stop in answer.get("modelStops", ()) if stop["projectId"] == case.project["id"]]
+        assert not {name for name in names if "inspection/" + name in listed}
+        assert [stop["reason"] for stop in stops] == ["pass_candidate_held"] and stops[0]["count"] >= len(names)
 
 
 def test_a_version_that_opens_counts_them_anew_by_itself(reviewers, monkeypatch, earlier):  # noqa: F811

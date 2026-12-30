@@ -19,7 +19,7 @@ from . import (
     ledger_mark, line_keys, model_binding, notice_follow, photo_pages, restored_passes, review_claims, routes, store, unread_notices, unstarted,
 )
 from .model_kind import active_model
-from . import release_answers, server_certificate, stored_values, watch, watch_progress
+from . import release_answers, server_certificate, stored_values, watch, watch_journal, watch_progress
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -577,16 +577,17 @@ def _watch_source(project, root, active, default, now, settings=None):
         return None
     if state not in ("accepted", "running", "interrupted", "failed"):
         return None
+    intake = watch_journal.snapshot(root)
     with inspection.connection(root) as db:  # read after the ledger state, as before
         db.execute("begin")
+        spec = stored_values.run_spec(db)   # first read retries between commits, then the snapshot is pinned
         number = watch.stop_number(db)
-        spec = stored_values.run_spec(db)
         options = spec.get("watch")
         error = inspection.watch_error(db)
         paused = db.execute("select paused from watch_state").fetchone()[0]
         duplicates = watch.duplicate_frames(db)
         copies = inspection.waiting_copies(db)
-        progress = watch_progress.view(db, root, settings, now=now,
+        progress = watch_progress.view(db, root, settings, intake, now=now,
                                        running=state == "running" and not error and not paused)
         activity = (db.execute("select last_photo,resumed from input_activity").fetchone()
                     if db.execute("select 1 from sqlite_master where name='input_activity'").fetchone()
@@ -990,6 +991,28 @@ def notice(project, kind, row, now):
                 message=STUCK_MESSAGE if row.get("standing") else "검사 입력이 중지되었습니다." if row.get("stopReason") else "예상한 시간 안에 새 사진이 들어오지 않았습니다.")
 
 
+BEHIND_MESSAGE = "폴더 감시의 판정이 밀렸습니다. 들어온 사진이 정한 시간 안에 판정되지 않고 있습니다."
+
+
+def behind_notices(project, current, now):
+    """({(kind, id): (since, notice)}, the watches about which nothing new is said). One notice for as long as a watch is
+    behind. It ends once the oldest photo waits for less than half of the limit: around the limit it neither begins nor ends."""
+    found, between = {}, set()
+    for row in current["watches"]:
+        told = row.get("watchProgress")
+        if not told or row["state"] != "running" or not told["oldestWaitingAt"]:
+            continue
+        key = "watch_behind", row["id"]
+        if told["behind"]:
+            found[key] = None, dict(
+                type="watch_behind", time=timestamp(now), project=project["id"], inputType="watch", inputId=row["id"],
+                modelId=row["modelId"], oldestWaitingAt=told["oldestWaitingAt"], waiting=told["unsecured"] + told["unjudged"],
+                lost=told["lost"], limitSeconds=told["behindLimitSeconds"], message=BEHIND_MESSAGE)
+        elif now - datetime.fromisoformat(told["oldestWaitingAt"]).timestamp() > told["behindLimitSeconds"] / 2:
+            between.add(key)
+    return found, between
+
+
 STORAGE_MESSAGES = {
     "designation_removed": designation.UPGRADE_REMOVAL,
     "model_files_changed": model_binding.NOTICE,
@@ -1131,9 +1154,13 @@ def queue_alerts(project, *, now=None):
     unavailable = set()
     current = status(project, now=now, unavailable=unavailable)
     # An unreadable watch says nothing about the end of its pending copies either.
-    unavailable.update({("copies_not_written", run) for kind, run in unavailable if kind == "watch"})
+    unavailable.update({(kind, run) for watched, run in unavailable if watched == "watch"
+                        for kind in ("copies_not_written", "watch_behind")})
     active = {(kind, row["id"]): (row.get("standing") or row["lastPhotoAt"], notice(project, kind, row, now))
               for kind, row in stopped_inputs(current)}
+    behind, between = behind_notices(project, current, now)
+    active.update(behind)
+    unavailable |= between
     active.update({key: (None, dict(type=kind, project=project["id"], time=timestamp(now), message=message))
                    for key, (kind, message) in _storage_notices(current).items()})
     if fallback := inspection_device.fallback():
@@ -1148,7 +1175,8 @@ def queue_alerts(project, *, now=None):
             return   # connection commits any daily alert and its delivery marker together
         if not db.in_transaction:
             db.execute("begin immediate")
-        alert_mail.queue(db, active, {(kind, row["id"]): row.get("displayName") for kind, row in stopped_inputs(current)}, unavailable)
+        alert_mail.queue(db, active, {**{(kind, row["id"]): row.get("displayName") for kind, row in stopped_inputs(current)},
+                                     **{("watch_behind", row["id"]): row.get("displayName") for row in current["watches"]}}, unavailable)
         if not listens:
             return
         prior = _stopped(db)

@@ -3,7 +3,7 @@ import { training as M } from '../messages';
 
 /**
  * 모델 비교표의 줄 순서와 표시. 학습이 회차를 고르는 규칙(backend/engine/training_rounds.py)과 같다.
- * 놓친 불량, 과검출, 사람이 확인할 사진이 적은 순서이고, 양품을 모두 불량으로 본 모델은 맨 아래에 둔다.
+ * 놓친 불량, 과검출, 모델이 확신하지 못한 사진이 적은 순서이고, 양품을 모두 불량으로 본 모델은 맨 아래에 둔다.
  */
 type Row = CandidateValidation;
 
@@ -14,6 +14,11 @@ type Row = CandidateValidation;
 const firstOf = (sorting: boolean) =>
   sorting ? (m: Row) => m.wrong ?? Infinity : (m: Row) => m.missed ?? Infinity;
 const rejects = (m: Row) => m.falseRejects ?? Infinity;
+/**
+ * 마지막 기준: 모델이 확신하지 못해 재검으로 보낸 사진. `review`에는 이 버전이 보류한 합격 후보가 들어 있어
+ * 많이 합격시키는 모델일수록 크다. 그 수로는 순서를 정하지 않는다 (R739).
+ */
+export const unsure = (m: Row) => m.modelReview ?? m.recordedReview ?? m.review;
 const by = (a: number, b: number) => (a === b ? 0 : a - b);
 
 /**
@@ -66,7 +71,7 @@ export function orderComparison<T extends Row>(
       last(a) - last(b) ||
       by(first(a), first(b)) ||
       by(rejects(a), rejects(b)) ||
-      a.review - b.review,
+      unsure(a) - unsure(b),
   );
 }
 
@@ -104,15 +109,16 @@ export function fewestMarks<T extends Row>(
   if (comparable && marks.has(top.modelId)) {
     if (others.every((m) => rejects(top) < rejects(m)))
       marks.set(top.modelId, { first: 'tied', tieBreak: 'rejects' });
-    else if (others.every((m) => top.review < m.review))
+    else if (others.every((m) => unsure(top) < unsure(m)))
       marks.set(top.modelId, { first: 'tied', tieBreak: 'review' });
   }
   return marks;
 }
 
 /**
- * 순위를 매길 수 있는 비교의 결론 한 문장: 놓친 불량(종류 분류는 오분류)이 어느 쪽이 적은지, 그리고 사람이 볼 재검이
- * 어느 쪽이 적은지. 서버가 센 장수만 옮기고 새로 계산하지 않는다. 양품을 모두 불량으로 본 모델은 낫다고 하지 않는다.
+ * 순위를 매길 수 있는 비교의 결론 한 문장: 놓친 불량(종류 분류는 오분류)이 어느 쪽이 적은지, 그리고 모델이 확신하지
+ * 못한 사진이 어느 쪽이 적은지. 서버가 센 장수만 옮기고 새로 계산하지 않는다. 양품을 모두 불량으로 본 모델은 낫다고 하지 않는다.
+ * 그 모델도 표에 있으므로, 빼고 견주었으면 어느 모델을 뺐는지 먼저 말하고 문장마다 견준 범위를 적는다.
  * 첫 기준을 재지 않은 모델이 있으면 순위를 말하지 않는다.
  */
 export function comparisonConclusion(
@@ -133,27 +139,27 @@ export function comparisonConclusion(
     return { n, model: at.length === 1 && usable.length > 1 ? name(at[0]!.modelId) : null };
   };
   const miss = least(first);
+  const left = rows.filter((m) => everyGood.has(m.modelId)).map((m) => name(m.modelId));
+  const compared = left.length ? usable.length : null;
   const parts =
     usable.length === 1
       ? [M.conclusionOnly(name(usable[0]!.modelId))]
       : [
+          ...(left.length ? [M.conclusionRange(left, usable.length)] : []),
           miss.model
-            ? M.conclusionLeast(miss.model, miss.n, defects, sorting)
+            ? M.conclusionLeast(miss.model, miss.n, defects, sorting, compared)
             : usable.every((m) => first(m) === miss.n)
-              ? M.conclusionSame(miss.n, defects, sorting)
-              : M.conclusionShared(miss.n, defects, sorting),
+              ? M.conclusionSame(miss.n, defects, sorting, compared)
+              : M.conclusionShared(miss.n, defects, sorting, compared),
         ];
   if (!sorting && usable.length > 1) {
-    const work = least((m) => m.review);
+    const work = least(unsure);
+    // 보류한 합격 후보가 따로 있으면 이 수는 사람이 확인할 사진 전체가 아니다.
+    const all = usable.every((m) => unsure(m) === m.review);
     if (work.model)
-      parts.push(
-        M.conclusionWork(
-          work.model,
-          work.n,
-          usable.map((m) => m.review),
-        ),
-      );
-    else if (usable.every((m) => m.review === work.n)) parts.push(M.conclusionSameWork(work.n));
+      parts.push(M.conclusionWork(work.model, work.n, usable.map(unsure), compared, all));
+    else if (usable.every((m) => unsure(m) === work.n))
+      parts.push(M.conclusionSameWork(work.n, compared, all));
   }
   return parts.join(' ');
 }
