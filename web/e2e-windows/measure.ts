@@ -43,13 +43,11 @@ async function settled(page: Page, content: string) {
       [...document.querySelectorAll('p[role="status"]')].some((el) =>
         /읽는 중|불러오는 중/.test(el.textContent ?? ''),
       ) ||
-      [...document.querySelectorAll('[aria-busy="true"], .state-block .loading-bar')].some(
-        (el) => {
-          if (!el.matches('.help-enlarge, .help-inline-img')) return true;
-          const box = el.getBoundingClientRect();
-          return box.bottom > 0 && box.top < innerHeight;
-        },
-      );
+      [...document.querySelectorAll('[aria-busy="true"], .state-block .loading-bar')].some((el) => {
+        if (!el.matches('.help-enlarge, .help-inline-img')) return true;
+        const box = el.getBoundingClientRect();
+        return box.bottom > 0 && box.top < innerHeight;
+      });
     if (pending()) return false;
     const root = document.documentElement;
     const nodes = document.body.querySelectorAll('*');
