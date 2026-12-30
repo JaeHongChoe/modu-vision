@@ -13,7 +13,7 @@ written down first, with the hashes of the photos, the model files and the crite
 
 ``--cause FILE``: check, capture and compare write there why they failed, and ``missing`` puts it into the report.
 
-Exit status: 0 goes on, 4 blocks the switch, anything else is a failure of the run itself.
+Exit status: 0 goes on, 4 blocks the switch, 5 means retry the upgrade (busy, no finding to approve).
 
 What is compared is the model's answer under the criterion in force: verdict, score, and reasons that come from the
 picture. Holds are set aside, because after an upgrade the watch on input change may hold every input until it has seen
@@ -54,6 +54,10 @@ KEEP_REPORTS = 20
 LISTED = 500       # rows without effect on the switch that a report keeps
 STALLED = 900      # seconds without progress after which a project's check of its records counts as hanging
 BLOCKED = 4
+BUSY = 5
+RETRY_AFTER = 5     # seconds, as in the server's Retry-After for record_file_in_use
+BUSY_LIMIT = 30    # seconds from the start of the first busy request, including time spent in requests
+BUSY_RETRIES = 5
 
 # Reasons that hold a pass because of the inputs seen so far, not because of the photo or the criterion.
 WATCH_HOLDS = {"drift_hold", "drift_no_reference", "drift_calculation_failed", "drift_collecting"}
@@ -402,12 +406,23 @@ class CheckNotDone(ValueError):
     """The new release could not bring the records of a project up to date with its rules."""
 
 
+class RecordsBusy(CheckNotDone):
+    """A temporary refusal on either release gives no evidence about a verdict."""
+
+
 def ask(client, method, project, path, **sent):
     """(reply, its body) of the release on PYTHONPATH, also for ``compare_readings``. A release may first bring the
     records of a project up to date with its own rules and answer nothing for it meanwhile. That is waited for: it is no
     answer about a photo. CheckNotDone when that check fails or stands still for ``STALLED`` seconds."""
     since, seen, failed = time.monotonic(), None, 0
+    retries, deadline = 0, None
+    busy = ("서버가 바빠 판정 기록을 확인하지 못했습니다. "
+            f"재시도 한도({BUSY_LIMIT}초 이내, {RETRY_AFTER}초 간격으로 최대 {BUSY_RETRIES}회)에 도달했습니다. "
+            "잠시 후 업그레이드를 다시 시도하십시오.")
     while True:
+        started = time.monotonic()
+        if deadline is not None and started >= deadline:
+            raise RecordsBusy(busy)
         with redirect_stdout(sys.stderr):
             reply = client.request(method, f"/api/v2/projects/{project}{path}", **sent)
         try:
@@ -415,6 +430,15 @@ def ask(client, method, project, path, **sent):
         except ValueError:
             body = {}
         code = body.get("code") if isinstance(body, dict) else None
+        if code == "record_file_in_use" and reply.status_code == 503:
+            if deadline is None:
+                deadline = started + BUSY_LIMIT
+            if retries >= BUSY_RETRIES or time.monotonic() + RETRY_AFTER >= deadline:
+                raise RecordsBusy(busy)
+            retries += 1
+            time.sleep(RETRY_AFTER)
+            continue
+        deadline = None  # a records migration has its own, progress-based limit
         if code == "upgrade_check_failed":
             failed += 1
         elif code != "upgrade_check_running":
@@ -925,6 +949,9 @@ def main():
     except Exception as exc:
         if args.cause and args.action != "missing":
             args.cause.write_text(cause_of(exc), encoding="utf-8")
+        if isinstance(exc, RecordsBusy):
+            print(exc, file=sys.stderr)
+            return BUSY
         if not isinstance(exc, (ValueError, OSError, sqlite3.Error)):
             raise
         print(f"업그레이드 전후 판정 대조 실패 · {exc}", file=sys.stderr)

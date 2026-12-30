@@ -338,7 +338,8 @@ finish() {
     exit "$status"
 }
 unverified=
-tool_note() { [[ -z ${next:-} ]] || tool upgrade_comparison.py note "$data" "$next" "$1" || true; }
+comparison_busy=
+tool_note() { [[ -z ${next:-} || -n $comparison_busy ]] || tool upgrade_comparison.py note "$data" "$next" "$1" || true; }
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
@@ -490,6 +491,7 @@ comparison() {  # goes on with 0; a run that ends without an answer is a missing
     shift
     rm -f -- "$stage/cause"
     tool upgrade_comparison.py "$@" --cause "$stage/cause" || rc=$?
+    if ((rc == 5)); then return "$rc"; fi  # busy, nothing to approve
     if ((rc != 0 && rc != 4)); then
         rc=0
         tool upgrade_comparison.py missing "$data" "$next" "$kind" --cause "$stage/cause" || rc=$?
@@ -549,6 +551,10 @@ if [[ -f $stage/before.json ]]; then
     rc=0
     rm -f -- "$stage/cause"
     compare_new || rc=$?
+    if ((rc == 5)); then
+        comparison_busy=1  # no new report: leave any earlier outcome for this release alone
+        exit "$rc"
+    fi
     if ((rc != 0 && rc != 4)); then
         rc=0
         tool upgrade_comparison.py missing "$data" "$next" comparison_failed --cause "$stage/cause" || rc=$?
