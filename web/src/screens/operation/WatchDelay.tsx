@@ -109,7 +109,10 @@ export function RunWatchProgress({
         )}
       </Lost>
       {active && (
-        <Fold summary={M.summary(progress.unsecured, progress.unjudged)} open={progress.behind || undefined}>
+        <Fold
+          summary={M.summary(progress.unsecured, progress.unjudged)}
+          open={progress.behind || undefined}
+        >
           <Figures progress={progress} />
           <p className="small muted">
             {M.limitLabel} · {limitText(progress.behindLimitSeconds)}
@@ -162,6 +165,7 @@ export function WatchLimit({ project, seconds }: { project: Project; seconds: nu
   const api = useApi();
   const qc = useQueryClient();
   const hint = useId();
+  const field = useId();
   const queryKey = ['operations-status', project.id];
   const manage = project.access?.actions.includes('manage') ?? true;
   const [draft, setDraft] = useState<string | null>(null);
@@ -191,21 +195,20 @@ export function WatchLimit({ project, seconds }: { project: Project; seconds: nu
       </p>
       {manage ? (
         <form className="inline-form" onSubmit={submit}>
-          <label className="row">
-            {M.limitInput}
-            <input
-              className="input"
-              inputMode="decimal"
-              size={6}
-              value={draft ?? String(seconds / 60)}
-              aria-describedby={hint}
-              aria-invalid={invalid || undefined}
-              onChange={(e) => {
-                setDraft(e.target.value);
-                setInvalid(false);
-              }}
-            />
-          </label>
+          <label htmlFor={field}>{M.limitInput}</label>
+          <input
+            id={field}
+            className="input"
+            inputMode="decimal"
+            size={6}
+            value={draft ?? String(seconds / 60)}
+            aria-describedby={hint}
+            aria-invalid={invalid || undefined}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setInvalid(false);
+            }}
+          />
           <Button size="sm" type="submit" disabled={save.isPending}>
             {M.limitSave}
           </Button>

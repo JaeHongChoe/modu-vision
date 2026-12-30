@@ -369,7 +369,9 @@ test('후보 시험은 모델 목록을 기다리고, 예상 시간 조회를 �
     (j) =>
       [
         j.state,
-        ...j.candidates.map((c) => [c.state, c.progress?.stage, c.progress?.epoch, c.progress?.step].join(' ')),
+        ...j.candidates.map((c) =>
+          [c.state, c.progress?.stage, c.progress?.epoch, c.progress?.step].join(' '),
+        ),
       ].join('|'),
     900_000,
   );
