@@ -133,9 +133,20 @@ class _TrainingStatusCallback:
 
     def __init__(self, writer: _StatusWriter):
         self.writer = writer
+        self.start_metrics = {}
 
     def on_training_start(self, config: dict[str, Any]) -> None:
-        self.writer.update(total_epochs=int(config.get("epochs") or 0), device=config.get("device"))
+        # These counters travel with metrics through live status, restart and the terminal receipt.
+        # The curve and the saved checkpoint always use round numbers within one start.
+        changes = {}
+        if config.get("scratchStart") == 1:
+            self.start_metrics = {"scratchPending": 1}
+            changes.update(metrics=self.start_metrics)
+        elif config.get("scratchStart") == 2:
+            self.start_metrics = {"firstRounds": self.writer._payload["current_epoch"]}
+            changes.update(current_epoch=0, current_step=0, total_steps=0, train_loss=None, val_loss=None,
+                           loss_history=[], metrics=self.start_metrics)
+        self.writer.update(total_epochs=int(config.get("epochs") or 0), device=config.get("device"), **changes)
 
     def on_step_end(self, step: int, total_steps: int, current_loss: float, epoch: int) -> None:
         self.writer.update(current_epoch=epoch + 1, current_step=step + 1, total_steps=total_steps,
@@ -145,9 +156,13 @@ class _TrainingStatusCallback:
                      lr: float, metrics: dict[str, float]) -> None:
         history = [row for row in self.writer._payload["loss_history"] if row["epoch"] != epoch + 1]
         history.append(epoch_row(epoch + 1, train_loss, val_loss, lr, metrics))
+        if self.start_metrics.get("scratchPending") and metrics.get("defects"):
+            from backend.engine.training_rounds import tells_nothing
+            if not tells_nothing(metrics):
+                self.start_metrics = {}  # a round can be kept, so no second start is possible
         self.writer.update(current_epoch=epoch + 1, total_epochs=total_epochs,
                            train_loss=train_loss, val_loss=val_loss,
-                           metrics=metrics, loss_history=history[-500:])
+                           metrics={**metrics, **self.start_metrics} if self.start_metrics else metrics, loss_history=history[-500:])
 
     def on_hardware_stats(self, stats: dict[str, Any]) -> None:
         self.writer.update(device_type=stats.get("device_type"), gpu_name=stats.get("gpu_name"))

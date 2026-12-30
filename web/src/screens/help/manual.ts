@@ -73,6 +73,7 @@ const referenceSections = new Map([
   ['../deploy.md', '서버 설치와 운영'],
   ['../deploy.md#로그인-유지-시간', '로그인 유지 시간 설정'],
   ['../deploy.md#사내-계정-로그인-openid-connect', '사내 계정 로그인 설정'],
+  ['../deploy.md#기존-tls-역방향-프록시', '역방향 프록시와 접속 주소'],
   ['../deploy.md#5-서버-폴더-검사-및-도우미', '서버 폴더와 출력 사본 및 도우미'],
   ['../deploy.md#검사-판정-장치gpu', '검사 판정 장치 선택'],
   ['../deploy.md#4-공유-gpu-관리', '공유 GPU 관리'],
@@ -142,30 +143,33 @@ const SCREENS: [RegExp, ManualSlug | '', string][] = [
   [/^\/p\/[^/]+\/train/, 'quality', '4-학습'],
   [/^\/p\/[^/]+\/result/, 'quality', '5-결과를-읽고-개선'],
   [/^\/p\/[^/]+\/operate\/inspect\/watch\/?$/, 'administrator', '검사-시작'],
-  [/^\/p\/[^/]+\/operate\/inspect\/.+/, 'inspector', '2-한-장씩-확인'],
+  [/^\/p\/[^/]+\/operate\/inspect\/.+/, 'inspector', '한-장씩-확인'],
   [/^\/p\/[^/]+\/operate\/inspect/, 'administrator', '3-폴더-검사와-실시간-검사'],
   [/^\/p\/[^/]+\/operate\/model\/acceleration/, 'administrator', '검사-실행-가속'],
   [/^\/p\/[^/]+\/operate\/model\/calibration/, 'auto-pass', '6-첫날-기준-맞춤과-자동-불합격-중지'],
+  [/^\/p\/[^/]+\/operate\/model\/evaluation/, 'evaluation-sheet', ''],
   [/^\/p\/[^/]+\/operate\/model\/field/, 'administrator', '현장에서-배운-것'],
   [/^\/p\/[^/]+\/operate\/model\/package/, 'administrator', '모델-패키지'],
   [/^\/p\/[^/]+\/operate\/model/, 'administrator', '운영-모델-지정'],
   [/^\/p\/[^/]+\/operate\/records/, 'administrator', '5-결정-기록과-웹훅'],
   [/^\/p\/[^/]+\/operate\/trends/, 'administrator', '운영-추이'],
   [/^\/p\/[^/]+\/operate\/drift/, 'administrator', '변화-감지'],
+  [/^\/p\/[^/]+\/operate\/line-response/, 'line-response', ''],
   [/^\/p\/[^/]+\/operate/, 'administrator', '운영-영역'],
   [/^\/p\/[^/]+\/settings\/region/, 'quality', '검사-영역'],
   [/^\/p\/[^/]+\/settings/, 'administrator', '프로젝트-접근'],
   [/^\/p\/[^/]+\/label-quality/, 'labelling-guide', '1-불량-정의서에-적을-항목'],
   [/^\/admin\/users/, 'administrator', '계정'],
   [/^\/admin\/folders/, 'administrator', '2-서버-폴더-등록'],
-  [/^\/admin\/line-keys/, 'administrator', '4-라인-api-키와-장비-연결'],
+  [/^\/admin\/line-keys/, 'administrator', '4-라인-키와-장비-연결'],
   [/^\/admin\/decisions/, 'administrator', '5-결정-기록과-웹훅'],
   [/^\/admin\/storage/, 'administrator', '7-저장-공간과-보관'],
+  [/^\/admin\/upgrade/, 'administrator', '업그레이드-준비'],
   [/^\/admin\/gpus/, 'administrator', 'gpu'],
   [/^\/admin\/pretrained/, 'administrator', '사전-학습-파일-등록'],
   [/^\/admin\/assistant/, 'administrator', '9-도우미-공급자'],
   [/^\/admin/, 'administrator', '6-관리-요약'],
-  [/^\/account/, 'quick-start', '1-로그인'],
+  [/^\/account/, 'quick-start', '로그인'],
   [/^\/$/, 'quick-start', ''],
 ];
 
@@ -197,7 +201,7 @@ function projectHelp(
   if (claimed?.kind === 'second' && page === 'data')
     return claimed.source === 'photo'
       ? { slug: 'labelling-guide', anchor: '4-두-사람의-일치' }
-      : { slug: 'inspector', anchor: '2-한-장씩-확인' };
+      : { slug: 'inspector', anchor: '한-장씩-확인' };
 
   // 이전 버전의 주소도 이동 후에 보이는 화면의 역할과 설명을 따른다.
   if (page.startsWith('result/') && !(view.task === 'enhancement' && page === 'result/package')) {
@@ -275,6 +279,8 @@ export function helpFor(pathname: string, state?: unknown, view: HelpContext = {
       if (view.hash === '#backup-title') return { slug: 'administrator', anchor: CARDS.backup[1] };
       if (view.hash === '#originals-title')
         return { slug: 'administrator', anchor: CARDS.originals[1] };
+      if (view.hash === '#copy-retention-title')
+        return { slug: 'administrator', anchor: CARDS.copyRetention[1] };
       if (view.hash === '#retention-title')
         return { slug: 'administrator', anchor: CARDS.retention[1] };
     }
@@ -300,13 +306,15 @@ export const screenTable = SCREENS;
  * 카드에 data-help로 붙이면 그 카드에 초점이 있거나 포인터가 올라가 있을 때 F1이 그 절을 연다.
  */
 export const CARDS = {
-  criterion: ['auto-pass', '저장-평가-기준과-예외-변경', '저장 평가 기준과 예외 변경'],
+  criterion: ['auto-pass', '저장-평가-기준-변경', '저장 평가 기준 변경'],
   backup: ['administrator', '백업과-다른-경로서버로-복구', '백업과 복구'],
   originals: ['administrator', '사진-원본과-재색인', '사진 원본과 재색인'],
   retention: ['administrator', '모델-자동-정리', '모델 자동 정리'],
-  lineKeys: ['administrator', '4-라인-api-키와-장비-연결', '라인 API 키와 장비 연결'],
-  webhook: ['administrator', '결정-통보', '결정 통보'],
-  mail: ['administrator', '메일-알림', '메일 알림'],
+  linePhotos: ['administrator', '라인-사진-보관', '라인 사진 보관'],
+  copyRetention: ['administrator', '검사-출력-사본-보관-기한', '검사 출력 사본 보관 기한'],
+  lineKeys: ['administrator', '4-라인-키와-장비-연결', '라인 키와 장비 연결'],
+  webhook: ['administrator', '통보웹훅', '통보(웹훅)'],
+  mail: ['administrator', '통보메일', '통보(메일)'],
 } as const satisfies Record<string, readonly [ManualSlug, string, string]>;
 export type CardHelpKey = keyof typeof CARDS;
 
