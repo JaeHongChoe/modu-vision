@@ -4,15 +4,16 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { release } from '../messages.release';
-import { ReentryDetails } from '../screens/result/PassEvidence';
+import { EVIDENCE_ANCHOR, PassEvidencePanel } from '../screens/result/PassEvidence';
 import { PassProgressDetails, PassProgressLine } from '../screens/result/PassProgress';
 import { ForecastView } from '../screens/result/RoutingForecast';
-import type { Api, SampleInfo } from './index';
+import type { Api, Project, SampleInfo } from './index';
 import { ApiProvider } from './context';
 import { fakeEvidence, HELD_GATE } from './fake/evidence';
 import { fakeRoutingForecast } from './fake/routingForecast';
 import { keys } from './hooks';
 import { passEvidenceFromOperating } from './passEvidence';
+import { routingForecastKey } from './routingForecast';
 import { ReleaseProvider, releaseOf, useRelease } from './release';
 
 const Probe = () => <i>{JSON.stringify(useRelease())}</i>;
@@ -20,6 +21,7 @@ const closed = '{"line":false,"automaticPass":false}';
 
 /** 조건, 남은 수, 여는 데 걸리는 시간을 모두 담은 자료. 잠긴 화면은 서버가 이것을 보내더라도 말하지 않는다. */
 const evidence = passEvidenceFromOperating({
+  modelId: 'm',
   status: 'held',
   reason: 'redesignation_confirmation_required',
   missRateTarget: 0.05,
@@ -44,9 +46,19 @@ const forecast = {
     pace: { status: 'not_enough' as const, parts: 0, windowDays: 0, remaining: 97 },
   },
 };
+const project = {
+  id: 'p',
+  name: '점검',
+  task: 'goodbad',
+  classificationMode: 'inspection',
+  activeModelId: 'm',
+  latestModelId: 'm',
+} as Project;
+/** 결과 확인의 자동 합격 카드를 펼친 모습. 다시 지정한 뒤의 새 부품과 예상량은 이 카드 안에서만 보인다. */
+const card = <PassEvidencePanel project={project} evidence={evidence} />;
 const pages = (
   <>
-    <ReentryDetails evidence={evidence} />
+    {card}
     <PassProgressLine forecast={forecast} />
     <PassProgressDetails forecast={forecast} />
     <ForecastView forecast={forecast} variant="full" titleId="t" />
@@ -55,6 +67,7 @@ const pages = (
 
 function draw(state: 'reading' | 'failed' | { release?: unknown }, node: ReactNode) {
   const cache = new QueryClient();
+  cache.setQueryData(routingForecastKey('p', 'm'), forecast);
   if (typeof state === 'object') cache.setQueryData(keys.sample, state as unknown as SampleInfo);
   if (state === 'failed')
     cache
@@ -64,7 +77,7 @@ function draw(state: 'reading' | 'failed' | { release?: unknown }, node: ReactNo
   return renderToStaticMarkup(
     <ApiProvider api={{ capabilities: {} } as unknown as Api}>
       <QueryClientProvider client={cache}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[`/p/p/result#${EVIDENCE_ANCHOR}`]}>
           <ReleaseProvider>{node}</ReleaseProvider>
         </MemoryRouter>
       </QueryClientProvider>
@@ -90,6 +103,10 @@ describe('이번 버전이 제공하는 것을 묻는 한 곳', () => {
     expect(draw(state, <Probe />)).toBe(`<i>${closed.replaceAll('"', '&quot;')}</i>`);
     const html = draw(state, pages);
     expect(html).toContain(release.automaticPass);
+    // 카드는 새 부품의 수를 보이면서 이번 버전의 문장을 꼭 한 번 말한다 (R683, R685, R686).
+    const shown = draw(state, card);
+    expect(shown).toContain('다시 지정한 뒤의 새 부품');
+    expect(shown.split(release.automaticPass)).toHaveLength(2);
     expect(html).not.toMatch(
       /더 확인하고|남은 조건|예상 시점|허용 후|이후 버전|열립니다|96개|97개/,
     );

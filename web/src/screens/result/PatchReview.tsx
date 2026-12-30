@@ -15,6 +15,7 @@ import { app, patch as M, result as R, verdictWord } from '../../messages';
 import { usePageTitle } from '../../usePageTitle';
 import { ApplyBar, ModelRecords } from './ApplyBar';
 import { DecisionStrip } from './DecisionStrip';
+import { ReviewEstimate } from './RoutingForecast';
 import { PatchPhotos, PatchThumbnail } from './PatchPhotos';
 
 const PAGE = 24;
@@ -54,6 +55,7 @@ export function PatchReview({ project, facts }: { project: Project; facts: Patch
         actions={<ApplyBar projectId={project.id} missed={facts.evaluationFacts?.missed} />}
       />
       <PatchSummary facts={facts} />
+      <ReviewEstimate project={project} />
       <div className="s4-grid">
         <div className="stack">
           <PatchTable facts={facts} />

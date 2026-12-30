@@ -5,13 +5,13 @@ import { regionHold } from '../../messages.region';
 import { Link } from 'react-router-dom';
 import { useRoutingForecast, type RoutingForecast } from '../../api/routingForecast';
 import { useRelease } from '../../api/release';
-import { PassNote } from '../../components/ReleaseNote';
+import type { Project } from '../../api/types';
 import { release } from '../../messages.release';
 import { result2 } from '../../messages.result2';
 import { common } from '../../messages';
 import { record } from '../../messages.record';
 import { classReview, routing as M } from '../../messages.routing';
-import { evidence as E, holdAdvice, routingHold } from '../../messages.evidence';
+import { evidence as E, offeredAdvice, routingHold } from '../../messages.evidence';
 import '../../styles/routing.css';
 import { ForecastBasis } from '../operation/ForecastBasis';
 import { calibration as C } from '../../messages.calibration';
@@ -146,6 +146,17 @@ export function ReviewFigure({
         <span className="decision-sub">{fallback || D.reviewNone}</span>
       )}
     </>
+  );
+}
+
+/** 결과의 접은 상세 수치 안에 두는 재검 예상량. 합격과 불합격을 가르는 모든 유형의 결과가 함께 쓴다. */
+export function ReviewEstimate({ project }: { project: Project }) {
+  const query = useRoutingForecast(project.id, project.activeModelId ?? project.latestModelId);
+  const trial = !project.activeModelId;
+  return (
+    <div className="review-figure" data-figure="review" data-trial={trial}>
+      <ReviewFigure query={query} trial={trial} />
+    </div>
   );
 }
 
@@ -355,7 +366,7 @@ export function ForecastView({
           <strong>{holdNotice}</strong>
           {/* 결과 확인에서는 근거 보기가 이 문장을 말한다 */}
           {compact && f.holdReason && neverOpens(f.holdReason) && (
-            <> {holdAdvice(f.holdReason, f.remedy)}</>
+            <> {offeredAdvice(automaticPass, f.holdReason, f.remedy)}</>
           )}
         </p>
       )}
@@ -454,8 +465,6 @@ export function ForecastView({
             <p className="small muted">{M.never}</p>
           </div>
         )}
-      {/* 지정 창은 `지정 후 자동 합격`에서 이 문장을 말한다 */}
-      {!compact && <PassNote />}
     </section>
   );
 }

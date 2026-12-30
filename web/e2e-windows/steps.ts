@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -36,6 +36,7 @@ export async function ask(page: Page, path: string, method = 'GET', body?: objec
       const csrf = document.cookie.split('; ').find((part) => part.startsWith('__Host-mv-csrf='));
       const response = await fetch('/api/v2' + path, {
         method,
+        signal: AbortSignal.timeout(15_000),
         headers: {
           ...(csrf ? { 'X-CSRF-Token': csrf.split('=')[1]! } : {}),
           ...(body ? { 'Content-Type': 'application/json' } : {}),
@@ -91,7 +92,7 @@ export function csvRows(text: string): Record<string, string>[] {
   return lines.map((row) => Object.fromEntries(heads!.map((head, i) => [head, row[i] ?? ''])));
 }
 
-/** 접힌 결과 저장·보관·보고서를 펼친다 */
+/** 화면 측정에서 검사 기준과 복사·보관 내용도 함께 잰다. */
 export async function openRunFolds(page: Page) {
   await page.locator('details.run-fold').first().waitFor({ state: 'attached' });
   await page.evaluate(() =>
@@ -103,22 +104,29 @@ export async function openRunFolds(page: Page) {
 
 /** 브라우저가 주소 표시줄에 보이는 연결 상태(secure, insecure 등)와 인증서 오류 */
 export async function connection(page: Page) {
-  const session = await page.context().newCDPSession(page);
-  const state = new Promise<{ securityState: string; certificateError: string | undefined }>(
-    (resolve) =>
-      session.on('Security.visibleSecurityStateChanged', ({ visibleSecurityState: seen }) => {
-        if (seen.securityState === 'neutral') return;
-        resolve({
-          securityState: seen.securityState,
-          certificateError: seen.certificateSecurityState?.certificateNetworkError,
+  return test.step(
+    '브라우저가 표시한 연결 상태 확인',
+    async () => {
+      const session = await page.context().newCDPSession(page);
+      try {
+        let state: { securityState: string; certificateError: string | undefined } | undefined;
+        session.on('Security.visibleSecurityStateChanged', ({ visibleSecurityState: seen }) => {
+          if (seen.securityState === 'neutral') return;
+          state = {
+            securityState: seen.securityState,
+            certificateError: seen.certificateSecurityState?.certificateNetworkError,
+          };
         });
-      }),
+        await session.send('Security.enable');
+        await page.reload();
+        await expect.poll(() => state).toBeDefined();
+        return state!;
+      } finally {
+        await session.detach();
+      }
+    },
+    { timeout: 45_000 },
   );
-  await session.send('Security.enable');
-  await page.reload();
-  const seen = await state;
-  await session.detach();
-  return seen;
 }
 
 /** 화면을 다시 열 때 서버에서 다시 받는 프로그램 파일의 크기 (저장해 둔 것을 쓰면 0) */

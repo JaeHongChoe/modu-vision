@@ -17,7 +17,7 @@ import {
 } from './nextStep';
 import { passHold } from '../api/homeHooks';
 import { anomaly, inspection } from '../messages';
-import { evidence as E, holdAdvice } from '../messages.evidence';
+import { evidence as E, holdAdvice, offeredAdvice } from '../messages.evidence';
 import { applyBar } from '../messages.review';
 import { weak } from '../messages.weak';
 
@@ -149,6 +149,13 @@ it('합격 기준을 정하지 못하는 모델의 답은 하나이고, 파일�
     expect(holdAdvice(r)).toBe(E.opens.none);
     expect(holdAdvice(r, null)).not.toContain('파일');
   }
+  // 자동 합격을 열지 않는 버전에서는 그 길을 권하지 않고, 그래도 남는 일만 말한다 (R671)
+  for (const r of ['trained_from_nothing', 'model_without_pass_cutoff', 'more_than_two_labels']) {
+    expect(offeredAdvice(false, r, 'fast_classifier')).toBeNull();
+    expect(offeredAdvice(true, r)).toBe(E.opens.none);
+  }
+  expect(offeredAdvice(false, 'overdue_audit')).toBe(holdAdvice('overdue_audit'));
+  expect(offeredAdvice(false, null)).toBeNull();
   expect(holdAdvice('miss_bound_exceeded')).toBe(E.reason.miss_bound_exceeded);
   expect(holdAdvice('something_new')).toBe(E.reason.other);
   const operating = {

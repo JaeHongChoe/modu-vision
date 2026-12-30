@@ -9,9 +9,10 @@ import {
 import { useRoutingForecast } from '../../api/routingForecast';
 import { Button } from '../../components/Button';
 import { FormError } from '../../components/FormError';
-import { adviceOf } from '../../domain/resultUse';
+import { adviceOf, asksReevaluation } from '../../domain/resultUse';
 import { record as M } from '../../messages.record';
 import { stageText } from './ModelRecord';
+import { useNamedModel } from './useResultModel';
 
 /**
  * 방향 정보가 있는 사진을 검사와 다르게 읽은 모델의 안내 하나.
@@ -30,15 +31,24 @@ export function EvaluationOrientationNotice({
   readOnly?: boolean;
 }) {
   const { status } = facts;
+  const pinned = useNamedModel();
+  const project = useProject(projectId).data;
+  const forecast = useRoutingForecast(projectId, pinned || readOnly ? null : modelId).data;
+  const first = !pinned && !!project && asksReevaluation(project, forecast);
   const again = status !== 'unaffected' && !facts.checking;
   return (
     <div className="warn result-notice" role="status" data-testid="evaluation-orientation">
-      {status !== 'unaffected' && <p>{M.orientation({ ...facts, status })}</p>}
+      {status !== 'unaffected' && (
+        <p>
+          {M.orientation({ ...facts, status })}
+          {readOnly && status === 'inputs' && ` ${M.reevaluationBy(facts.canReevaluate)}`}
+        </p>
+      )}
       {facts.training && !(facts.checking && facts.training.checking) && (
         <p>{M.orientationTraining(facts.training)}</p>
       )}
       {again && !readOnly && facts.canReevaluate && (
-        <Reevaluate projectId={projectId} modelId={modelId} />
+        <Reevaluate projectId={projectId} modelId={modelId} filled={first} big />
       )}
     </div>
   );
@@ -78,15 +88,17 @@ export function EvaluationFilesNotice({
   );
 }
 
-/** filled: 서버가 다시 평가를 권한 카드의 채운 단추 */
+/** filled: 이 화면에서 다음에 할 일이 다시 평가일 때. big: 채우기 전에도 같은 크기로 두어 아래가 밀리지 않는다 */
 export function Reevaluate({
   projectId,
   modelId,
   filled = false,
+  big = filled,
 }: {
   projectId: string;
   modelId: string | null;
   filled?: boolean;
+  big?: boolean;
 }) {
   const api = useApi();
   const run = useReevaluate(projectId, modelId);
@@ -95,7 +107,7 @@ export function Reevaluate({
     <>
       <div className="acts">
         <Button
-          size={filled ? 'big' : 'sm'}
+          size={big ? 'big' : 'sm'}
           variant={filled ? 'primary' : 'default'}
           disabled={run.isPending}
           aria-busy={run.isPending}

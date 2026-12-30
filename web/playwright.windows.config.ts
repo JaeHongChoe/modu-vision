@@ -51,8 +51,14 @@ export default defineConfig({
   // 팀 시험이 요청을 가로채는 동안 Linux와 같은 공통 준비를 쓴다.
   tsconfig: './tsconfig.browser-specs.json',
   timeout: 300_000,
+  expect: { timeout: 15_000 },
   workers: 1,
-  use: { baseURL: process.env.MV_TEAM_URL, locale: 'ko-KR' },
+  use: {
+    baseURL: process.env.MV_TEAM_URL,
+    locale: 'ko-KR',
+    actionTimeout: 20_000,
+    navigationTimeout: 30_000,
+  },
   projects: [
     ...BROWSERS.flatMap(([name, channel]): PlaywrightTestProject[] => [
       {

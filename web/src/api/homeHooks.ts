@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, useCapabilities } from './context';
 import { keys } from './hooks';
+import { useRelease } from './release';
 import { isOpenRun, type InspectionRun } from './inspection';
 import type { HomeOverview, HomeProject } from './gpu';
 import type { TrainingDeviceState } from './generated';
@@ -34,9 +35,9 @@ export interface ReviewEntry {
 /** 서버 요약의 다음 할 일 (이어하기 줄의 문장과 여는 곳) */
 export type NextAction = HomeProject['nextAction'];
 
-function heldReason(item: HomeProject) {
+function heldReason(item: HomeProject, automaticPass: boolean) {
   if (item.automaticPassHeld && item.access?.actions.includes('manage') && item.trainingHold)
-    return fieldLimit(item.trainingHold);
+    return fieldLimit(item.trainingHold, automaticPass);
   const rule = item.passCriterion;
   if (!item.automaticPassHeld || !item.access?.actions.includes('manage') || rule?.rule !== 'held')
     return null;
@@ -223,6 +224,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const api = useApi();
   const caps = useCapabilities();
   const site = api.site;
+  const { automaticPass } = useRelease();
   const summary = useHomeSummary();
   const current = summary.isFetchedAfterMount && summary.isSuccess ? summary.data : undefined;
   useProjectChanges(current, summary.dataUpdatedAt);
@@ -285,7 +287,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
           ? overview.passCriterion[item.passCriterion.rule]
           : null,
         item.passReason ? `사유 ${item.passReason}` : null,
-        heldReason(item),
+        heldReason(item, automaticPass),
       ]
         .filter(Boolean)
         .join(' · ');

@@ -399,10 +399,15 @@ export const evidence = {
       `${project}에는 저장된 시작 설정과 불량 검증 기록이 없어 자동 합격을 보류합니다.`,
     unverifiedOpened: (project: string) =>
       `${project}에서 담당자 설정에 따라 통계적 검증 없이 자동 합격을 허용합니다.`,
-    goodOnlyFirstMiss: (project: string, source?: string) =>
-      `${project}: 양품만으로 시작한 뒤 처음으로 ${foundIn(source)}놓친 불량이 확인되어 자동 합격을 닫았습니다.`,
-    closedByMiss: (project: string, source?: string) =>
-      `${project}: ${foundIn(source)}놓친 불량이 확인되어 자동 합격을 다시 닫았습니다.`,
+    // 자동 합격을 열지 않는 버전은 닫지도 않는다: 놓친 불량이 확인된 사실만 말한다.
+    goodOnlyFirstMiss: (project: string, source: string | undefined, automaticPass: boolean) =>
+      automaticPass
+        ? `${project}: 양품만으로 시작한 뒤 처음으로 ${foundIn(source)}놓친 불량이 확인되어 자동 합격을 닫았습니다.`
+        : `${project}: ${foundIn(source)}놓친 불량이 확인되었습니다.`,
+    closedByMiss: (project: string, source: string | undefined, automaticPass: boolean) =>
+      automaticPass
+        ? `${project}: ${foundIn(source)}놓친 불량이 확인되어 자동 합격을 다시 닫았습니다.`
+        : `${project}: ${foundIn(source)}놓친 불량이 확인되었습니다.`,
     closed: (project: string) =>
       `${project}: 현장 확인 결과로 근거가 목표를 넘어 자동 합격을 닫았습니다.`,
     missStillOpen: (project: string, source?: string) =>
@@ -559,28 +564,93 @@ export const holdAdvice = (reason: string, remedy?: CutoffRemedy): string =>
       ? evidence.reason[reason]!
       : evidence.reason.other!;
 
+/** 자동 합격을 열지 않는 버전에서도 남는 할 일. 여는 조건을 채우려는 단추는 두지 않는다. */
+const WORK = new Set([
+  'unmeasured_pass_miss',
+  'confirmed_pass_miss',
+  'overdue_audit',
+  'label_added_after_training',
+  'normal_label_changed',
+  'scratch_initialization',
+  'insufficient_localization',
+  'independent_defect_missed',
+  'calibration_defect_missed',
+]);
+
+/** 이 버전에서 할 수 있는 일인가. 자동 합격을 열지 않으면 그 길을 여는 일은 어느 화면도 권하지 않는다. */
+export const offered = (automaticPass: boolean, reason: string | null | undefined): boolean =>
+  automaticPass || WORK.has(reason ?? '');
+
+/** 화면에 보일 안내. 이 버전에서 할 수 없는 일이면 null이다. 화면은 holdAdvice가 아니라 이 답을 쓴다. */
+export const offeredAdvice = (
+  automaticPass: boolean,
+  reason: string | null | undefined,
+  remedy?: CutoffRemedy,
+): string | null => (reason && offered(automaticPass, reason) ? holdAdvice(reason, remedy) : null);
+
+/** 저장한 평가의 수에서 나온 보류. 그 평가를 다시 해야 하는 동안에는 말하지 않는다. 검사 영역의 상태는 영역 안내가 말한다. */
+const FROM_EVALUATION = new Set([
+  'miss_bound_exceeded',
+  'independent_defect_missed',
+  'calibration_defect_missed',
+  'no_independent_defect_check',
+  'stored_evaluation_required',
+  'insufficient_localization',
+  'inspection_region_changed',
+  'inspection_region_incomplete',
+  'inspection_region_missed',
+  'inspection_region_normal_changed',
+]);
+
+/** 평가를 다시 할 때까지도 사실인 보류 사유: 가린 곳, 현장에서 확인한 놓침, 기한을 넘긴 표본 등. 같은 사유는 한 번만 준다. */
+export const standingHolds = (reasons: readonly (string | null | undefined)[]): string[] =>
+  [...new Set(reasons)].flatMap((reason) =>
+    reason && !FROM_EVALUATION.has(reason) && Object.hasOwn(evidence.summary.held, reason)
+      ? [evidence.summary.held[reason]!]
+      : [],
+  );
+
 /** 웹 표시용 시각 (초 단위 기록) */
 export const evidenceTime = (at: number): string =>
   (at > 0 ? formatUnix(at) : null) ?? '기록 시각 미상';
 
-/** 현장 확인을 더 해도 운영 모델의 합격 기준을 정할 수 없는 경우. */
-export function fieldLimit(reason: string | null | undefined) {
+/** 합격 기준이 없는 까닭. 모델의 종류와 학습 방법에 관계없이 참인 사실만 말한다. */
+const NO_LINE = {
+  // 기준을 기록하기 전의 모델, 기준을 정하지 않는 모델, 사진 보정을 앞에 둔 모델이 모두 이 사유로 온다.
+  no_field_gate: '이 운영 모델에는 자동 합격에 쓸 합격 기준이 없습니다.',
+  no_training_pass_cutoff: '학습할 때 합격 기준을 정하지 못한 모델입니다.',
+  trained_from_nothing: '사전 학습 파일 없이 만든 모델이라 합격 기준이 없습니다.',
+  model_without_pass_cutoff: '합격 기준을 정하지 않는 종류의 모델입니다.',
+  more_than_two_labels: '이전 버전에서 이름표 3개 이상으로 학습한 모델에는 합격 기준이 없습니다.',
+} as const;
+
+/**
+ * 현장 확인을 더 해도 운영 모델의 합격 기준을 정할 수 없는 경우. 운영 현황, 모델 목록, 첫 화면이 함께 쓴다.
+ * 기준을 정하는 길은 자동 합격을 여는 버전에서만 잇는다 (offeredAdvice와 같은 규칙, R671).
+ */
+export function fieldLimit(
+  reason: string | null | undefined,
+  automaticPass: boolean,
+  remedy?: CutoffRemedy,
+): string | null {
   switch (reason) {
     case 'normal_label_required':
       return labelRequired;
     case 'normal_label_changed':
       return '이 운영 모델은 현재 양품 이름표를 양품으로 배우지 못했습니다. 모든 사진을 사람이 확인합니다. 양품 이름표를 확인한 뒤 다시 학습하십시오.';
-    case 'no_field_gate':
-      return '이 운영 모델에는 학습할 때 정한 합격 기준이 없습니다. 기준을 정하려면 현재 양품 이름표로 다시 학습하십시오.';
-    case 'no_training_pass_cutoff':
-      return '학습할 때 합격 기준을 정하지 못한 모델입니다. 학습 사진의 이름표를 확인한 뒤 다시 학습하십시오.';
-    case 'trained_from_nothing':
-    case 'model_without_pass_cutoff':
-      return '이 운영 모델에는 합격 기준이 없습니다. 합격 기준은 ‘빠른 분류’로 학습한 모델에만 정합니다.';
     case 'label_added_after_training':
       return '학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다. 새 불량 사진을 포함해 다시 학습하십시오.';
+    case 'no_training_pass_cutoff':
+      return automaticPass
+        ? `${NO_LINE[reason]} 학습 사진의 이름표를 확인한 뒤 다시 학습하십시오.`
+        : NO_LINE[reason];
+    case 'no_field_gate':
+    case 'trained_from_nothing':
+    case 'model_without_pass_cutoff':
     case 'more_than_two_labels':
-      return '이전 버전에서 이름표 3개 이상으로 학습한 모델에는 합격 기준이 없습니다. 기준을 정하려면 ‘빠른 분류’로 다시 학습하십시오.';
+      return automaticPass
+        ? `${NO_LINE[reason]} ${evidence.opens[remedy ?? 'none']}`
+        : NO_LINE[reason];
     default:
       return null;
   }

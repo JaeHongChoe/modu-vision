@@ -31,14 +31,23 @@ REFUSED = {   # the list of the hosted run 52613434574
 
 @pytest.fixture
 def compared(tmp_path, monkeypatch, capsys):
+    return comparison(ANSWERS["before"], tmp_path, monkeypatch, capsys)
+
+
+def sent(body):
+    return body.encode() if isinstance(body, str) else json.dumps(body).encode()
+
+
+def comparison(published, tmp_path, monkeypatch, capsys):
     """``read(step, answers)``: the lines that refuse something when the server of that step gives these answers."""
-    paths = list(ANSWERS["before"])
+    paths = list(published)
     before = tmp_path / "before"
     before.mkdir()
+    (tmp_path / "base").write_text(PROJECT, encoding="utf-8")
     for name, value in dict(urls=["/api/v2" + path for path in paths], events=[], sorted={}).items():
         (before / name).write_text(json.dumps(value), encoding="utf-8")
     for i, path in enumerate(paths):
-        (before / str(i)).write_text(json.dumps(ANSWERS["before"][path]), encoding="utf-8")
+        (before / str(i)).write_bytes(sent(published[path]))
         (before / f"{i}.status").write_text("200", encoding="utf-8")
 
     def read(step, answers, line=False):
@@ -47,7 +56,7 @@ def compared(tmp_path, monkeypatch, capsys):
 
         def http(url, timeout):
             body = get(url.removeprefix("/api/v2"))
-            return SimpleNamespace(status_code=200, content=json.dumps(body).encode(), json=lambda: body)
+            return SimpleNamespace(status_code=200, content=sent(body), json=lambda: body)
         for name, value in dict(root=tmp_path, step=step, get=get, verify_passes=lambda copies: None, expected_copies=dict,
                                 api=SimpleNamespace(origin="", http=SimpleNamespace(get=http))).items():
             monkeypatch.setattr(customer_api, name, value, raising=False)
@@ -112,28 +121,30 @@ def test_lost_line_keys_are_refused_where_the_line_is_offered(compared):
 
 
 def test_a_restore_that_says_something_else_than_the_update_is_refused(compared):
-    """Both answers follow the rules, so only their comparison shows it: one defect fewer called good, one more uncertain."""
+    """One defect fewer called good, one more uncertain: the sums still agree."""
     assert compared("compare", ANSWERS["compare"]) == []
     other = deepcopy(ANSWERS["compare"])
     counts = other[PROJECT]["validationPolicy"]["counts"]
     counts.update(missed=counts["missed"] - 1, reviewDefect=counts["reviewDefect"] + 1, review=counts["review"] + 1)
-    row, = compared("restore-1", other)
-    assert row.startswith("FAILED restore-1: /api/v2/projects/* differs from the answer after the update ")
-    assert ".validationPolicy.counts.missed" in row
+    rows = compared("restore-1", other)
+    assert any(row.startswith("FAILED restore-1: /api/v2/projects/* differs from the answer after the update ")
+               and ".validationPolicy.counts.missed" in row for row in rows), rows
 
 
-def test_the_two_ways_to_count_a_model_without_a_line_lose_no_photo():
-    """The rule itself, on the product's functions: 1 in the place of the line and held, against the ordinary decision."""
+def test_the_recount_of_the_photos_is_the_count_of_the_product():
+    """``Evaluation.counts`` and ``missed`` against the product's own functions, on random photos of both kinds of model."""
     draw = random.Random(7)
     for _ in range(300):
         rows = [(draw.choice(("OK", "NG", "A")), draw.choice(("OK", "NG", "A")), draw.choice((0., .3, .59, .6, .61, .9, 1.)))
                 for _ in range(draw.randrange(12))]
-        held = verdict.validation_counts(rows, {"OK"}, 1., .6, True)
-        new = dict(noPassLine=True, selectedThreshold=1, counts=verdict.called_good_counts(rows, {"OK"}, .6, .6), heldCounts=held,
-                   independentMisses=None, missRateUpper95=None)
-        left = dict(validationPolicy=dict(selectedThreshold=1, counts=held, independentMisses=0))
-        kept = customer_api.without_line(left, dict(validationPolicy=new))["validationPolicy"]
-        assert (kept["counts"], kept["independentMisses"]) == (held, 0), rows
+        known = object.__new__(customer_api.Evaluation)
+        known.normal, known.reject = ["OK"], .6
+        known.photos = [dict(defective=truth != "OK", predicted=predicted, score=score) for truth, predicted, score in rows]
+        for line in (.6, .9, 1.):
+            for held in (False, True):
+                assert known.counts(line, held=held) == verdict.validation_counts(rows, {"OK"}, line, .6, held), rows
+            assert known.missed(line) == verdict.validation_counts(rows, {"OK"}, line, .6, False)["missed"], rows
+        assert known.counts(.6, called=True) == verdict.called_good_counts(rows, {"OK"}, .6, .6), rows
 
 
 # Part E. Mutate one answer at a time, keeping the original snapshots untouched.
@@ -146,7 +157,6 @@ def must_refuse(compared, answers, *, step="compare", line=False):
         raise AcceptedFault("No FAILED line for the altered answer")
 
 
-@pytest.mark.xfail(strict=True, raises=AcceptedFault, reason="N10: missed defects move to review while the sums still agree")
 @pytest.mark.parametrize("where", ["project", "results_with_chart", "negative", "old_zero"])
 def test_n10_a_balanced_policy_is_not_necessarily_true(compared, where):
     answers = deepcopy(ANSWERS["compare"])
@@ -169,7 +179,6 @@ def test_n10_a_balanced_policy_is_not_necessarily_true(compared, where):
     must_refuse(compared, answers)
 
 
-@pytest.mark.xfail(strict=True, raises=AcceptedFault, reason="N11: the current policy excuses its own invalid threshold")
 @pytest.mark.parametrize("threshold", [None, .615])
 def test_n11_a_current_threshold_must_be_a_number_in_the_sweep(compared, threshold):
     answers = deepcopy(ANSWERS["compare"])
@@ -180,7 +189,6 @@ def test_n11_a_current_threshold_must_be_a_number_in_the_sweep(compared, thresho
     must_refuse(compared, answers)
 
 
-@pytest.mark.xfail(strict=True, raises=AcceptedFault, reason="N12: the closed release must withhold even unchanged guidance")
 @pytest.mark.parametrize("where", ["needed", "opened", "field"])
 def test_n12_an_old_open_answer_must_not_survive_the_update(compared, where):
     answers = deepcopy(ANSWERS["compare"])
@@ -197,7 +205,6 @@ def test_n12_an_old_open_answer_must_not_survive_the_update(compared, where):
     must_refuse(compared, answers)
 
 
-@pytest.mark.xfail(strict=True, raises=AcceptedFault, reason="N13: the old running input remains on the closed release")
 @pytest.mark.parametrize("offered", [False, True])
 def test_n13_a_running_line_input_is_wrong_even_if_capabilities_agree(compared, offered):
     answers = deepcopy(ANSWERS["compare"])
@@ -207,7 +214,6 @@ def test_n13_a_running_line_input_is_wrong_even_if_capabilities_agree(compared, 
     must_refuse(compared, answers, line=offered)
 
 
-@pytest.mark.xfail(strict=True, raises=AcceptedFault, reason="N14: restored answers lose changes outside the released intersection")
 @pytest.mark.parametrize("step", ["restore-1", "restore-2"])
 @pytest.mark.parametrize("lost", ["whole_answer", "counts", "new_field"])
 def test_n14_a_restore_must_preserve_the_update_even_when_a_value_reverts(compared, step, lost):
@@ -232,6 +238,15 @@ def test_e_project_positions_do_not_hide_a_lost_or_reordered_project(compared, t
     for body in (old, answers["/projects"]):
         body["items"].append(dict(deepcopy(body["items"][0]), id="project2"))
     before.write_text(json.dumps(old), encoding="utf-8")
+    # A twin of the first project, with the photos from which its figures are counted.
+    urls = json.loads((tmp_path / "before/urls").read_text(encoding="utf-8"))
+    for path in (PROJECT, MODEL + "/evaluation-charts", MODEL + "/results"):
+        twin = path.replace("project1", "project2")
+        answers[twin] = answers[path]
+        (tmp_path / f"before/{len(urls)}").write_text(json.dumps(ANSWERS["before"][path]), encoding="utf-8")
+        (tmp_path / f"before/{len(urls)}.status").write_text("200", encoding="utf-8")
+        urls.append("/api/v2" + twin)
+    (tmp_path / "before/urls").write_text(json.dumps(urls), encoding="utf-8")
     items = answers["/projects"]["items"]
     assert compared("compare", answers) == []
     if change == "fewer":
@@ -266,3 +281,44 @@ def test_e_disabled_line_still_requires_the_separate_key_inventory(compared, tmp
     answers = deepcopy(ANSWERS["compare"])
     answers[path] = dict(items=[])
     assert any("/inference-keys .items.length" in row for row in compared("compare", answers))
+
+
+def test_what_is_in_no_backup_is_no_difference_of_the_restore(tmp_path, monkeypatch):
+    """After the update the operator takes the reported copy out of the pass folder, and a restore has no address of the
+    receiver. Both change the answers in exactly these places. (What the notices say: test_journey_notices_2026_12_30.py.)"""
+    (tmp_path / "base").write_text(PROJECT, encoding="utf-8")
+    monkeypatch.setattr(customer_api, "root", tmp_path, raising=False)
+    monkeypatch.setattr(customer_api, "step", "restore-1", raising=False)
+    hook = dict(enabled=False)
+    monkeypatch.setattr(customer_api, "published", lambda path: hook)
+    status, server, webhook = ((group, group.replace("/*", "/project1")) for group in (
+        customer_api.PROJECT + "/operations-status", customer_api.SERVER + "/admin-summary",
+        customer_api.PROJECT + "/decision-webhook"))
+
+    def unlike(where, updated, restored):
+        return customer_api.unlike_the_update(*where, *(
+            json.dumps(customer_api.still(where[0], body)).encode() for body in (updated, restored)))
+
+    def alerts(copies, held):
+        named = {name: ["project1"] for name, count in dict(copyNotices=copies, heldAlerts=held).items() if count}
+        return dict(alerts=dict(copyNotices=copies, heldAlerts=held, projectIdsByAlert=named, projectsWithIssues=int(bool(named)),
+                                affectedProjects=[dict(id="project1")] if named else []))
+    reported = dict(passCopyIssues=dict(unlisted=1, items=[dict(state="unlisted")]), receiverReentry=None)
+    quiet = dict(passCopyIssues=None, receiverReentry=None)
+    assert unlike(status, reported, quiet) and unlike(server, alerts(1, 0), alerts(0, 0))
+    (tmp_path / "operator-move").write_text("[]", encoding="utf-8")
+    assert not unlike(status, reported, quiet) and not unlike(server, alerts(1, 0), alerts(0, 0))
+    assert unlike(status, reported, reported) and unlike(server, alerts(1, 0), alerts(1, 0))
+    two = dict(reported, passCopyIssues=dict(unlisted=1, items=[dict(state="unlisted"), dict(state="missing")]))
+    assert unlike(status, two, quiet)
+    asked = dict(quiet, receiverReentry=dict(message="주소를 다시 입력하십시오.", heldCount=3))
+    open_hook = dict(enabled=True, url="u", pendingCount=0, configuredBy="a", reentryRequired=False, attempts=[])
+    gone = dict(enabled=False, url=None, pendingCount=3, configuredBy=None, reentryRequired=True, attempts=[])
+    waits = (status, reported, asked), (webhook, open_hook, gone)
+    assert all(unlike(*case) for case in waits)
+    hook.update(enabled=True)
+    assert not any(unlike(*case) for case in waits)
+    assert not unlike(server, alerts(1, 0), alerts(0, 2))
+    assert unlike(webhook, open_hook, dict(gone, reentryRequired=False))
+    lost = alerts(1, 2)
+    assert unlike(server, alerts(1, 0), lost)
