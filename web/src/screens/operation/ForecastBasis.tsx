@@ -23,9 +23,14 @@ export function ForecastBasis({
   const { all, gap } = reviewLoad(f);
   return (
     <div className="stack small forecast-basis" data-testid="forecast-basis">
-      {!all && !gap && daily?.toPersonLow != null && daily.toPersonHigh != null && (
-        <p className="muted">{M.dailyRange(daily.toPersonLow, daily.toPersonHigh)}</p>
-      )}
+      {!f.modelUse?.noGoodPass &&
+        !f.modelUse?.rangeOnly &&
+        !all &&
+        !gap &&
+        daily?.toPersonLow != null &&
+        daily.toPersonHigh != null && (
+          <p className="muted">{M.dailyRange(daily.toPersonLow, daily.toPersonHigh)}</p>
+        )}
       {ev && ev.good != null && ev.good > 0 && ev.goodRejected != null && (
         <p>
           {M.goodRejectBound(

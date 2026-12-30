@@ -187,7 +187,11 @@ def _write_split_manifest(folder: Path, assignments: Dict[str, str], seed: int, 
     if qualification is not None:payload['qualification']=qualification
     if group_count is not None:payload['group_count']=group_count
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2)
+        # The text of ``indent=2``, but the long list goes through the fast encoder.
+        rows = json.dumps(assignments, ensure_ascii=False, separators=(",\n    ", ": "))[1:-1]
+        place = "\0assignments"
+        text = json.dumps(dict(payload, assignments=place), ensure_ascii=False, indent=2)
+        handle.write(text.replace(json.dumps(place), "{\n    " + rows + "\n  }" if rows else "{}", 1))
         temporary = Path(handle.name)
     os.replace(temporary, path)
 
