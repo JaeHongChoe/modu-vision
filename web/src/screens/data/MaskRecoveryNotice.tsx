@@ -57,7 +57,7 @@ export function MaskRecoveryNotice({
     if (copy.ids.size === 1 && current && copy.ids.has(current)) return [];
     return dataset.photos.filter(
       (photo, i) =>
-        (!dataset.more || i < dataset.more.fresh) &&
+        (!dataset.more || i < dataset.more.fresh || dataset.more.ahead?.[photo.id]) &&
         !photo.inputIssue &&
         photo.id !== current &&
         copy.ids.has(photo.id),

@@ -31,16 +31,16 @@ HERE = Path(__file__).resolve().parent
 INTEGRATIONS = HERE.parent
 sys.path[:0] = [str(HERE), str(INTEGRATIONS / "gateway"), str(INTEGRATIONS / "collector")]
 
-from linesim import InferenceStub, Ladder, MemoryPlc  # noqa: E402
+from linesim import InferenceStub, Ladder, MemoryPlc, read_status  # noqa: E402
 from test_rtsp import Publisher, RtspServer  # noqa: E402
 
 SUFFIX = str(os.getpid())
 UNITS = {"gateway": f"modu-line-check-{SUFFIX}.service", "collector": f"modu-collector-check-{SUFFIX}.service"}
-INITIAL = [0, 0, 3, 0, 1] + [0] * 8
+INITIAL = [0, 0, 3, 0, 1] + [0] * 10
 
 
 def sh(*args, check=True, env=None):
-    done = subprocess.run(args, capture_output=True, text=True, env=env, timeout=600)
+    done = subprocess.run(args, capture_output=True, encoding="utf-8", env=env, timeout=600)
     if check and done.returncode != 0:
         raise RuntimeError(f"{args}: {done.returncode} {done.stdout} {done.stderr}")
     return done
@@ -93,7 +93,7 @@ def verify(home):
 
 def service_lines(unit_file, home):
     section, lines = None, []
-    for line in Path(unit_file).read_text().splitlines():
+    for line in Path(unit_file).read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line.startswith("["):
             section = line
@@ -126,10 +126,7 @@ def wait(predicate, seconds, what):
 
 
 def fresh_status(path, **expect):
-    try:
-        data = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
+    data = read_status(path, wait=0)
     if time.time() - data.get("updatedAt", 0) > 3:
         return None
     return data if all(data.get(k) == v for k, v in expect.items()) else None
@@ -146,8 +143,11 @@ def parts(bg, ladder, stub, first, count):
     results = []
     for seq in range(first, first + count):
         entry = bg.run(ladder.cycle(seq, idle_timeout=20), timeout=60)
-        record = stub.by_decision().get(entry["decision"]) if entry["output"] in ("pass", "reject") else None
-        ok = entry["output"] == "pass" and record is not None and record["key"].endswith(f"-{seq}") and record["is_jpeg"]
+        # The model passes every part; no camera proves what it photographed, so the line must recheck it.
+        words = entry["words"] or []
+        record = stub.by_decision().get("".join(f"{w:04x}" for w in words[5:13]))
+        ok = (words[4:5] == [0] and record is not None and record["key"].endswith(f"-{seq}") and record["is_jpeg"]
+              and record["capture"] == "unproven")
         results.append({"seq": seq, "output": entry["output"], "own_frame": ok})
     return results
 
@@ -174,11 +174,11 @@ def main(wheels, work):
             (cfg / "site.toml").write_text(
                 f'mode = "modbus-client"\nhost = "{host}"\nport = {port}\ninference_url = "{stub.url}"\n'
                 f'spool = "{state}/spool"\nstatus_file = "{state}/gateway-status.json"\n'
-                "watchdog = 1\ndeadline = 4\npoll = 0.02\n")
+                "watchdog = 1\ndeadline = 4\npoll = 0.02\n", encoding="utf-8")
             (cfg / "camera.toml").write_text(
                 f'spool = "{state}/spool"\nstatus_file = "{state}/collector-status.json"\n\n[camera]\n'
-                f'kind = "rtsp"\nurl = "{rtsp.url()}"\nffmpeg = "{os.environ["MODU_FFMPEG"]}"\nsettle_s = 0.3\n')
-            (cfg / "key.env").write_text("MODU_LINE_KEY=systemd-check-key\n")
+                f'kind = "rtsp"\nurl = "{rtsp.url()}"\nffmpeg = "{os.environ["MODU_FFMPEG"]}"\nsettle_s = 0.3\n', encoding="utf-8")
+            (cfg / "key.env").write_text("MODU_LINE_KEY=systemd-check-key\n", encoding="utf-8")
             (cfg / "key.env").chmod(0o600)
             wait(lambda: len(publisher.made()) > 30, 20, "RTSP publisher")
 
@@ -211,7 +211,7 @@ def main(wheels, work):
             report["plc_words_after_stop"] = bg.run(plc.read())
             sh("systemctl", "--user", "stop", UNITS["collector"])
             started.clear()
-            report["log_tail"] = {name: (work / f"{name}.log").read_text().splitlines()[-4:]
+            report["log_tail"] = {name: (work / f"{name}.log").read_text(encoding="utf-8").splitlines()[-4:]
                                   for name in ("gateway", "collector")}
         finally:
             for name in started:
@@ -227,7 +227,7 @@ def main(wheels, work):
             stub.stop()
 
     every = report["steady"] + report["after_collector_sigkill"]["parts"] + report["after_gateway_sigkill"]["parts"]
-    report["ok"] = (report["verify"]["returncode"] == 0 and all(p["output"] == "pass" and p["own_frame"] for p in every)
+    report["ok"] = (report["verify"]["returncode"] == 0 and all(p["output"] == "recheck" and p["own_frame"] for p in every)
                     and report["plc_words_after_stop"][:5] == INITIAL[:5] and not report["left_running"]
                     and set(report["file_modes"].values()) == {"0o600"})
     print(json.dumps(report, ensure_ascii=False, indent=1))

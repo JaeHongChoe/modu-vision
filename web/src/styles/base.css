@@ -57,9 +57,16 @@ fieldset:not([class]) {
   padding: var(--s-3) var(--s-4) var(--s-4);
   min-width: 0;
 }
+/* 묶음의 이름은 그 내용과 같은 왼쪽 끝에서 시작한다. */
 legend {
-  padding: 0 var(--s-2);
+  padding: 0;
   font-weight: 600;
+}
+/* 테두리가 있는 묶음은 이름 양옆의 선을 비우고, 비운 만큼 왼쪽으로 당겨 같은 끝에 맞춘다. */
+fieldset:not([class]) > legend,
+.exchange-empty > legend {
+  padding: 0 var(--s-2);
+  margin-left: calc(-1 * var(--s-2));
 }
 h1:focus {
   outline: none;
@@ -100,6 +107,29 @@ a {
 }
 svg {
   display: block;
+}
+/* 접기의 표시는 어디서나 꺾쇠 하나다 (Fold.tsx의 것과 같은 모양). 메뉴처럼 접기가 아닌 것은 제 표지를 쓴다 */
+summary {
+  cursor: pointer;
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 var(--s-2) 0 2px;
+  border-right: 2px solid currentcolor;
+  border-bottom: 2px solid currentcolor;
+  vertical-align: 0.12em;
+  transform: rotate(-45deg);
+}
+details[open] > summary::before {
+  transform: rotate(45deg);
 }
 .err-title {
   font-size: var(--fs-lg);
