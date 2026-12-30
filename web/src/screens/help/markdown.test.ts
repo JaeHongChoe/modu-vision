@@ -5,7 +5,7 @@ describe('설명서 마크다운 해석', () => {
   it('제목 앵커를 GitHub와 같게 만든다', () => {
     expect(slugify('5. 결정 기록과 웹훅')).toBe('5-결정-기록과-웹훅');
     expect(slugify('6. 백업·복구·업그레이드')).toBe('6-백업복구업그레이드');
-    expect(slugify('4. 라인 API 키와 장비 연결')).toBe('4-라인-api-키와-장비-연결');
+    expect(slugify('4. 라인 키와 장비 연결')).toBe('4-라인-키와-장비-연결');
     expect(slugify('운영 · 현황')).toBe('운영--현황');
     const blocks = parseMarkdown('# 가\n\n## 같은 제목\n\n## 같은 제목\n');
     expect(headingIds(blocks)).toEqual(['가', '같은-제목', '같은-제목-1']);

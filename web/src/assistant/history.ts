@@ -42,3 +42,13 @@ export function clipRequest(text: string | null | undefined) {
   const points = [...trimmed];
   return points.length > 48 ? points.slice(0, 48).join('') + '…' : trimmed;
 }
+
+/** 승인 뒤 같은 자리에 올라온 펼침 단추와 지난 요청은 누르지 않는다. */
+export function guardHistoryClick(
+  event: Pick<Event, 'preventDefault' | 'stopPropagation'>,
+  takes: (act: string) => boolean,
+) {
+  if (takes('assistant-history')) return;
+  event.preventDefault();
+  event.stopPropagation();
+}

@@ -22,8 +22,10 @@ test('박스 편집기의 되돌리기·다시 실행 단추: 할 것이 없으�
   await expect(undo).toHaveAttribute('aria-keyshortcuts', /Control\+Z/);
   const boxes = page.locator('.stage button.box:not(.proposal)');
   const before = await boxes.count();
-  await page.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
-  await page.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
+    await page.keyboard.press('Enter');
+  }
   await expect(boxes).toHaveCount(before + 2);
   await expect(undo).toHaveAttribute('title', /2단계 남음/);
   await undo.click();
