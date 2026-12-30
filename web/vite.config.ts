@@ -70,6 +70,10 @@ export default defineConfig(({ mode }) => {
       // .tsx 시험(JSX로 그림을 그려 보는 시험)도 함께 돈다. 한쪽만 적으면 다른 쪽은 조용히 빠진다.
       include: ['src/**/*.test.{ts,tsx}'],
       environment: 'node',
+      // 화면의 시각은 현장 시간대를 따른다. 시험의 현장은 Asia/Seoul이고(testSetup.ts) 브라우저의 시계는 뉴욕이다.
+      // 두 시계가 다르므로 브라우저의 시계를 읽는 화면은 시험에서 드러난다. 다른 시계가 필요한 시험은 스스로 정한다.
+      env: { TZ: 'America/New_York' },
+      setupFiles: ['./src/testSetup.ts'],
       // 화면 타입과 서버가 선언한 타입의 일치를 검사한다 (src/api/contract.test-d.ts)
       typecheck: { enabled: true, include: ['src/**/*.test-d.ts'] },
     },

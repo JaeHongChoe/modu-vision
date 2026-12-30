@@ -1,3 +1,4 @@
+import { OPENED } from './opened';
 import { expect, test } from '@playwright/test';
 import { partImage } from './images';
 import { api, upload } from './site-helpers';
@@ -110,9 +111,9 @@ test('재전송은 같은 경로·번호의 새 시도와 대조하고 최근 �
   });
   await page.clock.install();
   await page.goto('/p/' + id + '/operate');
-  const hook = page.getByRole('region', { name: '운영 알림 전송 실패' });
-  const mail = page.getByRole('region', { name: '메일 알림 전송 실패' });
-  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const hook = page.getByRole('region', { name: '웹훅 통보 전송 실패' });
+  const mail = page.getByRole('region', { name: '메일 통보 전송 실패' });
+  const zone = process.env.MV_TIMEZONE!;
   for (const box of [hook, mail]) {
     await expect(box).toContainText(/\d\d:\d\d:06 · 10회 시도/);
     await expect(box).toContainText(zone);
@@ -227,7 +228,7 @@ test('재전송 거절은 원래 실패를 남기고 새 회차가 실패하면 
   });
   await page.clock.install();
   await page.goto('/p/' + id + '/operate');
-  const card = page.getByRole('region', { name: '메일 알림 전송 실패' });
+  const card = page.getByRole('region', { name: '메일 통보 전송 실패' });
   const retry = card.getByRole('button', { name: '메일 다시 보내기' });
   await retry.click();
   await expect(card.getByRole('alert')).toContainText('메일을 다시 보내도록 접수하지 못했습니다.');
@@ -326,19 +327,19 @@ test('재전송 대기는 새로 고쳐도 전송 번호별로 보이고 중계 
   await expect(hook).not.toContainText('중계 서버');
   state = 'off';
   await readBoth(() => page.clock.fastForward(16_000));
-  await expect(mail).toContainText('메일 알림이 꺼져 있습니다.');
+  await expect(mail).toContainText('메일 통보가 꺼져 있습니다.');
   await expect(retry).toBeDisabled();
   await mail.getByRole('link', { name: '메일 설정 확인' }).click();
   await expect(page).toHaveURL('/admin/line-keys?project=' + id + '#alert-mail-title');
   await expect(page.locator('#alert-mail-title')).toBeFocused();
   state = 'empty';
   await readBoth(() => page.goto('/p/' + id + '/operate'));
-  await expect(mail.getByRole('heading')).toHaveText('메일 알림 전송 불가');
+  await expect(mail.getByRole('heading')).toHaveText('메일 통보 전송 불가');
   await expect(retry).toHaveCount(0);
   await expect(hook).toContainText('자동 불합격 중지 · 전송 번호 52 · 이번 차례 시도 전');
   state = 'waiting';
   await readBoth(() => page.reload());
-  await expect(mail.getByRole('heading')).toHaveText('메일 알림 재전송 대기');
+  await expect(mail.getByRole('heading')).toHaveText('메일 통보 재전송 대기');
   await expect(mail).toContainText('자동 불합격 중지 · 메일 전송 번호 52 · 이번 차례 1회 시도');
   await expect(mail).toContainText('일부 주소만 수락했습니다.');
   await expect(mail).not.toContainText('메일 전송 번호 48');
@@ -469,7 +470,8 @@ test('빈 프로젝트의 운영 준비는 사진 추가부터 시작하고 사�
   await expect(add).toHaveCount(0);
   await info.getByRole('button', { name: '학습으로', exact: true }).click();
   await expect(page).toHaveURL(path + '/train');
-  await expect(page.getByText('20장', { exact: true }).first()).toBeVisible();
+  // 학습 화면은 사진 수를 종류의 수와 한 줄로 말한다
+  await expect(page.getByText(/^20장 · /).first()).toBeVisible();
 });
 
 test('운영 알림과 관리 정보 조회가 끊기면 내용을 구별해 알리고 화면에서 다시 읽는다', async ({
@@ -483,10 +485,15 @@ test('운영 알림과 관리 정보 조회가 끊기면 내용을 구별해 알
     {
       path: `/p/${id}/operate`,
       endpoints: ['operations-status', 'reject-safety', 'alert-mail/failures'],
-      messages: ['검사 입력 상태와 운영 알림', '자동 불합격 중지 여부', '메일 알림 전송 실패 여부'],
+      messages: ['검사 입력 상태와 운영 알림', '자동 불합격 중지 여부', '메일 통보 전송 실패 여부'],
     },
     { path: '/admin', endpoints: ['admin-summary'], messages: ['관리 요약을 읽지 못했습니다'] },
-    { path: '/admin/storage', endpoints: ['backups'], messages: ['불러오지 못했습니다'] },
+    // 백업은 저장 공간 화면에서 따로 연다
+    {
+      path: '/admin/storage#backup-title',
+      endpoints: ['backups'],
+      messages: ['불러오지 못했습니다'],
+    },
     {
       path: '/admin/line-keys',
       endpoints: ['decision-webhook', 'alert-mail'],
@@ -499,23 +506,25 @@ test('운영 알림과 관리 정보 조회가 끊기면 내용을 구별해 알
     await page.goto(path);
     if (path.endsWith('line-keys')) {
       await page.getByRole('combobox').selectOption(id);
-      await expect(page.getByRole('button', { name: '통보 끄기' })).toBeDisabled();
+      await expect(page.getByRole('button', { name: '통보 끄기', exact: true })).toBeDisabled();
     }
     const retry = page
       .getByRole('button', { name: '다시 시도' })
       .or(page.getByRole('button', { name: '운영 상태 다시 불러오기', exact: true }));
-    await expect(
-      page.getByRole('button', { name: '운영 상태 다시 불러오기', exact: true }),
-    ).toHaveCount(endpoints.includes('operations-status') ? 1 : 0);
-    await expect(retry).toHaveCount(messages.length);
+    const together = endpoints.includes('operations-status');
+    const sentences = page.getByRole(together ? 'status' : 'alert');
     for (const message of messages)
-      await expect(page.getByRole('alert').filter({ hasText: message }).first()).toBeVisible();
+      await expect(sentences.filter({ hasText: message }).first()).toBeVisible();
+    const buttons = together ? 1 : messages.length;
+    await expect(retry).toHaveCount(buttons);
     await page.unroute(pattern);
-    for (let n = messages.length; n > 0; n--) {
+    for (let n = buttons; n > 0; n--) {
       await retry.first().click();
       await expect(retry).toHaveCount(n - 1);
     }
-    await expect(page.getByRole('alert')).toHaveCount(0);
+    // 저장 공간에는 앞선 시험이 남긴 복사 폴더의 안내가 그대로 있을 수 있다. 여기서 끊은 조회의 안내만 본다.
+    for (const message of messages)
+      await expect(sentences.filter({ hasText: message })).toHaveCount(0);
   }
   await page.route('**/server/admin-summary', async (route) => {
     const response = await route.fetch();
@@ -546,7 +555,7 @@ test('운영 알림과 관리 정보 조회가 끊기면 내용을 구별해 알
   await expect(page).toHaveURL(`/p/${id}/operate`);
 });
 
-test('라인 연동에서 알림이 발생한 프로젝트와 전송 경로를 열고, 없는 프로젝트에는 변경 권한을 표시하지 않는다', async ({
+test('통보 설정에서 알림이 발생한 프로젝트와 전송 경로를 열고, 없는 프로젝트에는 변경 권한을 표시하지 않는다', async ({
   page,
 }) => {
   const one = await api<{ id: string }>('/projects', {
@@ -556,8 +565,8 @@ test('라인 연동에서 알림이 발생한 프로젝트와 전송 경로를 �
   await api('/projects', { name: '두 번째 공정', task: 'classification' });
   const base = '/admin/line-keys?project=' + one.id;
   for (const [anchor, text] of [
-    ['webhook-title', '웹훅 설정'],
-    ['alert-mail-title', '메일 설정'],
+    ['webhook-title', '통보(웹훅)'],
+    ['alert-mail-title', '통보(메일)'],
   ] as const) {
     await page.goto(base + '#' + anchor);
     await expect(page.getByRole('combobox')).toHaveValue(one.id);
@@ -574,7 +583,7 @@ test('라인 연동에서 알림이 발생한 프로젝트와 전송 경로를 �
   await expect(page.getByRole('button', { name: '키 발급' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '시험 전송' })).toHaveCount(0);
   await page.getByRole('combobox').selectOption(one.id);
-  await expect(page.getByRole('button', { name: '키 발급' })).toBeVisible();
+  await expect(page.locator('#webhook-title')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
@@ -602,7 +611,7 @@ test('프로젝트 목록 연결이 끊긴 동안은 라인 설정을 숨기고 
   await expect(page.getByRole('alert')).toContainText('프로젝트 목록을 불러오지 못했습니다.');
   await expect(page.getByRole('button', { name: '키 발급' })).toHaveCount(0);
   await expect(page.getByText(/프로젝트가 없습니다/)).toHaveCount(0);
-  await page.unroute(pattern);
+  await page.unrouteAll({ behavior: 'wait' });
   await page.getByRole('button', { name: '다시 시도', exact: true }).click();
   await expect(page.getByRole('combobox')).toHaveValue(id);
   await expect(page.locator('#webhook-title')).toBeFocused();
@@ -632,7 +641,7 @@ test('운영 모델 목록이 끊겨도 중지와 전송 상태를 독립적으�
     for (const message of [
       '자동 불합격 중지 여부',
       '검사 입력 상태와 운영 알림',
-      '메일 알림 전송 실패 여부',
+      '메일 통보 전송 실패 여부',
     ]) {
       await expect(page.getByText(new RegExp(message + '.*확인하는 중'))).toBeVisible();
     }
@@ -640,59 +649,57 @@ test('운영 모델 목록이 끊겨도 중지와 전송 상태를 독립적으�
     release();
   }
   const reload = page.getByRole('button', { name: '운영 상태 다시 불러오기', exact: true });
-  await expect(reload).toHaveCount(1);
+  const mail = page.getByText('메일 통보 전송 실패 여부를 확인하지 못했습니다.');
+  await expect(mail.first()).toBeVisible();
   const retry = page.getByRole('button', { name: '다시 시도', exact: true }).or(reload);
-  await expect(retry).toHaveCount(4);
-  await page.unroute(pattern);
-  await page.unroute(models);
-  for (let n = 4; n > 0; n--) {
-    await retry.first().click();
-    await expect(retry).toHaveCount(n - 1);
-  }
+  await expect(retry).toHaveCount(1);
+  await page.unrouteAll({ behavior: 'wait' });
+  await retry.click();
+  await expect(retry).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
   await page.getByRole('link', { name: '운영 추이 보기' }).click();
   await expect(page).toHaveURL(path + '/trends');
   await expect(page.getByRole('heading', { name: '이 기간에 검사 기록이 없습니다' })).toBeVisible();
-  await page.getByRole('link', { name: '자동 합격 기준 보기' }).click();
-  const criterion = page.getByRole('heading', { name: '자동 합격 기준', exact: true });
-  await expect(criterion).toBeFocused();
-  await expect(criterion).toBeInViewport();
+  // 견줄 기록이 없으면 보류 대조 칸이 없다. 그 칸의 연결은 operation-after-changes.spec.ts가 기록이 있는 기간에 연다.
+  await expect(page.getByRole('link', { name: '자동 합격 기준 보기' })).toHaveCount(0);
 });
 
-test('자동 합격 기준 조회가 끊기면 저장을 막고 다시 읽은 뒤에도 작성하던 사유를 보존한다', async ({
-  page,
-}) => {
-  const { id } = await api<{ id: string }>('/projects', {
-    name: '기준 확인',
-    task: 'classification',
-  });
-  const endpoint = '**/operations-status';
-  await page.clock.install();
-  await page.goto('/p/' + id + '/operate#op-pass-criterion');
-  const card = page.locator('.card', {
-    has: page.getByRole('heading', { name: '자동 합격 기준', exact: true }),
-  });
-  await expect(card).toContainText('아직 운영 모델이 없습니다.');
-  await expect(card).not.toContainText('미측정');
-  await expect(card.getByRole('checkbox')).toHaveCount(0);
-  await card.getByText('최소 불량 사진 수 변경', { exact: true }).click();
-  const save = card.getByRole('button', { name: '저장', exact: true });
-  await card.getByLabel('최소 불량 사진 수').fill('60');
-  await card.getByLabel('변경 사유').fill('추가 비교 필요');
-  await expect(save).toBeEnabled();
-  await page.route(endpoint, (r) => r.abort('connectionreset'));
-  await page.clock.fastForward(16_000);
-  await expect(
-    page.getByRole('alert').filter({ hasText: '검사 입력 상태와 운영 알림' }),
-  ).toBeVisible();
-  await expect(save).toBeDisabled();
-  await expect(card).toContainText('마지막으로 읽은 기준');
-  await page.unroute(endpoint);
-  await page.getByRole('button', { name: '운영 상태 다시 불러오기', exact: true }).click();
-  await expect(save).toBeEnabled();
-  await expect(card.getByLabel('최소 불량 사진 수')).toHaveValue('60');
-  await expect(card.getByLabel('변경 사유')).toHaveValue('추가 비교 필요');
-});
+test(
+  '자동 합격 기준 조회가 끊기면 저장을 막고 다시 읽은 뒤에도 작성하던 사유를 보존한다',
+  { tag: OPENED },
+  async ({ page }) => {
+    const { id } = await api<{ id: string }>('/projects', {
+      name: '기준 확인',
+      task: 'classification',
+    });
+    const endpoint = '**/operations-status';
+    await page.clock.install();
+    await page.goto('/p/' + id + '/operate#op-pass-criterion');
+    const card = page.locator('.card', {
+      has: page.getByRole('heading', { name: '자동 합격 기준', exact: true }),
+    });
+    await expect(card).toContainText('아직 운영 모델이 없습니다.');
+    await expect(card).not.toContainText('미측정');
+    await expect(card.getByRole('checkbox')).toHaveCount(0);
+    await card.getByText('최소 불량 사진 수 변경', { exact: true }).click();
+    const save = card.getByRole('button', { name: '저장', exact: true });
+    await card.getByLabel('최소 불량 사진 수').fill('60');
+    await card.getByLabel('변경 사유').fill('추가 비교 필요');
+    await expect(save).toBeEnabled();
+    await page.route(endpoint, (r) => r.abort('connectionreset'));
+    await page.clock.fastForward(16_000);
+    await expect(
+      page.getByRole('alert').filter({ hasText: '검사 입력 상태와 운영 알림' }),
+    ).toBeVisible();
+    await expect(save).toBeDisabled();
+    await expect(card).toContainText('마지막으로 읽은 기준');
+    await page.unroute(endpoint);
+    await page.getByRole('button', { name: '운영 상태 다시 불러오기', exact: true }).click();
+    await expect(save).toBeEnabled();
+    await expect(card.getByLabel('최소 불량 사진 수')).toHaveValue('60');
+    await expect(card.getByLabel('변경 사유')).toHaveValue('추가 비교 필요');
+  },
+);
 
 for (const [task, required] of [
   ['classification', '이름표가 없는 사진 2장'],

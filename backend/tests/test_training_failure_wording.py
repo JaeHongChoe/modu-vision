@@ -38,7 +38,8 @@ def test_engine_exit_codes_are_explained_without_server_folders():
     assert explained["code"] == "unknown"
     assert explained["detail"] == RAW
     killed = training_history.explain("학습 엔진이 강제 종료되었습니다 (종료 코드 -9). 메모리가 부족했을 가능성이 높습니다.")
-    assert killed["code"] == "out_of_memory"
+    assert killed["code"] == "worker_stopped"
+    assert "원인을 알 수 없습니다" in killed["detail"] and "메모리" not in killed["detail"]
 
 
 def test_the_engine_message_uses_the_product_ending():

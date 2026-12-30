@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { VerdictShape } from './icons';
 
 /**
- * 이름표: 중립 칩. tone은 프로젝트에 정상 이름표가 지정되어 있을 때만 준다
+ * 이름표: 중립 칩. tone은 프로젝트에 양품 이름표가 지정되어 있을 때만 준다
  * (그 이름표는 ok, 나머지는 bad). 지정이 없으면 어느 이름표가 양품인지 알 수 없으므로 색이 없다.
  */
 export function Tag({

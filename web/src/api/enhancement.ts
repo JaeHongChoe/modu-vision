@@ -146,6 +146,7 @@ export interface EnhancementApi {
   setEnhancementRecipe(
     projectId: string,
     recipe: EnhancementRecipe | null,
+    expectedRecipe?: ResolvedRecipe | null,
   ): Promise<ResolvedRecipe | null>;
   previewEnhancement(
     projectId: string,
