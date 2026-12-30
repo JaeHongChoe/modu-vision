@@ -1,132 +1,85 @@
-name: Linux fast checks
+name: Product pull request
 
-# Answers every pull-request update in minutes: the full lanes' static and renderer checks, plus the full
-# CPU lane's pytest references and the browser specs related to what changed. It never replaces the full regression
-# (ci.yml, "Linux CPU source checks"), which runs unchanged on the exact head that will be merged. The merge gate on
-# that run lives in its own workflow (ci-merge-gate.yml), so this run's result means "the fast checks passed" and
-# the next update's selection starts from here even while the full regression has not run yet.
 "on":
   pull_request:
   workflow_dispatch:
-    inputs:
-      pytest:
-        description: Extra pytest references from the full CPU lane (space separated)
-        required: false
-        default: ''
-      specs:
-        description: Extra browser spec files under scripts/e2e (space separated)
-        required: false
-        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  # Own queue: fast answers are for the newest commit, so a superseded run gives way. The next run re-checks
-  # everything changed since this branch's last passing fast run, so a cancelled run leaves no change unchecked.
-  group: fast-${{ github.workflow }}-${{ github.ref }}
+  group: product-fast-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+  HF_HUB_OFFLINE: '1'
+  TRANSFORMERS_OFFLINE: '1'
+  HF_DATASETS_OFFLINE: '1'
+
 jobs:
-  static:
-    name: static, renderer and build
+  web:
+    name: web typecheck, lint, unit tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    env:
-      OMP_NUM_THREADS: '2'
-      MKL_NUM_THREADS: '2'
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Resolve exact inherited GUI spec blobs without rebinding their receipts.
-          fetch-depth: 0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
           cache: npm
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.13'
-      - name: Install locked CPU environment
-        run: >-
-          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
+          cache-dependency-path: web/package-lock.json
       - run: npm ci
-      - name: Type checks, renderer regressions, and build
-        run: |
-          npm run typecheck
-          npm run typecheck:e2e
-          npm run test:renderer
-          node --test scripts/e2e/fixtures/browserGateLogin.test.cjs
-          npm run build
-          npm run test:e2e:harness
-          node --test scripts/tests/release-readiness.test.cjs scripts/tests/package-license-texts.test.cjs scripts/verify-release-recovery.cjs
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: npm run lint
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: npm test
 
-  pytest:
-    name: related CPU regressions (${{ matrix.shard }}/6)
+  root-static:
+    name: root typecheck, renderer tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      actions: read
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+    timeout-minutes: 25
     env:
-      OMP_NUM_THREADS: '2'
-      MKL_NUM_THREADS: '2'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.13'
-      - name: Install locked CPU environment
-        run: >-
-          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
-      - name: Select related pytest references
-        id: select
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          BRANCH: ${{ github.head_ref || github.ref_name }}
-          BASE_BRANCH: ${{ github.base_ref || 'main' }}
-          EXTRA: ${{ inputs.pytest }}
-          SHARD: ${{ matrix.shard }}/6
-        run: |
-          python scripts/ci/related_checks.py select --kind pytest --repo "$REPO" --branch "$BRANCH" --base-branch "$BASE_BRANCH" --shard "$SHARD" --extra "$EXTRA" > "$RUNNER_TEMP/related-pytest.txt"
-          cat "$RUNNER_TEMP/related-pytest.txt"
-          echo "count=$(grep -c . "$RUNNER_TEMP/related-pytest.txt" || true)" >> "$GITHUB_OUTPUT"
-      # Node and npm ci (which can take minutes on a cold runner) only when this shard has work.
-      - if: steps.select.outputs.count != '0'
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
           cache: npm
-      - if: steps.select.outputs.count != '0'
-        run: npm ci
-      - name: Related CPU regressions
-        run: |
-          if [ ! -s "$RUNNER_TEMP/related-pytest.txt" ]; then echo 'No related pytest reference in this shard.'; exit 0; fi
-          xargs -a "$RUNNER_TEMP/related-pytest.txt" python -m pytest -q
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Renderer tests
+        if: ${{ !cancelled() }}
+        run: npm run test:renderer
 
-  browser:
-    name: related browser checks (${{ matrix.shard }}/4)
+  backend:
+    name: related backend ${{ matrix.shard }}/4
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    permissions:
-      contents: read
-      actions: read
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
     env:
-      OMP_NUM_THREADS: '2'
-      MKL_NUM_THREADS: '2'
+      LC_ALL: C.UTF-8
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -135,47 +88,106 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
       - name: Install locked CPU environment
-        run: >-
-          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
-      - name: Select related browser specs
-        id: select
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          BRANCH: ${{ github.head_ref || github.ref_name }}
-          BASE_BRANCH: ${{ github.base_ref || 'main' }}
-          EXTRA: ${{ inputs.specs }}
         run: |
-          python scripts/ci/related_checks.py select --kind specs --repo "$REPO" --branch "$BRANCH" --base-branch "$BASE_BRANCH" --extra "$EXTRA" > "$RUNNER_TEMP/related-specs.txt"
-          cat "$RUNNER_TEMP/related-specs.txt"
-          echo "count=$(grep -c . "$RUNNER_TEMP/related-specs.txt" || true)" >> "$GITHUB_OUTPUT"
-      # Node and npm ci (which can take minutes on a cold runner) only when this shard has work.
-      - if: steps.select.outputs.count != '0'
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
           cache: npm
-      - if: steps.select.outputs.count != '0'
+      - run: npm ci
+      - name: Packages of the web folder (some backend tests run its unit tests)
         run: npm ci
-      - name: Install test browser
-        if: steps.select.outputs.count != '0'
-        run: npx playwright install --with-deps chromium
-      - name: Related browser checks
-        env:
-          MV_E2E_ARTIFACT_DIR: ${{ runner.temp }}/modu-e2e
-          SHARD: ${{ matrix.shard }}/4
+        working-directory: web
+      - name: Machine settings the tests expect
         run: |
-          if [ ! -s "$RUNNER_TEMP/related-specs.txt" ]; then echo 'No related browser spec.'; exit 0; fi
-          # A shard can hold no test when fewer tests than shards were selected; the selection above names every file.
-          xargs -a "$RUNNER_TEMP/related-specs.txt" npm run test:e2e:browser -- --grep-invert @owned-model --workers=2 --shard="$SHARD" --pass-with-no-tests
-      - name: Preserve browser evidence
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          mkdir -p .team-backend/bin
+          ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
+          mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
+      - name: Check generated contracts
+        if: matrix.shard == 1
+        run: |
+          python scripts/generate_api_types.py --check
+          python scripts/generate_web_api_types.py --check
+          python scripts/generate_assistant_coverage.py --check
+      - name: Select backend tests, and say whether this lane can run them
+        id: select
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+        run: |
+          python scripts/ci/related_checks.py select --kind pytest --base "$BASE" > "$RUNNER_TEMP/files"
+          python -m scripts.ci.suite backend --plan --selection "$RUNNER_TEMP/files" --part ${{ matrix.shard }}/4 --processes 3
+      # Too long a selection is not started. ci-merge-gate.yml keeps such a head from merging without the full regression.
+      - name: Related backend tests and source guards
+        if: steps.select.outputs.fits != 'false'
+        run: |
+          python -m scripts.ci.suite backend --selection "$RUNNER_TEMP/files" --part ${{ matrix.shard }}/4 --processes 3
+
+  pages:
+    name: related browser specs (${{ matrix.group }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [e2e, e2e-http, e2e-team, e2e-assistant]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: fast-browser-${{ github.sha }}-${{ matrix.shard }}
-          path: |
-            ${{ runner.temp }}/modu-e2e
-            !${{ runner.temp }}/modu-e2e/**/ws/**
-          retention-days: 7
-          if-no-files-found: ignore
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Select page specs
+        id: select
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+          GROUP: ${{ matrix.group }}
+        run: |
+          python3 scripts/ci/related_checks.py select --kind specs --base "$BASE" --group "$GROUP" > "$RUNNER_TEMP/specs"
+          if test -s "$RUNNER_TEMP/specs"; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
+      - if: steps.select.outputs.needed == 'true'
+        uses: ./.github/actions/pages
+        with:
+          group: ${{ matrix.group }}
+          selection: ${{ runner.temp }}/specs
+
+  integrations:
+    name: related line checks on Linux (${{ matrix.shard }}/4)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check for line changes
+        id: select
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+        run: |
+          python3 scripts/ci/related_checks.py select --kind line --base "$BASE" --shard ${{ matrix.shard }}/4 > "$RUNNER_TEMP/line"
+          if test -s "$RUNNER_TEMP/line"; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
+      - if: steps.select.outputs.needed == 'true'
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - name: Install pinned dependencies
+        if: steps.select.outputs.needed == 'true'
+        run: |
+          # The commissioning, doctor, replay and soak tests start the real server, so they need its environment.
+          bash scripts/ci/install-backend.sh
+          python -m pip install --only-binary=:all: --require-hashes -r integrations/gateway/constraints-linux-py313.txt
+          python -m pip install --only-binary=:all: --require-hashes -r integrations/tests/constraints-linux-py313.txt
+      - name: Line integration tests
+        if: steps.select.outputs.needed == 'true'
+        env:
+          PYTHONPATH: integrations/python:integrations/gateway:integrations/collector:integrations/tests
+        run: |
+          mapfile -t files < "$RUNNER_TEMP/line"
+          python -m pytest -q -rfEs "${files[@]}"

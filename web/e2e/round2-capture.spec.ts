@@ -15,6 +15,7 @@ const evidence = (page: Page) => page.getByRole('region', { name: '자동 합격
 async function runInspection(page: Page) {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(h1(page)).toHaveText('검사를 마쳤지만 확인할 사진이 남아 있습니다', {
     timeout: 15_000,
@@ -67,43 +68,6 @@ const SCENES: Scene[] = [
         .click();
       await expect(p.getByRole('region', { name: '자동 합격 기준' })).toBeVisible();
       await p.waitForTimeout(300);
-    },
-  },
-  {
-    name: 'settings-release-dialog',
-    go: async (p) => {
-      await p.goto('/p/recent-screw/settings?fake=fast&role=manager#pass-targets');
-      await p.getByRole('button', { name: /먼저 허용/ }).click();
-      await p
-        .getByRole('alertdialog')
-        .getByLabel('자동 합격 예외 허용 사유')
-        .fill('평가 기록을 검토했습니다.');
-      await p
-        .getByRole('alertdialog')
-        .getByLabel(/그대로 입력하십시오/)
-        .fill('자동 합격 허용');
-    },
-  },
-  {
-    name: 'result-released',
-    go: async (p) => {
-      await p.goto('/p/recent-screw/result?fake=fast&role=manager#pass-evidence');
-      await evidence(p)
-        .getByRole('link', { name: /자동 합격 기준/ })
-        .click();
-      await p.getByRole('button', { name: /먼저 허용/ }).click();
-      await p
-        .getByRole('alertdialog')
-        .getByLabel('자동 합격 예외 허용 사유')
-        .fill('평가 기록을 검토했습니다.');
-      await p
-        .getByRole('alertdialog')
-        .getByLabel(/그대로 입력하십시오/)
-        .fill('자동 합격 허용');
-      await p.getByRole('alertdialog').getByRole('button', { name: '허용', exact: true }).click();
-      await p.getByRole('link', { name: '결과 확인으로 돌아가기' }).click();
-      await expect(evidence(p).getByText('담당자 허용', { exact: true })).toBeVisible();
-      await p.evaluate(() => window.scrollTo(0, 0));
     },
   },
   {

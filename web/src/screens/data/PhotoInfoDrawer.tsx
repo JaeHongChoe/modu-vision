@@ -83,8 +83,40 @@ function InfoForm({
   useEffect(() => setError(null), [modes, values, adding, removing]);
 
   const s = summary.data;
-  const stale = isSelectionChanged(save.error) || isSelectionChanged(summary.error);
-  const canSubmit = s && s.photos > 0 && !stale && !summary.isError && !save.isPending;
+  const proposed: Record<string, string | null> = {};
+  for (const f of FIELDS) {
+    if (modes[f] === 'clear') proposed[f] = null;
+    if (modes[f] === 'set')
+      proposed[f] = f === 'taken' ? takenInput(values[f]) || null : values[f].trim();
+  }
+  const multiple = !!s && s.photos > 1 && Object.keys(proposed).length > 0;
+  const input = JSON.stringify(proposed);
+  const [previewInput, setPreviewInput] = useState(input);
+  useEffect(() => {
+    const timer = setTimeout(() => setPreviewInput(input), 200);
+    return () => clearTimeout(timer);
+  }, [input]);
+  const preview = usePhotoSummary(
+    projectId,
+    target.selection,
+    multiple && previewInput === input,
+    JSON.parse(previewInput),
+  );
+  const ready =
+    !multiple ||
+    (previewInput === input && preview.data && !preview.isError && !preview.isFetching);
+  const stale =
+    isSelectionChanged(save.error) ||
+    isSelectionChanged(summary.error) ||
+    (multiple && isSelectionChanged(preview.error));
+  const canSubmit =
+    s &&
+    s.photos > 0 &&
+    !stale &&
+    !summary.isError &&
+    !save.isPending &&
+    ready &&
+    !summary.isFetching;
   const feedback = stale ? (
     <FormError>{M.info.selectionChanged}</FormError>
   ) : summary.isError ? (
@@ -142,7 +174,10 @@ function InfoForm({
   const submit = () => {
     if (!canSubmit) return;
     const change: PhotoInfoChange = {
-      selection: target.selection,
+      selection: {
+        ...target.selection,
+        selectionRevision: s.selectionRevision ?? target.selection.selectionRevision,
+      },
       addTags: adding,
       removeTags: [...removing],
     };
@@ -159,6 +194,12 @@ function InfoForm({
     }
     if (!adding.length && !removing.size && FIELDS.every((f) => modes[f] === 'keep'))
       return setError(M.info.nothing);
+    if (Object.keys(proposed).length) {
+      if (!s.infoRevisions || (multiple && preview.data?.overwritten === undefined))
+        return setError(M.info.loadFailed);
+      change.expectedInfo = s.infoRevisions;
+      if (multiple) change.expectedOverwritten = preview.data?.overwritten;
+    }
     save.mutate(
       { change, count: s.photos },
       {
@@ -166,7 +207,13 @@ function InfoForm({
           toast(M.info.applied(r.photos));
           onClose();
         },
-        onError: (e) => setError(e instanceof ApiError ? e.message : M.info.failed),
+        onError: (e) => {
+          setError(e instanceof ApiError ? e.message : M.info.failed);
+          if (e instanceof ApiError && e.code === 'photo_info_changed') {
+            void summary.refetch();
+            if (multiple) void preview.refetch();
+          }
+        },
       },
     );
   };
@@ -328,6 +375,18 @@ function InfoForm({
           </fieldset>
         ))}
       </div>
+      {multiple &&
+        !save.isPending &&
+        (preview.isError ? (
+          <>
+            <FormError>{M.info.loadFailed}</FormError>
+            <Button onClick={() => void preview.refetch()}>{common.retry}</Button>
+          </>
+        ) : (
+          <p role="status">
+            {ready ? `이미 다른 값이 있는 사진 ${preview.data?.overwritten}장` : M.info.loading}
+          </p>
+        ))}
       {save.isPending ? (
         <span className="small" role="status">
           {W.bulk.progress.info(save.variables.count)}
