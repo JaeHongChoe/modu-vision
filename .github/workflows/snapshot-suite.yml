@@ -20,13 +20,9 @@ env:
 
 jobs:
   backend-pick:
-    name: chosen backend tests ${{ matrix.part }}/2
+    name: chosen backend tests
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [0, 1]
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
@@ -60,8 +56,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
       - name: Chosen tests
         env:
-          MV_PROCS: '1'
-          MV_SHARD: ${{ matrix.part }}/2
+          MV_PROCS: '3'
         run: |
           cat > "$RUNNER_TEMP/pick.py" <<'PICKPY'
           # Runs the chosen test files in several processes on this one machine, as the product's own whole-run
@@ -209,14 +204,14 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_notice_follow_2026_12_23.py' 'backend/tests/test_history_entries_2026_12_24.py' 'backend/tests/test_unreadable_action_2026_12_25.py' 'backend/tests/test_record_size_2026_12_30.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_acceptance_rollback_2026_12_22.py' 'backend/tests/test_acceptance_service_sandbox.py' 'backend/tests/test_acceptance_service_unit.py' 'backend/tests/test_backup_restore_review_2026_12_22.py' 'backend/tests/test_crosscheck_allowed_folders_2026_12_20.py' 'backend/tests/test_crosscheck_deploy_2026_12_22.py' 'backend/tests/test_data_names_2026_12_29.py' 'backend/tests/test_install_guards.py' 'backend/tests/test_installer_first_day.py' 'backend/tests/test_release_gate.py' 'backend/tests/test_restored_passes_2026_12_24.py' 'backend/tests/test_server_care_2026_12_22.py' 'backend/tests/test_server_care_systemd_2026_12_22.py' 'backend/tests/test_service_s6_07.py' 'backend/tests/test_site_zone_installation_2026_12_24.py' 'backend/tests/test_team_addresses.py' 'backend/tests/test_team_server.py' 'backend/tests/test_upgrade_comparison.py' 'backend/tests/test_upgrade_settings_2026_12_22.py' 'backend/tests/test_project_documents_2026_12_29.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-backend-pick-${{ matrix.part }}
+          name: junit-backend-pick
           path: junit-pick
           retention-days: 7
           if-no-files-found: ignore

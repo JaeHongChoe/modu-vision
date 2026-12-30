@@ -435,13 +435,14 @@ export function AssistantPanel({
                       {M.retry}
                     </Button>
                   ) : view.project === null ? (
-                    <Link className="link" to="/">
+                    <Link className="link" to="/" data-keeps-panel="">
                       {M.retryHome}
                     </Link>
                   ) : projectName ? (
                     <Link
                       className="link"
                       to={`/p/${encodeURIComponent(view.project)}/operate/trends`}
+                      data-keeps-panel=""
                     >
                       {M.retryProject(projectName)}
                     </Link>

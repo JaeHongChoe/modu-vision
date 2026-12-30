@@ -59,6 +59,7 @@ import { usePageTitle } from '../../usePageTitle';
 import { ApplyBar, ModelRecords } from './ApplyBar';
 import { applyBar as AB } from '../../messages.review';
 import { DecisionStrip } from './DecisionStrip';
+import { ReviewEstimate } from './RoutingForecast';
 import { decisionVerdict } from '../../domain/resultDecision';
 import { PassEvidencePanel } from './PassEvidence';
 import { sfResult } from '../../messages.sfResult';
@@ -120,6 +121,7 @@ export function AnomalyReview({
         })}
         holdReason={evidence?.reason}
         basis={basis}
+        passCard={!pinned}
         missed={
           anomalyMissed === undefined && anomalyDefects == null
             ? null
@@ -145,6 +147,7 @@ export function AnomalyReview({
         {!evidence && (
           <p className="small muted">{M.matrixCaption(fmt(facts.threshold), facts.threshold)}</p>
         )}
+        <ReviewEstimate project={project} />
         <div className="s4-grid">
           <AnomalyPhotos projectId={project.id} facts={facts} fmt={fmt} />
           {!pinned && (

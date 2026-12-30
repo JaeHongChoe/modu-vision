@@ -97,7 +97,6 @@ export const record = {
     '이 모델은 학습할 때의 사진·이름표 기록이 없어 비교하거나 다시 평가할 수 없습니다.',
   changed: (change: Changes) => `그 뒤 ${photoChanges(change)} 다음 학습부터 반영됩니다.`,
   unchanged: '그 뒤 바뀐 사진은 없습니다.',
-  historyLink: '변경·평가 기록',
   originalLabels: '학습 당시 이름표',
   originalAreaAndLabels: '학습 당시 검사 영역과 이름표',
   changesFailed: '학습 후 바뀐 사진이 있는지 확인하지 못했습니다.',
@@ -124,6 +123,11 @@ export const record = {
             (canReevaluate
               ? '다시 평가하십시오. 다시 평가한 결과는 자동 합격의 근거로 쓰지 않습니다.'
               : '다시 학습하십시오.'),
+  /** 다시 평가하거나 학습할 권한이 없는 역할에게: 이 평가를 누가 어떻게 바로잡는가 */
+  reevaluationBy: (canReevaluate: boolean) =>
+    canReevaluate
+      ? '담당자가 다시 평가해야 합니다.'
+      : '다시 평가할 시험 사진이 없어 담당자가 다시 학습해야 합니다.',
   /* 학습 사진의 방향 정보를 반영하지 않은 모델. 새로 학습할 때까지 남는다. */
   orientationTraining: ({ status, photos, unread, checking }: Learned) =>
     checking
@@ -178,8 +182,6 @@ export const record = {
                 : ' 다시 평가할 시험 사진이 없으므로 다시 학습하십시오.'),
 
   /** 평가는 그 평가가 읽은 모델 파일에만 쓴다. 지금의 파일로 한 평가인지 모를 때 지정 창과 결과 확인이 같은 말을 한다 */
-  evaluationFilesTitle: (f: EvaluationFilesNotice) =>
-    f.status === 'other' ? '다른 모델 파일의 평가입니다' : '모델 파일 기록이 없는 평가입니다',
   evaluationFiles: (f: EvaluationFilesNotice, onResult = false) => {
     if (f.status === 'noted')
       return `표시한 평가가 지금의 모델 파일로 한 것인지는 확인할 수 없습니다. 이 버전을 처음 시작한 ${formatDateTime(f.notedAt)}에 파일을 기록했고, 그 뒤에 바뀌면 알립니다.`;

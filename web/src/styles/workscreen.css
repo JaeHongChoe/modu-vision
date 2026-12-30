@@ -791,6 +791,16 @@ main:has(.inspection .review-grid) {
   .review .review-done {
     padding: var(--s-1) var(--s-2);
   }
+  /* 되짚어 연 사진에서는 확정 단추와 함께 있다: 둘이 한 화면에 들어와 확정 단추가 밀려나지 않는다. */
+  .review .review-end {
+    gap: var(--s-1);
+  }
+  .review .review-end > .stack-sm {
+    gap: var(--s-1);
+  }
+  .review .review-end > .stack-sm > .btn {
+    min-height: 32px;
+  }
   .review .decide-armed {
     padding: var(--s-1) var(--s-2);
   }
@@ -818,6 +828,72 @@ main:has(.inspection .review-grid) {
     position: sticky;
     top: 0;
     z-index: 1;
+  }
+}
+
+/* 휴대전화 너비: 사진, 확정 단추, 재검으로 온 이유가 옮기지 않은 첫 화면에 함께 들어온다. 합격은 사진 전체가 보여야 받으므로
+   그 사이에 다른 것을 두지 않는다. 단추는 사진 바로 아래에 있어 이유의 줄 수가 달라도 움직이지 않는다.
+   묶음 줄은 `목록으로`에, 순서 설명은 위치 표시의 풀이말에 있고, 보류 안내는 사진과 단추 다음에 온다. */
+@media (max-width: 600px) and (min-height: 601px) {
+  main:has(.inspection .review-grid) {
+    padding-top: var(--s-2);
+  }
+  main:has(.inspection .review-grid) .op-tabs {
+    display: none;
+  }
+  .screen.inspection:has(> h1 + .review) {
+    gap: 0;
+  }
+  .review {
+    gap: var(--s-2);
+  }
+  .review .review-head {
+    gap: var(--s-1);
+  }
+  .review .review-head > .row:last-child {
+    gap: var(--s-1) var(--s-2);
+    margin-left: 0;
+  }
+  .review .review-nav {
+    gap: var(--s-1);
+  }
+  .review .review-nav kbd {
+    display: none;
+  }
+  .review > .review-notes {
+    display: contents;
+  }
+  .review > .review-notes > :is(.order-note, p.muted) {
+    display: none;
+  }
+  .review > .review-notes > .held-note {
+    order: 1;
+  }
+  .review .review-grid {
+    gap: var(--s-2);
+  }
+  .review .review-side {
+    padding: var(--s-3);
+  }
+  .review .review-side:has(> .review-info) > .review-decide:not(.review-check) {
+    display: contents;
+  }
+  .review .review-side:has(> .review-info) > .review-decide:not(.review-check) > * {
+    order: -4;
+  }
+  .review
+    .review-side:has(> .review-info)
+    > .review-decide:not(.review-check)
+    > :is(.decide-buttons, .review-done, form) {
+    order: -6;
+  }
+  .review
+    .review-side:has(> .review-info)
+    > .review-decide:not(.review-check, :has(> .decide-buttons, > .review-done, > form))::before {
+    order: -6;
+  }
+  .review .review-side:has(> .review-info) > .review-top {
+    order: -5;
   }
 }
 

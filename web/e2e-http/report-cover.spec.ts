@@ -102,12 +102,17 @@ test('모델·현장 검사 보고서의 첫 쪽이 서버 기록과 맞고 A4�
   const modelCard = page.locator('.report-box').first();
   await expect(modelCard.getByText('보고서를 만들었습니다.')).toBeVisible({ timeout: 120_000 });
   await expect(modelCard).toContainText('보고서 요청 시각');
+  // 만든 보고서의 창은 첫 카드의 단추 위에 놓인다. 닫으면 지정한 뒤에도 닫혀 있고, 단추를 누르면 다시 열린다.
+  await modelCard.getByRole('button', { name: '닫기', exact: true }).click();
   await designate(
     page,
     page.getByRole('button', { name: '운영 모델로 지정…', exact: true }),
     '보고서 시험',
   );
   expect(await api(base)).toMatchObject({ activeModelId: model });
+  await expect(page.locator('.result-title')).toContainText('운영 중');
+  await expect(page.locator('.report-panel')).toHaveCount(0);
+  await modelCard.getByRole('button', { name: '모델 결과 보고서', exact: true }).click();
   await expect(modelCard).toContainText('운영 모델이나 판정 근거가 바뀌었습니다.');
   await expect(modelCard.getByRole('button', { name: '인쇄·PDF로 저장' })).toBeHidden();
   await modelCard.getByText('변경 전 보고서 보기').click();

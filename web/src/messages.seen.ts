@@ -60,6 +60,10 @@ export const sight = {
   retryTitle: '이 사진의 원본 크기를 다시 묻고 원본을 받습니다.',
 } as const;
 
+/** 운영 현황의 ‘필요한 배율을 알 수 없음’이 무슨 뜻인지 한 줄 */
+export const unknownScaleMeaning =
+  '가장 작은 불량의 크기가 정해지지 않아 충분히 확대하여 보았는지 알 수 없습니다.';
+
 /** 프로젝트 설정: 찾아야 하는 가장 작은 불량 크기 */
 export const smallestDefect = {
   title: '찾아야 하는 가장 작은 불량 크기',

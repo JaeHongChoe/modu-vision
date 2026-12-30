@@ -149,6 +149,7 @@ export function ReviewEnd({
   title,
   next,
   backLabel,
+  backShort,
   onBack,
   children,
 }: {
@@ -157,6 +158,8 @@ export function ReviewEnd({
   title: string;
   next: ReactNode;
   backLabel: string;
+  /** 단추에 보이는 짧은 말 */
+  backShort: string;
   onBack: () => void;
   children: ReactNode;
 }) {
@@ -167,7 +170,9 @@ export function ReviewEnd({
         <b>{title}</b>
         <div className="stack-sm">
           {next}
-          <Button {...onePress(onBack)}>{backLabel}</Button>
+          <Button aria-label={backLabel} {...onePress(onBack)}>
+            {backShort}
+          </Button>
         </div>
       </div>
     </div>

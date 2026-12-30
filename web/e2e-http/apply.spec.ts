@@ -590,8 +590,14 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
     `/projects/${projectId}/models/${latestModelId}/routing-forecast`,
   );
   expect(forecast.evaluation?.photos).toBeGreaterThan(0);
+  // 재검 예상량은 위에서 이미 펼친 상세 수치 안에 있다
   const workload = page.locator('[data-figure="review"]');
-  if (forecast.evaluation?.good === 0) {
+  await expect(workload).toBeVisible();
+  if (forecast.modelUse?.noGoodPass) {
+    // 양품을 하나도 합격으로 보지 못한 모델의 확인량은 성능처럼 보이는 숫자로 말하지 않는다
+    await expect(workload).toContainText('양품을 가리지 못합니다');
+    await expect(workload).not.toContainText('1,000장');
+  } else if (forecast.evaluation?.good === 0) {
     await expect(workload).toContainText('예측 보류');
     await expect(workload).toContainText('양품이 없어 현장 재검량을 예측할 수 없습니다');
     await expect(page.getByTestId('routing-forecast')).not.toContainText(/하루 1,000장|95% 범위/);
@@ -610,7 +616,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   await expect(use.locator('[data-verdict]')).toHaveAttribute('data-verdict', 'improve');
   // 이유는 사전 학습 파일이거나, 위치까지 약한 모델이면 찾는 비율이다
   await expect(use).toContainText(
-    /승인된 사전 학습 파일 없이 학습한 모델이라 운영 검사에 쓸 수 없습니다\.|불량을 찾는 비율이 낮아/,
+    /승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 사용할 수 없습니다\.|불량을 찾는 비율이 낮아/,
   );
   await page.goto(`/p/${projectId}/operate/inspect`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('폴더 검사');

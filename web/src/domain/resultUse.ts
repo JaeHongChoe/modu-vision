@@ -85,6 +85,41 @@ export function adviceOf(
   return forecast?.modelUse ?? null;
 }
 
+/**
+ * 저장한 평가가 지금의 검사와 달라 카드가 `다시 평가 필요`라고 하고, 지금 다시 평가할 수 있다.
+ * 이때 채운 단추는 안내의 `현재 기준으로 다시 평가` 하나이고 카드의 검사 단추는 채우지 않는다.
+ */
+export function asksReevaluation(
+  project: Pick<Project, 'modelFilesChangedAt' | 'classificationMode'>,
+  forecast: RoutingForecast | null | undefined,
+): boolean {
+  const facts = forecast?.evaluationOrientation;
+  return (
+    !!facts?.canReevaluate &&
+    !facts.checking &&
+    !facts.reevaluatedAt &&
+    !forecast?.regionEvaluation &&
+    !project.modelFilesChangedAt &&
+    project.classificationMode !== 'sorting' &&
+    adviceOf(project, forecast) === null
+  );
+}
+
+/**
+ * 서버의 판단이 없는 카드가 평가를 다시 하라거나 기다리라고 할 때의 걸음. 카드가 그런 말을 하지 않으면 null이다.
+ * 다시 평가할 수 있으면 안내의 단추가 채워지고(none), 시험 사진이 없어 다시 평가할 수 없으면 문장대로 다시 학습한다.
+ */
+export function outdatedStep(
+  project: Pick<Project, 'modelFilesChangedAt' | 'classificationMode'>,
+  forecast: RoutingForecast | null | undefined,
+): UseStep | null {
+  const facts = forecast?.evaluationOrientation;
+  if (!facts || forecast?.regionEvaluation || project.classificationMode === 'sorting') return null;
+  if (facts.checking || asksReevaluation(project, forecast)) return { kind: 'none' };
+  if (facts.reevaluatedAt) return { kind: 'records' };
+  return facts.canReevaluate ? null : { kind: 'advanced' };
+}
+
 export function stepOf(use: ModelUse): UseStep {
   const { step, short = [], shortLabel, code } = use;
   if (step === 'photos')

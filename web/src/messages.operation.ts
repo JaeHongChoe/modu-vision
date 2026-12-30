@@ -131,6 +131,7 @@ export const operation = {
     to: '새 운영 모델',
     rollbackTo: '되돌릴 모델',
     confirmNotUsable: '검사에 쓰지 말라는 모델임을 확인했습니다',
+    confirmMissing: '확인란을 선택하십시오.',
     noneYet: '없음',
     effects: [
       '새로 시작하는 실시간 검사와 사진·폴더 검사가 새 운영 모델을 씁니다. 다시 학습해도 운영 모델은 바뀌지 않습니다.',

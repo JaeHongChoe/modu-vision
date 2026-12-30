@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { carryNotice, stoppedRun } from '../messages.inspect';
+import { release } from '../messages.release';
 import {
   isOpenRun,
   isInterruptedWatch,
@@ -18,6 +19,8 @@ import {
   reviewRunStatus,
   reviewListLabel,
   reviewReason,
+  saysHold,
+  shortHold,
   secondCheckText,
   runReviewLead,
   isWaitingPass,
@@ -214,6 +217,14 @@ describe('검사 목록의 판정 출처', () => {
   it('합격 후보에는 잠금의 문장을, 합격 기준을 정하지 못하는 모델의 합격 후보에는 그 까닭을 말한다 (S478)', () => {
     const held = row(1, { verdict: 'REVIEW', reason: 'pass_candidate_held' });
     expect(reviewReason(held)).toContain('이번 버전은 자동 합격을 열지 않습니다.');
+    // 표의 행에서는 그 문장 대신 짧은 표시를 쓴다
+    expect(saysHold(reviewReason(held))).toBe(true);
+    expect(shortHold(reviewReason(held)!)).toBe('모델은 합격으로 보았습니다. 자동 합격 보류.');
+    expect(shortHold('흐림')).toBe('흐림');
+    // 사유가 보류를 이미 말하면 같은 말을 덧붙이지 않는다
+    expect(shortHold(`자동 합격을 보류합니다. ${release.automaticPass}`)).toBe(
+      '자동 합격을 보류합니다.',
+    );
     for (const [passHoldReason, says] of [
       ['more_than_two_labels', '이전 버전에서 이름표 3개 이상으로 학습한'],
       ['no_training_pass_cutoff', '학습 사진으로 합격 기준을 정하지 못한'],

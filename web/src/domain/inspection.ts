@@ -9,6 +9,7 @@ import { modelNumber } from './modelNames';
 import { carryNotice, stoppedRun, watchHistory } from '../messages.inspect';
 import { calibration } from '../messages.calibration';
 import { evidence } from '../messages.evidence';
+import { release } from '../messages.release';
 import { watchPeriod } from '../messages.sfRun';
 import type {
   CarriedDecision,
@@ -372,6 +373,20 @@ export function reviewReason({
   if (reason && Object.hasOwn(M.reasons, reason)) return M.reasons[reason];
   if (reason && reasonCode === reason && reasonMessage?.trim()) return reasonMessage;
   return M.reasonUnknown;
+}
+
+/** 자동 합격을 열지 않는 버전의 문장이 든 사유인가 */
+export const saysHold = (reason: string | null | undefined): boolean =>
+  !!reason?.includes(release.automaticPass);
+
+/**
+ * 그 문장은 한 화면에 한 번만 온전히 쓴다. 표의 행과 이미 말한 화면에서는 짧은 표시로 바꾼다.
+ * 남는 사유가 자동 합격을 보류한다고 이미 말하면 짧은 표시도 덧붙이지 않는다.
+ */
+export function shortHold(reason: string): string {
+  if (!saysHold(reason)) return reason;
+  const rest = reason.replaceAll(release.automaticPass, '').trim();
+  return /자동 합격을 보류/.test(rest) ? rest : `${rest} ${evidence.flag.held}.`.trim();
 }
 
 /**

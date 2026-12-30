@@ -214,9 +214,12 @@ test('운영 모델 유무와 관계없이 지정 사유와 단추가 긴 표와
       await expect(confirm).toBeDisabled();
       await dialog.getByText('자세히: 바뀌는 것과 판정 기준').click();
       await dialog.getByTestId('routing-forecast').scrollIntoViewIfNeeded();
-      await visible();
-      await dialog.getByText('지정 사유를 두 글자 이상 적으십시오.').click();
+      // 긴 설명을 내려 읽는 동안에도 단추와 남은 일이 보이고, 누르면 사유 칸 전체가 단추 위에 나온다
+      const needed = dialog.getByRole('button', { name: '지정 사유를 두 글자 이상 적으십시오.' });
+      for (const part of [needed, confirm]) await expect(part).toBeInViewport({ ratio: 1 });
+      await needed.click();
       await expect(field).toBeFocused();
+      await visible();
       await field.fill('확인');
       await expect(confirm).toBeEnabled();
       await visible();

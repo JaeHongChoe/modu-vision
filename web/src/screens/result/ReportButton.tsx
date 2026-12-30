@@ -19,7 +19,12 @@ import { openBlankWindow, showForPrint } from './printReport';
 
 const M = lifecycle.report;
 
-type Snapshot = { id: string; revision: string | null };
+type Snapshot = {
+  id: string;
+  revision: string | null;
+  /** 사람이 창을 닫았다. 운영 모델을 지정해 화면을 다시 그려도 첫 카드의 단추 위에 다시 펼치지 않는다 */
+  closed?: boolean;
+};
 
 function useReportMemory() {
   const [reports, setReports] = useState<ReadonlyMap<string, Snapshot>>(() => new Map());
@@ -100,8 +105,12 @@ function ReportJob({
       (project.activeModelId ?? project.latestModelId) === target.modelId
     : runSorting;
   const [saved, setSaved] = useState<string | null>(null);
-  // 이미 만든 문서가 있는 채로 화면을 다시 그리면(운영 모델 지정 직후) 창도 그대로 열려 있다
-  const [shown, setShown] = useState(true);
+  // 이미 만든 문서가 있는 채로 화면을 다시 그리면(운영 모델 지정 직후) 창은 사람이 둔 그대로다
+  const [shown, setShown] = useState(!snapshot?.closed);
+  const show = (open: boolean) => {
+    setShown(open);
+    if (snapshot) remember({ ...snapshot, closed: !open });
+  };
   const [printing, setPrinting] = useState<'opening' | 'opened' | 'blocked' | null>(null);
   if (!site) return beside ?? null;
   const job = report.data;
@@ -211,10 +220,10 @@ function ReportJob({
         className="card pad stack report-panel"
         role="group"
         aria-label={kind}
-        onKeyDown={(e) => e.key === 'Escape' && setShown(false)}
+        onKeyDown={(e) => e.key === 'Escape' && show(false)}
       >
         {content}
-        <Button size="sm" className="report-close" onClick={() => setShown(false)}>
+        <Button size="sm" className="report-close" onClick={() => show(false)}>
           {M.close}
         </Button>
       </div>
@@ -229,7 +238,7 @@ function ReportJob({
           aria-expanded={floating && job ? shown : undefined}
           onClick={() => {
             if (closed) {
-              setShown(true);
+              show(true);
               return;
             }
             setShown(true);
