@@ -7,6 +7,38 @@ def test_missing_measurements():
     assert report["inputs"]["pixels"]["relativeChange"] is None
 
 
+def _rows(held, *, passed=0, unsure=0):
+    from backend.tests.whole_records import drawn
+
+    def row(n, model, verdict, **assignment):
+        return dict(decisionId=f"r-{n}", source="run", project="p", modelVerdict=model, verdict=verdict, humanVerdict=None, score=.9,
+                    inputStats=dict(brightness=100., sharpness=10., pixels=1000.),
+                    fieldAssignment=drawn(key='["m"]', config=dict(modelId="m"), **assignment))
+
+    return ([row(n, "REVIEW", "재검", stream="held", wouldPass=True, automaticPass=False) for n in range(held)]
+            + [row(100 + n, "OK", "합격", stream="unsampled", wouldPass=True, automaticPass=True) for n in range(passed)]
+            + [row(200 + n, "REVIEW", "재검", stream="held", wouldPass=False, automaticPass=False) for n in range(unsure)])
+
+
+def test_the_recheck_allowance_is_not_judged_while_automatic_pass_is_closed():
+    """S39: with automatic pass off every candidate goes to a person, and 100 % against 20 % says nothing."""
+    closed = summarize(_rows(10), None, Thresholds())
+    assert (closed["reviewRate"], closed["reviewJudged"], closed["alerts"], closed["status"]) == (1, False, [], "unknown")
+    # One pass of the model by itself, or no candidate at all: the model itself sends these photos to a person.
+    for rows in (_rows(10, passed=1), _rows(0, unsure=10)):
+        judged = summarize(rows, None, Thresholds())
+        assert judged["reviewJudged"] and [alert["metric"] for alert in judged["alerts"]] == ["reviewRate"]
+
+
+def test_the_recheck_allowance_is_not_judged_for_a_model_that_never_passes_by_itself():
+    """A model of three labels has no pass cutoff: it sends every good photo to a person, and never as a candidate."""
+    rows = [dict(row, policy=dict(noCutoffReason="more_than_two_labels")) for row in _rows(0, unsure=10)]
+    never = summarize(rows, None, Thresholds())
+    assert (never["reviewRate"], never["reviewJudged"], never["alerts"]) == (1, False, [])
+    for policy in (dict(noCutoffReason="another"), dict(noCutoffReason=["more_than_two_labels"]), "more_than_two_labels", None):
+        assert summarize([dict(row, policy=policy) for row in rows], None, Thresholds())["reviewJudged"]
+
+
 def test_drift_settings_keep_other_limits_and_reject_a_stale_edit(server, monkeypatch):
     from backend.api.v2 import photo_pages
 
@@ -71,12 +103,13 @@ def test_drift_distinguishes_category_names_from_human_pass_fail_and_pending_wor
     assert summarize(rows, None, Thresholds())["reviewRate"] is None
 
 
-def test_webhook_once_per_model_day_metric(server, request):
+def test_webhook_once_per_model_day_metric(server, request, monkeypatch):
     import json
     import socket
     from datetime import datetime, timezone
     from backend.api.routes_project import _load_project_unfenced
     from backend.api.v2 import decision_records, store, drift
+    monkeypatch.setenv("TZ", "Asia/Seoul")
     app, api = server
     pid = create(api)
     project = _load_project_unfenced(next(app.state.project_dir.glob("*-"+pid)))
@@ -104,6 +137,21 @@ def test_webhook_once_per_model_day_metric(server, request):
     assert [r["decisionId"] for r in alert["evidence"]] == ["run-1"]
     report = api.get(f"/api/v2/projects/{pid}/drift?days=1").json()
     assert report["days"][0]["alerts"][0]["metric"] == "reviewRate"
+    assert report["days"][0]["day"] == alert["day"]
+    assert report["timeZone"] == alert["timeZone"] == "Asia/Seoul"
+    # One UTC partition touches two installation days. The third photo still belongs
+    # to the latter day and must not cause a second alert for that date.
+    for index, when in enumerate(("14:59:59", "15:00:00", "00:00:00")):
+        day = "2024-02-29" if index < 2 else "2024-03-01"
+        with decision_records.connection(directory) as db:
+            decision_records.save(db, dict(event, decisionId=f"run-{index + 2}", time=f"{day}T{when}+00:00"))
+        if index:
+            drift.queue_alerts(directory)
+    with decision_records.connection(directory) as db:
+        notices = [json.loads(r[0]) for r in db.execute("select body from mes.outbox")]
+    split = [r for r in notices if r.get("type") == "drift_alert" and r["day"].startswith("2024-")]
+    assert [(r["day"], r["evidence"][0]["decisionId"]) for r in split] == [
+        ("2024-02-29", "run-2"), ("2024-03-01", "run-3")]
 
 
 from backend.tests.test_api_v2 import create, server

@@ -9,6 +9,8 @@ from backend.api.v2 import line_keys
 from backend.tests.test_assistant_decision_preview import pending
 from backend.tests.test_assistant_product_journeys import API, respond, session, start_journey, wait
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 pytest_plugins = ["backend.tests.test_team_server"]
 HEADER = "X-Modu-Line-Key-Revision"
 TOOL = "revoke_inference_key"

@@ -49,6 +49,8 @@ def _files(root: Path, excluded_root: Path | None = None, *, skip_sqlite_journal
             if name.startswith('.annotation-atomic-'):
                 continue  # Private publication backups are not project artifacts.
             path = parent / name
+            if path == root / 'v2' / 'photo-orientation.jsonl':
+                continue  # Grows while the photos of older models are checked. A restored project is checked again.
             if path.is_symlink():
                 raise ArchiveError("Project or source contains an unsupported file or symbolic link")
             if skip_sqlite_journals and name.endswith(("-wal", "-shm")) and _sqlite_file(path.with_name(name[:-4])):
@@ -534,11 +536,12 @@ def _rebind_versions(staging: Path, old_project: Path, target: Path,
     return digests
 
 
-def _rebind_training_version_aliases(target: Path, previous_digests: dict[str, str], *, final_target: Path | None = None) -> None:
-    """Metadata aliases use relocated verified versions; checkpoint bytes stay fixed."""
+def _rebind_training_version_aliases(target: Path, previous_digests: dict[str, str], *, final_target: Path | None = None,
+                                     keep=lambda parts: False) -> None:
+    """Metadata aliases use relocated verified versions; checkpoint bytes stay fixed. ``keep``: files left alone."""
     immutable = _immutable_package_roots(target)
     for path in (target / "models").rglob("*.json"):
-        if any(path.is_relative_to(root) for root in immutable):
+        if any(path.is_relative_to(root) for root in immutable) or keep(path.relative_to(target).parts):
             continue
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
@@ -895,6 +898,11 @@ def _restore_archive(archive_path: Path, target_dir: Path, *, staging_dir: Path 
             total = sum(int(row["size"]) for row in rows)
             if total > MAX_TOTAL_BYTES or any(not _safe_member(name) for name in expected):
                 raise ArchiveError("Backup exceeds limits or contains an unsafe path")
+            from backend.line_records import CannotOpen, refuse_archive
+            try:
+                refuse_archive(source, archive_path.name)
+            except CannotOpen as exc:
+                raise ArchiveError(str(exc), 409) from exc
             old_project = Path(manifest["original_project_dir"])
             old_source = Path(manifest["original_source_dir"]) if manifest.get("original_source_dir") else None
             if (target_dir == old_project or target_dir.is_relative_to(old_project)
