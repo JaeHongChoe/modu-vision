@@ -182,7 +182,7 @@ def _engine(call, *args, code: Optional[str] = None, **kwargs):
 
 # ---------------------------------------------------------------- project helpers
 
-def _project(request: Request, *, read_only=False) -> dict:
+def _project(request: Request, *, read_only=False, removing=False) -> dict:
     """The path's project, already resolved and bound to this request by ProjectContextMiddleware; projects of the
     old desktop app (without v2 state) are not addressable here."""
     project = getattr(request.state, "scoped_project", None)
@@ -192,7 +192,16 @@ def _project(request: Request, *, read_only=False) -> dict:
     from . import carried
     # While the project's inspections are being read again after an upgrade or a restore, nothing of it is
     # answered from records that are still being compared: 503 with the progress (start-check reads it).
-    carried.require_ready(project, line=bool(getattr(request.state, "line_key_id", None)))
+    try:
+        carried.require_ready(project, line=bool(getattr(request.state, "line_key_id", None)))
+    except ApiV2Error as exc:
+        from . import unstarted
+        if (exc.code not in (carried.CHECK_FAILED, "record_file_unreadable")
+                or not (removing or unstarted.removal_read(request))):
+            raise
+        from .decision_records import corrections_on_removal
+        if corrections_on_removal(project, store.metadata(project)[0]).receiver is not None:
+            raise
     if read_only:
         return project
     import_files.recover(project)
@@ -999,7 +1008,8 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
 @router.delete("/projects/{project_id}", responses=output.json_response(output.ProjectDeleted), openapi_extra=policy('destructive'))
 def delete_project(project_id: str, request: Request, expectedName: str | None = None,
                    expectedPhotos: int | None = None, expectedModels: int | None = None,
-                   expectedHolds: str | None = None, expectedExcluded: int | None = None):
+                   expectedHolds: str | None = None, expectedExcluded: int | None = None,
+                   expectedUndeliveredCorrections: str | None = None, expectedCorrectionIds: str | None = None):
     """Deletes the project permanently: its whole folder (project.json, photos, unlabeled photos, trained models,
     evaluations, saved split, v2 state). Refused while a training job or an import runs (409), and while the old
     desktop renderer has this project open as its current project (409 project_open). Nothing is recoverable from
@@ -1007,7 +1017,7 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
     import shutil
     from backend.api.v2.inspection import protect_deletion
     from backend.api import routes_project as projects
-    project = _project(request)
+    project = _project(request, removing=True)
     root = Path(request.app.state.project_dir).resolve()
     folder = Path(project["project_dir"]).resolve()
     if folder.parent != root or folder.is_symlink():
@@ -1028,8 +1038,22 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         # Read without storing anything: the project is refused or deleted, never changed first.
         state = store.preview_state(project)
         _check_approval_revision(request, state)
-        from .project_removal import inventory, summary
-        shown = summary(project, state)
+        from .project_removal import inventory, reviewed_removal, summary
+        from .decision_records import corrections_on_removal, settle_removal
+        corrections = corrections_on_removal(project, state)
+        shown = summary(project, state, corrections)
+        # Older pages only confirmed the other counts. They cannot approve losing
+        # corrections. A card carries its own snapshot, checked by settle_removal.
+        missing = expectedUndeliveredCorrections is None and reviewed_removal.get() is None
+        legacy = any(value is not None for value in (expectedName, expectedPhotos, expectedModels, expectedExcluded, expectedHolds))
+        unknown = corrections.count is None and (corrections.receiver is not False or corrections.lost_ledger)
+        try:
+            ids_changed = expectedCorrectionIds is not None and json.loads(expectedCorrectionIds) != list(corrections.ids)
+        except (ValueError, RecursionError):
+            ids_changed = True
+        if (missing and (legacy and corrections.count != 0 or unknown) or ids_changed
+                or expectedUndeliveredCorrections is not None and expectedUndeliveredCorrections != json.dumps(corrections.count)):
+            raise ApiV2Error(409, "project_removal_changed", "정정 통보 내역을 다시 확인한 뒤 삭제를 승인하십시오.", details=shown)
         try:
             holds = json.loads(expectedHolds) if expectedHolds is not None else shown["holds"]
         except ValueError:
@@ -1051,8 +1075,7 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         from .inspection import actor
         from .project_removal import guard_removal, open_work, write_record
         holds = shown["holds"]
-        from .decision_records import settle_removal
-        settle_removal(project, removed)
+        settle_removal(project, removed, corrections)
         work = open_work(project)
         if work:
             removed.update(secondChecks=work[0], undecided=work[1])

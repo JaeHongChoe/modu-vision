@@ -24,4 +24,6 @@ if [[ -f $zone_file ]]; then
     zone=$(deploy/site-zone --value "$zone_file")
     if [[ -n $zone ]]; then export MV_TIMEZONE=$zone; fi
 fi
-exec "${VISION_AI_PYTHON:-.team-backend/bin/python}" -m backend.team_restore "$(basename "$0")" "$root" "$archive" "${@:2}" "${ack[@]}"
+"${VISION_AI_PYTHON:-.team-backend/bin/python}" -m backend.team_restore "$(basename "$0")" "$root" "$archive" "${@:2}" "${ack[@]}"
+echo "서비스를 시작하기 전에 백업 시점으로 돌아간 라인 키와 계정 권한을 확인하십시오."
+echo "회수했던 키와 역할을 다시 회수하고, 중지했던 계정을 다시 중지하고 변경했던 비밀번호를 다시 바꾸십시오."

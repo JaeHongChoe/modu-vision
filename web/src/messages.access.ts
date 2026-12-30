@@ -378,7 +378,11 @@ export const modelHold = {
     evidence: '자동 합격 근거 확인',
     normal: '양품 이름표 확인',
   },
-  available: '이 목록에서 직접 확인할 수 있는 사진만 셉니다.',
+  available: '직접 확인할 수 있는 사진만 셉니다. 다른 사람이 맡은 사진은 열 수 없습니다.',
+  unavailable:
+    '현재 이 목록에서 직접 확인할 수 있는 재검 사진이 없습니다. 위의 보류 사유를 확인하십시오.',
+  fileWarning:
+    '운영 모델 파일이 판정 당시와 같은지 확인할 수 없습니다. 이전에 자동으로 합격한 사진을 한 장씩 확인하십시오.',
 } as const;
 
 export const queue = {

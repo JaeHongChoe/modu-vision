@@ -134,7 +134,7 @@ import { returnedCause, returnedWithoutCause } from '../../domain/returnedPass';
 import { reviewNext as RN } from '../../messages.reviewnext';
 import { AfterSettlement, CopyAway, NextRun, ReviewEnd, answerCounts } from './ReviewNext';
 import { DefinitionToggle, useDefinition } from './Definition';
-import { WithdrawalMark, WithdrawalWarnings } from './WithdrawalWarnings';
+import { WithdrawalMark, WithdrawalWait, WithdrawalWarnings } from './WithdrawalWarnings';
 
 /** 되돌리기 단추의 일: 본인의 확정을 되돌리거나, 다른 사람의 확정에 다른 의견을 기록한다. */
 const undoAct = (row: InspectionRow) => (row.undoRecords === 'disagreement' ? 'dispute' : 'undo');
@@ -997,7 +997,10 @@ export function ReviewMode({
     return (
       <Card pad className="stack">
         <WithdrawalWarnings projectId={project.id} run={run.id} />
-        <p>{M.reviewStartNone}</p>
+        <p>
+          {M.reviewStartNone}
+          <WithdrawalWait projectId={project.id} />
+        </p>
         <div>
           <Button onClick={onClose}>{closeLabel}</Button>
         </div>
@@ -1164,6 +1167,7 @@ export function ReviewMode({
             {closeLabel}
           </Button>
         </div>
+        <WithdrawalWait projectId={project.id} />
       </div>
       <WithdrawalWarnings projectId={project.id} run={run.id} />
       <div className="review-notes">

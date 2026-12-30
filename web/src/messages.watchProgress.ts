@@ -1,4 +1,5 @@
 import { num } from './domain/num';
+import { inputState } from './messages.inputState';
 import { durationText } from './messages.record';
 
 /**
@@ -21,13 +22,28 @@ export const watchProgress = {
     `지금 속도가 이어지면 기다리는 사진을 모두 검사하는 데 약 ${durationText(seconds)} 걸립니다.`,
   lost: (n: number) =>
     `사진 ${num(n)}장은 서버가 사본을 확보하기 전에 바뀌거나 없어져 검사하지 못했습니다. 합격으로 세지 않습니다. 해당 부품을 다시 촬영해 검사하십시오.`,
+  /** 기본 방식에서만: 완성된 사진이었는지 알 수 없는 채 바뀐 파일. 유실 0장으로 읽히지 않게 따로 말한다 */
+  lostUnknown: (n: number) =>
+    `파일 ${num(n)}개는 확보하기 전에 내용이 바뀌었습니다. 저장 중이었는지, 다른 사진으로 덮어썼는지 서버가 알 수 없어 검사하지 못한 사진 수에 넣지 않았습니다. 촬영 장비가 지원하면 사진 도착 방식을 ‘이름 바꾸기’나 ‘완료 표시’로 바꾸십시오. 두 방식에서는 새 사진을 처음 확인할 때 사본을 확보합니다.`,
+  lostValue: (lost: number, unknown: number) =>
+    unknown ? `${num(lost)}장 · 알 수 없음 ${num(unknown)}개` : `${num(lost)}장`,
+  /** 서버가 지우지 않고 남긴 사본. 필요 없음을 증명하지 못한 파일은 지우지 않는다 */
+  keptCopies: (n: number) =>
+    `어느 사진의 사본인지 확인할 수 없는 파일 ${num(n)}개를 삭제하지 않고 보관했습니다. 서버 관리자는 이 검사 폴더의 .spool에서 내용을 확인하십시오. 검사하지 못한 사진이면 해당 부품을 다시 검사하십시오.`,
   lostNames: (n: number) => `최근 검사하지 못한 사진 ${num(n)}장의 이름과 시각`,
   lostLink: '검사하지 못한 사진 이름 보기',
   /** 접힌 줄: 사본이 없는 사진과 판정이 없는 사진을 나누어 센다 */
-  summary: (unsecured: number, unjudged: number) =>
+  summary: (unsecured: number, unjudged: number, held = 0) =>
     unsecured + unjudged
-      ? `감시 진행 · 사본 확보 전 ${num(unsecured)}장 · 판정 전 ${num(unjudged)}장`
+      ? `감시 진행 · 사본 확보 전 ${num(unsecured)}장 · 판정 전 ${num(unjudged)}장${
+          held ? ` · 그중 멈춘 감시 ${num(held)}장` : ''
+        }`
       : '감시 진행 · 기다리는 사진 없음',
+  /** 멈춘 감시가 아직 가지고 있는 사진 */
+  stopped: inputState.stopped,
+  stoppedTitle: '멈춘 실시간 검사에 판정하지 않은 사진이 있습니다',
+  stoppedWaiting: (n: number) =>
+    `사진 ${num(n)}장은 멈추기 전에 들어왔으나 아직 검사하지 않아 판정이 없습니다. 검사를 열어 중지 사유를 해결한 뒤 다시 시작하십시오.`,
   figures: '감시 진행',
   /** 폴더 이름을 모르는 감시. 검사 화면의 제목과 같은 이름이며 번호를 이름처럼 적지 않는다. */
   unnamed: '실시간 검사',

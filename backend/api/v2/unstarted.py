@@ -236,6 +236,14 @@ def why(project):
     return START if started else None
 
 
+def removal_read(request):
+    """Only the assistant's catalogue preview needs these reads to reach the
+    removal card. Never use a request header as authority for this exception."""
+    from . import approval_revision
+    return (approval_revision.previewing.get() and approval_revision.scoped()
+            and request.scope["route"].name in ("get_project", "list_photos"))
+
+
 def admitted(request, project, actor, open_routes):
     """For ``access.enforce``: the settings, or a refusal. None on one of the ``open_routes``, which answer with
     ``request.state.project_stopped``."""
@@ -254,7 +262,14 @@ def admitted(request, project, actor, open_routes):
         raise ApiV2Error(404, "not_found", "프로젝트를 찾을 수 없습니다.")
     if reason == START and started.get("busy"):
         raise record_in_use()
-    if request.scope["route"].name in open_routes:
+    # Only whole-project removal can proceed without this ledger. Return the real
+    # settings so access.enforce still checks the caller's role on both routes.
+    route = request.scope["route"].name
+    if (reason == START and ledger_lost(project)
+            and (removal_read(request) or route == "delete_project" or route == "removal_holds" and "run" not in request.query_params
+                 and request.query_params.get("includeProject", "").lower() == "true")):
+        return state
+    if route in open_routes:
         request.state.project_stopped = stopped
         return None
     raise ApiV2Error(503, reason, stopped.message, details=stopped.model_dump(exclude_none=True))

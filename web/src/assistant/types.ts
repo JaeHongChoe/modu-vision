@@ -199,6 +199,7 @@ export interface ServerEvent {
 }
 
 export interface RemovalReceipt {
+  correctionMessage?: string;
   project: string;
   complete: boolean;
 }

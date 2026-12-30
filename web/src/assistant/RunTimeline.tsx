@@ -867,6 +867,15 @@ function Approval({
   } = approvalPreview(item, props.project, person);
   const checkingDecision = pending && props.checkingDecision === item.requestId;
   const checking = pending && item.tool === 'delete_project' && props.checkingRemoval;
+  // 삭제 후 오늘 화면으로 돌아갈 때 작은 창에서도 정정 안내를 읽을 수 있어야 한다.
+  const removal = item.target.removal;
+  const keepPanel =
+    pending &&
+    item.tool === 'delete_project' &&
+    removal &&
+    typeof removal === 'object' &&
+    'correctionMessage' in removal &&
+    removal.correctionMessage;
   const summary = warning
     ? []
     : [
@@ -1039,6 +1048,7 @@ function Approval({
       role="group"
       aria-labelledby={`ap-${item.id}`}
       data-approval
+      data-keeps-panel={keepPanel ? '' : undefined}
     >
       <h3 id={`ap-${item.id}`}>
         {checking

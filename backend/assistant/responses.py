@@ -170,6 +170,9 @@ class AssistantAccepted(BaseModel):
 class AssistantRemoval(BaseModel):
     project: str
     complete: bool
+    undeliveredCorrections: int | None
+    correctionIds: list[str]
+    correctionMessage: str
 
 
 class AssistantApproval(AssistantAccepted):

@@ -417,6 +417,8 @@ export interface DatasetPage {
 export interface DeleteProjectResult {
   name: string;
   undeliveredCorrections?: number | null;
+  correctionIds?: string[];
+  correctionMessage?: string;
   photos: number;
   models: number;
 }

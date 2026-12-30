@@ -228,6 +228,25 @@ def test_checked_link_and_held_bytes(tmp_path):
         model_description.bound(broken)
 
 
+def test_home_waits_for_the_files_of_a_recorded_evaluation(two, monkeypatch):  # noqa: F811
+    from backend.engine import model_files
+
+    # A new file cannot populate the ordinary digest cache yet.
+    monkeypatch.setattr(model_files, "_settled", lambda stamp: False)
+    client, _, project = two("classification")
+
+    def home():
+        rows = client.get("/api/v2/home").raise_for_status().json()["items"]
+        return next(row for row in rows if row["projectId"] == project["id"])
+
+    first = home()
+    assert first["automaticPassUnknown"] and first["passCriterion"] is None, first["passCriterion"]
+    listed_files._reader.submit(int).result(timeout=30)
+    known = home()
+    assert not known["automaticPassUnknown"]
+    assert known["passCriterion"]["certification"]["met"] is True
+
+
 @pytest.mark.parametrize("kind", ["classification", "detection", "segmentation", "anomaly"])
 def test_neighbour_and_replacement(two, kind, monkeypatch):  # noqa: F811
     _, other, neighbour = two("classification", name="다른 프로젝트")
@@ -243,12 +262,13 @@ def test_neighbour_and_replacement(two, kind, monkeypatch):  # noqa: F811
             replies.append(rows[neighbour["id"]])
         return replies
 
-    # The first list lets the files of a model be read behind it, and a read can bring the next one: until two lists agree.
-    for _ in range(20):
+    before = pages()
+    if before[2]["automaticPassUnknown"]:
+        listed_files._reader.submit(int).result(timeout=30)
         before = pages()
-        listed_files._reader.submit(lambda: None).result(timeout=30)
-        if pages() == before:
-            break
+    assert not before[2]["automaticPassUnknown"]
+    assert before[2]["passCriterion"]["certification"]["met"] is True
+    assert pages() == before
     path.unlink()
     try:
         assert pages() == before

@@ -5292,6 +5292,9 @@ export type ReviewPacePage = {
 };
 
 export type ReviewQueueView = {
+  modelWarnings?: {
+    [key: string]: "model_files_unconfirmed";
+  };
   modelStops?: Array<ModelStop>;
   items: Array<ReviewItem>;
   counts: {
@@ -5301,7 +5304,7 @@ export type ReviewQueueView = {
     [key: string]: Array<ReviewItem>;
   };
   unavailable?: {
-    [key: string]: "review_origin_missing" | "upgrade_check_running" | "unavailable";
+    [key: string]: "review_origin_missing" | "upgrade_check_running" | "records_preparing" | "unavailable";
   };
   leftOut?: {
     [key: string]: LeftOut;
@@ -6700,8 +6703,12 @@ export type WatchProgress = {
   receivedPerMinute?: number | null;
   finishedPerMinute?: number | null;
   lost: number;
+  lostUnknown?: number | null;
+  keptCopies?: number | null;
   behindLimitSeconds: number;
   behind: boolean;
+  lateSince?: string | null;
+  lateSeconds?: number | null;
 };
 
 export type WatchRecheck = {

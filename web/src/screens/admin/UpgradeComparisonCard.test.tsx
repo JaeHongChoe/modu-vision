@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UpgradeComparisons } from '../../api/setup';
 import { createFakeSetup, FAKE_UPGRADE_NOTICES } from '../../api/fake/setup';
 import { upgradeComparison as M } from '../../messages.adminSetup';
-import { ApprovalScope, UpgradeComparisonCard } from './UpgradeComparisonCard';
+import { Approval, ApprovalScope, UpgradeComparisonCard } from './UpgradeComparisonCard';
 
 let data: UpgradeComparisons;
 vi.mock('../../api/setupHooks', () => ({
@@ -150,6 +150,25 @@ describe('업그레이드 전후 판정 대조', () => {
     expect(page()).toContain(`${M.finding.capture_failed} · 전체 프로젝트 · ${M.cause(cause)}`);
     expect(scope()).toContain(M.withoutComparison);
     expect(scope()).not.toContain('승인하지 않은 변화가 나오면 다시 막습니다');
+  });
+
+  it.each([
+    ['read', []],
+    ['reading', [M.rereading]],
+    ['failed', [M.notReread]],
+  ] as const)('보고서가 %s이면 승인을 보낼 수 있는지와 그 까닭을 적는다', (reading, said) => {
+    const html = renderToStaticMarkup(
+      <Approval report={data.reports[0]!} reading={reading} open setOpen={() => {}} />,
+    );
+    for (const line of [M.rereading, M.notReread])
+      expect(html.includes(line)).toBe((said as readonly string[]).includes(line));
+    expect(html).toContain(M.reason);
+  });
+
+  it('업그레이드의 판정 장치를 다르게 쓴 안내도 다른 안내와 같이 서버가 쓴 그대로 보인다', () => {
+    const device = '확인 필요 · 서비스의 판정 장치 cuda:0에서 대조하지 못해 cpu에서 대조했습니다.';
+    data.reports[0]!.notices = [FAKE_UPGRADE_NOTICES[0]!, device];
+    expect(page()).toContain(`<li>${device}</li>`);
   });
 
   it('로그인 없는 단일 사용자 설치에는 표시하지 않는다', async () => {

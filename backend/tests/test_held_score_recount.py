@@ -54,18 +54,55 @@ def test_recount_and_receipt_roll_back_together(tmp_path, monkeypatch):
         assert evidence.read(db, cfg["key"])["caught"] == 0
 
 
-def test_new_side_recounts_once_and_reports_each_project_without_an_operating_model(tmp_path, monkeypatch):
+def test_the_recount_advances_within_a_single_rule_and_keeps_its_receipt(tmp_path, monkeypatch):
+    from backend.api.v2 import evidence_check, field_tally
+
+    cfg, needed = previous(tmp_path, monkeypatch)
+    monkeypatch.setattr(evidence_check, "large", lambda db: True)
+    monkeypatch.setattr(field_tally, "PROGRESS_EVERY", 1)
+    seen = []
+    with evidence.together(progress=lambda done, total: seen.append((done, total))), ledger.connection(tmp_path) as db:
+        assert evidence.removed_credits(db) == (1, needed)
+        assert evidence.read(db, cfg["key"])["caught"] == 0
+    assert any(0 < done < total for done, total in seen), seen
+
+
+def test_a_failed_report_leaves_the_removal_for_the_retry(tmp_path, monkeypatch):
+    previous(project(tmp_path, "기록"), monkeypatch)
+    before = dict(models=[], blocks=[], capturedAt="then", device=None)
+    facts = comparison.compare(tmp_path, before)
+
+    def interrupted(*args):
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(comparison, "write_json", interrupted)
+        with pytest.raises(OSError, match="interrupted"):
+            comparison.finish(tmp_path, "a" * 40, facts)
+    assert comparison.compare(tmp_path, before)["notices"] == facts["notices"] != []
+
+
+def test_new_side_recounts_once_and_reports_each_project_without_an_operating_model(tmp_path, monkeypatch, capsys):
+    from backend.api.v2 import upgrade_comparisons
+
     intact, partial, lost = [project(tmp_path, name) for name in ("기록", "일부", "전체")]
     cfg, needed = previous(intact, monkeypatch)
     previous(partial, monkeypatch, missing=True)
     before = dict(models=[], blocks=[], capturedAt="then", device=None)
-    for _ in range(2):
+    # Losing a real ledger leaves its receipt. A new project has neither.
+    previous(lost, monkeypatch)
+    (lost / ledger.FILE).unlink()
+    for attempt in range(2):
         ledger._sure.clear()
         facts = comparison.compare(tmp_path, before)
+        assert capsys.readouterr().out.splitlines().count("기록 · 판정 기록을 다시 집계하고 있습니다.") == 1 - attempt
         assert comparison.finish(tmp_path, "a" * 40, facts) == 0
         report = comparison.recent(tmp_path)[0]
         lines = comparison.summary(report)
-        assert f"기록 · 판정 기록을 다시 집계해 확인한 양품 1개와 검출한 불량 {needed}개를 현장 근거에서 제외했습니다." in lines
+        assert upgrade_comparisons._report(tmp_path, report).notices == report["notices"]
+        notice = (f"기록 · 점수 보정이 적용되지 않아 보류한 판정을 다시 집계해 확인한 양품 1개와 "
+                  f"검출한 불량 {needed}개를 현장 근거에서 제외했습니다. 놓친 불량은 계속 집계합니다.")
+        assert lines.count(notice) == report["notices"].count(notice) == 1 - attempt
         for name in ("일부", "전체"):
             assert f"{name} · 판정 기록이 부족해 현장 근거에서 제외한 양품과 불량 수를 알 수 없습니다. 판정 기록과 백업을 확인하십시오." in lines
         assert not (lost / ledger.FILE).exists()

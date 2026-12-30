@@ -306,6 +306,9 @@ export type AssistantProjectUsage = {
 export type AssistantRemoval = {
   project: string;
   complete: boolean;
+  undeliveredCorrections: number | null;
+  correctionIds: Array<string>;
+  correctionMessage: string;
 };
 
 export type AssistantRun = {
@@ -4988,7 +4991,7 @@ export type ProjectDeleted = {
   deleted: string;
   name: string;
   removed: {
-    [key: string]: number;
+    [key: string]: number | Array<string> | string | null;
   };
   recoverable: boolean;
   complete: boolean;
@@ -5417,6 +5420,8 @@ export type RemovalSummary = {
   secondChecks?: number | null;
   operating?: boolean | null;
   undeliveredCorrections?: number | null;
+  correctionIds?: Array<string>;
+  correctionMessage?: string;
 };
 
 export type ReplacedPhoto = {
@@ -5753,6 +5758,9 @@ export type ReviewPacePage = {
 };
 
 export type ReviewQueueView = {
+  modelWarnings?: {
+    [key: string]: "model_files_unconfirmed";
+  };
   modelStops?: Array<ModelStop>;
   items: Array<ReviewItem>;
   counts: {
@@ -5762,7 +5770,7 @@ export type ReviewQueueView = {
     [key: string]: Array<ReviewItem>;
   };
   unavailable?: {
-    [key: string]: "review_origin_missing" | "upgrade_check_running" | "unavailable";
+    [key: string]: "review_origin_missing" | "upgrade_check_running" | "records_preparing" | "unavailable";
   };
   leftOut?: {
     [key: string]: LeftOut;
@@ -7185,8 +7193,12 @@ export type WatchProgress = {
   receivedPerMinute?: number | null;
   finishedPerMinute?: number | null;
   lost: number;
+  lostUnknown?: number | null;
+  keptCopies?: number | null;
   behindLimitSeconds: number;
   behind: boolean;
+  lateSince?: string | null;
+  lateSeconds?: number | null;
 };
 
 export type WatchRecheck = {
@@ -7550,6 +7562,8 @@ export interface Operations {
       expectedModels?: number | null;
       expectedHolds?: string | null;
       expectedExcluded?: number | null;
+      expectedUndeliveredCorrections?: string | null;
+      expectedCorrectionIds?: string | null;
     };
     responses: {
       "200": ProjectDeleted;

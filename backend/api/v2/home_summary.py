@@ -314,6 +314,15 @@ def summarize(project, actor=None):
         with evaluation_jobs.only_looking():
             try:
                 facts = inspection.run_policy(project, designated, policy_state)
+                # A list may trust the date of a training note for display. Certification
+                # needs actual digests. Ask for them even if the note is newer than the files.
+                if facts and (facts.get("passCriterion") or {}).get("certification", {}).get("reason") == "no_evaluation":
+                    root = model_binding.folder(project, designated)
+                    if listed_files.unchanged_since_note(root):
+                        listed_files.digests(root)
+                        raise NotKnownYet(None)
+                    if listed_files.awaited(root):
+                        raise NotKnownYet(None)
             except NotKnownYet as pending:
                 facts, unknown = None, not pending.failed
         # Without a policy an inspection leaves every pass to a person, so the page says "held".

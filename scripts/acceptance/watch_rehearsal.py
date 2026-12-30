@@ -3,7 +3,8 @@
   MV_REHEARSAL=watch_rehearsal scripts/acceptance/day_run.sh --out "$PWD/watch-$(date +%s)" --minutes 20
 
 One photo every 3 s into each of two folders; a quarter of them takes a name again that is 60 s old. Then the sender stops and
-the watches get --drain minutes for the rest. result.json holds what came in, was secured, judged and lost."""
+the watches get --drain minutes for the rest. result.json holds what came in, was secured, judged, failed and lost. It ends with
+0 only when every photo that was sent has one verdict on its own bytes, and the record says the same."""
 import argparse
 from collections import Counter
 from contextlib import closing
@@ -71,29 +72,58 @@ class Rehearsal(day_run.Plant):
                    for rows in self.progress):
                 return
 
+    @staticmethod
+    def unlike_the_record(home, rows):
+        """How many verdicts stand on other bytes than the file of the photo has now or than its decision record names.
+        None: there is no record to compare with."""
+        ledger = home.parent.parent / "line-decisions.sqlite"
+        if not ledger.is_file():
+            return None
+        with closing(sqlite3.connect(f"file:{ledger}?mode=ro", uri=True)) as db:
+            named = {key: digest for key, digest in db.execute(
+                "select id,json_extract(body,'$.photoHash') from decisions where id>=? and id<?", (home.name + "-", home.name + "."))}
+        wrong = 0
+        for pid, digest, error in rows:
+            if error:
+                continue
+            photo = home / str(pid)
+            now = hashlib.sha256(photo.read_bytes()).hexdigest() if photo.is_file() else None
+            wrong += not digest == now == named.get(f"{home.name}-{pid}")
+        return wrong
+
     def result(self):
         out = []
         for i, home in enumerate(self.homes()):
             with closing(sqlite3.connect(f"file:{home / 'run.sqlite'}?mode=ro", uri=True)) as db:
-                judged = Counter(row[0] for row in db.execute(
-                    "select s.digest from snapshots s join photos p on p.id=s.pid where p.result is not null"))
-            sent, rows, status = self.sent[i], self.progress[i], self.call("last", self.runs[i])
+                rows = db.execute("""select p.id,s.digest,json_extract(p.result,'$.processingError') from photos p
+                                     left join snapshots s on p.id=s.pid where p.result is not null""").fetchall()
+            judged = Counter(digest for _, digest, error in rows if not error)
+            failed = Counter(error for _, _, error in rows if error)
+            unlike = Rehearsal.unlike_the_record(home, rows)
+            sent, told, status = self.sent[i], self.progress[i], self.call("last", self.runs[i])
             delay = sorted(self.secured[i][digest] - at for digest, at in sent.items() if digest in self.secured[i])
             waits = [row["at"] - day_run.datetime.fromisoformat(row["oldestWaitingAt"]).timestamp()
-                     for row in rows if row["oldestWaitingAt"]]
-            sending = [row for row in rows if row["at"] <= self.stopped]
+                     for row in told if row["oldestWaitingAt"]]
+            sending = [row for row in told if row["at"] <= self.stopped]
             out.append(dict(
                 sent=len(sent), namesReplaced=self.replaced[i], secured=len(delay), judged=len(sent.keys() & judged.keys()),
                 judgedTwice=sum(judged[digest] > 1 for digest in sent), lost=status["replacedPhotos"]["count"],
                 neither=len(sent.keys() - judged.keys()) - status["replacedPhotos"]["count"],
+                failed=dict(failed), judgedUnsent=sum(count for digest, count in judged.items() if digest not in sent),
+                unlikeTheRecord=unlike,
                 securedAfterSeconds=dict(median=round(statistics.median(delay), 2), p95=round(delay[int(.95 * len(delay))], 2),
                                          longest=round(delay[-1], 2)),
-                longestWaitSeconds=round(max(waits, default=0)), mostUnjudged=max(row["unjudged"] for row in rows),
-                unjudgedWhenSenderStopped=sending[-1]["unjudged"], behind=sum(row["behind"] for row in rows),
+                longestWaitSeconds=round(max(waits, default=0)), mostUnjudged=max(row["unjudged"] for row in told),
+                unjudgedWhenSenderStopped=sending[-1]["unjudged"], behind=sum(row["behind"] for row in told),
                 finishedPerMinute=[row["finishedPerMinute"] for row in sending[::60]],
-                drainedAfterSeconds=next((round(row["at"] - self.stopped) for row in rows if row["at"] > self.stopped
-                                          and not row["unsecured"] + row["unjudged"]), None), last=rows[-1]))
+                drainedAfterSeconds=next((round(row["at"] - self.stopped) for row in told if row["at"] > self.stopped
+                                          and not row["unsecured"] + row["unjudged"]), None), last=told[-1]))
         return out
+
+
+def verdict(watches):
+    return int(any(watch["neither"] or watch["judgedTwice"] or watch["lost"] or watch["failed"] or watch["judgedUnsent"]
+                   or watch["unlikeTheRecord"] or watch["judged"] != watch["sent"] for watch in watches))
 
 
 def main():
@@ -143,7 +173,7 @@ def main():
             if watcher.ident:
                 watcher.join()
             plant.stop()
-    return int(any(watch["neither"] or watch["judgedTwice"] for watch in summary["watches"]))
+    return verdict(summary["watches"])
 
 
 if __name__ == "__main__":

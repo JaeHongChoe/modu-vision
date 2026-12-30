@@ -275,7 +275,18 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const waiting: HomeState['waiting'] = new Set();
   if (!fallback) {
     // 재시도 중에는 이전 장수를 쓰지 않는다. 이 화면에서 받은 미집계 표시는 새 답까지 남긴다.
-    const uncounted = summary.isFetchedAfterMount ? (summary.data?.uncounted ?? []) : [];
+    // 쪽 사이에서 앞의 프로젝트가 사라지면 경계의 한 곳은 어느 쪽에도 오지 않는다.
+    // 최신 요약과 별도로 읽은 프로젝트 목록을 대조한다. 중단 안내가 있는 곳은 되풀이하지 않는다.
+    const last = summary.isFetchedAfterMount ? summary.data : undefined;
+    const uncounted = [...(last?.uncounted ?? [])];
+    if (last) {
+      const named = new Set(last.items.map((p) => p.projectId));
+      for (const p of last.stoppedProjects ?? []) if (p.projectId) named.add(p.projectId);
+      for (const p of uncounted) named.add(p.projectId);
+      for (const p of projects ?? []) {
+        if (!named.has(p.id)) uncounted.push({ projectId: p.id, name: p.name });
+      }
+    }
     const unknown = new Set(uncounted.map((p) => p.projectId));
     for (const item of current?.items ?? []) {
       if (unknown.has(item.projectId)) continue;

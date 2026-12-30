@@ -136,6 +136,6 @@ def inspection_photo_pixels(project_id: str, jid: str, pid: int, request: Reques
     """Original pixel values of one inspected photo (the stored input, never the painted overlay)."""
     root, item = photo_tiles._row(request, jid, pid)
     path = root / str(item["id"])
-    now = image_cache.pinned(path, content)
+    now = image_cache.judged(root, item, content)
     return _respond(("inspection", str(root), int(item["id"]), now), lambda: io.BytesIO(image_cache.read_as(path, now)),
                     bx, by, headers=image_cache.headers(now, content))

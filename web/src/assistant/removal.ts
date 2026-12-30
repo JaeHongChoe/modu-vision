@@ -35,11 +35,20 @@ export function removalPreview(item: ApprovalItem): string[] | null {
     failed,
     secondChecks,
     undecided,
+    correctionMessage,
   } = removal as Record<string, unknown>;
   if (!count(photos) || !count(excluded) || !count(models) || !count(snapshots)) return null;
   if (!count(originals)) return null;
-  if (!count(inspections) || !count(decisions) || !count(pending) || !count(failed)) return null;
-  if (!count(secondChecks) || !count(undecided)) return null;
+  if (!count(inspections)) return null;
+  const unknownLedger =
+    decisions === null &&
+    pending === null &&
+    failed === null &&
+    typeof correctionMessage === 'string' &&
+    !!correctionMessage;
+  if (!unknownLedger && (!count(decisions) || !count(pending) || !count(failed))) return null;
+  const unknownWork = secondChecks === null && undecided === null;
+  if (!unknownWork && (!count(secondChecks) || !count(undecided))) return null;
   const made = formatEventTime(item.target.projectCreatedAt);
   return [
     // 이름이 같은 프로젝트는 만든 시각으로 구별한다.
@@ -48,9 +57,10 @@ export function removalPreview(item: ApprovalItem): string[] | null {
     R.photos(photos, excluded),
     R.models(models, snapshots),
     ...(originals ? [R.originals(originals)] : []),
-    R.records(inspections, decisions),
-    R.openWork(secondChecks, undecided),
-    R.alerts(pending, failed),
+    count(decisions) ? R.records(inspections, decisions) : R.unknownLedger(inspections),
+    count(secondChecks) && count(undecided) ? R.openWork(secondChecks, undecided) : R.unknownWork,
+    ...(typeof correctionMessage === 'string' && correctionMessage ? [correctionMessage] : []),
+    ...(count(pending) && count(failed) ? [R.alerts(pending, failed)] : []),
     R.effect,
     R.backup,
     M.approval.irreversible,

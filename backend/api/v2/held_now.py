@@ -29,7 +29,7 @@ from typing import NamedTuple
 
 from backend import release_gate
 from .errors import ApiV2Error
-from . import carried, decision_reasons, decision_records, drift_watch, inspection, opinions, pass_stops, record_recovery, record_wait, review_claims, store, stored_values, verdicts, waiting_records
+from . import carried, decision_reasons, decision_records, drift_watch, inspection, model_binding, opinions, pass_stops, record_recovery, record_wait, review_claims, store, stored_values, verdicts, waiting_records
 
 # Named in the queries: SQLite takes the index of the kinds instead and reads every pass of the model.
 BASIS = "indexed by trend_waiting_model"
@@ -448,7 +448,7 @@ MODEL_PAGE = {
 }
 
 
-def model_stops(held, db, state, present):
+def model_stops(held, db, state, present, warnings=None):
     """Partition model holds for the work list, in the snapshot of its photo rows.
 
     A person still has to decide every model pass in the shipped release.
@@ -468,10 +468,16 @@ def model_stops(held, db, state, present):
             return None   # an earlier record: no model-wide change inferred from absent settings
         if not isinstance(basis, dict) or not settings.issubset(basis):
             return pass_stops.UNREADABLE
-        if held.release:
-            return None
         identifier = record.get("decisionId")
         if not isinstance(identifier, str) or not identifier.rpartition("-")[2].isdecimal():
+            return None
+        if held.release:
+            # A warning about the files never moves photos out of the shipped queue.
+            # Like the other checks this uses one record per basis, with one fingerprint per project.
+            if warnings is not None and held.project["id"] not in warnings and identifier.rpartition("-")[0] not in held.deleted:
+                given = stops._given(record, kept=False)
+                if stops._asked(pass_stops._model_files, stops, given) == model_binding.UNCONFIRMED:
+                    warnings[held.project["id"]] = model_binding.UNCONFIRMED
             return None
         given = stops._given(record, kept=False)
         for condition in checks:

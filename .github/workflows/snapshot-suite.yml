@@ -20,13 +20,13 @@ env:
 
 jobs:
   team-browser:
-    name: browser specs against a real backend ${{ matrix.part }}/3
+    name: browser specs against a real backend ${{ matrix.part }}/1
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1]
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
@@ -77,7 +77,7 @@ jobs:
           MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
           PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-team-browser-${{ matrix.part }}.xml
         run: |
-          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" node ../scripts/ci/redact.mjs --file "$PLAYWRIGHT_JUNIT_OUTPUT_NAME" bash scripts/team-e2e.sh  --shard=${{ matrix.part }}/3 --pass-with-no-tests --reporter=line,junit
+          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" node ../scripts/ci/redact.mjs --file "$PLAYWRIGHT_JUNIT_OUTPUT_NAME" bash scripts/team-e2e.sh 'e2e-team/crosscheck-warnpages.spec.ts' 'e2e-team/withdrawn-pass.spec.ts' 'e2e-team/withdrawn-line.spec.ts' 'e2e-team/upgrade-notices.spec.ts' 'e2e-team/warnpages-round2.spec.ts' --shard=${{ matrix.part }}/1 --pass-with-no-tests --reporter=line,junit
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

@@ -326,6 +326,9 @@ export function AssistantPanel({
                       ? L.removal.done
                       : L.removal.leftover}
                 </p>
+                {run.removal.correctionMessage && (
+                  <p role="alert">{run.removal.correctionMessage}</p>
+                )}
               </div>
             )}
             {!view && !run.removal && !run.loading && !explainOnly && !providerBlocked && (
