@@ -3,11 +3,12 @@
     held_memory.py [--every 300] --out DIR --hours .5 --line     (the other arguments are those of day_run.py)
 
 ``DIR/holders.jsonl`` has one line for each look: the largest holders by where they were allocated, what Python, malloc and
-the process say of the memory (Python's part counts from the first look, a minute after the start), the open files by kind, the open database connections by who opened them, the threads, and
+the process say of the memory (Python's part counts from the first look, a minute after the start), the open files by kind, the database connections that are held by who opened them, the threads, and
 the caches and collections of the product with the most entries. Tracing makes the server slower and larger
 (``tracing``): compare two runs of this file, never one with a run without it. The line of this release is opened in the
 traced server only."""
 import ctypes
+import faulthandler
 import functools
 import gc
 import json
@@ -40,16 +41,9 @@ def connect(*args, _connect=sqlite3.connect, **kwargs):
 
 
 def connections():
-    found = Counter()
-    for one in gc.get_objects():
-        if isinstance(one, sqlite3.Connection):
-            try:
-                one.total_changes
-            except sqlite3.ProgrammingError as exc:
-                if "closed" in str(exc):
-                    continue
-            found[opened.get(id(one), "unknown")] += 1
-    return found
+    """The connections that something still holds, by who opened them. They are not asked whether they are open: any question
+    waits for the lock of a statement that is running, which waits for Python, and the service stands still."""
+    return Counter(opened.get(id(one), "unknown") for one in gc.get_objects() if type(one) is sqlite3.Connection)
 
 
 def files():
@@ -118,16 +112,20 @@ def serve(out, every, arguments):
     from backend import release_gate, team_server
     release_gate.LINE = True
 
+    stuck = out.with_name("stuck.txt").open("w", encoding="utf-8")
+
     def rounds():
         start = time.monotonic()
         # What the imports hold does not grow, and tracing it made every look last more than a minute.
         time.sleep(min(60, every))
         tracemalloc.start(FRAMES)
         while True:
+            faulthandler.dump_traceback_later(120, file=stuck)   # where every thread is, if a look does not end
             try:
                 look(out, start)
             except Exception:
                 traceback.print_exc()
+            faulthandler.cancel_dump_traceback_later()
             time.sleep(every)
 
     threading.Thread(target=rounds, name="HeldMemory", daemon=True).start()
