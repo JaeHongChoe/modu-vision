@@ -260,7 +260,7 @@ test('취소한 합격이 아직 나갈 수 있으면 취소한 자리, 다시 �
         rmSync(review);
         renameSync(aside, review);
       }
-      // 서버가 1분마다 다시 옮긴다. 화면은 스스로 다시 읽어 경고를 거둔다.
+      // 서버가 몇 초마다 다시 옮긴다. 화면은 스스로 다시 읽어 경고를 거둔다.
       await expect(box).toHaveCount(0, { timeout: 180_000 });
       expect(holding('합격', 'p-5200')).toBe(false);
       await page.goto(runPage);
@@ -271,8 +271,12 @@ test('취소한 합격이 아직 나갈 수 있으면 취소한 자리, 다시 �
   } finally {
     refuse(false);
     await viewer.context.close();
-    if (folder) await send(page, `${registry}/${folder}`, 'DELETE');
-    if (root) await send(page, `${registry}/roots/${root}`, 'DELETE');
+    // 새 창에서 치운다. 이동하던 화면에서 치우다 실패하면 앞의 실패를 가린다.
+    const tidy = await page.context().newPage();
+    await tidy.goto('/');
+    if (folder) await send(tidy, `${registry}/${folder}`, 'DELETE');
+    if (root) await send(tidy, `${registry}/roots/${root}`, 'DELETE');
+    await tidy.close();
     rmSync(work, { recursive: true, force: true });
   }
 });

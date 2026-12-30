@@ -69,7 +69,32 @@
 - 확대 200%에서 경고가 자리를 차지해 사진이 20픽셀 높이로 줄거나 보이지 않았습니다. 낮은 창에서 경고가 있으면 사진 칸의 최소 높이를 지키게 했습니다. 조금 내리면 사진과 확정 단추가 함께 보입니다. 문장은 낱말 사이에서 줄이 바뀝니다.
 - 실행 취소 알림이 몇 초 동안 옆 글의 일부를 가립니다. 전부터 있던 알림이고 경고, 사진, 단추는 가리지 않습니다.
 
-@@RESULTS@@
+## 시험 결과
+
+‘개발 서버’는 mvr, ‘호스티드’는 mvg의 실행입니다.
+
+| 시험 | 어디 | 커밋 | 통과 | 실패 | 예상한 실패 | 건너뜀 |
+|---|---|---|---|---|---|---|
+| 웹 단위 시험 전체(410개 파일) | 개발 서버 | 89047d83f5 | 3883 | 0 | 10 | 0 |
+| 웹 형식 검사, 빌드, 생성기 검사 세 개 | 개발 서버 | 89047d83f5 | 모두 0으로 끝남 | | | |
+| ESLint, prettier | 개발 서버 | 4212644b8a | 모두 통과 | | | |
+| `web/e2e` 전체 | 호스티드 52814602949 | 4212644b8a | 1062 | 2 | 0 | 54 |
+| `web/e2e-team` 전체 | 호스티드 52818367708 | 4212644b8a | 194 | 1 | 0 | 4 |
+| `web/e2e-team`의 이 과제 시험과 server-care, second-check | 개발 서버 | 89047d83f5 | 13 | 0 | 0 | 0 |
+| `web/e2e-http`의 관련 12개 파일 | 개발 서버 | 89047d83f5 | 47 | 0 | 0 | 0 |
+| 화면의 말이나 두 필드를 읽는 서버 시험 36개 파일 | 호스티드 52799644832 | d3cb7cc0e9 | 1820 | 7 | 31 | 0 |
+| 공개하지 않는 보안 검토 시험 | 개발 서버 | d3cb7cc0e9 | 41 | 0 | 2 | 0 |
+
+ESLint는 89047d83f5에서 전체를, 4212644b8a에서는 바뀐 시험 파일 하나를 봤습니다. prettier는 4212644b8a에서 전체를 봤습니다.
+
+실패한 시험은 모두 합친 가지에서 온 것입니다.
+
+- `web/e2e/crosscheck-review-guard.spec.ts`의 ‘도우미가 합격을 불합격으로 바꿀 때에도 사진을 400 ms 확인한다’와 ‘사진이 없는 승인 카드도 나온 뒤 400 ms 동안의 누름은 받지 않고 그 까닭을 말한다’. 이 과제의 변경이 없는 합친 가지에서도 개발 서버에서 똑같이 실패합니다. 1d845c9ecc부터 승인 단추는 카드의 끝을 봤는지를 도우미 창(`.ap-body`) 안에서 재는데, 시험 화면 `guard-approval.tsx`에는 그 창이 없어 단추가 열리지 않습니다. 시험 화면을 고칠 일로 보입니다.
+- 서버 시험 7건. 개발 서버에서 두 파일만 다시 돌려도 같은 7건이 실패합니다. 이 가지의 `backend/`는 합친 가지와 같습니다. 23a886bc46이 거둔 합격의 사본을 더 일찍, 더 자주 옮기게 바꾼 뒤의 일로 보이지만, 그 앞 커밋에서 돌려 확인하지는 않았습니다. 시험이 낡았는지 제품이 틀렸는지는 그 차선이 정해야 합니다.
+  - `test_ended_copies_leave_first_2026_12_25.py`의 `test_a_reject_folder_that_takes_nothing_holds_no_file_in_the_pass_folder`, `test_a_file_taken_before_its_turn_is_reported_and_the_others_leave`, `test_a_file_that_waits_in_the_review_folder_is_not_counted_as_in_the_pass_folder` (각각 `[watch]`, `[export]`)
+  - `test_one_project_stops_no_start_2026_12_23.py`의 `test_no_pass_leaves_in_any_round_before_the_last_step_of_the_start`
+
+돌리지 않은 것: 서버 시험 전체, `web/e2e-http`의 나머지 파일, assistant·line·engine 차선.
 
 ## 증명하지 않은 것과 한계
 
