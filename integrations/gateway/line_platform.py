@@ -589,12 +589,13 @@ $result | ConvertTo-Json -Compress
     return ("pass" if ok else "fail"), ", ".join(f"{name}={states[name]}" for name in names)
 
 
-def collector_runs():
-    """Does the collector's service run, as the system's service manager says? None: it cannot be asked."""
+def service_runs(service):
+    """Does the ``gateway`` or the ``collector`` run, as the system's service manager says? None: it cannot be asked."""
     try:
         if WINDOWS:
-            return service_status(True)[1].rpartition("=")[2] not in ("Stopped", "Missing")
-        state = subprocess.run(["systemctl", "--user", "show", "modu-collector.service", "--property=ActiveState", "--value"],
+            return service_status(service == "collector")[1].rpartition("=")[2] not in ("Stopped", "Missing")
+        unit = {"gateway": "modu-line.service", "collector": "modu-collector.service"}[service]
+        state = subprocess.run(["systemctl", "--user", "show", unit, "--property=ActiveState", "--value"],
                                capture_output=True, encoding="utf-8", timeout=15, check=True).stdout.strip()
         return state not in ("inactive", "failed") if state else None
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):

@@ -33,7 +33,7 @@ from .usage import snapshot as usage_snapshot
 from . import (
     approval_delivery, approval_values, collection_pages, decision_preview, intent, job_preview, operation_preview, own_page, photo_edits, project_deletion,
     comparison_preview, prelabel_preview, project_creation, review_preview, write_preview,
-    settings_preview, task_preview, transcript_preview, trend_summary,
+    records_preparing, settings_preview, task_preview, transcript_preview, trend_summary,
 )
 from .label_preview import (
     LABEL_FOLDER_UNAVAILABLE, STALE_LABEL_PREVIEW, label_folder_title,
@@ -1101,6 +1101,7 @@ class Runtime:
                             await response.aread()
                             if response.status_code == 403:   # why, as the page and every other call here says it
                                 reject(403, server_message(response) or self.permission_detail(r, name))
+                            records_preparing.refused_response(response)
                             reject(response.status_code)
                         if response.status_code != 202:
                             break
@@ -1120,6 +1121,7 @@ class Runtime:
         operation = r.pop("reviewed_operation", None)
         reviewed_decision = r.pop("reviewed_decision", None)
         replay = staged_replay.set(op["risk"] == "upload")
+        requested = r.get("operation_requested", False)
         try:
             # Only an approved call may change anything. Every other call reads as a card does (read_form): it
             # repairs, indexes and freezes nothing and starts no work. A card's own scope stays in force.
@@ -1193,6 +1195,11 @@ class Runtime:
         finally:
             staged_replay.reset(replay)
         if not response.is_success:
+            try:
+                records_preparing.refused_response(response)
+            except records_preparing.RecordsPreparing:
+                r["operation_requested"] = requested   # the refused request changed nothing
+                raise
             if response.status_code == 409 and (code := response.json().get("code")) in (
                     pass_releases.CODE, pass_releases.UNSURE, pass_releases.MANY):
                 # Somebody passed the other photo after the card was shown, or nobody can say now: nothing was stored.
@@ -2241,6 +2248,10 @@ class Runtime:
             extra = {}
             if isinstance(exc, RevisionError):
                 extra["reason"] = exc.code
+            elif isinstance(exc, records_preparing.RecordsPreparing):
+                extra.update(reason=records_preparing.REASON, tool=r.get("active_tool"))
+                if r.get("operation_requested"):
+                    exc.detail = records_preparing.AFTER_EARLIER
             elif isinstance(exc, GoodLabelUnread):
                 extra["reason"] = "assistant_good_label_unread"
             elif isinstance(exc, own_page.OwnPage):

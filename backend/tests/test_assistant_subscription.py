@@ -215,9 +215,10 @@ def test_changed_disclosure_during_subscription_approval_can_be_refused(accounts
     assert admin.get("/api/v2/projects/" + project).is_success
 
 
-@pytest.mark.parametrize("status,reason", [(409, "assistant_copy_incomplete"), (507, "disk_nearly_full")])
+@pytest.mark.parametrize("status,reason", [(409, "assistant_copy_incomplete"), (507, "disk_nearly_full"),
+                                           (503, "assistant_records_preparing")])
 def test_subscription_stops_before_a_second_call_or_success_after_a_product_error(accounts, monkeypatch, status, reason):
-    from backend.assistant import operation_preview
+    from backend.assistant import operation_preview, records_preparing
 
     admin, _, rt = accounts
     assert admin.put(CONN + "/admin", json={"enabled": True}).is_success
@@ -229,6 +230,8 @@ def test_subscription_stops_before_a_second_call_or_success_after_a_product_erro
         if name == "list_projects":
             calls.append(name)
             if len(calls) == 1:
+                if status == 503:
+                    raise records_preparing.RecordsPreparing()
                 raise HTTPException(status, operation_preview.INCOMPLETE if status == 409 else "공간 부족")
         return await invoke(run, name, args)
 

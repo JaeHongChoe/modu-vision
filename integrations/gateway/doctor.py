@@ -10,7 +10,7 @@ the camera is probed with the password the collector service would use.
 While the gateway or the collector is running, its status file is the source: the doctor
 does not open a second connection to the PLC or the camera (a MELSEC port or a GigE camera
 accepts one owner). When they are stopped, it reads the PLC's command words and looks for
-the camera itself. It opens a camera only where the service manager says that the collector is
+the camera itself. It opens either one only where the service manager says that the service is
 stopped: a status that is missing, old or cannot be read does not show that. In the modes where the PLC connects to the gateway there is nothing to read
 before the gateway runs: the doctor then verifies the settings, the gateway's ports and the
 OPC UA files, and says that the live check needs the running gateway.
@@ -107,54 +107,68 @@ def _signed_opc_ua(config):
     return config is not None and bool(config.opcua_certificate and config.opcua_key and config.opcua_trust)
 
 
+def _read_status(path, wait=0.0):
+    """``(what a service wrote last, None)``, ``(None, None)`` where there is no file, or ``(None, why it cannot be read)``.
+    Windows refuses a reader for the moment in which the service replaces the file: look again for ``wait`` seconds."""
+    end = time.monotonic() + wait
+    while path:
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("no status")
+            return data, None
+        except FileNotFoundError:
+            break
+        except (OSError, ValueError) as error:
+            if not line_platform.sharing_error(error) or time.monotonic() >= end:
+                return None, (f"상태 파일을 읽지 못했습니다({type(error).__name__}). 점검을 다시 실행하십시오. 계속되면 이 파일을 열어 둔 "
+                              "프로그램과 파일 권한을 확인하십시오.")
+            time.sleep(.02)
+    return None, None
+
+
 def _status_file(path, now):
-    """The JSON a running service writes, or None when it is missing or older than FRESH_SECONDS."""
-    if not path:
-        return None
-    try:
-        return _fresh(json.loads(Path(path).read_text(encoding="utf-8")), now)
-    except (OSError, ValueError):
-        return None
+    """The JSON a running service writes, or None when it is missing or older than FRESH_SECONDS. One look: for a caller
+    that asks again itself (``commission``)."""
+    return _fresh(_read_status(path)[0], now)
 
 
 def _fresh(data, now):
-    updated = data.get("updatedAt")
+    updated = (data or {}).get("updatedAt")
     if not isinstance(updated, (int, float)) or abs(now() - updated) > FRESH_SECONDS:
         return None
     return data
 
 
-def _collector_status(path, now):
-    """``(what the running collector writes, None)``, or ``(None, why the camera's state is not known)``. Neither: the
-    collector is stopped, and only then may the camera be opened here."""
-    end = time.monotonic() + SHARED_SECONDS
-    while path:
-        try:
-            status = _fresh(json.loads(Path(path).read_text(encoding="utf-8")), now)
-        except FileNotFoundError:
-            break
-        except (OSError, ValueError) as error:
-            if line_platform.sharing_error(error) and time.monotonic() < end:
-                time.sleep(.02)
-                continue
-            return None, (f"카메라 수집기의 상태 파일을 읽지 못했습니다({type(error).__name__}). 이 파일을 열어 둔 프로그램과 파일 권한을 "
-                          "확인하십시오.")
-        if status is not None:
-            return status, None
-        break
-    runs = line_platform.collector_runs()
+def _gateway_status(config, now):
+    """``(what the running gateway writes or None, a sentence where its file cannot be read)``, for the rows that open
+    nothing themselves."""
+    data, unread = _read_status(getattr(config, "status_file", None), SHARED_SECONDS)
+    return _fresh(data, now), unread and f"확인 필요: 게이트웨이의 {unread}"
+
+
+def _service_status(service, path, now):
+    """``(what the running service writes, None)``, or ``(None, why its state is not known)``. Neither: the service is
+    stopped, and only then may the doctor open the camera or the PLC connection that it holds."""
+    name, short = {"gateway": ("게이트웨이", "게이트웨이"), "collector": ("카메라 수집기", "수집기")}[service]
+    data, unread = _read_status(path, SHARED_SECONDS)
+    if unread:
+        return None, f"{name}의 {unread}"
+    if status := _fresh(data, now):
+        return status, None
+    runs = line_platform.service_runs(service)
     if runs is None:
-        return None, ("카메라 수집기의 최근 상태가 없고 수집기 서비스가 멈춰 있는지도 확인하지 못했습니다. 수집기 서비스를 실행하는 계정으로 다시 "
-                      "점검하십시오.")
-    return None, ("카메라 수집기 서비스는 실행 중이지만 상태 파일이 갱신되지 않습니다. 수집기 로그와 라인 PC의 디스크를 확인하십시오."
-                  if runs else None)
+        return None, (f"{name}의 최근 상태가 없고 {short} 서비스가 멈춰 있는지도 확인하지 못했습니다. {short} 서비스를 실행하는 계정으로 점검을 "
+                      "다시 실행하십시오.")
+    return None, (f"{name} 서비스는 실행 중이지만 상태 파일이 갱신되지 않습니다. {short} 로그와 라인 PC의 디스크를 확인한 뒤 점검을 다시 "
+                  "실행하십시오." if runs else None)
 
 
 def _old_status(path, now):
     """A sentence when the gateway's status file is there but too old to be used. None otherwise."""
     try:
-        age = now() - float(json.loads(Path(path).read_text(encoding="utf-8"))["updatedAt"])
-    except (OSError, ValueError, KeyError, TypeError):
+        age = now() - float((_read_status(path, SHARED_SECONDS)[0] or {})["updatedAt"])
+    except (ValueError, KeyError, TypeError):
         return None
     if abs(age) <= FRESH_SECONDS:
         return None
@@ -514,7 +528,7 @@ def plc_check(ctx):
     config = ctx.config
     if config is None:
         return "skip", "설정을 먼저 고치십시오."
-    status = _status_file(config.status_file, ctx.now)
+    status, unknown = _service_status("gateway", config.status_file, ctx.now)
     if status is not None:
         if status.get("commissioning"):
             # Left over from an interrupted commissioning run: every part is a recheck until restarted.
@@ -545,13 +559,17 @@ def plc_check(ctx):
             return "warn", (f"{detail} 시작한 뒤 불합격을 보냈으나 PLC가 재검으로 정한 부품이 {status['rejectsAsRecheck']}건 있습니다. PLC의 부품 "
                             "타이머가 먼저 끝났으면 정상이며, 되풀이되면 부품 타이머와 PLC 프로그램을 확인하십시오.")
         return "pass", detail
-    state, detail = _without_status(config)
     old = _old_status(config.status_file, ctx.now)
+    if unknown:
+        return "fail", " ".join(filter(None, (
+            received(config), old, f"확인 필요: PLC 상태를 알 수 없습니다. {unknown} 게이트웨이가 사용 중일 수 있는 PLC 연결은 점검에서 열지 "
+            "않습니다.")))
+    state, detail = _without_status(config)
     return state, " ".join(filter(None, (old, detail)))
 
 
 def _without_status(config):
-    """The `plc` check when no running gateway tells its state."""
+    """The `plc` check when the gateway is stopped."""
     found = received(config)
     if found:
         return "fail", found
@@ -637,8 +655,8 @@ def spool_check(ctx):
             return "fail", f"{line_platform.NO_PHOTO_FOLDER}{folder}"
         if not os.access(folder, os.W_OK | os.X_OK):
             return "fail", f"이 계정이 사진 폴더의 파일을 옮길 수 없습니다: {folder}"
-        status = _status_file(config.status_file, ctx.now)
-        refused, waiting = _refused(folder, status)[0], list(_waiting(folder, status))
+        status, unread = _gateway_status(config, ctx.now)
+        refused, waiting = _refused(folder, status)[0], list(filter(None, (*_waiting(folder, status), unread)))
         return ("fail", " ".join([refused, *waiting])) if refused else ("warn", " ".join([FILE_PHOTOS + NO_PASS, *waiting]))
     folder = Path(config.spool)
     if not folder.is_dir():
@@ -652,8 +670,8 @@ def spool_check(ctx):
         return "fail", "이 계정이 스풀 폴더에 쓸 수 없습니다."
     if ctx.camera is not None and Path(ctx.camera["spool"]) != folder:
         return "fail", "게이트웨이와 카메라 수집기의 스풀 폴더가 다릅니다."
-    status = _status_file(config.status_file, ctx.now)
-    refused, waiting = _refused(folder, status)[0], list(_waiting(folder, status))
+    status, unread = _gateway_status(config, ctx.now)
+    refused, waiting = _refused(folder, status)[0], list(filter(None, (*_waiting(folder, status), unread)))
     if refused:
         return "fail", " ".join([refused, *waiting])
     return "warn" if waiting else "pass", " ".join(["스풀 폴더에 쓸 수 있습니다.", *waiting])
@@ -684,9 +702,9 @@ def _camera_check(ctx, settings, path):
 
 
 def _camera_state(ctx, settings, path):
-    status, unknown = _collector_status(path, ctx.now)
+    status, unknown = _service_status("collector", path, ctx.now)
     if unknown:
-        return "fail", (f"카메라 상태를 알 수 없습니다. {unknown} 수집기가 사용 중일 수 있는 카메라는 점검에서 열지 않습니다.")
+        return "fail", (f"확인 필요: 카메라 상태를 알 수 없습니다. {unknown} 수집기가 사용 중일 수 있는 카메라는 점검에서 열지 않습니다.")
     if status is not None:
         if status.get("camera") != "up":
             return "fail", f"카메라 수집기가 카메라를 열지 못했습니다: {_masked(status.get('lastError') or '원인 미상')}"
@@ -822,7 +840,8 @@ def mqtt_check(ctx):
     except Exception as error:
         return "fail", f"MQTT 대기열, 브로커 연결 및 인증을 확인하십시오({type(error).__name__})."
     # A running gateway reports notifications it could not store (counted since it started).
-    state = (_status_file(getattr(ctx.config, "status_file", None), getattr(ctx, "now", None)) or {}).get("mqtt") or {}
+    status, unread = _gateway_status(getattr(ctx, "config", None), getattr(ctx, "now", None))
+    state = (status or {}).get("mqtt") or {}
     if state.get("unavailable"):
         return "fail", "실행 중인 게이트웨이가 MQTT 대기열을 열지 못했습니다. 게이트웨이 로그를 확인하십시오."
     lost = state.get("lost")
@@ -833,6 +852,8 @@ def mqtt_check(ctx):
     if isinstance(others, int) and others > 0:
         return "warn", (f"MQTT 수신처를 바꾸기 전의 알림 {others}건이 이전 대기열에 남아 있습니다. 새 수신처로는 보내지 않습니다. "
                         "해당 부품은 PLC 기록과 대조하거나 이전 수신처로 되돌려 전송을 마치십시오.")
+    if unread:
+        return "warn", f"MQTT 대기열과 브로커 인증을 확인했습니다. 저장하지 못한 알림이 있는지는 확인하지 못했습니다. {unread}"
     return "pass", "MQTT 대기열과 브로커 인증을 확인했습니다. 메시지는 발행하지 않았습니다."
 
 

@@ -3,18 +3,21 @@
 import hashlib
 import json
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from pathlib import Path
 
 import pytest
 
+from backend.assistant import records_preparing
 from backend.api.v2 import carried, decision_records, drift_gate, evaluation_newness, photo_pages, project_removal, store
 from backend.tests.assistant_every_tool import Everything
 from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2 import png, wait as wait_job
 from backend.tests.test_api_v2_prelabel import prelabel_project  # noqa: F401
 from backend.tests.test_assistant_approval_delivery import second_window, submit
+from backend.tests.test_assistant_product_journeys import start_journey
 from backend.tests.test_crosscheck_astra_round2_2026_12_22 import server  # noqa: F401
 from backend.tests.test_crosscheck_review_guard_2026_12_20 import assign
 from backend.tests.test_crosscheck_verdict import goodbad, project_of
@@ -207,6 +210,93 @@ def test_one_damaged_byte_in_the_ledger_ends_no_card(session, monkeypatch, cut):
     assert card["type"] == "approval", (card, waited)
     ended = finish(client, rid, card, visibleMs=900)
     assert ended["state"] == "done", (ended, waited)
+
+
+@pytest.fixture
+def comparing(monkeypatch):
+    """Holds the comparison of a project open from the moment it is owed until ``go`` is set."""
+    compare, go = carried._compare, threading.Event()
+    monkeypatch.setattr(carried, "_compare", lambda *a: (go.wait(60), compare(*a))[1])
+
+    def owed(project):
+        carried.ask_again(store.v2_dir(project), "text")
+    yield owed, go
+    go.set()
+
+
+def test_an_approval_while_the_records_are_compared_says_so_and_changes_nothing(session, monkeypatch, comparing):  # noqa: F811
+    """승인하는 동안 서버가 프로젝트의 기록을 대조하고 있으면 실행은 그 이유와 다시 요청하라는 안내로 끝나고, 아무것도 바뀌지 않습니다.
+    대조가 끝난 뒤 같은 요청은 그대로 처리됩니다."""
+    app, client = session
+    pid, _, run, summary, rows = held_run(app.state.core, client, monkeypatch, "대조 중 승인", ["1.png"])
+    project, photo_id = project_of(app.state.core, pid), rows["1.png"]["id"]
+    owed, go = comparing
+
+    def ask():
+        return propose(session, pid, "review_inspection", jid=run.split("/")[-1], pid=photo_id, body=dict(
+            decision="NG", override=False, revision=0, policyRevision=summary["policyRevision"]))
+    rid, card = ask()
+    owed(project)
+    ended = finish(client, rid, card, visibleMs=900)
+    last = ended["events"][-1]
+    assert ended["state"] == "failed", ended
+    assert {k: last.get(k) for k in ("type", "status", "reason", "tool", "text")} == dict(
+        type="error", status=503, reason="assistant_records_preparing", tool="review_inspection", text=records_preparing.MESSAGE)
+    assert not any(event["type"] == "final" for event in ended["events"])
+    go.set()
+    until = time.monotonic() + 60
+    while not carried.ready(project):
+        client.get(f"/api/v2/projects/{pid}/decisions")
+        assert time.monotonic() < until
+        time.sleep(.05)
+    row, = client.get(run + "/photos").raise_for_status().json()["items"]
+    assert (row["decision"], row["revision"]) == (None, 0), row
+    rid, card = ask()   # the same request again
+    assert finish(client, rid, card, visibleMs=900)["state"] == "done"
+    row, = client.get(run + "/photos").raise_for_status().json()["items"]
+    assert row["decision"] == "NG", row
+
+
+def test_a_comparison_that_ended_before_the_approval_is_not_told(session, monkeypatch, comparing):  # noqa: F811
+    app, client = session
+    pid, _, run, summary, rows = held_run(app.state.core, client, monkeypatch, "승인 전 대조 완료", ["1.png"])
+    project, (owed, go) = project_of(app.state.core, pid), comparing
+    rid, card = propose(session, pid, "review_inspection", jid=run.split("/")[-1], pid=rows["1.png"]["id"], body=dict(
+        decision="NG", override=False, revision=0, policyRevision=summary["policyRevision"]))
+    owed(project)
+    go.set()
+    until = time.monotonic() + 60
+    while not carried.ready(project):
+        client.get(f"/api/v2/projects/{pid}/decisions")
+        assert time.monotonic() < until
+        time.sleep(.05)
+    ended = finish(client, rid, card, visibleMs=900)
+    assert ended["state"] == "done" and not any(event.get("reason") == records_preparing.REASON for event in ended["events"]), ended
+
+
+def test_what_a_run_did_before_the_records_were_compared_is_not_denied(session, monkeypatch, comparing):  # noqa: F811
+    """앞서 승인한 작업이 처리된 뒤에 기록 대조를 만나면, 바뀐 것이 없다고 말하지 않습니다."""
+    app, client = session
+    pid, _, run, summary, rows = held_run(app.state.core, client, monkeypatch, "앞선 작업 뒤 대조", ["1.png"])
+    project, (owed, _) = project_of(app.state.core, pid), comparing
+    invoke = app.state.assistant.invoke
+
+    async def late(r, name, args):
+        if name == "list_photos":
+            owed(project)
+        return await invoke(r, name, args)
+    monkeypatch.setattr(app.state.assistant, "invoke", late)
+    rid, _ = start_journey(session, "불합격으로 확정한 뒤 사진을 보여 주십시오.", [
+        ("review_inspection", dict(project_id=pid, jid=run.split("/")[-1], pid=rows["1.png"]["id"], body=dict(
+            decision="NG", override=False, revision=0, policyRevision=summary["policyRevision"]))),
+        ("list_photos", dict(project_id=pid, limit=1)), ("final", {"text": "결과를 확인하십시오."})], project=pid)
+    ended = finish(client, rid, wait(client, rid, "approval", "failed")["events"][-1], visibleMs=900)
+    last = ended["events"][-1]
+    assert (ended["state"], last["reason"], last["text"]) == ("failed", records_preparing.REASON, records_preparing.AFTER_EARLIER), ended
+
+
+def test_the_reasons_the_assistant_knows_are_those_the_server_gives():
+    assert carried.CHECK_RUNNING in records_preparing.CODES
 
 
 # ------------------------------------------------------------------------------------------------ project removal
