@@ -3,7 +3,8 @@
     MV_BENCH_PHOTOS=200000,800000 python -m pytest -s -p no:cacheprovider backend/tests/bench_list_server_2026_12_31.py
 
 One inspected photo is judged by the real routes. Its record stands for all the others, ``PER_RUN`` in each inspection; one in twenty is
-an ordinary re-check. The decisions are real requests about real photos. The process keeps to four cores. 800,000 records are 2 GB."""
+an ordinary re-check. The decisions are real requests about real photos. The process keeps to four cores. 800,000 records are 2 GB:
+the fields of a record that no list reads are left out, and a ledger above 2.1 GB ends the measurement."""
 import json
 import os
 import shutil
@@ -22,6 +23,8 @@ from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
 TOTALS = [int(number) for number in os.environ.get("MV_BENCH_PHOTOS", "20000").split(",")]
 PER_RUN, DECISIONS = 20_000, 8
+FIELDS = ("decisionId", "source", "runId", "rowId", "time", "project", "modelId", "name", "verdict", "modelVerdict", "humanVerdict",
+          "defectScore", "reasons", "regions", "overrideHistory", "passBasis", "intake", "pixels")
 
 
 def say(*words):
@@ -38,7 +41,7 @@ def test_measure(reviewers, monkeypatch):  # noqa: F811
     names = [f"d{n}.png" for n in range(4 * (DECISIONS + 1))]
     monkeypatch.setattr(carried, "follows", lambda *_, **__: None)
     monkeypatch.setattr(carried, "ready", lambda *_, **__: True)
-    built, template = 0, None
+    built, template, gone = 0, None, []
 
     def build(until):
         nonlocal built, template
@@ -46,6 +49,10 @@ def test_measure(reviewers, monkeypatch):  # noqa: F811
         with decision_records.connection(folder) as db:
             at, body = db.execute("select at,body from mes.decisions where id=?", (case.id,)).fetchone()
             kept = json.loads(body)
+            kept = {key: value for key, value in kept.items() if key in FIELDS}
+            print("ONE RECORD", len(json.dumps(kept)), sorted(kept))
+            for run, pid in gone:   # the files are there again
+                (home / f"{run + 1:032x}" / str(pid)).touch()
             for number in range(built // PER_RUN, until // PER_RUN):
                 run = f"{number + 1:032x}"
                 mine = dict(kept, runId=run)
@@ -67,6 +74,7 @@ def test_measure(reviewers, monkeypatch):  # noqa: F811
                                                          **({} if pid % 20 else dict(verdict="재검", defectScore=pid / PER_RUN))),
                                                     ensure_ascii=False)) for pid in range(1, PER_RUN + 1)))
                 db.commit()
+                assert file.stat().st_size < 2.1e9 * until / 8e5 + 1e8, (number, file.stat().st_size)
             db.execute("delete from mes.trend_ready")
             db.execute("update mes.trend_lookup_fill set last=0,done=0")
             db.commit()
@@ -132,6 +140,12 @@ def test_measure(reviewers, monkeypatch):  # noqa: F811
 
     for total in TOTALS:
         build(total)
+        waiting_order._orders.clear()
+        with decision_records.connection(folder) as db:
+            began, turns = clock(), 1
+            while not waiting_order.prepared(db, file, 0):   # each turn holds the ledger for one part
+                turns += 1
+        say(f"RESULT {built} the order read by the background: {clock() - began:.3f} in {turns} parts")
         waiting_order._orders.clear()
         for n in range(4):
             took, code, _ = ask(limit=20, offset=total // 2)

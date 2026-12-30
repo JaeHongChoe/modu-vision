@@ -297,6 +297,21 @@ def test_an_order_that_is_not_read_to_its_end_is_no_empty_list(project, monkeypa
     assert 3 <= refused <= 5 and sum(found["counts"].values()) == 40
 
 
+def test_the_background_reads_the_order_before_anybody_asks(project, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(waiting_order, "FEW", 5)
+    monkeypatch.setattr(waiting_order, "STEP", 10)
+    fill(project, [photo(n, "합격") for n in range(1, 41)])
+    file = store.v2_dir(project) / ledger.FILE
+    turns = 0
+    with ledger.connection(store.v2_dir(project)) as db:
+        while not waiting_order.prepared(db, file, -1.):   # one part in a turn, and the ledger is let go of
+            assert not db.in_transaction
+            turns += 1
+    assert turns == 4
+    monkeypatch.setattr(waiting_order._Reading, "go", lambda *_: pytest.fail("the order is read already"))
+    assert read(project, limit=10, offset=30)["items"][-1]["photoId"] == "9"
+
+
 def test_records_that_say_more_are_read_ahead_and_again_when_they_change(project, monkeypatch):  # noqa: F811
     monkeypatch.setattr(queue, "AHEAD", 5)
     monkeypatch.setattr(queue, "PART", 4)

@@ -497,7 +497,8 @@ def _read_ahead(db, state, whole, deadline):
         return
     since = waiting_order.last(db)
     waiting_records.photo_candidates(db, state, (), whole)
-    names = [identifier for identifier, in db.execute("SELECT id FROM candidates LIMIT -1").fetchall()]
+    # The ones that were written past the index are read at the moment itself: nothing names a second change of theirs.
+    names = [identifier for identifier, in db.execute(f"SELECT id FROM candidates WHERE id NOT IN ({waiting_records.LIVE})").fetchall()]
     db.execute("DROP TABLE candidates")
     if len(names) <= AHEAD:
         return

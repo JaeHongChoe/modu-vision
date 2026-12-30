@@ -15,6 +15,7 @@ from bisect import bisect_left
 from collections import OrderedDict
 from functools import cached_property
 import json
+import os
 import threading
 import time
 from typing import NamedTuple
@@ -276,10 +277,14 @@ def _keep(path, order):
             _orders.popitem(last=False)
 
 
+def _key(path):
+    return os.path.realpath(path)
+
+
 def ready(db, path, deadline):
     """The order of this ledger, at most ``STEP`` changes old. Every statement is a transaction of its own. None: the ledger is asked
     itself. TimeoutError: it is not read to its end yet, and the next request goes on with it."""
-    path = str(path)
+    path = _key(path)
     if not db.execute("select 1 from mes.sqlite_master where name='trend_waiting_changes'").fetchone():
         return None
     while True:
@@ -299,6 +304,20 @@ def ready(db, path, deadline):
             return None
         if time.monotonic() >= deadline:
             raise TimeoutError
+
+
+def prepared(db, path, deadline):
+    """For the background: read on in the order of a large ledger, before anybody asks. False: it is not read to its end yet."""
+    with _lock:
+        if _key(path) in _orders or sum(len(kept) for kept in _orders.values() if isinstance(kept, Order)) > KEPT // 2:
+            return True   # whoever asks reads the rest, and the ledgers that are asked stay
+    if few(db):
+        return True
+    try:
+        ready(db, path, deadline)
+    except TimeoutError:
+        return False
+    return True
 
 
 def _first(db, path, deadline):
@@ -341,8 +360,8 @@ def now(db, path, order):
     try:
         latest = _advance(db, order, rows)
     except Unusable:
-        _keep(str(path), tuple(last(db)))
+        _keep(_key(path), tuple(last(db)))
         return None
     if latest is not order:
-        _keep(str(path), latest)   # nobody can have a later one: no write ends while this transaction is open
+        _keep(_key(path), latest)   # nobody can have a later one: no write ends while this transaction is open
     return latest

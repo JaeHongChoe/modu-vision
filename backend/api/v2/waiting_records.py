@@ -87,8 +87,12 @@ READABLE = "(SELECT id, at, CASE WHEN json_valid(body) THEN body END AS body FRO
 LINE_DAMAGED = """CASE WHEN EXISTS (SELECT 1 FROM mes.trend_line_reviews WHERE trend_line_reviews.id=decisions.id)
     THEN stored_bad(cast(body as blob)) ELSE 0 END"""
 # The same for an inspected photo, which the review list then shows as one that cannot be read.
-PHOTO_DAMAGED = """CASE WHEN id IN (SELECT id FROM mes.trend_line_reviews
-        UNION ALL SELECT run||'-'||photo FROM mes.trend_run_reviews WHERE pending)
+# An inspected photo is "<inspection>-<number>". The index of open photos has the two apart, and is asked for this one photo alone:
+# its rows can be as many as the photos that wait.
+OPEN_PHOTO = """EXISTS (SELECT 1 FROM mes.trend_run_reviews r WHERE r.pending
+        AND r.run=substr(rtrim(id,'0123456789'),1,length(rtrim(id,'0123456789'))-1)
+        AND r.photo=substr(id,length(rtrim(id,'0123456789'))+1))"""
+PHOTO_DAMAGED = f"""CASE WHEN EXISTS (SELECT 1 FROM mes.trend_line_reviews WHERE trend_line_reviews.id=decisions.id) OR {OPEN_PHOTO}
     THEN stored_bad(cast(body as blob)) ELSE 0 END"""
 # Not a record. Asked of a body that may be no JSON at all.
 NO_RECORD = "coalesce(case when json_valid(body) then json_extract(body,'$.source') is null end,1)"
@@ -289,10 +293,7 @@ def _marks():
     from .decision_records import ILLEGIBLE
 
     basis, waits = line_columns()
-    # An inspected photo is "<inspection>-<number>". The index of open photos has the two apart.
-    pending = """EXISTS (SELECT 1 FROM mes.trend_run_reviews r WHERE r.pending
-        AND r.run=substr(rtrim(id,'0123456789'),1,length(rtrim(id,'0123456789'))-1)
-        AND r.photo=substr(id,length(rtrim(id,'0123456789'))+1))"""
+    pending = OPEN_PHOTO
     source, verdict = "json_extract(body,'$.source')", stored_values.verdict_sql()
     # ``limit -1``: SQLite reads each body once and does not ask the conditions again for every column.
     return f"""insert or replace into mes.trend_waiting({COLUMNS})

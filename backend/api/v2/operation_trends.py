@@ -580,7 +580,7 @@ def _ledger_stamp(file):
 
 def _fill_step(folder, stop, finished):
     """One turn. Hold the deletion lock only for this step, never for the pause or another project."""
-    from . import carried, drift_days, pass_stops, unstarted
+    from . import carried, drift_days, pass_stops, unstarted, waiting_order
 
     directory = folder / "v2"
     file = directory / decision_records.FILE
@@ -618,6 +618,9 @@ def _fill_step(folder, stop, finished):
                 # check. A concurrent repair either shows here or changes it.
                 after = _ledger_stamp(file)
                 if after[:2] != identity[:2] or not lookup_ready(db) or _dirty_lookup(db):
+                    return False
+                # The first page after a start does not wait for the order of a large ledger to be read.
+                if not waiting_order.prepared(db, file, time.monotonic() + FILL_HOLD):
                     return False
                 finished[folder] = after
                 # An index already complete at startup took no write lock and needs no pause.
