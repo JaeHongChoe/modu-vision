@@ -138,6 +138,25 @@ const tops = (page: Page) =>
       all.map((el) => Math.round(el.getBoundingClientRect().top + window.scrollY)),
     );
 
+/** 첫 답을 기다리는 한 줄과 겹치는 글자 */
+async function covered(page: Page) {
+  const box = (await page.locator('.withdrawal-wait').boundingBox())!;
+  return page.evaluate(({ x, y, width, height }) => {
+    const mine = document.querySelector('.withdrawal-wait')!;
+    const walk = document.createTreeWalker(document.querySelector('main')!, NodeFilter.SHOW_TEXT);
+    const hit: string[] = [];
+    while (walk.nextNode()) {
+      if (mine.contains(walk.currentNode) || !walk.currentNode.textContent!.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(walk.currentNode);
+      for (const r of range.getClientRects())
+        if (r.width > 1 && r.left < x + width && r.right > x && r.top < y + height && r.bottom > y)
+          hit.push(walk.currentNode.textContent!);
+    }
+    return hit;
+  }, box);
+}
+
 test('첫 답이 늦어도 사진과 단추는 바로 쓰고, 확인 중이라는 줄이 없어져도 아무것도 움직이지 않는다', async ({
   page,
 }) => {
@@ -155,23 +174,7 @@ test('첫 답이 늦어도 사진과 단추는 바로 쓰고, 확인 중이라�
   await expect(line).toHaveText(withdrawal.waiting);
   await expect(warning(page)).toHaveCount(0);
   await shot(page, 'waiting-run');
-  // 목록의 줄은 다른 글자와 겹치지 않는다.
-  const box = (await line.boundingBox())!;
-  const over = await page.evaluate(({ x, y, width, height }) => {
-    const mine = document.querySelector('.withdrawal-wait')!;
-    const walk = document.createTreeWalker(document.querySelector('main')!, NodeFilter.SHOW_TEXT);
-    const hit: string[] = [];
-    while (walk.nextNode()) {
-      if (mine.contains(walk.currentNode) || !walk.currentNode.textContent!.trim()) continue;
-      const range = document.createRange();
-      range.selectNodeContents(walk.currentNode);
-      for (const r of range.getClientRects())
-        if (r.width > 1 && r.left < x + width && r.right > x && r.top < y + height && r.bottom > y)
-          hit.push(walk.currentNode.textContent!);
-    }
-    return hit;
-  }, box);
-  expect(over).toEqual([]);
+  expect(await covered(page)).toEqual([]);
   await page.locator('[data-inspection-row="1"]').getByRole('button').first().click();
   const reject = page
     .locator('.review')
@@ -184,6 +187,37 @@ test('첫 답이 늦어도 사진과 단추는 바로 쓰고, 확인 중이라�
   release();
   await expect(line).toHaveCount(0);
   expect(await tops(page)).toEqual(before);
+});
+
+test('첫 답을 기다리는 줄은 어느 화면에서도 다른 글자와 겹치지 않는다', async ({ page }) => {
+  let hold = false;
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const project = await open(page, {
+    status: async (_, answer) => {
+      if (hold) await wait;
+      await answer();
+    },
+  });
+  hold = true;
+  for (const path of [
+    `/admin/decisions?project=${project}`,
+    `/p/${project}/operate`,
+    `/p/${project}/operate/records`,
+    `/p/${project}/operate/model/calibration`,
+    `/p/${project}/settings`,
+    `/p/${project}/label-quality`,
+    `/p/${project}/data`,
+    `/p/${project}/train`,
+  ]) {
+    await page.goto(path);
+    await expect(page.locator('main h1').first()).toBeVisible();
+    await expect(page.locator('.withdrawal-wait')).toBeVisible();
+    expect(await covered(page), path).toEqual([]);
+  }
+  release();
 });
 
 test('프로젝트의 경고는 서버의 개수와 운영 현황으로 가는 길을 함께 보인다', async ({ page }) => {
@@ -260,7 +294,7 @@ test('답 하나에 들지 않는 검사의 제목은 수를 적지 않고 아�
   const asked: string[] = [];
   await open(page, {
     photos: 501,
-    waiting: 2,
+    waiting: 120,
     warned: [2],
     asked: (query) => void asked.push(`${query.get('limit')} ${query.has('awaitingSecond')}`),
     status: (_, answer) => answer({ passCopyWarning: COPY }),

@@ -25,6 +25,9 @@ vi.mock('react', async (original) => {
   };
 });
 
+// 도움말 단추는 그릴 때 브라우저의 문서를 읽는다.
+vi.mock('./screens/help/HelpButton', () => ({ HelpButton: () => null }));
+
 const COPY = '사본이 합격 폴더에 남아 있습니다.';
 const answer = {
   activeModelId: 'm',
@@ -102,7 +105,8 @@ it.each([
 });
 
 it('프로젝트 밖의 화면에는 프로젝트의 경고가 없다', async () => {
-  for (const path of ['/', '/help', '/admin']) expect(said(await page(path))).toEqual([0, 0]);
+  for (const path of ['/later', '/admin', '/account/password'])
+    expect(said(await page(path))).toEqual([0, 0]);
 });
 
 it('관리자의 판정 기록은 고른 프로젝트의 경고를 보이고, 고르지 않았으면 보이지 않는다', async () => {
