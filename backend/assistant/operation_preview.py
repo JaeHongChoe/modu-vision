@@ -9,6 +9,8 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
+from . import own_page
+
 FOLDERS = {"start_watch", "inspect_folder", "copy_inspection"}
 RETIRE = {"archive_inspection", "delete_inspection"}
 RUNS = {"watch_control", "cancel_inspection", "copy_inspection"} | RETIRE
@@ -23,7 +25,13 @@ REVIEW = "재검토가 필요한 사진을 확인한 뒤에 판정별로 복사�
 INCOMPLETE = "처리한 사진 수와 복사한 사진 수가 다릅니다. 검사 원본과 판정별 복사 폴더를 대조하십시오."
 
 
+ARCHIVE_FIRST = "검사 기록을 먼저 보관하십시오."
+DELETED = "이미 삭제한 검사입니다. 작업을 실행하지 않았습니다."
+
+
 ERRORS = {
+    DELETED: "assistant_inspection_deleted",
+    ARCHIVE_FIRST: "assistant_archive_first",
     FOLDER: "assistant_folder_unavailable",
     AMBIGUOUS_FOLDER: "assistant_folder_ambiguous",
     UNAVAILABLE: "assistant_operation_unavailable",
@@ -76,7 +84,7 @@ def request_operation(name, target, body):
 
 
 def _directories(request, name, target):
-    """Hold the registry only while reading the two approved directories. Never emit paths."""
+    """Read the two approved directories, then their registrations. Never emit paths."""
     from backend.api.v2 import inspection_folders as folders
     from backend.api.v2.folder_labels import FolderLabels
     from backend.api.v2.errors import ApiV2Error
@@ -85,13 +93,21 @@ def _directories(request, name, target):
     outputs = target.get("copyTo") if inputs else target["folder"]
     info, paths = {}, {}
     try:
-        with folders.registry(request) as db, ExitStack() as stack:
+        with ExitStack() as stack:
+            opened = []
+            wanted = [(kind, folder) for kind, folder in (("input", inputs), ("output", outputs)) if folder]
+            for at, (kind, folder) in enumerate(wanted):
+                # Held from before the folder is opened: a release waits for this look, or was there first.
+                paths[kind], fd = stack.enter_context(folders.registered(
+                    request, kind, folder, reserve=wanted[at + 1:],
+                    use=dict(project=None, watch=False, checking=True, limit=folders.LOOK_LIMIT)))
+                opened.append((kind, folder, fd))
+            # A registration that changed since then no longer matches the opened directory at the approval.
+            db = stack.enter_context(folders.registry(request))
             labels = FolderLabels(db)
-            for kind, folder in (("input", inputs), ("output", outputs)):
-                if not folder:
-                    continue
-                paths[kind], fd = stack.enter_context(folders.registered(request, kind, folder, db=db))
+            for kind, folder, fd in opened:
                 row = db.execute("select * from folders where name=?", (folder,)).fetchone()
+                _require(row is not None, FOLDER)
                 issues = labels.issues(row)
                 _require("name" not in issues and (kind == "input" or "outputName" not in issues), AMBIGUOUS_FOLDER)
                 info[kind + "Revision"] = folders.directory_revision(row, kind, fd)
@@ -117,15 +133,28 @@ def _directories(request, name, target):
     return info
 
 
+def _holds_passes(project, jid):
+    """Does the inspection hold a reject that cannot be linked to its picture? Every other pass of the project waits
+    while it is there, and no longer once the inspection is deleted (``pass_stops``, ``unlinked_reject``)."""
+    from backend.api.v2 import decision_records, store
+
+    directory = store.v2_dir(project)
+    if not (directory / decision_records.FILE).is_file():
+        return False
+    with decision_records.connection(directory) as db:
+        return db.execute("select 1 from mes.unlinked_words where run=?", (jid,)).fetchone() is not None
+
+
 def _run(project, user, name, target, state):
-    from backend.api.v2 import access, inspection
+    from backend.api.v2 import access, held_now, inspection
     from backend.engine.job_store import ledger
 
     jid = target["jid"]
     archive = state.get("archivedInspections", {}).get(jid)
-    _require(not (archive and archive.get("deletedAt")))
+    _require(not (archive and archive.get("deletedAt")), DELETED)
     root = inspection.receipt(project, jid)
-    status = inspection.status(root)
+    # With what holds a pass from outside the inspection, so the card says the numbers of the page.
+    status = inspection.status(root, check_state=state, held_passes=held_now.read(project, state))
     watch = status.get("watch")
     running = ledger().get(jid).state in ("accepted", "running")
     if name == "watch_control":
@@ -143,12 +172,32 @@ def _run(project, user, name, target, state):
         _require(status["state"] in ("completed", "aborted"))
     else:
         _require(status["state"] in ("completed", "aborted", "failed", "needs_review") and not running)
-        _require(bool(archive) == (name == "delete_inspection"))
+        if name == "delete_inspection":
+            _require(archive, ARCHIVE_FIRST)
+            from backend.api.v2 import lifecycle, pass_releases
+            from backend.api.v2.errors import ApiV2Error
+
+            if _holds_passes(project, jid):
+                raise own_page.unlinked_deletion()
+            try:
+                found = lifecycle.deletion_releases(project, jid, state)
+            except ApiV2Error as exc:
+                if exc.code in (pass_releases.UNSURE, pass_releases.MANY):
+                    raise own_page.releases(name, target, many=exc.code == pass_releases.MANY) from None
+                raise
+            if found and found["total"]:
+                raise own_page.releases(name, target, found)
+        else:
+            _require(not archive)
     _require(_readable(status["displayName"]) and _readable(status["modelId"]))
     _require(_readable(status["folder"]) or (not watch and status["folder"] is None))
     # The stored display name uses server time. Also send the original timestamp to match the inspection screen.
     info = {key: status[key] for key in ("displayName", "createdAt", "folder", "modelId", "policyRevision", "state")}
     info.update(watch=bool(watch), archived=bool(archive), trial=bool(status.get("trial")))
+    if watch and status["state"] == "failed":
+        info.update(stopReason=status.get("stopReason"))
+    if name == "watch_control" and target["action"] == "resume":
+        info.update(stopNumber=status["stopNumber"], stopReason=status.get("stopReason"))
     if watch and watch.get("copyTo"):
         _require(_readable(watch["copyTo"]))
         info["copyTo"] = watch["copyTo"]
@@ -172,6 +221,8 @@ def operation_preview(core, user, name, target):
     request = Request({"type": "http", "app": core, "state": {"team_actor": user}})
     project = core.state.context_registry.local_project(target["project_id"], request)
     try:
+        from backend.api.v2 import carried
+        carried.require_ready(project)  # as every route of the project: not during the check after an upgrade
         state = store.metadata(project)[0]
         access.require_action(access.role(state, user), access.ROUTES[name])
         if name == "revoke_inference_key":
@@ -179,7 +230,7 @@ def operation_preview(core, user, name, target):
 
             return line_keys.review(core.state.project_dir, target["project_id"], target["kid"])
         if name == "start_watch":
-            _require(target["model_id"] == state.get("activeModelId"), NOT_ACTIVE)
+            _require("designationHistory" in state and target["model_id"] == state.get("activeModelId"), NOT_ACTIVE)
         info = {}
         if name in RUNS:
             info["inspection"] = _run(project, user, name, target, state)
@@ -198,12 +249,12 @@ def guard_retirement(name, target, revision):
     if name not in RETIRE:
         yield
         return
-    from backend.api.v2 import routes, store
+    from backend.api.v2 import approval_revision, store
     from backend.api.v2.errors import ApiV2Error
 
     def check(project, state):
         try:
-            if (project.get("id") == target["project_id"] and routes._approval_revision(state) == revision
+            if (project.get("id") == target["project_id"] and approval_revision.revision(state) == revision
                     and _run(project, None, name, target, state) == target["inspection"]):
                 return
         except HTTPException:
@@ -219,11 +270,13 @@ def guard_retirement(name, target, revision):
 
 @contextmanager
 def guard_folders(name, target):
-    if name not in FOLDERS:
+    if name not in FOLDERS and name != "import_labels_folder":
         yield
         return
     from backend.api.v2.inspection_folders import approved_folders
 
+    if not target or (name == "import_labels_folder" and not target.get("inputRevision")):
+        raise HTTPException(412, CHANGED)
     revisions = {kind: target[kind + "Revision"] for kind in ("input", "output") if kind + "Revision" in target}
     token = approved_folders.set(revisions)
     try:

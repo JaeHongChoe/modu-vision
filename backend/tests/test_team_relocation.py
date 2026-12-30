@@ -42,7 +42,7 @@ def exercise(api, root, action, ids):
         assert designated.status_code == 200, designated.text
         folder = next((root / "projects").glob("classification-*"))
         with decision_records.connection(folder / "v2") as db:
-            decision_records.save(db, dict(decisionId="saved", time="2026-12-03T00:00:00Z", modelId=model))
+            decision_records.save(db, dict(decisionId="saved", source="run", time="2026-12-03T00:00:00Z", modelId=model))
         ids.write_text(json.dumps([projects, model]), encoding="utf-8")
     else:
         projects, model = json.loads(ids.read_bytes())
@@ -143,6 +143,8 @@ def test_installation_round_trip(tmp_path):
         print(f"{args[0]} {time.monotonic() - start:.2f}s", flush=True)
 
     run(source, sys.executable, "-m", "backend.tests.test_team_relocation", "create", str(ids))
+    from backend.tests.prepared_installation import prepare
+    prepare(source)
     desktop_id = "0123abcd"
     desktop = source / "projects" / f"desktop-{desktop_id}"
     desktop.mkdir()
