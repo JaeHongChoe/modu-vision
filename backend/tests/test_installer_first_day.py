@@ -246,6 +246,9 @@ def test_the_service_installer_creates_the_certificate_for_the_origin_name(site)
 def test_a_taken_port_is_refused_with_what_to_change(site):
     _, env, _ = site
     run(site, "install").check_returncode()
+    # The stubbed installer does not run the real account bootstrap.
+    (Path(env["MV_DATA"]) / "accounts").mkdir(exist_ok=True)
+    (Path(env["MV_DATA"]) / "accounts/accounts.sqlite").touch()
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
@@ -397,7 +400,9 @@ def test_the_check_before_the_installation_says_that_training_does_not_start(sit
 
 @pytest.mark.parametrize("printed,device", [("cuda:1", "cuda:1"), ("cpu", "cpu"), ("a warning of a library", "cpu"), ("", "cpu")])
 def test_the_start_takes_only_a_device_as_the_inspection_device(site, printed, device):
-    root, _, _ = site
+    root, env, _ = site
+    (Path(env["MV_DATA"]) / "accounts").mkdir(parents=True)
+    (Path(env["MV_DATA"]) / "accounts/accounts.sqlite").touch()
     python = root / ".team-backend" / "bin" / "python"
     python.parent.mkdir(parents=True)
     python.write_text(f"""#!/bin/sh

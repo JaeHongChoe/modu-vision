@@ -51,7 +51,12 @@ def test_no_answer_while_incomplete(inspection, monkeypatch, tail):
             db.execute("update mes.trend_lookup_fill set last=0,done=0")
     clock = stalled(monkeypatch)
     for n, answer in enumerate(answers(case), 1):
-        assert (answer.status_code, answer.json().get("code")) == (503, "records_preparing"), answer.text
+        if n == 2:  # Today aggregates projects, including a primary project that cannot be counted.
+            body = answer.raise_for_status().json()
+            assert body["unavailable"] == {case.project["id"]: "unavailable"}
+            assert not body["items"] and body["counts"] == {}
+        else:
+            assert (answer.status_code, answer.json().get("code")) == (503, "records_preparing"), answer.text
         assert clock[0] == pytest.approx(n * trends.FILL_SECONDS)
 
 

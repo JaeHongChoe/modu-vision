@@ -1,3 +1,4 @@
+import { canTrain } from '../../domain/resumeStep';
 import { PassNote } from '../../components/ReleaseNote';
 import { release } from '../../messages.release';
 import { unknownScaleMeaning } from '../../messages.seen';
@@ -1202,7 +1203,7 @@ function Status({
   const retrain =
     (inputs.isSuccess &&
       inputs.data.activeModelId === activeId &&
-      fieldLimit(inputs.data.trainingHold, automaticPass)) ||
+      fieldLimit(inputs.data.trainingHold, automaticPass, undefined, canTrain(project))) ||
     null;
   const limit = retrain ?? fallback;
   const e = project.passEvidence;
@@ -1212,7 +1213,8 @@ function Status({
   const areaHold = inputs.isSuccess ? inputs.data.passCriterion?.regionHold : null;
   const reentry = own && e.reason === 'redesignation_confirmation_required';
   const state = reentry ? 'held' : own ? (automaticPass ? evidenceState(e) : 'held') : null;
-  const summary = own && !automaticPass && !reentry ? evidenceSummary(e, person) : null;
+  const summary =
+    own && !automaticPass && !reentry ? evidenceSummary(e, person, false, canTrain(project)) : null;
   // 저장 평가의 사진 수와 분리한다. 재지정 보류 중에는 재지정 이후의 확인 수만 먼저 보인다.
   const field = !reentry && activeId && e?.modelId === activeId ? e.field : null;
   const sample = own ? fieldSample(e) : null;
@@ -1398,7 +1400,7 @@ function Status({
                     state === 'held' ? (
                       (retrain ?? (summary === release.automaticPass ? null : summary))
                     ) : (
-                      (limit ?? evidenceSummary(e, person))
+                      (limit ?? evidenceSummary(e, person, false, canTrain(project)))
                     )}{' '}
                     {missed !== null && missed > 0 && (
                       <p role="status">

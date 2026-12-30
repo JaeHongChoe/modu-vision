@@ -8,6 +8,7 @@ WorkingDirectory=%h/modu-vision
 EnvironmentFile=%h/.config/modu-team/env
 ExecStart=%h/modu-vision/deploy/run --port 8443 --origin https://localhost:8443 --cert %h/.local/share/modu-team/tls/server.crt --key %h/.local/share/modu-team/tls/server.key
 Restart=on-failure
+RestartPreventExitStatus=78
 RestartSec=5
 KillMode=mixed
 TimeoutStopSec=85

@@ -682,6 +682,7 @@ const UNJUDGED = new Set([
   'removed_before_inspection',
   'stopped_without_copy',
   'kept_photo_unused',
+  'secured_copy_changed',
   'model_evidence_unavailable',
   'model_not_ready',
 ]);
@@ -691,6 +692,7 @@ const WITHOUT_PHOTO = new Set([
   'removed_before_inspection',
   'stopped_without_copy',
   'kept_photo_unused',
+  'secured_copy_changed',
 ]);
 
 /** 사진 없이 남은 기록. 판정할 수 없어 사람은 부품을 어떻게 처리했는지 적고 닫기만 한다 (판정이 아니다). */

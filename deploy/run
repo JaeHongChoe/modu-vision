@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export MODU_GETITUNE_PYTHON="$PWD/.team-engine/bin/python"
 export VISION_AI_PYTHON="$PWD/.team-backend/bin/python"
-data=$(realpath "${MV_DATA:-$HOME/.local/share/modu-team}")
+data=$(realpath -m "${MV_DATA:-$HOME/.local/share/modu-team}")
 export MV_DATA="$data"
 # After a power failure in the middle of an upgrade the machine starts this service by itself. Its verdicts were not
 # compared with those of the release before, and the installation or the data may be half converted.
@@ -13,6 +13,11 @@ if grep -qs '"phase": "switching"' "$kept" ||
     echo "끝나지 않은 업그레이드 또는 되돌리기가 있어 시작하지 않았습니다. 다음 명령으로 이전 버전으로 되돌리십시오." >&2
     echo "  MV_DATA=$(printf %q "$data") $(printf %q "$PWD/.team-previous/tools/upgrade") --return $(printf %q "$PWD") $(printf %q "$PWD/deploy/teamctl")" >&2
     exit 1
+fi
+# Before the device probe can create state on an unmounted disk. The offline launcher delegates a refusal here too.
+if [[ ! -f $data/accounts/accounts.sqlite ]]; then
+    printf '데이터 폴더 ‘%s’에 계정 저장소가 없습니다. 디스크가 마운트되지 않았거나 설치가 끝나지 않았을 수 있습니다. 디스크 연결과 서비스 설정의 경로, 폴더 이동 여부를 확인하십시오. 처음 설치할 때만 deploy/install 또는 deploy/offline/start --init-only로 설치를 완료하십시오.\n' "$data" >&2
+    exit 78
 fi
 # A port another program (often another installation) already answers on: say what to change instead of a traceback.
 previous=

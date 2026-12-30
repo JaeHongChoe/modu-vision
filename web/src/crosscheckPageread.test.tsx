@@ -27,16 +27,19 @@ import { summarizeWindow } from './domain/drift';
 import { listedFigures } from './domain/training';
 import { standingHolds } from './messages.evidence';
 import { record } from './messages.record';
+import { dropAnswers } from './screens/signInKeeping';
 import { DriftScreen } from './screens/field/DriftScreen';
 import { useReception } from './screens/inspection/useReception';
 import { DecisionStrip } from './screens/result/DecisionStrip';
 import { NamedResult } from './screens/result/NamedResult';
+import { ComparisonView } from './screens/train/ComparisonView';
 import { ModelsPanel, Metrics } from './screens/train/ModelsPanel';
 
 // 개발 서버에서만 포트를 주어 실제 단추의 가림과 실행을 확인한다. 일반 단위 시험에서는 서버를 열지 않는다.
 if (process.env.PAGE_READ_PORT) {
   describe('승인 카드의 실제 배치', () => {
     let ran = false;
+    let ranAfterReturn = false;
     beforeAll(async () => {
       const { createServer } = await import('vite');
       const { chromium } = await import('playwright');
@@ -157,6 +160,16 @@ if (process.env.PAGE_READ_PORT) {
           await page.keyboard.press('End');
           await ready.waitFor();
           expect(await yes.evaluate((el) => el === document.activeElement)).toBe(true);
+          // 끝을 본 이력과 지금 가림 여부를 구분한다. 문장을 바꾸지 않고 처음으로 돌아간다.
+          await card.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+          await page.waitForTimeout(700);
+          const back = await geometry();
+          expect(back.end - back.top).toBeGreaterThan(24);
+          expect(await yes.evaluate((el) => el === document.activeElement)).toBe(true);
+          await page.keyboard.press('Enter');
+          await page.waitForTimeout(900);
+          ranAfterReturn = (await panel.textContent())!.includes('사진 3장을 삭제했습니다.');
+          console.log({ back, ranAfterReturn });
         } finally {
           await browser.close();
         }
@@ -164,8 +177,11 @@ if (process.env.PAGE_READ_PORT) {
         await server.close();
       }
     }, 90000);
-    it.fails('V12 실제 카드 끝 한 줄을 가린 상태의 키보드 승인 경계', () => {
+    it('V12 실제 카드 끝 한 줄을 가린 상태의 키보드 승인 경계', () => {
       expect(ran).toBe(false);
+    });
+    it.fails('V23 한 번 끝을 본 뒤 다시 가려져도 승인하는 순간에는 끝이 보여야 한다', () => {
+      expect(ranAfterReturn).toBe(false);
     });
   });
 }
@@ -240,7 +256,7 @@ it.each([true, false])(
     }
   },
 );
-it.fails('V1 가림 보류와 현재 재평가의 검사 금지를 함께 알린다', () => {
+it('V1 가림 보류와 현재 재평가의 검사 금지를 함께 알린다', () => {
   const cards = [
     card(true, false, { ...hidden, regionEvaluation: again }),
     card(false, true, { ...hold, regionMismatch: 'evaluated' }),
@@ -293,7 +309,7 @@ it('도우미가 전송하는 합계와 카드의 합계가 같다', () => {
   expect(compact(a)).toMatchObject({ total: 8, review: 7 });
   expect(comparison([compact(a), compact(b)])[1]).toContain('7장');
 });
-it.fails('V2 도우미가 전송하는 실제 필드로 재검과 보류를 구별한다', () => {
+it('V2 도우미가 전송하는 실제 필드로 재검과 보류를 구별한다', () => {
   expect(comparison([compact(a), compact(b)])[1]).toContain('재검 2 + 보류한 합격 후보 5');
 });
 const none = new Map<string, number>();
@@ -321,7 +337,7 @@ it('혼합 이력·0·동률·과검출·제외 범위에 같은 순서를 쓴�
   expect(words).toContain('‘x’ 모델을 제외');
   expect(words.match(/이 2개 모델/g)).toHaveLength(2);
 });
-it.fails('V3 서버가 허용하는 null 재검은 1장보다 적다고 표시하지 않는다', () => {
+it('V3 서버가 허용하는 null 재검은 1장보다 적다고 표시하지 않는다', () => {
   const unknown = { ...b, review: null } as unknown as CandidateValidation;
   const rows = orderComparison([row('one', 1), unknown], none);
   expect(fewestMarks(rows, none).get('b')?.tieBreak).toBeUndefined();
@@ -407,7 +423,7 @@ it('단순 재조회는 유지하고 프로젝트·모델 교체나 오류 때 �
   expect(read(during, 'p', 'n').data).toBeUndefined();
   expect(read({ ...during, isFetching: false, isError: true }).data).toBeUndefined();
 });
-it.fails('V4 기준 저장 완료로 결과를 무효화하면 기존 수를 현재 판단으로 주지 않는다', () => {
+it('V4 기준 저장 완료로 결과를 무효화하면 기존 수를 현재 판단으로 주지 않는다', () => {
   const { same } = pending();
   expect(same.data?.modelUse?.missed).toBeUndefined();
 });
@@ -426,7 +442,7 @@ it('조회 실패 시 개별 모델의 첫 카드는 평가 통과를 거둔다'
   expect(text).toContain('data-testid="decision-strip"');
   expect(text).not.toContain('data-model-use="usable"');
 });
-it.fails('V5 예상량 재조회 실패 후에는 과거의 전수 오분류 경고도 남지 않는다', () => {
+it('V5 예상량 재조회 실패 후에는 과거의 전수 오분류 경고도 남지 않는다', () => {
   expect(namedAfterFailure()).not.toContain('‘긁힘’ 사진을 모두 잘못 분류했습니다');
 });
 it('같은 키로 늦게 도착한 첫 답이 최신 답을 덮지 않는다', async () => {
@@ -493,23 +509,41 @@ it('목록 상세와 담당자 안내는 확인 중·평가·학습·기록을 �
     '평가 기록에 있습니다',
   );
 });
-it.fails('V6 시험 사진이 없는 미지정 모델은 펼치기 전에도 다시 학습 필요라고 표시한다', () => {
+it('V6 시험 사진이 없는 미지정 모델은 펼치기 전에도 다시 학습 필요라고 표시한다', () => {
   expect(list().split('<tbody>')[1]!.split('</tr>')[0]).toContain('다시 학습 필요');
 });
-it.fails('V7 읽기 전용 결과의 보류 안내는 다시 학습을 직접 지시하지 않는다', () => {
+it('V7 읽기 전용 결과의 보류 안내는 다시 학습을 직접 지시하지 않는다', () => {
   const holds = standingHolds(['normal_label_changed']);
   const first = card(false, false, { modelUse: null, holdReason: 'normal_label_changed' });
   expect([...holds, first].join(' ')).not.toContain('다시 학습하십시오');
 });
 const learned = { status: 'affected' as const, photos: 1, unread: 0 };
-function named() {
+function named(dense = false) {
   const client = cache();
   client.setQueryData(['project', 'p'], project());
+  if (dense) client.setQueryData(['project', 'p'], { ...project(), task: 'detection' });
   client.setQueryData(['models', 'p'], {
     activeModelId: 'm',
     items: [{ ...item, evaluationRequired: null }],
   });
   client.setQueryData(['results', 'p', 'model', 'm'], {
+    ...(dense
+      ? {
+          dense: {
+            pretrained: 'disabled',
+            recall: null,
+            photoWeak: false,
+            photo: null,
+            object: null,
+            falseMarks: null,
+            reliable: [],
+            unreliable: [],
+            next: null,
+            split: 'test',
+            weak: false,
+          },
+        }
+      : {}),
     evaluationOrientation: {
       status: 'unaffected',
       training: learned,
@@ -527,6 +561,22 @@ function named() {
     held: true,
     modelId: 'm',
     trainingOrientation: learned,
+    ...(dense
+      ? {
+          ...hidden,
+          regionEvaluation: again,
+          modelUse: {
+            code: 'not_usable',
+            name: '검사 부적합',
+            missed: 11,
+            defects: 20,
+            sentence: ban + ' 불량 20장 중 11장을 놓쳤습니다.',
+            action: '고급 학습에서 다시 학습하십시오.',
+            step: 'advanced',
+            wrongClasses: [],
+          },
+        }
+      : {}),
   });
   return html(client, <NamedResult projectId="p" modelId="m" />);
 }
@@ -535,7 +585,7 @@ it('개별 모델의 결과 카드까지 열리고 방향 안내는 역할에 �
   expect(record.orientationTraining(learned, true)).toContain('담당자가 다시 학습해야');
   expect(record.orientationTraining(learned, false)).toContain('다시 학습하십시오');
 });
-it.fails('V8 개별 모델 결과에서도 학습 방향이 잘못된 사진과 재학습 안내가 보인다', () => {
+it('V8 개별 모델 결과에서도 학습 방향이 잘못된 사진과 재학습 안내가 보인다', () => {
   expect(named()).toContain(record.orientationTraining(learned, false));
 });
 
@@ -645,12 +695,341 @@ it('기록 없음, 미확인, 이전 모델 1장, 모델 지정 전의 집계를
     ).rates[0]!.state;
   expect([0, 0.2, 1, null].map(state)).toEqual(['ok', 'ok', 'out', 'unknown']);
 });
-it.fails('V9 이전 모델 장수 생략도 미확인으로 처리한다', () => {
+it('V9 이전 모델 장수 생략도 미확인으로 처리한다', () => {
   expect(drift()).not.toContain('검사한 기록이 없습니다');
 });
-it.fails('V10 운영 모델이 바뀐 동안 이전 집계 장수를 현재 장수로 적지 않는다', () => {
+it('V10 운영 모델이 바뀐 동안 이전 집계 장수를 현재 장수로 적지 않는다', () => {
   expect(drift(1, 'old')).not.toContain('현재 모델 1장 검사');
 });
-it.fails('V11 8일 전 읽지 못한 기록이 있으면 30일 내내 검사 기록이 없다고 하지 않는다', () => {
+it('V11 8일 전 읽지 못한 기록이 있으면 30일 내내 검사 기록이 없다고 하지 않는다', () => {
   expect(drift(0, 'm', 1)).not.toContain('검사한 기록이 없습니다');
+});
+
+it('V14 운영 모델 교체를 확인하는 동안 빈 집계를 기록 없음으로 표시하지 않는다', () => {
+  const text = drift(0, 'previous');
+  expect(text).toContain('운영 모델이 바뀌어 상태를 다시 확인하고 있습니다.');
+  expect(text).not.toContain('검사한 기록이 없습니다');
+});
+
+it('V13 읽기 전용 첫 카드에서 양품 지정은 담당자의 일이다', () => {
+  const text = card(false, false, { modelUse: null, holdReason: 'normal_label_required' });
+  expect(text).toContain('담당자가 사진과 이름표에서 양품 이름표를 먼저 지정해야 합니다.');
+  expect(text).not.toContain('지정하십시오');
+});
+
+it('검출 모델의 개별 결과에서 실제 첫 카드를 그린다', () => {
+  expect(named(true)).toContain('data-testid="decision-strip"');
+});
+it.fails('V16 위치가 양호한 비운영 모델의 재평가 금지는 비운영 시험보다 우선한다', () => {
+  const text = named(true);
+  expect(text).toContain(ban);
+  expect(text).not.toContain('비운영 검사만 가능합니다');
+});
+
+// 두 번째 창에서 바뀐 내용을 첫 창의 다른 조회가 먼저 받는다.
+function otherWindow(settings: boolean) {
+  probe.refs = [];
+  const client = cache();
+  const key = routingForecastKey('p', 'm');
+  client.setQueryData(['project', 'p'], { ...project(), settingsRevision: 'one' });
+  client.setQueryData(key, oldAnswer);
+  const observer = new QueryObserver(client, {
+    queryKey: key,
+    queryFn: async () => ({ modelId: 'm', modelUse: { missed: 11 } }),
+  });
+  const stop = observer.subscribe(() => {});
+  read(observer.getCurrentResult(), 'p', 'm', client);
+  if (settings) client.setQueryData(['project', 'p'], { ...project(), settingsRevision: 'two' });
+  else client.setQueryData(['reevaluations', 'p', 'm'], [{ id: 'new', metrics: { missed: 11 } }]);
+  const idle = read(observer.getCurrentResult(), 'p', 'm', client);
+  void observer.refetch();
+  const asking = read(observer.getCurrentResult(), 'p', 'm', client);
+  stop();
+  return [idle, asking].map((answer) => answer.data?.modelUse?.missed);
+}
+it.fails('V17 프로젝트만 먼저 새 설정을 읽어도 지난 답을 새 번호의 답으로 삼지 않는다', () => {
+  expect(otherWindow(true)).toEqual([undefined, undefined]);
+});
+it.fails(
+  'V18 다른 창의 재평가 완료를 이력에서 읽은 뒤에는 전의 답을 지금 판단으로 삼지 않는다',
+  () => {
+    expect(otherWindow(false)).toEqual([undefined, undefined]);
+  },
+);
+
+async function firstRead() {
+  probe.refs = [];
+  const client = cache();
+  const key = routingForecastKey('p', 'm');
+  client.setQueryData(['project', 'p'], { ...project(), settingsRevision: 'one' });
+  let finish!: (answer: typeof oldAnswer) => void;
+  const delayed = new Promise<typeof oldAnswer>((resolve) => {
+    finish = resolve;
+  });
+  const fresh = { ...oldAnswer, modelUse: { ...oldAnswer.modelUse, missed: 11 } };
+  const queryFn = vi.fn().mockReturnValueOnce(delayed).mockResolvedValue(fresh);
+  const observer = new QueryObserver(client, { queryKey: key, queryFn });
+  const stop = observer.subscribe(() => {});
+  const show = () => read(observer.getCurrentResult(), 'p', 'm', client);
+  const before = show().isFetching;
+  client.setQueryData(['project', 'p'], { ...project(), settingsRevision: 'two' });
+  const saving = client.invalidateQueries({ queryKey: ['results', 'p'] });
+  finish(oldAnswer);
+  await saving;
+  const after = show().data?.modelUse?.missed;
+  stop();
+  return { before, after };
+}
+it('첫 조회 중에 기준을 저장하는 순서를 만든다', async () => {
+  expect((await firstRead()).before).toBe(true);
+});
+it.fails(
+  'V19 설정 변경 직전에 시작한 첫 조회가 저장 후 늦게 와도 지난 미검출 수를 쓰지 않는다',
+  async () => {
+    expect((await firstRead()).after).not.toBe(0);
+  },
+);
+
+const unmeasured = {
+  ...a,
+  review: null,
+  modelReview: null,
+  heldPasses: null,
+} as unknown as CandidateValidation;
+function compareTable() {
+  return html(
+    cache(),
+    <ComparisonView
+      project={project()}
+      comparison={{
+        split: 'test',
+        splitDigest: 'd',
+        usedForSelection: false,
+        usedForPassPolicy: false,
+        total: 8,
+        photoIdsHash: 'same',
+        rankingAllowed: true,
+        models: [unmeasured, b],
+      }}
+      items={[]}
+      catalogue={undefined}
+      activeModelId={null}
+      onDesignate={() => {}}
+      onReady={() => {}}
+      onClose={() => {}}
+    />,
+  );
+}
+it('비교표와 도우미가 전체 재검 미측정을 재검 0장으로 적지 않는다', () => {
+  expect(compareTable()).toContain('미측정');
+  expect(comparison([compact(unmeasured), compact(b)])[1]).toBe('첫째');
+});
+it.fails('V20 비교표에 미측정 장수의 비율을 0%로 덧붙이지 않는다', () => {
+  expect(compareTable()).not.toContain('전체의 0%');
+});
+it.fails('V21 도우미에서 한 항목만 알려진 경우 전체 장수를 모델의 재검 수로 쓰지 않는다', () => {
+  const partial = [row('a', 7, { heldPasses: 5 }), row('a', 7, { modelReview: 2 })];
+  expect(
+    partial.map((model) => comparison([compact(model), compact(b)])[1]?.includes('재검 7장')),
+  ).toEqual([false, false]);
+});
+it('도우미는 유효한 순서만 보존하고 모호한 모델이나 실패를 순위로 만들지 않는다', () => {
+  for (const models of [
+    [a, b],
+    [b, a],
+    [a, a],
+    [],
+    [null, b],
+    [{ ...a, failed: 1 }, b],
+    [unmeasured, a],
+  ]) {
+    for (const rankingAllowed of [true, false, undefined]) {
+      const text = comparisonSummary(
+        '비교',
+        { total: 8, split: 'val', models, rankingAllowed },
+        { a: '첫째', b: '둘째' },
+      ).lines.join(' ');
+      expect(text).not.toMatch(/최소|1위|추천|가장 적/);
+      if (models[0] === b) expect(text.indexOf('둘째')).toBeLessThan(text.indexOf('첫째'));
+    }
+  }
+});
+
+// 테스트용 빈 브라우저 프로필에서 탭의 기본 확대 기능을 사용한다. 핀치 확대와 구분해 DPR도 읽는다.
+if (process.env.PAGE_READ_PORT) {
+  describe('브라우저 자체의 확대와 글자 확대', () => {
+    const clipped: number[] = [];
+    const blocked: number[] = [];
+    beforeAll(async () => {
+      const { createServer } = await import('vite');
+      const { chromium } = await import('playwright');
+      const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+      const root = mkdtempSync(resolve(process.cwd(), '.read-zoom-'));
+      const server = await createServer({
+        server: { port: Number(process.env.PAGE_READ_PORT), strictPort: true },
+        logLevel: 'error',
+      });
+      try {
+        writeFileSync(
+          resolve(root, 'manifest.json'),
+          JSON.stringify({
+            manifest_version: 3,
+            name: 'Page zoom',
+            version: '1.0',
+            background: { service_worker: 'zoom.js' },
+          }),
+        );
+        writeFileSync(
+          resolve(root, 'zoom.js'),
+          'chrome.runtime.onInstalled.addListener(() => {});',
+        );
+        await server.listen();
+        const context = await chromium.launchPersistentContext('', {
+          channel: 'chromium',
+          viewport: null,
+          args: [
+            '--window-size=1366,760',
+            '--disable-extensions-except=' + root,
+            '--load-extension=' + root,
+          ],
+        });
+        try {
+          const worker =
+            context.serviceWorkers()[0] ??
+            (await context.waitForEvent('serviceworker', { timeout: 10000 }));
+          const page = context.pages()[0]!;
+          page.setDefaultTimeout(8000);
+          await page.goto(server.resolvedUrls!.local[0] + '?fake=fast&assistant=approval');
+          await page.getByRole('button', { name: '샘플로 시작' }).click();
+          await page.getByRole('heading', { level: 1, name: '사진과 이름표' }).waitFor();
+          await page.locator('.assistant-toggle').click();
+          const panel = page.locator('[data-assistant-panel]');
+          const card = panel.locator('[data-approval].approval');
+          const yes = card.getByRole('button', { name: '승인하고 실행', exact: true });
+          const hint = card.locator('[id^=ap-unread-]');
+          const bounds = () =>
+            card.evaluate((el) => {
+              const bar = el.querySelector('.tl-actbar')!;
+              const last = bar.previousElementSibling!;
+              const note = bar.querySelector('[id^=ap-unread-]')?.getBoundingClientRect();
+              const area = el.closest('.ap-body')!.getBoundingClientRect();
+              return {
+                width: innerWidth,
+                height: innerHeight,
+                dpr: devicePixelRatio,
+                scale: visualViewport!.scale,
+                hidden: last.getBoundingClientRect().bottom - bar.getBoundingClientRect().top,
+                area: [area.top, area.bottom],
+                note: [note?.top, note?.bottom],
+                barTop: bar.getBoundingClientRect().top,
+                noteVisible: !!note && note.top >= area.top - 1 && note.bottom <= area.bottom + 1,
+              };
+            });
+          for (const zoom of [1.25, 1.5, 2, 1]) {
+            await worker.evaluate(async (factor) => {
+              const tabs = (
+                globalThis as unknown as {
+                  chrome: {
+                    tabs: {
+                      query: (q: { active: boolean }) => Promise<{ id: number }[]>;
+                      setZoom: (id: number, z: number) => Promise<void>;
+                    };
+                  };
+                }
+              ).chrome.tabs;
+              await tabs.setZoom((await tabs.query({ active: true }))[0]!.id, factor);
+            }, zoom);
+            await page.waitForFunction((z) => Math.abs(devicePixelRatio - z) < 0.01, zoom);
+            if (zoom === 1) {
+              await page.setViewportSize({ width: 420, height: 620 });
+              await page.addStyleTag({
+                content:
+                  '.approval p, .approval li, .approval button {font-size: 150% !important; line-height: 1.4 !important;}',
+              });
+            }
+            await panel.getByLabel('도우미에게 요청').fill('사진 3장을 삭제해 주십시오.');
+            await panel.getByRole('button', { name: '보내기', exact: true }).click();
+            await card.locator('[data-approval-targets] li').nth(2).waitFor();
+            await hint.waitFor();
+            await page.waitForTimeout(600);
+            if (zoom !== 2) {
+              await card.evaluate(
+                (el, dy) => {
+                  el.closest('.ap-body')!.scrollTop += dy;
+                },
+                (await bounds()).hidden - 2,
+              );
+              await page.waitForTimeout(300);
+            }
+            const before = await bounds();
+            if (zoom !== 2) expect(before.hidden).toBeLessThan(3);
+            console.log('zoom', zoom, before);
+            expect(before.scale).toBe(1);
+            expect(before.hidden).toBeGreaterThan(1);
+            if (!before.noteVisible) clipped.push(zoom);
+            expect(await yes.getAttribute('aria-describedby')).toBe(await hint.getAttribute('id'));
+            expect(await hint.textContent()).toContain(
+              '내용을 끝까지 확인하면 승인할 수 있습니다.',
+            );
+            await yes.focus();
+            await page.keyboard.press('Enter');
+            await page.waitForTimeout(550);
+            expect(await yes.getAttribute('aria-disabled')).toBe('true');
+            await page.keyboard.press('End');
+            await page.waitForTimeout(1000);
+            console.log('End', zoom, await bounds(), await yes.getAttribute('aria-disabled'));
+            if ((await yes.getAttribute('aria-disabled')) === 'true') blocked.push(zoom);
+            else expect((await bounds()).hidden).toBeLessThanOrEqual(1);
+            expect(await yes.evaluate((el) => el === document.activeElement)).toBe(true);
+            await card.evaluate((el) => {
+              const area = el.closest('.ap-body')!;
+              area.scrollTop = 0;
+              el.querySelector('.tl-actbar')!.previousElementSibling!.append(
+                ' 변경된 주의 사항입니다.'.repeat(15),
+              );
+              el.scrollIntoView({ block: 'start' });
+            });
+            await hint.waitFor();
+            expect(await yes.getAttribute('aria-disabled')).toBe('true');
+            if (zoom === 2) {
+              await page.setViewportSize({ width: 1366, height: 1200 });
+            }
+            await card.getByRole('button', { name: '거절', exact: true }).click();
+            if (zoom !== 1)
+              await panel.getByRole('button', { name: '새 요청', exact: true }).click();
+          }
+        } finally {
+          await context.close();
+        }
+      } finally {
+        await server.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    }, 100000);
+    it('V12 125%와 150%, 좁은 창의 글자 확대에서도 안내와 키보드 경로를 지킨다', () => {
+      expect(clipped.filter((z) => z !== 2)).toEqual([]);
+      expect(blocked.filter((z) => z !== 2)).toEqual([]);
+    });
+    it.fails('V22 브라우저 200% 확대에서도 승인 안내와 키보드 End 경로를 유지한다', () => {
+      expect({ clipped, blocked }).toEqual({ clipped: [], blocked: [] });
+    });
+  });
+}
+
+it('로그인이 끝나면 새 사람에게 지난 예상량과 재평가 이력이 넘어가지 않는다', () => {
+  const client = cache();
+  client.setQueryData(routingForecastKey('p', 'm'), oldAnswer);
+  client.setQueryData(['reevaluations', 'p', 'm'], [{ id: 'first' }]);
+  dropAnswers(client);
+  expect(client.getQueryCache().getAll()).toEqual([]);
+});
+
+// 실제 N1에도 6을 60으로 표시하는 변이를 넣어 대조했다. 문자열 포함 단언은 숫자 경계를 확인하지 않는다.
+it.fails('V24 N1의 보류 장수 검사가 보류 60장도 6장으로 받아들이지 않는다', () => {
+  const spec = readFileSync(
+    resolve(import.meta.dirname, '../e2e-http/page-numbers.spec.ts'),
+    'utf8',
+  ).split("test('N9")[0]!;
+  const prefix = spec.match(/toContainText\('([^']*보류한 합격 후보 6)'\)/)?.[1];
+  expect(prefix && '재검 0 + 보류한 합격 후보 60'.includes(prefix)).not.toBe(true);
 });

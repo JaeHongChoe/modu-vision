@@ -2149,6 +2149,12 @@ def return_to_review(project, run, pid, reason, actor, found=0, *, timeout=None)
                 db.execute("delete from mes.photo_copies where run=? and pid=?", (run, pid))
                 return False
             decision_records.begin_run_write(db, root)
+            # An older reader of this inspection can hold up COMMIT. Once both
+            # writers are reserved, do not keep the project and ledger for the
+            # full background retry interval. On rollback the queue entry and
+            # the ledger's re-check stay durable for the next attempt.
+            if timeout is not None and db.execute("pragma busy_timeout").fetchone()[0] > 100:
+                db.execute("pragma busy_timeout=100")
             photo = db.execute("select decision,result from photos where id=?", (pid,)).fetchone()
             details = inspection.carry.read(db, pid)
             done = False

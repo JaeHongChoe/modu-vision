@@ -13,10 +13,14 @@ So the answers always belong to the photos of today minus ``photo_changes``, and
 were. The settings an answer rests on (names, good label, upright pictures, requests, misses) are kept with it and compared
 by their values. Where one of them is another one, where a record is new, or where too much changed, everything is compared
 anew by the same functions. Every answer carries a proof of its own text: one that was damaged on the disk is no answer, and
-everything is compared anew. Every answer also names the commit it was given in, and ``photo_writes`` counts every write of a
-photo and every commit of answers: an answer that is older than the last commit, or beside which one write of a photo is not
-among ``photo_changes``, is no answer either (``_current``). Nothing here is read by a verdict: ``evaluationInputs`` and
-``evidenceUnits`` stand in the settings as before.
+everything is compared anew. Nothing here is read by a verdict: ``evaluationInputs`` and ``evidenceUnits`` stand in the
+settings as before, and a save writes them from these answers.
+
+So a save asks for the content before it goes on from an answer (``_proven``). The answer holds the digest of all photos it
+was given for, and the photos of now, with ``photo_changes`` put back, have to give the same one. The recorded misses it knew
+and the evidence in the settings are compared by a digest as well. ``photo_writes`` counts every write of a photo and every
+commit of answers. An equal number proves nothing: it only finds most of the old answers without reading every photo, and it
+is all that the figures of a page ask for (``_current``).
 """
 import hashlib
 import json
@@ -28,7 +32,7 @@ from pathlib import Path
 from . import evidence_units, input_index, missed_evidence, model_manifests, store
 from .duplicate_labels import UPRIGHT, picture
 
-FORM = 3           # Raised when a kept answer gets another meaning (``test_label_save_form_2026_12_29.py`` watches this).
+FORM = 4           # Raised when a kept answer gets another meaning (``test_label_save_form_2026_12_29.py`` watches this).
 CHANGED = 20_000   # Changed photos beyond which everything is compared anew.
 WRONG = 5_000      # Photos of one later evaluation that are kept by name.
 BASE = "base"
@@ -81,8 +85,8 @@ def make(db):
 
 
 def kept(db):
-    """There are answers of this version."""
-    return ready(db) and _current(db, BASE) is not None
+    """There are answers of this version, and they belong to the photos of the catalogue. Reads every photo."""
+    return ready(db) and _proven(db, _photos_digests(db)) is not None
 
 
 def forget(db):
@@ -128,14 +132,45 @@ def _load(db, name):
 
 
 def _current(db, name):
-    """A kept answer that belongs to the photos of now minus ``photo_changes``. One of an earlier commit proves its own text
-    as well (a row that was put back from a copy), so the text alone is not enough."""
+    """A kept answer that the count of the writes does not refute, and that was given for the same photos as the base. This
+    is no proof that they are the photos of the catalogue: what a verdict rests on asks ``_proven``."""
     found = _load(db, name)
-    return found if found is not None and type(found.get("commit")) is int and found["commit"] == _commit(db) else None
+    if found is None or type(found.get("commit")) is not int or found["commit"] != _commit(db) or not found.get("photos"):
+        return None
+    if name != BASE and ((base := _load(db, BASE)) is None or base.get("photos") != found["photos"]):
+        return None
+    return found
+
+
+def _photo_number(pid, split, body):
+    return int.from_bytes(hashlib.sha256(json.dumps([pid, split]).encode() + b"\0" + body).digest(), "big")
+
+
+def _photos_digests(db):
+    """``(then, now)``: the content of all photos of the catalogue with ``photo_changes`` put back, and as they are. A sum
+    over the photos, so that a photo can be taken out and another one put in."""
+    changes = {pid: (split, body) for pid, split, body in db.execute("SELECT id,split,CAST(body AS BLOB) FROM photo_changes")}
+    same = other = 0
+    for pid, split, body in db.execute("SELECT id,split,CAST(body AS BLOB) FROM photos"):
+        number = _photo_number(pid, split, body)
+        if pid in changes:
+            other += number
+        else:
+            same += number
+    then = sum(_photo_number(pid, split, body) for pid, (split, body) in changes.items() if body is not None)
+    return tuple(f"{(same + own) % 2 ** 256:064x}" for own in (then, other))
+
+
+def _proven(db, photos):
+    """The base, if the photos it was given for are the photos of now minus ``photo_changes``, by their content.
+    ``photos``: ``_photos_digests``."""
+    base = _current(db, BASE)
+    return base if base is not None and base["photos"] == photos[0] else None
 
 
 def _keep(db, name, body):
-    _store(db, name, dict(body, commit=_commit(db)))
+    """``photos``: the digest of the photos it is for. An answer beside the base is for those of the base."""
+    _store(db, name, {"photos": (_load(db, BASE) or {}).get("photos"), **body, "commit": _commit(db)})
 
 
 def _store(db, name, body):
@@ -152,9 +187,20 @@ def _mark(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def _misses(db):
-    """How far the record of misses went. Rows are only added to it."""
-    return list(db.execute("SELECT coalesce(max(seq),0),count(*) FROM missed_defects").fetchone()) if missed_evidence._ready(db) else [0, 0]
+NO_MISSES = [0, hashlib.sha256().hexdigest()]
+
+
+def _misses(db, last):
+    """``(misses, grown)``: the last number and the content of the record of misses, and whether all of ``last`` still stands
+    in it as it was, so that only rows were added."""
+    seq, content, grown = 0, hashlib.sha256(), last == NO_MISSES
+    if missed_evidence._ready(db):
+        columns = [name for _, name, *_ in db.execute("PRAGMA table_info(missed_defects)")]   # ``seq`` is the first one
+        for row in missed_evidence.rows_of(db, "missed_defects", columns, "ORDER BY seq"):
+            seq = row[0]
+            content.update(repr(row).encode())
+            grown = grown or last == [seq, content.hexdigest()]
+    return [seq, content.hexdigest()], grown
 
 
 def _corrected(project, state):
@@ -190,8 +236,9 @@ class _There:
 class _Answers:
     """The answers of one commit: those of the last one, taken over the photos that changed, or new ones."""
 
-    def __init__(self, project, state, db, base):
-        self.project, self.state, self.db, self.base = project, state, db, base or {}
+    def __init__(self, project, state, db, base, photos):
+        """``photos``: the digest of the photos these answers are for."""
+        self.project, self.state, self.db, self.base, self.photos, self.evidenced = project, state, db, base or {}, photos, {}
         self.tallies, self.chains, self.again, self.later, self.found, self._evidence = {}, {}, {}, {}, {}, None
         self.jobs = state.get("jobs") or {}
         self.before, self.now, self.waiting, self.folded = {}, {}, {}, {}
@@ -201,9 +248,7 @@ class _Answers:
                 if (split, body) != (now_split, now_body):
                     self.before[pid], self.now[pid] = _photo(split, body), _photo(now_split, now_body)
         self.corrected = _corrected(project, state)
-        self.misses = _misses(db)
-        last = self.base.get("misses") or [0, 0]
-        self.grown = self.misses[0] >= last[0] and self.misses[1] >= last[1]
+        self.misses, self.grown = _misses(db, self.base.get("misses") or NO_MISSES)
 
     # ------------------------------------------------------------ shared readings
 
@@ -289,7 +334,7 @@ class _Answers:
 
     def _new_misses(self):
         """The names under which the record knows a picture that got a row since the last commit."""
-        last = self.base.get("misses") or [0, 0]
+        last = self.base.get("misses") or NO_MISSES
         if self.misses == last:
             return set()
         evidence, names = self.evidence(), set()
@@ -332,8 +377,9 @@ class _Answers:
             for digest in digests:
                 try:
                     chain = evidence_units.handed_down(self.jobs, digest, self.read)[2]
-                    if chain != (self.base.get("chains") or {}).get(digest) or not isinstance(before.get(digest), dict):
-                        continue
+                    if (chain != (self.base.get("chains") or {}).get(digest) or not isinstance(before.get(digest), dict)
+                            or _mark(before[digest]) != (self.base.get("evidenced") or {}).get(digest)):
+                        continue   # the evidence in the settings is not the one that was given with the base
                     own = changed.union((self.base.get("again") or {}).get(digest, ()))
                     found = evidence_units.follow(self.project, state, digest, self.read, before[digest], around, ask, own,
                                                   ties) if own else before[digest]
@@ -346,6 +392,7 @@ class _Answers:
             evidence_units.compare(self.project, state, anew, self.read, self.db, self.chains)
             answers.update(state[evidence_units.KEY])
         state[evidence_units.KEY] = {digest: answers[digest] for digest in sorted(answers)}
+        self.evidenced = {digest: _mark(answer) for digest, answer in answers.items()}
         self.again = {digest: pids for digest in answers
                       if (pids := evidence_units.unsettled(state["photos"], before.get(digest), answers[digest]))}
 
@@ -422,15 +469,15 @@ class _Answers:
     def keep(self, waiting=None):
         """Written in the commit of the photos. ``waiting``: photos whose evidence nobody has asked about yet."""
         db, folded = self.db, dict(self.folded)
-        if (parts := _current(db, PARTS)) is not None and (parts["changes"] == _changes(db) or not _tied_otherwise(db)):
-            folded[PARTS] = dict(parts, changes=0)   # otherwise written by the next save that writes parts
+        if (parts := _current(db, PARTS)) is not None and (parts["written"] == self.photos or not _tied_otherwise(db)):
+            folded[PARTS] = dict(parts, written=self.photos)   # otherwise written by the next save that writes parts
         db.execute("DELETE FROM photo_answers")
         _next_commit(db)
-        _keep(db, BASE, dict(tallies=self.tallies, chains=self.chains, again=self.again, later=self.later,
-                             corrected=self.corrected, misses=self.misses, rests=getattr(self, "rests", None),
-                             waiting=waiting or {}))
+        _keep(db, BASE, dict(photos=self.photos, tallies=self.tallies, chains=self.chains, again=self.again, later=self.later,
+                             evidenced=self.evidenced, corrected=self.corrected, misses=self.misses,
+                             rests=getattr(self, "rests", None), waiting=waiting or {}))
         for name, body in folded.items():
-            _keep(db, name, body)
+            _keep(db, name, dict(body, photos=self.photos))
 
 
 def tied(photo):
@@ -456,7 +503,7 @@ def _upright(state):
 
 def regrouped(db, state):
     """Whether the parts of the photos may be other ones than those that were written last (``parted``)."""
-    if not ready(db) or _current(db, BASE) is None or (parts := _current(db, PARTS)) is None:
+    if not kept(db) or (parts := _current(db, PARTS)) is None:
         return True
     return parts["upright"] != _upright(state) or _tied_otherwise(db)
 
@@ -464,7 +511,7 @@ def regrouped(db, state):
 def parted(db, state):
     """The parts were written for the photos as they are now in ``db``."""
     if ready(db):
-        _keep(db, PARTS, dict(upright=_upright(state), changes=_changes(db)))
+        _keep(db, PARTS, dict(upright=_upright(state), written=_photos_digests(db)[1]))
 
 
 def compare(project, state, db):
@@ -472,11 +519,12 @@ def compare(project, state, db):
     digests = model_manifests.compared_digests(state)
     if not ready(db):
         return model_manifests.compare_inputs(project, state, db)
-    base = _current(db, BASE)
+    photos = _photos_digests(db)
+    base = _proven(db, photos)
     if base is None or _changes(db) > CHANGED:
         forget(db)
         base = None
-    kept = _Answers(project, state, db, base)
+    kept = _Answers(project, state, db, base, photos[1])
     if not digests:
         model_manifests.compare_inputs(project, state, db)
         kept.fold_edits(digests)
@@ -501,7 +549,7 @@ def prepare(project):
     if project["task"] not in ("classification", "anomaly", "detection", "segmentation"):
         return
     with photo_pages.connection(project) as db:
-        mark, known = store.catalogue_mark(project), _current(db, BASE) is not None
+        mark, photos = store.catalogue_mark(project), _photos_digests(db)
         meta, _ = photo_pages.metadata(db)
         state = dict(meta, jobs=photo_pages.records(db, "jobs"))
         digests = model_manifests.compared_digests(state)
@@ -509,21 +557,19 @@ def prepare(project):
             input_index.prepare(project, digest)
         if not digests:
             return
-        if not known:
-            state["photos"], before = photo_pages.records(db, "photos"), dict(meta.get(evidence_units.KEY) or {})
-            kept, comparison = _Answers(project, state, db, None), model_manifests.Comparison(project, state)
-            kept.memo = comparison.memo
-            state["evaluationInputs"] = {digest: kept.matches(comparison, digest) for digest in digests}
-            kept.units(digests)
-            # The next save goes on from the answer in the settings. One that is not this one is found anew by it.
-            kept.chains = {digest: chain for digest, chain in kept.chains.items() if before.get(digest) == state[evidence_units.KEY][digest]}
-            model_manifests.compare_later(project, state, db, comparison.memo, kept.look)
+        if _proven(db, photos) is None:
+            state["photos"] = photo_pages.records(db, "photos")
+            found, comparison = _Answers(project, state, db, None, photos[1]), model_manifests.Comparison(project, state)
+            found.memo = comparison.memo
+            state["evaluationInputs"] = {digest: found.matches(comparison, digest) for digest in digests}
+            found.units(digests)
+            model_manifests.compare_later(project, state, db, comparison.memo, found.look)
             db.commit()
             db.execute("BEGIN IMMEDIATE")
-            if mark is None or store.catalogue_mark(project) != mark:
+            if mark is None or store.catalogue_mark(project) != mark or _photos_digests(db)[1] != photos[1]:
                 return
             forget(db)   # What lies there belongs to no commit, or to an earlier one.
-            kept.keep()
+            found.keep()
             db.commit()
     few = store.read_state(project, few=True)
     routes._input_changes(project, few)
@@ -559,12 +605,13 @@ def joining(project, db, meta):
     if not ready(db):
         yield None
         return
-    base = _current(db, BASE)
+    photos = _photos_digests(db)
+    base = _proven(db, photos)
     if base is None or _changes(db) > CHANGED:
         forget(db)
         base = None
     state = dict(meta, photos=Rows(db), jobs=photo_pages.records(db, "jobs"))
-    others, new = _Answers(project, state, db, base), _Answers(project, state, db, None)
+    others, new = (_Answers(project, state, db, own, photos[1]) for own in (base, None))
     others.rests = others._rests_on()
     waiting = None
     if base is not None:
@@ -577,6 +624,7 @@ def joining(project, db, meta):
         if base.get("rests") == others.rests and base.get("waiting") is not None:
             waiting = {**{pid: tied(row) for pid, row in others.before.items()}, **base["waiting"]}
             others.chains, others.again, others.misses = dict(base["chains"]), dict(base.get("again") or {}), base["misses"]
+            others.evidenced = dict(base["evidenced"])
             if not others.before and others.corrected == base["corrected"]:
                 others.later = base["later"]
     yield new
@@ -585,6 +633,7 @@ def joining(project, db, meta):
     others.tallies.update(new.tallies)
     others.chains.update(new.chains)
     others.again.update(new.again)
+    others.evidenced.update(new.evidenced)
     others.keep(waiting)
 
 

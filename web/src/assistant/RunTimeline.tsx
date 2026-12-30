@@ -741,8 +741,8 @@ export function approvalAct(
   return `approve:${tool}:${stable([Object.fromEntries(kept), review?.recordedAs])}`;
 }
 
-/** 읽지 않은 줄이 단추 뒤에 남았다고 보는 높이(px): 한 줄 */
-const UNREAD_PX = 24;
+/** 내용의 끝이 단추 줄에 가려도 되는 높이(px): 소수 자리의 어긋남만. 한 줄의 글도 숨을 수 없다 (V12) */
+const COVERED_PX = 1;
 
 /** 단추 줄 앞의 글. 늦게 열린 섬네일과, 화면을 옮길 때 나왔다 없어지는 안내(data-passing)는 내용이 바뀐 것이 아니다. */
 const contentOf = (bar: HTMLElement) =>
@@ -769,12 +769,12 @@ function useReadEnd(on: boolean) {
     let seen: string | null = null;
     const measure = () => {
       const end = bar.previousElementSibling?.getBoundingClientRect().bottom ?? 0;
-      // 줄 안의 안내는 다 읽으면 없어지므로 단추만으로 잰다. 안내의 높이까지 세면 조금 긴 카드는 끝내 읽은 것이 되지 않는다.
-      const acts = bar.querySelector('.tl-acts')?.getBoundingClientRect().top ?? 0;
-      const hidden = end + parseFloat(getComputedStyle(bar).paddingTop) - acts;
-      setFloats(hidden > 1);
+      // 떠 있는 단추 줄의 위 끝까지 잰다: 줄 안의 안내도 내용을 가린다. 끝까지 내리면 줄은 언제나 내용 아래의 제자리에
+      // 놓이므로, 안내 때문에 끝내 읽지 못하는 카드는 없다.
+      const covered = end - bar.getBoundingClientRect().top;
+      setFloats(covered > COVERED_PX);
       const content = contentOf(bar);
-      const shown = hidden <= UNREAD_PX && end > (area?.getBoundingClientRect().top ?? 0);
+      const shown = covered <= COVERED_PX && end > (area?.getBoundingClientRect().top ?? 0);
       if (shown) seen = content;
       setRead(seen === content);
     };

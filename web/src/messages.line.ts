@@ -452,6 +452,7 @@ export const line = {
       no_space: '저장 공간이 부족해 사본을 만들지 못함',
       read_failed: '사진을 읽지 못해 사본을 만들지 못함',
       rewritten: '사본을 만드는 동안 사진이 바뀜',
+      changed: '확보한 사본의 내용이 바뀌었거나 사본이 없어짐',
     } as Record<string, string>,
     queue: '검사 대기 중인 파일',
     queueNote: '검사 대기 수에는 안정화·재시도·판정을 기다리는 파일만 포함됩니다.',

@@ -4,6 +4,10 @@ umask 077
 cd "$(dirname "$0")/../.."
 data=$(realpath -m "${MV_DATA:-$HOME/.local/share/modu-team}")
 export MV_DATA="$data"
+# Let the ordinary launcher report an absent installation before even creating the weights folder.
+if [[ ${1:-} != --init-only && ! -f $data/accounts/accounts.sqlite ]]; then
+    exec deploy/run "$@"
+fi
 read -r MV_DEVICE < .offline-device
 export MV_DEVICE
 mkdir -p -- "$data/weights"

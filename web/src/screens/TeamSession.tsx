@@ -35,7 +35,12 @@ import {
   unsavedTime,
 } from './AccountSecurity';
 import { Button } from '../components/Button';
-import { AccountActionNotice, useAccountAction, type AccountFailure } from './AccountActions';
+import {
+  AccountActionNotice,
+  useAccountAction,
+  useDraftLoss,
+  type AccountFailure,
+} from './AccountActions';
 import { BrandMark } from '../components/icons';
 import { LoadingBlock, RetryNotice } from '../components/StateMessage';
 import { Handover, type HandoverPassword } from './admin/Handover';
@@ -225,6 +230,8 @@ export function TeamSession({ children }: { children: ReactNode }) {
   const signedIn = useRef(false);
   /** 이 문서가 화면을 보여 준 마지막 계정. 다른 사람이 로그인하면 문서를 버리고 오늘을 새로 연다. */
   const holder = useRef<string | null>(null);
+  const holderName = useRef<string | null>(null);
+  const loss = useDraftLoss();
   /** 이 탭의 사람이 아닌 사람이 로그인했는데, 저장하지 않은 편집 때문에 탭을 떠나지 않았다 */
   const [taken, setTaken] = useState(false);
   const leaving = useRef(false);
@@ -241,7 +248,10 @@ export function TeamSession({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (user) {
       signedIn.current = true;
-      if (!user.password_change_required) holder.current = user.id;
+      if (!user.password_change_required) {
+        holder.current = user.id;
+        holderName.current = user.username;
+      }
       if (user.session) absoluteSeconds.current = user.session.absolute_seconds;
     }
   }, [user]);
@@ -449,7 +459,11 @@ export function TeamSession({ children }: { children: ReactNode }) {
                 : !user.sso_linked
                   ? { note: accountText.detached }
                   : ssoName
-                    ? { label: S.renew(ssoName), note: S.renewNote, onClick: startSso }
+                    ? {
+                        label: S.renew(ssoName),
+                        note: S.renewNote,
+                        onClick: () => void loss.ask('company').then((go) => go && startSso()),
+                      }
                     : {
                         label: common.retry,
                         note: SA.loadFailed,
@@ -464,6 +478,7 @@ export function TeamSession({ children }: { children: ReactNode }) {
         <HeaderNotices.Provider value={notices}>
           <LateNotice.Provider value={setLateNotice}>
             <OwnReset.Provider value={afterOwnReset}>
+              {loss.question}
               <OwnPages person={user.id}>
                 <PeopleProvider>{children}</PeopleProvider>
               </OwnPages>
@@ -482,6 +497,8 @@ export function TeamSession({ children }: { children: ReactNode }) {
           e.preventDefault();
           if (pending) return;
           const data = Object.fromEntries(new FormData(e.currentTarget));
+          // 앞사람과 글자까지 같은 아이디가 아니면 잃을 초안이 있을 때 먼저 묻는다
+          if (!(await loss.ask('account', data.username === holderName.current))) return;
           setPending(true);
           try {
             const result = await session<{ user: User; session: User['session'] }>(
@@ -587,6 +604,7 @@ export function TeamSession({ children }: { children: ReactNode }) {
         {ssoName && <SsoSignIn name={ssoName} />}
         <p className="small muted">{U.browsers}</p>
       </form>
+      {loss.question}
     </main>
   );
 }

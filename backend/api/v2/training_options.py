@@ -310,6 +310,8 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
     # Of a classification the default can be another model, so each of these shows the settings of its own training.
     own = {}
     if task == "classification" and defaults.get("engine") == "getitune":
+        from . import scratch_recipe
+        train_count = scratch_recipe.training_photos(state)
         for model in MODELS[task]:
             try:
                 own[model] = _training_request(
@@ -345,6 +347,9 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
                 learningRate={"yolox_s": .001, "yolox_tiny": .001, "oriented_yolox_tiny": .0002, "efficientnet_b3": .01,
                               "segnext_t": .001, "segnext_s": .001}.get(model, .0049),
             )
+            if model in own and train_count and values["batchSize"]:
+                # getitune_fit.fit caps a batch at the number of training photos.
+                values["batchSize"] = min(train_count, values["batchSize"])
         if custom:
             values["splitRatios"] = custom["ratios"]
         elif task == "classification" and model not in PATCH_MODELS:

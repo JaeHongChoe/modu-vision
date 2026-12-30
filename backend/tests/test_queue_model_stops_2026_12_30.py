@@ -25,8 +25,12 @@ def test_one_action_for_the_model(case, monkeypatch, change, page, shipped):  # 
     case.record(lambda row: row.update(name="changed.png"))
     for options in ({}, dict(summary=True), dict(summary=True, includeOtherProjects=True)):
         answer = case.api.get(case.base + "/review", params=options).raise_for_status().json()
-        assert answer["modelStops"] == [dict(projectId=case.project["id"], reason=reason, count=4, page=page)]
-        assert not [item for item in answer["items"] if item.get("run") == case.root.name], answer
+        stops = [dict(projectId=case.project["id"], reason=reason, count=4, page=page)]
+        assert answer.get("modelStops", []) == ([] if shipped else stops)
+        photos = [item for item in answer["items"] if item.get("run") == case.root.name]
+        assert sum(item.get("group", {}).get("total", 1) for item in photos) == (4 if shipped else 0)
+        if shipped:
+            assert case.api.get(case.run).raise_for_status().json()["reviewCount"] == 4
 
 
 @pytest.mark.parametrize("model_pass", [False, True])
@@ -70,6 +74,8 @@ def test_a_pass_has_only_one_place_until_the_photo_obligation_ends(case, monkeyp
     folder = store.v2_dir(case.project)
 
     def check(model, photos):
+        if shipped:
+            model, photos = 0, 4
         for options in (dict(summary=True), dict(summary=True, includeOtherProjects=True), {}):
             answer = case.api.get(case.base + "/review", params=options).raise_for_status().json()
             stops = [row for row in answer.get("modelStops", []) if row["projectId"] == case.project["id"]]

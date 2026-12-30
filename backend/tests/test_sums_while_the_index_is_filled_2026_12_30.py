@@ -149,8 +149,17 @@ def test_a_large_ledger_gives_no_work_list_before_its_records_are_counted(review
         for url in (case.base + "/review", case.base + "/review?summary=true&includeOtherProjects=true",
                     case.base + "/inspections", "/api/v2/home"):
             answer = case.api.get(url)
-            assert answer.status_code == 503 and answer.json()["code"] == "records_preparing", answer.text
-            assert answer.json()["message"] == held_now.PREPARING
+            if url == "/api/v2/home":
+                body = answer.raise_for_status().json()
+                assert case.project["id"] in [item["projectId"] for item in body["uncounted"]]
+                assert case.project["id"] not in [item["projectId"] for item in body["items"]]
+            elif "includeOtherProjects" in url:
+                body = answer.raise_for_status().json()
+                assert body["unavailable"][case.project["id"]] == "unavailable"
+                assert not body["items"] and body["counts"] == {}
+            else:
+                assert answer.status_code == 503 and answer.json()["code"] == "records_preparing", answer.text
+                assert answer.json()["message"] == held_now.PREPARING
     assert exits.summary_count(case) == run_in_the_list(case) == overview(case) == REVIEW
     index_being_filled(case)
     assert exits.to_confirm(case) == REVIEW

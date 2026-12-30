@@ -619,8 +619,8 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
         except OSError:
             return None   # a folder may allow looking up a name but not listing it
 
-    def present(run, pid):
-        if deep and (files := files_of(run)) is not None:
+    def present(run, pid, *, many=False):
+        if (deep or many) and (files := files_of(run)) is not None:
             return pid in files
         return held_now.photo_there(root_of(run) / pid)
 
@@ -731,7 +731,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                            or role in ("admin", "manager") and hold.reason != verdicts.DELETED_REJECT}
             unread = _unread_passes(db, models, state)
             if model_stops is not None and (role == "admin" or role in access.ALLOWED["inspect"]):
-                model_stops.extend(held_now.model_stops(models, db, state))
+                model_stops.extend(held_now.model_stops(models, db, state, lambda run, pid: present(run, pid, many=True)))
             # An answer kept about a photo names it among the candidates (``photo_candidates``): it is not looked up a second time.
             whole.update(own_rejects)
             if held == "grouped":
@@ -1091,8 +1091,8 @@ def _today(primary, request):
                 return dict(items=[], counts={}) if "review" in allowed else None
             return _read_queue(project, request, summary=True, today=True, seen=seen, deadline=deadline)
         except ApiV2Error as exc:
-            if exc.code == "records_preparing":
-                raise
+            # The Today response names this project as unknown, even when
+            # it is the primary one. A single-project list still propagates 503.
             code = exc.code if exc.code in ("review_origin_missing", carried.CHECK_RUNNING) else "unavailable"
         except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
             record_wait.remember(store.v2_dir(project), exc)

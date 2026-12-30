@@ -555,7 +555,7 @@ def _file_id(path):
 
 def reserve_run(db, root):
     """Start a write, including an upgrade or a comparison which cannot yet update the change mark."""
-    db.execute("begin immediate")
+    record_wait.first(db, "begin immediate")
     # Before the first write, even a cache spill cannot yet block readers.
     try:
         key = _file_id(root / "run.sqlite")

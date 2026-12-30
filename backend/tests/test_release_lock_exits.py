@@ -258,13 +258,17 @@ def test_the_review_list_keeps_them_in_a_group_of_their_own_the_oldest_first(rev
     stand.stand_in(monkeypatch, stand.held_pass)
     new = stand.upload(case.api, case.base, ["new-0.png", "new-1.png", "new-2.png", "new-3.png", "new-4.png"])
     stand.terminal(case.api, new)
-    # The new inspection was made with the stored evaluation closed. Its one
-    # remedy takes the old passes out of the photo list until that changes.
-    blocked = case.api.get(case.base + "/review").raise_for_status().json()
-    assert not any(item.get("earlierPass") for item in blocked["items"])
+    # This release still requires a person even with a model-wide stop.
+    closed = case.api.get(case.base + "/review").raise_for_status().json()
+    assert not closed.get("modelStops")
+    with monkeypatch.context() as when_open:
+        when_open.setattr(release_gate, "AUTOMATIC_PASS", True)
+        blocked = case.api.get(case.base + "/review").raise_for_status().json()
+        assert not any(item["id"].removeprefix("inspection/") in names for item in blocked["items"])
     stand._STORED_EVALUATION_PASSES["on"] = True
     items = case.api.get(case.base + "/review").raise_for_status().json()["items"]
     old = [item["id"].removeprefix("inspection/") for item in items if item.get("earlierPass")]
+    assert [item["id"] for item in closed["items"]] == [item["id"] for item in items]
     assert blocked["modelStops"] == [dict(projectId=case.project["id"], reason="pass_candidate_held", count=len(old), page="evidence")]
     dated = [identifier for identifier in old if identifier in names]
     assert dated == list(reversed(names))

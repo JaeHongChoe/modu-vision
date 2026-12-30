@@ -340,7 +340,7 @@ it('Q35 일시적으로 본인 확인이 안 된 뒤 연결이 돌아오면 예�
 it('다른 계정은 깨우지 않고 저장이 거절되면 남겨 두되 반복하지 않는다', async () => {
   const { s, api } = setup();
   const session = store();
-  writeUnsent('p', { base: s.server.revision, draft: drawing('edit') }, session, 'one');
+  writeUnsent('p', { draft: drawing('edit') }, session, 'one');
   const doc = await documentFor(session);
   const { ApiError: ResponseError } = await import('./api/types');
   const put = vi.spyOn(api, 'putRegionDraft');
@@ -349,6 +349,10 @@ it('다른 계정은 깨우지 않고 저장이 거절되면 남겨 두되 반�
   await vi.advanceTimersByTimeAsync(0);
   expect(put).not.toHaveBeenCalled();
   doc.wakeDrafts(api, place);
+  await vi.advanceTimersByTimeAsync(31000);
+  // 2026-12-30의 결정: 찾은 초안은 본인이 고른 뒤에만 보낸다 (reading-drafts-2026-12-30.md, 규칙 1)
+  expect(put).not.toHaveBeenCalled();
+  doc.windowDraft(api, place).choose('mine');
   await vi.advanceTimersByTimeAsync(31000);
   expect(put).toHaveBeenCalledTimes(1);
   expect(doc.windowDraft(api, place).get().sync.state).toBe('refused');

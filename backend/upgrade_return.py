@@ -1816,6 +1816,9 @@ def loss_text(rows):
                      "기록하고, 보류했던 모델은 자동 합격을 다시 멈추십시오.")
     if counts["part_key"]:
         lines.append("  부품 키가 빠지면 같은 부품의 사진을 서로 다른 부품으로 셉니다. 되돌린 뒤 같은 부품 키를 다시 입력하십시오.")
+    if counts["job"]:   # each import is a job, and its number is stored in the same commit
+        lines.append("  가져오기 번호가 빠지면 이미 끝난 가져오기가 같은 번호로 다시 실행될 수 있습니다. 되돌린 뒤 같은 요청을 다시 "
+                     "보내기 전에 사진 목록을 확인하십시오.")
     for kind, title in ((upgrade_changes.CHANGED, "되돌리면 권한과 판정 설정의 다음 변경이 취소됩니다."),
                         (upgrade_changes.UNREAD, "다음 항목은 비교하지 못했습니다. 바뀐 내용이 있는지 화면에서 확인하십시오.")):
         said = [f"- {upgrade_changes.sentence(row)}" for row in rows if row["kind"] == kind]

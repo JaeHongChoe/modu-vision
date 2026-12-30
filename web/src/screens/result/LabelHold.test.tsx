@@ -4,18 +4,20 @@ import { MemoryRouter } from 'react-router-dom';
 import { expect, it } from 'vitest';
 import { ApiProvider, type Api, type EvaluationOrientation, type Project } from '../../api';
 import { routingForecastKey } from '../../api/routingForecast';
+import { fieldLimit, standingHolds } from '../../messages.evidence';
 import { ApplyBar } from './ApplyBar';
 import { DecisionStrip } from './DecisionStrip';
 import { EvaluationOrientationNotice } from './EvaluationOrientationNotice';
 import { ThresholdPreviewCard } from './ThresholdPreview';
 
-function result(reason: string, label?: string) {
+function result(reason: string, label?: string, access?: Project['access']) {
   const project = {
     id: 'p',
     task: 'goodbad',
     classificationMode: 'inspection',
     normalLabel: label,
     latestModelId: 'm',
+    ...(access ? { access } : {}),
   } as Project;
   const client = new QueryClient();
   client.setQueryData(['project', 'p'], project);
@@ -48,6 +50,21 @@ it('모델에 현재 양품 이름표가 없으면 첫 카드와 점수 분포 �
   expect(html.split('판정 기준과 점수 분포')[0]).toContain('다시 학습하십시오');
   expect(html.split('판정 기준과 점수 분포')[1]).toContain('다시 학습하십시오');
   expect(html).not.toContain('근거가 아직 모자랍니다');
+});
+
+it('읽기만 하는 사람에게는 이름표를 정하거나 학습하라고 시키지 않고 담당자가 할 일을 말한다 (V7)', () => {
+  const access = { actions: ['read'], canDesignate: false } as unknown as Project['access'];
+  for (const [reason, who] of [
+    ['normal_label_changed', '담당자가 현재 양품 이름표로 다시 학습해야 합니다.'],
+    ['normal_label_required', '담당자가 사진과 이름표에서 양품 이름표를 먼저 지정해야 합니다.'],
+  ] as const) {
+    const card = result(reason, '새 양품', access).split('판정 기준과 점수 분포')[0]!;
+    expect(card).toContain(who);
+    expect(card).not.toMatch(/(학습|지정)하십시오/);
+    expect(standingHolds([reason]).join()).toContain('담당자가');
+    expect(standingHolds([reason]).join()).not.toMatch(/(학습|지정)하십시오/);
+    expect(fieldLimit(reason, false, undefined, false)).not.toMatch(/(학습|지정)하십시오/);
+  }
 });
 
 it('첫 카드에서 지정할 수 있어도 모든 사진을 사람이 확인하는 까닭을 알린다', () => {

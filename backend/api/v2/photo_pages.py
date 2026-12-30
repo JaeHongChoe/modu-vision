@@ -296,7 +296,7 @@ def replace(db, project, state, *, first=False):
     if isinstance(photos, photo_rows.Photos):
         photos.write(db)
         with photos.within(db):
-            _replaced(db, project, state, first, input_answers.regrouped(db, state))
+            _replaced(db, project, state, first, project["task"] == "anomaly" and input_answers.regrouped(db, state))
         photos.written(state.get(REVISION) or 0)
         return
     photo_rows.replace(db, project, photos)

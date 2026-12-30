@@ -2089,7 +2089,9 @@ def _label(state: dict, name: str) -> str:
 async def create_label(project_id: str, request: Request):
     """``{"name"}``: an empty label. It has no folder until a photo gets it, so training never sees a class without
     photos; training refuses while any label has fewer than two photos (422 not_enough_photos)."""
-    project = _project(request)
+    # The first line record can be getting its sequence number. On the event
+    # loop require_ready cannot wait for that writer, even for a single row.
+    project = await run_in_threadpool(_project, request)
     if project["task"] not in ("detection","segmentation"):
         _classification(project)
     body = await _body(request, LabelBody)
@@ -2424,8 +2426,12 @@ def _duration_device(request, project):
 def _scratch_facts(request, project, state, speed, advanced=None):
     """What the page says before a one-click classification training that starts from nothing; None for all others.
     With ``advanced`` the same question about a further candidate of the automatic training."""
+    return _scratch_and_backbone(request, project, state, speed, advanced)[0]
+
+
+def _scratch_and_backbone(request, project, state, speed, advanced=None):
     if project["task"] != "classification":
-        return None
+        return None, None
     state = {**state, "photos": {pid: dict(p) for pid, p in state["photos"].items()}}
     try:
         _prepare_split(project, state, None)
@@ -2433,13 +2439,14 @@ def _scratch_facts(request, project, state, speed, advanced=None):
                                    input_state=state, advanced=advanced,
                                    model=(advanced.model or "recipe") if advanced else None)
     except ApiV2Error:  # no engine or no usable GPU: the page says that instead
-        return None
+        return None, None
     chosen = sample_recipe.settings(project, state, config, advanced, advanced is not None)
-    return scratch_recipe.facts(state, config.config_overrides or {}, chosen and chosen.model_dump(exclude_none=True))
+    defaults = config.config_overrides or {}
+    return scratch_recipe.facts(state, defaults, chosen and chosen.model_dump(exclude_none=True)), defaults.get("backbone")
 
 
-def _duration_basis(request, project, state, speed, scratch=None):
-    basis = durations.basis(request,project,state,speed,_training_profile(request))
+def _duration_basis(request, project, state, speed, scratch=None, backbone=None):
+    basis = durations.basis(request, project, state, speed, _training_profile(request), backbone)
     if scratch:  # every strength trains alike; times of the shorter trainings from before this rule do not count
         basis.update(preset="precise", scratchRounds=scratch["rounds"])
     if sample_recipe.is_sample(project, state):
@@ -2458,8 +2465,8 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
     if measuredTimes:  # the settings page asks only for the per-photo times this server recorded for each model kind
         return dict(estimatedSeconds=None, basis=None, measuredTimes=model_timing.measured_times(request, project))
     state = store.read_state(project)
-    scratch = _scratch_facts(request, project, state, speed)
-    basis = _duration_basis(request, project, state, speed, scratch)
+    scratch, backbone = _scratch_and_backbone(request, project, state, speed)
+    basis = _duration_basis(request, project, state, speed, scratch, backbone)
     from backend.engine.training_recipes import initialization
     from . import model_use, review_queue, task_availability, training_device
     # The training screen states an unusable GPU before anyone presses start (same sentence as the preflight).
@@ -2602,7 +2609,7 @@ def _candidate_estimate(request, project, body, validation_only, *, automatic=Fa
         return dict(estimatedSeconds=None,basis=None)
     state, defaults, options, _ = _training_preview(request, project, body, automatic=automatic)
     scratch = scratch_recipe.facts(state, defaults, options)
-    basis = dict(_duration_basis(request, project, state, body.speed, scratch),
+    basis = dict(_duration_basis(request, project, state, body.speed, scratch, defaults.get("backbone")),
                  device=durations.device_kind(defaults.get("getitune_device") or _server_device(request)))
     if body.advanced is not None:  # a one-button run records the sample and rounds, not advanced options
         basis["advanced"] = options
@@ -2844,7 +2851,8 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
                   **training_importers(state["photos"].values()),
                   reviewedBy=sorted({p["reviewedBy"] for p in state["photos"].values() if not imported_label(p)
                                      if p.get("split") and p.get("reviewedBy")}),
-                  durationBasis={**_duration_basis(request,project,state,speed,scratch),
+                  durationBasis={**_duration_basis(request, project, state, speed, scratch,
+                                                    (config.config_overrides or {}).get("backbone")),
                                  "device": durations.device_kind((config.config_overrides or {}).get("getitune_device") or config.device), **({"advanced": given} if advanced and (given := config.config_overrides.get("advanced")) else {}),
                                  **({"validationOnly": True} if validation_only else {})},
                   created_by=getattr(request.state, "team_actor", {}).get("username", "process-token"))

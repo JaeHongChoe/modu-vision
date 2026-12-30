@@ -65,7 +65,8 @@ def _module(path: Path):
     own, brought, whole = {}, {}, []
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            names = [node.name]
+            names = [node.name, *(word.value.value for mark in node.decorator_list if isinstance(mark, ast.Call)   # fixture(name=…)
+                                  for word in mark.keywords if word.arg == 'name' and isinstance(word.value, ast.Constant))]
         else:   # also a name that is set below an ``if`` or a ``try``
             names = [part.id for part in ast.walk(node) if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)]
             if isinstance(node, (ast.If, ast.Try, ast.With)):
@@ -84,6 +85,29 @@ def _module(path: Path):
                     else:
                         brought[name] = target
     return own, brought, [name for name in whole if name.startswith('backend.tests.')], tree
+
+
+@lru_cache(maxsize=None)
+def _conftests(path: Path) -> list[Path]:
+    """The files whose fixtures ``path`` can ask for without an import, the nearest first."""
+    root = _root(path)
+    return [file for folder in path.parents if folder == root or root in folder.parents
+            if (file := folder / 'conftest.py').is_file() and file != path]
+
+
+def _asked(tree):
+    """The names by which a function can ask for a fixture: its arguments, ``usefixtures`` and ``getfixturevalue``."""
+    for part in ast.walk(tree):
+        if isinstance(part, ast.arg):
+            yield part.arg
+        elif isinstance(part, ast.Call) and getattr(part.func, 'attr', None) in ('usefixtures', 'getfixturevalue'):
+            yield from (name.value for name in part.args if isinstance(name, ast.Constant) and isinstance(name.value, str))
+
+
+def _for_all(node):
+    """A fixture that nobody has to ask for."""
+    return any(word.arg == 'autouse' and getattr(word.value, 'value', True) for mark in getattr(node, 'decorator_list', ())
+               if isinstance(mark, ast.Call) for word in mark.keywords)
 
 
 def _mentioned(node):
@@ -117,8 +141,9 @@ def _step(where: Path, name: str, rest: tuple):
         return (), ((file, left[0], left[1:]),) if file and left else ()
     if name in own:
         return (tuple(text for _, text in own[name]),
-                tuple(dict.fromkeys((where, *other) for node, _ in own[name] for other in _mentioned(node))))
-    files = [_file(_root(where), module)[0] for module in whole]
+                tuple(dict.fromkeys((where, *other) for node, _ in own[name]
+                                    for other in (*_mentioned(node), *((asked, ()) for asked in _asked(node))))))
+    files = [*(_file(_root(where), module)[0] for module in whole), *_conftests(where)]
     return (), tuple((file, name, rest) for file in files if file)
 
 
@@ -153,16 +178,17 @@ def skips(path: Path) -> str:
     # A mark or a fixture that was made in another test module skips here too.
     used = {(name, ()) for name in brought}
     used.update(place for place in _mentioned(tree) if place[1] and place[0] in brought)
-    waiting, seen = [_file(_root(path), module)[0] for module in whole], set()
+    waiting, seen = [*(_file(_root(path), module)[0] for module in whole), *_conftests(path)], set()
+    arguments = set(_asked(tree))
     if whole:
         used.update(place for place in _mentioned(tree) if place[0] not in own_names and place[0] not in brought)
-    while waiting:   # a fixture is asked for by the name of an argument
+    while waiting:   # a fixture is asked for by its name
         file = waiting.pop()
         if file and file not in seen:
             seen.add(file)
-            there, _, more, _ = _module(file)
-            arguments = {part.arg for part in ast.walk(tree) if isinstance(part, ast.arg)}
-            used.update((name, ()) for name in there if name in arguments and name not in own_names)
+            there, taken, more, _ = _module(file)
+            used.update((name, ()) for name in {*there, *taken} if name not in own_names and name not in brought
+                        and (name in arguments or any(_for_all(node) for node, _ in there.get(name, ()))))
             waiting += [_file(_root(file), module)[0] for module in more]
     for place in sorted(used):
         if 'skip' in (text := _behind(path, [place])):

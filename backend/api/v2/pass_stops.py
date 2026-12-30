@@ -933,6 +933,10 @@ REASONS = {
     **dict.fromkeys((verdicts.CAPTURE_UNPROVEN, "line_pass_not_released", release_gate.LINE_CODE, "not_delivered", "no_photo", "photo_incomplete",
                      "unsupported_format", "derived_image", "synthetic", "invalid_request_key", "answer_unconfirmed",
                      "same_photo_other_part"), ANSWER),
+    # Individual inspection results, including failures kept by line_inference.record_line.
+    **dict.fromkeys(("model_deleted", "not_found", "line_model_mode", "enhancement_mismatch", "unsupported_model",
+                     "learned_enhancement_requires_review", "calibration_processing_failed",
+                     "insufficient_good_score_variation"), RECORD),
     **dict.fromkeys((
         BASIS_UNKNOWN, UNMATCHED, stored_values.UNREADABLE, NOT_CARRIED, verdicts.CONFLICT, verdicts.DISPUTED, verdicts.DELETED_REJECT, "changed_evidence", "source_decision_changed",
         "source_decision_waiting", "decision_undone", "first_answer_unknown", "legacy_history", "record_damaged", "settlement_open",
@@ -943,7 +947,7 @@ REASONS = {
         "anomaly_review_band",
         "anomaly_no_reject", "suspected_capture_fault", "low_confidence", "too_large", "processing_failed", "unreadable",
         "replaced_before_inspection", "removed_before_inspection", "stopped_before_inspection", "stopped_without_copy",
-        "kept_photo_unused", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",
+        "kept_photo_unused", "secured_copy_changed", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",
         "outside_inspection_region", "independent_defect_missed", "no_independent_defect_check", "calibration_defect_missed",
         "model_evidence_unavailable", "legacy_model_inputs", "legacy_model_reviewed", "engine_error", "training_history_unavailable",
         "model_not_ready", "inference_busy", "commissioning_closed", "timeout", *INPUT_GUIDANCE), RECORD),

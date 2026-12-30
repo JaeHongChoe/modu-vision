@@ -27,7 +27,13 @@ import {
   type EvidenceState,
 } from '../../domain/passEvidence';
 import { release } from '../../messages.release';
-import { evidence as M, evidenceTime, offered, offeredAdvice } from '../../messages.evidence';
+import {
+  evidence as M,
+  evidenceTime,
+  heldSaid,
+  offered,
+  offeredAdvice,
+} from '../../messages.evidence';
 import { overview } from '../../messages.operation';
 import { holdAction, neverOpens, storedFirst } from '../../domain/nextStep';
 import { formatDateTime } from '../../domain/format';
@@ -87,12 +93,14 @@ export function evidenceSummary(
   e: PassEvidence,
   person: (u: string) => string,
   trial = false,
+  /** 학습할 수 있는 사람인가. 아니면 담당자가 할 일로 말한다 (V7) */
+  trains = true,
 ): string {
   const state = evidenceState(e);
   const f = evidenceFigures(e);
   if (e.field?.deletedReview && e.reason === 'overdue_audit') return M.field.deletedOverdue;
   if (e.reason === 'automatic_pass_not_offered') return M.summary.held[e.reason]!;
-  if (e.reason && isModelStop(e.reason)) return M.summary.held[e.reason] ?? M.summary.held.other!;
+  if (e.reason && isModelStop(e.reason)) return heldSaid(e.reason, trains) ?? M.summary.held.other!;
   const again = closedAgain(e);
   const summary = again
     ? again.kind === 'closed'
@@ -115,7 +123,7 @@ export function evidenceSummary(
               ]
                 .filter(Boolean)
                 .join(' · ')
-            : (M.summary.held[e.reason ?? ''] ?? M.summary.held.other!);
+            : (heldSaid(e.reason ?? '', trains) ?? M.summary.held.other!);
   if (
     !e.passCriterion ||
     e.reason === 'normal_label_changed' ||
@@ -178,7 +186,7 @@ export function PassEvidencePanel({
     state === 'held' && !e.field?.deletedReview && !closedAgain(e) && ORDINARY.has(e.reason ?? '');
   const full = open || !plain || !automaticPass;
   const trialRelease = state === 'released' && !project.activeModelId;
-  const summary = evidenceSummary(e, person, trialRelease);
+  const summary = evidenceSummary(e, person, trialRelease, canOperate);
   // 주 단추는 보류 원인을 따른다: 처음부터 학습·약한 위치는 다시 학습, 사진이 원인일 때만 불량 사진 추가.
   // 현장 근거 계약이 없는 이전 서버의 양품만 모델(goodOnly)은 불량 사진을 넣는 것이 다음 일이다.
   const orientationHold =

@@ -13,7 +13,7 @@ written down first, with the hashes of the photos, the model files and the crite
 
 ``--cause FILE``: check, capture and compare write there why they failed, and ``missing`` puts it into the report.
 
-Exit status: 0 goes on, 4 blocks the switch, anything else is a failure of the run itself.
+Exit status: 0 goes on, 4 blocks the switch, 5 means retry the upgrade (busy, no finding to approve).
 
 What is compared is the model's answer under the criterion in force: verdict, score, and reasons that come from the
 picture. Holds are set aside, because after an upgrade the watch on input change may hold every input until it has seen
@@ -54,6 +54,10 @@ KEEP_REPORTS = 20
 LISTED = 500       # rows without effect on the switch that a report keeps
 STALLED = 900      # seconds without progress after which a project's check of its records counts as hanging
 BLOCKED = 4
+BUSY = 5
+RETRY_AFTER = 5     # seconds, as in the server's Retry-After for record_file_in_use
+BUSY_LIMIT = 30    # seconds from the start of the first busy request, including time spent in requests
+BUSY_RETRIES = 5
 
 # Reasons that hold a pass because of the inputs seen so far, not because of the photo or the criterion.
 WATCH_HOLDS = {"drift_hold", "drift_no_reference", "drift_calculation_failed", "drift_collecting"}
@@ -402,12 +406,23 @@ class CheckNotDone(ValueError):
     """The new release could not bring the records of a project up to date with its rules."""
 
 
+class RecordsBusy(CheckNotDone):
+    """A temporary refusal on either release gives no evidence about a verdict."""
+
+
 def ask(client, method, project, path, **sent):
     """(reply, its body) of the release on PYTHONPATH, also for ``compare_readings``. A release may first bring the
     records of a project up to date with its own rules and answer nothing for it meanwhile. That is waited for: it is no
     answer about a photo. CheckNotDone when that check fails or stands still for ``STALLED`` seconds."""
     since, seen, failed = time.monotonic(), None, 0
+    retries, deadline = 0, None
+    busy = ("서버가 바빠 판정 기록을 확인하지 못했습니다. "
+            f"재시도 한도({BUSY_LIMIT}초 이내, 최대 {BUSY_RETRIES}회)에 도달했습니다. "
+            "잠시 후 업그레이드를 다시 시도하십시오.")
     while True:
+        started = time.monotonic()
+        if deadline is not None and started >= deadline:
+            raise RecordsBusy(busy)
         with redirect_stdout(sys.stderr):
             reply = client.request(method, f"/api/v2/projects/{project}{path}", **sent)
         try:
@@ -415,6 +430,19 @@ def ask(client, method, project, path, **sent):
         except ValueError:
             body = {}
         code = body.get("code") if isinstance(body, dict) else None
+        if code == "record_file_in_use" and reply.status_code == 503:
+            if deadline is None:
+                deadline = started + BUSY_LIMIT
+            # Project readiness uses Retry-After in seconds. Never retry earlier than the
+            # release asked for, even when that means there is no time left for another try.
+            delay = reply.headers.get("Retry-After", "")
+            delay = int(delay) if re.fullmatch(r"[0-9]{1,9}", delay) else RETRY_AFTER
+            if retries >= BUSY_RETRIES or time.monotonic() + delay >= deadline:
+                raise RecordsBusy(busy)
+            retries += 1
+            time.sleep(delay)
+            continue
+        deadline = None  # a records migration has its own, progress-based limit
         if code == "upgrade_check_failed":
             failed += 1
         elif code != "upgrade_check_running":
@@ -565,7 +593,7 @@ def compare(data, before):
         if active and active["model"] != target["model"]:
             blocks.append(block("model_changed", target))
         counts = dict.fromkeys(("same", "changed", "lost_pass", "new_pass", "not_compared", "both_none"), 0)
-        moved, judged_both = [], 0
+        moved, judged_both, held_candidates = [], 0, 0
         if target["photos"]:
             ask.prepare(target["model"])
             passes = ask.passes(target["project"], target["model"])
@@ -580,6 +608,13 @@ def compare(data, before):
                    if image is not None and hashlib.sha256(image).hexdigest() == photo["sha256"]
                    else dict(kind="none", reason="original_unavailable"))
             what = differs(old, new)
+            # Only an unchanged pass candidate can be set aside. In particular never
+            # hide a new pass, a different label, a low score or a missing answer.
+            if (what == "lost_pass" and old.get("candidate") is True and new.get("candidate") is True
+                    and new.get("verdict") == "REVIEW" and old.get("label") == new.get("label")
+                    and new.get("reason") in ("automatic_pass_not_offered", "pass_candidate_held")):
+                held_candidates += 1
+                what = "same"
             counts[what] += 1
             judged_both += old["kind"] in ("verdict", "label") and new["kind"] in ("verdict", "label")
             if old.get("score") is not None and new.get("score") is not None and what in ("same", "changed"):
@@ -597,7 +632,7 @@ def compare(data, before):
             {key: target[key] for key in ("project", "name", "folder", "task", "model", "basis", "notPassed", "waiting",
                                           "modelSha256", "criterion")},
             photos=len(target["photos"]), judged=judged_both, unchanged=counts["same"], newPass=counts["new_pass"],
-            lostPass=counts["lost_pass"], changed=counts["changed"], notCompared=counts["not_compared"],
+            heldCandidates=held_candidates, lostPass=counts["lost_pass"], changed=counts["changed"], notCompared=counts["not_compared"],
             unread=target.get("unread", []), neitherJudged=counts["both_none"], scoreMoved=len(moved), scoreMovedMost=max(moved, default=0),
             modelFilesChanged=files_digest(folder / "models" / target["model"]) != target["modelSha256"],
             criterionChanged=bool(active) and criterion(active["state"]) != target["criterion"],
@@ -677,6 +712,9 @@ def summary(report):
             continue
         lines.append(f"  새로 합격 {model['newPass']}장 · 합격에서 재검·불합격 {model['lostPass']}장 · 그 밖의 변화 "
                      f"{model['changed']}장 · 같음 {model['unchanged']}장 · 대조하지 못함 {model['notCompared']}장")
+        if model.get("heldCandidates"):
+            lines.append(f"  같은 판정 중 {model['heldCandidates']}장은 모델이 두 버전 모두 합격 후보로 판정했지만 "
+                         "이번 버전에서는 사람이 확인합니다.")
         if model["scoreMoved"]:
             lines.append(f"  판정이 같은 사진 가운데 점수가 움직인 사진 {model['scoreMoved']}장 · 가장 큰 차이 {model['scoreMovedMost']:.4f}")
         if model["neitherJudged"]:
@@ -690,8 +728,7 @@ def summary(report):
     if report.get("deviceBefore") != report.get("deviceAfter") and report.get("deviceAfter"):
         lines.append(f"확인 필요 · 판정 장치가 {report['deviceBefore']}에서 {report['deviceAfter']}(으)로 바뀌었습니다.")
     if any(model["photos"] for model in report["models"]):
-        lines.append("모델의 답만 대조했습니다. 자동 합격 보류와 사람의 판정은 넣지 않았으므로 두 번째 사람의 확인을 기다리는 합격도 "
-                     "합격의 근거로 쓰지 않았습니다.")
+        lines.append("사람의 판정은 대조하지 않았습니다. 두 번째 사람의 확인을 기다리는 합격도 합격의 근거로 쓰지 않았습니다.")
         lines.append("사진 수에 적은 당시 판정은 기록할 때의 판정이며, 지금의 판정 보류나 두 번째 확인을 기다리는지는 반영하지 "
                      "않습니다.")
     for kind, text in KINDS.items():
@@ -925,6 +962,9 @@ def main():
     except Exception as exc:
         if args.cause and args.action != "missing":
             args.cause.write_text(cause_of(exc), encoding="utf-8")
+        if isinstance(exc, RecordsBusy):
+            print(exc, file=sys.stderr)
+            return BUSY
         if not isinstance(exc, (ValueError, OSError, sqlite3.Error)):
             raise
         print(f"업그레이드 전후 판정 대조 실패 · {exc}", file=sys.stderr)
