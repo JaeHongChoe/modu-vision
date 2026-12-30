@@ -905,6 +905,12 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
         def __init__(self, _):
             self.queued = False
 
+        def __enter__(self):
+            assert self.acquire(timeout=10)
+
+        def __exit__(self, *args):
+            self.release()
+
         def acquire(self, *, timeout):
             # A caller can check for its peer's answer more than once.
             if not self.queued:

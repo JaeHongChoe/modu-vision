@@ -204,7 +204,7 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_copy_folders_follow_2026_12_23.py' 'backend/tests/test_crosscheck_drift_round2_2026_12_22.py' 'backend/tests/test_inspection_runs.py' 'backend/tests/test_model_files_unreadable_2026_12_27.py' 'backend/tests/test_queue_scale_2026_12_29.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_inspection_runs.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
