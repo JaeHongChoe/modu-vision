@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from backend.api.v2 import inspection
+from backend.tests.folder_admin import admin_client
 from backend.tests.test_api_v2 import create, png, server
 from backend.tests.test_inspection_runs import terminal
 
@@ -16,7 +17,7 @@ def register_source(api, tmp_path, monkeypatch, name):
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(inspection.routes, "_predict", lambda *args, **kwargs: dict(
         prediction="종류", confidence=1.0, verdict=None))
-    api.post("/api/v2/server/inspection-folders", json={"name": name, "input": str(source)}).raise_for_status()
+    admin_client(api.app).post("/api/v2/server/inspection-folders", json={"name": name, "input": str(source)}).raise_for_status()
     return source
 
 

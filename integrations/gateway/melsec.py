@@ -17,6 +17,8 @@ import asyncio
 import re
 import struct
 
+from line_platform import COMMAND_WORDS
+
 SUBHEADER_REQUEST = 0x5000
 SUBHEADER_RESPONSE = 0xD000
 READ = 0x0401
@@ -215,7 +217,7 @@ async def receive(reader, binary, timeout):
 
 
 class McLink:
-    """The gateway side. Reads two command words, writes thirteen status words elsewhere.
+    """The gateway side. Reads the command words, writes the status words elsewhere.
 
     The gateway never writes the command area: a write to the PLC's own words between a
     read and a write could undo a trigger the PLC set in between.
@@ -236,8 +238,8 @@ class McLink:
 
     async def read(self):
         name, number = self.command
-        data = await self._exchange(read_words(name, number, 2, binary=self.binary))
-        return decode_words(data, 2, self.binary)
+        data = await self._exchange(read_words(name, number, COMMAND_WORDS, binary=self.binary))
+        return decode_words(data, COMMAND_WORDS, self.binary)
 
     async def write(self, frame):
         name, number = self.status

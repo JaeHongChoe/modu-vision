@@ -136,3 +136,11 @@ it('읽을 수 없는 평가와 시험 사진이 없는 모델을 구분합니�
     region.status.evaluation({ originalTotal: 10, evaluated: 10, missed: null }),
   ).not.toContain('놓친 불량 0장');
 });
+
+it('영역을 정하기 전의 안쪽 번호 0은 문장에 적지 않는다', () => {
+  const { evaluated, reevaluated } = region.status;
+  for (const say of [(r: number) => evaluated('모델', r), reevaluated]) {
+    expect(say(0)).not.toMatch(/판 ?0|0/);
+    expect(say(2)).toContain('판 2');
+  }
+});
