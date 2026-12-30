@@ -2551,8 +2551,8 @@ test('프로젝트 설정 변경을 승인하기 전에 이름과 확인 비율�
     await view.click();
     const targets = page.locator('#pass-targets');
     await expect(targets).toBeFocused();
-    await expect(targets).toContainText('표면 검사');
-    await expect(targets).toContainText('확인으로 보낼 양품 비율 (%)15%');
+    await expect(page.locator('.page-head')).toContainText('표면 검사');
+    await expect(targets).toContainText('확인으로 보낼 양품 비율은 15%입니다.');
   } finally {
     await ctx.close();
   }
@@ -2753,7 +2753,7 @@ test('도우미의 기본 역할 승인에서 권한과 명단을 확인하고 �
     await view.click();
     const access = page.locator('#project-access');
     await expect(access).toBeFocused();
-    await expect(access).toContainText('담당 범위 확인');
+    await expect(page.locator('.page-head')).toContainText('담당 범위 확인');
     // 이동한 곳의 제목이 고정 머리글에 덮이지 않는다. 사람과 역할도 같은 위치에 연다.
     for (const target of [access, page.locator('#project-members')]) {
       if (target !== access) {
@@ -2783,7 +2783,7 @@ test('도우미가 미검률을 강화하면 열린 설정은 따라가고 작�
   const { ctx, page, headers, panel } = await enabledAssistant(browser);
   try {
     const card = page.getByRole('region', { name: '자동 합격 기준' });
-    const input = card.getByLabel('목표 미검률 (%)');
+    const input = card.getByLabel('놓친 불량 비율 목표 (%)');
     const save = card.getByRole('button', { name: '저장', exact: true });
     for (const editing of [true, false]) {
       const created = await page.request.post('/api/v2/projects', {
@@ -2800,11 +2800,13 @@ test('도우미가 미검률을 강화하면 열린 설정은 따라가고 작�
       await page.goto('/p/' + id + '/settings#pass-targets');
       await expect(input).toHaveValue('5');
       if (editing) await input.fill('8');
-      await ask(page, '[목표 변경] 목표 미검률을 2%로 변경해 주십시오.');
+      await ask(page, '[목표 변경] 놓친 불량 비율 목표를 2%로 변경해 주십시오.');
       const approval = panel.locator('.tl-card.approval');
-      await expect(approval).toContainText('목표 미검률 · 5% → 2%');
+      await expect(approval).toContainText('놓친 불량 비율 목표 · 5% → 2%');
       await approval.getByRole('button', { name: '승인하고 실행' }).click();
-      await expect(panel.locator('.tl-card.final')).toContainText('목표 미검률을 변경했습니다.');
+      await expect(panel.locator('.tl-card.final')).toContainText(
+        '놓친 불량 비율 목표를 변경했습니다.',
+      );
       await expect(card).toContainText('지금 목표 2%');
       await expect(save).toBeDisabled();
       if (editing) {

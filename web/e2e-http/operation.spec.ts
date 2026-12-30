@@ -955,7 +955,7 @@ test('후보 지정 검토는 시험 사진으로 바로 평가하고 모델 비
   expect(requests).toEqual(['preview']);
   await cancel.click();
   await expect(open).toBeFocused();
-  await expect(candidateRow).toContainText(`시험 ${testCount}장`);
+  await expect(candidateRow).toContainText(`시험 사진 ${testCount}장으로 평가`);
   await expect(candidateRow).not.toContainText('시험 기록 없음');
   const after = await list();
   expect(after.items.find((i) => i.id === candidate.id)!.metrics.test?.total).toBe(testCount);

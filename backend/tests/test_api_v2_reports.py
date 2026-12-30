@@ -85,7 +85,7 @@ def test_workbook_fits_its_columns_and_keeps_review_counts_and_numeric_cells(tmp
         columns = summary.findall("s:cols/s:col", ns)
         assert float(columns[0].get("width")) >= 35 and float(columns[1].get("width")) >= 55
         values = list(summary.itertext())
-        assert any("합격 " in text and "재검 35장" in text and "불합격 " in text for text in values)
+        assert any("합격 " in text and "재검 176장" in text and "불합격 " in text for text in values)
         last = ET.fromstring(bundle.read(f"xl/worksheets/sheet{len(tables)+1}.xml"))
         blank = ET.fromstring(bundle.read(f"xl/worksheets/sheet{len(tables)}.xml"))
         assert "해당 기록이 없습니다." in blank.find("s:headerFooter/s:oddHeader", ns).text

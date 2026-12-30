@@ -62,7 +62,7 @@ def scenario(ctx):
     if "[목표 변경]" in message:
         if last(history, "patch_project") is None:
             return "patch_project", dict(scope, body={"missRateTarget": 0.02})
-        return "final", {"text": "목표 미검률을 변경했습니다."}
+        return "final", {"text": "놓친 불량 비율 목표를 변경했습니다."}
     if "[재검률 변경]" in message:
         report = last(history, "drift_report")
         if report is None:

@@ -143,7 +143,7 @@ const SCREENS: [RegExp, ManualSlug | '', string][] = [
   [/^\/p\/[^/]+\/train/, 'quality', '4-학습'],
   [/^\/p\/[^/]+\/result/, 'quality', '5-결과를-읽고-개선'],
   [/^\/p\/[^/]+\/operate\/inspect\/watch\/?$/, 'administrator', '검사-시작'],
-  [/^\/p\/[^/]+\/operate\/inspect\/.+/, 'inspector', '2-한-장씩-확인'],
+  [/^\/p\/[^/]+\/operate\/inspect\/.+/, 'inspector', '한-장씩-확인'],
   [/^\/p\/[^/]+\/operate\/inspect/, 'administrator', '3-폴더-검사와-실시간-검사'],
   [/^\/p\/[^/]+\/operate\/model\/acceleration/, 'administrator', '검사-실행-가속'],
   [/^\/p\/[^/]+\/operate\/model\/calibration/, 'auto-pass', '6-첫날-기준-맞춤과-자동-불합격-중지'],
@@ -201,7 +201,7 @@ function projectHelp(
   if (claimed?.kind === 'second' && page === 'data')
     return claimed.source === 'photo'
       ? { slug: 'labelling-guide', anchor: '4-두-사람의-일치' }
-      : { slug: 'inspector', anchor: '2-한-장씩-확인' };
+      : { slug: 'inspector', anchor: '한-장씩-확인' };
 
   // 이전 버전의 주소도 이동 후에 보이는 화면의 역할과 설명을 따른다.
   if (page.startsWith('result/') && !(view.task === 'enhancement' && page === 'result/package')) {

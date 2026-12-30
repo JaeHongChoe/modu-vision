@@ -93,7 +93,7 @@ test('머리글의 도움말이 지금 화면을 설명하는 설명서 절을 �
 });
 
 test('검사 작업자 안내에 처리 불가·원본 크기·확정 되돌리기의 조건이 나온다', async ({ page }) => {
-  await page.goto('/help/inspector');
+  await page.goto('/help/inspector-details');
   const manual = page.locator('.help-doc');
   await expect(manual).toContainText('처리하지 못한 사진은 합격으로 확정할 수 없습니다.');
   await expect(manual).not.toContainText('판정하지 못한 사진을 합격으로 확정');
@@ -169,15 +169,16 @@ test('설명서 화면: 목차와 절 이동, 쪽 사이 링크, 없는 쪽, 두
   await page.goto('/help');
   await expect(page.getByRole('heading', { level: 1, name: '사용 설명서' })).toBeVisible();
   const contents = page.getByRole('navigation', { name: '설명서 목차' });
-  // 첫 화면과 목차의 21쪽 모두 확인한다. 다른 쪽이 새 항목으로 바뀐 경우도 감지한다.
+  // 첫 화면과 목차의 22쪽 모두 확인한다. 다른 쪽이 새 항목으로 바뀐 경우도 감지한다.
   const links = contents.locator('.help-pages a');
-  await expect(links).toHaveCount(21);
+  await expect(links).toHaveCount(22);
   await expect(links).toHaveText([
     '설명서 처음',
     '처음 10분',
     '품질 담당자 안내',
     '자료 정리: 사진 찾기, 태그, 촬영 정보, 자료 시점 저장',
     '검사 작업자 안내',
+    '검사 작업자: 자세한 설명',
     '자동 합격과 사람 확인',
     '변화 감지와 자동 합격 보류',
     '보고서와 서명',
@@ -337,7 +338,7 @@ test('모델 보고서 인쇄: 첫 쪽에 요약, 그래프 두 개, 서명란�
   expect(fg).not.toBe(bg);
 });
 
-test('현장 검사 보고서 인쇄: 첫 쪽에 놓친 불량 정정과 확인 없이 자동 합격한 수가 있다', async ({
+test('현장 검사 보고서 인쇄: 첫 쪽에 자동 합격이 없고 합격은 사람이 확정했다고 나온다', async ({
   page,
   context,
 }) => {
@@ -358,6 +359,8 @@ test('현장 검사 보고서 인쇄: 첫 쪽에 놓친 불량 정정과 확인 
     '확인 없이 자동 합격',
   ])
     await expect(cover.locator('.kpis')).toContainText(label);
+  await expect(cover.locator('.kpis')).toContainText('자동 합격 없음');
+  await expect(cover).toContainText('이번 버전은 자동 합격을 열지 않습니다.');
   await expect(cover).toContainText('사진 번호 3, 4');
   await expect(cover).toContainText('모델 판단대로였다면 놓쳤을 불량 3장');
   await expect(cover.locator('svg.chart')).toHaveCount(2);
@@ -552,18 +555,18 @@ test('보고서 쪽의 그림도 원본 크기를 확보하고 좁은 화면과 
   const figure = page.locator('.help-figure').first();
   const chart = figure.locator('img');
   await chart.scrollIntoViewIfNeeded();
-  expect(
-    await chart.evaluate(async (n) => {
-      const image = n as HTMLImageElement;
-      await image.decode();
-      return [
-        Number(image.getAttribute('width')),
-        Number(image.getAttribute('height')),
-        image.naturalWidth,
-        image.naturalHeight,
-      ];
-    }),
-  ).toEqual([703, 886, 703, 886]);
+  const [width, height, naturalWidth, naturalHeight] = await chart.evaluate(async (n) => {
+    const image = n as HTMLImageElement;
+    await image.decode();
+    return [
+      Number(image.getAttribute('width')),
+      Number(image.getAttribute('height')),
+      image.naturalWidth,
+      image.naturalHeight,
+    ];
+  });
+  expect([width, height]).toEqual([naturalWidth, naturalHeight]);
+  expect(naturalWidth).toBeGreaterThan(640); // 창보다 넓은 그림이다
   await chart.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeInViewport({ ratio: 1 });
@@ -783,7 +786,7 @@ test('손상된 그림에는 대체 문구와 다시 읽기가 있고 다른 절
 }) => {
   const image = /\.png(\?|$)/;
   await page.route(image, (r) => r.abort('connectionreset'));
-  await page.goto('/help/inspector');
+  await page.goto('/help/inspector-details');
   const figure = page.locator('.help-figure').first();
   await figure.scrollIntoViewIfNeeded();
   await expect(figure).toContainText('그림을 표시할 수 없습니다');

@@ -11,5 +11,11 @@ export const inputState = {
   stopping: '멈추는 중',
 } as const;
 
+/** 실시간 검사의 화면 제목. 새 사진이 들어오는 때에만 검사하는 중이라고 한다. */
+export const liveTitle = (state: 'silent' | 'checking' | 'unknown') =>
+  `실시간 검사: ${inputState[state]}`;
+/** 새 사진이 들어오는지 모르는 동안의 할 일. 지켜보고 있다고 하지 않는다. */
+export const liveLead = '불합격과 재검은 아래에서 바로 확인하십시오.';
+
 export const receptionFailed =
   '실시간 검사에 새 사진이 오는지 확인하지 못했습니다. 자동으로 다시 확인합니다.';

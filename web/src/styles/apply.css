@@ -161,8 +161,22 @@
 .run-counts .c {
   border-left-color: var(--review);
 }
-.run-counts .n {
+.run-counts .n,
+.run-counts .zero {
   border-left-color: var(--line-strong);
+}
+
+/* 실시간 검사가 받는 파일의 수: 위의 판정 칸과 겹치지 않게 한 줄의 글로 */
+.watch-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-5);
+}
+.watch-counts span {
+  color: var(--text-2);
+}
+.watch-counts b {
+  font-variant-numeric: tabular-nums;
 }
 
 /* 결과 목록 */

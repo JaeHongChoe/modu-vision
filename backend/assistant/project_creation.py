@@ -27,7 +27,7 @@ TASKS = {
 VARIANTS = {"goodbad": ("양품/불량 분류", r"양품\s*(?:과|및|/|·)?\s*불량|양불"),
             "kinds": ("종류 분류", r"종류\s*(?:분류|구분)")}
 RATIOS = {
-    "missRateTarget": ("목표 미검률", r"(?:목표\s*)?(?:미검률|놓침률)|miss rate(?: target)?"),
+    "missRateTarget": ("놓친 불량 비율 목표", r"(?:목표\s*)?(?:미검률|놓침률)|놓친\s*불량\s*비율(?:\s*목표)?|miss rate(?: target)?"),
     "targetReviewShare": ("확인으로 보낼 양품 비율", r"(?:확인으로\s*보낼\s*양품|(?:목표\s*)?재검)\s*비율|review share"),
     "reviewThreshold": ("재검 기준값", r"재검\s*(?:기준값?|임계값)|review threshold"),
 }

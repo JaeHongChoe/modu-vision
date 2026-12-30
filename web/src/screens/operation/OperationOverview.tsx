@@ -1202,6 +1202,8 @@ function Status({
     null;
   const limit = retrain ?? fallback;
   const e = project.passEvidence;
+  // 아래 자동 합격 기준 카드와 같은 규칙이다. 이미 있는 근거와 놓친 불량은 숨기지 않는다.
+  const sorts = project.classificationMode === 'sorting' || (!e && forLater(project));
   const own = e && (e.modelId === null || e.modelId === activeId);
   const areaHold = inputs.isSuccess ? inputs.data.passCriterion?.regionHold : null;
   const reentry = own && e.reason === 'redesignation_confirmation_required';
@@ -1289,7 +1291,7 @@ function Status({
               {M.state.history}
             </Link>
           </dd>
-          {stopped && project.classificationMode !== 'sorting' && (
+          {stopped && !sorts && (
             <>
               <dt>{M.state.autoPass}</dt>
               <dd>
@@ -1301,7 +1303,7 @@ function Status({
           {!stopped &&
             !e &&
             activeId &&
-            project.classificationMode !== 'sorting' &&
+            !sorts &&
             (project.passState || project.task === 'goodbad' || project.task === 'kinds') && (
               <>
                 <dt>{M.state.autoPass}</dt>
@@ -1334,7 +1336,7 @@ function Status({
                 </dd>
               </>
             )}
-          {!stopped && e && project.classificationMode !== 'sorting' && (
+          {!stopped && e && !sorts && (
             <>
               <dt>{M.state.autoPass}</dt>
               <dd>

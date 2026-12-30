@@ -313,7 +313,7 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
 
         const list = await request.get(`${api}/models`);
         await expect(list).toBeOK();
-        const metrics = (await list.json()).items[0].metrics;
+        const { metrics, modelUse } = (await list.json()).items[0];
         expect(metrics.val?.missed ?? null).toBe(facts?.missed ?? null);
         await page.setViewportSize({
           width: cohort === 'zero' || cohort === 'legacy' ? 1920 : 1280,
@@ -346,10 +346,16 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
         const shot = (name: string) =>
           join(captures!, `${method}-${theme}-${page.viewportSize()!.width}-${name}.png`);
         const evaluation = modelTable.locator('tbody tr').first();
-        if (facts) await expect(evaluation).toContainText(`놓친 불량 ${facts.missed}장`);
+        // 놓친 불량은 그 이름의 칸에 있다. 분모를 알면 서버의 불량 장수와 같아야 한다.
+        const missedColumn = await modelTable
+          .getByRole('columnheader', { name: '놓친 불량', exact: true })
+          .evaluate((head) => (head as HTMLTableCellElement).cellIndex);
+        const listed = evaluation.locator('th, td').nth(missedColumn);
+        if (facts)
+          await expect(listed).toHaveText(new RegExp(`^${facts.missed}(장| / ${facts.defects}장)`));
         else {
-          await expect(evaluation).toContainText('놓친 불량 미측정');
-          await expect(evaluation).not.toContainText(/놓친 불량\s*0/);
+          await expect(listed).toContainText('미측정');
+          await expect(listed).not.toContainText(/\d/);
         }
 
         if (captures) await modelTable.screenshot({ path: shot('list') });
@@ -390,7 +396,16 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
         }
         if (captures) await dialog.screenshot({ path: shot('dialog') });
         if (facts?.missed !== 0) await dialog.getByLabel(/지정 사유/).fill('저장된 평가 결과 확인');
-        await dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }).click();
+        const designate = dialog.getByRole('button', { name: '운영 모델로 지정', exact: true });
+        // 검사에 쓰지 말라는 모델은 그 사실을 확인했다고 표시해야 지정할 수 있다.
+        const unfit = dialog.getByRole('checkbox', {
+          name: '검사에 쓰지 말라는 모델임을 확인했습니다',
+        });
+        if (modelUse?.code === 'not_usable') {
+          await expect(designate).toBeDisabled();
+          await unfit.check();
+        } else await expect(unfit).toHaveCount(0);
+        await designate.click();
         await expect(dialog).toBeHidden();
         const history = await request.get(`${api}/designations`);
         await expect(history).toBeOK();

@@ -90,37 +90,34 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
           </Button>
         </div>
       </div>
-      <div className="run-counts" role="group" aria-label={L.live.title} aria-live="polite">
-        <div className="n">
-          <b>{run.processed - replaced}</b>
-          <span>{L.live.processed}</span>
+      <div className="watch-counts small" role="group" aria-label={L.live.title} aria-live="polite">
+        <div>
+          <span>{L.live.processed}</span> <b>{run.processed - replaced}</b>
         </div>
         {replaced > 0 && (
-          <div className="c">
-            <b>{replaced}</b>
-            <span>{L.live.replacedLabel}</span>
+          <div>
+            <span>{L.live.replacedLabel}</span> <b>{replaced}</b>
           </div>
         )}
         {run.duplicateFrames && (
-          <div className="c">
-            <b>{run.duplicateFrames.skipped}</b>
-            <span>{L.live.duplicateLabel}</span>
+          <div>
+            <span>{L.live.duplicateLabel}</span> <b>{run.duplicateFrames.skipped}</b>
           </div>
         )}
-        <div className="c">
-          <b>{interrupted ? '—' : (run.queueLength ?? '—')}</b>
+        <div>
           <span>
             {L.live.queue}
             {paused && ` · ${L.live.lastScan}`}
-          </span>
+          </span>{' '}
+          <b>{interrupted ? '—' : (run.queueLength ?? '—')}</b>
         </div>
         {marker && (
-          <div className="c">
-            <b>{interrupted ? '—' : (run.waitingForMarker ?? '—')}</b>
+          <div>
             <span>
               {L.live.marker}
               {paused && ` · ${L.live.lastScan}`}
-            </span>
+            </span>{' '}
+            <b>{interrupted ? '—' : (run.waitingForMarker ?? '—')}</b>
           </div>
         )}
       </div>

@@ -8,6 +8,7 @@ import { periodicRead } from '../../api/siteRefresh';
 import { useOperationDay } from '../../api/operationDay';
 import { useProject } from '../../api/hooks';
 import { BeforeDesignation } from '../operation/BeforeDesignation';
+import { useSameModel } from '../operation/useSameModel';
 import { useProjectManager } from '../../api/lifecycleHooks';
 import { ApiError } from '../../api/types';
 import { Button, LinkButton } from '../../components/Button';
@@ -71,6 +72,11 @@ export function DriftScreen({ id }: { id: string }) {
     queryFn: () => service.watch(id),
     refetchInterval: 30_000,
   });
+  const same = useSameModel(id, [
+    project?.activeModelId,
+    watch.data?.modelId,
+    q.data?.activeModelId,
+  ]);
   const day = calendar.data?.legacy ? undefined : calendar.data?.day;
   const last = q.data?.days.at(-1)?.day;
   const previous = Boolean(day && last && day !== last);
@@ -133,12 +139,38 @@ export function DriftScreen({ id }: { id: string }) {
       {M.volume.unreadable(s.unreadable)}
     </p>
   );
+  const watchFailed = watch.isError && (
+    <ReadFailure error={watch.error} message={W.failed} onRetry={() => void watch.refetch()} />
+  );
   if (!report.activeModelId || !report.days.some((d) => d.volume > 0)) {
     const empty = report.activeModelId ? M.empty.noRecords : M.empty.noModel;
+    // 검사가 없던 동안에도 보류는 남는다. 운영 현황과 같은 상태를 먼저 말한다.
+    const kept =
+      same && !watch.isError && watch.data && ['held', 'caution'].includes(watch.data.state)
+        ? conclusion(watch.data, [])
+        : null;
+    if (report.activeModelId && watch.isPending)
+      return (
+        <section className="screen">
+          {head}
+          <LoadingBlock />
+        </section>
+      );
     return (
       <section className="screen">
         {head}
         {unread}
+        {report.activeModelId && watchFailed}
+        {report.activeModelId && !same && (
+          <p className="small muted" role="status">
+            {W.changed}
+          </p>
+        )}
+        {kept && (
+          <Card pad aria-labelledby="drift-state">
+            <StateLine {...kept} />
+          </Card>
+        )}
         <Card pad className="notice" aria-labelledby="drift-empty">
           <h2 id="drift-empty" className="h3">
             {empty.title}
@@ -185,15 +217,8 @@ export function DriftScreen({ id }: { id: string }) {
         period={Number(period)}
         zone={report.timeZone || 'UTC'}
         watch={watch.isError ? null : watch.data}
-        unread={
-          watch.isError && (
-            <ReadFailure
-              error={watch.error}
-              message={W.failed}
-              onRetry={() => void watch.refetch()}
-            />
-          )
-        }
+        changed={!same}
+        unread={watchFailed}
       />
       <Alerts s={s} period={Number(period)} />
       {limits}
@@ -223,17 +248,47 @@ function StateBadge({ m }: { m: MetricSummary }) {
   return <span className="pill quiet">{closed(m) ? M.state.closed : M.state.unknown}</span>;
 }
 
+/** 변화 감지의 상태와 한 문장. 운영 현황의 칸과 같은 결론이다. */
+function StateLine({
+  state,
+  sentence,
+  also,
+  note,
+}: {
+  state: string | null;
+  sentence: string;
+  also?: string | null;
+  note?: string | false;
+}) {
+  const tone = state && stateTone(state);
+  return (
+    <div className="drift-watch-state">
+      {state && <Pill {...(tone ? { tone } : {})}>{W.states[state] ?? state}</Pill>}
+      <div>
+        <h2 id="drift-state" className="h3">
+          {sentence}
+        </h2>
+        {also && <p className="small">{also}</p>}
+        {note && <p className="small muted">{note}</p>}
+      </div>
+    </div>
+  );
+}
+
 function Overview({
   s,
   period,
   zone,
   stale,
   watch,
+  changed,
   unread,
 }: {
   stale: boolean;
   /** null: 읽지 못함, undefined: 읽는 중 */
   watch: DriftWatch | null | undefined;
+  /** 읽은 자료가 서로 다른 운영 모델의 것이다. 어느 쪽의 상태도 말하지 않는다. */
+  changed: boolean;
   unread: ReactNode;
   s: WindowSummary;
   period: number;
@@ -257,30 +312,26 @@ function Overview({
   const names = [...s.rates, ...s.inputs]
     .filter((m) => m.state === 'out')
     .map((m) => M.metric[m.metric]);
-  const said = watch && conclusion(watch, names);
+  const said = watch && !changed && conclusion(watch, names);
   // 벗어난 항목은 아래 표가 이름과 값을 말한다. 상태를 읽지 못했어도 벗어난 항목은 알린다.
-  const state = said ? said.state : names.length ? 'out' : null;
-  const sentence =
-    state === 'out'
+  const state = said ? said.state : names.length && !changed ? 'out' : null;
+  const sentence = changed
+    ? W.changed
+    : state === 'out'
       ? M.headline.out(s.outCount)
       : said
         ? said.sentence
         : unread
           ? M.headline.unread
           : W.loading;
-  const tone = state && stateTone(state);
   return (
     <Card pad className="stack" aria-labelledby="drift-state">
-      <div className="drift-watch-state">
-        {state && <Pill {...(tone ? { tone } : {})}>{W.states[state] ?? state}</Pill>}
-        <div>
-          <h2 id="drift-state" className="h3">
-            {sentence}
-          </h2>
-          {said?.also && <p className="small">{said.also}</p>}
-          {names.length > 0 && <p className="small muted">{M.headline.outNote}</p>}
-        </div>
-      </div>
+      <StateLine
+        state={state}
+        sentence={sentence}
+        also={said ? said.also : null}
+        note={names.length > 0 && M.headline.outNote}
+      />
       {unread}
       <MetricTable
         rows={sortingOnly ? s.rates.filter((m) => m.metric !== 'passToFailRate') : s.rates}
@@ -359,6 +410,7 @@ function Overview({
         <p className="small muted">
           {M.overturned(s.reviewed, s.overturned)}
           {s.overturned > 0 && ` ${M.directions(s.passToFail, s.failToPass)}`}
+          {s.rates.some((m) => m.closedDays > 0) && ` ${M.heldElsewhere}`}
         </p>
       )}
       <details className="adv">

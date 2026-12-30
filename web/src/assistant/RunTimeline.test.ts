@@ -2546,7 +2546,7 @@ it('아무것도 바뀌지 않는 카드는 되돌리기 어렵다고 말하지 
       missRateTarget,
       previousProject: { missRateTarget: 0.05 },
     });
-  expect(card(0.05)).toContain('목표 미검률 · 5% · 현재 설정과 같습니다.');
+  expect(card(0.05)).toContain('놓친 불량 비율 목표 · 5% · 현재 설정과 같습니다.');
   expect(card(0.05)).not.toContain('되돌리기 어려울 수 있습니다');
   expect(card(0.04)).not.toContain('되돌리기 어려울 수 있습니다');
 });

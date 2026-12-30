@@ -19,6 +19,7 @@ import {
   inputLabel,
   judgement,
   measureDetail,
+  needsDays,
   nextAction,
   rejectedDay,
   stateTone,
@@ -29,6 +30,7 @@ import { drift as DAILY } from '../../messages.field';
 import { helpPath } from '../help/manual';
 import { ReadFailure } from '../StorageReadNotice';
 import { operatePath } from './paths';
+import { useSameModel } from './useSameModel';
 
 /**
  * 운영 현황의 변화 감지: 상태 하나(정상 · 주의 · 자동 합격 보류), 무엇이 언제부터 몇 장에서 바뀌었는지,
@@ -50,8 +52,13 @@ export function DriftWatchCard({ project }: { project: Project }) {
     enabled: !!field,
     ...periodicRead,
   });
-  if (!field) return null;
   const w = query.data;
+  const same = useSameModel(project.id, [
+    project.activeModelId,
+    w?.modelId,
+    days.data?.activeModelId,
+  ]);
+  if (!field) return null;
   const daily = days.data && summarizeWindow(days.data.days, days.data.thresholds);
   const out = [...(daily?.rates ?? []), ...(daily?.inputs ?? [])]
     .filter((m) => m.state === 'out')
@@ -84,6 +91,10 @@ export function DriftWatchCard({ project }: { project: Project }) {
       ) : !w ? (
         <p className="small muted" role="status">
           {M.loading}
+        </p>
+      ) : !same || (!days.data && !days.isError && needsDays(w)) ? (
+        <p className="small muted" role="status">
+          {same ? M.loading : M.changed}
         </p>
       ) : (
         <WatchBody

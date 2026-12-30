@@ -136,6 +136,10 @@ function headline(w: DriftWatch): string {
   }
 }
 
+/** 날짜별 판정 변화를 읽어야 결론이 정해지는 상태. 그 전에는 정상이라고도 할 일이 없다고도 하지 않는다. */
+export const needsDays = (w: DriftWatch) =>
+  !rejectedDay(w) && ['normal', 'collecting', 'incomplete'].includes(w.state);
+
 export interface Conclusion {
   /** M.states의 열쇠. out: 날짜별 판정 변화에 허용 범위를 벗어난 항목이 있음 */
   state: string;

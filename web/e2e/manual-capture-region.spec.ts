@@ -49,9 +49,16 @@ test('검사 영역: 검사 영역, 재검 제외 영역, 가린 제외 영역�
   await page.getByRole('alertdialog').getByRole('button', { name: '가린 채로 저장' }).click();
   await expect(page.getByText('가린 곳의 불량은 모델이 볼 수 없습니다.')).toBeVisible();
   await page.waitForTimeout(3600);
+  // 옆 칸은 안에서 스크롤한다. 안내부터 두 제외 영역까지 잘리지 않도록 넘치는 만큼 창을 높인다.
+  const options = page.locator('.rg-options');
+  for (let i = 0; i < 4; i++) {
+    const over = await options.evaluate((e) => e.scrollHeight - e.clientHeight);
+    if (over <= 0) break;
+    const { width, height } = page.viewportSize()!;
+    await page.setViewportSize({ width, height: height + over });
+    await page.waitForTimeout(500);
+  }
+  await options.evaluate((e) => e.scrollTo(0, 0));
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({
-    path: join(OUT, 'region.png'),
-    clip: { x: 0, y: 0, width: 1280, height: 900 },
-  });
+  await page.screenshot({ path: join(OUT, 'region.png') });
 });

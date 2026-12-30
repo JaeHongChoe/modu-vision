@@ -75,7 +75,7 @@ describe('모델 비교표의 순서와 표시', () => {
     expect(ids(models)).toEqual(['a', 'b', 'c', 'd']);
     // 종류 분류는 오분류가 첫 기준이다
     const kinds = [m('x', null, null, 0, { wrong: 4 }), m('y', null, null, 3, { wrong: 1 })];
-    expect(ids(orderComparison(kinds, none))).toEqual(['y', 'x']);
+    expect(ids(orderComparison(kinds, none, true))).toEqual(['y', 'x']);
   });
 
   it('동률은 함께 표시하고, 다른 동률 모델보다 적은 수만 덧붙인다', () => {

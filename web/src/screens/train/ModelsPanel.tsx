@@ -607,6 +607,10 @@ function NameCell({
             {M.candidateTag}
           </span>
         )}
+        {/* 시험 사진을 이미 썼다는 사실은 이 모델의 시험 성적을 읽는 조건이다. 펼치지 않아도 보인다. */}
+        {!!item.testPhotoUses?.length && (
+          <span className="model-fact warn-text">{M.holdout.uses(item.testPhotoUses)}</span>
+        )}
       </div>
       {item.note && <span className="small muted note-line">{item.note}</span>}
       {!item.filesUnreadable && (
@@ -657,7 +661,11 @@ function ModelState({
         {M.state.unchecked}
       </Pill>
     );
-  if (!item.modelUse) return <span className="small muted">{M.state.none}</span>;
+  // 서버가 사용 판단을 내지 않은 것과 평가한 기록이 없는 것은 다르다.
+  if (!item.modelUse)
+    return (
+      <span className="small muted">{listedFigures(item) ? M.state.unjudged : M.state.none}</span>
+    );
   return (
     <Pill
       title={item.modelUse.sentence}
@@ -738,16 +746,8 @@ export function Metrics({ item }: { item: ModelListItem }) {
   if (item.inspectionRefusal?.reason === 'evaluation_unreadable')
     return <MetricLine warn>{item.inspectionRefusal.message}</MetricLine>;
   if (item.filesUnreadable) return <span className="muted">{M.metricUnmeasured}</span>;
-  const uses = !!item.testPhotoUses?.length && (
-    <MetricLine warn>{M.holdout.uses(item.testPhotoUses)}</MetricLine>
-  );
   if (item.currentEvaluation)
-    return (
-      <>
-        <MetricLine>{R.currentEvaluation(item.currentEvaluation)}</MetricLine>
-        {uses}
-      </>
-    );
+    return <MetricLine>{R.currentEvaluation(item.currentEvaluation)}</MetricLine>;
   const again = item.evaluationRequired;
   const val = metricLine('val', item.metrics.val);
   const test = metricLine('test', item.metrics.test);
@@ -765,7 +765,6 @@ export function Metrics({ item }: { item: ModelListItem }) {
       {unreported > 0 && (
         <MetricLine warn>{M.holdout.record(unreported, !!item.testPhotoUses?.length)}</MetricLine>
       )}
-      {uses}
       {!measured && !again && (
         <span className="metric-line muted">
           {recordedSorting(item) ? M.metricSorting : M.metricUnmeasured}

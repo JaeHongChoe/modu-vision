@@ -584,7 +584,8 @@ const ssoInformational = (code: string) =>
 
 export function AccountHeader() {
   const user = useContext(Context);
-  const person = usePersonName();
+  // 본인이 어느 계정으로 로그인했는지는 표시 이름만으로 알 수 없다.
+  const person = usePersonName(true);
   const people = useContext(People);
   const menu = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);

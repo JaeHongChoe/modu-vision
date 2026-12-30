@@ -104,11 +104,35 @@ it('다시 평가한 모델에도 시험 사진을 모델 비교에 썼다고 �
         }
       : null,
   })) as unknown as ModelListItem[];
-  const rows = items.map((item) =>
-    renderToStaticMarkup(<Metrics item={item} />).replace(/<[^>]+>/g, ''),
+  const plain = (html: string) => html.replace(/<[^>]+>/g, '');
+  const details = items.map((item) => plain(renderToStaticMarkup(<Metrics item={item} />)));
+  expect(details.filter((row) => row.includes('재평가 ·'))).toHaveLength(1);
+  // 펼치지 않은 줄에서 한 번 말하고, 펼친 칸에서 되풀이하지 않는다.
+  for (const row of details) expect(row).not.toContain('시험 사진 사용');
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <ApiProvider api={{ site: {} } as Api}>
+        <MemoryRouter>
+          <ModelsPanel
+            project={{ id: 'p', task: 'goodbad' } as unknown as Project}
+            models={
+              {
+                data: { items, activeModelId: null },
+                isSuccess: true,
+              } as unknown as UseQueryResult<ModelList>
+            }
+            catalogue={undefined}
+          />
+        </MemoryRouter>
+      </ApiProvider>
+    </QueryClientProvider>,
   );
-  expect(rows.filter((row) => row.includes('재평가 ·'))).toHaveLength(1);
+  const rows = html.split('<tbody>')[1]!.split('</tr>').slice(0, 2).map(plain);
   for (const row of rows) expect(row).toContain('시험 사진 사용 · 모델 비교');
+  // 평가한 기록이 있으면 평가하지 않았다고 하지 않는다.
+  expect(rows[0]).toContain('평가 기록 없음');
+  expect(rows[1]).toContain('사용 판단 없음');
+  expect(rows[1]).not.toContain('평가 기록 없음');
 });
 
 it('숫자 칸은 기록이 있는 것만 둔다: 종류 분류는 오분류, 과검출은 서버가 준 때', () => {

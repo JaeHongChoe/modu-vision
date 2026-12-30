@@ -383,7 +383,6 @@ details.prelabel-panel > summary {
   font-size: var(--fs-sm);
 }
 .decision-table td > .row {
-  flex-wrap: nowrap;
   gap: var(--s-1);
 }
 .decision-why {
@@ -393,18 +392,21 @@ details.prelabel-panel > summary {
   -webkit-line-clamp: 2;
   white-space: normal;
 }
+/* 시각, 출처, 판정은 표가 좁아져도(관리 화면) 잘리지 않게 글자에 맞춘 폭을 지킨다. */
 .decision-table th:nth-child(1) {
-  width: 11%;
+  width: 150px;
 }
 .decision-table th:nth-child(2) {
   width: 12%;
 }
-.decision-table th:nth-child(3),
-.decision-table th:nth-child(5) {
+.decision-table th:nth-child(3) {
   width: 8%;
 }
 .decision-table th:nth-child(4) {
-  width: 6%;
+  width: 88px;
+}
+.decision-table th:nth-child(5) {
+  width: 100px;
 }
 .decision-table th:nth-child(7) {
   width: 16%;

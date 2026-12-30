@@ -17,7 +17,7 @@ from . import release_answers, report_first_page, review_counts, stored_values
 SPLIT_NAMES = {"train": "학습", "val": "검증", "test": "시험"}
 
 PASS_STATUS = {
-    "held": "보류 — 모델이 양품으로 본 사진도 사람이 확인합니다.",
+    "held": "보류 — 모델이 합격으로 본 사진도 사람이 확인합니다.",
     "open": "허용 — 현장 근거가 불량을 놓치는 비율 목표를 충족했습니다.",
     "manager_release": "예외 허용 — 담당자 승인으로 자동 합격을 허용했습니다. 근거와 예외 사유를 확인하십시오.",
     "unverified_pass": "불량 검증 없이 허용 — 양품만으로 학습한 모델에 담당자가 허용했습니다.",
@@ -522,7 +522,7 @@ def thresholds(policy, task=None):
         if not good and not bad:
             return "확신도 기준 기록 없음"
         if policy.get("noPassLine") or isinstance(policy.get("noCutoffReason"), str):
-            good = "합격선 없음 · 모델이 양품으로 본 사진은 모두 재검"
+            good = "합격 기준 없음 · 모델이 양품으로 본 사진은 모두 재검"
             return " · ".join([good, f"불량 확신도 {bad} 이상은 불합격 후보, 그 미만은 재검" if bad else "불량 기준 기록 없음",
                                *(["자동 불합격 중지 · 불합격 후보도 재검"] if policy.get("automaticRejectHeld") else [])])
         parts = [f"양품 확신도 {good} 이상은 합격 후보" if good else "양품 기준 기록 없음",
@@ -774,8 +774,8 @@ def model_status(policy, evidence, active):
 
 
 def status_text(status):
-    return {"held": "보류 — 모델이 양품으로 본 사진도 사람이 확인합니다.",
-            "open": "허용 — 모델이 양품으로 본 사진을 사람 확인 없이 합격으로 처리합니다. 무작위 표본 확인은 계속합니다.",
+    return {"held": "보류 — 모델이 합격으로 본 사진도 사람이 확인합니다.",
+            "open": "허용 — 모델이 합격으로 본 사진을 사람 확인 없이 합격으로 처리합니다. 무작위 표본 확인은 계속합니다.",
             "manager_release": PASS_STATUS["manager_release"], "unverified_pass": PASS_STATUS["unverified_pass"],
             "no_evidence": PASS_STATUS["no_evidence"]}[status]
 
@@ -1025,7 +1025,7 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
     elif facts:
         missed_value = f"{facts['missed']:,}장"
         missed_note = (f"{SPLIT_NAMES.get(facts.get('split'), '평가')} 불량 사진 {facts['defects']:,}장 중 · "
-                       + ("모델이 양품으로 본 사진 · 합격선 없음" if policy.get("noPassLine") else
+                       + ("모델이 양품으로 본 사진 · 합격 기준 없음" if policy.get("noPassLine") else
                           "저장 평가 기준 · 보류 전" if "savedNormalLabel" in policy
                           else "자동 합격 보류 전 판정"))
         missed_tone = "fail" if facts["missed"] else "pass"
@@ -1233,7 +1233,7 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
         # What the table of the kinds shows as the good label turned to a reject. A signing person reads it here.
         called = sum(bool(p.get("calledGood")) for p in photos)
         without = isinstance(policy.get("noCutoffReason"), str)
-        text = (f"합격선이 없는 모델이어서 합격 후보를 내지 않았습니다. {CALLED_GOOD} {called:,}장" if without else
+        text = (f"합격 기준이 없는 모델이어서 합격 후보를 내지 않았습니다. {CALLED_GOOD} {called:,}장" if without else
                 f"모델 판단대로였다면 놓쳤을 불량 {held:,}장")
         if called != held and not without:
             text += f" · {CALLED_GOOD} {called:,}장. 수가 다른 것은 합격 후보 기준에 못 미쳐 재검으로 보낸 사진과 표본 확인 때문입니다."

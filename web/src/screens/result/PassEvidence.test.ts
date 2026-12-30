@@ -42,7 +42,7 @@ it('앞선 검사에서 두 사람 확인이 남은 경우 첫 판정을 고치�
 it('자동 합격 예외를 허용하지 않는 이유와 해결 경로를 설정에도 표시한다', () => {
   expect(refusalReason('normal_label_changed')).toContain('양품 이름표를 확인');
   const advice =
-    '‘분류 경량형’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않습니다. 학습 설정에서 ‘빠른 분류’를 선택해 다시 학습하십시오.';
+    '‘분류 경량형’ 모델에는 합격 기준을 정할 수 없어 자동 합격이 열리지 않습니다. 학습 설정에서 ‘빠른 분류’를 선택해 다시 학습하십시오.';
   const line = { cause: 'model_kind' as const, retrain: true, advice };
   expect(refusalReason('no_training_pass_cutoff', undefined, line)).toContain(advice);
   for (const text of [

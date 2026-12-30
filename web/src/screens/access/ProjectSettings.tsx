@@ -336,8 +336,8 @@ function StoredSampling({ id, kinds }: { id: string; kinds: boolean }) {
 }
 
 /**
- * 자동 합격 기준 (담당자): 목표 미검률, 현장 표본 비율과 이상 영역의 확인할 양품 비율. 검출·영역 분할도 같은 목표와 표본을 쓴다. 목표를 바꾸면 서버는 허용 여부만 다시 판단한다.
- * 결과 화면의 "목표 미검률 바꾸기"가 #pass-targets로 이곳을 연다.
+ * 자동 합격 기준 (담당자): 놓친 불량 비율 목표, 현장 표본 비율과 이상 영역의 확인할 양품 비율. 검출·영역 분할도 같은 목표와 표본을 쓴다. 목표를 바꾸면 서버는 허용 여부만 다시 판단한다.
+ * 결과 화면의 "놓친 불량 비율 목표 바꾸기"가 #pass-targets로 이곳을 연다.
  */
 function PassTargets({ project, backTo }: { project: Project; backTo: string | null }) {
   const current = useFieldSettings(project.id);
@@ -1268,7 +1268,10 @@ function PeopleCard({
     );
   };
   const q = search.trim();
-  const matches = q ? s.users.filter((u) => person(u.username).includes(q)) : s.users;
+  // 표에는 표시 이름만 보이지만 로그인 아이디로도 찾는다.
+  const matches = q
+    ? s.users.filter((u) => person(u.username).includes(q) || u.username.includes(q))
+    : s.users;
   const pages = Math.max(1, Math.ceil(matches.length / PAGE));
   const at = Math.min(page, pages - 1);
   const shown = matches.slice(at * PAGE, at * PAGE + PAGE);

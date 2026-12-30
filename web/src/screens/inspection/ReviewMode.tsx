@@ -89,6 +89,7 @@ import {
   suspicionLevel,
 } from '../../domain/inspection';
 import { CarryPanel } from './CarryPanel';
+import { useReception } from './useReception';
 import { EarlierVerdict } from './EarlierVerdict';
 import { LastSettlement, SettlePanel } from './SettlePanel';
 import { common, inspection as M, photoPreparation } from '../../messages';
@@ -226,7 +227,7 @@ export function ReviewMode({
     else if (loaded[i]!.decisionRevision < item.decisionRevision) loaded[i] = item;
   }
   const person = usePersonName();
-  const runStatus = reviewRunStatus(run);
+  const runStatus = reviewRunStatus(run, useReception(project.id, [run]).of(run.id));
   const notify = useDismissibleToast();
   const {
     last: latest,
@@ -1540,6 +1541,11 @@ export function ReviewMode({
                   className="row decide-buttons"
                   ref={kinds.group}
                   onScroll={sorting ? kinds.scrolled : undefined}
+                  onPointerDownCapture={(e) => {
+                    const off = (e.target as Element).closest('button')?.disabled;
+                    if (off && rowPending && !undoing && !imageFailed && armed !== row.id)
+                      confirmGate.tooSoon();
+                  }}
                 >
                   {choices.map((c, i) => {
                     const text = sorting

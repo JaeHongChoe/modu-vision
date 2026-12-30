@@ -44,7 +44,7 @@ test('종류 분류에서 자동 합격 기준 링크는 저장한 표본과 기
   await page.unroute(route);
   await retry.click();
   for (const text of [
-    '목표 미검률 · 3%',
+    '놓친 불량 비율 목표 · 3%',
     '표본 확인 비율 · 17%',
     '표본 확인 기한 · 36시간',
     '모델과 양품 이름표 설정에 따라 다릅니다.',
@@ -93,7 +93,7 @@ async function criteria(page: Page) {
     field,
     card,
     path: '/p/' + id + '/settings#pass-targets',
-    miss: card.getByLabel('목표 미검률 (%)'),
+    miss: card.getByLabel('놓친 불량 비율 목표 (%)'),
     audit: card.getByLabel('표본 확인 비율 (%)'),
     submit: card.getByRole('button', { name: '저장', exact: true }),
   };
@@ -183,13 +183,13 @@ test('표본 저장만 실패하면 먼저 저장한 목표를 알리고 표본�
   await page.goto(path);
   await miss.fill('3');
   await submit.click();
-  await expect(card).toContainText('저장했습니다: 목표 미검률.');
+  await expect(card).toContainText('저장했습니다: 놓친 불량 비율 목표.');
   await audit.fill('8');
   const url = '**/api/v2' + field;
   await page.route(url, (r) => (r.request().method() === 'PUT' ? r.fulfill(space) : r.continue()));
   await submit.click();
   await expect(card).toContainText('저장 공간');
-  await expect(card).toContainText('목표 미검률을 저장했습니다.');
+  await expect(card).toContainText('놓친 불량 비율 목표를 저장했습니다.');
   await expect(card).toContainText('표본 확인 비율 저장 여부를 확인하지 못했습니다.');
   expect(await api(base)).toMatchObject({ missRateTarget: 0.03 });
   expect(await api(field)).toMatchObject({ fieldAuditPercent: 5 });
@@ -219,8 +219,10 @@ test('목표와 표본을 함께 바꾸면 한 요청이 실패해도 어느 한
   );
   await submit.click();
   await expect(card).toContainText('저장 공간');
-  await expect(card).toContainText('목표 미검률, 표본 확인 비율 저장 여부를 확인하지 못했습니다.');
-  await expect(card).not.toContainText('목표 미검률을 저장했습니다.');
+  await expect(card).toContainText(
+    '놓친 불량 비율 목표, 표본 확인 비율 저장 여부를 확인하지 못했습니다.',
+  );
+  await expect(card).not.toContainText('놓친 불량 비율 목표를 저장했습니다.');
   expect(await api(base)).toMatchObject({ missRateTarget: 0.01234 });
   expect(await api(field)).toMatchObject({ fieldAuditPercent: 5 });
   await expect(miss).toHaveValue('3');
@@ -228,7 +230,7 @@ test('목표와 표본을 함께 바꾸면 한 요청이 실패해도 어느 한
   expect(writes).toEqual(['PATCH']);
   await page.unroute(url);
   await submit.click();
-  await expect(card).toContainText('저장했습니다: 목표 미검률, 표본 확인 비율.');
+  await expect(card).toContainText('저장했습니다: 놓친 불량 비율 목표, 표본 확인 비율.');
   expect(writes).toEqual(['PATCH', 'PATCH']);
   expect(await api(base)).toMatchObject({ missRateTarget: 0.03 });
   expect(await api(field)).toMatchObject({ fieldAuditPercent: 8 });

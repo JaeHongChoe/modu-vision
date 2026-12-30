@@ -57,6 +57,10 @@ import {
 
 const MANUAL = resolve(import.meta.dirname, '../../../../docs/manual');
 const read = (slug: string) => readFileSync(join(MANUAL, `${slug || 'README'}.md`), 'utf8');
+/** 화면의 이름을 **굵게** 적는 쪽을 `이름`으로 적는 쪽과 같은 말로 견준다 */
+const named = (slug: string) => read(slug).replace(/\*\*([^*\n]+)\*\*/g, '`$1`');
+/** 검사 작업자의 쪽: 한 쪽짜리 안내와 자세한 설명 */
+const inspectorPages = () => named('inspector') + '\n' + named('inspector-details');
 const ids = (slug: string) => new Set(headingIds(parseMarkdown(read(slug))));
 
 function inlines(blocks: Block[], out: Inline[] = []): Inline[] {
@@ -435,7 +439,7 @@ describe('화면 안의 사용 설명서', () => {
     // 관리자가 고칠 수 없는 설정과 검사자가 볼 수 없는 목록도 누르라고 하지 않는다
     expect(read('administrator')).not.toContain('`라인 입력 재개`');
     expect(read('administrator')).not.toContain('`부품 직접 확인만으로 합격 허용`');
-    expect(read('inspector')).not.toContain('라인 재검');
+    expect(inspectorPages()).not.toContain('라인 재검');
   });
 
   it('라인 PC 안내와 관리자 설명서가 같은 설치 절과 점검 절을 연다', () => {
@@ -506,7 +510,7 @@ describe('화면 안의 사용 설명서', () => {
     }
     expect(helpFor('/p/abc/operate/inspect/run1')).toEqual({
       slug: 'inspector',
-      anchor: '2-한-장씩-확인',
+      anchor: '한-장씩-확인',
     });
     expect(helpFor('/p/abc/data')).toEqual({ slug: 'quality', anchor: '3-사진과-이름표-등록' });
     // 맡은 두 사람 확인은 사진 화면과 같은 주소에서 열린다: 맡은 일에 맞는 절을 연다
@@ -518,7 +522,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(ids('labelling-guide').has('4-두-사람의-일치')).toBe(true);
     expect(helpFor('/p/abc/data', second('inspection'))).toEqual({
       slug: 'inspector',
-      anchor: '2-한-장씩-확인',
+      anchor: '한-장씩-확인',
     });
     expect(
       helpFor('/p/abc/operate/inspect/run1', second('inspection'), {
@@ -628,7 +632,7 @@ describe('화면 안의 사용 설명서', () => {
     for (const page of [folders, read('quality')])
       expect(page).toContain(assistant.endings.ambiguousFolder.title);
     expect(guide).toContain('선택한 이름이 바뀌면 검사를 시작하지 말고');
-    expect(read('inspector')).toContain('같은 이름이 여럿이면 복사하지 말고');
+    expect(inspectorPages()).toContain('같은 이름이 여럿이면 복사하지 말고');
     expect(admin.folders.addLead).toContain('읽기·쓰기');
     expect(folders).toContain('읽기·쓰기');
     for (const text of [folders, serverFolders.exampleNote]) {
@@ -721,7 +725,7 @@ describe('화면 안의 사용 설명서', () => {
     where('operate/inspect/watch', '권한-요청', { manage: false });
     where('operate/inspect', '검사-기록-열기', { operate: false });
     where('operate/inspect/run1', '검사-기록-열기', { operate: false, inspect: false });
-    where('operate/inspect/run1', '2-한-장씩-확인', { operate: false, inspect: true });
+    where('operate/inspect/run1', '한-장씩-확인', { operate: false, inspect: true });
     where('operate/model', '지정-이력-보기', { operate: false });
     where('operate/model/field', '권한-요청', { operate: false });
     where('operate/model/package', '권한-요청', { export: false });
@@ -846,7 +850,7 @@ describe('화면 안의 사용 설명서', () => {
       drafts.reviewOpen,
       prelabelPanel.other,
       '이 사진의 박스 0개',
-      '이 사진의 초안 1개',
+      '초안 1개 검토 ↓',
       '점선 초안 3개',
       '점선 박스 밖',
       '칠한 영역이 없습니다.',
@@ -1235,11 +1239,11 @@ describe('화면 안의 사용 설명서', () => {
   });
 
   it('재검 순서와 대기 수, 보고서의 저장 평가와 현장 불량 수를 섞지 않는다', () => {
-    const inspector = read('inspector');
+    const inspector = named('inspector-details');
     for (const term of [
       '재검 31장 · 불합격 5장 (모두 36장)',
       'No. 9',
-      '17 / 36',
+      '사진 번호는 남은 장수가 아닙니다.',
       '확인 대기 31장',
       '불량 확신도는 63%',
       '첫 사람이 확정한 판정',
@@ -1250,9 +1254,9 @@ describe('화면 안의 사용 설명서', () => {
       '독립 시험 사진은 96장',
       '불량 사진은 36장',
       '불량 부품은 41개',
-      '재검 35장',
-      '미처리 4장',
-      '확인 없이 합격한 140장',
+      '재검 176장',
+      '나머지 4장은 확인 대기',
+      '`확인 없이 자동 합격`은 0장',
       '전체 미검률을 계산하지',
     ])
       expect(report).toContain(term);
@@ -1273,11 +1277,11 @@ describe('화면 안의 사용 설명서', () => {
       '양품 60장 | 52장 | 6장 | 2장',
       '불량 36장 | 0장 | 3장 | 33장',
       `약 ${upper.toFixed(1)}%`,
-      '자동 합격 141장',
       '자동 불합격 14장',
-      '합격 164장',
+      '합격 162장',
       '재검 4장',
-      '불합격 22장',
+      '불합격 24장',
+      '합격 162장은 모두 사람이 확정했습니다',
     ])
       expect(report).toContain(term);
     const guide = read('auto-pass');
@@ -1510,7 +1514,7 @@ describe('화면 안의 사용 설명서', () => {
   });
 
   it('실시간 검사의 중복 파일은 판정에서 제외하고 장비 확인과 재촬영을 안내한다', () => {
-    for (const doc of [read('administrator'), read('inspector')]) {
+    for (const doc of [read('administrator'), inspectorPages()]) {
       expect(doc).toContain('이 프로젝트에서 건너뛴 기록 보기');
       expect(doc).toContain('3장 연속');
       expect(doc).toContain('장비를 확인한 뒤 해당 부품을 다시 촬영해 검사하십시오.');
@@ -1556,7 +1560,7 @@ describe('화면 안의 사용 설명서', () => {
       overview.todo.openRun,
     ])
       expect(admin).toContain('`' + term + '`');
-    for (const name of ['inspector', 'pilot', 'auto-pass'])
+    for (const name of ['inspector-details', 'pilot', 'auto-pass'])
       expect(read(name)).toContain('[미처리 내역 대조](administrator.md#미처리-내역-대조)');
     const left = admin.split('### 미처리 내역 대조')[1]!.split('### ')[0]!;
     for (const text of [
@@ -1566,7 +1570,7 @@ describe('화면 안의 사용 설명서', () => {
       '이후 검사 기록',
     ])
       expect(left).toContain(text);
-    expect(read('inspector').split('### 검사 기록 열기')[1]!.split('## 2.')[0]!).toContain(
+    expect(named('inspector-details').split('### 검사 기록 열기')[1]!.split('## 2.')[0]!).toContain(
       '`판정하지 않은 파일`',
     );
     expect(read('glossary')).toContain('실시간 검사의 마지막 판정 시각');
@@ -1577,7 +1581,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(guide).toContain('비운영 검사 장수를 따로 표시');
     expect(guide).toContain('운영 검사를 먼저 엽니다');
     expect(guide).toContain('비운영 검사 재검 확인 시작');
-    for (const page of [guide, read('inspector')]) {
+    for (const page of [guide, inspectorPages()]) {
       expect(page).toContain('라벨러와 보기 전용');
       expect(page).toContain('`재검이 남은 최근 운영 검사 보기`');
       expect(page).toContain('비운영 검사에만 재검이 남으면 `재검이 남은 최근 비운영 검사 보기`');
@@ -1596,7 +1600,7 @@ describe('화면 안의 사용 설명서', () => {
       '`처리 확인`',
       '`수량 확인`',
       '`검사 보기`',
-      'inspector.md#검사-기록-열기',
+      'inspector-details.md#검사-기록-열기',
       '조회할 때',
       '`모델 응답 원문`',
       '사람이 판정을 확정',
@@ -1957,11 +1961,11 @@ describe('화면 안의 사용 설명서', () => {
 
   it('삭제한 검사도 기록에 남으며 열 수 있는 재검과 대조 범위가 다름을 안내한다', () => {
     const admin = read('administrator');
-    for (const guide of [admin, read('inspector'), read('auto-pass')]) {
+    for (const guide of [admin, inspectorPages(), read('auto-pass')]) {
       expect(guide).toContain('`삭제한 검사의 확인 대기`');
       expect(guide).toContain('백업');
     }
-    for (const guide of [admin, read('inspector')]) {
+    for (const guide of [admin, inspectorPages()]) {
       expect(guide).toContain('`전체 재검 기록 보기`');
       expect(guide).toContain('삭제 전 백업');
     }
@@ -2196,7 +2200,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(sample).toContain('불량 3장');
     expect(sample).toContain('자동 합격 보류');
     expect(sample).not.toContain('images/sample-result.png');
-    const inspector = read('inspector');
+    const inspector = named('inspector-details');
     expect(inspector).not.toMatch(
       /images\/(?:team-queue|queue-claimed|review-claimed|review)\.png/,
     );
@@ -2217,7 +2221,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(guide).toContain('아직 알 수 없음');
   });
   it('처리 실패 사진에 합격 단축키를 권하지 않고 불합격 마감과 미처리를 구별한다', () => {
-    const guide = read('inspector');
+    const guide = named('inspector-details');
     const steps = guide.split('## 2. 한 장씩 확인')[1]!.split('## 3.')[0]!;
     expect(steps).not.toMatch(/판정하지 못한 사진을 합격으로 확정할 때/);
     expect(steps).toContain('처리 실패 사진은 합격으로 확정할 수 없습니다');
@@ -2418,7 +2422,7 @@ describe('화면 안의 사용 설명서', () => {
   });
 
   it('검사 사진의 두 사람 확인과 이름표 작업을 구별하고 선택 사항인 의견과 재검 복귀를 명시한다', () => {
-    const doc = read('inspector');
+    const doc = named('inspector-details');
     expect(doc).toContain('1번째 · 남은 3장');
     expect(doc).toContain('의견은 선택 사항입니다');
     expect(read('administrator')).toContain('앞서 첫 판정을 마친 사진도 다시 확인할 대상');
@@ -2665,6 +2669,12 @@ describe('화면 안의 사용 설명서', () => {
 
   it('설명서 안의 쪽 링크와 절 링크, 그림이 모두 열린다', () => {
     const broken: string[] = [];
+    // 표의 링크가 많아져 큰 쪽을 링크마다 다시 읽지 않는다
+    const kept = new Map<string, Set<string>>();
+    const ids = (slug: string) => {
+      if (!kept.has(slug)) kept.set(slug, new Set(headingIds(parseMarkdown(read(slug)))));
+      return kept.get(slug)!;
+    };
     for (const slug of ['', ...pages.map((p) => p.slug)]) {
       for (const node of inlines(parseMarkdown(read(slug)))) {
         if (node.kind === 'image' && !pictureUrl(node.src)) broken.push(`${slug}: ${node.src}`);

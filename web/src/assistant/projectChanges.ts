@@ -82,7 +82,7 @@ export function projectChanges(target: ApprovalItem['target']) {
   if (changed.has('normalLabel') && changes.normalLabel !== null) rows.push(copy.normalEffect);
   if (changed.has('missRateTarget')) rows.push(copy.missEffect);
   if (changed.has('targetReviewShare')) rows.push(copy.shareEffect);
-  // 목표 미검률의 안내에는 이 문장이 이미 있다.
+  // 놓친 불량 비율 목표의 안내에는 이 문장이 이미 있다.
   if (
     !changed.has('missRateTarget') &&
     ['targetReviewShare', 'reviewThreshold', 'normalLabel'].some((key) => changed.has(key))

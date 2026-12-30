@@ -364,8 +364,10 @@ export function summaryOf(e: Reevaluation, anomaly = false): string {
   const limits =
     e.passThreshold == null
       ? ''
-      : ` · 평가 당시 합격선 ${threshold(e.passThreshold, anomaly)}` +
-        (e.failThreshold == null ? '' : ` · 불합격선 ${threshold(e.failThreshold, anomaly)}`);
+      : e.failThreshold == null
+        ? ` · 평가 당시 판정 기준 ${threshold(e.passThreshold, anomaly)}`
+        : ` · 평가 당시 합격으로 보는 기준 ${threshold(e.passThreshold, anomaly)}` +
+          ` · 불합격으로 보는 기준 ${threshold(e.failThreshold, anomaly)}`;
   return countsOf(e) + limits;
 }
 

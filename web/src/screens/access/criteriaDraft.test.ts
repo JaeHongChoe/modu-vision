@@ -14,7 +14,7 @@ const saved: Draft['initial'] = {
   },
 };
 
-it('목표 미검률은 0.1부터 5까지 모든 입력 단위를 정확히 저장하며 새로 입력한 소수 자릿수를 반올림하지 않는다', () => {
+it('놓친 불량 비율 목표는 0.1부터 5까지 모든 입력 단위를 정확히 저장하며 새로 입력한 소수 자릿수를 반올림하지 않는다', () => {
   for (let i = 1; i <= 50; i++) {
     const v = criteriaValues(saved, { miss: String(i / 10) });
     expect(v.valid).toBe(true);

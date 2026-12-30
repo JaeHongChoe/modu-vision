@@ -467,8 +467,17 @@ def test_assistant_copy_across_approval(session, pair, monkeypatch):  # noqa: F8
     place(project)
     respond(api, rid, "approval", event, approve=True)
     end = wait(api, rid, "failed", "done")
-    assert end["state"] == "done" and not in_pass_folder(Path(body["output"]))
-    assert [path.parent.name for path in Path(body["output"]).rglob("*first.png")] == ["재검"]   # as every exit says (C5)
+    told = end["events"][-1]
+    # The card was made while the pass stood. The hold placed after it changes what the copy would write, so the
+    # approved act is not run and nothing is written; asked again, the copy says the re-check as every exit does (C5).
+    assert (end["state"], told.get("reason"), told.get("status"), told.get("tool")) == (
+        "failed", "assistant_operation_changed", 412, "copy_inspection"), told
+    assert not list(Path(body["output"]).rglob("*first.png"))
+    rid, _, event = pending(session, "copy_inspection", target)
+    respond(api, rid, "approval", event, approve=True)
+    end = wait(api, rid, "failed", "done")
+    assert end["state"] == "done" and not in_pass_folder(Path(body["output"])), end["events"][-1]
+    assert [path.parent.name for path in Path(body["output"]).rglob("*first.png")] == ["재검"]
 
 
 def test_concurrent_line_requests(team, monkeypatch):  # noqa: F811

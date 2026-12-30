@@ -78,6 +78,7 @@ import {
   commonReason,
   decisionStatus,
   heldPassCount,
+  asksReview,
   isPending,
   isAuditSample,
   type RowFilter,
@@ -1225,10 +1226,14 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
                         <td>
                           <Button
                             size="sm"
-                            aria-label={L.rows.openAria(row.name)}
+                            aria-label={
+                              asksReview(row)
+                                ? L.rows.openAria(row.name)
+                                : L.rows.viewAria(row.name)
+                            }
                             onClick={() => openRow(row.id)}
                           >
-                            {L.rows.open}
+                            {asksReview(row) ? L.rows.open : L.rows.view}
                           </Button>
                         </td>
                       )}

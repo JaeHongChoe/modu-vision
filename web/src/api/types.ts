@@ -218,13 +218,13 @@ export interface Project {
   passEvidence?: PassEvidence | null;
   /** 근거(passEvidence)가 없을 때만: unknown 평가 중이라 아직 모른다 · held 평가하지 못해 자동 합격을 보류한다 */
   passState?: 'unknown' | 'held';
-  /** 목표 미검률 (0~1, 기본 0.05). 담당자가 바꾼다. */
+  /** 놓친 불량 비율 목표 (0~1, 기본 0.05). 담당자가 바꾼다. */
   missRateTarget?: number;
   /** 이 프로젝트 상세와 함께 읽은 판정 기준 버전. HTTP 응답에 없으면 null. */
   policyRevision?: string | null;
   /** 이상 영역: 사람이 확인할 양품 비율 (0~1, 기본 0.1). 다음 학습부터 적용된다. */
   targetReviewShare?: number;
-  /** 담당자에게만: 목표 미검률을 강화하기 전에 자동 합격으로 기록된 판정 번호 (서버 passesBeforeTightening) */
+  /** 담당자에게만: 놓친 불량 비율 목표를 강화하기 전에 자동 합격으로 기록된 판정 번호 (서버 passesBeforeTightening) */
   passesBeforeTightening?: string[];
   /**
    * 학습 중인 모델과 운영 모델의 학습 자료에 견준 지금의 차이 (서버의 inputChanges).
@@ -1319,7 +1319,7 @@ export interface Api {
   ): Promise<void | string>;
   setAnomalyOverride?(projectId: string, modelId: string, input: OverrideInput): Promise<void>;
   /**
-   * 담당자: 목표 미검률(0.001~0.5)과 이상 영역의 확인할 양품 비율(0~1)을 바꾼다. 목표를 바꾸면 서버가
+   * 담당자: 놓친 불량 비율 목표(0.001~0.5)과 이상 영역의 확인할 양품 비율(0~1)을 바꾼다. 목표를 바꾸면 서버가
    * 자동 합격의 허용 여부만 다시 판단하고 먼저 허용한 기록을 지운다. 확인할 양품 비율은 다음 학습부터 쓴다.
    */
   setPassTargets?(

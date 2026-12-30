@@ -39,4 +39,6 @@ it('검사 목록의 이름과 번호는 ‘열기’와 같은 검사로 가는
   const name = links[0]![2]!.replace(/<[^>]+>/g, '');
   expect(name).toMatch(/ 검사 · 검사 번호 run-1$/);
   expect(html).toMatch(/<th scope="row"><a /);
+  // 처리량은 상태 표시와 같은 왼쪽 끝에서 시작한다: 숫자 칸의 오른쪽 맞춤을 쓰지 않는다
+  expect(html).toMatch(/<div class="small muted">[^<]*장/);
 });

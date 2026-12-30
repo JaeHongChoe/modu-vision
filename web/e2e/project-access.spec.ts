@@ -229,7 +229,7 @@ test('보기 전용은 사진·결과·변화 감지를 읽기만 한다', async
   await page.getByRole('link', { name: '운영으로' }).click();
   await expect(page.getByRole('heading', { name: '운영 현황', level: 1 })).toBeVisible();
   // 운영 현황의 변화 감지 카드에서 날짜별 판정 변화 화면으로 간다
-  await page.getByRole('link', { name: '날짜별 판정 변화' }).click();
+  await page.getByRole('link', { name: '변화 감지', exact: true }).click();
   await expect(page.getByRole('heading', { name: '변화 감지', level: 1 })).toBeVisible();
   await page.locator('summary', { hasText: '허용 범위' }).click();
   await expect(page.getByText('허용 범위는 프로젝트 담당자가 바꿉니다.')).toBeVisible();

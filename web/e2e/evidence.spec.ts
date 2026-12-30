@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// 자동 합격(결과 확인), 목표 미검률·먼저 허용(프로젝트 설정), 보류 한 줄과 재검 순서, 두 단계 멈춤, 샘플 표지. 가짜 어댑터 위에서 돈다.
+// 자동 합격(결과 확인), 놓친 불량 비율 목표·먼저 허용(프로젝트 설정), 보류 한 줄과 재검 순서, 두 단계 멈춤, 샘플 표지. 가짜 어댑터 위에서 돈다.
 // 가짜 양품/불량 결과: 검증 불량 7장 중 1장 놓침(보류). ?record=auto-pass-open 이면 60장 모두 막음(허용).
 
 const evidence = (page: Page) => page.getByRole('region', { name: '자동 합격' });
@@ -119,7 +119,7 @@ for (const [name, query, checked] of [
       await page.goto(`/p/recent-screw/settings?${query}&role=manager#pass-targets`);
       const card = page.getByRole('region', { name: '자동 합격 기준' });
       await expect(card).toContainText(LOCKED);
-      await expect(card.getByLabel('목표 미검률 (%)')).toBeVisible();
+      await expect(card.getByLabel('놓친 불량 비율 목표 (%)')).toBeVisible();
       await expect(card.locator('.hint')).toHaveCount(0);
       await expect(card.locator('p.small')).toHaveCount(2);
       await noPromise(page);
@@ -181,7 +181,7 @@ test('근거가 모자란 보류는 어떤 담당자 허용으로도 풀 수 없
   await expect(box.getByText('보류', { exact: true })).toBeVisible();
 });
 
-test('담당자가 목표 미검률을 바꾸면 허용 여부와 필요한 불량 수만 다시 판단한다', async ({
+test('담당자가 놓친 불량 비율 목표를 바꾸면 허용 여부와 필요한 불량 수만 다시 판단한다', async ({
   page,
 }) => {
   await page.goto('/p/recent-screw/result?fake=fast,opened&role=manager#pass-evidence');
@@ -191,7 +191,7 @@ test('담당자가 목표 미검률을 바꾸면 허용 여부와 필요한 불�
   await expect(page).toHaveURL(/\/settings#pass-targets$/);
   const card = page.getByRole('region', { name: '자동 합격 기준' });
   await expect(card).toBeVisible();
-  const field = card.getByLabel('목표 미검률 (%)');
+  const field = card.getByLabel('놓친 불량 비율 목표 (%)');
   await expect(field).toHaveValue('5');
   // 칸 아래의 회색 글은 고칠 값이 있을 때만 나온다. 항목의 뜻은 설명서에 있다.
   await expect(card.locator('.hint')).toHaveCount(0);
@@ -205,7 +205,7 @@ test('담당자가 목표 미검률을 바꾸면 허용 여부와 필요한 불�
   await expect(card.getByRole('button', { name: '저장', exact: true })).toBeDisabled();
   await field.fill('3');
   await card.getByRole('button', { name: '저장', exact: true }).click();
-  await expect(card.getByText('저장했습니다: 목표 미검률.')).toBeVisible();
+  await expect(card.getByText('저장했습니다: 놓친 불량 비율 목표.')).toBeVisible();
   await expect(card.getByText('지금 목표 3%')).toBeVisible();
   // 같은 근거, 새 목표: 상한은 그대로이고 필요한 불량 수만 달라진다
   await page.getByRole('link', { name: '결과 확인으로 이동' }).click();

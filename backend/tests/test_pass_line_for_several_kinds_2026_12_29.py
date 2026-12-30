@@ -374,7 +374,7 @@ def test_an_evaluation_anew_counts_as_the_first_one(place, monkeypatch, record, 
 def test_the_report_says_that_the_model_proposes_no_pass(place, record, reason):
     place.train(missed=SCRATCH, **record)
     html = report(place)
-    assert "합격선 없음" in html and "모델이 양품으로 본" in html
+    assert "합격 기준 없음" in html and "모델이 양품으로 본" in html
     assert "<td>합격 후보</td><td>0" not in html
 
 

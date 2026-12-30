@@ -10,6 +10,7 @@ import { result2 } from './messages.result2';
 /**
  * 사용 설명서(docs/manual)에 `따옴표`로 인용한 화면 문구가 제품 문구(src/messages*.ts와 모델 이름표)에 있는지 기계적으로 대조한다.
  *
+ * - 굵은 이름을 쓰는 쪽(BOLD_NAMES)에서는 단추와 화면의 이름을 **굵게** 적고 회색 칸에는 키만 둔다. 굵은 글자를 `따옴표`와 똑같이 대조한다.
  * - 한글이 들어간 인용만 본다. 영문 식별자·명령·키 이름은 화면 문구가 아니다.
  * - 설명서의 자리표시(N, n, M, K, H, P, ○○, 숫자, 14:02 같은 시각, …)는 제품 문구의 `${…}` 자리에 맞춘다.
  *   제품 문구의 `${…}` 자리는 설명서의 아무 글자에나 맞는다 (이름표·사람 이름처럼 화면이 채우는 값).
@@ -24,6 +25,9 @@ const MANUAL = join(REPO, 'docs', 'manual');
 /** 대조하지 않는 문서: 날짜가 박힌 대조 기록이라 당시 문구를 그대로 인용한다 */
 const SKIP_DOCS = new Set(['verification-findings.md']);
 
+/** 화면의 이름을 **굵게** 적는 쪽. 이 쪽의 굵은 글자는 모두 화면 문구이며, 강조에는 굵은 글자를 쓰지 않는다. */
+const BOLD_NAMES = new Set(['README.md', 'inspector.md', 'inspector-details.md']);
+
 /** 화면 문구가 아닌 인용 → 까닭. 설명서에서 사라지면 이 목록에서도 지운다 (아래 시험이 확인한다). */
 const NOT_SCREEN: Record<string, string> = {
   'MV_DATA=/기존/경로 deploy/backup 백업파일.tar.gz': '서버 명령',
@@ -33,6 +37,8 @@ const NOT_SCREEN: Record<string, string> = {
   '/data/검사 사진/{trigger}/frame.jpg': '설정 경로의 예',
   양품: '폴더 이름의 예 (분류의 이름표)',
   불량: '폴더 이름의 예 (분류의 이름표)',
+  '굵은 글자': '표기 방법의 설명',
+  '회색 칸': '표기 방법의 설명',
 };
 
 /**
@@ -65,6 +71,7 @@ const FROM_SERVER: Record<string, string> = {
   '학습 분할의 사진만 선택하십시오.': 'backend/api/v2/synthetic_previews.py',
   '등록 폴더의 이름표 적용': 'backend/assistant/label_preview.py',
   '놓친 불량 정정': 'backend/api/v2/report_cover.py',
+  '확인 없이 자동 합격': 'backend/api/v2/report_cover.py',
   '모델 판단과 다르게 합격': 'backend/api/v2/report_cover.py',
   '평가 사진의 재검': 'backend/api/v2/report_tables.py',
   '독립 시험 불량은 29장이며 최소 30장이 필요합니다.': 'backend/api/v2/designation.py',
@@ -264,10 +271,12 @@ function manualQuotes(): { doc: string; quote: string }[] {
   const found: { doc: string; quote: string }[] = [];
   for (const doc of readdirSync(MANUAL).filter((f) => f.endsWith('.md') && !SKIP_DOCS.has(f))) {
     const text = readFileSync(join(MANUAL, doc), 'utf8').replace(/```[\s\S]*?```/g, '');
-    for (const m of text.matchAll(/`([^`\n]+)`/g)) {
-      const quote = m[1]!;
-      if (/[가-힣]/.test(quote)) found.push({ doc, quote });
-    }
+    const marks = [/`([^`\n]+)`/g, ...(BOLD_NAMES.has(doc) ? [/\*\*([^*\n]+)\*\*/g] : [])];
+    for (const mark of marks)
+      for (const m of text.matchAll(mark)) {
+        const quote = m[1]!;
+        if (/[가-힣]/.test(quote)) found.push({ doc, quote });
+      }
   }
   return found;
 }
@@ -287,7 +296,7 @@ const corpus = [
 // 한 장에서 여러 문구를 조합할 수 있다. 각각 해당 문서에서 한 글자도 생략하지 않고 대조한다.
 const composed = [
   ['labelling-guide.md', book.version(4)],
-  ['inspector.md', copyResult.done('검사 보관 · 판정별 복사 폴더')],
+  ['inspector-details.md', copyResult.done('검사 보관 · 판정별 복사 폴더')],
   ['quick-start.md', firstGuide.title(firstGuide.roles.sample.name).split(' · ').at(-1)!],
   ['quality.md', `${result2.mistakes.kindFalse} 0`],
   ['reports.md', `${lifecycle.report.model} · ${lifecycle.report.again}`],
@@ -331,6 +340,21 @@ describe('설명서에 인용한 화면 문구', () => {
 
   it('인용이 있다', () => {
     expect(quotes.length).toBeGreaterThan(100);
+  });
+  it('굵은 이름을 쓰는 쪽에서도 이름을 빠짐없이 대조하고, 회색 칸에는 키만 있다', () => {
+    const count = (doc: string) => quotes.filter((q) => q.doc === doc).length;
+    expect(count('inspector.md')).toBeGreaterThanOrEqual(25);
+    expect(count('inspector-details.md')).toBeGreaterThanOrEqual(280);
+    for (const doc of BOLD_NAMES) {
+      const text = readFileSync(join(MANUAL, doc), 'utf8');
+      const boxed = [...text.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!);
+      expect(
+        boxed.filter((q) => /[가-힣]/.test(q) && q !== '회색 칸'),
+        doc,
+      ).toEqual([]);
+      // 두 줄에 걸친 굵은 글자나 짝이 없는 표시는 대조에서 빠진다
+      expect(text.replace(/\*\*[^*\n]+\*\*/g, ''), doc).not.toContain('**');
+    }
   });
   it('모두 제품 문구(messages*.ts)에 있다', () => {
     const missing = quotes

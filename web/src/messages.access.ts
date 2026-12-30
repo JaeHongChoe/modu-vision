@@ -517,6 +517,9 @@ export const limited = {
     verdict: '판정',
     open: '확인',
     openAria: (name: string) => `${name} 확인`,
+    /** 판정할 것이 남지 않은 사진: 여는 것뿐이다 */
+    view: '보기',
+    viewAria: (name: string) => `${name} 보기`,
     more: '더 보기',
     empty: '이 검사에는 사진이 없습니다.',
     claimed: '맡은 검사 사진',

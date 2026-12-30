@@ -195,7 +195,8 @@ test('추이·사전 학습 파일과 백업의 독립 조회도 저장 공간�
   for (const [path, endpoint, destination] of [
     ['/p/' + id + '/operate/trends', '**/operation-trends?days=30', '/admin/storage?project=' + id],
     ['/admin/pretrained', '**/server/pretrained', '/admin/storage'],
-    ['/admin/storage', '**/server/backups', null],
+    // 백업은 저장 공간에서 따로 연다.
+    ['/admin/storage#backup-title', '**/server/backups', null],
   ] as const) {
     let fail = true;
     const alert = page.getByRole('alert').filter({ hasText: warning });

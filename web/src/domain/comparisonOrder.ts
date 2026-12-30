@@ -7,10 +7,12 @@ import { training as M } from '../messages';
  */
 type Row = CandidateValidation;
 
-/** 첫 기준: 놓친 불량. 종류 분류는 오분류. 재지 않은 수는 0이 아니라 모르는 수(무한대)로 두어 맨 뒤에 놓는다. */
-const isSorting = (rows: readonly Row[]) => rows.every((m) => m.missed == null);
-const firstOf = (rows: readonly Row[]) =>
-  isSorting(rows) ? (m: Row) => m.wrong ?? Infinity : (m: Row) => m.missed ?? Infinity;
+/**
+ * 첫 기준: 놓친 불량. 종류 분류(`sorting`)는 오분류. 재지 않은 수는 0이 아니라 모르는 수(무한대)로 두어 맨 뒤에 놓는다.
+ * 종류 분류인지는 프로젝트가 정한다: 불량을 가리는 프로젝트에서 놓친 불량을 재지 않은 것은 오분류로 견줄 까닭이 아니다.
+ */
+const firstOf = (sorting: boolean) =>
+  sorting ? (m: Row) => m.wrong ?? Infinity : (m: Row) => m.missed ?? Infinity;
 const rejects = (m: Row) => m.falseRejects ?? Infinity;
 const by = (a: number, b: number) => (a === b ? 0 : a - b);
 
@@ -55,8 +57,9 @@ export function rejectsEveryGood(
 export function orderComparison<T extends Row>(
   models: readonly T[],
   everyGood: ReadonlyMap<string, number>,
+  sorting = false,
 ): T[] {
-  const first = firstOf(models);
+  const first = firstOf(sorting);
   const last = (m: Row) => Number(everyGood.has(m.modelId));
   return [...models].sort(
     (a, b) =>
@@ -82,10 +85,11 @@ export interface FewestMark {
 export function fewestMarks<T extends Row>(
   sorted: readonly T[],
   everyGood: ReadonlyMap<string, number>,
+  sorting = false,
 ): Map<string, FewestMark> {
   const marks = new Map<string, FewestMark>();
   const top = sorted[0];
-  const first = firstOf(sorted);
+  const first = firstOf(sorting);
   if (!top || everyGood.has(top.modelId) || sorted.some((m) => first(m) === Infinity)) return marks;
   const least = Math.min(...sorted.map(first));
   const tied = sorted.filter((m) => first(m) === least);
@@ -116,11 +120,11 @@ export function comparisonConclusion(
   everyGood: ReadonlyMap<string, number>,
   name: (id: string) => string,
   defects: number | null,
+  sorting = false,
 ): string {
   const usable = rows.filter((m) => !everyGood.has(m.modelId));
   if (!usable.length) return M.conclusionNoneUsable;
-  const sorting = isSorting(rows);
-  const first = firstOf(rows);
+  const first = firstOf(sorting);
   if (usable.length > 1 && usable.some((m) => first(m) === Infinity))
     return M.conclusionUnmeasured(sorting);
   const least = (pick: (m: Row) => number) => {

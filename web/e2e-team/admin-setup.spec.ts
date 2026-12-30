@@ -840,6 +840,8 @@ test('관리자 본인의 재설정은 확인 전에는 저장하지 않고 완�
       await wait;
       await route.continue();
     });
+    // 다시 로그인한 화면에서는 줄의 `관리`가 접혀 있다
+    await manage(row);
     await field.fill(another);
     await field.press('Enter');
     await confirmation.fill(another);

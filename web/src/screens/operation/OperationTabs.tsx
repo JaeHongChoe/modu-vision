@@ -6,7 +6,7 @@ import { drift, field } from '../../messages.field';
 import { lineResponse } from '../../messages.lineResponse';
 import { area as A, operatingModel, records } from '../../messages.operation';
 import { trends } from '../../messages.trends';
-import { modelPackage } from '../../messages';
+import { inspection, modelPackage } from '../../messages';
 import { operatePath } from './paths';
 
 export type OperationTab = 'overview' | 'inspect' | 'model' | 'records';
@@ -24,7 +24,7 @@ const TITLES: Record<string, string> = {
   drift: drift.title,
   trends: trends.title,
   'line-response': lineResponse.title,
-  inspect: A.tabs.inspect,
+  inspect: inspection.title,
   model: operatingModel.title,
   'model/field': field.title,
   'model/package': modelPackage.title,

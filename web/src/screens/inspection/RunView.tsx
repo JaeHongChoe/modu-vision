@@ -11,6 +11,9 @@ import { permission } from '../../messages.access';
 import { usePersonName } from '../TeamSession';
 import { DeletedRun, RunLifecycle } from './RunLifecycle';
 import { WatchPanel } from './WatchPanel';
+import { ReadFailure } from '../StorageReadNotice';
+import { useReception } from './useReception';
+import { liveLead, receptionFailed } from '../../messages.inputState';
 import { CopyFolderHold } from './CopyFolderHold';
 import { useReviewEntry, useReviewReturn } from './useReviewEntry';
 import { entryReady, useStartWait } from './useStartWait';
@@ -62,6 +65,7 @@ import { Fold } from '../../components/Fold';
 import { limited as L2 } from '../../messages.access';
 import { WarningBox } from '../../components/Warning';
 import {
+  asksReview,
   isPending,
   heldPassCount,
   openReviewCount,
@@ -69,6 +73,7 @@ import {
   policyLines,
   policyThreshold,
   runHeadline,
+  runTitle,
   runReviewLead,
   unsupportedPhoto,
   reviewListLabel,
@@ -200,6 +205,9 @@ function Run({
     reviewing: review !== null,
   });
   const headline = runHeadline(run);
+  const input = useReception(project.id, [run]);
+  const reception = input.of(run.id);
+  const interval = input.interval(run.id);
   const emptyFolder = !run.watch && !!run.folder && !run.total;
   const receiving = active && emptyFolder && run.state !== 'stopping';
   const waits = active ? run.waitsForFile : null;
@@ -275,7 +283,7 @@ function Run({
         : shownRows;
     return (
       <section className="screen inspection">
-        <h1 className="sr">{M.runTitle[waiting ? 'waiting' : headline]}</h1>
+        <h1 className="sr">{runTitle(run, reception)}</h1>
         <ReviewMode
           project={project}
           run={run}
@@ -304,7 +312,7 @@ function Run({
         <PageHead
           back={{ onClick: onBack, label: M.backToRuns }}
           above={`${M.eyebrow(project.name)} · ${formatRunName(run.createdAt, run.id)} · ${RS.runIdTitle(formatShortId(run.id))}`}
-          title={same ? RN.allSame[same] : M.runTitle[waiting ? 'waiting' : headline]}
+          title={same ? RN.allSame[same] : runTitle(run, reception)}
         >
           <p className="small muted">{runSource(run)}</p>
           <AppliedRegion
@@ -338,7 +346,13 @@ function Run({
             </p>
           ) : (
             <p className={watchedHere || run.watch ? 'lead run-lead-kept' : 'lead'} role="status">
-              {run.mode === 'sorting' && headline === 'watching' ? O.sorting.watching : lead}
+              {headline === 'watching' && reception !== 'receiving'
+                ? reception === 'silent' && interval !== null
+                  ? overview.alerts.watchStopped(interval)
+                  : liveLead
+                : run.mode === 'sorting' && headline === 'watching'
+                  ? O.sorting.watching
+                  : lead}
             </p>
           )}
           {run.trial && (
@@ -472,7 +486,17 @@ function Run({
             (manage ? (
               <WatchPanel projectId={project.id} run={run} />
             ) : (
-              <p className="small muted">{permission.manage}</p>
+              <>
+                {input.error && (
+                  <ReadFailure
+                    error={input.error}
+                    message={receptionFailed}
+                    onRetry={input.retry}
+                    projectId={project.id}
+                  />
+                )}
+                <p className="small muted">{permission.manage}</p>
+              </>
             ))}
           {/* 처리 속도·남은 시간은 서버가 잰다 (backend/api/v2/progress_estimate.py) */}
           {run.watch && headline === 'watching' && run.pace && !waiting && (
@@ -748,7 +772,7 @@ function Summary({ run, unprocessed }: { run: InspectionRun; unprocessed: number
   return (
     <div className="run-counts" role="group" aria-label={M.summaryAria}>
       {shown.map((t) => (
-        <div key={t.key} className={t.cls}>
+        <div key={t.key} className={t.value > 0 ? t.cls : `${t.cls} zero`}>
           <span>
             {t.shape && <VerdictShape tone={t.shape} />}
             {t.label}
@@ -1128,6 +1152,7 @@ function Row({
 }) {
   const person = usePersonName();
   const pendingRow = isPending(row);
+  const action = asksReview(row) ? L2.rows.open : L2.rows.view;
   const decided = row.decision !== null && !row.needsReview ? row.decision : null;
   const { tone, text: word, machineWord } = rowVerdict(row, sorting);
   return (
@@ -1230,10 +1255,10 @@ function Row({
         <Button
           size="sm"
           className="row-open"
-          aria-label={`${M.rowAria(row.id, row.name, rowVerdictSpoken(row, sorting))} · ${L2.rows.open}`}
+          aria-label={`${M.rowAria(row.id, row.name, rowVerdictSpoken(row, sorting))} · ${action}`}
           onClick={onOpen}
         >
-          {L2.rows.open}
+          {action}
         </Button>
       </td>
     </tr>

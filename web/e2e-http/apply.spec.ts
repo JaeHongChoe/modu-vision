@@ -1212,7 +1212,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   await shot(page, 'inspect-5-stopped');
   await openFolds(page);
   const omitted = (stopped.total - stopped.processed).toLocaleString('ko-KR');
-  await expect(page.locator('.outputs')).toContainText(`미처리 ${omitted}장`);
+  await expect(page.locator('.run-files')).toContainText(`미처리 ${omitted}장`);
   const [partialCsv] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('link', { name: '결과 파일(CSV) 내려받기' }).click(),

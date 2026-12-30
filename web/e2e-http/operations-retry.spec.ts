@@ -111,7 +111,7 @@ test('재전송은 같은 경로·번호의 새 시도와 대조하고 최근 �
   });
   await page.clock.install();
   await page.goto('/p/' + id + '/operate');
-  const hook = page.getByRole('region', { name: '운영 알림 전송 실패' });
+  const hook = page.getByRole('region', { name: '웹훅 통보 전송 실패' });
   const mail = page.getByRole('region', { name: '메일 통보 전송 실패' });
   const zone = process.env.MV_TIMEZONE!;
   for (const box of [hook, mail]) {
@@ -470,7 +470,8 @@ test('빈 프로젝트의 운영 준비는 사진 추가부터 시작하고 사�
   await expect(add).toHaveCount(0);
   await info.getByRole('button', { name: '학습으로', exact: true }).click();
   await expect(page).toHaveURL(path + '/train');
-  await expect(page.getByText('20장', { exact: true }).first()).toBeVisible();
+  // 학습 화면은 사진 수를 종류의 수와 한 줄로 말한다
+  await expect(page.getByText(/^20장 · /).first()).toBeVisible();
 });
 
 test('운영 알림과 관리 정보 조회가 끊기면 내용을 구별해 알리고 화면에서 다시 읽는다', async ({
@@ -487,7 +488,12 @@ test('운영 알림과 관리 정보 조회가 끊기면 내용을 구별해 알
       messages: ['검사 입력 상태와 운영 알림', '자동 불합격 중지 여부', '메일 통보 전송 실패 여부'],
     },
     { path: '/admin', endpoints: ['admin-summary'], messages: ['관리 요약을 읽지 못했습니다'] },
-    { path: '/admin/storage', endpoints: ['backups'], messages: ['불러오지 못했습니다'] },
+    // 백업은 저장 공간 화면에서 따로 연다
+    {
+      path: '/admin/storage#backup-title',
+      endpoints: ['backups'],
+      messages: ['불러오지 못했습니다'],
+    },
     {
       path: '/admin/line-keys',
       endpoints: ['decision-webhook', 'alert-mail'],
@@ -654,10 +660,8 @@ test('운영 모델 목록이 끊겨도 중지와 전송 상태를 독립적으�
   await page.getByRole('link', { name: '운영 추이 보기' }).click();
   await expect(page).toHaveURL(path + '/trends');
   await expect(page.getByRole('heading', { name: '이 기간에 검사 기록이 없습니다' })).toBeVisible();
-  await page.getByRole('link', { name: '자동 합격 기준 보기' }).click();
-  const criterion = page.getByRole('heading', { name: '자동 합격 기준', exact: true });
-  await expect(criterion).toBeFocused();
-  await expect(criterion).toBeInViewport();
+  // 견줄 기록이 없으면 보류 대조 칸이 없다. 그 칸의 연결은 operation-after-changes.spec.ts가 기록이 있는 기간에 연다.
+  await expect(page.getByRole('link', { name: '자동 합격 기준 보기' })).toHaveCount(0);
 });
 
 test(

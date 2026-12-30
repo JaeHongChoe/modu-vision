@@ -9,6 +9,8 @@ import { num } from './domain/num';
 
 const n = (v: number) => v.toLocaleString('ko-KR');
 
+const HELD_ELSEWHERE = '보류한 합격 후보에서 찾은 불량은 운영 추이에서 셉니다.';
+
 export const drift = {
   title: '변화 감지',
   back: '운영 현황',
@@ -16,7 +18,7 @@ export const drift = {
   lead: (since: string | null) =>
     `현재 운영 모델이 판정한 사진만 셉니다${since ? `(${since}부터)` : ''}.`,
   period: '기간',
-  periods: { 7: '최근 7일', 30: '최근 30일' } as Record<number, string>,
+  periods: { 7: '7일', 30: '30일' } as Record<number, string>,
 
   headline: {
     out: (count: number) => `허용 범위를 벗어난 항목이 ${num(count)}개 있습니다`,
@@ -108,10 +110,8 @@ export const drift = {
   unknownWhy: {
     reviewRate: '재검률을 계산할 수 있는 날이 없습니다.',
     passToFailRate: '모델이 합격으로 본 사진을 사람이 다시 확인한 기록이 아직 없습니다.',
-    noPass:
-      '자동으로 합격한 사진이 없습니다. 보류한 합격 후보에서 찾은 불량은 운영 추이에서 셉니다.',
-    someHeld:
-      '자동으로 합격한 사진을 다시 확인한 기록이 없습니다. 보류한 합격 후보에서 찾은 불량은 운영 추이에서 셉니다.',
+    noPass: `자동으로 합격한 사진이 없습니다. ${HELD_ELSEWHERE}`,
+    someHeld: `자동으로 합격한 사진을 다시 확인한 기록이 없습니다. ${HELD_ELSEWHERE}`,
     input: '학습 사진의 기준값이 없거나 사진 특성을 재지 못했습니다.',
   },
   rateSummary: (name: string, days: number, value: string, limit: string) =>
@@ -120,6 +120,8 @@ export const drift = {
     reviewed
       ? `사람이 확인한 ${n(reviewed)}장 중 모델의 합격·불합격 판정을 뒤집은 사진은 ${n(count)}장입니다.`
       : '이 기간에는 합격·불합격 변경을 집계할 수 있는 기록이 없습니다.',
+  /** 보류한 날이 있을 때 뒤집은 장수 옆에 둔다. 운영 추이의 놓쳤을 불량과 다른 수임을 알린다. */
+  heldElsewhere: HELD_ELSEWHERE,
   directions: (pf: number, fp: number) => `(합격 → 불합격 ${n(pf)}장 · 불합격 → 합격 ${n(fp)}장)`,
   overturnedNote: '재검으로 온 사진을 확정한 것은 뒤집은 것으로 세지 않습니다.',
   inputs: '사진 특성',

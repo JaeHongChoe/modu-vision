@@ -32,6 +32,9 @@ export function useReception(
   };
   return {
     of,
+    /** 새 사진이 와야 하는 간격(초). 모르면 null */
+    interval: (runId: string) =>
+      query.data?.watches.find((w) => w.id === runId)?.expectedIntervalSeconds ?? null,
     /** 조회하지 못한 까닭. 화면은 이때 모른다는 문장과 다시 시도를 함께 보인다. */
     error: asked ? query.error : null,
     retry: () => void query.refetch(),
