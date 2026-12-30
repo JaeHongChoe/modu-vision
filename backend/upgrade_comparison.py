@@ -417,7 +417,7 @@ def ask(client, method, project, path, **sent):
     since, seen, failed = time.monotonic(), None, 0
     retries, deadline = 0, None
     busy = ("서버가 바빠 판정 기록을 확인하지 못했습니다. "
-            f"재시도 한도({BUSY_LIMIT}초 이내, {RETRY_AFTER}초 간격으로 최대 {BUSY_RETRIES}회)에 도달했습니다. "
+            f"재시도 한도({BUSY_LIMIT}초 이내, 최대 {BUSY_RETRIES}회)에 도달했습니다. "
             "잠시 후 업그레이드를 다시 시도하십시오.")
     while True:
         started = time.monotonic()
@@ -433,10 +433,14 @@ def ask(client, method, project, path, **sent):
         if code == "record_file_in_use" and reply.status_code == 503:
             if deadline is None:
                 deadline = started + BUSY_LIMIT
-            if retries >= BUSY_RETRIES or time.monotonic() + RETRY_AFTER >= deadline:
+            # Project readiness uses Retry-After in seconds. Never retry earlier than the
+            # release asked for, even when that means there is no time left for another try.
+            delay = reply.headers.get("Retry-After", "")
+            delay = int(delay) if re.fullmatch(r"[0-9]{1,9}", delay) else RETRY_AFTER
+            if retries >= BUSY_RETRIES or time.monotonic() + delay >= deadline:
                 raise RecordsBusy(busy)
             retries += 1
-            time.sleep(RETRY_AFTER)
+            time.sleep(delay)
             continue
         deadline = None  # a records migration has its own, progress-based limit
         if code == "upgrade_check_failed":
@@ -589,7 +593,7 @@ def compare(data, before):
         if active and active["model"] != target["model"]:
             blocks.append(block("model_changed", target))
         counts = dict.fromkeys(("same", "changed", "lost_pass", "new_pass", "not_compared", "both_none"), 0)
-        moved, judged_both = [], 0
+        moved, judged_both, held_candidates = [], 0, 0
         if target["photos"]:
             ask.prepare(target["model"])
             passes = ask.passes(target["project"], target["model"])
@@ -604,6 +608,13 @@ def compare(data, before):
                    if image is not None and hashlib.sha256(image).hexdigest() == photo["sha256"]
                    else dict(kind="none", reason="original_unavailable"))
             what = differs(old, new)
+            # Only an unchanged pass candidate can be set aside. In particular never
+            # hide a new pass, a different label, a low score or a missing answer.
+            if (what == "lost_pass" and old.get("candidate") is True and new.get("candidate") is True
+                    and new.get("verdict") == "REVIEW" and old.get("label") == new.get("label")
+                    and new.get("reason") in ("automatic_pass_not_offered", "pass_candidate_held")):
+                held_candidates += 1
+                what = "same"
             counts[what] += 1
             judged_both += old["kind"] in ("verdict", "label") and new["kind"] in ("verdict", "label")
             if old.get("score") is not None and new.get("score") is not None and what in ("same", "changed"):
@@ -621,7 +632,7 @@ def compare(data, before):
             {key: target[key] for key in ("project", "name", "folder", "task", "model", "basis", "notPassed", "waiting",
                                           "modelSha256", "criterion")},
             photos=len(target["photos"]), judged=judged_both, unchanged=counts["same"], newPass=counts["new_pass"],
-            lostPass=counts["lost_pass"], changed=counts["changed"], notCompared=counts["not_compared"],
+            heldCandidates=held_candidates, lostPass=counts["lost_pass"], changed=counts["changed"], notCompared=counts["not_compared"],
             unread=target.get("unread", []), neitherJudged=counts["both_none"], scoreMoved=len(moved), scoreMovedMost=max(moved, default=0),
             modelFilesChanged=files_digest(folder / "models" / target["model"]) != target["modelSha256"],
             criterionChanged=bool(active) and criterion(active["state"]) != target["criterion"],
@@ -701,6 +712,9 @@ def summary(report):
             continue
         lines.append(f"  새로 합격 {model['newPass']}장 · 합격에서 재검·불합격 {model['lostPass']}장 · 그 밖의 변화 "
                      f"{model['changed']}장 · 같음 {model['unchanged']}장 · 대조하지 못함 {model['notCompared']}장")
+        if model.get("heldCandidates"):
+            lines.append(f"  같은 판정 중 {model['heldCandidates']}장은 모델이 두 버전 모두 합격 후보로 판정했지만 "
+                         "이번 버전에서는 사람이 확인합니다.")
         if model["scoreMoved"]:
             lines.append(f"  판정이 같은 사진 가운데 점수가 움직인 사진 {model['scoreMoved']}장 · 가장 큰 차이 {model['scoreMovedMost']:.4f}")
         if model["neitherJudged"]:
@@ -714,8 +728,7 @@ def summary(report):
     if report.get("deviceBefore") != report.get("deviceAfter") and report.get("deviceAfter"):
         lines.append(f"확인 필요 · 판정 장치가 {report['deviceBefore']}에서 {report['deviceAfter']}(으)로 바뀌었습니다.")
     if any(model["photos"] for model in report["models"]):
-        lines.append("모델의 답만 대조했습니다. 자동 합격 보류와 사람의 판정은 넣지 않았으므로 두 번째 사람의 확인을 기다리는 합격도 "
-                     "합격의 근거로 쓰지 않았습니다.")
+        lines.append("사람의 판정은 대조하지 않았습니다. 두 번째 사람의 확인을 기다리는 합격도 합격의 근거로 쓰지 않았습니다.")
         lines.append("사진 수에 적은 당시 판정은 기록할 때의 판정이며, 지금의 판정 보류나 두 번째 확인을 기다리는지는 반영하지 "
                      "않습니다.")
     for kind, text in KINDS.items():

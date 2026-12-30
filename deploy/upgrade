@@ -600,3 +600,14 @@ fi
 # Only the service manager knows when the backup runs now. Asked at every upgrade of an installation with a service.
 if [[ -f $stage/site-zone ]]; then bash "$stage/site-zone" --backup "$zone" || true; fi
 if [[ -n $alert_notice ]]; then echo "$alert_notice"; fi
+# The upgrade keeps the registered service. Ask the manager about this checkout's
+# active unit only. Neither log the environment nor read settings from its files.
+if systemctl --user show -p ActiveState -p WorkingDirectory -p Environment -- "${MV_TEAM_UNIT:-modu-team.service}" 2>/dev/null |
+    awk -v root="$checkout" '
+        /^ActiveState=active$/ { active=1 }
+        /^WorkingDirectory=/ { here=(substr($0,18)==root) }
+        /^Environment=/ { sub(/^Environment=/,""); if (/(^|[[:space:]])"?MODU_SERVICE_WRITE_RESTRICTION=/) noted=1 }
+        END { exit !(active && here && !noted) }
+    '; then
+    printf '현재 서비스에 쓰기 제한 확인 기록이 없습니다. 출력 폴더 설정을 확인하고 서비스를 중지한 뒤 처음 등록할 때와 같은 인수로 MV_DATA=%q %q 명령을 다시 실행하여 서비스를 등록하고 시작하십시오.\n' "$data" "$checkout/deploy/install-service"
+fi
