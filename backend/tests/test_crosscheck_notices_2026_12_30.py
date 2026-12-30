@@ -1,0 +1,587 @@
+"""Independent reading of the repairs of 2026-12-30: one notice at a time (R661), the renewal of a session (R664) and the
+order in which an input is confirmed (R672, R688). Report: docs/rebuild/crosscheck-notices-2026-12-30.md."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+import time
+from collections import Counter
+from contextlib import closing
+from types import SimpleNamespace
+
+import pytest
+
+from backend.api.v2 import carried, classification_gate, decision_records, drift_gate, drift_watch, inspection, pass_stops, photo_history, project_removal, store
+from backend.api.v2.errors import ApiV2Error
+from backend.engine.getitune_runtime import Classifier
+from backend.tests import (
+    drift_seed, test_assistant_reads_change_nothing_2026_12_22 as reads,
+    test_crosscheck_held_2026_12_28 as reader, test_crosscheck_merge_proof_2026_12_29 as proof, test_edge_labels_2026_12_27 as edges,
+    test_unreadable_action_2026_12_25 as unread,
+)
+from backend.tests import test_one_verdict_at_every_exit as exits
+from backend.tests.assistant_every_tool import BASE, call_every
+from backend.tests.test_api_v2 import create
+from backend.tests.test_crosscheck_verdict import decide, goodbad, stored_evaluation_pass  # noqa: F401  (autouse fixture)
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
+from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import MODEL, OLD, site  # noqa: F401  (fixture)
+from backend.tests.test_edge_labels_2026_12_27 import confirmed_line  # noqa: F401  (fixture)
+from backend.tests.test_line_prerequisites_2026_12_22 import infer, line_key
+from backend.tests.test_restored_passes_2026_12_24 import (  # noqa: F401  (fixtures)
+    backed_up, case as restorable, drain, passed_by_a_person, restored,
+)
+from backend.tests.test_secondcheck_undo_2026_12_24 import UNMATCHED, Unread, set_action
+from backend.tests.test_team_assistant import session  # noqa: F401  (fixture)
+from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+from backend.tests.test_unreadable_action_2026_12_25 import another_process, first_read, started_again
+from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver, percent
+
+try:  # not every copy of the tree holds this file; where it is absent its one case below is skipped
+    from backend.tests import test_crosscheck_assistant_merge_2026_12_29 as merged
+except ImportError:
+    merged = None
+
+PASS, REVIEW = exits.PASS, exits.REVIEW
+
+
+class Finding(Exception):
+    """What the product did instead. Nothing else may make a case an expected failure."""
+
+
+def told(case):
+    return [n for n in case.receiver.sent if n.get("decisionId") == case.id]
+
+
+# ------------------------------------------------------------------ A. one notice at a time
+
+def test_a_mark_without_work_does_not_keep_the_recheck(reviewers, monkeypatch):  # noqa: F811
+    """The thread that compares could not start when a page named the photo. A later start, for another project, succeeds."""
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+    assert carried.idle(30)
+
+    class NoThread:
+        def __init__(self, **facts):
+            pass
+
+        def is_alive(self):
+            return False
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(carried, "_worker", None)
+        patch.setattr(carried, "threading", SimpleNamespace(**{**vars(threading), "Thread": NoThread}))
+        with inspection.connection(case.root) as db:
+            assert photo_history.unreadable(db, [1]) == {1}
+    _, _, other = goodbad(case.api.app.state.core, case.api, "다른 프로젝트")
+    carried._later(other, False)
+    assert carried.idle(30)
+    exits.notice(case)
+    for _ in range(5):
+        assert carried.idle(30)
+        case.receiver.deliver(due=True)
+    waited = [n["verdict"] for n in told(case)]
+    # The control: only the mark was in the way.
+    carried._later(case.project, False)
+    assert carried.idle(30)
+    case.receiver.deliver(due=True)
+    if [n["verdict"] for n in told(case)][-1:] != [REVIEW]:
+        pytest.fail("something else than the mark was in the way")
+    if waited != [REVIEW]:
+        raise Finding(waited)
+
+
+@pytest.mark.parametrize("release", ["shipped", "opened_release"])
+@pytest.mark.parametrize("compared", ["not yet", "not yet, notice not deferred", "failed"])
+def test_an_inspection_deleted_before_its_comparison_tells_no_pass(reviewers, monkeypatch, compared, release, request):  # noqa: F811
+    """``not deferred``: the notice leaves as it did before the repair of R661. ``failed``: the re-check was told before."""
+    if release == "opened_release":
+        request.getfixturevalue(release)
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+    case.api.post(case.run + "/archive").raise_for_status()
+    if compared == "failed":
+        def fails(*given):
+            raise ValueError("cannot write this inspection")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(carried, "_as_it_reads", fails)
+            exits.notice(case)
+            if not carried.idle(30):
+                pytest.fail("the comparison did not end")
+        case.receiver.deliver(due=True)
+        if [n["verdict"] for n in told(case)] != [REVIEW]:
+            pytest.fail("the re-check was not told first")
+        case.api.delete(case.run).raise_for_status()
+    else:
+        if compared != "not yet":
+            monkeypatch.setattr(carried, "comparing_action", lambda *given: False)
+        with first_read(monkeypatch):   # the comparison waits for the lock that the deletion holds
+            exits.notice(case)
+            case.api.delete(case.run).raise_for_status()
+    for _ in range(3):
+        case.receiver.deliver(due=True)
+    said = [(n["verdict"], n["noticeRevision"]) for n in told(case)]
+    if PASS in [verdict for verdict, _ in said]:
+        raise Finding(compared, said)
+    assert [(n["verdict"], n["reasons"]) for n in told(case)] == [(REVIEW, ["changed_evidence", UNMATCHED])]
+    assert not case.receiver.queued()
+    assert exits.day_count(case) == REVIEW
+    rows = case.api.get(case.base + "/decisions").raise_for_status().json()["items"]
+    assert [row["verdict"] for row in rows if row["decisionId"] == case.id] == [REVIEW]
+    assert not case.api.get(case.base + "/review").raise_for_status().json()["items"]
+
+
+def test_a_file_in_use_does_not_keep_the_recheck(reviewers, monkeypatch):  # noqa: F811
+    """The loops of the service run as shipped while somebody else writes in the file of the inspection for a minute."""
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+    assert carried.idle(30)
+    core = case.api.app.state.core
+    with closing(sqlite3.connect(case.root / "run.sqlite", isolation_level=None)) as holder:
+        holder.execute("begin immediate")
+        decision_records.announce(case.receiver.directory, case.id)
+        begun = time.monotonic()
+        carried.follow_up(core)
+        decision_records.dispatch(core)
+        try:
+            while not told(case) and time.monotonic() - begun < 60:
+                time.sleep(.1)
+            took = time.monotonic() - begun
+        finally:
+            holder.execute("rollback")
+            core.state.inspection_shutdown.set()
+            for thread in core.state.inspection_threads:
+                thread.join(30)
+    print("SECONDS UNTIL THE RECHECK", round(took, 1), [n["verdict"] for n in told(case)])
+    assert [n["verdict"] for n in told(case)][:1] == [REVIEW] and took < 60
+
+
+@pytest.mark.parametrize("release", ["shipped", "opened"])
+def test_after_a_failed_comparison_the_next_word_has_a_higher_number(reviewers, monkeypatch, request, release):  # noqa: F811
+    if release == "opened":
+        request.getfixturevalue("opened_release")
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+
+    def fails(*given):
+        raise ValueError("cannot write this inspection")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(carried, "_as_it_reads", fails)
+        exits.notice(case)
+        assert carried.idle(30)
+        case.receiver.deliver(due=True)
+    another_process(case)
+    assert started_again(case)
+    for _ in range(3):
+        case.receiver.deliver(due=True)
+    said = told(case)
+    assert {n["verdict"] for n in said} == {REVIEW} and not case.receiver.queued()
+    numbers = [n["noticeRevision"] for n in said]
+    assert numbers == sorted(set(numbers)) and said[-1]["reasons"] == ["changed_evidence", UNMATCHED], said
+
+
+def test_a_stop_of_the_server_while_the_notice_waits_loses_nothing(reviewers, monkeypatch):  # noqa: F811
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+    assert carried.idle(30)
+    with carried._work, monkeypatch.context() as patch:
+        def named(key, run, pids):   # the server stops before the background gets to it
+            carried._named.setdefault(key, {}).setdefault(run, set()).update(pids)
+        # A real pending comparison has a task as well as a name. A bare name is the separate W2 case.
+        patch.setattr(carried, "_tasks", carried.deque([(case.project, False)]))
+        patch.setattr(carried, "_name", named)
+        patch.setattr(carried, "_worker", threading.current_thread())
+        exits.notice(case)
+        assert not told(case) and case.receiver.queued() and (case.root / carried.OWED).exists()
+    another_process(case)
+    assert started_again(case)
+    for _ in range(3):
+        case.receiver.deliver(due=True)
+    assert [(n["verdict"], n["reasons"]) for n in told(case)] == [(REVIEW, ["changed_evidence", UNMATCHED])]
+    assert not case.receiver.queued()
+
+
+# ------------------------------------------------------------------ B. the renewal of a session
+
+def _row(accounts):
+    with accounts._db() as db:
+        return tuple(db.execute("select last_seen,expires,absolute_expires from sessions order by rowid desc limit 1").fetchone())
+
+
+def test_no_run_renews_a_session_past_its_absolute_limit(session, monkeypatch):  # noqa: F811
+    app, client = session
+    accounts, pid = app.state.accounts, create(client, "조회")
+    _, _, limit = _row(accounts)
+    with accounts._db() as db:   # a person who worked all day
+        db.execute("update sessions set expires=absolute_expires")
+    clock = [limit - 10]
+    monkeypatch.setattr(accounts, "now", lambda: clock[0])
+    call_every(session, pid, [])
+    assert _row(accounts) == (limit - 10, limit, limit)
+    clock[0] = limit + 1
+    assert client.post(BASE + "/runs", json=dict(message="조회", project=pid, handles=[])).status_code == 401
+    assert _row(accounts) == (limit - 10, limit, limit)
+
+
+@pytest.mark.parametrize("back,status", [(200, 405), (400, 401)])
+def test_a_clock_set_back_renews_nothing(session, monkeypatch, back, status):  # noqa: F811
+    app, client = session
+    accounts = app.state.accounts
+    before = _row(accounts)
+    monkeypatch.setattr(accounts, "now", lambda: before[0] - back)
+    assert client.patch("/api/session/none", json={}).status_code == status   # 405: signed in, and no such route
+    assert _row(accounts) == before
+
+
+def test_a_disabled_member_starts_and_renews_nothing(session):  # noqa: F811
+    app, client = session
+    accounts = app.state.accounts
+    client.headers.update(login(client, "member"))
+    member = next(user for user in accounts.users() if user["username"] == "member")
+    admin = next(user for user in accounts.users() if user["username"] == "admin")
+    accounts.set_disabled(member["id"], True, admin["id"])
+    assert client.post(BASE + "/runs", json=dict(message="조회", handles=[])).status_code == 401
+
+
+# ------------------------------------------------------------------ C. the order in which an input is confirmed
+
+@pytest.fixture
+def unconfirmed(site, monkeypatch, opened_release, line_passes, real_watch):  # noqa: F811
+    """The line of the shared fixture ``confirmed_line`` under the shipped watch, with its loop: nobody confirmed a window."""
+    place = site(OLD)
+    place.train()
+    with store.transaction(place.project) as state:
+        state[drift_watch.REFERENCE] = drift_seed.baseline(MODEL)
+    monkeypatch.setattr(Classifier, "predict", lambda *_: (OLD, .99))
+    return SimpleNamespace(place=place, key=line_key(place.api, place.base, "검사"), receiver=Receiver(monkeypatch, place.project))
+
+
+def ask(it, request):
+    return infer(it.place.api, it.place.base, it.key, it.place.picture(), request=request).raise_for_status().json()
+
+
+def test_the_first_photos_of_a_line_pass_nowhere_before_a_window(unconfirmed):
+    answers = [ask(unconfirmed, f"r{i}") for i in range(3)]
+    print("FIRST PHOTOS", answers[0]["reasons"], answers[0]["reasonDetails"])
+    assert {a["verdict"] for a in answers} == {REVIEW}
+    unconfirmed.receiver.deliver(due=True)
+    assert PASS not in [n.get("verdict") for n in unconfirmed.receiver.sent]
+
+
+def test_a_confirmation_lost_while_a_photo_is_scored_holds_it(unconfirmed, monkeypatch):
+    place, stream = unconfirmed.place, drift_watch.LINE + unconfirmed.key["id"]
+    monkeypatch.setattr(drift_watch, "tick", lambda *args, **kwargs: None)
+    drift_seed.confirm_inputs(store.metadata(place.project)[0], MODEL, stream)
+    assert ask(unconfirmed, "open")["verdict"] == PASS
+
+    def lost(*_):
+        with closing(sqlite3.connect(store.v2_dir(place.project) / drift_gate.FILE)) as db, db:
+            db.execute("update look set failed=1")
+        return OLD, .99
+
+    monkeypatch.setattr(Classifier, "predict", lost)
+    answer = ask(unconfirmed, "closed")
+    assert (answer["verdict"], answer["reasons"]) == (REVIEW, [drift_watch.FAILED])
+
+
+# ------------------------------------------------------------------ C and E. do the changed cases still fail on the fault?
+
+@pytest.mark.parametrize("ask_again", [
+    lambda given, patch, folders: reader.test_f4_unlearned_defect_label_does_not_hold_line_resend_or_pass_copies(given, patch, folders),
+    lambda given, patch, folders: edges.test_unlearned_label_holds_pass(given, patch),
+    pytest.param(lambda given, patch, folders: merged.test_last_new_defect_photo(given, "patch_photo"),
+                 marks=pytest.mark.skipif(merged is None, reason="the file of that case is not in this copy of the tree")),
+    lambda given, patch, folders: proof.test_a_key_that_was_refused_stays_refused_after_the_label_is_gone(given),
+], ids=["F4", "edge labels", "last photo", "refused key"])
+def test_a_changed_case_fails_when_a_new_defect_label_holds_nothing(confirmed_line, monkeypatch, tmp_path_factory, ask_again):  # noqa: F811
+    """The fault these cases were written for, put back: a label the model never learned stops no pass."""
+    monkeypatch.setattr(classification_gate, "unlearned_defect", lambda *args, **more: False)
+    with pytest.raises(AssertionError) as failed:
+        ask_again(confirmed_line, monkeypatch, tmp_path_factory)
+    print("FAILS WITH", str(failed.value)[:300])
+
+
+@pytest.mark.parametrize("case,always", [("test_delivery_first_tells_the_whole_recheck_once", False),
+                                         ("test_the_original_notice_survives_a_failed_comparison", True)])
+def test_the_new_cases_of_the_notice_fail_without_their_rule(reviewers, monkeypatch, case, always):  # noqa: F811
+    monkeypatch.setattr(carried, "comparing_action", lambda *given: always)
+    with pytest.raises(AssertionError):
+        getattr(unread, case)(reviewers, monkeypatch)
+
+
+def test_the_new_case_of_the_session_fails_without_a_renewal(session, monkeypatch):  # noqa: F811
+    accounts = session[0].state.accounts
+    clock = [accounts.now()]
+    monkeypatch.setattr(accounts, "now", lambda: clock[0])
+    monkeypatch.setattr(accounts, "touch", lambda *args, **more: None)
+    with pytest.raises(AssertionError):
+        reads.test_starting_a_read_renews_only_the_session_after_a_minute(clock, session)
+
+
+# ------------------------------------------------------------------ D. second reading: deletion, refusal, the five seconds
+
+def damaged(case):
+    set_action(case.project, case.run, 1, 1, "{")
+
+
+def later_notices(case):
+    """Everything that is still to come, with the comparison at rest between the rounds."""
+    for _ in range(4):
+        assert carried.idle(30)
+        case.receiver.deliver(due=True)
+    return [(n["verdict"], n["noticeRevision"]) for n in told(case)]
+
+
+@pytest.mark.parametrize("looked", [
+    pytest.param("no page", marks=pytest.mark.xfail(raises=Finding, strict=True, reason="W3")), "the page of the deletion"])
+@pytest.mark.parametrize("before", ["queued", "received"])
+def test_an_inspection_deleted_before_anybody_met_the_photo_leaves_no_pass(reviewers, monkeypatch, before, looked):  # noqa: F811
+    """No exit read the photo, so no name waits for the comparison. The deletion is the last chance to read its history."""
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    if before == "received" and exits.notice(case) != PASS:
+        pytest.fail("the pass was not told first")
+    assert carried.idle(30)
+    damaged(case)
+    case.api.post(case.run + "/archive").raise_for_status()
+    params = {}
+    if looked != "no page":
+        params = dict(expectedReviewCount=case.api.get(case.run).raise_for_status().json()["reviewCount"])
+    answer = case.api.delete(case.run, params=params)
+    print("DELETED", before, looked, params, answer.status_code)
+    answer.raise_for_status()
+    said = later_notices(case)
+    rows = case.api.get(case.base + "/decisions").raise_for_status().json()["items"]
+    ledger = [row["verdict"] for row in rows if row["decisionId"] == case.id]
+    counted = exits.day_count(case)
+    print("LEFT", said, ledger, counted)
+    if said[-1:] and said[-1][0] == PASS or ledger != [REVIEW] or counted != REVIEW:
+        raise Finding(before, looked, said, ledger, counted)
+    assert [verdict for verdict, _ in said][-1:] == [REVIEW]
+
+
+@pytest.mark.parametrize("limit", [100, 0])
+@pytest.mark.parametrize("stop", [False, True])
+def test_a_refused_project_deletion_leaves_one_last_word(reviewers, monkeypatch, limit, stop):  # noqa: F811
+    """``limit`` 0: the way of an inspection with more than a hundred such photos. Refused, compared later, told once."""
+    monkeypatch.setattr(carried, "REMOVAL_COMPARE_LIMIT", limit)
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    assert exits.notice(case) == PASS
+    damaged(case)
+    with first_read(monkeypatch):
+        with inspection.connection(case.root) as db:
+            assert photo_history.unreadable(db, [1]) == {1}
+        case.receiver.status = 503
+        assert case.api.delete(case.base).status_code == 409
+        case.receiver.status = 204
+    if stop:
+        another_process(case)
+        started_again(case)
+    said = later_notices(case)
+    words = {(n["verdict"], tuple(n["reasons"])) for n in told(case)[1:]}
+    print("REFUSED THEN TOLD", limit, stop, said, words)
+    assert words == {(REVIEW, ("changed_evidence", UNMATCHED))} and not case.receiver.queued()
+    assert exits.day_count(case) == REVIEW
+    case.api.delete(case.base).raise_for_status()
+
+
+@pytest.mark.parametrize("limit", [100, 0])
+def test_an_inspection_deleted_after_a_restart_is_settled(reviewers, monkeypatch, limit):  # noqa: F811
+    """Only the file beside the inspection still names the photo."""
+    monkeypatch.setattr(carried, "REMOVAL_COMPARE_LIMIT", limit)
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    assert exits.notice(case) == PASS
+    damaged(case)
+    case.api.post(case.run + "/archive").raise_for_status()
+
+    def fails(*given):
+        raise ValueError("cannot write this inspection")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(carried, "_as_it_reads", fails)
+        with inspection.connection(case.root) as db:
+            photo_history.unreadable(db, [1])
+        assert carried.idle(30)
+    another_process(case)
+    assert (case.root / carried.OWED).exists() and not carried._found
+    case.api.delete(case.run).raise_for_status()
+    said = later_notices(case)
+    assert [verdict for verdict, _ in said] == [PASS, REVIEW] and said[1][1] > said[0][1]
+    assert exits.day_count(case) == REVIEW and not case.receiver.queued()
+
+
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W4")
+def test_a_project_with_a_photo_nobody_met_is_deleted_at_the_first_approval(reviewers, monkeypatch):  # noqa: F811
+    """The receiver answers. Only the comparison has not come yet."""
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    assert exits.notice(case) == PASS
+    assert carried.idle(30)
+    damaged(case)
+    first = case.api.delete(case.base)
+    print("FIRST", first.status_code, first.text[:400], [n["verdict"] for n in told(case)])
+    if first.status_code == 409:
+        assert carried.idle(30)
+        second = case.api.delete(case.base)
+        print("SECOND", second.status_code, [n["verdict"] for n in told(case)])
+        assert second.status_code == 200 and [n["verdict"] for n in told(case)][-1] == REVIEW
+        raise Finding(first.json()["message"])
+    first.raise_for_status()
+    assert [n["verdict"] for n in told(case)] == [PASS, REVIEW]
+
+
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W5")
+def test_the_number_of_undelivered_corrections_stays_with_the_deletion(reviewers, monkeypatch):  # noqa: F811
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    assert exits.notice(case) == PASS
+    case.receiver.status = 503
+    decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    refused = case.api.delete(case.base)
+    assert (refused.status_code, refused.json()["code"], refused.json()["details"]) == (409, "corrections_pending", dict(count=1))
+    case.api.put(case.base + "/decision-webhook", json=dict(url=None)).raise_for_status()
+    answer = case.api.delete(case.base).raise_for_status().json()
+    assert answer["removed"]["undeliveredCorrections"] == 1
+    root = store.v2_dir(case.project).parent.parent
+    line = json.loads((root / project_removal.RECORD).read_text(encoding="utf-8").splitlines()[-1])
+    print("RECORD", sorted(line))
+    if "undeliveredCorrections" not in line:
+        raise Finding(sorted(line))
+
+
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W6")
+def test_the_sentence_of_the_five_seconds_names_the_comparison(reviewers, monkeypatch):  # noqa: F811
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+    with first_read(monkeypatch):
+        assert exits.notice(case) is None
+        held = case.api.get(case.base + "/operations-status").raise_for_status().json().get("heldNotices")
+    print("HELD", held)
+    assert held is None or held["count"] == 1
+    if held and held["message"] == decision_records.NOTICES_HELD:
+        raise Finding(held)
+
+
+def test_only_who_may_delete_the_project_learns_of_its_corrections(team, reviewers, monkeypatch):  # noqa: F811
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    assert exits.notice(case) == PASS
+    case.receiver.status = 503
+    decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    app, sent = team[0], len(case.receiver.sent)
+    user = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
+    for role in ("labeller", "inspector", "viewer"):
+        case.api.put(case.base + "/access/assignment", json=dict(userId=user, role=role)).raise_for_status()
+        refused = case.other.delete(case.base)
+        print("RIGHTS", role, refused.status_code, refused.text[:200])
+        assert refused.status_code == 403 and "corrections" not in refused.text and "정정" not in refused.text
+        off = case.other.put(case.base + "/decision-webhook", json=dict(url=None))
+        assert off.status_code == 403
+    assert len(case.receiver.sent) == sent   # nor does the attempt send anything
+    case.api.put(case.base + "/access/assignment", json=dict(userId=user, role="manager")).raise_for_status()
+    assert case.other.delete(case.base).json()["code"] == "corrections_pending"
+    # Who is refused can open the way out alone.
+    case.other.put(case.base + "/decision-webhook", json=dict(url=None)).raise_for_status()
+    case.other.delete(case.base).raise_for_status()
+
+
+def test_a_pass_queued_as_a_recheck_is_a_pass_the_receiver_got(reviewers, monkeypatch):  # noqa: F811
+    """The text of a notice is written when it leaves. A deletion must know every pass that left."""
+    case = exits.Case(reviewers, monkeypatch)
+    percent(case.api, case.base, 100)
+    case.by_person()
+    with decision_records.connection(case.receiver.directory) as db:
+        queued = [json.loads(body)["verdict"] for body, in db.execute("select body from mes.outbox")]
+    percent(case.api, case.base, 0)
+    later_notices(case)
+    verdicts = [n["verdict"] for n in told(case)]
+    with decision_records.connection(case.receiver.directory) as db:
+        due = db.execute("select count(*) from mes.notice_pass_due where id=?", (case.id,)).fetchone()[0]
+    print("QUEUED AS", queued, "TOLD", verdicts, "RECEIPT", due)
+    if verdicts[-1] != PASS:
+        pytest.fail("no pass left")
+    if not due:
+        raise Finding(queued, verdicts)
+
+
+def test_a_backup_from_before_the_deletion_tells_no_pass(restorable):
+    """The only way to take a deletion back. The receiver has the re-check of the deletion."""
+    case = restorable
+    passed_by_a_person(case)
+    drain(case)
+    assert [n["verdict"] for n in told(case)] == [PASS]
+    damaged(case)
+    backed_up(case)
+    with first_read(case.monkeypatch):
+        with inspection.connection(case.root) as db:
+            photo_history.unreadable(db, [1])
+        case.api.post(case.run + "/archive").raise_for_status()
+        case.api.delete(case.run).raise_for_status()
+    later_notices(case)
+    assert told(case)[-1]["verdict"] == REVIEW
+    last, before = told(case)[-1]["noticeRevision"], restored(case)
+    said = [(n["verdict"], n["noticeRevision"]) for n in case.receiver.sent[before:] if n.get("decisionId") == case.id]
+    assert carried.idle(30)
+    count = exits.day_count(case)
+    rows = case.api.get(case.base + "/decisions").raise_for_status().json()["items"]
+    ledger = [row["verdict"] for row in rows if row["decisionId"] == case.id]
+    print("RESTORED", last, said, count, ledger)
+    assert PASS not in [verdict for verdict, _ in said] and count == REVIEW
+    assert ledger == [REVIEW]
+
+
+@pytest.mark.parametrize("count", [1, 2000])
+def test_how_long_a_project_deletion_asks_about_told_passes(reviewers, monkeypatch, count):  # noqa: F811
+    """A measurement: every pass that was ever told is asked about, under the project's lock."""
+    percent(reviewers[0], reviewers[2], 0)   # no copy of the photo is chosen for a second person
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    assert exits.notice(case) == PASS
+    with inspection.connection(case.root) as db:
+        for table in ("photos", "evidence", "decisions", "decision_actions"):
+            key, *rest = [r[1] for r in db.execute(f"pragma table_info({table})")]
+            db.executemany(f"insert into {table} select ?,{','.join(rest)} from {table} where {key}=1",
+                           ((n,) for n in range(2, count + 1)))
+    with decision_records.connection(case.receiver.directory) as db:
+        item = json.loads(db.execute("select body from mes.decisions where id=?", (case.id,)).fetchone()[0])
+        for n in range(2, count + 1):
+            key = f"{case.root.name}-{n}"
+            db.execute("insert into mes.decisions values(?,?,?)", (key, item["time"], json.dumps(dict(item, decisionId=key, rowId=n))))
+            db.execute("insert or ignore into mes.notice_pass_due values(?)", (key,))
+    exits.followed(case)
+    state = store.metadata(case.project)[0]
+    with decision_records.connection(case.receiver.directory) as db:
+        stops = pass_stops.Stops(case.project, state, db)
+        with stops.originals():
+            why = Counter(stops.reason(json.loads(body)) for body, in db.execute("select body from mes.decisions"))
+    left = 0
+    with store.project_lock(case.project):
+        begun = time.monotonic()
+        try:
+            decision_records.settle_removal(case.project, {})
+        except ApiV2Error as refused:   # copies of one photo do not all stay passes: the first second sends what it can
+            assert refused.code == "corrections_pending"
+            left = refused.details["count"]
+        took = time.monotonic() - begun
+    print("ASKED", count, round(took, 2), "s, load", os.getloadavg(), dict(why), "left", left)
+    assert left <= count - why[None]
+
+
+@pytest.mark.parametrize("repair", ["W1", "W2"])
+def test_the_cases_of_w1_and_w2_fail_without_their_repair(reviewers, monkeypatch, request, repair):  # noqa: F811
+    if repair == "W1":
+        monkeypatch.setattr(carried, "settle_before_removal", lambda *given: set())
+        with pytest.raises(Finding) as failed:
+            test_an_inspection_deleted_before_its_comparison_tells_no_pass(reviewers, monkeypatch, "not yet", "shipped", request)
+    else:   # as it was before: a name was enough, and the wait had no end
+        def named(project, run, pid):
+            key = carried._key(project)
+            with carried._work:
+                return bool(carried._worker and carried._worker.is_alive()
+                            and (pid in carried._named.get(key, {}).get(run, ()) or pid in carried._comparing_named.get((key, run), ())))
+
+        def waits(directory, oid, notice, until):
+            with decision_records.connection(directory) as db:
+                db.execute("update mes.outbox set due=? where id=?", (time.time() + decision_records.NOTICE_HOLD_SECONDS, oid))
+            return True
+
+        monkeypatch.setattr(carried, "comparing_action", named)
+        monkeypatch.setattr(decision_records, "_waiting_action", waits)
+        with pytest.raises(Finding) as failed:
+            test_a_mark_without_work_does_not_keep_the_recheck(reviewers, monkeypatch)
+    print("WITHOUT", repair, failed.value.args)
