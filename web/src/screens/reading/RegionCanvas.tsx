@@ -136,8 +136,14 @@ export function RegionCanvas({
       );
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
+      const boxes = Array.from(
+        stage.current?.querySelectorAll<HTMLElement>('.region-box[role="button"]') ?? [],
+      );
+      const index = boxes.indexOf(e.currentTarget as HTMLElement);
+      const next = boxes[index + 1] ?? boxes[index - 1];
+      if (!next) onSelect(null);
+      (next ?? stage.current)?.focus();
       onChange(regions.filter((x) => x.id !== r.id));
-      onSelect(null);
     } else if (e.key === 'Escape') onSelect(null);
   };
 
@@ -147,6 +153,7 @@ export function RegionCanvas({
       style={{ aspectRatio: `${width} / ${height}` }}
       ref={stage}
       role="application"
+      tabIndex={-1}
       aria-label={M.data.stageLabel}
       aria-roledescription="영역 편집 영역"
       onPointerDown={(e) => {
