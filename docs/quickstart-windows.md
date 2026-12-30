@@ -3,7 +3,7 @@
 Python 3.13, Node.js 24, Git이 설치된 Windows x64 PC에서 PowerShell을 엽니다.
 이 안내는 개발 실행용입니다. 서명된 설치본과 실제 Windows 11 장비의 설치·SCM·장치 검증은 별도입니다.
 
-이 안내는 저장소에 남아 있는 이전 데스크톱 앱(Electron)의 소스 실행용입니다. 현재 제품인 팀 서버는 Linux에 설치하며 Windows에는 서버 설치 경로가 없습니다. 팀 서버의 설치와 한계는 [README](../README.md)와 [팀 서버 설치 및 운영](deploy.md)을 따르십시오. 카메라 수집기와 PLC 게이트웨이도 Windows 라인 PC는 아직 지원하지 않습니다.
+이 안내는 저장소에 남아 있는 이전 데스크톱 앱(Electron)의 소스 실행용입니다. 현재 제품인 팀 서버는 Linux에 설치하며 Windows에는 서버 설치 경로가 없습니다. 팀 서버의 설치와 한계는 [README](../README.md)와 [팀 서버 설치 및 운영](deploy.md)을 따르십시오. 카메라 수집기와 PLC 게이트웨이의 Windows 라인 PC 설치는 이 안내가 아니라 [라인 연결](manual/line-connection.md#2-설치)을 따르십시오.
 
 ## 설치와 앱 실행
 

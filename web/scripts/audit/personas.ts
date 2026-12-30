@@ -98,7 +98,10 @@ async function quality(page: Page) {
 async function worker(page: Page) {
   await page.goto(`${WEB}/p/recent-screw/operate/inspect?fake=fast`);
   const folder = page.getByRole('radio', { name: '서버 폴더' });
-  if (await folder.count()) await folder.check({ force: true });
+  if (await folder.count()) {
+    await folder.check({ force: true });
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
+  }
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page
     .getByRole('heading', { level: 1, name: /확인할 사진이 남아/ })
@@ -123,7 +126,7 @@ async function worker(page: Page) {
     await page.waitForURL(/\/result$/);
     await w.click(page.getByRole('button', { name: '폴더 검사 시작' }));
     await page.getByRole('heading', { level: 1, name: '폴더 검사' }).waitFor();
-    const open = page.locator('.run-item').getByRole('button', { name: '열기' });
+    const open = page.locator('.inspector-runs tbody tr').getByRole('link', { name: '열기' });
     if (!(await visible(open))) await w.click(page.getByRole('button', { name: /검사 기록/ }));
     await w.click(open.first());
     await page.getByRole('heading', { level: 1, name: /확인할 사진이 남아/ }).waitFor();

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { segResult } from '../messages';
 import type { SegmentationPhoto, SegmentationResults } from '../api/segmentation';
 import {
+  countedAt,
   groupKind,
+  missedAreas,
   groupSegmentationPhotos,
   hasDetectedRegion,
   independentCounts,
@@ -172,6 +174,7 @@ describe('독립 시험 집계와 묶음 순서', () => {
     photo({
       name: 'regions',
       score: 0.9,
+      perClass: { a: { found: 1, missed: 1, false: 0, intersection: 1, union: 2 } },
       missedRegions: [{ cls: 'a', x: 1, y: 1, w: 2, h: 2, area: 3 }],
     }),
     photo({ name: 'ok', defective: false, score: 0.01, verdictAtThreshold: 'OK', verdict: 'OK' }),
@@ -253,5 +256,65 @@ describe('기준을 바꿨을 때의 미리 보기', () => {
         0.6,
       ).allowAutomaticPass,
     ).toBe(false);
+  });
+});
+
+describe('저장된 평가를 지금 기준에서 센다', () => {
+  const area = (confidence: number | null) =>
+    ({ cls: '얼룩', x: 0, y: 0, w: 2, h: 1, area: 2, confidence }) as never;
+  const found = (name: string, score: number, areas: (number | null)[]) =>
+    photo({
+      name,
+      photoId: name,
+      score,
+      verdictAtThreshold: rawVerdict(score, 0.9),
+      verdict: rawVerdict(score, 0.9),
+      perClass: { 얼룩: { found: areas.length, missed: 0, false: 0, intersection: 1, union: 2 } },
+      foundRegions: areas.map(area),
+    });
+  const facts = {
+    split: 'test',
+    threshold: 0.9,
+    passEvidence: { allowAutomaticPass: false },
+    perClass: {
+      얼룩: { found: 4, missed: 0, false: 1, intersection: 3, union: 6, pixelIoU: 0.5 },
+    },
+    photos: [
+      found('sure', 0.95, [0.95]),
+      found('unsure', 0.8, [0.8]),
+      found('two', 0.95, [0.95, 0.5]),
+    ],
+  } as unknown as SegmentationResults;
+
+  it('측정한 기준과 같아도 기준 아래의 영역은 찾은 것이 아니다', () => {
+    const at = countedAt(facts, 0.9);
+    expect(at.photos.map((p) => p.perClass['얼룩']?.found)).toEqual([1, 0, 1]);
+    expect(at.photos.map((p) => p.perClass['얼룩']?.missed)).toEqual([0, 1, 1]);
+    expect(at.perClass['얼룩']).toMatchObject({ found: 2, missed: 2, false: 1, pixelIoU: 0.5 });
+    expect(at.photos.map((p) => p.verdictAtThreshold)).toEqual(['NG', 'REVIEW', 'NG']);
+  });
+
+  it('사진별 묶음과 놓친 영역 수도 지금 쓰는 기준에서 센다', () => {
+    const two = facts.photos[2] as SegmentationPhoto;
+    expect([missedAreas(two), groupKind(two)]).toEqual([0, 'correct']);
+    const [counted] = countedAt({ ...facts, photos: [two] }, 0.9).photos as [SegmentationPhoto];
+    expect([missedAreas(counted), groupKind(counted)]).toEqual([1, 'missedRegions']);
+  });
+
+  it('기준이 바뀌면 사진 판정도 다시 하고, 보류 중이면 합격 대신 재검으로 둔다', () => {
+    const at = countedAt(facts, 0.99);
+    expect(at.threshold).toBe(0.99);
+    expect(at.photos.map((p) => p.verdictAtThreshold)).toEqual(['REVIEW', 'REVIEW', 'REVIEW']);
+    const odd = { ...found('odd', 0.95, [0.95]), verdictAtThreshold: 'OK' as const };
+    expect(countedAt({ ...facts, photos: [odd] }, 0.6).photos[0]?.verdictAtThreshold).toBe('OK');
+    const low = countedAt({ ...facts, photos: [found('low', 0.2, [0.2])] }, 0.6);
+    expect(low.photos[0]).toMatchObject({ verdictAtThreshold: 'OK', verdict: 'REVIEW' });
+  });
+
+  it('영역의 확신도 기록이 없으면 사진의 점수로 본다', () => {
+    const at = countedAt({ ...facts, photos: [found('old', 0.8, [null])] }, 0.9);
+    expect(at.photos[0]?.perClass['얼룩']).toMatchObject({ found: 0, missed: 1 });
+    const same = countedAt({ ...facts, photos: [found('old', 0.95, [null])] }, 0.9);
+    expect(same.photos[0]?.perClass['얼룩']).toMatchObject({ found: 1, missed: 0 });
   });
 });
