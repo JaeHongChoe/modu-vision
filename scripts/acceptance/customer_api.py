@@ -1323,8 +1323,8 @@ def snapshot(name, save):
     differing, changed_status = 0, 0
     kept, running = root / f"{name}.notices", service()
     backup = json.loads(kept.read_text(encoding="utf-8")) if not save and kept.exists() else None
-    base = (root / "base").read_text(encoding="utf-8")
-    moving, places = {}, {group.replace(PROJECT, "/api/v2" + base) for group in NOTICES}
+    moving, places = {}, {group.replace(PROJECT, "/api/v2" + (root / "base").read_text(encoding="utf-8"))
+                          for group in NOTICES if backup}
     for i, url in enumerate(urls):
         method = projects.get(url.rsplit("/", 1)[0], "")
         response = attempt(url, lambda: api.http.get(api.origin + url, timeout=90))
