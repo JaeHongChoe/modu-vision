@@ -27,16 +27,14 @@ async function hold(page: Page, write: string | RegExp, arrives: boolean) {
     await route.fulfill({ response }).catch(() => undefined);
     reads.answered++;
   });
-  await page.route(
-    write,
-    async (route) => {
-      if (arrives) expect((await route.fetch()).ok()).toBe(true);
-      lost = true;
-      timer = setTimeout(release, HELD_MS);
-      await route.abort('connectionreset');
-    },
-    { times: 1 },
-  );
+  await page.route(write, async (route) => {
+    // 마스크는 저장과 읽기의 주소가 같다.
+    if (lost || route.request().method() === 'GET') return route.fallback();
+    lost = true;
+    timer = setTimeout(release, HELD_MS);
+    if (arrives) expect((await route.fetch()).ok()).toBe(true);
+    await route.abort('connectionreset');
+  });
   const done = async () => {
     clearTimeout(timer);
     release();

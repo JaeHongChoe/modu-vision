@@ -70,6 +70,8 @@ export function useUpload(
   const abort = useRef<AbortController | null>(null);
   /** 화면이 마지막으로 보인 올리기. 취소한 올리기의 늦은 답이 그 뒤에 시작한 것을 덮지 않게 한다. */
   const shown = useRef<AbortController | null>(null);
+  /** 마지막으로 시작한 올리기의 끝 */
+  const ended = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => () => abort.current?.abort(), []);
 
   const run = useCallback(
@@ -86,7 +88,7 @@ export function useUpload(
         progress: { done: 0, total: 0 },
         ...(labelId ? { labelId } : {}),
       });
-      api
+      ended.current = api
         .importPhotos(projectId, {
           idempotencyKey: key,
           ...drop,
@@ -234,13 +236,14 @@ export function useUpload(
     abort.current = null;
     setState((s) => (s.phase === 'running' ? cancelled('checking', s.labelId) : s));
     ctrl.abort();
-    setTimeout(() => {
-      if (shown.current !== ctrl) return;
+    const settled = ended.current.then(() => true);
+    void within(REREAD_LIMIT_MS, () => settled).then((heard) => {
+      if (heard || shown.current !== ctrl) return;
       setState((s) =>
         s.phase === 'finished' && s.count === 'checking' ? cancelled('unknown', s.labelId) : s,
       );
       void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });
-    }, REREAD_LIMIT_MS);
+    });
   }, [projectId, qc]);
   const dismiss = useCallback(() => {
     original.current = last.current = undefined;
