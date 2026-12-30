@@ -29,6 +29,39 @@ function fixture(change?: (later: Snapshot) => void) {
   return { api: projectAccessHttp(new Http({ fetch })), sent };
 }
 
+describe('합격 사본 확인 이력', () => {
+  it('사람 수와 관계없이 이력의 마지막 쪽까지 읽고 사본 기록만 최신순으로 보여 준다', async () => {
+    const sent: string[] = [];
+    const record = {
+      event: 'pass_copy_acknowledged',
+      actor: '담당자',
+      at: '2026-12-01T14:50:00Z',
+      note: '다음 공정에서 회수했습니다.',
+      items: [{ run: 'inspection', photoId: 2 }],
+    };
+    const fetch = (async (path) => {
+      sent.push(String(path));
+      const history = String(path).includes('offset=500')
+        ? [{ ...record, at: '2026-12-01T15:10:00Z', items: [{ run: 'inspection', photoId: 7 }] }]
+        : [record, ...Array.from({ length: 499 }, () => ({ event: 'assign' }))];
+      return Response.json({ users: [], history });
+    }) as typeof globalThis.fetch;
+    const api = projectAccessHttp(new Http({ fetch }));
+    const rows = await api.passCopyHistory!('p');
+    expect(sent).toHaveLength(2);
+    expect(rows.map((r) => r.items[0]?.photoId)).toEqual([7, 2]);
+    expect(rows[1]).toMatchObject(record);
+  });
+
+  it('이력을 받지 못했거나 사본 번호가 없으면 확인 기록이 없는 것으로 표시하지 않는다', async () => {
+    for (const page of [{ users: [] }, { history: [{ event: 'pass_copy_acknowledged' }] }]) {
+      const fetch = async () => Response.json(page);
+      const api = projectAccessHttp(new Http({ fetch }));
+      await expect(api.passCopyHistory!('p')).rejects.toThrow(/확인 이력/);
+    }
+  });
+});
+
 describe('프로젝트 설정의 명단 대조', () => {
   it('첫 쪽 이후의 권한도 대조해 기본 역할과 개별 역할, 소유권 이전에 보낸다', async () => {
     const { api, sent } = fixture();
@@ -78,4 +111,27 @@ it('현재 비율의 누락이나 형식 오류를 두 번째 확인 해제로 �
   ]) {
     await expect(rate(invalid)).rejects.toMatchObject({ code: 'invalid_second_check' });
   }
+});
+
+it('오늘은 프로젝트 수와 관계없이 한 번만 읽고 빈 목록과 실패를 나눈다', async () => {
+  const ids = Array.from({ length: 610 }, (_, i) => 'p' + i);
+  const sent: string[] = [];
+  const first = { id: 'photo/a', kind: 'photo', group: { total: 240 } };
+  const last = { id: 'photo/b', kind: 'photo', group: { total: 7 } };
+  const fetch = (async (path) => {
+    sent.push(String(path));
+    return Response.json({
+      items: [first],
+      counts: { photo: 240 },
+      otherProjects: { p1: [], p609: [last] },
+      unavailable: { p2: 'review_origin_missing' },
+    });
+  }) as typeof globalThis.fetch;
+  const api = projectAccessHttp(new Http({ fetch }));
+  await expect(api.today([])).resolves.toEqual({ groups: {}, unavailable: {} });
+  const today = await api.today(ids);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatch(/\/projects\/p0\/review\?summary=true&includeOtherProjects=true$/);
+  expect(today.groups).toEqual({ p0: [first], p1: [], p609: [last] });
+  expect(today.unavailable).toEqual({ p2: 'review_origin_missing' });
 });

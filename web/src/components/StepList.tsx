@@ -8,7 +8,7 @@ export interface StepItem {
   state: 'todo' | 'now' | 'done';
   detail?: ReactNode;
   /** 0~1. 있으면 막대를 보여 준다. */
-  progress?: number;
+  progress?: number | null;
   progressLabel?: string;
 }
 
