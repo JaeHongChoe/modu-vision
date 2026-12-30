@@ -298,3 +298,17 @@ def test_the_whole_comparison_holds_the_notices_against_their_queue(journeyed):
 def test_the_whole_comparison_refuses_what_the_queue_does_not_hold(journeyed, name, queue, path, change):
     assert journeyed("compare", LATER) == []
     assert any("does not say what the queue holds" in line for line in journeyed(name, queue, lambda told: change(told[path])))
+
+
+@pytest.mark.parametrize("name, queue, held, refused", [
+    ("compare", LATER, None, False),   # an update keeps the unit of the published version, which holds no measurement
+    ("restore-1", RESTORED, None, True), ("restore-2", RESTORED, "unknown", True), ("restore-1", RESTORED, "unrestricted", False)])
+def test_only_a_unit_of_the_published_version_may_not_know_its_restriction(journeyed, monkeypatch, name, queue, held, refused):
+    def told(value):
+        return lambda answers: answers["/server/admin-summary"].update(writeRestriction=value)
+
+    monkeypatch.setattr(journey, "service", lambda: dict(held=None, program=True, data=True))
+    assert journeyed("compare", LATER, told("unknown")) == []
+    monkeypatch.setattr(journey, "service", lambda: dict(held=held, program=True, data=True))
+    failed = [line for line in journeyed(name, queue, told(held or "unknown")) if "measured nothing" in line]
+    assert bool(failed) is refused

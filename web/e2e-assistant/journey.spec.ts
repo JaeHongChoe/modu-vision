@@ -89,6 +89,32 @@ async function pressApprove(card: Locator) {
 /** 창보다 긴 카드는 내용의 끝을 본 뒤에 승인을 받는다. 사람처럼 끝까지 내린다. */
 const showEnd = (card: Locator) => card.evaluate((el) => el.scrollIntoView({ block: 'end' }));
 
+/**
+ * `승인 내용 더 보기`를 끝까지 누른다. 몇 번인지는 글꼴과 창의 높이에 달려 있어 세지 않는다. 누를 때마다 앞으로 나아가고,
+ * 단추 줄 바로 뒤에 있던 첫 줄이 창 안에 남는다: 읽지 않은 줄을 건너뛰지 않는다.
+ */
+async function readToEnd(panel: Locator, card: Locator) {
+  const more = panel.getByRole('button', { name: '승인 내용 더 보기' });
+  const first = panel.getByRole('button', { name: '승인 내용 처음 보기' });
+  /** 카드의 위 끝에서 잰, 지금 보이는 내용의 위와 아래 */
+  const seen = () =>
+    card.evaluate((el) => {
+      const top = el.getBoundingClientRect().top;
+      const body = el.closest('.ap-body')!.getBoundingClientRect();
+      const bar = el.querySelector('.tl-actbar')!.getBoundingClientRect();
+      return { from: body.top - top, to: Math.min(body.bottom, bar.top) - top };
+    });
+  for (let presses = 0; presses < 12; presses += 1) {
+    await expect(more.or(first)).toBeInViewport({ ratio: 1 });
+    if (await first.isVisible()) return;
+    const before = await seen();
+    await more.click({ timeout: 5000 });
+    await expect.poll(async () => (await seen()).from).toBeGreaterThan(before.from);
+    expect((await seen()).from).toBeLessThanOrEqual(before.to + 1);
+  }
+  await expect(first).toBeVisible();
+}
+
 async function approveWrite(panel: Locator, line: string | RegExp) {
   const card = panel.locator('[data-approval]').filter({ hasText: line }).last();
   await expect(card).toBeVisible({ timeout: 90000 });
@@ -794,10 +820,12 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       const button = card.getByRole('button', { name: '승인하고 실행' });
       await expect(heading).toBeInViewport({ ratio: 1 });
       await expect(more).toBeInViewport({ ratio: 1 });
-      await more.click();
+      await expect(button).toBeInViewport({ ratio: 1 });
+      await readToEnd(panel, card);
       await expect(button).toBeInViewport({ ratio: 1 });
       await expect(button).not.toBeFocused();
-      await first.click();
+      await expect(first).toBeVisible();
+      await first.click({ timeout: 5000 });
       await expect(heading).toBeInViewport({ ratio: 1 });
       await expect(card).toBeVisible();
       await expect(page.locator('#main').getByText('전체 16장')).toBeVisible();
@@ -818,9 +846,11 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           return lines.getBoundingClientRect().top >= targets.getBoundingClientRect().bottom - 1;
         }),
       ).toBe(true);
-      await card.getByRole('button', { name: '화면에서 보기' }).click();
+      await expect(card.getByRole('button', { name: '화면에서 보기' })).toBeVisible();
+      await card.getByRole('button', { name: '화면에서 보기' }).click({ timeout: 5000 });
       await expect(page.locator('.thumb[aria-pressed="true"]')).toHaveCount(2);
-      await panel.getByRole('button', { name: /확인이 필요한 항목 1건으로 이동/ }).click();
+      await expect(panel.getByRole('button', { name: /확인이 필요한 항목 1건으로 이동/ })).toBeVisible();
+      await panel.getByRole('button', { name: /확인이 필요한 항목 1건으로 이동/ }).click({ timeout: 5000 });
       await expect(card.getByRole('button', { name: '거절' })).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(card.getByRole('button', { name: '승인하고 실행' })).toBeFocused();
