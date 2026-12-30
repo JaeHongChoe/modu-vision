@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { measure, type Measure } from './measure';
 import { fitWindow, openRunFolds, outFolder, signInAsAdmin } from './steps';
@@ -13,96 +13,71 @@ const TOOLBARS = 87;
  * 화면 크기 두 가지와 Windows 배율 세 가지에서 최대화한 창으로 잰다. 그림은 남기지 않고 숫자만 쓴다.
  * 같은 시험을 Linux에서도 돌려 compare.mjs가 나란히 놓는다.
  */
-const SCREENS: [name: string, open: (page: Page, project: string, run: string) => Promise<void>][] =
+const SCREENS: [name: string, content: string, open: (page: Page, project: string, run: string) => Promise<void>][] =
   [
-    ['오늘', async (page) => void (await page.goto('/'))],
-    ['사용자 관리', async (page) => void (await page.goto('/admin/users'))],
-    ['관리 요약', async (page) => void (await page.goto('/admin'))],
-    ['사진 목록', async (page, id) => void (await page.goto(`/p/${id}/data`))],
-    ['학습 결과', async (page, id) => void (await page.goto(`/p/${id}/result`))],
-    ['운영 현황', async (page, id) => void (await page.goto(`/p/${id}/operate`))],
-    ['검사 시작', async (page, id) => void (await page.goto(`/p/${id}/operate/inspect`))],
+    ['오늘', '.recent-row', async (page) => void (await page.goto('/'))],
+    ['사용자 관리', '.team-user-list tbody tr', async (page) => void (await page.goto('/admin/users'))],
+    ['관리 요약', '.admin-summary', async (page) => void (await page.goto('/admin'))],
+    ['사진 목록', '.board-summary', async (page, id) => void (await page.goto(`/p/${id}/data`))],
+    ['학습 결과', '.result-page:has(.use-actions button) .result-figures > summary', async (page, id) => void (await page.goto(`/p/${id}/result`))],
+    ['운영 현황', '.op-overview:has([aria-labelledby="op-today"] .row .small:not(:empty)) .drift-watch-state', async (page, id) => void (await page.goto(`/p/${id}/operate`))],
+    ['검사 시작', '.inspect-start .inspection-source', async (page, id) => void (await page.goto(`/p/${id}/operate/inspect`))],
     [
-      '검사 목록과 보고서',
+      '검사 목록과 보고서', 'details.run-fold[open]',
       async (page, id, run) => {
         await page.goto(`/p/${id}/operate/inspect/${run}`);
         await openRunFolds(page);
       },
     ],
     [
-      '한 장씩 확인',
+      '한 장씩 확인', '.review[data-confirm-photo]',
       async (page, id, run) => {
         await page.goto(`/p/${id}/operate/inspect/${run}`);
         await page.getByRole('button', { name: '확인 시작' }).click();
-        await page.locator('.review[data-confirm-photo]').waitFor();
       },
     ],
-    ['결정 기록', async (page, id) => void (await page.goto(`/p/${id}/operate/records`))],
-    ['도움말', async (page) => void (await page.goto('/help/quick-start'))],
+    ['결정 기록', '.decision-position', async (page, id) => void (await page.goto(`/p/${id}/operate/records`))],
+    ['도움말', '.help-tools', async (page) => void (await page.goto('/help/quick-start'))],
   ];
 
-/** 화면이 자리를 잡을 때까지: 높이가 두 번 이어서 같고 읽는 중 표시가 없다 */
-async function settled(page: Page) {
-  await expect(page.locator('h1, [role="heading"]').first()).toBeVisible();
-  await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => undefined);
-  let before = -1;
-  await expect
-    .poll(async () => {
-      const height = await page.evaluate(() => document.documentElement.scrollHeight);
-      const same = height === before;
-      before = height;
-      return same;
-    })
-    .toBe(true);
+/** 단계 이름이 생략되는 줄 단위 보고서에도 화면이 남게 한다. */
+async function screenStep<T>(name: string, action: () => Promise<T>) {
+  try {
+    return await test.step(`${name} 화면`, action, { timeout: 60_000 });
+  } catch (error) {
+    throw new Error(`${name} 화면에서 실패했습니다. ${String(error)}`, { cause: error });
+  }
 }
 
 for (const round of [1,2,3]) test.describe('round '+round, () => {
 test('화면마다 글꼴, 잘린 글, 창 밖의 단추를 잰다', async ({ page }, info) => {
-  const { project, run } = JSON.parse(readFileSync(join(outFolder(), 'place.json'), 'utf8'));
   const { width, height, scale } = info.project.metadata as Record<
     'width' | 'height' | 'scale',
     number
   >;
   const wide = Math.floor(width / scale);
   const screens: Record<string, Measure & { confirm?: object }> = {};
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: '로그인' })).toBeVisible();
-  await test.step(
-    '창 크기 맞추기',
-    () => fitWindow(page, wide, Math.floor(height / scale) - TASKBAR - TOOLBARS),
-    { timeout: 30_000 },
-  );
-  const measureScreen = (name: string) =>
-    test.step(`${name} 화면 측정`, async () => {
-      const probe = await page.evaluateHandle(() => {
-        const q = 'h1, h2, h3, p, label, button, a, th, td, summary, strong, b, .mono';
-        const nodes = [...document.querySelectorAll(q)].slice(0,160);
-        const desc = nodes.map(n => [n.parentElement?.className, n.tagName, n.className, n.textContent?.match(/.{0,10}(?:중입니다|불러오는 중|읽는 중|준비 중|로딩).{0,8}/)?.[0]]);
-        const text = document.body.innerText;
-        return () => {
-          const gone = nodes.map((n,i) => n.isConnected ? null : [i, desc[i]]).filter(Boolean);
-          return gone.length ? [text === document.body.innerText, nodes.length, document.querySelectorAll(q).length, gone.length, gone.slice(0,5)] : null;
-        }
-      });
-      try { return await measure(page) }
-      catch(e) { console.log('RESULT FAIL', info.project.name, round, name); throw e }
-      finally {
-        const changes = await probe.evaluate(f => f());
-        if (changes) console.log('RESULT DOM', info.project.name, round, name, JSON.stringify(changes));
-      }
-    }, { timeout: 30_000 });
-  screens['로그인'] = await measureScreen('로그인');
-  await signInAsAdmin(page);
-  for (const [name, open] of SCREENS) {
-    await open(page, project, run);
-    await settled(page);
-    screens[name] = await measureScreen(name);
-    if (name === '한 장씩 확인') screens[name]!.confirm = await confirmControls(page);
+  const { project, run, file } = await screenStep('로그인', async () => {
+    const file = join(outFolder(round === 1 ? 'screens' : 'screens'+round), `${info.project.name}.json`);
+    rmSync(file, { force: true });
+    const place = JSON.parse(readFileSync(join(outFolder(), 'place.json'), 'utf8'));
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: '로그인' })).toBeVisible();
+    await fitWindow(page, wide, Math.floor(height / scale) - TASKBAR - TOOLBARS);
+    screens['로그인'] = await measure(page, '로그인', '.login-card input');
+    await signInAsAdmin(page);
+    return { project: place.project, run: place.run, file };
+  });
+  for (const [name, content, open] of SCREENS) {
+    await screenStep(name, async () => {
+      await open(page, project, run);
+      screens[name] = await measure(page, name, content);
+      if (name === '한 장씩 확인') screens[name]!.confirm = await confirmControls(page);
+    });
   }
-  writeFileSync(
-    join(outFolder(round === 1 ? 'screens' : 'screens'+round), `${info.project.name}.json`),
-    JSON.stringify({ project: info.project.name, screens }),
-  );
+  await screenStep('전체', async () => {
+    writeFileSync(file, JSON.stringify({ project: info.project.name, screens }));
+  });
 
   const windows = info.project.name.startsWith('screens-');
   for (const [name, seen] of Object.entries(screens)) {
@@ -134,9 +109,10 @@ test('화면마다 글꼴, 잘린 글, 창 밖의 단추를 잰다', async ({ pa
  */
 test('S170 한 장씩 확인을 열면 확정 단추가 모두 온전히 보인다', () => {
   const info = test.info();
-  const { screens } = JSON.parse(
-    readFileSync(join(outFolder(round === 1 ? 'screens' : 'screens'+round), `${info.project.name}.json`), 'utf8'),
-  );
+  const file = join(outFolder(round === 1 ? 'screens' : 'screens'+round), `${info.project.name}.json`);
+  if (!existsSync(file))
+    throw new Error(`${info.project.name}의 화면 측정 결과가 없습니다. 첫 번째 화면 측정 시험의 실패를 확인하십시오.`);
+  const { screens } = JSON.parse(readFileSync(file, 'utf8'));
   // "합격 P: 35%"
   const buttons = Object.fromEntries(
     (screens['한 장씩 확인'].confirm.buttons as string[]).map((text) => [

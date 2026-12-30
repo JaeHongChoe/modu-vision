@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 export interface TextBox {
   /** 같은 화면에서 이 글이 몇 번째로 나왔는지와 글 */
@@ -27,8 +27,78 @@ export interface Measure {
 
 export const SENTENCE = '양품과 불량 사진을 확인하고 재검할 사진을 판정하십시오. 부품 12번 합격';
 
+/**
+ * 본문이 열리고 요청과 글꼴 읽기가 끝난 뒤, 두 프레임에서 요소·글·문서 크기가 같아야 한다.
+ * 도움말의 창 밖 그림은 스크롤해야 읽기 시작하므로 그 그림의 대기 표시는 제외한다.
+ * 같은 조건을 글꼴 조사 뒤에도 확인한다. 이미 조사한 요소가 바뀌면 CDP는 오류를 내지 않는다.
+ */
+async function settled(page: Page, content: string) {
+  await expect(page.locator('h1, [role="heading"]').first()).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(page.locator(content).first()).toBeVisible();
+  return page.waitForFunction(async () => {
+    await document.fonts.ready;
+    // 운영 현황의 검사 목록과 오늘 판정, 변화 감지 등은 제목이 뜬 뒤 따로 읽는다.
+    const pending = () =>
+      [...document.querySelectorAll('p[role="status"]')].some((el) =>
+        /읽는 중|불러오는 중/.test(el.textContent ?? ''),
+      ) ||
+      [...document.querySelectorAll('[aria-busy="true"], .state-block .loading-bar')].some(
+        (el) => {
+          if (!el.matches('.help-enlarge, .help-inline-img')) return true;
+          const box = el.getBoundingClientRect();
+          return box.bottom > 0 && box.top < innerHeight;
+        },
+      );
+    if (pending()) return false;
+    const root = document.documentElement;
+    const nodes = document.body.querySelectorAll('*');
+    const text = document.body.innerText;
+    const { scrollHeight, scrollWidth } = root;
+    const same = () => {
+      const next = document.body.querySelectorAll('*');
+      return (
+        !pending() &&
+        document.fonts.status === 'loaded' &&
+        scrollHeight === root.scrollHeight &&
+        scrollWidth === root.scrollWidth &&
+        text === document.body.innerText &&
+        nodes.length === next.length &&
+        [...nodes].every((node, i) => node === next[i])
+      );
+    };
+    await new Promise(requestAnimationFrame);
+    return same() ? { same } : false;
+  });
+}
+
+const ATTEMPTS = 3;
+
+export async function measure(page: Page, name: string, content: string): Promise<Measure> {
+  for (let attempt = 1; ; attempt++) {
+    const snapshot = await settled(page, content);
+    let reason = '측정 중 화면 내용이 바뀌었습니다.';
+    try {
+      const seen = await measureOnce(page);
+      if (await snapshot.evaluate((state) => state && state.same())) return seen;
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !error.message.includes('CSS.getPlatformFontsForNode): Could not find node with given id')
+      )
+        throw error;
+      reason = '글꼴을 확인할 요소가 사라졌습니다.';
+    } finally {
+      await snapshot.dispose();
+    }
+    const message = `${name} 화면을 ${attempt}회 측정했습니다. ${reason}`;
+    if (attempt === ATTEMPTS) throw new Error(message);
+    console.warn(`${message} 화면 전체를 다시 측정합니다.`);
+  }
+}
+
 /** 화면의 글, 단추, 글꼴을 계산된 값으로 잰다 */
-export async function measure(page: Page): Promise<Measure> {
+async function measureOnce(page: Page): Promise<Measure> {
   const seen = await page.evaluate((sentence) => {
     const root = document.documentElement;
     const usable = root.clientWidth;
