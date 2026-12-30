@@ -229,10 +229,99 @@ code=exited, status=226/NAMESPACE
 | `test_a_start_beside_an_account_store_that_cannot_be_used`, `test_a_start_on_a_folder_that_became_read_only` | OM4 표시 제거 | 계정과 폴더의 이상을 장치 기록 전에 거절합니다. |
 | `test_a_restore_into_a_folder_the_operator_made_says_what_path_to_name` | OM5 표시 제거 | 복원할 수 있는 경로를 안내합니다. |
 | `test_the_form_of_every_task_shows_the_batch_the_engine_uses` | 조정자의 결정에 따라 기존 12장의 학습 2장·검증 10장을 `frozenTrainingSplits`에 기록하고 OM7 표시 제거 | 실제로 2장을 유지하는 상태에서 확인합니다. 검토자의 마지막 검증문은 한 글자도 바꾸지 않았습니다. |
-| `test_a_photo_judged_with_other_enhancement_settings_than_the_training` | OM8에서 두 문구가 같고 담당자와 재학습을 말하는지 추가 확인 | 기존 판정과 사유 코드 확인만으로는 잘못된 안내를 잡을 수 없었습니다. |
+| `test_a_photo_judged_with_other_enhancement_settings_than_the_training` | OM8에서 두 문구가 같고 담당자와 재학습을 말하는지 추가 확인. 웹 형식 검사에 따라 속성명과 값 사이에 줄바꿈도 허용하고 문자열 전체는 그대로 대조 | 기존 판정과 사유 코드 확인만으로는 잘못된 안내를 잡을 수 없었습니다. |
 
 개발 서버에서 `3234766e34`의 시험 자료와 분할 기록을 그대로 두고 `training_options.py`만 `e702f46855`의 수정 전 파일로 바꾼 뒤 `--runxfail`로 실행했습니다. 검출 세 모델과 영역 분할 두 모델이 모두 4를 보여 두 사례가 원래 검증문에서 실패했습니다. 파일을 되돌린 뒤 `2598b17fe`에서 같은 두 사례와 첫 학습·이전 버전·일부 배정 여섯 사례, 되돌리기 세 사례를 실행해 11개 모두 통과한 다음 OM7의 예상 실패 표시를 제거했습니다.
 
 ### 업그레이드를 되돌리다가 중단된 경우
 
 업그레이드를 되돌리는 중간에도 복원 중단과 같은 파일 이름을 사용합니다. 이때 계정 폴더 자체가 이미 옮겨졌을 수 있습니다. 처음에는 이 상태를 전부 거절해 파일 이동이나 코드 교체 도중 실패하면 안내받은 재개 명령까지 막혔습니다. 이제 `deploy/upgrade --return`으로 이어서 실행할 때만 중단 표시의 내용, 설치 폴더에 보관된 기록의 해시, 되돌리기 단계와 설치 경로를 대조한 뒤 진행합니다. 실제 이동 전에는 기존 도구가 사본과 도구 전체를 다시 확인합니다. 일반 시작과 업그레이드에는 이 예외가 적용되지 않습니다. 미완료 표시만 만들어 둔 경우도 두 번 거절하고 경로가 바뀌지 않는지 점검했습니다.
+
+### 후속 수정의 검증 기록
+
+`cc3844f027` 이후 검토본 `0de613025e`, `294a77d12f`, `e702f46855`와 R760이 포함된 `5a680c2db9`를 차례로 합쳤습니다. 공통 확인은 `558ba8c3b1`, 설치 경로 기록과 첫 준비 예외는 `6530a7b5be`·`6bc4a10a45`, 기록 없는 장치 확인은 `4c2e072f7a`, 계정 검사와 서비스 재시도는 `41c9aa66ac`·`23ff0ec2ff`·`88d0a9bc51`, 중단된 되돌리기 재개는 `2598b17fe6`입니다. 묶음 크기와 사유 안내는 `20b020f4eb`·`d8ce8254ad`·`76c438514b`, 검토 사례와 새 분할 시험은 `cd927eca75`·`0e1bec515c`입니다. 요청·응답 모델을 바꾸지 않아 형식 생성기는 실행하지 않았습니다.
+
+#### 수정 도중 실패한 사례와 재확인
+
+아래는 개발 서버 `mvr`의 실행별 수치입니다. 중복 실행을 합산하지 않았습니다.
+
+- 첫 11개 파일은 404개 통과, 1개 건너뜀, 2개 실패였습니다. `backend/tests/test_crosscheck_deploy_2026_12_22.py::test_refusal_cleans_up_before_restart`에서 대상 밖에 둔 손상 파일을 백업이 건너뛰었습니다. `backend/tests/test_second_start.py::test_real_second_start_replays_from_the_recorded_seed`는 별도 문제 R760으로 중단됐습니다.
+- 자동 정리 플러그인을 끄고 위 백업 사례, `backend/tests/test_backup_secrets_by_hand_2026_12_22.py::test_a_failed_backup_leaves_nothing_behind_and_starts_the_service_again`, `backend/tests/test_crosscheck_openmarks_2026_12_30.py::test_the_form_of_every_task_shows_the_batch_the_engine_uses[detection]`, `backend/tests/test_crosscheck_openmarks_2026_12_30.py::test_the_form_of_every_task_shows_the_batch_the_engine_uses[segmentation]`을 실행해 4개가 실패했습니다. 당시 검출의 이름표와 검토 사진 수가 잘못됐고 분할 기록이 없었습니다. 위 표의 최종 준비 자료를 적용했습니다.
+- `88d0a9bc51`에서 정전·권한·잠금 등 9개는 통과하고 `test_refusal_cleans_up_before_restart`는 여전히 실패했습니다. 읽을 수 없는 학습 시간 저장소도 일반 파일로 백업할 수 있었습니다. `2d49483aa8`에서 백업할 때 반드시 설정을 읽고 지워야 하는 도우미 저장소를 손상시키도록 시험 자료를 바꿨습니다. 중단 뒤 재시작과 파일 정리에 관한 검증문은 유지했습니다.
+- `2d49483aa8`의 12개 파일에서 439개 통과, 2개 건너뜀, 1개 실패였습니다. `backend/tests/test_data_folder_links.py::test_a_link_that_stays_inside_the_data_folder_is_no_reason_to_stop`이 바로 가기에서 계정을 만들려다 멈췄습니다. 플러그인을 끄고 이 사례와 위 백업 거절을 다시 실행했을 때도 바로 가기 사례만 실패했습니다. `47b6c47ca1`에서 계정부터 준비하고 옮긴 뒤 연결하니 해당 파일 23개가 통과했습니다.
+- `47b6c47ca1`의 10개 파일에서 441개 통과, 1개 실패였습니다. `backend/tests/test_server_setup.py::test_forced_stop_preserves_unconfirmed_attempt_and_previous_backup`은 백업을 끊기 전에 계정이 없어 거절됐습니다. 플러그인을 끈 재실행도 같았습니다. `b9433fc524`에서 계정이 있는 상태로 바꿔 해당 파일 60개가 통과했습니다.
+- `76c438514b`의 15개 파일은 542개 통과, 3개 실패였습니다. `backend/tests/test_crosscheck_deploy_2026_12_22.py::test_rollback_failures_keep_a_recoverable_copy[git]`과 `backend/tests/test_crosscheck_deploy_2026_12_22.py::test_rollback_failures_keep_a_recoverable_copy[mv]`는 플러그인을 꺼도 실패해 위와 같이 재개 조건을 고쳤습니다. R760은 pytest의 루트가 `backend`여서 전체 경로를 준 제외 옵션이 듣지 않고 다시 실행됐습니다. 두 차례 멈춘 엔진은 담당 조정자가 해당 프로세스 번호와 작업을 확인하고 종료했습니다. 최초 실행에서 제 TERM 신호만으로는 종료되지 않았습니다. 조정자의 지시에 따라 R760 수정본을 합친 뒤 `3234766e34`에서 해당 파일 전체를 실행해 5개 통과했습니다. 최종 실행에서도 제외하지 않았습니다.
+
+#### 화면과 브라우저
+
+- 개발 서버 `mvr`에서 임시 팀 서버로 `admin-setup.spec.ts`, `server-care.spec.ts`, `rehearsal.spec.ts`와 화면 확인용 임시 시험을 실행했습니다. 첫 실행은 19개 통과, 1개 건너뜀, 1개 실패였습니다. `[team] › e2e-team/server-care.spec.ts:69:1 › 업그레이드 준비는 상태와 명령을 보이고 사전 점검만 실행한다`에서 제가 화면 확인용으로 넣은 판정 기록 8건이 업그레이드 점검에 잡혔습니다. 화면 확인을 해당 점검 뒤로 옮겨 20개 통과, 1개 건너뜀, 실패 없음이었습니다. 전용 GPU 설치가 필요한 사례는 실행하지 않았습니다.
+- `mvg http` 실행 52737456061(`9c6fca11f9`)은 57개 통과, 1개 건너뜀, 실패 없음입니다. `criterion-change`, `enhancement`, `ocr`, `site-time`, `status-reads`, `training-facts`, `training-rounds`, `training` 여덟 브라우저 파일을 실행했습니다.
+
+#### 최종 검증
+
+개발 서버에서 진행한 백엔드 검사는 한 번에 한 작업, 최대 네 프로세스였습니다. 아래 두 묶음은 `0e1bec515c`에서 실행했습니다. 30개 파일에서 1,138개 통과, 2개 건너뜀, 실패와 예상 실패는 없었습니다.
+
+- `mvr` 첫 묶음은 621개 통과, 2개 건너뜀입니다. `test_crosscheck_deploy_2026_12_22.py`, `test_crosscheck_openmarks_2026_12_30.py`, `test_site_zone_installation_2026_12_24.py`, `test_crosscheck_firstday_2026_12_22.py`, `test_backup_restore_review_2026_12_22.py`, `test_server_care_2026_12_22.py`, `test_team_data_start.py`, `test_installer_first_day.py`, `test_dense_batch_catalogue.py`, `test_opened_server.py`, `test_service_text_encoding.py`, `test_release_gate.py`, `test_site_time_guard.py`, `test_second_start.py`, `test_kept_memory_limit_2026_12_30.py`를 실행했습니다. 검토자의 105개와 재시작 5개가 모두 통과했습니다. 개발 서버에 장치 조회 명령이 있어 명령이 없을 때의 한 사례를 건너뛰었고, 호스팅 환경에서만 허용하는 이미지 빌드도 건너뛰었습니다.
+- `mvr` 둘째 묶음은 517개 통과입니다. `test_crosscheck_allowed_folders_round2_2026_12_22.py`, `test_release_lock_records.py`, `test_backup_secrets_by_hand_2026_12_22.py`, `test_crosscheck_joins_2026_12_29.py`, `test_folder_grants_upgrade_2026_12_22.py`, `test_team_restore_photos.py`, `test_upgrade_comparison.py`, `test_server_setup.py`, `test_team_relocation.py`, `test_data_folder_links.py`, `test_install_guards.py`, `test_inspection_device.py`, `test_inspection_probe_process.py`, `test_acceptance_service_sandbox.py`, `test_container_backup.py`를 실행했습니다.
+- 공개 실행에서 제외된 시험의 첫 `mvr` 실행은 40개 통과, 2개 예상 실패, 1개 실패였습니다. 공개 실행에서 제외된 파일 한 개의 `test_a_failed_scheduled_backup_never_writes_outside_the_data_folder`가 계정부터 확인하면서 원래의 실패 처리에 도달하지 못했습니다. 플러그인을 끈 재실행도 같은 결과였습니다. `f3aeda70b0`에서 이 시험의 계정만 준비한 뒤 공개 실행에서 제외된 시험을 모두 다시 실행해 41개 통과, 2개 예상 실패, 실패 없음이었습니다.
+- `f3aeda70b0`의 `mvr` 브라우저 시험에서 `install-guidance.spec.ts`와 `admin-setup.spec.ts`는 10개 모두 통과했습니다.
+- `f3aeda70b0`에서 개발 서버의 `sh integrations/tests/server-test.sh`로 `test_doctor.py`, `test_replay.py`, `test_soak.py`를 실행했습니다. 63개 통과, 2개 건너뜀, 실패 없음입니다.
+- 웹 검사의 첫 실행은 개발 서버 `mvr`과 호스팅 `mvg web` 52746081149 모두 형식 검사에서 중단됐습니다. 형식 검사기가 지적한 `messages.enhancement.ts`의 한 줄을 `9e225d9609`에서 나눴습니다. 문구는 같습니다.
+
+### 사전 학습 파일이 없는 환경에서의 시험
+
+학습을 지시하는 서버에서만 `training_options.available`을 바꾼 탓에 학습 작업을 받은 별도 프로세스에는 가중치가 없었습니다. 그 프로세스는 학습 직전에 같은 함수를 다시 호출합니다. 시험용 엔진이 종료 코드 3을 내기 전에 ‘분류 경량형’의 파일이 없다고 거절했습니다. 또 후보 비교 시험은 학습 입력 기록만 남으면 모든 실패를 완료로 간주해 이 문제를 드러내지 않았습니다.
+
+`1472924435`에서 평가와 후보 비교에 쓰는 준비 함수 `stopping_engines`를 하나로 모았습니다. 이 시험에서만 두 엔진 실행 파일을 종료 코드 3을 내는 프로그램으로 지정하고, 임시 폴더에 경량형과 정밀형 각각의 대역 파일을 만듭니다. 실제 파일 이름은 제품의 `CACHE_FILES`에서 가져오며 서버와 작업 프로세스가 같은 폴더를 읽습니다. 후보 비교에서도 종료 코드 3을 확인해야 완료로 간주합니다. 제품 코드, 파일이 없어지는 시험, 실제 학습을 시작하는 환경은 바꾸지 않았습니다.
+
+새 시험 `backend/tests/test_stand_in_training_weights.py`는 두 폴더를 비운 상태에서 시작합니다. 실제 학습 입력에 경량형과 사전 학습이 지정되고 작업 프로세스가 대역 엔진까지 도달하며 처음의 빈 폴더에는 아무것도 쓰지 않는지 확인합니다. 이 파일은 `scripts/ci/suite.py`가 모든 백엔드 시험을 모으는 호스팅 `backend` 작업에서 실행합니다. 가중치나 별도 학습 환경이 있어야만 실행하는 조건은 없습니다.
+
+호스팅 `engine` 작업은 CPU용 별도 파이썬을 설치하고 `MODU_GETITUNE_PRETRAINED=0`으로 실행합니다. 분류 가중치는 제공하지 않습니다. `test_getitune_journey.live_daemon`도 기본값이 0이며 도우미의 `product_session`도 0을 지정합니다. 이 경로의 실제 경량형·정밀형 학습과 자동 후보 비교는 처음부터 학습합니다. 사전 학습을 명시적으로 요구하고 파일이 없는 경우에는 거절하는 것이 제품 규칙입니다. 이 거절과 파일 삭제, 비어 있거나 손상된 파일을 확인하는 시험은 각자 파일 상태를 정합니다. 재시작·후보 선택에서 직접 어댑터를 부르는 대역 시험은 같은 프로세스에서 파일의 유무를 지정하며 실제 재시작은 처음부터 학습합니다. 업그레이드 비교의 장치 확인은 모델을 학습하지 않습니다.
+
+#### 빈 폴더에서 재현한 실패
+
+개발 서버 `mvr`에서 수정 전 `f3aeda70b0`의 두 캐시 환경 변수 `PRETRAINED_WEIGHTS_CACHE_DIR`, `TORCH_HOME`을 같은 빈 임시 폴더와 그 아래 경로로 지정하고 별도 엔진 설정을 해제했습니다. 네 파일에서 228개 통과, 39개 실패, 건너뜀과 예상 실패 없음입니다. `test_no_page_compares_photos_2026_12_25.py`에서 22개 통과와 4개 실패, `test_evaluation_proves_its_photos_2026_12_25.py`에서 155개 통과와 35개 실패였습니다. `test_no_read_adds_a_file_to_a_designated_model_2026_12_25.py`의 19개와 `test_every_candidate_sees_the_region_of_its_search_2026_12_25.py`의 32개가 통과했습니다. 마지막 파일은 대역 엔진까지 가지 않아도 통과하던 상태입니다. 아래 39개 모두 같은 경량형 파일 거절로 종료 코드 3을 보지 못했습니다.
+
+```text
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_a_model_from_before_the_manifests[classification]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-another picture]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-in another mode]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-in another size]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-missing]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-no picture]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-one pixel changed]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-the original changed]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-the original missing]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-the same pixels in other bytes]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-the unmasked original]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-turned]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-another picture]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-in another mode]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-in another size]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-missing]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-no picture]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-one pixel changed]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-the original changed]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-the original missing]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-the same pixels in other bytes]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-the unmasked original]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-turned]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_without_a_region[classification-missing]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_without_a_region[classification-one byte changed]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_without_a_region[classification-the same pixels in other bytes]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_without_a_region[validation scores-missing]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_without_a_region[validation scores-one byte changed]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_without_a_region[validation scores-the same pixels in other bytes]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_the_photo_that_is_refused_is_the_last_and_the_model_was_given_none[classification]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_the_photo_that_is_refused_is_the_last_and_the_model_was_given_none[validation scores]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_the_photos_that_are_as_they_were_are_evaluated[classification-a masked region]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_the_photos_that_are_as_they_were_are_evaluated[classification-no region]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_the_photos_that_are_as_they_were_are_evaluated[validation scores-a masked region]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_the_photos_that_are_as_they_were_are_evaluated[validation scores-no region]
+backend/tests/test_no_page_compares_photos_2026_12_25.py::test_a_model_is_not_designated_on_a_photo_that_is_another_one[classification]
+backend/tests/test_no_page_compares_photos_2026_12_25.py::test_no_page_compares_photos_itself[classification]
+backend/tests/test_no_page_compares_photos_2026_12_25.py::test_the_time_of_a_new_model_is_measured_after_the_job_of_its_page[classification]
+backend/tests/test_no_page_compares_photos_2026_12_25.py::test_what_is_not_known_yet_never_reads_as_good[classification]
+```
+
+`1472924435`에서 `mvg web` 52750624170은 형식 확인, 린트, 단위 시험과 빌드를 모두 통과했습니다. 이 작업의 출력에는 단위 시험 수가 없습니다.

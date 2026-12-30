@@ -396,7 +396,8 @@ def test_a_photo_judged_with_other_enhancement_settings_than_the_training(plant,
 
     sentence = MESSAGES[row["reasonCode"]]
     assert "모델 담당자" in sentence and "다시 학습" in sentence
-    assert f"enhancement_mismatch: '{sentence}'" in (REPO / "web/src/messages.enhancement.ts").read_text(encoding="utf-8")
+    messages = (REPO / "web/src/messages.enhancement.ts").read_text(encoding="utf-8")
+    assert messages.split("enhancement_mismatch:", 1)[1].lstrip().startswith(f"'{sentence}'")
 
 
 def test_good_photos_without_a_spread_of_scores(plant, monkeypatch):  # noqa: F811

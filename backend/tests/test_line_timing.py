@@ -46,6 +46,7 @@ FAILURES = {"processing_failed", "engine_error", "no_verdict", "unreadable", "to
             "training_history_unavailable", "duplicate_content", "derived_image", "synthetic", "unsupported_format",
             "no_photo", "photo_incomplete", "invalid_request_key", "model_files_changed", "inspection_region_unreadable",
             "stored_unreadable", "model_not_ready",  # no model could judge it
+            "model_deleted", "not_found", "line_model_mode", "enhancement_mismatch", "unsupported_model",
             "removed_before_inspection", "replaced_before_inspection",
             "stopped_before_inspection", "stopped_without_copy", "kept_photo_unused", "secured_copy_changed",  # the model never saw the photo
             "record_damaged",  # nobody can read what was decided: not known is not judged
@@ -113,9 +114,8 @@ def test_every_reason_of_the_product_is_placed():
     assert T.JUDGED_REASONS.isdisjoint(FAILURES)
     placed = T.JUDGED_REASONS | FAILURES
     assert set(MESSAGES) <= placed, sorted(set(MESSAGES) - placed)
-    # Those with a message, and three that only the code knows: nothing stays placed that no longer exists.
-    assert placed - set(MESSAGES) - ARRIVING == {
-        "learned_enhancement_requires_review", "calibration_processing_failed", "insufficient_good_score_variation"}
+    # Nothing stays placed that no longer exists.
+    assert not placed - set(MESSAGES) - ARRIVING
     # A reason may also be written without a message: read the modules that give a line's photo its reason.
     written = {}
     kept_photos = V2 / "line_originals.py"  # its reasons say why a photo was not kept, not what came of it
