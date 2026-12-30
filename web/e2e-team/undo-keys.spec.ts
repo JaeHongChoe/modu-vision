@@ -506,7 +506,9 @@ test('되돌리기와 이전 다음에 누른 키는 보고 있는 사진에만 
         run: string;
       }[];
       const item = pending.find((entry) => entry.run === extra.run.split('/').at(-1))!.id;
-      expect((await send(second, project + '/review/actions', 'POST', { item, action: 'claim' })).status).toBe(200);
+      expect(
+        (await send(second, project + '/review/actions', 'POST', { item, action: 'claim' })).status,
+      ).toBe(200);
       const answers: string[] = [];
       second.on('request', (request) => {
         if (!/\/review\/actions$/.test(request.url())) return;
@@ -544,7 +546,9 @@ test('되돌리기와 이전 다음에 누른 키는 보고 있는 사진에만 
       await expect(second.locator('.toast')).toHaveText(STORING);
       await look(second, '9-second-check-storing');
       release();
-      await expect(line(second).locator('span').first()).toHaveText(`다른 검사의 ${first} · 동의로 기록했습니다`);
+      await expect(line(second).locator('span').first()).toHaveText(
+        `다른 검사의 ${first} · 동의로 기록했습니다`,
+      );
       await expect.poll(() => opened(second)).not.toBe(firstOpened);
       await second.unroute(actions);
       const nextOpened = await opened(second);

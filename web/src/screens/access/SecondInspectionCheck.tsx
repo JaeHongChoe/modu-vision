@@ -1,4 +1,9 @@
-import { PREPARATION_WAIT, PreparingRecords, preparingRecords, waitForRecords } from './recordPreparation';
+import {
+  PREPARATION_WAIT,
+  PreparingRecords,
+  preparingRecords,
+  waitForRecords,
+} from './recordPreparation';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -212,7 +217,8 @@ export function SecondInspectionCheck({
     refetchInterval: 30_000,
   });
   const preparing = preparingRecords(queue.failureReason);
-  const left = queue.data && !queue.isError && !preparing ? checkCount(queue.data.items) : undefined;
+  const left =
+    queue.data && !queue.isError && !preparing ? checkCount(queue.data.items) : undefined;
   const release = useMutation({
     mutationFn: () => access!.act(projectId, { item: item.id, action: 'release' }),
     onSuccess: () => navigate('/'),
@@ -221,7 +227,11 @@ export function SecondInspectionCheck({
   /** 미리 읽은 목록은 사진을 미리 받는 데만 쓴다. 맡을 순서는 답할 때 다시 읽는다. */
   const others = () => loadChecks([...new Set([...onWay(), item.id])]);
   const ahead = { queryKey: [...key, 'ahead', item.id], queryFn: others, staleTime: 30_000 };
-  const upcoming = useQuery({ ...waitForRecords, ...ahead, enabled: Boolean(access) && rejects && !finished });
+  const upcoming = useQuery({
+    ...waitForRecords,
+    ...ahead,
+    enabled: Boolean(access) && rejects && !finished,
+  });
   const following = upcoming.data && nextCheck(upcoming.data.items, item.id);
   const nextPhoto = following && photoOf(projectId, following);
   const prefetch = usePrefetchReviewPhoto(projectId);
@@ -549,8 +559,8 @@ export function SecondInspectionCheck({
         {undo.isPending
           ? M.undoing
           : lastState === 'sending'
-            ? M.storing(I.rowNo(lastPhoto.id))
-            : M.recorded(I.rowNo(lastPhoto.id), last.choice)}
+            ? M.storing(answeredNo(lastPhoto, at))
+            : M.recorded(answeredNo(lastPhoto, at), last.choice)}
       </span>
       <Button
         size="sm"
@@ -617,9 +627,9 @@ export function SecondInspectionCheck({
   const offered = rejectOnly ? choices.filter(({ choice }) => confirmsReject(choice)) : choices;
   return (
     <div className="stack check-panel">
-      {(preparing || preparingRecords(upcoming.failureReason) || (save.isPending && preparingRecords(advance.error))) && (
-        <PreparingRecords />
-      )}
+      {(preparing ||
+        preparingRecords(upcoming.failureReason) ||
+        (save.isPending && preparingRecords(advance.error))) && <PreparingRecords />}
       <div className="stack check-ask">
         <p className="row between">
           <strong>{M.heading}</strong>

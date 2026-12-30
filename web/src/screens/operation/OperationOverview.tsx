@@ -955,10 +955,13 @@ function Todo({
       )}
       {linePreparing || secondPreparing ? (
         <PreparingRecords />
-      ) : (linePending || secondPending) && !runs.isPending && (
-        <p className="small muted" role="status">
-          {M.loading}
-        </p>
+      ) : (
+        (linePending || secondPending) &&
+        !runs.isPending && (
+          <p className="small muted" role="status">
+            {M.loading}
+          </p>
+        )
       )}
       {linePreparing ? null : lineError ? (
         <div className="row">

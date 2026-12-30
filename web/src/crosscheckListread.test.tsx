@@ -36,7 +36,7 @@ vi.mock('@tanstack/react-query', async (original) => ({
   useMutation: ({ mutationFn, onSuccess }: { mutationFn: Advance; onSuccess?: Resolved }) => {
     if (onSuccess) resolved.push(onSuccess);
     mutations.push(mutationFn);
-    return {};
+    return { isIdle: true, error: null };
   },
 }));
 
@@ -221,19 +221,24 @@ it('한 장씩 확인에서 이견 정리 뒤 준비 중이면 같은 목록을 
   vi.useFakeTimers();
   const cache = new QueryClient();
   const queryKey = ['review-queue', 'p', 'disputed'];
-  const read = vi.fn()
+  const read = vi
+    .fn()
     .mockRejectedValueOnce(new ApiError('records_preparing', '준비 중'))
     .mockResolvedValue({ items: [] });
-  const api = { capabilities: { teamSettings: true }, projectAccess: { queue: read } } as unknown as Api;
-  const render = () => renderToStaticMarkup(
-    <QueryClientProvider client={cache}>
-      <ApiProvider api={api}>
-        <MemoryRouter>
-          <AfterSettlement projectId="p" />
-        </MemoryRouter>
-      </ApiProvider>
-    </QueryClientProvider>,
-  );
+  const api = {
+    capabilities: { teamSettings: true },
+    projectAccess: { queue: read },
+  } as unknown as Api;
+  const render = () =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={cache}>
+        <ApiProvider api={api}>
+          <MemoryRouter>
+            <AfterSettlement projectId="p" />
+          </MemoryRouter>
+        </ApiProvider>
+      </QueryClientProvider>,
+    );
   try {
     const loading = cache.fetchQuery({ queryKey, queryFn: read, ...waitForRecords });
     await vi.advanceTimersByTimeAsync(4_999);

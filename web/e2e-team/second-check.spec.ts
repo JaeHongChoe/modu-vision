@@ -25,7 +25,10 @@ async function look(page: Page, name: string) {
   const dir = process.env.MV_LOOK_DIR;
   if (!dir) return;
   const size = page.viewportSize()!;
-  for (const [width, height] of [[1366, 768], [1920, 1080]] as const) {
+  for (const [width, height] of [
+    [1366, 768],
+    [1920, 1080],
+  ] as const) {
     await page.setViewportSize({ width, height });
     await page.waitForTimeout(250);
     await page.screenshot({ path: join(dir, `${name}-${width}.png`) });
@@ -687,7 +690,9 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     await second.keyboard.press('[');
     await expect(heading).not.toHaveText(endPhoto);
     await expect(finish).toHaveCount(0);
-    await expect(review.getByRole('button', { name: '불합격으로 확정', exact: true })).toBeDisabled();
+    await expect(
+      review.getByRole('button', { name: '불합격으로 확정', exact: true }),
+    ).toBeDisabled();
     await second.keyboard.press(']');
     await expect(heading).toHaveText(endPhoto);
     await expect(finish).toBeVisible();

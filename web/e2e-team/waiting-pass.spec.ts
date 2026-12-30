@@ -378,8 +378,8 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         const line = second.locator('.check-last span').first();
         try {
           await choice.click();
-          await expect(second).toHaveURL((url) =>
-            url.pathname.startsWith(`/p/${id}/operate/inspect/`) && url.pathname !== from,
+          await expect(second).toHaveURL(
+            (url) => url.pathname.startsWith(`/p/${id}/operate/inspect/`) && url.pathname !== from,
           );
           await expect(second.locator('.review h2 .mono')).toHaveText('No. 1');
           await expect(line).toHaveText('다른 검사의 No. 1 · 답을 저장하는 중입니다');
