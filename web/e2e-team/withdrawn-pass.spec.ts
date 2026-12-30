@@ -15,7 +15,17 @@ import { expect, test } from '@playwright/test';
 import { confirmKey } from '../e2e/confirm';
 import { partImage } from '../e2e-http/images';
 import { importPhotos, login, saveGoodLabel, secondPerson, send, train } from './two-people';
-import { COPY, MARK, NOTICE, receiverUrl, refuse, standsInView, told, warning } from './withdrawn';
+import {
+  COPY,
+  MARK,
+  NOTICE,
+  receiverUrl,
+  refuse,
+  standsInView,
+  told,
+  warning,
+  working,
+} from './withdrawn';
 
 /**
  * 합격을 취소했지만 부품이 아직 양품으로 나갈 수 있는 두 경우를 제품이 나가는 값 그대로인 서버에서 걷는다:
@@ -154,7 +164,10 @@ test('취소한 합격이 아직 나갈 수 있으면 취소한 자리, 다시 �
     await pass(a);
     const copied = await send(page, inspected + '/copy', 'POST', { folder: inputName });
     expect(copied.status, JSON.stringify(copied.value)).toBe(200);
-    const made = join(output, readdirSync(output)[0]!);
+    const made = join(
+      output,
+      readdirSync(output, { withFileTypes: true }).find((entry) => entry.isDirectory())!.name,
+    );
     const holding = (verdict: string, name: string) =>
       readdirSync(join(made, verdict)).some((file) => file.includes(name));
     expect(holding('합격', 'p-5100')).toBe(true);
@@ -170,12 +183,12 @@ test('취소한 합격이 아직 나갈 수 있으면 취소한 자리, 다시 �
       await expect(box).not.toContainText(COPY);
       await expect(box.locator('button, a, summary, [tabindex]')).toHaveCount(0);
       await expect(page.locator('.review .pill', { hasText: MARK })).toBeVisible();
-      await standsInView(page, 'correction-at-act');
+      await standsInView(page, 'correction-at-act', working(page));
       // 경고가 있어도 키보드로 다음 사진을 보고 돌아온다. 경고는 그대로 있다.
-      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press(']');
       await expect(page.locator('.review .pill', { hasText: MARK })).toHaveCount(0);
       await expect(box).toContainText(NOTICE);
-      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('[');
       await expect(page.locator('.review .pill', { hasText: MARK })).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(marks()).toHaveCount(1);
@@ -200,7 +213,6 @@ test('취소한 합격이 아직 나갈 수 있으면 취소한 자리, 다시 �
       }
       await two.goto(runPage);
       await expect(marks(two)).toHaveCount(1);
-      await two.screenshot({ path: test.info().outputPath('viewer.png') });
     });
 
     await test.step('수신처가 확인하면 새로 읽은 답이 거둔다', async () => {
@@ -234,7 +246,7 @@ test('취소한 합격이 아직 나갈 수 있으면 취소한 자리, 다시 �
         expect(answer.passCopyWarning).toBe(COPY);
         expect(holding('합격', 'p-5200')).toBe(true);
         await expect(box).toContainText(COPY);
-        await standsInView(page, 'copy-at-act');
+        await standsInView(page, 'copy-at-act', working(page));
         await page.goto('/');
         await page.goto(runPage);
         await expect(box).toContainText(COPY);

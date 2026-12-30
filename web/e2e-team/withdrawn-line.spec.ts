@@ -1,9 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { confirmKey } from '../e2e/confirm';
 import { partImage } from '../e2e-http/images';
 import { importPhotos, login, saveGoodLabel, send, train } from './two-people';
-import { NOTICE, receiverUrl, refuse, standsInView, told, warning } from './withdrawn';
+import { NOTICE, receiverUrl, refuse, standsInView, told, warning, working } from './withdrawn';
 
 /**
  * 라인 기록의 합격을 취소했는데 수신처가 확인하지 않은 때. 이번 버전은 라인 연동을 닫아 두므로 연 시험용 서버에서 걷는다
@@ -72,6 +71,8 @@ test('라인 사진의 합격을 되돌리면 수신처가 확인할 때까지 �
     expect(answers.map((answer) => answer.verdict)).toEqual(['재검', '재검']);
     const decision = answers[0]!.decisionId;
 
+    const claim = { item: 'line/' + decision, action: 'claim' };
+    expect((await send(page, project + '/review/actions', 'POST', claim)).status).toBe(200);
     await page.goto(`/p/${id}/operate/inspect/line/${decision}`);
     const review = page.locator('.review');
     const pass = review.getByRole('button', { name: '합격으로 확정', exact: true });
@@ -80,7 +81,7 @@ test('라인 사진의 합격을 되돌리면 수신처가 확인할 때까지 �
     page.on('response', (r) => {
       if (r.request().method() === 'PUT' && r.url().endsWith('/confirmation') && r.ok()) stored++;
     });
-    await confirmKey(page, 'p');
+    await page.keyboard.press('p');
     const armed = review.getByText('한 번 더');
     await expect.poll(async () => stored > 0 || (await armed.count()) > 0).toBe(true);
     if (!stored) {
@@ -102,7 +103,7 @@ test('라인 사진의 합격을 되돌리면 수신처가 확인할 때까지 �
     ).toBe(NOTICE);
     await expect(box).toContainText(NOTICE);
     await expect(box.locator('button, a, summary, [tabindex]')).toHaveCount(0);
-    await standsInView(page, 'correction-line');
+    await standsInView(page, 'correction-line', working(page));
     await page.goto(`/p/${id}/operate`);
     await expect(box).toContainText(NOTICE);
     await expect(page.getByText(NOTICE)).toHaveCount(1);

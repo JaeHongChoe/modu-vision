@@ -272,3 +272,383 @@ acceptance_comparison checks sheet times, model and count. acceptance_old_python
 No product, workflow, script or prior test changed. No full backend suite, author test rerun, live service, installation, hosted journey, browser or network delivery. The joined preview diff was read without merging or running the joined tree. The validation and held-out examples are synthetic. No inference about the contents of an actual backup follows from them.
 
 Both pytest processes and their short-lived shell children exited. The development checkout and temporary directory process inventory was empty. No detached jobs or listeners were started. `mvr --drop` removed the checkout and scratch files.
+
+## Fourth reading · `ffcd016f71`
+
+I fast-forwarded to the joint head and read the fourth repair and sentence change together. Line numbers below refer to `scripts/acceptance/customer_api.py` on that head unless a file is named. The diff of my test file against `675be30ca1` deletes exactly the twelve decorators in §10.7. No input, assertion, fixture or helper changed.
+
+### New counterexamples
+
+All case names below omit `test_` in `backend/tests/test_crosscheck_life_2026_12_30.py`. Each strict mark requires a completed comparison that accepted the input, except K64, which checks coverage after asking both versions of the product.
+
+| ID | Severity | Place | Input | Accepted as | Required | Case |
+|---|---|---|---|---|---|---|
+| K52 | MAJOR | 2131–49,2185–2200 | Only a test evaluation, 1 miss among 10 defects. New modelUse names val and gives 0 and usable. | The supplied split excludes the test from both bounds. | Require evidence of the selected cohort. A clean invented validation cannot replace a missed test defect (model_use.py:195–208,243–254). | substituted_cohort |
+| K53 | MAJOR | 2185–2200 | The published evaluation says countsComplete=false. The new card gives complete test figures and usable. | Internally consistent counts. | model_use.from_evaluation returns unknown counts and too_few. Require measured counts before claiming zero. | incomplete_cohort |
+| K54 | MAJOR | 1136–39,1339–41,3172–90 | A model-only pass waits as number 1 at removal. On reinstall it reaches the listener unchanged with HTTP 204. | Only numbers above the backup maximum need a person. | Both installations are closed. An old number cannot authorize a new automatic pass. | old_number_after_reinstall |
+| K55 | MAJOR | 1252–63,1272–76 | A summary counts one re-check for b. Its membership adds a with verdict 불합격. The pending pass notice for a disappears. | Membership covers a though neither total counts a. | Require exactly one counted category per covered decision (notice_follow.py:723–24,889–98). | uncounted_summary_member |
+| K56 | MAJOR | 1249–50,1261–63 | Two identical queued rejects numbered 1 and 2 become just 2, with an empty attempt history. | Number 2 substitutes for 1. | Require supersession evidence when history is complete. Even a discard records an attempt (decision_records.py:2771–78,2868–89). | existing_number_does_not_replace_a_lost_one |
+| K57 | MEDIUM | 1074–75,1100–01 | A known rejectSample or sourceDecisionChanged becomes null on a reject. | Same as adding an empty field. | §10.2 permits only an addition. Preserve existing facts. | missing_known_fact |
+| K58 | MEDIUM | 1103–07,1136–39 | Pass becomes 재검 with unchanged OK and its pass sentence. | Equal fields bypass held_reasons. | Require the hold reason even when the sender repeats the old reason. | hold_still_says_ok |
+| K59 | MEDIUM | 1066–67,1099,1138–39 | A reason detail acquires an internal field, with unchanged code and message. | Same codes. | Enforce notice_body.decision's nested field list. | hidden_field_in_reason |
+| K60 | MAJOR | 1082–83,1119–21 | A field_pass_miss alert's already closed gate changes independentMisses from 1 to 0. | reviewAllNormal is true. | field_evidence.py:433–38,451–64,1817–24 preserves measured misses. Compare the whole transformed gate. | gate_forgets_a_miss |
+| K61 | MEDIUM | 3296–3318,3350–61 | On reread a held photo says REVIEW and has the new handoutStop but keeps the old OK reason and pass message. | Each field can independently keep its old value. | Require all of photo_says together, or the coherent replacement triple at continue. | reread_keeps_old_pass_reason |
+| K62 | MEDIUM | 2932–46,2993–96 | Open-only STOP in a permitted 422, a mixed Unicode-escape JSON success or the removal snapshot. | Raw byte search on non-save 200 only. | Check decoded text in every new-release answer. A later reinstall might catch the saved form. | open_sentence_outside_plain_success |
+| K63 | MEDIUM | 168–77,318–19,512–14 | Same report HTML contains the opened reentry advice from report_cover.py:97. | Excluded as unread. | The journey requests saved report links. Apply §11.2 or identify retained historical documents explicitly. | open_sentence_in_report |
+| K64 | MINOR | test_life_sentences_2026_12_30.py:142–62 | OPENED[3] comes from before_training with the fast classifier available. | Source scan accepts the other matching fragment. Neither direct probe asks for this one. | Call pass_line.py:102–17 in both states. The checker itself recognizes the fragment. | open_fragment_before_training |
+| K65 | MAJOR | 967–83,999–1002,3221–29 | Directory scan starts at 1. Receipt at 2, timed-out row still waiting at read time 3. Backup drops it at 4. | Time 2 counts after the live snapshot. | Boundary at the project's ledger read, not before listing ledgers. A pre-read receipt cannot discharge a row observed later. | receipt_before_live_queue_read |
+| K66 | MEDIUM | 336–40,473–74,3114–23 | One pretrained recipe becomes an empty list. | Expected length change. | The stated reason permits adding recipes. Preserve existing rows. | catalogue_addition_cannot_delete_a_recipe |
+| K67 | MEDIUM | 1086–92,1111–14,1308–12 | Published reject with a person's NG and an audit sample. A receipt changes a manual model name or supplies regions in place of the empty list. | Any nonblank name or any regions on the audit stream. | Only a generated clock changes and only an undecided sample hides regions (display_names.py:105–14, decision_records.py:1869–86,2250–58). | unmasked_list_facts |
+
+### Disposition on the joined checker
+
+Closed means the original input fails comparison. Related counterexamples are numbered separately.
+
+| ID | Status | Place | Group rollback failures |
+|---|---|---|---|
+| K40 | Closed | 349–53,1868–74,2683–88 require exact zero | 2 |
+| K41 | Closed | 1020–30,1124–39 compare each carried verdict | 3 |
+| K42 | Closed | 1296–1313,3163–74 check each list and receiver | 1 |
+| K43 | Closed | 999–1002,3235–38 exclude receipts before removal backup | 1 |
+| K44 | Closed | 1203–07,1349–56 require failure evidence | 1 |
+| K45 | Closed | 2131–49,2185–2200 reject unknown split and excess misses | 2 |
+| K46 | Closed | 375–88,2493–99,3074 compare effective board order | 2 |
+| K47 | Closed | 3296–3318,3350–54 compare reread rejects | 1 |
+| K48 | Closed | 650–53 exclude boolean loads | 1 |
+| K49 | Closed | 2278–2336 verify assignment and timestamp | 2 |
+| K50 | Closed | 2368–71 require three shares summing to one, with positive training and validation shares and a nonnegative test share | 2 |
+| K51 | Closed | 3186–91 reconcile retained and backup queues separately | 1 |
+
+I kept the unmarked tests and temporarily replaced the checker alone with the copy from `675be30ca1`. This was one group rollback, not an isolation of individual lines. The development server (mvr) gave **62 passed, 19 deliberately failed, 0 xfailed, 0 skipped**. Every failure was `Silent: wrong answer accepted`. The joined checker is restored.
+
+<details>
+<summary>Exact failed rollback node IDs</summary>
+
+```text
+backend/tests/test_crosscheck_life_2026_12_30.py::test_boolean_workload
+backend/tests/test_crosscheck_life_2026_12_30.py::test_changed_notice_fact[change0]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_changed_notice_fact[change1]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_changed_notice_fact[change2]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_implicit_class_order[compare]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_implicit_class_order[return]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_lost_rejection_on_reread
+backend/tests/test_crosscheck_life_2026_12_30.py::test_model_use_bounds[None-0-usable]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_model_use_bounds[test-2-misses]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_new_split_defaults[shares0]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_new_split_defaults[shares1]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_no_proof_of_initial_pass[extra0]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_no_proof_of_initial_pass[extra1]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_nonzero_share[-1e-13]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_nonzero_share[1e-13]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_notice_created_between_backup_and_removal
+backend/tests/test_crosscheck_life_2026_12_30.py::test_other_project_receipt
+backend/tests/test_crosscheck_life_2026_12_30.py::test_stale_receipt_before_removal
+backend/tests/test_crosscheck_life_2026_12_30.py::test_unattempted_retry
+```
+
+</details>
+
+### Rules and limits, §§10.2–10.5
+
+1. **Whole record.** I followed each ON_THE_WAY branch from queue projection through receipt and list matching. Revisions must increase when changed. Ordinary reason codes keep order. Frozen-camera constants are exact. The alert wording exception excludes test and drift_alert. K57–K60 and K67 separate null additions, unchanged hold reasons, nested facts, closed gates and masking. On a photo the earlier server compares whole rows. The new one checks added PHOTO_ROW fields and permits the two obsolete heatmap links to go. K61 shows the gap between the precise page comparison and the second read. I also traced TO_DATE, UPDATED, AGAIN and ADDED. K66 exceeds the stated update exception.
+2. **Delivery evidence.** I followed snapshot to archive, archive to removal snapshot, update, return, both restores and reinstall through each_queue, kept_whole and snapshot. Reinstall checks two queues. Restore checks receiver absence and listener history. The earlier-backup limit on return and loss of update-only notices with operator approval are explicit. They do not explain K54–K56 or K65. In particular, K56 needs no attempt outside the twenty-entry window. K65 isolates the live-to-backup comparison.
+3. **Conservative verdict.** I checked the product calls behind the grids for initial verdict, assignment, split ratios, board order, model use and its cells (guards 963–993,1038–1087), validation counts (closed-release cases 151–52), intervals and daily yields (held-pass cases 140–48). The grid for model use starts with numbers and calls answer. It omits the earlier choice of whether a measured cohort exists and which one to use. K52–K53 compare with from_evaluation as well.
+4. **Remaining limits.** I did not infer loss merely from noncommon list fields, the unknown return-backup time, truncated attempts, absent line traffic, missing test-photo rows, a stricter not_usable code, an unknown normal label, the smaller journey's absent baseline or the documented limits on explanations, estimates and sizes. K67 uses common fields. K52 needs only the published split and miss. K53 uses the explicit lack of measurements.
+
+### Sentences and prior saved answers, §11
+
+I searched the comparison for Korean literals, including fragments and concatenations, and checked the product branches. All twelve new-release entries in QUOTED are accounted for in both states (sentence tests 31–94). Ten read a function result, including the upgrade criterion with reevaluation disabled and the capabilities path with the anomaly engine unavailable. Two read the actual receiver and folder constants directly. The seven response locations and the CSV names use product routes (167–214). The opening probe for those routes switches automatic pass. The separate paired tests switch both locks. The one published sentence is checked against the saved baseline. The training reason is entered by the journey.
+
+Two of the five opening fragments come from the paired probes. Two more come from after_training and model_use.answer. K64 concerns the remaining one. The source scan at 142–52 accepts any matching fragment and exempts report_cover.py. K62–K63 show the limits of the statement that no new answer can contain such a sentence. The HTML probe tests a retained link with matching bytes, without assuming the new server generated the original document.
+
+**Dependence on editing.** I reverted only `held_passes_answers.json` to the parent of `5660e57b3f`, leaving the joined checker and tests in place. The three fixture consumers ran together on the development server (mvr). **588 passed, 268 deliberately failed, 0 xfailed, 0 skipped.** The fixture was restored after synchronization.
+
+- The direct assertion at sentence tests 130–33 that the new side contains STOP and neither side contains opening language depends on the hand edit. The statement about the published side alone does not. The other 61 sentence cases passed with the old fixture.
+- The remaining failures were 118 held-pass cases and 149 guard cases. These require a clean positive baseline, including before testing unrelated mutations. They do not establish 267 distinct wording regressions. For example guards 444–46,456–58 first check the whole saved answer. A negative test that only requires some refusal can still pass against stale text.
+- The edit makes the saved comparison usable as a constructed expectation. The product calls independently support the two replacements. Neither those calls nor the edited answers are a fresh recording of the complete journey.
+
+<details>
+<summary>Exact failed node IDs with only the earlier fixture restored</summary>
+
+```text
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/home-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/home-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/home-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/home-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=csv-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=csv-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=csv-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=csv-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=jsonl-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=jsonl-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=jsonl-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png&format=jsonl-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-search?q=.png-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-summary?start=2026-12-30T00:00:00Z&end=2026-12-31T00:00:00Z-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-summary?start=2026-12-30T00:00:00Z&end=2026-12-31T00:00:00Z-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-summary?start=2026-12-30T00:00:00Z&end=2026-12-31T00:00:00Z-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/decision-summary?start=2026-12-30T00:00:00Z&end=2026-12-31T00:00:00Z-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/drift-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/drift-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/drift-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/drift-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run1-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run1-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run1-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run1-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/photos-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/photos-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/photos-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/photos-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/results.csv-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/results.csv-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/results.csv-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run2/results.csv-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3/photos-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3/photos-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3/photos-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run3/photos-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/photos-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/photos-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/photos-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/photos-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/results.csv-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/results.csv-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/results.csv-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/results.csv-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/rows-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/rows-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/rows-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/inspections/run4/rows-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/calibration-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/calibration-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/calibration-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/calibration-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/designation-preview-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/designation-preview-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/designation-preview-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/designation-preview-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/evaluation-charts-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/evaluation-charts-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/evaluation-charts-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/evaluation-charts-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/results-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/results-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/results-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/results-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/routing-forecast-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/routing-forecast-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/routing-forecast-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/models/job_model1/routing-forecast-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operation-trends-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operation-trends-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operation-trends-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operation-trends-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operations-status-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operations-status-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operations-status-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/operations-status-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review/settings-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review/settings-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review/settings-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/review/settings-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/training/catalogue-0]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/training/catalogue-False]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/training/catalogue-None]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_a_field_that_nobody_named_is_refused_in_every_answer[held-/projects/project1/training/catalogue-OK]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-a bucket of an inspection]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-a certification that is met]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-a line of the queue]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-a photo that a model of nobody judged]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-a record that nobody can read]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-a verdict of a day]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-a zero that is no number]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-another reason of a photo]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-beside a certification]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-deep in a policy]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[compare-in a point of the chart]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-a bucket of an inspection]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-a certification that is met]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-a line of the queue]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-a photo that a model of nobody judged]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-a record that nobody can read]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-a verdict of a day]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-a zero that is no number]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-another reason of a photo]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-beside a certification]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-deep in a policy]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-1-in a point of the chart]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-a bucket of an inspection]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-a certification that is met]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-a line of the queue]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-a photo that a model of nobody judged]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-a record that nobody can read]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-a verdict of a day]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-a zero that is no number]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-another reason of a photo]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-beside a certification]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-deep in a policy]
+backend/tests/test_acceptance_guards_2026_12_30.py::test_an_addition_with_a_name_has_its_value[restore-2-in a point of the chart]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/home]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/decision-search?q=.png&format=csv]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/decision-search?q=.png&format=jsonl]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/decision-search?q=.png]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/decision-summary?start=2026-12-30T00:00:00Z&end=2026-12-31T00:00:00Z]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/drift]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run2/photos]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run2/results.csv]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run2]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run3/photos]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run3]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run4/photos]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run4/results.csv]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run4/rows]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections/run4]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/inspections]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/models/job_model1/calibration]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/models/job_model1/designation-preview]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/models/job_model1/evaluation-charts]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/models/job_model1/results]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/models/job_model1/routing-forecast]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/operation-trends]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/operations-status]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/review/settings]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/review]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1/training/catalogue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects/project1]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_an_answer_of_the_version_before_the_update_is_refused[/projects]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a day lost a photo]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a held photo is in no queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a held photo is twice in the queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a held photo without its reason]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a list lost the old verdict]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a list tells the old verdict]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a part of a photo]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a pass is counted twice]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a pass is in no number]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a pass is still counted]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a range that is too narrow]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a reject is held as well]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-a yield while passes wait]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-an alert appears]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-an opened forecast]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-another photo is in the queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-another reason]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-less work than there is]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-no revision]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-nothing says why it may not leave]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-one photo is still passed]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-one photo more is held]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the candidates are not told]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the chart still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the confirmed photos]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the evidence still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the number of the queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the period lost a photo]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the policy still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the rate of the model is set aside]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the report of the day]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the rule still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the start page counts less]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the start page leads elsewhere]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the start page says that passes are open]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the start page tells an opening]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the verdict of the day is lost]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the waiting photos of an inspection]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[compare-the work of a day]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a day lost a photo]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a held photo is in no queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a held photo is twice in the queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a held photo without its reason]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a list lost the old verdict]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a list tells the old verdict]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a part of a photo]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a pass is counted twice]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a pass is in no number]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a pass is still counted]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a range that is too narrow]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a reject is held as well]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-a yield while passes wait]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-an alert appears]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-an opened forecast]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-another photo is in the queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-another reason]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-less work than there is]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-no revision]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-nothing says why it may not leave]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-one photo is still passed]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-one photo more is held]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the candidates are not told]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the chart still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the confirmed photos]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the evidence still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the number of the queue]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the period lost a photo]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the policy still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the rate of the model is set aside]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the report of the day]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the rule still opens]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the start page counts less]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the start page leads elsewhere]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the start page says that passes are open]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the start page tells an opening]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the verdict of the day is lost]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the waiting photos of an inspection]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_any_other_word_about_the_held_passes_is_refused[restore-1-the work of a day]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_between_two_answers_is_no_difference
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[a count-/projects/project1/drift]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[a count-/projects/project1/operation-trends]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[a day is missing-/projects/project1/drift]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[a day is missing-/projects/project1/operation-trends]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[a day later-/projects/project1/drift]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[a day later-/projects/project1/operation-trends]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[it is not midnight yet-/projects/project1/drift]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[it is not midnight yet-/projects/project1/operation-trends]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[photos moved with the day-/projects/project1/drift]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_midnight_excuses_nothing_else[photos moved with the day-/projects/project1/operation-trends]
+backend/tests/test_held_passes_answers_2026_12_30.py::test_the_photos_passed_before_the_update_wait_for_a_person_everywhere
+backend/tests/test_life_sentences_2026_12_30.py::test_the_published_version_keeps_its_own_sentence
+```
+
+</details>
+
+### Restored verification and scope
+
+With the joined checker and fixture restored, mvr at `9c30e7017a` ran the entire review file and all three fixture consumers together. **937 passed, 0 failed, 19 strict xfailed, 0 skipped.** All 81 existing review cases passed, including all 19 that failed on rollback. The other passes were 649 in `test_acceptance_guards_2026_12_30.py`, 145 in `test_held_passes_answers_2026_12_30.py` and 62 in `test_life_sentences_2026_12_30.py`. The 19 expected failures cover K52–K66.
+
+With both K67 probes added, the entire review file at `ab231dd590` ran again on mvr. **81 passed, 0 failed, 21 strict xfailed, 0 skipped.** The 16 new findings comprise 7 MAJOR, 8 MEDIUM and 1 MINOR. Failed rollback node IDs above include all parameters.
+
+I used synthetic answers, queue histories and product functions. No live installation, hosted journey, external receiver, real backup, browser, training or whole backend suite ran in this review. These are gaps in what the comparison can prove. I did not observe a customer loss. All four mvr pytest commands and their children finished. The development checkout and scratch process inventory was empty. I started no detached listener or service. `mvr --drop` removed the server checkout and scratch folder. Only the review file and this report changed permanently.
+
+**I do not sign the customer-life comparison at `ffcd016f71` because K52–K56, K60 and K65 allow an unproved usable model, a hidden miss, a pass without a person or a lost notice.**

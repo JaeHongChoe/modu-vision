@@ -25,14 +25,22 @@ const verdicts = (decision: string) =>
 export const told = (decision: string) =>
   expect.poll(() => verdicts(decision).at(-1), { timeout: 60_000 });
 
+/** 한 장씩 확인에서 경고와 함께 다 보여야 하는 것: 사진과 두 확정 단추 */
+export const working = (page: Page) => [
+  page.locator('.review .review-image'),
+  page.locator('.review').getByRole('button', { name: '합격으로 확정', exact: true }),
+  page.locator('.review').getByRole('button', { name: '불합격으로 확정', exact: true }),
+];
+
 export const warning = (page: Page) => page.locator('[data-withdrawal]').getByRole('alert');
 
 /** 두 크기, 밝고 어두운 화면, 200% 확대에서 경고가 스크롤 없이 다 보이고 화면이 옆으로 넘치지 않는다. */
-export async function standsInView(page: Page, name: string, box: Locator = warning(page)) {
+export async function standsInView(page: Page, name: string, also: Locator[] = []) {
+  const box = warning(page);
   const dir = process.env.MV_REVIEW_CAPTURES;
   const whole = async (label: string) => {
     await page.evaluate(() => window.scrollTo(0, 0));
-    await expect(box).toBeInViewport({ ratio: 1 });
+    for (const part of [box, ...also]) await expect(part).toBeInViewport({ ratio: 1 });
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,

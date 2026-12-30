@@ -19,6 +19,7 @@ import {
   type ModelListItem,
   type InspectionRun,
 } from './api';
+import { useReevaluate } from './api/hooks';
 import { routingForecastKey, useRoutingForecast } from './api/routingForecast';
 import type { CandidateValidation } from './api/training';
 import { comparisonSummary } from './assistant/modelSummary';
@@ -30,6 +31,9 @@ import { record } from './messages.record';
 import { dropAnswers } from './screens/signInKeeping';
 import { DriftScreen } from './screens/field/DriftScreen';
 import { useReception } from './screens/inspection/useReception';
+import { reevaluationFromServer } from './api/http/evaluationHttp';
+import { summaryOf } from './screens/result/ModelRecord';
+import { decisionVerdict } from './domain/resultDecision';
 import { DecisionStrip } from './screens/result/DecisionStrip';
 import { NamedResult } from './screens/result/NamedResult';
 import { ComparisonView } from './screens/train/ComparisonView';
@@ -964,6 +968,10 @@ if (process.env.PAGE_READ_PORT) {
             const before = await bounds();
             if (zoom !== 2) expect(before.hidden).toBeLessThan(3);
             console.log('zoom', zoom, before);
+            if (zoom === 2)
+              expect(
+                await panel.evaluate((el) => el.getBoundingClientRect().top),
+              ).toBeLessThanOrEqual(1);
             expect(before.scale).toBe(1);
             expect(before.hidden).toBeGreaterThan(1);
             if (!before.noteVisible) clipped.push(zoom);
@@ -1032,4 +1040,426 @@ it('V24 N1의 보류 장수 검사가 보류 60장도 6장으로 받아들이지
   ).split("test('N9")[0]!;
   const prefix = spec.match(/toContainText\('([^']*보류한 합격 후보 6)'\)/)?.[1];
   expect(prefix && '재검 0 + 보류한 합격 후보 60'.includes(prefix)).not.toBe(true);
+});
+
+// 세 독립 문서와 실제 HTTP 서버를 사용한다. 응답의 순서만 제어하고 본문과 번호는 바꾸지 않는다.
+if (process.env.PAGE_READ_HTTP) {
+  describe('실제 HTTP 결과 화면', () => {
+    let afterOld = -1;
+    let asks = -1;
+    let stale = '',
+      fresh = '';
+    beforeAll(async () => {
+      const { chromium } = await import('playwright');
+      const { execFileSync } = await import('node:child_process');
+      const { default: setup } = await import('../e2e-http/global-setup');
+      const close = await setup();
+      try {
+        const browser = await chromium.launch();
+        try {
+          const baseURL = (await import('../playwright.http.config')).default.use!.baseURL!;
+          const reader = await browser.newPage({
+            baseURL,
+            viewport: { width: 1920, height: 1080 },
+          });
+          const writer = await browser.newPage({ baseURL, viewport: { width: 1366, height: 768 } });
+          for (const page of [reader, writer]) page.setDefaultTimeout(12000);
+          const seed = (name: string, ...args: string[]) =>
+            JSON.parse(
+              execFileSync(
+                (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
+                [
+                  '-m',
+                  'web.e2e-http.' + name,
+                  resolve(process.env.MV_E2E_TMP!, 'projects'),
+                  ...args,
+                ],
+                { cwd: resolve('..'), encoding: 'utf8' },
+              ),
+            );
+          const { classification: id } = seed('evaluation_charts_fixture', '--test');
+          const path = '/api/v2/projects/' + id;
+          const projectRead = await reader.request.get(path);
+          const model = (await projectRead.json()).latestModelId;
+          const strip = reader.getByTestId('decision-strip');
+          const verdict = strip.locator('[data-model-use]');
+          await reader.goto('/p/' + id + '/result/model/' + model);
+          await verdict.waitFor();
+          await writer.goto('/p/' + id + '/result');
+          await writer.getByTestId('decision-strip').locator('[data-model-use]').waitFor();
+          await writer.locator('[data-testid="threshold-fold"] > summary').click();
+          const panel = writer.getByTestId('threshold-preview');
+          await panel.getByRole('slider', { name: '판정 기준' }).press('End');
+          await panel.getByRole('button', { name: '판정 기준 저장…' }).click();
+          const gate = () => {
+            let release!: () => void;
+            const wait = new Promise<void>((r) => {
+              release = r;
+            });
+            let done = false;
+            return {
+              wait,
+              release: () => {
+                done = true;
+                release();
+              },
+              delivered: () => done,
+            };
+          };
+          const generic = await browser.newPage({
+            baseURL,
+            viewport: { width: 1920, height: 1080 },
+          });
+          generic.setDefaultTimeout(12000);
+          const settled = gate();
+          const delayed = gate();
+          const mainVerdict = generic.getByTestId('decision-strip').locator('[data-model-use]');
+          await generic.route(
+            '**/routing-forecast',
+            async (route) => {
+              const response = await route.fetch();
+              settled.release();
+              await delayed.wait;
+              await route.fulfill({ response });
+            },
+            { times: 1 },
+          );
+          await generic.goto('/p/' + id + '/result');
+          await vi.waitFor(() => expect(settled.delivered()).toBe(true), { timeout: 12000 });
+          const hold = gate();
+          let requests = 0;
+          await reader.route('**/routing-forecast', async (route) => {
+            requests++;
+            await hold.wait;
+            await route.continue();
+          });
+          try {
+            await writer
+              .getByRole('alertdialog')
+              .getByRole('button', { name: '저장', exact: true })
+              .click();
+            await writer.getByText('판정 기준을 저장했습니다.').waitFor();
+            const now = await reader.request.get(path);
+            expect(now.headers().etag).toBeTruthy();
+            expect(now.headers().etag).not.toBe(projectRead.headers().etag);
+            await strip
+              .getByText(/확인 중/)
+              .first()
+              .waitFor({ timeout: 40000 });
+            expect(await verdict.count()).toBe(0);
+          } finally {
+            hold.release();
+            delayed.release();
+          }
+          await verdict.waitFor();
+          await reader.waitForTimeout(700);
+          asks = requests;
+          await mainVerdict.waitFor();
+          const freshEl = strip.locator('[data-model-use]');
+          stale = await mainVerdict.innerText();
+          fresh = await freshEl.innerText();
+          console.log('generic before reload', stale, 'named', fresh);
+          await generic.reload();
+          await mainVerdict.waitFor();
+          expect(await mainVerdict.innerText()).toBe(fresh);
+          expect(fresh).toBe(ban);
+          await generic.close();
+          console.log('V17', requests);
+          await reader.unrouteAll({ behavior: 'wait' });
+          // 다시 연결할 때 먼저 시작한 결과 조회만 지연한다. 저장 뒤의 새 조회는 먼저 끝난다.
+          const { too_few: small } = seed('model_use_fixture');
+          await reader.goto('/p/' + small + '/result');
+          await strip.locator('[data-model-use="too_few"]').waitFor();
+          const edit = reader.getByRole('button', { name: '이름표 바꾸기' });
+          await edit.scrollIntoViewIfNeeded();
+          const got = gate();
+          const old = gate();
+          const sent = gate();
+          await reader.route(
+            /\/results\?includeCurrentLabels=true$/,
+            async (route) => {
+              const response = await route.fetch();
+              expect(response.ok()).toBe(true);
+              got.release();
+              await old.wait;
+              await route.fulfill({ response });
+              sent.release();
+            },
+            { times: 1 },
+          );
+          const forecast = gate();
+          await reader.route('**/routing-forecast', async (route) => {
+            await forecast.wait;
+            await route.continue();
+          });
+          const fixed = reader.locator('.wrong.fixed');
+          try {
+            await reader.evaluate(() => {
+              window.dispatchEvent(new Event('offline'));
+              window.dispatchEvent(new Event('online'));
+            });
+            await vi.waitFor(() => expect(got.delivered()).toBe(true), { timeout: 12000 });
+            const patch = reader.waitForResponse(
+              (r) => r.request().method() === 'PATCH' && r.url().includes('/photos/'),
+            );
+            await edit.click();
+            expect((await patch).ok()).toBe(true);
+            forecast.release();
+            await fixed.waitFor();
+            console.log('saved', await fixed.count());
+          } finally {
+            forecast.release();
+            old.release();
+          }
+          await vi.waitFor(() => expect(sent.delivered()).toBe(true), { timeout: 12000 });
+          await reader.waitForTimeout(1500);
+          afterOld = await fixed.count();
+          await reader.unrouteAll({ behavior: 'wait' });
+          await reader.reload();
+          await fixed.waitFor();
+          console.log('afterOld', afterOld, 'reload', await fixed.count());
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await close();
+      }
+    }, 150000);
+    it('V17 다른 창에서 판정 기준을 저장한 뒤 새 답까지 확인 중이다', () => expect(asks).toBe(1));
+    it.fails(
+      'V29 다른 창의 저장 전 시작한 일반 결과 첫 조회도 같은 모델의 최신 판단을 표시한다',
+      () => expect(stale).toBe(fresh),
+    );
+    it.fails('V25 저장한 이름표의 고친 표시가 앞선 결과 조회 뒤에도 남는다', () =>
+      expect(afterOld).toBe(1),
+    );
+  });
+}
+
+const current = {
+  id: 'again',
+  evaluatedAt: '2026-12-30T00:00:00Z',
+  evaluated: 8,
+  originalTotal: 8,
+  metrics: {
+    total: 8,
+    missed: 1,
+    falseRejects: 0,
+    review: 7,
+    modelReview: 2,
+    recordedReview: 2,
+    defects: 3,
+    goods: 5,
+  },
+};
+const latest = (total: number | null) =>
+  reevaluationFromServer({
+    ...current,
+    modelId: 'm',
+    evaluatedAt: 1000,
+    exclusions: {},
+    metrics: { ...current.metrics, total },
+  } as unknown as Parameters<typeof reevaluationFromServer>[0]);
+const revisited = {
+  ...item,
+  evaluationRequired: null,
+  currentEvaluation: current,
+  modelUse: { ...current.metrics, good: 5, split: 'test', review: 2 },
+} as unknown as ModelListItem;
+it('재평가 모델의 목록은 전체 7장 중 모델이 보낸 재검 2장만 센다', () => {
+  expect(listedFigures(revisited)?.review).toBe(2);
+});
+it.fails('V26 같은 재평가의 상세와 이력에서 보류를 포함한 7장을 재검이라고 하지 않는다', () => {
+  const details = html(cache(), <Metrics item={revisited} />);
+  expect([details, summaryOf(latest(8))].map((text) => text.includes('재검 7장'))).toEqual([
+    false,
+    false,
+  ]);
+});
+it.fails('V27 평가한 사진이 8장이고 총계가 null이면 사진이 남지 않았다고 하지 않는다', () => {
+  expect(summaryOf(latest(null))).not.toContain('평가할 사진이 남지 않았습니다');
+});
+
+function refusedComparison() {
+  const active = {
+    ...item,
+    id: 'a',
+    evaluationRequired: null,
+    modelUse: { code: 'not_usable', name: '검사 부적합', sentence: ban },
+  } as unknown as ModelListItem;
+  const p = { ...project(), activeModelId: 'a' };
+  const models = {
+    data: { items: [active], activeModelId: 'a' },
+    isSuccess: true,
+  } as unknown as UseQueryResult<ModelList>;
+  const client = cache();
+  client.setQueryData(['designations', 'p'], { items: [], activeModelId: 'a' });
+  return [
+    html(client, <ModelsPanel project={p} models={models} catalogue={undefined} />),
+    html(
+      cache(),
+      <ComparisonView
+        project={p}
+        comparison={{
+          split: 'test',
+          splitDigest: 'd',
+          usedForSelection: false,
+          usedForPassPolicy: false,
+          total: 8,
+          photoIdsHash: 'same',
+          rankingAllowed: true,
+          models: [{ ...a, missed: 2 }, b],
+        }}
+        items={[active]}
+        catalogue={undefined}
+        activeModelId="a"
+        onDesignate={() => {}}
+        onReady={() => {}}
+        onClose={() => {}}
+      />,
+    ),
+  ];
+}
+it('검사 부적합인 운영 모델의 목록과 비교표를 함께 연다', () => {
+  const [table, comparison] = refusedComparison();
+  expect(table).toContain('운영 중 · 교체 필요');
+  expect(comparison).toContain('운영 중');
+});
+it.fails('V28 운영 모델이 검사 부적합이면 비교표에도 교체 필요가 남는다', () => {
+  expect(refusedComparison()[1]).toContain('운영 중 · 교체 필요');
+});
+
+function labelHoldCard() {
+  const client = cache();
+  client.setQueryData(routingForecastKey('p', 'm'), {
+    held: true,
+    modelId: 'm',
+    holdReason: 'normal_label_required',
+    modelUse: null,
+  });
+  const verdict = decisionVerdict({ forbidden: false, missed: 0, held: false });
+  return html(
+    client,
+    <DecisionStrip
+      project={{ ...project(), activeModelId: null, normalLabelRequired: true, normalLabel: null }}
+      verdict={verdict}
+      missed={{ missed: 0, defects: 8 }}
+    />,
+  );
+}
+it.fails(
+  'V30 양품 이름표 지정 보류가 있으면 저장된 놓침 0장만으로 평가 통과를 표시하지 않는다',
+  () => {
+    expect(labelHoldCard()).not.toContain('평가 통과');
+  },
+);
+
+async function delayedHistory() {
+  const client = cache();
+  const key = ['reevaluations', 'p', 'm'];
+  let finish!: (prior: ReturnType<typeof latest>[]) => void;
+  const old = new Promise<ReturnType<typeof latest>[]>((resolve) => {
+    finish = resolve;
+  });
+  const inFlight = client.fetchQuery({ queryKey: key, queryFn: () => old });
+  const newer = latest(8);
+  const local = { ...api, evaluations: { run: async () => newer } } as unknown as Api;
+  let run!: ReturnType<typeof useReevaluate>;
+  function Reader() {
+    run = useReevaluate('p', 'm');
+    return null;
+  }
+  html(
+    client,
+    <ApiProvider api={local}>
+      <Reader />
+    </ApiProvider>,
+  );
+  await run.mutateAsync();
+  const head = () => client.getQueryData<{ id: string }[]>(key)?.[0]?.id;
+  const first = head();
+  finish([]);
+  await inFlight;
+  return [first, head()];
+}
+it('실제 재평가 성공 콜백이 이력 첫 행에 새 평가를 넣는다', async () => {
+  expect((await delayedHistory())[0]).toBe('again');
+});
+it.fails(
+  'V31 재평가보다 먼저 시작한 이력 조회가 늦게 와도 방금 마친 평가를 지우지 않는다',
+  async () => {
+    expect((await delayedHistory())[1]).toBe('again');
+  },
+);
+it('판단에 관계없는 이름만 바뀌면 같은 설정 번호의 답을 유지하고 다른 번호이면 거둔다', () => {
+  probe.refs = [];
+  const client = cache();
+  const key = routingForecastKey('p', 'm');
+  client.setQueryData(key, oldAnswer);
+  const observer = new QueryObserver(client, { queryKey: key, queryFn: async () => oldAnswer });
+  const view = (name: string, settingsRevision: string) => {
+    client.setQueryData(['project', 'p'], { ...project(), name, settingsRevision });
+    return read(observer.getCurrentResult(), 'p', 'm', client).data;
+  };
+  expect(view('첫 이름', '1')).toEqual(oldAnswer);
+  expect(view('새 이름', '1')).toEqual(oldAnswer);
+  expect(view('새 이름', '2')).toBeUndefined();
+});
+it('비운영 제한만 알려진 모델도 예상량을 읽는 동안 확인 중이라고 말한다', () => {
+  probe.refs = [];
+  probe.index = 0;
+  probe.result = { isFetching: true };
+  try {
+    const shown = html(
+      cache(),
+      <DecisionStrip
+        project={{ ...project(), activeModelId: null }}
+        verdict="improve"
+        missed={null}
+        trialOnly
+        pretrained
+        pretraining="disabled"
+      />,
+    );
+    expect(shown).toContain('확인 중');
+    expect(shown).not.toContain('비운영 검사만 가능합니다');
+  } finally {
+    probe.result = null;
+  }
+});
+
+// 응답 계약에서 행과 묶음의 장수는 모두 null일 수 있다. 분자가 측정돼 있어도 분모가 없다.
+function unknownSize() {
+  const total = null as unknown as number;
+  return html(
+    cache(),
+    <ComparisonView
+      project={project()}
+      comparison={{
+        split: 'test',
+        splitDigest: 'd',
+        usedForSelection: false,
+        usedForPassPolicy: false,
+        total,
+        photoIdsHash: 'same',
+        rankingAllowed: false,
+        models: [
+          { ...b, total },
+          { ...b, modelId: 'c', total },
+        ],
+      }}
+      items={[]}
+      catalogue={undefined}
+      activeModelId={null}
+      onDesignate={() => {}}
+      onReady={() => {}}
+      onClose={() => {}}
+    />,
+  );
+}
+it('전체 장수가 미측정인 비교표도 사람에게 보낸 장수는 표시한다', () => {
+  expect(unknownSize()).toContain('3장');
+});
+it.fails('V32 모델과 묶음의 전체 장수가 모두 null일 때 3장을 전체의 0%라고 하지 않는다', () => {
+  expect(unknownSize()).not.toContain('전체의 0%');
 });
