@@ -1,5 +1,5 @@
 import type { Reading, ReadingVerdict } from '../../api';
-import { confidenceLevel, percent, weakestIndex } from '../../domain/reading';
+import { confidenceLevel, confidenceText, weakestIndex } from '../../domain/reading';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { reading as M } from '../../messages.reading';
 
@@ -42,7 +42,7 @@ export function Readings({
                   <span
                     key={k}
                     className={`ch ${level}${k === weak ? ' weak' : ''}`}
-                    title={score === undefined ? undefined : percent(score)}
+                    title={score === undefined ? undefined : confidenceText(score)}
                   >
                     {c}
                   </span>
@@ -50,13 +50,14 @@ export function Readings({
               })}
             </p>
             <p className="small">
-              {M.readings.confidence(percent(r.confidence))} · {M.readings.threshold(threshold)}
+              {M.readings.confidence(confidenceText(r.confidence))} ·{' '}
+              {M.readings.threshold(threshold)}
             </p>
             {weak >= 0 && chars[weak] !== undefined && (
               <p className="small muted">
                 {M.readings.weakest(
                   chars[weak] as string,
-                  percent(r.characterConfidence[weak] as number),
+                  confidenceText(r.characterConfidence[weak] as number),
                   weak,
                 )}
               </p>

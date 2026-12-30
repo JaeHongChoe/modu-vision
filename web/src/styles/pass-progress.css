@@ -1,0 +1,72 @@
+/* 자동 합격까지 남은 조건 (결과 확인의 자동 합격 카드) */
+.pass-evidence > .pass-progress-line {
+  margin: var(--s-2) 0 0;
+  max-width: 110ch;
+}
+.pass-progress {
+  display: grid;
+  gap: var(--s-3);
+  margin: var(--s-3) 0;
+}
+.pass-conditions {
+  max-width: 960px;
+}
+.pass-conditions thead th:not(:first-child) {
+  text-align: right;
+  white-space: nowrap;
+}
+.pass-conditions td {
+  vertical-align: top;
+  white-space: nowrap;
+}
+.pass-condition-note {
+  display: block;
+  margin-top: 2px;
+  max-width: 60ch;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+.pass-conditions .is-unmet,
+.pass-conditions .is-waiting,
+.pass-conditions .is-blocked {
+  font-weight: 600;
+}
+.pass-conditions .is-blocked {
+  color: var(--fail);
+}
+.pass-conditions .is-unmeasured {
+  color: var(--text-2);
+}
+.pass-progress-rules {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding-left: 1.2em;
+  max-width: 80ch;
+}
+.pass-estimate {
+  display: grid;
+  gap: 2px;
+}
+.pass-estimate h4,
+.pass-estimate p {
+  margin: 0;
+  font-size: var(--fs-sm);
+  max-width: 80ch;
+}
+/* 좁은 화면: 조건 이름이 한두 글자씩 끊기지 않게 하고, 긴 상태 문구가 줄을 바꾼다 */
+@media (max-width: 640px) {
+  .pass-conditions th[scope='row'] {
+    min-width: 9.5em;
+  }
+  .pass-conditions th,
+  .pass-conditions td {
+    padding-left: var(--s-1);
+    padding-right: var(--s-1);
+  }
+  .pass-conditions td:last-child {
+    white-space: normal;
+    word-break: keep-all;
+  }
+}

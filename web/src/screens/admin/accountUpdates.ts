@@ -59,7 +59,14 @@ export function changeRequest(user: User, change: UserChange) {
   const path = 'users/' + user.id;
   switch (change.kind) {
     case 'rename':
-      return { path, method: 'PATCH', body: { display_name: change.display_name } };
+      return {
+        path,
+        method: 'PATCH',
+        body: {
+          display_name: change.display_name,
+          expected_display_name: user.display_name ?? null,
+        },
+      };
     case 'access':
       return { path, method: 'PATCH', body: { disabled: change.disabled } };
     case 'reset':
@@ -81,7 +88,10 @@ export function changeProblem(action: Action, username: string, error?: unknown)
   ) {
     return {
       ok: false,
-      text: error.code === 'sso_not_linked' ? U.alreadyDetached : accountError(error),
+      text:
+        U.target(username) +
+        ' ' +
+        (error.code === 'sso_not_linked' ? U.alreadyDetached : accountError(error)),
     };
   }
   const message = storage ? U.changeSpace : U.unknown;

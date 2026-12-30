@@ -6,6 +6,8 @@ import {
   useCreateReader,
   useMarkStep,
   useReaderCatalogue,
+  useReader,
+  useTranscript,
   useReaders,
   useReadingPhotos,
   type Project,
@@ -17,15 +19,24 @@ import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
 import { PageHeading } from '../../components/PageHeading';
 import { Segmented } from '../../components/Segmented';
-import { LoadingBlock } from '../../components/StateMessage';
+import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { WarningBox } from '../../components/Warning';
-import { cleanRule, draftProblems, sortReadingOrder } from '../../domain/reading';
+import {
+  answersFor,
+  cleanRule,
+  draftProblems,
+  readerResultPath,
+  sortReadingOrder,
+} from '../../domain/reading';
 import { common } from '../../messages';
 import { reading as M } from '../../messages.reading';
 import { usePageTitle } from '../../usePageTitle';
+import { DraftSaveLine } from './DraftSaveLine';
 import { ReaderTools } from './ReaderTools';
 import { ruleSummary } from './RuleEditor';
 import { useDraft } from './useDraft';
+import { isLocked } from './windowDraft';
+import { readingDraftSync as RS } from '../../messages.editorFrame';
 
 const T = M.train;
 
@@ -38,7 +49,7 @@ export function ReadingTrain({ project }: { project: Project }) {
   const catalogue = useReaderCatalogue(project.id);
   const create = useCreateReader(project.id);
   const markStep = useMarkStep(project.id);
-  const [draft, update] = useDraft(project.id);
+  const [stored, update, draftSync] = useDraft(project.id);
   const [source, setSource] = useState<'direct' | 'transcripts'>('direct');
   const [transcriptModel, setTranscriptModel] = useState('');
   const [created, setCreated] = useState<ReaderRecord | null>(null);
@@ -48,9 +59,12 @@ export function ReadingTrain({ project }: { project: Project }) {
   }, [project.reached, markStep]);
 
   const list = photos.data ?? [];
-  const reference = list.find((p) => p.id === draft.referencePhotoId) ?? null;
-  const regions = useMemo(() => sortReadingOrder(draft.regions), [draft.regions]);
+  const reference = list.find((p) => p.id === stored.referencePhotoId) ?? null;
+  const regions = useMemo(() => sortReadingOrder(stored.regions), [stored.regions]);
+  const draft = { ...stored, ...answersFor(stored, regions) };
   const choice = catalogue.data?.models.find((m) => m.id === 'korean_PP-OCRv5_mobile_rec');
+  const server = catalogue.data?.models.find((m) => m.id === 'PP-OCRv5_server_rec');
+  const selected = draft.recognizer === 'mobile' ? choice : server;
   const engineMissing = catalogue.data
     ? !catalogue.data.models.some((m) => m.engineAvailable)
     : false;
@@ -61,13 +75,56 @@ export function ReadingTrain({ project }: { project: Project }) {
   // 글자 인식도 검출처럼 설치되지 않은 쪽을 표시한다 (서버 인식 파일은 따로 설치한다)
   const recognizers = {
     mobile: choice?.engineAvailable ?? true,
-    server:
-      catalogue.data?.models.some(
-        (m) => m.id !== 'korean_PP-OCRv5_mobile_rec' && m.engineAvailable,
-      ) ?? true,
+    server: server?.engineAvailable ?? true,
   };
+  const engineProblem = catalogue.isPending
+    ? T.engineChecking
+    : catalogue.isError
+      ? T.engineUnknown
+      : engineMissing
+        ? T.engineMissing
+        : !selected?.engineAvailable || !selected.detectors[draft.detector]
+          ? T.pairMissing
+          : '';
   const transcriptChoices = readers.data?.items ?? [];
-  const useTranscripts = source === 'transcripts' && transcriptModel !== '';
+  const active = readers.data?.activeModelId;
+  const createdKnown =
+    created &&
+    !readers.isError &&
+    !readers.isFetching &&
+    transcriptChoices.some((reader) => reader.id === created.modelId);
+  const useTranscripts = source === 'transcripts';
+  const chosen = useTranscripts && transcriptChoices.some((r) => r.id === transcriptModel);
+  const previous = useReader(project.id, chosen ? transcriptModel : null);
+  const transcript = useTranscript(
+    project.id,
+    transcriptModel,
+    chosen ? (reference?.id ?? null) : null,
+  );
+  const accepted = transcript.data?.accepted ?? [];
+  const available = accepted.filter(Boolean).length;
+  const record = previous.data;
+  const sourceProblem = checkSource();
+
+  function checkSource() {
+    if (!useTranscripts) return draft.checkAnswers ? T.oldAnswers : '';
+    if (readers.isError) return T.readers.failed;
+    if (readers.isPending) return T.readers.loading;
+    if (!chosen) return transcriptChoices.length ? T.pickReader : T.transcriptNone;
+    if (transcript.isError || previous.isError) return T.transcriptFailed;
+    if (!record || !transcript.data || transcript.isFetching) return common.loading;
+    if (
+      record.automatic !== draft.automatic ||
+      record.size[0] !== reference?.width ||
+      record.size[1] !== reference?.height ||
+      (draft.automatic && record.detector !== draft.detector) ||
+      JSON.stringify(record.regions.map((r) => r.box)) !==
+        JSON.stringify(regions.map((r) => (draft.automatic ? null : r.box)))
+    )
+      return T.differentRegions;
+    return available !== regions.length || accepted.length !== regions.length ? T.incomplete : '';
+  }
+
   const problems = draftProblems(
     { ...draft, regions },
     reference ? { width: reference.width, height: reference.height } : null,
@@ -76,7 +133,8 @@ export function ReadingTrain({ project }: { project: Project }) {
   const error = create.error instanceof ApiError ? create.error : null;
 
   const submit = () => {
-    if (!draft.referencePhotoId) return;
+    if (locked || !draft.referencePhotoId || sourceProblem || problems.length || engineProblem)
+      return;
     create.mutate(
       {
         referencePhotoId: draft.referencePhotoId,
@@ -98,33 +156,38 @@ export function ReadingTrain({ project }: { project: Project }) {
     );
   };
 
-  const setAnswer = (photoId: string, region: number, value: string) =>
-    update((d) => ({
-      ...d,
-      calibration: d.calibration.map((c) =>
-        c.photoId === photoId
-          ? {
-              ...c,
-              texts: Array.from({ length: regions.length }, (_, i) =>
-                i === region ? value : (c.texts[i] ?? ''),
-              ),
-            }
-          : c,
-      ),
-    }));
+  const setAnswer = (photoId: string, regionId: string, value: string) =>
+    update((d) => {
+      const aligned = answersFor(d, sortReadingOrder(d.regions));
+      const row = aligned.calibration.find((c) => c.photoId === photoId);
+      const index = aligned.answerRegionIds.indexOf(regionId);
+      if (row && index >= 0) row.texts[index] = value;
+      return { ...d, ...aligned };
+    });
   const addPhoto = (photoId: string) =>
-    update((d) =>
-      d.calibration.some((c) => c.photoId === photoId)
-        ? d
-        : { ...d, calibration: [...d.calibration, { photoId, texts: regions.map(() => '') }] },
-    );
+    update((d) => {
+      const aligned = answersFor(d, sortReadingOrder(d.regions));
+      if (!aligned.calibration.some((c) => c.photoId === photoId))
+        aligned.calibration.push({ photoId, texts: aligned.regions.map(() => '') });
+      return { ...d, ...aligned };
+    });
 
-  if (photos.isPending) return <LoadingBlock text={common.loading} />;
+  // 저장 상태는 ‘사진과 이름표’와 같은 줄로 알린다. 고르는 동안에는 이 화면에서도 고칠 수 없다
+  const { state } = draftSync.sync;
+  const locked = isLocked(draftSync.sync);
+  const hold = locked ? { inert: '' } : {};
+  const line = <DraftSaveLine {...draftSync} />;
+
+  if (photos.isError)
+    return <ErrorBlock message={M.data.loadFailed} onRetry={() => void photos.refetch()} />;
+  if (photos.isPending || state === 'reading')
+    return <LoadingBlock text={photos.isPending ? common.loading : RS.reading} />;
   if (regions.length === 0 || !reference)
     return (
       <section className="screen">
         <PageHeading>{T.title}</PageHeading>
-        <p className="lead">{T.noDraft}</p>
+        {state !== 'unread' && <p className="lead">{T.noDraft}</p>}
+        {line}
         <div>
           <Button variant="primary" onClick={() => navigate(`/p/${project.id}/data`)}>
             {T.toData}
@@ -140,6 +203,7 @@ export function ReadingTrain({ project }: { project: Project }) {
         <p className="eyebrow">{project.name}</p>
         <PageHeading>{T.title}</PageHeading>
         <p className="lead">{T.lead}</p>
+        {line}
       </div>
 
       <Card pad className="stack">
@@ -164,12 +228,17 @@ export function ReadingTrain({ project }: { project: Project }) {
         </div>
       </Card>
 
-      <Card pad className="stack">
+      <Card {...hold} pad className="stack">
         <h2 className="h3">{T.optionsTitle}</h2>
         {catalogue.isPending && <p className="muted">{T.engineChecking}</p>}
-        {engineMissing && (
+        {engineProblem && !catalogue.isPending && (
           <div role="alert">
-            <WarningBox tone="warn" title={M.train.createFailed} body={T.engineMissing} />
+            <WarningBox tone="warn" title={T.engineTitle} body={engineProblem} />
+            {catalogue.isError && (
+              <Button size="sm" onClick={() => void catalogue.refetch()}>
+                {common.retry}
+              </Button>
+            )}
           </div>
         )}
         <div className="field">
@@ -210,9 +279,13 @@ export function ReadingTrain({ project }: { project: Project }) {
           <span className="hint">
             {draft.recognizer === 'mobile' ? T.mobileNote : T.serverNote}
           </span>
-          {choice && !choice.trainable && draft.recognizer === 'mobile' && (
-            <span className="hint">{M.train.tune.unsupported}</span>
+          {!engineProblem && (draft.automatic || draft.recognizer === 'server') && (
+            <span className="hint">{T.tune.unsupported}</span>
           )}
+          {!engineProblem &&
+            !draft.automatic &&
+            draft.recognizer === 'mobile' &&
+            !choice?.trainable && <span className="hint">{T.tune.missing}</span>}
         </div>
         <Fold summary={T.detailTitle} open={draft.automatic || !draft.enhanced}>
           <label className="check">
@@ -236,7 +309,7 @@ export function ReadingTrain({ project }: { project: Project }) {
         </Fold>
       </Card>
 
-      <Card pad className="stack">
+      <Card {...hold} pad className="stack">
         <h2 className="h3">{T.calibrationTitle}</h2>
         <p className="small">{T.calibrationLead}</p>
         <Segmented
@@ -250,7 +323,11 @@ export function ReadingTrain({ project }: { project: Project }) {
         />
         {source === 'transcripts' ? (
           <div className="stack">
-            {transcriptChoices.length === 0 ? (
+            {readers.isError ? (
+              <ErrorBlock message={T.readers.failed} onRetry={() => void readers.refetch()} />
+            ) : readers.isPending ? (
+              <LoadingBlock text={T.readers.loading} />
+            ) : transcriptChoices.length === 0 ? (
               <p className="muted">{T.transcriptNone}</p>
             ) : (
               <div className="field">
@@ -269,12 +346,26 @@ export function ReadingTrain({ project }: { project: Project }) {
                   ))}
                 </select>
                 <span className="hint">{T.transcriptNote}</span>
+                {chosen && transcript.isSuccess && !transcript.isFetching && reference && (
+                  <p>{T.available(reference.name, available, regions.length)}</p>
+                )}
+                {chosen && (transcript.isError || previous.isError) && (
+                  <Button
+                    onClick={() => {
+                      void transcript.refetch();
+                      void previous.refetch();
+                    }}
+                  >
+                    {common.retry}
+                  </Button>
+                )}
               </div>
             )}
           </div>
         ) : (
           <div className="stack">
             <p className="small muted">{T.answerHint}</p>
+            {draft.checkAnswers && <p role="alert">{T.oldAnswers}</p>}
             <p className="small">{T.answers(draft.calibration.length)}</p>
             {draft.calibration.map((c) => {
               const photo = list.find((p) => p.id === c.photoId);
@@ -294,9 +385,12 @@ export function ReadingTrain({ project }: { project: Project }) {
                       {T.removeAnswer}
                     </Button>
                   </div>
+                  {c.texts.length > regions.length && (
+                    <p>{T.unmatched(c.texts.slice(regions.length))}</p>
+                  )}
                   <div className="grid-fields">
                     {regions.map((r, i) => (
-                      <label key={i} className="field">
+                      <label key={r.id} className="field">
                         <span className="sr">{T.answerFor(photo?.name ?? c.photoId, i + 1)}</span>
                         <span className="small">{M.data.regionLabel(i + 1)}</span>
                         {photo && <AnswerCrop photo={photo} box={draft.automatic ? null : r.box} />}
@@ -305,7 +399,7 @@ export function ReadingTrain({ project }: { project: Project }) {
                           maxLength={256}
                           aria-label={T.answerFor(photo?.name ?? c.photoId, i + 1)}
                           value={c.texts[i] ?? ''}
-                          onChange={(e) => setAnswer(c.photoId, i, e.target.value)}
+                          onChange={(e) => setAnswer(c.photoId, r.id, e.target.value)}
                         />
                       </label>
                     ))}
@@ -313,6 +407,24 @@ export function ReadingTrain({ project }: { project: Project }) {
                 </div>
               );
             })}
+            {draft.checkAnswers && (
+              <Button
+                onClick={() =>
+                  update({
+                    ...answersFor(draft, regions),
+                    checkAnswers: false,
+                    calibration: draft.calibration.map((c) => ({
+                      ...c,
+                      texts: c.texts.slice(0, regions.length),
+                    })),
+                  })
+                }
+              >
+                {draft.calibration.some((c) => c.texts.length > regions.length)
+                  ? T.dropUnmatched
+                  : T.checked}
+              </Button>
+            )}
             <div className="field">
               <label htmlFor="add-answer">{T.addPhotos}</label>
               <select
@@ -342,21 +454,36 @@ export function ReadingTrain({ project }: { project: Project }) {
       )}
 
       {created && (
-        <CreatedReader record={created} onNext={() => navigate(`/p/${project.id}/result`)} />
+        <CreatedReader
+          record={created}
+          active={createdKnown ? active : undefined}
+          onNext={() => navigate(readerResultPath(project.id, created.modelId))}
+        />
       )}
 
       <div className="footbar">
         <span className="why" role="status">
-          {problems.length > 0
-            ? problems.map((p) => T.problems[p]).join(' ')
-            : created
-              ? ''
-              : T.createHint}
+          {(locked && RS.chooseFirst) ||
+            engineProblem ||
+            sourceProblem ||
+            (problems.length > 0
+              ? problems.map((p) => T.problems[p]).join(' ')
+              : created
+                ? ''
+                : active
+                  ? T.keepReader(modelNumber(active))
+                  : T.createHint)}
         </span>
         <Button
           variant="primary"
           size="big"
-          disabled={problems.length > 0 || engineMissing || create.isPending}
+          disabled={
+            locked ||
+            Boolean(sourceProblem) ||
+            problems.length > 0 ||
+            Boolean(engineProblem) ||
+            create.isPending
+          }
           aria-busy={create.isPending}
           onClick={submit}
         >
@@ -369,15 +496,32 @@ export function ReadingTrain({ project }: { project: Project }) {
   );
 }
 
-function CreatedReader({ record, onNext }: { record: ReaderRecord; onNext: () => void }) {
+function CreatedReader({
+  record,
+  active,
+  onNext,
+}: {
+  record: ReaderRecord;
+  active: string | null | undefined;
+  onNext: () => void;
+}) {
   const C = T.calibration;
+  const id = modelNumber(record.modelId);
   const allOff = record.regions.every((r) => r.threshold === null);
   return (
     <Card pad className="stack" aria-labelledby="created-title">
       <h2 id="created-title" className="h3">
         {T.createdTitle}
       </h2>
-      <p>{T.createdLead}</p>
+      <p role="status">
+        {active === undefined
+          ? T.createdUnknown(id)
+          : active === record.modelId
+            ? T.createdActive(id)
+            : active
+              ? T.createdOther(id, modelNumber(active))
+              : T.createdInactive(id)}
+      </p>
       <h3 className="h4">{C.title}</h3>
       <div className="table-scroll">
         <table className="data-table">

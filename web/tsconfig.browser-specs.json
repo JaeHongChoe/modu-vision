@@ -1,0 +1,5 @@
+{
+  "compilerOptions": {
+    "paths": { "@playwright/test": ["./e2e-http/shared-test.ts"] }
+  }
+}

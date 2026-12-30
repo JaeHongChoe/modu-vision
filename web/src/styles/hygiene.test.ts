@@ -104,9 +104,11 @@ const ALLOWED_WITHOUT_CSS = new Set<string>([
   'reading-data',
   'reading-result',
   'report-box',
+  'result-figures', // 결과 확인의 `평가 수치` 접기: 브라우저 시험의 구역 표시
   'rotated-controls',
   'run-lifecycle',
   's2',
+  's3',
   's4',
   'same',
   'search-form',
@@ -131,6 +133,12 @@ describe('전역 스타일 위생', () => {
       .filter(([name]) => !defined.has(name) && !ALLOWED_WITHOUT_CSS.has(name))
       .map(([name, file]) => `${name} (${file})`);
     expect(missing).toEqual([]);
+  });
+
+  it('고정폭 글꼴 목록에도 Windows의 한글 글꼴이 있다 (없으면 옛 비트맵 글꼴인 굴림체로 그린다)', () => {
+    const tokens = readFileSync(join(SRC, 'styles', 'tokens.css'), 'utf8');
+    const mono = /--mono:([^;]+);/.exec(tokens)?.[1] ?? '';
+    expect(mono).toMatch(/Consolas, 'Malgun Gothic', monospace/);
   });
 
   it('tokens.css 밖의 CSS에 색 리터럴(#rgb, #rrggbb)을 쓰지 않는다', () => {
