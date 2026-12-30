@@ -1,0 +1,131 @@
+"""A bounded wait for one complete answer. No wall-clock scheduling in these tests."""
+from types import SimpleNamespace
+import threading
+
+import pytest
+
+from backend.api.v2 import decision_records as ledger, drift_watch, held_now, operation_trends as trends, review_queue, store
+from backend.tests.test_api_v2 import server  # noqa: F401
+from backend.tests.test_queue_scale_2026_12_29 import RUN, files, photo, plant, write  # noqa: F401
+from backend.tests.test_v2_operation_trends import at
+
+
+@pytest.fixture(params=["shipped", "open"])
+def inspection(request, plant):  # noqa: F811
+    if request.param == "open":
+        request.getfixturevalue("opened_release")
+        with store.transaction(plant.project) as state:
+            drift_watch.place(state, "active")
+    files(plant, 1, 2)
+    return plant
+
+
+def answers(case):
+    for path, params in [("/review", {}), ("/review", dict(summary=True, includeOtherProjects=True)),
+                         ("/operation-trends", dict(days=30)), ("/decision-search", dict(verdict="재검"))]:
+        yield case.api.get(case.base + path, params=params)
+
+
+def stalled(monkeypatch, end=lambda: None):
+    clock = [0]
+
+    def pause(seconds):
+        clock[0] += seconds
+        end()
+
+    monkeypatch.setattr(trends, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=pause))
+    monkeypatch.setattr(review_queue, "time", trends.time)
+    monkeypatch.setattr(trends, "_help_lookup", lambda _: None)
+    return clock
+
+
+@pytest.mark.parametrize("tail", [False, True])
+def test_no_answer_while_incomplete(inspection, monkeypatch, tail):
+    case = inspection
+    write(case, [photo(1, "합격"), photo(2, "재검")])
+    with ledger.connection(case.directory) as db:
+        if tail:
+            monkeypatch.setattr(held_now, "UNINDEXED", 1)
+            db.execute("update mes.decisions set at=at")
+        else:
+            db.execute("update mes.trend_lookup_fill set last=0,done=0")
+    clock = stalled(monkeypatch)
+    for n, answer in enumerate(answers(case), 1):
+        assert (answer.status_code, answer.json().get("code")) == (503, "records_preparing"), answer.text
+        assert clock[0] == pytest.approx(n * trends.FILL_SECONDS)
+
+
+def test_background_finishes_while_reader_waits(inspection, monkeypatch):
+    case = inspection
+    write(case, [photo(1, "합격"), photo(2, "재검")])
+    with ledger.connection(case.directory) as db:
+        db.execute("update mes.trend_lookup_fill set last=0,done=0")
+        db.execute("delete from mes.trend_waiting")
+
+    def finish():
+        with ledger.connection(case.directory) as db:
+            assert trends._fill_lookup(db)
+
+    clock = stalled(monkeypatch, finish)
+    answer = case.api.get(case.base + "/review", params=dict(summary=True)).raise_for_status().json()
+    assert clock[0] == trends.FILL_PAUSE
+    assert answer["counts"] == {"inspection": 2}
+
+
+@pytest.mark.parametrize("word", ["합격", "OK", "재검", "REVIEW"])
+def test_both_words_wait(inspection, word):
+    case = inspection
+    write(case, [photo(1, word, time=at())])
+    page, today, days, search = (r.raise_for_status().json() for r in answers(case))
+    assert page["counts"] == today["counts"] == {"inspection": 1}
+    assert page["items"][0]["photoId"] == today["items"][0]["photoId"] == "1"
+    assert days["totals"]["pending"] == 1 and days["totals"]["passed"] == 0
+    assert len(search["items"]) == 1
+    with ledger.connection(case.directory) as db:
+        count, = db.execute("select coalesce(sum(n),0) from mes.trend_run_passes where run=?", (RUN,)).fetchone()
+        assert count == int(word in ("합격", "OK"))
+    held = held_now.at_one_moment(case.project, store.metadata(case.project)[0], lambda moment: moment.held)
+    assert len(held.of(RUN)) == count
+
+
+def test_another_write_invalidates_finished(inspection, monkeypatch):
+    case = inspection
+    write(case, [photo(1, "재검")])
+    folder, done, stop = case.directory.parent, {}, threading.Event()
+    monkeypatch.setattr(review_queue.carried, "checking", lambda _: None)
+    monkeypatch.setattr(review_queue.pass_stops, "starting", lambda _: False)
+    while trends._fill_step(folder, stop, done) is False:
+        pass
+    assert folder in done
+    with ledger.connection(case.directory) as db:
+        db.execute("update mes.decisions set at=at")
+    trends._fill_step(folder, stop, done)
+    with ledger.connection(case.directory) as db:
+        assert not trends._dirty_lookup(db)
+
+
+def test_stop_notice_uses_the_current_role(plant):  # noqa: F811
+    from backend.api.v2 import unstarted
+
+    actor = dict(id="7", administrator=False, username="reader")
+    with store.transaction(plant.project) as state:
+        state.update(accessMode="assigned", projectRoles={"7": "inspector"})
+    unstarted.settings(plant.project)
+    with store.transaction(plant.project) as state:
+        state["projectRoles"] = {}
+    assert unstarted.notice(plant.project, unstarted.INSPECTIONS, actor) is None
+    with store.transaction(plant.project) as state:
+        state["projectRoles"] = {"7": "viewer"}
+    assert unstarted.notice(plant.project, unstarted.INSPECTIONS, actor).projectId == plant.project["id"]
+
+
+def test_fact_progress_cannot_mask_a_lookup_refill(inspection, monkeypatch):
+    case = inspection
+    write(case, [photo(1, "OK"), photo(2, "REVIEW")])
+    with ledger.connection(case.directory) as db:
+        db.execute("delete from mes.trend_ready")
+        db.execute("update mes.trend_lookup_fill set last=0,done=0")
+    monkeypatch.setattr(trends, "FILL_SECONDS", 0)
+    monkeypatch.setattr(trends, "FILL_CHUNK", 1)
+    answer = case.api.get(case.base + "/operation-trends")
+    assert answer.status_code == 503 and answer.json()["code"] == "records_preparing", answer.text

@@ -10,7 +10,7 @@ test('새 검사는 세 카드이고, 다른 유형은 접혀 있으며, 고른 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('오늘');
   const main = page.locator('#main');
   await page.setViewportSize({ width: 1366, height: 768 });
-  const jump = main.getByRole('button', { name: '새 검사 만들기', exact: true });
+  const jump = main.getByRole('button', { name: '새 프로젝트', exact: true });
   await expect(jump).toBeInViewport();
   await jump.click();
   await expect(main.locator('#home-create')).toBeFocused();
@@ -72,6 +72,7 @@ test('재검이 남은 검사가 있으면 첫 블록이 재검이고, 확인 �
 
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     '검사를 마쳤지만 확인할 사진이 남아 있습니다',
@@ -83,7 +84,7 @@ test('재검이 남은 검사가 있으면 첫 블록이 재검이고, 확인 �
   const blocks = page.locator('#main .home-block h2');
   // 재검 확인이 먼저, 이름표 확인은 따로. 프로젝트가 다섯 개 이하이면 위에 나온 프로젝트도 이어하기에 남는다.
   await expect(blocks.first()).toHaveText('재검 확인');
-  await expect(blocks).toHaveText(['재검 확인', '이름표 확인', '이어하기', '새 검사']);
+  await expect(blocks).toHaveText(['재검 확인', '이름표 확인', '이어하기', '새 프로젝트']);
   await expect(page.locator('.recent-row', { hasText: '2라인 나사 검사' })).toHaveCount(1);
   const item = page
     .locator('.queue-row', { hasText: '2라인 나사 검사' })
@@ -124,7 +125,7 @@ test('도구 메뉴는 제목 줄에 있고 키보드로 열고 닫으며, 고�
     '이름표 가져오기',
     '이름표 내보내기',
     '제외한 사진',
-    '스냅샷',
+    '자료 시점 저장',
     '촬영 정보 불러오기(CSV)',
     /^불량 사진 합성\s*고급$/,
   ]);
@@ -167,7 +168,7 @@ test('서버 폴더: 관리에서 서버 폴더를 등록·이름 변경·해제
   await page.getByLabel('이름', { exact: true }).fill('3라인 입고');
   await page.getByLabel('입력 폴더 경로').fill('/tmp/elsewhere');
   await page.getByRole('button', { name: '등록', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('허용한 경로 안의 폴더');
+  await expect(page.getByRole('alert')).toContainText('허용하지 않은 경로입니다.');
   await page.getByLabel('입력 폴더 경로').fill('/srv/modu/line/line3/incoming');
   await page.getByRole('button', { name: '등록', exact: true }).click();
   await expect(page.getByText("'3라인 입고'를 등록했습니다.")).toBeVisible();
@@ -212,4 +213,20 @@ test('폴더 검사: 기본은 내 컴퓨터의 사진이고, 서버 폴더를 �
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
   await page.waitForTimeout(500);
   await expect(page.getByRole('radio', { name: '서버 폴더' })).toBeChecked();
+});
+
+test('학습 중에 오늘로 돌아오면 이어하기가 학습 진행 화면을 연다', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.sample-line').getByRole('button', { name: '샘플로 시작' }).click();
+  await page.getByRole('button', { name: /다음: 학습/ }).click();
+  await page.getByRole('button', { name: '학습 시작', exact: true }).click();
+  const heading = page.getByRole('heading', { level: 1 });
+  await expect(heading).toHaveText('모델 학습 중');
+  await page.getByRole('link', { name: /오늘로 · 현재 프로젝트/ }).click();
+  const row = page.locator('.recent-row', { hasText: '샘플' }).first();
+  await expect(row).toContainText('모델 학습 중');
+  await expect(row).toContainText('다음: 학습 진행 확인');
+  await row.getByRole('button', { name: /학습 진행 확인/ }).click();
+  await expect(page).toHaveURL(/\/train$/);
+  await expect(heading).toHaveText('모델 학습 중');
 });

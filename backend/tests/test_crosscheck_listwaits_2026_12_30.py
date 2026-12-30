@@ -1,0 +1,618 @@
+"""Crosscheck of the repaired work list and held counts. A finding that is still open is a strict expected failure."""
+import csv
+import io
+import json
+import sys
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from backend import release_gate
+from backend.api.v2 import (
+    carried, decision_records as ledger, drift_watch, held_now, inspection, operation_trends as trends, pass_stops, project_removal,
+    report_access, review_queue, store,
+)
+from backend.api.v2.errors import ApiV2Error
+from backend.tests import test_one_verdict_at_every_exit as exits
+from backend.tests import test_crosscheck_listread_2026_12_30 as small
+from backend.tests.test_api_v2 import server  # noqa: F401
+from backend.tests.test_crosscheck_verdict import held_pass, model_pass, stored_evaluation_pass  # noqa: F401
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
+from backend.tests.test_drift_hold_paths import hold
+from backend.tests.test_held_numbers_2026_12_30 import grow
+from backend.tests.test_queue_scale_2026_12_29 import RUN, files, photo, plant, write  # noqa: F401
+from backend.tests.test_team_server import team  # noqa: F401
+
+PASS = ("합격", "OK")
+
+
+class Finding(AssertionError):
+    """Only the named observation may be the expected failure."""
+
+
+def compare(actual, expected):
+    if actual != expected:
+        raise Finding(f"{actual!r} != {expected!r}")
+
+
+def finding(number):
+    return pytest.mark.xfail(strict=True, raises=Finding, reason=number)
+
+
+def whole(project):
+    folder = store.v2_dir(project)
+    with ledger.connection(folder) as db:
+        while trends.prepare(db, directory=folder) is not None or not trends._fill_lookup(db):
+            pass
+
+
+@pytest.fixture
+def make(reviewers, monkeypatch, opened_release):  # noqa: F811
+    def made(answer=model_pass):
+        case = exits.Case(reviewers, monkeypatch).automatic(answer)
+        assert carried.idle(30)
+        case.expected = ("재검", "재검", None)
+        whole(case.project)
+        # The files of the inspection and the ledger are changed here at once: no comparison may find that.
+        monkeypatch.setattr(carried, "follows", lambda *_, **__: None)
+        monkeypatch.setattr(carried, "ready", lambda *_, **__: True)
+        return case
+    return made
+
+
+# ------------------------------------------------------------------ the question of the release: every exit
+
+def stall(monkeypatch):
+    monkeypatch.setattr(trends, "FILL_SECONDS", 0)
+    monkeypatch.setattr(trends, "_fill_lookup", lambda db: False)
+
+
+def refilled(case):
+    with ledger.connection(store.v2_dir(case.project)) as db:
+        db.execute("update mes.trend_lookup_fill set last=0,done=0")
+        db.execute("delete from mes.trend_waiting")
+    stall(case.monkeypatch)
+
+
+def first_start(case):
+    refilled(case)
+    with ledger.connection(store.v2_dir(case.project)) as db:
+        for table in ("trend_ready", "trend_facts", "trend_totals"):
+            db.execute(f"delete from mes.{table}")
+    case.monkeypatch.setattr(trends, "prepare", lambda *_, **__: (0, 1))
+
+
+def outside(case):
+    stall(case.monkeypatch)
+    case.monkeypatch.setattr(held_now, "UNINDEXED", 0)
+    case.record(lambda row: row.update(name="late.png"))
+
+
+def spelled(word):
+    def change(case):
+        case.record(lambda row: row.update(verdict=word))
+        whole(case.project)
+    return change
+
+
+STATES = {"refill": refilled, "first start": first_start, "over the limit": outside, "OK": spelled("OK"), "REVIEW": spelled("REVIEW")}
+
+
+def asked(case, path, **params):
+    answer = case.api.get(path, params=params)
+    if answer.status_code == 503:
+        return None
+    return answer.raise_for_status()
+
+
+def rows_of(case, answer):
+    return [row for row in answer.json()["items"] if row.get("decisionId") == case.id]
+
+
+def shown_words(case):
+    """``{exit: does it say pass}``. An exit that refuses says nothing."""
+    said = {}
+
+    def say(name, answer, read):
+        said[name] = None if answer is None else bool(read(answer))
+
+    base, run = case.base, case.run
+    say("records", asked(case, base + "/decisions", newestFirst=True), lambda a: any(r["verdict"] in PASS for r in rows_of(case, a)))
+    say("records.jsonl", asked(case, base + "/decisions", format="jsonl"),
+        lambda a: any(json.loads(line)["verdict"] in PASS for line in a.text.splitlines()))
+    say("records.csv", asked(case, base + "/decisions", format="csv"),
+        lambda a: any(r["판정"] in PASS for r in csv.DictReader(io.StringIO(a.content.decode("utf-8-sig")))))
+    say("search", asked(case, base + "/decision-search", verdict="합격"), lambda a: rows_of(case, a))
+    say("photos", asked(case, run + "/photos"), lambda a: any("OK" in (r["verdict"], r["decision"]) for r in a.json()["items"]))
+    say("photos, passed", asked(case, run + "/photos", verdict="OK", current=True), lambda a: a.json()["items"])
+    say("rows", asked(case, run + "/rows"), lambda a: any("OK" in (r["verdict"], r["decision"]) for r in a.json()["items"]))
+    say("inspection.csv", asked(case, run + "/results.csv"),
+        lambda a: any(r["현재 판정"] in PASS for r in csv.DictReader(io.StringIO(a.content.decode("utf-8-sig")))))
+    say("inspection", asked(case, run), lambda a: a.json()["counts"].get("OK", 0))
+    say("inspections", asked(case, base + "/inspections"), lambda a: any(r["counts"].get("OK", 0) for r in a.json()["items"]))
+    say("home", asked(case, "/api/v2/home"),
+        lambda a: any(p["awaitingReviewCount"] != 1 for p in a.json()["items"] if p["projectId"] == case.project["id"]))
+    now = datetime.now(timezone.utc)
+    say("day", asked(case, base + "/decision-summary", start=(now - timedelta(hours=20)).isoformat(), end=(now + timedelta(hours=1)).isoformat()),
+        lambda a: a.json()["passed"])
+    say("trends", asked(case, base + "/operation-trends", days=7), lambda a: a.json()["totals"]["passed"])
+    for name, params in (("work list", {}), ("today", dict(summary=True, includeOtherProjects=True))):
+        say(name, asked(case, base + "/review", **params),   # it waits: a list that leaves it out says it is settled
+            lambda a: not any(str(i["id"]).endswith(case.id) for i in a.json()["items"]))
+    say("printed report", True, lambda _: printed(case) in PASS)
+    say("evaluation sheet", True, lambda _: on_the_sheet(case))
+    return said
+
+
+def printed(case):
+    from types import SimpleNamespace
+    from backend.api.v2 import report_tables
+
+    request = SimpleNamespace(state=SimpleNamespace(), headers={}, app=None, query_params={})
+    case.monkeypatch.setattr(report_tables, "report_person", lambda request: lambda value: value)
+    case.monkeypatch.setattr(report_tables, "display_zone", lambda request: timezone.utc)
+    tables = report_tables.make_inspection(request, case.project, case.root, datetime.now(timezone.utc))
+    table, = [t for t in tables if t.name == "사진별 판정"]
+    return dict(zip(table.columns, table.rows[0]))["현재 판정"]
+
+
+def on_the_sheet(case):
+    from backend.api.v2 import evaluation_records
+
+    with ledger.connection(store.v2_dir(case.project)) as db:
+        records = evaluation_records.read_records(db, case.project, store.read_state(case.project), "model")
+    record, = [r for r in records if r["decisionId"] == case.id]
+    return record["now"] in PASS or record["state"] == "OK"
+
+
+def handed(case):
+    said = {}
+    for way in (*exits.HANDING_OUT, exits.photo_example):
+        said[way.__name__] = way(case) in PASS
+    return said
+
+
+@pytest.mark.parametrize("release", ["shipped", "open, held by the change watch", "open, rejected elsewhere"])
+@pytest.mark.parametrize("state", STATES)
+def test_no_exit_says_pass(make, state, release):
+    case = make(held_pass if state == "REVIEW" else model_pass)
+    if release == "shipped":
+        case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    elif "watch" in release:
+        hold(case.project)
+    else:
+        exits.rejected_elsewhere(case)
+        whole(case.project)
+    STATES[state](case)
+    said = shown_words(case) | handed(case)
+    print("EXITS", state, "|", release, "|", said)
+    assert not [name for name, passed in said.items() if passed], said
+
+
+@pytest.mark.parametrize("kind", ["inspection", "model"])
+@pytest.mark.parametrize("state", STATES)
+def test_second_person_gets_no_report_of_an_open_photo(make, state, kind):
+    case = make(held_pass if state == "REVIEW" else model_pass)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    STATES[state](case)
+    settings = store.metadata(case.project)[0]
+    with ledger.connection(store.v2_dir(case.project)) as db:
+        assert report_access._any_open(db, case.project, settings, "member", kind, case.root.name, "model", None)
+
+
+@pytest.mark.parametrize("word", ["합격", "재검", pytest.param("OK", marks=finding("LR1")), pytest.param("REVIEW", marks=finding("LR1"))])
+def test_deleting_a_project_counts_what_waits(make, word):
+    case = make(model_pass if word in PASS else held_pass)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    spelled(word)(case)
+    assert case.api.get(case.run).raise_for_status().json()["reviewCount"] == 1
+    compare(project_removal.preview(case.project).counts()["undecided"], 1)
+
+
+# ------------------------------------------------------------------ one line for each cause
+
+def queue(case, **params):
+    return case.api.get(case.base + "/review", params=params).raise_for_status().json()
+
+
+def totals(case):
+    found = queue(case, summary=True)
+    return sum(found["counts"].values()), sum(stop["count"] for stop in found.get("modelStops", ()))
+
+
+@pytest.mark.parametrize("shipped", [True, False])
+def test_line_and_list_hold_each_pass_once(make, shipped):
+    case = make()
+    grow(case, 2, 5)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", not shipped)
+    assert totals(case) == ((4, 0) if shipped else (0, 0))
+    case.settings(passRuleRevision=7)
+    assert totals(case) == (0, 4)
+
+
+# LP1: the strict mark is taken off by the coordinator (2026-12-30): both cases pass on the joint head since the list
+# repairs, as two authors and the coordinator measured. The assertions are untouched; the reader confirms it in its second reading.
+@pytest.mark.parametrize("shipped", [True, False])
+def test_a_pass_with_a_second_cause_stands_in_one_place(make, shipped):
+    case = make()
+    grow(case, 2, 5)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", not shipped)
+    hold(case.project)
+    case.settings(passRuleRevision=7)
+    compare(sum(totals(case)), 4)
+
+
+@finding("LR4")
+def test_the_line_counts_only_photos_that_are_there(make):
+    case = make()
+    grow(case, 2, 5)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    (case.root / "3").unlink()
+    assert totals(case) == (3, 0)
+    case.settings(passRuleRevision=7)
+    compare(totals(case), (0, 3))
+
+
+def test_unknown_cause_stays_in_the_list(make):
+    case = make()
+    grow(case, 2, 5)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    case.settings(passRuleRevision=7)
+    case.monkeypatch.delitem(held_now.MODEL_PAGE, "pass_rule_changed")
+    assert totals(case) == (4, 0)
+
+
+def test_every_answer_of_the_asked_conditions_has_a_page():
+    from backend.api.v2 import inspection_region, model_binding
+
+    assert {"normal_label_required", "model_not_designated", "normal_label_changed", "pass_rule_changed", inspection_region.HIDDEN_REASON,
+            inspection_region.CHANGED_REASON, inspection_region.UNREADABLE_REASON, model_binding.REASON, model_binding.UNCONFIRMED,
+            "label_added_after_training", "pass_candidate_held"} == set(held_now.MODEL_PAGE)
+
+
+@finding("LR3")
+@pytest.mark.parametrize("cause", ["criterion", "good label"])
+def test_the_cause_put_right_gives_the_photos_back(make, cause):
+    """The settings are put back as they were, on the page to which the line leads. Every change has a number of its own, so the
+    passes stay held: then the photos have to be in the list again, or nothing on the page says what is left to do."""
+    case = make()
+    grow(case, 2, 5)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    key = "passRuleRevision" if cause == "criterion" else "normalRevision"
+    now = store.metadata(case.project)[0].get(key, 0)
+    case.settings(**{key: now + 1})
+    assert totals(case) == (0, 4)
+    case.settings(**{key: now + 2})   # the old value again, under the next number
+    assert case.api.get(case.run).raise_for_status().json()["reviewCount"] == 4
+    compare(totals(case)[0], 4)
+
+
+@finding("LR2")
+def test_one_damaged_record_refuses_no_other_work(make):
+    """Not a filling: the kept region of one pass is lost. That does not end by waiting. Every exit holds such a pass by itself."""
+    case = make()
+    grow(case, 2, 5)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    assert totals(case) == (4, 0)
+    case.record(lambda row: row["passBasis"].pop("region"))
+    whole(case.project)
+    other = case.api.post("/api/v2/projects", json=dict(name="다른 프로젝트", task="classification")).raise_for_status().json()["id"]
+    codes = []
+    for base in (case.base, f"/api/v2/projects/{other}"):
+        answer = case.api.get(base + "/review", params=dict(summary=True, includeOtherProjects=True))
+        codes.append((answer.status_code, answer.json().get("code")))
+    compare(codes, [(200, None)] * 2)
+
+
+def test_photos_of_one_arrival_under_two_criteria_are_told_apart(make):
+    """One photo speaks for all that came in alike: only for those that were judged by the same settings."""
+    case = make()
+    grow(case, 2, 5)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    case.settings(passRuleRevision=7)
+    case.record(lambda row: row["passBasis"].update(passRuleRevision=7))
+    whole(case.project)
+    assert totals(case) == (1, 3)
+
+
+def test_a_deleted_inspection_is_in_no_line(make):
+    case = make()
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    case.settings(passRuleRevision=7)
+    assert totals(case) == (0, 1)
+    case.settings(archivedInspections={case.root.name: dict(at="2026-12-30T00:00:00+00:00", deletedAt="2026-12-30T00:00:00+00:00")})
+    assert totals(case) == (0, 0)
+
+
+def test_no_line_of_a_project_without_the_right(make):
+    case = make()
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    case.settings(passRuleRevision=7)
+    assert totals(case) == (0, 1)
+    other = case.api.post("/api/v2/projects", json=dict(name="다른 프로젝트", task="classification")).raise_for_status().json()["id"]
+    reader = exits._person(case, "elsewhere", "viewer")
+    user = next(u["id"] for u in case.api.app.state.accounts.users() if u["username"] == "elsewhere")
+    case.api.put(f"/api/v2/projects/{other}/access/assignment", json=dict(userId=user, role="inspector")).raise_for_status()
+    path = f"/api/v2/projects/{other}/review"
+    try:
+        for mode in ("viewer", "none"):
+            if mode == "none":
+                case.settings(accessMode="assigned", projectRoles={})
+            answer = reader.get(path, params=dict(summary=True, includeOtherProjects=True)).raise_for_status().json()
+            assert not answer.get("modelStops") and case.project["id"] not in answer["otherProjects"], (mode, answer)
+        mine = case.api.get(path, params=dict(summary=True, includeOtherProjects=True)).raise_for_status().json()
+        assert [s["projectId"] for s in mine["modelStops"]] == [case.project["id"]]
+    finally:
+        reader.close()
+
+
+# ------------------------------------------------------------------ the refusal
+
+def test_readers_that_ask_again_do_not_keep_the_filling_from_ending(plant, monkeypatch):  # noqa: F811
+    files(plant, 1)
+    with ledger.connection(plant.directory) as db:
+        db.executemany("insert into mes.decisions values(?,?,?)", (
+            (f"{RUN}-{n}", photo(n, "합격")["time"], json.dumps(photo(n, "합격"))) for n in range(1, 12_001)))
+        db.execute("update mes.trend_lookup_fill set last=0,done=0")
+        db.execute("delete from mes.trend_ready")
+    monkeypatch.setattr(review_queue.carried, "checking", lambda _: None)
+    monkeypatch.setattr(review_queue.pass_stops, "starting", lambda _: False)
+    ended, answers, wrong = threading.Event(), [], []
+
+    def ask():
+        while not ended.is_set():
+            answer = plant.api.get(plant.base + "/review", params=dict(summary=True))
+            (answers if answer.status_code in (200, 503) else wrong).append(answer.status_code)
+
+    readers = [threading.Thread(target=ask) for _ in range(6)]
+    for reader in readers:
+        reader.start()
+    began, done, stop, busy, steps = time.monotonic(), {}, threading.Event(), 0, 0
+    try:
+        while plant.directory.parent not in done and time.monotonic() - began < 90:
+            try:
+                busy += trends._fill_step(plant.directory.parent, stop, done) == trends.BUSY
+            except Exception as exc:
+                if not trends.record_wait.busy(exc):
+                    raise
+                busy += 1
+            steps += 1
+            time.sleep(trends.FILL_PAUSE)
+    finally:
+        took = time.monotonic() - began
+        ended.set()
+        for reader in readers:
+            reader.join(60)
+    print(f"POLLED filled in {took:.1f} s, {steps} steps, {busy} busy, answers {answers.count(200)}/{answers.count(503)}")
+    assert plant.directory.parent in done and not wrong
+
+
+def test_a_record_without_a_number_does_not_refuse_for_ever(plant, monkeypatch):  # noqa: F811
+    """One row without a key keeps the index from ever being whole. The comparison of the project mends it on the way."""
+    files(plant, 1)
+    write(plant, [photo(1, "합격")])
+    with ledger.connection(plant.directory) as db:
+        db.execute("insert into mes.decisions values(null,?,?)", (photo(2, "합격")["time"], json.dumps(photo(2, "합격"))))
+    whole(plant.project)
+    monkeypatch.setattr(trends, "FILL_SECONDS", .3)
+    codes = {path: plant.api.get(path).status_code for path in (plant.base + "/review", "/api/v2/home")}
+    compare(codes, dict.fromkeys(codes, 200))
+
+
+def test_today_names_or_refuses_a_project_that_is_filled(plant, monkeypatch):  # noqa: F811
+    files(plant, 1)
+    write(plant, [photo(1, "합격")])
+    other = plant.api.post("/api/v2/projects", json=dict(name="다른 프로젝트", task="classification")).raise_for_status().json()["id"]
+    path = f"/api/v2/projects/{other}/review"
+    ask = lambda: plant.api.get(path, params=dict(summary=True, includeOtherProjects=True))  # noqa: E731
+    assert ask().raise_for_status().json()["otherProjects"][plant.project["id"]]
+    with ledger.connection(plant.directory) as db:
+        db.execute("update mes.trend_lookup_fill set last=0,done=0")
+    stall(monkeypatch)
+    answer = ask()
+    assert (answer.status_code, answer.json()["code"]) == (503, "records_preparing")
+
+
+@finding("LR5")
+def test_the_overview_goes_on_beside_a_project_that_is_filled(plant, monkeypatch):  # noqa: F811
+    files(plant, 1)
+    write(plant, [photo(1, "합격")])
+    other = plant.api.post("/api/v2/projects", json=dict(name="다른 프로젝트", task="classification")).raise_for_status().json()["id"]
+    with ledger.connection(plant.directory) as db:
+        db.execute("update mes.trend_lookup_fill set last=0,done=0")
+    stall(monkeypatch)
+    home = plant.api.get("/api/v2/home")
+    compare(home.status_code, 200)
+    compare([[p["projectId"] for p in home.json()[key]] for key in ("items", "uncounted")], [[other], [plant.project["id"]]])
+
+
+# ------------------------------------------------------------------ two files at one moment
+
+def test_no_reading_waits_for_an_inspection_while_it_holds_the_ledger(make):
+    """A decision takes the file of its inspection and then the ledger. A reading that has a transaction on the ledger and then
+    WAITS for the other file stops both until one gives up. (With ``timeout=0`` it does not wait.)"""
+    import sqlite3
+    import traceback
+
+    case = make()
+    grow(case, 2, 5)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    connect, opened, met = sqlite3.connect, [], {}
+    place = [""]
+
+    def watched(file, *args, **kwargs):
+        name = next((n for n in ("run.sqlite", "catalog.sqlite", "drift") if n in str(file)), None)
+        me = threading.get_ident()
+        if name and kwargs.get("timeout", 5):
+            for thread, db in opened:
+                try:
+                    if thread == me and db.in_transaction and any("decisions" in str(row[2]) or row[1] == "mes" for row in db.execute("pragma database_list")):
+                        where = [f"{f.filename.rpartition('/')[2]}:{f.name}" for f in traceback.extract_stack() if "/api/v2/" in f.filename][-7:-1]
+                        met.setdefault((place[0], name), " < ".join(reversed(where)))
+                except sqlite3.ProgrammingError:
+                    pass   # closed, or of another thread
+        db = connect(file, *args, **kwargs)
+        opened.append((me, db))
+        return db
+
+    case.monkeypatch.setattr(sqlite3, "connect", watched)
+    now = datetime.now(timezone.utc)
+    span = dict(start=(now - timedelta(hours=20)).isoformat(), end=(now + timedelta(hours=1)).isoformat())
+    for name, path, params in (
+            ("work list", "/review", {}), ("today", "/review", dict(summary=True, includeOtherProjects=True)),
+            ("search", "/decision-search", dict(verdict="재검")), ("search.csv", "/decision-search", dict(verdict="재검", format="csv")),
+            ("records", "/decisions", {}), ("records.csv", "/decisions", dict(format="csv")), ("records.jsonl", "/decisions", dict(format="jsonl")),
+            ("day", "/decision-summary", span), ("trends", "/operation-trends", {}), ("inspections", "/inspections", {}),
+            ("inspection.csv", case.run.removeprefix(case.base) + "/results.csv", {}), ("home", None, {})):
+        place[0] = name
+        opened.clear()
+        case.api.get(case.base + path if path else "/api/v2/home", params=params).raise_for_status()
+    place[0] = "report"
+    opened.clear()
+    printed(case)
+    place[0] = "report, may it be read"
+    with ledger.connection(store.v2_dir(case.project)) as db:
+        report_access._any_open(db, case.project, store.metadata(case.project)[0], "member", "model", "model", "model", None)
+    for key, where in met.items():
+        print("HOLDS", key, where)
+    assert not [key for key in met if key[1] == "run.sqlite"]
+
+
+def test_the_question_of_the_causes_takes_no_lock_of_the_project(make):
+    """The question reads the evidence of the model inside the transaction of the ledger. A person who decides holds the project and
+    waits for the ledger."""
+    case = make()
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    real, inside, taken = store.project_lock, [], []
+    question = held_now.model_stops
+
+    def asked(*args):
+        inside.append(threading.get_ident())
+        try:
+            return question(*args)
+        finally:
+            inside.pop()
+
+    def lock(project):
+        if threading.get_ident() in inside:
+            import traceback
+            taken.append([f.name for f in traceback.extract_stack()][-8:])
+        return real(project)
+
+    case.monkeypatch.setattr(held_now, "model_stops", asked)
+    case.monkeypatch.setattr(store, "project_lock", lock)
+    assert totals(case) == (1, 0)
+    print("LOCKS", taken)
+    assert not taken
+
+
+small_project = small.project
+
+
+@pytest.mark.parametrize("ordinary_first", [True, False])
+def test_a_change_after_the_ledger_was_let_go_is_not_in_the_answer(small_project, monkeypatch, ordinary_first):
+    """The first reader's case changes the photo when the open inspections are asked, which is now before the moment of the reading."""
+    kinds = small.photo(1), small.photo(1, reasons=["changed_evidence", "low_confidence"])
+    before, after = kinds if ordinary_first else kinds[::-1]
+    small.put(small_project, before)
+    real, keep, moments = small.inspection.deleted_run_ids, small.queue._keep_names, []
+
+    def kept(*args):
+        moments.append("read")
+        return keep(*args)
+
+    def between(state):
+        if moments == ["read"]:
+            moments.append("changed")
+            small.put(small_project, after)
+        return real(state)
+
+    monkeypatch.setattr(small.queue, "_keep_names", kept)
+    monkeypatch.setattr(small.inspection, "deleted_run_ids", between)
+    counts = small.read(small_project, summary=True)["counts"]
+    assert moments == ["read", "changed"] and sum(counts.values()) == 1, counts
+
+
+def test_an_older_pass_outside_the_index_still_comes_first(small_project):
+    """The first reader's case rewrites the later of two photos; that order also comes out without any sorting."""
+    small.put(small_project, small.photo(1, "합격"), small.photo(2, "합격", time="2026-12-02T00:00:00+00:00"))
+    with ledger.connection(store.v2_dir(small_project)) as db:
+        db.execute("update mes.decisions set at=at where id=?", (f"{small.RUN}-1",))
+    assert [i["photoId"] for i in small.read(small_project)["items"]] == ["1", "2"]
+
+
+def test_a_write_after_the_last_look_is_found_in_the_next_round(plant, monkeypatch):  # noqa: F811
+    files(plant, 1)
+    write(plant, [photo(1, "재검")])
+    monkeypatch.setattr(small.queue.carried, "checking", lambda _: None)
+    monkeypatch.setattr(small.queue.pass_stops, "starting", lambda _: False)
+    directory, done, stop, real, written = plant.directory, {}, threading.Event(), trends._dirty_lookup, []
+    folder = directory.parent
+
+    def looks(db):
+        found = real(db)
+        if not found and not written and sys._getframe(1).f_code.co_name == "_fill_step":
+            db.rollback()
+            written.append(1)
+            with ledger.connection(directory) as other:
+                other.execute("update mes.decisions set at=at")
+        return found
+
+    monkeypatch.setattr(trends, "_dirty_lookup", looks)
+    for _ in range(50):
+        trends._fill_step(folder, stop, done)
+    assert written
+    with ledger.connection(directory) as db:
+        assert not real(db)
+
+
+@pytest.mark.parametrize("page", ["home", "today", "inspections", "work list", "search", "report"])
+def test_a_long_reading_beside_a_decision_takes_no_project_from_a_page_unsaid(make, page):
+    """No hook in the product: somebody reads the ledger for three seconds (a long list, a file), a person decides, a page is asked."""
+    import sqlite3
+
+    from backend.tests import test_crosscheck_verdict as stand
+
+    case = make(held_pass)
+    file, reading, answers = store.v2_dir(case.project) / ledger.FILE, threading.Event(), []
+
+    def reads():
+        with sqlite3.connect(file) as db:
+            db.execute("begin")
+            db.execute("select count(*) from decisions").fetchone()
+            reading.set()
+            time.sleep(3)
+            db.rollback()
+
+    def decides():
+        answers.append(stand.decide(case.other, case.run, case.summary, 1, "NG", 0, override=True).status_code)
+
+    threads = [threading.Thread(target=reads), threading.Thread(target=decides)]
+    threads[0].start()
+    assert reading.wait(5)
+    threads[1].start()
+    time.sleep(.7)
+    began = time.monotonic()
+    if page == "report":
+        try:
+            code, body = 200, printed(case)
+        except Exception as exc:
+            code, body = 500, repr(exc)
+        named = code == 200
+    else:
+        path, params = {"home": ("/api/v2/home", {}), "today": (case.base + "/review", dict(summary=True, includeOtherProjects=True)),
+                        "inspections": (case.base + "/inspections", {}), "work list": (case.base + "/review", {}),
+                        "search": (case.base + "/decision-search", dict(verdict="재검"))}[page]
+        answer = case.api.get(path, params=params)
+        code, body, name = answer.status_code, answer.json(), case.project["id"]
+        said = {"home": lambda: [p["projectId"] for p in (*body["items"], *body["uncounted"], *body["stoppedProjects"])],
+                "today": lambda: [name] if case.run in str(body["items"]) else list(body["unavailable"])}.get(page, lambda: [name])
+        named = code == 503 or name in said()
+    took = time.monotonic() - began
+    for thread in threads:
+        thread.join(40)
+    print("BESIDE", page, code, f"{took:.1f} s", "decision", answers, "project there", named, str(body)[:600])
+    assert answers == [200]
+    assert named, body
