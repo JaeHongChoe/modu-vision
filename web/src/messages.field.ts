@@ -38,15 +38,17 @@ export const drift = {
     other: '이전 모델',
     otherNote: '이전 모델이 판정한 사진은 그림에만 표시하고 아래의 비율에는 넣지 않습니다.',
     otherUnknown: '이전 모델이 판정한 사진 수는 아직 확인하지 못했습니다.',
-    total: (count: number) => `${n(count)}장 검사`,
+    /** otherModels: 이전 모델이 판정한 사진도 그림에 있으면 이 수가 현재 모델의 것임을 밝힌다. */
+    total: (count: number, otherModels = false) =>
+      `${otherModels ? '현재 모델 ' : ''}${n(count)}장 검사`,
     perDay: (avg: number) => {
       if (avg > 0 && avg < 0.1) return '하루 평균 0.1장 미만';
       const rounded = Math.round(avg * 10) / 10;
       return `하루 평균 ${rounded === avg ? '' : '약 '}${n(rounded)}장`;
     },
     busiest: (day: string, count: number) => `가장 많은 날 ${day} · ${n(count)}장`,
-    summary: (days: number, count: number, parts: string[]) =>
-      `최근 ${num(days)}일 검사 ${n(count)}장. ${parts.join(', ')}.`,
+    summary: (days: number, count: number, parts: string[], otherModels = false) =>
+      `최근 ${num(days)}일 ${otherModels ? '현재 모델 ' : ''}검사 ${n(count)}장. ${parts.join(', ')}.`,
     part: (label: string, count: number) => `${label} ${n(count)}장`,
     count: (count: number) => `${n(count)}장`,
     categories: (count: number) => `종류별 결과 ${n(count)}개 보기`,
@@ -149,6 +151,8 @@ export const drift = {
       body: '결과 확인에서 검증을 마친 모델을 운영 모델로 지정하고 검사하면 그날부터 검사량과 판정이 쌓입니다.',
       action: '결과 확인으로',
     },
+    /** 이전 모델이 판정한 사진 수를 아직 모르므로 기록이 없다고 하지 않는다. */
+    noneByModel: '현재 운영 모델이 최근 30일 동안 판정한 사진이 없습니다',
     noRecords: {
       title: '최근 30일 동안 검사한 기록이 없습니다',
       body: '운영 모델로 검사하면, 그날부터 검사량과 판정이 여기에 날마다 쌓입니다. 허용 범위는 지금 정해 둘 수 있습니다.',

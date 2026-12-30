@@ -113,6 +113,7 @@ export function fewestMarks<T extends Row>(
 /**
  * 순위를 매길 수 있는 비교의 결론 한 문장: 놓친 불량(종류 분류는 오분류)이 어느 쪽이 적은지, 그리고 사람이 볼 재검이
  * 어느 쪽이 적은지. 서버가 센 장수만 옮기고 새로 계산하지 않는다. 양품을 모두 불량으로 본 모델은 낫다고 하지 않는다.
+ * 그 모델도 표에 있으므로, 빼고 견주었으면 어느 모델을 뺐는지 먼저 말하고 문장마다 견준 범위를 적는다.
  * 첫 기준을 재지 않은 모델이 있으면 순위를 말하지 않는다.
  */
 export function comparisonConclusion(
@@ -133,15 +134,18 @@ export function comparisonConclusion(
     return { n, model: at.length === 1 && usable.length > 1 ? name(at[0]!.modelId) : null };
   };
   const miss = least(first);
+  const left = rows.filter((m) => everyGood.has(m.modelId)).map((m) => name(m.modelId));
+  const compared = left.length ? usable.length : null;
   const parts =
     usable.length === 1
       ? [M.conclusionOnly(name(usable[0]!.modelId))]
       : [
+          ...(left.length ? [M.conclusionRange(left, usable.length)] : []),
           miss.model
-            ? M.conclusionLeast(miss.model, miss.n, defects, sorting)
+            ? M.conclusionLeast(miss.model, miss.n, defects, sorting, compared)
             : usable.every((m) => first(m) === miss.n)
-              ? M.conclusionSame(miss.n, defects, sorting)
-              : M.conclusionShared(miss.n, defects, sorting),
+              ? M.conclusionSame(miss.n, defects, sorting, compared)
+              : M.conclusionShared(miss.n, defects, sorting, compared),
         ];
   if (!sorting && usable.length > 1) {
     const work = least((m) => m.review);
@@ -151,9 +155,11 @@ export function comparisonConclusion(
           work.model,
           work.n,
           usable.map((m) => m.review),
+          compared,
         ),
       );
-    else if (usable.every((m) => m.review === work.n)) parts.push(M.conclusionSameWork(work.n));
+    else if (usable.every((m) => m.review === work.n))
+      parts.push(M.conclusionSameWork(work.n, compared));
   }
   return parts.join(' ');
 }

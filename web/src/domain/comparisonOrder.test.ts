@@ -120,6 +120,27 @@ describe('모델 비교표의 순서와 표시', () => {
     expect(fewestMarks(mixed, none).size).toBe(0);
   });
 
+  it('빼고 견준 결론은 제외한 모델을 밝히고 문장마다 견준 범위를 적는다', () => {
+    const every = new Map([['useless', 9]]);
+    const said = (...rows: CandidateValidation[]) =>
+      comparisonConclusion(orderComparison(rows, every), every, (id) => id, 4);
+    const useless = m('useless', 0, 9, 0);
+    const range = '양품을 모두 불량으로 본 ‘useless’ 모델을 제외하고 나머지 2개를 비교했습니다.';
+    expect(said(useless, m('a', 1, 0, 6), m('b', 2, 0, 7))).toBe(
+      `${range} 이 2개 모델 중 놓친 불량은 ‘a’에서 불량 4장 중 1장으로 가장 적습니다. 이 2개 모델 중 사람이 확인할 사진은 ‘a’에서 6장으로 가장 적습니다(6장, 7장).`,
+    );
+    expect(said(useless, m('a', 1, 0, 6), m('b', 1, 0, 6))).toBe(
+      `${range} 놓친 불량은 이 2개 모델이 모두 불량 4장 중 1장으로 같습니다. 사람이 확인할 사진은 이 2개 모델이 모두 6장으로 같습니다.`,
+    );
+    expect(said(useless, m('a', 1, 0, 6), m('b', 1, 0, 5), m('c', 2, 0, 5))).toContain(
+      '이 3개 모델 중 놓친 불량이 불량 4장 중 1장으로 가장 적은 모델이 둘 이상입니다.',
+    );
+    // 표의 모델을 모두 견주었으면 범위를 덧붙이지 않는다.
+    expect(said(m('a', 1, 0, 6), m('b', 1, 0, 6))).toBe(
+      '놓친 불량은 모든 모델이 불량 4장 중 1장으로 같습니다. 사람이 확인할 사진은 모두 6장으로 같습니다.',
+    );
+  });
+
   it('과검출을 일부 모델만 쟀으면 동률을 가르지 않는다', () => {
     const rows = orderComparison([m('a', 0, null, 1), m('b', 0, 2, 5)], none);
     expect([...fewestMarks(rows, none)]).toEqual([

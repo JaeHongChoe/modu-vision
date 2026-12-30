@@ -99,11 +99,18 @@ test('변화 감지의 빈 상태는 무엇이 언제 생기는지 한 번만 �
   await expect(page.locator('#main')).not.toContainText('알 수 없음');
   await expect(page.locator('summary', { hasText: '허용 범위' })).toBeVisible();
 
+  // 집계만 지정 전이면 모델이 없다고 하지 않고 다시 확인한다.
   await page.goto(drift('none'));
+  await expect(page.getByText('운영 모델이 바뀌어 상태를 다시 확인하고 있습니다.')).toBeVisible();
+  await expect(page.locator('#main')).not.toContainText('운영 모델이 아직 없습니다');
+
+  const undesignated = (role: string) =>
+    `/p/sample-detection/operate/drift?fake=fast&record=dense-moderate,saved-evaluation&field=none&role=${role}`;
+  await page.goto(undesignated('manager'));
   await expect(page.getByRole('heading', { name: '운영 모델이 아직 없습니다' })).toBeVisible();
   await expect(page.getByRole('link', { name: '결과 확인으로' })).toBeVisible();
 
-  await page.goto(drift('none', 'viewer'));
+  await page.goto(undesignated('viewer'));
   await expect(
     page.getByText('운영 모델은 운영 권한이 있는 프로젝트 소유자 또는 관리자가 지정합니다.'),
   ).toBeVisible();
