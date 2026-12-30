@@ -22,7 +22,7 @@ async function lose(page: Page, arrives: boolean) {
   await waitForMarks(page);
 
   const current = page.locator('.strip [aria-current="true"]');
-  const first = (await current.getAttribute('aria-label'))!;
+  const first = (await current.getAttribute('title'))!;
   const before = await photosOf(id);
   const line = page.locator('.save-line');
   const revisions: number[] = [];
@@ -94,7 +94,7 @@ test('저장의 답을 잃고 다시 읽기도 답이 없으면 정한 시간 �
   try {
     const retry = await offered(page, '다시 저장', info);
     await expect(line).toContainText('변경 사항이 저장되었는지 확인하지 못했습니다.');
-    await expect(current).toHaveAttribute('aria-label', first);
+    await expect(current).toHaveAttribute('title', first);
     expect(await photosOf(id)).toEqual(before);
     expect(revisions).toHaveLength(1);
     expect(reads.answered).toBe(0);
@@ -110,10 +110,10 @@ test('저장의 답을 잃고 다시 읽기도 답이 없으면 정한 시간 �
     const text = await line.innerText();
 
     at.release();
-    await expect.poll(() => reads.answered).toBe(reads.waiting);
+    await expect.poll(() => reads.waiting - reads.answered).toBe(0);
     await page.waitForTimeout(SETTLED_MS);
     expect(await line.innerText()).toBe(text);
-    await expect(current).toHaveAttribute('aria-label', first);
+    await expect(current).toHaveAttribute('title', first);
     expect(await photosOf(id)).toEqual(saved);
     expect(revisions).toHaveLength(2);
   } finally {
@@ -131,7 +131,7 @@ test('첫 저장이 닿았고 다시 저장이 거절된 뒤의 읽기도 답이
     await expect(line).toContainText('저장 중');
     await offered(page, '다시 불러오기', info);
     await expect(line).not.toContainText('저장됨');
-    await expect(current).toHaveAttribute('aria-label', first);
+    await expect(current).toHaveAttribute('title', first);
     expect(reads.answered).toBe(0);
 
     at.release();
@@ -139,7 +139,7 @@ test('첫 저장이 닿았고 다시 저장이 거절된 뒤의 읽기도 답이
     await expect(line.getByRole('button')).toHaveCount(0);
     await page.waitForTimeout(SETTLED_MS);
     await expect(line).toContainText('저장됨');
-    await expect(current).toHaveAttribute('aria-label', first);
+    await expect(current).toHaveAttribute('title', first);
     const was = before.find((p) => p.name === first)!;
     const after = await photosOf(id);
     expect(after.filter((p) => p.reviewed).map((p) => p.name)).toEqual([first]);
