@@ -26,6 +26,7 @@ import type { LabelChanges, LabelRequestsApi, RecordedMisses } from './labelRequ
 import type { LabelUndoApi } from './labelUndo';
 import type { AccelerationApi } from './acceleration';
 import type { EffectiveAccess, OperationsStatus, ShownNotice, ValidationFacts } from './generated';
+import type { WatchLimit, WatchLimitChange } from './generated';
 import type { PassEvidence } from './passEvidence';
 import type { Release } from './release';
 import type { RoutingForecast, RemovalSummary } from './generated';
@@ -1240,6 +1241,8 @@ export interface Api {
     approvalRevision?: string,
   ): Promise<void>;
   operationsStatus(projectId: string): Promise<OperationsStatus>;
+  /** 폴더 감시를 지연으로 알리는 기준(초). expected가 지금 값과 다르면 서버가 거절한다 (watch_limit_changed). */
+  saveWatchLimit(projectId: string, input: WatchLimitChange): Promise<WatchLimit>;
   retryOperationalAlert(projectId: string, deliveryId: number): Promise<void>;
   /** 합격 폴더에 없던 사본을 담당자가 확인했다는 기록을 남긴다. 기록하면 운영 현황의 알림에서 빠진다. */
   acknowledgePassCopies(projectId: string, input: PassCopyAcknowledgement): Promise<void>;

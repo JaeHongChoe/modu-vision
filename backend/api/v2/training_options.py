@@ -14,6 +14,7 @@ from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend import release_gate
 from backend.engine import model_files
 from backend.engine.dense_backbones import BACKBONES
 from backend.engine.anomalib_recipes import RECIPES as ANOMALY_RECIPES
@@ -1027,6 +1028,22 @@ def classification_comparison(state):
     return normal, misclassified
 
 
+def with_answers(task, photos, calls, normal):
+    """The calls of an evaluation made again with what each photo is: ``defective`` True or False, None where it is not known."""
+    def answer(photo):
+        if photo.get("recordedMiss"):
+            return True
+        if task == "detection":
+            return bool(photo.get("boxes"))
+        if task == "segmentation":
+            return bool(photo.get("defectPixels"))
+        label = photo.get("label")
+        if label is None or task == "classification" and not normal:
+            return None
+        return label != "good" if task == "anomaly" else label not in normal
+    return [dict(call, defective=answer(photos[call["photoId"]])) for call in calls]
+
+
 def _retest_cutoff(runtime, normal, own, policy, limits):
     """A hold at 1 is not a measured pass line. Without its own line count every defect called good."""
     gate = (getattr(runtime, "metadata", None) or {}).get("passGate") or {}
@@ -1106,7 +1123,9 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                     decision = raw = verdict.verdict(pred,predictions[pid]["confidence"],policy_normal,cutoff)
                     if not one:
                         decision = raw = "REVIEW"
-                    elif decision == "OK" and (policy.get("reviewAllNormal") or not own or inspection_region.hidden(state)):
+                    elif decision == "OK" and (policy.get("reviewAllNormal") or not own or inspection_region.hidden(state)
+                                               # An evaluation made again counts the work of today, as ``routes._predict``.
+                                               or limits is not None and not release_gate.automatic_pass()):
                         decision = "REVIEW"
                     if loose and one and pred in policy_normal:
                         raw = verdict.verdict(pred, predictions[pid]["confidence"], policy_normal, threshold)
@@ -1125,6 +1144,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                     rejected += not recorded and truth in normal and decision == "NG"
                     review += decision == "REVIEW"
                     wrong += miss or misclassified(truth, pred)
+                if limits is not None:
+                    calls = with_answers(task, state["photos"], calls, normal)
                 entries.append(dict(modelId=model,total=len(ids),photoIdsHash=photo_digest,photos=calls,
                                     missed=missed if normal and one else None,falseRejects=rejected if normal else None,
                                     **({} if own else {"foreignGood": True}),
@@ -1233,6 +1254,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             rejected += not defect and decision == "NG"
             review += decision == "REVIEW"
             wrong += task == "classification" and (miss or misclassified(photo["label"], result["prediction"]))
+        if limits is not None:
+            calls = with_answers(task, state["photos"], calls, normal)
         extra = dict(unreadableMisses=unreadable) if unreadable else {}
         if failed:
             if comparison and failed != limited:

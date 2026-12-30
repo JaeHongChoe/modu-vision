@@ -105,7 +105,7 @@ def inspection_rows(project, model, start, n, offset=0, *, old_pass=False):
 
 def seed(directory, kind="scale"):
     root = Path(directory).resolve().parent
-    assert root.name.startswith("mv-web-http-") and Path(directory).name == "projects"
+    assert root.name.startswith(("mv-web-http-", "mv-opened-")) and Path(directory).name == "projects"
     os.environ.update(VISION_AI_STUDIO_USER_DATA_DIR=str(root / "data"), MODU_FLOW_TEMPLATE_DIR=str(root / "flow"),
                       MODU_SPLIT_MANIFEST_DIR=str(root / "splits"), MODU_THUMBNAIL_CACHE_DIR=str(root / "thumb"),
                       CUDA_VISIBLE_DEVICES="")

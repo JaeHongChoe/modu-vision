@@ -49,6 +49,17 @@ class FieldNotice(BaseModel):
     previousGate: dict
 
 
+class WatchBehind(BaseModel):
+    """The running watches of a project that are behind (``WatchProgress.behind``), and the one whose oldest photo waits longest."""
+    count: int = Field(ge=1)
+    inputId: str
+    inputName: str | None = None
+    waiting: int = Field(ge=1, description="unsecured and unjudged photos of the named watch")
+    oldestWaitingAt: str
+    receivedPerMinute: float | None = None
+    finishedPerMinute: float | None = None
+
+
 class HomeProject(BaseModel):
     currentEvaluation: model_binding.CurrentEvaluation | None = None
     access: access.EffectiveAccess
@@ -72,6 +83,7 @@ class HomeProject(BaseModel):
     passCriterion: PassCriterion | None = None
     latestFieldNotice: FieldNotice | dict | None = None
     latestInputNotice: operations_status.InputStoppedNotice | None = None
+    watchBehind: WatchBehind | None = None
     awaitingReviewCount: int
     trialReviewCount: int = 0
     waitsToStore: bool | None = Field(None, description="an inspection of it cannot store its results for now and goes on by itself")
@@ -166,6 +178,18 @@ def miss_source(db, notice):
     if assignment.get("wouldPass") or assignment.get("passWithheld"):
         return "held"
     return None
+
+
+def watch_behind(watches):
+    """From the watches the page has read already for a stopped input: nothing more is opened for it."""
+    behind = [row for row in watches if (row.get("watchProgress") or {}).get("behind")]
+    if not behind:
+        return None
+    first = min(behind, key=lambda row: row["watchProgress"]["oldestWaitingAt"])
+    told = first["watchProgress"]
+    return dict(count=len(behind), inputId=first["id"], inputName=first.get("displayName"),
+                waiting=told["unsecured"] + told["unjudged"],
+                **{key: told[key] for key in ("oldestWaitingAt", "receivedPerMinute", "finishedPerMinute")})
 
 
 def model_action(project, state, model_id, designated, latest, last_inspected=None):
@@ -334,7 +358,8 @@ def summarize(project, actor=None):
         elif notice is None and project["task"] == "anomaly" and "goodOnlyStartingMode" not in state:
             notice = {"type": "good_only_default_held"}
     now = time.time()
-    stopped = operations_status.stopped_inputs(operations_status.status(project, now=now, state=state))
+    inputs = operations_status.status(project, now=now, state=state)
+    stopped = operations_status.stopped_inputs(inputs)
     input_notice = operations_status.notice(project, *stopped[0], now) if stopped else None
     if input_notice and (not notice or notice.get("type") == "good_only_default_held"):
         notice = input_notice
@@ -347,7 +372,7 @@ def summarize(project, actor=None):
     fresh = model_binding.current_evaluation(project, model_id, state["jobs"][model_id], state) if model_id else None
     return dict(**({"currentEvaluation": fresh} if fresh else {}), ledgerLoss=loss, copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
                 trialReviewCount=trials, automaticPassHeld=held, automaticPassUnknown=unknown, automaticRejectHeld=reject_held,
-                trainingHold=training_hold, passCriterion=release_answers.public(criterion or None), passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
+                trainingHold=training_hold, passCriterion=release_answers.public(criterion or None), passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, watchBehind=watch_behind(inputs["watches"]), access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,
                 task=project["task"], coverUrl=routes._thumbnail_url(project, cover[0]) if cover else None,
                 reviewCount=awaiting - blocked, needsReviewCount=blocked, awaitingReviewCount=awaiting)

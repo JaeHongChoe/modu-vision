@@ -189,7 +189,8 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         expect(
           (await send(second, project + '/review/actions', 'POST', { item, action })).status,
         ).toBe(200);
-      await shown('합격', /part\.png, 합격 · 확인$/);
+      // 더 물을 것이 없는 사진의 단추는 '보기'다.
+      await shown('합격', /part\.png, 합격 · 보기$/);
     });
     await test.step('같은 사진이 다른 검사에서 불합격이면 합격은 재검이고, 당시 판정과 이유를 옆에 적는다', async () => {
       const again = await upload(

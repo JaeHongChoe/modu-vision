@@ -398,13 +398,14 @@ def read_after(project, state):
     request is kept when nothing was saved since (the same project state revision)."""
     if project is None or state is None:
         return state
-    from . import photo_pages
+    from . import photo_pages, store
     with photo_pages.connection(project) as db:
         revision = db.execute(f"select coalesce(json_extract(body,'$.{photo_pages.REVISION}'),0) from meta").fetchone()[0]
         if revision == (state.get(photo_pages.REVISION) or 0):
             return state
         fresh, _ = photo_pages.metadata(db)
-    return {**{key: state[key] for key in ("photos", "jobs") if key in state}, **fresh}
+    # ``store.State``: the settings know their project's folder, where the change watch keeps what it confirmed (H8).
+    return store.copied(fresh, **{key: state[key] for key in ("photos", "jobs") if key in state and key not in fresh})
 
 
 def inspection_check_outcome(state, run_id, row):

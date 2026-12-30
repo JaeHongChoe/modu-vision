@@ -175,6 +175,25 @@ def superseded(db):
     return db.execute("select count(*) from watch_superseded").fetchone()[0]
 
 
+def waiting_counts(db):
+    """What ``watch_progress`` tells, from the file of the inspection: {seen, unsecured, unjudged, lost, oldest}."""
+    columns = {row[1] for row in db.execute("pragma table_info(arrivals)")}
+    spool, seen = ("spool", "seen") if {"spool", "seen"} <= columns else ("null", "null")
+    unsecured, secured, oldest = db.execute(
+        f"select count(*)-count({spool}),count({spool}),min(coalesce({seen},due)) from arrivals where done=0").fetchone()
+    names = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+    lost = 0
+    if "watch_superseded" in names:
+        gone, kept, since = db.execute("select count(*)-count(spool),count(spool),min(seen) from watch_superseded").fetchone()
+        lost, secured, oldest = lost + gone, secured + kept, min((at for at in (oldest, since) if at is not None), default=None)
+    if "watch_replaced" in names:
+        lost += db.execute("select count(*) from watch_replaced").fetchone()[0]
+    judged, since = db.execute("""select count(*),min(receivedAt) from photos left join snapshots on pid=id
+                                  where result is null""").fetchone()
+    return dict(seen=None, unsecured=unsecured, unjudged=secured + judged, lost=lost,
+                oldest=min((at for at in (oldest, since) if at is not None), default=None))
+
+
 def _same_photo(a, b):
     """Device, inode, size and modification time. Reading attributes or a hard link moves only the change time."""
     return tuple(a[:4]) == tuple(b[:4])

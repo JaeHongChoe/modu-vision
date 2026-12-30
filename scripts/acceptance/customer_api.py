@@ -1347,7 +1347,9 @@ def release_says(group, url, left, right):
         for i, threshold in enumerate(evaluation.points):
             point = ("preview", "sweep", i)
             says[(*point, "opened")] = None
-            says[(*point, "passCandidateDefects")] = evaluation.missed(0 if without and threshold == evaluation.ordinary else threshold)
+            says[(*point, "passCandidateDefects")] = evaluation.missed(0 if without else threshold)
+        if without and evaluation.missed(0):
+            says["preview", "zeroMissThreshold"] = None   # no threshold finds a defect that the model called good
         return says
     if not policy:
         return {}

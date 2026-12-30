@@ -61,6 +61,9 @@ async function login(page: Page, username: string, password: string) {
 }
 
 const number = (page: Page) => page.locator('.review h2 .mono');
+/** 열린 사진: 검사마다 번호가 1부터라 두 사람 확인이 이어서 여는 다른 검사의 사진은 번호가 같을 수 있다 */
+const opened = async (page: Page) =>
+  `${new URL(page.url()).pathname} ${await number(page).innerText()}`;
 const line = (page: Page) => page.locator('.review-last');
 const status = (page: Page) => page.locator('.decide-status');
 const READ_ONLY = '방금 판정한 사진입니다. 바꾸려면 확정 되돌리기(Z)를 누르십시오.';
@@ -509,6 +512,7 @@ test('되돌리기와 이전 다음에 누른 키는 보고 있는 사진에만 
       const agree = second.getByRole('button', { name: /판정에 동의/ });
       await expect(agree).toBeEnabled();
       const first = await number(second).innerText();
+      const firstOpened = await opened(second);
       let release = () => {};
       const answered = new Promise<void>((resolve) => (release = resolve));
       const actions = '**/review/actions';
@@ -530,9 +534,9 @@ test('되돌리기와 이전 다음에 누른 키는 보고 있는 사진에만 
       await look(second, '9-second-check-storing');
       release();
       await expect(line(second)).toContainText(`${first} · 동의로 기록했습니다`);
-      await expect(number(second)).not.toHaveText(first);
+      await expect.poll(() => opened(second)).not.toBe(firstOpened);
       await second.unroute(actions);
-      const open = await number(second).innerText();
+      const open = await opened(second);
       await second.locator('.review[data-confirm-photo]').waitFor();
 
       const refuse = '**/photos/*/decision?*';
@@ -547,13 +551,13 @@ test('되돌리기와 이전 다음에 누른 키는 보고 있는 사진에만 
       await undoThenHammer(second, ['a', 'd']);
       expect((await reply).status()).toBe(409);
       await expect(line(second).getByRole('alert')).toBeVisible();
-      await expect(number(second)).toHaveText(open);
+      expect(await opened(second)).toBe(open);
       expect(answers).toEqual(['agree']);
       await second.unroute(refuse);
       // 거절된 뒤에도 다시 누르면 되돌린다
       await second.waitForTimeout(500);
       await undoThenHammer(second, ['a', 'd']);
-      await expect(number(second)).toHaveText(first);
+      await expect.poll(() => opened(second)).toBe(firstOpened);
       await expect(
         second.getByText(`${first} · 방금 기록한 판정을 되돌렸습니다.`, { exact: false }),
       ).toBeVisible();

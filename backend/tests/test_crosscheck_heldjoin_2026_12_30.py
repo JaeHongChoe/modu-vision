@@ -122,26 +122,21 @@ def test_a_hand_join_keeps_snapshot_transaction_and_grouped_reject_priority(plan
     assert shown == f"{RUN}-1" and number == 2 and reason == verdicts.CONFLICT
 
 
-@pytest.mark.xfail(strict=True, raises=Finding, reason="H7: e290be8475 omits index hints for shipped release and report_access")
-def test_h7_model_without_whole_scans_every_pass_under_release_and_report_access(plant, monkeypatch):  # noqa: F811
-    """Under the shipped release, waiting_models(grouped=False) sorts all model passes using
-    trend_waiting_kind instead of trend_waiting_oldest, and report_access lacks whole=True."""
+def test_h7_neither_the_list_nor_a_report_scans_every_pass(plant):  # noqa: F811
+    """Repaired: under the shipped release the list sorted all model passes, and a report did not go by the basis."""
     write(plant, [photo(1, "합격")])
     assert ready(plant)
-    state = store.metadata(plant.project)[0]
-    held = held_now.read(plant.project, state)
+    held = held_now.read(plant.project, store.metadata(plant.project)[0])
     assert held.release == release_gate.AUTOMATIC_PASS_CODE
     with ledger.connection(plant.directory) as db:
-        assert held_now.bases(db, "active")
-        query, args = held.model("(w.at,w.id)>(?,?)", ("", ""))
-        release_plan = _plan(db, f"{query} order by w.at,w.id limit {held_now.TAIL}", args)
+        query, args = held.model("w.at is not null", index=held.oldest)
+        release_plan = _plan(db, f"{query} order by w.at,w.id limit 200", args)
         rep_query, rep_args = held.model(
             "w.basis in (select value from json_each(?)) and (? is null or substr(w.at,1,19)<=?)",
-            (json.dumps(held_now.bases(db, "active")), None, None),
+            (json.dumps(held_now.bases(db, "active")), None, None), index=held_now.BASIS,
         )
         rep_plan = _plan(db, rep_query, rep_args)
-    if ("TEMP B-TREE" in " ".join(release_plan) or "trend_waiting_model" not in " ".join(rep_plan)):
-        raise Finding((release_plan, rep_plan))
+    assert "TEMP B-TREE" not in " ".join(release_plan) and "trend_waiting_model" in " ".join(rep_plan)
 
 
 def test_h8_watch_opens_second_connection_when_not_ready(plant, monkeypatch):  # noqa: F811
@@ -174,7 +169,6 @@ def test_h8_watch_opens_second_connection_when_not_ready(plant, monkeypatch):  #
     compare(all(book is db for book in seen_ledgers), True)
 
 
-@pytest.mark.xfail(strict=True, raises=Finding, reason="H8: read_after loses the directory on a revision change")
 def test_h8_refresh_preserves_watch_confirmation(plant):
     from backend.tests.drift_seed import confirm_inputs
 
@@ -433,105 +427,6 @@ def test_c_missing_named_index_raw_preview_today_and_writer(plant):  # noqa: F81
 # ------------------------------------------------------------------ Part D: waiting_models read in parts
 
 
-@pytest.mark.xfail(strict=True, raises=Finding, reason="H5: split-part review list skips passes confirmed or taken back between parts")
-@pytest.mark.parametrize("automatic", [False, True])
-def test_h5_list_read_in_parts_skips_passes_confirmed_or_taken_back(plant, monkeypatch, automatic):  # noqa: F811
-    """Between part 1 and part 2 of waiting_models, adding RUN-11 (sorts before RUN-3), confirming
-    RUN-4 under secondCheckPercent=100 (PASSED->CHECKED), and taking back RUN-5 to 재검
-    (PASSED->PHOTO). Require only photos waiting both before and after the change."""
-    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", automatic)
-    files(plant, 2, 3, 4, 5, 11)
-    write(plant, [photo(n, "합격") for n in (2, 3, 4, 5)])
-    assert ready(plant)
-    with store.transaction(plant.project) as state:
-        state["secondCheckPercent"] = 100
-        drift_watch.place(state, "active")
-    monkeypatch.setattr(held_now, "TAIL", 2)
-    real_opened = held_now.opened
-    calls = []
-
-    def mutate_before_part_2(project, passed_ledger=None):
-        if passed_ledger is None:
-            calls.append(1)
-            if len(calls) == 3:
-                write(plant, [
-                    photo(11, "합격"),
-                    photo(4, "합격", [said(4, "OK")]),
-                    photo(5, "재검"),
-                ])
-        return real_opened(project, passed_ledger)
-
-    monkeypatch.setattr(held_now, "opened", mutate_before_part_2)
-    state = store.metadata(plant.project)[0]
-    ids = {item["photoId"] for item in listed(plant, state)}
-    expected = {"2", "3", "4", "5", "11"}
-    assert len(calls) >= 3
-    refreshed = {item["photoId"] for item in listed(plant, state)}
-    assert expected <= refreshed, refreshed
-    prior = expected - {"11"}
-    compare(ids & prior, prior)
-
-
-@pytest.mark.xfail(strict=True, raises=Finding, reason="H5: deleting rows[-1][0] between fetchall and follow-up at lookup raises TypeError")
-def test_h5_deleted_tail_row_between_part_queries_raises_type_error(plant, monkeypatch):  # noqa: F811
-    """Under the shipped release, opened(project) is autocommit; if rows[-1][0] is deleted from
-    trend_waiting between the part fetch and `select at ... where id=?`, unpacking None raises TypeError."""
-    write(plant, [photo(1, "합격"), photo(2, "합격"), photo(3, "합격")])
-    assert ready(plant)
-    monkeypatch.setattr(held_now, "TAIL", 2)
-    held = held_now.read(plant.project, store.metadata(plant.project)[0])
-    real_opened = held_now.opened
-    deleted = []
-
-    class _RacingDB:
-        def __init__(self, db):
-            self._db = db
-
-        def execute(self, sql, args=()):
-            if not deleted and sql.startswith("select w.at from mes.trend_waiting w") and sql.endswith("where w.id=?"):
-                deleted.append(args[0])
-                with closing(sqlite3.connect(plant.directory / ledger.FILE)) as writer, writer:
-                    writer.execute("delete from decisions where id=?", (args[0],))
-            return self._db.execute(sql, args)
-
-        def __getattr__(self, name):
-            return getattr(self._db, name)
-
-    from contextlib import contextmanager
-
-    @contextmanager
-    def racing_opened(project, passed_ledger=None):
-        with real_opened(project, passed_ledger) as db:
-            yield _RacingDB(db)
-
-    monkeypatch.setattr(held_now, "opened", racing_opened)
-    try:
-        got = [identifier for identifier, _, _ in held_now.waiting_models(plant.project, held)]
-    except TypeError as error:
-        assert deleted == [f"{RUN}-2"] and "NoneType" in str(error)
-        raise Finding("deleted cursor row") from error
-    assert f"{RUN}-1" in got and f"{RUN}-3" in got
-
-
-@pytest.mark.xfail(strict=True, raises=Finding, reason="H6: waiting_models yields dirty pass once in alone and again after _fill_lookup clears dirty")
-def test_h6_list_read_in_parts_returns_pass_twice_when_dirty_clears(plant, monkeypatch):  # noqa: F811
-    """A held model pass marked dirty=1 when held_now.read runs is yielded first from `alone`; if
-    _fill_lookup clears dirty=1 before the part query reaches it, waiting_models yields it twice."""
-    files(plant, 1, 2, 3, 4)
-    write(plant, [photo(n, "합격") for n in (1, 2, 3, 4)])
-    assert ready(plant)
-    target = f"{RUN}-3"
-    with ledger.connection(plant.directory) as db:
-        db.execute("update mes.decisions set at=at where id=?", (target,))
-        db.commit()
-    monkeypatch.setattr(held_now, "TAIL", 2)
-    held = held_now.read(plant.project, store.metadata(plant.project)[0])
-    assert target in held.rejected
-    stream = held_now.waiting_models(plant.project, held)
-    first = [next(stream)[0]]
-    with ledger.connection(plant.directory) as db:
-        assert trends._fill_lookup(db)
-    rest = [identifier for identifier, _, _ in stream]
-    ids = first + rest
-    assert set(ids) == {f"{RUN}-{n}" for n in range(1, 5)}
-    compare(ids.count(target), 1)
+# H5 and H6 are repaired: the list reads every pass it shows in one transaction (``held_now.waiting_rows``) and no longer in parts, so
+# the places at which these cases changed the ledger are gone. The same changes, a deleted record among them, are made while the list
+# is given out in ``test_review_list_grows_2026_12_30.test_what_people_do_while_the_list_is_read_moves_no_photo``.

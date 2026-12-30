@@ -107,5 +107,5 @@ def _any_open(db, project, state, reader, kind, target, model, until):
     if not ready or not held.together:
         return False   # not ready: each record was asked above
     query, given = held.model("w.basis in (select value from json_each(?)) and (? is null or substr(w.at,1,19)<=?)",
-                              (json.dumps(held_now.bases(db, model)), until, until))
+                              (json.dumps(held_now.bases(db, model)), until, until), index=held_now.BASIS)
     return any(identifier.rpartition("-")[0] not in deleted for identifier, _ in db.execute(query, given))

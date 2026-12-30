@@ -22,7 +22,7 @@ from . import designation, evaluation_orientation, field_evidence, inspection_re
 from .review_counts import routed_counts
 from .model_use import ModelUse
 from .classification_gate import cutoff_remedy
-from .verdict import NO_CUTOFF_FAMILY
+from .verdict import NO_CUTOFF_FAMILY, routed
 from .designation import Certification
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -272,12 +272,13 @@ def forecast(request, project, model_id, seen=None):
             return out
         rows = [dict(row, verdict="REVIEW") if row["verdict"] == "OK" else row for row in rows]
         gate = dict(gate, reviewAllNormal=True)
+    passes_held = held   # by the rule in force, before what follows says that a new training is needed
     latest = result.get("currentEvaluation")
     again = result.get("evaluationRequired")
     if latest:
         # Only the measured workload at this criterion. The model still needs training for automatic pass.
         item = next((item for item in entry.get("evaluations", ()) if item["id"] == latest["id"]), {})
-        rows = (item.get("metrics") or {}).get("photos") or []
+        rows = inspection_region.answered_calls(project, item)
         known = bool(rows and len(rows) == latest["evaluated"]
                      and all(row.get("verdict") in ("OK", "NG", "REVIEW") for row in rows))
         split, held = "test", True
@@ -301,7 +302,10 @@ def forecast(request, project, model_id, seen=None):
             known = False
     if learned := evaluation_orientation.training(project, model_id):
         out.update(held=True, trainingOrientation=learned)
-        held = True
+        held = passes_held = True
+    if latest and passes_held:
+        # These rows keep the verdict of the day they were scored. A pass goes to a person now, as in every inspection.
+        rows = [dict(row, verdict=routed(row["verdict"], True)) for row in rows] if known else rows
     mismatch = applied.get("regionMismatch")
     if mismatch or applied.get("regionHold"):
         out.update(regionMismatch=mismatch, regionEvaluation=applied.get("regionEvaluation"),

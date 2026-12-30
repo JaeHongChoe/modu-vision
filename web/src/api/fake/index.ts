@@ -2982,6 +2982,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             : [],
       };
     },
+    // 가짜 서버에는 지켜보는 폴더가 없어 기준을 보일 자리도 없다. 받은 값을 그대로 답한다.
+    async saveWatchLimit(_projectId, input) {
+      return { seconds: input.seconds };
+    },
     async listDesignations(projectId) {
       if (scene.has('history-error'))
         throw new ApiError('unreachable', '지정 이력을 불러오지 못했습니다.');

@@ -119,9 +119,9 @@ def test_a_page_costs_the_same_whatever_was_decided_before(plant, steps, path):
     write(plant, decisions(200, 3000))
     many, after = steps(lambda: plant.api.get(plant.base + path).json())
     assert after == before and (before["items"] or "disagreements" in path)
-    # Today reads every project of this application, and each case of this file leaves one.
-    projects = len(list(plant.directory.parent.parent.glob("*/v2"))) if "Other" in path else 1
-    assert many < few * 1.5 + 20 and many < 600 * projects, (few, many, projects)   # more than 1,000 when all is read
+    # 2,800 more decisions are more than 1,000 when all is read. Today opens every project of this application, and each case
+    # of this file leaves one: what those cost depends on the order of the cases, so only what the decisions add is held there.
+    assert many - few < 300 and (many < 600 or "Other" in path), (few, many)
 
 
 def test_what_the_watch_holds_costs_the_same_whatever_the_number_of_passes(plant, steps):

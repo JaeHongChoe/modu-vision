@@ -69,3 +69,54 @@ Final backend file at `c4cbcde14`, same command with `-s -p no:mv_free_apps` (mv
 Web file at `a18536adc`, mvr start load 43.52, `cd web && npm ci --no-audit --no-fund --prefer-offline && npm test -- src/crosscheckLate.test.tsx --reporter=verbose` gave 1 passed, 4 expected failures, 0 skipped and 0 failed. Both tabs showed saved. Only the right-hand addition survived. In the delayed-response case the earlier tab's copy replaced the later edit. The ordinary conflict control waited for a choice.
 
 The test shells, pytest, dependency install and Vitest all exited. A process check by checkout directory found only the checking shell. No detached jobs or services were started, nothing remained to stop, and `mvr --drop` removed the checkout and temporary directory.
+
+## Second reading: the drafts — **Do not sign Q13–Q15**
+
+Joint head `5d3d80eb06`. Paths below start in `web/src/screens/reading` unless qualified. Five MAJOR and five MEDIUM findings, including the known mixed-version loss. The original four regressions pass. The focused cases are in `web/src/crosscheckLate.test.tsx`.
+
+| ID | Severity | Place | Input | Answer | Required | Evidence |
+|---|---|---|---|---|---|---|
+| Q18 | MAJOR | useDraft.ts:460–477, 164–172, 403–415 | Two pending drafts. Edit the displayed one with storage full, preview the other, free space, edit that one, leave before choosing. | The first edit lives only in the choice list. The new write sets kept=true without storing that list. The warning and leave guard disappear and the first edit is lost. | Persist all unchosen edits or keep the guard until the person chooses. | Q18, both warnings gone after recovery |
+| Q19 | MAJOR | useDraft.ts:178–187, 225–237, 316–345 | A fails to send a clear, draws again offline and closes. B independently clears the same draft online. Reopen. | B's receipt advances A's base by matching the clear in A's sent list. The older drawing replaces B's new empty draft automatically. | Only a receipt for A's actual edit chain can authorize its continuation. | Q19, two writers |
+| Q20 | MAJOR | useDraft.ts:377–391, 432–448, 320–345 | Offline A adds, B clears. A reconnects and picks the server's original region. Deliver the storage event to B, close both, reopen. | B restores the discarded clear with unchanged base. Reopening silently removes the chosen region from the server. | Retain the choice or ask again before the clear can run. | Q20, real listener with synthetic event |
+| Q21 | MEDIUM | useDraft.ts:434–448 | Change the server on another device while the picker is open. Select the server draft. | Shows the old region and claims another PC will see the same. The server holds a different region. | Recheck the revision or say that this is an earlier copy. | Q21, rendered line |
+| Q22 | MAJOR, known | b8c357bfea^ domain/reading.ts:309–323 and useDraft.ts:113–114, 177 | Close two new offline drafts. An old tab opened before upgrade finishes saving a copy in the same slot. | Both pending branches disappear without notice. | Keep incompatible writers separate or retire old tabs before taking new edits. | Q22, simulated old-format write |
+| Q23 | MEDIUM | useDraft.ts:472–477, DraftExitGuard.tsx:18–34 | Block writes after two drafts are stored. Preview the other without editing. | Warns of loss and arms both exit prompts. Both drafts survive unchanged. | A failed reorder alone puts no drawing at risk. | Q23, refused write and reopen |
+| Q24 | MEDIUM | ReadingTrain.tsx:173–211 | Save fails after a successful local write. | Training omits the failure and retry button shown on Data. | Tell the operator that only the browser holds the change and offer retry. | Q24, rendered training screen |
+| Q25 | MEDIUM | ../TeamSession.tsx:269–284, 402–465 and useDraft.ts:355–375 | Storage refuses an edit, then session expiry removes the workspace. | The existing line warns of loss. There is no leave question. Cleanup cannot send after expiry. Signing back in restores the old draft. | Preserve same-user recovery through forced exits or warn in time to save before expiry. | Q25, component path by inspection and direct cleanup with rejected save |
+| Q26 | MAJOR | useDraft.ts:309–311, 338–345, 272 | Server copy expired. A waits for GET. B edits the browser copy offline and closes. A receives empty GET, then edits. | A uploads B's drawing without displaying it, claims saved and then replaces it with A's stale view plus the new edit. B's region is gone. | Display what was adopted or recheck intervening edits before saving. | Q26, delayed GET |
+| Q27 | MEDIUM | useDraft.ts:192–200, 414 and DraftSaveLine.tsx:31–39 | While choosing between a local drawing and an empty server draft, clear the drawing too. | Says the two still differ, reports 0 and 0, and hides the server option. | Recognize the now identical bodies. | Q27, equal payloads and rendered line |
+
+### A. Drafts across tabs
+
+Three stored branches with 4, 3 and 2 regions and a server copy with 1 exercise the counts, preview order and closing before choosing. The storage keys separate projects and accounts (domain/reading.ts:241–244). DataScreen.tsx:67 and TrainScreen.tsx:109 both key the reading child by project. Data and Train intentionally use the same project and owner slot, so a choice in either can trigger Q20. When Train picks its own answer and writes a new revision while Data keeps drawing on that photo, Data retains the extra region and asks again. The hook tests dispatch individual storage events and control the order of responses. They do not assume an atomic read and write across tabs.
+
+### B. Limits of the repair
+
+Picking one branch explicitly warns of deletion. There is no merge, so the operator must redraw the rest. A lost reply followed by more drawing now prompts on a different revision. That extra question is appropriate. Q19 concerns a reply that actually arrived for a different writer. In Q22 the old Data tab still shows the ordinary saving then saved line, or browser-only on a failed send. It gives no upgrade warning. An open new tab may restore its own pending body on a storage event. Closed branches cannot do so. Reload old tabs before starting new edits.
+
+### C. Leaving
+
+DraftExitGuard.tsx:18–36 installs beforeunload for a normal close, reload or full-document redirect while lost. Browser policy and prior interaction govern whether a dialog appears. Router links, journey buttons, Data → Train, Train → Data/result and in-app Back to a different path use the blocker. Saving while blocked resumes navigation. Same-path changes do not block. The reading shortcuts undo and redo in place (ReadingData.tsx:126–139). The shortcut sheet opens in place. I found no reading shortcut that directly leaves the page.
+
+A fetch redirect alone does not navigate the document. Replacement by a parent is different. Besides expiry (Q25), a project error can render RouteState or TrainingStatusUnknown in place of the editor (../access/ProjectRoute.tsx:186–204). Explicit sign-out requests logout before openToday replaces the document (../AccountActions.tsx:30–49). A browser prompt then cannot undo logout. A different account in another tab hides the old screen and schedules its removal even if the user stays (../TeamSession.tsx:255–266, 311–358). Q23 is the opposite error, a prompt for a safe preview.
+
+### D. Training
+
+Both pages share the hook and mount the exit guard on the editor and on photo failure. Photo failure hides the save line on both. Photo loading returns before the guard. With no photos Data shows upload instead of the line. Train still shows a choice or a failed local write without a reference. In the editor, Data shows every status. Train shows only a choice or kept=false, omitting saving, saved, browser-only and retryable failures with a local copy. It shows rules and coordinates, with crops for answer photos, without Data's full region overlay. Submit uses the displayed draft and does not require resolving a choice first (ReadingTrain.tsx:134–154, 215–228, 480–493).
+
+### E. Wording
+
+The eight additions (messages.editorFrame.ts:62–74) use formal, understandable Korean. savingOnlyHere and loadingOnlyHere describe a genuine missing copy, although loss is possible, not certain, if the exit flush succeeds. chooseOthers counts the displayed and remaining branches in button order. viewOther numbers those buttons when needed. The deletion promise fails in Q20. leaveTitle and leaveBody describe the risk, and leaveStay and leaveGo distinguish the actions. Q18 and Q23 invalidate the condition for showing them. Q27 concerns the existing two-way sentence.
+
+### F. Coverage
+
+useDraft.cases.test.ts:339–568 covers three branches, reloading before deciding, one live peer after choosing mine, restoration after an overwritten slot, equal contents, blocked writes, old input, delayed receipts and a lost reply. The live peer case changes the revision. Q20 keeps the original revision. It never confirms the same failed intermediate edit from a separate writer. The old-input test reads once, with no subsequent old writer. The quota cases do not recover space mid-preview. No author case covers Q21 or Q24–Q27.
+
+web/e2e-http/reading-draft.spec.ts:154–284 exercises Data in two tabs and checks reload, a home link, staying and automatic departure on confirmation. Its Storage.prototype.setItem stub throws QuotaExceededError and retains the previous value as a refused replacement would. It also refuses smaller writes and session storage, with no actual quota boundary or recovery. It cannot test Q18 or a real space-saving rewrite.
+
+### Second reading checks
+
+On the development server, mvr ran `cd web && npm test -- src/crosscheckLate.test.tsx src/screens/reading/useDraft.cases.test.ts --reporter=verbose`. First run 54 passed and 10 expected failures. With the same-photo control added, 55 passed and 10 expected failures. After formatting at `2e9606292`, 55 passed and 10 expected failures again, with Prettier passing on the test file. All three had 0 skipped and 0 unexpected failures. The verbose logs showed each Q18–Q27 observation before its expected assertion failure. No product files changed.
+
+These are hook, storage, element key and static rendering checks with simulated requests. Q25 exercises the consequence of unmounting, with the expiry event path checked in source. I did not run live browsers, two installed versions, an actual quota fill, account changes, network redirects, the full web or backend suite, or a separate typecheck. I inspected the author's browser cases in source. The dependency install, test runs, formatter and diff exited. Only the checking shell appeared in the checkout process list. There were no services or detached processes to stop. `mvr --drop` removed the checkout and temporary directory.
