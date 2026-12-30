@@ -20,7 +20,7 @@ _WIN_MEMORY, _WIN_DISK = {8, 14}, {39, 112}
 _STATUS_NO_MEMORY = 0xC0000017  # a Windows process ended by an allocation failure
 _SIGKILL_EXITS = {137, -9}
 _MEMORY_TEXT = re.compile(r'out of memory|MemoryError|cannot allocate memory|can\'t allocate memory|not enough memory'
-                          r'|CUDA error: out of memory|DefaultCPUAllocator', re.IGNORECASE)
+                          r'|메모리가 부족했습니다|메모리가 부족했을 수 있습니다', re.IGNORECASE)
 _DISK_TEXT = re.compile(r'No space left on device|not enough space on the disk|disk is full|ENOSPC|Errno 28', re.IGNORECASE)
 
 NEXT_ACTIONS = {
@@ -29,7 +29,7 @@ NEXT_ACTIONS = {
     'cancel_pending': '중지 요청이 저장됐습니다. 작업자가 확인하고 종료할 때까지 기다리세요. 장비 예약은 종료가 확인된 뒤 풀립니다.',
     'cancel_unconfirmed': '중지 요청은 저장됐지만 작업자에게 전달되거나 종료된 것이 확인되지 않았습니다. 연결을 복구하면 같은 작업을 다시 확인합니다. 장비 예약은 유지됩니다.',
     'out_of_memory': '메모리가 부족했습니다. 배치 크기나 이미지 크기를 줄이거나 메모리가 더 큰 장비를 골라 다시 실행하세요.',
-    'killed': '작업이 외부에서 강제 종료됐습니다(메모리 부족일 수 있습니다). 장비의 메모리 사용량을 확인한 뒤 다시 실행하세요.',
+    'killed': '작업이 강제 종료되었습니다. 원인을 알 수 없습니다. 작업 로그를 확인하십시오.',
     'disk_full': '저장 공간이 부족했습니다. 출력 폴더가 있는 디스크의 여유 공간을 확보한 뒤 다시 실행하세요. 이미 저장된 결과는 유지됩니다.',
     'network_lost': '작업 장비와 연결이 끊겼습니다. 연결을 복구하면 같은 작업을 다시 관찰합니다. 결과가 확인될 때까지 장비 예약은 유지됩니다.',
     'process_identity_changed': '기록된 작업 프로세스 번호를 다른 프로그램이 쓰고 있어 아무 신호도 보내지 않았습니다. 학습이 끝났는지 장비에서 확인한 뒤 예약 해제를 확인하세요.',

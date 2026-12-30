@@ -2,15 +2,17 @@
 
 Project A holds one object of each kind the v2 routes name: photos (in a label folder and excluded), the import
 job, a trained model with a saved reassessment, a folder inspection with its photo rows, a line key, a line decision, a decision webhook
-delivery, an alert mail delivery, a defect class with a reference picture and a data snapshot. Project B is empty.
+delivery, an alert mail delivery, a defect class with a reference picture, a data snapshot an open label request and an evaluation sheet.
+Project B is empty.
 
 Every route mounted under ``/api/v2/projects/{project_id}/`` is then called with B in the path and A's identifiers
 in the other path parameters, and again with identifiers of the same shape that were never issued. Write routes are
 called with the same body both times. Both answers must have the same status and error code. The same is done
-with A's photo identifiers in request bodies (delete, move, exclude, restore, flag, reference, assign). It runs
+with A's photo identifiers in request bodies (delete, move, exclude, restore, flag, reference, assign, label request). It runs
 for the administrator, who can see both projects, and for a person who manages B and has no role in A. Nothing in
 A may change.
 """
+import difflib
 import json
 import re
 import sqlite3
@@ -18,8 +20,11 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.api.v2 import listed_files
 from backend.tests import fault_harness as h
 from backend.tests.test_acceptance_route_matrix import mounted
+
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 # Path parameters that are not object identifiers: the same literal goes into both calls.
 LITERAL = {"format": "csv", "rendition": "thumbnail", "bx": "0", "by": "0", "level": "0", "col": "0", "row": "0",
@@ -50,6 +55,8 @@ BODY_IDS = [
     ("POST", "/review/flag", lambda pid: {"photoId": pid, "reason": "범위 시험"}),
     ("POST", "/defect-book/classes/NG/references", lambda pid: {"photoId": pid, "kind": "defect"}),
     ("POST", "/photo-organize/assign", lambda pid: {"selection": {"ids": [pid]}, "person": "admin"}),
+    ("POST", "/label-requests", lambda pid: {"photos": [{"photoId": pid, "revision": 1}], "reason": "범위 시험",
+                                             "proposal": {"kind": "label", "label": "OK"}}),
 ]
 
 
@@ -86,6 +93,7 @@ def scoped(tmp_path, monkeypatch):
     config = tmp_path / "folders.json"
     config.write_text(json.dumps({"input": {"camera": str(camera)}, "output": {}}), encoding="utf-8")
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(camera))
     (tmp_path / "dist" / "assets").mkdir(parents=True)
     (tmp_path / "dist" / "index.html").write_text("frontend", encoding="utf-8")
     app = make_app(tmp_path / "data", tmp_path / "dist", h.ORIGIN)
@@ -163,6 +171,16 @@ def build_project_a(app, client, headers, data):
     ref = next(entry for entry in reference.json()["classes"] if entry["cls"] == "NG")["references"][0]["id"]
     snapshot = client.post(f"{base}/snapshots", headers=headers, json={"name": "범위 기준"})
     assert snapshot.status_code in (200, 201), snapshot.text
+    asked = client.post(f"{base}/label-requests", headers=headers, json={
+        "photos": [{"photoId": photo["id"], "revision": photo["revision"]}], "reason": "범위 시험",
+        "proposal": {"kind": "label", "label": "OK"}})
+    assert asked.status_code == 201, asked.text
+    seen = client.get(f"{base}/evaluation-sheet-preview", headers=headers)
+    assert seen.status_code == 200, seen.text
+    sheet = client.post(f"{base}/evaluation-sheets", headers=headers, json={"expected": seen.json()["inputs"]})
+    assert sheet.status_code == 201, sheet.text
+    sheet_id = sheet.json()["id"]
+    assert client.get(f"{base}/evaluation-sheets/{sheet_id}", headers=headers).status_code == 200
     (v2,) = list((data / "projects").glob(f"*{project}/v2"))
     # A failed operational alert, as the outbox leaves one after its retries (the retry route names its id).
     db = sqlite3.connect(v2 / "line-decisions.sqlite")
@@ -179,6 +197,8 @@ def build_project_a(app, client, headers, data):
         "model_id": model, "run_id": model, "jid": jid, "pid": pid, "kid": kid, "decision_id": decision,
         "delivery_id": delivery, "mail_delivery": mail_delivery, "cls": "NG", "ref": ref, "label": "NG",
         "snapshot_id": snapshot.json()["id"], "evaluation_id": evaluation_id,
+        "request_id": asked.json()["items"][0]["id"],
+        "sheet_id": sheet_id,
     }
 
 
@@ -187,7 +207,7 @@ def state_of(client, headers, project):
     base = f"/api/v2/projects/{project}"
     reads = ["", "/photos?limit=500", "/photos/excluded", "/models", "/inspections", "/inference-keys",
              "/decisions?limit=500", "/designations", "/defect-book", "/snapshots", "/alert-mail/failures",
-             "/decision-webhook"]
+             "/decision-webhook", "/label-requests", "/evaluation-sheets"]
     seen = {}
     for path in reads:
         body = client.get(base + path, headers=headers).json()
@@ -242,7 +262,7 @@ def compare(client, headers, other, routes, ids):
             differ.append((method, suffix, foreign.status_code, code_of(foreign), missing.status_code,
                            code_of(missing)))
         elif foreign.status_code < 300 and any(
-            str(ids[k]) in foreign.text for k in ("photo_id", "model_id", "evaluation_id", "jid")
+            str(ids[k]) in foreign.text for k in ("photo_id", "model_id", "evaluation_id", "jid", "request_id", "sheet_id")
         ):
             differ.append((method, suffix, "answer carries an identifier of the other project"))
     for method, suffix, make in BODY_IDS:
@@ -268,7 +288,7 @@ def test_identifiers_of_one_project_are_missing_identifiers_in_another(scoped):
     routes = calls(app, ids)
     kinds = {name for _, suffix, _, _, _ in routes for name in re.findall(r"\{([^}]+)\}", suffix)} - set(LITERAL)
     assert {"photo_id", "job_id", "model_id", "run_id", "jid", "pid", "kid", "decision_id", "delivery_id", "cls",
-            "ref", "label", "snapshot_id", "evaluation_id"} <= kinds, kinds
+            "ref", "label", "snapshot_id", "evaluation_id", "request_id", "sheet_id"} <= kinds, kinds
     member_id = next(user["id"] for user in app.state.accounts.users() if user["username"] == "member")
     for target, role in ((project, None), (other, "manager")):
         preview = client.get(f"/api/v2/projects/{target}/access", headers=admin, params={"preview": "assigned"})
@@ -278,8 +298,11 @@ def test_identifiers_of_one_project_are_missing_identifiers_in_another(scoped):
         if role:
             assert client.put(f"/api/v2/projects/{target}/access/assignment", headers=admin,
                               json={"userId": member_id, "role": role}).is_success
-    # Compare the complete record, including timing, after the asynchronous measurement has settled.
+    # Compare the complete record, including timing, after the asynchronous measurement has settled. A first list has the
+    # files of the model read behind it, and says so until that is done.
     wait_for_model_timings()
+    state_of(client, admin, project)
+    listed_files._reader.submit(lambda: None).result(timeout=15)
     before = state_of(client, admin, project)
     differ = compare(client, admin, other, routes, ids)
     member = sign_in(client, "member")
@@ -287,7 +310,8 @@ def test_identifiers_of_one_project_are_missing_identifiers_in_another(scoped):
     differ += [("member",) + row for row in compare(client, member, other, routes, ids)]
     admin = sign_in(client, "admin")
     after = state_of(client, admin, project)
-    changed = [path for path in before if before[path] != after[path]]
+    changed = {path: list(difflib.unified_diff(before[path].split(", "), after[path].split(", "), lineterm="", n=1))
+               for path in before if before[path] != after[path]}
     assert not differ, differ[:20]
     assert not changed, changed
     assert len(routes) >= 100, len(routes)

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { EvaluationFilesNotice } from './api/types';
 import { record } from './messages.record';
 
 describe('학습할 때와 달라진 사진', () => {
@@ -42,4 +43,89 @@ describe('학습할 때와 달라진 사진', () => {
         ' 다음 학습부터 반영됩니다.',
     );
   });
+});
+
+describe('현재 기준으로 다시 평가한 수치', () => {
+  const said = (metrics: Record<string, number | null>) =>
+    record
+      .currentEvaluation({
+        id: 'e',
+        evaluatedAt: '2026-12-29T00:00:00Z',
+        evaluated: 1200,
+        originalTotal: 1200,
+        metrics,
+      })
+      .split(' · ')
+      .slice(2);
+  it('양품 이름표가 없는 종류 분류는 놓친 불량 대신 정답 수를 말한다', () => {
+    expect(said({ total: 1200, wrong: 3, missed: null, falseRejects: null, review: 5 })).toEqual([
+      '시험 사진 1,200장',
+      '정답 1,197 / 1,200장',
+    ]);
+  });
+  it('양품과 불량을 가르는 모델은 측정하지 못한 놓친 불량도 미측정으로 말한다', () => {
+    const counts = { total: 1200, wrong: 3, goods: 700, defects: 500, review: 5 };
+    expect(said({ ...counts, missed: 2 })).toEqual([
+      '시험 사진 1,200장',
+      '놓친 불량 2장',
+      '재검 5장',
+    ]);
+    expect(said({ ...counts, missed: null })[1]).toBe('놓친 불량 미측정');
+    expect(said({ total: 1200, wrong: null, missed: null, review: 5 })[1]).toBe('놓친 불량 미측정');
+  });
+});
+
+/** 저장한 평가가 지금의 모델 파일로 한 것인지 확인되지 않을 때 지정 창과 결과 확인이 함께 쓰는 말 */
+const other: EvaluationFilesNotice = { status: 'other', canReevaluate: true };
+const say = (facts: Partial<EvaluationFilesNotice>) =>
+  record.evaluationFiles({ ...other, ...facts });
+
+describe('모델 파일과 평가', () => {
+  it('지금 파일의 결과는 다시 평가로 보고, 그 결과가 자동 합격의 근거는 아니라고 말한다', () => {
+    for (const status of ['other', 'unrecorded'] as const) {
+      expect(say({ status })).toContain('다시 평가하십시오');
+      expect(say({ status })).toContain('다시 평가한 결과는 자동 합격의 근거로 쓰지 않습니다.');
+    }
+    expect(say({ status: 'unrecorded' })).toContain('기록이 없습니다');
+  });
+
+  it('시험 사진이 없으면 다시 평가를 권하지 않는다', () => {
+    expect(say({ canReevaluate: false })).toContain('다시 평가할 시험 사진이 없습니다.');
+    expect(say({ canReevaluate: false })).not.toContain('다시 평가하십시오');
+  });
+
+  it('지금 파일로 다시 평가했으면 그 기록을 가리킨다', () => {
+    const text = say({ reevaluatedAt: '2026-12-25T02:00:00+00:00' });
+    expect(text).toMatch(/2026-12-2\d .*다시 평가한 기록에 있습니다/);
+    expect(text).not.toContain('다시 평가하십시오');
+  });
+
+  it('이전 버전의 모델은 측정이 아니라 처음 시작할 때의 기록이라고 말한다', () => {
+    const text = say({ status: 'noted', notedAt: '2026-12-25T01:00:00+00:00' });
+    expect(text).toContain('확인할 수 없습니다');
+    expect(text).toMatch(/처음 시작한 2026-12-2\d/);
+  });
+});
+
+it('열지 못한 원본만 자동으로 다시 확인하며 학습 방향이 계속 미확인이면 새 학습을 안내한다', () => {
+  const unread = { status: 'unknown', photos: 0, unread: 2 } as const;
+  for (const text of [record.orientationTraining(unread), record.trainingHold(unread)]) {
+    expect(text).toContain('2장');
+    expect(text).toContain('원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다.');
+    expect(text).toContain(
+      '이 안내가 계속 남으면 다시 학습하십시오. 이 모델의 자동 합격은 보류됩니다.',
+    );
+  }
+});
+
+it('평가 방향이 계속 미확인이면 다시 평가할 수 있는지에 따라 다음 작업을 안내한다', () => {
+  const unread = { status: 'unknown', photos: 0, unread: 3 } as const;
+  const start =
+    '평가 사진 3장의 방향 정보를 확인하지 못해 이 평가의 수치가 검사 성능을 나타내는지 알 수 없습니다. 원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다. 이 안내가 계속 남으면 ';
+  expect(record.orientation({ ...unread, canReevaluate: true })).toBe(
+    start + '다시 평가하십시오. 다시 평가한 결과는 자동 합격의 근거로 쓰지 않습니다.',
+  );
+  expect(record.orientation({ ...unread, canReevaluate: false })).toBe(
+    start + '다시 학습하십시오.',
+  );
 });

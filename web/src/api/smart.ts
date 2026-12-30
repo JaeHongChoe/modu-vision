@@ -22,7 +22,7 @@ export function httpSmart(http: Http): SmartTools {
     `/projects/${encodeURIComponent(p)}/photos/${encodeURIComponent(f)}/smart-proposal`;
   return {
     read: (p, f) => http.get(route(p, f)),
-    prompt: (p, f, b) => http.post(route(p, f), b),
+    prompt: (p, f, b) => http.create('영역 제안이', route(p, f), b),
     decide: (p, f, id, b) => http.post(route(p, f) + '/' + encodeURIComponent(id), b),
   };
 }
