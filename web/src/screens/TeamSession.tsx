@@ -80,6 +80,7 @@ import {
 
 import { OtherPerson } from './OtherPerson';
 import { OwnPages } from './OwnPages';
+import { draftsHeld, releaseDrafts } from './reading/windowDraft';
 import { dropAnswers, onOtherTab, openToday, tellOtherTabs } from './signInKeeping';
 
 import './team.css';
@@ -199,6 +200,7 @@ function FirstPassword({
         >
           {M.logout}
         </Button>
+        {firstExit.question}
       </div>
     </main>
   );
@@ -390,7 +392,9 @@ export function TeamSession({ children }: { children: ReactNode }) {
         carried={carried}
         onDone={() => {
           carried.current = undefined;
-          if ((holder.current && holder.current !== user.id) || refusedAddress(user)) {
+          const another = !!holder.current && holder.current !== user.id;
+          if (another || refusedAddress(user)) {
+            if (another || draftsHeld()) releaseDrafts();
             openToday();
             return;
           }
@@ -493,12 +497,21 @@ export function TeamSession({ children }: { children: ReactNode }) {
               closeSignIn(result.user.password_change_required ? result.user.id : undefined);
             else holdSignIn(result.user.id);
             if ((another || refusedAddress(result.user)) && !result.user.password_change_required) {
+              // 앞사람의 읽기 초안을 두고 떠날지 다음 사람에게 묻지 않는다. 창의 저장소에 있으면 본인에게 돌아간다.
+              if (another || draftsHeld()) releaseDrafts();
               openToday();
               return;
             }
             // 자리를 비운 동안 서버의 판정 안내가 바뀌었을 수 있다. 같은 주소에서 새 화면과 새 세션을 읽는다.
             // 임시 비밀번호나 저장소에 남길 수 없던 미저장 알림은 메모리에서 계속 전달한다.
-            if (ended && !result.user.password_change_required && (!unsaved || readUnsaved())) {
+            // 창의 저장소에 남길 수 없던 읽기 초안도 문서와 함께 사라지므로, 그때는 다시 읽지 않고 이어서 저장한다.
+            if (
+              ended &&
+              !result.user.password_change_required &&
+              (!unsaved || readUnsaved()) &&
+              draftsHeld()
+            ) {
+              releaseDrafts();
               location.reload();
               return;
             }
@@ -596,7 +609,7 @@ export function AccountHeader() {
     setExpanded(false);
     setError(null);
   };
-  const { pending, run } = useAccountAction((problem) => {
+  const { pending, run, question } = useAccountAction((problem) => {
     if (!menu.current) return;
     if (!problem || menu.current.open) setError(problem);
     if (!problem || !menu.current.open) showLateNotice(problem);
@@ -609,7 +622,7 @@ export function AccountHeader() {
     return () => document.removeEventListener('pointerdown', dismiss);
   }, []);
   if (!user) return null;
-  return (
+  const options = (
     <details
       ref={menu}
       className="account-menu"
@@ -717,6 +730,12 @@ export function AccountHeader() {
         )}
       </div>
     </details>
+  );
+  return (
+    <>
+      {options}
+      {question}
+    </>
   );
 }
 

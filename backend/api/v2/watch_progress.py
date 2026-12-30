@@ -103,11 +103,12 @@ def end(root, own):
         del _paces[str(root)]
 
 
-def view(db, root, state, *, running, now=None):
-    """``db``: the open file of the inspection. ``state``: the project's settings, for the limit."""
+def view(db, root, state, intake=None, *, running, now=None):
+    """``db``: the open file of the inspection. ``state``: the project's settings, for the limit. ``intake``:
+    ``watch_journal.snapshot``, read before ``db``."""
     from . import watch
     now = time.time() if now is None else now
-    counts = watch.waiting_counts(db)
+    counts = watch.waiting_counts(db, intake)
     met, seconds, oldest = pace(root), limit(state), counts.pop("oldest")
     seen, finished = met.rates() if met else (None, None)
 

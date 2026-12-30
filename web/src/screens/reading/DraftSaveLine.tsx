@@ -1,82 +1,95 @@
 import { Button } from '../../components/Button';
-import type { ReadingDraft } from '../../domain/reading';
-import { saveState as S } from '../../messages.editor';
+import { Segmented } from '../../components/Segmented';
 import { readingDraftSync as RS } from '../../messages.editorFrame';
-import { reading as M } from '../../messages.reading';
 import { clockText } from '../data/useBoxEdits';
-import type { DraftChoice, DraftSync } from './useDraft';
+import { formatDay } from '../../domain/format';
+import type { DraftQuestion, DraftSync, Side } from './windowDraft';
 
-/**
- * 영역 초안의 저장 상태: 서버에 저장됨(다른 PC에서도 보임), 저장 중, 이 브라우저에만 있음, 어디에도 없음(다시 저장),
- * 서버나 다른 창의 초안과 달라 사람이 고를 때까지 기다림. 이 화면에만 있는 내용은 저장하는 동안에도 그렇게 알린다.
- */
+const KEPT_NOTICE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** 영역 초안의 저장 상태 한 줄. ‘사진과 이름표’와 ‘학습’이 함께 쓴다 */
 export function DraftSaveLine({
-  draft,
   sync,
   retry,
   choose,
-  view,
+  show,
 }: {
-  draft: ReadingDraft;
   sync: DraftSync;
   retry: () => void;
-  choose: (which: 'mine' | 'server') => void;
-  /** 남아 있는 다른 초안을 화면에 놓는다. 지우는 것은 없다 */
-  view?: (index: number) => void;
+  choose: (side: Side) => void;
+  show: (side: Side) => void;
 }) {
-  const time = (at: number | null) => (at ? clockText(new Date(at)) : '');
-  const lost = sync.kept === false;
-  const waits = lost || sync.state === 'failed' || sync.state === 'choose';
-  const again = sync.state === 'failed' || (sync.state === 'local' && sync.again);
-  const question = ({ server, others }: DraftChoice) =>
-    others.length > 0
-      ? RS.chooseOthers(
-          draft.regions.length,
-          others.map((d) => d.regions.length),
-          server && server.regions.length,
-        )
-      : RS.choose(draft.regions.length, server?.regions.length ?? 0);
+  const { state, question } = sync;
+  const calm = state === 'reading' || state === 'saved' || (state === 'saving' && sync.held);
+  const again =
+    state === 'unread'
+      ? RS.readAgain
+      : state === 'failed' || state === 'rejected'
+        ? RS.retry
+        : null;
   return (
-    <div className={`save-line small${waits ? '' : ' muted'}`}>
-      <p role={waits ? 'alert' : 'status'}>
-        {sync.state === 'loading' && lost && RS.loadingOnlyHere}
-        {sync.state === 'saving' && (lost ? RS.savingOnlyHere : RS.saving)}
-        {sync.state === 'saved' &&
-          (sync.moved
-            ? RS.moved
-            : `${sync.at ? RS.saved(time(sync.at)) : ''} ${RS.savedNote}`.trim())}
-        {sync.state === 'local' &&
-          (lost
-            ? RS.lost
-            : sync.at
-              ? `${S.browserOnly(time(sync.at))} ${S.browserOnlyNote}`
-              : M.data.draftNote)}
-        {sync.state === 'failed' && (lost ? RS.lost : RS.failed)}
-        {sync.state === 'choose' && question(sync)}
-        {sync.state === 'choose' && lost && ` ${RS.chooseLost}`}
-      </p>
+    <div className={`save-line small${calm ? ' muted' : ''}${question ? ' save-question' : ''}`}>
+      <p role={calm ? 'status' : 'alert'}>{text(sync)}</p>
       {again && (
         <Button size="sm" onClick={retry}>
-          {RS.retry}
+          {again}
         </Button>
       )}
-      {sync.state === 'choose' && (
-        <>
-          {sync.others.map((_, i) => (
-            <Button key={i} size="sm" onClick={() => view?.(i)}>
-              {RS.viewOther(i + 1, sync.others.length)}
-            </Button>
-          ))}
-          <Button size="sm" onClick={() => choose('mine')}>
-            {RS.useMine}
-          </Button>
-          {sync.server && (
-            <Button size="sm" onClick={() => choose('server')}>
-              {RS.useServer}
-            </Button>
-          )}
-        </>
+      {question && <Choice question={question} choose={choose} show={show} />}
+    </div>
+  );
+}
+
+function text(sync: DraftSync): string {
+  const { state, question: q, expiresAt } = sync;
+  const lines: string[] = [];
+  if (q) {
+    lines.push(!q.old ? RS.question : q.server ? RS.questionOld : RS.questionOldOnly);
+    if (q.server) lines.push(RS.differs(q.differs.map((part) => RS.parts[part])));
+    if (q.changed) lines.push(RS.changed);
+    if (q.unread) lines.push(RS.serverUnread);
+    lines.push(q.server ? RS.choose : RS.chooseOld);
+  } else if (state === 'saved') {
+    if (sync.at) lines.push(RS.saved(clockText(new Date(sync.at))));
+    const until = expiresAt ? Date.parse(expiresAt) : NaN;
+    lines.push(
+      until - Date.now() < KEPT_NOTICE_MS ? RS.keptUntil(formatDay(new Date(until))) : RS.savedNote,
+    );
+  } else if (state === 'rejected') lines.push(RS.rejected(sync.reason));
+  else if (state !== 'question') lines.push(RS[state]);
+  if (sync.unsent && !sync.held) lines.push(RS.notHeld);
+  return lines.join(' ');
+}
+
+function Choice({
+  question: q,
+  choose,
+  show,
+}: {
+  question: DraftQuestion;
+  choose: (side: Side) => void;
+  show: (side: Side) => void;
+}) {
+  const mine = q.mine.regions.length;
+  return (
+    <div className="row">
+      {q.server && (
+        <Segmented
+          label={RS.sides}
+          value={q.side}
+          options={[
+            { value: 'mine', label: q.old ? RS.old(mine) : RS.mine(mine) },
+            { value: 'server', label: RS.server(q.server.regions.length) },
+          ]}
+          onChange={show}
+        />
       )}
+      <Button size="sm" onClick={() => choose('mine')}>
+        {q.old ? RS.useOld : RS.useMine}
+      </Button>
+      <Button size="sm" onClick={() => choose('server')}>
+        {q.server ? RS.useServer : RS.discardOld}
+      </Button>
     </div>
   );
 }
