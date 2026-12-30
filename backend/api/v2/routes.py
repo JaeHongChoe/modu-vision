@@ -445,6 +445,8 @@ def _list_card(request, project, actor, *, brief=False):
         settings, counts = photo_pages.metadata(db)
         if not role(settings, actor):
             return None
+        if settings.get("partitionsPending"):   # somebody worked in the project: the next list tries again
+            shared_cards.not_kept()
         jobs = photo_pages.records(db, "jobs")
         full = not brief and (any(job["kind"] == "training" for job in jobs.values()) or settings.get("photoLabels") is None)
         if full:

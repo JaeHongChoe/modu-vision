@@ -13,6 +13,7 @@ from . import at_rest, record_wait, shared_cards, store
 from .errors import ApiV2Error
 
 _manifests = {}   # project folder -> (state of its files, the project as they describe it)
+KEEP = 8000
 
 
 def _load(directory, listed):
@@ -30,6 +31,8 @@ def _load(directory, listed):
     # A source that is an intake version is refused by what stands in a record of that version.
     source = project.get("source_dataset_dir")
     if at_rest.settled(marks, at) and not (source and Path(source).expanduser().resolve().name == "source"):
+        if len(_manifests) >= KEEP:   # projects that are gone are never asked for again
+            _manifests.clear()
         _manifests[str(directory)] = marks, copy.deepcopy(project)
     return project
 
