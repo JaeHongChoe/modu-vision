@@ -43,3 +43,46 @@ Development server (`mvr`), one process, because `xdist` is not installed in the
 ## Not checked
 
 The author's files as a whole, the journey end to end, the startup cases of R684 by a run, the whole backend suite, hosted and browser runs, sign-out in one tab while a run works in another, a member removed from a project or given a lower role during a run, a project (not an inspection) deleted while a notice waits, and the wait under a long queue of the worker.
+
+# Second reading: W1 and W2 after the repair
+
+**Verdict: do not sign.** W1 and W2 are closed in every order they were reported in. W3 is what W1 left open: the same false pass, for a photo no exit had met before the deletion. The page and the assistant do not reach it. A direct call of the documented API does.
+
+Read: `93ffdba077` (W1) and `71919d3d63` (W2), merged as 8e7a545d0d, on the joint head 3b9deb924a. No product file was changed.
+
+| No. | Severity, for whom | Place | Input | Answer of the product | Required | Case |
+|---|---|---|---|---|---|---|
+| W3 | MAJOR by its effect, narrow reach. For the receiver, and for whoever deletes inspections by a script | `backend/api/v2/carried.py:2560` (`settle_before_removal` takes photos only from `_found`, and reads the history only if the file `.read-again` exists), `backend/api/v2/pass_stops.py:626` ("read and archived before it was deleted") | A person's pass whose action cannot be read; no exit has read the photo since. Archive, then `DELETE /inspections/{jid}` without `expectedReviewCount` | The inspection is gone. The ledger and the day's count say 합격. A queued 합격 is sent, one already received is never corrected | Read the histories (`photo_history.unreadable(db)`) at every deletion, not only when something was named before | `test_an_inspection_deleted_before_anybody_met_the_photo_leaves_no_pass` (`no page`, two orders) |
+| W4 | MINOR. For who deletes a project | `backend/api/v2/decision_records.py:3142` (`settle_removal`) with `:3187` (`_waiting_action`) | The receiver has the 합격 of such an unmet photo and answers normally. The project is deleted | `_corrections` meets the photo only after the settlement, so its correction is deferred for the comparison. The first approval is refused with 409 and "전송하지 못한 판정 정정 통보가 1건", although nothing was tried. After the comparison the second approval succeeds and the 재검 has arrived | Settle such photos before the corrections are collected (the repair of W3 would do it) | `test_a_project_with_a_photo_nobody_met_is_deleted_at_the_first_approval` |
+| W5 | MEDIUM. For the administrator who must tell the receiver's side by hand | `backend/api/v2/project_removal.py:143` (`write_record`), `web/src/api/http/index.ts:743` (`deleteProject`) | The notice was switched off, the project deleted with corrections not delivered | `removed.undeliveredCorrections` is only in the HTTP answer. The web client drops it, `deleted-projects.jsonl` does not have it, and the project is gone. The receiver keeps passes that were taken back, and nobody is told | Keep the number in the record of the deletion and say it in the message after the deletion; better also before the approval | `test_the_number_of_undelivered_corrections_stays_with_the_deletion` |
+| W6 | MINOR. For the operator | `backend/api/v2/decision_records.py:3199` (`held=1`) with `:2890` (`NOTICES_HELD`) | A notice waits up to five seconds for the comparison; the operation page is read meanwhile | "프로젝트 설정을 읽을 수 없어 합격 통보를 보류했습니다…" with the reason `project_unreadable`. The settings are readable | A reason and sentence of its own, or do not count this short wait there | `test_the_sentence_of_the_five_seconds_names_the_comparison` |
+| W7 | MINOR, by reading only. For a project manager who is no server administrator | `backend/api/v2/decision_records.py:3184` (the sentence), `web/src/screens/admin/AdminScreen.tsx` (administrators only) | A manager is refused with `corrections_pending` | "설정에서 통보를 해제하십시오". The server lets a manager switch the notice off, but the page for it opens for server administrators only | Say who can do it, or give managers the page | none |
+
+## W1 and W2
+
+- **W1 closed** for every photo that was met: comparison pending, notice not deferred, comparison failed, and after a restart (only `.read-again` names the photo). The first three ran with the release as shipped and opened, the restart only as shipped. With `settle_before_removal` taken out the case fails again with 재검 and then 합격.
+- **W2 closed**, twice over: a name counts only with a task of its project, and the wait has one deadline in the ledger. With both taken out the case fails again with no notice at all. I did not try either protection alone.
+- Both were taken out by a patch inside `test_the_cases_of_w1_and_w2_fail_without_their_repair`, so the proof stays in the file.
+
+## The four changes in my file
+
+1. The import of the assistant merge file is optional, and its one case is skipped where that file is absent: same question. It ran here.
+2. The mark of W2 is gone, the body is unchanged: same question.
+3. The mark of W1 is gone, and the case is stronger: exactly one 재검 with both reasons, an empty queue, the day's count, the ledger row and the work list; also with the release opened.
+4. The stop of the server while a notice waits now has a real task beside the name. That is needed, because a bare name defers nothing any more. Same question.
+
+## The five questions
+
+1. **Order of deletion.** Apart from W3 I found no order that leaves a pass or two different last notices. A refused project deletion, by either way (compared, or ledger only with the limit set to 0), with or without a restart before the later comparison, ends in 재검 with the same two reasons; a repeated notice has the same text and the same or a higher revision. The product cannot take a deletion back. Only a backup from before it can: the restored server told 재검 with a higher revision than the deletion had, and its day count is 재검. **2,000 photos:** the author measured 1.9 s under the lock (5.6 s before). I did not measure a whole deletion of 2,000 photos; the removal of the files comes on top. My run of the author's case passed (100 photos: 0.37 s, load 24).
+2. **A receiver that never answers** holds the project until somebody switches the notice off. The sentence names that way, but see W7. The number stays nowhere (W5). One approval sends for one second and then finishes the notice it is at; a notice can take 6 s (`webhook_transport.DELIVERY_SECONDS`), and the project lock is held for that time. 2,000 told records, of which 1,999 needed a correction, took 1.41 s in one approval (load 20) and left 1,995 for the ordinary sender. By reading: if the inspection file itself cannot be opened, the correction can never be written, so switching off is the only way although the receiver works; the sentence blames the delivery.
+3. **The five seconds** limit the wait of the notice, not a request and not the comparison. The work goes on, and its complete result follows with a higher revision. At the end the page says nothing special: the count of held notices goes back; during the wait it gives the wrong cause (W6). The mark can be dropped while work is owed only in the harmless direction: the 재검 leaves early and complete. The photo stays named in `_found` and in `.read-again`.
+4. **Rights.** Labeller, inspector and viewer get 403 before anything is counted or sent, with no word about corrections, and cannot switch the notice off. A manager gets the count. A person outside the project was not tried by a case.
+5. **The release as shipped.** Passes given by a person, the notice address, both deletions, the refusal and the five seconds are all reachable: W3 to W7 are all in the shipped release. Line passes and automatic passes stay closed, so their corrections are not reachable.
+
+## Runs of the second reading
+
+Development server (`mvr`), one process. My file as committed: 39 passed, 5 expected failures (W3 two, W4, W5, W6), 0 failed; in the same run `test_opened_server` 4, `test_service_text_encoding` 5, `test_release_gate` 59 passed (107 passed, 5 xfailed in all). The author's file `test_notices_third_2026_12_30.py`: 25 passed, in the run before that. In that run and the earlier ones two of my own new cases failed on their own setup (the copies of one photo wait for a second person; a page of the restored server that my setup could not open). I corrected those cases; they are not findings.
+
+## Not checked in the second reading
+
+A browser (W5 and W7 are read from the web source), a receiver over a real connection, a complete deletion of 2,000 photos, a second address entered between a pass and its correction, two approvals at the same moment, the whole backend suite, the hosted lane.

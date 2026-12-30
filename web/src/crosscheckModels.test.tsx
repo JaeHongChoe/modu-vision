@@ -222,7 +222,7 @@ test('C1 사진 목록 읽기가 실패했을 때 초안이 없다고 단정하�
     referencePhotoId: 'ref',
     regions: [{ id: 'r', box: [0, 0, 50, 50] as [number, number, number, number], rule: {} }],
   };
-  writeUnsent(project.id, { draft, base: null }, storage);
+  writeUnsent(project.id, { draft }, storage);
   vi.stubGlobal('sessionStorage', storage);
   try {
     const html = page(client, <ReadingTrain project={project} />);

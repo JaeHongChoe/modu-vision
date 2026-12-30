@@ -141,10 +141,7 @@ if str(PROJECT_ROOT) not in sys.path:
 # setup at startup, including grandchildren launched by a test server.
 from backend.tests.thread_limits import sitecustomize as _pools  # noqa: E402
 
-_pool_path = str(_pools.HERE.parent)
-_python_path = os.environ.get('PYTHONPATH', '').split(os.pathsep)
-if _pool_path not in _python_path:
-    os.environ['PYTHONPATH'] = os.pathsep.join(filter(None, [*_python_path, _pool_path]))
+os.environ['PYTHONPATH'] = _pools.worker_path(os.environ)
 
 
 SHIPPED = '--shipped-release'

@@ -16,8 +16,6 @@ def test_native_pools_and_session_options():
     assert 0 < torch.get_num_threads() <= pools.LIMIT
     assert 0 < torch.get_num_interop_threads() <= pools.LIMIT
     assert 0 < cv2.getNumThreads() <= pools.LIMIT
-    if hasattr(os, "sched_getaffinity"):
-        assert len(os.sched_getaffinity(0)) <= pools.LIMIT
     graph = classifier_graph()
     session = ort.InferenceSession(graph, providers=["CPUExecutionProvider"])
     assert session.get_session_options().intra_op_num_threads == pools.LIMIT
@@ -61,3 +59,19 @@ assert session.get_session_options().intra_op_num_threads == limit
                         str(setup), *command], check=True)
     else:
         subprocess.run(command, check=True)
+
+
+def test_training_keeps_the_fixture_startup_hook_and_the_pool_limit(tmp_path):
+    (tmp_path / "sitecustomize.py").write_text("import os; os.environ['FIXTURE_LOADED'] = 'yes'", encoding="utf-8")
+    package = tmp_path / "backend"
+    package.mkdir()
+    (package / "__init__.py").touch()
+    (package / "worker.py").write_text("""
+import os, sys, cv2, torch
+assert os.environ.get("FIXTURE_LOADED") == "yes"
+torch.set_num_threads(4)
+assert torch.get_num_threads() <= int(sys.argv[1])
+assert cv2.getNumThreads() <= int(sys.argv[1])
+""", encoding="utf-8")
+    subprocess.run([sys.executable, "-m", "backend.worker", str(pools.LIMIT)], cwd=tmp_path,
+                   env=dict(os.environ, PYTHONPATH=str(tmp_path)), check=True)

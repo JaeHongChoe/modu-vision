@@ -101,10 +101,10 @@ describe('초안', () => {
     regions: [{ id: 'r1', box: [0, 0, 10, 10], rule: {} }],
   };
 
-  it('보내지 않은 내용은 시작한 판과 함께 프로젝트와 계정마다 따로 남는다', () => {
+  it('보내지 않은 내용은 프로젝트와 계정마다 따로 남는다', () => {
     const s = store();
-    expect(writeUnsent('a', { draft: mine, base: 'r1' }, s, 'one')).toBe(true);
-    expect(readUnsent('a', s, 'one')).toEqual({ draft: mine, base: 'r1' });
+    expect(writeUnsent('a', { draft: mine }, s, 'one')).toBe(true);
+    expect(readUnsent('a', s, 'one')).toEqual({ draft: mine });
     for (const [project, owner] of [
       ['b', 'one'],
       ['a', 'two'],
@@ -122,10 +122,10 @@ describe('초안', () => {
         throw new Error('QuotaExceededError');
       },
     };
-    expect([
-      writeUnsent('a', { draft: mine, base: null }, full),
-      writeUnsent('a', null, null),
-    ]).toEqual([false, false]);
+    expect([writeUnsent('a', { draft: mine }, full), writeUnsent('a', null, null)]).toEqual([
+      false,
+      false,
+    ]);
   });
 
   it('이전 버전의 사본은 두 형식 모두 읽고, 서버가 받았다고 적힌 것을 가려낸다', () => {

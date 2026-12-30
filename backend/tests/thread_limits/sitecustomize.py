@@ -32,6 +32,7 @@ def _torch(torch):
         original(LIMIT)
     if torch.get_num_interop_threads() > LIMIT:
         torch.set_num_interop_threads(LIMIT)
+
     # Several training scripts unconditionally request three or four.
     def set_num_threads(count):
         return original(min(count, LIMIT))
@@ -61,9 +62,9 @@ class _NativePools:
         return spec
 
 
-def _isolated_training():
+def _training_children():
     # -I ignores PYTHONPATH. Keep isolation and the interpreter flags, and run the same
-    # engine file as __main__ after installing these limits. Leave all other commands alone.
+    # engine file as __main__ after installing these limits.
     import subprocess
 
     engine = HERE.parents[2] / "engine"
@@ -74,9 +75,25 @@ def _isolated_training():
             index = 3 if args[2] == "-u" else 2
             if len(args) > index and str(args[index]).endswith("_fit.py") and Path(args[index]).parent == engine:
                 args = [*args[:index], str(HERE), *args[index:]]
+        elif isinstance(args, (list, tuple)) and len(args) >= 3 and (
+                (args[1] == "-m" and str(args[2]).startswith("backend.")) or
+                (args[1] == "-c" and "from backend.main import" in str(args[2]))):
+            # Some fault fixtures replace PYTHONPATH or put their own startup hook first.
+            # Keep the hook, including in the next training child that starts the isolated engine.
+            env = kwargs.get("env")
+            if env is None:
+                env = os.environ
+            if env.get("MODU_TEST_DATA_DIR"):
+                kwargs["env"] = dict(env, PYTHONPATH=worker_path(env))
         original(self, args, *positional, **kwargs)
 
     subprocess.Popen.__init__ = init
+
+
+def worker_path(env):
+    directory = str(HERE.parent)
+    paths = [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p and p != directory]
+    return os.pathsep.join([directory, *paths])
 
 
 def install():
@@ -91,18 +108,10 @@ def install():
         if not value.isdecimal() or not 0 < int(value) <= LIMIT:
             os.environ[name] = str(LIMIT)
 
-    # Keep the OS budget for subprocesses that construct a clean environment. Spread test
-    # processes across the CPUs their launcher allowed, without widening its affinity.
-    if hasattr(os, "sched_getaffinity"):
-        allowed = sorted(os.sched_getaffinity(0))
-        if len(allowed) > LIMIT:
-            start = os.getpid() % len(allowed)
-            os.sched_setaffinity(0, (allowed + allowed)[start:start + LIMIT])
-
     if "numpy" in sys.modules:
         from threadpoolctl import ThreadpoolController
         for pool in ThreadpoolController().select(user_api="blas").lib_controllers:
-            if pool.num_threads > LIMIT:
+            if (pool.num_threads or 0) > LIMIT:
                 pool.set_num_threads(LIMIT)
     if "cv2" in sys.modules:
         import cv2
@@ -111,11 +120,18 @@ def install():
         if name in sys.modules:
             configure(sys.modules[name])
     sys.meta_path.insert(0, _NativePools)
-    _isolated_training()
+    _training_children()
 
 
 if os.environ.get("MODU_TEST_DATA_DIR"):
     install()
+    if __name__ == "sitecustomize":
+        # Python only loads the first sitecustomize. Run the fixture it would otherwise load.
+        paths = [p for p in sys.path if p and Path(p).resolve() != HERE.parent]
+        other = PathFinder.find_spec("sitecustomize", paths)
+        if other is not None and other.loader is not None:
+            from importlib.util import module_from_spec
+            other.loader.exec_module(module_from_spec(other))
 
 if __name__ == "__main__":
     import runpy

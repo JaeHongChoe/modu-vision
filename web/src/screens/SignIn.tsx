@@ -8,6 +8,7 @@ import { RetryNotice } from '../components/StateMessage';
 import { storageWarning } from '../api/storageWarning';
 import { storageText } from '../messages.lifecycle';
 import { StorageLink } from './StorageReadNotice';
+import { useDraftLoss } from './AccountActions';
 
 /** 팀 서버의 로그인 방식. 사내 계정 로그인(OIDC)이 설정되지 않았으면 sso는 null */
 export interface SignInOptions {
@@ -61,6 +62,7 @@ export function ssoErrorText(code: string): string {
 /** 로그인 화면 아래쪽: "또는" 구분선과 사내 계정 로그인 단추 */
 export function SsoSignIn({ name }: { name: string }) {
   const [moving, setMoving] = useState(false);
+  const loss = useDraftLoss();
   return (
     <>
       <div className="login-divider" role="separator" aria-label={S.or}>
@@ -69,13 +71,15 @@ export function SsoSignIn({ name }: { name: string }) {
       <Button
         disabled={moving}
         aria-busy={moving}
-        onClick={() => {
+        onClick={async () => {
+          if (!(await loss.ask('company'))) return;
           setMoving(true);
           startSso();
         }}
       >
         {moving ? S.redirecting : S.signIn(name)}
       </Button>
+      {loss.question}
     </>
   );
 }

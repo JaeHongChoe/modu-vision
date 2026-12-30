@@ -586,3 +586,344 @@ def test_restart_before_queue_insert(intake, monkeypatch):
     c.scan(6)
     c.take()
     assert [r[0] for r in c.db.execute("select digest from snapshots")] == [digest(data)], c.progress()
+
+
+# Second reading of the three copy repairs. All interruption points use the public
+# scanner or the real worker, and the next opening gets a fresh SQLite connection.
+@pytest.mark.parametrize("mode", ["marker", "rename"])
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z16 cleanup removes the directory before the copy is named")
+def test_cleanup_between_mkdir_and_note(intake, monkeypatch, mode):
+    c = intake
+    c.mode = mode
+    c.path.write_bytes(picture(27))
+    if mode == "marker":
+        (c.folder / "part.bmp.ready").touch()
+    mkdir = Path.mkdir
+
+    def start_cleanup(path, *args, **kwargs):
+        mkdir(path, *args, **kwargs)
+        if path == c.root / watch.SPOOL:
+            with closing(watch_journal.connect(c.root)) as other:
+                watch.clean_spool(c.root, c.db, other)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "mkdir", start_cleanup)
+        c.scan()
+    c.path.unlink()
+    c.restart()
+    c.scan(6)
+    c.take()
+    assert [r[0] for r in c.db.execute("select digest from snapshots")] == [digest(picture(27))], c.progress()
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z17 replay deletes the sole copy named by keptFile")
+def test_replay_kept_file_after_commit(intake, monkeypatch):
+    c = intake
+    c.path.write_bytes(picture(28))
+    c.scan()
+    c.scan(6)
+    c.path.unlink()
+
+    def unread(*args):
+        raise OSError(errno.EIO, "temporary read failure")
+
+    def cut(*args):
+        raise InterruptedError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(watch, "_read_secured", unread)
+        c.take()
+        c.now += watch.COPY_WAIT_SECONDS + 1
+        patch.setattr(watch, "_drop", cut)
+        with pytest.raises(InterruptedError):
+            c.take()
+    c.restart()
+    name, = c.db.execute("select json_extract(result,'$.keptFile') from photos").fetchone()
+    path = c.root / watch.SPOOL / name
+    if path.read_bytes() != picture(28):
+        pytest.fail("full copy must survive startup before replay")
+    c.take()
+    assert path.is_file() and path.read_bytes() == picture(28)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z18 relocated pending link loses the only image")
+def test_move_pending_rename_to_new_inode(intake):
+    import shutil
+    c = intake
+    c.mode = "rename"
+    c.path.write_bytes(picture(29))
+    c.scan()
+    name, linked = c.j.execute("select spool,linked from arrivals").fetchone()
+    if not linked:
+        pytest.fail("requires the local hard-link path")
+    path = c.root / watch.SPOOL / name
+    moved = c.root / "relocated"
+    shutil.copy2(path, moved)
+    moved.replace(path)
+    c.path.unlink()
+    c.restart()
+    c.scan(6)
+    c.scan(6)
+    c.take()
+    # Unverified bytes may stay for manual inspection. They must not be thrown away.
+    assert any(p.read_bytes() == picture(29) for p in [path, c.root / "1"] if p.is_file()), c.progress()
+
+
+@pytest.mark.parametrize("old_copy", [True, False])
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z19 startup erases unmatched previous-version and foreign files")
+def test_unclaimed_file_on_upgrade(intake, old_copy):
+    c = intake
+    spool = c.root / watch.SPOOL
+    spool.mkdir()
+    if old_copy:
+        c.path.write_bytes(picture(30))
+        c.scan()
+        c.path.unlink()
+        # The previous worker completed _keep but stopped before inserting the queue row.
+        c.j.execute("drop index kept_arrivals")
+        c.j.execute("alter table arrivals drop column keeping")
+        c.j.commit()
+    path = spool / ("1" * 32 if old_copy else "operator.bmp")
+    path.write_bytes(picture(30))
+    c.restart()
+    c.scan(6)
+    c.take()
+    assert any(p.read_bytes() == picture(30) for p in [path, c.root / "1"] if p.is_file()), c.progress()
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z20 quarantine replaces a pre-existing file")
+def test_prior_quarantine_survives(intake):
+    c = intake
+    earlier = c.root / "1.changed"
+    earlier.write_bytes(picture(31))
+    (c.root / "1").write_bytes(picture(32))
+    with pytest.raises(watch.CopyChanged):
+        watch.secured_bytes(c.root, 1, digest(picture(33)))
+    assert earlier.read_bytes() == picture(31)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z21 marked photo read in full but not yet counted")
+def test_stop_after_read_before_marker_copy_note(intake, monkeypatch):
+    c = intake
+    c.mode = "marker"
+    c.path.write_bytes(picture(34))
+    (c.folder / "part.bmp.ready").touch()
+    original = watch.secure
+    observed = []
+
+    class EndOfService(BaseException):
+        pass
+
+    def stop_at_note(*args, **kwargs):
+        def stop(name, value, linked):
+            observed.append(value)
+            raise EndOfService
+        return original(*args, **dict(kwargs, note=stop))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(watch, "secure", stop_at_note)
+        with pytest.raises(EndOfService):
+            c.scan()
+    if observed != [digest(picture(34))]:
+        pytest.fail("interruption must follow the successful read")
+    c.path.unlink()
+    c.restart()
+    c.scan(6)
+    c.take()
+    p = c.progress()
+    assert (p["seen"], p["lost"]) == (1, 1)
+
+
+@pytest.mark.parametrize("partial", [False, True])
+@pytest.mark.parametrize("removed", [False, True])
+def test_recover_unfinished_copy(intake, monkeypatch, partial, removed):
+    c = intake
+    c.path.write_bytes(picture(35))
+    c.scan()
+    write = Path.write_bytes
+
+    class EndOfService(BaseException):
+        pass
+
+    def stop(path, data):
+        if partial:
+            write(path, data[:37])
+        raise EndOfService
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_bytes", stop)
+        with pytest.raises(EndOfService):
+            c.scan(6)
+    if removed:
+        c.path.unlink()
+    c.restart()
+    c.scan(6)
+    c.take()
+    p = c.progress()
+    assert (p["seen"], p["lost"]) == (1, int(removed))
+    if removed:
+        assert c.db.execute("select json_extract(result,'$.reason') from photos").fetchone()[0] == watch.REMOVED
+    else:
+        assert (c.root / "1").read_bytes() == picture(35)
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_upgrade_intake_without_keeping(intake, queued):
+    c = intake
+    c.mode = "marker"
+    c.path.write_bytes(picture(36))
+    (c.folder / "part.bmp.ready").touch()
+    c.scan()
+    if queued:
+        c.scan(6)
+    c.path.unlink()
+    c.j.execute("drop index kept_arrivals")
+    c.j.execute("alter table arrivals drop column keeping")
+    c.j.commit()
+    c.restart()
+    c.scan(6)
+    assert c.take() == 1
+    c.restart()
+    assert c.take() == 0 and c.progress()["seen"] == 1
+    assert (c.root / "1").read_bytes() == picture(36)
+
+
+def swap_pending(worker, monkeypatch, *, missing_digest=False):
+    original, swapped = watch.admit_portion, []
+    source, replacement = picture(37), picture(238)
+
+    def swap(root, db, *args, **kwargs):
+        taken = original(root, db, *args, **kwargs)
+        if taken and not swapped:
+            path = root / "1"
+            swapped.append(path.read_bytes())
+            if missing_digest:
+                db.execute("update snapshots set digest=null where pid=1")
+                db.commit()
+            path.write_bytes(replacement)
+        return taken
+
+    monkeypatch.setattr(watch, "admit_portion", swap)
+    (worker.folder / "one.bmp").write_bytes(source)
+    first = records(worker, 1)[0]
+    if swapped != [source]:
+        pytest.fail("did not replace the pending file")
+    return first, source, replacement
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z22 missing snapshot digest lets new bytes reach prediction")
+def test_unverified_pending_watch_photo(worker, monkeypatch):
+    record, _, replacement = swap_pending(worker, monkeypatch, missing_digest=True)
+    assert digest(replacement) not in worker.judged, (worker.judged, record.get("photoHash"))
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z23 image without a content parameter shows other bytes after judgement")
+def test_display_after_replacement(worker):
+    source, replacement = picture(38), picture(239)
+    (worker.folder / "one.bmp").write_bytes(source)
+    record = records(worker, 1)[0]
+    path = worker.url + "/photos/1/image"
+    if record.get("photoHash") != digest(source):
+        pytest.fail("original decision did not name the sent image")
+    (worker.root / "1").write_bytes(replacement)
+    pinned = worker.api.get(path, params={"content": digest(source)})
+    if pinned.status_code != 409:
+        pytest.fail("original digest should still protect a pinned request")
+    answer = worker.api.get(path)
+    assert answer.status_code in (409, 422) or answer.headers.get("X-Photo-Content") == digest(source), (
+        answer.status_code, answer.headers.get("X-Photo-Content"), digest(replacement))
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z24 failed quarantine credits a replacement and blocks resubmission")
+def test_cannot_move_bad_copy(worker, monkeypatch):
+    original, failed = os.replace, []
+
+    def replace(src, dst, *args, **kwargs):
+        if src == worker.root / "1" and dst == worker.root / "1.changed":
+            failed.append(True)
+            raise OSError(errno.EIO, "cannot move file")
+        return original(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace)
+    record, source, replacement = swap_pending(worker, monkeypatch)
+    (worker.folder / "retry.bmp").write_bytes(source)
+    both = records(worker, 2)
+    if not failed or digest(replacement) in worker.judged:
+        pytest.fail("expected a failed quarantine before prediction")
+    assert record.get("photoHash") != digest(replacement) and worker.judged == [digest(source)], (
+        worker.judged, [(r.get("photoHash"), r.get("verdict"), r.get("reasons")) for r in both])
+
+
+def test_relocated_hashed_queue_survives(intake):
+    import shutil
+    c = intake
+    c.path.write_bytes(picture(39))
+    c.scan()
+    c.scan(6)
+    c.path.unlink()
+    name, = c.j.execute("select spool from watch_superseded").fetchone()
+    path = c.root / watch.SPOOL / name
+    moved = c.root / "relocated"
+    shutil.copy2(path, moved)
+    moved.replace(path)
+    c.restart()
+    assert c.take() == 1
+    value, = c.db.execute("select digest from snapshots").fetchone()
+    assert watch.secured_bytes(c.root, 1, value) == picture(39)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Z25 valid second copy discarded against a damaged pending first one")
+def test_two_pending_copies_before_first_digest_check(worker, monkeypatch):
+    original, admit = watch.admit_portion, watch._admit
+    source, replacement = picture(40), picture(241)
+    changed = []
+
+    def together(root, db, journal, *args, **kwargs):
+        if not changed and watch.superseded(journal) < 2:
+            return 0
+        return original(root, db, journal, *args, **kwargs)
+
+    def after_first(root, *args, **kwargs):
+        result = admit(root, *args, **kwargs)
+        if not changed:
+            first = root / "1"
+            changed.append(first.read_bytes())
+            first.write_bytes(replacement)
+            for name in ("a.bmp", "b.bmp"):
+                (worker.folder / name).unlink()
+        return result
+
+    monkeypatch.setattr(watch, "admit_portion", together)
+    monkeypatch.setattr(watch, "_admit", after_first)
+    for name in ("a.bmp", "b.bmp"):
+        (worker.folder / name).write_bytes(source)
+    rows = records(worker, 2)
+    if changed != [source] or digest(replacement) in worker.judged:
+        pytest.fail("failed to establish a damaged first file and a valid second copy")
+    assert worker.judged == [digest(source)], [(r["verdict"], r["reasons"]) for r in rows]
+
+
+def test_complete_numbered_file_before_snapshot_commit(intake, monkeypatch):
+    c = intake
+    c.path.write_bytes(picture(41))
+    c.scan()
+    c.scan(6)
+    c.path.unlink()
+    write = Path.write_bytes
+
+    class EndOfService(BaseException):
+        pass
+
+    def stop_after_write(path, data):
+        write(path, data)
+        raise EndOfService
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_bytes", stop_after_write)
+        with pytest.raises(EndOfService):
+            c.take()
+    c.restart()
+    assert c.progress()["unjudged"] == 1 and c.take() == 1
+    pid, = c.db.execute("select pid from snapshots").fetchone()
+    assert (c.root / str(pid)).read_bytes() == picture(41)
+    assert c.progress()["seen"] == 1

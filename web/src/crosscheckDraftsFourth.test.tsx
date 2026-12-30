@@ -94,7 +94,7 @@ it('Q38 누른 자리에서 포인터를 놓으면 변경을 보내지 않는다
   }
 });
 
-it.fails('Q40 다음 옛 초안을 고르던 중 다시 불러와도 버린 것을 또 묻지 않는다', async () => {
+it('Q40 다음 옛 초안을 고르던 중 다시 불러와도 버린 것을 또 묻지 않는다', async () => {
   const { world, open, write } = draftWorld();
   write(withRegions('server'));
   world.local.set(
@@ -112,7 +112,7 @@ it.fails('Q40 다음 옛 초안을 고르던 중 다시 불러와도 버린 것�
   expect(again.ids()).toBe('b');
 });
 
-it.fails('Q44 서버 초안이 만료되어 다시 물은 뒤 다시 불러와도 답을 기다린다', async () => {
+it('Q44 서버 초안이 만료되어 다시 물은 뒤 다시 불러와도 답을 기다린다', async () => {
   const { w, world, server } = await conflict();
   world.server = null;
   w.page.choose('server');
@@ -155,9 +155,9 @@ async function documentWith(storage: ReturnType<typeof session>) {
 
 const place = { projectId: 'p', own: () => true };
 
-it.fails('Q39 답이 늦은 다른 창을 이미 닫혔다고 단정하지 않는다', async () => {
+it('Q39 답이 늦은 다른 창을 이미 닫혔다고 단정하지 않는다', async () => {
   const storage = session();
-  writeUnsent('p', { base: null, by: 'sleeping', draft: withRegions('a') }, storage);
+  writeUnsent('p', { draft: withRegions('a') }, storage);
   const doc = await documentWith(storage);
   const { open, write, world } = draftWorld();
   write(withRegions('server'));
@@ -169,7 +169,7 @@ it.fails('Q39 답이 늦은 다른 창을 이미 닫혔다고 단정하지 않�
   expect(q && RS.origin[q.from].differs).not.toContain('닫힌');
 });
 
-it.fails('Q45 다른 문서로 떠난 뒤 복제한 창도 따라온 내용을 몰래 보내지 않는다', async () => {
+it('Q45 다른 문서로 떠난 뒤 복제한 창도 따라온 내용을 몰래 보내지 않는다', async () => {
   const storage = session();
   const first = await documentWith(storage);
   const { open, write, world, server } = draftWorld();
@@ -193,7 +193,7 @@ it.fails('Q45 다른 문서로 떠난 뒤 복제한 창도 따라온 내용을 �
   expect(server()).toBe('start');
 });
 
-it.fails('Q46 앞서 보낸 내용의 거절을 그 뒤 고친 초안에 붙이지 않는다', async () => {
+it('Q46 앞서 보낸 내용의 거절을 그 뒤 고친 초안에 붙이지 않는다', async () => {
   const { open, write, server } = draftWorld();
   write(withRegions('start'));
   const w = open();
