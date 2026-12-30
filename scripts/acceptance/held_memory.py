@@ -3,7 +3,7 @@
     held_memory.py [--every 300] --out DIR --hours .5 --line     (the other arguments are those of day_run.py)
 
 ``DIR/holders.jsonl`` has one line for each look: the largest holders by where they were allocated, what Python, malloc and
-the process say of the memory, the open files by kind, the open database connections by who opened them, the threads, and
+the process say of the memory (Python's part counts from the first look, a minute after the start), the open files by kind, the open database connections by who opened them, the threads, and
 the caches and collections of the product with the most entries. Tracing makes the server slower and larger
 (``tracing``): compare two runs of this file, never one with a run without it. The line of this release is opened in the
 traced server only."""
@@ -95,7 +95,7 @@ def look(out, start):
     gc.collect()
     status = Path("/proc/self/status").read_text()
     rollup = Path("/proc/self/smaps_rollup").read_text()
-    shot = tracemalloc.take_snapshot().filter_traces((tracemalloc.Filter(False, tracemalloc.__file__), tracemalloc.Filter(False, __file__)))
+    shot = tracemalloc.take_snapshot()
     python, _ = tracemalloc.get_traced_memory()
     by = [dict(at=place(s.traceback[0]), bytes=s.size, blocks=s.count) for s in shot.statistics("lineno")[:40]]
     ways = [dict(way=[place(f) for f in reversed(s.traceback)], bytes=s.size, blocks=s.count) for s in shot.statistics("traceback")[:25]]
@@ -113,7 +113,6 @@ def look(out, start):
 
 
 def serve(out, every, arguments):
-    tracemalloc.start(FRAMES)
     sqlite3.connect = connect
     sys.path.insert(0, str(ROOT))
     from backend import release_gate, team_server
@@ -121,12 +120,15 @@ def serve(out, every, arguments):
 
     def rounds():
         start = time.monotonic()
+        # What the imports hold does not grow, and tracing it made every look last more than a minute.
+        time.sleep(min(60, every))
+        tracemalloc.start(FRAMES)
         while True:
-            time.sleep(every)
             try:
                 look(out, start)
             except Exception:
                 traceback.print_exc()
+            time.sleep(every)
 
     threading.Thread(target=rounds, name="HeldMemory", daemon=True).start()
     sys.argv = ["team_server", *arguments]

@@ -637,10 +637,12 @@ NOT_WALKED = {
                     "test_a_statement_stored_before_is_still_shown_as_that")}
 
 
-def test_the_list_of_the_assignment_holds_what_is_written(plant):  # noqa: F811
+def test_the_list_of_the_assignment_holds_what_is_written(plant, tmp_path):  # noqa: F811
     """A photo that passes, one that is a reject while the pass is held and one whose model files changed meanwhile, by the
-    function that draws them, an input that is taken back, and a pass that a line was not given."""
+    function that draws them, an input that is taken back, a pass that a line was not given, and photos that all look alike:
+    the later ones name their group, and how many bundles they matched when those are more than a record names."""
     from backend.api.v2 import decision_records, line_answers
+    from backend.tests import test_field_evidence as alike
 
     counts_as_evidence(plant)
     record = stored(plant.project, key(inspected(plant, ("first", "OK"))))
@@ -658,6 +660,13 @@ def test_the_list_of_the_assignment_holds_what_is_written(plant):  # noqa: F811
     withheld = line_answers.not_passed(dict(modelVerdict="OK", verdict="합격", fieldAssignment=dict(found, automaticPass=True)), "timeout")
     assert field_evidence.complete(withheld["fieldAssignment"]), withheld
     written |= {("sample", name) for name in sample_keys(withheld["fieldAssignment"])}
+    with decision_records.connection(tmp_path) as db:
+        same = alike.config()
+        for number in range(31):   # five photos fill a bundle: the last one matches six
+            found = alike.inspect(db, same, f"p{number:02}", visual="0000")["fieldAssignment"]
+            assert field_evidence.complete(found), found
+            written |= {("sample", name) for name in sample_keys(found)}
+    assert found["linkedBundleCount"] == 6 and len(found["linkedBundles"]) == 4 and found["bundleGroup"] != found["bundle"]
     assert listed(written, "sample") == set()
 
 

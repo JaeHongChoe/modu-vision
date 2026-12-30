@@ -24,7 +24,8 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  #
 from backend.tests.test_field_evidence import config, confirm, inspect
 from backend.tests.test_inspection_runs import terminal
 
-COUNTS = tuple(int(n) for n in os.environ.get("MODU_RECORD_SIZE_PHOTOS", "20,120").split(","))
+COUNTS = tuple(int(n) for n in os.environ.get("MODU_RECORD_SIZE_PHOTOS", "40,120").split(","))
+# The first count is one at which a record already names as many bundles as it may (more than 5 full ones).
 # What one more photo may add between the first and the last of ``COUNTS``: digits of its number and of its times.
 SLACK = 64
 
@@ -165,7 +166,7 @@ def test_the_same_photos_are_one_part_as_when_each_record_named_all_of_them(tmp_
         for step in range(90):
             digest = f"same-{chance.randrange(6)}" if chance.random() < .15 else None
             item = inspect(db, cfg, f"p{step:03}", digest=digest, passed=chance.random() < .6, score=.5,
-                           group=f"part-{chance.randrange(12)}" if chance.random() < .4 else None, visual=chance.choice(looks))
+                           group=f"part-{chance.randrange(12)}" if chance.random() < .4 else None, visual=chance.choices(looks, (4, 4, 1, 1, 4, 1))[0])
             matches, full = seen.pop()
             bundle = item["fieldAssignment"]["bundle"]
             whole[item["decisionId"]] = sorted((matches.keys() | full) - {bundle})
