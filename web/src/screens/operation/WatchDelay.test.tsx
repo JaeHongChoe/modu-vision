@@ -90,7 +90,9 @@ describe('멈춘 감시가 가진 사진', () => {
 
   it('지우지 않고 남긴 사본은 두 화면에서 알리고, 끝난 검사에서도 알린다', () => {
     const kept = { keptCopies: 3 };
-    expect(render([{ state: 'running', watchProgress: progress(kept) }])).toContain(M.keptCopies(3));
+    expect(render([{ state: 'running', watchProgress: progress(kept) }])).toContain(
+      M.keptCopies(3),
+    );
     expect(run('cancelled', kept)).toContain(M.keptCopies(3));
     expect(run('running', { keptCopies: 0 })).not.toContain('data-watch-kept');
   });

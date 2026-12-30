@@ -1,13 +1,7 @@
 import { Fragment, useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import {
-  ApiError,
-  isInterruptedWatch,
-  useApi,
-  type InspectionRun,
-  type Project,
-} from '../../api';
+import { ApiError, isInterruptedWatch, useApi, type InspectionRun, type Project } from '../../api';
 import type { InspectionStatus, WatchProgress } from '../../api/generated';
 import { Button } from '../../components/Button';
 import { Fold } from '../../components/Fold';

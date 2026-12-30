@@ -1019,6 +1019,31 @@ def test_two_equal_photos_that_wait_together_are_judged_from_the_good_copy(relea
     assert live.judged == [digest] and (told["seen"], told["lost"], status["duplicateFrames"]["skipped"]) == (2, 1, 0)
 
 
+def test_a_queued_copy_with_other_bytes_is_recorded_as_lost_and_stays(release, live):
+    """The rule of removal: nothing proves that this file is needless, so it is kept and counted, and never judged."""
+    portion, held = watch.admit_portion, threading.Event()
+    live.monkeypatch.setattr(watch, "admit_portion", lambda *args, **kwargs: portion(*args, **kwargs) if held.is_set() else 0)
+    live.start(publication="rename")
+    ready(live)
+    live.publish("part.bmp", 1)
+    queued = []
+
+    def waiting():
+        with closing(sqlite3.connect(live.root / watch_journal.FILE)) as db:
+            queued[:] = [row[0] for row in db.execute("select spool from watch_superseded")]
+        return len(queued) == 1
+
+    until(waiting)
+    (live.folder / "part.bmp").unlink()
+    copy = live.root / watch.SPOOL / queued[0]
+    (live.root / "other").write_bytes(picture(200))
+    os.replace(live.root / "other", copy)
+    held.set()
+    until(lambda: live.shown()[0]["processed"] == 1)
+    until(lambda: live.shown()[1]["keptCopies"] == 1)
+    assert copy.read_bytes() == picture(200) and not live.judged and live.shown()[1]["lost"] == 1
+
+
 def test_equal_photos_in_a_row_keep_their_order_and_their_warning(live):
     """The check of the first one, which waits for its verdict, changes neither."""
     live.start()

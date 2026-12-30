@@ -269,15 +269,23 @@ test('답의 갈래: 속도, 잃은 사진과 그 이름, 모르는 값을 아�
   await look(page, 'run-lost', lost(page));
 
   // 기본 방식에서 완성된 사진이었는지 알 수 없는 파일은 0장으로 말하지 않고, 셀 수 있는 두 방식을 알린다
-  answer({ ...base, behind: false, unsecured: 0, unjudged: 0, oldestWaitingAt: null, lostUnknown: 3, keptCopies: 2 });
+  answer({
+    ...base,
+    behind: false,
+    unsecured: 0,
+    unjudged: 0,
+    oldestWaitingAt: null,
+    lostUnknown: 3,
+    keptCopies: 2,
+  });
   for (const url of both) {
     await page.goto(url);
     await expect(lost(page)).toHaveText(M.lostUnknown(3));
     await expect(page.locator('[data-watch-kept]')).toHaveText(M.keptCopies(2));
     await page.getByText(M.summary(0, 0)).click();
-    await expect(
-      figure(page.locator(`dl[aria-label="${M.figures}"]`), M.lostLabel),
-    ).toHaveText(M.lostValue(0, 3));
+    await expect(figure(page.locator(`dl[aria-label="${M.figures}"]`), M.lostLabel)).toHaveText(
+      M.lostValue(0, 3),
+    );
     await look(page, url === both[0] ? 'status-unknown' : 'run-unknown', lost(page));
   }
 
