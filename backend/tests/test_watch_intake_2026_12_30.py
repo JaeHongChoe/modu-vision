@@ -2,6 +2,7 @@
 
 The model is a stand-in that takes a set time for one photo; the sender publishes faster than that."""
 from contextlib import closing
+from email import message_from_bytes, policy
 import hashlib
 import io
 import json
@@ -102,6 +103,10 @@ def live(tmp_path, monkeypatch):
         go.set()
 
 
+def idle(live):
+    until(lambda: (told := live.shown()[1])["unsecured"] + told["unjudged"] == 0)
+
+
 def ready(live):
     """The worker has looked once."""
     until(lambda: live.shown()[1]["lastLookAt"])
@@ -117,7 +122,7 @@ def test_a_sender_faster_than_the_model_gets_a_record_for_every_photo_and_the_co
         behind = max(behind, live.shown()[1]["unjudged"])
         time.sleep(.03)
     assert behind > watch_looks.PORTION, "the model falls behind in this test"
-    until(lambda: (live.shown()[1]["unsecured"], live.shown()[1]["unjudged"]) == (0, 0))
+    idle(live)
     status, told = live.shown()
     assert sorted(live.digests()) == sorted(sent) and len(live.judged) == len(sent)
     assert (told["seen"], told["lost"], told["oldestWaitingAt"], told["behind"]) == (60, 0, None, False)
@@ -201,7 +206,7 @@ def test_a_content_that_is_gone_before_it_was_secured_is_told_as_lost(live, how)
     assert lost["name"] == "part.bmp" and lost["receivedAt"] < lost["replacedAt"]
     assert (lost["removed"], lost["cause"]) == (how == "removed", "rewritten")
     if how == "replaced":
-        until(lambda: live.shown()[1]["unjudged"] + live.shown()[1]["unsecured"] == 0)
+        idle(live)
         assert live.shown()[1]["seen"] == 2 and len(live.judged) == 1
 
 
@@ -231,7 +236,8 @@ def test_a_restart_in_the_backlog_goes_on_without_a_second_verdict(live):
     until(lambda: 5 < len(live.judged) < 40)
     live.restart()
     again = live.publish("later.bmp", 500)
-    until(lambda: (live.shown()[1]["unsecured"], live.shown()[1]["unjudged"]) == (0, 0) and len(live.digests()) == 41)
+    until(lambda: len(live.digests()) == 41)
+    idle(live)
     assert sorted(live.digests()) == sorted([*sent, again])
     assert live.shown()[0]["duplicateFrames"]["skipped"] == 0
     with decision_records.connection(store.v2_dir(live.project)) as db:
@@ -383,7 +389,7 @@ def test_a_watch_that_is_behind_is_told_once_without_a_page_and_again_after_it_c
     told(since + 301)
     assert (notice["waiting"], notice["lost"], notice["limitSeconds"]) == (1, 0, 300)
     assert notice_body.alert(notice) == notice and notice["message"] == operations_status.BEHIND_MESSAGE
-    text = alert_mail.compose(directory, mail, 1, ["a"]).get_content()
+    text = message_from_bytes(alert_mail.compose(directory, mail, 1, ["a"]), policy=policy.default).get_content()
     assert "폴더 감시 지연" in text and "기다리는 사진: 1장" in text and "실시간 검사 폴더 cam" in text
     live.go.set()
     until(lambda: live.shown()[1]["unjudged"] == 0)
