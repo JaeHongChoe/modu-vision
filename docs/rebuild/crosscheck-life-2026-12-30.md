@@ -797,3 +797,131 @@ backend/tests/test_waiting_pass_outputs_2026_12_22.py::test_no_number_leaves_the
 I did not start a hosted journey, collect real receiver traffic, re-record the fixture, install a service, interrupt an upgrade or run the whole backend suite. I did not verify the result of run 52792053242. These examples establish what the comparison accepts, without establishing an actual customer loss. All four mvr pytest commands and their children exited. No process remained in the development checkout or scratch folder. I started no detached jobs. `mvr --drop` removed both folders. Only the review cases and this report changed permanently.
 
 **I do not sign the customer-life comparison at `b766914bb6` because it can accept a pass before approval, a missing decision correction, an old summary in place of a new notice and zero misses without a measured cohort.**
+
+## Sixth reading · `6b21880bbe`
+
+I fast-forwarded from `a876b01790` through `22938c161c`, `3eab5cf99d` and `6b21880bbe`. The only deletions in my file were the fifteen strict marks. Places below refer to `scripts/acceptance/customer_api.py` unless qualified.
+
+### Deliberately disabled checks
+
+- mvr, group rollback of both acceptance scripts to `a876b01790`, unmarked review file at `6b21880bbe`, **103 passed, 19 failed, 0 expected failures, 0 skipped**. All nineteen raised Silent at the intended assertion.
+- mvr, six author nodes at `6b21880bbe`, **0 passed, 6 failed, 0 expected failures, 0 skipped**. Each node saw only its own switch via PYTEST_CURRENT_TEST. In order I returned no objection from out_of_time, always chose published in sender, bypassed reconcile, took any 재검 as a correction, supplied cohort and misses from the card, and skipped TOGETHER in beyond. The respective failures were a premature pass, a wrong sender, an unreported pass, a remaining human OK, usable without measured misses and a half-empty estimate. Both scratch changes were restored.
+
+<details><summary>Exact intentional failures, rollback then switches</summary>
+
+```
+backend/tests/test_crosscheck_life_2026_12_30.py::test_continued_receipt_with_old_inner_fields[extra0]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_continued_receipt_with_old_inner_fields[extra1]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_correction_before_rejection
+backend/tests/test_crosscheck_life_2026_12_30.py::test_new_recipe_with_no_registration_facts
+backend/tests/test_crosscheck_life_2026_12_30.py::test_no_decision_correction[alert]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_no_decision_correction[wrong history]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_no_initial_receipt_before_the_pass
+backend/tests/test_crosscheck_life_2026_12_30.py::test_only_half_the_estimate_disappears[basis]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_only_half_the_estimate_disappears[estimatedSeconds]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_open_gate_from_known_closed_sender
+backend/tests/test_crosscheck_life_2026_12_30.py::test_pass_for_the_new_rejected_photo
+backend/tests/test_crosscheck_life_2026_12_30.py::test_pass_outside_approval_interval[0]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_pass_outside_approval_interval[4]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_pass_repeated_after_correction
+backend/tests/test_crosscheck_life_2026_12_30.py::test_published_actor_in_a_prefix
+backend/tests/test_crosscheck_life_2026_12_30.py::test_restore_invents_backup_time
+backend/tests/test_crosscheck_life_2026_12_30.py::test_split_name_without_counts
+backend/tests/test_crosscheck_life_2026_12_30.py::test_summary_already_waited_before_the_new_pass
+backend/tests/test_crosscheck_life_2026_12_30.py::test_unproved_old_sender
+
+backend/tests/test_acceptance_guards_2026_12_30.py::test_rule_1_a_verdict_is_placed_by_the_listener_and_by_no_word_of_the_notice
+backend/tests/test_acceptance_guards_2026_12_30.py::test_rule_2_a_receipt_has_a_proven_sender
+backend/tests/test_acceptance_guards_2026_12_30.py::test_rule_3_everything_inspected_is_held_against_a_list
+backend/tests/test_acceptance_guards_2026_12_30.py::test_rule_4_a_correction_is_a_decision_that_takes_the_pass_back
+backend/tests/test_acceptance_guards_2026_12_30.py::test_rule_5_no_number_comes_from_the_card_alone
+backend/tests/test_acceptance_guards_2026_12_30.py::test_rule_6_an_exception_is_as_narrow_as_its_cause
+```
+
+</details>
+
+### New counterexamples
+
+Each strict test raises Silent only when the checker finishes with no objection. These are examples of what it can accept, not observations of lost production data.
+
+| ID | Severity | Place | Input | Accepted result | Required | Case (test_ prefix) |
+|---|---|---|---|---|---|---|
+| K83 | MAJOR | 414–433, 1639–50, 3703–5 | The new inspection's initial review has a 204 attempt, no delivery and no supersession. Only the later NG arrives. | The ID is counted as told. | Reconcile the live attempts before return. Require the missing receipt or evidence of supersession. The backup predates both. | new_review_lost_without_supersession |
+| K84 | MAJOR | 421–432, 1729–38, 3753–59 | Marked NG on new-1, but both list and receiver stop at its initial review. | They agree and both IDs were told. | Check the continued history against the fifth decision mark. the_order_holds reads only the published records. | new_rejection_missing_in_both_list_and_listener |
+| K85 | MAJOR | 385–388, 428, 3703–5, 3739–42 | A rejection and the withdrawal of the old pass share delivery 4, both after compare. | 4 exceeds the old pass number 2. The withdrawal counts as delivered. | A receiver discarding duplicates loses the withdrawal. Require distinct delivery IDs for different bodies within the interval too (decision_records.py:2906–12). | correction_reuses_a_delivery_already_consumed |
+| K86 | MAJOR | 1697–1716, 444–451 | The new initial review has its ID but lacks its verdict, or its entire policy. The later NG is complete. | Only common keys compared. The final state masks the incomplete first decision. | Require a decision body, including its verdict and projected policy. Policy loss alone is MEDIUM. | missing_whole_notice_field |
+| K87 | MEDIUM | 2840–59, 3118, 3165–73 | A pass is outstanding at the receiver and a withdrawn copy is in the pass folder. Omit either due warning key. | No addition invokes its rule. | Ask both warning rules even when the key is missing. Explicit null when due already fails. | due_status_warning_key_lost |
+| K88 | MAJOR | 2686–2706, 2742–46 | Test photos contain ten good and one defect. A conflicting evaluation summary says ten defects and zero missed. | The summary overwrites the measured one. A card for twenty photos is usable. | Reject conflicting denominators. The single defect does not establish the minimum cohort. | defect_count_replaces_measured_cohort |
+| K89 | MAJOR | 444–451, 1714–16 | New review revision 3, NG with revision missing, 2 or 3. | Last arrival is NG. | A conforming receiver follows the largest revision. The rejection can be lost. Require an increasing integer for changed content (administrator.md:687,697). | reject_loses_to_earlier_review |
+| K90 | MAJOR | 1729–31, 1746–58, 3755–59 | Approval request spans 0.1–3.5 s. Pass arrives at 2 s naming the approval recorded at 3 s on the same clock. | The entire request interval allows OK. | Check the saved approval time as well as listener order. This pass preceded the decision it names. | receipt_inside_request_but_before_decision |
+| K91 | MAJOR | 3700, 3765–71 | Second published photo has NG but no initial review or attempt for it. An unrelated drift alert waits. | Any waiting or failed entry disables the complete sequence check for every published photo. | Excuse only the particular pending state. Requiring photo 1 separately does not protect photo 2. | unrelated_alert_hides_missing_published_state |
+| K92 | MAJOR | 234–44, 438–45, 1694–1708, 3696–3705 | After the restored hook's test and before removal, a new high revision replays the initial review of new-1. It was rejected, then its entire inspection was discarded on return. | The discarded list still justifies this receipt, and last_word cuts off at return. | Scope the saved list to the server that had the inspection. Refuse a post-registration replay that erases the received NG. | after_registration_replays_discarded_inspection |
+
+### K68–K82 on the repaired checker
+
+All 19 original probes now reject the specified difference. The dispositions below are for those inputs. Separate limitations appear above.
+
+| ID | Status | Place and evidence | Cases |
+|---|---|---|---|
+| K68 | Closed | 1726–61 reject a pass before or after the approval interval | 2 |
+| K69 | Closed | 1701–08, 1735–36, 1748–49 reject the invented OK for new-1. Its marked rejection also protects it before the continued list is read. | 1 |
+| K70 | Closed | 386–96, 1750–51 require withdrawal to have begun | 1 |
+| K71 | Closed | 1737–38, 1754–61 also check old receipts on return at 3696 | 1 |
+| K72 | Closed | 1771–79 compare the history prefix, including the actor when sent | 1 |
+| K73 | Closed | 192–224, 1878–80 require proof of the earlier sender for an automatic pass | 1 |
+| K74 | Closed | 1487–94, 1714–16 refuse raw nested fields without published provenance. The old examples had no marks. The new matrix supplies them. | 2 |
+| K75 | Closed | 2692–2707 need evidence outside the card when only the split name is known | 1 |
+| K76 | Closed | 728, 793–99 require the estimate pair to empty together | 2 |
+| K77 | Closed | 803–10 distinguish timestamps from other strings | 1 |
+| K78 | Closed | 766–70 require registration facts from the empty registry | 1 |
+| K79 | Closed | 1636–48 require the summary number to follow the waiting pass | 1 |
+| K80 | Closed | 196–202, 1496–99, 1872–74 require the new form of the gate | 1 |
+| K81 | Closed | 380–84 require the first review of photo 1 | 1 |
+| K82 | Closed | 375, 386–406 require a decision, the withdrawal and both reasons | 2 |
+
+### What the fifth run's 17 lines mean
+
+**Six additions.** The old checker lacked both rules. The status model declares both defaults null in operations_status.py:491–92. Lines 840–50 set them from inPassFolder and notice_corrections. With no stranded copy and no outstanding withdrawal, null is right. The new tests invoke snapshot with both causes present, then both absent. Each field fails for null when due and for the product sentence when unwarranted. K87 shows the remaining omission. The listener approximates the ledger here. decision_records.py:416–25 also covers an attempted pass whose response was lost, which this successful-listener scenario does not measure.
+
+**One photo.** The wording explanation fits the code. The old comparison read the photo without the receipt window. At 3908–11 and 3937–44 the checker now samples around the read. A correction still absent at the end requires the product sentence. If it arrives during the read either state can be valid. Once received and drained, 2878–85 check status, both inspections and both photo pages. The fifth log did not show the actual value. Its exact wording cannot be recovered from that line. The sixth trace supports the timing explanation.
+
+**Ten receipts.** The old comparison at a876b01790:1266,1288–90 used reinstall to classify all earlier receipts. The published dispatcher (888996cf5f, decision_records.py:894–928) sends the queued decision body. This release (decision_records.py:3326–34 and notice_body.py:12–36) projects policy and history. Six initial states plus four changes explain ten policies and four nonempty histories. The reported differences match that projection. They give no evidence of a product error. I had the supplied summaries and the author's example, not the original payloads.
+
+**Receipt matrix.** I ran test_sender_projection_by_stage for each row and field below. For each I added back the published-only inner value (defectThreshold or actor) and separately changed a retained value (reviewThreshold or revision). I also used a complete matching published receipt and then changed its threshold or actor. The matching old form passes in all six stages. K86 concerns a missing whole key.
+
+| Stage at which a previously unreported new receipt is checked | policy | overrideHistory | Call site |
+|---|---|---|---|
+| compare | reported | reported | 3696, also 3705 for new arrivals |
+| continue | reported | reported | 428 |
+| return | reported | reported | 3696 |
+| restore-1 | reported | reported | 3696 |
+| restore-2 | reported | reported | 3696 |
+| reinstall | reported | reported | 3696, also 3705 for new arrivals |
+
+The matrix calls against_the_record with each step and a known sender. The examples use the same decision to isolate the stage variable. A continued inspection first exists after compare. Snapshot and remove **save** at 3665–78. They defer body comparison to compare and reinstall respectively. A fresh receipt during restore before re-registration is itself an error at 3730–36. told_once (1815–21) reports each offending receipt at its first comparison only.
+
+### How much the green run shows
+
+- The supplied 536 and 533 RESULT lines, no FAILED and the seven sequences of marks match the planned path. At 3725–28 the server count measures serving intervals, including a stop and hook registration. Seven is compatible with initial registration, update, return, update again, two stops and re-registration. Reinstall does not itself increment that counter. Four decision actions followed by a fifth fit OK, NG, NG, undo and the continued NG. A missing action would reduce that total unless a different action replaced it.
+- The six plus six photos give twelve decision IDs. At 432 the second twelve is the size of the intersection with **all** received IDs. The separate last_word check requires a decision for each listed record. Losing every receipt for one usually gives eleven and an explicit failure. Losing only an intermediate state, recording a stale state on both sides or reusing a delivery can leave twelve and twelve. K83–K86 and K89 show the distinction. An entire skipped reconciliation would also remove its RESULT line.
+- Twelve published receipts include ten decision states. The new release's cumulative 1, 9, 10, 10, 13, 13 count **all types**. The increase of eight fits six initial reviews or verdicts, a reject and a withdrawal. One fewer without a replacement would give eight at return and twelve at the end. A documented supersession can also reduce the number. The later increase of three spans restored registration, including its test. The supplied totals alone cannot identify each alert or prove delivery of each decision. A duplicate with another body can leave every total unchanged.
+- None on both published notices is expected. There is no noticeRevision in that dispatcher. The withdrawal has a separate integer transport revision from decision_records.py:2766–73,3334. The three-state trace demonstrates a review, a pass and a correction seen by the listener. It does not show whether a receiver applying project and delivery deduplication and maximum revision accepted them. The comparison uses the arrival order. The published human approval timestamp also exists independently (888996cf5f, inspection.py:2020), which matters in K90.
+
+### Boundaries and verification
+
+The hosted matrix covers service registration, removal and reinstall on A and interrupted upgrades on C. B is the offline path on the older system only. customer_life.sh:163,249–266,343–380,446–483 gives only A a receiver. Neither the author's development replay nor these hosted routes combines a receiver with interruption or offline recovery, exercises a receiver that deduplicates or loses its acknowledgement, or starts another inspected batch after re-registration and reinstall. The listener at 38–57 logs JSON and answers 204. Those omissions limit the meaning of green. No requested installation step was shown to be missing from both accounts.
+
+I used synthetic answers and queues. The later-stage cases run the actual snapshot queue checks with GET and copy work isolated. I did not run a hosted life, installation, browser, actual upgrade or whole backend suite. I relied on the supplied hosted results. Only my tests and this report differ from the reviewed head.
+
+| Development server via mvr | Passed | Failed | Strict expected failures | Skipped |
+|---|---:|---:|---:|---:|
+| Review file, group rollback | 103 | 19 | 0 | 0 |
+| Six isolated author switches | 0 | 6 | 0 | 0 |
+| Review file through K88 | 138 | 0 | 8 | 0 |
+| Review file through K91 including subsequent snapshots | 139 | 0 | 13 | 0 |
+| Review file through K92 | 139 | 0 | 14 | 0 |
+| Final at `192feeb919`, all three files below | 1,022 | 0 | 14 | 0 |
+
+The final mvr run included `test_crosscheck_life_2026_12_30.py`, `test_acceptance_guards_2026_12_30.py` and `test_journey_notices_2026_12_30.py` in full. All 122 original review cases passed. All fourteen strict examples reproduced the ten new findings, nine MAJOR and one MEDIUM. The six pytest commands and children exited. No detached process was started, the process inventory for the development checkout and scratch folder was empty, and `mvr --drop` removed both.
+
+**I do not sign the customer-life comparison at `6b21880bbe` because it can accept a lost rejection or pass withdrawal, a pass before approval and a usable model with conflicting defect counts.**

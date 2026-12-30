@@ -41,11 +41,13 @@ async function open(
     waiting = 0,
     warned = [] as number[],
     status,
+    asked,
   }: {
     photos?: number;
     waiting?: number;
     warned?: number[];
     status: (route: Route, answer: (body?: object) => Promise<void>) => Promise<void>;
+    asked?: (query: URLSearchParams) => void;
   },
 ) {
   const created = await send(page, '/projects', 'POST', {
@@ -97,6 +99,7 @@ async function open(
   );
   await page.route(url + '/photos?*', (route) => {
     const query = new URL(route.request().url()).searchParams;
+    asked?.(query);
     const after = Number(query.get('after') ?? 0);
     const items = rows.filter(
       (row) => row.id > after && (!query.has('awaitingSecond') || row.id <= waiting),
@@ -225,8 +228,17 @@ test('탭이 다시 보이면 정해진 간격을 기다리지 않고 프로젝�
   await expect(warning(page)).toContainText(COPY, { timeout: 5_000 });
 });
 
-test('접힌 두 번째 확인 목록의 제목이 경고가 있는 대기 사진만 쪽을 넘어 센다', async ({ page }) => {
+test('접힌 두 번째 확인 목록의 제목은 대기 목록을 읽지 않고 요청 한 번으로 경고가 있는 대기 사진만 센다', async ({
+  page,
+}) => {
+  let counts = 0;
+  let lists = 0;
+  await page.clock.install();
   await open(page, {
+    asked: (query) => {
+      if (query.has('awaitingSecond')) lists++;
+      if (query.get('limit') === '500') counts++;
+    },
     photos: 130,
     waiting: 120,
     warned: [2, 115, 125],
@@ -235,10 +247,51 @@ test('접힌 두 번째 확인 목록의 제목이 경고가 있는 대기 사�
   const fold = page.locator('details.adv').filter({ hasText: inspection.secondCheckList });
   await expect(fold.locator('summary')).toContainText(withdrawal.among(2));
   await expect(fold).not.toHaveAttribute('open', '');
+  await page.clock.fastForward(60_000);
+  await page.waitForTimeout(500);
+  expect([counts, lists]).toEqual([1, 0]);
   await fold.locator('summary').evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await shot(page, 'second-check');
   await fold.locator('summary').press('Enter');
   await expect(page.locator('.second-check-table').getByText(withdrawal.mark)).toHaveCount(1);
+});
+
+test('답 하나에 들지 않는 검사의 제목은 수를 적지 않고 아무것도 묻지 않는다', async ({ page }) => {
+  const asked: string[] = [];
+  await open(page, {
+    photos: 501,
+    waiting: 2,
+    warned: [2],
+    asked: (query) => void asked.push(`${query.get('limit')} ${query.has('awaitingSecond')}`),
+    status: (_, answer) => answer({ passCopyWarning: COPY }),
+  });
+  const summary = page.locator('summary').filter({ hasText: inspection.secondCheckList });
+  await expect(summary).toContainText(withdrawal.amongRun);
+  await page.waitForTimeout(500);
+  expect(asked.filter((query) => query !== '100 false')).toEqual([]);
+});
+
+test('프로젝트의 화면을 옮기면 경고를 다시 읽고, 어느 화면에서나 한 번만 보인다', async ({
+  page,
+}) => {
+  let reads = 0;
+  const project = await open(page, {
+    status: async (_, answer) => {
+      reads++;
+      await answer({ passCopyWarning: COPY });
+    },
+  });
+  await expect(warning(page)).toHaveCount(1);
+  for (const path of ['records', 'trends', 'model/field', 'model/calibration', 'drift']) {
+    const before = reads;
+    await page.evaluate((to) => {
+      history.pushState({}, '', to);
+      dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+    }, `/p/${project}/operate/${path}`);
+    await expect.poll(() => reads, { message: path }).toBeGreaterThan(before);
+    await expect(page.getByText(COPY)).toHaveCount(1);
+    await expect(warning(page)).toBeInViewport({ ratio: 0.99 });
+  }
 });
 
 test('거절된 뒤 다른 보고서가 오면 사유가 비고 바뀌었다고 말하며, 읽지 못하면 보낼 수 없다', async ({
@@ -313,6 +366,7 @@ test('거절된 뒤 다른 보고서가 오면 사유가 비고 바뀌었다고 
   const changed = card.getByText(M.reportChanged);
   await expect(changed).toBeVisible();
   await expect(changed).toBeFocused();
+  await expect(changed).toContainText(M.sentApproval.notRecorded);
   // 고정된 머리에 가리지 않고, 새 보고서보다 먼저 읽힌다.
   const top = (await changed.boundingBox())!.y;
   expect(top).toBeGreaterThanOrEqual((await page.locator('header').first().boundingBox())!.height);

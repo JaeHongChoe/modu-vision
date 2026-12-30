@@ -11,7 +11,7 @@ import pytest
 
 from backend import release_gate
 from backend.api.v2 import (
-    carried, decision_records as ledger, drift_watch, held_now, inspection, operation_trends as trends, pass_stops, project_removal,
+    at_rest, carried, decision_records as ledger, drift_watch, held_now, inspection, operation_trends as trends, pass_stops, project_removal,
     report_access, review_queue, store,
 )
 from backend.api.v2.errors import ApiV2Error
@@ -663,7 +663,6 @@ def listed(api):
     return time.monotonic() - began, {row["id"]: row for row in rows}
 
 
-@finding("LR7")
 def test_the_project_list_waits_for_no_decision_of_one_project(make):
     """No hook in the product: somebody reads the ledger of one project for four seconds and a person decides there. The decision
     keeps the lock of its project while it waits. An import keeps it for minutes."""
@@ -700,7 +699,6 @@ def test_the_project_list_waits_for_no_decision_of_one_project(make):
     compare(took < 2, True)
 
 
-@finding("LR8")
 def test_the_project_list_waits_for_no_page_that_counts(plant, monkeypatch):  # noqa: F811
     """One ledger is being filled. Each request for the first page then sleeps on a thread of the server for its whole allowance,
     also after its page was closed. As many of them as there are threads keep the list from starting. With 150 projects twenty closed
@@ -725,13 +723,15 @@ def test_the_project_list_waits_for_no_page_that_counts(plant, monkeypatch):  # 
     compare(took < 2, True)
 
 
-@finding("LR9")
 def test_a_look_of_the_watch_at_an_unchanged_project_is_cheap(make, monkeypatch):
     """Every project is looked at each two seconds in the process that answers the pages. While nothing changes that has to cost next
     to nothing: otherwise the time of every page grows with the projects twice, by its own work and by this."""
     import sqlite3
 
     case = make(held_pass)
+    # The case has just written. A project counts as unchanged once its files were left alone for two seconds: until then a
+    # second write within the same tick of the clock could go unseen, and every look is a whole one.
+    monkeypatch.setattr(at_rest, "SETTLED", 0)
     directory = store.v2_dir(case.project)
     for _ in range(3):
         drift_watch.tick(directory)
@@ -868,3 +868,268 @@ def test_today_says_that_a_project_is_being_prepared(plant, monkeypatch):  # noq
     body = plant.api.get(plant.base + "/review", params=dict(summary=True, includeOtherProjects=True)).raise_for_status().json()
     assert list(body["unavailable"]) == [plant.project["id"]]
     compare(body["unavailable"][plant.project["id"]], "records_preparing")
+
+
+# ------------------------------------------------------------------ third reading: the warning about the files, and what never ends
+
+UNCONFIRMED = "model_files_unconfirmed"
+
+
+def warned(case):
+    """The warning on 오늘, on the work list and on the page of the operation. All three say the same."""
+    mine = case.project["id"]
+    said = [queue(case, **params).get("modelWarnings", {}).get(mine) for params in (
+        dict(summary=True, includeOtherProjects=True), {}, dict(kind="second", source="inspection", summary=True))]
+    assert len(set(said)) == 1, said
+    return said[0]
+
+
+def unnamed_files(case):
+    """No record of the ledger says which files judged its photo. The body is changed, and the index follows."""
+    with ledger.connection(store.v2_dir(case.project)) as db:
+        db.execute("update mes.decisions set body=json_remove(body,'$.passBasis.modelFingerprint')")
+        db.commit()
+    whole(case.project)
+
+
+@pytest.mark.parametrize("indexed", [True, False])
+def test_the_warning_takes_no_photo_from_a_list_a_count_or_the_search(make, indexed):
+    case = make()
+    grow(case, 2, 5)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+
+    def seen():
+        get = lambda path, **params: case.api.get(path, params=params).raise_for_status().json()  # noqa: E731
+        home, = [row for row in get("/api/v2/home")["items"] if row["projectId"] == case.project["id"]]
+        return (sorted(item["id"] for item in queue(case)["items"]), queue(case)["counts"], queue(case, summary=True)["counts"],
+                sorted(row["decisionId"] for row in get(case.base + "/decision-search", verdict="재검")["items"]),
+                home["awaitingReviewCount"], get(case.run)["reviewCount"])
+
+    before = seen()
+    assert len(before[0]) == len(before[3]) == before[4] == before[5] == 4 and warned(case) is None
+    if indexed:
+        unnamed_files(case)
+    else:
+        case.record(lambda row: row["passBasis"].pop("modelFingerprint"))
+    assert warned(case) == UNCONFIRMED
+    assert seen() == before
+    assert "modelStops" not in queue(case) and "modelStops" not in queue(case, summary=True)
+
+
+@finding("LR13")
+def test_a_deleted_inspection_does_not_hide_the_warning_of_the_others(make):
+    """One photo speaks for all that were judged alike. The one that is asked lies in a deleted inspection: four others still wait."""
+    case = make()
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    run = "0" * len(case.root.name)   # the first of its group in the index
+    with ledger.connection(store.v2_dir(case.project)) as db:
+        body = json.loads(db.execute("select body from mes.decisions where id=?", (case.id,)).fetchone()[0])
+        item = dict(body, decisionId=run + "-1", runId=run, rowId=1, pixels="f" * 64)
+        db.execute("insert into mes.decisions(id,at,body) values(?,?,?)", (item["decisionId"], item.get("time"), json.dumps(item)))
+        trends.record(db, item)
+        db.commit()
+    grow(case, 2, 5)
+    unnamed_files(case)
+    case.settings(archivedInspections={run: dict(at="2026-12-30T00:00:00+00:00", deletedAt="2026-12-30T00:00:00+00:00")})
+    assert totals(case) == (4, 0)
+    compare(warned(case), UNCONFIRMED)
+
+
+@finding("LR14")
+def test_the_warning_is_given_for_records_of_an_earlier_version(make):
+    """Before a record kept its basis the inspection kept it. The page of the photo reads it there and names the files."""
+    case = make()
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    exits.without_model_files(case)
+    case.record(lambda row: row.pop("passBasis"))
+    whole(case.project)
+    photo, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
+    assert photo["reasonCode"] == UNCONFIRMED and totals(case) == (1, 0)
+    compare(warned(case), UNCONFIRMED)
+
+
+@finding("LR15")
+def test_no_warning_asks_for_photos_when_none_waits(make):
+    """"Check the photos one by one": the files of all of them are gone, and the list is empty."""
+    case = make()
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    unnamed_files(case)
+    (case.root / "1").unlink()
+    assert totals(case) == (0, 0)
+    compare(warned(case), None)
+
+
+@finding("LR16")
+def test_the_files_of_the_model_are_not_read_while_the_ledger_is_held(make):
+    """After a start the first question reads every file of the model. Nobody can store a decision meanwhile."""
+    import sqlite3
+    from backend.api.v2 import model_binding
+
+    case = make()
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    path, read, held = store.v2_dir(case.project) / ledger.FILE, model_binding.fingerprint, []
+
+    def looked(*args):
+        db = sqlite3.connect(path, timeout=0, isolation_level=None)
+        try:
+            db.execute("begin exclusive")
+            db.execute("rollback")
+            held.append(False)
+        except sqlite3.OperationalError:
+            held.append(True)
+        finally:
+            db.close()
+        return read(*args)
+
+    case.monkeypatch.setattr(model_binding, "fingerprint", looked)
+    assert totals(case) == (1, 0)
+    compare(any(held), False)
+
+
+@pytest.mark.parametrize("size", ["small", pytest.param("large", marks=finding("LR17"))])
+def test_a_preparation_that_fails_is_not_called_a_preparation(plant, monkeypatch, size):  # noqa: F811
+    """The index cannot be written: a full disk, a file without the right to write. The loop of the server fails at each try, and
+    waiting ends nothing. A short ledger is tried by the request itself, which meets the fault. Of a longer one only the loop knows."""
+    import logging
+    from types import SimpleNamespace
+
+    files(plant, 1, 2, 3)
+    write(plant, [photo(n, "합격") for n in (1, 2, 3)])
+    whole(plant.project)
+    with ledger.connection(plant.directory) as db:
+        db.execute("update mes.trend_lookup_fill set last=0,done=0")
+        db.execute("create trigger mes.no_room before update on trend_lookup_fill begin select raise(abort,'no room'); end")
+        db.commit()
+    if size == "large":
+        monkeypatch.setattr(trends, "FILL_CHUNK", 2)
+    monkeypatch.setattr(trends, "FILL_SECONDS", .6)
+    monkeypatch.setattr(review_queue.carried, "checking", lambda _: None)
+    monkeypatch.setattr(pass_stops, "starting", lambda _: False)
+    failed, stop = threading.Event(), threading.Event()
+
+    class Heard(logging.Handler):
+        def emit(self, record):
+            if "Could not index decisions" in record.getMessage():
+                failed.set()
+
+    heard, log = Heard(), logging.getLogger(trends.__name__)
+    log.addHandler(heard)
+    app = SimpleNamespace(state=SimpleNamespace(inspection_shutdown=stop, project_dir=plant.directory.parent.parent))
+    thread = trends.start_filling(app)
+    try:
+        assert failed.wait(30), "the loop did not meet the fault"
+        body = plant.api.get(plant.base + "/review", params=dict(summary=True, includeOtherProjects=True)).raise_for_status().json()
+    finally:
+        stop.set()
+        thread.join(30)
+        log.removeHandler(heard)
+    compare(body["unavailable"], {plant.project["id"]: "unavailable"})
+
+
+# ------------------------------------------------------------------ the repairs of LR8 and LR9
+
+@finding("LR18")
+def test_the_project_list_waits_for_no_page_of_today_that_counts(plant, monkeypatch):  # noqa: F811
+    """The same as beside the first page. 오늘 asks for all projects too, waits for the ledger that is filled on a thread of the
+    server, and has no room of its own: 45 of them keep the list from starting."""
+    files(plant, 1)
+    write(plant, [photo(1, "합격")])
+    with ledger.connection(plant.directory) as db:
+        db.execute("update mes.trend_lookup_fill set last=0,done=0")
+    monkeypatch.setattr(trends, "_fill_lookup", lambda db: False)
+    codes, ask = [], dict(summary=True, includeOtherProjects=True)
+    with plant.api as api:
+        listed(api)
+        pages = [threading.Thread(target=lambda: codes.append(api.get(plant.base + "/review", params=ask).status_code)) for _ in range(45)]
+        for page in pages:
+            page.start()
+        time.sleep(1)
+        took, rows = listed(api)
+        for page in pages:
+            page.join(60)
+    print("LIST beside 45 pages of today", f"{took:.1f} s")
+    assert set(codes) == {200} and plant.project["id"] in rows
+    compare(took < 2, True)
+
+
+@finding("LR18")
+def test_a_closed_page_of_today_ends_at_the_next_project(plant, monkeypatch):  # noqa: F811
+    """Its client leaves while the first project is read. Nobody waits for the others."""
+    for number in range(5):
+        plant.api.post("/api/v2/projects", json=dict(name=f"프로젝트 {number}", task="classification")).raise_for_status()
+    read, asked = review_queue._read_queue, []
+
+    def reads(project, request, **given):
+        asked.append(project["id"])
+        page = trends.record_wait.current()
+        assert page is not None
+        page.gone.set()   # as the connection says it (``record_wait._Reading._listening``)
+        return read(project, request, **given)
+
+    monkeypatch.setattr(review_queue, "_read_queue", reads)
+    plant.api.get(plant.base + "/review", params=dict(summary=True, includeOtherProjects=True))
+    assert asked[0] == plant.project["id"]
+    compare(len(asked), 1)
+
+
+@pytest.mark.parametrize("written", ["once", "all the time"])
+def test_what_a_look_costs_with_the_two_seconds_of_the_product(make, monkeypatch, written):
+    """``SETTLED`` as it ships. After a write the looks are whole ones until the files were left alone for two seconds. Then a look opens
+    nothing. A project that is written to more often than that has whole looks only, one each two seconds, as before the repair."""
+    import os
+    import sqlite3
+
+    assert at_rest.SETTLED == 2 * 10**9
+    case = make(held_pass)
+    directory = store.v2_dir(case.project)
+    monkeypatch.setattr(drift_watch, "THROTTLE", 0)
+    opened, connect, mine = [], sqlite3.connect, threading.get_ident()
+
+    def counted(*args, **kwargs):
+        if threading.get_ident() == mine:
+            opened.append(str(args[0])[-24:])
+        return connect(*args, **kwargs)
+
+    def look():
+        if written == "all the time":
+            os.utime(directory / ledger.FILE)
+        opened.clear()
+        began = time.thread_time()
+        drift_watch.tick(directory)
+        return len(opened), round((time.thread_time() - began) * 1000, 2)
+
+    for _ in range(3):
+        drift_watch.tick(directory)
+    monkeypatch.setattr(sqlite3, "connect", counted)
+    os.utime(directory / ledger.FILE)
+    within = [look() for _ in range(3)]
+    time.sleep(2.2)
+    after = [look() for _ in range(4)]
+    print("LOOK (files, ms)", written, "within two seconds", within, "| later", after)
+    assert all(files > 1 for files, _ in within)
+    assert after[0][0] > 1   # the first look at files at rest is a whole one
+    assert all((files > 1) if written == "all the time" else files == 0 for files, _ in after[1:])
+
+
+@pytest.mark.parametrize("change", ["criterion", "decision", "ledger put back"])
+def test_the_resting_watch_sees_the_next_change(make, monkeypatch, change):
+    """The next look after a change is a whole one, also when the times of the file are those of the earlier one."""
+    import shutil
+
+    case = make(held_pass)
+    monkeypatch.setattr(at_rest, "SETTLED", 0)
+    monkeypatch.setattr(drift_watch, "THROTTLE", 0)
+    directory = store.v2_dir(case.project)
+    kept = directory / "ledger.kept"
+    shutil.copy2(directory / ledger.FILE, kept)
+    for _ in range(3):
+        drift_watch.tick(directory)
+    begun = time.monotonic()
+    assert drift_watch._still(directory, at_rest.records(directory), begun)
+    if change == "criterion":
+        case.settings(passRuleRevision=7)
+    elif change == "decision":
+        case.record(lambda row: row.update(name="late.png"))
+    else:
+        kept.replace(directory / ledger.FILE)
+    assert not drift_watch._still(directory, at_rest.records(directory), time.monotonic())

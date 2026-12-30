@@ -62,6 +62,7 @@ GUARD_ONLY = {
     'backend/tests/test_one_verdict_at_every_exit.py': 'test_every_way_out_has_a_row',
 }
 
+HISTORY_PAGE, HISTORY_PAGES = 50, 10   # what the gate reads of the full regressions on one commit
 PAGE_GROUPS = ('e2e', 'e2e-team', 'e2e-http', 'e2e-assistant')
 
 
@@ -262,6 +263,10 @@ def changed_files(base: str, head: str, root: Path = ROOT) -> list[str]:
     return [path for path in paths.split('\0') if path]
 
 
+class HistoryTooLong(Exception):
+    """The newest start on this commit is not known."""
+
+
 def gate_decision(runs: list[dict], sha: str) -> tuple[bool, str]:
     """The full regression on exactly `sha` that was started last decides, in whatever state it is. Only its success passes.
 
@@ -272,8 +277,9 @@ def gate_decision(runs: list[dict], sha: str) -> tuple[bool, str]:
         return False, (f'Refused: the full regression has not run on {sha}. Before merging, run it on this exact head: '
                        f'gh workflow run ci.yml --ref <this branch>; then re-run this check.')
     last = max(exact, key=lambda run: run.get('run_started_at') or run.get('created_at') or '')
-    named = (f'run {last.get("id", "without a number")}, attempt {last.get("run_attempt", 1)}, started '
-             f'{last.get("run_started_at") or last.get("created_at") or "at an unknown time"}, is the newest full regression on {sha}')
+    since = (f'started {last["run_started_at"]}' if last.get('run_started_at') else
+             f'created {last["created_at"]}' if last.get('created_at') else 'at an unknown time')
+    named = (f'run {last.get("id", "without a number")}, attempt {last.get("run_attempt", 1)}, {since}, is the newest full regression on {sha}')
     page = last.get('html_url', '')
     if last.get('status') != 'completed':
         return False, f'Waiting: {named}, and it is not finished ({last.get("status")}). Re-run this check when it is. {page}'
@@ -285,9 +291,18 @@ def gate_decision(runs: list[dict], sha: str) -> tuple[bool, str]:
 
 
 def full_regression_runs(repo: str, sha: str) -> list[dict]:
-    raw = subprocess.run(['gh', 'api', f'repos/{repo}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page=50',
-                          '-q', '.workflow_runs'], check=True, capture_output=True, text=True, encoding='utf-8').stdout
-    return json.loads(raw or '[]')
+    """Every run on this commit. A run that was started again keeps its place, so the newest start can be on the last page."""
+    runs = []
+    for page in range(1, HISTORY_PAGES + 1):
+        more = f'&page={page}' if page > 1 else ''
+        raw = subprocess.run(['gh', 'api', f'repos/{repo}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page={HISTORY_PAGE}{more}',
+                              '-q', '.workflow_runs'], check=True, capture_output=True, text=True, encoding='utf-8').stdout
+        rows = json.loads(raw or '[]')
+        runs += rows
+        if len(rows) < HISTORY_PAGE:
+            return runs
+    raise HistoryTooLong(f'Refused: {sha} has {len(runs)} full regressions or more, and this check reads no further '
+                         f'(HISTORY_PAGES in scripts/ci/related_checks.py). The one that started last can be behind them. Make a new commit.')
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -309,7 +324,10 @@ def main(argv: list[str] | None = None) -> int:
     gate.add_argument('--sha', required=True)
     args = parser.parse_args(argv)
     if args.command == 'full-regression':
-        passed, message = gate_decision(full_regression_runs(args.repo, args.sha), args.sha)
+        try:
+            passed, message = gate_decision(full_regression_runs(args.repo, args.sha), args.sha)
+        except HistoryTooLong as wrong:
+            passed, message = False, str(wrong)
         print(message)
         return 0 if passed else 1
     base = args.base

@@ -545,7 +545,7 @@ def _help_lookup(project):
 
 def begin_complete(db, project, deadline=None):
     """Begin a snapshot fit to list or count. Drop it before waiting so the writer can finish."""
-    from . import held_now
+    from . import held_now, shared_cards
 
     if deadline is None:
         deadline = time.monotonic() + FILL_SECONDS
@@ -557,6 +557,8 @@ def begin_complete(db, project, deadline=None):
                     "select 1 from mes.trend_lookup where dirty=1 limit 1 offset ?", (held_now.UNINDEXED,)).fetchone()):
             return
         db.rollback()
+        if record_wait.gone():
+            raise shared_cards.Gone
         left = deadline - time.monotonic()
         if left <= 0:
             raise ApiV2Error(503, "records_preparing", held_now.PREPARING)

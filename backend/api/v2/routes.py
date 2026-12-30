@@ -46,7 +46,7 @@ from . import training_history, training_curves, model_timing
 from . import inspection_region, evaluation_orientation, inspection_writes, sample_recipe, scratch_recipe
 from backend.engine import model_files
 from . import model_description, model_version, read_form
-from . import approval_revision, listed_files, release_answers
+from . import approval_revision, listed_files, record_wait, release_answers, shared_cards
 from .original_input import INPUT_GUIDANCE, require_original, require_original_bytes
 from . import legacy_inputs, model_binding
 from .model_kind import active_model, job_model_kind, project_model_kind, require_model_kind
@@ -234,7 +234,7 @@ def unlinked_inspections(request, project):
     return getattr(state, "unlinked_inspections", {}).get(project["project_dir"], ())
 
 
-def _project_view(project: dict, state: dict, actor=None, *, request=None, detector_evaluation=None) -> dict:
+def _project_view(project: dict, state: dict, actor=None, *, request=None, detector_evaluation=None, brief=False) -> dict:
     from .access import effective_access
     from .sample_project import sample_owner
     photos = state["photos"]
@@ -254,7 +254,7 @@ def _project_view(project: dict, state: dict, actor=None, *, request=None, detec
     resume = "results" if latest_model else "train" if latest else "photos" if photos else "photos"
     cover = min((item for item in photos.items() if not item[1].get("inputIssue")),
                 key=lambda item: item[1]["added_at"], default=None)
-    roles = _roles(project, state, detector_evaluation=detector_evaluation)
+    roles = _brief_roles(project, state) if brief else _roles(project, state, detector_evaluation=detector_evaluation)
     if missing := unlinked_inspections(request, project):
         roles["unlinkedInspections"] = len(missing)
     if project["task"] == "classification" and store.normal_names(state) == []:
@@ -312,6 +312,14 @@ def has_evaluation(state):
     """Does a finished training keep results that a first good label would give a meaning?"""
     return any(job["kind"] == "training" and job.get("last_state") == "done" and not job.get("deletedAt")
                for job in state.get("jobs", {}).values())
+
+
+def _brief_roles(project, state):
+    """The settings alone. A model whose permission nobody computed is one of which it is not known."""
+    roles = {"normalLabel": store.normal_label(state)}
+    if active_model(project, state) or _latest_model(state):
+        roles["automaticPassState"] = "unknown"
+    return roles
 
 
 def _roles(project: dict, state: dict, *, detector_evaluation=None) -> dict:
@@ -417,17 +425,44 @@ def _thumbnail_url(project: dict, photo_id: str) -> str:
 
 # ---------------------------------------------------------------- projects
 
-def _list_card(request, project, actor):
-    """No model needs a photo-level policy check before the first training."""
+LIST_COMPUTE_SECONDS, LIST_WAIT_SECONDS = 1.5, 1.8   # as in ``home_summary``
+PARTITIONS_WAIT = .25
+
+
+def _arrange(project, db):
+    """Finish the splits that an import left open, for the next reader too. The list does not wait for whoever works in the
+    project: none of what it says depends on a split."""
+    lock = store.project_lock(project)
+    if photo_pages.metadata(db)[0].get("partitionsPending") and lock.acquire(
+            timeout=record_wait.seconds(store.v2_dir(project), PARTITIONS_WAIT)):
+        try:
+            photo_pages.finish_partitions(db, project, photo_pages.metadata(db)[0])
+            db.commit()
+        finally:
+            lock.release()
+
+
+def _list_card(request, project, actor, *, brief=False):
+    """No model needs a photo-level policy check before the first training. ``brief``: the page has no time left. The project
+    is in the list with its name, its kind and who may do what; what its model may pass is said to be unknown. So is a project
+    whose records are being compared after an upgrade: nothing passes in it until then, and its own pages say how far it is."""
+    from . import carried
     from .access import role
 
-    with store.project_lock(project), photo_pages.connection(project) as db:
+    if carried.checking(project):
+        brief = True
+        shared_cards.not_kept()
+    with photo_pages.connection(project) as db:
+        if not brief:
+            _arrange(project, db)
+        db.execute("begin")
         settings, counts = photo_pages.metadata(db)
         if not role(settings, actor):
             return None
-        photo_pages.finish_partitions(db, project, settings)
+        if settings.get("partitionsPending"):   # somebody worked in the project: the next list tries again
+            shared_cards.not_kept()
         jobs = photo_pages.records(db, "jobs")
-        full = any(job["kind"] == "training" for job in jobs.values()) or settings.get("photoLabels") is None
+        full = not brief and (any(job["kind"] == "training" for job in jobs.values()) or settings.get("photoLabels") is None)
         if full:
             state = dict(settings, photos=photo_pages.records(db, "photos"), jobs=jobs)
         else:
@@ -435,7 +470,11 @@ def _list_card(request, project, actor):
             cover = db.execute("""SELECT id FROM photos WHERE coalesce(json_extract(body,'$.inputIssue'), '') = ''
                                   ORDER BY added,rowid LIMIT 1""").fetchone()
             state = dict(store.without_photos(settings, counts), jobs=jobs)
-    view = _project_view(project, state, actor, request=request)
+    if any(job.get("last_state") in ("queued", "running", "stopping") for job in jobs.values()):
+        shared_cards.not_kept()
+    view = _project_view(project, state, actor, request=request, brief=brief)
+    if listed_files.waits():
+        shared_cards.not_kept()
     if full:
         return view
     return dict(view, photoCount=counts["total"], coverUrl=_thumbnail_url(project, cover[0]) if cover else None)
@@ -443,12 +482,22 @@ def _list_card(request, project, actor):
 
 @router.get("/projects", responses=output.json_response(output.ProjectListResponse), openapi_extra=policy('read'))
 def list_projects(request: Request, limit: Limit = 100, offset: Offset = 0):
+    return shared_cards.one_answer(request, ("projects", limit, offset), LIST_WAIT_SECONDS,
+                                   lambda: _listed_projects(request, limit, offset))
+
+
+def _listed_projects(request, limit, offset):
     from . import unstarted
     rows, seen = [], []
     actor = getattr(request.state, "team_actor", None)
+    page = shared_cards.Page(request, "projects", LIST_COMPUTE_SECONDS, LIST_WAIT_SECONDS)
     for project in islice(visible_projects(request), offset, None):
         try:
-            if view := _list_card(request, project, actor):
+            try:
+                view, _ = page.ask(project, lambda project=project: _list_card(request, project, actor))
+            except shared_cards.NotInTime:
+                view = _list_card(request, project, actor, brief=True)
+            if view:
                 rows.append(view)
                 seen.append(project)
         except (*unstarted.UNREADABLE, OSError) as exc:

@@ -89,6 +89,20 @@ def collected(paths) -> set[str]:
     return {row.get('name') for path in paths for row in _rows(path)}
 
 
+def ambiguous(found) -> dict[str, str]:
+    """``{name: which lane means what}`` of the names that stand for two lists of parameter ids. ``found`` is ``{lane: its files}``.
+
+    pytest joins the ids with a hyphen: ``a-b, c`` in one lane and ``a, b-c`` in another are two tests with one name."""
+    meant = {}
+    for lane, paths in found.items():
+        for path in paths:
+            for row in _rows(path):
+                if ids := row.get('ids'):
+                    meant.setdefault(row.get('name'), {}).setdefault(ids, set()).add(lane)
+    return {name: '; '.join(f'{ids} in {", ".join(sorted(lanes))}' for ids, lanes in sorted(lists.items()))
+            for name, lists in meant.items() if len(lists) > 1}
+
+
 def join(lanes, listed, every=()) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """``([(test that no lane ran, why)], [(entry of the list that is not true, why)])``."""
     states = {test: [] for test in every}
@@ -125,12 +139,17 @@ def report(folder: Path, root: Path = ROOT, listed=None) -> tuple[list[str], boo
         lines.append(f'{name}: ' + (', '.join(f'{number} {state}' for state, number in sorted(count.items())) or 'nothing'))
     files = {test.split('::', 1)[0] for test in every}
     empty = [path for path in (*_pytest_files(root, 'backend/tests'), *_pytest_files(root, 'integrations/tests')) if path not in files]
+    mixed = ambiguous(found)
+    for lane in lanes.values():   # no guess which one was meant: neither is proven
+        lane.update({test: [('ambiguous', 'one name for two lists of parameter ids')] for test in lane.keys() & mixed.keys()})
     closed, stale = join(lanes.values(), listed, every)
     doubled = sorted({f'{test}    ({why})' for lane in lanes.values() for test, seen in lane.items() for state, why in seen if state == 'doubled'})
     lines.append(f'{len(every)} tests, {len(listed)} on the list of what no lane runs')
     for title, rows in (
             ('Results are missing, so the answers below can be wrong. Repair the lane first', missing),
             ('Two collected tests have one name, so neither is proven. Give their parameters ids that differ', doubled),
+            ('One name stands for different parameters in two lanes, so no lane proves either. Give the parameters ids that differ',
+             [f'{test}    ({why})' for test, why in sorted(mixed.items())]),
             ('No lane collected anything from these files', empty),
             ('Not run in any lane. Let a lane run it, or name it with the words of its skip in scripts/ci/skipped-everywhere.txt',
              [f'{test}    {why}' for test, why in closed]),
@@ -138,7 +157,7 @@ def report(folder: Path, root: Path = ROOT, listed=None) -> tuple[list[str], boo
              [f'{test}    ({why})' for test, why in stale])):
         if rows:
             lines += ['', f'{title}: {len(rows)}', *rows]
-    good = not (missing or doubled or empty or closed or stale)
+    good = not (missing or doubled or mixed or empty or closed or stale)
     return [*lines, '', 'Every test ran in at least one lane or is on the list.' if good else 'NOT every test is accounted for.'], good
 
 

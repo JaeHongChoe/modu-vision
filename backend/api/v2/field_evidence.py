@@ -17,7 +17,7 @@ from PIL import Image
 
 from backend import release_gate
 from backend.engine import training_files
-from . import designation, drift_watch, field_links, field_reviews, field_tally, inspection_region, opinions, reject_samples, review_claims, store, stored_values, verdicts
+from . import designation, drift_watch, field_links, field_reviews, field_tally, inspection_region, opinions, reject_samples, review_claims, shared_cards, store, stored_values, verdicts
 from .field_reviews import sync as sync_reviews
 from .inspection_writes import prediction_write
 from .history_entries import BLANK, UNSUPPORTED_GOOD, blank, of_line, says
@@ -351,6 +351,8 @@ def stop_reason(records, target, at):
         since = source.get("pendingSince")
         if deadline is not None and (at >= deadline or (since is not None and since > at + CLOCK_SLACK)):
             return "overdue_audit"
+        if deadline is not None:
+            shared_cards.until(deadline)   # a page that is kept says no longer than this that the sample is in time
         if not source.get("observedPassMiss"):
             continue
         misses = source["missed"]

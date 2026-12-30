@@ -24,6 +24,8 @@ type Source = {
       known?: (answer: Answer) => boolean;
       /** 답이 번호로 말한 사진의 경고. 답에 실린 목록은 일부일 수 있다. */
       named?: (answer: Answer, project: string) => [string, Warned][];
+      /** 그 목록에 빠진 사진이 없는가 */
+      all?: (answer: Answer) => boolean;
     }
 );
 
@@ -74,6 +76,7 @@ export const WITHDRAWAL_SOURCES: readonly Source[] = [
     read: (answer, project) => [[place.project(project), answer]],
     known: (answer) => !answer.stopped && !answer.ledgerLoss,
     named: inPassFolder,
+    all: (answer) => answer.passCopyIssues?.next === null,
   },
 ];
 
@@ -103,6 +106,7 @@ function listened(method: Method, owner: object, source: Source, book: Withdrawa
           source.read(answer, project, ...rest),
           source.known?.(answer) ?? true,
           source.named?.(answer, project),
+          source.all?.(answer),
         );
       return answer;
     });

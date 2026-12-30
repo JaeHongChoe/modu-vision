@@ -217,7 +217,6 @@ def test_no_page_of_the_server_waits_for_the_recount(held_recount):
     assert not [path for path, row in seen.items() if row is None or row[0] == 500], seen
 
 
-@om(10, "the list of all projects and the storage page have no answer until the recount has ended")
 @pytest.mark.parametrize("path", WAITS)
 def test_no_page_waits_for_the_lock_of_the_project(held_recount, path):
     assert asked(held_recount, [path])[path]

@@ -4,7 +4,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UpgradeComparisons } from '../../api/setup';
 import { createFakeSetup, FAKE_UPGRADE_NOTICES } from '../../api/fake/setup';
 import { upgradeComparison as M } from '../../messages.adminSetup';
-import { Approval, ApprovalScope, UpgradeComparisonCard } from './UpgradeComparisonCard';
+import {
+  Approval,
+  ApprovalScope,
+  ReportChanged,
+  UpgradeComparisonCard,
+} from './UpgradeComparisonCard';
 
 let data: UpgradeComparisons;
 vi.mock('../../api/setupHooks', () => ({
@@ -158,11 +163,29 @@ describe('업그레이드 전후 판정 대조', () => {
     ['failed', [M.notReread]],
   ] as const)('보고서가 %s이면 승인을 보낼 수 있는지와 그 까닭을 적는다', (reading, said) => {
     const html = renderToStaticMarkup(
-      <Approval report={data.reports[0]!} reading={reading} open setOpen={() => {}} />,
+      <Approval
+        report={data.reports[0]!}
+        reading={reading}
+        open
+        setOpen={() => {}}
+        onSend={() => {}}
+      />,
     );
     for (const line of [M.rereading, M.notReread])
       expect(html.includes(line)).toBe((said as readonly string[]).includes(line));
     expect(html).toContain(M.reason);
+  });
+
+  it.each([
+    [null, null],
+    ['notRecorded', '방금 보낸 승인은 기록되지 않았습니다.'],
+    ['recorded', '방금 보낸 승인은 앞의 보고서에 기록되었습니다.'],
+    ['unknown', '방금 보낸 승인이 기록되었는지 확인할 수 없습니다.'],
+  ] as const)('보고서가 바뀌면 보낸 승인(%s)이 어떻게 되었는지 말한다', (sent, line) => {
+    const html = renderToStaticMarkup(<ReportChanged sent={sent} />);
+    expect(html).toContain('role="alert"');
+    expect(html).toContain(['대조 보고서가 바뀌었습니다.', line].filter(Boolean).join(' '));
+    expect(html.includes('방금 보낸 승인')).toBe(sent !== null);
   });
 
   it('업그레이드의 판정 장치를 다르게 쓴 안내도 다른 안내와 같이 서버가 쓴 그대로 보인다', () => {

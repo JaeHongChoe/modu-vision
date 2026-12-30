@@ -314,7 +314,7 @@ def attach_preview(db, directory, *, private=False, as_is=False, removal=False):
         return
     record_wait.first(db, "attach database ? as mes", (read_form.uri(path),))
     # Removal reads the original pass receipts. Do not replace damaged text by
-    # JSON null in a migration copy just because the status-page index is absent.
+    # JSON null in a migration copy just because a status index or recount receipt is absent.
     if as_is or not private and complete(db, removal=removal):
         return
     db.execute("detach database mes")
@@ -344,7 +344,7 @@ def _kept_names():
 
 def complete(db, *, removal=False):
     """Does the attached ledger have everything that this version keeps in one?"""
-    required = _kept_names() - {"notice_corrections"} if removal else _kept_names()
+    required = _kept_names() - {"notice_corrections", "field_credit_recounts"} if removal else _kept_names()
     return required <= {row[0] for row in record_wait.first(db, "select name from mes.sqlite_master")}
 
 
@@ -3496,18 +3496,36 @@ def opening(directory):
     return carried.checking(dict(project_dir=str(directory.parent))) is not None
 
 
+def _next_round(directory):
+    """When the delivery loop has to come back to this project although nothing is written in it (monotonic). None: at once.
+    A queue that is not empty keeps its own times in the ledger, so such a project is asked in every round, as ever."""
+    from . import notice_follow
+
+    began = time.monotonic()
+    with connection(directory) as db:
+        if (db.execute("select 1 from mes.drift_dirty limit 1").fetchone()
+                or db.execute("select 1 from mes.hook where url is not null").fetchone() and (
+                    db.execute("select 1 from mes.outbox limit 1").fetchone()
+                    or db.execute("select 1 from mes.failed_alerts limit 1").fetchone())):
+            return None
+        wait = notice_follow.next_round(directory, db)
+    return float("inf") if wait is None else began + wait if wait else None
+
+
 def dispatch(app):
     stop = app.state.inspection_shutdown
     answers_a_line = release_gate.line()
     if not answers_a_line:
         logging.warning("라인 연동이 잠겨 있어 답 복구, 라인 알림, 라인 사진 정리, 응답 시간 기록을 실행하지 않습니다.")
     def loop():
-        from . import line_answers, operations_status, unstarted
+        from . import at_rest, line_answers, operations_status, unstarted
 
         next_input_check = 0.
+        inputs, notices = at_rest.Resting(), at_rest.Resting()
         while not stop.wait(.25):
             if time.monotonic() >= next_input_check:
                 next_input_check = time.monotonic() + 5
+                common, jobs = operations_status.of_the_installation(app.state.project_dir)
                 for folder in Path(app.state.project_dir).glob("*/v2"):
                     if stop.is_set():
                         return
@@ -3518,24 +3536,36 @@ def dispatch(app):
                     with unstarted.logged(folder, "Inspection input status unavailable"):
                         if opening(folder):
                             continue
+                        marks, at = None, at_rest.now()
+                        if not answers_a_line and common is not None:
+                            marks = (at_rest.records(folder), at_rest.inspections(folder), jobs.get(str(folder.parent), ()),
+                                     at_rest.by_heart(folder))
+                            if inputs.holds(folder, marks, common):
+                                continue
                         manifest = json.loads((folder.parent / "project.json").read_text(encoding="utf-8"))
                         project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(folder.parent))
                         if answers_a_line:
                             line_answers.recover(project)
-                        operations_status.queue_alerts(project)
-            for file in Path(app.state.project_dir).glob("*/v2/" + FILE):
+                        waits = operations_status.queue_alerts(project)
+                        if marks is not None:
+                            inputs.keep(folder, marks, at, None if waits or unstarted.failing(folder) else float("inf"), common)
+            for directory in at_rest.ledgers(app.state.project_dir):
                 if stop.is_set():
                     return
-                with unstarted.logged(file.parent, "Decision delivery ledger unavailable"):
-                    if not file.is_symlink() and not file.parent.parent.is_symlink() and not opening(file.parent):
-                        from .drift import queue_alerts
-                        with unstarted.logged(file.parent, "Drift evidence unavailable"):
-                            queue_alerts(file.parent)
-                        # A change of a setting can concern many records at once: more than one notice in a round,
-                        # as long as the receiver takes them quickly.
-                        until = time.monotonic() + ROUND_SECONDS
-                        while deliver(file.parent) and time.monotonic() < until and not stop.is_set():
-                            pass
+                with unstarted.logged(directory, "Decision delivery ledger unavailable"):
+                    at, marks = at_rest.now(), (at_rest.records(directory), at_rest.by_heart(directory))
+                    if notices.holds(directory, marks) or at_rest.linked(directory) or opening(directory):
+                        continue
+                    from .drift import queue_alerts
+                    with unstarted.logged(directory, "Drift evidence unavailable"):
+                        queue_alerts(directory)
+                    # A change of a setting can concern many records at once: more than one notice in a round,
+                    # as long as the receiver takes them quickly.
+                    until = time.monotonic() + ROUND_SECONDS
+                    while deliver(directory) and time.monotonic() < until and not stop.is_set():
+                        pass
+                    if at_rest.settled(marks, at):
+                        notices.keep(directory, marks, at, None if unstarted.failing(directory) else _next_round(directory))
     thread = threading.Thread(target=loop,name="InspectionWebhook",daemon=True)
     thread.start()
     background(app, thread)

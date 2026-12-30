@@ -16,9 +16,12 @@ from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
 from . import access, evaluation_jobs, inspection, listed_files, model_binding, model_description, photo_pages, release_answers, review_counts, routes, store
 from .errors import ApiV2Error, NotKnownYet
-from . import line_keys, operations_status, record_wait, unstarted
+from . import line_keys, operations_status, record_wait, shared_cards, unstarted
 
 router = APIRouter()
+# Seconds since the page was asked for, after which it begins no more computation and waits for none that others began. The
+# projects that are left are named in ``uncounted``. What was computed until then is there for the next page.
+COMPUTE_SECONDS, WAIT_SECONDS = 3., 3.5
 
 
 class HomeRun(BaseModel):
@@ -107,7 +110,8 @@ class UncountedProject(BaseModel):
 class HomeSummary(BaseModel):
     places: int  # projects taken from the list, even when a summary could not be given
     items: list[HomeProject]
-    # Projects whose settings changed or whose ledger is still being indexed. None of their numbers are known.
+    # Projects whose settings changed, whose ledger is still being indexed, or for which this page had no time left
+    # (``COMPUTE_SECONDS``). None of their numbers are known.
     uncounted: list[UncountedProject] = []
     trainingDevice: TrainingDeviceState | None = None
     storageWarning: StorageWarning | None = None
@@ -238,6 +242,8 @@ def _runs(project, actor, state, archives, required, moment):
     # The ledger transaction ends before we open the first inspection.
     with record_wait.before_inspections(store.v2_dir(project)):
         passes = moment.held
+    if passes.persons:   # whose word holds a pass: which inspection is opened first is not the same for everybody
+        shared_cards.personal()
     for root in inspection.home(project).glob("[!.]*"):
         if ((root.name in archives and root.name not in required)
                 or root.is_symlink() or not store.run_file(root)):
@@ -257,6 +263,7 @@ def _runs(project, actor, state, archives, required, moment):
         except ApiV2Error:
             raise
         except Exception as exc:
+            shared_cards.not_kept()
             if store.run_file(root):
                 if unstarted.passing(exc):
                     raise
@@ -325,6 +332,8 @@ def summarize(project, actor=None):
                         raise NotKnownYet(None)
             except NotKnownYet as pending:
                 facts, unknown = None, not pending.failed
+        if facts is None:
+            shared_cards.not_kept()
         # Without a policy an inspection leaves every pass to a person, so the page says "held".
         held = None if unknown else True if facts is None else facts.get("automaticPassSuspended")
         facts = facts or {}
@@ -371,16 +380,19 @@ def summarize(project, actor=None):
             notice = {"type": "good_only_default_held"}
     now = time.time()
     inputs = operations_status.status(project, now=now, state=state)
+    if inputs["watches"] or inputs["lineKeys"]:
+        shared_cards.not_kept()   # what an input that is waited for says changes with the time
     stopped = operations_status.stopped_inputs(inputs)
     input_notice = operations_status.notice(project, *stopped[0], now) if stopped else None
     if input_notice and (not notice or notice.get("type") == "good_only_default_held"):
         notice = input_notice
     hold = loss = None
     if access.role(state, actor) in ("admin", "manager"):
-        from . import ledger_mark, live_copies
+        from . import ledger_mark
         loss = ledger_mark.read(store.v2_dir(project)).get("loss")
-        why = {folder["reason"] for folder in (live_copies.open_questions(project) or {"folders": ()})["folders"]}
-        hold = next((reason for reason in ("unconfirmed", "missing", "other") if reason in why), None)
+        hold = _copies_wait(project)
+    if listed_files.waits():
+        shared_cards.not_kept()
     fresh = model_binding.current_evaluation(project, model_id, state["jobs"][model_id], state) if model_id else None
     return dict(**({"currentEvaluation": fresh} if fresh else {}), ledgerLoss=loss, copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
                 trialReviewCount=trials, automaticPassHeld=held, automaticPassUnknown=unknown, automaticRejectHeld=reject_held,
@@ -390,9 +402,33 @@ def summarize(project, actor=None):
                 reviewCount=awaiting - blocked, needsReviewCount=blocked, awaitingReviewCount=awaiting)
 
 
+def _copies_wait(project):
+    """The service knows this by heart, so it is asked for every page, also where the rest of the answer was kept."""
+    from . import live_copies
+
+    why = {folder["reason"] for folder in (live_copies.open_questions(project) or {"folders": ()})["folders"]}
+    return next((reason for reason in ("unconfirmed", "missing", "other") if reason in why), None)
+
+
+def _item(page, project, actor):
+    """What the page says of this project (None: the person has no role in it), and what is said new for every page."""
+    # The counts of its inspections are read one after the other; all of them under the same two-person settings.
+    item, computed = page.ask(project, lambda: review_counts.at_one_moment(
+        lambda: summarize(project, actor), lambda: review_counts.check_settings(store.metadata(project)[0])))
+    if computed or item is None:
+        return item
+    if project.storage is not None:   # an output folder that cannot be asked about stops this page as well
+        operations_status._installation_storage(project, Path(project["project_dir"]).parent.parent, time.time())
+    return dict(item, copyFolderHold=_copies_wait(project) if item["access"]["role"] in ("admin", "manager") else None)
+
+
 @router.get("/home", openapi_extra=policy("read"))
 @line_keys.input_page()
 def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> HomeSummary:
+    return shared_cards.one_answer(request, ("home", limit, offset), WAIT_SECONDS, lambda: _summary(request, limit, offset))
+
+
+def _summary(request, limit, offset):
     actor = getattr(request.state, "team_actor", None)
     items, uncounted, seen = [], [], []
     busy_projects = set()
@@ -400,6 +436,7 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
     from .carried import CHECK_RUNNING
     # Cut the page before omitting a stopped project. Its recovery or loss between requests must not move later rows.
     places = 0
+    page = shared_cards.Page(request, "home", COMPUTE_SECONDS, WAIT_SECONDS)
     for project in islice(visible_projects(request), offset, offset + limit):
         places += 1
         if unstarted.held(project["project_dir"], include_busy=False) or project in getattr(request.state, "left_out", ()):
@@ -409,11 +446,12 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
             # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.
             if not carried.ready(project) and access.role(store.metadata(project)[0], actor):
                 carried.require_ready(project, named=True)
-            # The counts of its inspections are read one after the other; all of them under the same two-person settings.
             try:
-                item = review_counts.at_one_moment(
-                    lambda project=project: summarize(project, actor),
-                    lambda project=project: review_counts.check_settings(store.metadata(project)[0]))
+                item = _item(page, project, actor)
+            except shared_cards.NotInTime:
+                item = None
+                if access.role(unstarted.roles(project), actor):
+                    uncounted.append(dict(projectId=project["id"], name=project["name"]))
             except ApiV2Error as error:
                 if error.code not in ("settings_changing", "records_preparing"):
                     raise
@@ -422,7 +460,7 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
                 if access.role(store.metadata(project)[0], actor):
                     uncounted.append(dict(projectId=project["id"], name=project["name"]))
         except Exception as exc:
-            if getattr(exc, "code", None) in (CHECK_RUNNING, "records_preparing"):
+            if isinstance(exc, shared_cards.Gone) or getattr(exc, "code", None) in (CHECK_RUNNING, "records_preparing"):
                 raise
             if record_wait.busy(exc):
                 busy_projects.add(project["id"])

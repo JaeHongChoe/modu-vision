@@ -206,11 +206,13 @@ export function Approval({
   reading,
   open,
   setOpen,
+  onSend,
 }: {
   report: Report;
   reading: Reading;
   open: boolean;
   setOpen: (open: boolean) => void;
+  onSend: () => void;
 }) {
   const change = useUpgradeChange();
   const [reason, setReason] = useState('');
@@ -232,6 +234,7 @@ export function Approval({
         event.preventDefault();
         if (!ready) return;
         setPassword('');
+        onSend();
         change.mutate({ kind: 'approve', reportId: report.id, reason: reason.trim(), password });
       }}
     >
@@ -297,13 +300,16 @@ export function Approval({
   );
 }
 
-/** 승인을 적던 보고서가 다른 보고서로 바뀌었다. 새 보고서 앞에 두고, 적던 칸이 없어지므로 초점도 여기로 옮긴다. */
-function ReportChanged() {
+/**
+ * 승인을 적던 보고서가 다른 보고서로 바뀌었다. 새 보고서가 이미 승인되었어도, 방금 보낸 승인이 기록된 것으로 읽히지
+ * 않게 새 보고서 앞에서 먼저 말한다. 적던 칸이 없어지므로 초점도 여기로 옮긴다.
+ */
+export function ReportChanged({ sent }: { sent: keyof typeof M.sentApproval | null }) {
   const note = useRef<HTMLParagraphElement>(null);
   useEffect(() => note.current?.focus(), []);
   return (
     <p role="alert" tabIndex={-1} ref={note} className="prelabel-note warn report-changed">
-      {M.reportChanged}
+      {[M.reportChanged, sent && M.sentApproval[sent], M.readChanged].filter(Boolean).join(' ')}
     </p>
   );
 }
@@ -473,12 +479,14 @@ function References({ data }: { data: UpgradeComparisons }) {
 export function UpgradeComparisonCard() {
   const query = useUpgradeComparisons();
   const data = query.data;
-  /** 승인 칸을 연 보고서 */
-  const [asked, setAsked] = useState<string | null>(null);
+  /** 승인 칸을 연 보고서와, 거기에서 승인을 보냈는지 */
+  const [asked, setAsked] = useState<{ id: string; sent: boolean } | null>(null);
   if (data && !data.teamInstall) return null;
   const [latest, ...earlier] = data?.reports ?? [];
   // 승인을 마친 보고서의 칸은 끝났다. 다음 보고서는 적던 중에 바뀐 것이 아니다.
-  if (asked !== null && latest?.id === asked && latest.approval) setAsked(null);
+  if (asked && latest?.id === asked.id && latest.approval) setAsked(null);
+  const before = asked && data?.reports.find((report) => report.id === asked.id);
+  const outcome = !before ? 'unknown' : before.approval ? 'recorded' : 'notRecorded';
   return (
     <section aria-labelledby="upgrade-comparison-title" className="stack">
       <h2 id="upgrade-comparison-title" className="h3">
@@ -509,8 +517,8 @@ export function UpgradeComparisonCard() {
             </p>
           )}
           <h3 className="h4">{M.latest}</h3>
-          {asked !== null && latest && latest.id !== asked && !latest.approval && (
-            <ReportChanged key={latest.id} />
+          {asked && latest && latest.id !== asked.id && (
+            <ReportChanged key={latest.id} sent={asked.sent ? outcome : null} />
           )}
           {latest ? (
             <ReportFacts report={latest} />
@@ -528,7 +536,8 @@ export function UpgradeComparisonCard() {
                 report={latest}
                 reading={query.isFetching ? 'reading' : query.isError ? 'failed' : 'read'}
                 open={asked !== null}
-                setOpen={(open) => setAsked(open ? latest.id : null)}
+                setOpen={(open) => setAsked(open ? { id: latest.id, sent: false } : null)}
+                onSend={() => setAsked({ id: latest.id, sent: true })}
               />
             ))}
           {earlier.length > 0 && (

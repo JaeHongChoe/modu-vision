@@ -19,6 +19,7 @@ import {
 } from '@tanstack/react-query';
 import type { DuplicateChoice } from '../domain/dataset';
 import { trainingInProgress } from '../domain/tasks';
+import { within } from '../domain/within';
 import type { OverrideInput } from './anomaly';
 import type { DesignationInput } from './designation';
 import { common, detection, segmentation, board } from '../messages';
@@ -655,15 +656,19 @@ async function refreshDraftExamples(qc: QueryClient, projectId: string) {
   await qc.invalidateQueries({ queryKey });
 }
 
-/** 충돌한 사진까지 새로 읽는다. 이전 목록의 뒤쪽은 최신 상태의 근거가 아니다. */
+/**
+ * 충돌한 사진까지 새로 읽는다. 이전 목록의 뒤쪽은 최신 상태의 근거가 아니다.
+ * accept가 거절한 답은 화면의 목록에 넣지 않는다: 부른 쪽이 더 기다리지 않는 답은 그 사이의 저장보다 오래되었을 수 있다.
+ */
 function useReadEditedPhoto(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useCallback(
-    async (photoId: string) => {
+    async (photoId: string, accept?: (latest: Dataset) => boolean) => {
       const key = keys.dataset(projectId);
       await qc.cancelQueries({ queryKey: key });
       const latest = await api.getDataset(projectId, photoId);
+      if (accept && !accept(latest)) return false;
       qc.setQueryData(key, latest);
       void refreshDraftExamples(qc, projectId);
       return (
@@ -675,9 +680,37 @@ function useReadEditedPhoto(projectId: string) {
   );
 }
 
+/**
+ * 저장의 결과를 알려고 사진을 다시 읽을 때 기다리는 시간. 보통은 1초 안에 답이 오고, 사진이 많은 프로젝트에서 여러 쪽을
+ * 읽어도 끝날 만큼 둔다. 이보다 길면 사람이 할 수 있는 일 없이 ‘저장 중’만 본다. 일찍 끊어도 잃는 것은 없다: 다시
+ * 저장은 처음 리비전으로 가고, 늦게 온 답에서 저장된 것을 알면 저장됨으로 바꾼다.
+ */
+export const REREAD_LIMIT_MS = 8_000;
+
+/**
+ * 사진을 다시 읽어 목록에 넣는다. REREAD_LIMIT_MS 안에 읽지 못하면 false이고, 그 뒤에 온 답은 목록에 넣지 않고
+ * onLate에만 준다.
+ */
+export function useReadPhotoInTime(projectId: string) {
+  const read = useReadEditedPhoto(projectId);
+  return useCallback(
+    async (photoId: string, onLate: (latest: Dataset) => void): Promise<boolean> => {
+      const answer = within(REREAD_LIMIT_MS, (late) =>
+        read(photoId, (latest) => {
+          if (late()) onLate(latest);
+          return !late();
+        }),
+      );
+      return (await answer.catch(() => false)) ?? false;
+    },
+    [read],
+  );
+}
+
 /** 다시 읽기가 실패해도 다른 사진에 보류 중인 변경은 그대로 둔다. */
 export function useReloadEditedPhoto(projectId: string) {
-  return useMutation({ mutationFn: useReadEditedPhoto(projectId) });
+  const read = useReadEditedPhoto(projectId);
+  return useMutation({ mutationFn: (photoId: string) => read(photoId) });
 }
 
 /**
@@ -694,19 +727,65 @@ async function putSaved(qc: QueryClient, projectId: string, put: (d: Dataset) =>
   void qc.invalidateQueries({ queryKey: ['organize', projectId, 'facets'] });
 }
 
+/**
+ * 사진 한 장의 저장된 박스를 목록에 넣고, 그 저장으로 달라지는 것을 다시 읽게 한다. 준비 상태를 함께 받지 못했으면
+ * 목록도 다시 읽는다.
+ */
+async function putAnnotation(
+  qc: QueryClient,
+  projectId: string,
+  photoId: string,
+  annotation: Annotation,
+  counted?: Pick<Extract<Dataset, { kind: 'detection' }>, 'readiness'>,
+) {
+  await putSaved(qc, projectId, (previous) =>
+    previous.kind === 'detection'
+      ? {
+          ...previous,
+          ...counted,
+          annotations: { ...previous.annotations, [photoId]: annotation },
+        }
+      : previous,
+  );
+  if (!counted) void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });
+  void qc.invalidateQueries({ queryKey: ['plan', projectId] });
+  if (annotation.reviewed) void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
+  void refreshDraftExamples(qc, projectId);
+  // 사전 박스 검수는 사진의 최신 리비전으로 보낸다.
+  void qc.invalidateQueries({ queryKey: ['prelabelPhoto', projectId, photoId] });
+}
+
+/** 저장의 답은 잃었지만 저장된 것을 뒤늦게 알았다. 그 사진의 박스만 목록에 넣는다. */
+export function useFoundAnnotation(projectId: string) {
+  const qc = useQueryClient();
+  return useCallback(
+    (photoId: string, annotation: Annotation) => putAnnotation(qc, projectId, photoId, annotation),
+    [qc, projectId],
+  );
+}
+
 export function useSaveAnnotation(projectId: string) {
-  const readPhoto = useReadEditedPhoto(projectId);
+  const readPhoto = useReadPhotoInTime(projectId);
   const api = useApi();
   const qc = useQueryClient();
   const key = keys.dataset(projectId);
   return useMutation({
-    mutationFn: async ({ photo, annotation }: { photo: Photo; annotation: Annotation }) => {
+    mutationFn: async ({
+      photo,
+      annotation,
+      onLate,
+    }: {
+      photo: Photo;
+      annotation: Annotation;
+      /** 거절된 뒤의 읽기가 기다린 시간을 넘겨 온 답 */
+      onLate: (latest: Dataset) => void;
+    }) => {
       await qc.cancelQueries({ queryKey: key });
       try {
         return await api.saveAnnotation(projectId, photo, annotation);
       } catch (error) {
         if (!isRevisionConflict(error)) throw error;
-        const found = await readPhoto(photo.id).catch(() => false);
+        const found = await readPhoto(photo.id, onLate);
         if (!found) throw new ApiError('annotation_reload_failed', detection.reloadFailed);
         throw new ApiError(
           'revision_conflict',
@@ -714,22 +793,8 @@ export function useSaveAnnotation(projectId: string) {
         );
       }
     },
-    onSuccess: async ({ annotation, readiness }, { photo }) => {
-      await putSaved(qc, projectId, (previous) =>
-        previous.kind === 'detection'
-          ? {
-              ...previous,
-              readiness,
-              annotations: { ...previous.annotations, [photo.id]: annotation },
-            }
-          : previous,
-      );
-      void qc.invalidateQueries({ queryKey: ['plan', projectId] });
-      if (annotation.reviewed) void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
-      void refreshDraftExamples(qc, projectId);
-      // 사전 박스 검수는 사진의 최신 리비전으로 보낸다.
-      void qc.invalidateQueries({ queryKey: ['prelabelPhoto', projectId, photo.id] });
-    },
+    onSuccess: ({ annotation, readiness }, { photo }) =>
+      putAnnotation(qc, projectId, photo.id, annotation, { readiness }),
   });
 }
 

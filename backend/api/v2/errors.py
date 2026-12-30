@@ -33,8 +33,11 @@ class NotKnownYet(ApiV2Error):
     model are held then, also while the next job runs."""
 
     def __init__(self, work, failed=None):
+        from .shared_cards import not_kept
+
         super().__init__(202, "results_pending", "결과를 확인하고 있습니다.")
         self.work, self.failed = work, failed
+        not_kept()   # a job ends without a file that the first page could look at
 
 
 def record_in_use():

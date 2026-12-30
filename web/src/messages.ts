@@ -106,14 +106,22 @@ export const withdrawal = {
   unknown: '합격 취소가 모두 완료되었는지 확인할 수 없습니다.',
   /** 프로젝트 전체의 첫 답을 기다리는 동안. 경고가 없다고도 끝났다고도 하지 않는다. */
   waiting: '합격 취소가 완료되었는지 확인하고 있습니다.',
-  /** 연 검사의 사진이 아닌 경고의 제목. 개수는 서버가 말한 때만 적는다. */
+  /** 프로젝트의 틀에 있는 경고의 제목. 개수는 서버가 말한 때만 적는다. */
   project: (copies: number) =>
     ['합격 취소 미완료', '프로젝트 전체', copies > 0 && `사본 ${copies.toLocaleString('ko-KR')}개`]
       .filter(Boolean)
       .join(' · '),
   toStatus: '운영 현황 보기',
+  /** 연 검사에 딸린 한 줄. 번호는 이 창에서 방금 취소한 사진이다. */
+  ofRun: (photos: string[]) =>
+    '이 검사에 합격 취소가 완료되지 않은 사진이 있습니다.' +
+    (photos.length ? ` 방금 취소한 사진: ${photos.join(', ')}` : ''),
+  ofLine: (photos: string[]) => `합격 취소가 완료되지 않은 라인 사진: ${photos.join(', ')}`,
   /** 접힌 목록의 제목 옆 */
   among: (photos: number) => `합격 취소 미완료 ${photos.toLocaleString('ko-KR')}장`,
+  amongCounting: '합격 취소 미완료 · 확인 중',
+  /** 대기 사진 중에 있는지는 모르고 검사에 있는 것만 아는 때 */
+  amongRun: '이 검사에 합격 취소 미완료 사진 있음',
   amongFailed: '합격 취소 미완료 사진 수를 확인하지 못했습니다.',
   readFailed: '합격 취소의 경고를 확인하지 못했습니다.',
 } as const;

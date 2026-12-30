@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, useCapabilities } from './context';
 import { keys } from './hooks';
 import { preparingRecords, waitForRecords } from './recordPreparation';
@@ -7,7 +7,7 @@ import { useRelease } from './release';
 import { isOpenRun, type InspectionRun } from './inspection';
 import type { HomeOverview, HomeProject } from './gpu';
 import type { TrainingDeviceState } from './generated';
-import { ApiError, type ProjectSummary } from './types';
+import { type Api, ApiError, type ProjectSummary } from './types';
 import { fieldLimit } from '../messages.evidence';
 import { home } from '../messages.home';
 import { overview } from '../messages.operation';
@@ -121,8 +121,12 @@ export interface HomeState {
  */
 /** 서버의 첫 화면 요약 (`GET /home`). 서버가 주지 않으면 읽지 않는다. */
 export function useHomeSummary() {
-  const site = useApi().site;
-  return useQuery({
+  return useQuery(homeQuery(useApi().site));
+}
+
+/** 답이 15초보다 오래 걸리면 그 답을 기다린다. 간격이 지나도 같은 화면이 두 번째 조회를 겹쳐 보내지 않는다. */
+export function homeQuery(site: Api['site']) {
+  return queryOptions({
     ...waitForRecords,
     queryKey: ['home'],
     queryFn: ({ signal }) => site!.getHome!(signal),

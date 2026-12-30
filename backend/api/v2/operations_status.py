@@ -1174,15 +1174,37 @@ def _queue_rejections(db, project_id, now):
                 db.execute("insert into mes.outbox(body) values(?)", (json.dumps(body, ensure_ascii=False),))
 
 
+def of_the_installation(projects):
+    """``(what queue_alerts tells every project of the server itself, the states of all jobs by project)``: the storage, the
+    device, the certificate and the day, without the time at which it was asked. The same as before: it makes no project
+    due. ``(None, {})``: it cannot be said now, and every project is asked."""
+    from . import at_rest
+    from .operation_trends import server_zone
+
+    now = time.time()
+    try:
+        jobs = at_rest.jobs()
+        issues, kept, questions = _installation_storage({}, Path(projects).parent, now)
+        return (tuple(issues), repr(kept), repr(questions), repr(inspection_device.fallback()),
+                tuple((key, step) for key, (step, _) in server_certificate.alerts("", now).items()),
+                datetime.fromtimestamp(now, server_zone()).date()), jobs
+    except Exception:
+        logging.getLogger(__name__).warning("The state of the installation cannot be read: every project is asked", exc_info=True)
+        return None, {}
+
+
 def queue_alerts(project, *, now=None):
+    """Returns whether time alone can change what is told here: the project has an input that is waited for, or something
+    that could not be read."""
     now = time.time() if now is None else now
     directory = store.v2_dir(project)
     # A configured destination already has a delivery ledger. The status screen
     # can still show operational problems before a receiver has been configured.
     if not (directory / decision_records.FILE).is_file():
-        return
+        return False
     unavailable = set()
     current = status(project, now=now, unavailable=unavailable)
+    waits = bool(unavailable or current["watches"] or current.get("lineKeys", True) or unstarted.omitted_count(project))
     # An unreadable watch says nothing about the end of its pending copies either.
     unavailable.update({(kind, run) for watched, run in unavailable if watched == "watch"
                         for kind in ("copies_not_written", "watch_behind")})
@@ -1203,6 +1225,7 @@ def queue_alerts(project, *, now=None):
             root = inspection.home(project) / row["id"]
             with unstarted.logged(root, "The longest wait stays for the next check"), inspection.connection(root) as db:
                 watch_progress.reported(db, root, row["watchProgress"]["lateSeconds"] + 1)
+    return waits
 
 
 def _queue(project, directory, now, current, active, unavailable):

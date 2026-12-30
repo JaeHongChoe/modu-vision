@@ -62,6 +62,18 @@ jobs:
           mkdir -p .team-backend/bin
           ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
           mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
+      - name: The oldest Python of the hosted machines reads the acceptance scripts
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.10'
+          architecture: x64
+          update-environment: false
+      # Without this commit the tests of the published results skip, and nothing else says so: the step has to fail.
+      - name: Fetch the published version, whose results the tests compare
+        run: |
+          version=$(cat scripts/acceptance/published_version)
+          git fetch --no-tags --depth=1 origin "$version"
+          git cat-file -e "$version^{commit}"
       - name: Backend tests
         run: python -m scripts.ci.suite backend --part ${{ matrix.shard }}/8 --processes 3 --outcomes "$RUNNER_TEMP/outcomes"
       - name: Keep the outcomes
