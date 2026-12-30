@@ -1,5 +1,6 @@
 import { PassNote } from '../../components/ReleaseNote';
 import { release } from '../../messages.release';
+import { unknownScaleMeaning } from '../../messages.seen';
 import { OperationalNotices } from './OperationalNotices';
 import { OperatingPill } from './FilesChangedNotice';
 import { NoInspectionModel } from './BeforeDesignation';
@@ -1193,12 +1194,13 @@ function Status({
       : recordedModelName(saved?.modelDisplayName, id);
     return title === number ? title : `${title} (${number})`;
   };
+  const { automaticPass } = useRelease();
   const fallback = useFieldLimit(project, activeId);
   // 다시 학습해야 풀리는 보류. 조건을 채워 풀리는 보류와 달리 지금 할 일이 있으므로 한 문장으로 남긴다.
   const retrain =
     (inputs.isSuccess &&
       inputs.data.activeModelId === activeId &&
-      fieldLimit(inputs.data.trainingHold)) ||
+      fieldLimit(inputs.data.trainingHold, automaticPass)) ||
     null;
   const limit = retrain ?? fallback;
   const e = project.passEvidence;
@@ -1207,7 +1209,6 @@ function Status({
   const own = e && (e.modelId === null || e.modelId === activeId);
   const areaHold = inputs.isSuccess ? inputs.data.passCriterion?.regionHold : null;
   const reentry = own && e.reason === 'redesignation_confirmation_required';
-  const { automaticPass } = useRelease();
   const state = reentry ? 'held' : own ? (automaticPass ? evidenceState(e) : 'held') : null;
   const summary = own && !automaticPass && !reentry ? evidenceSummary(e, person) : null;
   // 저장 평가의 사진 수와 분리한다. 재지정 보류 중에는 재지정 이후의 확인 수만 먼저 보인다.
@@ -1767,6 +1768,7 @@ function TodayFigures({
           {unknownScale > 0 && (
             <p>
               {M.today.unknownScale} {n(unknownScale)}
+              <span className="muted"> · {unknownScaleMeaning}</span>
             </p>
           )}
         </div>

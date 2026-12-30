@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 import time
 import unicodedata
 from contextlib import closing
@@ -20,6 +21,7 @@ from backend.api.v2 import (
     photo_pages, record_wait, store, unstarted,
 )
 from backend.engine.getitune_runtime import Classifier
+from backend.tests import drift_seed
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import photo, run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS
@@ -32,6 +34,7 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, review
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import (  # noqa: F401
     CRACK, MODEL, OLD, SCRATCH, site,
 )
+from backend.tests.test_edge_labels_2026_12_27 import confirmed_line  # noqa: F401  (fixture)
 from backend.tests.test_held_files_2026_12_27 import held
 from backend.tests.test_line_prerequisites_2026_12_22 import infer, line_key, own_pass  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
@@ -166,7 +169,7 @@ def test_watch_alerts_keep_a_held_input_and_follow_the_healthy_one(reviewers, mo
         root.mkdir(parents=True)
         (root / "run.sqlite").touch()
 
-    def read(project, root, active, default, now):
+    def read(project, root, active, default, now, settings=None):
         if root.name == ids[0]:
             raise sqlite3.OperationalError("database is locked")
         if root.name == ids[1]:
@@ -279,11 +282,42 @@ def test_f3_handover_sends_pass_after_deadline_while_ledger_records_recheck(repe
         assert stored["fieldAssignment"]["automaticPass"] is False and stored["fieldAssignment"]["passWithheld"]
 
 
-@pytest.mark.usefixtures("opened_release")
-def test_f4_unlearned_defect_label_does_not_hold_line_resend_or_pass_copies(site, monkeypatch, line_passes, tmp_path_factory):  # noqa: F811
+@pytest.mark.usefixtures("opened_release", "line_passes", "real_watch")
+def test_f4_confirmation_after_the_line_took_its_policy_is_too_late(site, monkeypatch):  # noqa: F811
+    """Control the moment the watch first confirms the input instead of racing the service loop."""
+    from backend.api.v2 import drift_watch
+
+    monkeypatch.setattr(drift_watch, "tick", lambda *args, **kwargs: None)
     place = site(OLD)
     place.train()
+    with store.transaction(place.project) as state:
+        state[drift_watch.REFERENCE] = drift_seed.baseline(MODEL)
+    key = line_key(place.api, place.base, "검사")
+    stream = drift_watch.LINE + key["id"]
+
+    def confirm_while_scoring(*_):
+        state = store.metadata(place.project)[0]
+        assert drift_watch.unwatched(state, MODEL, stream) == drift_watch.COLLECTING
+        drift_seed.confirm_inputs(state, MODEL, stream)
+        assert drift_watch.unwatched(state, MODEL, stream) is None
+        return OLD, .99
+
+    monkeypatch.setattr(Classifier, "predict", confirm_while_scoring)
+    first = infer(place.api, place.base, key, place.picture(), request="first").raise_for_status().json()
+    assert (first["verdict"], first["reasons"]) == ("재검", ["pass_candidate_held"])
+    assert first["reasonDetails"][0]["message"]
+    with decision_records.connection(store.v2_dir(place.project)) as db:
+        record = json.loads(db.execute("select body from mes.decisions where id=?", (first["decisionId"],)).fetchone()[0])
+    # The criterion is frozen before scoring. The field assignment uses the later confirmation.
+    assert drift_watch.held_by_watch(record["policy"]["passCriterion"])
+    assert not record["fieldAssignment"]["suspended"]
     monkeypatch.setattr(Classifier, "predict", lambda *_: (OLD, .99))
+    assert infer(place.api, place.base, key, place.picture(), request="next").raise_for_status().json()["verdict"] == PASS
+
+
+@pytest.mark.usefixtures("opened_release")
+def test_f4_unlearned_defect_label_does_not_hold_line_resend_or_pass_copies(confirmed_line, monkeypatch, tmp_path_factory):  # noqa: F811
+    place, key = confirmed_line
     api, base = place.api, place.base
     folders_place = tmp_path_factory.mktemp("f4-folders")
     out_dir = folders_place / "out"
@@ -293,10 +327,9 @@ def test_f4_unlearned_defect_label_does_not_hold_line_resend_or_pass_copies(site
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", f"{place.inbox}:{folders_place}")
     registered = api.post("/api/v2/server/inspection-folders", json=dict(name="sorted", input=str(extra), output=str(out_dir)))
     assert registered.status_code == 201, registered.text
-    key = line_key(api, base, "검사")
     pic = place.picture()
     first = infer(api, base, key, pic, request="k-before").raise_for_status().json()
-    assert first["verdict"] == PASS
+    assert first["verdict"] == PASS, first["reasons"]
 
     sent = api.post(f"{base}/models/{MODEL}/inspections/upload",
                     files=[("files", ("before.png", place.picture(), "image/png"))]).raise_for_status().json()["id"]
@@ -333,12 +366,16 @@ def test_f4_unlearned_defect_label_does_not_hold_line_resend_or_pass_copies(site
     assert (fresh["verdict"], fresh["reasons"]) == ("재검", ["label_added_after_training"])
 
     resend = infer(api, base, key, pic, request="k-before").raise_for_status().json()
-    live_copies.settle(place.project, retry=True, start=True, join=True)
+    # Request a fresh comparison, even if an earlier one is running, and finish all its moves.
+    live_copies.settle(place.project, retry=True, start=True, wait=None)
     passed_files = [path for path in out_dir.rglob("*") if path.is_file() and path.parent.name == PASS]
 
     assert resend["verdict"] == "재검" and resend["reasons"] == [reason] and not passed_files, (
         resend["verdict"], resend.get("reasons"), passed_files,
     )
+    # Control the next round ourselves. An automatic retry could otherwise return the copy first.
+    monkeypatch.setattr(live_copies, "retry_waiting", lambda *_: 0)
+    live_copies.settle(place.project, wait=None, join=True)
     with store.transaction(place.project) as state:
         for item in state["photos"].values():
             if item["label"] == "찍힘":
@@ -348,14 +385,32 @@ def test_f4_unlearned_defect_label_does_not_hold_line_resend_or_pass_copies(site
     again = infer(api, base, key, pic, request="k-before").raise_for_status().json()
     assert (again["verdict"], again["reasons"]) == ("재검", [reason])
     assert infer(api, base, key, place.picture(), request="k-new").raise_for_status().json()["verdict"] == PASS
-    live_copies.settle(place.project, retry=True, start=True, join=True)
+    # Reproduce the old assertion just before the rename. A request only waits REQUEST_SECONDS,
+    # even with join=True. The worker is entitled to finish after that answer.
+    entered, resume = threading.Event(), threading.Event()
+    move = live_copies._into_pass_folder
+
+    def paused(*args):
+        entered.set()
+        assert resume.wait(30)
+        return move(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(live_copies, "_into_pass_folder", paused)
+        try:
+            assert live_copies.settle(place.project, retry=True, start=True, join=True) == 0
+            assert entered.wait(30)
+            assert not any(path.parent.name == PASS for path in out_dir.rglob("*") if path.is_file())
+        finally:
+            resume.set()
+            live_copies.settle(place.project, wait=None, join=True)
     assert any(path.parent.name == PASS for path in out_dir.rglob("*") if path.is_file())
 
     # An explicit human decision still stands when the model loses permission again.
     decide(api, run, api.get(run).json(), 1, "OK", 0, override=True, visibleMs=600).raise_for_status()
     place.move("찍힘")
     assert current() == reason
-    live_copies.settle(place.project, retry=True, start=True, join=True)
+    live_copies.settle(place.project, retry=True, start=True, wait=None)
     assert any(path.parent.name == PASS for path in out_dir.rglob("*") if path.is_file())
 
 

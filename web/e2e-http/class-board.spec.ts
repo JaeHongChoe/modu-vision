@@ -508,6 +508,55 @@ for (const viewport of SIZES)
       await expect.poll(() => facts(id)).toEqual(before);
     });
 
+    test('되돌렸다고 말한 뒤에는 목록을 다시 읽는 중에도 다음 Z와 숫자 키를 받는다', async ({
+      page,
+    }) => {
+      const id = await project('잇단 되돌리기', ['긁힘', '양품'], 4);
+      const before = await facts(id);
+      await open(page, id, 0);
+      for (const n of [0, 1]) {
+        await expect(opened(page)).toHaveText(title(n));
+        await expect(kind(page, '양품')).toBeEnabled();
+        await page.keyboard.press(String(n + 1));
+      }
+      await expect(opened(page)).toHaveText(title(2));
+      await expect(kind(page, '양품')).toBeEnabled();
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const photos = `**/projects/${id}/photos?*`;
+      await page.route(photos, async (route) => {
+        await released;
+        await route.fallback();
+      });
+      try {
+        const reading = page.waitForRequest(photos);
+        await page.keyboard.press('z');
+        await reading;
+        await expect(opened(page)).toHaveText(title(1));
+        await expect(lightbox(page)).toContainText('이름표를 되돌렸습니다');
+        await page.keyboard.press('z');
+        await expect(opened(page)).toHaveText(title(0));
+        await expect(lightbox(page).locator('.lb-caption')).toHaveText('이름표 없음');
+        await expect.poll(() => facts(id)).toEqual(before);
+        await expect(lightbox(page)).not.toContainText('누른 키는 적용하지 않았습니다');
+        // 되돌린 자리에서 맞는 종류를 바로 고른다
+        await expect(kind(page, '양품')).toBeEnabled();
+        await page.keyboard.press('2');
+        await expect.poll(async () => (await labels(id))[title(0)]).toBe('양품');
+      } finally {
+        release();
+      }
+      await expect(opened(page)).toHaveText(title(1));
+      expect(await labels(id)).toEqual({
+        [title(0)]: '양품',
+        [title(1)]: null,
+        [title(2)]: null,
+        [title(3)]: null,
+      });
+    });
+
     test('이어 갈 사진이 없어 머문 마지막 사진의 이름표는 다른 숫자 키로 바뀌지 않는다', async ({
       page,
     }) => {

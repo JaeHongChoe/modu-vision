@@ -7,7 +7,7 @@ import os
 import re
 import sqlite3
 import stat
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -140,17 +140,47 @@ def ending_holds(project, state, run=None, ledger=None):
         return None   # unavailable counts must not prevent removal
 
 
-def write_record(root, project, actor, removed, work, holds=None):
-    """What a deletion took with it, where the installation keeps it: one line of JSON for each deleted project."""
+def write_record(root, project, actor, removed, work, holds=None, request=None):
+    """What a deletion took with it, where the installation keeps it: one line of JSON for each deleted project. ``request``:
+    the number of the request that made it (``made_and_deleted``)."""
     line = json.dumps(dict(at=datetime.now(timezone.utc).isoformat(), project=project["id"], name=project["name"],
                            by=actor, endedRejectHolds=holds, photos=removed["photos"], models=removed["models"],
-                           secondChecks=work[0] if work else None, undecided=work[1] if work else None),
+                           secondChecks=work[0] if work else None, undecided=work[1] if work else None,
+                           **({"request": request} if request else {})),
                       ensure_ascii=False)
     try:
         with open(Path(root) / RECORD, "a", encoding="utf-8") as stream:
             stream.write(line + "\n")
     except OSError:
         _log.exception("The deletion of a project could not be recorded: %s", line)
+
+
+def made_and_deleted(root, number):
+    """Whether this request made a project that was deleted since: by the record of the deletions, or by a folder whose
+    deletion was cut off before it was recorded."""
+    try:
+        with open(Path(root) / RECORD, encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                if number in line:
+                    try:
+                        if json.loads(line).get("request") == number:
+                            return True
+                    except (ValueError, AttributeError):
+                        continue   # a line that was cut off
+    except FileNotFoundError:
+        pass
+    for folder in Path(root).glob(".deleted-*"):
+        path = folder / "v2" / "catalog.sqlite"
+        if not path.is_file():
+            continue   # half removed: its line was written before that
+        try:
+            with closing(sqlite3.connect(path)) as db:
+                if db.execute("SELECT 1 FROM meta WHERE json_extract(body,'$.creationReceipt.requestDigest')=?",
+                              (number,)).fetchone():
+                    return True
+        except sqlite3.Error:
+            continue
+    return False
 
 
 reviewed_removal: ContextVar[Review | None] = ContextVar("reviewed_removal", default=None)
@@ -181,7 +211,7 @@ PROGRESS = {"original_transfer", "transfer_rate", "suffixes", "training_keys"}
 # Files whose content is compared as records, or that hold only measurements and progress of the server. The receipt of
 # the decision ledger (``ledger_mark``) is written when the ledger is next opened for writing, here by the deletion itself.
 # The change watch writes its last look every few seconds, and the pixels of inspected photos are read behind their answers.
-RECORDS = {"catalog.sqlite", decision_records.FILE, "run.sqlite", "acceleration.sqlite", "evaluation-jobs.sqlite",
+RECORDS = {"catalog.sqlite", decision_records.FILE, "run.sqlite", "intake.sqlite", "acceleration.sqlite", "evaluation-jobs.sqlite",
            shown.FILE, ledger_mark.FILE, drift_gate.FILE, "photo-pixels.sqlite"}
 
 

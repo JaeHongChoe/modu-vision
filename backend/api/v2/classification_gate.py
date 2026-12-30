@@ -90,10 +90,11 @@ def unlearned_defect(state, classes, *, spatial=False):
         return False
     current = dict(state, photos={}, labels=list(dict.fromkeys([*state.get("labels", []), *used])))
     # Resolve exact ownership before comparing spellings. A frozen recipe can contain both forms.
-    known = {store.label_key(label_names.present(current, name, current["labels"])) for name in classes}
+    others = frozenset() if spatial else label_names.apart(current)
+    known = {label_names.meaning(label_names.present(current, name, current["labels"]), others) for name in classes}
     if not spatial and (good := store.normal_label(current)):
-        known.add(store.label_key(good))
-    return any(store.label_key(name) not in known for name in used)
+        known.add(label_names.meaning(good, others))
+    return any(label_names.meaning(name, others) not in known for name in used)
 
 
 def policy(rows, normal, meta, groups, state, model_id):

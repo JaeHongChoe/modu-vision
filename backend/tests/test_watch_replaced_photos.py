@@ -238,12 +238,12 @@ def test_one_photo_is_never_taken_for_two(inbox):
     assert watch.replaced_photos(inbox.db)["count"] == 0
 
 
-def test_the_default_mode_cannot_tell_a_new_photo_from_one_still_written(inbox):
+def test_the_default_mode_tells_a_photo_that_another_file_replaced_before_its_quiet_time(inbox):
     for index in range(3):
         inbox.publish("settled", 10 + index)
         inbox.scan("settled", 1000 + index)
     inbox.scan("settled", 1007.1)
-    assert [result for _, result in inbox.photos()] == [None]
+    assert [result and result["reason"] for _, result in inbox.photos()] == [watch.REPLACED] * 2 + [None]
 
 
 @pytest.mark.parametrize("mode", MODES)

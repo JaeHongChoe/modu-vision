@@ -171,11 +171,13 @@ describe('가린 곳이 있으면 자동 합격이 없다', () => {
       };
       const hidden = ready('inspection_region_hidden');
       expect(hidden).toContain('가린 곳이 있습니다. 가린 곳의 불량은 모델이 볼 수 없습니다.');
-      expect(hidden).toContain('가린 곳의 불량은 검사하지 않습니다.');
+      // 같은 뜻의 두 문장을 이어 쓰지 않는다 (R686)
+      expect(hidden).not.toContain('가린 곳의 불량은 검사하지 않습니다.');
       expect(hidden).not.toContain('자동 합격이 없습니다');
       expect(ready(null)).not.toContain('가린 곳이 있습니다');
       const open = ready('inspection_region_hidden', true);
       expect(open).toContain('가린 곳이 있어 자동 합격이 없습니다.');
+      expect(open).toContain('가린 곳의 불량은 검사하지 않습니다.');
       expect(ready(null, true)).not.toContain('자동 합격이 없습니다');
     },
   );

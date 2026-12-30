@@ -316,7 +316,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           .getByText(/검증 사진 \d+장 중 \d+장을 맞혔습니다/),
       ).toBeVisible();
       await expect(page).toHaveURL(/\/p\/[^/]+\/result$/);
-      // 맞힌 장수는 접힌 `평가 상세 수치`에 있다
+      // 맞힌 장수는 접힌 `기준 적용 전 판정과 상세 수치`에 있다
       await page.locator('.result-figures > summary').click();
       await expect(page.locator('.score').first()).toBeVisible();
       await expect(page.locator('.score').first()).toContainText(`${correct} / ${total}`);

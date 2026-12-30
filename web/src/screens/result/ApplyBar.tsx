@@ -7,7 +7,7 @@ import { Button } from '../../components/Button';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
 import type { DenseReading } from '../../domain/denseReading';
 import { inspectionBlock } from '../../domain/nextStep';
-import { adviceOf, stepOf, type UseStep } from '../../domain/resultUse';
+import { adviceOf, outdatedStep, stepOf, type UseStep } from '../../domain/resultUse';
 import { apply as M, common } from '../../messages';
 import { enhancement as EM } from '../../messages.enhancement';
 import { result2 as R2 } from '../../messages.result2';
@@ -28,6 +28,7 @@ export function ApplyBar({
   missed,
   sorting = false,
   reading = null,
+  outdated = false,
 }: {
   projectId: string;
   /** 저장한 평가의 놓친 불량. 서버의 판단이 없을 때만 쓴다 */
@@ -35,6 +36,8 @@ export function ApplyBar({
   sorting?: boolean;
   /** 검출·분할 결과의 판단. 검사 금지이면 폴더 검사를 두지 않는다 */
   reading?: DenseReading | null;
+  /** 저장한 평가가 지금의 조건과 다르다 */
+  outdated?: boolean;
 }) {
   const pinned = useNamedModel();
   const project = useProject(projectId).data;
@@ -59,14 +62,20 @@ export function ApplyBar({
       : advice;
   const lost = checking ? 0 : changed || orientation ? (measured?.missed ?? 0) : missed;
   const untrained = !!reading?.pretrained && reading.pretrained !== 'used';
+  // 카드가 `다시 평가 필요`라고 하면 단추도 그 문장을 따른다: 다시 평가할 수 없으면 다시 학습이다.
+  const outdatedNext = sorting ? null : outdatedStep(project, forecast.data);
   // 서버가 권한 일이 언제나 먼저다. 서버의 답이 없을 때만 저장한 평가로 고른다.
   const step: UseStep = use
     ? stepOf(use)
-    : block
-      ? { kind: untrained ? 'advanced' : 'misses' }
-      : untrained || lost
+    : outdatedNext
+      ? checking
+        ? { kind: 'none' }
+        : outdatedNext
+      : block
         ? { kind: untrained ? 'advanced' : 'misses' }
-        : { kind: checking ? 'none' : 'inspect' };
+        : untrained || lost
+          ? { kind: untrained ? 'advanced' : 'misses' }
+          : { kind: checking ? 'none' : 'inspect' };
   const forbidden = block !== null;
   const usable = !forbidden && use?.code !== 'not_usable' && !untrained;
   const go = (label: string, path: string, primary = true) => (
@@ -117,6 +126,7 @@ export function ApplyBar({
         forbidden,
         unfit: use?.code === 'not_usable',
         improves: step.kind !== 'inspect',
+        outdated,
         action,
         secondary: usable && step.kind !== 'inspect' ? inspect(false) : null,
       }}

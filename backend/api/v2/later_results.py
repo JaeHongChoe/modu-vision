@@ -122,7 +122,7 @@ class _Today:
 
     def _called_good(self, row):
         return (self.task == "classification" and isinstance(row.get("prediction"), str)
-                and row["prediction"].casefold() in self.answers.good)
+                and self.answers.called_good(row["prediction"]))
 
     def concerns(self, scores):
         return self.only is None or bool(self.rows(scores))
@@ -162,7 +162,8 @@ class _Today:
                 recorded = called_good = False
             elif known and row["photoId"] in self.answers.defective:
                 recorded, called_good = recorded or passed, recorded or passed or called_good
-            elif known and model_manifests.truth(before) != model_manifests.truth(now):
+            elif known and (
+                    model_manifests.truth(before, others=self.answers.others) != model_manifests.truth(now, others=self.answers.others)):
                 recorded = called_good = False  # corrected to good
             else:
                 # The same answer, or none to ask: another normal class does not take a recorded miss away.

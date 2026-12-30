@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useRelease } from '../../api/release';
 import { release } from '../../messages.release';
+import { PassNote } from '../../components/ReleaseNote';
 import { storageWarning } from '../../api/errors';
 import { FolderSelect } from '../../components/FolderSelect';
 import { overview } from '../../messages.operation';
@@ -89,6 +90,9 @@ import {
 import {
   carriedDecisionOf,
   commonReason,
+  reviewReason,
+  saysHold,
+  shortHold,
   defaultRowFilter,
   rowVerdict,
   rowVerdictSpoken,
@@ -569,7 +573,7 @@ function Run({
           )}
           <SecondCheckNotice projectId={project.id} run={run} />
           {/* 검사 당시의 보류 여부와 그 수는 서버의 검사 요약을 따른다. 이전 서버는 지금 프로젝트의 근거로 정한다. */}
-          <HoldNote project={project} run={run} switches={switches} />
+          <HoldNote run={run} project={project} switches={switches} />
           <Results
             projectId={project.id}
             run={run}
@@ -599,6 +603,7 @@ function Run({
             list={list}
             hideStart={pendingStart}
             anomaly={project.task === 'anomaly'}
+            noted={holdNoted(project, run, switches)}
             ranked={ranked}
             rank={rank}
             onOpen={openRow}
@@ -684,6 +689,14 @@ function HeldPart({ project, run }: { project: Project; run: InspectionRun }) {
   );
 }
 
+/** 목록 위의 안내가 자동 합격 보류를 말하는가. 마지막 사진까지 정한 뒤에도 그때 보류한 수와 근거로 가는 길은 남는다. */
+const holdNoted = (project: Project, run: InspectionRun, switches: number): boolean =>
+  run.mode !== 'sorting' &&
+  switches === 0 &&
+  (run.reviewCount > 0 || !!run.heldGoodReviewCount) &&
+  !(run.modelInputReviewCount && !run.heldGoodReviewCount) &&
+  (run.automaticPassHeld ?? isHeld(project));
+
 /** 사진이 사람에게 온 까닭은 한 안내에 모은다: 자동 합격 보류와 검사 당시의 자동 불합격 중지. */
 function HoldNote({
   project,
@@ -694,15 +707,8 @@ function HoldNote({
   run: InspectionRun;
   switches: number;
 }) {
-  const inspected = run.mode !== 'sorting';
-  const waiting = inspected && run.reviewCount > 0;
-  // 마지막 사진까지 정한 뒤에도 그때 보류한 수와 근거로 가는 길은 남는다
-  const held =
-    inspected &&
-    switches === 0 &&
-    (waiting || !!run.heldGoodReviewCount) &&
-    !(run.modelInputReviewCount && !run.heldGoodReviewCount) &&
-    (run.automaticPassHeld ?? isHeld(project));
+  const waiting = run.mode !== 'sorting' && run.reviewCount > 0;
+  const held = holdNoted(project, run, switches);
   const heldEarlier = waiting && switches > 0 ? (run.heldGoodReviewCount ?? 0) : 0;
   const stopped = hasRejectStop(run);
   if (!held && !heldEarlier && !stopped) return null;
@@ -875,12 +881,15 @@ function Results({
   list,
   hideStart,
   anomaly,
+  noted,
   ranked,
   rank,
   onOpen,
 }: {
   projectId: string;
   anomaly: boolean;
+  /** 위의 안내가 이번 버전의 자동 합격 문장을 이미 말했다 */
+  noted: boolean;
   ranked: boolean;
   rank: (row: InspectionRow) => number | null;
   run: InspectionRun;
@@ -1045,7 +1054,10 @@ function Results({
           list.rows.length > 0 &&
           shownRows.length === 0 &&
           (list.hasMore ? <LoadingBlock /> : <p className="muted">{C.carriedEmpty}</p>)}
-        {usual && <p className="small">{RS.commonReason(usual)}</p>}
+        {!noted && !saysHold(usual) && pageRows.some((r) => saysHold(reviewReason(r))) && (
+          <PassNote />
+        )}
+        {usual && <p className="small">{RS.commonReason(noted ? shortHold(usual) : usual)}</p>}
         {shownRows.length > 0 && (
           <div className="table-scroll">
             <table className="data-table run-table">

@@ -23,13 +23,15 @@ import {
   canFoldPreview,
   canReset,
   countOutcomes,
+  countsCalledGood,
   histogramLanes,
   judgedNormal,
   laneZones,
   measuredPreview,
+  modelCounts,
+  modelOutcome,
   nearestThreshold,
   outcomeCells,
-  photoOutcome,
   pointAt,
   saveBlock,
   selectableThresholds,
@@ -128,9 +130,10 @@ export function ThresholdPreviewCard({
   if (charts.isPending && charts.fetchStatus === 'idle') return null; // 서버가 제공하지 않는다
   if (charts.isPending || (charts.isFetching && !charts.isFetchedAfterMount))
     return (
-      <Card pad className="threshold-preview" aria-busy="true">
-        <p className="muted">{M.loading}</p>
-      </Card>
+      // 다 읽은 뒤의 접힌 상자와 같은 높이여서 아래가 움직이지 않는다
+      <p className="tp-waiting muted" aria-busy="true">
+        {M.loading}
+      </p>
     );
   if (charts.isError)
     return (
@@ -191,7 +194,7 @@ export function ThresholdPreviewCard({
     />
   );
   return data.preview.previousRegion ? (
-    <details className="adv detail-metrics" data-testid="previous-region-preview">
+    <details className="adv" data-testid="previous-region-preview">
       <summary>{M.previousTitle}</summary>
       {preview}
     </details>
@@ -265,11 +268,15 @@ function PreviewBody({
   const busy = save.isPending || project.status === 'training';
   const point = pointAt(p, t);
   const now = pointAt(p, p.currentThreshold);
-  const opened_ = point?.opened ?? countOutcomes(p, t, false);
+  // 놓친 불량은 서버가 센 수만 쓴다. 서버가 세지 않았으면 모르는 것이지 0장이 아니다.
+  const opened_ = modelCounts(p, t);
+  const called = countsCalledGood(p, t);
   const held_ = point?.held ?? countOutcomes(p, t, true);
   const heldBase = now?.held ?? countOutcomes(p, p.currentThreshold, true);
-  const base = now?.opened ?? countOutcomes(p, p.currentThreshold, false);
+  const base = modelCounts(p, p.currentThreshold);
   const cells = useMemo(() => outcomeCells(p, t, false), [p, t]);
+  // 사진 묶음이 서버가 센 수와 다르면 그 사진을 놓친 불량이라고 보이지 않는다. 수는 서버의 것 그대로다.
+  const missedPhotos = cells.defect.pass.length === opened_.missed ? cells.defect.pass : [];
   // 운영 구간: 점수가 한쪽 끝에 몰리면 기준값들이 들어가는 좁은 구간을 확대한다 (기본). 전체 범위로 바꿀 수 있다.
   const focus = useMemo(
     () =>
@@ -288,11 +295,12 @@ function PreviewBody({
   const overview = useMemo(() => {
     const bins = Array.from({ length: BIN_COUNT }, () => 0);
     const missed = Array.from({ length: BIN_COUNT }, () => 0);
+    const judge = modelOutcome(p, t);
     for (const row of p.photos) {
       const i = binOf(row.score);
       if (i === null || i < 0) continue;
       bins[i]! += 1;
-      if (row.defective && photoOutcome(p, row, t, false) === 'pass') missed[i]! += 1;
+      if (row.defective && judge(row) === 'pass') missed[i]! += 1;
     }
     return { bins, missed };
   }, [p, t]);
@@ -366,7 +374,7 @@ function PreviewBody({
           truthLabel(row),
           p.task === 'classification' && row.predicted ? M.caption.predicted(row.predicted) : null,
           M.caption.score(p.task, row.score),
-          M.caption.outcome(photoOutcome(p, row, t, false)),
+          M.caption.outcome(modelOutcome(p, t)(row), called),
         ]
           .filter(Boolean)
           .join(' · ');
@@ -394,8 +402,13 @@ function PreviewBody({
         ? M.noDefectPhotos
         : shown.limited
           ? M.limit
-          : M.tileOf(opened_.missed, opened_.defects, '검증 불량', atLeast),
-      photos: cells.defect.pass,
+          : M.tileOf(
+              opened_.missed ?? 0,
+              opened_.defects,
+              '검증 불량',
+              atLeast || opened_.missed === null,
+            ),
+      photos: missedPhotos,
       worseWhenUp: true,
     },
     {
@@ -554,16 +567,16 @@ function PreviewBody({
       </div>
 
       <div className="tp-effects stack">
-        {opened_.missed > 0 ? (
+        {opened_.missed ? (
           <section
             className="tp-cost"
             role="alert"
-            aria-label={M.missedCostTitle(opened_.missed, atLeast)}
+            aria-label={M.missedCostTitle(opened_.missed, atLeast, called)}
           >
-            <h3>{M.missedCostTitle(opened_.missed, atLeast)}</h3>
-            <p>{M.missedCost(opened_.missed, opened_.defects, atLeast, automaticPass)}</p>
+            <h3>{M.missedCostTitle(opened_.missed, atLeast, called)}</h3>
+            <p>{M.missedCost(opened_.missed, opened_.defects, atLeast, automaticPass, called)}</p>
             <ul className="tp-cost-photos" aria-label={M.missedListTitle}>
-              {cells.defect.pass.map((row, i) => {
+              {missedPhotos.map((row, i) => {
                 const ref = row.photoId ? charts.photos[row.photoId] : undefined;
                 return (
                   <li key={row.photoId ?? `row-${i}`}>
@@ -573,7 +586,7 @@ function PreviewBody({
                       onClick={() =>
                         show(
                           M.missedListTitle,
-                          cells.defect.pass.slice(i).concat(cells.defect.pass.slice(0, i)),
+                          missedPhotos.slice(i).concat(missedPhotos.slice(0, i)),
                         )
                       }
                     >
@@ -589,6 +602,7 @@ function PreviewBody({
         ) : opened_.defects === 0 ? (
           <p className="small muted">{M.noDefects}</p>
         ) : (
+          opened_.missed === 0 &&
           !p.previousRegion &&
           !shown.limited &&
           !testMissed && (
@@ -751,15 +765,16 @@ function PreviewBody({
                 <tr key={truth}>
                   <th scope="row">{M.matrix[truth]}</th>
                   {outcomes.map((o) => {
-                    const photos = cells[truth][o];
-                    const tag =
-                      truth === 'defect' && o === 'pass'
-                        ? M.matrix.missedTag
-                        : truth === 'good' && o === 'fail'
-                          ? M.matrix.rejectedTag
-                          : null;
+                    const missedCell = truth === 'defect' && o === 'pass';
+                    const photos = missedCell ? missedPhotos : cells[truth][o];
+                    const count = missedCell ? opened_.missed : photos.length;
+                    const tag = missedCell
+                      ? M.matrix.missedTag
+                      : truth === 'good' && o === 'fail'
+                        ? M.matrix.rejectedTag
+                        : null;
                     const cls =
-                      truth === 'defect' && o === 'pass' && photos.length
+                      missedCell && count
                         ? 'is-missed'
                         : truth === 'good' && o === 'fail' && photos.length
                           ? 'is-rejected'
@@ -780,13 +795,13 @@ function PreviewBody({
                             {tag && <small className="tp-tag">{tag}</small>}
                           </button>
                         ) : (
-                          <span>0</span>
+                          <span>{count ?? M.unmeasured}</span>
                         )}
                       </td>
                     );
                   })}
                   <td>
-                    <span>{outcomes.reduce((n, o) => n + cells[truth][o].length, 0)}</span>
+                    <span>{opened_[truth === 'good' ? 'good' : 'defects']}</span>
                   </td>
                 </tr>
               ))}

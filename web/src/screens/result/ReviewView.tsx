@@ -20,7 +20,7 @@ import { Link } from 'react-router-dom';
 import { ApplyBar, ModelRecords } from './ApplyBar';
 import { Fold } from '../../components/Fold';
 import { result2 as R2 } from '../../messages.result2';
-import { ReviewFigure } from './RoutingForecast';
+import { ReviewEstimate } from './RoutingForecast';
 import { isLegacyModel, TrainingHistoryNote, useTrainingHistory } from './ModelRecord';
 import { useResultModel, useNamedModel } from './useResultModel';
 import { record } from '../../messages.record';
@@ -199,6 +199,8 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         errorsLink={canShowErrors ? '#wrong-good' : undefined}
         boxLimit={R.dense?.next === 'boxLimit'}
         trialOnly={serverTrialOnly(R.dense)}
+        passCard={!pinned && !sorting && !!evidence}
+        outdated={!!R.evaluationRequired && !R.currentEvaluation}
         pretraining={R.dense?.pretrained}
         pretrained={
           pretrainedForbids(R.dense ?? null) && inspectionBlock(R.dense ?? null) !== 'recall'
@@ -209,6 +211,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
             projectId={project.id}
             missed={missedNow}
             reading={R.dense ?? null}
+            outdated={!!R.evaluationRequired}
           />
         }
       />
@@ -473,11 +476,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
               {!R.confusion && R.metricsNote && <p className="small muted">{R.metricsNote}</p>}
             </div>
           )}
-          {!sorting && (
-            <div className="review-figure" data-figure="review" data-trial={!project.activeModelId}>
-              <ReviewFigure query={forecast} trial={!project.activeModelId} />
-            </div>
-          )}
+          {!sorting && <ReviewEstimate project={project} />}
         </div>
       </Fold>
       <PhotoSet opened={cellPhotos} marksOf={marksOf} onClose={() => setCellPhotos(null)} />

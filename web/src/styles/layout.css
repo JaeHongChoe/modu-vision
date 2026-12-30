@@ -115,6 +115,10 @@ main:has(> .data-screen, > .reading-data, > .lq-review, > .screen.rg, .inspectio
   background: var(--accent);
   border-color: var(--accent);
 }
+/* 읽지 못한 단계: 마쳤는지 모르므로 동그라미를 비우지 않고 뺀다. 자리는 남겨 읽은 뒤에 막대가 움직이지 않는다. */
+.journey li.unread .dot {
+  visibility: hidden;
+}
 .journey li.cur button {
   color: var(--accent);
   background: var(--accent-soft);

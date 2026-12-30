@@ -254,15 +254,26 @@ export function loadDraft(
     if (!raw) return emptyDraft();
     const v = JSON.parse(raw) as Partial<StoredDraft>;
     delete v.unsent;
+    delete v.base;
     return { ...emptyDraft(), ...v, regions: Array.isArray(v.regions) ? v.regions : [] };
   } catch {
     return emptyDraft();
   }
 }
 
-/** 서버가 받았다고 답하지 않은 사본. revision은 그 변경을 시작한 서버 초안이며, 서버에 초안이 없었으면 null이다. */
+/**
+ * 서버가 받았다고 답하지 않은 변경. revision은 그 변경을 시작한 서버 초안이다. 서버에 초안이 없었으면 null이고,
+ * 서버를 읽지 못해 모르면 없다. sent는 보냈지만 답을 받지 못한 내용이다. 서버의 초안이 그중 하나이면 본인이 저장한 것이다.
+ */
+export interface Unsent {
+  revision?: string | null;
+  sent?: string[];
+}
+
+/** base는 서버와 같은 사본이 어느 서버 초안인지 적는다. */
 interface StoredDraft extends ReadingDraft {
-  unsent?: { revision: string | null };
+  unsent?: Unsent;
+  base?: string | null;
 }
 
 /** 이 브라우저에 남은 사본이 서버에 저장되지 못한 것이면 그 사본과 시작한 서버 초안 */
@@ -270,32 +281,48 @@ export function loadUnsent(
   projectId: string,
   storage: Pick<Storage, 'getItem'> | null,
   owner?: string,
-): { draft: ReadingDraft; revision: string | null } | null {
+): ({ draft: ReadingDraft } & Unsent) | null {
   try {
     const raw = storage?.getItem(storageKey(projectId, owner));
     const unsent = raw ? (JSON.parse(raw) as Partial<StoredDraft>).unsent : undefined;
-    return unsent
-      ? { draft: loadDraft(projectId, storage, owner), revision: unsent.revision ?? null }
-      : null;
+    return unsent ? { draft: loadDraft(projectId, storage, owner), ...unsent } : null;
   } catch {
     return null;
   }
 }
 
+/** 서버와 같았던 사본의 서버 초안. 이전 버전의 사본에는 없다. */
+export function loadBase(
+  projectId: string,
+  storage: Pick<Storage, 'getItem'> | null,
+  owner?: string,
+): string | null | undefined {
+  try {
+    const raw = storage?.getItem(storageKey(projectId, owner));
+    return raw ? (JSON.parse(raw) as Partial<StoredDraft>).base : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 이 브라우저에 남겼으면 true. 저장 공간이 없거나 막혀 있으면 false이며, 이전 사본이 그대로 남는다. */
 export function saveDraft(
   projectId: string,
   draft: ReadingDraft,
   storage: Pick<Storage, 'setItem'> | null,
   owner?: string,
-  unsent?: StoredDraft['unsent'],
-): void {
+  unsent?: Unsent,
+  base?: string | null,
+): boolean {
+  if (!storage) return false;
   try {
-    storage?.setItem(
+    storage.setItem(
       storageKey(projectId, owner),
-      JSON.stringify(unsent ? { ...draft, unsent } : draft),
+      JSON.stringify(unsent ? { ...draft, unsent } : { ...draft, base }),
     );
+    return true;
   } catch {
-    /* 저장할 수 없어도 화면은 그대로 쓴다 */
+    return false;
   }
 }
 

@@ -44,7 +44,7 @@ const SCREENS: [name: string, open: (page: Page, project: string, run: string) =
 /** 화면이 자리를 잡을 때까지: 높이가 두 번 이어서 같고 읽는 중 표시가 없다 */
 async function settled(page: Page) {
   await expect(page.locator('h1, [role="heading"]').first()).toBeVisible();
-  await page.waitForLoadState('networkidle').catch(() => undefined);
+  await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => undefined);
   let before = -1;
   await expect
     .poll(async () => {
@@ -66,13 +66,19 @@ test('화면마다 글꼴, 잘린 글, 창 밖의 단추를 잰다', async ({ pa
   const screens: Record<string, Measure & { confirm?: object }> = {};
   await page.goto('/');
   await expect(page.getByRole('heading', { name: '로그인' })).toBeVisible();
-  await fitWindow(page, wide, Math.floor(height / scale) - TASKBAR - TOOLBARS);
-  screens['로그인'] = await measure(page);
+  await test.step(
+    '창 크기 맞추기',
+    () => fitWindow(page, wide, Math.floor(height / scale) - TASKBAR - TOOLBARS),
+    { timeout: 30_000 },
+  );
+  const measureScreen = (name: string) =>
+    test.step(`${name} 화면 측정`, () => measure(page), { timeout: 30_000 });
+  screens['로그인'] = await measureScreen('로그인');
   await signInAsAdmin(page);
   for (const [name, open] of SCREENS) {
     await open(page, project, run);
     await settled(page);
-    screens[name] = await measure(page);
+    screens[name] = await measureScreen(name);
     if (name === '한 장씩 확인') screens[name]!.confirm = await confirmControls(page);
   }
   writeFileSync(

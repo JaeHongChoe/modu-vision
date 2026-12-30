@@ -224,6 +224,7 @@ function Shell() {
               photoCount={header?.photoCount}
               trained={header?.trained ?? false}
               hasProject={projectId !== undefined}
+              unread={!header}
               noOperate={noOperate}
               noTrain={noTrain}
               onNavigate={go}
@@ -338,6 +339,7 @@ function Shell() {
           <AssistantDock
             open={dock.open}
             onClose={() => dock.setOpen(false)}
+            onStepAside={dock.stepAside}
             onAttention={onAttention}
             isAdmin={isAdmin}
           />

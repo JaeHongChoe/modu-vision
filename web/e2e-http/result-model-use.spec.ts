@@ -1,6 +1,23 @@
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
+import type { ModelUse } from '../src/api/generated';
 import { fixture } from './site-helpers';
+
+/** 채운 단추의 말: 서버가 판단과 함께 고른 걸음을 따른다. 이름표의 사진이 적으면 그 이름표의 사진 추가가 먼저다. */
+const filled = ({ step, shortLabel, short }: ModelUse) =>
+  step === 'photos'
+    ? shortLabel
+      ? `‘${shortLabel}’ 사진 추가`
+      : short?.length === 1
+        ? { defect: '불량 사진 추가', good: '양품 사진 추가' }[short[0]!]
+        : '사진 추가'
+    : step === 'advanced'
+      ? '고급 학습으로 다시 학습'
+      : step === 'settings'
+        ? '학습 설정 열기'
+        : step === 'misses'
+          ? '사진 추가 후 다시 학습'
+          : '폴더 검사 시작';
 
 for (const [width, height] of [
   [1366, 768],
@@ -94,7 +111,7 @@ for (const [width, height] of [
         await expect(strip).toContainText('사진이 적어 판단할 수 없습니다.');
         await expect(page.locator('[data-figure="review"]')).toContainText('95% 범위');
         await expect(page.locator('[data-figure="review"]')).not.toContainText('약 500장');
-        await expect(page.getByTestId('pass-progress-line')).not.toContainText('약 500장');
+        await expect(page.locator('#pass-evidence')).not.toContainText('약 500장');
       }
       if (code === 'not_usable')
         await expect(page.locator('[data-figure="review"]')).toContainText(
@@ -103,7 +120,12 @@ for (const [width, height] of [
       if (code === 'not_usable') {
         await expect(page.getByText(/사진을 모두 잘못 분류했습니다/)).toHaveCount(1);
         await expect(page.getByRole('button', { name: '이름표 바꾸기' })).toHaveCount(0);
-        await expect(page.locator('.usebar')).toContainText('고급 학습으로 다시 학습');
+        // 다음 할 일은 서버의 문장과 채운 단추가 같은 말을 한다
+        await expect(page.locator('.usebar')).toContainText(use.action);
+        await expect(page.locator('.usebar button.primary')).toHaveText(filled(use));
+        await expect(
+          page.locator('.usebar').getByRole('button', { name: '폴더 검사 시작' }),
+        ).toHaveCount(0);
       }
       if (code === 'too_few')
         await expect(page.getByRole('button', { name: '이름표 바꾸기' })).toHaveCount(1);
@@ -118,13 +140,7 @@ for (const [width, height] of [
       await expect(badge).toHaveText(code === 'not_usable' ? '운영 중 · 교체 필요' : '운영 중');
       await expect(strip).not.toContainText('지정하려면 사유');
       const primary = bar.locator('button.primary:visible');
-      await expect(primary).toHaveText(
-        code === 'not_usable'
-          ? '고급 학습으로 다시 학습'
-          : code === 'misses'
-            ? '사진 추가 후 다시 학습'
-            : '폴더 검사 시작',
-      );
+      await expect(primary).toHaveText(filled(use));
       if (code === 'misses')
         await expect(bar.getByRole('button', { name: '폴더 검사 시작' })).toBeVisible();
       await bar.scrollIntoViewIfNeeded();
@@ -142,8 +158,31 @@ for (const [width, height] of [
         await route.fulfill({ response, json: data });
       });
       await page.reload();
-      await expect(line).toContainText(use.sentence);
-      await expect(strip).toHaveCount(0);
+      // 첫 카드는 결론을 크게, 까닭을 그 아래에 적는다. 보는 사람에게도 같다
+      await expect(line).toBeVisible();
+      const copy = page.locator('.use-copy');
+      await expect(copy.locator('[data-figure="miss"]')).toHaveText(
+        code === 'too_few'
+          ? '사진이 적어 판단할 수 없습니다.'
+          : use.missed
+            ? new RegExp(`^불량 ${use.defects}장 중 ${use.missed}장을 `)
+            : code === 'not_usable'
+              ? '이 모델로 검사하지 마십시오.'
+              : new RegExp(`^불량 ${use.defects}장 중 .+ 사진이 없습니다`),
+      );
+      // 큰 글자가 다시 쓰는 문장(놓친 수, 판단 불가)을 뺀 서버의 문장은 모두 그대로 있다
+      for (const said of use.sentence.split(/(?<=\.) /))
+        if (
+          !/^판단할 수 없습니다|\d+장을 (놓쳤|양품으로 보았)|불량이 없습니다|본 사진이 없습니다\.$/.test(
+            said,
+          )
+        )
+          await expect(copy).toContainText(said);
+      const seen = await strip.locator('[data-row="defect"] td').allInnerTexts();
+      expect(Number.parseInt(seen[0]!, 10)).toBe(use.missed);
+      expect(seen.map((t) => Number.parseInt(t, 10)).reduce((a, b) => a + b)).toBe(use.defects);
+      await expect(strip.getByTestId('miss-bound')).toContainText(`최대 ${use.missUpper95}%`);
+      await expect(page.getByRole('button', { name: '운영 모델로 지정…' })).toHaveCount(0);
       await capture('viewer');
       // 화면이 프로젝트를 다시 읽는 중에 시험이 끝나면 진행 중이던 요청이 실패로 남는다.
       await page.unrouteAll({ behavior: 'ignoreErrors' });

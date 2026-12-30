@@ -1027,6 +1027,8 @@ def create_snapshot(project_id: str, request: Request, body: DataSnapshotBody):
             row = require_snapshot(db, sid)
             one_press.check((row[1], row[2]), (name, note))
             return dict(snapshot_view(row, request, compare(db, sid)), idempotentReplay=True)
+        if key:
+            one_press.refuse_used(photo_pages.metadata(db)[0], sid)
         if db.execute("SELECT count(*) FROM snapshots").fetchone()[0] >= MAX_SNAPSHOTS:
             raise ApiV2Error(409, "too_many_snapshots",
                              f"저장한 시점은 프로젝트마다 {MAX_SNAPSHOTS}개까지 둘 수 있습니다. 쓰지 않는 시점을 지우십시오.")
@@ -1063,6 +1065,10 @@ def delete_snapshot(project_id: str, snapshot_id: str, request: Request):
         require_snapshot(db, snapshot_id)
         db.execute("DELETE FROM snapshot_photos WHERE sid=?", (snapshot_id,))
         db.execute("DELETE FROM snapshots WHERE id=?", (snapshot_id,))
+        from . import one_press
+        meta, _ = photo_pages.metadata(db)
+        one_press.use_up(meta, snapshot_id, "시점")
+        db.execute("UPDATE meta SET body=? WHERE id=1", (json.dumps(meta),))
     return Response(status_code=204)
 
 

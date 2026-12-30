@@ -65,6 +65,7 @@ import { JudgmentNotice, JudgmentPhoto } from './JudgmentPhoto';
 import { PredictionRegions } from './PredictionRegions';
 import { ApplyBar, ModelRecords } from './ApplyBar';
 import { DecisionStrip } from './DecisionStrip';
+import { ReviewEstimate } from './RoutingForecast';
 import { decisionVerdict } from '../../domain/resultDecision';
 import { inspectionBlock, pretrainedForbids, serverTrialOnly } from '../../domain/nextStep';
 import { evidenceState } from '../../domain/passEvidence';
@@ -150,6 +151,7 @@ export function SegmentationReview({
         })}
         holdReason={pass?.reason}
         basis={basis}
+        passCard={!pinned}
         trialOnly={serverTrialOnly(reading)}
         pretraining={reading?.pretrained}
         pretrained={pretrainedForbids(reading) && inspectionBlock(reading) !== 'recall'}
@@ -186,6 +188,7 @@ export function SegmentationReview({
           showLegacyBound={!evidence}
           holdReason={pass?.reason}
         />
+        <ReviewEstimate project={project} />
         <div className="s4-grid">
           <div className="stack">
             <ClassTable facts={facts} />

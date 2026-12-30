@@ -121,10 +121,19 @@ export const evalCharts = {
    * partial: 읽을 수 없거나 판정하지 못한 사진이 있어 장수가 최솟값이다. 이때 비율은 말하지 않는다.
    * offered: 자동 합격을 제공하는 버전인가
    */
-  missedCost: (missed: number, defects: number, partial = false, offered = false) =>
-    `검증 불량 ${num(defects)}장 중 ${partial ? `최소 ${num(missed)}장` : `${num(missed)}장(${shareText(missed, defects)})`}입니다. ${offered ? '자동 합격으로 처리한 합격 후보는 사람이 확인하지 않습니다.' : '합격 후보는 사람이 확인합니다.'} 현장에서는 놓치는 비율이 달라질 수 있습니다.`,
-  missedCostTitle: (n: number, partial = false) =>
-    `이 기준에서 불량 ${partial ? '최소 ' : ''}${num(n)}장이 합격 후보가 됩니다.`,
+  missedCost: (
+    missed: number,
+    defects: number,
+    partial = false,
+    offered = false,
+    /** 합격 기준이 없는 모델: 양품으로 본 사진은 합격 후보가 아니며 모두 사람이 확인한다 */
+    called = false,
+  ) =>
+    `검증 불량 ${num(defects)}장 중 ${partial ? `최소 ${num(missed)}장` : `${num(missed)}장(${shareText(missed, defects)})`}입니다. ${called ? '모델이 양품으로 본 사진은 모두 사람이 확인합니다.' : offered ? '자동 합격으로 처리한 합격 후보는 사람이 확인하지 않습니다.' : '합격 후보는 사람이 확인합니다.'} 현장에서는 놓치는 비율이 달라질 수 있습니다.`,
+  missedCostTitle: (n: number, partial = false, called = false) =>
+    called
+      ? `모델이 불량 ${num(n)}장을 양품으로 보았습니다.`
+      : `이 기준에서 불량 ${partial ? '최소 ' : ''}${num(n)}장이 합격 후보가 됩니다.`,
   missedListTitle: '합격 후보가 되는 불량 사진',
   noMissed: '이 기준에서는 검증 불량을 모두 재검이나 불합격으로 보냅니다.',
   noMissedPartial:
@@ -246,7 +255,8 @@ export const evalCharts = {
           ? '박스 없음'
           : '확신도 없음'
         : `${task === 'detection' ? '최고 박스 확신도' : '확신도'} ${scorePercentText(v)}`,
-    outcome: (o: Outcome) => `이 기준에서 ${evalCharts.zones[o]}`,
+    outcome: (o: Outcome, called = false) =>
+      called && o === 'pass' ? '모델이 양품으로 봄' : `이 기준에서 ${evalCharts.zones[o]}`,
     unavailable: '이 사진은 학습 후 지워졌거나 열 수 없습니다.',
   },
 

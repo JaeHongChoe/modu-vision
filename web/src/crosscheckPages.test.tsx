@@ -269,10 +269,10 @@ describe('사진 · 문자 읽기', () => {
     expect(saved.before).toBe(2);
     expect(full.before).toBe(1);
   });
-  it.fails('서버 조회가 실패해 브라우저에 저장한 둘째 영역이 다시 열어도 남는다', () => {
+  it('서버 조회가 실패해 브라우저에 저장한 둘째 영역이 다시 열어도 남는다', () => {
     expect(saved.after).toContain('second');
   });
-  it.fails('브라우저도 쓰기를 거부하면 저장됐다는 시각을 붙이지 않는다', () => {
+  it('브라우저도 쓰기를 거부하면 저장됐다는 시각을 붙이지 않는다', () => {
     expect(full.sync.state === 'local' && !!full.sync.at).toBe(false);
   });
 });
@@ -382,6 +382,7 @@ describe('검사와 운영', () => {
   let failed: string;
   let daily: string;
   let missingCount: string;
+  let uploads: string;
   beforeAll(async () => {
     const client = cache();
     const key = ['operations-status', 'p'];
@@ -422,6 +423,8 @@ describe('검사와 운영', () => {
     expect(page(client, body)).toContain('판정하지 못한 사진 3장');
     client.setQueryData(['driftWatch', 'p'], byInput);
     missingCount = page(client, body);
+    client.setQueryData(['driftWatch', 'p'], { ...byInput, input: 'run', unscored: 0 });
+    uploads = page(client, body);
   });
   it('실시간 입력이 끊겼는지 조회하지 못하면 받는 중이라고 하지 않는다', () => {
     expect(failed).not.toContain('받는 중');
@@ -429,6 +432,12 @@ describe('검사와 운영', () => {
   });
   it('최근 사진 비교가 정상이더라도 7일 변화 감지 조회 실패는 따로 알린다', () => {
     expect(daily).toMatch(/조회할 수 없|확인하지 못|읽지 못|불러오지 못|다시 시도|확인할 수 없/);
+  });
+
+  it('입력이 올린 사진 하나이고 빠진 사진이 없으면 그 말을 덧붙이지 않는다', () => {
+    expect(uploads).toContain('최근 사진 200장');
+    expect(uploads).not.toContain('비교한 결과입니다');
+    expect(uploads).not.toContain('판정하지 못한 사진');
   });
 
   it('입력별로 판정하지 못한 장수를 받지 않았으면 0장으로 쓰지 않는다', () => {

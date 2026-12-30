@@ -172,6 +172,9 @@ def submit(request, project, speed, advanced):
                 if prior[0] != plan:
                     raise ApiV2Error(409,"idempotency_conflict","같은 요청 키에 다른 학습 설정이 있습니다.")
                 entry = store.job_entry(project,prior[1])
+                if entry.get("deletedAt"):
+                    from .one_press import deleted
+                    raise deleted("모델")
                 return routes._job_view(request,project,prior[1],entry)
         routes._finalize_imports(request,project)
         routes._refuse_while_busy(request, project, "새로 학습")
