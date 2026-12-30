@@ -5,7 +5,31 @@ import unicodedata
 import pytest
 
 from backend.api.v2 import classification_gate, designation, label_names, routes, store, verdict
-from backend.tests.test_crosscheck_joins_second_2026_12_29 import GOOD, MODEL, _predict, _three_classes, site  # noqa: F401
+from backend.engine.getitune_runtime import Classifier
+from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import GOOD, MODEL, site  # noqa: F401
+
+
+# Own copies of two small helpers: this file imports from no other cross-check.
+def _three_classes(place):
+    from backend.api.v2 import model_manifests
+
+    place.train(engine="frozen_classifier", recipe="frozen_resnet18", pretrained=True, targetReviewShare=.1,
+                passGate=dict(cutoff=.91, normalClass=GOOD, trainingDefectGroups=44, allowedTrainingMisses=0,
+                              trainingMissTarget=.05, cutoffMethod="above_every_training_defect"))
+    # The training route copies the input orientation into the job as well as the manifest.
+    with store.edit_job(place.project, MODEL) as entry:
+        manifest = model_manifests.read(place.project, entry["manifestDigest"])
+        assert manifest[model_manifests.PIXELS] == model_manifests.UPRIGHT
+        entry[model_manifests.PIXELS] = manifest[model_manifests.PIXELS]
+
+
+def _predict(place, monkeypatch, picture):
+    monkeypatch.setattr(Classifier, "predict", lambda *_: (GOOD, 1.))
+    reply = place.api.post(f"{place.base}/models/{MODEL}/predict", files=dict(file=("part.png", picture, "image/png")))
+    answer = reply.raise_for_status().json()
+    if answer["verdict"] == "OK":
+        assert designation.operating_criterion(place.project, place.state(), MODEL)["rule"] == "stored_evaluation"
+    return answer["verdict"]
 
 
 def nfd(name):
