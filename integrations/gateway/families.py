@@ -1,7 +1,7 @@
 """Open a gateway link to a MELSEC, XGT or Logix PLC, and run loopback simulators of them.
 
 In all three families the PLC is the TCP server and the gateway connects to it. The PLC
-owns two command words (part number, heartbeat); the gateway owns thirteen status words
+owns nine command words (line_platform.COMMAND_WORDS); the gateway owns eighteen status words
 at a separate address and never writes the command words. Implicit EtherNet/IP I/O is
 in enip_io.py; this module covers explicit messaging only.
 """
@@ -13,14 +13,33 @@ from contextlib import asynccontextmanager
 import enip
 import melsec
 import xgt
+from line_platform import COMMAND_WORDS, STATUS_WORDS
 
 MODES = ("melsec-3e", "melsec-3e-ascii", "xgt-fenet", "ethernet-ip")
 DEFAULTS = {
-    "melsec-3e": {"port": 5000, "command": "D100", "status": "D102"},
-    "melsec-3e-ascii": {"port": 5000, "command": "D100", "status": "D102"},
-    "xgt-fenet": {"port": 2004, "command": "%DB200", "status": "%DB204"},
+    "melsec-3e": {"port": 5000, "command": "D100", "status": "D109"},
+    "melsec-3e-ascii": {"port": 5000, "command": "D100", "status": "D109"},
+    "xgt-fenet": {"port": 2004, "command": "%DB200", "status": "%DB218"},
     "ethernet-ip": {"port": 44818, "command": "ModuCommand", "status": "ModuStatus", "route": "1,0"},
 }
+
+
+def shared_words(mode, command=None, status=None):
+    """The command and the status area share a word: the gateway would write over the PLC's command."""
+    first, second = command or DEFAULTS[mode]["command"], status or DEFAULTS[mode]["status"]
+    if mode == "ethernet-ip":
+        return first.lower() == second.lower()
+
+    def area(address, words):
+        if mode == "xgt-fenet":
+            device, _, start = xgt.parse_address(address)
+            return device, start, start + 2 * words
+        device, start = melsec.parse_device(address)
+        # R shows a window of the same file registers as ZR. A bit device holds 16 points per word.
+        return "R" if device == "ZR" else device, start, start + words * (16 if melsec.DEVICES[device][3] else 1)
+
+    (device, start, end), (other, begin, stop) = area(first, COMMAND_WORDS), area(second, STATUS_WORDS)
+    return device == other and start < stop and begin < end
 
 
 @asynccontextmanager
@@ -115,14 +134,14 @@ class FamilyServer:
         else:
             self.plc.set_words(name, number, values)
 
-    def command(self, seq, beat):
-        self._set(self._area(self.command_address, 2), [seq, beat])
+    def command(self, *words):
+        self._set(self._area(self.command_address, len(words)), list(words))
 
     def commands(self):
-        return list(self._get(self._area(self.command_address, 2)))
+        return list(self._get(self._area(self.command_address, COMMAND_WORDS)))
 
     def status(self):
-        return list(self._get(self._area(self.status_address, 13)))
+        return list(self._get(self._area(self.status_address, STATUS_WORDS)))
 
     def _size(self, pending):
         if self.mode.startswith("melsec"):
