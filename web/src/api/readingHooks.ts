@@ -1,7 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useSyncExternalStore } from 'react';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
-import type { ReaderRequest } from './reading';
+import type { ReaderRequest, Transcript } from './reading';
 import { keys } from './hooks';
 
 const rk = {
@@ -107,23 +108,69 @@ export function useTranscript(projectId: string, modelId: string, photoId: strin
   });
 }
 
-export function useTranscriptActions(projectId: string, modelId: string, photoId: string) {
+type Edit = { texts: string[]; revision: number };
+
+export function afterTranscriptSave(edit: Edit | null, sent: Edit, revision: number) {
+  if (!edit || edit.revision !== sent.revision) return edit;
+  return edit.texts.every((v, i) => v === sent.texts[i]) ? null : { ...edit, revision };
+}
+
+export function useTranscriptActions(
+  projectId: string,
+  modelId: string,
+  photoId: string,
+  owner?: string,
+) {
   const site = useSiteApi();
   const qc = useQueryClient();
-  const set = (t: unknown) => qc.setQueryData(rk.transcript(projectId, modelId, photoId), t);
-  const stale = () =>
-    void qc.invalidateQueries({ queryKey: rk.transcript(projectId, modelId, photoId) });
+  const key = rk.transcript(projectId, modelId, photoId);
+  // 프로젝트 안에서 화면을 떠나도 로그인 세션의 조회 저장소에 남긴다.
+  const mutationKey = ['transcriptEdit', owner, projectId, modelId, photoId];
+  const busy = useIsMutating({ mutationKey }) > 0;
+  useQuery<Edit | null>({
+    subscribed: false,
+    queryKey: mutationKey,
+    enabled: false,
+    initialData: null,
+    gcTime: Infinity,
+  });
+  // 일반 조회 알림은 다음 작업까지 묶인다. 입력 칸은 키를 누른 그 순간의 값을 읽어야 한다.
+  const subscribe = useCallback((notify: () => void) => qc.getQueryCache().subscribe(notify), [qc]);
+  const currentEdit = () => qc.getQueryData<Edit | null>(mutationKey) ?? null;
+  const edit = useSyncExternalStore(subscribe, currentEdit, currentEdit);
+  const setEdit = (next: Edit | null) => qc.setQueryData(mutationKey, next);
+  const set = (t: Transcript) => {
+    void qc.cancelQueries({ queryKey: key });
+    qc.setQueryData<Transcript>(key, (old) => (old && old.revision > t.revision ? old : t));
+  };
+  const stale = () => qc.invalidateQueries({ queryKey: key });
   return {
+    edit,
+    setEdit,
+    busy,
     save: useMutation({
-      mutationFn: (v: { texts: string[]; revision: number }) =>
+      mutationKey,
+      mutationFn: (v: Edit) =>
         site.saveTranscript(projectId, modelId, photoId, v.texts, v.revision),
-      onSuccess: set,
+      onSuccess: (t, sent) => {
+        set(t);
+        qc.setQueryData<Edit | null>(
+          mutationKey,
+          (current) => current && afterTranscriptSave(current, sent, t.revision),
+        );
+      },
       onError: stale,
     }),
     accept: useMutation({
+      mutationKey,
       mutationFn: (revision: number) =>
         site.acceptTranscript(projectId, modelId, photoId, revision),
-      onSuccess: set,
+      onSuccess: (t, revision) => {
+        set(t);
+        qc.setQueryData<Edit | null>(mutationKey, (current) =>
+          current?.revision === revision ? { ...current, revision: t.revision } : current,
+        );
+      },
       onError: stale,
     }),
   };

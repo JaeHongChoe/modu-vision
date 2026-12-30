@@ -1,3 +1,4 @@
+import { editorKeysBlocked } from '../../domain/reviewKeys';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
@@ -22,20 +23,16 @@ import { PageHeading } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { common, data as D } from '../../messages';
 import { reading as M } from '../../messages.reading';
-import { sortReadingOrder, type RegionDraft } from '../../domain/reading';
+import { answersFor, sortReadingOrder, type RegionDraft } from '../../domain/reading';
 import { usePageTitle } from '../../usePageTitle';
 import { UploadPanel } from '../data/UploadPanel';
 import { useUpload } from '../data/useUpload';
+import { DraftSaveLine } from './DraftSaveLine';
 import { RegionCanvas } from './RegionCanvas';
 import { RuleEditor } from './RuleEditor';
 import { useDraft } from './useDraft';
 import { emptyHistory, record, redo, undo, type History } from '../../domain/editHistory';
-import { saveState as S } from '../../messages.editor';
-import { readingDraftSync as RS } from '../../messages.editorFrame';
-import type { DraftSync } from './useDraft';
 import { KeyHelp, regionKeyRows } from '../data/KeyHelp';
-import { clockText } from '../data/useBoxEdits';
-import { isTyping } from '../data/DetectionEditor';
 import { CollapseButton, SideRail, UndoRedo } from '../data/EditorFrame';
 import { useFitHeight } from '../data/useFitHeight';
 import { readingWidths, useEditorPanels } from '../data/useEditorPanels';
@@ -58,7 +55,7 @@ export function ReadingData({ project }: { project: Project }) {
   const engineMissing = catalogue.data
     ? !catalogue.data.models.some((m) => m.engineAvailable)
     : false;
-  const [adopted, setAdopted] = useState<Set<string>>(new Set());
+  const [adoptions, setAdoptions] = useState<Record<number, string>>({});
 
   useEffect(() => {
     if (!marked.current) {
@@ -80,7 +77,7 @@ export function ReadingData({ project }: { project: Project }) {
   const draftLoading = draftSync.sync.state === 'loading';
   useEffect(() => {
     if (!draftLoading && !draft.referencePhotoId && list[0])
-      update({ referencePhotoId: list[0].id });
+      update({ referencePhotoId: list[0].id }, { automatic: true });
   }, [list, draft.referencePhotoId, update, draftLoading]);
 
   const pick = () => {
@@ -93,26 +90,27 @@ export function ReadingData({ project }: { project: Project }) {
 
   const sorted = useMemo(() => sortReadingOrder(draft.regions), [draft.regions]);
   // 영역의 되돌리기 이력 (박스 편집기와 같은 규칙: 최대 50단계, 같은 영역의 연속 이동은 한 단계)
-  const history = useRef<History<RegionDraft[]>>(emptyHistory());
+  const snapshot = answersFor(draft, sorted);
+  const history = useRef<History<typeof snapshot>>(emptyHistory());
   const [, setHistoryTick] = useState(0);
   const setRegions = (regions: RegionDraft[], group?: string) => {
-    history.current = record(history.current, draft.regions, group);
+    history.current = record(history.current, snapshot, group);
     setHistoryTick((n) => n + 1);
-    update({ regions: sortReadingOrder(regions) });
+    update(answersFor(draft, sortReadingOrder(regions)));
   };
   const stepHistory = (dir: 'undo' | 'redo') => {
-    const res = (dir === 'undo' ? undo : redo)(history.current, draft.regions);
+    const res = (dir === 'undo' ? undo : redo)(history.current, snapshot);
     if (!res) return;
     history.current = res.history;
     setHistoryTick((n) => n + 1);
-    update({ regions: res.value });
-    if (selected && !res.value.some((r) => r.id === selected)) setSelected(null);
+    update(res.value);
+    if (selected && !res.value.regions.some((r) => r.id === selected)) setSelected(null);
   };
   const stepRef = useRef(stepHistory);
   stepRef.current = stepHistory;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isTyping(e.target) || e.altKey) return;
+      if (e.defaultPrevented || editorKeysBlocked(e.target) || e.altKey) return;
       if (!(e.ctrlKey || e.metaKey)) return;
       const key = e.key.toLowerCase();
       if (key !== 'z' && key !== 'y') return;
@@ -134,9 +132,16 @@ export function ReadingData({ project }: { project: Project }) {
   // 좁은 화면(도우미 창을 연 1366 등)에서는 오른쪽 칸을 띠로 접어 참조 사진을 넓힌다
   const panels = useEditorPanels(fit, { widths: readingWidths, key: 'mv-reading-panels' });
 
+  const { reset } = proposals;
+  useEffect(() => {
+    reset();
+    setAdoptions({});
+  }, [reference?.id, reset]);
+  const found = reference && proposals.data?.photoId === reference.id ? proposals.data : undefined;
+  const adopted = (i: number) => draft.regions.some((r) => r.id === adoptions[i]);
   const ask = () => {
     if (!reference) return;
-    setAdopted(new Set());
+    setAdoptions({});
     proposals.mutate({
       photoId: reference.id,
       detector: draft.detector,
@@ -205,7 +210,7 @@ export function ReadingData({ project }: { project: Project }) {
               <Button size="sm" disabled={!reference || proposals.isPending} onClick={ask}>
                 {proposals.isPending ? M.data.proposalsLoading : M.data.proposalsAsk}
               </Button>
-              <DraftSaveLine {...draftSync} />
+              <DraftSaveLine draft={draft} {...draftSync} />
             </div>
             {reference ? (
               <div
@@ -219,7 +224,7 @@ export function ReadingData({ project }: { project: Project }) {
                   height={reference.height}
                   regions={draft.regions}
                   selected={selected}
-                  proposals={(proposals.data?.proposals ?? []).map((p, i) => ({
+                  proposals={(found?.proposals ?? []).map((p, i) => ({
                     id: `p${i}`,
                     box: p.box,
                     label: p.text,
@@ -287,7 +292,7 @@ export function ReadingData({ project }: { project: Project }) {
                 )}
               </Card>
 
-              {(proposals.data || proposals.isError) && (
+              {(found || proposals.isError) && (
                 <Card pad className="stack" aria-labelledby="proposals-title">
                   <h2 id="proposals-title" className="h3">
                     {M.data.proposals}
@@ -300,14 +305,12 @@ export function ReadingData({ project }: { project: Project }) {
                         : M.data.loadFailed}
                     </FormError>
                   )}
-                  {proposals.data?.processingError && (
-                    <FormError>{proposals.data.processingError}</FormError>
-                  )}
-                  {proposals.data && proposals.data.proposals.length === 0 && (
+                  {found?.processingError && <FormError>{found.processingError}</FormError>}
+                  {found && found.proposals.length === 0 && (
                     <p className="muted">{M.data.proposalsNone}</p>
                   )}
                   <ul className="stack">
-                    {proposals.data?.proposals.map((p, i) => (
+                    {found?.proposals.map((p, i) => (
                       <li key={i} className="row between">
                         <span>
                           <span className="mono">{p.text || '∅'}</span>{' '}
@@ -315,15 +318,15 @@ export function ReadingData({ project }: { project: Project }) {
                         </span>
                         <Button
                           size="sm"
-                          disabled={adopted.has(`p${i}`)}
+                          disabled={adopted(i)}
                           onClick={() => {
-                            setAdopted((a) => new Set(a).add(`p${i}`));
                             const id = `r${Date.now().toString(36)}${i}`;
+                            setAdoptions((a) => ({ ...a, [i]: id }));
                             setRegions([...draft.regions, { id, box: p.box, rule: {} }]);
                             setSelected(id);
                           }}
                         >
-                          {adopted.has(`p${i}`) ? M.data.proposalAdopted : M.data.proposalAdopt}
+                          {adopted(i) ? M.data.proposalAdopted : M.data.proposalAdopt}
                         </Button>
                       </li>
                     ))}
@@ -385,34 +388,5 @@ export function ReadingData({ project }: { project: Project }) {
         </Button>
       </div>
     </section>
-  );
-}
-
-/** 영역 초안의 저장 상태: 서버에 저장됨(다른 PC에서도 보임), 저장 중, 실패(다시 저장), 다른 곳의 변경을 불러옴 */
-function DraftSaveLine({ sync, retry }: { sync: DraftSync; retry: () => void }) {
-  const time = (at: number | null) => (at ? clockText(new Date(at)) : '');
-  return (
-    <p
-      className={`save-line small${sync.state === 'failed' || sync.state === 'conflict' ? '' : ' muted'}`}
-      role="status"
-    >
-      {sync.state === 'loading' && null}
-      {sync.state === 'saving' && RS.saving}
-      {sync.state === 'saved' &&
-        (sync.moved
-          ? RS.moved
-          : `${sync.at ? RS.saved(time(sync.at)) : ''} ${RS.savedNote}`.trim())}
-      {sync.state === 'local' &&
-        (sync.at ? `${S.browserOnly(time(sync.at))} ${S.browserOnlyNote}` : M.data.draftNote)}
-      {sync.state === 'conflict' && RS.conflict}
-      {sync.state === 'failed' && (
-        <>
-          {RS.failed}{' '}
-          <Button size="sm" onClick={retry}>
-            {RS.retry}
-          </Button>
-        </>
-      )}
-    </p>
   );
 }

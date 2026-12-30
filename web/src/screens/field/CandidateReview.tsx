@@ -15,6 +15,7 @@ import type { PhotoResponse } from '../../api/generated';
 import { Button, LinkButton } from '../../components/Button';
 import { field, fieldVerdict } from '../../messages.field';
 import { Pill } from '../../components/Tag';
+import { sameLabel } from '../../domain/searchText';
 
 const M = field.review;
 
@@ -39,7 +40,9 @@ function Proposal({
   const image = useStagePhoto(photo.id, photo.thumbnailUrl);
   const canDecide = image.ready && !saving && !zoom;
   const [label, setLabel] = useState(
-    photo.pendingSorting === true ? (labels.find((n) => n === photo.pendingLabel) ?? '') : '',
+    photo.pendingSorting === true
+      ? (photo.pendingLabel && labels.find((n) => sameLabel(n, photo.pendingLabel!))) || ''
+      : '',
   );
   return (
     <div
@@ -142,7 +145,9 @@ function Proposal({
             >
               <option value="">{M.pick}</option>
               {labels.map((n) => (
-                <option key={n}>{n}</option>
+                <option key={n} value={n}>
+                  {n}
+                </option>
               ))}
             </select>
           </div>
