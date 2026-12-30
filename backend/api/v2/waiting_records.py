@@ -345,12 +345,14 @@ def ready(db):
 LIVE = f"select id from mes.trend_lookup where dirty=1 union select id from mes.trend_waiting where kind={UNREAD}"
 
 
-def unread(db):
+def unread(db, *, nameless=True):
     """The rows that are no record (``NO_RECORD``): written while the server runs, since a start sets them aside. All are asked only
-    while the index is not complete, when every query here reads the whole ledger."""
+    while the index is not complete, when every query here reads the whole ledger. ``nameless``: False leaves out an object that says
+    nothing of its origin. Its photo waits all the same, but it is of no model."""
     among = f"id in ({LIVE}) and" if ready(db) else ""
     return [identifier for identifier, in db.execute(
-        f"select id from mes.decisions where {among} {NO_RECORD}").fetchall()]
+        f"select id from mes.decisions where {among} {NO_RECORD}"
+        + ("" if nameless else " and coalesce(case when json_valid(body) then json_type(body) end,'')<>'object'")).fetchall()]
 
 
 def restored(db):
