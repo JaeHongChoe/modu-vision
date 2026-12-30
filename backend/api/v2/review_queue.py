@@ -731,7 +731,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                            or role in ("admin", "manager") and hold.reason != verdicts.DELETED_REJECT}
             unread = _unread_passes(db, models, state)
             if model_stops is not None and (role == "admin" or role in access.ALLOWED["inspect"]):
-                model_stops.extend(held_now.model_stops(models, db, state, lambda run, pid: present(run, pid, many=True)))
+                model_stops.extend(held_now.model_stops(models, db, state, lambda did: present(*_run_photo(did), many=True)))
             # An answer kept about a photo names it among the candidates (``photo_candidates``): it is not looked up a second time.
             whole.update(own_rejects)
             if held == "grouped":

@@ -17,7 +17,8 @@ from backend.api.v2 import (
 from backend.api.v2.errors import ApiV2Error
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests import test_crosscheck_listread_2026_12_30 as small
-from backend.tests.test_api_v2 import server  # noqa: F401
+# Each case needs its own set of projects, including those under repair.
+from backend.tests.test_drift_join_2026_12_23 import server  # noqa: F401
 from backend.tests.test_crosscheck_verdict import held_pass, model_pass, stored_evaluation_pass  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
 from backend.tests.test_drift_hold_paths import hold
@@ -220,7 +221,7 @@ def test_second_person_gets_no_report_of_an_open_photo(make, state, kind):
         assert report_access._any_open(db, case.project, settings, "member", kind, case.root.name, "model", None)
 
 
-@pytest.mark.parametrize("word", ["합격", "재검", pytest.param("OK", marks=finding("LR1")), pytest.param("REVIEW", marks=finding("LR1"))])
+@pytest.mark.parametrize("word", ["합격", "재검", "OK", "REVIEW"])
 def test_deleting_a_project_counts_what_waits(make, word):
     case = make(model_pass if word in PASS else held_pass)
     case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
@@ -250,7 +251,6 @@ def test_line_and_list_hold_each_pass_once(make, shipped):
     assert totals(case) == ((4, 0) if shipped else (0, 4))
 
 
-@finding("LP1")
 @pytest.mark.parametrize("shipped", [True, False])
 def test_a_pass_with_a_second_cause_stands_in_one_place(make, shipped):
     case = make()
@@ -262,7 +262,6 @@ def test_a_pass_with_a_second_cause_stands_in_one_place(make, shipped):
     assert totals(case) == (4, 0)
 
 
-@finding("LR4")
 @pytest.mark.parametrize("shipped", [True, False])
 def test_the_line_counts_only_photos_that_are_there(make, shipped):
     case = make()
@@ -292,7 +291,7 @@ def test_every_answer_of_the_asked_conditions_has_a_page():
             "label_added_after_training", "pass_candidate_held"} == set(held_now.MODEL_PAGE)
 
 
-@pytest.mark.parametrize("shipped", [pytest.param(True, marks=finding("LR3")),
+@pytest.mark.parametrize("shipped", [True,
                                      pytest.param(False, marks=finding("LR3 before automatic pass opens: restoring the same value must end the hold"))])
 @pytest.mark.parametrize("cause", ["criterion", "good label"])
 def test_the_cause_put_right_gives_the_photos_back(make, cause, shipped):
@@ -311,7 +310,6 @@ def test_the_cause_put_right_gives_the_photos_back(make, cause, shipped):
     compare(totals(case), (expected, 0))
 
 
-@finding("LR2")
 @pytest.mark.parametrize("shipped", [True, False])
 @pytest.mark.parametrize("indexed", [True, False])
 def test_one_damaged_record_refuses_no_other_work(make, shipped, indexed):

@@ -463,9 +463,10 @@ def model_stops(held, db, state, present):
 
     def reason(record):
         basis = record.get("passBasis")
-        if not isinstance(basis, dict) or not {"task", "createdAt", "designationRevision", "normalRevision", "passRuleRevision"} <= basis.keys():
+        settings = {"task", "createdAt", "designationRevision", "normalRevision", "passRuleRevision", "region"}
+        if basis is None or isinstance(basis, dict) and not settings.intersection(basis):
             return None   # an earlier record: no model-wide change inferred from absent settings
-        if "region" not in basis:
+        if not isinstance(basis, dict) or not settings.issubset(basis):
             return pass_stops.UNREADABLE
         if held.release:
             return None
@@ -490,8 +491,7 @@ def model_stops(held, db, state, present):
             reasons[basis] = code
 
     def count(identifier, code):
-        run, _, pid = identifier.rpartition("-")
-        if run not in held.deleted and identifier not in held.rejected and present(run, pid):
+        if identifier.rpartition("-")[0] not in held.deleted and identifier not in held.rejected and present(identifier):
             counts[code] += 1
 
     if reasons:

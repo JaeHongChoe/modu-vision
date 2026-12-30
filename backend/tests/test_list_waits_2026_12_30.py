@@ -5,7 +5,8 @@ import threading
 import pytest
 
 from backend.api.v2 import decision_records as ledger, drift_watch, held_now, operation_trends as trends, review_queue, store
-from backend.tests.test_api_v2 import server  # noqa: F401
+# Each case needs its own set of projects, including those under repair.
+from backend.tests.test_drift_join_2026_12_23 import server  # noqa: F401
 from backend.tests.test_queue_scale_2026_12_29 import RUN, files, photo, plant, write  # noqa: F401
 from backend.tests.test_v2_operation_trends import at
 
@@ -102,8 +103,10 @@ def test_another_write_invalidates_finished(inspection, monkeypatch):
     while trends._fill_step(folder, stop, done) is False:
         pass
     assert folder in done
+    stamp = done[folder]
     with ledger.connection(case.directory) as db:
         db.execute("update mes.decisions set at=at")
+    assert stamp != trends._ledger_stamp(case.directory / ledger.FILE)
     trends._fill_step(folder, stop, done)
     with ledger.connection(case.directory) as db:
         assert not trends._dirty_lookup(db)
@@ -134,3 +137,58 @@ def test_fact_progress_cannot_mask_a_lookup_refill(inspection, monkeypatch):
     monkeypatch.setattr(trends, "FILL_CHUNK", 1)
     answer = case.api.get(case.base + "/operation-trends")
     assert answer.status_code == 503 and answer.json()["code"] == "records_preparing", answer.text
+
+
+def test_a_request_cannot_complete_the_lookup_before_the_facts(plant, monkeypatch):  # noqa: F811
+    write(plant, [photo(1, "합격")])
+    with ledger.connection(plant.directory) as db:
+        db.execute("update mes.trend_lookup_fill set last=0,done=0")
+        db.execute("delete from mes.trend_ready")
+    order = []
+    monkeypatch.setattr(trends, "prepare", lambda *_, **__: order.append("facts") or (0, 1))
+    monkeypatch.setattr(trends, "_fill_lookup", lambda db: order.append("lookup"))
+    monkeypatch.setattr(trends.line_flights, "any_request", lambda: False)
+    trends._help_lookup(plant.project)
+    assert order == ["facts"]
+    with ledger.connection(plant.directory) as db:
+        assert not trends.lookup_ready(db)
+
+
+def test_two_refills_share_the_wait_and_leave_a_third_project_visible(server, monkeypatch):  # noqa: F811
+    from backend.tests.test_v2_operation_trends import seed
+
+    _, api = server
+    projects, directories = [], []
+    for _ in range(3):
+        key, project, directory, _ = seed(*server)
+        projects.append(key)
+        directories.append(directory)
+        case = SimpleNamespace(project=project, directory=directory)
+        files(case, 1)
+        with ledger.connection(directory) as db:
+            assert trends.prepare(db, budget=60) is None and trends._fill_lookup(db)
+        write(case, [photo(1, "재검")])
+    clock = stalled(monkeypatch)
+    for directory in directories[1:]:
+        with ledger.connection(directory) as db:
+            db.execute("update mes.trend_lookup_fill set last=0,done=0")
+    home = api.get("/api/v2/home").raise_for_status().json()
+    assert {row["projectId"] for row in home["uncounted"]} == set(projects[1:])
+    assert [row["projectId"] for row in home["items"]] == projects[:1]
+    assert clock[0] == pytest.approx(trends.FILL_SECONDS)
+    answer = api.get(f"/api/v2/projects/{projects[1]}/review", params=dict(summary=True, includeOtherProjects=True))
+    body = answer.raise_for_status().json()
+    assert set(body["unavailable"]) == set(projects[1:])
+    assert body["items"] == [] and body["counts"] == {}
+    assert list(body["otherProjects"]) == projects[:1]
+    assert body["otherProjects"][projects[0]][0]["group"]["total"] == 1
+    assert clock[0] == pytest.approx(2 * trends.FILL_SECONDS)
+
+
+@pytest.mark.parametrize("word, total", [("재검", 1), ("REVIEW", 1), ("불합격", 0), ("NG", 0), ("합격", 1), ("OK", 1)])
+def test_removal_counts_both_line_spellings(plant, word, total):  # noqa: F811
+    from backend.api.v2 import project_removal
+    from backend.tests.test_v2_operation_trends import line
+
+    write(plant, [line("one", word, model_verdict="NG" if not total else "OK")])
+    assert project_removal.open_work(plant.project) == (0, total)
