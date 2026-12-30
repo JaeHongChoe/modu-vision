@@ -17,6 +17,7 @@ from concurrent import futures
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
 from contextlib import closing, contextmanager
 import contextvars
+import hashlib
 import itertools
 import json
 import logging
@@ -65,13 +66,28 @@ def _write(project, payload):
         db.commit()
 
 
-def comparison(request, project, kind, inputs, begin):
+def asked_now(project):
+    """The labels, photos and settings of this moment. They belong to what is asked: a request whose answer got lost is
+    answered by what it calculated, and after a correction the same press is another question (R567)."""
+    from . import approval_revision, one_press, photo_pages
+    photos = hashlib.sha256()
+    with photo_pages.connection(project) as db:
+        db.execute("BEGIN")
+        state, _ = photo_pages.metadata(db)
+        for row in db.execute("""SELECT id,label,split,json_extract(body,'$.revision','$.sha256','$.groupKey','$.reviewed')
+                                 FROM photos ORDER BY id"""):
+            photos.update(repr(row).encode())
+    return one_press.digest([photos.hexdigest(), approval_revision.measured(state)])
+
+
+def comparison(request, project, kind, inputs, begin, now=lambda: None):
+    """``now``: what the question is about beside its ``inputs``."""
     from . import one_press
     fields = one_press.stamp(request, kind, inputs)
     if not fields:
         return begin(None)
     with one_press.admission(fields["requestDigest"]):
-        receipt = (fields["requestDigest"], fields["inputDigest"])
+        receipt = (one_press.digest([fields["requestDigest"], now()]), fields["inputDigest"])
         saved = previous(project, *receipt)
         return saved if saved is not None else begin(receipt)
 

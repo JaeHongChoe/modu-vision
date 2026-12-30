@@ -9,12 +9,12 @@ import pytest
 from PIL import Image
 
 from backend.api.v2 import designation, duplicate_labels, evidence_units, model_manifests, report_cover, store
-from backend.engine.getitune_runtime import Classifier
 from backend.tests.evaluation_record import measured_files
 from backend.tests.stored_result_models import DEFECTS, HARMED, WHOLE, two  # noqa: F401
 from backend.tests.test_api_v2 import png, server  # noqa: F401
-from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import OLD, SCRATCH, site  # noqa: F401
-from backend.tests.test_line_prerequisites_2026_12_22 import infer, line_key
+from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import SCRATCH, site  # noqa: F401
+from backend.tests.test_edge_labels_2026_12_27 import confirmed_line  # noqa: F401  (fixture)
+from backend.tests.test_line_prerequisites_2026_12_22 import infer
 
 TASKS = ("classification", "detection", "segmentation")
 
@@ -296,12 +296,10 @@ def test_the_validation_miss_follows_the_pass_line(two, line):  # noqa: F811
 
 
 @pytest.mark.usefixtures("opened_release")
-def test_a_key_that_was_refused_stays_refused_after_the_label_is_gone(site, monkeypatch, line_passes):  # noqa: F811
-    place = site(OLD)
-    place.train()
-    monkeypatch.setattr(Classifier, "predict", lambda *_: (OLD, .99))
+def test_a_key_that_was_refused_stays_refused_after_the_label_is_gone(confirmed_line):  # noqa: F811
+    place, line = confirmed_line
     api, base = place.api, place.base
-    line, picture = line_key(api, base, "검사"), place.picture()
+    picture = place.picture()
     api.post(base + "/labels", json=dict(name="찍힘")).raise_for_status()
 
     def ask(request, data):

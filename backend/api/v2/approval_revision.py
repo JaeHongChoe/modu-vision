@@ -115,6 +115,15 @@ def parts(state):
     return {code: _digest(values) for code, values in grouped.items()}
 
 
+def measured(state):
+    """What a comparison or an evaluation is about beside its models: another value is another question (R567). Named one by
+    one, because an evaluation itself writes answers into the settings, and must not become another question by that."""
+    from .model_manifests import SETTINGS
+    return _digest({key: state.get(key) for key in (
+        *SETTINGS, "activeModelId", "calibrations", "inspectionRegion", "labelRequests", "missedAgreements", "normalLabelRequired",
+        "normalRevision")})
+
+
 FIELDS = {
     "secondCheckPercent": "두 사람 확인", "secondCheckBlind": "첫 확인자의 이름과 의견 표시 안 함",
     "partCheckAllowed": "부품 직접 확인 합격",
@@ -132,8 +141,9 @@ NAMES.update(FIELDS)
 FIELD_KEYS = {"fieldAuditPercent", "fieldPendingHours", "goodOnlyStartingMode"}
 # inspection.freeze_policy keeps these for the whole run, and they decide what the operating model may pass.
 SAMPLING = tuple(sorted(FIELD_KEYS | {"secondCheckPercent"}))
-# Alert and retention settings, the deletion log and upload receipts change neither a training nor an inspection.
-UNRELATED = ("keepRecentModels", "driftThresholds", "artifactAudit", "artifactAuditOffset", "import_keys")
+# Alert and retention settings, the deletion log, upload receipts and used request numbers change neither a training nor an inspection.
+UNRELATED = ("keepRecentModels", "driftThresholds", "artifactAudit", "artifactAuditOffset", "import_keys",
+             "usedRequests")
 STARTS = {"inspect_folder", "inspect_uploaded", "start_watch", "activate_model"}
 # What an inspection decision is judged by. The history is bound as well as the model: a model that was replaced
 # and designated again is the same model under a new designation.

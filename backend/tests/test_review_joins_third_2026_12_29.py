@@ -43,9 +43,6 @@ def _engine_switches(path):
     return {name.id for call in skips for name in ast.walk(call) if isinstance(name, ast.Name) and name.id in taken}
 
 
-@pytest.mark.xfail(strict=True, raises=NowhereRun, reason=(
-    "Two files take the switch for the training engine from another test. The job without the engine skips their cases "
-    "and the jobs with the engine never choose the files: nobody sees when an evaluation differs after a restore."))
 def test_a_case_that_needs_the_engine_runs_in_a_job_that_has_it():
     needing = {path for path in suite.discover("backend") if _engine_switches(ROOT / path)}
     assert needing   # the two files exist
@@ -54,14 +51,11 @@ def test_a_case_that_needs_the_engine_runs_in_a_job_that_has_it():
         raise NowhereRun(sorted(missing))
 
 
-@pytest.mark.xfail(strict=True, raises=OldAnswer, reason=(
-    "A comparison is asked, the connection fails, a person corrects labels and presses again: the page shows the "
-    "comparison from before the correction and does not say so."))
 def test_a_comparison_pressed_again_after_a_correction_is_made_anew(action, monkeypatch):  # noqa: F811
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    from backend.api.v2 import evaluation_jobs, training_options
+    from backend.api.v2 import evaluation_jobs, store, training_options
 
     request, project = action
     now = {"labels": "before"}
@@ -74,15 +68,15 @@ def test_a_comparison_pressed_again_after_a_correction_is_made_anew(action, monk
 
     assert compare()["labels"] == "before"
     now["labels"] = "after"
+    assert compare()["labels"] == "before"   # nothing was corrected: the same question has the same answer
+    with store.transaction(project) as state:
+        state.setdefault("labels", []).append("균열")
     second = compare()
     if second["labels"] == "before":
         raise OldAnswer(second)
     assert second["labels"] == "after"
 
 
-@pytest.mark.xfail(strict=True, raises=InternalRecord, reason=(
-    "Every status of an inspection carries the server's own record of each copy, with the digests of the request. It "
-    "grows with every copy, and no page uses it."))
 @pytest.mark.usefixtures("opened_release")
 def test_the_status_of_an_inspection_does_not_carry_the_record_of_its_copies(sorted_pass):  # noqa: F811
     api, _, run, _, *_ = sorted_pass
@@ -96,9 +90,6 @@ def test_the_status_of_an_inspection_does_not_carry_the_record_of_its_copies(sor
         raise InternalRecord(sorted(after["copies"]))
 
 
-@pytest.mark.xfail(strict=True, raises=NeverMeasured, reason=(
-    "When the server cannot start one more thread, the operation page fails once, and until a restart nobody is told "
-    "how much space the folders left by a returned update take."))
 def test_a_measurement_that_could_not_start_is_tried_again(tmp_path, monkeypatch):
     data = tmp_path / "data"
     data.mkdir()

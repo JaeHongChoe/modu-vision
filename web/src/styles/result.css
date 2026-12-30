@@ -1073,6 +1073,12 @@ button.ph-zoom:focus-visible {
 .result-notice {
   margin-bottom: var(--s-3);
 }
+/* 채우기 전과 뒤의 크기가 같다: 답이 와도 아래의 카드가 밀리지 않는다 (.btn.primary.big과 같은 값) */
+.result-notice .btn.big {
+  min-height: 48px;
+  padding: var(--s-3) var(--s-6);
+  font-size: var(--fs-md);
+}
 .result-context .result-model-line {
   margin: 0;
 }

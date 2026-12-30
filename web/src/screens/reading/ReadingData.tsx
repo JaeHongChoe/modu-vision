@@ -27,15 +27,12 @@ import { answersFor, sortReadingOrder, type RegionDraft } from '../../domain/rea
 import { usePageTitle } from '../../usePageTitle';
 import { UploadPanel } from '../data/UploadPanel';
 import { useUpload } from '../data/useUpload';
+import { DraftSaveLine } from './DraftSaveLine';
 import { RegionCanvas } from './RegionCanvas';
 import { RuleEditor } from './RuleEditor';
 import { useDraft } from './useDraft';
 import { emptyHistory, record, redo, undo, type History } from '../../domain/editHistory';
-import { saveState as S } from '../../messages.editor';
-import { readingDraftSync as RS } from '../../messages.editorFrame';
-import type { DraftSync } from './useDraft';
 import { KeyHelp, regionKeyRows } from '../data/KeyHelp';
-import { clockText } from '../data/useBoxEdits';
 import { CollapseButton, SideRail, UndoRedo } from '../data/EditorFrame';
 import { useFitHeight } from '../data/useFitHeight';
 import { readingWidths, useEditorPanels } from '../data/useEditorPanels';
@@ -80,7 +77,7 @@ export function ReadingData({ project }: { project: Project }) {
   const draftLoading = draftSync.sync.state === 'loading';
   useEffect(() => {
     if (!draftLoading && !draft.referencePhotoId && list[0])
-      update({ referencePhotoId: list[0].id });
+      update({ referencePhotoId: list[0].id }, { automatic: true });
   }, [list, draft.referencePhotoId, update, draftLoading]);
 
   const pick = () => {
@@ -213,7 +210,7 @@ export function ReadingData({ project }: { project: Project }) {
               <Button size="sm" disabled={!reference || proposals.isPending} onClick={ask}>
                 {proposals.isPending ? M.data.proposalsLoading : M.data.proposalsAsk}
               </Button>
-              <DraftSaveLine {...draftSync} />
+              <DraftSaveLine draft={draft} {...draftSync} />
             </div>
             {reference ? (
               <div
@@ -391,34 +388,5 @@ export function ReadingData({ project }: { project: Project }) {
         </Button>
       </div>
     </section>
-  );
-}
-
-/** 영역 초안의 저장 상태: 서버에 저장됨(다른 PC에서도 보임), 저장 중, 실패(다시 저장), 다른 곳의 변경을 불러옴 */
-function DraftSaveLine({ sync, retry }: { sync: DraftSync; retry: () => void }) {
-  const time = (at: number | null) => (at ? clockText(new Date(at)) : '');
-  return (
-    <p
-      className={`save-line small${sync.state === 'failed' || sync.state === 'conflict' ? '' : ' muted'}`}
-      role="status"
-    >
-      {sync.state === 'loading' && null}
-      {sync.state === 'saving' && RS.saving}
-      {sync.state === 'saved' &&
-        (sync.moved
-          ? RS.moved
-          : `${sync.at ? RS.saved(time(sync.at)) : ''} ${RS.savedNote}`.trim())}
-      {sync.state === 'local' &&
-        (sync.at ? `${S.browserOnly(time(sync.at))} ${S.browserOnlyNote}` : M.data.draftNote)}
-      {sync.state === 'conflict' && RS.conflict}
-      {sync.state === 'failed' && (
-        <>
-          {RS.failed}{' '}
-          <Button size="sm" onClick={retry}>
-            {RS.retry}
-          </Button>
-        </>
-      )}
-    </p>
   );
 }

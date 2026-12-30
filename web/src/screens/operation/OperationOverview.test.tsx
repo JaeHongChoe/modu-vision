@@ -6,6 +6,7 @@ import type { Api, Project } from '../../api';
 import { ApiProvider } from '../../api/context';
 import { opened } from '../../api/release.fixture';
 import { keys } from '../../api/hooks';
+import { fieldLimit } from '../../messages.evidence';
 import { operation, overview as M } from '../../messages.operation';
 import { todayFigures as T } from '../../messages.sfAdmin';
 import { OperationOverview } from './OperationOverview';
@@ -117,7 +118,7 @@ describe('운영 현황', () => {
 
   it.each([
     ['normal_label_changed', '현재 양품 이름표를 양품으로 배우지 못했습니다'],
-    ['no_field_gate', '이 운영 모델에는 학습할 때 정한 합격 기준이 없습니다'],
+    ['label_added_after_training', '학습에 없던 불량 이름표가 붙은 사진이 있어'],
   ])('운영 모델의 보류 사유와 다시 학습할 방법을 표시한다 (%s)', (trainingHold, note) => {
     const html = render({ active: 'm1', trainingHold });
     expect(html).toContain(note);
@@ -125,14 +126,29 @@ describe('운영 현황', () => {
   });
 
   it.each([
-    ['no_field_gate', '기준을 정하려면 현재 양품 이름표로 다시 학습하십시오'],
-    ['more_than_two_labels', '기준을 정하려면 ‘빠른 분류’로 다시 학습하십시오'],
+    ['no_field_gate', '이 운영 모델에는 자동 합격에 쓸 합격 기준이 없습니다.'],
+    ['no_training_pass_cutoff', '학습할 때 합격 기준을 정하지 못한 모델입니다.'],
+    ['trained_from_nothing', '사전 학습 파일 없이 만든 모델이라 합격 기준이 없습니다.'],
+    ['model_without_pass_cutoff', '합격 기준을 정하지 않는 종류의 모델입니다.'],
+    ['more_than_two_labels', '이름표 3개 이상으로 학습한 모델에는 합격 기준이 없습니다.'],
+  ])('자동 합격을 열지 않는 버전은 까닭만 말하고 그 길을 권하지 않는다 (%s)', (limit, note) => {
+    const html = render({ active: 'm1', limit });
+    expect(html).toContain(note);
+    expect(html).not.toMatch(/빠른 분류|다시 학습하십시오/);
+    expect(fieldLimit(limit, false)).not.toMatch(/빠른 분류|학습하십시오/);
+  });
+
+  it.each([
+    ['no_field_gate', '이 운영 모델에는 자동 합격에 쓸 합격 기준이 없습니다'],
+    ['more_than_two_labels', '이름표 3개 이상으로 학습한 모델에는 합격 기준이 없습니다'],
   ])(
     '현장 확인으로 풀리지 않는 사유는 현황이 한 번 알리고, 기준은 연 버전에서만 되풀이한다 (%s)',
     (limit, note) => {
       const html = render({ active: 'm1', limit });
       expect(html.split(note)).toHaveLength(2);
-      expect(render({ active: 'm1', limit, open: true }).split(note)).toHaveLength(3);
+      const offered = render({ active: 'm1', limit, open: true });
+      expect(offered.split(note)).toHaveLength(3);
+      expect(offered).toContain('합격 기준은 ‘빠른 분류’ 모델만 학습하면서 정합니다.');
     },
   );
 

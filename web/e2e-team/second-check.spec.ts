@@ -922,16 +922,12 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       const hasPassGate = await checkCalibration('inspector');
       await second.goto(`/p/${id}/result`);
       await expect(second.getByTestId('result-region')).toContainText('이전 검사 영역');
-      await expect(second.getByTestId('result-region')).toContainText(
-        '합격 후보도 사람이 확인합니다',
-      );
       await expect(second.locator('.result-title')).toContainText(
         '이 모델 뒤에 학습한 모델이 있습니다',
       );
       const previous = await send(second, project + '/models/' + modelId + '/results');
       expect(previous.status).toBe(200);
       const evidence = second.locator('#pass-evidence');
-      // 시험 평가가 있어도 합격 기준이 기록되지 않은 모델에는 근거를 표시하지 않습니다.
       if (previous.value.validationPolicy === null) {
         expect(hasPassGate).toBe(false);
         expect(previous.value.operatingEvidence).toMatchObject({
@@ -939,13 +935,13 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
           status: 'no_evidence',
           reason: 'no_recorded_policy',
         });
-        await expect(evidence).toHaveCount(0);
       } else {
-        // 기준이 있어도 따로 확인한 불량이 부족하므로 합격을 보류하고 근거를 표시합니다.
         expect(previous.value.operatingEvidence).toMatchObject({ modelId, status: 'held' });
-        await expect(evidence).toHaveClass(/state-held/);
-        await expect(evidence).toContainText('보류');
       }
+      // 영역이 바뀐 뒤 다시 평가할 때까지 이전 평가의 근거를 보이지 않고, 합격 후보를 사람이 확인한다는 말은 남긴다.
+      expect(previous.value.evaluationRequired).toBeTruthy();
+      await expect(evidence).toHaveCount(0);
+      await expect(second.locator('#main')).toContainText('합격 후보는 사람이 확인합니다.');
       const request = second.waitForRequest(
         (r) => r.method() === 'POST' && r.url().endsWith('/reports'),
       );

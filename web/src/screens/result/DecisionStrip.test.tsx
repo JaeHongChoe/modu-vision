@@ -191,10 +191,13 @@ describe('결과 화면의 첫 카드', () => {
     };
     expect(show(change)).not.toContain('폴더 검사 시작');
     const viewer = show(change, { actions: ['read'] });
-    expect(viewer).toContain('모든 사진을 사람이 확인합니다. 담당자가 모델을 교체합니다.');
+    expect(viewer).toContain(
+      '불합격 외의 사진은 모두 사람이 확인합니다. 담당자가 모델을 교체합니다.',
+    );
     expect(viewer).not.toContain('다시 학습하십시오');
-    // 자동 합격이 보류되지 않았으면 모든 사진을 사람이 확인한다고 말하지 않는다
-    expect(show(change, { actions: ['read'], held: false })).not.toContain('모든 사진을 사람이');
+    expect(viewer).not.toContain('모든 사진을 사람이');
+    // 자동 합격이 보류되지 않았으면 합격 후보를 모두 사람이 확인한다고 말하지 않는다
+    expect(show(change, { actions: ['read'], held: false })).not.toContain('모두 사람이');
   });
 
   it('사진이 적으면 좋은 색으로 보이지 않는다', () => {

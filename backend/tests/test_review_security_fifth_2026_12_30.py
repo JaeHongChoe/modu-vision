@@ -1,8 +1,6 @@
 """Fifth independent security review (docs/rebuild/review-security-fifth-2026-12-30.md).
 
-Every test here reproduces one finding and is a strict expected failure until it is repaired, as S5-1 is.
-``Unsafe`` is raised only by the last statement of a test, which states the safe behaviour, so that another error is not taken
-for the finding.
+Both findings are repaired. The second case also measures what another request has to wait.
 """
 import io
 import json
@@ -12,12 +10,12 @@ import time
 from PIL import Image
 import pytest
 
-from backend.api.v2 import label_exchange
+from backend.api.v2 import label_exchange, store
 from backend.tests.photo_shown import look
-from backend.tests.test_api_v2 import create, server  # noqa: F401
+from backend.tests.test_api_v2 import create, png, server  # noqa: F401
 from backend.tests.test_api_v2_label_exchange import upload as import_labels
 from backend.tests.test_crosscheck_review_guard_2026_12_20 import assign
-from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, stand_in, terminal, upload
+from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, project_of, stand_in, terminal, upload
 from backend.tests.test_team_server import login, team  # noqa: F401
 
 
@@ -28,10 +26,6 @@ class Unsafe(AssertionError):
 def require(condition, evidence):
     if not condition:
         raise Unsafe(evidence)
-
-
-def finding(number):
-    return pytest.mark.xfail(strict=True, raises=Unsafe, reason=number)
 
 
 # S5-1: the refusal of a review action tells an inspector whether a colleague already passed the photo
@@ -63,7 +57,6 @@ def test_a_refused_review_action_does_not_tell_that_a_first_person_passed_the_ph
 
 
 # S5-2: the masks of one photo are drawn one by one, any number of them, while the project is locked
-@finding("S5-2")
 def test_the_masks_of_one_photo_do_not_keep_the_project_locked(server, monkeypatch):  # noqa: F811
     _, api = server
     project = create(api, "마스크 시간", "detection")
@@ -91,10 +84,112 @@ def test_the_masks_of_one_photo_do_not_keep_the_project_locked(server, monkeypat
 
     monkeypatch.setattr(label_exchange, "decode_rle", watched)
     reply = import_labels(api, project, [("part.png", photo.getvalue()), ("labels.json", raw)], format="coco", reviewed=False)
-    assert reply.status_code in (200, 413, 422), reply.text
     if drawn:
         waiting.join(120)
-        assert other["status"] == 200, other
-    require(not drawn or other["drawn"] < masks,
-            f"{len(raw):,} bytes of masks were drawn for {drawn[-1] - drawn[0]:.1f} s; another request of the project "
-            f"was answered after {other['seconds']:.1f} s" if drawn else "")
+    assert reply.status_code == 200, reply.text
+    assert len(drawn) == masks and other["status"] == 200, other
+    print(f"Draw {drawn[-1] - drawn[0]:.3f} s, GET {other['seconds']:.3f} s after {other['drawn']} masks")
+    assert other["drawn"] < masks and other["seconds"] < 1, other
+
+
+def marks(*photos):
+    """One COCO file with any mix of masks and rectangles, in photo order."""
+    files, images, rows = [], [], []
+    for i, (name, kinds) in enumerate(photos):
+        files.append((name, png(dot=i)))
+        images.append(dict(id=i, file_name=name, width=64, height=64))
+        for kind in kinds:
+            row = dict(id=len(rows), image_id=i, category_id=1, bbox=[0, 0, 20, 20])
+            if kind == "mask":
+                row["segmentation"] = dict(size=[64, 64], counts=[0, 4096])
+            rows.append(row)
+    doc = dict(images=images, categories=[dict(id=1, name="scratch")], annotations=rows)
+    return [*files, ("labels.json", json.dumps(doc).encode())]
+
+
+def test_three_hundred_masks_on_a_twelve_megapixel_photo_are_accepted(server):
+    _, api = server
+    pid = create(api, "시험 사진의 마스크", "detection")
+    photo = io.BytesIO()
+    Image.new("RGB", (4000, 3000)).save(photo, "PNG")
+    doc = dict(images=[dict(id=1, file_name="part.png", width=4000, height=3000)],
+               categories=[dict(id=1, name="scratch")],
+               annotations=[dict(id=i, image_id=1, category_id=1, segmentation=dict(
+                   size=[3000, 4000], counts=[i * 3000, 50, 12_000_000 - i * 3000 - 50])) for i in range(300)])
+    files = [("part.png", photo.getvalue()), ("labels.json", json.dumps(doc).encode())]
+    reply = import_labels(api, pid, files, format="coco", reviewed=False)
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["preview"]["labelsPerClass"] == {"scratch": 300}
+
+
+@pytest.mark.parametrize("task,last", [("detection", "mask"), ("segmentation", "box")])
+def test_mask_limit_is_per_photo_and_checked_before_the_first_drawing(server, monkeypatch, task, last):
+    _, api = server
+    pid = create(api, "마스크 합계 " + task, task)
+    monkeypatch.setattr(label_exchange, "MASK_PIXELS_PER_PHOTO", 3 * 4096)
+    options = dict(format="coco", reviewed=False)
+    first = ("first.png", ["mask"] * 2)
+    for n in (2, 3):
+        files = marks(first, ("next.png", ["mask"] + [last] * (n - 1)))
+        reply = import_labels(api, pid, files, **options)
+        assert reply.status_code == 200, reply.text
+        assert reply.json()["preview"]["labelsPerClass"] == {"scratch": 2 + n}
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Drew a mask before checking all photos")
+
+    monkeypatch.setattr(label_exchange, "decode_rle", unexpected)
+    monkeypatch.setattr(label_exchange.segmentation, "render", unexpected)
+    files = marks(first, ("next.png", ["mask"] * 3 + [last]))
+    refused = import_labels(api, pid, files, **options)
+    assert refused.status_code == 422
+    message = refused.json()["message"]
+    assert "next.png" in message and "12,288" in message
+
+
+@pytest.mark.parametrize("task,kind", [("detection", "mask"), ("segmentation", "mask"), ("segmentation", "box")])
+def test_cancel_stops_drawing_inside_a_photo(server, monkeypatch, task, kind):
+    _, api = server
+    pid = create(api, "마스크 중지 " + task + kind, task)
+    base = f"/api/v2/projects/{pid}"
+    files = marks(("part.png", [kind] * 5))
+    options = dict(format="coco", reviewed=False)
+    token = import_labels(api, pid, files, **options).raise_for_status().json()["preview"]["previewToken"]
+    jid = api.post(base + "/imports/reserve").raise_for_status().json()["id"]
+    target, name = (label_exchange, "decode_rle") if kind == "mask" else (label_exchange.segmentation, "render")
+    draw = getattr(target, name)
+    drawn = []
+
+    def cancel(*args, **kwargs):
+        drawn.append(1)
+        if len(drawn) == 1:
+            reply = api.post(f"{base}/jobs/{jid}/cancel")
+            assert reply.status_code == 202, reply.text
+        return draw(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, cancel)
+    stopped = api.post(base + "/label-imports/apply", json=dict(options, previewToken=token, jobId=jid))
+    assert stopped.status_code == 409 and stopped.json()["code"] == "import_cancelled"
+    assert len(drawn) == 1
+    assert api.get(base + "/photos").json()["items"] == []
+
+
+def test_an_edit_during_drawing_prevents_an_outdated_apply(server, monkeypatch):
+    app, api = server
+    pid = create(api, "마스크를 그리는 중 변경", "detection")
+    project = project_of(app, pid)
+    base = f"/api/v2/projects/{pid}"
+    files = marks(("part.png", ["mask"]))
+    options = dict(format="coco", reviewed=False)
+    token = import_labels(api, pid, files, **options).raise_for_status().json()["preview"]["previewToken"]
+    draw = label_exchange.decode_rle
+
+    def edit(*args):
+        with store.transaction(project) as state:
+            state["labels"] = ["다른 종류"]
+        return draw(*args)
+
+    monkeypatch.setattr(label_exchange, "decode_rle", edit)
+    changed = api.post(base + "/label-imports/apply", json=dict(options, previewToken=token))
+    assert changed.status_code == 409 and changed.json()["code"] == "preview_changed"
+    assert api.get(base + "/photos").json()["items"] == []

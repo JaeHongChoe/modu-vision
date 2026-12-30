@@ -2030,6 +2030,8 @@ def _received(request, project, number, fingerprint=None):
     row = ledger().reserved(context, project["project_dir"], "inspection", number)
     if row is None:
         return None
+    if row["id"] in deleted_run_ids(store.metadata(project)[0]):
+        raise one_press.deleted("검사")
     spec = json.loads(row["spec_json"])
     if fingerprint is not None:
         one_press.check(spec.get("inputDigest"), fingerprint)
@@ -2661,6 +2663,7 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
         recipe = stored_values.run_spec(db)
         recipe["policyRevision"] = policy_revision(root.name, recipe, db)
         frozen = recipe.pop("policyState", None) or {}
+        recipe.pop("copies", None)   # the receipts of the copies that were asked for: the server's own
         if frozen.get(inspection_region.KEY):
             recipe["appliedRegion"] = inspection_region.receipt(frozen)
         recipe.setdefault("createdAt", None)
