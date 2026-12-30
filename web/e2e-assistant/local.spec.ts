@@ -21,6 +21,11 @@ async function signIn(browser: Browser, user: 'admin' | 'member', width = 1440) 
     ignoreHTTPSErrors: true,
     viewport: { width, height: width >= 1900 ? 1080 : 768 },
   });
+  // 패널은 스스로 열리지 않는다. 이 시험의 사람은 도우미를 열어 두고 쓰던 사람이다 (시험 도중에 접으면 그 선택을 따른다).
+  await ctx.addInitScript(() => {
+    if (localStorage.getItem('mv-assistant-open') === null)
+      localStorage.setItem('mv-assistant-open', '1');
+  });
   const page = await ctx.newPage();
   await page.goto('/');
   await page.getByLabel('로그인 아이디').fill(user);
@@ -123,11 +128,11 @@ test('관리자가 사내 설치 모델을 연결하면 도우미는 그 주소�
     );
     // 모델이 생각한 흔적(<think>)은 화면에 남지 않는다
     await expect(panel.locator('.tl-card.final')).not.toContainText('목록을 셉니다');
-    await expect(panel.locator('.tl-card.final')).toContainText('사용한 토큰 80개');
+    await expect(panel.locator('.tl-card.final')).not.toContainText('토큰');
     await capture(page, 'panel-local');
     await ask(page, '[토큰 추정] 프로젝트 목록을 확인하십시오.');
     await expect(panel.locator('.tl-card.final')).toContainText('프로젝트 목록을 확인했습니다.');
-    await expect(panel.locator('.tl-card.final')).toContainText('추정');
+    await expect(panel.locator('.tl-card.final')).not.toContainText('추정');
     await page.goto('/admin/assistant');
     const usage = page.getByRole('region', { name: '사용량' });
     const summary = usage.getByRole('status').filter({ hasText: '조회 시각' });
@@ -515,6 +520,36 @@ test('사내 모델 시험에서 잘린 목록과 빈 목록, 조회 실패를 �
   }
 });
 
+test('사내 모델 연결 시험이 시간 초과로 끝나면 입력한 설정을 다시 편집할 수 있다', async ({
+  browser,
+}) => {
+  const { ctx, page } = await signIn(browser, 'admin', 1366);
+  try {
+    await prepareReplyModel(page);
+    const probe = page.getByRole('button', { name: '연결 시험', exact: true });
+    await expect(page.locator('.as-test')).toContainText('최대 30초');
+    await page.route('**/assistant/settings/test', (route) =>
+      route.fulfill({
+        status: 502,
+        json: { code: 'assistant_local_probe_timeout', message: '연결 시험 시간 초과' },
+      }),
+    );
+    await probe.click();
+    await expect(page.locator('.as-result')).toContainText('30초 안에 응답하지 않았습니다.');
+    await expect(probe).toBeEnabled();
+    const address = page.getByLabel('주소', { exact: true });
+    const model = page.getByLabel('모델 이름', { exact: true });
+    await expect(address).toHaveValue(STUB());
+    await expect(address).toBeEditable();
+    await expect(model).toHaveValue('stub-notools');
+    await expect(page.getByLabel('키 (선택)')).toBeEditable();
+    await model.fill('stub-tools');
+    await expect(page.getByRole('button', { name: '설정 저장' })).toBeEnabled();
+  } finally {
+    await ctx.close();
+  }
+});
+
 async function prepareReplyModel(page: Page) {
   await page.goto('/admin/assistant');
   await page.getByRole('radio', { name: /^사내 설치 모델/ }).check();
@@ -667,10 +702,10 @@ test('도우미 설정이 바뀌면 이전 창에서 저장, 연결 시험과 �
     await expect(second.getByText('설정을 저장했습니다.', { exact: true })).toBeVisible();
     await expectBlocked('PUT', () => save(page).click());
     await expect(steps).not.toHaveValue(initial);
-    await expect(key(page)).not.toHaveValue('');
+    await expect.poll(async () => (await key(page).inputValue()) === '').toBe(false);
     await reload();
     await expect(steps).toHaveValue(initial);
-    await expect(key(page)).toHaveValue('');
+    await expect.poll(async () => (await key(page).inputValue()) === '').toBe(true);
     await expect(allow(page)).not.toBeChecked();
     await expect(model(page)).toHaveValue('stub-tools');
 
@@ -1103,6 +1138,7 @@ test('구성원이 창을 연 뒤 설명 전용 모델로 바뀌면 새 연결�
     await configure('stub-tools', L.toolsYes);
     const { ctx, page } = await signIn(browser, 'member', 1366);
     try {
+      await page.locator('.assistant-toggle').click();
       const panel = page.locator('[data-assistant-panel]');
       const notice = panel.getByRole('region', { name: L.providerLabel });
       await expect(notice).toContainText(L.panelLocal('stub-tools'));

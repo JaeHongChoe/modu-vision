@@ -113,6 +113,8 @@ class ContextRegistry:
                     scope_key TEXT UNIQUE NOT NULL REFERENCES projects(id),
                     workspace_id TEXT NOT NULL, project_id TEXT NOT NULL,
                     path TEXT UNIQUE NOT NULL, PRIMARY KEY(workspace_id,project_id));
+                CREATE TABLE IF NOT EXISTS deleted_requests(
+                    number TEXT PRIMARY KEY, project_id TEXT NOT NULL, at TEXT NOT NULL);
             ''')
             for name in ('workspace_id', 'local_actor_id'):
                 db.execute('INSERT OR IGNORE INTO identities VALUES(?, ?)', (name, uuid.uuid4().hex))
@@ -164,6 +166,22 @@ class ContextRegistry:
             db.execute('INSERT INTO projects VALUES(?,?)', (key,path))
             db.execute('INSERT INTO project_locations VALUES(?,?,?,?)', (key,workspace,identifier,path))
             return key
+
+    def registered_folders(self, identifier: str) -> list[Path]:
+        """Known locations only, without opening or normalizing a project file."""
+        with self._db() as db:
+            rows = db.execute('SELECT path FROM project_locations WHERE project_id=?', (identifier,)).fetchall()
+        return [self.root / row[0] for row in rows]
+
+    def request_deleted(self, number: str, identifier: str):
+        """The project that this request made is about to be deleted. Written before its folder goes, so that no deletion
+        is left without it: a receipt of a project that is still there says nothing, the project is found first."""
+        with self.transaction() as db:
+            db.execute("INSERT OR REPLACE INTO deleted_requests VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%SZ','now'))", (number, identifier))
+
+    def was_deleted(self, number: str) -> bool:
+        with self._db() as db:
+            return db.execute('SELECT 1 FROM deleted_requests WHERE number=?', (number,)).fetchone() is not None
 
     def local_project(self, identifier: str, request, *, workspace_id: str | None = None):
         from backend.api.routes_project import _load_history, _load_project

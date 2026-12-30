@@ -1,8 +1,9 @@
+import { own } from './own';
 /**
  * 고급 학습 설정의 순수 계산. 화면은 서버의 카탈로그(`GET /training/catalogue`)가 준 범위로 입력 칸을 그리고,
  * 값을 서버와 같은 범위로 검사한 뒤 보낸다. 서버가 다시 검사하므로 여기서는 알아듣기 쉬운 문장을 먼저 줄 뿐이다.
  */
-import type { Dataset, TrainingPlan } from '../api/types';
+import type { Dataset, TrainingFromNothing, TrainingPlan } from '../api/types';
 import type {
   AdvancedOptions,
   CandidateValidation,
@@ -15,7 +16,57 @@ import type {
 } from '../api/training';
 import { isPatchModel, isExperimentalModel } from '../api/training';
 import { missCounts as MC, training as M } from '../messages';
+import { classReview } from '../messages.routing';
 import { modelName, optionValueLabel } from './modelNames';
+import { by, unsure } from './comparisonOrder';
+
+/**
+ * 사전 학습 없이 시작하면서 직접 넣은 회차가 서버가 요구하는 최소 단계보다 짧은가. 한 단계는 배치 하나이고, 한 회차는
+ * 이름표마다 같은 수의 사진이라 나누고 남는 사진은 들어가지 않는다 (서버 scratch_recipe.steps_per_round와 같은 셈).
+ * 회차를 비우면 서버가 충분한 길이를 정한다.
+ */
+export function shortScratch(
+  options: AdvancedOptions,
+  scratch: NonNullable<CatalogueModel['fromNothing']>,
+  dataset?: Dataset,
+  checked?: Pick<TrainingFromNothing, 'rounds' | 'steps' | 'minimumSteps'> | null,
+): { epochs: number; needed: number } | null {
+  const { epochs, splitRatios } = options;
+  if (epochs == null) return null;
+  // 설정을 바꾸면 점검 결과가 지워진다. 점검한 뒤에는 부품과 중복 사진을 묶어 센 서버 값을 쓴다.
+  if (checked && checked.rounds === epochs && checked.steps > 0) {
+    const needed = Math.ceil(checked.minimumSteps / (checked.steps / epochs));
+    return epochs < needed ? { epochs, needed } : null;
+  }
+  let photos = scratch.photos;
+  if (splitRatios && dataset?.kind === 'classification') {
+    // 점검 전에는 이름표별 사진 수만 안다. apply_split처럼 첫 장은 학습에 넣고,
+    // 이어서 목표에 가장 모자란 곳부터 채운다. 같으면 학습, 검증, 시험 순이다.
+    const [train, val, test] = splitRatios;
+    const total = train + val + test;
+    photos = 0;
+    for (const label of dataset.labels) {
+      const size = label.count ?? label.photoIds.length;
+      if (!size) continue;
+      let training = 1;
+      let validation = 0;
+      for (let n = 2; n <= size; n++) {
+        const a = (n * train) / total - training;
+        const b = val ? (n * val) / total - validation : -Infinity;
+        const c = test ? (n * test) / total - (n - 1 - training - validation) : -Infinity;
+        if (a >= b && a >= c) training++;
+        else if (b >= c) validation++;
+      }
+      photos += training;
+    }
+  }
+  if (photos < 1) return null;
+  const labels = Math.max(scratch.labels, 1);
+  const drawn = Math.max(Math.floor(photos / labels), 1) * labels;
+  const perRound = Math.ceil(drawn / Math.min(photos, options.batchSize ?? scratch.batchSize));
+  const needed = Math.ceil(scratch.minimumSteps / perRound);
+  return epochs < needed ? { epochs, needed } : null;
+}
 
 type SearchModel = Pick<CatalogueModel, 'model' | 'trainable' | 'ranges' | 'defaults'>;
 export interface SearchChoice {
@@ -56,7 +107,17 @@ export function nextSearchChoice(
   return { model: (models[0] ?? catalogue[0])?.model ?? '', inputSize: '' };
 }
 
-/** 검출처럼 일반 학습이 검증 성적만 저장할 때도 모델 비교와 보정 확인은 시험 사진을 쓴다. */
+/** ‘직접 지정’을 열 때의 두 후보. 첫 후보는 이 프로젝트의 기본 모델이다. */
+export function firstSearchChoices(
+  catalogue: readonly SearchModel[],
+  preferred: string | undefined,
+): SearchChoice[] {
+  const start = catalogue.find((m) => m.model === preferred && m.trainable);
+  const first = start ? { model: start.model, inputSize: '' } : nextSearchChoice(catalogue, []);
+  return [first, nextSearchChoice(catalogue, [first])];
+}
+
+/** 예전 검출 학습처럼 검증 성적만 저장했을 때도 모델 비교와 보정 확인은 시험 사진을 쓴다. */
 export function comparisonTestCount(item: Pick<ModelListItem, 'metrics' | 'splitCounts'>): number {
   const test = item.splitCounts?.test;
   return !item.metrics.test && test != null && test > 0 ? test : 0;
@@ -123,7 +184,7 @@ export function onlySelectedCandidate(job: Pick<SearchJob, 'selectedModelId' | '
   );
 }
 
-/** 현재의 정상 이름표와 독립적으로 당시 실제로 기록한 지표를 따른다. */
+/** 현재의 양품 이름표와 독립적으로 당시 실제로 기록한 지표를 따른다. */
 export function searchScores(
   rows: readonly Pick<CandidateValidation, 'failed' | 'missed' | 'wrong' | 'total'>[],
 ) {
@@ -154,7 +215,7 @@ export function secondsText(seconds: number): string {
   return s ? `${m}분 ${s}초` : `${m}분`;
 }
 
-/** 모델 기록이 동결 특징 분류기(이어 학습·위치 설명 없음)인가 */
+/** 모델 기록이 동결 특징 분류기(이어 학습 없음)인가 */
 export const isFastClassifier = (model: string | null | undefined): boolean =>
   typeof model === 'string' && model.startsWith('frozen_');
 
@@ -227,12 +288,12 @@ export function weightNames(ds: Dataset | undefined, synthetic?: string | null):
     const active = ds.classes.filter(
       (name) =>
         name !== 'background' &&
-        (name === synthetic || (ds.readiness.photosPerClass[name] ?? 0) > 0),
+        (name === synthetic || (own(ds.readiness.photosPerClass, name) ?? 0) > 0),
     );
     return ['background', ...active];
   }
   const totals = ds.readiness?.reviewedBoxesPerClass;
-  if (totals) return ds.classes.filter((name) => (totals[name] ?? 0) > 0);
+  if (totals) return ds.classes.filter((name) => (own(totals, name) ?? 0) > 0);
   if (!ds.more) {
     const active = new Set(
       Object.values(ds.annotations).flatMap((a) => (a.reviewed ? a.boxes.map((b) => b.cls) : [])),
@@ -348,15 +409,14 @@ export function buildAdvanced(
   return { options, errors };
 }
 
-/** 서버가 GPU 메모리 부족으로 시작하지 않았는가 (422 invalid_training_option의 문장) */
-export const isMemoryRefusal = (message: string): boolean => message.includes('GPU 메모리');
-
 /** 비교 표의 줄 순서: 미검 → 과검 → 재검이 적은 모델 먼저 (서버의 후보 순위와 같다). 종류 분류는 오분류가 첫 기준이다. */
 export function sortComparison<T extends CandidateValidation>(models: readonly T[]): T[] {
   return [...models].sort((a, b) => {
     const first = (m: CandidateValidation) => (m.missed === null ? (m.wrong ?? 0) : m.missed);
     return (
-      first(a) - first(b) || a.review - b.review || (a.falseRejects ?? 0) - (b.falseRejects ?? 0)
+      first(a) - first(b) ||
+      by(unsure(a), unsure(b)) ||
+      (a.falseRejects ?? 0) - (b.falseRejects ?? 0)
     );
   });
 }
@@ -383,7 +443,8 @@ export function bestMarks<T extends CandidateValidation>(
   }
   for (const m of tied) marks.set(m.modelId, 'tied');
   const second = tied[1];
-  if (second && top.review < second.review) marks.set(top.modelId, 'tiedFirst');
+  if (second && tied.every((m) => unsure(m) !== Infinity) && unsure(top) < unsure(second))
+    marks.set(top.modelId, 'tiedFirst');
   return marks;
 }
 
@@ -396,10 +457,21 @@ export function differenceFrom(value: number | null, base: number | null): numbe
 }
 
 /** 재검이 비교한 사진의 몇 %인가 (미검이 적어도 전부 재검일 수 있다) */
-export const reviewShare = (review: number, total: number): number =>
-  total > 0 ? Math.min(100, Math.max(0, Math.round((review / total) * 100))) : 0;
+export const reviewShare = (review: number, total: number): number | string => {
+  if (total <= 0 || review <= 0) return 0;
+  if (review >= total) return 100;
+  const rounded = Math.round((review / total) * 100);
+  return rounded === 0 ? '1% 미만' : rounded === 100 ? '99% 초과' : rounded;
+};
 
-type ComparisonInput = Pick<ModelListItem, 'splitDigest' | 'inputFormatBlocked'>;
+type ComparisonInput = Pick<
+  ModelListItem,
+  'splitDigest' | 'inputFormatBlocked' | 'filesUnreadable'
+>;
+
+export function usableModel(item: Pick<ModelListItem, 'inputFormatBlocked' | 'filesUnreadable'>) {
+  return !item.inputFormatBlocked && !item.filesUnreadable;
+}
 
 /** 목록의 첫 기록 순서로 A … Z, AA … AZ, BA … 를 붙인다. 후보를 숨겨도 기호를 유지한다. */
 export function comparisonGroups(items: readonly Pick<ComparisonInput, 'splitDigest'>[]) {
@@ -418,8 +490,9 @@ export function comparisonGroups(items: readonly Pick<ComparisonInput, 'splitDig
 /** 현재 목록에서 실제로 두 개 이상 선택할 수 있는 묶음이 있는가 */
 export function hasComparisonGroup(items: readonly ComparisonInput[]): boolean {
   const seen = new Set<string>();
-  for (const { splitDigest, inputFormatBlocked } of items) {
-    if (inputFormatBlocked || !splitDigest?.trim()) continue;
+  for (const item of items) {
+    const { splitDigest } = item;
+    if (!usableModel(item) || !splitDigest?.trim()) continue;
     if (seen.has(splitDigest)) return true;
     seen.add(splitDigest);
   }
@@ -428,10 +501,10 @@ export function hasComparisonGroup(items: readonly ComparisonInput[]): boolean {
 
 /** 보고 있는 모델과 같은 사진 분할로 학습한 다른 모델이 있는지 확인한다. */
 export function hasComparison(
-  items: readonly { id: string; splitDigest: string | null; inputFormatBlocked?: boolean }[],
+  items: readonly (ComparisonInput & { id: string })[],
   shown: string | null,
 ): boolean {
-  const eligible = items.filter((item) => !item.inputFormatBlocked);
+  const eligible = items.filter(usableModel);
   const digest = eligible.find((item) => item.id === shown)?.splitDigest;
   return (
     !!digest?.trim() && eligible.some((item) => item.id !== shown && item.splitDigest === digest)
@@ -440,12 +513,12 @@ export function hasComparison(
 
 /** 같은 분할로 학습한 모델끼리만 비교할 수 있다. 고른 것들이 비교할 수 있는가 */
 export function comparable(
-  items: readonly { id: string; splitDigest: string | null; inputFormatBlocked?: boolean }[],
+  items: readonly (ComparisonInput & { id: string })[],
   ids: readonly string[],
 ): boolean {
   if (ids.length < 2 || ids.length > 5 || new Set(ids).size !== ids.length) return false;
   const digests = ids.map(
-    (id) => items.find((i) => i.id === id && !i.inputFormatBlocked)?.splitDigest ?? null,
+    (id) => items.find((i) => i.id === id && usableModel(i))?.splitDigest ?? null,
   );
   return !!digests[0]?.trim() && digests.every((d) => d === digests[0]);
 }
@@ -517,7 +590,8 @@ export const isKnownSetting = (key: string): boolean => key in M.settings;
 export function candidateSettings(options: AdvancedOptions): string {
   const changes: string[] = [];
   for (const [key, value] of Object.entries(options)) {
-    if (value == null || key === 'model') continue;
+    // 파일이 있는 모델은 원래 그 파일로 시작하므로, 끈 경우에만 표시한다.
+    if (value == null || key === 'model' || (key === 'pretrained' && value === true)) continue;
     if (key === 'synthesis') {
       changes.push(
         M.candidateSynthesis(isPatchModel(options.model) ? null : options.synthesis?.targetClass),
@@ -572,11 +646,21 @@ export function sortingCounts(m: MetricSummary | null | undefined) {
   return { total, wrong };
 }
 
+/** 판정 기준을 적용하기 전의 오분류. 놓친 불량과 같은 수이면 한 번만 말하도록 null이다. */
+export const separateErrors = (errors: number | null | undefined, missed?: number | null) =>
+  errors == null || errors === missed ? null : errors;
+
 /** 서버가 기록한 평가 요약을 한 줄로. 없는 값은 말하지 않는다. 기록이 없으면 null. */
 export function metricLine(split: 'val' | 'test', m: MetricSummary | null): string | null {
   if (!m || m.total === null) return null;
   const head = split === 'val' ? M.metricVal(m.total) : M.metricTest(m.total);
   const parts: string[] = [];
+  if (m.earlierMissed || m.earlierMissedLocations) {
+    if (m.earlierMissed) parts.push(M.metricMissed(m.earlierMissed));
+    if (m.earlierMissedLocations) parts.push(MC.locationsShort(m.earlierMissedLocations));
+    if (m.missed != null || m.missedLocations != null) parts.push(M.earlierFiles);
+    return `${M.earlierMetric} · ${head} · ${parts.join(' · ')}`;
+  }
   if (m.missed != null) parts.push(M.metricMissed(m.missed));
   if (m.missedLocations) parts.push(MC.locationsShort(m.missedLocations));
   if (m.falseRejects != null) parts.push(M.metricFalse(m.falseRejects));
@@ -585,7 +669,73 @@ export function metricLine(split: 'val' | 'test', m: MetricSummary | null): stri
   if (m.correct != null && m.missed == null && m.wrong == null)
     parts.push(M.metricCorrect(m.correct));
   if (m.failed) parts.push(M.metricFailed(m.failed));
-  return parts.length > 0 ? `${head}: ${parts.join(' · ')}` : head;
+  if (m.notRecomputed != null) parts.push(M.metricNotRecomputed(m.notRecomputed));
+  const before = separateErrors(m.misclassifiedDefects, m.missed);
+  const errors = before === null ? '' : `${classReview.count(before)} · `;
+  return errors + (parts.length > 0 ? `${head}: ${parts.join(' · ')}` : head);
+}
+
+/**
+ * 모델 목록 한 줄의 숫자. 서버가 준 한 묶음의 평가만 쓰고 섞거나 더하지 않는다. 시험과 검증이 다 있으면 놓친 불량이
+ * 많은 쪽을 보인다. 서버의 판단이 검증에서 더 놓쳤다고 하면(목록에 검증 숫자가 없어도) 그 검증의 수를 보인다: 상태는
+ * `불량 놓침`인데 칸은 0장이면 안 된다. 놓친 장수가 같으면 시험에 다른 문제가 없을 때 검증을 보인다. 분모는 서버의 판단(modelUse)이
+ * 바로 그 평가에서 나왔을 때의 불량·양품 장수다. 같은 평가인지는 split으로 가린다: 총수와 놓친 장수는 다른 평가끼리도 같을
+ * 수 있다. 모르면 비운다.
+ */
+export function listedFigures(item: ModelListItem) {
+  if (item.filesUnreadable || item.inspectionRefusal?.reason === 'evaluation_unreadable')
+    return null;
+  const { val, test } = item.metrics;
+  const again = item.currentEvaluation;
+  const split = again || (test?.missed ?? -1) >= (val?.missed ?? -1) ? 'test' : 'val';
+  const m = again?.metrics ?? (split === 'test' ? (test ?? val) : val);
+  if (!m || m.total == null) return null;
+  const use = item.modelUse;
+  const wrong = m.wrong ?? sortingCounts({ ...m, total: m.total })?.wrong ?? null;
+  // 놓친 장수가 같아도 시험에만 있는 문제(위치 못 찾음, 앞선 평가의 놓침, 오분류)는 검증으로 바꾸며 숨기지 않는다.
+  const onlyInTest = !!(m.missedLocations || m.earlierMissed || separateErrors(wrong, m.missed));
+  if (
+    use?.split === 'val' &&
+    split === 'test' &&
+    use.total != null &&
+    use.missed != null &&
+    // 시험에서 재지 않은 수를 검증의 0장으로 채우지 않는다.
+    (use.missed > (m.missed ?? 0) || (use.missed === m.missed && !onlyInTest))
+  )
+    return {
+      split: 'val' as const,
+      total: use.total,
+      missed: use.missed,
+      missedOf: use.defects,
+      falseRejects: use.cells?.goodRejected ?? null,
+      falseOf: use.good,
+      review: use.review,
+      wrong: null,
+      missedLocations: null,
+      earlierMissed: null,
+    };
+  const shown = again || m === test ? ('test' as const) : ('val' as const);
+  const same =
+    !!use &&
+    // 평가를 밝히지 않은 답은 평가가 하나뿐일 때만 그 평가의 것이다.
+    (use.split == null ? !!again || !(test && val) : use.split === shown) &&
+    use.missed === (m.missed ?? null) &&
+    use.good != null &&
+    use.defects != null &&
+    use.good + use.defects === m.total;
+  return {
+    split: again ? ('again' as const) : shown,
+    total: m.total,
+    missed: m.missed ?? null,
+    missedOf: same ? use.defects : null,
+    falseRejects: m.falseRejects ?? (same ? use.cells?.goodRejected : null) ?? null,
+    falseOf: same ? use.good : null,
+    // 자동 합격 보류로 사람에게 보낸 사진은 빼고 센다. 다시 평가한 기록의 review에는 그 사진이 들어 있다.
+    review: (same ? use.review : null) ?? m.review ?? null,
+    wrong,
+    missedLocations: m.missedLocations ?? null,
+    earlierMissed: m.earlierMissed ?? null,
+  };
 }
 
 /** 카탈로그의 기본값을 칸에 보일 문장으로. 서버가 정하는 값(null)이나 없는 값은 null이다. */

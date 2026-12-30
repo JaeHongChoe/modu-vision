@@ -12,6 +12,10 @@ import { assistantUx as AU } from '../messages.review';
 import { helpPath } from '../screens/help/manual';
 import { announcements, type Signatures } from './announce';
 import { Composer, type ComposerActions } from './Composer';
+import { useKeepFocus } from './keepFocus';
+import { PlaceNote } from '../screens/inspection/PlaceNote';
+import { useConfirmGate } from '../screens/inspection/useConfirmGate';
+import { guardHistoryClick } from './history';
 import { PastRuns } from './PastRuns';
 import { ProviderNotice } from './ProviderNotice';
 import { RunTimeline } from './RunTimeline';
@@ -75,10 +79,12 @@ function ApprovalScroll({ panel }: { panel: RefObject<HTMLDivElement | null> }) 
     if (!body || !card) return;
     const area = body.getBoundingClientRect();
     const content = card.getBoundingClientRect();
+    // 떠 있는 단추 줄 위로 보이던 만큼만 넘긴다: 읽지 않은 줄을 건너뛰지 않는다. 끝까지 닿지 않으면 한 줄을 겹친다.
+    const bar = card.querySelector<HTMLElement>('.tl-actbar')?.offsetHeight ?? 0;
+    const seen = area.height - bar;
+    const rest = content.bottom - area.bottom + 8;
     body.scrollTop +=
-      direction === 'start'
-        ? content.top - area.top
-        : Math.min(area.height * 0.85, content.bottom - area.bottom + 8);
+      direction === 'start' ? content.top - area.top : rest > seen ? seen - 24 : rest;
   };
   return <Button onClick={show}>{direction === 'start' ? L.approvalStart : L.approvalNext}</Button>;
 }
@@ -110,11 +116,14 @@ export function AssistantPanel({
   // 편집기(박스·마스크·읽을 영역)가 열려 있는 화면에서는 좁은 폭에서 아래쪽 반 높이 시트로 연다.
   const editorOpen =
     where === 'data' && (task === 'location' || task === 'segmentation' || task === 'reading');
+  const historyGuard = useConfirmGate(null);
   const [pastOpen, setPastOpen] = useState(false);
   const composer = useRef<ComposerActions>(null);
   const active = view ? isActive(view.state) : false;
   const changedConnection =
     active && !providerBlocked && (run.connectionChanged || connection !== view?.connection);
+  const root = useRef<HTMLElement>(null);
+  useKeepFocus(root);
   const body = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const signatures = useRef<{ id: string; sigs: Signatures | null }>({ id: '', sigs: null });
@@ -157,6 +166,39 @@ export function AssistantPanel({
     }
   }, [timeline, state, pastOpen, providerBlocked, changedConnection]);
 
+  // 실행 결과를 보고 있을 때 창을 줄여도 마지막 안내와 해결 단추가 가려지지 않게 한다.
+  // 앞선 기록을 읽거나 승인 대상을 대조하는 동안에는 읽던 위치를 그대로 둔다.
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el || !state || active || pastOpen) return;
+    let height = el.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const next = el.clientHeight;
+      if (next < height && stick.current) el.scrollTop = el.scrollHeight;
+      height = next;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [state, active, pastOpen]);
+
+  useEffect(() => {
+    // 배경 막이 보일 때 Esc가 뒤쪽 사진의 검토나 편집을 끝내지 않게 한다.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !document.querySelector<HTMLElement>('.ap-scrim')?.offsetWidth)
+        return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      // 머리글은 막 위에 있다. 펴 둔 계정 메뉴에서 누른 Esc는 그 메뉴를 닫는다.
+      if (event.target instanceof Element && event.target.closest('.account-menu[open]')) return;
+      event.stopImmediatePropagation();
+      if (event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      onClose();
+      document.querySelector<HTMLElement>('.assistant-toggle')?.focus();
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [onClose]);
+
   const pending = view && pendingRequest(view.timeline, view.state);
   const waiting = pending && !run.checkingRemoval ? 1 : 0;
   const trainingJob =
@@ -170,7 +212,7 @@ export function AssistantPanel({
 
   return (
     <>
-      {/* 1180 px 미만에서는 패널이 화면 위에 뜨므로 뒤를 가리는 막을 둔다. 누르면 닫힌다. */}
+      {/* 1366 px 이하에서는 패널이 화면 위에 뜨므로 뒤를 가리는 막을 둔다. 누르면 닫힌다. */}
       <div
         className={`ap-scrim${editorOpen ? ' over-editor' : ''}`}
         aria-hidden="true"
@@ -179,6 +221,9 @@ export function AssistantPanel({
       <aside
         className={`assistant-panel${editorOpen ? ' over-editor' : ''}`}
         id="assistant-panel"
+        ref={root}
+        // 빈 곳을 눌러도 초점이 화면이 아니라 도우미에 남는다.
+        tabIndex={-1}
         data-assistant-panel
         data-help={helpPath('quality', '도우미')}
         aria-label={M.panelLabel}
@@ -272,7 +317,7 @@ export function AssistantPanel({
               className={run.removal.complete ? 'tl-card' : 'tl-card ending warn'}
               role={run.removal.complete ? 'status' : 'alert'}
             >
-              <h3>{L.removal.project(run.removal.project)}</h3>
+              <h3>{run.removal.name ? L.removal.project(run.removal.name) : L.unnamed.project}</h3>
               <p>
                 {run.removal.complete === null
                   ? L.removal.unknown
@@ -342,6 +387,7 @@ export function AssistantPanel({
               <RunTimeline
                 key={view.id}
                 checkingRemoval={run.checkingRemoval}
+                checkingDecision={run.checkingDecision}
                 unavailable={
                   run.checkingRemoval || !!run.lost || providerBlocked || changedConnection
                 }
@@ -355,9 +401,9 @@ export function AssistantPanel({
                   followNext();
                   return run.answer(id, text);
                 }}
-                onDecide={(id, accept) => {
+                onDecide={(id, accept, visibleMs) => {
                   followNext();
-                  return run.decide(id, accept);
+                  return run.decide(id, accept, visibleMs);
                 }}
                 onAttach={(id, handles) => {
                   followNext();
@@ -391,13 +437,14 @@ export function AssistantPanel({
                       {M.retry}
                     </Button>
                   ) : view.project === null ? (
-                    <Link className="link" to="/">
+                    <Link className="link" to="/" data-keeps-panel="">
                       {M.retryHome}
                     </Link>
                   ) : projectName ? (
                     <Link
                       className="link"
                       to={`/p/${encodeURIComponent(view.project)}/operate/trends`}
+                      data-keeps-panel=""
                     >
                       {M.retryProject(projectName)}
                     </Link>
@@ -415,6 +462,7 @@ export function AssistantPanel({
           <details
             className="ap-past"
             open={pastOpen}
+            onClickCapture={(event) => guardHistoryClick(event, historyGuard.takes)}
             onToggle={(e) => setPastOpen(e.currentTarget.open)}
           >
             <summary>{M.past.title}</summary>
@@ -430,6 +478,7 @@ export function AssistantPanel({
               }}
             />
           </details>
+          <PlaceNote by={historyGuard.refused} approval />
         </div>
 
         <footer className="ap-foot">

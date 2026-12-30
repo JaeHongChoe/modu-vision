@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link, NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { useCanAdminister } from '../../api';
-import { PageHeading } from '../../components/PageHeading';
+import { useCanAdminister, useRelease } from '../../api';
+import { PageHead } from '../../components/PageHeading';
 import { admin as M } from '../../messages.admin';
 import { usePageTitle } from '../../usePageTitle';
 import { StorageReadNotice } from '../StorageReadNotice';
@@ -12,8 +12,10 @@ import { GpuPanel } from './GpuPanel';
 import { FoldersPanel } from './FoldersPanel';
 import { AdminSummary } from './AdminSummary';
 import { PretrainedPanel } from './PretrainedPanel';
+import { UpgradePanel } from './UpgradePanel';
 import { pretrained as P, summary as SM } from '../../messages.adminSetup';
 import { gpu as G, line as L } from '../../messages.line';
+import { upgrade as U } from '../../messages.serverCare';
 import { UsersScreen, useAccount } from '../TeamSession';
 import { useMaybeAssistant } from '../../assistant/context';
 import { AssistantSettingsScreen } from '../../assistant/AssistantSettings';
@@ -30,6 +32,7 @@ interface Section {
 export function useAdminSections(): { title: string; items: Section[] }[] {
   const account = useAccount();
   const assistant = useMaybeAssistant();
+  const { line } = useRelease();
   // 관리자가 하는 순서대로: 계정 → 서버 폴더 → 라인 연동 → 결정 기록, 그다음 서버.
   // 항목이 하나뿐인 도우미 묶음은 두지 않고 도우미 설정을 서버 묶음 끝에 둔다.
   // 관리를 열면 요약(사용자·저장 공간·백업·GPU·알림·사전 학습 파일)이 먼저 보인다.
@@ -39,10 +42,10 @@ export function useAdminSections(): { title: string; items: Section[] }[] {
   if (account) groups.push({ title: M.groups.people, items: [{ path: 'users', label: M.users }] });
   groups.push(
     {
-      title: M.groups.line,
+      title: line ? M.groups.line : M.groups.inspection,
       items: [
         { path: 'folders', label: M.folders.nav },
-        { path: 'line-keys', label: L.nav.keys },
+        { path: 'line-keys', label: line ? L.nav.keys : L.nav.notices },
         { path: 'decisions', label: L.nav.decisions },
       ],
     },
@@ -52,6 +55,7 @@ export function useAdminSections(): { title: string; items: Section[] }[] {
         { path: 'gpus', label: G.nav },
         { path: 'pretrained', label: P.nav },
         { path: 'storage', label: M.storage },
+        ...(account ? [{ path: 'upgrade', label: U.nav }] : []),
         ...(assistant ? [{ path: 'assistant', label: M.assistant }] : []),
       ],
     },
@@ -64,11 +68,7 @@ export function Forbidden() {
   usePageTitle(M.forbiddenTitle);
   return (
     <section className="screen notfound">
-      <div>
-        <p className="eyebrow">{M.eyebrow}</p>
-        <PageHeading>{M.forbiddenTitle}</PageHeading>
-        <p className="lead">{M.forbidden}</p>
-      </div>
+      <PageHead title={M.forbiddenTitle} lead={M.forbidden} />
       <div>
         <Link className="btn primary" to="/">
           {M.home}
@@ -82,10 +82,7 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
   usePageTitle(title, M.title);
   return (
     <div className="stack admin-page">
-      <div>
-        <p className="eyebrow">{M.title}</p>
-        <PageHeading>{title}</PageHeading>
-      </div>
+      <PageHead above={M.title} title={title} />
       {title !== L.nav.decisions && <StorageReadNotice />}
       {children}
     </div>
@@ -96,6 +93,7 @@ export function AdminScreen() {
   const admin = useCanAdminister();
   const account = useAccount();
   const groups = useAdminSections();
+  const { line } = useRelease();
   if (!admin) return <Forbidden />;
   const has = (path: string) => groups.some((g) => g.items.some((i) => i.path === path));
   return (
@@ -150,10 +148,20 @@ export function AdminScreen() {
               </Page>
             }
           />
+          {has('upgrade') && (
+            <Route
+              path="upgrade"
+              element={
+                <Page title={U.title}>
+                  <UpgradePanel />
+                </Page>
+              }
+            />
+          )}
           <Route
             path="line-keys"
             element={
-              <Page title={L.nav.keys}>
+              <Page title={line ? L.nav.keys : L.nav.notices}>
                 <LineKeysPanel />
               </Page>
             }
