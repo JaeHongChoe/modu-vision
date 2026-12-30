@@ -44,7 +44,6 @@ export function jobApproval(item: ApprovalItem) {
     lines: [
       J.kind[kind] + ' · ' + M.jobState[state],
       ...(stamp ? [J.created(stamp)] : []),
-      J.number(id),
       J.effect[screen],
     ],
   };
