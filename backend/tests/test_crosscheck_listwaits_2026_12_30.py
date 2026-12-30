@@ -453,7 +453,6 @@ def test_today_names_or_refuses_a_project_that_is_filled(plant, monkeypatch):  #
     assert (refused.status_code, refused.json()["code"]) == (503, "records_preparing")
 
 
-@finding("LR5")
 def test_the_overview_goes_on_beside_a_project_that_is_filled(plant, monkeypatch):  # noqa: F811
     files(plant, 1)
     write(plant, [photo(1, "합격")])
