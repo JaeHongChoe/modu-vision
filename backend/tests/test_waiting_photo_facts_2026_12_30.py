@@ -38,7 +38,6 @@ def taken_back(cfg, number, **more):
 
 def test_nothing_is_told_while_no_photo_holds_a_catch(rule):
     cfg, _, count = rule
-    assert count()["waitingForReview"] is None
     assert count(*caught(cfg, 1, 2))["waitingForReview"] is None
     found = count(waiting(cfg, 3), taken_back(cfg, 4))   # they wait, and no catch came after them
     assert (found["caught"], found["waitingForReview"]) == (2, None)

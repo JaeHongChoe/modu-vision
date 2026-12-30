@@ -279,8 +279,8 @@ def _totals(db, rule, sums, since):
         totals["missScores"] = [score for score, in db.execute(f"select score {missed} order by place", (rule,))]
     first = one("place,unit", "pending=1 order by place limit 1") or ()
     totals.update(caught=before("caught", first), auditEligibleCaught=before("eligible", first))
-    if first and one("1", "caught=1 and place>=? limit 1", first[0]):
-        totals["waitingForReview"] = _waiting(db, first[1])
+    if first and (held := one("count(*)", "caught=1 and place>=?", first[0])[0]):
+        totals["waitingForReview"] = _waiting(db, first[1], held)
     totals["pendingDeadline"], totals["pendingSince"] = one("min(deadline),max(assigned)", "deadline is not null")
     totals["lastChange"] = one("max(changed)", "changed is not null")[0]
     totals["auditUpper95"] = field_evidence.upper95(totals["auditMissed"], totals["auditEligibleCaught"] + totals["auditMissed"])
@@ -293,15 +293,19 @@ def _totals(db, rule, sums, since):
     return totals
 
 
-def _waiting(db, unit):
-    """The first photo of a unit that waits for a person."""
-    found = db.execute("""select r.second,json_extract(d.body,'$.runId'),json_extract(d.body,'$.rowId'),d.id
+def _waiting(db, unit, held):
+    """The first photo of a unit that waits for a person, why it waits, and how many catches (``held``) wait with it."""
+    from . import field_evidence
+
+    found = db.execute("""select r.second,json_extract(d.body,'$.reasons','$.runId','$.rowId'),d.id
         from mes.field_tally_rows r join mes.decisions d on d.id=r.id
         where r.unit=? and r.counted=1 and r.pending=1 order by r.place limit 1""", (unit,)).fetchone()
     if not found:  # another unit may still await repair at startup
         return None
-    second, run, row, identifier = found
-    return dict(runId=run, rowId=row, decisionId=identifier, **({"secondCheck": True} if second else {}))
+    second, body, identifier = found
+    reasons, run, row = json.loads(body)
+    return dict(runId=run, rowId=row, decisionId=identifier, returnedFor=field_evidence.returned_for(reasons), heldCaught=held,
+                **({"secondCheck": True} if second else {}))
 
 
 def _put(db, rule, row, word, unit, names):
@@ -409,8 +413,13 @@ def supposed(db, key, since, said):
                                    order by place limit 1""", (rule,)).fetchone():
             if first[0] not in units:
                 members(first[0])
-            lay("decisions", db.execute("""select id,
-                json_object('runId',json_extract(body,'$.runId'),'rowId',json_extract(body,'$.rowId')) from mes.decisions where id in (select id from mes.field_tally_rows where unit=? and rule=?)""", (*first, rule)))
+            supposed_rows = {row["decisionId"]: row for row, _ in said}
+            for identifier, body in db.execute("""select id,json_extract(body,'$.reasons','$.runId','$.rowId') from mes.decisions
+                    where id in (select id from mes.field_tally_rows where unit=? and rule=?)""", (*first, rule)).fetchall():
+                kept = dict(zip(("reasons", "runId", "rowId"), json.loads(body)))
+                if identifier in supposed_rows:   # why it waits is part of what is supposed
+                    kept["reasons"] = supposed_rows[identifier].get("reasons")
+                lay("decisions", [(identifier, json.dumps(kept))])
         return _totals(own, rule, sums, since)
 
 

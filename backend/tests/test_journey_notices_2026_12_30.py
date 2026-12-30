@@ -162,13 +162,16 @@ def test_only_what_the_queue_proves_leaves_the_comparison():
 
 
 @pytest.mark.parametrize("address", [True, False, None])   # None: a backup of the published version, without the row
-def test_the_queue_is_read_from_a_folder_and_from_a_backup(tmp_path, monkeypatch, address):
-    monkeypatch.setattr(journey, "root", tmp_path, raising=False)
-    for name in ("journey", "other"):
+def test_the_queue_is_read_from_a_folder_and_from_a_backup(base, address):
+    """Another project has a queue of its own."""
+    tmp_path = base
+    for name in ("설치본-project1", "another-project2"):
         folder = tmp_path / "data/projects" / name / "v2"
         folder.mkdir(parents=True)
         with decision_records.connection(folder) as db:
-            if name == "journey":
+            if name == "another-project2":
+                db.execute("insert into mes.outbox(body) values(?)", (json.dumps(dict(type="drift_alert")),))
+            else:
                 if address is not None:
                     db.execute("insert into mes.hook values(1,?,'secret')", ("https://receiver.invalid" if address else None,))
                 for number, kind, attempts, decision in BACKUP["waiting"]:

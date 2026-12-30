@@ -616,20 +616,18 @@ def queue_of(file):
 
 
 def notices_in(source):
-    """The queue of the project of the journey, in a data folder or in a backup."""
-    found, ledger = [], "line-decisions.sqlite"
+    """The queue of the project of the journey, in a data folder or in a backup. Its folder ends with its number."""
+    project, ledger = (root / "base").read_text(encoding="utf-8").rpartition("/")[2], "line-decisions.sqlite"
     if Path(source).is_dir():
-        found = [queue_of(file) for file in Path(source).glob(f"projects/*/v2/{ledger}")]
-    else:
-        with tarfile.open(source) as archive, tempfile.TemporaryDirectory(dir=root) as folder:
-            for i, item in enumerate(archive):
-                if item.isfile() and re.fullmatch(rf"(?:.*/)?projects/[^/]+/v2/{re.escape(ledger)}", item.name):
-                    file = Path(folder) / f"{i}.sqlite"
-                    file.write_bytes(archive.extractfile(item).read())
-                    found.append(queue_of(file))
-    found = [queue for queue in found if queue]
-    assert len(found) <= 1
-    return found[0] if found else None
+        file, = Path(source).glob(f"projects/*{project}/v2/{ledger}")
+        return queue_of(file)
+    with tarfile.open(source) as archive, tempfile.TemporaryDirectory(dir=root) as folder:
+        for item in archive:
+            if item.isfile() and re.fullmatch(rf"(?:.*/)?projects/[^/]*{re.escape(project)}/v2/{re.escape(ledger)}", item.name):
+                file = Path(folder) / ledger
+                file.write_bytes(archive.extractfile(item).read())
+                return queue_of(file)
+    return None
 
 
 def continued(old, new, waiting=()):

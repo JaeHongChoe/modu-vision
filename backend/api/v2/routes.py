@@ -3748,8 +3748,13 @@ def _evidence_view(model_id, facts, target, *, tell_waiting=True):
     (``access.enforce``). For the others such a photo is one more photo to decide."""
     if not tell_waiting and (field := facts.get("fieldEvidence")):
         field = {key: value for key, value in field.items() if key != "secondChecksPending"}
-        if field.get("waitingForReview"):
-            field["waitingForReview"] = {key: value for key, value in field["waitingForReview"].items() if key != "secondCheck"}
+        if waiting := field.get("waitingForReview"):
+            from .decision_reasons import SOURCE_WAITING
+
+            waiting = {key: value for key, value in waiting.items() if key != "secondCheck"}
+            if waiting.get("returnedFor") == SOURCE_WAITING:   # it says as much of the photo it repeats (``neutral_rows``)
+                waiting["returnedFor"] = None
+            field["waitingForReview"] = waiting
         facts = dict(facts, fieldEvidence=field)
     n = facts.get("independentDefects", 0)
     misses = facts.get("independentMisses", 0)

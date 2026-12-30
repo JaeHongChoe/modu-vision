@@ -94,6 +94,11 @@ class RejectElsewhere(BaseModel):
     disputed: bool = False   # people differ there; no reject stands alone
 
 
+ReturnedFor = Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "carried_pass_ended",
+                      "decision_undone", "legacy_history", "record_behind", "settlement_open",
+                      "region_defect", "deleted_inspection_reject", "record_unmatched", "opinions_differ"]
+
+
 class InspectionPhoto(BaseModel):
     appliedNormalLabel: str | None = None
     """Normal label in the policy that admitted this photo. It can change within a watch."""
@@ -108,9 +113,7 @@ class InspectionPhoto(BaseModel):
     decisionRevision: int
     returnedForDisagreement: bool = False
     # Why an inherited decision was taken back: its original changed, or people decided the photo differently.
-    returnedFor: Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "carried_pass_ended",
-                         "decision_undone", "legacy_history", "record_behind", "settlement_open",
-                         "region_defect", "deleted_inspection_reject", "record_unmatched", "opinions_differ"] | None = None
+    returnedFor: ReturnedFor | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
     # Whether the first person's name and opinion were displayed to the account until its second opinion was stored:
     # hidden (not displayed), readable (displayed, or not known), unknown (not recorded).
