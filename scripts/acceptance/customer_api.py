@@ -596,21 +596,19 @@ PASSES_CHANGED = "passes_changed"   # one notice for all the passes that an upda
 
 
 def queue_of(file):
-    """The queue of one project, or None where no receiver was ever registered."""
+    """The queue of one project, or None where nothing was ever queued. A backup holds the queue without the receiver: the
+    published version leaves the whole row out, so a missing receiver says nothing."""
     with contextlib.closing(sqlite3.connect(file.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)) as db:
         db.execute("begin")
         if not db.execute("select 1 from sqlite_master where name='hook'").fetchone():
-            return None
-        hook = db.execute("select url from hook").fetchone()
-        if hook is None:
             return None
         waiting = []
         for number, body, attempts in db.execute("select id,body,attempts from outbox order by id"):
             notice = json.loads(body)
             waiting.append([number, notice.get("type", "decision"), attempts, notice.get("decisionId")])
         numbered = db.execute("select seq from sqlite_sequence where name='outbox'").fetchone()
-        return dict(
-            address=hook[0] is not None, waiting=waiting, last=numbered[0] if numbered else 0,
+        return numbered and dict(
+            address=db.execute("select 1 from hook where url is not null").fetchone() is not None, waiting=waiting, last=numbered[0],
             failed=[list(row) for row in db.execute("select id,type from failed_alerts order by id")],
             retried=[number for number, in db.execute("select id from alert_first_failure order by id")],
             attempts=[list(row) for row in db.execute(
@@ -1520,8 +1518,10 @@ def keep_notices(name, archive):
     """The queue in the backup that the later answers are held against."""
     held = notices_in(archive)
     (root / f"{name}.notices").write_text(json.dumps(held), encoding="utf-8")
-    result(f"notices in the backup: waiting={len(held['waiting'])} failed={len(held['failed'])} attempts={len(held['attempts'])}"
-           if held else "no receiver in the backup")
+    if held:
+        result(f"notices in the backup: waiting={len(held['waiting'])} failed={len(held['failed'])} attempts={len(held['attempts'])}")
+    else:
+        fail("the backup holds no queue of notices")
 
 
 def expected_copies():

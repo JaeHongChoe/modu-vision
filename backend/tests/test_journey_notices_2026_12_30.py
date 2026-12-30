@@ -161,7 +161,7 @@ def test_only_what_the_queue_proves_leaves_the_comparison():
     assert journey.still(SERVER, other)["alerts"]["affectedProjects"] == [dict(id="project1")]
 
 
-@pytest.mark.parametrize("address", [True, False])
+@pytest.mark.parametrize("address", [True, False, None])   # None: a backup of the published version, without the row
 def test_the_queue_is_read_from_a_folder_and_from_a_backup(tmp_path, monkeypatch, address):
     monkeypatch.setattr(journey, "root", tmp_path, raising=False)
     for name in ("journey", "other"):
@@ -169,7 +169,8 @@ def test_the_queue_is_read_from_a_folder_and_from_a_backup(tmp_path, monkeypatch
         folder.mkdir(parents=True)
         with decision_records.connection(folder) as db:
             if name == "journey":
-                db.execute("insert into mes.hook values(1,?,'secret')", ("https://receiver.invalid" if address else None,))
+                if address is not None:
+                    db.execute("insert into mes.hook values(1,?,'secret')", ("https://receiver.invalid" if address else None,))
                 for number, kind, attempts, decision in BACKUP["waiting"]:
                     body = dict(decisionId=decision) if kind == "decision" else dict(type=kind)
                     db.execute("insert into mes.outbox(id,body,attempts) values(?,?,?)", (number, json.dumps(body), attempts))
@@ -180,7 +181,7 @@ def test_the_queue_is_read_from_a_folder_and_from_a_backup(tmp_path, monkeypatch
     with tarfile.open(tmp_path / "backup.tar.gz", "w:gz") as archive:
         archive.add(tmp_path / "data/projects", "projects")
     for source in (tmp_path / "data", tmp_path / "backup.tar.gz"):
-        assert journey.notices_in(source) == BACKUP | dict(address=address)
+        assert journey.notices_in(source) == BACKUP | dict(address=bool(address))
 
 
 MOUNTS = """21 1 8:1 / / {root} - ext4 /dev/root rw
