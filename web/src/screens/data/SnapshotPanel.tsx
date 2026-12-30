@@ -19,8 +19,8 @@ import { common } from '../../messages';
 import { organize as M } from '../../messages.organize';
 
 /**
- * 스냅샷 서랍: 이름 붙여 만들기, 목록, 지금과 비교(추가·삭제·바뀜 수와 해당 사진 보기), 사진 목록 CSV, 지우기.
- * 스냅샷은 기록일 뿐 학습이나 판정에 쓰이지 않는다.
+ * 저장한 시점 서랍: 이름 붙여 만들기, 목록, 지금과 비교(추가·삭제·바뀜 수와 해당 사진 보기), 사진 목록 CSV, 지우기.
+ * 저장한 시점은 기록일 뿐 학습이나 판정에 쓰이지 않는다.
  */
 export function SnapshotPanel({
   projectId,

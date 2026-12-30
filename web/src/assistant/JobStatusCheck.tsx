@@ -16,13 +16,19 @@ function problem(error: unknown) {
     if (['http-403', 'forbidden', 'permission_denied'].includes(error.code))
       return { error: J.denied };
     if (['http-404', 'not_found', 'assistant_job_unknown'].includes(error.code))
-      return { error: J.unverified, showId: true };
+      return { error: J.unverified, showJob: true };
   }
   return { error: actionProblem(error, J.readFailed) };
 }
 
 type Reading =
-  { status: string; time: string } | { error: ActionProblem; showId?: boolean } | 'busy' | null;
+  { status: string; time: string } | { error: ActionProblem; showJob?: boolean } | 'busy' | null;
+
+/** 작업은 번호가 아니라 종류와 접수 시각으로 부른다. */
+function JobName({ job }: { job: ReviewedJob }) {
+  const stamp = job.createdAt && formatEventTime(job.createdAt, true);
+  return <p>{J.kind[job.kind] + (stamp ? ' · ' + J.created(stamp) : '')}</p>;
+}
 
 /** 마지막 중지 응답은 이력에 남기고, 사용자가 따로 조회한 시각과 상태를 구분한다. */
 export function JobStatusCheck({ job, admin }: { job: ReviewedJob; admin: boolean }) {
@@ -73,12 +79,12 @@ export function JobStatusCheck({ job, admin }: { job: ReviewedJob; admin: boolea
         ('error' in reading ? (
           <div className="tl-job-reading" role="alert">
             <ActionMessage problem={reading.error} project={job.project} admin={admin} />
-            {reading.showId && <p>{J.number(job.id)}</p>}
+            {reading.showJob && <JobName job={job} />}
           </div>
         ) : (
           <div className="tl-job-reading" role="status">
             <strong>{J.latest(reading.status)}</strong>
-            <p>{J.number(job.id)}</p>
+            <JobName job={job} />
             <p>{J.readAt(reading.time)}</p>
           </div>
         ))}
