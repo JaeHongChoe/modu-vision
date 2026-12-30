@@ -9,8 +9,8 @@ import type {
   WebhookConfigured,
   WebhookState,
 } from '../line';
-import type { DecisionSummary, KeyList } from '../generated';
-import { searchParams } from '../trends';
+import type { DecisionSummary, KeyList, OperationDay } from '../generated';
+import { searchParams, recordHeaders } from '../trends';
 import type { Http } from './client';
 import { ApiError } from '../types';
 import { line as L } from '../../messages.line';
@@ -40,27 +40,36 @@ export function createHttpLine(
   const run = (projectId: string, id: string) =>
     http.get<InspectionRun>(`${base(projectId)}/inspections/${enc(id)}`);
   return {
-    reviewRegion: (projectId, runId, rowId, index, decision, evidenceHash) =>
+    reviewRegion: (projectId, runId, rowId, index, decision, evidenceHash, shown) =>
       http.json<InspectionRow>(
         `${base(projectId)}/inspections/${enc(runId)}/photos/${rowId}/regions/${index}/decision`,
         {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ decision, evidenceHash }),
+          body: JSON.stringify({ decision, evidenceHash, expectedDecision: shown }),
         },
       ),
-    async startWatch(projectId, options, expected) {
-      const modelId = await resolveModel(projectId, expected);
+    async startWatch(projectId, options, expected, act) {
+      const modelId =
+        act?.retry && expected?.modelId
+          ? expected.modelId
+          : await resolveModel(projectId, expected);
+      const headers: Record<string, string> = {};
+      if (expected?.revision) headers['If-Match'] = expected.revision;
+      if (act) headers['Idempotency-Key'] = act.key;
       const started = await http.post<{ id: string }>(
         `${base(projectId)}/models/${enc(modelId)}/inspections/watch`,
         options,
-        expected?.revision ? { 'If-Match': expected.revision } : undefined,
+        headers,
       );
       return run(projectId, started.id);
     },
     // 서버는 일시 정지·재개에 검사 상태를 그대로 돌려준다.
-    controlWatch: (projectId, runId, action) =>
-      http.post<InspectionRun>(`${base(projectId)}/inspections/${enc(runId)}/watch/${action}`),
+    controlWatch: (projectId, runId, action, expectedStop) =>
+      http.post<InspectionRun>(
+        `${base(projectId)}/inspections/${enc(runId)}/watch/${action}` +
+          (expectedStop == null ? '' : `?expectedStop=${expectedStop}`),
+      ),
     async listInferenceKeys(projectId) {
       return (await http.collection<KeyList>(`${base(projectId)}/inference-keys`)).items;
     },
@@ -90,9 +99,10 @@ export function createHttpLine(
         throw new ApiError('line_key_unconfirmed', L.keys.settingsUnknown);
       }
     },
-    async resumeInferenceKey(projectId, keyId) {
+    async resumeInferenceKey(projectId, keyId, expectedError) {
       const resumed = await http.post<boolean>(
-        `${base(projectId)}/inference-keys/${enc(keyId)}/resume`,
+        `${base(projectId)}/inference-keys/${enc(keyId)}/resume` +
+          (expectedError == null ? '' : `?expectedError=${expectedError}`),
       );
       if (resumed !== true)
         throw new ApiError('line_key_unconfirmed', overview.alerts.resumeUnknown);
@@ -108,15 +118,22 @@ export function createHttpLine(
       if (result?.revoked !== true)
         throw new ApiError('line_key_unconfirmed', L.keys.revokeUnknown);
     },
+    operationDay: (projectId) => http.get<OperationDay>(`${base(projectId)}/operation-day`),
     decisionSummary: (projectId, range) =>
       http.get<DecisionSummary>(`${base(projectId)}/decision-summary?${params(range)}`),
     listDecisions: (projectId, query) =>
-      http.get<DecisionPage>(`${base(projectId)}/decisions?${params(query)}`),
+      http.json<DecisionPage>(
+        `${base(projectId)}/decisions?${params(query)}`,
+        recordHeaders(query.timeZone),
+      ),
     async exportDecisions(projectId, { search, ...query }, format) {
       const path = search
         ? `decision-search?format=${format}&${searchParams({ ...search, ...query })}`
         : `decisions?${params(query, { format })}`;
-      const { blob, headers } = await http.blobWithHeaders(`${base(projectId)}/${path}`);
+      const { blob, headers } = await http.blobWithHeaders(
+        `${base(projectId)}/${path}`,
+        recordHeaders(query.timeZone),
+      );
       const count = headers.get('X-Record-Count');
       return {
         blob,

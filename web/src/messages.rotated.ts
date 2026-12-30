@@ -79,8 +79,6 @@ export const rotated = {
   metricsAngleCount: (n: number) => `${num(n)}쌍`,
   metricsBudgetValue: (n: number) => `${num(n)}개 이하`,
   metricsNone: '–',
-  belowPointOne: '0.1% 미만',
-  overNinetyNine: '99.9% 초과',
   metricsNote:
     '각 행은 사진당 평균 오검출이 한도 이내가 되도록 점수 기준을 바꿔 계산했습니다. 운영 검사에서 고정한 기준과 다를 수 있습니다.',
   metricsFloor: '검사 정책의 점수 하한을 통과한 후보만 셉니다.',
