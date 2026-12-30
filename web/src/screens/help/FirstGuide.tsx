@@ -6,12 +6,19 @@ import { firstGuide as M } from '../../messages.help';
 import type { User } from '../../api/session';
 import { useAccount } from '../TeamSession';
 import { Button } from '../../components/Button';
-import { forgetGuideSeen, guideRole, guideScreen, guideSeen, markGuideSeen } from './guideState';
+import {
+  firstModelGuide,
+  forgetGuideSeen,
+  guideRole,
+  guideScreen,
+  guideSeen,
+  markGuideSeen,
+} from './guideState';
 import { helpPath } from './manual';
 import './help.css';
 
 /**
- * 처음 로그인한 사용자에게 한 번 보이는 역할별 세 줄 안내. 팀 로그인이 있는 서버에서만 보인다.
+ * 처음 로그인한 사용자에게 한 번 보이는 역할별 한 줄 안내. 세 가지 할 일은 펼쳐서 읽는다. 팀 로그인이 있는 서버에서만 보인다.
  * `오늘` 화면에만 보이고(다른 작업 화면 위에는 얹지 않는다), 닫으면 이 브라우저에서 다시 보이지 않는다
  * (사용자별로 기억). 도움말 화면의 `처음 안내 다시 보기`로 다시 연다.
  */
@@ -45,50 +52,66 @@ function Guide({ user }: { user: User }) {
   const projects = useProjects();
   const [closed, setClosed] = useState(false);
   if (closed || guideSeen(user.id)) return null;
-  if (!user.administrator && projects.isPending) return null;
-  if (!user.administrator && projects.isError)
-    return (
-      <section className="first-guide-error card pad notice row" role="alert">
-        <span>{M.projectsFailed}</span>
-        <Button size="sm" disabled={projects.isFetching} onClick={() => void projects.refetch()}>
-          {M.projectsRetry}
-        </Button>
-      </section>
+  if (projects.isError) return null;
+  if (projects.isPending)
+    return user.administrator && guideSeen(firstModelGuide(user.id)) ? null : (
+      <div className="first-guide-space" aria-hidden="true" />
     );
   const role = guideRole(!!user.administrator, projects.data);
+  const seenAs = role === 'adminFirst' ? firstModelGuide(user.id) : user.id;
+  if (guideSeen(seenAs)) return null;
   const guide = M.roles[role];
   const name =
-    role === 'sample' ? M.roles.sample.name : role === 'none' ? M.start : roles[role].name;
+    role === 'sample'
+      ? M.roles.sample.name
+      : role === 'none'
+        ? M.start
+        : roles[role === 'adminFirst' ? 'admin' : role].name;
   const close = () => {
-    markGuideSeen(user.id);
+    markGuideSeen(seenAs);
     setClosed(true);
   };
   return (
     <section className="first-guide card" aria-labelledby="first-guide-title">
-      <div className="first-guide-body">
-        <h2 id="first-guide-title">{M.title(name)}</h2>
+      <details className="first-guide-body">
+        <summary>
+          <h2 id="first-guide-title">{M.title(name)}</h2>
+        </summary>
         <ol>
           {guide.lines.map((line) => (
             <li key={line}>{line}</li>
           ))}
         </ol>
         <p className="first-guide-note">{M.note}</p>
-      </div>
+      </details>
       <div className="first-guide-actions">
+        {role === 'adminFirst' && (
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => {
+              const heading = document.getElementById('home-create');
+              heading?.focus({ preventScroll: true });
+              heading?.scrollIntoView({ block: 'start' });
+            }}
+          >
+            {M.startFirst}
+          </Button>
+        )}
         {!!user.administrator && (
-          <Link className="btn primary" to="/admin/users">
+          <Link className="btn sm" to="/admin/users">
             {M.manageUsers}
           </Link>
         )}
         <a
-          className="btn"
+          className="btn sm"
           href={helpPath(guide.page, 'anchor' in guide ? guide.anchor : undefined)}
           target="_blank"
           rel="noopener"
         >
           {M.open}
         </a>
-        <button type="button" className="btn" onClick={close}>
+        <button type="button" className="btn sm" onClick={close}>
           {M.dismiss}
         </button>
       </div>
