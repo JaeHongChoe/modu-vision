@@ -10,34 +10,41 @@ for (const [scene, missed, locations] of [
   ['dense-poor', 1, 16],
   ['dense-moderate', 0, 3],
 ] as const) {
-  test(`저장 평가에서 놓친 불량 ${missed}장과 위치를 찾지 못한 불량 ${locations}장을 구분하고 지정 사유를 요구한다`, async ({
-    page,
-  }) => {
+  test(`저장 평가에서 놓친 불량 ${missed}장과 위치를 찾지 못한 불량 ${locations}장을 구분하고 ${
+    scene === 'dense-poor' ? '지정 단추를 두지 않는다' : '지정 사유를 요구한다'
+  }`, async ({ page }) => {
     await page.goto(`/p/sample-detection/result?fake=fast&record=${scene},saved-evaluation`);
     const label = `위치를 찾지 못한 불량 사진 ${locations}장`;
     const figure = strip(page).locator('[data-figure="miss"]');
-    await expect(figure.locator('.decision-num')).toHaveText(`${missed} / 19장`);
-    await expect(figure.locator('[data-figure="locations"]')).toHaveText(label);
+    await expect(figure).toHaveText(
+      missed ? `불량 19장 중 ${missed}장을 놓쳤습니다.` : '불량 19장 중 놓친 사진이 없습니다.',
+    );
+    await expect(strip(page).locator('[data-figure="locations"]')).toHaveText(label);
     const bar = page.locator('.usebar');
-    await expect(bar).toContainText(`놓친 불량 ${missed}장 · ${label}`);
     const designate = bar.getByRole('button', { name: '운영 모델로 지정…', exact: true });
     if (scene === 'dense-poor') {
       await expect(strip(page).locator('[data-verdict="improve"]')).toBeVisible();
       await expect(bar.getByRole('button', { name: /검사 시작/ })).toHaveCount(0);
-      await expect(designate).toBeHidden();
-      await bar.getByText('운영 모델과 평가 기록 보기').click();
+      // 검사할 수 없는 모델은 지정할 수도 없다: 접힌 곳에도 지정 단추가 없다
+      await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
+      await expect(page.locator('.model-record').first()).toBeVisible();
+      await expect(page.getByRole('button', { name: /운영 모델로 지정/ })).toHaveCount(0);
+      return;
     }
     await designate.click();
     const dialog = page.getByRole('alertdialog');
     await expect(dialog.getByRole('row', { name: /^놓친 불량/ })).toContainText(
-      `검증에서 놓친 불량 ${missed}장`,
+      `검증 ${missed}장 / 19장`,
     );
     await expect(dialog.getByRole('row', { name: /^위치를 찾지 못한 불량 사진/ })).toContainText(
       `검증 ${locations}장`,
     );
-    await dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }).click();
-    await expect(dialog.getByLabel('지정 사유 (필수)')).toBeFocused();
-    await expect(dialog).toContainText('지정 사유를 적으십시오.');
+    // 사유를 적기 전에는 지정 단추가 꺼져 있고 까닭이 그 옆에 있다
+    await expect(dialog.getByLabel('지정 사유 (필수)')).toBeVisible();
+    await expect(
+      dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }),
+    ).toBeDisabled();
+    await expect(dialog).toContainText('지정 사유를 두 글자 이상 적으십시오.');
   });
 }
 
@@ -47,28 +54,23 @@ test('검사 금지 모델: 판단 요약이 검사하지 말라고 하고, 다�
   await page.goto('/p/sample-detection/result?fake=fast&record=dense-poor');
   await expect(strip(page)).toBeVisible();
   await expect(strip(page).locator('[data-verdict="improve"]')).toHaveText(
-    '이 모델로 검사하지 마십시오',
+    '불량 62곳 중 58곳을 놓쳤습니다.',
   );
   await expect(strip(page).locator('[data-figure="use"]')).toContainText(
-    '불량을 찾는 비율이 낮아 폴더 검사 화면에서 시험·운영 검사를 시작할 수 없습니다.',
+    '이 모델로 검사하지 마십시오. 불량을 찾는 비율이 낮아 폴더 검사 화면에서 시험·운영 검사를 시작할 수 없습니다.',
   );
-  await expect(strip(page).locator('[data-figure="miss"] .decision-num')).toHaveText('58 / 62곳');
-  const improve = page.getByTestId('improve-actions');
-  await expect(improve.getByRole('heading', { name: '모델 개선' })).toBeVisible();
-  await expect(improve).toContainText('박스를 그린 뒤 다시 학습하십시오.');
-  await expect(improve.getByRole('button', { name: '고급 학습으로 다시 학습' })).toBeVisible();
-  await expect(improve.getByRole('button', { name: '학습 기록과 비교' })).toBeVisible();
-  // 맨 아래 사용 막대도 검사가 아니라 개선으로 이끈다
+  // 채운 단추는 하나이고 검사가 아니라 개선으로 이끈다
   await expect(page.getByRole('button', { name: /검사 시작/ })).toHaveCount(0);
-  await improve.getByRole('button', { name: '놓친 불량과 비슷한 사진 더하기' }).click();
+  await expect(page.locator('#main .btn.primary')).toHaveCount(1);
+  await strip(page).getByRole('button', { name: '놓친 불량과 비슷한 사진 더하기' }).click();
   await expect(page).toHaveURL(/\/p\/sample-detection\/data/);
 });
 
-test('보통 모델: 판단 요약에 개선 묶음이 없다', async ({ page }) => {
+test('보통 모델: 검사하지 말라고 하지 않는다', async ({ page }) => {
   await page.goto('/p/sample-detection/result?fake=fast&record=dense-moderate');
   await expect(strip(page)).toBeVisible();
   await expect(strip(page).locator('[data-verdict="improve"]')).toHaveCount(0);
-  await expect(page.getByTestId('improve-actions')).toHaveCount(0);
+  await expect(page.locator('#main .btn.primary')).toHaveCount(1);
 });
 
 test('평가 사진에 불량이 없으면 놓친 수 대신 잴 수 없다고 하고, 이유도 그렇게 말한다', async ({
@@ -79,9 +81,7 @@ test('평가 사진에 불량이 없으면 놓친 수 대신 잴 수 없다고 �
   await expect(strip(page).locator('[data-figure="use"]')).toContainText(
     '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다',
   );
-  await expect(strip(page).locator('[data-figure="miss"]')).toContainText(
-    '평가 사진에 불량이 없어 잴 수 없습니다',
-  );
+  await expect(strip(page)).not.toContainText('놓친');
 });
 
 test('검출 오판정 사진은 격자로 보이고, 오류 종류·불량 종류로 거르고, 크게 보며 넘긴다', async ({
@@ -155,23 +155,71 @@ test('운영 모델 지정 창: 숫자와 한 줄 판정이 먼저, 자세한 �
     .click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByRole('rowheader', { name: '놓친 불량' })).toBeVisible();
-  await expect(dialog.locator('.dd-verdict')).toContainText('양품으로 판정했습니다');
+  await expect(dialog.locator('.dd-verdict')).toBeInViewport({ ratio: 1 });
+  await expect(dialog.locator('.dd-evidence > .dd-verdict ~ .dd-figures')).toBeAttached();
+  // 경고는 한 문장만 펼쳐 두고 나머지는 한 접힘에 있다
+  await expect(dialog.locator('.dd-verdict > p')).toHaveCount(1);
   await expect(dialog.locator('.dd-verdict')).toContainText(
-    /불량 [\d,]+장을 양품으로 판정했습니다\. 지정하려면 사유를 적으십시오\./,
+    /불량 [\d,]+장이 합격 후보입니다\.|불량 [\d,]+장을 놓쳤습니다/,
   );
-  expect(
-    (await dialog.locator('.dd-verdict').innerText()).match(/지정하려면 사유를 적으십시오/g),
-  ).toHaveLength(1);
+  await expect(dialog.locator('.dd-verdict')).not.toContainText('사유를 적으십시오');
   await expect(dialog.getByTestId('designation-daily')).toBeVisible();
   await expect(dialog.getByRole('heading', { name: '바뀌는 것' })).toBeHidden();
   await dialog.getByText('자세히: 바뀌는 것과 판정 기준').click();
   await expect(dialog.getByRole('heading', { name: '바뀌는 것' })).toBeVisible();
   // 사유 칸은 그대로: 놓친 불량이 있으면 사유 없이 지정되지 않는다
   await expect(dialog.getByLabel('지정 사유 (필수)')).toBeVisible();
-  await dialog.getByRole('button', { name: '운영 모델로 지정' }).click();
-  await expect(dialog.getByText('지정 사유를 적으십시오.')).toBeVisible();
-  await expect(dialog.getByText('지정 사유를 적으십시오.')).toBeInViewport({ ratio: 1 });
-  await expect(dialog.getByLabel('지정 사유 (필수)')).toBeFocused();
-  await expect(dialog.getByLabel('지정 사유 (필수)')).toBeInViewport({ ratio: 1 });
+  const confirm = dialog.getByRole('button', { name: '운영 모델로 지정' });
+  const needed = dialog.getByText('지정 사유를 두 글자 이상 적으십시오.');
+  await expect(confirm).toBeDisabled();
+  await expect(needed).toBeInViewport({ ratio: 1 });
+  // 한 글자와 빈칸은 사유가 아니다
+  await dialog.getByLabel('지정 사유 (필수)').fill(' 가 ');
+  await expect(confirm).toBeDisabled();
+  await expect(needed).toBeVisible();
+  await dialog.getByLabel('지정 사유 (필수)').fill('확인');
+  await expect(confirm).toBeEnabled();
+  await expect(needed).toHaveCount(0);
   await expect(dialog).toBeVisible();
+});
+
+test('운영 모델 유무와 관계없이 지정 사유와 단추가 긴 표와 따로 보인다', async ({ page }) => {
+  for (const [width, height] of [
+    [1366, 768],
+    [1920, 1080],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    for (const operating of [true, false]) {
+      await page.goto(
+        operating
+          ? '/p/recent-screw/operate/model?fake=fast&record=turned-checking'
+          : '/p/sample-detection/result?fake=fast&record=dense-moderate,saved-evaluation',
+      );
+      await page.getByRole('button', { name: '운영 모델로 지정…', exact: true }).first().click();
+      const dialog = page.getByRole('alertdialog');
+      const field = dialog.getByLabel('지정 사유 (필수)');
+      const label = dialog.locator('label', { hasText: '지정 사유 (필수)' });
+      const confirm = dialog.getByRole('button', { name: '운영 모델로 지정', exact: true });
+      await expect(dialog.getByRole('columnheader', { name: /지금 운영 모델/ })).toHaveCount(
+        operating ? 1 : 0,
+      );
+      const visible = async () => {
+        for (const part of [label, field, confirm]) await expect(part).toBeInViewport({ ratio: 1 });
+        const box = (await field.boundingBox())!;
+        expect(box.y + box.height).toBeLessThanOrEqual(
+          (await dialog.locator('.modal-acts').boundingBox())!.y,
+        );
+      };
+      await visible();
+      await expect(confirm).toBeDisabled();
+      await dialog.getByText('자세히: 바뀌는 것과 판정 기준').click();
+      await dialog.getByTestId('routing-forecast').scrollIntoViewIfNeeded();
+      await visible();
+      await dialog.getByText('지정 사유를 두 글자 이상 적으십시오.').click();
+      await expect(field).toBeFocused();
+      await field.fill('확인');
+      await expect(confirm).toBeEnabled();
+      await visible();
+    }
+  }
 });

@@ -112,6 +112,8 @@ def test_cli_writes_the_state_and_prints_the_device(monkeypatch, tmp_path, capsy
     gpus(monkeypatch, ["RTX A"])
     monkeypatch.delenv("MODU_PATCH_ORT_DEVICE", raising=False)
     monkeypatch.delenv("MV_INSPECTION_DEVICE", raising=False)
+    monkeypatch.setattr(device, "_PROBE_COMMAND",
+                        [sys.executable, "-c", f"print({json.dumps(device.probe())!r})"])
     assert device.main(["probe", "--data", str(tmp_path), "--print-device"]) == 0
     out = capsys.readouterr()
     assert out.out.strip() == "cuda:0" and "GPU 0" in out.err
@@ -145,3 +147,55 @@ def test_a_shared_inspection_gpu_stays_open_for_training(monkeypatch, tmp_path):
     assert gpu_pool.claim(ResourceLeases(tmp_path / "dedicated"), "job", spec)[1] == "no_free_gpu"
     monkeypatch.setenv("MODU_PATCH_ORT_SHARED", "1")
     assert gpu_pool.claim(ResourceLeases(tmp_path / "shared"), "job", spec)[0]["selector"] == "0"
+
+
+@pytest.mark.parametrize("drift", [0.0002, float("nan")])
+def test_probe_rejects_reduced_precision(monkeypatch, drift):
+    fake_ort(monkeypatch, drift=drift)
+    gpus(monkeypatch, ["RTX A"])
+    assert device.probe({})["reason"] == "mismatch"
+
+
+def test_continuing_fallback_and_recovery(tmp_path, monkeypatch):
+    monkeypatch.setenv("MV_DATA", str(tmp_path))
+    monkeypatch.delenv("MV_INSPECTION_DEVICE", raising=False)
+    monkeypatch.delenv("MODU_PATCH_ORT_DEVICE", raising=False)
+    cpu = dict(device="cpu", checkedAt="first", reason="no_gpu")
+    device.write(tmp_path, cpu)
+    assert device.fallback() is None
+    device.write(tmp_path, dict(device="cuda:0", reason="gpu"))
+    device.write(tmp_path, cpu)
+    device.write(tmp_path, dict(cpu, checkedAt="second"))
+    assert device.fallback()["since"] == "first"
+    assert device.FIX["no_gpu"] in device.fallback()["message"]
+    monkeypatch.setenv("MV_INSPECTION_DEVICE", "cpu")
+    assert device.fallback() is None
+    monkeypatch.delenv("MV_INSPECTION_DEVICE")
+    device.write(tmp_path, dict(device="cuda:0", reason="gpu"))
+    assert device.fallback() is None
+    monkeypatch.setenv("MODU_PATCH_ORT_DEVICE", "cuda:0")
+    monkeypatch.setattr(device, "_cpu_graphs", {})
+    device.judged("one", ["CPUExecutionProvider"])
+    first = device.fallback()
+    device.judged("two", ["CUDAExecutionProvider"])
+    device.judged("one", ["CPUExecutionProvider"])
+    assert first and device.fallback() == first
+    device.judged("one", ["CUDAExecutionProvider"])
+    assert device.fallback() is None
+
+
+def test_session_reports_the_provider_that_returned_the_answer(tmp_path, monkeypatch):
+    from backend.engine import inspection_session
+    ort = fake_ort(monkeypatch)
+    monkeypatch.setenv("MODU_PATCH_ORT_DEVICE", "cuda:0")
+    monkeypatch.delenv("MV_INSPECTION_DEVICE", raising=False)
+    monkeypatch.setattr(device, "_cpu_graphs", {})
+    engine = FakeSession(ort, ["CUDAExecutionProvider"])
+    monkeypatch.setattr(inspection_session, "_reference", lambda *_: engine)
+    session = inspection_session.session(tmp_path / "model.onnx")
+    engine.cuda = False
+    session.run(None, {})
+    assert device.fallback()
+    engine.cuda = True
+    session.run(None, {})
+    assert device.fallback() is None
