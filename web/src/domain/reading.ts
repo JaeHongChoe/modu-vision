@@ -278,15 +278,11 @@ const asDraft = (v: Partial<ReadingDraft>): ReadingDraft => ({
 });
 
 /**
- * 이 창이 보내지 않은 내용 (sessionStorage). base는 이 내용이 시작한 서버 초안의 판이고, 서버에 초안이 없었으면 null이다.
- * by는 이 내용을 남긴 창이다. 창을 복제하면 sessionStorage도 복사되므로 다른 창이 남긴 것을 가려낸다.
- * rejected는 서버가 이 내용을 받지 않은 까닭이다. 다시 바꾸거나 다시 저장을 누를 때까지 보내지 않는다.
+ * 이 창이 보내지 않은 내용 (sessionStorage). 다시 불러오거나 복제한 창, 되살린 창이 찾는다.
+ * 찾은 것은 사람에게 묻기 전에 보내지 않으므로, 누가 언제 남겼는지는 적지 않는다.
  */
 export interface UnsentDraft {
   draft: ReadingDraft;
-  base: string | null;
-  by?: string;
-  rejected?: string;
 }
 
 const unsentKey = (projectId: string, owner?: string) =>
@@ -301,7 +297,7 @@ export function readUnsent(
     const v = JSON.parse(
       storage?.getItem(unsentKey(projectId, owner)) ?? 'null',
     ) as UnsentDraft | null;
-    return v?.draft ? { ...v, draft: asDraft(v.draft), base: v.base ?? null } : null;
+    return v?.draft ? { draft: asDraft(v.draft) } : null;
   } catch {
     return null;
   }
@@ -324,7 +320,7 @@ export function unsentProjects(
 
 /**
  * 이 창의 저장소에 남겼으면 true. null이면 지운다.
- * 남기지 못하면 앞서 남긴 것도 지운다. 두면 사람이 되돌린 옛 변경이 다시 불러온 뒤에 나간다.
+ * 남기지 못하면 앞서 남긴 것도 지운다. 두면 다시 불러온 뒤에 사람이 이미 되돌린 옛 변경을 권한다.
  */
 export function writeUnsent(
   projectId: string,
@@ -392,6 +388,37 @@ export function removeOldCopy(
       storage.removeItem(oldKey(projectId, owner));
   } catch {
     /* 저장소를 쓸 수 없는 브라우저 */
+  }
+}
+
+const answeredKey = (projectId: string, owner?: string) =>
+  named('mv-reading-answered', projectId, owner);
+
+/** 이전 버전의 사본에 든 초안 가운데 이 창에서 이미 답한 것 (sessionStorage). 사본을 지울 때 함께 지운다. */
+export function readAnswered(
+  projectId: string,
+  storage: Store | null,
+  owner?: string,
+): ReadingDraft[] {
+  try {
+    const v: unknown = JSON.parse(storage?.getItem(answeredKey(projectId, owner)) ?? '[]');
+    return Array.isArray(v) ? v.map((d) => asDraft((d ?? {}) as Partial<ReadingDraft>)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeAnswered(
+  projectId: string,
+  drafts: ReadingDraft[] | null,
+  storage: Store | null,
+  owner?: string,
+) {
+  try {
+    if (drafts?.length) storage?.setItem(answeredKey(projectId, owner), JSON.stringify(drafts));
+    else storage?.removeItem(answeredKey(projectId, owner));
+  } catch {
+    /* 남기지 못하면 다시 불러온 뒤에 한 번 더 묻는다 */
   }
 }
 

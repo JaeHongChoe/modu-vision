@@ -309,7 +309,11 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
                                 weightLicence=dict(status="approved",name="Apache-2.0",source="https://huggingface.co/timm/"+backbone)))
     # Of a classification the default can be another model, so each of these shows the settings of its own training.
     own = {}
+    train_count = 0
+    custom = splits.chosen(task, state)
     if task == "classification" and defaults.get("engine") == "getitune":
+        from . import scratch_recipe
+        train_count = scratch_recipe.training_photos(state)
         for model in MODELS[task]:
             try:
                 own[model] = _training_request(
@@ -317,13 +321,19 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
                     input_state=state, advanced=Advanced(model=model)).config_overrides
             except ApiV2Error:  # 빠른 분류 has an engine of its own, and it can be the only one
                 break
+    elif task in ("detection", "segmentation"):
+        from . import detection
+
+        # Both snapshot writers assign the reviewed photos in place. Keep the catalogue read-only.
+        checked = [(pid, p.copy()) for pid, p in state["photos"].items() if p.get("reviewed")]
+        detection.assign_state(state, checked, masks=task == "segmentation")
+        train_count = sum(p["split"] == "train" for _, p in checked)
     has_inspection_training = any(j["kind"] == "training" and job_model_kind(j) == "inspection"
                                   for j in state["jobs"].values())
     for entry in entries:
         model = entry["model"]
         entry["displayName"] = DISPLAY_NAMES[model]
         values = dict.fromkeys(entry["ranges"])
-        custom = splits.chosen(task, state)
         if model in PATCH_MODELS:
             values.update(patchSize=256, stride=128, unfreezeBlocks=0, patience=6, epochs=36, seed=42)
             if not custom and not has_inspection_training:
@@ -345,6 +355,9 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
                 learningRate={"yolox_s": .001, "yolox_tiny": .001, "oriented_yolox_tiny": .0002, "efficientnet_b3": .01,
                               "segnext_t": .001, "segnext_s": .001}.get(model, .0049),
             )
+            if train_count and values["batchSize"]:
+                # getitune_fit.fit caps a batch at the number of training photos.
+                values["batchSize"] = min(train_count, values["batchSize"])
         if custom:
             values["splitRatios"] = custom["ratios"]
         elif task == "classification" and model not in PATCH_MODELS:

@@ -99,16 +99,22 @@ LEFT = {store: set(names.split()) for store, names in {
         model_files original_transfer parts photo_answers photo_assign photo_assignment_undo photo_changes photo_info photo_tags photo_writes photos
         prelabel_batches prelabel_calibrations prelabel_events repaired_preview_models session_reuse snapshot_photos snapshots suffixes
         transfer_rate""",
+    # On upgrade, notice_pass_due starts with passes and uncertain receipts in notice_told and passes still in outbox.
+    # Like those delivery records it is left out of the settings comparison. It remembers which decisions may need
+    # a correction before removal, but grants no access and never decides a verdict.
+    # On first creation, notice_corrections lists withdrawn passes in notice_pass_due that notice_told
+    # says the receiver may still hold. It is a delivery warning outside the settings comparison.
+    # It grants no access and never decides a verdict.
     LEDGER: """alert_first_failure alert_round_start carry_index carry_lines carry_pending carry_returned carry_runs
         commissioning_decisions commissioning_window copy_files copy_findings damaged_decisions decision_revisions decisions deleted_read deleted_words
         delivery_attempts drift_facts drift_fill drift_dirty drift_note drift_order drift_queued drift_recalls drift_sent export_copy_returns export_copy_started failed_alerts
-        field_behind field_bundle_links field_bundle_size field_checks field_image_writes field_images field_notices field_policy field_recounts
+        field_behind field_bundle_links field_bundle_size field_checks field_credit_recounts field_image_writes field_images field_notices field_policy field_recounts
         field_repairs field_review_state field_summary field_tallies field_tally_cohorts field_tally_delta field_tally_names
         field_tally_rows field_tally_units field_units hook_actor hook_revision input_stopped ledger_identity legacy_held line_copies
         line_findings line_question line_requests line_single_checked line_single_passes line_words live_copy_returns
         live_copy_returns_by_photo mail_accepted mail_active mail_attempts mail_coverage mail_failed mail_first_failure
-        mail_manual_round mail_outbox mail_round_start manual_alert_round notice_change_items notice_changes notice_look
-        notice_place notice_receiver notice_start notice_told outbox photo_copies photo_decisions photo_disputes reject_alerts
+        mail_manual_round mail_outbox mail_round_start manual_alert_round notice_change_items notice_changes notice_corrections notice_look
+        notice_pass_due notice_place notice_receiver notice_start notice_told outbox photo_copies photo_decisions photo_disputes reject_alerts
         removal_revision restored_at restored_copies restored_folders restored_numbers restored_records restored_revision
         restored_runs review_pace sheet_changes sheet_choices trend_facts trend_line_reviews trend_lookup trend_lookup_fill
         trend_ready trend_run_passes trend_run_reviews trend_totals trend_types trend_waiting unread_notices""",

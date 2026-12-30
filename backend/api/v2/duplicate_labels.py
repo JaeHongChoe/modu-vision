@@ -14,8 +14,10 @@ The photo list marks such copies (``duplicateOf``); the duplicate screen lets a 
 """
 import hashlib
 import io
+import json
 import logging
 import threading
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -123,6 +125,66 @@ def require_none(project, state):
 
 
 FILL_BATCH = 100
+SETTLED_SHARE = 20   # Of the time of the filling, at most one part in so many goes into looking at the whole project again.
+
+
+def _keep_pixels(project, state, found):
+    """Write the hashes of one chunk into the rows of its photos and read nothing else. Gives how many were written, and
+    whether one of them is the picture of another photo as well. The triggers of the catalogue write down which photos these
+    were, so every later save compares them, also one that comes before ``settle``."""
+    from . import photo_pages, store
+    pixels = photo_pages.PIXELS
+    with store.project_lock(project), photo_pages.connection(project) as db:
+        rows = []
+        for pid, body in db.execute("SELECT id,body FROM photos WHERE id IN (SELECT value FROM json_each(?))", (json.dumps([*found]),)):
+            photo = json.loads(body)
+            digest, pixel = found[pid]
+            if photo.get("sha256") == digest and not photo.get("pixelSha256"):
+                photo["pixelSha256"] = pixel
+                rows.append((json.dumps(photo), pid))
+        db.executemany("UPDATE photos SET body=? WHERE id=?", rows)
+        added = [found[pid][1] for _, pid in rows]
+        tied = not {*added}.isdisjoint(((state.get(UPRIGHT) or {}).get("hashes") or {}).values()) or db.execute(
+            f"SELECT 1 FROM photos WHERE {pixels} IN (SELECT value FROM json_each(?)) GROUP BY {pixels} HAVING count(*)>1 LIMIT 1",
+            (json.dumps(added),)).fetchone() is not None
+    return len(rows), tied
+
+
+def _recorded(project, pid, digest):
+    """The row of this photo, or None when it is gone or has another content. Under the project's lock the file lies where the
+    row says: a move holds that lock until the catalogue has the new place."""
+    from . import photo_pages
+    with photo_pages.connection(project) as db:
+        row = db.execute("SELECT body FROM photos WHERE id=?", (pid,)).fetchone()
+    photo = json.loads(row[0]) if row else {}
+    return photo if photo.get("sha256") == digest else None
+
+
+def _content(project, pid, digest, path):
+    """The bytes of this photo, or None when its file is not the recorded one. A new label moves the file, and the name is
+    free for another photo then, so the place is read again under the lock, however often the photo was moved."""
+    from . import model_manifests, store
+    try:
+        if model_manifests.digest_bytes(data := path.read_bytes()) == digest:
+            return data
+    except FileNotFoundError:
+        pass
+    with store.project_lock(project):
+        if (photo := _recorded(project, pid, digest)) is None:
+            return None
+        data = store.photo_path(project, photo).read_bytes()
+    return data if model_manifests.digest_bytes(data) == digest else None
+
+
+def _begin_filling(project):
+    """Written before the first hash, and taken away by the save that looked at the whole project: a start that finds it
+    knows that the one before was cut off between the two."""
+    from . import photo_pages, store
+    with store.project_lock(project), photo_pages.connection(project) as db:
+        state, _ = photo_pages.metadata(db)
+        state.setdefault(UPRIGHT, dict(hashes={}, checked=False))["unsettled"] = True
+        photo_pages.next_revision(db, state)
+        db.execute("UPDATE meta SET body=?", (json.dumps({k: v for k, v in state.items() if k != "photoLabels"}),))
 
 
 def fill_pixel_hashes(project, stop=None):
@@ -131,10 +193,15 @@ def fill_pixel_hashes(project, stop=None):
 
     The hash is read from the stored file, and only when that file still has the recorded file hash (a changed file
     keeps its record as it is). It is written in small batches under the project lock, never while reading files, and
-    a second run has nothing left to do."""
+    a second run has nothing left to do.
+
+    A batch writes its own photos. What rests on all photos (the comparison with the training inputs, the independent
+    evidence, the parts, the number of copies) is asked by a whole save: once at the end, and before that when a batch shows
+    that a photo is the picture of another one, because that can take evidence away from a pass. Such a save waits until the
+    work since the last one took ``SETTLED_SHARE`` times as long, so the time grows with the photos and not with their square."""
     from PIL import Image
 
-    from . import model_manifests, store
+    from . import store
 
     if not store.is_v2_project(Path(project["project_dir"])):
         return 0
@@ -143,17 +210,28 @@ def fill_pixel_hashes(project, stop=None):
             if photo.get("sha256") and not photo.get("pixelSha256") and photo.get("file")]
     # Photos hashed before the upright rule. The marker is set only when every one of them could be answered.
     checked = (state.get(UPRIGHT) or {}).get("checked", False)
-    stored = {} if checked else {photo["sha256"]: store.photo_path(project, photo) for photo in state["photos"].values()
+    stored = {} if checked else {photo["sha256"]: pid for pid, photo in state["photos"].items()
                                  if photo.get("sha256") and photo.get("pixelSha256") and photo.get("file")}
-    filled = 0
+    filled, unsettled = 0, (state.get(UPRIGHT) or {}).get("unsettled", False)
+
+    def settle(hashes=None, complete=None):
+        with store.transaction(project) as current:
+            kept = current.setdefault(UPRIGHT, dict(hashes={}, checked=False))
+            kept.pop("unsettled", None)
+            kept["hashes"].update(hashes or {})
+            if complete is not None:
+                kept["checked"] = complete
+            if project["task"] == "anomaly" and (unsettled or hashes):
+                current["partitionsPending"] = True
+
+    begun, waiting, rests, since = unsettled, False, 0., time.monotonic()
     for start in range(0, len(todo), FILL_BATCH):
         found = {}
         for pid, digest, path in todo[start:start + FILL_BATCH]:
             if stop is not None and stop.is_set():
                 break
             try:
-                data = path.read_bytes()
-                if model_manifests.digest_bytes(data) != digest:
+                if (data := _content(project, pid, digest, path)) is None:
                     continue
                 with Image.open(io.BytesIO(data)) as image:
                     image.load()
@@ -161,18 +239,25 @@ def fill_pixel_hashes(project, stop=None):
             except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
                 continue
         if found:
-            with store.transaction(project) as current:
-                for pid, (digest, pixel) in found.items():
-                    photo = current["photos"].get(pid)
-                    if photo and photo.get("sha256") == digest and not photo.get("pixelSha256"):
-                        photo["pixelSha256"] = pixel
-                        filled += 1
-                if project["task"] == "anomaly":
-                    current["partitionsPending"] = True
+            if not begun:
+                _begin_filling(project)
+                begun = True
+            written, tied = _keep_pixels(project, state, found)
+            filled, unsettled, waiting = filled + written, True, waiting or tied
         if stop is not None and stop.is_set():
-            break
+            return filled   # the next start goes on, and looks at the whole project then
+        if waiting and time.monotonic() - since >= SETTLED_SHARE * rests:
+            asked = time.monotonic()
+            settle()
+            since, waiting, unsettled, begun = time.monotonic(), False, False, False
+            rests = since - asked
     if not checked:
-        filled += _add_upright_hashes(project, stored, stop)
+        hashes, complete = _upright_hashes(project, stored, stop)
+        if unsettled or hashes or complete:
+            settle(hashes, complete)
+        filled += len(hashes)
+    elif unsettled:
+        settle()
     elif not filled and project["task"] == "anomaly" and state[UPRIGHT].get("hashes"):
         # Projects checked by an earlier release still have the old part index.
         from . import photo_pages, splits
@@ -184,38 +269,37 @@ def fill_pixel_hashes(project, stop=None):
     return filled
 
 
-def _add_upright_hashes(project, stored, stop):
-    """Read the header of each photo once and decode only those that carry an orientation."""
+def _upright_hashes(project, stored, stop):
+    """Read the header of each photo once and decode only those that carry an orientation. ``({file: pixels}, every one of
+    them could be answered)``. The header is read under the project's lock: outside it another photo can have the name by now,
+    and its "not turned" would answer for this one."""
     from PIL import Image
 
-    from . import model_manifests, store
+    from . import store
     from .evaluation_orientation import turned
 
     known = (store.metadata(project)[0].get(UPRIGHT) or {}).get("hashes") or {}
     found, complete = {}, True
-    for digest, path in stored.items():
+    for digest, pid in stored.items():
         if stop is not None and stop.is_set():
             complete = False
             break
         if digest in known:
             continue
         try:
-            if turned(path):
-                data = path.read_bytes()
-                if model_manifests.digest_bytes(data) != digest:
+            with store.project_lock(project):
+                if (photo := _recorded(project, pid, digest)) is None:
+                    raise ValueError("the photo is not there any more")
+                look = turned(path := store.photo_path(project, photo))
+            if look:
+                if (data := _content(project, pid, digest, path)) is None:
                     raise ValueError("the file is not the recorded one")
-                with Image.open(io.BytesIO(data)) as image:
-                    found[digest] = pixel_digest(image)
+                if turned(data):
+                    with Image.open(io.BytesIO(data)) as image:
+                        found[digest] = pixel_digest(image)
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
             complete = False
-    if found or complete:
-        with store.transaction(project) as current:
-            kept = current.setdefault(UPRIGHT, dict(hashes={}, checked=False))
-            kept["hashes"].update(found)
-            if found and project["task"] == "anomaly":
-                current["partitionsPending"] = True
-            kept["checked"] = complete
-    return len(found)
+    return found, complete
 
 
 def start_filling(app):

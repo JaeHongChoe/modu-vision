@@ -340,3 +340,91 @@ test('같은 답을 다시 묻는 동안과 그 뒤에 첫 단추와 초점이 �
   await button.click();
   await expect(page).toHaveURL(/\/train\/advanced\/settings/);
 });
+
+test('판정 기준을 저장하면 앞의 예상량을 거두고 새 답까지 확인 중이며, 읽지 못하면 앞의 경고도 남지 않는다 (V4, V5)', async ({
+  page,
+}) => {
+  const { classification: id } = JSON.parse(
+    await fixture('evaluation_charts_fixture', '--test'),
+  ) as { classification: string };
+  const url = '**/routing-forecast';
+  const warning = '‘긁힘’ 사진을 모두 잘못 분류했습니다';
+  let saved = false;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(url, async (route) => {
+    if (saved) {
+      await held;
+      return route.fulfill({ status: 500, json: { detail: '읽기 실패' } });
+    }
+    const response = await route.fetch();
+    const answer = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...answer, modelUse: { ...answer.modelUse, wrongClasses: ['긁힘'] } },
+    });
+  });
+  await page.goto(`/p/${id}/result`);
+  const strip = page.getByTestId('decision-strip');
+  await expect(strip.locator('[data-model-use]')).toHaveCount(1);
+  await expect(page.locator('#main')).toContainText(warning);
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
+  const panel = page.getByTestId('threshold-preview');
+  await panel.getByRole('slider', { name: '판정 기준' }).press('ArrowRight');
+  await panel.getByRole('button', { name: '판정 기준 저장…' }).click();
+  saved = true;
+  await page.getByRole('alertdialog').getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('판정 기준을 저장했습니다.')).toBeVisible();
+  await expect(strip.locator('[data-model-use]')).toHaveCount(0);
+  await expect(strip).toContainText('확인 중');
+  await expect(page.locator('#main')).not.toContainText(warning);
+  release();
+  await expect(strip).toContainText('확인 실패');
+  await expect(strip.locator('[data-model-use]')).toHaveCount(0);
+  await expect(page.locator('#main')).not.toContainText(warning);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('다른 창에서 바뀐 설정을 프로젝트가 먼저 알려도 앞의 예상량을 거두고 한 번만 다시 묻는다 (V17)', async ({
+  page,
+  request,
+}) => {
+  const { classification: id } = JSON.parse(
+    await fixture('evaluation_charts_fixture', '--test'),
+  ) as { classification: string };
+  let changed = false;
+  let asks = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(new RegExp(`/projects/${id}$`), async (route) => {
+    const response = await route.fetch();
+    const headers = response.headers();
+    // 설정 번호만 다른 창이 바꾼 것처럼 바꾼다. 예상량의 요청은 건드리지 않는다.
+    await route.fulfill({ response, headers: changed ? { ...headers, etag: '"99"' } : headers });
+  });
+  await page.route('**/routing-forecast', async (route) => {
+    asks += 1;
+    if (changed) await held;
+    await route.continue();
+  });
+  const { latestModelId: model } = await (await request.get(`/api/v2/projects/${id}`)).json();
+  await page.goto(`/p/${id}/result/model/${encodeURIComponent(model)}`);
+  const strip = page.getByTestId('decision-strip');
+  await expect(strip.locator('[data-model-use]')).toHaveCount(1);
+  await page.waitForTimeout(1000);
+  const before = asks;
+  changed = true;
+  // 프로젝트는 20초마다 스스로 다시 읽는다
+  await expect(strip).toContainText('확인 중', { timeout: 40000 });
+  await expect(strip.locator('[data-model-use]')).toHaveCount(0);
+  release();
+  await expect(strip.locator('[data-model-use]')).toHaveCount(1);
+  await page.waitForTimeout(1500);
+  await expect(strip.locator('[data-model-use]')).toHaveCount(1);
+  expect(asks).toBe(before + 1);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});

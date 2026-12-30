@@ -252,7 +252,7 @@ describe('관리 · 서버 폴더와 첫 화면 요약', () => {
     expect(calls).toHaveLength(2);
   });
 
-  it('목록이 밀려 두 쪽에 온 프로젝트는 세지 못했어도 한 번만, 한 쪽에서 세었으면 센 것으로만 준다', async () => {
+  it('목록이 밀리면 뒤쪽의 집계와 미집계가 모두 앞쪽을 대체한다', async () => {
     const row = (n: number) => ({ projectId: String(n), name: String(n) });
     const { site } = setup((key) =>
       key.includes('offset=500')
@@ -264,8 +264,25 @@ describe('관리 · 서버 폴더와 첫 화면 요약', () => {
     );
     const home = await site.getHome?.();
     expect(home?.items.map((p) => p.projectId)).toEqual(
-      Array.from({ length: 499 }, (_, n) => String(n)),
+      Array.from({ length: 498 }, (_, n) => String(n + 1)),
     );
-    expect(home?.uncounted).toEqual([row(499)]);
+    expect(home?.uncounted).toEqual(expect.arrayContaining([row(499), row(0)]));
+    expect(home?.uncounted).toHaveLength(2);
+  });
+
+  it('같은 응답의 미집계를 우선하고 다음 조회에서 집계가 돌아오면 새 수를 쓴다', async () => {
+    const project = { projectId: 'p', name: '검사' };
+    const counted = { ...project, awaitingReviewCount: 5 };
+    const pages = [
+      { items: [counted], uncounted: [project] },
+      { items: [{ ...counted, awaitingReviewCount: 0 }] },
+    ];
+    const { site } = setup(() => pages.shift());
+    const first = await site.getHome?.();
+    expect(first?.items).toEqual([]);
+    expect(first?.uncounted).toEqual([project]);
+    const next = await site.getHome?.();
+    expect(next?.items).toEqual([{ ...counted, awaitingReviewCount: 0 }]);
+    expect(next?.uncounted).toBeUndefined();
   });
 });

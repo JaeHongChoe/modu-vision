@@ -3,15 +3,24 @@
 from collections import Counter
 from contextlib import closing
 import hashlib
+import io
 import json
+import os
+from pathlib import Path
+import shutil
 import sqlite3
+import subprocess
+import sys
+import threading
+import time
 from types import SimpleNamespace
 import unicodedata
 
+from PIL import Image
 import pytest
 
-from backend.api.v2 import (classification_gate, designation, evaluation_jobs, input_answers, inspection_region, label_names,
-                            model_manifests, one_press, photo_pages, routes, store, verdict)
+from backend.api.v2 import (classification_gate, designation, duplicate_labels, evaluation_jobs, input_answers, inspection_region,
+                            label_names, missed_evidence, model_manifests, one_press, photo_pages, routes, store, verdict)
 from backend.tests import test_crosscheck_joins_second_2026_12_29 as joins, test_earlier_good_name_by_a_photo_2026_12_26 as earlier
 from backend.tests.label_save_sequences import Site, watch
 from backend.tests.test_api_v2 import folder_drop, move_photos
@@ -279,6 +288,73 @@ def test_the_catalogue_of_the_version_before_is_counted_anew(counted):
     assert not current(counted)
     correct(counted, "test")
     assert current(counted)
+
+
+def test_an_old_row_that_is_not_the_old_one_is_found(counted):
+    """The number of the writes is right, only what the photo was before is wrong (Q41)."""
+    pid = next(pid for pid, row in counted.rows().items() if row.get("split") == "test")
+    with photo_pages.connection(counted.project) as db:
+        db.execute("UPDATE photos SET body=json_set(body,'$.sha256','other'),digest='other' WHERE id=?", (pid,))
+        db.execute("UPDATE photo_changes SET body=(SELECT body FROM photos WHERE id=?1) WHERE id=?1", (pid,))
+        assert input_answers._current(db, input_answers.BASE) is not None   # the count alone sees nothing
+    assert not current(counted)
+    correct(counted, "train")
+    assert current(counted)
+
+
+def test_evidence_in_the_settings_that_is_not_the_one_of_the_last_save_is_found_anew(counted):
+    from backend.api.v2 import evidence_units
+    with photo_pages.connection(counted.project) as db:
+        meta = json.loads(db.execute("SELECT body FROM meta").fetchone()[0])
+        assert meta[evidence_units.KEY]
+        for answer in meta[evidence_units.KEY].values():
+            answer["another"] = 1
+        db.execute("UPDATE meta SET body=?", (json.dumps(meta),))
+    assert current(counted)
+    correct(counted, "train")   # ``watch`` compares with the full count
+    with photo_pages.connection(counted.project) as db:
+        meta = json.loads(db.execute("SELECT body FROM meta").fetchone()[0])
+    assert all("another" not in answer for answer in meta[evidence_units.KEY].values())
+
+
+def test_photos_are_compared_by_their_content_and_changes_can_be_put_back(counted):
+    with photo_pages.connection(counted.project) as db:
+        then, now = input_answers._photos_digests(db)
+        assert then == now == input_answers._load(db, input_answers.BASE)["photos"]
+        one, two, three = [pid for pid, in db.execute("SELECT id FROM photos LIMIT 3")]
+        db.execute("UPDATE photos SET split='other' WHERE id=?", (one,))
+        db.execute("CREATE TEMP TABLE away AS SELECT * FROM photos WHERE id IN (?,?)", (two, three))
+        db.execute("DELETE FROM photos WHERE id IN (?,?)", (two, three))
+        db.execute("INSERT INTO photos SELECT * FROM away WHERE id=?", (two,))
+        db.execute("UPDATE photos SET body=json_set(body,'$.name','other') WHERE id=?", (two,))
+        after = input_answers._photos_digests(db)
+        assert after[0] == then and after[1] != now
+
+
+def test_an_answer_beside_the_base_is_for_the_photos_of_the_base(counted):
+    with photo_pages.connection(counted.project) as db:
+        input_answers._keep(db, input_answers.SUMS, dict(sums={}))
+        assert input_answers._current(db, input_answers.SUMS) is not None
+        input_answers._keep(db, input_answers.SUMS, dict(sums={}, photos="0" * 64))
+        assert input_answers._current(db, input_answers.SUMS) is None
+
+
+def test_the_record_of_misses_is_compared_by_its_content(counted):
+    """Rows are only added to it. Another record of the same length is another record."""
+    row = "INSERT INTO missed_defects(kind,sha256,pixels,photo,model,source,truth,at,body) VALUES('missed',?,'',?,'m','s','t',1,'{}')"
+    with photo_pages.connection(counted.project) as db:
+        missed_evidence._create(db)
+        nothing = input_answers._misses(db, input_answers.NO_MISSES)
+        assert nothing == (input_answers.NO_MISSES, True)
+        db.execute(row, ("a", "p1"))
+        first, grown = input_answers._misses(db, input_answers.NO_MISSES)
+        assert grown and first != input_answers.NO_MISSES
+        db.execute(row, ("b", "p2"))
+        assert input_answers._misses(db, first)[1]
+        db.execute("DROP TRIGGER missed_defects_update")
+        db.execute("UPDATE missed_defects SET sha256='c' WHERE photo='p1'")
+        assert not input_answers._misses(db, first)[1]
+        db.rollback()
 
 
 @pytest.mark.usefixtures("opened_release")
@@ -699,3 +775,349 @@ def test_the_word_for_an_engine_is_followed_through_every_form_of_import(tmp_pat
         "import os\nimport pytest\nENGINE = os.getenv('MODU_" + "GETITUNE_PYTHON')\nNEEDED = pytest.mark.skipif(not ENGINE, reason='')\n"
         "@pytest.fixture\ndef trained():\n    if not ENGINE:\n        pytest.skip('')\ndef helper(value): pass\n"))
     assert ("backend/tests/test_sample.py" in suite.discover("engine", tmp_path)) is chosen
+
+
+ENGINE_FIXTURE = ("import os\nimport pytest\n@pytest.fixture{}\ndef train():\n"
+                  "    if not os.getenv('MODU_" + "GETITUNE_PYTHON'):\n        pytest.skip('')\n")
+
+
+FOLLOWED = [
+    ("", "def test_it(train): pass\n", True),
+    ("", "import pytest\n@pytest.mark.usefixtures('train')\ndef test_it(): pass\n", True),
+    ("", "def test_it(request): request.getfixturevalue('train')\n", True),
+    ("(autouse=True)", "def test_it(): pass\n", True),
+    ("(name='engine')", "def test_it(engine): pass\n", True),
+    ("", "import pytest\n@pytest.fixture\ndef model(train): pass\ndef test_it(model): pass\n", True),
+    ("", "def test_it(): pass\n", False),
+    ("(autouse=False)", "def test_it(): pass\n", False),
+    ("", "import pytest\n@pytest.fixture\ndef train(): pass\ndef test_it(train): pass\n", False),
+]
+
+
+# Through another fixture one way of writing it is enough. The others are not made, so that none is skipped.
+@pytest.mark.parametrize("place, fixture, source, chosen", [
+    (place, *case) for place in ("beside", "above", "imported", "all-of-it", "through-another") for case in FOLLOWED
+    if place != "through-another" or not case[0] and "def model" not in case[1] and "def train" not in case[1]])
+def test_a_fixture_of_a_conftest_is_followed(tmp_path, place, fixture, source, chosen):
+    from scripts.ci import suite
+    text = ENGINE_FIXTURE.format(fixture)
+    if place in ("imported", "all-of-it"):
+        _tests(tmp_path, support=text, conftest=f"from .support import {'train' if place == 'imported' else '*'}\n")
+    elif place == "through-another":
+        _tests(tmp_path, conftest=text.replace("def train", "def engine") + "@pytest.fixture\ndef train(engine): pass\n")
+    else:
+        _tests(tmp_path, conftest=text)
+    folder = tmp_path / "backend/tests" / ("group" if place == "above" else "")
+    folder.mkdir(exist_ok=True)
+    (folder / "test_sample.py").write_text(source)
+    path = (folder / "test_sample.py").relative_to(tmp_path).as_posix()
+    assert (path in suite.discover("engine", tmp_path)) is chosen
+
+
+@pytest.mark.parametrize("conftest", [
+    "def engine(): needs()\nstarted = pytest.fixture(autouse=True)(engine)\n",
+    "def pytest_runtest_setup(item): needs()\n",
+    "@pytest.fixture(autouse=True)\ndef started(train): pass\n",
+    "from .support import other\n@pytest.fixture(autouse=True)\ndef started(engine): pass\n",
+])
+def test_what_runs_for_every_test_is_followed(tmp_path, conftest):
+    """Q50."""
+    from scripts.ci import suite
+    _tests(tmp_path, support=ENGINE_FIXTURE.format("") + "def needs():\n    if not os.getenv('MODU_" + "GETITUNE_PYTHON'): pytest.skip('')\n"
+           "@pytest.fixture(name='engine')\ndef other(train): pass\n", conftest="import pytest\nfrom .support import needs, train\n" + conftest, test_sample="def test_it(): pass\n")
+    assert suite.discover("engine", tmp_path) == ["backend/tests/test_sample.py"]
+
+
+@pytest.mark.parametrize("changed, source, chosen", [
+    ("backend/tests/helper.py", "from .. import helper\n", True),
+    ("backend/tests/helper.py", "from ..helper import (\n    VALUE,\n)\n", True),
+    ("backend/tests/group/near.py", "def test_it():\n    from . import near\n", True),
+    ("backend/tests/group/__init__.py", "from . import VALUE\n", True),
+    ("backend/tests/helper.py", "from . import near\n", False),
+    ("backend/tests/helper.py", "from .helper import VALUE\n", False),   # the one in its own folder
+])
+def test_a_relative_import_selects_the_file(tmp_path, changed, source, chosen):
+    from scripts.ci import related_checks as related
+    _tests(tmp_path, helper="", test_user="from . import helper\n")
+    folder = tmp_path / "backend/tests/group"
+    folder.mkdir()
+    for name, text in {"near.py": "", "__init__.py": "", "sample_test.py": source}.items():
+        (folder / name).write_text(text)
+    user = ["backend/tests/test_user.py"] * (changed == "backend/tests/helper.py")
+    assert related.select_pytest([changed], tmp_path) == ["backend/tests/group/sample_test.py"] * chosen + user
+
+
+def _chosen(root, *changed):
+    from scripts.ci import related_checks as related
+    return [Path(path).stem.removeprefix("test_") for path in related.select_pytest([*changed], root)]
+
+
+def test_a_change_selects_whoever_loads_it_by_any_number_of_steps(tmp_path):
+    """Q51."""
+    _tests(tmp_path, base="", support="from .base import *\n", named="", test_far="from .support import x\n", test_other="",
+           test_plugin="pytest_plugins = ['backend.tests.named']\n")
+    group = tmp_path / "backend/tests/group"
+    group.mkdir()
+    for name, text in {"__init__": "", "shared": "", "conftest": "from .shared import size\n", "test_in": ""}.items():
+        (group / f"{name}.py").write_text(text)
+    assert _chosen(tmp_path, "backend/tests/base.py") == ["far"]
+    assert _chosen(tmp_path, "backend/tests/named.py") == ["plugin"]
+    for name in ("__init__", "shared", "conftest"):
+        assert _chosen(tmp_path, f"backend/tests/group/{name}.py") == ["in"], name
+
+
+def test_a_change_without_a_place_selects_every_test(tmp_path, capsys):
+    """Q51."""
+    _tests(tmp_path, alone="", test_one="", test_two="")
+    (tmp_path / "backend/tests/values.json").write_text("{}")
+    every = ["one", "two"]
+    for path in ("backend/tests/alone.py", "backend/tests/values.json", "backend/api/nobody_knows.py", "scripts/nobody_knows.sh"):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).touch()
+        assert _chosen(tmp_path, path) == every, path
+        assert path in capsys.readouterr().err
+    assert _chosen(tmp_path, "backend/tests/deleted_helper.py") == every, "whoever used it may be broken"
+    assert _chosen(tmp_path, "backend/api/one.py") == ["one"]
+    for path in ("backend/tests/test_deleted.py", "docs/a.md", "web/src/a.ts", "backend/README.md"):
+        assert _chosen(tmp_path, path) == [], path
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the script needs setsid")
+@pytest.mark.parametrize("empty", [False, True])
+def test_the_whole_run_on_a_server_takes_the_files_of_the_hosted_run(tmp_path, empty):
+    root, called = tmp_path / "tree", tmp_path / "called"
+    for name in ("scripts/rebuild/run_backend_tests.sh", "scripts/ci/related_checks.py"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(Path(__file__).parents[2] / name, root / name)
+    names = [] if empty else ["group/test_far.py", "one_test.py", "test_two.py", "test_three_test.py"]
+    (root / "backend/tests/group").mkdir(parents=True)
+    for name in names:
+        (root / "backend/tests" / name).touch()
+    python = tmp_path / "python"
+    python.write_text(f'#!/bin/sh\n[ "$1" = -c ] && exec "{sys.executable}" "$@"\nprintf "%s\\n" "$@" "a part" >> "{called}"\nexit 1\n')
+    python.chmod(0o755)
+    env = {name: value for name, value in os.environ.items() if name not in ("MV_TEST_NO_FSYNC", "MV_TEST_ONE_API_DESCRIPTION")}
+    done = subprocess.run(["bash", "scripts/rebuild/run_backend_tests.sh"], cwd=root, capture_output=True, text=True, timeout=60,
+                          env=dict(env, TMPDIR=str(tmp_path), VISION_AI_PYTHON=str(python)))
+    assert done.returncode == 1
+    lines = called.read_text().splitlines() if called.exists() else []
+    run = [line for line in lines if line.startswith("backend/tests/")]
+    assert lines.count("-m") == len(names), "a part without a file would run what pytest finds by itself"
+    assert sorted(run) == sorted(f"backend/tests/{name}" for name in names)
+    assert ("no test file found" in done.stderr) is empty
+
+
+# ---------------------------------------------------------------- Q52: the first start after an update
+
+def _unhashed(root, task="classification", count=301, checked=True, twice=()):
+    """A project of an earlier version. ``twice``: pairs of positions with the same picture under two file hashes."""
+    place = Site(root, task, 3, count=count)
+    with store.transaction(place.project) as state:
+        photos = list(state["photos"].values())
+        for number, photo in enumerate(photos):
+            _write(place, photo, Image.new("RGB", (32, 24), (number % 251, number // 251, 7)))
+        for one, other in twice:
+            _write(place, photos[other], Image.open(store.photo_path(place.project, photos[one])), compress_level=0)
+        state[duplicate_labels.UPRIGHT] = dict(checked=checked, hashes={})
+        state.pop("partitionsPending", None)
+    return place
+
+
+def _write(place, photo, image, **options):
+    data = io.BytesIO()
+    image.save(data, format="PNG", **options)
+    photo["sha256"] = hashlib.sha256(data.getvalue()).hexdigest()
+    photo.pop("pixelSha256", None)
+    store.photo_path(place.project, photo).write_bytes(data.getvalue())
+
+
+def _saves(monkeypatch):
+    """How many photos had their hash at each save of the whole project."""
+    seen, write = [], store.write_state
+
+    def counted(project, state, *args, **kwargs):
+        seen.append(sum(bool(photo.get("pixelSha256")) for photo in state["photos"].values()))
+        return write(project, state, *args, **kwargs)
+    monkeypatch.setattr(store, "write_state", counted)
+    return seen
+
+
+def _mark(place):
+    return (place.meta().get(duplicate_labels.UPRIGHT) or {}).get("unsettled", False)
+
+
+@pytest.mark.parametrize("task", ["classification", "anomaly"])
+@pytest.mark.parametrize("checked", [True, False])
+def test_the_whole_project_is_saved_once_after_all_photos_have_their_hash(tmp_path, monkeypatch, task, checked):
+    place = _unhashed(tmp_path, task, checked=checked)
+    before, saves = place.rows(), _saves(monkeypatch)
+    assert duplicate_labels.fill_pixel_hashes(place.project) == 301
+    assert saves == [301]
+    after = place.rows()
+    assert len({photo["pixelSha256"] for photo in after.values()}) == 301
+    assert {pid: {key: value for key, value in photo.items() if key != "pixelSha256"} for pid, photo in after.items()} == before
+    assert not _mark(place) and place.meta()[duplicate_labels.UPRIGHT]["checked"] is True
+    assert duplicate_labels.fill_pixel_hashes(place.project) == 0
+    assert saves == [301], "the second start has nothing to save"
+
+
+@pytest.mark.parametrize("left", ["photos", "nothing"])
+def test_a_start_that_was_cut_off_is_finished_by_the_next(tmp_path, monkeypatch, left):
+    """The mark is stored before the first hash, so also a start that finds no photo without a hash looks at the project."""
+    place = _unhashed(tmp_path)
+    keep, chunks = duplicate_labels._keep_pixels, []
+
+    def cut(*args):
+        done = keep(*args)
+        chunks.append(done)
+        if left == "photos" or len(chunks) == 4:
+            raise OSError("the server stopped here")
+        return done
+    monkeypatch.setattr(duplicate_labels, "_keep_pixels", cut)
+    with pytest.raises(OSError):
+        duplicate_labels.fill_pixel_hashes(place.project)
+    monkeypatch.setattr(duplicate_labels, "_keep_pixels", keep)
+    kept = {"photos": 100, "nothing": 301}[left]
+    assert _mark(place) and sum("pixelSha256" in photo for photo in place.rows().values()) == kept
+    saves = _saves(monkeypatch)
+    assert duplicate_labels.fill_pixel_hashes(place.project) == 301 - kept
+    assert saves == [301] and not _mark(place)
+
+
+def test_a_stop_leaves_the_rest_to_the_next_start(tmp_path, monkeypatch):
+    place, stop = _unhashed(tmp_path), threading.Event()
+    keep = duplicate_labels._keep_pixels
+    monkeypatch.setattr(duplicate_labels, "_keep_pixels", lambda *args: (keep(*args), stop.set())[0])
+    saves = _saves(monkeypatch)
+    assert duplicate_labels.fill_pixel_hashes(place.project, stop) == 100
+    assert saves == [] and _mark(place)
+    assert duplicate_labels.fill_pixel_hashes(place.project) == 201
+    assert saves == [301] and not _mark(place)
+
+
+def test_the_same_picture_twice_is_told_before_the_end(tmp_path, monkeypatch):
+    """It can take evidence away from a pass, so it does not wait for the other photos."""
+    place = _unhashed(tmp_path, twice=[(3, 40)])
+    saves = _saves(monkeypatch)
+    assert duplicate_labels.fill_pixel_hashes(place.project) == 301
+    assert saves == [100, 301]
+
+
+def test_many_pictures_twice_do_not_bring_back_a_save_for_each_chunk(tmp_path, monkeypatch):
+    place = _unhashed(tmp_path, twice=[(number, number + 1) for number in range(0, 300, 10)])
+    monkeypatch.setattr(duplicate_labels, "SETTLED_SHARE", 10 ** 9)
+    saves = _saves(monkeypatch)
+    assert duplicate_labels.fill_pixel_hashes(place.project) == 301
+    assert saves == [100, 301]
+
+
+def test_a_photo_that_gets_another_label_in_between_has_its_hash_too(tmp_path, monkeypatch):
+    """The new label moves its file. A deleted photo has none."""
+    place = _unhashed(tmp_path)
+    keep, late = duplicate_labels._keep_pixels, list(place.rows().items())[250:252]
+
+    def between(*args):
+        rows = place.rows()
+        if late[1][0] in rows:
+            (pid, photo), (gone, _) = late
+            label = next(name for name in place.classes if name != photo["label"])
+            before = store.photo_path(place.project, photo)
+            move_photos(place.api, place.id, [pid], label)
+            assert store.photo_path(place.project, place.rows()[pid]) != before
+            place.api.delete(f"{place.base}/photos/{gone}").raise_for_status()
+        return keep(*args)
+    monkeypatch.setattr(duplicate_labels, "_keep_pixels", between)
+    assert duplicate_labels.fill_pixel_hashes(place.project) == 300
+    assert all(photo.get("pixelSha256") for photo in place.rows().values())
+
+
+def test_a_photo_that_moves_twice_while_it_is_looked_for_has_its_hash(tmp_path, monkeypatch):
+    """Q55. Each move is held between its rename and its save."""
+    place = _unhashed(tmp_path, count=30)
+    (pid, photo), _ = list(place.rows().items())[10:12]
+    first = store.photo_path(place.project, photo)
+    others = [name for name in place.classes if name != photo["label"]]
+    read, replace, looked, renamed, commits = Path.read_bytes, os.replace, threading.Event(), threading.Event(), []
+
+    def read_bytes(path):
+        if path == first and not looked.is_set():
+            looked.set()
+            assert renamed.wait(15)
+        return read(path)
+
+    def rename(src, dst, *args, **kwargs):
+        done = replace(src, dst, *args, **kwargs)
+        if Path(dst).name == first.name and Path(src) != Path(dst) and Path(dst).suffix == ".png":
+            commits.append(Path(dst))
+            renamed.set()
+            time.sleep(.5)   # the fill looks for the photo now, and has to wait for the save
+        return done
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(os, "replace", rename)
+    filling = threading.Thread(target=duplicate_labels.fill_pixel_hashes, args=(place.project,))
+    filling.start()
+    assert looked.wait(15)
+    for label in others:
+        move_photos(place.api, place.id, [pid], label).raise_for_status()
+    filling.join(60)
+    assert len(commits) == 2 and not filling.is_alive()
+    row = place.rows()[pid]
+    assert row["label"] == others[-1] and row["pixelSha256"]
+    assert all(other.get("pixelSha256") for other in place.rows().values())
+
+
+def test_the_name_that_a_moved_photo_left_can_be_another_photos(tmp_path):
+    """Q55. The file at the listed place is there and is not this photo."""
+    place = _unhashed(tmp_path, count=30)
+    (pid, photo), (_, other) = list(place.rows().items())[10:12]
+    listed = store.photo_path(place.project, other)
+    data = duplicate_labels._content(place.project, pid, photo["sha256"], listed)
+    assert hashlib.sha256(data).hexdigest() == photo["sha256"]
+    assert duplicate_labels._content(place.project, "p_gone", photo["sha256"], listed) is None
+    store.photo_path(place.project, photo).write_bytes(b"changed")
+    assert duplicate_labels._content(place.project, pid, photo["sha256"], listed) is None
+
+
+def test_an_older_photo_that_moves_has_its_upright_hash_in_the_same_fill(tmp_path, monkeypatch):
+    """Q55, for photos that were hashed before the upright rule."""
+    place = _unhashed(tmp_path, count=30, checked=False)
+    pid, photo = list(place.rows().items())[10]
+    exif = Image.Exif()
+    exif[274] = 6
+    with store.transaction(place.project) as state:
+        _write(place, state["photos"][pid], Image.new("RGB", (32, 24), (9, 9, 9)), exif=exif)
+        for row in state["photos"].values():
+            row["pixelSha256"] = "0" * 39 + "1"
+    label = next(name for name in place.classes if name != photo["label"])
+    inner, moved = duplicate_labels._upright_hashes, []
+
+    def before(*args):
+        moved.append(move_photos(place.api, place.id, [pid], label).raise_for_status())
+        return inner(*args)
+    monkeypatch.setattr(duplicate_labels, "_upright_hashes", before)
+    assert duplicate_labels.fill_pixel_hashes(place.project) == 1 and moved
+    kept = place.meta()[duplicate_labels.UPRIGHT]
+    assert kept["checked"] and set(kept["hashes"]) == {place.rows()[pid]["sha256"]}
+
+
+def test_a_save_in_between_and_a_changed_file_are_kept(tmp_path, monkeypatch):
+    place = _unhashed(tmp_path)
+    ids = list(place.rows())
+    changed, moved = ids[150], ids[250]
+    path = store.photo_path(place.project, place.rows()[changed])
+    path.write_bytes(path.read_bytes() + b"x")
+    keep, chunks = duplicate_labels._keep_pixels, []
+
+    def between(*args):
+        chunks.append(1)
+        if len(chunks) == 2:
+            with store.transaction(place.project) as state:
+                assert sum("pixelSha256" in photo for photo in state["photos"].values()) == 100
+                state["photos"][moved]["note"] = "by a person"
+                state["photos"][ids[260]]["sha256"] = "f" * 64
+        return keep(*args)
+    monkeypatch.setattr(duplicate_labels, "_keep_pixels", between)
+    assert duplicate_labels.fill_pixel_hashes(place.project) == 299
+    rows = place.rows()
+    assert {pid for pid, photo in rows.items() if "pixelSha256" not in photo} == {changed, ids[260]}
+    assert rows[moved]["note"] == "by a person"

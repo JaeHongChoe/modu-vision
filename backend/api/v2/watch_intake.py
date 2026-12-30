@@ -53,6 +53,22 @@ def digest_now(directory_fd, basename, expected, byte_limit, *, first=None):
         return None
 
 
+def opens(directory_fd, basename):
+    try:
+        os.close(os.open(basename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd))
+        return True
+    except OSError:
+        return False
+
+
+def is_there(directory_fd, basename, expected):
+    """Does the name still belong to the file with these attributes?"""
+    try:
+        return signature(os.stat(basename, dir_fd=directory_fd, follow_symlinks=False))[:4] == tuple(expected[:4])
+    except OSError:
+        return False
+
+
 TAIL = 4096
 
 
@@ -148,7 +164,7 @@ def secure(folder, directory_fd, basename, expected, byte_limit, *, link, note=l
     ``note(name, digest, linked)`` stores which copy is about to be made: a service that ends right after it finds the copy.
     """
     kept = uuid.uuid4().hex
-    target = folder / kept
+    target, digest = folder / kept, None
     try:
         folder.mkdir(exist_ok=True)
         if link:
@@ -175,9 +191,12 @@ def secure(folder, directory_fd, basename, expected, byte_limit, *, link, note=l
         target.write_bytes(data)
         return kept, digest, 0, None
     except OSError as exc:
-        with suppress(OSError):   # a piece of a copy, while the photo itself is still there; else the caller decides
-            if signature(os.stat(basename, dir_fd=directory_fd, follow_symlinks=False))[:4] == tuple(expected[:4]):
+        with suppress(OSError):
+            if is_there(directory_fd, basename, expected):   # a piece of a copy, while the photo itself is still there
                 target.unlink(missing_ok=True)
+            elif digest and hashlib.sha256(target.read_bytes()).hexdigest() == digest:
+                return kept, digest, 0, None   # the error came after the last byte, and this is the only copy left
+            # else the caller decides
         return None, None, None, "no_space" if exc.errno in (errno.ENOSPC, errno.EDQUOT) else "read_failed"
 
 

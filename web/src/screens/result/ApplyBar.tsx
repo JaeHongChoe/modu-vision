@@ -56,8 +56,10 @@ export function ApplyBar({
   const block = inspectionBlock(reading);
   const advice = checking || sorting ? null : adviceOf(project, forecast.data);
   // 사전 학습 파일이 없어 막힌 모델은 파일 등록이 먼저다. 저장한 평가를 쓸 수 없다는 말은 그보다 앞선다.
+  // 저장한 결과가 검사를 금지하면 검사하라는 걸음도 따르지 않는다.
   const use =
-    block === 'pretrainedFile' && advice?.step !== 'evaluate' && advice?.step !== 'records'
+    (block === 'pretrainedFile' && advice?.step !== 'evaluate' && advice?.step !== 'records') ||
+    (block && advice && stepOf(advice).kind === 'inspect')
       ? null
       : advice;
   const lost = checking ? 0 : changed || orientation ? (measured?.missed ?? 0) : missed;
@@ -131,7 +133,9 @@ export function ApplyBar({
         improves: step.kind !== 'inspect',
         outdated,
         action,
-        secondary: usable && step.kind !== 'inspect' ? inspect(false) : null,
+        // 판정을 멈춘 모델로는 검사를 시작하라고 하지 않는다 (V15)
+        secondary:
+          usable && !operatingStopped(project) && step.kind !== 'inspect' ? inspect(false) : null,
       }}
     />
   );

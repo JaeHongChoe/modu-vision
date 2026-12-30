@@ -333,14 +333,20 @@ export function createHttpSite(
         signal,
         500, // 앞쪽 프로젝트의 열람 권한을 다음 쪽에서 모두 다시 확인하는 비용을 줄인다.
       )) {
-        for (const item of page.items) projects.set(item.projectId, item);
-        for (const project of page.uncounted ?? []) uncounted.set(project.projectId, project);
+        // 앞에 프로젝트가 추가되면 같은 프로젝트가 다음 쪽에도 온다. 뒤에 읽은 상태로 바꾼다.
+        for (const item of page.items) {
+          uncounted.delete(item.projectId);
+          projects.set(item.projectId, item);
+        }
+        // 같은 쪽 안에서는 순서를 알 수 없으므로 미집계를 우선한다.
+        for (const project of page.uncounted ?? []) {
+          projects.delete(project.projectId);
+          uncounted.set(project.projectId, project);
+        }
         storageWarning ??= page.storageWarning;
         trainingDevice ??= page.trainingDevice;
         for (const notice of page.stoppedProjects ?? []) stopped.set(notice.noticeKey, notice);
       }
-      // 한 쪽에서 세고 다른 쪽에서 세지 못한 프로젝트는 센 것으로 한 번만 준다.
-      const unread = [...uncounted.values()].filter((p) => !projects.has(p.projectId));
       const items = [...projects.values()].map((item) => {
         const n = item.latestFieldNotice as { lineDecisionId?: unknown } | null | undefined;
         return n && typeof n.lineDecisionId === 'string' && n.lineDecisionId
@@ -359,7 +365,7 @@ export function createHttpSite(
         items,
         trainingDevice: trainingDevice ?? null,
         storageWarning: storageWarning ?? null,
-        ...(unread.length > 0 && { uncounted: unread }),
+        ...(uncounted.size > 0 && { uncounted: [...uncounted.values()] }),
         ...(stopped.size > 0 && { stoppedProjects: [...stopped.values()] }),
       };
     },

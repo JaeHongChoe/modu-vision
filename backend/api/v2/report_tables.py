@@ -63,7 +63,15 @@ def thumb(path, root):
     if path is None or path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
         return None
     try:
-        with Image.open(path) as image:
+        source = path
+        if path.name.isdecimal() and (root / "run.sqlite").is_file():   # a photo beside its verdict
+            from .errors import ApiV2Error
+            from .image_cache import judged_bytes
+            try:
+                source = io.BytesIO(judged_bytes(root, int(path.name)))
+            except ApiV2Error:
+                return None
+        with Image.open(source) as image:
             from .photo_format import representation_error
             if representation_error(image):
                 return None

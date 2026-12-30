@@ -488,6 +488,8 @@ class OperationsStatus(BaseModel):
     returnedInheritedDecisions: ReturnedInheritedDecisions | None = None
     # A pass was taken back after a watch had copied the photo into the pass folder.
     passCopyIssues: PassCopyIssues | None = None
+    passCopyWarning: str | None = None
+    correctionWarning: str | None = None
     upgradedPassCopies: UpgradedPassCopies | None = None
     # Repeats of a changed decision that an inspection was too busy to take back yet. The server retries;
     # until then that inspection is not shown.
@@ -565,17 +567,20 @@ def watch_sources(project, active, archives, default, *, now, unavailable=None, 
 
 
 def _watch_source(project, root, active, default, now, settings=None):
-    """The state of the watch of one inspection, None when it has none or it ended."""
+    """The state of the watch of one inspection, None when it has none or it ended. One that ended with a wait above the limit
+    that no check has told of comes as ``ended`` until then: only the checks for notices see it (``status``)."""
     # Whether a run watches a folder never changes: a folder inspection is skipped before the job ledger is
     # asked about it.
     with inspection.connection(root) as db:
         if not stored_values.run_spec(db).get("watch"):
             return None
+        overrun = watch_progress.longest(db, root)[1] > watch_progress.limit(settings)
     try:
         state = inspection.registered_job(project, root.name)["state"]
     except inspection.UnlinkedInspection:
         return None
-    if state not in ("accepted", "running", "interrupted", "failed"):
+    ended = state in ("aborted", "completed")
+    if state not in ("accepted", "running", "interrupted", "failed") and not (ended and overrun):
         return None
     intake = watch_journal.snapshot(root)
     with inspection.connection(root) as db:  # read after the ledger state, as before
@@ -594,6 +599,10 @@ def _watch_source(project, root, active, default, now, settings=None):
                     else None)
     last, resumed = activity or (None, None)
     created = datetime.fromisoformat(spec["createdAt"]).timestamp() if spec.get("createdAt") else None
+    if ended:   # nothing is asked of it any more, and no photo is expected
+        row = input_status(root.name, spec["modelId"], active, last, None, default, "ended", now=now)
+        return dict(row, displayName=spec.get("folder"), stopNumber=number, stopReason=None, canResume=False,
+                    duplicateFrames=duplicates, copiesWaiting=None, watchProgress=progress)
     watch_state = "stopped" if error or state in ("failed", "interrupted") else "paused" if paused else "running"
     row = input_status(root.name, spec["modelId"], active, last, resumed or created,
                        options.get("expectedIntervalSeconds") or default, watch_state, now=now)
@@ -677,15 +686,30 @@ def line_sources(project, active, default, needs_label, *, now):
     return items
 
 
-def status(project, *, now=None, state=None, unavailable=None):
+def _installation_storage(project, data, now):
+    """Home asks once about the whole installation, including all output-folder reports.
+    Keep project-specific issues in the caller's own list. Never remember a failed reading."""
+    from . import upgrade_space
+    page = project.storage if isinstance(project, store.ListedProject) else None
+    if page is not None and data in page:
+        issues, kept, questions = page[data]
+        return list(issues), kept, questions
+    questions = copy_records.open_questions(data) if page is not None else None
+    issues = storage_issues(data, now) if page is None else storage_issues(data, now, questions=questions)
+    kept = upgrade_space.notice(data) if "low_disk_space" in issues else None
+    if page is not None:
+        page[data] = tuple(issues), kept, questions
+    return issues, kept, questions
+
+
+def status(project, *, now=None, state=None, unavailable=None, ended=False):
+    """``ended``: also the watches that ended with a wait nobody was told of (``_watch_source``)."""
     now = time.time() if now is None else now
     state = catalog_state(project) if state is None else state
     active = active_model(project, state)
     default = expected_interval()
     data = Path(project["project_dir"]).parent.parent
-    from . import upgrade_space
-    issues = storage_issues(data, now)
-    kept = upgrade_space.notice(data) if "low_disk_space" in issues else None
+    issues, kept, questions = _installation_storage(project, data, now)
     if state.get("designationRemoval"):
         issues.append("designation_removed")
     if model_binding.changed_at(state):
@@ -693,10 +717,14 @@ def status(project, *, now=None, state=None, unavailable=None):
     needs_label = bool(state.get("normalLabelRequired"))
     watches = watch_sources(project, active, state.get("archivedInspections", {}), default, now=now, unavailable=unavailable,
                             settings=state)
+    if not ended:
+        watches = [row for row in watches if row["state"] != "ended"]
     if any(row.get("copiesWaiting") for row in watches):
         issues.append("copies_not_written")
+    if questions is None:
+        questions = copy_records.open_questions(data) if "copies_confirm" in issues else []
     return dict(activeModelId=active, normalLabelRequired=needs_label, watchBehindLimitSeconds=watch_progress.limit(state), watches=watches, storageIssues=issues, afterUpgrade=kept,
-                copyQuestions=copy_records.open_questions(data) if "copies_confirm" in issues else [],
+                copyQuestions=questions,
                 lineKeys=line_sources(project, active, default, needs_label, now=now))
 
 
@@ -742,10 +770,14 @@ def _copies_of_stopped(project):
 
 @router.get("/operations-status", openapi_extra=policy("read"))
 def operations_status(project_id: str, request: Request) -> OperationsStatus:
+    from . import live_copies
+
     if stopped := getattr(request.state, "project_stopped", None):
+        issues = _copies_of_stopped(request.state.scoped_project) if stopped.projectId else None
         return OperationsStatus(activeModelId=None, watches=[], lineKeys=[], stopped=stopped,
                                 backgroundFailures=unstarted.background_failures(request.state.scoped_project) if stopped.projectId else [],
-                                passCopyIssues=_copies_of_stopped(request.state.scoped_project) if stopped.projectId else None)
+                                passCopyIssues=issues, passCopyWarning=(
+                                    live_copies.WITHDRAW_WARNING if issues and issues.get("inPassFolder") else None))
     project = routes._project(request)
     state = catalog_state(project)
     result = status(project, state=state)
@@ -812,10 +844,11 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
         result["unlinkedRejects"] = carried.unlinked_rejects(project)
         result["displacedRejects"] = carried.displaced_rejects(project)
         result["unmatchedPasses"] = decision_records.unmatched_passes(project, state)
-        from . import live_copies
         # A server path is for those who can go and take the copy out.
         responsible = access.role(state, getattr(request.state, "team_actor", None)) in ("admin", "manager")
         result["passCopyIssues"] = live_copies.issues(project, paths=responsible)
+        if (result["passCopyIssues"] or {}).get("inPassFolder"):
+            result["passCopyWarning"] = live_copies.WITHDRAW_WARNING
         result["upgradedPassCopies"] = live_copies.upgraded(project)
         with decision_records.connection(directory) as db:
             db.execute("begin")
@@ -823,6 +856,8 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                 result["disputedMissCount"] = disputed_misses(db, model, state)
             result["dailyRejections"] = daily_rejections(db, time.time())[1]
             result["passesChanged"] = notice_follow.changes(db)
+            if db.execute("select 1 from mes.notice_corrections limit 1").fetchone():
+                result["correctionWarning"] = decision_records.CORRECTION_WARNING
             if release_gate.line() and (window := line_commissioning.current(db)):
                 result["lineCommissioning"] = dict(keyName=window["keyName"], openedAt=window["openedAt"],
                                                    expiresAt=window["expiresAt"])
@@ -1049,7 +1084,7 @@ def _storage_notices(current):
     return found
 
 
-def storage_issues(root, now):
+def storage_issues(root, now, *, questions=None):
     from backend import backup_schedule
     from .lifecycle import backup_finished_at, capacity
 
@@ -1057,7 +1092,9 @@ def storage_issues(root, now):
     _, free, minimum = capacity(root)
     if free < minimum:
         issues.append("low_disk_space")
-    if copy_records.open_questions(root):
+    if questions is None:
+        questions = copy_records.open_questions(root)
+    if questions:
         issues.append("copies_confirm")
     if backup_schedule.unread_backups(root):
         issues.append("backups_unreadable")
@@ -1147,15 +1184,38 @@ def _queue_rejections(db, project_id, now):
                 db.execute("insert into mes.outbox(body) values(?)", (json.dumps(body, ensure_ascii=False),))
 
 
+def of_the_installation(projects):
+    """``(what queue_alerts tells every project of the server itself, the states of all jobs by project)``: the storage, the
+    device, the certificate and the day, without the time at which it was asked. The same as before: it makes no project
+    due. ``(None, {})``: it cannot be said now, and every project is asked."""
+    from . import at_rest
+    from .operation_trends import server_zone
+
+    now = time.time()
+    try:
+        jobs = at_rest.jobs()
+        issues, kept, questions = _installation_storage({}, Path(projects).parent, now)
+        return (tuple(issues), repr(kept), repr(questions), repr(inspection_device.fallback()),
+                tuple((key, step) for key, (step, _) in server_certificate.alerts("", now).items()),
+                datetime.fromtimestamp(now, server_zone()).date()), jobs
+    except Exception:
+        logging.getLogger(__name__).warning("The state of the installation cannot be read: every project is asked", exc_info=True)
+        return None, {}
+
+
 def queue_alerts(project, *, now=None):
+    """Returns whether time alone can change what is told here: the project has an input that is waited for, or something
+    that could not be read."""
     now = time.time() if now is None else now
     directory = store.v2_dir(project)
     # A configured destination already has a delivery ledger. The status screen
     # can still show operational problems before a receiver has been configured.
     if not (directory / decision_records.FILE).is_file():
-        return
+        return False
     unavailable = set()
-    current = status(project, now=now, unavailable=unavailable)
+    # ``ended``: a watch that stopped with a wait nobody was told of keeps its project from resting until it is told.
+    current = status(project, now=now, unavailable=unavailable, ended=True)
+    waits = bool(unavailable or current["watches"] or current.get("lineKeys", True) or unstarted.omitted_count(project))
     # An unreadable watch says nothing about the end of its pending copies either.
     unavailable.update({(kind, run) for watched, run in unavailable if watched == "watch"
                         for kind in ("copies_not_written", "watch_behind")})
@@ -1176,6 +1236,7 @@ def queue_alerts(project, *, now=None):
             root = inspection.home(project) / row["id"]
             with unstarted.logged(root, "The longest wait stays for the next check"), inspection.connection(root) as db:
                 watch_progress.reported(db, root, row["watchProgress"]["lateSeconds"] + 1)
+    return waits
 
 
 def _queue(project, directory, now, current, active, unavailable):

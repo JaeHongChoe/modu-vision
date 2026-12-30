@@ -503,6 +503,8 @@ class WatchSettings(BaseModel):
 
 
 class DriftWatch(BaseModel):
+    passCopyWarning: str | None = None
+    correctionWarning: str | None = None
     state: Literal["normal", "caution", "held", "collecting", "no_reference", "no_model", "incomplete"]
     issues: list[Literal["calculation", "notice", "missing", "unscored"]] = []
     unscored: int = 0
@@ -731,7 +733,12 @@ def recheck_earlier_passes(project_id: str, request: Request, body: PassRecheck)
     if not watch.held(state, routes.active_model(project, state)) or watch.hold_id(state[watch.HOLD]) != body.holdId:
         raise ApiV2Error(409, "not_held", "보류 상태가 바뀌었습니다. 화면을 새로 고치고 현재 보류 사유를 확인하십시오.")
     watch.recheck(project, request, body.holdId)
-    return _watch(project, request, model_state(project))
+    result = _watch(project, request, model_state(project))
+    if warning := getattr(request.state, "withdraw_warning", None):
+        result["passCopyWarning"] = warning
+    if warning := getattr(request.state, "correction_warning", None):
+        result["correctionWarning"] = warning
+    return result
 
 
 @router.post("/watch/release", openapi_extra=policy("direct", HoldRelease))

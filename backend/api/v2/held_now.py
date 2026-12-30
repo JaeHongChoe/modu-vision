@@ -29,7 +29,7 @@ from typing import NamedTuple
 
 from backend import release_gate
 from .errors import ApiV2Error
-from . import carried, decision_reasons, decision_records, drift_watch, inspection, opinions, pass_stops, record_recovery, record_wait, review_claims, store, stored_values, verdicts, waiting_records
+from . import carried, decision_reasons, decision_records, drift_watch, inspection, model_binding, opinions, pass_stops, record_recovery, record_wait, review_claims, store, stored_values, verdicts, waiting_records
 
 # Named in the queries: SQLite takes the index of the kinds instead and reads every pass of the model.
 BASIS = "indexed by trend_waiting_model"
@@ -67,7 +67,6 @@ class Held:
 
     def __init__(self, project=None, state=None, db=None):
         self.project, self.persons, self.rejected = project, {}, {}
-        self.model_only = set()  # only for the work list, after model_stops()
         self.watch, self.closed, self.unlinked, self.exempt, self.ready = None, {}, False, "", False
         # The reason of this release, which holds what nothing else does. It rests on nothing that is stored.
         self.release = None if release_gate.automatic_pass() else release_gate.AUTOMATIC_PASS_CODE
@@ -193,10 +192,6 @@ class Held:
             reason, named = f"case when w.id is not ? then '{record_recovery.UNLINKED}' else {reason} end", [self.exempt, *named]
         index = index or BASIS if whole and not few and not self.unlinked and not self.rest else index
         passes, named_so = self.passes(index)
-        if self.model_only:
-            # A separate word on this picture must still be settled.
-            whose = f"({whose}) and (w.basis not in (select value from json_each(?)) or w.id in (select value from json_each(?)))"
-            said.extend((json.dumps(sorted(self.model_only)), json.dumps(list(self.rejected))))
         return f"select w.id,{reason} as reason from {passes} where {named_so} and {whose} and {where}", (*named, *said, *args)
 
     def passes(self, index=""):
@@ -453,10 +448,13 @@ MODEL_PAGE = {
 }
 
 
-def model_stops(held, db, state):
-    """For a review answer only. A change to the model has one remedy for a whole set of passes.
-    Compare one representative per set, including the settings in force when it was inspected
-    (lookup revision 9). A dirty row replaces its old contribution, even if the new verdict is no pass."""
+def model_stops(held, db, state, present, warnings=None):
+    """Partition model holds for the work list, in the snapshot of its photo rows.
+
+    A person still has to decide every model pass in the shipped release.
+    Only when automatic pass is open can one action replace those decisions.
+    Unreadable evidence always belongs to the affected photo.
+    """
     if not held.ready:
         return []
     stops = pass_stops.Stops(held.project, state, db)
@@ -465,46 +463,65 @@ def model_stops(held, db, state):
 
     def reason(record):
         basis = record.get("passBasis")
-        if not isinstance(basis, dict) or not {"task", "createdAt", "designationRevision", "normalRevision", "passRuleRevision"} <= basis.keys():
+        settings = {"task", "createdAt", "designationRevision", "normalRevision", "passRuleRevision", "region"}
+        if basis is None or isinstance(basis, dict) and not settings.intersection(basis):
             return None   # an earlier record: no model-wide change inferred from absent settings
+        if not isinstance(basis, dict) or not settings.issubset(basis):
+            return pass_stops.UNREADABLE
         identifier = record.get("decisionId")
         if not isinstance(identifier, str) or not identifier.rpartition("-")[2].isdecimal():
+            return None
+        if held.release:
+            # A warning about the files never moves photos out of the shipped queue.
+            # Like the other checks this uses one record per basis, with one fingerprint per project.
+            if warnings is not None and held.project["id"] not in warnings and identifier.rpartition("-")[0] not in held.deleted:
+                given = stops._given(record, kept=False)
+                if stops._asked(pass_stops._model_files, stops, given) == model_binding.UNCONFIRMED:
+                    warnings[held.project["id"]] = model_binding.UNCONFIRMED
             return None
         given = stops._given(record, kept=False)
         for condition in checks:
             if code := stops._asked(condition.ask, stops, given):
-                if code == pass_stops.UNREADABLE:
-                    raise ApiV2Error(503, "records_preparing", PREPARING)
-                return code if code in MODEL_PAGE else None
+                return code if code in MODEL_PAGE else pass_stops.UNREADABLE
 
+    # A basis includes the stored settings. A damaged one must not refuse
+    # the list, or take the other settings of that arrival out of it.
     counts, reasons = Counter(), {}
     for basis, body in _bases(db, records=True):
-        if code := reason(record_recovery.readable(body) or {}):
+        if basis in held.closed:
+            continue
+        code = reason(record_recovery.readable(body) or {})
+        if code == pass_stops.UNREADABLE:
+            held.closed[basis] = code
+        elif code:
             reasons[basis] = code
+
+    def count(identifier, code):
+        if identifier.rpartition("-")[0] not in held.deleted and identifier not in held.rejected and present(identifier):
+            counts[code] += 1
+
     if reasons:
-        if not held.unlinked:
-            held.model_only = reasons.keys() - held.closed.keys()
-        if held.unkept:
-            for identifier, basis in db.execute(f"select id,basis from mes.trend_waiting where kind={waiting_records.PASSED}"):
-                if basis in reasons and identifier.rpartition("-")[0] not in held.deleted:
-                    counts[reasons[basis]] += 1
-        else:
-            for run, basis, n in db.execute("select run,basis,n from mes.trend_run_passes"):
-                if basis in reasons and run not in held.deleted:
-                    counts[reasons[basis]] += n
-    if held.late:
-        for identifier, basis, body in db.execute(f"""select l.id,w.basis,d.body from mes.trend_lookup l
-                left join mes.trend_waiting w on w.id=l.id and w.kind={waiting_records.PASSED}
-                left join mes.decisions d on d.id=l.id where l.dirty=1"""):
-            if identifier.rpartition("-")[0] in held.deleted:
-                continue
+        # Only the affected bases. The kept totals cannot tell a missing
+        # file from a photo, or which passes have an objection of their own.
+        where, args = ("w.id=?", (held.exempt,)) if held.unlinked else (
+            "w.basis in (select value from json_each(?))", (json.dumps(list(reasons)),))
+        for identifier, basis in db.execute(f"""select w.id,w.basis from mes.trend_waiting w
+                                                where {where} and {MODEL}""", args):
             if basis in reasons:
-                counts[reasons[basis]] -= 1
+                count(identifier, reasons[basis])
+    if held.late:
+        # MODEL above excludes every dirty id. Use its current body exactly once.
+        for identifier, body in db.execute("""select l.id,d.body from mes.trend_lookup l
+                cross join mes.decisions d on d.id=l.id where l.dirty=1"""):
+            if identifier in held.rejected and held.rejected[identifier].reason != held.release:
+                continue
             record = record_recovery.readable(body) or {}
             if _models_own(record) and not record.get("trial") and (code := reason(record)):
-                counts[code] += 1
-                if held.release and held.rejected.get(identifier) == Hold(held.release):
-                    del held.rejected[identifier]
+                if code == pass_stops.UNREADABLE:
+                    if identifier.rpartition("-")[0] not in held.deleted:
+                        held.rejected[identifier] = Hold(code)
+                else:
+                    count(identifier, code)
     return [dict(projectId=held.project["id"], reason=code, count=n, page=MODEL_PAGE[code])
             for code, n in sorted(counts.items()) if n > 0]
 

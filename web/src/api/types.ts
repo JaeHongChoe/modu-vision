@@ -416,6 +416,9 @@ export interface DatasetPage {
 /** 프로젝트를 지운 결과: 서버가 지운 양 (영구 삭제) */
 export interface DeleteProjectResult {
   name: string;
+  undeliveredCorrections?: number | null;
+  correctionIds?: string[];
+  correctionMessage?: string;
   photos: number;
   models: number;
 }
@@ -696,6 +699,7 @@ export interface Explanation {
     | 'unsupported_model'
     | 'model_missing'
     | 'no_prediction'
+    | 'not_evaluated'
     | 'unreadable'
     | 'no_evidence'
     | 'time_limit'

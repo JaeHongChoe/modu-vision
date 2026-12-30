@@ -453,6 +453,34 @@ def test_a_part_key_that_a_return_loses_is_named_with_its_photo(site, before, af
     assert "부품 키를 바꾼 사진 · " in upgrade_return.again_text(rows) and "전면.png" in upgrade_return.again_text(rows)
 
 
+# What a return repeats or makes wrong beside the records it loses, by the kind of record that brings the sentence.
+ADVICE = {
+    "miss": "놓침과 보류의 기록이 빠지면", "hold": "놓침과 보류의 기록이 빠지면", "part_key": "부품 키가 빠지면",
+    "job": "가져오기 번호가 빠지면 이미 끝난 가져오기가 같은 번호로 다시 실행될 수 있습니다.",
+}
+
+
+@pytest.mark.parametrize("kind", upgrade_return.KINDS)
+def test_every_kind_brings_its_own_sentence_and_no_other(kind):
+    lines = upgrade_return.loss_text([dict(kind=kind, projectName="검사", id="a")])
+    said = [line.strip() for line in lines if line.startswith("  ") and not line.startswith("  - ")]
+    assert said.pop().startswith("감사 기록과 도우미 대화의 변경은 세지 않았습니다.")
+    assert len(said) == (kind in ADVICE) and all(line.startswith(ADVICE[kind]) for line in said)
+
+
+def test_an_import_since_the_update_says_that_its_number_can_run_again(site):  # noqa: F811
+    from backend.tests.test_upgrade_changes_2026_12_23 import settings
+
+    data, _ = site
+    job(data / upgrade_return.KEPT / "data", "earlier", kind="import", last_state="done")
+    job(data, "earlier", kind="import", last_state="done")
+    assert ADVICE["job"] not in "\n".join(upgrade_return.loss_text(upgrade_return.losses(data)))
+    job(data, "late", kind="import", last_state="done")
+    settings(data, import_keys={"number": dict(job_id="late")})
+    text = "\n".join(upgrade_return.loss_text(upgrade_return.losses(data)))
+    assert "학습·가져오기 작업 1건" in text and ADVICE["job"] in text
+
+
 def test_masks_and_drafts_are_streamed_and_only_digests_remain(tmp_path):
     project = tmp_path / "project"
     root = project / "v2"

@@ -30,6 +30,7 @@ import { helpPath } from '../help/manual';
 import { ReadFailure } from '../StorageReadNotice';
 import { operatePath } from './paths';
 import { useSameModel } from './useSameModel';
+import { WithdrawalWarnings } from '../inspection/WithdrawalWarnings';
 
 /**
  * 운영 현황의 변화 감지: 상태 하나(정상 · 주의 · 자동 합격 보류), 무엇이 언제부터 몇 장에서 바뀌었는지,
@@ -58,6 +59,8 @@ export function DriftWatchCard({ project }: { project: Project }) {
     days.data?.activeModelId,
   ]);
   if (!field) return null;
+  /** 상태를 보일 수 있다. 아니면 취소의 경고를 단추 옆이 아니라 제목 아래에 둔다. */
+  const body = !query.isError && !!w && same && (!!days.data || days.isError || !needsDays(w));
   const daily = days.data && summarizeWindow(days.data.days, days.data.thresholds);
   const out = [...(daily?.rates ?? []), ...(daily?.inputs ?? [])]
     .filter((m) => m.state === 'out')
@@ -85,13 +88,14 @@ export function DriftWatchCard({ project }: { project: Project }) {
           </Link>
         </span>
       </div>
+      {!body && <WithdrawalWarnings projectId={project.id} drift />}
       {query.isError ? (
         <ReadFailure error={query.error} message={M.failed} onRetry={() => void query.refetch()} />
       ) : !w ? (
         <p className="small muted" role="status">
           {M.loading}
         </p>
-      ) : !same || (!days.data && !days.isError && needsDays(w)) ? (
+      ) : !body ? (
         <p className="small muted" role="status">
           {same ? M.loading : M.changed}
         </p>
@@ -309,6 +313,7 @@ function NextStep({
           )}
         </div>
       )}
+      <WithdrawalWarnings projectId={project.id} drift />
       {w.hold && <EarlierPasses key={'passes-' + w.hold.holdId} project={project} w={w} />}
       {w.hold && (
         <Release key={w.hold.holdId} project={project} w={w} onReleased={() => setReleased(true)} />

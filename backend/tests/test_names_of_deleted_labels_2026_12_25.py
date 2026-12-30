@@ -21,7 +21,7 @@ from backend.tests.stored_answers import classified
 from backend.tests.model_fixture import write_model
 from backend.engine import model_files
 from backend.tests.test_api_v2 import create, move_photos, photos, png
-from backend.tests.test_crosscheck_paths import until
+from backend.tests.test_crosscheck_paths import publish, until
 from backend.tests.test_crosscheck_verdict import project_of, terminal
 from backend.tests.test_team_server import ORIGIN, PASSWORD, login
 
@@ -107,11 +107,11 @@ class Site:
                 path.unlink()
 
         def live():
-            sent = api.post(model + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1))
+            sent = api.post(model + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1, publication="rename"))
             if sent.status_code == 409:
                 return refusal(sent)
             run, path = f"{self.base}/inspections/{sent.raise_for_status().json()['id']}", self.inbox / "live.png"
-            path.write_bytes(self.picture())
+            publish(path, self.picture())
             until(lambda: api.get(run).json().get("processed") == 1, 60)
             answer = told(run)
             api.post(run + "/cancel")

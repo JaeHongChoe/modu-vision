@@ -1,3 +1,4 @@
+import { PreparingRecords, preparingRecords, waitForRecords } from '../access/recordPreparation';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, useApi, useUndoInspection } from '../../api';
@@ -165,11 +166,13 @@ export const holds = (item: Pick<QueueItem, 'id'>, photo: string) =>
 function Held({ projectId, photo }: { projectId: string; photo: string }) {
   const access = useApi().projectAccess;
   const claims = useQuery({
+    ...waitForRecords,
     queryKey: ['review-queue', projectId, 'claimed'],
     queryFn: () => access!.queue(projectId, { includeClaimed: true, claimedOnly: true }),
     enabled: Boolean(access),
     refetchInterval: 30_000,
   });
+  if (preparingRecords(claims.failureReason)) return <PreparingRecords />;
   const until = claims.data?.items.find((item) => holds(item, photo))?.claimExpiresAt;
   return <p role="status">{M.settle.held(until ? formatTimeOfDay(until) : null)}</p>;
 }

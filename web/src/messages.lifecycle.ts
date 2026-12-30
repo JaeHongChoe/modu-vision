@@ -306,15 +306,26 @@ export const upgradeCheck = {
 
 export const readingHolds = '보류 확인 중…';
 
+export function correctionWarning(n: number | null | undefined, deleted: boolean) {
+  if (n === 0) return '';
+  if (!knownSize(n))
+    return '전송하지 못한 판정 정정 통보가 몇 건인지 확인할 수 없습니다. 정정할 판정이 있으면 수신처에 직접 알려 주십시오.';
+  const message = deleted
+    ? `판정 정정 통보 ${count(n)}건을 보내지 못했습니다.`
+    : `삭제하면 판정 정정 통보 ${count(n)}건을 보낼 수 없습니다.`;
+  return message + ' 변경된 판정을 수신처에 직접 알려 주십시오.';
+}
+
 /** 프로젝트 삭제 확인: 남은 일과 운영 모델. 서버가 세지 못한 수는 세지 못했다고 말한다 */
 export function projectRemovalWork(seen?: Partial<RemovalSummary>) {
-  if (!seen || seen.undecided === undefined) return '';
-  const { undecided, secondChecks, operating } = seen;
+  const { undecided, secondChecks, operating, undeliveredCorrections } = seen ?? {};
+  const warning = seen?.correctionMessage || correctionWarning(undeliveredCorrections, false);
   const waiting = [
     undecided && `사람이 판정하지 않은 재검 ${count(undecided)}장`,
     secondChecks && `두 번째 사람의 확인을 기다리는 ${count(secondChecks)}장`,
   ].filter(Boolean);
   return (
+    (warning ? warning + ' ' : '') +
     (operating ? '이 프로젝트에는 지금 운영 중인 모델이 있습니다. ' : '') +
     (undecided === null
       ? '남은 재검 수는 확인하지 못했습니다. '

@@ -10,8 +10,11 @@ import { num } from './domain/num';
 import { release } from './messages.release';
 
 export const labelRequired = '사진과 이름표에서 양품 이름표를 먼저 지정하십시오.';
-export const labelChanged =
-  '이 모델의 학습 기록에 현재 양품 이름표가 없어 모든 사진을 사람이 확인합니다. 현재 양품 이름표로 다시 학습하십시오.';
+const notLearned = '이 모델의 학습 기록에 현재 양품 이름표가 없어 모든 사진을 사람이 확인합니다.';
+export const labelChanged = `${notLearned} 현재 양품 이름표로 다시 학습하십시오.`;
+/** 읽기만 하는 사람에게: 시키지 않고 담당자가 할 일을 말한다 (V7) */
+export const labelRequiredRead = '담당자가 사진과 이름표에서 양품 이름표를 먼저 지정해야 합니다.';
+export const labelChangedRead = `${notLearned} 담당자가 현재 양품 이름표로 다시 학습해야 합니다.`;
 
 const changeScope =
   '새 판정 기준은 다음 접수부터 적용합니다. 새 판정 기준의 현장 근거는 처음부터 다시 모읍니다. 이미 접수해 판정 중인 사진의 합격 후보는 재검으로 넘어갑니다.';

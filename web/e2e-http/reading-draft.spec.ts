@@ -166,9 +166,10 @@ for (const where of ['같은 브라우저의 두 창', '다른 PC'] as const)
     await expect(pattern(page)).toHaveValue('KB-######');
     await staysWhenAsked(page);
     await reloadAnyway(page);
-    await expect(line(page)).toContainText('이 창의 초안과 서버의 초안이 다릅니다', {
-      timeout: 20_000,
-    });
+    await expect(line(page)).toContainText(
+      '이 창이나 다른 창에서 저장하지 못한 초안이 남아 있으며',
+      { timeout: 20_000 },
+    );
 
     // 고르는 사이 서버가 또 바뀌면 바뀐 것을 보이고 다시 묻는다
     await setPattern(second, 'KD-######');
@@ -176,14 +177,14 @@ for (const where of ['같은 브라우저의 두 창', '다른 PC'] as const)
     await use(page, '서버의 초안 사용');
     await expect(line(page)).toContainText('그 사이 서버의 초안이 바뀌었습니다');
     await capture(page, `changed-${where === '다른 PC' ? 'device' : 'window'}`);
-    await use(page, '이 창의 초안 사용');
+    await use(page, '남아 있던 초안 사용');
     await expect.poll(saved).toEqual(['KC-######']);
     await expect(line(page)).toContainText('서버에 저장됨');
     await second.close();
     if (other !== context) await other.close();
   });
 
-test('보내지 못한 내용은 그 창에만 남고, 다시 불러와도 이어지며, 연결되면 스스로 저장한다', async ({
+test('보내지 못한 내용은 그 창에만 남고, 다시 불러오면 묻고, 떠나지 않았으면 스스로 저장한다', async ({
   page,
   context,
 }) => {
@@ -205,10 +206,17 @@ test('보내지 못한 내용은 그 창에만 남고, 다시 불러와도 이�
   await capture(second, 'unread');
   await second.close();
 
-  // 다시 불러온 창은 서버를 읽지 못해도 그대로 보인다
+  // 다시 불러온 창은 서버를 읽지 못해도 그대로 보이고, 읽은 뒤에 묻는다
   await page.bringToFront();
   await reloadAnyway(page);
   await expect(regions(page)).toHaveCount(1, { timeout: 20_000 });
+  await expect(line(page)).toContainText('서버의 초안을 읽은 뒤 사용할지 묻습니다');
+  await capture(page, 'found-offline');
+  await context.unroute(DRAFT);
+  await use(page, '남아 있던 초안 사용');
+  await expect.poll(saved).toEqual(['KB-######']);
+  await expect(line(page)).toContainText('서버에 저장됨');
+  await context.route(DRAFT, (route) => route.abort());
   await setPattern(page, 'KC-######');
 
   // 제품 안에서 학습으로 옮겨도 남고, 같은 줄이 보인다
@@ -226,76 +234,98 @@ test('보내지 못한 내용은 그 창에만 남고, 다시 불러와도 이�
   expect(id).toBeTruthy();
 });
 
-test('다시 불러온 뒤 초안 화면을 열지 않아도 남은 내용을 저장한다', async ({ page }) => {
-  const { saved } = await started(page, '첫 화면에서 이어 보내기');
+// 2026-12-30의 결정: 찾은 초안은 어디서 왔든 보내기 전에 묻는다 (docs/rebuild/reading-drafts-2026-12-30.md, 규칙 1)
+test('다시 불러온 뒤에는 어느 화면에서도 스스로 보내지 않고, 편집기에서 한 번 묻는다', async ({
+  page,
+}) => {
+  const { read, saved } = await started(page, '첫 화면으로 떠나기');
+  const url = page.url();
+  const before = await read();
   await page.route(DRAFT, (route) => route.abort());
   await setPattern(page, 'KB-######');
   await expect(line(page)).toContainText('바꾼 내용은 이 창에만 있으며');
   page.once('dialog', (dialog) => void dialog.accept());
   await page.goto('/');
   await page.unroute(DRAFT);
-  await expect.poll(saved, { timeout: 40_000 }).toEqual(['KB-######']);
+  // 스스로 다시 읽는 첫 간격(2초)보다 길게 본다
+  await page.waitForTimeout(5000);
+  expect((await read()).revision).toBe(before.revision);
+  await visit(page, url);
+  await expect(line(page)).toContainText('이 창이나 다른 창에서 저장하지 못한 초안이 남아 있으며');
+  expect((await read()).revision).toBe(before.revision);
+  await use(page, '남아 있던 초안 사용');
+  await expect.poll(saved).toEqual(['KB-######']);
 });
 
-test('복제한 창은 따라온 옛 변경을 보내지 않고, 남긴 창이 닫혔으면 편집기에서 묻는다', async ({
+test('브라우저가 넣어 두었다가 되살린 창은 보내지 않고 다시 불러와 묻는다', async ({ page }) => {
+  const { read, saved } = await started(page, '되살린 창');
+  const before = await read();
+  await page.route(DRAFT, (route) => route.abort());
+  await setPattern(page, 'KB-######');
+  await expect(line(page)).toContainText('바꾼 내용은 이 창에만 있으며');
+  await page.unroute(DRAFT);
+  const writes: string[] = [];
+  const dialogs: string[] = [];
+  page.on('request', (r) => r.method() === 'PUT' && DRAFT.test(r.url()) && writes.push(r.url()));
+  page.on('dialog', (dialog) => {
+    dialogs.push(dialog.type());
+    void dialog.accept();
+  });
+  // 시험 브라우저는 되살리기(뒤로-앞으로 캐시)를 끄고 돌므로 브라우저가 보내는 두 사건을 그대로 보낸다
+  const loaded = page.waitForEvent('load');
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  });
+  await loaded;
+  await expect(line(page)).toContainText('이 창이나 다른 창에서 저장하지 못한 초안이 남아 있으며', {
+    timeout: 20_000,
+  });
+  expect([writes, dialogs, (await read()).revision]).toEqual([[], [], before.revision]);
+  await use(page, '남아 있던 초안 사용');
+  await expect.poll(saved).toEqual(['KB-######']);
+});
+
+test('복제한 창은 따라온 변경을 보내지 않고 묻는다. 그린 창은 스스로 저장한다', async ({
   page,
   context,
 }) => {
   const { read, saved } = await started(page, '복제한 창');
   const url = page.url();
   const before = await read();
-  await context.route(DRAFT, (route) => route.abort());
+  await page.route(DRAFT, (route) => route.abort());
   await setPattern(page, 'KB-######');
   await expect(line(page)).toContainText('바꾼 내용은 이 창에만 있으며');
   // 브라우저가 sessionStorage를 복사하는 방법으로 연다
-  const duplicate = async () => {
-    const [copy] = await Promise.all([
-      page.waitForEvent('popup'),
-      page.evaluate(() => void window.open('/')),
-    ]);
-    await copy.setViewportSize({ width: 1600, height: 900 });
-    await copy.waitForLoadState('networkidle');
-    expect(await copy.evaluate(() => Object.keys(sessionStorage).join())).toContain(
-      'mv-reading-unsent',
-    );
-    return copy;
-  };
-  const first = await duplicate();
-  const second = await duplicate();
+  const [copy] = await Promise.all([
+    page.waitForEvent('popup'),
+    page.evaluate(() => void window.open('/')),
+  ]);
   const writes: string[] = [];
-  for (const copy of [first, second])
-    copy.on('request', (r) => {
-      if (r.method() === 'PUT' && DRAFT.test(r.url())) writes.push(r.url());
-    });
-  // 남긴 창은 끊긴 채로 두고 첫 복제 창만 연결한다. 둘째는 남긴 창이 닫힌 뒤에 연결한다
-  // (먼저 연결되면 스스로 다시 읽다가, 남긴 창이 열려 있으므로 따라온 것을 지운다)
-  for (const cut of [page, second]) await cut.route(DRAFT, (route) => route.abort());
-  await context.unroute(DRAFT);
-  await first.reload();
-  await first.waitForLoadState('networkidle');
-  expect(writes).toEqual([]);
-  // 남긴 창이 열려 있으면 서버의 초안만 보인다
-  await visit(first, url);
-  await first.getByRole('button', { name: /^영역 1 왼쪽/ }).click();
-  await expect(pattern(first)).toHaveValue('KA-######');
-  await expect(line(first)).toContainText('같은 계정으로 다른 PC에서');
-  await expect(page.locator('.save-line')).toContainText('바꾼 내용은 이 창에만 있으며');
-  await first.close();
-
-  // 남긴 창이 닫혔으면 묻는다. 닫히는 창의 마지막 저장은 page.route를 지나쳐 서버에 닿을 수 있으므로
-  // (그러면 서버와 같아 물을 것이 없다) 그 문서 안에서 끊는다
-  await page.evaluate(() => {
-    window.fetch = () => Promise.reject(new TypeError('끊김'));
+  copy.on('request', (r) => {
+    if (r.method() === 'PUT' && DRAFT.test(r.url())) writes.push(r.url());
   });
-  await page.close({ runBeforeUnload: false });
-  await second.unroute(DRAFT);
-  await visit(second, url);
-  await expect(line(second)).toContainText('닫힌 다른 창에서 저장하지 못한 초안이 있으며');
-  await capture(second, 'copied-window');
+  await copy.setViewportSize({ width: 1600, height: 900 });
+  await copy.waitForLoadState('networkidle');
+  expect(await copy.evaluate(() => Object.keys(sessionStorage).join())).toContain(
+    'mv-reading-unsent',
+  );
+  await visit(copy, url);
+  await expect(line(copy)).toContainText('이 창이나 다른 창에서 저장하지 못한 초안이 남아 있으며');
+  await capture(copy, 'found');
+  await copy.reload();
+  await expect(line(copy)).toContainText('이 창이나 다른 창에서 저장하지 못한 초안이 남아 있으며');
   expect(writes).toEqual([]);
   expect((await read()).revision).toBe(before.revision);
-  await use(second, '다른 창의 초안 사용');
-  await expect.poll(saved).toEqual(['KB-######']);
+  await use(copy, '서버의 초안 사용');
+  await expect(line(copy)).toContainText('같은 계정으로 다른 PC에서');
+  await copy.getByRole('button', { name: /^영역 1 왼쪽/ }).click();
+  await expect(pattern(copy)).toHaveValue('KA-######');
+  expect(writes).toEqual([]);
+  expect(context.pages()).toHaveLength(2);
+
+  await page.unroute(DRAFT);
+  await expect.poll(saved, { timeout: 40_000 }).toEqual(['KB-######']);
 });
 
 test('창의 저장소를 쓸 수 없으면 다시 불러와도 사라진다고 알린다', async ({ page }) => {

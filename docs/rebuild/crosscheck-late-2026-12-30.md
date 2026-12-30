@@ -362,3 +362,404 @@ After removing one trailing blank line, I reran the fourth server file and the t
 - `src/crosscheckDraftsFourth.test.tsx > Q46 앞서 보낸 내용의 거절을 그 뒤 고친 초안에 붙이지 않는다`
 
 **Scope.** No full backend or web suite, hosted run, live upgrade or return, engine training, browser run, real quota exhaustion or real sleeping or duplicated tab. No product or existing test changes. The configured Python checks, Node tools and temporary test processes all exited. The checkout process list showed only the listing shell, which exited too. No detached job to stop. `mvr --drop` removed the checkout.
+
+## Fifth reading
+
+Joint head `aa97f133591e`. **A — Do not sign as a whole.** The verdict repair holds, but an engine test can still run nowhere with its engine. **B — Do not sign.** A restored document can send without asking or erase a more recent local drawing. Two MAJOR, one MEDIUM, three MINOR.
+
+**First observation.** On the development server through `mvr`, three repetitions of `second-label.spec.ts:264` at 1366×768 (region) passed unchanged, zero failed or skipped. The test waits two seconds after the shortcuts. The region editor can put up a 3.2 second warning at the shortcuts themselves. An earlier warning can therefore still be on the screen when the operator presses the button. The hosted run did not read the stored decision after the toast assertion failed.
+
+### A · Server
+
+I found no new path from a stored count to a missed defect after a normal save. The startup backfill has an additional cost. No claim about unsupported catalogue edits before a save.
+
+| ID | Decision | Evidence |
+|---|---|---|
+| Q41 | Closed | `input_answers.py:134–168,193–205,365–398,519–541` compares the base with the prior photo content reconstructed from the change journal, checks the previous misses as a prefix and checks each saved evidence answer. Both `test_same_count_other_input` cases reject the old base and give REVIEW with one label change. |
+| Q42 | Closed for the original fixture | `scripts/ci/suite.py:90–115,181–196` follows ancestor conftests. `test_conftest_engine_fixture` now includes the caller. Q50 is a different fixture registration. |
+| Q43 | Closed for direct relative imports | `scripts/ci/related_checks.py:103–114,126–138` expands relative names. `test_related_relative_helper` selects the caller. Q51 covers an indirect use. |
+| Server runner | Closed for nested and overlapping names | `scripts/rebuild/run_backend_tests.sh:25–28,47–49` now takes the sorted union and uses each index once. `test_discovery_and_shards` covers a nested overlap. Fewer than eight files would still give empty shard arguments and let pytest discover tests by default. The production tree is larger. |
+| Return note | Closed for committed imports | `routes.py:1545–1562` commits an import job, the number when supplied, and photos together. `upgrade_return.py:584–596,1641,1819` gives the warning for any lost new job except a successful training, including jobs with no import number. It is conditional, so harmless but sometimes unnecessary. `test_every_kind_brings_its_own_sentence_and_no_other` and `test_an_import_since_the_update_says_that_its_number_can_run_again`. |
+
+The previous snapshot retains its own numbers. A changed existing job, a successful model, a photo edit or a project row alone does not create an import number. New projects also go through the job comparison. Images, labels, part keys, requests and reading drafts have separate comparisons. I found no additional unreported human edit in the two new tables. A new ledger of photo writes can be rebuilt. This is a review of the supported return path, not a live downgrade.
+
+**Where a number or time remains.** I agree none of the following alone authorizes a pass. There are three qualifications to “every save.” The content check covers photo IDs, splits and serialized bodies, not original file bytes or a separately damaged part index. The append and split-publishing paths (`photo_pages.py:677–769,857–879`) can commit without rebuilding the answers. Their changes are journaled for the next comparison. Preparation also calls `_proven` but stores derived rows, not corrected settings by itself.
+
+| Location in `backend/api/v2` | What the comparison actually decides |
+|---|---|
+| `input_answers.edits/sums`, `photo_rows.note` | Lists of edits and counts of marks. A cached row must match its base. Outside the commit `note` now calls `kept` and reads all photos, stronger and costlier than the report suggests. |
+| `photo_rows.reading`, `store.catalogue_mark` | Reject a stale lazy reader, reuse one job reading, or cancel background preparation. Preparation also rechecks current photo content. |
+| `inspection_region._normal_changed`, `search_jobs._role_changed` | A different revision holds or stops resume. Equal revisions still compare good-class names when roles exist. The legacy case with no explicit role uses original classes. |
+| `inspection_region.approval/check_approval` | Release exceptions are ignored. Other records depend on the rule revision and any scoped region digest. The precondition checks the displayed revision, then checks field evidence, good class and region holds. No independent comparison of the entire pass rule. |
+| `inspection_region._verified_region` | The file signature selects a previously verified manifest under its digest. A hit reuses the parsed answer. |
+| `evaluation_jobs.asked_now/_failure_marks`, `unseen_comparison.stamp` | Replay identity, retry of a failed computation and freshness of comparison details. Box and mask changes rely on a revision bump for replay. |
+| `training_options.split_digest` | Training split and comparison compatibility. Mark edits likewise require a revision bump. |
+| `field_learning.record/_line_record`, photo edits | Concurrency checks against what the person saw. The line path separately checks the recorded human verdict and standing. |
+
+**Work per batch.** In `test_move_many_is_one_save` the real move route for 20 of 48 synthetic photos made two full passes in classification, three in anomaly detection. The move plan commits once after the loop (`moves.py:202–239`). The import appends once and the label request uses one transaction. Separate individual edits pay separately. I found no per-photo call in those batch routes. Q52 is quadratic across fixed-size chunks.
+
+**Discovery.** On the development server with one Python process, one-minute load 19.02 at start and 18.75 at finish, the product tree before adding these cases had 1,127 backend files (0.02 s), 39 engine (13.31 s), 16 anomaly (5.80 s) and one smart label (5.84 s). Eight parts per lane had exactly the discovered union without duplicates. Later lanes shared a warm AST cache. Related selection for `input_answers.py`, test `conftest.py` and `suite.py` together took 0.69 s for 41 references. This was an inline read-only measurement through `mvr`, outside the test queue. No minutes-long scan observed. Mandatory cases and source guards keep the real backend selection nonempty even when the affected case is absent.
+
+### B · Window drafts
+
+**Do not sign B.** The right to send is in memory, not in the restored data. A browser can restore memory itself. An unfinished leave and edits in another document of the same tab expose two gaps in that case. These are simulated lifecycle events, not claims about how often a browser caches a particular page.
+
+| ID | Decision | Code and case |
+|---|---|---|
+| Q39 | Closed | `messages.editorFrame.ts:82–88` no longer asserts a closed window. Fourth Q39 sees the neutral copy origin. |
+| Q40 | Closed with a storage exception | `windowDraft.ts:466–490` and `domain/reading.ts:392–419` retain answers by account and project through reload. Fourth Q40 returns to B after discarding A. If that write fails, the same question can return. Manual point 5 omits this exception. |
+| Q44 | Closed | `windowDraft.ts:206–210,389,426–435` reconstructs the choice before writing after reload. Fourth Q44 leaves the server empty. The question can become a generic “no server draft” instead of the earlier expiry notice. |
+| Q45 | Closed for the copied session | The constructor reads only draft content. Fourth Q45 copies the complete session and starts background wake. No inherited clear is sent. Q48 concerns an actual surviving document. |
+| Q46 | Closed | `windowDraft.ts:392–400` retries changed content after an earlier rejection. Fourth Q46 saves the smaller draft. |
+
+Removing the window key, sender field, departure marker and channel also removed any reliable “who made this” or live-maker preference. A remaining local draft comes first, even if its maker is still alive. Authentication and account/project keys remain separate. The restored object no longer has a base or a prior rejection. Choosing it uses the revision just read. A stored refusal can be offered again, without an automatic retry. The independent `held` flag still drives the reload-loss warning. A same-document sign-in may resume a self-made pending edit. A new document asks.
+
+**Customer limits** (`docs/manual/quality.md:142–149`). The instructions are readable. I would accept (1) loss on close before save or choice, including closing before reopening the project, (2) loss on a login unable to save, (3) a blank offline new window and read-only surviving copy, (4) no guarantee after a crash, and (5) 30-day expiry with a new choice. Points 2–4 cover them except that the offline copy being view-only is implicit. I would accept (6) losing memory-only work on an explicitly confirmed account change or company sign-in and (7) removal of the older unsent copy after replacement fails. Point 4 explains the affected project's loss and the actions to avoid.
+
+I would not rely on the browser alone for the two exceptions. An account change in another tab hides this screen and schedules its removal even on staying (`TeamSession.tsx:265–278`). Linking a company account from the menu leaves without the specific draft dialog. A generic browser prompt cannot describe the lost project and may be suppressed. Point 4 does not name these paths. Suggested addition — “다른 창에서 계정을 바꾸거나 계정 메뉴에서 사내 계정을 연결할 때는 브라우저에서만 물을 수 있습니다. 먼저 이 창의 초안이 서버에 저장됐는지 확인하십시오.”
+
+### Findings
+
+| ID | Severity | Place | Input, observation and expected result | Case |
+|---|---|---|---|---|
+| Q47 | MEDIUM | `web/src/screens/access/ReviewAssignment.tsx:214–236`, `web/src/screens/data/SegmentationEditor.tsx:482,504` | At 1366×768 press the locked editor shortcuts, drag, then confirm with a reason. Delay only the follow-up queue GET after a successful POST. The old warning expires and the screen stays silent about the stored decision through 15 seconds. Show the decision when the POST succeeds, independently of list refresh. | `web/e2e-team/crosscheck-decision-fifth.spec.ts` |
+| Q48 | MAJOR | `windowDraft.ts:347–355,380–393,666–670` | The pagehide flush awaits ownership. Restore the document before the answer. Revocation of `made` waits in the same queue as the flush. The first PUT begins **after** restoration with no question. Ask before starting a send after restoration. | Fifth Q48, controlled ownership response |
+| Q49 | MAJOR | `windowDraft.ts:206–211,568–571,666–670` | A clean editor is cached. The next document in that tab leaves a newer unsent region in session storage while offline. Back restores the first editor as saved. Its next edit silently replaces the later copy and then deletes it on save. Check the current slot before allowing editing. | Fifth Q49, two documents sharing one session |
+| Q50 | MINOR | `scripts/ci/suite.py:181–193` | A conftest imports an autouse fixture that skips without the engine. No test argument names it. The CPU lane finds the test, engine discovery returns nothing. Follow the imported fixture's decorator. The author's `imported` parametrization skips decorators. | `test_imported_autouse` |
+| Q51 | MINOR | `scripts/ci/related_checks.py:121–139` | Change a fixture or the helper imported relatively by its conftest. Neither selects the only consumer in the small package. Follow the fixture dependency. The conftest half was already disclosed. | `test_changed_fixture[conftest]`, `[support]` |
+| Q52 | MINOR | `backend/api/v2/duplicate_labels.py:125–171`, `photo_pages.py:395–396` | The startup backfill of 301 missing pixel hashes scans all 301 photos four times. Work grows as catalogue size times the number of 100-photo commits. Avoid a fresh whole-catalogue scan per chunk if possible without weakening verification. | `test_historical_photos_are_not_all_read_per_chunk` |
+
+**Q47, evidence and limit.** In all three controlled runs the warning was already present before the drag. The observer saw warning → empty → success, never success → warning. The decision POST returned 200. The other person read `confirmed` with the supplied reason and no remaining defect pixels before the refresh was released. The only write to the project was `review/actions`. No mask write and no second refusal. The button is disabled for unsaved changes (`ExpertSlot.ts:35`). The editor warning is page-scoped. The successful callback awaits multiple invalidations before displaying the outcome. A stalled read can leave a person without that answer, and leaving the document during that interval loses the pending message. On releasing the read in this case, the correct line appeared and the application returned to Today. The reading draft code has no role in this sequence. This gives a reproducible third explanation. It cannot prove the hosted transaction was stored or that the hosted queue stalled. That would require that run's network or catalogue evidence.
+
+### Checks for the fifth reading
+
+The fifth cases are in `backend/tests/test_crosscheck_late_fifth_2026_12_30.py`, `web/src/crosscheckDraftsFifth.test.tsx` and `web/e2e-team/crosscheck-decision-fifth.spec.ts`. All checks ran through `mvr` on the development server. No product or existing test edits were retained.
+
+- **Mutation A.** With only `input_answers.py` restored from `aa97f13359^1`, both cases failed by returning OK under `opened_release` (two failed, zero passed or skipped). Restored code gave REVIEW in both. Shipped gates remain closed.
+  - `backend/tests/test_crosscheck_late_fourth_2026_12_30.py::test_same_count_other_input[previous-photo]`
+  - `backend/tests/test_crosscheck_late_fourth_2026_12_30.py::test_same_count_other_input[sibling-base]`
+- **Mutation B.** With `windowDraft.ts` and `domain/reading.ts` from `00a917810c^1`, Q44 published the local drawing and Q45 cleared the server. Removing only the reading screen keys from `DataScreen.tsx:67` and `TrainScreen.tsx:109` in the same run made the existing project transition case return two null keys instead of two project IDs. Three failed, zero passed, 22 filtered. All temporary changes were restored.
+  - `src/crosscheckDraftsFourth.test.tsx > Q44 서버 초안이 만료되어 다시 물은 뒤 다시 불러와도 답을 기다린다`
+  - `src/crosscheckDraftsFourth.test.tsx > Q45 다른 문서로 떠난 뒤 복제한 창도 따라온 내용을 몰래 보내지 않는다`
+  - `src/crosscheckLate.test.tsx > 사진과 만들기 모두 다음 프로젝트에서는 새 화면을 연다`
+- **Restored Python.** 149 passed, four expected failures, zero skipped or failed. Files under `backend/tests/` were `test_crosscheck_late_fourth_2026_12_30.py`, `test_crosscheck_late_fifth_2026_12_30.py`, `test_label_save_form_2026_12_29.py`, `test_opened_server.py`, `test_service_text_encoding.py`, `test_release_gate.py` and `test_upgrade_return_losses_2026_12_24.py`. The save-form guard still checks the code and now expects form 4 and the new functions.
+  - `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_historical_photos_are_not_all_read_per_chunk`
+  - `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_imported_autouse`
+  - `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_changed_fixture[conftest]`
+  - `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_changed_fixture[support]`
+- **Author's Python cases.** `backend/tests/test_late_requests_second_2026_12_30.py` selected by `-k "an_old_row_that_is_not_the_old_one or evidence_in_the_settings or photos_are_compared or an_answer_beside or record_of_misses or corrected_photo_holds or fixture_of_a_conftest or relative_import"`. 45 passed, eight parametrized combinations skipped by the author, 92 deselected, zero failed.
+- **Web.** Both runs of `src/crosscheckDraftsFifth.test.tsx`, `src/crosscheckDraftsFourth.test.tsx`, `src/crosscheckDraftsThird.test.tsx`, `src/crosscheckLate.test.tsx`, `src/screens/reading/useDraft.cases.test.ts` had 114 passes, two expected failures, no unexpected failures or skips per run. The new passing cases covered restored storage, the wrong account, offline wake and a second writer replacing the legacy slot. In Q48 PUT count went from zero to one after restoration. In Q49 the new slot disappeared and only the earlier document's edit reached the server. Final Prettier and ESLint passed for both new TypeScript files, and project `tsc --noEmit` passed. The initial formatting comparison found one multiline call in the browser case, reformatted before the final checks.
+  - `src/crosscheckDraftsFifth.test.tsx > Q48 떠날 때 시작한 본인 확인이 뒤로 가기 뒤에 끝나면 보내기 전에 묻는다`
+  - `src/crosscheckDraftsFifth.test.tsx > Q49 되살린 문서가 같은 창의 다음 문서에 남긴 영역을 확인 없이 덮지 않는다`
+- **Team browser, real server, synthetic photo, 1366×768.** Original case three passes, then two Q47 expected failures, then one original pass and one Q47 expected failure together after formatting. Four ordinary passes and three expected failures, zero unexpected failures or skips. Playwright includes expected failures in its passing total. The original and controlled cases were:
+  - `e2e-team/second-label.spec.ts:264:5 › 표시를 지우는 요청 1366×768 영역: 지울 표시로 확대해 열고, 사유 없이는 지울 수 없다`
+  - `e2e-team/crosscheck-decision-fifth.spec.ts:20:1 › Q47 확정 답을 받은 뒤 목록을 기다리는 동안에도 결정을 알린다`
+
+**Limits.** No full suites, hosted replay, real browser cache eviction or OS crash, real full storage, company sign-in journey, live downgrade, large-mask timing or GPU work. The historical hosted failure's cause remains unverified. No product screens changed. The browser, isolated team servers and identity provider ran under the team wrapper and exited with it. The build, Python, measurement, Node and test processes ended. The final listing found only the checking shell and no listener on either test port. No detached work to stop. `mvr --drop` removed the checkout.
+
+## Sixth reading
+
+Reviewed joint head `0278251968c7`, including `cf7513eb87` and `294a77d12f`.
+**A — Do not sign.** Q50–52 are closed, but the guard misses tests skipped in every lane (Q53, Q54, Q56).
+**B — Sign.** The confirmation now precedes the list refresh and cached documents can no longer send or overwrite newer drafts, with only a delayed undo message left on the test-only line screen (Q57).
+
+### Server and CI
+
+| Finding | Severity | Place | Input, observed result and required result | Strict case in `backend/tests/test_crosscheck_late_sixth_2026_12_30.py` |
+|---|---|---|---|---|
+| Q53 | MAJOR | `scripts/ci/nowhere.py:169–181` | An unconditional `pytest.skip('waiting')` precedes an assertion. Collection sees no mark. The function names no variable and is not a fixture, so the guard reports nothing. The assertion cannot run in any lane. Require an explicit exception or report it. This is the documented blind spot. | `test_body_that_always_skips` |
+| Q54 | MAJOR | `scripts/ci/nowhere.py:28,150–151` | A legal bare `@pytest.mark.skip` never reaches the collector because the text filter requires an opening parenthesis. Discovery lists the file and the guard gives an empty answer. Report this skip as for a mark with parentheses. | `test_plain_skip_mark` |
+| Q55 | MEDIUM | `backend/api/v2/duplicate_labels.py:153–158,217–228`, `moves.py:230–239` | Move an older photo to another label. Between the rename and catalogue commit both file reads use the old path. The label and file digest survive, but the pixel hash is missing and a different PNG of the same pixels under the other label escapes the duplicate conflict check. After a second fill both hash and conflict appear. Resolve the new path after the move commits. No verdict change demonstrated. | `test_fill_during_rename` |
+| Q56 | MAJOR | `scripts/ci/nowhere.py:155–168` | Without the engine, pytest skips an entire module. With it, the module opens and one test runs, but a second test still has an unconditional skip mark. Both collectors report the skips. The guard checks only the original module name against the engine results and reports nothing. Check the newly visible tests individually. | `test_module_opens_but_test_stays_closed` |
+
+**Before and after, development server.** The only three lines deleted in the fifth Python file were its three expected-failure decorators. In one group rollback to `cf7513eb87^1` of `suite.py`, `related_checks.py` and `duplicate_labels.py`, two controls passed and these four failed in `backend/tests/test_crosscheck_late_fifth_2026_12_30.py`. With those files restored all six passed.
+
+- Q50 closed. `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_imported_autouse` missed the engine file before. Discovery now follows the imported fixture to its decorator.
+- Q51 closed. `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_changed_fixture[support]` and `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_changed_fixture[conftest]` selected nothing before. The consumer walk now includes the package, conftest and its imports.
+- Q52 closed. `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_historical_photos_are_not_all_read_per_chunk` counted four full comparisons over 301 rows before and two now. Chunks update current rows under the project lock only for matching file digests and missing pixel hashes. A full save settles dependent data at the end and can also run earlier for new duplicates. I found no label overwrite or cross-photo hash assignment. Q55 concerns a hash never filled during this run.
+
+**Time limit.** A real overrun ends red. `ci-fast.yml:69–121` gives each of four parts 25 minutes. `suite.py:252–327` uses estimated seconds only to distribute files. It waits for every nonempty process and returns a failure for a nonzero exit. A wait timeout prints progress and continues waiting. There is no cutoff that counts the unrun remainder as passed. I did not time a hosted run.
+
+**Five skips.** All five belong to `backend/tests/test_late_requests_second_2026_12_30.py::test_a_fixture_of_a_conftest_is_followed`. None reaches the discovery assertion in any lane. Line 802 skips these parameter combinations unconditionally, before even creating the fixture package. Other placements exercise their individual features. The fifth placement adds an intermediate fixture. All five independent checks in `test_five_omitted_combinations` passed. These deliberate omissions are distinguishable from a silently missing test if someone reads the pytest skips. A green guard alone cannot establish coverage.
+
+| Parameter suffix | Runs in any lane in the author's case? | Independent check |
+|---|---|---|
+| `[through-another--import pytest\n@pytest.fixture\ndef train(): pass\ndef test_it(train): pass\n-False]` | No | `shadowed` |
+| `[through-another--import pytest\n@pytest.fixture\ndef model(train): pass\ndef test_it(model): pass\n-True]` | No | `nested` |
+| `[through-another-(autouse=False)-def test_it(): pass\n-False]` | No | `manual` |
+| `[through-another-(autouse=True)-def test_it(): pass\n-True]` | No | `auto` |
+| `[through-another-(name='engine')-def test_it(engine): pass\n-True]` | No | `named` |
+
+### Pages
+
+| Finding | Severity | Place | Input, observed result and required result | Strict case |
+|---|---|---|---|---|
+| Q57 | MEDIUM | `web/src/screens/inspection/LineReview.tsx:111–132,167,542–547` | With the line gate opened for testing, reject a photo, wait for the next button, press Z and hold the new queue GET. The PUT succeeds and a separate queue read already contains the photo again. The page still says “확정을 되돌리는 중입니다.” until refresh finishes. Acknowledge the stored undo immediately and keep navigation locked separately. The distinction added for a saved verdict excludes undo (`verdict: null`). | `web/e2e-http/crosscheck-decision-sixth.spec.ts:6:1 › Q57 되돌림을 저장한 뒤의 안내 @opened` |
+
+**Rollback evidence on mvr.** I restored the production files from `294a77d12f^1` separately for the decision and for the two draft tests together. The assertions stayed intact. All temporary rollbacks were undone.
+
+- Q47 closed. `e2e-team/crosscheck-decision-fifth.spec.ts:20:1 › Q47 확정 답을 받은 뒤 목록을 기다리는 동안에도 결정을 알린다` failed once on rollback. Both versions returned 200 and an independent read confirmed the change. Previously the warning cleared and the success appeared only when I released the queue. Now `ReviewAssignment.tsx:220–242` shows success before invalidation. The controlled case and all nine cases in `web/e2e-team/second-label.spec.ts` passed, including the region at 1366×768 and 1920×1080.
+- Q48 closed. `src/crosscheckDraftsFifth.test.tsx > Q48 떠날 때 시작한 본인 확인이 뒤로 가기 뒤에 끝나면 보내기 전에 묻는다` sent one PUT after restoration on rollback. `windowDraft.ts:375–405,679–686` now checks the permanent flag both before and after waiting for the owner, and ignores a late write answer.
+- Q49 closed. `src/crosscheckDraftsFifth.test.tsx > Q49 되살린 문서가 같은 창의 다음 문서에 남긴 영역을 확인 없이 덮지 않는다` erased the next document's copy and put the earlier edit on the server on rollback. The cached document now refuses edits, reads cannot clear a newer copy, and restoration requests a reload even for a previously clean editor. Normal sign-out needs no warning on the sign-in page about unknown windows under the stated ruling. The account-link text and manual points 4–5 cover the browser-only question and repeated questions if answers could not be saved.
+
+### Box editor follow-up
+
+The unchanged `web/e2e-http/editor-history.spec.ts:535` case passed five times at `0278251968c7`. Neither a silent retry nor a false confirmation occurred. Four new browser controls in `web/e2e-http/crosscheck-decision-sixth.spec.ts` count every annotation PUT and independently read both server records. The original spec resets **before** forwarding.
+
+| Reset or intervention | Server and screen |
+|---|---|
+| Before forwarding | One PUT attempt, both original records unchanged, first photo still open, retry visible. Clicking it made the second attempt with the same original revision. Only the first photo became reviewed and its revision rose once. No saved time appeared on the next photo. |
+| After a successful commit | One PUT. A fresh read found a newer revision with the same drawing and confirmation. Only then did the editor advance. The second photo remained untouched. |
+| Hold only the following counts GET | The hosted symptom is reproducible. After 16 seconds there was one attempted PUT, no button, “저장 중…”, the first photo still open and neither photo reviewed. Releasing the read exposed the button. Manual retry then worked as above. |
+| A second editor saves a box before retry | The retry still carried revision zero. The server refused the stale write, the page reported the conflict, the other editor's box survived at revision one and the second photo stayed unchanged. |
+
+`useBoxEdits.ts:389–449,471–491` waits for the read on an uncertain outcome and stops the flush on failure. `api/hooks.ts:659–681` and `api/http/index.ts:414–420,457–467` read counts and photos. The request has no application deadline (`api/http/client.ts:224–245`). A pending read can therefore delay retry until the network answers or fails. It does not mark the work saved. The button is the error state, not evidence that a write began. Check the attempted PUT, then the completed verification GETs before asserting the retry. The pre-send key guard can also decline early input. The hosted log alone cannot identify which event occurred. These controls pass and do not assert a new 15-second product deadline.
+
+`detection.py:106–120` checks the submitted revision inside the transaction in `routes.py:4236–4250`. `DetectionEditor.tsx:854–883` checks the current photo ID and the saved confirmation and boxes before moving. Save status belongs to the photo and revision (`useBoxEdits.ts:716–731`). These paths have no dependency on the reading draft lifecycle. I did not delay a successful answer across a separate manual navigation.
+
+### Sixth reading runs
+
+Development server (`mvr`) only, synthetic projects and isolated pytest trees. Each row is a separate run. Counts separate expected failures from ordinary passes.
+
+| Scope | Passed | Failed | Expected failures | Skipped |
+|---|---:|---:|---:|---:|
+| Fifth Python file on the group rollback | 2 | 4 | 0 | 0 |
+| Fifth draft file on rollback, Q48 and Q49 only | 0 | 2 | 0 | 2 filtered |
+| Controlled Q47 on rollback | 0 | 1 | 0 | 0 |
+| Restored team browser, controlled Q47 and second-label | 10 | 0 | 0 | 0 |
+| Fifth and sixth Python files plus three static guards, before adding Q56 and five controls | 74 | 0 | 3 | 0 |
+| Author's second late-request file, selected fixture, dependency, fallback, runner and concurrent fill tests | 50 | 0 | 0 | 5 (116 deselected) |
+| Final fifth and sixth Python files with `test_opened_server.py`, `test_service_text_encoding.py`, `test_release_gate.py` | 79 | 0 | 4 | 0 |
+| Vitest, `crosscheckDraftsFifth`, `useDraft.cases`, `decisionTold`, `LineReview`, `crosscheckListread` | 87 | 0 | 1 | 0 |
+| Opened HTTP line screen, Q57 initial probe | 0 | 0 | 1 | 0 |
+| Opened HTTP line screen, Q57 after formatting and allowing time for a render | 0 | 0 | 1 | 0 |
+| Unchanged editor-history case at line 535, five repeats | 5 | 0 | 0 | 0 |
+| Final HTTP reader file, four box controls and Q57 | 4 | 0 | 1 | 0 |
+
+Across the final runs, counting each selected case once except the five requested repeats, **235 passed, 0 unexpected failures, 6 expected failures and 5 skipped**. Playwright counts Q57 in its passing total. Vitest's existing expected failure was `src/crosscheckListread.test.tsx > Y9 미리 읽은 뒤 더 앞선 불합격이 도착하면 현재 첫 사진을 맡고 연다`. The rollback failures and their exact names appear above. An intermediate Python collection stopped at a stray period in the added controls before running tests. I removed it. The first formatting and lint checks flagged a tuple layout and an unused initializer. After correction and again after the box additions, Prettier and ESLint passed for the reader spec and project `tsc --noEmit` passed.
+
+No full backend or web suite, hosted jobs, engine training, private data, actual browser crash or forced cache eviction. The draft checks used simulated lifecycle events. The team and HTTP cases used real isolated servers. All pytest, Node, browser and test-server processes finished. A final process listing found only the checking shell and neither fixed port listening. The development checkout was dropped.
+
+## Seventh reading — server
+
+**Do not sign.** The joined check can say every test ran even though pytest deselected one parameter or an expected failure in setup prevented the body from running.
+
+Reviewed `847b6f0b92`, including `661fe3ac35`. **Q53–56 close on their original cases.** The four deleted lines in `backend/tests/test_crosscheck_late_sixth_2026_12_30.py` are exactly the four strict expected-failure decorators.
+
+### Before and after
+
+One group rollback of `scripts/ci/{nowhere,related_checks,suite}.py` and `backend/api/v2/duplicate_labels.py` to `847b6f0b92^1` left all five fixture controls passing and produced exactly the four failures below. I restored those files. The reader's nine cases and the author's 21 joined-outcome cases then passed together on mvr.
+
+| Closed | Failing node on rollback, passing on the repair | Why |
+|---|---|---|
+| Q53 | `backend/tests/test_crosscheck_late_sixth_2026_12_30.py::test_body_that_always_skips` | `nowhere.py:145–161,192` checks the unconditional call. An actual skip inside a test produces a skipped XML record even for a conditional call. |
+| Q54 | `backend/tests/test_crosscheck_late_sixth_2026_12_30.py::test_plain_skip_mark` | The collection filter accepts “skip” without parentheses. The joined result also sees the bare decorator. |
+| Q55 | `backend/tests/test_crosscheck_late_sixth_2026_12_30.py::test_fill_during_rename` | After a missing file or a digest mismatch, `duplicate_labels.py:153–171` takes the project lock, checks the current record and reads its file before unlocking. The original rename interval now produces the hash on that fill. |
+| Q56 | `backend/tests/test_crosscheck_late_sixth_2026_12_30.py::test_module_opens_but_test_stays_closed` | `nowhere.py:186–196` includes newly exposed items. `outcomes.py:83–88` ignores the whole-file skip once an item appears and checks each emitted item. |
+
+### What is joined
+
+- `.github/workflows/ci.yml:66–74,167–175,221–254,288–296,382–390,425–458` covers eight backend shards with three XMLs each, three engine shards and one each for anomaly, smartlabel and Linux integrations, plus two XMLs for Windows. That is 15 named downloads and 32 XML files. The last job needs all six jobs or matrices and runs after failures unless cancelled. A missing download or wrong count fails the join. With no matches the download itself can fail. A cancelled workflow is not a completed success. A prior failure can leave useful XML and a green join while the parent workflow still fails.
+- Each upload uses a stable name, overwrite and seven days' retention. A retry that uploads replaces that name. The download uses the run ID, with no attempt check in `outcomes.py`. Other, untouched shards can therefore contribute an earlier attempt. The join cannot detect a stale artifact if a new attempt didn't replace it. A failed job still fails its workflow. For separate runs `related_checks.py:264–281` accepts **any** completed success among the exact commit's returned runs, even alongside a later failure. I checked that rule with supplied records, without using a hosted account.
+- The join covers Python in `backend/tests` and `integrations/tests`. It reads the emitted identities, including class and parameter, not an inventory from before deselection. It rejects a listed test when it runs again or disappears, including a rename. Passing or failing counts as execution. A normal expected failure counts and an explicit `run=False` with the pytest `[NOTRUN]` prefix does not. A fixture error counts as a failure and the producer job goes red. That is different from a fixture reporting an expected failure.
+- Keep a nonpublished fixture exception in a separate local overlay read by the local check only. In the published tree default to no extra exceptions and validate that any loaded overlay names an existing local test.
+
+### Ten lines checked against the tests
+
+| Lines in `scripts/ci/skipped-everywhere.txt` | Result |
+|---|---|
+| 6 | Matches. `test_api_v2_segmentation.py:282–285` requires an explicit GPU smoke run. |
+| 7, 8, 9 | Match. The cancellation and both journeys take the CUDA fixture in `test_getitune_cuda.py:14–43`, which checks Linux, the interpreter and a visible device. |
+| 10 | Incorrect. `test_getitune_cuda.py:93–106` needs the interpreter and deliberately hides the devices. `suite.py:39,247` excludes that whole file from the engine lane. The specific test passed on mvr with devices hidden. |
+| 11 | Matches. `test_smartlabel_cold_start.py:13–18` asks for a CUDA interpreter and weights. The hosted job sets the CPU variant only. |
+| 42, 43, 44 | Match. `test_ocr_family.py:263–272,395–403,326–334` checks installed assets and, for training, a separate worker. |
+| 47 | Matches. `test_v2_enhancement.py:271–282` requires the optional restoration interpreter. |
+
+The five old `through-another` combinations are no longer generated by the author's matrix. The reader still runs those five controls. I checked prerequisites for these ten lines, not whether every promised manual run happened.
+
+### New findings
+
+The cases below are strict expected failures in `backend/tests/test_crosscheck_late_seventh_2026_12_30.py`. The first two used real pytest runs on small synthetic trees. They did not require a failing producer job.
+
+| Number | Severity | Place | Input, result and required distinction | Case |
+|---|---|---|---|---|
+| Q58 | MAJOR | `scripts/ci/outcomes.py:68–75,102–114` | A collection hook deselects the second of two parameters and reports the deselection to pytest. Only the first runs. The XML contains only that one. A single emitted case covers the entire file for the join, which reports success. Compare against the identities collected before deselection, including each parameter. | `test_deselected_parameter` |
+| Q59 | MAJOR | `scripts/ci/outcomes.py:56–65,85–88` | A device fixture calls `pytest.xfail` during setup. The body never writes its entry marker. Pytest emits an expected failure without the NOTRUN prefix and the join counts the body as executed. Record whether the call phase was entered. This is separate from an expected failure inside the body. | `test_setup_xfail` |
+| Q60 | MEDIUM | `scripts/ci/outcomes.py:30–40,77–88`, `skipped-everywhere.txt:10` | The list says a free GPU is needed for a case that hides all devices. The reason is never consulted after parsing. Even a fixture with an exception for a GPU and an actual skip for a camera passes the join. Recheck the reason when a prerequisite changes. | `test_hidden_devices_reason`, `test_wrong_prerequisite` |
+| Q61 | MEDIUM | `scripts/ci/outcomes.py:95–104` | Replace a missing engine result with valid XML containing zero test cases. With the same file covered by the ordinary lane, the join changes from red to green and prints “nothing” for the engine. Require evidence from each expected producer. A normal pytest invocation with nothing collected ordinarily exits nonzero, so this demonstrates a false green **join**, not a successful full workflow. | `test_empty_lane_result` |
+| Q62 | MEDIUM | `backend/api/v2/duplicate_labels.py:205–217,275–292` | The author disclosed a reused pathname. I moved a rotated older photo and then moved its already upright copy, under the same filename, into the vacated place. The cheap header check reads the second photo and sees no rotation, so it never asks `_content` to validate the first. The scan records completion without its upright digest. Even a second fill misses the conflicting labels on those identical upright pixels. Check identity before accepting a negative header result. No incorrect verdict demonstrated. | `test_reused_name_at_orientation_check` |
+
+**Controls.** `test_names_and_parameters` uses two same-named files and the same test name in different directories. Their records remain distinct. A skipped parameter with `::` in its ID is still required even when its sibling with a dot runs. Listed cases that ran or were renamed fail the join. That is why Q58 specifically needs a case missing from the XML altogether.
+
+### Upload contents
+
+I inspected the shape of the rollback XML and generated one controlled failure with synthetic values (`test_result_fields`). Besides names, timings and failure text there were suite counts, timestamp, hostname, properties, a failure message attribute, assertion detail, captured standard output and an absolute temporary path. Skip reasons also travel in the XML. An assertion, print or property containing a credential could therefore carry it into the upload. The workflow uploads the XML unchanged. I found no actual credential in the probe, used no real credential as input and did not inspect any credential files. The workflow token shown in `ci.yml:455` is scoped to the later download step. The test jobs disable checkout credential persistence. These choices do not sanitize test output.
+
+### Fast run and merge
+
+On mvr, `test_real_fast_selection` used `backend/api/v2/store.py` as the changed path with the seventh reader file excluded from the estimate. It selected **475 files**, about **74 minutes** for the longest part. These are predictions from `seconds.json`, not measurements of a hosted run.
+
+1. `ci-fast.yml:111–129` checks generated files on shard one. Each shard plans the same selection across four parts with three processes each. `suite.py:269–288,346–348` compares the longest estimated process to 18 minutes, emits `fits=false` and exits successfully. The log and summary state the count, estimated time, budget, that none started and that full regression decides. The backend test step is skipped, including the source guards in that step. The fast workflow can be green. The legacy comparison excludes skipped steps from its successful baselines (`related_checks.py:230–244`).
+2. `CONTRIBUTING.md:36–39` calls for a maintainer to dispatch `ci.yml` on the PR head in this repository, then rerun Merge readiness. `ci-merge-gate.yml:16–40` checks out the base implementation and passes the PR head SHA to the full-regression command. A fast result alone never satisfies its query.
+3. The statement that merging is impossible without that success assumes the repository actually requires this gate and does not allow a bypass for the merge in question. I could not verify that setting. The workflow file alone supplies a check result.
+
+### Photo saves, moves and deletions
+
+In addition to the rename interval in Q55, I ran these nodes in `backend/tests/test_late_requests_second_2026_12_30.py` on mvr.
+
+- `test_a_photo_that_gets_another_label_in_between_has_its_hash_too` moves one and deletes another while filling. The remaining rows have hashes.
+- `test_a_photo_that_moves_twice_while_it_is_looked_for_has_its_hash` exercises repeated moves during a read.
+- `test_the_name_that_a_moved_photo_left_can_be_another_photos` checks a wrong path, missing ID and changed bytes.
+- `test_an_older_photo_that_moves_has_its_upright_hash_in_the_same_fill` covers a vacated path without reuse.
+- `test_a_save_in_between_and_a_changed_file_are_kept` checks an intervening note, changed bytes and changed catalogue digest.
+
+I saw no lost label, duplicate row or assignment of another photo's hash. `_keep_pixels` reads the current row under lock and only updates an existing ID with the same byte digest and no pixel hash. Q62 loses the opportunity to derive a needed digest before that safeguard is reached.
+
+### Seventh reading runs
+
+All runs used `mvr` on the development server. These counts are for the outer pytest invocations. The nested tiny trees deliberately generate XML for passes, skips, errors and failures, including `backend/tests/test_one.py::test_example` for the upload inspection.
+
+| Scope | Passed | Failed | Expected failures | Skipped |
+|---|---:|---:|---:|---:|
+| Sixth reader file on group rollback | 5 | 4 | 0 | 0 |
+| Restored sixth reader file and `test_joined_outcomes_2026_12_30.py` | 30 | 0 | 0 | 0 |
+| Five listed photo cases and `backend/tests/test_getitune_cuda.py::test_cuda_request_with_hidden_devices_fails_before_admission`, devices hidden | 6 | 0 | 0 | 0 (164 deselected) |
+| Initial seventh reader and guards | 91 | 1 | 4 | 0 |
+| Repeat of the one setup failure with `-p no:mv_free_apps` | 0 | 1 | 0 | 0 |
+| Final seventh reader, `test_repository_checks.py`, `test_opened_server.py`, `test_service_text_encoding.py`, `test_release_gate.py` | 91 | 0 | 6 | 0 |
+| `test_every_test_has_a_lane_2026_12_30.py` | 16 | 0 | 0 | 0 |
+
+**Final focused runs total 143 passes, 0 unexpected failures, 6 strict expected failures and 0 skips.** The initial `backend/tests/test_crosscheck_late_seventh_2026_12_30.py::test_reused_name_at_orientation_check` failed its setup assertion both with and without the plugin. The synthetic project placed the first photo in a legacy folder, so the second move could not reuse its path. I gave the first row the storage folder used by current moves and verified actual pathname reuse before checking the missing hash. The six expected failures cover five findings, including two checks of Q60.
+
+No whole backend suite, hosted workflow, real job retry, Windows run, browser, GPU or model training. No product changes. I did not verify repository settings, the entire exceptions list, the author's unrelated failures or the outcome of the new hosted run. All pytest processes and their children ended. The final process listing showed only the checking shell. I dropped the development checkout.
+
+## Eighth reading — the server and the record of each test
+
+**Do not sign.** On `cda253aaba` (including `87261304ce`) the five original reproductions are fixed. The photo change holds. The join still certifies a skipped parameter combination and a test whose decorator never called it. Both examples use ordinary pytest runs, unmodified recorder output and an empty exceptions list. These are synthetic counterexamples. I did not inspect hosted results.
+
+| Finding | Severity | Place | Input, actual answer and required answer | Strict case in `test_crosscheck_late_eighth_2026_12_31.py` |
+|---|---|---|---|---|
+| Q63 | MAJOR | `scripts/ci/record.py:50–51,84–91`, `outcomes.py:71–81` | Stack two parameter decorators. The pairs (`a-b`, `c`) and (`a`, `b-c`) both display as `a-b-c`. The first skips in setup and the second passes. Of four collected combinations only three reach the XML, all passes. The join says all ran. Refuse ambiguous names or preserve distinct identities through collection and join. | `test_two_combinations_one_name` |
+| Q64 | MAJOR | `scripts/ci/record.py:33–35,63–71` | A conditional decorator without `__wrapped__` returns when a camera is absent. Its wrapper is credited with `entered=yes` and the join goes green. The original test never wrote its entry marker. Require an identifiable original function or reject opaque decorators from this proof. | `test_decorator_without_wrapped` |
+| Q65 | MEDIUM | `scripts/ci/record.py:21–30,79–82`, `outcomes.py:115–132` | An absolute path with a space in its first directory survives in the skip reason, the XML and the printed exception report. The promised removal should work for that directory too. | `test_spaces_in_skip_path` |
+| Q66 | MEDIUM | `scripts/ci/related_checks.py:270–275` | Start a run after a green result on the same commit. During that run and after cancellation the gate still uses the older success. This follows the author's documented exception. Under the literal newest-run ruling the gate must wait for a new success. | `test_latest_start_after_success[None]`, `[cancelled]` |
+| Q67 | MINOR | `scripts/ci/outcomes.py:84–87` | One lane said “camera” and the other “driver”. Both now say “camera / driver”. The list still passes because joining the old set prints the new sentence. Compare a set of distinct reasons with unambiguous boundaries. The test remains visibly listed. Both a combined reason and ordinary prose containing this separator occur in the current list (lines 10 and 46). | `test_skip_words` |
+
+### Which repairs held
+
+- **Q58 closed for distinct IDs.** `test_deselected_parameter` shows collection precedes deselection and the missing result turns the join red. Q63 occurs earlier, when two collected items share an ID.
+- **Q59 closed for setup.** `test_setup_xfail` and `test_setup_and_inside_body` distinguish an expected failure in setup (`no`) from one inside the test (`yes`). An ordinary skip inside still needs a list entry. The author's decorator with `functools.wraps` is detected. Q64 has no link for `inspect.unwrap` to follow.
+- **Q60 closed for the reported mismatch.** `test_wrong_prerequisite` rejects a different reason. The device-hiding case left the list, `suite.discover` now selects its file for the engine and the case ran with devices hidden. The list checks the normalized words, subject to Q67. It cannot establish that those words are true.
+- **Q61 closed.** `test_empty_lane_result` and the joined-outcomes cases reject a missing or empty file even with coverage elsewhere. `test_partial_retry_and_full_retry` wrote a failure in attempt 1. That body counts as executed but pytest returned 1. Replacing only the failed producer in attempt 2 left the join red with “Run all jobs again”. Replacing both turned it green. A third join with both old files failed. The join checks execution, while each producer must independently succeed.
+- **Q62 closed.** `test_reused_name_at_orientation_check` moved the rotated original and then its upright copy onto the vacated path. Both new labels remained, and the upright digest was recorded. `duplicate_labels.py:153–176,282–298` looks up the current ID and byte digest and reads the header under the same lock. For rotation it checks the bytes and retries a moved file. A missing or changed row leaves the scan incomplete. `_keep_pixels` updates existing matching rows only, and `settle` merges hashes into current state. Neither reapplies old labels or inserts a row. I found no lost or doubled label. A file replaced outside the catalogue with a plain header remains outside this guarantee.
+
+### Gate and changes to the seventh file
+
+I compared `d54929d662` with the join. Only the six strict marks, the helper, two local JUnit path assignments and the final gate assertion changed. The helper sets the repository import path, drops the JUnit prefix, keeps JUnit separately and puts the plugin's record in the lane directory. No assertion was dropped. `test_result_fields` still demonstrates why publishing raw JUnit would be unsafe. The author's `test_a_record_holds_four_fields_and_nothing_else` checks the new upload.
+
+The reversed assertion is right for its ordered input of a failure followed by an older success. Both dates are absent, so that case alone tests a tie. With explicit start times and the older result first, `test_latest_red_and_no_completed_run` independently rejects a newer failure, an empty history, a running job alone and a cancellation alone. The implementation picks the newest **completed, non-cancelled** result among the 50 returned for that commit. Q66 records the difference from “newest run” and conflicts intentionally with the author's two fallback expectations. For a pull request, `ci-merge-gate.yml` uses the base branch's checker and the proposed head SHA. Recheck after a new run. The workflow does not itself require the check in repository settings.
+
+### What is public and what to check on the hosted run
+
+The XML has one attempt number and per collected item a name, with outcome and entry status if decided, plus an optional reason. No ordinary failure message, captured output, JUnit property or machine field. Names include relative filenames and raw parameter IDs. Skip text is its first normalized line up to 200 characters with a host substitution and limited path removal. Q65 shows why this is insufficient. Words in either field can reach the artifact and the join log or summary. Separately, `suite.py:295–316` prints filenames and pytest logs including failures and skips. Integration jobs also print pytest output. Do not put sensitive values in names, skips or failure output. The unpublished fixture exception now lives beside its source. Its absence from the public tree depends on omitting both files.
+
+For the same commit and attempt, check all of the following.
+
+1. **Backend** 1–8 must each finish three pytest processes with exit 0 and upload three XML files under `outcomes-backend-1` through `-8`.
+2. **Engine** 1–3 must each pass and upload one XML under `outcomes-engine-1` through `-3`. Check the selected device file and its hidden-device case for `passed` and `entered=yes` in the record. **Anomaly** and **smartlabel** must each pass and upload one XML.
+3. **Integrations** must pass with one XML. **Line PC Windows** needs both the full integration run and the separate client run to pass, with two XML files. A cancelled producer or cancelled join provides no proof.
+4. **Every test ran in some lane** must download all 15 artifacts (32 XML files). Check every producer's counts, no missing, empty, older-attempt, uncollected, unlisted or stale entries, the line ending `109 on the list of what no lane runs` on this tree, and `Every test ran in at least one lane or is on the list.` Require the whole workflow to pass. A green join alone permits a failed body. Re-run all jobs together when retrying the proof.
+
+Even that output proves only recorded pytest identities, subject to Q63 and Q64. It excludes browser and web unit jobs, cases never collected inside an otherwise collected file and the 109 listed exceptions. It cannot attest that the assertions were reached.
+
+### Eighth reading runs
+
+Development server via `mvr`, one invocation per row, each with `-p scripts.ci.record --record`. Counts are for the outer pytest jobs. The small child packages deliberately produce failures, skips and expected failures to exercise the recorder.
+
+| Scope | Passed | Failed | Strict expected failures | Skipped | Deselected |
+|---|---:|---:|---:|---:|---:|
+| Seventh reader and `test_joined_outcomes_2026_12_30.py` | 43 | 0 | 0 | 0 | 0 |
+| Eighth reader, `test_opened_server.py`, `test_release_gate.py`, `test_service_text_encoding.py`, `test_repository_checks.py`, `test_every_test_has_a_lane_2026_12_30.py` | 109 | 0 | 6 | 0 | 0 |
+| Six photo cases and one device case with devices hidden | 7 | 0 | 0 | 0 | 164 |
+| **Total** | **159** | **0** | **6** | **0** | **164** |
+
+The last row of tests selected `test_fill_during_rename` from the sixth reader, `test_cuda_request_with_hidden_devices_fails_before_admission` from `test_getitune_cuda.py`, and five from `test_late_requests_second_2026_12_30.py` — `test_a_photo_that_gets_another_label_in_between_has_its_hash_too` (also deletes a row), `test_a_photo_that_moves_twice_while_it_is_looked_for_has_its_hash`, `test_a_save_in_between_and_a_changed_file_are_kept`, `test_an_older_photo_that_moves_has_its_upright_hash_in_the_same_fill` and `test_the_name_that_a_moved_photo_left_can_be_another_photos`.
+
+I read the three outer records. All 159 passes and six expected failures had `entered=yes`. The 164 deselections had names only. The Q63 child record contained exactly three passes. I also confirmed 109 entries in the current list. No whole backend suite, hosted workflow or real job rerun, repository settings, Windows, full engine lane, model training, GPU or browser checks. I did not reproduce the four unrelated failures. All test processes ended, the final process list showed only the checking shell, and I dropped the development checkout. Only this report and the eighth reader file changed.
+
+## Ninth reading — what the hosted checks can prove
+
+**Do not sign.** I reviewed `00deefb7d7` with `4554b61995` and `f51e8b5854`. The five original cases are repaired. Two synthetic collections still pass the join without the intended work. One credits a different parameter combination from another lane. The other credits a function from a different module. The refined output rule also leaves machine identifiers in public text. Q75 affects the author’s own tests on this tree, even when pytest exits successfully. These examples show what the checks allow, without claiming any particular hosted test was missed or any actual account exposed.
+
+| Finding | Severity | Place | Input and observation | Strict case in `test_crosscheck_late_ninth_2026_12_31.py` |
+|---|---|---|---|---|
+| Q68 | MAJOR | `scripts/ci/record.py:139–156,211–218,269–279`, `scripts/ci/outcomes.py:92–101` | Same source, different available devices. One lane collects only (`a-b`, `c`) and skips. Another collects only (`a`, `b-c`) and passes. Each collects exactly one `test_pair[a-b-c]`. Both guards accept it. The join says all ran. Preserve parameter boundaries across records or refuse the ambiguous identity. | `test_distinct_pairs_in_separate_collections` |
+| Q69 | MAJOR | `scripts/ci/record.py:159–166,182–191` | A camera decorator returns an imported stand-in called `test_image` from a different directory's `test_sample.py`. Only the stand-in writes its marker. Equal basenames and qualified names earn `entered=yes` and a green join. Verify the defining source before crediting a call. | `test_decorator_uses_standin_from_another_directory` |
+| Q70 | MEDIUM | `scripts/ci/record.py:52–66,93–121` | A synthetic user survives in a role's suffix and as a plain value in captured failure output or a skip. Only the special pytest temporary directory handles the user. Protect the machine identity independently of folder substitution. | `test_user_in_output` (two inputs), `test_failure_printing_environment` |
+| Q71 | MEDIUM | `scripts/ci/record.py:99–110,202–215`, `scripts/ci/outcomes.py:130–153` | An environment-derived parameter contains an outside mount or a host. The XML preserves it, a missing-case line repeats it and pytest can protect the parameter from filtering as if it were a literal route. Test authors can supply public stable IDs. The recorder cannot infer from brackets that a string is public source. | `test_runtime_parameter_in_record_and_summary`, `test_dynamic_host_in_id` |
+| Q72 | MEDIUM | `scripts/ci/record.py:81,104–106` | Under a recognized work directory, `test files/../../other-mount/data` survives after `<work>/`. The space stops the check for parent components. This path leaves the run folder and should cut the line. | `test_space_before_parent_segments` |
+| Q73 | MINOR | `scripts/ci/related_checks.py:274–279` | A queued run with no start time says “started” at its creation time. Waiting is correct. Say “created” or “queued” when only creation is known. | `test_unstarted_queue_entry` |
+| Q74 | MEDIUM | `scripts/ci/related_checks.py:287–290` | Mock history ordered by original creation, 51 runs on one commit. The oldest has a later failed retry. All rows give Refused. The single page of 50 returns Passed. Follow the remaining pages before declaring the newest start. This is conditional on pagination order and history size. I did not observe it on the hosted service. | `test_later_retry_on_an_older_page` |
+| Q75 | MEDIUM | `scripts/ci/record.py:202–218,237–243,256–263`, `backend/tests/test_joined_outcomes_2026_12_30.py:179–203` | Six real passing cases change `_known` while running. The recorder recomputes each name. The original row has no outcome. A new row says `passed` with `entered=no`. A green pytest process can therefore make the join red. Freeze each identity at collection. Explicit stable IDs keep the role tests from triggering it. | `test_identity_across_changes_of_roles` |
+
+### Collection and body entry
+
+**Q63 closed within a collection.** The developer sees exit 4, “two collected tests have one name. Give their parameters ids that differ”, the file and node, and both tuples `('a-b', 'c')` and `('a', 'b-c')`. No body runs. That is actionable. Give unambiguous IDs to the component values. The recorder also emits `doubled`, which cannot be excused by another lane or a list entry. I checked a local definition, an inherited method and an imported test with the real backend hook.
+
+| Selection with the collision in one file | What happens |
+|---|---|
+| Directory with `-k pair` or `-k plain` | Both stop. The hook runs before keyword deselection, even when the keyword excludes the bad test. |
+| The offending file, or the colliding full node ID | Both stop. |
+| Another file, a plain test in the offending file, or a unique parameter ID there | The requested test runs. The other combinations did not reach the hook. |
+
+Equal function names in two different modules have different node IDs. Two ordinary definitions of the same function in one module leave only the last binding before pytest starts collecting. That is outside this check. Selecting the same item twice is allowed. The Linux integration hook imports the backend hook. Windows declares its own equivalent.
+
+**Q64 closed for the original opaque wrapper.** For methods inherited from a base class, two linked decorators produce `yes`. With one opaque layer in either position, the status is `unknown` and the join reports “its own function cannot be identified”. Normal imported functions and aliases are covered by the author's tests. The same-basename exception in Q69 needs no modified record or forged metadata.
+
+### What reaches public text
+
+**Q65 closed for an ordinary outside path with spaces.** I used synthetic values. No actual account, machine environment dump or credentials were inspected.
+
+| Input | Result and where it can appear |
+|---|---|
+| Two files beneath known roots on the same line | `<work>/a == <tmp>/b` and `<home>/a != <python>/tool`. The comparison survives. A recognized pytest temporary directory containing the user is itself rewritten. |
+| An unrelated absolute path, including a first directory with a space, or an immediate parent escape | `<path>` ends the line. Q72 gives a missed escape. A neighboring name starting with a known root followed by a space also leaves its suffix. |
+| Plain machine host, user and environment values | A standalone exact host becomes `<host>`. A username and arbitrary non-path values remain, including in public failure text. I saw the host replaced and the synthetic account retained in a child test's captured output. The XML excludes failure text. It can still contain such values through the first 200 normalized characters of a skip or a test ID. The join repeats fields from the record without another identity check. |
+| Product routes, HTTP URLs and parameter IDs | Routes and URLs stay readable. IDs substitute some known roots, then preserve path-like values including ones produced at runtime. A bracketed host can bypass even the ordinary host replacement. See Q71. |
+| Windows test base under the common application-data folder | Today it becomes `<path>` and the rest is lost. I support adding just the dedicated, resolved pytest base as `<tmp>` in the recorder and the output filter. Exclude the shared parent and require component boundaries and containment, including with spaces and parent components. |
+
+The terminal writer filters pytest text, and `suite.run` filters the completed log once more. That second filter is absent from the direct integration commands. Step headers, direct writes outside pytest's writer there and non-test steps are outside this check.
+
+### Gate, skip reasons and earlier expectations
+
+**Q66 closed for the two fallbacks.** On the same SHA a later queued or running job gives Waiting, a cancellation, failure or timeout gives Refused, and only a completed success gives Passed. An empty history or only another SHA gives Refused. A second attempt with a later start beats a newer creation. The run number, attempt and selected timestamp agree for known starts. Equal start times favor the first returned entry, even when reversing the order reverses the verdict. This is the documented tie break. A timestamp alone cannot establish an order within that second. See Q73 and Q74 for limits.
+
+**Q67 closed.** One bracket containing `camera / driver` accepts that one sentence and rejects two distinct skips. Adjacent brackets for camera and driver accept the two. The comparison uses a set of normalized strings. It does not establish whether a stated reason is true.
+
+My eighth file lost exactly five marks, leaving all assertions intact. The two later-cancellation and in-progress fallbacks in the joined tests and the cancellation assertion in `test_source_ci_model_lanes.py` now reject older green results. None is weaker than the ruling. The model-lanes example lacks dates and therefore checks input order. The separate dated examples matter.
+
+### What the next hosted run can establish
+
+The five proposed observations are useful checks on a run. They cannot by themselves prove the five rules.
+
+1. **Names.** Look for successful producers and join, with no duplicate diagnostic. Logs show detected collisions only. Q68 has none even in the two records considered separately.
+2. **Bodies.** A zero count of `not provable` and no identification warning can be checked in the job output. Also check `not entered`, skipped and deselected records against other lanes and the list. A wrongly credited body such as Q69 looks like an ordinary pass. Q75 instead produces both an orphan and “passed before its body”, with no `not provable` count.
+3. **Latest run.** Waiting and Passed need separate gate invocations. Compare against the history of that SHA, including retries, cancellations and failures. The printed winner alone cannot show which runs were omitted.
+4. **Public output.** Inspect actual downloads as well as step logs and the summary. Searching for only three root prefixes cannot find a user, host or arbitrary mount elsewhere. Check both sides of comparisons and exercise synthetic examples without publishing real identifiers.
+5. **Reasons.** The line with 109 exceptions, the final success sentence and no stale entries are visible. For independent confirmation compare each listed name and set of reasons with the actual records. Require all 15 producer artifacts and 32 nonempty records from the same attempt, and passing producers. The join measures entry even for a failed body.
+
+### Ninth reading runs and the unexpected join result
+
+Development server via `mvr`, once per row, with the recorder active. The last row repeats the first two scopes together and includes the added Q75 case. Counts refer to the outer pytest processes. Their small synthetic children deliberately produce collection errors, failures and skips.
+
+| Scope | Passed | Failed | Strict expected failures | Skipped |
+|---|---:|---:|---:|---:|
+| Eighth reader and `test_joined_outcomes_2026_12_30.py` on `00deefb7d7` | 162 | 0 | 0 | 0 |
+| Ninth reader on `dcdd1d8996` and the guards below | 89 | 0 | 10 | 0 |
+| Final combined rerun on `f959996a1` with `-p no:mv_free_apps` | 251 | 0 | 11 | 0 |
+
+The guards were `test_opened_server.py`, `test_service_text_encoding.py`, `test_release_gate.py` and `test_source_ci_model_lanes.py::test_exact_head_gate_passes_only_for_a_successful_full_regression_on_that_commit`. The final ninth file itself had 20 passes and 11 strict expected failures.
+
+**Q75 is visible in both real recordings.** I read the XML and ran `outcomes.join` on each focused record with the list restricted to collected names. The first and last runs each produced 12 unresolved names, all belonging to `backend/tests/test_joined_outcomes_2026_12_30.py::test_a_folder_of_this_run_becomes_its_role_and_the_line_goes_on`. Six say “collected, and then deselected or never started” and six say “passed before its body”. In the final record 245 passes and all 11 expected failures had `entered=yes`. The other six passes had `entered=no`. The six additional rows had no outcome. The terminal showed no failed or deselected case. Disabling the app cleanup plugin did not change these diagnostics.
+
+In my initial ninth run the path parameter of `test_user_in_output` also produced one extra name. I gave its two inputs explicit IDs and reproduced the split in an isolated child. The final join had zero unresolved names from this reader. Check the hosted join specifically for the author's role cases even when the backend job passes. I did not run the actual hosted workflow, inspect its artifacts, check repository settings, start a real retry, or run Windows, integration suites, the full backend suite, engine lanes or browser tests. All test processes ended. Only the checking shell remained at the final listing, and I dropped the development checkout.

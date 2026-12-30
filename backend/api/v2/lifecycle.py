@@ -115,6 +115,9 @@ class RemovalSummary(BaseModel):
     undecided: int | None = None
     secondChecks: int | None = None
     operating: bool | None = None
+    undeliveredCorrections: int | None = None
+    correctionIds: list[str] = []
+    correctionMessage: str = ""
 
 
 class ArtifactEvent(BaseModel):
@@ -313,10 +316,12 @@ def pending_model_cleanup(project, jobs):
 
 
 def project_bytes(project, seen, *, include_shared):
-    root = store.v2_dir(project)
-    state = store.read_state(project)
-    models = (mid for mid, job in state["jobs"].items() if job["kind"] == "training")
-    caches = model_cache_files(project, models) if include_shared else ()
+    """Measured on the files themselves. Only the caches that projects share are found by the settings (``include_shared``): the
+    page of the whole server asks no project for them, so it waits for nobody who holds the lock of one (OM10)."""
+    root, caches = store.v2_dir(project), ()
+    if include_shared:
+        state = store.read_state(project)
+        caches = model_cache_files(project, (mid for mid, job in state["jobs"].items() if job["kind"] == "training"))
     return dict(
         photos=sum(file_bytes(path, seen) for path in (store.photos_dir(project),store.unlabeled_dir(project),root / "originals")),
         models=sum(file_bytes(path, seen) for path in (Path(project["models_dir"]), root / "manifests", root / "upright", root / "family-inputs",
@@ -521,7 +526,7 @@ def verify_cleanup(entry, deleted_at):
 @router.get(PROJECT + "/removal-holds", openapi_extra=policy("direct", role="admin"))
 def removal_holds(project_id: str, request: Request, run: str | None = None, includeProject: bool = False) -> RejectHolds | RemovalSummary | None:
     from .project_removal import ending_holds, open_work, summary
-    project = routes._project(request)
+    project = routes._project(request, removing=includeProject and run is None)
     with store.project_lock(project):
         if includeProject and run is None:
             state = store.read_state(project)

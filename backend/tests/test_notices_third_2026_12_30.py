@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from backend.api.v2 import carried, decision_records, inspection, photo_history, store
+from backend.api.v2 import carried, decision_records, inspection, photo_history, project_removal, store
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.test_crosscheck_notices_2026_12_30 import told
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
@@ -68,6 +68,7 @@ def test_project_approval_settles_what_the_receiver_is_owed(release, reviewers, 
             failed = case.api.delete(case.base)
             assert failed.status_code == 409 and failed.json()["code"] == "corrections_pending", failed.text
             assert failed.json()["details"] == {"count": 1}
+            assert "서버 관리자는 설정에서 통보를 해제할 수 있습니다." in failed.json()["message"]
             assert case.root.is_dir() and len(case.receiver.queued()) == 1
             assert case.receiver.queued()[0]["verdict"] == exits.REVIEW
             assert exits.day_count(case) == exits.REVIEW
@@ -79,13 +80,39 @@ def test_project_approval_settles_what_the_receiver_is_owed(release, reviewers, 
                 case.receiver.deliver(due=True)
                 assert not case.receiver.queued()
                 assert len(set(case.receiver.numbers)) == 1
+        preview = case.api.get(case.base + "/removal-holds?includeProject=true").raise_for_status().json()
+        assert preview["undeliveredCorrections"] == int(answer == "disabled")
         result = case.api.delete(case.base).raise_for_status().json()["removed"]
         assert result["undecided"] == 1
-        assert result.get("undeliveredCorrections", 0) == int(answer == "disabled")
+        assert result["undeliveredCorrections"] == preview["undeliveredCorrections"]
     assert not case.receiver.directory.parent.exists()
     expected = {"accepted": 1, "retry": 2, "disabled": 1, "never configured": 0}
     assert [(n["verdict"], n["reasons"]) for n in told(case)] == [
         (exits.REVIEW, ["changed_evidence", UNMATCHED])] * expected[answer]
+
+
+def test_preview_counts_an_unseen_correction_without_sending_or_naming_it(release, reviewers, monkeypatch):
+    from backend.tests.test_secondcheck_undo_2026_12_24 import set_action
+
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    assert exits.notice(case) == exits.PASS and carried.idle(30)
+    case.api.put(case.base + "/decision-webhook", json={"url": None}).raise_for_status()
+    set_action(case.project, case.run, 1, 1, "{")
+    preview = case.base + "/removal-holds?includeProject=true"
+
+    def unavailable(*args):
+        raise OSError("unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(decision_records, "_corrections", unavailable)
+        assert case.api.get(preview).raise_for_status().json()["undeliveredCorrections"] is None
+    assert case.api.get(preview).raise_for_status().json()["undeliveredCorrections"] == 1
+    assert not carried.action_owed(case.project, case.root.name, 1)
+    assert not (case.root / carried.OWED).exists()
+    record = case.receiver.directory.parent.parent / project_removal.RECORD
+    assert case.api.delete(case.base).raise_for_status().json()["removed"]["undeliveredCorrections"] == 1
+    assert json.loads(record.read_text(encoding="utf-8").splitlines()[-1])["undeliveredCorrections"] == 1
+    assert [n["verdict"] for n in told(case)] == [exits.PASS]
 
 
 @pytest.mark.parametrize("busy", [False, True])
@@ -150,9 +177,10 @@ def test_removal_corrects_a_pass_already_received(release, reviewers, monkeypatc
     assert correction["verdict"] == expected and correction["noticeRevision"] > before
 
 
-def held(case):
+def waiting_for_action(case):
     with decision_records.connection(case.receiver.directory) as db:
-        return decision_records.held_notices(db)
+        assert decision_records.held_notices(db) == 0
+        return db.execute("select count(*) from mes.outbox where action_until is not null").fetchone()[0]
 
 
 def test_an_unfinished_comparison_has_one_deadline(release, reviewers, monkeypatch):
@@ -164,14 +192,14 @@ def test_an_unfinished_comparison_has_one_deadline(release, reviewers, monkeypat
     clock = [start]
     monkeypatch.setattr(decision_records, "time", SimpleNamespace(**{**vars(time), "time": lambda: clock[0]}))
     with first_read(monkeypatch):
-        assert exits.notice(case) is None and held(case) == 1
+        assert exits.notice(case) is None and waiting_for_action(case) == 1
         for n in range(1, decision_records.ACTION_WAIT_SECONDS):
             clock[0] = start + n
             case.receiver.deliver(due=True)
-            assert not told(case) and held(case) == 1
+            assert not told(case) and waiting_for_action(case) == 1
         clock[0] = start + decision_records.ACTION_WAIT_SECONDS
         case.receiver.deliver()
-        assert len(told(case)) == 1 and held(case) == 0
+        assert len(told(case)) == 1 and waiting_for_action(case) == 0
     case.receiver.deliver(due=True)
     first, last = told(case)
     assert first["verdict"] == last["verdict"] == exits.REVIEW
@@ -194,11 +222,11 @@ def test_dropped_work_cannot_keep_its_notice(release, reviewers, monkeypatch):
         patch.setattr(carried, "_worker", threading.current_thread())
         patch.setattr(carried, "_tasks", deque([(other, False)]))
         patch.setattr(carried, "_named", {})
-        assert exits.notice(case) is None and held(case) == 1
+        assert exits.notice(case) is None and waiting_for_action(case) == 1
         assert len(carried._tasks) == 2
         assert not carried.idle(0, drop=True) and len(carried._tasks) == 1
         case.receiver.deliver(due=True)
-        assert held(case) == 0 and case.receiver.verdicts(case.run) == [exits.REVIEW]
+        assert waiting_for_action(case) == 0 and case.receiver.verdicts(case.run) == [exits.REVIEW]
 
 
 def test_ten_other_projects_before_this_one(release, reviewers, monkeypatch):
@@ -218,7 +246,7 @@ def test_ten_other_projects_before_this_one(release, reviewers, monkeypatch):
                 assert photo_history.unreadable(db) == {1}
         assert len(carried._tasks) == 10
         start = time.monotonic()
-        assert exits.notice(case) is None and held(case) == 1
+        assert exits.notice(case) is None and waiting_for_action(case) == 1
         assert len(carried._tasks) == 11
     while not told(case) and time.monotonic() - start < decision_records.ACTION_WAIT_SECONDS + 3:
         time.sleep(.25)   # the dispatch interval

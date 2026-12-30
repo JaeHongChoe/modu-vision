@@ -64,6 +64,7 @@ export const status = {
   waiting: '다른 사람이 확정할 때까지 원래 이름표를 씁니다.',
   outdated: '요청한 뒤 이름표가 바뀌었거나 사진이 빠졌습니다. 필요하면 다시 요청하십시오.',
   withdraw: '요청 취소',
+  withdrawn: '이름표 확인 요청을 취소했습니다.',
 } as const;
 
 export const decide = {

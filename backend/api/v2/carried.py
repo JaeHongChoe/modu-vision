@@ -2456,6 +2456,20 @@ def _paid(root, since, pids=None):
             (root / OWED).unlink(missing_ok=True)
 
 
+def _unreadable_passes(db, pids):
+    """The same candidates for a background comparison and the final reading before deletion."""
+    if not pids:
+        return set()
+    tables = {row[0] for row in db.execute("select name from main.sqlite_master where type='table'")}
+    if not {"photos", "run"} <= tables or db.execute(
+            "select 1 from main.run where case when json_valid(spec) then json_extract(spec,'$.mode') end='sorting'").fetchone():
+        return set()
+    held = ("select 1 from main.evidence e where e.pid=p.id and case when json_valid(e.details) then "
+            "json_extract(e.details,'$.needsReview') end") if "evidence" in tables else "select 1 where 0"
+    return {pid for pid, in db.execute(f"""select p.id from main.photos p where p.decision is not 'NG'
+        and p.id in (select value from json_each(?)) and not exists ({held})""", (json.dumps(sorted(pids)),))}
+
+
 def unreadable_action(db, pids):
     """Whoever finds a photo with an action that nobody can read (``photo_history.unreadable``) and whose inspection still
     stores a pass names it here. What was damaged moves no change mark, so no comparison would look at it. The background
@@ -2471,14 +2485,7 @@ def unreadable_action(db, pids):
     root = Path(file).parent
     if not file or Path(file).name != "run.sqlite" or root.parent.name != "inspections" or getattr(_mine, "reading", None) == root.name:
         return
-    tables = {row[0] for row in db.execute("select name from main.sqlite_master where type='table'")}
-    if not {"photos", "run"} <= tables or db.execute(
-            "select 1 from main.run where case when json_valid(spec) then json_extract(spec,'$.mode') end='sorting'").fetchone():
-        return
-    held = ("select 1 from main.evidence e where e.pid=p.id and case when json_valid(e.details) then "
-            "json_extract(e.details,'$.needsReview') end") if "evidence" in tables else "select 1 where 0"
-    passing = {pid for pid, in db.execute(f"""select p.id from main.photos p where p.decision is not 'NG'
-        and p.id in (select value from json_each(?)) and not exists ({held})""", (json.dumps(sorted(pids)),))}
+    passing = _unreadable_passes(db, pids)
     here = os.path.realpath(root)
     with _guard:
         passing -= {pid for folder, pid in _found if folder == here}
@@ -2573,9 +2580,10 @@ def settle_before_removal(project, root, state):
     with _guard:
         pids = {pid for folder, pid in _found if folder == here}
     since = _owed(root)
-    if since is not None:
-        with _reading(root.name), inspection.preview_connection(root) as db:
-            pids.update(photo_history.unreadable(db))
+    # A direct deletion can be the first reader since an action was damaged. No change
+    # mark, page visit or pending task is needed for this last check of the inspection.
+    with _reading(root.name), inspection.preview_connection(root) as db:
+        pids.update(_unreadable_passes(db, photo_history.unreadable(db)))
     if not pids:
         return set()
     if len(pids) <= REMOVAL_COMPARE_LIMIT:
@@ -2586,11 +2594,19 @@ def settle_before_removal(project, root, state):
         else:
             _paid(root, since, pids)
             return set()
+    return settle_from_ledger(project, root, pids)
+
+
+def settle_from_ledger(project, root, pids=None):
+    """With no readable inspection, withdraw every pass the ledger still knows for this run."""
     held = set()
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("begin immediate")
-        for pid in pids:
-            key = f"{root.name}-{pid}"
+        if pids is None:
+            keys = [key for key, in db.execute("select id from mes.decisions where id glob ?", (root.name + "-*",))]
+        else:
+            keys = [f"{root.name}-{pid}" for pid in pids]
+        for key in keys:
             row = db.execute("select body from mes.decisions where id=?", (key,)).fetchone()
             item = record_recovery.readable(row[0]) if row else None
             if item and item.get("verdict") == "재검" and record_recovery.UNMATCHED in item.get("reasons", []):
@@ -2681,6 +2697,12 @@ def _compared(project):
         decision_records.forget(store.v2_dir(project))
         ledger_exchanged(key)
     return key in _built and key not in _stale
+
+
+def known(directory):
+    """What only the memory of the service says of the comparison of this project (``at_rest.by_heart``)."""
+    key = str(directory)
+    return key in _built, key in _stale, key in _checking and checking(dict(project_dir=str(directory.parent))) is not None
 
 
 def ready(project):
@@ -2854,7 +2876,7 @@ def ensure(project, *, stop=None, announce=False):
         try:
             from . import drift_watch, inspection
             # A rule is counted once, after the last record: nothing between here and ``finish`` reads what it counted.
-            with decision_records.field_evidence.together():
+            with decision_records.field_evidence.together(progress=progress):
                 # Before anything reads the ledger: a row that cannot be read is kept apart, and a re-check stands there.
                 if record_recovery.set_aside(store.v2_dir(project), decision_records.FILE, inspection.home(project), project.get("id")):
                     _unindexed.clear()   # the indexes over the ledger can be made now
@@ -3645,6 +3667,7 @@ def follow_up(app):
                         _name(_key(project), run, pids)
                     live_copies.retry_waiting(project)
 
+    live_copies.short_round(app, stop, RETRY_SECONDS)
     thread = threading.Thread(target=loop, name="DecisionFollowUp", daemon=True)
     thread.start()
     decision_records.background(app, thread)

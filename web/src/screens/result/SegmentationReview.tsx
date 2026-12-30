@@ -67,7 +67,7 @@ import { ApplyBar, ModelRecords } from './ApplyBar';
 import { DecisionStrip } from './DecisionStrip';
 import { ReviewEstimate } from './RoutingForecast';
 import { decisionVerdict } from '../../domain/resultDecision';
-import { inspectionBlock, pretrainedForbids, serverTrialOnly } from '../../domain/nextStep';
+import { decisionLimits, inspectionBlock, pretrainedForbids } from '../../domain/nextStep';
 import { evidenceState } from '../../domain/passEvidence';
 
 const PHOTO_PAGE = 24;
@@ -152,9 +152,7 @@ export function SegmentationReview({
         holdReason={pass?.reason}
         basis={basis}
         passCard={!pinned}
-        trialOnly={serverTrialOnly(reading)}
-        pretraining={reading?.pretrained}
-        pretrained={pretrainedForbids(reading) && inspectionBlock(reading) !== 'recall'}
+        {...decisionLimits(reading)}
         missed={
           facts.evaluationFacts
             ? {

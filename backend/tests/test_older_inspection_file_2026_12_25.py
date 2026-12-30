@@ -21,7 +21,7 @@ from backend.api.v2 import carried, decision_records, inspection, record_recover
 from backend.team_server import make_app
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REVIEW
-from backend.tests.test_crosscheck_paths import shade, until
+from backend.tests.test_crosscheck_paths import publish, shade, until
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
     allow_exception, decide, stand_in, stored_evaluation_pass,
 )
@@ -96,7 +96,7 @@ class Older:
         self.client.post(self.part.watch + "/cancel").raise_for_status()
         until(lambda: inspection.ledger().get(run_id(self.part.watch)).state == "aborted", 30)
         self._of(self.client.post(self.part.base + "/models/model/inspections/watch",
-                                  json=dict(folder="cam1", quietSeconds=.1, copyTo="sorted")))
+                                  json=dict(folder="cam1", quietSeconds=.1, publication="rename", copyTo="sorted")))
         until(lambda: self.rows() and self.rows()[0][2], 30)   # the photo that was in the folder already
         assert len(self.rows()) == 1 and carried.idle(30)
         if admitted:
@@ -113,7 +113,7 @@ class Older:
         return self
 
     def drop(self, name, value):
-        (self.plant.place / "cam1" / name).write_bytes(shade(value))
+        publish(self.plant.place / "cam1" / name, shade(value))
 
     def state(self):
         return inspection.ledger().get(self.name).state

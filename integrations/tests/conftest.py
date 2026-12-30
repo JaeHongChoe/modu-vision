@@ -18,6 +18,12 @@ if os.name == "nt":
         make = tmp_path_factory.mktemp
         tmp_path_factory.mktemp = lambda *args, **options: inherit(make(*args, **options))
 
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_collection_modifyitems(items):   # elsewhere it comes with backend.conftest
+        from scripts.ci.record import refuse_doubled
+
+        refuse_doubled(items)
+
     # The inspection server and its fixtures run on Linux.
     collect_ignore = ["test_replay.py", "test_soak.py"]
 

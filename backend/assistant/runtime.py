@@ -861,6 +861,8 @@ class Runtime:
                 "recommended",
                 "derived",
                 "review",
+                "modelReview",
+                "heldPasses",
                 "falseRejects",
                 "wrong",
                 "runs",
@@ -1221,6 +1223,9 @@ class Runtime:
                 reject(412, KEY_CHANGED)
             if name == "delete_project" and response.status_code == 412:
                 reject(412, project_removal.CHANGED)
+            if (name == "delete_project" and response.status_code == 422
+                    and response.json().get("code") == "removal_unavailable"):
+                reject(422, project_removal.UNAVAILABLE)
             if name in {"reindex_photos", "verify_photos"} and response.status_code in (409, 412, 422):
                 photo_edits.photo_check_failed(response)
             if name in operation_preview.OPERATIONS and response.status_code in (404, 409, 412, 422):
@@ -1477,7 +1482,8 @@ class Runtime:
         if name == "delete_project":
             receipt = project_deletion.receipt(r["project"], raw)
             r["removal_receipt"] = receipt
-            result = dict(deleted=receipt["project"], complete=receipt["complete"], recoverable=False)
+            result = dict(deleted=receipt["project"], recoverable=False,
+                          **{key: value for key, value in receipt.items() if key != "project"})
             r["project_deleted"] = True
             r["access"] = {**r["access"], "actions": []}
         display = {alias: label for label, alias in r["labels"].items()}
@@ -1734,11 +1740,14 @@ class Runtime:
             return await photo_edits.reindex_preview(r, base, project)
         if name == "delete_project":
             review = await asyncio.to_thread(r["check_deletion"], name, target)
-            if (r.setdefault("reviewed_removal", review) != review or review.name != target.get("projectName")
+            shown = r.get("reviewed_removal", review)
+            if (not shown.accepts(review) or review.name != target.get("projectName")
                     or review.project_id != r["project"]):
                 reject(412, project_removal.CHANGED)
-            # Two projects may have the same name: when it was made tells them apart, as on the pages.
-            return {"removal": review.counts(), "projectCreatedAt": r.get("project_created")}
+            # Bind dispatch to any recovered rows we just checked. The card keeps
+            # its original counts, including work that was unknown when shown.
+            r["reviewed_removal"] = review
+            return {"removal": shown.counts(), "projectCreatedAt": r.get("project_created")}
         if name in {"delete_photo", "delete_photos"}:
             return await asyncio.to_thread(r["check_deletion"], name, target)
         if name == "patch_project":
@@ -2145,6 +2154,8 @@ class Runtime:
     def finish_removal(self, r):
         r["state"] = "done"
         text = project_deletion.REMOVED if r["removal_receipt"]["complete"] else project_deletion.LEFTOVER
+        if warning := r["removal_receipt"]["correctionMessage"]:
+            text += " " + warning
         self.event(r, "final", text, usage=r["usage"])
 
     async def loop(self, r):

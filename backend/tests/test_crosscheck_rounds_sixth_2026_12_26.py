@@ -58,7 +58,6 @@ def _resolved(project, option, speed="fast"):
     return training_options.resolve("classification", option, config.config_overrides, "cpu")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="R357 다른 기본 모델로 측정한 시간을 그대로 씁니다.")
 def test_estimate_separates_the_two_default_models(ready, monkeypatch):
     from backend.api.v2 import durations
 
@@ -81,6 +80,65 @@ def test_estimate_separates_the_two_default_models(ready, monkeypatch):
     assert api.get(estimate).raise_for_status().json()["estimatedSeconds"] is None
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+@pytest.mark.parametrize("model", ["frozen_resnet18", "efficientnet_b0", "efficientnet_b3"])
+def test_duration_basis_matches_the_engine_start(server, monkeypatch, device, model):
+    import sys
+    from types import SimpleNamespace
+    from backend.api import routes_training
+    from backend.api.v2 import durations
+    from backend.tests.test_api_v2 import create, imported, wait
+    from backend.tests.test_crosscheck_verdict import project_of
+
+    app, api = server
+    pid = create(api)
+    imported(api, pid)
+    project = project_of(app, pid)
+    path = f"/api/v2/projects/{pid}/training"
+    monkeypatch.setenv("MODU_GETITUNE_PYTHON", sys.executable)
+    monkeypatch.delenv("MODU_GETITUNE_PRETRAINED", raising=False)
+    monkeypatch.setattr(app.state, "v2_training_profile", "product")
+    monkeypatch.setattr(routes, "_getitune_device", lambda *args, **kwargs: device)
+    monkeypatch.setattr(routes, "_duration_device", lambda *args: durations.device_kind(device))
+    monkeypatch.setattr(training_options, "frozen_available", lambda: model == "frozen_resnet18")
+    monkeypatch.setattr(training_options, "available", lambda name: name == model)
+    asked, launched = [], []
+    estimate = durations.estimate
+
+    def observe(request, project_id, basis, *args):
+        asked.append(dict(basis))
+        return estimate(request, project_id, basis, *args)
+
+    def start(config, request):
+        launched.append(config.config_overrides)
+        raise routes.ApiV2Error(409, "test_stop", "학습 시작 요청을 확인했습니다.")
+
+    monkeypatch.setattr(durations, "estimate", observe)
+    monkeypatch.setattr(routes_training, "start_training", start)
+    api.get(path + "/estimate").raise_for_status()
+    before, = asked
+    job = api.post(path, json={"candidateBudget": 1}).raise_for_status().json()["id"]
+    assert wait(api, pid, job)["state"] == "failed"  # the stand-in stops before any computation
+    config, = launched
+    basis = store.job_entry(project, job)["durationBasis"]
+    assert basis == dict(before, device=durations.device_kind(device))
+    assert basis["model"] == config["backbone"] == model
+    assert config["getitune_device"] == device
+
+    # A pre-upgrade job finishes now. Its duration is kept verbatim but cannot supply the new estimate.
+    old = dict(basis)
+    del old["model"]
+    current = dict(durationBasis=old)
+    request = SimpleNamespace(app=app)
+    routes._record_training_duration(request, project, job + "_old", current, dict(elapsedSeconds=999, finishedAt=1))
+    assert current["durationRecorded"] and estimate(request, pid, old)["estimatedSeconds"] == 999
+    assert api.get(path + "/estimate").raise_for_status().json()["estimatedSeconds"] is None
+    durations.record(request, pid, job + "_new", basis, 45)
+    for answer in (api.get(path + "/estimate"), api.post(path + "/estimate?validationOnly=false", json={})):
+        result = answer.raise_for_status().json()
+        assert result["estimatedSeconds"] == 45 and result["basis"]["model"] == model
+
+
 def test_model_not_ready_belongs_to_both_unjudged_sets():
     from backend.api.v2 import pass_invariant
     from backend.tests import test_field_tally_2026_12_24 as tally, test_line_timing as timing
@@ -101,7 +159,6 @@ def test_manual_candidate_displays_its_own_size(ready):
     assert light["defaults"]["inputSize"] == size
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="R359 일부 판정 사유는 코드만 남습니다.")
 def test_other_reasons_have_sentences():
     # routes._predict_photo, _anomaly_predict, line_inference._infer, inspection의 사진별 처리 오류
     # unsupported_model은 라인에서는 HTTP 오류로 거절합니다.
@@ -109,6 +166,14 @@ def test_other_reasons_have_sentences():
              "learned_enhancement_requires_review", "calibration_processing_failed",
              "insufficient_good_score_variation"}
     assert not codes.difference(decision_reasons.MESSAGES)
+
+
+def test_every_server_reason_has_its_own_sentence():
+    from backend.api.v2 import pass_stops
+
+    for code in pass_stops.REASONS:
+        assert decision_reasons.MESSAGES.get(code, "").strip(), code
+        assert decision_reasons.reason_message(code) != "서버가 알려 준 이유 코드입니다.", code
 
 
 def _reasons(project, reasons):
@@ -396,7 +461,6 @@ def test_empty_light_checkpoint_is_not_an_installed_start(tmp_path, monkeypatch)
 
 
 @pytest.mark.parametrize("model", ["efficientnet_b0", "efficientnet_b3"])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="어댑터 확인과 엔진 인계 사이에 사라진 파일을 요구합니다.")
 def test_file_gone_at_engine_handoff(tmp_path, monkeypatch, model):
     from types import SimpleNamespace
     from backend.engine import getitune_adapter as adapter
@@ -430,7 +494,6 @@ def test_file_gone_at_engine_handoff(tmp_path, monkeypatch, model):
     assert not any(recipe["pretrained"] and model not in present for recipe in handed)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="사진이 네 장이어도 한 번에 여덟 장을 본다고 표시합니다.")
 def test_form_batch_fits_the_training_split(ready):
     from backend.api.v2 import scratch_recipe
 

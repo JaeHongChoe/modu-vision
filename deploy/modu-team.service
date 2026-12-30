@@ -21,7 +21,7 @@ ProtectSystem=strict
 # strict leaves /home, /root and /run/user to this setting
 ProtectHome=read-only
 # Every path is read-only now: the data folder is the one place the server writes (install-service renders it)
-ReadWritePaths=%h/.local/share/modu-team
+ReadWritePaths=-%h/.local/share/modu-team
 PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectControlGroups=yes

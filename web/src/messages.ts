@@ -36,6 +36,8 @@
  *   자동 판정       ← 기계 판정. 제품이 낸 판정(합격, 불합격, 재검). 사람이 확정하기 전의 값이다
  *   현재 판정       ← 사람의 확정까지 반영한 지금의 판정. 합격·불합격 장수에는 두 기준 중 무엇인지 적는다
  *   모델 판단       ← 제품이 보류하기 전 모델만의 의견(합격 후보 등). 자동 판정과 바꾸어 쓰지 않는다
+ *   합격 취소 미완료 ← 취소 미확인, 출하 금지 (합격을 취소했지만 사본이 합격 폴더에 남았거나 수신처의 확인이 없는 상태.
+ *                  행의 표시와 경고의 제목. 할 일은 서버의 문장이 말한다)
  *   미처리          ← 판정 결과가 없는 사진. 확인 대기에 넣지 않는다
  *   따로 확인한 불량 ← 독립 불량, 독립 검증 (학습과 따로 둔 검증의 불량)
  *   오늘           ← 처음 화면, 시작 화면 (첫 화면의 이름)
@@ -95,6 +97,15 @@ const amongModels = (compared: number | null) =>
 
 /** 사진·파일 수의 천 단위 구분 (2,016장) */
 const kn = (n: number) => n.toLocaleString('ko-KR');
+
+/** 합격 취소의 두 경고 (domain/withdrawal.ts). 경고의 문장은 서버가 보내고, 여기에는 화면의 짧은 말만 둔다. */
+export const withdrawal = {
+  /** 행의 표시이자 경고의 제목 */
+  mark: '합격 취소 미완료',
+  /** 서버가 알 수 없다고 한 때: 경고가 없어도 이상이 없다고 읽지 않게 한다 */
+  unknown: '합격 취소가 모두 완료되었는지 확인할 수 없습니다.',
+  readFailed: '합격 취소의 경고를 다시 확인하지 못했습니다.',
+} as const;
 
 const photoFormats = 'PNG, JPEG, BMP, TIFF, WebP';
 export const photoPreparation = {
@@ -3106,6 +3117,8 @@ export const inspection = {
       '보관한 사진을 검사에 쓰지 못해 이 사진을 검사하지 못했습니다. 보관한 파일은 삭제하지 않았습니다.',
     secured_copy_changed:
       '사본을 확보한 뒤 파일 내용이 바뀌거나 파일이 없어져 이 사진을 검사하지 못했습니다.',
+    no_completion_signal:
+      '사진이 들어오는 방식이 ‘기본’이어서 저장이 끝난 파일인지 확인할 수 없습니다. 합격 후보는 사람이 확인합니다.',
     model_files_changed: modelFilesNotice,
     model_files_unconfirmed:
       '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',
@@ -3861,7 +3874,6 @@ export const training = {
   state: {
     replace: '운영 중 · 교체 필요',
     unreadable: '파일 읽기 불가',
-    again: '다시 평가 필요',
     refused: '운영 모델 지정 불가',
     unchecked: '학습 확인 필요',
     none: '평가 기록 없음',

@@ -1,13 +1,20 @@
 """Reuse just the small display answer, never the rows of a report or an inspection decision."""
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from copy import deepcopy
 from threading import Lock
+from pathlib import Path
 from time import monotonic
 
 from . import model_manifests, stored_results
 
 _kept = OrderedDict()
 _guard = Lock()
+_changes = Counter()   # models folder -> how often a kept answer of it was stored or dropped (``changes``)
+
+
+def changes(project):
+    """The first page only takes what is kept here. This says whether that is still the same, without a comparison."""
+    return _changes[str(project.get("models_dir"))]
 
 
 def _version(project, folder, entry, required):
@@ -38,15 +45,18 @@ def read(project, folder, entry, required, compute):
             return deepcopy(saved[2])
         if compute is None:
             return None  # Home never ages or evicts an answer. The list refreshes on its own schedule.
-        _kept.pop(key, None)
+        if _kept.pop(key, None):
+            _changes[str(folder.parent)] += 1
     use = compute()
     if (version and use and all(use.get(field) is not None
                                 for field in ("good", "goodPassed", "defects", "missed", "review"))
             and _version(project, folder, entry, required) == version):
         with _guard:
             _kept[key] = version, began, deepcopy(use)
+            _changes[str(folder.parent)] += 1
             while len(_kept) > stored_results.KEEP:
-                _kept.popitem(last=False)
+                (dropped, _), _ = _kept.popitem(last=False)
+                _changes[str(Path(dropped).parent)] += 1
     return use
 
 

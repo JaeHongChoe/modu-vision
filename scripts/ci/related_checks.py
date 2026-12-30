@@ -7,6 +7,7 @@ explicit pytest references and optional last-green comparison.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -17,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LEGACY_WORKFLOW = '.github/workflows/legacy-ci.yml'
 FAST_WORKFLOW = 'ci-fast.yml'
+FAST_STEP = 'Related backend tests and source guards'   # skipped when the selection is too long for that lane
 CPU_STEP = 'CPU contract and recovery regressions'
 DIAGNOSTIC_STEP = 'Isolated flow outcome diagnostic controls'
 STARTUP_STEP = 'Owned startup identity controls'
@@ -99,6 +101,45 @@ def _module_patterns(path: str) -> list[re.Pattern[str]]:
     return patterns
 
 
+def _taken(file: str, root: Path) -> set[str]:
+    """The files of the test package that this one reads when it is loaded, those that load with every file of a folder
+    (``conftest.py``, ``__init__.py``) included. A module that is named in a text (``pytest_plugins``) counts as well."""
+    names = set()
+    for node in ast.walk(ast.parse((root / file).read_text(encoding='utf-8'))):
+        if isinstance(node, ast.Import):
+            names.update(name.name for name in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            folder = Path(file).parts[:-node.level] if node.level else ()
+            package = '.'.join([*folder, *([node.module] if node.module else [])])
+            names.update([package, *(f'{package}.{name.name}' for name in node.names)])
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith('backend.tests.'):
+            names.add(node.value)
+    paths = [Path(*name.split('.')) for name in names if name.startswith('backend.') and re.fullmatch(r'[\w.]+', name)]
+    found = {path for name in paths if name.parts[1] in ('tests', 'conftest') for path in (name.with_suffix('.py'), name / '__init__.py')}
+    found |= {folder / own for path in (Path(file), *found) for folder in path.parents for own in ('conftest.py', '__init__.py')}
+    return {path.as_posix() for path in found if (root / path).is_file()} - {file}
+
+
+def _consumers(changed: set[str], files: set[str], root: Path) -> dict[str, set[str]]:
+    """``{changed file of the test package: the test files that load it, by however many steps}``."""
+    loaded, users = {}, {path: set() for path in changed}
+    for file in files:
+        seen, waiting = set(), [file]
+        while waiting:
+            if (path := waiting.pop()) not in seen:
+                seen.add(path)
+                if path not in loaded:
+                    loaded[path] = _taken(path, root)
+                waiting += loaded[path]
+        for path in seen & changed:
+            users[path].add(file)
+    return users
+
+
+# A change below these that no test is found for selects every test. The other folders have checks of their own.
+PLACED = ('backend/', 'scripts/', 'deploy/', 'build/')
+
+
 def select_pytest(changed: list[str], root: Path = ROOT, extra: list[str] = (), *, legacy=False) -> list[str]:
     references = legacy_pytest_references(root) if legacy else full_pytest_references(root)
     files = {reference.split('::', 1)[0] for reference in references}
@@ -107,21 +148,29 @@ def select_pytest(changed: list[str], root: Path = ROOT, extra: list[str] = (), 
         raise SystemExit(f'Not in the full CPU lane, so not selectable here: {" ".join(unknown)}')
     changed_set = set(changed)
     modules = [path for path in changed if path.startswith(('backend/', 'scripts/')) and path.endswith('.py')]
-    patterns = [pattern for path in modules for pattern in _module_patterns(path)]
-    changed_names = {Path(path).name for path in changed}
-    chosen = []
+    patterns = {path: _module_patterns(path) for path in modules}
+    package = {path for path in changed if path.endswith('.py') and (path.startswith('backend/tests/') or path == 'backend/conftest.py')}
+    users = _consumers(package, files, root) if package and not legacy else {}
+    placed, chosen = set(), []
     for reference in references:
         file = reference.split('::', 1)[0]
         source = (root / file).read_text(encoding='utf-8')
         # Source guards can cover a whole directory without importing the changed module.
         guard = not legacy and ('ast.parse(' in source or 'ast.walk(' in source)
-        if (file in changed_set or file in ALWAYS_PYTEST or reference in extra or file in extra
-                or changed_names.intersection((Path(file).name.removeprefix('test_'), Path(file).stem.removesuffix('_test') + '.py'))
-                or any(pattern.search(source) for pattern in patterns)
-                or any(path in source for path in changed if '/' in path)):
+        own = {Path(file).name.removeprefix('test_'), Path(file).stem.removesuffix('_test') + '.py'}
+        related = {path for path in changed_set if path == file or Path(path).name in own or file in users.get(path, ())
+                   or '/' in path and path in source or any(pattern.search(source) for pattern in patterns.get(path, ()))}
+        placed |= related
+        if related or file in ALWAYS_PYTEST or reference in extra or file in extra:
             chosen.append(reference)
         elif guard:
             chosen.append(f'{file}::{GUARD_ONLY[file]}' if file in GUARD_ONLY else file)
+    # Of a test file that was deleted there is nothing left to run.
+    lost = [path for path in sorted(changed_set - placed) if path.startswith(PLACED) and not path.endswith('.md')
+            and ((root / path).exists() or not re.fullmatch(r'backend/tests/(.*/)?(test_[^/]*|[^/]*_test)\.py', path))]
+    if lost and not legacy:
+        print(f'# every test, because none is found for {", ".join(lost[:5])}', file=sys.stderr)
+        return references
     return chosen
 
 
@@ -180,13 +229,18 @@ def passed_fast_heads(repo: str, branch: str) -> list[str] | None:
     """Head commits of this branch's fast runs that passed, newest first (None when the API cannot be read).
 
     A cancelled, failed or still running fast run is not listed, so the changes it would have checked stay in the
-    next run's range. The merge gate is a separate workflow, so it never holds a passing fast run back."""
+    next run's range. Neither is one that did not start its tests because they were too many. The merge gate is a separate
+    workflow, so it never holds a passing fast run back."""
+    def ask(path, query):
+        raw = subprocess.run(['gh', 'api', f'repos/{repo}/actions/{path}', '-q', query],
+                             check=True, capture_output=True, text=True, encoding='utf-8').stdout
+        return json.loads(raw or '[]')
     try:
-        raw = subprocess.run(['gh', 'api', f'repos/{repo}/actions/workflows/{FAST_WORKFLOW}/runs?branch={branch}&status=success&per_page=50',
-                              '-q', '[.workflow_runs[].head_sha]'], check=True, capture_output=True, text=True, encoding='utf-8').stdout
+        return [sha for run, sha in ask(f'workflows/{FAST_WORKFLOW}/runs?branch={branch}&status=success&per_page=10',
+                                        '[.workflow_runs[]|[.id,.head_sha]]')
+                if set(ask(f'runs/{run}/jobs?per_page=100', f'[.jobs[].steps[]|select(.name=="{FAST_STEP}").conclusion]')) == {'success'}]
     except (OSError, subprocess.CalledProcessError):
         return None
-    return json.loads(raw or '[]')
 
 
 def last_green_fast_head(repo: str, branch: str, head: str, root: Path = ROOT, passed=passed_fast_heads) -> str | None:
@@ -209,18 +263,25 @@ def changed_files(base: str, head: str, root: Path = ROOT) -> list[str]:
 
 
 def gate_decision(runs: list[dict], sha: str) -> tuple[bool, str]:
-    """Pass only for a completed, successful full regression run on exactly `sha`."""
+    """The full regression on exactly `sha` that was started last decides, in whatever state it is. Only its success passes.
+
+    An older success does not count beside a newer run that still runs, failed or was cancelled. A run that was started
+    again counts from that start. GitHub lists the newest run first, which decides between two of the same second."""
     exact = [run for run in runs if run.get('head_sha') == sha]
-    if any(run.get('status') == 'completed' and run.get('conclusion') == 'success' for run in exact):
-        return True, f'Full regression passed on {sha}.'
-    running = [run for run in exact if run.get('status') != 'completed']
-    if running:
-        return False, f'Full regression is still running on {sha}: {running[0].get("html_url", "")}'
-    failed = [run for run in exact if run.get('status') == 'completed']
-    if failed:
-        return False, f'Full regression did not pass on {sha} ({failed[0].get("conclusion")}): {failed[0].get("html_url", "")}'
-    return False, (f'Full regression has not run on {sha}. Before merging, run it on this exact head: '
-                   f'gh workflow run ci.yml --ref <this branch>; then re-run this check.')
+    if not exact:
+        return False, (f'Refused: the full regression has not run on {sha}. Before merging, run it on this exact head: '
+                       f'gh workflow run ci.yml --ref <this branch>; then re-run this check.')
+    last = max(exact, key=lambda run: run.get('run_started_at') or run.get('created_at') or '')
+    named = (f'run {last.get("id", "without a number")}, attempt {last.get("run_attempt", 1)}, started '
+             f'{last.get("run_started_at") or last.get("created_at") or "at an unknown time"}, is the newest full regression on {sha}')
+    page = last.get('html_url', '')
+    if last.get('status') != 'completed':
+        return False, f'Waiting: {named}, and it is not finished ({last.get("status")}). Re-run this check when it is. {page}'
+    if last.get('conclusion') == 'success':
+        return True, f'Passed: {named}, and it succeeded. {page}'
+    if last.get('conclusion') == 'cancelled':
+        return False, f'Refused: {named}, and it was cancelled, which proves nothing. An older success does not count. Start a new full run. {page}'
+    return False, f'Refused: {named}, and it ended with {last.get("conclusion")}. {page}'
 
 
 def full_regression_runs(repo: str, sha: str) -> list[dict]:

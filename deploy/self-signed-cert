@@ -53,6 +53,7 @@ if ((ask)); then
     made_here && openssl x509 -in "$cert" -noout -ext basicConstraints 2>/dev/null | grep -q 'CA:TRUE'
     exit
 fi
+"$(dirname "$0")/require-data" "$data" --prepare
 if ((renew)); then
     made_here || {
         echo "이 명령(deploy/self-signed-cert)으로 만든 인증서가 아니어서 바꾸지 않았습니다: $cert" >&2

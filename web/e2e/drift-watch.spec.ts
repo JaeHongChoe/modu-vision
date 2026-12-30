@@ -193,3 +193,24 @@ test('운영 현황의 칸과 변화 감지 화면은 같은 상태를 말한다
     await expect(page.locator('#drift-state')).toHaveText(said[1]!);
   }
 });
+
+test('앞선 합격을 재검으로 보내면서 사본을 옮기지 못하면 그 자리와 화면 위에 경고가 남는다', async ({
+  page,
+}) => {
+  await page.goto(
+    '/p/recent-screw/operate?fake=fast&record=today,pass-copy-leaving&field=quiet&watch=held',
+  );
+  const c = card(page);
+  const warnings = page.locator('[data-withdrawal]').getByRole('alert');
+  await expect(warnings).toHaveCount(1);
+  await expect(warnings).toBeInViewport({ ratio: 1 });
+  await expect(c.locator('[data-withdrawal]')).toHaveCount(0);
+  await c.getByRole('button', { name: '모두 재검으로 보내기…' }).click();
+  await c.getByRole('button', { name: '재검으로 보내기', exact: true }).click();
+  const here = c.locator('[data-withdrawal]').getByRole('alert');
+  await expect(here).toContainText('합격 폴더에서 사본을 옮기지 못했습니다.');
+  await expect(here).toBeInViewport({ ratio: 1 });
+  await expect(here.locator('button, a, summary')).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(here).toBeVisible();
+});

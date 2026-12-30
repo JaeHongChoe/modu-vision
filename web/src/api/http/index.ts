@@ -35,6 +35,7 @@ import {
   type Api,
   type Dataset,
   type DeletedModelSummary,
+  type DeleteProjectResult,
   type FailedFile,
   type ImportInput,
   type Photo,
@@ -750,13 +751,31 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
             expectedExcluded: String(seen.excluded),
             expectedModels: String(seen.models),
             expectedHolds: JSON.stringify(seen.holds),
+            expectedUndeliveredCorrections: JSON.stringify(seen.undeliveredCorrections ?? null),
+            expectedCorrectionIds: JSON.stringify(seen.correctionIds ?? []),
           })
         : '';
       const r = await projectCall(() =>
-        http.delete<ServerProjectDeleted>(`/projects/${id}${query}`),
+        http.delete<
+          ServerProjectDeleted & {
+            removed: Pick<
+              DeleteProjectResult,
+              'undeliveredCorrections' | 'correctionIds' | 'correctionMessage'
+            >;
+          }
+        >(`/projects/${id}${query}`),
       );
       marked.delete(id);
-      return { name: r.name, photos: r.removed.photos, models: r.removed.models };
+      const { photos, models, undeliveredCorrections, correctionIds, correctionMessage } =
+        r.removed;
+      return {
+        name: r.name,
+        photos,
+        models,
+        undeliveredCorrections,
+        correctionIds,
+        correctionMessage,
+      };
     },
 
     async setNormalLabel(id, label, revision, unsettledMisses) {

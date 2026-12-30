@@ -36,8 +36,8 @@ it('비교한 모델만 다시 선택하고 시험 사진 사용과 정답 차�
   expect(card.path).toBe('/p/demo/operate/model?compare=job_100001,job_100003');
   expect(card.lines[0]).toContain('시험 사진 8장');
   expect(card.lines[1]).toContain('순위를 매기지 않습니다');
-  expect(card.lines[2]).toBe('표면 1 · 오분류 4장 · 재검 8장');
-  expect(card.lines[3]).toBe('이름을 확인할 수 없는 모델 · 재검 1장');
+  expect(card.lines[2]).toBe('표면 1 · 오분류 4장 · 사람이 확인할 사진 8장');
+  expect(card.lines[3]).toBe('이름을 확인할 수 없는 모델 · 사람이 확인할 사진 1장');
   expect(card.lines[4]).toContain('독립적인 최종 성능 근거');
   expect(card.warningLines).toEqual([1, 2, 4]);
 });

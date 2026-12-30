@@ -66,6 +66,9 @@ export interface InspectionPace {
 }
 
 export interface InspectionRun {
+  /** 합격을 취소했지만 아직 양품으로 나갈 수 있다는 서버의 문장. 화면은 domain/withdrawal.ts를 거쳐서만 읽는다. */
+  passCopyWarning?: InspectionStatus['passCopyWarning'];
+  correctionWarning?: InspectionStatus['correctionWarning'];
   uncheckedRejects?: InspectionStatus['uncheckedRejects'];
   /** 실시간 검사는 가장 최근 묶음에 적용한 규칙입니다. 각 사진은 자신의 접수 시점을 따릅니다. */
   appliedRegion?: AppliedInspectionRegion | null;
@@ -239,6 +242,9 @@ export interface CarriedDecision {
 
 /** 검사한 사진 한 장 (서버 행). 모르는 필드는 비어 있다. */
 export interface InspectionRow extends AnomalyThresholds {
+  /** 이 사진의 합격을 취소했지만 아직 양품으로 나갈 수 있다는 서버의 문장 (domain/withdrawal.ts) */
+  passCopyWarning?: string | null;
+  correctionWarning?: string | null;
   /** 감시 중 기준이 바뀌어도 이 사진에 실제로 적용한 모델과 양품 이름표입니다. */
   modelId?: string | null;
   appliedNormalLabel?: string | null;
@@ -492,6 +498,8 @@ export interface InspectionCopy {
   regionHeld?: number;
   /** 복원한 뒤 사람이 다시 판정하지 않아 합격이나 종류 대신 재검 폴더에 넣은 사진 수 */
   restoredHeld?: number;
+  /** 저장된 파일이 판정한 사진과 달라 복사하지 않은 사진 */
+  notCopied?: { id: number; name: string; message: string }[];
 }
 
 export const isActiveRun = (s: InspectionState): boolean =>

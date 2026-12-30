@@ -61,6 +61,7 @@ function text(sync: DraftSync): string {
   else if (state === 'failed' || state === 'unread')
     lines.push(RS[state], sync.manual ? RS.byHand[state] : RS.byItself);
   else if (state !== 'question') lines.push(RS[state]);
+  if (sync.unsent && (state === 'reading' || state === 'unread')) lines.push(RS.waiting);
   if (sync.gone) lines.unshift(RS.gone);
   if (sync.unsent && !sync.held) lines.push(RS.notHeld);
   return lines.join(' ');

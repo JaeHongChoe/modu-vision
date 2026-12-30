@@ -20,7 +20,7 @@ from backend.tests import drift_seed
 from backend.tests.test_copy_folder_mark_2026_12_24 import again
 from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import isolated, local  # noqa: F401
 from backend.tests.test_crosscheck_allowed_folders_round2_2026_12_22 import line, sorted_pass  # noqa: F401
-from backend.tests.test_crosscheck_paths import shade, stop as stop_watch, until
+from backend.tests.test_crosscheck_paths import publish, shade, stop as stop_watch, until
 from backend.tests.test_crosscheck_verdict import _STORED_EVALUATION_PASSES, decide, held_pass, stand_in, stored_evaluation_pass  # noqa: F401
 from backend.tests.test_drift_hold_paths import hold
 from backend.tests.test_ended_basis_compares_at_once_2026_12_25 import far_from_due, weights
@@ -275,6 +275,13 @@ def test_every_shared_reason_has_a_case():
     assert CASES.keys() == {reason for reason, whom in pass_stops.REASONS.items() if whom == pass_stops.EVERY}
 
 
+def test_a_photo_sent_back_for_its_model_or_score_ends_only_its_own_record():
+    from backend.tests.test_crosscheck_openmarks_2026_12_30 import EIGHT
+
+    for reason in EIGHT:
+        assert pass_stops.REASONS[reason] == pass_stops.RECORD
+
+
 @pytest.mark.parametrize("site, reason", [(reason, reason) for reason in CASES], indirect=["site"], ids=CASES)
 def test_the_file_leaves_in_the_next_round(site, reason):
     change = ready(site, reason)
@@ -310,7 +317,7 @@ def test_a_pass_that_a_person_gave_since_the_comparison_leaves_as_well(line, mon
     """No pass stood when the files were compared; this one's copy went into the pass folder afterwards."""
     api, project, run, share, *_ = line
     stand_in(monkeypatch, held_pass)
-    (share / "in" / "part.png").write_bytes(shade(200))
+    publish(share / "in" / "part.png", shade(200))
     out = share / "out"
     until(lambda: len(list((out / copies.REVIEW).glob("*.png"))) == 1)
     stop_watch(api, run)
@@ -327,7 +334,7 @@ def test_a_round_that_breaks_off_forgets_no_pass_that_entered(line, monkeypatch,
     """The ledger is busy once, in the first round of a hold. The next round asks for the file again, and it leaves then."""
     api, project, run, share, *_ = line
     stand_in(monkeypatch, held_pass)
-    (share / "in" / "part.png").write_bytes(shade(200))
+    publish(share / "in" / "part.png", shade(200))
     out, key = share / "out", str(store.v2_dir(project))
     until(lambda: len(list((out / copies.REVIEW).glob("*.png"))) == 1)
     stop_watch(api, run)

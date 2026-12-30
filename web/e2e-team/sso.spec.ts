@@ -355,6 +355,20 @@ test('비밀번호 계정에 사내 계정을 연결하고, 연결한 사내 계
     await expect(
       person.getByText('본인 확인을 위해 비밀번호를 다시 입력하십시오.', { exact: false }),
     ).toBeVisible();
+    // 이동하면 물을 수 없는 초안이 이 창과 다른 창에 있을 수 있다
+    await expect(person.locator('#link-password-note')).toContainText(
+      '이 창이나 다른 창에 서버에 저장하지 않은 초안이 있을 수 있습니다.',
+    );
+    if (process.env.MV_CAPTURE_DIR)
+      for (const [width, height] of [
+        [1366, 768],
+        [1920, 1080],
+      ] as const) {
+        await person.setViewportSize({ width, height });
+        await person.screenshot({
+          path: join(process.env.MV_CAPTURE_DIR, `sso-link-${width}.png`),
+        });
+      }
     const submit = person.getByRole('button', { name: '사내 계정 연결' });
     await expect(submit).toBeDisabled();
     await current.fill(temporary);

@@ -15,7 +15,6 @@ class MissedChange(AssertionError):
 
 @pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damage", ["previous-photo", "sibling-base"])
-@pytest.mark.xfail(strict=True, raises=MissedChange, reason="Q41 stale photo evidence with matching write counts")
 def test_same_count_other_input(site, monkeypatch, damage):  # noqa: F811
     place = site(GOOD)
     _three_classes(place)
@@ -63,7 +62,6 @@ def test_same_count_other_input(site, monkeypatch, damage):  # noqa: F811
     assert verdict == "REVIEW"
 
 
-@pytest.mark.xfail(strict=True, reason="Q42 an engine fixture from conftest is not followed")
 def test_conftest_engine_fixture(tmp_path):
     folder = tmp_path / "backend/tests"
     folder.mkdir(parents=True)
@@ -76,7 +74,6 @@ def test_conftest_engine_fixture(tmp_path):
     assert "backend/tests/sample_test.py" in selected
 
 
-@pytest.mark.xfail(strict=True, reason="Q43 a changed helper imported relatively misses its caller")
 def test_related_relative_helper(tmp_path):
     folder = tmp_path / "backend/tests"
     folder.mkdir(parents=True)

@@ -128,6 +128,7 @@ import { operation as O } from '../../messages.operation';
 import { useFolderChoice } from './useFolderChoice';
 import { UnsavedNotice } from './UnsavedNotice';
 import { ReviewMode } from './ReviewMode';
+import { WithdrawalMark, WithdrawalWarnings } from './WithdrawalWarnings';
 import { DisplacedRejectNotice, WaitingNotice } from '../operation/RecordNotices';
 import { useReviewRows, type useRunRows } from './useRunRows';
 import { outputFolderLabel } from './folderNames';
@@ -389,6 +390,7 @@ function Run({
           />
         )}
       </div>
+      <WithdrawalWarnings projectId={project.id} run={run.id} />
 
       {!run.watch && (active || run.processed < run.total || finishedHere) && (
         <Card pad className={watchedHere ? 'stack run-progress-kept' : 'stack'}>
@@ -1092,6 +1094,7 @@ function Results({
                   <Row
                     key={r.id}
                     projectId={projectId}
+                    runId={run.id}
                     row={r}
                     periodLabel={period(r).label}
                     claim={run.reviewClaims?.[r.id]}
@@ -1139,6 +1142,7 @@ function Results({
 
 function Row({
   projectId,
+  runId,
   claim,
   sorting,
   trial,
@@ -1150,6 +1154,7 @@ function Row({
   onOpen,
 }: {
   projectId: string;
+  runId: string;
   row: InspectionRow;
   periodLabel: string | null;
   claim?: 'mine' | 'other';
@@ -1205,6 +1210,7 @@ function Row({
           <SuspicionCell score={score} />
         ))}
       <td className="small">
+        <WithdrawalMark projectId={projectId} run={runId} photo={row.id} />{' '}
         <span>
           {row.needsReview ? (
             <CarryMarker row={row} sorting={sorting} />
@@ -1378,8 +1384,11 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
   const active = isOpenRun(run);
   const blocked = run.needsReviewCount ?? 0;
   const copyError = copy.error instanceof ApiError ? copy.error : null;
+  const changedPhotos = copy.data?.notCopied ?? [];
   const missingOriginals = copy.data?.copied
-    ? run.processed - Object.values(copy.data.copied).reduce((total, n) => total + n, 0)
+    ? run.processed -
+      changedPhotos.length -
+      Object.values(copy.data.copied).reduce((total, n) => total + n, 0)
     : 0;
   const copiedTo = copy.data ? outputFolderLabel(folders.data, copy.data.folder) : '';
   return (
@@ -1463,10 +1472,15 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
         </div>
       )}
       {copy.data && !copy.isPending && (
-        <div className="stack small" role={missingOriginals ? 'alert' : 'status'}>
+        <div className="stack small" role={missingOriginals || changedPhotos.length ? 'alert' : 'status'}>
           <strong className={missingOriginals ? 'form-error' : undefined}>
             {missingOriginals ? CR.partial(copiedTo, missingOriginals) : CR.done(copiedTo)}
           </strong>
+          {changedPhotos.length > 0 && (
+            <strong className="form-error">
+              {CR.changed(changedPhotos.map((photo) => photo.name))}
+            </strong>
+          )}
           <span className="mono">{CR.where(copy.data.snapshot)}</span>
           {copy.data.copied && <span>{CR.counts(copy.data.copied)}</span>}
           {!!copy.data.regionHeld && <span>{CR.regionHeld(copy.data.regionHeld)}</span>}

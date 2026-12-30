@@ -18,7 +18,7 @@ import { isPatchModel, isExperimentalModel } from '../api/training';
 import { missCounts as MC, training as M } from '../messages';
 import { classReview } from '../messages.routing';
 import { modelName, optionValueLabel } from './modelNames';
-import { unsure } from './comparisonOrder';
+import { by, unsure } from './comparisonOrder';
 
 /**
  * 사전 학습 없이 시작하면서 직접 넣은 회차가 서버가 요구하는 최소 단계보다 짧은가. 한 단계는 배치 하나이고, 한 회차는
@@ -414,7 +414,9 @@ export function sortComparison<T extends CandidateValidation>(models: readonly T
   return [...models].sort((a, b) => {
     const first = (m: CandidateValidation) => (m.missed === null ? (m.wrong ?? 0) : m.missed);
     return (
-      first(a) - first(b) || unsure(a) - unsure(b) || (a.falseRejects ?? 0) - (b.falseRejects ?? 0)
+      first(a) - first(b) ||
+      by(unsure(a), unsure(b)) ||
+      (a.falseRejects ?? 0) - (b.falseRejects ?? 0)
     );
   });
 }
@@ -441,7 +443,8 @@ export function bestMarks<T extends CandidateValidation>(
   }
   for (const m of tied) marks.set(m.modelId, 'tied');
   const second = tied[1];
-  if (second && unsure(top) < unsure(second)) marks.set(top.modelId, 'tiedFirst');
+  if (second && tied.every((m) => unsure(m) !== Infinity) && unsure(top) < unsure(second))
+    marks.set(top.modelId, 'tiedFirst');
   return marks;
 }
 
@@ -449,12 +452,19 @@ export function bestMarks<T extends CandidateValidation>(
  * 운영 모델과의 개수 차이 (보조 수치). 개수는 모델마다 0 이상이고, 차이만 부호를 가진다.
  * 화면은 부호 대신 "n 적음/많음"으로 말한다. 기준이 없거나 비교할 수 없으면 null.
  */
-export function differenceFrom(value: number | null, base: number | null): number | null {
-  return value === null || base === null ? null : value - base;
+export function differenceFrom(
+  value: number | null | undefined,
+  base: number | null | undefined,
+): number | null {
+  return value == null || base == null ? null : value - base;
 }
 
-/** 재검이 비교한 사진의 몇 %인가 (미검이 적어도 전부 재검일 수 있다) */
-export const reviewShare = (review: number, total: number): number | string => {
+/** 사람이 확인할 사진이 비교한 사진의 몇 %인가. 서버가 장수를 주지 않았으면 비율도 없다 (V20) */
+export const reviewShare = (
+  review: number | null | undefined,
+  total: number,
+): number | string | null => {
+  if (review == null) return null;
   if (total <= 0 || review <= 0) return 0;
   if (review >= total) return 100;
   const rounded = Math.round((review / total) * 100);

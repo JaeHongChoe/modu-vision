@@ -108,7 +108,8 @@ def before_training(state, model):
         return None
     name = _names()[model]
     if obstacle := _obstacle():
-        return (f"‘{name}’ 모델에는 합격 기준을 정할 수 없어 자동 합격이 열리지 않으며, {obstacle} "
+        held = release_answers.said("자동 합격이 열리지 않으며", "합격 후보를 내지 않으며")
+        return (f"‘{name}’ 모델에는 합격 기준을 정할 수 없어 {held}, {obstacle} "
                 "지금은 합격 기준을 정할 수 있는 모델을 학습할 수 없습니다.")
     use = release_answers.said("자동 합격이 열리지 않으므로, 자동 합격을 사용하려면",
                                "합격 후보를 내지 않으므로, 합격 후보를 보려면")
@@ -131,8 +132,9 @@ def before_default(state, single=False):
     if not single and not notice and not without_line(model) and project_normal_classes(store.all_labels(state), state):
         kinds = dict.fromkeys(plan.model for plan in search_choices(dict(task="classification"), state))
         names = " 또는 ".join(f"‘{_names()[kind]}’" for kind in kinds if without_line(kind))
+        held = release_answers.said("자동 합격이 열리지 않습니다.", "합격 후보를 내지 않습니다.")
         out["comparisonPassLineNotice"] = (
-            f"자동 비교에서 {names} 모델이 선택되면 그 모델에는 합격 기준을 정할 수 없어 자동 합격이 열리지 않습니다.")
+            f"자동 비교에서 {names} 모델이 선택되면 그 모델에는 합격 기준을 정할 수 없어 {held}")
     return out
 
 
@@ -157,7 +159,8 @@ def after_training(meta, reason=None):
         return dict(cause="training_photos", retrain=True, advice=(
             "학습 사진으로 합격 기준을 정하지 못했습니다. 학습 사진의 이름표가 맞는지 확인한 뒤 다시 학습하십시오."))
     name = _names()[model]
-    held = f"‘{name}’ 모델에는 합격 기준을 정할 수 없어 자동 합격이 열리지 않습니다."
+    outcome = release_answers.said("자동 합격이 열리지 않습니다.", "합격 후보를 내지 않습니다.")
+    held = f"‘{name}’ 모델에는 합격 기준을 정할 수 없어 {outcome}"
     if obstacle := _obstacle():
         return dict(cause="model_kind", retrain=False,
                     advice=f"{held} {obstacle} 지금은 합격 기준을 정할 수 있는 모델을 학습할 수 없습니다.")

@@ -213,7 +213,7 @@ def _check_dataset_source(workspace: Path, source):
         raise RetiredDatasetSource()
 
 
-def _load_project_unfenced(path: Path) -> Dict[str, Any]:
+def _load_project_unfenced(path: Path, *, listed=False) -> Dict[str, Any]:
     manifest = path / "project.json"
     if not path.is_dir():
         raise HTTPException(status_code=404, detail=f"프로젝트 폴더를 찾을 수 없습니다: {path}")
@@ -224,9 +224,17 @@ def _load_project_unfenced(path: Path) -> Dict[str, Any]:
         # Opening/authorizing an active project validates its manifest. A full
         # migration dry-run inventories models, external datasets and live job
         # stores and belongs to the explicit compatibility/migration routes.
-        legacy_preview_migration(path)
-        stage = "manifest-read"
-        saved = json.loads(manifest.read_text(encoding='utf-8'))
+        if listed and reading():
+            # The schema and link checks already decode this manifest. A GET never normalizes
+            # it, so validate and use those very bytes throughout, even during a rename.
+            from backend.engine.project_migration import _read
+            _, raw, _ = _read(path)
+            # Opening a project has always required UTF-8, even for a valid UTF-16 JSON document.
+            saved = json.loads(raw.decode("utf-8"))
+        else:
+            legacy_preview_migration(path)
+            stage = "manifest-read"
+            saved = json.loads(manifest.read_text(encoding='utf-8'))
         if not isinstance(saved, dict):
             raise ValueError("project.json must contain an object")
         from backend.engine.model_tasks import REMOVED_TRAINING_FAMILIES, removed_family_message
@@ -242,8 +250,10 @@ def _load_project_unfenced(path: Path) -> Dict[str, Any]:
         stage = "legacy-normalization"
         if not reading():
             normalize_legacy_manifest(path)
-        stage = "normalized-manifest-read"
-        saved = json.loads(manifest.read_text(encoding='utf-8'));data=dict(saved)
+        if not (listed and reading()):
+            stage = "normalized-manifest-read"
+            saved = json.loads(manifest.read_text(encoding='utf-8'))
+            data = dict(saved)
         stage = "labelset-read"
         incomplete = reading() and not (path / "labelsets.json").exists() and recorded_labelset(saved) != "default"
         active_set = recorded_labelset(saved) if incomplete else load_labelsets(path, create=not reading())["active_id"]

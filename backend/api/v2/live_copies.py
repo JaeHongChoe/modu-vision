@@ -32,9 +32,9 @@ photos and recorded afterwards, in groups (``_record_left``).
 INTO THE PASS FOLDER a file goes only while nobody can change the answer: the verdict is read and the file renamed in
 one step under the project lock and the write locks of the inspection and the ledger (rule C5), for at most
 ``LOCKED_SECONDS``. So it is for the first publication (``StagedCopy.publish``, ``show``) and for a move. Its bytes are
-those of the photo that was judged (``_unfit``), and it replaces no file. Everything else, a file that leaves the pass folder above all, is moved by the mover's thread
-without any lock: an output folder that stops answering (a network drive) delays only its own copies, which stay on
-record as waiting, are shown in the operation status and are tried again.
+those of the photo that was judged (``_unfit``), and it replaces no file. A withdrawal first tries the rename under the
+existing reservation, without opening either database again. After the commit the mover checks the receipts. A folder
+that stops answering leaves its own copies on record as waiting until the server can move them.
 
 A MOVE THAT WAITS is carried out only when the file lies where the list says. While the record says pass, a file in another
 folder than that (a decision that was lost with a newer store may have put it there) is not moved: it is a finding
@@ -48,8 +48,8 @@ the project's manager or an administrator acknowledges it with a note: the part 
 person's finding. A file gone from another folder is recorded and nothing more; it is not made again. A pass that is gone
 while its record is still a pass was taken as it should be, and is no finding.
 
-THE PASS FOLDER IS FOR PEOPLE. A decision is stored before its file is moved, and a rename that has begun cannot be called
-back, so a file can lie there for a moment longer than its verdict (AC3, AC4). A device that takes files by itself has to
+THE PASS FOLDER IS FOR PEOPLE. A folder can refuse a withdrawal. The decision still stands, a warning accompanies
+the answer and the server tries again in the short round until the file is out. A device that takes files by itself has to
 ask the server first, and nothing here does that.
 
 WHAT CANNOT BE TOLD is not done, not gone and not nothing to do; it stays on record and a person sees it:
@@ -169,6 +169,9 @@ _OFF = ".withdrawn"  # added to the name of a staged copy that may not be publis
 PASS, REJECT, REVIEW = FOLDERS = ("합격", "불합격", "재검")
 SHOWN = 20
 RETRY_SECONDS = 60
+WITHDRAW_SECONDS = .25  # shared by the renames in one decision transaction
+WITHDRAW_WARNING = ("합격 폴더에서 사본을 옮기지 못했습니다. 합격 폴더에 남은 사본을 출하에 사용하지 마십시오. "
+                    "서버가 다시 시도합니다. 운영 현황에서 확인하십시오.")
 REQUEST_SECONDS = .75  # how long a request waits for its copy to leave the pass folder before answering
 START_SECONDS = 5      # the same when a project is first used after a start
 MOVE_SECONDS = 20      # a folder that takes longer than this is not answering; the move is tried again later
@@ -197,6 +200,7 @@ _open_since = {}   # project store -> since when something of these is open (``o
 _closed = {}       # project store -> {output folder: why}: a watch puts nothing into it now (``closed``)
 _guard = threading.Lock()
 _waiting = set()
+_urgent = {}  # project store -> project with withdrawals to retry independently of the minute round
 _withheld = set()  # project stores with a file that goes into the pass folder when their start is made (``begun``)
 _mover = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pass-copy")
 _recorder = ThreadPoolExecutor(max_workers=1, thread_name_prefix="offline-copy-record")
@@ -624,9 +628,6 @@ def _digests(root, pid):
         return digests
     original = root / str(pid)
     try:
-        if store.file_there(original) and not os.path.islink(original):
-            with original.open("rb") as stream:
-                digests.add(file_digest(stream, "sha256").hexdigest())
         if store.run_file(root) and not os.path.islink(root / "run.sqlite"):
             # Only the unlocked comparison in _bounded may wait. Publication and callers
             # holding either file must still fail immediately, without a partial answer.
@@ -635,9 +636,21 @@ def _digests(root, pid):
                 db.execute("begin")
                 if "digest" in {row[1] for row in record_wait.first(db, "pragma table_info(snapshots)")}:
                     digests |= {value for value, in db.execute("select digest from snapshots where pid=?", (pid,)) if value}
+                if not digests and "result" in {row[1] for row in db.execute("pragma table_info(photos)")}:
+                    digests |= {value for value, in db.execute(
+                        "select json_extract(result,'$.photoDigest') from photos where id=? and json_valid(result)", (pid,)) if value}
     except (OSError, sqlite3.Error) as exc:
         if record_wait.busy(exc):
             # The caller can hold both stores for publication. A partial set cannot prove a different photo.
+            raise
+        logging.getLogger(__name__).exception("The bytes of a photo could not be read for a comparison")
+    # Only where the inspection recorded no digest is the stored file the photo: another one there now was not judged.
+    try:
+        if not digests and store.file_there(original) and not os.path.islink(original):
+            with original.open("rb") as stream:
+                digests.add(file_digest(stream, "sha256").hexdigest())
+    except OSError as exc:
+        if record_wait.busy(exc):
             raise
         logging.getLogger(__name__).exception("The bytes of a photo could not be read for a comparison")
     return digests
@@ -1371,8 +1384,8 @@ def take_back(project, db, root, pid, reason, actor=None, *, upgrade=False, stat
     """Inside the run's write transaction, with the ledger attached and the photo's record saved.
 
     Queue every copied file of this photo that is not in the folder of its current verdict, and every file of the same
-    picture in another inspection whose verdict changed with it. The move itself happens in ``settle`` right after the
-    commit, so a stop in between leaves it on record. ``project`` also names the store whose queue is waiting; an
+    picture in another inspection whose verdict changed with it. An ended pass leaves first. ``settle`` checks the result
+    after the commit. A stop can leave a pass outside the pass folder. ``project`` also names the store whose queue is waiting; an
     upgrade step that has no project at hand passes None and settles through ``after_upgrade``. ``state``: the
     project's, when the caller already holds it (with a change that is about to be saved, or for many photos).
     ``leaving``: nobody decided anything (an upgrade, a comparison of stored records): only a file that has to leave
@@ -1389,7 +1402,7 @@ def take_back(project, db, root, pid, reason, actor=None, *, upgrade=False, stat
     if project is not None and not given:
         state = _settings(project)
     judged = judged and row is not None and not _undone(row[0])
-    queued = False
+    withdrawals = []
     if copies:
         # The inspection is asked with the saved settings, which do not have the caller's change yet. Both are asked
         # again when the file is moved.
@@ -1398,14 +1411,17 @@ def take_back(project, db, root, pid, reason, actor=None, *, upgrade=False, stat
                    else _standing(project, db, root, state, root.name, pid, snapshot=copy["snapshot"]))
             if copy.get("apart") and now.depends and not judged:
                 copy["label"] = copy["apart"]   # nobody judged the photo: no reason to follow the file wherever it is
-            queued = _queue(db, copy, now, reason, actor, upgrade=upgrade, leaving=leaving, compared=compared,
-                            judged=judged) or queued
+            if _queue(db, copy, now, reason, actor, upgrade=upgrade, leaving=leaving, compared=compared, judged=judged):
+                withdrawals.append((copy, now.label))
     for copy in same:
         now = verdict_now(project, db, state, copy["run"], copy["pid"], snapshot=copy["snapshot"])
-        queued = _queue(db, copy, now, now.why or reason, actor) or queued
-    if queued:
+        if _queue(db, copy, now, now.why or reason, actor):
+            withdrawals.append((copy, now.label))
+    if withdrawals:
+        if project is not None and not compared and not leaving:
+            _before_commit(project, db, withdrawals)
         _wait_for(project)
-    return queued
+    return bool(withdrawals)
 
 
 def copied_photos(db, run):
@@ -1532,7 +1548,7 @@ def line_word_changed(project, db, pixels):
     """A line decision is durable with the withdrawal of every affected pass copy on this picture.
 
     An inspection calls take_back with its own run and photo. The line has no inspection to call it for.
-    Only the indexed picture is read here. The folder is contacted after the commit, by after_decision.
+    Only the indexed picture is read here. Its copies leave before commit, just as for an inspection.
     """
     copies = _listed(db, "pixels=? and (label=? or entering=1 or label is null)", (pixels, PASS))
     if not copies:
@@ -1544,6 +1560,7 @@ def line_word_changed(project, db, pixels):
             answers[key] = verdict_now(project, db, state, *key[:2], snapshot=key[2])
         now = answers[key]
         if now.label != PASS and _queue(db, copy, now, now.why or "decision_changed", "server", compared=True):
+            _before_commit(project, db, [(copy, now.label)])
             _wait_for(project)
 
 
@@ -1963,11 +1980,11 @@ def _inside(output, row, name=None):
 _DIRECTORY = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 
 
-def _places(parent, name, target=None):
+def _places(parent, name, target=None, *, folders=FOLDERS):
     """The verdict folders the file lies in, the pass folder first. A folder that cannot be read is an error, never
     "not there"; only a file that has to leave the pass folder leaves it whatever the other folders are like."""
     found = []
-    for folder in FOLDERS:
+    for folder in folders:
         try:
             directory = os.open(folder, _DIRECTORY, dir_fd=parent)
         except FileNotFoundError:
@@ -3024,12 +3041,15 @@ def _move(project, row, known_pass):
                         proof.back(held)
                 if proof.interrupted():
                     return FAILED, "timeout", None
-                places = _places(fd, name, target)
                 original = _original(row, opened, output, _inside(output, row))
+                # A known exit names both ends. An unrelated folder that cannot be opened
+                # must not prevent us from verifying that move and completing its receipt.
+                if original and row.get("leaves") and not _places(fd, name, folders=(PASS,)):
+                    if moved := _went_out(project, row, output, fd, name):
+                        return moved
+                places = _places(fd, name, target)
                 if original is False and PASS not in places and row.get("seen") is not None:
                     row["seen"]["absent"] = True
-                if original and PASS not in places and (moved := _went_out(project, row, output, fd, name)):
-                    return moved
                 # What a later attempt can decide waits for it. What was never recorded nobody but a person can say.
                 unsure = PLACE_CHANGED if original is False or row.get("inside") else PLACE_UNKNOWN
                 if row.get("snapshot") and row.get("tells") and places and _same_folder(row.get("output"), output) != "other" and (
@@ -3465,7 +3485,7 @@ def _landed_late(project, row, moved, known_pass, *, renamed=False):
     settle(project, retry=True, wait=0)
 
 
-def _damaged(project, root):
+def _damaged(project, root, timeout=30):
     """Can the file of this inspection not be read (``unstarted``)? One that is there and does not open counts as
     such when the follow-up loop has waited for it; until then nothing is concluded, and what asks for it waits as well."""
     from . import unstarted
@@ -3477,7 +3497,7 @@ def _damaged(project, root):
             raise sqlite3.OperationalError("unable to open database file")
         return True   # it is lost
     try:
-        with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+        with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout)) as db:
             db.execute("select 1 from run limit 1").fetchone()
             db.execute("select 1 from photos limit 1").fetchone()
         return False
@@ -3486,7 +3506,7 @@ def _damaged(project, root):
 
 
 @contextmanager
-def _open(project, run, *, write=False, listed=False):
+def _open(project, run, *, write=False, listed=False, receipt=False):
     """``(connection with the ledger attached, the inspection's folder or None when it is deleted)``. ``write``: nobody
     can change a verdict until this ends (rule C5): the project lock, and the write locks of both stores. ``listed``: the
     list of the ledger says where the file lies. Then an inspection whose file is damaged is asked as little as a deleted
@@ -3494,14 +3514,17 @@ def _open(project, run, *, write=False, listed=False):
     from . import inspection
 
     directory, root = store.v2_dir(project), inspection.home(project) / run
+    # Once the file is out the receipt can wait for the short round. A reader must not hold the
+    # project and ledger for a full inspection timeout at every attempt to commit that receipt.
+    timeout = WITHDRAW_SECONDS if receipt else 30
     with store.project_lock(project) if write else nullcontext():
-        if root.is_symlink() or (listed or not store.run_file(root)) and _damaged(project, root):
+        if root.is_symlink() or (listed or not store.run_file(root)) and _damaged(project, root, timeout):
             with decision_records.connection(directory) as db:
                 if write:
                     db.execute("begin immediate")
                 yield db, None
             return
-        with inspection.connection(root) as db:
+        with inspection.connection(root, timeout=timeout) as db:
             if write:
                 decision_records.begin_run_write(db, root)
             else:
@@ -3522,6 +3545,74 @@ def _folder_of(row):
     return row["folder"], row["registration"], row["output"], row["inside"]
 
 
+def _urgent_for(project):
+    with _guard:
+        _urgent[str(store.v2_dir(project))] = dict(project)
+
+
+def _before_commit(project, db, withdrawals):
+    """The writer already has the verdict and the list. Never ask _open, _standing or the ledger again
+    from the rename thread. Only a recorded, unambiguous copy may use the fast path. A drive that fails
+    or does not answer cannot prevent the withdrawal itself from being recorded.
+    """
+    from . import pass_releases
+    from .approval_revision import previewing
+
+    if pass_releases.simulating.get() or pass_releases.only_asked() or previewing.get():
+        return
+    for row, target in withdrawals:
+        if target not in (REVIEW, REJECT) or row["label"] not in (None, PASS) and not row["entering"]:
+            continue
+        key = _key(row)
+        if db.execute(f"select 1 from mes.live_copy_returns where {_ROW} and leftAt is not null", key).fetchone():
+            continue
+        # One clock even for many copies and many photos in the same transaction.
+        if getattr(db, "withdraw_begin", None) is not db.began or not hasattr(db, "withdraw_until"):
+            db.withdraw_begin = db.began
+            db.withdraw_until = time.monotonic() + WITHDRAW_SECONDS
+        left = None
+        if (row["published"] and row["output"] and plain(row["name"]) and
+                (not row["snapshot"] or plain(row["snapshot"]) and not db.execute(
+                    """select 1 from mes.copy_files where snapshot=? and name=? and run!=? and published=1 limit 1""",
+                    (row["snapshot"], row["name"], row["run"])).fetchone())):
+            limit = db.withdraw_until - time.monotonic()
+            if limit > 0:
+                stop = threading.Event()
+                work = partial(_withdraw_first, project, dict(row, target=target), stop)
+                state, place, _ = _in_time(row["folder"], work, limit, stop)
+                if state == MOVED:
+                    left = place
+        if left:
+            db.execute(f"update mes.live_copy_returns set leaves=?,leftAt=? where {_ROW}",
+                       (left, datetime.now(timezone.utc).isoformat(), *key))
+        else:
+            db.withdraw_warning = WITHDRAW_WARNING
+        # Even after a rename, the receipt may have to wait for an inspection writer.
+        _urgent_for(project)
+
+
+def _withdraw_first(project, row, stop):
+    """Use the same proof and no-replace rename as a batch. No verdict, inspection or digest lookup."""
+    if blocked := _locate(project, row):
+        return blocked
+    for review in (False, True):
+        if stop.is_set():
+            break
+        state, ways, _ = _ways_out(project, row, [row], review)
+        if state != FOUND or not ways:
+            break
+        state, result, _ = _renamed_out(project, row, ways, stop)
+        if state != FOUND:
+            break
+        _, gone, refused = result
+        if gone:
+            _, folder, name = ways[0]
+            return MOVED, f"{folder}/{name}", None
+        if not refused:
+            break
+    return FAILED, None, None
+
+
 def _leave(project, retry):
     """THE FILES OF ENDED PASSES LEAVE THE PASS FOLDER FIRST: all that wait, by renames, before any of them is read, compared or
     recorded. Whoever takes files from that folder in the meantime takes them as passes.
@@ -3533,7 +3624,7 @@ def _leave(project, retry):
 
     The names come from the records. Left to a move of its own (``_settle_file``) is a file whose name alone does not say that it is
     the copy: in a folder that is not known to be the one it was put in, of an earlier version that did not record it, and one
-    that shares its name with the copy of another record. So is a file that is the only one: nothing comes before its rename."""
+    that shares its name with the copy of another record. Even one file leaves before its inspection is opened."""
     directory = store.v2_dir(project)
     with decision_records.connection(directory) as db:
         rows = [row for row in _due(db, retry) if row["published"] and (row["label"] == PASS or row["entering"])
@@ -3542,7 +3633,7 @@ def _leave(project, retry):
         shared = set(db.execute("""select snapshot,name from mes.copy_files where snapshot!='' and published=1
                                    group by 1,2 having count(distinct run)>1""")) if any(row["snapshot"] for row in rows) else ()
     rows = [row for row in rows if (row["snapshot"], row["name"]) not in shared]
-    if len(rows) < 2:
+    if not rows:
         return 0
     groups = {}
     for row in rows:
@@ -3604,22 +3695,25 @@ def _ways_out(project, first, rows, reject_closed):
                 opened[PASS] = os.open(PASS, _DIRECTORY, dir_fd=fd)
             except FileNotFoundError:
                 return FOUND, ways, None
-            there = set(os.listdir(opened[PASS]))
+            # A single withdrawal needs two name lookups, regardless of the size of either folder.
+            single = len(rows) == 1
+            there = None if single else set(os.listdir(opened[PASS]))
             for row in rows:
                 name, folder = _name_there(fd, row, row["exact"]), REVIEW if reject_closed else row["target"]
-                if name not in there:
+                if (_entry(opened[PASS], name) is None if single else name not in there):
                     continue   # what became of it is said when it is recorded
                 if folder not in opened:
                     try:
                         with inspection.child_directory(fd, folder) as directory:
-                            opened[folder], taken[folder] = os.dup(directory), set(os.listdir(directory))
+                            opened[folder], taken[folder] = os.dup(directory), set() if single else set(os.listdir(directory))
                     except OSError:
                         if folder != REJECT:
                             raise
                         with inspection.child_directory(fd, REVIEW) as directory:   # as ``_into``
-                            opened[folder], taken[folder] = os.dup(directory), set(os.listdir(directory))
+                            opened[folder], taken[folder] = os.dup(directory), set() if single else set(os.listdir(directory))
                         reject_closed = True
-                goes = _other_name(opened[folder], name, PASS) if name in taken[folder] else name
+                occupied = _entry(opened[folder], name) is not None if single else name in taken[folder]
+                goes = _other_name(opened[folder], name, PASS) if occupied else name
                 taken[folder].add(goes)
                 row["name"] = name
                 ways.append((row, REVIEW if reject_closed else folder, goes))
@@ -3776,7 +3870,7 @@ def _record_left(project, rows):
     found = [one for one in found if one[1] is not None]
     if found:
         try:
-            with _open(project, first["run"], write=True, listed=True) as (db, root):
+            with _open(project, first["run"], write=True, listed=True, receipt=True) as (db, root):
                 changed = [_key(row) for row, moved in found if _record(project, db, root, row, moved, row["label"] == PASS)]
         except Exception as exc:   # none of them is recorded: each is asked by itself
             unstarted.say(store.v2_dir(project), "Files that left the pass folder together are recorded one by one", exc)
@@ -3788,7 +3882,7 @@ def _record_left(project, rows):
 def _settle_file(project, row):
     """Move one queued file to where its record belongs. True: the verdict changed meanwhile, go on."""
     listed = bool(row["published"])
-    with _open(project, row["run"], listed=listed) as (db, root):
+    with _open(project, row["run"], listed=listed, receipt=bool(row["leftAt"])) as (db, root):
         now = _standing(project, db, root, _settings(project), row["run"], row["pid"], snapshot=row["snapshot"])
         place_unknown = row["label"] is None and (row["earlier"] or row["actor"] in (None, "server")) and _no_place(db, root, row)
     known_pass, row["seen"], row["passes"], row["tells"] = row["label"] == PASS, {}, now.depends, True
@@ -3818,7 +3912,7 @@ def _settle_file(project, row):
         row["held"] = attempt.pop("held", None)
     try:
         stage = row["stage"]
-        with _open(project, row["run"], write=True, listed=listed) as (db, root):
+        with _open(project, row["run"], write=True, listed=listed, receipt=bool(row["leftAt"])) as (db, root):
             again = _record(project, db, root, row, moved, known_pass)
         if moved[0] == STAGED:
             _discard(project, row, stage)
@@ -5098,6 +5192,9 @@ def _carry_out(project, retry):
     from . import second_check_raise, unstarted
 
     directory = store.v2_dir(project)
+    key = str(directory)
+    with _guard:
+        previous = _urgent.get(key)
 
     def leave():
         with unstarted.logged(directory, "The files of ended passes could not leave the pass folder first"):
@@ -5118,6 +5215,12 @@ def _carry_out(project, retry):
             _asking.store = None
     with decision_records.connection(directory) as db:
         rows = _due(db, retry)
+    if any(row["target"] in (REVIEW, REJECT) and (row["label"] in (None, PASS) or row["entering"]) for row in rows):
+        _urgent_for(project)
+    elif previous is not None:
+        with _guard:
+            if _urgent.get(key) is previous:
+                del _urgent[key]
     out, alone, together = deque(), deque(), {}
     for row in rows:
         if row["leaves"]:
@@ -5137,9 +5240,9 @@ def _turn(project, retry, work, over=lambda: False):
     while work:
         with decision_records.connection(directory) as db:
             rows = [row for key in work.popleft() for row in _due(db, retry, key)]
-        together = [row for row in rows if row["leaves"]]
+        together = [row for row in rows if row["leaves"]] if len(rows) > 1 else []
         for row in rows:
-            if not row["leaves"]:
+            if not together or not row["leaves"]:
                 _settle_alone(project, row)
         for key in _record_left(project, together) if together else ():
             with decision_records.connection(directory) as db:
@@ -5153,6 +5256,8 @@ def _turn(project, retry, work, over=lambda: False):
 def _due(db, retry, key=None):
     """The rows of the queue that a pass carries out, each with what the list says of its file. ``key``: only this one."""
     states = (PENDING, FAILED) if retry else (PENDING,)
+    # Failure on a different drive, or a failed entry into PASS, can wait for the full comparison.
+    urgent = f"q.state='{FAILED}' and q.target!='{PASS}' and (c.label='{PASS}' or c.entering=1 or c.label is null)"
     listed = [column for column in _FILE if column not in ("run", "pid", "snapshot", "folder", "name", "photo")]
     names = ("run", "pid", "name", "photo", "folder", "state", "reason", "snapshot", "actor", "upgrade", "detail", "target",
              "leaves", "leftAt", *listed)
@@ -5161,7 +5266,7 @@ def _due(db, retry, key=None):
                        q.leaves,q.leftAt,{','.join('c.' + column for column in listed)}
                 from mes.live_copy_returns q left join mes.copy_files c
                   on c.run=q.run and c.pid=q.pid and c.snapshot=q.publication
-                where (q.state in ({','.join('?' * len(states))})
+                where ((q.state in ({','.join('?' * len(states))}) or ({urgent}))
                          and not (q.state='{FAILED}' and q.detail is '{PLACE_UNKNOWN}' and q.ackAt is not null)
                        or q.state='{MISSING}' and (q.recheck=1 or ? and q.detail='{NO_PASS_FOLDER}')
                        or q.state='{GONE}' and q.detail='{REPLACED}' and q.recheck=1)
@@ -5464,6 +5569,32 @@ _SHOWN_AS = f"""case when q.ackAt is not null and (q.state in ('{MISSING}','{UNC
                     when q.state='{PENDING}' and q.leftAt is not null and q.leaves like q.target||'/%' then 'recording'
                     when q.state in ('{FAILED}','{PENDING}') then 'waiting' else q.state end"""
 # ('recording': the file is out of the pass folder and where it belongs; what became of it is written down in its turn.)
+_IN_PASS = f"""from mes.live_copy_returns q join mes.copy_files c
+    on c.run=q.run and c.pid=q.pid and c.snapshot=q.publication
+    where {_SHOWN_AS}='waiting' and c.label='{PASS}' and q.target!='{PASS}' and q.leftAt is null
+    and (q.detail is null or q.detail!='{PLACE_CHANGED}' and q.detail not like '{NOT_FLUSHED}%')"""
+
+
+def withdrawal_warnings(db, run, *, summary=None, items=None):
+    """The same open withdrawals as the operation page, limited to a run or its displayed photos.
+    Only the ledger already open beside the inspection is used on a photo page.
+    """
+    if summary is not None:
+        if db.execute(f"select 1 {_IN_PASS} and q.run=? limit 1", (run,)).fetchone():
+            summary["passCopyWarning"] = WITHDRAW_WARNING
+        if db.execute("select 1 from mes.notice_corrections where id>? and id<? limit 1", (run + "-", run + ".")).fetchone():
+            summary["correctionWarning"] = decision_records.CORRECTION_WARNING
+    elif items:
+        by_id = {item["id"]: item for item in items}
+        ids = json.dumps(list(by_id))
+        for pid, in db.execute(f"select q.pid {_IN_PASS} and q.run=? and q.pid in (select value from json_each(?))",
+                               (run, ids)):
+            by_id[pid]["passCopyWarning"] = WITHDRAW_WARNING
+        for pid, in db.execute("""select p.value from json_each(?) p cross join mes.notice_corrections n
+                                  where n.id=?||'-'||p.value""", (ids, run)):
+            by_id[pid]["correctionWarning"] = decision_records.CORRECTION_WARNING
+
+
 _FOR_A_PERSON = (MISSING, "released", "unconfirmed", UNCLEAR, FOUND, ELSEWHERE, FOREIGN, REPLACED, UNLISTED, NOTED)
 # The findings of a look that are shown. One whose file is on the list and was not moved yet is shown as what waits.
 _OPEN_FINDINGS = "f.settledAt is null and f.ackAt is null and f.went is not null"
@@ -5529,10 +5660,7 @@ def issues(project, *, paths=False, offset=0):
             return None
         changed = db.execute("select count(*) from mes.live_copy_returns where state=? and detail=?",
                              (FAILED, PLACE_CHANGED)).fetchone()[0]
-        inside = db.execute(f"""select count(*) from mes.live_copy_returns q join mes.copy_files c
-                                on c.run=q.run and c.pid=q.pid and c.snapshot=q.publication
-                                where {_SHOWN_AS}='waiting' and c.label='{PASS}' and q.target!='{PASS}' and q.leftAt is null
-                                and (q.detail is null or q.detail!='{PLACE_CHANGED}' and q.detail not like '{NOT_FLUSHED}%')""").fetchone()[0]
+        inside = db.execute(f"select count(*) {_IN_PASS}").fetchone()[0]
         rows = db.execute(f"""select * from (
                               select q.run,q.pid,q.photo,q.folder,{_SHOWN_AS} shown,q.at,q.name,q.place,q.detail,q.publication,
                                      q.snapshot,c.label,q.target,null finding,null other,case when q.leftAt is not null then q.leaves end from mes.live_copy_returns q
@@ -5653,6 +5781,41 @@ def acknowledge(db, items, note, actor, *, removed=False):
     return recorded or at, cleared
 
 
+def retry_withdrawals(project):
+    key = str(store.v2_dir(project))
+    with _guard:
+        if key not in _urgent:
+            return 0
+        # Only a new withdrawal can overtake an active move. A periodic tick that schedules
+        # another pass while a slow receipt is being recorded would keep a join waiting forever.
+        if (mine := _passes.get(key)) and mine["running"] is not None:
+            _go_on(dict(project), mine)
+            return 0
+        _waiting.add(key)
+    return settle(project, wait=0)
+
+
+def short_round(app, stop, seconds):
+    """A slow comparison of another project cannot delay a failed withdrawal by a minute."""
+    parent = Path(app.state.project_dir)
+
+    def loop():
+        while not stop.wait(seconds):
+            with _guard:
+                projects = [p for p in _urgent.values() if Path(p["project_dir"]).parent == parent]
+            for project in projects:
+                if stop.is_set():
+                    return
+                try:
+                    retry_withdrawals(project)
+                except Exception:
+                    logging.getLogger(__name__).exception("A pass copy is still waiting for withdrawal")
+
+    thread = threading.Thread(target=loop, name="PassWithdrawalRetry", daemon=True)
+    thread.start()
+    decision_records.background(app, thread)
+
+
 def retry_waiting(project):
     """From the follow-up loop (carried.follow_up): try again the copies whose output folder could not be reached.
 
@@ -5666,7 +5829,7 @@ def retry_waiting(project):
         if (mine := _passes.get(key)) and mine["held"]:
             _go_on(dict(project), mine)   # every other project had its turn since
     if time.monotonic() < _retry_at.get(key, 0):
-        return 0
+        return retry_withdrawals(project)
     _retry_at[key] = time.monotonic() + RETRY_SECONDS
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():

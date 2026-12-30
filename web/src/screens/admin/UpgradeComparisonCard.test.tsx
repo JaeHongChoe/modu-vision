@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UpgradeComparisons } from '../../api/setup';
-import { createFakeSetup } from '../../api/fake/setup';
+import { createFakeSetup, FAKE_UPGRADE_NOTICES } from '../../api/fake/setup';
 import { upgradeComparison as M } from '../../messages.adminSetup';
 import { ApprovalScope, UpgradeComparisonCard } from './UpgradeComparisonCard';
 
@@ -57,6 +57,40 @@ describe('업그레이드 전후 판정 대조', () => {
     expect(html).not.toContain(M.approve);
     expect(html).toContain('--return');
     expect(html).toContain(M.keptOpen);
+  });
+
+  it.each([
+    [14, '그중 합격 후보 14장'],
+    [0, '그중 합격 후보 0장'],
+    [null, '그중 합격 후보 기록 없음'],
+    [undefined, '그중 합격 후보 기록 없음'],
+  ])('판정이 같은 사진 가운데 합격 후보 %s: %s', (held, said) => {
+    const model = data.reports[0]!.models[0]!;
+    if (held === undefined) delete model.heldCandidates;
+    else model.heldCandidates = held;
+    expect(page()).toContain(`판정이 같은 사진 117장 · ${said}`);
+  });
+
+  it.each([undefined, []])('바뀌는 점이 없는 보고서(%s)에는 제목도 없다', (notices) => {
+    data.reports[0]!.notices = notices;
+    expect(page()).not.toContain(M.noticesTitle);
+  });
+
+  it.each([1, 3])('바뀌는 점 %i줄을 서버가 쓴 그대로 순서대로 승인 단추 앞에 보인다', (count) => {
+    const notices = FAKE_UPGRADE_NOTICES.slice(0, count);
+    data.reports[0]!.notices = [...notices];
+    const html = page();
+    const list = html.match(/<ul class="upgrade-notices">(.*?)<\/ul>/s)![1]!;
+    expect([...list.matchAll(/<li>(.*?)<\/li>/gs)].map((item) => item[1])).toEqual(notices);
+    expect(html.indexOf('upgrade-notices')).toBeLessThan(html.indexOf(M.approve));
+  });
+
+  it('되돌리는 명령도 바뀌는 점 뒤에 있다', async () => {
+    data = await fake(false).getUpgradeComparisons();
+    data.reports[0]!.notices = [...FAKE_UPGRADE_NOTICES];
+    const html = page();
+    expect(html).toContain(FAKE_UPGRADE_NOTICES[2]);
+    expect(html.indexOf('upgrade-notices')).toBeLessThan(html.indexOf('--return'));
   });
 
   it('기준 자료를 읽을 수 없으면 다음 업그레이드가 막힌다고 알린다', () => {
