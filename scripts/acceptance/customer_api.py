@@ -1891,6 +1891,11 @@ def photo_address(value, was, now, url):
     return value in (None, f"{url.rpartition('/')[0]}/photos/{was['id']}/explanation")
 
 
+def explained_at(value, was, now, url):
+    """explanations.result_photos: the address of the map of this photo and this model."""
+    return value == f"{url.rpartition('/')[0]}/explanations/photos/{was['photoId']}"
+
+
 def original_of(value, was, now, url):
     """photo_tiles: the digest of the photo as it lies in the input folder."""
     project, run, photo = re.fullmatch("/api/v2/projects/([^/]+)/inspections/([^/]+)/photos/([^/]+)/view", url).groups()
@@ -2015,7 +2020,7 @@ ADDED = {
                                    ".preview.testUnavailable": none, ".preview.sweep[].test": none, ".preview.sweep[].testDefects": UNKNOWN_COUNT,
                                    ".preview.sweep[].testPassCandidateDefects": UNKNOWN_COUNT},
     MODEL + "/results": {
-        **within(".evaluationFacts", FACTS), ".explanationPhotos[].explanationUrl": text, ".mistakes[].kind": exactly("missed", "falseAlarm"), ".evaluationFiles": NOTED,
+        **within(".evaluationFacts", FACTS), ".explanationPhotos[].explanationUrl": explained_at, ".mistakes[].kind": exactly("missed", "falseAlarm"), ".evaluationFiles": NOTED,
         **dict.fromkeys((".operatingEvidence" + name for name in (".caughtParts", ".missUnknownRecords", ".missedRecords",
                                                                   ".missedRecordsOfOtherRules")), none),
         ".operatingEvidence.notShown": exactly(NOT_SHOWN), ".operatingEvidence.remedy": VALIDATION[".remedy"], ".operatingEvidence.passLine": VALIDATION[".passLine"],
@@ -2284,7 +2289,7 @@ def snapshot(name, save):
     urls = json.loads(manifest.read_text(encoding="utf-8"))
     listing = get("/projects")["items"]
     projects = {"/api/v2/projects/" + p["id"]: p["name"].split()[-2] for p in listing}
-    tasks = {p["id"]: p["task"] for p in listing}
+    tasks = {p["id"]: p.get("task") for p in listing}
     stats, diffs, closed = Counter(), {}, {}
     differing, changed_status = 0, 0
     kept, running = root / f"{name}.notices", service()

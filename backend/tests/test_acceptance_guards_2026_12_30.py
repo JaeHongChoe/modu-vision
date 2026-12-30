@@ -442,6 +442,7 @@ ADDS = {
     "a lower number of known misses": (M + "/designation-preview", dict(candidate=dict(missed=2)),
                                        dict(candidateMisses=dict(missed=1, misclassifiedDefects=0, missedLocations=0))),
     "a folder too many": (P + "/inspection-folders", dict(input=["a"], output=[]), dict(inputMarks=dict(a="0" * 64, b="1" * 64))),
+    "a copy in the pass folder that nobody speaks of": (P + "/operations-status", dict(lineKeys=[]), dict(passCopyIssues=None)),
     "a second copy that no record names": (P + "/operations-status", dict(lineKeys=[]), dict(passCopyIssues=dict(unlisted=2, items=[]))),
     "a receiver is missed after an update": (P + "/operations-status", dict(lineKeys=[]), dict(
         receiverReentry=dict(heldCount=0, message="판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오."))),
@@ -462,6 +463,8 @@ ADDS = {
     "a session that differs": (M + "/acceleration", {}, dict(sessionReuse=dict(
         state="differs", refused=[], photos=2, defects=1, goods=1, differing=1, checkedAt=None))),
     "a share of tests without a reason": (P + "/training/estimate", {}, dict(singleReason="from_nothing")),
+    "the map of another photo": (M + "/results", dict(explanationPhotos=[dict(photoId="1")]), dict(
+        explanationPhotos=[dict(photoId="1", explanationUrl="/api/v2" + M + "/explanations/photos/2")])),
     "a folder that is confirmed by itself": (P + "/inspection-folders", dict(input=[], output=["a"]), dict(outputHolds=dict(a=None))),
     "an old backup is damaged": ("/server/backups", {}, dict(files=dict(count=1, bytes=1, keptCount=0, keptBytes=0, damaged=[{}])))}
 
@@ -477,7 +480,7 @@ RIGHT = {
     "/home": (dict(items=[]), dict(places=0, stoppedProjects=[], uncounted=[])),
     P: (dict(reviewThreshold=.6), dict(defaultReviewThreshold=.6, modelFilesChangedAt=None)),
     P + "/decision-webhook": (dict(enabled=True), dict(reentryRequired=False)),
-    P + "/operations-status": (dict(lineKeys=[]), dict(receiverReentry=None, passCopyIssues=None, watchBehindLimitSeconds=300)),
+    P + "/operations-status": (dict(lineKeys=[]), dict(receiverReentry=None, watchBehindLimitSeconds=300)),
     P + "/decisions": (dict(items=[dict(verdict="불합격", overrideHistory=[dict(revision=1)])]), dict(
         items=[dict(verdict="불합격", overrideHistory=[dict(revision=1)], firstAnswer=dict(verdict="재검", reasonDetails=[]))])),
     P + "/photos/counts": (dict(counts=dict(labels=dict(a=1, b=2))), dict(
@@ -541,6 +544,27 @@ def test_a_restored_project_asks_for_the_receiver_it_had(tmp_path, monkeypatch, 
     page = dict(retryingAlerts=[], receiverReentry=None)   # a project without a receiver: read before, and no reason to stop
     empty = queue(waiting=[], address=False)
     assert life.notices_told(life.PROJECT + "/operations-status", page, empty, empty) == set()
+
+
+def test_the_copy_that_no_record_names_is_told_once(tmp_path, monkeypatch):
+    """After the update the operator reads of the one copy in the pass folder of the project of the journey, and nobody else does."""
+    (tmp_path / "base").write_text(P)
+    (tmp_path / "copy").write_text(json.dumps(["run", "copies"]))
+    monkeypatch.setattr(life, "root", tmp_path, raising=False)
+    item = dict(state="unlisted", run="", publication="", photoId=0, folderChanged=False, finding=1, at="2026-12-30T01:00:00Z",
+                file="copies/합격", folder="검사", place="합격", cause=None, name=None, other=None, path=None, reason=None, target=None)
+    numbers = dict.fromkeys(("missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere", "foreign", "replaced", "noted",
+                             "folderChanged", "inPassFolder", "moved", "acknowledged"), 0)
+    told = dict(numbers, unlisted=1, settingsUnreadSince=None, notCompared=None, next=None, items=[item])
+
+    def right(value, project=P):
+        return life.ADDED[life.PROJECT + "/operations-status"][".passCopyIssues"](value, {}, (), f"/api/v2{project}/operations-status")
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    assert right(told) and right(None, "/projects/q") and not right(None) and not right(told, "/projects/q")
+    for wrong in (dict(unlisted=2), dict(missing=1), dict(items=[]), dict(items=[item, item]), dict(items=[item | dict(file="other/합격")])):
+        assert not right(told | wrong), wrong
+    monkeypatch.setattr(life, "step", "restore-1", raising=False)
+    assert right(None) and not right(told)
 
 
 def test_the_table_of_the_additions_speaks_of_routes_that_exist_and_in_the_words_of_the_product():
