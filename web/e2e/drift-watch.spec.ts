@@ -205,9 +205,8 @@ test('앞선 합격을 재검으로 보내면서 사본을 옮기지 못하면 �
   await expect(warnings).toHaveCount(1);
   await expect(warnings).toBeInViewport({ ratio: 1 });
   await expect(c.locator('[data-withdrawal]')).toHaveCount(0);
-  await c.getByRole('button', { name: /재검으로/ }).first().click();
-  const again = page.getByRole('alertdialog').getByRole('button', { name: /재검으로/ });
-  if (await again.count()) await again.click();
+  await c.getByRole('button', { name: '모두 재검으로 보내기…' }).click();
+  await c.getByRole('button', { name: '재검으로 보내기', exact: true }).click();
   const here = c.locator('[data-withdrawal]').getByRole('alert');
   await expect(here).toContainText('합격 폴더에서 사본을 옮기지 못했습니다.');
   await expect(here).toBeInViewport({ ratio: 1 });

@@ -97,9 +97,9 @@ test('라인 사진의 합격을 되돌리면 수신처가 확인할 때까지 �
       (r) => r.request().method() === 'PUT' && r.url().endsWith('/confirmation'),
     );
     await page.keyboard.press('z');
-    expect(((await (await undone).json()) as { correctionWarning?: string }).correctionWarning).toBe(
-      NOTICE,
-    );
+    expect(
+      ((await (await undone).json()) as { correctionWarning?: string }).correctionWarning,
+    ).toBe(NOTICE);
     await expect(box).toContainText(NOTICE);
     await expect(box.locator('button, a, summary, [tabindex]')).toHaveCount(0);
     await standsInView(page, 'correction-line');
