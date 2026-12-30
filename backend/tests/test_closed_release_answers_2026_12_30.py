@@ -285,7 +285,7 @@ def test_e_disabled_line_still_requires_the_separate_key_inventory(compared, tmp
 
 def test_what_is_in_no_backup_is_no_difference_of_the_restore(tmp_path, monkeypatch):
     """After the update the operator takes the reported copy out of the pass folder, and a restore has no address of the
-    receiver. Both change the answers in exactly these places."""
+    receiver. Both change the answers in exactly these places. (What the notices say: test_journey_notices_2026_12_30.py.)"""
     (tmp_path / "base").write_text(PROJECT, encoding="utf-8")
     monkeypatch.setattr(customer_api, "root", tmp_path, raising=False)
     monkeypatch.setattr(customer_api, "step", "restore-1", raising=False)
@@ -296,7 +296,8 @@ def test_what_is_in_no_backup_is_no_difference_of_the_restore(tmp_path, monkeypa
         customer_api.PROJECT + "/decision-webhook"))
 
     def unlike(where, updated, restored):
-        return customer_api.unlike_the_update(*where, *(json.dumps(body).encode() for body in (updated, restored)))
+        return customer_api.unlike_the_update(*where, *(
+            json.dumps(customer_api.still(where[0], body)).encode() for body in (updated, restored)))
 
     def alerts(copies, held):
         named = {name: ["project1"] for name, count in dict(copyNotices=copies, heldAlerts=held).items() if count}
@@ -311,14 +312,13 @@ def test_what_is_in_no_backup_is_no_difference_of_the_restore(tmp_path, monkeypa
     two = dict(reported, passCopyIssues=dict(unlisted=1, items=[dict(state="unlisted"), dict(state="missing")]))
     assert unlike(status, two, quiet)
     asked = dict(quiet, receiverReentry=dict(message="주소를 다시 입력하십시오.", heldCount=3))
-    test, certificate = (dict(type=kind) for kind in ("test", "certificate_ending"))
-    open_hook = dict(enabled=True, url="u", pendingCount=0, configuredBy="a", reentryRequired=False, attempts=[certificate, test])
-    gone = dict(enabled=False, url=None, pendingCount=3, configuredBy=None, reentryRequired=True, attempts=[test])
-    waits = (status, reported, asked), (server, alerts(1, 0), alerts(0, 2)), (webhook, open_hook, gone)
+    open_hook = dict(enabled=True, url="u", pendingCount=0, configuredBy="a", reentryRequired=False, attempts=[])
+    gone = dict(enabled=False, url=None, pendingCount=3, configuredBy=None, reentryRequired=True, attempts=[])
+    waits = (status, reported, asked), (webhook, open_hook, gone)
     assert all(unlike(*case) for case in waits)
     hook.update(enabled=True)
     assert not any(unlike(*case) for case in waits)
-    assert unlike(webhook, open_hook, dict(gone, attempts=[])) and unlike(webhook, open_hook, dict(gone, reentryRequired=False))
-    lost = alerts(0, 2)
-    lost["alerts"]["affectedProjects"] = []
+    assert not unlike(server, alerts(1, 0), alerts(0, 2))
+    assert unlike(webhook, open_hook, dict(gone, reentryRequired=False))
+    lost = alerts(1, 2)
     assert unlike(server, alerts(1, 0), lost)

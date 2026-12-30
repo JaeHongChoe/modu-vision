@@ -78,6 +78,17 @@ listener() {
     # shellcheck disable=SC2024
     sudo ip netns exec receipt sudo -u "$USER" python3 "$src/scripts/acceptance/customer_api.py" listen "$LIFE" "$peer" \
         >"$LIFE/listener.log" 2>&1 &
+    # Every step counts on this receiver, so its silence has to say why before the first notice.
+    local code=0
+    for _ in {1..20}; do
+        code=0
+        curl -s -o /dev/null --max-time 2 --cacert "$LIFE/ca.crt" "https://$peer:9443" || code=$?
+        ((code)) || break
+        sleep 1
+    done
+    if ((code)); then
+        fail "receiver does not answer: curl=$code process=$(cat "$LIFE/listener.pid" 2>/dev/null || echo none) $(grep -oE '^[A-Za-z.]+(Error|Exception)|sudo: [a-z ]+' "$LIFE/listener.log" | tail -1 || true)"
+    fi
     printf 'MODU_WEBHOOK_ALLOWLIST=%s\nSSL_CERT_FILE=%s/ca.crt\n' "$peer" "$LIFE" >> "$config"
 }
 certificate() {
@@ -201,6 +212,7 @@ restore() {
 remove_install() {
     step=remove
     backup removal
+    api notices retained "$LIFE/removal.tar.gz"
     api save retained
     deploy/uninstall >"$LIFE/remove.log" 2>&1 || fail "uninstall exit=$?"
     while read -r line; do result "$line"; done < "$LIFE/remove.log"
@@ -416,6 +428,7 @@ api save before
 step=backup
 backup published
 sha256sum "$LIFE/published.tar.gz" > "$LIFE/published.sha"
+api notices before "$LIFE/published.tar.gz"
 step=update
 api admin
 upgrade

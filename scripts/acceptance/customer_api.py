@@ -1,4 +1,5 @@
 """Black-box checks for customer_life.sh. Only names of fields, never response bodies, go to stdout."""
+import contextlib
 import csv
 import hashlib
 import io
@@ -7,8 +8,12 @@ import math
 import os
 import re
 import secrets
+import sqlite3
 import ssl
+import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 import traceback
 import zipfile
@@ -115,7 +120,8 @@ def hook(base):
                 fail("old decision delivered after registering restored address")
             return
         time.sleep(1)
-    fail("no test delivery")
+    tried = Counter(f"{item['type']} {item['status'] or item['error']}" for item in get(path)["attempts"])
+    fail(f"no test delivery, the last attempts {dict(tried)}")
 
 
 def sheet(base):
@@ -383,7 +389,7 @@ UPDATED = {
     PROJECT + "/training/catalogue": ".models[].defaults.epochs .models[].typicalUse",
     PROJECT + "/training/estimate": ".basis .estimatedSeconds .trainingDevice",  # next training, new default recipe
     # An additional alert for a 30-day certificate or for a receiver excluded from the backup.
-    SERVER + "/admin-summary": ".alerts.affectedProjects.length .alerts.heldAlerts .alerts.projectsWithIssues",
+    SERVER + "/admin-summary": ".alerts.affectedProjects.length .alerts.projectsWithIssues",
     # Old grids are opened on demand. Check the map itself below.
     RUN + "/photos": ".items[].heatmapLabel- .items[].heatmapUrl-",
     RUN + "/rows": ".items[].heatmapLabel- .items[].heatmapUrl-",
@@ -407,7 +413,7 @@ def expected(group):
             allowed.add(".installDir")
         if group == PROJECT + "/decision-webhook":
             # The address and its credentials are never in a backup.
-            allowed.update(".configuredBy .enabled .pendingCount .url".split())
+            allowed.update(".configuredBy .enabled .url".split())
     return allowed
 
 
@@ -456,7 +462,8 @@ def sampled_rejects(left, right):
 # also where it would agree with the published answer again (customer-life-2026-12-30.md).
 AGAIN = {
     # The restored data folder is new: its backups, the folder permissions it was given and the first start of its own.
-    SERVER + "/admin-summary": ".backup.files .backup.lastArchive .backup.lastArchiveSha256",
+    # The write restriction is held against the service that runs (``restriction_told``).
+    SERVER + "/admin-summary": ".backup.files .backup.lastArchive .backup.lastArchiveSha256 .writeRestriction",
     SERVER + "/backups": ".files .lastArchive .lastArchiveSha256",
     SERVER + "/pretrained": ".installDir",
     SERVER + "/inspection-folders": ".orderRevision",
@@ -548,16 +555,12 @@ def between(url, updated, restored):
         if moved and alerts["copyNotices"] == 1 and named.get("copyNotices") == [project]:
             alerts["copyNotices"] = 0
             del named["copyNotices"]
-        if lost and alerts["heldAlerts"] == 0 and (held := new["alerts"]["heldAlerts"]):
-            alerts["heldAlerts"], named["heldAlerts"] = held, [project]
         concerned = {one["id"]: one for one in (*alerts["affectedProjects"], *new["alerts"]["affectedProjects"])}
         alerts["affectedProjects"] = [concerned[id] for id in sorted({id for ids in named.values() for id in ids}) if id in concerned]
         alerts["projectsWithIssues"] = len(alerts["affectedProjects"])
         new["alerts"]["affectedProjects"].sort(key=lambda one: one["id"])
     elif url == f"/api/v2{base}/decision-webhook":
         answer["reentryRequired"] = bool(lost)
-        for one in (answer, new):   # the notice of the certificate that this server just started with
-            one["attempts"] = [item for item in one["attempts"] if item["type"] != "certificate_ending"]
     return json.dumps(answer).encode(), json.dumps(new).encode()
 
 
@@ -571,6 +574,236 @@ def unlike_the_update(group, url, updated, restored):
         allowed |= expected(group)   # its address is in no backup
     return {place for place in differences(url, updated, restored)
             if not any(place.rstrip("+-") == one or place.startswith((one + ".", one + "[")) for one in allowed)}
+
+
+# Notices and the write restriction. Both are no words of a release that could be compared with an earlier answer:
+#
+# A notice that the receiver did not take is tried again, so attempts, the queue and the alerts that are retried move with the
+# clock, and what happened after a backup is in no restore of it. They are held against the queue in the backup, by the
+# delivery numbers and their order (``notices_follow``), and the answers against the queue they were read from
+# (``notices_told``). What both prove leaves the comparison with the earlier answers (``still``).
+#   May differ: on a server that knows the address, attempts made after the backup, the queue they emptied and notices written
+#   since. On a restored server, whose address is in no backup, only an alert written since: it cannot send anything.
+#   Must not: an attempt of the backup is missing or stands elsewhere, a delivered number is tried again, a waiting notice is
+#   neither waiting nor told, an attempt is skipped or counted twice.
+#
+# The write restriction is what ``deploy/install-service`` measured when it registered the service. An update keeps the
+# registered service, and the published one holds no such line, so the updated server says that it does not know. After a
+# restore the service is registered again and says what was measured. The answer has to be the line of the service that runs,
+# and that the way the running service really sees the disk (``restriction_told``).
+SHOWN = 20   # decision_records keeps and shows the last attempts only
+PASSES_CHANGED = "passes_changed"   # one notice for all the passes that an update took back (notice_follow)
+
+
+def queue_of(file):
+    """The queue of one project, or None where no receiver was ever registered."""
+    with contextlib.closing(sqlite3.connect(file.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)) as db:
+        db.execute("begin")
+        if not db.execute("select 1 from sqlite_master where name='hook'").fetchone():
+            return None
+        hook = db.execute("select url from hook").fetchone()
+        if hook is None:
+            return None
+        waiting = []
+        for number, body, attempts in db.execute("select id,body,attempts from outbox order by id"):
+            notice = json.loads(body)
+            waiting.append([number, notice.get("type", "decision"), attempts, notice.get("decisionId")])
+        numbered = db.execute("select seq from sqlite_sequence where name='outbox'").fetchone()
+        return dict(
+            address=hook[0] is not None, waiting=waiting, last=numbered[0] if numbered else 0,
+            failed=[list(row) for row in db.execute("select id,type from failed_alerts order by id")],
+            retried=[number for number, in db.execute("select id from alert_first_failure order by id")],
+            attempts=[list(row) for row in db.execute(
+                f"select outbox_id,at,attempt,http_status,error,kind from delivery_attempts order by id desc limit {SHOWN}")])
+
+
+def notices_in(source):
+    """The queue of the project of the journey, in a data folder or in a backup."""
+    found, ledger = [], "line-decisions.sqlite"
+    if Path(source).is_dir():
+        found = [queue_of(file) for file in Path(source).glob(f"projects/*/v2/{ledger}")]
+    else:
+        with tarfile.open(source) as archive, tempfile.TemporaryDirectory(dir=root) as folder:
+            for i, item in enumerate(archive):
+                if item.isfile() and re.fullmatch(rf"(?:.*/)?projects/[^/]+/v2/{re.escape(ledger)}", item.name):
+                    file = Path(folder) / f"{i}.sqlite"
+                    file.write_bytes(archive.extractfile(item).read())
+                    found.append(queue_of(file))
+    found = [queue for queue in found if queue]
+    assert len(found) <= 1
+    return found[0] if found else None
+
+
+def continued(old, new, waiting=()):
+    """Is ``new`` the list of attempts ``old`` (both newest first, cut at SHOWN) with later attempts in front of it?"""
+    n = next((n for n in range(len(new) + 1) if new[n:] == old[:SHOWN - n]), None)
+    if n is None:
+        return False
+    last = {}   # the last attempt of each number
+    for number, at, attempt, status, *_ in reversed(old):
+        last[number] = attempt, status
+    known, moment = {number: attempts for number, _, attempts, _ in waiting}, old and datetime.fromisoformat(old[0][1])
+    listed = {*last} if n < SHOWN else set()   # else attempts between the two lists are cut off
+    if n < SHOWN:
+        listed |= known.keys()
+    for number, at, attempt, status, *_ in reversed(new[:n]):
+        time_of = datetime.fromisoformat(at)
+        if moment and time_of < moment:
+            return False
+        before, delivered = last.get(number, (known.get(number), None))
+        if delivered is not None and 200 <= delivered < 300:
+            return False   # sent again although the receiver had taken it
+        if before is not None and (attempt <= before or number in listed and attempt != before + 1):
+            return False
+        last[number], moment = (attempt, status), time_of
+        listed.add(number)   # from here on every attempt of the number is in the list
+    return True
+
+
+def notices_follow(backup, now, received):
+    """What is wrong with the queue of a server that continues the one in the backup."""
+    wrong, waits, before = set(), {row[0]: row for row in now["waiting"]}, {row[0]: row for row in backup["waiting"]}
+    failed = {number for number, _ in now["failed"]}
+    if not now["address"]:   # nothing can be sent: everything is as the backup held it, and an alert may join
+        if now["attempts"] != backup["attempts"]:
+            wrong.add("the attempts are not those of the backup")
+        if any(waits.get(number) != row for number, row in before.items()) or any(row not in now["failed"] for row in backup["failed"]):
+            wrong.add("a notice of the backup does not wait")
+        if any(row[1] in ("decision", "test") or row[2] for number, row in waits.items() if number not in before):
+            wrong.add("a notice joined that is no alert")
+        return wrong
+    if not continued(backup["attempts"], now["attempts"], backup["waiting"]):
+        wrong.add("the attempts do not continue those of the backup")
+    taken = {row[0] for row in backup["attempts"] if row[3] and 200 <= row[3] < 300}
+    if taken & {*waits, *failed}:
+        wrong.add("a delivered notice waits again")
+    held = {row[0] for name in ("waiting", "failed", "attempts") for row in backup[name]}
+    if any(number <= backup["last"] and number not in held for number in {*waits, *failed, *(row[0] for row in now["attempts"])}):
+        wrong.add("a notice that had left the queue is there again")
+    told = {str(event.get("delivery")) for event in received}
+    decisions = {event.get("decisionId") for event in received} | {row[3] for row in waits.values()}
+    collected = PASSES_CHANGED in {row[1] for row in waits.values()} | {kind for _, kind in now["failed"]} | {
+        event.get("type") for event in received}
+    for number, kind, attempts, decision in backup["waiting"]:
+        if number in waits:
+            if waits[number][2] < attempts or waits[number][1] != kind:
+                wrong.add("a waiting notice changed")
+        elif not (number in failed or str(number) in told or kind == "decision" and (collected or decision in decisions)):
+            wrong.add("a waiting notice is lost")
+    for number, _ in backup["failed"]:
+        if number not in failed and number not in waits and str(number) not in told:
+            wrong.add("a failed notice is lost")
+    return wrong
+
+
+def notices_told(group, answer, backup, now):
+    """What an answer says of the notices and the queue does not. Behind the answer the queue can have moved on: ``backup``
+    was read before it, ``now`` after it."""
+    wrong, (early, late) = set(), ({row[0]: row for row in queue["waiting"]} for queue in (backup, now))
+    alerts, sure = ({number for number, row in queue.items() if row[1] not in ("decision", "test")} for queue in (late, early))
+    if group == PROJECT + "/decision-webhook":
+        said = [[item[key] for key in ("deliveryId", "attemptedAt", "attempt", "status", "error")] for item in answer["attempts"]]
+        first, last = ([row[:5] for row in queue["attempts"]] for queue in (backup, now))
+        kinds = {tuple(row[:2]): row[5] for queue in (backup, now) for row in queue["attempts"]}
+        if not (continued(first, said, backup["waiting"]) and continued(said, last)) or any(   # an unknown kind has no name
+                item["type"] not in (None, kinds.get((item["deliveryId"], item["attemptedAt"]), item["type"])) for item in answer["attempts"]):
+            wrong.add(".attempts")
+        low, high = len(early.keys() & late.keys()), len(early.keys() | late.keys())
+        if now["address"]:   # a notice can have come and gone between: it was tried, or stands in the last attempts
+            high += len({row[0] for row in now["attempts"]} - early.keys() - late.keys())
+        else:
+            low = high = len(late)
+        if not low <= answer["pendingCount"] <= high:
+            wrong.add(".pendingCount")
+        return wrong
+    if now["address"]:
+        low = len(sure & alerts & {*backup["retried"]} & {*now["retried"]})
+        high, held = len(sure | alerts | {row[0] for row in now["attempts"] if row[0] > backup["last"]}), 0
+    else:
+        low, high, held = 0, 0, len(alerts)
+    if group == PROJECT + "/operations-status":
+        said = answer.get("retryingAlerts", [])
+        if not low <= len(said) <= high or len({item["deliveryId"] for item in said}) != len(said):
+            wrong.add(".retryingAlerts")
+        for item in said:
+            first, last = (queue.get(item["deliveryId"]) for queue in (early, late))
+            if (not (first or last or item["deliveryId"] > backup["last"]) or any(row and row[1] != item["type"] for row in (first, last))
+                    or first and item["attempts"] < first[2] or last and item["attempts"] > last[2]):
+                wrong.add(".retryingAlerts")
+        if not now["address"] and "receiverReentry" in answer and answer["receiverReentry"]["heldCount"] != len(late):
+            wrong.add(".receiverReentry.heldCount")
+    else:
+        said, named = answer["alerts"], answer["alerts"].get("projectIdsByAlert", {})
+        if not low <= said.get("retryingAlerts", 0) <= high:
+            wrong.add(".alerts.retryingAlerts")
+        if said.get("heldAlerts", held) != held:
+            wrong.add(".alerts.heldAlerts")
+        project = (root / "base").read_text(encoding="utf-8").rpartition("/")[2]
+        for name in ("retryingAlerts", "heldAlerts"):
+            if "projectIdsByAlert" in said and named.get(name, []) != [project] * bool(said.get(name)):
+                wrong.add(f".alerts.projectIdsByAlert.{name}")
+    return wrong
+
+
+def still(group, answer):
+    """The answer without what moves with the clock."""
+    out = dict(answer)
+    for name in dict(((PROJECT + "/decision-webhook", ("attempts", "pendingCount")),
+                      (PROJECT + "/operations-status", ("retryingAlerts",)))).get(group, ()):
+        out.pop(name, None)
+    if group == SERVER + "/admin-summary":
+        alerts = out["alerts"] = dict(out["alerts"])
+        for name in ("retryingAlerts", "heldAlerts"):
+            alerts.pop(name, None)
+        if "projectIdsByAlert" in alerts:
+            named = alerts["projectIdsByAlert"] = dict(alerts["projectIdsByAlert"])
+            moved = {id for name in ("retryingAlerts", "heldAlerts") for id in named.pop(name, ())}
+            only = moved - {id for ids in named.values() for id in ids}   # concerned by nothing else
+            alerts["affectedProjects"] = [one for one in alerts["affectedProjects"] if one["id"] not in only]
+            alerts["projectsWithIssues"] = len(alerts["affectedProjects"])
+    return out
+
+
+NOTICES = (PROJECT + "/decision-webhook", PROJECT + "/operations-status", SERVER + "/admin-summary")
+MEASURED = ("applied", "unrestricted", "disabled")
+
+
+def service():
+    """What the unit of the running service holds as its write restriction, and what that service can write: the program's
+    folder and its data folder, by the table of its mounts. None without such a service."""
+    try:
+        shown = subprocess.run(["systemctl", "--user", "show", "modu-team.service", "-p", "MainPID", "-p", "Environment"],
+                               capture_output=True, text=True, timeout=20, check=True).stdout
+        held = re.search(r"MODU_SERVICE_WRITE_RESTRICTION=(\w+)", shown)
+        mounts = (Path("/proc") / re.search(r"MainPID=([1-9]\d*)", shown)[1] / "mountinfo").read_text(encoding="utf-8")
+    except (OSError, subprocess.SubprocessError, TypeError):
+        return None
+    return dict(held=held and held[1], program=writable(mounts, Path.cwd()), data=writable(mounts, Path(os.environ["MV_DATA"])))
+
+
+def writable(mounts, path):
+    """Is ``path`` on a mount that can be written? The deepest mount holds it, of two at one place the later one."""
+    deepest = None
+    for line in mounts.splitlines():
+        fields = line.split(" ")
+        place = Path(re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), fields[4]))
+        if path.is_relative_to(place) and (deepest is None or len(place.parts) >= len(deepest[0].parts)):
+            deepest = place, "ro" not in fields[5].split(",")
+    return deepest[1]
+
+
+def restriction_told(answer, running):
+    """What is wrong with the write restriction in the answer, by the service that gives it."""
+    wrong, said = set(), answer["writeRestriction"]
+    if running is None:   # started by hand: nothing was measured
+        return set() if said == "unknown" else {"no service says so"}
+    if said != (running["held"] if running["held"] in MEASURED else "unknown"):
+        wrong.add("it is not what the service was registered with")
+    if not running["data"]:
+        wrong.add("the service cannot write its data folder")
+    if said in MEASURED and (said == "applied") == running["program"]:
+        wrong.add("the service sees the disk in another way")
+    return wrong
 
 
 NOT_SHOWN = "automatic_pass_not_offered"
@@ -1087,6 +1320,10 @@ def snapshot(name, save):
     projects = {"/api/v2/projects/" + p["id"]: p["name"].split()[-2] for p in get("/projects")["items"]}
     stats, diffs, closed = Counter(), {}, {}
     differing, changed_status = 0, 0
+    kept, running = root / f"{name}.notices", service()
+    backup = json.loads(kept.read_text(encoding="utf-8")) if not save and kept.exists() else None
+    base = (root / "base").read_text(encoding="utf-8")
+    moving, places = {}, {group.replace(PROJECT, "/api/v2" + base) for group in NOTICES}
     for i, url in enumerate(urls):
         method = projects.get(url.rsplit("/", 1)[0], "")
         response = attempt(url, lambda: api.http.get(api.origin + url, timeout=90))
@@ -1112,13 +1349,21 @@ def snapshot(name, save):
         group = re.sub(r"/(inspections|models)/[^/?]+/", r"/\1/*/", group)
         group = re.sub(r"/inspections/[^/?]+$", "/inspections/*", group)
         rule = group.partition("?")[0]
+        if moves := status == old == 200 and backup is not None and url in places:
+            moving[group] = json.loads(content)   # held against the queue below, once it was read again
+            before, content = (json.dumps(still(group, json.loads(body))).encode() for body in (before, content))
         if step in ("restore-1", "restore-2"):
             # The same data and the same version: a restore says what the update said.
             updated = root / "compare" / str(i)
             if not updated.exists() or updated.with_suffix(".status").read_text(encoding="utf-8") != str(status):
                 fail(f"{group} HTTP {status} is not the answer after the update")
-            elif other := unlike_the_update(group, url, updated.read_bytes(), content):
+            elif other := unlike_the_update(group, url, json.dumps(still(group, json.loads(updated.read_bytes()))).encode()
+                                            if moves else updated.read_bytes(), content):
                 fail(f"{group} differs from the answer after the update {','.join(sorted(other))}")
+        if status == 200 and group == SERVER + "/admin-summary" and "writeRestriction" in (answer := json.loads(content)):
+            result(f"write restriction {answer['writeRestriction']}, the service {running}")
+            if wrong := restriction_told(answer, running):
+                fail(f"{group} .writeRestriction {', '.join(sorted(wrong))}")
         ruled = status == old == 200 and step in CLOSED and rule in RULED
         if old != status and (old, status) == (422, 200) and explained(group, before, content):
             changed_status += 1
@@ -1157,7 +1402,7 @@ def snapshot(name, save):
                                   changes(listed(url, before), listed(url, content)))
                 continue
             try:
-                left, right = json.loads(before), response.json()
+                left, right = json.loads(before), json.loads(content)
                 if status == 200 and (later := over_midnight(group, left, right)) != left:
                     result(f"{group} the day changed since the published answer")
                     left = later
@@ -1167,12 +1412,6 @@ def snapshot(name, save):
                     result(f"evaluation files {(right.get('evaluationFiles') or {}).get('status')}, "
                            f"misses {(left.get('evaluationFacts') or {}).get('missed')} -> "
                            f"{(right.get('evaluationFacts') or {}).get('missed')}")
-                if url.endswith("/decision-webhook") and status == 200:
-                    # A new certificate expiry notification may precede all the old attempts.
-                    attempts = right.get("attempts", [])
-                    if attempts and attempts[0].get("type") == "certificate_ending" and attempts[1:] == left["attempts"]:
-                        result("certificate expiry notification followed by unchanged delivery history")
-                        right = dict(right, attempts=attempts[1:])
                 if group == MODEL + "/routing-forecast" and status == 200 and step != "return":
                     a, b = left.get("stored") or {}, right.get("stored") or {}
                     if a.get("missed") == 0 and b.get("missed") is None and not a.get("split") and not b.get("split") and (
@@ -1251,6 +1490,19 @@ def snapshot(name, save):
     if not save and copies != expected_copies():
         fail("copy paths or digests changed")
     received = notices()
+    if backup:
+        now = notices_in(os.environ["MV_DATA"])
+        (target / "notices").write_text(json.dumps(now), encoding="utf-8")
+        if not now:
+            fail("the queue of the notices is gone")
+        else:
+            result(f"notices waiting {len(backup['waiting'])} -> {len(now['waiting'])}, failed {len(backup['failed'])} -> "
+                   f"{len(now['failed'])}, address {now['address']}")
+            for wrong in sorted(notices_follow(backup, now, received)):
+                fail(f"notices: {wrong}")
+            for group, answer in moving.items():
+                if wrong := notices_told(group, answer, backup, now):
+                    fail(f"{group} does not say what the queue holds {','.join(sorted(wrong))}")
     (target / "events").write_text(json.dumps(received), encoding="utf-8")
     result(f"listener={len(received)} types={dict(Counter(e.get('type', 'decision') for e in received))}")
     if not save:
@@ -1261,6 +1513,14 @@ def snapshot(name, save):
         if any(e["delivery"] in seen for e in received[len(initial):]):
             fail("previous delivery repeated")
     verify_passes(copies)
+
+
+def keep_notices(name, archive):
+    """The queue in the backup that the later answers are held against."""
+    held = notices_in(archive)
+    (root / f"{name}.notices").write_text(json.dumps(held), encoding="utf-8")
+    result(f"notices in the backup: waiting={len(held['waiting'])} failed={len(held['failed'])} attempts={len(held['attempts'])}"
+           if held else "no receiver in the backup")
 
 
 def expected_copies():
@@ -1347,7 +1607,6 @@ def records(save):
 
 
 def small():
-    import contextlib
     with contextlib.redirect_stdout(io.StringIO()):
         base, model = api.run("goodbad")
     path = base + "/inspections/" + get(base + "/inspections")["items"][0]["id"]
@@ -1390,6 +1649,6 @@ if __name__ == "__main__":
         attempt(action, lambda: {
             "small": small, "check-small": check_small, "work": work, "again": lambda: work(True), "admin": admin, "login": lambda: result("administrator signed in"),
             "save": lambda: snapshot(args[0], True), "compare": lambda: snapshot(args[0], False),
-            "freeze": lambda: records(True), "records": lambda: records(False),
+            "notices": lambda: keep_notices(*args), "freeze": lambda: records(True), "records": lambda: records(False),
             "hook": lambda: hook((root / "base").read_text(encoding="utf-8")),
         }[action]())
