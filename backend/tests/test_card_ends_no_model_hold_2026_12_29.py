@@ -30,6 +30,9 @@ ASK = "요청한 사진을 처리하십시오."
 @pytest.fixture
 def reviewers(session, monkeypatch):  # noqa: F811
     """Both handles refer to the same signed-in manager."""
+    # The fixture confirms the new key on first use. A newer look at the empty test window
+    # between drift_gate.number and finish would discard that confirmation on the first resend.
+    monkeypatch.setattr(drift_watch, "tick", lambda *args, **kwargs: None)
     app, api = session
     _, base, project = goodbad(app.state.core, api, "이름을 다시 쓴 사진")
     stand_in(monkeypatch, held_pass)
