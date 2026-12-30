@@ -175,7 +175,7 @@ def next_day(body):
 def after_midnight(held, monkeypatch):
     today = date.fromisoformat(LINE["before"][DAILY[0]]["days"][-1]["day"]) + timedelta(1)
     monkeypatch.setattr(customer_api, "clock", lambda: datetime(today.year, today.month, today.day, 0, 5, tzinfo=timezone.utc))
-    return held, dict(deepcopy(LINE["compare"]), **{path: next_day(LINE["compare"][path]) for path in DAILY})
+    return held, dict(deepcopy(LINE["compare"]), **{path: deepcopy(next_day(LINE["compare"][path])) for path in DAILY})
 
 
 def test_midnight_between_two_answers_is_no_difference(after_midnight):

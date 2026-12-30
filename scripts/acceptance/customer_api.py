@@ -689,7 +689,7 @@ class Records:
     @staticmethod
     def time(run, row):
         at = (row.get("fieldAssignment") or {}).get("assignedAt")
-        return datetime.fromtimestamp(at, timezone.utc) if at else datetime.fromisoformat(run["createdAt"])
+        return datetime.fromtimestamp(at, timezone.utc) if at is not None else datetime.fromisoformat(run["createdAt"])
 
 
 def alone(row):
