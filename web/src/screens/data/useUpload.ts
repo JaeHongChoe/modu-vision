@@ -1,7 +1,25 @@
+import { isUnknownOutcome } from '../../api/unknownOutcome';
+import { usePageToast } from '../../components/Toast';
+import { upload as M } from '../../messages';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ApiError, keys, useApi, type ImportProgress, type ImportResult } from '../../api';
+import {
+  ApiError,
+  keys,
+  useApi,
+  type ImportProgress,
+  type ImportResult,
+  type ImportReceipt,
+} from '../../api';
 import { newIdempotencyKey } from '../../domain/idempotency';
+import { changeOfDrop, sameDrop, sameTarget, type Drop } from './uploadTarget';
+export { sameDrop } from './uploadTarget';
+
+type Choice = ReturnType<typeof changeOfDrop> & {
+  remaining: number;
+  checking: boolean;
+  uncertain: boolean;
+};
 
 export type UploadState =
   | { phase: 'idle' }
@@ -18,39 +36,34 @@ export function useUpload(
   options: {
     /** 양품/불량 프로젝트의 지금 이름표 이름 (하위 폴더 없는 폴더를 이름표 없이 가져오는 판단). 그 밖에는 null */
     loneFolderLabels?: () => string[] | null;
+    labelName?: (id: string) => string;
+    folderMode?: Drop['folderMode'];
     photosOnly?: boolean;
+    expectedNormalLabel?: string;
   } = {},
 ) {
   const api = useApi();
+  const toast = usePageToast();
+  const original = useRef<Drop>();
+  const last = useRef<{ drop: Drop; key: string }>();
+  const receipts = useRef(new Map<string, ImportReceipt>());
+  const [choice, setChoice] = useState<Choice>();
+  const previousAdded = useRef(0);
   const opts = useRef(options);
   opts.current = options;
   const qc = useQueryClient();
   const [state, setState] = useState<UploadState>({ phase: 'idle' });
   const abort = useRef<AbortController | null>(null);
-  const lastFiles = useRef<File[] | undefined>(undefined);
-  const lastKey = useRef('');
-  const lastLabel = useRef<string | undefined>(undefined);
-  const lastUnlabeled = useRef<ReadonlySet<string> | undefined>(undefined);
-
   useEffect(() => () => abort.current?.abort(), []);
 
   const run = useCallback(
-    (
-      files: File[] | undefined,
-      labelId: string | undefined,
-      key: string,
-      first = true,
-      unlabeledPaths?: ReadonlySet<string>,
-    ) => {
+    (drop: Drop, key: string) => {
       if (abort.current) return;
-      // 처음 드롭만 판단한다. 다시 보내는 파일에는 처음 정한 경로가 붙어 있다.
-      const lone = first && !labelId ? opts.current.loneFolderLabels?.() : null;
+      setChoice(undefined);
+      const { labelId } = drop;
       const ctrl = new AbortController();
       abort.current = ctrl;
-      lastFiles.current = files;
-      lastKey.current = key;
-      lastLabel.current = labelId;
-      lastUnlabeled.current = unlabeledPaths;
+      last.current = { drop, key };
       setState({
         phase: 'running',
         // 전체 수는 어댑터가 사진 파일만 세어 알려 준다 (숨김·사진 아닌 파일 제외)
@@ -61,11 +74,20 @@ export function useUpload(
       api
         .importPhotos(projectId, {
           idempotencyKey: key,
-          ...(opts.current.photosOnly ? { photosOnly: true } : {}),
-          ...(files ? { files } : {}),
-          ...(labelId ? { labelId } : {}),
-          ...(lone ? { loneFolderLabels: lone } : {}),
-          ...(unlabeledPaths ? { unlabeledPaths } : {}),
+          ...drop,
+          onReceipt: (batch, value) => {
+            const id = key + '.' + batch;
+            const prior = receipts.current.get(id);
+            if (typeof value === 'function' && prior) {
+              if (typeof prior === 'function')
+                receipts.current.set(id, async () => {
+                  const first = await prior();
+                  if (first?.length) return first;
+                  const later = await value();
+                  return later?.length || first ? later : null;
+                });
+            } else receipts.current.set(id, value);
+          },
           signal: ctrl.signal,
           onProgress: (progress) =>
             setState((s) => (s.phase === 'running' ? { ...s, progress } : s)),
@@ -81,6 +103,8 @@ export function useUpload(
         .finally(() => {
           abort.current = null;
           void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });
+          // 일부만 접수되어도 사진이 있는 이름표와 서버의 양품 구분이 달라질 수 있다.
+          void qc.invalidateQueries({ queryKey: keys.project(projectId) });
           void qc.invalidateQueries({ queryKey: ['plan', projectId] });
           void qc.invalidateQueries({ queryKey: keys.projects });
           void qc.invalidateQueries({ queryKey: ['allowances'] });
@@ -89,40 +113,126 @@ export function useUpload(
     [api, projectId, qc],
   );
 
-  const start = useCallback(
-    (files: File[] | undefined, labelId?: string, unlabeledPaths?: ReadonlySet<string>) =>
-      run(files, labelId, newIdempotencyKey(), true, unlabeledPaths),
-    [run],
-  );
   /** 같은 드롭을 같은 키로 다시 보낸다 (이미 들어간 묶음은 서버가 다시 넣지 않는다). */
-  const retry = useCallback(
-    () => run(lastFiles.current, lastLabel.current, lastKey.current, true, lastUnlabeled.current),
-    [run],
-  );
-  /** 보내지 못한 파일만 새 키로 다시 보낸다. */
+  const retry = useCallback(() => {
+    if (last.current) run(last.current.drop, last.current.key);
+  }, [run]);
+  /** 실패한 파일에는 처음 정한 경로가 붙어 있다. 새 폴더로 판단하지 않는다. */
   const retryFailed = useCallback(() => {
-    if (state.phase !== 'finished' || !state.result.failed?.length) return;
-    if (state.result.retryOriginal) {
-      retry();
-      return;
-    }
+    if (state.phase !== 'finished' || !state.result.failed?.length || !last.current) return;
+    if (state.result.retryOriginal) return retry();
+    previousAdded.current += state.result.added ?? 0;
     run(
-      state.result.failed.map((f) => f.file),
-      state.labelId,
+      {
+        ...last.current.drop,
+        files: state.result.failed.map((f) => f.file),
+        loneFolderLabels: undefined,
+        unlabeledPaths: undefined,
+      },
       newIdempotencyKey(),
-      false,
     );
   }, [run, state, retry]);
+  const begin = useCallback(
+    (drop: Drop) => {
+      original.current = drop;
+      receipts.current.clear();
+      previousAdded.current = 0;
+      run(drop, newIdempotencyKey());
+    },
+    [run],
+  );
+  const resume = useCallback(() => {
+    if (state.phase === 'finished') retryFailed();
+    else retry();
+  }, [state, retry, retryFailed]);
+  const compare = useCallback(
+    async (next: Drop) => {
+      const before = original.current;
+      if (!before) return;
+      const result = state.phase === 'finished' ? state.result : undefined;
+      const pending = [...receipts.current].filter(([, r]) => typeof r === 'function');
+      const describe = (checking: boolean, uncertain: boolean): Choice => {
+        const paths = [...receipts.current.values()].flatMap((r) => (Array.isArray(r) ? r : []));
+        const added = previousAdded.current + (result?.added ?? 0);
+        const confirmed = Math.max(added, paths.length);
+        const count = result?.failed?.filter((f) => !/\.json$/i.test(f.name)).length;
+        const total = count ?? last.current?.drop.files?.length ?? 0;
+        const remaining = Math.max(0, total - (confirmed - added));
+        return { ...changeOfDrop(before, next, paths, added), remaining, checking, uncertain };
+      };
+      const initial = describe(pending.length > 0, false);
+      setChoice(initial);
+      if (!pending.length) return;
+      const results = await Promise.all(
+        pending.map(async ([id, read]) => {
+          const paths = typeof read === 'function' ? await read() : read;
+          if (paths && receipts.current.get(id) === read) receipts.current.set(id, paths);
+          return paths;
+        }),
+      );
+      const updated = describe(false, results.includes(null));
+      setChoice((c) => (c === initial ? updated : c));
+    },
+    [state],
+  );
+  const start = useCallback(
+    (files: File[] | undefined, labelId?: string, unlabeledPaths?: ReadonlySet<string>) => {
+      if (abort.current) return;
+      const settings = opts.current;
+      const next: Drop = {
+        files,
+        labelId,
+        folderMode: settings.folderMode,
+        labelName: labelId ? (settings.labelName?.(labelId) ?? labelId) : undefined,
+        unlabeledPaths: unlabeledPaths && new Set(unlabeledPaths),
+        expectedNormalLabel: settings.expectedNormalLabel,
+        photosOnly: settings.photosOnly,
+        loneFolderLabels: labelId ? undefined : (settings.loneFolderLabels?.() ?? undefined),
+      };
+      const before = original.current;
+      const pending =
+        (state.phase === 'finished' && state.result.failed?.length) ||
+        (state.phase === 'error' && isUnknownOutcome(state.error));
+      if (!before?.files || !files || !pending) return begin(next);
+      if (!sameDrop(before.files, files) || !sameTarget(before, next)) {
+        void compare(next);
+        return;
+      }
+      toast(M.continuing);
+      resume();
+    },
+    [state, begin, compare, resume, toast],
+  );
   const cancel = useCallback(() => {
     if (!abort.current) return;
     setState((s) => (s.phase === 'running' ? { ...s, cancelling: true } : s));
     abort.current.abort();
   }, []);
-  const dismiss = useCallback(() => setState({ phase: 'idle' }), []);
+  const dismiss = useCallback(() => {
+    original.current = last.current = undefined;
+    receipts.current.clear();
+    setChoice(undefined);
+    setState({ phase: 'idle' });
+  }, []);
 
   return useMemo(
-    () => ({ state, busy: state.phase === 'running', start, retry, retryFailed, cancel, dismiss }),
-    [state, start, retry, retryFailed, cancel, dismiss],
+    () => ({
+      state,
+      busy: state.phase === 'running',
+      choice,
+      resume,
+      replace: () => {
+        if (!choice || choice.checking) return;
+        if (choice.next.files?.length) begin(choice.next);
+        else dismiss();
+      },
+      start,
+      retry,
+      retryFailed,
+      cancel,
+      dismiss,
+    }),
+    [state, choice, resume, begin, start, retry, retryFailed, cancel, dismiss],
   );
 }
 
