@@ -3,7 +3,8 @@
 Optional accelerated runtime (see README.txt): python predict.py --check openvino <folder of photos> compares every
 photo on the CPU and on the accelerated runtime and records a pass only when no verdict became more lenient and no
 defect score moved toward a pass beyond the tolerance; python predict.py --runtime openvino photo.jpg then uses it,
-and falls back to the CPU whenever that record does not match this graph, criterion and runtime.
+and falls back to the CPU whenever that record does not match this graph, criterion and runtime. A verdict of another
+runtime than the CPU is no verdict on the part, whatever the model: it says so itself (trial, trialNotice).
 """
 
 import hashlib
@@ -25,6 +26,8 @@ RUNTIMES = {
     "tensorrt": ("TensorrtExecutionProvider", {"trt_fp16_enable": False, "trt_int8_enable": False}),
 }
 CHECK = "runtime-check.json"
+NOT_OPERATING = "비운영 검사 · 현장 판정 아님"
+MEASUREMENT = "비교 측정 기록 · 현장 판정 아님"
 SEVERITY = {"NG": 2, "REVIEW": 1, "OK": 0}
 PHOTOS = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp")
 MIN_PHOTOS = 10
@@ -53,9 +56,15 @@ def _inspect(photo, crop_path, meta, root):
     """Use the same input, region rules and output on every runtime, including local checks."""
     spec = meta.get("enhancement")
     region = meta.get("inspectionRegion")
+    hidden, suspended = False, meta.get("policy", {}).get("suspendOK")
     try:
         if region:
+            from region_geometry import has_mask
+            hidden = has_mask(region)
             photo = _masked(photo, region)
+        if hidden:
+            # Ask what would pass; none of it does (below).
+            meta = dict(meta, policy=dict(meta["policy"], suspendOK=False))
         result = photo if isinstance(photo, dict) else _predict(photo, crop_path, meta, root)
         scores = result.pop("_scores", None)
         if scores is not None:
@@ -64,20 +73,27 @@ def _inspect(photo, crop_path, meta, root):
         if region:
             from region_geometry import apply
             apply(result, region, revision=region.get("revision"))
+        if hidden and (result.get("verdict") == "OK" or result.get("verdictAtThreshold") == "OK"):
+            # As on the server: no automatic pass while something is hidden from the model, whatever the policy says.
+            result["inspectionRegion"]["heldVerdict"] = "REVIEW" if suspended else result["verdict"]
+            result.update(verdict="REVIEW", reason="inspection_region_hidden")
     except Exception:
         if not spec:
             raise
         result = dict(verdict="REVIEW", reason="enhancement_failed")
     if spec:
         result["enhancement"] = spec
-        if "reason" not in result and spec["method"] in ("realesrnet", "restoration"):
+        if result.get("reason") in (None, "inspection_region_hidden") and spec["method"] in ("realesrnet", "restoration"):
             result.update(verdict="REVIEW", reason="learned_enhancement_requires_review")
     if result.get("verdict") == "NG" and meta.get("policy", {}).get("automaticRejectHeld"):
         result.update(verdict="REVIEW", reason="reject_suspended")
-    if meta.get("trial"):
-        result.update(trial=True, trialNotice=meta["trialNotice"])
-        if result.get("verdict") == "OK":
-            result.update(verdict="REVIEW", reason="trial_run")
+    return _not_operating(result, meta["trialNotice"]) if meta.get("trial") else result
+
+
+def _not_operating(result, notice):
+    result.update(trial=True, trialNotice=notice)
+    if result.get("verdict") == "OK":
+        result.update(verdict="REVIEW", reason="trial_run")
     return result
 
 
@@ -256,7 +272,7 @@ def _accelerated(photo, crop_path, meta, root, runtime):
     if reason is None:
         _providers = [RUNTIMES[runtime]]
         try:
-            return dict(_inspect(photo, crop_path, meta, root), runtime=runtime)
+            return dict(_not_operating(_inspect(photo, crop_path, meta, root), NOT_OPERATING), runtime=runtime)
         except Exception:
             reason = "run_failed"
         finally:
@@ -317,7 +333,8 @@ def check(runtime, folder):
             counts["acceleratedFailed"] += 1
             continue
         counts["compared"] += 1
-        before, after = SEVERITY.get(reference.get("verdict"), 1), SEVERITY.get(accelerated.get("verdict"), 1)
+        before, after = (SEVERITY.get((r.get("inspectionRegion") or {}).get("heldVerdict") or r.get("verdict"), 1)
+                         for r in (reference, accelerated))  # Without the hold of a hidden area, which both get.
         ref_score, acc_score = _defect_score(reference, normal), _defect_score(accelerated, normal)
         if after < before or (reference.get("verdict") is None and reference.get("prediction") != accelerated.get(
                 "prediction")):
@@ -336,7 +353,7 @@ def check(runtime, folder):
         if counts[key]:
             reasons.append(code)
     state = "refused" if reasons else "passed"
-    report = dict(state=state, runtime=runtime, reasons=reasons, counts=counts, tolerance=TOLERANCE,
+    report = dict(notice=MEASUREMENT, state=state, runtime=runtime, reasons=reasons, counts=counts, tolerance=TOLERANCE,
                   lenientPhotos=lenient[:30])
     if state == "passed":
         report["fingerprint"] = _fingerprint(root, runtime)

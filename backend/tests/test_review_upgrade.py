@@ -94,6 +94,7 @@ def test_camera_preview_is_one_label_import_and_one_defect_reference(server):  #
     assert ref["inputVerified"] and api.get(ref["imageUrl"]).status_code == 200
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_reads_the_camera_primary_once(server, monkeypatch):  # noqa: F811
     from fastapi import Request, UploadFile
     from backend.api.v2 import line_inference, store
@@ -118,10 +119,15 @@ def test_line_reads_the_camera_primary_once(server, monkeypatch):  # noqa: F811
         return dict(verdict="불합격", reasons=["NG"])
 
     monkeypatch.setattr(line_inference, "evaluate", evaluate)
-    for kind, reason in [(0x010002, "NG"), (0x020002, "multiple_frames")]:
+
+    def send(kind):
         file = UploadFile(io.BytesIO(camera_jpeg(kind)), filename="camera.jpg")
-        result = line_inference.infer(pid, "model", request, file, 5)
-        assert result["reasons"] == [reason]
+        return line_inference.infer(pid, "model", request, file, 5)
+
+    assert send(0x010002)["reasons"] == ["NG"]
+    with pytest.raises(ApiV2Error) as refused:  # nobody could find the part of this request, so it leaves no record
+        send(0x020002)
+    assert refused.value.code == "multiple_frames"
     assert calls == [(0, (64, 48))]
 
 
@@ -132,6 +138,7 @@ def test_c01_stored_camera_jpeg_is_not_an_input_issue(tmp_path):
     assert original_input.stored_issue(path) is None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_t02_passes_before_a_mid_run_tightening_are_still_listed(server, monkeypatch):  # noqa: F811
     """RA2-T02: test_inspection_carry.test_running_inspection_uses_new_target_on_next_photo fails on the branch at
     the fieldAssignment assertion. This variant drops that assertion and checks only the safety outcome: the
@@ -156,7 +163,8 @@ def test_t02_passes_before_a_mid_run_tightening_are_still_listed(server, monkeyp
         return dict(verdict="OK", boxes=[])
     monkeypatch.setattr(inspection.routes, "_predict", predict)
     run, _, rows = inspect("frozen", [("first.png", small_png(10)), ("second.png", small_png(200))])
-    assert rows["first.png"]["verdict"] == "OK"
-    assert rows["second.png"]["verdict"] == "REVIEW"
+    # The first pass was given; under the tighter target it may not leave and reads as a re-check.
+    assert (rows["first.png"]["verdict"], rows["first.png"]["recordedVerdict"]) == ("REVIEW", "OK")
+    assert rows["second.png"]["verdict"] == "REVIEW" and rows["second.png"].get("recordedVerdict") is None
     old_id = run.rsplit("/", 1)[1] + "-" + str(rows["first.png"]["id"])
     assert api.get(base).json()["passesBeforeTightening"] == [old_id]

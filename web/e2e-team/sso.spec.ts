@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import { manage, openNewUser } from './users';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 
@@ -89,7 +90,7 @@ test('사내 계정: 취소, 승인 대기, 관리자 승인 뒤 로그인. 관�
     await expect(page.getByText('서버 관리자가 되지 않습니다.', { exact: false })).toBeVisible();
     // 비어 있는 성공 응답을 승인으로 볼 수 없다. 신청은 그대로 남고 조회만 다시 한다.
     let intercepted = 0;
-    const update = page.locator('.team-user-update');
+    const update = row.locator('.team-user-update');
     const reload = update.getByRole('button', { name: '목록 새로 고침' });
     await page.route(
       '**/api/session/users/*',
@@ -105,7 +106,9 @@ test('사내 계정: 취소, 승인 대기, 관리자 승인 뒤 로그인. 관�
     await expect(update).not.toContainText('저장했습니다.');
     await expect(row.getByRole('button', { name: '승인', exact: true })).toBeDisabled();
     await reload.click();
-    await expect(update).toContainText('변경을 다시 요청하지 않았습니다.');
+    await expect(page.getByRole('status').filter({ hasText: person })).toContainText(
+      '변경을 다시 요청하지 않았습니다.',
+    );
     await expect(row).toContainText('승인 대기 (사내 계정 신청)');
     expect(intercepted).toBe(1);
 
@@ -126,6 +129,11 @@ test('사내 계정: 취소, 승인 대기, 관리자 승인 뒤 로그인. 관�
       password_login: false,
     });
     expect(Boolean(signedIn.body.administrator)).toBe(false);
+    const tab = await guest.context().newPage();
+    await tab.goto('/admin/users');
+    await expect(tab.getByRole('heading', { name: '오늘', level: 1 })).toBeVisible();
+    await expect(tab).toHaveURL('/');
+    await tab.close();
     // 비밀번호가 없는 계정: 비밀번호 바꾸기와 연결 해제가 메뉴에 없다. 연결된 사내 계정 이름은 보인다
     await guest.getByLabel(/계정 메뉴/).click();
     await expect(guest.getByText('사내 계정 연결됨')).toBeVisible();
@@ -163,6 +171,7 @@ test('사내 계정: 취소, 승인 대기, 관리자 승인 뒤 로그인. 관�
     // 관리자의 사용자 목록: 어느 사내 계정이 연결됐는지 보이고, 해제 전에 확인을 받는다
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.reload();
+    await manage(row);
     await expect(row).toContainText('연결: ' + person);
     await expect(row.locator('form')).toHaveCount(2);
     for (const form of await row.locator('form').all()) {
@@ -197,7 +206,9 @@ test('사내 계정: 취소, 승인 대기, 관리자 승인 뒤 로그인. 관�
     await expect(update.getByRole('alert')).toContainText('사내 계정 연결 여부를 확인하십시오.');
     await expect(update).not.toContainText('사내 계정 연결을 해제했습니다.');
     await reload.click();
-    await expect(update).toContainText('변경을 다시 요청하지 않았습니다.');
+    await expect(page.getByRole('status').filter({ hasText: person })).toContainText(
+      '변경을 다시 요청하지 않았습니다.',
+    );
     await expect(row).toContainText('연결: ' + person);
     expect(intercepted).toBe(2);
 
@@ -211,6 +222,7 @@ test('사내 계정: 취소, 승인 대기, 관리자 승인 뒤 로그인. 관�
     await expect(accountSummary).toContainText('로그인 방법 없음 1명');
     await expect(accountSummary).toContainText('확인 필요');
     await page.goto('/admin/users');
+    await manage(row);
     await expect(row).toContainText('임시 비밀번호 필요');
     await guest.reload();
     await expect(guest.locator('.account-password')).toContainText('로그인할 방법이 없습니다.');
@@ -272,6 +284,7 @@ test('사용이 허용된 계정의 사내 계정 신청을 승인할 때 사용
     await expect(summary).not.toContainText('사용 중지');
     await page.goto('/admin/users');
     const row = page.getByRole('row').filter({ hasText: person });
+    await manage(row);
     await expect(row).toContainText('사용 허용');
     await expect(row).toContainText('사내 계정 승인 대기');
     const identity = row.locator('.sso-identity');
@@ -316,6 +329,7 @@ test('비밀번호 계정에 사내 계정을 연결하고, 연결한 사내 계
   const origin = new URL(page.url()).origin;
   await login(page, 'admin', ADMIN());
   await expect(page.getByRole('heading', { level: 1, name: '사용자 관리' })).toBeVisible();
+  await openNewUser(page);
   await page.getByLabel('로그인 아이디').fill(member);
   await page.getByLabel('표시 이름', { exact: true }).fill('연결 시험');
   await page.getByLabel('비밀번호', { exact: true }).fill(temporary);
@@ -518,6 +532,7 @@ test('새 비밀번호 정하기에서 로그아웃을 확인하지 못하면 �
   const origin = new URL(page.url()).origin;
   await login(page, 'admin', ADMIN());
   await expect(page.getByRole('heading', { name: '사용자 관리', level: 1 })).toBeVisible();
+  await openNewUser(page);
   await page.locator('#new-user').fill(member);
   await page.locator('#new-password').fill(temporary);
   await page.getByRole('button', { name: '사용자 추가' }).click();
