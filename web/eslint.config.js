@@ -4,11 +4,13 @@ import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
 import prettier from 'eslint-config-prettier';
+import siteTime from './eslint.site-time.js';
 
 export default tseslint.config(
   { ignores: ['dist', 'node_modules', 'test-results', 'playwright-report'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  siteTime,
   {
     files: ['**/*.{ts,tsx}'],
     languageOptions: { globals: { ...globals.browser } },
@@ -47,10 +49,13 @@ export default tseslint.config(
       'e2e/**/*.ts',
       'e2e-http/**/*.ts',
       'e2e-assistant/**/*.ts',
+      'e2e-windows/**/*.{ts,mjs}',
+      'e2e-tour/**/*.mjs',
       'scripts/**/*.ts',
       'playwright.config.ts',
       'playwright.http.config.ts',
       'playwright.assistant.config.ts',
+      'playwright.windows.config.ts',
       'vite.config.ts',
       'eslint.config.js',
     ],
