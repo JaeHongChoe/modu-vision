@@ -44,7 +44,7 @@ from . import carried, copy_verdict, doubted_values, inspection_counts, inspecti
 from .original_input import INPUT_GUIDANCE, require_original
 from .watch_intake import FileChanged, signature
 from . import anomaly, calibration, designation, field_evidence, label_names, missed_evidence, model_kind, model_version, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry, unstarted
-from . import copy_records, evaluation_jobs, inspection_writes, watch_journal, watch_progress
+from . import copy_records, evaluation_jobs, inspection_writes, watch_journal, watch_progress, watch_timing
 from .inspection_writes import InspectionStopped
 from .errors import ApiV2Error, NotKnownYet, not_found
 from .inspection_contract import (
@@ -472,7 +472,7 @@ def load_watch_model(request, project, recipe):
 
 def pending_rows(request, project, root, recipe, db, load_model, writes):
     if not recipe.get("watch"):
-        for row in db.execute("select id,name,null as receivedAt,null as driftSeen from photos where result is null order by id").fetchall():
+        for row in db.execute("select id,name,null as receivedAt,null as driftSeen,null as digest from photos where result is null order by id").fetchall():
             if request.app.state.inspection_shutdown.is_set():
                 break
             yield row
@@ -499,7 +499,7 @@ def _watched_rows(request, project, root, recipe, db, load_model, writes, looks)
     """The photos of a watch, in portions, oldest first. The folder is looked into meanwhile (``watch_looks``)."""
     stopping, options = request.app.state.inspection_shutdown, recipe["watch"]
     loaded = behind = False
-    pending = ("select photos.id,photos.name,snapshots.receivedAt,snapshots.driftSeen from photos "
+    pending = ("select photos.id,photos.name,snapshots.receivedAt,snapshots.driftSeen,snapshots.digest from photos "
                "left join snapshots on snapshots.pid=photos.id where result is null order by photos.id")
     while True:
         if stopping.is_set() or ledger().get(root.name).state == "stopping":
@@ -948,8 +948,9 @@ def launch_later(request, project, root, writes):
 
     def again():
         try:
-            if writes.shutdown.wait(STOP_RETRY_SECONDS):
-                return
+            with watch_timing.measure(writes.watches.get(root), "retry"):
+                if writes.shutdown.wait(STOP_RETRY_SECONDS):
+                    return
         finally:
             with _guard:
                 _later.discard(root)
@@ -1014,7 +1015,7 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
         watch.admit_stopped(root, db, recipe["watch"], routes.MAX_FILE_BYTES,
                             lambda *args: decision_records.skipped_frame(db, root, recipe, *args),
                             without_copy=without_copy, journal=intake)
-        for row in db.execute("""select photos.id,receivedAt from photos left join snapshots on pid=photos.id
+        for row in db.execute("""select photos.id,name,receivedAt,digest from photos left join snapshots on pid=photos.id
                                  where result is null order by photos.id""").fetchall():
             try:
                 spec = photo_recipe(db, recipe, row["id"])
@@ -1023,8 +1024,10 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
                     result["receivedAt"] = row["receivedAt"]
                 data = details = None
                 try:
-                    data = (root / str(row["id"])).read_bytes()
+                    data = watch.secured_bytes(root, row["id"], row["digest"])
                     details = carry.evidence(data, spec, result, None)
+                except watch.CopyChanged:
+                    result.update(reason=watch.CHANGED, processingError=watch.CHANGED)
                 except (ValueError, OSError, Image.DecompressionBombError) as exc:
                     logging.warning("A photo waiting at the stop could not be opened: %s", type(exc).__name__)
                     result.update(reason="unreadable", processingError="unreadable")
@@ -1034,6 +1037,8 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
                     if details:
                         carry.write(db, row["id"], details)
                     db.execute("update photos set result=? where id=?", (json.dumps(result), row["id"]))
+                    if result.get("processingError") == watch.CHANGED:
+                        watch.give_up(db, row["id"], row["name"], row["receivedAt"])
                     carried.first_record(project, db, root, spec, row["id"], data)
                     db.commit()
             except Exception as exc:
@@ -1201,10 +1206,12 @@ def _watch_failure(root, exc):
 
 
 @contextmanager
-def _commit_state(project, jid, stopping):
+def _commit_state(project, jid, stopping, times=None):
     """Keep the prediction while a catalogue upgrade finishes. Wait without holding either write lock."""
     while not stopping.is_set():
-        with store.project_lock(project):
+        with ExitStack() as stack:
+            with watch_timing.measure(times, "projectWait"):
+                stack.enter_context(store.project_lock(project))
             try:
                 state = store.without_photos(*store.metadata(project))
             except sqlite3.OperationalError as exc:
@@ -1214,15 +1221,25 @@ def _commit_state(project, jid, stopping):
             else:
                 yield state
                 return
-        stopping.wait(STOP_RETRY_SECONDS)
+        with watch_timing.measure(times, "retry"):
+            stopping.wait(STOP_RETRY_SECONDS)
     raise InspectionStopped()
+
+
+@contextmanager
+def _verdict_write(times, db, root):
+    # BEGIN IMMEDIATE reserves the inspection and the attached ledger together.
+    with watch_timing.measure(times, "ledgerWait"):
+        decision_records.begin_run_write(db, root)
+    with watch_timing.measure(times, "writing"):
+        yield
 
 
 def work(request, project, root):
     jid = root.name
     writes = request.app.state.inspection_writes
     stopping = request.app.state.inspection_shutdown
-    owner = None
+    owner = times = None
     recipe = {}
     released = again = False
     try:
@@ -1251,6 +1268,8 @@ def work(request, project, root):
             if stored_values.marks(recipe):
                 raise ApiV2Error(409, stored_values.UNREADABLE, stored_values.MESSAGE)
             _unread.discard(root)
+            if recipe.get("watch"):
+                times = writes.watches.start(root)
             with writes.store(jid, db):
                 if unstarted.waits(project, jid):   # no photo is judged for nothing: first the file has to take something
                     unstarted.require_room(root)
@@ -1393,10 +1412,14 @@ def work(request, project, root):
             for row in drift_watch.repeated(pending_rows(request, project, root, recipe, db, load_model, writes), closed_since):
                 if stopping.is_set() or ledger().get(jid).state == "stopping":
                     break
+                if times:
+                    # The last id is an index lookup. Never scan or hold a cursor over prediction.
+                    later = db.execute("select max(id) from photos").fetchone()[0]
+                    times.begin("photos", behind=later > row["id"])
                 data, candidate = None, False
                 model_root = Path(project["models_dir"]) / recipe["modelId"]
                 try:
-                    data = (root / str(row["id"])).read_bytes()
+                    data = watch.secured_bytes(root, row["id"], row["digest"])
                     if stamp is None or carry.runtime_stamp(model_root) != stamp:
                         # The model files changed since the last photo. Read them again:
                         # the same model goes on, another one judges nothing (model_binding).
@@ -1417,7 +1440,7 @@ def work(request, project, root):
                         if not reuse:
                             model_files.bind(runtime, files)
                     used = True
-                    with writes.predicting(jid), model_files.using(files):
+                    with writes.predicting(jid), model_files.using(files), watch_timing.measure(times, "model"):
                         result = routes._predict(
                             request,
                             project,
@@ -1484,9 +1507,8 @@ def work(request, project, root):
                     prior = by_name
                 # Order decision commits against an operating-model change, and against the drift watch.
                 # Admission and shutdown share a lock. A refused photo stays pending for the next start.
-                with (_commit_state(project, jid, stopping) as current_state, drift_gate.commit(store.v2_dir(project)) as gate,
-                      writes.store(jid, db)):
-                    decision_records.begin_run_write(db, root)
+                with (_commit_state(project, jid, stopping, times) as current_state, drift_gate.commit(store.v2_dir(project)) as gate,
+                      writes.store(jid, db), _verdict_write(times, db, root)):
                     if recipe.get("watch"):
                         carried.require_compared(project)
                     override = recipe["policyState"].get("autoOkOverride")
@@ -1629,6 +1651,8 @@ def work(request, project, root):
                         "update photos set result=? where id=?",
                         (json.dumps(result), row["id"]),
                     )
+                    if result.get("processingError") == watch.CHANGED:
+                        watch.give_up(db, row["id"], row["name"], received_at)
                     drift_watch.note(db, root.parent.parent, f"{root.name}-{row['id']}", stream=stream,
                                      aside=drift_held and not drift_watch.held(current_state, recipe["modelId"]))
                     carried.first_record(project, db, root, recipe, row["id"], data)
@@ -1639,6 +1663,8 @@ def work(request, project, root):
                         closed_since.append(row)
                         continue
                     db.commit()
+                if times:
+                    times.end("photos")
                 unstarted.stored(project, jid)
                 if data:
                     from . import evaluation_newness
@@ -1719,6 +1745,7 @@ def work(request, project, root):
             with _guard:
                 _workers.discard(root)
         if not again:
+            writes.watches.finish(root)
             unstarted.waited(project, jid)
         if again and not stopping.is_set():
             launch_later(request, project, root, writes)
@@ -2644,7 +2671,7 @@ def _held_together(db, run, recipe, passes, passed, pending_copies):
                                where p.decision is not null and s.processed=1 and s.pending=0 and s.bucket=json_quote('OK')""").fetchone()[0]
         if own == passed - people:
             return held, named
-    return 0, passes.of(run)
+    return 0, passes.inside(run, db, recipe)
 
 
 def status(root, *, project=None, model_entries=None, model_names=None, check_state=None, tell_waiting=True, reader=None, held_passes=None, detail=False):
@@ -2885,10 +2912,12 @@ def list_inspections(project_id: str, request: Request,
         with one_press.admission(number):
             receipt = _received(request, project, number)
             return {"items": [receipt] if receipt else []}
+    from . import held_now
     recover_staging(project)
     state, _ = store.metadata(project)
     for _ in range(3):
-        page = _inspection_page(project, request, state, archive, modelId, limit, offset)
+        page = held_now.at_one_moment(project, state, lambda moment, state=state: _inspection_page(
+            project, request, state, archive, modelId, limit, offset, moment))
         latest, _ = store.metadata(project)
         if review_counts.check_settings(latest) == review_counts.check_settings(state):
             return page
@@ -2897,11 +2926,10 @@ def list_inspections(project_id: str, request: Request,
 
 
 @listed_jobs()
-def _inspection_page(project, request, state, archive, modelId, limit, offset):
-    from . import held_now
+def _inspection_page(project, request, state, archive, modelId, limit, offset, moment):
     archives = state.get("archivedInspections", {})
     zone = display_names.display_zone(request)
-    items, held, unreadable = [], None, []
+    items, unreadable = [], []
     remaining = offset
     with ledger()._connect() as jobs:
         for jid, initial in jobs.execute(
@@ -2950,8 +2978,7 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
                 continue
             try:
                 if category == "deleted":
-                    held = held_now.read(project, state, sums=True) if held is None else held
-                    summary = release_answers.record(held.deleted_run(jid, info))
+                    summary = release_answers.record(moment.held.deleted_run(jid, info))
                     if not getattr(request.state, "tell_waiting", True) and summary.get("mode") != "sorting":
                         summary = {key: value for key, value in summary.items()
                                    if key not in ("secondChecks", "unconfirmedPassCount")}
@@ -2961,8 +2988,7 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
                     if not re.fullmatch("[a-f0-9]{32}", jid):
                         raise not_found("검사 작업")
                     launch(request, project, root)
-                    held = held_now.read(project, state, sums=True) if held is None else held
-                    summary = status(root, project=project, check_state=state, reader=actor(request), held_passes=held,
+                    summary = status(root, project=project, check_state=state, reader=actor(request), held_passes=moment.held,
                                      tell_waiting=getattr(request.state, "tell_waiting", True))
                     unstarted.summary_read(project, jid)
             except ApiV2Error:
@@ -2995,7 +3021,12 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
 @folder_facts.with_own_output
 def inspection_status(project_id: str, jid: str, request: Request):
     project = routes._project(request)
-    summary, state = _status_at_one_moment(request, project, context(request, jid))
+    root = context(request, jid)
+    summary, state = _status_at_one_moment(request, project, root)
+    actor = getattr(request.state, "team_actor", None)
+    if summary.get("watch") and (actor is None or actor["administrator"]):
+        if times := request.app.state.inspection_writes.watches.get(root):
+            summary["watchTimings"] = times.snapshot()
     summary["secondCheckVersion"] = review_claims.inspection_check_version(
         state, jid, getattr(request.state, "blind_reader", None))
     if displaced := carried.displaced_rejects(project, jid):
@@ -3557,7 +3588,7 @@ def inspection_results(
                 hidden = review_claims.unconfirmed_passes(db, check_state, jid) | {
                     pid for pid, in db.execute("""select id from status_items where processed=1 and pending=0 and bucket=json_quote('OK')
                         and id in (select value from json_each(?))""",
-                                               (json.dumps(list(held_now.read(project, check_state).of(jid))),))}
+                                               (json.dumps(list(held_now.read(project, check_state).inside(jid, db, spec))),))}
                 intervals = list(_bad_intervals(db, spec))
                 if hidden or intervals:
                     clause = "id IN (SELECT value FROM json_each(?))"
@@ -3939,6 +3970,7 @@ def refuse_hasty_pass(visible_ms, passing):
 
 _review_guard = threading.Lock()
 _waiting_reviews = {}
+REVIEW_WAIT_SECONDS = 30   # the inspection connection limit includes the wait to take a turn
 
 
 def _commit_review(project, root, reviewer, apply):
@@ -3954,10 +3986,28 @@ def _commit_review(project, root, reviewer, apply):
     # Whoever gets the lock first writes for the others. Each write keeps its own caller's context, with the
     # check of the approval it was given for (decision_records.check_before_save).
     own = contextvars.copy_context()
+    until = time.monotonic() + REVIEW_WAIT_SECONDS
+    entry = (result, lambda db: own.run(apply, db))
     with _review_guard:
-        _waiting_reviews.setdefault(key, []).append((result, lambda db: own.run(apply, db)))
+        _waiting_reviews.setdefault(key, []).append(entry)
     # The same lock also keeps the revision stable during a second person's check.
-    with lock:
+    # A peer may already have committed our write. Don't queue its answer behind
+    # a new writer (which may have a whole inspection to store).
+    while not lock.acquire(timeout=.02):
+        if result.done():
+            return result.result()
+        if time.monotonic() >= until:
+            with _review_guard:
+                queue = _waiting_reviews.get(key)
+                if queue and entry in queue:
+                    queue.remove(entry)
+                    if not queue:
+                        del _waiting_reviews[key]
+                    raise ApiV2Error(503, "decision_store_busy",
+                                     "판정 기록이 사용 중이라 저장하지 못했습니다. 잠시 뒤 다시 시도하십시오.")
+            # Another request took this entry. Only its commit can say whether it was stored.
+            return result.result()
+    try:
         if result.done():
             return result.result()
         with _review_guard:
@@ -3968,7 +4018,7 @@ def _commit_review(project, root, reviewer, apply):
             # Join the group before reading the schema. A separate SQLite reader
             # per photo can wait behind the previous sync and miss its turn.
             inspection_counts.ensure(root)
-            with connection(root) as db:
+            with connection(root, timeout=max(.001, until - time.monotonic())) as db:
                 decision_records.begin_run_write(db, root)
                 carried.require_compared(project)
                 for _, write in waiting:
@@ -3994,6 +4044,8 @@ def _commit_review(project, root, reviewer, apply):
             else:
                 pending.set_result(answer)
         return result.result()
+    finally:
+        lock.release()
 
 
 def return_unsupported(db, project, jid, pid, history, out, details, trial, revision, at):
@@ -4457,9 +4509,11 @@ def stored_photo(request, project_id, jid, pid):
 
 def _claim_ends(request, jid, pid, stored):
     """``stored``, the answer to a decision that is stored now. The claim taken for it ends with it."""
-    project = routes._project(request)
-    state = getattr(request.state, "inspection_check_state", None) or store.metadata(project)[0]
+    # The project was authorized before the write. A new comparison or numbering
+    # may have begun since then. Do not submit the durable answer for admission again.
+    project = request.state.scoped_project
     try:
+        state = getattr(request.state, "inspection_check_state", None) or store.metadata(project)[0]
         review_claims.end_claim(project, state, jid, pid, actor(request))
     except (ApiV2Error, sqlite3.Error, OSError):
         # The decision is stored and its answer has to say so. The claim ends by itself later.

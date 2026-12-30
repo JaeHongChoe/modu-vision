@@ -279,12 +279,14 @@ const asDraft = (v: Partial<ReadingDraft>): ReadingDraft => ({
 
 /**
  * 이 창이 보내지 않은 내용 (sessionStorage). base는 이 내용이 시작한 서버 초안의 판이고, 서버에 초안이 없었으면 null이다.
- * old는 이전 버전의 사본에서 시작했을 때 그 사본의 글자 그대로다. 서버에 저장하면 그 사본을 지운다.
+ * by는 이 내용을 남긴 창이다. 창을 복제하면 sessionStorage도 복사되므로 다른 창이 남긴 것을 가려낸다.
+ * rejected는 서버가 이 내용을 받지 않은 까닭이다. 다시 바꾸거나 다시 저장을 누를 때까지 보내지 않는다.
  */
 export interface UnsentDraft {
   draft: ReadingDraft;
   base: string | null;
-  old?: string;
+  by?: string;
+  rejected?: string;
 }
 
 const unsentKey = (projectId: string, owner?: string) =>
@@ -320,7 +322,10 @@ export function unsentProjects(
   }
 }
 
-/** 이 창의 저장소에 남겼으면 true. null이면 지운다. */
+/**
+ * 이 창의 저장소에 남겼으면 true. null이면 지운다.
+ * 남기지 못하면 앞서 남긴 것도 지운다. 두면 사람이 되돌린 옛 변경이 다시 불러온 뒤에 나간다.
+ */
 export function writeUnsent(
   projectId: string,
   value: UnsentDraft | null,
@@ -332,6 +337,7 @@ export function writeUnsent(
     else storage?.removeItem(unsentKey(projectId, owner));
     return storage !== null;
   } catch {
+    if (value) writeUnsent(projectId, null, storage, owner);
     return false;
   }
 }
@@ -342,6 +348,8 @@ export interface OldCopy {
   draft: ReadingDraft;
   /** 서버가 받은 내용이라고 적혀 있다. 보내지 않은 것이 없다 */
   confirmed: boolean;
+  /** 다른 창이 남긴, 보내지 못한 초안들 */
+  others: ReadingDraft[];
 }
 
 const oldKey = (projectId: string, owner?: string) => named('mv-reading-draft', projectId, owner);
@@ -355,11 +363,18 @@ export function readOldCopy(
   try {
     const raw = storage?.getItem(oldKey(projectId, owner));
     if (!raw) return null;
-    const v = JSON.parse(raw) as Partial<ReadingDraft> & { unsent?: unknown; base?: unknown };
+    const v = JSON.parse(raw) as Partial<ReadingDraft> & {
+      unsent?: unknown;
+      base?: unknown;
+      others?: ({ draft?: Partial<ReadingDraft> } | null)[];
+    };
     const confirmed = !v.unsent && typeof v.base === 'string';
+    const others = (Array.isArray(v.others) ? v.others : []).flatMap((o) =>
+      o?.draft ? [asDraft(o.draft)] : [],
+    );
     for (const key of ['unsent', 'base', 'others'] as const)
       delete (v as Record<string, unknown>)[key];
-    return { raw, draft: asDraft(v), confirmed };
+    return { raw, draft: asDraft(v), confirmed, others };
   } catch {
     return null;
   }

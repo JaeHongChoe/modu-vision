@@ -49,7 +49,6 @@ def told(case):
 
 # ------------------------------------------------------------------ A. one notice at a time
 
-@pytest.mark.xfail(strict=True, raises=Finding, reason="W2: a photo named while no thread could start stays marked, and its re-check waits without an end")
 def test_a_mark_without_work_does_not_keep_the_recheck(reviewers, monkeypatch):  # noqa: F811
     """The thread that compares could not start when a page named the photo. A later start, for another project, succeeds."""
     case = Unread(reviewers, monkeypatch).made("newest", "off")
@@ -88,10 +87,12 @@ def test_a_mark_without_work_does_not_keep_the_recheck(reviewers, monkeypatch): 
         raise Finding(waited)
 
 
-@pytest.mark.xfail(strict=True, raises=Finding, reason="W1: the deletion of an inspection makes a held pass one again, and the receiver is told")
+@pytest.mark.parametrize("release", ["shipped", "opened_release"])
 @pytest.mark.parametrize("compared", ["not yet", "not yet, notice not deferred", "failed"])
-def test_an_inspection_deleted_before_its_comparison_tells_no_pass(reviewers, monkeypatch, compared):  # noqa: F811
+def test_an_inspection_deleted_before_its_comparison_tells_no_pass(reviewers, monkeypatch, compared, release, request):  # noqa: F811
     """``not deferred``: the notice leaves as it did before the repair of R661. ``failed``: the re-check was told before."""
+    if release == "opened_release":
+        request.getfixturevalue(release)
     case = Unread(reviewers, monkeypatch).made("newest", "off")
     case.api.post(case.run + "/archive").raise_for_status()
     if compared == "failed":
@@ -118,6 +119,12 @@ def test_an_inspection_deleted_before_its_comparison_tells_no_pass(reviewers, mo
     said = [(n["verdict"], n["noticeRevision"]) for n in told(case)]
     if PASS in [verdict for verdict, _ in said]:
         raise Finding(compared, said)
+    assert [(n["verdict"], n["reasons"]) for n in told(case)] == [(REVIEW, ["changed_evidence", UNMATCHED])]
+    assert not case.receiver.queued()
+    assert exits.day_count(case) == REVIEW
+    rows = case.api.get(case.base + "/decisions").raise_for_status().json()["items"]
+    assert [row["verdict"] for row in rows if row["decisionId"] == case.id] == [REVIEW]
+    assert not case.api.get(case.base + "/review").raise_for_status().json()["items"]
 
 
 def test_a_file_in_use_does_not_keep_the_recheck(reviewers, monkeypatch):  # noqa: F811
@@ -170,9 +177,12 @@ def test_after_a_failed_comparison_the_next_word_has_a_higher_number(reviewers, 
 
 def test_a_stop_of_the_server_while_the_notice_waits_loses_nothing(reviewers, monkeypatch):  # noqa: F811
     case = Unread(reviewers, monkeypatch).made("newest", "off")
-    with monkeypatch.context() as patch:
+    assert carried.idle(30)
+    with carried._work, monkeypatch.context() as patch:
         def named(key, run, pids):   # the server stops before the background gets to it
             carried._named.setdefault(key, {}).setdefault(run, set()).update(pids)
+        # A real pending comparison has a task as well as a name. A bare name is the separate W2 case.
+        patch.setattr(carried, "_tasks", carried.deque([(case.project, False)]))
         patch.setattr(carried, "_name", named)
         patch.setattr(carried, "_worker", threading.current_thread())
         exits.notice(case)

@@ -1,5 +1,5 @@
 import { assistantLocal as L } from '../messages.assistantLocal';
-import { assistant as M } from '../messages';
+import { assistant as M, training } from '../messages';
 import { classReview } from '../messages.routing';
 import { comparisonIds } from '../domain/modelNames';
 import { classificationCounts } from '../domain/comparePhotos';
@@ -94,7 +94,13 @@ export function comparisonSummary(
         detail.push(data ? missLines(m, cohort(result.split), [])[0]! : classReview.count(null));
       if (wrong !== null && wrong <= total)
         detail.push(`${classification ? '전체 ' : ''}오분류 ${formatCount(wrong)}장`);
-      if (review !== null && review <= total) detail.push(`재검 ${formatCount(review)}장`);
+      const [unsure, held] = [count(m.modelReview), count(m.heldPasses)];
+      if (review !== null && review <= total)
+        detail.push(
+          held && unsure !== null
+            ? `${training.colPersonReview} ${formatCount(review)}장(${training.reviewParts(unsure, held)})`
+            : `재검 ${formatCount(review)}장`,
+        );
     }
     lines.push(detail.join(' · '));
   });

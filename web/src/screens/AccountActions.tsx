@@ -7,7 +7,7 @@ import { sso as S } from '../messages.notify';
 import { StorageLink } from './StorageReadNotice';
 import { ConfirmDialog } from '../components/Dialogs';
 import { readingDraftSync as RS } from '../messages.editorFrame';
-import { releaseDrafts, sendBeforeSignOut } from './reading/windowDraft';
+import { lockForSignOut, releaseAfterSignOut, sendBeforeSignOut } from './reading/windowDraft';
 import { leave, openToday, tellOtherTabs } from './signInKeeping';
 
 type Action = 'logout' | 'everywhere' | 'unlink';
@@ -33,8 +33,11 @@ export function useAccountAction(report: (problem: AccountFailure | null) => voi
     if (pending) return;
     setPending(action);
     report(null);
+    // 누른 때부터 답이 올 때까지 초안을 고치지 못한다. 거절되면 다시 연다
+    if (action !== 'unlink') lockForSignOut(true);
     const left = action === 'unlink' || sure ? null : await sendBeforeSignOut();
     if (left) {
+      lockForSignOut(false);
       setPending(null);
       setAsked({ action, ...left });
       return;
@@ -52,7 +55,7 @@ export function useAccountAction(report: (problem: AccountFailure | null) => voi
       if (confirmed === true) {
         if (action === 'unlink') window.location.reload();
         else {
-          releaseDrafts();
+          releaseAfterSignOut();
           leave();
           tellOtherTabs();
           openToday();
@@ -63,6 +66,7 @@ export function useAccountAction(report: (problem: AccountFailure | null) => voi
     } catch (error) {
       report(failure(action, error));
     }
+    if (action !== 'unlink') lockForSignOut(false);
     setPending(null);
   };
   const question: ReactNode = asked && (

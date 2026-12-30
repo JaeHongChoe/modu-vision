@@ -71,4 +71,10 @@ else
 fi
 export MV_RUNNING_REVISION="$(git rev-parse --verify HEAD 2>/dev/null || true)"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$data/cache}"
+# Without a limit glibc keeps freed memory for each thread: about 1.9 GB after 30 minutes instead of 1.2, at the same speed
+# within what two equal runs differ (docs/rebuild/record-size-2026-12-30.md). Every way to start the server ends here. The
+# mark tells the server that nobody chose the value: it keeps it for itself and starts its jobs without it.
+if [[ -z ${MALLOC_ARENA_MAX:-} ]]; then
+    export MALLOC_ARENA_MAX=2 MODU_MALLOC_ARENA_DEFAULT=1
+fi
 exec "$VISION_AI_PYTHON" -m backend.team_server serve --data "$data" --device "${MV_DEVICE:-cpu}" "$@"

@@ -7,6 +7,7 @@ import sys
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import store
+from backend.api.v2.training_options import split_digest
 from backend.tests.model_fixture import write_model
 from .evaluation_fixture import MODEL, PEER, record_files, save_scores
 from .model_use_fixture import seed
@@ -46,5 +47,27 @@ def pair(directory, changed=False):
     return dict(pid=pid, active=PEER, latest=MODEL, photo=row["photoId"])
 
 
+def work(directory):
+    """R739, eleven test photos each and no mistake: the first model passes 3, is unsure of 3 and rejects 5, the second
+    passes 6, is unsure of 2 and rejects 3."""
+    made = pair(directory)
+    folder, = Path(directory).glob(f"*-{made['pid']}")
+    project = _load_project_unfenced(folder)
+    with store.transaction(project) as state:
+        for model, passes, rejects in ((PEER, 3, 5), (MODEL, 6, 3)):
+            saved = state["jobs"][model]["evaluation"]
+            rows = saved["predictionRows"]
+            good = [row for row in rows if row["truth"] == "OK"]
+            bad = [row for row in rows if row["truth"] == "NG"]
+            for group, sure in ((good, passes), (bad, rejects)):
+                for place, answer in enumerate(group):
+                    answer.update(prediction=answer["truth"], confidence=.99 if place < sure else .5)
+            saved.update(mistakes=[], correct=11, confusion=dict(labels=["OK", "NG"], cells=[[6, 0], [0, 5]]))
+            state["jobs"][model]["splitDigest"] = split_digest(state)
+    record_files(project, PEER)
+    record_files(project, MODEL)
+    return dict(pid=made["pid"], more=PEER, less=MODEL)
+
+
 if __name__ == "__main__":
-    print(json.dumps(pair(sys.argv[1], "--changed" in sys.argv)))
+    print(json.dumps(work(sys.argv[1]) if "--work" in sys.argv else pair(sys.argv[1], "--changed" in sys.argv)))

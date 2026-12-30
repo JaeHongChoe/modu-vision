@@ -281,6 +281,17 @@ export const evidence = {
     deletedOverdue:
       '확인 기한을 넘긴 표본이 있어 자동 합격을 보류합니다. 삭제한 검사의 확인 기록도 점검하십시오.',
     earlierSecond: '앞선 검사의 두 사람 확인을 마치면 이후에 확정한 불량을 집계에 반영합니다.',
+    /** 사람을 기다리는 사진 한 장에서 차례대로 세는 수가 멈췄다. 까닭과 기다리는 수(그 사진의 부품 포함)는 서버가 준 때만 말한다. */
+    stopped: (returnedFor: string | undefined, held: number | undefined) =>
+      `${
+        returnedFor === 'legacy_history'
+          ? '이전 버전의 기록으로는 되돌린 판정을 알 수 없는 사진'
+          : '사람의 확인을 기다리는 앞선 사진'
+      }에서 현장 확인의 집계가 멈췄으며, 이 사진을 판정하면 집계를 기다리는 불량${
+        held ? ` 부품 ${ko(held)}개를` : '을'
+      } 차례대로 집계합니다.`,
+    openWaiting: '앞선 검사 확인',
+    openWaitingLine: '라인 결정 기록 보기',
     openChecks: '운영 현황에서 확인할 사진 보기',
     order:
       '현장 확인은 들어온 순서로 셉니다. 앞선 사진이 아직 확인되지 않았으면 뒤에서 막은 불량은 그 사진을 확인한 뒤에 더합니다.',

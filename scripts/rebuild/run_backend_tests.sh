@@ -23,7 +23,9 @@ done
 export LC_ALL=C.UTF-8 CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 unset MODU_TEST_DATA_DIR
 out=$(mktemp -d "${TMPDIR:?}/full-suite.XXXXXXXX")
-files=(backend/tests/test_*.py)
+shopt -s nullglob   # no file of the second form is no error
+files=(backend/tests/test_*.py backend/tests/*_test.py)
+shopt -u nullglob
 pids=()
 cleanup() {
   local rc=$? pid

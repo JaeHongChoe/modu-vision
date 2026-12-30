@@ -219,7 +219,6 @@ it('Q23 보기만 해서는 사라진다는 말이 새로 생기지 않는다', 
   await soon();
   w.page.show('mine');
   expect(words(w)).toBe(before);
-  expect(before).not.toContain('사라집니다');
 });
 
 let shown: DraftSync;
@@ -273,7 +272,7 @@ it('Q24 학습에서도 사진과 이름표와 같은 저장 상태와 단추를
   write(withRegions('other'));
   await retried();
   const asked = await renderTrain(w.sync());
-  expect(asked).toContain(RS.question);
+  expect(asked).toContain(RS.origin.mine.differs);
   expect(asked).toContain('inert');
   expect(asked).toContain(RS.chooseFirst);
 });

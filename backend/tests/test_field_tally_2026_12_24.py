@@ -399,7 +399,7 @@ def test_a_record_that_is_no_json_stops_neither_the_opening_of_a_ledger_nor_a_co
 NOT_JUDGED = frozenset((
     "processing_failed", "unreadable", "too_large", "engine_error", "model_evidence_unavailable", "training_history_unavailable",
     "replaced_before_inspection", "removed_before_inspection", "stopped_before_inspection", "stopped_without_copy",
-    "kept_photo_unused", "no_photo", "photo_incomplete", "unsupported_format", "unsupported_depth", "multiple_frames",
+    "kept_photo_unused", "secured_copy_changed", "no_photo", "photo_incomplete", "unsupported_format", "unsupported_depth", "multiple_frames",
     "derived_image", "synthetic", "invalid_request_key", "inference_busy", "commissioning_closed", "duplicate_content",
     "model_not_ready", "stored_unreadable", "line_not_offered"))
 # A judged photo can carry it, or the state of its record says it. The count is that of the assignment and of the person's

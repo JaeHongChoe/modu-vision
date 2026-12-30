@@ -463,7 +463,8 @@ export function ReadingTrain({ project }: { project: Project }) {
 
       <div className="footbar">
         <span className="why" role="status">
-          {(locked && RS.chooseFirst) ||
+          {(state === 'question' && RS.chooseFirst) ||
+            (locked && RS.signingOut) ||
             engineProblem ||
             sourceProblem ||
             (problems.length > 0

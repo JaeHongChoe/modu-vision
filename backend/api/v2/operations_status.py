@@ -580,8 +580,8 @@ def _watch_source(project, root, active, default, now, settings=None):
     intake = watch_journal.snapshot(root)
     with inspection.connection(root) as db:  # read after the ledger state, as before
         db.execute("begin")
+        spec = stored_values.run_spec(db)   # first read retries between commits, then the snapshot is pinned
         number = watch.stop_number(db)
-        spec = stored_values.run_spec(db)
         options = spec.get("watch")
         error = inspection.watch_error(db)
         paused = db.execute("select paused from watch_state").fetchone()[0]

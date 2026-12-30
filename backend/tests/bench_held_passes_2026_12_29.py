@@ -2,6 +2,8 @@
 reject of the same picture elsewhere, with a hold of the change watch, with a reject nobody can link to its photo and with
 a release that opens no automatic pass.
 
+``MV_BENCH_RELEASE=1``: only nothing in the way, and this release with the index whole, being filled and not begun.
+
     MV_BENCH_PASSES=1000000 python -m pytest -s -p no:cacheprovider backend/tests/bench_held_passes_2026_12_29.py
 
 One inspected photo is judged by the real routes. Its record stands for all the others: ``PER_RUN`` in each inspection, every one
@@ -113,21 +115,24 @@ def test_measure(reviewers, monkeypatch, opened_release):  # noqa: F811
              ("search 합격", case.base + "/decision-search", dict(verdict="합격")),
              ("trends, 30 days", case.base + "/operation-trends", dict(days=30)), ("change watch, 30 days", case.base + "/drift", dict(days=30)))
 
-    def times(state):
+    def times(state, before=None):
         for name, path, params in PAGES:
             if os.environ.get("MV_BENCH_ONLY") and not any(word in name for word in os.environ["MV_BENCH_ONLY"].split(",")):
                 continue
             def ask():
+                if before:
+                    before()
                 answer = case.api.get(path, params=params, headers={"accept-encoding": "identity"})  # noqa: B023
-                assert answer.status_code == 200, answer.text
+                assert answer.status_code == 200 or before and answer.json()["code"] == "records_preparing", answer.text
+                return answer.status_code
 
             taken = []
             for _ in range(4):
                 began = clock()
-                ask()
+                code = ask()
                 taken.append(clock() - began)
             print(f"RESULT {state:20} {name:24} first {taken[0]:.3f} median {median(taken[1:]):.3f} max {max(taken):.3f}"
-                  f" load {os.getloadavg()[0]:.1f}{' ABOVE' if max(taken) > 2 else ''}", flush=True)
+                  f" load {os.getloadavg()[0]:.1f}{' ABOVE' if max(taken) > 2 else ''}{' refused' if code == 503 else ''}", flush=True)
             if max(taken) > 2 and os.environ.get("MV_BENCH_SAMPLE"):
                 sampled(ask)
         began = clock()
@@ -139,6 +144,21 @@ def test_measure(reviewers, monkeypatch, opened_release):  # noqa: F811
     with monkeypatch.context() as now_closed:
         now_closed.setattr(release_gate, "AUTOMATIC_PASS", False)
         times("this release")
+
+        def unfinished(*tables):
+            def begin():
+                with decision_records.connection(folder) as db:
+                    for table in tables:
+                        db.execute(f"update mes.{table} set last=0,done=0")
+            return begin
+        # An update is done and the filling is not (R682): the index of what waits, then the facts of the trends as well.
+        times("release, filling", unfinished("trend_lookup_fill"))
+        times("release, not counted", unfinished("trend_lookup_fill", "trend_ready"))
+        with decision_records.connection(folder) as db:
+            for table in ("trend_lookup_fill", "trend_ready"):
+                db.execute(f"update mes.{table} set done=1")
+    if os.environ.get("MV_BENCH_RELEASE"):
+        return
     rejected_elsewhere(case)
     times("one reject elsewhere")
     with store.transaction(case.project) as state:

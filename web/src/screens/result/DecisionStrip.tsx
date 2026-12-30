@@ -12,7 +12,7 @@ import { neverOpens } from '../../domain/nextStep';
 import { decisionVerdict, type DecisionVerdict } from '../../domain/resultDecision';
 import { canTrain } from '../../domain/resumeStep';
 import { resultBasis } from '../../domain/resultBasis';
-import { adviceOf, statementOf } from '../../domain/resultUse';
+import { adviceOf, judgedAgain, statementOf } from '../../domain/resultUse';
 import { missCounts as C } from '../../messages';
 import { labelChanged, labelRequired } from '../../messages.evalcharts';
 import { routingHold } from '../../messages.evidence';
@@ -99,12 +99,12 @@ export function DecisionStrip({
           ? routingHold(reason)
           : null;
   const checking = !own && (query.isFetching || query.isError);
-  const changed = checking || forecast?.regionMismatch || forecast?.regionHold;
   const measured = forecast?.regionEvaluation;
   const orientation = forecast?.evaluationOrientation;
-  const advice = own || changed || stopped || labelNotice ? null : adviceOf(project, forecast);
+  const advice = own || checking || stopped || labelNotice ? null : adviceOf(project, forecast);
   // 다른 파일로 한 평가이면 그 평가에서 읽은 위치와 학습 기록의 제한도 지금 모델의 것이 아니다.
   const use = (trialOnly || pretrained || boxLimit) && advice?.step !== 'evaluate' ? null : advice;
+  const changed = checking || ((forecast?.regionMismatch || forecast?.regionHold) && !use);
   if (use)
     verdict = decisionVerdict({
       modelUse: use,
@@ -162,7 +162,7 @@ export function DecisionStrip({
       ];
     } else if (orientation && !measured) {
       headline = `${record.reevaluateFirst(orientation)}.`;
-      lines = [record.reevaluateWhy(orientation)];
+      lines = [record.reevaluateWhy(orientation, !trains)];
     } else if (verdict === 'improve') {
       if (known) headline = D.missed(missed!.defects, missed!.missed!, missed!.unit);
       lines = [
@@ -213,7 +213,9 @@ export function DecisionStrip({
     }
   }
   const text = lines.filter(Boolean).join(' ');
-  const locations = use || !changed ? missed?.locations : null;
+  // 다시 평가한 모델의 판단 옆에는 처음 평가의 위치를 붙이지 않고, 처음 평가의 수는 그 이름으로 남긴다.
+  const again = judgedAgain(forecast);
+  const locations = !again && (use || !changed) ? missed?.locations : null;
   const cells = use?.cells;
   // 표의 제목은 서버가 센 묶음과 장수를 따른다. 시험이 깨끗해도 검증에서 놓치면 서버는 검증 사진의 표를 준다.
   if (use?.split && use.total != null)
@@ -302,9 +304,9 @@ export function DecisionStrip({
               total={measured.missed}
             />
           )}
-          {!checking && (changed || orientation) && missed?.missed !== undefined && (
+          {!checking && (changed || again || orientation) && missed?.missed !== undefined && (
             <span>
-              {orientation && !changed
+              {orientation && !changed && !again
                 ? record.earlierRecord
                 : region.status.originalScope(forecast)}{' '}
               · {D.missed(missed.defects, missed.missed, missed.unit)}

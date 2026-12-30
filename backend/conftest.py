@@ -52,6 +52,16 @@ _SESSION_STORE_ENV = {name: os.environ.get(name) for name in (
 )}
 
 
+@pytest.fixture(scope="session", autouse=True)
+def steady_disk():
+    """Keep the real capacity calculation and all its import aliases. Cases can override either layer."""
+    from backend.tests.steady_disk.sitecustomize import disk_usage
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(shutil, "disk_usage", disk_usage)
+        yield
+
+
 def pytest_runtest_logfinish():
     """Let the applications of a finished test be freed.
 

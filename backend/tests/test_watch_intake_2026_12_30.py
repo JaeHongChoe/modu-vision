@@ -491,3 +491,126 @@ def test_the_first_page_names_the_watch_whose_oldest_photo_waits_longest(tmp_pat
             until(lambda: behind() is None)
         finally:
             go.set()
+
+
+class Stop(BaseException):
+    """The service ends here."""
+
+
+@pytest.mark.parametrize("mode", ["settled", "rename", "marker"])
+def test_a_stop_at_any_step_leaves_no_photo_that_is_neither_judged_nor_counted(tmp_path, monkeypatch, mode):
+    """Every commit, every written file and every removed copy is a step. The service ends before it, and once after the
+    last one; the camera takes its photo away meanwhile."""
+    from pathlib import Path
+    data, left = picture(7), [None]
+    now = SimpleNamespace(at=10000.)
+    monkeypatch.setattr(watch, "time", SimpleNamespace(time=lambda: now.at))
+
+    def counted(original):
+        def step(*args, **kwargs):
+            if left[0] is not None:
+                if left[0] == 0:
+                    raise Stop
+                left[0] -= 1
+            return original(*args, **kwargs)
+        return step
+
+    # sqlite3 hands ``commit`` of a subclass to Python; the inspection file is opened with the same class here
+    monkeypatch.setattr(watch_journal.Journal, "commit", counted(sqlite3.Connection.commit), raising=False)
+    for name in ("write_bytes", "unlink"):
+        monkeypatch.setattr(Path, name, counted(getattr(Path, name)))
+    monkeypatch.setattr(os, "link", counted(os.link))
+
+    def run(root, folder):
+        db = sqlite3.connect(root / "run.sqlite", factory=watch_journal.Journal)
+        db.row_factory = sqlite3.Row
+        if not db.execute("select 1 from sqlite_master").fetchone():
+            db.execute("create table photos(id integer primary key,name text,result text)")
+            watch.initialize(db)
+            watch.ensure_seen(db)
+            watch._ensure_frames(db)
+            watch._ensure_publications(db)
+        journal = watch_journal.open_for(root, db)
+        watch.clean_spool(root, db, journal)
+        options = watch.Watch(folder="input", publication=mode, quietSeconds=5).model_dump()
+
+        def look(after):
+            now.at += after
+            fd = os.open(folder, os.O_DIRECTORY)
+            try:
+                watch.scan_folder(root, journal, ".", options, {".bmp"}, 10000, fd, None, 0, None, None, 0, None)
+            finally:
+                os.close(fd)
+            watch.admit_portion(root, db, journal, 10000, None, None, 8, None)
+        return db, journal, look
+
+    steps, ended = 0, False
+    while not ended:
+        root, folder = tmp_path / f"run{steps}", tmp_path / f"camera{steps}"
+        root.mkdir()
+        folder.mkdir()
+        left[0] = None
+        photo = folder / "part.bmp"
+        db, journal, look = run(root, folder)
+        photo.write_bytes(data)
+        if mode == "marker":
+            (folder / "part.bmp.ready").touch()
+        left[0] = steps
+        try:
+            look(0)
+            look(6)
+            ended = True
+        except Stop:
+            pass
+        left[0] = None
+        for connection in (journal, db):
+            connection.rollback()
+            connection.close()
+        with closing(sqlite3.connect(root / "intake.sqlite")) as other:
+            found = other.execute("select count(*) from arrivals").fetchone()[0]
+        photo.unlink()
+        db, journal, look = run(root, folder)
+        look(6)
+        look(6)
+        told = watch_progress.view(db, root, {}, watch_journal.snapshot(root), running=True, now=now.at)
+        judged = [row[0] for row in db.execute("select digest from snapshots where digest is not null")]
+        where = (mode, steps, told, judged)
+        assert (told["seen"], told["unsecured"], len(judged) + told["lost"]) == (found, 0, found), where
+        if judged:
+            assert judged == [hashlib.sha256(data).hexdigest()] and any(
+                path.read_bytes() == data for path in root.iterdir() if path.name.isdigit()), where
+        copied = any(p.read_bytes() == data for p in root.glob("**/*") if p.is_file())
+        assert judged or not found or not copied, where   # lost only where no whole copy is left
+        for connection in (journal, db):
+            connection.close()
+        steps += 1
+    assert steps > 6
+
+
+def test_a_changed_file_of_the_inspection_is_no_verdict_and_its_photo_is_judged_when_it_comes_again(live):
+    """Z7, with the counts of the pages and the record: the other bytes stand under no name."""
+    original, swapped = watch.admit_portion, []
+
+    def swap(root, *args, **kwargs):
+        taken = original(root, *args, **kwargs)
+        if taken and not swapped:
+            swapped.append(True)
+            (root / "1").write_bytes(picture(99))
+        return taken
+
+    live.monkeypatch.setattr(watch, "admit_portion", swap)
+    live.start()
+    first = live.publish("one.bmp", 1)
+    until(lambda: live.shown()[1]["lost"] == 1)
+    row = live.api.get(live.run + "/photos/1")
+    status, told = live.shown()
+    assert status["replacedPhotos"]["recent"][0]["cause"] == "changed" and told["unjudged"] == 0
+    assert row.status_code in (404, 405, 422) or row.json().get("reason") == watch.CHANGED
+    live.publish("again.bmp", 1)
+    until(lambda: live.judged)
+    idle(live)
+    assert live.judged == [first]
+    with decision_records.connection(store.v2_dir(live.project)) as db:
+        records = [json.loads(body) for body, in db.execute("select body from mes.decisions order by id")]
+    assert [(r["photoHash"], r["verdict"], r["reasons"]) for r in records][0] == (None, "재검", [watch.CHANGED])
+    assert records[1]["photoHash"] == first

@@ -881,7 +881,7 @@ def test_a_rename_at_the_first_look_is_copied_and_held_in_both_inspections(tmp_p
             assert photo.stat().st_ctime_ns == original
 
 
-def test_a_pause_drops_only_the_copy_not_yet_registered(tmp_path, monkeypatch):
+def test_a_pause_keeps_the_copy_whose_row_was_stored_before_it(tmp_path, monkeypatch):
     import sqlite3
     from contextlib import closing
     from backend.api.v2 import watch
@@ -909,8 +909,14 @@ def test_a_pause_drops_only_the_copy_not_yet_registered(tmp_path, monkeypatch):
         monkeypatch.setattr(watch, "secure", pause)
         with pytest.raises(watch.Paused):
             watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
-        assert [p.name for p in (tmp_path / watch.SPOOL).iterdir()] == [spool]
-        assert [r[0] for r in db.execute("select name from arrivals")] == ["first.jpg"]
+        copy, = {p.name for p in (tmp_path / watch.SPOOL).iterdir()} - {spool}
+        watch.clean_spool(tmp_path, db)
+        db.execute("update watch_state set paused=0")
+        db.commit()
+        monkeypatch.setattr(watch, "secure", secure)
+        (folder / "next.jpg").unlink()
+        watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
+        assert dict(db.execute("select name,spool from arrivals").fetchall()) == {"first.jpg": spool, "next.jpg": copy}
 
 
 @pytest.mark.parametrize("earlier", [None, 0, -50])

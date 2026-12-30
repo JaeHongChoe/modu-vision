@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from backend.api.v2 import designation, model_manifests, pass_holds, photo_pages, store, verdicts
+from backend.api.v2 import designation, drift_watch, model_manifests, pass_holds, photo_pages, store, verdicts
 from backend.assistant import own_page
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_api_v2_prelabel import prelabel_project, submit, wait as job_ends  # noqa: F401
@@ -30,6 +30,9 @@ ASK = "요청한 사진을 처리하십시오."
 @pytest.fixture
 def reviewers(session, monkeypatch):  # noqa: F811
     """Both handles refer to the same signed-in manager."""
+    # The fixture confirms the new key on first use. A newer look at the empty test window
+    # between drift_gate.number and finish would discard that confirmation on the first resend.
+    monkeypatch.setattr(drift_watch, "tick", lambda *args, **kwargs: None)
     app, api = session
     _, base, project = goodbad(app.state.core, api, "이름을 다시 쓴 사진")
     stand_in(monkeypatch, held_pass)

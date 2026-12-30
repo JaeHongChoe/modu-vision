@@ -89,6 +89,10 @@ export const missCounts = {
 const ofDefects = (n: number, defects: number | null) =>
   defects === null ? `${num(n)}장` : `불량 ${num(defects)}장 중 ${num(n)}장`;
 
+/** 표의 모델을 일부만 견준 결론은 문장마다 그 범위를 적는다. */
+const amongModels = (compared: number | null) =>
+  compared === null ? '' : `이 ${num(compared)}개 모델 중 `;
+
 /** 사진·파일 수의 천 단위 구분 (2,016장) */
 const kn = (n: number) => n.toLocaleString('ko-KR');
 
@@ -3100,6 +3104,8 @@ export const inspection = {
       '검사 전에 중지되었습니다. 보관한 사진이 없어 이 사진을 검사하지 못했습니다.',
     kept_photo_unused:
       '보관한 사진을 검사에 쓰지 못해 이 사진을 검사하지 못했습니다. 보관한 파일은 삭제하지 않았습니다.',
+    secured_copy_changed:
+      '사본을 확보한 뒤 파일 내용이 바뀌거나 파일이 없어져 이 사진을 검사하지 못했습니다.',
     model_files_changed: modelFilesNotice,
     model_files_unconfirmed:
       '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',
@@ -4123,15 +4129,32 @@ export const training = {
     '모든 모델이 양품을 모두 불량으로 보았습니다. 검사에 쓸 수 있는 모델이 없습니다.',
   conclusionOnly: (name: string) =>
     `‘${name}’만 양품을 구분합니다. 나머지 모델은 양품을 모두 불량으로 보았습니다.`,
-  conclusionLeast: (name: string, n: number, defects: number | null, sorting: boolean) =>
-    `${sorting ? '오분류는' : '놓친 불량은'} ‘${name}’에서 ${ofDefects(n, defects)}으로 가장 적습니다.`,
-  conclusionSame: (n: number, defects: number | null, sorting: boolean) =>
-    `${sorting ? '오분류는' : '놓친 불량은'} 모든 모델이 ${ofDefects(n, defects)}으로 같습니다.`,
-  conclusionShared: (n: number, defects: number | null, sorting: boolean) =>
-    `${sorting ? '오분류가' : '놓친 불량이'} ${ofDefects(n, defects)}으로 가장 적은 모델이 둘 이상입니다.`,
-  conclusionWork: (name: string, n: number, all: number[]) =>
-    `사람이 확인할 사진은 ‘${name}’에서 ${num(n)}장으로 가장 적습니다(${all.map((v) => `${num(v)}장`).join(', ')}).`,
-  conclusionSameWork: (n: number) => `사람이 확인할 사진은 모두 ${num(n)}장으로 같습니다.`,
+  /** 양품을 모두 불량으로 본 모델도 같은 표에 있다. 빼고 견준 결론은 뺀 모델과 견준 범위를 말한다. */
+  conclusionRange: (left: string[], compared: number) =>
+    `양품을 모두 불량으로 본 ${left.map((name) => `‘${name}’`).join(', ')} 모델을 제외하고 나머지 ${num(compared)}개를 비교했습니다.`,
+  /** compared: 일부만 견주었을 때 견준 모델 수. 표의 모델을 모두 견주었으면 null */
+  conclusionLeast: (
+    name: string,
+    n: number,
+    defects: number | null,
+    sorting: boolean,
+    compared: number | null,
+  ) =>
+    `${amongModels(compared)}${sorting ? '오분류는' : '놓친 불량은'} ‘${name}’에서 ${ofDefects(n, defects)}으로 가장 적습니다.`,
+  conclusionSame: (n: number, defects: number | null, sorting: boolean, compared: number | null) =>
+    `${sorting ? '오분류는' : '놓친 불량은'} ${compared === null ? '모든 모델이' : `이 ${num(compared)}개 모델이 모두`} ${ofDefects(n, defects)}으로 같습니다.`,
+  conclusionShared: (
+    n: number,
+    defects: number | null,
+    sorting: boolean,
+    compared: number | null,
+  ) =>
+    `${amongModels(compared)}${sorting ? '오분류가' : '놓친 불량이'} ${ofDefects(n, defects)}으로 가장 적은 모델이 둘 이상입니다.`,
+  /** whole: 이 수가 사람이 확인할 사진 전부인가. 아니면 보류한 합격 후보를 뺀 수다 */
+  conclusionWork: (name: string, n: number, all: number[], compared: number | null, whole = true) =>
+    `${amongModels(compared)}${whole ? '사람이 확인할' : '모델이 확신하지 못한'} 사진은 ‘${name}’에서 ${num(n)}장으로 가장 적습니다(${all.map((v) => `${num(v)}장`).join(', ')}).`,
+  conclusionSameWork: (n: number, compared: number | null, whole = true) =>
+    `${whole ? '사람이 확인할' : '모델이 확신하지 못한'} 사진은 ${compared === null ? '' : `이 ${num(compared)}개 모델이 `}모두 ${num(n)}장으로 같습니다.`,
   badgeVal: '검증 사진 기준',
   badgeTest: '시험 사진 기준',
   bannerVal: '검증 사진 기준 (모델을 고르는 데 쓰인 숫자)',

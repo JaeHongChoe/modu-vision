@@ -68,6 +68,9 @@ def seed(project_dir):
 
 
 if __name__ == "__main__":
+    from backend.tests.steady_disk.sitecustomize import install
+
+    install()
     if sys.argv[1] == "seed":
         print(json.dumps(seed(sys.argv[2])))
         sys.stdout.flush()
