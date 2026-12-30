@@ -43,6 +43,7 @@ def comparison(published, tmp_path, monkeypatch, capsys):
     paths = list(published)
     before = tmp_path / "before"
     before.mkdir()
+    (tmp_path / "base").write_text(PROJECT, encoding="utf-8")
     for name, value in dict(urls=["/api/v2" + path for path in paths], events=[], sorted={}).items():
         (before / name).write_text(json.dumps(value), encoding="utf-8")
     for i, path in enumerate(paths):
