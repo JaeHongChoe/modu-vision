@@ -1,3 +1,4 @@
+import type { Press } from './useOnePress';
 import type {
   DecisionPage,
   DecisionRecord,
@@ -5,6 +6,7 @@ import type {
   DeliveryAttempt,
   DeliveryQueued,
   KeySummary,
+  OperationDay,
   Operations,
   WebhookConfigured,
   WebhookState,
@@ -47,6 +49,8 @@ export interface InferenceKey {
 export type Decision = DecisionRecord;
 
 export interface DecisionQuery {
+  /** 기록과 CSV에 표시할 설치 현장 시간대 */
+  timeZone?: string;
   /** UTC ISO. 시작 포함 */
   start?: string;
   /** UTC ISO. 끝 제외 */
@@ -80,14 +84,21 @@ export interface LineApi {
     index: number,
     decision: RegionChoice,
     evidenceHash: string,
+    shown: RegionChoice | null,
   ): Promise<InspectionRow>;
   /** 실시간 검사를 시작한다. 모델은 운영 모델(없으면 가장 최근 학습한 모델). 등록 폴더가 아니면 ApiError('not_found') */
   startWatch(
     projectId: string,
     options: WatchRequest,
     expected?: InspectionChoice,
+    act?: Press,
   ): Promise<InspectionRun>;
-  controlWatch(projectId: string, runId: string, action: WatchAction): Promise<InspectionRun>;
+  controlWatch(
+    projectId: string,
+    runId: string,
+    action: WatchAction,
+    expectedStop?: number,
+  ): Promise<InspectionRun>;
   /** 프로젝트 관리 권한 필요. 키 번호·발급자·발급 시각·마지막 사용·사용 횟수·회수 여부. 키 원문은 없다. */
   listInferenceKeys(projectId: string): Promise<KeySummary[]>;
   /** 프로젝트 관리 권한 필요. 장비 연결에는 팀 HTTPS 서버가 필요하다. */
@@ -98,9 +109,10 @@ export interface LineApi {
     settings: KeySettings,
     revision?: string,
   ): Promise<void>;
-  resumeInferenceKey(projectId: string, keyId: string): Promise<void>;
+  resumeInferenceKey(projectId: string, keyId: string, expectedError?: number): Promise<void>;
   revokeInferenceKey(projectId: string, keyId: string, revision?: string): Promise<void>;
   listDecisions(projectId: string, query: DecisionQuery): Promise<DecisionPage>;
+  operationDay(projectId: string): Promise<OperationDay>;
   decisionSummary(
     projectId: string,
     range: { start: string; end: string },

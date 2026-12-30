@@ -2,8 +2,9 @@
 
 The first DINOv3 training used to download about 83 MB while the screen only said "running", and an offline machine
 stopped with an English error. Step 3 can now start the same download on request and show its progress. The files are
-the same official ones training would fetch, into the same caches (Hugging Face hub cache for DINOv3, the torch hub
-checkpoint folder for YOLO); nothing else is downloaded and nothing is substituted when the download fails.
+the official ones, put into the caches the training reads (Hugging Face hub cache for DINOv3, the torch hub checkpoint
+folder for YOLO); nothing else is downloaded and nothing is substituted when the download fails. Since stay_offline no
+training fetches a file, so for these models this is the only download.
 """
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ def prefetch_status(model: str) -> dict:
 def start_prefetch(model: str, downloader: Optional[Callable[[str, Callable[[int, Optional[int]], None]], Path]] = None) -> dict:
     """Start (or join) the download of ``model``'s official weights; returns the current status at once."""
     if not supported(model):
-        raise ValueError('이 모델은 미리 받기를 지원하지 않습니다. 첫 학습 때 받거나 공식 가중치 파일을 지정하세요.')
+        raise ValueError('이 모델은 미리 받기를 지원하지 않습니다. 공식 가중치 파일을 지정하세요.')
     with _lock:
         job = _jobs.get(model)
         if job and job['state'] == 'downloading':

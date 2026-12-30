@@ -15,15 +15,30 @@ import { Pill } from '../../components/Tag';
 import { formatBytes, formatEventTime } from '../../domain/format';
 import { readableText } from '../../domain/readableText';
 import { lengthWarning } from '../../messages.input';
+import { sbStart } from '../../messages.sbStart';
 import { pretrained as M } from '../../messages.adminSetup';
 import { install as I } from '../../messages.install';
+import { optionalPretrained as O } from '../../messages.smallrows';
 import './pretrained-install.css';
 
 function fileSize(n: number) {
   return n < 1024 ? M.bytes(n) : formatBytes(n);
 }
 
+/** 없어도 두 검사 유형을 운영에 쓸 수 있는 파일. 관리 요약의 승인 수에도 들지 않는다. */
+const isOptional = (item: PretrainedFile) =>
+  item.recipe === 'yolox_s' || item.recipe === 'rfdetr_nano_obb';
+
+function stateNote(item: PretrainedFile) {
+  if (item.recipe === 'rfdetr_nano_obb' && item.state !== 'approved') return O.rotated[item.state];
+  return isOptional(item) && item.state !== 'approved' ? O[item.state] : M.stateNote[item.state];
+}
+
 const tone = { approved: 'ok', unapproved: 'warn', invalid: 'bad', missing: 'warn' } as const;
+
+/** 없어도 되는 파일이 없는 것은 할 일이 아니므로 색을 주지 않는다. */
+const pillTone = (item: PretrainedFile) =>
+  isOptional(item) && item.state === 'missing' ? {} : { tone: tone[item.state] };
 
 /**
  * 관리 → 사전 학습 파일: 검출·분할이 쓰는 승인 파일의 상태, 올리기(나누어 보내기·이어 올리기), 승인 근거 기록.
@@ -34,7 +49,6 @@ export function PretrainedPanel() {
   return (
     <div className="stack">
       <p className="lead">{M.lead}</p>
-      <p className="small muted">{M.rule}</p>
       {files.isSuccess && !files.data.enabled && (
         <p role="status" className="prelabel-note warn">
           {M.disabled}
@@ -79,7 +93,8 @@ function FileCard({
 }) {
   const actions = usePretrainedActions(item);
   const { change, action } = actions;
-  const canUpload = item.state === 'missing' || item.state === 'invalid';
+  const canUpload =
+    item.recipe !== 'rfdetr_nano_obb' && (item.state === 'missing' || item.state === 'invalid');
   const problem = (
     <RegistrationProblem actions={actions} item={item} refresh={refresh} reading={reading} />
   );
@@ -102,77 +117,89 @@ function FileCard({
   const purpose = M.purpose(item.task);
   const id = `pretrained-${item.recipe}`;
   const approved = item.state === 'approved';
+  const facts = (
+    <dl className="pretrained-facts small">
+      <dt>{M.fields.file}</dt>
+      <dd className="mono">{item.fileName}</dd>
+      <dt>{M.fields.sha}</dt>
+      <dd className="mono sha">{item.sha256}</dd>
+      <dt>{M.fields.publisher}</dt>
+      <dd>
+        {item.publisher} · {item.notice}
+      </dd>
+      {item.source && (
+        <>
+          <dt>{I.pretrained.source}</dt>
+          <dd className="mono source">
+            <a className="link" href={item.source} target="_blank" rel="noreferrer noopener">
+              {item.source}
+            </a>
+          </dd>
+        </>
+      )}
+      <dt>{I.pretrained.sourcePage}</dt>
+      <dd className="mono source">
+        <a className="link" href={item.sourcePage} target="_blank" rel="noreferrer noopener">
+          {item.sourcePage}
+        </a>
+      </dd>
+      <dt>{I.pretrained.licence}</dt>
+      <dd>
+        {item.licence}{' '}
+        <a className="link" href={item.licenceUrl} target="_blank" rel="noreferrer noopener">
+          {item.licenceUrl}
+        </a>
+      </dd>
+      {item.sizeBytes != null && item.state !== 'missing' && (
+        <>
+          <dt>{M.fields.size}</dt>
+          <dd>{fileSize(item.sizeBytes)}</dd>
+        </>
+      )}
+      {approved && (
+        <>
+          <dt>{M.fields.approved}</dt>
+          <dd>
+            {M.approvedLine(
+              formatEventTime(item.approvedAt, true),
+              typeof item.approvedBy === 'string' && readableText(item.approvedBy)
+                ? item.approvedBy
+                : null,
+              item.approvedVia ? (M.via[item.approvedVia] ?? null) : null,
+            )}
+          </dd>
+          {item.licenceNote && (
+            <>
+              <dt>{M.fields.note}</dt>
+              <dd className="note-text">{item.licenceNote}</dd>
+            </>
+          )}
+        </>
+      )}
+    </dl>
+  );
   return (
     <Card pad className="stack pretrained-card" aria-labelledby={id}>
       <div className="row between">
         <h2 id={id} className="h3">
           {purpose} · {item.model}
         </h2>
-        <Pill tone={tone[item.state]}>{M.state[item.state]}</Pill>
+        <Pill {...pillTone(item)}>{M.state[item.state]}</Pill>
       </div>
-      <p className={approved ? 'small muted' : 'small'}>{M.stateNote[item.state]}</p>
-      <dl className="pretrained-facts small">
-        <dt>{M.fields.file}</dt>
-        <dd className="mono">{item.fileName}</dd>
-        <dt>{M.fields.sha}</dt>
-        <dd className="mono sha">{item.sha256}</dd>
-        <dt>{M.fields.publisher}</dt>
-        <dd>
-          {item.publisher} · {item.notice}
-        </dd>
-        {item.source && (
-          <>
-            <dt>{I.pretrained.source}</dt>
-            <dd className="mono source">
-              <a className="link" href={item.source} target="_blank" rel="noreferrer noopener">
-                {item.source}
-              </a>
-            </dd>
-          </>
-        )}
-        <dt>{I.pretrained.sourcePage}</dt>
-        <dd className="mono source">
-          <a className="link" href={item.sourcePage} target="_blank" rel="noreferrer noopener">
-            {item.sourcePage}
-          </a>
-        </dd>
-        <dt>{I.pretrained.licence}</dt>
-        <dd>
-          {item.licence}{' '}
-          <a className="link" href={item.licenceUrl} target="_blank" rel="noreferrer noopener">
-            {item.licenceUrl}
-          </a>
-        </dd>
-        {item.sizeBytes != null && item.state !== 'missing' && (
-          <>
-            <dt>{M.fields.size}</dt>
-            <dd>{fileSize(item.sizeBytes)}</dd>
-          </>
-        )}
-        {approved && (
-          <>
-            <dt>{M.fields.approved}</dt>
-            <dd>
-              {M.approvedLine(
-                formatEventTime(item.approvedAt, true),
-                typeof item.approvedBy === 'string' && readableText(item.approvedBy)
-                  ? item.approvedBy
-                  : null,
-                item.approvedVia ? (M.via[item.approvedVia] ?? null) : null,
-              )}
-            </dd>
-            {item.licenceNote && (
-              <>
-                <dt>{M.fields.note}</dt>
-                <dd className="note-text">{item.licenceNote}</dd>
-              </>
-            )}
-          </>
-        )}
-      </dl>
+      {!approved && <p className="small">{stateNote(item)}</p>}
+      {approved ? (
+        <Fold summary={M.factsTitle}>
+          <p className="small">{stateNote(item)}</p>
+          {facts}
+        </Fold>
+      ) : (
+        facts
+      )}
       {actions.approved && (
         <p role="status" className="small form-ok">
-          {M.done(purpose, item.approvedVia === 'upload')}
+          {isOptional(item)
+            ? O.done(item.model, item.approvedVia === 'upload')
+            : M.done(purpose, item.approvedVia === 'upload')}
         </p>
       )}
       {(!canUpload || direct) && problem}
@@ -294,6 +321,7 @@ function UploadBlock({
   problem: ReactNode;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const [pickError, setPickError] = useState('');
   const { change, action, received, sending, paused } = actions;
   const pending = sending ? null : item.pendingUpload;
   const complete = pending && pending.receivedBytes === pending.sizeBytes;
@@ -304,8 +332,15 @@ function UploadBlock({
     ? Math.floor((progress.receivedBytes / progress.sizeBytes) * 100)
     : 0;
   const busy = change.isPending;
+  const purpose = M.purpose(item.task);
   const pick = (f?: File) => {
-    if (f && !busy) change.mutate({ kind: 'send', file: f });
+    if (!f || busy) return;
+    if (f.name !== item.fileName) return setPickError(sbStart.fileName(item.fileName));
+    // 모델 파일로 볼 수 없는 작은 조각과 서버의 업로드 한도를 넘는 파일만 거른다.
+    // 설치된 파일의 크기는 잘못된 파일의 크기일 수도 있다. 승인 여부는 서버에서 확인한다.
+    if (f.size < 1024 || f.size > 4 * 1024 ** 3) return setPickError(sbStart.fileSize);
+    setPickError('');
+    change.mutate({ kind: 'send', file: f });
   };
   return (
     <section className="stack-sm upload-block" aria-label={M.uploadTitle}>
@@ -369,7 +404,7 @@ function UploadBlock({
           type="file"
           tabIndex={-1}
           className="sr"
-          aria-label={M.chooseAria(M.purpose(item.task))}
+          aria-label={M.chooseAria(isOptional(item) ? `${purpose} ${item.model}` : purpose)}
           disabled={busy}
           onChange={(e) => {
             pick(e.target.files?.[0]);
@@ -406,6 +441,7 @@ function UploadBlock({
           </Button>
         )}
       </div>
+      {pickError && <FormError>{pickError}</FormError>}
     </section>
   );
 }
