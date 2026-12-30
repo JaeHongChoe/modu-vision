@@ -216,9 +216,11 @@ def test_one_damaged_byte_in_the_ledger_ends_no_card(session, monkeypatch, cut):
 def comparing(monkeypatch):
     """Holds the comparison of a project open from the moment it is owed until ``go`` is set."""
     compare, go = carried._compare, threading.Event()
+    go.set()   # the project is made and compared as always before
     monkeypatch.setattr(carried, "_compare", lambda *a: (go.wait(60), compare(*a))[1])
 
     def owed(project):
+        go.clear()
         carried.ask_again(store.v2_dir(project), "text")
     yield owed, go
     go.set()

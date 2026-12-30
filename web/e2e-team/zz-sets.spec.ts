@@ -10,7 +10,7 @@ test('sets', async ({ page }) => {
   await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
   await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
   const said: string[] = [String(cpus()[0]?.model)];
-  const measure = async (name: string, good: number, bad: number, doubt: number) => {
+  const measure = async (name: string, good: number, bad: number, doubt: number, moved: number) => {
     const created = await send(page, '/projects', 'POST', {
       name: 'sets ' + randomBytes(3).toString('hex'),
       task: 'classification',
@@ -32,23 +32,33 @@ test('sets', async ({ page }) => {
           label,
         );
     expect((await saveGoodLabel(page, '/projects/' + id, '정상')).status).toBe(200);
+    const held = (await send(page, `/projects/${id}/photos?label=정상&split=test&limit=${moved}`)).value
+      .items as { id: string; revision: number }[];
+    const answer = await send(page, `/projects/${id}/photos/move`, 'POST', {
+      ids: held.map((p) => p.id),
+      label: '불량',
+      revisions: Object.fromEntries(held.map((p) => [p.id, p.revision])),
+    });
+    expect(answer.status, JSON.stringify(answer.value)).toBe(200);
+    const sides = answer.value.items.map((p: { split: string }) => p.split);
+    expect(sides).toEqual(Array(moved).fill('test'));
     const began = Date.now();
     const model = await train(page, id, { speed: 'fast' });
     const took = Math.round((Date.now() - began) / 1000);
     const r = (await send(page, `/projects/${id}/models/${model}/results`)).value;
-    type M = { truth?: string; name?: string; confidence?: number };
+    type M = { truth?: string; name?: string; photoId?: string; confidence?: number };
+    said.length === 1 && said.push(JSON.stringify(r.mistakes[0]));
     const wrong = r.mistakes.filter((m: M) => m.truth === '불량');
     const sure = r.mistakes.map((m: M) => m.confidence ?? 0).sort();
     const curve = (await send(page, `/projects/${id}/trainings/${model}/curves`)).value;
-    const rounds = (curve?.epochs ?? curve?.points ?? [])
+    const rounds = (curve?.series?.[0]?.points ?? [])
       .filter((_: unknown, i: number) => i % 5 === 4)
       .map((e: object) => Object.values(e).map((v) => (typeof v === 'number' ? +v.toFixed(3) : v)));
     said.push(
-      `${name}: missed ${wrong.length} of ${r.evaluationFacts?.defects} (doubt ${wrong.filter((m: M) => m.name?.startsWith('doubt')).length}), false ${r.mistakes.length - wrong.length}, sure ${sure[0]}..${sure.at(-1)}, ${took} s ${JSON.stringify(rounds).slice(0, 260)}`,
+      `${name}: missed ${wrong.length} of ${r.evaluationFacts?.defects} (doubt ${wrong.filter((m: M) => held.some((p) => JSON.stringify(m).includes(p.id))).length}), false ${r.mistakes.length - wrong.length}, sure ${sure[0]}..${sure.at(-1)}, ${took} s kept ${curve?.series?.[0]?.keptEpoch} ${JSON.stringify(rounds).slice(0, 330)}`,
     );
   };
-  for (let i = 0; i < 6; i++) await measure('A160-120-40', 160, 120, 40);
-  for (let i = 0; i < 6; i++) await measure('B320-280-40', 320, 280, 40);
-  for (let i = 0; i < 3; i++) await measure('C160-160-0', 160, 160, 0);
+  for (let i = 0; i < 10; i++) await measure('S160-160+8', 160, 160, 0, 8);
+  for (let i = 0; i < 10; i++) await measure('L320-280+8', 320, 280, 0, 8);
   throw new Error(said.join('\n'));
 });
