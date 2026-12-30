@@ -194,8 +194,8 @@ class SourceAnnotationScanner:
         if path.name == 'classes.txt':
             classes = text.splitlines()
         else:
-            import yaml
-            document = yaml.safe_load(text)
+            from backend.engine import plain_yaml
+            document = plain_yaml.load(text)
             declared = document.get('names') if isinstance(document, dict) else None
             if isinstance(declared, list):
                 classes = [str(name) for name in declared]

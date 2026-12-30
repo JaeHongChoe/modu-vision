@@ -5,11 +5,9 @@ import { photoDataUrl } from './photoArt';
  * 가짜 비교의 사진별 판정. 모델마다 놓친 불량·과검출·재검 수가 표와 같게 나오도록
  * 같은 사진 목록 위에서 모델 번호로 자리를 비켜 고른다.
  */
-const DEFECTS = 22;
-
-export function comparedPhotos(total: number): ComparedPhoto[] {
+export function comparedPhotos(total: number, defects = 22): ComparedPhoto[] {
   return Array.from({ length: total }, (_, i) => {
-    const defective = i < DEFECTS;
+    const defective = i < defects;
     const url = photoDataUrl(
       defective
         ? { kind: 'bolt', defect: i % 2 ? 'scratch' : 'rust', seed: 400 + i }

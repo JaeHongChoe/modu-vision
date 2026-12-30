@@ -1,0 +1,119 @@
+# Does the service that deploy/install and deploy/install-service set up start, stay up and answer on a clean machine?
+# deploy/modu-team.service is read by the service manager of an ordinary account, which refuses some settings: no test
+# of the file alone shows that. Then what a customer does first: sign in, train on a few synthetic photos, inspect
+# others and read the verdicts back. Not a deployment: the machine is thrown away.
+name: Installed service
+
+"on":
+  workflow_dispatch:
+  pull_request:
+    paths: ['deploy/**', 'scripts/acceptance/installed_service.sh', '.github/workflows/installed-service.yml']
+  push:
+    branches: [main, 'ci/gate-*', 'ci/w-fx-deploy-1', 'ci/w-fx-openmarks-1']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installed-service-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  service:
+    name: service on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:   # restriction: what the table in docs/deploy.md, section 3, says for a machine as delivered
+          - {os: ubuntu-22.04, restriction: 'yes'}
+          - {os: ubuntu-24.04, restriction: 'no'}
+    env:
+      MV_TIMEZONE: Asia/Seoul
+      MV_THROWAWAY_MACHINE: '1'
+      MV_OUTSIDE: /srv/mv-outside
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - name: What an administrator prepares (docs/deploy.md)
+        run: |
+          pipx install uv==0.13.10
+          sudo loginctl enable-linger "$USER"
+          sudo install -d -o "$USER" "$MV_OUTSIDE"
+          for _ in $(seq 20); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+      - name: What each protection line of the unit does here
+        run: scripts/acceptance/service_settings.sh
+      - name: Install, register, ask   # Ubuntu 24.04 with its own value of kernel.apparmor_restrict_unprivileged_userns (1)
+        run: scripts/acceptance/installed_service.sh install
+        env:
+          MV_EXPECT_RESTRICTION: ${{ matrix.restriction }}
+      - name: The same where ordinary accounts may use user namespaces
+        if: always() && matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          scripts/acceptance/service_settings.sh
+          MV_EXPECT_RESTRICTION=yes scripts/acceptance/installed_service.sh register
+      - name: Wait for a late data disk and recover without a start command
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $GITHUB_ACTIONS == true && $RUNNER_ENVIRONMENT == github-hosted && $MV_THROWAWAY_MACHINE == 1 ]]
+          export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+          data="$HOME/.local/share/modu-team"
+          unit=modu-team.service
+          away=$(mktemp -d "$HOME/.local/share/late-disk.XXXXXXXX")
+          put_back() {
+            [[ -d $away/original ]] || return 0
+            if [[ -e $data ]]; then mv -T "$data" "$away/unexpected"; fi
+            mv -T "$away/original" "$data"
+          }
+          trap put_back EXIT
+          listing() {
+            if [[ -e $data ]]; then
+              find "$data" -printf '%P %y %i %s %T@\n' | sort | sha256sum
+            else
+              echo absent
+            fi
+          }
+          systemctl --user stop modu-team-backup.timer modu-team-backup.service
+          for shape in empty absent; do
+            systemctl --user stop "$unit"
+            mv -T "$data" "$away/original"
+            reason="찾을 수 없습니다"
+            if [[ $shape == empty ]]; then
+              mkdir "$data"
+              reason="설치가 완료된 기록이 없습니다"
+            fi
+            before=$(listing)
+            since=$(date +%s)
+            systemctl --user start --no-block "$unit"
+            deadline=$((SECONDS+35))
+            while :; do
+              tries=$(sudo journalctl --no-pager -o cat --since "@$since" "_SYSTEMD_USER_UNIT=$unit" |
+                awk -v reason="$reason" 'index($0,"데이터 폴더") && index($0,reason) { n++ } END { print n+0 }')
+              if (( tries >= 2 )) && [[ $(systemctl --user show "$unit" -p ExecMainStatus --value) == 78 ]] &&
+                 ! systemctl --user is-active --quiet "$unit"; then break; fi
+              (( SECONDS < deadline )) || { echo "FAILED $shape: expected two Korean refusals with exit 78"; exit 1; }
+              sleep 1
+            done
+            [[ $(listing) == "$before" ]] || { echo "FAILED $shape: changed data path"; exit 1; }
+            if [[ $shape == empty ]]; then rmdir "$data"; fi
+            put_back
+            restored=$SECONDS
+            until systemctl --user is-active --quiet "$unit" &&
+                  curl --silent --fail --max-time 2 --cacert "$data/tls/server.crt" https://localhost:8443/health >/dev/null; do
+              (( SECONDS - restored < 40 )) || { echo "FAILED $shape: no automatic recovery"; exit 1; }
+              sleep 1
+            done
+            echo "RESULT $shape: $tries refusals, unchanged path, automatic recovery in $((SECONDS-restored)) s"
+          done
+          rmdir "$away"
+          systemctl --user start modu-team-backup.timer
+          systemctl --user is-active --quiet "$unit"
+          echo "RESULT service active on its original data folder"

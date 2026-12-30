@@ -53,7 +53,7 @@ test('학습 중에는 곡선이 회차마다 늘고, 끝난 학습의 곡선은
   await expect(page).toHaveURL(/\/result/, { timeout: 40_000 });
   await toTrain(page);
   const card = curvesCard(page);
-  await expect(card.getByLabel('볼 학습')).toContainText('빠르게 학습 · 완료');
+  await expect(card.getByLabel('볼 학습')).toContainText('기본 학습 · 완료');
   await expect(recorded(page)).toHaveText('30회 중 30회 기록');
   await expect(card.getByText(/^검증 결과로 고른 \d+회차의 모델을 보관했습니다\.$/)).toBeVisible();
   await expect(card.getByText(/검증 점수는 검증 사진으로만 잽니다/)).toBeVisible();
@@ -104,18 +104,9 @@ test('모델 목록·비교·패키지 화면은 한 장 처리 시간을 잰 �
   await page.goto('/p/recent-screw/operate/model?fake=fast');
   const main = page.locator('#main');
   const models = page.getByRole('table', { name: '완료한 모델' });
-  await expect(models.getByRole('columnheader', { name: '한 장 처리' })).toBeVisible();
-  const cell = models.getByTestId('timing-cell').first();
-  await expect(cell).toContainText(/^[\d.]+ ms/);
-  await expect(cell).toContainText('별도 측정 30장 중앙값');
-  await expect(cell).toContainText('CPU 8스레드 · 사진 1,280×960');
-  await expect(cell.locator('.timing-condition')).toHaveAttribute(
-    'title',
-    'CPU 연습용 가상 장치 (8스레드)',
-  );
 
   // 기록 칸: 잰 조건 전부와 다시 재기
-  await models.getByRole('button', { name: '기록된 설정 보기' }).first().click();
+  await models.getByRole('button', { name: '평가·설정 보기' }).first().click();
   const timing = main.getByTestId('model-timing');
   await expect(timing.getByRole('heading', { name: '한 장 처리 시간' })).toBeVisible();
   for (const term of ['중앙값', '95%', '장치', '사진 크기', '모델 입력', '잰 사진'])
@@ -137,14 +128,14 @@ test('모델 목록·비교·패키지 화면은 한 장 처리 시간을 잰 �
   await boxes.nth(0).check();
   await boxes.nth(1).check();
   await main.getByRole('button', { name: '선택한 모델 비교' }).click();
-  // 모델 목록 두 줄 + 비교표 두 줄
-  await expect(main.getByTestId('timing-cell')).toHaveCount(4);
-  await expect(main.getByTestId('timing-cell').nth(3)).toContainText('비교할 때 65장 중앙값');
-  await expect(main.getByTestId('timing-cell').nth(3)).toContainText(
+  await expect(main.getByTestId('timing-cell')).toHaveCount(2);
+  await expect(main.getByTestId('timing-cell').nth(1)).toContainText('비교할 때 39장 중앙값');
+  await expect(main.getByTestId('timing-cell').nth(1)).toContainText(
     'CPU 8스레드 · 사진 1,280×960',
   );
 
-  await expect(main.getByTestId('timing-cell').nth(3)).toContainText('준비 판정 1장 제외');
+  await expect(main.getByTestId('timing-cell').nth(1)).toContainText('준비 판정 1장 제외');
+  await main.locator('summary').filter({ hasText: '비교 기준과 세는 방법' }).click();
   await expect(main.getByText(/같은 조건의 비교 기록이 있으면 다시 재지 않습니다/)).toBeVisible();
   const comparison = page.getByRole('table', { name: '모델별 비교' });
   await expect(comparison.getByText(/이 비교에서 측정/)).toHaveCount(2);
@@ -196,12 +187,16 @@ test('한 번에 맞추는 학습은 곡선 대신 그 까닭을 말한다', asy
   await expect(main.getByText('첫 회차가 끝나면 곡선이 나타납니다.')).toHaveCount(0);
   await expect(main.getByText(/회차별 기록을 기다리는 중/)).toHaveCount(0);
   // 두 이름표 분류의 자동 학습은 빠른 분류(동결 특징): 진행 중에는 곡선 칸을 두지 않는다
-  const card = curvesCard(page);
+  const card = main.locator('details.curves-panel');
   await expect
     .poll(async () => /\/result/.test(page.url()) || (await card.count()) > 0, { timeout: 40_000 })
     .toBe(true);
   if (/\/result/.test(page.url())) await toTrain(page);
-  await expect(card.getByRole('heading', { name: '학습 곡선' })).toBeVisible();
+  // 그릴 곡선이 없으므로 칸을 펼쳐 두지 않는다. 접기 안에 까닭과 저장된 검증 결과가 있다
+  await expect(card).toBeVisible();
+  await expect(curvesCard(page)).toHaveCount(0);
+  await expect(card.getByLabel('볼 학습')).toBeHidden();
+  await card.getByText('학습 곡선 · 최근 학습에는 없음', { exact: true }).click();
   await expect(card).toContainText('자동 학습 · 완료');
   await expect(card.getByText(/한 번에 맞추는 방식이어서 회차별 곡선이 없습니다/)).toBeVisible();
 });

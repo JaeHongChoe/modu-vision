@@ -1,0 +1,441 @@
+import type * as React from 'react';
+import type * as Query from '@tanstack/react-query';
+import { MutationObserver, QueryClient } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * 화면 없이 훅을 돌린다. 칸마다 상태·ref·효과를 순서대로 두고, 상태나 사진 목록이 바뀌면 다시 그린 뒤 의존값이 바뀐
+ * 효과를 부른다. 저장과 다시 읽기는 제품의 훅(api/hooks.ts)과 실제 QueryClient를 그대로 지난다.
+ */
+const h = vi.hoisted(() => ({
+  slots: [] as { value?: unknown; deps?: readonly unknown[]; undo?: unknown }[],
+  at: 0,
+  effects: [] as (() => void)[],
+  redraw: () => {},
+  qc: null as unknown,
+  api: null as unknown,
+}));
+vi.mock('react', async (load) => {
+  const slot = () => (h.slots[h.at++] ??= {});
+  const same = (a?: readonly unknown[], b?: readonly unknown[]) =>
+    !!a && !!b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+  const state = (first: unknown) => {
+    const s = slot();
+    if (!('value' in s)) s.value = typeof first === 'function' ? first() : first;
+    return s;
+  };
+  const memo = (make: () => unknown, deps?: readonly unknown[]) => {
+    const s = slot();
+    if (!same(s.deps, deps)) Object.assign(s, { value: make(), deps });
+    return s.value;
+  };
+  return {
+    ...(await load<typeof React>()),
+    useState: (first: unknown) => {
+      const s = state(first);
+      const set = (next: unknown) => {
+        s.value = typeof next === 'function' ? next(s.value) : next;
+        h.redraw();
+      };
+      return [s.value, set];
+    },
+    useReducer: (reduce: (v: unknown, a?: unknown) => unknown, first: unknown) => {
+      const s = state(first);
+      const send = (action?: unknown) => {
+        s.value = reduce(s.value, action);
+        h.redraw();
+      };
+      return [s.value, send];
+    },
+    useRef: (first: unknown) => state({ current: first }).value,
+    useMemo: memo,
+    useCallback: (call: unknown, deps: readonly unknown[]) => memo(() => call, deps),
+    useEffect: (run: () => unknown, deps?: readonly unknown[]) => {
+      const s = slot();
+      if (same(s.deps, deps)) return;
+      s.deps = deps;
+      h.effects.push(() => {
+        if (typeof s.undo === 'function') s.undo();
+        s.undo = run();
+      });
+    },
+  };
+});
+vi.mock('@tanstack/react-query', async (load) => ({
+  ...(await load<typeof Query>()),
+  useQueryClient: () => h.qc,
+  useMutation: (options: Query.MutationObserverOptions) => ({
+    mutateAsync: (v: void) => new MutationObserver(h.qc as QueryClient, options).mutate(v),
+  }),
+}));
+vi.mock('../../api/context', () => ({ useApi: () => h.api }));
+vi.mock('../TeamSession', () => ({ useAccount: () => null }));
+
+import {
+  ApiError,
+  keys,
+  REREAD_LIMIT_MS,
+  useReloadEditedPhoto,
+  type Annotation, type Box, type DetectionDataset } from '../../api';
+import { detection as M } from '../../messages';
+import { saveState as S } from '../../messages.editor';
+import { SAVE_DELAY_MS, useBoxEdits as hook } from './useBoxEdits';
+
+const box = (id: string, x: number): Box => ({ id, cls: '긁힘', x, y: 10, w: 20, h: 20 });
+const mine = [box('mine', 10)];
+const others = [box('other', 50)];
+const lost = () => new ApiError('unreachable', '연결 끊김');
+
+/** 사진 두 장(a, b)이 있는 서버. 리비전이 다르면 저장을 거절한다. */
+function site() {
+  const photos = ['a', 'b'].map((id) => ({
+    id,
+    file: `${id}.png`,
+    url: '',
+    original: { url: '', width: 240, height: 160 },
+  }));
+  const server = {
+    saved: {
+      a: { reviewed: false, revision: 0, boxes: [] },
+      b: { reviewed: false, revision: 0, boxes: [] },
+    } as Record<string, Annotation>,
+    /** 받은 저장 요청의 사진과 리비전 */
+    puts: [] as string[],
+    /** 서버가 받아들인 저장의 수 */
+    writes: 0,
+    /** 다음 저장들이 겪을 일. 비면 그대로 저장한다. */
+    fate: [] as ('lost' | 'arrived, answer lost' | 'invalid_box' | Promise<void>)[],
+    /** 읽기를 붙잡는다. 답의 내용은 요청한 때의 것이다. */
+    holding: false,
+    held: [] as (() => void)[],
+    readFails: false,
+  };
+  const snapshot = (): DetectionDataset => ({
+    kind: 'detection',
+    photos,
+    classes: ['긁힘'],
+    annotations: structuredClone(server.saved),
+  });
+  const api = {
+    async saveAnnotation(_: string, photo: { id: string }, sent: Annotation) {
+      server.puts.push(`${photo.id}${sent.revision}`);
+      const fate = server.fate.shift();
+      if (fate === 'lost') throw lost();
+      if (fate === 'invalid_box') throw new ApiError('invalid_box', '종류를 확인하십시오.');
+      if (fate instanceof Promise) await fate;
+      if (server.saved[photo.id]!.revision !== sent.revision)
+        throw new ApiError('revision_conflict', '다른 편집자');
+      const annotation = structuredClone({ ...sent, revision: sent.revision! + 1 });
+      server.saved[photo.id] = annotation;
+      server.writes++;
+      if (fate) throw lost();
+      return { annotation: structuredClone(annotation) };
+    },
+    async getDataset() {
+      const answer = snapshot();
+      if (server.readFails) throw lost();
+      if (server.holding) await new Promise<void>((go) => server.held.push(go));
+      return answer;
+    },
+  };
+  return { server, api, snapshot };
+}
+
+function open() {
+  const { server, api, snapshot } = site();
+  const qc = new QueryClient();
+  const key = keys.dataset('p');
+  qc.setQueryData(key, snapshot());
+  h.slots = [];
+  h.effects = [];
+  h.qc = qc;
+  h.api = api;
+  let edits!: ReturnType<typeof hook>;
+  let reload!: ReturnType<typeof useReloadEditedPhoto>;
+  const draw = () => {
+    h.at = 0;
+    edits = hook({
+      projectId: 'p',
+      dataset: qc.getQueryData<DetectionDataset>(key)!,
+      stripDirection: true,
+      say: () => {},
+    });
+    reload = useReloadEditedPhoto('p');
+    for (const run of h.effects.splice(0)) run();
+  };
+  let asked = false;
+  h.redraw = () => {
+    if (asked) return;
+    asked = true;
+    queueMicrotask(() => {
+      asked = false;
+      draw();
+    });
+  };
+  qc.getQueryCache().subscribe(() => h.redraw());
+  draw();
+  return {
+    server,
+    get edits() {
+      return edits;
+    },
+    status: (id = 'a') => edits.statusFor(id),
+    onScreen: (id = 'a') => qc.getQueryData<DetectionDataset>(key)!.annotations[id],
+    /** 화면의 `다시 불러오기` (DetectionEditor의 onRetry) */
+    reload: async () => {
+      await reload.mutateAsync('a');
+      edits.clearError('a');
+      await soon();
+    },
+    release: async () => {
+      server.holding = false;
+      for (const go of server.held.splice(0)) go();
+      await soon();
+    },
+  };
+}
+type Page = ReturnType<typeof open>;
+
+const soon = () => vi.advanceTimersByTimeAsync(0);
+const limit = () => vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS);
+
+/** 박스를 그려 저장을 보냈고, 그 답을 잃은 뒤의 읽기가 붙잡혀 있다. */
+async function drawn(fate: Page['server']['fate'][number]) {
+  const page = open();
+  page.server.fate = [fate];
+  page.server.holding = true;
+  page.edits.change('a', mine);
+  await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+  expect(page.status().kind).toBe('saving');
+  expect(page.server.puts).toEqual(['a0']);
+  return page;
+}
+const unconfirmed = { kind: 'error', photoId: 'a', message: S.unknown, code: 'unreachable' };
+/** 저장하지 못한 때와 같은 상태: 변경이 남고, 저장도 확인도 되지 않았다. */
+function unsaved(page: Page) {
+  expect(page.edits.hasChanges('a')).toBe(true);
+  expect(page.edits.boxesOf('a')).toEqual(mine);
+  expect(page.edits.reviewedOf('a')).toBe(false);
+  expect(page.edits.conflicted('a')).toBe(false);
+}
+function savedOnce(page: Page) {
+  expect(page.status()).toMatchObject({ kind: 'saved', revision: 1 });
+  expect(page.edits.hasChanges('a')).toBe(false);
+  expect(page.edits.boxesOf('a')).toEqual(mine);
+  expect(page.server.saved.a).toMatchObject({ revision: 1, boxes: mine });
+  expect(page.server.writes).toBe(1);
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', new EventTarget());
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe('저장의 답을 잃은 뒤의 읽기', () => {
+  it('답이 없으면 정한 시간에 저장하지 못한 상태가 되고 스스로 다시 보내지 않는다', async () => {
+    expect(REREAD_LIMIT_MS).toBeLessThan(10_000);
+    const page = await drawn('lost');
+    await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
+    expect(page.status().kind).toBe('saving');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(page.status()).toMatchObject(unconfirmed);
+    unsaved(page);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(page.server.puts).toEqual(['a0']);
+  });
+
+  it('불량 없음도 확인으로 세지 않는다', async () => {
+    const page = open();
+    page.server.fate = ['lost'];
+    page.server.holding = true;
+    const done = page.edits.confirm('a', 'none');
+    await limit();
+    expect(await done).toBe(false);
+    expect(page.status()).toMatchObject(unconfirmed);
+    expect(page.edits.reviewedOf('a')).toBe(false);
+    expect(await page.edits.flush('a')).toBe(true);
+    expect(page.server.puts).toEqual(['a0', 'a0']);
+    expect(page.server.saved.a).toMatchObject({ reviewed: true, revision: 1 });
+  });
+
+  it('읽지 못해도 같은 상태다', async () => {
+    const page = open();
+    page.server.fate = ['lost'];
+    page.server.readFails = true;
+    page.edits.change('a', mine);
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(page.status()).toMatchObject(unconfirmed);
+    unsaved(page);
+  });
+
+  it('제때 읽어 저장되지 않은 것을 알면 전처럼 서버에 닿지 못한 까닭을 말한다', async () => {
+    const page = await drawn('lost');
+    await page.release();
+    expect(page.status()).toMatchObject({ kind: 'error', message: '연결 끊김' });
+    unsaved(page);
+  });
+
+  it('(a) 답이 끝내 없고 다시 저장이 저장된다', async () => {
+    const page = await drawn('lost');
+    await limit();
+    expect(await page.edits.flush('a')).toBe(true);
+    await soon();
+    expect(page.server.puts).toEqual(['a0', 'a0']);
+    savedOnce(page);
+  });
+
+  it('(b1) 첫 저장이 닿아 다시 저장이 거절되면 한 번 저장된 것으로 끝난다', async () => {
+    const page = await drawn('arrived, answer lost');
+    await limit();
+    expect(page.status()).toMatchObject(unconfirmed);
+    page.server.holding = false; // 첫 읽기는 끝내 답이 없다. 거절된 뒤의 읽기는 답한다.
+    expect(await page.edits.flush('a')).toBe(true);
+    await soon();
+    expect(page.server.puts).toEqual(['a0', 'a0']);
+    savedOnce(page);
+  });
+
+  /** 첫 저장이 닿았고, 다시 저장이 거절된 뒤의 읽기도 답이 없다. */
+  async function refusedUnread(edit = mine) {
+    const page = await drawn('arrived, answer lost');
+    await limit();
+    if (edit !== mine) page.edits.change('a', edit);
+    const retry = page.edits.flush('a');
+    await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
+    expect(page.status().kind).toBe('saving');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await retry).toBe(false);
+    expect(page.status()).toMatchObject({
+      code: 'annotation_reload_failed',
+      message: M.reloadFailed,
+    });
+    expect(page.edits.boxesOf('a')).toEqual(edit);
+    expect(page.edits.hasChanges('a')).toBe(true);
+    expect(page.server.puts).toEqual(['a0', 'a0']);
+    return page;
+  }
+
+  it('(b2) 거절된 뒤의 읽기도 답이 없으면 같은 시간에 다시 불러오기가 나오고, 늦은 답이 저장을 보인다', async () => {
+    const page = await refusedUnread();
+    await page.release();
+    savedOnce(page);
+    expect(page.server.puts).toEqual(['a0', 'a0']);
+  });
+
+  it('(b2) 다시 불러오기가 읽으면 한 번 저장된 것으로 끝난다', async () => {
+    const page = await refusedUnread();
+    page.server.holding = false;
+    await page.reload();
+    savedOnce(page);
+    expect(page.server.puts).toEqual(['a0', 'a0']);
+  });
+
+  it.each(['늦은 답', '다시 불러오기'])(
+    '(b2) 그 사이에 더 고쳤어도 내 첫 저장을 충돌로 보지 않고 이어서 저장한다 (%s)',
+    async (how) => {
+      const more = [...mine, box('more', 60)];
+      const page = await refusedUnread(more);
+      if (how === '늦은 답') await page.release();
+      else {
+        page.server.holding = false;
+        await page.reload();
+      }
+      await soon();
+      expect(page.status()).toMatchObject({ kind: 'saved', revision: 2 });
+      expect(page.edits.boxesOf('a')).toEqual(more);
+      expect(page.server.saved.a).toMatchObject({ revision: 2, boxes: more });
+      expect(page.server.puts).toEqual(['a0', 'a0', 'a1']);
+    },
+  );
+
+  it('(c) 다시 저장하기 전에 늦은 답이 첫 저장을 보이면 저장됨이 된다', async () => {
+    const page = await drawn('arrived, answer lost');
+    await limit();
+    expect(page.status()).toMatchObject(unconfirmed);
+    await page.release();
+    savedOnce(page);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(page.server.puts).toEqual(['a0']);
+  });
+
+  it.each(['lost', 'arrived, answer lost'] as const)(
+    '(d) 다시 저장하는 중에 온 늦은 답은 끼어들지 않는다 (첫 저장: %s)',
+    async (first) => {
+      const page = await drawn(first);
+      await limit();
+      let answer!: () => void;
+      page.server.fate = [new Promise<void>((go) => (answer = go))];
+      const retry = page.edits.flush('a');
+      await page.release();
+      expect(page.status().kind).toBe('saving');
+      expect(page.onScreen()).toMatchObject({ revision: 0, boxes: [] });
+      answer();
+      expect(await retry).toBe(true);
+      await soon();
+      expect(page.server.puts).toEqual(['a0', 'a0']);
+      savedOnce(page);
+    },
+  );
+
+  it('다시 저장한 뒤에 온 저장 전의 답은 두 사진의 저장을 덮지 않는다', async () => {
+    const page = await drawn('lost');
+    await limit();
+    await page.edits.flush('a');
+    page.edits.change('b', others);
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    await page.release();
+    expect(page.onScreen('a')).toMatchObject({ revision: 1, boxes: mine });
+    expect(page.onScreen('b')).toMatchObject({ revision: 1, boxes: others });
+    expect(page.server.puts).toEqual(['a0', 'a0', 'b0']);
+  });
+
+  it('늦은 답이 첫 저장을 보여도 그 사이에 저장한 다른 사진은 그대로다', async () => {
+    const page = await drawn('arrived, answer lost');
+    await limit();
+    page.edits.change('b', others);
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    await page.release();
+    expect(page.status('a')).toMatchObject({ kind: 'saved', revision: 1 });
+    expect(page.onScreen('b')).toMatchObject({ revision: 1, boxes: others });
+    expect(page.server.puts).toEqual(['a0', 'b0']);
+  });
+
+  it('늦은 답에 다른 사람의 박스가 있으면 그대로 두고, 다시 저장할 때 충돌로 알린다', async () => {
+    const page = open();
+    page.server.fate = ['lost'];
+    page.server.holding = true;
+    page.server.saved.a = { reviewed: true, revision: 1, boxes: others };
+    page.edits.change('a', mine);
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    await limit();
+    await page.release();
+    expect(page.status()).toMatchObject(unconfirmed);
+    unsaved(page);
+    expect(await page.edits.flush('a')).toBe(false);
+    await soon();
+    expect(page.status()).toMatchObject({ code: 'revision_conflict', message: M.conflict });
+    expect(page.edits.boxesOf('a')).toEqual(others);
+    expect(page.server.writes).toBe(0);
+  });
+});
+
+it('종류를 거절한 뒤의 읽기도 같은 시간만 기다리고, 늦은 답은 아무것도 바꾸지 않는다', async () => {
+  const page = await drawn('invalid_box');
+  await vi.advanceTimersByTimeAsync(REREAD_LIMIT_MS - 1);
+  expect(page.status().kind).toBe('saving');
+  await vi.advanceTimersByTimeAsync(1);
+  const refused = { kind: 'error', photoId: 'a', code: 'invalid_box' };
+  expect(page.status()).toMatchObject({ ...refused, message: '종류를 확인하십시오.' });
+  unsaved(page);
+  await page.release();
+  expect(page.status()).toMatchObject(refused);
+  unsaved(page);
+  expect(page.server.puts).toEqual(['a0']);
+  expect(await page.edits.flush('a')).toBe(true);
+  await soon();
+  savedOnce(page);
+});
