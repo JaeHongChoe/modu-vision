@@ -1,0 +1,45 @@
+# Generated for a snapshot branch. Runs the whole suite of the tree it sits in, on pushes to ci/** only.
+name: Snapshot suite
+
+"on":
+  push:
+    branches: ['ci/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapshot-${{ github.ref }}
+  cancel-in-progress: true
+
+# No test of this set fetches a model file (row R189): a library that would ask the model hub fails instead.
+env:
+  HF_HUB_OFFLINE: '1'
+  TRANSFORMERS_OFFLINE: '1'
+  HF_DATASETS_OFFLINE: '1'
+
+jobs:
+  root-static:
+    name: root typecheck, renderer tests, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Renderer tests
+        if: ${{ !cancelled() }}
+        run: npm run test:renderer
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: npm run build
+

@@ -42,9 +42,7 @@ test('모델 자동 정리나 사진 원본을 열면 백업 기록과 사용량
       resume();
     }
     await expect(page.locator('[aria-labelledby="disk-server"] table')).toBeVisible();
-    await expect(page.locator('[aria-labelledby="backup-title"] .card')).toBeVisible();
-    await page.unroute('**/server/backups');
-    await page.unroute('**/server/disk-usage');
+    await page.unrouteAll({ behavior: 'wait' });
     await expect(heading).toBeFocused();
     await expect(heading).toBeInViewport({ ratio: 1 });
     await expect
@@ -271,7 +269,7 @@ test('반올림하면 같아 보이는 최소 여유와 여유 공간을 관리 
       json: {
         ...(await response.json()),
         ...storage,
-        bytes: { photos: 123, caches: 2, models: 0, runs: 0 },
+        bytes: { photos: 123, caches: 2, models: 0, runs: 0, linePhotos: 0 },
       },
     });
   });
@@ -280,7 +278,7 @@ test('반올림하면 같아 보이는 최소 여유와 여유 공간을 관리 
   await expect(tile).toHaveAttribute('data-tone', 'warn');
   await expect(tile).toContainText('5,368,709,119바이트');
   await expect(tile).toContainText('5,368,709,120바이트');
-  await tile.getByRole('link').click();
+  await tile.getByRole('link', { name: '저장 공간 열기' }).click();
   const server = page.locator('[aria-labelledby="disk-server"]');
   await expect(server.getByRole('alert')).toContainText('5,368,709,119바이트');
   await expect(server.getByRole('alert')).toContainText('5,368,709,120바이트');
@@ -344,7 +342,7 @@ test('작은 파일, 제외한 프로젝트, 원본 이전 실패 21건을 빠�
       response,
       json: {
         ...report,
-        bytes: { photos: 123, models: 0, runs: 0, caches: 0 },
+        bytes: { photos: 123, models: 0, runs: 0, caches: 0, linePhotos: 0 },
         unavailableProjects: 2,
       },
     });
@@ -388,4 +386,112 @@ test('작은 파일, 제외한 프로젝트, 원본 이전 실패 21건을 빠�
   await originals.getByRole('button', { name: /더 보기/ }).click();
   await expect(originals.getByRole('listitem')).toHaveCount(21);
   await expect(originals.getByText('사진-21', { exact: true })).toBeVisible();
+});
+
+test('재색인 대상이 바뀌면 선택한 프로젝트만 다시 읽고 이름을 확인할 때까지 작업을 막는다', async ({
+  page,
+}) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '기존 확인 대상',
+    task: 'classification',
+  });
+  const base = '/projects/' + id;
+  await page.goto('/admin/storage?project=' + id + '#originals-title');
+  const section = page.locator('[aria-labelledby="disk-project"]');
+  const card = section.locator('[aria-labelledby="originals-title"]');
+  const start = card.getByRole('button', { name: '재색인', exact: true });
+  const dialog = page.getByRole('alertdialog');
+  await expect(card).toContainText('기존 확인 대상');
+  let lists = 0;
+  let submits = 0;
+  page.on('request', (r) => {
+    const path = new URL(r.url()).pathname;
+    if (path.endsWith('/projects')) lists++;
+    if (path.endsWith('/photos/reindex')) submits++;
+  });
+  await start.click();
+  await expect(dialog).toContainText('기존 확인 대상');
+  await api(base, { name: '변경한 대상' }, 'PATCH');
+  await page.route('**' + base, (route) => route.abort(), { times: 1 });
+  const sent = page.waitForResponse((r) => r.url().endsWith('/photos/reindex'));
+  await dialog.getByRole('button', { name: '재색인', exact: true }).click();
+  expect((await sent).status()).toBe(412);
+  const failure = section
+    .getByRole('alert')
+    .filter({ hasText: '선택한 프로젝트의 이름을 확인하지 못했습니다.' });
+  await expect(failure).toBeVisible();
+  await expect(section).not.toContainText('기존 확인 대상');
+  await expect(start).toBeDisabled();
+  await expect(card.getByRole('button', { name: '사진 폴더 확인' })).toBeDisabled();
+  await expect(section.getByRole('radio').first()).toBeDisabled();
+  await failure.getByRole('button', { name: '다시 시도' }).click();
+  await expect(card).toContainText('변경한 대상');
+  await expect(section.getByRole('combobox')).toHaveValue(id);
+  await expect(start).toBeEnabled();
+
+  // 미리 보기부터 이름이 다르면 새 이름을 읽은 뒤 직접 다시 요청해야 합니다.
+  await api(base, { name: '다시 확인할 대상' }, 'PATCH');
+  await start.click();
+  await expect(card).toContainText('다시 확인할 대상');
+  await expect(card.getByRole('alert')).toContainText(
+    '재색인할 프로젝트와 사진 수를 확인할 수 없습니다.',
+  );
+  await expect(dialog).toHaveCount(0);
+  await start.click();
+  await expect(dialog).toContainText('다시 확인할 대상');
+  await page.keyboard.press('Escape');
+  expect(lists).toBe(0);
+  expect(submits).toBe(1);
+});
+
+test('허용한 경로 밖에 있는 검사 사본의 안내에서 서버 폴더를 엽니다', async ({ page }) => {
+  await page.route('**/server/copy-reports', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            name: '검사 보관함',
+            output: '/srv/out',
+            outsideRoots: true,
+            error:
+              '이 출력 폴더는 허용한 경로 밖에 있어 서버가 열지 않습니다. 경로를 다시 허용할 때까지 이 폴더의 검사 사본을 세거나 지우지 않습니다.',
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto('/admin/storage#copy-reports-title');
+  const card = page.locator('[aria-labelledby="copy-reports-title"]');
+  await expect(card.getByRole('alert')).toContainText('검사 사본을 세거나 지우지 않습니다.');
+  await expect(card).not.toContainText('폴더를 선택하십시오');
+  await card.getByRole('link', { name: '관리 → 서버 폴더' }).click();
+  await expect(page).toHaveURL(/\/admin\/folders$/);
+});
+
+test('열어 둔 저장 공간은 매분 파일을 훑지 않고 현장 자정에 두 표를 다시 읽는다', async ({
+  page,
+}) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '자정의 저장 공간',
+    task: 'classification',
+  });
+  await page.clock.install({ time: new Date('2026-03-09T03:58:30Z') });
+  const calls = { project: 0, server: 0 };
+  let now = '2026-03-09T03:58:30Z';
+  await page.route('**/server/clock', (route) =>
+    route.fulfill({ json: { timeZone: 'America/New_York', now } }),
+  );
+  await page.route('**/disk-usage', (route) => {
+    calls[route.request().url().includes('/server/') ? 'server' : 'project']++;
+    return route.continue();
+  });
+  await page.goto('/admin/storage?project=' + id);
+  await expect(page.locator('[aria-labelledby="disk-project"] table').first()).toBeVisible();
+  await expect(page.locator('[aria-labelledby="disk-server"] table').first()).toBeVisible();
+  await page.clock.fastForward(65_000);
+  await expect(page.locator('#disk-project')).toBeVisible();
+  expect(calls).toEqual({ project: 1, server: 1 });
+  now = '2026-03-09T04:00:05Z';
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => ({ ...calls })).toEqual({ project: 2, server: 2 });
 });

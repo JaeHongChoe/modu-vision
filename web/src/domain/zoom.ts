@@ -234,14 +234,8 @@ export interface Tile {
   h: number;
 }
 
-/** 보이는 영역을 덮는 조각들 (가운데에서 먼 것이 뒤로) */
-export function visibleTiles(
-  view: View,
-  grid: TileGrid,
-  viewport: Size,
-  level: number,
-  limit = 64,
-): Tile[] {
+/** 보이는 영역을 덮는 조각 전부 (가운데에서 먼 것이 뒤로). 수를 자르지 않는다: 빠진 조각은 줄인 사진으로 보인다. */
+export function visibleTiles(view: View, grid: TileGrid, viewport: Size, level: number): Tile[] {
   const span = grid.tileSize * 2 ** level;
   const r = visibleRect(view, grid, viewport);
   if (r.w <= 0 || r.h <= 0) return [];
@@ -267,7 +261,7 @@ export function visibleTiles(
       });
     }
   const dist = (t: Tile) => Math.hypot(t.x + t.w / 2 - cx, t.y + t.h / 2 - cy);
-  return out.sort((a, b) => dist(a) - dist(b)).slice(0, limit);
+  return out.sort((a, b) => dist(a) - dist(b));
 }
 
 /* ---------- 밝기·대비 (보기 전용) ---------- */
