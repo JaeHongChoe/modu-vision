@@ -35,6 +35,12 @@ PROJECTS = "/api/v2/projects"
 clock = time.monotonic
 
 
+def child_environment():
+    # Only the test server and backup tool. This driver still measures the real disk during the run.
+    path = os.pathsep.join(filter(None, (str(ROOT / "backend/tests/steady_disk"), os.environ.get("PYTHONPATH"))))
+    return dict(os.environ, PYTHONPATH=path)
+
+
 def environment(data):
     for name, folder in (("VISION_AI_STUDIO_USER_DATA_DIR", "state"), ("MODU_FLOW_TEMPLATE_DIR", "flows"),
                          ("MODU_SPLIT_MANIFEST_DIR", "splits"), ("MODU_THUMBNAIL_CACHE_DIR", "thumbs"),
@@ -114,7 +120,7 @@ class Plant:
         self.child = subprocess.Popen([sys.executable, '-m', 'backend.team_server', 'serve', '--data', str(data),
                                       '--port', str(self.port), '--origin', self.origin, '--device', 'cpu',
                                       '--cert', str(self.root / 'cert.pem'), '--key', str(self.root / 'key.pem')],
-                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                      env=child_environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.pids.append(self.child.pid)
         self.thread = threading.Thread(target=self.logs, args=(self.child.stdout,))
         self.thread.start()
@@ -513,7 +519,8 @@ class Plant:
     def archive(self, action, data, path, *args):
         environment(data)
         result = subprocess.run([sys.executable, "-m", "backend.team_restore", action, str(data), str(path), *args],
-                                capture_output=True, text=True, timeout=1800, encoding="utf-8", errors="replace")
+                                env=child_environment(), capture_output=True, text=True, timeout=1800,
+                                encoding="utf-8", errors="replace")
         if result.returncode:
             raise RuntimeError(action + " " + result.stderr[-500:])
 

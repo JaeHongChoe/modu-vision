@@ -14,5 +14,10 @@ def disk_usage(path):
     return _DISK
 
 
-if __name__ == "sitecustomize":
+def install():
+    """For test servers with their own startup hooks or their own sitecustomize."""
     shutil.disk_usage = disk_usage
+
+
+if __name__ == "sitecustomize":
+    install()
