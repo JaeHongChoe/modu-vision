@@ -861,6 +861,8 @@ class Runtime:
                 "recommended",
                 "derived",
                 "review",
+                "modelReview",
+                "heldPasses",
                 "falseRejects",
                 "wrong",
                 "runs",

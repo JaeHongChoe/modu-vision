@@ -21,6 +21,8 @@ from backend.tests.test_api_v2 import create, imported, png
 @pytest.fixture
 def photos(tmp_path):
     root = tmp_path / "source"
+    from backend.tests.prepared_installation import prepare
+    prepare(root)
     app = create_app(project_dir=str(root / "projects"))
     with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
         pid = create(api)

@@ -78,6 +78,38 @@ def free_port():
     return port
 
 
+class Tracebacks:
+    """Preserve code locations only. A source line, message or path may identify a person or a session."""
+    frame = re.compile(r'^\s*File "(?:.*[/\\])?([A-Za-z_]\w*\.py)", line (\d+), in ([\w<>.]+)\s*$')
+    exception = re.compile(r'^([A-Za-z_]\w*(?:\.\w+)*)(?=:|\s*$)')
+
+    def __init__(self, root):
+        self.path = root / "exceptions.json"
+        self.kinds = {}
+        self.frames = None
+        self.path.write_text("{}", encoding="utf-8")
+
+    def line(self, text):
+        if text.strip() == "Traceback (most recent call last):":
+            self.frames = []
+            self.at = now().isoformat()
+            return
+        if self.frames is None:
+            return
+        if match := self.frame.match(text):
+            self.frames.append(" ".join(match.groups()))
+        elif match := self.exception.match(text):
+            key = (self.frames[-1] if self.frames else "unknown") + " " + match[1]
+            kind = self.kinds.setdefault(key, dict(count=0, first=self.at, stack=self.frames))
+            kind.update(count=kind["count"] + 1, last=self.at)
+            self.frames = None
+            # A service restart reuses this collector. A stop during the write leaves the previous file intact.
+            temporary = self.path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(self.kinds, indent=2), encoding="utf-8")
+            temporary.replace(self.path)
+            return key
+
+
 class Plant:
     def __init__(self, root, mail):
         self.root, self.mail = root, mail
@@ -93,6 +125,7 @@ class Plant:
         self.hour_samples = defaultdict(list)
         self.hourly = []
         self.trace_sites = Counter()
+        self.traces = Tracebacks(root)
         self.stale = Counter()
         self.lock = threading.Lock()
         self.inputs = [dict(), dict()]
@@ -280,24 +313,22 @@ class Plant:
                 self.errors[f"{kind} HTTP {status}"] += 1
 
     def logs(self, source):
-        frame = None
-        capture = False
         for line in source:
             text = line.decode(errors="replace")
             level = re.search(r'\b(INFO|WARNING|ERROR|DEBUG|CRITICAL)\b', text)
+            try:
+                kind = self.traces.line(text)
+            except OSError:
+                # Keep draining the service even if the evidence directory filled up.
+                self.errors["trace write"] += 1
+                kind = None
             with self.lock:
                 self.levels[level[0] if level else "other"] += 1
                 if "Traceback (most recent call last)" in text:
                     self.errors["traceback"] += 1
-                    capture = True
-                    frame = None
-                elif capture:
-                    if match := re.search(r'File ".*?/([^/]+.py)", line (\d+), in (\w+)', text):
-                        frame = " ".join(match.groups())
-                    if text and not text[0].isspace():
-                        self.trace_sites[(frame or "unknown") + " " + text.partition(":")[0][:60]] += 1
-                        capture = False
-            self.log.info(text.rstrip()[:4000])
+                if kind:
+                    self.trace_sites[kind] += 1
+            self.log.info(text.rstrip("\r\n"))
 
     def feed(self, i, n):
         # Reuse an older name after a full minute. A duplicate has its own name and receipt.
@@ -613,15 +644,12 @@ class Plant:
         if self.line and len(self.minutes) >= 720 and not any(
                 r['line']['usedBytes'] >= r['line']['limitBytes'] * .98 for r in self.minutes if 'line' in r):
             self.errors["line limit not exercised"] += 1
-        if len(self.minutes) >= 60 and not (self.root / "service.log.1").exists():
-            self.errors["log rotation not exercised"] += 1
         if not self.mail.messages:
             self.errors['mail'] += 1
         if len(self.minutes) >= 720 and len(self.days) < 2:
             self.errors["midnight"] += 1
-        files = list(self.root.glob("service.log*"))
-        if len(files) > 4 or any(f.stat().st_size > 32768 for f in files):
-            self.errors["log limit"] += 1
+        if not (self.root / "service.log").stat().st_size:
+            self.errors["missing service log"] += 1
 
     def audit(self, restored=False):
         def check(value, reason):
@@ -752,11 +780,13 @@ class Plant:
 
     def report(self, summary):
         outcome = "보류" if self.errors else "통과"
-        summary.update(outcome=outcome, hourly=self.hourly, staleNames=self.stale)
+        summary.update(outcome=outcome, hourly=self.hourly, staleNames=self.stale,
+                       serviceLogBytes=(self.root / "service.log").stat().st_size)
         (self.root / "result.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
         lines = [
             f"# 장시간 운전 시험 · {outcome}",
             f"측정 {len(self.minutes)}분 / 계획 {summary['hours'] * 60:g}분 · 메일 {summary['mail']}통",
+            f"서비스 로그 {summary['serviceLogBytes']:,}바이트 · 예외별 첫 호출 경로와 발생 시각은 exceptions.json에 있습니다.",
             "", "|시간|서버 RSS (MiB)|열린 파일|스레드|데이터 (MiB)|홈 p95 (ms)|라인 p95 (ms)|5xx|",
             "|---:|---:|---:|---:|---:|---:|---:|---:|",
         ]
@@ -781,7 +811,6 @@ class Plant:
 
 def main():
     import logging
-    from logging.handlers import RotatingFileHandler
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--hours", type=float, default=12)
@@ -811,7 +840,9 @@ def main():
         plant.log = logging.getLogger("service")
         plant.log.setLevel(logging.INFO)
         plant.log.propagate = False
-        plant.log.addHandler(RotatingFileHandler(root / "service.log", maxBytes=32768, backupCount=3, encoding="utf-8"))
+        log = logging.FileHandler(root / "service.log", encoding="utf-8")
+        log.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+        plant.log.addHandler(log)
         plant.minutes, plant.maintenance, plant.levels = [], [], Counter()
         try:
             plant.setup()

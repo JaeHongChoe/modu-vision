@@ -25,6 +25,7 @@ import { common, detection, segmentation, board } from '../messages';
 import { useApi } from './context';
 import { keepLoadedSharing, useDatasetMore } from './datasetHooks';
 import { evaluationChartsKey } from './evaluationCharts';
+import { dropRoutingForecast } from './routingForecast';
 import {
   isOpenRun,
   sameInspectionChoice,
@@ -137,6 +138,7 @@ export function useAnomalyChange(projectId: string) {
         return api.setAnomalyThreshold(projectId, change.threshold, change.expectedRevision);
       throw new ApiError('not-available', common.soon);
     },
+    onSuccess: () => dropRoutingForecast(qc, projectId),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
       return qc.invalidateQueries({ queryKey: keys.results(projectId) });
@@ -254,7 +256,10 @@ export function useReviewThreshold(
       if (!api.setAnomalyThreshold) throw new ApiError('not-available', common.soon);
       return api.setAnomalyThreshold(projectId, threshold, expectedRevision);
     },
-    onSuccess: (refusal, threshold) => tell.saved(threshold, refusal || undefined),
+    onSuccess: (refusal, threshold) => {
+      dropRoutingForecast(qc, projectId);
+      tell.saved(threshold, refusal || undefined);
+    },
     onError: (error) => tell.failed(error),
     // 거절(다른 곳에서 먼저 바뀜)돼도 최신 기준을 다시 읽는다. 그래프는 새 결과가 준비된 뒤에 읽는다.
     onSettled: async () => {
@@ -1821,6 +1826,8 @@ export function useReevaluate(
         item,
         ...(old ?? []).filter((x) => x.id !== item.id),
       ]);
+      // 다시 평가해도 설정 번호는 그대로다. 앞의 평가로 만든 답을 직접 버린다.
+      dropRoutingForecast(qc, projectId);
       void qc.invalidateQueries({ queryKey: keys.results(projectId) });
       void qc.invalidateQueries({ queryKey: keys.models(projectId) });
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });

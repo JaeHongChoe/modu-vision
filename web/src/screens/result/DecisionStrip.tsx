@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useApi, type Project } from '../../api';
-import type { ModelUse } from '../../api/generated';
+import type { ModelUse, RoutingForecast } from '../../api/generated';
 import { useRelease } from '../../api/release';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { EvaluationMisses } from '../../components/EvaluationMisses';
@@ -12,9 +12,14 @@ import { neverOpens } from '../../domain/nextStep';
 import { decisionVerdict, type DecisionVerdict } from '../../domain/resultDecision';
 import { canTrain } from '../../domain/resumeStep';
 import { resultBasis } from '../../domain/resultBasis';
-import { adviceOf, judgedAgain, statementOf } from '../../domain/resultUse';
+import { adviceOf, forbidsAgain, judgedAgain, statementOf } from '../../domain/resultUse';
 import { missCounts as C } from '../../messages';
-import { labelChanged, labelRequired } from '../../messages.evalcharts';
+import {
+  labelChanged,
+  labelChangedRead,
+  labelRequired,
+  labelRequiredRead,
+} from '../../messages.evalcharts';
 import { routingHold } from '../../messages.evidence';
 import { operation } from '../../messages.operation';
 import { record } from '../../messages.record';
@@ -90,20 +95,29 @@ export function DecisionStrip({
   const forecast = query.isError ? null : query.data;
   const stopped = operatingStopped(project);
   const reason = forecast ? forecast.holdReason : holdReason;
+  const trains = canTrain(project);
   const labelNotice =
     project.normalLabelRequired || reason === 'normal_label_required'
-      ? labelRequired
+      ? trains
+        ? labelRequired
+        : labelRequiredRead
       : reason === 'normal_label_changed'
-        ? labelChanged
+        ? trains
+          ? labelChanged
+          : labelChangedRead
         : reason === 'label_added_after_training'
           ? routingHold(reason)
           : null;
   const checking = !own && (query.isFetching || query.isError);
   const measured = forecast?.regionEvaluation;
   const orientation = forecast?.evaluationOrientation;
-  const advice = own || checking || stopped || labelNotice ? null : adviceOf(project, forecast);
+  const judged = own || checking || stopped ? null : adviceOf(project, forecast);
+  // 이름표나 시험 범위의 안내는 `이 모델로 검사하지 마십시오`를 대신하지 않는다 (V1)
+  const banned = judged?.code === 'not_usable';
+  const advice = labelNotice && !banned ? null : judged;
   // 다른 파일로 한 평가이면 그 평가에서 읽은 위치와 학습 기록의 제한도 지금 모델의 것이 아니다.
-  const use = (trialOnly || pretrained || boxLimit) && advice?.step !== 'evaluate' ? null : advice;
+  const limited = (trialOnly && !banned) || pretrained || boxLimit;
+  const use = limited && advice?.step !== 'evaluate' ? null : advice;
   const changed = checking || ((forecast?.regionMismatch || forecast?.regionHold) && !use);
   if (use)
     verdict = decisionVerdict({
@@ -115,7 +129,6 @@ export function DecisionStrip({
   else if ((orientation || (changed && forecast?.regionHold)) && verdict === 'ready')
     verdict = 'held';
   const said = use && statementOf(use);
-  const trains = canTrain(project);
   const designates = project.access?.canDesignate ?? !project.access;
   const replacing =
     !trains && use?.code === 'not_usable' && !!project.activeModelId && forecast?.held !== false;
@@ -131,6 +144,12 @@ export function DecisionStrip({
       ? [said.rest, D.replacing]
       : [said.rest, trains && use!.action]
     : [];
+  // 금지 옆에 함께 두는 안내. 놓친 불량 때문인 보류는 금지와 같은 사실이라 되풀이하지 않는다.
+  if (said && banned)
+    lines.push(
+      labelNotice,
+      forbidsAgain(forecast) && !judgedAgain(forecast) && regionSaid(forecast!),
+    );
   if (own) {
     headline = own;
     badge = operation.sorting.title;
@@ -155,7 +174,8 @@ export function DecisionStrip({
       // 지정할 수 있는 사람에게는 오른쪽의 지정 안내가 까닭과 할 일을 말한다
       lines = [
         D.trialScope,
-        !(actions && designates) &&
+        trains &&
+          !(actions && designates) &&
           pretraining &&
           pretraining !== 'used' &&
           nextTraining(pretraining),
@@ -182,15 +202,7 @@ export function DecisionStrip({
       if (measured?.missed != null)
         headline = D.missed(measured.defectPhotos ?? null, measured.missed);
       lines = [
-        forecast.regionHold === 'inspection_region_hidden'
-          ? region.status.hold[forecast.regionHold]
-          : forecast.regionHold === 'inspection_region_normal_changed'
-            ? region.status.normalChanged
-            : forecast.regionMismatch
-              ? region.status.changed
-              : measured
-                ? region.status.checkReassessment
-                : forecast.regionHold && region.status.hold[forecast.regionHold],
+        regionSaid(forecast),
         measured ? region.status.evaluation(measured) : region.status.notMeasured,
       ];
     } else {
@@ -214,7 +226,7 @@ export function DecisionStrip({
   }
   const text = lines.filter(Boolean).join(' ');
   // 다시 평가한 모델의 판단 옆에는 처음 평가의 위치를 붙이지 않고, 처음 평가의 수는 그 이름으로 남긴다.
-  const again = judgedAgain(forecast);
+  const again = judgedAgain(forecast) || forbidsAgain(forecast);
   const locations = !again && (use || !changed) ? missed?.locations : null;
   const cells = use?.cells;
   // 표의 제목은 서버가 센 묶음과 장수를 따른다. 시험이 깨끗해도 검증에서 놓치면 서버는 검증 사진의 표를 준다.
@@ -317,6 +329,18 @@ export function DecisionStrip({
     </section>
   );
 }
+
+/** 검사 영역의 안내 한 문장 */
+const regionSaid = ({ regionHold, regionMismatch, regionEvaluation }: RoutingForecast) =>
+  regionHold === 'inspection_region_hidden'
+    ? region.status.hold[regionHold]
+    : regionHold === 'inspection_region_normal_changed'
+      ? region.status.normalChanged
+      : regionMismatch
+        ? region.status.changed
+        : regionEvaluation
+          ? region.status.checkReassessment
+          : regionHold && region.status.hold[regionHold];
 
 const nextTraining = (state: PretrainedState) =>
   state === 'approval_missing'

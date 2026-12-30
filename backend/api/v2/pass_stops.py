@@ -947,7 +947,7 @@ REASONS = {
         "anomaly_review_band",
         "anomaly_no_reject", "suspected_capture_fault", "low_confidence", "too_large", "processing_failed", "unreadable",
         "replaced_before_inspection", "removed_before_inspection", "stopped_before_inspection", "stopped_without_copy",
-        "kept_photo_unused", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",
+        "kept_photo_unused", "secured_copy_changed", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",
         "outside_inspection_region", "independent_defect_missed", "no_independent_defect_check", "calibration_defect_missed",
         "model_evidence_unavailable", "legacy_model_inputs", "legacy_model_reviewed", "engine_error", "training_history_unavailable",
         "model_not_ready", "inference_busy", "commissioning_closed", "timeout", *INPUT_GUIDANCE), RECORD),

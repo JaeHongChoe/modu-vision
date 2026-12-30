@@ -143,6 +143,8 @@ def test_installation_round_trip(tmp_path):
         print(f"{args[0]} {time.monotonic() - start:.2f}s", flush=True)
 
     run(source, sys.executable, "-m", "backend.tests.test_team_relocation", "create", str(ids))
+    from backend.tests.prepared_installation import prepare
+    prepare(source)
     desktop_id = "0123abcd"
     desktop = source / "projects" / f"desktop-{desktop_id}"
     desktop.mkdir()

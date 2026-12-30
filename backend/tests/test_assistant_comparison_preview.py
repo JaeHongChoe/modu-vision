@@ -53,6 +53,15 @@ def test_parent_reader_uses_childs_recorded_test_cohort(recorded):
     assert "시험 사진 1장의 저장된 문자 읽기 성적" in " ".join(card["writeChange"]["lines"])
 
 
+def test_the_summary_keeps_the_two_parts_of_the_photos_for_a_person():
+    from backend.assistant.runtime import Runtime
+
+    first = dict(modelId="job_101010", total=8, missed=0, falseRejects=0, review=7, modelReview=2, heldPasses=5)
+    second = dict(modelId="job_202020", total=8, missed=0, falseRejects=0, review=1, modelReview=1, heldPasses=0)
+    said = object.__new__(Runtime).compact({"labels": {}}, {"split": "test", "total": 8, "models": [first, second]})
+    assert [[row[key] for key in ("review", "modelReview", "heldPasses")] for row in said["models"]] == [[7, 2, 5], [1, 1, 0]]
+
+
 def test_comparison_names_the_holdout_before_opening_it(product_session):  # noqa: F811
     _, client = product_session
     project = client.post(API, json={"name": "비교", "task": "classification", "normalLabel": "OK"}).json()["id"]

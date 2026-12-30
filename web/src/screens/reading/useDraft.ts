@@ -6,7 +6,7 @@ import { wakeDrafts, windowDraft } from './windowDraft';
 
 const isOwn = (owner?: string) => () => signInIsOwn(owner) || ownSignIn(owner);
 
-/** 다시 불러오거나 다시 로그인했으면, 어느 화면에서든 이 창에 남은 초안을 이어서 보낸다 */
+/** 어느 화면에서든 이 문서가 만든 초안을 이어서 보내고, 창에 남아 있던 것은 떠나기 전에 묻게 한다 */
 export function useUnsentDrafts() {
   const owner = useAccount()?.id;
   const { site } = useApi();

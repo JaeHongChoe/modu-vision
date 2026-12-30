@@ -16,10 +16,11 @@ const firstOf = (sorting: boolean) =>
 const rejects = (m: Row) => m.falseRejects ?? Infinity;
 /**
  * 마지막 기준: 모델이 확신하지 못해 재검으로 보낸 사진. `review`에는 이 버전이 보류한 합격 후보가 들어 있어
- * 많이 합격시키는 모델일수록 크다. 그 수로는 순서를 정하지 않는다 (R739).
+ * 많이 합격시키는 모델일수록 크다. 그 수로는 순서를 정하지 않는다 (R739). 재지 않은 수는 무한대로 두어 맨 뒤에 놓는다 (V3).
  */
-export const unsure = (m: Row) => m.modelReview ?? m.recordedReview ?? m.review;
-const by = (a: number, b: number) => (a === b ? 0 : a - b);
+export const unsure = (m: Row): number =>
+  m.modelReview ?? m.recordedReview ?? (m.review as number | null) ?? Infinity;
+export const by = (a: number, b: number) => (a === b ? 0 : a - b);
 
 /**
  * 양품을 모두 불량으로 본 모델과 그 양품 수. 양품 수를 모르거나 판정하지 못한 사진이 있는 모델은 넣지 않는다.
@@ -71,7 +72,7 @@ export function orderComparison<T extends Row>(
       last(a) - last(b) ||
       by(first(a), first(b)) ||
       by(rejects(a), rejects(b)) ||
-      unsure(a) - unsure(b),
+      by(unsure(a), unsure(b)),
   );
 }
 
@@ -109,7 +110,10 @@ export function fewestMarks<T extends Row>(
   if (comparable && marks.has(top.modelId)) {
     if (others.every((m) => rejects(top) < rejects(m)))
       marks.set(top.modelId, { first: 'tied', tieBreak: 'rejects' });
-    else if (others.every((m) => unsure(top) < unsure(m)))
+    else if (
+      tied.every((m) => unsure(m) !== Infinity) &&
+      others.every((m) => unsure(top) < unsure(m))
+    )
       marks.set(top.modelId, { first: 'tied', tieBreak: 'review' });
   }
   return marks;
@@ -152,7 +156,8 @@ export function comparisonConclusion(
               ? M.conclusionSame(miss.n, defects, sorting, compared)
               : M.conclusionShared(miss.n, defects, sorting, compared),
         ];
-  if (!sorting && usable.length > 1) {
+  // 재검을 재지 않은 모델이 있으면 어느 쪽이 적은지 말하지 않는다.
+  if (!sorting && usable.length > 1 && usable.every((m) => unsure(m) !== Infinity)) {
     const work = least(unsure);
     // 보류한 합격 후보가 따로 있으면 이 수는 사람이 확인할 사진 전체가 아니다.
     const all = usable.every((m) => unsure(m) === m.review);

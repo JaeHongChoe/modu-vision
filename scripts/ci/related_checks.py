@@ -7,6 +7,7 @@ explicit pytest references and optional last-green comparison.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -99,6 +100,19 @@ def _module_patterns(path: str) -> list[re.Pattern[str]]:
     return patterns
 
 
+def _relative_imports(file: str, source: str) -> set[str]:
+    """The modules that the relative imports of this file can mean, by their full names."""
+    if not re.search(r'\bfrom\s*\.', source):
+        return set()
+    found = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.level:
+            folder = Path(file).parts[:-node.level]
+            package = '.'.join([*folder, *([node.module] if node.module else [])])
+            found.update([package, *(f'{package}.{name.name}' for name in node.names)])
+    return found
+
+
 def select_pytest(changed: list[str], root: Path = ROOT, extra: list[str] = (), *, legacy=False) -> list[str]:
     references = legacy_pytest_references(root) if legacy else full_pytest_references(root)
     files = {reference.split('::', 1)[0] for reference in references}
@@ -108,6 +122,7 @@ def select_pytest(changed: list[str], root: Path = ROOT, extra: list[str] = (), 
     changed_set = set(changed)
     modules = [path for path in changed if path.startswith(('backend/', 'scripts/')) and path.endswith('.py')]
     patterns = [pattern for path in modules for pattern in _module_patterns(path)]
+    dotted = {'.'.join(Path(path).with_suffix('').parts).removesuffix('.__init__') for path in modules}
     changed_names = {Path(path).name for path in changed}
     chosen = []
     for reference in references:
@@ -118,6 +133,7 @@ def select_pytest(changed: list[str], root: Path = ROOT, extra: list[str] = (), 
         if (file in changed_set or file in ALWAYS_PYTEST or reference in extra or file in extra
                 or changed_names.intersection((Path(file).name.removeprefix('test_'), Path(file).stem.removesuffix('_test') + '.py'))
                 or any(pattern.search(source) for pattern in patterns)
+                or dotted and not dotted.isdisjoint(_relative_imports(file, source))
                 or any(path in source for path in changed if '/' in path)):
             chosen.append(reference)
         elif guard:

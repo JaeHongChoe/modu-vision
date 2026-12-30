@@ -29,7 +29,7 @@ export function ModelNotices({ project, results }: { project: Project; results: 
       )}
       {results.regionLostInTraining && (
         <p className="warn" role="status" data-testid="region-lost">
-          {regionLostInTraining}
+          {regionLostInTraining(operate)}
         </p>
       )}
     </>

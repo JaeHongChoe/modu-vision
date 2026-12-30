@@ -2089,7 +2089,9 @@ def _label(state: dict, name: str) -> str:
 async def create_label(project_id: str, request: Request):
     """``{"name"}``: an empty label. It has no folder until a photo gets it, so training never sees a class without
     photos; training refuses while any label has fewer than two photos (422 not_enough_photos)."""
-    project = _project(request)
+    # The first line record can be getting its sequence number. On the event
+    # loop require_ready cannot wait for that writer, even for a single row.
+    project = await run_in_threadpool(_project, request)
     if project["task"] not in ("detection","segmentation"):
         _classification(project)
     body = await _body(request, LabelBody)

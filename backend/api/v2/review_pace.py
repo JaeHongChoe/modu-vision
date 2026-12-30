@@ -81,11 +81,21 @@ def record(db, item):
 
 
 def entries(db):
-    # One snapshot. Release the reader before parsing the events.
-    db.create_function("pace_entry", 1, _read)
-    rows = db.execute("""select coalesce(events, (select pace_entry(cast(body as blob))
-                         from mes.decisions d where d.id is p.id)) from mes.review_pace p""").fetchall()
-    for raw, in rows:
+    # A bulk import can have left every row dirty. Take one snapshot, skip ordinary
+    # empty histories as in _populate and release the cursor before Python decodes
+    # the rest. Copy only the history, never a whole project's policies and scores.
+    # A suspect body still goes to exactly the same reader as before.
+    rows = db.execute(f"""select events, case when events is null then
+        (select case when {record_recovery.UNREADABLE} then cast(body as blob)
+            when json_type(body,'$.overrideHistory') not in ('array','null')
+              or json_extract(body,'$.initialReasons[0]')=? then cast(body as blob)
+            when json_array_length(body,'$.overrideHistory')>0
+              then '{{"overrideHistory":'||json_extract(body,'$.overrideHistory')||'}}'
+            else 0 end from mes.decisions d where d.id is p.id)
+        end from mes.review_pace p""", (record_recovery.DAMAGED,)).fetchall()
+    for raw, body in rows:
+        if raw is None and body != 0:
+            raw = _read(body)
         if raw:
             yield json.loads(raw)
 

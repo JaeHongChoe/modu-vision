@@ -547,7 +547,7 @@ class ExplanationResponse(BaseModel):
     # The stored answer the map argues for. Evidence for any other answer is not drawn.
     target: str | None = None
     label: str
-    reasonCode: Literal["unsupported_model", "model_missing", "no_prediction", "unreadable", "no_evidence",
+    reasonCode: Literal["unsupported_model", "model_missing", "no_prediction", "not_evaluated", "unreadable", "no_evidence",
                         "time_limit", "busy", "failed", "second_check", "undecided", "blind_sample", "model_files_changed", "photo_changed",
                         "unrecorded", "answer_changed"] | None = None
     reason: str | None = None

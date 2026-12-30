@@ -238,3 +238,221 @@ Failures on the way:
 Looked at in 1366x768 and 1920x1080: question from another window and from another PC, server changed meanwhile, old copy alone and beside a server draft, copied window, storage refused, not saved, not read, and not saved on the training page. The lines for an expired server copy, a stopped owner check, a withdrawn old copy and the sign-out lock were checked by unit cases only, not looked at.
 
 Not run: the whole web suite, the backend suite, other browsers than Chromium, a real full disk. The copied window was made with `window.open`, not with the browser's own duplicate command. No process of mine is left; the servers ended with their test runs, and `mvr --drop` removed the checkout.
+
+## Fourth reading: late requests and window drafts
+
+**A · Do not sign.** At `ab8749a584`, matching write counts can still hide a corrected defect from the pass rule (Q41). Only the test fixture opened the release. Both shipped locks remain closed.
+**B · Do not sign.** An unanswered expiry and a copied session can still publish a draft without consent (Q44, Q45).
+
+### A · Server decisions
+
+In `backend/tests/test_crosscheck_late_2026_12_30.py` the fourteen marks came off without changing the assertions. Case names below omit `test_`.
+
+| Finding | Decision | Code and case |
+|---|---|---|
+| Q1 | Closed | `classification_gate.unlearned_defect` checks the actual learned class, including rename history. `another_defect_class` covers two defect spellings and three spellings of good. |
+| Q2 | Closed | `routes.check_destination` uses the same good role as the verdict. `destination_agrees_with_verdict`. |
+| Q3 | Closed | `label_names.called_good` distinguishes a real competing spelling. `one_spelling`, `recorded_role_wins`. |
+| Q4 | Closed | Registry records deletion before folder removal. `lost_project_record` covers write failure and truncation. |
+| Q5 | Closed | `defect_book.add_defect_reference` searches the whole book. `reference_number_changes_class`. |
+| Q6 | Closed | Same lookup precedes class validation. `reference_class_gone`. |
+| Q7 | Closed | `routes._sent_by` checks the earlier sender, including excluded photos. `same_legacy_import`. |
+| Q8 | Closed on this version | `routes._import_receipt` searches overflow receipts. `evicted_import`. |
+| Q9 | Open | `input_answers._current` rejects a different write number in `previous_base`. Equal numbers can still return OK in Q41. |
+| Q10 | Closed | `evaluation_jobs.require_models` checks existence before replay. `removed_model_receipt`. |
+| Q11 | Closed | `compare_unseen` distinguishes inspection revisions. `new_unseen_revision`. |
+| Q12 | Closed | `evaluation_jobs.previous` reports failure and reason. `failed_receipt`. |
+| Q16 | Closed for hosted discovery | `_pytest_files` takes the union of both filename forms. `suffix_file` and new `discovery_and_shards`. |
+| Q17 | Closed for the reported import | `suite.skips` follows module attributes. `module_import`. Implicit fixtures still escape this check (Q42). |
+
+### Further findings
+
+| ID | Severity | Place | Input and observed answer | Required result and evidence |
+|---|---|---|---|---|
+| Q41 | MAJOR | `backend/api/v2/input_answers.py:103–108,130–134,198–204,235–272` | Correct a good test photo to 균열. Either the previous row in `photo_changes` wrongly contains its new body, or only the base row comes from another save of the same backup with the same write count. After another unrelated edit, both catalogues keep the unchanged evaluation digest and predict OK. | Recount or hold for REVIEW. A full comparison gives one label change. In the second case the real correction already gave REVIEW before substituting the genuine sibling base. `test_same_count_other_input[previous-photo]` and `[sibling-base]`. These require inconsistent stored evidence. A normal restore of a whole catalogue was not enough. |
+| Q42 | MINOR | `scripts/ci/suite.py:142–178` | A test takes a fixture by argument from `conftest.py`. Only that fixture skips without the engine. Engine selection is empty in this small tree. | Include the caller in the engine lane. CPU discovery alone leaves its body skipped. `test_conftest_engine_fixture`. |
+| Q43 | MINOR | `scripts/ci/related_checks.py:87–126` | Change `backend/tests/helper.py` used via `from .helper import VALUE`. The related selection is empty in the small package. | Include the caller. `test_related_relative_helper`. In the real tree mandatory and AST guard cases still run, so a nonempty list can conceal the omission. |
+| Q44 | MAJOR | `windowDraft.ts:202–207,418–426,489–516,555–559` | Pick server after it expires during a conflict. The fresh expiry question stays unanswered. Reload in the same window. The stored draft lacks the question. A stale PUT conflicts, GET returns no draft, a second PUT with null base saves the local drawing. | Preserve the decision across reload and background wake. The server should stay empty. Fourth Q44. |
+| Q45 | MAJOR | `windowDraft.ts:203,615–625,666–670,691–697` | Leave the document offline with a pending clear. Copy that session after pagehide, e.g. while away from the editor document. A copy with the `left:` marker takes the original identity and `wakeDrafts` publishes the unseen clear. | Ask before sending inherited work. Fourth Q45 copies storage into another document explicitly. This proves the consequence of the marker, not which browser commands copy it. |
+| Q46 | MEDIUM | `windowDraft.ts:377–383,567–570` | Edit to a smaller draft while the first PUT is pending. Its delayed size refusal labels the smaller draft rejected, persists the refusal and stops saving. | Apply the refusal to the sent body only. Send the correction or tell the person that it has never been tried. Fourth Q46. |
+
+**Selection.** In the hosted full backend lane a nested `test_a.py`, `b_test.py` and `test_c_test.py` each occur exactly once across four parts. Each selects itself on change. No complete omission there. A focused line or browser selection can be empty by design. The separate development-server script `scripts/rebuild/run_backend_tests.sh:27` uses two top-level globs. It misses subdirectories and lists a double match twice. Q42 and Q43 are small counterexamples for future tests, with no identified current production test stranded.
+
+**Return to the previous release.** `backend/upgrade_changes.py:98–101,180,340–351` treats both tables as known without a separate loss entry. `photo_writes` is derived bookkeeping. `import_receipts` retains a human request's result beyond 500, which the old code cannot replay from this table. A supported return restores the earlier snapshot, including any then-current `import_keys`. Later photo and job work can disappear and is reported separately (`backend/upgrade_return.py:844–850,909ff`). Neither table holds the only photo or human label. The general return warning does not explain that a late import number absent from the restored set can run again. No live downgrade exercised.
+
+**Order-dependent hosted failure.** I found no new write in the read-only assistant preview that would directly increase the failure rate of `test_assistant_reads_change_nothing_2026_12_22.py::test_no_tool_moves_a_log_that_was_left_beside_a_store`. The changed destination check uses labels already in memory. Old catalogues have extra repair work at preparation (`photo_pages.py:208–212`, `input_answers.py:497–548`), and file additions can change shard order. Those could shift timing. No frequency measurement or cause claimed.
+
+### B · Draft decisions
+
+The original numbered cases in `web/src/crosscheckDraftsThird.test.tsx` retain their assertions. “Fourth” identifies the new file `web/src/crosscheckDraftsFourth.test.tsx`. Locations below are in `web/src/screens/reading/windowDraft.ts` unless named.
+
+| Finding | Decision | Code and case |
+|---|---|---|
+| Q28 | Closed | 277–314 lock preview and choice together. Third Q28 delays the read and presses again. |
+| Q29 | Open across reload | 489–525 re-ask in Third Q29. Fourth Q44 loses that question. |
+| Q30 | Closed | `domain/reading.ts:329–341` removes the previous unsent value on failure. Third Q30 checks the server, Fourth Q30 checks removal immediately. |
+| Q31 | Closed for a rejected body | 347–366, 555–570 retain the refusal across page changes. Third Q31. A later body is different (Q46). |
+| Q32 | Closed | `DraftSaveLine.tsx:48–61` includes the close warning while saving and choosing. Third Q32. |
+| Q33 | Closed | `AccountActions.tsx` and 708–740 lock the editor and check late changes. Third Q33 also injects a late change directly. |
+| Q34 | Open for copied departure state | 202–204, 400–421 distinguish a new owner for Third Q34. Fourth Q45 retains the old identity instead. |
+| Q35 | Closed | 368–375 retry checks at 2, 4, 8, 16 and 30 seconds, then require a press. Third Q35 and `useDraft.cases`. |
+| Q36 | Closed | 461–478 examine other branches even when the first matches the server. Third Q36. |
+| Q37 | Closed | 230, 290, 523 recheck the legacy slot on open and choice. Third Q37. |
+| Q38 | Closed | `RegionCanvas.tsx:68` suppresses the identical box. Fourth Q38 dispatches pointer-up for zero movement and for one pixel. |
+| Q39 | Open, MEDIUM for wording | 631–648 treat silence as no owner. Fourth Q39 simulates silence beyond one second. No unseen PUT, but `messages.editorFrame.ts:83` says “닫힌 다른 창” without knowing it closed. Say “다른 창” instead. The extra question alone is minor. |
+| Q40 | Open, MINOR | 461–478 keep answers in memory until all are given. Fourth Q40 discards A, sees B and reloads to A again. No automatic write. Point 5 omits the repetition. |
+
+**Q23.** The remaining equality in `crosscheckLate.test.tsx:211–221` detects a new warning on preview but allows a false warning on both sides. Q32 requires a close warning even before preview. Fourth Q23 adds `expect(before).not.toContain(RS.notHeld);`, checks `RS.closeUnanswered`, and checks that the content stays held. This distinguishes a safe reload from closing the window. The old product exit prompt no longer applies.
+
+**Q24.** Yes. Lines 261–276 still check the rendered training failure, retry and conflict state. `RS.origin.mine.differs` carries the same sentence “이 창의 초안과 서버의 초안이 다릅니다.” for this origin.
+
+### Seven limits and the line manual
+
+The list is the seven bullets under “사라지는 것” in `reading-drafts-2026-12-30.md`. The point numbers below refer to `docs/manual/quality.md:142–145`.
+
+| Limit | Customer decision | Does the manual explain it? |
+|---|---|---|
+| Close before save or choice | Accept with warning. | Yes, points 3–4 say what disappears. |
+| Login cannot save, then close | Accept only if the operator knows this login cannot save. | Partial. The live refusal says so. Point 4 suggests a retry will follow. |
+| New window offline | Accept. Preventing edits protects a server draft the operator has not seen. | Point 2 says editing waits for a read. Points 3–5 do not explicitly say a new offline window cannot display it either. |
+| Crash or restart | Accept as best effort. | Missing. Point 4 describes ordinary reload only. |
+| Server expiry after 30 days | Accept expiry with a fresh choice for pending work. | Points 2–3 explain retention and expiry clearly. Q44 breaks the fresh choice on reload. |
+| No window storage, then account switch or external login | Unacceptable without a warning before leaving the document. | Point 4 promises resumption. The storage line mentions reload, not the login exception. |
+| Replacement refused, previous pending copy removed too | Accept deleting the obsolete write to avoid a stale clear, conditional on warning. | Point 4 promises reload recovery. The live line warns of loss. The purge concerns this account and project key, not every project in the window. |
+
+Suggested addition to point 4 for the last two limits: “브라우저 저장 공간을 쓸 수 없다는 안내가 나오면 이 프로젝트에서 아직 보내지 못한 내용은 앞서 그린 영역까지 이 화면에만 남습니다. ‘서버에 저장됨’이 나올 때까지 새로고침하거나 계정을 바꾸거나 사내 계정으로 다시 로그인하지 마십시오.”
+
+### Regression checks on the development server
+
+All runs used `mvr`. Temporary reversions were confined to this checkout and restored before the final runs. New open findings have expected-failure cases, with no repair to revert.
+
+**A, without the two MAJOR repairs.** Restored `classification_gate.py` from the first parent of `87a3fc66a6` and bypassed just the commit comparison in `input_answers._current`. Three failed as intended, zero passed or skipped. Both Q1 cases received OK without a hold. Q9 returned OK with an unchanged digest.
+
+- `backend/tests/test_crosscheck_late_2026_12_30.py::test_previous_base`
+- `backend/tests/test_crosscheck_late_2026_12_30.py::test_another_defect_class[three-spellings-of-good]`
+- `backend/tests/test_crosscheck_late_2026_12_30.py::test_another_defect_class[two-defects]`
+
+**B, without the draft repairs.** Restored only `domain/reading.ts` and `screens/reading/windowDraft.ts` from the first parent of `4523b7ff21`, keeping today's cases. Five failed as intended, zero passed, ten filtered out. In order the outcomes were a discarded local draft, a published local draft, two unwanted clears and a missing second legacy branch.
+
+- `src/crosscheckDraftsThird.test.tsx > Q28 서버 보기의 답이 오기 전에 누른 선택으로 새 판을 확정하지 않는다`
+- `src/crosscheckDraftsThird.test.tsx > Q29 서버 쪽을 고를 때 기한이 지났으면 이 창의 초안을 보내지 않는다`
+- `src/crosscheckDraftsThird.test.tsx > Q30 저장소가 나중에 가득 차도 취소한 지우기를 다시 불러와 보내지 않는다`
+- `src/crosscheckDraftsThird.test.tsx > Q34 새 창에 복사된 옛 편집을 그 창에서 보지도 않고 전송하지 않는다`
+- `src/crosscheckDraftsThird.test.tsx > Q36 옛 사본의 첫 초안이 서버와 같아도 함께 남은 다른 영역을 버리지 않는다`
+
+**Q30 alone.** Removing only the cleanup call from `writeUnsent` gave one failure, one pass and 21 filtered out. Third Q30 still passed. Its simulated reload has a new window identity so Q34 prevents sending the old clear. Fourth Q30 caught one item left instead of zero.
+
+- `src/crosscheckDraftsFourth.test.tsx > Q30 새 내용이 들어가지 않으면 앞서 남긴 지우기도 그 자리에서 없어진다`
+
+**Restored A.** 184 passed, four strict expected failures, zero skipped or failed. Files under `backend/tests`: `test_crosscheck_late_fourth_2026_12_30.py`, `test_crosscheck_late_2026_12_30.py`, `test_late_requests_second_2026_12_30.py`, `test_opened_server.py`, `test_service_text_encoding.py`, `test_release_gate.py`. The initial invocation using plain `python` ran no tests. The server's configured interpreter ran the checks. Expected failures in the fourth file:
+
+- `backend/tests/test_crosscheck_late_fourth_2026_12_30.py::test_same_count_other_input[previous-photo]`
+- `backend/tests/test_crosscheck_late_fourth_2026_12_30.py::test_same_count_other_input[sibling-base]`
+- `backend/tests/test_crosscheck_late_fourth_2026_12_30.py::test_related_relative_helper`
+- `backend/tests/test_crosscheck_late_fourth_2026_12_30.py::test_conftest_engine_fixture`
+
+After removing one trailing blank line, I reran the fourth server file and the three required checks (`test_opened_server`, `test_service_text_encoding`, `test_release_gate`) at `72728a3c1`. The result was 69 passed, the same four expected failures, zero skipped or failed.
+
+**Restored B.** Both runs of `src/crosscheckDraftsFourth.test.tsx`, `src/crosscheckDraftsThird.test.tsx`, `src/crosscheckLate.test.tsx`, `src/screens/reading/useDraft.cases.test.ts` gave 101 passes, five expected failures, zero skipped or failed per run. The final run followed the isolated Q30 experiment. Prettier and ESLint passed on the new reader file and `tsc --noEmit` passed on the web project. I checked the observed values for all five expected failures, including the saved local branch in Q44 and the empty server region list in Q45.
+
+- `src/crosscheckDraftsFourth.test.tsx > Q40 다음 옛 초안을 고르던 중 다시 불러와도 버린 것을 또 묻지 않는다`
+- `src/crosscheckDraftsFourth.test.tsx > Q44 서버 초안이 만료되어 다시 물은 뒤 다시 불러와도 답을 기다린다`
+- `src/crosscheckDraftsFourth.test.tsx > Q39 답이 늦은 다른 창을 이미 닫혔다고 단정하지 않는다`
+- `src/crosscheckDraftsFourth.test.tsx > Q45 다른 문서로 떠난 뒤 복제한 창도 따라온 내용을 몰래 보내지 않는다`
+- `src/crosscheckDraftsFourth.test.tsx > Q46 앞서 보낸 내용의 거절을 그 뒤 고친 초안에 붙이지 않는다`
+
+**Scope.** No full backend or web suite, hosted run, live upgrade or return, engine training, browser run, real quota exhaustion or real sleeping or duplicated tab. No product or existing test changes. The configured Python checks, Node tools and temporary test processes all exited. The checkout process list showed only the listing shell, which exited too. No detached job to stop. `mvr --drop` removed the checkout.
+
+## Fifth reading
+
+Joint head `aa97f133591e`. **A — Do not sign as a whole.** The verdict repair holds, but an engine test can still run nowhere with its engine. **B — Do not sign.** A restored document can send without asking or erase a more recent local drawing. Two MAJOR, one MEDIUM, three MINOR.
+
+**First observation.** On the development server through `mvr`, three repetitions of `second-label.spec.ts:264` at 1366×768 (region) passed unchanged, zero failed or skipped. The test waits two seconds after the shortcuts. The region editor can put up a 3.2 second warning at the shortcuts themselves. An earlier warning can therefore still be on the screen when the operator presses the button. The hosted run did not read the stored decision after the toast assertion failed.
+
+### A · Server
+
+I found no new path from a stored count to a missed defect after a normal save. The startup backfill has an additional cost. No claim about unsupported catalogue edits before a save.
+
+| ID | Decision | Evidence |
+|---|---|---|
+| Q41 | Closed | `input_answers.py:134–168,193–205,365–398,519–541` compares the base with the prior photo content reconstructed from the change journal, checks the previous misses as a prefix and checks each saved evidence answer. Both `test_same_count_other_input` cases reject the old base and give REVIEW with one label change. |
+| Q42 | Closed for the original fixture | `scripts/ci/suite.py:90–115,181–196` follows ancestor conftests. `test_conftest_engine_fixture` now includes the caller. Q50 is a different fixture registration. |
+| Q43 | Closed for direct relative imports | `scripts/ci/related_checks.py:103–114,126–138` expands relative names. `test_related_relative_helper` selects the caller. Q51 covers an indirect use. |
+| Server runner | Closed for nested and overlapping names | `scripts/rebuild/run_backend_tests.sh:25–28,47–49` now takes the sorted union and uses each index once. `test_discovery_and_shards` covers a nested overlap. Fewer than eight files would still give empty shard arguments and let pytest discover tests by default. The production tree is larger. |
+| Return note | Closed for committed imports | `routes.py:1545–1562` commits an import job, the number when supplied, and photos together. `upgrade_return.py:584–596,1641,1819` gives the warning for any lost new job except a successful training, including jobs with no import number. It is conditional, so harmless but sometimes unnecessary. `test_every_kind_brings_its_own_sentence_and_no_other` and `test_an_import_since_the_update_says_that_its_number_can_run_again`. |
+
+The previous snapshot retains its own numbers. A changed existing job, a successful model, a photo edit or a project row alone does not create an import number. New projects also go through the job comparison. Images, labels, part keys, requests and reading drafts have separate comparisons. I found no additional unreported human edit in the two new tables. A new ledger of photo writes can be rebuilt. This is a review of the supported return path, not a live downgrade.
+
+**Where a number or time remains.** I agree none of the following alone authorizes a pass. There are three qualifications to “every save.” The content check covers photo IDs, splits and serialized bodies, not original file bytes or a separately damaged part index. The append and split-publishing paths (`photo_pages.py:677–769,857–879`) can commit without rebuilding the answers. Their changes are journaled for the next comparison. Preparation also calls `_proven` but stores derived rows, not corrected settings by itself.
+
+| Location in `backend/api/v2` | What the comparison actually decides |
+|---|---|
+| `input_answers.edits/sums`, `photo_rows.note` | Lists of edits and counts of marks. A cached row must match its base. Outside the commit `note` now calls `kept` and reads all photos, stronger and costlier than the report suggests. |
+| `photo_rows.reading`, `store.catalogue_mark` | Reject a stale lazy reader, reuse one job reading, or cancel background preparation. Preparation also rechecks current photo content. |
+| `inspection_region._normal_changed`, `search_jobs._role_changed` | A different revision holds or stops resume. Equal revisions still compare good-class names when roles exist. The legacy case with no explicit role uses original classes. |
+| `inspection_region.approval/check_approval` | Release exceptions are ignored. Other records depend on the rule revision and any scoped region digest. The precondition checks the displayed revision, then checks field evidence, good class and region holds. No independent comparison of the entire pass rule. |
+| `inspection_region._verified_region` | The file signature selects a previously verified manifest under its digest. A hit reuses the parsed answer. |
+| `evaluation_jobs.asked_now/_failure_marks`, `unseen_comparison.stamp` | Replay identity, retry of a failed computation and freshness of comparison details. Box and mask changes rely on a revision bump for replay. |
+| `training_options.split_digest` | Training split and comparison compatibility. Mark edits likewise require a revision bump. |
+| `field_learning.record/_line_record`, photo edits | Concurrency checks against what the person saw. The line path separately checks the recorded human verdict and standing. |
+
+**Work per batch.** In `test_move_many_is_one_save` the real move route for 20 of 48 synthetic photos made two full passes in classification, three in anomaly detection. The move plan commits once after the loop (`moves.py:202–239`). The import appends once and the label request uses one transaction. Separate individual edits pay separately. I found no per-photo call in those batch routes. Q52 is quadratic across fixed-size chunks.
+
+**Discovery.** On the development server with one Python process, one-minute load 19.02 at start and 18.75 at finish, the product tree before adding these cases had 1,127 backend files (0.02 s), 39 engine (13.31 s), 16 anomaly (5.80 s) and one smart label (5.84 s). Eight parts per lane had exactly the discovered union without duplicates. Later lanes shared a warm AST cache. Related selection for `input_answers.py`, test `conftest.py` and `suite.py` together took 0.69 s for 41 references. This was an inline read-only measurement through `mvr`, outside the test queue. No minutes-long scan observed. Mandatory cases and source guards keep the real backend selection nonempty even when the affected case is absent.
+
+### B · Window drafts
+
+**Do not sign B.** The right to send is in memory, not in the restored data. A browser can restore memory itself. An unfinished leave and edits in another document of the same tab expose two gaps in that case. These are simulated lifecycle events, not claims about how often a browser caches a particular page.
+
+| ID | Decision | Code and case |
+|---|---|---|
+| Q39 | Closed | `messages.editorFrame.ts:82–88` no longer asserts a closed window. Fourth Q39 sees the neutral copy origin. |
+| Q40 | Closed with a storage exception | `windowDraft.ts:466–490` and `domain/reading.ts:392–419` retain answers by account and project through reload. Fourth Q40 returns to B after discarding A. If that write fails, the same question can return. Manual point 5 omits this exception. |
+| Q44 | Closed | `windowDraft.ts:206–210,389,426–435` reconstructs the choice before writing after reload. Fourth Q44 leaves the server empty. The question can become a generic “no server draft” instead of the earlier expiry notice. |
+| Q45 | Closed for the copied session | The constructor reads only draft content. Fourth Q45 copies the complete session and starts background wake. No inherited clear is sent. Q48 concerns an actual surviving document. |
+| Q46 | Closed | `windowDraft.ts:392–400` retries changed content after an earlier rejection. Fourth Q46 saves the smaller draft. |
+
+Removing the window key, sender field, departure marker and channel also removed any reliable “who made this” or live-maker preference. A remaining local draft comes first, even if its maker is still alive. Authentication and account/project keys remain separate. The restored object no longer has a base or a prior rejection. Choosing it uses the revision just read. A stored refusal can be offered again, without an automatic retry. The independent `held` flag still drives the reload-loss warning. A same-document sign-in may resume a self-made pending edit. A new document asks.
+
+**Customer limits** (`docs/manual/quality.md:142–149`). The instructions are readable. I would accept (1) loss on close before save or choice, including closing before reopening the project, (2) loss on a login unable to save, (3) a blank offline new window and read-only surviving copy, (4) no guarantee after a crash, and (5) 30-day expiry with a new choice. Points 2–4 cover them except that the offline copy being view-only is implicit. I would accept (6) losing memory-only work on an explicitly confirmed account change or company sign-in and (7) removal of the older unsent copy after replacement fails. Point 4 explains the affected project's loss and the actions to avoid.
+
+I would not rely on the browser alone for the two exceptions. An account change in another tab hides this screen and schedules its removal even on staying (`TeamSession.tsx:265–278`). Linking a company account from the menu leaves without the specific draft dialog. A generic browser prompt cannot describe the lost project and may be suppressed. Point 4 does not name these paths. Suggested addition — “다른 창에서 계정을 바꾸거나 계정 메뉴에서 사내 계정을 연결할 때는 브라우저에서만 물을 수 있습니다. 먼저 이 창의 초안이 서버에 저장됐는지 확인하십시오.”
+
+### Findings
+
+| ID | Severity | Place | Input, observation and expected result | Case |
+|---|---|---|---|---|
+| Q47 | MEDIUM | `web/src/screens/access/ReviewAssignment.tsx:214–236`, `web/src/screens/data/SegmentationEditor.tsx:482,504` | At 1366×768 press the locked editor shortcuts, drag, then confirm with a reason. Delay only the follow-up queue GET after a successful POST. The old warning expires and the screen stays silent about the stored decision through 15 seconds. Show the decision when the POST succeeds, independently of list refresh. | `web/e2e-team/crosscheck-decision-fifth.spec.ts` |
+| Q48 | MAJOR | `windowDraft.ts:347–355,380–393,666–670` | The pagehide flush awaits ownership. Restore the document before the answer. Revocation of `made` waits in the same queue as the flush. The first PUT begins **after** restoration with no question. Ask before starting a send after restoration. | Fifth Q48, controlled ownership response |
+| Q49 | MAJOR | `windowDraft.ts:206–211,568–571,666–670` | A clean editor is cached. The next document in that tab leaves a newer unsent region in session storage while offline. Back restores the first editor as saved. Its next edit silently replaces the later copy and then deletes it on save. Check the current slot before allowing editing. | Fifth Q49, two documents sharing one session |
+| Q50 | MINOR | `scripts/ci/suite.py:181–193` | A conftest imports an autouse fixture that skips without the engine. No test argument names it. The CPU lane finds the test, engine discovery returns nothing. Follow the imported fixture's decorator. The author's `imported` parametrization skips decorators. | `test_imported_autouse` |
+| Q51 | MINOR | `scripts/ci/related_checks.py:121–139` | Change a fixture or the helper imported relatively by its conftest. Neither selects the only consumer in the small package. Follow the fixture dependency. The conftest half was already disclosed. | `test_changed_fixture[conftest]`, `[support]` |
+| Q52 | MINOR | `backend/api/v2/duplicate_labels.py:125–171`, `photo_pages.py:395–396` | The startup backfill of 301 missing pixel hashes scans all 301 photos four times. Work grows as catalogue size times the number of 100-photo commits. Avoid a fresh whole-catalogue scan per chunk if possible without weakening verification. | `test_historical_photos_are_not_all_read_per_chunk` |
+
+**Q47, evidence and limit.** In all three controlled runs the warning was already present before the drag. The observer saw warning → empty → success, never success → warning. The decision POST returned 200. The other person read `confirmed` with the supplied reason and no remaining defect pixels before the refresh was released. The only write to the project was `review/actions`. No mask write and no second refusal. The button is disabled for unsaved changes (`ExpertSlot.ts:35`). The editor warning is page-scoped. The successful callback awaits multiple invalidations before displaying the outcome. A stalled read can leave a person without that answer, and leaving the document during that interval loses the pending message. On releasing the read in this case, the correct line appeared and the application returned to Today. The reading draft code has no role in this sequence. This gives a reproducible third explanation. It cannot prove the hosted transaction was stored or that the hosted queue stalled. That would require that run's network or catalogue evidence.
+
+### Checks for the fifth reading
+
+The fifth cases are in `backend/tests/test_crosscheck_late_fifth_2026_12_30.py`, `web/src/crosscheckDraftsFifth.test.tsx` and `web/e2e-team/crosscheck-decision-fifth.spec.ts`. All checks ran through `mvr` on the development server. No product or existing test edits were retained.
+
+- **Mutation A.** With only `input_answers.py` restored from `aa97f13359^1`, both cases failed by returning OK under `opened_release` (two failed, zero passed or skipped). Restored code gave REVIEW in both. Shipped gates remain closed.
+  - `backend/tests/test_crosscheck_late_fourth_2026_12_30.py::test_same_count_other_input[previous-photo]`
+  - `backend/tests/test_crosscheck_late_fourth_2026_12_30.py::test_same_count_other_input[sibling-base]`
+- **Mutation B.** With `windowDraft.ts` and `domain/reading.ts` from `00a917810c^1`, Q44 published the local drawing and Q45 cleared the server. Removing only the reading screen keys from `DataScreen.tsx:67` and `TrainScreen.tsx:109` in the same run made the existing project transition case return two null keys instead of two project IDs. Three failed, zero passed, 22 filtered. All temporary changes were restored.
+  - `src/crosscheckDraftsFourth.test.tsx > Q44 서버 초안이 만료되어 다시 물은 뒤 다시 불러와도 답을 기다린다`
+  - `src/crosscheckDraftsFourth.test.tsx > Q45 다른 문서로 떠난 뒤 복제한 창도 따라온 내용을 몰래 보내지 않는다`
+  - `src/crosscheckLate.test.tsx > 사진과 만들기 모두 다음 프로젝트에서는 새 화면을 연다`
+- **Restored Python.** 149 passed, four expected failures, zero skipped or failed. Files under `backend/tests/` were `test_crosscheck_late_fourth_2026_12_30.py`, `test_crosscheck_late_fifth_2026_12_30.py`, `test_label_save_form_2026_12_29.py`, `test_opened_server.py`, `test_service_text_encoding.py`, `test_release_gate.py` and `test_upgrade_return_losses_2026_12_24.py`. The save-form guard still checks the code and now expects form 4 and the new functions.
+  - `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_historical_photos_are_not_all_read_per_chunk`
+  - `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_imported_autouse`
+  - `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_changed_fixture[conftest]`
+  - `backend/tests/test_crosscheck_late_fifth_2026_12_30.py::test_changed_fixture[support]`
+- **Author's Python cases.** `backend/tests/test_late_requests_second_2026_12_30.py` selected by `-k "an_old_row_that_is_not_the_old_one or evidence_in_the_settings or photos_are_compared or an_answer_beside or record_of_misses or corrected_photo_holds or fixture_of_a_conftest or relative_import"`. 45 passed, eight parametrized combinations skipped by the author, 92 deselected, zero failed.
+- **Web.** Both runs of `src/crosscheckDraftsFifth.test.tsx`, `src/crosscheckDraftsFourth.test.tsx`, `src/crosscheckDraftsThird.test.tsx`, `src/crosscheckLate.test.tsx`, `src/screens/reading/useDraft.cases.test.ts` had 114 passes, two expected failures, no unexpected failures or skips per run. The new passing cases covered restored storage, the wrong account, offline wake and a second writer replacing the legacy slot. In Q48 PUT count went from zero to one after restoration. In Q49 the new slot disappeared and only the earlier document's edit reached the server. Final Prettier and ESLint passed for both new TypeScript files, and project `tsc --noEmit` passed. The initial formatting comparison found one multiline call in the browser case, reformatted before the final checks.
+  - `src/crosscheckDraftsFifth.test.tsx > Q48 떠날 때 시작한 본인 확인이 뒤로 가기 뒤에 끝나면 보내기 전에 묻는다`
+  - `src/crosscheckDraftsFifth.test.tsx > Q49 되살린 문서가 같은 창의 다음 문서에 남긴 영역을 확인 없이 덮지 않는다`
+- **Team browser, real server, synthetic photo, 1366×768.** Original case three passes, then two Q47 expected failures, then one original pass and one Q47 expected failure together after formatting. Four ordinary passes and three expected failures, zero unexpected failures or skips. Playwright includes expected failures in its passing total. The original and controlled cases were:
+  - `e2e-team/second-label.spec.ts:264:5 › 표시를 지우는 요청 1366×768 영역: 지울 표시로 확대해 열고, 사유 없이는 지울 수 없다`
+  - `e2e-team/crosscheck-decision-fifth.spec.ts:20:1 › Q47 확정 답을 받은 뒤 목록을 기다리는 동안에도 결정을 알린다`
+
+**Limits.** No full suites, hosted replay, real browser cache eviction or OS crash, real full storage, company sign-in journey, live downgrade, large-mask timing or GPU work. The historical hosted failure's cause remains unverified. No product screens changed. The browser, isolated team servers and identity provider ran under the team wrapper and exited with it. The build, Python, measurement, Node and test processes ended. The final listing found only the checking shell and no listener on either test port. No detached work to stop. `mvr --drop` removed the checkout.

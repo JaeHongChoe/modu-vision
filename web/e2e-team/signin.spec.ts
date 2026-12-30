@@ -494,7 +494,7 @@ test('저장하지 않은 박스가 있는 앞사람의 탭에 남기로 해도 
   }
 });
 
-test('저장하지 못한 읽기 초안은 다음 사람의 로그인으로 보내지 않고, 본인이 그 창에서 로그인하면 이어서 저장한다', async ({
+test('저장하지 못한 읽기 초안은 다음 사람의 로그인으로 보내지 않고, 본인이 그 창에서 로그인하면 묻고 저장한다', async ({
   page,
   browser,
 }) => {
@@ -539,18 +539,25 @@ test('저장하지 못한 읽기 초안은 다음 사람의 로그인으로 보�
     expect(writes).toEqual([]);
     expect((await send(second, path)).value.draft).toBeNull();
 
-    // 다른 창에는 보내지 않은 내용이 없다. 본인이 그 창에서 다시 로그인하면 이어서 저장한다
+    const kept = async () => (await send(page, path)).value.draft?.regions[0].rule.pattern;
+    // 2026-12-30의 결정: 문서를 다시 읽은 창은 스스로 이어 보내지 않고 한 번 묻는다
+    const chooseFound = async (value: string) => {
+      await expect(line).toContainText('저장하지 못한 초안이 남아 있');
+      expect(await kept()).not.toBe(value);
+      await line.getByRole('button', { name: '남아 있던 초안 사용' }).click();
+      await expect.poll(kept).toBe(value);
+    };
+
+    // 다른 창에는 보내지 않은 내용이 없다. 본인이 그 창에서 다시 로그인하면 그 프로젝트에서 묻는다
     await signOut(second);
     await second.close();
     await expect(page.getByRole('heading', { name: '로그인', exact: true })).toBeVisible();
     await signIn(page, one);
     await expect(today(page)).toBeVisible();
-    await expect
-      .poll(async () => (await send(page, path)).value.draft?.regions[0].rule.pattern)
-      .toBe('KB-######');
+    await page.goto(`/p/${id}/data`);
+    await chooseFound('KB-######');
 
     // 보내지 못한 채 로그아웃하려 하면 요청하기 전에 묻는다
-    await page.goto(`/p/${id}/data`);
     const first = page.locator('.reading-main').getByRole('button', { name: /^영역 1 왼쪽/ });
     await first.click();
     await page.route('**/ocr/region-draft', (route) => route.abort());
@@ -585,12 +592,12 @@ test('저장하지 못한 읽기 초안은 다음 사람의 로그인으로 보�
     expect(logouts).toHaveLength(1);
     await page.unroute('**/ocr/region-draft');
     await signIn(page, one);
-    await expect
-      .poll(async () => (await send(page, path)).value.draft?.regions[0].rule.pattern)
-      .toBe('KC-######');
+    await expect(today(page)).toBeVisible();
+    await page.goto(`/p/${id}/data`);
+    await chooseFound('KC-######');
 
-    // 서버가 로그인을 끝내면 물을 수 없다. 같은 창에서 같은 계정으로 돌아오면 묻지 않고 이어서 저장한다.
-    // 창의 저장소까지 쓸 수 없으면(둘째) 문서를 다시 읽지 않으므로 그때도 남는다
+    // 서버가 로그인을 끝내면 떠나기 전에 물을 수 없다. 같은 창에서 같은 계정으로 돌아오면 편집기가 묻는다.
+    // 창의 저장소까지 쓸 수 없으면(둘째) 문서를 다시 읽지 않으므로 묻지 않고 이어서 저장한다
     const questions: string[] = [];
     for (const [value, full] of [
       ['KD-######', false],
@@ -617,13 +624,152 @@ test('저장하지 못한 읽기 초안은 다음 사람의 로그인으로 보�
       await expect(page.getByRole('heading', { name: '로그인', exact: true })).toBeVisible();
       await page.unroute('**/ocr/region-draft');
       await signIn(page, one);
+      if (!full) await chooseFound(value);
       await expect(line).toContainText('서버에 저장됨');
       await first.click();
       await expect(pattern).toHaveValue(value);
-      expect((await send(page, path)).value.draft.regions[0].rule.pattern).toBe(value);
+      expect(await kept()).toBe(value);
       page.off('dialog', heard);
     }
     expect(questions).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test('창의 저장소가 거절한 읽기 초안이 있으면 다른 계정과 사내 계정으로 로그인하기 전에 묻는다', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const { context, admin, people } = await prepare(browser, ['manager', 'manager']);
+  const [one, two] = people as [Person, Person];
+  await page.setViewportSize({ width: 1600, height: 900 });
+  try {
+    const { status, id } = await withPhoto(admin, 'text_reading', people);
+    test.skip(status !== 201, '문자 읽기 모델이 없는 서버');
+    await page.route('**/api/session/sign-in-options', (route) =>
+      route.fulfill({ json: { sso: { name: '사내 계정' } } }),
+    );
+    await page.route('**/api/session/sso/start**', (route) =>
+      route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<h1>사내 로그인</h1>' }),
+    );
+    const sent: string[] = [];
+    page.on('request', (r) => {
+      const path = new URL(r.url()).pathname;
+      if (path.endsWith('/session/login') || path.endsWith('/sso/start')) sent.push(path);
+    });
+    const leaving: string[] = [];
+    page.on('dialog', (dialog) => {
+      leaving.push(dialog.type());
+      void dialog.accept();
+    });
+    const pattern = page.getByLabel('형식', { exact: true });
+    const line = page.locator('.reading-bar .save-line');
+    const door = page.getByRole('heading', { name: '로그인', exact: true, includeHidden: true });
+    const ask = page.getByRole('alertdialog');
+    const company = page.getByRole('button', { name: '사내 계정으로 로그인' });
+    /** 초안을 그리고 저장하지 못한 채 로그인이 끝난다 */
+    const interrupted = async (value: string, refused: boolean) => {
+      await page
+        .locator('.reading-main')
+        .getByRole('button', { name: /^영역 1 왼쪽/ })
+        .click();
+      if (refused)
+        await page.evaluate(() => {
+          Storage.prototype.setItem = () => {
+            throw new DOMException('full', 'QuotaExceededError');
+          };
+        });
+      await page.route('**/ocr/region-draft', (route) => route.abort());
+      await pattern.fill(value);
+      await expect(line.getByRole('button')).toBeVisible();
+      await page.context().clearCookies();
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(door).toBeVisible();
+      await page.unroute('**/ocr/region-draft');
+      sent.length = leaving.length = 0;
+    };
+    const url = `/p/${id}/data`;
+    await page.goto(url);
+    await signIn(page, one);
+    await drag(
+      page,
+      page.getByRole('application', { name: /참조 사진 위의 영역 편집/ }),
+      [0.05, 0.1],
+      [0.6, 0.5],
+    );
+    await expect(line).toContainText('서버에 저장됨');
+    await interrupted('KA-######', true);
+
+    // 답하기 전에는 아무 요청도 이동도 없고, 안전한 답이 기본이다. 대소문자나 빈칸만 달라도 묻는다
+    const shots = async (name: string) => {
+      if (!process.env.MV_CAPTURE_DIR) return;
+      for (const [width, height] of [
+        [1366, 768],
+        [1920, 1080],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: `${process.env.MV_CAPTURE_DIR}/${name}-${width}.png` });
+      }
+    };
+    for (const username of [two.username, one.username.toUpperCase(), ` ${one.username}`]) {
+      await signIn(page, { ...two, username });
+      await expect(ask).toContainText('초안 1개');
+      await expect(ask.getByRole('button', { name: '로그인하지 않기' })).toBeFocused();
+      if (username === two.username) await shots('loss-account');
+      await page.keyboard.press(username === two.username ? 'Enter' : 'Escape');
+      await expect(ask).toBeHidden();
+    }
+    for (const key of ['Enter', 'Escape']) {
+      await company.click();
+      await expect(ask).toContainText('초안 1개');
+      await expect(ask.getByRole('button', { name: '이동하지 않기' })).toBeFocused();
+      if (key === 'Enter') await shots('loss-company');
+      await page.keyboard.press(key);
+      await expect(ask).toBeHidden();
+      await expect(company).toBeEnabled();
+    }
+    expect([sent, leaving]).toEqual([[], []]);
+    expect(new URL(page.url()).pathname).toBe(url);
+
+    // 같은 사람의 비밀번호 로그인은 묻지 않고, 메모리의 초안을 이어서 저장한다
+    await signIn(page, one);
+    await expect(line).toContainText('서버에 저장됨');
+    await page
+      .locator('.reading-main')
+      .getByRole('button', { name: /^영역 1 왼쪽/ })
+      .click();
+    await expect(pattern).toHaveValue('KA-######');
+
+    // 버리기로 고른 때만 나간다. 브라우저가 한 번 더 묻지 않는다
+    await interrupted('KB-######', true);
+    await company.click();
+    await ask.getByRole('button', { name: '초안을 버리고 이동' }).click();
+    await expect(page.getByRole('heading', { name: '사내 로그인' })).toBeVisible();
+    expect([sent, leaving]).toEqual([['/api/session/sso/start'], []]);
+
+    // 창의 저장소에 남은 초안은 지금처럼 이 물음 없이 간다
+    await page.goto(url);
+    await signIn(page, one);
+    await expect(line).toContainText('같은 계정으로 다른 PC에서');
+    await interrupted('KC-######', false);
+    await company.click();
+    await expect(page.getByRole('heading', { name: '사내 로그인' })).toBeVisible();
+    expect([sent, leaving]).toEqual([['/api/session/sso/start'], ['beforeunload']]);
+    await page.goto(url);
+    await signIn(page, one);
+    await expect(line).toContainText('저장하지 못한 초안이 남아 있');
+    await line.getByRole('button', { name: '서버의 초안 사용' }).click();
+    await expect(line).toContainText('같은 계정으로 다른 PC에서');
+
+    await interrupted('KD-######', true);
+    await signIn(page, two);
+    await ask.getByRole('button', { name: '초안을 버리고 로그인' }).click();
+    await expect(today(page)).toBeVisible();
+    await expect(page.getByLabel(/계정 메뉴/)).toHaveAccessibleName(new RegExp(two.username));
+    expect(sent).toEqual(['/api/session/login']);
   } finally {
     await context.close();
   }

@@ -131,13 +131,22 @@ describe('서버의 초안을 읽기 전', () => {
     expect(server()).toBe('first second');
   });
 
-  it('다시 불러온 창의 보내지 않은 내용은 서버를 읽지 못해도 바로 보이고 고칠 수 있다', async () => {
+  // 2026-12-30의 결정: 다시 불러온 창은 스스로 이어 보내지 않고 한 번 묻는다 (reading-drafts-2026-12-30.md, 규칙 1)
+  it('다시 불러온 창의 보내지 않은 내용은 서버를 읽지 못해도 보이고, 읽은 뒤에 묻는다', async () => {
     const again = await (await offline('a')).reload();
-    expect([again.ids(), isLocked(again.sync())]).toEqual(['first a', false]);
-    again.draw('b');
+    await soon();
+    expect([again.ids(), again.sync().state, isLocked(again.sync())]).toEqual([
+      'first a',
+      'unread',
+      true,
+    ]);
+    expect(words(again)).toContain(RS.waiting);
     world.down = false;
     await retried();
-    expect([again.sync().state, server()]).toEqual(['saved', 'first a b']);
+    expect([again.sync().state, again.ids(), server()]).toEqual(['question', 'first a', 'first']);
+    again.page.choose('mine');
+    await soon();
+    expect([again.sync().state, server()]).toEqual(['saved', 'first a']);
   });
 
   it('화면이 채운 기준 사진만으로는 저장할 것이 생기지 않는다', async () => {
@@ -204,7 +213,8 @@ describe('보내지 못한 때', () => {
     },
   );
 
-  it('받지 않은 내용은 다시 불러와도 보내지 않고, 다시 저장을 누르면 보낸다', async () => {
+  // 2026-12-30의 결정: 다시 불러온 창은 스스로 이어 보내지 않고 한 번 묻는다 (reading-drafts-2026-12-30.md, 규칙 1)
+  it('받지 않은 내용은 다시 불러와도 보내지 않고, 사용하기로 고르면 보낸다', async () => {
     const w = await opened();
     world.refuse = new ApiError('draft_too_large', '초안이 너무 큽니다.');
     w.draw('a');
@@ -212,9 +222,8 @@ describe('보내지 못한 때', () => {
     world.refuse = null;
     const again = await w.reload();
     await retried();
-    expect([world.puts, again.sync().state, again.ids()]).toEqual([1, 'rejected', 'first a']);
-    expect(words(again)).toContain(RS.rejected('초안이 너무 큽니다.'));
-    again.page.retry();
+    expect([world.puts, again.sync().state, again.ids()]).toEqual([1, 'question', 'first a']);
+    again.page.choose('mine');
     await soon();
     expect([server(), again.sync().state]).toEqual(['first a', 'saved']);
   });
@@ -460,7 +469,8 @@ describe('이전 버전이 localStorage에 남긴 사본', () => {
     expect(w.sync().state).toBe('question');
   });
 
-  it('고른 사본은 서버에 저장된 뒤에 지운다. 그 전에 다시 불러와도 이어서 저장하고 지운다', async () => {
+  // 2026-12-30의 결정: 다시 불러온 창은 스스로 이어 보내지 않고 한 번 묻는다 (reading-drafts-2026-12-30.md, 규칙 1)
+  it('고른 사본은 서버에 저장된 뒤에 지운다. 그 전에 다시 불러오면 한 번 묻는다', async () => {
     world.server = null;
     put();
     const w = await opened();
@@ -471,7 +481,29 @@ describe('이전 버전이 localStorage에 남긴 사본', () => {
     const again = await w.reload();
     world.down = false;
     await retried();
+    expect([again.sync().state, server(), world.local.size]).toEqual(['question', '', 1]);
+    again.page.choose('mine');
+    await soon();
     expect([again.sync().state, server(), world.local.size]).toEqual(['saved', 'old', 0]);
+  });
+
+  it('고른 뒤 다시 불러와 버린 초안은 사본에서 또 묻지 않는다', async () => {
+    put();
+    const w = await opened();
+    world.down = true;
+    w.page.choose('mine');
+    await later();
+    const again = await w.reload();
+    world.down = false;
+    await retried();
+    again.page.choose('server');
+    await soon();
+    expect([again.sync().state, server(), world.local.size, again.session.size]).toEqual([
+      'saved',
+      'first',
+      0,
+      0,
+    ]);
   });
 
   it('팀 서버에서는 작성자가 없는 사본을 보이지도 지우지도 않는다', async () => {
@@ -556,17 +588,25 @@ describe('문서가 가진 초안들', () => {
     expect([server(), m.asks()]).toEqual(['a', false]);
   });
 
-  it('다시 불러온 뒤에는 초안 화면을 열지 않아도 이 계정의 것만 이어서 보낸다', async () => {
+  // 2026-12-30의 결정: 다시 불러온 창은 스스로 이어 보내지 않고 한 번 묻는다 (reading-drafts-2026-12-30.md, 규칙 1)
+  it('창의 저장소에서 찾은 것은 어느 계정의 로그인으로도 스스로 보내지 않고, 본인에게만 묻는다', async () => {
     const session = new Map<string, string>();
     const m = await load(session);
     const draft = withRegions('kept');
-    writeUnsent('p', { draft, base: 'r1' }, sessionStorage, 'one');
+    writeUnsent('p', { draft }, sessionStorage, 'one');
     m.wakeDrafts(api, { owner: 'two', own: () => true });
     m.wakeDrafts(api, { own: () => true });
     await soon();
+    expect(m.asks()).toBe(false);
     const kept = () => [...session.keys()].filter((k) => k.startsWith('mv-reading-unsent')).length;
     expect([server(), kept()]).toEqual(['first', 1]);
     m.wakeDrafts(api, { owner: 'one', own: () => true });
+    await retried();
+    expect([server(), kept(), m.asks(), world.puts]).toEqual(['first', 1, true, 0]);
+    const d = m.windowDraft(api, { ...place, owner: 'one' });
+    d.open();
+    await soon();
+    d.choose('mine');
     await soon();
     expect([server(), kept()]).toEqual(['kept', 0]);
   });
@@ -621,6 +661,39 @@ describe('문서가 가진 초안들', () => {
     expect([server(), m.draftsHeld()]).toEqual(['a', true]);
   });
 
+  it('창의 저장소가 거절한 초안이 있을 때만, 답하기 전에는 다른 계정이나 사내 계정으로 보내지 않는다', async () => {
+    const session = new Map<string, string>();
+    const m = await load(session);
+    const { useDraftLoss } = await import('../AccountActions');
+    let ask!: ReturnType<typeof useDraftLoss>['ask'];
+    renderToStaticMarkup(
+      createElement(() => {
+        ask = useDraftLoss().ask;
+        return null;
+      }),
+    );
+    const answered = async (...args: Parameters<typeof ask>) => {
+      const went = vi.fn();
+      void ask(...args).then(went);
+      await retried();
+      return went.mock.calls;
+    };
+    const d = m.windowDraft(api, place);
+    d.open();
+    await soon();
+    world.down = true;
+    d.update({ regions: [region('a')] });
+    expect([m.unheldDrafts(), await answered('account')]).toEqual([0, [[true]]]);
+    vi.spyOn(session, 'set').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    d.update({ regions: [region('b')] });
+    expect(m.unheldDrafts()).toBe(1);
+    expect([await answered('account'), await answered('company')]).toEqual([[], []]);
+    // 같은 사람이 비밀번호로 돌아오면 이 문서의 메모리에서 이어진다
+    expect(await answered('account', true)).toEqual([[true]]);
+  });
+
   it('누구의 로그인인지 거듭 확인하지 못하면 멈추고, 눌러야 한다고 알린다', async () => {
     const m = await load(new Map());
     let own = true;
@@ -666,8 +739,8 @@ describe('문서가 가진 초안들', () => {
     expect(m.asks()).toBe(false);
   });
 
-  describe('복제한 창', () => {
-    /** 창 하나가 그리고 저장하지 못했다. 그때의 sessionStorage가 복사된다 */
+  describe('찾은 것', () => {
+    /** 창 하나가 그리고 저장하지 못했다. 그때의 sessionStorage를 다른 문서가 찾는다 */
     async function maker() {
       const session = new Map<string, string>();
       const m = await load(session);
@@ -679,74 +752,78 @@ describe('문서가 가진 초안들', () => {
       await later();
       return { m, d, session };
     }
-    /** 창 사이의 물음은 시험용 시계를 쓰지 않는다 */
-    const heard = async () => {
-      for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
-    };
-    beforeEach(() => {
-      vi.useRealTimers();
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    });
 
-    it('다시 불러온 창은 그대로 이어서 보낸다', async () => {
-      const { m, d, session } = await maker();
-      m.target.dispatchEvent(new Event('pagehide'));
-      await soon();
-      d.signedOut();
-      world.down = false;
-      const again = await load(session);
-      again.wakeDrafts(api, { own: () => true });
-      await soon();
-      expect(server()).toBe('a');
-    });
-
-    it('남긴 창이 열려 있으면 이 창의 것은 지우고 서버의 초안을 보인다', async () => {
-      const { d, session } = await maker();
-      const copy = new Map(session);
-      world.down = false;
-      d.signedOut();
-      const puts = world.puts;
-      const m = await load(copy);
-      m.wakeDrafts(api, { own: () => true });
-      const c = m.windowDraft(api, place);
-      await soon();
-      expect([world.puts - puts, copy.has(unsentKey), m.asks()]).toEqual([0, true, false]);
-      c.open();
-      await soon();
-      await heard();
-      await soon();
-      expect([c.get().sync.state, ids(c.get().draft)]).toEqual(['saved', 'first']);
-      expect([world.puts - puts, copy.has(unsentKey), session.has(unsentKey)]).toEqual([
-        0,
-        false,
-        true,
-      ]);
-    });
-
-    it.each(['mine', 'server'] as const)(
-      '남긴 창이 닫혔으면 편집기에서 묻고, 고른 뒤에만 보낸다: %s',
-      async (side) => {
-        const { session } = await maker();
-        const copy = new Map(session);
-        // 답할 창이 없다
-        copy.set(unsentKey, copy.get(unsentKey)!.replace(/"by":"\w+"/, '"by":"closed"'));
-        world.down = false;
-        const puts = world.puts;
-        const m = await load(copy);
-        const c = m.windowDraft(api, place);
-        c.open();
-        await soon();
-        await vi.advanceTimersByTimeAsync(1_000);
-        expect(c.get().sync).toMatchObject({ state: 'question', question: { from: 'copy' } });
-        expect([ids(c.get().draft), world.puts - puts, m.asks()]).toEqual(['a', 0, true]);
-        m.wakeDrafts(api, { own: () => true });
-        await soon();
-        expect(world.puts - puts).toBe(0);
-        c.choose(side);
-        await soon();
-        expect(server()).toBe(side === 'mine' ? 'a' : 'first');
-        expect([c.get().sync.state, copy.has(unsentKey)]).toEqual(['saved', false]);
+    describe.each(['다시 불러온 창', '남긴 창이 열린 채 복제한 창', '떠난 뒤에 복제한 창'])(
+      '%s',
+      (how) => {
+        it.each(['mine', 'server'] as const)(
+          '편집기에서 묻고, 고른 뒤에만 보낸다: %s',
+          async (side) => {
+            const { m, d, session } = await maker();
+            if (how !== '남긴 창이 열린 채 복제한 창')
+              m.target.dispatchEvent(new Event('pagehide'));
+            await soon();
+            const found = how === '다시 불러온 창' ? session : new Map(session);
+            d.signedOut();
+            world.down = false;
+            const puts = world.puts;
+            const again = await load(found);
+            again.wakeDrafts(api, { own: () => true });
+            await retried();
+            const c = again.windowDraft(api, place);
+            expect([world.puts - puts, server(), again.asks()]).toEqual([0, 'first', true]);
+            c.open();
+            await retried();
+            expect(c.get().sync).toMatchObject({ state: 'question', question: { from: 'copy' } });
+            expect([ids(c.get().draft), world.puts - puts]).toEqual(['a', 0]);
+            c.choose(side);
+            await soon();
+            expect(server()).toBe(side === 'mine' ? 'a' : 'first');
+            expect([c.get().sync.state, found.has(unsentKey), again.asks()]).toEqual([
+              'saved',
+              false,
+              false,
+            ]);
+          },
+        );
       },
     );
+
+    it('브라우저가 되살린 문서도 떠나기 전에 만든 것을 다시 묻는다', async () => {
+      const { m, d } = await maker();
+      const puts = world.puts;
+      m.target.dispatchEvent(new Event('pagehide'));
+      await soon();
+      expect(world.puts - puts).toBe(1);
+      world.down = false;
+      await retried();
+      m.target.dispatchEvent(new Event('online'));
+      await retried();
+      m.target.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+      await soon();
+      expect([world.puts - puts, server(), d.get().sync.state]).toEqual([1, 'first', 'question']);
+      d.choose('mine');
+      await soon();
+      expect([server(), d.get().sync.state]).toEqual(['a', 'saved']);
+    });
+
+    it('초안을 받지 않는 로그인에서 이어서 고쳤어도 다시 받게 되면 묻는다', async () => {
+      const w = await offline('a');
+      const again = await w.reload();
+      world.refuse = new ApiError('forbidden', '거절');
+      world.down = false;
+      await retried();
+      expect(again.sync().state).toBe('refused');
+      again.draw('b');
+      world.refuse = null;
+      again.page.close();
+      again.page.open();
+      await later();
+      expect([again.sync().state, again.ids(), server()]).toEqual([
+        'question',
+        'first a b',
+        'first',
+      ]);
+    });
   });
 });

@@ -151,6 +151,8 @@ def new(site):  # noqa: F811
     """An installed checkout with a Python that knows the zones; nothing is said about the zone yet."""
     made = Installed(site)
     root, env, _ = made
+    from backend.tests.prepared_installation import prepare
+    prepare(env["MV_DATA"])
     del env["MV_TIMEZONE"]
     script(root / ".team-backend/bin/python", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
     config = Path(env["XDG_CONFIG_HOME"])
@@ -498,13 +500,16 @@ def test_the_installer_says_of_the_backup_only_what_the_service_manager_answers(
 @pytest.fixture
 def bundle(tmp_path):
     root = tmp_path / "installed"
-    for name in ("offline/start", "site-zone"):
+    for name in ("offline/start", "site-zone", "require-data", "prepared.py"):
         (root / "deploy" / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / "deploy" / name, root / "deploy" / name)
     script(root / "deploy/run", '#!/bin/sh\necho "serving in $MV_TIMEZONE"\n')
     script(root / ".team-backend/bin/python", f'#!/bin/sh\n[ "$1" = -m ] && exit 0\nexec "{sys.executable}" "$@"\n')
     (root / ".offline-device").write_text("cpu\n")
     (root / ".offline-weights").mkdir()
+    (tmp_path / "data/accounts").mkdir(parents=True)
+    from backend.tests.prepared_installation import prepare
+    prepare(tmp_path / "data")
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "LANG": "C.UTF-8", "MV_DATA": str(tmp_path / "data")}
 
     def start(*arguments, **extra):
@@ -552,6 +557,7 @@ COPY . /opt/modu
 WORKDIR /opt/modu
 RUN UV_PYTHON_INSTALL_DIR=/opt/python uv venv --python {python} .team-backend
 USER 10001:10001
+RUN mkdir -p /data/accounts && cp fixture/accounts/accounts.sqlite /data/accounts/
 ENTRYPOINT ["deploy/offline/start"]
 """
 
@@ -563,11 +569,13 @@ def test_the_image_knows_the_zone_and_starts_only_with_one(tmp_path):
     build = (REPO / "deploy/offline/build").read_text(encoding="utf-8")
     versions = {name: re.search(rf"(?m)^{name}_version=(\S+)$", build)[1] for name in ("uv", "python")}
     context, tag = tmp_path / "context", f"mv-test-{os.getpid()}"
-    for name in ("offline/start", "site-zone"):
+    for name in ("offline/start", "site-zone", "require-data", "prepared.py"):
         (context / "deploy" / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / "deploy" / name, context / "deploy" / name)
     script(context / "deploy/run", '#!/bin/sh\nexec .team-backend/bin/python -c "import datetime, os, zoneinfo\n'
            "print(datetime.datetime(2026, 12, 24, 3, tzinfo=zoneinfo.ZoneInfo(os.environ['MV_TIMEZONE'])).isoformat())\"\n")
+    from backend.tests.prepared_installation import prepare
+    prepare(context / "fixture")
     (context / ".offline-device").write_text("cpu\n")
     (context / ".offline-weights").mkdir()
     (context / ".offline-weights/.keep").touch()

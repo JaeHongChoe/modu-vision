@@ -50,7 +50,7 @@ MESSAGES = {
     "unsupported_model": "선택한 모델은 이 검사에 사용할 수 없습니다. 검사에 맞는 종류의 모델을 선택하십시오.",
     "learned_enhancement_requires_review": "학습한 모델로 화질을 개선한 사진이어서 재검으로 보냈습니다. 원본 사진을 보고 직접 판정하십시오.",
     "calibration_processing_failed": "일부 검증 사진의 이상 점수를 계산하지 못했습니다. 검증 사진을 확인한 뒤 다시 평가하십시오.",
-    "insufficient_good_score_variation": "양품 사진의 이상 점수에 차이가 없어 판정 기준을 정하지 못했습니다. 다양한 양품 사진을 추가한 뒤 다시 학습하십시오.",
+    "insufficient_good_score_variation": "양품의 이상 점수가 구분되지 않습니다. 다양한 양품 사진을 추가해 다시 학습하십시오.",
 
     "anomaly_review_band": "이상 점수가 합격 후보 기준과 불합격 기준 사이에 있어 사람이 판정합니다.",
     "anomaly_no_reject": "합격 후보가 아니며 자동 불합격 기준이 없어 사람이 판정합니다.",
@@ -65,6 +65,7 @@ MESSAGES = {
     "stopped_before_inspection": "검사 전에 중지되었습니다. 모델이 판정하지 않은 사진이므로 사람이 판정합니다.",
     "stopped_without_copy": "검사 전에 중지되었습니다. 보관한 사진이 없어 이 사진을 검사하지 못했습니다.",
     "kept_photo_unused": "보관한 사진을 검사에 쓰지 못해 이 사진을 검사하지 못했습니다. 보관한 파일은 삭제하지 않았습니다.",
+    "secured_copy_changed": "사본을 확보한 뒤 파일 내용이 바뀌거나 파일이 없어져 이 사진을 검사하지 못했습니다.",
     "line_pass_not_released": "이번 버전의 라인 연동은 합격을 내보내지 않습니다. 합격 후보는 사람이 확인합니다.",
     "capture_unproven": "촬영한 사진이 해당 부품의 것임을 장비가 증명할 수 없어 합격으로 답하지 않았습니다. 해당 부품을 확인하십시오.",
     "not_delivered": "합격을 장비에 전달했는지 확인되지 않았거나, 답하기 전에 판정 기록을 다시 확인하지 못했습니다. 해당 부품을 확인하십시오.",

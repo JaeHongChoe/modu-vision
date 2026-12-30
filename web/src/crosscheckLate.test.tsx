@@ -357,7 +357,7 @@ it('계정과 프로젝트를 바꾸어도 보내지 않은 내용이 섞이지 
     setItem: (key: string, value: string) => void data.set(key, value),
     removeItem: (key: string) => void data.delete(key),
   };
-  const mine = { draft: withRegions('first'), base: 'r1' };
+  const mine = { draft: withRegions('first') };
   expect(writeUnsent('p', mine, storage, 'one')).toBe(true);
   expect(readUnsent('q', storage, 'one')).toBeNull();
   expect(readUnsent('p', storage, 'two')).toBeNull();

@@ -72,6 +72,8 @@ def test_the_documented_commands_back_up_and_restore_a_volume(tmp_path):
     app = create_app(project_dir=str(site / "data/projects"))
     with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
         pid = create(api, "컨테이너")
+    from backend.tests.prepared_installation import prepare
+    prepare(site / "data")
     pem = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n"
     (site / "data/tls").mkdir()
     (site / "data/tls/server.key").write_text(pem)

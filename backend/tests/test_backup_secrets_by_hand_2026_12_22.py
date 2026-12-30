@@ -38,6 +38,8 @@ def site(tmp_path):
     """(data folder, environment of an administrator's shell, service environment file)."""
     data, home = tmp_path / "data", tmp_path / "home"
     (data / "projects").mkdir(parents=True)
+    from backend.tests.prepared_installation import prepare
+    prepare(data)
     (data / "settings").mkdir()
     (data / "settings" / "mail").write_text(MAIL)
     (data / "sso-client").write_text(SSO)
@@ -174,6 +176,7 @@ def upgrade(site, tmp_path):
         shutil.copytree(REPO / "backend", checkout / "backend", ignore=shutil.ignore_patterns("tests", "__pycache__"))
         script(checkout / "deploy" / "install", install)
         shutil.copy2(REPO / "deploy" / "RELEASE", checkout / "deploy")
+        shutil.copy2(REPO / "deploy/prepared.py", checkout / "deploy")
         release = commit()
         assert run([*git, "checkout", "-q", "--detach", previous], env).returncode == 0
         # The new tool runs before checkout. Its version must travel with it even while the installed
@@ -213,8 +216,7 @@ def test_an_upgrade_says_when_the_overdue_backup_alert_is_off_and_changes_nothin
 
 def fail_the_backup(data):
     """The check before the stop passes, the backup itself does not: a store in the data folder is no database."""
-    (data / "accounts").mkdir(exist_ok=True)
-    (data / "accounts" / "accounts.sqlite").write_bytes(b"not a database" * 100)
+    (data / "other.sqlite").write_bytes(b"not a database" * 100)
 
 
 def test_a_failed_backup_leaves_nothing_behind_and_starts_the_service_again(upgrade, site):

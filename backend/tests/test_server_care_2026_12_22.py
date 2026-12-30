@@ -268,6 +268,8 @@ def timer(tmp_path):
     """Runs the real script as the timer does. ``timer.log`` holds what it asked systemd."""
     data, tools = tmp_path / "data", tmp_path / "bin"
     (data / "projects").mkdir(parents=True)
+    from backend.tests.prepared_installation import prepare
+    prepare(data)
     (data / "sample").write_bytes(os.urandom(4096))
     tools.mkdir()
     (tools / "systemctl").write_text(SYSTEMCTL)
@@ -275,15 +277,23 @@ def timer(tmp_path):
     log = tmp_path / "systemctl.log"
     log.touch()
     env = {"PATH": f"{tools}:{os.environ['PATH']}", "HOME": str(tmp_path), "LANG": "C.UTF-8", "MV_DATA": str(data),
-           "PYTHONPATH": str(REPO / "backend/tests/steady_disk"),
+           "PYTHONPATH": str(tools),
            "VISION_AI_PYTHON": sys.executable, "SYSTEMCTL_LOG": str(log), "TMPDIR": str(tmp_path),
            "MODU_SERVICE_ENV": "/dev/null"}  # no service, so no file of its settings to ask what stays out
+
+    def hook(extra=""):
+        # Python loads just one sitecustomize. Install the test disk before a case adds its own fault.
+        disk = REPO / "backend/tests/steady_disk/sitecustomize.py"
+        (tools / "sitecustomize.py").write_text(
+            f"import runpy\nrunpy.run_path({str(disk)!r}, run_name='sitecustomize')\n" + extra)
+
+    hook()
 
     def run(**more):
         return subprocess.run([str(REPO / "deploy" / "backup-scheduled")], env={**env, **more}, capture_output=True,
                               text=True, timeout=180)
 
-    return SimpleNamespace(data=data, env=env, run=run, log=log, folder=data / "backups" / "scheduled", tools=tools)
+    return SimpleNamespace(data=data, env=env, run=run, log=log, folder=data / "backups" / "scheduled", hook=hook)
 
 
 def archive(folder, at, content=b"old"):
@@ -343,17 +353,18 @@ def test_a_backup_that_cannot_fit_does_not_stop_the_service(timer):
 def test_a_full_disk_during_the_backup_keeps_the_old_ones_and_records_the_reason(timer):
     old = archive(timer.folder, datetime.now(timezone.utc) - timedelta(days=1))
     # sitecustomize makes the archive writer meet a full disk after the service has stopped.
-    (timer.tools / "sitecustomize.py").write_text(
+    timer.hook(
         "import errno, tarfile\n"
         "def full(*a, **k): raise OSError(errno.ENOSPC, 'No space left on device')\n"
         "tarfile.TarFile.add = tarfile.TarFile.addfile = full\n")
-    done = timer.run(PYTHONPATH=str(timer.tools), UNIT_STATE="active")
+    done = timer.run(UNIT_STATE="active")
     assert done.returncode != 0
     assert [path for path in timer.folder.iterdir()] == [old], "no partial archive, no rotation"
     assert "No space left on device" in backup_schedule.failure(timer.data)[1]
     calls = timer.log.read_text().splitlines()
     assert [line.split()[1] for line in calls if line.split()[1] in ("stop", "start")] == ["stop", "start"]
     assert team_restore.backup_history(timer.data)[0]["result"] == "failed"
+    timer.hook()  # The next run has room again.
     assert timer.run().returncode == 0 and backup_schedule.failure(timer.data) == (None, None)
 
 
@@ -385,11 +396,10 @@ def test_the_clock_set_forward_does_not_delete_more_than_the_count(tmp_path):
 
 def test_two_runs_at_once_make_one_backup(timer):
     """Two servers, or the timer and an administrator, each believing it is their turn."""
-    slow = timer.tools / "sitecustomize.py"
-    slow.write_text("import tarfile, time\nadd = tarfile.TarFile.add\n"
-                    "def slowly(*a, **k):\n    time.sleep(1)\n    return add(*a, **k)\ntarfile.TarFile.add = slowly\n")
-    env = {**timer.env, "PYTHONPATH": str(timer.tools)}
-    both = [subprocess.Popen([str(REPO / "deploy" / "backup-scheduled")], env=env, stdout=subprocess.PIPE,
+    timer.hook(
+        "import tarfile, time\nadd = tarfile.TarFile.add\n"
+        "def slowly(*a, **k):\n    time.sleep(1)\n    return add(*a, **k)\ntarfile.TarFile.add = slowly\n")
+    both = [subprocess.Popen([str(REPO / "deploy" / "backup-scheduled")], env=timer.env, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True) for _ in range(2)]
     ended = [(child.communicate(timeout=180)[1], child.returncode) for child in both]
     assert sorted(code != 0 for _, code in ended) == [False, True], ended
@@ -399,7 +409,7 @@ def test_two_runs_at_once_make_one_backup(timer):
 
 
 def test_a_backup_ended_by_a_shutdown_says_so_and_the_next_one_succeeds(timer):
-    (timer.tools / "sitecustomize.py").write_text(
+    timer.hook(
         "import tarfile, time, pathlib, os\nadd = tarfile.TarFile.add\n"
         "def slowly(*a, **k):\n    pathlib.Path(os.environ['STARTED']).touch()\n    time.sleep(30)\n    return add(*a, **k)\n"
         "tarfile.TarFile.add = slowly\n")
@@ -407,7 +417,7 @@ def test_a_backup_ended_by_a_shutdown_says_so_and_the_next_one_succeeds(timer):
     old = archive(timer.folder, datetime.now(timezone.utc) - timedelta(days=1))
     # systemd ends the whole control group of the unit; a session of its own is the same here.
     child = subprocess.Popen([str(REPO / "deploy" / "backup-scheduled")], start_new_session=True, stderr=subprocess.PIPE,
-                             env={**timer.env, "PYTHONPATH": str(timer.tools), "STARTED": str(started)}, text=True)
+                             env={**timer.env, "STARTED": str(started)}, text=True)
     for _ in range(600):
         if started.exists():
             break
@@ -422,7 +432,7 @@ def test_a_backup_ended_by_a_shutdown_says_so_and_the_next_one_succeeds(timer):
     assert child.returncode != 0 and started.exists()
     assert [path.name for path in timer.folder.iterdir()] == [old.name]
     assert backup_schedule.failure(timer.data)[1]
-    (timer.tools / "sitecustomize.py").unlink()
+    timer.hook()
     assert timer.run().returncode == 0
     assert len(list(timer.folder.glob("*.tar.gz"))) == 2 and backup_schedule.failure(timer.data) == (None, None)
 
@@ -1128,7 +1138,7 @@ def test_the_unit_of_the_web_server_grants_what_it_granted_before():
     granted = [line for line in text.splitlines() if re.match(r"(No|Protect|ReadWrite|Private|Restrict|Lock|Ambient|Cap|User|Supp)", line)]
     assert granted == [
         "NoNewPrivileges=yes", "PrivateUsers=yes", "ProtectSystem=strict", "ProtectHome=read-only",
-        "ReadWritePaths=%h/.local/share/modu-team", "PrivateTmp=yes",
+        "ReadWritePaths=-%h/.local/share/modu-team", "PrivateTmp=yes",
         "ProtectKernelTunables=yes", "ProtectControlGroups=yes", "RestrictSUIDSGID=yes",
         "LockPersonality=yes", "RestrictRealtime=yes",
     ]

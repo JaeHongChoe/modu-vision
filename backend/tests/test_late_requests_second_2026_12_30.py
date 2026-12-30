@@ -4,14 +4,19 @@ from collections import Counter
 from contextlib import closing
 import hashlib
 import json
+import os
+from pathlib import Path
+import shutil
 import sqlite3
+import subprocess
+import sys
 from types import SimpleNamespace
 import unicodedata
 
 import pytest
 
 from backend.api.v2 import (classification_gate, designation, evaluation_jobs, input_answers, inspection_region, label_names,
-                            model_manifests, one_press, photo_pages, routes, store, verdict)
+                            missed_evidence, model_manifests, one_press, photo_pages, routes, store, verdict)
 from backend.tests import test_crosscheck_joins_second_2026_12_29 as joins, test_earlier_good_name_by_a_photo_2026_12_26 as earlier
 from backend.tests.label_save_sequences import Site, watch
 from backend.tests.test_api_v2 import folder_drop, move_photos
@@ -279,6 +284,73 @@ def test_the_catalogue_of_the_version_before_is_counted_anew(counted):
     assert not current(counted)
     correct(counted, "test")
     assert current(counted)
+
+
+def test_an_old_row_that_is_not_the_old_one_is_found(counted):
+    """The number of the writes is right, only what the photo was before is wrong (Q41)."""
+    pid = next(pid for pid, row in counted.rows().items() if row.get("split") == "test")
+    with photo_pages.connection(counted.project) as db:
+        db.execute("UPDATE photos SET body=json_set(body,'$.sha256','other'),digest='other' WHERE id=?", (pid,))
+        db.execute("UPDATE photo_changes SET body=(SELECT body FROM photos WHERE id=?1) WHERE id=?1", (pid,))
+        assert input_answers._current(db, input_answers.BASE) is not None   # the count alone sees nothing
+    assert not current(counted)
+    correct(counted, "train")
+    assert current(counted)
+
+
+def test_evidence_in_the_settings_that_is_not_the_one_of_the_last_save_is_found_anew(counted):
+    from backend.api.v2 import evidence_units
+    with photo_pages.connection(counted.project) as db:
+        meta = json.loads(db.execute("SELECT body FROM meta").fetchone()[0])
+        assert meta[evidence_units.KEY]
+        for answer in meta[evidence_units.KEY].values():
+            answer["another"] = 1
+        db.execute("UPDATE meta SET body=?", (json.dumps(meta),))
+    assert current(counted)
+    correct(counted, "train")   # ``watch`` compares with the full count
+    with photo_pages.connection(counted.project) as db:
+        meta = json.loads(db.execute("SELECT body FROM meta").fetchone()[0])
+    assert all("another" not in answer for answer in meta[evidence_units.KEY].values())
+
+
+def test_photos_are_compared_by_their_content_and_changes_can_be_put_back(counted):
+    with photo_pages.connection(counted.project) as db:
+        then, now = input_answers._photos_digests(db)
+        assert then == now == input_answers._load(db, input_answers.BASE)["photos"]
+        one, two, three = [pid for pid, in db.execute("SELECT id FROM photos LIMIT 3")]
+        db.execute("UPDATE photos SET split='other' WHERE id=?", (one,))
+        db.execute("CREATE TEMP TABLE away AS SELECT * FROM photos WHERE id IN (?,?)", (two, three))
+        db.execute("DELETE FROM photos WHERE id IN (?,?)", (two, three))
+        db.execute("INSERT INTO photos SELECT * FROM away WHERE id=?", (two,))
+        db.execute("UPDATE photos SET body=json_set(body,'$.name','other') WHERE id=?", (two,))
+        after = input_answers._photos_digests(db)
+        assert after[0] == then and after[1] != now
+
+
+def test_an_answer_beside_the_base_is_for_the_photos_of_the_base(counted):
+    with photo_pages.connection(counted.project) as db:
+        input_answers._keep(db, input_answers.SUMS, dict(sums={}))
+        assert input_answers._current(db, input_answers.SUMS) is not None
+        input_answers._keep(db, input_answers.SUMS, dict(sums={}, photos="0" * 64))
+        assert input_answers._current(db, input_answers.SUMS) is None
+
+
+def test_the_record_of_misses_is_compared_by_its_content(counted):
+    """Rows are only added to it. Another record of the same length is another record."""
+    row = "INSERT INTO missed_defects(kind,sha256,pixels,photo,model,source,truth,at,body) VALUES('missed',?,'',?,'m','s','t',1,'{}')"
+    with photo_pages.connection(counted.project) as db:
+        missed_evidence._create(db)
+        nothing = input_answers._misses(db, input_answers.NO_MISSES)
+        assert nothing == (input_answers.NO_MISSES, True)
+        db.execute(row, ("a", "p1"))
+        first, grown = input_answers._misses(db, input_answers.NO_MISSES)
+        assert grown and first != input_answers.NO_MISSES
+        db.execute(row, ("b", "p2"))
+        assert input_answers._misses(db, first)[1]
+        db.execute("DROP TRIGGER missed_defects_update")
+        db.execute("UPDATE missed_defects SET sha256='c' WHERE photo='p1'")
+        assert not input_answers._misses(db, first)[1]
+        db.rollback()
 
 
 @pytest.mark.usefixtures("opened_release")
@@ -699,3 +771,79 @@ def test_the_word_for_an_engine_is_followed_through_every_form_of_import(tmp_pat
         "import os\nimport pytest\nENGINE = os.getenv('MODU_" + "GETITUNE_PYTHON')\nNEEDED = pytest.mark.skipif(not ENGINE, reason='')\n"
         "@pytest.fixture\ndef trained():\n    if not ENGINE:\n        pytest.skip('')\ndef helper(value): pass\n"))
     assert ("backend/tests/test_sample.py" in suite.discover("engine", tmp_path)) is chosen
+
+
+ENGINE_FIXTURE = ("import os\nimport pytest\n@pytest.fixture{}\ndef train():\n"
+                  "    if not os.getenv('MODU_" + "GETITUNE_PYTHON'):\n        pytest.skip('')\n")
+
+
+@pytest.mark.parametrize("fixture, source, chosen", [
+    ("", "def test_it(train): pass\n", True),
+    ("", "import pytest\n@pytest.mark.usefixtures('train')\ndef test_it(): pass\n", True),
+    ("", "def test_it(request): request.getfixturevalue('train')\n", True),
+    ("(autouse=True)", "def test_it(): pass\n", True),
+    ("(name='engine')", "def test_it(engine): pass\n", True),
+    ("", "import pytest\n@pytest.fixture\ndef model(train): pass\ndef test_it(model): pass\n", True),
+    ("", "def test_it(): pass\n", False),
+    ("(autouse=False)", "def test_it(): pass\n", False),
+    ("", "import pytest\n@pytest.fixture\ndef train(): pass\ndef test_it(train): pass\n", False),
+])
+@pytest.mark.parametrize("place", ["beside", "above", "imported", "through-another"])
+def test_a_fixture_of_a_conftest_is_followed(tmp_path, place, fixture, source, chosen):
+    from scripts.ci import suite
+    text = ENGINE_FIXTURE.format(fixture)
+    if place == "imported":
+        if fixture:
+            pytest.skip("one way of writing it is enough here")
+        _tests(tmp_path, support=text, conftest="from backend.tests.support import train\n")
+    elif place == "through-another":
+        if fixture or "def model" in source or "def train" in source:
+            pytest.skip("one way of writing it is enough here")
+        _tests(tmp_path, conftest=text.replace("def train", "def engine") + "@pytest.fixture\ndef train(engine): pass\n")
+    else:
+        _tests(tmp_path, conftest=text)
+    folder = tmp_path / "backend/tests" / ("group" if place == "above" else "")
+    folder.mkdir(exist_ok=True)
+    (folder / "test_sample.py").write_text(source)
+    path = (folder / "test_sample.py").relative_to(tmp_path).as_posix()
+    assert (path in suite.discover("engine", tmp_path)) is chosen
+
+
+@pytest.mark.parametrize("changed, source, chosen", [
+    ("backend/tests/helper.py", "from .. import helper\n", True),
+    ("backend/tests/helper.py", "from ..helper import (\n    VALUE,\n)\n", True),
+    ("backend/tests/group/near.py", "def test_it():\n    from . import near\n", True),
+    ("backend/tests/group/__init__.py", "from . import VALUE\n", True),
+    ("backend/tests/helper.py", "from . import near\n", False),
+    ("backend/tests/helper.py", "from .helper import VALUE\n", False),   # the one in its own folder
+])
+def test_a_relative_import_selects_the_file(tmp_path, changed, source, chosen):
+    from scripts.ci import related_checks as related
+    _tests(tmp_path, helper="")
+    folder = tmp_path / "backend/tests/group"
+    folder.mkdir()
+    (folder / "sample_test.py").write_text(source)
+    assert related.select_pytest([changed], tmp_path) == ["backend/tests/group/sample_test.py"] * chosen
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the script needs setsid")
+@pytest.mark.parametrize("empty", [False, True])
+def test_the_whole_run_on_a_server_takes_the_files_of_the_hosted_run(tmp_path, empty):
+    root, called = tmp_path / "tree", tmp_path / "called"
+    for name in ("scripts/rebuild/run_backend_tests.sh", "scripts/ci/related_checks.py"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(Path(__file__).parents[2] / name, root / name)
+    names = [] if empty else ["group/test_far.py", "one_test.py", "test_two.py", "test_three_test.py"]
+    (root / "backend/tests/group").mkdir(parents=True)
+    for name in names:
+        (root / "backend/tests" / name).touch()
+    python = tmp_path / "python"
+    python.write_text(f'#!/bin/sh\n[ "$1" = -c ] && exec "{sys.executable}" "$@"\nprintf "%s\\n" "$@" >> "{called}"\nexit 1\n')
+    python.chmod(0o755)
+    env = {name: value for name, value in os.environ.items() if name not in ("MV_TEST_NO_FSYNC", "MV_TEST_ONE_API_DESCRIPTION")}
+    done = subprocess.run(["bash", "scripts/rebuild/run_backend_tests.sh"], cwd=root, capture_output=True, text=True, timeout=60,
+                          env=dict(env, TMPDIR=str(tmp_path), VISION_AI_PYTHON=str(python)))
+    assert done.returncode == 1
+    run = [line for line in called.read_text().splitlines() if line.startswith("backend/tests/")] if called.exists() else []
+    assert sorted(run) == sorted(f"backend/tests/{name}" for name in names)
+    assert ("no test file found" in done.stderr) is empty
