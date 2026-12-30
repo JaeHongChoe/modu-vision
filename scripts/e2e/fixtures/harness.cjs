@@ -170,7 +170,7 @@ function createWorkspace(root) {
 
 function backendCommand({ python = resolvePython(), repoRoot = REPO_ROOT, workspace, logLevel = 'warning', isolateHome = true }) {
   const env = {
-    PYTHONPATH: repoRoot,
+    PYTHONPATH: [path.join(repoRoot, 'backend', 'tests', 'steady_disk'), repoRoot].join(path.delimiter),
     PYTHONDONTWRITEBYTECODE: '1',
     VISION_AI_STUDIO_USER_DATA_DIR: workspace.userData,
     MODU_FLOW_TEMPLATE_DIR: path.join(workspace.home, '.modu_vision', 'flow_templates'),

@@ -43,7 +43,8 @@ def parser():
 def main(argv=None):
     options=parser().parse_args(argv)
     import torch
-    torch.set_num_threads(1)
+    from backend.engine.native_threads import allowed_threads
+    torch.set_num_threads(allowed_threads(1))
     from backend.engine import training_engine as engine
     try:
         if options.command=='basic-execute':
@@ -110,4 +111,7 @@ def main(argv=None):
     except (ValueError,OSError,KeyError,TypeError,RuntimeError) as exc:
         emit({'event':'error','error':str(exc)});return 2
 
-if __name__=='__main__':sys.exit(main())
+if __name__=='__main__':
+    from backend.engine import stay_offline
+    stay_offline.install()
+    sys.exit(main())

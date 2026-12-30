@@ -4,10 +4,11 @@
 
 ## 화면 연결
 
-- 모델 결과의 `explanationPhotos`에는 학습 영수증에 검증(`val`) 또는 시험(`test`)으로 기록되고 프로젝트에 남아 있는 사진의 ID, 분할, `originalUrl`, `heatmapUrl`, `heatmapLabel`이 들어갑니다. 검증 분할은 모델 선택에도 사용될 수 있습니다.
+- 모델 결과의 `explanationPhotos`에는 저장된 평가에 판정이 있고 프로젝트에 남아 있는 사진의 ID, 분할(`val` 또는 `test`), `originalUrl`, `explanationUrl`, `heatmapLabel`이 들어갑니다. 이전 버전이 저장한 결과에는 평가하지 않은 쪽의 사진도 남아 있습니다. 검증 분할은 모델 선택에도 사용될 수 있습니다.
 - 한 장 판정은 기존 업로드 요청에 `?explain=true`를 붙입니다. `originalUrl`로 업로드 사진의 미리보기를, `heatmapUrl`로 겹쳐 본 화면을 엽니다. 원본 미리보기는 최대 2,048px이며 업로드 전 원본 파일은 클라이언트에서 계속 열 수 있습니다.
-- 검사 실행에서는 사진의 `previewUrl`이 원본 미리보기이고 `heatmapUrl`이 활성도 표시입니다. 원본은 히트맵 유무와 상관없이 기존 사진 경로로 열립니다.
-- 캐시와 사진은 인증된 프로젝트·모델로 접근합니다. 오래된 모델, 일정한 활성도, 보관 사진 부재 또는 변환 문제로 표시할 수 없는 경우 화면에는 원본과 기존 판정을 보여 줍니다. 결과 이미지 요청에서 활성도가 없으면 422 `explanation_unavailable`, 검증·시험 사진이 아니면 404입니다.
+- 검사 실행에서는 사진의 `previewUrl`이 원본 미리보기이고 `explanationUrl`이 그림이 있는지 알려 주는 주소입니다. 원본은 그림 유무와 상관없이 기존 사진 경로로 열립니다.
+- 캐시와 사진은 인증된 프로젝트·모델로 접근합니다. 오래된 모델, 일정한 활성도, 보관 사진 부재 또는 변환 문제로 표시할 수 없는 경우 화면에는 원본과 기존 판정을 보여 줍니다.
+- `explanationUrl`(`/models/{model_id}/explanations/photos/{photo_id}`)은 그림 파일이 아니라 JSON으로 답합니다. 그림이 있으면 `available`이 `true`이고 `mapUrl`이 PNG의 주소입니다. 없으면 200과 함께 `available`이 `false`이고 `reasonCode`와 `reason`에 이유가 있습니다. 그림이 없는 사진의 `mapUrl` 주소(`…/map.png`)를 직접 부르면 422 `explanation_unavailable`입니다.
 
 ## 구현과 실측
 
