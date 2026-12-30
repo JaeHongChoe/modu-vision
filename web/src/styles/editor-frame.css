@@ -565,6 +565,9 @@ main:has(> .reading-data .reading-editor) {
 .reading-bar .save-line {
   margin: 0 0 0 auto;
 }
+.save-line > p {
+  margin: 0;
+}
 .reading-side {
   display: flex;
   flex-direction: column;

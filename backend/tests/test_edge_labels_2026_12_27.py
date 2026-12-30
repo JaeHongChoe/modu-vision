@@ -1,8 +1,10 @@
 """Only a defect label carried by a photo can suspend the learned pass."""
 import pytest
 
-from backend.api.v2 import field_evidence, localization_gate, store
+from backend.api.v2 import carried, decision_records, drift_watch, evidence_check, field_evidence, field_reviews, localization_gate, store
 from backend.engine.getitune_runtime import Classifier
+from backend.tests import drift_seed
+from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import (  # noqa: F401
     CRACK, DOORS, MODEL, OLD, SCRATCH, site,
 )
@@ -11,14 +13,36 @@ from backend.tests.test_line_prerequisites_2026_12_22 import infer, line_key
 ADDED = "label_added_after_training"
 
 
-@pytest.mark.usefixtures("opened_release")
-def test_unlearned_label_holds_pass(site, monkeypatch, line_passes):
+@pytest.fixture
+def confirmed_line(site, monkeypatch, opened_release, line_passes):  # noqa: F811
+    """Give the line and upload their full windows before the first policy is frozen.
+    The test supplies those looks. A service round over the empty test ledger must not race them."""
+    monkeypatch.setattr(drift_watch, "tick", lambda *args, **kwargs: None)
     place = site(OLD)
     place.train()
     monkeypatch.setattr(Classifier, "predict", lambda *_: (OLD, .99))
+    key = line_key(place.api, place.base, "검사")
+    project = place.project
+    streams = drift_watch.LINE + key["id"], drift_watch.RUN
+
+    def compared():
+        if not carried.ready(project):
+            return False
+        with decision_records.connection(store.v2_dir(project)) as db:
+            return not (evidence_check.running(db) or field_reviews.recounting(db))
+
+    until(compared)
+    state = store.metadata(project)[0]
+    drift_seed.confirm_inputs(state, MODEL, *streams)
+    assert all(drift_watch.unwatched(state, MODEL, stream) is None for stream in streams)
+    return place, key
+
+
+@pytest.mark.usefixtures("opened_release")
+def test_unlearned_label_holds_pass(confirmed_line, monkeypatch):
+    place, key = confirmed_line
     api, base = place.api, place.base
     model = base + "/models/" + MODEL
-    key = line_key(api, base, "검사")
 
     def line():
         return infer(api, base, key, place.picture()).raise_for_status().json()

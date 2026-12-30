@@ -91,6 +91,22 @@ listener() {
     fi
     printf 'MODU_WEBHOOK_ALLOWLIST=%s\nSSL_CERT_FILE=%s/ca.crt\n' "$peer" "$LIFE" >> "$config"
 }
+readable() {
+    # The machine's own python3 runs the receiver and the recorder of the commands. On Ubuntu 22.04 it is 3.10, older than
+    # the product's. A script it cannot read has to stop the journey here, not to look like a silent receiver later.
+    local file said
+    for file in "$src"/scripts/acceptance/customer_*.py; do
+        if ! said=$(python3 -c 'import sys
+name = sys.argv[1]
+try:
+    compile(open(name, encoding="utf-8").read(), name, "exec")
+except SyntaxError as error:
+    sys.exit("line %s: %s" % (error.lineno, (error.text or "").strip()))' "$file" 2>&1); then
+            fail "$(python3 --version) of this machine cannot read ${file##*/} $said"
+            exit 1
+        fi
+    done
+}
 certificate() {
     mkdir -p "$MV_DATA/tls"
     openssl req -x509 -newkey rsa:3072 -nodes -days 30 -subj /CN=localhost \
@@ -405,6 +421,7 @@ qualify() {
 }
 if [[ ${1:-} == isolated ]]; then nested=yes; isolated "$2"; exit; fi
 if [[ ${1:-} == qualify ]]; then nested=yes; qualify "$2"; exit; fi
+readable
 openssl rand -hex 24 > "$LIFE/admin-password"
 if [[ $PART == B ]]; then offline; exit; fi
 if [[ $PART == C ]]; then

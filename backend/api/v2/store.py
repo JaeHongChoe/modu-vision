@@ -244,7 +244,7 @@ def all_labels(state: dict) -> List[str]:
     photos = state["photos"]
     used = photos.labels() if hasattr(photos, "labels") else {p["label"] for p in photos.values() if p["label"]}
     names = used | set(catalogue_labels(state))
-    return sorted(names, key=str.casefold)
+    return sorted(names, key=lambda name: (name.casefold(), name))   # two that differ in capitals only: always in one order
 
 
 def search_text(text: str) -> str:
@@ -316,7 +316,8 @@ def normal_label(state: dict) -> Optional[str]:
     recorded = state.get("normal_label")
     if not recorded:
         return None
-    return next((name for name in all_labels(state) if role_key(name) == role_key(recorded)), recorded)
+    labels = all_labels(state)   # of two that differ in their capitals only, the one that was named
+    return recorded if recorded in labels else next((name for name in labels if role_key(name) == role_key(recorded)), recorded)
 
 
 def explicit_roles(state: dict) -> bool:

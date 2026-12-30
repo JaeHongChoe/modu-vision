@@ -160,9 +160,28 @@ for (const [width, height] of [
       await page.reload();
       // 첫 카드는 결론을 크게, 까닭을 그 아래에 적는다. 보는 사람에게도 같다
       await expect(line).toBeVisible();
-      if (code === 'not_usable')
-        for (const said of use.sentence.split(/(?<=\.) /))
-          await expect(page.locator('.use-copy')).toContainText(said);
+      const copy = page.locator('.use-copy');
+      await expect(copy.locator('[data-figure="miss"]')).toHaveText(
+        code === 'too_few'
+          ? '사진이 적어 판단할 수 없습니다.'
+          : use.missed
+            ? new RegExp(`^불량 ${use.defects}장 중 ${use.missed}장을 `)
+            : code === 'not_usable'
+              ? '이 모델로 검사하지 마십시오.'
+              : new RegExp(`^불량 ${use.defects}장 중 .+ 사진이 없습니다`),
+      );
+      // 큰 글자가 다시 쓰는 문장(놓친 수, 판단 불가)을 뺀 서버의 문장은 모두 그대로 있다
+      for (const said of use.sentence.split(/(?<=\.) /))
+        if (
+          !/^판단할 수 없습니다|\d+장을 (놓쳤|양품으로 보았)|불량이 없습니다|본 사진이 없습니다\.$/.test(
+            said,
+          )
+        )
+          await expect(copy).toContainText(said);
+      const seen = await strip.locator('[data-row="defect"] td').allInnerTexts();
+      expect(Number.parseInt(seen[0]!, 10)).toBe(use.missed);
+      expect(seen.map((t) => Number.parseInt(t, 10)).reduce((a, b) => a + b)).toBe(use.defects);
+      await expect(strip.getByTestId('miss-bound')).toContainText(`최대 ${use.missUpper95}%`);
       await expect(page.getByRole('button', { name: '운영 모델로 지정…' })).toHaveCount(0);
       await capture('viewer');
       // 화면이 프로젝트를 다시 읽는 중에 시험이 끝나면 진행 중이던 요청이 실패로 남는다.

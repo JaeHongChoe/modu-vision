@@ -588,6 +588,28 @@ export const offeredAdvice = (
   remedy?: CutoffRemedy,
 ): string | null => (reason && offered(automaticPass, reason) ? holdAdvice(reason, remedy) : null);
 
+/** 저장한 평가의 수에서 나온 보류. 그 평가를 다시 해야 하는 동안에는 말하지 않는다. 검사 영역의 상태는 영역 안내가 말한다. */
+const FROM_EVALUATION = new Set([
+  'miss_bound_exceeded',
+  'independent_defect_missed',
+  'calibration_defect_missed',
+  'no_independent_defect_check',
+  'stored_evaluation_required',
+  'insufficient_localization',
+  'inspection_region_changed',
+  'inspection_region_incomplete',
+  'inspection_region_missed',
+  'inspection_region_normal_changed',
+]);
+
+/** 평가를 다시 할 때까지도 사실인 보류 사유: 가린 곳, 현장에서 확인한 놓침, 기한을 넘긴 표본 등. 같은 사유는 한 번만 준다. */
+export const standingHolds = (reasons: readonly (string | null | undefined)[]): string[] =>
+  [...new Set(reasons)].flatMap((reason) =>
+    reason && !FROM_EVALUATION.has(reason) && Object.hasOwn(evidence.summary.held, reason)
+      ? [evidence.summary.held[reason]!]
+      : [],
+  );
+
 /** 웹 표시용 시각 (초 단위 기록) */
 export const evidenceTime = (at: number): string =>
   (at > 0 ? formatUnix(at) : null) ?? '기록 시각 미상';

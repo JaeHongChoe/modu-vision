@@ -1015,12 +1015,13 @@ def classification_comparison(state):
     """Score and reopen category errors using the same frozen names and explicit renames."""
     from . import label_names, store, verdict
     normal = verdict.project_normal_classes(store.all_labels(state), state)
-    earlier = {label: {store.label_key(name) for name in names} for label, names in label_names.history(state)[0].items()}
-    good_names = {store.label_key(name) for name in (store.normal_names(state) or [])}
+    others = label_names.apart(state)
+    earlier = {label: {label_names.meaning(name, others) for name in names} for label, names in label_names.history(state)[0].items()}
+    good_names = {label_names.meaning(name, others) for name in (store.normal_names(state) or [])}
 
     def misclassified(truth, prediction):
         # Treat only an explicit rename as the same class, never two unrelated good-sounding names.
-        actual, said = store.label_key(truth), store.label_key(prediction)
+        actual, said = label_names.meaning(truth, others), label_names.meaning(prediction, others)
         return actual != said and said not in earlier.get(truth, ()) and not (
             truth in normal and actual in good_names and said in good_names)
 
@@ -1322,7 +1323,8 @@ def compare_models(project_id: str, request: Request, body: Comparison):
     if project["task"] == "text_reading":
         from .ocr_learning import compare as fn
     return evaluation_jobs.comparison(request, project, "compare", body.models,
-        lambda receipt: evaluation_jobs.run(project,"comparison",fn,request,project,body.models,receipt=receipt))
+        lambda receipt: evaluation_jobs.run(project,"comparison",fn,request,project,body.models,receipt=receipt),
+        now=lambda: evaluation_jobs.asked_now(project))
 
 
 class Search(BaseModel):

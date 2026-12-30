@@ -6994,6 +6994,8 @@ export type WaitingForFieldReview = {
   runId?: string | null;
   rowId?: number | string | null;
   decisionId?: string | null;
+  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "record_behind" | "settlement_open" | "region_defect" | "deleted_inspection_reject" | "record_unmatched" | "opinions_differ" | null;
+  heldCaught?: number | null;
 };
 
 export type WaitingInspections = {

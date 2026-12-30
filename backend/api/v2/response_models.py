@@ -11,7 +11,7 @@ from .evaluation_orientation import EvaluationOrientation, EvaluationRequired
 from .model_binding import CurrentEvaluation, EvaluationFilesNotice
 from .unstarted import StoppedProject
 from .evaluation_jobs import EvaluationPending  # noqa: F401  (output.EvaluationPending)
-from .inspection_contract import PatchCandidate
+from .inspection_contract import PatchCandidate, ReturnedFor
 from .enhancement_options import ResolvedEnhancementRecipe
 from .model_kind import ModelKind
 from .model_use import EvaluationSample, ModelUse
@@ -562,6 +562,10 @@ class WaitingForFieldReview(BaseModel):
     runId: str | None = None
     rowId: int | str | None = None
     decisionId: str | None = None
+    # Why the photo waits, in the words of an inspected photo. None: nobody has judged it, or its second person is asked.
+    returnedFor: ReturnedFor | None = None
+    # The caught defective parts that are missing from ``caught`` only because this photo waits before them (or shows them).
+    heldCaught: int | None = None
 
 
 class FieldEvidence(BaseModel):

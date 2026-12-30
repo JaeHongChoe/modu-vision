@@ -16,6 +16,7 @@ from backend.tests.test_card_ends_no_model_hold_2026_12_29 import ASK, held  # n
 from backend.tests.test_crosscheck_drift_round3_2026_12_22 import line, place
 from backend.tests.test_crosscheck_verdict import goodbad
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import SCRATCH, site  # noqa: F401  (fixture)
+from backend.tests.test_edge_labels_2026_12_27 import confirmed_line  # noqa: F401  (fixture)
 from backend.tests.test_field_evidence import config
 from backend.tests.test_inspection_carry import held_worker
 from backend.tests.test_operating_model import _project, seed_approved_dense_fixture, stand_in_weights

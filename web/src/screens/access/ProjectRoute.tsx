@@ -6,6 +6,7 @@ import { Fold } from '../../components/Fold';
 import { DeletedRun } from '../inspection/RunLifecycle';
 import { PhotoGallery } from './PhotoGallery';
 import { TrainingTimeNote } from './TrainingTimeNote';
+import { standingHolds } from '../../messages.evidence';
 import { region } from '../../messages.region';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { permission } from '../../messages.access';
@@ -496,6 +497,18 @@ function ResultView({ project }: { project: Project }) {
             </p>
           )}
           {/* 다시 평가할 때까지 결론과 자동 합격 카드가 없다. 합격 후보를 사람이 확인한다는 말은 남긴다. */}
+          {again &&
+            showRegion &&
+            !sorting &&
+            standingHolds([
+              forecast.data?.regionHold,
+              showEvidence ? evidence?.reason : null,
+              forecast.data?.holdReason,
+            ]).map((text) => (
+              <p key={text} className="warn" role="status">
+                {text}
+              </p>
+            ))}
           {again && showRegion && !sorting && <PassNote />}
           {/* 카드의 수도 학습 당시의 것이다. 접힌 곳이 아니라 카드보다 먼저 말한다. */}
           {!again && !ready.patch && !ready.segmentation && !ready.anomaly && (

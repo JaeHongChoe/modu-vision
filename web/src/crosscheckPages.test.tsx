@@ -269,10 +269,10 @@ describe('사진 · 문자 읽기', () => {
     expect(saved.before).toBe(2);
     expect(full.before).toBe(1);
   });
-  it.fails('서버 조회가 실패해 브라우저에 저장한 둘째 영역이 다시 열어도 남는다', () => {
+  it('서버 조회가 실패해 브라우저에 저장한 둘째 영역이 다시 열어도 남는다', () => {
     expect(saved.after).toContain('second');
   });
-  it.fails('브라우저도 쓰기를 거부하면 저장됐다는 시각을 붙이지 않는다', () => {
+  it('브라우저도 쓰기를 거부하면 저장됐다는 시각을 붙이지 않는다', () => {
     expect(full.sync.state === 'local' && !!full.sync.at).toBe(false);
   });
 });

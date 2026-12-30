@@ -14,7 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from . import (
-    anomaly, decision_records, field_evidence, inspection, inspection_region, missed_evidence, pass_stops,
+    anomaly, decision_records, field_evidence, inspection, inspection_region, label_names, missed_evidence, pass_stops,
     report_cover, report_first_page, report_sorting, review_claims, review_counts, routes, store, stored_results,
     stored_values, verdict,
 )
@@ -336,7 +336,9 @@ def model_rows(request, project, model_id, *, recorded_result=None):
         policy["patch"] = True
     elif project["task"] == "classification" and policy.get("normalLabel"):
         original = store.normal_names(state)
-        if original != [] and store.named(original or [], policy["normalLabel"]) is None:
+        others = label_names.apart(state)
+        if original != [] and label_names.meaning(policy["normalLabel"], others) not in {
+                label_names.meaning(name, others) for name in original or ()}:
             policy["savedNormalLabel"] = store.normal_label(state)
     if (segmentation and result.get("threshold") is not None and policy.get("reviewThreshold") is not None
             and result["threshold"] != policy["reviewThreshold"]):

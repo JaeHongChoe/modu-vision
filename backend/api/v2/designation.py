@@ -2115,6 +2115,9 @@ def reconcile_pass_policy(project, *, app=None):
     from . import model_manifests, photo_pages
     with store.project_lock(project), photo_pages.connection(project) as db:
         meta = photo_pages.metadata(db)[0]
+        if _compared_by_letters(project, db, meta):
+            for key in ("evaluationInputs", evidence_units.KEY):
+                meta.pop(key, None)
         if not {"evaluationInputs", evidence_units.KEY} <= meta.keys() and db.execute(
                 "select 1 from jobs where json_extract(body,'$.manifestDigest') is not null limit 1").fetchone():
             model_manifests.check_catalogue(project, db, meta, photo_pages.records(db, "jobs"))
@@ -2125,6 +2128,16 @@ def reconcile_pass_policy(project, *, app=None):
     raised = reset_low_minimum(project)
     evaluation_orientation.schedule(project, app=app)   # in the background: no start and no opening waits for photos
     return bool(released or reset is not None or raised is not None)
+
+
+def _compared_by_letters(project, db, meta):
+    """An earlier version took another label that only looks like the good one for the good label when it compared the photos
+    with a training. In a project that has such a label its answers are asked anew, once."""
+    from . import input_answers, label_names
+    if project["task"] != "classification" or "evaluationInputs" not in meta or not meta.get("normal_label"):
+        return False
+    state = dict(meta, photos={}, labels=list(_labels_of_today(meta, db)))
+    return bool(label_names.apart(state)) and not input_answers.kept(db)
 
 
 def undesignate_unapproved(project):

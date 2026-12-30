@@ -417,6 +417,10 @@ def expected(group):
     return allowed
 
 
+# What the product says where no evaluation of an earlier version can open a pass (designation.certification, model_criterion).
+UNPROVEN = ("이전 평가에 쓴 모델 파일을 확인할 수 없습니다. 다시 학습하십시오.", "자동 합격 기준에 쓸 평가 기록이 없습니다.")
+
+
 def held_without_proof(left, right):
     """Only a release gate can set its old figures aside, with a hold and a reason."""
     if isinstance(left, list) and isinstance(right, list):
@@ -426,7 +430,7 @@ def held_without_proof(left, right):
     old, new = left.get("passCriterion") or {}, right.get("passCriterion") or {}
     if old.get("facts") and new.get("facts") is None:
         certified = new.get("certification") or {}
-        if new.get("rule") != "held" or certified.get("met") is not False or not certified.get("notice"):
+        if new.get("rule") != "held" or certified.get("met") is not False or certified.get("notice") not in UNPROVEN:
             return False
     return all(held_without_proof(left[key], right[key]) for key in ("items", "validationPolicy", "operatingEvidence")
                if key in left and key in right)
@@ -446,7 +450,8 @@ def sampled_rejects(left, right):
         return right
     total, drawn, low, high = a["photos"], b["rejectSample"], b["personShareLow"], b["personShareHigh"]
     if a["rejected"]:   # drawn photo by photo
-        ends = drawn == int(drawn) and low >= a["personShareLow"] and high >= a["personShareHigh"]
+        ends = type(drawn) is not bool and drawn == int(drawn) and all(math.isclose(told, end, rel_tol=1e-9, abs_tol=1e-12) for told, end in zip(
+            (low, high), interval95(int(a["review"] + drawn), total)))   # review_counts.routed_counts
     else:   # none to draw from: only the range of what a line would send, at the project's share
         rate = right["auditPercent"] / 100
         ends = all(abs(rate + (1 - rate) * before - after) < 1e-9
@@ -483,6 +488,13 @@ def listed(url, blob):
     return dict(items=list(csv.DictReader(io.StringIO(text, newline=""))))
 
 
+def twice(blob):
+    """The columns that a CSV file names more than once. Whoever reads it by name gets one of the two, and which one depends
+    on the program: a file with two verdicts for one photo says both."""
+    header = next(csv.reader(io.StringIO(blob.decode("utf-8-sig"), newline="")), [])
+    return {name for name, number in Counter(header).items() if number > 1}
+
+
 def written(url, blob, answer):
     """These lines in the layout of the file ``blob``."""
     out = io.StringIO(newline="")
@@ -516,22 +528,41 @@ def entries(blob):
         return sorted((f.filename, hashlib.sha256(z.read(f)).digest()) for f in z.infolist())
 
 
+DAILY = (PROJECT + "/drift", PROJECT + "/operation-trends")
+
+
 def clock():
     return datetime.now(timezone.utc)
+
+
+def today():
+    """The day of an answer that was just given, by the zone the service was registered with (customer_life.sh, ``register``)."""
+    zone = ZoneInfo(os.environ.get("MV_TIMEZONE") or "UTC")
+    return {(clock() - timedelta(minutes=ago)).astimezone(zone).date() for ago in (0, 10)}
+
+
+def of_today(answer):
+    """The day reports count in the zone of the service and end today, whether a day has passed since the last look or not."""
+    return (answer.get("timeZone") in (None, os.environ.get("MV_TIMEZONE") or "UTC")
+            and date.fromisoformat(answer["days"][-1]["day"]) in today())
+
+
+def photos_of(day):
+    """The photos of a day, also those that another model judged."""
+    return any(day.get(key) for key in ("total", "volume", "otherModels"))
 
 
 def over_midnight(group, left, right):
     """The earlier answer, as it reads on a later day. The day reports show the last 7 and 30 days up to today, so after
     midnight their first days leave and new ones without a photo follow. That is all that a change of the day does: every
-    photo stays under its day with its numbers. The later answer has to end today, by its own zone and the clock of this
-    machine, and no photo may have been on a day that leaves. Otherwise the answer stays as it was, and differs."""
-    if group not in (PROJECT + "/drift", PROJECT + "/operation-trends") or not (left.get("days") and right.get("days")):
+    photo stays under its day with its numbers. The later answer has to end today (``of_today``), and no photo may have been
+    on a day that leaves. Otherwise the answer stays as it was, and differs."""
+    if group not in DAILY or not (left.get("days") and right.get("days")):
         return left
     first, last = (date.fromisoformat(answer["days"][-1]["day"]) for answer in (left, right))
-    moved, zone = (last - first).days, ZoneInfo(right.get("timeZone") or "UTC")   # the published /drift counts days in UTC
+    moved = (last - first).days
     gone = left["days"][:moved]
-    if (not 0 < moved < len(left["days"]) or any(day.get("total") or day.get("volume") for day in gone)
-            or last not in {(clock() - timedelta(minutes=ago)).astimezone(zone).date() for ago in (0, 10)}):
+    if not 0 < moved < len(left["days"]) or any(map(photos_of, gone)) or not of_today(right):
         return left
     out = dict(left, days=left["days"][moved:] + [dict(gone[0], day=str(first + timedelta(days=n + 1))) for n in range(moved)])
     return out | {key: str(date.fromisoformat(left[key]) + timedelta(days=moved)) for key in ("start", "end") if key in left}
@@ -555,7 +586,7 @@ def between(url, updated, restored):
         if moved and alerts["copyNotices"] == 1 and named.get("copyNotices") == [project]:
             alerts["copyNotices"] = 0
             del named["copyNotices"]
-        concerned = {one["id"]: one for one in (*alerts["affectedProjects"], *new["alerts"]["affectedProjects"])}
+        concerned = {one["id"]: one for one in (*new["alerts"]["affectedProjects"], *alerts["affectedProjects"])}
         alerts["affectedProjects"] = [concerned[id] for id in sorted({id for ids in named.values() for id in ids}) if id in concerned]
         alerts["projectsWithIssues"] = len(alerts["affectedProjects"])
         new["alerts"]["affectedProjects"].sort(key=lambda one: one["id"])
@@ -567,7 +598,7 @@ def between(url, updated, restored):
 def unlike_the_update(group, url, updated, restored):
     if group in (PROJECT + "/operations-status", PROJECT + "/decision-webhook", SERVER + "/admin-summary"):
         updated, restored = between(url, updated, restored)
-    if group in (PROJECT + "/drift", PROJECT + "/operation-trends"):
+    if group in DAILY:
         updated = json.dumps(over_midnight(group, json.loads(updated), json.loads(restored))).encode()
     allowed = {*TO_DATE.get(group, "").split(), *AGAIN.get(group, "").split()}
     if group == PROJECT + "/decision-webhook":
@@ -592,6 +623,7 @@ def unlike_the_update(group, url, updated, restored):
 # restore the service is registered again and says what was measured. The answer has to be the line of the service that runs,
 # and that the way the running service really sees the disk (``restriction_told``).
 SHOWN = 20   # decision_records keeps and shows the last attempts only
+SUPERSEDED = "superseded"   # a notice that says something else now goes out under a new number, with the attempts of the old one
 PASSES_CHANGED = "passes_changed"   # one notice for all the passes that an update took back (notice_follow)
 
 
@@ -602,13 +634,21 @@ def queue_of(file):
         db.execute("begin")
         if not db.execute("select 1 from sqlite_master where name='hook'").fetchone():
             return None
-        waiting = []
+        waiting, bodies, summaries, covered = [], [], [], []
         for number, body, attempts in db.execute("select id,body,attempts from outbox order by id"):
             notice = json.loads(body)
             waiting.append([number, notice.get("type", "decision"), attempts, notice.get("decisionId")])
+            bodies.append([number, hashlib.sha256(json.dumps(notice, sort_keys=True).encode()).hexdigest()])
+            if notice.get("type") == PASSES_CHANGED:
+                summaries.append(notice)
+        if db.execute("select 1 from sqlite_master where name='notice_change_items'").fetchone():
+            covered = [list(row) for row in db.execute("""select i.change,i.id from notice_change_items i join notice_told t using(id)
+                                                          where t.counted=i.change and i.verdict is not null order by 1,2""")]
         numbered = db.execute("select seq from sqlite_sequence where name='outbox'").fetchone()
         return numbered and dict(
             address=db.execute("select 1 from hook where url is not null").fetchone() is not None, waiting=waiting, last=numbered[0],
+            bodies=bodies, summaries=[{key: notice.get(key) for key in ("change", "ended", "standing")} for notice in summaries],
+            covered=covered,   # the decisions that such a notice counts, instead of a notice for each
             failed=[list(row) for row in db.execute("select id,type from failed_alerts order by id")],
             retried=[number for number, in db.execute("select id from alert_first_failure order by id")],
             attempts=[list(row) for row in db.execute(
@@ -630,19 +670,23 @@ def notices_in(source):
     return None
 
 
-def continued(old, new, waiting=()):
-    """Is ``new`` the list of attempts ``old`` (both newest first, cut at SHOWN) with later attempts in front of it?"""
+def continued(old, new, waiting=None):
+    """Is ``new`` the list of attempts ``old`` (both newest first, cut at SHOWN) with later attempts in front of it?
+    ``waiting``: the queue at the time of ``old``, where it is known."""
     n = next((n for n in range(len(new) + 1) if new[n:] == old[:SHOWN - n]), None)
     if n is None:
         return False
     last = {}   # the last attempt of each number
     for number, at, attempt, status, *_ in reversed(old):
         last[number] = attempt, status
-    known, moment = {number: attempts for number, _, attempts, _ in waiting}, old and datetime.fromisoformat(old[0][1])
+    # A number that nobody knew starts with its first attempt, or goes on for one that another text replaced (``_claim``).
+    strict = n < SHOWN and (waiting is not None or len(old) < SHOWN)
+    starts = {1} | {row[2] for row in old if row[4] == SUPERSEDED}
+    known, moment = {number: attempts for number, _, attempts, _ in waiting or ()}, old and datetime.fromisoformat(old[0][1])
     listed = {*last} if n < SHOWN else set()   # else attempts between the two lists are cut off
     if n < SHOWN:
         listed |= known.keys()
-    for number, at, attempt, status, *_ in reversed(new[:n]):
+    for number, at, attempt, status, error, *_ in reversed(new[:n]):
         time_of = datetime.fromisoformat(at)
         if moment and time_of < moment:
             return False
@@ -651,6 +695,10 @@ def continued(old, new, waiting=()):
             return False   # sent again although the receiver had taken it
         if before is not None and (attempt <= before or number in listed and attempt != before + 1):
             return False
+        if strict and before is None and attempt not in starts:
+            return False
+        if error == SUPERSEDED:
+            starts.add(attempt)
         last[number], moment = (attempt, status), time_of
         listed.add(number)   # from here on every attempt of the number is in the list
     return True
@@ -659,7 +707,10 @@ def continued(old, new, waiting=()):
 def notices_follow(backup, now, received):
     """What is wrong with the queue of a server that continues the one in the backup."""
     wrong, waits, before = set(), {row[0]: row for row in now["waiting"]}, {row[0]: row for row in backup["waiting"]}
-    failed = {number for number, _ in now["failed"]}
+    failed = {number: kind for number, kind in now["failed"]}
+    texts, kept = dict(now.get("bodies", ())), dict(backup.get("bodies", ()))
+    if any(texts.get(number) != kept.get(number) for number in waits.keys() & before.keys()):
+        wrong.add("a waiting notice says something else")   # the queue never writes the text of a notice again
     if not now["address"]:   # nothing can be sent: everything is as the backup held it, and an alert may join
         if now["attempts"] != backup["attempts"]:
             wrong.add("the attempts are not those of the backup")
@@ -676,19 +727,63 @@ def notices_follow(backup, now, received):
     held = {row[0] for name in ("waiting", "failed", "attempts") for row in backup[name]}
     if any(number <= backup["last"] and number not in held for number in {*waits, *failed, *(row[0] for row in now["attempts"])}):
         wrong.add("a notice that had left the queue is there again")
+    if uncounted(backup, now):
+        wrong.add("a waiting notice counts an attempt that is not listed")
     told = {str(event.get("delivery")) for event in received}
-    decisions = {event.get("decisionId") for event in received} | {row[3] for row in waits.values()}
-    collected = PASSES_CHANGED in {row[1] for row in waits.values()} | {kind for _, kind in now["failed"]} | {
-        event.get("type") for event in received}
+    # A decision can go out under a later number, or be counted by the one notice of an update that says how many it covers.
+    later = {(number, row[3]) for number, row in waits.items()} | {
+        (int(event["delivery"]), event.get("decisionId")) for event in received}
+    summed = {id for change, id in now.get("covered", ()) if any(
+        notice.get("change") == change and notice["ended"] + notice["standing"] >= [row[0] for row in now["covered"]].count(change)
+        for notice in (*now["summaries"], *(event for event in received if event.get("type") == PASSES_CHANGED)))}
     for number, kind, attempts, decision in backup["waiting"]:
         if number in waits:
-            if waits[number][2] < attempts or waits[number][1] != kind:
+            if waits[number][2] < attempts or (waits[number][1], waits[number][3]) != (kind, decision):
                 wrong.add("a waiting notice changed")
-        elif not (number in failed or str(number) in told or kind == "decision" and (collected or decision in decisions)):
+        elif not (failed.get(number) == kind or str(number) in told or kind == "decision" and (
+                decision in summed or any(other == decision and new > number for new, other in later))):
             wrong.add("a waiting notice is lost")
     for number, _ in backup["failed"]:
         if number not in failed and number not in waits and str(number) not in told:
             wrong.add("a failed notice is lost")
+    return wrong
+
+
+def uncounted(backup, now):
+    """Does a waiting notice count another number of attempts than the list shows?"""
+    tried, listed = now["attempts"], {}
+    for number, _, attempt, _, error, _ in reversed(tried):
+        if error != SUPERSEDED:
+            listed[number] = attempt
+    before = {row[0]: row[2] for row in backup["waiting"]}
+    whole = len(tried) < SHOWN or any(row in backup["attempts"] for row in tried)   # every attempt since the backup is listed
+    copied = {0} | {row[2] - 1 for row in (*tried, *backup["attempts"]) if row[4] == SUPERSEDED}
+    return any(attempts != listed[number] if number in listed else whole and attempts not in (
+        {before[number]} if number in before else copied) for number, _, attempts, _ in now["waiting"])
+
+
+def receipts_match(backup, now, received, since):
+    """What is wrong with the notices that arrived (``received``, new from ``since`` on), by the attempts of the server that
+    sent them. Only for a server that goes on with the data of the backup: one that came back to it does not know what was
+    sent in between."""
+    wrong, rows = set(), [*now["attempts"], *(row for row in backup["attempts"] if row not in now["attempts"])]
+    whole = len(now["attempts"]) < SHOWN or any(row in backup["attempts"] for row in now["attempts"])
+    queued = {str(row[0]): row for queue in (backup, now) for row in queue["waiting"]}
+    waiting, new = {str(row[0]) for row in now["waiting"]}, received[since:]
+    for number, times in Counter(str(event["delivery"]) for event in new).items():
+        # The answer to the last one can still be on its way when the queue is read.
+        moving = number in waiting and str(new[-1]["delivery"]) == number
+        if whole and times > sum(str(row[0]) == number for row in rows) + moving:
+            wrong.add("a notice arrived without an attempt of its own")
+    for event in new:
+        number, kind = str(event["delivery"]), event.get("type", "decision")
+        if (any(str(row[0]) == number and row[5] not in (None, kind) for row in rows)
+                or number in queued and [kind, event.get("decisionId")] != [queued[number][1], queued[number][3]]):
+            wrong.add("a notice arrived with another content than its number")
+    arrived = {str(event["delivery"]) for event in received}
+    for number, _, _, status, *_ in now["attempts"]:
+        if status and 200 <= status < 300 and (str(number) in waiting or str(number) not in arrived):
+            wrong.add("a recorded delivery did not arrive, or its notice still waits")
     return wrong
 
 
@@ -701,12 +796,14 @@ def notices_told(group, answer, backup, now):
         said = [[item[key] for key in ("deliveryId", "attemptedAt", "attempt", "status", "error")] for item in answer["attempts"]]
         first, last = ([row[:5] for row in queue["attempts"]] for queue in (backup, now))
         kinds = {tuple(row[:2]): row[5] for queue in (backup, now) for row in queue["attempts"]}
-        if not (continued(first, said, backup["waiting"]) and continued(said, last)) or any(   # an unknown kind has no name
+        if not (continued(first, said, backup["waiting"]) and continued(
+                said, last, backup["waiting"] if len(said) < SHOWN else None)) or any(   # an unknown kind has no name
                 item["type"] not in (None, kinds.get((item["deliveryId"], item["attemptedAt"]), item["type"])) for item in answer["attempts"]):
             wrong.add(".attempts")
-        low, high = len(early.keys() & late.keys()), len(early.keys() | late.keys())
-        if now["address"]:   # a notice can have come and gone between: it was tried, or stands in the last attempts
-            high += len({row[0] for row in now["attempts"]} - early.keys() - late.keys())
+        low = len(early.keys() & late.keys())
+        if now["address"]:   # a notice can have come and gone between: what became of it stands behind the attempts told here
+            left = {row[0] for row in said if row[3] and 200 <= row[3] < 300 or row[4] == SUPERSEDED}
+            high = len({*early, *late, *(row[0] for row in last if row not in said)} - left)
         else:
             low = high = len(late)
         if not low <= answer["pendingCount"] <= high:
@@ -733,11 +830,11 @@ def notices_told(group, answer, backup, now):
         said, named = answer["alerts"], answer["alerts"].get("projectIdsByAlert", {})
         if not len(must) <= said.get("retryingAlerts", 0) <= high:
             wrong.add(".alerts.retryingAlerts")
-        if said.get("heldAlerts", held) != held:
+        if said.get("heldAlerts", 0) != held:
             wrong.add(".alerts.heldAlerts")
         project = (root / "base").read_text(encoding="utf-8").rpartition("/")[2]
         for name in ("retryingAlerts", "heldAlerts"):
-            if "projectIdsByAlert" in said and named.get(name, []) != [project] * bool(said.get(name)):
+            if ("projectIdsByAlert" in said or held) and named.get(name, []) != [project] * bool(said.get(name)):
                 wrong.add(f".alerts.projectIdsByAlert.{name}")
     return wrong
 
@@ -767,25 +864,35 @@ MEASURED = ("applied", "unrestricted", "disabled")
 
 def service():
     """What the unit of the running service holds as its write restriction, and what that service can write: the program's
-    folder and its data folder, by the table of its mounts. None without such a service."""
+    folder and its data folder, by the table of its mounts. None without such a service: a server that was started by hand.
+    One that is there and cannot be read is no such server (``unread``)."""
     try:
         shown = subprocess.run(["systemctl", "--user", "show", "modu-team.service", "-p", "MainPID", "-p", "Environment"],
                                capture_output=True, text=True, timeout=20, check=True).stdout
         held = re.search(r"MODU_SERVICE_WRITE_RESTRICTION=(\w+)", shown)
         mounts = (Path("/proc") / re.search(r"MainPID=([1-9]\d*)", shown)[1] / "mountinfo").read_text(encoding="utf-8")
-    except (OSError, subprocess.SubprocessError, TypeError):
-        return None
-    return dict(held=held and held[1], program=writable(mounts, Path.cwd()), data=writable(mounts, Path(os.environ["MV_DATA"])))
+    except (OSError, subprocess.SubprocessError, TypeError) as error:
+        # The journey registers the service (customer_life.sh exports its name), so there everything has to be readable.
+        absent = isinstance(error, (FileNotFoundError, subprocess.CalledProcessError, TypeError)) and not os.environ.get("MV_TEAM_UNIT")
+        return None if absent else dict(unread=type(error).__name__)
+    program, data = Path.cwd(), Path(os.environ["MV_DATA"])
+    inside = [place for place, open_ in mounted(mounts) if open_ and place != program and place.is_relative_to(program)
+              and not place.is_relative_to(data)]
+    return dict(held=held and held[1], program=writable(mounts, program) or bool(inside), data=writable(mounts, data))
+
+
+def mounted(mounts):
+    for line in mounts.splitlines():
+        fields = line.split(" ")
+        yield (Path(re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), fields[4])), "ro" not in fields[5].split(","))
 
 
 def writable(mounts, path):
     """Is ``path`` on a mount that can be written? The deepest mount holds it, of two at one place the later one."""
     deepest = None
-    for line in mounts.splitlines():
-        fields = line.split(" ")
-        place = Path(re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), fields[4]))
+    for place, open_ in mounted(mounts):
         if path.is_relative_to(place) and (deepest is None or len(place.parts) >= len(deepest[0].parts)):
-            deepest = place, "ro" not in fields[5].split(",")
+            deepest = place, open_
     return deepest[1]
 
 
@@ -794,6 +901,8 @@ def restriction_told(answer, running):
     wrong, said = set(), answer["writeRestriction"]
     if running is None:   # started by hand: nothing was measured
         return set() if said == "unknown" else {"no service says so"}
+    if "unread" in running:
+        return {f"the running service could not be read ({running['unread']})"}
     if said != (running["held"] if running["held"] in MEASURED else "unknown"):
         wrong.add("it is not what the service was registered with")
     if not running["data"]:
@@ -807,11 +916,15 @@ NOT_SHOWN = "automatic_pass_not_offered"
 LINE_MISSING = "no_training_pass_cutoff"   # what the published version said of a model without a pass line
 CLOSED = ("compare", "restore-1", "restore-2")
 HOME = "/api/v2/home"
-RULED = ("/api/v2/projects", PROJECT, PROJECT + "/review/settings", MODEL + "/results", MODEL + "/routing-forecast",
+CAPABILITIES = "/api/v2/capabilities"
+RULED = (CAPABILITIES, "/api/v2/projects", PROJECT, PROJECT + "/review/settings", MODEL + "/results", MODEL + "/routing-forecast",
          MODEL + "/evaluation-charts", PROJECT + "/operations-status", HOME, MODEL + "/designation-preview",
          MODEL + "/calibration", PROJECT + "/training/catalogue", PROJECT + "/inspections", RUN, RUN + "/photos", RUN + "/rows",
          RUN + "/results.csv", PROJECT + "/decisions", PROJECT + "/decision-search", PROJECT + "/decision-summary",
          PROJECT + "/drift", PROJECT + "/operation-trends", PROJECT + "/review")
+# The pages that say what a project may do now. What was open when an old record was written stands in the record.
+GATES = (CAPABILITIES, HOME, "/api/v2/projects", PROJECT, PROJECT + "/review/settings", PROJECT + "/operations-status",
+         *(MODEL + name for name in ("/results", "/routing-forecast", "/evaluation-charts", "/designation-preview", "/calibration")))
 # A pass that the published version gave without a person. It kept no digest of the model file with the photo, so this
 # release cannot tell that the operating model judged it (pass_stops.CONDITIONS), and a person decides.
 STOP = dict(code="model_files_unconfirmed",
@@ -931,10 +1044,11 @@ def taken_back(row):
 
 
 def counted(counts, held, place, says):
-    """``counts`` of an inspection by verdict: a verdict without a photo is not listed."""
+    """``counts`` of an inspection by verdict, all of them: a verdict without a photo is not listed, and none may join."""
+    now = dict(counts)
     if held:
-        says[*place, "OK"] = counts["OK"] - held or ABSENT
-        says[*place, "REVIEW"] = counts.get("REVIEW", 0) + held
+        now |= dict(OK=counts["OK"] - held, REVIEW=counts.get("REVIEW", 0) + held)
+    says[place] = {verdict: number for verdict, number in now.items() if number or not held}
 
 
 def interval95(k, n):
@@ -965,7 +1079,7 @@ def home_says(left):
         if item.get("automaticPassHeld") is False:
             says |= {(*place, "automaticPassHeld"): True, (*place, "passAuthority"): None}
             if (item.get("latestFieldNotice") or {}).get("type") == "field_gate_opened":
-                says[*place, "latestFieldNotice"] = None   # an opening of the version before, beside the hold of this one
+                says[(*place, "latestFieldNotice")] = None   # an opening of the version before, beside the hold of this one
         records = Records(item["projectId"])
         if not records.complete:
             return None
@@ -1055,7 +1169,8 @@ def queue_says(left, right, records):
     held = {f"{kind}/{run['id']}-{row['id']}": dict(kind=kind, photoId=str(row["id"]), photoName=row["name"], run=run["id"],
                                                     runDisplayName=run["displayName"], **why)
             for run, row in records.held()
-            for kind, why in [("blocked", dict(reason=UNDONE["code"])) if taken_back(row) else ("inspection", {})]}
+            for kind, why in [("blocked", dict(reason=UNDONE["code"])) if taken_back(row) else (
+                "inspection", dict(decision=None, earlierPass=True))]}
     if not held:
         return {}
     old = {item["id"] for item in left["items"]}
@@ -1075,7 +1190,7 @@ def workload_says(left, right, policy, calibration):
     if photos:
         passed, missed = photos["passed"], left["stored"]["missed"]
         review, drawn = photos["review"] + passed, at(right, ("evaluation", "rejectSample"))
-        if not (isinstance(drawn, (int, float)) and drawn == int(drawn) and 0 <= drawn <= photos["rejected"]):
+        if not (type(drawn) in (int, float) and drawn == int(drawn) and 0 <= drawn <= photos["rejected"]):
             return None   # drawn photo by photo: a whole number of the rejects
         low, high = interval95(review + int(drawn), photos["photos"])
         said = dict(passed=0, review=review, reviewGood=photos["reviewGood"] + passed - missed,
@@ -1100,7 +1215,8 @@ def catalogue_says(left, right):
     for i, model in enumerate(left["models"]):
         if model["defaults"].get("inputSize") == 256:
             says["models", i, "defaults", "inputSize"] = 224
-        if model["pretrainedChoices"] == [False] and at(right, ("models", i, "pretrainedChoices")) != [False]:
+        there = model["engineAvailable"] and at(right, ("models", i, "pretrainedAvailable")) is True   # training_options.available
+        if there and model["pretrainedChoices"] == [False] and at(right, ("models", i, "pretrainedChoices")) != [False]:
             says |= {("models", i, "pretrainedChoices"): [False, True], ("models", i, "defaults", "pretrained"): True}
     return says
 
@@ -1139,6 +1255,8 @@ def release_says(group, url, left, right):
        verdict of its day beside it (held_now, design-release-locks 3.3). Every count moves by these photos and by no other.
     5. A person who had automatic pass sees that it is held, and the work that this makes (routing_forecast, home_summary).
     """
+    if group == CAPABILITIES:
+        return {(gate, "offered"): False for gate in ("automaticPass", "line")}
     if group == HOME:
         return home_says(left)
     if group == PROJECT + "/operations-status":
@@ -1164,7 +1282,14 @@ def release_says(group, url, left, right):
     if group == PROJECT + "/training/catalogue":
         return catalogue_says(left, right)
     if group == MODEL + "/designation-preview":
-        return pass_rule_says(left)
+        says, policy = pass_rule_says(left), (published(f"/projects/{project}/models/{model}/results") or {}).get("validationPolicy")
+        before = at(left, ("candidateTraining", "validationMissed"))
+        own = policy and policy_says(policy, evaluated(project, model))
+        if own and before is None:   # the published version did not count them here: the validation photos of the evaluation
+            says["candidateTraining", "validationMissed"] = own["counts",]["missed"]
+        elif before not in (ABSENT, None):
+            says["candidateTraining", "validationMissed"] = before
+        return says
     if group == MODEL + "/calibration":
         says = {("after", "held", key): None for key in ("personShareLow", "personShareHigh") if left.get("after")}
         # A range for a rule that was fitted to these same photos would promise too much (calibration.py:788).
@@ -1216,10 +1341,13 @@ def release_says(group, url, left, right):
         says = {("preview", "notShown"): NOT_SHOWN,
                 **({("preview", "automaticPassHeld"): True} if left["preview"].get("automaticPassHeld") is False else {}),
                 ("preview", "currentThreshold"): evaluation.ordinary if without else left["preview"]["currentThreshold"]}
+        if says["preview", "currentThreshold"] not in evaluation.points:
+            says["preview", "sweep"] = "a point at the threshold in use"   # evaluation_charts always counts there
+            return says
         for i, threshold in enumerate(evaluation.points):
-            at = ("preview", "sweep", i)
-            says[*at, "opened"] = None
-            says[*at, "passCandidateDefects"] = evaluation.missed(0 if without else threshold)
+            point = ("preview", "sweep", i)
+            says[(*point, "opened")] = None
+            says[(*point, "passCandidateDefects")] = evaluation.missed(0 if without else threshold)
         if without and evaluation.missed(0):
             says["preview", "zeroMissThreshold"] = None   # no threshold finds a defect that the model called good
         return says
@@ -1255,7 +1383,7 @@ def closed_release(group, url, left, right):
     wrong = {spelt(place) + rest for place, value in says.items() for rest in unequal(value, at(right, place))}
     if wrong:
         return right, wrong
-    if group == PROJECT + "/operations-status" and left["lineKeys"] and (get("/capabilities").get("line") or {}).get("offered") is not False:
+    if group == PROJECT + "/operations-status" and left["lineKeys"] and at(get("/capabilities"), ("line", "offered")) is not False:
         return right, set()   # the keys are missed where the line is offered
     right = json.loads(json.dumps(right))
     for place in says:
@@ -1267,7 +1395,7 @@ def closed_release(group, url, left, right):
 def unequal(value, found):
     if isinstance(value, re.Pattern):
         return () if isinstance(found, str) and value.fullmatch(found) else ("",)
-    if isinstance(value, float) and isinstance(found, (int, float)):
+    if isinstance(value, float) and type(found) in (int, float):
         return () if math.isclose(value, found, rel_tol=1e-9, abs_tol=1e-12) else ("",)
     return ("" if rest == "content" else rest for rest in changes(value, found))
 
@@ -1285,12 +1413,33 @@ def spelt(place):
     return "".join("[]" if isinstance(key, int) else "." + key for key in place)
 
 
+def opens(answer, path=""):
+    """The places where an answer shows automatic pass or the line as open, also in a field that the published version did
+    not have. These are the words of the product for an open lock (release_gate, designation, home_summary, calibration)."""
+    if isinstance(answer, list):
+        for item in answer:
+            yield from opens(item, path + "[]")
+    if not isinstance(answer, dict):
+        return
+    for key, value in answer.items():
+        place = f"{path}.{key}"
+        if (key in ("automaticPassHeld", "held", "reviewAllNormal") and value is False
+                or key in ("offered", "exceptionEnabled", "verified") and value not in (False, None)
+                or key in ("passAuthority", "opened") and value is not None
+                or key == "passCriterion" and value and value.get("rule", "held") != "held"
+                or key == "operatingEvidence" and value and value.get("status") == "open"):
+            yield place
+        yield from opens(value, place)
+
+
 def explained(group, before, after):
     """The published version refused the place of a decision for this kind of model. Now it is told, or why there is none."""
     if group != MODEL + "/explanations/photos/*" or step not in CLOSED:
         return False
     old, new = json.loads(before), json.loads(after)
-    return old.get("code") == "explanation_unavailable" and bool(new["mapUrl"] if new.get("available") else new.get("reasonCode"))
+    told, form = (new.get("mapUrl"), "/api/v2/.+") if new.get("available") is True else (new.get("reasonCode"), "[a-z_]+")
+    return (old.get("code") == "explanation_unavailable" and isinstance(new.get("available"), bool)
+            and isinstance(told, str) and re.fullmatch(form, told) is not None)
 
 
 def same_labels(before, after):
@@ -1336,6 +1485,9 @@ def snapshot(name, save):
         dest = target / str(i)
         dest.write_bytes(content)
         (target / f"{i}.status").write_text(str(status), encoding="utf-8")
+        if status == 200 and re.sub(r"/projects/[^/]+", "/projects/*", url) in DAILY and (
+                (report := json.loads(content)).get("days") and not of_today(report)):
+            fail(f"{url} does not end today")
         if save:
             continue
         if not (folder / str(i)).exists():
@@ -1359,10 +1511,23 @@ def snapshot(name, save):
             elif other := unlike_the_update(group, url, json.dumps(still(group, json.loads(updated.read_bytes()))).encode()
                                             if moves else updated.read_bytes(), content):
                 fail(f"{group} differs from the answer after the update {','.join(sorted(other))}")
+        if status == 200 and step.startswith("restore-") and group == PROJECT + "/decision-webhook":
+            # No backup holds the address, so nothing is sent before a person registers it again.
+            receiver = json.loads(content)
+            if receiver["enabled"] is not False or receiver["url"] is not None or receiver["configuredBy"] is not None:
+                fail(f"{group} still names a receiver")
+        if (status == 200 and group == SERVER + "/admin-summary" and "writeRestriction" not in json.loads(content)
+                and running and step in (*CLOSED, "reinstall")):
+            fail(f"{group} says nothing of the write restriction")
         if status == 200 and group == SERVER + "/admin-summary" and "writeRestriction" in (answer := json.loads(content)):
             result(f"write restriction {answer['writeRestriction']}, the service {running}")
             if wrong := restriction_told(answer, running):
                 fail(f"{group} .writeRestriction {', '.join(sorted(wrong))}")
+        if status == 200 and url.endswith((".csv", "format=csv")) and (names := twice(content)):
+            fail(f"{group} names a column twice {','.join(sorted(names))}")
+            continue
+        if status == 200 and step in CLOSED and rule in GATES and (places := set(opens(json.loads(content)))):
+            fail(f"{group} opens what this release keeps shut {','.join(sorted(places))}")
         ruled = status == old == 200 and step in CLOSED and rule in RULED
         if old != status and (old, status) == (422, 200) and explained(group, before, content):
             changed_status += 1
@@ -1497,8 +1662,13 @@ def snapshot(name, save):
         else:
             result(f"notices waiting {len(backup['waiting'])} -> {len(now['waiting'])}, failed {len(backup['failed'])} -> "
                    f"{len(now['failed'])}, address {now['address']}")
-            for wrong in sorted(notices_follow(backup, now, received)):
-                fail(f"notices: {wrong}")
+            wrong = notices_follow(backup, now, received)
+            if step in ("compare", "reinstall"):
+                wrong |= receipts_match(backup, now, received, len(json.loads((folder / "events").read_text(encoding="utf-8"))))
+            if step.startswith("restore-") and now["address"]:   # it is in no backup
+                wrong.add("a restored server knows a receiver before it is registered again")
+            for one in sorted(wrong):
+                fail(f"notices: {one}")
             for group, answer in moving.items():
                 if wrong := notices_told(group, answer, backup, now):
                     fail(f"{group} does not say what the queue holds {','.join(sorted(wrong))}")
@@ -1580,6 +1750,10 @@ def verify_passes(copies=None):
                 held += 1
                 if row["decision"] or row["verdict"] != "REVIEW" or not passed(before[row["id"]]) or not told:
                     fail(f"copy {row['id']} in pass without a page pass")
+    if step not in ("work", "snapshot", "return"):   # the new release answers: a pass without a person waits for one
+        for row in rows:
+            if alone(before[row["id"]]) and row["decision"] != "NG" and (row["decision"] or row["verdict"] != "REVIEW"):
+                fail(f"photo {row['id']} is a pass that no person gave")
     result(f"copies={len(rows)} passes={passes}" + (f" held since the update={held}, folder reported" if held else ""))
     if (root / "operator-move").exists():
         assert not passes and copies == expected_copies()

@@ -2418,7 +2418,16 @@ def ledger_exchanged(directory):
 
 OWED = ".read-again"   # in the folder of an inspection that was named, until it was read (``unreadable_action``)
 _named = {}   # {project store: {inspection: the photos}} the background worker has still to read
+_comparing_named = {}   # the same, from taking the work until each inspection has been attempted
 _put_off = {}   # the same of files that were in use: the follow-up loop names them again
+
+
+def comparing_action(project, run, pid):
+    """Only defer a notice while the worker can still replace it. A failed comparison leaves the notice due."""
+    key = _key(project)
+    with _work:
+        return bool(_worker and _worker.is_alive() and (
+            pid in _named.get(key, {}).get(run, ()) or pid in _comparing_named.get((key, run), ())))
 
 
 def _owed(root):
@@ -2499,6 +2508,7 @@ def _read_named(project):
     key = _key(project)
     with _work:
         named = _named.pop(key, {})
+        _comparing_named.update({(key, run): pids for run, pids in named.items()})
     for run, pids in named.items():
         root = inspection.home(project) / run
         since = _owed(root)
@@ -2514,6 +2524,9 @@ def _read_named(project):
             if unstarted.passing(exc):
                 with _work:
                     _put_off.setdefault(key, {}).setdefault(run, set()).update(pids)
+        finally:
+            with _work:
+                _comparing_named.pop((key, run), None)
     if key in _dirty:
         _flush(project, timeout=RETRY_SECONDS)
 

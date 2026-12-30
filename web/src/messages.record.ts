@@ -123,6 +123,11 @@ export const record = {
             (canReevaluate
               ? '다시 평가하십시오. 다시 평가한 결과는 자동 합격의 근거로 쓰지 않습니다.'
               : '다시 학습하십시오.'),
+  /** 다시 평가하거나 학습할 권한이 없는 역할에게: 이 평가를 누가 어떻게 바로잡는가 */
+  reevaluationBy: (canReevaluate: boolean) =>
+    canReevaluate
+      ? '담당자가 다시 평가해야 합니다.'
+      : '다시 평가할 시험 사진이 없어 담당자가 다시 학습해야 합니다.',
   /* 학습 사진의 방향 정보를 반영하지 않은 모델. 새로 학습할 때까지 남는다. */
   orientationTraining: ({ status, photos, unread, checking }: Learned) =>
     checking

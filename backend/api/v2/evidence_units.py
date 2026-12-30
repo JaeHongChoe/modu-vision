@@ -16,6 +16,7 @@ from collections import defaultdict
 
 import numpy as np
 
+from . import label_names, store
 from .duplicate_labels import UPRIGHT, picture
 from .errors import ApiV2Error
 
@@ -56,8 +57,8 @@ def _defect(task, photo, good):
         return bool(photo.get("defectPixels") or photo.get("maskClasses"))
     if task == "anomaly":
         return photo.get("label") == "defect"
-    from . import store
-    return store.label_key(photo["label"]) not in good if photo.get("label") else False
+    names, others = good
+    return label_names.meaning(photo["label"], others) not in names if photo.get("label") else False
 
 
 class Trained:
@@ -131,8 +132,11 @@ def _grouped(ties):
 
 
 def _good(task, state):
-    from . import store
-    return {store.label_key(name) for name in store.normal_names(state) or ()} if task == "classification" else ()
+    """What the names of the good label mean, and the names that only look like one of them (``label_names.apart``)."""
+    if task != "classification":
+        return frozenset(), frozenset()
+    others = label_names.apart(state)
+    return {label_names.meaning(name, others) for name in store.normal_names(state) or ()}, others
 
 
 def _entries(state, live, called_defect, trained, learned, kept):

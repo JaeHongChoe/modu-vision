@@ -4,6 +4,7 @@ Both move without the release: a notice that nobody took is tried again, and the
 registered. So they are held against the queue in the backup and against the running service, and these cases say what refuses."""
 from copy import deepcopy
 import json
+from pathlib import Path
 import tarfile
 from types import SimpleNamespace
 
@@ -85,7 +86,22 @@ def test_a_decision_may_go_out_under_a_later_number_or_with_the_notice_of_the_up
     gone = changed(LATER, lambda q: q["waiting"].pop(0))
     assert journey.notices_follow(BACKUP, gone, RECEIVED)
     assert not journey.notices_follow(BACKUP, changed(gone, lambda q: q["waiting"].append([6, "decision", 0, "p3"])), RECEIVED)
-    assert not journey.notices_follow(BACKUP, gone, [*RECEIVED, dict(delivery="6", type="passes_changed")])
+    # The one notice of an update excuses the decisions it counts, and says how many these are.
+    told = dict(delivery="6", type="passes_changed", change="closed", ended=1, standing=0)
+    counted = gone | dict(covered=[["closed", "p3"]], summaries=[])
+    assert not journey.notices_follow(BACKUP, counted, [*RECEIVED, told])
+    for queue, event in ((gone, told), (counted, told | dict(ended=0)), (counted, told | dict(change="another")),
+                         (counted | dict(covered=[["closed", "p2"]]), told)):
+        assert "a waiting notice is lost" in journey.notices_follow(BACKUP, queue, [*RECEIVED, event])
+
+
+def test_a_number_goes_on_for_the_one_it_replaced():
+    """A notice that says something else now leaves under a new number, with the attempts of the old one."""
+    replaced = [tried(6, 60, 3), tried(2, 50, 3, None, "superseded"), *BACKUP["attempts"]]
+    assert journey.continued(BACKUP["attempts"], replaced, BACKUP["waiting"])
+    assert not journey.continued(BACKUP["attempts"], [tried(6, 60, 4), *replaced[1:]], BACKUP["waiting"])
+    now = changed(BACKUP, lambda q: q["waiting"].__setitem__(0, [6, "decision", 3, "p2"])) | dict(last=6, attempts=replaced)
+    assert journey.notices_follow(BACKUP, now, RECEIVED[:1]) == set()
 
 
 def test_more_attempts_than_the_list_shows_still_keep_their_order():
@@ -124,6 +140,14 @@ def base(tmp_path, monkeypatch):
 def test_an_answer_between_two_looks_at_the_queue_says_what_it_holds(base, queue, now):
     for group, answer in answers(queue).items():
         assert journey.notices_told(group, answer, BACKUP, now) == set(), group
+
+
+def test_what_arrived_is_what_the_server_sent():
+    alert = [dict(delivery=str(number), type=kind) for number, kind in ((4, "drift_alert"),)]
+    assert journey.receipts_match(BACKUP, LATER, RECEIVED, 1) == set()
+    assert journey.receipts_match(BACKUP, LATER, [*RECEIVED, *alert], 1) == set()   # it arrived, the answer was lost
+    assert journey.receipts_match(BACKUP, LATER, RECEIVED[:1], 1)   # the delivery of number 2 is recorded
+    assert journey.receipts_match(BACKUP, LATER, [*RECEIVED, *[dict(alert[0], type="test")]], 1)
 
 
 FALSE = {
@@ -184,7 +208,9 @@ def test_the_queue_is_read_from_a_folder_and_from_a_backup(base, address):
     with tarfile.open(tmp_path / "backup.tar.gz", "w:gz") as archive:
         archive.add(tmp_path / "data/projects", "projects")
     for source in (tmp_path / "data", tmp_path / "backup.tar.gz"):
-        assert journey.notices_in(source) == BACKUP | dict(address=bool(address))
+        queue = journey.notices_in(source)
+        assert {name: queue[name] for name in BACKUP} == BACKUP | dict(address=bool(address))
+        assert [number for number, _ in queue["bodies"]] == [2, 3, 4] and queue["covered"] == queue["summaries"] == []
 
 
 MOUNTS = """21 1 8:1 / / {root} - ext4 /dev/root rw
@@ -217,3 +243,19 @@ def test_what_the_service_can_write_is_read_from_its_mounts(tmp_path, monkeypatc
     shown = "MainPID=1\nEnvironment=LANG=C MODU_SERVICE_WRITE_RESTRICTION=applied OTHER=1\n"
     monkeypatch.setattr(journey.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=shown.replace("=1\n", "=0\n", 1)))
     assert journey.service() is None   # it does not run
+
+
+def test_a_service_that_cannot_be_read_is_not_a_missing_one(monkeypatch):
+    def refused(*args, **options):
+        raise journey.subprocess.CalledProcessError(1, "systemctl")
+
+    monkeypatch.setattr(journey.subprocess, "run", refused)
+    monkeypatch.delenv("MV_TEAM_UNIT", raising=False)
+    assert journey.service() is None   # no service manager: started by hand
+    monkeypatch.setenv("MV_TEAM_UNIT", "modu-team.service")   # the journey registered it
+    assert journey.restriction_told(dict(writeRestriction="unknown"), journey.service())
+
+
+def test_the_reasons_of_a_hold_are_those_of_the_product():
+    text = (Path(__file__).parents[1] / "api/v2/designation.py").read_text(encoding="utf-8")
+    assert all(f'"{notice}"' in text for notice in journey.UNPROVEN)

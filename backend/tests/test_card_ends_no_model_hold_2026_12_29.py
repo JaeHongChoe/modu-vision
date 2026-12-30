@@ -8,7 +8,6 @@ import pytest
 
 from backend.api.v2 import designation, model_manifests, pass_holds, photo_pages, store, verdicts
 from backend.assistant import own_page
-from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_api_v2_prelabel import prelabel_project, submit, wait as job_ends  # noqa: F401
 from backend.tests.test_assistant_approval_door_2026_12_24 import approve, no_card, propose
@@ -16,9 +15,10 @@ from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, stand_in, terminal, upload
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line  # noqa: F401
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import CRACK, MODEL, OLD, SCRATCH, site  # noqa: F401
+from backend.tests.test_edge_labels_2026_12_27 import confirmed_line  # noqa: F401  (fixture)
 from backend.tests.test_line_answers_2026_12_22 import sender  # noqa: F401
 from backend.tests.test_line_pass_stop_2026_12_22 import listed
-from backend.tests.test_line_prerequisites_2026_12_22 import infer, line_key, own_pass  # noqa: F401
+from backend.tests.test_line_prerequisites_2026_12_22 import infer, own_pass  # noqa: F401
 from backend.tests.test_assistant_product_journeys import respond
 from backend.tests.test_team_assistant import session, wait  # noqa: F401
 
@@ -67,13 +67,11 @@ def test_line_pass_held_by_file_name(session, sender, tool):  # noqa: F811
 class Held:
     """A trained model that passed a part on the line, and the photos of the project."""
 
-    def __init__(self, site, monkeypatch):  # noqa: F811
-        self.place = place = site(OLD)
-        place.train()
-        monkeypatch.setattr(Classifier, "predict", lambda *_: (OLD, .99))
+    def __init__(self, place, key):
+        self.place = place
         self.api, self.base, self.project = place.api, place.base, place.project
         self.session, self.pid = (place.api.app, place.api), place.project["id"]
-        self.key, self.data = line_key(self.api, self.base, "검사"), place.picture()
+        self.key, self.data = key, place.picture()
         self.answer = self.send()
         assert self.answer["verdict"] == "합격"
 
@@ -104,8 +102,8 @@ class Held:
 
 
 @pytest.fixture
-def held(site, monkeypatch, opened_release, line_passes):  # noqa: F811
-    return Held(site, monkeypatch)
+def held(confirmed_line, opened_release):  # noqa: F811
+    return Held(*confirmed_line)
 
 
 @pytest.mark.usefixtures("opened_release")

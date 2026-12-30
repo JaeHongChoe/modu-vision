@@ -71,14 +71,18 @@ const preview = {
     },
   ],
 };
-const chart = render(<ThresholdPreviewCard project={project} decided={{ missed: 1 }} />, {}, preview);
+const chart = render(
+  <ThresholdPreviewCard project={project} decided={{ missed: 1 }} />,
+  {},
+  preview,
+);
 
 it('같은 미리 보기에서 실제 재검은 한 장이고 시험 기록은 미측정이다', () => {
   expect(chart).toContain('aria-label="재검 1장');
   expect(chart).toContain('따로 둔 시험 사진의 판정 기록이 없어 놓친 불량은 미측정');
 });
 
-it.fails('P1 합격선이 없으면 서버가 센 검증 놓침 1장을 유지한다', () => {
+it('P1 합격선이 없으면 서버가 센 검증 놓침 1장을 유지한다', () => {
   expect(chart).toContain('aria-label="놓친 불량 1장');
 });
 
@@ -153,7 +157,7 @@ it('검사자에게도 부적합 사유와 재검 예상량이 남는다', () =>
   expect(inspection).toContain('약 800장');
 });
 
-it.fails('P5 표본에 들지 않은 불합격이 둘이면 전수 확인이라고 말하지 않는다', () => {
+it('P5 표본에 들지 않은 불합격이 둘이면 전수 확인이라고 말하지 않는다', () => {
   expect(inspection).not.toContain('모든 사진을 사람이 확인합니다.');
 });
 
@@ -219,13 +223,13 @@ for (const role of ['inspector', 'viewer'] as const) {
     }
     expect(masked).toContain('이전 검사 영역');
   });
-  it.fails(`P6 ${role} 영역을 바꾸며 가린 곳이 생기면 모델이 볼 수 없다고 알린다`, () => {
+  it(`P6 ${role} 영역을 바꾸며 가린 곳이 생기면 모델이 볼 수 없다고 알린다`, () => {
     expect(masked).toContain('가린 곳의 불량은 모델이 볼 수 없습니다.');
   });
-  it.fails(`P7 ${role} 평가가 오래되어도 현장에서 확인된 놓침을 알린다`, () => {
+  it(`P7 ${role} 평가가 오래되어도 현장에서 확인된 놓침을 알린다`, () => {
     expect(stopped).toContain('합격 후보에서 불량을 확인했습니다.');
   });
-  it.fails(`P8 ${role} 시험 사진이 없어 다시 평가할 수 없으면 다음 조치를 말한다`, () => {
+  it(`P8 ${role} 시험 사진이 없어 다시 평가할 수 없으면 다음 조치를 말한다`, () => {
     expect(masked).toMatch(/다시 평가할 시험 사진이 없|다시 학습하십시오/);
   });
 }
@@ -234,9 +238,11 @@ it('기록 정리 중인 예상량에는 재시도가 있고 다른 파일로 �
   const status = render(
     <>
       <ForecastStatus
-        query={{ isFetching: false, isError: true, preparing: true } as Parameters<
-          typeof ForecastStatus
-        >[0]['query']}
+        query={
+          { isFetching: false, isError: true, preparing: true } as Parameters<
+            typeof ForecastStatus
+          >[0]['query']
+        }
       />
       <EvaluationFilesNotice
         projectId="p"

@@ -120,10 +120,10 @@ def chart(source, rows):  # noqa: F811
 def test_no_threshold_hides_a_miss_of_a_model_without_a_pass_line(source):  # noqa: F811
     """R730: one defect called good at 55 %, the review threshold at 60 %. Moving the threshold finds no defect."""
     preview = chart(source, [("bad", "good", .55)])
-    assert preview["noPassLine"] and not preview["adjustable"] and preview["currentThreshold"] == .6
     assert {step["passCandidateDefects"] for step in preview["sweep"]} == {1} and len(preview["sweep"]) > 100
     assert {step["opened"]["missed"] for step in preview["sweep"]} == {1}
     assert preview["zeroMissThreshold"] is None
+    assert preview["noPassLine"] and not preview["adjustable"] and preview["currentThreshold"] == .6
 
 
 def test_the_test_photos_are_counted_by_the_same_rule_at_every_threshold(source, monkeypatch):  # noqa: F811
