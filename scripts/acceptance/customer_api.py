@@ -13,7 +13,7 @@ import time
 import traceback
 import zipfile
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -509,6 +509,27 @@ def entries(blob):
         return sorted((f.filename, hashlib.sha256(z.read(f)).digest()) for f in z.infolist())
 
 
+def clock():
+    return datetime.now(timezone.utc)
+
+
+def over_midnight(group, left, right):
+    """The earlier answer, as it reads on a later day. The day reports show the last 7 and 30 days up to today, so after
+    midnight their first days leave and new ones without a photo follow. That is all that a change of the day does: every
+    photo stays under its day with its numbers. The later answer has to end today, by its own zone and the clock of this
+    machine, and no photo may have been on a day that leaves. Otherwise the answer stays as it was, and differs."""
+    if group not in (PROJECT + "/drift", PROJECT + "/operation-trends") or not (left.get("days") and right.get("days")):
+        return left
+    first, last = (date.fromisoformat(answer["days"][-1]["day"]) for answer in (left, right))
+    moved, zone = (last - first).days, ZoneInfo(right.get("timeZone") or "UTC")   # the published /drift counts days in UTC
+    gone = left["days"][:moved]
+    if (not 0 < moved < len(left["days"]) or any(day.get("total") or day.get("volume") for day in gone)
+            or last not in {(clock() - timedelta(minutes=ago)).astimezone(zone).date() for ago in (0, 10)}):
+        return left
+    out = dict(left, days=left["days"][moved:] + [dict(gone[0], day=str(first + timedelta(days=n + 1))) for n in range(moved)])
+    return out | {key: str(date.fromisoformat(left[key]) + timedelta(days=moved)) for key in ("start", "end") if key in left}
+
+
 def between(url, updated, restored):
     """The answer after the update, as it has to read once two things have happened that are in no backup:
     1. The operator took the one copy out of the pass folder that the update had reported (``set_aside_unlisted_pass``).
@@ -543,6 +564,8 @@ def between(url, updated, restored):
 def unlike_the_update(group, url, updated, restored):
     if group in (PROJECT + "/operations-status", PROJECT + "/decision-webhook", SERVER + "/admin-summary"):
         updated, restored = between(url, updated, restored)
+    if group in (PROJECT + "/drift", PROJECT + "/operation-trends"):
+        updated = json.dumps(over_midnight(group, json.loads(updated), json.loads(restored))).encode()
     allowed = {*TO_DATE.get(group, "").split(), *AGAIN.get(group, "").split()}
     if group == PROJECT + "/decision-webhook":
         allowed |= expected(group)   # its address is in no backup
@@ -563,8 +586,12 @@ RULED = ("/api/v2/projects", PROJECT, PROJECT + "/review/settings", MODEL + "/re
 # release cannot tell that the operating model judged it (pass_stops.CONDITIONS), and a person decides.
 STOP = dict(code="model_files_unconfirmed",
             message="운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.")
+# Such a pass that a person had rejected before and then took the reject back: the published history does not say which verdict
+# was taken back, so the photo is decided again by a person (verdicts.LEGACY_HELD).
+UNDONE = dict(code="legacy_history",
+              message="이전 버전의 판정 기록으로는 되돌린 판정을 알 수 없어 합격으로 두지 않습니다. 사람이 다시 판정해야 합니다.")
 # What the model said of a photo of the random sample is not told before a person decided it (inspection.hide_samples).
-HIDDEN = [("confidence",), ("defectScore",), ("heldModelGood",), ("prediction",),
+HIDDEN = [("confidence",), ("defectScore",), ("heldModelGood",), ("prediction",), ("sampleOf",),
           *(("fieldAssignment", key) for key in ("photoScore", "rejected", "wouldPass"))]
 YIELD_WIDTH = .05   # review_counts.YIELD_WIDTH: no yield while more pass candidates wait
 DIGEST = re.compile("[0-9a-f]{64}")
@@ -640,9 +667,20 @@ class Records:
         """The passes without a person: (inspection, photo)."""
         return [(one, row) for one, row in self.photos(run, day) if alone(row)]
 
+    def undone(self, run=None):
+        return [(one, row) for one, row in self.held(run) if taken_back(row)]
+
     def candidates(self, day=None):
-        """Called good by the model and not decided: the passes above and what the published version held already."""
-        return [row for _, row in self.photos(None, day) if alone(row) or row.get("heldModelGood") and not row["decision"]]
+        """Called good by the model and not decided: the passes above and what the published version held already. A photo
+        with a history that cannot be read waits for another reason."""
+        return [row for _, row in self.photos(None, day)
+                if alone(row) and not taken_back(row) or row.get("heldModelGood") and not row["decision"]]
+
+    def now(self, run):
+        """What waits in an inspection since the update, and its state: ``needs_review`` while a history is to be decided."""
+        held, undone = len(self.held(run["id"])), len(self.undone(run["id"]))
+        return dict(reviewCount=run["reviewCount"] + held, needsReviewCount=run["needsReviewCount"] + undone,
+                    state="needs_review" if undone and run["state"] == "completed" else run["state"])
 
     def photos(self, run=None, day=None):
         return [(one, row) for one in self.runs if run in (None, one["id"]) for row in self.rows[one["id"]]
@@ -656,6 +694,10 @@ class Records:
 
 def alone(row):
     return row["verdict"] == "OK" and not row["decision"]
+
+
+def taken_back(row):
+    return bool(row["decisionRevision"])
 
 
 def counted(counts, held, place, says):
@@ -699,19 +741,24 @@ def home_says(left):
             return None
         if not (held := len(records.held())):
             continue
-        waiting = {run["id"]: run["reviewCount"] + len(records.held(run["id"])) for run in records.runs}
-        says |= {(*place, key): item[key] + held for key in ("reviewCount", "awaitingReviewCount")}
-        says[*place, "latestRun", "reviewCount"] = waiting[item["latestRun"]["id"]]
+        now, undone = {run["id"]: records.now(run) for run in records.runs}, len(records.undone())
+        says |= {(*place, "awaitingReviewCount"): item["awaitingReviewCount"] + held,
+                 (*place, "needsReviewCount"): item["needsReviewCount"] + undone,
+                 (*place, "reviewCount"): item["reviewCount"] + held - undone,
+                 **{(*place, "latestRun", key): now[item["latestRun"]["id"]][key] for key in ("reviewCount", "state")}}
         # home_summary.review_queue: the newest inspection with something to decide, a trial after the others.
         newest = sorted(records.runs, key=lambda run: (run["createdAt"], run["id"]), reverse=True)
-        first = min((run for run in newest if waiting[run["id"]]), key=lambda run: bool(run.get("trial")))
+        first = min((run for run in newest if now[run["id"]]["reviewCount"]), key=lambda run: bool(run.get("trial")))
         says |= {(*place, "stage"): "inspection", (*place, "nextAction"): "review_inspection", (*place, "reviewRunId"): first["id"],
-                 (*place, "reviewRun"): {key: waiting[first["id"]] if key == "reviewCount" else first.get(key) or False if key == "trial"
-                                         else first[key] for key in item["latestRun"]}}
+                 (*place, "reviewRun"): {key: now[first["id"]][key] if key in ("reviewCount", "state")
+                                         else bool(first.get(key)) if key == "trial" else first[key] for key in item["latestRun"]}}
     return says
 
 
 def photo_says(row, place):
+    if alone(row) and taken_back(row):
+        return {(*place, "verdict"): "REVIEW", (*place, "reasonCode"): "changed_evidence", (*place, "reasonMessage"): UNDONE["message"],
+                (*place, "returnedFor"): UNDONE["code"], (*place, "recordedVerdict"): "OK", (*place, "needsReview"): True}
     if alone(row):
         return {(*place, "verdict"): "REVIEW", (*place, "reasonCode"): STOP["code"], (*place, "reasonMessage"): STOP["message"],
                 (*place, "recordedVerdict"): "OK", (*place, "handoutStop"): STOP}
@@ -721,8 +768,9 @@ def photo_says(row, place):
     return {}
 
 
-def decision_says(row, place):
-    """A line of the decision ledger, as it is told in lists and in files."""
+def decision_says(row, place, undone=()):
+    """A line of the decision ledger, as it is told in lists and in files. ``undone``: the photos of this inspection, by
+    number, with a reject that was taken back. The published list of all decisions does not say so: there it is refused."""
     if "판정" in row:
         if (row["판정"], row["사유"]) != ("합격", "모델이 합격으로 판정했습니다."):
             return {}
@@ -731,8 +779,9 @@ def decision_says(row, place):
     elif "현재 판정" in row:
         if row["현재 판정"] != "합격" or row["수정 판정"]:
             return {}
-        said = {"자동 판정": "재검", "현재 판정": "재검", "재검토 사유": STOP["message"], "당시 판정": "합격",
-                "지금 합격으로 내보내지 않는 이유": STOP["message"]}
+        back = row["번호"] in undone
+        said = {"자동 판정": "재검", "현재 판정": "재검", "재검토 사유": (UNDONE if back else STOP)["message"], "당시 판정": "합격",
+                "지금 합격으로 내보내지 않는 이유": "" if back else STOP["message"]}
     elif row["verdict"] != "합격" or row["reasons"] != ["OK"]:
         return {}
     else:
@@ -773,14 +822,16 @@ def days_say(group, left, records):
 
 def queue_says(left, right, records):
     """The work of a person: each held photo is one more entry, and nothing else is."""
-    held = {f"inspection/{run['id']}-{row['id']}": dict(kind="inspection", photoId=str(row["id"]), photoName=row["name"],
-                                                       run=run["id"], runDisplayName=run["displayName"])
-            for run, row in records.held()}
+    held = {f"{kind}/{run['id']}-{row['id']}": dict(kind=kind, photoId=str(row["id"]), photoName=row["name"], run=run["id"],
+                                                    runDisplayName=run["displayName"], **why)
+            for run, row in records.held()
+            for kind, why in [("blocked", dict(reason=UNDONE["code"])) if taken_back(row) else ("inspection", {})]}
     if not held:
         return {}
     old = {item["id"] for item in left["items"]}
     new = {item["id"]: item for item in right["items"] if item["id"] not in old}
-    says = {("counts", "inspection"): left["counts"].get("inspection", 0) + len(held)}
+    kinds = Counter(item["kind"] for item in held.values())
+    says = {("counts", kind): left["counts"].get(kind, 0) + number for kind, number in kinds.items()}
     if (new.keys() == held.keys() and [item for item in right["items"] if item["id"] in old] == left["items"]
             and len(right["items"]) == len(old) + len(held)
             and all(item.get(key) == value for id, item in new.items() for key, value in held[id].items())):
@@ -790,7 +841,7 @@ def queue_says(left, right, records):
 
 def workload_says(left, right, policy, calibration):
     """What the forecast counts when a model that passed photos without a person passes none any more."""
-    says, photos = {("held",): True}, left.get("evaluation")
+    says, photos = {("held",): True, ("field", "met"): False}, left.get("evaluation")
     if photos:
         passed, missed = photos["passed"], left["stored"]["missed"]
         review, drawn = photos["review"] + passed, at(right, ("evaluation", "rejectSample"))
@@ -876,30 +927,34 @@ def release_says(group, url, left, right):
     if group in (RUN + "/photos", RUN + "/rows"):
         return {place: value for i, row in enumerate(left["items"]) for place, value in photo_says(row, ("items", i)).items()}
     if group in (PROJECT + "/decisions", PROJECT + "/decision-search", RUN + "/results.csv"):
-        return {place: value for i, row in enumerate(left["items"]) for place, value in decision_says(row, ("items", i)).items()}
+        run = rest.split("/")[1] if group == RUN + "/results.csv" else None
+        undone = {str(row["id"]) for _, row in Records(project).undone(run)} if run else ()
+        return {place: value for i, row in enumerate(left["items"])
+                for place, value in decision_says(row, ("items", i), undone).items()}
     if group == PROJECT + "/training/catalogue":
         return catalogue_says(left, right)
     if group == MODEL + "/designation-preview":
         return pass_rule_says(left)
     if group == MODEL + "/calibration":
+        says = {("after", "held", key): None for key in ("personShareLow", "personShareHigh") if left.get("after")}
+        # A range for a rule that was fitted to these same photos would promise too much (calibration.py:788).
         if left.get("held") is not False:
-            return {}
-        return {("held",): True, ("notShown",): NOT_SHOWN, ("previewRevision",): DIGEST,
+            return says
+        return says | {("held",): True, ("notShown",): NOT_SHOWN, ("previewRevision",): DIGEST,
                 **{(when, "opened"): None for when in ("before", "after") if left.get(when)}}
     if group in (RUN, *(PROJECT + name for name in ("/inspections", "/review", "/decision-summary", "/drift", "/operation-trends"))):
         records = Records(project)
         if not records.complete:
             return None
         if group == RUN:
-            says, held = {}, len(records.held(left["id"]))
-            counted(left["counts"], held, ("counts",), says)
-            return says | {("reviewCount",): left["reviewCount"] + held}
+            says = {(key,): value for key, value in records.now(left).items()}
+            counted(left["counts"], len(records.held(left["id"])), ("counts",), says)
+            return says
         if group == PROJECT + "/inspections":
             says = {}
             for i, run in enumerate(left["items"]):
-                held = len(records.held(run["id"]))
-                counted(run["counts"], held, ("items", i, "counts"), says)
-                says["items", i, "reviewCount"] = run["reviewCount"] + held
+                counted(run["counts"], len(records.held(run["id"])), ("items", i, "counts"), says)
+                says |= {("items", i, key): value for key, value in records.now(run).items()}
             return says
         if group == PROJECT + "/review":
             return queue_says(left, right, records)
@@ -945,7 +1000,8 @@ def release_says(group, url, left, right):
     if left.get("operatingEvidence"):
         says |= pass_rule_says(left["operatingEvidence"], ("operatingEvidence",))
         if left["operatingEvidence"]["status"] == "open":
-            says |= {("operatingEvidence", "status"): "held", ("operatingEvidence", "verified"): False}
+            says |= {("operatingEvidence", "status"): "held", ("operatingEvidence", "verified"): False,
+                     ("operatingEvidence", "reason"): re.compile("[a-z_]+")}
         says |= {("operatingEvidence", "additionalZeroMissDefectsNeeded"): None, ("operatingEvidence", "notShown"): NOT_SHOWN}
         if policy["reason"] == LINE_MISSING:
             says |= {("operatingEvidence", key): None for key in ("independentMisses", "validationMisses", "caught")}
@@ -1102,6 +1158,9 @@ def snapshot(name, save):
                 continue
             try:
                 left, right = json.loads(before), response.json()
+                if status == 200 and (later := over_midnight(group, left, right)) != left:
+                    result(f"{group} the day changed since the published answer")
+                    left = later
                 if status == 200 and not held_without_proof(left, right):
                     fail(f"{group} earlier facts removed without an explained hold")
                 if status == 200 and step == "compare" and group == MODEL + "/results":
