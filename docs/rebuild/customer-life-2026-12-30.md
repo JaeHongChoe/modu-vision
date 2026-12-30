@@ -209,7 +209,7 @@ a와 b는 없습니다. 세는 중이라는 표시(`fieldEvidenceRecount`, `afte
 
 ## 8. 세 번째 검토의 지적 19건과 세 규칙
 
-세 번째 검토(`crosscheck-life-2026-12-30.md`)는 대조 도구가 틀린 답을 받아들이는 자리 22가지를 보였습니다. 손으로 만든 답이며 제품이 그렇게 답한다는 뜻은 아닙니다. 이 절은 그중 K1~K12와 K14~K20을 다룹니다. K13, K21, K22는 다른 작업에서 고칩니다. 검토자의 시험은 적힌 기대 그대로 통과하며, 기대를 바꾼 것은 없습니다. 예상한 실패의 표시만 지웠습니다.
+세 번째 검토(`crosscheck-life-2026-12-30.md`)는 대조 도구가 틀린 답을 받아들이는 자리 22가지를 보였습니다. 손으로 만든 답이며 제품이 그렇게 답한다는 뜻은 아닙니다. 이 절은 그중 K1~K12와 K14~K20을 다룹니다. K13, K21, K22는 다른 작업(`result-facts-2026-12-30.md`)에서 고쳤고, 이 브랜치는 그 결과를 합쳤습니다. 검토자의 시험은 적힌 기대 그대로 통과하며, 기대를 바꾼 것은 없습니다. 예상한 실패의 표시만 지웠습니다.
 
 시험 이름은 `backend/tests/test_crosscheck_life_2026_12_30.py`의 것이고 `test_`를 줄였습니다.
 
@@ -258,7 +258,7 @@ a와 b는 없습니다. 세는 중이라는 표시(`fieldEvidenceRecount`, `afte
 | 이름표 내보내기 | 안의 파일, 출처 정보만 추가 | `label_pairing.py:45` |
 | 정책과 놓친 불량 수 | 계산 | `verdict.py:128`, `verdict.py:145`, `classification_gate.py:100`. 검증 사진마다의 점수에서 다시 셉니다 |
 | 자동 합격과 라인의 잠금 | 닫혀 있어야 함 | `sample_project.py:65`, `designation.py:609`, `exception_policy.py:45` |
-| 예측과 평가 도표 | 계산 | `routing_forecast.py:382`, `evaluation_charts.py:325`, `calibration.py:73`. 표본의 몫과 시험 사진의 수는 K13, K21, K22의 자리입니다 |
+| 예측과 평가 도표 | 계산 | `routing_forecast.py:382`, `evaluation_charts.py:325`, `calibration.py:73`. 불합격의 표본은 0%에서 없고 100%에서 전부이며, 그 사이에서는 가능한 범위만 봅니다(`person_ends`). 시험 사진의 수는 공개판의 표와 오답에서 다시 셉니다(`held_out_says`) |
 | 사람 없이 합격이던 사진 | 재검이어야 함 | `pass_stops.py`의 조건과 `verdicts.py:104`. 목록, 파일, 검사별 수, 하루와 기간의 수가 이 사진의 수만큼만 움직입니다 |
 | 검토 목록 | 계산 | `review_queue.py:537`. 보류된 사진마다 한 항목이고, 그 밖의 항목은 그대로입니다 |
 | 기간별 수율 | 계산 | `review_counts.py:38` |
@@ -307,4 +307,23 @@ a와 b는 없습니다. 세는 중이라는 표시(`fieldEvidenceRecount`, `afte
 
 ### 8.5 K13, K21, K22의 자리에 닿은 곳
 
-`sampled_rejects`, 예측의 표본 몫, `release_says`의 평가 도표 부분은 고치지 않았습니다. 다음 자리는 같은 답을 다루어 피할 수 없었습니다. `ADDED`의 `/evaluation-charts` 항목(`.preview.noPassLine`, `.preview.testUnavailable`, `.preview.sweep[].test`, `.testDefects`, `.testPassCandidateDefects`)은 새 항목에 이름을 적으려고 넣었고 시험 사진의 수는 형식만 봅니다. `/routing-forecast`의 새 항목도 같은 이유로 적었습니다. `snapshot`에서는 `sampled_rejects`를 부르는 줄의 앞뒤를 고쳤으며 부르는 방식은 그대로입니다.
+`sampled_rejects`, `person_ends`, `held_out_says`와 `release_says`의 평가 도표 부분은 이 작업에서 고치지 않았습니다. 피할 수 없던 자리는 셋입니다.
+
+- `snapshot`에서 `sampled_rejects`를 부르는 줄의 앞뒤를 고쳤습니다. 부르는 방식은 그대로입니다.
+- `ADDED`의 `/evaluation-charts`에는 처음에 시험 사진의 수를 형식만 보는 규칙이 있었습니다. 합친 뒤에는 다른 작업이 값을 계산하므로 지웠고, 다시 셀 수 없는 까닭(`testUnavailable`)의 나머지 칸만 남겼습니다.
+- 합격 기준이 없는 모델의 이유가 둘로 늘어(`LINE_MISSING`), 이름을 적은 새 항목도 같은 이유를 씁니다. 해결 방법(`remedy`, `passLine`)은 양품 이름표가 바뀐 모델에는 없어야 하고, `normalLabelChanged`는 그 모델에서만 참이어야 합니다.
+
+### 8.6 되돌린 뒤 달라진 답 11건
+
+실행 52683042645의 A는 두 시스템 모두 되돌린 단계(`return`)에서 답 11건이 처음과 달랐다고 적었습니다. 실패가 아니라, 바이트가 다르다고 센 수입니다. 기록에 남은 경로와 필드로 맞추면 다음과 같습니다.
+
+| 답 | 건 | 달라진 것 |
+|---|---|---|
+| `/api/session/me` | 1 | 지금 시각과 만료 시각 |
+| 프로젝트의 `/disk-usage` | 5 | 여유 공간 |
+| 모델의 `/acceleration` | 2 | 확인한 시각, 처음 측정한 속도 기록 |
+| `/server/admin-summary` | 1 | 여유 공간, 백업 목록의 길이와 마지막 시각 |
+| `/server/backups` | 1 | 백업 목록의 길이와 마지막 시각 |
+| `/server/disk-usage` | 1 | 여유 공간, 백업의 마지막 시각 |
+
+모두 `TO_DATE`가 허용하는 자리입니다. 새로 생긴 항목은 없었습니다. 이 단계의 답은 앞뒤 모두 공개판이 하므로, 새 버전의 규칙을 합쳐도 이 수는 달라지지 않습니다.

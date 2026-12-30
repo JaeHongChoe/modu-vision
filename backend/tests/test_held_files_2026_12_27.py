@@ -118,8 +118,11 @@ def test_busy_error(server, monkeypatch):
 
 
 @pytest.mark.parametrize("page", ["home", "projects", "today"])
-def test_many_held_projects_share_one_wait(server, page):  # noqa: F811
+def test_many_held_projects_share_one_wait(server, page, monkeypatch):  # noqa: F811
+    from backend.api.v2 import unstarted
     from backend.tests.test_crosscheck_verdict import project_of
+    # Today opens no project in which nothing waited and nothing changed. Here each one is opened, however long the case takes.
+    monkeypatch.setattr(unstarted, "SETTLED", 10**15)
     app, api = server
     primary = create(api, "free")
     ids = [create(api, f"busy-{page}-{n}") for n in range(5)]

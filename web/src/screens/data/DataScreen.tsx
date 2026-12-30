@@ -63,7 +63,8 @@ type Tool = 'import' | 'export' | 'synthetic' | 'snapshots' | 'infoCsv' | 'exclu
 export function DataScreen() {
   const { projectId = '' } = useParams();
   const project = useProject(projectId);
-  if (project.data?.task === 'reading') return <ReadingData project={project.data} />;
+  if (project.data?.task === 'reading')
+    return <ReadingData key={projectId} project={project.data} />;
   if (project.data?.task === 'enhancement') return <EnhancementData project={project.data} />;
   return <GenericDataScreen key={projectId} />;
 }

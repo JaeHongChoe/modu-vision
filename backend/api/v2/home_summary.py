@@ -250,7 +250,7 @@ def summarize(project, actor=None):
     required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")})
     from . import held_now
 
-    runs, names, passes = [], {}, held_now.read(project, state)
+    runs, names, passes = [], {}, held_now.read(project, state, sums=True)
     for root in inspection.home(project).glob("[!.]*"):
         if ((root.name in archives and root.name not in required)
                 or root.is_symlink() or not store.run_file(root)):

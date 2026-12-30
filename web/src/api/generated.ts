@@ -803,6 +803,7 @@ export type ComparedModel = {
   rejectedGoods?: number | null;
   modelReview?: number | null;
   heldPasses?: number | null;
+  recordedReview?: number | null;
   locationHits?: number | null;
   photos?: Array<ComparedPhotoResult> | null;
   timing?: ModelTiming | null;

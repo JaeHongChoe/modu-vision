@@ -51,7 +51,7 @@ def visible(project, actor):
     from . import unstarted
     if not store.is_v2_project(Path(project["project_dir"])):
         return False
-    return bool(role(unstarted.settings(project), actor))
+    return bool(role(unstarted.roles(project), actor))
 
 
 def check_photo_claim(request, state, photo_id):

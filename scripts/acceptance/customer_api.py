@@ -548,6 +548,22 @@ def held_without_proof(left, right):
                if key in left and key in right)
 
 
+def person_ends(review, drawn, rejected, total, percent, before=None):
+    """Both ends of the share that a person gets, as review_counts.routed_counts gives them for ``drawn`` of the rejects.
+    None: so many cannot have been drawn at this share. ``before``: the ends without any sample, where they were told."""
+    if type(drawn) not in (int, float) or drawn != int(drawn) or not 0 <= drawn <= rejected:
+        return None   # drawn photo by photo: a whole number of the rejects
+    if type(percent) not in (int, float) or not total:
+        return None
+    if percent in (0, 100) and drawn != rejected * percent / 100:
+        return None   # none at 0 %, every one at 100 %
+    if rejected and percent < 100:
+        return interval95(review + int(drawn), total)
+    # None to draw from, or every one drawn: calibration.person_interval95, the range without a sample at the project's share.
+    rate = percent / 100
+    return tuple(rate + (1 - rate) * end for end in before or interval95(review, total))
+
+
 def sampled_rejects(left, right):
     """The forecast without what the sample of the rejects moved. The published release sent no reject of a held model
     without a pass line to a person. Since 2026-12-29 a share of them goes (reject_samples), so the photos for a person and
@@ -561,14 +577,9 @@ def sampled_rejects(left, right):
             or x["photos"] != y["photos"] or None in (a["personShareLow"], b["personShareLow"])):
         return right
     total, drawn, low, high = a["photos"], b["rejectSample"], b["personShareLow"], b["personShareHigh"]
-    if a["rejected"]:   # drawn photo by photo
-        ends = type(drawn) is not bool and drawn == int(drawn) and all(math.isclose(told, end, rel_tol=1e-9, abs_tol=1e-12) for told, end in zip(
-            (low, high), interval95(int(a["review"] + drawn), total)))   # review_counts.routed_counts
-    else:   # none to draw from: only the range of what a line would send, at the project's share
-        rate = right["auditPercent"] / 100
-        ends = all(abs(rate + (1 - rate) * before - after) < 1e-9
-                   for before, after in ((a["personShareLow"], low), (a["personShareHigh"], high)))
-    if not (ends and 0 <= drawn <= a["rejected"] and abs(b["personShare"] - (a["review"] + drawn) / total) < 1e-9
+    ends = person_ends(a["review"], drawn, a["rejected"], total, right["auditPercent"], (a["personShareLow"], a["personShareHigh"]))
+    if not (ends and all(math.isclose(told, end, rel_tol=1e-9, abs_tol=1e-12) for told, end in zip((low, high), ends))
+            and abs(b["personShare"] - (a["review"] + drawn) / total) < 1e-9
             and [b["toPerson"], *(y[key] for key in loads)] ==
             [a["review"] + drawn, *(round(y["photos"] * share) for share in (b["personShare"], low, high))]):
         return right
@@ -1238,7 +1249,9 @@ def restriction_told(answer, running):
 
 
 NOT_SHOWN = "automatic_pass_not_offered"
-LINE_MISSING = "no_training_pass_cutoff"   # what the published version said of a model without a pass line
+# What the published version said of a model without a pass line: it has none, or the one it has is for another good class
+# (classification_gate.policy: both put a 1 in its place). The product calls both ``noPassLine``.
+LINE_MISSING = ("no_training_pass_cutoff", "normal_label_changed")
 CLOSED = ("compare", "restore-1", "restore-2")
 HOME = "/api/v2/home"
 CAPABILITIES = "/api/v2/capabilities"
@@ -1531,9 +1544,10 @@ def workload_says(left, right, policy, calibration):
     if photos:
         passed, missed = photos["passed"], left["stored"]["missed"]
         review, drawn = photos["review"] + passed, at(right, ("evaluation", "rejectSample"))
-        if not (type(drawn) in (int, float) and drawn == int(drawn) and 0 <= drawn <= photos["rejected"]):
-            return None   # drawn photo by photo: a whole number of the rejects
-        low, high = interval95(review + int(drawn), photos["photos"])
+        ends = person_ends(review, drawn, photos["rejected"], photos.get("photos"), left.get("auditPercent"))
+        if ends is None:
+            return None
+        low, high = ends
         said = dict(passed=0, review=review, reviewGood=photos["reviewGood"] + passed - missed,
                     reviewDefects=photos["reviewDefects"] + missed, rejectSample=drawn, toPerson=review + drawn,
                     personShare=(review + drawn) / photos["photos"], personShareLow=low, personShareHigh=high)
@@ -1570,17 +1584,45 @@ def policy_says(old, evaluation):
     if not evaluation or evaluation.counts(old["effectiveThreshold"], held=held) != a:
         return None   # nothing can be told from other photos than these
     says = {("additionalZeroMissDefectsNeeded",): None, ("notShown",): NOT_SHOWN, ("heldCounts",): a}
-    if old["reason"] == LINE_MISSING:
+    if old["reason"] in LINE_MISSING:
         says |= {("noPassLine",): True, ("ordinaryThreshold",): evaluation.ordinary, ("independentMisses",): None,
                  ("missRateUpper95",): None, ("counts",): evaluation.counts(evaluation.ordinary, called=True)}
     else:   # what the model says of the photos before any of them is held
-        says["counts",] = evaluation.counts(old["effectiveThreshold"])
+        says |= {("noPassLine",): ABSENT, ("counts",): evaluation.counts(old["effectiveThreshold"])}
     says |= pass_rule_says(old)
     if old.get("reviewAllNormal") is False:   # people had proved the model in the field: no proof opens a pass here
         says |= {("reviewAllNormal",): True, ("verified",): False}
         says |= {("fieldConfig", key): ABSENT for key in ("managerException", "override")
                  if (old.get("fieldConfig") or {}).get(key, 0) is None}
     return says
+
+
+def held_out_says(right, results, evaluation, without):
+    """The new figures of the test photos in the preview, counted again from the published results: the matrix has the defects,
+    and each defect that was called good is one of the mistakes, with how sure the model was (evaluation_charts._point)."""
+    def nothing(*place):
+        return {place: ABSENT if at(right, place) is ABSENT else None}
+
+    points = [("preview", "sweep", i) for i in range(len(evaluation.points))]
+    says = {}
+    for point in points:
+        says |= nothing(*point, "test")   # what the photos would do with an open pass is not said
+    if results.get("split") != "test":
+        for point in points:
+            says |= nothing(*point, "testDefects") | nothing(*point, "testPassCandidateDefects")
+        return says | nothing("preview", "testUnavailable")
+    matrix, normal = results.get("confusion") or {}, evaluation.normal
+    called = [m["confidence"] for m in results.get("mistakes") or [] if m["truth"] not in normal and m["prediction"] in normal]
+    rows = [(row, truth) for truth, row in zip(matrix.get("labels") or (), matrix.get("cells") or ()) if truth not in normal]
+    if (not matrix or results.get("usedForSelection") or None in called
+            or len(called) != sum(n for row, _ in rows for n, name in zip(row, matrix["labels"]) if name in normal)):
+        for point in points:   # a test that cannot be counted again: why, and no figure (classification_assessment.replay)
+            says |= nothing(*point, "testDefects") | nothing(*point, "testPassCandidateDefects")
+        return says | {("preview", "testUnavailable", "reason"): re.compile("[a-z_]+")}
+    for point, threshold in zip(points, evaluation.points):
+        says |= {(*point, "testDefects"): sum(sum(row) for row, _ in rows),
+                 (*point, "testPassCandidateDefects"): sum(without or sure >= threshold for sure in called)}
+    return says | nothing("preview", "testUnavailable")
 
 
 def release_says(group, url, left, right):
@@ -1669,7 +1711,7 @@ def release_says(group, url, left, right):
         if left.get("stored"):
             says |= {("stored", "minimum"): None, ("stored", "needed"): None}
         if left.get("field"):
-            says |= {("field",): None} if (policy or {}).get("reason") == LINE_MISSING else {("field", "needed"): None}
+            says |= {("field",): None} if (policy or {}).get("reason") in LINE_MISSING else {("field", "needed"): None}
         if left["held"] is False:
             load = workload_says(left, right, policy, published(f"/projects/{project}/models/{model}/calibration"))
             return load and says | load
@@ -1679,9 +1721,11 @@ def release_says(group, url, left, right):
             return {}
         if not evaluation:
             return None
-        policy = (published(f"/projects/{project}/models/{model}/results") or {}).get("validationPolicy") or {}
-        without = policy.get("reason") == LINE_MISSING
-        says = {("preview", "notShown"): NOT_SHOWN,
+        results = published(f"/projects/{project}/models/{model}/results") or {}
+        reason = (results.get("validationPolicy") or {}).get("reason")
+        without = reason in LINE_MISSING
+        says = {("preview", "notShown"): NOT_SHOWN, ("preview", "noPassLine"): without,
+                **({("preview", "fixedReason"): reason} if reason == "normal_label_changed" else {}),
                 **({("preview", "automaticPassHeld"): True} if left["preview"].get("automaticPassHeld") is False else {}),
                 ("preview", "currentThreshold"): evaluation.ordinary if without else left["preview"]["currentThreshold"]}
         if says["preview", "currentThreshold"] not in evaluation.points:
@@ -1693,7 +1737,7 @@ def release_says(group, url, left, right):
             says[(*point, "passCandidateDefects")] = evaluation.missed(0 if without else threshold)
         if without and evaluation.missed(0):
             says["preview", "zeroMissThreshold"] = None   # no threshold finds a defect that the model called good
-        return says
+        return says | held_out_says(right, results, evaluation, without)
     if not policy:
         return {}
     own = policy_says(policy, evaluation)
@@ -1706,7 +1750,7 @@ def release_says(group, url, left, right):
             says |= {("operatingEvidence", "status"): "held", ("operatingEvidence", "verified"): False,
                      ("operatingEvidence", "reason"): re.compile("[a-z_]+")}
         says |= {("operatingEvidence", "additionalZeroMissDefectsNeeded"): None, ("operatingEvidence", "notShown"): NOT_SHOWN}
-        if policy["reason"] == LINE_MISSING:
+        if policy["reason"] in LINE_MISSING:
             says |= {("operatingEvidence", key): None for key in ("independentMisses", "validationMisses", "caught")}
     return says
 
@@ -1797,17 +1841,18 @@ USE = holds(**dict.fromkeys(("name", "sentence", "action"), text), code=exactly(
             shortLabel=either(none, text), step=either(none, text))
 
 
-def without_a_line(was, now, url):
+def without_a_line(was, now, url, reasons=LINE_MISSING):
     """Has the model that a place speaks of no pass line? The published version said so in the policy of its results."""
     project, model = model_of(now, url)
     policy = was if "reason" in was and "counts" in was else (
         published(f"/projects/{project}/models/{model}/results") or {}).get("validationPolicy") if model else None
-    return (policy or {}).get("reason") == LINE_MISSING
+    return (policy or {}).get("reason") in reasons
 
 
 def only_without_a_line(rule):
-    """A field that only a model without a pass line has."""
-    return lambda value, was, now, url: rule(value, was, now, url) if without_a_line(was, now, url) else quiet(value)
+    """A field that only a model has whose kind or whose photos gave no pass line. One that is for another good class has none
+    of it (classification_gate.policy)."""
+    return lambda value, was, now, url: rule(value, was, now, url) if without_a_line(was, now, url, LINE_MISSING[:1]) else quiet(value)
 
 
 def adds_up(value, was, now, url):
@@ -1947,7 +1992,7 @@ def listed_once(key):
 
 ANOMALY_MISSING = ("양품 사진으로 이상 영역 찾기는 이 서버에 학습 환경이나 사전 학습 파일이 없어 사용할 수 없습니다. "
                    "관리자가 GPU(CUDA) 서버에 이상 영역 학습 환경과 사전 학습 파일을 설치해야 합니다.")
-VALIDATION = {".normalLabelChanged": exactly(False), ".remedy": only_without_a_line(exactly("fast_classifier")),
+VALIDATION = {".normalLabelChanged": lambda value, was, *_: value is (was["reason"] == LINE_MISSING[1]), ".remedy": only_without_a_line(exactly("fast_classifier")),
               ".passLine": only_without_a_line(holds(cause=exactly("training_photos", "model_kind"), retrain=flag, advice=text)),
               ".testCounts": adds_up, **within(".passCriterion", CRITERION)}
 PROJECT_VIEW = {".lastTraining.speed": exactly("fast", None), ".modelFilesChangedAt": none, **within(".validationPolicy", VALIDATION)}
@@ -1957,7 +2002,7 @@ DECISION_FILE = {".당시 판정": quiet, ".지금 합격으로 내보내지 않
                  ".부품 직접 확인": quiet, ".삭제한 검사": quiet, ".시각(UTC)": like("시각"), ".모델 생성 시각(UTC)": like("모델 생성 시각")}
 PHOTO_ROW = {**dict.fromkeys((".disputedDecision", ".disputedOpinion", ".ownEarlierVerdict", ".settlement", ".returnedFor", ".recordedVerdict",
                               ".handoutStop"), none),
-             ".passHoldReason": exactly(None, LINE_MISSING), ".rejectedBefore": lambda value, was, *_: value is True if was["decision"] == "NG" else (
+             ".passHoldReason": exactly(None, LINE_MISSING[0]), ".rejectedBefore": lambda value, was, *_: value is True if was["decision"] == "NG" else (
                  type(value) is bool and (not value or (was["decisionRevision"] or 0) > 0)),
              ".undoneToRecheck": lambda value, was, *_: value is None or value is True and was["decision"] is None and (was["decisionRevision"] or 0) >= 2,
              ".undoRecords": lambda value, was, *_: value == ("undo" if was["decision"] else None), ".explanationUrl": photo_address}
@@ -2017,10 +2062,8 @@ ADDED = {
         ".candidateTraining.passThreshold": either(none, number), ".candidateTraining.validationMisclassifiedDefects": miscalled_in_validation,
         ".candidateEvaluationFiles": NOTED, ".candidateHeldOut": quiet, ".candidateMisses": known_misses, ".candidateUnread": exactly(False),
         ".currentUnread": exactly(False), ".inspectionRefusal": none, **within(".passCriterion", CRITERION)},
-    MODEL + "/evaluation-charts": {".preview.notShown": exactly(NOT_SHOWN), ".preview.noPassLine": lambda value, was, now, url: value is without_a_line(was, now, url),
-                                   # The figures of the test photos and the missing pass line: findings K21 and K22, repaired apart.
-                                   ".preview.testUnavailable": none, ".preview.sweep[].test": none, ".preview.sweep[].testDefects": UNKNOWN_COUNT,
-                                   ".preview.sweep[].testPassCandidateDefects": UNKNOWN_COUNT},
+    # The pass line, the figures of the test photos and why there are none: ``release_says``. The rest of that reason:
+    MODEL + "/evaluation-charts": {".preview.testUnavailable": holds(reason=text, rows=count, unmatched=count)},
     MODEL + "/results": {
         **within(".evaluationFacts", FACTS), ".explanationPhotos[].explanationUrl": explained_at, ".mistakes[].kind": exactly("missed", "falseAlarm"), ".evaluationFiles": NOTED,
         **dict.fromkeys((".operatingEvidence" + name for name in (".caughtParts", ".missUnknownRecords", ".missedRecords",

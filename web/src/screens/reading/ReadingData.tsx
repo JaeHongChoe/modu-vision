@@ -27,6 +27,7 @@ import { answersFor, sortReadingOrder, type RegionDraft } from '../../domain/rea
 import { usePageTitle } from '../../usePageTitle';
 import { UploadPanel } from '../data/UploadPanel';
 import { useUpload } from '../data/useUpload';
+import { DraftExitGuard } from './DraftExitGuard';
 import { DraftSaveLine } from './DraftSaveLine';
 import { RegionCanvas } from './RegionCanvas';
 import { RuleEditor } from './RuleEditor';
@@ -106,6 +107,19 @@ export function ReadingData({ project }: { project: Project }) {
     update(res.value);
     if (selected && !res.value.regions.some((r) => r.id === selected)) setSelected(null);
   };
+  // 화면의 초안이 통째로 바뀌면 앞 초안의 이력으로 되돌리지 않는다. 되돌리면 방금 놓은 초안을 앞 초안이 덮는다
+  const forget = () => {
+    history.current = emptyHistory();
+    setHistoryTick((n) => n + 1);
+  };
+  const view = (index: number) => {
+    forget();
+    draftSync.view(index);
+  };
+  const choose = (which: 'mine' | 'server') => {
+    if (which === 'server') forget();
+    draftSync.choose(which);
+  };
   const stepRef = useRef(stepHistory);
   stepRef.current = stepHistory;
   useEffect(() => {
@@ -149,8 +163,14 @@ export function ReadingData({ project }: { project: Project }) {
     });
   };
 
+  const exitGuard = <DraftExitGuard lost={draftSync.sync.kept === false} />;
   if (photos.isError)
-    return <ErrorBlock message={M.data.loadFailed} onRetry={() => void photos.refetch()} />;
+    return (
+      <>
+        {exitGuard}
+        <ErrorBlock message={M.data.loadFailed} onRetry={() => void photos.refetch()} />
+      </>
+    );
   if (photos.isPending) return <LoadingBlock text={common.loading} />;
 
   const ready = Boolean(reference) && draft.regions.length > 0;
@@ -162,6 +182,7 @@ export function ReadingData({ project }: { project: Project }) {
 
   return (
     <section className="screen reading-data">
+      {exitGuard}
       <div>
         <p className="eyebrow">{project.name}</p>
         <PageHeading>{M.data.title}</PageHeading>
@@ -210,7 +231,7 @@ export function ReadingData({ project }: { project: Project }) {
               <Button size="sm" disabled={!reference || proposals.isPending} onClick={ask}>
                 {proposals.isPending ? M.data.proposalsLoading : M.data.proposalsAsk}
               </Button>
-              <DraftSaveLine draft={draft} {...draftSync} />
+              <DraftSaveLine draft={draft} {...draftSync} view={view} choose={choose} />
             </div>
             {reference ? (
               <div

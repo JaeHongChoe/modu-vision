@@ -252,7 +252,6 @@ def test_unreadable_moves_to_tomorrow(check, monkeypatch):
     reject(errors or check(path, old, restored, step="restore-1"))
 
 
-@gap("K13")
 def test_entire_sample(check):
     evaluation = dict(photos=2, passed=0, rejected=2, review=0, good=0, goodRejected=0, rejectSample=0,
                       toPerson=0, personShare=0., personShareLow=0., personShareHigh=life.interval95(0, 2)[1])
@@ -547,7 +546,6 @@ def test_real_line_misses_follow_threshold(check, monkeypatch):
     assert ".preview.zeroMissThreshold" in check(path, old, new)[0]
 
 
-@gap("K21")
 def test_impossible_test_misses(check, monkeypatch):
     path, old, new = preview_pair(monkeypatch)
     for point in new["preview"]["sweep"]:
@@ -555,7 +553,6 @@ def test_impossible_test_misses(check, monkeypatch):
     reject(check(path, old, new))
 
 
-@gap("K22")
 def test_changed_good_class_has_no_valid_line(check, monkeypatch):
     # The previous normal class is no longer normal. The old 1 is only a placeholder for a gate without a usable line.
     path, old, new = preview_pair(monkeypatch, "normal_label_changed")
