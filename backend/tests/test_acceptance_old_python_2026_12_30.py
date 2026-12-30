@@ -17,9 +17,8 @@ def oldest():
     tools = Path(os.environ.get("RUNNER_TOOL_CACHE", "/opt/hostedtoolcache")) / "Python"
     found = shutil.which("python3.10") or next((str(file) for file in sorted(tools.glob("3.10.*/x64/bin/python3.10"))), None)
     if found is None:
-        if os.environ.get("GITHUB_ACTIONS") == "true":
-            pytest.fail("this hosted machine has no Python 3.10: nothing proves that Ubuntu 22.04 can read the scripts")
-        pytest.skip("no Python 3.10 here")
+        pytest.skip("this machine has no Python 3.10 (python3.10 is neither on the path nor in the tool cache); "
+                    "the first step of customer_life.sh reads the scripts on Ubuntu 22.04 itself")
     return found
 
 

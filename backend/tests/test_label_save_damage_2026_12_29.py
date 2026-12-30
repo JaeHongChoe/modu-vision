@@ -119,6 +119,27 @@ def test_answers_that_cannot_be_read_are_found_anew(site, statement):
     saved(site)
 
 
+def test_every_byte_of_a_kept_answer_is_checked(site):
+    """A digit that turned into another one is still JSON: the answer has to prove itself (R573)."""
+    with photo_pages.connection(site.project) as db:
+        kept = db.execute("SELECT name,body FROM photo_answers").fetchall()
+        assert {name for name, _ in kept} >= {input_answers.BASE}
+        for name, whole in kept:
+            assert input_answers._load(db, name) is not None
+            for at in range(0, len(whole), max(1, len(whole) // 80)):
+                for other in ("0", "1", "\x7f"):
+                    broken = whole[:at] + other + whole[at + 1:]
+                    db.execute("UPDATE photo_answers SET body=? WHERE name=?", (broken, name))
+                    assert (input_answers._load(db, name) is None) == (broken != whole), (name, at)
+            db.execute("UPDATE photo_answers SET body=CAST(X'FF' || CAST(body AS BLOB) AS TEXT) WHERE name=?", (name,))
+            assert input_answers._load(db, name) is None
+            db.execute("UPDATE photo_answers SET body=? WHERE name=?", (whole, name))
+        db.execute("INSERT INTO photo_answers SELECT 'edits:other', body FROM photo_answers WHERE name=?", (input_answers.BASE,))
+        assert input_answers._load(db, "edits:other") is None   # nor is one answer taken for another
+        db.execute("DELETE FROM photo_answers WHERE name='edits:other'")
+    saved(site)
+
+
 def test_a_start_prepares_the_first_save(site, monkeypatch):
     """Without the answers of the last save, as after an update: they are made behind the start, and the next save reads no
     record as a whole and asks for no photo that did not change."""

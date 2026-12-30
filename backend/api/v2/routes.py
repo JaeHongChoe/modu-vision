@@ -467,7 +467,7 @@ def _publish_project(request, body, number):
             root = Path(request.app.state.project_dir).resolve()
             # Only a collision needs a second suffix. Neither lookup depends on the displayed name.
             for path in chain(root.glob(f"*-{prefix}"), root.glob(f"*-{prefix}-????????")):
-                if path.is_symlink() or not store.is_v2_project(path):
+                if path.name.startswith(".deleted-") or path.is_symlink() or not store.is_v2_project(path):
                     continue
                 project = _load_project_unfenced(path)
                 state, _ = store.metadata(project)
@@ -479,6 +479,9 @@ def _publish_project(request, body, number):
                     raise not_found("프로젝트")
                 one_press.check(receipt.get("inputDigest"), one_press.digest(body.model_dump(exclude_unset=True)))
                 return dict(receipt["result"], access=effective_access(state, actor), idempotentReplay=True)
+            from .project_removal import made_and_deleted
+            if made_and_deleted(root, number):
+                raise one_press.deleted("프로젝트")
         return _publish_new(request, body, number)
 
 
@@ -1009,7 +1012,9 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
     folder = Path(project["project_dir"]).resolve()
     if folder.parent != root or folder.is_symlink():
         raise ApiV2Error(409, "project_outside_root", "서버 프로젝트 폴더 밖에 있는 프로젝트는 여기서 지울 수 없습니다.")
-    with store.project_lock(project):
+    # The request that made it, sent again, waits until the deletion is recorded.
+    number = (store.metadata(project)[0].get("creationReceipt") or {}).get("requestDigest")
+    with one_press.admission(number[:8] if number else None), store.project_lock(project):
         from .access import require_action, role
         require_action(role(store.metadata(project)[0], getattr(request.state, "team_actor", None)), "manage")
         protect_deletion(project)
@@ -1051,7 +1056,7 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
             removed.update(secondChecks=work[0], undecided=work[1])
         with guard_removal(project):
             os.replace(folder, tombstone)
-        write_record(root, project, actor(request), removed, work, holds)
+        write_record(root, project, actor(request), removed, work, holds, request=number)
         shutil.rmtree(tombstone, ignore_errors=True)
         leftover = tombstone.exists()
     return {"deleted": project["id"], "name": project["name"], "removed": removed, "recoverable": False,
@@ -1276,12 +1281,16 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
         forced_label = store.clean_label(forced_label)
     hashes = {}
     fingerprint = _request_fingerprint(entries, forced_label, hashes) if key is not None else None
+    number = one_press.number(request, "import", key) if key is not None else None  # of this person, like every other request
     with store.project_lock(project), photo_pages.connection(project) as db:
         receiving.advance(project,jid,"indexing","queued")
         state, counts = photo_pages.metadata(db)
         state.update(photos={}, jobs={})
         if key is not None:
-            seen = state.get("import_keys", {}).get(key)
+            keys = state.get("import_keys", {})
+            seen = keys.get(number)
+            if seen is None and (keys.get(key) or {}).get("fingerprint") == fingerprint:
+                seen = keys[key]  # An earlier version kept the bare number: only the same photos are its repetition.
             if seen is not None:
                 if seen["fingerprint"] != fingerprint:
                     raise ApiV2Error(409, "idempotency_conflict",
@@ -1501,7 +1510,7 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                           finalized=True, last_state="done", started_ns=started, finished_ns=time.time_ns())
             if key is not None:
                 keys = state.setdefault("import_keys", {})
-                keys[key] = {"job_id": job_id, "fingerprint": fingerprint, "at": time.time()}
+                keys[number] = {"job_id": job_id, "fingerprint": fingerprint, "at": time.time()}
                 for old in sorted(keys, key=lambda k: keys[k]["at"])[:-IDEMPOTENCY_KEPT]:
                     del keys[old]  # the newest keys are kept; a resend comes soon after its request
             batch_files.publish()
@@ -3748,8 +3757,13 @@ def _evidence_view(model_id, facts, target, *, tell_waiting=True):
     (``access.enforce``). For the others such a photo is one more photo to decide."""
     if not tell_waiting and (field := facts.get("fieldEvidence")):
         field = {key: value for key, value in field.items() if key != "secondChecksPending"}
-        if field.get("waitingForReview"):
-            field["waitingForReview"] = {key: value for key, value in field["waitingForReview"].items() if key != "secondCheck"}
+        if waiting := field.get("waitingForReview"):
+            from .decision_reasons import SOURCE_WAITING
+
+            waiting = {key: value for key, value in waiting.items() if key != "secondCheck"}
+            if waiting.get("returnedFor") == SOURCE_WAITING:   # it says as much of the photo it repeats (``neutral_rows``)
+                waiting["returnedFor"] = None
+            field["waitingForReview"] = waiting
         facts = dict(facts, fieldEvidence=field)
     n = facts.get("independentDefects", 0)
     misses = facts.get("independentMisses", 0)
@@ -4682,6 +4696,8 @@ def reevaluate(project_id: str, model_id: str, request: Request,
     number = one_press.number(request, "reevaluation")
     with one_press.admission(number):
         if number:
+            # The labels and photos of now belong to what is asked: after a correction the press is another question.
+            number = one_press.digest([number, evaluation_jobs.asked_now(project)])
             fingerprint = one_press.digest([model_id, expectedRegionRevision])
             request.state.evaluation_key = [number, fingerprint]
             pending = evaluation_jobs.previous(project, number, fingerprint)

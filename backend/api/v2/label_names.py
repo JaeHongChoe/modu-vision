@@ -6,7 +6,9 @@ a name that was in use before. A name that such a record knows for one label is 
 whose it was, and a rename alone changes no count, no miss and no verdict (R186). ``store.label_key`` says whether two
 names are the same; where two labels of an old project look the same, the exact spelling says which one is meant: a name
 known exactly for one label is that label's before any other spelling is compared (``theirs``). That holds for a deleted
-label too, also after another label took the name it was deleted under (R305)."""
+label too, also after another label took the name it was deleted under (R305).
+
+Whether two names mean the same for a verdict is asked of ``meaning`` alone (R571)."""
 import json
 import sqlite3
 from collections import Counter
@@ -165,6 +167,28 @@ def of_others(state, names=None):
     wanted = {store.role_key(name) for name in good}
     known = {*theirs(state, store.normal_label(state)), *(state.get("namesOfOthers") or ())}
     return {name for name in (known if names is None else known & set(names)) if name not in good and store.role_key(name) in wanted}
+
+
+def apart(state):
+    """The names that look like the good label, or like an earlier name of its own, and are another label's: a project of an
+    earlier version can hold the good label twice, in two spellings of the same letters. ``verdict.project_normal_classes``
+    says which of them is good."""
+    good = store.normal_names(state)
+    if not good:
+        return frozenset()
+    from .verdict import project_normal_classes
+    like = {store.label_key(name) for name in good}
+    known = {*store.all_labels(state), *theirs(state, store.normal_label(state)), *(state.get("namesOfOthers") or ())}
+    alike = {name for name in known if store.label_key(name) in like}
+    return frozenset(alike - project_normal_classes(alike, state)) if alike else frozenset()
+
+
+def meaning(name, others=frozenset()):
+    """The one answer to "do these two names mean the same": names with equal answers do. They are one name in whatever
+    Unicode form or case (``store.label_key``), but for the names in ``others`` (``apart``): those only look like the good
+    one. No label has the character that sets them apart (``store.clean_label``)."""
+    key = store.label_key(name)
+    return key + "\0" if name in others else key
 
 
 def keep_aliases(state):

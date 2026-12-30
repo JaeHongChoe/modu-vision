@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
-from . import access, detection, label_quality, later_results, legacy_inputs, missed_evidence, model_manifests, photo_pages, review_claims, routes, store, stored_results
+from . import access, detection, label_names, label_quality, later_results, legacy_inputs, missed_evidence, model_manifests, photo_pages, review_claims, routes, store, stored_results
 from .errors import ApiV2Error, not_found
 from .paging import Limit, Offset
 
@@ -974,6 +974,11 @@ def _changes_between(project, job, trained, cohort_state, live, photos):
         earlier = model_manifests.read(project, previous["manifestDigest"])["state"]["photos"]
     # Without a good label (sorting) a change has no direction to count.
     directed = project["task"] != "classification" or store.normal_names(cohort_state) is not None
+    others = label_names.apart(cohort_state) if project["task"] == "classification" else frozenset()
+
+    def truth(photo):
+        return model_manifests.truth(photo, others=others)
+
     people, compared, returned, changed, renamed, to_good, to_defect = {}, 0, 0, 0, 0, 0, 0
     for pid, row in cohort_state["photos"].items():
         now = missed_evidence.present(row)
@@ -984,12 +989,12 @@ def _changes_between(project, job, trained, cohort_state, live, photos):
             before = trained["photos"][pid]
             returned += 1
         compared += 1
-        if model_manifests.truth(before) == model_manifests.truth(now):
+        if truth(before) == truth(now):
             continue
         # A new class name moves the revision, but nobody reviewed the photo again. Without a logged rename or a named
         # reviewer nothing explains the change, and it is reported as made by an unknown person.
         stamp = now.get("reviewedAt"), now.get("reviewedBy")
-        if (model_manifests.truth(missed_evidence.renamed(live, before)) == model_manifests.truth(now)
+        if (truth(missed_evidence.renamed(live, before)) == truth(now)
                 or any(stamp) and stamp == (before.get("reviewedAt"), before.get("reviewedBy"))):
             renamed += 1
             continue

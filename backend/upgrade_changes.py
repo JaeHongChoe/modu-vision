@@ -102,7 +102,7 @@ LEFT = {store: set(names.split()) for store, names in {
     LEDGER: """alert_first_failure alert_round_start carry_index carry_lines carry_pending carry_returned carry_runs
         commissioning_decisions commissioning_window copy_files copy_findings damaged_decisions decision_revisions decisions deleted_read deleted_words
         delivery_attempts drift_facts drift_fill drift_dirty drift_note drift_order drift_queued drift_recalls drift_sent export_copy_returns export_copy_started failed_alerts
-        field_behind field_bundle_size field_checks field_image_writes field_images field_notices field_policy field_recounts
+        field_behind field_bundle_links field_bundle_size field_checks field_image_writes field_images field_notices field_policy field_recounts
         field_repairs field_review_state field_summary field_tallies field_tally_cohorts field_tally_delta field_tally_names
         field_tally_rows field_tally_units field_units hook_actor hook_revision input_stopped ledger_identity legacy_held line_copies
         line_findings line_question line_requests line_single_checked line_single_passes line_words live_copy_returns
@@ -178,6 +178,7 @@ RECORDS = {
     "archivedInspections", "inspectionReviewRevision", "designationHistory", "passCriterionHistory", "autoOkHistory",
     "calibrationHistory", "inspectionRegionHistory", "driftHoldHistory", "accessHistory", "mapNotes", "artifactAudit",
     "artifactAuditOffset", "import_keys", "fieldCandidates", "fieldComparisons", "fieldFrozenAt", "fieldHoldout",
+    "usedRequests",       # the requests whose object was deleted
     "creationReceipt", "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
     "driftHoldNumber",    # how many holds there ever were: it only goes up; the hold itself is above
     "driftWatchStart",    # from which record on the watch compares

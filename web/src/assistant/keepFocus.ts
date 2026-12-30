@@ -2,6 +2,29 @@ import { useEffect, type RefObject } from 'react';
 
 const DIALOG = '[role="dialog"], [role="alertdialog"]';
 
+const PANEL = '[data-assistant-panel]';
+
+/** 도우미에서 마지막으로 누른 연결이나 단추 */
+let activated: Element | null = null;
+if (typeof document !== 'undefined')
+  document.addEventListener(
+    'click',
+    (e) => {
+      const to = e.target instanceof Element ? e.target : null;
+      activated = to?.closest(PANEL) ? to.closest('a, button') : null;
+    },
+    true,
+  );
+
+/**
+ * 화면이 스스로 초점을 옮겨도 되는가. 늦게 열린 화면이나 사진이 도우미에 적고 있는 사람의 초점을 가져가면 이어서 누른
+ * 키가 뒤의 화면에서 판정이 된다. 도우미의 연결이나 단추를 눌러 화면을 연 때에는 그 화면으로 옮긴다.
+ */
+export function mayTakeFocus(): boolean {
+  const active = document.activeElement;
+  return !active?.closest(PANEL) || active === activated;
+}
+
 /** 초점을 가진 것이 사라졌거나 쓸 수 없게 되었는가. */
 function lost(active: Element | null): boolean {
   return (

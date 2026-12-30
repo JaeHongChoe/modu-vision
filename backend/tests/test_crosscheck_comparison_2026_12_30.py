@@ -65,7 +65,6 @@ def compare(tmp_path, monkeypatch):
 
 
 # A
-@gap("G1")
 def test_first_csv_verdict_is_still_pass(compare):
     path = P + "/decisions?format=csv"
     reason = life.STOP["message"]
@@ -75,7 +74,6 @@ def test_first_csv_verdict_is_still_pass(compare):
     refuse(compare({path: old}, {path: new}))
 
 
-@gap("G2")
 @pytest.mark.parametrize("gate", ["automaticPass", "line"])
 def test_capabilities_must_close_both_gates(compare, gate):
     path = P + "/operations-status"
@@ -83,7 +81,6 @@ def test_capabilities_must_close_both_gates(compare, gate):
     refuse(compare(old, {"/capabilities": dict(sampleProject=True, **{gate: dict(offered=True)})}))
 
 
-@gap("G2")
 @pytest.mark.parametrize("path, extra", [
     ("/home", dict(automaticPassHeld=False, passAuthority="verified")),
     (M + "/designation-preview", dict(passCriterion=dict(rule="stored_evaluation"))),
@@ -96,7 +93,6 @@ def test_new_lock_fields_are_not_free_additions(compare, path, extra):
     refuse(compare({path: body({})}, {path: body(extra)}))
 
 
-@gap("G3")
 def test_operations_enables_an_exception_beside_held(compare):
     path = P + "/operations-status"
     old = dict(lineKeys=[], passCriterion=dict(rule="held", exceptionEnabled=False))
@@ -104,7 +100,6 @@ def test_operations_enables_an_exception_beside_held(compare):
     refuse(compare({path: old}, {path: new}))
 
 
-@gap("G3")
 def test_designation_erases_a_miss(compare):
     path = M + "/designation-preview"
     old = dict(candidateTraining=dict(validationMissed=1, evaluation=dict(split="val", missed=1)))
@@ -120,7 +115,6 @@ def records(monkeypatch):
     return life.Records("p")
 
 
-@gap("G4")
 def test_review_entry_now_claims_a_decision(monkeypatch):
     row = dict(id="inspection/r-1", kind="inspection", photoId="1", photoName="a.png",
                run="r", runDisplayName="검사", decision="OK", earlierPass=False)
@@ -130,7 +124,6 @@ def test_review_entry_now_claims_a_decision(monkeypatch):
     refuse(wrong or list(life.changes(old, kept)))
 
 
-@gap("G5")
 def test_no_point_for_the_missed_defect(compare):
     path = M + "/evaluation-charts"
     preview = dict(photos=[dict(defective=True, predicted="OK", score=.99)], normalLabels=["OK"],
@@ -138,14 +131,12 @@ def test_no_point_for_the_missed_defect(compare):
     refuse(compare({path: dict(preview=preview)}, {path: dict(preview=dict(preview, notShown=life.NOT_SHOWN))}))
 
 
-@gap("G6")
 def test_yield_is_not_a_boolean(compare):
     path = P + "/operation-trends"
     row = dict(passed=1, failed=0, pending=0, candidates=0, yieldRate=1., yieldHigh=1.)
     refuse(compare({path: dict(days=[], totals=row)}, {path: dict(days=[], totals=dict(row, yieldRate=True))}))
 
 
-@gap("G6")
 def test_sample_is_not_a_boolean(compare):
     path = M + "/routing-forecast"
     old = dict(held=False, field=dict(met=True, needed=None), stored=dict(missed=0),
@@ -157,7 +148,6 @@ def test_sample_is_not_a_boolean(compare):
     refuse(compare({path: old}, {path: new}))
 
 
-@gap("G7")
 def test_unavailable_recipe_offers_weights(compare):
     path = P + "/training/catalogue"
     default = dict(model="frozen_resnet18", engineAvailable=True, defaults={}, pretrainedChoices=[True])
@@ -167,7 +157,6 @@ def test_unavailable_recipe_offers_weights(compare):
     refuse(compare({path: old}, {path: new}))
 
 
-@gap("G8")
 def test_an_explanation_needs_an_availability_flag(monkeypatch):
     monkeypatch.setattr(life, "step", "compare", raising=False)
     refuse(not life.explained(life.MODEL + "/explanations/photos/*", blob(dict(code="explanation_unavailable")),
@@ -213,7 +202,6 @@ def attempt(number=1, count=1):
     return [number, "2026-12-30T01:00:00Z", count, 204, None, "decision"]
 
 
-@gap("G9")
 def test_restore_keeps_the_wrong_verdict_in_the_queue(tmp_path, monkeypatch):
     monkeypatch.setattr(life, "root", tmp_path, raising=False)
     monkeypatch.setattr(life, "step", "backup", raising=False)
@@ -240,29 +228,24 @@ def test_restore_keeps_the_wrong_verdict_in_the_queue(tmp_path, monkeypatch):
     refuse(life.notices_follow(backup, life.queue_of(ledger), []))
 
 
-@gap("G9")
 def test_waiting_number_changes_decision():
     refuse(life.notices_follow(queue(), queue(waiting=[[1, "decision", 0, "b"]]), []))
 
 
-@gap("G10")
 def test_unrelated_summary_cannot_replace_a_decision():
     old = queue()
     now = queue(last=2, waiting=[[2, "passes_changed", 0, None]])
     refuse(life.notices_follow(old, now, [dict(type="passes_changed", delivery="2", ended=0, standing=0)]))
 
 
-@gap("G10")
 def test_failed_instead_of_attempted():
     refuse(life.notices_follow(queue(), queue(waiting=[], failed=[[1, "drift_alert"]]), []))
 
 
-@gap("G10")
 def test_waiting_attempt_count_has_no_corresponding_attempt():
     refuse(life.notices_follow(queue(), queue(waiting=[[1, "decision", 8, "a"]]), []))
 
 
-@gap("G10")
 def test_new_number_skips_first_attempt():
     refuse(not life.continued([], [attempt(2, 8)]))
 
@@ -274,7 +257,6 @@ def observe(tmp_path, monkeypatch, backup, now, events):
     monkeypatch.setattr(life, "notices_in", lambda source: now)
 
 
-@gap("G11")
 @pytest.mark.parametrize("fault", ["twice", "no attempt", "wrong decision", "success still queued"])
 def test_new_receipts_must_match_attempts(compare, tmp_path, monkeypatch, fault):
     events = [dict(delivery="1", decisionId="b" if fault == "wrong decision" else "a")]
@@ -284,7 +266,6 @@ def test_new_receipts_must_match_attempts(compare, tmp_path, monkeypatch, fault)
     refuse(compare({}, {}))
 
 
-@gap("G12")
 @pytest.mark.parametrize("address", [True, False])
 def test_restore_still_offers_a_changed_receiver(compare, tmp_path, monkeypatch, address):
     path = P + "/decision-webhook"
@@ -297,7 +278,6 @@ def test_restore_still_offers_a_changed_receiver(compare, tmp_path, monkeypatch,
     refuse(compare(old, {path: wrong}, step="restore-1"))
 
 
-@gap("G13")
 def test_held_alert_is_not_named_or_counted(tmp_path, monkeypatch):
     monkeypatch.setattr(life, "root", tmp_path, raising=False)
     (tmp_path / "base").write_text(P)
@@ -305,7 +285,6 @@ def test_held_alert_is_not_named_or_counted(tmp_path, monkeypatch):
     refuse(life.notices_told(ADMIN, dict(alerts=dict(projectIdsByAlert={})), now, now))
 
 
-@gap("G13")
 def test_already_delivered_history_inflates_pending_count():
     now = queue(last=2, waiting=[], attempts=[attempt(2)])
     item = dict(zip(("deliveryId", "attemptedAt", "attempt", "status", "error", "type"), attempt(2)))
@@ -329,7 +308,6 @@ def noon(monkeypatch, day):
     monkeypatch.setattr(life, "clock", lambda: datetime.fromisoformat(f"2026-12-{day}T12:00:00+00:00"))
 
 
-@gap("G14")
 def test_answer_chooses_tomorrow_by_adding_a_zone(compare, monkeypatch):
     noon(monkeypatch, 29)
     path = P + "/drift"
@@ -338,7 +316,6 @@ def test_answer_chooses_tomorrow_by_adding_a_zone(compare, monkeypatch):
     refuse(compare({path: old}, {path: new}))
 
 
-@gap("G14")
 def test_yesterday_is_still_the_last_day_at_noon(compare, monkeypatch):
     noon(monkeypatch, 30)
     path = P + "/drift"
@@ -346,7 +323,6 @@ def test_yesterday_is_still_the_last_day_at_noon(compare, monkeypatch):
     refuse(compare(old, old))
 
 
-@gap("G15")
 def test_restore_clones_other_models_volume_into_empty_tomorrow(compare, monkeypatch):
     path = P + "/drift"
     noon(monkeypatch, 29)
@@ -373,7 +349,6 @@ def test_midnight_keeps_the_numbers_of_retained_days(monkeypatch, change):
     assert life.unlike_the_update(group, group, blob(before), blob(after))
 
 
-@gap("G16")
 def test_restore_replaces_an_unrelated_affected_project_name(compare):
     def admin(name):
         return dict(alerts=dict(copyNotices=0, projectIdsByAlert=dict(failedAlerts=["p"]),
@@ -386,14 +361,12 @@ def test_restore_replaces_an_unrelated_affected_project_name(compare):
 
 # D
 @pytest.mark.parametrize("applied", [True, False])
-@gap("G17")
 def test_silent_admin_with_a_known_measurement(compare, applied):
     running = dict(held="applied" if applied else "unrestricted", program=not applied, data=True)
     old = {"/server/admin-summary": dict(alerts={})}
     refuse(compare(old, old, running=running))
 
 
-@gap("G18")
 def test_running_unit_cannot_be_read(compare, monkeypatch):
     def denied(*args, **kwargs):
         raise PermissionError
@@ -407,7 +380,6 @@ def test_running_unit_cannot_be_read(compare, monkeypatch):
 original_service = life.service
 
 
-@gap("G19")
 def test_program_subtree_is_writable_outside_the_data_folder(monkeypatch):
     shown = "MainPID=42\nEnvironment=MODU_SERVICE_WRITE_RESTRICTION=applied\n"
     mounts = ("1 0 8:1 / / ro - ext4 root rw\n"
@@ -428,7 +400,6 @@ def test_wrong_explicit_measurement_fails(said):
 
 
 # E
-@gap("G20")
 @pytest.mark.parametrize("extra", ["OK", "REVIEW"])
 def test_zero_bucket_cannot_gain_a_photo(compare, extra):
     run = dict(id="r", counts=dict(NG=1), processed=1, state="completed", reviewCount=0, needsReviewCount=0)
@@ -445,7 +416,6 @@ def test_nonzero_held_total_must_be_exact(monkeypatch, wrong):
     assert life.closed_release(life.RUN, "/api/v2" + R, run, new)[1]
 
 
-@gap("G21")
 @pytest.mark.parametrize("move", [True, False])
 def test_live_copy_check_accepts_a_model_pass(tmp_path, monkeypatch, move):
     """The independent re-read, including after the one-time snapshot already passed."""
@@ -482,7 +452,6 @@ def test_live_copy_check_accepts_a_model_pass(tmp_path, monkeypatch, move):
     refuse(errors)
 
 
-@gap("G22")
 @pytest.mark.parametrize("notice", [True, "   ", "자동 합격이 가능합니다."])
 def test_removed_proof_demands_an_explanation(compare, notice):
     path = M + "/designation-preview"
@@ -491,7 +460,6 @@ def test_removed_proof_demands_an_explanation(compare, notice):
     refuse(compare({path: old}, {path: new}))
 
 
-@gap("G23")
 def test_impossible_sample_range(compare):
     path = M + "/routing-forecast"
     photos = dict(photos=10, passed=0, rejected=10, review=0, good=0, goodRejected=0, rejectSample=0,

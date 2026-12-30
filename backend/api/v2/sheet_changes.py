@@ -14,7 +14,7 @@ import marshal
 import sqlite3
 import time
 
-from . import (decision_records, evaluation_newness, evaluation_records as records, field_evidence, inspection,
+from . import (decision_records, evaluation_newness, evaluation_records as records, field_evidence, field_links, inspection,
                inspection_region, model_binding, operation_time, pass_stops, record_wait, sheet_workspace, store)
 from .errors import ApiV2Error
 from backend.engine.sqlite_wal import use_no_journal
@@ -111,6 +111,7 @@ class Snapshot:
         """)
         self.saving = False
         self.tail = None
+        self.joined = 0   # up to where ``chosen`` follows the joining of bundles (``_follow``)
 
     def disk_bytes(self):
         pages, = self.index.execute("pragma page_count").fetchone()
@@ -139,12 +140,15 @@ class Snapshot:
         assignment = item.get("fieldAssignment") or {}
         if kind == "link" and assignment:
             # Links contribute identity and exclusion only, never policy.
-            item["fieldAssignment"] = {k: assignment[k] for k in ("bundle", "linkedBundles", "group", "excluded")
+            item["fieldAssignment"] = {k: assignment[k] for k in ("bundle", "linkedBundles", "bundleGroup", "group", "excluded")
                                        if k in assignment}
         parts = (*(("part", k) for k in records.group_of(item)),
-                 *(("bundle", k) for k in (assignment.get("bundle"), *(assignment.get("linkedBundles") or [])) if k))
+                 # The names that the record says, and the group they belong to now (``field_links``).
+                 *(("bundle", k) for k in dict.fromkeys((*field_links.named(assignment),
+                                                         *field_links.groups(stops.ledger, assignment)))))
         answer = _signature(record, item, kind)
         if self.saving:
+            self._follow(stops.ledger)
             self._check_row(did, kind, item, keys, parts, answer)
             return
         packed = sheet_workspace.packed(item) if kind == "row" else item
@@ -176,6 +180,7 @@ class Snapshot:
         from . import evaluation_sheets as sheets
         self.work = work.db
         self.work.execute("create table projection(id text primary key, at text, kind text, body blob)")
+        self.joined = field_links.last(db)
         records.track_sheet_inputs(db)
         self.seq = records.sheet_revision(db)
         self.stops = pass_stops.Stops(self.project, state, db)
@@ -366,6 +371,14 @@ class Snapshot:
             tags = (*self.tags(did, keys, marshal.loads(keys[4])), ("pixels", shown.get(keys[1], (None, None))[1]))
             self.index.executemany("insert or ignore into chosen values(?)", (
                 (marshal.dumps(tag, 2),) for tag in tags if tag[1]))
+
+    def _follow(self, db):
+        """A new photo can put the group of a chosen one under another group. The records of the first stay as they are, so
+        what is chosen follows: a new record says the group of today."""
+        for seq, bundle, parent in field_links.since(db, self.joined):
+            if self.index.execute("select 1 from chosen where tag=?", (marshal.dumps(("bundle", bundle), 2),)).fetchone():
+                self.index.execute("insert or ignore into chosen values(?)", (marshal.dumps(("bundle", parent), 2),))
+            self.joined = seq
 
     def relevant(self, did, keys, parts):
         return any(tag[1] and self.index.execute("select 1 from chosen where tag=?", (marshal.dumps(tag, 2),)).fetchone()

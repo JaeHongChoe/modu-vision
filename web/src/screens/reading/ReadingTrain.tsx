@@ -31,6 +31,7 @@ import {
 import { common } from '../../messages';
 import { reading as M } from '../../messages.reading';
 import { usePageTitle } from '../../usePageTitle';
+import { DraftSaveLine } from './DraftSaveLine';
 import { ReaderTools } from './ReaderTools';
 import { ruleSummary } from './RuleEditor';
 import { useDraft } from './useDraft';
@@ -168,6 +169,10 @@ export function ReadingTrain({ project }: { project: Project }) {
       return { ...d, ...aligned };
     });
 
+  // 저장하지 못한 변경과 골라야 할 초안은 이 화면에서도 알린다
+  const { sync } = draftSync;
+  const draftProblem = sync.state === 'choose' || ('kept' in sync && !sync.kept);
+
   if (photos.isError)
     return <ErrorBlock message={M.data.loadFailed} onRetry={() => void photos.refetch()} />;
   if (photos.isPending || draftSync.sync.state === 'loading')
@@ -177,6 +182,7 @@ export function ReadingTrain({ project }: { project: Project }) {
       <section className="screen">
         <PageHeading>{T.title}</PageHeading>
         <p className="lead">{T.noDraft}</p>
+        {draftProblem && <DraftSaveLine draft={stored} {...draftSync} />}
         <div>
           <Button variant="primary" onClick={() => navigate(`/p/${project.id}/data`)}>
             {T.toData}
@@ -192,6 +198,7 @@ export function ReadingTrain({ project }: { project: Project }) {
         <p className="eyebrow">{project.name}</p>
         <PageHeading>{T.title}</PageHeading>
         <p className="lead">{T.lead}</p>
+        {draftProblem && <DraftSaveLine draft={stored} {...draftSync} />}
       </div>
 
       <Card pad className="stack">

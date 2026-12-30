@@ -194,13 +194,12 @@ export function WatchLimit({ project, seconds }: { project: Project; seconds: nu
         <b>{M.limitLabel}</b> · {M.limitValue(seconds)}
       </p>
       {manage ? (
-        <form className="inline-form" onSubmit={submit}>
+        <form className="form-actions" onSubmit={submit}>
           <label htmlFor={field}>{M.limitInput}</label>
           <input
             id={field}
-            className="input"
+            className="input num"
             inputMode="decimal"
-            size={6}
             value={draft ?? String(seconds / 60)}
             aria-describedby={hint}
             aria-invalid={invalid || undefined}

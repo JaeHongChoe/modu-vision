@@ -941,7 +941,10 @@ def shows_defect(project, state, record, photo):
         recorded = renamed(state, record.truth).get("label")
         if recorded and store.same_label(label, recorded):
             return True
-        return record.roles_known and record.good.isdisjoint(store.label_key(value) for value in label_names.names_of(state, label))
+        others = label_names.apart(state)   # A name that was good itself when the model passed the photo is none of them.
+        others -= {name for row in record.active for name in row["body"]["good"] or ()}
+        return record.roles_known and record.good.isdisjoint(
+            label_names.meaning(value, others) for value in label_names.names_of(state, label))
     if not record.placed:
         return False  # Whether the marks are still in the recorded place cannot be told: two people have to look.
     if task == "segmentation":

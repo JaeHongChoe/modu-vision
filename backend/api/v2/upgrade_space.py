@@ -65,5 +65,8 @@ def notice(data: Path):
         previous = _cached.get(data)
         if data not in _active and (not previous or time.monotonic() - previous[0] >= 3600):
             _active.add(data)
-            threading.Thread(target=_refresh, args=(data,), daemon=True).start()
+            try:
+                threading.Thread(target=_refresh, args=(data,), daemon=True).start()
+            except RuntimeError:   # no room for one more thread now: the next look tries again
+                _active.discard(data)
         return previous[1] if previous else None
