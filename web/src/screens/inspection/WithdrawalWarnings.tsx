@@ -8,6 +8,7 @@ import { formatShortId } from '../../domain/format';
 import { inspection, withdrawal as M } from '../../messages';
 import { fitNow } from '../data/useFitHeight';
 import { ReadFailure } from '../StorageReadNotice';
+import './withdrawal.css';
 
 /** 경고가 있는 동안 다시 읽는 간격. 사본의 이동과 수신 확인은 서버가 알려 주지 않는다. */
 const AGAIN_MS = 15_000;

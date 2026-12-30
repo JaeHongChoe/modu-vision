@@ -143,8 +143,20 @@ def later(path):
         budget[2].file = path
 
 
+def fill_until(deadline):
+    """One refill allowance for a page of projects, including retries."""
+    budget = _current.get()
+    if not budget or budget[0] is None:
+        return deadline
+    end, _, page = budget
+    if page.fill_by is None:
+        page.fill_by = min(end, deadline)
+    return min(deadline, page.fill_by)
+
+
 class _Reading:
     file = None
+    fill_by = None
 
     def __init__(self):
         self.until = monotonic() + READ_SECONDS

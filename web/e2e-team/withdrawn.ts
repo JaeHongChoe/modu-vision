@@ -41,6 +41,8 @@ export async function standsInView(page: Page, name: string, also: Locator[] = [
   const whole = async (label: string) => {
     await page.evaluate(() => window.scrollTo(0, 0));
     for (const part of [box, ...also]) await expect(part).toBeInViewport({ ratio: 1 });
+    // 경고가 자리를 차지해도 사진 전체가 보여 합격을 받는다.
+    for (const part of also) await expect(part).toBeEnabled();
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -69,5 +71,13 @@ export async function standsInView(page: Page, name: string, also: Locator[] = [
     ),
   ).toBeLessThanOrEqual(0);
   if (dir) await page.screenshot({ path: `${dir}/${name}-zoom200.png` });
+  // 경고가 사진을 눌러 없애지 않는다: 내리면 볼 만한 크기의 사진과 확정 단추가 함께 보이고 합격도 받는다.
+  if (also[0]) {
+    await also[0].evaluate((photo) => photo.scrollIntoView({ block: 'end' }));
+    for (const part of also) await expect(part).toBeInViewport({ ratio: 0.99 });
+    for (const part of also) await expect(part).toBeEnabled();
+    expect((await also[0].boundingBox())!.height).toBeGreaterThanOrEqual(200);
+    if (dir) await page.screenshot({ path: `${dir}/${name}-zoom200-photo.png` });
+  }
   await page.setViewportSize({ width: 1366, height: 768 });
 }

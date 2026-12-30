@@ -549,6 +549,7 @@ def begin_complete(db, project, deadline=None):
 
     if deadline is None:
         deadline = time.monotonic() + FILL_SECONDS
+    deadline = record_wait.fill_until(deadline)
     while True:
         db.execute("begin")
         if (not db.execute("select 1 from mes.decisions limit 1").fetchone()
