@@ -166,7 +166,7 @@ def test_watch_alerts_keep_a_held_input_and_follow_the_healthy_one(reviewers, mo
         root.mkdir(parents=True)
         (root / "run.sqlite").touch()
 
-    def read(project, root, active, default, now, settings=None):
+    def read(project, root, active, default, now):
         if root.name == ids[0]:
             raise sqlite3.OperationalError("database is locked")
         if root.name == ids[1]:

@@ -133,7 +133,6 @@ def readmit(db, now):
 TITLES = {
     "inspection_on_cpu": "검사 판정 장치 변경",
     "input_stopped": "검사 입력 중지",
-    "watch_behind": "폴더 감시 지연",
     "frozen_camera": "카메라 멈춤 의심",
     "backup_failed": "예약 백업 실패",
     "backup_overdue": "백업 기한 초과",
@@ -156,7 +155,6 @@ TITLES = {
 ACTIONS = {
     "inspection_on_cpu": "서버 관리자에게 GPU 상태 확인을 요청하십시오.",
     "daily_rejections": "운영 → 현황에서 오늘 검사한 사진의 불합격 수를 확인하고 촬영 조건과 모델을 점검하십시오.",
-    "watch_behind": "운영 → 현황에서 기다리는 사진 수와 처리 속도를 확인하십시오. 판정하지 않은 부품은 합격으로 내보내지 마십시오.",
     "input_stopped": "운영 → 현황에서 검사 입력 상태를 확인하고, 카메라·폴더·라인 장비를 점검하십시오.",
     "frozen_camera": "운영 → 결정 기록에서 건너뛴 사진을 찾고 해당 부품을 다시 촬영해 검사하십시오.",
     "backup_failed": "서버의 백업 로그를 확인하고 백업을 다시 실행하십시오.",
@@ -248,18 +246,12 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
     lines += [f"프로젝트: {name}", f"알림: {title}"]
     if body.get("time"):
         lines.append(f"발생 시각: {_when(body['time'])}")
-    if kind in ("input_stopped", "frozen_camera", "watch_behind"):
+    if kind in ("input_stopped", "frozen_camera"):
         source = "라인 키" if body.get("inputType") == "line" else "실시간 검사 폴더"
         label = _plain(body.get("inputName") or body.get("inputId") or "", 120)
         lines.append(f"입력: {source} {label}".rstrip())
         if kind == "input_stopped":
             lines.append(f"마지막 사진: {_when(body.get('lastPhotoAt'))}")
-        if kind == "watch_behind":
-            lines.append(f"가장 오래 기다린 사진을 확인한 시각: {_when(body.get('oldestWaitingAt'))}")
-            lines.append(f"기다리는 사진: {int(body.get('waiting') or 0):,}장")
-            if body.get("lost"):
-                lines.append(f"확보하기 전에 없어진 사진: {int(body['lost']):,}장")
-            lines.append(f"알림 기준: {int(body.get('limitSeconds') or 0):,}초")
         if body.get("expectedIntervalSeconds"):
             lines.append(f"예상 사진 간격: {int(body['expectedIntervalSeconds'])}초")
     if kind == "drift_alert":

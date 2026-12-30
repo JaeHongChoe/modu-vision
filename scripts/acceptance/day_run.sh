@@ -9,4 +9,4 @@ export MODU_ANOMALY_PYTHON="${MODU_ANOMALY_PYTHON:-$PWD/.team-anomaly/bin/python
 export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 unset VISION_RESOURCE_LEASE_DB
 cpus=$("$py" -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:3])))')
-exec systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 nice -n 10 taskset -c "$cpus" "$py" -u "scripts/acceptance/${MV_REHEARSAL:-day_run}.py" "$@"
+exec systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 nice -n 10 taskset -c "$cpus" "$py" -u scripts/acceptance/day_run.py "$@"

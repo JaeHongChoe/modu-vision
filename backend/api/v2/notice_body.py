@@ -41,7 +41,6 @@ FIELD_NOTICES = ("field_gate_opened", "field_gate_closed", "field_pass_miss")
 ALERTS = {
     "test": ("type", "project", "time"),
     "input_stopped": (*_ALERT, *_INPUT, "lastPhotoAt", "expectedIntervalSeconds"),
-    "watch_behind": (*_ALERT, *_INPUT, "oldestWaitingAt", "waiting", "lost", "limitSeconds"),
     "frozen_camera": (*_ALERT, *_INPUT, "consecutive"),
     "designation_removed": _ALERT, "model_files_changed": _ALERT,
     "backup_failed": _ALERT, "backup_overdue": _ALERT, "low_disk_space": _ALERT,

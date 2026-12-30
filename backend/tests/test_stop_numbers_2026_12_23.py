@@ -1,5 +1,4 @@
 """Ruling P4-4 of 2026-12-23: a stop is complete only when the numbers agree with what was received."""
-from contextlib import closing
 import errno
 import os
 from pathlib import Path
@@ -10,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import decision_records, inspection, watch, watch_journal
+from backend.api.v2 import decision_records, inspection, watch
 from backend.tests.test_crosscheck_perf_round3_2026_12_22 import quiet_watch  # noqa: F401
 from backend.tests.test_inspection_runs import terminal
 from backend.tests.test_watch_replaced_photos import picture
@@ -312,7 +311,7 @@ def test_a_live_inspection_goes_on_past_a_copy_that_cannot_be_read(quiet_watch, 
     os.replace(folder / "next.tmp", folder / "part.png")
 
     def since():
-        with closing(watch_journal.connect(root)) as db:
+        with inspection.connection(root) as db:
             return [row[0] for row in db.execute("select unread from watch_superseded")]
 
     until(lambda: any(since()))

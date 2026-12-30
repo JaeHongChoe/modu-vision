@@ -1326,7 +1326,6 @@ export const overview = {
     unknown: '운영 알림',
     types: {
       input_stopped: '검사 입력 중지',
-      watch_behind: '폴더 감시 지연',
       frozen_camera: '카메라 멈춤 의심',
       backup_failed: '예약 백업 실패',
       designation_removed: '운영 모델 지정 해제',
