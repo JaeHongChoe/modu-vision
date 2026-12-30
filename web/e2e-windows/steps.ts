@@ -69,7 +69,6 @@ export async function fitWindow(page: Page, width: number, height: number) {
         windowId,
         bounds: { width: bounds.width! + short.width, height: bounds.height! + short.height },
       });
-      await page.waitForTimeout(300);
     }
     const left = await missing();
     // 배율 때문에 한 칸쯤은 반올림된다

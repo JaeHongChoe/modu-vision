@@ -11,7 +11,7 @@ from .evaluation_orientation import EvaluationOrientation, EvaluationRequired
 from .model_binding import CurrentEvaluation, EvaluationFilesNotice
 from .unstarted import StoppedProject
 from .evaluation_jobs import EvaluationPending  # noqa: F401  (output.EvaluationPending)
-from .inspection_contract import PatchCandidate
+from .inspection_contract import PatchCandidate, ReturnedFor
 from .enhancement_options import ResolvedEnhancementRecipe
 from .model_kind import ModelKind
 from .model_use import EvaluationSample, ModelUse
@@ -562,6 +562,10 @@ class WaitingForFieldReview(BaseModel):
     runId: str | None = None
     rowId: int | str | None = None
     decisionId: str | None = None
+    # Why the photo waits, in the words of an inspected photo. None: nobody has judged it, or its second person is asked.
+    returnedFor: ReturnedFor | None = None
+    # The caught defective parts that are missing from ``caught`` only because this photo waits before them (or shows them).
+    heldCaught: int | None = None
 
 
 class FieldEvidence(BaseModel):
@@ -973,7 +977,11 @@ class ComparedModel(ModelMetric):
     """Good photos the model answered at least as strictly as its strictest answer to a defect, before any hold."""
     modelReview: int | None = None
     heldPasses: int | None = None
-    """The two parts of ``review``: the model was not sure, or it called the photo good and the pass is held."""
+    """The two parts of ``review``: the model was not sure, or it called the photo good and the pass is held. Candidates are
+    ranked by ``modelReview``, without the hold."""
+    recordedReview: int | None = None
+    """``review`` as it was counted without the hold of this release, where that is another number. It ranks a model
+    without ``modelReview``."""
     locationHits: int | None = None
     photos: list[ComparedPhotoResult] | None = None
     timing: ModelTiming | None = None

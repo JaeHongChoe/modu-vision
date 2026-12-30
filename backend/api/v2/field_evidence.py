@@ -11,6 +11,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
+from typing import get_args
 
 from PIL import Image
 
@@ -1302,6 +1303,14 @@ def word(row):
         changed=(row.get("secondCheckedAt") or changed_at(history) or None) if history else None)
 
 
+def returned_for(reasons):
+    """Why a photo waits again, by the reasons of its record: the word that its inspection has for it (``verdicts.waits_for``),
+    or None when nothing sent it back, as on a photo that nobody has judged."""
+    from .inspection_contract import ReturnedFor
+
+    return next((code for code in stored_values.reason_codes(reasons) if code in get_args(ReturnedFor)), None)
+
+
 def summarize(rows, *, complete_good=False, counted=None):
     """The count of a rule from all its records, in the order of their arrival: the definition. ``field_tally`` keeps it
     by its parts, and is compared with this at every start."""
@@ -1338,7 +1347,8 @@ def summarize(rows, *, complete_good=False, counted=None):
         b["pending"] |= said["waits"]
         if said["waits"] and "firstPending" not in bundle:
             bundle["firstPending"] = dict(runId=row.get("runId"), rowId=row.get("rowId"),
-                                          decisionId=row.get("decisionId"), **({"secondCheck": True} if said["second"] else {}))
+                                          decisionId=row.get("decisionId"), returnedFor=returned_for(row.get("reasons")),
+                                          **({"secondCheck": True} if said["second"] else {}))
         if said["stream"] == "audit":
             bundle["auditDeadline"] = min(bundle.get("auditDeadline", said["deadline"]), said["deadline"])
             bundle["auditAssigned"] = max(bundle.get("auditAssigned", 0), said["assigned"])
@@ -1389,6 +1399,7 @@ def summarize(rows, *, complete_good=False, counted=None):
         if defective and not bundle["miss"] and not bundle["unseen"]:
             if pending:
                 totals["waitingForReview"] = first_pending
+                first_pending["heldCaught"] = first_pending.get("heldCaught", 0) + 1
             else:
                 totals["caught"] += 1
                 if counted is not None:

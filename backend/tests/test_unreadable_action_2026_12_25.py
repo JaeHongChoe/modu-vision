@@ -10,6 +10,7 @@ import csv
 import io
 import json
 import sqlite3
+import threading
 
 import pytest
 
@@ -1309,9 +1310,9 @@ def evidence_confirmed(case):
         return field_evidence.summarize(field_evidence.assignments(db, key))["confirmedGood"]
 
 
-def met(case, by=None):
+def met(case):
     """Somebody meets the photo at one exit, and the background compares it. The project goes on answering meanwhile."""
-    (by or (lambda case: listed(case.api, case.run)))(case)
+    listed(case.api, case.run)
     assert carried.ready(case.project) and carried.idle(30) and carried.ready(case.project)
 
 
@@ -1334,6 +1335,29 @@ def owed(case):
     return (case.root / carried.OWED).exists()
 
 
+@contextlib.contextmanager
+def first_read(monkeypatch):
+    """Keep the original pass for the whole response, even if the exit reads the record more than once.
+    After the comparison the stored verdict is itself a re-check and there is no earlier pass to show."""
+    assert carried.idle(30)
+    started, resume = threading.Event(), threading.Event()
+    compare = carried._as_it_reads
+
+    def later(*args):
+        started.set()
+        assert resume.wait(60)
+        compare(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(carried, "_as_it_reads", later)
+        try:
+            yield
+            assert started.wait(30)
+        finally:
+            resume.set()
+            assert carried.idle(30)
+
+
 @pytest.mark.parametrize("exit", [exits.photo_list, exits.decision_list, exits.decision_file, exits.notice, exits.followed_copy,
                                   results_file, exits.report])
 def test_whoever_meets_the_photo_first_names_its_inspection_once(reviewers, monkeypatch, exit):
@@ -1342,12 +1366,49 @@ def test_whoever_meets_the_photo_first_names_its_inspection_once(reviewers, monk
     asked, name = [], carried._name
     monkeypatch.setattr(carried, "_name", lambda *given: asked.append(given[1]) or name(*given))
     case.expected = (exits.REVIEW, exits.REVIEW, UNMATCHED)
-    met(case, exit)
+    with first_read(monkeypatch):
+        exit(case)
+        assert carried.ready(case.project)
+    assert carried.ready(case.project)
     record = stored(case.project, case.id)
     assert (record["verdict"], record["humanVerdict"]) == (REVIEW, None) and UNMATCHED in record["reasons"], record
     assert not owed(case) and asked == [run_id(case.run)]
     met(case)
     assert asked == [run_id(case.run)] and trends_confirmed(case) == 0
+
+
+def test_delivery_first_tells_the_whole_recheck_once(reviewers, monkeypatch):
+    """Shipped release. Do not let the comparison overtake the first delivery."""
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+    receiver = case.receiver
+    with first_read(monkeypatch):
+        exits.notice(case)
+        assert not receiver.sent and receiver.queued()
+    for _ in range(3):
+        receiver.deliver(due=True)
+    messages = [n for n in receiver.sent if n.get("decisionId") == case.id]
+    assert [(n["verdict"], n["reasons"]) for n in messages] == [(REVIEW, ["changed_evidence", UNMATCHED])]
+    assert not receiver.queued()
+    row = listed(case.api, case.run)[1]
+    decide(case.api, case.run, case.summary, 1, "NG", row["decisionRevision"]).raise_for_status()
+    receiver.deliver()
+    assert receiver.verdicts(case.run) == [REVIEW, REJECT]
+    assert receiver.sent[-1]["noticeRevision"] > messages[0]["noticeRevision"]
+
+
+def test_the_original_notice_survives_a_failed_comparison(reviewers, monkeypatch):
+    """Shipped release. Nobody can rewrite the record, but the receiver still needs the re-check."""
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+
+    def fails(*args):
+        raise ValueError("cannot write this inspection")
+
+    monkeypatch.setattr(carried, "_as_it_reads", fails)
+    exits.notice(case)
+    assert carried.idle(30) and owed(case)
+    case.receiver.deliver(due=True)
+    assert case.receiver.verdicts(case.run) == [REVIEW]
+    assert UNMATCHED in case.receiver.sent[0]["reasons"] and not case.receiver.queued()
 
 
 def another_process(case):

@@ -5,7 +5,9 @@ that a list could need. It is written with the record (``operation_trends._looku
 body alone and by the same conditions the lists ask, and decides nothing by itself:
 
 - ``LINE``: a line record that waits for a person. The row holds all that the order and the number of the list need.
-- ``PHOTO``: an inspected photo that can wait whatever the settings say: a re-check, or a pass nobody can read.
+- ``PHOTO``: an inspected photo that can wait whatever the settings say: a re-check, or a pass nobody can read. Of a re-check about
+  which its record says nothing more (``_open_photo``) the row holds what the list shows: ``basis`` (``OPEN`` or ``TRIAL``), ``photo``
+  and ``rank``, its place by the defect score.
 - ``CHECKED``: one that can wait only while the two-person check is on: a person's decision, a settled pass.
 - ``PASSED``: a pass the model gave. It waits only while something outside its inspection holds it (``held_now``), which the
   row answers without its body: what the change watch is asked with (``basis``, ``arrival``) and its picture (``digest``).
@@ -19,15 +21,17 @@ the whole ledger, as they do for a ledger no version with this table has opened 
 
 A change of a condition here, of ``stored_values.record``, ``history_entries``, ``verdicts.line`` or the opinions on a line
 record needs another ``operation_trends.LOOKUP_REVISION``."""
+from collections import Counter
 from functools import lru_cache
 import hashlib
 import json
+import math
 
-from . import history_entries, review_claims, stored_values
+from . import decision_reasons, history_entries, review_claims, stored_values
 
 LINE, PHOTO, CHECKED, PASSED, UNREAD = 1, 2, 3, 4, 9
 PICTURE = 16   # so much of the identity of a picture finds the photos that have it; whoever finds one compares the rest
-COLUMNS = "id,kind,at,basis,person,digest,revision,said,said_at,photo,differs"
+COLUMNS = "id,kind,at,basis,person,digest,revision,said,said_at,photo,differs,rank"
 
 LINE_SECOND = "json_extract(body,'$.lineSecondCheck.state')='pending'"
 FIRST_PERSON = f"CASE WHEN {LINE_SECOND} THEN json_extract(body,'$.lineSecondCheck.first') END"
@@ -40,6 +44,11 @@ GOOD_WITHOUT_SAMPLE = """coalesce(json_extract(body,'$.humanVerdict')='OK'
 # the time of some thirty conditions in SQL.
 ODD_SAMPLE = """CASE coalesce(json_type(body,'$.fieldAssignment'),'null') WHEN 'null' THEN 0
     WHEN 'object' THEN sample_odd(cast(json_extract(body,'$.fieldAssignment') as blob)) ELSE 1 END"""
+
+
+# The ordinary re-checks (``_open_photo``) and the inspection of such a row, whose ``photo`` is the number at the end of its name.
+ORDINARY = f"kind={PHOTO} and basis is not null"
+RUN = "substr(id,1,length(id)-length(photo)-1)"
 
 
 @lru_cache(None)
@@ -116,6 +125,7 @@ def register(db):
     db.create_function("sample_odd", 1, _sample_odd, deterministic=True)
     db.create_function("arrival_basis", 1, _arrival_basis, deterministic=True)
     db.create_function("line_differs", 2, _line_differs, deterministic=True)
+    db.create_function("open_photo", 2, _open_photo, deterministic=True)
 
 
 def arrival(model, known, intake):
@@ -151,6 +161,28 @@ def _sample_odd(raw):
         return 1
 
 
+OPEN, TRIAL = "open", "trial"
+SENT_BACK = {"changed_evidence", "drift_recheck", decision_reasons.SOURCE_WAITING}   # the list says why these are here
+
+
+def _open_photo(identifier, body):
+    """``OPEN`` or ``TRIAL`` for the re-check of an inspected photo that nobody decided and that no list says more about than that it
+    waits: its record can be read whole, and neither the settings nor the kind of its inspection change its row in the review list.
+    None: the list has to look at the record."""
+    from .decision_records import record_recovery
+
+    row = record_recovery.readable(body)
+    if row is None or row.get("verdict") != "재검" or row.get("sorting") or row.get("overrideHistory") or row.get("humanVerdict"):
+        return None
+    run, photo, score, reasons = row.get("runId"), row.get("rowId"), row.get("defectScore"), stored_values.reason_codes(row.get("reasons"))
+    if (not isinstance(run, str) or not run.isalnum() or type(photo) is not int or not 0 <= photo < 2**63 or identifier != f"{run}-{photo}"
+            or not (score is None or type(score) in (int, float) and math.isfinite(score))
+            or not SENT_BACK.isdisjoint(reasons) or row.get("modelVerdict") is None and reasons == ["no_verdict"]
+            or stored_values.record(row).bad):
+        return None
+    return TRIAL if row.get("trial") else OPEN
+
+
 def _line_differs(identifier, body):
     """Does a manager have to settle this line record, or does a reject still stand after they did? Its body alone says so (``opinions._events``)."""
     from . import decision_records, opinions
@@ -170,18 +202,41 @@ def _line_differs(identifier, body):
 def schema(db):
     db.execute("""create table if not exists mes.trend_waiting(
         id text primary key, kind integer, at text, basis text, person text, digest text,
-        revision integer, said text, said_at text, photo integer, differs integer not null) without rowid""")
+        revision integer, said text, said_at text, photo integer, differs integer not null, rank real) without rowid""")
+    if "rank" not in {row[1] for row in db.execute("pragma mes.table_info(trend_waiting)")}:
+        db.execute("alter table mes.trend_waiting add column rank real")
     db.execute(f"create index if not exists mes.trend_waiting_line on trend_waiting(at,id) where kind={LINE}")
     db.execute("create index if not exists mes.trend_waiting_kind on trend_waiting(kind)")
     db.execute(f"create index if not exists mes.trend_waiting_picture on trend_waiting(digest) where kind={PASSED}")
     db.execute(f"create index if not exists mes.trend_waiting_model on trend_waiting(basis) where kind={PASSED}")
     db.execute(f"create index if not exists mes.trend_waiting_oldest on trend_waiting(at,id) where kind={PASSED}")
+    db.execute(f"create index if not exists mes.trend_waiting_open on trend_waiting(rank,{RUN},photo,basis) where {ORDINARY}")
+    db.execute(f"create index if not exists mes.trend_waiting_open_run on trend_waiting({RUN},basis,rank,photo) where {ORDINARY}")
+    db.execute(f"create index if not exists mes.trend_waiting_told on trend_waiting(id) where kind={PHOTO} and basis is null")
     db.execute("create index if not exists mes.trend_waiting_differs on trend_waiting(id) where differs=1")
     # Another number for a record, or none: what stood under the old one is about nothing any more.
     db.execute("""create trigger if not exists mes.trend_waiting_delete after delete on decisions
         begin delete from trend_waiting where id=old.id; end""")
     db.execute("""create trigger if not exists mes.trend_waiting_rename after update of id on decisions
         when old.id is not new.id begin delete from trend_waiting where id=old.id; end""")
+    _passes_of_runs(db)
+
+
+def _passes_of_runs(db):
+    """``trend_run_passes``: how many rows of the passes the model gave each inspection has, by what their photos came in with. The
+    file keeps the number with every row that is written or taken away, so no sum over inspections reads the rows themselves."""
+    there = db.execute("select 1 from mes.sqlite_master where name='trend_run_passes'").fetchone()
+    db.execute("""create table if not exists mes.trend_run_passes(
+        run text not null, basis text not null, n integer not null, primary key(run,basis)) without rowid""")
+    # ``mark`` deletes a row before it writes it anew: a row that is replaced in place would be counted twice.
+    of = lambda row: f"substr(rtrim({row}id,'0123456789'),1,length(rtrim({row}id,'0123456789'))-1),coalesce({row}basis,'')"  # noqa: E731
+    db.execute(f"""create trigger if not exists mes.trend_run_passes_more after insert on trend_waiting when new.kind={PASSED} begin
+        insert into trend_run_passes(run,basis,n) values({of("new.")},1) on conflict(run,basis) do update set n=n+1; end""")
+    db.execute(f"""create trigger if not exists mes.trend_run_passes_less after delete on trend_waiting when old.kind={PASSED} begin
+        update trend_run_passes set n=n-1 where (run,basis)=({of("old.")});
+        delete from trend_run_passes where (run,basis)=({of("old.")}) and n<=0; end""")
+    if not there:
+        db.execute(f"insert into mes.trend_run_passes select {of('')},count(*) from mes.trend_waiting where kind={PASSED} group by 1,2")
 
 
 @lru_cache(None)
@@ -203,9 +258,14 @@ def _marks():
                case when kind={CHECKED} and not settled and json_type(entry,'$.revision')='integer'
                          and json_extract(entry,'$.decision') is json_extract(body,'$.humanVerdict')
                     then json_extract(entry,'$.revision') end,
-               json_extract(entry,'$.decision'),json_extract(entry,'$.at'),json_extract(entry,'$.pid'),differs
+               json_extract(entry,'$.decision'),json_extract(entry,'$.at'),
+               case when kind={PHOTO} and basis is not null then json_extract(body,'$.rowId') else json_extract(entry,'$.pid') end,differs,
+               -- The highest score first. A photo without a score, or of the audit, stands before them all.
+               case when kind={PHOTO} and basis is not null then case when json_extract(body,'$.fieldAssignment.stream') is 'audit'
+                         then -9e999 else coalesce(-json_extract(body,'$.defectScore'),-9e999) end end
         from (select id,at,body,kind,differs,
-                     case kind when {LINE} then {basis} when {PASSED} then arrival_basis({ARRIVAL}) end as basis,
+                     case kind when {LINE} then {basis} when {PASSED} then arrival_basis({ARRIVAL})
+                               when {PHOTO} then open_photo(id,cast(body as blob)) end as basis,
                      case when kind={LINE} then {FIRST_PERSON} end as person,
                      case when kind={CHECKED} then {CHECKED_ENTRY} end as entry,
                      case when kind={CHECKED} then {verdict}='합격' and {SETTLED} end as settled
@@ -265,13 +325,19 @@ def lines(db):
     return db.execute(f"select id,basis,person,digest from ({asked.replace(':live:', '')}) order by at,id").fetchall()
 
 
-def photo_candidates(db, state, own):
+def photo_candidates(db, state, own, whole=None):
     """Put the inspected photos that can wait into ``temp.candidates``. False: only the whole ledger says which.
-    ``own``: the passes people gave that are held now (``held_now``)."""
+    ``own``: the passes people gave that are held now (``held_now``). ``whole``: of the ordinary re-checks only these, since the caller
+    takes the others from the index (``open_runs``, ``open_rows``). None: all of them."""
     if not ready(db):
         return False
+    alone = not db.in_transaction   # else the caller goes on reading in the same moment
     db.execute("create temp table candidates(id text primary key) without rowid")
-    db.execute(f"insert or ignore into candidates {_LIVE} union select id from mes.trend_waiting where kind={PHOTO}")
+    db.execute(f"insert or ignore into candidates {_LIVE} "
+               + (f"union select id from mes.trend_waiting where kind={PHOTO}" if whole is None else
+                  f"""union select id from mes.trend_waiting indexed by trend_waiting_told where kind={PHOTO} and basis is null
+                      union select id from mes.trend_waiting where {ORDINARY} and id in (select value from json_each(?))"""),
+               () if whole is None else (json.dumps(list(whole)),))
     named = list(own)
     if review_claims.checking(state):
         # A decision its second person agreed with asks nothing more. All the others are looked at.
@@ -285,8 +351,48 @@ def photo_candidates(db, state, own):
     else:
         named += review_claims.answered_photos(state)
     db.executemany("insert or ignore into candidates values(?)", ((identifier,) for identifier in named))
-    db.commit()
+    if alone:
+        db.commit()
     return True
+
+
+_ALONE = f"{ORDINARY} and id not in (select id from mes.trend_lookup where dirty=1) and id not in (select value from json_each(?))"
+
+
+def open_runs(db, whole):
+    """The inspections that have ordinary re-checks: ``(inspection, highest photo number, {basis: number})``, without ``whole``. The rows
+    are only counted. The few that do not count are looked up by their names and taken off."""
+    off = Counter()
+    for run, basis in db.execute(f"""select {RUN},basis from (select id as name from mes.trend_lookup where dirty=1 union select value from json_each(?))
+                                     cross join mes.trend_waiting on id=name where {ORDINARY}""", (json.dumps(list(whole)),)):
+        off[run, basis] += 1
+    run = ""
+    while found := db.execute(f"select {RUN} from mes.trend_waiting indexed by trend_waiting_open_run where {ORDINARY} and {RUN}>? order by {RUN} limit 1",
+                              (run,)).fetchone():
+        run, = found
+        rows = db.execute(f"""select basis,count(*),max(photo) from mes.trend_waiting indexed by trend_waiting_open_run
+                              where {ORDINARY} and {RUN}=? group by basis""", (run,)).fetchall()
+        if numbers := {basis: number - off[run, basis] for basis, number, _ in rows if number > off[run, basis]}:
+            yield run, max(top for *_, top in rows), numbers
+
+
+def open_groups(db, whole, run, numbers, last=None, gone=()):
+    """Of one inspection: ``(rank, photo, basis, number)``, the first of its ordinary re-checks and how many there are (``numbers`` of
+    ``open_runs``), once for the trials. ``last``, ``gone``: no photo above that number, and none of these, so that they are counted here."""
+    there = "" if last is None else " and photo<=? and photo not in (select value from json_each(?))"
+    args = json.dumps(list(whole)), run, *(() if last is None else (last, json.dumps(list(gone))))
+    where = f"mes.trend_waiting indexed by trend_waiting_open_run where {_ALONE} and {RUN}=?{there}"
+    if last is not None:
+        numbers = dict(db.execute(f"select basis,count(*) from {where} group by basis", args).fetchall())
+    found = [(basis, number, db.execute(f"select rank,photo from {where} and basis=? order by rank,photo limit 1", (*args, basis)).fetchone())
+             for basis, number in numbers.items()]
+    return [(*first, basis, number) for basis, number, first in found if first]
+
+
+def open_rows(db, whole, limit=None):
+    """The ordinary re-checks in the order of the list, the first ``limit`` of them: ``(rank, inspection, photo, basis)``."""
+    return db.execute(f"""select rank,{RUN},photo,basis from mes.trend_waiting indexed by trend_waiting_open
+                          where {_ALONE} order by rank,{RUN},photo limit ?""", (json.dumps(list(whole)), -1 if limit is None else limit)).fetchall()
 
 
 # A row ``c`` of the candidates whose decision only waits for its second person: the index found its history whole and the

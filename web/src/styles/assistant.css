@@ -383,6 +383,25 @@
   border-color: var(--fail);
   border-left-width: 4px;
 }
+/* 긴 승인 내용에서도 거절과 승인 단추가 도우미 창의 아래 끝에 온전히 보인다. 창의 안쪽 여백만큼 내려 붙인다. */
+.tl-actbar {
+  position: sticky;
+  bottom: calc(-1 * var(--s-4));
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: 0 calc(-1 * var(--s-4)) calc(-1 * var(--s-3));
+  padding: var(--s-2) var(--s-4) var(--s-3);
+  background: var(--surface);
+  border-radius: 0 0 var(--r) var(--r);
+  z-index: 1;
+}
+.tl-actbar.over {
+  box-shadow: 0 -1px 0 var(--line);
+}
+.tl-actbar .tl-acts {
+  margin-top: 0;
+}
 .tl-card.final {
   border-left-color: var(--accent);
 }

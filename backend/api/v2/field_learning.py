@@ -1241,9 +1241,13 @@ def holdout_image(project_id: str, decision_id: str, request: Request):
              openapi_extra=policy("write"))
 def compare_field(project_id: str, model_id: str, request: Request) -> FieldComparison:
     project = routes._project(request)
+
+    def now():
+        state = store.metadata(project)[0]
+        return [evaluation_jobs.asked_now(project), _present_truths(project, state, state.get("fieldHoldout", {}))]
     return evaluation_jobs.comparison(request, project, "field", model_id,
         lambda receipt: evaluation_jobs.run(project, "comparison", compare_holdout, request, project, model_id,
-                                            receipt=receipt))
+                                            receipt=receipt), now=now)
 
 
 def _at_threshold(prediction):

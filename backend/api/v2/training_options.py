@@ -14,6 +14,7 @@ from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend import release_gate
 from backend.engine import model_files
 from backend.engine.dense_backbones import BACKBONES
 from backend.engine.anomalib_recipes import RECIPES as ANOMALY_RECIPES
@@ -820,7 +821,9 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                    previewUrl=evidence and f"{evidence}/{pid}/preview")
               for pid in sorted(first)]
     return {**{k: v for k, v in metrics[0].items() if k not in ("reviewThresholdOverride", "classificationCriterion")},
-            "models": [dict(r["models"][0], **review_parts(r["models"][0])) for r in metrics],
+            # The search ranks its candidates by what is counted here of the validation photos (``search_jobs.rank``).
+            "models": [compared_work(r["models"][0]) if split is None else dict(r["models"][0], **review_parts(r["models"][0]))
+                       for r in metrics],
             "regionRevision": inspection_region.revision(settings) if region else None,
             "photos": photos,
             "comparability": "same_manifest" if len(set(digests)) == 1 else "same_photos",
@@ -829,6 +832,18 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                                         - set.intersection(*(set(answer(cohort[pid], good)) for _, cohort, good in snapshots))) for pid in changes),
             "rankingAllowed": not changes and not any(r["models"][0].get("failed") for r in metrics),
             "canReevaluate": first_split == "test"}
+
+
+def compared_work(score):
+    """A model of a comparison with the work of people as its result page tells it. While this release opens no automatic pass
+    the photos that the model would pass go to a person: they are in ``review`` and ``heldPasses``, and their calls say
+    REVIEW. Which candidate is better is told by ``modelReview``, else ``recordedReview``, else ``review``, as
+    ``model_use.retested`` reads them. The kept scores are not changed, so that older ones are told by the same rule."""
+    from . import release_answers, review_counts
+    if release_answers.closed() and score.get("photos"):
+        score = dict(review_counts.held_scores(score), photos=[
+            dict(call, verdict="REVIEW") if call.get("verdict") == "OK" else call for call in score["photos"]])
+    return dict(score, **review_parts(score))
 
 
 def review_parts(score):
@@ -1014,16 +1029,33 @@ def classification_comparison(state):
     """Score and reopen category errors using the same frozen names and explicit renames."""
     from . import label_names, store, verdict
     normal = verdict.project_normal_classes(store.all_labels(state), state)
-    earlier = {label: {store.label_key(name) for name in names} for label, names in label_names.history(state)[0].items()}
-    good_names = {store.label_key(name) for name in (store.normal_names(state) or [])}
+    others = label_names.apart(state)
+    earlier = {label: {label_names.meaning(name, others) for name in names} for label, names in label_names.history(state)[0].items()}
+    good_names = {label_names.meaning(name, others) for name in (store.normal_names(state) or [])}
 
     def misclassified(truth, prediction):
         # Treat only an explicit rename as the same class, never two unrelated good-sounding names.
-        actual, said = store.label_key(truth), store.label_key(prediction)
+        actual, said = label_names.meaning(truth, others), label_names.meaning(prediction, others)
         return actual != said and said not in earlier.get(truth, ()) and not (
             truth in normal and actual in good_names and said in good_names)
 
     return normal, misclassified
+
+
+def with_answers(task, photos, calls, normal):
+    """The calls of an evaluation made again with what each photo is: ``defective`` True or False, None where it is not known."""
+    def answer(photo):
+        if photo.get("recordedMiss"):
+            return True
+        if task == "detection":
+            return bool(photo.get("boxes"))
+        if task == "segmentation":
+            return bool(photo.get("defectPixels"))
+        label = photo.get("label")
+        if label is None or task == "classification" and not normal:
+            return None
+        return label != "good" if task == "anomaly" else label not in normal
+    return [dict(call, defective=answer(photos[call["photoId"]])) for call in calls]
 
 
 def _retest_cutoff(runtime, normal, own, policy, limits):
@@ -1105,7 +1137,9 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                     decision = raw = verdict.verdict(pred,predictions[pid]["confidence"],policy_normal,cutoff)
                     if not one:
                         decision = raw = "REVIEW"
-                    elif decision == "OK" and (policy.get("reviewAllNormal") or not own or inspection_region.hidden(state)):
+                    elif decision == "OK" and (policy.get("reviewAllNormal") or not own or inspection_region.hidden(state)
+                                               # An evaluation made again counts the work of today, as ``routes._predict``.
+                                               or limits is not None and not release_gate.automatic_pass()):
                         decision = "REVIEW"
                     if loose and one and pred in policy_normal:
                         raw = verdict.verdict(pred, predictions[pid]["confidence"], policy_normal, threshold)
@@ -1124,6 +1158,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                     rejected += not recorded and truth in normal and decision == "NG"
                     review += decision == "REVIEW"
                     wrong += miss or misclassified(truth, pred)
+                if limits is not None:
+                    calls = with_answers(task, state["photos"], calls, normal)
                 entries.append(dict(modelId=model,total=len(ids),photoIdsHash=photo_digest,photos=calls,
                                     missed=missed if normal and one else None,falseRejects=rejected if normal else None,
                                     **({} if own else {"foreignGood": True}),
@@ -1232,6 +1268,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             rejected += not defect and decision == "NG"
             review += decision == "REVIEW"
             wrong += task == "classification" and (miss or misclassified(photo["label"], result["prediction"]))
+        if limits is not None:
+            calls = with_answers(task, state["photos"], calls, normal)
         extra = dict(unreadableMisses=unreadable) if unreadable else {}
         if failed:
             if comparison and failed != limited:
@@ -1299,7 +1337,8 @@ def compare_models(project_id: str, request: Request, body: Comparison):
     if project["task"] == "text_reading":
         from .ocr_learning import compare as fn
     return evaluation_jobs.comparison(request, project, "compare", body.models,
-        lambda receipt: evaluation_jobs.run(project,"comparison",fn,request,project,body.models,receipt=receipt))
+        lambda receipt: evaluation_jobs.run(project,"comparison",fn,request,project,body.models,receipt=receipt),
+        now=lambda: evaluation_jobs.asked_now(project))
 
 
 class Search(BaseModel):

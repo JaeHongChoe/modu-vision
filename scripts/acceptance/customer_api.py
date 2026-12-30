@@ -417,6 +417,10 @@ def expected(group):
     return allowed
 
 
+# What the product says where no evaluation of an earlier version can open a pass (designation.certification, model_criterion).
+UNPROVEN = ("이전 평가에 쓴 모델 파일을 확인할 수 없습니다. 다시 학습하십시오.", "자동 합격 기준에 쓸 평가 기록이 없습니다.")
+
+
 def held_without_proof(left, right):
     """Only a release gate can set its old figures aside, with a hold and a reason."""
     if isinstance(left, list) and isinstance(right, list):
@@ -426,10 +430,26 @@ def held_without_proof(left, right):
     old, new = left.get("passCriterion") or {}, right.get("passCriterion") or {}
     if old.get("facts") and new.get("facts") is None:
         certified = new.get("certification") or {}
-        if new.get("rule") != "held" or certified.get("met") is not False or not certified.get("notice"):
+        if new.get("rule") != "held" or certified.get("met") is not False or certified.get("notice") not in UNPROVEN:
             return False
     return all(held_without_proof(left[key], right[key]) for key in ("items", "validationPolicy", "operatingEvidence")
                if key in left and key in right)
+
+
+def person_ends(review, drawn, rejected, total, percent, before=None):
+    """Both ends of the share that a person gets, as review_counts.routed_counts gives them for ``drawn`` of the rejects.
+    None: so many cannot have been drawn at this share. ``before``: the ends without any sample, where they were told."""
+    if type(drawn) not in (int, float) or drawn != int(drawn) or not 0 <= drawn <= rejected:
+        return None   # drawn photo by photo: a whole number of the rejects
+    if type(percent) not in (int, float) or not total:
+        return None
+    if percent in (0, 100) and drawn != rejected * percent / 100:
+        return None   # none at 0 %, every one at 100 %
+    if rejected and percent < 100:
+        return interval95(review + int(drawn), total)
+    # None to draw from, or every one drawn: calibration.person_interval95, the range without a sample at the project's share.
+    rate = percent / 100
+    return tuple(rate + (1 - rate) * end for end in before or interval95(review, total))
 
 
 def sampled_rejects(left, right):
@@ -445,13 +465,9 @@ def sampled_rejects(left, right):
             or x["photos"] != y["photos"] or None in (a["personShareLow"], b["personShareLow"])):
         return right
     total, drawn, low, high = a["photos"], b["rejectSample"], b["personShareLow"], b["personShareHigh"]
-    if a["rejected"]:   # drawn photo by photo
-        ends = drawn == int(drawn) and low >= a["personShareLow"] and high >= a["personShareHigh"]
-    else:   # none to draw from: only the range of what a line would send, at the project's share
-        rate = right["auditPercent"] / 100
-        ends = all(abs(rate + (1 - rate) * before - after) < 1e-9
-                   for before, after in ((a["personShareLow"], low), (a["personShareHigh"], high)))
-    if not (ends and 0 <= drawn <= a["rejected"] and abs(b["personShare"] - (a["review"] + drawn) / total) < 1e-9
+    ends = person_ends(a["review"], drawn, a["rejected"], total, right["auditPercent"], (a["personShareLow"], a["personShareHigh"]))
+    if not (ends and all(math.isclose(told, end, rel_tol=1e-9, abs_tol=1e-12) for told, end in zip((low, high), ends))
+            and abs(b["personShare"] - (a["review"] + drawn) / total) < 1e-9
             and [b["toPerson"], *(y[key] for key in loads)] ==
             [a["review"] + drawn, *(round(y["photos"] * share) for share in (b["personShare"], low, high))]):
         return right
@@ -523,22 +539,41 @@ def entries(blob):
         return sorted((f.filename, hashlib.sha256(z.read(f)).digest()) for f in z.infolist())
 
 
+DAILY = (PROJECT + "/drift", PROJECT + "/operation-trends")
+
+
 def clock():
     return datetime.now(timezone.utc)
+
+
+def today():
+    """The day of an answer that was just given, by the zone the service was registered with (customer_life.sh, ``register``)."""
+    zone = ZoneInfo(os.environ.get("MV_TIMEZONE") or "UTC")
+    return {(clock() - timedelta(minutes=ago)).astimezone(zone).date() for ago in (0, 10)}
+
+
+def of_today(answer):
+    """The day reports count in the zone of the service and end today, whether a day has passed since the last look or not."""
+    return (answer.get("timeZone") in (None, os.environ.get("MV_TIMEZONE") or "UTC")
+            and date.fromisoformat(answer["days"][-1]["day"]) in today())
+
+
+def photos_of(day):
+    """The photos of a day, also those that another model judged."""
+    return any(day.get(key) for key in ("total", "volume", "otherModels"))
 
 
 def over_midnight(group, left, right):
     """The earlier answer, as it reads on a later day. The day reports show the last 7 and 30 days up to today, so after
     midnight their first days leave and new ones without a photo follow. That is all that a change of the day does: every
-    photo stays under its day with its numbers. The later answer has to end today, by its own zone and the clock of this
-    machine, and no photo may have been on a day that leaves. Otherwise the answer stays as it was, and differs."""
-    if group not in (PROJECT + "/drift", PROJECT + "/operation-trends") or not (left.get("days") and right.get("days")):
+    photo stays under its day with its numbers. The later answer has to end today (``of_today``), and no photo may have been
+    on a day that leaves. Otherwise the answer stays as it was, and differs."""
+    if group not in DAILY or not (left.get("days") and right.get("days")):
         return left
     first, last = (date.fromisoformat(answer["days"][-1]["day"]) for answer in (left, right))
-    moved, zone = (last - first).days, ZoneInfo(right.get("timeZone") or "UTC")   # the published /drift counts days in UTC
+    moved = (last - first).days
     gone = left["days"][:moved]
-    if (not 0 < moved < len(left["days"]) or any(day.get("total") or day.get("volume") for day in gone)
-            or last not in {(clock() - timedelta(minutes=ago)).astimezone(zone).date() for ago in (0, 10)}):
+    if not 0 < moved < len(left["days"]) or any(map(photos_of, gone)) or not of_today(right):
         return left
     out = dict(left, days=left["days"][moved:] + [dict(gone[0], day=str(first + timedelta(days=n + 1))) for n in range(moved)])
     return out | {key: str(date.fromisoformat(left[key]) + timedelta(days=moved)) for key in ("start", "end") if key in left}
@@ -562,7 +597,7 @@ def between(url, updated, restored):
         if moved and alerts["copyNotices"] == 1 and named.get("copyNotices") == [project]:
             alerts["copyNotices"] = 0
             del named["copyNotices"]
-        concerned = {one["id"]: one for one in (*alerts["affectedProjects"], *new["alerts"]["affectedProjects"])}
+        concerned = {one["id"]: one for one in (*new["alerts"]["affectedProjects"], *alerts["affectedProjects"])}
         alerts["affectedProjects"] = [concerned[id] for id in sorted({id for ids in named.values() for id in ids}) if id in concerned]
         alerts["projectsWithIssues"] = len(alerts["affectedProjects"])
         new["alerts"]["affectedProjects"].sort(key=lambda one: one["id"])
@@ -574,7 +609,7 @@ def between(url, updated, restored):
 def unlike_the_update(group, url, updated, restored):
     if group in (PROJECT + "/operations-status", PROJECT + "/decision-webhook", SERVER + "/admin-summary"):
         updated, restored = between(url, updated, restored)
-    if group in (PROJECT + "/drift", PROJECT + "/operation-trends"):
+    if group in DAILY:
         updated = json.dumps(over_midnight(group, json.loads(updated), json.loads(restored))).encode()
     allowed = {*TO_DATE.get(group, "").split(), *AGAIN.get(group, "").split()}
     if group == PROJECT + "/decision-webhook":
@@ -776,9 +811,10 @@ def notices_told(group, answer, backup, now):
                 said, last, backup["waiting"] if len(said) < SHOWN else None)) or any(   # an unknown kind has no name
                 item["type"] not in (None, kinds.get((item["deliveryId"], item["attemptedAt"]), item["type"])) for item in answer["attempts"]):
             wrong.add(".attempts")
-        low, high = len(early.keys() & late.keys()), len(early.keys() | late.keys())
-        if now["address"]:   # a notice can have come and gone between: it was tried, or stands in the last attempts
-            high += len({row[0] for row in now["attempts"]} - early.keys() - late.keys())
+        low = len(early.keys() & late.keys())
+        if now["address"]:   # a notice can have come and gone between: what became of it stands behind the attempts told here
+            left = {row[0] for row in said if row[3] and 200 <= row[3] < 300 or row[4] == SUPERSEDED}
+            high = len({*early, *late, *(row[0] for row in last if row not in said)} - left)
         else:
             low = high = len(late)
         if not low <= answer["pendingCount"] <= high:
@@ -805,11 +841,11 @@ def notices_told(group, answer, backup, now):
         said, named = answer["alerts"], answer["alerts"].get("projectIdsByAlert", {})
         if not len(must) <= said.get("retryingAlerts", 0) <= high:
             wrong.add(".alerts.retryingAlerts")
-        if said.get("heldAlerts", held) != held:
+        if said.get("heldAlerts", 0) != held:
             wrong.add(".alerts.heldAlerts")
         project = (root / "base").read_text(encoding="utf-8").rpartition("/")[2]
         for name in ("retryingAlerts", "heldAlerts"):
-            if "projectIdsByAlert" in said and named.get(name, []) != [project] * bool(said.get(name)):
+            if ("projectIdsByAlert" in said or held) and named.get(name, []) != [project] * bool(said.get(name)):
                 wrong.add(f".alerts.projectIdsByAlert.{name}")
     return wrong
 
@@ -839,25 +875,35 @@ MEASURED = ("applied", "unrestricted", "disabled")
 
 def service():
     """What the unit of the running service holds as its write restriction, and what that service can write: the program's
-    folder and its data folder, by the table of its mounts. None without such a service."""
+    folder and its data folder, by the table of its mounts. None without such a service: a server that was started by hand.
+    One that is there and cannot be read is no such server (``unread``)."""
     try:
         shown = subprocess.run(["systemctl", "--user", "show", "modu-team.service", "-p", "MainPID", "-p", "Environment"],
                                capture_output=True, text=True, timeout=20, check=True).stdout
         held = re.search(r"MODU_SERVICE_WRITE_RESTRICTION=(\w+)", shown)
         mounts = (Path("/proc") / re.search(r"MainPID=([1-9]\d*)", shown)[1] / "mountinfo").read_text(encoding="utf-8")
-    except (OSError, subprocess.SubprocessError, TypeError):
-        return None
-    return dict(held=held and held[1], program=writable(mounts, Path.cwd()), data=writable(mounts, Path(os.environ["MV_DATA"])))
+    except (OSError, subprocess.SubprocessError, TypeError) as error:
+        # The journey registers the service (customer_life.sh exports its name), so there everything has to be readable.
+        absent = isinstance(error, (FileNotFoundError, subprocess.CalledProcessError, TypeError)) and not os.environ.get("MV_TEAM_UNIT")
+        return None if absent else dict(unread=type(error).__name__)
+    program, data = Path.cwd(), Path(os.environ["MV_DATA"])
+    inside = [place for place, open_ in mounted(mounts) if open_ and place != program and place.is_relative_to(program)
+              and not place.is_relative_to(data)]
+    return dict(held=held and held[1], program=writable(mounts, program) or bool(inside), data=writable(mounts, data))
+
+
+def mounted(mounts):
+    for line in mounts.splitlines():
+        fields = line.split(" ")
+        yield (Path(re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), fields[4])), "ro" not in fields[5].split(","))
 
 
 def writable(mounts, path):
     """Is ``path`` on a mount that can be written? The deepest mount holds it, of two at one place the later one."""
     deepest = None
-    for line in mounts.splitlines():
-        fields = line.split(" ")
-        place = Path(re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), fields[4]))
+    for place, open_ in mounted(mounts):
         if path.is_relative_to(place) and (deepest is None or len(place.parts) >= len(deepest[0].parts)):
-            deepest = place, "ro" not in fields[5].split(",")
+            deepest = place, open_
     return deepest[1]
 
 
@@ -866,6 +912,8 @@ def restriction_told(answer, running):
     wrong, said = set(), answer["writeRestriction"]
     if running is None:   # started by hand: nothing was measured
         return set() if said == "unknown" else {"no service says so"}
+    if "unread" in running:
+        return {f"the running service could not be read ({running['unread']})"}
     if said != (running["held"] if running["held"] in MEASURED else "unknown"):
         wrong.add("it is not what the service was registered with")
     if not running["data"]:
@@ -876,7 +924,9 @@ def restriction_told(answer, running):
 
 
 NOT_SHOWN = "automatic_pass_not_offered"
-LINE_MISSING = "no_training_pass_cutoff"   # what the published version said of a model without a pass line
+# What the published version said of a model without a pass line: it has none, or the one it has is for another good class
+# (classification_gate.policy: both put a 1 in its place). The product calls both ``noPassLine``.
+LINE_MISSING = ("no_training_pass_cutoff", "normal_label_changed")
 CLOSED = ("compare", "restore-1", "restore-2")
 HOME = "/api/v2/home"
 CAPABILITIES = "/api/v2/capabilities"
@@ -1007,10 +1057,11 @@ def taken_back(row):
 
 
 def counted(counts, held, place, says):
-    """``counts`` of an inspection by verdict: a verdict without a photo is not listed."""
+    """``counts`` of an inspection by verdict, all of them: a verdict without a photo is not listed, and none may join."""
+    now = dict(counts)
     if held:
-        says[(*place, "OK")] = counts["OK"] - held or ABSENT
-        says[(*place, "REVIEW")] = counts.get("REVIEW", 0) + held
+        now |= dict(OK=counts["OK"] - held, REVIEW=counts.get("REVIEW", 0) + held)
+    says[place] = {verdict: number for verdict, number in now.items() if number or not held}
 
 
 def interval95(k, n):
@@ -1131,7 +1182,8 @@ def queue_says(left, right, records):
     held = {f"{kind}/{run['id']}-{row['id']}": dict(kind=kind, photoId=str(row["id"]), photoName=row["name"], run=run["id"],
                                                     runDisplayName=run["displayName"], **why)
             for run, row in records.held()
-            for kind, why in [("blocked", dict(reason=UNDONE["code"])) if taken_back(row) else ("inspection", {})]}
+            for kind, why in [("blocked", dict(reason=UNDONE["code"])) if taken_back(row) else (
+                "inspection", dict(decision=None, earlierPass=True))]}
     if not held:
         return {}
     old = {item["id"] for item in left["items"]}
@@ -1151,9 +1203,10 @@ def workload_says(left, right, policy, calibration):
     if photos:
         passed, missed = photos["passed"], left["stored"]["missed"]
         review, drawn = photos["review"] + passed, at(right, ("evaluation", "rejectSample"))
-        if not (isinstance(drawn, (int, float)) and drawn == int(drawn) and 0 <= drawn <= photos["rejected"]):
-            return None   # drawn photo by photo: a whole number of the rejects
-        low, high = interval95(review + int(drawn), photos["photos"])
+        ends = person_ends(review, drawn, photos["rejected"], photos.get("photos"), left.get("auditPercent"))
+        if ends is None:
+            return None
+        low, high = ends
         said = dict(passed=0, review=review, reviewGood=photos["reviewGood"] + passed - missed,
                     reviewDefects=photos["reviewDefects"] + missed, rejectSample=drawn, toPerson=review + drawn,
                     personShare=(review + drawn) / photos["photos"], personShareLow=low, personShareHigh=high)
@@ -1176,7 +1229,8 @@ def catalogue_says(left, right):
     for i, model in enumerate(left["models"]):
         if model["defaults"].get("inputSize") == 256:
             says["models", i, "defaults", "inputSize"] = 224
-        if model["pretrainedChoices"] == [False] and at(right, ("models", i, "pretrainedChoices")) != [False]:
+        there = model["engineAvailable"] and at(right, ("models", i, "pretrainedAvailable")) is True   # training_options.available
+        if there and model["pretrainedChoices"] == [False] and at(right, ("models", i, "pretrainedChoices")) != [False]:
             says |= {("models", i, "pretrainedChoices"): [False, True], ("models", i, "defaults", "pretrained"): True}
     return says
 
@@ -1189,17 +1243,45 @@ def policy_says(old, evaluation):
     if not evaluation or evaluation.counts(old["effectiveThreshold"], held=held) != a:
         return None   # nothing can be told from other photos than these
     says = {("additionalZeroMissDefectsNeeded",): None, ("notShown",): NOT_SHOWN, ("heldCounts",): a}
-    if old["reason"] == LINE_MISSING:
+    if old["reason"] in LINE_MISSING:
         says |= {("noPassLine",): True, ("ordinaryThreshold",): evaluation.ordinary, ("independentMisses",): None,
                  ("missRateUpper95",): None, ("counts",): evaluation.counts(evaluation.ordinary, called=True)}
     else:   # what the model says of the photos before any of them is held
-        says["counts",] = evaluation.counts(old["effectiveThreshold"])
+        says |= {("noPassLine",): ABSENT, ("counts",): evaluation.counts(old["effectiveThreshold"])}
     says |= pass_rule_says(old)
     if old.get("reviewAllNormal") is False:   # people had proved the model in the field: no proof opens a pass here
         says |= {("reviewAllNormal",): True, ("verified",): False}
         says |= {("fieldConfig", key): ABSENT for key in ("managerException", "override")
                  if (old.get("fieldConfig") or {}).get(key, 0) is None}
     return says
+
+
+def held_out_says(right, results, evaluation, without):
+    """The new figures of the test photos in the preview, counted again from the published results: the matrix has the defects,
+    and each defect that was called good is one of the mistakes, with how sure the model was (evaluation_charts._point)."""
+    def nothing(*place):
+        return {place: ABSENT if at(right, place) is ABSENT else None}
+
+    points = [("preview", "sweep", i) for i in range(len(evaluation.points))]
+    says = {}
+    for point in points:
+        says |= nothing(*point, "test")   # what the photos would do with an open pass is not said
+    if results.get("split") != "test":
+        for point in points:
+            says |= nothing(*point, "testDefects") | nothing(*point, "testPassCandidateDefects")
+        return says | nothing("preview", "testUnavailable")
+    matrix, normal = results.get("confusion") or {}, evaluation.normal
+    called = [m["confidence"] for m in results.get("mistakes") or [] if m["truth"] not in normal and m["prediction"] in normal]
+    rows = [(row, truth) for truth, row in zip(matrix.get("labels") or (), matrix.get("cells") or ()) if truth not in normal]
+    if (not matrix or results.get("usedForSelection") or None in called
+            or len(called) != sum(n for row, _ in rows for n, name in zip(row, matrix["labels"]) if name in normal)):
+        for point in points:   # a test that cannot be counted again: why, and no figure (classification_assessment.replay)
+            says |= nothing(*point, "testDefects") | nothing(*point, "testPassCandidateDefects")
+        return says | {("preview", "testUnavailable", "reason"): re.compile("[a-z_]+")}
+    for point, threshold in zip(points, evaluation.points):
+        says |= {(*point, "testDefects"): sum(sum(row) for row, _ in rows),
+                 (*point, "testPassCandidateDefects"): sum(without or sure >= threshold for sure in called)}
+    return says | nothing("preview", "testUnavailable")
 
 
 def release_says(group, url, left, right):
@@ -1242,7 +1324,14 @@ def release_says(group, url, left, right):
     if group == PROJECT + "/training/catalogue":
         return catalogue_says(left, right)
     if group == MODEL + "/designation-preview":
-        return pass_rule_says(left)
+        says, policy = pass_rule_says(left), (published(f"/projects/{project}/models/{model}/results") or {}).get("validationPolicy")
+        before = at(left, ("candidateTraining", "validationMissed"))
+        own = policy and policy_says(policy, evaluated(project, model))
+        if own and before is None:   # the published version did not count them here: the validation photos of the evaluation
+            says["candidateTraining", "validationMissed"] = own["counts",]["missed"]
+        elif before not in (ABSENT, None):
+            says["candidateTraining", "validationMissed"] = before
+        return says
     if group == MODEL + "/calibration":
         says = {("after", "held", key): None for key in ("personShareLow", "personShareHigh") if left.get("after")}
         # A range for a rule that was fitted to these same photos would promise too much (calibration.py:788).
@@ -1279,7 +1368,7 @@ def release_says(group, url, left, right):
         if left.get("stored"):
             says |= {("stored", "minimum"): None, ("stored", "needed"): None}
         if left.get("field"):
-            says |= {("field",): None} if (policy or {}).get("reason") == LINE_MISSING else {("field", "needed"): None}
+            says |= {("field",): None} if (policy or {}).get("reason") in LINE_MISSING else {("field", "needed"): None}
         if left["held"] is False:
             load = workload_says(left, right, policy, published(f"/projects/{project}/models/{model}/calibration"))
             return load and says | load
@@ -1289,16 +1378,23 @@ def release_says(group, url, left, right):
             return {}
         if not evaluation:
             return None
-        policy = (published(f"/projects/{project}/models/{model}/results") or {}).get("validationPolicy") or {}
-        without = policy.get("reason") == LINE_MISSING
-        says = {("preview", "notShown"): NOT_SHOWN,
+        results = published(f"/projects/{project}/models/{model}/results") or {}
+        reason = (results.get("validationPolicy") or {}).get("reason")
+        without = reason in LINE_MISSING
+        says = {("preview", "notShown"): NOT_SHOWN, ("preview", "noPassLine"): without,
+                **({("preview", "fixedReason"): reason} if reason == "normal_label_changed" else {}),
                 **({("preview", "automaticPassHeld"): True} if left["preview"].get("automaticPassHeld") is False else {}),
                 ("preview", "currentThreshold"): evaluation.ordinary if without else left["preview"]["currentThreshold"]}
+        if says["preview", "currentThreshold"] not in evaluation.points:
+            says["preview", "sweep"] = "a point at the threshold in use"   # evaluation_charts always counts there
+            return says
         for i, threshold in enumerate(evaluation.points):
-            at = ("preview", "sweep", i)
-            says[(*at, "opened")] = None
-            says[(*at, "passCandidateDefects")] = evaluation.missed(0 if without and threshold == evaluation.ordinary else threshold)
-        return says
+            point = ("preview", "sweep", i)
+            says[(*point, "opened")] = None
+            says[(*point, "passCandidateDefects")] = evaluation.missed(0 if without else threshold)
+        if without and evaluation.missed(0):
+            says["preview", "zeroMissThreshold"] = None   # no threshold finds a defect that the model called good
+        return says | held_out_says(right, results, evaluation, without)
     if not policy:
         return {}
     own = policy_says(policy, evaluation)
@@ -1311,7 +1407,7 @@ def release_says(group, url, left, right):
             says |= {("operatingEvidence", "status"): "held", ("operatingEvidence", "verified"): False,
                      ("operatingEvidence", "reason"): re.compile("[a-z_]+")}
         says |= {("operatingEvidence", "additionalZeroMissDefectsNeeded"): None, ("operatingEvidence", "notShown"): NOT_SHOWN}
-        if policy["reason"] == LINE_MISSING:
+        if policy["reason"] in LINE_MISSING:
             says |= {("operatingEvidence", key): None for key in ("independentMisses", "validationMisses", "caught")}
     return says
 
@@ -1343,7 +1439,7 @@ def closed_release(group, url, left, right):
 def unequal(value, found):
     if isinstance(value, re.Pattern):
         return () if isinstance(found, str) and value.fullmatch(found) else ("",)
-    if isinstance(value, float) and isinstance(found, (int, float)):
+    if isinstance(value, float) and type(found) in (int, float):
         return () if math.isclose(value, found, rel_tol=1e-9, abs_tol=1e-12) else ("",)
     return ("" if rest == "content" else rest for rest in changes(value, found))
 
@@ -1385,7 +1481,9 @@ def explained(group, before, after):
     if group != MODEL + "/explanations/photos/*" or step not in CLOSED:
         return False
     old, new = json.loads(before), json.loads(after)
-    return old.get("code") == "explanation_unavailable" and bool(new["mapUrl"] if new.get("available") else new.get("reasonCode"))
+    told, form = (new.get("mapUrl"), "/api/v2/.+") if new.get("available") is True else (new.get("reasonCode"), "[a-z_]+")
+    return (old.get("code") == "explanation_unavailable" and isinstance(new.get("available"), bool)
+            and isinstance(told, str) and re.fullmatch(form, told) is not None)
 
 
 def same_labels(before, after):
@@ -1431,6 +1529,9 @@ def snapshot(name, save):
         dest = target / str(i)
         dest.write_bytes(content)
         (target / f"{i}.status").write_text(str(status), encoding="utf-8")
+        if status == 200 and re.sub(r"/projects/[^/]+", "/projects/*", url) in DAILY and (
+                (report := json.loads(content)).get("days") and not of_today(report)):
+            fail(f"{url} does not end today")
         if save:
             continue
         if not (folder / str(i)).exists():
@@ -1459,15 +1560,21 @@ def snapshot(name, save):
             receiver = json.loads(content)
             if receiver["enabled"] is not False or receiver["url"] is not None or receiver["configuredBy"] is not None:
                 fail(f"{group} still names a receiver")
+        if (status == 200 and group == SERVER + "/admin-summary" and "writeRestriction" not in json.loads(content)
+                and running and step in (*CLOSED, "reinstall")):
+            fail(f"{group} says nothing of the write restriction")
         if status == 200 and group == SERVER + "/admin-summary" and "writeRestriction" in (answer := json.loads(content)):
             result(f"write restriction {answer['writeRestriction']}, the service {running}")
+            if running and step in ("restore-1", "restore-2", "reinstall") and answer["writeRestriction"] not in MEASURED:
+                # Only a unit that the published version registered may not know. This one was registered by this release.
+                fail(f"{group} .writeRestriction the registration of this release measured nothing")
             if wrong := restriction_told(answer, running):
                 fail(f"{group} .writeRestriction {', '.join(sorted(wrong))}")
         if status == 200 and url.endswith((".csv", "format=csv")) and (names := twice(content)):
             fail(f"{group} names a column twice {','.join(sorted(names))}")
             continue
-        if status == 200 and step in CLOSED and rule in GATES and (places := set(opens(json.loads(content)))):
-            fail(f"{group} opens what this release keeps shut {','.join(sorted(places))}")
+        if status == 200 and step in CLOSED and rule in GATES and (opened := set(opens(json.loads(content)))):
+            fail(f"{group} opens what this release keeps shut {','.join(sorted(opened))}")
         ruled = status == old == 200 and step in CLOSED and rule in RULED
         if old != status and (old, status) == (422, 200) and explained(group, before, content):
             changed_status += 1

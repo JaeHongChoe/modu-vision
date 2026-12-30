@@ -1,12 +1,15 @@
 """day_run.py with a look into the server every few minutes: who holds its memory, its files and its connections.
 
-    held_memory.py [--every 300] [--plain] --out DIR --hours .5 --line     (the other arguments are those of day_run.py)
+    python backend/tests/bench_held_memory_2026_12_30.py [--every 300] [--plain] --out DIR --hours .5 --line
+
+(the other arguments are those of ``scripts/acceptance/day_run.py``)
 
 ``DIR/holders.jsonl`` has one line for each look: the largest holders by where they were allocated, what Python, malloc and
 the process say of the memory (Python's part counts from the first look, a minute after the start), the open files by kind, the database connections that are held by who opened them, the threads, and
 the caches and collections of the product with the most entries. Tracing makes the server slower and larger
-(``tracing``): compare two runs of this file, never one with a run without it. The line of this release is opened in the
-traced server only.
+(``tracing``): compare two runs of this file, never one with a run without it. The line is opened in the
+measured server only: the shipped release refuses every request of a line, and one every two seconds belongs to the load.
+That is why this file lies with the tests and not with the acceptance scripts, which open no lock.
 
 ``--plain`` compares speed: nothing is traced, a look only asks malloc and the process, ``DIR/requests.jsonl`` has the
 time of every request, and the run ends with its last minute, without the comparison, the backup and the restore."""
@@ -38,7 +41,7 @@ def place(frame):
 
 def connect(*args, _connect=sqlite3.connect, **kwargs):
     db = _connect(*args, **kwargs)
-    own = [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in traceback.extract_stack(limit=14)[:-1] if "/backend/" in f.filename]
+    own = [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in traceback.extract_stack(limit=14)[:-1] if "/backend/" in f.filename and f.filename != __file__]
     opened[id(db)] = " < ".join(reversed(own[-3:])) or "outside the product"
     return db
 
@@ -120,7 +123,7 @@ def look(out, start):
 def serve(out, every, traced, arguments):
     if traced:
         sqlite3.connect = connect
-    sys.path.insert(0, str(ROOT))
+    sys.path[0] = str(ROOT)   # not this folder
     from backend import release_gate, team_server
     release_gate.LINE = True
 
@@ -157,7 +160,7 @@ def main():
     if not traced:
         sys.argv.remove("--plain")
     out = Path(sys.argv[sys.argv.index("--out") + 1]).resolve() / "holders.jsonl"
-    sys.path.insert(0, str(Path(__file__).parent))
+    sys.path[0] = str(ROOT / "scripts/acceptance")
     import day_run
     start = subprocess.Popen
 

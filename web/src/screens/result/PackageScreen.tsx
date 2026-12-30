@@ -246,8 +246,7 @@ export function Ready({
               body={
                 (c.region.masked && (normalChanged || (hidden && automaticPass))
                   ? M.regionMask + ' '
-                  : '') +
-                region.status.hold[c.region.approvalBlockedBy]
+                  : '') + region.status.hold[c.region.approvalBlockedBy]
               }
             />
           )}

@@ -31,6 +31,8 @@ import {
 import { common } from '../../messages';
 import { reading as M } from '../../messages.reading';
 import { usePageTitle } from '../../usePageTitle';
+import { DraftExitGuard } from './DraftExitGuard';
+import { DraftSaveLine } from './DraftSaveLine';
 import { ReaderTools } from './ReaderTools';
 import { ruleSummary } from './RuleEditor';
 import { useDraft } from './useDraft';
@@ -168,15 +170,28 @@ export function ReadingTrain({ project }: { project: Project }) {
       return { ...d, ...aligned };
     });
 
+  // 저장하지 못한 변경과 골라야 할 초안은 이 화면에서도 알린다
+  const { sync } = draftSync;
+  const lost = sync.kept === false;
+  const draftProblem = sync.state === 'choose' || lost;
+  const exitGuard = <DraftExitGuard lost={lost} />;
+
   if (photos.isError)
-    return <ErrorBlock message={M.data.loadFailed} onRetry={() => void photos.refetch()} />;
-  if (photos.isPending || draftSync.sync.state === 'loading')
+    return (
+      <>
+        {exitGuard}
+        <ErrorBlock message={M.data.loadFailed} onRetry={() => void photos.refetch()} />
+      </>
+    );
+  if (photos.isPending || (sync.state === 'loading' && !lost))
     return <LoadingBlock text={common.loading} />;
   if (regions.length === 0 || !reference)
     return (
       <section className="screen">
+        {exitGuard}
         <PageHeading>{T.title}</PageHeading>
         <p className="lead">{T.noDraft}</p>
+        {draftProblem && <DraftSaveLine draft={stored} {...draftSync} />}
         <div>
           <Button variant="primary" onClick={() => navigate(`/p/${project.id}/data`)}>
             {T.toData}
@@ -188,10 +203,12 @@ export function ReadingTrain({ project }: { project: Project }) {
 
   return (
     <section className="screen s3 reading-train">
+      {exitGuard}
       <div>
         <p className="eyebrow">{project.name}</p>
         <PageHeading>{T.title}</PageHeading>
         <p className="lead">{T.lead}</p>
+        {draftProblem && <DraftSaveLine draft={stored} {...draftSync} />}
       </div>
 
       <Card pad className="stack">

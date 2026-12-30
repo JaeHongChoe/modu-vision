@@ -4,6 +4,7 @@ import {
   afterUndo,
   awaitingList,
   decidedHere,
+  endsOn,
   nextStep,
   noneDecided,
   previousStep,
@@ -289,5 +290,15 @@ describe('목록 위치', () => {
     // 의견이 갈려 아직 재검이다
     const open = new Map([[1, row(1, { needsReview: true, decisionRevision: 1 })]]);
     expect(awaitingList(row(1), pressed, open)).toBe(false);
+  });
+});
+
+describe('마친 안내의 자리', () => {
+  it('앞서 확정한 사진을 되짚어 열면 그 사진의 단추가 남고, 방금 확정한 사진이면 안내가 그 자리에 온다 (R700)', () => {
+    const decided = [1, 2, 3, 4, 5, 6];
+    expect(endsOn({ open: 6, from: null }, decided)).toBe(true);
+    for (const open of [5, 3, 1]) expect(endsOn({ open, from: 6 }, decided)).toBe(false);
+    // 건너뛴 4번으로 되돌아가 확정하면서 마친 때
+    expect(endsOn({ open: 4, from: 6 }, [1, 2, 3, 5, 6, 4])).toBe(true);
   });
 });

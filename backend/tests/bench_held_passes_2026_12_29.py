@@ -22,6 +22,7 @@ from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
 from backend.tests.test_drift_hold_paths import hold
+from backend.tests.test_held_numbers_2026_12_30 import photos
 from backend.tests.test_one_verdict_at_every_exit import Case, rejected_elsewhere, unlinked_reject
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
@@ -59,12 +60,15 @@ def test_measure(reviewers, monkeypatch, opened_release):  # noqa: F811
     folder = store.v2_dir(case.project)
     with decision_records.connection(folder) as db:
         at, body = db.execute("select at,body from mes.decisions where id=?", (case.id,)).fetchone()
-        kept, started = json.loads(body), clock()
+        kept, started, template = json.loads(body), clock(), None
         for number in range(TOTAL // PER_RUN):
             run = f"{number + 1:032x}"
             when = (datetime.fromisoformat(at).astimezone(timezone.utc) - timedelta(days=number % DAYS)).isoformat()
             mine = dict(kept, runId=run, time=when, intake=dict(kept["intake"], input=f"folder:{number % INPUTS}"))
-            shutil.copytree(case.root, case.root.parent / run)
+            shutil.copytree(template or case.root, case.root.parent / run)
+            if template is None:   # the first copy gets the photos of all the others
+                template = case.root.parent / run
+                photos(template, 2, PER_RUN + 1)
             # The record store follows the copy as it follows the original, or the project is compared before it answers.
             assert db.execute("insert into mes.carry_runs(run,mark) select ?,mark from mes.carry_runs where run=?",
                               (run, case.root.name)).rowcount == 1
@@ -72,8 +76,6 @@ def test_measure(reviewers, monkeypatch, opened_release):  # noqa: F811
             job = jobs.submit(dict(workspace_id="local", project_id=case.project["id"], actor_id="test", mode="local"),
                               case.project["project_dir"], "inspection", {}, job_id=run)
             jobs.transition(run, job.revision, "complete")
-            for pid in range(2, PER_RUN + 1):
-                (case.root.parent / run / str(pid)).touch()
             db.executemany("insert into mes.decisions(id,at,body) values(?,?,?)", (
                 (f"{run}-{pid}", when, json.dumps(dict(mine, decisionId=f"{run}-{pid}", pixels=f"{number * PER_RUN + pid:064x}"[::-1]),
                                                 ensure_ascii=False)) for pid in range(1, PER_RUN + 1)))
@@ -106,12 +108,15 @@ def test_measure(reviewers, monkeypatch, opened_release):  # noqa: F811
              ("overview, the day", case.base + "/decision-summary", span), ("status", case.base + "/operations-status", {}),
              ("오늘", case.base + "/review", dict(summary="true", includeOtherProjects="true")),
              ("work list", case.base + "/review", dict(limit=20)), ("work list, after 1000", case.base + "/review", dict(limit=20, offset=1000)),
+             *((f"work list, after {n}", case.base + "/review", dict(limit=20, offset=n)) for n in (10_000, 100_000)),
              ("search 재검", case.base + "/decision-search", dict(verdict="재검")),
              ("search 합격", case.base + "/decision-search", dict(verdict="합격")),
              ("trends, 30 days", case.base + "/operation-trends", dict(days=30)), ("change watch, 30 days", case.base + "/drift", dict(days=30)))
 
     def times(state):
         for name, path, params in PAGES:
+            if os.environ.get("MV_BENCH_ONLY") and not any(word in name for word in os.environ["MV_BENCH_ONLY"].split(",")):
+                continue
             def ask():
                 answer = case.api.get(path, params=params, headers={"accept-encoding": "identity"})  # noqa: B023
                 assert answer.status_code == 200, answer.text

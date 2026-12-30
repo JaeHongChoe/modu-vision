@@ -10,12 +10,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
 from backend import team_restore
 from backend.api.v2 import carried, decision_records as ledger, drift, drift_gate, drift_watch as watch, live_copies
 from backend.api.v2 import inspection, notice_follow, pass_stops, store, unstarted
 from backend.tests import drift_seed
-from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REVIEW, a_round_of_the_loop, floor  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_paths import until
@@ -36,9 +36,24 @@ TICK = watch.tick   # the shipped one: ``model_copy`` puts it out of work
 
 # ---------------------------------------------------------------- the start, and every round after it
 
+@pytest.fixture
+def server(tmp_path):
+    """Startup checks every project in the folder, including any damaged ledgers left by earlier cases."""
+    from backend.main import create_app
+
+    app = create_app(project_dir=str(tmp_path / "projects"))
+    app.state.device_preference = "cpu"
+    app.state.v2_training_profile = "smoke"
+    api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
+    try:
+        yield app, api  # The startup cases enter the lifespan themselves, after preparing their projects.
+    finally:
+        api.close()
+
+
 @pytest.mark.usefixtures("real_watch")
 @pytest.mark.parametrize("raises", ("its records", "its settings", "its project file"))
-def test_a_project_that_raises_at_the_start_closes_only_its_own_inputs(server, monkeypatch, caplog, raises):  # noqa: F811
+def test_a_project_that_raises_at_the_start_closes_only_its_own_inputs(server, monkeypatch, caplog, raises):
     """The service is started for real with two projects whose inputs were open."""
     app, api = server
     (odd, odd_directory), (other, other_directory) = watched(app, api, 31), watched(app, api, 32)
@@ -87,7 +102,7 @@ def test_a_project_that_raises_at_the_start_closes_only_its_own_inputs(server, m
 
 
 @pytest.mark.usefixtures("real_watch")
-def test_a_project_nobody_decided_in_gets_no_store_of_the_watch(server):  # noqa: F811
+def test_a_project_nobody_decided_in_gets_no_store_of_the_watch(server):
     from backend.tests.test_api_v2 import create
     from backend.tests.test_operating_model import _project
 
@@ -99,7 +114,7 @@ def test_a_project_nobody_decided_in_gets_no_store_of_the_watch(server):  # noqa
 
 
 @pytest.mark.usefixtures("real_watch")
-def test_every_page_asks_the_watch_with_settings_that_know_their_project(server, monkeypatch):  # noqa: F811
+def test_every_page_asks_the_watch_with_settings_that_know_their_project(server, monkeypatch):
     """A plain copy of the settings finds no store of the watch, and a page would say that a watched input is closed."""
     app, api = server
     project, directory = watched(app, api, 37)
@@ -147,7 +162,7 @@ ODD = (BROKEN, "[]", _odd(time=7), _odd(fieldAssignment="x"), _odd(inputStats=[1
 
 
 @pytest.mark.usefixtures("real_watch")
-def test_records_that_cannot_be_read_are_named_and_the_others_are_looked_at(server, caplog):  # noqa: F811
+def test_records_that_cannot_be_read_are_named_and_the_others_are_looked_at(server, caplog):
     project, directory = watched(*server, 33)
     ids = _damage(directory, *ODD)
     for _ in range(2):
@@ -178,7 +193,7 @@ def _day(project, directory):
 
 
 @pytest.mark.usefixtures("real_watch")
-def test_many_records_that_cannot_be_read_confirm_no_input(server):  # noqa: F811
+def test_many_records_that_cannot_be_read_confirm_no_input(server):
     project, directory = watched(*server, 34)
     _damage(directory, *([BROKEN] * 12))
     _, _, results = watch.evaluate_inputs(project, store.read_state(project))
@@ -186,7 +201,7 @@ def test_many_records_that_cannot_be_read_confirm_no_input(server):  # noqa: F81
 
 
 @pytest.mark.usefixtures("real_watch")
-def test_a_ledger_of_an_earlier_version_with_a_damaged_record_is_numbered(server):  # noqa: F811
+def test_a_ledger_of_an_earlier_version_with_a_damaged_record_is_numbered(server):
     _, directory = watched(*server, 35)
     ids = _damage(directory, BROKEN)
     with ledger.connection(directory) as db:
@@ -197,7 +212,7 @@ def test_a_ledger_of_an_earlier_version_with_a_damaged_record_is_numbered(server
 
 
 @pytest.mark.usefixtures("real_watch")
-def test_an_earlier_pass_that_cannot_be_read_is_counted_and_not_sent(server):  # noqa: F811
+def test_an_earlier_pass_that_cannot_be_read_is_counted_and_not_sent(server):
     app, api = server
     project, directory = watched(app, api, 36)
     with ledger.connection(directory) as db:

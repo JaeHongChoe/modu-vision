@@ -4,6 +4,7 @@ import { formatStampSeconds } from '../../domain/format';
 import { uncertainPeriodStart, watchChange, watchRange } from '../../domain/inspection';
 import { modelNumber, numberedModelTitle } from '../../domain/modelNames';
 import { watchHistory as M } from '../../messages.inspect';
+import { RunWatchProgress } from '../operation/WatchDelay';
 
 /** 마지막 구간에 접수한 사진이 있는지. 사진 번호가 건너뛴 검사에서만 그 구간의 첫 사진을 읽는다. */
 function useLastPeriodPhotos(projectId: string, run: InspectionRun): boolean | undefined {
@@ -62,6 +63,7 @@ export function WatchHistory({ projectId, run }: { projectId: string; run: Inspe
           </ul>
         </details>
       )}
+      <RunWatchProgress run={run} />
     </>
   );
 }

@@ -3,6 +3,7 @@
 ``closed_release_answers.json`` holds parts of real answers: the published version after a training on synthetic photos, and
 the present version after the update of that installation (docs/rebuild/customer-life-2026-12-30.md)."""
 from copy import deepcopy
+from datetime import datetime
 import json
 from pathlib import Path
 import random
@@ -49,6 +50,11 @@ def comparison(published, tmp_path, monkeypatch, capsys):
     for i, path in enumerate(paths):
         (before / str(i)).write_bytes(sent(published[path]))
         (before / f"{i}.status").write_text("200", encoding="utf-8")
+    # The day reports end on the day they are asked: these answers were given on their last day.
+    days = [answer["days"][-1]["day"] for path, answer in published.items() if path.endswith(("/drift", "/operation-trends"))]
+    if days:
+        noon = datetime.fromisoformat(max(days) + "T12:00:00+00:00")
+        monkeypatch.setattr(customer_api, "clock", lambda: noon)
 
     def read(step, answers, line=False):
         def get(path):

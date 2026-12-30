@@ -14,7 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from . import (
-    anomaly, decision_records, field_evidence, inspection, inspection_region, missed_evidence, pass_stops,
+    anomaly, decision_records, field_evidence, inspection, inspection_region, label_names, missed_evidence, pass_stops,
     report_cover, report_first_page, report_sorting, review_claims, review_counts, routes, store, stored_results,
     stored_values, verdict,
 )
@@ -336,7 +336,9 @@ def model_rows(request, project, model_id, *, recorded_result=None):
         policy["patch"] = True
     elif project["task"] == "classification" and policy.get("normalLabel"):
         original = store.normal_names(state)
-        if original != [] and store.named(original or [], policy["normalLabel"]) is None:
+        others = label_names.apart(state)
+        if original != [] and label_names.meaning(policy["normalLabel"], others) not in {
+                label_names.meaning(name, others) for name in original or ()}:
             policy["savedNormalLabel"] = store.normal_label(state)
     if (segmentation and result.get("threshold") is not None and policy.get("reviewThreshold") is not None
             and result["threshold"] != policy["reviewThreshold"]):
@@ -482,7 +484,11 @@ def make_model(request, project, model_id, generated, job_id=None):
             numbers.append(("놓친 불량", scores.get("missed")))
         if judged:
             numbers.append(("과검출", scores.get("falseRejects")))
-        numbers.append(("재검" if judged else "재검 예상", scores.get("review")))
+        review = scores.get("review")
+        measured = next((item.get("metrics") for item in entry.get("evaluations") or () if item.get("id") == fresh.get("id")), None)
+        if measured and policy.get("automaticPassSuspended") is not False:
+            review = review_counts.held_review(measured)
+        numbers.append(("재검" if judged else "재검 예상", review))
         info.rows.extend([["현재 기준으로 다시 평가", date]] +
                          [[name, value if value is not None else "미측정"] for name, value in numbers])
         tables = Tables([info])

@@ -114,7 +114,11 @@ export function ModelNote({
   if (models.isLoading) {
     // 운영 모델보다 나중에 학습한 모델이 있으면 목록이 오기 전에 그 줄과 단추의 자리를 둔다: 아래가 밀리지 않는다.
     const later =
-      readiness && canOperate && activeId && project.latestModelId && project.latestModelId !== activeId;
+      readiness &&
+      canOperate &&
+      activeId &&
+      project.latestModelId &&
+      project.latestModelId !== activeId;
     return later ? (
       <div className="model-note stack use-actions result-region-kept" aria-hidden="true">
         <div className="designation-candidate">

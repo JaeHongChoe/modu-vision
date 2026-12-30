@@ -42,7 +42,7 @@ def _assessment(project, state, model_id, entry, *, recorded_roles=None):
     if recorded_roles is not None:
         state = dict(state, normal_label=recorded_roles.get("normal_label"))
     normal = verdict.project_normal_classes(CLASSES, state)
-    held_out = classification_assessment.test_rows(entry, CLASSES)
+    held_out = classification_assessment.replay(entry, CLASSES)[0]
     policy = dict(effectiveThreshold=.9, effectiveDefectThreshold=.6, reviewAllNormal=False,
                   counts=verdict.validation_counts(VALIDATION, normal, .9, .6))
     policy["testCounts"] = verdict.validation_counts(held_out, normal, .9, .6) if held_out else None
@@ -62,7 +62,7 @@ def project(tmp_path):
 def test_preconditions_the_stored_evaluation_records_one_missed_defect(project, monkeypatch):
     entry = _entry()
     # The held-out rows cannot be replayed (real filter).
-    assert classification_assessment.test_rows(entry, CLASSES) is None
+    assert classification_assessment.replay(entry, CLASSES)[0] is None
     # The stored confusion matrix alone reports the miss, as before the range.
     facts = designation.test_facts(project, STATE, entry["evaluation"])
     assert facts["missed"] == 1 and designation.has_misses(facts)

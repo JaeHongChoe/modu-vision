@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import sys
 import time
 import uuid
 import zipfile
@@ -12,6 +13,9 @@ from pathlib import Path
 
 import requests
 from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from backend import release_gate
 
 
 def check(condition, message):
@@ -195,8 +199,15 @@ class JourneyV2(Journey):
         check(result["total"] == len(val) and all(m["photo"]["id"] in val for m in result["mistakes"]), result)
         name, data = folder_drop(probe=True)[0]
         judged = self.call("POST", f"{base}/models/{done['modelId']}/predict", files={"file": (Path(name).name, data, "image/png")})
-        print("prediction", judged["prediction"], "confidence", judged["confidence"], "verdict", judged["verdict"])
+        print("line", release_gate.line(), "automatic pass", release_gate.automatic_pass())
+        print("prediction", judged["prediction"], "confidence", judged["confidence"], "verdict", judged["verdict"],
+              "reason", judged.get("reason"))
         expected = "REVIEW" if judged["confidence"] < 0.6 else ("OK" if judged["prediction"] == "OK" else "NG")
+        # A single prediction is independent of the line switch. Even an open release needs
+        # enough independent test defects, which this small training set cannot supply.
+        if expected == "OK" and (not release_gate.automatic_pass() or judged.get("reason") == "pass_candidate_held"):
+            expected = "REVIEW"
+            check(judged.get("reason") == "pass_candidate_held", judged)
         check(judged["verdict"] == expected, judged)
         # A pass is never made easier by a change of the project; a stricter value is stored.
         self.call("PATCH", base, json=dict(reviewThreshold=0), expect=422)

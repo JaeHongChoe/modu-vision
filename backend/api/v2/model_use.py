@@ -293,7 +293,9 @@ def retested(project, state, model_id, latest):
         flagged = rejected = review_good = None
     return answer(dict(total=scores.get("total"), good=scores.get("goods"), defects=scores.get("defects"),
                        missed=scores.get("missed"), rejected=rejected, reviewGood=review_good,
-                       review=scores.get("review") if scores.get("modelReview") is None else scores["modelReview"]),
+                       # What the model itself was not sure of, without the passes that this release holds.
+                       review=next((scores[key] for key in ("modelReview", "recordedReview") if scores.get(key) is not None),
+                                   scores.get("review"))),
                   no_line=no_line, split="test",
                   helps=_helps(project, validation) if project["task"] == "classification" else None)
 

@@ -44,7 +44,7 @@ from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
 from . import region_geometry as geometry
 from .access import ROUTES
-from . import store
+from . import label_names, store
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -335,16 +335,22 @@ class EvaluationAnswers(NamedTuple):
     source: str | None
     ids: frozenset[str]
     defective: frozenset[str]
-    good: frozenset[str]
+    good: frozenset[str]     # as ``store.normal_names`` and the labels spell them
     normal_revision: int | None = None
+    others: frozenset[str] = frozenset()   # ``label_names.apart``
+
+    def called_good(self, name):
+        """Whether a model that gave this name to a photo called it good."""
+        return label_names.meaning(name, self.others) in {label_names.meaning(own, self.others) for own in self.good}
 
 
 def evaluation_answers(task, state, source=None):
     from . import verdict
 
     photos = state["photos"]
-    good = set()
+    good, others = set(), frozenset()
     if task == "classification":
+        others = label_names.apart(state)
         names = store.normal_names(state)
         good = verdict.project_normal_classes(store.all_labels(state), state)
         if good:
@@ -360,7 +366,7 @@ def evaluation_answers(task, state, source=None):
     # A recorded miss counts as a defect even if its label has the good role today.
     defective |= {pid for pid, photo in photos.items() if photo.get("recordedMiss")}
     return EvaluationAnswers(task, source, frozenset(photos), frozenset(defective),
-                             frozenset(store.label_key(name) for name in good))
+                             frozenset(good), others=others)
 
 
 @lru_cache(maxsize=256)
@@ -452,7 +458,7 @@ def _scored(project, item, metrics, answers=None):
                 label = row.get("prediction")
                 if not isinstance(label, str) or not label or not 0 <= score <= 1:
                     return False
-                predicted_good |= store.label_key(label) in answers.good
+                predicted_good |= answers.called_good(label)
             missed = row["photoId"] in answers.defective and predicted_good
             if row.get("missed") is not missed:
                 return False
@@ -463,7 +469,10 @@ def _scored(project, item, metrics, answers=None):
 
 def history_record(project, item):
     """Hide unsupported zeros and counts measured under another good label. Leave the audit row intact."""
+    from .review_counts import held_scores
     scores = item.get("metrics") or {}
+    if (told := held_scores(scores)) is not scores:
+        item, scores = dict(item, metrics=told), told
     if project["task"] not in SUPPORTED or (project["task"] != "classification" and scores.get("missed") != 0):
         return item
     fact = _manifest_region(str(Path(project["project_dir"]).resolve()), item.get("manifestDigest"))
@@ -473,6 +482,24 @@ def history_record(project, item):
     if changed or (scores.get("missed") == 0 and (not fact or (answers and not answers.defective))):
         return dict(item, rankingAllowed=False, metrics=dict(scores, missed=None))
     return item
+
+
+def answered_calls(project, item):
+    """The calls of a stored evaluation made again, each with ``defective``. An earlier version did not write it: it is then
+    read from the photos frozen with that evaluation, and stays unknown where these do not give the stored sums."""
+    scores = item.get("metrics") or {}
+    calls = scores.get("photos") or []
+    if not calls or all("defective" in call for call in calls):
+        return calls
+    digest = item.get("manifestDigest")
+    fact = digest and _manifest_region(str(Path(project["project_dir"]).resolve()), digest)
+    answers = fact[2] if fact and len(fact) > 2 else None
+    if (not answers or answers.task == "classification" and not answers.good
+            or {call["photoId"] for call in calls} != answers.ids
+            or any(scores.get(key) not in (None, number) for key, number in (
+                ("defects", len(answers.defective)), ("goods", len(answers.ids) - len(answers.defective))))):
+        return calls
+    return [dict(call, defective=call["photoId"] in answers.defective) for call in calls]
 
 
 NORMAL_CHANGED = "inspection_region_normal_changed"
@@ -489,7 +516,9 @@ def _normal_changed(state, answers):
     if names is None:
         return bool(answers.good)
     if names:
-        return not answers.good or not answers.good.issubset(store.label_key(name) for name in names)
+        others = label_names.apart(state)
+        return not answers.good or not {label_names.meaning(name, others) for name in answers.good} <= {
+            label_names.meaning(name, others) for name in names}
     return False  # Legacy projects without explicit roles use the model's original classes.
 
 

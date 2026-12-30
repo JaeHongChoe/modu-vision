@@ -827,6 +827,10 @@ def main():
     parser.add_argument('--behind-proxy', action='store_true')
     parser.add_argument('--device', choices=['cpu', 'cuda'], default='cpu')
     args = parser.parse_args()
+    if os.environ.pop('MODU_MALLOC_ARENA_DEFAULT', None):
+        # deploy/run limits the memory that malloc keeps for each thread, and malloc has read that by now. A process that
+        # is started from here ends and gives everything back: it gets the limit only where the customer set one.
+        os.environ.pop('MALLOC_ARENA_MAX', None)
     os.umask(0o077)
     data = args.data.resolve()
     for name, folder in [('VISION_AI_STUDIO_USER_DATA_DIR', 'state'), ('MODU_FLOW_TEMPLATE_DIR', 'flows'),

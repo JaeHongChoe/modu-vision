@@ -11,6 +11,7 @@ import { ReviewedRegion } from './InspectionRegionNotice';
 import { RegionLegend, RegionOutline } from './RegionOutline';
 import { useAccount, usePersonName } from '../TeamSession';
 import { CheckIcon, SortIcon } from '../../components/icons';
+import { mayTakeFocus } from '../../assistant/keepFocus';
 import { evidence as E } from '../../messages.evidence';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
 import { HeldNote, isHeld } from '../result/PassEvidence';
@@ -126,7 +127,7 @@ import {
   type PassButton,
 } from '../../domain/reviewOpinion';
 import { intoView, onePress, useReviewSteps } from './useReviewSteps';
-import { afterUndo, nextStep, previousStep, type Step } from '../../domain/reviewSteps';
+import { afterUndo, endsOn, nextStep, previousStep, type Step } from '../../domain/reviewSteps';
 import { reviewSteps as ST } from '../../messages.steps';
 import { shortcutKey } from '../../domain/reviewKeys';
 import { returnedCause, returnedWithoutCause } from '../../domain/returnedPass';
@@ -336,6 +337,8 @@ export function ReviewMode({
     const el = root.current;
     if (!el) return;
     const active = document.activeElement;
+    // 사진이 늦게 준비되거나 바뀌어도 도우미에 적고 있는 사람의 초점은 가져오지 않는다. 가져오면 이어서 누른 키가 판정이 된다.
+    if (!force && !mayTakeFocus()) return;
     if (!force && active && active !== document.body && active !== el && el.contains(active)) {
       if (!active.classList.contains('zs-viewport')) return;
     }
@@ -1059,9 +1062,9 @@ export function ReviewMode({
   /** 이 창에서 저장한 판정: 이 사람이 누른 대로 센다 */
   const given = [...saved.keys()].map((id) => answers.current.get(id));
   const finished = !check && !more?.syncError && !undoing && closing;
-  /** 확정할 것이 없는 마지막 사진: 단추 자리에서 마쳤다고 말한다. 되짚어 보는 사진에는 그 사진의 단추를
-   *  두고, 되짚어 가서 맨 나중에 확정한 사진이면 그 확정으로 마친 것이므로 여기에서 말한다. */
-  const endsHere = finished && !rowPending && (opened.from === null || latest?.rowId === row.id);
+  /** 확정할 것이 없는 마지막 사진: 단추 자리에서 마쳤다고 말한다. 되짚어 보는 사진은 endsOn이
+   *  정한다. */
+  const endsHere = finished && !rowPending && endsOn(opened, decided);
   return (
     <div
       className="review"

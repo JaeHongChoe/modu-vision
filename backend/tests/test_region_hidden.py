@@ -757,6 +757,7 @@ def evaluation(operating, monkeypatch):
     return project, state
 
 
+@pytest.mark.usefixtures("opened_release")   # while every pass is held, a region adds no re-check to see
 def test_a_comparison_is_scored_again_under_another_region(evaluation):
     project, _ = evaluation
     whole = training_options.compare(None, project, [MODEL])
@@ -771,6 +772,7 @@ def test_a_comparison_is_scored_again_under_another_region(evaluation):
     assert (review["regionRevision"], review["models"][0]["review"]) == (2, 0)
 
 
+@pytest.mark.usefixtures("opened_release")   # while every pass is held, a region adds no re-check to see
 def test_all_compared_models_share_one_region(evaluation, monkeypatch):
     project, state = evaluation
     with store.transaction(project) as current:

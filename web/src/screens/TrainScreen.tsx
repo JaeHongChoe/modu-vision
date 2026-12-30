@@ -105,7 +105,8 @@ type TrainProps = { onDataReady: (ready: boolean) => void };
 export function TrainScreen(props: TrainProps) {
   const { projectId = '' } = useParams();
   const project = useProject(projectId);
-  if (project.data?.task === 'reading') return <ReadingTrain project={project.data} />;
+  if (project.data?.task === 'reading')
+    return <ReadingTrain key={projectId} project={project.data} />;
   if (project.data?.task === 'enhancement')
     return <EnhancementTrain project={project.data} embedded />;
   return <GenericTrainScreen {...props} />;

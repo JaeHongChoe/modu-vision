@@ -100,7 +100,6 @@ def test_operations_enables_an_exception_beside_held(compare):
     refuse(compare({path: old}, {path: new}))
 
 
-@gap("G3")
 def test_designation_erases_a_miss(compare):
     path = M + "/designation-preview"
     old = dict(candidateTraining=dict(validationMissed=1, evaluation=dict(split="val", missed=1)))
@@ -116,7 +115,6 @@ def records(monkeypatch):
     return life.Records("p")
 
 
-@gap("G4")
 def test_review_entry_now_claims_a_decision(monkeypatch):
     row = dict(id="inspection/r-1", kind="inspection", photoId="1", photoName="a.png",
                run="r", runDisplayName="검사", decision="OK", earlierPass=False)
@@ -126,7 +124,6 @@ def test_review_entry_now_claims_a_decision(monkeypatch):
     refuse(wrong or list(life.changes(old, kept)))
 
 
-@gap("G5")
 def test_no_point_for_the_missed_defect(compare):
     path = M + "/evaluation-charts"
     preview = dict(photos=[dict(defective=True, predicted="OK", score=.99)], normalLabels=["OK"],
@@ -134,14 +131,12 @@ def test_no_point_for_the_missed_defect(compare):
     refuse(compare({path: dict(preview=preview)}, {path: dict(preview=dict(preview, notShown=life.NOT_SHOWN))}))
 
 
-@gap("G6")
 def test_yield_is_not_a_boolean(compare):
     path = P + "/operation-trends"
     row = dict(passed=1, failed=0, pending=0, candidates=0, yieldRate=1., yieldHigh=1.)
     refuse(compare({path: dict(days=[], totals=row)}, {path: dict(days=[], totals=dict(row, yieldRate=True))}))
 
 
-@gap("G6")
 def test_sample_is_not_a_boolean(compare):
     path = M + "/routing-forecast"
     old = dict(held=False, field=dict(met=True, needed=None), stored=dict(missed=0),
@@ -153,7 +148,6 @@ def test_sample_is_not_a_boolean(compare):
     refuse(compare({path: old}, {path: new}))
 
 
-@gap("G7")
 def test_unavailable_recipe_offers_weights(compare):
     path = P + "/training/catalogue"
     default = dict(model="frozen_resnet18", engineAvailable=True, defaults={}, pretrainedChoices=[True])
@@ -163,7 +157,6 @@ def test_unavailable_recipe_offers_weights(compare):
     refuse(compare({path: old}, {path: new}))
 
 
-@gap("G8")
 def test_an_explanation_needs_an_availability_flag(monkeypatch):
     monkeypatch.setattr(life, "step", "compare", raising=False)
     refuse(not life.explained(life.MODEL + "/explanations/photos/*", blob(dict(code="explanation_unavailable")),
@@ -285,7 +278,6 @@ def test_restore_still_offers_a_changed_receiver(compare, tmp_path, monkeypatch,
     refuse(compare(old, {path: wrong}, step="restore-1"))
 
 
-@gap("G13")
 def test_held_alert_is_not_named_or_counted(tmp_path, monkeypatch):
     monkeypatch.setattr(life, "root", tmp_path, raising=False)
     (tmp_path / "base").write_text(P)
@@ -293,7 +285,6 @@ def test_held_alert_is_not_named_or_counted(tmp_path, monkeypatch):
     refuse(life.notices_told(ADMIN, dict(alerts=dict(projectIdsByAlert={})), now, now))
 
 
-@gap("G13")
 def test_already_delivered_history_inflates_pending_count():
     now = queue(last=2, waiting=[], attempts=[attempt(2)])
     item = dict(zip(("deliveryId", "attemptedAt", "attempt", "status", "error", "type"), attempt(2)))
@@ -317,7 +308,6 @@ def noon(monkeypatch, day):
     monkeypatch.setattr(life, "clock", lambda: datetime.fromisoformat(f"2026-12-{day}T12:00:00+00:00"))
 
 
-@gap("G14")
 def test_answer_chooses_tomorrow_by_adding_a_zone(compare, monkeypatch):
     noon(monkeypatch, 29)
     path = P + "/drift"
@@ -326,7 +316,6 @@ def test_answer_chooses_tomorrow_by_adding_a_zone(compare, monkeypatch):
     refuse(compare({path: old}, {path: new}))
 
 
-@gap("G14")
 def test_yesterday_is_still_the_last_day_at_noon(compare, monkeypatch):
     noon(monkeypatch, 30)
     path = P + "/drift"
@@ -334,7 +323,6 @@ def test_yesterday_is_still_the_last_day_at_noon(compare, monkeypatch):
     refuse(compare(old, old))
 
 
-@gap("G15")
 def test_restore_clones_other_models_volume_into_empty_tomorrow(compare, monkeypatch):
     path = P + "/drift"
     noon(monkeypatch, 29)
@@ -361,7 +349,6 @@ def test_midnight_keeps_the_numbers_of_retained_days(monkeypatch, change):
     assert life.unlike_the_update(group, group, blob(before), blob(after))
 
 
-@gap("G16")
 def test_restore_replaces_an_unrelated_affected_project_name(compare):
     def admin(name):
         return dict(alerts=dict(copyNotices=0, projectIdsByAlert=dict(failedAlerts=["p"]),
@@ -374,14 +361,12 @@ def test_restore_replaces_an_unrelated_affected_project_name(compare):
 
 # D
 @pytest.mark.parametrize("applied", [True, False])
-@gap("G17")
 def test_silent_admin_with_a_known_measurement(compare, applied):
     running = dict(held="applied" if applied else "unrestricted", program=not applied, data=True)
     old = {"/server/admin-summary": dict(alerts={})}
     refuse(compare(old, old, running=running))
 
 
-@gap("G18")
 def test_running_unit_cannot_be_read(compare, monkeypatch):
     def denied(*args, **kwargs):
         raise PermissionError
@@ -395,7 +380,6 @@ def test_running_unit_cannot_be_read(compare, monkeypatch):
 original_service = life.service
 
 
-@gap("G19")
 def test_program_subtree_is_writable_outside_the_data_folder(monkeypatch):
     shown = "MainPID=42\nEnvironment=MODU_SERVICE_WRITE_RESTRICTION=applied\n"
     mounts = ("1 0 8:1 / / ro - ext4 root rw\n"
@@ -416,7 +400,6 @@ def test_wrong_explicit_measurement_fails(said):
 
 
 # E
-@gap("G20")
 @pytest.mark.parametrize("extra", ["OK", "REVIEW"])
 def test_zero_bucket_cannot_gain_a_photo(compare, extra):
     run = dict(id="r", counts=dict(NG=1), processed=1, state="completed", reviewCount=0, needsReviewCount=0)
@@ -469,7 +452,6 @@ def test_live_copy_check_accepts_a_model_pass(tmp_path, monkeypatch, move):
     refuse(errors)
 
 
-@gap("G22")
 @pytest.mark.parametrize("notice", [True, "   ", "자동 합격이 가능합니다."])
 def test_removed_proof_demands_an_explanation(compare, notice):
     path = M + "/designation-preview"
@@ -478,7 +460,6 @@ def test_removed_proof_demands_an_explanation(compare, notice):
     refuse(compare({path: old}, {path: new}))
 
 
-@gap("G23")
 def test_impossible_sample_range(compare):
     path = M + "/routing-forecast"
     photos = dict(photos=10, passed=0, rejected=10, review=0, good=0, goodRejected=0, rejectSample=0,
