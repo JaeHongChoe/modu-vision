@@ -2,14 +2,17 @@ import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeAll, expect, it, vi } from 'vitest';
-import { ApiProvider, type Api } from './api';
+import { ApiProvider, type Api, type Project, type ProjectSummary } from './api';
+import { useHome } from './api/homeHooks';
 import { ApiError } from './api/types';
 import { waitForRecords } from './screens/access/recordPreparation';
 import { AfterSettlement } from './screens/inspection/ReviewNext';
 import type { QueueItem } from './api/projectAccess';
 import { ToastProvider } from './components/Toast';
 import { readClaim, ReviewAssignment } from './screens/access/ReviewAssignment';
-import { ModelHoldLine } from './screens/access/TodayQueue';
+import { OperationOverview } from './screens/operation/OperationOverview';
+import { settleDecision } from './api/hooks';
+import { ModelHoldLine, TodayQueue, useQueueRows } from './screens/access/TodayQueue';
 import { SecondInspectionCheck } from './screens/access/SecondInspectionCheck';
 
 vi.mock('react', async (original) => ({
@@ -32,14 +35,26 @@ vi.mock('react-router-dom', async (original) => ({
   useNavigate: () => navigate,
 }));
 const mutations = vi.hoisted(() => [] as Advance[]);
-vi.mock('@tanstack/react-query', async (original) => ({
-  ...(await original<object>()),
-  useMutation: ({ mutationFn, onSuccess }: { mutationFn: Advance; onSuccess?: Resolved }) => {
-    if (onSuccess) resolved.push(onSuccess);
-    mutations.push(mutationFn);
-    return { isIdle: true, error: null };
-  },
-}));
+// Static rendering does not mount observers. Mark only the queue response just delivered.
+const received = vi.hoisted(() => new Set<string>());
+vi.mock('@tanstack/react-query', async (original) => {
+  type Options = { queryKey: readonly unknown[] };
+  const lib = await original<{ useQuery: (opts: Options) => object }>();
+  return {
+    ...lib,
+    useQuery: (options: Options) => {
+      const result = lib.useQuery(options);
+      return received.has(JSON.stringify(options.queryKey))
+        ? { ...result, isFetchedAfterMount: true }
+        : result;
+    },
+    useMutation: ({ mutationFn, onSuccess }: { mutationFn: Advance; onSuccess?: Resolved }) => {
+      if (onSuccess) resolved.push(onSuccess);
+      mutations.push(mutationFn);
+      return { isIdle: true, error: null };
+    },
+  };
+});
 
 const check = (id: number): QueueItem => ({
   id: `second/inspection/r-${id}/1`,
@@ -292,5 +307,291 @@ it('모델 보류 사유마다 조치할 화면 하나를 연결하고 모르는
       expect(row).not.toContain('href=');
       expect(row).toContain('보류 사유와 조치 방법을 프로젝트 담당자에게 확인하십시오.');
     }
+  }
+});
+
+async function projectOnTwoPages() {
+  const { Http } = await import('./api/http/client');
+  const { createHttpSite } = await import('./api/http/siteHttp');
+  const old = { projectId: 'p', name: '검사', awaitingReviewCount: 0 };
+  const first = Array.from({ length: 499 }, (_, i) => ({ projectId: 'x' + i }));
+  // A new project at the front moves p across the offset boundary during the read.
+  const pages = [
+    { places: 500, items: [...first, old] },
+    { places: 1, items: [], uncounted: [{ projectId: 'p', name: '검사' }] },
+  ];
+  const http = new Http({ fetch: async () => new Response(JSON.stringify(pages.shift())) });
+  const answer = await createHttpSite(http, async () => 'm').getHome!();
+  expect(pages).toHaveLength(0);
+  return {
+    counted: answer.items.some((p) => p.projectId === 'p'),
+    unknown: answer.uncounted?.some((p) => p.projectId === 'p') ?? false,
+  };
+}
+
+let combinedHome: Awaited<ReturnType<typeof projectOnTwoPages>>;
+beforeAll(async () => {
+  combinedHome = await projectOnTwoPages();
+});
+it('Y13 이후 쪽에서 미집계로 바뀐 프로젝트에 앞쪽의 0장을 쓰지 않는다', () => {
+  expect(combinedHome).toEqual({ counted: false, unknown: true });
+});
+
+const project = {
+  id: 'p',
+  task: 'goodbad',
+  name: '검사',
+  photoCount: 5,
+  access: { actions: ['inspect', 'review'] },
+} as unknown as Project;
+
+function view(cache: QueryClient, screen: React.ReactNode) {
+  const api = {
+    capabilities: { teamSettings: true },
+    projectAccess: {},
+    site: {},
+  } as unknown as Api;
+  return renderToStaticMarkup(
+    <QueryClientProvider client={cache}>
+      <ApiProvider api={api}>
+        <MemoryRouter>
+          <ToastProvider>{screen}</ToastProvider>
+        </MemoryRouter>
+      </ApiProvider>
+    </QueryClientProvider>,
+  );
+}
+
+function Today() {
+  const queue = useQueueRows([project as unknown as ProjectSummary]);
+  return <TodayQueue queue={queue} inspectionTotals={[]} held={null} />;
+}
+
+function today(items: unknown[], ...answers: object[]) {
+  const cache = new QueryClient();
+  const key = ['review-queue', 'today', ['p']];
+  received.add(JSON.stringify(key));
+  try {
+    return answers.map((extra) => {
+      cache.setQueryData(key, { groups: { p: items }, unavailable: {}, ...extra });
+      return view(cache, <Today />);
+    });
+  } finally {
+    received.clear();
+    cache.clear();
+  }
+}
+
+let mixedCounts: number[];
+beforeAll(() => {
+  // Same two summaries as test_today_separates_ordinary_and_earlier_pass_groups.
+  const first = (id: number, total: number) => ({
+    id: 'inspection/r-' + id,
+    kind: 'inspection',
+    run: 'r',
+    photoId: String(id),
+    claimedBy: null,
+    group: { total, mine: 0, rejected: 0, runCount: total },
+  });
+  const html = today([first(1, 1), { ...first(2, 4), earlierPass: true }], {})[0]!;
+  mixedCounts = [...html.matchAll(/class="st">(\d+)장/g)].map((m) => Number(m[1]));
+  expect(mixedCounts.length).toBeGreaterThan(0);
+});
+
+it('Y17 오늘 같은 검사의 일반 재검 한 장과 이전 합격 네 장을 모두 센다', () => {
+  expect(mixedCounts.reduce((sum, n) => sum + n, 0)).toBe(5);
+});
+
+it('오늘 최신 응답에 없는 모델 조치나 읽지 못한 프로젝트의 조치를 남기지 않는다', () => {
+  const modelStops = [{ projectId: 'p', reason: 'pass_rule_changed', page: 'settings', count: 4 }];
+  const link = '/p/p/settings#pass-targets';
+  const [before, after, missing] = today(
+    [],
+    { modelStops },
+    {},
+    {
+      modelStops,
+      unavailable: { p: 'unavailable' },
+    },
+  );
+  expect(before).toContain(link);
+  expect(after).not.toContain(link);
+  expect(missing).not.toContain(link);
+});
+
+let duringRefresh: string;
+beforeAll(async () => {
+  const cache = new QueryClient();
+  const key = ['inspections', 'p', 'available', 'history'];
+  const second = ['review-queue', 'p', 'second', false];
+  const history = (reviewCount: number) => ({
+    items: [{ id: 'r', state: 'completed', reviewCount, processed: 1, total: 1 }],
+    unreadable: [],
+  });
+  cache.setQueryData(['models', 'p'], { items: [], activeModelId: null });
+  cache.setQueryData(key, history(1));
+  cache.setQueryData(['inspections', 'p', 'deleted', 'history'], { items: [], unreadable: [] });
+  vi.useFakeTimers();
+  try {
+    settleDecision(cache, 'p', 'r', {
+      id: 1,
+      name: '1.png',
+      verdict: 'REVIEW',
+      decision: 'NG',
+      decisionRevision: 1,
+      reviewer: null,
+      reviewedAt: '2026-12-01T00:01:00Z',
+    });
+    expect(cache.getQueryState(key)?.isInvalidated).toBe(true);
+    let finish!: (value: ReturnType<typeof history>) => void;
+    const response = new Promise<ReturnType<typeof history>>((resolve) => {
+      finish = resolve;
+    });
+    const refresh = cache.fetchQuery({ queryKey: key, queryFn: () => response });
+    cache.setQueryData(second, { items: [] });
+    received.add(JSON.stringify(second));
+    const render = () => view(cache, <OperationOverview project={project} />);
+    expect(cache.getQueryState(key)?.fetchStatus).toBe('fetching');
+    try {
+      duringRefresh = render();
+    } finally {
+      finish(history(0));
+      await refresh;
+    }
+    expect(render()).not.toContain('재검 1장 확인 시작');
+    // In a release with automatic pass open, both summaries may carry a model action.
+    const stop = { projectId: 'p', reason: 'pass_rule_changed', page: 'settings', count: 4 };
+    cache.setQueryData(second, { items: [], modelStops: [stop] });
+    expect(render()).toContain('/p/p/settings#pass-targets');
+    cache.setQueryData(second, { items: [] });
+    expect(render()).not.toContain('/p/p/settings#pass-targets');
+  } finally {
+    received.clear();
+    cache.clear();
+    vi.useRealTimers();
+  }
+});
+
+it.fails('Y18 저장 뒤 새 검사 목록을 기다리는 운영 현황에서 이전 한 장을 열지 않는다', () => {
+  expect(duringRefresh).not.toContain('재검 1장 확인 시작');
+});
+
+it('오늘의 줄과 전체·종류 단추가 대표 사진 순서와 관계없이 같은 장수를 쓴다', () => {
+  const first = {
+    id: 'inspection/r-1',
+    kind: 'inspection',
+    run: 'r',
+    claimedBy: 'me',
+    group: { total: 1, mine: 1, rejected: 0, runCount: 1 },
+  };
+  const earlier = {
+    ...first,
+    id: 'inspection/r-2',
+    earlierPass: true,
+    group: { total: 4, mine: 2, rejected: 0, runCount: 4 },
+  };
+  const other = { id: 'blocked/r-9', kind: 'blocked', run: 'r', claimedBy: null };
+  for (const items of [
+    [first, earlier, other],
+    [earlier, first, other],
+  ]) {
+    const html = today(items, {})[0]!;
+    expect(html).toContain('전체 6');
+    expect(html).toContain('재검 5');
+    expect(html).toContain('다시 확인 1');
+    expect(html).toContain('class="st">5장');
+    expect(html).toContain('내가 맡음 3건');
+    expect(html).not.toContain('장이 있는 검사부터');
+  }
+});
+
+it('목록이 미확인이면 이전 검사의 합계를 대신 내보내지 않는다', () => {
+  const p = project as unknown as ProjectSummary;
+  const entry = {
+    project: p,
+    runId: 'r',
+    runName: null,
+    runCreatedAt: null,
+    runCount: 5,
+    total: 5,
+    trialCount: 0,
+    runs: 1,
+  };
+  const cache = new QueryClient();
+  const queue = {
+    total: 1,
+    loaded: 0,
+    pending: false,
+    failed: true,
+    rows: [],
+    leftOut: [],
+    retry: () => {},
+    missing: [{ project: p, noPhoto: false, checking: false }],
+  };
+  try {
+    const html = view(cache, <TodayQueue queue={queue} inspectionTotals={[entry]} />);
+    expect(html).toContain('다시 시도');
+    expect(html).not.toContain('5장');
+    const pending = { ...queue, failed: false, missing: [], pending: true };
+    expect(view(cache, <TodayQueue queue={pending} inspectionTotals={[entry]} />)).toContain('5장');
+    expect(
+      view(
+        cache,
+        <TodayQueue
+          queue={pending}
+          inspectionTotals={[entry]}
+          uncounted={[{ projectId: p.id, name: p.name }]}
+        />,
+      ),
+    ).not.toContain('5장');
+  } finally {
+    cache.clear();
+  }
+});
+
+it('홈을 다시 읽다 실패해도 미집계가 남고 새 집계가 오면 장수를 갱신한다', async () => {
+  const cache = new QueryClient({ defaultOptions: { queries: { refetchOnMount: false } } });
+  const queryKey = ['home'];
+  const api = { capabilities: {}, site: { getHome: vi.fn() } } as unknown as Api;
+  const p = { projectId: project.id, name: project.name };
+  const counted = { ...p, reviewRunId: 'r', awaitingReviewCount: 5 };
+  function Home() {
+    const state = useHome([project as unknown as ProjectSummary]);
+    return (
+      <>
+        {state.uncounted.map((row) => row.name)}
+        {state.entries.map((row) => row.total)}
+      </>
+    );
+  }
+  const render = () =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={cache}>
+        <ApiProvider api={api}>
+          <Home />
+        </ApiProvider>
+      </QueryClientProvider>,
+    );
+  received.add(JSON.stringify(queryKey));
+  try {
+    cache.setQueryData(queryKey, { items: [counted] });
+    expect(render()).toBe('5');
+    cache.setQueryData(queryKey, { items: [counted], uncounted: [p] });
+    expect(render()).toBe(p.name);
+    await expect(
+      cache.fetchQuery({
+        queryKey,
+        queryFn: async () => {
+          throw new Error('중단');
+        },
+        retry: false,
+      }),
+    ).rejects.toThrow('중단');
+    expect(render()).toBe(p.name);
+    cache.setQueryData(queryKey, { items: [{ ...counted, awaitingReviewCount: 3 }] });
+    expect(render()).toBe('3');
+  } finally {
+    received.clear();
+    cache.clear();
   }
 });

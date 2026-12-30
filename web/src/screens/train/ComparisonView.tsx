@@ -109,7 +109,7 @@ export function ComparisonView({
   const mostlyReview =
     noDefects || sorting
       ? []
-      : rows.filter((r) => r.review > 0 && r.review * 2 >= (r.total ?? c.total));
+      : rows.filter((r) => (r.review ?? 0) > 0 && r.review * 2 >= (r.total ?? c.total));
   // 차이는 운영 모델이 비교에 들어 있을 때만 참고로 보인다.
   const base = ranked ? rows.find((r) => r.modelId === activeModelId) : undefined;
   const diff = (
@@ -296,7 +296,7 @@ export function ComparisonView({
                       note={
                         r.modelReview != null && r.heldPasses != null
                           ? M.reviewParts(r.modelReview, r.heldPasses)
-                          : M.reviewShareNote(share)
+                          : share !== null && M.reviewShareNote(share)
                       }
                       diff={diff(r, (m) => m.review)}
                     />
@@ -449,7 +449,7 @@ function Count({
 }: {
   value: number | null;
   miss?: boolean;
-  note?: string;
+  note?: string | false;
   diff: string | null;
 }) {
   return (

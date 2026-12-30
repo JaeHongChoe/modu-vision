@@ -1,8 +1,14 @@
+import { countWaiting } from '../domain/waitingCount';
 import { record } from '../messages.record';
 import { useRemovalSummary } from '../api/lifecycleHooks';
 import { useRelease } from '../api/release';
 import { FEW_PHOTOS } from '../domain/resultOutcome';
-import { projectRemovalWork, readingHolds, removalWarning } from '../messages.lifecycle';
+import {
+  correctionWarning,
+  projectRemovalWork,
+  readingHolds,
+  removalWarning,
+} from '../messages.lifecycle';
 import { InspectionHistoryWarning } from './inspection/InspectionHistoryWarning';
 import { calibration } from '../messages.calibration';
 import { operatePath } from './operation/paths';
@@ -584,18 +590,19 @@ function ReviewBlock({ entries, held }: { entries: ReviewEntry[]; held?: PassHol
       </div>
       <ul className="review-queue">
         {entries.map((e, index) => {
+          const { total, runCount, trialCount } = countWaiting([e], e.runId);
           const when = formatDateTime(e.runCreatedAt);
           const runLabel = e.runName ?? (when ? H.review.runAt(when) : H.review.runUnknown);
           return (
             <li key={e.project.id} className="card review-item">
-              <span className="review-count">{H.review.count(e.total)}</span>
+              <span className="review-count">{H.review.count(total)}</span>
               <span className="meta">
                 <span className="nm">{e.project.name}</span>
                 <span className="st">
                   {TASKS[e.project.task].title} · {runLabel}
-                  {!!e.trialCount && ` · ${O.trial.count(e.trialCount)}`}
-                  {e.runCount !== null && e.runCount < e.total
-                    ? ` · ${H.review.openingRun(formatShortId(e.runId), e.runCount)}`
+                  {!!trialCount && ` · ${O.trial.count(trialCount)}`}
+                  {runCount !== null && runCount < total
+                    ? ` · ${H.review.openingRun(formatShortId(e.runId), runCount)}`
                     : e.runs !== null && e.runs > 1
                       ? ` · ${H.review.otherRuns(e.runs - 1)}`
                       : ''}
@@ -603,7 +610,7 @@ function ReviewBlock({ entries, held }: { entries: ReviewEntry[]; held?: PassHol
               </span>
               <Button
                 variant={index === 0 ? 'primary' : 'default'}
-                aria-label={H.review.openAria(e.project.name, e.total)}
+                aria-label={H.review.openAria(e.project.name, total)}
                 onClick={() =>
                   navigate(`/p/${e.project.id}/operate/inspect/${e.runId}`, {
                     state: reviewEntryState,
@@ -1048,7 +1055,14 @@ function ResumeBlock({
                 const index = shown.findIndex((p) => p.id === target.id);
                 const next = shown[index + 1] ?? shown[index - 1];
                 setFocus({ id: next?.id ?? '', removed: target.id });
-                toast(M.deleted(r.name, r.photos, r.models));
+                toast(
+                  [
+                    M.deleted(r.name, r.photos, r.models),
+                    correctionWarning(r.undeliveredCorrections, true),
+                  ]
+                    .filter(Boolean)
+                    .join(' '),
+                );
               },
               onError: (err) => {
                 toast(err instanceof ApiError ? err.message : M.deleteFailed);

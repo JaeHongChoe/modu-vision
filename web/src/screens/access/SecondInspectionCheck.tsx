@@ -1,3 +1,4 @@
+import { countWaiting } from '../../domain/waitingCount';
 import {
   PREPARATION_WAIT,
   PreparingRecords,
@@ -129,7 +130,7 @@ export const isInspectionCheck = (item: QueueItem | undefined): item is QueueIte
 
 /** 실제·비운영 검사를 함께 세고, 이전 서버의 묶지 않은 응답도 지원합니다. */
 export const checkCount = (items: readonly QueueItem[]) =>
-  items.reduce((sum, item) => sum + (isInspectionCheck(item) ? (item.group?.total ?? 1) : 0), 0);
+  countWaiting(items.filter(isInspectionCheck)).total;
 
 /** 같은 프로젝트에서 이어서 볼 다음 두 사람 확인: 이미 맡은 것부터, 그다음 아무도 맡지 않은 것 */
 export function nextCheck(items: readonly QueueItem[], done: string): QueueItem | undefined {

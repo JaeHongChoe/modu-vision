@@ -1,5 +1,7 @@
 # 확인할 일 목록과 두 사람 확인 · 2026-12-30
 
+마지막 시험 대상은 294a77d12f를 병합한 뒤 홈 요약 재시도를 고친 84aaaa24f2다. [병합 뒤 결과와 남은 확인](#294a77d12f-병합과-lp1-재확인)에 LP1과 서버 검토자 시험의 예상 실패 표시를 구분해 적었다.
+
 ## 모델 전체의 합격을 보류할 때 기존 화면이 하는 말
 
 오늘의 `HeldLine`은 프로젝트별로 ‘자동 합격 보류’와 결과 확인 링크를 표시한다. 재검 묶음은 종류와 장수, 내가 맡은 수, 처음 열 검사를 표시한다. ‘다시 확인’은 첫 사진의 사유까지 표시하지만 모델 전체의 보류는 이 사진 목록에 없었다. 운영 현황의 ‘지금 할 일’은 검사별 재검 수와 시작 단추, 라인과 두 사람 확인을 따로 둔다. 여섯 사유 모두 해당 사유로 보류한 합격 수를 따로 알 수 없었다.
@@ -56,7 +58,7 @@
 
 ## 모델 보류와 사진 수
 
-서버 변경은 지정받은 62e3061af7까지만 df7537e08f에서 병합했다. 생성된 `ReviewQueueView.modelStops`를 오늘과 확인 목록에서 그대로 받는다. 응답에 이 필드가 없는 경우와 준비 중에는 줄을 표시하지 않는다.
+첫 병합 df7537e08f에는 62e3061af7까지의 서버 변경이 들어갔다. 생성된 `ReviewQueueView.modelStops`를 오늘과 확인 목록에서 그대로 받는다. 응답에 이 필드가 없는 경우와 준비 중에는 줄을 표시하지 않는다.
 
 - 오늘은 원래 읽던 프로젝트 중 응답에 사진 배열이 있고 조회 실패로 표시되지 않은 프로젝트에 한해 이름과 사유별로 한 줄을 둔다. ‘합격 N장 보류’는 삭제한 검사와 비운영 검사를 제외한 해당 사유의 모델 단독 합격 기록 수다. 재검 목록의 장수와 맡기 단추는 계속 사진 묶음에만 있다. 프로젝트별 자동 합격 가능 여부와 모델 파일 이상에 대한 기존 경고에는 사진 수를 더하지 않는다.
 - 운영 현황의 ‘지금 할 일’은 현재 프로젝트만 같은 기준으로 표시한다. 검사별 재검 합계에는 모델 보류가 들어갈 수 있지만 모든 사유가 항상 그 합계에 들어가지는 않는다. 그래서 두 번째 확인 요약에 이 프로젝트의 보류가 있으면 종류를 지정하지 않은 요약을 한 번 더 읽는다. 마지막 응답에서 보류와 사진을 함께 표시한다. 재검 수는 이 사용자가 열 수 있는 `inspection`과 `blocked` 묶음의 장수다. 라인과 두 번째 확인은 따로 표시한다. 검사와 검토 권한이 있으면 이 요약을 읽되, 두 번째 확인을 따로 열 수 있는 역할은 그대로다. 이 두 조회도 공통 대기 상한은 없으며 첫 응답을 받지 못하면 목록을 불러오는 안내가 남는다.
@@ -78,7 +80,7 @@
 
 팀 서버 시험에서 합격 네 장을 기록하고 운영 모델을 바꿨다. 모델을 바꾼 직후 (모델 보류, 사진 재검)은 (4, 0)이었다. 어느 사진에도 연결할 수 없는 불합격을 넣자 (4, 4)가 됐다. 결정에 따르면 사진에 할 일이 있는 동안은 (0, 4)여야 한다. 오늘과 ‘지금 할 일’은 받은 장수만 표시한다. 개별 조치가 필요한 사진을 화면에서 빼면 맡을 수 없는 일이 생긴다.
 
-- mvr 임시 시험 `test_combined_UOnwCp.py::test_combined` 0통과, 1실패, 0건너뜀. mvr `-p no:mv_free_apps`의 `test_combined_Kdi1YB.py::test_combined`도 0통과, 1실패, 0건너뜀이다. 두 번째에는 오늘도 (4, 4)였다. 임시 파일은 삭제했다.
+- mvr 임시 시험 `test_combined` 0통과, 1실패, 0건너뜀. mvr `-p no:mv_free_apps`의 `test_combined`도 0통과, 1실패, 0건너뜀이다. 두 번째에는 오늘도 (4, 4)였다. 임시 파일은 삭제했다.
 - 같은 조건을 `tests/e2e/test_list_pages.py`에 옮겼다. 팀 서버의 실제 확인 목록과 오늘 응답을 사용하고 추론 결과와 과거의 자동 합격 조건은 기존 서버 시험과 같은 대역이다.
 
 ## 화면과 실행 기록 추가
@@ -124,6 +126,63 @@ mvr에서 위 15건만 `-p no:mv_free_apps`로 다시 실행했다. 같은 15건
 ## 병합 전 실행 범위
 
 - mvg HTTP 52718076361, 15c0172014에서 `alert-mail.spec.ts`, `calibration.spec.ts`, `line-example.spec.ts`, `region.spec.ts`, `training-facts.spec.ts`, `watch-markers.spec.ts` 실행했다. 52통과, 0실패, 0오류, 0건너뜀이다.
-- 공통 사유 코드 11개를 사용하는 기존 시험을 넓게 검색한 결과 백엔드 108개와 연동 1개 파일이 있었다. 목록은 통합 담당자에게 전달했다. 이 작업에서는 사유를 화면에 표시하는 부분을 변경했고 서버 모듈과 코드 정의는 변경하지 않았다. 전체 백엔드와 연동 전체는 실행하지 않았다. 서버 변경과 합친 뒤 LP1의 두 예상 실패 표시를 걷고 실제 합계와 두 생성기를 다시 확인해야 한다.
+- 공통 사유 코드 11개를 사용하는 기존 시험을 넓게 검색한 결과 백엔드 108개와 연동 1개 파일이 있었다. 목록은 통합 담당자에게 전달했다. 이 작업에서는 사유를 화면에 표시하는 부분을 변경했고 서버 모듈과 코드 정의는 변경하지 않았다. 전체 백엔드와 연동 전체는 실행하지 않았다. 병합 후 LP1과 두 생성기의 결과는 아래에 기록했다.
 - 개발 서버에서 시작한 pytest, 생성기, 타입 검사, ESLint, Prettier, Vitest, 빌드와 브라우저, 시험 서버와 하위 작업은 끝났다. 작업 폴더와 임시 폴더를 쓰는 프로세스를 나열하니 확인용 셸만 있었고 사용한 포트에 대기 중인 서버는 없었다. `mvr --drop`으로 작업 폴더와 임시 자료를 지웠다. 화면 캡처는 저장소 밖에만 두었다.
 - 로컬에서 실행한 mvg 결과 대기 프로세스는 이 작업의 로그를 연 PID를 확인해 종료했다. 호스팅 작업은 취소하지 않았다.
+
+## 294a77d12f 병합과 LP1 재확인
+
+809b5012e0에 294a77d12f를 합친 커밋은 51554d2e50이다. 충돌이 난 두 곳에서 다음 내용을 함께 남겼다.
+
+- `ReviewAssignment`는 전문가 답과 일반 확정 모두 저장 성공을 먼저 알리고, 바뀐 목록을 각각 다시 읽으면서 오늘로 이동한다. 이전의 30초 맡기 조회 상한과 준비 중 재시도도 유지했다.
+- `OperationOverview`는 학습 권한에 맞는 안내와 목록 준비 중 안내를 함께 사용한다. 라인 판정 저장 뒤 바로 되돌릴 수 있게 한 변경과 질문 단추 재시도는 자동으로 병합됐다.
+
+### 서버의 다섯 변경과 페이지
+
+| 커밋 | 화면에 미치는 영향 |
+|---|---|
+| c62a6c466b | 원장 읽기가 엇갈리는 여섯 경우를 확인하는 시험이다. 응답 변경은 없다. |
+| b521caccde | `modelStops[].count`와 사진 묶음의 `group.total`에 같은 합격이 중복되지 않는다. 사진별 할 일이 있으면 사진 쪽에만 센다. 두 페이지는 받은 숫자를 그대로 표시한다. |
+| deeadb2867 | R749에서 원장 조회 뒤 검사 파일을 기다릴 시간이 남는다. R750에서 읽지 못한 프로젝트는 기존 `stoppedProjects`와 `project_summary_unavailable`로 표시한다. 역할 확인이 되지 않아 어느 프로젝트인지 밝힐 수 없으면 홈 요약도 503 `records_preparing`을 준다. |
+| 201d4e6ee4 | 확인 요약의 모델 검사를 출구별 시험에 등록했다. 응답 변경은 없다. |
+| 2a94abd955 | 저장 평가를 다시 열고 원장 시각에 따라 순서를 확인하는 시험이다. 응답 변경은 없다. |
+
+**LP4**. 오늘의 확인 목록과 별개로 읽는 홈 요약은 준비 중 거절도 일반 오류로 표시했다. d8e2bf9d8d부터 홈 요약도 같은 문장과 5초 재시도를 쓴다. 두 곳이 동시에 준비 중일 때 안내를 한 번만 표시한다. 홈 요약을 기다리는 동안 예전 합격 상태로 안내하지 않으며, 읽을 수 있는 확인 목록은 그대로 둔다. 일반 조회 오류는 기존 안내를 유지한다.
+
+### LP1
+
+`tests/e2e/test_list_pages.py::test_held_pass_has_one_place[review]`와 `tests/e2e/test_list_pages.py::test_held_pass_has_one_place[today]`에서 실제 팀 서버의 확인 요약을 읽었다. 두 응답 모두 운영 모델 교체 뒤 (모델 조치, 사진 확인)은 (4, 0), 사진과 연결할 수 없는 불합격을 넣은 뒤 (0, 4)였다. 두 번 모두 합계는 4장이다.
+
+- mvr 51554d2e50에서 `--runxfail`로 2통과, 0실패, 0건너뜀을 확인했다.
+- 그 뒤 75a2f0df33에서 두 예상 실패 표시와 중복만 잡는 임시 예외를 지웠다. 같은 두 시험을 mvr에서 일반 실행해 2통과, 0실패, 0건너뜀이다.
+
+### 다음 결정에 대한 코드 확인
+
+- 오늘은 `modelStops`가 없으면 사진 묶음만 표시한다. 운영 현황은 검사별 재검 수와 첫 사진을 사용하고 두 사람 확인과 라인을 따로 둔다. 두 화면 모두 사유별 줄이 없어도 동작한다. 현재 LP1 시험은 과거 합격을 만든 뒤 출시 설정으로 닫는다. 출시판에서 사유별 줄을 없애면 교체 직후에도 (0, 4)가 되므로, 기존 (4, 0) 검증은 자동 합격을 연 경우로 옮겨야 한다.
+- 홈은 `uncounted`의 프로젝트 이름과 미확인 안내를 표시한다. 오늘은 `unavailable`에 있는 프로젝트 이름을 표시하고 다른 프로젝트의 일은 계속 보여 준다. 이 표시에 준비 중이라는 별도 구분이 없으면 현재는 ‘일부 프로젝트의 할 일을 불러오지 못했습니다.’와 다시 시도 단추가 나온다. 두 결정에 맞춘 선행 변경은 하지 않았다.
+
+### 병합 뒤 실행
+
+- mvr d8e2bf9d8d에서 두 API 생성기 `--check`, TypeScript, ESLint와 Prettier 통과. 웹 단위 시험은 405개 파일 3,782통과, 10예상 실패, 0일반 실패, 0건너뜀이다. 이 중 `crosscheckListread.test.tsx` 7건과 `decisionTold.test.tsx` 2건이 통과했다.
+- mvr team d8e2bf9d8d에서 `second-check-undo.spec.ts`, `second-check.spec.ts`, `team-start.spec.ts`, `undo-keys.spec.ts`, `waiting-pass.spec.ts` 전체 13통과, 2실패, 0건너뜀이다. 감시 지연 안내가 같은 홈 요약을 먼저 요청하면 별도의 조회 설정으로 재시도가 빠졌다. 84aaaa24f2에서 두 곳이 같은 훅을 쓰도록 했다. 실패한 두 시험은 다음과 같다.
+  - `[team] › e2e-team/second-check.spec.ts:86:1 › 두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확인하고, 다 보면 오늘로 돌아간다`에서 홈과 목록이 함께 준비 중일 때 오류 경고가 남았다.
+  - `[team] › e2e-team/second-check.spec.ts:1250:1 › 모델 변경으로 보류한 합격은 오늘과 지금 할 일에 한 줄만 표시하고 사진 수에서 뺀다`에서 홈만 준비 중일 때 준비 안내가 나타나지 않았다.
+- mvr team 84aaaa24f2에서 위 다섯 파일과 `watch-limit.spec.ts` 16통과, 0실패, 0건너뜀이다. 앞선 두 시험도 통과했다. 합성 사진을 쓰는 팀 서버에서 홈과 목록의 준비 중 응답만 대역으로 주고, 오늘을 1366×768과 1920×1080 원래 크기로 확인했다. 두 곳 모두 준비 중이면 안내 한 줄과 이어하기 진행 문장이 나왔다. 홈만 준비 중이면 보류 3장과 4장, 각 프로젝트의 링크, 재검 2장과 확인 시작 단추가 보였다. 자동 합격 상태는 미확인으로 남았다. 두 크기 모두 준비 문장이 잘리거나 오류 경고와 겹치지 않았다.
+- mvr 84aaaa24f2에서 두 API 생성기 `--check`, TypeScript, ESLint, Prettier 모두 통과. 웹 단위 시험은 405개 파일 3,782통과, 10예상 실패, 0일반 실패, 0건너뜀이다. 서버 렌더링 경고는 남았다.
+- mvr 84aaaa24f2에서 공개 실행에서 빠지는 보안 시험 14개 파일과 LP1 두 건을 함께 실행해 43통과, 2예상 실패, 0일반 실패, 0건너뜀이다.
+- mvg pytest 52736631056, ea86d46cd0에서 730통과, 15예상 실패, 0일반 실패, 0오류, 0건너뜀이다. `backend/tests/`의 `test_queue_model_stops_2026_12_30.py`, `test_list_waits_2026_12_30.py`, `test_sums_while_the_index_is_filled_2026_12_30.py`, `test_v2_operation_trends.py`, `test_one_answer_one_moment_2026_12_30.py`, `test_one_verdict_at_every_exit.py`, `test_release_lock_exits.py`를 실행했다. 병합 전 색인 채우기 시험의 일반 실패 15건은 재현되지 않았다.
+- mvr HTTP 84aaaa24f2에서 `web/e2e-http/`의 `routing.spec.ts`, `photo-work.spec.ts`, `today-single.spec.ts`, `watch-progress.spec.ts`, `today-aggregate.spec.ts`, `operation-review-order.spec.ts`, `operation-samples.spec.ts`, `operation-unprocessed.spec.ts`, `start-rows.spec.ts`, `line-review.spec.ts`, `label-confirmation.spec.ts`, `operation.spec.ts`, `line.spec.ts`, `site-time.spec.ts` 전체 59통과, 0실패, 0건너뜀이다.
+- mvr HTTP 84aaaa24f2에서 공개 실행에서 빠지는 큰 목록 시험을 새 자료 폴더로 따로 실행해 6통과, 0실패, 1건너뜀이다. A1은 통과했다. 현장 자정을 넘기는 시계가 필요한 B1은 건너뛰었다.
+- mvg assistant 52742495703, 84aaaa24f2에서 `journey.spec.ts` 전체 27통과, 0실패, 0오류, 0건너뜀이다. 질문을 끝내는 경우도 통과했다.
+- mvr HTTP 84aaaa24f2에서 홈 요약을 직접 읽는 `evaluation-figures.spec.ts`도 따로 실행해 18통과, 0실패, 0건너뜀이다.
+- mvr 84aaaa24f2에서 서버 검토자의 `backend/tests/test_crosscheck_listwaits_2026_12_30.py` 전체 49통과, 7예상 실패, 2실패, 0건너뜀이다. 두 실패는 LP1 검사가 **통과해서** 엄격한 예상 실패 표시와 어긋난 경우다. 두 건을 `-p no:mv_free_apps`로 다시 실행해도 0통과, 2실패(같은 엄격한 예상 밖 통과), 0건너뜀이다. 이 브랜치에서는 페이지 시험의 표시만 걷었다. 서버 검토자 파일의 표시는 통합할 때 확인해야 한다.
+  - `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_a_pass_with_a_second_cause_stands_in_one_place[False]`
+  - `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_a_pass_with_a_second_cause_stands_in_one_place[True]`
+- mvr HTTP 84aaaa24f2에서 검토자가 문서에 적은 현장 시계를 시험 서버에 붙이고 큰 목록 시험 전체를 다시 실행했다. B1을 포함해 7통과, 0실패, 0건너뜀이다.
+- mvr 브라우저 84aaaa24f2에서 앞의 mvg browser 52716711533과 같은 대역 서버 24개 파일을 빌드한 화면으로 실행했다. 418통과, 0실패, 27건너뜀이다.
+- mvg team 52744643369, 84aaaa24f2에서 세 작업 중 하나가 13통과, 0실패, 0오류, 0건너뜀이고 두 작업은 대기 중이다. 전체 결과는 아직 없다. 실행 목록은 `class-board.spec.ts`, `confirmed-pass.spec.ts`, `crosscheck-guard.spec.ts`, `label-claim.spec.ts`, `label-confirmation.spec.ts`, `label-correction.spec.ts`, `label-quality.spec.ts`, `line-resume.spec.ts`, `line-review.spec.ts`, `open-totals.spec.ts`, `photo-work.spec.ts`, `review-pages.spec.ts`, `review-waiting.spec.ts`, `roles.spec.ts`, `second-label-answers.spec.ts`, `second-label-marks.spec.ts`, `second-label.spec.ts`, `crosscheck-decision-fifth.spec.ts`이다.
+
+### 이번 병합에서 실행하지 않은 범위와 정리
+
+- 백엔드 전체와 연동 전체는 실행하지 않았다. 앞선 mvg HTTP 52718076361의 별도 여섯 파일과 브라우저 연결 제거 실험은 이번 병합에서 반복하지 않았다.
+- 개발 서버에서 시작한 pytest, 생성기, npm, TypeScript, ESLint, Prettier, Vitest, 빌드, 브라우저, 시험 서버와 현장 시계 실행은 모두 끝났다. 작업 폴더와 임시 폴더를 쓰는 프로세스를 나열해 확인용 셸만 남았고 사용한 포트에는 대기 중인 서버가 없음을 확인했다. `mvr --drop`으로 작업 폴더와 임시 자료를 정리했다. 캡처는 저장소 밖에 뒀다. 진행 중인 호스팅 실행은 유지하고 이 작업의 로그를 연 로컬 대기 프로세스만 번호를 확인해 종료했다.

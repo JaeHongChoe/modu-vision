@@ -597,12 +597,12 @@ def test_the_form_of_every_task_shows_the_batch_the_engine_uses(api_server, monk
     pid = create(api, "적은 사진", task)
     if task == "detection":
         with store.transaction(_project(app, pid)) as state:
-            state["classes"] = [dict(name="불량", role="defect", color="#c00000")]
+            state["labels"] = ["불량"]
     with photo_pages.connection(_project(app, pid)) as db:
         photo_pages.insert_photos(db, {f"p_{i:032x}": dict(
             name=f"{i}.png", label="", file=f"{i}.png", split="train" if i < 2 else "val", width=64, height=64, reviewed=True,
             boxes=[dict(id="b", cls="불량", x=1, y=1, w=9, h=9)] if task == "detection" else [], sha256=f"{i:064x}",
-            added_at=time.time() + i) for i in range(4)})
+            added_at=time.time() + i) for i in range(12)})
     models = api.get(f"/api/v2/projects/{pid}/training/catalogue").raise_for_status().json()["models"]
     shown = {m["model"]: m["defaults"].get("batchSize") for m in models if m["defaults"].get("batchSize")}
     assert shown and {model: n for model, n in shown.items() if n > 2 and model != "rfdetr_nano_obb"} == {}, shown

@@ -17,7 +17,8 @@ from backend.api.v2 import (
 from backend.api.v2.errors import ApiV2Error
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests import test_crosscheck_listread_2026_12_30 as small
-from backend.tests.test_api_v2 import server  # noqa: F401
+# Each case needs its own set of projects, including those under repair.
+from backend.tests.test_drift_join_2026_12_23 import server  # noqa: F401
 from backend.tests.test_crosscheck_verdict import held_pass, model_pass, stored_evaluation_pass  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
 from backend.tests.test_drift_hold_paths import hold
@@ -132,15 +133,33 @@ def shown_words(case):
         lambda a: any(r["현재 판정"] in PASS for r in csv.DictReader(io.StringIO(a.content.decode("utf-8-sig")))))
     say("inspection", asked(case, run), lambda a: a.json()["counts"].get("OK", 0))
     say("inspections", asked(case, base + "/inspections"), lambda a: any(r["counts"].get("OK", 0) for r in a.json()["items"]))
-    say("home", asked(case, "/api/v2/home"),
-        lambda a: any(p["awaitingReviewCount"] != 1 for p in a.json()["items"] if p["projectId"] == case.project["id"]))
+    project = case.project["id"]
+    home = case.api.get("/api/v2/home").raise_for_status().json()
+    cards = [p for p in home["items"] if p["projectId"] == project]
+    unknown = [p for p in home["uncounted"] if p["projectId"] == project]
+    if unknown:
+        assert not cards and len(unknown) == 1 and set(unknown[0]) == {"projectId", "name"}
+        said["home"] = None
+    else:
+        card, = cards
+        said["home"] = card["awaitingReviewCount"] != 1
     now = datetime.now(timezone.utc)
     say("day", asked(case, base + "/decision-summary", start=(now - timedelta(hours=20)).isoformat(), end=(now + timedelta(hours=1)).isoformat()),
         lambda a: a.json()["passed"])
     say("trends", asked(case, base + "/operation-trends", days=7), lambda a: a.json()["totals"]["passed"])
     for name, params in (("work list", {}), ("today", dict(summary=True, includeOtherProjects=True))):
-        say(name, asked(case, base + "/review", **params),   # it waits: a list that leaves it out says it is settled
-            lambda a: not any(str(i["id"]).endswith(case.id) for i in a.json()["items"]))
+        response = asked(case, base + "/review", **params)
+        if name == "today":
+            assert response is not None
+            body = response.json()
+            if project in body["unavailable"]:
+                assert body["unavailable"][project] == "unavailable" and not cards
+                assert body["items"] == [] and body["counts"] == {} and project not in body["otherProjects"]
+                assert not any(row["projectId"] == project for row in body.get("modelStops", []))
+                assert all(not str(row["id"]).endswith(case.id) for rows in body["otherProjects"].values() for row in rows)
+                said[name] = None
+                continue
+        say(name, response, lambda a: not any(str(i["id"]).endswith(case.id) for i in a.json()["items"]))
     say("printed report", True, lambda _: printed(case) in PASS)
     say("evaluation sheet", True, lambda _: on_the_sheet(case))
     return said
@@ -202,7 +221,7 @@ def test_second_person_gets_no_report_of_an_open_photo(make, state, kind):
         assert report_access._any_open(db, case.project, settings, "member", kind, case.root.name, "model", None)
 
 
-@pytest.mark.parametrize("word", ["합격", "재검", pytest.param("OK", marks=finding("LR1")), pytest.param("REVIEW", marks=finding("LR1"))])
+@pytest.mark.parametrize("word", ["합격", "재검", "OK", "REVIEW"])
 def test_deleting_a_project_counts_what_waits(make, word):
     case = make(model_pass if word in PASS else held_pass)
     case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
@@ -229,10 +248,9 @@ def test_line_and_list_hold_each_pass_once(make, shipped):
     case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", not shipped)
     assert totals(case) == ((4, 0) if shipped else (0, 0))
     case.settings(passRuleRevision=7)
-    assert totals(case) == (0, 4)
+    assert totals(case) == ((4, 0) if shipped else (0, 4))
 
 
-@finding("LP1")
 @pytest.mark.parametrize("shipped", [True, False])
 def test_a_pass_with_a_second_cause_stands_in_one_place(make, shipped):
     case = make()
@@ -241,23 +259,25 @@ def test_a_pass_with_a_second_cause_stands_in_one_place(make, shipped):
     hold(case.project)
     case.settings(passRuleRevision=7)
     compare(sum(totals(case)), 4)
+    assert totals(case) == (4, 0)
 
 
-@finding("LR4")
-def test_the_line_counts_only_photos_that_are_there(make):
+@pytest.mark.parametrize("shipped", [True, False])
+def test_the_line_counts_only_photos_that_are_there(make, shipped):
     case = make()
     grow(case, 2, 5)
-    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", not shipped)
     (case.root / "3").unlink()
-    assert totals(case) == (3, 0)
+    assert totals(case) == ((3, 0) if shipped else (0, 0))
     case.settings(passRuleRevision=7)
-    compare(totals(case), (0, 3))
+    compare(totals(case), (3, 0) if shipped else (0, 3))
 
 
-def test_unknown_cause_stays_in_the_list(make):
+@pytest.mark.parametrize("shipped", [True, False])
+def test_unknown_cause_stays_in_the_list(make, shipped):
     case = make()
     grow(case, 2, 5)
-    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", not shipped)
     case.settings(passRuleRevision=7)
     case.monkeypatch.delitem(held_now.MODEL_PAGE, "pass_rule_changed")
     assert totals(case) == (4, 0)
@@ -271,65 +291,75 @@ def test_every_answer_of_the_asked_conditions_has_a_page():
             "label_added_after_training", "pass_candidate_held"} == set(held_now.MODEL_PAGE)
 
 
-@finding("LR3")
+@pytest.mark.parametrize("shipped", [True,
+                                     pytest.param(False, marks=finding("LR3 before automatic pass opens: restoring the same value must end the hold"))])
 @pytest.mark.parametrize("cause", ["criterion", "good label"])
-def test_the_cause_put_right_gives_the_photos_back(make, cause):
+def test_the_cause_put_right_gives_the_photos_back(make, cause, shipped):
     """The settings are put back as they were, on the page to which the line leads. Every change has a number of its own, so the
     passes stay held: then the photos have to be in the list again, or nothing on the page says what is left to do."""
     case = make()
     grow(case, 2, 5)
-    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", not shipped)
     key = "passRuleRevision" if cause == "criterion" else "normalRevision"
     now = store.metadata(case.project)[0].get(key, 0)
     case.settings(**{key: now + 1})
-    assert totals(case) == (0, 4)
+    assert totals(case) == ((4, 0) if shipped else (0, 4))
     case.settings(**{key: now + 2})   # the old value again, under the next number
-    assert case.api.get(case.run).raise_for_status().json()["reviewCount"] == 4
-    compare(totals(case)[0], 4)
+    expected = 4 if shipped else 0
+    assert case.api.get(case.run).raise_for_status().json()["reviewCount"] == expected
+    compare(totals(case), (expected, 0))
 
 
-@finding("LR2")
-def test_one_damaged_record_refuses_no_other_work(make):
+@pytest.mark.parametrize("shipped", [True, False])
+@pytest.mark.parametrize("indexed", [True, False])
+def test_one_damaged_record_refuses_no_other_work(make, shipped, indexed):
     """Not a filling: the kept region of one pass is lost. That does not end by waiting. Every exit holds such a pass by itself."""
     case = make()
     grow(case, 2, 5)
-    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
-    assert totals(case) == (4, 0)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", not shipped)
+    assert totals(case) == ((4, 0) if shipped else (0, 0))
     case.record(lambda row: row["passBasis"].pop("region"))
-    whole(case.project)
+    if indexed:
+        whole(case.project)
     other = case.api.post("/api/v2/projects", json=dict(name="다른 프로젝트", task="classification")).raise_for_status().json()["id"]
     codes = []
     for base in (case.base, f"/api/v2/projects/{other}"):
         answer = case.api.get(base + "/review", params=dict(summary=True, includeOtherProjects=True))
         codes.append((answer.status_code, answer.json().get("code")))
     compare(codes, [(200, None)] * 2)
+    assert totals(case) == ((4, 0) if shipped else (1, 0))
+    damaged = [item for item in queue(case)["items"] if item["id"] == "inspection/" + case.id]
+    assert [item["reason"] for item in damaged] == [pass_stops.UNREADABLE]
 
 
-def test_photos_of_one_arrival_under_two_criteria_are_told_apart(make):
+@pytest.mark.parametrize("shipped", [True, False])
+def test_photos_of_one_arrival_under_two_criteria_are_told_apart(make, shipped):
     """One photo speaks for all that came in alike: only for those that were judged by the same settings."""
     case = make()
     grow(case, 2, 5)
-    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", not shipped)
     case.settings(passRuleRevision=7)
     case.record(lambda row: row["passBasis"].update(passRuleRevision=7))
     whole(case.project)
-    assert totals(case) == (1, 3)
+    assert totals(case) == ((4, 0) if shipped else (0, 3))
 
 
-def test_a_deleted_inspection_is_in_no_line(make):
+@pytest.mark.parametrize("shipped", [True, False])
+def test_a_deleted_inspection_is_in_no_line(make, shipped):
     case = make()
-    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", not shipped)
     case.settings(passRuleRevision=7)
-    assert totals(case) == (0, 1)
+    assert totals(case) == ((1, 0) if shipped else (0, 1))
     case.settings(archivedInspections={case.root.name: dict(at="2026-12-30T00:00:00+00:00", deletedAt="2026-12-30T00:00:00+00:00")})
     assert totals(case) == (0, 0)
 
 
-def test_no_line_of_a_project_without_the_right(make):
+@pytest.mark.parametrize("shipped", [True, False])
+def test_no_line_of_a_project_without_the_right(make, shipped):
     case = make()
-    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    case.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", not shipped)
     case.settings(passRuleRevision=7)
-    assert totals(case) == (0, 1)
+    assert totals(case) == ((1, 0) if shipped else (0, 1))
     other = case.api.post("/api/v2/projects", json=dict(name="다른 프로젝트", task="classification")).raise_for_status().json()["id"]
     reader = exits._person(case, "elsewhere", "viewer")
     user = next(u["id"] for u in case.api.app.state.accounts.users() if u["username"] == "elsewhere")
@@ -342,7 +372,10 @@ def test_no_line_of_a_project_without_the_right(make):
             answer = reader.get(path, params=dict(summary=True, includeOtherProjects=True)).raise_for_status().json()
             assert not answer.get("modelStops") and case.project["id"] not in answer["otherProjects"], (mode, answer)
         mine = case.api.get(path, params=dict(summary=True, includeOtherProjects=True)).raise_for_status().json()
-        assert [s["projectId"] for s in mine["modelStops"]] == [case.project["id"]]
+        if shipped:
+            assert not mine.get("modelStops") and mine["otherProjects"][case.project["id"]][0]["group"]["total"] == 1
+        else:
+            assert [s["projectId"] for s in mine["modelStops"]] == [case.project["id"]]
     finally:
         reader.close()
 
@@ -410,11 +443,16 @@ def test_today_names_or_refuses_a_project_that_is_filled(plant, monkeypatch):  #
     with ledger.connection(plant.directory) as db:
         db.execute("update mes.trend_lookup_fill set last=0,done=0")
     stall(monkeypatch)
-    answer = ask()
-    assert (answer.status_code, answer.json()["code"]) == (503, "records_preparing")
+    body = ask().raise_for_status().json()
+    assert body["unavailable"] == {plant.project["id"]: "unavailable"}
+    assert plant.project["id"] not in body["otherProjects"] and other not in body["unavailable"]
+    primary = plant.api.get(plant.base + "/review", params=dict(summary=True, includeOtherProjects=True)).raise_for_status().json()
+    assert primary["unavailable"] == body["unavailable"] and other in primary["otherProjects"]
+    assert primary["items"] == [] and primary["counts"] == {}
+    refused = plant.api.get(plant.base + "/review", params=dict(summary=True))
+    assert (refused.status_code, refused.json()["code"]) == (503, "records_preparing")
 
 
-@finding("LR5")
 def test_the_overview_goes_on_beside_a_project_that_is_filled(plant, monkeypatch):  # noqa: F811
     files(plant, 1)
     write(plant, [photo(1, "합격")])

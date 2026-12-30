@@ -2,12 +2,33 @@ import { describe, expect, it } from 'vitest';
 import { friendlyMessage } from './api/errors';
 import { modelPackage } from './messages';
 import {
+  correctionWarning,
   diskCapacity,
   diskRate,
   diskSize,
+  projectRemovalWork,
   removalWarning,
   storageText,
 } from './messages.lifecycle';
+
+describe('프로젝트 삭제와 정정 통보', () => {
+  it('삭제 전과 후에 각각 건수를 밝히고 직접 알리도록 안내한다', () => {
+    const before = projectRemovalWork({ undeliveredCorrections: 2 });
+    const after = correctionWarning(3, true);
+    expect(before).toContain('2건을 보낼 수 없습니다');
+    expect(after).toContain('3건을 보내지 못했습니다');
+    for (const message of [before, after]) expect(message).toContain('수신처에 직접 알려');
+  });
+
+  it('알 수 없는 건수와 0건을 구별한다', () => {
+    for (const n of [null, undefined]) {
+      expect(projectRemovalWork({ undeliveredCorrections: n })).toContain('확인할 수 없습니다');
+      expect(correctionWarning(n, true)).toContain('확인할 수 없습니다');
+    }
+    expect(projectRemovalWork({ undeliveredCorrections: 0 })).toBe('');
+    expect(correctionWarning(0, true)).toBe('');
+  });
+});
 
 describe('여유 공간 비교', () => {
   const minimumFreeBytes = 5 * 1024 ** 3;

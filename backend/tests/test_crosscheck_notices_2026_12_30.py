@@ -2,6 +2,7 @@
 order in which an input is confirmed (R672, R688). Report: docs/rebuild/crosscheck-notices-2026-12-30.md."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
@@ -12,6 +13,7 @@ from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
 from backend.api.v2 import carried, classification_gate, decision_records, drift_gate, drift_watch, inspection, pass_stops, photo_history, project_removal, store
 from backend.api.v2.errors import ApiV2Error
@@ -29,12 +31,13 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  #
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import MODEL, OLD, site  # noqa: F401  (fixture)
 from backend.tests.test_edge_labels_2026_12_27 import confirmed_line  # noqa: F401  (fixture)
 from backend.tests.test_line_prerequisites_2026_12_22 import infer, line_key
+from backend.tests.test_record_recovery_2026_12_23 import spoil
 from backend.tests.test_restored_passes_2026_12_24 import (  # noqa: F401  (fixtures)
     backed_up, case as restorable, drain, passed_by_a_person, restored,
 )
 from backend.tests.test_secondcheck_undo_2026_12_24 import UNMATCHED, Unread, set_action
 from backend.tests.test_team_assistant import session  # noqa: F401  (fixture)
-from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+from backend.tests.test_team_server import ORIGIN, login, team  # noqa: F401  (fixture)
 from backend.tests.test_unreadable_action_2026_12_25 import another_process, first_read, started_again
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver, percent
 
@@ -333,8 +336,7 @@ def later_notices(case):
     return [(n["verdict"], n["noticeRevision"]) for n in told(case)]
 
 
-@pytest.mark.parametrize("looked", [
-    pytest.param("no page", marks=pytest.mark.xfail(raises=Finding, strict=True, reason="W3")), "the page of the deletion"])
+@pytest.mark.parametrize("looked", ["no page", "the page of the deletion"])
 @pytest.mark.parametrize("before", ["queued", "received"])
 def test_an_inspection_deleted_before_anybody_met_the_photo_leaves_no_pass(reviewers, monkeypatch, before, looked):  # noqa: F811
     """No exit read the photo, so no name waits for the comparison. The deletion is the last chance to read its history."""
@@ -410,7 +412,6 @@ def test_an_inspection_deleted_after_a_restart_is_settled(reviewers, monkeypatch
     assert exits.day_count(case) == REVIEW and not case.receiver.queued()
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W4")
 def test_a_project_with_a_photo_nobody_met_is_deleted_at_the_first_approval(reviewers, monkeypatch):  # noqa: F811
     """The receiver answers. Only the comparison has not come yet."""
     case = exits.Case(reviewers, monkeypatch).by_person()
@@ -429,7 +430,6 @@ def test_a_project_with_a_photo_nobody_met_is_deleted_at_the_first_approval(revi
     assert [n["verdict"] for n in told(case)] == [PASS, REVIEW]
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W5")
 def test_the_number_of_undelivered_corrections_stays_with_the_deletion(reviewers, monkeypatch):  # noqa: F811
     case = exits.Case(reviewers, monkeypatch).by_person()
     assert exits.notice(case) == PASS
@@ -447,7 +447,6 @@ def test_the_number_of_undelivered_corrections_stays_with_the_deletion(reviewers
         raise Finding(sorted(line))
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W6")
 def test_the_sentence_of_the_five_seconds_names_the_comparison(reviewers, monkeypatch):  # noqa: F811
     case = Unread(reviewers, monkeypatch).made("newest", "off")
     with first_read(monkeypatch):
@@ -585,3 +584,209 @@ def test_the_cases_of_w1_and_w2_fail_without_their_repair(reviewers, monkeypatch
         with pytest.raises(Finding) as failed:
             test_a_mark_without_work_does_not_keep_the_recheck(reviewers, monkeypatch)
     print("WITHOUT", repair, failed.value.args)
+
+
+# ------------------------------------------------------------------ E. third reading: what the repairs of W3 to W7 let through
+
+def owed_without_receiver(case):
+    """The receiver has a pass, the notice is switched off, and a person rejects the photo."""
+    case.by_person()
+    assert exits.notice(case) == PASS
+    case.api.put(case.base + "/decision-webhook", json=dict(url=None)).raise_for_status()
+    decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    assert carried.idle(30)
+    return case
+
+
+def seen_before(case):
+    return case.api.get(case.base + "/removal-holds?includeProject=true").raise_for_status().json()
+
+
+def recorded(case):
+    root = store.v2_dir(case.project).parent.parent
+    return json.loads((root / project_removal.RECORD).read_text(encoding="utf-8").splitlines()[-1])
+
+
+def approved(case, **params):
+    """The answer of the deletion as the browser gets it: an error nobody handles is a 500."""
+    with contextlib.closing(TestClient(case.api.app, base_url=ORIGIN, raise_server_exceptions=False)) as browser:
+        browser.headers.update(case.api.headers)
+        browser.cookies.update(case.api.cookies)
+        return browser.delete(params.pop("path", case.base), params=params)
+
+
+def broken(case):
+    """The file of the inspection as a failed disk leaves it."""
+    assert carried.idle(30)
+    for name in ("run.sqlite-wal", "run.sqlite-shm"):
+        (case.root / name).unlink(missing_ok=True)
+    (case.root / "run.sqlite").write_bytes(b"damaged" * 1000)
+
+
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W8")
+@pytest.mark.parametrize("receiver", ["none", "answers"])
+def test_a_project_with_a_broken_inspection_can_still_be_deleted(reviewers, monkeypatch, receiver):  # noqa: F811
+    """As before the repair of W3. No pass was ever told, so nothing is owed to anybody."""
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    with decision_records.connection(case.receiver.directory) as db:
+        db.execute("delete from mes.outbox")
+        db.execute("delete from mes.notice_pass_due")
+        if receiver == "none":
+            db.execute("delete from mes.hook")
+    broken(case)
+    before = seen_before(case)
+    answer = approved(case)
+    print("BROKEN PROJECT", receiver, before.get("undeliveredCorrections"), answer.status_code, answer.text[:300])
+    if answer.status_code != 200:
+        raise Finding(receiver, answer.status_code, answer.text[:300])
+    assert not case.receiver.directory.parent.exists()
+
+
+def test_a_broken_inspection_alone_is_refused_as_before(reviewers, monkeypatch):  # noqa: F811
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    case.api.post(case.run + "/archive").raise_for_status()
+    broken(case)
+    answer = approved(case, path=case.run)
+    assert (answer.status_code, answer.json()["code"]) == (503, "record_file_unreadable")
+
+
+def test_the_three_counts_agree(reviewers, monkeypatch):  # noqa: F811
+    case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    before = seen_before(case)["undeliveredCorrections"]
+    removed = case.api.delete(case.base).raise_for_status().json()["removed"]["undeliveredCorrections"]
+    assert (before, removed, recorded(case)["undeliveredCorrections"]) == (1, 1, 1)
+
+
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W10")
+def test_an_unreadable_record_is_not_counted_as_nothing_owed(reviewers, monkeypatch):  # noqa: F811
+    case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    spoil(case.project, case.id)
+    before = seen_before(case)["undeliveredCorrections"]
+    answer = approved(case)
+    after = answer.json()["removed"]["undeliveredCorrections"] if answer.status_code == 200 else None
+    line = recorded(case)["undeliveredCorrections"] if answer.status_code == 200 else None
+    print("SPOILED ROW", before, answer.status_code, after, line, answer.text[:200])
+    if 0 in (before, after, line):
+        raise Finding(before, after, line)
+
+
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W10")
+def test_a_lost_ledger_is_not_counted_as_nothing_owed(reviewers, monkeypatch):  # noqa: F811
+    case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    for file in case.receiver.directory.glob(decision_records.FILE + "*"):
+        file.unlink()
+    before = seen_before(case)["undeliveredCorrections"]
+    answer = approved(case)
+    after = answer.json()["removed"]["undeliveredCorrections"] if answer.status_code == 200 else None
+    line = recorded(case)["undeliveredCorrections"] if answer.status_code == 200 else None
+    print("LOST LEDGER", before, answer.status_code, after, line, answer.text[:200])
+    if 0 in (before, after, line):
+        raise Finding(before, after, line)
+
+
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W11")
+def test_a_count_that_cannot_be_read_is_unknown_at_every_place(reviewers, monkeypatch):  # noqa: F811
+    """The page says that the number is unknown and lets the person approve."""
+    case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
+
+    def unavailable(*given):
+        raise OSError("unavailable")
+
+    monkeypatch.setattr(decision_records, "_corrections", unavailable)
+    before = seen_before(case)["undeliveredCorrections"]
+    answer = approved(case)
+    print("UNKNOWN", before, answer.status_code, answer.text[:300])
+    assert before is None
+    if answer.status_code != 200:
+        raise Finding(answer.status_code, answer.text[:300])
+    assert answer.json()["removed"].get("undeliveredCorrections") is None and recorded(case)["undeliveredCorrections"] is None
+
+
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W12")
+def test_an_approval_holds_for_the_corrections_it_was_shown(reviewers, monkeypatch):  # noqa: F811
+    """The preview says that nothing is lost. The notice is switched off before the approval arrives."""
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    assert exits.notice(case) == PASS
+    case.receiver.status = 503
+    decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    seen = seen_before(case)
+    case.api.put(case.base + "/decision-webhook", json=dict(url=None)).raise_for_status()
+    answer = approved(case, expectedName=seen["name"], expectedPhotos=seen["photos"], expectedExcluded=seen["excluded"],
+                      expectedModels=seen["models"], expectedHolds=json.dumps(seen["holds"]))
+    print("APPROVED", seen["undeliveredCorrections"], answer.status_code, answer.text[:300])
+    if answer.status_code == 200 and answer.json()["removed"]["undeliveredCorrections"] != seen["undeliveredCorrections"]:
+        raise Finding(seen["undeliveredCorrections"], answer.json()["removed"]["undeliveredCorrections"])
+    assert answer.status_code == 409
+
+
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W9")
+def test_the_card_of_the_assistant_names_the_corrections(reviewers, monkeypatch):  # noqa: F811
+    from backend.assistant import project_deletion
+
+    case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    shown = project_removal.preview(case.project).counts()
+    raw = case.api.delete(case.base).raise_for_status().json()
+    receipt = project_deletion.receipt(case.project["id"], raw)
+    print("CARD", sorted(shown), receipt)
+    if "undeliveredCorrections" not in shown and "undeliveredCorrections" not in receipt:
+        raise Finding(sorted(shown), sorted(receipt))
+
+
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W13")
+def test_the_first_approval_through_the_assistant_stands(reviewers, monkeypatch):  # noqa: F811
+    """``project_removal.reviewed_removal`` holds what the card showed. The settlement itself changes the ledger."""
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    assert exits.notice(case) == PASS and carried.idle(30)
+    damaged(case)
+    with store.project_lock(case.project):
+        token = project_removal.reviewed_removal.set(project_removal.preview(case.project))
+        try:
+            decision_records.settle_removal(case.project, {})
+            try:
+                with project_removal.guard_removal(case.project):
+                    changed = None
+            except ApiV2Error as refused:
+                changed = (refused.code, refused.message)
+        finally:
+            project_removal.reviewed_removal.reset(token)
+    print("THROUGH THE ASSISTANT", changed, [n["verdict"] for n in told(case)])
+    if changed:
+        raise Finding(*changed)
+
+
+@pytest.mark.parametrize("receiver", ["on", "off"])
+def test_the_preview_changes_and_plans_nothing(reviewers, monkeypatch, receiver):  # noqa: F811
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    assert exits.notice(case) == PASS
+    if receiver == "off":
+        case.api.put(case.base + "/decision-webhook", json=dict(url=None)).raise_for_status()
+    assert carried.idle(30)
+    damaged(case)
+
+    def kept():
+        with closing(sqlite3.connect(case.receiver.directory / decision_records.FILE)) as ledger, \
+                closing(sqlite3.connect(case.root / "run.sqlite")) as run:
+            rows = [list(ledger.iterdump()), list(run.iterdump())]
+        folder = case.receiver.directory.parent
+        files = {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*")
+                 if path.is_file() and not path.name.endswith(("-wal", "-shm")) and ".sqlite" not in path.name}
+        return rows, files, len(case.receiver.sent), set(carried._found), list(carried._tasks), dict(carried._named)
+
+    before = kept()
+    assert [seen_before(case)["undeliveredCorrections"] for _ in range(3)] == [int(receiver == "off")] * 3
+    assert kept() == before
+
+
+@pytest.mark.parametrize("count", [2000, 20000])
+def test_how_long_the_histories_of_a_healthy_inspection_take(reviewers, monkeypatch, count):  # noqa: F811
+    """A measurement: every deletion reads every history of the inspection, under the project's lock."""
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    with inspection.connection(case.root) as db:
+        for table in ("photos", "evidence", "decisions", "decision_actions"):
+            key, *rest = [r[1] for r in db.execute(f"pragma table_info({table})")]
+            db.executemany(f"insert into {table} select ?,{','.join(rest)} from {table} where {key}=1",
+                           ((n,) for n in range(2, count + 1)))
+    with store.project_lock(case.project):
+        begun = time.monotonic()
+        assert carried.settle_before_removal(case.project, case.root, store.metadata(case.project)[0]) == set()
+        print("HISTORIES", count, round(time.monotonic() - begun, 2), "s, load", os.getloadavg())

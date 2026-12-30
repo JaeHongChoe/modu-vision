@@ -1547,6 +1547,21 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     if (!rows) fieldReservations.set(id, (rows = new Map()));
     return rows;
   };
+  function removalCounts(id: string) {
+    const r = rec(id);
+    const photos =
+      r.dataset.kind === 'classification'
+        ? Object.keys(r.dataset.photos).length
+        : r.dataset.photos.length;
+    const models = r.project.status === 'trained' ? 1 : 0;
+    return {
+      name: r.project.name,
+      photos,
+      models,
+      undeliveredCorrections: scene.has('undelivered-corrections') ? 2 : 0,
+    };
+  }
+
   const api: Api = {
     drafts: fakeLabelDrafts(
       fakeDraftHost({
@@ -1944,15 +1959,11 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     async deleteProject(id) {
       const r = rec(id);
       if (r.project.status === 'training') throw new ApiError('training_running', F.projectBusy);
-      const photos =
-        r.dataset.kind === 'classification'
-          ? Object.keys(r.dataset.photos).length
-          : r.dataset.photos.length;
-      const models = r.project.status === 'trained' ? 1 : 0;
+      const removed = removalCounts(id);
       records.delete(id);
       const i = recent.findIndex((x) => x.id === id);
       if (i >= 0) recent.splice(i, 1);
-      return { name: r.project.name, photos, models };
+      return removed;
     },
 
     async setNormalLabel(id, label, revision) {
@@ -3540,6 +3551,15 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     }),
     scene,
   );
+  site.removalSummary = async (id) => {
+    const counts = removalCounts(id);
+    return {
+      ...counts,
+      excluded: 0,
+      holds: await site.removalHolds(id),
+      undeliveredCorrections: scene.has('holds-unavailable') ? null : counts.undeliveredCorrections,
+    };
+  };
   if (scene.has('daily-rejections')) {
     const summary = site.decisionSummary;
     site.decisionSummary = async (projectId, range) => ({

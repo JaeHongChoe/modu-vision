@@ -2456,6 +2456,20 @@ def _paid(root, since, pids=None):
             (root / OWED).unlink(missing_ok=True)
 
 
+def _unreadable_passes(db, pids):
+    """The same candidates for a background comparison and the final reading before deletion."""
+    if not pids:
+        return set()
+    tables = {row[0] for row in db.execute("select name from main.sqlite_master where type='table'")}
+    if not {"photos", "run"} <= tables or db.execute(
+            "select 1 from main.run where case when json_valid(spec) then json_extract(spec,'$.mode') end='sorting'").fetchone():
+        return set()
+    held = ("select 1 from main.evidence e where e.pid=p.id and case when json_valid(e.details) then "
+            "json_extract(e.details,'$.needsReview') end") if "evidence" in tables else "select 1 where 0"
+    return {pid for pid, in db.execute(f"""select p.id from main.photos p where p.decision is not 'NG'
+        and p.id in (select value from json_each(?)) and not exists ({held})""", (json.dumps(sorted(pids)),))}
+
+
 def unreadable_action(db, pids):
     """Whoever finds a photo with an action that nobody can read (``photo_history.unreadable``) and whose inspection still
     stores a pass names it here. What was damaged moves no change mark, so no comparison would look at it. The background
@@ -2471,14 +2485,7 @@ def unreadable_action(db, pids):
     root = Path(file).parent
     if not file or Path(file).name != "run.sqlite" or root.parent.name != "inspections" or getattr(_mine, "reading", None) == root.name:
         return
-    tables = {row[0] for row in db.execute("select name from main.sqlite_master where type='table'")}
-    if not {"photos", "run"} <= tables or db.execute(
-            "select 1 from main.run where case when json_valid(spec) then json_extract(spec,'$.mode') end='sorting'").fetchone():
-        return
-    held = ("select 1 from main.evidence e where e.pid=p.id and case when json_valid(e.details) then "
-            "json_extract(e.details,'$.needsReview') end") if "evidence" in tables else "select 1 where 0"
-    passing = {pid for pid, in db.execute(f"""select p.id from main.photos p where p.decision is not 'NG'
-        and p.id in (select value from json_each(?)) and not exists ({held})""", (json.dumps(sorted(pids)),))}
+    passing = _unreadable_passes(db, pids)
     here = os.path.realpath(root)
     with _guard:
         passing -= {pid for folder, pid in _found if folder == here}
@@ -2573,9 +2580,10 @@ def settle_before_removal(project, root, state):
     with _guard:
         pids = {pid for folder, pid in _found if folder == here}
     since = _owed(root)
-    if since is not None:
-        with _reading(root.name), inspection.preview_connection(root) as db:
-            pids.update(photo_history.unreadable(db))
+    # A direct deletion can be the first reader since an action was damaged. No change
+    # mark, page visit or pending task is needed for this last check of the inspection.
+    with _reading(root.name), inspection.preview_connection(root) as db:
+        pids.update(_unreadable_passes(db, photo_history.unreadable(db)))
     if not pids:
         return set()
     if len(pids) <= REMOVAL_COMPARE_LIMIT:

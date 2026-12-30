@@ -1,3 +1,4 @@
+import { countWaiting } from '../../domain/waitingCount';
 import { PreparingRecords, preparingRecords } from '../access/recordPreparation';
 import { canTrain } from '../../domain/resumeStep';
 import { PassNote } from '../../components/ReleaseNote';
@@ -836,7 +837,7 @@ function Todo({
   const secondError = second.read && second.query.isError;
   const secondPending = second.read && !secondError && !second.query.isFetchedAfterMount;
   const stops = secondPreparing ? [] : second.stops;
-  const available = second.photos.reduce((sum, item) => sum + (item.group?.total ?? 1), 0);
+  const available = countWaiting(second.photos).total;
   const photo = second.photos[0];
   const route = photo && target(project.id, photo);
 

@@ -107,7 +107,7 @@ class UncountedProject(BaseModel):
 class HomeSummary(BaseModel):
     places: int  # projects taken from the list, even when a summary could not be given
     items: list[HomeProject]
-    # Projects whose settings kept changing while they were counted. They are in no other list and in no count.
+    # Projects whose settings changed or whose ledger is still being indexed. None of their numbers are known.
     uncounted: list[UncountedProject] = []
     trainingDevice: TrainingDeviceState | None = None
     storageWarning: StorageWarning | None = None
@@ -406,9 +406,9 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
                     lambda project=project: summarize(project, actor),
                     lambda project=project: review_counts.check_settings(store.metadata(project)[0]))
             except ApiV2Error as error:
-                if error.code != "settings_changing":
+                if error.code not in ("settings_changing", "records_preparing"):
                     raise
-                # Its settings are only being saved: it is not stopped. It is named and keeps its place on the page.
+                # A settings change or a refill affects this project alone. Do not publish a zero.
                 item = None
                 if access.role(store.metadata(project)[0], actor):
                     uncounted.append(dict(projectId=project["id"], name=project["name"]))

@@ -54,21 +54,22 @@ RECORD = "deleted-projects.jsonl"   # beside the projects, so it stays when one 
 def _open_work(project, db):
     """``(decisions waiting for a second person, rechecks nobody has decided)`` that go with the project. A stored pass
     that is none now (``pass_stops``) is a re-check here as in every list. ``db`` has the decision ledger attached."""
-    from . import inspection, pass_stops
+    from . import inspection, pass_stops, stored_values
     directory, state = store.v2_dir(project), store.metadata(project)[0]
-    waiting, undecided = db.execute("""
+    waiting, undecided = db.execute(f"""
         select count(case when json_extract(body,'$.lineSecondCheck.state')='pending' then 1 end),
-               count(case when json_extract(body,'$.verdict')='재검'
+               count(case when {stored_values.verdict_sql()}='재검'
                      and coalesce(json_extract(body,'$.lineSecondCheck.state'),'')!='pending' then 1 end)
         from mes.decisions where json_extract(body,'$.source')='api'""").fetchone()
     gone, stops, modes = inspection.deleted_run_ids(state), pass_stops.Stops(project, state, db), {}
     # What nobody has to answer any more, a reject that is not a person's, is not read.
-    for did, body in db.execute("""
+    for did, body in db.execute(f"""
             select id, body from mes.decisions where json_extract(body,'$.source')!='api'
-            and (json_extract(body,'$.verdict')!='불합격' or json_extract(body,'$.humanVerdict') is not null)
+            and ({stored_values.verdict_sql()}!='불합격' or json_extract(body,'$.humanVerdict') is not null)
             union all select id, body from mes.decisions where json_extract(body,'$.source')='api'
-            and json_extract(body,'$.verdict')='합격'"""):
+            and {stored_values.verdict_sql()}='합격'"""):
         row = json.loads(body)
+        row["verdict"] = stored_values.verdict(row.get("verdict"))
         line = row["source"] == "api"
         if not line and did.rpartition("-")[0] in gone:
             continue
@@ -146,6 +147,7 @@ def write_record(root, project, actor, removed, work, holds=None, request=None):
     line = json.dumps(dict(at=datetime.now(timezone.utc).isoformat(), project=project["id"], name=project["name"],
                            by=actor, endedRejectHolds=holds, photos=removed["photos"], models=removed["models"],
                            secondChecks=work[0] if work else None, undecided=work[1] if work else None,
+                           undeliveredCorrections=removed.get("undeliveredCorrections"),
                            **({"request": request} if request else {})),
                       ensure_ascii=False)
     try:

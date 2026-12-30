@@ -452,12 +452,19 @@ export function bestMarks<T extends CandidateValidation>(
  * 운영 모델과의 개수 차이 (보조 수치). 개수는 모델마다 0 이상이고, 차이만 부호를 가진다.
  * 화면은 부호 대신 "n 적음/많음"으로 말한다. 기준이 없거나 비교할 수 없으면 null.
  */
-export function differenceFrom(value: number | null, base: number | null): number | null {
-  return value === null || base === null ? null : value - base;
+export function differenceFrom(
+  value: number | null | undefined,
+  base: number | null | undefined,
+): number | null {
+  return value == null || base == null ? null : value - base;
 }
 
-/** 재검이 비교한 사진의 몇 %인가 (미검이 적어도 전부 재검일 수 있다) */
-export const reviewShare = (review: number, total: number): number | string => {
+/** 사람이 확인할 사진이 비교한 사진의 몇 %인가. 서버가 장수를 주지 않았으면 비율도 없다 (V20) */
+export const reviewShare = (
+  review: number | null | undefined,
+  total: number,
+): number | string | null => {
+  if (review == null) return null;
   if (total <= 0 || review <= 0) return 0;
   if (review >= total) return 100;
   const rounded = Math.round((review / total) * 100);

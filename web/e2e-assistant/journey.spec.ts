@@ -104,12 +104,12 @@ async function readToEnd(panel: Locator, card: Locator) {
       const bar = el.querySelector('.tl-actbar')!.getBoundingClientRect();
       return { from: body.top - top, to: Math.min(body.bottom, bar.top) - top };
     });
-  /** 남은 거리가 단추 줄 위로 보이는 높이 안이면 한 번에 끝에 닿는다 */
+  /** 남은 거리가 글이 보이는 높이 안이면 한 번에 끝에 닿는다 */
   const near = () =>
     card.evaluate((el) => {
-      const area = el.closest('.ap-body')!.getBoundingClientRect();
-      const bar = el.querySelector<HTMLElement>('.tl-actbar')!.offsetHeight;
-      return el.getBoundingClientRect().bottom - area.bottom + 8 <= area.height - bar;
+      const area = el.closest('.ap-body')!;
+      const end = area.getBoundingClientRect().top + area.clientHeight;
+      return el.getBoundingClientRect().bottom - end + 8 <= area.clientHeight;
     });
   let last = false;
   for (let presses = 0; presses < 12; presses += 1) {
@@ -864,7 +864,9 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       await expect(targets.locator('bdi')).toHaveText([/\.png$/i, /\.png$/i]);
       const warning = card.getByText('삭제한 뒤에는 복구할 수 없습니다.', { exact: true });
       const approve = card.getByRole('button', { name: '승인하고 실행' });
-      await approve.scrollIntoViewIfNeeded();
+      // 카드가 창보다 길다. 전에는 이 문장이 떠 있는 단추 줄 밑에 가린 채로도 화면 안이라고 세었다.
+      await showEnd(card);
+      await expect(approve).toBeInViewport({ ratio: 1 });
       await expect(warning).toBeInViewport({ ratio: 1 });
       expect(
         await card.evaluate((el) => {

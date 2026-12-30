@@ -86,3 +86,60 @@ Development server (`mvr`), one process. My file as committed: 39 passed, 5 expe
 ## Not checked in the second reading
 
 A browser (W5 and W7 are read from the web source), a receiver over a real connection, a complete deletion of 2,000 photos, a second address entered between a pass and its correction, two approvals at the same moment, the whole backend suite, the hosted lane.
+
+# Third reading: W3 to W7 after the repair
+
+**Verdict: not signed.** W3 to W7 are closed as reported, and I found no order left in which a receiver keeps a wrong pass; but the repair of W3 makes a project with one unreadable inspection file impossible to delete (W8), and in two situations the person who deletes is still not told of the corrections that are lost (W9, W10).
+
+Read: fa611565bd, 927caa3042, 915204a993, 1aa3d620b4 and b924811470 on the joint head e702f46855. No product file was changed in this branch.
+
+## 1. Closed or not
+
+The proof is a group rollback, not one repair at a time: `carried.py`, `decision_records.py`, `lifecycle.py` and `project_removal.py` as they were before fa611565bd, in the working copy on the server only. Nothing else had changed in these four files since. For the web the changes of 927caa3042 in the two adapters were taken back.
+
+| No. | State | Fails before, passes after |
+|---|---|---|
+| W3 | closed | `test_an_inspection_deleted_before_anybody_met_the_photo_leaves_no_pass` (`no page`, queued and received) |
+| W4 | closed for the page and the API; for the assistant see W13 | `test_a_project_with_a_photo_nobody_met_is_deleted_at_the_first_approval` |
+| W5 | closed for the page, the answer and the record; for the assistant see W9 | `test_the_number_of_undelivered_corrections_stays_with_the_deletion`, `test_the_three_counts_agree`, and one case each in `adapter.test.ts` and `fake.test.ts` |
+| W6 | closed | `test_the_sentence_of_the_five_seconds_names_the_comparison` |
+| W7 | closed; the right is unchanged | the author's `test_project_approval_settles_what_the_receiver_is_owed` (`retry`, `disabled`) asks for the new sentence |
+
+The author's changes in my file only remove the four marks of W3 to W6. No assertion was changed, so each is as strong as before.
+
+## 2. New findings
+
+| No. | Severity, for whom | Place | Input | Answer of the product | Required | Case |
+|---|---|---|---|---|---|---|
+| W8 | MEDIUM, comes from the repair of W3. For who deletes a project | `backend/api/v2/carried.py`, `settle_before_removal`: the new reading of the histories stands outside the `try` that catches a file nobody can read | The file `run.sqlite` of one inspection is damaged. The project is deleted, with or without a receiver, and no pass was ever told | 503 `record_file_unreadable` at every approval: restore a backup. Before the repair the same project was deleted (200). `ending_holds` states the rule: "unavailable counts must not prevent removal" | Settle such an inspection from the ledger (its passes become 재검), or count its corrections as unknown, and let the deletion go on | `test_a_project_with_a_broken_inspection_can_still_be_deleted` (two) |
+| W9 | MEDIUM. For who deletes a project through the assistant | `backend/api/v2/project_removal.py` (`Review.counts`), `backend/assistant/project_deletion.py` (`receipt`), `web/src/assistant/removal.ts` | The notice is off and one correction is owed; the deletion is approved on the assistant's card | Neither the card nor the result names the lost correction. Only the record on the server has it. This is W5 on the other way to delete | The same number and sentence on the card and in the result | `test_the_card_of_the_assistant_names_the_corrections` |
+| W10 | MEDIUM. For who approves | `backend/api/v2/decision_records.py`: `_corrections` skips a record nobody can read; `undelivered_on_removal` and `settle_removal` take a missing ledger for an empty one | (a) The ledger record of the photo is damaged. (b) The ledger file is gone, which the product itself logs as lost | (a) The preview says 0, so the page says nothing; the deletion and the record say 1. (b) 0 at all three places, although a pass was told and taken back | Unknown (`null`), for which the page already has a sentence | `test_an_unreadable_record_is_not_counted_as_nothing_owed`, `test_a_lost_ledger_is_not_counted_as_nothing_owed` |
+| W11 | MINOR. For who approves | `backend/api/v2/decision_records.py`, `settle_removal` | The corrections cannot be counted. The fault is put in by the case, as in the author's own | The page says the number is unknown and offers the approval. The approval ends in 500 without a reason. The older code failed there too, but nothing had offered it | Delete with the number unknown in the answer and the record, or refuse with a reason | `test_a_count_that_cannot_be_read_is_unknown_at_every_place` |
+| W12 | MINOR. For who approves | `backend/api/v2/routes.py`, `delete_project`: name, photos, models and holds are compared with what was shown, this number is not | The preview shows 0 because a receiver is set. The notice is switched off before the approval arrives | 200, and one correction is lost that the person was not shown. The message afterwards does name it | 409 `project_removal_changed`, as for the other numbers | `test_an_approval_holds_for_the_corrections_it_was_shown` |
+| W13 | MINOR. For who deletes through the assistant | `backend/api/v2/decision_records.py`, `settle_removal`, before `project_removal.guard_removal` | As W4, approved on the assistant's card. The case calls the two functions in the order of the route, not the assistant itself | The correction arrives, then the approval is refused with `revision_changed`: the settlement changed the ledger that the card was compared with | Compare the card once before the settlement and allow for what the settlement itself changes | `test_the_first_approval_through_the_assistant_stands` |
+
+A remark without a number: the number after the deletion is shown in a message that closes after 3.2 s (`web/src/components/Toast.tsx:201`), together with two other sentences. Neither the message nor the preview says which decisions are meant, and after the deletion nobody can look them up. Read only, not tried in a browser.
+
+What I looked for and did not find: a doubled or missing correction from the wider reading, or a photo named twice. An inspection whose own file is damaged was refused with the same 503 before the repair when it is deleted alone. The reading of all histories took 0.02 to 0.04 s for 2,000 healthy photos and 0.31 s for 20,000 (load 18 to 26), under the project lock.
+
+## 3. `notice_pass_due` in the upgrade comparison
+
+Leaving it out of the settings comparison is right. The table is made by the upgrade itself, from `notice_told` and the queue, which are left out as well, so a comparison would report a change nobody made. It decides no right and no verdict. It does decide something: which decisions are asked about when a project is deleted, so whether a correction is queued, whether the deletion is refused with `corrections_pending`, and the number of W5. It also decides whether an identical 재검 the receiver already has is dropped (`carried._already_told`). A lost row would therefore lose a correction without a word, and the comparison would not show it; the same holds for `notice_told`.
+
+## 4. The preview of W5
+
+- It sends nothing and plans nothing: with the receiver on and off, three previews of a project with a damaged history nobody had met left the ledger, the inspection, every other file of the project, the queue, the named photos and the tasks as they were.
+- The three counts agree when they can be read (1, 1, 1). They do not agree for a damaged record (0, 1, 1), and they agree on a wrong 0 for a lost ledger (W10). An unknown count is unknown in the preview only; the deletion then fails, so no record can say unknown (W11).
+- With a receiver set the preview says 0 by design, because the deletion is refused until every correction has arrived. W12 is the gap in that.
+
+## Runs of the third reading
+
+Development server (`mvr`), one process each.
+
+- Final file: 50 passed, 8 expected failures (W8 two, W9, W10 two, W11, W12, W13), 0 failed, 0 skipped. In the same run `test_notices_third_2026_12_30.py` 27, `test_opened_server` 4, `test_service_text_encoding` 5, `test_release_gate` 59, `test_upgrade_changes_2026_12_23.py` 101 and `test_upgrade_comparison.py` 55 passed. Together 301 passed, 8 expected failures, 0 failed, 0 skipped.
+- Group rollback of the four backend files, my file (before its new marks) and the author's: 55 passed, 30 failed, 0 skipped. Of the 30, 16 are the author's and 14 mine: five are W3 to W6, three are my new cases that pass after the repair, six are W9 to W13. The two cases of W8 passed there, which shows that W8 is new.
+- Web unit tests, three files: 68 passed. With the two adapters rolled back 66 passed, 2 failed.
+
+## Not checked in the third reading
+
+A browser, the assistant as a running service, a receiver over a real connection, each repair taken out alone, an upgrade of a real older installation, the whole backend suite, the hosted lane.

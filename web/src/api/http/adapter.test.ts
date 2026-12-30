@@ -503,6 +503,14 @@ describe('HTTP 어댑터: 프로젝트 관리와 양품 이름표', () => {
       ['DELETE', '/projects/p1', undefined],
     ]);
   });
+  it('삭제 응답에서 전송하지 못한 정정 건수를 읽는다', async () => {
+    const s = fakeServer(() => ({
+      name: '나사',
+      removed: { photos: 12, models: 2, undeliveredCorrections: 3 },
+    }));
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    expect((await api.deleteProject('p1')).undeliveredCorrections).toBe(3);
+  });
   it('학습 중인 프로젝트를 지우면 무엇을 하면 되는지 알려 준다', async () => {
     const s = fakeServer(
       () =>

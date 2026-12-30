@@ -3,7 +3,16 @@ import { acted, confirmButtonHandlers, useConfirmGate } from '../screens/inspect
 import { shownFor } from '../api/inspection';
 import { lowWindow as LW } from '../messages.lowwindow';
 import { usePersonName } from '../screens/TeamSession';
-import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as KeyPress,
+  type ReactNode,
+  type WheelEvent,
+} from 'react';
 import { FilesRequest } from './FilesRequest';
 import { DownloadAction } from './DownloadAction';
 import { stepFile } from './downloads';
@@ -741,9 +750,6 @@ export function approvalAct(
   return `approve:${tool}:${stable([Object.fromEntries(kept), review?.recordedAs])}`;
 }
 
-/** 내용의 끝이 단추 줄에 가려도 되는 높이(px): 소수 자리의 어긋남만. 한 줄의 글도 숨을 수 없다 (V12) */
-const COVERED_PX = 1;
-
 /** 단추 줄 앞의 글. 늦게 열린 섬네일과, 화면을 옮길 때 나왔다 없어지는 안내(data-passing)는 내용이 바뀐 것이 아니다. */
 const contentOf = (bar: HTMLElement) =>
   [...(bar.parentElement?.children ?? [])]
@@ -751,48 +757,86 @@ const contentOf = (bar: HTMLElement) =>
     .map((part) => part.textContent)
     .join('|');
 
+/** 도우미 창에서 글이 보이는 자리. 창 아래에 따로 둔 단추 줄의 자리(아래 테두리)는 들어가지 않는다. */
+export const viewOf = (area: HTMLElement) => {
+  const top = area.getBoundingClientRect().top + area.clientTop;
+  return { top, bottom: top + area.clientHeight, height: area.clientHeight };
+};
+
+/** 단추 줄에 초점을 둔 채 글을 옮기는 키. 줄은 스크롤되는 칸의 밖에 있어 브라우저가 대신 옮기지 않는다. */
+const SCROLL_KEYS: Record<string, (area: HTMLElement) => number> = {
+  End: (area) => area.scrollHeight,
+  Home: () => 0,
+  PageDown: (area) => area.scrollTop + Math.max(24, area.clientHeight - 24),
+  PageUp: (area) => area.scrollTop - Math.max(24, area.clientHeight - 24),
+  ArrowDown: (area) => area.scrollTop + 40,
+  ArrowUp: (area) => area.scrollTop - 40,
+};
+
 /**
- * 승인 카드의 단추 줄은 긴 카드에서도 창의 아래 끝에 남는다. 단추가 먼저 보여도 읽지 않은 내용을 승인하지 않게,
- * 내용의 끝이 한 번 보인 뒤부터 승인을 받는다. 그 뒤에 내용이 바뀌면 새 끝이 보일 때까지 다시 받지 않는다.
- * 거절은 언제나 받는다.
+ * 승인 카드가 창보다 길면 단추 줄은 창의 아래에 자기 자리를 따로 가진다(docked). 스크롤되는 칸이 그만큼 낮아지므로 어떤
+ * 배율에서도 글이 줄 밑에 놓이지 않는다. 창에 다 들어오는 카드에서는 글 바로 아래에 있다.
+ * 승인은 글의 끝까지 내린 뒤부터 받는다. 한 번 끝까지 보았으면 같은 글에서는 다시 묻지 않고(V23), 글이 바뀌면 새 끝까지
+ * 내릴 때까지 다시 받지 않는다. 거절은 언제나 받는다.
  */
-function useReadEnd(on: boolean) {
+function useReadEnd(pending: boolean, ready: boolean) {
   const row = useRef<HTMLDivElement>(null);
   const [read, setRead] = useState(false);
-  /** 단추 줄이 내용 위에 떠 있다 */
-  const [floats, setFloats] = useState(false);
+  const [docked, setDocked] = useState(false);
   useLayoutEffect(() => {
     const bar = row.current;
     const card = bar?.parentElement;
     const area = bar?.closest<HTMLElement>('.ap-body');
-    if (!on || !bar || !card) return;
+    const acts = bar?.querySelector<HTMLElement>('.tl-acts');
+    if (!pending || !bar || !card || !area || !acts) return;
     let seen: string | null = null;
     const measure = () => {
-      const end = bar.previousElementSibling?.getBoundingClientRect().bottom ?? 0;
-      // 떠 있는 단추 줄의 위 끝까지 잰다: 줄 안의 안내도 내용을 가린다. 끝까지 내리면 줄은 언제나 내용 아래의 제자리에
-      // 놓이므로, 안내 때문에 끝내 읽지 못하는 카드는 없다.
-      const covered = end - bar.getBoundingClientRect().top;
-      setFloats(covered > COVERED_PX);
+      const end = () => bar.previousElementSibling?.getBoundingClientRect().bottom ?? 0;
+      const { paddingTop, paddingBottom } = getComputedStyle(bar);
+      const needed =
+        end() -
+        card.getBoundingClientRect().top +
+        acts.offsetHeight +
+        parseFloat(paddingTop) +
+        parseFloat(paddingBottom);
+      const dock = needed > area.offsetHeight;
+      bar.classList.toggle('docked', dock);
+      area.style.borderBottomWidth = dock ? `${bar.offsetHeight}px` : '';
+      setDocked(dock);
       const content = contentOf(bar);
-      const shown = covered <= COVERED_PX && end > (area?.getBoundingClientRect().top ?? 0);
-      if (shown) seen = content;
+      // 안내가 줄에 들어오면 글의 자리가 더 낮아진다. 그 뒤에 잰 것만 끝을 본 것으로 친다.
+      const settled = !dock || seen === content || !!bar.querySelector('[data-unread]');
+      // 1px은 소수 자리의 어긋남이다.
+      if (ready && settled && end() <= viewOf(area).bottom + 1) seen = content;
       setRead(seen === content);
     };
     // 처음에는 지켜보기를 시작할 때 잰다: 그때는 창이 카드의 자리로 이미 옮겨져 있다.
     const sizes = new ResizeObserver(measure);
-    if (area) sizes.observe(area);
-    sizes.observe(card);
+    for (const part of [area, card, bar]) sizes.observe(part);
     const changes = new MutationObserver(measure);
     changes.observe(card, { childList: true, subtree: true, characterData: true });
-    const scrolls = area ?? window;
-    scrolls.addEventListener('scroll', measure);
+    area.addEventListener('scroll', measure);
     return () => {
       sizes.disconnect();
       changes.disconnect();
-      scrolls.removeEventListener('scroll', measure);
+      area.removeEventListener('scroll', measure);
+      area.style.borderBottomWidth = '';
     };
-  }, [on]);
-  return { row, read: on && read, floats };
+  }, [pending, ready]);
+  const onKeyDown = (event: KeyPress<HTMLElement>) => {
+    const area = event.currentTarget.closest<HTMLElement>('.ap-body');
+    const to = SCROLL_KEYS[event.key];
+    if (!docked || !area || !to || event.ctrlKey || event.metaKey || event.altKey) return;
+    event.preventDefault();
+    area.scrollTop = to(area);
+  };
+  // 포인터가 단추 줄 위에 있어도 휠은 글을 옮긴다.
+  const onWheel = (event: WheelEvent<HTMLElement>) => {
+    const area = event.currentTarget.closest<HTMLElement>('.ap-body');
+    if (docked && area && !event.ctrlKey)
+      area.scrollTop += event.deltaY * (event.deltaMode === 1 ? 16 : 1);
+  };
+  return { row, read: pending && ready && read, docked, moves: { onKeyDown, onWheel } };
 }
 
 function Approval({
@@ -840,13 +884,13 @@ function Approval({
   const [loaded, setLoaded] = useState(false);
   const picture = pending && verification?.url ? item.requestId + verification.url : null;
   // 사진이 없는 카드는 승인 단추가 놓인 줄이 화면에 나온 때부터 같은 시간을 잰다.
-  const end = useReadEnd(pending && (!(drawing || verification?.url) || loaded));
+  const end = useReadEnd(pending, !(drawing || verification?.url) || loaded);
   const shown = picture ?? (pending && !warning && end.read ? item.requestId : null);
   const guard = useConfirmGate(picture && !loaded ? null : shown);
   // 끝을 재기 전의 아주 이른 누름도 까닭을 말하게, 재기 전에도 문에 묻는다. 문은 끝을 본 뒤에만 받는다.
   const asked = end.read
     ? shown
-    : pending && !picture && !warning && !end.floats
+    : pending && !picture && !warning && !end.docked
       ? item.requestId
       : null;
   // 안내는 단추 아래에 두고 다음 누름에도 지우지 않는다. 누르는 동안 단추가 움직이면 그 누름을 잃는다.
@@ -957,12 +1001,12 @@ function Approval({
       ))}
     </>
   );
-  const unread = end.floats && !end.read && !warning;
-  // 떠 있는 줄은 아래 끝에 붙어 있어 안내를 단추 위에, 제자리의 줄은 단추 아래에 둔다: 어느 쪽도 단추를 옮기지 않는다.
+  const unread = end.docked && !end.read && !warning;
+  // 창 아래에 둔 줄은 아래 끝이 정해져 있어 안내를 단추 위에, 글 아래의 줄은 단추 아래에 둔다: 어느 쪽도 단추를 옮기지 않는다.
   const notes = (
     <>
       {unread && (
-        <p id={`ap-unread-${item.id}`} className="small muted">
+        <p id={`ap-unread-${item.id}`} className="small muted" data-unread>
           {L.approvalUnread}
         </p>
       )}
@@ -1033,8 +1077,8 @@ function Approval({
               {LW.approvalNotInView}
             </p>
           )}
-          <div className={end.floats ? 'tl-actbar over' : 'tl-actbar'} ref={end.row}>
-            {end.floats && notes}
+          <div className="tl-actbar" ref={end.row} {...end.moves}>
+            {end.docked && notes}
             <div className="tl-acts" ref={picture ? undefined : guard.viewport}>
               <Button
                 size="sm"
@@ -1059,7 +1103,7 @@ function Approval({
                 {M.approval.approve}
               </Button>
             </div>
-            {!end.floats && notes}
+            {!end.docked && notes}
           </div>
         </>
       ) : (

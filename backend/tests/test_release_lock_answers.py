@@ -164,7 +164,7 @@ def test_the_first_page_of_a_report_draws_only_what_people_confirmed():
         chart = report_cover.evidence_chart(stored_facts, evidence)
         assert holding([[bar.text, bar.segments, bar.scale, bar.mark] for bar in chart.bars]) == []
         assert not any(bar.mark for bar in chart.bars) and "필요" not in chart.axis + str(chart.legend)
-        assert release_gate.AUTOMATIC_PASS_MESSAGE in chart.note
+        assert chart.note == "저장 평가는 불량 사진, 현장 확인은 불량 부품으로 셉니다."
         assert holding([report_cover.held_reason(evidence["reason"], REENTRY)]) == []
     line = report_cover.stored_line(stored_facts)
     assert not SEEN.search(line) and "36장 중 놓친 불량 1장" in line

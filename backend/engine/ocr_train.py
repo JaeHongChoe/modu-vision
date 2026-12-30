@@ -16,6 +16,7 @@ from onnx import helper, numpy_helper
 import onnxruntime as ort
 import torch
 from backend.engine import ocr_runtime as runtime
+from backend.engine.native_threads import allowed_threads
 
 
 def distance(a, b):
@@ -60,7 +61,7 @@ def evaluate(items, session, alphabet, enhanced):
 
 def train(root, assets, enhanced, epochs):
     torch.manual_seed(42)
-    torch.set_num_threads(2)
+    torch.set_num_threads(allowed_threads(2))
     samples = json.loads((root / "samples.json").read_text(encoding="utf-8"))
     train_rows = [r for r in samples if r["split"] == "train"]
     test_rows = [r for r in samples if r["split"] == "test"]
@@ -80,7 +81,7 @@ def train(root, assets, enhanced, epochs):
     w = numpy_helper.to_array(constants["linear_8.w_0"]).copy()
     b = numpy_helper.to_array(constants["linear_8.b_0"]).copy()
     opts = ort.SessionOptions()
-    opts.intra_op_num_threads = 2
+    opts.intra_op_num_threads = allowed_threads(2)
     feature_output = helper.make_tensor_value_info(
         matmul.input[0], onnx.TensorProto.FLOAT, [1, None, w.shape[0]]
     )

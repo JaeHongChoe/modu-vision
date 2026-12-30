@@ -29,8 +29,8 @@ def test_native_pools_and_session_options():
     assert not options.enable_mem_pattern
 
 
-@pytest.mark.parametrize("isolated", [False, True])
-def test_training_worker_cannot_reset_the_budget(tmp_path, isolated):
+@pytest.mark.parametrize("isolated, dotted", [(False, False), (True, False), (True, True)])
+def test_training_worker_cannot_reset_the_budget(tmp_path, isolated, dotted):
     # A stand-in engine next to a copy of the test bootstrap, with the adapter's -I -u invocation.
     probe = tmp_path / "engine" / "probe_fit.py"
     probe.parent.mkdir()
@@ -47,6 +47,8 @@ assert session.get_session_options().intra_op_num_threads == limit
 """, encoding="utf-8")
     graph = tmp_path / "image.onnx"
     graph.write_bytes(classifier_graph())
+    if dotted:
+        probe = probe.parent / ".." / "engine" / probe.name
     command = [sys.executable, str(probe), "recipe", str(int(isolated)), str(pools.LIMIT), str(graph)]
     if isolated:
         setup = tmp_path / "tests" / "thread_limits" / "sitecustomize.py"

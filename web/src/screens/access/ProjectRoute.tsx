@@ -1,4 +1,4 @@
-import { inspectionBlock, pretrainedForbids, serverTrialOnly } from '../../domain/nextStep';
+import { decisionLimits, inspectionBlock, pretrainedForbids } from '../../domain/nextStep';
 import { decisionVerdict } from '../../domain/resultDecision';
 import { isUnknownOutcome } from '../../api/unknownOutcome';
 import { retainedProject } from '../../api/projectFile';
@@ -524,10 +524,7 @@ function ResultView({ project }: { project: Project }) {
                 held: true,
                 noDefects: facts?.defects === 0,
               })}
-              boxLimit={dense?.next === 'boxLimit'}
-              trialOnly={serverTrialOnly(dense)}
-              pretraining={dense?.pretrained}
-              pretrained={pretrainedForbids(dense) && inspectionBlock(dense) !== 'recall'}
+              {...decisionLimits(dense)}
               holdReason={evidence?.reason}
               passCard={!again && !!showEvidence}
               headline={(sorting && headline) || undefined}
