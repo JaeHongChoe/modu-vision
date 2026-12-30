@@ -480,7 +480,7 @@ def _publish_project(request, body, number):
                 one_press.check(receipt.get("inputDigest"), one_press.digest(body.model_dump(exclude_unset=True)))
                 return dict(receipt["result"], access=effective_access(state, actor), idempotentReplay=True)
             from .project_removal import made_and_deleted
-            if made_and_deleted(root, number):
+            if made_and_deleted(root, number, request.app.state.context_registry):
                 raise one_press.deleted("프로젝트")
         return _publish_new(request, body, number)
 
@@ -1054,6 +1054,12 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         work = open_work(project)
         if work:
             removed.update(secondChecks=work[0], undecided=work[1])
+        if number:   # Before the folder goes: a deletion that nobody can tell of later is not begun.
+            try:
+                request.app.state.context_registry.request_deleted(number, project["id"])
+            except (OSError, sqlite3.Error) as exc:
+                raise ApiV2Error(503, "storage_unavailable",
+                                 "삭제 기록을 저장하지 못해 프로젝트를 지우지 않았습니다. 저장 공간을 확인한 뒤 다시 시도하십시오.") from exc
         with guard_removal(project):
             os.replace(folder, tombstone)
         write_record(root, project, actor(request), removed, work, holds, request=number)
@@ -1273,6 +1279,36 @@ def register_imported_classes(state, annotation):
             state["labels"].append(cls)
 
 
+def _import_receipt(db, state, number):
+    """What this number of a request imported, however long ago."""
+    if found := (state.get("import_keys") or {}).get(number):
+        return found
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_receipts'").fetchone():
+        if row := db.execute("SELECT body FROM import_receipts WHERE number=?", (number,)).fetchone():
+            return json.loads(row[0])
+
+
+def _sent_by(db, job_id, request):
+    """Whether the person of this request sent an import whose number was kept without the person. Its photos tell it, the
+    excluded ones too. Where none does, the request is refused: a second import and another person's answer are both wrong."""
+    actor = getattr(request.state, "team_actor", None)
+    row = db.execute("SELECT body FROM jobs WHERE id=?", (job_id,)).fetchone()
+    ids = json.dumps((json.loads(row[0]).get("kept") if row else None) or [])
+    owners = set()
+    for table in ("photos", "excluded_photos"):
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+            owners.update(owner for owner, in db.execute(
+                f"SELECT DISTINCT json_extract(body,'$.addedById') FROM {table} WHERE id IN (SELECT value FROM json_each(?))", (ids,)))
+    owners.discard(None)
+    if owners:
+        return actor is not None and owners == {actor["id"]}
+    if actor is None:
+        return True   # a server without accounts has one person
+    raise ApiV2Error(409, "import_sender_unknown",
+                     "이전 버전에서 받은 요청 번호라 누가 보냈는지 확인할 수 없어 가져오지 않았습니다. "
+                     "사진 목록에 이미 있는지 확인한 뒤, 없으면 새 요청으로 가져오십시오.")
+
+
 def _import(request: Request, project: dict, entries, forced_label: Optional[str], key: Optional[str], jid: str,
             *, exchange=None, part_key=None, expected_normal=None) -> dict:
     from PIL import Image, UnidentifiedImageError
@@ -1287,10 +1323,11 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
         state, counts = photo_pages.metadata(db)
         state.update(photos={}, jobs={})
         if key is not None:
-            keys = state.get("import_keys", {})
-            seen = keys.get(number)
-            if seen is None and (keys.get(key) or {}).get("fingerprint") == fingerprint:
-                seen = keys[key]  # An earlier version kept the bare number: only the same photos are its repetition.
+            seen = _import_receipt(db, state, number)
+            if seen is None:   # An earlier version kept the bare number: only the same photos of the same person repeat it.
+                bare = _import_receipt(db, state, key)
+                if bare and bare["fingerprint"] == fingerprint and _sent_by(db, bare["job_id"], request):
+                    seen = bare
             if seen is not None:
                 if seen["fingerprint"] != fingerprint:
                     raise ApiV2Error(409, "idempotency_conflict",
@@ -1511,8 +1548,12 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
             if key is not None:
                 keys = state.setdefault("import_keys", {})
                 keys[number] = {"job_id": job_id, "fingerprint": fingerprint, "at": time.time()}
-                for old in sorted(keys, key=lambda k: keys[k]["at"])[:-IDEMPOTENCY_KEPT]:
-                    del keys[old]  # the newest keys are kept; a resend comes soon after its request
+                # The settings of the project keep the newest. The others go to a table, and none is ever forgotten.
+                older = sorted(keys, key=lambda k: keys[k]["at"])[:-IDEMPOTENCY_KEPT]
+                if older:
+                    db.execute("CREATE TABLE IF NOT EXISTS import_receipts(number TEXT PRIMARY KEY, body TEXT NOT NULL)")
+                    db.executemany("INSERT OR REPLACE INTO import_receipts VALUES(?,?)",
+                                   [(old, json.dumps(keys.pop(old))) for old in older])
             batch_files.publish()
             photo_pages.append(db,project,state,counts)
             db.commit()
@@ -4702,7 +4743,7 @@ def reevaluate(project_id: str, model_id: str, request: Request,
             number = one_press.digest([number, evaluation_jobs.asked_now(project)])
             fingerprint = one_press.digest([model_id, expectedRegionRevision])
             request.state.evaluation_key = [number, fingerprint]
-            pending = evaluation_jobs.previous(project, number, fingerprint)
+            pending = evaluation_jobs.previous(project, number, fingerprint, [model_id])
             if isinstance(pending, dict):
                 return pending
             # A restart between publishing the evaluation and updating the polling receipt
@@ -4711,6 +4752,7 @@ def reevaluate(project_id: str, model_id: str, request: Request,
             for report in entry.get("evaluations") or ():
                 if report.get("requestDigest") == number:
                     one_press.check(report["inputDigest"], fingerprint)
+                    evaluation_jobs.require_models(project, [model_id])
                     return dict({k: v for k, v in report.items() if k not in ("requestDigest", "inputDigest")},
                                 idempotentReplay=True)
             if pending is not None:

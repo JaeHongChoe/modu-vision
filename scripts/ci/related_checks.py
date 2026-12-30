@@ -72,8 +72,13 @@ def _files(root: Path, directory: str, suffix: str, prefix: str = '') -> list[st
     return sorted(found)
 
 
+def _pytest_files(root: Path, directory: str) -> list[str]:
+    """Every file that pytest collects by itself: ``test_*.py`` and ``*_test.py``."""
+    return sorted({*_files(root, directory, '.py', 'test_'), *_files(root, directory, '_test.py')})
+
+
 def full_pytest_references(root: Path = ROOT) -> list[str]:
-    return _files(root, 'backend/tests', '.py', 'test_')
+    return _pytest_files(root, 'backend/tests')
 
 
 def public_specs(root: Path = ROOT, *, legacy=False) -> list[str]:
@@ -111,7 +116,7 @@ def select_pytest(changed: list[str], root: Path = ROOT, extra: list[str] = (), 
         # Source guards can cover a whole directory without importing the changed module.
         guard = not legacy and ('ast.parse(' in source or 'ast.walk(' in source)
         if (file in changed_set or file in ALWAYS_PYTEST or reference in extra or file in extra
-                or Path(file).name.removeprefix('test_') in changed_names
+                or changed_names.intersection((Path(file).name.removeprefix('test_'), Path(file).stem.removesuffix('_test') + '.py'))
                 or any(pattern.search(source) for pattern in patterns)
                 or any(path in source for path in changed if '/' in path)):
             chosen.append(reference)
@@ -122,7 +127,7 @@ def select_pytest(changed: list[str], root: Path = ROOT, extra: list[str] = (), 
 
 def select_line(changed: list[str], root: Path = ROOT) -> list[str]:
     """The Linux runner puts gateway, collector, python and tests on PYTHONPATH."""
-    files = _files(root, 'integrations/tests', '.py', 'test_')
+    files = _pytest_files(root, 'integrations/tests')
     # A shared dependency, service template or gateway interface can affect all protocols.
     if any(path.startswith('integrations/') and path not in files for path in changed):
         return files

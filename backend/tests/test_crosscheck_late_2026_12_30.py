@@ -86,7 +86,6 @@ CREATE = dict(headers=KEY, json=dict(name="늦은 요청"))
 
 
 @pytest.mark.parametrize("damage", ["write", "truncated"])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Q4 Deletion succeeds with no readable receipt")
 def test_lost_project_record(tmp_path, monkeypatch, damage):
     from backend.api.v2 import project_removal
     from backend.tests.test_one_press_one_thing_2026_12_29 import client
@@ -148,13 +147,11 @@ def reference(place, name):
                           json=dict(photoId=pid, kind="defect", caption="기준"))
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Q5 Live reference lookup only searches one class")
 def test_reference_number_changes_class(catalogue):
     reference(catalogue, "NG").raise_for_status()
     assert reference(catalogue, "점").status_code == 409
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Q6 A removed class hides the deleted receipt")
 def test_reference_class_gone(catalogue):
     name = "빈 종류"
     with store.transaction(catalogue.project) as state:
@@ -167,7 +164,6 @@ def test_reference_class_gone(catalogue):
     assert (reply.status_code, reply.json()["code"]) == (410, "request_item_deleted")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Q7 An old bare import receipt answers another person")
 def test_same_legacy_import(catalogue):
     from backend.tests.test_late_requests_2026_12_30 import drop
     first = drop(catalogue, catalogue.api, "late", 170).raise_for_status().json()
@@ -180,7 +176,6 @@ def test_same_legacy_import(catalogue):
     assert other["id"] != first["id"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Q8 Old imports are made a second time")
 def test_evicted_import(catalogue):
     from backend.tests.test_late_requests_2026_12_30 import drop
     first = drop(catalogue, catalogue.api, "late", 170).raise_for_status().json()
@@ -278,7 +273,6 @@ def request_for(catalogue, monkeypatch):
     return SimpleNamespace(headers={"idempotency-key": "same"}, state=SimpleNamespace())
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Q10 Deleted model still answers a reevaluation")
 def test_removed_model_receipt(catalogue, monkeypatch):
     from backend.api.v2 import evaluation_jobs
     request = request_for(catalogue, monkeypatch)
@@ -297,7 +291,6 @@ def test_removed_model_receipt(catalogue, monkeypatch):
         assert replay.get("deletedAt"), replay
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Q11 New unseen revision conflicts under the same number")
 def test_new_unseen_revision(catalogue, monkeypatch):
     from backend.api.v2 import evaluation_jobs, unseen_comparison as unseen
     request = request_for(catalogue, monkeypatch)
@@ -316,7 +309,6 @@ def test_new_unseen_revision(catalogue, monkeypatch):
         assert reply == dict(revision=revision)
 
 
-@pytest.mark.xfail(strict=True, reason="Q12 Failed comparison replays as running")
 def test_failed_receipt(catalogue):
     import json
     from backend.api.v2 import evaluation_jobs as jobs
@@ -327,7 +319,6 @@ def test_failed_receipt(catalogue):
     assert json.loads(reply.body)["state"] == "failed"
 
 
-@pytest.mark.xfail(strict=True, reason="Q16 A default pytest suffix is outside the backend matrix")
 def test_suffix_file(tmp_path):
     from scripts.ci import suite
     folder = tmp_path / "backend/tests"
@@ -336,7 +327,6 @@ def test_suffix_file(tmp_path):
     assert "backend/tests/sample_test.py" in suite.discover("backend", tmp_path)
 
 
-@pytest.mark.xfail(strict=True, reason="Q17 A module imported by ordinary import is not followed")
 def test_module_import(tmp_path):
     from scripts.ci import suite
     folder = tmp_path / "backend/tests"

@@ -95,7 +95,7 @@ LEFT = {store: set(names.split()) for store, names in {
     ASSISTANT: "events runs uploads",
     RESOURCES: "devices leases member_jobs",
     JOBS: "artifacts attempts cancel_intents events jobs member_jobs meta migrations quotas",
-    CATALOG: """excluded_photos jobs label_order label_requests label_undo meta missed_defects missed_scans missed_truths
+    CATALOG: """excluded_photos import_receipts jobs label_order label_requests label_undo meta missed_defects missed_scans missed_truths
         model_files original_transfer parts photo_answers photo_assign photo_assignment_undo photo_changes photo_info photo_tags photo_writes photos
         prelabel_batches prelabel_calibrations prelabel_events repaired_preview_models session_reuse snapshot_photos snapshots suffixes
         transfer_rate""",

@@ -1301,7 +1301,7 @@ def compare_models(project_id: str, request: Request, body: Comparison):
         from .ocr_learning import compare as fn
     return evaluation_jobs.comparison(request, project, "compare", body.models,
         lambda receipt: evaluation_jobs.run(project,"comparison",fn,request,project,body.models,receipt=receipt),
-        now=lambda: evaluation_jobs.asked_now(project))
+        now=lambda: evaluation_jobs.asked_now(project), models=body.models)
 
 
 class Search(BaseModel):
