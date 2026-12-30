@@ -1519,13 +1519,16 @@ def snapshot(name, save):
             fail(f"{group} says nothing of the write restriction")
         if status == 200 and group == SERVER + "/admin-summary" and "writeRestriction" in (answer := json.loads(content)):
             result(f"write restriction {answer['writeRestriction']}, the service {running}")
+            if running and step in ("restore-1", "restore-2", "reinstall") and answer["writeRestriction"] not in MEASURED:
+                # Only a unit that the published version registered may not know. This one was registered by this release.
+                fail(f"{group} .writeRestriction the registration of this release measured nothing")
             if wrong := restriction_told(answer, running):
                 fail(f"{group} .writeRestriction {', '.join(sorted(wrong))}")
         if status == 200 and url.endswith((".csv", "format=csv")) and (names := twice(content)):
             fail(f"{group} names a column twice {','.join(sorted(names))}")
             continue
-        if status == 200 and step in CLOSED and rule in GATES and (places := set(opens(json.loads(content)))):
-            fail(f"{group} opens what this release keeps shut {','.join(sorted(places))}")
+        if status == 200 and step in CLOSED and rule in GATES and (opened := set(opens(json.loads(content)))):
+            fail(f"{group} opens what this release keeps shut {','.join(sorted(opened))}")
         ruled = status == old == 200 and step in CLOSED and rule in RULED
         if old != status and (old, status) == (422, 200) and explained(group, before, content):
             changed_status += 1
