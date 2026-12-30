@@ -509,7 +509,40 @@ def entries(blob):
         return sorted((f.filename, hashlib.sha256(z.read(f)).digest()) for f in z.infolist())
 
 
+def between(url, updated, restored):
+    """The answer after the update, as it has to read once two things have happened that are in no backup:
+    1. The operator took the one copy out of the pass folder that the update had reported (``set_aside_unlisted_pass``).
+    2. The restored server has no address of the receiver any more. It keeps the notices and asks for the address."""
+    answer, base = json.loads(updated), (root / "base").read_text(encoding="utf-8")
+    project, new = base.rpartition("/")[2], json.loads(restored)
+    moved, lost = (root / "operator-move").exists(), (published(base + "/decision-webhook") or {}).get("enabled")
+    if url == f"/api/v2{base}/operations-status":
+        issues = answer.get("passCopyIssues") or {}
+        if moved and issues.get("unlisted") == len(issues["items"]) == 1:
+            answer["passCopyIssues"] = None
+        if lost and (new.get("receiverReentry") or {}).get("message"):
+            answer["receiverReentry"] = new["receiverReentry"]
+    elif url == SERVER + "/admin-summary":
+        alerts, named = answer["alerts"], answer["alerts"]["projectIdsByAlert"]
+        if moved and alerts["copyNotices"] == 1 and named.get("copyNotices") == [project]:
+            alerts["copyNotices"] = 0
+            del named["copyNotices"]
+        if lost and alerts["heldAlerts"] == 0 and (held := new["alerts"]["heldAlerts"]):
+            alerts["heldAlerts"], named["heldAlerts"] = held, [project]
+        concerned = {one["id"]: one for one in (*alerts["affectedProjects"], *new["alerts"]["affectedProjects"])}
+        alerts["affectedProjects"] = [concerned[id] for id in sorted({id for ids in named.values() for id in ids}) if id in concerned]
+        alerts["projectsWithIssues"] = len(alerts["affectedProjects"])
+        new["alerts"]["affectedProjects"].sort(key=lambda one: one["id"])
+    elif url == f"/api/v2{base}/decision-webhook":
+        answer["reentryRequired"] = bool(lost)
+        for one in (answer, new):   # the notice of the certificate that this server just started with
+            one["attempts"] = [item for item in one["attempts"] if item["type"] != "certificate_ending"]
+    return json.dumps(answer).encode(), json.dumps(new).encode()
+
+
 def unlike_the_update(group, url, updated, restored):
+    if group in (PROJECT + "/operations-status", PROJECT + "/decision-webhook", SERVER + "/admin-summary"):
+        updated, restored = between(url, updated, restored)
     allowed = {*TO_DATE.get(group, "").split(), *AGAIN.get(group, "").split()}
     if group == PROJECT + "/decision-webhook":
         allowed |= expected(group)   # its address is in no backup
