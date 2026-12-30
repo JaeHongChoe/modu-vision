@@ -649,3 +649,45 @@ def test_outdated_probe_does_not_mark_new_settings_as_tested(session, stub, monk
     monkeypatch.setattr(LocalProvider, "probe", late_probe)
     assert c.post(BASE + "/settings/test").status_code == 409
     assert c.get(BASE + "/settings").json()["local_tools"] is None
+
+
+def test_local_probe_deadline_includes_silent_server(monkeypatch):
+    monkeypatch.setattr(lp, "PROBE_SECONDS", 1, raising=False)
+
+    async def check():
+        received = asyncio.Event()
+
+        async def silent(reader, writer):
+            try:
+                await reader.readuntil(b"\r\n\r\n")
+                received.set()
+                await reader.read()
+            finally:
+                writer.close()
+
+        async with await asyncio.start_server(silent, "localhost", 0, family=socket.AF_INET) as server:
+            host, port = server.sockets[0].getsockname()
+            provider = LocalProvider(f"http://{host}:{port}/v1", "m")
+            with pytest.raises(LocalProviderError) as error:
+                await asyncio.wait_for(provider.probe(), 3)
+            assert received.is_set()
+            assert error.value.code == "assistant_local_probe_timeout"
+            assert "30초" in error.value.message
+
+    asyncio.run(check())
+
+
+def test_local_probe_one_deadline_for_chat_tools_and_listing(monkeypatch):
+    monkeypatch.setattr(lp, "PROBE_SECONDS", 1, raising=False)
+    paths = []
+
+    async def reply(request):
+        paths.append(request.url.path)
+        await asyncio.sleep(0.8 if request.method == "GET" else 0.25)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+
+    provider = LocalProvider("http://localhost/v1", "m", transport=httpx.MockTransport(reply))
+    with pytest.raises(LocalProviderError) as error:
+        asyncio.run(provider.probe())
+    assert error.value.code == "assistant_local_probe_timeout"
+    assert paths == ["/v1/chat/completions", "/v1/chat/completions", "/v1/models"]

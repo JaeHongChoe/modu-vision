@@ -25,6 +25,10 @@ async function click(page: Page, p: [number, number]) {
   await page.mouse.click(box.x + p[0] * box.width, box.y + p[1] * box.height);
 }
 
+/** 가린 곳이 있을 때의 상태 (나가는 값: 자동 합격을 열지 않는다) */
+const maskedNow =
+  '가린 곳의 불량은 모델이 볼 수 없습니다. 이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.';
+
 /** recent-screw: 운영 모델이 있는 분류 예제, recent-bracket: 운영 모델이 없는 검출 예제 */
 async function open(page: Page, project = 'recent-screw', query = '') {
   await page.goto(`/p/${project}/settings?fake=fast${query}`);
@@ -81,6 +85,11 @@ test('검사 영역을 그려 저장하면 운영 모델의 자동 합격을 보
     .getByRole('radio', { name: /가리고 검사하지 않음/ })
     .first()
     .check();
+  await expect(
+    page.getByText('이곳의 불량은 검사하지 않으므로 사유를 남겨야 합니다.'),
+  ).toBeVisible();
+  // 이번 버전은 자동 합격을 열지 않으므로, 가림 때문에 없는 것처럼 말하지 않는다
+  await expect(page.locator('main')).not.toContainText('자동 합격이 없습니다');
   await page.getByRole('button', { name: '검사 영역 저장' }).click();
   await expect(page.getByText('가리는 곳마다 사유를 적으십시오.')).toBeVisible();
   await page.getByLabel('가리는 사유').first().fill('고정 지그. 제품이 놓이지 않는 자리입니다.');
@@ -98,11 +107,12 @@ test('검사 영역을 그려 저장하면 운영 모델의 자동 합격을 보
   // 가리는 곳이 새로 생기면 한 번 더 확인한다
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('가린 곳의 불량은 검사하지 않습니다');
+  await expect(dialog).toContainText('합격 후보는 사람이 확인합니다.');
   await dialog.getByRole('button', { name: '가린 채로 저장' }).click();
   await expect(page.getByText('검사 영역 판 1을 저장했습니다.')).toBeVisible();
 
-  // 운영 모델은 새 판으로 평가되지 않았다: 자동 합격 보류
-  await expect(page.getByText('자동 합격 보류 중 · 운영 모델을 다시 평가하십시오')).toBeVisible();
+  // 가린 곳의 뜻을 먼저, 이번 버전의 문장을 다음에 말한다. 다시 평가해도 같다
+  await expect(page.locator('.rg-side')).toContainText(maskedNow);
   const history = page.getByRole('table');
   await expect(history.getByRole('row').nth(1)).toContainText('검사 영역 1곳 · 제외 1곳 · 가림');
   await expect(history.getByRole('row').nth(1)).toContainText('지그 교체');
@@ -117,6 +127,19 @@ test('검사 영역을 그려 저장하면 운영 모델의 자동 합격을 보
   await expect(recheck).toHaveCount(0);
   await page.getByRole('button', { name: '변경 취소' }).click();
   await recheck.click();
+  await expect(page.getByText('검사 영역 판 1의 평가 결과를 저장했습니다.')).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.locator('.rg-side')).toContainText(maskedNow);
+  // 가림을 해제한 판은 다시 평가하면 된다
+  await page.getByRole('radio', { name: '가리지 않고 함께 판정' }).first().check();
+  await expect(page.getByText('이곳의 불량은 검사하지 않으므로 사유를 남겨야 합니다.')).toHaveCount(
+    0,
+  );
+  await page.getByRole('button', { name: '검사 영역 저장' }).click();
+  await expect(page.getByText('검사 영역 판 2를 저장했습니다.')).toBeVisible();
+  await expect(page.getByText('자동 합격 보류 중 · 운영 모델을 다시 평가하십시오')).toBeVisible();
+  await recheck.click();
   await expect(page.getByText('운영 모델이 지금 검사 영역으로 평가되었습니다')).toBeVisible({
     timeout: 20_000,
   });
@@ -124,7 +147,7 @@ test('검사 영역을 그려 저장하면 운영 모델의 자동 합격을 보
   // 설정 카드에도 판과 요약이 보인다
   await page.locator('#main').getByRole('link', { name: '프로젝트 설정' }).click();
   await expect(page.locator('[aria-labelledby="region-card-title"]')).toContainText(
-    '판 1 · 검사 영역 1곳 · 제외 영역 1곳 · 가린 곳 있음',
+    '판 2 · 검사 영역 1곳 · 제외 영역 1곳',
   );
 });
 
