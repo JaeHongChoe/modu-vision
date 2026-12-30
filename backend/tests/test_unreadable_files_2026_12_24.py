@@ -851,7 +851,7 @@ def test_inspection_pages_count_unreadable_rows_without_opening_skipped_runs(mon
         for offset in (0, 50, 100):
             opened.clear()
             page = inspection._inspection_page({"project_dir": "p"}, SimpleNamespace(state=SimpleNamespace()),
-                                               {}, "available", None, 50, len(seen))
+                                               {}, "available", None, 50, len(seen), held_now.Moment({"project_dir": "p"}, {}))
             assert opened == ids[offset:offset + 50]
             assert set(page.get("unreadable", [])) == broken.intersection(opened)
             seen.extend(row["id"] for row in page["items"])

@@ -4,7 +4,7 @@ import type { MaskStroke } from '../../api/segmentation';
 import {
   browserRecovery,
   recoveryKey,
-  newestCopy,
+  openingCopy,
   recoveryWriter,
   type MaskRecovery,
   type RecoveryStore,
@@ -61,7 +61,7 @@ export function useMaskRecovery({
     // A restored foreign copy must not overwrite an older draft by this tab.
     setKey(base + '/' + recoveryWriter() + '/' + Date.now());
     let live = true;
-    void newestCopy(store, base).then((v) => {
+    void openingCopy(store, base).then((v) => {
       if (!live) return;
       setOffer(v);
       setChecked(base);

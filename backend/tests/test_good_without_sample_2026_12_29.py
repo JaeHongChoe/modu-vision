@@ -15,6 +15,8 @@ from backend.tests.test_held_line_sample_2026_12_29 import LINE, overview, waiti
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_unmatched_records_2026_12_23 import PASS, REJECT, REVIEW, day, line_record, without_its_key
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 STATED = dict(partChecked=True, note="부품을 직접 확인했습니다.")
 SAID = decision_reasons.GOOD_WITHOUT_SAMPLE
 

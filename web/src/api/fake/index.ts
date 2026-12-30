@@ -6,7 +6,7 @@ import { fakeSmart } from './smart';
 import { fakeDraftHost } from './labelDraftsHost';
 import { fakeLabelDrafts } from './labelDrafts';
 import { simulatedAccess, fakeProjectAccess } from './access';
-import type { InspectionRun } from '../inspection';
+import { isOpenRun, type InspectionRun } from '../inspection';
 import type { QueueItem } from '../projectAccess';
 import type { PassCopyIssue, PassCopyIssues, PassCopyRef } from '../generated';
 import { fakeSmallestDefect } from '../smallestDefect';
@@ -71,6 +71,7 @@ import { fakeEvaluationCharts } from './evaluationCharts';
 import { fakeExplanation } from './explanation';
 import { fakeRoutingForecast } from './routingForecast';
 import { createFakeCalibration } from './calibration';
+import { closedCharts, closedEvidence, closedForecast } from './closedRelease';
 import { fakePatchPrediction, fakePatchResults } from './patch';
 import { fake as F } from './messages';
 import { photoDataUrl, type PhotoSpec } from './photoArt';
@@ -124,7 +125,7 @@ import {
 import { readPackage } from '../../domain/zip';
 import type { AdvancedOptions, MetricSummary } from '../training';
 import type { EvaluationRequired } from '../generated';
-import { FakeTraining, fakeCatalogue, NO_PASS_LINE } from './training';
+import { FakeTraining, fakeCatalogue, noPassLine } from './training';
 import { createFakeTrainingInsight } from './trainingInsight';
 import { pixelsPerClass } from '../../domain/mask';
 import { firstPages, manyPhotos, pageAt, withReadiness } from './many';
@@ -153,6 +154,11 @@ export interface FakeOptions {
   /** 운영 현황 변화 감지 장면 (fake/driftWatch.ts) */
   watchScene?: string;
   role?: string;
+  /**
+   * 라인 연동과 자동 합격을 여는 서버 (`?fake=opened`). 기본은 나가는 값대로 둘 다 닫혀 있다. 자동 합격이 열린 예시
+   * (record=auto-pass-open, field-evidence)는 연 서버의 것이고, `?fake=closed`이면 업그레이드한 뒤의 그 프로젝트다.
+   */
+  opened?: boolean;
   importError: boolean;
   slow: boolean;
   /** 시간을 이 숫자로 나눈다 */
@@ -214,8 +220,9 @@ export interface FakeOptions {
    *   field-evidence 현장 근거: 검증 불량 60개(놓침 0)·목표 4.8%로 보류에서 시작해 현장 확인 불량 1개로 열리고,
    *                  연 뒤 표본 확인(20장마다 1장)에서 놓친 불량이 나오면 다시 닫힌다. 첫 화면 요약(보류 여부·현장 알림)도 준다.
    *   exception-unavailable 어떤 유형에도 자동 합격 예외가 없다고 서버가 알린다 · exception-withdrawn 올린 뒤 이전 예외를 해제하고 보류한 합격 후보 14장
-   *   miss-target-reset 기본값보다 느슨하게 저장된 목표 미검률을 되돌렸다 · minimum-reset 30장보다 적게 저장된 최소 불량 장수를 올렸다 · field-recount 저장된 현장 확인을 다시 세어 자동 합격 2개를 닫았다
+   *   miss-target-reset 기본값보다 느슨하게 저장된 놓친 불량 비율 목표를 되돌렸다 · minimum-reset 30장보다 적게 저장된 최소 불량 장수를 올렸다 · field-recount 저장된 현장 확인을 다시 세어 자동 합격 2개를 닫았다
    *   today 결정 기록을 오늘 0시부터 쌓인 것으로 둔다 (운영 현황의 오늘 검사·마지막 시각)
+   *   closed-release 결정 기록에 라인 기록이 없고 합격은 모두 사람이 확정한 것이다 (이번 버전에서 쌓이는 모양)
    *   training-cutoff 양품/불량 결과의 판정 기준이 학습 때 정한 값이라 미리 보기만 되고 저장할 수 없다
    *   team-backups 팀 서버 설치처럼 백업 예약·기록과 사용자 수를 관리 요약과 저장 공간에 준다
    *   upgrade-blocked 새로 합격한 사진이 나와 업그레이드 전환이 막힌 보고서 (team-backups와 함께)
@@ -247,6 +254,7 @@ export function parseFakeOptions(search: string): FakeOptions {
     linePhotoScene: new URLSearchParams(search).get('line-photos') ?? '',
     watchScene: new URLSearchParams(search).get('watch') ?? '',
     role: new URLSearchParams(search).get('role') ?? 'admin',
+    ...(flags.has('closed') ? { opened: false } : flags.has('opened') ? { opened: true } : {}),
     importError: flags.has('import-error'),
     slow: flags.has('slow'),
     speedUp: flags.has('fast') ? 10 : 1,
@@ -461,6 +469,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     return e ? runOf(projectId, e) : null;
   };
   const scene = new Set(opts.record ?? []);
+  const opened = opts.opened ?? (scene.has('auto-pass-open') || scene.has('field-evidence'));
   const retriedAlerts = new Set<string>();
   /** 담당자가 확인 내용을 기록한 사본 (검사 ID-사진 번호-사본 번호-확인할 일의 번호) */
   const acknowledgedCopies = new Set<string>();
@@ -922,7 +931,11 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       // 현장 근거 장면의 보류는 아래 field 갈고리가 정한다 (모든 사진을 현장 확인으로 보낸다).
       if (fieldTracked(rec(id).project)) return null;
       const e = evidenceOf(rec(id).project);
-      return e && evidenceState(e) === 'held' ? (e.reason ?? 'miss_bound_exceeded') : null;
+      if (!e || evidenceState(e) !== 'held') return null;
+      // 잠금만으로 막힌 합격에는 사진의 사유를 적는다 (pass_invariant.decide).
+      return e.reason === 'automatic_pass_not_offered'
+        ? 'pass_candidate_held'
+        : (e.reason ?? 'miss_bound_exceeded');
     },
     {
       samplePercent,
@@ -931,7 +944,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         if (!fieldTracked(p)) return null;
         const e = fieldEvidenceOf(p);
         return {
-          suspended: evidenceState(e) === 'held',
+          suspended: !opened || evidenceState(e) === 'held',
           everOpen: fieldStateOf(id).everOpen,
           percent: samplePercent(id),
           stride: Math.max(1, Math.round(100 / samplePercent(id))),
@@ -1179,7 +1192,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   /** 담당자가 근거 부족을 알고 먼저 허용한 기록 (프로젝트 id → 계정·시각). 목표를 바꾸면 지운다. */
   const autoOk = new Map<string, { actor: string; at: number; writtenReason?: string }>();
   /** 양품/불량 분류의 학습한 모델에만 근거가 있다 (실험용 패치 모델은 따로 보류한다). */
-  const evidenceOf = (p: Project) =>
+  const evidenceOf = (p: Project) => {
+    const e = openedEvidenceOf(p);
+    return e && !opened ? closedEvidence(e) : e;
+  };
+  /** 자동 합격을 여는 서버의 근거. 닫힌 서버의 답은 위에서 이 값을 비워 만든다. */
+  const openedEvidenceOf = (p: Project) =>
     denseScene && (p.id === DENSE_DETECTION_ID || p.id === DENSE_SEGMENTATION_ID)
       ? denseEvidence(
           p.task === 'location' ? 'location' : 'segmentation',
@@ -1618,7 +1636,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         charts.previewUnavailable = 'evaluation_not_upright';
         charts.evaluationOrientation = required;
       }
-      return charts;
+      return opened ? charts : closedCharts(charts);
     },
     async routingForecast(projectId, modelId) {
       const r = rec(projectId);
@@ -1643,7 +1661,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       );
       const { required, learned } = orientationOf();
       return {
-        ...forecast,
+        ...(opened ? forecast : closedForecast(forecast)),
         ...(required
           ? { held: true, evaluationOrientation: required, evaluation: null, daily: null }
           : {}),
@@ -1902,6 +1920,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const ds = buildServerSample(f);
       const defects = ['', 'rust', '', 'scratch'];
       return {
+        release: { line: opened, automaticPass: opened },
         available: true,
         unavailableTasks,
         name: SAMPLE_NAME,
@@ -2224,7 +2243,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const heldOutOutlook = heldOutOf(r);
       const extra = {
         ...(heldOutOutlook ? { heldOutOutlook } : {}),
-        ...(withoutPassLine(r) ? { passLineNotice: NO_PASS_LINE } : {}),
+        ...(withoutPassLine(r) ? { passLineNotice: noPassLine(opened) } : {}),
         ...(opts.gpuOff ? { deviceProblem: FAKE_DEVICE_OFF } : {}),
         ...(opts.noPretrained && d.kind !== 'classification'
           ? {
@@ -2523,7 +2542,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       if (!withoutPassLine(r)) return catalogue;
       return {
         ...catalogue,
-        models: catalogue.models.map((m) => ({ ...m, passLineNotice: NO_PASS_LINE })),
+        models: catalogue.models.map((m) => ({ ...m, passLineNotice: noPassLine(opened) })),
       };
     },
     async listModels(projectId) {
@@ -2741,7 +2760,19 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             }
           : {}),
         ...(scene.has('late-files-changed') && read > 1 && { modelFilesChangedAt: at }),
-        watches: [],
+        // 서버와 같이 지켜보는 검사마다 새 사진이 오는지 답한다. 가짜 검사에는 사진이 끊기지 않는다.
+        watches: inspections
+          .list(projectId)
+          .filter((run) => run.watch && !run.deletedAt && isOpenRun(run))
+          .map((run) => ({
+            id: run.id,
+            state: run.state === 'paused' ? ('paused' as const) : ('running' as const),
+            modelId: run.modelId,
+            modelMismatch: false,
+            lastPhotoAt: null,
+            inputStopped: false,
+            expectedIntervalSeconds: 600,
+          })),
         lineKeys: [],
         ...(reentry.held > 0
           ? {
@@ -3152,7 +3183,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
 
     async setPassTargets(projectId, targets) {
       const r = rec(projectId);
-      // 서버처럼 목표 미검률과 확인할 양품 비율은 담당자(또는 관리자)만 바꾼다.
+      // 서버처럼 놓친 불량 비율 목표와 확인할 양품 비율은 담당자(또는 관리자)만 바꾼다.
       if (!access.actions.includes('manage'))
         throw new ApiError('forbidden', '이 작업에 필요한 권한이 없습니다.');
       if (targets.fieldSettings) saveFieldSettings(projectId, targets.fieldSettings);
@@ -3447,6 +3478,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     {
       speedUp: opts.speedUp,
       today: scene.has('today'),
+      closedRelease: scene.has('closed-release'),
       exportRefused: scene.has('decisions-refused'),
 
       reentry,
@@ -3460,8 +3492,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         return inspections.startWatch(id, model, watch);
       },
       controlWatch: (id, runId, action) => inspections.control(id, runId, action),
-      reviewRegion: (id, runId, rowId, index, decision, hash) =>
-        inspections.reviewRegion(id, runId, rowId, index, decision, hash),
+      reviewRegion: (id, runId, rowId, index, decision, hash, shown) =>
+        inspections.reviewRegion(id, runId, rowId, index, decision, hash, shown),
     },
     createFakeGpu(
       opts.speedUp,
@@ -3585,6 +3617,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   const calibration = createFakeCalibration(
     (id) => (records.has(id) ? (training.designations(id).activeModelId ?? null) : null),
     scene.has('reject-stop'),
+    !opened,
   );
   return { ...api, prelabel, site, organize, trainingInsight, calibration };
 }

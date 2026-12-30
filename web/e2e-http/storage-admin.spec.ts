@@ -42,7 +42,6 @@ test('모델 자동 정리나 사진 원본을 열면 백업 기록과 사용량
       resume();
     }
     await expect(page.locator('[aria-labelledby="disk-server"] table')).toBeVisible();
-    await expect(page.locator('[aria-labelledby="backup-title"] .card')).toBeVisible();
     await page.unrouteAll({ behavior: 'wait' });
     await expect(heading).toBeFocused();
     await expect(heading).toBeInViewport({ ratio: 1 });
@@ -279,7 +278,7 @@ test('반올림하면 같아 보이는 최소 여유와 여유 공간을 관리 
   await expect(tile).toHaveAttribute('data-tone', 'warn');
   await expect(tile).toContainText('5,368,709,119바이트');
   await expect(tile).toContainText('5,368,709,120바이트');
-  await tile.getByRole('link').click();
+  await tile.getByRole('link', { name: '저장 공간 열기' }).click();
   const server = page.locator('[aria-labelledby="disk-server"]');
   await expect(server.getByRole('alert')).toContainText('5,368,709,119바이트');
   await expect(server.getByRole('alert')).toContainText('5,368,709,120바이트');

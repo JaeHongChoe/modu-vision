@@ -29,7 +29,7 @@ test('변화 감지: 기간마다 상태 한 줄, 추세, 허용 범위와 비�
   );
   // 날짜 경계에 쓰는 서버의 시간대와 기준 시각을 밝힌다.
   const zone = 'Asia/Seoul'; // 시연 자료의 현장
-  await expect(main).toContainText(`현장 시간대 ${zone} · 매일 0시 기준`);
+  await expect(main).toContainText(`현장 시간대 ${zone}의 0시를 기준으로`);
   await expect(main).not.toContainText('이 컴퓨터 시각');
   await expect(main.locator('select')).toHaveCount(0);
   // 알림: 새 날짜부터, 근거 사진과 보관하지 않은 사진 표시
@@ -43,7 +43,7 @@ test('변화 감지: 기간마다 상태 한 줄, 추세, 허용 범위와 비�
   await many.getByRole('button', { name: '다음', exact: true }).click();
   await expect(many.getByText('9–11 / 11장')).toBeVisible();
 
-  await page.getByRole('radio', { name: '최근 30일' }).check({ force: true });
+  await page.getByRole('radio', { name: '30일' }).check({ force: true });
   await expect(page.locator('.trend-bars g[data-total]')).toHaveCount(30);
   await expect(page.locator('#drift-state')).toHaveText('허용 범위를 벗어난 항목이 3개 있습니다');
   await expect(alerts).toHaveCount(3);
@@ -55,15 +55,29 @@ test.describe('변화 감지 · 하루 시작', () => {
     page,
   }) => {
     await page.goto(drift());
-    await expect(page.locator('.drift-grid')).toContainText(
-      /현장 시간대 Asia\/Seoul · \d{4}-\d\d-\d\d부터 매일 0시 기준으로 집계합니다. 마지막 날은 현재까지입니다./,
-    );
+    await page.locator('summary', { hasText: '세는 방법' }).click();
+    await expect(
+      page.getByText(
+        /현장 시간대 Asia\/Seoul의 0시를 기준으로 \d{4}-\d\d-\d\d부터 날마다 셉니다. 마지막 날은 현재까지입니다./,
+      ),
+    ).toBeVisible();
     await page.locator('summary', { hasText: '허용 범위' }).click();
     await page.getByLabel('재검률', { exact: true }).fill('20.01');
     await page.getByRole('button', { name: '허용 범위 저장' }).click();
     await expect(page.getByRole('row', { name: /^재검률/ })).toContainText('20.01% 이하');
     await expect(page.locator('summary', { hasText: '허용 범위' })).toContainText('재검률 20.01%');
   });
+});
+
+test('변화 감지: 운영 모델을 바꾸기 전의 날은 비지 않고 이전 모델로 표시한다', async ({ page }) => {
+  await page.goto(drift('switched'));
+  await expect(page.locator('.page-head .lead')).toContainText(
+    /현재 운영 모델이 판정한 사진만 셉니다\(\d+월 \d+일부터\)\./,
+  );
+  await expect(page.locator('.drift-facts li').filter({ hasText: '이전 모델' })).toContainText(
+    '108장',
+  );
+  await expect(page.locator('.trend-bars [data-series="other"]')).toHaveCount(3);
 });
 
 test('변화 감지: 허용 범위를 바꾸면 상태 줄과 판단이 바로 바뀐다', async ({ page }) => {
@@ -96,7 +110,13 @@ test('변화 감지의 빈 상태는 무엇이 언제 생기는지 한 번만 �
   await expect(page.getByRole('link', { name: '결과 확인으로' })).toHaveCount(0);
 
   await page.goto(drift('short'));
-  await expect(page.locator('#drift-state')).toHaveText('아직 판단할 기록이 부족합니다');
+  // 맨 위는 운영 현황의 칸과 같은 상태를 말하고, 모르는 항목은 그 줄이 이유와 함께 말한다
+  await expect(page.locator('#drift-state')).toHaveText(
+    '최근 사진 200장이 평가 사진과 같은 범위에 있습니다.',
+  );
+  await expect(page.getByRole('row', { name: /^합격 → 불합격 변경률/ })).toContainText(
+    '아직 알 수 없음',
+  );
   await expect(page.getByRole('row', { name: /^합격 → 불합격 변경률/ })).toContainText(
     '모델이 합격으로 본 사진을 사람이 다시 확인한 기록이 아직 없습니다.',
   );

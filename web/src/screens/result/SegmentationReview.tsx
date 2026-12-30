@@ -29,7 +29,6 @@ import { Card } from '../../components/Card';
 import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
 import { MaskCompare, useMaskLayers, type CompareShow } from '../../components/MaskCompare';
-import { PageHeading } from '../../components/PageHeading';
 import { PhotoLabelRequest, PhotoRequestState, useLabelRequests } from '../access/LabelRequest';
 import type { LabelRequestView } from '../../api/labelRequests';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
@@ -52,7 +51,8 @@ import {
 } from '../../domain/segmentation';
 import { ruleLimit, scorePercentText, thresholdPercent } from '../../domain/thresholdText';
 import { ConfirmDialog } from '../../components/Dialogs';
-import { TASKS } from '../../domain/tasks';
+import { useRelease } from '../../api/release';
+import { release } from '../../messages.release';
 import { app, common, result, segResult as M, server, verdictWord } from '../../messages';
 import { mistake as MK } from '../../messages.review';
 import { ConfusionCell } from '../../components/ScoreBlock';
@@ -63,8 +63,9 @@ import { PassEvidencePanel } from './PassEvidence';
 import type { Results } from '../../api/types';
 import { JudgmentNotice, JudgmentPhoto } from './JudgmentPhoto';
 import { PredictionRegions } from './PredictionRegions';
-import { ApplyBar } from './ApplyBar';
-import { DecisionStrip, partBound, denseMissedFigure, missedFigure } from './DecisionStrip';
+import { ApplyBar, ModelRecords } from './ApplyBar';
+import { DecisionStrip } from './DecisionStrip';
+import { ReviewEstimate } from './RoutingForecast';
 import { decisionVerdict } from '../../domain/resultDecision';
 import { inspectionBlock, pretrainedForbids, serverTrialOnly } from '../../domain/nextStep';
 import { evidenceState } from '../../domain/passEvidence';
@@ -140,14 +141,6 @@ export function SegmentationReview({
   );
   return (
     <section className="screen anomaly-review segmentation-review">
-      <SegmentationSummary
-        basis={basis}
-        project={project}
-        facts={facts}
-        partial={partial}
-        showLegacyBound={!evidence}
-        holdReason={pass?.reason}
-      />
       <DecisionStrip
         project={project}
         verdict={decisionVerdict({
@@ -157,23 +150,29 @@ export function SegmentationReview({
           held,
         })}
         holdReason={pass?.reason}
+        basis={basis}
+        passCard={!pinned}
         trialOnly={serverTrialOnly(reading)}
         pretraining={reading?.pretrained}
         pretrained={pretrainedForbids(reading) && inspectionBlock(reading) !== 'recall'}
         missed={
           facts.evaluationFacts
-            ? denseMissedFigure(facts.evaluationFacts, partBound(pass))
+            ? {
+                missed: facts.evaluationFacts.missed,
+                defects: facts.evaluationFacts.defects,
+                locations: facts.evaluationFacts.missedLocations,
+              }
             : onlyGood || facts.evaluationFacts === null
               ? null
               : reading?.object && reading.object.total > 0
-                ? missedFigure(
-                    reading.object.total - reading.object.hit,
-                    reading.object.total,
-                    W.unit.segmentation,
-                    null,
-                  )
-                : missedFigure(segMissed, undefined, '장', null)
+                ? {
+                    missed: reading.object.total - reading.object.hit,
+                    defects: reading.object.total,
+                    unit: W.unit.segmentation,
+                  }
+                : { missed: segMissed }
         }
+        actions={<ApplyBar projectId={project.id} missed={segMissed} reading={reading} />}
       />
       {pinned ? null : evidence ? (
         <PassEvidencePanel project={project} evidence={evidence} />
@@ -183,6 +182,13 @@ export function SegmentationReview({
       <StoredEvidenceNotice project={project} />
       {facts.stale && <WarningBox tone="info" title={M.eyebrowDone} body={M.staleNote} />}
       <Fold summary={M.detailFold}>
+        <SegmentationSummary
+          facts={facts}
+          partial={partial}
+          showLegacyBound={!evidence}
+          holdReason={pass?.reason}
+        />
+        <ReviewEstimate project={project} />
         <div className="s4-grid">
           <div className="stack">
             <ClassTable facts={facts} />
@@ -206,15 +212,7 @@ export function SegmentationReview({
           )}
         </div>
       </Fold>
-      <ApplyBar
-        evaluationFacts={facts.evaluationFacts}
-        projectId={project.id}
-        task="segmentation"
-        missed={segMissed}
-        unit={facts.evaluationFacts ? '장' : W.unit.segmentation}
-        held={held}
-        reading={reading}
-      />
+      <ModelRecords project={project} />
     </section>
   );
 }
@@ -277,18 +275,12 @@ export function segmentationReading(facts: SegmentationResults, holdReason?: str
 }
 
 export function SegmentationSummary({
-  basis,
-  embedded = false,
-  project,
   facts,
   partial = false,
   showLegacyBound,
   holdReason,
 }: {
-  basis?: string | null;
-  project: Project;
   facts: SegmentationResults;
-  embedded?: boolean;
   partial?: boolean;
   showLegacyBound: boolean;
   /** 자동 합격 근거의 보류 사유. insufficient_localization이면 서버가 위치 부족을 판단했다 */
@@ -327,13 +319,13 @@ export function SegmentationSummary({
   const hasTest = t.defects + t.good > 0;
   const bigValue =
     t.defects > 0
-      ? `${caught} / ${t.defects}`
+      ? `${M.found} ${caught} / ${t.defects}`
       : t.good > 0
-        ? `${t.passedGood} / ${t.good}`
+        ? `${M.passed} ${t.passedGood} / ${t.good}`
         : w?.photo && w.photo.total > 0
-          ? `${w.photo.hit} / ${w.photo.total}`
+          ? `${M.found} ${w.photo.hit} / ${w.photo.total}`
           : validationDefects.length
-            ? `${localized} / ${validationDefects.length}`
+            ? `${M.found} ${localized} / ${validationDefects.length}`
             : onlyGood
               ? M.validationOvercalls(onlyGood.rejected)
               : '–';
@@ -382,21 +374,10 @@ export function SegmentationSummary({
   return (
     <div className={w?.weak ? 'verdict-hero is-weak' : 'verdict-hero'}>
       <div>
-        {embedded ? (
-          <h3>{headline}</h3>
-        ) : (
-          <>
-            {' '}
-            <p className="eyebrow">
-              {project.name} · {TASKS.segmentation.title} · {M.eyebrowDone}
-            </p>
-            <PageHeading>
-              {partial && result.readableOnly}
-              {headline}
-            </PageHeading>
-            {basis && <p className="small muted">{basis}</p>}
-          </>
-        )}
+        <h3>
+          {partial && result.readableOnly}
+          {headline}
+        </h3>
         <p className="small muted">{M.regionMatch(REGION_MATCH_IOU * 100)}</p>
         {!w && facts.recallFirstSorting && (
           <p>{W.sorting(facts.recallFirstSorting, 'segmentation')}</p>
@@ -479,6 +460,17 @@ export function SegmentationSummary({
 function PassNotice({ facts }: { facts: SegmentationResults }) {
   const reason = suspensionOf(facts);
   const e = facts.passEvidence;
+  const { automaticPass } = useRelease();
+  // 이 버전에서는 근거를 갖춘 모델도 보류다. 시험 사진에 놓친 불량이 있을 때만 그 이유를 말한다.
+  if (
+    !automaticPass &&
+    (!reason || (reason === 'independentMissed' && !independentCounts(facts.photos).missedDefects))
+  )
+    return (
+      <div role="status">
+        <WarningBox tone="warn" title={M.suspended} body={release.automaticPass} />
+      </div>
+    );
   if (!reason)
     return (
       <WarningBox
@@ -495,7 +487,11 @@ function PassNotice({ facts }: { facts: SegmentationResults }) {
         : M.suspendedReasons.independentMissed;
   return (
     <div role="status">
-      <WarningBox tone="warn" title={M.suspended} body={`${body} ${M.suspendedHow}`} />
+      <WarningBox
+        tone="warn"
+        title={M.suspended}
+        body={`${body} ${automaticPass ? M.suspendedHow : release.automaticPass}`}
+      />
     </div>
   );
 }

@@ -109,8 +109,13 @@ def test_photos_an_earlier_inspection_sends_back_are_no_passes_taken_back(review
     assert [rows[n]["현재 판정"] for n in range(1, 7)] == ["재검"] * 3 + ["합격"] * 3, rows
     assert said(tables, TAKEN_BACK) == []
     sentence, = said(tables, SENT_BACK)
-    assert " 3장 있습니다" in sentence and "합격" not in sentence and "이유 열" in sentence
+    # Everybody may read a report. The two whose earlier rejects wait for a second person read in it like photos whose
+    # earlier inspection nobody decided (R308): the sentence is about the one on which two people differ.
+    assert " 1장 있습니다" in sentence and "합격" not in sentence and "이유 열" in sentence
     assert all(rows[n][pass_stops.HEADING] for n in (1, 2, 3)) and not any(rows[n][pass_stops.HEADING] for n in (4, 5, 6))
+    # A re-check that had been a pass and gives no reason would say that somebody was first.
+    assert {(rows[n][pass_stops.HEADING], rows[n].get(pass_stops.RECORDED_HEADING)) for n in (2, 3)} == {
+        (reason_message("inherited_review"), None)}
     now = next(bar for bar in tables.cover.charts[0].bars if bar.label == "현재 판정")
     assert next(value for name, value, _ in now.segments if name == "합격") == 3
     page, cells = written(tables, tmp_path)
@@ -207,7 +212,7 @@ def test_both_kinds_in_one_inspection_are_two_sentences_with_two_numbers(reviewe
     assert not any("3장" in note for note in tables.cover.notes if TAKEN_BACK in note or SENT_BACK in note)
     assert [rows[n][pass_stops.RECORDED_HEADING] for n in (4, 5)] == ["합격", "합격"]
     reasons = {n: rows[n][pass_stops.HEADING] for n in (1, 4, 5)}
-    assert reasons[4] == reason_message("decision_undone") and reasons[5] == report_first_page.DISPUTED_HERE, reasons
+    assert reasons[4] == reason_message("decision_undone") and reasons[5] == reason_message("opinions_differ"), reasons
     assert reasons[1] and "합격" not in reasons[1], reasons
     page, cells = written(tables, tmp_path)
     for sentence in (taken, sent):
@@ -406,7 +411,8 @@ def test_a_pass_of_the_released_version_stood_until_the_next_row(reviewers, acti
         if meta:
             db.execute("insert into decision_actions values(1,1,?)", (json.dumps(meta),))
     assert "합격 1장을" in said(report(api, project, run), TAKEN_BACK)[0]
-    decide(other, run, summary, 1, "NG", 1, override=True).raise_for_status()   # the next row, by this version
+    shown, = (row["decisionRevision"] for row in other.get(run + "/photos").json()["items"])   # they may not know of the first
+    decide(other, run, summary, 1, "NG", shown, override=True).raise_for_status()   # the next row, by this version
     decide(api, run, summary, 1, "OK", 2, override=True).raise_for_status()
     tables = report(api, project, run)
     assert photos(tables)[1]["현재 판정"] == "재검" and "합격 1장을" in said(tables, TAKEN_BACK)[0]
@@ -519,11 +525,11 @@ def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_train
             if held is not None:
                 patched.setattr(inspection_region, "pass_context", lambda *a, **k: dict(held))
             page, cells, _ = model_report(server, pid, model, tmp_path)
-        line, = [cell for cell in cells if "현재 기준으로 다시 평가했습니다. 자동 합격을 위해서는 다시 학습하십시오." in cell]
+        line, = [cell for cell in cells if "현재 기준으로 다시 평가했습니다. 이 평가는 자동 합격의 근거로 쓰지 않습니다." in cell]
         day = line.split("에 현재", 1)[0]
-        assert {name: cells[cells.index(name) + 1] for name in ("시험 사진", "정답과 같게 분류한 사진", "놓친 불량", "재검")} == {
+        assert {name: cells[cells.index(name) + 1] for name in ("시험 사진", "불량 사진", "놓친 불량", "과검출", "재검")} == {
             "시험 사진": f"{len(tested)}장 ({day})",
-            "정답과 같게 분류한 사진": f"{report_['evaluated'] - scores['wrong']}장 ({day})",
+            "불량 사진": f"{known('defects')} ({day})", "과검출": f"{known('falseRejects')} ({day})",
             "놓친 불량": f"{known('missed')} ({day})", "재검": f"{known('review')} ({day})"}
         assert line in page and sentence in cells
         for text in (reason, never, again_needed, "학습 당시 이름표"):

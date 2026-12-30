@@ -155,7 +155,7 @@ def test_a_pass_that_was_told_is_corrected_while_a_settled_pass_stands_beside_it
 def test_a_setting_that_cannot_be_carried_out_is_not_stored(plant):
     inspected(plant, *TWO_GOODS)
 
-    def breaks(*args):
+    def breaks(*args, **kwargs):
         raise RuntimeError("the evidence cannot be counted")
     before = store.metadata(plant.project)[0]
     with plant.monkeypatch.context() as patch:
@@ -215,7 +215,7 @@ def test_one_record_that_cannot_be_interpreted_stops_nothing_else(plant, origin,
     if origin == "agreed":
         summary = terminal(plant.manager, run)
         for person in (plant.first, plant.second):
-            decide(person, run, summary, 2, "OK", 0 if person is plant.first else 1, visibleMs=700).raise_for_status()
+            decide(person, run, summary, 2, "OK", 0, visibleMs=700).raise_for_status()   # the second reads it as undecided
         good = inspected(plant, ("first", "OK"), ("second", "OK"))
     identifier = f"{run_id(run)}-{1 if origin == 'settled' else 2}"
     drain(case)
@@ -250,7 +250,8 @@ def test_one_record_that_cannot_be_interpreted_stops_nothing_else(plant, origin,
 
 
 def test_a_row_that_is_no_json_any_more_stops_nothing_else(plant):
-    """While the server runs. The next start puts a re-check in its place (``record_recovery.set_aside``)."""
+    """While the server runs. Whoever opens the photo sees a re-check, and the server restores the record from the inspection
+    (``carried.unreadable_row``)."""
     from backend.tests.test_record_recovery_2026_12_23 import damage_live
 
     percent(plant.manager, plant.base, 100)
@@ -259,10 +260,14 @@ def test_a_row_that_is_no_json_any_more_stops_nothing_else(plant):
     case = type("Case", (), dict(receiver=Receiver(plant.monkeypatch, plant.project)))
     drain(case)
     damage_live(plant.project, run_id(run) + "-1")
+    assert [photo(plant.manager, run)["decision"] == "OK" for _ in range(2)] == [False, True]
     for value in (100, 0, 100):
+        damage_live(plant.project, run_id(run) + "-1")
         percent(plant.manager, plant.base, value)
         assert everything_answers(plant, summed=False) == value
-        assert photo(plant.manager, good)["decision"] == "OK" and photo(plant.manager, run)["decision"] != "OK"
+        assert photo(plant.manager, good)["decision"] == "OK"
+        photo(plant.manager, run)
+        assert photo(plant.manager, run)["decision"] == "OK"   # both people's words are in the inspection
     says(plant.first, good, "NG", override=True).raise_for_status()
     notice_follow._seen.clear()
     drain(case)

@@ -36,7 +36,7 @@ export function passNotice(
   return [...seen, judgement ?? again].join(' ');
 }
 
-/** 검토를 열 때 한 번 보이는 안내와, 도구 막대에 남는 표시. 배율은 도구 막대의 글자가 아니라 값에서 읽는다. */
+/** 사진의 도구 막대에 보이는 한 줄(short)과 그 풀이말(sentence). 배율은 도구 막대의 글자가 아니라 값에서 읽는다. */
 export const sight = {
   sentence: (kind: Sight, fitted: number): string =>
     kind === 'unseen'
@@ -46,19 +46,23 @@ export const sight = {
         : `사진이 화면에 맞게 ${percentText(fitted)}로 줄어 보입니다. 작은 불량은 확대해야 보입니다.`,
   /** 필요한 배율(크기를 모르면 100%)로 가는 단추 */
   enlarge: (scale: number) => `${percentText(scale)}로 확대`,
-  mark: { unseen: '확대 필요', hard: '확대 필요', reduced: '축소 표시' } satisfies Record<
-    Sight,
-    string
-  >,
-  close: '안내 닫기',
+  short: (kind: Sight, fitted: number): string =>
+    kind === 'unseen'
+      ? '가장 작은 불량이 보이지 않는 크기'
+      : kind === 'hard'
+        ? '가장 작은 불량을 알아보기 어려운 크기'
+        : `${percentText(fitted)}로 줄여 표시`,
   /** 담당자에게만: 크기를 정하는 곳 */
-  whereBefore: '찾아야 하는 가장 작은 불량의 크기는 ',
-  whereLink: '프로젝트 설정',
-  whereAfter: '에서 정합니다.',
+  where: '불량 크기 설정',
+  whereTitle: '찾아야 하는 가장 작은 불량의 크기는 프로젝트 설정에서 정합니다.',
   /** 원본 크기를 받지 못한 사진 (받지 못한 조각의 ‘다시 받기’는 사진 보기에 있다) */
   retry: '다시 받기',
   retryTitle: '이 사진의 원본 크기를 다시 묻고 원본을 받습니다.',
 } as const;
+
+/** 운영 현황의 ‘필요한 배율을 알 수 없음’이 무슨 뜻인지 한 줄 */
+export const unknownScaleMeaning =
+  '가장 작은 불량의 크기가 정해지지 않아 충분히 확대하여 보았는지 알 수 없습니다.';
 
 /** 프로젝트 설정: 찾아야 하는 가장 작은 불량 크기 */
 export const smallestDefect = {

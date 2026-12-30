@@ -258,13 +258,13 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   await expect(page).toHaveURL(/\/train$/);
   const setup = page
     .locator('details.adv')
-    .filter({ hasText: '사진을 나누는 비율은 첫 학습 전에만' });
+    .filter({ hasText: '학습·검증·시험 비율은 첫 학습 전에만 정할 수 있습니다' });
   await expect(setup.locator('summary')).toBeVisible();
   await setup.locator('summary').click();
   await setup.getByRole('link', { name: '학습·검증·시험 비율 정하기' }).click();
   await expect(page.locator('#adv-split-0')).toBeFocused();
   await expect(page.locator('#adv-split-0')).toBeInViewport();
-  await page.getByRole('button', { name: /학습으로 돌아가기/ }).click();
+  await page.locator('.page-over').getByRole('link', { name: '학습', exact: true }).click();
   // 이동이 끝나기 전의 고급 화면에 있는 확인 상자를 누르지 않도록 기다린다
   await expect(page).toHaveURL(/\/train$/);
   await confirmScratchStart(page);
@@ -292,7 +292,8 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   const tests = facts.photos.filter((p) => p.split === 'test');
   const defects = tests.filter((p) => p.defective);
   const missed = defects.filter((p) => p.verdictAtThreshold === 'OK');
-  const h1 = page.getByRole('heading', { level: 1 });
+  await page.locator('summary', { hasText: '종류별 표, 사진별 판정과 판정 기준' }).click();
+  const h1 = page.locator('.verdict-hero h3').first();
   if (defects.length > 0)
     await expect(h1).toHaveText(
       `시험 불량 ${defects.length}장 중 ${defects.length - missed.length}장 검출`,
@@ -317,7 +318,6 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   } else if (facts.passEvidence.allowAutomaticPass)
     await expect(page.getByText('자동 합격 보류 중', { exact: true })).toHaveCount(0);
   else await expect(page.getByText('자동 합격 보류 중', { exact: true })).toBeVisible();
-  await page.locator('summary', { hasText: '종류별 표, 사진별 판정과 판정 기준' }).click();
   const validationCount = facts.photos.length - tests.length;
   await expect(
     page.getByRole('heading', {
@@ -580,22 +580,24 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
     expect.arrayContaining(['model.onnx', 'segmentation_geometry.py']),
   );
   // 모델 패키지는 운영 → 모델에 있다 (결과 확인의 다른 작업에는 없다)
-  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await page.locator('details.other-actions > summary').click();
   await expect(page.getByRole('button', { name: '모델 패키지' })).toHaveCount(0);
   // 이 서버는 사전 학습을 끄고 학습했다: 결과 화면은 운영 검사에 쓸 수 없다고 말하고 폴더 검사를 권하지 않는다.
   // 시험 삼아 하는 폴더 검사는 운영 → 폴더 검사에서 시작할 수 있다 (자동 합격은 보류된다).
-  await expect(page.locator('.usebar').getByRole('status').first()).toContainText(
-    pretrainedPath.serverAdmin,
-  );
+  await expect(page.locator('.usebar')).toContainText(pretrainedPath.serverAdmin);
   await expect(page.getByRole('button', { name: '폴더 검사 시작', exact: true })).toHaveCount(0);
   // 맨 위의 "이 모델을 쓸 수 있는가"도 같은 말을 한다: 지정할 수 없는 모델을 지정할 수 있다고 하지 않는다
   const forecast = await api<RoutingForecast>(
     `/projects/${projectId}/models/${latestModelId}/routing-forecast`,
   );
   expect(forecast.evaluation?.photos).toBeGreaterThan(0);
-  const workload = page.getByTestId('decision-strip').locator('[data-figure="review"]');
-  if (forecast.evaluation?.good === 0) {
+  // 재검 예상량은 위에서 이미 펼친 상세 수치 안에 있다
+  const workload = page.locator('[data-figure="review"]');
+  await expect(workload).toBeVisible();
+  if (forecast.modelUse?.noGoodPass) {
+    // 양품을 하나도 합격으로 보지 못한 모델의 확인량은 성능처럼 보이는 숫자로 말하지 않는다
+    await expect(workload).toContainText('양품을 가리지 못합니다');
+    await expect(workload).not.toContainText('1,000장');
+  } else if (forecast.evaluation?.good === 0) {
     await expect(workload).toContainText('예측 보류');
     await expect(workload).toContainText('양품이 없어 현장 재검량을 예측할 수 없습니다');
     await expect(page.getByTestId('routing-forecast')).not.toContainText(/하루 1,000장|95% 범위/);
@@ -614,7 +616,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   await expect(use.locator('[data-verdict]')).toHaveAttribute('data-verdict', 'improve');
   // 이유는 사전 학습 파일이거나, 위치까지 약한 모델이면 찾는 비율이다
   await expect(use).toContainText(
-    /승인된 사전 학습 파일 없이 학습한 모델이라 운영 검사에 쓸 수 없습니다\.|불량을 찾는 비율이 낮아/,
+    /승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 사용할 수 없습니다\.|불량을 찾는 비율이 낮아/,
   );
   await page.goto(`/p/${projectId}/operate/inspect`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('폴더 검사');
@@ -648,7 +650,14 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   expect(run.trial).toBe(true);
   await expect(page.getByText('비운영 검사 · 현장 판정 아님').first()).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-    run.reviewCount > 0 ? '검사를 마쳤지만 확인할 사진이 남아 있습니다' : '검사를 마쳤습니다',
+    // 판정이 모두 같으면 첫 줄이 그렇게 말한다
+    run.reviewCount > 0
+      ? '검사를 마쳤지만 확인할 사진이 남아 있습니다'
+      : run.counts.OK === run.total
+        ? '검사한 사진이 모두 합격입니다'
+        : run.counts.NG === run.total
+          ? '검사한 사진이 모두 불합격입니다'
+          : '검사를 마쳤습니다',
   );
   // 서버가 행에 준 기준을 이 검사가 쓴 판정 기준으로 보인다
   await openFolds(page);
@@ -677,7 +686,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
       .toBe(true);
     await page.getByLabel('한 장씩 확인').scrollIntoViewIfNeeded();
     if (rows.find((row) => row.verdict === 'NG')?.regionDecisions?.length) {
-      await expect(page.getByText('영역 1 · 아직 정하지 않음', { exact: true })).toBeVisible();
+      await expect(page.getByText(/^영역 1( · [^·]+)? · 아직 정하지 않음$/)).toBeVisible();
       const confirm = page.getByRole('button', { name: '영역 1 불량 확인' });
       await confirm.hover();
       await expect(
@@ -894,7 +903,9 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(run.policyRevision).toMatch(/^[0-9a-f]{64}$/);
   expect(run.policy).toMatchObject({ normalLabel: '양품' });
   await openFolds(page);
-  await expect(page.getByText(/각 사진의 자동 합격 여부는 판정 시점의 운영 모델/)).toBeVisible();
+  await expect(
+    page.getByText(/각 사진은 판정할 때의 운영 모델과 설정으로 판정합니다/),
+  ).toBeVisible();
   await expect(page.getByText("서버 폴더 '라인 1 입고'").first()).toBeVisible();
   await expect(page.getByText('양품 이름표: 양품')).toBeVisible();
   // 서버가 줄인 사진: 열 수 있는 사진은 섬네일이 보이고, 열 수 없는 사진은 깨진 그림 대신 이유를 말한다
@@ -937,7 +948,6 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     // 분류 사진에는 테두리가 없다. O는 모델이 본 곳을 켜고 끈다.
     const map = page.getByRole('checkbox', { name: '모델이 본 곳 표시' });
     await expect(map).not.toBeChecked();
-    await expect(page.getByLabel('한 장씩 확인')).toContainText('O 모델 표시 숨기기·복원');
     await page.keyboard.press('?');
     await expect(page.getByRole('dialog')).toContainText('사진 보기');
     await expect(page.getByRole('dialog')).toContainText('모델 표시 숨기기·복원');
@@ -1100,9 +1110,10 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     await page.waitForTimeout(400);
   }
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('검사를 마쳤습니다', {
-    timeout: 30_000,
-  });
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    /^(검사를 마쳤습니다|검사한 사진이 모두 불합격입니다)$/,
+    { timeout: 30_000 },
+  );
   const done = await api<InspectionRun>(runPath);
   expect(done.reviewCount).toBe(0);
   const decisions = (
@@ -1177,7 +1188,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   // 검사 기록: 돌아가면 이 검사가 남아 있다
   await page.getByRole('button', { name: '검사 목록', exact: true }).click();
   await expect(page.getByRole('heading', { name: '검사 기록' })).toBeVisible();
-  await expect(page.locator('.run-item')).toHaveCount(1);
+  await expect(page.locator('.inspector-runs tbody tr')).toHaveCount(1);
 
   // 중지: 사진이 많은 폴더를 검사하다 멈추면 처리한 사진까지만 남는다
   writeInspectionPhotos(inspectIn(), 1500, false);
@@ -1207,7 +1218,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   await shot(page, 'inspect-5-stopped');
   await openFolds(page);
   const omitted = (stopped.total - stopped.processed).toLocaleString('ko-KR');
-  await expect(page.locator('.outputs')).toContainText(`미처리 ${omitted}장`);
+  await expect(page.locator('.run-files')).toContainText(`미처리 ${omitted}장`);
   const [partialCsv] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('link', { name: '결과 파일(CSV) 내려받기' }).click(),
@@ -1215,11 +1226,12 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(partialCsv.suggestedFilename()).toContain(`${trial}_미처리 ${omitted}장_`);
   await page.getByRole('button', { name: '검사 목록', exact: true }).click();
   const stoppedRow = page
-    .locator('.run-item')
+    .locator('.inspector-runs tbody tr')
     .filter({ hasText: `검사 번호 ${runId2.slice(0, 6)}` });
   await expect(stoppedRow).toContainText(`처리하지 못한 사진 ${omitted}장`);
-  await expect(stoppedRow).toContainText(
-    `확인 대기 ${stopped.reviewCount.toLocaleString('ko-KR')}장`,
+  // 합격, 불합격, 재검 장수는 서버의 검사 요약과 같다
+  await expect(stoppedRow.locator('td.num').last()).toHaveText(
+    stopped.reviewCount.toLocaleString('ko-KR'),
   );
 
   // 모델 패키지: 서버가 만든 zip을 내려받고, 화면의 내용·규격·이용 안내가 zip 안의 파일과 같다

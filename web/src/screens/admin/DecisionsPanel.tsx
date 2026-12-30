@@ -1,5 +1,5 @@
 import { usePersonName } from '../TeamSession';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useApi } from '../../api/context';
 import type { DecisionSearchQuery } from '../../api/trends';
@@ -21,8 +21,10 @@ import { Card } from '../../components/Card';
 import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { useToast } from '../../components/Toast';
 import { DownloadRefusal } from '../../components/FileDownload';
+import { VerdictBadge } from '../../components/VerdictBadge';
 import { RecordedVerdict } from '../../components/RecordedVerdict';
-import { secondCheckText } from '../../domain/inspection';
+import { saysHold, secondCheckText, shortHold } from '../../domain/inspection';
+import { PassNote } from '../../components/ReleaseNote';
 import { operationBound, operationStamp } from '../../domain/operationTime';
 import { useOperationDay } from '../../api/operationDay';
 import { overview } from '../../messages.operation';
@@ -62,9 +64,16 @@ function Origins({ rows }: { rows: Pick<Decision, 'overrideHistory'>[] }) {
 
 export function DecisionsPanel() {
   const { projects, query, missing, projectId, setProjectId } = useProjectPick();
+  const picker = projects.length > 0 && (
+    <ProjectPicker
+      label={L.decisions.projectPick}
+      projects={projectId ? projects : [{ id: '', name: L.keys.choose }, ...projects]}
+      value={projectId}
+      onChange={setProjectId}
+    />
+  );
   return (
     <div className="stack">
-      <p className="lead">{L.decisions.lead}</p>
       {query.isPending && <LoadingBlock text={L.keys.loading} />}
       {query.isError && (
         <RetryNotice message={L.keys.failed} onRetry={() => void query.refetch()} />
@@ -73,15 +82,11 @@ export function DecisionsPanel() {
       {query.isSuccess && !missing && projects.length === 0 && (
         <p className="muted">{L.decisions.noProjects}</p>
       )}
-      {projects.length > 0 && (
-        <ProjectPicker
-          label={L.decisions.projectPick}
-          projects={missing ? [{ id: '', name: L.keys.choose }, ...projects] : projects}
-          value={projectId}
-          onChange={setProjectId}
-        />
+      {projectId ? (
+        <DecisionRecords key={`r${projectId}`} projectId={projectId} picker={picker} />
+      ) : (
+        missing && picker
       )}
-      {projectId && <DecisionRecords key={`r${projectId}`} projectId={projectId} />}
     </div>
   );
 }
@@ -92,21 +97,30 @@ export function DecisionsPanel() {
  */
 const leaving = { control: '', top: 0 };
 
-export function DecisionRecords({ projectId }: { projectId: string }) {
+export function DecisionRecords({ projectId, picker }: { projectId: string; picker?: ReactNode }) {
   const day = useOperationDay(projectId);
   if (day.isError)
     return (
-      <RetryNotice
-        message={
-          day.error instanceof ApiError &&
-          ['forbidden', 'not_found', 'http-403', 'http-404'].includes(day.error.code)
-            ? L.decisions.projectUnavailable
-            : L.decisions.dayFailed
-        }
-        onRetry={() => void day.refetch()}
-      />
+      <>
+        {picker}
+        <RetryNotice
+          message={
+            day.error instanceof ApiError &&
+            ['forbidden', 'not_found', 'http-403', 'http-404'].includes(day.error.code)
+              ? L.decisions.projectUnavailable
+              : L.decisions.dayFailed
+          }
+          onRetry={() => void day.refetch()}
+        />
+      </>
     );
-  if (!day.data) return <LoadingBlock />;
+  if (!day.data)
+    return (
+      <>
+        {picker}
+        <LoadingBlock />
+      </>
+    );
   const { timeZone, legacy } = day.data;
   return (
     <RecordListing
@@ -115,6 +129,7 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
       projectId={projectId}
       timeZone={timeZone}
       zoneLabel={overview.today.zone(timeZone, legacy)}
+      picker={picker}
     />
   );
 }
@@ -126,7 +141,8 @@ function RecordListing({
   timeZone,
   zoneLabel,
   today,
-}: RecordClock & { projectId: string; today: string }) {
+  picker,
+}: RecordClock & { projectId: string; today: string; picker?: ReactNode }) {
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const canSearch = Boolean(useApi().trends);
@@ -263,8 +279,8 @@ function RecordListing({
 
   return (
     <>
-      <Card pad className="stack">
-        <h2 className="h3">{canSearch ? T.title : L.decisions.range}</h2>
+      <Card pad className="stack-sm">
+        <h2 className="sr">{canSearch ? T.title : L.decisions.range}</h2>
         <form
           className="decision-fields"
           role={canSearch ? 'search' : undefined}
@@ -273,6 +289,7 @@ function RecordListing({
             apply();
           }}
         >
+          {picker}
           <div className="decision-group">
             <label>
               <span className="small">{L.decisions.start}</span>
@@ -300,19 +317,23 @@ function RecordListing({
                 onChange={(e) => setEndIn(e.target.value)}
               />
             </label>
-            <Button id="records-period" type="submit" size="sm" disabled={blocked}>
-              {L.decisions.query}
-            </Button>
           </div>
-          {canSearch && (
-            <SearchFields
-              search={search}
-              draft={draft}
-              setDraft={setDraft}
-              disabled={blocked}
-              onClear={() => apply(true)}
-            />
+          {canSearch && <SearchFields search={search} draft={draft} setDraft={setDraft} />}
+          <Button id="records-go" type="submit" size="sm" variant="primary" disabled={blocked}>
+            {L.decisions.query}
+          </Button>
+          {search && (
+            <Button size="sm" disabled={blocked} onClick={() => apply(true)}>
+              {S.clear}
+            </Button>
           )}
+          <details className="small muted decision-help">
+            <summary>{T.searchHelp}</summary>
+            <p>
+              {L.decisions.rangeNote(zoneLabel)} {L.decisions.includesDeleted}
+            </p>
+            {canSearch && <p>{S.note}</p>}
+          </details>
         </form>
         {invalid && (
           <p role="alert" className="form-error">
@@ -325,25 +346,6 @@ function RecordListing({
           </p>
         )}
         <SearchChips search={search} />
-        <div className="decision-notes small muted">
-          <p>
-            {!startIn.trim() && !endIn.trim() && (
-              <>
-                <b>{L.decisions.all}</b> ·{' '}
-              </>
-            )}
-            <span>{L.decisions.rangeNote(zoneLabel)}</span> {L.decisions.includesDeleted}
-          </p>
-          {canSearch && (
-            <details>
-              <summary>{T.searchHelp}</summary>
-              <p>{S.note}</p>
-            </details>
-          )}
-        </div>
-      </Card>
-
-      <Card pad className="stack">
         {!ready && (
           <p role="status" className="small">
             {invalid || reversed ? L.decisions.fixDates : L.decisions.changePending}
@@ -387,6 +389,7 @@ function RecordListing({
               className="decision-position small muted"
               aria-live="polite"
             >
+              {!startIn.trim() && !endIn.trim() && `${L.decisions.all} · `}
               {startIn && startIn === endIn && `${startIn} · `}
               {L.decisions.page(cursors.length)} · {L.decisions.shown(data.items.length)} ·{' '}
               {L.decisions.order(Boolean(search) || newestFirst)}
@@ -407,7 +410,6 @@ function RecordListing({
             )}
           </div>
         )}
-        {data && <Origins rows={data.items} />}
         {data && data.items.length === 0 && (
           <p className="muted">
             {startIn.trim() > today
@@ -417,6 +419,7 @@ function RecordListing({
                 : L.decisions.empty}
           </p>
         )}
+        {data?.items.some((d) => saysHold(reasonsOf(d))) && <PassNote />}
         {data && data.items.length > 0 && (
           <div className="table-scroll">
             <table className="data-table decision-table">
@@ -429,7 +432,6 @@ function RecordListing({
                   <th scope="col">{L.decisions.source}</th>
                   <th scope="col">{L.decisions.verdict}</th>
                   <th scope="col">{L.decisions.reasons}</th>
-                  <th scope="col">{L.decisions.photo}</th>
                   <th scope="col">{L.decisions.history}</th>
                 </tr>
               </thead>
@@ -468,6 +470,7 @@ function RecordListing({
             </div>
           </div>
         )}
+        {data && <Origins rows={data.items} />}
       </Card>
 
       <Card pad className="stack">
@@ -522,6 +525,22 @@ function editor(event: Change) {
 const by = (event: Change, name: string) =>
   name && event.viaAssistant === true ? I.viaAssistant(name) : name;
 
+/**
+ * 사람이 판정을 바꾼 횟수. 첫 확정은 확인이고, 같은 판정을 다시 확정하거나 다른 의견을 남긴 것도 바꾼 것이 아니다.
+ * 되돌린 뒤 새로 확정한 것은 한 번으로 센다.
+ */
+export function verdictChanges(history: Decision['overrideHistory']): number {
+  let standing: string | null | undefined;
+  let changes = 0;
+  for (const event of history) {
+    if (event.event === 'disagreement') continue;
+    const now = typeof event.decision === 'string' ? event.decision : null;
+    if (standing && now !== standing) changes++;
+    standing = now;
+  }
+  return changes;
+}
+
 function changeLabel(event: Change, { source, sorting }: Decision) {
   // 다른 사람의 판정에 남긴 다른 의견은 되돌림이 아니다: 되돌리기를 눌렀어도 그 판정은 그대로 기록에 남는다.
   if (event.event === 'disagreement') return L.decisions.disagreement;
@@ -551,13 +570,26 @@ function changeLabel(event: Change, { source, sorting }: Decision) {
 export function RecordedPhoto({ d }: { d: Decision }) {
   const api = useApi();
   const [show, setShow] = useState(false);
+  const [failed, setFailed] = useState(false);
   const photo = d.source !== 'api' && photoOfDecision(d.decisionId);
   if (!photo || !Number.isSafeInteger(Number(photo.photoId))) return null;
   const url = api.inspectionImageUrl(d.project, photo.runId, Number(photo.photoId), false, 2560);
   const content =
     d.photoHash && /^[a-f0-9]{64}$/.test(d.photoHash) ? '&content=' + d.photoHash : '';
   return (
-    <>
+    <div className="line-photo">
+      {failed ? (
+        <p className="small">{I.photoLoadFailed}</p>
+      ) : (
+        <img
+          src={
+            api.inspectionImageUrl(d.project, photo.runId, Number(photo.photoId), false, 1024) +
+            content
+          }
+          alt={d.name}
+          onError={() => setFailed(true)}
+        />
+      )}
       <LinkButton onClick={() => setShow(true)}>{L.decisions.openPhoto}</LinkButton>
       {show && (
         <PhotoLightbox
@@ -568,90 +600,143 @@ export function RecordedPhoto({ d }: { d: Decision }) {
           onClose={() => setShow(false)}
         />
       )}
-    </>
+    </div>
   );
 }
 
+/** 판정 배지. 종류 이름과 건너뜀은 합격·불합격·재검이 아니므로 색 없이 적는다. */
+function RecordBadge({ verdict, trial }: { verdict: string; trial?: boolean }) {
+  const text = verdictLabel(verdict);
+  return (
+    <VerdictBadge tone={TONES[text] ?? 'kind'} trial={trial}>
+      {text}
+    </VerdictBadge>
+  );
+}
+
+const TONES: Record<string, 'ok' | 'bad' | 'recheck'> = {
+  합격: 'ok',
+  불합격: 'bad',
+  재검: 'recheck',
+};
+
+const reasonsOf = (d: Decision) =>
+  (d.reasonDetails?.length
+    ? d.reasonDetails.map((r) => r.message || reasonText(r.code))
+    : d.reasons.map(reasonText)
+  ).join(' ');
+
+/** 왜 이 판정인가: 사진, 자동 판정과 그 이유, 확정한 사람과 시각, 나머지 기록의 차례로 답한다. */
 function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) {
   const person = usePersonName(true);
   const { decisions: M } = L;
   const edited = d.overrideHistory.length > 0;
+  const first = edited
+    ? d.firstAnswer && {
+        verdict: d.firstAnswer.verdict,
+        why: (d.firstAnswer.reasonDetails ?? [])
+          .map((r) => r.message || reasonText(r.code))
+          .join(' '),
+      }
+    : // 답한 뒤에 판정이 바뀐 기록은 답한 판정이 첫 자동 판정이다. 바뀐 이유는 아래 ‘당시 판정’ 줄이 말한다.
+      { verdict: d.recordedVerdict ?? d.verdict, why: d.recordedVerdict ? '' : reasonsOf(d) };
   return (
     <div className="stack">
-      <div>
-        <h3>{d.name}</h3>
-        <RecordedPhoto d={d} />
+      <div className="stack-sm">
+        <h3 className="decision-name">{d.name}</h3>
+        {d.source === 'api' ? (
+          <LinePhotoView projectId={d.project} decisionId={d.decisionId} name={d.name} />
+        ) : (
+          <RecordedPhoto d={d} />
+        )}
         {d.trial && <p className="small">{S.trial}</p>}
-        <p className="small muted">
+      </div>
+      {first && (
+        <section className="stack-sm">
+          <h4>{M.automatic}</h4>
+          <div>
+            <RecordBadge verdict={first.verdict} />
+          </div>
+          {first.why && <p>{first.why}</p>}
+          <p className="small muted">{operationStamp(d.time, timeZone, true) ?? d.time}</p>
+        </section>
+      )}
+      <section className="stack-sm">
+        <h4>{M.people}</h4>
+        {edited && (
+          <ol className="decision-history">
+            {d.overrideHistory.map((event, index) => (
+              <li key={index}>
+                <b>{changeLabel(event, d)}</b>
+                <p className="small">
+                  {by(event, person(editor(event))) || M.noActor} ·{' '}
+                  {typeof event.at === 'string'
+                    ? (operationStamp(event.at, timeZone, true) ?? M.noTime)
+                    : M.noTime}
+                </p>
+                {typeof event.closureReason === 'string' && (
+                  <p className="small">{RF.closure.line(event.closureReason)}</p>
+                )}
+                {event.event === 'settlement' && typeof event.reason === 'string' && (
+                  <p className="small">
+                    {I.settle.reason}: {event.reason}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+        {!edited && <p className="small">{M.noChanges}</p>}
+        {(d.carriedDecision || d.decisionSourceRun) && (
+          <p className="small">
+            {carry.carriedLine(person(d.carriedDecision?.reviewer ?? null) || null)}
+          </p>
+        )}
+        {d.partCheck && (
+          <p className="small">
+            {M.partCheck(
+              person(d.partCheck.by ?? null) || M.noActor,
+              operationStamp(d.partCheck.at, timeZone, true) ?? d.partCheck.at ?? M.noTime,
+            )}
+            <br />
+            {d.partCheck.note}
+          </p>
+        )}
+        {(edited || d.secondCheck || d.recordedVerdict) && (
+          <p>
+            {M.current} · <b>{verdictLabel(d.verdict)}</b>
+            {d.secondCheck && <> · {secondCheckText(d.secondCheck, d.secondOpinionBasis)}</>}
+          </p>
+        )}
+        <RecordedVerdict row={d} />
+      </section>
+      <section className="stack-sm small muted">
+        <h4>{M.rest}</h4>
+        <p>
           {M.sourceWord[d.source] ?? d.source} · {M.firstDecision}{' '}
           {operationStamp(d.time, timeZone, true) ?? d.time}
         </p>
-        <p className="small">
-          {M.decisionNumber} · <span className="mono">{d.decisionId}</span>
-        </p>
+        <p>{edited ? M.editOrder(zoneLabel) : M.clock(zoneLabel)}</p>
         {d.partId && (
-          <p className="small">
+          <p>
             {S.partColumn} · {d.partId}
           </p>
         )}
         {d.modelDisplayName && (
-          <p className="small">
+          <p>
             {M.model} · {d.modelDisplayName}
           </p>
         )}
-      </div>
-      <p>
-        {M.current} · <b>{verdictLabel(d.verdict)}</b>
-        {d.secondCheck && <> · {secondCheckText(d.secondCheck, d.secondOpinionBasis)}</>}
-      </p>
-      <RecordedVerdict row={d} />
-      {d.partCheck && (
-        <p className="small">
-          {M.partCheck(
-            person(d.partCheck.by ?? null) || M.noActor,
-            operationStamp(d.partCheck.at, timeZone, true) ?? d.partCheck.at ?? M.noTime,
-          )}
-          <br />
-          {d.partCheck.note}
+        <p>
+          {M.decisionNumber} · <span className="mono">{d.decisionId}</span>
         </p>
-      )}
-      {(d.carriedDecision || d.decisionSourceRun) && (
-        <p className="small">
-          {carry.carriedLine(person(d.carriedDecision?.reviewer ?? null) || null)}
-        </p>
-      )}
-      <p className="small muted">{edited ? M.editOrder(zoneLabel) : M.clock(zoneLabel)}</p>
-      {edited ? (
-        <ol className="decision-history">
-          {d.overrideHistory.map((event, index) => (
-            <li key={index}>
-              <b>{changeLabel(event, d)}</b>
-              <p className="small">
-                {typeof event.at === 'string'
-                  ? (operationStamp(event.at, timeZone, true) ?? M.noTime)
-                  : M.noTime}{' '}
-                · {by(event, person(editor(event))) || M.noActor}
-              </p>
-              {typeof event.closureReason === 'string' && (
-                <p className="small">{RF.closure.line(event.closureReason)}</p>
-              )}
-              {event.event === 'settlement' && typeof event.reason === 'string' && (
-                <p className="small">
-                  {I.settle.reason}: {event.reason}
-                </p>
-              )}
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p className="small">{M.noChanges}</p>
-      )}
-      {d.photoHash && (
-        <details className="small">
-          <summary>{M.photo} (SHA-256)</summary>
-          <p className="mono">{d.photoHash}</p>
-        </details>
-      )}
+        {d.photoHash && (
+          <details>
+            <summary>{M.photo} (SHA-256)</summary>
+            <p className="mono">{d.photoHash}</p>
+          </details>
+        )}
+      </section>
     </div>
   );
 }
@@ -664,53 +749,46 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
   ];
   const closure = d.overrideHistory.at(-1)?.closureReason;
   const count = d.overrideHistory.length;
+  const changes = verdictChanges(d.overrideHistory);
+  const first = changes === 0 && editors.length === 1 ? editors[0] : undefined;
+  const said = changes ? L.decisions.changedTimes(changes) : L.decisions.confirmedBy(first);
+  // 두 줄에 다 들어가지 않는 이유는 상세와 이 칸의 title에 온전히 있다.
+  const why = [
+    d.recordedVerdict && I.recordedVerdict(verdictLabel(d.recordedVerdict)),
+    d.secondCheck && secondCheckText(d.secondCheck, d.secondOpinionBasis),
+    typeof closure === 'string' && RF.closure.line(closure),
+    shortHold(reasonsOf(d)),
+    d.partCheck && I.decisionPart,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <tr>
       <td className="mono">{operationStamp(d.time, timeZone) ?? d.time}</td>
-      <td>
-        {d.name}
-        {d.trial && <div className="small muted">{S.trial}</div>}
+      <td title={d.name}>{d.name}</td>
+      <td className="mono small" title={d.partId ?? undefined}>
+        {d.partId ?? S.noPart}
       </td>
-      <td className="mono small">{d.partId ?? S.noPart}</td>
       <td>{L.decisions.sourceWord[d.source] ?? d.source}</td>
-      <td>{verdictLabel(d.verdict)}</td>
-      <td className="small">
-        {(d.reasonDetails?.length
-          ? d.reasonDetails.map((r) => r.message || reasonText(r.code))
-          : d.reasons.map(reasonText)
-        ).join(' ')}
-        <RecordedVerdict row={d} reason={false} />
-        {d.secondCheck && (
-          <div>
-            <b>{secondCheckText(d.secondCheck, d.secondOpinionBasis)}</b>
-          </div>
-        )}
-        {d.partCheck && (
-          <div>
-            {L.decisions.partCheck(
-              person(d.partCheck.by ?? null) || L.decisions.noActor,
-              operationStamp(d.partCheck.at, timeZone) ?? d.partCheck.at ?? L.decisions.noTime,
-            )}
-            <br />
-            {d.partCheck.note}
-          </div>
-        )}
+      <td>
+        <RecordBadge verdict={d.verdict} trial={Boolean(d.trial)} />
       </td>
-      <td className="mono small">{d.photoHash ? d.photoHash.slice(0, 10) : L.decisions.noHash}</td>
-      <td className="small">
+      <td className="small" title={why}>
+        <div className="decision-why">{why}</div>
+      </td>
+      <td className="small" title={editors.join(', ') || undefined}>
         <LinkButton
           aria-haspopup="dialog"
           aria-label={
             count
-              ? L.decisions.openHistory(d.name, count)
+              ? L.decisions.openHistory(d.name, d.decisionId, said)
               : L.decisions.openDetails(d.name, d.decisionId)
           }
           onClick={() => setOpen(true)}
         >
-          {count ? L.decisions.editedTimes(count) : L.decisions.details}
+          {count ? said : L.decisions.details}
         </LinkButton>
-        {editors.length > 0 && <div>{editors.join(', ')}</div>}
-        {typeof closure === 'string' && <div>{RF.closure.line(closure)}</div>}
+        {editors.length > 0 && !first && ` · ${editors.join(', ')}`}
         <Drawer
           open={open}
           onOpenChange={setOpen}
@@ -718,9 +796,6 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
           closeLabel={count ? L.decisions.closeHistory : L.decisions.closeDetails}
         >
           <ChangeHistory d={d} timeZone={timeZone} zoneLabel={zoneLabel} />
-          {d.source === 'api' && (
-            <LinePhotoView projectId={d.project} decisionId={d.decisionId} name={d.name} />
-          )}
         </Drawer>
       </td>
     </tr>
@@ -750,14 +825,10 @@ function SearchFields({
   search,
   draft,
   setDraft,
-  onClear,
-  disabled,
 }: {
   search: DecisionSearchQuery | null;
   draft: SearchInput;
   setDraft: (next: SearchInput) => void;
-  onClear: () => void;
-  disabled: boolean;
 }) {
   const skipped = draft.verdict === '건너뜀' || search?.verdict === '건너뜀';
   return (
@@ -806,14 +877,6 @@ function SearchFields({
           {skipped && <option value="건너뜀">{T.verdictSkipped}</option>}
         </select>
       </label>
-      <Button id="records-go" type="submit" size="sm" disabled={disabled}>
-        {S.submit}
-      </Button>
-      {search && (
-        <Button size="sm" disabled={disabled} onClick={onClear}>
-          {S.clear}
-        </Button>
-      )}
     </div>
   );
 }

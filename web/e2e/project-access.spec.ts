@@ -28,8 +28,10 @@ for (const role of ['admin', 'manager', 'team', 'labeller', 'inspector', 'viewer
     } else {
       await expect(page.getByRole('alert')).toContainText('프로젝트 설정은 담당자가 바꿉니다');
       await expect(page.getByRole('alert')).toContainText(
-        '소유자의 역할을 복구하려면 서버 관리자에게 요청하십시오.',
+        '설정이나 역할을 바꾸려면 프로젝트 담당자나 서버 관리자에게 요청하십시오.',
       );
+      // 이 사람이 할 수 없는 일(소유자의 역할 복구)은 설명하지 않는다
+      await expect(page.getByRole('alert')).not.toContainText('소유자');
       await expect(page.getByRole('alert')).toContainText(
         role === 'team'
           ? '팀원'
@@ -224,12 +226,12 @@ test('보기 전용은 사진·결과·변화 감지를 읽기만 한다', async
   await expect(page.getByRole('heading', { name: '사진과 이름표', level: 1 })).toBeVisible();
   await expect(page.locator('.view-grid li').first()).toBeVisible();
   await page.goto('/p/recent-screw/result?fake=fast&role=viewer');
-  await expect(page.getByRole('heading', { name: '결과 확인', level: 1 })).toBeVisible();
+  await expect(page.locator('.result-title').getByRole('heading', { level: 1 })).toBeVisible();
   // 검사 기록과 변화 감지는 운영에서 본다
   await page.getByRole('link', { name: '운영으로' }).click();
   await expect(page.getByRole('heading', { name: '운영 현황', level: 1 })).toBeVisible();
   // 운영 현황의 변화 감지 카드에서 날짜별 판정 변화 화면으로 간다
-  await page.getByRole('link', { name: '날짜별 판정 변화' }).click();
+  await page.getByRole('link', { name: '변화 감지', exact: true }).click();
   await expect(page.getByRole('heading', { name: '변화 감지', level: 1 })).toBeVisible();
   await page.locator('summary', { hasText: '허용 범위' }).click();
   await expect(page.getByText('허용 범위는 프로젝트 담당자가 바꿉니다.')).toBeVisible();

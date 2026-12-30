@@ -60,8 +60,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
-from . import (access, decision_records, evaluation_jobs, field_evidence, inspection_region, restored_state, review_counts,
-               routes, sheet_changes, sheet_workspace, store, unnumbered_parts)
+from . import (access, decision_records, evaluation_jobs, field_evidence, field_links, inspection_region, restored_state,
+               review_counts, routes, sheet_changes, sheet_workspace, store, unnumbered_parts)
 from .errors import ApiV2Error, not_found
 from .evaluation_records import (OPEN, REVIEW, criterion_of, instant, judged, mark_risks, numbered, read_records,
                                  recorded_pass, regions_of, group_of, unit_lookup, sheet_revision)
@@ -297,6 +297,9 @@ class SheetFigures(BaseModel):
     inputs: SheetInputs | None = None
     waitingPhotos: int | None = None
     """Every photo of the selection that waits for a person, the excluded ones included."""
+    waitingRejected: int | None = None
+    """Those of ``waitingPhotos`` that the product rejected and that nobody has confirmed: no re-check asks for them,
+    so ``load.waiting`` does not hold them. None on a sheet made before this was counted."""
     restores: list[restored_state.Restore] = []
     """Restores the selection reaches back over. What was judged between backup and restore is not in the records."""
 
@@ -622,7 +625,8 @@ def _figures(project, state, first, last, now, progress, output, work, note_pixe
         picture = (lambda item: same.get(item.get("photoHash"), item.get("photoHash")) or item["decisionId"])
         with decision_records.connection(directory) as db:
             mark_risks(project["task"], records, criterion, picture, regions_of(db))
-        rows, tally = classify(chosen, seen, hashes, groups, copies, same, [*records, *links])
+            joined = list(field_links.pairs(db))
+        rows, tally = classify(chosen, seen, hashes, groups, copies, same, [*records, *links], joined=joined)
 
         outside = [i for i in eligible if not inside(i) and i.get("verdict") != "건너뜀"]
         skipped_count, outside_count = len(skipped), len(outside)
@@ -692,6 +696,7 @@ def _figures(project, state, first, last, now, progress, output, work, note_pixe
     field_stop = snapshot.shared[sheet_changes.STOP] if snapshot else field_evidence.model_stop(project, model, state)
     stop = field_stop or drift_watch.held(state, model)
     waiting = sum(row["waiting"] for row in rows)
+    waiting_rejected = sum([row.pop("rejected") for row in rows])
     restore = restored_state.last(project, state)
     holds = []
 
@@ -753,6 +758,7 @@ def _figures(project, state, first, last, now, progress, output, work, note_pixe
                     unanswered=counts["unanswered"], risks=counts["risk"]),
         evidence=evidence, load=load, reviewTime=review_time(reviews, state), holds=holds,
         conclusion="hold" if holds else "expandable", waitingPhotos=waiting,
+        waitingRejected=waiting_rejected,
         inputs=inputs_of(project, state, model, criterion, fixed, fixed_by),
         restores=restored_state.gaps(state, restore, start))
     appendix = work.ordered(chain(others.values(), (beside("unopened", item) for item in gaps), unread))
@@ -786,14 +792,15 @@ def good_in_deleted_runs(rows, chosen, picture, state):
     return sum(row["category"] == "good" and row["key"] not in kept for row in rows)
 
 
-def classify(chosen, before, hashes, groups, copies=None, same=None, known=None, *, mapping=dict, snapshot=None):
+def classify(chosen, before, hashes, groups, copies=None, same=None, known=None, *, mapping=dict, snapshot=None, joined=()):
     """Put every distinct photo of the selection in one group. Returns (rows, counts per group). ``copies`` and
     ``same`` name the photos that are another file of a known photo or of each other (evaluation_newness.compare).
-    ``known`` is every record that may link two of them to one part, inside the selection or not."""
+    ``known`` is every record that may link two of them to one part, inside the selection or not. ``joined``: the
+    bundles that the ledger says are one (``field_links.pairs``)."""
     copies, same = copies or {}, same or {}
     picture = (lambda item: same.get(item.get("photoHash"), item.get("photoHash")) or item["decisionId"])
     known = known if known is not None else [*before, *chosen]
-    unit_of = unit_lookup(known, picture, mapping=mapping)
+    unit_of = unit_lookup(known, picture, mapping=mapping, joined=joined)
     passed = (lambda item: item["pass"] if "pass" in item else recorded_pass(item))
     is_miss = (lambda item: item["miss"] if "miss" in item else item.get("person") == "NG" and passed(item) is True)
     seen_photos, seen_parts = mapping(), mapping()
@@ -893,6 +900,9 @@ def classify(chosen, before, hashes, groups, copies=None, same=None, known=None,
                          files=sorted({i["photoHash"] for i in items if i.get("photoHash")}),
                          waiting=category == "unconfirmed" or any(
                              s in OPEN and i["now"] in REVIEW for i, s in zip(items, states)),
+                         rejected=category == "unconfirmed" and any(
+                             i["now"] in review_counts.REJECT for i in items)
+                                  and not any(i["now"] in REVIEW for i in items),
                          model="pass" if candidate else "none" if not any(map(judged, items)) else
                                "reject" if rejected else "review",
                          person=truths[-1] if truths and category != "unconfirmed" else None,

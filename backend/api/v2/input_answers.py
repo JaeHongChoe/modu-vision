@@ -12,7 +12,8 @@ the photos in the catalogue and are written in the same commit:
 So the answers always belong to the photos of today minus ``photo_changes``, and a save that is cut off leaves both as they
 were. The settings an answer rests on (names, good label, upright pictures, requests, misses) are kept with it and compared
 by their values. Where one of them is another one, where a record is new, or where too much changed, everything is compared
-anew by the same functions. Nothing here is read by a verdict: ``evaluationInputs`` and ``evidenceUnits`` stand in the
+anew by the same functions. Every answer carries a proof of its own text: one that was damaged on the disk is no answer, and
+everything is compared anew. Nothing here is read by a verdict: ``evaluationInputs`` and ``evidenceUnits`` stand in the
 settings as before.
 """
 import hashlib
@@ -25,7 +26,7 @@ from pathlib import Path
 from . import evidence_units, input_index, missed_evidence, model_manifests, store
 from .duplicate_labels import UPRIGHT, picture
 
-FORM = 1
+FORM = 2           # Raised when a kept answer gets another meaning (``test_label_save_form_2026_12_29.py`` watches this).
 CHANGED = 20_000   # Changed photos beyond which everything is compared anew.
 WRONG = 5_000      # Photos of one later evaluation that are kept by name.
 BASE = "base"
@@ -41,6 +42,7 @@ def _trigger(name, event, row, values):
         BEGIN INSERT INTO photo_changes SELECT {values} WHERE NOT EXISTS(SELECT 1 FROM photo_changes WHERE id={row}.id); END"""
 
 
+# A trigger that is made otherwise needs another name as well: a catalogue keeps the one it has under this name.
 SCHEMA = (
     "CREATE TABLE IF NOT EXISTS photo_answers(name TEXT PRIMARY KEY, body TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS photo_changes(id TEXT PRIMARY KEY, split TEXT, body TEXT)",
@@ -61,6 +63,11 @@ def make(db):
         db.execute(statement)
 
 
+def kept(db):
+    """There are answers of this version."""
+    return ready(db) and _load(db, BASE) is not None
+
+
 def forget(db):
     """No answer belongs to the photos any more. While there is none, the triggers write nothing down."""
     if ready(db):
@@ -68,17 +75,28 @@ def forget(db):
         db.execute("DELETE FROM photo_changes")
 
 
+PROOF = ', "proof": "'
+
+
+def _proof(name, text):
+    return hashlib.sha256(f"{name}\0{text}".encode()).hexdigest() + '"}'
+
+
 def _load(db, name):
-    row = db.execute("SELECT body FROM photo_answers WHERE name=?", (name,)).fetchone()
+    row = db.execute("SELECT CAST(body AS BLOB) FROM photo_answers WHERE name=?", (name,)).fetchone()
     try:
-        found = json.loads(row[0]) if row else None
+        text, _, proof = bytes(row[0]).decode().rpartition(PROOF) if row else ("", "", "")
+        if not text or proof != _proof(name, text):
+            return None
+        found = json.loads(text + "}")
     except ValueError:
         return None
     return found if isinstance(found, dict) and found.get("form") == FORM else None
 
 
 def _store(db, name, body):
-    db.execute("INSERT OR REPLACE INTO photo_answers VALUES(?,?)", (name, json.dumps(dict(body, form=FORM))))
+    text = json.dumps(dict(body, form=FORM))[:-1]
+    db.execute("INSERT OR REPLACE INTO photo_answers VALUES(?,?)", (name, text + PROOF + _proof(name, text)))
 
 
 def _photo(split, body):
@@ -222,7 +240,8 @@ class _Answers:
     # ------------------------------------------------------------ independent evidence
 
     def _rests_on(self):
-        return [sorted(evidence_units._good(self.project["task"], self.state)), _upright(self.state)]
+        good, others = evidence_units._good(self.project["task"], self.state)
+        return [[*sorted(good), *sorted(others)], _upright(self.state)]
 
     def _new_misses(self):
         """The names under which the record knows a picture that got a row since the last commit."""

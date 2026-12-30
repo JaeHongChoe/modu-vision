@@ -10,6 +10,7 @@ import { formatDateTime, formatStampSeconds } from '../../domain/format';
 import { operation as M, overview } from '../../messages.operation';
 import { inspection as I, training as T } from '../../messages';
 import { modelNumber, numberedModelTitle, recordedModelName } from '../../domain/modelNames';
+import { separateErrors } from '../../domain/training';
 import { usePersonName } from '../TeamSession';
 import { DesignateDialog } from './DesignateDialog';
 import { HistoryItem as CalibrationHistoryItem } from './CalibrationPanel';
@@ -68,16 +69,13 @@ export function useDesignationHistory({ projectId, canDesignate, headingLevel = 
       {history.data && items.length === 0 && <p className="small muted">{M.history.empty}</p>}
       {items.length > 0 && (
         <div className="table-scroll">
-          <table className="data-table min-wide designation-history">
+          <table className="data-table designation-history">
             <caption className="sr">{M.history.caption}</caption>
             <thead>
               <tr>
                 <th scope="col">{M.history.colAt}</th>
-                <th scope="col">{M.history.colKind}</th>
                 <th scope="col">{M.history.colActor}</th>
                 <th scope="col">{M.history.colModel}</th>
-                <th scope="col">{M.history.colPrevious}</th>
-                <th scope="col">{M.history.colValidation}</th>
                 <th scope="col">{M.history.colReason}</th>
               </tr>
             </thead>
@@ -210,8 +208,8 @@ function Basis({ basis, task }: { basis: ApprovalBasis; task?: TaskKind }) {
       <br />
       {facts ? (
         <>
-          {facts.misclassifiedDefects != null && (
-            <>{M.dialog.wrongGoodCount(facts.misclassifiedDefects)} · </>
+          {separateErrors(facts.misclassifiedDefects, facts.missed) !== null && (
+            <>{M.dialog.wrongGoodCount(facts.misclassifiedDefects!)} · </>
           )}
           {history.approvedPhotos(facts.split, facts.defects, facts.missed)}
           {facts.missedLocations != null && copy.located(facts.missedLocations)}
@@ -252,11 +250,6 @@ function Row({
   return (
     <tr>
       <td className="small">{formatDateTime(e.at)}</td>
-      <td>
-        <Pill tone={e.origin === 'rollback' ? 'warn' : undefined}>
-          {M.history.origin[e.origin]}
-        </Pill>
-      </td>
       <td className="small">
         {e.actor === 'server'
           ? M.history.server
@@ -269,69 +262,97 @@ function Row({
         <span className="small muted"> · {T.modelNumber(modelNumber(e.modelId))}</span>
       </th>
       <td className="small">
-        {e.previousModelId ? (
-          <>
-            {recordedModelName(e.previousModelDisplayName, e.previousModelId)}
-            <span className="muted"> · {T.modelNumber(modelNumber(e.previousModelId))}</span>
-          </>
-        ) : (
-          M.history.none
-        )}
-      </td>
-      <td className="small">
-        {roleChanged && (
-          <>
-            <div>
-              {M.dialog.roleThen} · {M.dialog.normal(e.training?.normal ?? [])}
-            </div>
-            <div>
-              {trained?.misclassifiedDefects != null && (
-                <>{M.dialog.wrongGoodCount(trained.misclassifiedDefects)} · </>
-              )}
-              {trained ? M.dialog.splitMissed(trained.split, trained.missed) : M.history.noFacts}
-            </div>
-          </>
-        )}
-        {threshold != null && <div>{M.dialog.passCutoff(thresholdPercent(threshold))}</div>}
-        {validationMissed != null && trained?.split !== 'val' && (
-          <div>
-            {e.training?.validationMisclassifiedDefects != null && (
-              <>{M.dialog.wrongGoodCount(e.training.validationMisclassifiedDefects)} · </>
-            )}
-            {M.dialog.splitMissed('val', validationMissed)}
-          </div>
-        )}
-        {roleChanged && (
-          <div>
-            {M.dialog.roleDesignation} · {M.dialog.normal(e.training?.designationNormal ?? [])}
-          </div>
-        )}
-        {sorting
-          ? M.sorting.title
-          : e.validation && e.validation.defects > 0
-            ? M.history.facts(e.validation)
-            : M.history.noFacts}
-        {unknownMode && <div className="muted">{M.history.modeMissing}</div>}
-        {criterion &&
-          !sorting &&
-          (unknownMode ? (
-            <details>
-              <summary>{M.history.recordedSetting}</summary>
-              {criterion}
-            </details>
-          ) : (
-            criterion
-          ))}
-        {e.candidateField && <div>{M.dialog.fieldResult(e.candidateField)}</div>}
-        {e.warning && (
-          <>
-            {' '}
-            <Pill tone="warn">{M.history.warned}</Pill>
-          </>
-        )}
-      </td>
-      <td className="small">
         <span className="note-line">{e.reason ?? M.history.noReason}</span>
+        <details className="adv">
+          <summary>{M.history.colMore}</summary>
+          <dl className="body facts-list">
+            <div className="contents">
+              <dt>{M.history.colKind}</dt>
+              <dd>
+                <Pill tone={e.origin === 'rollback' ? 'warn' : undefined}>
+                  {M.history.origin[e.origin]}
+                </Pill>
+              </dd>
+            </div>
+            <div className="contents">
+              <dt>{M.history.colPrevious}</dt>
+              <dd>
+                {e.previousModelId ? (
+                  <>
+                    {recordedModelName(e.previousModelDisplayName, e.previousModelId)}
+                    <span className="muted">
+                      {' '}
+                      · {T.modelNumber(modelNumber(e.previousModelId))}
+                    </span>
+                  </>
+                ) : (
+                  M.history.none
+                )}
+              </dd>
+            </div>
+            <div className="contents">
+              <dt>{M.history.colValidation}</dt>
+              <dd>
+                {roleChanged && (
+                  <>
+                    <div>
+                      {M.dialog.roleThen} · {M.dialog.normal(e.training?.normal ?? [])}
+                    </div>
+                    <div>
+                      {separateErrors(trained?.misclassifiedDefects, trained?.missed) !== null && (
+                        <>{M.dialog.wrongGoodCount(trained!.misclassifiedDefects!)} · </>
+                      )}
+                      {trained
+                        ? M.dialog.splitMissed(trained.split, trained.missed)
+                        : M.history.noFacts}
+                    </div>
+                  </>
+                )}
+                {threshold != null && <div>{M.dialog.passCutoff(thresholdPercent(threshold))}</div>}
+                {validationMissed != null && trained?.split !== 'val' && (
+                  <div>
+                    {separateErrors(
+                      e.training?.validationMisclassifiedDefects,
+                      validationMissed,
+                    ) !== null && (
+                      <>{M.dialog.wrongGoodCount(e.training!.validationMisclassifiedDefects!)} · </>
+                    )}
+                    {M.dialog.splitMissed('val', validationMissed)}
+                  </div>
+                )}
+                {roleChanged && (
+                  <div>
+                    {M.dialog.roleDesignation} ·{' '}
+                    {M.dialog.normal(e.training?.designationNormal ?? [])}
+                  </div>
+                )}
+                {sorting
+                  ? M.sorting.title
+                  : e.validation && e.validation.defects > 0
+                    ? M.history.facts(e.validation)
+                    : M.history.noFacts}
+                {unknownMode && <div className="muted">{M.history.modeMissing}</div>}
+                {criterion &&
+                  !sorting &&
+                  (unknownMode ? (
+                    <details>
+                      <summary>{M.history.recordedSetting}</summary>
+                      {criterion}
+                    </details>
+                  ) : (
+                    criterion
+                  ))}
+                {e.candidateField && <div>{M.dialog.fieldResult(e.candidateField)}</div>}
+                {e.warning && (
+                  <>
+                    {' '}
+                    <Pill tone="warn">{M.history.warned}</Pill>
+                  </>
+                )}
+              </dd>
+            </div>
+          </dl>
+        </details>
       </td>
     </tr>
   );

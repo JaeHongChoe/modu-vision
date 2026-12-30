@@ -6,6 +6,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 
@@ -69,6 +70,7 @@ def timed(call):
     return call(), time.monotonic() - start
 
 
+@pytest.mark.usefixtures("opened_release")
 @watched_line
 def test_a_line_request_does_not_wait_for_the_first_numbering(team, monkeypatch):  # noqa: F811
     _, _, project, streams, send = line(team, monkeypatch)
@@ -86,6 +88,7 @@ def test_a_line_request_does_not_wait_for_the_first_numbering(team, monkeypatch)
     until(lambda: send().status_code == 200)
 
 
+@pytest.mark.usefixtures("opened_release")
 @watched_line
 def test_a_page_never_numbers_the_ledger_itself(team, monkeypatch):  # noqa: F811
     api, base, project, _, send = line(team, monkeypatch)
@@ -124,6 +127,7 @@ def test_a_decision_in_its_transaction_is_told_at_once(tmp_path, monkeypatch):
         watch.note_again(db, tmp_path, RUN + "-1", dict(source="run"))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("ended", [False, True])
 def test_the_photos_of_an_inspection_go_back_in_groups(watching, monkeypatch, ended):  # noqa: F811
     api, base, project, *_ = watching
@@ -143,7 +147,9 @@ def test_the_photos_of_an_inspection_go_back_in_groups(watching, monkeypatch, en
     def opened(*args, **kwargs):
         if ended and len(groups) == 1:      # a manager ends the hold between the first group and the second
             with store.transaction(project) as state:
-                state.pop(watch.HOLD, None)
+                manager = SimpleNamespace(state=SimpleNamespace(team_actor=dict(username="manager", administrator=False, id="u1")))
+                assert watch.release(state, manager, "조명을 교체함", watch.hold_id(state[watch.HOLD]), None,
+                                     watch.position(store.v2_dir(project)))
         return connect(*args, **kwargs)
 
     with monkeypatch.context() as patch:
@@ -153,7 +159,7 @@ def test_the_photos_of_an_inspection_go_back_in_groups(watching, monkeypatch, en
     sent = 2 if ended else 5
     assert len(groups) == (1 if ended else 3)
     assert sum(row["reasonCode"] == "drift_recheck" for row in by_name(api, run).values()) == sent
-    assert passed(api, run) == 5 - sent
+    assert passed(api, run) == 0   # what came in before the hold does not pass again when the hold ends
     assert sum((row.get("sourceDecisionChanged") or {}).get("reason") == "drift_recheck"
                or row["reasons"] == ["drift_recheck"] for row in records(project)) == sent
     with ledger.connection(store.v2_dir(project)) as db:

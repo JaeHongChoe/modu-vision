@@ -79,10 +79,12 @@ function ApprovalScroll({ panel }: { panel: RefObject<HTMLDivElement | null> }) 
     if (!body || !card) return;
     const area = body.getBoundingClientRect();
     const content = card.getBoundingClientRect();
+    // 떠 있는 단추 줄 위로 보이던 만큼만 넘기고 한 줄을 겹친다: 읽지 않은 줄을 건너뛰지 않는다.
+    const bar = card.querySelector<HTMLElement>('.tl-actbar')?.offsetHeight ?? 0;
     body.scrollTop +=
       direction === 'start'
         ? content.top - area.top
-        : Math.min(area.height * 0.85, content.bottom - area.bottom + 8);
+        : Math.min(area.height - bar - 24, content.bottom - area.bottom + 8);
   };
   return <Button onClick={show}>{direction === 'start' ? L.approvalStart : L.approvalNext}</Button>;
 }
@@ -315,7 +317,7 @@ export function AssistantPanel({
               className={run.removal.complete ? 'tl-card' : 'tl-card ending warn'}
               role={run.removal.complete ? 'status' : 'alert'}
             >
-              <h3>{L.removal.project(run.removal.project)}</h3>
+              <h3>{run.removal.name ? L.removal.project(run.removal.name) : L.unnamed.project}</h3>
               <p>
                 {run.removal.complete === null
                   ? L.removal.unknown
@@ -435,13 +437,14 @@ export function AssistantPanel({
                       {M.retry}
                     </Button>
                   ) : view.project === null ? (
-                    <Link className="link" to="/">
+                    <Link className="link" to="/" data-keeps-panel="">
                       {M.retryHome}
                     </Link>
                   ) : projectName ? (
                     <Link
                       className="link"
                       to={`/p/${encodeURIComponent(view.project)}/operate/trends`}
+                      data-keeps-panel=""
                     >
                       {M.retryProject(projectName)}
                     </Link>

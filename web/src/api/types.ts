@@ -27,6 +27,7 @@ import type { LabelUndoApi } from './labelUndo';
 import type { AccelerationApi } from './acceleration';
 import type { EffectiveAccess, OperationsStatus, ShownNotice, ValidationFacts } from './generated';
 import type { PassEvidence } from './passEvidence';
+import type { Release } from './release';
 import type { RoutingForecast, RemovalSummary } from './generated';
 import type { DesignationHistory, DesignationInput, DesignationPreview } from './designation';
 import type { PassCopyAcknowledgement, PassCopyIssues, ReviewedCriterionChange } from './generated';
@@ -217,13 +218,13 @@ export interface Project {
   passEvidence?: PassEvidence | null;
   /** 근거(passEvidence)가 없을 때만: unknown 평가 중이라 아직 모른다 · held 평가하지 못해 자동 합격을 보류한다 */
   passState?: 'unknown' | 'held';
-  /** 목표 미검률 (0~1, 기본 0.05). 담당자가 바꾼다. */
+  /** 놓친 불량 비율 목표 (0~1, 기본 0.05). 담당자가 바꾼다. */
   missRateTarget?: number;
   /** 이 프로젝트 상세와 함께 읽은 판정 기준 버전. HTTP 응답에 없으면 null. */
   policyRevision?: string | null;
   /** 이상 영역: 사람이 확인할 양품 비율 (0~1, 기본 0.1). 다음 학습부터 적용된다. */
   targetReviewShare?: number;
-  /** 담당자에게만: 목표 미검률을 강화하기 전에 자동 합격으로 기록된 판정 번호 (서버 passesBeforeTightening) */
+  /** 담당자에게만: 놓친 불량 비율 목표를 강화하기 전에 자동 합격으로 기록된 판정 번호 (서버 passesBeforeTightening) */
   passesBeforeTightening?: string[];
   /**
    * 학습 중인 모델과 운영 모델의 학습 자료에 견준 지금의 차이 (서버의 inputChanges).
@@ -281,6 +282,8 @@ export interface DownloadedFile {
 }
 
 export interface SampleInfo {
+  /** 이번 버전이 제공하는가 (GET /capabilities의 line, automaticPass) */
+  release: Release;
   unavailableTasks?: Partial<Record<TaskKind, string>>;
   /** 서버가 샘플 프로젝트를 만들 수 있다 (실제 서버는 GET /capabilities의 sampleProject) */
   available: boolean;
@@ -416,7 +419,11 @@ export interface DeleteProjectResult {
   models: number;
 }
 
+/** 확인된 묶음의 저장 경로. 응답을 놓친 묶음은 전송 없이 접수 내역만 다시 읽는다. */
+export type ImportReceipt = string[] | (() => Promise<string[] | null>);
+
 export interface ImportInput {
+  onReceipt?: (batch: number, receipt: ImportReceipt) => void;
   expectedNormalLabel?: string;
   /** 이름표는 별도 미리보기에서 처리한다. 사진 올리기가 JSON을 자동으로 확인하지 않는다. */
   photosOnly?: boolean;
@@ -694,6 +701,7 @@ export interface Explanation {
     | 'busy'
     | 'failed'
     | 'second_check'
+    | 'undecided'
     | 'blind_sample'
     | 'model_files_changed'
     | 'photo_changed'
@@ -1101,7 +1109,7 @@ export interface Api {
   readonly prelabel?: PrelabelApi;
   /** 이름표 교환·보관·보고서·현장 검사·문자 읽기·서버 상태. 서버가 제공할 때만 있다. */
   readonly site?: SiteApi;
-  /** 자료 정리: 이름 검색·태그·촬영 정보·스냅샷 (서버가 제공할 때만) */
+  /** 자료 정리: 이름 검색·태그·촬영 정보·저장한 시점 (서버가 제공할 때만) */
   readonly organize?: OrganizeApi;
   /** 가속 실행과 동등성 확인. 서버가 제공할 때만 있다. */
   readonly acceleration?: AccelerationApi;
@@ -1311,7 +1319,7 @@ export interface Api {
   ): Promise<void | string>;
   setAnomalyOverride?(projectId: string, modelId: string, input: OverrideInput): Promise<void>;
   /**
-   * 담당자: 목표 미검률(0.001~0.5)과 이상 영역의 확인할 양품 비율(0~1)을 바꾼다. 목표를 바꾸면 서버가
+   * 담당자: 놓친 불량 비율 목표(0.001~0.5)과 이상 영역의 확인할 양품 비율(0~1)을 바꾼다. 목표를 바꾸면 서버가
    * 자동 합격의 허용 여부만 다시 판단하고 먼저 허용한 기록을 지운다. 확인할 양품 비율은 다음 학습부터 쓴다.
    */
   setPassTargets?(

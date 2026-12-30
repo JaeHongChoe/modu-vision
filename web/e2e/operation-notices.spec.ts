@@ -4,7 +4,10 @@ import { expect, test, type Page } from '@playwright/test';
 const group = (page: Page) => page.getByRole('group', { name: '확인할 운영 알림' });
 const lines = (page: Page) => group(page).locator('.op-notice-toggle');
 const open = (page: Page, scene: string) =>
-  page.goto('/p/recent-screw/operate?fake=fast&record=' + scene);
+  // 라인 기록의 알림은 라인 연동을 연 서버에만 있다
+  page.goto(
+    `/p/recent-screw/operate?fake=fast${scene.includes('line-') ? ',opened' : ''}&record=` + scene,
+  );
 const all =
   [
     'many-notices',
@@ -79,7 +82,7 @@ for (const [width, height] of [
       await expect(note).toContainText('통보 주소를 다시 입력');
       await capture(page, 'loss-home');
       await note.getByRole('link', { name: '운영 현황 보기' }).click();
-      await expect(group(page)).toContainText('라인 판정 기록과 통보 주소가 유실되었습니다');
+      await expect(group(page)).toContainText('판정 기록과 통보 주소가 유실되었습니다');
       await expect(group(page).getByRole('link', { name: '통보 주소 설정' })).toHaveAttribute(
         'href',
         '/p/recent-screw/settings#webhook-title',
@@ -94,7 +97,7 @@ for (const [width, height] of [
 
     test('통보 주소를 쓰지 않던 프로젝트는 판정 기록 유실만 알린다', async ({ page }) => {
       await open(page, 'lost-ledger');
-      await expect(group(page)).toContainText('라인 판정 기록이 유실되었습니다');
+      await expect(group(page)).toContainText('판정 기록이 유실되었습니다');
       await expect(group(page)).not.toContainText('통보 주소');
       await capture(page, 'loss-only');
     });
@@ -103,7 +106,7 @@ for (const [width, height] of [
       await open(page, 'lost-ledger,many-rejects,field-recount');
       await expect(lines(page)).toHaveCount(3);
       await expect(lines(page).first()).toContainText('97건');
-      await expect(lines(page).nth(1)).toContainText('라인 판정 기록이 유실되었습니다');
+      await expect(lines(page).nth(1)).toContainText('판정 기록이 유실되었습니다');
       await capture(page, 'loss-order');
     });
 
@@ -179,17 +182,18 @@ for (const [width, height] of [
       await capture(page, 'late');
     });
 
-    test('일곱 줄은 한 화면에, 여덟 줄은 낮은 화면에서만 내부 스크롤', async ({ page }) => {
-      for (const n of [7, 8]) {
+    test('여덟 줄은 한 화면에, 열 줄은 낮은 화면에서만 내부 스크롤', async ({ page }) => {
+      for (const n of [8, 10]) {
         await open(
           page,
-          'line-pass-withdrawn,returned-inherited,field-recount' + (n === 8 ? ',pass-changes' : ''),
+          'line-pass-withdrawn,returned-inherited,field-recount,pass-changes' +
+            (n === 10 ? ',minimum-reset,miss-target-reset' : ''),
         );
         await expect(lines(page)).toHaveCount(n);
         await firstAction(page);
         await expect
           .poll(() => group(page).evaluate((el) => el.scrollHeight > el.clientHeight))
-          .toBe(n === 8 && width === 1366);
+          .toBe(n === 10 && width === 1366);
       }
     });
 

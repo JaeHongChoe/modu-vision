@@ -16,6 +16,7 @@ import {
   type DesignationPreview,
   type ModelListItem,
   type MetricSummary,
+  type EvaluationFacts,
   type ValidationFacts,
 } from '../../api';
 import {
@@ -24,7 +25,9 @@ import {
   differentNormalRole,
   reasonGiven,
 } from '../../api/designation';
+import { useRelease } from '../../api/release';
 import { ConfirmDialog } from '../../components/Dialogs';
+import { release } from '../../messages.release';
 import { Button } from '../../components/Button';
 import { WarningBox } from '../../components/Warning';
 import { ReviewFigure, RoutingForecastBlock } from '../result/RoutingForecast';
@@ -42,7 +45,7 @@ import { driftWatch } from '../../messages.drift';
 import { evaluationName } from '../../messages.calibration';
 import { missCounts as MC, training as T } from '../../messages';
 import { thresholdPercent } from '../../domain/thresholdText';
-import { sortingCounts, unreportedTestCount } from '../../domain/training';
+import { separateErrors, sortingCounts, unreportedTestCount } from '../../domain/training';
 import { modelNumber, recordedModelName } from '../../domain/modelNames';
 import { sfResult } from '../../messages.sfResult';
 
@@ -164,6 +167,7 @@ function Body({
   onClose: () => void;
   onDone?: () => void;
 }) {
+  const offered = useRelease();
   const toast = useToast();
   const designate = useSetActiveModel(projectId);
   const project = useProject(projectId).data;
@@ -190,7 +194,11 @@ function Body({
   const spatial = project?.task === 'location' || project?.task === 'segmentation';
   const peer = !preview.currentModelId && spatial ? onlyPeer(models, preview.modelId) : other;
   const again = !preview.alreadyDesignated && preview.currentModelId === preview.modelId;
-  const candidate = again ? M.label : M.dialog.colCandidate;
+  const candidate = again
+    ? M.label
+    : preview.rollback
+      ? M.dialog.rollbackTo
+      : M.dialog.colCandidate;
   const compared = other ? [candidateModel, currentModel] : [candidateModel];
   const comparisonNote =
     !other || modelsQuery.isLoading
@@ -224,6 +232,42 @@ function Body({
     if (recorded === 0 && counts?.some((c) => c.split === 'val' && c.defects === 0)) return null;
     return recorded;
   };
+  const misses = (
+    facts: MissFacts,
+    training: typeof preview.candidateTraining,
+    id: string | null,
+  ) =>
+    missRows({
+      ...facts,
+      // 이름표의 뜻이 바뀐 모델의 검증 기록은 `학습 당시` 줄에서만 말한다
+      validation: showTraining ? null : validationMisses(id),
+      validationErrors: training?.validationMisclassifiedDefects,
+    });
+  const thenMisses = (training: typeof preview.candidateTraining, id: string | null) =>
+    missRows({
+      facts: training?.evaluation,
+      validation: validationMisses(id),
+      validationErrors: training?.validationMisclassifiedDefects,
+    });
+  const nowRows = misses(
+    { facts: preview.candidate, test: preview.candidateTest, photos: preview.candidatePhotos },
+    preview.candidateTraining,
+    preview.modelId,
+  );
+  const currentRows = misses(
+    { facts: preview.current, test: preview.currentTest, photos: preview.currentPhotos },
+    preview.currentTraining,
+    other,
+  );
+  const thenRows = thenMisses(preview.candidateTraining, preview.modelId);
+  const currentThenRows = thenMisses(preview.currentTraining, other);
+  // 놓친 불량의 칸이 전체 장수까지 말하면 같은 장수를 다음 줄에 되풀이하지 않는다
+  // 다른 기록의 놓친 수가 표에 보인 수를 넘지 않으면 같은 말의 되풀이다: 자세히에서만 말한다.
+  const later = preview.candidateLaterResults;
+  const laterTold = !!later && !sorting && laterResultsTold(later, shownMisses(nowRows));
+  const totalsShown = (other ? [nowRows, currentRows] : [nowRows]).every(
+    (rows) => shownMisses(rows).length > 0 && shownMisses(rows).every((r) => r.total != null),
+  );
   const [reason, setReason] = useState('');
   const reasonId = useId();
   const name = recordedModelName(preview.modelDisplayName ?? fallbackName, preview.modelId);
@@ -252,8 +296,18 @@ function Body({
     : again
       ? M.dialog.againTitle
       : M.dialog.title;
+  const forecast = useRoutingForecast(projectId, sorting ? null : preview.modelId);
+  // 검사에 쓰지 말라는 모델은 사유와 함께 따로 확인해야 지정할 수 있다.
+  const notUsable =
+    !sorting &&
+    !blocked &&
+    (preview.warning === 'classification_not_usable' ||
+      (forecast.data?.modelUse ?? candidateModel?.modelUse)?.code === 'not_usable');
+  const [confirmed, setConfirmed] = useState(false);
+  const unconfirmed = notUsable && !confirmed;
+  const confirmField = useRef<HTMLInputElement>(null);
   const submit = () => {
-    if (blocked || missing || designate.isPending) return;
+    if (blocked || missing || unconfirmed || designate.isPending) return;
     designate.mutate(
       {
         modelId: preview.modelId,
@@ -271,7 +325,6 @@ function Body({
       },
     );
   };
-  const forecast = useRoutingForecast(projectId, sorting ? null : preview.modelId);
   const current = useRoutingForecast(projectId, sorting ? null : preview.currentModelId);
   const retryForecasts = () => {
     if (current.isError && preview.currentModelId !== preview.modelId) void current.refetch();
@@ -377,7 +430,9 @@ function Body({
     (preview.warning === 'no_defect_comparison' && !sorting)
       ? 'bad'
       : use?.code === 'too_few' ||
-          held ||
+          (offered.automaticPass
+            ? held
+            : holdNotice || regionHold || learned || preview.passCriterion?.rule === 'held') ||
           sortOnlyWarning ||
           forecast.isFetching ||
           forecast.isError
@@ -400,7 +455,7 @@ function Body({
                 ? record.reevaluateFirst(reevaluate)
                 : M.dialog.notUprightTitle
               : filesWarning && files
-                ? record.evaluationFilesTitle(files)
+                ? null // 아래의 한 문장이 사실과 다음 할 일을 함께 말한다
                 : preview.warning === 'no_defect_comparison'
                   ? noneTitle
                   : unreadWarning
@@ -448,7 +503,7 @@ function Body({
                 ? M.dialog.wrongGood
                 : selectionOnly
                   ? M.dialog.selectionMissed(selectionMissed)
-                  : R2.verdictMissed(candidateMissed, needsReason)
+                  : R2.verdictMissed(candidateMissed)
           : preview.warning === 'missed_locations'
             ? R2.verdictLocations(candidateLocations)
             : unreadWarning
@@ -480,19 +535,27 @@ function Body({
                                 : use
                                   ? null
                                   : R2.verdictOk;
-  const test = counts.find((facts) => facts.split === 'test' && facts.defects > 0);
-  const validation =
-    validationMisses(preview.modelId) ??
-    counts.find((facts) => facts.split === 'val' && facts.defects > 0)?.missed;
-  const splitRisk =
-    missedSummary &&
-    !refusal &&
-    !showTraining &&
-    test &&
-    validation != null &&
-    (candidateMissed === test.missed || candidateMissed === validation)
-      ? R2.splitRisk(test.missed, validation)
-      : null;
+  const learnedLine = learned ? record.trainingHold(learned) : null;
+  // 가장 무거운 경고 한 문장과 학습 사진의 방향으로 인한 보류의 까닭만 펼쳐 두고 나머지는 접는다. 순서는 불량이 나가는 것에 가까운 것부터다.
+  const warnings = [
+    ...new Set(
+      [
+        refusal,
+        use && use.code !== 'usable' ? use.sentence : null,
+        use?.missed && missedSummary ? null : verdictTitle ? `${verdictTitle}.` : null,
+        verdictLine,
+        refusal ? null : holdNotice,
+        !refusal && regionHold ? region.status.hold[regionHold] : null,
+        learnedLine,
+        use && use.code !== 'usable' ? use.action : null,
+        use?.bound ? `${evaluationName(forecast.data?.evaluation?.split)} ${use.bound}` : null,
+        offered.automaticPass && !refusal && held && !holdNotice && !regionHold && !learned
+          ? R2.verdictHeld
+          : null,
+      ].filter((line): line is string => !!line),
+    ),
+  ];
+  const folded = warnings.slice(1).filter((line) => line !== learnedLine);
   const evidencePanel = (
     <div className="dd-evidence">
       <AlertDialog.Title asChild>
@@ -518,51 +581,34 @@ function Body({
         </p>
       </AlertDialog.Description>
 
-      {(use || verdictTitle || verdictLine || holdNotice || regionHold || learned) && (
-        <p className={`dd-verdict is-${verdictTone}`} role="status" data-model-use={use?.code}>
-          {splitRisk && (
-            <>
-              <strong>{splitRisk}</strong>
-              <br />
-            </>
-          )}
-          {use && use.code !== 'usable' && (
-            <>
-              <strong>{use.sentence}</strong> {use.action}{' '}
-            </>
-          )}
-          {use?.bound && (
-            <strong>
-              {evaluationName(forecast.data?.evaluation?.split)} {use.bound}{' '}
+      {warnings.length > 0 && (
+        <div className={`dd-verdict is-${verdictTone}`} data-model-use={use?.code}>
+          <p role="status">
+            <strong data-testid={warnings[0] === learnedLine ? 'designation-learned' : undefined}>
+              {warnings[0]}
             </strong>
+          </p>
+          {learnedLine && warnings[0] !== learnedLine && (
+            <p data-testid="designation-learned">{learnedLine}</p>
           )}
-          {!(use?.missed && missedSummary) && verdictTitle && <strong>{verdictTitle}.</strong>}{' '}
-          {splitRisk ? (needsReason ? R2.verdictReason : null) : verdictLine}
-          {needsReason && !sortOnlyWarning && !missedSummary && <> {R2.verdictReason}</>}
-          {!refusal && holdNotice && (
-            <>
-              {' '}
-              <strong>{holdNotice}</strong>
-            </>
+          {folded.length > 0 && (
+            <details className="adv">
+              <summary>{R2.allWarnings}</summary>
+              <ul className="body small">
+                {folded.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </details>
           )}
-          {!refusal && regionHold && (
-            <>
-              {' '}
-              <strong>{region.status.hold[regionHold]}</strong>
-            </>
-          )}
-          {learned && (
-            <>
-              {' '}
-              <strong data-testid="designation-learned">{record.trainingHold(learned)}</strong>
-            </>
-          )}
-          {!refusal && held && !holdNotice && !regionHold && !learned && (
-            <>
-              {' '}
-              <strong>{R2.verdictHeld}</strong>
-            </>
-          )}
+        </div>
+      )}
+      {!offered.automaticPass && !sorting && project?.task !== 'enhancement' && (
+        <p className="small" data-testid="designation-pass-after">
+          <strong>
+            {M.dialog.passAfter} {evidence.state.held}
+          </strong>{' '}
+          {release.automaticPass}
         </p>
       )}
       {testNote && <p className="small">{testNote}</p>}
@@ -609,17 +655,13 @@ function Body({
                   <Misses
                     unread={preview.candidateUnread}
                     normal={preview.candidateTraining?.normal}
-                    facts={preview.candidateTraining?.evaluation}
-                    validation={validationMisses(preview.modelId)}
-                    validationErrors={preview.candidateTraining?.validationMisclassifiedDefects}
+                    rows={thenRows}
                   />
                   {other && (
                     <Misses
                       unread={preview.currentUnread}
                       normal={preview.currentTraining?.normal}
-                      facts={preview.currentTraining?.evaluation}
-                      validation={validationMisses(other)}
-                      validationErrors={preview.currentTraining?.validationMisclassifiedDefects}
+                      rows={currentThenRows}
                     />
                   )}
                 </tr>
@@ -670,26 +712,20 @@ function Body({
                   <Misses
                     unread={preview.candidateUnread}
                     normal={showTraining ? preview.candidateTraining?.designationNormal : undefined}
-                    facts={preview.candidate}
-                    test={preview.candidateTest}
-                    validation={showTraining ? null : validationMisses(preview.modelId)}
-                    validationErrors={preview.candidateTraining?.validationMisclassifiedDefects}
+                    rows={nowRows}
                   />
                   {other && (
                     <Misses
                       unread={preview.currentUnread}
                       normal={showTraining ? preview.currentTraining?.designationNormal : undefined}
-                      facts={preview.current}
-                      test={preview.currentTest}
-                      validation={showTraining ? null : validationMisses(other)}
-                      validationErrors={preview.currentTraining?.validationMisclassifiedDefects}
+                      rows={currentRows}
                     />
                   )}
                 </tr>
                 {(
                   [
                     ...(locations ? ([[M.dialog.rowLocations, 'missedLocations']] as const) : []),
-                    [M.dialog.rowDefects, 'defects'],
+                    ...(totalsShown ? [] : ([[M.dialog.rowDefects, 'defects']] as const)),
                     [M.dialog.rowOvercalls, 'overcalls'],
                   ] as const
                 ).map(([label, metric]) => (
@@ -757,10 +793,9 @@ function Body({
           <strong>{candidate}</strong> · {M.dialog.fieldResult(fieldResult)}
         </p>
       )}
-      {preview.candidateLaterResults && (
+      {later && !laterTold && (
         <p className="small candidate-risk" role="note" data-testid="designation-later-results">
-          <strong>{M.dialog.colCandidate}</strong> ·{' '}
-          {M.dialog.laterResults(preview.candidateLaterResults)}
+          <strong>{candidate}</strong> · {M.dialog.laterResults(later)}
         </p>
       )}
       {project?.task === 'anomaly' && <p className="small muted">{M.dialog.anomalyOvercalls}</p>}
@@ -821,6 +856,11 @@ function Body({
 
       <Fold summary={R2.details}>
         <div className="stack dd-details">
+          {later && laterTold && (
+            <p className="small" data-testid="designation-later-results">
+              <strong>{candidate}</strong> · {M.dialog.laterResults(later)}
+            </p>
+          )}
           {sortOnlyWarning ? (
             <p className="small">{M.sorting.details}</p>
           ) : preview.warning === 'missed_defects' ? (
@@ -884,6 +924,25 @@ function Body({
                 </ul>
               </div>
             )}
+          {!sorting && (
+            <SavedMisses
+              models={[
+                { name: candidate, rows: nowRows },
+                ...(showTraining
+                  ? [{ name: `${candidate} · ${M.dialog.roleThen}`, rows: thenRows }]
+                  : []),
+                ...(other ? [{ name: M.dialog.colCurrent, rows: currentRows }] : []),
+                ...(other && showTraining
+                  ? [
+                      {
+                        name: `${M.dialog.colCurrent} · ${M.dialog.roleThen}`,
+                        rows: currentThenRows,
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          )}
           <h3 className="h4">{M.dialog.changes}</h3>
           <dl className="facts-list">
             {!again && (
@@ -905,7 +964,9 @@ function Body({
               </div>
             )}
             <div className="contents">
-              <dt>{again ? M.dialog.againTo : M.dialog.to}</dt>
+              <dt>
+                {again ? M.dialog.againTo : preview.rollback ? M.dialog.rollbackTo : M.dialog.to}
+              </dt>
               <dd>
                 {name}
                 <span className="muted small">
@@ -920,13 +981,15 @@ function Body({
             {(again
               ? [M.dialog.againEffect]
               : M.dialog.effects.filter(
-                  (_, i) => i < 2 || (Boolean(preview.currentModelId) && (i !== 3 || !sorting)),
+                  (_, i) =>
+                    (i !== 2 || offered.line) &&
+                    (i < 2 || (Boolean(preview.currentModelId) && (i !== 3 || !sorting))),
                 )
             ).map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>
-          {!sorting && preview.passCriterion && (
+          {offered.automaticPass && !sorting && preview.passCriterion && (
             <p className="small">
               <strong>{M.dialog.passAfter}</strong>{' '}
               {holdNotice
@@ -1006,6 +1069,18 @@ function Body({
         </span>
       </div>
 
+      {notUsable && (
+        <label className="check">
+          <input
+            ref={confirmField}
+            type="checkbox"
+            checked={confirmed}
+            onChange={(e) => setConfirmed(e.target.checked)}
+          />
+          <span>{M.dialog.confirmNotUsable}</span>
+        </label>
+      )}
+
       {designate.isError && (
         <p className="form-error" role="alert">
           {designate.error instanceof ApiError ? designate.error.message : M.dialog.error}
@@ -1023,14 +1098,24 @@ function Body({
             {M.dialog.reasonMissing}
           </button>
         )}
+        {!missing && unconfirmed && (
+          <button
+            type="button"
+            id={`${reasonId}-needed`}
+            className="link dd-needed"
+            onClick={() => confirmField.current?.focus()}
+          >
+            {M.dialog.confirmMissing}
+          </button>
+        )}
         <AlertDialog.Cancel asChild>
           <Button>{M.dialog.cancel}</Button>
         </AlertDialog.Cancel>
         <Button
           type="submit"
           variant={preview.warning ? 'danger' : 'primary'}
-          disabled={blocked || missing || designate.isPending}
-          aria-describedby={missing ? `${reasonId}-needed` : undefined}
+          disabled={blocked || missing || unconfirmed || designate.isPending}
+          aria-describedby={missing || unconfirmed ? `${reasonId}-needed` : undefined}
           aria-busy={designate.isPending}
         >
           {designate.isPending
@@ -1112,51 +1197,126 @@ function SortingCount({ metric }: { metric?: MetricSummary | null }) {
   );
 }
 
-function Misses({
-  unread,
-  normal,
+interface MissRow {
+  split?: string | null | undefined;
+  missed: number;
+  errors?: number | null | undefined;
+  total: number | null;
+}
+
+interface MissFacts {
+  facts?: EvaluationFacts | null | undefined;
+  test?: EvaluationFacts | null | undefined;
+  photos?: DesignationPreview['candidatePhotos'];
+}
+
+/** 저장된 평가마다 놓친 불량과 그 불량 사진의 전체 장수. 시험이 먼저다. */
+function missRows({
   facts,
   test,
+  photos,
   validation,
   validationErrors,
-}: {
-  unread?: boolean;
-  normal?: string[] | null;
-  facts?: { split?: string | null; missed: number; misclassifiedDefects?: number | null } | null;
-  test?: ValidationFacts | null;
-  validation?: number | null;
-  validationErrors?: number | null;
-}) {
+}: MissFacts & {
+  validation?: number | null | undefined;
+  validationErrors?: number | null | undefined;
+}): MissRow[] {
+  const totals = designationRows('defects', facts ?? null, test, photos);
+  const total = (split: string | null | undefined) =>
+    totals.find((row) => row.split === (split ?? null))?.value ?? null;
   const val =
     validation == null
       ? null
       : { split: 'val', missed: validation, misclassifiedDefects: validationErrors };
-  const rows = [
+  return [
     test,
     (facts?.split === 'test' && test) || (facts?.split === 'val' && val) ? null : facts,
     val,
   ]
     .filter((f) => f != null)
-    .sort((a, b) => b.missed - a.missed);
+    .map((f) => ({
+      split: f.split,
+      missed: f.missed,
+      errors: separateErrors(f.misclassifiedDefects, f.missed),
+      total: total(f.split),
+    }))
+    .sort((a, b) => Number(b.split === 'test') - Number(a.split === 'test'));
+}
+
+/** 다시 평가한 기록과 모델 비교 기록이 말하는 놓친 불량이 모두 표에 보인 수 안에 있는가 */
+export function laterResultsTold(
+  { evaluation, comparison }: NonNullable<DesignationPreview['candidateLaterResults']>,
+  shown: readonly { missed: number }[],
+): boolean {
+  const told = Math.max(0, ...shown.map((row) => row.missed));
+  return [evaluation, comparison].every(
+    (result) => !result || (result.missed > 0 && result.missed <= told),
+  );
+}
+
+/** 표에는 첫 평가(시험이 있으면 시험)와, 놓침이나 오분류가 있는 다른 평가만 보인다. 나머지는 자세히에 있다. */
+const shownMisses = (rows: MissRow[]) =>
+  rows.filter((row, i) => i === 0 || row.missed > 0 || (row.errors ?? 0) > 0);
+
+function Misses({
+  unread,
+  normal,
+  rows,
+}: {
+  unread?: boolean | undefined;
+  normal?: string[] | null | undefined;
+  rows: MissRow[];
+}) {
   return (
-    <td className="num">
+    <td className={rows.length ? 'num' : 'num muted'}>
       {normal && <span className="small dd-normal">{M.dialog.normal(normal)}</span>}
       {rows.length
-        ? rows.map((f) => (
-            <div
-              key={f.split ?? 'recorded'}
-              className={f.missed > 0 || f.misclassifiedDefects ? 'miss' : undefined}
-            >
-              {f.misclassifiedDefects != null && (
-                <>{M.dialog.wrongGoodCount(f.misclassifiedDefects)} · </>
+        ? shownMisses(rows).map((row) => (
+            <div key={row.split ?? 'recorded'}>
+              <span className="muted small">{M.dialog.split(row.split)}</span>{' '}
+              <span className={row.missed > 0 ? 'miss' : undefined}>
+                {M.dialog.count(row.missed)}
+              </span>
+              {row.total != null && (
+                <span className="muted small">{M.dialog.total(row.total)}</span>
               )}
-              {M.dialog.splitMissed(f.split, f.missed)}
+              {(row.errors ?? 0) > 0 && (
+                <span className="small dd-normal">
+                  <span className="miss">{M.dialog.wrongGoodCount(row.errors)}</span>
+                </span>
+              )}
             </div>
           ))
         : unread
           ? M.dialog.unknown
           : M.dialog.unmeasured}
     </td>
+  );
+}
+
+/** 표에서 뺀 숫자까지: 평가마다 놓친 불량과, 판정 기준을 적용하기 전에 양품으로 오분류한 불량 */
+function SavedMisses({ models }: { models: { name: string; rows: MissRow[] }[] }) {
+  const lines = models.flatMap(({ name, rows }) =>
+    rows.map((row) =>
+      [
+        name,
+        row.errors != null && M.dialog.wrongGoodCount(row.errors),
+        M.dialog.splitMissed(row.split, row.missed),
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    ),
+  );
+  if (!lines.length) return null;
+  return (
+    <div data-testid="designation-saved-misses">
+      <h3 className="h4">{M.dialog.savedMisses}</h3>
+      <ul className="small">
+        {[...new Set(lines)].map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

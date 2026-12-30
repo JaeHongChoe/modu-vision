@@ -8,6 +8,7 @@ import sqlite3
 
 from . import record_wait
 from . import stored_values
+from .decision_reasons import SOURCE_WAITING
 
 _upgrades = ThreadPoolExecutor(max_workers=2, thread_name_prefix="inspection-counts")
 
@@ -17,7 +18,7 @@ def installed(db):
 
 
 def _parts(db):
-    found = {row[0] for row in db.execute("""SELECT name FROM sqlite_master
+    found = {row[0] for row in record_wait.first(db, """SELECT name FROM sqlite_master
         WHERE (type='table' AND name IN ('status_counts','withdrawn_records','preview_repairs','held_copies_checked'))
         OR (type='index' AND name IN ('held_reject_ids','invalidated_input_ids','invalidated_model_ids',
                                       'handled_ids','decided_photo_ids','unreadable_result_ids'))""")}
@@ -115,14 +116,16 @@ def change_number(db):
     return _last_decision(db) + _last_handled(db)
 
 
-def changed_since(db, number):
-    """``(sql, parameters)``: the photos changed after ``change_number`` was ``number``. None when there is no log."""
+def changed_since(db, number, shown=None):
+    """``(sql, parameters)``: the photos changed after ``change_number`` was ``number``. None when there is no log.
+    ``shown``: ``{photo: the last action that the reader is told of}``; of these photos no later one counts."""
     logs, parameters = [], []
     closed = _last_handled(db)
     if _table(db, "decisions"):
         before = "+(SELECT count(*) FROM handled_events h WHERE h.after<d.rowid)" if closed else ""
-        logs.append(f"SELECT d.pid FROM decisions d WHERE d.rowid>? AND d.rowid{before}>?")
-        parameters += [number - closed, number]
+        logs.append(f"SELECT d.pid FROM decisions d WHERE d.rowid>? AND d.rowid{before}>?"
+                    + " AND d.revision<=coalesce((SELECT value FROM json_each(?) WHERE key=d.pid),d.revision)" * bool(shown))
+        parameters += [number - closed, number, *([json.dumps(shown)] if shown else [])]
     if closed:
         logs.append("SELECT pid FROM handled_events WHERE after+id>?")
         parameters.append(number)
@@ -163,6 +166,14 @@ def invalidated_review_count(db):
     return db.execute("""SELECT count(*) FROM evidence INDEXED BY invalidated_input_ids
                          WHERE json_extract(details,'$.inputIssue') IS NOT NULL
                          AND json_extract(details,'$.needsReview')=1""").fetchone()[0]
+
+
+def source_waiting_count(db):
+    """The re-checks that wait because the decision of an earlier inspection does. Every total counts them with the photos that
+    nobody decided (R308): a number of their own would say to the possible second person that somebody was first."""
+    return db.execute("""SELECT count(*) FROM evidence INDEXED BY blocked_photo_ids
+                         WHERE json_extract(details,'$.needsReview')=1
+                         AND json_extract(details,'$.returnedFor')=?""", (SOURCE_WAITING,)).fetchone()[0]
 
 
 def _hold(db, pid, decision, sorting, **reason):

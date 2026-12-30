@@ -136,7 +136,7 @@ export const holdAction: Record<SheetHold['code'], Action> = {
   },
   undetermined: { text: '해당 부품을 운영 모델로 다시 촬영해 검사하십시오.' },
   insufficient_defects: {
-    text: '새 부품을 계속 검사하고 판정을 확정하십시오. 양품이 늘어도 이 근거는 채워지지 않습니다. 사진을 보낼 때 부품 번호를 함께 보내십시오. 담당자의 확인이 없으면 번호가 없는 불량 사진은 근거로 세지 않습니다.',
+    text: '새 부품을 계속 검사하고 판정을 확정하십시오. 양품이 늘어도 이 근거는 채워지지 않습니다. 부품마다 하위 폴더에 나누어 폴더로 검사하십시오. 하위 폴더의 이름을 부품 번호로 씁니다. 담당자의 확인이 없으면 번호가 없는 불량 사진은 근거로 세지 않습니다.',
     to: 'inspect',
     link: '검사 열기',
   },
@@ -252,7 +252,7 @@ export const evaluation = {
     no_criterion: '운영 모델의 판정 기준을 확인할 수 없습니다. 모델과 양품 이름표를 확인하십시오.',
   },
   modelLink: '운영 모델 보기',
-  back: '품목 평가표 목록',
+  back: '품목 평가표',
   conclusion: { hold: '확대 보류', expandable: '확대 가능' },
   nowTitle: '지금 기록으로 본 결론',
   storedTitle: '결론',
@@ -267,8 +267,8 @@ export const evaluation = {
     noBound: '계산 불가',
     waiting: '사람 확인 전 사진',
     /** 서로 다른 사진과 검사 기록은 다른 수다. 한 사진을 두 번 검사하면 기록은 두 건이다. */
-    waitingDetail: ({ photos, selection, load }: SheetFigures) =>
-      `서로 다른 사진 ${ko(photos.total)}장 중 · 검사 기록 ${ko(selection.records)}건 중 확인 대기 ${ko(load.waiting)}건`,
+    waitingDetail: ({ photos, selection, load, waitingRejected }: SheetFigures) =>
+      `${waitingRejected ? `자동 불합격 ${ko(waitingRejected)}장 포함 · ` : ''}서로 다른 사진 ${ko(photos.total)}장 중 · 검사 기록 ${ko(selection.records)}건 중 확인 대기 ${ko(load.waiting)}건`,
     time: '총 재검 시간',
     timeDetail: (reviewed: number, measured: number) =>
       `사람이 확인한 재검 기록 ${ko(reviewed)}건 중 ${ko(measured)}건의 측정값`,

@@ -73,6 +73,10 @@ TOLD = {
     "inspection_region_normal_changed"}
 # Answers about the picture itself: no model verdict can exist, in any release.
 PICTURE = {"unreadable", "too_large", "unsupported_depth", "multiple_frames"}
+# What this release changes in every report, also with no photo to compare (``team_upgrade_precheck.RELEASE_NOTICES``; this
+# file runs by itself too). It blocks nothing.
+RELEASE_NOTICES = ("이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.",
+                   "자동 합격을 사용하던 프로젝트에서는 사람이 확인할 사진이 늘어납니다.")
 KINDS = {
     "new_pass": "불합격이나 재검이던 사진이 합격으로 바뀜",
     "pass_unknown": "자동 합격을 허용하는지 확인하지 못했습니다.",
@@ -630,7 +634,7 @@ def finish(data, following, facts):
     approval = approval_for(data, following, facts["blocks"]) if facts["blocks"] else None
     result = "passed" if not facts["blocks"] else "overridden" if approval else "blocked"
     identifier = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{following[:12]}"
-    report = dict(facts, version=1, id=identifier, next=following, at=now(), result=result, outcome=None,
+    report = dict(facts, version=1, id=identifier, next=following, at=now(), result=result, outcome=None, notices=list(RELEASE_NOTICES),
                   approval={name: approval[name] for name in ("by", "at", "reason", "report")} if approval else None)
     write_json(folder / f"{identifier}.json", report, data)
     for old in report_files(data)[KEEP_REPORTS:]:
@@ -699,6 +703,8 @@ def summary(report):
                       + (f" · 원인: {item['cause']}" if item.get("cause") else "") for item in found[:10]]
             if len(found) > 10:
                 lines.append(f"    … 나머지 {len(found) - 10}건은 보고서에 있습니다.")
+    if notices := report.get("notices"):   # a report of an earlier release has none
+        lines.append(" ".join(notices))
     if report["result"] == "blocked" and without_comparison(report):
         lines.append(WITHOUT_TEXT)
     if report["result"] == "blocked" and unread_records(report):

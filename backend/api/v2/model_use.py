@@ -5,9 +5,20 @@ import math
 from typing import Literal
 
 from pydantic import BaseModel
+from . import release_answers
 
 # With four observations and zero errors the one-sided 95% upper bound still exceeds half.
 MIN_COMPARED = 5
+
+
+class UseCells(BaseModel):
+    """Every compared photo once: what the model said about the defects and about the good photos."""
+    defectPassed: int
+    defectReview: int
+    defectRejected: int
+    goodPassed: int
+    goodReview: int
+    goodRejected: int
 
 
 class ModelUse(BaseModel):
@@ -27,20 +38,62 @@ class ModelUse(BaseModel):
     # This model has no pass line: a person confirms every photo it calls good, and ``missed`` counts every defect it
     # called good. Absent in stored answers, which reads as False.
     noPassLine: bool = False
+    # None as soon as one part is unknown or the parts do not add up to the photos of the evaluation.
+    cells: UseCells | None = None
+    # Percent, rounded up: the one-sided 95% bound behind ``bound``. Also known with missed photos.
+    missUpper95: float | None = None
+    # What ``missUpper95`` was counted on: the defect photos, or the independent parts when those are fewer.
+    # Known exactly when the bound is, so the page never shows the percentage alone.
+    missUnits: int | None = None
+    # The photos that ``cells`` holds: which part of the evaluation this answer was taken from, and how many.
+    # A clean test may give way to the validation, so a caller cannot tell it from the evaluation it asked about.
+    split: Literal["test", "val"] | None = None
+    total: int | None = None
+    # The classes with too few compared photos, and the label ``action`` names when it names one.
+    short: list[Literal["defect", "good"]] = []
+    shortLabel: str | None = None
+    # Where a person does what ``action`` says. Chosen with the sentence, never read out of it.
+    step: Literal["photos", "settings", "advanced", "install", "misses", "inspect", "records", "evaluate"] | None = None
 
 
 def count(value):
     return value if type(value) is int and value >= 0 else None
 
 
+def miss_upper(defects, missed, units=None):
+    """``(percent rounded up, what was counted)`` of the share of defects this model may let through.
+    A missed photo is not assigned to a part, so with misses other parts than photos give no figure
+    (``report_cover.stored_bar``)."""
+    from .calibration import upper95
+
+    if not defects or missed is None or (missed and units not in (None, defects)):
+        return None, None
+    counted = defects if units is None else min(units, defects)
+    if not counted:
+        return None, counted
+    return math.ceil(upper95(missed, counted) * 1000) / 10, counted
+
+
+def cells(good, passed, rejected, deferred, defects, missed, review, total):
+    """The table of ``ModelUse.cells``, or None when a part is unknown or the parts do not add up."""
+    lost = 0 if defects == 0 else missed
+    if None in (good, passed, rejected, deferred, defects, lost, review, total):
+        return None
+    held = review - deferred
+    if held < 0 or lost + held > defects or good + defects != total:
+        return None
+    return UseCells(defectPassed=lost, defectReview=held, defectRejected=defects - lost - held,
+                    goodPassed=passed, goodReview=deferred, goodRejected=rejected)
+
+
 def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=False, units=None, no_line=False,
-           helps=None):
+           helps=None, split=None):
     """Take validation_counts, never heldCounts. An absent denominator is distinct from an empty class.
     ``units``: the independent parts behind the defects, when that is another number (``evidence_units``).
+    ``split``: the part of the evaluation behind ``counts``.
     ``no_line``: the model has no pass line and ``counts`` are ``verdict.called_good_counts``.
     ``helps``: the step that changes something for a classification model (``pass_line.helps``), before every other."""
-    from .calibration import upper95
-    from .pass_line import CONFIRMED
+    from .pass_line import CONFIRMED, Help
 
     good, defects, missed, review, rejected, deferred, total = (
         count(counts.get(key)) for key in ("good", "defects", "missed", "review", "rejected", "reviewGood", "total"))
@@ -53,30 +106,34 @@ def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=Fa
     all_review = bool(total and review == total)
     wrong = []
     if confusion:
-        for i, (label, cells) in enumerate(zip(confusion["labels"], confusion["cells"])):
-            if i < len(cells) and cells[i] == 0 and sum(cells) >= MIN_COMPARED:
+        for i, (label, row) in enumerate(zip(confusion["labels"], confusion["cells"])):
+            if i < len(row) and row[i] == 0 and sum(row) >= MIN_COMPARED:
                 wrong.append(label)
     bound = None
+    upper, counted = miss_upper(defects, missed, units)
     if defects and missed == 0:
         bound = f"불량 {defects:,}장 중 {'양품' if no_line else '합격'}으로 본 사진은 없습니다."
-        counted = defects if units is None else min(units, defects)
-        if counted:
-            pct = math.ceil(upper95(0, counted) * 1000) / 10
+        if upper is not None:
             basis = "" if counted == defects else f"독립 불량 {counted:,}건으로 계산하면 "
-            bound += f" {basis}놓치는 비율은 최대 {pct:g}%일 수 있습니다(95% 신뢰)."
+            bound += f" {basis}놓치는 비율은 최대 {upper:g}%일 수 있습니다(95% 신뢰)."
 
-    def show(code, name, sentence, action):
-        return ModelUse(code=code, name=name, sentence=sentence, action=action, good=good, goodPassed=passed,
+    short = [key for key, n in (("defect", defects), ("good", good)) if n is not None and n < MIN_COMPARED]
+
+    def show(code, name, sentence, advice):
+        return ModelUse(code=code, name=name, sentence=sentence, action=advice.action, good=good, goodPassed=passed,
                         defects=defects, missed=missed, review=review, noGoodPass=no_pass,
                         rangeOnly=good is None or good < MIN_COMPARED, bound=bound, wrongClasses=wrong,
-                        noPassLine=no_line).model_dump()
+                        noPassLine=no_line, cells=cells(good, passed, rejected, deferred, defects, missed, review, total),
+                        missUpper95=upper, missUnits=None if upper is None else counted,
+                        split=split if split in ("test", "val") else None, total=total,
+                        short=short, shortLabel=advice.label, step=advice.step).model_dump()
 
-    retrain = helps or "고급 학습에서 다시 학습하십시오."
+    retrain = helps or Help("고급 학습에서 다시 학습하십시오.", "advanced")
     confirmed = f" {CONFIRMED}" if no_line else ""
     lost = "양품으로 보았습니다" if no_line else "놓쳤습니다"
     if pretrained:
         return show("not_usable", "운영 검사 불가", "승인된 사전 학습 파일을 확인할 수 없습니다.",
-                    "승인된 사전 학습 파일로 다시 학습하십시오.")
+                    Help("승인된 사전 학습 파일로 다시 학습하십시오.", "advanced"))
     reasons = []
     if blocked:
         reasons.append("불량 위치를 충분히 찾지 못했습니다.")
@@ -90,23 +147,22 @@ def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=Fa
         return show("not_usable", "검사 부적합", "이 모델로 검사하지 마십시오. " + " ".join(reasons), retrain)
     if missed:
         return show("misses", "불량 놓침", f"불량 {missed:,}장을 {lost}.{confirmed}",
-                    helps or (retrain if wrong else "놓친 불량 사진을 확인하십시오."))
-    missing = [f"{label} {n:,}장" for label, n in (("불량", defects), ("양품", good))
-               if n is not None and n < MIN_COMPARED]
+                    helps or (retrain if wrong else Help("놓친 불량 사진을 확인하십시오.", "misses")))
+    missing = [f"불량 {defects:,}장" if key == "defect" else f"양품 {good:,}장" for key in short]
     if missing:
-        action = "샘플은 검사 절차를 익히기 위한 예시입니다." if sample else (
-            "·".join(item.split()[0] for item in missing) + " 사진을 추가하십시오.")
+        action = Help("샘플은 검사 절차를 익히기 위한 예시입니다.", "inspect") if sample else Help(
+            "·".join(item.split()[0] for item in missing) + " 사진을 추가하십시오.", "photos")
         return show("too_few", "사진 부족", f"판단할 수 없습니다. 비교한 {', '.join(missing)}으로는 부족합니다.{confirmed}",
                     retrain if wrong else action)
     if (None in (passed, defects, good, missed, review, deferred, total) or total != good + defects
             or not deferred <= review <= deferred + defects - missed):
         return show("too_few", "평가 미측정", "판단할 수 없습니다. 현재 기준의 평가 수를 확인할 수 없습니다." + confirmed,
-                    "평가 기록을 확인하십시오.")
+                    Help("평가 기록을 확인하십시오.", "records"))
     if no_line:
         return show("usable", "평가 통과", f"평가에서 불량을 양품으로 본 사진이 없습니다.{confirmed}",
-                    helps or (retrain if wrong else "검사에서 재검 사진을 확인하십시오."))
+                    helps or (retrain if wrong else Help("검사에서 재검 사진을 확인하십시오.", "inspect")))
     return show("usable", "평가 통과", "현재 기준으로 평가에서 놓친 불량이 없습니다.",
-                retrain if wrong else "자동 합격 조건을 확인하십시오.")
+                retrain if wrong else Help(release_answers.said("자동 합격 조건을 확인하십시오.", "검사에서 합격 후보를 확인하십시오."), "inspect"))
 
 
 def from_evaluation(project, result, policy, rows, known, *, sample=False):
@@ -141,8 +197,8 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
     facts = result.get("evaluationFacts") or {}
     counts = {}
     selection = None
+    split = result.get("split")
     if task == "classification":
-        split = result.get("split")
         counts = (validation.get({"test": "testCounts", "val": "counts"}.get(split)) or {})
         if not counts or (result.get("total") is not None and counts.get("total") != result["total"]):
             # An old confusion table is not a replay at today's criteria.
@@ -179,6 +235,7 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
                         reviewGood=calls.count((False, "REVIEW")), review=sum(v == "REVIEW" for _, v in calls))
 
         counts = measured_counts(rows) if known else {}
+        split = (rows[0].get("split") if counts else None) or facts.get("split") or split
         if not counts and facts.get("missed"):
             counts = dict(defects=facts.get("defects"), missed=facts["missed"])
         if selection:
@@ -186,10 +243,11 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
     use = answer(counts, sample=sample, confusion=result.get("confusion") if task == "classification" else None,
                  pretrained=pretrained, blocked=blocked, no_line=no_line,
                  helps=_helps(project, validation) if task == "classification" else None,
+                 split=split,
                  units=facts.get("units") if count(counts.get("defects")) == facts.get("defects") else None)
     # A clean test cannot erase validation misses. Name the cohort and never pool its counts with the test.
     if selection and selection.get("missed") and use["code"] != "not_usable":
-        other = answer(selection, sample=sample)
+        other = answer(selection, sample=sample, split="val")
         if other["code"] == "not_usable" or not use["missed"]:
             return dict(other, sentence="검증 사진에서 확인한 결과입니다. " + other["sentence"])
     return use
@@ -209,7 +267,7 @@ def other_files(project, model_id, entry=None):
         return None
     redo = model_manifests.can_reevaluate(project, entry if entry is not None else store.job_entry(project, model_id))
     return dict(answer({}), sentence="저장된 평가는 현재 모델과 다른 파일로 진행했습니다.",
-                action="다시 평가하십시오." if redo else "다시 학습하십시오.")
+                action="다시 평가하십시오." if redo else "다시 학습하십시오.", step="evaluate" if redo else "advanced")
 
 
 def retested(project, state, model_id, latest):
@@ -236,7 +294,8 @@ def retested(project, state, model_id, latest):
     return answer(dict(total=scores.get("total"), good=scores.get("goods"), defects=scores.get("defects"),
                        missed=scores.get("missed"), rejected=rejected, reviewGood=review_good,
                        review=scores.get("review") if scores.get("modelReview") is None else scores["modelReview"]),
-                  no_line=no_line, helps=_helps(project, validation) if project["task"] == "classification" else None)
+                  no_line=no_line, split="test",
+                  helps=_helps(project, validation) if project["task"] == "classification" else None)
 
 
 def display(project, state, model_id, result, policy, rows, known):
@@ -298,7 +357,8 @@ class EvaluationSample(BaseModel):
     good: int
     defects: int
     minimum: int
-    passMinimum: int
+    passMinimum: int | None = None
+    """Test defects that the pass condition asks for. None while this release opens no automatic pass."""
 
 
 def evaluation_sample(project, state):
@@ -322,4 +382,4 @@ def evaluation_plan(project, state):
         return empty
     sample = {}
     outlook = splits.held_out_outlook(task, state, sample=sample)
-    return dict(evaluationSample=dict(sample, minimum=MIN_COMPARED, passMinimum=designation.minimum_defects(state)) if sample else None, heldOutOutlook=outlook)
+    return dict(evaluationSample=dict(sample, minimum=MIN_COMPARED, passMinimum=None if release_answers.closed() else designation.minimum_defects(state)) if sample else None, heldOutOutlook=outlook)

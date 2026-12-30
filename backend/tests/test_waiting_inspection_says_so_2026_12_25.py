@@ -10,6 +10,7 @@ import sqlite3
 import pytest
 
 from backend.api.v2 import carried, decision_records, inspection, store, unstarted
+from backend.tests.drift_seed import WATCH_OFF
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_inspection_waits_for_its_file_2026_12_25 import begun, whole  # noqa: F401  (begun: fixture)
@@ -218,6 +219,9 @@ def test_catalogue_upgrade_waits_without_repeating_a_photo(older, live, monkeypa
 
     monkeypatch.setattr(photo_pages, "WAIT_SECONDS", 1)
     monkeypatch.setattr(inspection, "STOP_RETRY_SECONDS", .1)
+    # The change watch is not what this case asks about: it holds passes while the file that it reads is in use.
+    with store.transaction(older.part.project) as state:
+        state.update(**WATCH_OFF)
     name = "three.png" if live else "two.png"
     if live:
         older.live(admitted=False)

@@ -22,7 +22,7 @@ from backend.tests.test_crosscheck_verdict import decide, stored_evaluation_pass
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers, undo  # noqa: F401
 from backend.tests.test_join_fixes_2026_12_23 import third_manager
-from backend.tests.test_second_opinion_in_review_2026_12_23 import REVIEW as SECOND
+from backend.tests.test_second_opinion_in_review_2026_12_23 import NOBODY as NOBODY_DECIDED, REVIEW as SECOND
 from backend.tests.test_second_opinion_in_review_2026_12_23 import decision_records_verdict, waiting  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_verdict_settlement_2026_12_20 import settle
@@ -55,7 +55,11 @@ def test_the_undo_of_an_agreement_takes_the_copy_out_of_the_pass_folder_and_the_
 
     floor.say(part, None, floor.other)
     floor.check(part, REVIEW)
-    assert {api: photo(api, part.run, part.pid) for api in (floor.api, floor.other)} == before   # as before the answer
+    # As before the answer, except for the number that the second person is shown: once they had agreed they were shown the
+    # pass with its number, and a number that was shown never goes back (the pages keep the newer of two answers by it, R195).
+    now = {api: photo(api, part.run, part.pid) for api in (floor.api, floor.other)}
+    assert (before[floor.other].pop("decisionRevision"), now[floor.other].pop("decisionRevision")) == (0, 1)
+    assert now == before
     assert before[floor.api]["secondCheck"] == "pending"
     floor.second(part, "OK")   # theirs to answer again
     floor.check(part, PASS)
@@ -92,7 +96,9 @@ def test_the_undo_of_an_agreement_keeps_both_entries(waiting):  # noqa: F811
     answer = undo_photo(waiting.other, waiting, SECOND)
     assert answer.status_code == 200, answer.text
     after = waiting.left(SECOND)
-    assert {**after, "sent": None} == {**before, "sent": None}   # rows, record, lists and claims, for both people
+    # Rows, record, lists and claims, for both people. The number that the second person was shown with the pass stays (R195).
+    assert (before["rows"][1].pop("decisionRevision"), after["rows"][1].pop("decisionRevision")) == (0, 1)
+    assert {**after, "sent": None} == {**before, "sent": None}
     assert (after["opinion"], after["history"]) == (None, [("decision", "OK", "admin")])
     assert decision_records_verdict(waiting, SECOND) == REVIEW
     assert len(after["sent"]) == len(agreed["sent"]) + 1   # one notice more; what it says is asked at the receiver, below
@@ -160,7 +166,10 @@ def test_only_the_person_who_agreed_is_told_that_the_agreement_is_theirs(team, w
         answer = waiting.in_the_review("OK")
         assert answer.json()["secondOpinionOwn"] is True
         assert said() == dict(nobody, second=True)
-        assert "member" not in third.get(waiting.run + "/photos").text   # nor a name to the others
+        # Nor a name to the others, except to who manages the project: they are told who agreed (S90).
+        rows = third.get(waiting.run + "/photos").json()["items"]
+        assert [row.pop("secondReviewer", None) for row in rows if row["id"] == SECOND] == ["member"]
+        assert "member" not in json.dumps(rows)
         waiting.set(0)
         assert said() == nobody and photo(waiting.other, waiting.run, SECOND).get("secondCheck") is None
     finally:
@@ -273,8 +282,11 @@ def test_an_undo_records_what_its_sender_expects_or_nothing(waiting):  # noqa: F
     said = lambda api, word: (lambda answer: (answer.status_code, answer.json().get("code")))(   # noqa: E731
         undo_photo(api, waiting, SECOND, records=word))
     # In the hidden form a photo that waits is a photo nobody decided, whatever the request expects.
-    assert {word: said(waiting.other, word) for word in ("undo", "disagreement")} == dict.fromkeys(
-        ("undo", "disagreement"), (409, "no_decision"))
+    # There is no action to undo under the number 0 that both of them show.
+    nobodys = lambda word: (lambda answer: (answer.status_code, answer.json().get("code")))(   # noqa: E731
+        undo_photo(waiting.other, waiting, NOBODY_DECIDED, records=word))
+    for word in ("undo", "disagreement"):
+        assert said(waiting.other, word) == nobodys(word) == (422, "invalid_request")
     waiting.in_the_review("OK").raise_for_status()
     agreed = waiting.left(SECOND)
     assert said(waiting.other, "disagreement") == refused   # their own agreement
@@ -406,7 +418,7 @@ def test_a_photo_says_that_somebody_rejected_it_before_and_never_who(reviewers):
     decide(api, run, summary, 2, "NG", 0).raise_for_status()            # a reject its author takes back
     api.delete(f"{run}/photos/2/decision", params=dict(revision=1, policyRevision=summary["policyRevision"])).raise_for_status()
     decide(api, run, summary, 3, "OK", 0).raise_for_status()            # a disagreement
-    decide(other, run, summary, 3, "NG", 1).raise_for_status()
+    decide(other, run, summary, 3, "NG", 0).raise_for_status()          # with the number that they are shown (R195)
     decide(api, run, summary, 4, "NG", 0).raise_for_status()            # a settlement as good
     decide(other, run, summary, 4, "OK", 1, override=True).raise_for_status()
     settle(api, run, summary, "OK", 2, pid=4).raise_for_status()
@@ -730,9 +742,13 @@ def disputed(api, other, base):
 def test_a_photo_somebody_else_holds_is_not_settled(reviewers, word):  # noqa: F811
     api, other, base, project = reviewers
     run, summary, revision = disputed(api, other, base)
-    item, = [row["id"] for row in other.get(base + "/review").raise_for_status().json()["items"] if row.get("run") == run_id(run)]
+    # The two who differ are not asked for a word again (S87): the photo stands in the list of what people differ about, and
+    # a third person finds it in theirs.
+    assert [row["photoId"] for row in api.get(base + "/review/disagreements").json()["items"]] in (["1"], [1])
+    third = third_manager(api.app, api, base)
+    item, = [row["id"] for row in third.get(base + "/review").raise_for_status().json()["items"] if row.get("run") == run_id(run)]
     act = lambda who, what: who.post(base + "/review/actions", json=dict(item=item, action=what))  # noqa: E731
-    act(other, "claim").raise_for_status()
+    act(third, "claim").raise_for_status()
     before = photo(api, run)
     refused = settle(api, run, summary, word, revision)
     assert (refused.status_code, refused.json()["code"]) == (409, "claimed"), refused.text

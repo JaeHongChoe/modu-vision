@@ -98,11 +98,19 @@ describe('모델 비교표', () => {
     expect(rows[1]).toMatch(/class="pill bad"/);
     expect(lines[1]).not.toMatch(/최소/);
     expect(html).toContain(
-      '‘둘째 모델 · 번호 bbbbbb’ 모델은 비교한 13장 중 9장을 재검으로 보냈습니다.',
+      '‘둘째 모델 · 번호 bbbbbb’ 모델은 비교한 13장 중 9장을 사람이 확인해야 합니다.',
     );
     expect(html).not.toContain('‘첫 모델 · 번호 aaaaaa’ 모델은 비교한');
-    expect(html).toContain('같으면 과검출, 재검이 적은 순서입니다.');
+    expect(html).toContain('같으면 과검출, 사람이 확인할 사진이 적은 순서입니다.');
     expect(html).toContain('양품을 모두 불량으로 본 모델은 놓친 불량이 적어도 맨 아래에 둡니다.');
+  });
+
+  it('사람이 확인할 사진은 모델 목록의 재검과 보류한 합격 후보로 나누어 적고, 나눈 수가 없으면 적지 않는다', () => {
+    const split = { ...model('job_aaaaaa', 0), modelReview: 2, heldPasses: 7 };
+    const { html, lines } = draw([split, model('job_bbbbbb', 0)]);
+    expect(html).toContain('사람이 확인할 사진');
+    expect(lines.find((l) => l.includes('첫 모델'))).toContain('9장 재검 2 + 보류한 합격 후보 7');
+    expect(lines.find((l) => l.includes('둘째 모델'))).not.toContain('보류한 합격 후보');
   });
 
   it('동률이면 함께 표시하고 붉은 표시와 맨 아래 설명은 없다', () => {

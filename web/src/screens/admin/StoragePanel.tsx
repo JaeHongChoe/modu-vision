@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useContext, useEffect, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import {
   usePreviewPhotoReindex,
@@ -13,17 +13,19 @@ import {
   useSetRetention,
   ApiError,
   type DiskReport,
+  useRelease,
 } from '../../api';
-import { useBackups, useCopyReports } from '../../api/setupHooks';
+import { useBackups, useCopyReports, useCopyRetention } from '../../api/setupHooks';
+import { storageWarning } from '../../api/storageWarning';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ProgressBar } from '../../components/ProgressBar';
-import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
-import { ReadFailure } from '../StorageReadNotice';
+import { ErrorBlock, LoadingBlock, RetryNotice } from '../../components/StateMessage';
+import { notOffered, ReadFailure } from '../StorageReadNotice';
+import { SharedReadCode } from '../sharedReadCode';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 import { BackupCard } from './BackupCard';
 import { LineOriginalsCard } from './LineOriginalsCard';
-import { UpgradeComparisonCard } from './UpgradeComparisonCard';
 import { CopyReportCard } from './CopyReportCard';
 import { CopyRetentionCard } from './CopyRetentionCard';
 import { useSettingsAnchor } from './useSettingsAnchor';
@@ -44,12 +46,13 @@ import { reviewedReindex } from '../../domain/reindex';
 
 const M = lifecycle.disk;
 const R = lifecycle.retention;
+const BACKUP = '#backup-title';
 
 export function StoragePanel() {
   const backups = useBackups();
   const server = useServerDisk();
   const copies = useCopyReports();
-  const { hash } = useLocation();
+  const { hash, search } = useLocation();
   const projects = useProjects();
   const [params, setParams] = useSearchParams();
   const [initial, setInitial] = useState('');
@@ -68,110 +71,147 @@ export function StoragePanel() {
     target.isSuccess && !target.isFetching && target.data.id === projectId
       ? target.data.name
       : undefined;
+  const kept = useCopyRetention();
+  const projectDisk = useProjectDisk(projectId);
+  const retention = useRetention(projectId);
+  // 여러 조회가 함께 실패하면 실패 상자는 맨 위에 하나만 두고, 구역마다 읽지 못한 것만 한 줄로 적는다.
+  // 공간 부족(507)은 관리 화면 위쪽의 공통 안내가 맡는다.
+  const failed = [server, kept, copies, projects, projectDisk, retention].filter(
+    ({ error }) => error && !storageWarning(error) && !notOffered(error),
+  );
+  const together = failed.length > 1;
   const missing = (linked !== null || !!initial) && !projectId;
   const requestedMissing = projects.isError || (projects.isSuccess && missing);
   const missingHeading = hash === '#retention-title' ? 'retention-title' : 'originals-title';
   useSettingsAnchor(missingHeading, requestedMissing);
 
+  // 백업은 따로 연다. 주소의 #backup-title이 고르므로 이전 링크도 그대로 백업을 연다.
+  const parts = (
+    <nav className="subnav" aria-label={M.parts}>
+      <Link to={{ search, hash: '' }} aria-current={hash === BACKUP ? undefined : 'page'}>
+        {M.capacityPart}
+      </Link>
+      <Link to={{ search, hash: BACKUP }} aria-current={hash === BACKUP ? 'page' : undefined}>
+        {M.backupPart}
+      </Link>
+    </nav>
+  );
+  if (hash === BACKUP)
+    return (
+      <div className="stack" data-storage-panel>
+        {parts}
+        <BackupCard />
+      </div>
+    );
   return (
     <div className="stack" data-storage-panel>
-      <p className="lead">{M.lead}</p>
-      <section aria-labelledby="disk-server" className="stack">
-        <h2 id="disk-server" className="h3">
-          {M.server}
-        </h2>
-        {server.isPending && <LoadingBlock text={M.loading} />}
-        {server.isError ? (
-          <ReadFailure
-            error={server.error}
-            message={M.failed}
-            onRetry={() => void server.refetch()}
-          />
-        ) : (
-          server.data && (
-            <DiskCard
-              server
-              report={server.data}
-              afterUpgrade={server.data.afterUpgrade}
-              unavailable={server.data.unavailableProjects}
-              asked={copies.data?.items.reduce(
-                (sum, { question }) =>
-                  sum + (question && question.confirmedAt == null ? question.count : 0),
-                0,
-              )}
-              retry={() => void server.refetch()}
+      {parts}
+      {together && (
+        <ErrorBlock
+          message={M.failed}
+          onRetry={() => failed.forEach((read) => void read.refetch())}
+        />
+      )}
+      <SharedReadCode.Provider
+        value={together ? (error) => failed.some((read) => read.error === error) : null}
+      >
+        <section aria-labelledby="disk-server" className="stack">
+          <h2 id="disk-server" className="h3">
+            {M.server}
+          </h2>
+          {server.isPending && <LoadingBlock text={M.loading} />}
+          {server.isError ? (
+            <ReadFailure
+              block={!storageWarning(server.error)}
+              error={server.error}
+              message={together ? M.serverFailed : M.failed}
+              onRetry={() => void server.refetch()}
             />
-          )
-        )}
-      </section>
-      <BackupCard />
-      <UpgradeComparisonCard />
-      <CopyRetentionCard team={Boolean(backups.data?.teamInstall)} />
-      <CopyReportCard team={Boolean(backups.data?.teamInstall)} />
-      <section aria-labelledby="disk-project" className="stack">
-        <h2 id="disk-project" className="h3">
-          {requestedMissing ? (
-            <span id={missingHeading} tabIndex={-1}>
-              {M.project}
-            </span>
           ) : (
-            M.project
-          )}
-        </h2>
-        {projects.isPending && <LoadingBlock text={M.projectsLoading} />}
-        {projects.isError && (
-          <ReadFailure
-            error={projects.error}
-            message={M.projectsFailed}
-            onRetry={() => void projects.refetch()}
-          />
-        )}
-        {projects.isSuccess && (
-          <>
-            {missing && (
-              <RetryNotice message={M.notFound} onRetry={() => void projects.refetch()} />
-            )}
-            {!projects.data.length && <p className="muted">{M.noProjects}</p>}
-            {!!projects.data.length && (
-              <label className="row">
-                <span className="small">{M.projectPick}</span>
-                <select
-                  className="select"
-                  value={projectId ?? ''}
-                  onChange={(e) => {
-                    const next = new URLSearchParams(params);
-                    next.set('project', e.target.value);
-                    setParams(next, { replace: true, preventScrollReset: true });
-                  }}
-                >
-                  {!projectId && (
-                    <option disabled value="">
-                      {M.select}
-                    </option>
-                  )}
-                  {projects.data.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.id === projectId
-                        ? (name ?? (target.isError ? M.missing : M.targetLoading))
-                        : p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {project && target.isError && (
-              <ReadFailure
-                error={target.error}
-                message={M.targetFailed}
-                onRetry={() => void target.refetch()}
+            server.data && (
+              <DiskCard
+                server
+                report={server.data}
+                afterUpgrade={server.data.afterUpgrade}
+                unavailable={server.data.unavailableProjects}
+                asked={copies.data?.items.reduce(
+                  (sum, { question }) =>
+                    sum + (question && question.confirmedAt == null ? question.count : 0),
+                  0,
+                )}
+                retry={() => void server.refetch()}
               />
+            )
+          )}
+        </section>
+        <CopyRetentionCard team={Boolean(backups.data?.teamInstall)} />
+        <CopyReportCard team={Boolean(backups.data?.teamInstall)} />
+        <section aria-labelledby="disk-project" className="stack">
+          <h2 id="disk-project" className="h3">
+            {requestedMissing ? (
+              <span id={missingHeading} tabIndex={-1}>
+                {M.project}
+              </span>
+            ) : (
+              M.project
             )}
-            {project && (
-              <ProjectStorage key={project.id} projectId={project.id} projectName={name} />
-            )}
-          </>
-        )}
-      </section>
+          </h2>
+          {projects.isPending && <LoadingBlock text={M.projectsLoading} />}
+          {projects.isError && (
+            <ReadFailure
+              block={!storageWarning(projects.error)}
+              error={projects.error}
+              message={M.projectsFailed}
+              onRetry={() => void projects.refetch()}
+            />
+          )}
+          {projects.isSuccess && (
+            <>
+              {missing && (
+                <RetryNotice message={M.notFound} onRetry={() => void projects.refetch()} />
+              )}
+              {!projects.data.length && <p className="muted">{M.noProjects}</p>}
+              {!!projects.data.length && (
+                <label className="row">
+                  <span className="small">{M.projectPick}</span>
+                  <select
+                    className="select"
+                    value={projectId ?? ''}
+                    onChange={(e) => {
+                      const next = new URLSearchParams(params);
+                      next.set('project', e.target.value);
+                      setParams(next, { replace: true, preventScrollReset: true });
+                    }}
+                  >
+                    {!projectId && (
+                      <option disabled value="">
+                        {M.select}
+                      </option>
+                    )}
+                    {projects.data.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.id === projectId
+                          ? (name ?? (target.isError ? M.missing : M.targetLoading))
+                          : p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {project && target.isError && (
+                <ReadFailure
+                  error={target.error}
+                  message={M.targetFailed}
+                  onRetry={() => void target.refetch()}
+                />
+              )}
+              {project && (
+                <ProjectStorage key={project.id} projectId={project.id} projectName={name} />
+              )}
+            </>
+          )}
+        </section>
+      </SharedReadCode.Provider>
     </div>
   );
 }
@@ -183,7 +223,9 @@ function ProjectStorage({
   projectId: string;
   projectName: string | undefined;
 }) {
+  const { line } = useRelease();
   const disk = useProjectDisk(projectId);
+  const shared = useContext(SharedReadCode);
   const retention = useRetention(projectId);
   useSettingsAnchor('originals-title', !disk.isPending && !retention.isPending);
   useSettingsAnchor('retention-title', !disk.isPending && !retention.isPending);
@@ -191,7 +233,12 @@ function ProjectStorage({
     <>
       {disk.isPending && <LoadingBlock text={M.loading} />}
       {disk.isError ? (
-        <ReadFailure error={disk.error} message={M.failed} onRetry={() => void disk.refetch()} />
+        <ReadFailure
+          block={!storageWarning(disk.error)}
+          error={disk.error}
+          message={shared?.(disk.error) ? M.projectFailed : M.failed}
+          onRetry={() => void disk.refetch()}
+        />
       ) : (
         disk.data && <DiskCard report={disk.data} retry={() => void disk.refetch()} />
       )}
@@ -200,7 +247,9 @@ function ProjectStorage({
         projectName={projectName}
         transfer={retention.isSuccess ? retention.data.originalTransfer : undefined}
       />
-      <LineOriginalsCard key={projectId} projectId={projectId} targetKnown={!!projectName} />
+      {line && (
+        <LineOriginalsCard key={projectId} projectId={projectId} targetKnown={!!projectName} />
+      )}
       <RetentionCard projectId={projectId} retention={retention} targetKnown={!!projectName} />
     </>
   );
@@ -224,11 +273,15 @@ function DiskCard({
   retry: () => void;
 }) {
   const b = report.bytes;
+  const { line } = useRelease();
   const rows: [string, number][] = [
     [M.photos, b?.photos],
     [M.models, b?.models],
     [M.runs, b?.runs],
-    [lineOriginals.diskRow, b?.linePhotos],
+    // 라인 연동이 없는 버전에서는 이전 버전이 남긴 사진이 있을 때만 적는다. 합계는 늘 모든 줄의 합이다.
+    ...(line || b?.linePhotos !== 0
+      ? [[lineOriginals.diskRow, b?.linePhotos] satisfies [string, number]]
+      : []),
     [M.caches, b?.caches],
   ];
   const complete = rows.every(([, n]) => knownSize(n));
@@ -368,6 +421,7 @@ function RetentionCard({
       {retention.isPending && <LoadingBlock text={R.loading} />}
       {(retention.isError || (retention.isSuccess && keep === undefined)) && (
         <ReadFailure
+          block={!storageWarning(retention.error)}
           error={retention.error}
           message={R.failed}
           onRetry={() => void retention.refetch()}

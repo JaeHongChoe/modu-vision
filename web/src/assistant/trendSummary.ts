@@ -1,4 +1,4 @@
-import { rateText, PENDING_CAUTION } from '../domain/trends';
+import { rateText, yieldRange, yieldText, PENDING_CAUTION } from '../domain/trends';
 import { num } from '../domain/num';
 import { trends as T } from '../messages.trends';
 
@@ -56,19 +56,22 @@ export function trendLines(r: Record<string, unknown>) {
   }
   if (r.uncertainRecords !== 0 || r.partial || !r.totals || typeof r.totals !== 'object')
     return missing;
-  const { total, passed, failed, pending, routed, yieldRate, reviewRate } = r.totals as Record<
-    string,
-    unknown
-  >;
+  const { total, passed, failed, pending, routed, yieldRate, reviewRate, ...rest } =
+    r.totals as Record<string, unknown>;
+  // 이전 서버의 조회에는 없다.
+  const candidates = rest.candidates ?? 0;
+  const yieldHigh = 'yieldHigh' in rest ? rest.yieldHigh : yieldRate;
+  if (!count(passed) || !count(failed) || !count(candidates)) return missing;
+  const range = yieldRange(passed, failed, candidates);
   if (
     !count(total) ||
-    !count(passed) ||
-    !count(failed) ||
     !count(pending) ||
     !count(routed) ||
+    candidates > pending ||
     total !== passed + failed + pending ||
     routed > total ||
-    yieldRate !== (passed + failed ? passed / (passed + failed) : null) ||
+    yieldRate !== range.yieldRate ||
+    yieldHigh !== range.yieldHigh ||
     reviewRate !== (total ? routed / total : null) ||
     !count(r.deletedPending) ||
     r.deletedPending > pending
@@ -78,9 +81,9 @@ export function trendLines(r: Record<string, unknown>) {
   const lines = [
     dates,
     `운영 검사 ${num(total)}장 · 불합격 ${num(failed)}장 · 확인 대기 ${num(pending)}장`,
-    passed + failed
-      ? `확정분 수율 ${rateText(passed / (passed + failed))} · ${T.confirmed(passed, failed)}`
-      : T.yieldChart.unavailable,
+    yieldRate !== null
+      ? `확정분 수율 ${yieldText(range)} · ${T.confirmed(passed, failed)}`
+      : `확정분 수율은 ${T.yieldChart.unavailable}`,
     `재검률 ${rateText(routed / total)} · 처음 재검으로 보낸 사진 ${num(routed)}장`,
   ];
   const warningLines: number[] = [];
@@ -89,8 +92,8 @@ export function trendLines(r: Record<string, unknown>) {
     lines.push(text);
   };
   if (r.deletedPending) warn(T.deletedPending(r.deletedPending));
-  if (pending / total >= PENDING_CAUTION && passed + failed)
-    warn(T.yieldCaution(rateText(pending / total)));
+  if (pending / total >= PENDING_CAUTION && yieldRate !== null)
+    warn(T.yieldCaution(rateText(pending / total), passed + failed, candidates));
   if (r.hold && typeof r.hold === 'object') {
     const { held, confirmedPass, confirmedFail, open, basisUnknown } = r.hold as Record<
       string,

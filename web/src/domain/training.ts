@@ -642,6 +642,10 @@ export function sortingCounts(m: MetricSummary | null | undefined) {
   return { total, wrong };
 }
 
+/** 판정 기준을 적용하기 전의 오분류. 놓친 불량과 같은 수이면 한 번만 말하도록 null이다. */
+export const separateErrors = (errors: number | null | undefined, missed?: number | null) =>
+  errors == null || errors === missed ? null : errors;
+
 /** 서버가 기록한 평가 요약을 한 줄로. 없는 값은 말하지 않는다. 기록이 없으면 null. */
 export function metricLine(split: 'val' | 'test', m: MetricSummary | null): string | null {
   if (!m || m.total === null) return null;
@@ -662,9 +666,63 @@ export function metricLine(split: 'val' | 'test', m: MetricSummary | null): stri
     parts.push(M.metricCorrect(m.correct));
   if (m.failed) parts.push(M.metricFailed(m.failed));
   if (m.notRecomputed != null) parts.push(M.metricNotRecomputed(m.notRecomputed));
-  const errors =
-    m.misclassifiedDefects == null ? '' : `${classReview.count(m.misclassifiedDefects)} · `;
+  const before = separateErrors(m.misclassifiedDefects, m.missed);
+  const errors = before === null ? '' : `${classReview.count(before)} · `;
   return errors + (parts.length > 0 ? `${head}: ${parts.join(' · ')}` : head);
+}
+
+/**
+ * 모델 목록 한 줄의 숫자. 서버가 준 한 묶음의 평가만 쓰고 섞거나 더하지 않는다. 시험과 검증이 다 있으면 놓친 불량이
+ * 많은 쪽을 보인다. 서버의 판단이 검증에서 더 놓쳤다고 하면(목록에 검증 숫자가 없어도) 그 검증의 수를 보인다: 상태는
+ * `불량 놓침`인데 칸은 0장이면 안 된다. 분모는 서버의 판단(modelUse)이 같은 평가를 말할 때의 불량·양품 장수다. 모르면 비운다.
+ */
+export function listedFigures(item: ModelListItem) {
+  if (item.filesUnreadable || item.inspectionRefusal?.reason === 'evaluation_unreadable')
+    return null;
+  const { val, test } = item.metrics;
+  const again = item.currentEvaluation;
+  const split = again || (test?.missed ?? -1) >= (val?.missed ?? -1) ? 'test' : 'val';
+  const m = again?.metrics ?? (split === 'test' ? (test ?? val) : val);
+  if (!m || m.total == null) return null;
+  const use = item.modelUse;
+  if (
+    use?.split === 'val' &&
+    split === 'test' &&
+    use.total != null &&
+    use.missed != null &&
+    use.missed > (m.missed ?? 0)
+  )
+    return {
+      split: 'val' as const,
+      total: use.total,
+      missed: use.missed,
+      missedOf: use.defects,
+      falseRejects: use.cells?.goodRejected ?? null,
+      falseOf: use.good,
+      review: use.review,
+      wrong: null,
+      missedLocations: null,
+      earlierMissed: null,
+    };
+  const same =
+    !!use &&
+    use.missed === (m.missed ?? null) &&
+    use.good != null &&
+    use.defects != null &&
+    use.good + use.defects === m.total;
+  return {
+    split: again ? ('again' as const) : m === test ? ('test' as const) : ('val' as const),
+    total: m.total,
+    missed: m.missed ?? null,
+    missedOf: same ? use.defects : null,
+    falseRejects: m.falseRejects ?? (same ? use.cells?.goodRejected : null) ?? null,
+    falseOf: same ? use.good : null,
+    // 자동 합격 보류로 사람에게 보낸 사진은 빼고 센다. 다시 평가한 기록의 review에는 그 사진이 들어 있다.
+    review: (same ? use.review : null) ?? m.review ?? null,
+    wrong: m.wrong ?? sortingCounts({ ...m, total: m.total })?.wrong ?? null,
+    missedLocations: m.missedLocations ?? null,
+    earlierMissed: m.earlierMissed ?? null,
+  };
 }
 
 /** 카탈로그의 기본값을 칸에 보일 문장으로. 서버가 정하는 값(null)이나 없는 값은 null이다. */

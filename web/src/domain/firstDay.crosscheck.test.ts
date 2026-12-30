@@ -52,7 +52,7 @@ it('자동 합격 보류로 실제 재검 수가 달라지면 그 안내를 접�
   p.automaticPassHeld = true;
   const opened = countOutcomes(p, 0.6, false);
   const held = countOutcomes(p, 0.6, true);
-  p.sweep = [{ threshold: 0.6, opened, held, test: opened }];
+  p.sweep = [{ threshold: 0.6, opened, held, test: opened, passCandidateDefects: opened.missed }];
   expect(canFoldPreview(p, decided)).toBe(false);
 });
 
@@ -61,7 +61,7 @@ it('시험 불량이 0장이면 미측정 안내를 접지 않는다', () => {
   const opened = countOutcomes(p, 0.6, false);
   const held = countOutcomes(p, 0.6, true);
   const test = { ...opened, defects: 0, good: 2 };
-  p.sweep = [{ threshold: 0.6, opened, held, test }];
+  p.sweep = [{ threshold: 0.6, opened, held, test, passCandidateDefects: opened.missed }];
   expect(canFoldPreview(p, decided)).toBe(false);
 });
 
@@ -95,8 +95,7 @@ it('이름이 OK여도 자동 지정 권한이 없는 팀원에게 담당자 확
 });
 
 it('미리 보기와 다른 제목의 수치가 저장된 기준임을 밝힌다', () => {
-  const p = preview();
-  const counts = countOutcomes(p, p.currentThreshold, false);
-  const title = evalCharts.foldTitle('60%', counts.missed, counts.defects);
+  const title = evalCharts.foldTitle('60%', true);
   expect(title).toMatch(/저장|적용 중/);
+  expect(title).toContain('확인할 점');
 });

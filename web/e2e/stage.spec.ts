@@ -150,7 +150,7 @@ async function openReview(page: Page, size = { width: 1366, height: 768 }) {
   ).toBeVisible({
     timeout: 20_000,
   });
-  await expect(page.locator('.run-table tbody th')).toHaveText(FULL_LIST);
+  await expect(page.locator('.run-table tbody tr > :first-child')).toHaveText(FULL_LIST);
   await page.getByRole('button', { name: '확인 시작' }).first().click();
   const reject = page.getByRole('button', { name: '불합격으로 확정' });
   const heading = page.getByLabel('한 장씩 확인').getByRole('heading');

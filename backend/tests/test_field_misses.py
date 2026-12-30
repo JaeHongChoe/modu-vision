@@ -8,6 +8,7 @@ from backend.tests.test_field_evidence import confirm, inspect, opened, seed_cat
 from backend.tests.whole_records import drawn
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_number_joins_catches_and_goods_but_never_misses(tmp_path):
     with ledger.connection(tmp_path) as db:
         cfg = opened(db)
@@ -22,6 +23,7 @@ def test_a_number_joins_catches_and_goods_but_never_misses(tmp_path):
         assert caught <= total["caught"] <= caught + 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_number_hands_on_no_draw_and_the_same_photo_only_a_review(tmp_path):
     with ledger.connection(tmp_path) as db:
         cfg = opened(db)
@@ -36,6 +38,7 @@ def test_a_number_hands_on_no_draw_and_the_same_photo_only_a_review(tmp_path):
         assert stream("e", 100, digest="a") == "audit"                   # not drawn before excuses it from nothing
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_any_photo_of_a_part_that_was_not_drawn_takes_back_its_catch(tmp_path):
     with ledger.connection(tmp_path) as db:
         cfg = opened(db)
@@ -53,6 +56,7 @@ def test_any_photo_of_a_part_that_was_not_drawn_takes_back_its_catch(tmp_path):
         assert after["missed"] == 1 and after["caught"] == before - 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_damaged_assignment_of_the_same_photo_hands_on_nothing_and_stops_nothing(tmp_path):
     """The next inspection of that photo has a draw and a unit of its own, as after any damaged one (``_linkable``)."""
     with ledger.connection(tmp_path) as db:
@@ -210,6 +214,7 @@ def test_a_pass_once_given_stays_known_whatever_took_it_back():
     assert item["initialVerdict"] == "합격"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_defect_never_leaves_a_gate_open_that_the_same_photo_as_a_pass_would_close(tmp_path):
     """Over random mixes of sampled, held and automatic passes under three cutoffs: every defect a person finds keeps
     or closes each gate, and taking the finding back is the only thing that can open one."""
@@ -253,6 +258,7 @@ def test_a_second_check_counts_only_with_the_name_of_somebody_else(who, settles)
         assert field.missed_defect(dict(row, secondOpinions=[other]))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("restart", [False, True])
 def test_the_agreement_on_a_photo_is_named_in_its_record_for_every_reader(tmp_path, restart):
     """The evidence, the trends and an export read the record; the agreement itself lives in the catalog."""
@@ -321,6 +327,7 @@ def test_the_excerpt_and_the_whole_record_give_one_answer(tmp_path):
     assert seen == {True, False, None}
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_defect_nobody_can_place_is_neither_a_miss_nor_a_catch(tmp_path):
     with ledger.connection(tmp_path) as db:
         cfg = opened(db)

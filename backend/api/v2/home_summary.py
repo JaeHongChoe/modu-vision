@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
-from . import access, evaluation_jobs, inspection, listed_files, model_binding, model_description, photo_pages, review_counts, routes, store
+from . import access, evaluation_jobs, inspection, listed_files, model_binding, model_description, photo_pages, release_answers, review_counts, routes, store
 from .errors import ApiV2Error, NotKnownYet
 from . import line_keys, operations_status, unstarted
 
@@ -208,25 +208,9 @@ def model_action(project, state, model_id, designated, latest, last_inspected=No
     return "start_inspection"
 
 
-@listed_files.listing()
-@inspection.listed_jobs()
-def summarize(project, actor=None):
-    from . import field_evidence
-    from .model_kind import project_model_kind
-
-    with photo_pages.connection(project) as db:
-        db.execute("BEGIN")
-        state, counts = photo_pages.metadata(db)
-        if not access.role(state, actor):
-            return None
-        cover = db.execute("""SELECT id FROM photos WHERE json_extract(body,'$.inputIssue') IS NULL
-                              ORDER BY added,id LIMIT 1""").fetchone()
-        state["jobs"] = dict((jid, json.loads(body)) for jid, body in db.execute("select id, body from jobs"))
-    archives = state.get("archivedInspections", {})
-    required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")})
-    from . import held_now
-
-    runs, names, passes = [], {}, held_now.read(project, state)
+def _runs(project, actor, state, archives, required, moment):
+    """The inspections that the first page counts, under what holds a pass at this moment (``held_now.Moment``)."""
+    runs, names, passes = [], {}, moment.held
     for root in inspection.home(project).glob("[!.]*"):
         if ((root.name in archives and root.name not in required)
                 or root.is_symlink() or not store.run_file(root)):
@@ -251,6 +235,28 @@ def summarize(project, actor=None):
                     raise
                 if not unstarted.inspection_unreadable(project, root.name, exc):
                     raise _UnknownInspection from exc
+    return runs
+
+
+@listed_files.listing()
+@inspection.listed_jobs()
+def summarize(project, actor=None):
+    from . import field_evidence
+    from .model_kind import project_model_kind
+
+    with photo_pages.connection(project) as db:
+        db.execute("BEGIN")
+        state, counts = photo_pages.metadata(db)
+        if not access.role(state, actor):
+            return None
+        cover = db.execute("""SELECT id FROM photos WHERE json_extract(body,'$.inputIssue') IS NULL
+                              ORDER BY added,id LIMIT 1""").fetchone()
+        state["jobs"] = dict((jid, json.loads(body)) for jid, body in db.execute("select id, body from jobs"))
+    archives = state.get("archivedInspections", {})
+    required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")})
+    from . import held_now
+
+    runs = held_now.at_one_moment(project, state, lambda moment: _runs(project, actor, state, archives, required, moment))
     runs.sort(key=lambda run: (run["createdAt"] or "", run["id"]), reverse=True)
     latest = next(iter(runs), None)
     review_run, trials = review_queue(runs)
@@ -300,7 +306,9 @@ def summarize(project, actor=None):
             with decision_records.connection(store.v2_dir(project)) as db:
                 last = db.execute("select body from mes.field_notices where key=? order by id desc limit 1",
                                   (config["key"],)).fetchone()
-                notice = json.loads(last[0]) if last else None
+                notice = field_evidence.notice_now(json.loads(last[0])) if last else None
+                if notice and notice.get("history"):   # an opening of an earlier version, beside the hold of this one
+                    notice = None
                 if facts.get("fieldReason") in field_evidence.MODEL_STOPS:
                     notice = field_evidence.stop_notice(db, designated, config["target"], facts["fieldReason"])
                 if notice and notice.get("type") == "field_pass_miss":
@@ -339,7 +347,7 @@ def summarize(project, actor=None):
     fresh = model_binding.current_evaluation(project, model_id, state["jobs"][model_id], state) if model_id else None
     return dict(**({"currentEvaluation": fresh} if fresh else {}), ledgerLoss=loss, copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
                 trialReviewCount=trials, automaticPassHeld=held, automaticPassUnknown=unknown, automaticRejectHeld=reject_held,
-                trainingHold=training_hold, passCriterion=criterion or None, passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
+                trainingHold=training_hold, passCriterion=release_answers.public(criterion or None), passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,
                 task=project["task"], coverUrl=routes._thumbnail_url(project, cover[0]) if cover else None,
                 reviewCount=awaiting - blocked, needsReviewCount=blocked, awaitingReviewCount=awaiting)

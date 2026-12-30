@@ -1,5 +1,6 @@
 import type {
   AdminSummary,
+  HeldWork,
   BackupControls,
   BackupOverview,
   BackupRecord,
@@ -23,6 +24,7 @@ import type {
  */
 export type {
   AdminSummary,
+  HeldWork,
   BackupControls,
   BackupOverview,
   BackupRecord,
@@ -44,6 +46,8 @@ export interface UploadProgress {
 }
 
 /** 이미 있는 출력 사본에 새 보관 기한을 적용할지에 대한 선택 */
+/** 사본 삭제를 승인한 사람이 화면에서 본 폴더와 점검 */
+export type SeenRemoval = { folderId: string; name: string; count: number; until: number };
 export type SeenSetting = { value: number | null; source: 'environment' | 'saved' };
 
 export type EarlierCopies =
@@ -68,6 +72,8 @@ export interface SetupApi {
   /** 관리자 전용. 설치 폴더에 직접 복사한 파일을 전체 해시로 확인하고 승인 기록을 남긴다. */
   approveInstalledPretrained(recipe: string, licenceNote: string): Promise<PretrainedFiles>;
   getAdminSummary(alertOffset?: number): Promise<AdminSummary>;
+  /** 관리자 전용. 그 사람이 지금 맡고 있는 확인의 수와 모두 풀리는 시각. */
+  getHeldWork(person: string): Promise<HeldWork>;
   getBackups(): Promise<BackupOverview>;
   /** 관리자 전용. 업그레이드 전후 판정 대조 보고서, 대조에 쓸 기준 자료, 되돌리기용 사본. */
   getUpgradeComparisons(): Promise<UpgradeComparisons>;
@@ -107,6 +113,6 @@ export interface SetupApi {
   runUpgradeCheck(): Promise<UpgradeReadiness>;
   /** 관리자 전용. 출력 폴더마다 마지막 점검에서 지운 사본과 남긴 사본 */
   getCopyReports(): Promise<CopyReports>;
-  /** 한 번에 지울 사본이 많아 멈춘 정리를 계속한다. `count`: 화면에서 확인한 장수 */
-  confirmCopyRemoval(password: string, name: string, count: number): Promise<CopyReports>;
+  /** 한 번에 지울 사본이 많아 멈춘 정리를 계속한다. `seen`: 화면에서 확인한 폴더와 점검 */
+  confirmCopyRemoval(password: string, seen: SeenRemoval): Promise<CopyReports>;
 }

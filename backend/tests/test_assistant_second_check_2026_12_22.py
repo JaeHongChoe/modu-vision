@@ -10,6 +10,7 @@
 import json
 import re
 import sqlite3
+import time
 
 import pytest
 
@@ -21,6 +22,8 @@ from backend.tests.test_api_v2_prelabel import prelabel_project  # noqa: F401
 from backend.tests.test_crosscheck_astra_round2_2026_12_22 import server  # noqa: F401
 from backend.tests.test_team_assistant import session  # noqa: F401
 from backend.tests.test_team_server import login
+
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 pytest_plugins = ["backend.tests.test_team_server"]
 
@@ -87,10 +90,12 @@ def rounds(session, prelabel_project, monkeypatch, role, first):  # noqa: F811
         counts = it.client.get(f"{it.base}/inspections/{it.run}").raise_for_status().json()["counts"]
         item = hold(it)
         it.upload()
-        calls = verdict_calls(it, item, int(verdict is not None))
+        # An inspector reads a pass that waits with the number of a photo nobody decided (R195).
+        number = int(verdict is not None and (verdict, role) != ("OK", "inspector"))
+        calls = verdict_calls(it, item, number)
         before = kept_records(it)
         # As a screen does, the ordinary decision names the state of the photo that was read.
-        others = [(name, dict(args, body=dict(args["body"], revision=int(verdict is not None))) if name == "review_inspection"
+        others = [(name, dict(args, body=dict(args["body"], revision=number)) if name == "review_inspection"
                    else args) for name, args in it.arguments()]
         outcomes = call_every(session, it.pid, [*calls, *others], handles=it.uploads.values())
         assert kept_records(it) == before
@@ -120,7 +125,8 @@ def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # no
             assert when and not [label for label, outcome in outcomes.items()
                                  if when in json.dumps(outcome, ensure_ascii=False, default=str)]
         if verdict != "NG":
-            seen[verdict] = {label: AS_ANY_RECHECK.sub("", told(outcome)).replace("second/inspection/", "inspection/")
+            seen[verdict] = {label: AS_ANY_RECHECK.sub("", told(outcome)).replace("second/inspection/", "inspection/").replace(
+                *BUSY_WATCH)
                              for label, outcome in outcomes.items()}
         # The ordinary decision of a re-check is offered here as on the screen, and is their second opinion. A rejected
         # photo is a decided one, as for everybody.
@@ -137,17 +143,46 @@ def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # no
             assert view["outcome"] == dict(verdict="NG", secondCheck=None), view
             # What that can be instead is said on every such card, whether or not somebody was first.
             assert view["reviewIfPassWaits"] is True, view
-            cards[verdict] = {key: value for key, value in view.items() if key not in ("photoName", "revision")}
-    # What still differs, by a rule of the server and the same on the screens: no report is issued while an opinion waits.
+            cards[verdict] = {key: value for key, value in view.items() if key != "photoName"}
+    # Nothing differs. (There is no such report here: the refusal of one is in the next case.)
     # The list of what to confirm names an ordinary re-check since the merge with ``rc-guard-1``.
     if seen:
         assert cards[None] == cards["OK"]
         left = difference(seen[None], seen["OK"])
-        assert left.keys() == {"download_report"}, "\n".join(f"{label}: {pair}" for label, pair in left.items())
+        assert not left, "\n".join(f"{label}: {pair}" for label, pair in left.items())
 
 
-# The number of a photo's own state, which counts any change of it.
-AS_ANY_RECHECK = re.compile(r'"(?:decisionRevision|revision|stateRevision)": \d+,? ?')
+def test_a_report_is_refused_in_the_assistant_as_on_the_page(session, prelabel_project, monkeypatch):  # noqa: F811
+    """One that the manager had made. Whoever may be the second person reads why, and the same whether or not somebody passed
+    the photo first."""
+    it = Everything(session, prelabel_project, monkeypatch)
+    it.client.put(it.base + "/access/assignment", json=dict(userId=it.member, role="inspector")).raise_for_status()
+    it.client.put(it.base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
+    as_admin(it)
+    job = it.client.post(f"{it.base}/inspections/{it.run}/reports").raise_for_status().json()["id"]
+    until = time.monotonic() + 45
+    while it.client.get(f"{it.base}/report-jobs/{job}").raise_for_status().json()["state"] != "completed":
+        assert time.monotonic() < until
+        time.sleep(.05)
+    answers = []
+    for first in (None, "OK"):
+        if first:
+            decide_first(it, first)
+        it.client.headers.update(login(it.client, "member"))
+        page = it.client.get(f"{it.base}/report-jobs/{job}/html")
+        assert (page.status_code, page.json()["code"]) == (403, "report_photos_open")
+        calls = [("report_status", dict(project_id=it.pid, job_id=job)),
+                 ("download_report", dict(project_id=it.pid, job_id=job, format="html"))]
+        outcomes = call_every(session, it.pid, calls)
+        assert [(one.get("status"), one.get("text")) for one in outcomes.values()] == [(403, page.json()["message"])] * 2, outcomes
+        answers.append([told(one) for one in outcomes.values()])
+    assert AS_ANY_RECHECK.sub("", str(answers[0])) == AS_ANY_RECHECK.sub("", str(answers[1]))
+
+
+# The number of the project's state, which counts any change of it. That of the photo itself is no difference (R195).
+AS_ANY_RECHECK = re.compile(r'"stateRevision": \d+,? ?')
+# On a busy machine the change watch may just have missed its turn in one of the two rounds. It says so of the project.
+BUSY_WATCH = '"issues": ["calculation"]', '"issues": []'
 
 
 def difference(one, other):

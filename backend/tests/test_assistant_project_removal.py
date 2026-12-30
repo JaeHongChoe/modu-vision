@@ -69,6 +69,7 @@ def test_project_removal_shows_archived_runs_and_delivery_counts_before_approval
                    (8, "backup_failed", "{}", "2026-01-01T00:00:00Z", 10))
     rid, _, event = pending(session, "delete_project", {"project_id": pid})
     assert event["target"] == dict(project_id=pid, projectName="판정 점검",
+                                   projectCreatedAt=client.get(f"/api/v2/projects/{pid}").json()["createdAt"],
                                    removal=dict(photos=0, excluded=0, models=0, snapshots=0, trainingOriginals=0,
                                                 inspections=1, decisions=1, pending=1, failed=1,
                                                 secondChecks=0, undecided=1))

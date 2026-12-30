@@ -57,6 +57,10 @@ import {
 
 const MANUAL = resolve(import.meta.dirname, '../../../../docs/manual');
 const read = (slug: string) => readFileSync(join(MANUAL, `${slug || 'README'}.md`), 'utf8');
+/** 화면의 이름을 **굵게** 적는 쪽을 `이름`으로 적는 쪽과 같은 말로 견준다 */
+const named = (slug: string) => read(slug).replace(/\*\*([^*\n]+)\*\*/g, '`$1`');
+/** 검사 작업자의 쪽: 한 쪽짜리 안내와 자세한 설명 */
+const inspectorPages = () => named('inspector') + '\n' + named('inspector-details');
 const ids = (slug: string) => new Set(headingIds(parseMarkdown(read(slug))));
 
 function inlines(blocks: Block[], out: Inline[] = []): Inline[] {
@@ -96,7 +100,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(start).not.toContain('자동으로 선택');
     expect(start).toContain('`' + board.normalNone + '`');
     expect(start).toContain('`' + board.normalSave + '`');
-    expect(start).toContain('자동 합격 조건은 따로 충족해야 합니다');
+    expect(start).toContain('양품 이름표를 지정해도 합격 후보는 사람이 확인합니다.');
   });
 
   it('첫 관리자 설치부터 CPU 시험 실행과 관리자 복구까지 같은 명령으로 안내한다', () => {
@@ -200,12 +204,13 @@ describe('화면 안의 사용 설명서', () => {
     expect(section).toContain('시험 메일은 새 전송 번호로 저장된 주소 모두에 보냅니다.');
     expect(section).toContain('같은 메일이 두 번 도착할 수 있습니다.');
     expect(section).toContain('`프로젝트 설정`');
-    expect(section).toContain('`라인 연동`을 펼칩니다.');
+    expect(section).toContain('`통보 설정`을 펼칩니다.');
     expect(section).toContain('`통보(메일)`에서 `받을 주소`');
     expect(guide).toContain(`**${trends.fixScale}**`);
     expect(guide).toContain('판정 번호별로 마지막 판정만 셉니다.');
     expect(guide).toContain('한 판정을 두 번 수정해도 1장입니다.');
-    expect(guide).toContain(`\`${trends.allPending}\``);
+    expect(guide).toContain('범위가 5%p보다 넓으면 ‘—’로 두고 `확인 대기 N장`');
+    expect(guide).toContain(`\`${trends.method}\``);
     expect(guide).toContain('일부를 확정했고 확인 대기가 검사의 20% 이상이면');
     expect(guide).toContain('같은 사진을 두 번 검사해 판정 번호가 두 개 생기면 2장입니다.');
     expect(guide).toContain(`| 18장 | ${rateText(6 / 17)} | ${rateText(11 / 18)} | 11장 | 1장 |`);
@@ -344,18 +349,16 @@ describe('화면 안의 사용 설명서', () => {
       '한 번의 검사 안에서',
       '다른 검사에 나누어',
       '한 요청에 번호는 하나',
-      '사진마다 다른 요청 키',
-      '최근 24시간 안의 비슷한 라인 사진',
       '같은 사진 해시',
-      '순환 번호',
       '`bundleId`',
-      '`partId`',
     ])
       expect(section).toContain(word);
     expect(guide).not.toContain('업로드·폴더 검사는 같은 `bundleId`를 보내야');
     for (const slug of ['administrator', 'pilot', 'glossary'])
       expect(read(slug)).toContain('(auto-pass.md#현장-확인을-묶는-기준)');
-    const example = read('administrator').split('## 4. 라인 키와 장비 연결')[1]!.split('## 5.')[0]!;
+    const example = read('references')
+      .split('## 라인 PC에서 한 장 요청하기')[1]!
+      .split('\n## ')[0]!;
     for (const term of [
       '`PART_ID`',
       '`REQUEST_ID`',
@@ -364,9 +367,11 @@ describe('화면 안의 사용 설명서', () => {
       '응답에서 부품 번호를 확인할 수 없으면 `재검`',
       '현장 확인 묶음이 없는 응답',
       '`상세 보기`에서 사진 해시를 대조하십시오.',
-      '같은 사진·부품 번호·모델·시간 제한·요청 키',
     ])
       expect(example).toContain(term);
+    expect(read('administrator').split('### 라인 판정 재전송')[1]!.split('## 5.')[0]!).toContain(
+      '같은 사진·부품 번호·모델·시간 제한·요청 키',
+    );
   });
   it('라인 판정에서 모델을 바꾼 뒤의 요청 키 충돌과 첫 요청 거절을 구분한다', () => {
     const admin = read('administrator');
@@ -398,23 +403,43 @@ describe('화면 안의 사용 설명서', () => {
       expect(source).not.toContain('키는 계속 보류');
     }
     const setup = admin.split('## 4. 라인 키와 장비 연결')[1]!.split('## 5.')[0]!;
-    for (const name of ['LINE_KEY', 'REQUEST_ID', 'PART_ID']) {
-      expect(setup).toContain('- `' + name + '`');
-    }
+    const request = reference.split('## 라인 PC에서 한 장 요청하기')[1]!.split('\n## ')[0]!;
+    for (const name of ['LINE_KEY', 'REQUEST_ID', 'PART_ID'])
+      expect(request).toContain('`' + name + '`');
     expect(setup).toContain('영문 대소문자, 숫자와 `._:-`');
     expect(setup).toContain('라인 키 하나당 분당 120회');
-    expect(setup).toContain('앞뒤 공백 없이 1~128자');
+    expect(request).toContain('앞뒤 공백 없이 1~128자');
     expect(setup).not.toContain(
       '송신기는 운영 모델을 다시 확인하고 같은 요청 키와 사진으로 다시 보내십시오.',
     );
   });
-  it('라인 키 이름은 발급과 수정에서 같은 한도를 안내한다', () => {
+  it('라인 키 절은 이전 버전의 키를 확인하고 회수하는 일만 안내하고, 없는 단추를 누르라고 하지 않는다', () => {
     const guide = read('administrator')
-      .split('`라인 키 이름`')[1]!
-      .split('`수정할 라인 키 이름`')[0]!;
-    expect(guide).toContain('발급과 수정 모두 앞뒤 공백을 빼고 1~100자를 한 줄로 입력');
-    expect(guide).toContain('`이름 없음`');
-    expect(guide).toContain('키 번호');
+      .split('## 4. 라인 키와 장비 연결')[1]!
+      .split('### 라인 판정 재전송')[0]!;
+    const K = line.keys;
+    for (const shown of [K.name, K.idLabel, K.colCreated, K.colLastUsed, K.colState, K.unnamed])
+      expect(guide).toContain('`' + shown + '`');
+    for (const press of [K.revoke, K.revokeKeep, K.stateRevoked])
+      expect(guide).toContain('`' + press + '`');
+    for (const page of pages.map(({ slug }) => read(slug)))
+      for (const absent of [
+        K.create,
+        K.settings,
+        K.saveSettings,
+        K.rename,
+        K.reload,
+        K.issuedChecked,
+        K.examplesTitle,
+        K.expand,
+        K.retryGuide,
+      ])
+        expect(page).not.toContain('`' + absent + '`');
+    expect(read('references')).not.toContain('키를 발급합니다');
+    // 관리자가 고칠 수 없는 설정과 검사자가 볼 수 없는 목록도 누르라고 하지 않는다
+    expect(read('administrator')).not.toContain('`라인 입력 재개`');
+    expect(read('administrator')).not.toContain('`부품 직접 확인만으로 합격 허용`');
+    expect(inspectorPages()).not.toContain('라인 재검');
   });
 
   it('라인 PC 안내와 관리자 설명서가 같은 설치 절과 점검 절을 연다', () => {
@@ -430,7 +455,6 @@ describe('화면 안의 사용 설명서', () => {
     expect(install).toContain('(../manual/line-connection.md#2-설치)');
     expect(install).toContain('(../manual/line-connection.md#5-점검-명령)');
     expect(install).not.toContain('pip install');
-    expect(read('administrator')).toContain('(line-connection.md#2-설치)');
   });
 
   it('목차의 쪽은 모두 있고 제목이 설명서의 첫 제목과 같다', () => {
@@ -486,7 +510,7 @@ describe('화면 안의 사용 설명서', () => {
     }
     expect(helpFor('/p/abc/operate/inspect/run1')).toEqual({
       slug: 'inspector',
-      anchor: '2-한-장씩-확인',
+      anchor: '한-장씩-확인',
     });
     expect(helpFor('/p/abc/data')).toEqual({ slug: 'quality', anchor: '3-사진과-이름표-등록' });
     // 맡은 두 사람 확인은 사진 화면과 같은 주소에서 열린다: 맡은 일에 맞는 절을 연다
@@ -498,7 +522,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(ids('labelling-guide').has('4-두-사람의-일치')).toBe(true);
     expect(helpFor('/p/abc/data', second('inspection'))).toEqual({
       slug: 'inspector',
-      anchor: '2-한-장씩-확인',
+      anchor: '한-장씩-확인',
     });
     expect(
       helpFor('/p/abc/operate/inspect/run1', second('inspection'), {
@@ -608,7 +632,7 @@ describe('화면 안의 사용 설명서', () => {
     for (const page of [folders, read('quality')])
       expect(page).toContain(assistant.endings.ambiguousFolder.title);
     expect(guide).toContain('선택한 이름이 바뀌면 검사를 시작하지 말고');
-    expect(read('inspector')).toContain('같은 이름이 여럿이면 복사하지 말고');
+    expect(inspectorPages()).toContain('같은 이름이 여럿이면 복사하지 말고');
     expect(admin.folders.addLead).toContain('읽기·쓰기');
     expect(folders).toContain('읽기·쓰기');
     for (const text of [folders, serverFolders.exampleNote]) {
@@ -701,7 +725,7 @@ describe('화면 안의 사용 설명서', () => {
     where('operate/inspect/watch', '권한-요청', { manage: false });
     where('operate/inspect', '검사-기록-열기', { operate: false });
     where('operate/inspect/run1', '검사-기록-열기', { operate: false, inspect: false });
-    where('operate/inspect/run1', '2-한-장씩-확인', { operate: false, inspect: true });
+    where('operate/inspect/run1', '한-장씩-확인', { operate: false, inspect: true });
     where('operate/model', '지정-이력-보기', { operate: false });
     where('operate/model/field', '권한-요청', { operate: false });
     where('operate/model/package', '권한-요청', { export: false });
@@ -826,7 +850,7 @@ describe('화면 안의 사용 설명서', () => {
       drafts.reviewOpen,
       prelabelPanel.other,
       '이 사진의 박스 0개',
-      '이 사진의 초안 1개',
+      '초안 1개 검토 ↓',
       '점선 초안 3개',
       '점선 박스 밖',
       '칠한 영역이 없습니다.',
@@ -894,8 +918,10 @@ describe('화면 안의 사용 설명서', () => {
     const guide = read('quality')
       .split('## 5. 결과를 읽고 개선')[1]!
       .split('### 검출 오판정 사진')[0]!;
-    expect(guide).toContain(result2.decision.miss);
-    expect(guide).toContain(result2.decision.missedValue(0, 5, '장'));
+    expect(guide).toContain(result2.decision.use);
+    expect(guide).toContain(result2.decision.table.caption);
+    for (const word of ['passed', 'review', 'rejected', 'called', 'missedTag'] as const)
+      expect(guide).toContain('`' + result2.decision.table[word] + '`');
     expect(guide).toContain(missCounts.locationsPhotos(0));
     expect(guide).toContain(weak.headline.low(10, 1, weak.unit.detection));
     expect(guide).toContain(weak.headline.zero(10, weak.unit.segmentation));
@@ -904,14 +930,15 @@ describe('화면 안의 사용 설명서', () => {
     expect(guide).not.toContain('검출·분할은 곳');
   });
 
-  it('사용 권고와 운영 준비가 다르면 지정 전에 멈추며 실제 모델 개선 단추를 안내한다', () => {
+  it('사용할 수 없는 모델은 지정 전에 멈추며 실제 모델 개선 단추를 안내한다', () => {
     const guide = read('quality')
       .split('## 5. 결과를 읽고 개선')[1]!
       .split('1. 놓친 불량을 먼저')[0]!;
-    expect(guide).toContain(result2.decision.verdict.held);
+    expect(guide).toContain(operation.currentReplace);
+    expect(guide).toContain(result2.decision.replacing);
     expect(guide).toContain(result2.decision.verdict.improve);
     expect(guide).toContain(result2.decision.improveAdd);
-    expect(guide).toMatch(/운영 준비.{1,64}승인된 사전 학습 파일.{1,70}지정하지 마십시오/);
+    expect(guide).toMatch(/승인된 사전 학습 파일.{1,70}지정하지 마십시오/);
     expect(guide).not.toContain('맨 아래 사용 막대의 첫 단추');
   });
 
@@ -1053,8 +1080,7 @@ describe('화면 안의 사용 설명서', () => {
     ])
       expect(preview).toContain('`' + label + '`');
     expect(preview).not.toContain('지금 운영 중인 값으로 돌아갑니다');
-    expect(preview).toContain('자동 합격을 허용한다고 가정');
-    expect(preview).toContain('보류 안내의 재검 장수');
+    expect(preview).toContain('`재검`에는 합격 후보가 들어 있습니다.');
     expect(preview).toContain('판정 기준을 바꾸는 것만으로는');
     expect(preview).not.toContain('결과 맨 위의 혼동 행렬도');
     expect(preview).toContain('`첫날 기준 맞춤`');
@@ -1069,15 +1095,6 @@ describe('화면 안의 사용 설명서', () => {
     expect(evidence).toContain('하루');
     expect(evidence).toContain('1,000장');
     expect(evidence).not.toContain('단추만 먼저');
-  });
-
-  it('진행 줄의 현장 확인 수만으로 저장 평가를 충족할 수 없음을 안내한다', () => {
-    const guide = read('auto-pass')
-      .split('### 결과 확인 화면의 자동 합격 카드')[1]!
-      .split('### ')[0]!;
-    expect(guide).toContain('저장 평가에서 불량 3장 중 1장을 놓쳤다면');
-    expect(guide).toContain('97개를 모두 막아도 저장 평가 미충족으로 계속 보류');
-    expect(read('auto-pass')).not.toContain('다른 보류 사유가 없으면 남은 불량 부품 수');
   });
 
   it('분류 기준값을 저장할 때 감사 기록에 남는 내용과 따로 보관할 사유를 안내한다', () => {
@@ -1138,8 +1155,8 @@ describe('화면 안의 사용 설명서', () => {
       result2.designate.details,
       routing.title,
       operation.dialog.passAfter.replace(/:$/, ''),
-      operation.dialog.splitMissed('val', 0),
-      operation.dialog.splitMissed('test', 0),
+      `${operation.dialog.split('val')} ${operation.dialog.count(0)}${operation.dialog.total(4)}`,
+      `${operation.dialog.split('test')} ${operation.dialog.count(0)}${operation.dialog.total(3)}`,
       routing.breakdownTitle(8, 'val'),
       routing.breakdownTitle(3, 'test'),
       '양품이 없어 현장 재검량을 예측할 수 없다고 표시합니다.',
@@ -1165,7 +1182,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(rules).toContain('판정별 장수는 나오지 않습니다');
   });
 
-  it('저장 평가에서 비교한 불량의 단위와 중복 및 기준 변경 범위를 함께 안내한다', () => {
+  it('저장 평가에서 비교한 불량의 단위와 중복, 이 버전에서 기준을 바꾸지 않는다는 것을 함께 안내한다', () => {
     const page = helpFor('/p/check/operate', undefined, {
       operate: false,
       hash: '#op-pass-criterion',
@@ -1175,42 +1192,20 @@ describe('화면 안의 사용 설명서', () => {
     const section = read('auto-pass').split('### 저장 평가 기준 변경')[1]!.split('### ')[0]!;
     const labels = overview.passCriterion;
     for (const text of [
-      labels.change,
-      labels.reason,
-      labels.check,
-      labels.relaxWord,
-      labels.reset,
-      labels.noModel,
-      labels.priorModel,
-      labels.currentModel,
-      '이전 모델에 입력한 값은 새 모델에 적용할 수 없습니다.',
-      labels.reasonFull,
+      labels.title,
       labels.enhancement,
       '[복원 결과](quality.md#복원-결과)',
       '사진 복원 프로젝트에는 `운영` 단계가 없습니다.',
       '이력에서 끝자리가 달라질 수 있습니다.',
-      '최소 장수 전체 보기',
-      '500자 이내',
-      labels.confirm,
-      labels.saved,
-      labels.savedHere,
-      '이 화면에서 저장한 값이 현재 기준과 다릅니다.',
-      labels.pausedConfirmation,
-      '저장을 마쳤지만 현재 기준을 확인할 수 없습니다.',
-      '변경은 기록된 상태입니다.',
-      '다시 저장하지 마십시오.',
-      labels.history,
-      labels.historyInTab,
-      labels.history + ' (새 탭)',
       overview.state.checkEvidence,
-      labels.count,
+      labels.check,
+      evidence.details,
+      '이번 버전은 자동 합격을 열지 않으므로 화면에서 이 기준을 바꾸지 않습니다.',
       labels.validation,
       labels.test,
       labels.unknownSplit,
       operation.history.title,
-      '현장 확인 조건을 모두 충족한 뒤에만 열립니다.',
-      '비교한 불량 사진이 새 최솟값 이상이어야 합니다.',
-      '최소 수는 프로젝트의 다음 운영 모델',
+      '기준을 충족해도 합격 후보는 사람이 확인합니다.',
       '0장으로 간주하지',
     ])
       expect(section).toContain(text);
@@ -1244,11 +1239,11 @@ describe('화면 안의 사용 설명서', () => {
   });
 
   it('재검 순서와 대기 수, 보고서의 저장 평가와 현장 불량 수를 섞지 않는다', () => {
-    const inspector = read('inspector');
+    const inspector = named('inspector-details');
     for (const term of [
       '재검 31장 · 불합격 5장 (모두 36장)',
       'No. 9',
-      '17 / 36',
+      '사진 번호는 남은 장수가 아닙니다.',
       '확인 대기 31장',
       '불량 확신도는 63%',
       '첫 사람이 확정한 판정',
@@ -1259,10 +1254,9 @@ describe('화면 안의 사용 설명서', () => {
       '독립 시험 사진은 96장',
       '불량 사진은 36장',
       '불량 부품은 41개',
-      '목표 97개',
-      '재검 35장',
-      '미처리 4장',
-      '확인 없이 합격한 140장',
+      '재검 176장',
+      '나머지 4장은 확인 대기',
+      '`확인 없이 자동 합격`은 0장',
       '전체 미검률을 계산하지',
     ])
       expect(report).toContain(term);
@@ -1270,42 +1264,28 @@ describe('화면 안의 사용 설명서', () => {
     expect(pass).not.toContain('images/calibration.png');
     expect(pass).toContain('양품 310장 중');
     expect(pass).toContain('28장 중 양품 1장이면 약 3.6%');
-    for (const term of ['7 / 127개', '120개가 남았', '약 671장', '97개는 놓친 불량이 없을 때'])
-      expect(pass).toContain(term);
   });
 
   it('현장 근거와 두 보고서에서 분모와 정정 전후 수량을 정확하게 안내한다', () => {
     const report = read('reports');
     expect(report).not.toContain('images/report-cover.png');
-    expect(report).toContain('images/report-evidence.svg');
-    const figure = readFileSync(join(MANUAL, 'images/report-evidence.svg'), 'utf8');
-    for (const term of ['36 / 30장', '41 / 97개', '120%', '42.3%', '56개', '자동 합격 보류'])
-      expect(figure).toContain(term);
     expect(report).not.toContain('모든 화면과 같은 수');
-    // 놓친 불량이 없을 때 순차 검증 상한과 추가 필요 수를 예시의 분모에서 다시 확인한다.
+    // 놓친 불량이 없을 때 순차 검증 상한을 예시의 분모에서 다시 확인한다.
     const factor = 20 ** (1 / 41);
     const upper = ((factor - 1) / (factor - 0.4)) * 100;
-    const goal = (missed: number) =>
-      Math.ceil(Math.log(20 / 0.4 ** missed) / Math.log(0.98 / 0.95)) + missed;
     for (const term of [
       '양품 60장 | 52장 | 6장 | 2장',
       '불량 36장 | 0장 | 3장 | 33장',
       `약 ${upper.toFixed(1)}%`,
-      `${goal(0) - 41}개`,
-      '자동 합격 141장',
       '자동 불합격 14장',
-      '합격 164장',
+      '합격 162장',
       '재검 4장',
-      '불합격 22장',
+      '불합격 24장',
+      '합격 162장은 모두 사람이 확정했습니다',
     ])
       expect(report).toContain(term);
     const guide = read('auto-pass');
-    expect(guide).toContain(`목표 ${goal(0)}개까지 ${goal(0) - 7}개`);
-    expect(guide).toContain(`7 / ${goal(1)}개`);
-    expect(guide).toContain(`목표까지 ${goal(1) - 7}개가 남았`);
-    expect(guide).toContain('7개 중 1개');
     expect(guide).toContain('92.2%');
-    expect(guide).toContain('13.7%');
   });
   it('화면별 단축키와 불량 표시의 경계에서 사람이 판단할 일을 구분한다', () => {
     const quality = read('quality');
@@ -1367,7 +1347,7 @@ describe('화면 안의 사용 설명서', () => {
     const guide = read('quality').split('**도우미로 프로젝트를 삭제할 때**')[1]!.split('**')[0]!;
     for (const term of [
       '서버 관리자나 프로젝트 담당자',
-      '`프로젝트 번호`',
+      '`프로젝트를 만든 시각`',
       '시험·보관',
       '전송 대기와 실패',
       '프로젝트를 삭제하면 결정 기록과 전송 목록도 사라집니다.',
@@ -1534,7 +1514,7 @@ describe('화면 안의 사용 설명서', () => {
   });
 
   it('실시간 검사의 중복 파일은 판정에서 제외하고 장비 확인과 재촬영을 안내한다', () => {
-    for (const doc of [read('administrator'), read('inspector')]) {
+    for (const doc of [read('administrator'), inspectorPages()]) {
       expect(doc).toContain('이 프로젝트에서 건너뛴 기록 보기');
       expect(doc).toContain('3장 연속');
       expect(doc).toContain('장비를 확인한 뒤 해당 부품을 다시 촬영해 검사하십시오.');
@@ -1560,10 +1540,6 @@ describe('화면 안의 사용 설명서', () => {
       expect(section).not.toContain('실시간 검사의 오늘 마지막 사진');
     }
     for (const phrase of [
-      '`마지막 사진`',
-      '`오늘 마지막 요청`',
-      '`받은 사진이 없습니다.`',
-      '`마지막 사진을 받은 시각을 확인할 수 없습니다.`',
       '`오늘 판정 기록 없음`',
       '첫 판정',
       '`대기 중인 파일 수 미확인`',
@@ -1584,7 +1560,7 @@ describe('화면 안의 사용 설명서', () => {
       overview.todo.openRun,
     ])
       expect(admin).toContain('`' + term + '`');
-    for (const name of ['inspector', 'pilot', 'auto-pass'])
+    for (const name of ['inspector-details', 'pilot', 'auto-pass'])
       expect(read(name)).toContain('[미처리 내역 대조](administrator.md#미처리-내역-대조)');
     const left = admin.split('### 미처리 내역 대조')[1]!.split('### ')[0]!;
     for (const text of [
@@ -1594,7 +1570,7 @@ describe('화면 안의 사용 설명서', () => {
       '이후 검사 기록',
     ])
       expect(left).toContain(text);
-    expect(read('inspector').split('### 검사 기록 열기')[1]!.split('## 2.')[0]!).toContain(
+    expect(named('inspector-details').split('### 검사 기록 열기')[1]!.split('## 2.')[0]!).toContain(
       '`판정하지 않은 파일`',
     );
     expect(read('glossary')).toContain('실시간 검사의 마지막 판정 시각');
@@ -1605,7 +1581,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(guide).toContain('비운영 검사 장수를 따로 표시');
     expect(guide).toContain('운영 검사를 먼저 엽니다');
     expect(guide).toContain('비운영 검사 재검 확인 시작');
-    for (const page of [guide, read('inspector')]) {
+    for (const page of [guide, inspectorPages()]) {
       expect(page).toContain('라벨러와 보기 전용');
       expect(page).toContain('`재검이 남은 최근 운영 검사 보기`');
       expect(page).toContain('비운영 검사에만 재검이 남으면 `재검이 남은 최근 비운영 검사 보기`');
@@ -1617,14 +1593,14 @@ describe('화면 안의 사용 설명서', () => {
     const section = guide.split('묶음 검사 승인 카드에서는')[1]!.split('이름표를 가져올 때는')[0]!;
     for (const phrase of [
       '`검사 진행 확인`',
-      '`검사 번호`',
+      '검사 이름',
       '`사진 처리 완료`',
       '`확인 대기`',
       '`재검토 필요`',
       '`처리 확인`',
       '`수량 확인`',
       '`검사 보기`',
-      'inspector.md#검사-기록-열기',
+      'inspector-details.md#검사-기록-열기',
       '조회할 때',
       '`모델 응답 원문`',
       '사람이 판정을 확정',
@@ -1664,7 +1640,6 @@ describe('화면 안의 사용 설명서', () => {
       '판정이나 검사 기준이 바뀌었습니다',
       '다른 사람이 검토 중입니다',
       '검사 보기',
-      '결정 기록 보기',
     ])
       expect(guide).toContain(phrase);
   });
@@ -1757,8 +1732,10 @@ describe('화면 안의 사용 설명서', () => {
     const guide = read('administrator').split('### 사용량 확인하기')[1]!.split('###')[0]!;
     for (const phrase of ['미확인', '0개', '추정', '이전 기록', '토큰 합계', '실제 요금'])
       expect(guide).toContain(phrase);
-    for (const phrase of ['토큰 수 미확인', '추정', '이전 기록'])
-      expect(read('quality').split('### 도우미\n')[1]!.split('###')[0]!).toContain(phrase);
+    // 답변 아래에는 사용량이 없다. 관리자가 보는 곳만 알려 준다.
+    const answers = read('quality').split('### 도우미\n')[1]!.split('###')[0]!;
+    expect(answers).toContain('답변에는 사용량을 표시하지 않습니다.');
+    expect(answers).not.toContain('토큰 수');
   });
   it('도우미가 자료나 설정을 바꿀 때는 작업마다 따로 승인을 받는다', () => {
     const guide = read('quality').split('### 도우미\n')[1]!.split('###')[0]!;
@@ -1827,17 +1804,12 @@ describe('화면 안의 사용 설명서', () => {
       .split('### 도우미\n')[1]!
       .split('**도우미로 검사와 사진 복사를 요청할 때**')[0]!
       .split('\n7. ')[1]!;
-    for (const label of [
-      '이 작업을 중지하시겠습니까?',
-      '작업 번호',
-      '승인하고 실행',
-      '거절',
-      '중지하는 중',
-    ])
+    for (const label of ['이 작업을 중지하시겠습니까?', '승인하고 실행', '거절', '중지하는 중'])
       expect(guide).toContain('`' + label + '`');
     expect(guide).toContain('작업 상태가 바뀌면');
     expect(guide).toContain('`작업 상태 다시 확인`');
     expect(guide).toContain('중지 요청을 다시 보내지 않습니다.');
+    expect(guide).toContain('접수 시각');
     expect(guide).toContain('조회 시각');
     expect(guide).toContain('`중지됨`');
   });
@@ -1889,12 +1861,12 @@ describe('화면 안의 사용 설명서', () => {
     const guide = read('quality').split('### 도우미')[1]!.split('###')[0]!;
     const storage = read('administrator').split('## 7. 저장 공간과 보관')[1]!.split('###')[0]!;
     for (const text of [
-      '현재 운영 모델 번호',
+      '현재 운영 모델의 이름',
       '`이름 바꾸기`',
       '`완료 표시`',
       '예상 사진 간격',
       '검사 화면과 같은 시간대',
-      '검사 번호와 폴더',
+      '시작 시각과 폴더',
       '처리한 사진 수와 복사한 사진 수',
       '`수량 확인`',
       '`검사 보기`',
@@ -1989,11 +1961,11 @@ describe('화면 안의 사용 설명서', () => {
 
   it('삭제한 검사도 기록에 남으며 열 수 있는 재검과 대조 범위가 다름을 안내한다', () => {
     const admin = read('administrator');
-    for (const guide of [admin, read('inspector'), read('auto-pass')]) {
+    for (const guide of [admin, inspectorPages(), read('auto-pass')]) {
       expect(guide).toContain('`삭제한 검사의 확인 대기`');
       expect(guide).toContain('백업');
     }
-    for (const guide of [admin, read('inspector')]) {
+    for (const guide of [admin, inspectorPages()]) {
       expect(guide).toContain('`전체 재검 기록 보기`');
       expect(guide).toContain('삭제 전 백업');
     }
@@ -2228,7 +2200,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(sample).toContain('불량 3장');
     expect(sample).toContain('자동 합격 보류');
     expect(sample).not.toContain('images/sample-result.png');
-    const inspector = read('inspector');
+    const inspector = named('inspector-details');
     expect(inspector).not.toMatch(
       /images\/(?:team-queue|queue-claimed|review-claimed|review)\.png/,
     );
@@ -2249,7 +2221,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(guide).toContain('아직 알 수 없음');
   });
   it('처리 실패 사진에 합격 단축키를 권하지 않고 불합격 마감과 미처리를 구별한다', () => {
-    const guide = read('inspector');
+    const guide = named('inspector-details');
     const steps = guide.split('## 2. 한 장씩 확인')[1]!.split('## 3.')[0]!;
     expect(steps).not.toMatch(/판정하지 못한 사진을 합격으로 확정할 때/);
     expect(steps).toContain('처리 실패 사진은 합격으로 확정할 수 없습니다');
@@ -2266,7 +2238,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(row).not.toContain('불합격으로 마감');
     expect(path).toMatch(/재검에 올라온 사진.*처리 불가 사유.*불합격으로 마감/);
     for (const s of [stopped, row]) {
-      expect(s).toContain('확인 대기 0장');
+      expect(s).toMatch(/확인 대기(는 없을 수|가 없어도)/);
       expect(s).toContain('출하를 보류');
       expect(s).toContain('`처리하지 못한 사진`');
       expect(s).toContain('`판정하지 않은 파일`');
@@ -2279,7 +2251,8 @@ describe('화면 안의 사용 설명서', () => {
     expect(pilot).not.toContain('확인 대기가 많으면 확정분 수율이 낮게');
     expect(pilot).not.toContain('검사는 학습 대기열과 관계없이 돕니다');
     expect(pilot).toContain('서비스를 재시작하는 동안');
-    expect(pilot).toContain('확정된 사진만');
+    expect(pilot).toContain('합격 후보가 확인을 기다리면 수율은 범위로 나오고');
+    expect(pilot).toContain('범위가 5%p보다 넓으면');
     expect(guide).not.toContain('사람에게 가는 것은 합격 후보와 확신이 낮은 사진뿐');
     const table = guide.split('### 보류 중의 판정 경로')[1]!.split('## 3.')[0]!;
     expect(table).toContain('자동 불합격 중지');
@@ -2289,7 +2262,6 @@ describe('화면 안의 사용 설명서', () => {
     expect(read('quality')).not.toContain('10% 미만만 찾으면');
     for (const slug of ['auto-pass', 'pilot', 'limits', 'quick-start', 'quality']) {
       const content = read(slug);
-      expect(content, slug).toContain('97개');
       expect(content, slug).toMatch(/저장(된)? 평가/);
     }
     expect(read('glossary')).toContain('| 재검률 |');
@@ -2300,7 +2272,7 @@ describe('화면 안의 사용 설명서', () => {
   it('입력 재개 응답이 끊겼을 때 현재 상태와 이전 사진의 판정을 따로 확인한다', () => {
     const guide = read('administrator').split('## 4. 라인 키와 장비 연결')[0]!;
     for (const text of [
-      overview.alerts.resumeLine,
+      overview.alerts.resumeWatch,
       overview.alerts.resumeUnknown,
       overview.alerts.readInput,
       overview.alerts.closeResume,
@@ -2316,18 +2288,10 @@ describe('화면 안의 사용 설명서', () => {
       .split('## 4. 라인 키와 장비 연결')[1]!
       .split('## 5. 결정 기록과 웹훅')[0]!;
     for (const phrase of [
-      line.keys.rename,
-      line.keys.saveSettings,
-      line.keys.loadCurrent,
-      line.keys.fullId,
-      line.keys.reload,
       line.keys.revokeKeep,
       line.keys.checkIssued,
-      line.keys.issuedChecked,
-      '원문을 받지 못한 새 키',
       '회수한 것으로 간주하지 마십시오.',
-      '전체 키 번호',
-      '감시 상태',
+      '`키 번호` 전체',
     ])
       expect(keys).toContain(phrase);
     for (const guide of [keys, read('quality')]) {
@@ -2385,7 +2349,7 @@ describe('화면 안의 사용 설명서', () => {
     const report = read('reports');
     expect(read('quality')).toContain(assistant.endings.webhookChanged.link);
     expect(read('quality')).toContain('기존 서명 암호를 유지합니다');
-    expect(report).toContain('보고서 · 결과 파일 저장 · 보관');
+    expect(report).toContain('장수 아래의 `현장 검사 보고서`');
     expect(report).toContain('제목 아래');
     expect(report).not.toContain('`검사 보관`의');
     expect(read('quality')).not.toContain('`GPU`의 `검출·분할 사전 학습 파일`');
@@ -2446,7 +2410,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(resolveLink('../deploy.md#missing')).toEqual({ kind: 'repository' });
   });
 
-  it('사진 검색과 스냅샷을 열 수 있는 역할 및 검색과 학습 범위의 차이를 설명한다', () => {
+  it('사진 검색과 저장한 시점을 열 수 있는 역할 및 검색과 학습 범위의 차이를 설명한다', () => {
     const organize = read('data-organize');
     expect(organize).not.toMatch(
       /보기 전용 포함|보기 전용이 아닌 역할|학습에는 조건과 관계없이 모든 사진이 쓰입니다/,
@@ -2458,7 +2422,7 @@ describe('화면 안의 사용 설명서', () => {
   });
 
   it('검사 사진의 두 사람 확인과 이름표 작업을 구별하고 선택 사항인 의견과 재검 복귀를 명시한다', () => {
-    const doc = read('inspector');
+    const doc = named('inspector-details');
     expect(doc).toContain('1번째 · 남은 3장');
     expect(doc).toContain('의견은 선택 사항입니다');
     expect(read('administrator')).toContain('앞서 첫 판정을 마친 사진도 다시 확인할 대상');
@@ -2610,7 +2574,7 @@ describe('화면 안의 사용 설명서', () => {
       expect(text).toContain('표시가 없으면 합격 허용으로 판단하지 마십시오.');
       expect(text).not.toContain('`이어하기` 각 줄에는');
     }
-    for (const label of [home.pass.result, home.review.open, ...Object.values(evidence.flag)]) {
+    for (const label of [home.pass.result, home.review.open, evidence.flag.held]) {
       expect(guide).toContain('`' + label + '`');
     }
     expect(today).toContain('(auto-pass.md#오늘-화면의-자동-합격-구분)');
@@ -2705,6 +2669,12 @@ describe('화면 안의 사용 설명서', () => {
 
   it('설명서 안의 쪽 링크와 절 링크, 그림이 모두 열린다', () => {
     const broken: string[] = [];
+    // 표의 링크가 많아져 큰 쪽을 링크마다 다시 읽지 않는다
+    const kept = new Map<string, Set<string>>();
+    const ids = (slug: string) => {
+      if (!kept.has(slug)) kept.set(slug, new Set(headingIds(parseMarkdown(read(slug)))));
+      return kept.get(slug)!;
+    };
     for (const slug of ['', ...pages.map((p) => p.slug)]) {
       for (const node of inlines(parseMarkdown(read(slug)))) {
         if (node.kind === 'image' && !pictureUrl(node.src)) broken.push(`${slug}: ${node.src}`);

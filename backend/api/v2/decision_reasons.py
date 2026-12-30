@@ -3,7 +3,7 @@ from pydantic import BaseModel
 
 from backend import release_gate
 
-from . import stored_values
+from . import model_binding, stored_values
 from .original_input import INPUT_GUIDANCE
 
 
@@ -14,22 +14,22 @@ class DecisionReason(BaseModel):
 
 MESSAGES = {
     **INPUT_GUIDANCE,
-    "evidence_check_running": "서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.",
-    "confirmed_pass_miss": "합격 후보에서 불량을 확인했습니다. 해당 검사 조건의 놓침 상한이 목표 이내가 될 때까지 자동 합격을 보류합니다.",
+    "evidence_check_running": "표본 집계를 판정 기록과 대조하고 있습니다. 합격 후보는 재검으로 보냅니다.",
+    "confirmed_pass_miss": "합격 후보에서 불량을 확인했습니다. 해당 검사 조건의 놓침 상한이 목표를 넘어 자동 합격을 보류합니다.",
     "unmeasured_pass_miss": "현장 근거로 셀 수 없는 합격 후보에서 불량을 확인했습니다. 해당 판정을 확인하고 놓침이 맞으면 다른 모델을 지정하십시오.",
-    "overdue_audit": "기한을 넘긴 표본을 확인할 때까지 자동 합격을 보류합니다.",
-    "drift_hold": "변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인하고 해제할 때까지 합격 후보는 사람이 확인합니다.",
+    "overdue_audit": "확인 기한을 넘긴 표본이 있어 자동 합격을 보류합니다. 해당 표본을 확인하십시오.",
+    "drift_hold": "변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인해야 합니다. 합격 후보는 사람이 확인합니다.",
     "drift_recheck": "변화 감지로 자동 합격을 보류하기 전에 자동으로 합격한 사진입니다. 변화가 시작된 뒤의 합격일 수 있어 사람이 다시 확인합니다.",
     "drift_no_reference": "운영 모델에 비교 기준이 없어 최근 사진이 달라졌는지 알 수 없으므로 자동 합격을 보류합니다. 관리 담당자가 운영 현황의 변화 감지에서 비교 기준을 만드십시오.",
-    "drift_calculation_failed": "변화 감지가 지금 최근 사진을 확인하지 못해 자동 합격을 보류합니다. 자동으로 다시 확인하며 확인을 마치면 다시 허용합니다. 계속되면 서버 관리자에게 알리십시오.",
-    "drift_collecting": "변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는 것을 확인할 때까지 자동 합격을 보류합니다. 그동안 합격 후보는 사람이 확인합니다.",
+    "drift_calculation_failed": "변화 감지가 지금 최근 사진을 확인하지 못해 자동 합격을 보류합니다. 자동으로 다시 확인합니다. 계속되면 서버 관리자에게 알리십시오.",
+    "drift_collecting": "변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중이어서 자동 합격을 보류합니다. 합격 후보는 사람이 확인합니다.",
     "unverifiable_inputs": "학습과 기준 설정에 사용한 사진을 확인할 수 없어 자동 합격을 보류합니다.",
-    "redesignation_confirmation_required": "운영 모델을 다시 지정한 뒤 새 부품의 양품·불량 판정을 확인하고, 불량을 놓치지 않으면서 놓침 상한이 목표 이내가 될 때까지 자동 합격을 보류합니다.",
+    "redesignation_confirmation_required": "운영 모델을 다시 지정한 뒤 확인한 새 부품만으로는 불량을 놓칠 위험이 목표 이내라고 확인할 수 없어 자동 합격을 보류합니다.",
     "field_confirmation": "현장 검증을 위해 사람이 판정을 확인합니다.",
-    "pass_candidate_held": "모델은 합격으로 보았으나 자동 합격 근거가 모일 때까지 합격 후보는 사람이 확정합니다.",
+    "pass_candidate_held": "모델은 합격으로 보았으나 합격 후보는 사람이 확정합니다.",
     release_gate.AUTOMATIC_PASS_CODE: release_gate.AUTOMATIC_PASS_MESSAGE,
     release_gate.LINE_CODE: release_gate.LINE_MESSAGE,
-    "inherited_review": "같은 사진이 이전 검사에서 확인 대상으로 정해져 자동 합격을 허용한 뒤에도 사람이 확인합니다.",
+    "inherited_review": "같은 사진이 이전 검사에서 확인 대상으로 정해져 사람이 확인합니다.",
     "reject_suspended": "모델은 불합격으로 보았지만 자동 불합격이 중지되어 사람이 판정을 확인합니다.",
     "reject_sample": "자동 불합격 중 무작위로 고른 확인 표본이어서 사람이 판정을 확인합니다.",
     "audit_sample": "무작위로 고른 확인 표본이어서 사람이 판정을 확인합니다.",
@@ -40,7 +40,7 @@ MESSAGES = {
     "pass_rule_changed": "검사 중 판정 기준이나 자동 합격 목표가 바뀌어 사람이 판정을 확인합니다.",
     "model_not_designated": "현재 운영 모델과 다른 모델이어서 판정하지 않았습니다.",
     "model_not_ready": "학습이 끝나지 않았거나 학습 결과 파일이 없는 모델이어서 판정하지 않았습니다.",
-    "model_files_changed": "운영 모델의 파일이 지정한 뒤에 바뀌어 판정하지 않았습니다. 운영 모델을 다시 지정할 때까지 사람이 판정합니다.",
+    "model_files_changed": model_binding.NOTICE,
     "model_files_unconfirmed": "운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.",
     "anomaly_review_band": "이상 점수가 합격 후보 기준과 불합격 기준 사이에 있어 사람이 판정합니다.",
     "anomaly_no_reject": "합격 후보가 아니며 자동 불합격 기준이 없어 사람이 판정합니다.",
@@ -88,6 +88,7 @@ MESSAGES = {
     "same_photo_other_part": "사람이 판정한 사진과 같은 사진이 다른 부품 번호로 들어와 사람이 확인합니다. 카메라가 멈추었거나 같은 사진을 다시 보내고 있는지 확인하십시오.",
     "source_decision_changed": "이어받은 판정을 내린 원래 검사에서 그 판정이 바뀌었거나 취소되어 다시 확인해야 합니다.",
     "conflicting_decisions": "같은 사진에 사람이 내린 판정이 서로 달라 다시 확인해야 합니다.",
+    "opinions_differ": "이 사진에 사람들의 의견이 갈려 다시 확인해야 합니다.",
     "deleted_inspection_reject": "기록이 바뀐 검사나 삭제한 검사에서 사람이 같은 사진을 불합격으로 판정했습니다. 그 불합격을 판정한 사람이 이 사진을 다시 합격으로 판정해야 합격이 됩니다.",
     "carried_pass_ended": "다른 기록의 합격을 이어받았던 사진입니다. 이 버전부터 합격은 이어받지 않으므로 사람이 다시 판정해야 합니다.",
     "settlement_open": "이견 정리(양품)를 저장했습니다. 불량 의견이 남아 있어 아직 합격이 아닙니다. 불량 의견을 낸 사람이 철회한 뒤 다시 합격으로 판정하거나, 다른 한 사람이 양품으로 확인하면 합격이 됩니다.",
@@ -173,6 +174,39 @@ def reason_message(code, assignment=None, judged=None):
         own = (assignment or {}).get("reason")
         return " ".join([*([MESSAGES[own]] if own == "miss_bound_exceeded" else []), release_gate.AUTOMATIC_PASS_MESSAGE])
     return MESSAGES.get(code, "서버가 알려 준 이유 코드입니다.")
+
+
+SOURCE_WAITING = "source_decision_waiting"   # the decision to repeat still waits for its second person
+
+
+def before_the_source(verdict, reason):
+    """THE ONE SOURCE of what is said instead of ``SOURCE_WAITING`` wherever somebody may read it who is not told that a first
+    opinion waits (R308): what the photo says when nobody decided the earlier one. ``verdict`` and ``reason``: what the
+    model's side gave. None: a re-check of the model without a reason of its own. The photo is a re-check for everybody, so
+    a pass or a reject of the model says that it was one before."""
+    return reason or (None if verdict == "REVIEW" else "inherited_review")
+
+
+def neutral_rows(items):
+    """The photos of an inspection (``current_verdicts``) for such a reader."""
+    for item in items:
+        if not item.get("needsReview") or item.get("returnedFor") != SOURCE_WAITING:
+            continue
+        code = before_the_source(item.pop("recordedVerdict", None) or item.get("verdict"),
+                                 item.get("reason") or item.get("processingError"))
+        kept = item.get("passHoldReason")
+        item.update(needsReview=False, returnedFor=None, verdict="REVIEW", previousDecision=None, reasonCode=code,
+                    reasonMessage=NEVER_OPENS.get(kept) or reason_message(code, item.get("fieldAssignment"), item) if code else None)
+
+
+def neutral_record(row):
+    """A record of the ledger for such a reader. ``reasonBefore`` is what ``decision_records.derive`` kept."""
+    for key in ("reasons", "initialReasons"):
+        codes = stored_values.reason_codes(row.get(key))
+        if SOURCE_WAITING in codes:
+            verdict = row.get("modelVerdict")
+            row[key] = [before_the_source(verdict, row.get("reasonBefore")) or "REVIEW"]
+            row.pop("saidPass", None)
 
 
 def reason_details(codes, assignment=None, judged=None):

@@ -17,9 +17,11 @@ async function sampleResult(page: Page) {
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(
+  await expect(page.locator('[data-figure="miss"]')).toHaveText('불량 1장을 놓쳤습니다.');
+  await expect(page.getByTestId('stored-summary')).toHaveText(
     '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
   );
+  await expect(page.getByTestId('stored-summary')).toBeInViewport();
 }
 
 test.describe('모델이 본 곳', () => {
@@ -59,7 +61,8 @@ test.describe('모델이 본 곳', () => {
     await expect(dialog.getByRole('slider', { name: /표시 진하기/ })).toBeEnabled();
     await toggle.uncheck();
     await expect(layer).toHaveCount(0);
-    await expect(dialog.getByRole('slider', { name: /표시 진하기/ })).toBeDisabled();
+    // 끈 동안에는 조절할 것이 없으므로 막대도 없다
+    await expect(dialog.getByRole('slider', { name: /표시 진하기/ })).toHaveCount(0);
     await toggle.check();
     await expect(layer).toBeVisible();
 
@@ -77,7 +80,8 @@ test.describe('모델이 본 곳', () => {
     await expect(toggle).not.toBeChecked();
     await expect(layer).toHaveCount(0);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('heading', { level: 1 })).toContainText(
+    await expect(page.locator('[data-figure="miss"]')).toHaveText('불량 1장을 놓쳤습니다.');
+    await expect(page.getByTestId('stored-summary')).toHaveText(
       '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
     );
   });
@@ -211,7 +215,7 @@ test('결과 화면: 방향 정보를 다르게 읽은 평가는 사유와 다�
   await page.goto('/p/recent-screw/result?fake=fast&record=turned-photos');
   const notice = page.getByTestId('evaluation-orientation');
   await expect(notice.getByRole('paragraph')).toHaveText(
-    '평가 사진 중 방향 정보가 있는 3장을 검사와 다른 방향으로 읽어 이 평가의 수치는 검사 성능을 나타내지 않습니다. 다시 평가하면 검사가 보는 방향으로 수치를 계산합니다. 자동 합격에는 새 학습이 필요합니다.',
+    '평가 사진 중 방향 정보가 있는 3장을 검사와 다른 방향으로 읽어 이 평가의 수치는 검사 성능을 나타내지 않습니다. 다시 평가하면 검사가 보는 방향으로 수치를 계산합니다. 다시 평가한 결과는 자동 합격의 근거로 쓰지 않습니다.',
   );
   await notice.getByRole('button', { name: '현재 기준으로 다시 평가' }).click();
   await expect(notice).toHaveCount(0);
@@ -224,7 +228,7 @@ test('결과 화면: 학습 사진의 방향이 반영되지 않은 모델은 �
   await page.goto('/p/recent-screw/result?fake=fast&record=turned-training');
   const notice = page.getByTestId('evaluation-orientation');
   const training =
-    '이 모델은 학습 사진 중 12장의 방향 정보가 반영되지 않은 상태로 학습되었습니다. 검사에서는 방향을 바로잡은 사진을 봅니다. 자동 합격에는 새 학습이 필요하므로 다시 학습하십시오.';
+    '이 모델은 학습 사진 중 12장의 방향 정보가 반영되지 않은 상태로 학습되었습니다. 검사에서는 방향을 바로잡은 사진을 봅니다. 다시 학습하십시오. 이 모델의 자동 합격은 보류됩니다.';
   await expect(notice.getByRole('paragraph')).toHaveCount(2);
   await expect(notice.getByRole('paragraph').last()).toHaveText(training);
   await notice.getByRole('button', { name: '현재 기준으로 다시 평가' }).click();

@@ -408,7 +408,7 @@ def test_second_account_display_and_disable(reviewers, team):
     other.post(base + "/review/actions", json=dict(item=f"inspection/{run_id(run)}-1", action="claim")).raise_for_status()
     look(other, run, 1)
     api.patch(url, json=dict(disabled=True)).raise_for_status()
-    answer = decide(other, run, summary, 1, "OK", 1, seen=False, visibleMs=700)
+    answer = decide(other, run, summary, 1, "OK", 0, seen=False, visibleMs=700)   # the number shown to them
     assert answer.status_code in (401, 403)
     assert photo(api, run)["decision"] == "REVIEW"
 
@@ -589,7 +589,7 @@ def test_removed_member_and_case(reviewers, team):
     preview = api.get(base + "/access").raise_for_status().json()
     api.put(base + "/access", json=dict(mode="assigned", losingAccess=preview["losingAccess"])).raise_for_status()
     api.put(base + "/access/assignment", json=dict(userId=member, role=None)).raise_for_status()
-    response = decide(other, run, summary, 1, "OK", 1, seen=False, visibleMs=700)
+    response = decide(other, run, summary, 1, "OK", 0, seen=False, visibleMs=700)   # the number shown to them
     assert response.status_code in (403, 404)
     assert photo(api, run)["decision"] == "REVIEW"
 

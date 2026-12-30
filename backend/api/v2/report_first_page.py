@@ -8,7 +8,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 from . import access, review_claims, verdicts
-from .decision_reasons import reason_message
+from .decision_reasons import SOURCE_WAITING, before_the_source, reason_message
 from .errors import ApiV2Error
 
 
@@ -23,7 +23,6 @@ def in_zone(text, zone):
 
 PASS = "합격"
 UNTOLD = "합격 여부 확인 불가"   # ‘당시 판정’ of a pass nobody can say of whether it stood
-DISPUTED_HERE = "이 검사에서 두 사람의 의견이 달라 다시 확인해야 합니다."
 # The state of a photo whose result is not used any more, as its row says it (‘처리 상태’).
 MODEL_STOPPED = "모델 사용 중지 · 원본 재검 필요"
 INPUT_REFUSED = "사진 형식 확인 필요"
@@ -95,6 +94,7 @@ class TakenBack:
         self.state, self.run, self.histories, self.created = state, run, histories, _moment(created)
         self.actions = actions
         self.passes, self.untold, self.others, self.reasons, self.waiting = [], [], [], {}, set()
+        self.undecided = {}
         self.withdrawn = dict.fromkeys((MODEL_STOPPED, INPUT_REFUSED), 0)
 
     def read(self, pid, automatic, value, final, waiting, details):
@@ -105,18 +105,20 @@ class TakenBack:
             return
         if final != "REVIEW" and not waiting:
             return
-        blocked = details.get("needsReview")
+        blocked, waits = details.get("needsReview"), details.get("returnedFor") == SOURCE_WAITING
         stood = self._inspection_passed(pid, automatic, details) or self._person_passed(pid, value, waiting, details)
         if stood is not False:
             (self.untold if stood is None else self.passes).append(pid)
             if waiting:
                 self.waiting.add(pid)
+        elif blocked and waits:   # everybody may read a report: like a photo whose earlier inspection nobody decided (R308)
+            self.undecided[pid] = before_the_source(automatic, value.get("reason"))
+            return
         elif blocked:
             self.others.append(pid)
         if blocked:
-            code = details.get("returnedFor")
+            code = (before_the_source(automatic, value.get("reason")) or "REVIEW") if waits else verdicts.waits_for(details)
             self.reasons[pid] = (reason_message(code) if code else
-                                 DISPUTED_HERE if details.get("disagreedRevision") is not None else
                                  HELD_BEFORE if self._held_at_intake(pid, details) else reason_message("changed_evidence"))
 
     def _held_at_intake(self, pid, details):
@@ -191,9 +193,13 @@ class TakenBack:
                 undone = (self.histories.get(pid) or [dict(event=None)])[-1]["event"] == "undo"
                 stopped[pid] = dict(message=reason_message("decision_undone" if undone else "changed_evidence"))
         passes = {*self.passes, *self.untold}
-        return dict(taken_back=len(self.passes), untold=len(self.untold),
-                    sent_back=len(set(self.others) | set(stopped) - passes),
-                    withdrawn={state: count for state, count in self.withdrawn.items() if count})
+        counts = dict(taken_back=len(self.passes), untold=len(self.untold),
+                      sent_back=len(set(self.others) | set(stopped) - passes),
+                      withdrawn={state: count for state, count in self.withdrawn.items() if count})
+        for pid, code in self.undecided.items():   # in no sentence: a re-check from the start, for the reason the page gives
+            recorded.pop(pid, None)
+            stopped[pid] = dict(message=reason_message(code) if code else None)
+        return counts
 
 
 def taken_back_notes(returned):
@@ -276,7 +282,8 @@ class Disputes:
 
         try:
             history = self._history(pid)
-            said = opinions.with_agreements(_plain(history), self.run, pid, self.state, bool(self.spec.get("trial")))
+            said = opinions.with_agreements(_plain(history), self.run, pid, self.state, bool(self.spec.get("trial")),
+                                            self.spec.get("mode") == "sorting")
             return any(verdicts.unsettled(dict(events=said[:end])) for end in range(2, len(said) + 1))
         except ODD:   # a history that cannot be interpreted says nothing here; its pass is held elsewhere
             return False

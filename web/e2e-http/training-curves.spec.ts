@@ -76,14 +76,13 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
 
   // 1) 자동 학습(빠른 분류): 회차가 없다고 말한다
   await page.goto(`/p/${projectId}/train`);
-  const card = main
-    .locator('.curves-panel')
-    .filter({ has: page.getByRole('heading', { name: '학습 곡선' }) });
-  await expect(card.getByLabel('볼 학습')).toContainText('자동 학습 · 완료');
-  await expect(card.getByText(/한 번에 맞추는 방식이어서 회차별 곡선이 없습니다/)).toBeVisible();
+  const none = main.locator('details.curves-panel');
+  await none.getByText('학습 곡선 · 최근 학습에는 없음', { exact: true }).click();
+  await expect(none.getByLabel('볼 학습')).toContainText('자동 학습 · 완료');
+  await expect(none.getByText(/한 번에 맞추는 방식이어서 회차별 곡선이 없습니다/)).toBeVisible();
 
-  await expect(card).not.toContainText('모델 목록의 검증 칸');
-  const savedValidation = card.locator('details').filter({ hasText: '저장된 검증 결과 보기' });
+  await expect(none).not.toContainText('모델 목록의 검증 칸');
+  const savedValidation = none.locator('details').filter({ hasText: '저장된 검증 결과 보기' });
   const modelRoute = '**/projects/' + projectId + '/models*';
   await page.route(modelRoute, (route) => route.abort());
   await savedValidation.locator('summary').click();
@@ -91,7 +90,7 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   await page.unroute(modelRoute);
   await savedValidation.getByRole('button', { name: '다시 시도' }).click();
   const candidates = (await api<ModelList>(`/projects/${projectId}/models`)).items;
-  const selected = card.getByRole('combobox', { name: '후보' });
+  const selected = none.getByRole('combobox', { name: '후보' });
   const jobId = (await selected.count()) ? await selected.inputValue() : candidates[0]?.id;
   const validation = candidates.find((m) => m.id === jobId)?.metrics.val;
   expect(validation?.total).toBeGreaterThan(0);
@@ -103,6 +102,9 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   );
   await expect(savedValidation).toContainText('시험 사진이나 현장 검사 결과와 다를 수 있습니다.');
 
+  const card = main
+    .locator('.curves-panel')
+    .filter({ has: page.getByRole('heading', { name: '학습 곡선' }) });
   // 2) 고급 설정으로 여러 회차 학습: 회차마다 손실과 검증 점수, 검증 사진 판정
   await page.goto(`/p/${projectId}/train/advanced/settings`);
   await confirmScratchStart(page);
@@ -186,13 +188,11 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   await page.goto(`/p/${projectId}/operate/model`);
   const table = page.getByRole('table', { name: '완료한 모델' });
   const row = table.locator('tbody tr').first();
-  await expect(row.getByTestId('timing-cell')).toContainText(' ms');
-  await expect(row.getByTestId('timing-cell')).toContainText(photo);
-  await expect(row.getByTestId('timing-cell')).toContainText(
-    timing.device.kind === 'gpu' ? 'GPU' : 'CPU',
-  );
-  await row.getByRole('button', { name: '기록된 설정 보기' }).click();
+  await row.getByRole('button', { name: '평가·설정 보기' }).click();
   const facts = main.getByTestId('model-timing');
+  await expect(facts).toContainText(' ms');
+  await expect(facts).toContainText(photo.replace('사진 ', ''));
+  await expect(facts).toContainText(timing.device.kind === 'gpu' ? 'GPU' : 'CPU');
   await expect(facts).toContainText(
     `${ko(timing.photos)}장 (준비 판정 ${ko(timing.warmup)}장 제외)`,
   );

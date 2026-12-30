@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, useCapabilities } from './context';
 import { keys } from './hooks';
+import { useRelease } from './release';
 import { isOpenRun, type InspectionRun } from './inspection';
 import type { HomeOverview, HomeProject } from './gpu';
 import type { TrainingDeviceState } from './generated';
@@ -34,9 +35,9 @@ export interface ReviewEntry {
 /** 서버 요약의 다음 할 일 (이어하기 줄의 문장과 여는 곳) */
 export type NextAction = HomeProject['nextAction'];
 
-function heldReason(item: HomeProject) {
+function heldReason(item: HomeProject, automaticPass: boolean) {
   if (item.automaticPassHeld && item.access?.actions.includes('manage') && item.trainingHold)
-    return fieldLimit(item.trainingHold);
+    return fieldLimit(item.trainingHold, automaticPass);
   const rule = item.passCriterion;
   if (!item.automaticPassHeld || !item.access?.actions.includes('manage') || rule?.rule !== 'held')
     return null;
@@ -139,6 +140,32 @@ export function useFieldNotice(projectId: string): FieldNotice | null {
   return item ? fieldNotice(item.latestFieldNotice) : null;
 }
 
+/**
+ * 마지막으로 검사한 프로젝트. 프로젝트를 고르지 않고 연 화면이 이 프로젝트로 시작한다.
+ * 요약을 읽는 동안은 undefined, 검사가 없거나 읽지 못하면 null이다.
+ */
+export function useLastInspected(wanted: boolean): string | null | undefined {
+  const site = useApi().site;
+  const summary = useQuery({
+    queryKey: ['home'],
+    queryFn: ({ signal }) => site!.getHome!(signal),
+    enabled: wanted && Boolean(site?.getHome),
+  });
+  if (!site?.getHome || summary.isError) return null;
+  return summary.data && lastInspected(summary.data.items);
+}
+
+export function lastInspected(
+  items: { projectId: string; latestRun: { createdAt: string | null } | null }[],
+) {
+  let last: { id: string; at: number } | null = null;
+  for (const { projectId, latestRun } of items) {
+    const at = Date.parse(latestRun?.createdAt ?? '');
+    if (at > (last?.at ?? -Infinity)) last = { id: projectId, at };
+  }
+  return last?.id ?? null;
+}
+
 export function summaryProjectCount(current: {
   items: { projectId: string }[];
   uncounted?: { projectId: string }[];
@@ -197,6 +224,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const api = useApi();
   const caps = useCapabilities();
   const site = api.site;
+  const { automaticPass } = useRelease();
   const summary = useHomeSummary();
   const current = summary.isFetchedAfterMount && summary.isSuccess ? summary.data : undefined;
   useProjectChanges(current, summary.dataUpdatedAt);
@@ -259,7 +287,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
           ? overview.passCriterion[item.passCriterion.rule]
           : null,
         item.passReason ? `사유 ${item.passReason}` : null,
-        heldReason(item),
+        heldReason(item, automaticPass),
       ]
         .filter(Boolean)
         .join(' · ');

@@ -72,7 +72,7 @@ test('운영 모델이 없다는 안내가 첫 화면에 먼저 나오고, 지�
     await route.fulfill({ response, json: { ...(await response.json()), failedAlerts } });
   });
   await page.goto(`/p/${id}/operate`);
-  const alerts = page.getByText('운영 알림 전송 실패', { exact: false }).first();
+  const alerts = page.getByText('웹훅 통보 전송 실패', { exact: false }).first();
   await expect(alerts).toBeAttached();
   const missing = page
     .getByText('운영 모델을 지정하면 운영을 시작합니다', { exact: false })
@@ -138,11 +138,11 @@ test('결정 기록에서 고른 판정은 표와 주소, 내려받은 파일에
   await verdict.selectOption(chosen);
   // 고르기만 한 조건으로는 표도 파일도 바뀌지 않는다.
   await expect(page.getByRole('button', { name: 'CSV로 내려받기' })).toBeDisabled();
-  await page.getByRole('search').getByRole('button', { name: '검색', exact: true }).click();
+  await page.getByRole('search').getByRole('button', { name: '조회', exact: true }).click();
   await expect(rows).toHaveCount(expected.length);
   await expect(page).toHaveURL((url) => url.searchParams.get('verdict') === chosen);
   // 화면이 새 주소로 다시 그려져도 누른 단추를 떠나지 않는다.
-  await expect(page.getByRole('button', { name: '검색', exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: '조회', exact: true })).toBeFocused();
   await expect(page.locator('p', { hasText: '검색 조건:' })).toHaveText(
     `검색 조건: 판정 ${chosen}`,
   );

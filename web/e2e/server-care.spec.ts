@@ -8,7 +8,7 @@ const shots = process.env.MV_E2E_SHOTS;
 test('지금 백업은 학습 중단을 확인하고 비밀번호를 입력해야 시작하며, 끝나면 결과를 알린다', async ({
   page,
 }) => {
-  await page.goto('/admin/storage?fake=fast&record=team-backups');
+  await page.goto('/admin/storage?fake=fast&record=team-backups#backup-title');
   const card = page.getByRole('region', { name: '백업', exact: true });
   await expect(card).toContainText('하루 한 번');
   await expect(card).toContainText('26시간이 지나면 알림');
@@ -32,7 +32,7 @@ test('지금 백업은 학습 중단을 확인하고 비밀번호를 입력해�
 });
 
 test('보관 개수를 줄이면 지워질 백업을 알리고, 환경 값으로 돌아갈 수 있다', async ({ page }) => {
-  await page.goto('/admin/storage?fake=fast&record=team-backups');
+  await page.goto('/admin/storage?fake=fast&record=team-backups#backup-title');
   const form = page.getByRole('form', { name: '보관 개수' });
   const count = form.getByLabel('예약 백업 보관 개수');
   await expect(count).toHaveValue('7');
@@ -49,14 +49,14 @@ test('보관 개수를 줄이면 지워질 백업을 알리고, 환경 값으로
   await expect(form).toContainText('보관 개수를 저장했습니다.');
   const card = page.getByRole('region', { name: '백업', exact: true });
   await expect(card).toContainText('현재 3개');
-  await expect(card).toContainText('MV_BACKUP_KEEP(7개)보다 우선합니다');
+  await expect(card).toContainText('설치 설정(7개)보다 우선합니다');
   await form.getByLabel('본인 비밀번호 · 보관 개수').fill(PASSWORD);
-  await form.getByRole('button', { name: '서비스 환경 값 사용' }).click();
+  await form.getByRole('button', { name: '설치 설정 값 사용' }).click();
   await expect(card).toContainText('현재 7개');
 });
 
 test('복원 점검은 취소하거나 끝까지 실행할 수 있고 복원한 수량을 보인다', async ({ page }) => {
-  await page.goto('/admin/storage?fake=fast&record=team-backups');
+  await page.goto('/admin/storage?fake=fast&record=team-backups#backup-title');
   const card = page.getByRole('region', { name: '백업', exact: true });
   await expect(card).toContainText('복원 점검 기록이 없습니다.');
   const run = async () => {
@@ -139,7 +139,7 @@ test('한 번에 많은 사본을 지우게 된 정리는 서버 날짜와 장�
 });
 
 test('단일 사용자 설치에는 서버 관리 작업과 업그레이드 준비가 없다', async ({ page }) => {
-  await page.goto('/admin/storage?fake=fast');
+  await page.goto('/admin/storage?fake=fast#backup-title');
   await expect(page.getByRole('region', { name: '백업', exact: true })).toContainText(
     '로그인 없는 단일 사용자 설치',
   );

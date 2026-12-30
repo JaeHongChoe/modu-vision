@@ -2,6 +2,7 @@
 
 import { num } from './domain/num';
 import { receiverAddress } from './domain/webhook';
+import { inputState } from './messages.inputState';
 import { overview } from './messages.operation';
 
 type Err = string | ((server: string, details?: Record<string, unknown>) => string);
@@ -306,8 +307,9 @@ export const carry = {
   regionsTitle: '찾은 영역별 확인',
   regionsLead:
     '영역마다 이전 검사의 확인을 이어받았는지 보고, 이번 검사에서 불량으로 확인하거나 해제합니다. 근거가 달라진 영역은 확인한 기록이 이어지지 않습니다.',
-  regionLine: (n: number) => `영역 ${n}`,
-  regionLocate: (n: number) => `영역 ${n} 위치 보기`,
+  regionLine: (n: number, kind?: string) => (kind ? `영역 ${n} · ${kind}` : `영역 ${n}`),
+  regionLocate: (n: number, kind?: string) =>
+    kind ? `영역 ${n} ${kind} 위치 보기` : `영역 ${n} 위치 보기`,
   regionFocus: '영역을 가리키거나 선택하면 사진에 파란 실선으로 표시합니다.',
   regionHidden: '영역을 확인하거나 해제하려면 ‘찾은 영역 표시’를 켜십시오.',
   regionUnmapped:
@@ -351,6 +353,7 @@ export const line = {
     back: '검사 목록',
     toResult: '결과 화면으로',
     stepFolder: '지켜볼 폴더',
+    advanced: '고급 설정 (들어오는 방식, 재시도, 판정별 복사 폴더)',
     folderLabel: '서버에 등록된 입력 폴더',
     folderNone: '서버에 등록된 입력 폴더가 없습니다. 관리자에게 폴더 등록을 요청하십시오.',
     folderNoneAdmin: '서버에 등록된 입력 폴더가 없습니다.',
@@ -410,13 +413,12 @@ export const line = {
   // 검사 화면의 감시 상태
   live: {
     title: '실시간 검사',
-    watching: '지켜보는 중',
-    interrupted: '입력 중단',
+    interrupted: inputState.stopped,
     interruptedAction: '원인을 해결한 뒤 ‘다시 시작’을 누르면 같은 검사를 이어 갑니다.',
     interruptedAsk: '운영 담당자에게 원인을 확인하고 검사를 다시 시작하도록 요청하십시오.',
     interruptedBody:
       '새 사진을 판정하지 않습니다. 대기 수는 검사를 다시 시작해 폴더를 확인한 뒤 표시합니다. 아래 결과에는 중단 전 처리한 사진만 포함됩니다.',
-    paused: '일시 정지',
+    paused: inputState.stopped,
     stopping: '중지하는 중',
     stopped: '중지함',
     folder: (name: string) => `폴더 ${name}`,
@@ -598,6 +600,15 @@ export const line = {
       `프로젝트 ${project}의 단일 사진 판정 한 가지입니다. 학습·검사·보고서·설정에는 쓸 수 없습니다.`,
     stateRevoked: '회수함',
     stateActive: '사용 가능',
+    /** 라인 연동을 제공하지 않는 버전에서 이전 버전의 키 */
+    stateLeft: '회수하지 않음',
+    revokeLeft: '회수한 키는 되돌릴 수 없습니다.',
+    /** 그 카드에는 감시 설정이 없으므로 이름과 번호만 대조하라고 한다 */
+    leftNotRevoked:
+      '라인 키의 회수 상태가 바뀌어 회수하지 않았습니다. 목록에서 키 이름과 번호를 다시 확인하십시오.',
+    /** 라인 연동을 제공하지 않는 버전의 머리 문장과 이름 */
+    introNotices: '프로젝트를 선택한 뒤 통보 방식(웹훅, 메일)을 설정하십시오.',
+    jumpsNotices: '통보 설정 바로가기',
     examplesTitle: '라인 PC 호출 예 (Python)',
     expand: '전체 코드 보기',
     fold: '코드 접기',
@@ -629,7 +640,6 @@ export const line = {
   // 관리자: 결정 기록
   decisions: {
     title: '결정 기록과 통보',
-    lead: '라인과 폴더 검사가 판정한 결과의 기록입니다. 작업자가 확정하거나 되돌려도 원래 시각과 번호는 그대로 남고 수정 이력이 붙습니다.',
     project: '프로젝트',
     projectPick: '프로젝트',
     noProjects: '프로젝트가 없습니다. 오늘 화면의 새 검사에서 프로젝트를 먼저 만드십시오.',
@@ -646,8 +656,7 @@ export const line = {
       `날짜는 yyyy-mm-dd 형식으로 입력합니다. 시작일과 종료일을 모두 포함합니다. ${zone} · 매일 0시 기준입니다.`,
     dayInvalid: '날짜를 yyyy-mm-dd 형식으로 입력하십시오 (예: 2026-12-02).',
     all: '전체 기간',
-    changePending:
-      '기간이나 검색 조건을 바꿨습니다. 조회를 눌러 변경한 조건으로 기록을 확인하십시오.',
+    changePending: '조건을 바꿨습니다. 조회를 누르십시오.',
     fixDates: '시작일과 종료일을 확인한 뒤 조회하십시오.',
     rangeReversed: '시작일이 종료일보다 늦습니다.',
     query: '조회',
@@ -661,19 +670,24 @@ export const line = {
     reasons: '이유',
     photo: '사진 해시',
     noHash: '읽지 못함',
-    history: '상세·수정 이력',
+    history: '상세·판정 이력',
     details: '상세 보기',
     detailsTitle: '판정 상세',
     closeDetails: '판정 상세 닫기',
     openDetails: (name: string, id: string) => `${name} · 결정 번호 ${id} · 상세 보기`,
     decisionNumber: '결정 번호',
-    noChanges: '이 검사에 남은 수정 이력이 없습니다.',
+    noChanges: '이 검사에 사람이 남긴 판정 이력이 없습니다.',
     clock: (zone: string) => `시각은 ${zone} 기준입니다.`,
     openPhoto: '검사 사진 보기',
-    openHistory: (name: string, count: number) => `${name} · ${num(count)}회 수정 이력 보기`,
-    editTitle: '수정 이력',
-    closeHistory: '수정 이력 닫기',
+    openHistory: (name: string, id: string, said: string) =>
+      `${name} · 결정 번호 ${id} · ${said} · 이력 보기`,
+    editTitle: '판정 이력',
+    closeHistory: '판정 이력 닫기',
     firstDecision: '최초 기록',
+    /** 상세의 차례: 사진, 자동 판정과 그 이유, 확정한 사람, 나머지 */
+    automatic: '자동 판정',
+    people: '사람의 판정',
+    rest: '기록 정보',
     current: '현재 결과',
     undo: '확정 되돌림',
     /** 다른 사람의 판정에 남긴 다른 의견 (되돌림이 아니다): 두 사람 확인의 다른 의견도 같다 */
@@ -688,8 +702,8 @@ export const line = {
     noActor: '작업자 기록 없음',
     partCheck: (who: string, when: string) => `부품을 직접 확인함 · ${who} · ${when}`,
     noTime: '시각 기록 없음',
-    unknownChange: '수정 내용 기록 없음',
-    editOrder: (zone: string) => `수정한 순서대로 표시합니다. 시각은 ${zone} 기준입니다.`,
+    unknownChange: '판정 내용 기록 없음',
+    editOrder: (zone: string) => `기록한 순서대로 표시합니다. 시각은 ${zone} 기준입니다.`,
     page: (n: number) => `${num(n)}쪽`,
     shown: (n: number) => `이 쪽 ${num(n)}건`,
     order: (newestFirst: boolean) => (newestFirst ? '최신 기록부터' : '오래된 기록부터'),
@@ -703,7 +717,9 @@ export const line = {
       string,
       string
     >,
-    editedTimes: (n: number) => `${num(n)}회 수정`,
+    /** 첫 확정은 확인이다. 수정은 사람이 판정을 바꿨을 때만 쓴다. */
+    confirmedBy: (who?: string) => (who ? `확인 · ${who}` : '확인'),
+    changedTimes: (n: number) => `수정 ${num(n)}회`,
     exportTitle: '파일로 내보내기',
     exportLead:
       '위 기간의 결정을 표와 같은 순서로 처음부터 최대 1,000건씩 내려받습니다. 다음 쪽이 있으면 이어서 내려받으십시오.',
@@ -778,7 +794,7 @@ export const line = {
     signature:
       'X-Modu-Timestamp 값, 마침표(.), X-Modu-Delivery-Id 값, 마침표(.), JSON 원문 바이트를 이 순서로 이어 붙입니다. 두 머리글의 값은 ASCII로 읽습니다. 서명 암호로 HMAC-SHA256을 계산하고 16진 문자열을 X-Modu-Signature-V2와 대조하십시오.',
     duplicate:
-      '시각이 허용 범위 안에 있는지 확인하고 프로젝트와 전송 번호(X-Modu-Delivery-Id)를 함께 기록하십시오. 결정·수정 통보에서는 판정 번호(decisionId)와 수정 이력도 확인합니다.',
+      '시각이 허용 범위 안에 있는지 확인하고 프로젝트와 전송 번호(X-Modu-Delivery-Id)를 함께 기록하십시오. 결정·수정 통보에서는 판정 번호(decisionId)와 판정 이력도 확인합니다.',
     originalSignature:
       '기존 X-Modu-Signature는 서명 암호로 JSON 원문 바이트에만 HMAC-SHA256을 적용한 16진 문자열입니다. 전송 번호와 시각은 이 서명으로 확인할 수 없습니다.',
     decisionRetry:
@@ -857,7 +873,8 @@ export const line = {
     failed: '저장하지 못했습니다.',
     forbidden: '관리자만 바꿀 수 있습니다.',
   },
-  nav: { keys: '라인 연동', decisions: '결정 기록' },
+  /** notices: 라인 연동을 제공하지 않는 버전에서 같은 화면의 이름 */
+  nav: { keys: '라인 연동', notices: '통보 설정', decisions: '결정 기록' },
   examples: {
     /** 사진 한 장의 판정을 확인하는 예시. 실제 장비에서는 전체 처리 시간에 별도의 기한을 둔다. */
     python: (server: string, project: string, model: string) =>

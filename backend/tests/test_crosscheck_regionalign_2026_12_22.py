@@ -51,6 +51,14 @@ def answer(rule, **result):
 RULE = dict(region.empty(1), exclude=[COVER])
 
 
+@pytest.fixture
+def line_opened(request, source):
+    """The line answers only in a release that offers it; the other sources run on the values this release ships with."""
+    if source == "line":
+        request.getfixturevalue("opened_release")
+
+
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("scene", ["plain", "pair", "shadow", "occluded", "repeat"])
 def test_defect_hidden_under_mask_never_passes_on_line(operating, tmp_path, monkeypatch, scene):
     def shot(dx=0, flaw=False):
@@ -68,6 +76,7 @@ def test_defect_hidden_under_mask_never_passes_on_line(operating, tmp_path, monk
         assert inspect(operating, "line", name, data, tmp_path, monkeypatch) == ("재검", HIDDEN)
 
 
+@pytest.mark.usefixtures("line_opened")
 @pytest.mark.parametrize("source", ["line", "upload", "folder", "watch", "single"])
 def test_enable_before_publication(operating, source, camera_root, monkeypatch):
     project = operating[3]
@@ -102,6 +111,7 @@ def test_16_bit_input_is_refused_on_the_single_photo_check(operating):
     assert res.status_code == 422 and res.json()["code"] == "unsupported_depth" and "verdict" not in res.json()
 
 
+@pytest.mark.usefixtures("line_opened")
 @pytest.mark.parametrize("source", ["line", "upload", "folder", "watch"])
 def test_16_bit_input_is_recorded_as_a_recheck(operating, source, camera_root, monkeypatch):
     activate(operating[3])

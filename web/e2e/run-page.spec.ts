@@ -92,6 +92,7 @@ test('검사 삭제 확인은 남은 재검 장수를 말한다', async ({ page 
   const left = await page.locator('.run-counts > div').last().locator('b').innerText();
   await page.locator('details.run-fold > summary').last().click();
   await page.getByRole('button', { name: '보관', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '보관', exact: true }).click();
   await page.getByRole('button', { name: '검사 삭제' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText(`남은 재검 ${left}장이 있습니다.`);
@@ -764,7 +765,9 @@ for (const open of [false, true])
         return under;
       });
     expect(await covered()).toEqual([]);
-    await expect(page.locator('.review .held-note').first()).toContainText('자동 합격 보류 중');
+    await expect(page.locator('.review .held-note').first()).toContainText(
+      '이번 버전은 자동 합격을 열지 않습니다.',
+    );
     await page.locator('.review').getByText('근거 보기').first().click({ trial: true });
     // 확정 단추는 안내가 있어도 첫 화면에 다 보인다.
     for (const name of ['합격으로 확정', '불합격으로 확정'])
@@ -985,7 +988,7 @@ test('없는 검사는 두 역할이 같은 문장과 목록으로 가는 단추
     await expect(page.getByRole('heading', { name: '검사 번호 run-no' })).toBeVisible();
     await expect(block).toContainText('이 검사를 찾을 수 없습니다. 검사 목록에서 다시 여십시오.');
     await expect(block.getByRole('button', { name: '다시 시도' })).toHaveCount(0);
-    await block.getByRole('link', { name: '검사 목록', exact: true }).click();
+    await page.locator('.page-head').getByRole('link', { name: '검사 목록', exact: true }).click();
     await expect(page).toHaveURL(/\/operate\/inspect$/);
   }
 });
@@ -1168,7 +1171,7 @@ for (const role of ['admin', 'manager', 'inspector'] as const)
         const region = page.getByRole('note').filter({ hasText: '검사 영역' });
         await expect(region).toBeVisible();
         await expect(page.getByText('두 사람 확인 대기 사진')).toBeVisible();
-        await expect(page.locator('.held-note')).toHaveCount(role === 'inspector' ? 1 : 2);
+        await expect(page.locator('.held-note')).toHaveCount(1);
         await expect(start).toBeEnabled();
         await expect(start).toBeInViewport({ ratio: 1 });
         const running = await start.boundingBox();
@@ -1277,7 +1280,7 @@ for (const role of ['admin', 'manager'] as const)
             await expect(page.getByText('두 사람 확인 대기 사진')).toBeVisible();
             await expect(page.locator('.replaced-photos')).toBeVisible();
             await expect(page.locator('.skipped-frames')).toBeVisible();
-            await expect(page.locator('.held-note')).toHaveCount(2);
+            await expect(page.locator('.held-note')).toHaveCount(1);
           }
           await expect(start).toBeInViewport({ ratio: 1 });
           const watching = (await start.boundingBox())!;
@@ -1569,7 +1572,7 @@ for (const role of ['manager', 'inspector'] as const)
       await expect(done).toHaveCount(0);
       await reject.click();
     }
-    await expect(done).toContainText('불합격 사진을 모두 확인했습니다');
+    await expect(done).toContainText('5장 확인을 마쳤습니다(합격 0 · 불합격 5)');
     await expect(page.locator('.review-remaining')).toHaveText('남은 사진 없음');
     await expect(link).toHaveCount(0);
     await expect(done).not.toHaveClass(/waiting/);
@@ -1582,8 +1585,16 @@ test('보기 전용은 재검 사진만 골라 가린 곳 때문에 재검한 �
     window.runFaults.change = {
       listInspectionRows: (rows: { items: { verdict?: string }[] }) => ({
         ...rows,
-        items: rows.items.map((row) =>
-          row.verdict === 'REVIEW' ? { ...row, reason: 'inspection_region_hidden' } : row,
+        items: rows.items.map((row, index) =>
+          row.verdict === 'REVIEW'
+            ? {
+                ...row,
+                reason:
+                  index === rows.items.findIndex((r) => r.verdict === 'REVIEW')
+                    ? 'too_large'
+                    : 'inspection_region_hidden',
+              }
+            : row,
         ),
       }),
     };
@@ -1591,9 +1602,16 @@ test('보기 전용은 재검 사진만 골라 가린 곳 때문에 재검한 �
   await page.getByRole('link', { name: /열기/ }).click();
   await page.getByRole('radio', { name: /^재검 / }).check();
   const rows = page.locator('.inspector-results tbody tr');
-  await expect(rows.first()).toContainText('가린 곳의 불량은 모델이 볼 수 없습니다.');
+  // 여러 사진에 같은 사유는 표 위에 한 번 있고, 사유가 다른 사진은 자기 행에 적는다
+  const shared = page.getByText(
+    /^확인 대기 사진의 사유: .*가린 곳의 불량은 모델이 볼 수 없습니다\./,
+  );
+  await expect(shared).toHaveCount(1);
+  await expect(shared).toBeInViewport();
+  await expect(rows.first()).toContainText('사진이 너무 커서 판정하지 못했습니다.');
+  await expect(rows.filter({ hasText: '가린 곳의 불량은' })).toHaveCount(0);
   await expect(rows.filter({ hasNotText: '재검' })).toHaveCount(0);
-  await rows.first().getByRole('button').click();
+  await rows.nth(1).getByRole('button').click();
   await expect(page.locator('.review-side')).toContainText(
     '가린 곳의 불량은 모델이 볼 수 없습니다.',
   );

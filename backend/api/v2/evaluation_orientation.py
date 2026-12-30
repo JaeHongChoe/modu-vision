@@ -725,7 +725,7 @@ def sentence(facts):
         return f"평가 사진 중 방향 정보가 있는 {facts['photos']:,}장을 검사와 다른 방향으로 읽었습니다."
     return (f"평가 사진 {facts['unread']:,}장의 방향 정보를 확인하지 못했습니다. "
             "원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다. 이 안내가 계속 남으면 " +
-            ("다시 평가하십시오. 자동 합격에는 새 학습이 필요합니다." if facts.get("canReevaluate") else "다시 학습하십시오."))
+            ("다시 평가하십시오. 다시 평가한 결과는 자동 합격의 근거로 쓰지 않습니다." if facts.get("canReevaluate") else "다시 학습하십시오."))
 
 
 def training(project, model_id, entry=None):
@@ -744,9 +744,9 @@ def training_sentence(facts):
         return CHECKING
     if facts["status"] == "affected":
         return (f"학습 사진 중 방향 정보가 있는 {facts['photos']:,}장을 검사와 다른 방향으로 학습했습니다. "
-                "다시 학습하기 전까지 자동 합격은 보류됩니다.")
+                "다시 학습하십시오. 이 모델의 자동 합격은 보류됩니다.")
     return (f"학습 사진 {facts['unread']:,}장의 방향 정보를 확인하지 못했습니다. "
-            "원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다. 이 안내가 계속 남으면 다시 학습하십시오. 그때까지 자동 합격은 보류됩니다.")
+            "원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다. 이 안내가 계속 남으면 다시 학습하십시오. 이 모델의 자동 합격은 보류됩니다.")
 
 
 def notice(project, model_id, entry):

@@ -75,8 +75,9 @@ def test_a_held_model_never_lists_every_condition_as_met(monkeypatch):
 
 
 def test_the_lock_of_the_release_is_named_when_every_other_condition_is_met(monkeypatch):
-    state = {"photoLabels": [], "activeModelId": "m", "fieldAuditPercent": 100}
-    gate = gate_of(evidence.current_controls(dict(config(state), storedPassFacts=MET), state), at=10., caught=97)
+    state = {"photoLabels": [], "activeModelId": "m", "fieldAuditPercent": 100, **WATCH_OFF}
+    now = evidence.current_controls(dict(config(state), storedPassFacts=MET), state, stream=drift_watch.ANY_INPUT)
+    gate = gate_of(now, at=10., caught=97)
     assert gate["reviewAllNormal"] is True
     unmet = [row for row in listed(monkeypatch, state, gate)[0] if row["state"] != "met"]
     assert unmet == [dict(key="other", state="unmet", reason="automatic_pass_not_offered")]
@@ -260,6 +261,7 @@ def test_anomaly_scores_between_the_edges_still_go_to_people():
     assert (load["passed"], load["rejected"], load["review"]) == (1, 1, 2)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_build_reports_nothing_to_estimate_once_open_and_nothing_for_sorting(monkeypatch):
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: MET)
     state = {"photoLabels": [], "activeModelId": "m", **WATCH_OFF}

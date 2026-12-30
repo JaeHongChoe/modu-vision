@@ -51,12 +51,17 @@ export const schedule = {
   alert: '기한 초과 알림',
   alertAfter: (seconds: number | null | undefined) =>
     seconds == null
-      ? '확인 불가. 서비스 환경 파일의 MODU_BACKUP_MAX_AGE_SECONDS를 확인하십시오.'
+      ? '확인 불가. 아래 ‘설치 담당자용’의 설정을 확인하십시오.'
       : seconds > 0
         ? `마지막 성공 후 ${hours(seconds)}이 지나면 알림`
         : '꺼짐',
   alertShort:
-    '알림 기한이 예약 간격보다 짧아 백업이 제때 끝나도 기한 초과로 알립니다. 서비스 환경 파일의 MODU_BACKUP_MAX_AGE_SECONDS를 예약 간격보다 길게 바꾸십시오.',
+    '알림 기한이 예약 간격보다 짧아 백업이 제때 끝나도 기한 초과로 알립니다. 설치 담당자에게 알림 기한을 예약 간격보다 길게 바꾸도록 요청하십시오.',
+  /** 명령과 환경 변수 이름은 이 접힘에만 둔다 */
+  installer: '설치 담당자용',
+  scheduleNote: '서버에서 이 명령으로 백업 예약을 확인하거나 켭니다.',
+  alertSetting:
+    '서비스 환경 파일에서 기한 초과 알림의 기한은 MODU_BACKUP_MAX_AGE_SECONDS(초), 예약 백업 보관 개수는 MV_BACKUP_KEEP입니다.',
   running: '백업이 진행 중입니다.',
   reason: '실패 사유',
   noReason: '사유 기록 없음. 서버의 백업 로그를 확인하십시오.',
@@ -64,13 +69,13 @@ export const schedule = {
     `${when ? `${when} ` : ''}예약 백업이 결과 없이 끝나 실패로 표시합니다. 서버 전원이 꺼졌거나 백업이 강제로 종료되었을 수 있습니다. 서버의 백업 로그를 확인하고 다시 백업하십시오.`,
   ahead:
     '마지막 성공 시각이 서버의 현재 시각보다 늦습니다. 서버 시계가 뒤로 바뀐 것으로 보입니다. 시계를 확인하고 다시 백업하십시오.',
-  missing: '설치된 백업 예약이 없습니다. 아래 명령을 서버에서 실행하여 예약을 설치하십시오.',
+  missing: '설치된 백업 예약이 없습니다. 아래 ‘설치 담당자용’의 명령으로 예약을 설치하십시오.',
   missingNote:
     '이 명령은 서비스를 잠시 멈추고 서비스와 백업 예약을 함께 등록합니다. 서버를 deploy/run으로 직접 실행하고 있다면 먼저 종료하십시오.',
-  inactive: '백업 예약이 꺼져 있습니다. 아래 명령을 서버에서 실행하여 예약을 켜십시오.',
+  inactive: '백업 예약이 꺼져 있습니다. 아래 ‘설치 담당자용’의 명령으로 예약을 켜십시오.',
   other:
-    '이 계정에 설치된 백업 예약은 다른 데이터 폴더를 백업합니다. 아래 명령으로 예약 설정을 확인하십시오.',
-  unknown: '예약 상태를 확인하지 못했습니다. 아래 명령으로 서버에서 확인하십시오.',
+    '이 계정에 설치된 백업 예약은 다른 데이터 폴더를 백업합니다. 아래 ‘설치 담당자용’의 명령으로 예약 설정을 확인하십시오.',
+  unknown: '예약 상태를 확인하지 못했습니다. 아래 ‘설치 담당자용’의 명령으로 확인하십시오.',
   requestedBy: (name: string) => `${name} 실행`,
 };
 
@@ -86,7 +91,7 @@ export const startBackup = {
     ]
       .filter(Boolean)
       .join(' '),
-  line: '서비스가 멈춘 동안 라인의 판정 요청에 응답하지 않습니다. 실시간 검사와 진행 중인 검사는 다시 시작한 뒤 이어집니다.',
+  line: '서비스가 멈춘 동안에는 검사하지 않습니다. 실시간 검사와 진행 중인 검사는 다시 시작한 뒤 이어집니다.',
   work: (w: Work) => `지금 실행 중 · ${work(w)}`,
   accept: (w: Work) =>
     `실행 중인 ${[w.training ? `학습 ${ko(w.training)}건` : '', w.other ? `작업 ${ko(w.other)}건` : ''].filter(Boolean).join('과 ')}이 중단되며 자동으로 다시 시작하지 않는다는 것을 확인했습니다.`,
@@ -118,16 +123,16 @@ export const keep = {
   label: '예약 백업 보관 개수',
   current: (count: number) => `현재 ${ko(count)}개`,
   saved: (who: string) => `이 화면에서 저장한 값입니다. ${who}`,
-  environment: '서비스 환경의 MV_BACKUP_KEEP 값입니다. 지정하지 않으면 7개입니다.',
+  environment: '설치 설정의 값입니다. 지정하지 않으면 7개입니다.',
   precedence: (environment: number | null | undefined) =>
-    `이 화면에서 저장한 값이 서비스 환경의 MV_BACKUP_KEEP${environment ? `(${ko(environment)}개)` : ''}보다 우선합니다.`,
+    `이 화면에서 저장한 값이 설치 설정${environment ? `(${ko(environment)}개)` : ''}보다 우선합니다.`,
   size: (count: number, size: string) =>
     `${ko(count)}개를 보관하면 최근 백업 기준 약 ${size}가 필요합니다.`,
   fewer: (files: number | undefined, to: number) =>
     `다음 예약 백업이 성공하면 새 백업을 포함해 최근 예약 백업 ${ko(to)}개를 남기고 그보다 오래된 예약 백업을 지웁니다. ${files == null ? '현재 백업 파일 수를 확인할 수 없습니다.' : `현재 백업 폴더의 파일은 모두 ${ko(files)}개입니다.`} 지운 백업은 되돌릴 수 없습니다.`,
   invalid: '1부터 9,999까지의 정수를 입력하십시오.',
   submit: '저장',
-  clear: '서비스 환경 값 사용',
+  clear: '설치 설정 값 사용',
   done: '보관 개수를 저장했습니다. 다음 예약 백업부터 적용합니다.',
   locked: '이 서버의 백업 예약을 확인할 수 있을 때 바꿀 수 있습니다.',
   broken: '보관 개수를 확인할 수 없어 예약 백업이 중단됩니다. 보관 개수를 다시 저장하십시오.',
@@ -179,9 +184,11 @@ export const copies = {
   labelHint: '0으로 저장하면 자동으로 지우지 않습니다.',
   current: (days: number) => (days ? `현재 ${ko(days)}일` : '현재 자동으로 지우지 않음'),
   saved: (who: string) => `이 화면에서 저장한 값입니다. ${who}`,
-  environment: '서비스 환경의 MODU_INSPECTION_COPY_RETENTION_DAYS 값입니다.',
+  environment: '설치 설정의 값입니다.',
+  installer: '설치 담당자용',
+  installerNote: '설치 설정은 서비스 환경 파일의 MODU_INSPECTION_COPY_RETENTION_DAYS(일)입니다.',
   precedence: (days: number | null | undefined) =>
-    `이 화면에서 저장한 값이 서비스 환경의 MODU_INSPECTION_COPY_RETENTION_DAYS${days == null ? '' : `(${ko(days)}일)`}보다 우선합니다. 서비스를 다시 시작하지 않아도 한 시간 안에 적용됩니다.`,
+    `이 화면에서 저장한 값이 설치 설정${days == null ? '' : `(${ko(days)}일)`}보다 우선합니다. 서비스를 다시 시작하지 않아도 한 시간 안에 적용됩니다.`,
   marked:
     '보관 기한은 저장한 뒤에 만든 사본에 적용합니다. 서버가 저장하면서 기록한 사본만 지웁니다. 이전 버전이 만들었거나 저장하는 도중에 서버가 멈춘 사본처럼 기록이 없는 사본은 이 기한에 포함할 수 없으며, 장수를 아래 ‘검사 사본 정리’에 표시합니다.',
   covers: (at: string) => `${at} 뒤에 만든 사본에 적용합니다.`,
@@ -199,10 +206,10 @@ export const copies = {
   earlierConfirm: (n: number) =>
     `이미 있는 사본 ${ko(n)}장에도 적용합니다. 기한이 지난 사본은 한 시간 안에 지워지며 되돌릴 수 없습니다.`,
   clearNote: (days: number) =>
-    `‘서비스 환경 값 사용’을 누르면 그 뒤에 만든 사본에 ${ko(days)}일을 적용합니다.`,
+    `‘설치 설정 값 사용’을 누르면 그 뒤에 만든 사본에 ${ko(days)}일을 적용합니다.`,
   invalid: '0부터 36,500까지의 정수를 입력하십시오.',
   submit: '저장',
-  clear: '서비스 환경 값 사용',
+  clear: '설치 설정 값 사용',
   done: '보관 기한을 저장했습니다.',
   broken:
     '저장한 보관 기한을 확인할 수 없어 사본을 지우지 않고 있습니다. 보관 기한을 다시 저장하십시오.',
@@ -211,7 +218,7 @@ export const copies = {
 export const upgrade = {
   nav: '업그레이드 준비',
   title: '업그레이드 준비',
-  lead: '업그레이드 전에 확인할 상태와 서버에서 실행할 명령입니다. 업그레이드, 되돌리기와 운영 데이터 복원은 서비스를 멈추므로 화면에서 실행하지 않습니다.',
+  lead: '업그레이드, 되돌리기와 운영 데이터 복원은 서비스를 멈추므로 서버에서 명령으로 실행합니다.',
   loading: '업그레이드 준비 상태를 읽는 중입니다.',
   failed: '업그레이드 준비 상태를 읽지 못했습니다.',
   stateTitle: '현재 상태',
@@ -260,10 +267,10 @@ export const upgrade = {
   stepsTitle: '서버에서 실행할 명령',
   stepsLead:
     '서비스 계정으로 서버에 로그인하여 순서대로 실행하십시오. 경로는 이 서버의 값입니다. 업그레이드 도구는 학습 장치와 선택 구성을 설치된 그대로 이어받습니다.',
-  upgradeTitle: '업그레이드',
+  upgradeTitle: '소스 저장소로 업그레이드',
   pause: '1. 작업하는 동안 백업 예약을 멈춥니다.',
   run: '2. 새_커밋_SHA를 공급받은 커밋 번호로 바꾸어 실행합니다. 업그레이드 도구가 서비스를 멈추고 백업한 뒤 설치하고 다시 시작합니다. 출력된 이전 커밋과 백업 경로를 보관하십시오.',
-  resume: '3. 로그인, 운영 모델, 라인 판정을 확인한 뒤 백업 예약을 다시 켭니다.',
+  resume: '3. 로그인, 운영 모델, 검사를 확인한 뒤 백업 예약을 다시 켭니다.',
   rollbackTitle: '되돌리기',
   rollback: (previous: string, archive?: string | null) =>
     `이전 버전(${previous})과 그 버전의 데이터로 되돌립니다. ${archive ? `업그레이드할 때 만든 사본이 없으므로 업그레이드 전 백업(${archive})으로 되돌리는 명령을 이어서 안내합니다. ` : ''}되돌리면 사라질 기록과 취소될 변경의 목록이 먼저 나오며, 확인한 뒤 출력된 명령을 다시 실행해야 되돌립니다. 업그레이드 이후의 데이터는 이름을 바꾼 폴더에 남습니다. 백업 예약을 먼저 멈추십시오.`,
@@ -272,8 +279,8 @@ export const upgrade = {
   restoreTitle: '운영 데이터 복원',
   restore:
     '가장 최근 백업으로 운영 데이터를 바꿉니다. 백업 이후의 사진과 판정은 복원되지 않으며, 지금의 데이터는 이름을 바꾼 폴더에 남습니다. 다른 백업을 쓰려면 MV_BACKUP_NAME을 바꾸십시오. 복원 후에는 입력 변화 감시를 처음부터 다시 시작합니다.',
-  bundleTitle: '오프라인 설치 묶음 확인',
+  bundleTitle: '받은 설치 파일로 업그레이드',
   bundleCheck:
-    '별도로 전달받은 SHA-256과 첫 명령의 출력을 대조한 뒤 묶음을 풀고 파일 목록을 확인합니다. 마지막 명령이 오류 없이 끝나야 합니다. COMMIT-SELECTION은 받은 파일 이름으로 바꾸십시오.',
+    '별도로 전달받은 SHA-256과 첫 명령의 출력을 대조한 뒤 묶음을 풀고 파일 목록을 확인합니다. 마지막 명령이 오류 없이 끝나야 합니다. COMMIT-SELECTION은 받은 파일 이름으로 바꾸십시오. 확인을 마친 새 버전은 다른 빈 폴더에 설치합니다.',
   guide: '업그레이드 안내',
 };

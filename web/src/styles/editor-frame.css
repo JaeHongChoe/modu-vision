@@ -7,7 +7,7 @@
 
 /* ----- 제목: 편집기에서는 한 줄 ----- */
 .data-screen:has(.det) > div:first-child > .eyebrow,
-.data-screen:has(.det) > div:first-child > .lead {
+.data-screen:has(.det) > :is(div:first-child, .lead-below) > .lead {
   display: none;
 }
 main:has(> .data-screen .det) {
@@ -564,6 +564,9 @@ main:has(> .reading-data .reading-editor) {
 }
 .reading-bar .save-line {
   margin: 0 0 0 auto;
+}
+.save-line > p {
+  margin: 0;
 }
 .reading-side {
   display: flex;

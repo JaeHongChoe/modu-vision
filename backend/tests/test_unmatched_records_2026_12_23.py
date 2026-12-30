@@ -789,7 +789,7 @@ def test_a_second_word_on_a_photo_that_is_in_no_sample_reads_no_other_record(pla
     percent(plant.manager, plant.base, 100)
     run = inspected(plant, ("first", "OK"))
     state, asked = store.metadata(plant.project)[0], []
-    monkeypatch.setattr(field_reviews, "_rebuild", lambda *_: asked.append(1) or True)
+    monkeypatch.setattr(field_reviews, "_rebuild", lambda *_, **__: asked.append(1) or True)
     with decision_records.connection(plant.directory) as db:
         db.execute("update mes.decisions set body=json_set(body,'$.fieldAssignment',null) where id=?", (run_id(run) + "-1",))
         word = dict(run=run_id(run), photoId=1, at="2026-12-24T00:00:00+00:00")

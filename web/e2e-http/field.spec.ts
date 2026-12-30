@@ -321,9 +321,7 @@ test('현장에서 제안된 이름표를 확인하고 고정한 사진에서 �
   await expect(page.getByRole('row', { name: /^재검률/ })).toContainText(
     `11장 중 ${initialReviews}장`,
   );
-  await expect(page.getByRole('row', { name: /^재검률/ })).toContainText(
-    '이후 확정한 사진도 포함합니다.',
-  );
+  await expect(page.locator('.lead')).toContainText('현재 운영 모델이 판정한 사진만 셉니다(');
   await page
     .locator('summary')
     .filter({ hasText: /^허용 범위/ })
@@ -338,11 +336,10 @@ test('현장에서 제안된 이름표를 확인하고 고정한 사진에서 �
     .locator('summary')
     .filter({ hasText: /^허용 범위/ })
     .click();
-  // 자동 합격을 보류한 날뿐이다. 허용 범위가 0이어도 재검률은 보이기만 하고 비교하지 않는다(S39).
-  await expect(page.getByRole('row', { name: /^재검률/ })).toContainText('비교하지 않음');
-  await expect(
-    page.getByText(/합격 후보를 모두 사람이 확인하므로 허용 범위와 비교하지 않습니다/).first(),
-  ).toBeVisible();
+  // 자동 합격을 보류한 날뿐이다. 허용 범위가 0이어도 재검률은 보이기만 하고 허용 범위를 적용하지 않는다(S39).
+  await expect(page.getByRole('row', { name: /^재검률/ })).toContainText(
+    '적용하지 않음자동 합격 보류 중',
+  );
   // 사진 특성은 그대로 비교한다.
   await expect(page.locator('#drift-state')).toContainText('허용 범위를 벗어난 항목이');
   const evidence = page.getByRole('img', { name: '근거 사진 1', exact: true }).first();
@@ -351,6 +348,8 @@ test('현장에서 제안된 이름표를 확인하고 고정한 사진에서 �
     .poll(() => evidence.evaluate((img) => (img as HTMLImageElement).naturalWidth))
     .toBeGreaterThan(0);
   await fieldCapture(page, 'alert');
+  // 변화 감지는 운영 현황으로 돌아간다. 현장에서 배운 것은 모델 묶음에 있다.
+  await page.locator('.op-tabs').getByRole('link', { name: '모델', exact: true }).click();
   await page.getByRole('link', { name: '현장에서 배운 것' }).click();
   for (const photo of rows.items.slice(2)) {
     const proposed = await api<{ photoId: string }>(base + '/field/candidates', {

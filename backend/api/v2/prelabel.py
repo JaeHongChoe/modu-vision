@@ -299,7 +299,7 @@ def _start_boxes(request, project, body, fields):
             if body.budget is not None:
                 if calibration["status"] != "ready" or calibration.get("modelVersion") != version:
                     code = calibration["status"] if calibration.get("modelVersion") == version else "calibration_required"
-                    raise ApiV2Error(409, code, "이 모델의 검증 사진으로 사전 박스 기준을 먼저 계산하십시오.")
+                    raise ApiV2Error(409, code, "이 모델의 초안 정확도를 먼저 맞추십시오.")
                 selected = target_photos(project, store.preview_state(project), body.photoIds)
                 if (reviewed := reviewed_targets.get()) is not None and reviewed != target_digest(selected):
                     raise ApiV2Error(412, "revision_changed", TARGETS_CHANGED)

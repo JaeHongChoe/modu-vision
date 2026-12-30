@@ -129,6 +129,25 @@ def test_another_normal_class_does_not_take_a_miss_away(candidate, monkeypatch):
     assert later(project)["comparison"]["missed"] >= 1
 
 
+@pytest.mark.parametrize("change,counted", [
+    (dict(), 0), (dict(label="긁힘"), 1), (dict(recordedMiss=True), 1), (dict(good=frozenset()), 1),
+    (dict(log=[["OK", "합격품"]]), 1), (dict(log=[["OK", None]]), 1), (dict(log=[["OK", "합격품"]], label="합격품", gone="OK"), 0),
+    (dict(log=[["OK", "합격품"]], label="합격품"), 1)])
+def test_a_good_photo_of_the_earlier_role_is_no_miss(change, counted):
+    """The good label is another one than when the model answered. What the model called good is right for a photo of the
+    earlier good label, and for no other one; a name that can mean another label by now proves nothing."""
+    photo = dict(label=change.get("label", "OK"), sha256="1", reviewed=True)
+    if change.get("recordedMiss"):
+        photo["recordedMiss"] = True
+    names = [name for name in ("OK", "NG", "긁힘", "흠", "합격품") if name != change.get("gone")]
+    state = dict(photos={"p": photo}, labels=names, normal_label="흠", labelRenames=change.get("log", []))
+    row = dict(photoId="p", prediction="OK", verdict="OK", modelVerdict="OK")
+    today = later_results._Today(dict(task="classification"), state)
+    for comparison in (False, True):
+        assert today.count(dict(photos=[row]), {"p": dict(photo, label="OK")}, good=change.get("good", frozenset({"ok"})),
+                           comparison=comparison)[0] == counted
+
+
 def test_a_comparison_judges_again_after_the_model_files_changed(candidate, monkeypatch):  # noqa: F811
     """R292: the kept answers belong to the files that gave them. What the earlier files missed is still told."""
     _, project, _ = candidate

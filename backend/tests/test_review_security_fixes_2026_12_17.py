@@ -707,7 +707,7 @@ def test_snapshot_deletion_names_the_frozen_record_and_rechecks_it(session, chan
     path = f"{API}/{project}/snapshots"
     saved = client.post(path, json={"name": "교대 전"}).json()
     assert saved["summary"]["total"] == 2
-    rid, _ = start_journey(session, "교대 전 스냅샷을 지워 주십시오.", [
+    rid, _ = start_journey(session, "교대 전 저장한 시점을 지워 주십시오.", [
         ("delete_snapshot", dict(project_id=project, snapshot_id=saved["id"])),
         ("final", {"text": "마쳤습니다."}),
     ], project=project)
@@ -715,8 +715,8 @@ def test_snapshot_deletion_names_the_frozen_record_and_rechecks_it(session, chan
     assert card["tool"] == "delete_snapshot" and card["recoverable"] is False
     assert card["target"]["snapshot_id"] == saved["id"]
     assert card["target"]["writeChange"]["lines"] == [
-        "스냅샷 ‘교대 전’을 지웁니다. 기록한 사진은 2장입니다.",
-        "스냅샷 기록만 지워지며 사진과 이름표는 그대로입니다. 지운 스냅샷은 되돌릴 수 없습니다."]
+        "저장한 시점 ‘교대 전’을 지웁니다. 기록한 사진은 2장입니다.",
+        "저장한 시점 기록만 지워지며 사진과 이름표는 그대로입니다. 지운 시점은 되돌릴 수 없습니다."]
     assert [item["id"] for item in client.get(path).json()["items"]] == [saved["id"]]
     if change == "replace":
         assert client.delete(f"{path}/{saved['id']}").status_code == 204
@@ -736,8 +736,8 @@ def test_simple_writes_show_their_values_on_the_card(session):  # noqa: F811
     for message, call, expected in [
         ("이름표를 추가해 주십시오.", ("create_label", dict(project_id=project, body={"name": "찍힘"})),
          ["이름표 ‘찍힘’을 추가합니다.", "사진의 이름표는 바뀌지 않습니다."]),
-        ("스냅샷을 만들어 주십시오.", ("create_snapshot", dict(project_id=project, body={"name": "1차"})),
-         ["지금의 사진과 이름표로 스냅샷 ‘1차’를 만듭니다.", "사진과 이름표는 바뀌지 않습니다."]),
+        ("자료 시점을 저장해 주십시오.", ("create_snapshot", dict(project_id=project, body={"name": "1차"})),
+         ["지금의 사진과 이름표로 자료 시점 ‘1차’를 저장합니다.", "사진과 이름표는 바뀌지 않습니다."]),
     ]:
         rid, _ = start_journey(session, message, [call, ("final", {"text": "끝났습니다."})], project=project)
         card = wait(client, rid, "approval", "done", "failed")["events"][-1]
@@ -753,7 +753,7 @@ def test_simple_writes_show_their_values_on_the_card(session):  # noqa: F811
         "새 프로젝트 ‘새 검사’를 만듭니다.", "작업 종류 · 검출 (기본값과 다름)",
         "팀 전체 기본 역할 · 보기 전용 (기본값)",
         "개별 역할이 없는 사람은 사진과 결과를 확인하고 결정 기록과 보고서를 내려받습니다.",
-        "방향 표시 · 사용 안 함 (기본값)", "목표 미검률 · 5% (기본값)", "재검 기준값 · 0.6 (기본값)",
+        "방향 표시 · 사용 안 함 (기본값)", "놓친 불량 비율 목표 · 5% (기본값)", "재검 기준값 · 0.6 (기본값)",
     ], card
 
 
@@ -779,7 +779,7 @@ def test_create_uses_the_operators_words_and_saves_the_card(session, request_tex
     lines = target["writeChange"]["lines"]
     assert ("팀 전체 기본 역할 · 팀원 (기본값과 다름)" if role == "team" else "팀 전체 기본 역할 · 보기 전용 (기본값)") in lines
     assert ("방향 표시 · 사용 (기본값과 다름)" if direction else "방향 표시 · 사용 안 함 (기본값)") in lines
-    assert "목표 미검률 · 5% (기본값)" in lines and "재검 기준값 · 0.6 (기본값)" in lines
+    assert "놓친 불량 비율 목표 · 5% (기본값)" in lines and "재검 기준값 · 0.6 (기본값)" in lines
     respond(client, rid, "approval", card, approve=True)
     assert wait(client, rid, "done", "failed")["state"] == "done"
     found = [x for x in client.get(API).json()["items"] if x["name"] == proposed["name"]]
@@ -822,7 +822,7 @@ def test_project_options_require_the_specific_value_in_the_operators_own_words()
     shown = lines(CreateProjectBody(**named))
     assert "검사 구분 · 양품/불량 분류 (기본값과 다름)" in shown
     assert "양품 이름표 · ‘양품 A’ (기본값과 다름)" in shown
-    assert "목표 미검률 · 2.5% (기본값과 다름)" in shown
+    assert "놓친 불량 비율 목표 · 2.5% (기본값과 다름)" in shown
     assert "확인으로 보낼 양품 비율 · 15% (기본값과 다름)" in shown
     assert "재검 기준값 · 0.91 (기본값과 다름)" in shown
     for role, label in [("team", "팀원"), ("labeller", "라벨러"), ("inspector", "검사자")]:

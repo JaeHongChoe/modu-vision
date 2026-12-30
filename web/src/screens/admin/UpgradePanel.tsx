@@ -6,13 +6,16 @@ import { useUpgradeCheck, useUpgradeReadiness } from '../../api/setupHooks';
 import type { UpgradeReadiness } from '../../api/setup';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
+import { Fold } from '../../components/Fold';
 import { FormError } from '../../components/FormError';
 import { LoadingBlock } from '../../components/StateMessage';
 import { formatEventTime, formatGiB } from '../../domain/format';
 import { care as C, upgrade as M } from '../../messages.serverCare';
 import { ReadFailure } from '../StorageReadNotice';
 import { helpPath } from '../help/manual';
+import { useRunningVersion } from './AdminSummary';
 import { Command } from './CareForm';
+import { UpgradeComparisonCard } from './UpgradeComparisonCard';
 
 const short = (revision: string | null | undefined) => revision?.slice(0, 12) ?? M.unknown;
 
@@ -45,6 +48,7 @@ export function UpgradePanel() {
           <Steps v={v} />
         </>
       )}
+      <UpgradeComparisonCard />
     </div>
   );
 }
@@ -53,6 +57,7 @@ function State({ v }: { v: UpgradeReadiness }) {
   const work = v.runningWork;
   const total = (work.training ?? 0) + (work.inspections ?? 0) + (work.other ?? 0);
   const last = formatEventTime(v.lastBackupAt);
+  const version = useRunningVersion();
   return (
     <section className="stack" aria-labelledby="upgrade-state">
       <h2 id="upgrade-state" className="h3">
@@ -63,7 +68,7 @@ function State({ v }: { v: UpgradeReadiness }) {
           <tbody>
             <tr>
               <th scope="row">{M.version}</th>
-              <td className="mono">{short(v.runningRevision ?? v.installedRevision)}</td>
+              <td>{version || short(v.runningRevision ?? v.installedRevision)}</td>
             </tr>
             <tr>
               <th scope="row">{M.folder}</th>
@@ -203,20 +208,17 @@ function Steps({ v }: { v: UpgradeReadiness }) {
         {M.stepsTitle}
       </h2>
       <p className="small muted">{M.stepsLead}</p>
-      {c.upgrade && (
-        <Card pad className="stack">
-          <h3 className="h4">{M.upgradeTitle}</h3>
-          <p>{M.pause}</p>
-          <Command text={c.pauseSchedule} label={M.pause} />
-          <p>{M.run}</p>
-          <Command text={c.upgrade} label={M.upgradeTitle} />
-          <p>{M.resume}</p>
-          <Command text={c.resumeSchedule} label={M.resume} />
-        </Card>
-      )}
+      <Card pad className="stack">
+        <h3 className="h4">{M.bundleTitle}</h3>
+        <p>{M.bundleCheck}</p>
+        <Command text={c.bundleCheck} label={M.bundleTitle} />
+      </Card>
+      <Fold summary={M.restoreTitle}>
+        <p>{M.restore}</p>
+        <Command text={c.restore} label={M.restoreTitle} />
+      </Fold>
       {v.checkout && (
-        <Card pad className="stack">
-          <h3 className="h4">{M.rollbackTitle}</h3>
+        <Fold summary={M.rollbackTitle}>
           {c.rollback ? (
             <>
               <p>{M.rollback(v.rollbackPrevious ?? '', v.rollbackArchive)}</p>
@@ -225,18 +227,18 @@ function Steps({ v }: { v: UpgradeReadiness }) {
           ) : (
             <p className="small">{M.rollbackNone}</p>
           )}
-        </Card>
+        </Fold>
       )}
-      <Card pad className="stack">
-        <h3 className="h4">{M.restoreTitle}</h3>
-        <p>{M.restore}</p>
-        <Command text={c.restore} label={M.restoreTitle} />
-      </Card>
-      <Card pad className="stack">
-        <h3 className="h4">{M.bundleTitle}</h3>
-        <p>{M.bundleCheck}</p>
-        <Command text={c.bundleCheck} label={M.bundleTitle} />
-      </Card>
+      {c.upgrade && (
+        <Fold summary={M.upgradeTitle}>
+          <p>{M.pause}</p>
+          <Command text={c.pauseSchedule} label={M.pause} />
+          <p>{M.run}</p>
+          <Command text={c.upgrade} label={M.upgradeTitle} />
+          <p>{M.resume}</p>
+          <Command text={c.resumeSchedule} label={M.resume} />
+        </Fold>
+      )}
     </section>
   );
 }

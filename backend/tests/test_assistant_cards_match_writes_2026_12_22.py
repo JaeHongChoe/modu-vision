@@ -42,6 +42,7 @@ def line_record(project, pid, ident, verdict, dot):
             modelVerdict={"합격": "OK", "불합격": "NG"}.get(verdict, "REVIEW")))
 
 
+@pytest.mark.usefixtures("opened_release")   # a line record is decided on a card only where the line is offered
 @pytest.mark.parametrize("percent", [0, 100])
 @pytest.mark.parametrize("first", [None, "OK", "NG"])
 def test_line_card_tells_the_verdict_that_the_record_will_have(session, percent, first):  # noqa: F811
@@ -156,9 +157,10 @@ def test_a_reject_through_the_assistant_is_the_second_opinion_on_a_waiting_pass(
         return card["target"]["review"], listed["verdict"]
 
     nobody, alone = reject("nobody", 0)
-    against, second = reject("against", 1)
+    # The number of the photo is 0 for the second person as well: a 1 would tell that somebody has answered.
+    against, second = reject("against", 0)
     assert (alone, second) == ("불합격", "재검")
-    own_number = {"photoName", "revision"}
+    own_number = {"photoName"}
     assert {k: v for k, v in nobody.items() if k not in own_number} == {k: v for k, v in against.items() if k not in own_number}
     results = store.metadata(project_of(app.state.core, pid))[0].get("reviewResults", {})
     said = {key.split("/")[2].rpartition("-")[2]: (value["action"], value["who"]) for key, value in results.items()}
@@ -250,6 +252,7 @@ def photo_verdict(it):
         decision="NG", revision=0, policyRevision=it.policy)).raise_for_status()
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("change", [tag, photo, label, box, line_decision, photo_verdict, inspection, model,
                                     model_name, setting], ids=lambda f: f.__name__)
 def test_removal_is_refused_after_any_change_of_the_project(session, prelabel_project, monkeypatch, change):  # noqa: F811
@@ -267,6 +270,7 @@ def test_removal_is_refused_after_any_change_of_the_project(session, prelabel_pr
     assert Path(it.project["project_dir"]).is_dir()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_what_the_server_writes_by_itself_refuses_no_removal(session, prelabel_project, monkeypatch):  # noqa: F811
     """The change watch keeps its last look every few seconds, and the pixels of inspected photos are read behind their
     answers. A project in operation could never be deleted with a card that compares these files."""

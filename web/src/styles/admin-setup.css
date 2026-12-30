@@ -148,6 +148,8 @@
   padding: var(--s-3);
   max-height: 24em;
   overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--surface-2);

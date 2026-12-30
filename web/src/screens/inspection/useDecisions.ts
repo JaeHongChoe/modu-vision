@@ -1,7 +1,10 @@
-import { Unsaved } from './unsaved';
+import { storedAfterLoss, Unsaved, type SentDecision } from './unsaved';
+import { useQueryClient } from '@tanstack/react-query';
 import { useContext, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   ApiError,
+  settleDecision,
+  useApi,
   useCloseInspectionRecord,
   useDecideInspection,
   useUndoInspection,
@@ -190,7 +193,7 @@ export function storedAs(
 }
 
 /**
- * 이견 정리 창에 보일 두 판정: 효력이 남아 있는 판정과 다른 사람의 의견. 서버가 이견으로 표시한 사진은 서버의 값을 쓴다.
+ * 이견 정리 창에 보일 두 의견: 먼저 기록한 의견과 다른 사람의 의견. 서버가 이견으로 표시한 사진은 서버의 값을 쓴다.
  * 그 밖에는 기록된 확정이 앞의 것이다. 확정한 합격이 다른 사람의 불합격 의견 때문에 보류된 사진은 decision이 REVIEW로
  * 오므로(재검으로 바뀌는 확정은 합격뿐이다) 합격과 불합격이다.
  */
@@ -249,6 +252,21 @@ export function useDecisions(
   const decide = useDecideInspection(projectId, run.id);
   const closeMutation = useCloseInspectionRecord(projectId, run.id);
   const undoMutation = useUndoInspection(projectId, run.id);
+  const api = useApi();
+  const qc = useQueryClient();
+  const runId = run.id;
+  /** 답을 잃은 확정이 보낸 그대로 저장되어 있으면 그 행. 화면의 목록과 요약도 그 행에 맞춘다. */
+  const findStored = useCallback(
+    async (rowId: number, error: unknown, sentAs: SentDecision) => {
+      const found = await storedAfterLoss(error, sentAs, async () => {
+        const page = await api.listInspectionRows(projectId, runId, { after: rowId - 1, limit: 1 });
+        return page.items.find((r) => r.id === rowId);
+      });
+      if (found) settleDecision(qc, projectId, runId, found);
+      return found;
+    },
+    [api, qc, projectId, runId],
+  );
   /** 방금 기록한 확정 (Z로 되돌릴 수 있다) */
   const [last, setLast] = useState<LastDecision | null>(null);
   const order = useRef(0);
@@ -279,6 +297,22 @@ export function useDecisions(
       const request = ++order.current;
       setLast(null);
       mark({ type: 'sent', row, choice: choice.decision, at: Date.now(), sorting });
+      const onStored = (recorded: InspectionRow) => {
+        sent.current.delete(row.id);
+        forget(row.id);
+        mark({ type: 'stored', row: recorded, sorting });
+        // 확정이 아닌 것은 '방금 확정'에 올리지 않는다. 화면은 저장된 것 한 가지만 말한다.
+        const stored = storedAs(recorded, choice.decision);
+        if (stored === 'disagreement')
+          notify(choice.decision === 'NG' ? M.rejectedAsDisagreement : M.decidedAsDisagreement);
+        if (stored === 'review') notify(`${M.rowNo(row.id)} · ${M.decidedStaysReview}`);
+        if (rowNotice.current?.id === row.id) {
+          rowNotice.current.dismiss();
+          rowNotice.current = null;
+        }
+        if (request === order.current && (stored === 'decided' || stored === 'waiting'))
+          setLast({ rowId: row.id, label: choice.label, row: recorded });
+      };
       // mutate()에 넘긴 콜백은 연달아 누르면 마지막 요청에서만 불린다(react-query v5). 빠르게 확정하는 동안
       // 앞선 확정의 기록·남은 수 정리가 빠지지 않도록 요청마다 끝나는 약속(promise)으로 받는다.
       decide
@@ -294,35 +328,24 @@ export function useDecisions(
             seen,
           },
         })
-        .then(
-          (recorded) => {
-            sent.current.delete(row.id);
-            forget(row.id);
-            mark({ type: 'stored', row: recorded, sorting });
-            // 확정이 아닌 것은 '방금 확정'에 올리지 않는다. 화면은 저장된 것 한 가지만 말한다.
-            const stored = storedAs(recorded, choice.decision);
-            if (stored === 'disagreement')
-              notify(choice.decision === 'NG' ? M.rejectedAsDisagreement : M.decidedAsDisagreement);
-            if (stored === 'review') notify(`${M.rowNo(row.id)} · ${M.decidedStaysReview}`);
-            if (rowNotice.current?.id === row.id) {
-              rowNotice.current.dismiss();
-              rowNotice.current = null;
-            }
-            if (request === order.current && (stored === 'decided' || stored === 'waiting'))
-              setLast({ rowId: row.id, label: choice.label, row: recorded });
-          },
-          (e: unknown) => {
-            sent.current.delete(row.id);
-            fail(row, choice.decision, e, choice.closureReason);
-            mark({ type: 'failed', id: row.id });
-            rowNotice.current = {
-              id: row.id,
-              dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
-            };
-          },
-        );
+        .then(onStored, async (e: unknown) => {
+          // 답만 잃었으면 저장되었을 수 있다. 묻는 동안은 기록하는 중이고, 같은 사진의 누름은 받지 않는다.
+          const found = await findStored(row.id, e, {
+            revision: row.decisionRevision,
+            choice: choice.decision,
+            closureReason: choice.closureReason,
+          });
+          if (found) return onStored(found);
+          sent.current.delete(row.id);
+          fail(row, choice.decision, e, choice.closureReason);
+          mark({ type: 'failed', id: row.id });
+          rowNotice.current = {
+            id: row.id,
+            dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
+          };
+        });
     },
-    [decide, notify, sorting, fail, forget],
+    [decide, notify, sorting, fail, forget, findStored],
   );
 
   /** 사진 없이 남은 기록을 닫는다. 판정이 아니므로 '방금 확정'과 되돌리기에는 남기지 않는다. */
@@ -331,28 +354,31 @@ export function useDecisions(
       if (sent.current.has(row.id)) return;
       sent.current.add(row.id);
       mark({ type: 'sent', row, choice: 'handled', at: Date.now(), sorting });
-      closeMutation.mutateAsync({ rowId: row.id, note }).then(
-        (closed) => {
-          sent.current.delete(row.id);
-          forget(row.id);
-          if (rowNotice.current?.id === row.id) {
-            rowNotice.current.dismiss();
-            rowNotice.current = null;
-          }
-          mark({ type: 'stored', row: closed, sorting });
-        },
-        (e: unknown) => {
-          sent.current.delete(row.id);
-          fail(row, null, e, note);
-          mark({ type: 'failed', id: row.id });
-          rowNotice.current = {
-            id: row.id,
-            dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
-          };
-        },
-      );
+      const onClosed = (closed: InspectionRow) => {
+        sent.current.delete(row.id);
+        forget(row.id);
+        if (rowNotice.current?.id === row.id) {
+          rowNotice.current.dismiss();
+          rowNotice.current = null;
+        }
+        mark({ type: 'stored', row: closed, sorting });
+      };
+      closeMutation.mutateAsync({ rowId: row.id, note }).then(onClosed, async (e: unknown) => {
+        const found = await findStored(row.id, e, {
+          revision: row.decisionRevision,
+          choice: null,
+        });
+        if (found) return onClosed(found);
+        sent.current.delete(row.id);
+        fail(row, null, e, note);
+        mark({ type: 'failed', id: row.id });
+        rowNotice.current = {
+          id: row.id,
+          dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
+        };
+      });
     },
-    [closeMutation, notify, sorting, fail, forget],
+    [closeMutation, notify, sorting, fail, forget, findStored],
   );
 
   /** 확정한 행을 되돌린다. 행의 최신 기록 번호가 필요하다. */

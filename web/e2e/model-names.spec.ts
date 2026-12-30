@@ -52,7 +52,7 @@ test('모델 목록·지정 확인 창·지정 이력이 같은 이름과 번호
   await expect(history.getByRole('rowheader').first()).toContainText(name);
 
   // 관리자는 기록된 설정 안의 접힘에서 지원 문의용 식별자를 본다 (닫혀 있으면 화면 글자가 아니다)
-  await table.locator('tbody tr').first().getByRole('button', { name: '기록된 설정 보기' }).click();
+  await table.locator('tbody tr').first().getByRole('button', { name: '평가·설정 보기' }).click();
   const fold = page.locator('details.support-ids').first();
   await expect(fold).toBeVisible();
   await expectNoRawIds(page, '설정 펼침');
@@ -63,7 +63,7 @@ test('모델 목록·지정 확인 창·지정 이력이 같은 이름과 번호
 test('관리자가 아니면 지원 문의용 식별자 접힘이 없다', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/model?fake=fast&role=team');
   const table = page.locator('table.model-table');
-  await table.locator('tbody tr').first().getByRole('button', { name: '기록된 설정 보기' }).click();
+  await table.locator('tbody tr').first().getByRole('button', { name: '평가·설정 보기' }).click();
   await expect(page.getByText('이름과 메모').first()).toBeVisible();
   await expect(page.locator('details.support-ids')).toHaveCount(0);
 });
@@ -78,7 +78,7 @@ test('태블릿의 모델 카드는 비교 체크와 이름 입력을 숨기지 
   await expect(check).toHaveCSS('opacity', '1');
   await check.check();
   await expect(check).toBeChecked();
-  await card.getByRole('button', { name: '기록된 설정 보기' }).click();
+  await card.getByRole('button', { name: '평가·설정 보기' }).click();
   const name = card.getByRole('textbox', { name: '이름', exact: true });
   for (const width of [820, 390]) {
     await page.setViewportSize({ width, height: 900 });
@@ -96,7 +96,7 @@ test('태블릿의 모델 카드는 비교 체크와 이름 입력을 숨기지 
 
 test('쓰던 이름과 메모는 폭을 바꾸고 다른 모델을 펼친 뒤에도 모델별로 남는다', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/model?fake=fast');
-  const opens = page.getByRole('button', { name: '기록된 설정 보기' });
+  const opens = page.getByRole('button', { name: '평가·설정 보기' });
   await opens.first().click();
   const form = page.locator('.recorded form');
   const memo = form.getByLabel('메모', { exact: true });
@@ -106,7 +106,7 @@ test('쓰던 이름과 메모는 폭을 바꾸고 다른 모델을 펼친 뒤에
   await page.setViewportSize({ width: 710, height: 900 });
   await expect(memo).toHaveValue('첫 확인');
   await expect(name).toHaveValue('표면 확인');
-  await page.getByRole('button', { name: '설정 접기' }).click();
+  await page.getByRole('button', { name: '평가·설정 접기' }).click();
   await expect(page.locator('li.model-card').first()).toContainText('이름·메모 저장 전');
   await opens.nth(1).click();
   await expect(memo).not.toHaveValue('첫 확인');
@@ -140,7 +140,7 @@ test.describe('390px 모델 목록', () => {
     const inUse = page.locator('.model-card.in-use');
     await expect(inUse).toHaveCount(1);
     await expect(inUse).toContainText('운영 중');
-    await expect(cards.first()).toContainText('기록된 평가');
+    await expect(cards.first()).toContainText(/사진 \d+장으로 평가/);
     await expect(cards.first()).toContainText(/번호 [0-9a-f]{6}/);
     await expect(
       page.locator('.model-card').getByRole('button', { name: '운영 모델로 지정…' }).first(),
@@ -187,6 +187,13 @@ test('자동 확인을 마치지 못한 모델에만 검증 사진 확인 안내
     '학습 성과를 자동으로 확인하지 못했습니다. 검증 사진의 결과를 직접 확인한 뒤 사용하십시오.',
     { exact: true },
   );
+  // 표에는 짧은 표시가 있고, 문장은 펼친 칸에 있다
+  await expect(table.getByText('학습 확인 필요', { exact: true })).toHaveCount(1);
+  await table
+    .getByRole('row')
+    .filter({ hasText: '학습 확인 필요' })
+    .getByRole('button', { name: '평가·설정 보기' })
+    .click();
   await expect(warning).toBeVisible();
   await expect(table.getByRole('row').filter({ hasText: '학습 성과를 자동으로' })).toHaveCount(1);
 });

@@ -19,6 +19,7 @@ import { operatePath } from '../operation/paths';
 import { CertificateNotice } from './CertificateNotice';
 import { restoreFacts } from './restoreFacts';
 import { AlertProjects } from './AlertProjects';
+import { helpPath } from '../help/manual';
 import { alertLinks, type SummaryLine } from './summaryLinks';
 
 type Tone = 'ok' | 'warn' | 'info';
@@ -368,20 +369,24 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
     st.ratio === null || st.lowSpace === null || st.lowSpace !== s.storage.lowSpace;
   const questions = s.storage.copyQuestions ?? [];
   const waiting = (changed ? null : s.alerts.copiesWaiting) ?? [];
+  const restriction = team ? (s.writeRestriction ?? 'unknown') : 'applied';
+  const remedy =
+    restriction === 'applied'
+      ? null
+      : {
+          text: M.storage.remedy[restriction === 'unknown' ? 'unknown' : 'server'],
+          to: helpPath('administrator', '서비스-쓰기-제한'),
+        };
+  const storageWarns = storageUnknown || st.lowSpace || questions.length > 0 || waiting.length > 0;
   tiles.push({
     key: 'storage',
     title: M.storage.title,
-    tone:
-      (team && s.writeRestriction !== 'applied') ||
-      storageUnknown ||
-      st.lowSpace ||
-      questions.length ||
-      waiting.length
-        ? 'warn'
-        : 'ok',
+    tone: restriction !== 'applied' || storageWarns ? 'warn' : 'ok',
     value: M.storage.value(st.free, st.total),
     details: [
-      ...(team ? [M.storage.restriction[s.writeRestriction ?? 'unknown']] : []),
+      ...(team ? [M.storage.restriction[restriction]] : []),
+      // 단추가 설명서로 가면 이 줄은 글로만 둔다: 같은 곳으로 가는 링크를 둘 두지 않는다.
+      ...(remedy ? [storageWarns ? remedy : remedy.text] : []),
       ...questions.map((q) => M.storage.question(q.name, q.count, q.total)),
       ...waiting.map((w) => M.storage.waiting(w.name, w.cause, w.count)),
       ...(storageUnknown ? [M.storage.incomplete] : []),
@@ -393,7 +398,10 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
     ],
     ...(questions.length
       ? { to: '/admin/storage#copy-reports-title', openLabel: M.storage.answer }
-      : { to: '/admin/storage' }),
+      : remedy && !storageWarns
+        ? // 저장 공간 화면에는 쓰기 제한이 없다. 그것만 확인할 일이면 순서가 있는 설명서로 간다.
+          { to: remedy.to, openLabel: M.storage.remedyOpen }
+        : { to: '/admin/storage' }),
   });
   tiles.push(backupTile(s.backup));
   tiles.push(gpu);
@@ -487,7 +495,8 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
   return tiles;
 }
 
-function RunningVersion() {
+/** 실행 중인 버전. 모든 화면이 같은 이름으로 보인다. */
+export function useRunningVersion() {
   const [version, setVersion] = useState('');
   useEffect(() => {
     const request = new AbortController();
@@ -505,5 +514,10 @@ function RunningVersion() {
       .catch(() => {});
     return () => request.abort();
   }, []);
+  return version;
+}
+
+function RunningVersion() {
+  const version = useRunningVersion();
   return version ? <p className="small muted">{M.version(version)}</p> : null;
 }

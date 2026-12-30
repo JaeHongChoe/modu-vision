@@ -1,5 +1,13 @@
-import { describe, expect, it } from 'vitest';
-import { browserRecovery, memoryRecovery, recoveryKey } from './maskRecovery';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  browserRecovery,
+  LOOKUP_LIMIT_MS,
+  memoryRecovery,
+  openingCopy,
+  recoveryKey,
+} from './maskRecovery';
+
+afterEach(() => vi.useRealTimers());
 
 describe('저장하지 않은 획의 복구본', () => {
   it('프로젝트와 사진마다 따로 둔다', () => {
@@ -25,6 +33,24 @@ describe('저장하지 않은 획의 복구본', () => {
     expect((await store.get(key))?.revision).toBe(3);
     await store.delete(key);
     expect(await store.get(key)).toBeNull();
+  });
+
+  it('저장소가 답하지 않으면 정한 시간 뒤 복구본 없이 연다', async () => {
+    vi.useFakeTimers();
+    const silent = { ...memoryRecovery(), keys: () => new Promise<string[]>(() => {}) };
+    const opened = vi.fn();
+    void openingCopy(silent, recoveryKey('a', 'p1')).then(opened);
+    await vi.advanceTimersByTimeAsync(LOOKUP_LIMIT_MS - 1);
+    expect(opened).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(opened).toHaveBeenCalledWith(null);
+  });
+
+  it('저장소가 답하면 기다리지 않고 남은 복구본을 준다', async () => {
+    const store = memoryRecovery();
+    const key = recoveryKey('a', 'p1');
+    await store.put(key, { strokes: [], revision: 3, at: 1 });
+    expect((await openingCopy(store, key))?.revision).toBe(3);
   });
 
   it('브라우저 저장소를 쓸 수 없으면 조용히 넘어간다 (편집을 막지 않는다)', async () => {

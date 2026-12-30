@@ -1,3 +1,4 @@
+# Not maintained since 2026-12-26: it sends a pass without having fetched the photo, which the server refuses now. Do not quote its numbers.
 """Walk one unit of the study through the product as a customer does, and record where every photo went and why.
 
 A private server is started in this process on a free local port with its own data folder. Everything goes through

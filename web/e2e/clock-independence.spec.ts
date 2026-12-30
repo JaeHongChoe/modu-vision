@@ -16,7 +16,7 @@ test.describe('운영 현황을 연 채로 현장의 날짜가 바뀔 때', () =
   test.use({ timezoneId: 'America/Los_Angeles' });
   test('자정을 지나면 전날 마지막 라인 시각을 쓰지 않는다', async ({ page }) => {
     await page.clock.install({ time: new Date('2026-12-13T14:59:50Z') });
-    await page.goto('/p/recent-screw/operate?fake=fast&record=today');
+    await page.goto('/p/recent-screw/operate?fake=fast,opened&record=today');
     const today = page.getByRole('region', { name: '오늘 검사' });
     const input = page.getByRole('region', { name: '입력' });
     await expect(today).toContainText('2026-12-13 00:00부터');
@@ -45,7 +45,7 @@ for (const c of CASES) {
     });
 
     test('운영 현황: 오늘 검사와 운영 추이 칸에 값이 있다', async ({ page }) => {
-      await page.goto('/p/recent-screw/operate?fake=fast&record=today');
+      await page.goto('/p/recent-screw/operate?fake=fast,opened&record=today');
       const today = page.getByRole('region', { name: '오늘 검사' });
       await expect(today.locator('.op-stats > div')).toHaveCount(5);
       // 오늘의 합성 결정 기록은 몇 시에 열어도 230건이다
@@ -116,14 +116,14 @@ for (const c of CASES) {
       const conditions = page.locator('p', { hasText: '검색 조건:' });
       await search.getByRole('searchbox', { name: '검색어' }).fill('_0002');
       await search.getByLabel('찾을 곳').selectOption('name');
-      await search.getByRole('button', { name: '검색', exact: true }).click();
+      await search.getByRole('button', { name: '조회', exact: true }).click();
       await expect(conditions).toContainText('_0002');
       const rows = page.locator('table.decision-table tbody tr');
       await expect(rows).toHaveCount(1);
       const part = (await rows.first().locator('td').nth(2).innerText()).trim();
       await search.getByRole('searchbox', { name: '검색어' }).fill(part.slice(0, 7));
       await search.getByLabel('찾을 곳').selectOption('part');
-      await search.getByRole('button', { name: '검색', exact: true }).click();
+      await search.getByRole('button', { name: '조회', exact: true }).click();
       await expect(conditions).toContainText(part.slice(0, 7));
       await expect(rows).toHaveCount(24);
     });

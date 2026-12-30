@@ -250,6 +250,9 @@ details.adv summary .muted {
   gap: var(--s-4);
   padding: var(--s-3) var(--s-2);
 }
+.queue-row[aria-current='true'] {
+  background: var(--accent-soft);
+}
 .queue-row .kind {
   flex: none;
   width: 7.5rem;
@@ -272,6 +275,10 @@ details.adv summary .muted {
   gap: var(--s-2);
   align-items: center;
   flex: none;
+}
+/* 채운 단추의 안쪽 여백이 더 넓어도 줄마다 같은 단추의 왼쪽 끝이 맞는다. */
+.queue-row .acts .btn {
+  min-width: 8.75rem;
 }
 .queue-missing {
   min-width: 0;
@@ -593,17 +600,6 @@ details[open] > summary .drift-closed {
   gap: var(--s-4);
   flex-wrap: wrap;
 }
-.drift-state {
-  display: flex;
-  gap: var(--s-3);
-  align-items: flex-start;
-}
-.drift-state h2 {
-  margin: 0;
-}
-.drift-state p {
-  margin: var(--s-1) 0 0;
-}
 .state-mark {
   flex: none;
   width: 32px;
@@ -614,11 +610,6 @@ details[open] > summary .drift-closed {
   background: var(--surface-2);
   color: var(--text-2);
   border: 1px solid var(--line-strong);
-}
-.state-mark.out {
-  background: var(--text);
-  color: var(--surface);
-  border-color: var(--text);
 }
 /* 상태 알약: 판정색 없이 모양과 굵기로. 벗어남은 반전, 알 수 없음은 점선 테두리 */
 .pill.out {
@@ -803,6 +794,9 @@ details[open] > summary .drift-closed {
 .tc-pass {
   fill: var(--pass);
 }
+.tc-other {
+  fill: var(--line-strong);
+}
 .tc-category-bg {
   fill: var(--accent-soft);
 }
@@ -883,12 +877,21 @@ details[open] > summary .drift-closed {
     display: none;
   }
 }
+/* 전화 너비에서는 단추가 글을 좁은 칸으로 밀지 않게 글 아래의 한 줄에 놓인다. */
+@media (max-width: 600px) {
+  .queue-row .acts {
+    flex: 1 0 100%;
+  }
+  .queue-row .acts .btn {
+    flex: 1;
+  }
+}
 /* 재검 줄의 자동 합격 보류 한 줄 */
 .queue-held {
   margin-top: var(--s-1);
 }
 
-/* 양품만으로 시작할 때의 위험과 비용은 각 선택지 아래에 맞춰 쓴다. */
+/* 양품만으로 시작하는 방식: 고르는 단추와 이름 한 줄 */
 .pass-start-mode {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -958,6 +961,30 @@ details[open] > summary .drift-closed {
 }
 .ask-facts {
   margin: 0;
+  overflow-wrap: anywhere;
+}
+.ask-pictures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ask-pictures[data-alone] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ask-pictures img {
+  display: block;
+  width: 100%;
+  height: 120px;
+  object-fit: contain;
+  background: var(--surface-2);
+}
+.ask-pictures[data-alone] img {
+  height: 240px;
+}
+.ask-pictures span {
   overflow-wrap: anywhere;
 }
 .ask-facts dt {

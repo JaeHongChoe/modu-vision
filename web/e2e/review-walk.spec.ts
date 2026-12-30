@@ -65,11 +65,55 @@ for (const [name, filter] of [
       await confirmKey(page, 'f');
     }
     // 합격으로 처리한 사진과 다른 사람이 맡은 사진은 열지 않는다.
-    await expect(closing(page)).toContainText('불합격 사진을 모두 확인했습니다');
+    await expect(closing(page)).toContainText('4장 확인을 마쳤습니다(합격 0 · 불합격 4)');
     await expect(closing(page)).toContainText('다른 사람이 맡아 확인하는 불합격 사진 1장');
     await expect(heading(page)).toHaveText('No. 35');
     await expect(remaining(page)).toHaveText('남은 사진 1장');
   });
+
+test('마지막 사진을 확정하면 장수를 말하고, 기다리는 다른 검사의 확인을 바로 연다', async ({
+  page,
+}) => {
+  await startRun(page);
+  const other = await page.evaluate(async () => {
+    const { api } = window.runFaults;
+    const now = location.pathname.split('/').pop()!;
+    const waits = await api.startInspection('recent-screw', {
+      kind: 'folder',
+      folder: '2라인 입고',
+    });
+    // 앞 검사에서 이어받은 사진이 있으면 끝난 검사도 completed가 아니다.
+    while (
+      !['completed', 'needs_review'].includes(
+        (await api.getInspection('recent-screw', waits.id)).state,
+      )
+    )
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    // 이 검사에는 10번만 남긴다.
+    const run = await api.getInspection('recent-screw', now);
+    const { items } = await api.listInspectionRows('recent-screw', now, { verdict: 'REVIEW' });
+    for (const row of items.filter((r) => r.decision === null && r.id !== 10))
+      await api.decideInspection('recent-screw', now, row.id, 'NG', {
+        revision: row.decisionRevision,
+        policyRevision: run.policyRevision,
+        closureReason: '시험',
+      });
+    return waits.id;
+  });
+  await readNow(page);
+  await open(page, 10);
+  await expect(closing(page)).toHaveCount(0);
+  await confirmKey(page, 'f');
+  await expect(closing(page)).toContainText('1장 확인을 마쳤습니다(합격 0 · 불합격 1)');
+  // 마침 안내는 확정 단추의 자리에 있고 사진을 가리지 않는다.
+  await expect(page.locator('.review-decide .review-done')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: '불합격으로 확정', exact: true })).toHaveCount(0);
+  await page.waitForTimeout(450);
+  await closing(page).getByRole('button', { name: '다음 검사 확인' }).click();
+  await expect(page).toHaveURL(new RegExp(`/operate/inspect/${other}$`));
+  await ready(page);
+  await expect(closing(page)).toHaveCount(0);
+});
 
 test('불합격 사진에서 넘어온 사진도 다 그려져 보인 지 0.4초 뒤에만 확정을 받는다', async ({
   page,

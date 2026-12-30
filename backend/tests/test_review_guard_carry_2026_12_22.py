@@ -86,9 +86,12 @@ def test_a_returned_photo_does_not_name_the_hidden_first_verdict(team, monkeypat
     api.headers.update(login(api, "member"))
     not_told(api, base, "NG")
     row = api.get(again + "/photos").json()["items"][0]
-    assert row["decision"] is None and row["needsReview"]
+    # The photo is an ordinary re-check: that an earlier decision waits is not said either (R308). A manager reads it.
+    assert row["decision"] is None and row["verdict"] == "REVIEW" and not row["needsReview"], row
     require((row["previousDecision"] or {}).get("decision") != "NG", row["previousDecision"])
-    assert row["returnedFor"] == WAITING, row
+    assert row["returnedFor"] != WAITING, row
+    api.headers.update(login(api, "admin"))
+    assert api.get(again + "/photos").json()["items"][0]["returnedFor"] == WAITING
 
 
 def test_an_unconfirmed_pass_is_not_repeated_as_final(team, monkeypatch):
@@ -120,7 +123,10 @@ def test_the_decision_is_carried_once_the_second_person_agreed(team, monkeypatch
     api.headers.update(login(api, "member"))
     # An inspector is not told that somebody decided: their ordinary answer is the second opinion (G7).
     not_told(api, base, verdict)
-    decide(api, first, summary, 1, verdict, 1, visibleMs=700).raise_for_status()
+    # With the number that they read: that of a photo nobody decided, where a pass waits (R195).
+    number = api.get(first + "/photos").json()["items"][0]["decisionRevision"]
+    assert number == (0 if verdict == "OK" else 1)
+    decide(api, first, summary, 1, verdict, number, visibleMs=700).raise_for_status()
     api.headers.update(login(api, "admin"))
     assert api.get(first).json()["secondChecks"].get("pending", 0) == 0
     later = upload(api, base, ["a.png"])

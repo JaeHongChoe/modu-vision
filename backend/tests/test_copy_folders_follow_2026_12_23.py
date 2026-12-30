@@ -117,7 +117,8 @@ class Floor:
 
     def say(self, part, word, who=None, **more):
         """A person's verdict, or with ``None`` the undo of their own."""
-        who, row = who or self.api, photo(self.api, part.run, part.pid)
+        who = who or self.api
+        row = photo(who, part.run, part.pid)   # with the number that this person is shown
         revision = row["decisionRevision"]
         if word is None:
             answer = who.delete(f"{part.run}/photos/{part.pid}/decision",

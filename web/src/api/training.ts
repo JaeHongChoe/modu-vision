@@ -220,6 +220,9 @@ export interface CandidateValidation {
   missed: number | null;
   falseRejects: number | null;
   review: number;
+  /** review의 두 부분: 모델이 확신하지 못한 사진과 보류한 합격 후보. 더해서 review가 될 때만 서버가 준다 */
+  modelReview?: number | null;
+  heldPasses?: number | null;
   wrong: number | null;
   msPerPhoto: number | null;
   /** msPerPhoto를 잰 조건(장치·사진 크기·장수). 이전 서버나 사진을 판정하지 않은 비교는 없다 */

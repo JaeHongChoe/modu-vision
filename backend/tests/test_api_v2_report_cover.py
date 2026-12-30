@@ -5,6 +5,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 import re
+from types import SimpleNamespace
 import uuid
 import zipfile
 from zoneinfo import ZoneInfo
@@ -124,10 +125,12 @@ def test_deleted_category_model_keeps_class_counts_instead_of_defect_verdicts(se
         assert phrase not in html + sheets + workbook
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  # noqa: F811
     # The arithmetic of the page. Which passes may still leave is asked in test_one_verdict_at_every_exit.py; the
     # records written here by hand name a model the project does not have.
     monkeypatch.setattr(inspection, "handout_stops", lambda *_: {})
+    nothing_held = SimpleNamespace(of=lambda _: {})
     api, project, prefix = context(server)
     run_id, model_id = uuid.uuid4().hex, uuid.uuid4().hex
     root = inspection.home(project) / run_id
@@ -165,11 +168,12 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
     text = re.sub(r"(<[^>]+>\s*)+", "|", html)
     assert "|처음 재검|2|확인 대기|1|" in text and "현재 재검" not in text
     # The live count is kept in SQL beside the settle paths; it must stay the report's 확인 대기.
-    assert inspection.status(root, project=project)["reviewCount"] == 1
+    assert inspection.status(root, project=project, held_passes=nothing_held)["reviewCount"] == 1
     with inspection.connection(root) as db:
         db.execute("update photos set result=? where id=4", (json.dumps(dict(verdict="NG")),))
         db.commit()
-    assert inspection.status(root, project=project, detail=True)["uncheckedRejects"] == dict(first=4, count=1)
+    counted = inspection.status(root, project=project, detail=True, held_passes=nothing_held)
+    assert counted["uncheckedRejects"] == dict(first=4, count=1)
     assert "미처리 1장" not in page
     assert f"번호 {model_id[:6]}" in page and f"번호 {model_id[:6]}" in sheets
     assert "None" not in page
@@ -177,7 +181,7 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
     assert "확인 대기" in html and "확인 대기" in sheets
     assert "해당 기록이 없습니다." in html
     assert "2026-12-02" in page and "~" in page
-    assert "허용 — 모델이 양품으로 본 사진을" in page and "저장 평가 기준 충족" in page
+    assert "허용 — 모델이 합격으로 본 사진을" in page and "저장 평가 기준 충족" in page
     assert "비교 불량 사진 31장 중 놓친 불량 0장 · 기준: 최소 30장, 놓친 불량 0장" in page
     assert page.count('<svg class="chart"') == 2
     assert 'aria-label="놓친 불량 정정: 1장"' in page or 'aria-label="놓친 불량 정정: 자동 합격 → 불합격 1장"' in page
@@ -304,6 +308,7 @@ def test_chart_svg_escapes_labels_and_keeps_axis_for_empty_data():
     assert 'class="tick"' in svg and ">0</text>" in svg
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_evidence_chart_marks_the_requirement_and_shows_misses():
     chart = rc.evidence_chart({"minimumDefects": 30, "facts": {"split": "test", "defects": 15, "missed": 1}},
                               {"independentDefects": 50, "independentMisses": 0, "additionalZeroMissDefectsNeeded": 47})
@@ -315,6 +320,7 @@ def test_evidence_chart_marks_the_requirement_and_shows_misses():
     assert unknown.count("기록 없음") >= 2 and 'class="mark"' not in unknown
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_evidence_chart_keeps_readings_clear_of_the_reference_mark():
     for defects, misses in [(24, 0), (30, 0), (100, 4)]:
         chart = rc.evidence_chart({"minimumDefects": 30, "facts": {"defects": defects, "missed": misses}}, {})
@@ -333,6 +339,7 @@ def test_displayed_readings_preserve_threshold_crossings_and_measured_zero():
         assert photo_confidence(score, .6) == expected
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_evidence_chart_keeps_the_actual_minimum_after_it_is_met():
     from backend.api.v2.sequential_gate import needed
     for misses in (0, 2):
@@ -519,6 +526,7 @@ def test_previous_region_never_becomes_a_green_zero_or_the_current_headline(name
         assert "다시 평가" in cover.charts[1].bars[0].text
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_report_separates_fresh_parts_after_redesignation_from_all_field_evidence(named):
     reason = "redesignation_confirmation_required"
     fresh = dict(confirmedGood=0, caught=8, missed=0, additionalZeroMissDefectsNeeded=496)
@@ -580,8 +588,9 @@ def test_model_cover_counts_missed_defects_and_never_claims_pass_when_held(named
     assert {k.label: k.value for k in unknown.kpis}["놓친 불량"] == "미측정"
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize(("reason", "remedy", "opens"), [
-    ("more_than_two_labels", None, "사진을 늘려도 자동 합격은 열리지 않습니다."),
+    ("more_than_two_labels", None, "사진을 늘려도 합격 후보는 나오지 않습니다."),
     ("trained_from_nothing", "fast_classifier", "‘빠른 분류’ 모델로 다시 학습하십시오."),
     ("model_without_pass_cutoff", "fast_classifier", "‘빠른 분류’ 모델로 다시 학습하십시오."),
 ])

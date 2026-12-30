@@ -7,6 +7,13 @@
   flex-direction: column;
   gap: var(--s-4);
 }
+.tp-waiting {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  padding: var(--s-4);
+}
 .threshold-preview > .tp-head h2 {
   margin: 0;
 }
@@ -222,7 +229,7 @@
 }
 .tp-control {
   display: grid;
-  grid-template-columns: auto minmax(160px, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: var(--s-2) var(--s-3);
 }
@@ -230,7 +237,12 @@
   font-weight: 600;
 }
 .tp-control input[type='range'] {
+  /* 점수 축과 같은 폭으로 그 아래 줄 전체를 쓴다 (ThresholdPreview의 style) */
+  grid-row: 2;
+  grid-column: 1 / -1;
+  box-sizing: border-box;
   width: 100%;
+  margin-block: 0;
   accent-color: var(--accent);
 }
 .tp-value {
@@ -523,15 +535,6 @@ rect.sh-caught {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 640px) {
-  .tp-control {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .tp-value {
-    text-align: left;
-  }
-}
-
 /* 운영 구간 확대: 축 선택과 전체 범위의 작은 분포 */
 .tp-zoom {
   display: flex;

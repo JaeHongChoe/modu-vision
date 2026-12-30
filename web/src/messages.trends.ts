@@ -25,13 +25,19 @@ export const trends = {
     agreed: (k: number) => `집계된 기록 중 사람이 합격으로 확정한 사진 ${n(k)}장`,
     hold: '읽지 못한 기록이 있어 전체 대조 결과를 확인할 수 없습니다.',
   },
-  lead: '운영 검사만 집계합니다. 비운영 검사와 양품 이름표 없이 종류만 분류한 검사는 세지 않습니다. 삭제한 검사의 결정 기록도 포함합니다. 판정 번호가 다르면 같은 사진도 따로 셉니다. 확정분 수율은 합격과 불합격으로 확정한 사진 중 합격 비율입니다. 재검률은 전체 검사 중 처음에 재검으로 보낸 비율로, 이후 확정한 사진도 포함합니다.',
+  method: '세는 방법',
+  methodLines: [
+    '운영 검사만 셉니다. 비운영 검사와 종류만 분류한 검사는 뺍니다. 삭제한 검사의 결정 기록은 포함합니다.',
+    '판정 번호마다 마지막 판정만 셉니다. 같은 사진도 다시 검사하면 따로 셉니다.',
+    '확정분 수율은 합격 ÷ (합격 + 불합격)입니다. 합격 후보가 확인을 기다리면 모두 불합격일 때부터 모두 합격일 때까지의 범위로 적고, 그림에는 낮은 값을 그립니다. 범위가 5%p보다 넓으면 표시하지 않습니다.',
+    '재검률은 처음에 재검으로 보낸 장수 ÷ 전체 검사 장수입니다. 이후 확정한 사진도 포함합니다.',
+  ],
   confirmed: (passed: number, failed: number) =>
     passed + failed
       ? `판정이 정해진 ${n(passed + failed)}장 중 합격 ${n(passed)}장`
-      : '확정 전 · 수율 계산 불가',
+      : '확정한 사진 없음',
   routed: (routed: number, total: number) => `전체 ${n(total)}장 중 ${n(routed)}장`,
-  back: '운영 현황으로',
+  back: '운영 현황',
   period: '기간',
   periods: { 7: '7일', 30: '30일', 90: '90일', 365: '1년' } as Record<number, string>,
   zone: (zone: string) => `현장 시간대 ${zone} · 매일 0시 기준`,
@@ -57,15 +63,15 @@ export const trends = {
     failed: '불합격',
     pending: '확인 대기',
   },
-  kpiNote: {
-    yield:
-      '확정분 수율은 확정된 사진만으로 계산합니다: 합격 ÷ (합격 + 불합격). 확인을 기다리는 재검은 빼고 계산합니다.',
-    review: '재검률은 처음에 사람에게 보낸 장수를 전체 검사 장수로 나눕니다.',
-  },
   pendingShare: (share: string) => `확인 대기 ${share}`,
-  allPending: '모든 사진이 확인 대기입니다. 판정이 확정되기 전에는 수율을 계산할 수 없습니다.',
-  yieldCaution: (share: string) =>
-    `확인 대기가 검사의 ${share}입니다. 확정분 수율은 확정된 사진만으로 계산하므로 라인의 양품 비율과 다를 수 있습니다.`,
+  waiting: (count: number) => `확인 대기 ${n(count)}장`,
+  /** candidates: 수율의 범위에 넣은 합격 후보 (review_counts.rates) */
+  yieldCaution: (share: string, decided: number, candidates: number) =>
+    `확인 대기가 검사의 ${share}입니다. 확정분 수율은 ${
+      candidates
+        ? `확정된 사진 ${n(decided)}장과 확인을 기다리는 합격 후보 ${n(candidates)}장으로 계산한 범위이므로`
+        : '확정된 사진만으로 계산하므로'
+    } 라인의 양품 비율과 다를 수 있습니다.`,
   deletedPending: (k: number) =>
     `확인 대기 중 ${n(k)}장은 삭제한 검사의 기록입니다. 해당 검사에서 사진을 열거나 판정을 확정할 수 없습니다.`,
   volume: {
@@ -80,10 +86,10 @@ export const trends = {
   yieldChart: {
     title: '확정분 수율',
     y: '확정분 수율 (%)',
-    unavailable: '확정한 사진이 없어 수율을 계산할 수 없습니다.',
+    unavailable: '확인 대기 사진을 확정하면 표시합니다.',
     summary: (period: string, value: string | null, low: string | null) =>
       value === null
-        ? `최근 ${period} 동안 확정한 사진이 없어 수율을 계산할 수 없습니다.`
+        ? `최근 ${period} 확정분 수율은 확인 대기 사진을 확정하면 표시합니다.${low ? ` 가장 낮았던 때 ${low}.` : ''}`
         : `최근 ${period} 확정분 수율 ${value}.${low ? ` 가장 낮았던 때 ${low}.` : ''}`,
   },
   reviewChart: {
@@ -208,7 +214,6 @@ export const trends = {
   },
   overview: {
     title: '운영 추이',
-    lead: '최근 14일의 운영 검사입니다. 재검률에는 처음에 재검으로 보내 나중에 확정한 사진도 포함합니다.',
     open: '운영 추이 보기',
     failed: '최근 14일의 운영 추이를 불러오지 못했습니다.',
     empty: '최근 14일에 검사 기록이 없습니다.',
@@ -217,11 +222,9 @@ export const trends = {
     review: '재검률 (14일)',
     failedCount: '불합격 (14일)',
     pending: (count: number) => `현재 확인 대기 ${n(count)}장`,
-    final: '판정 번호별로 마지막 판정만 셉니다. 같은 사진도 다시 검사하면 따로 셉니다.',
     hold: {
       missed: (k: number) => `보류 기간 대조: 모델 판단대로였다면 놓쳤을 불량 ${n(k)}장`,
       agreed: (k: number) => `보류 기간 대조: 사람이 확정한 모델 합격 판단 ${n(k)}장 중 불합격 0장`,
-      open: (k: number) => `보류 기간 대조 · 모델 합격 판단 ${n(k)}장 미확정`,
     },
     yieldSpark: (value: string) => `최근 14일 날마다의 확정분 수율. 기간 전체 ${value}.`,
   },
@@ -238,7 +241,7 @@ export const search = {
   field: { any: '전체', part: '부품 번호', name: '사진 이름', decision: '결정 번호' } as const,
   submit: '검색',
   clear: '검색 해제',
-  note: '부품 번호는 앞부분이 같으면, 사진 이름은 어디에든 들어 있으면 찾습니다. 결정 번호는 전체를 입력하십시오. 위의 기간을 함께 적용하며 새 기록부터 보입니다. 부품 번호는 라인 판정 요청이 보낸 값입니다.',
+  note: '부품 번호는 앞부분이 같으면, 사진 이름은 어디에든 들어 있으면 찾습니다. 결정 번호는 전체를 입력하십시오. 위의 기간을 함께 적용하며 새 기록부터 보입니다.',
   activeTitle: '검색 조건',
   active: {
     q: (q: string) => `검색어 "${q}"`,

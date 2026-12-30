@@ -462,7 +462,7 @@ echo "새 버전을 설치할 구성: 학습 장치 $MV_DEVICE · 선택 구성$
 
 precheck() {
     if git cat-file -e "$next:backend/team_upgrade_precheck.py" 2>/dev/null; then
-        git show "$next:backend/team_upgrade_precheck.py" | .team-backend/bin/python - "$data" "${ack[@]}"
+        git show "$next:backend/team_upgrade_precheck.py" | .team-backend/bin/python - "$data" "${ack[@]}" "$@"
     fi
 }
 precheck
@@ -505,7 +505,7 @@ export MV_YES=1 GIT_TERMINAL_PROMPT=0
 echo "Stopping team service to upgrade $previous to $next."
 phase=stopped
 "$controller" stop
-precheck
+precheck --again  # what it says for everybody was said above
 
 archive="$data/backups/$(date -u +%Y%m%dT%H%M%SZ)-${previous:0:12}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' ').tar.gz"
 unverified=$archive

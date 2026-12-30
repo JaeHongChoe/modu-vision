@@ -1,6 +1,7 @@
 import { ApiError } from '../types';
 import type {
   AdminSummary,
+  HeldWork,
   BackupControls,
   BackupOverview,
   CopyReports,
@@ -178,6 +179,7 @@ export function createHttpSetup(http: Http): SetupApi {
       http.get<AdminSummary>(
         alertOffset ? `/server/admin-summary?alertOffset=${alertOffset}` : '/server/admin-summary',
       ),
+    getHeldWork: (person) => http.get<HeldWork>(`/server/held-work?person=${enc(person)}`),
     getBackups: () => http.get<BackupOverview>('/server/backups'),
     getUpgradeComparisons: () => http.get<UpgradeComparisons>('/server/upgrade-comparisons'),
     approveUpgradeComparison: (reportId, reason, password) =>
@@ -216,7 +218,13 @@ export function createHttpSetup(http: Http): SetupApi {
     runUpgradeCheck: () =>
       http.create<UpgradeReadiness>('업그레이드 사전 점검이', '/server/upgrade-readiness/check'),
     getCopyReports: () => http.get<CopyReports>('/server/copy-reports'),
-    confirmCopyRemoval: (password, name, count) =>
-      json<CopyReports>('/server/copy-reports/confirm', 'POST', { password, name, count }),
+    confirmCopyRemoval: (password, { folderId, name, count, until }) =>
+      json<CopyReports>('/server/copy-reports/confirm', 'POST', {
+        password,
+        folderId,
+        name,
+        count,
+        until,
+      }),
   };
 }

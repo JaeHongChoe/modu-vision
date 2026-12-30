@@ -4,8 +4,9 @@ Read-only. Every count comes from ``verdict.py``, the same rule serving and the 
 the model's validation photos at each candidate threshold. Saving a threshold is not done here: the screen sends
 the existing project settings request (``PATCH /projects/{id}`` with ``reviewThreshold`` and ``If-Match``).
 
-Two count sets are returned per threshold. ``opened`` is the model's own judgement (the cost of the threshold if
-automatic pass were open); ``held`` sends every would-be pass to review, which is what serving does while
+Two count sets are made per threshold. ``opened`` is the model's own judgement (the cost of the threshold if
+automatic pass were open), which a release that opens none keeps to itself: of it the answer has only the defects that
+would become candidates for a pass (``passCandidateDefects``). ``held`` sends every would-be pass to review, which is what serving does while
 automatic pass is held. The direction that makes passing harder is ``stricter``: a higher cutoff for
 classification (a normal photo passes only at or above it), a lower one for detection (a box at or above it fails).
 """
@@ -18,9 +19,10 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from backend import release_gate
 from backend.assistant.catalogue import policy
 
-from . import inspection, evaluation_orientation, inspection_region, missed_evidence, model_manifests, response_models as output, routes, store, stored_results, verdict
+from . import inspection, evaluation_orientation, inspection_region, missed_evidence, model_manifests, release_answers, response_models as output, routes, store, stored_results, verdict
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/projects/{project_id}/models/{model_id}")
@@ -57,10 +59,16 @@ class OutcomeCounts(BaseModel):
 
 class SweepPoint(BaseModel):
     threshold: float
-    opened: OutcomeCounts
+    opened: OutcomeCounts | None = None
     held: OutcomeCounts
     test: OutcomeCounts | None = None
-    """Recorded held-out photos at this criterion, before automatic-pass holds. Never used to choose a cutoff."""
+    """Recorded held-out photos at this criterion, before automatic-pass holds. Never used to choose a cutoff.
+    ``opened`` and ``test`` are None while this release opens no automatic pass (``ThresholdPreview.notShown``)."""
+    passCandidateDefects: int
+    """The defects that would become candidates for a pass at this criterion. Always given."""
+    testDefects: int | None = None
+    testPassCandidateDefects: int | None = None
+    """The same of the held-out photos, and how many defects they hold. None without such photos."""
 
 
 class ThresholdPreview(BaseModel):
@@ -81,6 +89,7 @@ class ThresholdPreview(BaseModel):
     zeroMissThreshold: float | None
     photos: list[PreviewPhoto]
     sweep: list[SweepPoint]
+    notShown: release_answers.NotShown | None = None
 
 
 class ConfusionCell(BaseModel):
@@ -139,6 +148,15 @@ def _counts(raw):
     return {key: int(raw[key]) for key in OutcomeCounts.model_fields}
 
 
+def _point(threshold, opened, held, test=None):
+    """The counts at one threshold. ``test``: those of the held-out photos, where there are any."""
+    out = dict(threshold=threshold, opened=_counts(opened), held=_counts(held), test=test and _counts(test))
+    out["passCandidateDefects"] = out["opened"]["missed"]
+    if test:
+        out.update(testDefects=out["test"]["defects"], testPassCandidateDefects=out["test"]["missed"])
+    return out
+
+
 def _thresholds(*extra):
     # The values in force are kept exactly (a training cutoff can have more than two decimals).
     return sorted({*GRID, *(float(value) for value in extra if value is not None)})
@@ -146,7 +164,7 @@ def _thresholds(*extra):
 
 def _zero_miss(sweep, stricter):
     safe = [point["threshold"] for point in sweep
-            if point["opened"]["defects"] and point["opened"]["missed"] == 0]
+            if point["opened"]["defects"] and point["passCandidateDefects"] == 0]
     if not safe:
         return None
     return min(safe) if stricter == "higher" else max(safe)
@@ -206,8 +224,7 @@ def _classification(project, model_id, entry, state, photos):
         defect = current_defect if threshold == current else threshold
         return verdict.validation_counts(scores, normal, threshold, defect, held)
 
-    sweep = [dict(threshold=t, opened=_counts(at(t, False)), held=_counts(at(t, True)),
-                  test=_counts(at(t, False, held_out)) if held_out else None)
+    sweep = [_point(t, at(t, False), at(t, True), at(t, False, held_out) if held_out else None)
              for t in _thresholds(current, facts.get("selectedThreshold"), *fine)]
     # Validation scores follow the training recipe's validation rows in order (getitune_runtime). A move of the server
     # leaves the paths in both lists as they were written; nothing is opened here, only the photo number is looked up.
@@ -248,7 +265,7 @@ def _detection(request, project, model_id, state, photos):
         # default=threshold: only the counts at this threshold are needed.
         return verdict.detection_validation_policy(rows, threshold, suspend=held, default=threshold)["counts"]
 
-    sweep = [dict(threshold=t, opened=_counts(at(t, False)), held=_counts(at(t, True)))
+    sweep = [_point(t, at(t, False), at(t, True))
              for t in _thresholds(current, default)]
     listed = _validation_rows(Path(project["models_dir"]) / model_id)
     aligned = len(listed) == len(rows) and all(bool(r[1]) == s[0] for r, s in zip(listed, rows))
@@ -332,6 +349,10 @@ def charts(request, project, model_id):
                     counts["reviewDefect"] = counts["defects"] - counts["missed"]
                     counts["review"] = counts["reviewGood"] + counts["reviewDefect"]
                     counts["rejected"] = 0
+        if release_answers.closed():
+            for step in preview["sweep"]:
+                step.update(opened=None, test=None)   # the defects that would be candidates stay (``_point``)
+            preview["notShown"] = release_gate.AUTOMATIC_PASS_CODE
     confusion = _confusion(entry, photos) if project["task"] == "classification" else None
     return dict(modelId=model_id, preview=preview, previewUnavailable=None if preview else missing,
                 confusion=confusion, photos=photos.refs, **({"evaluationOrientation": again} if again else {}))

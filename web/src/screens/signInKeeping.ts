@@ -7,6 +7,7 @@
  */
 
 import type { QueryClient } from '@tanstack/react-query';
+import { dropHeader } from '../lastProject';
 
 /** 이 탭에서 마지막으로 로그인한 계정과 그 로그인의 표시 (sessionStorage). 로그아웃하면 person이 null이다. */
 const TAB = 'mv-signin';
@@ -87,6 +88,7 @@ export function arrived() {
 /** 로그아웃을 서버가 확인했다. 같은 사람이 다시 로그인해도 오늘에서 시작한다. */
 export function leave() {
   here = undefined;
+  dropHeader();
   writeTab({ person: null, mark: '' });
 }
 

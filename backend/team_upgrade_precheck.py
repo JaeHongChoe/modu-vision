@@ -240,7 +240,7 @@ LINE_UNLINKED = ("json_extract(body,'$.source')='api' and json_extract(body,'$.v
                  "and json_extract(body,'$.carriedDecision') is null "
                  "and json_extract(body,'$.initialCarriedDecision') is null "
                  "and json_extract(body,'$.sourceDecisionChanged') is null "
-                 "and json_extract(body,'$.initialReasons[0]')='operator_decision'")
+                 "and coalesce(json_extract(body,'$.initialReasons[0]'),json_extract(body,'$.initialReasons'))='operator_decision'")
 
 
 def _unlinked(item):
@@ -592,6 +592,13 @@ STOPPED = ("라인 기록 때문에 업그레이드를 멈췄습니다. 이번 �
            "대상 버전으로 전환하거나 자료를 변환하지 않았습니다. 지금 버전을 계속 사용하거나, 새 데이터 폴더에 이 버전을 따로 설치하십시오.")
 
 
+# What this release changes for everybody who upgrades to it. This file runs by itself, taken from the target commit, so
+# the text is that of the target whatever release is installed. The first sentence is ``release_gate``'s; empty once it
+# opens automatic pass (backend/tests/test_release_lock_upgrade.py holds the two together). It refuses nothing.
+RELEASE_NOTICES = ("이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.",
+                   "자동 합격을 사용하던 프로젝트에서는 사람이 확인할 사진이 늘어납니다.")
+
+
 def service_setting(data, name):
     """The upgrade runs in a terminal. The service that starts afterwards reads its own environment file."""
     file = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "modu-team/env"
@@ -666,6 +673,8 @@ if __name__ == "__main__":
     if found := list(refusals(data)):   # before anything else is said: nothing of it would happen
         print(*refusal_lines(found), STOPPED, sep="\n", file=sys.stderr)
         sys.exit(3)
+    if RELEASE_NOTICES and "--again" not in sys.argv[2:]:   # the upgrade runs this check twice
+        print("업그레이드 뒤 달라지는 점:", *RELEASE_NOTICES, file=sys.stderr)
     for name in closed_registrations(data):
         print(f"업그레이드 후 열 수 없는 서버 폴더 | {name} | 등록할 수 있는 경로 밖에 있습니다. 업그레이드한 뒤 "
               "관리 → 서버 폴더에서 입력과 복사 경로를 각각 추가하십시오. 그 전에는 이 폴더로 검사할 수 없습니다.", file=sys.stderr)

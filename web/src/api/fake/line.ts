@@ -5,11 +5,14 @@ import type { TrendsApi } from '../trends';
 import { friendlyMessage } from '../errors';
 import { browserDay } from '../../domain/operationTime';
 import { directConfirmation, todayCounts } from '../../domain/operationToday';
+import { release } from '../../messages.release';
 
 interface Deps {
   speedUp: number;
   /** 결정 기록을 오늘 0시(이 컴퓨터 시간대)부터 쌓인 것으로 둔다. 없으면 2026-12-01 0시(UTC)부터 */
   today?: boolean;
+  /** 이번 버전의 결정 기록: 라인 기록이 없고, 합격은 사람이 확정한 것만 있다 */
+  closedRelease?: boolean;
   exportRefused?: boolean;
 
   /** 복원 뒤 수신 주소를 다시 등록하지 않은 프로젝트(합성): 등록하거나 통보를 끝낼 때까지 보관한 건수 */
@@ -81,16 +84,59 @@ function decisionAt(project: string, i: number, today = false, now = Date.now())
   };
 }
 
-function page(project: string, q: DecisionQuery, today = false) {
+/** 서버의 이유 문장 (backend/api/v2/decision_reasons.py) */
+const REASON = {
+  pass_candidate_held: release.automaticPass,
+  low_confidence: '모델의 확신도가 판정 기준에 못 미쳐 사람이 판정합니다.',
+  operator_decision: '작업자가 확인한 판정을 적용했습니다.',
+  NG: '모델이 불합격으로 판정했습니다.',
+} as const;
+const because = (code: keyof typeof REASON) => ({
+  reasons: [code],
+  reasonDetails: [{ code, message: REASON[code] }],
+});
+
+/**
+ * 이번 버전에서 쌓이는 결정 기록 (합성): 폴더 검사와 실시간 검사뿐이라 부품 번호가 없다. 모델은 불합격과 재검만 내고,
+ * 합격은 사람이 확정한 뒤에만 있다. 가장 최근 기록 가운데 몇 장은 아직 확인을 기다린다.
+ */
+function closedReleaseDecisionAt(project: string, i: number): Decision {
+  const base = decisionAt(project, i);
+  const row: Decision = {
+    ...base,
+    source: i % 24 < 12 ? 'run' : 'watch',
+    overrideHistory: [],
+  };
+  if (i % 7 === 6) return { ...row, verdict: '불합격', ...because('NG') };
+  const held = because(i % 5 === 4 ? 'low_confidence' : 'pass_candidate_held');
+  if (i % 11 === 3 || i >= TOTAL - 4) return { ...row, verdict: '재검', ...held };
+  const reject = i % 15 === 4;
+  return {
+    ...row,
+    verdict: reject ? '불합격' : '합격',
+    ...because('operator_decision'),
+    firstAnswer: { verdict: '재검', reasonDetails: held.reasonDetails },
+    overrideHistory: [
+      {
+        revision: 1,
+        decision: reject ? 'NG' : 'OK',
+        reviewer: i % 3 === 0 ? '관리자' : '민수',
+        at: new Date(Date.parse(row.time) + 10 * 60_000).toISOString(),
+      },
+    ],
+  };
+}
+
+function page(project: string, q: DecisionQuery, today = false, closedRelease = false) {
   const start = q.start ? Date.parse(q.start) : -Infinity;
   const end = q.end ? Date.parse(q.end) : Infinity;
   const now = Date.now();
-  let items = Array.from({ length: TOTAL }, (_, i) => decisionAt(project, i, today, now)).filter(
-    (d) => {
-      const t = Date.parse(d.time);
-      return t >= start && t < end;
-    },
-  );
+  let items = Array.from({ length: TOTAL }, (_, i) =>
+    closedRelease ? closedReleaseDecisionAt(project, i) : decisionAt(project, i, today, now),
+  ).filter((d) => {
+    const t = Date.parse(d.time);
+    return t >= start && t < end;
+  });
   if (q.reviewedOnly)
     items = items
       .filter(
@@ -192,13 +238,13 @@ export function createFakeLine(deps: Deps): LineApi {
     },
     async decisionSummary(projectId, range) {
       await sleep(80 / deps.speedUp);
-      const { items } = page(projectId, { ...range, limit: TOTAL }, deps.today);
+      const { items } = page(projectId, { ...range, limit: TOTAL }, deps.today, deps.closedRelease);
       const { pass: passed, fail: failed, lastByRun, ...counts } = todayCounts(items);
       return { ...counts, passed, failed, lastByWatch: Object.fromEntries(lastByRun) };
     },
     async listDecisions(projectId, query) {
       await sleep(80 / deps.speedUp);
-      const result = page(projectId, query, deps.today);
+      const result = page(projectId, query, deps.today, deps.closedRelease);
       if (query.reviewedOnly) {
         const reservations = deps.reservations(projectId);
         for (const row of result.items) {
@@ -215,7 +261,12 @@ export function createFakeLine(deps: Deps): LineApi {
       const { items, nextCursor } =
         search && deps.search
           ? await deps.search(projectId, { ...search, ...query })
-          : page(projectId, { ...query, limit: query.limit ?? 1000 }, deps.today);
+          : page(
+              projectId,
+              { ...query, limit: query.limit ?? 1000 },
+              deps.today,
+              deps.closedRelease,
+            );
       const text =
         format === 'jsonl'
           ? items.map((d) => JSON.stringify(d)).join('\n') + '\n'

@@ -6,6 +6,7 @@ import { approvalAct, RunTimeline } from './RunTimeline';
 import { emptyTimeline, foldEvents, openApproval } from './timeline';
 import { approvalPreview } from './approvalPreview';
 import { call, failed, ok } from './testEvents';
+import { release } from '../messages.release';
 import { LastAct, QUESTION_READ_MS } from '../screens/inspection/confirmGate';
 import type { RunState, ServerEvent } from './types';
 
@@ -70,16 +71,19 @@ it('대상이 같아도 요청한 값이 다르면 다른 승인이다', () => {
   expect(act('10')).toBe(act('10'));
 });
 
-it('답변에서 사용한 토큰 0개와 토큰 수 미확인, 추정치와 이전 기록을 구별한다', () => {
-  const answer = (usage: ServerEvent['usage'], usageSource?: ServerEvent['usageSource']) =>
-    render([{ type: 'final', text: '목록을 확인했습니다.', usage, usageSource }], 'done');
-  expect(answer(0, 'reported')).toContain('사용한 토큰 0개');
-  for (const html of [answer(null, 'missing'), answer(0), answer(undefined)]) {
-    expect(html).toContain('토큰 수 미확인');
-    expect(html).not.toContain('사용한 토큰 0개');
-  }
-  expect(answer(1280, 'estimated')).toContain('추정 토큰 수 1,280개');
-  expect(answer(1280, 'legacy')).toContain('이전 기록 · 토큰 1,280개 (추정 여부 미확인)');
+it('답변 아래에는 토큰 수를 적지 않는다. 사용량은 관리자가 도우미 설정에서 본다', () => {
+  for (const isAdmin of [false, true])
+    for (const [usage, usageSource] of [
+      [0, 'reported'],
+      [0, 'missing'],
+      [1280, 'estimated'],
+      [1280, 'legacy'],
+    ] as const) {
+      const events = [{ type: 'final' as const, text: '확인했습니다.', usage, usageSource }];
+      const html = render(events, 'done', false, isAdmin);
+      expect(html).toContain('확인했습니다.');
+      expect(html).not.toMatch(/토큰|1,280/);
+    }
 });
 it('관리자 전용 작업이 거절되면 프로젝트 담당자에게 권한을 요청하라고 하지 않습니다', () => {
   const failed: ServerEvent = { type: 'error', text: '거절했습니다.', status: 403 };
@@ -88,6 +92,15 @@ it('관리자 전용 작업이 거절되면 프로젝트 담당자에게 권한�
   expect(html).toContain('서버 관리자에게 요청하십시오.');
   expect(html).not.toContain('프로젝트 담당자에게 요청');
   expect(render([failed], 'failed')).toContain('프로젝트 담당자에게 요청');
+});
+
+it('이번 버전이 제공하지 않는 라인 기록의 확정은 권한 문제가 아니라 제공하지 않는다고 알린다', () => {
+  const html = render(
+    [{ type: 'error', text: release.line, status: 403, reason: 'line_not_offered' }],
+    'failed',
+  );
+  expect(html).toContain(release.line);
+  expect(html).not.toContain('프로젝트 담당자에게 요청');
 });
 
 it('조회 요청에서 변경을 거절하면 권한 문제가 아니라 조회 요청이라고 알린다', () => {
@@ -156,7 +169,12 @@ it('프로젝트 삭제 범위나 영구 삭제 여부가 불명확하면 승인
           recoverable: false,
           projectPhotoCount: 100,
           projectModelCount: 2,
-          target: { project_id: 'demo', projectName, removal },
+          target: {
+            project_id: 'demo',
+            projectName,
+            projectCreatedAt: '2026-11-16T05:20:07Z',
+            removal,
+          },
           ...changes,
         },
       ],
@@ -164,11 +182,11 @@ it('프로젝트 삭제 범위나 영구 삭제 여부가 불명확하면 승인
     );
   const shown = view(counts);
   for (const line of [
-    '프로젝트 번호 demo',
+    '프로젝트를 만든 시각 · 2026-11-16 14:20:07',
     '사진 100장과 모델 2개',
     '제외한 사진 6장',
     '원본 파일',
-    '스냅샷 1개',
+    '저장한 시점 1개',
     '모델 학습 기록에 보관한 원본 4장',
     '검사 4건',
     '시험·보관 포함',
@@ -292,7 +310,6 @@ it('사진 재색인 승인에 등록 수와 변경 내역이 모두 맞아야 �
   );
   const html = view(counts);
   for (const text of [
-    '프로젝트 번호 demo',
     '현재 1,200장 → 재색인 후 1,201장',
     '유지 1,197장 · 변경 1장 · 추가 3장 · 목록에서 제외 2장',
     '이름표와 표시',
@@ -391,13 +408,13 @@ it.each([
   ['import', '사진 가져오기', '사진과 이름표'],
   ['prelabel', '사전 박스 만들기', '사진과 이름표'],
 ])(
-  '작업 중지 승인에 서버가 확인한 작업 종류와 번호, 대기 상태를 표시한다 (%s)',
+  '작업 중지 승인에 서버가 확인한 작업 종류와 대기 상태를 번호 없이 표시한다 (%s)',
   (kind, label, screen) => {
     const job = { id: 'task_1', kind, state: 'queued' };
     const html = render([stopTarget(job)], 'approval');
     expect(html).toContain('이 작업을 중지하시겠습니까?');
     expect(html).toContain(label + ' · 대기 중');
-    expect(html).toContain('작업 번호 task_1');
+    expect(html).not.toContain('task_1');
     expect(html).toContain(
       '승인하면 중지를 요청합니다. ‘' + screen + '’에서 중지 전에 처리한 내용을 확인하십시오.',
     );
@@ -698,7 +715,7 @@ it('같은 검사의 링크만 합치고 삭제된 검사로 가는 링크는 �
   const href = (id: string) => 'href="/p/demo/operate/inspect/' + id + '"';
   for (const id of [a, b]) {
     expect(html.split(href(id))).toHaveLength(2);
-    expect(html).toContain('검사 번호 ' + id.slice(0, 6));
+    expect(html).not.toContain('검사 번호');
   }
   const deleted = (id: unknown) =>
     render([...events, call('delete_inspection'), ok('delete_inspection', { id })], 'done');
@@ -752,12 +769,12 @@ it.each(['start_embeddings', 'cancel_embeddings'])(
     const [steps, answer] = view.split('tl-card final warn');
     expect(steps).toContain('tl-status accepted">접수됨');
     expect(steps).not.toContain('tl-mark done');
-    expect(steps).toContain(job.id);
+    expect(view).not.toContain(job.id);
     expect(steps).toContain('280장 중 0장');
     expect(answer).toContain(
       tool === 'start_embeddings' ? '계산 요청을 접수했습니다' : '중지 요청을 접수했습니다',
     );
-    expect(answer).toContain('상태를 다시 확인하십시오');
+    expect(answer).toContain('도우미에게 다시 물어 확인하십시오');
   },
 );
 
@@ -819,7 +836,7 @@ it.each(['start_watch', 'inspect_folder', 'inspect_uploaded'])(
 it('접수 번호가 없거나 다른 검사만 조회했다면 새 검사의 처리 결과를 단정하지 않는다', () => {
   for (const id of [null, undefined, '', '../wrong']) {
     const missing = render([call('start_watch'), ok('start_watch', { id }), unsafeReply], 'done');
-    expect(missing).toContain('검사 번호를 확인할 수 없습니다.');
+    expect(missing).toContain('접수한 검사를 확인할 수 없습니다.');
     expect(missing).not.toContain('접수됨');
     expect(missing).not.toContain('tl-reply">추가 확인');
     expect(missing).not.toContain('/operate/inspect/');
@@ -1036,7 +1053,7 @@ it.each([
     }
     expect(view).toContain('조회 당시');
     expect(view).toContain(status + ' · 2장 중 2장 처리');
-    expect(view).toContain('검사 번호 333333');
+    expect(view).toContain('이름을 확인할 수 없는 검사');
     expect(view).toContain('href="/p/demo/operate/inspect/' + id + '"');
     expect(view).toContain('class="as-warn">확인 대기 2장');
     expect(view).not.toContain('재검 2장');
@@ -1147,7 +1164,8 @@ it('지난 요청에서 프로젝트가 맞을 때만 파일 단추를 제공합
     ],
     'done',
   );
-  expect(model).toContain('모델 번호 ab1234');
+  expect(model).toContain('이름을 확인할 수 없는 모델');
+  expect(model).not.toContain('ab1234');
   expect(model).toContain('패키지 만들기 화면 보기');
   expect(model).toContain('모델 패키지 ZIP 내려받기');
   expect(model).toContain('독립 실행 시 합격 후보는 재검으로 보냅니다.');
@@ -1276,7 +1294,7 @@ it('표본 확인 비율을 줄여도 두 사람 확인이 더 크면 그 비율
   for (const item of [
     '표본 확인 비율 · 60% → 15%',
     '표본 확인 기한 · 48시간 · 현재 설정과 같습니다.',
-    '검증될 때까지 보류 (기본) → 불량 검증 없음 · 합격 허용',
+    '합격 후보를 사람이 확인 (기본) → 불량 검증 없음 · 합격 허용',
     '불량이 합격으로 나갈 수 있습니다',
     // 두 사람 확인은 꺼짐 또는 모든 합격이다. 이전 판이 저장한 37%는 켜짐(100%)으로 읽는다.
     '두 사람 확인 켜짐',
@@ -1639,8 +1657,8 @@ it('사진과 변경할 판정, 되돌린 결과와 현장 확인 여부를 함�
     '합격 의견을 기록합니다.',
     '기록한 뒤 판정 · 불합격 → 합격',
     '사진-1.png',
-    '검사 dddddddd',
-    '모델 번호 abcdef',
+    '이름을 확인할 수 없는 검사 · 사진 2',
+    '이름을 확인할 수 없는 모델',
     '사진과 변경할 판정을 확인했습니다.',
     '사진 전체를 확인한 뒤 합격',
     '/photos/2/image?size=2048',
@@ -1940,8 +1958,8 @@ it('두 사람의 의견이 다른 사진의 카드는 검토 화면의 문장�
         ...more,
       },
     });
-  const returned = '두 사람 확인에서 의견이 갈렸습니다. 사진을 다시 확인하십시오.';
-  const both = '효력이 남아 있는 판정은 합격, 다른 사람의 의견은 불합격입니다.';
+  const returned = '사람들의 의견이 갈린 사진입니다. 사진을 다시 확인하십시오.';
+  const both = '먼저 기록한 의견은 합격, 다른 사람의 의견은 불합격입니다.';
   expect(card({})).not.toContain(returned);
   const inspector = card({ returnedForDisagreement: true });
   expect(inspector).toContain(returned);
@@ -1953,7 +1971,7 @@ it('두 사람의 의견이 다른 사진의 카드는 검토 화면의 문장�
   expect(manager).toContain(returned);
   expect(manager).toContain(both);
   expect(card({ opinions: { standing: 'NG', opinion: null } })).toContain(
-    '불합격 판정에 다른 의견이 기록되어 있습니다.',
+    '먼저 기록한 의견은 불합격이며, 다른 의견이 기록되어 있습니다.',
   );
   for (const bad of [
     { returnedForDisagreement: 'yes' },
@@ -2190,7 +2208,7 @@ it('실시간 검사 시작 전에 등록 폴더 두 곳과 도착 방식, 대�
   const html = roleChange('start_watch', watchApproval);
   for (const text of [
     '입력 폴더 · 새 입력',
-    '현재 운영 모델 번호 · 123456',
+    '이름을 확인할 수 없는 모델',
     '판정별 복사 폴더 · 출하 확인 (등록 이름 분류)',
     '완료 표시',
     '1.25초',
@@ -2274,7 +2292,7 @@ const watched = {
 it('일시 정지와 다시 시작, 중지할 검사와 변경 결과가 다릅니다', () => {
   const pause = roleChange('watch_control', { ...watched, action: 'pause' });
   expect(pause).toContain('실시간 검사 · 새 입력');
-  expect(pause).toContain('2026-11-16 14:20 검사');
+  expect(pause).toContain('시작 시각 · 2026-11-16 14:20:00');
   expect(pause).not.toContain('05:20');
   const older = roleChange('watch_control', {
     ...watched,
@@ -2282,9 +2300,9 @@ it('일시 정지와 다시 시작, 중지할 검사와 변경 결과가 다릅�
     inspection: { ...watched.inspection, createdAt: null },
   });
   expect(older).toContain('시작 시각 미확인');
-  expect(older).toContain('검사 번호 aaaaaa');
+  expect(older).not.toContain('aaaaaa');
   expect(pause).toContain('실시간 검사를 일시 정지합니다.');
-  expect(pause).toContain('모델 번호 765432');
+  expect(pause).not.toContain('765432');
   const paused = { ...watched, inspection: { ...watched.inspection, state: 'paused' } };
   const resume = roleChange('watch_control', { ...paused, action: 'resume' });
   const failed = roleChange('watch_control', {
@@ -2348,7 +2366,7 @@ it('복사·보관·삭제할 검사 수량과 영향을 확인하며 대상이�
     roleChange('copy_inspection', destination),
     deletion(17),
   ]) {
-    expect(html).toContain('검사 번호 aaaaaa');
+    expect(html).not.toMatch(/aaaaaa|검사 번호/);
     expect(html).toContain('전체 17장 중 12장 처리 · 미처리 5장');
     expect(html).toContain('확인 대기 2장');
     expect(html).toContain('판정 이력 · 사진 6건 · 영역 9건');
@@ -2426,7 +2444,7 @@ it.each([
   ['assistant_folder_unavailable', '검사에 사용할 서버 폴더를 확인할 수 없습니다'],
   ['assistant_archive_first', '검사 기록을 먼저 보관하십시오'],
   ['assistant_inspection_deleted', '이미 삭제한 검사입니다'],
-  ['assistant_operation_unavailable', '검사 목록에서 검사 번호와 진행 상태를 확인하십시오.'],
+  ['assistant_operation_unavailable', '검사 목록에서 검사 이름과 진행 상태를 확인하십시오.'],
   ['assistant_operation_changed', '서버 폴더나 검사 상태가 바뀌었습니다'],
   ['assistant_watch_busy', '이미 실시간 검사에 사용 중입니다'],
   ['assistant_watch_model', '모델 탭에서 운영 모델을 확인하십시오.'],
@@ -2528,7 +2546,7 @@ it('아무것도 바뀌지 않는 카드는 되돌리기 어렵다고 말하지 
       missRateTarget,
       previousProject: { missRateTarget: 0.05 },
     });
-  expect(card(0.05)).toContain('목표 미검률 · 5% · 현재 설정과 같습니다.');
+  expect(card(0.05)).toContain('놓친 불량 비율 목표 · 5% · 현재 설정과 같습니다.');
   expect(card(0.05)).not.toContain('되돌리기 어려울 수 있습니다');
   expect(card(0.04)).not.toContain('되돌리기 어려울 수 있습니다');
 });
@@ -2552,7 +2570,7 @@ it('평가 결과가 카드에 없으면 운영 모델 지정을 승인할 수 �
 
 it('비교할 사진과 시험 사진 사용의 영향이 카드에 없으면 모델 비교를 승인할 수 없다', () => {
   const lines = [
-    '비교할 모델 번호 · 000001, 000002',
+    '비교할 모델 2개',
     '따로 둔 시험 사진 8장으로 비교합니다.',
     '이 결과로 모델을 고르면 독립적인 최종 성능 근거로 다시 쓸 수 없습니다.',
   ];
@@ -2814,7 +2832,7 @@ it('합성·검토·제안 승인은 실행할 사진의 번호로만 미리 보
     ['create_smart_proposal', 'photo_id'],
     ['propagate_smart_prompt', 'body.target'],
   ] as const) {
-    const proposal = (value: string) => {
+    const proposal = (value: string, id?: string) => {
       const timeline = foldEvents(emptyTimeline(), [
         {
           type: 'approval',
@@ -2822,17 +2840,18 @@ it('합성·검토·제안 승인은 실행할 사진의 번호로만 미리 보
           requestId: 'a',
           text: '대상을 확인하십시오.',
           target: { project_id: 'demo', writeChange: { lines: ['사진 한 장을 확인합니다.'] } },
-          writeValues: { tool, count: 1, rows: [{ path, label: '사진 번호', value }] },
+          writeValues: { tool, count: 1, rows: [{ path, label: '사진', value, id }] },
         },
       ]);
       return approvalPreview(openApproval(timeline)!, 'demo');
     };
     expect(proposal('p_1').photos).toEqual([{ id: 'p_1', name: '' }]);
     expect(proposal('../other').warning).toBeTruthy();
+    expect(proposal('표면.png', 'p_1').photos).toEqual([{ id: 'p_1', name: '표면.png' }]);
   }
 });
 
-it('실행할 값에는 실제 값과 기본값을 나란히 표시하고 잘못된 목록으로는 승인할 수 없다', () => {
+it('기본값과 다른 값은 펼쳐 보이고 같은 값만 접으며 잘못된 목록으로는 승인할 수 없다', () => {
   const rows = [
     { path: 'body.speed', label: '학습 방식', value: '빠르게', defaultValue: '빠르게' },
     { path: 'body.candidateBudget', label: '학습 후보 수', value: '2', defaultValue: '1' },
@@ -2849,14 +2868,15 @@ it('실행할 값에는 실제 값과 기본값을 나란히 표시하고 잘못
     text: '학습을 시작하시겠습니까?',
   };
   const html = render([card], 'approval');
-  expect(html).toContain('실행할 값 4개 · 기본값과 다른 항목 1개');
-  expect(html).toMatch(/<details[^>]*open[^>]*data-approval-values/);
+  const at = html.indexOf('data-approval-rest');
+  expect(at).toBeGreaterThan(html.indexOf('data-approval-values'));
+  // 기본값과 다른 값은 펼쳐 있고, 기본값과 같은 것만 접는다
+  expect(html.slice(0, at)).toContain('기본값 1 → 2');
+  expect(html.slice(0, at)).toContain('사용 안 함');
+  expect(html.slice(0, at)).not.toContain('학습 방식');
+  expect(html.slice(at)).toContain('나머지 설정 보기');
   expect(html).not.toContain('모델 학습 시작 작업을 실행합니다.');
-  expect(html).toContain('기본값과 다름 · 기본값 1');
-  for (const row of rows) {
-    expect(html).toContain(`<dt>${row.label}</dt>`);
-    expect(html).toContain(`<bdi>${row.value}</bdi>`);
-  }
+  for (const row of rows) expect(html).toContain(`<dt>${row.label}</dt>`);
   expect(html).not.toMatch(/<button[^>]* disabled[^>]*>승인하고 실행/);
   for (const invalid of [
     null,
@@ -2866,6 +2886,9 @@ it('실행할 값에는 실제 값과 기본값을 나란히 표시하고 잘못
     { ...writeValues, rows: [{ ...rows[0], label: '' }, ...rows.slice(1)] },
     { ...writeValues, rows: [{ ...rows[0], value: 0 }, ...rows.slice(1)] },
     { ...writeValues, rows: [{ ...rows[0], defaultValue: '' }, ...rows.slice(1)] },
+    { ...writeValues, rows: [{ ...rows[0], storedValue: 1 }, ...rows.slice(1)] },
+    { ...writeValues, rows: [{ ...rows[0], id: '' }, ...rows.slice(1)] },
+    { ...writeValues, rows: [{ ...rows[0], technical: 'yes' }, ...rows.slice(1)] },
   ]) {
     const blocked = render([{ ...card, writeValues: invalid }], 'approval');
     expect(blocked).toMatch(/<button[^>]* disabled[^>]*>승인하고 실행/);
@@ -2973,8 +2996,8 @@ it('등록된 사진이 없어도 제외한 사진에서 영구 삭제할 파일
   }
 });
 
-it('스냅샷 삭제는 서버가 확인한 기록을 보여 주며 내용이 빠졌을 때는 거절만 할 수 있다', () => {
-  const line = '스냅샷 ‘교대 전’을 지웁니다. 기록한 사진은 2장입니다.';
+it('저장한 시점 삭제는 서버가 확인한 기록을 보여 주며 내용이 빠졌을 때는 거절만 할 수 있다', () => {
+  const line = '저장한 시점 ‘교대 전’을 지웁니다. 기록한 사진은 2장입니다.';
   const target = { project_id: 'demo', writeChange: { lines: [line] } };
   expect(roleChange('delete_snapshot', target)).toContain(line);
   for (const proposal of [{ project_id: 'demo' }, { ...target, project_id: 'other' }]) {
@@ -3017,8 +3040,9 @@ it('영역마다 임시 전사와 교체할 기존 전사를 모두 확인해야
     pendingTranscript: draft,
   };
   const html = render([card], 'approval');
-  expect(html).toContain('확정할 전사 · 수정 번호 2');
-  expect(html).toContain('리더 m');
+  expect(html).toContain('확정할 전사');
+  expect(html).not.toContain('수정 번호');
+  expect(html).toContain('이름을 확인할 수 없는 사진');
   expect(html).toContain('ap-transcript-photo');
   expect(html).toContain('원본 사진과 전사 확인');
   for (const text of [...draft.texts, ...draft.accepted]) expect(html).toContain(text);
@@ -3272,7 +3296,7 @@ it('프로젝트 삭제 요약에서 보관 중인 제외 사진의 삭제 여�
   expect(html).toMatch(/제외한 사진|제외 사진|<button[^>]* disabled[^>]*>승인하고 실행/);
 });
 
-it('같은 이름의 운영 모델을 바꾸는 지정 요약에서 모델 번호를 보인다', () => {
+it('같은 이름의 운영 모델을 바꾸는 지정은 두 모델을 구별할 수 없어 막는다', () => {
   const lines = [
     '지금 운영 모델 · 표면 검사',
     '바뀐 뒤 운영 모델 · 표면 검사',
@@ -3283,7 +3307,8 @@ it('같은 이름의 운영 모델을 바꾸는 지정 요약에서 모델 번�
     model_id: 'job_abc123456789',
     writeChange: { lines },
   });
-  expect(html).toMatch(/abc123|<button[^>]* disabled[^>]*>승인하고 실행/);
+  expect(html).toMatch(/<button[^>]* disabled[^>]*>승인하고 실행/);
+  expect(html).not.toContain('abc123');
 });
 
 it('사진 없는 두 번째 불합격 카드에서 동의가 될 수 있는 실행을 막는다', () => {
@@ -3296,14 +3321,32 @@ it('사진 없는 두 번째 불합격 카드에서 동의가 될 수 있는 실
   expect(html).toMatch(/<button[^>]* disabled[^>]*>승인하고 실행/);
 });
 
-it('다른 사람이 맡은 검토를 인계받을 때 내부 동작 이름을 노출하지 않는다', () => {
-  const html = roleChange('review_action', {
+it('다른 사람이 맡은 검토를 넘겨받을 때 사진과 목록, 지금 맡은 사람을 보인다', () => {
+  const target = {
     project_id: 'demo',
     item: 'second/inspection/abc-1/1',
     action: 'takeover',
-  });
-  expect(html).not.toContain('>takeover<');
-  expect(html).toContain('인계받기');
+    reviewItem: {
+      kind: 'second',
+      listed: true,
+      holder: { who: 'kim', at: '2026-12-29T01:00:00+00:00', mine: false },
+      photoName: 'a.png',
+      inspection: '오전 검사',
+    },
+  };
+  const html = roleChange('review_action', target);
+  for (const text of [
+    '사진 · a.png',
+    '목록 · 두 사람 확인',
+    '검사 · 오전 검사',
+    '지금 맡은 사람 · kim님',
+  ])
+    expect(html).toContain(text);
+  for (const hidden of ['takeover', 'second/inspection', 'abc-1'])
+    expect(html).not.toContain(hidden);
+  // 누가 맡았는지 모르면 승인할 수 없다
+  const unknown = { ...target, reviewItem: { ...target.reviewItem, holder: { who: 'kim' } } };
+  expect(roleChange('review_action', unknown)).toMatch(/<button[^>]* disabled[^>]*>승인하고 실행/);
 });
 
 it('같은 이름과 같은 단축 번호만으로는 운영 모델 변경을 승인하지 않는다', () => {
@@ -3407,7 +3450,7 @@ it('5천 장을 제외해도 승인한 목록의 첫 8장만 요청하고 판정
 });
 
 it('모델을 삭제할 때 같은 이름을 구별할 기록과 사라지는 파일을 보인다', () => {
-  const model = '‘표면’ · 모델 번호 abcd123 · 학습 시작 2026-12-10 09:02:40 · 이전 운영 모델';
+  const model = '‘표면’ · 학습 시작 2026-12-10 09:02:40 · 이전 운영 모델';
   const loss = '학습한 모델 파일을 삭제합니다. 이 모델로 다시 검사할 수 없습니다.';
   const card = render(
     [

@@ -4,7 +4,7 @@ import { dayText } from './siteTime';
 
 /**
  * 운영 추이: 서버가 날마다 준 합계(TrendDay)를 화면의 점으로 묶는다.
- * 수율 = 합격 ÷ (합격 + 불합격). 확인을 기다리는 재검은 분모에 넣지 않는다.
+ * 수율 = 합격 ÷ (합격 + 불합격). 합격 후보가 기다리면 모두 불합격일 때(yieldRate)와 모두 합격일 때(yieldHigh)의 범위다.
  * 재검률 = 사람에게 보낸 장수 ÷ 검사 장수.
  */
 
@@ -24,10 +24,34 @@ export interface TrendPoint {
   passed: number;
   failed: number;
   pending: number;
+  /** 확인 대기 중 모델이나 첫 확인자가 합격으로 본 사진. 서버가 보내지 않은 날이 있으면 null */
+  candidates: number | null;
   routed: number;
+  /** 수율. 합격 후보가 기다리면 범위의 낮은 쪽 */
   yieldRate: number | null;
+  /** 범위의 높은 쪽. 기다리는 합격 후보가 없으면 yieldRate와 같다 */
+  yieldHigh: number | null;
   reviewRate: number | null;
 }
+
+/** 이보다 넓은 범위는 말하지 않는다 (서버의 review_counts.YIELD_WIDTH) */
+const YIELD_WIDTH = 0.05;
+
+/** 서버의 review_counts.rates와 같은 규칙. 하루와 기간의 값은 서버가 주며, 화면은 주마다 묶을 때만 이 규칙을 쓴다. */
+export function yieldRange(passed: number, failed: number, candidates: number) {
+  const base = passed + failed + candidates;
+  const told = passed + failed > 0 && candidates <= base * YIELD_WIDTH;
+  return {
+    yieldRate: told ? passed / base : null,
+    yieldHigh: told ? (passed + candidates) / base : null,
+  };
+}
+
+/** 기간의 수율도, 그 안의 어느 날의 수율도 없을 때만 ‘확정하면 표시합니다’라고 말한다. 하루라도 있으면 선이 그려진다. */
+export const noYieldDrawn = (
+  totals: Pick<TrendPoint, 'yieldRate'>,
+  points: readonly Pick<TrendPoint, 'yieldRate'>[],
+) => totals.yieldRate == null && points.every((p) => p.yieldRate == null);
 
 function point(days: TrendDay[]): TrendPoint {
   const sum = days.reduce(
@@ -36,18 +60,39 @@ function point(days: TrendDay[]): TrendPoint {
       passed: a.passed + d.passed,
       failed: a.failed + d.failed,
       pending: a.pending + d.pending,
+      // 기다리는 사진이 없는 날에는 후보도 없다. 그 밖에 서버가 보내지 않은 수는 0장이 아니라 모르는 수다.
+      candidates: plus(a.candidates, d.candidates ?? (d.pending ? null : 0)),
       routed: a.routed + d.routed,
     }),
-    { total: 0, passed: 0, failed: 0, pending: 0, routed: 0 },
+    { total: 0, passed: 0, failed: 0, pending: 0, candidates: 0 as number | null, routed: 0 },
   );
-  const decided = sum.passed + sum.failed;
   return {
     from: days[0]!.day,
     to: days.at(-1)!.day,
     ...sum,
-    yieldRate: decided ? sum.passed / decided : null,
-    reviewRate: sum.total ? sum.routed / sum.total : null,
+    ...rates(days, sum),
   };
+}
+
+const plus = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
+
+/** 하루의 비율은 서버가 준 값 그대로다. 여러 날을 묶을 때만 합계에서 계산하며, 모르는 수가 있으면 비워 둔다. */
+function rates(
+  days: TrendDay[],
+  sum: Pick<TrendPoint, 'total' | 'passed' | 'failed' | 'candidates' | 'routed'>,
+) {
+  const [only] = days;
+  if (days.length === 1 && only)
+    return {
+      yieldRate: only.yieldRate,
+      yieldHigh: only.yieldHigh ?? only.yieldRate,
+      reviewRate: only.reviewRate,
+    };
+  const range =
+    sum.candidates === null
+      ? { yieldRate: null, yieldHigh: null }
+      : yieldRange(sum.passed, sum.failed, sum.candidates);
+  return { ...range, reviewRate: sum.total ? sum.routed / sum.total : null };
 }
 
 /** 월요일에 시작하는 주. 기간의 처음과 끝 주는 짧을 수 있다. */
@@ -205,6 +250,13 @@ export function rateText(v: number | null | undefined): string {
   if (p >= 99.95 && p < 100) return '99.9%';
   if (p > 0 && p < 0.05) return '0.1% 미만';
   return `${p.toFixed(1)}%`;
+}
+
+/** 확정분 수율. 합격 후보가 기다리면 "96.8%~97.1%", 두 값이 같게 읽히면 하나만 적는다. */
+export function yieldText(t: { yieldRate: number | null; yieldHigh?: number | null }): string {
+  const low = rateText(t.yieldRate);
+  const high = rateText(t.yieldHigh ?? t.yieldRate);
+  return low === high ? low : `${low}~${high}`;
 }
 
 /** 축의 간격은 0.25%p까지 작아진다. 점의 측정값과 달리 눈금은 반올림하지 않는다. */

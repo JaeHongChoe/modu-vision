@@ -7,7 +7,7 @@ import re
 from fastapi import HTTPException
 import pytest
 
-from backend.assistant import approval_values, settings_preview
+from backend.assistant import approval_values, card_names, settings_preview
 from backend.assistant.approval_labels import display
 from backend.assistant.catalogue import catalogue
 from backend.assistant.route_policy import APPROVAL_FIELDS
@@ -107,6 +107,9 @@ def test_every_write_binds_each_displayed_value_to_the_dispatched_payload(server
             required.add(path)
             assert path in rows, (tool, path)
             row = rows[path]
+            if kind := card_names.kind(tool, key):   # a thing with a name: the number is only in the technical details
+                assert (row["id"], row["value"]) == (value, card_names.unknown(kind)), (tool, path)
+                continue
             assert row["label"] and row["value"] == display(key, value, spec), (tool, path)
             if "default" in spec:
                 assert row.get("defaultValue") == display(key, spec["default"], spec), (tool, path)
@@ -251,14 +254,14 @@ def test_only_the_snapshot_with_the_exact_values_shown_can_reach_storage(session
     monkeypatch.setattr(runtime, "invoke", interfere)
     project, _, _ = two_classes(session)
     path = f"{API}/{project}/snapshots"
-    rid, _ = start_journey(session, "교대 전 스냅샷을 만들어 주십시오.", [
+    rid, _ = start_journey(session, "교대 전 자료 시점을 저장해 주십시오.", [
         ("create_snapshot", dict(project_id=project, body={"name": "  교대   전 ", "note": "첫  점검"})),
         ("final", {"text": "마쳤습니다."}),
     ], project=project)
     card = wait(client, rid, "approval", "done", "failed")["events"][-1]
     values = card["writeValues"]
     assert values["tool"] == "create_snapshot" and values["count"] == 3
-    assert {row["path"]: row["value"] for row in values["rows"]} == {
+    assert {row["path"]: row.get("id", row["value"]) for row in values["rows"]} == {
         "project_id": project, "body.name": "교대 전", "body.note": "첫 점검"}
     assert not client.get(path).json()["items"]
     respond(client, rid, "approval", card, approve=True)

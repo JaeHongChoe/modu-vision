@@ -156,7 +156,7 @@
 | `PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement` | 직접 사용 | write | — | 구성원 | manage | 이견 정리는 담당자가 두 판정을 화면에서 보고 사유를 직접 입력해 기록합니다. |
 | `GET /api/v2/projects/{project_id}/line-originals` | 직접 사용 | read | — | 구성원 | read | 라인 사진 보관 현황은 저장 공간과 운영 현황 화면에서 확인합니다. |
 | `PUT /api/v2/projects/{project_id}/line-originals/settings` | 직접 사용 | direct | — | 관리자 | admin | 라인 사진의 보관 기간과 한도는 서버 관리자가 저장 공간 화면에서 직접 정합니다. |
-| `GET /api/v2/projects/{project_id}/line-originals/{decision_id}` | 직접 사용 | read | — | 구성원 | read | 라인 사진의 보관 여부는 판정 기록 화면에서 사진과 함께 확인합니다. |
+| `GET /api/v2/projects/{project_id}/line-originals/{decision_id}` | 직접 사용 | read | — | 구성원 | read | 라인 사진의 보관 여부는 결정 기록 화면에서 사진과 함께 확인합니다. |
 | `GET /api/v2/projects/{project_id}/line-response` | `line_response` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/models` | `project_models` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/models/compare` | `compare_models` | compute | 필수 | 구성원 | operate | — |
@@ -285,7 +285,7 @@
 | `POST /api/v2/projects/{project_id}/review/questions/read` | 직접 사용 | write | — | 구성원 | read | 받은 답을 읽었다는 표시는 물은 사람이 화면에서 직접 남깁니다. |
 | `GET /api/v2/projects/{project_id}/review/settings` | `get_review_settings` | read | — | 구성원 | manage | — |
 | `PUT /api/v2/projects/{project_id}/review/settings` | `review_settings` | state | 필수 | 구성원 | manage | — |
-| `GET /api/v2/projects/{project_id}/review/settings/raise` | 직접 사용 | read | — | 구성원 | manage | 두 사람 확인 비율을 올리기 전에 설정 화면이 이전 판정에 미치는 건수를 보여 줍니다. |
+| `GET /api/v2/projects/{project_id}/review/settings/raise` | 직접 사용 | read | — | 구성원 | manage | 두 사람 확인을 켜거나 끄기 전에 설정 화면이 이전 판정에 미치는 건수를 보여 줍니다. |
 | `GET /api/v2/projects/{project_id}/smallest-defect` | 직접 사용 | read | — | 구성원 | read | 작업자가 보는 검토 화면이 필요한 배율을 정할 때만 읽습니다. |
 | `PUT /api/v2/projects/{project_id}/smallest-defect` | 직접 사용 | write | — | 구성원 | manage | 찾아야 하는 가장 작은 불량의 크기는 담당자가 프로젝트 설정에서 직접 정합니다. |
 | `GET /api/v2/projects/{project_id}/smallest-defect/model-inputs` | 직접 사용 | read | — | 구성원 | read | 학습된 모델의 입력 크기와 가장 작은 불량을 결과 화면에 표시할 때만 읽습니다. |
@@ -329,6 +329,7 @@
 | `GET /api/v2/server/gpus` | `server_gpus` | read | — | 구성원 | read | — |
 | `GET /api/v2/server/gpus/settings` | `get_gpu_settings` | read | — | 구성원 | read | — |
 | `PUT /api/v2/server/gpus/settings` | `set_gpu_settings` | capacity | 필수 | 관리자 | admin | — |
+| `GET /api/v2/server/held-work` | 직접 사용 | direct | — | 관리자 | admin | 맡은 확인의 수는 관리자가 사용자 관리에서 사용을 중지할 때 확인합니다. |
 | `GET /api/v2/server/inspection-folders` | `list_registered_folders` | read | — | 관리자 | admin | — |
 | `POST /api/v2/server/inspection-folders` | 직접 사용 | direct | — | 관리자 | admin | 서버 파일에 접근할 경로는 관리자가 직접 등록합니다. |
 | `POST /api/v2/server/inspection-folders/roots` | 직접 사용 | direct | — | 관리자 | admin | 서버가 읽을 수 있는 경로는 관리자가 비밀번호를 다시 입력하고 직접 허용합니다. |
@@ -347,10 +348,10 @@
 | `POST /api/v2/server/pretrained/{recipe}/approval` | 직접 사용 | direct | — | 관리자 | admin | 사전 학습 파일의 승인 근거는 관리자가 직접 기록합니다. |
 | `POST /api/v2/server/pretrained/{recipe}/uploads` | 직접 사용 | direct | — | 관리자 | admin | 사용 조건을 검토한 관리자가 사전 학습 파일을 직접 올립니다. |
 | `GET /api/v2/server/queue` | `server_queue` | read | — | 관리자 | admin | — |
-| `GET /api/v2/server/upgrade-comparisons` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 전후 판정 대조는 관리자가 저장 공간 화면에서 확인합니다. |
+| `GET /api/v2/server/upgrade-comparisons` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 전후 판정 대조는 관리자가 업그레이드 준비 화면에서 확인합니다. |
 | `POST /api/v2/server/upgrade-comparisons/{report_id}/approval` | 직접 사용 | direct | — | 관리자 | admin | 막힌 업그레이드는 관리자가 비밀번호와 사유를 입력해 직접 승인합니다. |
 | `GET /api/v2/server/upgrade-readiness` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 준비 상태와 명령은 관리 화면에서 확인합니다. |
 | `POST /api/v2/server/upgrade-readiness/check` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 사전 점검은 관리자가 화면에서 직접 실행합니다. |
 
-전체 347개 중 도구 183개.
+전체 348개 중 도구 183개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

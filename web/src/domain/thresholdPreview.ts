@@ -40,8 +40,48 @@ export function reviewFloor(t: number): number {
   return Math.max(0.3, t - 0.2);
 }
 
+/** 놓친 불량을 서버가 세지 않았으면 null이다. 0으로 쓰지 않는다. */
+export type PreviewCounts = Omit<OutcomeCounts, 'missed'> & { missed: number | null };
+
+/**
+ * 이 기준에서 모델이 합격 후보로 보는 수. 놓친 불량은 언제나 서버가 센 수다.
+ * 자동 합격을 열지 않는 버전의 서버는 opened를 비우고 놓친 불량(passCandidateDefects)과 보류 뒤의 수만 보낸다.
+ * 보류는 합격 후보만 재검으로 옮기므로 과검출과 전체 장수는 그대로 쓰고, 재검에서 합격 후보만 뺀다.
+ */
+export function modelCounts(p: ThresholdPreview, t: number): PreviewCounts {
+  const point = pointAt(p, t);
+  const own = countOutcomes(p, t, false);
+  if (!point) return { ...own, missed: null };
+  if (point.opened) return point.opened;
+  const { held } = point;
+  const missed = point.passCandidateDefects ?? null;
+  const reviewGood = held.reviewGood - (own.good - own.rejected - own.reviewGood);
+  const reviewDefect = held.reviewDefect - (missed ?? 0);
+  return { ...held, missed, reviewGood, reviewDefect, review: reviewGood + reviewDefect };
+}
+
+/**
+ * 합격 기준이 없는 모델은 양품으로 본 불량을 확신도와 관계없이 모두 놓친 것으로 센다 (서버 verdict.called_good_counts).
+ * 서버가 센 수가 점수로 가른 수와 다르고 양품으로 본 불량의 수와 같을 때 그 규칙이다.
+ */
+export function countsCalledGood(p: ThresholdPreview, t: number): boolean {
+  const given = pointAt(p, t)?.passCandidateDefects;
+  if (p.task !== 'classification' || given == null) return false;
+  const called = p.photos.filter((photo) => photo.defective && judgedNormal(p, photo));
+  return (
+    called.length === given && called.some((photo) => photoOutcome(p, photo, t, false) !== 'pass')
+  );
+}
+
+/** 사진마다의 모델 판단. 놓친 불량으로 보이는 사진이 서버가 센 수와 같은 규칙을 따른다. */
+export function modelOutcome(p: ThresholdPreview, t: number): (photo: PreviewPhoto) => Outcome {
+  const all = countsCalledGood(p, t);
+  return (photo) =>
+    all && photo.defective && judgedNormal(p, photo) ? 'pass' : photoOutcome(p, photo, t, false);
+}
+
 /** 한도를 넘긴 사진도 재검으로 보내는 수에는 포함한다. 이 사진을 0건 놓침의 근거로 쓰지 않는다. */
-export function measuredPreview(p: ThresholdPreview, t: number, counts: OutcomeCounts) {
+export function measuredPreview(p: ThresholdPreview, t: number, counts: PreviewCounts) {
   const floor = Math.min(t, reviewFloor(t));
   const limited =
     p.task === 'detection'
@@ -123,8 +163,9 @@ export function outcomeCells(
 ): Record<'good' | 'defect', Record<Outcome, PreviewPhoto[]>> {
   const empty = (): Record<Outcome, PreviewPhoto[]> => ({ pass: [], review: [], fail: [] });
   const cells = { good: empty(), defect: empty() };
+  const judge = held ? (x: PreviewPhoto) => photoOutcome(p, x, t, true) : modelOutcome(p, t);
   for (const photo of p.photos)
-    cells[photo.defective ? 'defect' : 'good'][photoOutcome(p, photo, t, held)].push(photo);
+    cells[photo.defective ? 'defect' : 'good'][judge(photo)].push(photo);
   return cells;
 }
 
@@ -210,12 +251,11 @@ export function saveBlock(p: ThresholdPreview, t: number, canManage: boolean): S
   if (
     !now ||
     !next ||
-    next.opened.missed > now.opened.missed ||
-    (now.test &&
-      (!next.test ||
-        next.test.defects !== now.test.defects ||
-        next.test.total !== now.test.total ||
-        next.test.missed > now.test.missed))
+    next.passCandidateDefects > now.passCandidateDefects ||
+    (now.testPassCandidateDefects != null &&
+      (next.testPassCandidateDefects == null ||
+        next.testDefects !== now.testDefects ||
+        next.testPassCandidateDefects > now.testPassCandidateDefects))
   )
     return 'more_missed';
   return null;
@@ -245,10 +285,11 @@ export function canFoldPreview(p: ThresholdPreview, decided: DecidedMisses): boo
   if (p.automaticPassHeld || p.photos.some((photo) => !isScore(photo.score))) return false;
   if (!p.photos.some((photo) => photo.defective)) return false;
   const now = pointAt(p, p.currentThreshold);
-  const counts = now?.opened ?? countOutcomes(p, p.currentThreshold, false);
-  const measured = measuredPreview(p, p.currentThreshold, counts);
+  const measured = measuredPreview(p, p.currentThreshold, modelCounts(p, p.currentThreshold));
   if (measured.missed !== 0 || measured.limited > 0) return false;
-  if (!now?.test?.defects || now.test.missed > 0) return false;
+  // 자동 합격을 열지 않는 버전의 서버는 test를 비우고 합격 후보가 되는 불량의 수만 보낸다.
+  const missed = now?.test?.missed ?? now?.testPassCandidateDefects;
+  if (!(now?.test?.defects ?? now?.testDefects) || missed == null || missed > 0) return false;
   if (decided.missed !== 0) return false;
   if ((decided.misclassifiedDefects ?? 0) > 0 || (decided.missedLocations ?? 0) > 0) return false;
   if (p.photos.some((photo) => photo.defective && judgedNormal(p, photo))) return false;
@@ -309,6 +350,7 @@ export function histogramLanes(
     exact: hasExact ? emptyBin() : undefined,
   });
   const lanes = p.task === 'classification' ? [make('normal'), make('defect')] : [make('all')];
+  const judge = modelOutcome(p, t);
   for (const photo of p.photos) {
     const lane = p.task === 'classification' && !judgedNormal(p, photo) ? lanes[1]! : lanes[0]!;
     const index = binOf(photo.score, domain);
@@ -322,7 +364,7 @@ export function histogramLanes(
             : lane.bins[index]!;
     // 놓친 불량은 보류와 관계없이 모델 판단으로 표시한다 (보류가 풀리면 합격되는 불량)
     if (!photo.defective) bin.good.push(photo);
-    else if (photoOutcome(p, photo, t, false) === 'pass') bin.missed.push(photo);
+    else if (judge(photo) === 'pass') bin.missed.push(photo);
     else bin.caught.push(photo);
   }
   return lanes;

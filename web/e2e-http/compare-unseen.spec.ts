@@ -89,6 +89,7 @@ test('사진을 더해 다시 학습한 후 운영 모델과 학습하지 않은
   await expect(rows.nth(1)).toContainText(/사람이 확인할 사진.*[0-9]장/);
   await expect(rows.nth(2)).toContainText('합격 / 불합격 / 재검');
   await capture(page, 'results', result.getByRole('table'));
+  await result.locator('summary', { hasText: '다른 사진' }).click();
   await result
     .getByRole('button', { name: /크게 보기/ })
     .first()
@@ -218,6 +219,7 @@ for (const task of ['detection', 'segmentation'] as const) {
     );
     await expect(result).toContainText('놓친 불량 위치');
     await capture(page, task + '-table', result.getByRole('table'));
+    await result.locator('summary', { hasText: '다른 사진' }).click();
     await result
       .getByRole('button', { name: /크게 보기/ })
       .first()

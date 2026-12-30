@@ -77,7 +77,7 @@ export const settings = {
   singleLead: '이 프로젝트의 검사 기준, 이름표 품질과 검사 영역을 관리합니다.',
   teamLead: '이 프로젝트의 검사 기준, 접근 권한, 확인 규칙과 현장 연동을 관리합니다.',
   back: '오늘',
-  backToResult: '결과 확인으로 돌아가기',
+  backToResult: '결과 확인',
   backToResultAfterSave: '결과 확인으로 이동',
   saving: '저장 중…',
 
@@ -155,10 +155,6 @@ export const settings = {
     changed: (before: number, after: number) =>
       `두 사람 확인 설정이 다른 곳에서 바뀌었습니다(${before ? '켜짐' : '꺼짐'} → ${after ? '켜짐' : '꺼짐'}). 현재 설정을 불러온 뒤 다시 고르십시오.`,
     readCurrent: '현재 설정 불러오기',
-    change: (_before: number, after: number) =>
-      after
-        ? '두 사람 확인을 켭니다. 이미 한 사람이 합격으로 확정한 판정도 두 번째 확인을 기다리고, 불합격 표본은 모두 사람이 확인합니다. 통보 주소에 합격으로 통보한 판정은 재검으로 정정 통보를 보냅니다.'
-        : '두 사람 확인을 끕니다. 두 번째 확인을 기다리던 합격도 한 사람의 판정으로 확정되고, 불합격 표본은 현장 검증의 표본 확인 비율로 돌아갑니다. 새로 확정되는 합격은 통보 주소에 합격으로 통보합니다.',
     malformed: '서버에서 올바른 설정을 받지 못했습니다.',
     /** 켜기 전에 이미 내린 판정에 미치는 건수 (second_check_raise) */
     raise: (r: {
@@ -172,8 +168,12 @@ export const settings = {
       r.waiting === 0 && r.ended === 0
         ? '이미 내린 판정 중 재검이 되는 합격은 없습니다. 켠 뒤에 내리는 합격은 모두 두 번째 확인을 기다립니다.'
         : [
-            `합격 ${r.ended}건이 재검이 됩니다.`,
-            r.waiting > 0 && `한 사람이 확정한 합격 ${r.waiting}건은 두 번째 확인을 기다립니다.`,
+            `지금 합격인 판정 ${r.ended}건이 재검이 됩니다.`,
+            // 기다리는 판정에는 다른 이유로 이미 재검인 것도 있을 수 있다. 그때만 위의 수보다 큰 까닭을 말한다.
+            r.waiting > 0 &&
+              `한 사람이 합격으로 확정한 판정 ${r.waiting}건은 두 번째 확인을 기다립니다.${
+                r.waiting > r.ended - r.fallen ? ' 이 수에는 이미 재검인 판정도 들어 있습니다.' : ''
+              }`,
             deletedInspection.beforeSwitch(r.ended, r.deleted ?? 0),
             r.fallen > 0 &&
               `모델의 합격 ${r.fallen}건은 한 사람만 확인한 불량이 자동 합격의 근거에서 빠져 재검이 됩니다.`,
@@ -184,7 +184,7 @@ export const settings = {
             r.notices > 0
               ? `통보 주소에는 정정 통보 ${r.notices}건을 보냅니다.`
               : '통보 주소에 새로 보내는 정정 통보는 없습니다.',
-            '라인 장비가 이미 받은 답은 바뀌지 않으며, 다음 공정으로 넘어간 부품은 통보로 되돌아오지 않습니다.',
+            '이미 다음 공정으로 넘어간 부품은 통보로 되돌아오지 않습니다.',
           ]
             .filter(Boolean)
             .join(' '),
@@ -213,6 +213,8 @@ export const settings = {
     nowHint: (p: number) => `지금은 ${p ? '켜져' : '꺼져'} 있습니다.`,
     apply: '설정 적용',
     saved: (p: number, time: string) => `두 사람 확인을 ${p ? '켰습니다' : '껐습니다'} · ${time}`,
+    copiesWait: (n: number) => `현재 판정의 폴더로 옮기지 못한 사본 ${n}건이 있습니다.`,
+    copiesOpen: '운영 현황에서 확인',
     disagreements: '이견이 있는 사진',
     photo: '사진',
     photoState: '상태',
@@ -328,6 +330,13 @@ export const settings = {
     whoUnknown: '기록 없음',
     lead: '키 수는 회수하지 않은 라인 키의 수입니다. 장비의 사진 도착과 입력 중지 여부는 운영 현황에서 확인하십시오.',
     failed: '라인 연동 상태를 읽지 못했습니다.',
+    /** 라인 연동을 제공하지 않는 버전 */
+    notices: {
+      summary: '통보 설정',
+      note: '통보 방식(웹훅, 메일)을 확인합니다.',
+      failed: '통보 설정을 읽지 못했습니다.',
+      keysLeft: (n: number) => `회수하지 않음 ${num(n)}개`,
+    },
     overview: '운영 현황',
     manage: '관리 화면에서 바꾸기',
   },
@@ -336,7 +345,7 @@ export const settings = {
     title: '프로젝트 설정은 담당자가 바꿉니다',
     refresh: '내 권한 다시 확인',
     body: (role: string) =>
-      `이 프로젝트에서 내 역할은 ‘${role}’입니다. 프로젝트 소유자의 역할을 복구하려면 서버 관리자에게 요청하십시오. 그 밖의 구성원 역할은 프로젝트 담당자도 바꿀 수 있습니다.`,
+      `이 프로젝트에서 내 역할은 ‘${role}’입니다. 설정이나 역할을 바꾸려면 프로젝트 담당자나 서버 관리자에게 요청하십시오.`,
     back: '오늘로',
   },
 } as const;
@@ -373,7 +382,7 @@ export const queue = {
     blocked: '다시 확인',
     expert: '전문가 확인',
     second: '두 사람 확인',
-    correction: '이름표 변경 확인',
+    correction: '이름표 확인 요청',
   },
   /** 사진을 보관하지 않은 라인 기록의 묶음. 사진이 있는 라인 재검과 따로 센다. */
   lineNoPhoto: '사진 없는 라인 재검',
@@ -388,6 +397,10 @@ export const queue = {
   firstPhoto: (detail: string) => `첫 사진 · ${detail}`,
   independent: '독립 표시',
   because: (why: string) => `요청 이유: ${why}`,
+  /** 사람들의 의견이 갈린 사진의 묶음과, 그 단추가 여는 사진 */
+  disputed: '의견이 갈린 사진',
+  opens: (no: string | null, name: string | null) =>
+    [no && `No. ${no}`, name].filter(Boolean).join(' · '),
   blockedWhy: '이전 판정을 그대로 적용할 수 없습니다. 판정 근거를 다시 확인하십시오.',
   claim: '맡고 확인 시작',
   resume: '계속 확인',
@@ -424,6 +437,7 @@ export const claim = {
   noLongerMine: '이 사진의 확인이 끝났거나 맡은 사람이 바뀌었습니다.',
   refreshFailed: '이 사진을 누가 맡았는지 확인하지 못했습니다.',
   firstBy: (who: string, decision: string) => `${who}님이 먼저 확인한 판정: ${decision}`,
+  order: (total: number) => `남은 요청 1 / ${total.toLocaleString('ko-KR')}`,
   decisions: { confirmed: '확인 완료', OK: '합격', NG: '불합격' } as Record<string, string>,
   reason: (why: string) => `요청 이유: ${why}`,
   note: '의견',
@@ -473,13 +487,12 @@ export const limited = {
   },
   result: {
     title: '결과 확인',
-    model: '학습 결과',
+    figures: '평가 상세 수치',
     noModel: '아직 학습한 모델이 없습니다. 담당자가 학습을 마치면 결과가 여기에 표시됩니다.',
     runs: '검사 기록',
     run: '검사',
     source: '사진',
     when: '시작',
-    review: '확인 대기',
     open: '열기',
     folder: (name: string) => `폴더 ${name}`,
     uploaded: (n: number) => `올린 사진 ${num(n)}장`,
@@ -487,26 +500,26 @@ export const limited = {
       '열 수 있는 검사 기록이 없습니다. 폴더 검사를 시작하려면 팀원이나 담당자에게 요청하십시오.',
     waitReview: '검사 기록이 표시되면 ‘열기’를 눌러 재검할 사진을 확인하십시오.',
     reloadRuns: '검사 기록 다시 불러오기',
-    reviewLeft: (n: number) => `${n.toLocaleString('ko-KR')}장`,
     operate: '운영',
     operateLead: '검사 기록, 재검 확인, 운영 모델과 결정 기록은 운영에서 봅니다.',
     operateOpen: '운영으로',
     drift: '변화 감지',
     driftLead: '운영 모델의 현장 판정이 평소와 달라졌는지 날마다 봅니다.',
     driftOpen: '변화 감지 보기',
-    none: '없음',
   },
   rows: {
     title: '검사 결과',
     readOnly: '현재 역할로는 검사 결과를 볼 수 있습니다. 판정을 확정할 권한은 없습니다.',
     back: '검사 목록',
     status: '상태와 처리량',
-    number: '사진 번호',
+    number: '번호',
     photo: '사진',
     verdict: '판정',
-    who: '상태 · 확정한 사람',
     open: '확인',
     openAria: (name: string) => `${name} 확인`,
+    /** 판정할 것이 남지 않은 사진: 여는 것뿐이다 */
+    view: '보기',
+    viewAria: (name: string) => `${name} 보기`,
     more: '더 보기',
     empty: '이 검사에는 사진이 없습니다.',
     claimed: '맡은 검사 사진',

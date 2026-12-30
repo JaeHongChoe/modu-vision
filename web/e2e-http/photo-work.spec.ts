@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { openFind } from '../e2e/label-page';
 import { api, detectionImage, upload } from './site-helpers';
 import { grayTiff, png, twoPageTiff } from './images';
 
@@ -325,6 +326,7 @@ for (const task of ['classification', 'anomaly']) {
     await page.goto(`/p/${id}/data`);
     for (const filter of ['', 'center']) {
       if (filter) {
+        await openFind(page);
         await page.getByLabel('사진 이름 검색').fill(filter);
         await expect(status(page)).toHaveText('조건에 맞는 사진 1장 · 전체 2장');
       }
@@ -458,11 +460,21 @@ test('분류 사진 아래쪽을 두 번 눌러도 이동 단추가 사진 위�
   );
   await page.goto(`/p/${id}/data`);
   await expect(thumbs(page)).toHaveCount(28);
-  // 두 번째 줄은 스크롤하기 전부터 목표보다 위에 있습니다. 같은 열의 다음 줄을 끌어올립니다.
-  const thumb = page.locator('[id="bin-l:불량"] button.thumb').nth(15);
   const dock = page.locator('.footdock');
   const top = () => dock.evaluate((e) => e.getBoundingClientRect().top);
   const edge = await top();
+  // 스크롤하기 전에 가운데가 목표보다 아래에 있는 첫 사진을 끌어올립니다. 위쪽 줄은 이미 목표를 지나 있습니다.
+  const all = page.locator('[id="bin-l:불량"] button.thumb');
+  const below = await all.evaluateAll(
+    (cells, goal) =>
+      cells.findIndex((cell) => {
+        const { top, height } = cell.getBoundingClientRect();
+        return top + height / 2 > goal + 1;
+      }),
+    edge - 29,
+  );
+  expect(below).toBeGreaterThan(0);
+  const thumb = all.nth(below);
   const rect = (await thumb.boundingBox())!;
   const name = await thumb.getAttribute('aria-label');
   const x = rect.x + rect.width * 0.82;
@@ -795,6 +807,7 @@ test('이름표 상태 조건, 고른 사진 제외와 되돌리기, 제외한 �
 
   await page.goto(`/p/${id}/data`);
   await expect(thumbs(page)).toHaveCount(4);
+  await openFind(page);
   await pick(page, '이름표 상태').selectOption({ label: '이름표 없음 (1)' });
   await expect(status(page)).toHaveText('조건에 맞는 사진 1장 · 전체 4장');
   await bar(page).getByRole('button', { name: '조건 지우기' }).click();

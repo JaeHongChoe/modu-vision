@@ -130,14 +130,15 @@ test.describe('한 장씩 확인 (재검이 많을 때)', () => {
     expect(new Set(seen).size).toBe(seen.length);
     await pages.getByRole('button', { name: '이전 쪽' }).click();
     await expect(range).toHaveText(`${total}장 중 51–100번째`);
-    const openRow = table.locator('tbody tr').nth(26).getByRole('button');
-    const selected = await openRow.innerText();
+    const chosenRow = table.locator('tbody tr').nth(26);
+    const openRow = chosenRow.getByRole('button');
+    const selected = await chosenRow.locator('th').innerText();
     await openRow.click();
     await expect(page.locator('.review-nav')).toBeInViewport({ ratio: 1 });
     await expect(page.locator('.review-side .name')).toHaveText(selected);
     await page.keyboard.press('Escape');
     await expect(range).toHaveText(`${total}장 중 51–100번째`);
-    await expect(openRow).toHaveText(selected);
+    await expect(chosenRow.locator('th')).toHaveText(selected);
     await expect(openRow).toBeInViewport({ ratio: 1 });
     await expect(openRow).toBeFocused();
     // 한 쪽만 그리므로 화면이 끝없이 길지 않다 (예전에는 200행에 14,757 px)

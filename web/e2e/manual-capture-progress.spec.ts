@@ -20,6 +20,8 @@ test('자동 학습의 전체 경과 시간과 남은 시간', async ({ page }) 
   const time = page.getByTestId('training-time');
   await expect(time).toContainText('지금까지의 진행 속도 기준', { timeout: 30_000 });
   await expect(page.getByTestId('candidate-time')).toContainText(/남음/);
+  // 남은 시간은 모델 학습 단계의 값이다
+  await expect(page.locator('section.s3')).toContainText('회차 진행 중', { timeout: 30_000 });
   await page
     .locator('section.s3 .card')
     .first()

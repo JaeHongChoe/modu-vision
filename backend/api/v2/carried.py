@@ -48,7 +48,7 @@ from PIL import Image
 
 from backend.kept_line_photos import is_kept_soon, kept_picture, which_kept
 from . import record_wait
-from . import approval_revision, decision_records, doubted_values, history_entries, inspection_evidence, line_stops, live_copies, opinions, pass_invariant, pass_releases, photo_history, read_form, record_recovery, review_claims, store, verdicts
+from . import approval_revision, decision_reasons, decision_records, doubted_values, history_entries, inspection_evidence, line_stops, live_copies, opinions, pass_invariant, pass_releases, photo_history, read_form, record_recovery, review_claims, store, stored_values, verdicts
 from .errors import ApiV2Error, record_in_use
 from .verdicts import DELETED_REJECT
 
@@ -59,7 +59,7 @@ from .verdicts import DELETED_REJECT
 VERSION = 9
 SOURCE_CHANGED = "source_decision_changed"
 CONFLICT = "conflicting_decisions"
-SOURCE_WAITING = "source_decision_waiting"   # the decision to repeat still waits for its second person
+SOURCE_WAITING = decision_reasons.SOURCE_WAITING
 UNVERIFIED = "unverified_source"   # a line pass of an earlier version whose original cannot be identified
 # A line request that named a part and repeated a person's decision on the same picture (an earlier version kept
 # such answers; ``line_inference.SAME_PHOTO_OTHER_PART``): on the line a verdict is never given to another part.
@@ -85,7 +85,7 @@ LINE_UNLINKED = ("json_extract(body,'$.source')='api' and json_extract(body,'$.v
                  "and json_extract(body,'$.carriedDecision') is null "
                  "and json_extract(body,'$.initialCarriedDecision') is null "
                  "and json_extract(body,'$.sourceDecisionChanged') is null "
-                 "and json_extract(body,'$.initialReasons[0]')='operator_decision'")
+                 "and coalesce(json_extract(body,'$.initialReasons[0]'),json_extract(body,'$.initialReasons'))='operator_decision'")
 # Line records whose stored verdict cannot be read as it is: a first answer of reject that is stored as something
 # else, or a history without a first answer. The derivation never leaves one; a ledger put back by hand can hold one.
 LINE_RESTATE = ("json_extract(body,'$.source')='api' and (json_extract(body,'$.initialVerdict')='불합격' "
@@ -222,6 +222,9 @@ def schema(db):
         try:
             # Finds the line passes that repeat a decision without reading every record.
             db.execute(f"create index if not exists mes.decisions_line_repeat on decisions(id) where {LINE_REPEAT}")
+            made = db.execute("select sql from mes.sqlite_master where name='decisions_line_unlinked'").fetchone()
+            if made and LINE_UNLINKED not in made[0]:   # an earlier version's, which passes over a reason kept as one text
+                db.execute("drop index mes.decisions_line_unlinked")
             db.execute(f"create index if not exists mes.decisions_line_unlinked on decisions(id) where {LINE_UNLINKED}")
             db.execute(f"create index if not exists mes.decisions_line_restate on decisions(id) where {LINE_RESTATE}")
             db.execute(f"create index if not exists mes.decisions_line_rejected on decisions(id) where {LINE_REJECTED}")
@@ -662,10 +665,10 @@ def _rejected_there(record):
 
 def _disputed_there(record):
     """... or that its photo waits because people differ (``record_recovery.word_in``), as far as its reasons say it?"""
-    reasons = record.get("reasons")
+    reasons = stored_values.reason_codes(record.get("reasons"))
     return (record.get("verdict") == "재검" and not record.get("decisionSourceRun") and not record.get("sorting")
-            and isinstance(reasons, list) and reasons[:1] == ["changed_evidence"]
-            and (len(reasons) == 1 or reasons[1] in (verdicts.REGION_DEFECT, verdicts.SETTLEMENT_OPEN)))
+            and reasons[:1] == ["changed_evidence"]
+            and (len(reasons) == 1 or reasons[1] in (verdicts.DISPUTED, verdicts.REGION_DEFECT, verdicts.SETTLEMENT_OPEN)))
 
 
 def _write_words(db, run, rows):
@@ -882,7 +885,8 @@ def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, ex
         # A settled reject is named before one that waits for its second person.
         final = [r for r in rejects if not r.get("waiting")]
         chosen = max(final or rejects or disputed, key=lambda r: r["seq"]) if rejects or disputed else latest
-        return dict(kind="conflict", row=chosen, decision=chosen["decision"], waiting=bool(chosen.get("waiting")))
+        return dict(kind="conflict", row=chosen, decision=chosen["decision"], waiting=bool(chosen.get("waiting")),
+                    onlyWaits=not rejects and all(row.get("waiting") for row in disputed))   # nobody said anything against it
     result = dict(kind=None, row=None, decision=None)
     if said:
         exact = [r for r in relevant if peer(r) and fingerprint and r["fingerprint"] == fingerprint]
@@ -1749,7 +1753,7 @@ def unlinked_line(item):
     return (isinstance(item, dict) and item.get("source") == "api" and item.get("verdict") == "합격"
             and item.get("humanVerdict") is not None and item.get("carriedDecision") is None
             and item.get("initialCarriedDecision") is None and item.get("sourceDecisionChanged") is None
-            and isinstance(item.get("initialReasons"), list) and item["initialReasons"][:1] == ["operator_decision"]
+            and stored_values.reason_codes(item.get("initialReasons"))[:1] == ["operator_decision"]
             and not any(isinstance(entry, dict) and entry.get("act") for entry in item.get("overrideHistory") or []))
 
 
@@ -2038,7 +2042,7 @@ def end_carried_passes(project, deleted=()):
     return list(dict.fromkeys(stricter))
 
 
-def follows(project, run, ledger, *, waits=()):
+def follows(project, run, ledger, *, waits=(), opened=None):
     """Does the ledger follow this inspection (``sync``)? None: its change mark is the one the ledger noted. Otherwise
     ``record_recovery.UNAVAILABLE``: the file cannot be read, or ``BEHIND``: one of the two is an older copy. The start's
     comparison is asked for then (``ready``), which reads the inspections again whose marks differ.
@@ -2058,7 +2062,12 @@ def follows(project, run, ledger, *, waits=()):
         if wait:
             time.sleep(wait)
         try:
-            if own:
+            if opened is not None and opened.in_transaction and not own:
+                # A report reads this inspection in one snapshot. A pending commit cannot
+                # change it, but can prevent a second connection from taking the same lock.
+                marks = _own_marks(opened)
+                accepted = marks[:1] if marks else ()
+            elif own:
                 marks = _own_marks(ledger)
                 accepted = marks[:2] if marks and ledger.in_transaction else marks[:1] if marks else ()
             else:
@@ -2069,6 +2078,7 @@ def follows(project, run, ledger, *, waits=()):
                 accepted = marks[:1] if marks else ()
         except sqlite3.OperationalError as exc:
             if record_wait.busy(exc):
+                record_wait.later(path)
                 return record_recovery.UNAVAILABLE
             unstarted.inspection_unreadable(project, run, exc)
             return record_recovery.UNAVAILABLE
@@ -2089,6 +2099,18 @@ def follows(project, run, ledger, *, waits=()):
                 _inspection_only.add(_key(project))
             _built.discard(_key(project))
     return record_recovery.BEHIND
+
+
+def unreadable_row(project, body):
+    """A record that nobody can read was met. The comparison sets it aside and writes it again from its inspection, so it is
+    owed now and not only at the next start. Once for each text: one can stay (``record_recovery.set_aside``)."""
+    met = ("row", hashlib.sha256(str(body).encode(errors="backslashreplace")).hexdigest())
+    with _guard:
+        asked = _key(project) in _built and met not in _behind.setdefault(_key(project), set())
+        if asked:
+            _behind[_key(project)].add(met)
+    if asked:
+        ask_again(store.v2_dir(project), "text")
 
 
 def _own_marks(db):
@@ -2339,7 +2361,7 @@ def _pending(directory, run):
     try:
         # Read-only and without the ledger's schema: this is asked before every read of an inspection.
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=record_wait.seconds(directory, 15))) as db:
-            if not db.execute("select 1 from sqlite_master where name='carry_pending'").fetchone():
+            if not record_wait.first(db, "select 1 from sqlite_master where name='carry_pending'").fetchone():
                 return []
             return [row[0] for row in db.execute("select pid from carry_pending where run=?", (run,))]
     except sqlite3.Error:
@@ -2396,7 +2418,16 @@ def ledger_exchanged(directory):
 
 OWED = ".read-again"   # in the folder of an inspection that was named, until it was read (``unreadable_action``)
 _named = {}   # {project store: {inspection: the photos}} the background worker has still to read
+_comparing_named = {}   # the same, from taking the work until each inspection has been attempted
 _put_off = {}   # the same of files that were in use: the follow-up loop names them again
+
+
+def comparing_action(project, run, pid):
+    """Only defer a notice while the worker can still replace it. A failed comparison leaves the notice due."""
+    key = _key(project)
+    with _work:
+        return bool(_worker and _worker.is_alive() and (
+            pid in _named.get(key, {}).get(run, ()) or pid in _comparing_named.get((key, run), ())))
 
 
 def _owed(root):
@@ -2477,6 +2508,7 @@ def _read_named(project):
     key = _key(project)
     with _work:
         named = _named.pop(key, {})
+        _comparing_named.update({(key, run): pids for run, pids in named.items()})
     for run, pids in named.items():
         root = inspection.home(project) / run
         since = _owed(root)
@@ -2492,6 +2524,9 @@ def _read_named(project):
             if unstarted.passing(exc):
                 with _work:
                     _put_off.setdefault(key, {}).setdefault(run, set()).update(pids)
+        finally:
+            with _work:
+                _comparing_named.pop((key, run), None)
     if key in _dirty:
         _flush(project, timeout=RETRY_SECONDS)
 
@@ -2744,6 +2779,9 @@ def ensure(project, *, stop=None, announce=False):
                 # Before anything reads the ledger: a row that cannot be read is kept apart, and a re-check stands there.
                 if record_recovery.set_aside(store.v2_dir(project), decision_records.FILE, inspection.home(project), project.get("id")):
                     _unindexed.clear()   # the indexes over the ledger can be made now
+                    record_recovery.forget_text(store.v2_dir(project))   # the same damage can come back, from a copy
+                    with _guard:
+                        _behind[key] = {met for met in _behind.get(key, ()) if met[0] != "row"}
                 record_recovery.no_text(store.v2_dir(project))   # what was met until here was looked at
                 drift_watch.number(store.v2_dir(project))   # before a request can need the numbers of the records
                 # No pass is carried: what an earlier version carried becomes a re-check before anything is
@@ -2995,7 +3033,8 @@ def _not_entered(db, state):
             row = db.execute("select body from mes.decisions where id=?", (f"{run}-{pid}",)).fetchone()
             record = record_recovery.readable(row[0]) if row else None
             try:
-                if record is not None and opinions.not_entered(record, state):
+                # (A record of before 2026-12-14 does not say that its inspection only sorts: its file does, once it is open.)
+                if record is not None and opinions.not_entered(dict(record, sorting=True), state):
                     found.add(run)
                     break
             except decision_records.ODD:
@@ -3024,7 +3063,8 @@ def enter_differences(db, run, state, pids):
         history = photo_history.History(db, pid, row, details, photo_recipe(db, spec, pid))
         out = history.derive()
         rejected = not out["needsReview"] and (out["decision"] or checked_result(row, details or {}).get("verdict")) == "NG"
-        for _, said in opinions.to_enter(history.events, run, pid, state, spec.get("trial"), rejected=rejected):
+        for _, said in opinions.to_enter(history.events, run, pid, state, spec.get("trial"), rejected=rejected,
+                                         sorting=spec.get("mode") == "sorting"):
             history.keep_frozen()
             previous = db.execute("select decision from main.photos where id=?", (pid,)).fetchone()[0]
             history.append(history.rows[-1][0] + 1, "decision", previous or said["verdict"], None, said["actor"], said["at"],
@@ -3046,7 +3086,8 @@ def _reread(project, root, state, differ=()):
         return {row[0] for row in db.execute(
             "select name from main.sqlite_master where name='change_mark' or name like 'mark!_%' escape '!'")}
 
-    with _reading(root.name), closing(sqlite3.connect(root / "run.sqlite", timeout=30)) as db, decision_records.run_connection(db):
+    with _reading(root.name), closing(sqlite3.connect(root / "run.sqlite", timeout=30,
+                                                             factory=record_wait.Ledger)) as db, decision_records.run_connection(db):
         # Both files are reserved for the whole reading; either is written only when it has to change.
         db.row_factory = sqlite3.Row
         decision_records.attach(db, root.parent.parent)
@@ -3373,9 +3414,9 @@ def _told(db, only=None):
         return {}
     where, args = (("json_extract(decision,'$.verdict')=?", ("불합격",)) if only is None
                    else ("json_extract(decision,'$.decisionId')=?", (only,)))
-    return {row[0]: (row[1], json.loads(row[2] or "[]")) for row in db.execute(
+    return {row[0]: (row[1], stored_values.reason_codes(json.loads(row[2])["reasons"])) for row in db.execute(
         f"""select json_extract(decision,'$.decisionId'),json_extract(decision,'$.verdict'),
-                   json_extract(decision,'$.reasons') from mes.line_requests
+                   json_object('reasons',json_extract(decision,'$.reasons')) from mes.line_requests
             where decision is not null and json_valid(decision) and {where}""", args)}
 
 

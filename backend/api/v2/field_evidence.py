@@ -11,12 +11,13 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
+from typing import get_args
 
 from PIL import Image
 
 from backend import release_gate
 from backend.engine import training_files
-from . import designation, drift_watch, field_reviews, field_tally, inspection_region, opinions, reject_samples, review_claims, store, stored_values, verdicts
+from . import designation, drift_watch, field_links, field_reviews, field_tally, inspection_region, opinions, reject_samples, review_claims, store, stored_values, verdicts
 from .field_reviews import sync as sync_reviews
 from .inspection_writes import prediction_write
 from .history_entries import BLANK, UNSUPPORTED_GOOD, blank, of_line, says
@@ -28,7 +29,7 @@ DEFAULT_AUDIT_PERCENT = 5
 # A bundle gathers photos that look alike (a coarse visual match) and draws its review stream once for all of them.
 # Left unbounded, a group of dozens of similar photos is audited or passed as a whole, so one draw decides a large share of
 # the sample. A visually matched bundle therefore takes at most this many photos; the next photo of the group starts a new
-# bundle with its own draw. The new bundle is linked to the full one (``linkedBundles``): the evidence still counts the
+# bundle with its own draw. The new bundle is linked to the full one (``field_links``): the evidence still counts the
 # group as one unit, only the draw is independent. An exact match (same bytes or same lot) always joins its bundle.
 BUNDLE_PHOTO_CAP = 5
 REENTRY_REASON = "redesignation_confirmation_required"
@@ -74,6 +75,7 @@ def schema(db):
     # Photos drawn together in one bundle (see BUNDLE_PHOTO_CAP).
     db.execute("""create table if not exists mes.field_bundle_size(key text not null, bundle text not null,
         n integer not null, primary key(key, bundle)) without rowid""")
+    field_links.schema(db)
     # Keep each stop attached to its source rule, including legacy unscoped rules. A view
     # makes a correction, an undo, or a rebuild update the stop in the very same transaction.
     db.execute("""create index if not exists mes.field_stops_by_model on field_summary(json_extract(key,'$[0]'))
@@ -385,7 +387,8 @@ def model_stop(project, model, state):
     with decision_records.connection(directory) as db:
         field_reviews.ensure_current(db, project, state)
         rows = db.execute("select body from mes.field_stops where model=?", (model,))
-        return stop_reason((json.loads(r[0]) for r in rows), store.miss_rate_target(state), time.time())
+        stop = stop_reason((json.loads(r[0]) for r in rows), store.miss_rate_target(state), time.time())
+        return stop or (CHECK_RUNNING if field_reviews.recounting(db) else None)
 
 
 def check_release(project, model, state):
@@ -443,6 +446,22 @@ def hold_for_release(gate):
         return gate
     return dict(gate, reason=RELEASE_HOLD, reviewAllNormal=True, verified=False, autoOkOverride=None,
                 additionalZeroMissDefectsNeeded=None)
+
+
+def notice_now(event):
+    """A stored notice of this ledger as it is told now, to the receiver outside and on 오늘. What an earlier version opened is
+    closed while this release opens no automatic pass: a notice that calls the gate open names that hold, and one about an
+    opening says beside it that it is history. No notice says how much evidence was still missing."""
+    from . import release_answers
+
+    gate = event.get("gate")
+    if release_answers.closed() and isinstance(gate, dict) and not gate.get("reviewAllNormal"):
+        before = event.get("previousGate")
+        event = dict(event, gate=hold_for_release(dict(gate, reason=None)),
+                     previousGate=hold_for_release(before) if isinstance(before, dict) else before)
+        if event.get("type") == "field_gate_opened":
+            event.update(history=True, message=release_gate.AUTOMATIC_PASS_MESSAGE)
+    return release_answers.public(event)
 
 
 def held_by_release_only(gate):
@@ -539,7 +558,10 @@ _STREAMS = ("audit", "held", "unsampled", REJECTED_STREAM)
 _FLAGS = ("approximate", "automaticPass", "filesUnproven", "newBundle", "passWithheld", "rejected", "sampled", "withdrawn",
           "config.dense", "config.driftHeld", "config.goodOnly")
 # A text, or empty: why the photo was held, what let it pass, and why the drift watch did not vouch for its input.
-_TEXTS = ("reason", "passAuthority", "config.watchHeld")
+# And the bundle that stood for the group of this one.
+_TEXTS = ("reason", "passAuthority", "config.watchHeld", "bundleGroup")
+# A number, or absent: when the photo was drawn and received, and how many bundles it matched where not all are named.
+_NUMBERS = ("assignedAt", "receivedAt", "linkedBundleCount")
 
 
 def _number(value):
@@ -564,7 +586,7 @@ def complete(found):
             and all(type(found[name]) is bool for name in ("excluded", "wouldPass"))
             and isinstance(found.get("linkedBundles", []), list) and all(map(says, found.get("linkedBundles", [])))
             and all(type(_optional(found, name)) is bool for name in _FLAGS)
-            and all(_number(found.get(name, 0)) for name in ("assignedAt", "receivedAt"))
+            and all(_number(found.get(name, 0)) for name in _NUMBERS)
             and all(found.get(name) is None or _number(found[name]) for name in ("auditDeadline", "photoScore"))
             and all((text := _optional(found, name, None)) is None or says(text) for name in _TEXTS)
             and isinstance(found.get("reentryEvidence"), dict | None))
@@ -587,8 +609,7 @@ ODD_ASSIGNMENT = f"""(coalesce(json_type(body,'$.fieldAssignment'),'null')!='nul
     or coalesce({_type('excluded')},'') not in ('true','false') or coalesce({_type('wouldPass')},'') not in ('true','false')
     or coalesce({_type('linkedBundles')},'array')!='array'
     or exists(select 1 from json_each(body,'$.fieldAssignment.linkedBundles') where type!='text' or trim(value,{BLANK})='')
-    or coalesce({_type('assignedAt')},'real') not in ('integer','real')
-    or coalesce({_type('receivedAt')},'real') not in ('integer','real')
+    or {" or ".join(f"coalesce({_type(name)},'real') not in ('integer','real')" for name in _NUMBERS)}
     or {" or ".join(f"coalesce({_type(name)},'true') not in ('true','false')" for name in _FLAGS)}
     or {" or ".join(f"coalesce({_type(name)},'null') not in ('integer','real','null')" for name in ("auditDeadline", "photoScore"))}
     or {" or ".join(f"coalesce({_type(name)},'null')!='null' and {blank('body', f'$.fieldAssignment.{name}')}"
@@ -612,6 +633,7 @@ def feared(found):
         config=a["config"] if isinstance(a.get("config"), dict) else {}, stream=a["stream"] if a.get("stream") in _STREAMS else "audit",
         bundle=a["bundle"] if says(a.get("bundle")) else None, group=a["group"] if isinstance(a.get("group"), str) else None,
         linkedBundles=[link for link in links if says(link)] if isinstance(links, list) else [],
+        bundleGroup=a["bundleGroup"] if says(a.get("bundleGroup")) else None,
         excluded=a.get("excluded") is True, wouldPass=a.get("wouldPass") is not False, automaticPass=True,
         approximate=a.get("approximate") is not False, assignedAt=times[0], auditDeadline=times[1] or None,
         receivedAt=a["receivedAt"] if _number(a.get("receivedAt")) else times[0])
@@ -656,8 +678,12 @@ _READ = f"""json_object(
 
 
 def _assignments(db, where, args):
+    linked, known = field_links.kept(db), {}
     for raw, _, _ in db.execute(f"select {_READ} where {where} order by at,id", args):
-        yield _assignment(json.loads(raw))
+        row = _assignment(json.loads(raw))
+        if linked:   # what the record does not say itself: which group its bundles belong to now
+            row["bundleGroups"] = field_links.groups(db, row["fieldAssignment"], known)
+        yield row
 
 
 # What ``missed_defect`` and ``opinions`` ask of a record besides: as they stand there, so the excerpt and the whole record
@@ -760,7 +786,7 @@ def _matching_bundles(db, key, digest, group, scope, visual, approximate):
             (key, scope, scope == "line" and approximate, scope))
         fingerprint_value = int(visual, 16)
         for candidate, bundle, ident in candidates:
-            if _hex(candidate) and bundle not in matches and (fingerprint_value ^ int(candidate, 16)).bit_count() <= 4:
+            if _hex(candidate) and bundle not in matches and bundle not in full and (fingerprint_value ^ int(candidate, 16)).bit_count() <= 4:
                 if _bundle_size(db, key, bundle) >= BUNDLE_PHOTO_CAP:
                     full.add(bundle)
                     continue
@@ -774,7 +800,8 @@ def _matching_bundles(db, key, digest, group, scope, visual, approximate):
 def _present(db, gate):
     """Only for new answers and the current display. Old passes and gate transitions use permission itself."""
     from . import evidence_check
-    if not held_on_evidence(gate) and evidence_check.running(db):   # it says more than the release lock
+    # It says more than the release lock.
+    if not held_on_evidence(gate) and (evidence_check.running(db) or field_reviews.recounting(db)):
         return dict(gate, reviewAllNormal=True, reason=CHECK_RUNNING, verified=False, autoOkOverride=None,
                     closedAgainReason=None, additionalZeroMissDefectsNeeded=None)
     return gate
@@ -848,11 +875,19 @@ def assign(db, config, digest, group, scope, visual, excluded, would_pass, *, ph
     if not audit and stream == "audit":
         stream = "unsampled"
     excluded |= config.get("designationMismatch", False)
+    # Which bundles are one is stored once, beside the records: a record that named all of them grew with every photo of its
+    # kind before it (R696). It names those that it tied to the group first.
+    others = (matches.keys() | full) - {bundle}
+    unit_group, tied = field_links.join(db, bundle, others, new=previous is None)
+    field_tally.linked(db, key, tied)
+    some = sorted(sorted(others, key=lambda one: (one not in tied, one))[:field_links.NAMED])
     deadline = assigned_at + 3600 * config.get("pendingHours", 24)
     return dict(key=key, config=config, bundle=bundle, group=group, scope=scope, visual=visual,
-                linkedBundles=sorted((matches.keys() | full) - {bundle}), assignedAt=assigned_at, receivedAt=received_at, auditDeadline=deadline if stream == "audit" else None, approximate=approximate, photoScore=photo_score, seed=seed, draw=draw, stream=stream, excluded=excluded, wouldPass=would_pass,
+                linkedBundles=some, assignedAt=assigned_at, receivedAt=received_at, auditDeadline=deadline if stream == "audit" else None, approximate=approximate, photoScore=photo_score, seed=seed, draw=draw, stream=stream, excluded=excluded, wouldPass=would_pass,
                 suspended=gate["reviewAllNormal"], reason=gate["reason"], reentryEvidence=gate.get("reentryEvidence"), passAuthority=authority(gate), automaticPass=bool(would_pass and stream == "unsampled" and not gate["reviewAllNormal"]),
                 percent=percent, newBundle=previous is None, rejected=bool(rejected and not would_pass),
+                **({"bundleGroup": unit_group} if unit_group != bundle else {}),
+                **({"linkedBundleCount": len(others)} if len(others) > len(some) else {}),
                 **({"sampled": sampled} if sampled is not None else {}), **({"filesUnproven": True} if unproven else {}))
 
 
@@ -917,6 +952,7 @@ def route(model_verdict, assignment, *, held_good=False):
 def unified_bundles(rows):
     # An explicit LOT or byte-identical photo can link two previously distinct
     # bundles. Replay these links before counting, including on later reverts.
+    # ``bundleGroups``: what the ledger says of the bundles beside the record (``field_links``).
     parents = {}
     aliases = {}
     def root(unit):
@@ -928,7 +964,7 @@ def unified_bundles(rows):
         a = row["fieldAssignment"]
         unit = a["bundle"]
         parents.setdefault(unit, unit)
-        for linked in a.get("linkedBundles", []):
+        for linked in (*field_links.named(a), *row.get("bundleGroups", ())):
             parents.setdefault(linked, linked)
             parents[root(unit)] = root(linked)
         for tag, value in (("hash", row["photoHash"]), ("group", a["group"])):
@@ -1267,6 +1303,14 @@ def word(row):
         changed=(row.get("secondCheckedAt") or changed_at(history) or None) if history else None)
 
 
+def returned_for(reasons):
+    """Why a photo waits again, by the reasons of its record: the word that its inspection has for it (``verdicts.waits_for``),
+    or None when nothing sent it back, as on a photo that nobody has judged."""
+    from .inspection_contract import ReturnedFor
+
+    return next((code for code in stored_values.reason_codes(reasons) if code in get_args(ReturnedFor)), None)
+
+
 def summarize(rows, *, complete_good=False, counted=None):
     """The count of a rule from all its records, in the order of their arrival: the definition. ``field_tally`` keeps it
     by its parts, and is compared with this at every start."""
@@ -1303,7 +1347,8 @@ def summarize(rows, *, complete_good=False, counted=None):
         b["pending"] |= said["waits"]
         if said["waits"] and "firstPending" not in bundle:
             bundle["firstPending"] = dict(runId=row.get("runId"), rowId=row.get("rowId"),
-                                          decisionId=row.get("decisionId"), **({"secondCheck": True} if said["second"] else {}))
+                                          decisionId=row.get("decisionId"), returnedFor=returned_for(row.get("reasons")),
+                                          **({"secondCheck": True} if said["second"] else {}))
         if said["stream"] == "audit":
             bundle["auditDeadline"] = min(bundle.get("auditDeadline", said["deadline"]), said["deadline"])
             bundle["auditAssigned"] = max(bundle.get("auditAssigned", 0), said["assigned"])
@@ -1354,6 +1399,7 @@ def summarize(rows, *, complete_good=False, counted=None):
         if defective and not bundle["miss"] and not bundle["unseen"]:
             if pending:
                 totals["waitingForReview"] = first_pending
+                first_pending["heldCaught"] = first_pending.get("heldCaught", 0) + 1
             else:
                 totals["caught"] += 1
                 if counted is not None:
@@ -1451,9 +1497,9 @@ def _after_change(db, key, since):
     return _count_again(db, key, since)
 
 
-def _count_one(db, key, since, identifier, reads=True):
+def _count_one(db, key, since, identifier, reads=True, *, totals=True):
     """The count after one record of the rule was written: by what this record changes, and anew only where nothing is kept.
-    ``reads`` False: the rule had the record until now, and has it no more.
+    ``reads`` False: the rule had the record until now, and has it no more. ``totals``: ``field_tally.change``.
     """
     def read_again(identifiers):
         return [(row, word(row)) for row in _assignments(db, "id in (select value from json_each(?))", (json.dumps(identifiers),))]
@@ -1467,7 +1513,7 @@ def _count_one(db, key, since, identifier, reads=True):
         (row, said), = current
     if not reads:
         said = dict(said, seen=False)
-    return field_tally.change(db, key, since, row, said, read_again) or _count_again(db, key, since)
+    return field_tally.change(db, key, since, row, said, read_again, totals=totals) or _count_again(db, key, since)
 
 
 # Set while a start (or a restore) writes many records: they are counted once at its end (``finish``), and what each of
@@ -1530,6 +1576,63 @@ def recount_withdrawals(db, affected):
         since = _since(db, key, fallback)
         _keep(db, key, _count_one(db, key, since, *one) if one else _after_change(db, key, since))
     _policies(db, {json.loads(key)[0] for key in affected})
+
+
+def keep_part(db, key, identifier):
+    """The parts of a rule after the count reads something else of this record: their sum is asked after the last record
+    (``sum_parts``). Of a rule without parts all is counted then."""
+    from . import evidence_check
+    if field_tally.totals_kept(db, key):
+        _count_one(db, key, _since(db, key), identifier, evidence_check.belongs(db, key, identifier), totals=False)
+
+
+def recount_records(db, written, *, whole=False):
+    """``recount_withdrawals`` where it is known which records changed: ``{rule: the records}``. ``whole``: the rules are counted
+    from all their records."""
+    if whole or _together.get():
+        recount_withdrawals(db, {key: {} for key in written})
+        return
+    for key, identifiers in written.items():
+        for identifier in identifiers:
+            keep_part(db, key, identifier)
+        since = _since(db, key)
+        _keep(db, key, field_tally.totals_of(db, key, since) or _after_change(db, key, since))
+    _policies(db, {json.loads(key)[0] for key in written})
+
+
+def sum_parts(db):
+    """The count of every rule after ``keep_part``."""
+    changed = set()
+    for key, in db.execute("""select key from mes.field_summary union select key from mes.field_tallies
+                              union select rule from mes.field_checks""").fetchall():
+        if _names_a_model(key):
+            since = _since(db, key)
+            _save_count(db, key, field_tally.totals_of(db, key, since) or _after_change(db, key, since), changed)
+    _policies(db, changed)
+
+
+def count_with(db, key, others):
+    """The count of a rule if it read this of these records: ``{record: what would be another one}``
+    (``field_reviews.supposed``)."""
+    since, identifiers, said = _since(db, key), sorted(others), []
+    for start in range(0, len(identifiers), 500):
+        for row in _assignments(db, "id in (select value from json_each(?))", (json.dumps(identifiers[start:start + 500]),)):
+            row.update(others[row["decisionId"]])
+            said.append((row, word(row)))
+    return field_tally.supposed(db, key, since, said) or _totals(
+        [row | others.get(row["decisionId"], {}) for row in _records(db, key)], since)
+
+
+def composed(key, summaries):
+    """What ``read`` says of a rule in a ledger with these summaries (``{rule: its count}``)."""
+    model, field = json.loads(key)[0], dict(summaries.get(key) or empty())
+    rest = {other: count for other, count in summaries.items()
+            if other != key and _names_a_model(other) and json.loads(other)[0] == model}
+    if others := [count for count in rest.values() if count.get("observedPassMiss") or count.get("pendingDeadline") is not None]:
+        field["_otherStops"] = others
+    if misses := sum(would_pass_at(score, other, key) for other, count in rest.items() for score in count.get("missScores") or ()):
+        field["_otherMisses"] = misses
+    return field
 
 
 def _keep(db, key, totals):
@@ -1693,9 +1796,12 @@ def _announce(db, item, before, totals, *, missed, reviewed_at=None):
         db.execute("update mes.decisions set body=json_set(body,'$.fieldOpenedAt',?) where id=?",
                    (at, item["decisionId"]))
     closed = now["reviewAllNormal"] and not prior["reviewAllNormal"]
+    if field_reviews.recounting(db):   # what opens or closes the gate then is the count that is not done: nothing passes
+        opened = closed = False
     kinds = ["field_gate_opened"] if opened else []
-    if closed or (missed and (a["stream"] == "audit"
-                              or (a["config"].get("goodOnly") and (_model_passed(a) or passed_automatically(item)))
+    # A defect that left as good is told whatever the state of the rule: closed long before, or by the release itself.
+    if closed or (missed and (a["stream"] == "audit" or passed_automatically(item)
+                              or (a["config"].get("goodOnly") and _model_passed(a))
                               or a["config"].get("driftHeld") or item.get("driftReviewHeld")
                               or verdicts.capture_unproven(item))):
         kinds.append("field_pass_miss" if missed else "field_gate_closed")

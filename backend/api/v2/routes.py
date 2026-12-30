@@ -46,7 +46,7 @@ from . import training_history, training_curves, model_timing
 from . import inspection_region, evaluation_orientation, inspection_writes, sample_recipe, scratch_recipe
 from backend.engine import model_files
 from . import model_description, model_version, read_form
-from . import approval_revision, listed_files
+from . import approval_revision, listed_files, release_answers
 from .original_input import INPUT_GUIDANCE, require_original, require_original_bytes
 from . import legacy_inputs, model_binding
 from .model_kind import active_model, job_model_kind, project_model_kind, require_model_kind
@@ -384,7 +384,7 @@ def _roles(project: dict, state: dict, *, detector_evaluation=None) -> dict:
     if roles.get("validationPolicy") and state.get(inspection_region.KEY):
         roles["validationPolicy"]["regionRevision"] = inspection_region.revision(state)
     if facts := roles.get("validationPolicy"):
-        roles["validationPolicy"] = dict(facts, releaseRevision=_release_revision(state, facts))
+        roles["validationPolicy"] = release_answers.public(dict(facts, releaseRevision=_release_revision(state, facts)))
     return roles
 
 
@@ -467,7 +467,7 @@ def _publish_project(request, body, number):
             root = Path(request.app.state.project_dir).resolve()
             # Only a collision needs a second suffix. Neither lookup depends on the displayed name.
             for path in chain(root.glob(f"*-{prefix}"), root.glob(f"*-{prefix}-????????")):
-                if path.is_symlink() or not store.is_v2_project(path):
+                if path.name.startswith(".deleted-") or path.is_symlink() or not store.is_v2_project(path):
                     continue
                 project = _load_project_unfenced(path)
                 state, _ = store.metadata(project)
@@ -479,6 +479,9 @@ def _publish_project(request, body, number):
                     raise not_found("프로젝트")
                 one_press.check(receipt.get("inputDigest"), one_press.digest(body.model_dump(exclude_unset=True)))
                 return dict(receipt["result"], access=effective_access(state, actor), idempotentReplay=True)
+            from .project_removal import made_and_deleted
+            if made_and_deleted(root, number):
+                raise one_press.deleted("프로젝트")
         return _publish_new(request, body, number)
 
 
@@ -889,7 +892,7 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                 if body.normalLabel is None:
                     missed_evidence.require_all_read(project, current)
                 else:
-                    label_requests.refuse_good_class(project, current, _existing_label(current, body.normalLabel), confirmed)
+                    label_requests.refuse_good_class(project, current, _existing_label(current, body.normalLabel), confirmed, keep=False)
                     # Not after the new name is written: the act may start again.
                     store.set_normal_label(current, _existing_label(current, body.normalLabel))
                     missed_evidence.require_read(project, current)
@@ -921,6 +924,7 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                     missed_evidence.require_read(project, state)
                     if body.normalLabel is None:
                         missed_evidence.require_all_read(project, state)
+                        label_requests.keep_all_found_misses(project, state)
                         store.set_normal_label(state, None, actor=_actor(request))
                         if not state.get("normalRevision"):
                             state["normalLabelCleared"] = True
@@ -1008,7 +1012,9 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
     folder = Path(project["project_dir"]).resolve()
     if folder.parent != root or folder.is_symlink():
         raise ApiV2Error(409, "project_outside_root", "서버 프로젝트 폴더 밖에 있는 프로젝트는 여기서 지울 수 없습니다.")
-    with store.project_lock(project):
+    # The request that made it, sent again, waits until the deletion is recorded.
+    number = (store.metadata(project)[0].get("creationReceipt") or {}).get("requestDigest")
+    with one_press.admission(number[:8] if number else None), store.project_lock(project):
         from .access import require_action, role
         require_action(role(store.metadata(project)[0], getattr(request.state, "team_actor", None)), "manage")
         protect_deletion(project)
@@ -1050,7 +1056,7 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
             removed.update(secondChecks=work[0], undecided=work[1])
         with guard_removal(project):
             os.replace(folder, tombstone)
-        write_record(root, project, actor(request), removed, work, holds)
+        write_record(root, project, actor(request), removed, work, holds, request=number)
         shutil.rmtree(tombstone, ignore_errors=True)
         leftover = tombstone.exists()
     return {"deleted": project["id"], "name": project["name"], "removed": removed, "recoverable": False,
@@ -1275,12 +1281,16 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
         forced_label = store.clean_label(forced_label)
     hashes = {}
     fingerprint = _request_fingerprint(entries, forced_label, hashes) if key is not None else None
+    number = one_press.number(request, "import", key) if key is not None else None  # of this person, like every other request
     with store.project_lock(project), photo_pages.connection(project) as db:
         receiving.advance(project,jid,"indexing","queued")
         state, counts = photo_pages.metadata(db)
         state.update(photos={}, jobs={})
         if key is not None:
-            seen = state.get("import_keys", {}).get(key)
+            keys = state.get("import_keys", {})
+            seen = keys.get(number)
+            if seen is None and (keys.get(key) or {}).get("fingerprint") == fingerprint:
+                seen = keys[key]  # An earlier version kept the bare number: only the same photos are its repetition.
             if seen is not None:
                 if seen["fingerprint"] != fingerprint:
                     raise ApiV2Error(409, "idempotency_conflict",
@@ -1500,7 +1510,7 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                           finalized=True, last_state="done", started_ns=started, finished_ns=time.time_ns())
             if key is not None:
                 keys = state.setdefault("import_keys", {})
-                keys[key] = {"job_id": job_id, "fingerprint": fingerprint, "at": time.time()}
+                keys[number] = {"job_id": job_id, "fingerprint": fingerprint, "at": time.time()}
                 for old in sorted(keys, key=lambda k: keys[k]["at"])[:-IDEMPOTENCY_KEPT]:
                     del keys[old]  # the newest keys are kept; a resend comes soon after its request
             batch_files.publish()
@@ -1663,6 +1673,11 @@ def list_photos(project_id: str, request: Request, cursor: Optional[str] = None,
         where = (("""p.label IS NULL AND json_extract(p.body,'$.labelSource')='field'
                      AND json_extract(p.body,'$.pendingLabel') IS NOT NULL
                      AND NOT coalesce(json_extract(p.body,'$.reviewed'),0)""", ()),)
+        from .field_learning import out_of_force
+
+        state, _ = store.metadata(project)
+        if held := out_of_force(project, state):
+            where += (("p.digest NOT IN (SELECT value FROM json_each(?))", (json.dumps(sorted(held)),)),)
     if photoId is not None:
         if not store.PHOTO_ID.fullmatch(photoId):
             raise ApiV2Error(422, "invalid_request", "사진 번호가 올바르지 않습니다.")
@@ -2080,6 +2095,10 @@ def _rename_label(request: Request, project: dict, label: str, name: str) -> dic
         if project["task"] == "classification" and label_requests.is_good(project, state, dict(label=new)):
             # A project without a recorded good label reads the role from the name.
             label_requests.refuse_good_class(project, state, old)
+        elif project["task"] == "classification" and (
+                store.leaves_good_role_behind(state, old)
+                or store.normal_label(state) != old and label_requests.is_good(project, state, dict(label=old))):
+            label_requests.keep_all_found_misses(project, state)   # The role stays with the name, not with the label.
         waiting = label_requests.standing(state)
         if store.normal_label(state) == old:  # Its earlier names stay good, so the good label has one name more.
             # Preview all labels after the move. A photo still at its old path must not make the old name
@@ -2159,6 +2178,9 @@ def _delete_label(request: Request, project: dict, label: str) -> dict:
             raise ApiV2Error(409, "label_in_record", "모델이 놓친 불량의 기록이나 확인을 기다리는 요청에서 쓰는 이름표입니다. "
                              "두 사람이 해당 사진을 확정한 뒤 지울 수 있습니다. 이름은 바꿀 수 있습니다.")
         _refuse_while_busy(request, project, "이름표를 지울")
+        from . import label_requests
+        if was_normal or project["task"] == "classification" and label_requests.is_good(project, state, dict(label=name)):
+            label_requests.keep_all_found_misses(project, state)
         # In the spelling of the label, as long as it is there; a label that only looks like it ends the role as well.
         state["labels"] = [n for n in state.get("labels", []) if n != name]
         if was_normal:
@@ -2403,11 +2425,12 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
         "classification", "anomaly", "detection", "segmentation") else {}
     from . import duplicate_labels
     init = initialization(project["task"])
+    single = automatic_training.single_reason(request, project, state)
     return dict(durations.estimate(request, project_id, basis, lambda: _duration_device(request, project)), **init,
                 trainingDevice=device, fromNothing=scratch, **model_use.evaluation_plan(project, state),
-                singleReason=automatic_training.single_reason(request, project, state), **checks, designationBlocker=_designation_blocker(project["task"]),
+                singleReason=single, **checks, designationBlocker=_designation_blocker(project["task"]),
                 largePhotos=_large_photos(project, state),
-                **(pass_line.before_default(state) if project["task"] == "classification"
+                **(pass_line.before_default(state, bool(single)) if project["task"] == "classification"
                    and _training_profile(request) not in ("legacy", "smoke") else {}),
                 conflictingDuplicates=duplicate_labels.conflicts(project, state))
 
@@ -3569,7 +3592,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
         if "frozenResults" not in entry:
             legacy_inputs.require_usable(entry)
         from .designation import summarize
-        recorded = entry["frozenResults"]
+        recorded = release_answers.public(entry["frozenResults"])
         trained = model_manifests.model_state(project, model_id)
         if unread := missed_evidence.unreadable(project, model_id, entry):
             return dict(recorded, modelId=model_id, modelDisplayName=name, inputFormatBlocked=True,
@@ -3689,7 +3712,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
         required = dict(status="files", photos=0, unread=0, canReevaluate=files["canReevaluate"],
                         evaluatedAt=files.get("evaluatedAt") or result.get("evaluatedAt"),
                         reevaluatedAt=files.get("reevaluatedAt"))
-    return dict(result, evaluationFacts=evaluation, **({"evaluationOrientation": notice} if notice else {}),
+    return dict(release_answers.public(result), evaluationFacts=evaluation, **({"evaluationOrientation": notice} if notice else {}),
                 **({"currentEvaluation": latest} if latest else {}),
                 **({"evaluationRequired": required} if required else {}),
                 **({"evaluationFiles": files} if files else {}))
@@ -3734,8 +3757,13 @@ def _evidence_view(model_id, facts, target, *, tell_waiting=True):
     (``access.enforce``). For the others such a photo is one more photo to decide."""
     if not tell_waiting and (field := facts.get("fieldEvidence")):
         field = {key: value for key, value in field.items() if key != "secondChecksPending"}
-        if field.get("waitingForReview"):
-            field["waitingForReview"] = {key: value for key, value in field["waitingForReview"].items() if key != "secondCheck"}
+        if waiting := field.get("waitingForReview"):
+            from .decision_reasons import SOURCE_WAITING
+
+            waiting = {key: value for key, value in waiting.items() if key != "secondCheck"}
+            if waiting.get("returnedFor") == SOURCE_WAITING:   # it says as much of the photo it repeats (``neutral_rows``)
+                waiting["returnedFor"] = None
+            field["waitingForReview"] = waiting
         facts = dict(facts, fieldEvidence=field)
     n = facts.get("independentDefects", 0)
     misses = facts.get("independentMisses", 0)
@@ -3745,7 +3773,8 @@ def _evidence_view(model_id, facts, target, *, tell_waiting=True):
         status = "manager_release"
     elif not held and facts.get("onlyGoodCalibration") and not facts.get("verified"):
         status = "unverified_pass"
-    return dict(modelId=model_id, status=status, passCriterion=facts.get("passCriterion"), registeredUnits=facts.get("registeredUnits"),
+    return release_answers.public(dict(
+                modelId=model_id, status=status, passCriterion=facts.get("passCriterion"), registeredUnits=facts.get("registeredUnits"),
                 verifiedOpenedUnits=facts.get("verifiedOpenedUnits"), missRateTarget=target,
                 independentDefects=n, independentMisses=misses, caught=None if misses is None else n-misses,
                 **{key: facts.get(key) for key in ("caughtParts", "missedRecords", "missedRecordsOfOtherRules",
@@ -3754,7 +3783,7 @@ def _evidence_view(model_id, facts, target, *, tell_waiting=True):
                    "fieldEvidence", "reentryEvidence", "verified", "closedAgainReason", "passLine")},
                 validationDefects=(facts.get("fieldConfig") or {}).get("validationDefects", n),
                 validationMisses=(facts.get("fieldConfig") or {}).get("validationMisses", misses),
-                threshold=facts.get("effectiveThreshold", facts.get("threshold")))
+                threshold=facts.get("effectiveThreshold", facts.get("threshold"))))
 
 
 def _record_results(request, project, model_id, name, entry, *, retry=True):
@@ -4415,7 +4444,7 @@ async def anomaly_auto_ok(project_id: str, model_id: str, request: Request):
                 raise ApiV2Error(409, "limitation_changed", "현재 모델의 독립 검증 결과를 확인하십시오.")
             facts["threshold"] = facts["effectiveThreshold"]
         elif project["task"] in ("detection", "segmentation"):
-            raise ApiV2Error(409, "limitation_changed", "검출과 분할은 현장 불량을 확인한 뒤 자동 합격을 허용합니다.")
+            raise ApiV2Error(409, "limitation_changed", "검출과 분할의 자동 합격은 담당자가 승인할 수 없습니다. 합격 후보는 사람이 확인합니다.")
         else:
             _, _, facts = _anomaly_data(project, model_id)
         if "missRateUpper95" in facts:
@@ -4457,13 +4486,14 @@ async def anomaly_auto_ok(project_id: str, model_id: str, request: Request):
         )
         state.setdefault("passCriterionHistory", []).append(decision)
     if project["task"] == "classification":
-        return dict(modelId=model_id, validationPolicy=_field_policy(project, model_id, classifier(model_id, Path(project["models_dir"])), state))
+        return dict(modelId=model_id, validationPolicy=release_answers.public(
+            _field_policy(project, model_id, classifier(model_id, Path(project["models_dir"])), state)))
     if project["task"] in ("detection", "segmentation"):
         from .localization_gate import current
-        return dict(modelId=model_id, validationPolicy=current(project, model_id, state))
+        return dict(modelId=model_id, validationPolicy=release_answers.public(current(project, model_id, state)))
     if "missRateUpper95" in facts:
-        return dict(modelId=model_id, **_anomaly_data(project, model_id, state)[2])
-    return _anomaly_results(project, model_id)
+        return dict(modelId=model_id, **release_answers.public(_anomaly_data(project, model_id, state)[2]))
+    return release_answers.public(_anomaly_results(project, model_id))
 
 
 def verify_files(project, state):
@@ -4666,6 +4696,8 @@ def reevaluate(project_id: str, model_id: str, request: Request,
     number = one_press.number(request, "reevaluation")
     with one_press.admission(number):
         if number:
+            # The labels and photos of now belong to what is asked: after a correction the press is another question.
+            number = one_press.digest([number, evaluation_jobs.asked_now(project)])
             fingerprint = one_press.digest([model_id, expectedRegionRevision])
             request.state.evaluation_key = [number, fingerprint]
             pending = evaluation_jobs.previous(project, number, fingerprint)

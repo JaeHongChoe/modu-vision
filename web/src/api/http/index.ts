@@ -17,6 +17,7 @@ import type {
   TrainingRun,
 } from '../generated';
 import { fieldService } from '../field';
+import { releaseOf } from '../release';
 import { trendsService } from '../trends';
 import { lineResponseService } from '../lineResponse';
 import { lineOriginalsService } from '../lineOriginals';
@@ -662,6 +663,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       const caps = await http
         .get<SampleCapabilities>('/capabilities')
         .catch((): SampleCapabilities => ({
+          line: { offered: false },
+          automaticPass: { offered: false },
           sampleProject: false,
           unavailableTasks: {
             text_reading: common.serverUnreachable,
@@ -672,6 +675,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       // 사진 수는 서버가 알려 준 묶음의 실제 장수. 이전 서버는 주지 않아 묶음의 기본 24장으로 말한다.
       const photos = caps.sampleProjectDetails?.photos;
       return {
+        release: releaseOf(caps),
         available: caps.sampleProject === true,
         name: SAMPLE_PROJECT_NAME,
         photoCount: typeof photos === 'number' ? photos : 24,
@@ -915,6 +919,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         const headers = { 'Idempotency-Key': `${key}.${b}`.slice(0, 128) };
         let job: ServerJob | null = null;
         let uncertainBatch = false;
+        const unanswered = new Set<string>();
         for (let attempt = 0; ; attempt++) {
           try {
             // 먼저 작업 번호를 받아 두어야 보내는 도중에도 서버에 중지를 요청할 수 있다.
@@ -962,7 +967,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
                 job = receipt;
                 break;
               }
-              if (receipt?.stage !== 'waiting') uncertainBatch = true;
+              if (receipt?.stage !== 'waiting') {
+                uncertainBatch = true;
+                unanswered.add(current);
+              }
             }
             if ((connectionLost || err.code === 'import_running') && attempt < RETRIES) {
               await sleep(Math.min(pollMs, 500) * (attempt + 1));
@@ -990,6 +998,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           added += job.import?.added ?? 0;
           recordedDefects += job.import?.recordedDefects ?? 0;
           receivedPaths.push(...(job.receivedPaths ?? []));
+          if (job.receivedPaths) input.onReceipt?.(b, job.receivedPaths);
           serverSkipped.push(...originalNames(batch, job.import?.skipped ?? []));
           failedInRow = 0;
         } else if (lastError instanceof SkippedUpload || lastError?.code === 'no_images') {
@@ -1005,6 +1014,20 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           lastError = null;
         } else {
           if (job?.code === 'upload_interrupted') interrupted = true;
+          if (unanswered.size) {
+            input.onReceipt?.(b, async () => {
+              // 같은 묶음의 예약 번호가 여러 개여도 저장은 같은 키로 한 번뿐이다.
+              let unknown = false;
+              for (const id of unanswered) {
+                const receipt = await http
+                  .get<ServerJob>(`/projects/${projectId}/jobs/${id}`)
+                  .catch(() => null);
+                if (receipt?.state === 'done') return receipt.receivedPaths ?? null;
+                if (receipt?.state !== 'failed' && receipt?.state !== 'stopped') unknown = true;
+              }
+              return unknown ? null : [];
+            });
+          }
           const reason = job?.error ?? lastError?.message ?? M.errors.importNone;
           failed.push(
             ...batch.map((f) => ({

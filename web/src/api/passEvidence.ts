@@ -55,7 +55,7 @@ export interface PassEvidence {
   override: { actor: string; at: number; writtenReason?: string } | null;
   /** 보류 사유를 확인할 수 없거나 전수 재검과 모순되어 허용으로 단정할 수 없는 정책 */
   incompleteOpenPolicy?: true;
-  /** 프로젝트의 목표 미검률 (0~1) */
+  /** 프로젝트의 놓친 불량 비율 목표 (0~1) */
   missRateTarget: number;
   /** 기본값과 서버에서 읽은 목표를 구별한다. */
   missRateTargetKnown?: boolean;
@@ -224,7 +224,7 @@ function readReentry(value: unknown): ReentryEvidence | null {
     !count(caught) ||
     !count(missed) ||
     !count(confirmedGood) ||
-    !count(additionalZeroMissDefectsNeeded) ||
+    !(additionalZeroMissDefectsNeeded === null || count(additionalZeroMissDefectsNeeded)) ||
     (missRateUpper95 !== null &&
       !(typeof missRateUpper95 === 'number' && missRateUpper95 >= 0 && missRateUpper95 <= 1))
   )

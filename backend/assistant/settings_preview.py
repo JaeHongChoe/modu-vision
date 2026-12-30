@@ -60,7 +60,7 @@ def refuse_easier(before, after):
 def changed(name, before=None, after=None):
     from backend.api.v2 import approval_revision
 
-    labels = {"review_settings": "두 사람 확인 비율", "field_settings": "현장 표본 확인 설정",
+    labels = {"review_settings": "두 사람 확인", "field_settings": "현장 표본 확인 설정",
               "set_retention": "최근 모델 보관 수", "drift_thresholds": "변화 감지 기준"}
     names = [approval_revision.FIELDS[key] for key in (before or {})
              if key in approval_revision.FIELDS and before[key] != after.get(key)]
@@ -228,7 +228,7 @@ def guard_update(name, project_id, revision, waiting=None, count=None, percent=N
         current_revision = approval_revision.revision(state)
         if project.get("id") != project_id or current_revision != revision:
             names = approval_revision.changed(revision, current_revision)
-            raise ApiV2Error(412, "revision_changed", approval_revision.message(names or ["프로젝트 번호"]))
+            raise ApiV2Error(412, "revision_changed", approval_revision.message(names or ["프로젝트"]))
         if waiting is not None and count(project_id, percent, state) != waiting:
             raise ApiV2Error(412, "revision_changed", approval_revision.message([WAITING]))
 

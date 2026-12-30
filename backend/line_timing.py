@@ -62,7 +62,7 @@ JUDGED_REASONS = frozenset({
     "insufficient_good_score_variation", "learned_enhancement_requires_review", "legacy_history",
     "legacy_model_reviewed", "line_pass_not_released", "low_confidence", "miss_bound_exceeded",
     "model_files_unconfirmed", "no_independent_defect_check", "normal_label_changed", "normal_label_required", "label_added_after_training", "line_not_offered",
-    "not_delivered", "operator_decision", "outside_inspection_region", "overdue_audit", "pass_basis_unknown",
+    "not_delivered", "operator_decision", "opinions_differ", "outside_inspection_region", "overdue_audit", "pass_basis_unknown",
     "pass_candidate_held", "pass_rule_changed", "pass_unconfirmed", "record_behind", "record_unmatched",
     "redesignation_confirmation_required", "region_defect", "reject_sample", "reject_suspended", "restored_pass_held",
     "same_photo_other_part", "second_check_pending", "settlement_open", "sorted_by_model", "source_decision_changed",

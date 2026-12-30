@@ -50,6 +50,8 @@ test('검사 실행 가속: 측정만 하고 판정은 기준 실행으로 한�
   expect(status.runtimes.map((r) => r.id).sort()).toEqual(['openvino', 'tensorrt']);
 
   await page.goto(`/p/${id}/operate/model`);
+  // 가속은 ‘고급 설정’에 접혀 있다
+  await page.locator('summary').filter({ hasText: '고급 설정' }).click();
   await page.getByRole('link', { name: '검사 실행 가속' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('검사 실행 가속');
   await expect(page.getByRole('region', { name: '현재 실행 방식' })).toContainText(

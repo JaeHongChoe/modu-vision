@@ -5,7 +5,7 @@ import { fixture } from './site-helpers';
 test('최근 학습 뒤에 추가한 사진 수와 다시 학습이 먼저 나온다', async ({ page }) => {
   const { pid } = JSON.parse(await fixture('named_result_fixture', '--changed'));
   await page.goto('/p/' + pid + '/train');
-  await expect(page.locator('#retrain-plan')).toContainText('새로 추가한 사진 1장');
+  await expect(page.locator('.recap')).toContainText('새로 추가한 사진 1장');
   await expect(page.locator('.train-acts button.primary')).toHaveText('다시 학습');
   await expect(page.getByTestId('unseen')).toContainText('두 모델이 학습하지 않은 사진 11장');
 });
@@ -33,7 +33,7 @@ for (const [width, height] of [
     await expect(open).toBeVisible();
     await capture('train');
     await open.click();
-    const line = page.locator('.result-model-line');
+    const line = page.locator('.result-title');
     const wrong = page.locator('.wrong [data-photo="' + photo + '"]');
     const strip = page.getByTestId('decision-strip');
     await expect(page).toHaveURL(path + '/result/model/' + latest);
@@ -41,14 +41,11 @@ for (const [width, height] of [
     await expect(line).toContainText('학습 강도 꼼꼼하게');
     await expect(strip.locator('[data-model-use]')).toHaveAttribute('data-model-use', 'misses');
     await expect(wrong).toBeVisible();
-    await expect(page.locator('.usebar, .tester')).toHaveCount(0);
-    await expect(page.getByRole('link', { name: '운영 준비로 이동' })).toHaveCount(0);
-    await expect(strip).not.toContainText('현재 운영 모델');
+    // 카드는 이 모델의 결론만 말한다. 운영 모델로 하는 일의 단추는 카드에 없고, 지정은 제목 줄에서 이 모델만 한다.
+    await expect(page.locator('.tester')).toHaveCount(0);
+    await expect(strip.getByRole('button')).toHaveCount(0);
     await expect(page.locator('.result-context')).toContainText('사진을 256×256');
-    const sizes = await strip
-      .locator('.decision-classification strong')
-      .evaluateAll((nodes) => nodes.map((node) => parseFloat(getComputedStyle(node).fontSize)));
-    expect(sizes[0]).toBeGreaterThan(sizes[1]!);
+    await page.locator('.result-figures > summary').click();
     await expect(page.locator('.cm caption')).toHaveText(/행: 정답, 열: 모델 판정.*칸을 누르면/);
     expect(await page.locator('.cm caption').innerText()).toContain('판정\n칸을');
     await capture('named');
@@ -83,10 +80,12 @@ for (const [width, height] of [
     await expect(designate).toHaveCount(0);
     await expect(strip.locator('[data-model-use]')).toHaveAttribute('data-model-use', 'misses');
     await line.getByRole('link', { name: '모델 목록' }).click();
-    const storedLink = page.getByRole('link', { name: '이 모델 결과 보기' }).first();
-    await expect(storedLink).toHaveAttribute('href', path + '/result/model/' + active);
-    await expect(page.getByText(/사진을 256×256/).first()).toBeVisible();
-    await expect(page.locator('.model-table')).toContainText('꼼꼼하게');
+    // 목록에는 두 모델의 결과로 가는 연결이 각각 있다. 바꾸기 전의 운영 모델도 자기 결과로 간다.
+    const storedLink = page.locator(`a.model-result-link[href="${path}/result/model/${active}"]`);
+    await expect(storedLink).toHaveText(/결과 보기$/);
+    await page.locator('tr.in-use').getByRole('button', { name: '평가·설정 보기' }).click();
+    await expect(page.locator('.recorded')).toContainText('사진을 256×256');
+    await expect(page.locator('.recorded')).toContainText('학습 강도 꼼꼼하게');
     await storedLink.scrollIntoViewIfNeeded();
     await capture('models');
     await page.route('**' + project, async (route) => {

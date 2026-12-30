@@ -41,8 +41,8 @@ test('관리 화면은 요약으로 열리고, 확인이 필요한 항목이 먼
   );
   await expect(tiles.and(page.getByLabel('백업', { exact: true }))).toContainText('다음 예약');
   const alerts = tiles.and(page.getByLabel('알림', { exact: true }));
-  const settings = alerts.getByRole('link', { name: '라인 연동 열기', exact: true });
-  await expect(settings).toHaveText('라인 연동 열기');
+  const settings = alerts.getByRole('link', { name: '통보 설정 열기', exact: true });
+  await expect(settings).toHaveText('통보 설정 열기');
   await expect(settings).toHaveAttribute('href', '/admin/line-keys');
   await page.getByRole('link', { name: '사전 학습 파일 열기' }).click();
   await expect(page).toHaveURL(/\/admin\/pretrained/);
@@ -175,7 +175,7 @@ test('검출·분할 프로젝트를 만들 때 승인된 파일이 없으면 �
 test('백업: 팀 설치는 다음 예약과 최근 기록(크기·건수·소요 시간)을, 단일 설치는 안내를 보인다', async ({
   page,
 }) => {
-  await page.goto('/admin/storage?fake=fast&record=team-backups');
+  await page.goto('/admin/storage?fake=fast&record=team-backups#backup-title');
   const region = page.getByRole('region', { name: '백업' });
   const guide = region.getByRole('link', { name: /백업과 복구/ });
   const tab = page.waitForEvent('popup');
@@ -201,7 +201,7 @@ test('백업: 팀 설치는 다음 예약과 최근 기록(크기·건수·소�
   await expect(region).not.toContainText('0.1 GB');
   await expect(region).not.toContainText('0.1 GiB');
 
-  await page.goto('/admin/storage?fake=fast');
+  await page.goto('/admin/storage?fake=fast#backup-title');
   await expect(guide).toBeVisible();
   await expect(page.getByRole('region', { name: '백업' })).toContainText(
     '로그인 없는 단일 사용자 설치에는 서버 백업 예약과 기록이 없습니다',

@@ -49,7 +49,6 @@ export function PretrainedPanel() {
   return (
     <div className="stack">
       <p className="lead">{M.lead}</p>
-      <p className="small muted">{M.rule}</p>
       {files.isSuccess && !files.data.enabled && (
         <p role="status" className="prelabel-note warn">
           {M.disabled}
@@ -118,6 +117,67 @@ function FileCard({
   const purpose = M.purpose(item.task);
   const id = `pretrained-${item.recipe}`;
   const approved = item.state === 'approved';
+  const facts = (
+    <dl className="pretrained-facts small">
+      <dt>{M.fields.file}</dt>
+      <dd className="mono">{item.fileName}</dd>
+      <dt>{M.fields.sha}</dt>
+      <dd className="mono sha">{item.sha256}</dd>
+      <dt>{M.fields.publisher}</dt>
+      <dd>
+        {item.publisher} · {item.notice}
+      </dd>
+      {item.source && (
+        <>
+          <dt>{I.pretrained.source}</dt>
+          <dd className="mono source">
+            <a className="link" href={item.source} target="_blank" rel="noreferrer noopener">
+              {item.source}
+            </a>
+          </dd>
+        </>
+      )}
+      <dt>{I.pretrained.sourcePage}</dt>
+      <dd className="mono source">
+        <a className="link" href={item.sourcePage} target="_blank" rel="noreferrer noopener">
+          {item.sourcePage}
+        </a>
+      </dd>
+      <dt>{I.pretrained.licence}</dt>
+      <dd>
+        {item.licence}{' '}
+        <a className="link" href={item.licenceUrl} target="_blank" rel="noreferrer noopener">
+          {item.licenceUrl}
+        </a>
+      </dd>
+      {item.sizeBytes != null && item.state !== 'missing' && (
+        <>
+          <dt>{M.fields.size}</dt>
+          <dd>{fileSize(item.sizeBytes)}</dd>
+        </>
+      )}
+      {approved && (
+        <>
+          <dt>{M.fields.approved}</dt>
+          <dd>
+            {M.approvedLine(
+              formatEventTime(item.approvedAt, true),
+              typeof item.approvedBy === 'string' && readableText(item.approvedBy)
+                ? item.approvedBy
+                : null,
+              item.approvedVia ? (M.via[item.approvedVia] ?? null) : null,
+            )}
+          </dd>
+          {item.licenceNote && (
+            <>
+              <dt>{M.fields.note}</dt>
+              <dd className="note-text">{item.licenceNote}</dd>
+            </>
+          )}
+        </>
+      )}
+    </dl>
+  );
   return (
     <Card pad className="stack pretrained-card" aria-labelledby={id}>
       <div className="row between">
@@ -126,66 +186,15 @@ function FileCard({
         </h2>
         <Pill {...pillTone(item)}>{M.state[item.state]}</Pill>
       </div>
-      <p className={approved ? 'small muted' : 'small'}>{stateNote(item)}</p>
-      <dl className="pretrained-facts small">
-        <dt>{M.fields.file}</dt>
-        <dd className="mono">{item.fileName}</dd>
-        <dt>{M.fields.sha}</dt>
-        <dd className="mono sha">{item.sha256}</dd>
-        <dt>{M.fields.publisher}</dt>
-        <dd>
-          {item.publisher} · {item.notice}
-        </dd>
-        {item.source && (
-          <>
-            <dt>{I.pretrained.source}</dt>
-            <dd className="mono source">
-              <a className="link" href={item.source} target="_blank" rel="noreferrer noopener">
-                {item.source}
-              </a>
-            </dd>
-          </>
-        )}
-        <dt>{I.pretrained.sourcePage}</dt>
-        <dd className="mono source">
-          <a className="link" href={item.sourcePage} target="_blank" rel="noreferrer noopener">
-            {item.sourcePage}
-          </a>
-        </dd>
-        <dt>{I.pretrained.licence}</dt>
-        <dd>
-          {item.licence}{' '}
-          <a className="link" href={item.licenceUrl} target="_blank" rel="noreferrer noopener">
-            {item.licenceUrl}
-          </a>
-        </dd>
-        {item.sizeBytes != null && item.state !== 'missing' && (
-          <>
-            <dt>{M.fields.size}</dt>
-            <dd>{fileSize(item.sizeBytes)}</dd>
-          </>
-        )}
-        {approved && (
-          <>
-            <dt>{M.fields.approved}</dt>
-            <dd>
-              {M.approvedLine(
-                formatEventTime(item.approvedAt, true),
-                typeof item.approvedBy === 'string' && readableText(item.approvedBy)
-                  ? item.approvedBy
-                  : null,
-                item.approvedVia ? (M.via[item.approvedVia] ?? null) : null,
-              )}
-            </dd>
-            {item.licenceNote && (
-              <>
-                <dt>{M.fields.note}</dt>
-                <dd className="note-text">{item.licenceNote}</dd>
-              </>
-            )}
-          </>
-        )}
-      </dl>
+      {!approved && <p className="small">{stateNote(item)}</p>}
+      {approved ? (
+        <Fold summary={M.factsTitle}>
+          <p className="small">{stateNote(item)}</p>
+          {facts}
+        </Fold>
+      ) : (
+        facts
+      )}
       {actions.approved && (
         <p role="status" className="small form-ok">
           {isOptional(item)

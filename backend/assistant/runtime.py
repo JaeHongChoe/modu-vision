@@ -13,6 +13,7 @@ from uuid import uuid4
 import httpx
 from fastapi import HTTPException
 
+from backend import release_gate
 from backend.api.v2 import (approval_revision, line_keys, model_version, pass_holds, pass_releases, photo_approval, photo_tags,
                             prelabel, project_removal, read_form)
 from backend.api.v2.access import ACTION_DENIAL, CREATE_DENIAL, CREATING_ROUTES, PATCH_MANAGED_FIELDS
@@ -31,7 +32,7 @@ from .route_policy import APPROVAL_FIELDS
 from .usage import snapshot as usage_snapshot
 from . import (
     approval_delivery, approval_values, collection_pages, decision_preview, intent, job_preview, operation_preview, own_page, photo_edits, project_deletion,
-    comparison_preview, prelabel_preview, project_creation, write_preview,
+    comparison_preview, prelabel_preview, project_creation, review_preview, write_preview,
     settings_preview, task_preview, transcript_preview, trend_summary,
 )
 from .label_preview import (
@@ -60,11 +61,11 @@ TITLES = dict(
     reindex_photos="사진 전체 재색인",
     bulk_move="선택 사진 이름표 변경",
     reserve_import="가져오기 준비",
-    verify_photos="사진 무결성 검사",
+    verify_photos="사진 원본 확인",
     project_models="완료한 모델 목록",
     training_catalogue="학습 모델·설정 보기",
     compare_models="같은 사진으로 모델 비교",
-    search_models="예산 내 후보 학습·검증",
+    search_models="여러 후보 모델 학습",
     activate_model="운영 모델 지정",
     designations="운영 모델 지정 이력",
     designation_preview="운영 모델 지정 전 확인",
@@ -75,7 +76,7 @@ TITLES = dict(
     candidate_training_estimate="후보 설정의 예상 학습 시간",
     training_preflight="학습 전 메모리 확인",
     describe_model="모델 이름과 메모 변경",
-    undo_inspection="재검 사진 확정 되돌리기",
+    undo_inspection="사진 확정 되돌리기",
     mask_labelme="LabelMe 영역 표시 내보내기",
     photo_preview="확대 미리보기",
     v2_capabilities="샘플 프로젝트 지원 확인",
@@ -95,7 +96,7 @@ TITLES = dict(
     archive_inspection="검사 보관",
     inspection_archive_status="검사 보관 상태",
     delete_inspection="보관한 검사 삭제",
-    artifact_audit="산출물 변경 기록 확인",
+    artifact_audit="모델과 결과 파일의 변경 기록 확인",
     retention_settings="모델 자동 정리 설정 확인",
     set_retention="모델 자동 정리 설정 변경",
     list_photos="사진·이름표 확인",
@@ -110,7 +111,7 @@ TITLES = dict(
     get_job="작업 상태 확인",
     cancel_job="작업 중지",
     start_watch="실시간 검사 시작", watch_control="실시간 검사 일시 정지·다시 시작",
-    revoke_inference_key="생산 라인 키 회수", decisions="생산 판정 기록 조회",
+    revoke_inference_key="생산 라인 키 회수", decisions="결정 기록 확인",
     operation_day="서버의 검사 날짜 확인", decision_summary="하루 판정 집계 조회",
     inspection_folders="등록 폴더 확인", inspect_uploaded="첨부 사진 검사",
     inspect_folder="등록 폴더 검사", list_inspections="검사 목록 확인",
@@ -118,9 +119,9 @@ TITLES = dict(
     server_gpus="서버 GPU 사용 상태 확인", set_gpu_settings="학습 GPU와 동시 실행 수 설정",
     review_region="검사 영역 판정",
     inspection_results="사진별 검사 결과 확인", inspection_image="검사 사진 확인",
-    review_inspection="재검 사진 판정 확정", inspection_csv="검사표 내려받기",
+    review_inspection="재검 사진 판정 확정", inspection_csv="검사 결과 파일 내려받기",
     copy_inspection="판정별 폴더에 사진 복사", download_model_package="모델 패키지 내려받기",
-    model_results="검사 결과 확인",
+    model_results="모델 평가 결과 확인",
     evaluation_charts="점수 분포와 판정 기준 미리 보기",
     routing_forecast="사람이 확인할 양",
     calibration_preview="첫날 기준 맞춤 확인",
@@ -134,16 +135,16 @@ TITLES = dict(
     report_status="보고서 생성 상태 확인",
     download_report="보고서 파일 내려받기",
     predict="새 사진 판정",
-    get_mask="결함 마스크 조회",
+    get_mask="불량 마스크 조회",
     mask_overlay="분할 결과 이미지 조회",
-    put_annotation="검토 결과 저장",
+    put_annotation="사진의 박스 저장",
     detection_original="원본 확인",
-    get_prelabel_calibration="사전 박스 예산 확인",
+    get_prelabel_calibration="사전 박스 제안 수 확인",
     start_prelabel="사전 박스 보정 또는 생성",
     get_prelabel_photo="사진별 사전 박스와 검수 이력 조회",
     review_prelabel="사전 박스 검수 기록",
     anomaly_heatmap="이상 영역 확인",
-    anomaly_auto_ok="자동 양품 통과 예외 변경",
+    anomaly_auto_ok="자동 합격 허용 변경",
     enhancement_catalogue="화질 개선 방법과 설치 상태 확인",
     get_recipe="프로젝트 화질 개선 설정 확인",
     set_recipe="다음 학습의 화질 개선 전처리 설정",
@@ -172,8 +173,8 @@ TITLES = dict(
     delete_region_draft="문자 영역 초안 삭제",
     crop="부품 축 정렬 사진 생성",
     converted_labels="회전 박스 미리보기",
-    generate_synthetic_preview="인공 결함 미리보기 생성",
-    synthetic_asset="인공 결함 미리보기 조회",
+    generate_synthetic_preview="합성 불량 미리보기 만들기",
+    synthetic_asset="합성 불량 미리보기 조회",
     import_staged_labels="미리 본 이름표 적용",
     create_smart_proposal="스마트 마스크 초안 생성",
     get_smart_proposal="스마트 마스크 초안 조회",
@@ -195,28 +196,28 @@ TITLES = dict(
     field_summary="현장 학습 후보 요약",
     freeze_holdout="현장 검증 사진 고정",
     compare_field="고정 현장 사진에서 모델 비교",
-    review_queue="내 검토 대기열 확인",
+    review_queue="확인할 일 목록 확인",
     get_field_settings="표본 확인과 양품만으로 학습한 모델의 시작 설정 보기",
     field_settings="표본 확인과 양품만으로 학습한 모델의 시작 설정 변경",
-    confirm_line="라인 검사 판정 확정 또는 되돌림",
-    get_review_settings="두 사람 확인 비율 보기",
-    review_settings="두 사람 확인 비율 변경",
-    flag_expert="전문가 검토 요청",
-    disagreements="교차 검토 불일치 조회",
-    review_action="검토 대기열 항목 처리",
+    confirm_line="라인 검사 판정 확정 또는 되돌리기",
+    get_review_settings="두 사람 확인 설정 보기",
+    review_settings="두 사람 확인 설정 변경",
+    flag_expert="전문가 확인 요청",
+    disagreements="두 사람의 의견이 다른 사진 조회",
+    review_action="확인할 일의 항목 처리",
     ask_label_confirmation="이름표 확인 요청",
     list_label_requests="이름표 확인 요청 목록",
     result_heatmap="모델 판정 근거 이미지 확인",
-    label_queue="라벨링 우선순위 조회",
+    label_queue="먼저 이름표를 붙일 사진 조회",
     photo_search="조건으로 사진 찾기",
     photo_facets="태그·촬영 정보별 사진 수",
     photo_selection_summary="고른 사진의 태그와 촬영 정보 확인",
     apply_photo_info="사진 태그·촬영 정보 지정",
-    list_snapshots="스냅샷 목록",
-    create_snapshot="스냅샷 만들기",
-    snapshot_detail="스냅샷과 지금 비교",
-    delete_snapshot="스냅샷 지우기",
-    export_snapshot="스냅샷 사진 목록 내려받기",
+    list_snapshots="저장한 시점 목록",
+    create_snapshot="자료 시점 저장",
+    snapshot_detail="저장한 시점과 지금 비교",
+    delete_snapshot="저장한 시점 지우기",
+    export_snapshot="저장한 시점 사진 목록 내려받기",
     assignable_people="사진을 맡을 수 있는 사람 조회",
     assign_photos="사진 맡기기",
     exclude_photos="사진 제외",
@@ -224,9 +225,11 @@ TITLES = dict(
     excluded_photos="제외한 사진 목록",
     excluded_thumbnail="제외한 사진 미리보기",
     purge_excluded="제외한 사진 영구 삭제",
-    label_quality="라벨 일치 점수와 라벨러별 작업량 조회",
+    label_quality="이름표 일치 점수와 사람별 작업량 조회",
     defect_book="불량 정의서 조회",
 )
+NAMED = {"compare_models", "inspection_status", "watch_control", "cancel_inspection", "copy_inspection", "inspection_csv",
+         "download_model_package", "mask_labelme", "export_snapshot"}
 DOWNLOADS = {"download_model_package", "inspection_csv", "mask_labelme", "export_labels", "download_report",
              "export_snapshot"}
 
@@ -304,14 +307,14 @@ def card_changes(before, after):
 INSPECTION_FILES_GONE = "검사할 사진을 다시 확인할 수 없습니다. 사진을 다시 첨부하십시오."
 INSPECTION_MODEL_GONE = "이 프로젝트에 검사할 모델이 없습니다. 운영에서 사용할 모델을 확인하십시오."
 KEY_CHANGED = "프로젝트나 라인 키의 설정 또는 회수 상태가 바뀌어 회수하지 않았습니다. 발급한 키를 다시 확인하십시오."
-KEY_UNAVAILABLE = "이 프로젝트에서 회수할 수 있는 키를 찾지 못했습니다. 발급한 키에서 전체 키 번호와 회수 상태를 확인하십시오."
+KEY_UNAVAILABLE = "이 프로젝트에서 회수할 수 있는 키를 찾지 못했습니다. 발급한 키에서 키의 이름과 회수 상태를 확인하십시오."
 KEY_UNKNOWN = "회수 결과를 확인하지 못했습니다. 다시 요청하기 전에 발급한 키에서 회수 상태를 확인하십시오."
 PROJECT_UNCONFIRMED = "승인한 프로젝트의 상태와 이름을 확인하지 못해 변경하지 않았습니다. 프로젝트를 다시 확인한 뒤 요청하십시오."
 WEBHOOK_CHANGED = "통보 설정이나 전송 대기 내역이 바뀌었습니다. 수신 주소와 대기 건수를 확인한 뒤 다시 요청하십시오."
 WEBHOOK_DISABLED = "이 프로젝트의 통보(웹훅)는 이미 꺼져 있습니다. 설정을 변경하지 않았습니다."
-DECISION_UNREAD = "어느 판정을 사용할지 확인할 수 없습니다. 판정 기록을 다시 조회한 뒤 요청하십시오."
+DECISION_UNREAD = "어느 판정을 사용할지 확인할 수 없습니다. 결정 기록을 다시 조회한 뒤 요청하십시오."
 WEBHOOK_INVALID = "통보 주소를 저장하지 않았습니다. 인증 정보가 없는 HTTPS 수신 주소와 허용 목록을 확인하십시오."
-WEBHOOK_MISSING = "먼저 라인 연동에서 통보 주소와 서명 암호를 설정하십시오."
+WEBHOOK_MISSING = "먼저 프로젝트 설정에서 통보 주소와 서명 암호를 설정하십시오."
 GPU_CHANGED = "학습 GPU 설정이 바뀌어 저장하지 않았습니다. 관리 → GPU에서 현재 설정을 확인하십시오."
 GPU_CPU_ONLY = "이 서버는 CPU로 학습하므로 GPU 설정을 변경하지 않았습니다."
 GPU_UNAVAILABLE = "학습에 사용할 GPU를 확인할 수 없어 설정을 변경하지 않았습니다. 관리 → GPU에서 장치 상태와 번호를 확인하십시오."
@@ -496,16 +499,19 @@ def resolve_aliases(r, value):
 
 
 def _model_names(value, found=None, depth=0):
-    """Model ids in a tool result mapped to the shared display name the server already gave next to them."""
+    """Ids of models, runs and snapshots in a tool result mapped to the name the server already gave next to them."""
     found = {} if found is None else found
     if depth > 4 or len(found) >= 100:
         return found
     if isinstance(value, dict):
-        for id_key, name_key in (("id", "displayName"), ("modelId", "modelDisplayName"),
+        for id_key, name_key in (("id", "displayName"), ("id", "name"), ("modelId", "modelDisplayName"),
                                  ("previousModelId", "previousModelDisplayName"),
                                  ("currentModelId", "currentModelDisplayName")):
             model, name = value.get(id_key), value.get(name_key)
-            if isinstance(model, str) and model.startswith("job_") and isinstance(name, str) and name:
+            # A plain ``name`` belongs to a snapshot here. Photos are named by the caller, keys and people never.
+            wanted = ("s_",) if name_key == "name" else ("job_",) if id_key != "id" else ("job_", "s_")
+            run = (id_key, name_key) == ("id", "displayName") and isinstance(model, str) and re.fullmatch(r"[0-9a-f]{32}", model)
+            if isinstance(model, str) and (run or model.startswith(wanted)) and isinstance(name, str) and name:
                 found[model] = name
         for item in value.values():
             _model_names(item, found, depth + 1)
@@ -714,6 +720,7 @@ class Runtime:
                 "detector",
                 "recognizer",
                 "recordedVerdict",
+                "notShown",
             ):
                 if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", v):
                     out[k] = v
@@ -1012,6 +1019,7 @@ class Runtime:
             if (not approved_job or args.get("project_id") != r["project"]
                     or args.get("job_id") != approved_job["id"]):
                 reject(412, job_preview.CHANGED)
+        asked = {**args} if name in NAMED else None
         path_args = {}
         for key in re.findall(r"\{(\w+)\}", path):
             value = args.pop(key)
@@ -1088,6 +1096,9 @@ class Runtime:
                 with approval_revision.scope("overview", {}, preview=True):
                     async with r["client"].stream(op["method"], path, params=args, **kw) as response:
                         if not response.is_success:
+                            await response.aread()
+                            if response.status_code == 403:   # why, as the page and every other call here says it
+                                reject(403, server_message(response) or self.permission_detail(r, name))
                             reject(response.status_code)
                         if response.status_code != 202:
                             break
@@ -1095,7 +1106,7 @@ class Runtime:
             query = urlencode(args)
             self.event(r, "result", op["title"],
                        result={"downloadUrl": path + ("?" + query if query else "")},
-                       **summary)
+                       displayNames=await self.names_of(r, name, asked), **summary)
             return {"downloadReady": True}
         collection_pages.bound(name, args, op["schema"], r.get("project"))
         from backend.member_allowances import staged_replay
@@ -1239,6 +1250,10 @@ class Runtime:
                 if code == "photo_changed":
                     reject(422, decision_preview.IMAGE)
                 reject(412, decision_preview.CHANGED)
+            if name == "review_action" and response.status_code in (404, 409, 412):
+                # Somebody else was faster than the approved call. Nothing was stored.
+                reject(412, review_preview.HOLDER_CHANGED if response.json().get("code") in ("claimed", "review_claim_changed")
+                       else review_preview.CHANGED)
             if response.status_code == 409:
                 code = response.json().get("code")
                 if name == "drift_thresholds" and code in {"revision_required", "revision_conflict"}:
@@ -1316,6 +1331,7 @@ class Runtime:
                 raw = {} if response.status_code == 204 else response.json()
             if name == "get_project":
                 r["project_name"] = raw.get("name")
+                r["project_created"] = raw.get("createdAt")
                 r["access"] = raw["access"]
                 # Human-only preview. Keep labels and free text out of provider context.
                 r["project_labels"] = raw.get("labels", [])
@@ -1472,6 +1488,7 @@ class Runtime:
                     if isinstance(pid,str) and pid.startswith("p_"):
                         display[pid] = photo["name"]
             display.update(_model_names(raw))
+        display.update(await self.names_of(r, name, asked))
         # Keep the server's zone name and pending file count out of provider history.
         shown = result
         if name in {"operation_trends", "operation_day", "drift_report"}:
@@ -1498,6 +1515,16 @@ class Runtime:
                 message = operation_preview.INCOMPLETE
             self.event(r, "result", message, result=shown, displayNames=display, **summary)
         return result
+
+    async def names_of(self, r, name, args):
+        """What the pages call the file, run or models of this call. For the person's screen, never for the provider."""
+        if args is None or not r.get("card_names"):
+            return {}
+        try:
+            names = await asyncio.to_thread(r["card_names"], name, args, {})
+        except (HTTPException, ApiV2Error, OSError):
+            return {}   # the result itself stands; the screen says that the name is not known
+        return {ident: text for (_, ident), text in names.items()}
 
     def tools(self, r, *, staged=False):
         area = r.get("tool_area", "projects")
@@ -1649,6 +1676,7 @@ class Runtime:
             if photo_edits.decides_label_request(args.get("body")):
                 reject(403, photo_edits.LABEL_REQUEST_DECISION)
             decision_preview.require_own_screen(name, args)
+            return await asyncio.to_thread(r["check_review_item"], r["project"], args["body"])
         if name == "flag_expert":
             asked = args["body"]
             raise own_page.expert_request(asked.get("photoId") if isinstance(asked, dict) else None)
@@ -1673,7 +1701,7 @@ class Runtime:
         if name in task_preview.DRAFT_WRITES:
             return await task_preview.draft_change(r, base, name, args)
         if name == "create_reader":
-            return task_preview.reader_change(r, project, args["body"], await asyncio.to_thread(r["model_ids"], r["project"]))
+            return task_preview.reader_change(r, project, args["body"])
         if name == "start_prelabel":
             return await self.prelabel_target(r, args["body"])
         if name in write_preview.WRITES or name in {"send_candidate", "freeze_holdout"}:
@@ -1709,7 +1737,8 @@ class Runtime:
             if (r.setdefault("reviewed_removal", review) != review or review.name != target.get("projectName")
                     or review.project_id != r["project"]):
                 reject(412, project_removal.CHANGED)
-            return {"removal": review.counts()}
+            # Two projects may have the same name: when it was made tells them apart, as on the pages.
+            return {"removal": review.counts(), "projectCreatedAt": r.get("project_created")}
         if name in {"delete_photo", "delete_photos"}:
             return await asyncio.to_thread(r["check_deletion"], name, target)
         if name == "patch_project":
@@ -1982,8 +2011,9 @@ class Runtime:
             if name == "delete_inspection" and resolved.get("cleanupOf") is None:
                 resolved = dict(resolved, expectedReviewCount=target["inspection"]["reviewCount"])
             args = resolved
+            names = await asyncio.to_thread(r["card_names"], name, resolved, target)
             reviewed = approval_values.ReviewedWrite.prepare(name, op["schema"], resolved, target, preview.get("task"),
-                                                             r.get("known_defaults"))
+                                                             r.get("known_defaults"), names)
             digest = hashlib.sha256(
                 json.dumps([r["id"], name, args, revision, target, reviewed.fields], sort_keys=True).encode()
             ).hexdigest()
@@ -2028,7 +2058,7 @@ class Runtime:
                 # preview would replace that revision with a fresh, unapproved one.
                 # A changed archive revision can itself mean deletion. Only its receipt proves it.
                 check_deleted = (name in operation_preview.RUNS or (name in decision_preview.DECISIONS and "jid" in target)
-                                 or name in {"send_candidate", "freeze_holdout", "create_inspection_report"})
+                                 or name in {"send_candidate", "freeze_holdout", "create_inspection_report", "review_action"})
                 if (not changed or check_deleted) and name != "reindex_photos":
                     try:
                         with approval_revision.scope(name, resolved, preview=True):
@@ -2037,8 +2067,12 @@ class Runtime:
                     except HTTPException as exc:
                         if name in operation_preview.OPERATIONS and exc.detail == operation_preview.UNAVAILABLE:
                             reject(412, operation_preview.CHANGED)
+                        if name == "review_action" and exc.detail in review_preview.REASONS:
+                            reject(412, review_preview.late(exc.detail))   # answered, withdrawn or taken since the card
                         if not changed or exc.detail == operation_preview.DELETED:
                             raise
+                if name == "review_action" and (reason := review_preview.why(sensitive, now)):
+                    reject(412, reason)
                 if changed:
                     # Keep each tool's recovery code, but tell the reviewer exactly which
                     # dependencies moved even when the tool has a generic conflict notice.
@@ -2178,7 +2212,7 @@ class Runtime:
                         self.finish_removal(r)
                         return
                 r["state"] = "budget"
-                self.event(r, "final", "관리자가 설정한 실행 한도에 도달했습니다.")
+                self.event(r, "final", "관리자가 정한 실행 한도에 도달해 멈췄습니다. 요청을 나누어 다시 보내십시오.")
         except asyncio.CancelledError:
             r["state"] = "cancelled"
             self.event(
@@ -2188,7 +2222,7 @@ class Runtime:
             )
         except (TimeoutError, BudgetExceeded):
             r["state"] = "budget"
-            self.event(r, "final", "관리자가 설정한 실행 한도에 도달했습니다.")
+            self.event(r, "final", "관리자가 정한 실행 한도에 도달해 멈췄습니다. 요청을 나누어 다시 보내십시오.")
         except UnconfirmedAction:
             r["state"] = "failed"
             self.event(r, "error", UNCONFIRMED, status=None, reason="assistant_unconfirmed_action")
@@ -2251,10 +2285,14 @@ class Runtime:
                 extra.update(reason="assistant_same_settings", tool=r.get("active_tool"))
             elif status == 422 and detail == SETTING_UNAVAILABLE:
                 extra["reason"] = "assistant_setting_unavailable"
+            elif isinstance(detail, str) and detail in review_preview.REASONS:
+                extra.update(reason="assistant_review_item", tool="review_action")
             elif isinstance(detail, str) and detail in comparison_preview.ERRORS:
                 extra.update(reason=comparison_preview.ERRORS[detail], tool=r.get("active_tool"))
             elif isinstance(detail, str) and detail in task_preview.ERRORS:
                 extra.update(reason=task_preview.ERRORS[detail], tool=r.get("active_tool"))
+            elif status == 403 and detail == release_gate.LINE_MESSAGE:
+                extra.update(reason=release_gate.LINE_CODE, tool=r.get("active_tool"))
             elif status == 403 and detail == CREATE_DENIAL:
                 extra["reason"] = "project_creation_not_allowed"
             elif (status == 403 and not r.get("admin")
@@ -2320,8 +2358,8 @@ class Runtime:
                 STORAGE_WARNING if status == 507
                 else approval_revision.message(r["changed_items"]) if status == 412 and r.get("changed_items")
                 else exc.detail if isinstance(exc, HTTPException) and exc.detail != "현재 요청을 수행할 수 없습니다."
-                else "이 작업에 필요한 권한이 없거나 승인이 거부되었습니다." if status == 403
-                else "요청을 수행할 수 없어 중단했습니다.",
+                else "권한이 없거나 승인하지 않아 실행하지 않았습니다. 필요한 권한은 프로젝트 담당자에게 요청하십시오." if status == 403
+                else "요청을 처리하지 못해 멈췄습니다. 작업 기록을 확인한 뒤 다시 요청하십시오.",
                 status=status,
                 **extra,
             )

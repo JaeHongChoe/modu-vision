@@ -156,6 +156,7 @@ def test_the_same_where_a_second_opinion_is_still_asked_for_behind_such_an_entry
     assert shown["secondOpinionBasis"] == "hidden"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_entry_nobody_can_read_waits_for_a_manager_also_before_an_earlier_undo(agreed):
     assert behind_an_earlier_undo(agreed, True)[1]["verdict"] == "재검"
 

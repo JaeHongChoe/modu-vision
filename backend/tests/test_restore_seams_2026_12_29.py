@@ -105,6 +105,7 @@ def test_a_second_restore_of_one_backup_repeats_nothing_also_when_its_numbers_li
     assert of_the_backup["revision"] < first["revision"] < second["revision"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_skipped_photo_after_the_restore_gets_a_number_the_original_server_never_used(sorting):  # noqa: F811
     live = sorting
     live.arrives("first.png", 1, 1)
@@ -169,6 +170,7 @@ def decided(live, name, word):
                  visibleMs=700).raise_for_status()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_photo_that_lay_in_the_folder_is_copied_as_a_re_check_until_a_person_passes_it(sorting):  # noqa: F811
     live = sorting
     live.arrives("first.png", 1, 1)
@@ -187,6 +189,7 @@ def test_a_photo_that_lay_in_the_folder_is_copied_as_a_re_check_until_a_person_p
     assert held(live) is None and places(live, "first.png") == [PASS]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("known", ("by the list", "by the receipt of an earlier version"))
 def test_what_lay_in_the_pass_folder_stays_and_a_copy_asked_for_now_is_a_re_check(sorting, known):  # noqa: F811
     live = sorting
@@ -216,6 +219,7 @@ def test_what_lay_in_the_pass_folder_stays_and_a_copy_asked_for_now_is_a_re_chec
     until(lambda: places(live, "first.png") == [PASS] * 3)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_pass_that_waited_for_its_second_person_stays_out_when_the_setting_goes(sorting):  # noqa: F811
     live = sorting
     live.arrives("first.png", 1, 1)
@@ -235,6 +239,7 @@ def test_a_pass_that_waited_for_its_second_person_stays_out_when_the_setting_goe
     assert copied(live)["restoredHeld"] == 1 and places(live, "first.png") == [REVIEW] * 2
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_class_of_a_restored_sorting_inspection_is_copied_after_a_person_named_it(sorting):  # noqa: F811
     live = sorting
     live.ends()
@@ -266,7 +271,7 @@ def test_a_project_without_an_address_names_the_passes_that_wait(case):  # noqa:
     percent(case.api, case.base, 0)
     drain(case)
     assert held(case) == dict(count=1, reason=restored_passes.HELD, message=restored_passes.WITHOUT_ADDRESS.format(1),
-                              items=[dict(decisionId=case.id, name="part.png", line=False)])
+                              items=[dict(decisionId=case.id, name="part.png", line=False, run=run_id(case.run), photoId=1)])
     assert len(case.receiver.sent) == sent
     said_by_a_person(case, PASS)
     drain(case)

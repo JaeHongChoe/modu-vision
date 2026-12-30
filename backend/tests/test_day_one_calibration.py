@@ -260,6 +260,7 @@ def _rollback(shown, reason):
     return dict(reason=reason, expectedApplyId=shown["rollbackTargetId"])
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_apply_and_roll_back_a_calibration_through_the_api(server, monkeypatch, tmp_path):  # noqa: F811
     from backend.api.v2 import inspection, store
     app, api, pid, project = _classifier_project(server, monkeypatch, tmp_path)
@@ -313,6 +314,7 @@ def test_apply_and_roll_back_a_calibration_through_the_api(server, monkeypatch, 
     assert api.post(base + "/rollback", json=dict(reason="두 번")).status_code == 409
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_calibration_uses_only_confirmations_for_this_region_and_refuses_a_stale_screen(
         server, monkeypatch, tmp_path):  # noqa: F811
     from backend.api.v2 import inspection_region, routing_forecast, store
@@ -392,6 +394,7 @@ def _pause_rejects(project):
 
 
 @pytest.mark.parametrize("flagged", [0, 9, 10])
+@pytest.mark.usefixtures("opened_release")
 def test_calibration_cannot_convert_a_safety_stop_to_a_reversible_hold(
         server, monkeypatch, tmp_path, flagged):  # noqa: F811
     _, api, pid, project = _classifier_project(server, monkeypatch, tmp_path)
@@ -588,6 +591,7 @@ def test_rollback_restores_each_setting_once_and_keeps_a_safety_stop(server, mon
     assert api.post(base + "/rollback", json=dict(reason="끝")).status_code == 409
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_suspended_model_sends_rejects_to_review_in_inspection(server, monkeypatch, tmp_path):  # noqa: F811
     from backend.api.v2 import store
     app, api, pid, project = _classifier_project(server, monkeypatch, tmp_path)
@@ -629,6 +633,7 @@ def test_a_suspended_model_sends_rejects_to_review_in_inspection(server, monkeyp
     assert historical["policy"]["automaticRejectHeld"] and historical["heldRejectReviewCount"] == 2
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_sampling_alone_is_not_a_reason_to_retrain(server, monkeypatch, tmp_path):  # noqa: F811
     from backend.api.v2 import store
     _, api, pid, project = _classifier_project(server, monkeypatch, tmp_path)

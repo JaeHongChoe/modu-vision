@@ -92,7 +92,8 @@ def test_j5_a_second_good_after_the_settlement_makes_it_a_pass(reviewers):  # no
     run, summary = disputed(api, other, base)
     settle(api, run, summary, "OK", 2).raise_for_status()
     assert verdict(api, base, run) == "재검"
-    decide(other, run, summary, 1, "OK", 3, visibleMs=700).raise_for_status()   # what the review screen sends
+    # What the review screen sends: the number of this person's own row.
+    decide(other, run, summary, 1, "OK", photo(other, run)["decisionRevision"], visibleMs=700).raise_for_status()
     assert verdict(api, base, run) == "합격"
     assert photo(api, run)["decision"] == "OK" and api.get(run).json()["counts"].get("OK", 0) == 1
     assert today(api, base)["passed"] == 1 and not queued_for(other, base, run)
@@ -122,7 +123,8 @@ def test_a_settled_pass_is_answered_from_the_review_screen(reviewers, team, who,
         for word in ("OK", "NG"):
             refused = decide(api, run, summary, 1, word, 3, visibleMs=700)
             assert (refused.status_code, refused.json()["code"]) == (409, "already_decided"), refused.text
-        stored = decide(person, run, summary, 1, answer, 3, visibleMs=700).raise_for_status().json()
+        assert shown["decisionRevision"] == (2 if who == "hidden" else 3), shown   # hidden: as before the settlement
+        stored = decide(person, run, summary, 1, answer, shown["decisionRevision"], visibleMs=700).raise_for_status().json()
         assert stored["decision"] == answer and "settledPassAsks" not in stored, stored
         assert verdict(api, base, run) == ("합격" if answer == "OK" else "불합격")
         assert api.get(run).json()["counts"].get("OK", 0) == today(api, base)["passed"] == (1 if answer == "OK" else 0)
@@ -132,7 +134,8 @@ def test_a_settled_pass_is_answered_from_the_review_screen(reviewers, team, who,
         assert [(e["event"], e["decision"]) for e in history][2:] == [("settlement", "OK"), ("decision", answer)], history
         # Answered: nobody is asked for this pass any more. A new reject is a confirmation of its own, which a second
         # person may look at: their other word is a difference of opinion and never a pass.
-        again = decide(third if person is other else other, run, summary, 1, "OK", 4, visibleMs=700)
+        another = third if person is other else other
+        again = decide(another, run, summary, 1, "OK", photo(another, run)["decisionRevision"], visibleMs=700)
         if answer == "OK":
             assert (again.status_code, again.json()["code"]) == (409, "already_decided"), again.text
         else:

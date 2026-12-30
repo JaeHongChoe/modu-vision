@@ -50,7 +50,10 @@ def schema(db):
     db.execute("create index if not exists mes.trend_facts_at on trend_facts(at, id)")
     db.execute("create index if not exists mes.trend_facts_part on trend_facts(part, at) where part is not null")
     db.execute("create index if not exists mes.trend_facts_name on trend_facts(name, at)")
+    # Under its own name: the one dropped here is of an earlier version. Making it again under that name would write to
+    # the ledger at every start.
     db.execute("drop index if exists mes.trend_facts_miss")
+    db.execute("create index if not exists mes.trend_facts_model_miss on trend_facts(model) where miss=1")
     db.execute("create index if not exists mes.trend_facts_held_miss on trend_facts(model, at) where held=1 and miss=1")
     db.execute(f"""create table if not exists mes.trend_totals(q text not null, model text not null,
         {", ".join(f"{column} integer not null default 0" for column in TOTALS)},
@@ -69,8 +72,10 @@ def schema(db):
         last integer not null default 0, done integer not null default 0)""")
 
     # Independent of trend_ready. An upgrade can serve the existing figures during this fill.
+    from . import drift_days
     db.execute("savepoint lookup_schema")
     try:
+        drift_days.schema(db)
         db.execute("create table if not exists mes.trend_lookup_fill(id integer primary key, last integer, done integer)")
         if db.execute("""select count(*) from mes.sqlite_master
                          where name in ('trend_lookup','sheet_choices','trend_waiting')""").fetchone()[0] != 3:
@@ -189,6 +194,9 @@ def _fill_lookup(db):
         for identifier, body, trial, final, human, q, *_ in rows:
             item, facts = decision_records.record_recovery.readable(body), dict(trial=trial, final=final, human=human, q=q)
             check = _lookup(db, identifier, item, facts, mark=not chunk)
+            if not chunk:
+                from . import drift_days
+                drift_days.record(db, identifier)
             # Of the passes only those that count as none (``check``) can wait, and no earlier version had a row for a pass:
             # the filling leaves the many others alone.
             if (trial is not None and isinstance(item, dict) and item.get("source") == "api"
@@ -465,6 +473,8 @@ def record(db, item):
     if identifier is not None:
         ready = db.execute("select done from mes.trend_ready where id=?", (FILL_REVISION,)).fetchone()
         _reconcile(db, identifier, item, keep_first=bool(ready and ready[0]))
+        from . import drift_days
+        drift_days.record(db, identifier)
 
 
 # Reconcile the older indexes. Revision 5 truncated long labels, revision 6 did not distinguish historical sorting runs
@@ -503,7 +513,7 @@ BUSY = "busy"   # a request has the project. A line sends one a second, so the n
 
 def _fill_step(folder, stop, finished):
     """One turn. Hold the deletion lock only for this step, never for the pause or another project."""
-    from . import carried, pass_stops, unstarted
+    from . import carried, drift_days, pass_stops, unstarted
 
     directory = folder / "v2"
     file = directory / decision_records.FILE
@@ -531,12 +541,12 @@ def _fill_step(folder, stop, finished):
         if pass_stops.starting(project) or carried.checking(project) is not None:
             return
         # Even attaching the ledger can wait for a lock. Yield to the next project promptly.
-        with closing(sqlite3.connect(":memory:", timeout=.2)) as db:
+        with closing(sqlite3.connect(":memory:", timeout=.2, factory=record_wait.Ledger)) as db:
             decision_records.attach(db, directory)
             if stop.is_set():
                 return
             changes = db.total_changes
-            if prepare(db, budget=0, directory=directory) is None and _fill_lookup(db):
+            if prepare(db, budget=0, directory=directory) is None and _fill_lookup(db) and drift_days.fill(db):
                 finished[folder] = identity
                 # An index already complete at startup took no write lock and needs no pause.
                 return True if db.total_changes != changes else None
@@ -640,7 +650,10 @@ def prepare(db, budget=None, *, directory=None):
                 except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
                     item = None
                 _reconcile(db, identifier, item)
-            last = rows[-1][0] if rows else last
+            if rows:
+                from . import drift_days
+                drift_days.during_trend_fill(db, last, rows[-1][0])
+                last = rows[-1][0]
             finished = len(rows) < size
             if finished:
                 break
@@ -688,7 +701,11 @@ class TrendCounts(BaseModel):
     failed: int
     pending: int
     routed: int
+    # The part of ``pending`` that the model or a first person saw as good. While some wait the yield is the range from
+    # ``yieldRate`` to ``yieldHigh``; both are None when it says too little (``review_counts.rates``).
+    candidates: int = 0
     yieldRate: float | None
+    yieldHigh: float | None = None
     reviewRate: float | None
 
 
@@ -754,8 +771,9 @@ class OperationTrends(BaseModel):
 
 def counts(values):
     total, passed, failed, pending, routed = (values.get(k, 0) for k in ("total", "pass", "fail", "pending", "routed"))
-    return dict(total=total, passed=passed, failed=failed, pending=pending, routed=routed,
-                **review_counts.rates(total, passed, failed, pending, routed))
+    candidates = min(pending, values.get("held_open", 0) + values.get("passes_waiting", 0))
+    return dict(total=total, passed=passed, failed=failed, pending=pending, routed=routed, candidates=candidates,
+                **review_counts.rates(total, passed, failed, pending, routed, candidates))
 
 
 def local_day(key, zone, cache):
@@ -785,12 +803,18 @@ SAMPLE_HELD = f"""(json_extract(body,'$.source')='api' and json_extract(body,'$.
     and {field_evidence.ODD_ASSIGNMENT})"""
 
 
+# A fact of a line record: the one of an inspected photo is "<inspection>-<number>".
+LINE_FACT = "(length(f.id)<34 or substr(f.id,33,1)<>'-')"
+
+
 def _waiting_passes(db, checks, where, args, runs=""):
     """The people's passes that are none now (``decision_records.PASS_CONDITIONS``: a second person is missing, the photo
-    is not proven to show the part), as facts. They wait, like the photos nobody decided. With the lookup also every line pass
-    whose sample assignment says nothing; while that is being made the few automatic ones among them are left out."""
+    is not proven to show the part), as facts. They wait, like the photos nobody decided. So does every line pass whose sample
+    assignment says nothing: the lookup names the few automatic ones, and until it is made each line pass is asked."""
     human = "f.human='OK'"
-    if not runs and where == "f.q>=? and f.q<?" and lookup_ready(db):
+    if not runs and not lookup_ready(db):
+        human = f"(f.human='OK' or f.human is null and {LINE_FACT} and {SAMPLE_HELD.replace('body', 'd.body')})"
+    elif not runs and where == "f.q>=? and f.q<?" and lookup_ready(db):
         # Start at the quarter index, not at every fact in the selected period.
         runs = """(select id from mes.trend_lookup where check_q>=? and check_q<?
                    union all select id from mes.trend_lookup where dirty=1) c cross join"""
@@ -932,11 +956,13 @@ def operation_trends(project_id: str, request: Request,
             for values in (bucket, totals) if bucket is not None else ():
                 values["pass"] -= 1
                 values["pending"] += 1
+                values["passes_waiting"] = values.get("passes_waiting", 0) + 1
         for quarter_of, number in _held_models(db, holds, "f.q>=? and f.q<?", (lower, upper)):
             bucket = buckets.get(local_day(quarter_of, zone, cache))
             for values in (bucket, totals) if bucket is not None else ():
                 values["pass"] -= number
                 values["pending"] += number
+                values["passes_waiting"] = values.get("passes_waiting", 0) + number
         for name, count in db.execute(
                 "select type, sum(n) from mes.trend_types where q>=? and q<? group by type", (lower, upper)):
             if count > 0:
@@ -968,6 +994,22 @@ def _prefix_range(text):
 # verdict can open the decision body, so use a shorter walk for those searches.
 PART_WINDOW = 2048
 HELD_WINDOW = 512
+
+
+SOME = 5_000
+
+
+def _few_that_wait(db):
+    """For a search of the re-checks where few records can be one: ``temp.can_wait`` names them, instead of looking for them
+    among all the others from the newest back. Where there are many a page is full after a few steps that way: False.
+    ``temp.held_models`` has the passes of the model that are held now (``held_now``)."""
+    db.execute("drop table if exists temp.can_wait")
+    db.execute("create temp table can_wait(id text primary key) without rowid")
+    db.execute("""insert or ignore into temp.can_wait select id from (
+        select id from mes.trend_facts where final in ('R','Q','H','S') or human='OK'
+        union select id from mes.trend_lookup where check_q is not null union select id from mes.trend_lookup where dirty=1
+        union select id from temp.held_models) limit ?""", (SOME + 1,))   # each once: a list that was cut is longer than SOME
+    return db.execute("select count(*) from temp.can_wait").fetchone()[0] <= SOME
 
 
 def _part_page(db, filters, args, bounds, times, size, window):
@@ -1037,9 +1079,11 @@ def search_decisions(project_id: str, request: Request,
     # The verdict searched for is the one the page shows to every reader (``decision_records.show_verdict``): a pass
     # that waits for its second person is found under 재검, never under 합격, and a reject under 불합격 at once.
     waiting = ("((f.final='P' and f.human='OK' or f.final='S' and json_extract(d.body,'$.humanVerdict')='OK'"
-               # Found by the lookup: nobody reads the record of every automatic pass for a search.
-               " or f.final='P' and f.human is null and exists(select 1 from mes.trend_lookup l where l.id=f.id"
-               " and (l.check_q is not null or l.dirty=1)))"
+               # Found by the lookup: nobody reads the record of every automatic pass for a search. Until it is made, every
+               # one of a line is asked.
+               " or f.final='P' and f.human is null and (exists(select 1 from mes.trend_lookup l where l.id=f.id"
+               " and (l.check_q is not null or l.dirty=1))"
+               f" or {LINE_FACT} and not exists(select 1 from mes.trend_lookup_fill where id={LOOKUP_REVISION} and done=1)))"
                " and pass_held(cast(d.body as blob)))")
     # So is a pass the model gave that something outside its inspection holds now (``held_now``).
     models = "(f.final='P' and f.human is null and exists(select 1 from temp.held_models h where h.id=f.id))"
@@ -1083,12 +1127,14 @@ def search_decisions(project_id: str, request: Request,
             with read_form.unsealed(db):   # an empty ledger of a project without one
                 ready(prepare(db, directory=store.v2_dir(project)))
         db.execute("begin")
-        state = None
+        state, records = None, "mes.trend_facts f"
         if verdict or defectType is not None:
             state = store.metadata(project)[0]
             holds = held_now.read(project, state, ledger=db)
             state = holds.settings(state)
             holds.table(db)
+            if verdict == "재검" and not text and lookup_ready(db) and _few_that_wait(db):   # until then nobody can name them
+                records = "temp.can_wait c cross join mes.trend_facts f on f.id=c.id"
         readable = decision_records.record_recovery.readable   # what is no record is no pass, and is on no page
         db.create_function("pass_held", 1, lambda body: int(
             (item := readable(body)) is None or decision_records.counts_no_pass(item, state)))
@@ -1110,7 +1156,7 @@ def search_decisions(project_id: str, request: Request,
                               HELD_WINDOW if verdict in ("재검", "합격") else PART_WINDOW)
         if rows is None:
             rows = db.execute(
-                "select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id where "
+                f"select d.body from {records} join mes.decisions d on d.id=f.id where "
                 + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1))
         return [(item, body) for (body,) in rows if (item := readable(body))]
 

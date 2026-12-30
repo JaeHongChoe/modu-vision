@@ -1,7 +1,8 @@
 import { record } from '../messages.record';
 import { useRemovalSummary } from '../api/lifecycleHooks';
+import { useRelease } from '../api/release';
 import { FEW_PHOTOS } from '../domain/resultOutcome';
-import { readingHolds, removalWarning } from '../messages.lifecycle';
+import { projectRemovalWork, readingHolds, removalWarning } from '../messages.lifecycle';
 import { InspectionHistoryWarning } from './inspection/InspectionHistoryWarning';
 import { calibration } from '../messages.calibration';
 import { operatePath } from './operation/paths';
@@ -67,7 +68,7 @@ import { onePress, common, inspection, start as M } from '../messages';
 import { operation as O, overview } from '../messages.operation';
 import { home as H } from '../messages.home';
 import { TASKS, defaultProjectName } from '../domain/tasks';
-import { matchingProjects, operatingFirst, resumeRows } from '../domain/resumeRows';
+import { matchingProjects, operatingFirst, resumeRows, shownAbove } from '../domain/resumeRows';
 import { formatDateTime, formatShortId } from '../domain/format';
 import { trainingState as TS } from '../messages.trainingState';
 import { synthetic as SY } from '../messages.synthetic';
@@ -97,6 +98,7 @@ function focusCreateHeading(heading: HTMLElement | null) {
 /** 첫 화면(오늘): 남은 재검 → 이어하기 → 새 검사 */
 export function StartScreen() {
   usePageTitle(H.title);
+  const { line } = useRelease();
   const preview = useFirstProjects();
   const projects = useProjects();
   useGoneKeeps(projects.data);
@@ -127,7 +129,7 @@ export function StartScreen() {
   if (createAt === null && projects.isSuccess && (!hasProjects || !pending)) {
     setCreateAt('end');
   }
-  // 위 확인 목록에 이미 나온 프로젝트는 이어하기에서 접어 둔다 (모두 보기를 누르면 보인다).
+  // 재검이 남은 프로젝트: 이어하기의 다음 할 일에서 그 재검을 되풀이해 권하지 않는다.
   const listed = new Set([
     ...reviewQueue.rows.map((r) => r.project.id),
     ...queue.entries.map((e) => e.project.id),
@@ -209,7 +211,7 @@ export function StartScreen() {
         <p className="held-note" key={projectId} role="status">
           <Pill tone="warn">{overview.ledgerLoss.tag}</Pill>
           <strong className="note-line">{name}</strong>
-          {overview.ledgerLoss.home(!!ledgerLoss?.hadAddress)}
+          {overview.ledgerLoss.home(!!ledgerLoss?.hadAddress, line)}
           <Link to={`${operatePath(projectId)}#op-notices`}>{copyHold.openStatus}</Link>
         </p>
       ))}
@@ -275,6 +277,7 @@ export function StartScreen() {
           passReasons={queue.passReasons}
           waiting={queue.waiting}
           listed={listed}
+          above={shownAbove(!!access, reviewQueue.rows, queue.entries)}
           passShown={new Set([...named, ...passRows.map((p) => p.id)])}
         />
       )}
@@ -348,22 +351,16 @@ function TrainingAlerts({
   const alerts = projects.filter((p) => unfinished(p.lastTraining));
   const { fresh, old } = splitByAge(alerts.filter(canTrain), now);
   if (!past) return <TrainingList rows={fresh} />;
-  return (
-    <>
-      <TrainingList rows={old} folded />
-      <TrainingList rows={alerts.filter((p) => !canTrain(p))} folded readOnly />
-    </>
-  );
+  // 학습할 수 없는 프로젝트의 기록은 새것도 접어 둔다. 접기는 어느 역할에나 하나이고 이름도 같다.
+  return <TrainingList rows={[...old, ...alerts.filter((p) => !canTrain(p))]} folded />;
 }
 
 function TrainingList({
   rows: found,
   folded = false,
-  readOnly = false,
 }: {
   rows: ProjectSummary[];
   folded?: boolean;
-  readOnly?: boolean;
 }) {
   const navigate = useNavigate();
   const { ordered, rest, failed: otherFailures, stopped } = orderTrainingAlerts(found);
@@ -374,6 +371,7 @@ function TrainingList({
         const run = p.lastTraining as NonNullable<ProjectSummary['lastTraining']>;
         const at = runTime(run) ?? '';
         const failed = run.state === 'failed';
+        const readOnly = !canTrain(p);
         return (
           <li key={p.id} className={failed ? 'warn training-note' : 'warn info training-note'}>
             <b>
@@ -410,12 +408,7 @@ function TrainingList({
       })}
     </ul>
   );
-  if (folded)
-    return (
-      <Fold summary={(readOnly ? TS.home.readOnly : TS.home.past)(ordered.length)}>
-        {list(ordered)}
-      </Fold>
-    );
+  if (folded) return <Fold summary={TS.home.past(ordered.length)}>{list(ordered)}</Fold>;
   return (
     <section className="home-block" aria-labelledby="home-training">
       <div className="home-head">
@@ -450,6 +443,7 @@ function FieldNoticeLine({
   notices: HomeState['notices'];
   projects: ProjectSummary[];
 }) {
+  const { automaticPass } = useRelease();
   const [dismissed, setDismissed] = useState(readDismissed);
   const names = new Map(projects.map((p) => [p.id, p.name]));
   const shown = notices
@@ -480,7 +474,7 @@ function FieldNoticeLine({
       role="status"
     >
       <p>
-        {E.notice[n.kind](name, n.missSource)}
+        {E.notice[n.kind](name, n.missSource, automaticPass)}
         {n.basis && E.notice.openedBasis(n.basis.defects, n.basis.misses)}
         {when && <span className="muted">{E.notice.at(when)}</span>}{' '}
         <Link className="link" to={evidencePath(shown.projectId)}>
@@ -658,6 +652,7 @@ function ResumeBlock({
   passReasons,
   waiting,
   listed,
+  above,
   passShown,
 }: {
   projects: ProjectSummary[];
@@ -671,8 +666,10 @@ function ResumeBlock({
   passAuthority: HomeState['passAuthority'];
   passReasons: HomeState['passReasons'];
   waiting: HomeState['waiting'];
-  /** 위 확인 목록에 이미 나온 프로젝트 (모두 보기 전에는 빼 둔다) */
+  /** 재검이 남은 프로젝트 */
   listed: ReadonlySet<string>;
+  /** 위 확인 목록에 이름이 나온 프로젝트 (모두 보기 전에는 빼 둔다) */
+  above: ReadonlySet<string>;
   /** 자동 합격 줄에 이미 나온 프로젝트: 이어하기 줄에서 자동 합격 상태를 되풀이하지 않는다 */
   passShown: ReadonlySet<string>;
 }) {
@@ -783,7 +780,7 @@ function ResumeBlock({
   const sorted = [...everything].sort((a, b) => (place.get(a.id) ?? 0) - (place.get(b.id) ?? 0));
   const shown = searching
     ? matchingProjects(sorted, query)
-    : resumeRows(sorted, listed, all, RECENT_SHOWN);
+    : resumeRows(sorted, above, all, RECENT_SHOWN);
 
   return (
     <section className="home-block" aria-labelledby="home-resume" aria-busy={pending}>
@@ -1030,6 +1027,7 @@ function ResumeBlock({
         body={
           `사진 ${preview.data?.photos}장과 학습 모델 ${preview.data?.models}개가 있습니다. ` +
           (preview.data?.excluded ? `제외한 사진 ${preview.data.excluded}장도 삭제됩니다. ` : '') +
+          projectRemovalWork(preview.data) +
           M.deleteBody +
           removalWarning(preview.data?.holds)
         }

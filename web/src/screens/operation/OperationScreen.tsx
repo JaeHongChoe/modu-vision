@@ -36,6 +36,7 @@ import { evaluation as E } from '../../messages.evaluation';
 import { acceleration as X } from '../../messages.acceleration';
 import { ModelsPanel } from '../train/ModelsPanel';
 import { FilesChangedNotice } from './FilesChangedNotice';
+import { Fold } from '../../components/Fold';
 import { DesignationHistory } from './DesignationHistory';
 import { OperationOverview } from './OperationOverview';
 import { TrendsScreen } from './TrendsScreen';
@@ -159,6 +160,12 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
       {E.open}
     </Link>
   );
+  const canExport = !project.access || project.access.actions.includes('export');
+  const toPackage = (
+    <Link className="btn" to={operatePath(project.id, 'model/package')}>
+      {OM.package}
+    </Link>
+  );
   const inList = models.data?.items.some((item) => item.id === models.data?.activeModelId);
   const held = modelInputBlocked(project);
   const hasModel = hasTrainedModel(project) || !!models.data?.items.length;
@@ -189,16 +196,26 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
                   {OM.field}
                 </Link>
               )}
-              <Link className="btn" to={operatePath(project.id, 'model/acceleration')}>
-                {X.open}
-              </Link>
-              {supportsCalibration(project) && (
-                <Link className="btn" to={operatePath(project.id, 'model/calibration')}>
-                  {C.open}
-                </Link>
-              )}
               {!inList && sheet}
             </div>
+            <Fold summary={OM.advanced}>
+              <ul className="stack-sm small">
+                <li>
+                  <Link className="link" to={operatePath(project.id, 'model/acceleration')}>
+                    {X.open}
+                  </Link>{' '}
+                  · {OM.accelerationLine}
+                </li>
+                {supportsCalibration(project) && (
+                  <li>
+                    <Link className="link" to={operatePath(project.id, 'model/calibration')}>
+                      {C.open}
+                    </Link>{' '}
+                    · {OM.calibrationLine}
+                  </li>
+                )}
+              </ul>
+            </Fold>
           </section>
         </>
       ) : (
@@ -206,26 +223,26 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
           {held && <ModelInputHold project={project} list={false} />}
           {!held && !hasModel && <NoInspectionModel project={project} />}
           <DesignationHistory projectId={project.id} canDesignate={false} />
-          {supportsCalibration(project) && (
-            <p>
-              <Link to={operatePath(project.id, 'model/calibration')}>{C.open}</Link>
-            </p>
-          )}
-          {sheets && (
-            <p>
-              <Link to={operatePath(project.id, 'model/evaluation')}>{E.open}</Link>
-            </p>
+          {(supportsCalibration(project) || sheets || canExport) && (
+            <section className="stack" aria-labelledby="op-model-others">
+              <h2 id="op-model-others">{OM.others}</h2>
+              <div className="row">
+                {supportsCalibration(project) && (
+                  <Link className="btn" to={operatePath(project.id, 'model/calibration')}>
+                    {C.open}
+                  </Link>
+                )}
+                {sheet}
+                {canExport && toPackage}
+              </div>
+            </section>
           )}
         </>
       )}
-      {!project.access || project.access.actions.includes('export') ? (
-        <div className="row">
-          <Link className="btn" to={operatePath(project.id, 'model/package')}>
-            {OM.package}
-          </Link>
-        </div>
-      ) : (
+      {!canExport ? (
         <p className="small muted">{permission.export}</p>
+      ) : (
+        operate && <div className="row">{toPackage}</div>
       )}
     </section>
   );
@@ -237,9 +254,7 @@ function RecordsView({ project }: { project: Project }) {
   const site = useApi().site;
   return (
     <section className="screen">
-      <PageHead above={A.eyebrow(project.name)} title={R.title} lead={R.lead}>
-        {project.access?.role === 'admin' && <p className="small muted">{R.adminNote}</p>}
-      </PageHead>
+      <PageHead above={A.eyebrow(project.name)} title={R.title} />
       {site ? (
         <div className="stack">
           <DecisionRecords projectId={project.id} />

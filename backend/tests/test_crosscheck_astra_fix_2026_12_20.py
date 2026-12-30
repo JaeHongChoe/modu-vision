@@ -207,7 +207,7 @@ def test_refusal_names_the_changed_setting(session):
     error = finish(client, rid, card)["events"][-1]
     assert error["status"] == 412
     assert client.get(base).json()["secondCheckPercent"] == 100
-    check("두 사람 확인 비율" in error["text"], error["text"])
+    check("두 사람 확인" in error["text"], error["text"])
 
 
 def test_refused_removal_does_not_install_a_counter(session):
@@ -331,7 +331,8 @@ def test_assignment_undo_names_the_restored_assignee_and_photo(session, two_phot
     saved = client.post(base + "/assign", json=dict(selection=selection, person=None)).json()
     assert saved["previous"] == [dict(person=person, ids=ids[:1])]
     displayed = [*values(card).values(), *card["target"]["writeChange"]["lines"]]
-    check(any(person in row for row in displayed) and any(ids[0] in row for row in displayed), displayed)
+    # The card names the photo as a person knows it; its number stands in the part for administrators.
+    check(any(person in row for row in displayed) and any("first.png" in row for row in displayed), displayed)
 
 
 def test_normalized_tag_list_matches_storage(session, two_photos):  # noqa: F811

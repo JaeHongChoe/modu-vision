@@ -9,7 +9,7 @@ import { rateText } from '../access/criteriaDraft';
 import { overview as M } from '../../messages.operation';
 
 /**
- * 업데이트가 끈 자동 합격 설정, 되돌린 목표 미검률, 올린 최소 불량 장수의 알림과, 내용이 손상되어 보내지 못한 통보.
+ * 업데이트가 끈 자동 합격 설정, 되돌린 놓친 불량 비율 목표, 올린 최소 불량 장수의 알림과, 내용이 손상되어 보내지 못한 통보.
  * 담당자나 관리자가 읽었다고 기록할 때까지 운영 모델이 바뀌어도 남는다.
  */
 export function UpgradeAcknowledgement({

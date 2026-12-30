@@ -305,6 +305,51 @@ def started(project):
         logging.getLogger(__name__).warning("The project %s (%s) is started now", _name(project), project["id"])
 
 
+# Only recurring work with a matching success signal belongs here. Log labels can contain
+# file names and identifiers. Never return them, or the text of the exception, to the page.
+_STEPS = {
+    "Alert mail ledger unavailable": "메일 통보 기록",
+    "Drift watch unavailable": "운영 변화 감지",
+    "Drift evidence unavailable": "운영 변화 집계",
+    "Decision delivery ledger unavailable": "판정 통보 기록",
+    "Inspection input status unavailable": "검사 입력 확인",
+    "Decision follow-up failed": "판정 후속 처리",
+    "What the receiver holds could not be compared with the records": "통보한 판정 대조",
+    "The files of ended passes could not leave the pass folder first": "합격 사본 이동",
+    "The inspections of the project cannot be resumed yet": "검사 재개",
+}
+
+
+class BackgroundFailure(BaseModel):
+    step: str
+    since: str
+    cause: str
+
+
+def _cause(exc):
+    if record_wait.busy(exc):
+        return "다른 작업이 기록 파일을 사용하고 있습니다."
+    if getattr(exc, "errno", None) == errno.ENOSPC or passing(exc):
+        return "서버의 저장 공간이 부족합니다."
+    if (isinstance(exc, PermissionError) or getattr(exc, "errno", None) == errno.EROFS
+            or isinstance(exc, sqlite3.Error) and any(word in str(exc).lower() for word in ("readonly", "read-only"))):
+        return "기록 파일에 쓸 수 없습니다. 파일 권한을 확인하십시오."
+    if isinstance(exc, (OSError, sqlite3.Error)):
+        return "기록 파일을 읽거나 저장할 수 없습니다."
+    if isinstance(exc, (ValueError, TypeError, KeyError)):
+        return "저장된 기록을 해석할 수 없습니다."
+    return "작업을 마치지 못했습니다. 관리자가 서버 로그를 확인해야 합니다."
+
+
+def background_failures(project):
+    """The mail ledger itself may be unwritable. Read the running server's log state directly."""
+    directory = _key(project)
+    with _guard:
+        return sorted((BackgroundFailure(step=_STEPS[what], since=since, cause=cause)
+                       for (folder, what), (_, since, _, cause) in _failing.items()
+                       if folder == directory and what in _STEPS), key=lambda item: (item.since, item.step))
+
+
 @contextmanager
 def logged(directory, what):
     """One step of a loop that comes back every few moments, for one project (``directory``: its store). What it raises
@@ -327,12 +372,11 @@ def say(directory, what, exc):
     key, said = (str(directory), what), f"{type(exc).__name__}: {exc}"
     with _guard:
         now = time.monotonic()
-        before, since, next_log = _failing.get(key, (None, None, 0))
+        before, since, next_log, _ = _failing.get(key, (None, None, 0, None))
         tell = before != said or now >= next_log
         if tell:
-            if before != said:
-                since = _now()
-            _failing[key] = said, since, now + 86400
+            since = since or _now()
+            _failing[key] = said, since, now + 86400, _cause(exc)
     record_wait.remember(directory, exc)
     suspect(key[0], exc)
     if tell:

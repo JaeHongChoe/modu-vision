@@ -94,7 +94,7 @@ test('다른 프로젝트에서 잰 처리 시간, 앞선 학습의 수, 확인 
     )
     .toBe(true);
   await page.goto(`/p/${first}/operate/model`);
-  await page.getByRole('button', { name: '기록된 설정 보기' }).first().click();
+  await page.getByRole('button', { name: '평가·설정 보기' }).first().click();
   const median = main.getByTestId('model-timing').locator('dd').first();
   await expect(median).toContainText('실제 검사에서는 이보다 오래 걸립니다.');
   await median.scrollIntoViewIfNeeded();

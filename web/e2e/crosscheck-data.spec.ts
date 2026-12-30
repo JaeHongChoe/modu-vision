@@ -203,9 +203,8 @@ test('D1 내보내기 창에서 A를 눌러도 사전 박스는 채택되지 않
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 30_000 });
   await page.getByRole('button', { name: /사진과 이름표/ }).click();
-  await page
-    .getByRole('button', { name: '검증 사진으로 사전 박스 기준 계산', exact: true })
-    .click();
+  await page.locator('.prelabel-panel > summary').click();
+  await page.getByRole('button', { name: '초안 정확도 맞추기', exact: true }).click();
   await page
     .getByRole('button', { name: /^사전 박스 만들기 \(잘못된 박스 사진당 평균 3개 이하/ })
     .click();
@@ -228,6 +227,24 @@ test('D1 내보내기 창에서 A를 눌러도 사전 박스는 채택되지 않
   expect(after).toEqual([2, count]);
 });
 
+/** 이 브라우저에 남은 복구본의 획 수를 모두 더한 값 */
+const recordedStrokes = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const open = indexedDB.open('mv-mask-recovery');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const all = open.result.transaction('strokes').objectStore('strokes').getAll();
+          all.onerror = () => reject(all.error);
+          all.onsuccess = () => {
+            open.result.close();
+            resolve(all.result.reduce((n: number, copy) => n + copy.strokes.length, 0));
+          };
+        };
+      }),
+  );
+
 test('A4 두 탭의 복구본을 최신순으로 제안하고 옛 형식도 읽는다', async ({ page, context }) => {
   const other = await context.newPage();
   const a = await segmentation(page);
@@ -241,7 +258,8 @@ test('A4 두 탭의 복구본을 최신순으로 제안하고 옛 형식도 읽�
     await tab.keyboard.press('b');
     await stage.click();
     if (tab === other) await stage.click({ position: { x: 120, y: 120 } });
-    await tab.waitForTimeout(500);
+    // 복구본은 잠시 뒤에 기록된다. 정해진 시간이 아니라 기록된 획의 수를 기다린다.
+    await expect.poll(() => recordedStrokes(page)).toBe(tab === other ? 3 : 1);
   }
   await page.evaluate(async () => {
     const open = indexedDB.open('mv-mask-recovery');
@@ -249,12 +267,14 @@ test('A4 두 탭의 복구본을 최신순으로 제안하고 옛 형식도 읽�
       open.onsuccess = () => {
         const tx = open.result.transaction('strokes', 'readwrite');
         const store = tx.objectStore('strokes');
-        const keys = store.getAllKeys();
-        keys.onsuccess = () => {
-          const key = String(keys.result[0]);
-          const first = store.get(key);
-          first.onsuccess = () =>
-            store.put({ ...first.result, at: 1 }, key.split('/').slice(0, -2).join('/'));
+        // 탭의 번호는 무작위라 키의 차례는 실행마다 다르다. 첫 탭의 획 1개를 옛 형식으로 옮겨 적는다.
+        const cursor = store.openCursor();
+        cursor.onsuccess = () => {
+          const found = cursor.result;
+          if (!found) return;
+          if (found.value.strokes.length !== 1) return found.continue();
+          const old = String(found.key).split('/').slice(0, -2).join('/');
+          store.put({ ...found.value, at: 1 }, old);
         };
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error);

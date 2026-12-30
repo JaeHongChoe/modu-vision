@@ -52,7 +52,7 @@ test('프로젝트 설정: 자동 합격 기준', async ({ page }) => {
   const card = page.getByRole('region', { name: '자동 합격 기준' });
   await expect(card).toBeVisible();
   await shot(page, 'settings-pass-targets');
-  await card.getByLabel('목표 미검률 (%)').fill('2');
+  await card.getByLabel('놓친 불량 비율 목표 (%)').fill('2');
   await card.getByRole('button', { name: '저장', exact: true }).click();
   await expect(card.getByText(/저장했습니다/)).toBeVisible();
   await card.scrollIntoViewIfNeeded();

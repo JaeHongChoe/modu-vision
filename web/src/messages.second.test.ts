@@ -9,8 +9,8 @@ const off = { standing: 6, passFolder: 2, notices: 4 };
 test('두 사람 확인을 켜는 확인 창은 재검이 되는 합격과 옮기는 파일, 정정 통보의 건수를 말한다', () => {
   const text = raise(on);
   for (const said of [
-    '합격 17건이 재검이 됩니다',
-    '한 사람이 확정한 합격 12건',
+    '지금 합격인 판정 17건이 재검이 됩니다',
+    '확정한 판정 12건은 두 번째 확인을 기다립니다.',
     '모델의 합격 5건',
     '파일 3건은 재검 폴더로',
     '정정 통보 8건을 보냅니다',
@@ -18,6 +18,11 @@ test('두 사람 확인을 켜는 확인 창은 재검이 되는 합격과 옮�
   ])
     expect(text).toContain(said);
   expect(text).not.toContain('보내지 않습니다');
+  // 기다리는 판정이 모두 지금 합격이면 이미 재검인 판정이 있다고 하지 않는다.
+  expect(text).not.toContain('이미 재검인 판정');
+  expect(raise({ ...on, waiting: 13 })).toContain(
+    '13건은 두 번째 확인을 기다립니다. 이 수에는 이미 재검인 판정도 들어 있습니다.',
+  );
   // 삭제한 검사의 합격은 켠 뒤에 확인할 방법이 없으므로 켜기 전에 말한다.
   expect(text).not.toContain('삭제한 검사');
   expect(raise({ ...on, deleted: 5 })).toContain(
@@ -28,7 +33,7 @@ test('두 사람 확인을 켜는 확인 창은 재검이 되는 합격과 옮�
   const model = raise({ waiting: 0, fallen: 4, ended: 4, passFolder: 0, notices: 0 });
   expect(model).toContain('모델의 합격 4건');
   expect(model).toContain('새로 보내는 정정 통보는 없습니다');
-  expect(model).not.toContain('한 사람이 확정한');
+  expect(model).not.toContain('한 사람이');
   expect(model).not.toContain('폴더');
   expect(raise({ waiting: 0, fallen: 0, ended: 0, passFolder: 0, notices: 0 })).toContain(
     '재검이 되는 합격은 없습니다',

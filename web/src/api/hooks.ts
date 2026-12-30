@@ -9,6 +9,7 @@ import {
   replaceEqualDeep,
   skipToken,
   useInfiniteQuery,
+  useIsMutating,
   useMutation,
   useQueries,
   useQuery,
@@ -143,7 +144,7 @@ export function useAnomalyChange(projectId: string) {
   });
 }
 
-/** 담당자: 목표 미검률·확인할 양품 비율. 저장 뒤 결과(자동 합격 근거)를 다시 읽는다. */
+/** 담당자: 놓친 불량 비율 목표·확인할 양품 비율. 저장 뒤 결과(자동 합격 근거)를 다시 읽는다. */
 export function usePassTargets(projectId: string, revision: Project['policyRevision']) {
   const api = useApi();
   const qc = useQueryClient();
@@ -1770,6 +1771,23 @@ export function useReevaluations(projectId: string, modelId: string | null, enab
 }
 
 /** 현재 기준으로 다시 평가. 큰 프로젝트는 작업으로 넘어가므로 stage로 기다림·채점 중을 알린다. */
+/** 같은 모델의 다시 평가는 단추가 어디에 있든 요청 하나다: 단추가 다른 카드로 옮겨 가도 요청 번호가 이어진다. */
+const reevaluations = new WeakMap<
+  QueryClient,
+  Map<string, { current: { input: string; key: string } | null }>
+>();
+function reevaluationOf(qc: QueryClient, id: string) {
+  const all = reevaluations.get(qc) ?? new Map();
+  reevaluations.set(qc, all);
+  const one = all.get(id) ?? { current: null };
+  all.set(id, one);
+  return one as { current: { input: string; key: string } | null };
+}
+type ReevaluationState = {
+  stage: EvaluationStage | null;
+  failed?: { error: Error; at: number };
+};
+
 export function useReevaluate(
   projectId: string,
   modelId: string | null,
@@ -1777,9 +1795,23 @@ export function useReevaluate(
 ) {
   const api = useApi();
   const qc = useQueryClient();
-  const [stage, setStage] = useState<EvaluationStage | null>(null);
-  const press = useOnePress('평가가');
+  const mutationKey = ['reevaluate', projectId, modelId ?? 'none'];
+  const stateKey = ['reevaluating', projectId, modelId ?? 'none'];
+  const [opened] = useState(() => Date.now());
+  const shared = useQuery<ReevaluationState>({
+    queryKey: stateKey,
+    queryFn: () => ({ stage: null }),
+    enabled: false,
+  }).data;
+  const setShared = (state: ReevaluationState) => qc.setQueryData(stateKey, state);
+  const setStage = (stage: EvaluationStage | null) => setShared({ stage });
+  const running = useIsMutating({ mutationKey }) > 0;
+  const press = useOnePress('평가가', reevaluationOf(qc, mutationKey.join('/')));
   const mutation = useMutation({
+    mutationKey,
+    onMutate: () => {
+      setStage(null);
+    },
     mutationFn: () =>
       press.send([projectId, modelId, expectedRegionRevision], ({ key }) =>
         api.evaluations!.run(projectId, modelId as string, setStage, expectedRegionRevision, key),
@@ -1797,13 +1829,25 @@ export function useReevaluate(
       void qc.invalidateQueries({ queryKey: ['home'] });
     },
     onError: (error) => {
+      setShared({ stage: null, failed: { error, at: Date.now() } });
       if (error instanceof ApiError && error.code === 'normal_label_changed') {
         void qc.invalidateQueries({ queryKey: keys.project(projectId) });
         void qc.invalidateQueries({ queryKey: keys.results(projectId) });
         void qc.invalidateQueries({ queryKey: ['inspectionRegion', projectId] });
       }
     },
-    onSettled: () => setStage(null),
   });
-  return { ...mutation, stage, checking: press.checking };
+  const mutate: typeof mutation.mutate = (...args) => {
+    if (qc.isMutating({ mutationKey }) === 0) mutation.mutate(...args);
+  };
+  // 누른 단추가 사라진 뒤에 실패해도 그때 보이던 단추가 이유를 말한다.
+  const failed = shared?.failed && shared.failed.at >= opened ? shared.failed.error : null;
+  return {
+    ...mutation,
+    mutate,
+    isPending: running,
+    error: running ? null : (mutation.error ?? failed),
+    stage: shared?.stage ?? null,
+    checking: press.checking,
+  };
 }

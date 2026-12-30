@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { cleanHeight } from './manual-crop';
 
 /**
  * 사용 설명서 auto-pass.md의 "첫날 기준 맞춤" 그림을 가짜 어댑터의 합성 값으로 다시 찍는다. 찍을 때만 돈다:
@@ -21,10 +22,10 @@ test('첫날 기준 맞춤', async ({ page }) => {
   await page.waitForTimeout(400);
   // 머리글을 포함한 쪽 위부터: 확인한 사진 수, 기준, 같은 사진에서 바뀌는 것, 적용
   await page.evaluate(() => window.scrollTo(0, 0));
-  const height = await page.evaluate(() => document.documentElement.scrollHeight);
+  const height = await cleanHeight(page, 1300);
   await page.screenshot({
     path: join(OUT, 'calibration.png'),
     fullPage: true,
-    clip: { x: 0, y: 0, width: 1280, height: Math.min(height, 1300) },
+    clip: { x: 0, y: 0, width: 1280, height },
   });
 });

@@ -16,6 +16,7 @@ from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REVIEW
 from backend.tests.test_crosscheck_paths import shade, until
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
+from backend.tests.drift_seed import WATCH_OFF
 from backend.tests.test_older_file_loses_no_reject_2026_12_25 import (
     again, never_passes, newest_put_back, notice, said_of,
 )
@@ -157,6 +158,10 @@ NAMES_NOTHING = ("reject, back, reject", "first gone", "nothing")   # its undo i
 
 
 def at_the_start(older, index):  # noqa: F811
+    # A damaged history loses no reject: the change watch's own timing (a look that is late or meets a locked ledger holds
+    # every pass) is no part of that, so the watch only tells here.
+    with store.transaction(older.part.project) as state:
+        state.update(WATCH_OFF)
     many = Many(older, CASES)
     many.said()
 

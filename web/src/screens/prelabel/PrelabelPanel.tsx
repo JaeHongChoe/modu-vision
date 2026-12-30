@@ -150,11 +150,7 @@ export function PrelabelPanel({ project, targets }: { project: Project; targets:
         )}
         {c.status === 'not_calibrated' && (
           <div className="row">
-            <Button
-              variant="primary"
-              disabled={start.isPending}
-              onClick={() => start.mutate({ modelId })}
-            >
+            <Button disabled={start.isPending} onClick={() => start.mutate({ modelId })}>
               {start.isPending ? M.starting : M.calibrate}
             </Button>
           </div>
@@ -205,17 +201,21 @@ export function PrelabelPanel({ project, targets }: { project: Project; targets:
         <div role="alert" className="stack">
           <p>{error.message}</p>
           {calibration.isError && (
-            <Button size="sm" onClick={() => void calibration.refetch()}>
-              {M.retry}
-            </Button>
+            <div className="row">
+              <Button size="sm" onClick={() => void calibration.refetch()}>
+                {M.retry}
+              </Button>
+            </div>
           )}
         </div>
       )}
     </>
   );
 
-  // 새 제안을 만들 사진이 없어도 기준 계산과 이력은 열어 볼 수 있다.
-  if (targets === 0)
+  // 정확도를 맞추기 전에는 초안을 만들 수 없다. 사진마다 하는 일이 아니므로 접어 둔다.
+  const waiting = calibration.data?.status === 'not_calibrated';
+  // 새 제안을 만들 사진이 없어도 정확도와 이력은 열어 볼 수 있다.
+  if (targets === 0 || waiting)
     return (
       <details
         className="prelabel-panel adv"
@@ -223,7 +223,7 @@ export function PrelabelPanel({ project, targets }: { project: Project; targets:
         onToggle={(e) => setUnfold(e.currentTarget.open)}
       >
         <summary>
-          {M.title} · {P.none}
+          {M.title} · {targets === 0 ? P.none : M.calibrate}
         </summary>
         <div className="body stack">{contents}</div>
       </details>

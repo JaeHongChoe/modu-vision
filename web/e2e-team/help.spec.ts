@@ -36,7 +36,7 @@ test('처음 로그인하면 역할별 안내가 한 줄로 보이고, 닫으면
   await guide.locator('summary').click();
   await expect(guide.getByRole('listitem')).toHaveCount(3);
   await expect(guide.getByRole('listitem').nth(1)).toHaveText(
-    '관리 → 서버 폴더에서 검사할 폴더를 등록합니다. 장비가 사진을 한 장씩 보낼 때는 관리 → 라인 연동에서 라인 키를 발급합니다.',
+    '관리 → 서버 폴더에서 검사할 폴더를 등록합니다.',
   );
   await expect(guide.getByRole('link', { name: '설명서 열기' })).toHaveAttribute(
     'href',
@@ -69,7 +69,8 @@ test('팀 서버의 보안 정책 아래에서도 도움말과 설명서 그림�
   await expect(manual.getByRole('heading', { level: 1, name: '처음 10분' })).toBeVisible();
   await manual.goto('/help/reports');
   const figures = manual.locator('.help-doc img');
-  await expect(figures).toHaveCount(2);
+  // 그림 수는 설명서를 고칠 때마다 달라진다. 여기서는 있는 그림이 모두 열리는지 본다.
+  await expect(figures).not.toHaveCount(0);
   for (const img of await figures.all()) {
     await img.scrollIntoViewIfNeeded();
     await expect

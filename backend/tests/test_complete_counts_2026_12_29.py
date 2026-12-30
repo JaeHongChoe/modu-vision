@@ -243,6 +243,7 @@ def test_review_pace_reads_actions_and_direct_changes_not_empty_histories(tmp_pa
         db.rollback()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_proof_connection_yields_to_a_writer_within_one_slice(tmp_path, monkeypatch):
     from backend.tests.test_start_count_2026_12_29 import join, launch, prepare
 
@@ -261,6 +262,7 @@ def test_proof_connection_yields_to_a_writer_within_one_slice(tmp_path, monkeypa
     assert waits == [int(evidence_check.SLICE * 1000)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_delivery_loops_leave_the_opening_ledger_to_its_start(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from backend.api.v2 import alert_mail, carried, drift, line_answers, live_copies, operations_status, unstarted

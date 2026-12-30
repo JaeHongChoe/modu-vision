@@ -186,6 +186,13 @@ def whole(record):
     return history_entries.whole(record, words=not record.get("sorting")) and history_entries.last_answers(record)
 
 
+def disputed(record):
+    """Does an inspected photo wait because people disagree about it, by the history of its own record? Such a record of a
+    version before 2026-12-29 says only that the photo waits again; this version names it (``verdicts.DISPUTED``)."""
+    out = verdicts.photo({}, with_regions(_photo_events(record), _region_answers(record)), {})
+    return verdicts.waits_for(out) == verdicts.DISPUTED
+
+
 def settlement_state(said):
     """What a screen shows a manager about a disagreement (``inspection_contract.SettlementState``), or None when there
     is neither a disagreement nor a settlement."""
@@ -201,6 +208,13 @@ def goods(said):
     """The identified people whose own stated good stands on the record now, one each (a ``Reading``). A dispute, an
     undo, an agreement without a verdict of its own and an entry that names nobody or no time are no good of anybody's."""
     return {o.person for o in said.opinions if o.opinion == GOOD and o.stated and o.identified and history_entries.timed(o.at)}
+
+
+def goods_against_agreed(said):
+    """Whose good counts already toward ending the reject that a second person agreed with (``agreed_reject_counts``): only a
+    good that came after it does (``Reading.counting``). Whoever said good before it can say it again, and that one counts."""
+    held = [place for place, opinion in enumerate(said.opinions) if opinion.act == AGREE and opinion in said.counting]
+    return goods(said) & {opinion.person for opinion in said.opinions[max(held, default=-1) + 1:]}
 
 
 def settled(events):
@@ -285,7 +299,7 @@ def _events(record, state):
         events = _repeated(record.get("initialCarriedDecision") or record.get("carriedDecision")) + events
     else:
         events = with_regions(_photo_events(record), _region_answers(record))
-        events = with_agreements(events, *_photo_of(record), state, record.get("trial"))
+        events = with_agreements(events, *_photo_of(record), state, record.get("trial"), record.get("sorting"))
     return events
 
 
@@ -405,7 +419,7 @@ def _taken_back(events, run, pid, state):
                 yield index, event, check
 
 
-def _unclear(events, run, pid, state, trial):
+def _unclear(events, run, pid, state, trial, sorting=False):
     """The places of the decisions with a kept answer that says nothing here (R239): it cannot be matched with its decision,
     or it differs from it in a form that no version wrote, and the history holds no word of its author since."""
     for index, event, check, key, row in _kept(events, run, pid, state["reviewResults"]):
@@ -413,7 +427,7 @@ def _unclear(events, run, pid, state, trial):
             if not (review_claims.earlier_trial_agreement(check, trial) and review_claims.second_check_matches(
                     dict(check, verdict=check["decision"]), key, run, row)):
                 yield index
-        elif (check["action"] == "disagree" and not review_claims.earlier_difference(check, trial)
+        elif (check["action"] == "disagree" and not review_claims.earlier_difference(check, trial, sorting)
               and not _spoke_since(events, index, check["who"])):
             yield index
 
@@ -430,7 +444,8 @@ def good_since_unclear(record, state):
     if not isinstance(state.get("reviewResults"), dict):
         return None
     events, run, pid = _photo_events(record), record.get("runId"), record.get("rowId")
-    places = [events[_last_stood(events, index)]["rev"] for index in _unclear(events, run, pid, state, record.get("trial"))]
+    places = [events[_last_stood(events, index)]["rev"] for index in _unclear(events, run, pid, state, record.get("trial"),
+                                                             record.get("sorting"))]
     known = {key for *_, key, _ in _kept(events, run, pid, state["reviewResults"])}
     places += [_known_before(events, state["reviewResults"][key]) for key in review_claims.answers_about(state, run, pid)
                if key not in known]
@@ -448,18 +463,18 @@ def _known_before(events, check):
     return max((entry["rev"] for entry in events if not later(entry)), default=0)
 
 
-def different(events, run, pid, state, trial):
+def different(events, run, pid, state, trial, sorting=False):
     """R116. The different opinions of a second person that the published version (and those before 8c7e74bda, 2026-12-18)
     kept beside the inspection alone, where nothing in the photo's history says it: ``(index of the decision, the
     disagreement)``. That is an answer in the exact form of those versions (``review_claims.earlier_difference``; ``trial``:
-    is the inspection a trial one) after which the history holds no word of that person: where the version entered it, or the
-    person decided or undid something themselves, there is one, and it counts. It is a disagreement with that decision like
-    any other, and its author did not say what the part is."""
+    is the inspection a trial one; ``sorting``: does it only sort, R190) after which the history holds no word of that person:
+    where the version entered it, or the person decided or undid something themselves, there is one, and it counts. It is a
+    disagreement with that decision like any other, and its author did not say what the part is."""
     results = state.get("reviewResults")
     if not isinstance(results, dict):
         return []
     return [(index, _objection(event, check)) for index, event, check in _answers(events, run, pid, results)
-            if review_claims.earlier_difference(check, trial) and not _spoke_since(events, index, check["who"])]
+            if review_claims.earlier_difference(check, trial, sorting) and not _spoke_since(events, index, check["who"])]
 
 
 def _objection(event, check):
@@ -468,7 +483,7 @@ def _objection(event, check):
                 verdict=event["verdict"], sorting=event.get("sorting"), via="second")
 
 
-def _as_an_undo(events, run, pid, state, trial):
+def _as_an_undo(events, run, pid, state, trial, sorting=False):
     """R295. The different opinions that the first versions (until 8c7e74bda) wrote into the history themselves, as an undo
     that does not say what it is (``LEGACY``): the photo is a re-check for it, but as that version left it, and nothing names
     the decision that is disputed, which is what holds the same picture. In the form of ``different``, one for each of
@@ -479,24 +494,25 @@ def _as_an_undo(events, run, pid, state, trial):
         return []
     found = {}
     for index, event, check in _answers(events, run, pid, results):
-        if review_claims.earlier_difference(check, trial):
+        if review_claims.earlier_difference(check, trial, sorting):
             since = [later for later in events[index + 1:] if later["kind"] != REGION and _name(later.get("actor")) == _name(check["who"])]
             if len(since) == 1 and since[0]["kind"] == LEGACY and since[0].get("plain") is None:
                 found[_name(check["who"])] = index, _objection(event, check)
     if not found:
         return []
-    against = {_name(opinion.person) for opinion in read(with_agreements(events, run, pid, state, trial)).counting}
+    against = {_name(opinion.person) for opinion in read(with_agreements(events, run, pid, state, trial, sorting)).counting}
     decided = {event["rev"]: event["actor"] for event in events}
     return [(index, said) for index, said in found.values()
             if _name(said["actor"] if said["verdict"] == GOOD else decided[said["target"]]) in against]
 
 
-def to_enter(events, run, pid, state, trial, *, rejected):
+def to_enter(events, run, pid, state, trial, *, rejected, sorting=False):
     """The different opinions of a second person that a start enters into the photo's history (``carried.enter_differences``):
     those it does not hold at all, and those that it holds as an undo. Not one of these on a photo that is a reject now
     (``rejected``, R299): the undo is in its verdict already, which an entry would make a re-check. The index holds the same
     picture for it all the same (``carried.index_rows``)."""
-    return different(events, run, pid, state, trial) + ([] if rejected else _as_an_undo(events, run, pid, state, trial))
+    return different(events, run, pid, state, trial, sorting) + (
+        [] if rejected else _as_an_undo(events, run, pid, state, trial, sorting))
 
 
 def not_entered(record, state):
@@ -504,15 +520,16 @@ def not_entered(record, state):
     if record.get("source") not in ("run", "watch") or not (record.get("overrideHistory") and (state or {}).get("reviewResults")):
         return False
     return bool(to_enter(_photo_events(record), record.get("runId"), record.get("rowId"), state, record.get("trial"),
-                         rejected=record.get("verdict") in ("불합격", "NG")))
+                         rejected=record.get("verdict") in ("불합격", "NG"), sorting=record.get("sorting")))
 
 
-def with_agreements(events, run, pid, state, trial):
+def with_agreements(events, run, pid, state, trial, sorting=False):
     """The actions of an inspected photo with the second person's agreements, which the catalogue keeps, each at the
     place in the order where it was given: the catalogue says after which revision and which region answer
     (``afterRevision``, ``afterRegion``). An agreement of an earlier version says neither, and its time is no order. It
     is read against passing: an agreement with a pass came at once after that pass, one with a reject as late as it
-    can have come. So is a different opinion that a version kept there alone (``different``, which asks for ``trial``). An
+    can have come. So is a different opinion that a version kept there alone (``different``, which asks for ``trial`` and
+    ``sorting``). An
     agreement that its author took back is there with its undo right after it (``review_claims.undone_answers``): it says
     nothing any more, and neither does what they had said before it."""
     results = state.get("reviewResults")
@@ -525,7 +542,7 @@ def with_agreements(events, run, pid, state, trial):
             # (A frozen pass is none, and an agreement makes it none either. One with a frozen reject is a defect opinion.)
             found.append((index, check, dict(rev=event["rev"], kind=AGREE, actor=check["who"], at=check["at"],
                                              verdict=event["verdict"], sorting=event.get("sorting"), apart=True)))
-    apart = [(_last_stood(events, index), objection) for index, objection in different(events, run, pid, state, trial)]
+    apart = [(_last_stood(events, index), objection) for index, objection in different(events, run, pid, state, trial, sorting)]
     if not found and not apart:
         return events
     places = apart

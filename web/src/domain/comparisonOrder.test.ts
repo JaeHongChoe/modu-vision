@@ -3,7 +3,12 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { CandidateValidation, ComparedCall, ComparedPhoto } from '../api/training';
 import { rounds } from '../messages.rounds';
-import { fewestMarks, orderComparison, rejectsEveryGood } from './comparisonOrder';
+import {
+  comparisonConclusion,
+  fewestMarks,
+  orderComparison,
+  rejectsEveryGood,
+} from './comparisonOrder';
 import {
   failureReason,
   failureSentence,
@@ -70,7 +75,7 @@ describe('모델 비교표의 순서와 표시', () => {
     expect(ids(models)).toEqual(['a', 'b', 'c', 'd']);
     // 종류 분류는 오분류가 첫 기준이다
     const kinds = [m('x', null, null, 0, { wrong: 4 }), m('y', null, null, 3, { wrong: 1 })];
-    expect(ids(orderComparison(kinds, none))).toEqual(['y', 'x']);
+    expect(ids(orderComparison(kinds, none, true))).toEqual(['y', 'x']);
   });
 
   it('동률은 함께 표시하고, 다른 동률 모델보다 적은 수만 덧붙인다', () => {
@@ -97,6 +102,30 @@ describe('모델 비교표의 순서와 표시', () => {
     const only = [m('useless', 0, 9, 0)];
     expect(fewestMarks(only, every).size).toBe(0);
     expect(fewestMarks([], none).size).toBe(0);
+  });
+
+  it('첫 기준을 재지 않은 모델이 있으면 맨 뒤에 놓고 어느 모델도 낫다고 하지 않는다', () => {
+    const rows = orderComparison(
+      [m('unknown', null, 1, 0), m('a', 3, 1, 2), m('b', 1, 1, 2)],
+      none,
+    );
+    expect(ids(rows)).toEqual(['b', 'a', 'unknown']);
+    expect(fewestMarks(rows, none).size).toBe(0);
+    const said = comparisonConclusion(rows, none, (id) => id, null);
+    expect(said).toContain('판단할 수 없습니다');
+    expect(said).not.toContain('적습니다');
+    // 다른 기준의 수로 대신하지 않는다: 놓친 불량을 재지 않은 모델의 오분류는 놓친 불량이 아니다.
+    const mixed = orderComparison([m('w', null, 1, 0, { wrong: 0 }), m('a', 3, 1, 2)], none);
+    expect(ids(mixed)).toEqual(['a', 'w']);
+    expect(fewestMarks(mixed, none).size).toBe(0);
+  });
+
+  it('과검출을 일부 모델만 쟀으면 동률을 가르지 않는다', () => {
+    const rows = orderComparison([m('a', 0, null, 1), m('b', 0, 2, 5)], none);
+    expect([...fewestMarks(rows, none)]).toEqual([
+      ['b', { first: 'tied' }],
+      ['a', { first: 'tied' }],
+    ]);
   });
 
   it('확신도가 낮아 재검으로 보낸 양품도 불량 이름표로 예측했으면 센다', () => {

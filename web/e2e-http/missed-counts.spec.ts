@@ -56,8 +56,8 @@ test('놓친 불량과 위치를 찾지 못한 불량 사진: 모든 화면이 �
     await expect(advice).toContainText(
       '서버 실행 설정에서 사전 학습을 켠 뒤 승인된 파일로 다시 학습하십시오.',
     );
-    await expect(page.getByTestId('decision-strip').locator('[data-verdict="improve"]')).toHaveText(
-      /^(이 모델로 검사하지 마십시오|비운영 검사만 가능합니다)$/,
+    await expect(page.getByTestId('decision-strip')).toContainText(
+      /이 모델로 검사하지 마십시오\.|비운영 검사만 가능합니다\./,
     );
   }
   const retrain =
@@ -97,25 +97,29 @@ test('놓친 불량과 위치를 찾지 못한 불량 사진: 모든 화면이 �
 
   // 결과 화면: 첫 수는 놓친 불량, 둘째 수는 다른 이름
   await page.goto(`/p/${id}/result`);
-  const bar = page.locator('.usebar');
-  await expect(bar).toContainText(`놓친 불량 ${facts.missed}장`, { timeout: 60_000 });
-  await expect(bar.getByTestId('missed-locations')).toHaveText(
-    `위치를 찾지 못한 불량 사진 ${facts.missedLocations}장`,
-  );
-  // 맨 위 판단 요약도 같은 두 수다: 큰 숫자는 놓친 불량(장), 위치 수는 제 이름으로 한 줄 따로
-  const figure = page.getByTestId('decision-strip').locator('[data-figure="miss"]');
-  await expect(figure.locator('.decision-num')).toHaveText(`${facts.missed} / ${facts.defects}장`);
-  await expect(figure.locator('[data-figure="locations"]')).toHaveText(
-    `위치를 찾지 못한 불량 사진 ${facts.missedLocations}장`,
-  );
-  if (facts.missed === 0) await expect(figure).toContainText('평가에서 놓친 불량 없음');
+  const strip = page.getByTestId('decision-strip');
+  if (facts.missed)
+    await expect(strip.locator('[data-figure="miss"]')).toHaveText(
+      `불량 ${facts.defects}장 중 ${facts.missed}장을 놓쳤습니다.`,
+      { timeout: 60_000 },
+    );
+  if (facts.missedLocations)
+    await expect(strip.locator('[data-figure="locations"]')).toHaveText(
+      `위치를 찾지 못한 불량 사진 ${facts.missedLocations}장`,
+      { timeout: 60_000 },
+    );
 
-  // 모델 목록: 미검 칸과 위치 칸이 따로
+  // 모델 목록: 놓친 불량은 그 이름의 열에, 위치를 못 찾은 사진은 같은 칸에 제 이름과 함께 있다
   await page.goto(`/p/${id}/operate/model`);
   const row = await modelRow(page, latest);
-  await expect(row).toContainText(`놓친 불량 ${facts.missed}장`);
+  await expect(row).toBeVisible();
+  const heads = await page.locator('table.model-table thead th').allInnerTexts();
+  const missedColumn = heads.indexOf('놓친 불량');
+  expect(missedColumn, heads.join(' | ')).toBeGreaterThan(0);
+  const missedCell = row.locator('th, td').nth(missedColumn);
+  await expect(missedCell).toHaveText(new RegExp(`^${facts.missed}( / \\d+)?장`));
   if (facts.missedLocations)
-    await expect(row).toContainText(`위치 못 찾음 ${facts.missedLocations}장`);
+    await expect(missedCell).toContainText(`위치 못 찾음 ${facts.missedLocations}장`);
 
   // 지정 창: 놓친 불량 줄과 위치 줄이 따로, 위치만 놓쳐도 사유를 적어야 한다
   if (disabledOnServer) expect(preview.pretrainedRequired).toBe(true);

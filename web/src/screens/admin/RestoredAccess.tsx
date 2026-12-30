@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { useRelease } from '../../api/release';
 import type { BackupOverview } from '../../api/setup';
 import { formatEventTime } from '../../domain/format';
 import { roles, type RoleKey } from '../../messages.access';
@@ -31,17 +32,18 @@ function Listed({
 
 /** 복원하면 백업 뒤에 회수한 라인 키, 중지한 계정, 이전 비밀번호와 역할이 다시 통한다. 읽지 못한 목록을 없음으로 보이지 않는다. */
 export function RestoredAccess({ access }: { access: Access }) {
+  const { line } = useRelease();
   return (
     <div role="status" className="prelabel-note warn stack-sm">
       <strong>{M.accessTitle}</strong>
       <p className="small">
-        {M.accessLead(access?.backedUpAt ? formatEventTime(access.backedUpAt) : null)}
+        {M.accessLead(access?.backedUpAt ? formatEventTime(access.backedUpAt) : null, line)}
       </p>
       {access ? (
         <>
           <p className="small">{M.accessScope}</p>
           <Listed
-            title={M.accessKeys(access.lineKeysCount)}
+            title={M.accessKeys(access.lineKeysCount, line)}
             count={access.lineKeysCount}
             listed={access.listed}
           >
@@ -83,7 +85,7 @@ export function RestoredAccess({ access }: { access: Access }) {
           </Listed>
         </>
       ) : (
-        <p className="small">{M.accessMissing}</p>
+        <p className="small">{M.accessMissing(line)}</p>
       )}
       <p className="small">
         <Link to="/admin/line-keys" className="link">

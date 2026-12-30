@@ -152,6 +152,7 @@ def test_pace_excludes_the_whole_ineligible_part(tmp_path):
     assert rate == gate["caught"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_write_between_forecast_and_progress(one, monkeypatch):
     _, _, project, _, _, _ = one
     state = store.read_state(project)
@@ -391,6 +392,7 @@ def test_replaced_photo_does_not_reuse_the_pass(one):
     assert trends(api, base)["passed"] == trends(api, base)["pending"] == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_no_stored_evidence_is_not_zero(one, monkeypatch):
     _, _, project, _, _, _ = one
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {})

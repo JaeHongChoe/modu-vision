@@ -39,7 +39,7 @@ it('프로젝트 설정 승인 전후의 이름, 초기화와 0을 구분한다'
   expect(lines.slice(0, 7)).toEqual([
     '프로젝트 이름 · ‘검사 준비’ → ‘부품 검사’',
     '양품 이름표 · ‘양품’ → 지정 해제',
-    '목표 미검률 · 2.5% → 기본값(5%)',
+    '놓친 불량 비율 목표 · 2.5% → 기본값(5%)',
     '확인으로 보낼 양품 비율 · 12% → 0%',
     '방향 표시 · 사용 → 사용 안 함',
     '재검 기준값 · 기본값 → 0.83275',
@@ -64,7 +64,7 @@ it('바뀌지 않는 값은 현재 설정과 같다고만 말한다', () => {
   for (const missRateTarget of [0.05, null])
     expect(
       projectChanges({ ...scope, missRateTarget, previousProject: { missRateTarget: 0.05 } }),
-    ).toEqual(['목표 미검률 · 5% · ' + same]);
+    ).toEqual(['놓친 불량 비율 목표 · 5% · ' + same]);
   expect(
     projectChanges({
       ...scope,
@@ -144,5 +144,5 @@ it('이전 버전이 저장한 느슨한 목표는 저장된 값에서 바뀐다
       missRateTarget: 0.05,
       previousProject: { missRateTarget: 0.2 },
     })![0],
-  ).toBe('목표 미검률 · 20% → 5%');
+  ).toBe('놓친 불량 비율 목표 · 20% → 5%');
 });

@@ -1,9 +1,12 @@
+import { PassNote } from '../../components/ReleaseNote';
+import { release } from '../../messages.release';
+import { unknownScaleMeaning } from '../../messages.seen';
 import { OperationalNotices } from './OperationalNotices';
 import { OperatingPill } from './FilesChangedNotice';
 import { NoInspectionModel } from './BeforeDesignation';
 import { lastDeletedModel } from '../result/DeletedModel';
 import { trainingInProgress } from '../../domain/tasks';
-import { NormalLabelLink, PassSettings } from './PassSettings';
+import { forLater, NormalLabelLink, PassSettings } from './PassSettings';
 import {
   pretrainingBlocks,
   recordedPretraining,
@@ -16,6 +19,8 @@ import { FormError } from '../../components/FormError';
 import { useModelGate } from '../inspection/ModelGateNote';
 import { useLineQueue } from '../inspection/useLineQueue';
 import { useSecondQueue } from '../inspection/useSecondQueue';
+import { useReception } from '../inspection/useReception';
+import { receptionFailed } from '../../messages.inputState';
 import { recordsQuery } from '../../domain/trends';
 import { SharedReadCode } from '../sharedReadCode';
 import { Fragment, useCallback, useContext, useId, useRef, useSyncExternalStore } from 'react';
@@ -53,12 +58,14 @@ import {
   useDesignations,
   useInspections,
   useModels,
+  useRelease,
   useTrainingCatalogue,
   type InspectionRun,
   type Project,
 } from '../../api';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
+import { Fold } from '../../components/Fold';
 import { operationStamp } from '../../domain/operationTime';
 import { PageHead } from '../../components/PageHeading';
 import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
@@ -271,7 +278,7 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
             {daily}
           </p>
         ) : (
-          <p className="lead">{project.task === 'enhancement' ? M.restoration.lead : M.lead}</p>
+          project.task === 'enhancement' && <p className="lead">{M.restoration.lead}</p>
         )}
       </PageHead>
       {outage}
@@ -411,6 +418,7 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
         evidenceError={updates.error}
         checkCriterion={conflict ? checkCriterion : undefined}
         refreshEvidence={updates.isError ? () => void updates.refetch() : undefined}
+        noted={!!criterion && !forLater(project)}
       />
       {criterion}
       {activeId && (
@@ -799,7 +807,8 @@ function Todo({
   const report = trends.isSuccess && !trends.data.preparing ? trends.data : null;
   const deleted = report?.openDeletedReviews ?? 0;
   const lineCount = report?.openLineReviews;
-  const lineClear = lineCount === 0;
+  const offered = useRelease();
+  const lineClear = !offered.line || lineCount === 0;
   const records = operatePath(project.id, 'records');
   const reviewRecords = canSearch ? records + '?verdict=' + encodeURIComponent('재검') : records;
   const navigate = useNavigate();
@@ -829,7 +838,7 @@ function Todo({
     line.total === 0 &&
     !secondPending &&
     !secondError &&
-    second.total === 0 &&
+    second.lists.length === 0 &&
     !otherChecks &&
     !field?.deletedReview;
   const pending = field?.auditPendingKnown === false ? null : field?.auditPending;
@@ -990,26 +999,36 @@ function Todo({
             </Button>
           )}
         </div>
-      ) : second.first ? (
-        <div className="op-todo-row">
-          <div>
-            <p className="op-big">{M.todo.second(second.total)}</p>
-            <p className="small muted">
-              {M.todo.secondScope}
-              {total > 0 && <> {M.todo.secondIncluded}</>}
-            </p>
-            {second.trialCount > 0 && <Pill tone="warn">{O.trial.count(second.trialCount)}</Pill>}
+      ) : second.lists.length ? (
+        second.lists.map((list, index) => (
+          <div className="op-todo-row" key={String(list.rejects)}>
+            <div>
+              <p className="op-big">
+                {(list.rejects ? M.todo.rejects : M.todo.second)(list.total)}
+              </p>
+              <p className="small muted">
+                {M.todo.secondScope}
+                {list.rejects ? (
+                  <> {M.todo.rejectsApart}</>
+                ) : (
+                  total > 0 && <> {M.todo.secondIncluded}</>
+                )}
+              </p>
+              {list.trialCount > 0 && <Pill tone="warn">{O.trial.count(list.trialCount)}</Pill>}
+            </div>
+            <Button
+              variant={total > waiting || line.total || index > 0 ? 'default' : 'primary'}
+              size="big"
+              aria-label={(list.rejects ? M.todo.rejectsStartAria : M.todo.secondStartAria)(
+                list.total,
+              )}
+              disabled={second.open.isPending}
+              onClick={() => second.open.mutate(list.first)}
+            >
+              {M.todo.secondStart}
+            </Button>
           </div>
-          <Button
-            variant={total > waiting || line.total ? 'default' : 'primary'}
-            size="big"
-            aria-label={M.todo.secondStartAria(second.total)}
-            disabled={second.open.isPending}
-            onClick={() => second.first && second.open.mutate(second.first)}
-          >
-            {M.todo.secondStart}
-          </Button>
-        </div>
+        ))
       ) : (
         !secondPending &&
         !field?.deletedReview &&
@@ -1145,7 +1164,10 @@ function Status({
   checkCriterion,
   evidenceError,
   refreshEvidence,
+  noted,
 }: {
+  /** 바로 아래 자동 합격 기준 카드가 잠금 문장을 말한다 */
+  noted: boolean;
   project: Project;
   clock?: InputClock;
   activeId: string | null;
@@ -1172,17 +1194,23 @@ function Status({
       : recordedModelName(saved?.modelDisplayName, id);
     return title === number ? title : `${title} (${number})`;
   };
+  const { automaticPass } = useRelease();
   const fallback = useFieldLimit(project, activeId);
-  const limit =
+  // 다시 학습해야 풀리는 보류. 조건을 채워 풀리는 보류와 달리 지금 할 일이 있으므로 한 문장으로 남긴다.
+  const retrain =
     (inputs.isSuccess &&
       inputs.data.activeModelId === activeId &&
-      fieldLimit(inputs.data.trainingHold)) ||
-    fallback;
+      fieldLimit(inputs.data.trainingHold, automaticPass)) ||
+    null;
+  const limit = retrain ?? fallback;
   const e = project.passEvidence;
+  // 아래 자동 합격 기준 카드와 같은 규칙이다. 이미 있는 근거와 놓친 불량은 숨기지 않는다.
+  const sorts = project.classificationMode === 'sorting' || (!e && forLater(project));
   const own = e && (e.modelId === null || e.modelId === activeId);
   const areaHold = inputs.isSuccess ? inputs.data.passCriterion?.regionHold : null;
   const reentry = own && e.reason === 'redesignation_confirmation_required';
-  const state = reentry ? 'held' : own ? evidenceState(e) : null;
+  const state = reentry ? 'held' : own ? (automaticPass ? evidenceState(e) : 'held') : null;
+  const summary = own && !automaticPass && !reentry ? evidenceSummary(e, person) : null;
   // 저장 평가의 사진 수와 분리한다. 재지정 보류 중에는 재지정 이후의 확인 수만 먼저 보인다.
   const field = !reentry && activeId && e?.modelId === activeId ? e.field : null;
   const sample = own ? fieldSample(e) : null;
@@ -1264,18 +1292,19 @@ function Status({
               {M.state.history}
             </Link>
           </dd>
-          {stopped && project.classificationMode !== 'sorting' && (
+          {stopped && !sorts && (
             <>
               <dt>{M.state.autoPass}</dt>
               <dd>
                 <Pill tone={TONE.held}>{E.state.held}</Pill> {O.filesChanged.short}
+                {!noted && <PassNote />}
               </dd>
             </>
           )}
           {!stopped &&
             !e &&
             activeId &&
-            project.classificationMode !== 'sorting' &&
+            !sorts &&
             (project.passState || project.task === 'goodbad' || project.task === 'kinds') && (
               <>
                 <dt>{M.state.autoPass}</dt>
@@ -1297,15 +1326,18 @@ function Status({
                     <>
                       <Pill tone="warn">{E.state.held}</Pill> {M.passCriterion.held}
                     </>
+                  ) : !automaticPass ? (
+                    <Pill tone="warn">{E.state.held}</Pill>
                   ) : (
                     <span className="muted">
                       {inputs.isLoading ? M.loading : M.state.notMeasured}
                     </span>
                   )}
+                  {!noted && <PassNote />}
                 </dd>
               </>
             )}
-          {!stopped && e && project.classificationMode !== 'sorting' && (
+          {!stopped && e && !sorts && (
             <>
               <dt>{M.state.autoPass}</dt>
               <dd>
@@ -1349,7 +1381,7 @@ function Status({
                       </span>
                     ) : reentry ? (
                       <>
-                        {M.state.reentryHold(e.reentry)}{' '}
+                        {M.state.reentryHold(e.reentry, automaticPass)}{' '}
                         <Link
                           className="link"
                           to={helpPath('auto-pass', '이전-운영-모델을-다시-지정할-때')}
@@ -1360,12 +1392,17 @@ function Status({
                           <p className="muted small">{M.state.reentryCounts(e.reentry)}</p>
                         )}
                       </>
+                    ) : // 보류의 이유와 조건은 결과 확인에 한 번만 있다. 여기에는 표시와 연결, 다시 학습하라는 안내만 둔다.
+                    state === 'held' ? (
+                      (retrain ?? (summary === release.automaticPass ? null : summary))
                     ) : (
                       (limit ?? evidenceSummary(e, person))
                     )}{' '}
                     {missed !== null && missed > 0 && (
                       <p role="status">
-                        <strong className="hold-line miss">{M.state.fieldMisses(missed)}</strong>
+                        <strong className="hold-line miss">
+                          {M.state.fieldMisses(missed, inputs.data?.disputedMissCount ?? 0)}
+                        </strong>
                       </p>
                     )}
                     {unconfirmedMiss && (
@@ -1391,6 +1428,7 @@ function Status({
                 ) : (
                   <span className="muted">{M.state.otherModel}</span>
                 )}
+                {!inputs.isError && !noted && <PassNote />}
               </dd>
               {inputs.isSuccess &&
                 field &&
@@ -1427,10 +1465,12 @@ function Inputs({
 }) {
   const runs = useInspections(project.id);
   const today = useToday(project.id);
-  const site = useApi().site;
+  const { line } = useRelease();
+  const lineShown = Boolean(useApi().site) && line;
   const navigate = useNavigate();
   const manage = project.access?.actions.includes('manage') ?? true;
   const watches = (runs.data ?? []).filter(watching);
+  const reception = useReception(project.id, watches);
   const last = (runId: string) => {
     if (today.isError) return M.inputs.unknown;
     if (!today.data) return today.isLoading ? M.inputs.loading : null;
@@ -1473,6 +1513,7 @@ function Inputs({
             const waiting = unprocessedCount(r);
             const interrupted = isInterruptedWatch(r);
             const markers = markerWait(r);
+            const arriving = r.state === 'running' ? reception.of(r.id) : null;
             const label = `${M.inputs.watch} · ${r.watch?.folder ?? formatRunName(r.createdAt, r.id)}`;
             return (
               <li key={r.id}>
@@ -1482,12 +1523,14 @@ function Inputs({
                     tone={
                       interrupted
                         ? 'bad'
-                        : r.state === 'running' && !waitsToStore(r)
+                        : arriving === 'receiving' && !waitsToStore(r)
                           ? 'ok'
                           : 'warn'
                     }
                   >
-                    {waitsToStore(r) ? runStateText(r) : (M.inputs.watchState[r.state] ?? r.state)}
+                    {arriving
+                      ? runStateText(r, arriving)
+                      : (M.inputs.watchState[r.state] ?? r.state)}
                   </Pill>
                   {r.modelId !== activeId && <Pill tone="warn">{M.inputs.otherModel}</Pill>}
                 </span>
@@ -1519,8 +1562,16 @@ function Inputs({
           })}
         </ul>
       )}
+      {reception.error && (
+        <ReadFailure
+          error={reception.error}
+          message={receptionFailed}
+          onRetry={reception.retry}
+          projectId={project.id}
+        />
+      )}
       {runs.isSuccess && watches.length > 0 && <p className="small muted">{M.inputs.watchNote}</p>}
-      {site && (
+      {lineShown && (
         <p className="small">
           <b>{M.inputs.line}</b>{' '}
           <span className="muted">
@@ -1599,6 +1650,7 @@ function TodayFigures({
   projectId: string;
   uncertain: number | null;
 }) {
+  const { line } = useRelease();
   const c = state.counts;
   const { withoutEnlargement = 0, unknownScale = 0 } = c.humanPasses ?? {};
   const incomplete = state.excluded || (uncertain ?? 0) > 0;
@@ -1716,13 +1768,24 @@ function TodayFigures({
           {unknownScale > 0 && (
             <p>
               {M.today.unknownScale} {n(unknownScale)}
+              <span className="muted"> · {unknownScaleMeaning}</span>
             </p>
           )}
         </div>
       )}
-      <p className="small muted">
-        {c.trial > 0 && T.apart + ' '}
-        {M.today.note}{' '}
+      {(c.quick ?? 0) > 0 && <p className="small">{M.today.quick(c.quick!)}</p>}
+      <Fold summary={M.today.method}>
+        {[
+          ...(c.trial > 0 ? [T.apart] : []),
+          ...M.today.methodLines,
+          ...(line ? [M.today.methodLine] : []),
+        ].map((line) => (
+          <p key={line} className="small">
+            {line}
+          </p>
+        ))}
+      </Fold>
+      <p className="small">
         <Link
           className="link"
           to={

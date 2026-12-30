@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openDecidedElsewhere } from './confirm';
 
 async function checkNotice(page: Page, state: string) {
   const toast = page.locator('.toast');
@@ -18,7 +19,7 @@ async function checkNotice(page: Page, state: string) {
     await toast.evaluate((node) => {
       const r = node.getBoundingClientRect();
       const targets = document.querySelectorAll(
-        '.zs-viewport, .review-decide, .review-last:not(.review-key-help), .review-side form, .decide-armed',
+        '.zs-viewport, .review-decide, .decide-definition, .review-info :is(a, button), .review-last:not(.no-last), .review-side form, .decide-armed',
       );
       return [...targets]
         .filter((target) => {
@@ -55,10 +56,7 @@ for (const [width, height] of [
     await review.getByLabel('처리 불가 사유').fill('파일 손상');
     await review.getByRole('button', { name: '불합격으로 마감' }).click();
     await page.keyboard.press('Escape');
-    await page
-      .locator('table.run-table tbody tr', { hasText: '불합격으로 확정 · 다른 사용자' })
-      .getByRole('button')
-      .click();
+    await openDecidedElsewhere(page);
     const record = review.getByRole('button', { name: '다른 의견으로 기록', exact: true });
     await record.click();
     await record.click();

@@ -1,6 +1,19 @@
 import { test, type Page } from '@playwright/test';
 import { join } from 'node:path';
-import { button, calm, photos, scene, signIn, size, snap, state, type Look, type Who } from './kit';
+import {
+  PAIR,
+  button,
+  calm,
+  open,
+  photos,
+  scene,
+  signIn,
+  size,
+  snap,
+  state,
+  type Look,
+  type Who,
+} from './kit';
 
 /** 단추를 눌러야 나오는 창과 상태. 저장하거나 지우는 마지막 단추는 누르지 않는다. */
 const main = `/p/${state.main}`;
@@ -47,10 +60,6 @@ const scenes: [string, Who, string, (p: Page) => Promise<unknown>][] = [
     'quality',
     `${main}/result`,
     async (p) => {
-      // 보고서 단추는 접기 두 겹 안에 있다: 바깥부터 편다
-      const other = p.locator('details.other-actions');
-      await p.locator('details').filter({ has: other }).locator('> summary').first().click();
-      await other.locator('> summary').click();
       await button(p, '모델 결과 보고서').click();
       await p.waitForTimeout(8000);
     },
@@ -86,6 +95,18 @@ const scenes: [string, Who, string, (p: Page) => Promise<unknown>][] = [
     },
   ],
   [
+    'designate-details',
+    'quality',
+    `${main}/operate/model`,
+    async (p) => {
+      await button(p, '운영 모델로 지정…').click();
+      const dialog = p.getByRole('alertdialog');
+      await dialog.getByText('자세히: 바뀌는 것과 판정 기준').click();
+      await p.waitForTimeout(2500);
+      await dialog.getByTestId('routing-forecast').scrollIntoViewIfNeeded();
+    },
+  ],
+  [
     'rollback',
     'quality',
     `${main}/operate/model`,
@@ -108,7 +129,7 @@ const scenes: [string, Who, string, (p: Page) => Promise<unknown>][] = [
     `${main}/operate/inspect/${state.runs.main!.at(-1)}`,
     async (p) => {
       await review(p);
-      await p.getByText('확인 단축키 보기').first().click();
+      await p.keyboard.press('?');
     },
   ],
   [
@@ -133,7 +154,7 @@ const scenes: [string, Who, string, (p: Page) => Promise<unknown>][] = [
     'run-files',
     'quality',
     `${main}/operate/inspect/${state.runs.main![2]}`,
-    async (p) => button(p, '보고서·파일').or(p.getByText('보고서·파일')).first().click(),
+    async (p) => p.getByText('판정별 폴더로 복사 · 보관').click(),
   ],
   [
     'run-report',
@@ -171,13 +192,59 @@ const scenes: [string, Who, string, (p: Page) => Promise<unknown>][] = [
     `${main}/operate/records`,
     async (p) => {
       await p.getByLabel('검색어', { exact: true }).fill('D6-004.jpg');
-      await button(p, '검색').click();
+      await button(p, '조회').click();
       await p.waitForTimeout(1200);
     },
   ],
 ];
 
 for (const [name, ...rest] of scenes) test(name, ({ browser }) => scene(browser, name, ...rest));
+
+/** 휴대전화 너비에서 폴더를 고르고 한 장을 연다 */
+test('phone', async ({ browser }) => {
+  const page = await open(browser, 'quality', '420-light');
+  await page.goto(`${main}/operate/inspect`);
+  await calm(page);
+  await page.getByRole('radio', { name: '서버 폴더' }).click({ force: true });
+  await calm(page);
+  await snap(page, 'phone-folder', '420-light');
+  await page.goto(`${main}/operate/inspect/${state.runs.main!.at(-1)}`);
+  await calm(page);
+  await review(page);
+  await calm(page);
+  await snap(page, 'phone-review', '420-light', true);
+  await page.context().close();
+});
+
+/** 저장하지 못한 판정: 서버가 판정을 받지 않을 때 한 장을 확정하고 목록으로 나온다 */
+test('unsaved', async ({ browser }) => {
+  const page = await open(browser, 'inspector');
+  await page.goto(`${main}/operate/inspect/${state.runs.main!.at(-1)}`);
+  await calm(page);
+  await review(page);
+  await page.route(/\/api\/v2\/projects\//, (route) =>
+    route.request().method() === 'GET'
+      ? route.fallback()
+      : route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: '{"code":"internal_error","message":"요청을 처리하지 못했습니다."}',
+        }),
+  );
+  await page.locator('.review[data-confirm-photo]').waitFor();
+  await page.keyboard.press('f');
+  await page.waitForTimeout(1500);
+  await snap(page, 'unsaved-review', '1366-light');
+  await button(page, '목록으로').click();
+  await page.waitForTimeout(1500);
+  for (const look of PAIR) {
+    await page.emulateMedia({ colorScheme: look.endsWith('dark') ? 'dark' : 'light' });
+    await page.setViewportSize(size(look));
+    await page.waitForTimeout(300);
+    await snap(page, 'unsaved-list', look);
+  }
+  await page.context().close();
+});
 
 test('sign-in', async ({ browser }) => {
   for (const look of ['1366-light', '1920-dark'] as Look[]) {

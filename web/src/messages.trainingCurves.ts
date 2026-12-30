@@ -12,6 +12,7 @@ export type ScoreKey =
 
 export const curves = {
   title: '학습 곡선',
+  noneLatest: '학습 곡선 · 최근 학습에는 없음',
   lead: '회차별 학습 손실과 검증을 진행한 회차의 점수를 표시합니다. 끝난 학습의 곡선도 보관합니다.',
   runPick: '볼 학습',
   runOption: (number: string, at: string, kind: string, state: string) =>

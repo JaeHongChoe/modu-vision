@@ -137,11 +137,13 @@ def test_a_persons_pass_stays_their_opinion_and_is_no_pass_at_any_exit(sender): 
 def test_a_proven_pass_of_a_person_is_favourable_evidence_and_an_unproven_one_is_not():
     """The rule of the count itself, for a part drawn for the audit: reviewed, so nothing stays pending, and not good."""
     def counted(**more):
-        given = dict(stream="audit", bundle="one", group="part", excluded=False, wouldPass=True, automaticPass=False,
-                     assignedAt=1., config={})
+        # Everything that every version writes into one: less is no assignment and no evidence (``field_evidence.complete``).
+        given = dict(key=json.dumps(["job_1"]), stream="audit", bundle="one", group="part", excluded=False, wouldPass=True,
+                     automaticPass=False, assignedAt=1., config=dict(target=.01))
         return field_evidence.summarize([dict(fieldAssignment=given, source="api", photoHash="p", humanVerdict="OK", decisionSourceRun=None,
                                               carriedDecision=None, needsSecondCheck=False, secondCheckedAt=None,
-                                              overrideHistory=[dict(decision="OK", at="2026-12-22T00:00:00+00:00")], **more)])
+                                              overrideHistory=[dict(event=None, revision=1, previous=None, decision="OK", actor="qa",
+                                                                    at="2026-12-22T00:00:00+00:00")], **more)])
 
     names = "auditBundles", "auditPending", "auditGood", "confirmedGood"
     check([counted()[name] for name in names] == [1, 0, 1, 1], counted())
@@ -245,14 +247,14 @@ def as_defined(project, record):
 @pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("says", ["a resend", "the device"])
 def test_a_reject_is_counted_anew_when_its_photo_turns_out_to_be_unproven(sender, monkeypatch, says):  # noqa: F811
-    """It was a miss of the pass. Of a photo that may show another part it is a miss in the count as well, at once."""
+    """It is a miss of the pass, in the count at once. It stays one of a photo that may show another part."""
     api, base, project, infer, undelivered = sender
     with monkeypatch.context() as patch:
         patch.setattr(line_inference.line_stops, "waiting", lambda *_: True)
         answer = infer("part").raise_for_status().json()
     confirm(api, base, answer, "NG")
     record = recorded(project, answer)
-    must((as_defined(project, record)["missed"], as_defined(project, record)["observedPassMiss"]) == (0, True))
+    must((as_defined(project, record)["missed"], as_defined(project, record)["observedPassMiss"]) == (1, True))
     if says == "a resend":
         infer("part", capture="unproven").raise_for_status()
     else:

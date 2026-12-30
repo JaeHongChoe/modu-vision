@@ -9,6 +9,7 @@ import type {
   BackupControls,
   CopyRetention,
   EarlierCopies,
+  SeenRemoval,
   SeenSetting,
   PretrainedFile,
   UploadProgress,
@@ -289,10 +290,10 @@ export function useConfirmCopyRemoval() {
   return useMutation({
     gcTime: 0,
     retry: false,
-    mutationFn: ({ password, name, count }: { password: string; name: string; count: number }) =>
-      site.confirmCopyRemoval(password, name, count),
+    mutationFn: ({ password, seen }: { password: string; seen: SeenRemoval }) =>
+      site.confirmCopyRemoval(password, seen),
     onSuccess: (reports) => qc.setQueryData(setupKeys.copyReports, reports),
-    // 그사이 장수가 달라졌으면 새 장수를 다시 확인하게 한다.
+    // 그사이 폴더나 점검이 달라졌으면 새로 읽은 내용을 다시 확인하게 한다.
     onError: () => void qc.invalidateQueries({ queryKey: setupKeys.copyReports }),
   });
 }

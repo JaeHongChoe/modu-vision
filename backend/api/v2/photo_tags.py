@@ -326,10 +326,10 @@ def joined(clauses) -> tuple[str, list]:
 
 def require_snapshot(db, sid):
     if not isinstance(sid, str) or not SNAPSHOT_ID.fullmatch(sid):
-        raise not_found("스냅샷")
+        raise not_found("저장한 시점")
     row = db.execute("SELECT id,name,note,created,author,summary FROM snapshots WHERE id=?", (sid,)).fetchone()
     if not row:
-        raise not_found("스냅샷")
+        raise not_found("저장한 시점")
     return row
 
 
@@ -1016,7 +1016,7 @@ def create_snapshot(project_id: str, request: Request, body: DataSnapshotBody):
     project = readable(request)
     name = " ".join(body.name.split())
     if not name or CONTROL.search(name):
-        raise ApiV2Error(422, "invalid_snapshot_name", "스냅샷 이름을 입력하십시오.")
+        raise ApiV2Error(422, "invalid_snapshot_name", "시점 이름을 입력하십시오.")
     note = " ".join(body.note.split()) if body.note else None
     from . import one_press
     key = one_press.number(request, "snapshot")
@@ -1027,13 +1027,15 @@ def create_snapshot(project_id: str, request: Request, body: DataSnapshotBody):
             row = require_snapshot(db, sid)
             one_press.check((row[1], row[2]), (name, note))
             return dict(snapshot_view(row, request, compare(db, sid)), idempotentReplay=True)
+        if key:
+            one_press.refuse_used(photo_pages.metadata(db)[0], sid)
         if db.execute("SELECT count(*) FROM snapshots").fetchone()[0] >= MAX_SNAPSHOTS:
             raise ApiV2Error(409, "too_many_snapshots",
-                             f"스냅샷은 프로젝트마다 {MAX_SNAPSHOTS}개까지 둘 수 있습니다. 쓰지 않는 스냅샷을 지우십시오.")
+                             f"저장한 시점은 프로젝트마다 {MAX_SNAPSHOTS}개까지 둘 수 있습니다. 쓰지 않는 시점을 지우십시오.")
         if db.execute("SELECT 1 FROM snapshots WHERE folded=?", (name.casefold(),)).fetchone():
-            raise ApiV2Error(409, "snapshot_name_taken", "같은 이름의 스냅샷이 있습니다. 다른 이름을 입력하십시오.")
+            raise ApiV2Error(409, "snapshot_name_taken", "같은 이름의 시점이 있습니다. 다른 이름을 입력하십시오.")
         if not db.execute("SELECT 1 FROM photos LIMIT 1").fetchone():
-            raise ApiV2Error(422, "no_photos", "사진이 없어 스냅샷을 만들 수 없습니다.")
+            raise ApiV2Error(422, "no_photos", "사진이 없어 자료 시점을 저장할 수 없습니다.")
         photo_pages.arrange(db, project)
         from . import photo_approval
         photo_approval.verify(photo_approval.snapshot, db)
@@ -1063,6 +1065,10 @@ def delete_snapshot(project_id: str, snapshot_id: str, request: Request):
         require_snapshot(db, snapshot_id)
         db.execute("DELETE FROM snapshot_photos WHERE sid=?", (snapshot_id,))
         db.execute("DELETE FROM snapshots WHERE id=?", (snapshot_id,))
+        from . import one_press
+        meta, _ = photo_pages.metadata(db)
+        one_press.use_up(meta, snapshot_id, "시점")
+        db.execute("UPDATE meta SET body=? WHERE id=1", (json.dumps(meta),))
     return Response(status_code=204)
 
 

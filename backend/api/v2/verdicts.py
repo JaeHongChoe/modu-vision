@@ -91,6 +91,7 @@ REGION = "region"
 PERSON = (DECIDE, AGREE, DISAGREE, UNDO, LEGACY, SETTLE)
 OWN = (DECIDE, AGREE, DISAGREE, SETTLE)   # the actions a person can take back
 CONFLICT = "conflicting_decisions"
+DISPUTED = "opinions_differ"      # people disagree about this very photo (``waits_for``)
 DELETED_REJECT = "deleted_inspection_reject"   # a person rejected the same picture in an inspection that was deleted
 SOURCE_CHANGED = "source_decision_changed"
 SECOND_CHECK_PENDING = "second_check_pending"
@@ -383,6 +384,11 @@ def undo_action(standing, user):
     return DISAGREE, top["rev"]
 
 
+def without_repeat(standing):
+    """What stands without the reject this photo repeated: its author no longer holds it on the original."""
+    return dict(standing, objections={who: word for who, word in standing["objections"].items() if word["kind"] != CARRIED})
+
+
 def decide_action(standing, user, verdict, sorting=False):
     """What a person's decision appends (rule 2): ``(DECIDE, None, None)``, or ``(DISAGREE, target,
     disputed)`` when it is a pass and someone else's word against passing stands (``target`` is that word,
@@ -417,6 +423,16 @@ PHOTO_FIELDS = ("decision", "reviewer", "reviewedAt")
 DETAIL_FIELDS = ("needsReview", "blockOnUndo", "returnedFor", "previousDecision", "disagreedRevision",
                  "disputedDecision", "disputedOpinion", "sourceRun", "sourcePhotoId", "sourceSorting", "decisionSeq",
                  "legacyHeld", "saidPass")
+
+
+def waits_for(details):
+    """Why an inspected photo waits for a person, by its stored evidence or by what ``photo`` derived, or None. An open
+    disagreement is stored without a reason of its own, by this version as by every earlier one: the action that disagreed
+    says it, whoever recorded it and whether the two-person check is on or off. So a stored photo is never written again
+    for it, and every exit names it with one word (``DISPUTED``)."""
+    if not details.get("needsReview"):
+        return None
+    return details.get("returnedFor") or (DISPUTED if details.get("disagreedRevision") is not None else None)
 
 
 def photo(base, events, facts):

@@ -4,7 +4,9 @@ import { StaticRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { Api, Project } from '../../api';
 import { ApiProvider } from '../../api/context';
+import { opened } from '../../api/release.fixture';
 import { keys } from '../../api/hooks';
+import { fieldLimit } from '../../messages.evidence';
 import { operation, overview as M } from '../../messages.operation';
 import { todayFigures as T } from '../../messages.sfAdmin';
 import { OperationOverview } from './OperationOverview';
@@ -32,10 +34,12 @@ const project = {
 function render({
   active = null as string | null,
   limit = '',
+  open = false,
   trainingHold = '',
   trial = 0,
   inspected = 0,
   alert = false,
+  background = false,
   unreadable = [] as string[],
   unreadableLines = [] as string[],
 } = {}) {
@@ -56,6 +60,12 @@ function render({
     ...(limit ? { passCriterion: { minimumDefects: 30, rule: 'held' } } : {}),
     trainingHold,
     failedAlerts: [],
+    backgroundFailures: background
+      ? [
+          { step: '메일 통보 기록', since: DAY.start, cause: '기록 파일에 쓸 수 없습니다.' },
+          { step: '운영 변화 감지', since: DAY.now, cause: '저장 공간이 부족합니다.' },
+        ]
+      : [],
     storageIssues: alert ? ['backup_failed'] : [],
     lineKeys: [],
     watches: [],
@@ -84,21 +94,31 @@ function render({
     read: inspected + trial,
   });
   const api = { site: {}, capabilities: {} } as unknown as Api;
-  return renderToStaticMarkup(
+  const page = (
     <ApiProvider api={api}>
       <QueryClientProvider client={cache}>
         <StaticRouter location="/p/p1/operate">
           <OperationOverview project={{ ...project, task: 'goodbad', activeModelId: active }} />
         </StaticRouter>
       </QueryClientProvider>
-    </ApiProvider>,
+    </ApiProvider>
   );
+  return renderToStaticMarkup(open ? opened(page) : page);
 }
 
 describe('운영 현황', () => {
+  it('실패한 작업 두 건을 한 알림에 모으고 다시 성공하면 알리지 않는다', () => {
+    const html = render({ background: true });
+    expect(html.split(M.backgroundFailures.title)).toHaveLength(2);
+    expect(html).toContain('메일 통보 기록');
+    expect(html).toContain('운영 변화 감지');
+    expect(html).toContain('기록 파일에 쓸 수 없습니다.');
+    expect(render()).not.toContain(M.backgroundFailures.title);
+  });
+
   it.each([
     ['normal_label_changed', '현재 양품 이름표를 양품으로 배우지 못했습니다'],
-    ['no_field_gate', '이 운영 모델에는 학습할 때 정한 합격 기준이 없습니다'],
+    ['label_added_after_training', '학습에 없던 불량 이름표가 붙은 사진이 있어'],
   ])('운영 모델의 보류 사유와 다시 학습할 방법을 표시한다 (%s)', (trainingHold, note) => {
     const html = render({ active: 'm1', trainingHold });
     expect(html).toContain(note);
@@ -106,12 +126,31 @@ describe('운영 현황', () => {
   });
 
   it.each([
-    ['no_field_gate', '자동 합격을 사용하려면 현재 양품 이름표로 다시 학습하십시오'],
-    ['more_than_two_labels', '자동 합격을 사용하려면 ‘빠른 분류’로 다시 학습하십시오'],
-  ])('현황과 자동 합격 기준에서 현장 확인으로 풀리지 않는 사유를 알린다 (%s)', (limit, note) => {
+    ['no_field_gate', '이 운영 모델에는 자동 합격에 쓸 합격 기준이 없습니다.'],
+    ['no_training_pass_cutoff', '학습할 때 합격 기준을 정하지 못한 모델입니다.'],
+    ['trained_from_nothing', '사전 학습 파일 없이 만든 모델이라 합격 기준이 없습니다.'],
+    ['model_without_pass_cutoff', '합격 기준을 정하지 않는 종류의 모델입니다.'],
+    ['more_than_two_labels', '이름표 3개 이상으로 학습한 모델에는 합격 기준이 없습니다.'],
+  ])('자동 합격을 열지 않는 버전은 까닭만 말하고 그 길을 권하지 않는다 (%s)', (limit, note) => {
     const html = render({ active: 'm1', limit });
-    expect(html.split(note)).toHaveLength(3);
+    expect(html).toContain(note);
+    expect(html).not.toMatch(/빠른 분류|다시 학습하십시오/);
+    expect(fieldLimit(limit, false)).not.toMatch(/빠른 분류|학습하십시오/);
   });
+
+  it.each([
+    ['no_field_gate', '이 운영 모델에는 자동 합격에 쓸 합격 기준이 없습니다'],
+    ['more_than_two_labels', '이름표 3개 이상으로 학습한 모델에는 합격 기준이 없습니다'],
+  ])(
+    '현장 확인으로 풀리지 않는 사유는 현황이 한 번 알리고, 기준은 연 버전에서만 되풀이한다 (%s)',
+    (limit, note) => {
+      const html = render({ active: 'm1', limit });
+      expect(html.split(note)).toHaveLength(2);
+      const offered = render({ active: 'm1', limit, open: true });
+      expect(offered.split(note)).toHaveLength(3);
+      expect(offered).toContain('합격 기준은 ‘빠른 분류’ 모델만 학습하면서 정합니다.');
+    },
+  );
 
   it('일부를 읽지 못한 라인 불합격은 결정 번호로 찾습니다', () => {
     const html = render({

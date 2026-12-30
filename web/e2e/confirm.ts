@@ -21,3 +21,17 @@ export async function slowContinuation(button: Locator) {
   // 무시한 누름의 입력이 남았다면 새로 누르지 않은 클릭에도 저장됩니다.
   await button.dispatchEvent('click', { detail: 1 });
 }
+
+/**
+ * 누르는 사이에 다른 사람이 먼저 확정한 사진을 목록에서 연다. 저장하지 못했다는 줄은 목록을 연 직후 사라지며 아래를 옮기고,
+ * 화면은 그 뒤 0.4초 동안 옮겨진 단추의 누름을 받지 않는다(src/screens/inspection/movedUnder.ts). 사람처럼 멈춘 뒤 누른다.
+ */
+export async function openDecidedElsewhere(page: Page) {
+  const row = page.locator('table.run-table tbody tr', {
+    hasText: '불합격으로 확정 · 다른 사용자',
+  });
+  await expect(row).toBeVisible();
+  await expect(page.locator('.unsaved-decisions:not(:empty)')).toHaveCount(0);
+  await page.waitForTimeout(600);
+  await row.getByRole('button').click();
+}

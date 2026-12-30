@@ -233,6 +233,13 @@ export class ConfirmGate {
   }
 }
 
+/**
+ * 받지 않은 이른 누름의 안내를 사진이 열린 뒤에도 두는가. 앞 사진을 떠날 때는 지우고, 다음 사진을 그리는 동안(null)의
+ * 누름은 그 사진이 나온 뒤에도 말한다.
+ */
+export const keepsEarly = (left: string | null, opened: string | null): boolean =>
+  left === null || left === opened;
+
 /** 사진 식별: 같은 번호라도 판정 기록이 바뀌면 다른 사진으로 본다. */
 export function photoKey(rowId: number, revision: number): string {
   return `${rowId}@${revision}`;

@@ -8,12 +8,12 @@ test('서버 GPU: 장치별 메모리와 쓰고 있는 학습을 보이고, 관�
 }) => {
   await page.goto('/admin/gpus?fake=fast');
   await expect(page.getByRole('heading', { level: 1, name: '서버 GPU' })).toBeVisible();
-  // 관리는 네 단계 밖이다: 여정 막대가 없고, 구역은 서버·생산 라인으로 묶인다
+  // 관리는 네 단계 밖이다: 여정 막대가 없고, 구역은 서버·검사와 통보로 묶인다
   await expect(page.getByRole('navigation', { name: '진행 단계' })).toHaveCount(0);
   const nav = page.getByRole('navigation', { name: '관리 구역' });
   await expect(nav.getByRole('link', { name: 'GPU' })).toHaveAttribute('aria-current', 'page');
   await expect(nav).toContainText('서버');
-  await expect(nav).toContainText('생산 라인');
+  await expect(nav).toContainText('검사와 통보');
   // 동시 학습 수는 정하지 않으면 서버가 보고한 GPU 수가 기본값이다
   await expect(page.getByLabel('동시에 돌 학습 수')).toHaveValue('2');
   await expect(
@@ -211,7 +211,8 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
   const selected = page.locator('table.run-table tbody tr .row-open');
   const count = await selected.count();
   expect(count).toBeGreaterThan(0);
-  const firstChosen = await selected.first().innerText();
+  // 줄의 단추는 '확인'이고 사진의 이름은 그 줄의 머리 칸에 있다
+  const firstChosen = await page.locator('table.run-table tbody tr th').first().innerText();
   await selected.first().click();
   await expect(page.locator('.review-side .name')).toHaveText(firstChosen);
   await expect(page.locator('.review-nav')).toContainText('이어받은 판정만');
@@ -290,7 +291,12 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
     page.getByText('영역 2 · 불량으로 확인함 · 이 검사에서 직접 정함', { exact: true }),
   ).toBeVisible();
   await expect(page.locator('.toast')).toContainText('No. 9 · 영역 2 불량 확인을 기록했습니다.');
-  await page.getByRole('button', { name: '영역 2 해제' }).click();
+  // 키로도 답한다 (S167 a): N은 다음 영역을 표시하고, 표시한 영역에만 U와 B가 듣는다.
+  await page.keyboard.press('n');
+  await expect(focus).toHaveAttribute('x', '114');
+  await page.keyboard.press('n');
+  await expect(focus).toHaveAttribute('x', '127');
+  await page.keyboard.press('u');
   await expect(page.getByText('영역 2 · 해제함')).toBeVisible();
   await expect(page.locator('.toast')).toContainText('No. 9 · 영역 2 해제를 기록했습니다.');
   await expect(page.getByText('재검토가 필요한 사진입니다', { exact: true })).toBeVisible();
@@ -425,7 +431,7 @@ test('운영 현황은 사진을 알 수 없는 불합격 기록마다 해결 �
 test('운영 현황은 근거 판정이 바뀐 라인 합격과 아직 반영하지 못한 되돌림을 알린다', async ({
   page,
 }) => {
-  await page.goto('/p/recent-screw/operate?fake=fast&record=line-pass-withdrawn');
+  await page.goto('/p/recent-screw/operate?fake=fast,opened&record=line-pass-withdrawn');
   const toggles = page.locator('#op-notices .op-notice-toggle');
   await expect(toggles).toHaveCount(5);
   for (const toggle of await toggles.all()) await toggle.click();

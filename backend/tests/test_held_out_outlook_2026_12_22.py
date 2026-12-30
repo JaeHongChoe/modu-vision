@@ -5,6 +5,9 @@ from backend.api.v2 import designation, splits, store
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_split_record_2026_12_22 import TASKS, project_state, split
 
+# How many defects a test needs before a pass by the model alone opens: this release asks nobody for them.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def outlook(task, good, bad, **state):
     made = project_state(task, good, bad, **state)

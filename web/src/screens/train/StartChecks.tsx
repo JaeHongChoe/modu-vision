@@ -121,6 +121,8 @@ export function HeldOutNote({
     );
   if (!outlook?.changeable) return null;
   const { now, enough, defects, minimum, need } = outlook;
+  // 자동 합격을 열지 않는 버전의 서버는 필요한 수를 보내지 않는다 (notShown).
+  if (minimum == null) return null;
   const H = C.heldOut;
   return (
     <section className="stack-sm" aria-label={H.title} data-testid="held-out-note">

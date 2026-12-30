@@ -111,6 +111,10 @@ class RemovalSummary(BaseModel):
     photos: int
     models: int
     holds: RejectHolds | None
+    # What still waits in the project, and whether a model is in operation. None: the records cannot be read.
+    undecided: int | None = None
+    secondChecks: int | None = None
+    operating: bool | None = None
 
 
 class ArtifactEvent(BaseModel):
@@ -516,11 +520,14 @@ def verify_cleanup(entry, deleted_at):
 
 @router.get(PROJECT + "/removal-holds", openapi_extra=policy("direct", role="admin"))
 def removal_holds(project_id: str, request: Request, run: str | None = None, includeProject: bool = False) -> RejectHolds | RemovalSummary | None:
-    from .project_removal import ending_holds, summary
+    from .project_removal import ending_holds, open_work, summary
     project = routes._project(request)
     with store.project_lock(project):
         if includeProject and run is None:
-            return summary(project, store.read_state(project))
+            state = store.read_state(project)
+            work = open_work(project) or (None, None)
+            return dict(summary(project, state), secondChecks=work[0], undecided=work[1],
+                        operating=bool(state.get("activeModelId")))
         return ending_holds(project, store.metadata(project)[0], run)
 
 
@@ -685,10 +692,11 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
             with store.transaction(project) as fresh:
                 # A pass that still waits for its second person is kept as waiting, never as a pass: nobody can
                 # confirm it any more once the photos are gone.
-                summary = inspection.status(root, check_state=fresh, held_passes=held_now.read(project, fresh))
+                held = held_now.read(project, fresh)
+                summary = inspection.status(root, check_state=fresh, held_passes=held)
                 for field in ("secondChecks", "unconfirmedPassCount", "othersRejectCount"):   # no check is left to do
                     summary.pop(field, None)
-                fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=summary)
+                fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=summary, passesHeld=held.release)
                 append_audit(fresh, row)
         root = inspection.home(project) / jid
         if root.parent.is_symlink():

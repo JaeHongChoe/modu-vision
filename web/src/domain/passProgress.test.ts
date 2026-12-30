@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { fakeRoutingForecast } from '../api/fake/routingForecast';
 import { HELD_GATE, fakeEvidence } from '../api/fake/evidence';
 import type { RoutingForecast } from '../api/routingForecast';
+import { opened as openedRelease } from '../api/release.fixture';
 import { ForecastView } from '../screens/result/RoutingForecast';
 import { PassProgressDetails, PassProgressLine } from '../screens/result/PassProgress';
 import { conditionCells, conditionNote, withinYear, type PassCondition } from './passProgress';
@@ -29,9 +30,9 @@ const text = (html: string) =>
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ');
 const details = (f: RoutingForecast) =>
-  text(renderToStaticMarkup(createElement(PassProgressDetails, { forecast: f })));
+  text(renderToStaticMarkup(openedRelease(createElement(PassProgressDetails, { forecast: f }))));
 const line = (f: RoutingForecast) =>
-  text(renderToStaticMarkup(createElement(PassProgressLine, { forecast: f })));
+  text(renderToStaticMarkup(openedRelease(createElement(PassProgressLine, { forecast: f }))));
 
 describe('자동 합격까지 남은 조건', () => {
   it('필요·현재·남은 양을 단위와 함께 보인다', () => {
@@ -176,7 +177,7 @@ describe('자동 합격까지 남은 조건', () => {
   });
 
   it('사람이 확인할 양의 95% 범위는 한 곳에만 적는다', () => {
-    const opened = {
+    const counts = {
       split: 'test',
       photos: 106,
       passed: 90,
@@ -187,11 +188,13 @@ describe('자동 합격까지 남은 조건', () => {
       personShareLow: 0.08,
       personShareHigh: 0.17,
     };
-    const f = forecast({ opened });
+    const f = forecast({ opened: counts });
     f.daily = { ...f.daily!, toPersonLow: 664, toPersonHigh: 1000 };
     const summary = text(
       renderToStaticMarkup(
-        createElement(ForecastView, { forecast: f, variant: 'summary', titleId: 't' }),
+        openedRelease(
+          createElement(ForecastView, { forecast: f, variant: 'summary', titleId: 't' }),
+        ),
       ),
     );
     const card = line(f) + summary + details(f);
@@ -208,7 +211,9 @@ describe('자동 합격까지 남은 조건', () => {
     const view = (f: RoutingForecast) =>
       text(
         renderToStaticMarkup(
-          createElement(ForecastView, { forecast: f, variant: 'full', titleId: 't' }),
+          openedRelease(
+            createElement(ForecastView, { forecast: f, variant: 'full', titleId: 't' }),
+          ),
         ),
       );
     expect(view(base)).toContain('자동 합격에 아직 필요한 근거');

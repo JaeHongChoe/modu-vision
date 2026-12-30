@@ -98,18 +98,21 @@ test('모델·현장 검사 보고서의 첫 쪽이 서버 기록과 맞고 A4�
 
   // 모델 결과 보고서
   await page.goto(`/p/${id}/result`);
-  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await page.locator('details.other-actions > summary').click();
   await page.getByRole('button', { name: /모델 결과 보고서/ }).click();
   const modelCard = page.locator('.report-box').first();
   await expect(modelCard.getByText('보고서를 만들었습니다.')).toBeVisible({ timeout: 120_000 });
   await expect(modelCard).toContainText('보고서 요청 시각');
+  // 만든 보고서의 창은 첫 카드의 단추 위에 놓인다. 닫으면 지정한 뒤에도 닫혀 있고, 단추를 누르면 다시 열린다.
+  await modelCard.getByRole('button', { name: '닫기', exact: true }).click();
   await designate(
     page,
     page.getByRole('button', { name: '운영 모델로 지정…', exact: true }),
     '보고서 시험',
   );
   expect(await api(base)).toMatchObject({ activeModelId: model });
+  await expect(page.locator('.result-title')).toContainText('운영 중');
+  await expect(page.locator('.report-panel')).toHaveCount(0);
+  await modelCard.getByRole('button', { name: '모델 결과 보고서', exact: true }).click();
   await expect(modelCard).toContainText('운영 모델이나 판정 근거가 바뀌었습니다.');
   await expect(modelCard.getByRole('button', { name: '인쇄·PDF로 저장' })).toBeHidden();
   await modelCard.getByText('변경 전 보고서 보기').click();
@@ -191,7 +194,7 @@ test('모델·현장 검사 보고서의 첫 쪽이 서버 기록과 맞고 A4�
       .querySelectorAll('details.run-fold')
       .forEach((d) => ((d as HTMLDetailsElement).open = true)),
   );
-  const card = page.getByRole('heading', { name: '검사 보관' }).locator('..');
+  const card = page.getByRole('group', { name: '보고서와 CSV' });
   await expect(card.getByRole('button', { name: '현장 검사 보고서', exact: true })).toBeVisible();
   await downloadInspectionReport(card, false);
   const runPopup = await openPrint(context, card);
@@ -288,7 +291,8 @@ test('진짜 서버 빌드에서도 도움말이 이 서버의 파일만으로 �
   await manual.goto('/help/reports');
   await expect(manual.getByRole('heading', { level: 1, name: '보고서와 서명' })).toBeVisible();
   const figures = manual.locator('.help-doc img');
-  await expect(figures).toHaveCount(2);
+  // 그림 수는 설명서를 고칠 때마다 달라진다. 여기서는 있는 그림이 모두 열리는지 본다.
+  await expect(figures).not.toHaveCount(0);
   for (const img of await figures.all()) {
     await img.scrollIntoViewIfNeeded();
     await expect

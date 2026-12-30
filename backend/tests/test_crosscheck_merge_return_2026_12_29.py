@@ -86,6 +86,7 @@ def sorting(reviewers, monkeypatch, tmp_path_factory):  # noqa: F811
     until(lambda: not inspection._workers)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_photo_that_is_held_after_the_restore_is_not_put_into_the_pass_folder(sorting):
     """A photo waited for the model when the backup was made. The original server judged it, and a person rejected it."""
     live = sorting
@@ -108,6 +109,7 @@ def test_a_photo_that_is_held_after_the_restore_is_not_put_into_the_pass_folder(
     assert "합격" not in live.copies("waits.png")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_second_restore_of_one_backup_gives_no_photo_number_twice(sorting, tmp_path):
     """The first restored server judged new parts and was lost as well. Its receiver knows their records by number."""
     live = sorting

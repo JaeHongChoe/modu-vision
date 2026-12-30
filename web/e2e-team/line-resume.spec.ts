@@ -333,7 +333,7 @@ test('검사 방식이 다른 운영 모델 때문에 멈춘 라인 입력을 �
     await page.goto(`/p/${project.id}/operate/records`);
     await page.getByRole('searchbox', { name: '검색어' }).fill('LINE-A');
     await page.getByLabel('찾을 곳').selectOption('part');
-    await page.getByRole('button', { name: '검색', exact: true }).click();
+    await page.getByRole('button', { name: '조회', exact: true }).click();
     const rows = page.locator('table.decision-table tbody tr');
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('LINE-A-0042');
@@ -421,7 +421,7 @@ test('운영 현황에서 백업 예약 경고와 자동 합격 기준을 화면
   });
   const status = await page.request.get(`/api/v2/projects/${pid}/operations-status`);
   await expect(status).toBeOK();
-  const required = (await status.json()).backupScheduleRequired;
+  const { backupScheduleRequired: required, backupScheduleOff: off } = await status.json();
   for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });
     for (const width of [390, 1280, 1920]) {
@@ -438,9 +438,11 @@ test('운영 현황에서 백업 예약 경고와 자동 합격 기준을 화면
       await expect(
         page.getByRole('heading', { name: '자동 합격 기준', exact: true }),
       ).toBeVisible();
-      const warning = page.getByText('백업 예약의 자동 실행 설정을 확인하지 못했습니다.', {
-        exact: true,
-      });
+      // 꺼진 예약과 확인하지 못한 예약은 다른 문장이다
+      const warning = page.getByText(
+        off ? '백업 예약이 꺼져 있습니다.' : '백업 예약의 자동 실행 설정을 확인하지 못했습니다.',
+        { exact: true },
+      );
       if (required) await expect(warning).toBeVisible();
       else await expect(warning).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(

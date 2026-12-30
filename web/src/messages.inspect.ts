@@ -42,7 +42,7 @@ export const watchHistory = {
   entireImage: '이 구간의 위치 검출 성능을 확인할 수 없습니다. 사진 전체를 확인하십시오.',
   suspended: '이 구간을 시작할 때 자동 불합격이 중지되어 있었습니다.',
   previousRules:
-    '자동 합격 여부는 각 사진의 판정 시점에 따라 다릅니다. 자동 불합격을 중지하면 이후의 불합격 후보도 사람이 확인합니다.',
+    '각 사진은 판정할 때의 기준을 따릅니다. 자동 불합격을 중지하면 이후의 불합격 후보도 사람이 확인합니다.',
   permitted: '이 구간을 시작할 때 자동 합격을 허용했습니다.',
   held: (n: number) => `전체 구간에서 자동 합격 보류로 재검에 보낸 사진 ${num(n)}장`,
   heldPhoto: '자동 합격을 보류해 재검으로 보낸 사진입니다.',
@@ -84,7 +84,8 @@ export const serverFolders = {
  */
 export const carryNotice = {
   recheckReason: {
-    disagreement: '두 사람 확인에서 의견이 갈린 사진입니다.',
+    /** 서버의 opinions_differ 문장과 같다. 누가 어디에서 다른 의견을 기록했어도 이 말 하나다. */
+    opinions_differ: '이 사진에 사람들의 의견이 갈려 다시 확인해야 합니다.',
     source_decision_changed: '원래 검사에서 판정이 바뀌었거나 취소되었습니다.',
     conflicting_decisions: '같은 사진에 사람이 내린 판정이 서로 다릅니다.',
     source_decision_waiting:
@@ -115,7 +116,7 @@ export const carryNotice = {
   recheckBody: (reason: string) =>
     `${reason} 이 사진을 다시 판정하기 전에는 검사를 마치거나 결과를 복사할 수 없습니다.`,
   bodyDisagreement:
-    '첫 판정에 다른 의견이 나와 확정이 취소되었습니다. 이 사진을 다시 판정하기 전에는 검사를 마치거나 결과를 복사할 수 없습니다.',
+    '이 사진에 사람들의 의견이 갈렸습니다. 이 사진을 다시 판정하기 전에는 검사를 마치거나 결과를 복사할 수 없습니다.',
   rowDecision: (word: string, run: string) =>
     `이전 검사 ${run}에서 ${word}${particle(word, '으로/로')} 확정했지만 근거가 달라 다시 판정합니다.`,
   rowRegion: (run: string) =>
@@ -283,6 +284,11 @@ export const secondCheck = {
   /** 본인이 방금 기록한 답 한 줄. 첫 의견과 같은지는 말하지 않는다. */
   recorded: (no: string, action: 'agree' | 'disagree' | 'OK' | 'NG') =>
     `${no} · ${{ OK: '합격으로', NG: '불합격으로', agree: '동의로', disagree: '다른 의견으로' }[action]} 기록했습니다`,
+  /** 다음 사진을 먼저 열고 저장하는 중인 답. 저장된 뒤에 recorded로 바뀐다. */
+  storing: (no: string) => `${no} · 답을 저장하는 중입니다`,
+  /** 되돌리기가 거절된 직후 0.4초 동안의 누름 (S509) */
+  afterUndo:
+    '되돌리기를 누른 직후의 누름은 받지 않았습니다. 열린 사진을 확인한 뒤 다시 누르십시오.',
   undo: '되돌리기',
   undoing: '되돌리는 중…',
   /** 되돌린 뒤 그 사진을 다시 연 화면의 한 문장 */
@@ -309,5 +315,7 @@ export const secondCheck = {
   rejectOnlyNote:
     '검사 이력에 해석할 수 없거나 판정 기록과 내용이 다른 항목이 있는 사진이므로 불합격에 대한 동의만 저장할 수 있습니다.',
   retryNext: '다음 사진 다시 열기',
-  done: (n: number) => `두 사람 확인을 모두 마쳤습니다. 이번에 ${n}장을 확인했습니다.`,
+  /** differed: 첫 판정과 다른 답의 수. 어느 사진인지는 말하지 않는다. */
+  done: (n: number, differed: number) =>
+    `두 사람 확인을 모두 마쳤습니다. 이번에 ${n}장을 확인했습니다. ${differed ? `첫 판정과 다른 답은 ${differed}장입니다.` : '모두 첫 판정과 같습니다.'}`,
 } as const;

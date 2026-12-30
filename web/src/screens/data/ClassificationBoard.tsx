@@ -63,7 +63,7 @@ import { NextTrainingButton } from '../../components/NextTrainingButton';
 import { useNarrow } from '../../useNarrow';
 import { ConfirmDialog, Drawer } from '../../components/Dialogs';
 import { DropZone } from '../../components/DropZone';
-import { FolderIcon, LockIcon } from '../../components/icons';
+import { collectDropped } from '../../components/files';
 import { PhotoLightbox, type LightboxAction, type PressedBy } from '../../components/PhotoLightbox';
 import { PhotoThumb } from '../../components/PhotoThumb';
 import { ProgressBar } from '../../components/ProgressBar';
@@ -159,8 +159,10 @@ interface BoardProps {
   /** 자료 정리 조건이 있을 때 조건 없는 전체 데이터 (준비 상태·점검은 전체로 판단한다) */
   base?: ClassificationDataset | undefined;
   uploading: boolean;
+  /** 판정 기준을 평가할 사진이 모자라는지 (자동 점검 칸에 둔다) */
+  evaluation?: ReactNode;
   /** 폴더 고르기 창을 열어 올린다 (이름표를 주면 그 이름표로) */
-  onImport: (files: File[]) => void;
+  onImport: (files: File[], labelId?: string) => void;
   onReadError: () => void;
   onPick: (labelId?: string) => void;
 }
@@ -247,6 +249,7 @@ export function ClassificationBoard({
   onPick,
   onImport,
   onReadError,
+  evaluation,
 }: BoardProps) {
   /** 학습 준비·점검·양품 이름표 자동 지정은 조건과 관계없이 전체 사진으로 본다 */
   const full = base ?? dataset;
@@ -276,6 +279,12 @@ export function ClassificationBoard({
   const fixedRoles = dataset.anomaly !== undefined;
   const move = useMovePhotos(projectId);
   const undo = useUndoLabels(projectId);
+  /**
+   * 크게 보기에서 되돌린 답이 왔다. 그 뒤로 남은 것은 목록을 다시 읽는 일뿐이다. 크게 보기는 되돌린 사진의 새 판을 이미 알고
+   * 되돌렸다고 말했으므로, 읽기가 끝나지 않았어도 다음 Z와 숫자 키를 받는다. 답을 모르면 목록이 올 때까지 잠근다.
+   */
+  const [undoAnswered, setUndoAnswered] = useState(false);
+  const undoing = undo.isPending && !undoAnswered;
   const api = useApi();
   const { labelUndo } = api;
   const lastingToast = useToast();
@@ -360,6 +369,7 @@ export function ClassificationBoard({
       (project.task === 'goodbad' ||
         (project.task === 'kinds' &&
           (requestedRole || !!project.normalLabelRequired || !!project.normalLabel))));
+  const answered = !legacy && !!project.normalLabel;
   useEffect(() => {
     if (!requestedRole || !showNormal) return;
     normalControl.current?.scrollIntoView({ block: 'nearest' });
@@ -600,6 +610,10 @@ export function ClassificationBoard({
               photos: missed.map((photoId) => ({ photoId, revision: revisions[photoId]! })),
               label: label.name,
               rest: rest.length,
+              pictures: missed.flatMap((id) => {
+                const p = photoOf(id);
+                return p ? [{ id, file: p.file, url: p.preview ?? p.original?.url ?? p.url }] : [];
+              }),
               moveRest: () => rest.length > 0 && moveTo(rest, target, label, undefined, true),
             });
           } else if (isRevisionConflict(err)) {
@@ -647,6 +661,7 @@ export function ClassificationBoard({
     if (inFlight.current !== null || undo.isPending) return;
     const all = Object.keys(left).length;
     setTaken({ text: K.undoing });
+    setUndoAnswered(false);
     undo.mutate(left, {
       onSuccess: ({ restored, changed }) => {
         const done = Object.keys(restored).length;
@@ -671,14 +686,16 @@ export function ClassificationBoard({
       return;
     }
     const entry = walk.last;
-    if (!entry || inFlight.current !== null || undo.isPending) return;
+    if (!entry || inFlight.current !== null || undoing) return;
     const { id } = entry.photo;
     setNotApplied(null);
+    setUndoAnswered(false);
     undo.mutate(
       { [id]: entry.after },
       {
         onSuccess: ({ restored }) => {
           const revision = restored[id];
+          setUndoAnswered(true);
           if (revision === undefined) walk.forget(entry);
           else walk.takeBack(entry, revision);
           setZoom((z) => z && { bin: z.bin, id });
@@ -690,14 +707,16 @@ export function ClassificationBoard({
     );
   };
 
-  const blocked =
+  /** 크게 보기의 키를 막는 일 */
+  const viewBlocked =
     uploading ||
     group.isPending ||
     binLoading ||
     setNormal.isPending ||
     remove.isPending ||
-    undo.isPending ||
+    undoing ||
     Boolean(work?.busy);
+  const blocked = viewBlocked || undo.isPending;
 
   /* 저장하는 동안 크게 보기에서 누른 키 하나: 앞 저장이 끝나면 그때 보던 사진에 쓴다. */
   const refuseWaiting = ({ photo, label }: Waiting, closing: boolean) => {
@@ -717,7 +736,7 @@ export function ClassificationBoard({
   };
   const applyWaiting = useRef(giveWaiting);
   applyWaiting.current = giveWaiting;
-  const turn = waiting !== null && !moving && !blocked;
+  const turn = waiting !== null && !moving && !viewBlocked;
   useEffect(() => {
     if (turn) applyWaiting.current();
   }, [turn]);
@@ -750,7 +769,7 @@ export function ClassificationBoard({
       photo: photo.id,
       saving: saving || null,
       waiting: waiting !== null,
-      blocked: blocked || saving === '',
+      blocked: viewBlocked || saving === '',
       question: differsFromImported(photo, label.name),
     });
     setNotApplied(answer === 'refuse' ? { file: photo.file, text: refusal('disabled') } : null);
@@ -759,11 +778,7 @@ export function ClassificationBoard({
       moveTo([photo.id], label.id, label, { from: photo, to: walk.next(photo.id) });
   };
   const refusal = (why: 'disabled' | 'loading') =>
-    inFlight.current !== null || undo.isPending
-      ? K.saving
-      : why === 'loading'
-        ? K.loading
-        : K.working;
+    inFlight.current !== null || undoing ? K.saving : why === 'loading' ? K.loading : K.working;
 
   /** 칸 전체 선택: 서버가 칸을 나눠 주었다면 나머지 사진을 먼저 받는다. */
   const selectWholeBin = (key: string, select: boolean) => {
@@ -893,7 +908,7 @@ export function ClassificationBoard({
   const readiness = full.inputIssues
     ? { ready: false, reason: W.format.blocked(full.inputIssues.total) }
     : (full.anomaly ?? classificationReadiness(full));
-  // 샘플은 일부러 작은 연습용 자료(양품 12 · 불량 12)라 "이름표당 20장 이상" 권고로 시작하지 않는다.
+  // 샘플은 일부러 작은 연습용 자료(양품 12 · 불량 12)라 사진 수 권고로 시작하지 않는다.
   const warnings = classificationWarnings(full, project.normalLabel).filter(
     (w) =>
       (!fixedRoles || w.action?.kind === 'dedupe' || w.action?.kind === 'selectUnlabeled') &&
@@ -963,7 +978,8 @@ export function ClassificationBoard({
       if (!l || !shortcut) return [];
       const same = walk.place(p.id) === l.id;
       // 다른 사진을 저장하는 동안에는 한 번 더 받아 둔다 (pressDuringSave).
-      const free = !blocked && !waiting && (!moving || (moving.advance?.from.id ?? p.id) !== p.id);
+      const free =
+        !viewBlocked && !waiting && (!moving || (moving.advance?.from.id ?? p.id) !== p.id);
       return {
         key: l.id,
         label: LB.moveTo(l.name),
@@ -983,7 +999,7 @@ export function ClassificationBoard({
             label: K.undo,
             shortcut: 'z',
             anytime: true,
-            disabled: busy,
+            disabled: moving !== null || waiting !== null || viewBlocked || missingSelection,
             aim: `${walk.last.photo.id}:${walk.last.after}`,
             onAction: (by: PressedBy) => undoLast(p, by),
             onRefused: () => setNotApplied({ file: p.file, text: refusal('disabled') }),
@@ -1099,6 +1115,9 @@ export function ClassificationBoard({
     readiness.ready &&
     asksNormalLabel(project, labelNames, { declined });
   const askHere = asksNormal && manage;
+  /** 아래 띠가 양품을 묻는 동안 오른쪽 칸은 같은 물음을 두지 않는다. 링크로 이 칸을 찾아온 사람과 저장 전의 확인은 남긴다. */
+  const askedBelow =
+    asksNormal && !legacy && !requestedRole && !(setNormal.error instanceof GoodLabelWaiting);
   const refused = setNormal.isError
     ? !(setNormal.error instanceof ApiError)
       ? M.normalFailed
@@ -1113,7 +1132,9 @@ export function ClassificationBoard({
       {work?.progress ? (
         <b>{work.progress}</b>
       ) : setNormal.isPending ? (
-        <span role="status">{M.normalSaving}</span>
+        <span role="status">
+          {askedBelow && readingEvaluations ? M.normalReading : M.normalSaving}
+        </span>
       ) : asksNormal ? (
         manage ? (
           <b>{M.normalAsk}</b>
@@ -1154,24 +1175,6 @@ export function ClassificationBoard({
           onSent={asking.moveRest}
         />
       )}
-      {!uploading && (
-        <DropZone compact id="dropzone" onFiles={onImport} onReadError={onReadError}>
-          <span className="drop-row">
-            <FolderIcon />
-            <span>
-              <b>{M.addMoreTitle}</b>{' '}
-              <span className="muted small">{fixedRoles ? A.folderHint : M.addMoreHint}</span>
-            </span>
-            <Button size="sm" disabled={busy} onClick={() => onPick()}>
-              {M.pickFolder}
-            </Button>
-          </span>
-          <span className="privacy">
-            <LockIcon /> {data.privacyShort}
-          </span>
-        </DropZone>
-      )}
-
       {retryMove && (
         <div className="upload warn" role="alert" tabIndex={-1} ref={conflictNotice}>
           <p>
@@ -1210,7 +1213,23 @@ export function ClassificationBoard({
           {missing.length ? K.importedMissing(missing) : K.importedHow}
         </p>
       )}
-      <div className="board-summary">
+      {/* 사진을 넣는 곳, 장수, 정렬을 한 줄에 둔다. 폴더는 이 줄 어디에나 놓을 수 있다. */}
+      <DropZone
+        compact
+        className="board-summary"
+        {...(!uploading && { id: 'dropzone' })}
+        disabled={uploading}
+        onFiles={onImport}
+        onReadError={onReadError}
+      >
+        {!uploading && (
+          <span className="drop-row" title={fixedRoles ? A.folderHint : M.addMoreHint}>
+            <b>{M.addMoreTitle}</b>
+            <Button size="sm" disabled={busy} onClick={() => onPick()}>
+              {M.pickFolder}
+            </Button>
+          </span>
+        )}
         <div className="summary" aria-label={M.summaryLabel}>
           <span>
             <b>{organize?.active ? M.summaryFiltered(total) : M.summaryTotal(total)}</b>
@@ -1226,7 +1245,7 @@ export function ClassificationBoard({
         </div>
 
         {control}
-      </div>
+      </DropZone>
       <div className="s2-grid">
         <div className="bins">
           {needsLabels && labelControls}
@@ -1249,7 +1268,8 @@ export function ClassificationBoard({
                 id={`bin-${key}`}
                 aria-label={M.binAria(name, binTotal)}
                 onDragOver={(e) => {
-                  if (!dragIds.current) return;
+                  if (!dragIds.current && !(label && e.dataTransfer.types.includes('Files')))
+                    return;
                   e.preventDefault();
                   setOverBin(key);
                 }}
@@ -1258,6 +1278,16 @@ export function ClassificationBoard({
                 }}
                 onDrop={(e) => {
                   const dragged = dragIds.current;
+                  if (!dragged && label && e.dataTransfer.types.includes('Files')) {
+                    e.preventDefault();
+                    setOverBin(null);
+                    if (!busy)
+                      void collectDropped(e.dataTransfer).then(
+                        (files) => onImport(files, label.id),
+                        onReadError,
+                      );
+                    return;
+                  }
                   if (!dragged) return;
                   e.preventDefault();
                   dragIds.current = null;
@@ -1452,91 +1482,107 @@ export function ClassificationBoard({
         </div>
 
         <aside className="side" aria-label={M.checks}>
-          {showNormal && (
-            <div className="warn info normalbox stack-sm">
-              <b>
-                <label htmlFor="normal-label">{M.normalTitle}</label>
-              </b>
-              <p>
-                {legacy
-                  ? M.normalLegacyHint
-                  : !full.labels.length
-                    ? M.normalNeedsLabels
-                    : M.normalBody}
-              </p>
-              {!manage && <p className="small muted">{permission.manage}</p>}
-              <select
-                ref={normalControl}
-                id="normal-label"
-                className="select"
-                value={project.normalLabel ?? ''}
-                disabled={!operate || !manage || setNormal.isPending || !full.labels.length}
-                onChange={(e) => {
-                  const value = e.currentTarget.value;
-                  if (legacy || trained || project.task === 'kinds')
-                    setPendingRole({ value, seen: revision });
-                  else saveNormal(value);
-                }}
-              >
-                <option value="">{legacy ? M.normalLegacy : M.normalNone}</option>
-                {full.labels.map((l) => (
-                  <option key={l.id} value={l.name} title={l.name} disabled={ambiguous}>
-                    {shortLabel(l.name, labelNames)}
-                  </option>
-                ))}
-              </select>
-              {setNormal.isPending && readingEvaluations && (
-                <p className="small" role="status">
-                  {M.normalReading}
-                </p>
+          {askedBelow
+            ? askHere && (
+                // 물음은 아래 띠에 한 번만 있다. 답 대신 종류 분류로 바꾸는 길만 여기에 둔다.
+                <div>
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => setPendingRole({ value: '', seen: revision })}
+                  >
+                    {M.normalAskKinds}
+                  </Button>
+                </div>
+              )
+            : showNormal && (
+                // 정한 뒤에는 한 줄만 남긴다. 이 이름표를 다시 바꾸는 곳도 여기이다.
+                <div className={answered ? 'normalbox answered' : 'warn info normalbox stack-sm'}>
+                  <b>
+                    <label htmlFor="normal-label">{M.normalTitle}</label>
+                  </b>
+                  {!answered && (
+                    <p>
+                      {legacy
+                        ? M.normalLegacyHint
+                        : !full.labels.length
+                          ? M.normalNeedsLabels
+                          : M.normalBody}
+                    </p>
+                  )}
+                  {!manage && <p className="small muted">{permission.manage}</p>}
+                  <select
+                    ref={normalControl}
+                    id="normal-label"
+                    className="select"
+                    value={project.normalLabel ?? ''}
+                    disabled={!operate || !manage || setNormal.isPending || !full.labels.length}
+                    onChange={(e) => {
+                      const value = e.currentTarget.value;
+                      if (legacy || trained || project.task === 'kinds')
+                        setPendingRole({ value, seen: revision });
+                      else saveNormal(value);
+                    }}
+                  >
+                    <option value="">{legacy ? M.normalLegacy : M.normalNone}</option>
+                    {full.labels.map((l) => (
+                      <option key={l.id} value={l.name} title={l.name} disabled={ambiguous}>
+                        {shortLabel(l.name, labelNames)}
+                      </option>
+                    ))}
+                  </select>
+                  {setNormal.isPending && readingEvaluations && (
+                    <p className="small" role="status">
+                      {M.normalReading}
+                    </p>
+                  )}
+                  {!answered && (
+                    <p className="small muted">
+                      {legacy
+                        ? legacy.length
+                          ? M.normalLegacyNames(legacy)
+                          : M.normalLegacyEmpty
+                        : project.normalLabelRequired
+                          ? M.normalRequired
+                          : M.normalUnset}
+                    </p>
+                  )}
+                  {askHere && (
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setPendingRole({ value: '', seen: revision })}
+                    >
+                      {M.normalAskKinds}
+                    </Button>
+                  )}
+                  {legacy && operate && manage && (
+                    <Button
+                      size="sm"
+                      disabled={setNormal.isPending}
+                      onClick={() => setPendingRole({ value: '', seen: revision })}
+                    >
+                      {M.normalLegacyStop}
+                    </Button>
+                  )}
+                  {setNormal.error instanceof GoodLabelWaiting && wantedNormal ? (
+                    <GoodLabelWaitingNote
+                      waiting={setNormal.error}
+                      label={wantedNormal}
+                      onConfirm={(misses) =>
+                        saveNormal(wantedNormal, setNormal.variables?.revision, misses)
+                      }
+                    />
+                  ) : (
+                    refused &&
+                    !askHere && (
+                      <p className="small" role="alert">
+                        {refused}
+                      </p>
+                    )
+                  )}
+                </div>
               )}
-              <p className="small muted">
-                {legacy
-                  ? legacy.length
-                    ? M.normalLegacyNames(legacy)
-                    : M.normalLegacyEmpty
-                  : project.normalLabel
-                    ? M.normalSet(project.normalLabel)
-                    : project.normalLabelRequired
-                      ? M.normalRequired
-                      : M.normalUnset}
-              </p>
-              {askHere && (
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => setPendingRole({ value: '', seen: revision })}
-                >
-                  {M.normalAskKinds}
-                </Button>
-              )}
-              {legacy && operate && manage && (
-                <Button
-                  size="sm"
-                  disabled={setNormal.isPending}
-                  onClick={() => setPendingRole({ value: '', seen: revision })}
-                >
-                  {M.normalLegacyStop}
-                </Button>
-              )}
-              {setNormal.error instanceof GoodLabelWaiting && wantedNormal ? (
-                <GoodLabelWaitingNote
-                  waiting={setNormal.error}
-                  label={wantedNormal}
-                  onConfirm={(misses) =>
-                    saveNormal(wantedNormal, setNormal.variables?.revision, misses)
-                  }
-                />
-              ) : (
-                refused &&
-                !askHere && (
-                  <p className="small" role="alert">
-                    {refused}
-                  </p>
-                )
-              )}
-            </div>
-          )}
           <h2>{M.checks}</h2>
           <div className="warns" aria-live="polite">
             {!busy && !warnings.length && !full.anomaly?.warnings.length && (
@@ -1574,6 +1620,7 @@ export function ClassificationBoard({
           {dataset.anomaly?.warnings.map((warning) => (
             <WarningBox key={warning} tone="warn" title={M.criteriaCheck} body={warning} />
           ))}
+          {evaluation}
           {!fixedRoles && <p className="small muted">{M.splitNote}</p>}
           <p className="small muted">{M.selectHelp}</p>
           {!uploading && <AllowanceLine kind="uploads" />}
@@ -1738,7 +1785,9 @@ export function ClassificationBoard({
             <>
               {selected.size === 0 && readinessNote}
               <NextTrainingButton
-                variant={training.operate && !training.settings ? 'primary' : 'default'}
+                variant={
+                  training.operate && !training.settings && !selected.size ? 'primary' : 'default'
+                }
                 title={operate ? undefined : '이 작업에 필요한 권한이 없습니다.'}
                 disabled={!operate || (!readiness.ready && !trySynthesis) || busy || askHere}
                 onClick={() =>

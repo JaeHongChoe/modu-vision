@@ -138,7 +138,7 @@ def test_a_script_cannot_pass_a_photo_that_was_never_opened(team, monkeypatch, p
         decide(api, run, summary, photo, "OK", 0, visibleMs=900, seen=False).raise_for_status()
     api.headers.update(login(api, "member"))
     if path == "second":
-        reply = decide(api, run, summary, photo, "OK", 1, **times, seen=False)
+        reply = decide(api, run, summary, photo, "OK", 0, **times, seen=False)   # the number that they are shown (R195)
         assert reply.status_code == 422 and reply.json()["code"] == "photo_not_shown", reply.text
         accepted = waiting(app, api, run)["agreed"]
     else:
@@ -347,16 +347,17 @@ def test_a_total_is_the_same_whether_or_not_first_opinions_are_displayed(team, m
     assert opened >= {"/operation-trends?days=7", "/drift", "/field", "/reject-safety", "/models/model/calibration",
                       *OPEN_TOTALS["decision_summary"]}, hidden
     reports = {path for path in hidden if "report" in path}
-    refused = {path for path in reports if hidden[path][0] == 403 and "blind_second_check" in hidden[path][1]}
+    refused = {path for path in reports if hidden[path][0] == 403 and "report_photos_open" in hidden[path][1]}
     # A reject waits for a second person as well: what was said about it is as hidden as a pass.
-    assert refused == reports and len(reports) == 5, hidden
+    assert refused == {path for path in reports if path.endswith("/reports")} and len(refused) == 2, hidden
+    assert {hidden[path][0] for path in reports - refused} == {404}, hidden   # there is no report of that number
     # What is left is about the role or about a file that does not exist, never about a waiting photo.
     assert {status for path, (status, _) in hidden.items() if path not in opened} <= {403, 404}, hidden
     show_first_opinions(app, base, True)
     shown = figures(api, base, run)
     require({path: shown[path] for path in shown if path not in reports} ==
             {path: hidden[path] for path in hidden if path not in reports}, hidden)
-    assert shown["/inspections/{jid}/reports"][0] == 202 and "blind_second_check" not in str(shown), shown
+    assert shown["/inspections/{jid}/reports"][0] == 202 and "report_photos_open" not in str(shown), shown
 
 
 @pytest.mark.parametrize("role", ["inspector", "viewer", "labeller", "manager"])

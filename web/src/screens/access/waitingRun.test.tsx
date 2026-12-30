@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { ApiProvider, keys, type InspectionRow, type InspectionRun, type Project } from '../../api';
 import { createFakeApi } from '../../api/fake';
+import { release } from '../../messages.release';
 import { RunStatus } from '../inspection/RunStatus';
 import { RunView } from '../inspection/RunView';
 import { InspectionDetail, LimitedRuns } from './ProjectRoute';
@@ -56,10 +57,16 @@ function page(role: '담당자' | '검사자', data: InspectionRun, rows: Inspec
     access: { role: role === '담당자' ? 'manager' : 'inspector', actions },
   } as unknown as Project;
   qc.setQueryData(keys.inspection('p1', 'run-1'), data);
-  for (const word of ['REVIEW', 'NG', 'OK'])
+  for (const word of ['REVIEW', 'NG', 'OK', 'all'])
     for (const order of ['id', 'defect'])
       qc.setQueryData([...keys.inspectionRows('p1', 'run-1', word), order, true], {
-        pages: [{ items: word === 'REVIEW' ? rows : [], nextCursor: null, total: rows.length }],
+        pages: [
+          {
+            items: word === 'REVIEW' || word === 'all' ? rows : [],
+            nextCursor: null,
+            total: rows.length,
+          },
+        ],
         pageParams: [0],
       });
   const Page = role === '담당자' ? RunView : InspectionDetail;
@@ -85,7 +92,7 @@ describe.each(['담당자', '검사자'] as const)('%s의 검사 화면', (role)
   it('실시간 검사가 기다리면 제목과 표지도 검사하는 중이라고 말하지 않는다', () => {
     const html = page(role, run({ watch, waitsForFile }));
     expect(html).toContain('저장 대기');
-    for (const word of ['실시간으로 검사하는 중입니다', '지켜보는 중', '>검사 중<'])
+    for (const word of ['실시간으로 검사하는 중입니다', '받는 중', '>검사 중<'])
       expect(html).not.toContain(word);
   });
 
@@ -123,6 +130,55 @@ describe.each(['담당자', '검사자'] as const)('%s의 검사 화면', (role)
     );
   });
 });
+
+it.each(['담당자', '검사자'] as const)(
+  '판정할 것이 남은 사진만 ‘확인’이고 나머지는 ‘보기’다: %s',
+  (role) => {
+    const photo = (id: number, over: Partial<InspectionRow>): InspectionRow => ({
+      id,
+      name: `${id}.png`,
+      verdict: 'REVIEW',
+      decision: null,
+      reviewer: null,
+      reviewedAt: null,
+      decisionRevision: 0,
+      ...over,
+    });
+    const html = page(role, run({ state: 'completed', processed: 4, reviewCount: 2 }), [
+      photo(1, {}),
+      photo(2, { decision: 'NG' }),
+      photo(3, { decision: 'OK', needsReview: true, secondCheck: 'pending' }),
+    ]);
+    const action = (id: number) =>
+      new RegExp(`data-inspection-row="${id}".*?<button[^>]*>([^<]*)</button></td></tr>`).exec(
+        html,
+      )?.[1];
+    expect([1, 2, 3].map(action)).toEqual(['확인', '보기', '확인']);
+  },
+);
+
+it.each([
+  ['담당자', 1],
+  ['담당자', 3],
+  ['검사자', 1],
+  ['검사자', 3],
+] as const)(
+  '자동 합격을 열지 않는다는 문장은 %s의 검사 화면에 한 번만 있다 (합격 후보 %i장)',
+  (role, count) => {
+    const rows = Array.from({ length: count }, (_, at) => ({
+      id: at + 1,
+      name: `${at + 1}.png`,
+      verdict: 'REVIEW',
+      reason: 'pass_candidate_held',
+      decision: null,
+      reviewer: null,
+      reviewedAt: null,
+      decisionRevision: 0,
+    })) as InspectionRow[];
+    const html = page(role, run({ state: 'completed', processed: 4, reviewCount: count }), rows);
+    expect(html.split(release.automaticPass).length - 1).toBe(1);
+  },
+);
 
 it('검사 목록은 기다리는 검사를 검사 중이라고 적지 않는다', () => {
   const list = (data: InspectionRun) => {

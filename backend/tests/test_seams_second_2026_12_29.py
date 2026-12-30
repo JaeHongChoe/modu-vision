@@ -166,6 +166,7 @@ def test_an_unknown_answer_holds_while_another_model_is_examined(prepared, part,
         assert not orientation.stands(project, MODEL)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("answered", (True, False), ids=("its check has answered", "its check has still to answer"))
 def test_the_pass_copy_of_an_examined_model_leaves_while_another_model_is_examined(
         prepared, verified, monkeypatch, tmp_path, answered):  # noqa: F811
@@ -256,6 +257,7 @@ WAYS = {   # what takes the copy of a pass out, and what ends that
 }
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("way", WAYS)
 def test_a_copy_that_left_the_pass_folder_on_this_server_comes_back_for_a_person_only(sorting, way):  # noqa: F811
     live, (by_a_person, ends, stands_again) = sorting, WAYS[way]
@@ -274,6 +276,7 @@ def test_a_copy_that_left_the_pass_folder_on_this_server_comes_back_for_a_person
     lies(live, PASS, PASS)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_stop_between_the_move_and_its_record_does_not_bring_the_copy_back(sorting, monkeypatch):  # noqa: F811
     live = sorting
     passed_before_the_restore(live, by_a_person=True)
@@ -288,6 +291,7 @@ def test_a_stop_between_the_move_and_its_record_does_not_bring_the_copy_back(sor
     back(live)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("upgrade", (False, True))
 def test_a_server_that_an_earlier_version_restored_keeps_out_what_it_moved_out(sorting, upgrade):  # noqa: F811
     live = sorting

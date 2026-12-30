@@ -189,7 +189,7 @@ def test_blocked_catch_points_to_earlier_pending_review(tmp_path):
         confirm(db, newer, "NG")
         totals = evidence.read(db, cfg["key"])
         assert totals["caught"] == 0
-        assert totals["waitingForReview"] == {"runId": "run", "rowId": 1, "decisionId": "a"}
+        assert totals["waitingForReview"] == {"runId": "run", "rowId": 1, "decisionId": "a", "returnedFor": None, "heldCaught": 1}
         confirm(db, older, "OK")
         totals = evidence.read(db, cfg["key"])
         assert totals["caught"] == 1 and totals["waitingForReview"] is None
@@ -360,7 +360,8 @@ def test_pending_second_check_blocks_a_later_catch_without_replaying_a_receipt(t
         confirm(db, following, "NG")
         field = evidence.read(db, cfg["key"])
         assert field["caught"] == 95 and field["secondChecksPending"] == 1
-        assert field["waitingForReview"] == dict(runId="run", rowId=1, decisionId="run-1", secondCheck=True)
+        assert field["waitingForReview"] == dict(runId="run", rowId=1, decisionId="run-1", secondCheck=True,
+                                                 returnedFor=None, heldCaught=1)
         db.execute("insert into mes.field_review_state values(1,'100/old') on conflict(slot) do update set version='100/old'")
         # One agreement completes two parts. Only the gate transition is new.
         prior = db.execute("select count(*) from mes.outbox").fetchone()[0]

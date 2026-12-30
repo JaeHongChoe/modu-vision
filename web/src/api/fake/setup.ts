@@ -296,7 +296,7 @@ export function createFakeSetup(opts: {
   let daysSaved: { days: number; at: string; included: number | null } | null = null;
   const EXISTING_COPIES = 1284;
   // 한 번에 지울 사본이 많아 멈춘 정리. 확인하면 다음에 읽을 때 지운 결과를 보인다.
-  const REMOVAL = { count: 1_250, total: 1_260 };
+  const REMOVAL = { count: 1_250, total: 1_260, until: Date.now() / 1000 - 90 * 86400 };
   let removal: 'asked' | 'confirmed' | 'done' | null = opts.copiesQuestion ? 'asked' : null;
   const reports = (): CopyReports => {
     const now = Date.now() / 1000;
@@ -304,6 +304,7 @@ export function createFakeSetup(opts: {
     return {
       items: [
         {
+          folderId: 'inspection-output',
           name: '검사 결과 보관',
           output: '/srv/inspection/sorted',
           checkedAt: now - 1200,
@@ -500,6 +501,9 @@ export function createFakeSetup(opts: {
       };
       return list();
     },
+    async getHeldWork() {
+      return { count: 0, freeAt: null, projects: [], unread: 0 };
+    },
     async getAdminSummary(): Promise<AdminSummary> {
       await sleep(80 / opts.speedUp);
       const items = (await list()).items;
@@ -642,10 +646,10 @@ export function createFakeSetup(opts: {
       if (removal === 'confirmed') removal = 'done';
       return now;
     },
-    async confirmCopyRemoval(password, _name, count) {
+    async confirmCopyRemoval(password, seen) {
       await sleep(120 / opts.speedUp);
       if (opts.team) confirmed(password);
-      if (removal !== 'asked' || count !== REMOVAL.count)
+      if (removal !== 'asked' || seen.count !== REMOVAL.count)
         throw fail('copy_removal_not_waiting', '확인을 기다리는 사본 정리가 없습니다.');
       removal = 'confirmed';
       return reports();

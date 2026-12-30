@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openDecidedElsewhere } from './confirm';
 import { lowWindow as LW } from '../src/messages.lowwindow';
+import { openFaultApp } from './fault-app';
 
 /**
  * 포인터로 기록한 바로 그 자리에서 포인터를 옮기지 않은 채 다른 단추를 누르면 받지 않는다 (confirmGate.ts의 LastAct).
@@ -16,11 +18,22 @@ const CLOSURE_OVER_PASS =
 /** 두 판정 단추의 자리를 서로 바꾼다 */
 const SWAPPED = '.review .decide-buttons { direction: rtl }';
 
-async function startRun(page: Page, query: string) {
-  await page.goto('/p/recent-screw/operate/inspect?fake=fast' + query);
+async function startRun(page: Page, query: string, mixed = false) {
+  const path = '/p/recent-screw/operate/inspect?fake=fast' + query;
+  if (mixed) {
+    await openFaultApp(page, path);
+    await page.evaluate(() => {
+      const access = window.runFaults.api.projectAccess!;
+      const queue = access.queue.bind(access);
+      access.queue = (id, options) => queue(id, { ...options, rejects: undefined });
+    });
+  } else await page.goto(path);
   const helper = page.locator('.assistant-toggle[aria-expanded="true"]');
   if (await helper.count()) await helper.click();
-  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  const folder = page.getByRole('radio', { name: '서버 폴더' });
+  // 좁은 창에서는 아래에 붙은 시작 막대가 이 선택을 가린다: 사람처럼 스크롤해 보이게 한 뒤 고른다
+  await folder.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await folder.check({ force: true });
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^(검사를 마쳤|자동 검사 후)/ }).waitFor();
@@ -208,8 +221,14 @@ for (const [width, height] of STACKED)
   });
 
 /** 첫 확인에서 키로 차례대로 확정하고, 오늘에서 두 사람 확인을 맡아 연다. */
-async function openCheck(page: Page, scene: string, firsts: readonly ('f' | 'p')[]) {
-  await startRun(page, `&review=${scene}`);
+async function openCheck(
+  page: Page,
+  scene: string,
+  firsts: readonly ('f' | 'p')[],
+  /** 합격과 불합격의 확인을 나누지 않는 서버 */
+  mixed = false,
+) {
+  await startRun(page, `&review=${scene}`, mixed);
   const p = parts(page);
   for (let i = 0; i < 20 && !(await p.reject.isVisible()); i++) await page.keyboard.press(']');
   for (const key of firsts) {
@@ -306,7 +325,8 @@ test('동의는 기록하는 판정의 일이다: 합격에 대한 동의와 불
 }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1366, height: 668 });
-  const p = await openCheck(page, 'second-inspection-shown', ['f', 'p', 'f', 'p', 'f']);
+  // 합격과 불합격의 확인은 서로 다른 목록이지만, 목록을 나누지 않는 서버에서도 이 규칙은 지켜야 한다.
+  const p = await openCheck(page, 'second-inspection-shown', ['f', 'p', 'f', 'p', 'f'], true);
   const spot = await middle(page, /동의/);
   const review = page.locator('.review');
   const refused: string[] = [];
@@ -359,10 +379,7 @@ async function openSettlement(page: Page) {
     .evaluate((photo) => photo.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await ready(page);
   await page.keyboard.press('Escape');
-  await page
-    .locator('table.run-table tbody tr', { hasText: '불합격으로 확정 · 다른 사용자' })
-    .getByRole('button')
-    .click();
+  await openDecidedElsewhere(page);
   const record = page.getByRole('button', { name: '다른 의견으로 기록', exact: true });
   await record.click();
   // 두 번째 누름은 이 사진이 0.4초 보인 뒤에 받는다
@@ -411,7 +428,12 @@ for (const [width, height] of [
     // 사진 전체가 머리글 바로 아래에 보이도록 옮긴다
     await page.locator('.review-image').evaluate((photo) => {
       photo.scrollIntoView({ block: 'start', behavior: 'instant' });
-      const bar = document.querySelector('.op-tabs')!.getBoundingClientRect().bottom;
+      // 휴대전화 너비에서는 묶음 줄이 없어 머리글이 마지막 줄이다
+      const bar = Math.max(
+        ...['header.top', '.op-tabs'].map(
+          (name) => document.querySelector(name)!.getBoundingClientRect().bottom,
+        ),
+      );
       window.scrollBy({ top: photo.getBoundingClientRect().top - bar, behavior: 'instant' });
     });
     await expect(submit).toBeEnabled();
@@ -440,6 +462,9 @@ test('420×800: 안내가 나와 이견 정리 양식이 움직여도 같은 자
     content: `.settle-form button[type=submit] { position: relative; z-index: 1; left: ${spot[0] - at[0]}px }`,
   });
   await page.evaluate((by) => window.scrollBy({ top: by, behavior: 'instant' }), at[1] - spot[1]);
+  // 양식이 사진 바로 아래에 있어 화면을 옮기는 것만으로 닿지 않으면 나머지는 단추를 내린다
+  const rest = spot[1] - (await middle(page, '이견 정리 기록'))[1];
+  await page.addStyleTag({ content: `.settle-form button[type=submit] { top: ${rest}px }` });
   await expect(submit).toBeEnabled();
   expect(await under(page, spot)).toBe('이견 정리 기록');
   for (let i = 0; i < 3; i++) {
@@ -662,15 +687,37 @@ for (const [width, height] of [
     await approve.hover();
     const spot = await middle(page, '승인하고 실행');
     await page.mouse.click(...spot);
-    await expect(card).toContainText('스냅샷 만들기');
+    await expect(card).toContainText('자료 시점 저장');
     // 다음 요청의 승인 단추가 저절로 같은 자리에 온다
     await expect.poll(() => under(page, spot)).toBe('승인하고 실행');
     await page.mouse.click(...spot);
     await expect(card).toContainText(LW.approvalSamePlace);
     await expect(card.locator('.place-note')).toBeInViewport({ ratio: 1 });
-    await expect(card).toContainText('스냅샷 만들기');
+    await expect(card).toContainText('자료 시점 저장');
     await page.mouse.move(spot[0] + 60, spot[1] - 60);
     await approve.click();
     await expect(card).toHaveCount(0);
     await expect(dock).toContainText('두 작업을 마쳤습니다.');
   });
+
+test('저장하지 못한 판정이 있는 목록을 열자마자 누른 ‘확인’도 그 사진을 연다', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await startRun(page, ',stale-policy');
+  const p = parts(page);
+  await page.getByLabel('처리 불가 사유').fill('파일 손상');
+  await p.close.click();
+  await expect(page.locator('.unsaved-decisions')).toContainText('저장되지 않은 판정이 1장');
+  // 목록이 그려진 바로 그때 누른다: 목록과 함께 놓인 안내 줄은 아무것도 움직이지 않았다
+  await page.evaluate(() => {
+    const press = () => {
+      const row = document.querySelector('table.run-table [data-inspection-row="10"] .row-open');
+      if (!row) return void requestAnimationFrame(press);
+      const at = { bubbles: true, cancelable: true, detail: 1 };
+      row.dispatchEvent(new PointerEvent('pointerdown', at));
+      row.dispatchEvent(new MouseEvent('click', at));
+    };
+    press();
+  });
+  await page.keyboard.press('Escape');
+  await expect(p.heading).toHaveText('No. 10');
+});

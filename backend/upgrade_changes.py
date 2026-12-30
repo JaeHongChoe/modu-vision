@@ -101,14 +101,14 @@ LEFT = {store: set(names.split()) for store, names in {
         transfer_rate""",
     LEDGER: """alert_first_failure alert_round_start carry_index carry_lines carry_pending carry_returned carry_runs
         commissioning_decisions commissioning_window copy_files copy_findings damaged_decisions decision_revisions decisions deleted_read deleted_words
-        delivery_attempts drift_dirty drift_note drift_order drift_queued drift_recalls drift_sent export_copy_returns export_copy_started failed_alerts
-        field_behind field_bundle_size field_checks field_image_writes field_images field_notices field_policy field_recounts
+        delivery_attempts drift_facts drift_fill drift_dirty drift_note drift_order drift_queued drift_recalls drift_sent export_copy_returns export_copy_started failed_alerts
+        field_behind field_bundle_links field_bundle_size field_checks field_image_writes field_images field_notices field_policy field_recounts
         field_repairs field_review_state field_summary field_tallies field_tally_cohorts field_tally_delta field_tally_names
         field_tally_rows field_tally_units field_units hook_actor hook_revision input_stopped ledger_identity legacy_held line_copies
         line_findings line_question line_requests line_single_checked line_single_passes line_words live_copy_returns
         live_copy_returns_by_photo mail_accepted mail_active mail_attempts mail_coverage mail_failed mail_first_failure
         mail_manual_round mail_outbox mail_round_start manual_alert_round notice_change_items notice_changes notice_look
-        notice_place notice_receiver notice_told outbox photo_copies photo_decisions photo_disputes reject_alerts
+        notice_place notice_receiver notice_start notice_told outbox photo_copies photo_decisions photo_disputes reject_alerts
         removal_revision restored_at restored_copies restored_folders restored_numbers restored_records restored_revision
         restored_runs review_pace sheet_changes sheet_choices trend_facts trend_line_reviews trend_lookup trend_lookup_fill
         trend_ready trend_run_reviews trend_totals trend_types trend_waiting unread_notices""",
@@ -150,10 +150,10 @@ SETTINGS = {
     "reviewCapacity": "근무조당 확인 가능 수", "unnumberedParts": "번호 없는 사진의 부품 수 확인",
     "smallestDefectPixels": "찾아야 하는 가장 작은 불량 크기", "partCheckAllowed": "부품 직접 확인 합격",
     "activeModelId": "운영 모델", "designationRemoval": "운영 모델 지정 해제", "passRuleRevision": "자동 합격 기준 번호",
-    "review_threshold": "판정 기준", "missRateTarget": "목표 미검률", "targetReviewShare": "확인으로 보낼 양품 비율",
+    "review_threshold": "판정 기준", "missRateTarget": "놓친 불량 비율 목표", "targetReviewShare": "확인으로 보낼 양품 비율",
     "autoPassMinimumDefects": "자동 합격에 필요한 확인 불량 수", "autoPassPolicyVersion": "자동 합격 규칙의 판",
     "autoOkOverride": "자동 합격 허용", "autoPassException": "자동 합격 예외", "legacyUnverifiedPass": "확인 전 자동 합격",
-    "exceptionWithdrawal": "자동 합격 예외 해제", "missTargetReset": "목표 미검률 초기화",
+    "exceptionWithdrawal": "자동 합격 예외 해제", "missTargetReset": "놓친 불량 비율 목표 초기화",
     "minimumReset": "확인 불량 수 초기화", "passesBeforeTightening": "기준을 조이기 전의 합격 모델",
     "calibrations": "판정 기준 보정", "driftThresholds": "변화 감지 기준", "driftWatchSettings": "변화 감지 보류 설정",
     "driftHold": "변화 감지에 따른 자동 합격 보류", "inspectionRegion": "검사 영역과 가릴 영역",
@@ -177,6 +177,7 @@ RECORDS = {
     "archivedInspections", "inspectionReviewRevision", "designationHistory", "passCriterionHistory", "autoOkHistory",
     "calibrationHistory", "inspectionRegionHistory", "driftHoldHistory", "accessHistory", "mapNotes", "artifactAudit",
     "artifactAuditOffset", "import_keys", "fieldCandidates", "fieldComparisons", "fieldFrozenAt", "fieldHoldout",
+    "usedRequests",       # the requests whose object was deleted
     "creationReceipt", "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
     "driftHoldNumber",    # how many holds there ever were: it only goes up; the hold itself is above
     "driftWatchStart",    # from which record on the watch compares

@@ -2,9 +2,11 @@
 
 The model and its input manifest are the saved classification seed of evaluation_charts_fixture. The inspected parts are
 written to the decision store as confirmations of the policy in force: 100 defective parts the model held or rejected
-and 60 good parts, one every three minutes. ``--missed`` adds one defective part the model would pass, ``--waiting``
-two photos nobody has judged, ``--few`` keeps only five defective parts, ``--unnumbered`` sends seven of the defective
-photos without a part number. The pixels of every photo are stored as an inspection stores them.
+and 60 good parts, one every three minutes. They are photos of one folder inspection, deleted since, each part in a
+subfolder of its own: the name of that folder stands for the part number. (No line records: this release opens no data folder with one.)
+``--missed`` adds one defective part the model would pass, ``--waiting`` two photos nobody has judged, ``--few`` keeps
+only five defective parts, ``--unnumbered`` puts seven of the defective photos in no subfolder. The pixels of every photo
+are stored as an inspection stores them.
 Prints the project id. ``--crowded`` prints instead the HTML report of a sheet with every line its signed page can carry,
 made in an installation of its own: a restore belongs to the data folder that the other tests share.
 """
@@ -14,12 +16,13 @@ import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
 from backend.tests.model_fixture import write_model
 from backend.api.v2 import decision_records as ledger
-from backend.api.v2 import evaluation_newness, inspection, store
+from backend.api.v2 import drift_watch, evaluation_newness, field_evidence, inspection, store
 from backend.main import create_app
 
 from .evaluation_charts_fixture import classification, project_of
@@ -48,33 +51,47 @@ def seed(project_dir, *, missed=False, waiting=False, few=False, unnumbered=Fals
     now = datetime.now(timezone.utc)
     rows = parts(missed, waiting, few)
     start = now - timedelta(minutes=3 * len(rows) + 5)
+    run = uuid4().hex
     with store.transaction(project) as state:
         for entry in state["designationHistory"]:
             entry["at"] = (start - timedelta(hours=1)).isoformat()
         state.pop(store.CRITERION_EVENTS, None)
+        # A pass counts only while its inspection is there or a person deleted it. Of a deleted one the ledger keeps the records.
+        state.setdefault("archivedInspections", {})[run] = dict(deletedAt=now.isoformat())
     digests = [hashlib.sha256(f"{project_id}/{i}".encode()).hexdigest() for i in range(len(rows))]
     evaluation_newness.put(project, {digest: ("file:" + digest, "shown:" + digest) for digest in digests})
+    state = store.read_state(project)
     policy = inspection.freeze_policy(project_of(project_dir, project_id), MODEL)["policy"]
+    config = inspection.run_policy(project, MODEL, state)["fieldConfig"]
+    assert config, "no field policy"
+    controls = field_evidence.current_controls(config, state, stream=drift_watch.ANY_INPUT)
+
+    def said(row, at, decision, **more):
+        return dict(pid=row, revision=1, event="decision", previous=None, at=at, decision=decision, actor="inspector",
+                    act=dict(kind="decide", verdict=decision), **more)   # without it a good may be a repeated one
+
     with ledger.connection(store.v2_dir(project)) as db:
+        def photo(row, at, digest, part, candidate, score, truth, name, history):
+            moment = datetime.fromisoformat(at).timestamp()
+            assignment = field_evidence.assign(db, controls, digest, part, run, None, False, candidate,
+                                               photo_score=score, received_at=moment)
+            assignment.update(assignedAt=moment)
+            return dict(source="run", runId=run, rowId=row, decisionId=f"{run}-{row}", modelVersion=None, policy=policy,
+                        policyVersion="p", regions=[], time=at, modelId=MODEL, project=project_id,
+                        reasons=["low_confidence"], photoHash=digest, pixels="shown:" + digest,
+                        fieldAssignment=assignment, name=f"{part}/{name}" if part else name, modelVerdict="REVIEW",
+                        modelWouldPass=candidate, initialVerdict="재검",
+                        prediction="OK" if candidate else "NG", score=score, humanVerdict=truth,
+                        verdict={"OK": "합격", "NG": "불합격", None: "재검"}[truth], overrideHistory=history)
+
         for i, (truth, candidate, score) in enumerate(rows):
             at = (start + timedelta(minutes=3 * i)).isoformat()
-            ledger.save(db, dict(
-                source="api", modelVersion=None, policy=policy, policyVersion="p", regions=[],
-                decisionId=f"part-{i}", time=at, modelId=MODEL, project=project_id, reasons=["low_confidence"],
-                photoHash=digests[i], partId=None if unnumbered and i < 7 else f"SYN-{i:04}",
-                name=f"part-{i:04}.png", modelVerdict="REVIEW", modelWouldPass=candidate, initialVerdict="재검",
-                prediction="OK" if candidate else "NG", score=score, humanVerdict=truth,
-                verdict={"OK": "합격", "NG": "불합격", None: "재검"}[truth],
-                overrideHistory=[dict(at=at, actor="inspector", decision=truth, previous=None, revision=1, visibleMs=4500)]
-                if truth else []))
+            ledger.save(db, photo(i + 1, at, digests[i], None if unnumbered and i < 7 else f"SYN-{i:04}", candidate, score,
+                                  truth, f"part-{i:04}.png", [said(i + 1, at, truth, visibleMs=4500)] if truth else []))
         for i, changes in enumerate(extra):
-            at = (start + timedelta(minutes=i + 1)).isoformat()
-            record = dict(
-                source="api", modelVersion=None, policy=policy, policyVersion="p", regions=[], decisionId=f"extra-{i}",
-                time=at, modelId=MODEL, project=project_id, reasons=["low_confidence"], name=f"extra-{i}.png",
-                photoHash=hashlib.sha256(f"{project_id}/extra-{i}".encode()).hexdigest(), partId=f"EXTRA-{i}",
-                modelVerdict="REVIEW", modelWouldPass=True, initialVerdict="재검", prediction="OK", score=.999,
-                humanVerdict="NG", verdict="불합격", overrideHistory=[dict(at=at, actor="inspector", decision="NG", previous=None, revision=1)])
+            at, row = (start + timedelta(minutes=i + 1)).isoformat(), len(rows) + i + 1
+            record = photo(row, at, hashlib.sha256(f"{project_id}/extra-{i}".encode()).hexdigest(), f"EXTRA-{i}", True, .999,
+                           "NG", f"extra-{i}.png", [said(row, at, "NG")])
             ledger.save(db, record | changes(record))
     return project_id
 
@@ -85,13 +102,16 @@ def crowded(folder):
     from backend.tests.test_api_v2_reports import files
 
     now = datetime.now(timezone.utc)
-    undone = [dict(at=now.isoformat(), actor="first", decision="NG", previous=None, revision=1),
-              dict(at=now.isoformat(), actor="first", decision=None, previous="NG", event="undo", revision=2)]
+    undone = (lambda row: [
+        dict(pid=row, at=now.isoformat(), actor="first", decision="NG", previous=None, revision=1, event="decision"),
+        dict(pid=row, at=now.isoformat(), actor="first", decision=None, previous="NG", event="undo", revision=2)])
     project = seed(folder + "/projects", missed=True, waiting=True, unnumbered=True, extra=(
-        lambda record: dict(partId="SYN-0050"),  # one more miss, of a part that was caught in another photo
-        lambda record: dict(humanVerdict=None, verdict="재검", overrideHistory=undone),
-        lambda record: dict(modelWouldPass=False, prediction="NG", policy=dict(
-            record["policy"], inspectionRegion=dict(digest="another", revision=1)), time=(now - timedelta(days=9)).isoformat()),
+        # one more miss, of a part that was caught in another photo
+        lambda record: dict(fieldAssignment=dict(record["fieldAssignment"], group="SYN-0050")),
+        lambda record: dict(humanVerdict=None, verdict="재검", overrideHistory=undone(record["rowId"])),
+        lambda record: dict(modelWouldPass=False, prediction="NG", time=(now - timedelta(days=9)).isoformat(),
+                            fieldAssignment=dict(record["fieldAssignment"], wouldPass=False),
+                            policy=dict(record["policy"], inspectionRegion=dict(digest="another", revision=1))),
     ))
     (Path(folder) / "backups").mkdir(exist_ok=True)
     (Path(folder) / "backups" / RESTORE_STATUS).write_text(json.dumps(dict(

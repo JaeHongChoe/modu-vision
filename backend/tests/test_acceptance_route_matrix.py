@@ -16,7 +16,8 @@ from backend.tests.test_team_server import ORIGIN, login, team  # noqa: F401
 # What this release refuses before the sign-in, whoever asks (backend/tests/test_release_lock_line.py walks the routes).
 OF_THE_LINE = {"decided_line_photos", "line_review_photo", "line_original_status", "line_original", "line_response",
                "create_inference_key", "resume_inference_key", "configure_inference_key", "line_answer_not_delivered",
-               "line_commissioning_window", "infer", "confirm_line", "settle_line", "line_original_settings"}
+               "line_commissioning_window", "infer", "confirm_line", "settle_line", "line_original_settings",
+               "line_pass_basis"}
 
 
 @pytest.fixture(params=("as shipped", "line opened"))

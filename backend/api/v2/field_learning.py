@@ -418,8 +418,113 @@ def designated_uncompared(project, state, model_id):
     return trained_with_field_photos(project, store.job_entry(project, model_id))
 
 
+ONE_BY_ONE = 100   # so many passes at most are asked about each by itself
+
+
+def _persons_passes(project, state, db, stops, rows):
+    """``{record: does it read pass now}`` of the passes that people gave to inspected photos (``rows``: the records), as
+    ``_reads`` says it of one. What was said elsewhere is asked for all at once (``held_now``), and each inspection is opened
+    once for all of its photos. A record that is not in the answer has to be asked by itself: the model gave the pass, it
+    came from the line, or its picture is not indexed."""
+    from . import held_now, photo_history
+
+    found, runs = {}, {}
+    if stops.unread:
+        return found
+    outside = held_now.read(project, state, ledger=db)
+    deleted = inspection.deleted_run_ids(state)
+    keys = [(key[1], int(key[2])) for key in map(record_recovery.KEY.fullmatch, rows) if key]
+    indexed = {f"{run}-{pid}" for run, pid in db.execute(
+        """select p.run,p.pid from json_each(?) asked cross join mes.photo_decisions p
+           on p.run=json_extract(asked.value,'$[0]') and p.pid=json_extract(asked.value,'$[1]')
+           where p.pixels is not null and p.decision='OK' and p.trial=0 and p.sorting=0""", (json.dumps(keys),))}
+    for did, row in rows.items():
+        key = record_recovery.KEY.fullmatch(did)
+        if (row is None or did not in indexed or not key or row.get("source") not in ("run", "watch") or row.get("humanVerdict") != "OK"
+                or row.get("runId") not in (None, key[1]) or row.get("sorting") or row.get("trial")
+                or row.get("decisionSourceRun") or row.get("carriedDecision")):
+            continue
+        try:
+            found[did] = (row.get("verdict") == inspection.LABEL["OK"] and not stored_values.marks(stored_values.record(row))
+                          and decision_records.pass_held(row, state) is None
+                          and (row.get("fieldAssignment") is None or field_evidence.complete(row["fieldAssignment"]))
+                          and did not in outside.persons and (not outside.unlinked or did == outside.exempt))
+        except decision_records.ODD:
+            continue   # asked by itself, which names it in the log
+        if found[did] and key[1] not in deleted:
+            runs.setdefault(key[1], {})[int(key[2])] = did
+    with stops.originals():
+        for run, photos in runs.items():
+            for pid in _not_shown(stops, run, list(photos), photo_history):
+                found[photos[pid]] = False
+    return found
+
+
+def _not_shown(stops, run, pids, photo_history):
+    """The photos of one inspection whose pass its file does not bear out: the file or an action in the history cannot be read,
+    the ledger does not follow it, or the stored result is none."""
+    def ask():
+        if stops.inspection(run):
+            return pids
+        db, spec, _ = stops._original(run, pids[0])
+        if db is None:
+            return pids
+        there = {pid: result for pid, result in db.execute(
+            "select id,result from photos where id in (select value from json_each(?))", (json.dumps(pids),))}
+        recipe, unread = stops._originals[run][1], photo_history.unreadable(db, pids)
+        return [pid for pid in pids if pid in unread or there.get(pid) is None or stored_values.marks(recipe(pid))
+                or stored_values.marks(stored_values.photo(json.loads(there[pid])))]
+
+    answer = stops._asked(ask)
+    return pids if isinstance(answer, str) else answer
+
+
+def out_of_force(project, state, only=None):
+    """The candidates (their digests, among ``only``) whose proposed good rests on a pass that is none now: it waits for its
+    second person, a person or the project holds it, or its record cannot be read (R274). It was asked when the photo was sent
+    (``_require_pass``), and a pass can begin to wait afterwards. Such a label is offered to nobody and is in no count until
+    the record reads pass again; nothing stored is changed. The same for every reader."""
+    candidates = state.get("fieldCandidates", {})
+    asked = {digest: item["events"][-1] for digest, item in candidates.items()
+             if (only is None or digest in only) and item.get("events") and item["events"][-1].get("decision") == "OK"
+             and not item["events"][-1].get("sorting")}
+    if not asked:
+        return set()
+    held, read = set(asked), {}
+    with decision_records.reading(store.v2_dir(project)) as db:
+        for did, body in db.execute("select id,body from mes.decisions where id in (select value from json_each(?))",
+                                    (json.dumps([event["decisionId"] for event in asked.values()]),)):
+            read[did] = record_recovery.readable(body)
+        stops, modes = pass_stops.Stops(project, state, db), {}
+        together = _persons_passes(project, state, db, stops, read) if len(asked) > ONE_BY_ONE else {}
+        with stops.originals():
+            for digest, event in asked.items():
+                if (row := read.get(event["decisionId"])) is None:
+                    continue
+                if event["decisionId"] in together:
+                    if together[event["decisionId"]]:
+                        held.discard(digest)
+                    continue
+                decision_records.restore_sorting(row, store.v2_dir(project), modes)
+                try:
+                    if row.get("sorting") or _reads(row, stops)[0] == inspection.LABEL["OK"]:
+                        held.discard(digest)
+                except decision_records.ODD:
+                    decision_records.uninterpreted(dict(row, decisionId=event["decisionId"]))
+    return held
+
+
+def leave_out_pending(project, state, items, photos):
+    """Take the label out of the photos (``items``, as a page gives them) whose proposal is not in force."""
+    offered = {photos[item["id"]].get("sha256"): item for item in items
+               if item.get("labelSource") == "field" and item.get("pendingLabel") is not None}
+    for digest in out_of_force(project, state, offered) if offered else ():
+        offered[digest]["pendingLabel"] = None
+
+
 def annotate_pending(project, state, items, photos):
     """Keep the proposal's source next to its label, even after a reload."""
+    leave_out_pending(project, state, items, photos)
     candidates = state.get("fieldCandidates", {})
     pending = {}
     for item in items:
@@ -451,7 +556,8 @@ def _require_proven(d):
         raise ApiV2Error(409, verdicts.CAPTURE_UNPROVEN, UNPROVEN)
 
 
-def record(project, did, expected=None, *, require_revision=False):
+def record(project, did, expected=None, *, require_revision=False, plain=None):
+    """``plain``: this account, when it is not told that a pass waits (``access.plain_reader``)."""
     with decision_records.connection(store.v2_dir(project)) as db:
         row = db.execute("select body from mes.decisions where id=?", (did,)).fetchone()
     if not row:
@@ -465,6 +571,7 @@ def record(project, did, expected=None, *, require_revision=False):
     decision_records.restore_sorting(d, store.v2_dir(project), {})
     run,pid=did.rsplit("-",1)
     root=inspection.receipt(project,run)
+    state = store.metadata(project)[0] if plain else None
     with inspection.connection(root) as db:
         db.execute("BEGIN")
         photo=inspection.photo(db,int(pid))
@@ -476,6 +583,8 @@ def record(project, did, expected=None, *, require_revision=False):
         # The browser uses the review revision it actually displayed, including for
         # each member of a holdout assembled over several pages.
         revision = inspection.decision_revision(db, photo)
+        if plain:   # what they were shown (R195)
+            revision = review_claims.told_numbers(db, state, run, plain, {int(pid): photo.get("decision")}).get(int(pid), revision)
         if expected is None and (require_revision or revision > 1):
             raise ApiV2Error(409, "revision_required", "판정을 다시 확인하십시오.",
                              details={"staleDecisionId": did})
@@ -768,7 +877,8 @@ UNNUMBERED = "부품 번호 없이 받은 사진이라 고정 평가에 넣을 �
 def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate:
     project=routes._project(request)
     d,photo,file=record(project, body.decisionId, body.decisionRevision,
-                        require_revision=bool(getattr(request.state, "team_actor", None)))
+                        require_revision=bool(getattr(request.state, "team_actor", None)),
+                        plain=getattr(request.state, "plain_reader", None))
     blind, read = getattr(request.state, "blind_reader", None), (d, photo)
     if hidden := decision_records.hidden_review(d, store.metadata(project)[0], blind):
         photo = dict(photo, decision=None, reviewer=None, reviewedAt=None)   # sent like a photo nobody decided
@@ -857,9 +967,11 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
 def _undecided(event, row):
     """THE ONE SOURCE of what a proposal of a photo says to who must not know that its decision waits (``row``: its record,
     None when nobody can read it): the current verdict, and nobody's opinion. Without one it could only be sent flagged."""
-    rejected, model = event["decision"] == "NG", event.get("modelDecision")
-    if not rejected and model == "NG" and (row or {}).get("modelVerdict") == "NG":
-        model = None   # the photo reads re-check now, and only a person can have changed the model's reject
+    rejected, model, row = event["decision"] == "NG", event.get("modelDecision"), row or {}
+    if not rejected and model == "NG" and row.get("modelVerdict") == "NG" and not row.get("rejectSample"):
+        # The photo reads re-check now, and only a person can have changed the model's reject. One that was drawn for a
+        # person (``reject_samples``) read re-check before anybody looked at it: nothing is left out of that.
+        model = None
     return dict(event, decision="NG" if rejected else "REVIEW", modelDecision="NG" if rejected else model,
                 reviewer=None, reviewedAt=None, flagged=True)
 
@@ -924,7 +1036,8 @@ def field_summary(project_id:str,request:Request) -> FieldSummary:
     state = store.read_state(project)
     active = routes.active_model(project, state)
     since = state["jobs"].get(active, {}).get("created_at")
-    candidates = state.get("fieldCandidates", {}).values()
+    held = out_of_force(project, state)
+    candidates = [item for digest, item in state.get("fieldCandidates", {}).items() if digest not in held]
     records = _legacy_records(project, (c["events"][-1] for c in candidates))
     field, trial = _counts(), _counts()
     unknown = 0
@@ -975,7 +1088,8 @@ def freeze_holdout(project_id:str,request:Request,body:Freeze) -> HoldoutSize:
     def selected(did):
         try:
             return record(project, did, (body.decisionRevisions or {}).get(did),
-                          require_revision=body.decisionRevisions is not None or bool(getattr(request.state, "team_actor", None)))
+                          require_revision=body.decisionRevisions is not None or bool(getattr(request.state, "team_actor", None)),
+                          plain=getattr(request.state, "plain_reader", None))
         except ApiV2Error as exc:
             if exc.details is None:
                 exc.details = {"staleDecisionId": did}
@@ -1127,9 +1241,13 @@ def holdout_image(project_id: str, decision_id: str, request: Request):
              openapi_extra=policy("write"))
 def compare_field(project_id: str, model_id: str, request: Request) -> FieldComparison:
     project = routes._project(request)
+
+    def now():
+        state = store.metadata(project)[0]
+        return [evaluation_jobs.asked_now(project), _present_truths(project, state, state.get("fieldHoldout", {}))]
     return evaluation_jobs.comparison(request, project, "field", model_id,
         lambda receipt: evaluation_jobs.run(project, "comparison", compare_holdout, request, project, model_id,
-                                            receipt=receipt))
+                                            receipt=receipt), now=now)
 
 
 def _at_threshold(prediction):

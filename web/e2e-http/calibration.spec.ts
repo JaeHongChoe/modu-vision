@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Calibration, RoutingForecast } from '../src/api/generated';
 import { partImage } from './images';
+import { OPENED } from './opened';
 import { api, call, expectLedgerName, fixture, trainFast, upload } from './site-helpers';
 
 // 진짜 백엔드의 첫날 기준 맞춤: 사람이 확인한 현장 사진 270장(calibration_fixture)으로 맞춘 기준을 보고,
@@ -95,6 +96,8 @@ test('첫날 기준 맞춤: 확인한 현장 사진으로 맞춘 기준을 사�
     await page.setViewportSize({ width, height: 1000 });
     await page.emulateMedia({ colorScheme: theme });
     await page.goto(`/p/${project}/operate/model`);
+    // 가끔 쓰는 두 화면(기준 맞춤과 가속)은 ‘고급 설정’에 접혀 있다
+    await page.locator('summary').filter({ hasText: '고급 설정' }).click();
     await page.getByRole('link', { name: '첫날 기준 맞춤' }).first().click();
     await expect(page.getByRole('heading', { level: 1, name: '첫날 기준 맞춤' })).toBeVisible();
     await expect(page.getByText('270장 / 최소 100장')).toBeVisible();
@@ -107,7 +110,8 @@ test('첫날 기준 맞춤: 확인한 현장 사진으로 맞춘 기준을 사�
     await expect(settings.getByRole('row', { name: /판정 기준/ })).toContainText('98%');
     await expect(settings).toContainText('학습 때 정한 판정 기준');
     const compare = page.getByTestId('calibration-compare');
-    await expect(compare).toContainText('자동 합격 허용 가정');
+    // 자동 합격을 열지 않는 서버는 연 뒤의 수를 보내지 않으므로 그 줄이 없다
+    await expect(compare).not.toContainText('자동 합격 허용');
     await expect(
       page.getByText(/기준을 맞춰도 자동 합격 보류나 중지는 해제되지 않습니다/),
     ).toBeVisible();
@@ -126,8 +130,9 @@ test('첫날 기준 맞춤: 확인한 현장 사진으로 맞춘 기준을 사�
       '후보 30장 중 약 28.5장',
     );
     await expect(compare.locator('.defect-risk')).toHaveCount(0);
-    await expect(page.getByText('다시 학습 권고')).toBeVisible();
-    await expect(page.getByRole('link', { name: '현장에서 배운 것으로 다시 학습' })).toBeVisible();
+    // 재검 비율로 다시 학습을 권하는 말은 자동 합격을 연 뒤의 수에 기댄다. 열지 않는 서버는 권하지 않고 화면도 말하지 않는다
+    expect(shown.suggestRetrain).toBe(false);
+    await expect(page.getByText('다시 학습 권고')).toHaveCount(0);
     await noSideScroll(page);
     if (process.env.MV_CAPTURE_DIR)
       await page.screenshot({
@@ -309,11 +314,11 @@ test('재검 예상량을 기다리는 중과 연결 실패를 구별하며 같�
         path: join(process.env.MV_CAPTURE_DIR, `http-forecast-${state}.png`),
       });
   };
-  const strip = page.getByTestId('decision-strip').locator('[data-figure="review"]');
+  const strip = page.locator('[data-figure="review"]');
   const card = page.getByRole('region', { name: '자동 합격' });
   const details = card.getByRole('button', { name: /근거 보기/ });
   await expect(strip).toContainText('재검 예상량을 계산하는 중');
-  const line = page.locator('.result-model-line');
+  const line = page.locator('.result-title');
   const number = '번호 ' + model.replace(/^job_browser_saved_/, '').slice(0, 6);
   await expect(line).toContainText(number);
   await expect(line).toContainText('모델의 이름을 확인하는 중');
@@ -326,7 +331,8 @@ test('재검 예상량을 기다리는 중과 연결 실패를 구별하며 같�
   await capture('waiting');
   modelsReady();
   await expect(line).toContainText(number);
-  await expect(page.locator('.result-model-line')).toContainText('운영 모델');
+  await expect(line).not.toContainText('모델의 이름을 확인하는 중');
+  await expect(line).toContainText('운영 중');
   expect(Math.abs((await place()).y - before)).toBeLessThan(8);
   fail();
   await expect(strip).toContainText('재검 예상량을 계산하지 못했습니다');
@@ -337,6 +343,7 @@ test('재검 예상량을 기다리는 중과 연결 실패를 구별하며 같�
   await card.getByRole('button', { name: '다시 시도' }).click();
   // 양품의 최고 점수도 모델 기준에 미달한다. 연결이 돌아와도 확인량 숫자로 성능을 대신하지 않는다.
   await expect(strip).toContainText('양품을 가리지 못합니다');
+  await details.click();
   await expect(card.getByTestId('routing-forecast')).toContainText('양품을 가리지 못합니다');
   await expect(card).not.toContainText('하나도 놓치지 않으면 자동 합격이 열립니다');
   await capture('ready');
@@ -344,9 +351,9 @@ test('재검 예상량을 기다리는 중과 연결 실패를 구별하며 같�
   expect(Math.abs((await place()).y - before)).toBeLessThan(8);
   const change = page.locator('#result-history-note');
   await expect(change).toContainText('학습 후 사진 12장의 학습·평가 배정만 바뀌었습니다.');
-  await page.getByRole('link', { name: /학습 당시 이름표 · 변경·평가 기록/ }).click();
-  await expect(change).toBeFocused();
-  await expect(change).toBeInViewport({ ratio: 1 });
+  // 변경 내역은 자동 합격 카드 바로 아래에 있고, 평가 기록은 접힌 칸을 펼쳐 보인다
+  await change.getByRole('link', { name: '평가 기록 확인' }).click();
+  await expect(page.locator(`#model-evaluation-${model}`)).toBeInViewport();
 });
 
 test('두 사람 확인 기록을 대조할 수 없으면 첫날 집계와 예상량에 점수를 쓰지 않는다', async ({
@@ -450,10 +457,9 @@ test('양품만 확인했으면 놓칠 불량은 미측정이고 불합격 후�
     ),
   ).toBeVisible();
   const compare = page.getByTestId('calibration-compare');
-  for (const label of [/합격 후보가 되는 불량/, /자동 합격 허용 시 놓치는 불량/]) {
-    const row = compare.getByRole('row', { name: label });
-    await expect(row.getByText('미측정', { exact: true })).toHaveCount(2);
-  }
+  const row = compare.getByRole('row', { name: /합격 후보가 되는 불량/ });
+  await expect(row.getByText('미측정', { exact: true })).toHaveCount(2);
+  await expect(compare).not.toContainText('자동 합격 허용 시');
   await expect(page.getByText('지금 기준이 확인한 사진에 맞습니다.')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '맞춘 기준 적용' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: '폴더 검사 열기' })).toBeVisible();
@@ -485,6 +491,7 @@ test('첫날 기준 맞춤의 불합격 기준과 중지를 점수 분포의 장
     await expect(page.getByText('맞춘 기준을 적용했습니다.')).toBeVisible();
     await page.goto(`/p/${project}/result`);
     const preview = page.getByTestId('threshold-preview');
+    await page.locator('[data-testid="threshold-fold"] > summary').click();
     await expect(preview.locator('[data-tile="missed"]')).toBeVisible();
     if (process.env.MV_CAPTURE_DIR)
       await preview.screenshot({
@@ -507,6 +514,7 @@ test('정확히 100%는 별도 합격 칸을 열고 확대 중에도 기준을 �
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`/p/${project}/result`);
   const preview = page.getByTestId('threshold-preview');
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   const slider = preview.getByRole('slider', { name: '판정 기준' });
   await expect(preview.getByTestId('tp-value')).toHaveText('100%');
   expect
@@ -677,11 +685,26 @@ test('삭제한 검사의 근거가 남으면 확인할 수 없는 사진 대신
   const evidence = page.locator('#pass-evidence');
   await expect(evidence).toContainText('관리자와 삭제 전 백업');
   await evidence.getByRole('button', { name: /근거 보기/ }).click();
-  const counted = evidence.locator('[data-condition="field_defects"]');
-  await expect(counted).toContainText('집계 보류');
-  await expect(counted).toContainText('삭제한 검사에 확인하지 않은 사진이 있어');
-  // 셀 수 없는 수를 0개로 적지 않는다.
-  await expect(counted.getByText('0개', { exact: true })).toHaveCount(0);
+  await expect(evidence).toContainText('관리자와 삭제 전 백업');
   await expect(evidence.getByRole('link', { name: '앞선 검사 확인' })).toHaveCount(0);
   await expect(evidence).not.toContainText('앞선 합격 후보의 재검을 끝내십시오');
 });
+
+// 조건마다 센 표는 자동 합격이 열린 뒤에만 있다.
+test(
+  '삭제한 검사의 근거가 남으면 현장 불량을 0개로 세지 않고 집계를 보류한다',
+  { tag: OPENED },
+  async ({ page }) => {
+    const { project } = await seed('--deleted-review');
+    await page.goto(`/p/${project}/result`);
+    const evidence = page.locator('#pass-evidence');
+    await evidence.getByRole('button', { name: /근거 보기/ }).click();
+    const counted = evidence.locator('[data-condition="field_defects"]');
+    await expect(counted).toContainText('집계 보류');
+    await expect(counted).toContainText('삭제한 검사에 확인하지 않은 사진이 있어');
+    // 셀 수 없는 수를 0개로 적지 않는다.
+    await expect(counted.getByText('0개', { exact: true })).toHaveCount(0);
+    await expect(evidence.getByRole('link', { name: '앞선 검사 확인' })).toHaveCount(0);
+    await expect(evidence).not.toContainText('앞선 합격 후보의 재검을 끝내십시오');
+  },
+);

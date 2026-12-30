@@ -118,11 +118,30 @@ for (const size of SIZES) {
       const panel = review.locator('.review-side');
       // 스크롤되는 것은 확정 단추 위의 설명이다
       const info = panel.locator('.review-info');
-      await info.hover();
-      await page.mouse.wheel(0, 1050);
+      // 설명이 칸보다 길면 스크롤하고, 짧으면 그대로 다 보인다. 어느 쪽이든 끝줄까지 읽을 수 있다.
+      const readToTheEnd = async () => {
+        await info.hover();
+        await page.mouse.wheel(0, 1050);
+        await expect
+          .poll(() =>
+            info.evaluate((el) => {
+              const end = el.lastElementChild!.getBoundingClientRect().bottom;
+              return end - el.getBoundingClientRect().bottom;
+            }),
+          )
+          .toBeLessThanOrEqual(1);
+      };
       if (size.width === 1366) {
-        await expect.poll(() => info.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+        // 이보다 낮은 창에서는 설명이 칸을 넘친다: 그때에는 정말 스크롤한다
+        await page.setViewportSize({ width: 1366, height: 620 });
+        await expect
+          .poll(() => info.evaluate((el) => el.scrollHeight - el.clientHeight))
+          .toBeGreaterThan(1);
+        await readToTheEnd();
+        expect(await info.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+        await page.setViewportSize(size);
       }
+      await readToTheEnd();
       // 안내를 끝까지 읽어도 확정 단추의 판정 이름과 단축키를 함께 볼 수 있다.
       await expect(panel.locator('.decide-buttons')).toBeInViewport({ ratio: 1 });
       await page.keyboard.press(']');

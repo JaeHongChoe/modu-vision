@@ -2,11 +2,12 @@ import { UnseenComparison } from './train/UnseenComparison';
 import { retainedProject } from '../api/projectFile';
 import { useTrainingAction } from './train/trainingAction';
 import { sbStart } from '../messages.sbStart';
+import { startChecks } from '../messages.startChecks';
 import { onePress, accounts, server } from '../messages';
 import { MaskRecoveryNotice } from './data/MaskRecoveryNotice';
 import { usePersonName } from './TeamSession';
 import { weak as W } from '../messages.weak';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AllowanceLine } from '../components/AllowanceLine';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -419,6 +420,15 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
     dataset.data?.kind === 'classification' && !dataset.data.anomaly
       ? fewestPhotos(dataset.data, W.fewPhotos.enough)
       : null;
+  const photosIn = (plan.data?.photoCount ?? 0) > 0;
+  // 사진이 없거나 양품 이름표가 없는 분류에는 합격이 없으므로 시험 불량과 합격 기준을 말하지 않는다.
+  const passes =
+    photosIn &&
+    (dataset.data?.kind !== 'classification' ||
+      anomaly ||
+      Boolean(project.data.normalLabel) ||
+      Boolean(project.data.normalLabelRequired));
+  /** 시작을 막는 사유와 지금 처리할 일. 늘 보인다. */
   const conditions = (
     <>
       {project.data.normalLabelRequired && (
@@ -443,29 +453,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           </Button>
         </div>
       )}
-      {/* 확인란이 있는 안내와 학습 시작 단추 사이를 벌리지 않도록 먼저 적는다 */}
-      <HeldOutNote
-        outlook={plan.data?.heldOutOutlook}
-        anomaly={anomaly}
-        settingsPath={`/p/${projectId}/train/advanced/settings`}
-      />
-      <PassLineNote
-        notice={
-          plan.data?.passLineNotice ??
-          (maxRuns > 1 ? plan.data?.comparisonPassLineNotice : undefined)
-        }
-      />
-      {smallStudy}
-      {scratch && <ScratchNote facts={scratch} />}
-      {/* 처음부터 학습할 때는 위의 안내가 더 큰 한계를 말한다 */}
-      {plan.data && !scratch && fewest && (
-        <WarningBox
-          tone="warn"
-          title={W.fewPhotos.title}
-          body={W.fewPhotos.body(fewest.name, labelSize(fewest))}
-        />
-      )}
-      {blocker ? (
+      {blocker && (
         <div id="designation-reason" tabIndex={-1}>
           {plan.data?.initializationReason ? (
             initializationWarning
@@ -473,11 +461,17 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
             <DesignationBlockerNote blocker={blocker} />
           )}
         </div>
-      ) : (
-        initializationWarning
       )}
-      {blocker && !plan.data?.initializationReason && initializationWarning}
-      {plan.data?.largePhotos && <LargePhotoNote estimate={plan.data.largePhotos} />}
+      {passes && (
+        <PassLineNote
+          notice={
+            plan.data?.passLineNotice ??
+            (maxRuns > 1 ? plan.data?.comparisonPassLineNotice : undefined)
+          }
+        />
+      )}
+      <PendingLabelChecks counts={plan.data?.labelChecks} onRefresh={() => void plan.refetch()} />
+      <AllowanceLine kind="jobs" show="out" />
     </>
   );
   const hasModel = hasTrainedModel(project.data);
@@ -548,39 +542,30 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
         : onlyDefault
           ? M.onlyDefault.again
           : M.retrainPlan(speed, maxRuns)}
-      {action.added > 0 && (
-        <strong> · 새로 추가한 사진 {action.added.toLocaleString('ko-KR')}장</strong>
-      )}
     </p>
   );
   const retryActions = (integrity = false) => (
-    <>
-      {!settings && retrainPlan}
-      <div
-        className={integrity ? 'center' : 'center train-acts'}
-        data-bottom-bar={integrity ? undefined : ''}
+    <div className="train-acts">
+      {!integrity && checkSettings}
+      <Button
+        variant={settings || (integrity && admin) ? 'default' : 'primary'}
+        size={settings ? undefined : 'big'}
+        disabled={pending || searchActive || cannotStart}
+        aria-busy={pending}
+        aria-describedby={settings ? undefined : 'retrain-plan'}
+        onClick={() => begin()}
       >
-        {confirmation}
-        {!integrity && checkSettings}
-        <Button
-          variant={settings || (integrity && admin) ? 'default' : 'primary'}
-          size={settings ? undefined : 'big'}
-          disabled={pending || searchActive || cannotStart}
-          aria-busy={pending}
-          aria-describedby={settings ? undefined : 'retrain-plan'}
-          onClick={() => begin()}
-        >
-          {pending ? M.starting : settings ? newTraining : M.retrain}
-        </Button>
-        {hasModel && <LinkButton onClick={() => navigate(resultPath)}>{viewResult}</LinkButton>}
-        {!dataProblem && (
-          <LinkButton onClick={() => navigate(`/p/${projectId}/data`)}>{M.backToData}</LinkButton>
-        )}
-      </div>
-    </>
+        {pending ? M.starting : settings ? newTraining : M.retrain}
+      </Button>
+      {hasModel && <LinkButton onClick={() => navigate(resultPath)}>{viewResult}</LinkButton>}
+      {!dataProblem && (
+        <LinkButton onClick={() => navigate(`/p/${projectId}/data`)}>{M.backToData}</LinkButton>
+      )}
+      {confirmation}
+    </div>
   );
   // 끝난 학습(실패·중지 포함)의 회차별 곡선. 서버가 보관하므로 다시 시작한 뒤에도 남는다.
-  const curvesSection = <TrainingCurvesSection projectId={projectId} />;
+  const curvesSection = <TrainingCurvesSection key={projectId} projectId={projectId} />;
 
   const split = plan.data?.anomaly;
   // 불량 사진이 없을 때의 한계와 다음 행동은 사진 수 바로 아래에서 한 번만 안내한다.
@@ -595,78 +580,235 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
   const testGood = roles && split ? roles.good - split.train - split.calibrationGood : null;
   const estimatedSeconds = trainingEstimateSeconds(plan.data);
   const single = scratch || onlyDefault || speed === '빠르게';
-  const recap = plan.isError ? (
+  const F = M.facts;
+  const photosFact = !plan.data
+    ? null
+    : anomaly
+      ? [
+          F.of(A.trainGood, plan.data.photoCount),
+          split && F.of(A.calibrationGood, split.calibrationGood),
+          testGood != null && testGood >= 0 && F.of(A.testGood, testGood),
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : [
+          common.photoCount(plan.data.photoCount),
+          `${classLabel} ${M.recapCount(plan.data.classCount)}`,
+          action.added > 0 && F.added(action.added),
+        ]
+          .filter(Boolean)
+          .join(' · ');
+  const outlook = passes ? plan.data?.heldOutOutlook : null;
+  const sample = plan.data?.evaluationSample;
+  const noDefects = anomaly && split?.defects === 0;
+  // 자동 합격을 열지 않는 버전의 서버는 필요한 수를 보내지 않는다 (notShown).
+  const testDefects =
+    outlook?.minimum != null &&
+    outlook.now.testDefects < outlook.minimum &&
+    F.testDefects(outlook.now.testDefects, outlook.minimum);
+  const missing = !plan.data
+    ? []
+    : unavailable
+      ? [F.blocked]
+      : [
+          (scratch || plan.data.initializationReason) && F.noPretrained,
+          fewest && F.few(fewest.name, labelSize(fewest), W.fewPhotos.enough),
+          imbalanceWarning?.title,
+          noDefects && F.noDefects,
+          testDefects,
+          sample && startChecks.evaluationShort(sample, Boolean(noDefects || testDefects)),
+        ].filter((text): text is string => Boolean(text));
+  const range = single ? plan.data?.estimateRange : automatic?.basis;
+  const timeFact = !plan.data
+    ? null
+    : !caps.trainingEstimate || unavailable
+      ? '–'
+      : single
+        ? estimatedSeconds == null
+          ? M.firstEstimate
+          : range
+            ? M.estimateRange(range)
+            : M.recapEstimateValue(estimatedSeconds)
+        : automatic?.estimatedSeconds != null && automatic.basis
+          ? `${M.estimateRange(automatic.basis)} (${F.candidates(automatic.basis.automaticRuns)})`
+          : automatic?.estimatedSeconds === null
+            ? M.firstEstimate
+            : F.checking;
+  const waitingFact = plan.isError ? '–' : F.checking;
+  // 세 줄의 자리는 읽는 동안에도 같으므로 아래의 단추가 움직이지 않는다.
+  const recap = (
+    <dl className="recap" aria-busy={!plan.data && !plan.isError}>
+      <div>
+        <dt>{F.photos}</dt>
+        <dd>{photosFact ?? waitingFact}</dd>
+      </div>
+      <div>
+        <dt>{F.missing}</dt>
+        <dd>{plan.data ? missing.join(' · ') || F.nothing : waitingFact}</dd>
+      </div>
+      <div>
+        <dt>{F.time}</dt>
+        <dd>{timeFact ?? waitingFact}</dd>
+      </div>
+    </dl>
+  );
+  const planProblem = plan.isError && (
     <ErrorBlock
       message={storageWarning(plan.error) ?? M.planFailed}
       onRetry={() => void plan.refetch()}
     />
-  ) : !plan.data ? (
-    <p role="status" className="muted">
-      {M.checkingPlan}
-    </p>
-  ) : (
-    <div className="stack-sm">
-      <div className="recap">
-        <div>
-          <b>{common.photoCount(plan.data.photoCount)}</b>
-          <span>{anomaly ? A.trainGood : firstSplit ? M.recapReviewed : M.recapPhotos}</span>
-        </div>
-        <div>
-          <b>
-            {anomaly
-              ? split
-                ? common.photoCount(split.calibrationGood)
-                : '—'
-              : M.recapCount(plan.data.classCount)}
-          </b>
-          <span>{anomaly ? A.calibrationGood : classLabel}</span>
-        </div>
-        {anomaly && testGood != null && testGood >= 0 && (
-          <div>
-            <b>{common.photoCount(testGood)}</b>
-            <span>{A.testGood}</span>
-          </div>
-        )}
-        {caps.trainingEstimate &&
-          (single ? estimatedSeconds == null : automatic?.estimatedSeconds === null) && (
-            <span className="small muted">{M.firstEstimate}</span>
-          )}
-        {single && caps.trainingEstimate && estimatedSeconds != null && (
-          <div>
-            <b>
-              {plan.data.estimateRange
-                ? M.estimateRange(plan.data.estimateRange)
-                : M.recapEstimateValue(estimatedSeconds)}
-            </b>
-            <span>
-              {anomaly || scratch || onlyDefault ? M.recapEstimatePlain : M.recapEstimate(speed)}
-            </span>
-            {plan.data.estimateRuns ? (
-              <span className="small muted">{M.estimateBasis(plan.data.estimateRuns)}</span>
-            ) : null}
-          </div>
-        )}
-        {!scratch &&
-          !onlyDefault &&
-          speed !== '빠르게' &&
-          automatic?.estimatedSeconds != null &&
-          automatic.basis && (
-            <div>
-              <b>{M.estimateRange(automatic.basis)}</b>
-              <span>{M.recapEstimateAll(automatic.basis.automaticRuns)}</span>
-              <span className="small muted">{M.estimateAllBasis}</span>
-            </div>
-          )}
-      </div>
-      <EvaluationNote sample={plan.data.evaluationSample} />
-      <PendingLabelChecks counts={plan.data.labelChecks} onRefresh={() => void plan.refetch()} />
-      {anomaly && split && (
+  );
+  const estimateBasis = !plan.data
+    ? null
+    : single
+      ? estimatedSeconds != null && plan.data.estimateRuns
+        ? M.estimateBasis(plan.data.estimateRuns)
+        : null
+      : automatic?.estimatedSeconds != null && automatic.basis
+        ? M.estimateAllBasis
+        : null;
+  /** 시작을 막지 않는 안내. 접기 하나에 모으고, 부족한 것은 위의 세 줄이 먼저 말한다. */
+  const notices = [
+    ['study', smallStudy],
+    ['scratch', scratch && <ScratchNote facts={scratch} />],
+    [
+      'few',
+      // 처음부터 학습할 때는 위의 안내가 더 큰 한계를 말한다
+      plan.data && !scratch && fewest && (
+        <WarningBox
+          tone="warn"
+          title={W.fewPhotos.title}
+          body={W.fewPhotos.body(fewest.name, labelSize(fewest))}
+        />
+      ),
+    ],
+    ['init', !(blocker && plan.data?.initializationReason) && initializationWarning],
+    [
+      'imbalance',
+      !dataProblem && imbalanceWarning && (
+        <WarningBox tone="warn" title={imbalanceWarning.title} body={imbalanceWarning.body}>
+          <Button size="sm" onClick={() => navigate(`/p/${projectId}/data`)}>
+            {M.backToData}
+          </Button>
+        </WarningBox>
+      ),
+    ],
+    [
+      'large',
+      plan.data?.largePhotos?.warning && <LargePhotoNote estimate={plan.data.largePhotos} />,
+    ],
+    [
+      'held-out',
+      outlook && (outlook.notice || outlook.changeable) && (
+        <HeldOutNote
+          outlook={outlook}
+          anomaly={anomaly}
+          settingsPath={`/p/${projectId}/train/advanced/settings`}
+        />
+      ),
+    ],
+    [
+      'defects',
+      anomaly && split && (
         <p className={split.defects ? 'small muted' : 'warn'}>
           {A.plannedDefects(split.defects)}
           {roles?.unlabeled ? ' ' + A.unassigned(roles.unlabeled) : ''}
         </p>
-      )}
-    </div>
+      ),
+    ],
+    ...(warnings ?? []).map((warning) => [
+      warning,
+      <p key={warning} className="warn">
+        {warning}
+      </p>,
+    ]),
+  ].filter(([, node]) => Boolean(node)) as [string, ReactNode][];
+  const details = (
+    <details className="adv train-details">
+      <summary>
+        {M.advancedSummary}{' '}
+        {notices.length > 0 && <span className="muted small">{F.notices(notices.length)}</span>}
+      </summary>
+      <div className="body">
+        {notices.map(([key, node]) => (
+          <Fragment key={key}>{node}</Fragment>
+        ))}
+        {project.data.sample && !hasModel && (
+          <p className="small guide-card" role="note">
+            <b>{H.sampleGuide.title}</b> {H.sampleGuide.train}
+          </p>
+        )}
+        {(hasModel || unfinished(last)) && !settings && retrainPlan}
+        <EvaluationNote sample={plan.data?.evaluationSample} />
+        {estimateBasis && <p className="small muted">{estimateBasis}</p>}
+        {onlyDefault && <p className="small muted">{sbStart.defaultStrength(defaultSpeed)}</p>}
+        {!scratch && !onlyDefault && (
+          <>
+            <div>
+              <span className="flabel">{M.precision}</span>
+              <div className="field-control">
+                <Segmented
+                  label={M.precision}
+                  value={speed}
+                  options={caps.speeds}
+                  onChange={setSpeed}
+                />
+              </div>
+              <p className="hint field-hint">{M.precisionHint}</p>
+            </div>
+            {!caps.trainingOptions && <p className="small muted">{M.serverDecides}</p>}
+            {!anomaly && caps.trainingOptions && (
+              <>
+                <div className="field">
+                  <label htmlFor="imgsz">{M.imageSize}</label>
+                  <select
+                    id="imgsz"
+                    className="select"
+                    value={imageSize}
+                    onChange={(e) => setImageSize(e.target.value)}
+                  >
+                    {M.imageSizeOptions.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="dev">{M.device}</label>
+                  <select
+                    id="dev"
+                    className="select"
+                    value={device}
+                    onChange={(e) => setDevice(e.target.value)}
+                  >
+                    {M.deviceOptions.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
+            {firstSplit && (
+              <div className="stack">
+                <p className="small">{M.firstSplitHint}</p>
+                <Link
+                  className="link"
+                  to={`/p/${projectId}/train/advanced/settings`}
+                  state={{ focusSplit: true }}
+                >
+                  {M.firstSplit}
+                </Link>
+              </div>
+            )}
+          </>
+        )}
+        <AllowanceLine kind="jobs" show="left" />
+        <p className="small muted">{hasModel ? M.moreSettings : M.firstSettings}</p>
+      </div>
+    </details>
   );
 
   // 고급 학습·화질 개선은 첫 모델이 생긴 뒤에만 입구 하나로 보인다.
@@ -869,7 +1011,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           </div>
         </Card>
         {!stopping && !reservation && !knownWait && job && job.status === 'running' && (
-          <p className="hint center">
+          <p className="hint">
             {queued || reason
               ? SF.waiting(ahead)
               : project.data.sample
@@ -880,7 +1022,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           </p>
         )}
         {job && job.status === 'running' && (
-          <p className="hint center">
+          <p className="hint">
             {R.duringTraining}{' '}
             <Link className="link" to={`/p/${projectId}/data`}>
               {M.backToData}
@@ -888,7 +1030,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           </p>
         )}
         {(job?.createdBy || job?.note) && (
-          <p className="hint center">
+          <p className="hint">
             {job.createdBy ? accounts.jobCreator(person(job.createdBy)) : job.note}
           </p>
         )}
@@ -942,10 +1084,12 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           </div>
         )}
         {recap}
+        {retryActions(job.failure?.code === 'photo_integrity')}
+        {startNotice}
+        {planProblem}
         {searchBanner}
         {conditions}
-        {startNotice}
-        {retryActions(job.failure?.code === 'photo_integrity')}
+        {details}
         {curvesSection}
       </TrainingPage>
     );
@@ -976,10 +1120,12 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           </div>
         )}
         {recap}
+        {retryActions()}
+        {startNotice}
+        {planProblem}
         {searchBanner}
         {conditions}
-        {startNotice}
-        {retryActions()}
+        {details}
         {curvesSection}
       </TrainingPage>
     );
@@ -1033,18 +1179,11 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
               ? M.builtTitle
               : M.readyTitle}
         </PageHeading>
-        {!lastEnded && (
-          <p className="lead">
-            {alreadyBuilt
-              ? M.builtLead
-              : firstSplit
-                ? M.firstSplitLead
-                : scratch
-                  ? RO.scratch.lead
-                  : M.readyLead}
+        {alreadyBuilt && !lastEnded && action.newResult && (
+          <p className="lead" role="note">
+            {M.differentModel}
           </p>
         )}
-        {alreadyBuilt && !lastEnded && action.newResult && <p role="note">{M.differentModel}</p>}
       </div>
       {lastEnded && (
         <LastTrainingNote
@@ -1054,28 +1193,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
         />
       )}
       {recap}
-      {project.data.sample && !alreadyBuilt && (
-        <Card pad className="guide-card stack-sm" role="note">
-          <p>
-            <b>{H.sampleGuide.title}</b>
-          </p>
-          <p className="small">{H.sampleGuide.train}</p>
-        </Card>
-      )}
-      {!alreadyBuilt && searchBanner}
-      {conditions}
-      {!dataProblem && imbalanceWarning && (
-        <WarningBox tone="warn" title={imbalanceWarning.title} body={imbalanceWarning.body}>
-          <Button size="sm" onClick={() => navigate(`/p/${projectId}/data`)}>
-            {M.backToData}
-          </Button>
-        </WarningBox>
-      )}
-      {startNotice}
-      {showRetrain && retrainPlan}
-      {/* 안내가 길어져도 시작 단추와 그것을 여는 확인란은 늘 화면 안에 있다 */}
-      <div className="center train-acts" data-bottom-bar="">
-        {confirmation}
+      <div className="train-acts">
         {lastEnded && checkSettings}
         {alreadyBuilt && !lastEnded ? (
           <>
@@ -1099,96 +1217,13 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
         {alreadyBuilt && lastEnded && (
           <LinkButton onClick={() => navigate(resultPath)}>{viewResult}</LinkButton>
         )}
-        {!alreadyBuilt && !confirmation && <span className="hint">{M.startHint}</span>}
+        {confirmation}
       </div>
-      <AllowanceLine kind="jobs" />
-      {alreadyBuilt && searchBanner}
-      {warnings?.map((warning) => (
-        <p key={warning} className="warn">
-          {warning}
-        </p>
-      ))}
-      {scratch || onlyDefault ? (
-        <p className="small muted">
-          {onlyDefault && `${sbStart.defaultStrength(defaultSpeed)} `}
-          {hasModel ? M.moreSettings : M.firstSettings}
-        </p>
-      ) : (
-        <details className="adv">
-          <summary>
-            {M.advancedSummary}{' '}
-            <span className="muted small">
-              {firstSplit
-                ? M.firstSplitNote
-                : !anomaly && caps.trainingOptions
-                  ? M.advancedNote
-                  : M.strengthNote}
-            </span>
-          </summary>
-          <div className="body">
-            <div>
-              <span className="flabel">{M.precision}</span>
-              <div className="field-control">
-                <Segmented
-                  label={M.precision}
-                  value={speed}
-                  options={caps.speeds}
-                  onChange={setSpeed}
-                />
-              </div>
-              <p className="hint field-hint">{M.precisionHint}</p>
-            </div>
-            {!caps.trainingOptions && <p className="small muted">{M.serverDecides}</p>}
-            {!anomaly && caps.trainingOptions && (
-              <>
-                <div className="field">
-                  <label htmlFor="imgsz">{M.imageSize}</label>
-                  <select
-                    id="imgsz"
-                    className="select"
-                    value={imageSize}
-                    onChange={(e) => setImageSize(e.target.value)}
-                  >
-                    {M.imageSizeOptions.map((o) => (
-                      <option key={o} value={o}>
-                        {o}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor="dev">{M.device}</label>
-                  <select
-                    id="dev"
-                    className="select"
-                    value={device}
-                    onChange={(e) => setDevice(e.target.value)}
-                  >
-                    {M.deviceOptions.map((o) => (
-                      <option key={o} value={o}>
-                        {o}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </>
-            )}
-            {firstSplit && (
-              <div className="stack">
-                <p className="small">{M.firstSplitHint}</p>
-                <Link
-                  className="link"
-                  to={`/p/${projectId}/train/advanced/settings`}
-                  state={{ focusSplit: true }}
-                >
-                  {M.firstSplit}
-                </Link>
-              </div>
-            )}
-            <p className="small muted">{hasModel ? M.moreSettings : M.firstSettings}</p>
-          </div>
-        </details>
-      )}
+      {startNotice}
+      {planProblem}
+      {searchBanner}
+      {conditions}
+      {details}
       {(alreadyBuilt || lastEnded || last) && curvesSection}
     </TrainingPage>
   );

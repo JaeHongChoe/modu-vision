@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { png } from './images';
-import { OPENED } from './opened';
+import { OPENED, OPENED_PREFIX } from './opened';
 import { api, backend, fixture, seedDetection, token, trainFast, until } from './site-helpers';
 
 /**
@@ -16,8 +16,8 @@ const PART = '사진의 일부만 보았습니다. N으로 다음 부분을 보�
 const ORIGINAL = '원본을 보지 못했습니다. ‘다시 받기’를 누르면 원본을 다시 받습니다.';
 const AGAIN =
   '그래도 양품이 확실할 때만 Enter 키를 누르거나 ‘합격으로 확정’ 단추를 한 번 더 누르십시오.';
-const UNSEEN = '이 프로젝트의 가장 작은 불량은 이 크기에서 보이지 않습니다. 확대하여 확인하십시오.';
-const REDUCED = /^사진이 화면에 맞게 \d+(\.\d)?%로 줄어 보입니다\. 작은 불량은 확대해야 보입니다\./;
+const UNSEEN = '가장 작은 불량이 보이지 않는 크기';
+const REDUCED = /^\d+(\.\d)?%로 줄여 표시$/;
 
 type Seen = Record<string, unknown> & {
   scale: number;
@@ -87,7 +87,9 @@ async function open(page: Page, run: Run, name: string) {
 
 const ready = (page: Page) => page.locator('.review[data-confirm-photo]').waitFor();
 const armed = (page: Page) => page.locator('.review .decide-armed');
-const note = (page: Page) => page.locator('.sight-note');
+/** 도구 막대의 한 줄 (사진마다 지금 배율로 셈한다) */
+const note = (page: Page) => page.locator('.zs-toolbar .sight-note');
+const said = (page: Page) => note(page).locator('[role="status"]');
 const mark = (page: Page) => page.locator('.sight-mark');
 const zoom = async (page: Page) =>
   Number(await page.locator('.review .zs-viewport').getAttribute('data-zoom'));
@@ -164,7 +166,10 @@ const known = (pixels: number | null) =>
   );
 
 test.beforeAll(async () => {
-  test.setTimeout(900_000);
+  // 기능을 연 서버에서 도는 라인 확인은 이 프로젝트를 쓰지 않는다. 쓰지 않을 학습에 십여 분을 들이지 않는다.
+  if (test.info().project.name.startsWith(OPENED_PREFIX)) return;
+  // 이 학습은 4코어 CPU에서 757초가 걸린 적이 있다. trainFast가 진행 중인 학습을 기다리는 2,400초보다 먼저 끊지 않는다.
+  test.setTimeout(2_700_000);
   project = (await seedDetection('e2e 사진을 본 만큼', 40, 28)).id;
   model = await trainFast(project);
 });
@@ -196,21 +201,20 @@ test('여는 안내: 가장 작은 불량의 크기와 사진 크기에 따라 �
   for (const size of SIZES) {
     await page.setViewportSize(size);
     await open(page, run, 'large-a.png');
-    await expect(note(page).locator('p')).toHaveText(UNSEEN);
-    await expect(mark(page)).toHaveText(/^확대 필요\s*G$/);
+    await expect(said(page)).toHaveText(UNSEEN);
+    await expect(mark(page)).toHaveText(/^400%로 확대\s*G$/);
     const fitted = await zoom(page);
     await page.keyboard.press('g');
     await expect.poll(() => zoom(page)).toBeCloseTo(4, 2);
     await page.keyboard.press('0');
     await expect.poll(() => zoom(page)).toBeCloseTo(fitted, 3);
-    // 다음 사진에는 안내가 없고 표시만 남는다. 사진은 맞춤으로 열리고 L이 마지막 배율을 돌려준다.
+    // 안내는 사진마다 그 사진의 크기로 말한다. 사진은 맞춤으로 열리고 L이 마지막 배율을 돌려준다.
     await page.keyboard.press(']');
     if ((await page.locator('.review .review-side .name').innerText()) !== 'large-b.png')
       await page.keyboard.press(']');
     await ready(page);
-    await expect(note(page)).toHaveCount(0);
     if ((await page.locator('.review .review-side .name').innerText()) === 'large-b.png') {
-      await expect(mark(page)).toBeVisible();
+      await expect(said(page)).toHaveText(UNSEEN);
       expect(await zoom(page)).toBeLessThan(0.3);
       await page.keyboard.press('l');
       await expect.poll(() => zoom(page)).toBeCloseTo(4, 2);
@@ -222,24 +226,22 @@ test('여는 안내: 가장 작은 불량의 크기와 사진 크기에 따라 �
   for (const size of SIZES) {
     await page.setViewportSize(size);
     await open(page, run, 'large-a.png');
-    await expect(note(page).locator('p')).toHaveText(REDUCED);
-    await expect(note(page)).toContainText(
+    await expect(said(page)).toHaveText(REDUCED);
+    await expect(note(page).getByRole('link')).toHaveAttribute(
+      'title',
       '찾아야 하는 가장 작은 불량의 크기는 프로젝트 설정에서 정합니다.',
     );
-    await expect(mark(page)).toHaveText(/^축소 표시\s*G$/);
     await note(page)
       .getByRole('button', { name: /^100%로 확대/ })
       .click();
     await expect.poll(() => zoom(page)).toBeCloseTo(1, 3);
-    await note(page).getByRole('button', { name: '안내 닫기' }).click();
-    await expect(note(page)).toHaveCount(0);
     await expect(mark(page)).toBeVisible();
   }
 
   // 안내의 링크는 설정 카드가 다 보이는 곳으로 간다
   await page.setViewportSize(SIZES[0]!);
   await open(page, run, 'large-a.png');
-  await note(page).getByRole('link', { name: '프로젝트 설정' }).click();
+  await note(page).getByRole('link', { name: '불량 크기 설정' }).click();
   const card = page.locator('#smallest-defect');
   await expect(card).toBeInViewport({ ratio: 1 });
   await page.waitForTimeout(1_500);
@@ -258,7 +260,7 @@ test('여는 안내: 가장 작은 불량의 크기와 사진 크기에 따라 �
   for (const size of SIZES) {
     await page.setViewportSize(size);
     await open(page, run, 'large-a.png');
-    await expect(note(page).locator('p')).toHaveText(UNSEEN);
+    await expect(said(page)).toHaveText(UNSEEN);
     await expect(note(page).getByRole('button', { name: /^300%로 확대/ })).toBeVisible();
   }
 });
@@ -646,32 +648,36 @@ async function passed(page: Page, run: Run, name: string, absent: string[]) {
   return ['judgement'];
 }
 
-test('라인 확인: 일부만 보았으면 늘 묻는 안내에 그 사유를 더하고, 두 번에 기록한다', {
-  tag: OPENED,
-}, async ({ page }) => {
-  const { id } = await api<{ id: string }>('/projects', {
-    name: 'e2e 라인에서 본 만큼',
-    task: 'classification',
-  });
-  const [first] = JSON.parse(await fixture('line_review_fixture', id, '1')) as [string];
-  await page.goto(`/p/${id}/operate/inspect/line/${first}`);
-  await ready64(page);
-  for (let i = 0; i < 4; i++) await page.keyboard.press('+');
-  await page.keyboard.press('p');
-  await expect(armed(page)).toHaveCount(1);
-  await expect(armed(page)).toContainText(PART);
-  await expect(armed(page)).toContainText('라인 재검은 모델의 판단을 표시하지 않으므로');
-  await page.waitForTimeout(500);
-  await page.keyboard.press('Enter');
-  await expect(page.locator('.decide-status')).toContainText('합격으로 확정했습니다.');
-  const { items } = await api<{ items: { overrideHistory: Record<string, unknown>[] }[] }>(
-    `/projects/${id}/decisions`,
-  );
-  // 본 만큼은 검사 사진과 같이 그 판정의 기록에 남는다
-  expect(items[0]!.overrideHistory.at(-1)).toMatchObject({
-    decision: 'OK',
-    seen: { reasons: expect.arrayContaining(['part']), overlayOn: false },
-  });
-});
+test(
+  '라인 확인: 일부만 보았으면 늘 묻는 안내에 그 사유를 더하고, 두 번에 기록한다',
+  {
+    tag: OPENED,
+  },
+  async ({ page }) => {
+    const { id } = await api<{ id: string }>('/projects', {
+      name: 'e2e 라인에서 본 만큼',
+      task: 'classification',
+    });
+    const [first] = JSON.parse(await fixture('line_review_fixture', id, '1')) as [string];
+    await page.goto(`/p/${id}/operate/inspect/line/${first}`);
+    await ready64(page);
+    for (let i = 0; i < 4; i++) await page.keyboard.press('+');
+    await page.keyboard.press('p');
+    await expect(armed(page)).toHaveCount(1);
+    await expect(armed(page)).toContainText(PART);
+    await expect(armed(page)).toContainText('라인 재검은 모델의 판단을 표시하지 않으므로');
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.decide-status')).toContainText('합격으로 확정했습니다.');
+    const { items } = await api<{ items: { overrideHistory: Record<string, unknown>[] }[] }>(
+      `/projects/${id}/decisions`,
+    );
+    // 본 만큼은 검사 사진과 같이 그 판정의 기록에 남는다
+    expect(items[0]!.overrideHistory.at(-1)).toMatchObject({
+      decision: 'OK',
+      seen: { reasons: expect.arrayContaining(['part']), overlayOn: false },
+    });
+  },
+);
 const ready64 = (page: Page) =>
   expect(page.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openNewUser } from './users';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
@@ -58,6 +59,7 @@ test('사용자를 추가하면서 프로젝트 역할을 정하고, 그 검사�
   expect(created.status).toBeLessThan(300);
   const id = created.value.id as string;
   await page.reload();
+  await openNewUser(page);
 
   await page.getByLabel('로그인 아이디').fill(username);
   await page.getByLabel('표시 이름', { exact: true }).fill(display);
@@ -116,10 +118,9 @@ test('사용자를 추가하면서 프로젝트 역할을 정하고, 그 검사�
   await copies.locator('summary').click();
   const find = page.getByLabel('이름으로 찾기');
   if (await find.count()) await find.fill(username);
-  await expect(page.getByLabel(`${display} (${username}) 역할`)).toHaveValue('inspector');
-  await page
-    .getByRole('combobox', { name: '새 프로젝트 소유자' })
-    .selectOption({ label: `${display} (${username})` });
+  // 같은 표시 이름이 없으면 이름만 보인다. 찾기는 로그인 아이디로도 된다
+  await expect(page.getByLabel(`${display} 역할`, { exact: true })).toHaveValue('inspector');
+  await page.getByRole('combobox', { name: '새 프로젝트 소유자' }).selectOption({ label: display });
   await page.getByRole('button', { name: '소유권 이전' }).click();
   const transfer = page.getByRole('alertdialog');
   await expect(transfer).toContainText(project);
@@ -412,7 +413,7 @@ test('이전 명단에서 보낸 기본 역할과 개별 역할 변경을 거절
   expect((await snapshot()).defaultRole).toBe('labeller');
   await choose.selectOption('inspector');
   const card = page.getByRole('region', { name: '프로젝트 접근' });
-  await expect(card).toContainText(name);
+  await expect(page.locator('.page-head')).toContainText(name);
   await expect(card).toContainText('라벨러 → 검사자');
   await expect(card).toContainText('판정을 확정합니다');
   await expect(card).toContainText(username);

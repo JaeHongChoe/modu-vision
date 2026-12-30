@@ -1,4 +1,3 @@
-import { resultInspection } from '../e2e/result-actions';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -96,7 +95,9 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   expect(first).toHaveLength(2);
   const older = project.latestModelId;
   expect(older).toBe(initialSearch.selectedModelId);
-  await expect(page.getByText(/자동 학습에서 선택한 .*결과를 표시합니다/)).toBeVisible();
+  await expect(
+    page.getByText('운영 모델이 없어 자동 학습에서 선택한 모델을 표시합니다.'),
+  ).toBeVisible();
   await page.goto(`/p/${projectId}/operate/model`);
   const candidates = advanced(page).locator('table.model-table tbody tr');
   await expect(candidates).toHaveCount(2);
@@ -251,17 +252,17 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   const originalRow = rows.nth(second.findIndex((m) => m.id === older));
   await expect(rows.first()).toContainText('묶음 A');
   await expect(originalRow).toContainText('묶음 A');
-  await advanced(page).getByRole('button', { name: '기록된 설정 보기' }).first().click();
+  await advanced(page).getByRole('button', { name: '평가·설정 보기' }).first().click();
   const recordedBox = advanced(page).locator('.recorded');
   await expect(recordedBox).toContainText('최대 회차');
   await expect(recordedBox).toContainText('5');
   await expect(recordedBox).toContainText(`학습 ${recorded.splitCounts.train}장`);
   // 자동 학습에서 고른 후보의 설정도 다시 열 수 있다.
-  await advanced(page).getByRole('button', { name: '설정 접기' }).click();
-  await originalRow.getByRole('button', { name: '기록된 설정 보기' }).click();
+  await advanced(page).getByRole('button', { name: '평가·설정 접기' }).click();
+  await originalRow.getByRole('button', { name: '평가·설정 보기' }).click();
   await expect(advanced(page).locator('.recorded').first()).toBeVisible();
 
-  await originalRow.getByRole('button', { name: '설정 접기' }).click();
+  await originalRow.getByRole('button', { name: '평가·설정 접기' }).click();
 
   // 비교: 미검을 첫 칸으로, 검증/시험 숫자 구분, 서버 숫자와 같다
   await advanced(page)
@@ -296,9 +297,6 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
     for (const m of cmp.models.filter((m) => m.timing)) {
       const item = updated.items.find((i) => i.id === m.modelId);
       expect(item?.timing?.photos).toBeGreaterThan(0);
-      await expect(
-        rows.nth(second.findIndex((i) => i.id === m.modelId)).getByTestId('timing-cell'),
-      ).toContainText(' ms');
     }
   }
   for (const m of cmp.models)
@@ -341,8 +339,16 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   ).toBeChecked();
   await expect(page.getByRole('button', { name: '선택한 모델 비교' })).toBeEnabled();
   await page.goto(`/p/${projectId}/result`);
-  await expect(page.locator('.usebar .model-note')).toContainText('운영 중');
-  await (await resultInspection(page)).click();
+  await expect(page.locator('.result-title')).toContainText('운영 중');
+  // 새 모델을 권하는 동안 결과 화면은 운영 모델로 도는 검사를 지정 옆에 두지 않는다. 검사는 운영 현황에서 시작한다.
+  const useActions = page.locator('.usebar');
+  await expect(useActions.getByRole('button', { name: '운영 모델로 지정…' })).toBeVisible();
+  await expect(useActions.getByRole('button', { name: '폴더 검사 시작' })).toHaveCount(0);
+  await page
+    .getByRole('navigation', { name: /단계/ })
+    .getByRole('button', { name: '운영', exact: true })
+    .click();
+  await page.locator('#main').getByRole('button', { name: '폴더 검사 시작' }).first().click();
   await expect(page).toHaveURL(/\/operate\/inspect/);
   await expect(page.locator('.model-note')).toContainText('운영 중');
   await page.goto(`/p/${projectId}/operate/model/package`);

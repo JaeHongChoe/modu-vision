@@ -415,9 +415,10 @@ div.modal.help-picture {
 }
 
 /* 처음 로그인한 사용자의 역할별 안내 */
+/* 읽는 동안 비워 두는 자리는 접힌 안내의 높이(제목 줄, 위아래 여백, 테두리)와 같다. */
 .first-guide-space,
 .first-guide {
-  min-height: 3.25rem;
+  min-height: calc(2.25rem + 2 * var(--s-2) + 2px);
   margin-bottom: var(--s-4);
 }
 .first-guide {

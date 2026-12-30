@@ -166,9 +166,22 @@ test('운영 현황은 미판정 파일을 재검과 구별하고 보관과 삭�
     await page.reload();
     await expect(todo).toContainText('삭제한 검사의 미처리 내역을 확인하지 못했습니다.');
     await expect(todo).not.toContainText('확인할 사진이 없습니다');
+    // 화면도 같은 목록을 스스로 다시 읽는다. 그때마다 단추가 바뀌고, 연결이 돌아온 뒤에는 누르기 전에 내용이 먼저 올 수 있다.
+    // 그래서 끊긴 동안에 단추가 목록을 다시 묻는지 보고, 이어진 뒤에는 어느 쪽이 읽었든 내용이 돌아오는지 본다.
+    const retry = todo.getByRole('button', { name: '다시 시도' });
+    await expect(async () => {
+      await Promise.all([
+        page.waitForRequest(deleted, { timeout: 3000 }),
+        retry.click({ timeout: 3000 }),
+      ]);
+    }).toPass({ timeout: 30_000 });
+    await expect(todo).toContainText('삭제한 검사의 미처리 내역을 확인하지 못했습니다.');
     await page.unroute(deleted);
-    await todo.getByRole('button', { name: '다시 시도' }).click();
-    await expect(todo).toContainText('판정하지 않은 파일 2개');
+    await expect(async () => {
+      if (await retry.isVisible()) await retry.click({ timeout: 3000 });
+      await expect(todo).toContainText('판정하지 않은 파일 2개', { timeout: 3000 });
+    }).toPass({ timeout: 20_000 });
+    await expect(retry).toHaveCount(0);
   } finally {
     if (live) await stop(live);
     if (registration) await api(registry + '/' + registration, undefined, 'DELETE');

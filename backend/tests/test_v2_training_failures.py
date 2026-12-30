@@ -210,6 +210,18 @@ def test_deleted_automatic_selection_stays_only_in_history(server):
         assert row["deletedModelId"] == "candidate"
 
 
+def test_the_history_and_the_list_of_models_say_one_strength(server):
+    """The child of an automatic training has a speed of its own, which nobody chose."""
+    app, api = server
+    pid = create(api, "학습 강도")
+    child = dict(finished_model(100), searchId="auto")
+    search = dict(kind="search", automatic=True, created_at=99, finished_at=162, last_state="done", maxRuns=4,
+                  candidates=[{"jobId": "child", "state": "done"}], selectedModelId="child")
+    put_jobs(app, pid, {"child": child, "auto": search, "direct": dict(finished_model(50), speed="normal")})
+    runs = api.get(f"/api/v2/projects/{pid}/trainings").json()["items"]
+    assert {run["modelId"]: run["speed"] for run in runs} == {"child": "precise", "direct": "normal"}
+
+
 def test_history_reaches_older_runs_once_even_during_a_new_training(server):
     app, api = server
     project = create(api, "이전 학습")

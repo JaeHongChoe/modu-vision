@@ -14,7 +14,7 @@ import re
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from . import settings_preview
+from . import card_names, settings_preview
 from .approval_labels import FIELDS, display
 
 
@@ -89,7 +89,7 @@ _PRECONDITIONS = {
     "review_prelabel": {"body.revision", "body.photoVersion"},
     "reevaluate": {"expectedRegionRevision"},
     "inspect_uploaded": {"handle"},
-    "review_region": {"body.evidenceHash"},
+    "review_region": {"body.evidenceHash", "body.expectedDecision"},
     # ``override`` says only that something is recorded on the photo already. From a reader who is not told that a first
     # opinion waits (``access.plain_reader``) it would be the one line that tells it.
     "review_inspection": {"body.revision", "body.policyRevision", "body.override"},
@@ -148,10 +148,12 @@ def _default(name, path, schema, task, known):
     return schema.get("default", _ABSENT)
 
 
-def _rows(name, schema, args, task, known=None):
+def _rows(name, schema, args, task, known=None, names=None, stored=None):
     """Traverse the schema *and* the actual request. An unlabelled or undeclared value blocks approval.
 
-    ``known``: defaults that depend on the project, by path, as the route itself works them out."""
+    ``known``: defaults that depend on the project, by path, as the route itself works them out. ``names``: what the pages
+    call the things that the call names by a number (``card_names``). The number stays in ``id``, for the technical details.
+    ``stored``: the values in force now, by path, of a call that changes settings."""
     protected = _PRECONDITIONS.get(name, ())
     rows = []
 
@@ -231,13 +233,23 @@ def _rows(name, schema, args, task, known=None):
         ):
             raise HTTPException(422, UNAVAILABLE)
         default = _default(name, path, spec, task, known or {})
+        what = card_names.kind(name, key)
         def shown(value):
+            if what and isinstance(value, str) and value:
+                return (names or {}).get((what, value)) or card_names.unknown(what)
             # An empty list or object reads the same whether it was sent or is the default.
             return "없음" if value in ([], {}) else display(key, value, spec)
 
         if name in {"create_project", "patch_project"} and data is None and default is not _ABSENT:
             data = default  # an explicit null returns a project setting to its default
         row = {"path": path, "label": title, "value": shown(data)}
+        if what and isinstance(data, str) and data:
+            row["id"] = data
+        elif key in card_names.TECHNICAL:
+            row["technical"] = True
+        if stored and path in stored:
+            now = stored[path]
+            row["storedValue"] = shown(default if now is None and default is not _ABSENT else now)
         if default is not _ABSENT:
             row["defaultValue"] = shown(default)
         elif (optional and data is not None and any(s.get("type") == "null" for s in spec.get("anyOf", ()))
@@ -351,13 +363,17 @@ def canonical_body(name, args):
     return {**args, "body": values}
 
 
-def _card(name, schema, args, target, task, known=None):
+def _card(name, schema, args, target, task, known=None, names=None):
     if name == "create_project":
         task = args["body"].get("task", "classification")
     if name in settings_preview.SETTINGS:
         # Partial edits retain the previous values of omitted fields, not their schema defaults.
         args = {**args, "body": target["nextSettings"]}
-    rows = _rows(name, schema, args, task, known)
+    previous = dict(target.get("previousSettings") or target.get("previousProject") or {})
+    fields = previous.pop("fieldSettings", None) or {}
+    stored = {**{"body." + key: value for key, value in previous.items()},
+              **{"body.fieldSettings." + key: value for key, value in fields.items()}}
+    rows = _rows(name, schema, args, task, known, names, stored)
     return {"tool": name, "count": len(rows), "rows": rows}
 
 
@@ -368,9 +384,9 @@ class ReviewedWrite:
     digest: bytes
 
     @classmethod
-    def prepare(cls, name, schema, args, target, task=None, known=None):
+    def prepare(cls, name, schema, args, target, task=None, known=None, names=None):
         payload = _wire_args(name, args, target)
-        fields = _card(name, schema, payload, target, task, known)
+        fields = _card(name, schema, payload, target, task, known, names)
         return cls(name, fields, hashlib.sha256(_encoded([name, payload, fields])).digest())
 
     def check(self, name, payload, event):

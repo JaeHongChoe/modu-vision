@@ -392,7 +392,7 @@ def test_a_model_from_before_the_rename_passes_nothing_by_the_name_after_a_start
     assert said(place, monkeypatch, OLD) == {OLD: dict.fromkeys(DOORS, "REVIEW")}
     found = designation.operating_criterion(place.project, place.state(), MODEL)
     assert (found["rule"], found["facts"], found["certification"]["reason"]) == ("held", None, "other_criterion")
-    assert found["certification"]["notice"] == "평가한 뒤 사진 4장의 이름표가 바뀌었습니다. 자동 합격을 위해 다시 학습하십시오."
+    assert found["certification"]["notice"] == "평가한 뒤 사진 4장의 이름표가 바뀌었습니다. 다시 학습하십시오."
 
 
 def test_a_project_of_an_earlier_version_is_repaired_when_it_is_opened(site, monkeypatch):

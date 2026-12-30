@@ -1,7 +1,7 @@
 import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   useApi,
   useCapabilities,
@@ -31,9 +31,10 @@ import { imported as IM } from '../../messages.secondlabel';
 import { operatePath } from '../operation/paths';
 import { evidencePath, isHeld } from '../result/PassEvidence';
 import { limitedHome as LH } from '../../messages.team';
+import { askedQuestion, useArrival, useAskedQuestion } from './askedQuestion';
 
 type Kind = QueueItem['kind'];
-/** 먼저 할 일부터: 두 사람 확인 → 이름표 변경 확인 → 전문가 확인 → 재검 → 다시 확인 → 이름표 확인 → 제안 확인 */
+/** 먼저 할 일부터: 두 사람 확인 → 이름표 확인 요청 → 전문가 확인 → 재검 → 다시 확인 → 이름표 확인 → 제안 확인 */
 const ORDER: Kind[] = [
   'second',
   'correction',
@@ -52,6 +53,8 @@ interface Group {
   kind: Kind;
   /** 사진을 보관하지 않은 라인 기록의 묶음 */
   noPhoto: boolean;
+  /** 사람들의 의견이 갈린 사진의 묶음 */
+  disputed: boolean;
   items: QueueItem[];
   mine: QueueItem[];
 }
@@ -62,14 +65,32 @@ const rowCount = (rows: QueueRows['rows']) => rows.reduce((n, r) => n + itemCoun
 const groupCount = (g: Group) => g.items[0]?.group?.total ?? g.items.length;
 const mineCount = (g: Group) => g.items[0]?.group?.mine ?? g.mine.length;
 
+/** 의견이 갈린 사진은 그 프로젝트의 다른 재검보다 먼저 둔다. */
+const place = (g: Group) =>
+  g.disputed ? ORDER.indexOf('inspection') - 0.5 : ORDER.indexOf(g.kind);
+
 /** 프로젝트와 할 일 종류로 묶는다. 한 줄이 "어느 프로젝트에서 무엇을 몇 건"이다. */
-function groupRows(rows: { project: ProjectSummary; item: QueueItem }[]): Group[] {
+export function groupRows(rows: { project: ProjectSummary; item: QueueItem }[]): Group[] {
   const map = new Map<string, Group>();
   for (const { project, item } of rows) {
     const noPhoto = item.kind === 'line' && item.photoAvailable === false;
+    const disputed = item.disputed === true;
     const key =
-      project.id + '/' + item.kind + (item.trial ? '/trial' : '') + (noPhoto ? '/no-photo' : '');
-    const g = map.get(key) ?? { key, project, kind: item.kind, noPhoto, items: [], mine: [] };
+      project.id +
+      '/' +
+      item.kind +
+      (item.trial ? '/trial' : '') +
+      (noPhoto ? '/no-photo' : '') +
+      (disputed ? '/disputed' : '');
+    const g = map.get(key) ?? {
+      key,
+      project,
+      kind: item.kind,
+      noPhoto,
+      disputed,
+      items: [],
+      mine: [],
+    };
     g.items.push(item);
     if (item.claimedBy) g.mine.push(item);
     map.set(key, g);
@@ -80,7 +101,7 @@ function groupRows(rows: { project: ProjectSummary; item: QueueItem }[]): Group[
     (a, b) =>
       Number(!!a.items[0]?.trial) - Number(!!b.items[0]?.trial) ||
       Number(!a.mine.length) - Number(!b.mine.length) ||
-      ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) ||
+      place(a) - place(b) ||
       Number(a.noPhoto) - Number(b.noPhoto) ||
       groupCount(b) - groupCount(a),
   );
@@ -138,7 +159,11 @@ export function blockedReason(first: QueueItem, count: number): string {
   return count === 1 || first.group?.sameReason ? first.reasonText : M.firstPhoto(first.reasonText);
 }
 
-function detail(g: Group, first: QueueItem, person: ReturnType<typeof usePersonName>): string {
+export function detail(
+  g: Group,
+  first: QueueItem,
+  person: ReturnType<typeof usePersonName>,
+): string {
   const opening = (text: string) => (groupCount(g) > 1 ? M.firstPhoto(text) : text);
   if (g.kind === 'second' && first.firstReviewer) {
     // 이전 서버의 응답에 첫 이름표가 있어도 독립 표시를 내기 전에는 가린다.
@@ -148,6 +173,11 @@ function detail(g: Group, first: QueueItem, person: ReturnType<typeof usePersonN
   }
   if ((g.kind === 'expert' || g.kind === 'correction') && first.reason)
     return opening(M.because(first.reason));
+  // 여는 사진이 어느 것인지 말한다. 까닭은 줄의 이름이 말한다.
+  if (g.disputed) {
+    const opens = M.opens(first.photoId ?? null, first.photoName ?? null);
+    return first.nobodyElse ? `${opens} · ${first.reasonText}` : opens;
+  }
   if (g.kind === 'blocked') return blockedReason(first, groupCount(g));
   if (g.noPhoto) return M.lineNoPhotoWhy;
   const rejected = g.items.filter((i) => i.rejection);
@@ -314,7 +344,7 @@ export function HeldLine({
   const line = (rows: readonly ProjectSummary[], known: boolean) => {
     if (!rows.length) return null;
     const label = known ? (
-      <Pill tone="warn">{E.state.held}</Pill>
+      <Pill tone="warn">{E.flag.held}</Pill>
     ) : (
       <span className="pass-flag unknown">{H.passUnknown}</span>
     );
@@ -368,6 +398,7 @@ export function TodayQueue({
   uncounted?: HomeState['uncounted'];
 }) {
   const { rows, failed, pending } = queue;
+  const { key, state } = useLocation();
   // 맡기·해제가 거절되면 새 목록에서 그 줄이 사라질 수 있다. 까닭은 줄이 아니라 이 화면이 가지고 있다.
   const [failure, setFailure] = useState<Failure | null>(null);
   const orphan = (shown: readonly string[]) =>
@@ -440,6 +471,8 @@ export function TodayQueue({
       )}
       {labels.length > 0 && (
         <QueueBlock
+          // 도우미가 질문을 가리켜 온 이동마다 거르기를 풀고 그 줄을 다시 보인다.
+          key={askedQuestion(state) ? key : 'labels'}
           id="home-labels"
           title={M.titleLabels}
           queue={queue}
@@ -549,7 +582,11 @@ function QueueBlock({
   const kinds = ORDER.filter((k) => rows.some((r) => r.item.kind === k));
   const active = kind && kinds.includes(kind) ? kind : '';
   const groups = groupRows(active ? rows.filter((r) => r.item.kind === active) : rows);
-  const shown = all ? groups : groups.slice(0, SHOWN);
+  const asked = useAskedQuestion(rows.some((r) => r.item.kind === 'expert'));
+  const isAsked = (g: Group) => g.kind === 'expert' && g.project.id === asked?.project;
+  const askedAt = groups.findIndex(isAsked);
+  const row = useArrival(askedAt >= 0);
+  const shown = all ? groups : groups.filter((_, i) => i < SHOWN || i === askedAt);
   const go = (id: string, item: QueueItem) => {
     const t = target(id, item);
     if (!t) return;
@@ -601,14 +638,29 @@ function QueueBlock({
           <ul className="queue-list">
             {shown.map((g, index) => {
               const trial = g.items[0]?.trial;
-              const label = g.noPhoto ? M.lineNoPhoto : M.kinds[g.kind];
+              const label = g.disputed ? M.disputed : g.noPhoto ? M.lineNoPhoto : M.kinds[g.kind];
               const name = trial ? `${label} · ${O.trial.tag}` : label;
-              const start = (shared && g.mine[0]) || g.items[0]!;
-              const extra = detail(g, start, person);
+              // 도우미가 가리킨 질문이면 묶음의 첫 질문이 아니라 그 질문을 보이고 연다.
+              const question = index === askedAt ? asked!.item : null;
+              const mine = question ? (question.claimedBy ? [question] : []) : g.mine;
+              const held = question ? 1 : mineCount(g);
+              const start = question ?? ((shared && mine[0]) || g.items[0]!);
+              const extra = question
+                ? [
+                    M.opens(null, question.photoName ?? null),
+                    question.reason && M.because(question.reason),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : detail(g, start, person);
               const part = inspection ? openingRun(g.items, start) : '';
               const main = primary && index === 0;
               return (
-                <li key={g.key} className="queue-row">
+                <li
+                  key={g.key}
+                  className="queue-row"
+                  {...(question ? { ref: row, tabIndex: -1, 'aria-current': true } : {})}
+                >
                   <span className="kind">
                     <Pill>{label}</Pill>
                   </span>
@@ -632,11 +684,11 @@ function QueueBlock({
                       {(g.noPhoto ? M.count : unit)(groupCount(g))}
                       {part && ` · ${part}`}
                       {shared && ' · '}
-                      {!shared ? null : g.mine.length ? (
+                      {!shared ? null : mine.length ? (
                         <span title={M.claimRule}>
-                          {g.mine[0]!.claimedAt && formatTimeOfDay(g.mine[0]!.claimedAt)
-                            ? M.mineSince(mineCount(g), formatTimeOfDay(g.mine[0]!.claimedAt)!)
-                            : M.mine(mineCount(g))}
+                          {mine[0]!.claimedAt && formatTimeOfDay(mine[0]!.claimedAt)
+                            ? M.mineSince(held, formatTimeOfDay(mine[0]!.claimedAt)!)
+                            : M.mine(held)}
                         </span>
                       ) : (
                         M.open
@@ -662,7 +714,7 @@ function QueueBlock({
                         {LH.start}
                       </Button>
                     ) : null}
-                    {shared && g.mine.length > 0 && (
+                    {shared && mine.length > 0 && (
                       <LinkButton
                         disabled={mutation.isPending}
                         aria-label={M.releaseAria(name, g.project.name)}
@@ -671,9 +723,9 @@ function QueueBlock({
                             {
                               id: g.project.id,
                               action: {
-                                item: g.mine[0]!.id,
+                                item: mine[0]!.id,
                                 action: 'release',
-                                expectedClaim: expectedClaim(g.mine[0]!),
+                                expectedClaim: expectedClaim(mine[0]!),
                               },
                             },
                             () => toast(M.released),
@@ -683,7 +735,7 @@ function QueueBlock({
                         {M.release}
                       </LinkButton>
                     )}
-                    {!shared ? null : g.mine.length ? (
+                    {!shared ? null : mine.length ? (
                       <Button
                         variant={main ? 'primary' : 'default'}
                         disabled={mutation.isPending}

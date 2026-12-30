@@ -1,3 +1,5 @@
+import { useRelease } from '../../api/release';
+import { PassNote } from '../../components/ReleaseNote';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BeforeDesignation } from './BeforeDesignation';
@@ -276,12 +278,12 @@ function Body({
             )}
         </div>
       )}
-      {c.suggestRetrain && c.retrainReason && c.after && (
+      {c.suggestRetrain && c.retrainReason && (
         <WarningBox
           tone="info"
           title={M.retrainTitle}
           body={M.retrain[c.retrainReason]!(
-            pct(c.after.opened.review / c.after.opened.photos),
+            c.after?.opened ? pct(c.after.opened.review / c.after.opened.photos) : '',
             pct(c.reviewShareLimit),
           )}
         >
@@ -391,9 +393,11 @@ export function Compare({
   limit: number;
   before: CalibrationRouted;
   after: CalibrationRouted;
-  beforeOpen: CalibrationRouted;
-  afterOpen: CalibrationRouted;
+  /** 자동 합격을 열지 않는 버전의 서버는 연 뒤의 수를 보내지 않는다 (notShown). 그 줄은 보이지 않는다. */
+  beforeOpen: CalibrationRouted | null | undefined;
+  afterOpen: CalibrationRouted | null | undefined;
 }) {
+  const { automaticPass } = useRelease();
   const share = (r: CalibrationRouted) =>
     M.share(r.personShare, r.personShareLow, r.personShareHigh);
   const rejectRate = (r: CalibrationRouted) => M.rate(r.goodRejected, r.rejected, M.noCandidates);
@@ -404,9 +408,12 @@ export function Compare({
     r.defects ? M.photos(r.defectPassCandidates) : M.notMeasured;
   const missed = (r: CalibrationRouted) =>
     r.defects ? M.remaining(r.defectPassed, percent) : M.notMeasured;
-  const rows: [string, string, string, number?, number?][] = [
+  type Row = [string, string, string, number?, number?];
+  const rows: Row[] = [
     [M.rowShareHeld, share(before), share(after)],
-    [M.rowShareOpened, share(beforeOpen), share(afterOpen)],
+    ...(beforeOpen && afterOpen
+      ? [[M.rowShareOpened, share(beforeOpen), share(afterOpen)] satisfies Row]
+      : []),
     [M.rowRejectPurity(limit), rejectRate(before), rejectRate(after)],
     [M.rowGoodShare, goodRate(before), goodRate(after)],
     [M.rowGoodRejected, unreviewed(before), unreviewed(after)],
@@ -417,20 +424,25 @@ export function Compare({
       before.defectPassCandidates,
       after.defectPassCandidates,
     ],
-    [
-      M.rowDefectPassed,
-      missed(beforeOpen),
-      missed(afterOpen),
-      percent < 100 ? beforeOpen.defectPassed : 0,
-      percent < 100 ? afterOpen.defectPassed : 0,
-    ],
+    ...(beforeOpen && afterOpen
+      ? [
+          [
+            M.rowDefectPassed,
+            missed(beforeOpen),
+            missed(afterOpen),
+            percent < 100 ? beforeOpen.defectPassed : 0,
+            percent < 100 ? afterOpen.defectPassed : 0,
+          ] satisfies Row,
+        ]
+      : []),
   ];
   return (
     <section className="stack" aria-labelledby="calibration-compare">
       <h2 id="calibration-compare" className="h3">
         {M.compareTitle}
       </h2>
-      <p className="small muted">{M.compareConditions}</p>
+      <p className="small muted">{M.compareConditions(automaticPass)}</p>
+      <PassNote />
       <div className="table-scroll">
         <table className="data-table calibration-table" data-testid="calibration-compare">
           <caption className="small muted">{M.compareCaption(before.photos)}</caption>

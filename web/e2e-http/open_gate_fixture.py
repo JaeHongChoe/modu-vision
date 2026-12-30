@@ -7,25 +7,59 @@ target. The server's own field assignment writes the records under the model's c
 Prints the number of confirmed catches. ``--catches N --days D`` stops short of the target: N catches, spread evenly over
 the last D days, leave the gate held (used by the progress screen). ``--passing`` gives correctly classified good photos a score above the pass cut-off.
 
+The evaluation counts only photos that the model's training input names as its test photos, so the test photos are added
+to the project and to that input; what had been tested before counts as validation.
+
 The scores it writes carry the same record as real ones (read upright). They are files of the model, so a model that is
 in operation already is recorded with them again, as designating it once more would. The watch for changes would keep
 automatic pass closed until it has seen 200 photos of the input: these specs are not about it, so the project's own
 setting "do not hold" is chosen here. A spec about the watch must not use this fixture.
 """
+import io
 import json
 import sys
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
+from PIL import Image
+
 from backend.api.v2 import decision_records as ledger
-from backend.api.v2 import designation, drift_watch, field_evidence, inspection, model_binding, store
+from backend.api.v2 import designation, drift_watch, field_evidence, inspection, model_binding, model_manifests, store
 from backend.api.v2 import verdict as rule
+from backend.tests.evaluation_record import with_compared_inputs
 from backend.tests.stored_answers import classified
 
 from .evaluation_charts_fixture import project_of
 from .evaluation_fixture import record_files, save_scores
 
 CATCHES = 97
+
+
+def tested_photos(project, state, entry, truths):
+    """Put one photo for each of these labels in the project and make them the test photos of the model's input."""
+    added = {}
+    for i, label in enumerate(truths):
+        pixels = np.random.default_rng(7000 + i).integers(0, 255, (48, 48, 3), dtype=np.uint8)
+        out = io.BytesIO()
+        Image.fromarray(pixels).save(out, "PNG")
+        data = out.getvalue()
+        photo = dict(file=f"held-{i}.png", name=f"held-{i}.png", label=label, storageFolder=store.class_folder(label),
+                     split="test", sha256=model_manifests.digest_bytes(data), reviewed=True, revision=1, width=48, height=48,
+                     added_at=datetime.now(timezone.utc).timestamp())
+        path = store.photo_path(project, photo)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        added[f"p_{0xe1d0000 + i:032x}"] = photo
+    before = entry["manifestDigest"]
+    kept = model_manifests.read(project, before)
+    earlier = {pid: dict(photo, split="val") if photo.get("split") == "test" else photo
+               for pid, photo in kept["state"]["photos"].items()}
+    digest = model_manifests.freeze(project, dict(kept["state"], photos={**earlier, **added}), kept["options"])
+    state["photos"].update(added)
+    entry.update(manifestDigest=digest, frozenSource=entry["frozenSource"].replace(before, digest),
+                 photos={**entry["photos"], **{f"{store.photo_folder(photo)}/{photo['file']}": pid for pid, photo in added.items()}})
+    return list(added)
 
 
 def open_gate(project_dir, project_id, model, catches=CATCHES, days=0., passing=False, audit_all=False):
@@ -41,7 +75,8 @@ def open_gate(project_dir, project_id, model, catches=CATCHES, days=0., passing=
         for i, name in enumerate(labels):
             cells[i][i] = 10 if name in normal else 40
         scores = [[name, name, .99] for i, name in enumerate(labels) for _ in range(cells[i][i])]
-        test = [dict(photoId=f"held-{i}", name=f"held-{i}.png", truth=name, prediction=name,
+        photos = tested_photos(project, state, entry, [name for name, _, _ in scores])
+        test = [dict(photoId=photos[i], name=f"held-{i}.png", truth=name, prediction=name,
                      confidence=.97 if name in normal and not passing else .99)
                 for i, (name, _, _) in enumerate(scores)]
         result = dict(readUpright=True, usedForSelection=False, **classified(labels, cells, "test"))
@@ -54,6 +89,7 @@ def open_gate(project_dir, project_id, model, catches=CATCHES, days=0., passing=
         if audit_all:
             state["fieldAuditPercent"] = 100
         state[drift_watch.SETTINGS] = dict(drift_watch.settings(state), holdAt="off")
+    with_compared_inputs(project, model)
     # The scores are one of the files that do not change once a model is designated (model_binding). This model stands
     # for one that was designated with them, so the project records its files as they are now.
     files = model_binding.identity(project, model)
@@ -62,8 +98,8 @@ def open_gate(project_dir, project_id, model, catches=CATCHES, days=0., passing=
         model_binding.record(state, model, files, "designation")
     record_files(project, model)
     state = store.read_state(project)
-    assert designation.model_criterion(project, state, model, designation.stored_pass_facts(project, state, model))["rule"] \
-        == "stored_evaluation", "the saved evaluation does not meet the minimum"
+    criterion = designation.model_criterion(project, state, model, designation.stored_pass_facts(project, state, model))
+    assert criterion["rule"] == "stored_evaluation", f"the saved evaluation does not meet the minimum: {criterion}"
     config = inspection.run_policy(project, model, state)["fieldConfig"]
     assert config, "no field policy"
     with ledger.connection(store.v2_dir(project)) as db:

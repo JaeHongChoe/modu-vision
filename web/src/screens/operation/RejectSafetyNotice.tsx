@@ -194,19 +194,32 @@ export function RejectSafetyNotice(props: Parameters<typeof useRejectSafetyNotic
   return notice?.loading ?? notice?.render?.(false) ?? null;
 }
 
+/** 검사 당시 자동 불합격이 중지되어 있었거나, 중지 때문에 재검에 보낸 사진이 있다. */
+export const hasRejectStop = (run: InspectionRun) =>
+  !run.trial &&
+  run.mode !== 'sorting' &&
+  (!!run.policy?.automaticRejectHeld || !!run.heldRejectReviewCount);
+
 /** 접수 기록과 사진별 사유에만 근거한다. 나중에 풀리거나 다른 모델을 지정해도 이 숫자는 바뀌지 않는다. */
-export function RunRejectNotice({ run, compact }: { run: InspectionRun; compact?: boolean }) {
-  if (run.trial || run.mode === 'sorting') return null;
+export function RejectStopWords({ run, compact }: { run: InspectionRun; compact?: boolean }) {
   const count = run.heldRejectReviewCount ?? 0;
-  if (!run.policy?.automaticRejectHeld && !count) return null;
   return (
-    <p className="held-note">
+    <>
       <Pill tone="warn">{M.historical}</Pill>
       {!compact && (
         <span>
           {count ? M.during(count) : run.modelSwitches?.length ? watchHistory.suspended : M.atStart}
         </span>
       )}
+    </>
+  );
+}
+
+export function RunRejectNotice({ run, compact }: { run: InspectionRun; compact?: boolean }) {
+  if (!hasRejectStop(run)) return null;
+  return (
+    <p className="held-note">
+      <RejectStopWords run={run} {...(compact ? { compact } : {})} />
     </p>
   );
 }

@@ -123,6 +123,12 @@ def test_a_pass_needs_the_photo_served_and_no_hasty_time_a_reject_neither_and_th
     assert pace.status_code == 200, pace.text
     mine, = [i for i in pace.json()["items"] if i["reviewer"] == "검사자"]
     assert mine == dict(reviewer="검사자", decisions=3, underOneSecond=2, unmeasured=1)
+    # The page of the inspection and today's figures count photos that are decided now, so not the one taken back.
+    assert api.get(run).json()["quickDecisionCount"] == 1
+    day = datetime.now(timezone.utc)
+    today = api.get(base + "/decision-summary", params=dict(start=(day - timedelta(hours=12)).isoformat(),
+                                                            end=(day + timedelta(hours=12)).isoformat())).json()
+    assert (today["confirmed"], today["quick"]) == (2, 1)
 
 
 @pytest.mark.usefixtures("opened_release")
@@ -350,3 +356,24 @@ def test_blind_reader_and_manager_get_the_same_verdicts_and_the_manager_who_said
         assert row["overrideHistory"][0].get("visibleMs") == (678 if manager else None)
         assert api.get(run + "/photos?current=true&verdict=NG").json()["total"] == 1
         assert api.get(base + "/operation-trends?days=7").status_code == 200
+
+
+def test_the_count_of_fast_answers_reads_only_the_fast_ones(tmp_path):
+    """The page of an open inspection asks for it at every look: 50,000 decided photos are not read again each time."""
+    from backend.api.v2 import review_pace
+
+    def item(n, ms):
+        return dict(decisionId=f"run-{n}", overrideHistory=[dict(actor="a", at="2026-12-29T00:00:00Z", decision="OK", visibleMs=ms)])
+
+    with decision_records.connection(tmp_path) as db:
+        for n, ms in enumerate((5_000, 999, 1_000, None, True, 0)):
+            db.execute("insert into mes.decisions values(?,?,?)", (f"run-{n}", "2026-12-29", json.dumps(item(n, ms))))
+            review_pace.record(db, item(n, ms))
+        # Changed outside of ``save``: read from the record itself.
+        db.execute("insert into mes.decisions values('run-9','2026-12-29',?)", (json.dumps(item(9, 10)),))
+        asked = []
+        db.set_trace_callback(asked.append)
+        assert review_pace.quick(db, {}, run="run") == {"run-1", "run-5", "run-9"}
+        db.set_trace_callback(None)
+        plan = db.execute("explain query plan " + next(q for q in asked if "review_pace" in q)).fetchall()
+        assert any("pace_fast" in row[3] for row in plan), plan

@@ -14,12 +14,15 @@ import {
   uploadGoodAndBad,
 } from './site-helpers';
 
+const LOCKED = '이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.';
+
 for (const line of [false, true]) {
   const title =
     '운영 현황에 지정한 모델 번호와 재지정 이후의 독립 확인 조건을 표시한다' +
     (line ? ' (라인 연동을 연 서버)' : '');
   test(title, { tag: line ? OPENED : [] }, async ({ page }) => {
     test.setTimeout(300_000);
+    const held = line ? '재지정 후' : '다시 지정한 뒤 처음 들어온 부품만 따로 셉니다.';
     const { id } = await api<{ id: string }>('/projects', {
       name: '운영 모델 재지정',
       task: 'classification',
@@ -76,14 +79,21 @@ for (const line of [false, true]) {
     await changed.getByRole('button', { name: '다시 시도' }).click();
     await expect(changed).toHaveCount(0);
     await expect(status).toContainText(number(first));
-    await expect(status).toContainText('재지정 후');
+    await expect(status).toContainText(held);
     await page.reload();
     await expect(status).toBeVisible();
     await expect.soft(status).toContainText(number(first));
     await expect(status).toContainText('보류');
-    await expect(status).toContainText('재지정 후');
-    await expect(status).toContainText('불량 부품 97개');
-    await expect(status).toContainText('양품 부품 1개');
+    await expect(status).toContainText(held);
+    if (line) {
+      await expect(status).toContainText('불량 부품 97개');
+      await expect(status).toContainText('양품 부품 1개');
+    } else {
+      // 자동 합격을 열지 않는 버전은 몇 개가 더 필요한지 말하지 않는다. 확인한 수는 남는다.
+      await expect(status).toContainText('막은 불량 부품 0개');
+      await expect(page.locator('.op-criterion')).toContainText(LOCKED);
+      await expect(status).not.toContainText(/97개|더 확인해야/);
+    }
     await expect(status.getByRole('link', { name: '누적 근거 보기' })).toHaveAttribute(
       'href',
       '/p/' + id + '/result#pass-evidence',
@@ -110,15 +120,17 @@ for (const line of [false, true]) {
         await route.fulfill({ response, json: data });
       });
       await page.goto(overview);
-      await expect(status).toContainText('재지정 후');
+      await expect(status).toContainText(held);
       await expect(status.getByRole('link', { name: '누적 근거 보기' })).toHaveCount(0);
       await status.locator('summary').filter({ hasText: '누적 근거 보기' }).click();
       await expect(status).toContainText('현장에서 확인한 불량');
-      await expect(status).toContainText('놓칠 수 있는 비율');
-      await expect(status).toContainText('계산할 수 없음');
+      if (line) {
+        await expect(status).toContainText('놓칠 수 있는 비율');
+        await expect(status).toContainText('계산할 수 없음');
+      } else await expect(status).not.toContainText('놓칠 수 있는 비율');
       await expect(status.getByRole('link', { name: '자동 합격 기준 읽기' })).toHaveAttribute(
         'href',
-        /\/help\/auto-pass#/,
+        /\/help\/auto-pass/,
       );
       await expect(page.getByText('기준 변경', { exact: true })).toHaveCount(0);
     }
@@ -126,7 +138,7 @@ for (const line of [false, true]) {
 
     // 별도 세션의 재검을 반영하되 새 조회가 실패하면 오래된 합격 근거를 현재 상태로 보이지 않는다.
     await page.goto(overview);
-    await expect(status).toContainText('불량 부품 97개');
+    await expect(status).toContainText(line ? '불량 부품 97개' : '막은 불량 부품 0개');
     await expect(page.locator('[aria-labelledby="op-todo"]')).toContainText(
       '확인할 사진이 없습니다',
     );
@@ -171,7 +183,7 @@ for (const line of [false, true]) {
     expect(reentry).toMatchObject({ caught: 2, missed: 1, confirmedGood: 1 });
     expect(reentry.missRateUpper95).toBeGreaterThan(0.05);
     await page.clock.fastForward(31_000);
-    await expect.soft(status).toContainText('놓친 불량이 있어');
+    if (line) await expect.soft(status).toContainText('놓친 불량이 있어');
     await expect(status).toContainText('놓친 불량 부품 1개');
     await expect(status).not.toContainText('현장 확인 누적');
     await expect(status).not.toContainText(/불량 부품 \d+개를 더/);
@@ -189,7 +201,7 @@ for (const line of [false, true]) {
     setProject();
     await retryEvidence.getByRole('button', { name: '다시 시도' }).click();
     await expect(retryEvidence).toHaveCount(0);
-    await expect(status).toContainText('놓친 불량이 있어');
+    await expect(status).toContainText(line ? '놓친 불량이 있어' : '놓친 불량 부품 1개');
     await expect(status).toContainText('보류');
 
     // 서버가 보내지 않는 응답 모양: 확인 수를 읽지 못한 기록과, 놓침 없이 필요한 불량을 모두 채운 경계값. 실제 응답의 재지정
@@ -204,7 +216,7 @@ for (const line of [false, true]) {
           additionalZeroMissDefectsNeeded: 0,
           missRateUpper95: 0.0499,
         },
-        '양품 부품 1개',
+        line ? '양품 부품 1개' : '막은 불량 부품 97개',
       ],
     ] as const) {
       setProject(async (route) => {

@@ -42,6 +42,7 @@ export const explanation = {
     busy: '다른 사진을 계산하는 중입니다. 잠시 뒤 다시 켜십시오.',
     failed: '이 사진은 표시할 수 없습니다.',
     second_check: '두 사람 확인이 끝나면 볼 수 있습니다.',
+    undecided: '이 사진의 판정이 끝나면 볼 수 있습니다.',
     blind_sample: '같은 사진이 표본 확인을 기다립니다. 그 사진의 판정을 확정하면 볼 수 있습니다.',
     model_files_changed: '검사한 뒤에 모델 파일이 바뀌어 표시할 수 없습니다.',
     photo_changed: '검사한 뒤에 보관된 사진이 바뀌어 표시할 수 없습니다.',

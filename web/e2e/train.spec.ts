@@ -1,4 +1,3 @@
-import { resultInspection } from './result-actions';
 import { expect, test, type Page } from '@playwright/test';
 import { designate } from './designate';
 
@@ -33,8 +32,8 @@ test('학습 화면은 한 번에 시작하는 길이 짧고, 고급은 첫 모�
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('학습된 모델이 있습니다');
   await expect(page.getByRole('button', { name: '결과 보기' })).toBeVisible();
   await expect(page.getByRole('button', { name: '다시 학습' })).toBeEnabled();
-  await expect(page.getByText(/현재 사진으로 다시 학습할 때의 구성/)).toBeVisible();
-  await expect(page.locator('.recap')).toContainText('학습·검증·시험용 사진');
+  // 단추 위에는 사진, 부족한 것, 예상 시간의 세 줄만 있고 단추는 그 바로 아래에 있다
+  await expect(page.locator('.recap dt')).toHaveText(['사진', '부족한 것', '예상 시간']);
   // 이름이 하나: 접는 박스는 '학습 방식', '고급'은 고급 학습 하나
   await expect(page.getByText('고급 설정')).toHaveCount(0);
   await expect(page.locator('details.adv summary')).toContainText('학습 방식');
@@ -59,10 +58,9 @@ test('다시 학습을 누르기 전에 현재 강도와 후보 수, 이전 고�
 }) => {
   await page.goto('/p/recent-screw/train?fake=fast');
   const again = page.getByRole('button', { name: '다시 학습', exact: true });
-  const note = page.getByText(/^다시 학습 · /);
+  const note = page.locator('#retrain-plan');
   await expect(page.locator('.train-acts button').nth(1)).toHaveText('학습 모델 비교');
   await expect(page.locator('.train-acts button.primary')).toHaveText('운영 모델 결과 보기');
-  await expect(note).toBeVisible();
   await expect(again).toHaveAccessibleDescription(
     /보통.*후보를 최대 2개.*고급 학습 조건을 자동으로 불러오지 않습니다/,
   );
@@ -77,9 +75,9 @@ test('다시 학습을 누르기 전에 현재 강도와 후보 수, 이전 고�
       .getByRole('radiogroup', { name: '학습 강도' })
       .getByRole('radio', { name: speed })
       .check();
-    await fold.click();
     await expect(note).toBeVisible();
     await expect(note).toHaveText(plan);
+    await fold.click();
     await expect(again).toHaveAccessibleDescription(plan);
   }
 });
@@ -95,16 +93,32 @@ test('운영 모델을 둔 채 다시 학습하면 최근 모델과 운영 모�
   await expect(page.locator('.train-acts button.primary')).toHaveText('새 모델 결과 보기');
   await expect(models).not.toHaveClass(/primary/);
   await page.getByRole('button', { name: '새 모델 결과 보기' }).click();
-  await expect(page.locator('.result-model-line')).toContainText('학습 강도 보통');
+  await expect(page.locator('.result-title')).toContainText('학습 강도 보통');
   await page.goBack();
   await models.click();
   const picks = page
     .getByRole('table', { name: '완료한 모델' })
     .getByRole('checkbox', { checked: true });
   await expect(picks).toHaveCount(2);
-  await expect(
-    page.locator('.model-table').getByText('· 학습 강도 보통', { exact: true }),
-  ).toHaveCount(2);
+  // 학습 강도는 모델마다 '평가·설정 보기' 안에 있다: 다시 학습한 후보 둘은 보통, 운영 모델은 빠르게
+  const speeds: [RegExp, number, string][] = [
+    [/^빠른 분류/, 2, '학습 강도 보통'],
+    [/^분류 정밀형/, 1, '학습 강도 빠르게'],
+  ];
+  for (const [name, count, speed] of speeds) {
+    const rows = page
+      .locator('.model-table tbody tr')
+      .filter({ has: page.getByRole('checkbox', { name }) });
+    await expect(rows).toHaveCount(count);
+    for (let index = 0; index < count; index++) {
+      const row = rows.nth(index);
+      await row.getByRole('button', { name: '평가·설정 보기' }).click();
+      await expect(
+        page.locator('.model-table .model-facts').getByText(speed, { exact: true }),
+      ).toHaveCount(1);
+      await row.getByRole('button', { name: '평가·설정 접기' }).click();
+    }
+  }
   const compare = page.getByRole('button', { name: '선택한 모델 비교' });
   await expect(compare).toBeEnabled();
   await picks.first().uncheck();
@@ -262,7 +276,7 @@ test('범위를 벗어난 값은 보내지 않고, 서버가 GPU 메모리를 �
   await expect(page).toHaveURL(/\/train$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 학습 중');
   await expect(page).toHaveURL(/\/result\/model\//, { timeout: 20_000 });
-  await expect(page.locator('.result-model-line')).toContainText('운영 모델이 아닙니다');
+  await expect(page.locator('.result-title')).toContainText('운영 모델이 아닙니다');
 });
 
 test('이어 학습: 가중치가 있는 모델에서 시작하고, 계약이 다르면 서버의 이유를 보인다', async ({
@@ -301,7 +315,7 @@ test('모델 목록과 비교: 개수는 음수가 아니고 전체 사진 수 �
   await expect(rows.first()).not.toContainText('efficientnet_b3');
   await expect(rows.first()).toContainText(/번호 [0-9a-f]{6}/);
   // 기록된 설정은 한국어 값으로
-  await advanced(page).getByRole('button', { name: '기록된 설정 보기' }).first().click();
+  await advanced(page).getByRole('button', { name: '평가·설정 보기' }).first().click();
   await expect(advanced(page).getByText('기록된 학습 설정')).toBeVisible();
   await expect(
     advanced(page).getByText('사진 분할: 학습 33장 · 검증 40장 · 시험 40장'),
@@ -334,7 +348,7 @@ test('모델 목록과 비교: 개수는 음수가 아니고 전체 사진 수 �
     '모델',
     '놓친 불량 (불량을 합격 후보로)',
     '과검출 (양품을 불합격)',
-    '재검',
+    '사람이 확인할 사진',
   ]);
   // 음수 개수는 없다: 각 칸은 '0장' 이상이고, 어떤 칸에도 '-숫자'가 없다
   // 모델 이름의 만든 날짜(2026-12-08)는 빼고 본다
@@ -348,6 +362,7 @@ test('모델 목록과 비교: 개수는 음수가 아니고 전체 사진 수 �
   );
   expect(counts.length).toBeGreaterThanOrEqual(6);
   for (const n of counts) expect(n).toBeGreaterThanOrEqual(0);
+  await advanced(page).getByText('비교 기준과 세는 방법').click();
   await expect(advanced(page).getByText(/같은 40장 가운데 해당하는 사진 수/)).toBeVisible();
   // 운영 모델과의 차이는 작은 참고 글자이고, 운영 모델 줄에는 없다
   await expect(table.locator('.diff').first()).toContainText(/운영 모델(보다|과)/);
@@ -375,8 +390,16 @@ test('모델 목록과 비교: 개수는 음수가 아니고 전체 사진 수 �
     .getByRole('navigation', { name: '진행 단계' })
     .getByRole('button', { name: '결과 확인', exact: true })
     .click();
-  await expect(page.locator('.usebar .model-note')).toContainText('운영 중');
-  await (await resultInspection(page)).click();
+  await expect(page.locator('.result-title')).toContainText('운영 중');
+  // 나중에 학습한 모델의 지정을 권하는 카드에는 폴더 검사가 없다: 그 검사는 운영 모델로 돈다
+  await expect(page.getByTestId('designation-candidate')).toBeVisible();
+  // 칸의 첫 줄이므로 위에 구분선이 없다
+  await expect(page.getByTestId('designation-candidate')).toHaveCSS('border-top-width', '0px');
+  await expect(page.locator('.usebar').getByRole('button', { name: '폴더 검사 시작' })).toHaveCount(
+    0,
+  );
+  await page.getByRole('button', { name: '운영', exact: true }).click();
+  await page.getByRole('link', { name: '검사', exact: true }).click();
   await expect(page).toHaveURL(/\/operate\/inspect$/);
   await expect(page.locator('.inspection .model-note')).toContainText('운영 중');
 });

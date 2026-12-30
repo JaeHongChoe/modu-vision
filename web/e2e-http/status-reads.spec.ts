@@ -197,10 +197,9 @@ test('검사 기록 조회를 저장 공간 부족으로 거절하면 이유를 
   await page.route(listing, storage);
   await page.reload();
   await expect(warn).toContainText(/8.*20/);
-  await page.getByRole('radio', { name: '보관함', exact: true }).check({ force: true });
-  await expect(
-    page.getByText('보관한 검사 중 사진 판정 파일이 남아 있는 것만 보여 줍니다.'),
-  ).toBeVisible();
+  const archived = page.getByRole('radio', { name: '보관함', exact: true });
+  await archived.check({ force: true });
+  await expect(archived).toBeChecked();
   await expect(warn).toHaveCount(1);
   await expect(retry).toHaveCount(1);
   await page.unroute(listing, storage);
@@ -433,7 +432,7 @@ for (const [width, height] of [
     await expect(rows.nth(0)).not.toContainText(cause);
     const note = main.getByTestId('scratch-candidates');
     await expect(note).toContainText('사전 학습 파일 없이 처음부터 학습하는 후보가 있습니다');
-    await expect(note).toContainText('자동 합격이 열리지 않으며');
+    await expect(note).toContainText('모두 사람이 확인해야 합니다');
     await shot(page, `search-named-${width}`);
     // 파일이 있는 모델만 남기면 안내도 사라진다
     await rows.nth(1).locator('select').first().selectOption('frozen_resnet18');

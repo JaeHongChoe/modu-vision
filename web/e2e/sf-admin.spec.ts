@@ -13,11 +13,10 @@ test('결정 기록의 기간·검색·판정은 표 위 한 줄에 있고 좁�
   const controls = [
     form.getByLabel('시작일'),
     form.getByLabel('종료일'),
-    form.getByRole('button', { name: '조회', exact: true }),
     form.getByRole('searchbox', { name: '검색어' }),
     form.getByLabel('찾을 곳'),
     form.getByLabel('판정'),
-    form.getByRole('button', { name: '검색', exact: true }),
+    form.getByRole('button', { name: '조회', exact: true }),
   ];
   const table = page.locator('table.decision-table');
   await expect(table).toBeVisible();
@@ -44,7 +43,10 @@ test('결정 기록의 기간·검색·판정은 표 위 한 줄에 있고 좁�
     expect(at.x + at.width).toBeLessThanOrEqual(edge.x + edge.width + 1);
     expect(at.height).toBeGreaterThanOrEqual(40);
   }
-  expect((await bottoms())[0]).toBe((await bottoms())[2]);
+  // 기간 두 칸이 한 묶음이고, 검색어·찾을 곳·판정이 한 묶음이다.
+  const narrow = await bottoms();
+  expect(narrow[1]).toBe(narrow[0]);
+  expect(new Set(narrow.slice(2, 5)).size).toBe(1);
 });
 
 test('조회한 판정은 주소에 남고, 화면이 다시 그려져도 고르던 칸에 초점이 있다', async ({
@@ -90,10 +92,9 @@ test('결정 기록을 키보드로 지날 때 초점이 놓인 칸은 가려지
     order.push(seen.id);
     await page.keyboard.press('Tab');
   }
-  expect(order.slice(0, 7)).toEqual([
+  expect(order.slice(0, 6)).toEqual([
     'records-from',
     'records-to',
-    'records-period',
     'records-q',
     'records-field',
     'records-verdict',

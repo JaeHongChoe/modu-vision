@@ -37,6 +37,7 @@ test('점수 분포: 놓친 불량의 장수와 점수가 어떠하든 막대 �
     for (score of SCORES) {
       const at = `놓친 불량 ${count}장, 점수 ${score ?? '없음'}`;
       await page.goto(`/p/${id}/result`);
+      await page.locator('[data-testid="threshold-fold"] > summary').click();
       await chart.getByRole('slider', { name: '판정 기준' }).press('End');
       const label = lane.locator('.sh-missed-mark text');
       await expect(label, at).toHaveText(String(count));

@@ -17,6 +17,7 @@ import { PhotoJump } from '../../components/PhotoJump';
 import { limited } from '../../messages.access';
 import { ApiError } from '../../api/types';
 import { useReevaluate } from '../../api/hooks';
+import { useRelease } from '../../api/release';
 import { useInspectionRegion, useSetInspectionRegion } from '../../api/regionHooks';
 import type { InspectionRegionState } from '../../api/region';
 import { Button } from '../../components/Button';
@@ -56,6 +57,7 @@ import {
 } from '../../domain/region';
 import { saveState as S } from '../../messages.editor';
 import { region as M } from '../../messages.region';
+import { release } from '../../messages.release';
 import { usePageTitle } from '../../usePageTitle';
 import { usePersonName } from '../TeamSession';
 import { useFitHeight } from './useFitHeight';
@@ -158,6 +160,7 @@ function Editor({
   const options = useRef<HTMLDivElement>(null);
   useFitHeight(layout, { reserve: 8 });
   const site = useApi().site;
+  const { automaticPass } = useRelease();
   const toast = useToast();
   // 초안은 편집을 시작한 판에 묶는다. 서버에서 새 판을 받아도
   // 기존 초안의 저장 기준이나 변경 여부가 임의로 바뀌어서는 안 된다.
@@ -919,7 +922,7 @@ function Editor({
                   <b>{M.dirty}</b>{' '}
                   {sorting
                     ? M.saveEffectSorting
-                    : maskedCount(draft)
+                    : maskedCount(draft) && automaticPass
                       ? M.saveEffectHidden
                       : M.saveEffect}
                 </p>
@@ -991,7 +994,11 @@ function Editor({
         open={confirm}
         onOpenChange={setConfirm}
         title={M.confirmMaskTitle}
-        body={(sorting ? M.confirmMaskSorting : M.confirmMaskBody)(maskedCount(draft))}
+        body={(sorting
+          ? M.confirmMaskSorting
+          : automaticPass
+            ? M.confirmMaskBody
+            : M.confirmMasked)(maskedCount(draft))}
         keepLabel={M.confirmMaskKeep}
         confirmLabel={M.confirmMaskOk}
         onConfirm={doSave}
@@ -1013,6 +1020,7 @@ export function HandlingChoice({
 }) {
   const description = (handling: Handling) =>
     classification && handling === 'review' ? M.classifyHelp : M.handlingHelp[handling];
+  const { automaticPass } = useRelease();
   const name = useId();
   const help = useId();
   // 두 선택을 한 줄에 두고, 고른 쪽의 설명만 아래에 보인다 (제외 영역이 여럿이어도 옆 칸이 길어지지 않게).
@@ -1034,7 +1042,7 @@ export function HandlingChoice({
       <p id={help} className="small muted rg-choice-help">
         {description(value)}
       </p>
-      {value === 'mask' && !sorting && (
+      {value === 'mask' && !sorting && automaticPass && (
         <p className="small" role="status">
           <b className="warn-text">{M.hiddenNoPassTitle}</b> {M.hiddenNoPass}
         </p>
@@ -1113,6 +1121,7 @@ function ModelStatus({
   const reevaluate = useReevaluate(projectId, model?.modelId ?? null, revision);
   const toast = useToast();
   const hidden = state.region.masked && !sorting;
+  const { automaticPass } = useRelease();
   if (!model && !hidden)
     return (
       <p className="small muted" role="status">
@@ -1148,10 +1157,12 @@ function ModelStatus({
     return (
       <WarningBox
         tone="warn"
-        title={M.status.hiddenTitle}
+        title={automaticPass ? M.status.hiddenTitle : M.status.maskedTitle}
         body={[
           measured && `${M.status.evaluation(measured)}.`,
-          M.status.hold.inspection_region_hidden,
+          automaticPass
+            ? M.status.hold.inspection_region_hidden
+            : `${M.status.masked} ${release.automaticPass}`,
         ]
           .filter(Boolean)
           .join(' ')}

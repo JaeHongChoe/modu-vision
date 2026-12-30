@@ -68,6 +68,11 @@ test('비운영 검사 표시는 그 검사를 여는 확인 목록의 줄에 �
   const row = await resumeRow(page, name);
   // 위 확인 목록이 그 검사를 이미 권하므로 이어하기는 검사를 한 번 더 권하지 않는다
   const waiting = page.locator('.queue-row', { hasText: name });
+  // 비운영 검사의 줄은 운영의 줄 뒤에 있다. 목록은 처음에 다섯 줄만 보인다.
+  const all = page
+    .locator('section[aria-labelledby="home-review"]')
+    .getByRole('button', { name: /목록 모두 보기 \(\d+개\)$/ });
+  if (await all.count()) await all.click();
   await expect(waiting).toHaveCount(1);
   await expect(waiting).toContainText(mark);
   await expect(row.locator('.next')).toHaveText('프로젝트 열기');

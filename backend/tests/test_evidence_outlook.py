@@ -14,12 +14,15 @@ from typing import get_args
 
 import pytest
 
+from backend import release_gate
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import evidence_outlook as outlook
 from backend.api.v2 import (anomaly, classification_gate, decision_reasons, designation, display_names, drift_watch,
                             field_evidence, inspection_region, localization_gate, report_cover, report_tables, routes,
                             routing_forecast, sequential_gate, store)
 from backend.tests.test_field_evidence import say
+
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 DESIGN = Path(__file__).resolve().parents[2] / "docs/rebuild/design-recheck-guidance-2026-12-22.md"
 ODDS = Path(__file__).resolve().parents[2] / "scripts/research/recheck_burden/odds.py"
@@ -63,7 +66,6 @@ def test_the_bound_is_the_one_the_gate_shows_at_that_count(target, misses):
     assert 0 < known.upper95 <= target < sequential_gate.upper95(misses, known.defects - 1)
 
 
-@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("target", TARGETS)
 @pytest.mark.parametrize("misses", (0, 1, 2, 3))
 def test_the_gate_itself_opens_at_exactly_that_count(target, misses):
@@ -463,7 +465,7 @@ def test_every_state_of_the_evidence_is_worded_once_and_waits_show_their_number(
     assert not set(outlook.CAN_GROW) & set(outlook.CANNOT_OPEN)
     assert outlook.evidence_state("blind_role", accounts=2, blind_accounts=1, waiting=1234).sentence().startswith(
         "근거를 기다리는 사진: 1,234장. ")
-    assert "직행률은 0%" in NONE.sentence()
+    assert NONE.sentence() == release_gate.AUTOMATIC_PASS_MESSAGE
 
 
 def test_a_caller_that_does_not_say_who_can_add_evidence_gets_no_number():
@@ -483,7 +485,6 @@ def test_after_an_opening_the_forecast_says_that_every_candidate_goes_to_a_perso
     assert "received_while_held" in first.assumes
 
 
-@pytest.mark.usefixtures("opened_release")
 def test_the_record_itself_shows_that_automatic_pass_had_been_allowed(tmp_path):
     cfg = config()
     with ledger.connection(tmp_path) as db:
@@ -493,7 +494,6 @@ def test_the_record_itself_shows_that_automatic_pass_had_been_allowed(tmp_path):
         assert seen(db, cfg).opened
 
 
-@pytest.mark.usefixtures("opened_release")
 def test_the_rate_follows_a_gate_that_counts_only_live_photos_received_while_held(tmp_path, monkeypatch):
     """``settled`` asks the gate, so it needs no change of its own when the gate takes the rule over."""
     cfg = config()
@@ -723,7 +723,7 @@ def test_the_design_never_advises_to_confirm_folder_defects_for_automatic_pass()
     assert "폴더 검사와 실시간 검사의" not in text
 
 
-def test_the_forecast_shows_no_field_evidence_without_a_pass_line(monkeypatch):
+def test_the_forecast_shows_no_field_evidence_without_a_pass_line(monkeypatch, tmp_path):
     applied = {"automaticPassSuspended": True}
     monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, None, applied, [], False))
     monkeypatch.setattr(store, "read_state", lambda *_: {})
@@ -732,7 +732,9 @@ def test_the_forecast_shows_no_field_evidence_without_a_pass_line(monkeypatch):
     monkeypatch.setattr(routing_forecast, "field_batch", lambda *_: None)
     monkeypatch.setattr(routes, "_validation_policy", lambda *_: no_pass_line())
     monkeypatch.setattr(routing_forecast, "field_gate", lambda project, model, state: routes._field_policy(project, model, None, state))
-    assert routing_forecast.forecast(None, {"task": "classification"}, "m").get("field") is None
+    from backend.tests.evaluation_record import project_with_model
+    project = project_with_model(tmp_path, "m", "classification")
+    assert routing_forecast.forecast(None, project, "m").get("field") is None
 
 
 @pytest.mark.xfail(strict=True, reason="report_cover.field_bar draws the validation defects of a model without a pass line "

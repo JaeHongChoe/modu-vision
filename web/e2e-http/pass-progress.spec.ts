@@ -70,13 +70,11 @@ test('남은 조건과 예상값을 서버의 수 그대로 보이고, 조건을
   expect(p.opened!.personShare).toBeGreaterThan(0);
   expect(p.opened!.personShare).toBeLessThan(f.evaluation!.personShare);
 
-  await page.goto(`/p/${s.project}/result`);
+  await open(page, s.project);
   const line = card(page).getByTestId('pass-progress-line');
   const met = p.conditions.filter((c) => c.state === 'met').length;
   await expect(line).toContainText(`자동 합격 조건 ${p.conditions.length}개 중 ${met}개 충족`);
   await expect(line).toContainText(`예상 시점: 약 ${p.pace!.days}일 뒤`);
-  await capture(page, 'collapsed');
-  await open(page, s.project);
   await expect(row(page, 'field_defects')).toContainText('97개 이상');
   await expect(row(page, 'field_defects')).toContainText('77개');
   await expect(page.getByTestId('pass-pace')).toContainText('최근 10일 동안 확정한 불량 부품 20개');

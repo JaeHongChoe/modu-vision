@@ -178,7 +178,7 @@ describe('운영 현황의 저장 평가', () => {
   });
   it('이전 설치에서 저장한 큰 장수는 서버가 보낸 십진수 원문 없이는 표시하지 않는다', () => {
     const saved = { minimumDefects: 2 ** 53, minimumDefectsExact: '9007199254740993' };
-    expect(view(saved)).toContain('9,007,199,254,740,993장 이상');
+    expect(view(saved)).toContain('9,007,199,254,740,993장');
     expect(view(saved)).not.toContain('9,007,199,254,740,992장');
     for (const minimumDefectsExact of [
       undefined,

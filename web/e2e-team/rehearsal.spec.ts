@@ -1,4 +1,5 @@
 import { resultInspection } from '../e2e/result-actions';
+import { openNewUser } from './users';
 import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -64,6 +65,7 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
     );
     await page.goto('/admin/users');
     await expect(page.getByRole('heading', { level: 1, name: '사용자 관리' })).toBeVisible();
+    await openNewUser(page);
     await page.getByLabel('로그인 아이디').fill(member);
     await page.locator('#new-display-name').fill('검사 담당자');
     await page.getByLabel('비밀번호', { exact: true }).fill(memberPassword);
@@ -149,6 +151,8 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
     await page.locator('.model-card[title*="efficientnet_b0"]').click();
     await page.getByRole('button', { name: '이 설정으로 학습', exact: true }).click();
     await expect(page).toHaveURL(/\/result$/, { timeout: 220_000 });
+    // 맞힌 장수는 접힌 `기준 적용 전 판정과 상세 수치`에 있다
+    await page.locator('.result-figures > summary').click();
     await expect(page.locator('.score')).toBeVisible();
     const trained = (await send(page, projectPath)).value;
     const projectFolder = readdirSync(join(root, 'projects')).find((name) =>

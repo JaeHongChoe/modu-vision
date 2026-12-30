@@ -9,12 +9,12 @@ import pytest
 from PIL import Image
 
 from backend.api.v2 import designation, duplicate_labels, evidence_units, model_manifests, report_cover, store
-from backend.engine.getitune_runtime import Classifier
 from backend.tests.evaluation_record import measured_files
 from backend.tests.stored_result_models import DEFECTS, HARMED, WHOLE, two  # noqa: F401
 from backend.tests.test_api_v2 import png, server  # noqa: F401
-from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import OLD, SCRATCH, site  # noqa: F401
-from backend.tests.test_line_prerequisites_2026_12_22 import infer, line_key
+from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import SCRATCH, site  # noqa: F401
+from backend.tests.test_edge_labels_2026_12_27 import confirmed_line  # noqa: F401  (fixture)
+from backend.tests.test_line_prerequisites_2026_12_22 import infer
 
 TASKS = ("classification", "detection", "segmentation")
 
@@ -127,6 +127,7 @@ def forecast(client, base):
     return shown["stored"], next(row for row in shown["progress"]["conditions"] if row["key"] == "stored_defects")
 
 
+@pytest.mark.usefixtures("opened_release")   # how much evidence is still needed is told only then
 @pytest.mark.parametrize("task", TASKS)
 def test_a_project_without_a_part_key_keeps_every_number(two, task):  # noqa: F811
     client, base, project, _ = trained(two, task)
@@ -141,6 +142,7 @@ def test_a_project_without_a_part_key_keeps_every_number(two, task):  # noqa: F8
         assert (stored["defects"], stored["needed"], stored["units"], stored["leftOut"]) == (DEFECTS, 0, None, None)
 
 
+@pytest.mark.usefixtures("opened_release")   # how much evidence is still needed is told only then
 @pytest.mark.parametrize("task", TASKS)
 def test_the_left_out_photo_is_named_and_a_key_that_is_taken_away_gives_it_back(two, task):  # noqa: F811
     client, base, project, learned = trained(two, task)
@@ -255,6 +257,7 @@ def test_a_miss_on_a_photo_that_is_left_out_still_closes(two):  # noqa: F811
     assert now["certification"]["reason"] == "missed"
 
 
+@pytest.mark.usefixtures("opened_release")   # how much evidence is still needed is told only then
 def test_the_sentence_names_photos_and_parts(two):  # noqa: F811
     client, base, project, _ = trained(two, "classification")
     key(client, base, "part-1", *tests_of(project))
@@ -292,12 +295,11 @@ def test_the_validation_miss_follows_the_pass_line(two, line):  # noqa: F811
     assert at(.6)["rule"] == "held"
 
 
-def test_a_key_that_was_refused_stays_refused_after_the_label_is_gone(site, monkeypatch, line_passes):  # noqa: F811
-    place = site(OLD)
-    place.train()
-    monkeypatch.setattr(Classifier, "predict", lambda *_: (OLD, .99))
+@pytest.mark.usefixtures("opened_release")
+def test_a_key_that_was_refused_stays_refused_after_the_label_is_gone(confirmed_line):  # noqa: F811
+    place, line = confirmed_line
     api, base = place.api, place.base
-    line, picture = line_key(api, base, "검사"), place.picture()
+    picture = place.picture()
     api.post(base + "/labels", json=dict(name="찍힘")).raise_for_status()
 
     def ask(request, data):

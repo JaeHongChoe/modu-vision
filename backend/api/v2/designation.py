@@ -12,6 +12,7 @@ inspection with any other model is a trial (``비운영 검사``) whose results 
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import uuid
@@ -26,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.assistant.catalogue import policy
 from backend.engine import model_files
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
-from . import evidence_units, field_reviews, inspection_region, evaluation_orientation, later_results, missed_evidence, model_binding, model_description, model_version, read_form, store, stored_results, stored_values
+from . import evidence_units, field_reviews, inspection_region, evaluation_orientation, later_results, missed_evidence, model_binding, model_description, model_version, read_form, release_answers, store, stored_results, stored_values
 from .errors import ApiV2Error, NotKnownYet
 from .evaluation_jobs import EvaluationPending
 from .model_kind import active_model, designated, project_model_kind
@@ -397,6 +398,35 @@ def _end_taken_names(project, meta, counts):
     return bool(ended)
 
 
+ROLE = "normal_label", "normal_aliases", "explicit_roles", "labelRenames", "normalLabelRequired"
+
+
+def _keep_misses_of(project, meta, roles, db):
+    """An update took the good role from a name (``roles``: what stood before). What only today's labels show as a miss under
+    it goes into the record in the same commit (``label_requests.keep_all_found_misses``)."""
+    from . import label_requests, missed_evidence, photo_pages, verdict
+    if project["task"] != "classification":
+        return
+    labels = list(_labels_of_today(meta, db))
+    before = store.copied(meta)
+    for key in ROLE:
+        before.pop(key, None)
+    before.update(roles)
+    if implicit_goodbad(before):
+        before["explicit_roles"] = False   # such a project read the role from the name
+
+    def good(state):
+        names = [*labels, *(store.normal_names(state) or ())]
+        return verdict.project_normal_classes(names, dict(state, labels=labels, photos={}))
+
+    before.update(labels=labels, photos={})
+    if good(before) <= good(dict(meta, labels=labels, photos={})):
+        return
+    before.update(photos=photo_pages.records(db, "photos"), jobs=photo_pages.records(db, "jobs"))
+    label_requests.keep_all_found_misses(project, before, db)
+    missed_evidence.settle(db, before)
+
+
 _repaired = {}   # by its path, the catalogue of a project that this process has repaired
 
 
@@ -438,12 +468,14 @@ def migrate(project) -> bool:
             if effective:
                 meta[HISTORY].append(_entry(project, model_id=effective, actor="server", origin="migration", previous=None))
                 meta["activeModelId"] = effective
+        roles = copy.deepcopy({key: meta[key] for key in ROLE if key in meta})
         if _upgrade_normal_label(project, meta, counts):
             changed = True
         if _end_taken_names(project, meta, counts):
             changed = True
         if _end_missing_role(project, meta, db):
             changed = True
+        _keep_misses_of(project, meta, roles, db)
         model = meta.get("activeModelId")
         if model and db.execute("""SELECT 1 FROM jobs INDEXED BY model_input_issues
                                    WHERE json_extract(body,'$.inputFormatBlocked')=1 AND id=?""", (model,)).fetchone():
@@ -533,7 +565,7 @@ def has_misses(facts) -> bool:
 VALIDATION_ONLY = "모델 선택에 쓴 검증 사진으로 측정한 결과는 자동 합격 근거로 인정하지 않습니다. "
 COUNTED_AGAIN = "저장 평가를 같은 시험 사진으로 현재 판정 기준에서 다시 계산했습니다."
 REEVALUATED = ("이름표를 고친 뒤 다시 평가한 결과는 자동 합격의 저장 평가 근거로 쓰지 않습니다. "
-               "새로 학습하면 다시 판단합니다.")
+               "저장 평가 근거는 새로 학습할 때 만듭니다.")
 
 
 def _percent(value):
@@ -1254,7 +1286,7 @@ def designation_preview(project_id: str, model_id: str, request: Request, respon
             response.headers[EVIDENCE_HEADER] = _evidence(project, model_id, preview, records)
         if any(measured == model_id for measured, _ in unrecorded):
             response.headers[UNRECORDED_HEADER] = "1"
-        return preview
+        return release_answers.public(preview)
 
     return evaluation_jobs.answered(read)
 
@@ -1323,10 +1355,10 @@ def designate(request, project, model_id, body: Designation | None):
                                              "지금 지정하려면 사유를 적으십시오.",
                    "evaluation_files_unrecorded": "표시한 평가를 지금의 모델 파일로 한 것인지 기록이 없습니다. 지금 파일의 결과를 보려면 "
                                                   "다시 평가하고, 지금 지정하려면 사유를 적으십시오.",
-                   "model_files_changed": "지정한 뒤에 모델 파일이 바뀌었습니다. "
+                   "model_files_changed": model_binding.RESTORE_FILES + " "
                                           + ("표시한 평가는 바뀌기 전 파일의 결과입니다. "
                                              if preview.get("evaluationBeforeChange") else "")
-                                          + "파일이 바뀐 이유와 다시 지정하는 사유를 적으십시오."}.get(
+                                          + "다시 지정하는 사유를 적으십시오."}.get(
             preview["warning"], "비교할 검증 불량이 없는 모델입니다. 지정 사유를 적으십시오.")
         raise ApiV2Error(422, "reason_required", message, details={"warning": preview["warning"]})
     from . import drift_reference, drift_watch
@@ -1416,7 +1448,7 @@ def designations(project_id: str, request: Request):
     state = store.copied(state, jobs=_jobs(project))
     items = []
     for record in reversed(history(state)):
-        item = dict(record)
+        item = release_answers.record(dict(record))
         if item.get("viaAssistant") is not True:
             item.pop("viaAssistant", None)
         if item.get("validation") and not item["validation"].get("defects"):
@@ -1749,11 +1781,11 @@ def model_criterion(project, state, model_id, facts):
         if entry is None and state.get("evaluationInputs") and project.get("project_dir"):
             entry = store.job_entry(project, model_id)
         if inventory:
-            criterion["certification"]["notice"] = "이전 평가에 쓴 모델 파일을 확인할 수 없습니다. 자동 합격을 위해 다시 학습하십시오."
+            criterion["certification"]["notice"] = "이전 평가에 쓴 모델 파일을 확인할 수 없습니다. 다시 학습하십시오."
         elif entry and "evaluationInputs" in state and (change := model_manifests.input_change(state, entry)):
             criterion["certification"]["reason"] = "other_criterion"
             criterion["certification"]["notice"] = (evaluation_orientation.sentence(dict(status="inputs", **change)) +
-                                                       " 자동 합격을 위해 다시 학습하십시오.")
+                                                       " 다시 학습하십시오.")
             if change["change"] == "region":
                 measured = stored_pass_facts(project, state, model_id, True)
                 if (measured and measured.files.origin != "upgrade"
@@ -1936,7 +1968,7 @@ def save_pass_criterion(project_id: str, request: Request, body: PassCriterionCh
             from . import exception_policy
             exception_policy.withdraw(project, state)
         if changed_minimum is None and allow is None:
-            return criterion
+            return release_answers.public(criterion)
         now = datetime.now(timezone.utc)
         record = dict(at=now.isoformat(), actor=_actor(request),
                       modelId=model, reason=reason, minimumDefects=changed_minimum,
@@ -1950,7 +1982,7 @@ def save_pass_criterion(project_id: str, request: Request, body: PassCriterionCh
             state.pop("autoPassException", None)
             state.pop("autoOkOverride", None)
             state.pop("legacyUnverifiedPass", None)
-        return operating_criterion(project, state, model)
+        return release_answers.public(operating_criterion(project, state, model))
 
 
 def initialize_pass_policy(project):
@@ -2083,6 +2115,9 @@ def reconcile_pass_policy(project, *, app=None):
     from . import model_manifests, photo_pages
     with store.project_lock(project), photo_pages.connection(project) as db:
         meta = photo_pages.metadata(db)[0]
+        if _compared_by_letters(project, db, meta):
+            for key in ("evaluationInputs", evidence_units.KEY):
+                meta.pop(key, None)
         if not {"evaluationInputs", evidence_units.KEY} <= meta.keys() and db.execute(
                 "select 1 from jobs where json_extract(body,'$.manifestDigest') is not null limit 1").fetchone():
             model_manifests.check_catalogue(project, db, meta, photo_pages.records(db, "jobs"))
@@ -2093,6 +2128,16 @@ def reconcile_pass_policy(project, *, app=None):
     raised = reset_low_minimum(project)
     evaluation_orientation.schedule(project, app=app)   # in the background: no start and no opening waits for photos
     return bool(released or reset is not None or raised is not None)
+
+
+def _compared_by_letters(project, db, meta):
+    """An earlier version took another label that only looks like the good one for the good label when it compared the photos
+    with a training. In a project that has such a label its answers are asked anew, once."""
+    from . import input_answers, label_names
+    if project["task"] != "classification" or "evaluationInputs" not in meta or not meta.get("normal_label"):
+        return False
+    state = dict(meta, photos={}, labels=list(_labels_of_today(meta, db)))
+    return bool(label_names.apart(state)) and not input_answers.kept(db)
 
 
 def undesignate_unapproved(project):

@@ -87,8 +87,46 @@ NO_CARD = {
     "set_gpu_settings": "needs a computer with a GPU",
     "start_watch": "needs a designated model",
 }
+# A tool whose other steps have a card: this one never has.
+NO_CARD_STEP = {
+    ("review_action", "resolve"): "a person types the answer to the question on the page (AD-15)",
+}
 
 
+@pytest.fixture
+def session_clock(team, monkeypatch):
+    # The POST that starts a run counts as session activity. Keep the account clock at sign-in
+    # so no renewal falls inside the file comparison. Compare the whole account file as before.
+    accounts = team[0].state.accounts
+    clock = [accounts.now()]
+    monkeypatch.setattr(accounts, "now", lambda: clock[0])
+    return clock
+
+
+def test_starting_a_read_renews_only_the_session_after_a_minute(session_clock, session):  # noqa: F811
+    """Shipped release. The POST renews the idle limit before list_photos runs. Polling does not."""
+    app, client = session
+    pid = create(client, "조회")
+    accounts = app.state.accounts
+
+    def times():
+        with accounts._db() as db:
+            row, = db.execute("select last_seen,expires,absolute_expires from sessions")
+            return tuple(row)
+
+    seen, expires, limit = times()
+    session_clock[0] += 59
+    call_every(session, pid, [])
+    assert times() == (seen, expires, limit)
+    session_clock[0] += 1
+    client.get("/api/session/me").raise_for_status()
+    assert times() == (seen, expires, limit)
+    observed = []
+    call_every(session, pid, [("list_photos", dict(project_id=pid))], lambda *_: observed.append(times()))
+    assert observed == [(seen + 60, min(limit, expires + 60), limit)] * 2
+
+
+@pytest.mark.usefixtures("opened_release", "session_clock")
 @pytest.mark.parametrize("who", ["admin", "member"])
 @pytest.mark.parametrize("state", STATES, ids=lambda f: f.__name__)
 def test_no_preview_read_or_refused_card_changes_a_file(  # noqa: F811
@@ -117,6 +155,14 @@ def test_no_preview_read_or_refused_card_changes_a_file(  # noqa: F811
         if who == "admin":
             assert {name for name, tool in it.tools.items() if tool["approval"] and not outcomes[name]["card"]
                     } - NO_CARD.keys() == set()
+            assert outcomes["review_action"]["card"]   # of the step that takes an item
+            it.client.post(it.base + "/review/flag", json=dict(photoId=it.photos[0], reason="긁힘입니까?")).raise_for_status()
+            question, = [row["id"] for row in it.client.get(it.base + "/review").json()["items"] if row["kind"] == "expert"]
+            for name, action in NO_CARD_STEP:
+                seen = listing(*places)
+                step = call_every(session, it.pid, [
+                    (name, dict(project_id=it.pid, body=dict(item=question, action=action)))], compare)[name]
+                assert not step["card"], step
     # A run of a person who is not an administrator takes one of the server's places for runs, in the ledger of all work.
     started = {Path(name).name for name in changed.pop("start of the run", [])}
     assert started <= {"ledger.sqlite3", "ledger.sqlite3-shm", "ledger.sqlite3-wal"}
@@ -135,14 +181,13 @@ def leave_log(path):
     path.write_bytes(kept[0]), log.write_bytes(kept[1])
 
 
+@pytest.mark.usefixtures("opened_release", "session_clock")
 def test_no_tool_moves_a_log_that_was_left_beside_a_store(session, prelabel_project, monkeypatch, tmp_path, tmp_path_factory):  # noqa: F811
     """A reader that opens a store for writing, and is the last to close it, moves such a log into the file. The content is
     the same and the file is another one: a reading changes no file. Its index (``-shm``) is made anew by whoever reads."""
     it = Everything(session, prelabel_project, monkeypatch, tmp_path_factory.mktemp("folders"), decided=True)
     it.upload()
     stop_transport(it.app)
-    # Once a minute the sign-in, not a tool, notes in the accounts that the session is in use.
-    monkeypatch.setattr(it.app.state.accounts, "touch", lambda *args, **more: None)
     places = (tmp_path, Path(os.environ["VISION_AI_STUDIO_USER_DATA_DIR"]))
     # A request that asks for the machine's work at this moment, such as the one that waited for the run, still has the
     # store of the reservations open.

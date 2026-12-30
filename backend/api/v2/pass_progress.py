@@ -18,7 +18,9 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from . import designation, drift_watch, field_evidence, field_tally, inspection_region, store, stored_values
+from backend import release_gate
+
+from . import designation, drift_watch, field_evidence, field_tally, inspection_region, release_answers, store, stored_values
 from .review_counts import routed_counts
 from .sequential_gate import needed
 
@@ -76,13 +78,16 @@ class OpenedLoad(BaseModel):
 class PassProgress(BaseModel):
     conditions: list[PassCondition]
     target: float
-    fieldBase: int
+    fieldBase: int | None = None
     """Defective parts the target needs when none is missed."""
     fieldMissed: int
     pace: PassPace | None = None
     opened: OpenedLoad | None = None
     openedUnavailable: Literal["already_open", "cannot_open", "evaluation_missed", "no_scores", "missing_good",
                                "missing_defect"] | None = None
+    notShown: release_answers.NotShown | None = None
+    """Set while this release opens no automatic pass: ``conditions`` is empty and there is no other number than the target
+    and the missed defects."""
 
 
 def count(key, required, has, unit, *, reason=None, limit=False):
@@ -126,6 +131,10 @@ def training_basis(project, model_id, applied, gate):
     return None
 
 
+def missed_so_far(gate):
+    return int(gate.get("independentMisses") or 0) if gate.get("fieldConfig") else 0
+
+
 UNREAD = object()
 
 
@@ -166,7 +175,7 @@ def conditions(project, model_id, state, applied, gate, held, facts=UNREAD):
         rows.append(fact("region", region))
 
     target = gate.get("missRateTarget", store.miss_rate_target(state))
-    missed = int(gate.get("independentMisses") or 0) if gate.get("fieldConfig") else 0
+    missed = missed_so_far(gate)
     evidence = gate.get("fieldEvidence") or {}
     if gate.get("fieldConfig"):
         has = int(gate.get("independentDefects") or 0)
@@ -299,6 +308,11 @@ def build(project, model_id, seen, held, now=None):
     if applied.get("mode") == "sorting" or project["task"] in ("text_reading", "image_enhancement"):
         return None
     now = time.time() if now is None else now
+    if release_answers.closed():
+        # What is left, the days until it is there and what an open pass would leave to people: none of it is computed for
+        # an answer. The target is a setting, and a missed defect is a fact.
+        return dict(conditions=[], target=gate.get("missRateTarget", store.miss_rate_target(state)),
+                    fieldMissed=missed_so_far(gate), notShown=release_gate.AUTOMATIC_PASS_CODE)
     items, target, missed = conditions(project, model_id, state, applied, gate, held,
                                        seen.get("facts", UNREAD))
     out = dict(conditions=items, target=target, fieldBase=needed(0, 0, target), fieldMissed=missed)

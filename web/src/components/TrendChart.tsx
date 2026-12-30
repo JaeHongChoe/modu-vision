@@ -7,7 +7,7 @@ import { useId } from 'react';
  * 글자는 SVG 밖(HTML)에 두어 크기가 바뀌어도 글자가 늘어나지 않는다.
  */
 
-export type VerdictTone = 'pass' | 'review' | 'fail' | 'category';
+export type VerdictTone = 'pass' | 'review' | 'fail' | 'category' | 'other';
 export interface TrendSeries {
   key: string;
   label: string;
@@ -68,7 +68,7 @@ export function TrendPatterns({ uid }: { uid: string }) {
 }
 
 export function trendFill(uid: string, tone: VerdictTone): string | undefined {
-  return tone === 'pass' ? undefined : `url(#${uid}-${tone})`;
+  return tone === 'pass' || tone === 'other' ? undefined : `url(#${uid}-${tone})`;
 }
 
 function Bars({

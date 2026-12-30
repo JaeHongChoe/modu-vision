@@ -27,7 +27,7 @@ TASKS = {
 VARIANTS = {"goodbad": ("양품/불량 분류", r"양품\s*(?:과|및|/|·)?\s*불량|양불"),
             "kinds": ("종류 분류", r"종류\s*(?:분류|구분)")}
 RATIOS = {
-    "missRateTarget": ("목표 미검률", r"(?:목표\s*)?(?:미검률|놓침률)|miss rate(?: target)?"),
+    "missRateTarget": ("놓친 불량 비율 목표", r"(?:목표\s*)?(?:미검률|놓침률)|놓친\s*불량\s*비율(?:\s*목표)?|miss rate(?: target)?"),
     "targetReviewShare": ("확인으로 보낼 양품 비율", r"(?:확인으로\s*보낼\s*양품|(?:목표\s*)?재검)\s*비율|review share"),
     "reviewThreshold": ("재검 기준값", r"재검\s*(?:기준값?|임계값)|review threshold"),
 }
@@ -148,12 +148,19 @@ def require_access_request(tool, target, words):
 
 # Words that a record keeps as the person's own. Where the page requires them the act has no card (``own_page``, AD-15).
 # Elsewhere they are left out of the call: the model has no words of its own for the person to have said.
-OWN_WORDS = {"patch_photo": "reason", "bulk_move": "reason", "review_action": "note"}
+# A page asks the reason of a changed setting only of whoever makes a pass easier, which has no card (AD-14).
+OWN_WORDS = {"patch_photo": "reason", "bulk_move": "reason", "review_action": "note", "field_settings": "reason",
+             "patch_project": "fieldSettings.reason"}
 
 
 def without_words(tool, body):
-    key = OWN_WORDS.get(tool)
-    return {k: v for k, v in body.items() if k != key} if key and isinstance(body, dict) else body
+    if not isinstance(body, dict):
+        return body
+    part, _, key = OWN_WORDS.get(tool, "").rpartition(".")
+    if part:
+        inner = body.get(part)
+        return dict(body, **{part: {k: v for k, v in inner.items() if k != key}}) if isinstance(inner, dict) else body
+    return {k: v for k, v in body.items() if k != key}
 
 
 def _named_ratio(clauses, key, value):

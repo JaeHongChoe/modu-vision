@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ApiError,
   useEvaluationCharts,
+  useRelease,
   useReviewThreshold,
   type EvaluationCharts,
+  type Mark,
   type Photo,
   type PreviewPhoto,
   type Project,
@@ -21,13 +23,15 @@ import {
   canFoldPreview,
   canReset,
   countOutcomes,
+  countsCalledGood,
   histogramLanes,
   judgedNormal,
   laneZones,
   measuredPreview,
+  modelCounts,
+  modelOutcome,
   nearestThreshold,
   outcomeCells,
-  photoOutcome,
   pointAt,
   saveBlock,
   selectableThresholds,
@@ -59,6 +63,9 @@ export function chartPhotos(charts: EvaluationCharts, ids: readonly (string | nu
   });
 }
 
+/** 기준 막대의 손잡이 폭 (evalcharts.css의 .tp-control) */
+const THUMB = 16;
+
 interface Opened {
   title: string;
   photos: Photo[];
@@ -66,7 +73,15 @@ interface Opened {
 }
 
 /** 열린 사진 묶음 (그림의 칸, 숫자, 표의 칸, 혼동 행렬의 칸이 함께 쓴다) */
-export function PhotoSet({ opened, onClose }: { opened: Opened | null; onClose: () => void }) {
+export function PhotoSet({
+  opened,
+  marksOf,
+  onClose,
+}: {
+  opened: Opened | null;
+  marksOf?: ((photoId: string) => Mark[]) | undefined;
+  onClose: () => void;
+}) {
   const [index, setIndex] = useState(0);
   useEffect(() => setIndex(0), [opened]);
   if (!opened || opened.photos.length === 0) return null;
@@ -77,6 +92,7 @@ export function PhotoSet({ opened, onClose }: { opened: Opened | null; onClose: 
       index={Math.min(index, opened.photos.length - 1)}
       onIndex={setIndex}
       onClose={onClose}
+      {...(marksOf && { marksOf: (photo: Photo) => marksOf(photo.id) })}
       caption={(p) => (
         <span className="vs">
           {opened.title}
@@ -98,11 +114,14 @@ export function ThresholdPreviewCard({
   partial = false,
   trainingRecord = false,
   decided,
+  marksOf,
 }: {
+  /** 아래 목록과 같은 불량 위치 표시 */
+  marksOf?: ((photoId: string) => Mark[]) | undefined;
   project: Project;
   trainingRecord?: boolean;
   testFacts?: ValidationFacts;
-  /** 판단 요약이 보이는 놓친 불량과 오분류 수. 여기에 불량이 남으면 카드를 접지 않는다. */
+  /** 판단 요약이 보이는 놓친 불량과 오분류 수. 여기에 불량이 남으면 접힌 제목이 알린다. */
   decided: DecidedMisses;
   /** 저장된 평가의 일부를 읽을 수 없다: 놓친 불량이 없다고 표시하지 않는다 */
   partial?: boolean;
@@ -111,9 +130,10 @@ export function ThresholdPreviewCard({
   if (charts.isPending && charts.fetchStatus === 'idle') return null; // 서버가 제공하지 않는다
   if (charts.isPending || (charts.isFetching && !charts.isFetchedAfterMount))
     return (
-      <Card pad className="threshold-preview" aria-busy="true">
-        <p className="muted">{M.loading}</p>
-      </Card>
+      // 다 읽은 뒤의 접힌 상자와 같은 높이여서 아래가 움직이지 않는다
+      <p className="tp-waiting muted" aria-busy="true">
+        {M.loading}
+      </p>
     );
   if (charts.isError)
     return (
@@ -170,10 +190,11 @@ export function ThresholdPreviewCard({
       preview={data.preview}
       testFacts={testFacts}
       incomplete={partial}
+      marksOf={marksOf}
     />
   );
   return data.preview.previousRegion ? (
-    <details className="adv detail-metrics" data-testid="previous-region-preview">
+    <details className="adv" data-testid="previous-region-preview">
       <summary>{M.previousTitle}</summary>
       {preview}
     </details>
@@ -184,11 +205,7 @@ export function ThresholdPreviewCard({
   );
 }
 
-/**
- * 확인할 것이 없는 판정 기준은 제목 한 줄로 접는다. 처음부터 펼쳐야 하는 카드는 접힘 자체를 두지 않는다.
- * 접힌 채 시작한 뒤 기준을 저장하거나 알릴 한계가 생기면 접힘을 없애고 다시 접지 않는다.
- * 그때도 저장하던 화면을 다시 만들지 않도록 감싼 요소는 남기고 제목만 뺀다.
- */
+/** 점수 분포와 기준은 접어 둔다. 놓친 불량은 화면 맨 위의 카드가 말한다. */
 function PreviewFold({
   incomplete,
   preview: p,
@@ -200,28 +217,11 @@ function PreviewFold({
   children: ReactNode;
   incomplete: boolean;
 }) {
-  const calm = !incomplete && canFoldPreview(p, decided);
-  const [started] = useState(calm);
-  const [folds, setFolds] = useState(calm);
-  const [open, setOpen] = useState(false);
-  if (folds && !calm) setFolds(false);
-  if (!started) return children;
-  const counts =
-    pointAt(p, p.currentThreshold)?.opened ?? countOutcomes(p, p.currentThreshold, false);
+  // 접힌 제목은 수를 되풀이하지 않는다. 검증에서 놓친 불량이나 재지 못한 것이 남았으면 그 사실을 알린다.
+  const check = incomplete || !canFoldPreview({ ...p, automaticPassHeld: false }, decided);
   return (
-    <details
-      className={folds ? 'adv detail-metrics' : undefined}
-      data-testid={folds ? 'threshold-fold' : undefined}
-      open={open || !folds}
-      onToggle={(e) => setOpen(e.currentTarget.open)}
-    >
-      <summary hidden={!folds}>
-        {M.foldTitle(
-          cutoff(p.currentThreshold),
-          measuredPreview(p, p.currentThreshold, counts).missed,
-          counts.defects,
-        )}
-      </summary>
+    <details className="adv" data-testid="threshold-fold">
+      <summary>{M.foldTitle(cutoff(p.currentThreshold), check)}</summary>
       {children}
     </details>
   );
@@ -234,7 +234,9 @@ function PreviewBody({
   preview: p,
   testFacts,
   incomplete,
+  marksOf,
 }: {
+  marksOf?: ((photoId: string) => Mark[]) | undefined;
   project: Project;
   charts: EvaluationCharts;
   trainingRecord: boolean;
@@ -243,6 +245,7 @@ function PreviewBody({
   incomplete: boolean;
 }) {
   const toast = useToast();
+  const { automaticPass } = useRelease();
   const save = useReviewThreshold(project.id, project.settingsRevision, {
     saved: (value, refusal) => {
       const saved = value === null ? M.resetDone : M.savedBeforeWarning;
@@ -251,6 +254,7 @@ function PreviewBody({
     failed: (e) => toast(e instanceof ApiError ? e.message : M.saveFailed),
   });
   const [t, setT] = useState(p.currentThreshold);
+  const [axis, setAxis] = useState<{ left: number; width: number } | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [confirm, setConfirm] = useState<'save' | 'reset' | null>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
@@ -264,10 +268,15 @@ function PreviewBody({
   const busy = save.isPending || project.status === 'training';
   const point = pointAt(p, t);
   const now = pointAt(p, p.currentThreshold);
-  const opened_ = point?.opened ?? countOutcomes(p, t, false);
+  // 놓친 불량은 서버가 센 수만 쓴다. 서버가 세지 않았으면 모르는 것이지 0장이 아니다.
+  const opened_ = modelCounts(p, t);
+  const called = countsCalledGood(p, t);
   const held_ = point?.held ?? countOutcomes(p, t, true);
-  const base = now?.opened ?? countOutcomes(p, p.currentThreshold, false);
+  const heldBase = now?.held ?? countOutcomes(p, p.currentThreshold, true);
+  const base = modelCounts(p, p.currentThreshold);
   const cells = useMemo(() => outcomeCells(p, t, false), [p, t]);
+  // 사진 묶음이 서버가 센 수와 다르면 그 사진을 놓친 불량이라고 보이지 않는다. 수는 서버의 것 그대로다.
+  const missedPhotos = cells.defect.pass.length === opened_.missed ? cells.defect.pass : [];
   // 운영 구간: 점수가 한쪽 끝에 몰리면 기준값들이 들어가는 좁은 구간을 확대한다 (기본). 전체 범위로 바꿀 수 있다.
   const focus = useMemo(
     () =>
@@ -286,11 +295,12 @@ function PreviewBody({
   const overview = useMemo(() => {
     const bins = Array.from({ length: BIN_COUNT }, () => 0);
     const missed = Array.from({ length: BIN_COUNT }, () => 0);
+    const judge = modelOutcome(p, t);
     for (const row of p.photos) {
       const i = binOf(row.score);
       if (i === null || i < 0) continue;
       bins[i]! += 1;
-      if (row.defective && photoOutcome(p, row, t, false) === 'pass') missed[i]! += 1;
+      if (row.defective && judge(row) === 'pass') missed[i]! += 1;
     }
     return { bins, missed };
   }, [p, t]);
@@ -319,11 +329,14 @@ function PreviewBody({
     [base.total, p],
   );
   const testErrors =
-    testFacts && testFacts.defects === now?.test?.defects && testFacts.total === now?.test?.total
+    testFacts &&
+    testFacts.defects === (now?.test?.defects ?? now?.testDefects) &&
+    (!now?.test || testFacts.total === now.test.total)
       ? testFacts.misclassifiedDefects
       : null;
   const proposed = confirm === 'reset' ? pointAt(p, p.selectedThreshold) : point;
-  const testMissed = (point?.test?.missed ?? 0) > 0;
+  const testMissed = (point?.test?.missed ?? point?.testPassCandidateDefects ?? 0) > 0;
+  const proposedMissed = proposed?.test?.missed ?? proposed?.testPassCandidateDefects;
   const shown = measuredPreview(p, t, opened_);
   const saved = measuredPreview(p, p.currentThreshold, base);
   const zeroLimited =
@@ -352,7 +365,7 @@ function PreviewBody({
     setOpened({
       title:
         (p.previousRegion ? M.previousPhotos + ' · ' : '') +
-        M.caption.preview(title, fmt(t), p.automaticPassHeld),
+        M.caption.preview(title, fmt(t), automaticPass && p.automaticPassHeld),
       photos: list,
       caption: (photo) => {
         const row = byId.get(photo.id);
@@ -361,7 +374,7 @@ function PreviewBody({
           truthLabel(row),
           p.task === 'classification' && row.predicted ? M.caption.predicted(row.predicted) : null,
           M.caption.score(p.task, row.score),
-          M.caption.outcome(photoOutcome(p, row, t, false)),
+          M.caption.outcome(modelOutcome(p, t)(row), called),
         ]
           .filter(Boolean)
           .join(' · ');
@@ -389,8 +402,13 @@ function PreviewBody({
         ? M.noDefectPhotos
         : shown.limited
           ? M.limit
-          : M.tileOf(opened_.missed, opened_.defects, '검증 불량', atLeast),
-      photos: cells.defect.pass,
+          : M.tileOf(
+              opened_.missed ?? 0,
+              opened_.defects,
+              '검증 불량',
+              atLeast || opened_.missed === null,
+            ),
+      photos: missedPhotos,
       worseWhenUp: true,
     },
     {
@@ -406,19 +424,35 @@ function PreviewBody({
       photos: cells.good.fail,
       worseWhenUp: false,
     },
-    {
-      key: 'review',
-      label: M.tiles.review,
-      n: opened_.review,
-      was: base.review,
-      sub: countScope.previewReview(
-        opened_.total,
-        p.automaticPassHeld,
-        M.tileReviewSplit(opened_.reviewGood, opened_.reviewDefect),
-      ),
-      photos: [...cells.defect.review, ...cells.good.review],
-      worseWhenUp: false,
-    },
+    automaticPass
+      ? {
+          key: 'review',
+          label: M.tiles.review,
+          n: opened_.review,
+          was: base.review,
+          sub: countScope.previewReview(
+            opened_.total,
+            p.automaticPassHeld,
+            M.tileReviewSplit(opened_.reviewGood, opened_.reviewDefect),
+          ),
+          photos: [...cells.defect.review, ...cells.good.review],
+          worseWhenUp: false,
+        }
+      : {
+          // 자동 합격을 열지 않는 버전: 합격 후보도 사람이 확인하는 실제 장수
+          key: 'review',
+          label: M.tiles.review,
+          n: held_.review,
+          was: heldBase.review,
+          sub: M.tileReviewAll(held_.total),
+          photos: [
+            ...cells.defect.pass,
+            ...cells.defect.review,
+            ...cells.good.review,
+            ...cells.good.pass,
+          ],
+          worseWhenUp: false,
+        },
     {
       key: 'passed',
       label: M.tiles.passed,
@@ -469,11 +503,13 @@ function PreviewBody({
           )}
         </div>
       </div>
-      {(p.previousRegion || p.automaticPassHeld || shown.limited > 0) && (
+      {(p.previousRegion || p.automaticPassHeld || !automaticPass || shown.limited > 0) && (
         <div className="tp-notices">
           {p.previousRegion && <p className="tp-notice is-held">{M.previousNote}</p>}
-          {p.automaticPassHeld && !p.previousRegion && (
-            <p className="tp-notice is-held">{M.heldNote(held_.review, held_.total)}</p>
+          {(p.automaticPassHeld || !automaticPass) && !p.previousRegion && (
+            <p className="tp-notice is-held">
+              {(automaticPass ? M.heldNote : M.lockNote)(held_.review, held_.total)}
+            </p>
           )}
           {shown.limited > 0 && (
             <p className="tp-notice is-held" role="status">
@@ -531,16 +567,16 @@ function PreviewBody({
       </div>
 
       <div className="tp-effects stack">
-        {opened_.missed > 0 ? (
+        {opened_.missed ? (
           <section
             className="tp-cost"
             role="alert"
-            aria-label={M.missedCostTitle(opened_.missed, atLeast)}
+            aria-label={M.missedCostTitle(opened_.missed, atLeast, called)}
           >
-            <h3>{M.missedCostTitle(opened_.missed, atLeast)}</h3>
-            <p>{M.missedCost(opened_.missed, opened_.defects, atLeast)}</p>
+            <h3>{M.missedCostTitle(opened_.missed, atLeast, called)}</h3>
+            <p>{M.missedCost(opened_.missed, opened_.defects, atLeast, automaticPass, called)}</p>
             <ul className="tp-cost-photos" aria-label={M.missedListTitle}>
-              {cells.defect.pass.map((row, i) => {
+              {missedPhotos.map((row, i) => {
                 const ref = row.photoId ? charts.photos[row.photoId] : undefined;
                 return (
                   <li key={row.photoId ?? `row-${i}`}>
@@ -550,7 +586,7 @@ function PreviewBody({
                       onClick={() =>
                         show(
                           M.missedListTitle,
-                          cells.defect.pass.slice(i).concat(cells.defect.pass.slice(0, i)),
+                          missedPhotos.slice(i).concat(missedPhotos.slice(0, i)),
                         )
                       }
                     >
@@ -566,6 +602,7 @@ function PreviewBody({
         ) : opened_.defects === 0 ? (
           <p className="small muted">{M.noDefects}</p>
         ) : (
+          opened_.missed === 0 &&
           !p.previousRegion &&
           !shown.limited &&
           !testMissed && (
@@ -582,8 +619,8 @@ function PreviewBody({
             className={testMissed ? 'tp-cost' : testErrors ? 'small warn-text' : 'small'}
           >
             {testErrors != null && <>{classReview.count(testErrors)} · </>}
-            {M.testImpact(point?.test, now?.test)}
-            {point?.test && p.automaticPassHeld && ` ${countScope.testAssumed}`}
+            {M.testImpact(point, now, automaticPass)}
+            {automaticPass && point?.test && p.automaticPassHeld && ` ${countScope.testAssumed}`}
           </p>
         )}
       </div>
@@ -626,13 +663,14 @@ function PreviewBody({
           xLabel={M.xLabel[p.task]}
           noneLabel={M.noneLabel[p.task]}
           showNone={p.task === 'detection'}
-          held={p.automaticPassHeld}
+          held={!automaticPass || p.automaticPassHeld}
           summary={M.chartSummary(
             laneViews.map((l) => l.label).join(', '),
             opened_.total,
             photoCount(shown.missed, shown.limited),
             fmt(t),
           )}
+          onAxis={setAxis}
           onThreshold={(v) => setT(p.sweep[sweepIndex(p.sweep, v)]?.threshold ?? v)}
           onOpen={(photos, title) => show(title, photos)}
         />
@@ -662,6 +700,10 @@ function PreviewBody({
             min={domain.from}
             max={domain.to}
             step="any"
+            // 손잡이의 가운데가 그래프의 기준선과 같은 자리에 온다
+            style={
+              axis ? { marginLeft: axis.left - THUMB / 2, width: axis.width + THUMB } : undefined
+            }
             value={t}
             disabled={save.isPending}
             aria-valuetext={M.control.value(fmt(t))}
@@ -723,15 +765,16 @@ function PreviewBody({
                 <tr key={truth}>
                   <th scope="row">{M.matrix[truth]}</th>
                   {outcomes.map((o) => {
-                    const photos = cells[truth][o];
-                    const tag =
-                      truth === 'defect' && o === 'pass'
-                        ? M.matrix.missedTag
-                        : truth === 'good' && o === 'fail'
-                          ? M.matrix.rejectedTag
-                          : null;
+                    const missedCell = truth === 'defect' && o === 'pass';
+                    const photos = missedCell ? missedPhotos : cells[truth][o];
+                    const count = missedCell ? opened_.missed : photos.length;
+                    const tag = missedCell
+                      ? M.matrix.missedTag
+                      : truth === 'good' && o === 'fail'
+                        ? M.matrix.rejectedTag
+                        : null;
                     const cls =
-                      truth === 'defect' && o === 'pass' && photos.length
+                      missedCell && count
                         ? 'is-missed'
                         : truth === 'good' && o === 'fail' && photos.length
                           ? 'is-rejected'
@@ -752,13 +795,13 @@ function PreviewBody({
                             {tag && <small className="tp-tag">{tag}</small>}
                           </button>
                         ) : (
-                          <span>0</span>
+                          <span>{count ?? M.unmeasured}</span>
                         )}
                       </td>
                     );
                   })}
                   <td>
-                    <span>{outcomes.reduce((n, o) => n + cells[truth][o].length, 0)}</span>
+                    <span>{opened_[truth === 'good' ? 'good' : 'defects']}</span>
                   </td>
                 </tr>
               ))}
@@ -828,14 +871,13 @@ function PreviewBody({
                     photoCount(saved.rejected, saved.limited),
                     photoCount(shown.rejected, shown.limited),
                   ],
-                  [base.review, opened_.review],
+                  automaticPass ? [base.review, opened_.review] : [heldBase.review, held_.review],
+                  automaticPass,
                 )}
             {test && (
-              <strong
-                className={proposed?.test?.missed ? 'bad tp-confirm-test' : 'tp-confirm-test'}
-              >
+              <strong className={proposedMissed ? 'bad tp-confirm-test' : 'tp-confirm-test'}>
                 {testErrors != null && <>{classReview.count(testErrors)} · </>}
-                {M.testImpact(proposed?.test, now?.test)}
+                {M.testImpact(proposed, now, automaticPass)}
               </strong>
             )}
             {p.previousRegion && <strong className="tp-confirm-test">{M.previousNote}</strong>}
@@ -848,7 +890,7 @@ function PreviewBody({
           else if (confirm === 'save' && saveBlock(p, t, canManage) === null) submit(t);
         }}
       />
-      <PhotoSet opened={opened} onClose={() => setOpened(null)} />
+      <PhotoSet opened={opened} marksOf={marksOf} onClose={() => setOpened(null)} />
     </Card>
   );
 }

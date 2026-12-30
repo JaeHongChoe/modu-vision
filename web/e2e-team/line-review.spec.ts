@@ -151,8 +151,10 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
     await review.getByRole('button', { name: '맡기 해제' }).click();
     await expect(row).toContainText('맡은 사람 없음');
     await page.goto('/p/' + id + '/operate/records');
-    await page.getByRole('button', { name: '표면-2981.png · 2회 수정 이력 보기' }).click();
-    const changes = page.getByRole('dialog', { name: '수정 이력' });
+    await page
+      .getByRole('button', { name: /^표면-2981\.png · .* · 수정 1회 · 이력 보기$/ })
+      .click();
+    const changes = page.getByRole('dialog', { name: '판정 이력' });
     await expect(changes).toContainText(first);
     await expect(changes).toContainText('현재 결과 · 재검');
     await expect(changes.getByRole('listitem').locator('b')).toHaveText([

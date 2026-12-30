@@ -1,4 +1,4 @@
-import type { RejectHolds } from './api/generated';
+import type { RejectHolds, RemovalSummary } from './api/generated';
 import { formatGiB } from './domain/format';
 import { num as count } from './domain/num';
 
@@ -129,8 +129,11 @@ export const lifecycle = {
 
   // 검사 보관·삭제
   archiveHeading: '검사 보관',
-  archiveLead:
-    '보관한 검사는 계속 볼 수 있습니다. 현장 근거에 필요한 재검은 보관 후에도 대기 목록에 남습니다. 모델을 삭제하려면 그 모델로 한 검사를 모두 보관하십시오. 운영 모델이라면 다른 모델을 먼저 지정해야 합니다.',
+  archiveLead: '보관한 검사도 계속 볼 수 있습니다. 모델이나 검사를 삭제하려면 먼저 보관하십시오.',
+  archiveTitle: '검사를 보관하시겠습니까?',
+  archiveBody: (waiting: number) =>
+    `검사 목록의 ‘보관함’으로 옮깁니다. 사진과 판정은 그대로 남고 계속 볼 수 있습니다. 보관을 되돌리는 기능은 없습니다.${waiting ? ` 확인 대기 ${count(waiting)}장이 남아 있습니다. 현장 근거에 필요한 재검만 보관 후에도 대기 목록에 남습니다.` : ''}`,
+  archiveKeep: '보관하지 않음',
   archiveFailed: '검사 보관 상태를 불러오지 못했습니다.',
   archivePermission: '검사 보관과 삭제는 프로젝트 담당자나 서버 관리자가 할 수 있습니다.',
   archive: '보관',
@@ -140,8 +143,9 @@ export const lifecycle = {
   pendingChecks: '운영 현황에서 남은 확인 보기',
   deleteRun: '검사 삭제',
   deleteRunTitle: '검사를 삭제하시겠습니까?',
+  /** 서버가 삭제를 막는 것은 현장 근거로 정한 사진뿐이다. 나머지 재검은 남아 있어도 삭제된다 */
   deleteRunBody:
-    '현장 근거에 필요한 재검과 두 사람 확인을 마친 뒤 삭제할 수 있습니다. 이 검사에 저장한 사진과 판정 파일을 삭제하면 되돌릴 수 없습니다. 결정 기록과 이미 만든 보고서, 별도로 복사한 사진은 남습니다.',
+    '이 검사에 저장한 사진과 판정 파일을 삭제하면 되돌릴 수 없습니다. 결정 기록과 이미 만든 보고서, 별도로 복사한 사진은 남습니다. 현장 근거로 정한 사진의 확인이 남아 있을 때만 서버가 삭제하지 않습니다.',
   deleteRunConfirm: '삭제',
   deleteRunKeep: '삭제하지 않음',
   deleted: (at: string) => `${at}에 삭제했습니다. 검사 사진을 열거나 판정을 바꿀 수 없습니다.`,
@@ -162,6 +166,9 @@ export const lifecycle = {
   // 디스크
   disk: {
     title: '저장 공간',
+    parts: '저장 공간의 구분',
+    capacityPart: '용량과 보관',
+    backupPart: '백업',
     backupLabel: '백업',
     backup: (finished: string | null, schedule: 'active' | 'inactive' | 'unknown') =>
       `${finished ? `마지막 완료 ${finished}` : '기록 없음'} · ${
@@ -171,7 +178,6 @@ export const lifecycle = {
           unknown: '예약 상태 확인 불가',
         }[schedule]
       }`,
-    lead: '표는 제품에서 관리하는 파일의 크기입니다. 같은 파일은 한 번만 셉니다. 막대는 다른 프로그램의 파일도 포함한 저장 장치 전체의 사용률입니다.',
     volume: (pct: string) => `저장 볼륨 사용률 ${pct}`,
     volumeUnknown: '저장 볼륨의 사용률을 확인할 수 없습니다. 서버의 디스크 상태를 확인하십시오.',
     allProjects: '전체 프로젝트와 공용 캐시',
@@ -208,6 +214,9 @@ export const lifecycle = {
     healthy: '최소 여유보다 공간이 적으면 서버가 새 학습·검사·가져오기를 받지 않습니다.',
     loading: '저장 공간을 읽는 중입니다.',
     failed: '저장 공간을 읽지 못했습니다.',
+    /** 여러 조회가 함께 실패했을 때 구역마다 적는 한 줄 */
+    serverFailed: '서버 전체의 사용량을 읽지 못했습니다.',
+    projectFailed: '이 프로젝트의 사용량을 읽지 못했습니다.',
     projectPick: '프로젝트',
     noProjects: '프로젝트가 없습니다. 오늘 화면의 새 검사에서 프로젝트를 먼저 만드십시오.',
   },
@@ -236,6 +245,7 @@ export const lifecycle = {
   // 보고서
   report: {
     button: '보고서 만들기',
+    close: '닫기',
     model: '모델 결과 보고서',
     inspection: '현장 검사 보고서',
     trial: '비운영 검사 보고서 · 현장 판정 아님',
@@ -250,7 +260,7 @@ export const lifecycle = {
     ready: '보고서를 만들었습니다.',
     requestedAt: (time: string) => `보고서 요청 시각 ${time}`,
     issuedAt: (time: string) =>
-      `발행 시각 ${time} · 현재 판정은 발행할 때의 판정입니다. 그 뒤에 바뀐 판정은 ‘다시 만들기’로 만든 보고서에 적용합니다.`,
+      `발행 당시의 기록 · 발행 시각 ${time}. 그 뒤에 바뀐 판정은 ‘다시 만들기’로 만든 보고서에 적용합니다.`,
     number: (number: string) => `문서 번호 ${number}`,
     changedModel:
       '보고서를 요청한 뒤 운영 모델이나 판정 근거가 바뀌었습니다. 현재 상태로 인쇄하거나 내려받으려면 ‘다시 만들기’를 누르십시오.',
@@ -295,6 +305,24 @@ export const upgradeCheck = {
 } as const;
 
 export const readingHolds = '보류 확인 중…';
+
+/** 프로젝트 삭제 확인: 남은 일과 운영 모델. 서버가 세지 못한 수는 세지 못했다고 말한다 */
+export function projectRemovalWork(seen?: Partial<RemovalSummary>) {
+  if (!seen || seen.undecided === undefined) return '';
+  const { undecided, secondChecks, operating } = seen;
+  const waiting = [
+    undecided && `사람이 판정하지 않은 재검 ${count(undecided)}장`,
+    secondChecks && `두 번째 사람의 확인을 기다리는 ${count(secondChecks)}장`,
+  ].filter(Boolean);
+  return (
+    (operating ? '이 프로젝트에는 지금 운영 중인 모델이 있습니다. ' : '') +
+    (undecided === null
+      ? '남은 재검 수는 확인하지 못했습니다. '
+      : waiting.length
+        ? `${waiting.join('과 ')}이 남아 있습니다. `
+        : '')
+  );
+}
 
 export function removalWarning(holds?: RejectHolds | null) {
   if (!holds)

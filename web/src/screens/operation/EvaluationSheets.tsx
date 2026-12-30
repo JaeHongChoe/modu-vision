@@ -1,3 +1,4 @@
+import { PassNote } from '../../components/ReleaseNote';
 import { useId, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, useApi, type Project } from '../../api';
@@ -56,6 +57,7 @@ export function EvaluationSheets({ project, sheetId }: { project: Project; sheet
         title={M.title}
         lead={!sheetId && M.lead}
       />
+      {!sheetId && <PassNote />}
       {!available ? (
         <p className="muted">{M.noServer}</p>
       ) : sheetId ? (

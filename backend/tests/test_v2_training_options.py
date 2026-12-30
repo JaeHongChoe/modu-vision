@@ -170,7 +170,7 @@ def test_advanced_journey(tmp_path, unlearned_is_kept):
         expected = "frozen_resnet18" if opts.frozen_available() else "efficientnet_b0"
         assert catalogue["default"] == expected
         fast = next(m for m in catalogue["models"] if m["model"] == "frozen_resnet18")
-        assert "이름표가 2개 이상일 때 기본으로" in fast["typicalUse"] and "불량 종류의 수와 관계없이 학습하면서 합격선을 정합니다" in fast["typicalUse"]
+        assert "이름표가 2개 이상일 때 기본으로" in fast["typicalUse"] and "불량 종류의 수와 관계없이 학습하면서 합격 기준을 정합니다" in fast["typicalUse"]
         # R357: above that number only a server with the file of the other model takes the other model.
         assert "5,195장보다 많고 서버에 분류 경량형의 사전 학습 파일이 있으면 분류 경량형을" in fast["typicalUse"]
         candidates = [
@@ -281,7 +281,7 @@ def test_advanced_journey(tmp_path, unlearned_is_kept):
         assert criterion["rule"] == "held" and criterion["facts"] is None
         assert criterion["certification"]["reason"] == "other_criterion"
         assert criterion["certification"]["notice"] == (
-            "평가한 사진 1장이 현재 목록에 없습니다. 자동 합격을 위해 다시 학습하십시오.")
+            "평가한 사진 1장이 현재 목록에 없습니다. 다시 학습하십시오.")
         assert criterion["approvalRevision"] != earlier["passCriterion"]["approvalRevision"]
         assert criterion == dict(earlier["passCriterion"], facts=None, certification=criterion["certification"],
                                  approvalRevision=criterion["approvalRevision"])
@@ -578,3 +578,17 @@ def test_an_all_good_candidate_misses_the_recorded_defect(tmp_path, monkeypatch,
         failed, = opts._score(None, project, ["m"], "val", state, ranking_candidates=True)["models"]
         assert failed["total"] == 2 and failed["failed"] == 1 and failed["missed"] is None
         assert "defects" not in failed and "goods" not in failed
+
+
+def test_a_comparison_names_the_two_parts_of_what_a_person_sees():
+    from backend.api.v2.training_options import review_parts
+
+    def call(verdict, model, missed=False):
+        return dict(verdict=verdict, modelVerdict=model, missed=missed)
+
+    photos = [call("REVIEW", "OK"), call("REVIEW", "OK", missed=True), call("REVIEW", "REVIEW"),
+              # Called good without being sure: a missed defect, and no photo of the model's own doubt.
+              call("REVIEW", "REVIEW", missed=True), call("NG", "NG"), call("OK", "OK")]
+    assert review_parts(dict(photos=photos, review=4)) == dict(modelReview=1, heldPasses=3)
+    # A record that does not add up, or that has no calls, gives no parts.
+    assert review_parts(dict(photos=photos, review=5)) == review_parts(dict(review=0)) == {}

@@ -9,6 +9,8 @@ from datetime import datetime
 import hashlib
 import json
 import logging
+import threading
+from pathlib import Path
 from uuid import uuid4
 
 from . import opinions, read_form, review_claims, store
@@ -16,6 +18,19 @@ from . import opinions, read_form, review_claims, store
 # What the receipts and records hold with the two-person check off. The prefix counts the forms: since 2 a record keeps
 # who agreed. Older ones are filled once.
 OFF = "2/off"
+# Of more judged photos than this the receipts are read in steps, each in a transaction of its own (``review_recount``).
+# Until the last one the evidence is that of no setting, and nothing passes on it (``recounting``).
+INLINE = 1_000
+PAGE = 500   # records of one short reading: a reader of this ledger keeps every writer from committing
+COUNTED, PENDING, ROUND = 1, 2, 3   # the slots of ``field_review_state``
+jobs, guard = {}, threading.Lock()
+
+
+def _judged():
+    """The records a second person can have been asked about, as evidence: no line record, and one with a history."""
+    from . import field_evidence
+    return f"""case when json_valid(body) then {field_evidence._REQUIRES_REPLAY}
+        and json_array_length(body,'$.overrideHistory') is not 0 and json_extract(body,'$.source') is not 'api' end"""
 
 
 def schema(db):
@@ -24,6 +39,7 @@ def schema(db):
     db.execute("""create index if not exists mes.field_pending_checks on field_checks(
         json_extract(rule,'$[0]'),check_id) where agreed_at is null""")
     db.execute("create table if not exists mes.field_review_state(slot integer primary key, version text not null)")
+    db.execute(f"create index if not exists mes.field_judged_photos on decisions(id) where {_judged()}")
 
 
 def born(db):
@@ -111,66 +127,124 @@ def update(db, item, state):
     return db.execute("delete from mes.field_checks where check_id=?", (identifier,)).rowcount or kept
 
 
-def _rebuild(db, state):
-    from . import decision_records, field_evidence, operation_trends
+def _asked(db, state):
+    """The judged photos whose receipt or kept agreements can be others with these settings, a page at a time. A record whose
+    decision was taken back keeps what was agreed with it. With the check off only the photos somebody answered for, or whose
+    record keeps an answer."""
+    from . import decision_records
 
-    previous = {i: (rule, at) for i, rule, at in db.execute("select check_id,rule,agreed_at from mes.field_checks")}
-    checks, renamed, answered = {}, set(), json.dumps(review_claims.asked_photos(state))
-    # Use the partial index, not a scan of every unreviewed arrival. A record whose decision was taken back keeps what
-    # was agreed with it. With the check off only the photos somebody answered for, or whose record keeps an answer.
-    identifiers = [i for i, in db.execute(f"""select id from mes.decisions where {field_evidence._REQUIRES_REPLAY}
-            and json_array_length(body,'$.overrideHistory') is not 0 and json_extract(body,'$.source') is not 'api'
-            and (? or {decision_records.ANSWERED} or json_type(body,'$.{opinions.KEPT}') is not null)""",
-                                           (review_claims.checking(state), answered))]
+    answered, after = json.dumps(review_claims.asked_photos(state)), ""
+    while page := db.execute(f"select id from mes.decisions where {_judged()} and id>? order by id limit ?",
+                             (after, PAGE)).fetchall():
+        after, ids = page[-1][0], [i for i, in page]
+        if not review_claims.checking(state):
+            ids = [i for i, in db.execute(f"""select id from mes.decisions where id in (select value from json_each(?))
+                and ({decision_records.ANSWERED} or json_type(body,'$.{opinions.KEPT}') is not null) order by id""",
+                                          (json.dumps(ids), answered))]
+        yield from ids
+
+
+def again(db, identifier, state, asked):
+    """The receipt and the kept agreements of one record with these settings. ``asked``: it can have a receipt (``_asked``).
+    Returns the rules whose count reads something else of it now."""
+    from . import field_evidence, operation_trends
+
+    # ``json``: SQLite reads what no strict reader does, and gives it back in the strict form.
+    row = db.execute("select json(body) from mes.decisions where id=? and json_valid(body)", (identifier,)).fetchone()
+    now = db.execute("select rule,agreed_at from mes.field_checks where check_id=?", (identifier,)).fetchone()
+    item = json.loads(row[0]) if row and asked else None
+    check = _check(item, state) if item else None
+    rules = {found[0] for found in (check, now) if found} if check != now else set()
+    if rules and check:
+        _mark_held(db, item, state, check[1])
+        db.execute("insert or replace into mes.field_checks values(?,?,?)", (identifier, *check))
+    elif rules:
+        db.execute("delete from mes.field_checks where check_id=?", (identifier,))
+    if item and _keep_agreements(db, item, state):
+        if field_evidence.countable(field_evidence.assigned(item)):   # another one is evidence for no rule
+            rules.add(item["fieldAssignment"]["key"])
+        operation_trends.record(db, item)
+    return rules
+
+
+def to_read(db, state):
+    """``(the records, those of them that can have a receipt)``."""
+    asked = set(_asked(db, state))
+    return sorted(asked.union(i for i, in db.execute("select check_id from mes.field_checks"))), asked
+
+
+def _rebuild(db, state, *, whole=False):
+    from . import field_evidence
+
+    written, (identifiers, asked) = {}, to_read(db, state)
     for identifier in identifiers:
-        # ``json``: SQLite reads what no strict reader does, and gives it back in the strict form.
-        item = json.loads(db.execute("select json(body) from mes.decisions where id=?", (identifier,)).fetchone()[0])
-        if check := _check(item, state):
-            if previous.get(identifier) != check:
-                _mark_held(db, item, state, check[1])
-            checks[identifier] = check
-        if _keep_agreements(db, item, state):
-            if field_evidence.countable(field_evidence.assigned(item)):   # another one is evidence for no rule
-                renamed.add(item["fieldAssignment"]["key"])
-            operation_trends.record(db, item)
-    changed = previous.items() ^ checks.items()
-    if not changed and not renamed:
+        for rule in again(db, identifier, state, identifier in asked):
+            written.setdefault(rule, []).append(identifier)
+    if not written:
         return False
-    db.execute("delete from mes.field_checks")
-    db.executemany("insert into mes.field_checks values(?,?,?)", ((i, *v) for i, v in checks.items()))
-    affected = {key: {} for key in renamed | {key for _, (key, _) in changed}}
-    field_evidence.recount_withdrawals(db, affected)
-    # A change in the completed sample can itself require suspending automatic rejection.
+    field_evidence.recount_records(db, written, whole=whole)
+    suspended(db, {json.loads(key)[0] for key in written})
+    return True
+
+
+def suspended(db, models):
+    """A change in the completed sample can itself require suspending automatic rejection."""
     from . import calibration
-    for model_id in {json.loads(key)[0] for key in affected}:
+    for model_id in models:
         sample = db.execute("""select json_extract(body,'$.project') from mes.decisions
             where json_extract(body,'$.modelId')=? and json_extract(body,'$.fieldAssignment.rejected')=1
             and json_extract(body,'$.humanVerdict') in ('OK','NG') limit 1""", (model_id,)).fetchone()
         if sample:
             calibration.refresh_model_safety(db, model_id, dict(project=sample[0]))
-    return True
 
 
-def _cached(db):
-    saved = db.execute("select version from mes.field_review_state where slot=1").fetchone()
+def _cached(db, slot=COUNTED):
+    saved = db.execute("select version from mes.field_review_state where slot=?", (slot,)).fetchone()
     return saved[0] if saved else None
+
+
+def recounting(db):
+    """Is the evidence between two settings of the two-person check? No pass of a model rests on it then."""
+    return _cached(db, PENDING) is not None
+
+
+def _whole(db, state, wanted, *, here):
+    """Every judged photo is read with these settings: at once where they are few (or ``here``), else in steps, behind the
+    transaction that asks for it."""
+    db.execute("delete from mes.field_review_state where slot in (?,?)", (PENDING, ROUND))
+    few = f"select count(*) from (select 1 from mes.decisions where {_judged()} limit ?)"
+    if here or db.execute(few, (INLINE + 1,)).fetchone()[0] <= INLINE:
+        db.execute("insert or replace into mes.field_review_state values(?,?)", (COUNTED, wanted))
+        return _rebuild(db, state, whole=here)
+    db.executemany("insert into mes.field_review_state values(?,?)", ((PENDING, wanted), (ROUND, uuid4().hex)))
+    _go_on(db)
+    return True
 
 
 def sync(db, state, *, previous=None, opinion=None, verify=False):
     """The caller holds the project lock or has exclusive offline access."""
     from . import drift_watch, field_evidence, operation_trends
 
-    version = _version(state)
-    cached = _cached(db)
-    if not verify and cached == version:
+    wanted, waits = _version(state), _cached(db, PENDING)
+    cached = waits or _cached(db)
+    if not verify and cached == wanted:
+        if waits:
+            _go_on(db)   # (a server that was stopped in between)
         return False
     if not db.in_transaction:
         db.execute("begin immediate")
-    db.execute("insert or replace into mes.field_review_state values(1,?)", (version,))
     if not opinion or previous != cached:
-        return _rebuild(db, state)
+        return _whole(db, state, wanted, here=verify)
+    db.execute("insert or replace into mes.field_review_state values(?,?)", (PENDING if waits else COUNTED, wanted))
     # An uninterrupted second review only has to update one receipt.
     identifier = f"{opinion['run']}-{opinion['photoId']}"
+    if not opinion.get("at"):   # an answer was taken back: nobody is told of what the count makes of it
+        rules = again(db, identifier, state, bool(db.execute(
+            f"select 1 from mes.decisions where id=? and {_judged()}", (identifier,)).fetchone()))
+        if rules:
+            field_evidence.recount_records(db, {rule: [identifier] for rule in rules})
+            suspended(db, {json.loads(key)[0] for key in rules})
+        return bool(rules)
     row = db.execute("select json(body) from mes.decisions where id=?", (identifier,)).fetchone()
     if not row:
         return False
@@ -178,7 +252,7 @@ def sync(db, state, *, previous=None, opinion=None, verify=False):
     if not field_evidence.countable(field_evidence.assigned(item)):
         # No evidence. Where something is counted of it, it was some before and that goes (J3-12).
         counted = db.execute("select 1 from mes.field_checks where check_id=?", (identifier,)).fetchone()
-        return bool(counted) and _rebuild(db, state)
+        return bool(counted) and _whole(db, state, wanted, here=False)
     if update(db, item, state):
         item["fieldReviewPolicy"] = field_evidence.current_controls(
             item["fieldAssignment"]["config"], state, stream=drift_watch.ANY_INPUT)
@@ -188,27 +262,88 @@ def sync(db, state, *, previous=None, opinion=None, verify=False):
     return False
 
 
+def undone_with(db, before, after, photo):
+    """For a question: the count after the agreement about ``photo`` was taken back (``transaction``)."""
+    return sync(db, after, previous=_version(before), opinion=photo)
+
+
 def supposed(directory, state):
     """``{rule: evidence}`` (``field_evidence.supposed``) of the rules whose evidence would be another one with these
-    settings: a catch that one person confirmed is none while its second person is awaited. The settings themselves would
-    count it so; here everything that was written for the count is taken back."""
+    settings: a catch that one person confirmed is none while its second person is awaited. Only read, in short readings: no
+    other request waits for the question."""
     from . import decision_records, field_evidence
 
     with decision_records.connection(directory) as db:
-        db.execute("begin immediate")
+        if recounting(db) or _cached(db) == _version(state):
+            return {}
+        others, asked, after = {}, set(), ""
+        for identifier in _asked(db, state):
+            asked.add(identifier)
+            _supposed_one(db, identifier, state, others)
+        while page := db.execute("select check_id from mes.field_checks where check_id>? order by check_id limit ?",
+                                 (after, PAGE)).fetchall():
+            after = page[-1][0]
+            for identifier, in page:
+                if identifier not in asked:   # asked for with the settings of now, and with these no more
+                    _supposed_one(db, identifier, None, others)
+        if not others:
+            return {}
+        kept = {key: json.loads(body) for key, body in db.execute("select key,body from mes.field_summary")}
+        then = kept | {key: field_evidence.count_with(db, key, records) for key, records in others.items()}
+        said = {key: tuple(json.dumps(field_evidence.composed(key, one), sort_keys=True) for one in (kept, then)) for key in kept}
+        return {key: after for key, (before, after) in said.items() if after != before}
+
+
+def _supposed_one(db, identifier, state, others):
+    """Add to ``others`` (``{rule: {record: what the count would read of it}}``) what is another one about this record with these
+    settings, as ``_rebuild`` writes it. ``state`` None: it would have no receipt."""
+    from . import decision_records, drift_watch, field_evidence
+
+    now = db.execute("select rule,agreed_at from mes.field_checks where check_id=?", (identifier,)).fetchone()
+    row = db.execute("select json(body) from mes.decisions where id=? and json_valid(body)", (identifier,)).fetchone()
+    if row is None:
+        return
+    item, said = json.loads(row[0]), dict(needsSecondCheck=False, secondCheckedAt=None)
+    check, rules = _check(item, state) if state is not None else None, set()
+    if check:
+        said.update(needsSecondCheck=check[1] is None, secondCheckedAt=check[1])
+    if check != now:
+        rules = {found[0] for found in (check, now) if found}
+        if check and check[1] and drift_watch.held(state, item.get("modelId")):
+            said["driftReviewHeld"] = 1
+    if state is not None and field_evidence.countable(field_evidence.assigned(item)):
         try:
-            keys = [key for key, in db.execute("select key from mes.field_summary")]
-            before = {key: json.dumps(field_evidence.read(db, key), sort_keys=True) for key in keys}
-            if not sync(db, state):
-                return {}
-            after = {key: json.dumps(field_evidence.read(db, key), sort_keys=True) for key in keys}
-            return {key: after[key] for key in keys if after[key] != before[key]}
-        finally:
-            db.rollback()
+            agreed = opinions.agreements(item, state)
+        except decision_records.ODD:   # held at every exit, whatever it kept
+            agreed = item.get(opinions.KEPT) or []
+        if agreed != (item.get(opinions.KEPT) or []):
+            said[opinions.KEPT] = agreed or None
+            rules.add(item["fieldAssignment"]["key"])
+    for rule in rules:
+        others.setdefault(rule, {})[identifier] = said
+
+
+def _path(db):
+    return next(path for _, name, path in db.execute("pragma database_list") if name == "mes")
+
+
+def _go_on(db):
+    """See that somebody reads the rest. The thread waits for the transaction that asks, and ends where nothing is asked."""
+    from . import evidence_check, review_recount
+
+    path = _path(db)
+    if not path:
+        return   # a ledger in memory: a question, which is taken back
+    with guard:
+        if job := jobs.get(path):
+            job.again = True
+        else:
+            folder = Path(path).parent
+            evidence_check.launch(folder, lambda stop: jobs.setdefault(path, review_recount.Recount(folder, path, {}, stop)))
 
 
 def is_current(db, state):
-    return _cached(db) == _version(state)
+    return not recounting(db) and _cached(db) == _version(state)
 
 
 def ensure_current(db, project, state):
@@ -216,7 +351,7 @@ def ensure_current(db, project, state):
     # back to an earlier generation supplied by that request.
     # A reading writes nothing (``read_form``) and takes the count as it was made last: whoever acts on it asked for the
     # one of now before (``counted``), and what is written after it asks again.
-    if not read_form.active() and _cached(db) != _version(state):
+    if not read_form.active() and not is_current(db, state):
         with store.project_lock(project):
             if (store.v2_dir(project) / "catalog.sqlite").is_file():
                 state = store.metadata(project)[0]
@@ -234,8 +369,10 @@ def counted(project):
 
 
 @contextmanager
-def transaction(project, check=None):
-    """Keep the project lock across the catalog commit and the corresponding recount. The recount is made before the
+def transaction(project, check=None, *, undone=None):
+    """``undone``: the inspected photo whose agreement is taken back in it, ``dict(run, photoId)``.
+
+    Keep the project lock across the catalog commit and the corresponding recount. The recount is made before the
     catalog is written and stored after it: when it fails nothing of the change is stored, and a stop between the two is
     noticed by the next reader (``ensure_current``)."""
     from . import decision_records
@@ -248,6 +385,9 @@ def transaction(project, check=None):
             if check and check.action in ("agree", "disagree", "decide") and check.item.startswith("second/inspection/"):
                 opinion = state["reviewResults"][check.item]
                 state["inspectionReviewRevision"] = uuid4().hex
+            if undone:
+                opinion = undone
+                state["inspectionReviewRevision"] = uuid4().hex   # the evidence that rests on the agreement is counted again
             directory = store.v2_dir(project)
             if previous != _version(state) and (directory / decision_records.FILE).is_file():
                 sync(recounted.enter_context(decision_records.connection(directory)), state,

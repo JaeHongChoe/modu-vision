@@ -660,7 +660,7 @@ def test_a_damaged_record_never_opens_a_report_to_the_second_person(reviewers):
         return answer.status_code, answer.json()["code"] if answer.status_code != 200 else None
     assert asks() == (200, None)
     percent(api, base, 100)
-    assert asks() == (403, "blind_second_check")
+    assert asks() == (403, "report_photos_open")
     damage_live(project, key(run))
     assert asks() == (403, "decision_unreadable")
     percent(api, base, 0)
@@ -918,26 +918,61 @@ def test_r468_a_confirmed_miss_stays_in_the_count_after_its_record_was_damaged(r
         assert counted(project) == (True, 0, True)
 
 
+def another_miss(project, other, base):
+    """A second photo that the same rule let pass, and that somebody rejected."""
+    with book(project) as db:
+        record = stored(project, "line-pass")
+        record.update(decisionId="line-second", name="second.png", photoHash="b" * 64)
+        record.pop("fieldImageAvailable", None)
+        record["fieldAssignment"].update(bundle="b" * 64, group="second", linkedBundles=[])
+        db.execute("begin immediate")
+        decision_records.save(db, record)
+    other.put(base + "/line-decisions/line-second/confirmation", json=dict(revision=0, verdict="NG")).raise_for_status()
+
+
+def misses(project):
+    """How many misses the count of the only rule holds, and whether it says that one of its passes was a miss."""
+    with book(project) as db:
+        (rule,), = db.execute("select key from mes.field_summary").fetchall()
+        found = field_evidence.read(db, rule)
+    return found["missed"], bool(found["observedPassMiss"])
+
+
 @pytest.mark.usefixtures("opened_release")
+@pytest.mark.parametrize("beside", (False, True), ids=("alone", "beside another miss"))
 @pytest.mark.parametrize("settled", ("NG", "OK"))
-@pytest.mark.parametrize("elsewhere", (True, False), ids=("its answer was kept", "known nowhere else"))
-def test_r468_a_disagreement_about_a_damaged_record_is_settled_like_any_other(reviewers, line, elsewhere, settled):
-    """Settled as a defect the miss counts, settled as good it is gone, also after a start."""
+@pytest.mark.parametrize("finder", ("the manager", "somebody else"))
+@pytest.mark.parametrize("record", ("whole", "its answer was kept", "known nowhere else"))
+def test_r468_a_disagreement_about_a_damaged_record_is_settled_like_any_other(reviewers, line, record, finder, settled, beside):
+    """Settled as a defect the miss counts. Settled as good it is gone when the manager who settles found the defect. The
+    reject of somebody else is not ended by one person's good (``opinions``): that miss goes when its author says good too.
+    The same at once and after a start, for a damaged record and a whole one, and never for the miss of another photo."""
     api, other, base, project = reviewers
     url, _ = line
     percent(api, base, 0)
-    other.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
-    if not elsewhere:
+    if beside:
+        another_miss(project, other, base)
+    first, then = (api, other) if finder == "the manager" else (other, api)
+    first.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
+    if record == "known nowhere else":
         known_nowhere_else(project)
-    bad_block(project, "in the sample")
+    if record != "whole":
+        bad_block(project, "in the sample")
     _restart(project)
-    api.put(url, json=dict(revision=1, verdict="OK", **STATED)).raise_for_status()
+    then.put(url, json=dict(revision=1, verdict="OK", **STATED)).raise_for_status()
     assert stored(project, "line-pass")["reasons"] == ["conflicting_decisions"]
+    assert misses(project) == (1 + beside, True)
     _restart(project)
     settled_line(api, url, 2, settled).raise_for_status()
+    stands = settled == "NG" or finder == "somebody else"
     for _ in range(2):
-        assert counted(project)[0] is (settled == "NG")
+        assert misses(project) == (stands + beside, stands or beside)
         _restart(project)
+    if settled == "OK" and stands:
+        other.put(url, json=dict(revision=3, verdict="OK", **STATED)).raise_for_status()
+        for _ in range(2):
+            assert misses(project) == (int(beside), beside)
+            _restart(project)
 
 
 @pytest.mark.usefixtures("opened_release")

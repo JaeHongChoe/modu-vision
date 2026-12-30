@@ -271,8 +271,12 @@ test('사진이 보관되지 않은 라인 기록의 합격은 부품을 직접 
 
   // 판정 기록에서도 누가 무엇을 확인했는지 보인다.
   await page.goto(`/p/${id}/operate/records`);
-  await expect(page.getByText('부품을 직접 확인함').first()).toBeVisible();
-  await expect(page.getByText('보관함의 부품을 꺼내 외관을 확인함').first()).toBeVisible();
+  const record = page.getByRole('row').filter({ has: page.getByRole('button', { name: part }) });
+  await expect(record).toContainText('부품 직접 확인');
+  await record.getByRole('button', { name: part }).click();
+  const detail = page.getByRole('dialog');
+  await expect(detail.getByText(/부품을 직접 확인함 · .+ · \d/)).toBeVisible();
+  await expect(detail.getByText('보관함의 부품을 꺼내 외관을 확인함')).toBeVisible();
 
   // 직접 요청해도 표시 없는 합격은 받지 않는다. 불합격은 한 번에 기록된다.
   const undone = await call(`/projects/${id}/line-decisions/${part}/confirmation`, {
@@ -413,9 +417,9 @@ test('사진이 그 부품의 것임을 증명할 수 없는 라인 기록의 �
   );
   expect((await decision(part)).verdict).toBe('재검');
 
-  // 판정 기록의 수정 이력도 확정이라고 적지 않는다.
+  // 판정 기록의 이력도 확정이라고 적지 않는다.
   await page.goto(`/p/${id}/operate/records`);
-  await page.getByRole('button', { name: /line-unproven-0\.png.*수정 이력 보기/ }).click();
+  await page.getByRole('button', { name: /line-unproven-0\.png.*이력 보기/ }).click();
   await expect(page.getByText('양품 의견 (판정에 반영하지 않음)')).toBeVisible();
   await expect(page.getByText('합격 확정')).toHaveCount(0);
 });

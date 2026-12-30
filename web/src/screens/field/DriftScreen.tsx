@@ -1,22 +1,26 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useApi } from '../../api/context';
 import { isRevisionConflict } from '../../api/errors';
-import type { DriftAlert, Thresholds } from '../../api/generated';
+import type { DriftAlert, DriftWatch, Thresholds } from '../../api/generated';
 import { periodicRead } from '../../api/siteRefresh';
 import { useOperationDay } from '../../api/operationDay';
 import { useProject } from '../../api/hooks';
 import { BeforeDesignation } from '../operation/BeforeDesignation';
+import { useSameModel } from '../operation/useSameModel';
 import { useProjectManager } from '../../api/lifecycleHooks';
 import { ApiError } from '../../api/types';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
+import { Fold } from '../../components/Fold';
 import { FormError } from '../../components/FormError';
 import { PageHead } from '../../components/PageHeading';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { ReadFailure } from '../StorageReadNotice';
 import { TrendChart, TrendSwatch, type TrendSeries } from '../../components/TrendChart';
+import { Pill } from '../../components/Tag';
 import { VerdictShape } from '../../components/icons';
 import {
   DEFAULT_THRESHOLDS,
@@ -28,11 +32,13 @@ import {
   summarizeWindow,
   verdictMix,
   type Metric,
-  type MetricState,
   type MetricSummary,
   type WindowSummary,
 } from '../../domain/drift';
 import { formatTimeOfDay } from '../../domain/format';
+import { conclusion, stateTone } from '../../domain/driftWatch';
+import { dayText } from '../../domain/siteTime';
+import { driftWatch as W } from '../../messages.drift';
 import { drift as M } from '../../messages.field';
 import { trends as TR } from '../../messages.trends';
 import { usePageTitle } from '../../usePageTitle';
@@ -42,6 +48,7 @@ const SERIES = [
   { key: 'pass', label: M.verdict.pass, tone: 'pass' },
   { key: 'review', label: M.verdict.review, tone: 'review' },
   { key: 'fail', label: M.verdict.fail, tone: 'fail' },
+  { key: 'other', label: M.volume.other, tone: 'other' },
 ] as const satisfies readonly TrendSeries[];
 type Period = '7' | '30';
 const ALERTS_SHOWN = 5;
@@ -52,16 +59,24 @@ export function DriftScreen({ id }: { id: string }) {
   const service = useApi().field!;
   const canManage = useProjectManager(id);
   const [period, setPeriod] = useState<Period>('7');
-  // 현장에서 배운 것은 작업하는 역할만 연다. 보기 전용·검사자는 운영 현황으로 돌아간다.
   const project = useProject(id).data;
-  const actions = project?.access?.actions;
-  const operate = !actions || actions.includes('operate');
   const calendar = useOperationDay(id);
   const q = useQuery({
     queryKey: ['drift', id, 30],
     queryFn: () => service.drift(id, 30),
     ...periodicRead,
   });
+  // 운영 현황의 칸과 같은 자료다. 두 화면이 같은 결론을 말한다.
+  const watch = useQuery({
+    queryKey: ['driftWatch', id],
+    queryFn: () => service.watch(id),
+    refetchInterval: 30_000,
+  });
+  const same = useSameModel(id, [
+    project?.activeModelId,
+    watch.data?.modelId,
+    q.data?.activeModelId,
+  ]);
   const day = calendar.data?.legacy ? undefined : calendar.data?.day;
   const last = q.data?.days.at(-1)?.day;
   const previous = Boolean(day && last && day !== last);
@@ -76,21 +91,13 @@ export function DriftScreen({ id }: { id: string }) {
       q.error.code,
     );
   const head = (
-    <PageHead
-      back={
-        operate
-          ? { to: `/p/${id}/operate/model/field`, label: M.back }
-          : { to: `/p/${id}/operate`, label: M.backResult }
-      }
-      title={M.title}
-    >
+    <PageHead back={{ to: `/p/${id}/operate`, label: M.back }} title={M.title}>
       <p className="lead">
-        {M.lead}{' '}
+        {M.lead(q.data?.since ? dayText(q.data.since, { month: 'long', day: 'numeric' }) : null)}{' '}
         <Link className="link" to={`/p/${id}/operate/trends`}>
           {TR.overview.open}
         </Link>
       </p>
-      {q.data && !denied && <p className="small muted">{TR.zone(q.data.timeZone || 'UTC')}</p>}
       {q.data && stale && !denied && (
         <p className="form-error" role="alert">
           {M.through(q.data.generatedAt, q.data.timeZone, last)}
@@ -127,11 +134,43 @@ export function DriftScreen({ id }: { id: string }) {
       refresh={() => void q.refetch()}
     />
   );
+  const unread = s.unreadable > 0 && (
+    <p className="small warn" role="status">
+      {M.volume.unreadable(s.unreadable)}
+    </p>
+  );
+  const watchFailed = watch.isError && (
+    <ReadFailure error={watch.error} message={W.failed} onRetry={() => void watch.refetch()} />
+  );
   if (!report.activeModelId || !report.days.some((d) => d.volume > 0)) {
     const empty = report.activeModelId ? M.empty.noRecords : M.empty.noModel;
+    // 검사가 없던 동안에도 보류는 남는다. 운영 현황과 같은 상태를 먼저 말한다.
+    const kept =
+      same && !watch.isError && watch.data && ['held', 'caution'].includes(watch.data.state)
+        ? conclusion(watch.data, [])
+        : null;
+    if (report.activeModelId && watch.isPending)
+      return (
+        <section className="screen">
+          {head}
+          <LoadingBlock />
+        </section>
+      );
     return (
       <section className="screen">
         {head}
+        {unread}
+        {report.activeModelId && watchFailed}
+        {report.activeModelId && !same && (
+          <p className="small muted" role="status">
+            {W.changed}
+          </p>
+        )}
+        {kept && (
+          <Card pad aria-labelledby="drift-state">
+            <StateLine {...kept} />
+          </Card>
+        )}
         <Card pad className="notice" aria-labelledby="drift-empty">
           <h2 id="drift-empty" className="h3">
             {empty.title}
@@ -171,24 +210,19 @@ export function DriftScreen({ id }: { id: string }) {
           />
         </div>
       </div>
-      <Overview stale={stale} s={s} period={Number(period)} zone={report.timeZone || 'UTC'} />
+      {unread}
+      <Overview
+        stale={stale}
+        s={s}
+        period={Number(period)}
+        zone={report.timeZone || 'UTC'}
+        watch={watch.isError ? null : watch.data}
+        changed={!same}
+        unread={watchFailed}
+      />
       <Alerts s={s} period={Number(period)} />
       {limits}
     </section>
-  );
-}
-
-function StateMark({ state }: { state: MetricState }) {
-  return (
-    <span className={'state-mark ' + state} aria-hidden="true">
-      {state === 'unknown' ? (
-        <svg className="shape" viewBox="0 0 16 16" width="14" height="14">
-          <path d="M4 8h8" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" />
-        </svg>
-      ) : (
-        <VerdictShape tone={state === 'out' ? 'recheck' : 'ok'} />
-      )}
-    </span>
   );
 }
 
@@ -214,13 +248,48 @@ function StateBadge({ m }: { m: MetricSummary }) {
   return <span className="pill quiet">{closed(m) ? M.state.closed : M.state.unknown}</span>;
 }
 
+/** 변화 감지의 상태와 한 문장. 운영 현황의 칸과 같은 결론이다. */
+function StateLine({
+  state,
+  sentence,
+  also,
+  note,
+}: {
+  state: string | null;
+  sentence: string;
+  also?: string | null;
+  note?: string | false;
+}) {
+  const tone = state && stateTone(state);
+  return (
+    <div className="drift-watch-state">
+      {state && <Pill {...(tone ? { tone } : {})}>{W.states[state] ?? state}</Pill>}
+      <div>
+        <h2 id="drift-state" className="h3">
+          {sentence}
+        </h2>
+        {also && <p className="small">{also}</p>}
+        {note && <p className="small muted">{note}</p>}
+      </div>
+    </div>
+  );
+}
+
 function Overview({
   s,
   period,
   zone,
   stale,
+  watch,
+  changed,
+  unread,
 }: {
   stale: boolean;
+  /** null: 읽지 못함, undefined: 읽는 중 */
+  watch: DriftWatch | null | undefined;
+  /** 읽은 자료가 서로 다른 운영 모델의 것이다. 어느 쪽의 상태도 말하지 않는다. */
+  changed: boolean;
+  unread: ReactNode;
   s: WindowSummary;
   period: number;
   zone: string;
@@ -228,28 +297,47 @@ function Overview({
   const labels = s.days.map((d) => dayLabel(d.day));
   const start = s.days[0]!.day;
   const sortingOnly = s.volume > 0 && s.volume === s.sortingCount;
-  const totals = { ...s.mix, category: s.classified };
+  const totals = { ...s.mix, category: s.classified, other: s.otherModels ?? 0 };
   const series = SERIES.filter(({ key }) => {
     if (key === 'category') return s.sortingCount > 0;
+    if (key === 'other') return totals.other > 0;
     return !sortingOnly || key === 'review' || totals[key] > 0;
   });
   const values = s.days.map((d) => {
-    const counts = { ...verdictMix(d), category: classifiedCount(d) };
+    const counts = { ...verdictMix(d), category: classifiedCount(d), other: d.otherModels ?? 0 };
     return series.map(({ key }) => counts[key]);
   });
   const busiest = s.days.reduce((a, b) => (b.volume > a.volume ? b : a), s.days[0]!);
   const share = (n: number) => M.volume.share(n, s.volume);
+  const names = [...s.rates, ...s.inputs]
+    .filter((m) => m.state === 'out')
+    .map((m) => M.metric[m.metric]);
+  const said = watch && !changed && conclusion(watch, names);
+  // 벗어난 항목은 아래 표가 이름과 값을 말한다. 상태를 읽지 못했어도 벗어난 항목은 알린다.
+  const state = said ? said.state : names.length && !changed ? 'out' : null;
+  const sentence = changed
+    ? W.changed
+    : state === 'out'
+      ? M.headline.out(s.outCount)
+      : said
+        ? said.sentence
+        : unread
+          ? M.headline.unread
+          : W.loading;
   return (
     <Card pad className="stack" aria-labelledby="drift-state">
-      <div className="drift-state">
-        <StateMark state={s.state} />
-        <div>
-          <h2 id="drift-state" className="h3">
-            {s.state === 'out' ? M.headline.out(s.outCount) : M.headline[s.state]}
-          </h2>
-          <p className="small muted">{M.headlineNote[s.state]}</p>
-        </div>
-      </div>
+      <StateLine
+        state={state}
+        sentence={sentence}
+        also={said ? said.also : null}
+        note={names.length > 0 && M.headline.outNote}
+      />
+      {unread}
+      <MetricTable
+        rows={sortingOnly ? s.rates.filter((m) => m.metric !== 'passToFailRate') : s.rates}
+        labels={labels}
+        period={period}
+      />
       <div className="drift-grid">
         <div>
           <h3 className="h4">{M.volume.title}</h3>
@@ -269,7 +357,6 @@ function Overview({
             <span>{dayLabel(s.days[0]!.day, 'short')}</span>
             <span>{dayLabel(s.days.at(-1)!.day, 'short')}</span>
           </div>
-          {start && !stale && <p className="small muted">{M.volume.start(start, zone)}</p>}
         </div>
         <div className="drift-facts">
           <span className="big">{M.volume.total(s.volume)}</span>
@@ -284,14 +371,16 @@ function Overview({
               <li key={key}>
                 <TrendSwatch tone={tone} />
                 <span className="lbl">
-                  {key !== 'category' && (
+                  {key !== 'category' && key !== 'other' && (
                     <VerdictShape
                       tone={key === 'pass' ? 'ok' : key === 'fail' ? 'bad' : 'recheck'}
                     />
                   )}{' '}
                   {label}
                 </span>
-                <span className="n">{share(totals[key])}</span>
+                <span className="n">
+                  {key === 'other' ? M.volume.count(totals.other) : share(totals[key])}
+                </span>
               </li>
             ))}
           </ul>
@@ -311,20 +400,17 @@ function Overview({
           )}
         </div>
       </div>
-      <MetricTable
-        rows={sortingOnly ? s.rates.filter((m) => m.metric !== 'passToFailRate') : s.rates}
-        labels={labels}
-        period={period}
-      />
       {s.sortingCount > 0 && (
         <p className="small muted">
           {M.volume.classified(s.sortingCount, s.sortedByPerson)} {M.volume.noPass}
         </p>
       )}
+      {s.otherModels === null && <p className="small muted">{M.volume.otherUnknown}</p>}
       {!sortingOnly && (
         <p className="small muted">
           {M.overturned(s.reviewed, s.overturned)}
-          {s.reviewed > 0 && ` ${M.directions(s.passToFail, s.failToPass)}`}
+          {s.overturned > 0 && ` ${M.directions(s.passToFail, s.failToPass)}`}
+          {s.rates.some((m) => m.closedDays > 0) && ` ${M.heldElsewhere}`}
         </p>
       )}
       <details className="adv">
@@ -335,14 +421,23 @@ function Overview({
           <MetricTable rows={s.inputs} labels={labels} period={period} />
         </div>
       </details>
+      <Fold summary={M.method}>
+        {!stale && <p className="small">{M.volume.start(start, zone)}</p>}
+        {totals.other > 0 && <p className="small">{M.volume.otherNote}</p>}
+        <p className="small">{M.closedNote}</p>
+        {!sortingOnly && <p className="small">{M.overturnedNote}</p>}
+      </Fold>
     </Card>
   );
 }
 
-function why(metric: Metric): string {
-  return metric === 'reviewRate' || metric === 'passToFailRate'
-    ? M.unknownWhy[metric]
-    : M.unknownWhy.input;
+/** rates: 자동 합격을 보류한 날이 있으면 보류한 후보에서 찾은 불량을 어디서 세는지 함께 말한다. */
+function why(metric: Metric, rates: MetricSummary[]): string {
+  if (metric !== 'reviewRate' && metric !== 'passToFailRate') return M.unknownWhy.input;
+  const review = rates.find((m) => m.metric === 'reviewRate');
+  if (metric === 'passToFailRate' && review?.closedDays)
+    return closed(review) ? M.unknownWhy.noPass : M.unknownWhy.someHeld;
+  return M.unknownWhy[metric];
 }
 
 function MetricTable({
@@ -404,9 +499,11 @@ function MetricTable({
                 <td>
                   <StateBadge m={m} />
                   {m.state === 'unknown' && !closed(m) && (
-                    <span className="why">{why(m.metric)}</span>
+                    <span className="why">{why(m.metric, rows)}</span>
                   )}
-                  {m.closedDays > 0 && <span className="why">{M.closed(m.closedDays)}</span>}
+                  {m.closedDays > 0 && (
+                    <span className="why">{M.closed(m.closedDays, closed(m))}</span>
+                  )}
                   {m.missingDays > 0 && m.knownDays > 0 && (
                     <span className="why">{M.missing(m.missingDays)}</span>
                   )}
@@ -430,7 +527,6 @@ function Alerts({ s, period }: { s: WindowSummary; period: number }) {
           <h2 id="drift-alerts" className="h3">
             {M.alerts.title}
           </h2>
-          <p className="small muted">{M.alerts.lead}</p>
         </div>
       </div>
       {s.alerts.length === 0 ? (

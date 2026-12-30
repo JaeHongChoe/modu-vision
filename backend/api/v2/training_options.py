@@ -387,7 +387,7 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
                                         "미리 학습한 특징은 그대로 두고 이름표를 구분하는 마지막 단계만 학습합니다. "
                                         f"학습 사진이 {FROZEN_MAX_TRAIN_PHOTOS:,}장보다 많고 서버에 분류 경량형의 사전 학습 파일이 있으면 "
                                         "분류 경량형을 기본으로 사용합니다. "
-                                        "양품 이름표가 있으면 불량 종류의 수와 관계없이 학습하면서 합격선을 정합니다. "
+                                        "양품 이름표가 있으면 불량 종류의 수와 관계없이 학습하면서 합격 기준을 정합니다. "
                                         "이어 학습은 지원하지 않습니다. 결과와 재검 사진에 모델이 본 곳을 표시합니다."),
                             engineAvailable=Path(os.getenv("MODU_ANOMALY_PYTHON", "")).is_file(),
                             trainable=installed, ranges=dict(splitRatios=[0, 1]),
@@ -742,7 +742,9 @@ def compare(request, project, models, split=None, policy_snapshot=None):
         if project["task"] == "detection":
             state["review_threshold"] = override
             cache_key += "-detector-cutoff-v4"
-        cache_key += "-scored-v2"
+        # v3: a classifier without a pass line misses the defects that it called good. Until 2026-12-29 none of its answers
+        # was a pass, so that its kept scores name no missed defect at all beside models whose misses are counted.
+        cache_key += "-scored-v3" if project["task"] == "classification" else "-scored-v2"
         if project["task"] == "classification":
             # The cohort has the labels of training. A comparison is valid only
             # for those roles and the current designation of the good class.
@@ -818,7 +820,7 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                    previewUrl=evidence and f"{evidence}/{pid}/preview")
               for pid in sorted(first)]
     return {**{k: v for k, v in metrics[0].items() if k not in ("reviewThresholdOverride", "classificationCriterion")},
-            "models": [r["models"][0] for r in metrics],
+            "models": [dict(r["models"][0], **review_parts(r["models"][0])) for r in metrics],
             "regionRevision": inspection_region.revision(settings) if region else None,
             "photos": photos,
             "comparability": "same_manifest" if len(set(digests)) == 1 else "same_photos",
@@ -827,6 +829,18 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                                         - set.intersection(*(set(answer(cohort[pid], good)) for _, cohort, good in snapshots))) for pid in changes),
             "rankingAllowed": not changes and not any(r["models"][0].get("failed") for r in metrics),
             "canReevaluate": first_split == "test"}
+
+
+def review_parts(score):
+    """The two reasons why a person sees a photo of this comparison, as the list of models counts them: the model was not
+    sure (``modelReview``), or it called the photo good and the pass is held (``heldPasses``). Read from the recorded
+    calls. Nothing as long as the parts do not add up to ``review``."""
+    calls = [c for c in score.get("photos") or [] if isinstance(c, dict) and c.get("verdict") == "REVIEW"]
+    held = sum(c.get("modelVerdict") == "OK" or bool(c.get("missed")) for c in calls)
+    unsure = sum(c.get("modelVerdict") == "REVIEW" and not c.get("missed") for c in calls)
+    if not score.get("photos") or score.get("failed") or held + unsure != score.get("review"):
+        return {}
+    return dict(modelReview=unsure, heldPasses=held)
 
 
 def compared_photo(task, photo_id, photo, normal):
@@ -1000,12 +1014,13 @@ def classification_comparison(state):
     """Score and reopen category errors using the same frozen names and explicit renames."""
     from . import label_names, store, verdict
     normal = verdict.project_normal_classes(store.all_labels(state), state)
-    earlier = {label: {store.label_key(name) for name in names} for label, names in label_names.history(state)[0].items()}
-    good_names = {store.label_key(name) for name in (store.normal_names(state) or [])}
+    others = label_names.apart(state)
+    earlier = {label: {label_names.meaning(name, others) for name in names} for label, names in label_names.history(state)[0].items()}
+    good_names = {label_names.meaning(name, others) for name in (store.normal_names(state) or [])}
 
     def misclassified(truth, prediction):
         # Treat only an explicit rename as the same class, never two unrelated good-sounding names.
-        actual, said = store.label_key(truth), store.label_key(prediction)
+        actual, said = label_names.meaning(truth, others), label_names.meaning(prediction, others)
         return actual != said and said not in earlier.get(truth, ()) and not (
             truth in normal and actual in good_names and said in good_names)
 
@@ -1285,7 +1300,8 @@ def compare_models(project_id: str, request: Request, body: Comparison):
     if project["task"] == "text_reading":
         from .ocr_learning import compare as fn
     return evaluation_jobs.comparison(request, project, "compare", body.models,
-        lambda receipt: evaluation_jobs.run(project,"comparison",fn,request,project,body.models,receipt=receipt))
+        lambda receipt: evaluation_jobs.run(project,"comparison",fn,request,project,body.models,receipt=receipt),
+        now=lambda: evaluation_jobs.asked_now(project))
 
 
 class Search(BaseModel):

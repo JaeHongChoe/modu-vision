@@ -81,7 +81,7 @@ test('등록할 수 있는 경로: 화면에서 추가하면 다시 시작 없�
     await page.getByLabel('입력 폴더 경로').fill(join(share, '입고'));
     await page.getByRole('button', { name: '등록', exact: true }).click();
     await expect(
-      page.getByRole('alert').filter({ hasText: '허용한 경로 안의 폴더' }),
+      page.getByRole('alert').filter({ hasText: admin.folders.outsideAllowed }),
     ).toBeVisible();
 
     await allow(page, share);

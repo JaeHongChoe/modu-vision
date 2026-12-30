@@ -31,7 +31,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 
-from . import read_form, store
+from . import read_form, record_wait, store
 from .errors import ApiV2Error
 
 CODE = "passes_released"
@@ -171,7 +171,8 @@ def trial(project, root=None):
     if not ledger.is_file() or root is not None and not store.run_file(root):
         raise read_form.refused()
     with (inspection.store_busy(), store.project_lock(project),
-          closing(sqlite3.connect(root / "run.sqlite" if root else ":memory:", timeout=15)) as db):
+          closing(sqlite3.connect(root / "run.sqlite" if root else ":memory:", timeout=15,
+                                  factory=record_wait.Ledger)) as db):
         if root:
             db.row_factory = sqlite3.Row
         record_recovery.as_text(db, directory)

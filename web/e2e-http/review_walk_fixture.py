@@ -4,6 +4,7 @@ mark. Only inference is substituted.
 
   python -m web.e2e-http.review_walk_fixture PROJECTS
 """
+from contextlib import nullcontext
 import io
 import json
 import os
@@ -42,7 +43,10 @@ def seed(directory):
     from .evaluation_fixture import MODEL
 
     app = create_app(project_dir=directory)
-    with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
+    # The browser's server already holds this folder, and one folder has one server (backend/server_lock.py): this short
+    # second one only writes what the test starts from.
+    with patch("backend.server_lock.only_server", lambda folder: nullcontext()), TestClient(
+            app, headers={"X-Vision-Token": app.state.api_token}) as api:
         pid = create(api, "이어서 확인 " + uuid4().hex[:8], "detection")
         base = f"/api/v2/projects/{pid}"
         project = project_of(directory, pid)

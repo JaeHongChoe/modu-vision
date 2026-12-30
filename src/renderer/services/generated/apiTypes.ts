@@ -347,6 +347,12 @@ export type AutoSelectorOrigin = {
   created_at: string;
 };
 
+export type BackgroundFailure = {
+  step: string;
+  since: string;
+  cause: string;
+};
+
 export type BackupControls = {
   start: BackupStart;
   keep: KeepSetting;
@@ -528,6 +534,7 @@ export type Calibration = {
   canRollback: boolean;
   rejectSafety?: RejectSafety | null;
   history: Array<CalibrationEntry>;
+  notShown?: "automatic_pass_not_offered" | null;
 };
 
 export type CalibrationApply = {
@@ -568,7 +575,7 @@ export type CalibrationEntry = {
 
 export type CalibrationOutcome = {
   held: CalibrationRouted;
-  opened: CalibrationRouted;
+  opened?: CalibrationRouted | null;
 };
 
 export type CalibrationPhoto = {
@@ -874,6 +881,8 @@ export type ComparedModel = {
   defects?: number | null;
   goods?: number | null;
   rejectedGoods?: number | null;
+  modelReview?: number | null;
+  heldPasses?: number | null;
   locationHits?: number | null;
   photos?: Array<ComparedPhotoResult> | null;
   timing?: ModelTiming | null;
@@ -962,16 +971,20 @@ export type CopyQuestion = {
   total: number;
   serverTime: number;
   newestAt: number;
+  until: number;
   confirmedAt?: number | null;
 };
 
 export type CopyRemoval = {
   password?: string;
+  folderId: string;
   name: string;
   count: number;
+  until: number;
 };
 
 export type CopyReport = {
+  folderId: string;
   name: string;
   output: string;
   checkedAt?: number | null;
@@ -1228,6 +1241,7 @@ export type DecisionRecord = {
   secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
+  firstAnswer?: FirstAnswer | null;
   partCheck?: PartCheck | null;
   sorting?: boolean | null;
   regionDecisions?: Array<{ [key: string]: unknown }> | null;
@@ -1257,6 +1271,7 @@ export type DecisionSummary = {
   waiting: number;
   sorted: number;
   confirmed: number;
+  quick?: number;
   trial: number;
   lineLast: string | null;
   lastByWatch: {
@@ -1572,6 +1587,7 @@ export type DriftDay = {
   };
   sortingCount?: number;
   sortedByPerson?: number;
+  unreadableRecords?: number;
   reviewRate: number | null;
   reviewJudged?: boolean;
   reviewed: number;
@@ -1585,6 +1601,7 @@ export type DriftDay = {
     [key: string]: InputComparison;
   };
   alerts: Array<DriftAlert>;
+  otherModels?: number | null;
 };
 
 export type DriftEvidence = {
@@ -1597,6 +1614,7 @@ export type DriftReport = {
   generatedAt: string;
   timeZone: string;
   activeModelId: string | null;
+  since?: string | null;
   thresholds: Thresholds;
   days: Array<DriftDay>;
 };
@@ -1824,6 +1842,7 @@ export type EvaluationSheet = {
   conclusion: "hold" | "expandable";
   inputs?: SheetInputs | null;
   waitingPhotos?: number | null;
+  waitingRejected?: number | null;
   restores?: Array<Restore>;
   id: string;
   number: string;
@@ -2000,7 +2019,7 @@ export type ExplanationResponse = {
   method?: "class_activation" | "patch_similarity" | "reciprocam" | null;
   target?: string | null;
   label: string;
-  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "blind_sample" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
+  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "undecided" | "blind_sample" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
   reason?: string | null;
   photoContent?: string | null;
   milliseconds?: number | null;
@@ -2215,6 +2234,7 @@ export type FieldSettingsChange = {
   fieldAuditPercent: number;
   goodOnlyStartingMode: "pass_while_unverified" | "hold_until_verified";
   expected?: FieldSettings | null;
+  reason?: string | null;
 };
 
 export type FieldSummary = {
@@ -2241,6 +2261,11 @@ export type FieldSummary = {
 
 export type FinishRun = {
   status: "completed" | "stopped";
+};
+
+export type FirstAnswer = {
+  verdict: string;
+  reasonDetails?: Array<DecisionReason>;
 };
 
 export type FixtureReferenceRequest = {
@@ -2510,6 +2535,19 @@ export type HeldOutReplay = {
   reason: "missing_photo" | "missing_confidence" | "duplicate_photo" | "incomplete_record" | "confusion_mismatch" | "fixed_results_mismatch" | "manifest_mismatch" | "used_for_selection";
   rows: number;
   unmatched: number;
+};
+
+export type HeldProject = {
+  id: string;
+  name: string;
+  count: number;
+};
+
+export type HeldWork = {
+  count: number;
+  freeAt?: string | null;
+  projects?: Array<HeldProject>;
+  unread?: number;
 };
 
 export type HoldComparison = {
@@ -3777,6 +3815,14 @@ export type ModelUse = {
   bound: string | null;
   wrongClasses: Array<string>;
   noPassLine?: boolean;
+  cells?: UseCells | null;
+  missUpper95?: number | null;
+  missUnits?: number | null;
+  split?: "val" | "test" | null;
+  total?: number | null;
+  short?: Array<"defect" | "good">;
+  shortLabel?: string | null;
+  step?: "photos" | "settings" | "advanced" | "install" | "misses" | "inspect" | "records" | "evaluate" | null;
 };
 
 export type NamedPhoto = {
@@ -3807,6 +3853,11 @@ export type NotDeliveredResult = {
   decisionId: string;
   verdict: string;
   reasons: Array<string>;
+};
+
+export type Offered = {
+  offered: boolean;
+  message?: string | null;
 };
 
 export type OidcCallback = {
@@ -3870,6 +3921,7 @@ export type OperationTrends = {
 };
 
 export type OperationsStatus = {
+  backgroundFailures?: Array<BackgroundFailure>;
   trainingHold?: "normal_label_changed" | "no_field_gate" | null;
   inspectionFallback?: InspectionFallback | null;
   dailyRejections?: string | null;
@@ -3881,6 +3933,8 @@ export type OperationsStatus = {
   storageIssues?: Array<"backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "copies_confirm" | "copies_not_written" | "backups_unreadable">;
   copyQuestions?: Array<OpenQuestion>;
   backupScheduleRequired?: boolean;
+  backupScheduleOff?: boolean;
+  disputedMissCount?: number | null;
   passCriterion?: OverviewPassCriterion | null;
   passCriterionRevision?: string | null;
   designationRemoval?: string | null;
@@ -4130,11 +4184,12 @@ export type PassPace = {
 export type PassProgress = {
   conditions: Array<PassCondition>;
   target: number;
-  fieldBase: number;
+  fieldBase?: number | null;
   fieldMissed: number;
   pace?: PassPace | null;
   opened?: OpenedLoad | null;
   openedUnavailable?: "already_open" | "cannot_open" | "evaluation_missed" | "no_scores" | "missing_good" | "missing_defect" | null;
+  notShown?: "automatic_pass_not_offered" | null;
 };
 
 export type PassRecheck = {
@@ -4810,6 +4865,7 @@ export type RegionChange = {
 export type RegionDecision = {
   decision: "confirm" | "dismiss";
   evidenceHash: string;
+  expectedDecision?: "confirm" | "dismiss" | null;
 };
 
 export type RegionDraftResponse = {
@@ -5057,6 +5113,8 @@ export type RestoredPass = {
   decisionId: string;
   name?: string | null;
   line?: boolean;
+  run?: string | null;
+  photoId?: number | null;
 };
 
 export type RestoredPasses = {
@@ -5188,6 +5246,9 @@ export type ReviewItem = {
   decision?: string | null;
   blind?: boolean;
   confirmsReject?: boolean;
+  disputed?: boolean;
+  nobodyElse?: boolean;
+  earlierPass?: boolean;
   sorting?: boolean;
   reason?: string | null;
   defectScore?: number | null;
@@ -5313,6 +5374,7 @@ export type RoutingForecast = {
   defectPhotosToAdd?: number | null;
   fastest?: Array<"add_defects_and_retrain" | "retrain_without_misses" | "confirm_defects" | "finish_pass_candidates">;
   progress?: PassProgress | null;
+  notShown?: "automatic_pass_not_offered" | null;
 };
 
 export type RunRequest = {
@@ -5353,6 +5415,8 @@ export type RuntimeOption = {
 };
 
 export type SampleCapabilities = {
+  line: Offered;
+  automaticPass: Offered;
   unavailableTasks?: {
     [key: string]: string;
   };
@@ -5539,6 +5603,7 @@ export type SheetFigures = {
   conclusion: "hold" | "expandable";
   inputs?: SheetInputs | null;
   waitingPhotos?: number | null;
+  waitingRejected?: number | null;
   restores?: Array<Restore>;
 };
 
@@ -5845,8 +5910,8 @@ export type StoredEvidence = {
   missedLocations?: number | null;
   units?: number | null;
   leftOut?: number | null;
-  minimum: number;
-  needed: number;
+  minimum?: number | null;
+  needed?: number | null;
   met: boolean;
   certification?: Certification | null;
 };
@@ -5977,6 +6042,7 @@ export type TrainingRun = {
   failure?: TrainingFailure | null;
   candidates?: number | null;
   failedCandidates?: number | null;
+  speed?: string | null;
 };
 
 export type TrainingStartRequest = {
@@ -6019,7 +6085,9 @@ export type TrendCounts = {
   failed: number;
   pending: number;
   routed: number;
+  candidates?: number;
   yieldRate: number | null;
+  yieldHigh?: number | null;
   reviewRate: number | null;
 };
 
@@ -6029,7 +6097,9 @@ export type TrendDay = {
   failed: number;
   pending: number;
   routed: number;
+  candidates?: number;
   yieldRate: number | null;
+  yieldHigh?: number | null;
   reviewRate: number | null;
   day: string;
 };
@@ -6366,6 +6436,7 @@ export type UpgradeReport = {
   photosTotal: number;
   unreadRecords?: Array<UpgradeUnreadRecords>;
   withoutComparison?: boolean;
+  notices?: Array<string>;
   approval?: UpgradeApproval | null;
 };
 
@@ -6405,6 +6476,15 @@ export type UploadRequest = {
 export type UploadStart = {
   fileName: string;
   sizeBytes: number;
+};
+
+export type UseCells = {
+  defectPassed: number;
+  defectReview: number;
+  defectRejected: number;
+  goodPassed: number;
+  goodReview: number;
+  goodRejected: number;
 };
 
 export type UsersOverview = {
@@ -6855,6 +6935,7 @@ export interface ApiRequestBody {
         fieldAuditPercent: number;
         goodOnlyStartingMode: "pass_while_unverified" | "hold_until_verified";
       } | null;
+      reason?: string | null;
     } | null;
   };
   "PUT /api/v2/projects/{project_id}/access": AccessChange;
@@ -7440,6 +7521,7 @@ export interface ApiResponseBody {
   "GET /api/v2/server/gpus": GPUInventory;
   "GET /api/v2/server/gpus/settings": GPUSettingsView;
   "PUT /api/v2/server/gpus/settings": GPUSettingsView;
+  "GET /api/v2/server/held-work": HeldWork;
   "GET /api/v2/server/inspection-folders": FolderRegistry;
   "POST /api/v2/server/inspection-folders": RegisteredFolder;
   "POST /api/v2/server/inspection-folders/roots": AllowedFolder;

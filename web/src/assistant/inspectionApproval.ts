@@ -1,4 +1,5 @@
 import { modelNumber } from '../domain/modelNames';
+import { unnamedModel } from './cardNames';
 import { num } from '../domain/num';
 import type { ApprovalItem } from './timeline';
 
@@ -19,7 +20,7 @@ export function inspectionChanges({ tool, target }: ApprovalItem) {
     if (typeof folder !== 'string' || !folder.trim()) return null;
     lines.push(`입력 폴더 · ${folder}`);
   } else return null;
-  lines.push(`모델 번호 · ${modelNumber(model)}`);
+  lines.push(...unnamedModel(target));
   lines.push(
     trial
       ? '비운영 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.'

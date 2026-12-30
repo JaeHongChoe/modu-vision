@@ -878,3 +878,43 @@ def test_only_daily_alert_survives_reopen_and_first_delivery_failure(project, mo
     assert len(sent) == 2 and sent[0] == sent[1] and sent[0][1]["type"] == "daily_rejections"
     operations_status.queue_alerts(project[-1], now=today.timestamp())
     assert not decision_records.deliver(directory)
+
+
+def test_unwritable_mail_ledger_stays_on_the_page_until_a_successful_round(project, monkeypatch):
+    import sqlite3
+    from backend.api.v2 import unstarted
+
+    _, api, pid, data = project
+    directory = directory_of(data)
+    with decision_records.connection(directory):
+        pass
+    file = directory / decision_records.FILE
+
+    def failures():
+        return api.get(f"/api/v2/projects/{pid}/operations-status").raise_for_status().json()["backgroundFailures"]
+
+    def denied(db, now):
+        db.execute("pragma query_only=on")
+        db.execute("delete from mes.mail_outbox")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(alert_mail, "_anything_due", denied)
+        alert_mail._dispatch_file(file, None)
+    mail, = failures()
+    assert mail["step"] == "메일 통보 기록" and mail["since"] and "쓸 수 없" in mail["cause"]
+    with unstarted.logged(directory, "Alert mail ledger unavailable"):
+        raise PermissionError("hidden-path")
+    with unstarted.logged(directory, "Drift watch unavailable"):
+        raise sqlite3.OperationalError("database or disk is full: hidden-path")
+    both = failures()
+    assert len(both) == 2 and mail in both and "hidden-path" not in str(both)
+    with monkeypatch.context() as patch:
+        patch.setattr(decision_records, "opening", lambda _: True)
+        alert_mail._dispatch_file(file, None)
+    assert failures() == both
+    alert_mail._dispatch_file(file, None)
+    drift, = failures()
+    assert drift["step"] == "운영 변화 감지" and "저장 공간" in drift["cause"]
+    with unstarted.logged(directory, "Drift watch unavailable"):
+        pass
+    assert failures() == []

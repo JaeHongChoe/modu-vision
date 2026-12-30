@@ -14,11 +14,12 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from . import (
-    anomaly, decision_records, field_evidence, inspection, inspection_region, missed_evidence, pass_stops,
+    anomaly, decision_records, field_evidence, inspection, inspection_region, label_names, missed_evidence, pass_stops,
     report_cover, report_first_page, report_sorting, review_claims, review_counts, routes, store, stored_results,
     stored_values, verdict,
 )
 from .access import person_formatter
+from .decision_reasons import SOURCE_WAITING
 from .display_names import (display_zone, inspection_model_name, local_timestamp, model_number, model_reference,
                             task_title, zone_label)
 from .inspection_evidence import read as read_evidence
@@ -335,7 +336,9 @@ def model_rows(request, project, model_id, *, recorded_result=None):
         policy["patch"] = True
     elif project["task"] == "classification" and policy.get("normalLabel"):
         original = store.normal_names(state)
-        if original != [] and store.named(original or [], policy["normalLabel"]) is None:
+        others = label_names.apart(state)
+        if original != [] and label_names.meaning(policy["normalLabel"], others) not in {
+                label_names.meaning(name, others) for name in original or ()}:
             policy["savedNormalLabel"] = store.normal_label(state)
     if (segmentation and result.get("threshold") is not None and policy.get("reviewThreshold") is not None
             and result["threshold"] != policy["reviewThreshold"]):
@@ -491,7 +494,7 @@ def make_model(request, project, model_id, generated, job_id=None):
                                       date, "review") for name, value in numbers
                       # The first page has room for five. The table above keeps this one.
                       if name != "정답과 같게 분류한 사진" or not judged or scores.get("defects") is None]
-        cover.notes = [f"{date}에 현재 기준으로 다시 평가했습니다. 자동 합격을 위해서는 다시 학습하십시오."]
+        cover.notes = [f"{date}에 현재 기준으로 다시 평가했습니다. 이 평가는 자동 합격의 근거로 쓰지 않습니다."]
         cover.charts = []
         tables.cover = cover
         return tables
@@ -844,7 +847,7 @@ def make_inspection(request, project, root, generated, job_id=None):
     zone = display_zone(request)
     timestamp = partial(local_timestamp, zone=zone)
     jid = root.name
-    with inspection.connection(root) as db:
+    with decision_records.beside_inspection(root.parent.parent) as ledger, inspection.connection(root) as db:
         # Second opinions and the decision journal are committed under this same lock.
         # Release it as soon as both snapshots are fixed, before walking the photos.
         with store.project_lock(project):
@@ -948,18 +951,17 @@ def make_inspection(request, project, root, generated, job_id=None):
         unconfirmed, stopped, heading, stops = set(), {}, pass_stops.HEADING, None
         if not sorting:
             # A new report says the verdicts of now. Why a pass is none any more is named beside it.
-            with decision_records.connection(store.v2_dir(project)) as ledger:
-                unconfirmed, stopped, stops = _standing(project, db, spec, jid, current, ledger)
-                heading = stops.heading
-                from . import operation_trends, record_recovery
-                # The same per-photo facts as the operating totals. A later return to review cannot
-                # turn an automatic pass at intake into a held pass candidate.
-                intake = {
-                    identifier: (routed, operation_trends.held_as(dict(held=held, human=human_word, miss=miss)))
-                    for identifier, routed, held, human_word, miss in ledger.execute(
-                        "select id,routed,held,human,miss from mes.trend_facts where id>=? and id<? and trial=0",
-                        record_recovery.keys(jid))
-                }
+            unconfirmed, stopped, stops = _standing(project, db, spec, jid, current, ledger)
+            heading = stops.heading
+            from . import operation_trends, record_recovery
+            # The same per-photo facts as the operating totals. A later return to review cannot
+            # turn an automatic pass at intake into a held pass candidate.
+            intake = {
+                identifier: (routed, operation_trends.held_as(dict(held=held, human=human_word, miss=miss)))
+                for identifier, routed, held, human_word, miss in ledger.execute(
+                    "select id,routed,held,human,miss from mes.trend_facts where id>=? and id<? and trial=0",
+                    record_recovery.keys(jid))
+            }
         standing, recorded = (set(unconfirmed), dict(stopped), heading), {}
         taken = report_first_page.TakenBack(actions, current, jid, histories, spec.get("createdAt"))
         for raw in db.execute("select * from photos order by id"):
@@ -975,7 +977,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             stop = stopped.get(pid)
             state = ("미처리" if raw["result"] is None else
                      "두 사람 확인 대기" if waiting else
-                     report_first_page.withdrawn_state(details) or "재검토 필요" if blocked else
+                     report_first_page.withdrawn_state(details) or "재검토 필요" if blocked and details.get("returnedFor") != SOURCE_WAITING else
                      "합격 보류 · 재검 필요" if stop else None)
             if value.get("reason") == stored_values.UNREADABLE:
                 state = stored_values.MESSAGE
@@ -1026,7 +1028,8 @@ def make_inspection(request, project, root, generated, job_id=None):
                     revision = (history.standing().get("top") or {}).get("rev")
                 human_passes.count(actions.get((pid, revision)))
             taken.read(pid, automatic, value, final, waiting, details)
-            row = [pid,value["name"],model_value,label(now["automatic"]),label(final),label(now["override"]),
+            row = [pid,value["name"],model_value,label(now["automatic"]),label(final),
+                   review_claims.first_said("pending") if waiting and override == "OK" else label(now["override"]),
                    actor,timestamp(value["reviewedAt"]),details.get("sourceRun"),inspection.decision_revision(db,value),
                    state or settled_state(final, by_photo.get(pid))]
             criterion = value.get("passCriterion") or {}
@@ -1127,6 +1130,7 @@ def _standing(project, db, spec, jid, state, ledger):
     facts = (f"{inspection.PASS_FACTS} from photos p left join evidence e on e.pid=p.id"
              if table_exists(db, "evidence") else inspection.NO_FACTS)
     stops = pass_stops.Stops(project, state, ledger)
+    stops.ask_inspection(jid, db)
     # A pass whose record cannot be matched waits for no second person: it is named with that reason.
     asked = {pid for pid, outcome in review_claims.inspection_check_outcomes(db, state, jid, list(unconfirmed))
              if outcome == "pending"}

@@ -21,10 +21,12 @@ import {
 import { Button } from '../../components/Button';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { Fold } from '../../components/Fold';
 import { Pill } from '../../components/Tag';
 import { SynthesisRecordView } from '../result/SynthesisRecord';
 import { ModelDescriptionForm } from './ModelDescriptionForm';
 import { useFieldLimit } from '../operation/useFieldLimit';
+import { evidencePath } from '../result/PassEvidence';
 import { useModelDescriptions, type ModelEditor } from './useModelDescriptions';
 import {
   comparisonIds,
@@ -43,6 +45,7 @@ import {
   hasComparisonGroup,
   isFastClassifier,
   isKnownSetting,
+  listedFigures,
   metricLine,
   recordedSorting,
   recordedWeights,
@@ -68,8 +71,7 @@ import { DesignateDialog } from '../operation/DesignateDialog';
 import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
 import { useDesignationHistory } from '../operation/DesignationHistory';
 import { operatePath } from '../operation/paths';
-import { timing as T } from '../../messages.timing';
-import { ModelTimingDetails, TimingCell } from './ModelTimingView';
+import { ModelTimingDetails } from './ModelTimingView';
 import { ModelCurves } from './TrainingCurves';
 
 /** 완료한 모델: 만든 때, 분할 기호, 기록된 설정, 운영 모델 지정(확인 창), 비교, 지정 이력 */
@@ -211,6 +213,7 @@ export function ModelsPanel({
     !canCompare &&
     (mixed || !hasComparisonGroup(all) || (picked.length === 1 && !hasComparison(all, picked[0]!)));
   const latestId = selected ?? all.find((i) => i.searchId === null)?.id ?? null;
+  const inList = !!active && all.some((item) => item.id === active);
   const narrow = useNarrow(960);
   const support = seesSupportIds(project);
   const requestDesignation = (model: ModelListItem) => {
@@ -228,6 +231,7 @@ export function ModelsPanel({
       });
     else compare.mutate(picked);
   };
+  const columns = figureColumns(items);
   const rowProps = (m: ModelListItem): RowProps => ({
     projectId: project.id,
     task: project.task,
@@ -239,13 +243,8 @@ export function ModelsPanel({
     support,
     designated: m.id === active,
     previous: m.id === history.previous,
-    back:
-      m.id === active ? (
-        <>
-          {sheet}
-          {active === history.active && history.back}
-        </>
-      ) : null,
+    back: m.id === active && active === history.active ? history.back : null,
+    columns,
     stopped: m.id === active && (operatingStopped(project) || !!m.filesUnreadable),
     latest: m.id === latestId,
     checked: picked.includes(m.id),
@@ -370,8 +369,20 @@ export function ModelsPanel({
   );
   return (
     <section aria-labelledby="adv-models" className="stack">
-      <h2 id="adv-models">{M.sectionModels}</h2>
-      {limit && !operatingStopped(project) && <p className="small warn-text">{limit}</p>}
+      <div className="row between">
+        <h2 id="adv-models">{M.sectionModels}</h2>
+        <div className="row small">
+          {limit && !operatingStopped(project) && (
+            <>
+              <Pill tone="warn">{M.passHeld}</Pill>
+              <Link className="link" to={evidencePath(project.id)}>
+                {M.passHeldLink}
+              </Link>
+            </>
+          )}
+          {inList && sheet}
+        </div>
+      </div>
       {Object.entries(models.data?.pendingCleanup ?? {}).map(([modelId, deletedAt]) => (
         <PendingModelCleanup
           key={modelId + deletedAt}
@@ -381,7 +392,9 @@ export function ModelsPanel({
         />
       ))}
       {modelInputBlocked(project) && <ModelInputHold project={project} list={false} />}
-      {(hiddenGroup || multiple) && <p className="small muted">{lead}</p>}
+      {(hiddenGroup || (multiple && lead !== M.modelsLead)) && (
+        <p className="small muted">{lead}</p>
+      )}
       {models.isSuccess && !waitingHistory && removedPicks > 0 && (
         <p role="status" className="small warn-text">
           {M.compareRemoved(removedPicks)}
@@ -434,11 +447,15 @@ export function ModelsPanel({
               <tr>
                 <th scope="col">{M.colPick}</th>
                 <th scope="col">{M.colModel}</th>
-                <th scope="col">{M.colMade}</th>
-                <th scope="col">{M.colSplit}</th>
-                <th scope="col">{M.colMetrics}</th>
-                <th scope="col">{T.column}</th>
+                {columns.map((label) => (
+                  <th key={label} scope="col" className="num">
+                    {label}
+                  </th>
+                ))}
                 <th scope="col">{M.colState}</th>
+                <th scope="col">
+                  <span className="sr">{M.colActions}</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -449,9 +466,13 @@ export function ModelsPanel({
           </table>
         </div>
       )}
-      {items.length > 0 && <p className="small muted">{M.metricNote}</p>}
-      {all.some((i) => i.metrics.val?.missedLocations || i.metrics.test?.missedLocations) && (
-        <p className="small muted">{MC.locationsNote}</p>
+      {items.length > 0 && (
+        <Fold summary={M.metricNoteTitle}>
+          <p className="small muted">{M.metricNote}</p>
+          {all.some((i) => i.metrics.val?.missedLocations || i.metrics.test?.missedLocations) && (
+            <p className="small muted">{MC.locationsNote}</p>
+          )}
+        </Fold>
       )}
       {!compareLatest && comparison}
       {holdout && (
@@ -499,6 +520,8 @@ function savedFilter(key: string) {
 }
 
 interface RowProps {
+  /** 이 목록에 둘 숫자 칸의 이름 */
+  columns: string[];
   previous: boolean;
   back: ReactNode;
   editor: ModelEditor;
@@ -523,104 +546,184 @@ interface RowProps {
   onActive: (() => void) | undefined;
 }
 
-/** 짧은 번호나 표시는 구분점과 함께 넘기고, 사용자 이름·메모만 글자 단위로 나눈다. */
-function ModelFact({ children }: { children: string }) {
-  return (
-    <>
-      {' '}
-      <span className="small muted model-fact">· {children}</span>
-    </>
-  );
-}
-
-/** 모델 이름 칸: 하나의 표시 이름, 짧은 번호, 표시(후보·이전 모델), 메모와 부가 사실 */
-/** 이어서 판정할 수 없는 운영 모델은 사진마다 새로 준비한다. 모델 이름 옆에 이유를 남긴다. */
+/** 이어서 판정할 수 없는 운영 모델은 사진마다 새로 준비한다. */
 function FreshSessionNote({ projectId, modelId }: { projectId: string; modelId: string }) {
   const reuse = useAcceleration(projectId, modelId).data?.sessionReuse;
   if (reuse?.state !== 'differs' && reuse?.state !== 'not_shown') return null;
-  return <span className="small muted">{sessionReuseText(reuse)}</span>;
+  return <p className="small muted">{sessionReuseText(reuse)}</p>;
 }
 
+/** 모델 이름 칸: 결과로 가는 이름 한 줄과 번호·묶음·평가 사진·꼬리표 한 줄. 나머지는 펼친 칸에 둔다. */
 function NameCell({
   projectId,
   task,
   item,
   catalogue,
+  group,
   designated,
-}: {
-  projectId: string;
-  task: Project['task'];
-  item: ModelListItem;
-  designated: boolean;
-  catalogue: CatalogueModel[] | undefined;
-}) {
-  const recipe = modelName(item.model, catalogue).primary;
+  previous,
+  latest,
+}: Pick<
+  RowProps,
+  'projectId' | 'task' | 'item' | 'catalogue' | 'group' | 'designated' | 'previous' | 'latest'
+>) {
   const title = modelTitle(item, catalogue);
   const when = formatUnix(item.createdAt);
-  const useStyle = item.modelUse?.code === 'usable' ? 'small' : 'small warn-text';
+  const figures = listedFigures(item);
   return (
     <>
-      <span className="model-title">
-        {when && title.endsWith(when) ? (
-          <>
-            {title.slice(0, -when.length)}
-            <span className="model-stamp">{when}</span>
-          </>
-        ) : (
-          title
-        )}
-      </span>
-      <ModelFact>{M.modelNumber(modelNumber(item.id))}</ModelFact>
-      {item.speed && M.speedWord[item.speed] && (
-        <ModelFact>{`학습 강도 ${M.speedWord[item.speed]}`}</ModelFact>
-      )}{' '}
       <Link
-        className="link small model-result-link"
+        className="link model-result-link"
         to={`/p/${projectId}/result/model/${encodeURIComponent(item.id)}`}
       >
-        {designated ? '운영 모델 결과 보기' : '이 모델 결과 보기'}
+        <span className="model-title">
+          {when && title.endsWith(when) ? (
+            <>
+              {title.slice(0, -when.length)}
+              <span className="model-stamp">{when}</span>
+            </>
+          ) : (
+            title
+          )}
+        </span>
+        <span className="sr"> {M.openResult}</span>
       </Link>
-      {item.name && item.model && <span className="small muted"> · {recipe}</span>}
-      {item.searchId !== null && !designated && (
-        <>
-          {' '}
-          <Pill tone="warn" title={M.candidateTagNote}>
+      <div className="small muted model-facts">
+        <span className="model-fact">{M.modelNumber(modelNumber(item.id))}</span>
+        {!title.endsWith(when ?? '') && <span className="model-fact">{when}</span>}
+        <span className="model-fact">{group ? M.splitGroup(group) : M.splitUnknown}</span>
+        {figures && !item.evaluationRequired && (
+          <span className="model-fact">{M.evaluatedOn(figures.split, figures.total)}</span>
+        )}
+        {previous && !designated && <span className="model-fact">{M.previousOperating}</span>}
+        {designated && item.learningCheckFailed && (
+          <span className="model-fact warn-text" title={R.learningCheckFailed}>
+            {M.state.unchecked}
+          </span>
+        )}
+        {latest && <span className="model-fact">{item.searchId ? O.autoSelected : M.latest}</span>}
+        {item.searchId !== null && !designated && (
+          <span className="model-fact" title={M.candidateTagNote}>
             {M.candidateTag}
-          </Pill>
-        </>
-      )}
-      {item.manifestDigest !== undefined && isLegacyModel(item) && (
-        <>
-          {' '}
-          <Pill title={R.legacyTagNote}>{R.legacyTag}</Pill>
-        </>
-      )}
-      {!item.filesUnreadable && (
-        <ModelReading projectId={projectId} modelId={item.id} task={task} />
-      )}
-      {item.modelUse && !item.filesUnreadable && (
-        <p className={useStyle} data-model-use={item.modelUse.code}>
-          <strong>{item.modelUse.name}</strong> · {item.modelUse.sentence} {item.modelUse.action}
-        </p>
-      )}
-      {item.filesUnreadable && (
-        <p role="status" className="small warn-text">
-          {result.filesUnreadable}
-        </p>
-      )}
-      {item.learningCheckFailed && (
-        <p role="status" className="small warn-text">
-          {R.learningCheckFailed}
-        </p>
-      )}
+          </span>
+        )}
+        {/* 시험 사진을 이미 썼다는 사실은 이 모델의 시험 성적을 읽는 조건이다. 펼치지 않아도 보인다. */}
+        {!!item.testPhotoUses?.length && (
+          <span className="model-fact warn-text">{M.holdout.uses(item.testPhotoUses)}</span>
+        )}
+      </div>
       {item.note && <span className="small muted note-line">{item.note}</span>}
-      {typeof item.trainingOptions?.trainingSeconds === 'number' && (
-        <ModelFact>{M.trainedIn(secondsText(item.trainingOptions.trainingSeconds))}</ModelFact>
+      {!item.filesUnreadable && (
+        <ModelReading projectId={projectId} modelId={item.id} task={task} warningOnly />
       )}
-      {item.warmStart && <ModelFact>{M.canContinue}</ModelFact>}
-      {designated && !item.filesUnreadable && (
-        <FreshSessionNote projectId={projectId} modelId={item.id} />
+    </>
+  );
+}
+
+/** 한 모델의 상태는 하나만 보인다. 가장 무거운 것이 이기고, 이유와 할 일은 펼친 칸에 둔다. */
+function ModelState({
+  item,
+  designated,
+  stopped,
+}: Pick<RowProps, 'item' | 'designated' | 'stopped'>) {
+  if (item.inputFormatBlocked)
+    return (
+      <Pill tone="warn" title={result.inputHold.reason}>
+        {result.inputHold.tag}
+      </Pill>
+    );
+  if (designated && stopped) return <OperatingPill stopped />;
+  if (designated)
+    return item.modelUse?.code === 'not_usable' ? (
+      <Pill tone="warn" title={item.modelUse.sentence}>
+        {M.state.replace}
+      </Pill>
+    ) : (
+      <OperatingPill stopped={false} />
+    );
+  if (item.filesUnreadable) return <Pill tone="bad">{M.state.unreadable}</Pill>;
+  if (item.modelUse?.code === 'not_usable')
+    return (
+      <Pill tone="warn" title={item.modelUse.sentence}>
+        {item.modelUse.name}
+      </Pill>
+    );
+  if (item.evaluationRequired) return <Pill tone="warn">{M.state.again}</Pill>;
+  if (item.inspectionRefusal)
+    return (
+      <Pill tone="warn" title={item.inspectionRefusal.message}>
+        {M.state.refused}
+      </Pill>
+    );
+  if (item.learningCheckFailed)
+    return (
+      <Pill tone="warn" title={R.learningCheckFailed}>
+        {M.state.unchecked}
+      </Pill>
+    );
+  // 서버가 사용 판단을 내지 않은 것과 평가한 기록이 없는 것은 다르다.
+  if (!item.modelUse)
+    return (
+      <span className="small muted">{listedFigures(item) ? M.state.unjudged : M.state.none}</span>
+    );
+  return (
+    <Pill
+      title={item.modelUse.sentence}
+      {...(item.modelUse.code === 'usable' ? {} : { tone: 'warn' as const })}
+    >
+      {item.modelUse.name}
+    </Pill>
+  );
+}
+
+interface FigureCell {
+  label: string;
+  value: number | null;
+  of: number | null;
+  warn?: boolean;
+  /** 숫자만 보면 놓치는 사실: 위치를 못 찾은 사진, 이전 평가에서 놓친 불량 */
+  note?: string | null;
+}
+
+/**
+ * 목록에 둘 숫자 칸. 종류 분류에는 놓친 불량이 없으므로 오분류 한 칸이다. 과검출은 서버가 어느 모델에도 주지 않으면
+ * 칸을 두지 않는다. 평가한 모델마다 미측정이라고 하면 사실과 다르다.
+ */
+function figureColumns(items: ModelListItem[]) {
+  if (items.length > 0 && items.every(recordedSorting)) return [M.colWrong];
+  const overcalls = items.some((item) => listedFigures(item)?.falseRejects != null);
+  return [MC.missed, ...(overcalls ? [M.colOvercalls] : []), M.colReview];
+}
+
+function figureCells(item: ModelListItem, columns: string[]): FigureCell[] {
+  const f = listedFigures(item);
+  const note = f?.earlierMissed
+    ? `${M.earlierMetric} · ${M.countOf(f.earlierMissed)}`
+    : f?.missedLocations
+      ? MC.locationsShort(f.missedLocations)
+      : null;
+  const cells: FigureCell[] = [
+    { label: M.colWrong, value: f?.wrong ?? null, of: f?.total ?? null },
+    { label: MC.missed, value: f?.missed ?? null, of: f?.missedOf ?? null, warn: true, note },
+    { label: M.colOvercalls, value: f?.falseRejects ?? null, of: f?.falseOf ?? null },
+    { label: M.colReview, value: f?.review ?? null, of: f?.total ?? null },
+  ];
+  return cells.filter((cell) => columns.includes(cell.label));
+}
+
+/** 숫자 칸. 아는 분모를 함께 적고, 기록이 없으면 0이 아니라 미측정이라고 한다. */
+function Figure({ value, of, warn, note }: Omit<FigureCell, 'label'>) {
+  return (
+    <>
+      {value === null ? (
+        <span className="small muted">{M.compareNoEvidence}</span>
+      ) : (
+        <span className={warn && value ? 'miss' : undefined}>
+          <b>{of === null ? M.countOf(value) : value.toLocaleString('ko-KR')}</b>
+          {of !== null && <span className="small muted"> / {M.countOf(of)}</span>}
+        </span>
       )}
+      {note && <div className="small warn-text">{note}</div>}
     </>
   );
 }
@@ -639,20 +742,12 @@ function MetricLine({ children, warn = false }: { children: string; warn?: boole
   );
 }
 
-function Metrics({ item }: { item: ModelListItem }) {
+export function Metrics({ item }: { item: ModelListItem }) {
   if (item.inspectionRefusal?.reason === 'evaluation_unreadable')
     return <MetricLine warn>{item.inspectionRefusal.message}</MetricLine>;
   if (item.filesUnreadable) return <span className="muted">{M.metricUnmeasured}</span>;
-  const uses = !!item.testPhotoUses?.length && (
-    <MetricLine warn>{M.holdout.uses(item.testPhotoUses)}</MetricLine>
-  );
   if (item.currentEvaluation)
-    return (
-      <>
-        <MetricLine>{R.currentEvaluation(item.currentEvaluation)}</MetricLine>
-        {uses}
-      </>
-    );
+    return <MetricLine>{R.currentEvaluation(item.currentEvaluation)}</MetricLine>;
   const again = item.evaluationRequired;
   const val = metricLine('val', item.metrics.val);
   const test = metricLine('test', item.metrics.test);
@@ -670,7 +765,6 @@ function Metrics({ item }: { item: ModelListItem }) {
       {unreported > 0 && (
         <MetricLine warn>{M.holdout.record(unreported, !!item.testPhotoUses?.length)}</MetricLine>
       )}
-      {uses}
       {!measured && !again && (
         <span className="metric-line muted">
           {recordedSorting(item) ? M.metricSorting : M.metricUnmeasured}
@@ -680,43 +774,22 @@ function Metrics({ item }: { item: ModelListItem }) {
   );
 }
 
-/** 운영 중·최근 학습 표시와 지정 단추(권한이 없으면 그 까닭), 설정 펼치기 */
-function StateActions({
+/** 지정 단추(권한이 없으면 그 까닭)와 펼치기 */
+function RowActions({
   item,
   editor,
   designated,
-  previous,
   back,
-  stopped,
-  latest,
   expanded,
   onToggle,
   onActive,
 }: Pick<
   RowProps,
-  | 'editor'
-  | 'item'
-  | 'designated'
-  | 'previous'
-  | 'back'
-  | 'stopped'
-  | 'latest'
-  | 'expanded'
-  | 'onToggle'
-  | 'onActive'
+  'editor' | 'item' | 'designated' | 'back' | 'expanded' | 'onToggle' | 'onActive'
 >) {
   return (
-    <div className="row">
-      {item.inputFormatBlocked ? (
-        <Pill tone="warn" title={result.inputHold.reason}>
-          {result.inputHold.tag}
-        </Pill>
-      ) : (
-        designated && <OperatingPill stopped={stopped} />
-      )}
-      {previous && !designated && <Pill>{M.previousOperating}</Pill>}
+    <div className="row model-actions">
       {back}
-      {latest && <Pill>{item.searchId ? O.autoSelected : M.latest}</Pill>}
       {usableModel(item) && !designated && !onActive && (
         <span className="small muted">{O.designationLimited}</span>
       )}
@@ -737,34 +810,33 @@ function StateActions({
 
 /** 좁은 화면의 모델 하나: 표의 한 줄과 같은 내용을 위에서 아래로 */
 function ModelCard(props: RowProps) {
-  const { item, catalogue, group, designated, checked, disabledPick, onPick, expanded } = props;
+  const { item, catalogue, designated, checked, disabledPick, onPick, expanded } = props;
   const name = numberedModelTitle(item, catalogue);
   return (
     <li className={designated ? 'model-card in-use' : 'model-card'}>
       <div className="model-card-head">
-        <NameCell
-          task={props.task}
-          projectId={props.projectId}
-          item={item}
-          catalogue={catalogue}
-          designated={designated}
-        />
+        <NameCell {...props} />
       </div>
       <dl className="facts-list small">
-        <dt>{M.colMade}</dt>
-        <dd>{formatUnix(item.createdAt)}</dd>
-        <dt>{M.colSplit}</dt>
-        <dd>{group ? M.splitGroup(group) : <span className="muted">{M.splitUnknown}</span>}</dd>
-        <dt>{M.colMetrics}</dt>
+        <dt>{M.colState}</dt>
         <dd>
-          <Metrics item={item} />
+          <ModelState {...props} />
         </dd>
-        <dt>{T.column}</dt>
-        <dd>
-          <TimingCell timing={item.timing} />
-        </dd>
+        {figureCells(item, props.columns).map((cell) => (
+          <Fragment key={cell.label}>
+            <dt>{cell.label}</dt>
+            <dd>
+              <Figure {...cell} />
+            </dd>
+          </Fragment>
+        ))}
       </dl>
-      <StateActions {...props} />
+      {item.filesUnreadable && (
+        <p role="status" className="small warn-text">
+          {result.filesUnreadable}
+        </p>
+      )}
+      <RowActions {...props} />
       <label className="check small">
         <input
           type="checkbox"
@@ -791,28 +863,9 @@ function ModelCard(props: RowProps) {
   );
 }
 
-function ModelRow({
-  projectId,
-  task,
-  editor,
-  remove,
-  item,
-  catalogue,
-  group,
-  support,
-  designated,
-  previous,
-  back,
-  stopped,
-  latest,
-  checked,
-  pickRef,
-  expanded,
-  disabledPick,
-  onPick,
-  onToggle,
-  onActive,
-}: RowProps) {
+function ModelRow(props: RowProps) {
+  const { projectId, editor, remove, item, catalogue, support, designated } = props;
+  const { checked, pickRef, expanded, disabledPick, onPick } = props;
   const name = numberedModelTitle(item, catalogue);
   return (
     <>
@@ -828,46 +881,28 @@ function ModelRow({
           />
         </td>
         <th scope="row">
-          <NameCell
-            task={task}
-            projectId={projectId}
-            item={item}
-            catalogue={catalogue}
-            designated={designated}
-          />
+          <NameCell {...props} />
         </th>
-        <td className="small model-created">{formatUnix(item.createdAt)}</td>
+        {figureCells(item, props.columns).map((cell) => (
+          <td key={cell.label} className="num">
+            <Figure {...cell} />
+          </td>
+        ))}
         <td>
-          {group ? (
-            <Pill>{M.splitGroup(group)}</Pill>
-          ) : (
-            <span className="small muted">{M.splitUnknown}</span>
+          <ModelState {...props} />
+          {item.filesUnreadable && (
+            <p role="status" className="small warn-text">
+              {result.filesUnreadable}
+            </p>
           )}
         </td>
-        <td className="small">
-          <Metrics item={item} />
-        </td>
-        <td className="small">
-          <TimingCell timing={item.timing} />
-        </td>
         <td>
-          <StateActions
-            editor={editor}
-            item={item}
-            designated={designated}
-            previous={previous}
-            back={back}
-            stopped={stopped}
-            latest={latest}
-            expanded={expanded}
-            onToggle={onToggle}
-            onActive={onActive}
-          />
+          <RowActions {...props} />
         </td>
       </tr>
       {expanded && (
         <tr>
-          <td colSpan={7}>
+          <td colSpan={4 + props.columns.length}>
             <Recorded
               remove={remove}
               editor={editor}
@@ -929,9 +964,46 @@ function Recorded({
 }) {
   const project = useProject(projectId).data;
   const entries = Object.entries(item.trainingOptions ?? {}).filter(([k]) => isKnownSetting(k));
+  const seconds = item.trainingOptions?.trainingSeconds;
+  const blocked = item.modelUse?.code !== 'usable';
   return (
     <div className="stack recorded">
+      <h3>{M.evaluationTitle}</h3>
+      {item.modelUse && !item.filesUnreadable && (
+        <p className={blocked ? 'small warn-text' : 'small'} data-model-use={item.modelUse.code}>
+          <strong>{item.modelUse.name}</strong> · {item.modelUse.sentence} {item.modelUse.action}
+        </p>
+      )}
+      {item.learningCheckFailed && <p className="small warn-text">{R.learningCheckFailed}</p>}
+      <div className="small">
+        <Metrics item={item} />
+      </div>
+      {!item.filesUnreadable && (
+        <p>
+          <ModelReading projectId={projectId} modelId={item.id} task={project?.task} />
+        </p>
+      )}
+      {inUse && !item.filesUnreadable && (
+        <FreshSessionNote projectId={projectId} modelId={item.id} />
+      )}
       <h3>{M.recordedTitle}</h3>
+      <p className="small muted model-facts">
+        {item.name && item.model && (
+          <span className="model-fact">{modelName(item.model, catalogue).primary}</span>
+        )}
+        {item.speed && M.speedWord[item.speed] && (
+          <span className="model-fact">학습 강도 {M.speedWord[item.speed]}</span>
+        )}
+        {typeof seconds === 'number' && (
+          <span className="model-fact">{M.trainedIn(secondsText(seconds))}</span>
+        )}
+        {item.warmStart && <span className="model-fact">{M.canContinue}</span>}
+        {item.manifestDigest !== undefined && isLegacyModel(item) && (
+          <span className="model-fact" title={R.legacyTagNote}>
+            {R.legacyTag}
+          </span>
+        )}
+      </p>
       {item.inputFormatBlocked && <p className="small">{result.inputHold.reason}</p>}
       {item.pretrainedWeights && <p>{W.pretrainedFact[recordedPretraining(item) ?? 'off']}</p>}
       {!item.pretrainedWeights && typeof item.trainingOptions?.initialization === 'string' && (

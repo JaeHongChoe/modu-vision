@@ -235,7 +235,6 @@ for (const [width, height] of SIZES)
     await expect(reason).toBeInViewport({ ratio: 1 });
     await page.keyboard.type('놓친 두 장을 확인함');
     await expect(reason).toBeInViewport({ ratio: 1 });
-    await expect(confirm).toBeEnabled();
     await expect(confirm).toBeInViewport({ ratio: 1 });
     const [field, bar] = [
       (await reason.boundingBox())!,
@@ -243,6 +242,19 @@ for (const [width, height] of SIZES)
     ];
     expect(field.y + field.height).toBeLessThanOrEqual(bar.y);
     await shot(page, `designate-longest-reason-${width}`);
+    // 검사에 쓰지 말라는 모델은 사유만으로 지정되지 않는다. 남은 일을 단추 옆에서 알리고 그 자리로 데려간다.
+    const agreed = dialog.getByRole('checkbox', {
+      name: '검사에 쓰지 말라는 모델임을 확인했습니다',
+    });
+    await expect(confirm).toBeDisabled();
+    await dialog.getByRole('button', { name: '확인란을 선택하십시오.' }).click();
+    await expect(agreed).toBeFocused();
+    await expect(agreed).toBeInViewport({ ratio: 1 });
+    const box = (await agreed.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
+    await page.keyboard.press('Space');
+    await expect(confirm).toBeEnabled();
+    await expect(confirm).toBeInViewport({ ratio: 1 });
   });
 
 // 평가는 그 평가가 읽은 모델 파일에만 쓴다. 지정 창과 결과 확인이 같은 말을 한다 (판정은 서버 시험이 확인한다).
@@ -273,6 +285,11 @@ for (const [width, height] of SIZES)
       const confirm = dialog.getByRole('button', { name: '운영 모델로 지정', exact: true });
       await expect(dialog.getByText(sentence)).toBeInViewport({ ratio: 1 });
       await expect(confirm).toBeInViewport({ ratio: 1 });
+      // 검사 부적합 모델은 확인란을 먼저 선택한다. 그 뒤에는 파일이 달라진 평가만 사유를 더 묻는다.
+      await expect(confirm).toBeDisabled();
+      await dialog
+        .getByRole('checkbox', { name: '검사에 쓰지 말라는 모델임을 확인했습니다' })
+        .check();
       await (reason ? expect(confirm).toBeDisabled() : expect(confirm).toBeEnabled());
       await expect(dialog.getByText('재검 예상량을 계산하는 중…')).toHaveCount(0);
       await shot(page, `files-${name}-dialog-${width}`);
@@ -320,8 +337,8 @@ for (const [width, height] of SIZES)
     await expect(strip).toContainText('이 모델로 검사하지 마십시오');
     await expect(strip).toContainText(why);
     const bar = page.locator('.usebar');
-    await bar.locator('details').first().locator('summary').first().click();
-    await expect(bar.locator('details[open]').first()).toBeVisible();
+    await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
+    await expect(page.locator('.model-record').first()).toBeVisible();
     await expect(designate).toHaveCount(0);
     await bar.scrollIntoViewIfNeeded();
     await shot(page, `may-not-inspect-result-${width}`);

@@ -78,6 +78,7 @@ const before: [string, Who, string, (p: Page) => Promise<unknown>][] = [
     'admin',
     '/admin/users',
     async (p) => {
+      await button(p, '사용자 추가').click();
       await p.getByLabel('로그인 아이디').first().fill('new.person');
       await button(p, '임시 비밀번호 만들기').click();
       // 만든 비밀번호는 캡처에 남기지 않는다
@@ -148,7 +149,7 @@ test.describe('도우미', () => {
       'assistant-approve',
       'quality',
       `${main}/settings`,
-      (p) => ask(p, '[목표 변경] 목표 미검률을 바꿔 주십시오.'),
+      (p) => ask(p, '[목표 변경] 놓친 불량 비율 목표를 바꿔 주십시오.'),
     ],
     ['assistant-operate', 'inspector', `${main}/operate`, panel],
   ];

@@ -176,7 +176,7 @@ export function createFakeOrganize(
   function matches(projectId: string, f: PhotoFilter) {
     const s = storeOf(projectId);
     const snapshot = f.snapshot ? s.snapshots.find((x) => x.view.id === f.snapshot) : undefined;
-    if (f.snapshot && !snapshot) throw new ApiError('not_found', '스냅샷을 찾을 수 없습니다.');
+    if (f.snapshot && !snapshot) throw new ApiError('not_found', '저장한 시점을 찾을 수 없습니다.');
     if (f.batch) throw new ApiError('not_found', '가져온 묶음을 찾을 수 없습니다.');
     const then = new Map(snapshot?.rows.map((r) => [r.id, r]));
     const wantTags = (f.tags ?? []).map((t) => cleanTag(t)[1]);
@@ -247,7 +247,7 @@ export function createFakeOrganize(
   function summaryOf(projectId: string, sid: string) {
     const s = storeOf(projectId);
     const snap = s.snapshots.find((x) => x.view.id === sid);
-    if (!snap) throw new ApiError('not_found', '스냅샷을 찾을 수 없습니다.');
+    if (!snap) throw new ApiError('not_found', '저장한 시점을 찾을 수 없습니다.');
     const now = new Map(catalogue(projectId).map((c) => [c.photo.id, c]));
     let removed = 0;
     let changed = 0;
@@ -581,14 +581,15 @@ export function createFakeOrganize(
       await delay();
       const s = storeOf(projectId);
       const name = body.name.split(/\s+/).filter(Boolean).join(' ');
-      if (!name) throw new ApiError('invalid_snapshot_name', '스냅샷 이름을 입력하십시오.');
+      if (!name) throw new ApiError('invalid_snapshot_name', '시점 이름을 입력하십시오.');
       if (s.snapshots.some((x) => fold(x.view.name) === fold(name)))
         throw new ApiError(
           'snapshot_name_taken',
-          '같은 이름의 스냅샷이 있습니다. 다른 이름을 입력하십시오.',
+          '같은 이름의 시점이 있습니다. 다른 이름을 입력하십시오.',
         );
       const all = catalogue(projectId);
-      if (!all.length) throw new ApiError('no_photos', '사진이 없어 스냅샷을 만들 수 없습니다.');
+      if (!all.length)
+        throw new ApiError('no_photos', '사진이 없어 자료 시점을 저장할 수 없습니다.');
       const ds = datasetOf(projectId);
       const labels: Record<string, number> = Object.create(null);
       if (ds.kind === 'classification') {
@@ -647,7 +648,7 @@ export function createFakeOrganize(
       await delay();
       const s = storeOf(projectId);
       const at = s.snapshots.findIndex((x) => x.view.id === id);
-      if (at < 0) throw new ApiError('not_found', '스냅샷을 찾을 수 없습니다.');
+      if (at < 0) throw new ApiError('not_found', '저장한 시점을 찾을 수 없습니다.');
       s.snapshots.splice(at, 1);
     },
 
