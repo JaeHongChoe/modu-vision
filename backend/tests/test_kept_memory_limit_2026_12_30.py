@@ -40,7 +40,7 @@ def started(tmp_path, **chosen):
     """The environments that malloc and the program found: of the server and of the processes it started."""
     checkout, out = tmp_path / "checkout", tmp_path / "out"
     python = checkout / ".team-backend/bin/python"
-    for folder in (checkout / "deploy", python.parent, out):
+    for folder in (checkout / "deploy", python.parent, out, tmp_path / "data"):
         folder.mkdir(parents=True)
     shutil.copy2(ROOT / "deploy/run", checkout / "deploy/run")
     (tmp_path / "server.py").write_text(SERVER.format(root=str(ROOT), out=str(out)), encoding="utf-8")

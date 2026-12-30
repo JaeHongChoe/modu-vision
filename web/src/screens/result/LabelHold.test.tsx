@@ -68,26 +68,39 @@ it('재검량을 예측할 수 없는 프로젝트에는 양품 이름표 지정
 });
 
 it.each([
-  ['다시 평가할 수 있으면 안내의 다시 평가', {}, ['현재 기준으로 다시 평가'], '다시 평가하십시오'],
+  [
+    '다시 평가할 수 있으면 안내의 다시 평가',
+    {},
+    ['현재 기준으로 다시 평가'],
+    '다시 평가 필요.',
+    '다시 평가하십시오',
+    '담당자가 다시 평가해야 합니다.',
+  ],
   [
     '시험 사진이 없어 다시 평가할 수 없으면 다시 학습',
     { canReevaluate: false },
     ['고급 학습으로 다시 학습'],
-    '다시 학습하십시오',
+    '다시 학습 필요.',
+    '다시 평가할 시험 사진이 없으므로 다시 학습하십시오.',
+    '다시 평가할 시험 사진이 없어 담당자가 다시 학습해야 합니다.',
   ],
   [
     '서버가 확인하는 동안에는 없음',
     { status: 'unknown', change: null, canReevaluate: false, checking: true },
     [],
+    '방향 확인 중.',
+    '확인은 자동으로 진행되며',
     '확인은 자동으로 진행되며',
   ],
   [
     '다시 평가한 기록이 있으면 그 기록',
     { reevaluatedAt: '2026-12-23T00:00:00+00:00' },
     ['평가 기록 확인'],
+    '다시 평가 필요.',
+    '평가 기록에 있습니다',
     '평가 기록에 있습니다',
   ],
-])('카드의 채운 단추는 카드가 권한 일이다: %s', (_, over, filled, said) => {
+])('카드의 채운 단추는 카드가 권한 일이다: %s', (_, over, filled, headline, said, told) => {
   const facts = {
     status: 'inputs',
     change: 'good',
@@ -103,6 +116,10 @@ it.each([
     normalLabel: '새 양품',
     latestModelId: 'm',
   } as Project;
+  const viewer = {
+    ...project,
+    access: { actions: ['view'], canDesignate: false },
+  } as unknown as Project;
   const client = new QueryClient();
   client.setQueryData(['project', 'p'], project);
   client.setQueryData(['models', 'p'], {
@@ -128,6 +145,24 @@ it.each([
   );
   const primary = [...html.matchAll(/<button[^>]*class="[^"]*primary[^"]*"[^>]*>([^<]*)</g)];
   expect(primary.map((m) => m[1])).toEqual(filled);
-  expect(html.split('data-testid="decision-strip"')[1]).toContain(said);
+  const card = html.split('data-testid="decision-strip"')[1]!;
+  expect(card).toContain(`>${headline}</strong>`);
+  expect(card).toContain(said);
   expect(html).toContain('폴더 검사 시작');
+
+  // 학습할 수 없는 사람에게는 같은 제목을 보이되 시키지 않고 누가 하는지 말한다 (R745)
+  const read = renderToStaticMarkup(
+    <MemoryRouter>
+      <ApiProvider api={api as unknown as Api}>
+        <QueryClientProvider client={client}>
+          <EvaluationOrientationNotice projectId="p" modelId="m" facts={facts} readOnly />
+          <DecisionStrip project={viewer} verdict="held" missed={{ missed: 3, defects: 9 }} />
+        </QueryClientProvider>
+      </ApiProvider>
+    </MemoryRouter>,
+  );
+  const readCard = read.split('data-testid="decision-strip"')[1]!;
+  expect(readCard).toContain(`>${headline}</strong>`);
+  expect(readCard).toContain(told);
+  expect(read).not.toMatch(/다시 (학습|평가)하십시오/);
 });

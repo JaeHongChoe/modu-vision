@@ -437,7 +437,18 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
             Boolean(project.validationPolicy.reason && !project.validationPolicy.autoOkOverride);
           expect(expectedHeld).toBe(true);
           expect(card.automaticPassHeld).toBe(expectedHeld);
+          const opened = Date.now();
           await page.goto('/');
+          // 이어하기 줄은 첫 화면이 다 읽은 뒤에 나온다. 서버는 `/projects`와 `/home`마다 프로젝트 하나에 50~60ms를 쓰고
+          // (두 프로세서에서 잰 값), 이 서버에는 앞선 시험 95건까지의 프로젝트가 남아 있다. 읽기가 끝나기를 먼저 기다린다.
+          await expect(
+            page.locator('section[aria-labelledby="home-resume"][aria-busy="false"]'),
+          ).toBeVisible({ timeout: 60_000 });
+          const reading = Date.now() - opened;
+          if (reading > 15_000)
+            console.log(
+              `첫 화면을 읽는 데 ${(reading / 1000).toFixed(1)}초, 서버의 프로젝트 ${home.items.length}개`,
+            );
           // 담당자 첫 화면은 보류를 자동 합격 목록에서 한 번만 말하고, 이어하기 줄은 되풀이하지 않는다
           await expect(page.locator('.recent-open').first()).toBeVisible();
           // 단일 모드의 사용자는 모든 프로젝트의 담당자이므로 자동 합격 줄이 반드시 뜬다

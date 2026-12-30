@@ -42,6 +42,14 @@ it('비교한 모델만 다시 선택하고 시험 사진 사용과 정답 차�
   expect(card.warningLines).toEqual([1, 2, 4]);
 });
 
+it('비교 카드의 사람이 확인할 사진은 결과 화면처럼 두 부분으로 적는다 (R739)', () => {
+  const card = comparison([
+    { modelId: 'job_100001', total: 8, wrong: null, review: 7, modelReview: 2, heldPasses: 5 },
+    { modelId: 'job_100002', total: 8, wrong: null, review: 3 },
+  ]);
+  expect(card.lines[1]).toBe('표면 1 · 사람이 확인할 사진 7장(재검 2 + 보류한 합격 후보 5)');
+});
+
 it('비교할 때 모델이 틀린 불량과 저장한 판정 기준에서 놓친 불량을 함께 경고한다', () => {
   const shared = { total: 8, wrong: 4, review: 8, defects: 4, missed: 0 };
   const card = comparison([

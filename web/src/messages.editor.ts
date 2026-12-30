@@ -65,9 +65,6 @@ export const saveState = {
   recoveryPending: '먼저 저장하지 않은 획을 복원하거나 버리십시오.',
   maskPaintedNoDefect:
     '칠한 영역이 있는 사진은 불량 없음으로 저장할 수 없습니다. 칠한 영역을 지우거나 저장하십시오.',
-  /** 읽을 영역은 서버에 초안 저장이 없어 이 브라우저에만 남는다 */
-  browserOnly: (time: string) => `이 브라우저에만 저장됨 · ${time}`,
-  browserOnlyNote: '다른 PC나 브라우저에서는 보이지 않습니다. 리더를 만들면 서버에 기록됩니다.',
   leaveWarning: '저장하지 않은 변경이 있습니다.',
   unsavedBoxes: '저장하지 못한 박스가 있습니다.',
   unsavedEmpty: '불량 없음으로 저장하지 못한 사진이 있습니다.',

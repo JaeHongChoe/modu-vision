@@ -709,6 +709,9 @@ def main_plain(scenario, workdir, points, seed, mode="kill"):
 def main():
     target, workdir, points, seed = sys.argv[1], Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
     mode = sys.argv[5] if len(sys.argv) > 5 else "kill"
+    if mode != "full":  # The full-disk sweep needs its actual tmpfs and its own zero reserve.
+        from backend.tests.steady_disk.sitecustomize import install
+        install()
     module_name, _, attr = target.partition(":")
     scenario = getattr(importlib.import_module(module_name), attr)
     if getattr(scenario, "plain", False):

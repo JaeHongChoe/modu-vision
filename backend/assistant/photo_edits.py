@@ -155,14 +155,15 @@ def checked_labels(history, name, photo_id, body):
     return {**body, "revisions": {pid: checked(pid, supplied.get(pid)) for pid in ids}}
 
 
-def bind_destination(body, settings):
-    """Freeze the good role from the human preview, never from provider arguments."""
-    from backend.api.v2 import store
+def bind_destination(body, settings, labels=()):
+    """Freeze the good role from the human preview, never from provider arguments. ``labels``: those of the same preview."""
+    from backend.api.v2 import label_names
 
     body = dict(body)
     body.pop("expectedNormal", None)
     if isinstance(label := body.get("label"), str) and label:
-        body["expectedNormal"] = store.role_key(label.strip()) == store.role_key(settings.get("normalLabel") or "")
+        body["expectedNormal"] = label_names.is_good(
+            dict(labels=list(labels), photos={}, normal_label=settings.get("normalLabel")), label.strip())
     return body
 
 

@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { periodicRead, useRefreshAtMidnight } from './siteRefresh';
 import { useApi } from './context';
@@ -17,15 +18,28 @@ export const routingForecastKey = (projectId: string, modelId: string) =>
 
 export function useRoutingForecast(projectId: string, modelId: string | null | undefined) {
   const api = useApi();
-  const { data, isFetching, isError, error, refetch } = useQuery<RoutingForecast>({
-    queryKey: routingForecastKey(projectId, modelId ?? 'none'),
+  const queryKey = routingForecastKey(projectId, modelId ?? 'none');
+  const {
+    data,
+    isFetching: asking,
+    isError,
+    error,
+    refetch,
+  } = useQuery<RoutingForecast>({
+    queryKey,
     queryFn: () => api.routingForecast!(projectId, modelId as string),
     enabled: Boolean(modelId && api.routingForecast),
     retry: false,
     ...periodicRead,
   });
   useRefreshAtMidnight(refetch, Boolean(modelId && api.routingForecast));
-  // 다른 창에서 검사 영역이나 판정 기준을 바꿀 수 있다. 재확인 전에는 지난번 수치를 근거로 쓰지 않는다.
+  // 다른 창에서 검사 영역이나 판정 기준을 바꿀 수 있다. 화면을 새로 열 때는 재확인 전의 지난번 수치를 쓰지 않는다.
+  // 이미 보인 답을 다시 물을 때(연결 복구, 창 복귀, 5분마다)는 새 답이 올 때까지 둔다: 단추와 초점이 사라지지 않는다 (R742).
+  const shown = useRef<string>();
+  const key = queryKey.join('/');
+  if (isError) shown.current = undefined;
+  else if (data && !asking) shown.current = key;
+  const isFetching = asking && shown.current !== key;
   return {
     data: isFetching || isError ? undefined : data,
     // 이름표 단추만 같은 모델의 마지막 답을 유지한다. 판정과 운영 수치는 새 답을 기다린다.

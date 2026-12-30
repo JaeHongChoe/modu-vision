@@ -624,7 +624,8 @@ def evaluate(request, project, body, stop):
 def compare_unseen(project_id: str, request: Request, body: UnseenRequest):
     project = routes._project(request)
     return evaluation_jobs.comparison(request, project, "unseen", body.model_dump(mode="json"),
-        lambda receipt: _begin_comparison(request, project, body, receipt))
+        lambda receipt: _begin_comparison(request, project, body, receipt),
+        now=lambda: body.revision, models=body.models)   # after new inspections the same press is another question
 
 
 def _begin_comparison(request, project, body, receipt):

@@ -61,6 +61,9 @@ if __name__ == "__main__":
         allow_receiver(os.environ["MV_FIXTURE_RECEIVER"])
         webhook_transport._deliver_from_stdin()
     else:
+        from backend.tests.steady_disk.sitecustomize import install
+
+        install()
         from backend import main as server
         from backend.team_server import AccountStore, SessionPolicy, TeamAccess
 

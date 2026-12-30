@@ -62,7 +62,7 @@ export function ApplyBar({
       : advice;
   const lost = checking ? 0 : changed || orientation ? (measured?.missed ?? 0) : missed;
   const untrained = !!reading?.pretrained && reading.pretrained !== 'used';
-  // 카드가 `다시 평가 필요`라고 하면 단추도 그 문장을 따른다: 다시 평가할 수 없으면 다시 학습이다.
+  // 카드가 `다시 평가 필요`나 `다시 학습 필요`라고 하면 단추도 그 일을 한다.
   const outdatedNext = sorting ? null : outdatedStep(project, forecast.data);
   // 서버가 권한 일이 언제나 먼저다. 서버의 답이 없을 때만 저장한 평가로 고른다.
   const step: UseStep = use
@@ -78,8 +78,10 @@ export function ApplyBar({
           : { kind: checking ? 'none' : 'inspect' };
   const forbidden = block !== null;
   const usable = !forbidden && use?.code !== 'not_usable' && !untrained;
+  // 할 일이 바뀌면 단추도 새것이다: 누르는 사이에 바뀐, 보지 않은 일이 같은 단추로 눌리지 않는다.
   const go = (label: string, path: string, primary = true) => (
     <Button
+      key={path + label}
       variant={primary ? 'primary' : 'default'}
       size="big"
       onClick={() => navigate(`/p/${projectId}/${path}`)}
@@ -89,6 +91,7 @@ export function ApplyBar({
   );
   const inspect = (primary: boolean) => (
     <Button
+      key="inspect"
       variant={primary ? 'primary' : 'default'}
       size="big"
       disabled={!caps.inspection}

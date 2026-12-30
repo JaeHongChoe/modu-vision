@@ -79,12 +79,12 @@ function ApprovalScroll({ panel }: { panel: RefObject<HTMLDivElement | null> }) 
     if (!body || !card) return;
     const area = body.getBoundingClientRect();
     const content = card.getBoundingClientRect();
-    // 떠 있는 단추 줄 위로 보이던 만큼만 넘기고 한 줄을 겹친다: 읽지 않은 줄을 건너뛰지 않는다.
+    // 떠 있는 단추 줄 위로 보이던 만큼만 넘긴다: 읽지 않은 줄을 건너뛰지 않는다. 끝까지 닿지 않으면 한 줄을 겹친다.
     const bar = card.querySelector<HTMLElement>('.tl-actbar')?.offsetHeight ?? 0;
+    const seen = area.height - bar;
+    const rest = content.bottom - area.bottom + 8;
     body.scrollTop +=
-      direction === 'start'
-        ? content.top - area.top
-        : Math.min(area.height - bar - 24, content.bottom - area.bottom + 8);
+      direction === 'start' ? content.top - area.top : rest > seen ? seen - 24 : rest;
   };
   return <Button onClick={show}>{direction === 'start' ? L.approvalStart : L.approvalNext}</Button>;
 }

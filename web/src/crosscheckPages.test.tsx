@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type * as ReactModule from 'react';
 import type { ModelListItem } from './api/training';
 import { listedFigures } from './domain/training';
 import { trendPoints } from './domain/trends';
@@ -9,8 +8,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { emptyDraft, loadDraft, saveDraft } from './domain/reading';
-import { toServer, useDraft, type DraftSync } from './screens/reading/useDraft';
+import { emptyDraft } from './domain/reading';
+import { toServer, WindowDraft } from './screens/reading/windowDraft';
 import { ApiError, ApiProvider, type Api, type InspectionRun, type Project } from './api';
 import { Http } from './api/http/client';
 import { createHttpSetup } from './api/http/setupHttp';
@@ -163,44 +162,16 @@ describe('모델 결과', () => {
   });
 });
 
-// 서버 렌더링에서는 실행되지 않는 초안 훅의 효과만 모아 직접 열고 닫는다.
-// 실제 저장 형식과 저장소 키, 충돌 처리, 상태 전이는 제품 코드를 쓴다.
-const probe = vi.hoisted(() => ({
-  running: false,
-  effects: [] as (() => void | (() => void))[],
-  values: [] as unknown[],
-}));
-vi.mock('react', async (load) => {
-  const react = await load<typeof ReactModule>();
-  return {
-    ...react,
-    useEffect(effect: () => void, deps?: unknown[]) {
-      if (probe.running) probe.effects.push(effect);
-      else react.useEffect(effect, deps);
-    },
-    useState(initial: unknown) {
-      if (!probe.running) return react.useState(initial);
-      const i = probe.values.length;
-      probe.values.push(typeof initial === 'function' ? initial() : initial);
-      return [
-        probe.values[i],
-        (v: unknown) => {
-          probe.values[i] = typeof v === 'function' ? v(probe.values[i]) : v;
-        },
-      ];
-    },
-  };
-});
-
+/** 서버를 한 번 읽은 뒤 저장이 끊긴 채로 둘째 영역을 그리고 다시 불러온다 */
 async function localEdit(full: boolean) {
   const contents = new Map<string, string>();
-  let refused = false;
-  const storage = {
+  const unsent = {
     getItem: (key: string) => contents.get(key) ?? null,
     setItem(key: string, value: string) {
-      if (refused) throw new Error('QuotaExceededError');
+      if (full) throw new Error('QuotaExceededError');
       contents.set(key, value);
     },
+    removeItem: (key: string) => void contents.delete(key),
   };
   const original = {
     ...emptyDraft(),
@@ -208,72 +179,39 @@ async function localEdit(full: boolean) {
     automatic: true,
     regions: [{ id: 'first', rule: {}, box: null }],
   };
-  saveDraft('p', original, storage);
-  const getRegionDraft = vi
-    .fn()
-    .mockRejectedValueOnce(new Error('503'))
-    .mockResolvedValue({ draft: toServer(original), revision: 'r1' });
-  const api = { site: { getRegionDraft } } as unknown as Api;
-  let update!: ReturnType<typeof useDraft>[1];
-  function Capture() {
-    probe.running = true;
-    try {
-      [, update] = useDraft('p');
-    } finally {
-      probe.running = false;
-    }
-    return null;
-  }
-  async function open() {
-    probe.effects.length = probe.values.length = 0;
-    renderToStaticMarkup(
-      <ApiProvider api={api}>
-        <Capture />
-      </ApiProvider>,
-    );
-    const close = probe.effects.map((effect) => effect());
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    return () => close.forEach((cleanup) => cleanup?.());
-  }
-  vi.stubGlobal('localStorage', storage);
-  vi.stubGlobal('window', {
-    addEventListener() {},
-    removeEventListener() {},
-    clearTimeout,
-    setTimeout,
-  });
-  try {
-    const leave = await open();
-    refused = full;
-    update({ regions: [...original.regions, { id: 'second', rule: {}, box: null }] });
-    const sync = probe.values.find((v) => (v as DraftSync)?.state) as DraftSync;
-    expect(sync).toBeDefined();
-    leave();
-    const before = loadDraft('p', storage).regions.length;
-    refused = false;
-    const leaveAgain = await open();
-    leaveAgain();
-    expect(getRegionDraft).toHaveBeenCalledTimes(2);
-    return { sync, before, after: [...contents.values()].join(' ') };
-  } finally {
-    vi.unstubAllGlobals();
-  }
+  const api = {
+    getRegionDraft: vi
+      .fn()
+      .mockResolvedValue({ draft: toServer(original), revision: 'r1', expiresAt: null }),
+    putRegionDraft: vi.fn().mockRejectedValue(new Error('503')),
+  };
+  const open = async () => {
+    const page = new WindowDraft(api, { projectId: 'p', own: () => true }, { unsent, old: null });
+    page.open();
+    await page.settled();
+    return page;
+  };
+  const page = await open();
+  page.update({ regions: [...original.regions, { id: 'second', rule: {}, box: null }] });
+  page.flush();
+  await page.settled();
+  const { sync } = page.get();
+  page.signedOut();
+  const again = await open();
+  again.signedOut();
+  return { sync, after: again.get().draft.regions.map((r) => r.id) };
 }
 
 describe('사진 · 문자 읽기', () => {
-  let saved: Awaited<ReturnType<typeof localEdit>>;
-  let full: typeof saved;
-  beforeAll(async () => {
-    saved = await localEdit(false);
-    full = await localEdit(true);
-    expect(saved.before).toBe(2);
-    expect(full.before).toBe(1);
+  it('서버에 저장하지 못한 둘째 영역이 다시 불러와도 남는다', async () => {
+    const { sync, after } = await localEdit(false);
+    expect(sync).toMatchObject({ state: 'failed', unsent: true, held: true });
+    expect(after).toEqual(['first', 'second']);
   });
-  it('서버 조회가 실패해 브라우저에 저장한 둘째 영역이 다시 열어도 남는다', () => {
-    expect(saved.after).toContain('second');
-  });
-  it('브라우저도 쓰기를 거부하면 저장됐다는 시각을 붙이지 않는다', () => {
-    expect(full.sync.state === 'local' && !!full.sync.at).toBe(false);
+  it('창의 저장소도 쓰기를 거부하면 남았다고도 저장됐다고도 하지 않는다', async () => {
+    const { sync, after } = await localEdit(true);
+    expect(sync).toMatchObject({ state: 'failed', unsent: true, held: false, at: null });
+    expect(after).toEqual(['first']);
   });
 });
 

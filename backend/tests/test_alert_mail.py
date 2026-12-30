@@ -854,7 +854,7 @@ def test_daily_rejections_include_the_boundary_and_alert_once_even_after_correct
 def test_only_daily_alert_survives_reopen_and_first_delivery_failure(project, monkeypatch):
     directory = directory_of(project[-1])
     today = datetime.now(timezone.utc)
-    monkeypatch.setattr(operations_status, "status", lambda *a, **kw: {"storageIssues": []})
+    monkeypatch.setattr(operations_status, "status", lambda *a, **kw: {"storageIssues": [], "watches": []})
     monkeypatch.setattr(operations_status, "stopped_inputs", lambda _: [])
     monkeypatch.setattr(operations_status.server_certificate, "alerts", lambda *_: {})
     sent = []
