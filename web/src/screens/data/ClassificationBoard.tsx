@@ -1873,7 +1873,8 @@ export function ClassificationBoard({
               toast(M.removed(n));
             },
             onError: (err) => {
-              if (!saidInOutcome(err)) toast(err instanceof ApiError ? err.message : M.removeFailed);
+              if (!saidInOutcome(err))
+                toast(err instanceof ApiError ? err.message : M.removeFailed);
             },
           });
         }}

@@ -21,6 +21,7 @@ vi.mock('@tanstack/react-query', async (load) => ({
   }),
   useMutation: (options: Query.MutationObserverOptions) => ({
     error: null,
+    isIdle: true,
     reset: () => undefined,
     mutateAsync: (v: void) => new MutationObserver(h.qc as QueryClient, options).mutate(v),
   }),
@@ -204,7 +205,9 @@ describe('마스크 저장의 답을 잃은 뒤의 읽기', () => {
     kind: 'segmentation',
     photos: [{ id: 'a' }],
     readiness: {},
-    masks: { a: { revision: 2, reviewed: false, classes: ['긁힘'], maskUrl: '', width: 1, height: 1 } },
+    masks: {
+      a: { revision: 2, reviewed: false, classes: ['긁힘'], maskUrl: '', width: 1, height: 1 },
+    },
   } as unknown as Dataset;
 
   /** 저장의 답도 다시 읽은 답(목록, 또는 그 뒤의 PNG)도 오지 않은 마스크 */

@@ -74,12 +74,12 @@ vi.mock('../TeamSession', () => ({ useAccount: () => null }));
 import {
   ApiError,
   keys,
-  REREAD_LIMIT_MS,
   useReloadInTime as reloadHook,
   type Annotation,
   type Box,
   type DetectionDataset,
 } from '../../api';
+import { REREAD_LIMIT_MS } from '../../domain/within';
 import { detection as M } from '../../messages';
 import { saveState as S } from '../../messages.editor';
 import { SAVE_DELAY_MS, useBoxEdits as hook } from './useBoxEdits';

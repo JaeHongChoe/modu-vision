@@ -635,10 +635,7 @@ export function SegmentationEditor({
     save.isError && !busySaving && (reloadFailed || save.variables?.photoId === photo.id) ? (
       <div className="save-line error" role="alert">
         <span>
-          {!reloadFailed &&
-            !unknown &&
-            M.saveFailed}{' '}
-          {save.error.message}
+          {!reloadFailed && !unknown && M.saveFailed} {save.error.message}
         </span>
         {unknownSave && (
           <Button size="sm" disabled={editBlocked} onClick={sendAgain}>
