@@ -3,12 +3,39 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export MODU_GETITUNE_PYTHON="$PWD/.team-engine/bin/python"
 export VISION_AI_PYTHON="$PWD/.team-backend/bin/python"
-data=$(realpath "${MV_DATA:-$HOME/.local/share/modu-team}")
+data=$(realpath -m "${MV_DATA:-$HOME/.local/share/modu-team}")
 export MV_DATA="$data"
+# After a power failure in the middle of an upgrade the machine starts this service by itself. Its verdicts were not
+# compared with those of the release before, and the installation or the data may be half converted.
+kept="$data/.before-upgrade/return.json"
+if grep -qs '"phase": "switching"' "$kept" ||
+        { [[ -e $data/.team-restore-incomplete ]] && grep -qs '"phase": "returning"' "$kept"; }; then
+    echo "끝나지 않은 업그레이드 또는 되돌리기가 있어 시작하지 않았습니다. 다음 명령으로 이전 버전으로 되돌리십시오." >&2
+    echo "  MV_DATA=$(printf %q "$data") $(printf %q "$PWD/.team-previous/tools/upgrade") --return $(printf %q "$PWD") $(printf %q "$PWD/deploy/teamctl")" >&2
+    exit 1
+fi
+# Before the device probe can create state on an unmounted disk. The offline launcher delegates a refusal here too.
+if [[ ! -f $data/accounts/accounts.sqlite ]]; then
+    printf '데이터 폴더 ‘%s’에 계정 저장소가 없습니다. 디스크가 마운트되지 않았거나 설치가 끝나지 않았을 수 있습니다. 디스크 연결과 서비스 설정의 경로, 폴더 이동 여부를 확인하십시오. 처음 설치할 때만 deploy/install 또는 deploy/offline/start --init-only로 설치를 완료하십시오.\n' "$data" >&2
+    exit 78
+fi
+# A port another program (often another installation) already answers on: say what to change instead of a traceback.
+previous=
+for argument in "$@"; do
+    port=
+    [[ $previous == --port ]] && port=$argument
+    [[ $argument == --port=* ]] && port=${argument#--port=}
+    if [[ $port =~ ^[0-9]+$ ]] && (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+        echo "포트 $port을(를) 이 서버의 다른 프로그램이 쓰고 있어 시작하지 않았습니다(다른 검사 서버 설치일 수 있습니다)." >&2
+        echo "  비어 있는 포트를 고르고 --port와 --origin의 포트를 함께 바꾸십시오. 확인: ss -ltnp | grep :$port" >&2
+        exit 1
+    fi
+    previous=$argument
+done
 if [[ -x .team-anomaly/bin/python ]]; then
     export MODU_ANOMALY_PYTHON="${MODU_ANOMALY_PYTHON:-$PWD/.team-anomaly/bin/python}"
 fi
-if [[ -f $data/weights/resnet18.a1.safetensors ]]; then
+if [[ -f $data/weights/resnet18.a1.safetensors || -f $data/weights/wide_resnet50_2.racm_in1k.safetensors ]]; then
     export MODU_ANOMALY_WEIGHTS="${MODU_ANOMALY_WEIGHTS:-$data/weights/resnet18.a1.safetensors}"
 fi
 if [[ -f $data/weights/ppocr-v5-ko/det.onnx || -f $data/weights/ppocr-v5-ko/server_det.onnx ]]; then
@@ -37,7 +64,8 @@ fi
 if tensorrt=$(compgen -G "$PWD/.team-backend/lib/python3*/site-packages/tensorrt_libs"); then
     export LD_LIBRARY_PATH="$tensorrt${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
-if device=$(MV_DATA="$data" "$VISION_AI_PYTHON" -m backend.inspection_device probe --data "$data" --print-device); then
+if device=$(MV_DATA="$data" "$VISION_AI_PYTHON" -m backend.inspection_device probe --data "$data" --print-device) &&
+   [[ $device =~ ^(cpu|cuda:[0-9]+)$ ]]; then
     export MODU_PATCH_ORT_DEVICE="$device"
     if [[ $device == cuda:* ]]; then
         export MODU_PATCH_ORT_SHARED="${MODU_PATCH_ORT_SHARED:-1}"
@@ -48,4 +76,10 @@ else
 fi
 export MV_RUNNING_REVISION="$(git rev-parse --verify HEAD 2>/dev/null || true)"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$data/cache}"
+# Without a limit glibc keeps freed memory for each thread: about 1.9 GB after 30 minutes instead of 1.2, at the same speed
+# within what two equal runs differ (docs/rebuild/record-size-2026-12-30.md). Every way to start the server ends here. The
+# mark tells the server that nobody chose the value: it keeps it for itself and starts its jobs without it.
+if [[ -z ${MALLOC_ARENA_MAX:-} ]]; then
+    export MALLOC_ARENA_MAX=2 MODU_MALLOC_ARENA_DEFAULT=1
+fi
 exec "$VISION_AI_PYTHON" -m backend.team_server serve --data "$data" --device "${MV_DEVICE:-cpu}" "$@"

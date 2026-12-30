@@ -11,6 +11,7 @@ import type {
   RejectSafetyList,
 } from './generated';
 import type { Http } from './http/client';
+import { dropRoutingForecast } from './routingForecast';
 
 /**
  * 첫날 기준 맞춤과 자동 불합격 중지. 서버 계약: backend/api/v2/calibration.py
@@ -92,6 +93,7 @@ function useRefresh(projectId: string) {
     qc.setQueryData(calibrationKey(projectId, fresh.modelId), fresh);
     void qc.invalidateQueries({ queryKey: ['calibration', projectId] });
     void qc.invalidateQueries({ queryKey: rejectSafetyKey(projectId) });
+    dropRoutingForecast(qc, projectId);
     void qc.invalidateQueries({ queryKey: ['results', projectId] });
     void qc.invalidateQueries({ queryKey: ['evaluationCharts', projectId] });
     void qc.invalidateQueries({ queryKey: ['designations', projectId] });

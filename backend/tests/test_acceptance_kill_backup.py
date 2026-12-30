@@ -1,7 +1,8 @@
 """Acceptance review: a power cut during a backup never leaves a backup that lies or a folder that fills up.
 
 A small installation (two projects, two photos each) is backed up by the backup command's work. The harness cuts
-it with SIGKILL before every write boundary and at seeded random times. After every cut:
+it with SIGKILL before every write boundary and at seeded random times, each capped by a seeded file access
+so that faster backups cannot outrun the timer. After every cut:
 
 * the installation outside its ``backups`` folder holds what it held (files byte for byte, SQLite stores row for
   row), and a server on it serves;
@@ -39,6 +40,7 @@ def outside_backups(root):
 
 class Backup:
     plain = True
+    guard_timers = True
     timeout = 120
     imports = ("backend.team_restore", "backend.team_server", "backend.main")
     listener = True
