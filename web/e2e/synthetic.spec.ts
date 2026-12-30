@@ -86,12 +86,12 @@ test('고급 학습: 합성 전용·혼합 모드와 규칙, 모델의 기록(�
     if (r.method() === 'POST' && r.url().includes('/training')) posted.push(r.postData() ?? '');
   });
   await main.getByRole('button', { name: '이 설정으로 학습' }).click();
-  await expect(page).toHaveURL(/\/result$/, { timeout: 40_000 });
-  // 운영 모델은 다시 학습해도 그대로이므로, 새 모델의 기록을 보려면 운영 모델로 지정한다
-  await designate(
-    page,
-    page.locator('.usebar .model-note').getByRole('button', { name: '운영 모델로 지정…' }),
-  );
+  await expect(page).toHaveURL(/\/result\/model\//, { timeout: 40_000 });
+  const line = page.locator('.result-title');
+  await expect(line).toContainText('운영 모델이 아닙니다');
+  await designate(page, line.getByRole('button', { name: '운영 모델로 지정…' }));
+  await expect(line).toContainText('운영 중');
+  await line.getByRole('link', { name: '운영 모델 결과 보기' }).click();
 
   // 결과 화면의 사용 모델 아래에 모드와 수가 있다 (가짜 어댑터는 새로 고치면 상태가 사라지므로 같은 화면에서 본다)
   await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();

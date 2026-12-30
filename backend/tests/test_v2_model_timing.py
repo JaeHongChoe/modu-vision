@@ -145,3 +145,80 @@ def test_unknown_models_and_unsupported_tasks_are_refused(trained):
     _, api, project, _ = trained
     assert api.get(f"/api/v2/projects/{project}/models/job_nope/timing").status_code == 404
     assert api.post(f"/api/v2/projects/{project}/models/job_nope/timing").status_code == 404
+
+
+def test_batch_time_requires_a_continuous_inspection(monkeypatch):
+    monkeypatch.setattr(model_timing, "_SERVER_START", 100)
+    spec = dict(receivedAt=103, trial=True)
+    events = [("submit", 104_000_000_000), ("start", 105_000_000_000), ("complete", 111_000_000_000)]
+    sample = model_timing._batch_seconds
+    assert sample(spec, events) == 8
+    assert sample({}, events) is None
+    assert sample(dict(spec, watch={"mode": "live"}), events) is None
+    assert sample(spec, events[:-1] + [("abort", 111_000_000_000)]) is None
+    assert sample(spec, events[:2] + [("pause", 106_000_000_000)] + events[2:]) is None
+    monkeypatch.setattr(model_timing, "_SERVER_START", 107)
+    assert sample(spec, events) is None
+
+
+def test_real_completed_inspection_has_a_separate_elapsed_time(trained):
+    from backend.tests.test_api_v2 import png
+    from backend.tests.test_inspection_runs import terminal
+
+    _, api, project, model = trained
+    base = f"/api/v2/projects/{project}"
+    url = base + f"/models/{model}"
+    run = api.post(url + "/inspections/upload", files=[
+        ("files", (f"{i}.png", png(), "image/png")) for i in range(3)
+    ]).raise_for_status().json()
+    assert terminal(api, base + "/inspections/" + run["id"])["state"] == "completed"
+    latest = api.get(url + "/timing").raise_for_status().json()["recentInspections"][0]
+    assert latest["photos"] == 3
+    assert latest["secondsPerPhoto"] == latest["seconds"] / 3 > 0
+
+
+def test_recent_inspections_limits_rows_and_checks_the_ledger_before_opening_files(monkeypatch, tmp_path):
+    import json
+    import sqlite3
+    from contextlib import contextmanager
+    from backend.api.v2 import inspection
+    from backend.engine import job_store
+
+    db = sqlite3.connect(":memory:")
+    db.executescript("""
+        CREATE TABLE jobs(id, project_key, kind, state, created_ns, updated_ns, spec_json);
+        CREATE TABLE events(job_id, seq, event, at_ns);
+    """)
+    monkeypatch.setattr(model_timing, "_SERVER_START", 100)
+    for n in range(60):
+        spec = dict(modelId="other" if n % 4 == 1 else "model", watch=n % 4 == 2, receivedAt=99 if n % 4 == 3 else 103)
+        db.execute("INSERT INTO jobs VALUES(?, 'project', 'inspection', 'completed', ?, ?, ?)",
+                   (str(n), 104_000_000_000, n, json.dumps(spec)))
+        events = ["submit", "start", "pause", "complete"] if n >= 10 else ["submit", "start", "complete"]
+        db.executemany("INSERT INTO events VALUES(?,?,?,?)",
+                       [(str(n), i, event, (104+i)*10**9) for i, event in enumerate(events)])
+    reads = []
+    db.row_factory = lambda cursor, row: reads.append(row) or row
+    opened = False
+
+    @contextmanager
+    def connection():
+        nonlocal opened
+        opened = True
+        try:
+            yield db
+        finally:
+            opened = False
+
+    from types import SimpleNamespace
+    monkeypatch.setattr(job_store, "ledger", lambda: SimpleNamespace(_connect=connection))
+    project = dict(project_dir="project")
+    monkeypatch.setattr(inspection, "home", lambda p: pytest.fail("ledger already excluded this run"))
+    assert model_timing.recent_inspections(project, "model") == []
+    assert [row[0] for row in reads if row[0].isdigit()] == [str(n) for n in range(59, 9, -1)]
+    db.execute("DELETE FROM events WHERE job_id='56' AND event='pause'")
+    visits = []
+    monkeypatch.setattr(inspection, "home", lambda p: visits.append(opened) or tmp_path)
+    assert model_timing.recent_inspections(project, "model") == []
+    assert visits == [False]
+    db.close()
