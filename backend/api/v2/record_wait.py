@@ -11,13 +11,17 @@ import sqlite3
 import sys
 from threading import Event, Lock
 from time import monotonic, sleep
+from weakref import WeakKeyDictionary
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 READ_SECONDS = 5
 PROJECT_SECONDS = 1.5
 PAGE_SECONDS = 4.5
+ROOM = 6   # requests for home, and as many for the list of projects, that hold a thread of the service at the same time
+_rooms = WeakKeyDictionary()   # event loop -> {path: its semaphore}
 _pragmas = count()
 HELD_SECONDS = 2   # a transaction that writes to the ledger for longer is named in the log (``Ledger``)
 _WRITES = re.compile(r"""\s*(begin\s+(immediate|exclusive)|((insert|replace)\s+(or\s+\w+\s+)?into|update(\s+or\s+\w+)?|delete\s+from
@@ -79,6 +83,7 @@ def reading(scope):
         path.endswith("/review") and Request(scope).query_params.get("includeOtherProjects", "").lower()
         in ("true", "1", "on", "yes", "y", "t"))
     page = _Reading(across)
+    page.room = path if path in ("/api/v2/home", "/api/v2/projects") else None
     token = _current.set((monotonic() + PAGE_SECONDS if across else None, {}, page))
     try:
         yield page
@@ -179,6 +184,7 @@ def fill_until(deadline):
 class _Reading:
     file = None
     fill_by = None
+    room = None
 
     def __init__(self, across=False):
         self.began, self.across, self.gone = monotonic(), across, Event()
@@ -204,7 +210,7 @@ class _Reading:
         if not self.across:
             yield receive
             return
-        messages = asyncio.Queue()
+        messages, self.left = asyncio.Queue(), asyncio.Event()
 
         async def listen():
             while True:
@@ -212,6 +218,7 @@ class _Reading:
                 messages.put_nowait(message)
                 if message["type"] == "http.disconnect":
                     self.gone.set()
+                    self.left.set()
                     return
 
         async def next_message():
@@ -229,7 +236,31 @@ class _Reading:
 
     async def answer(self, app, scope, receive, send):
         async with self._listening(receive) as asked:
-            await self._answer(app, scope, asked, send)
+            if not self.room:
+                return await self._answer(app, scope, asked, send)
+            rooms = _rooms.setdefault(asyncio.get_running_loop(), {})
+            room = rooms.setdefault(self.room, asyncio.Semaphore(ROOM))
+            if not await self._enter(room):
+                from .shared_cards import Gone
+                return await JSONResponse({"code": Gone().code}, 503)(scope, asked, send)   # to a closed connection
+            try:
+                await self._answer(app, scope, asked, send)
+            finally:
+                room.release()
+
+    async def _enter(self, room):
+        """Wait for a place without a thread of the service, so that however many pages count, everything else is answered.
+        False: the client left meanwhile. The time spent here is part of the time that the page has."""
+        turn, left = asyncio.create_task(room.acquire()), asyncio.create_task(self.left.wait())
+        entered = False
+        try:
+            await asyncio.wait((turn, left), return_when=asyncio.FIRST_COMPLETED)
+            entered = turn.done() and not self.gone.is_set()
+            return entered
+        finally:
+            left.cancel()
+            if not entered and not turn.cancel() and not turn.cancelled() and turn.exception() is None:
+                room.release()   # the place came at the very moment at which nobody needed it any more
 
     async def _answer(self, app, scope, receive, send):
         # Decide before sending even the headers. Never splice two readings of a page or restart a stream.

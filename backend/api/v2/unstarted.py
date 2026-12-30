@@ -417,6 +417,16 @@ def held(directory, *, include_busy=True):
     return entry["project"] if entry and (include_busy or not entry.get("busy")) else None
 
 
+def known(directory):
+    """What only the memory of the service says of this project and no file of it (``at_rest.by_heart``). ``directory``: its
+    ``v2`` folder."""
+    key = str(directory)
+    with _guard:
+        started, ledger = _starts.get(key), _ledgers.get(key)
+        return (started and (started["at"], bool(started.get("busy"))), _since.get(key), bool(ledger and ledger["rounds"] >= ROUNDS),
+                *(tuple(sorted(kept.get(key, ()))) for kept in (_inspections, _waiting, _unwritten, _omitted)))
+
+
 def unlisted(project):
     """Once for a project whose start raised: its pass files that only the receipts of its inspections know are still to
     be put into the list (``live_copies.list_receipts``), which an ordinary start does with the settings."""

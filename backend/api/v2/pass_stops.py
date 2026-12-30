@@ -1035,6 +1035,12 @@ def starting(project):
     return str(store.v2_dir(project)) in _beginning
 
 
+def known(directory):
+    """What only the memory of the service says of the passes of this project (``at_rest.by_heart``)."""
+    key = str(directory)
+    return key in _not_started, key in _beginning, _unread.get(key, (None, 0))[1] > 1
+
+
 def forget(root):
     """The service starts again for the projects of this folder."""
     for keys in (_not_started, _beginning):

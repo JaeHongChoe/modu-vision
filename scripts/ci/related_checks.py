@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LEGACY_WORKFLOW = '.github/workflows/legacy-ci.yml'
 FAST_WORKFLOW = 'ci-fast.yml'
+FAST_STEP = 'Related backend tests and source guards'   # skipped when the selection is too long for that lane
 CPU_STEP = 'CPU contract and recovery regressions'
 DIAGNOSTIC_STEP = 'Isolated flow outcome diagnostic controls'
 STARTUP_STEP = 'Owned startup identity controls'
@@ -228,13 +229,18 @@ def passed_fast_heads(repo: str, branch: str) -> list[str] | None:
     """Head commits of this branch's fast runs that passed, newest first (None when the API cannot be read).
 
     A cancelled, failed or still running fast run is not listed, so the changes it would have checked stay in the
-    next run's range. The merge gate is a separate workflow, so it never holds a passing fast run back."""
+    next run's range. Neither is one that did not start its tests because they were too many. The merge gate is a separate
+    workflow, so it never holds a passing fast run back."""
+    def ask(path, query):
+        raw = subprocess.run(['gh', 'api', f'repos/{repo}/actions/{path}', '-q', query],
+                             check=True, capture_output=True, text=True, encoding='utf-8').stdout
+        return json.loads(raw or '[]')
     try:
-        raw = subprocess.run(['gh', 'api', f'repos/{repo}/actions/workflows/{FAST_WORKFLOW}/runs?branch={branch}&status=success&per_page=50',
-                              '-q', '[.workflow_runs[].head_sha]'], check=True, capture_output=True, text=True, encoding='utf-8').stdout
+        return [sha for run, sha in ask(f'workflows/{FAST_WORKFLOW}/runs?branch={branch}&status=success&per_page=10',
+                                        '[.workflow_runs[]|[.id,.head_sha]]')
+                if set(ask(f'runs/{run}/jobs?per_page=100', f'[.jobs[].steps[]|select(.name=="{FAST_STEP}").conclusion]')) == {'success'}]
     except (OSError, subprocess.CalledProcessError):
         return None
-    return json.loads(raw or '[]')
 
 
 def last_green_fast_head(repo: str, branch: str, head: str, root: Path = ROOT, passed=passed_fast_heads) -> str | None:

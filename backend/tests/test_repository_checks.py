@@ -150,12 +150,15 @@ def test_product_workflows_are_read_only_and_never_publish_test_data():
     for flow in (full, fast):
         assert flow['permissions'] == {'contents': 'read'}
         assert flow['env']['HF_HUB_OFFLINE'] == '1'
-        assert 'secrets.' not in str(flow) and 'upload-artifact' not in str(flow)
+        assert 'secrets.' not in str(flow)
+        # The result files of the tests, and nothing else, leave the machine (test_joined_outcomes_2026_12_30).
+        uploads = [step for job in flow['jobs'].values() for step in job['steps'] if 'upload-artifact' in step.get('uses', '')]
+        assert all(step['with']['path'] == '${{ runner.temp }}/outcomes/*.xml' for step in uploads) and (flow is full or not uploads)
         for job in flow['jobs'].values():
             assert job['steps'][0]['with']['persist-credentials'] is False
     sizes = {'backend': 8, 'web-browser': 4, 'team-browser': 3, 'http-browser': 8, 'engine': 3}
     assert set(full['jobs']) == set(sizes) | {'web', 'root-static', 'integrations', 'line-pc-windows',
-                                             'assistant-browser', 'anomaly', 'smartlabel'}
+                                             'assistant-browser', 'anomaly', 'smartlabel', 'outcomes'}
     for name, count in sizes.items():
         job = full['jobs'][name]
         key, parts = next(iter(job['strategy']['matrix'].items()))

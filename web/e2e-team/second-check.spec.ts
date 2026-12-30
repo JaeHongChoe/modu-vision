@@ -1267,7 +1267,16 @@ test('모델 변경으로 보류한 합격은 오늘과 지금 할 일에 한 �
       run: 'run',
       photoId: '1',
       claimedBy: null,
-      group: { total: 2, mine: 0, rejected: 0 },
+      group: { total: 1, mine: 0, rejected: 0, runCount: 1 },
+    },
+    {
+      kind: 'inspection',
+      id: 'inspection/run-2',
+      run: 'run',
+      photoId: '2',
+      claimedBy: null,
+      earlierPass: true,
+      group: { total: 4, mine: 0, rejected: 0, runCount: 4 },
     },
   ];
   const stop = { projectId: a.id, reason: 'model_not_designated', count: 3, page: 'model' };
@@ -1315,7 +1324,8 @@ test('모델 변경으로 보류한 합격은 오늘과 지금 할 일에 한 �
   await expect(region.getByRole('link')).toHaveAttribute('href', '/p/' + b.id + '/settings/region');
   await expect(page.getByText('합격 99장 보류')).toHaveCount(0);
   await expect(page.locator('.queue-row')).toHaveCount(1);
-  await expect(page.locator('.queue-row .st')).toHaveText(/^2장/);
+  await expect(page.locator('.queue-row .st')).toHaveText(/^5장/);
+  await expect(page.locator('.queue-row .st')).not.toContainText('장이 있는 검사부터');
   await expect(page.getByText('일부 프로젝트의 할 일을 불러오지 못했습니다.')).toHaveCount(0);
   await look(page, 'home-preparing');
   await expect(progress).toHaveCount(0, { timeout: 12_000 });
@@ -1328,7 +1338,7 @@ test('모델 변경으로 보류한 합격은 오늘과 지금 할 일에 한 �
   const todo = page.getByRole('region', { name: '지금 할 일' });
   await expect(todo.locator('.held-note')).toHaveCount(1);
   await expect(todo.locator('.held-note')).toContainText('합격 3장 보류');
-  await expect(todo.locator('.op-big')).toHaveText('재검 2장');
+  await expect(todo.locator('.op-big')).toHaveText('재검 5장');
   await todo.scrollIntoViewIfNeeded();
   await look(page, 'holds-list');
   await todo.locator('.held-note').getByRole('link').click();

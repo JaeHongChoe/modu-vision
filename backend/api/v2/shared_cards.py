@@ -176,7 +176,8 @@ class Page:
         directory, at = store.v2_dir(project), at_rest.now()
         files = at_rest.everything(directory)
         return (files, self.jobs.get(project["project_dir"], ()), self.common,
-                len(routes.unlinked_inspections(self.request, project)), listed_use.changes(project), drift_watch.speaks(directory)), at_rest.settled(files, at)
+                len(routes.unlinked_inspections(self.request, project)), listed_use.changes(project),
+                drift_watch.speaks(directory), at_rest.by_heart(directory)), at_rest.settled(files, at)
 
     def ask(self, project, compute):
         """``(answer, whether it was computed for this very request)``."""

@@ -440,7 +440,7 @@ def _dispatch_file(file, origin, resting=None):
     step, directory = "Alert mail ledger unavailable", file.parent
     resting = resting or at_rest.Resting()
     try:
-        at, marks = at_rest.now(), at_rest.records(directory)
+        at, marks = at_rest.now(), (at_rest.records(directory), at_rest.by_heart(directory))
         if resting.holds(directory, marks) or at_rest.linked(directory) or _ledger().opening(directory):
             return
         if deliver(directory, origin):

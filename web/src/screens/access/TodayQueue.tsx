@@ -1,3 +1,4 @@
+import { countWaiting } from '../../domain/waitingCount';
 import { PreparingRecords, preparingRecords, waitForRecords } from './recordPreparation';
 import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
@@ -60,11 +61,8 @@ interface Group {
   mine: QueueItem[];
 }
 
-/** 요약을 받으면 첫 항목 한 건이 묶음 전체를 대표한다. 이전 서버는 모든 항목을 돌려준다. */
-const itemCount = (item: QueueItem) => item.group?.total ?? 1;
-const rowCount = (rows: QueueRows['rows']) => rows.reduce((n, r) => n + itemCount(r.item), 0);
-const groupCount = (g: Group) => g.items[0]?.group?.total ?? g.items.length;
-const mineCount = (g: Group) => g.items[0]?.group?.mine ?? g.mine.length;
+const rowCount = (rows: QueueRows['rows']) => countWaiting(rows.map(({ item }) => item)).total;
+const groupCount = (g: Group) => countWaiting(g.items).total;
 
 /** 의견이 갈린 사진은 그 프로젝트의 다른 재검보다 먼저 둔다. */
 const place = (g: Group) =>
@@ -110,11 +108,8 @@ export function groupRows(rows: { project: ProjectSummary; item: QueueItem }[]):
 
 /** 목록과 단추는 맡은 사진을 먼저 여는 실제 순서를 함께 따른다. */
 export function openingRun(items: readonly QueueItem[], first: QueueItem | undefined): string {
-  if (!first?.run || items.some((item) => !item.run)) return '';
-  const count = first.group
-    ? first.group.runCount
-    : items.filter((item) => item.run === first.run).length;
-  const total = first.group?.total ?? items.length;
+  if (!first?.run) return '';
+  const { total, runCount: count } = countWaiting(items, first.run);
   return count && count < total ? H.review.openingRun(formatShortId(first.run), count) : '';
 }
 
@@ -181,11 +176,12 @@ export function detail(
   }
   if (g.kind === 'blocked') return blockedReason(first, groupCount(g));
   if (g.noPhoto) return M.lineNoPhotoWhy;
-  const rejected = g.items.filter((i) => i.rejection);
-  const r = first.group?.firstRejection ?? rejected[0]?.rejection;
+  const r =
+    g.items.find((i) => i.group?.firstRejection)?.group?.firstRejection ??
+    g.items.find((i) => i.rejection)?.rejection;
   if (g.kind === 'photo' && r) {
     return LQ.rejected(
-      first.group?.rejected ?? rejected.length,
+      countWaiting(g.items).rejected,
       person(r.by),
       r.reasons.map((code) => REASONS[code].name).join(', '),
     );
@@ -237,19 +233,19 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
   // 다른 화면에서 마친 확인을 다시 누르지 않도록 새 조회가 끝나야 목록을 엽니다.
   const preparing = preparingRecords(query.failureReason);
   const pending = ids.length > 0 && (!query.isFetchedAfterMount || query.isPending);
-  const data = !pending && query.isSuccess ? query.data : undefined;
+  const data = !pending && !preparing && query.isSuccess ? query.data : undefined;
   const rows: QueueRows['rows'] = [];
   const missing: QueueRows['missing'] = [];
   const modelStops: NonNullable<QueueRows['modelStops']> = [];
   const named = new Map(targets.map((p) => [p.id, p]));
-  if (!preparing && data) {
+  if (data) {
     for (const stop of data.modelStops ?? []) {
       const project = named.get(stop.projectId);
       if (project && Array.isArray(data.groups[project.id]) && !data.unavailable[project.id])
         modelStops.push({ project, stop });
     }
   }
-  if (!pending) {
+  if (!pending && !preparing) {
     for (const project of targets) {
       const items = data?.groups[project.id];
       const error = data?.unavailable[project.id];
@@ -468,6 +464,11 @@ function PhotoQueues({
   if (!rows.length) {
     if (queue.preparing) return <PreparingRecords />;
     if (!failed && !pending) return orphan([]);
+    const excluded = new Set([
+      ...queue.missing.map(({ project }) => project.id),
+      ...(uncounted ?? []).map((p) => p.projectId),
+    ]);
+    const known = inspectionTotals.filter(({ project }) => !excluded.has(project.id));
     if (!inspectionTotals.length || queue.modelStops?.length)
       return (
         <>
@@ -477,17 +478,18 @@ function PhotoQueues({
       );
     // 목록을 기다리는 동안에도 이번에 확인한 재검 수는 남깁니다.
     // 첫 사진을 확인하기 전에는 이전 목록이나 확인 시작 단추를 표시하지 않습니다.
-    const total = inspectionTotals.reduce((sum, entry) => sum + entry.total, 0);
-    const trial = inspectionTotals.reduce((sum, entry) => sum + entry.trialCount, 0);
+    const { total, trialCount: trial } = countWaiting(known);
     return (
       <section className="home-block" aria-labelledby="home-review" aria-busy={pending}>
         <div className="home-head">
           <h2 id="home-review">{M.titleReview}</h2>
-          <QueueNotice queue={queue} hasTotals />
-          <p className="small muted">
-            {M.totalsOnly} {H.review.count(total)}
-            {trial > 0 && ` · ${O.trial.count(trial)}`}
-          </p>
+          <QueueNotice queue={queue} hasSummary />
+          {known.length > 0 && (
+            <p className="small muted">
+              {M.totalsOnly} {H.review.count(total)}
+              {trial > 0 && ` · ${O.trial.count(trial)}`}
+            </p>
+          )}
         </div>
         {orphan([])}
       </section>
@@ -551,7 +553,7 @@ function PhotoQueues({
   );
 }
 
-function QueueNotice({ queue, hasTotals = false }: { queue: QueueRows; hasTotals?: boolean }) {
+function QueueNotice({ queue, hasSummary = false }: { queue: QueueRows; hasSummary?: boolean }) {
   if (queue.preparing) return null;
   if (!queue.failed && !queue.pending) return null;
   const failedNames = queue.missing.map(({ project, noPhoto, checking }) => (
@@ -565,7 +567,7 @@ function QueueNotice({ queue, hasTotals = false }: { queue: QueueRows; hasTotals
     <div className="row small" role={queue.failed ? 'alert' : 'status'}>
       {queue.failed ? (
         <span className="form-error">
-          {queue.missing.length === queue.total && !hasTotals ? M.allFailed : M.failed}
+          {queue.missing.length === queue.total && !hasSummary ? M.allFailed : M.failed}
         </span>
       ) : (
         <span className="muted">{M.loading}</span>
@@ -710,7 +712,7 @@ function QueueBlock({
               // 도우미가 가리킨 질문이면 묶음의 첫 질문이 아니라 그 질문을 보이고 연다.
               const question = index === askedAt ? asked!.item : null;
               const mine = question ? (question.claimedBy ? [question] : []) : g.mine;
-              const held = question ? 1 : mineCount(g);
+              const held = countWaiting(question ? [question] : g.items).mine;
               const start = question ?? ((shared && mine[0]) || g.items[0]!);
               const extra = question
                 ? [

@@ -43,6 +43,8 @@ if [[ -n $link && " ${addresses[*]} " != *" $link "* ]]; then
 fi
 first=1
 [[ -x .team-backend/bin/python ]] && first=0
+[[ $# == 0 || ( $# == 1 && $1 == --new-installation ) ]] || { echo "사용법: deploy/install [--new-installation]" >&2; exit 2; }
+deploy/require-data "$data" --prepare "$@"
 . deploy/install-lock
 refuse_links_out "$data" .team-data-root.json accounts/accounts.sqlite{,-wal,-shm,-journal}
 mkdir -p "$data"
@@ -117,6 +119,9 @@ if [[ $engine == cuda ]]; then
             -r deploy/backend-cuda.lock
     fi
 fi
+# The runtime probe and optional files may only write after the first account has been saved.
+.team-backend/bin/python -m backend.team_server init --data "$data" --admin "${MV_ADMIN:-admin}" "$@"
+deploy/require-data "$data" --remember
 MV_DATA="$data" deploy/install-runtime auto
 uv venv --allow-existing --python 3.13 .team-engine
 lock="deploy/engine-$engine.txt"
@@ -147,7 +152,6 @@ mkdir -p "$staged/old"
 if [[ -e web/dist ]]; then mv -- web/dist "$staged/old/dist"; fi
 mv -- "$staged/dist" web/dist
 rm -rf -- "$staged"
-.team-backend/bin/python -m backend.team_server init --data "$data" --admin "${MV_ADMIN:-admin}"
 if ((first && !${#addresses[@]})) && [[ -t 0 && -t 1 ]]; then
     echo "사용자가 브라우저에 입력할 서버 주소를 적으십시오. 서버 이름과 IP 주소를 빈칸으로 나누어 모두 적습니다."
     echo "  적지 않은 주소로는 로그인할 수 없습니다. 예: vision.example.internal 192.0.2.10 (나중에 정하려면 Enter)"

@@ -186,3 +186,105 @@ mvr에서 위 15건만 `-p no:mv_free_apps`로 다시 실행했다. 같은 15건
 
 - 백엔드 전체와 연동 전체는 실행하지 않았다. 앞선 mvg HTTP 52718076361의 별도 여섯 파일과 브라우저 연결 제거 실험은 이번 병합에서 반복하지 않았다.
 - 개발 서버에서 시작한 pytest, 생성기, npm, TypeScript, ESLint, Prettier, Vitest, 빌드, 브라우저, 시험 서버와 현장 시계 실행은 모두 끝났다. 작업 폴더와 임시 폴더를 쓰는 프로세스를 나열해 확인용 셸만 남았고 사용한 포트에는 대기 중인 서버가 없음을 확인했다. `mvr --drop`으로 작업 폴더와 임시 자료를 정리했다. 캡처는 저장소 밖에 뒀다. 진행 중인 호스팅 실행은 유지하고 이 작업의 로그를 연 로컬 대기 프로세스만 번호를 확인해 종료했다.
+
+## 두 번째 제출
+
+기준은 공동 작업의 41c4c96def와 검토자의 d176b4cce4다. 두 커밋을 순서대로 병합했고 모두 빨리 감기로 끝났다. 시험 대상은 1e8b1c2e0a다. 이전 제출 때 대기 중이던 mvg team 52744643369는 84통과, 0실패, 0오류, 0건너뜀으로 끝났다.
+
+### Y17 · 같은 검사에 남은 일반 재검과 이전 합격
+
+서버는 이전 합격도 사람이 확인해야 하는 출시판에서 일반 재검 1장과 이전 합격 4장을 별개의 묶음으로 준다. 오늘은 한 줄로 합치면서 첫 묶음만 읽었다. 이제 `domain/waitingCount.ts`의 `countWaiting`이 각 대표 사진의 `group.total`을 합친다. 상세 사진만 주는 응답은 한 장씩 센다. 앞뒤 순서를 바꿔도 재검은 5장이다. 별도 ‘다시 확인’ 한 장을 포함하는 거르기 단추에는 전체 6, 재검 5, 다시 확인 1이 표시된다.
+
+먼저 열 검사의 장수는 그 검사에 속한다고 확인한 부분만 합친다. 다른 검사가 대표인 묶음이 여러 검사에 걸치면 그 안에 첫 검사의 사진이 몇 장인지 알 수 없어 부분 장수 안내를 생략한다. 사진을 여는 순서와 맡은 사람의 권한은 바꾸지 않았다.
+
+결과 화면 작업의 d72350fd67에서 `domain/reviewCount.ts`를 먼저 확인했다. 이 파일은 평가에서 이미 집계한 `review`, `modelReview`, `recordedReview`, `heldPasses`를 구분해 문장과 비율을 만든다. 확인 목록의 묶음을 합치는 함수는 없었다. 새 함수는 화면과 무관하게 묶음이나 이미 집계한 수를 받고 수치만 반환한다. 결과 화면에서도 같은 목록을 보여 줄 때 가져다 쓸 수 있다. 평가 사진 수와 현재 남은 확인 장수는 서로 다른 시점의 수다.
+
+### Y13 · 미집계와 0장
+
+홈을 한 쪽씩 읽을 때 같은 프로젝트가 다시 나오면 뒤쪽 상태로 바꾼다. 앞에서 0장을 받았어도 뒤에서 미집계면 장수와 시작 단추를 만들지 않는다. 반대로 뒤쪽에 실제 수가 오면 미집계 표시를 지운다. 같은 응답에 두 상태가 있으면 미집계를 우선한다. 이 규칙은 저장해 둔 홈 응답에도 적용한다. 다시 읽다 실패해도 마지막 미집계는 새 응답이 올 때까지 남는다. 개인별 목록에서 읽지 못한 프로젝트의 수를 홈의 이전 합계로 채우지 않는다.
+
+### 장수가 나오는 곳
+
+| 표시 위치 | 서버가 준 범위와 필드 | 확인한 사례 |
+|---|---|---|
+| 오늘의 재검·불합격 두 번째 확인·이름표 줄, 줄의 정렬 | 확인 요약의 `items`, `otherProjects`에서 프로젝트와 종류, 비운영 여부, 사진 유무, 이견을 나눈 뒤 `group.total` | 서버 `test_today_separates_ordinary_and_earlier_pass_groups`, 웹 Y17, `second-check.spec.ts`의 모델 변경 사례 |
+| 오늘의 전체·종류별 단추, 일부만 읽은 단추 | 위 묶음 중 불러온 항목만 같은 방식으로 합산. `unavailable`은 제외 | `crosscheckListread.test.tsx`의 ‘오늘의 줄과 전체·종류 단추’, `today-aggregate.spec.ts` |
+| 내가 맡은 수와 반려된 수, 먼저 여는 검사의 수 | `group.mine`, `group.rejected`, `group.runCount`와 `run`. 상세 사진은 `claimedBy`, `rejection`, `run` | `waitingCount.test.ts`의 대표·상세 혼합, `SecondInspectionCheck.test.ts`의 먼저 여는 검사 |
+| 개인별 목록을 기다릴 때의 검사 요약, 첫 화면의 프로젝트별 재검 카드와 시작 단추 | 홈 `awaitingReviewCount`, `trialReviewCount`, `reviewRun.reviewCount` 또는 같은 검사인 `latestRun.reviewCount`. 홈이 없는 경우 검사별 `reviewCount` | 웹 Y13, `siteFolders.test.ts`의 양방향 교체, 홈 재조회 실패와 미확인 목록 대역, `waitingCount.test.ts`의 홈 카드 |
+| 운영 현황의 지금 할 일, 시작 단추, 자동 합격 안내에서 같은 재검 수 | 검사별 `reviewCount`, `trial`, `unconfirmedPassCount`, `othersRejectCount`. 다른 사람이 맡은 사진도 포함 | `inspection.test.ts`의 현장·비운영·두 번째 확인 대기, `operation-review-order.spec.ts` |
+| 운영 현황에 모델 조치가 있는 경우 직접 확인할 수 있는 수 | 같은 확인 요약 중 `inspection`과 `blocked`의 `group.total`. 사유별 `modelStops[].count`는 별도 보류 수 | `second-check.spec.ts`의 보류 3장과 재검 5장 |
+| 두 사람 확인의 남은 수, 운영 현황의 합격·불합격 두 번째 확인과 비운영 수 | `second` 중 `source=inspection`의 `group.total`. `confirmsReject`, `trial`로 구분 | `SecondInspectionCheck.test.ts`의 두 묶음 157장, `second-check.spec.ts`의 단축키 여정 |
+| 운영 현황과 라인 확인의 개인별 대기, 사진 없는 기록 | `line` 묶음의 `group.total`, `photoAvailable=false`는 별도 건수. 전체 라인 기록은 추이의 `openLineReviews` | `line-review.spec.ts`의 라인 재검 2장 |
+| 이견 정리 뒤 남은 사진, 맡은 요청의 순서 | `blocked` 중 `disputed` 묶음 전체, 요청은 `focus`로 지정한 사진이 속한 묶음의 `group.total` | `reviewPages.test.tsx`의 S87, `review-pages.spec.ts`의 S217, `waitingCount.test.ts`의 대표 사진 |
+
+검사 수, 프로젝트 수, 이미 저장한 판정 수와 원본을 보관하지 않은 기록 수는 남은 사진 수와 구분한다. 서버에 별도 합계 필드를 더할 필요는 없다. 현재 `counts`로 종류별 합계를 대조할 수 있고 사용자가 선택한 범위와 비운영·이견 여부는 묶음에서 알아야 한다. 먼저 여는 검사의 장수를 모든 경우에 보여 주려면 묶음별로 각 검사의 몫을 알아야 한다. 이번에는 서버 파일을 변경하지 않았다.
+
+### 실행 기록
+
+- mvr d176b4cce4에서 검토자의 `backend/tests/test_crosscheck_listread_2026_12_30.py` 전체 28통과, 5예상 실패, 0일반 실패, 0건너뜀이다. Y17 서버 대조는 처음부터 일반 시험이었다.
+- mvr에서 수정 뒤 기존 표시를 둔 웹 시험 4개 파일은 129통과, 1예상 실패, 2실패, 0건너뜀이었다. 두 실패는 `src/crosscheckListread.test.tsx`의 ‘Y13 이후 쪽에서 미집계로 바뀐 프로젝트에 앞쪽의 0장을 쓰지 않는다’와 ‘Y17 오늘 같은 검사의 일반 재검 한 장과 이전 합격 네 장을 모두 센다’가 예상과 달리 통과한 결과다. 검증문을 그대로 두고 두 표시만 걷었다. 새 시험을 포함한 5개 파일은 135통과, 1예상 실패, 0일반 실패, 0건너뜀이다.
+- mvr 1e8b1c2e0a와 같은 작업본에서 전체 웹 단위 시험 407개 파일 3,810통과, 10예상 실패, 0일반 실패, 0건너뜀이다. TypeScript, ESLint, Prettier가 통과했다. 웹 Y18은 이번 두 건의 범위 밖이어서 예상 실패 표시를 유지했다.
+- mvr 1e8b1c2e0a에서 `web/e2e` 전체를 한 번에 세 작업씩 네 부분으로 나누어 차례로 실행했다.
+
+| 부분 | 통과 | 건너뜀 | 실패 |
+|---|---:|---:|---:|
+| 1/4 | 272 | 11 | 2 |
+| 2/4 | 236 | 38 | 0 |
+| 3/4 | 274 | 5 | 0 |
+| 4/4 | 279 | 0 | 0 |
+| 합계 | 1,061 | 54 | 2 |
+
+두 실패 모두 `web/e2e/crosscheck-review-guard.spec.ts`에서 나왔다.
+
+1. `[chromium] › e2e/crosscheck-review-guard.spec.ts:22:1 › 도우미가 합격을 불합격으로 바꿀 때에도 사진을 400 ms 확인한다` — ‘승인하고 실행’을 누르려다 제한 시간에 닿았다.
+2. `[chromium] › e2e/crosscheck-review-guard.spec.ts:53:1 › 사진이 없는 승인 카드도 나온 뒤 400 ms 동안의 누름은 받지 않고 그 까닭을 말한다` — 같은 단추에서 `aria-disabled="true"`가 사라지지 않았다.
+
+`RunTimeline.tsx`의 `useReadEnd`는 카드 위에 `.ap-body`가 없으면 글 끝을 확인하기 전에 돌아간다. 이 시험의 `guard-approval.tsx`에는 그 요소가 없다. d72350fd67에서는 시험 화면에 해당 요소를 넣었다. 이번 제출에 그 변경을 가져오지는 않았다.
+
+- mvr 1e8b1c2e0a에서 팀 시험 `second-check.spec.ts`는 4통과, 0실패, 0건너뜀이다. 팀 서버의 실제 프로젝트에 확인 요약만 대역으로 넣었다. 오늘과 운영 현황의 지금 할 일을 각각 1366×768, 1920×1080 원본 크기로 확인했다. 오늘에는 ‘5장 · 맡은 사람 없음’ 한 줄이 보인다. 지금 할 일에는 ‘재검 5장’이 보인다. 보류 3장과 다른 프로젝트의 보류 4장은 별도 줄에 있고, 장수나 링크가 시작 단추와 겹치지 않는다.
+- 같은 두 크기에서 오늘의 기록 준비 상태에는 자동 재확인 안내가, 지금 할 일의 조회 실패 상태에는 실패 문장과 ‘다시 시도’가 보였다. 두 곳 모두 이전 장수나 0장 표시가 없었다. 캡처는 저장소 밖에 두었다.
+- mvr 1e8b1c2e0a에서 공개 실행에서 제외한 서버 시험은 41통과, 2예상 실패, 0일반 실패, 0건너뜀이다.
+- mvr 1e8b1c2e0a에서 위 승인 카드 시험 파일만 한 작업으로 다시 실행해도 2통과, 위 두 건이 같은 이유로 2실패, 0건너뜀이다.
+- mvr HTTP 1e8b1c2e0a에서 공개 실행에서 제외한 큰 목록 시험은 검토자가 지정한 현장 시계를 붙여 7통과, 0실패, 0건너뜀이다.
+- mvg pytest 52761545079, 1e8b1c2e0a에서 집계 필드를 참조하는 서버 시험 23개 파일은 2,064통과, 47예상 실패, 0일반 실패, 0오류, 0건너뜀이다. 다음은 `backend/tests` 아래에서 실행한 파일이다.
+
+  - `test_acceptance_guards_2026_12_30.py`
+  - `test_crosscheck_assistant_merge_2026_12_29.py`
+  - `test_crosscheck_heldjoin_2026_12_30.py`
+  - `test_crosscheck_life_2026_12_30.py`
+  - `test_crosscheck_listread_2026_12_30.py`
+  - `test_crosscheck_listwaits_2026_12_30.py`
+  - `test_day_one_routing.py`
+  - `test_decision_summary.py`
+  - `test_held_passes_answers_2026_12_30.py`
+  - `test_inspection_runs.py`
+  - `test_list_waits_2026_12_30.py`
+  - `test_model_without_the_good_class_2026_12_26.py`
+  - `test_one_answer_one_moment_2026_12_30.py`
+  - `test_one_verdict_at_every_exit.py`
+  - `test_open_totals_2026_12_23.py`
+  - `test_operating_model.py`
+  - `test_queue_model_stops_2026_12_30.py`
+  - `test_release_lock_exits.py`
+  - `test_review_counts.py`
+  - `test_start_page_time_2026_12_30.py`
+  - `test_stored_misses_2026_12_24.py`
+  - `test_sums_while_the_index_is_filled_2026_12_30.py`
+  - `test_unmatched_records_2026_12_23.py`
+
+### LP2 · 집계한 수를 숨길 때 조회 실패 안내의 위치
+
+- mvr HTTP 1e8b1c2e0a에서 `operation.spec.ts`, `operation-samples.spec.ts`, `operation-unprocessed.spec.ts`, `operation-review-order.spec.ts`, `line.spec.ts`, `today-single.spec.ts`, `today-aggregate.spec.ts`는 13통과, 1실패, 0건너뜀이다.
+- 실패한 시험은 `[chromium] › e2e-http/today-single.spec.ts:48:1 › 혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다`이다. ‘프로젝트 한 곳을 늦게 읽거나 읽지 못하면 일부만 읽은 사실과 다시 시도를 알린다’ 단계에서 확인 목록 요청 전체가 끊겼다. 앞서 받은 장수를 숨기는 과정에서 ‘재검 확인’ 영역까지 없애 그 안에서 안내와 다시 시도를 찾을 수 없었다.
+- 8783cacc3c에서 검사 요약을 받았으면 영역과 안내는 그대로 두고, 장수를 표시할 수 있는 프로젝트가 있을 때만 수를 적는다. 예전 5장과 0장을 모두 표시하지 않으면서 안내를 찾을 수 있는지 단위 시험에 추가했다. mvr HTTP에서 `today-single.spec.ts`와 `today-aggregate.spec.ts` 전체를 다시 실행해 6통과, 0실패, 0건너뜀이다. 두 검사의 합과 먼저 여는 검사의 수를 비교하는 단계도 통과했다.
+- mvr 8783cacc3c에서 TypeScript, ESLint, Prettier를 다시 통과했다. 전체 웹 단위 시험은 407개 파일 3,810통과, 10예상 실패, 0일반 실패, 0건너뜀이다.
+- mvr 브라우저 8783cacc3c에서 영역 이름이나 표시 문장을 찾는 대역 시험 `evidence-capture.spec.ts`, `evidence.spec.ts`, `pass-state.spec.ts`, `round2-capture.spec.ts`, `today.spec.ts` 전체를 다시 실행해 40통과, 9건너뜀, 0실패다. 위 네 부분의 전체 합계는 이 추가 수정 전의 결과다.
+- mvr HTTP 8783cacc3c에서 `start-rows.spec.ts` 전체는 3통과, 0실패, 0건너뜀이다.
+- mvr 팀 시험 8783cacc3c에서 `confirmed-pass.spec.ts`, `second-check.spec.ts`, `line-review.spec.ts` 전체는 6통과, 0실패, 0건너뜀이다.
+- mvr 8783cacc3c에서 공개 실행에서 제외한 시험도 다시 실행했다. 서버 시험 41통과, 2예상 실패, 0일반 실패, 0건너뜀이다. 현장 시계를 붙인 HTTP 큰 목록 시험은 7통과, 0실패, 0건너뜀이다.
+
+### 남은 확인과 정리
+
+- mvg team 52775077678, 1e8b1c2e0a에서 `line-review.spec.ts`, `roles.spec.ts`, `review-pages.spec.ts`, `label-claim.spec.ts` 실행이 제출 시점에 진행 중이다. 호스팅 결과는 아직 집계하지 않았다. 승인 카드 시험 두 건은 시험 화면 수정이 합쳐진 뒤 다시 확인해야 한다.
+- 백엔드 전체와 연동 전체는 실행하지 않았다. 마지막 수정은 오늘의 재검 영역과 안내에 한정했다. 그 뒤 대역 시험의 나머지 파일과 운영 현황·라인의 HTTP 시험, 호스팅 서버 시험은 반복하지 않았다.
+- 개발 서버에서 시작한 pytest, npm, TypeScript, ESLint, Prettier, Vitest, 빌드, 브라우저와 시험 서버, 현장 시계 실행은 모두 끝났다. 작업 폴더와 임시 폴더를 사용하는 프로세스를 나열해 확인용 셸만 남았고 사용한 포트에 대기 중인 서버가 없음을 확인했다. `mvr --drop`으로 작업 폴더와 임시 자료를 지웠다. 호스팅 실행은 유지하고, 해당 로그를 쓴 로컬 대기 프로세스만 번호를 확인해 종료했다.

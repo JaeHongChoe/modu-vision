@@ -150,12 +150,23 @@ def _keep_pixels(project, state, found):
     return len(rows), tied
 
 
-def _place(project, pid):
-    """Where the file of this photo is now."""
-    from . import photo_pages, store
-    with photo_pages.connection(project) as db:
-        row = db.execute("SELECT body FROM photos WHERE id=?", (pid,)).fetchone()
-    return row and store.photo_path(project, json.loads(row[0]))
+def _content(project, pid, digest, path):
+    """The bytes of this photo, or None when its file is not the recorded one. A new label moves the file, and the name is
+    free for another photo then. The move holds the project's lock until the catalogue has the new place, so under the lock
+    the place and the file belong together, however often the photo was moved."""
+    from . import model_manifests, photo_pages, store
+    try:
+        if model_manifests.digest_bytes(data := path.read_bytes()) == digest:
+            return data
+    except FileNotFoundError:
+        pass
+    with store.project_lock(project):
+        with photo_pages.connection(project) as db:
+            row = db.execute("SELECT body FROM photos WHERE id=?", (pid,)).fetchone()
+        if row is None or (photo := json.loads(row[0])).get("sha256") != digest:
+            return None
+        data = store.photo_path(project, photo).read_bytes()
+    return data if model_manifests.digest_bytes(data) == digest else None
 
 
 def _begin_filling(project):
@@ -183,7 +194,7 @@ def fill_pixel_hashes(project, stop=None):
     work since the last one took ``SETTLED_SHARE`` times as long, so the time grows with the photos and not with their square."""
     from PIL import Image
 
-    from . import model_manifests, store
+    from . import store
 
     if not store.is_v2_project(Path(project["project_dir"])):
         return 0
@@ -192,7 +203,7 @@ def fill_pixel_hashes(project, stop=None):
             if photo.get("sha256") and not photo.get("pixelSha256") and photo.get("file")]
     # Photos hashed before the upright rule. The marker is set only when every one of them could be answered.
     checked = (state.get(UPRIGHT) or {}).get("checked", False)
-    stored = {} if checked else {photo["sha256"]: store.photo_path(project, photo) for photo in state["photos"].values()
+    stored = {} if checked else {photo["sha256"]: (pid, store.photo_path(project, photo)) for pid, photo in state["photos"].items()
                                  if photo.get("sha256") and photo.get("pixelSha256") and photo.get("file")}
     filled, unsettled = 0, (state.get(UPRIGHT) or {}).get("unsettled", False)
 
@@ -213,13 +224,7 @@ def fill_pixel_hashes(project, stop=None):
             if stop is not None and stop.is_set():
                 break
             try:
-                try:
-                    data = path.read_bytes()
-                except FileNotFoundError:   # a new label moved it since the list was read
-                    if (path := _place(project, pid)) is None:
-                        continue
-                    data = path.read_bytes()
-                if model_manifests.digest_bytes(data) != digest:
+                if (data := _content(project, pid, digest, path)) is None:
                     continue
                 with Image.open(io.BytesIO(data)) as image:
                     image.load()
@@ -262,24 +267,28 @@ def _upright_hashes(project, stored, stop):
     them could be answered)``."""
     from PIL import Image
 
-    from . import model_manifests, store
+    from . import store
     from .evaluation_orientation import turned
 
     known = (store.metadata(project)[0].get(UPRIGHT) or {}).get("hashes") or {}
     found, complete = {}, True
-    for digest, path in stored.items():
+    for digest, (pid, path) in stored.items():
         if stop is not None and stop.is_set():
             complete = False
             break
         if digest in known:
             continue
         try:
-            if turned(path):
-                data = path.read_bytes()
-                if model_manifests.digest_bytes(data) != digest:
+            try:
+                look = turned(path)
+            except FileNotFoundError:   # moved since the list was read
+                look = True
+            if look:
+                if (data := _content(project, pid, digest, path)) is None:
                     raise ValueError("the file is not the recorded one")
-                with Image.open(io.BytesIO(data)) as image:
-                    found[digest] = pixel_digest(image)
+                if turned(data):
+                    with Image.open(io.BytesIO(data)) as image:
+                        found[digest] = pixel_digest(image)
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
             complete = False
     return found, complete

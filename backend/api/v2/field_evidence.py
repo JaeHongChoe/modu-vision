@@ -162,7 +162,13 @@ def _restore_direct_counts(db):
 
 
 # Raise the name with every change of what is counted: the stored figures are then rebuilt once more.
-RECOUNT_REASON = "stored_evidence_recounted_each_miss"
+RECOUNT_REASON = "stored_evidence_without_uncalibrated_credit"
+
+
+def removed_credits(db):
+    """One receipt per project and upgrade. Missing supporting records leave both numbers unknown."""
+    return db.execute("select confirmed_good,caught from mes.field_credit_recounts where reason=?",
+                      (RECOUNT_REASON,)).fetchone()
 
 
 def _recount_stored_evidence(db):
@@ -180,16 +186,39 @@ def _recount_stored_evidence(db):
     db.execute("savepoint recount_stored")
     try:
         if db.execute("insert or ignore into mes.field_repairs values(?)", (RECOUNT_REASON,)).rowcount:
-            units = db.execute("""select key,config from mes.field_policy
-                where key in (select distinct json_extract(body,'$.fieldAssignment.key') from mes.decisions
-                              where json_extract(body,'$.fieldAssignment.key') is not null)""").fetchall()
-            if units:
-                configs = {key: json.loads(raw) for key, raw in units}
+            from . import evidence_check
+
+            db.execute("""create table if not exists mes.field_credit_recounts(
+                reason text primary key, confirmed_good integer, caught integer)""")
+            keys = evidence_check.keys(db)
+            old = {key: json.loads(raw) for key, raw in db.execute("select key,body from mes.field_summary")}
+            # Look before replacing the parts: a deleted decision would otherwise look like a withdrawn credit.
+            missing = bool(db.execute("""select 1 from mes.field_tally_rows as r
+                left join mes.decisions as d on d.id=r.id where d.id is null limit 1""").fetchone())
+            missing |= any(not db.execute("""select 1 from mes.decisions indexed by field_records
+                where json_extract(body,'$.fieldAssignment.key') is not null
+                and json_extract(body,'$.fieldAssignment.key')=? limit 1""", (key,)).fetchone() for key in old)
+            if keys:
+                configs = {key: json.loads(raw) for key, raw in db.execute("select key,config from mes.field_policy")
+                           if key in keys}
                 before = {key: not held_on_evidence(permission(config, read(db, key))) for key, config in configs.items()}
-                recount_withdrawals(db, configs)
+                recount_withdrawals(db, {key: configs.get(key) for key in keys})
                 closed = sum(opened and held_on_evidence(permission(configs[key], read(db, key)))
                              for key, opened in before.items())
-                db.execute("insert into mes.field_recounts values(?,?,?,?)", (time.time(), len(units), closed, RECOUNT_REASON))
+                db.execute("insert into mes.field_recounts values(?,?,?,?)", (time.time(), len(keys), closed, RECOUNT_REASON))
+            # Sum losses per rule: a gain under another cutoff cannot cancel the removal.
+            removed = [0, 0]
+            for key, raw in db.execute("select key,body from mes.field_summary"):
+                new = json.loads(raw)
+                for i, name in enumerate(("confirmedGood", "caught")):
+                    prior = old.get(key, {}).get(name)
+                    if type(prior) is not int:
+                        missing = True
+                    else:
+                        removed[i] += max(0, prior - new[name])
+            good, caught = (None, None) if missing else removed
+            db.execute("insert or replace into mes.field_credit_recounts values(?,?,?)",
+                       (RECOUNT_REASON, good, caught))
     except BaseException:
         db.execute("rollback to recount_stored")
         raise
@@ -1277,7 +1306,11 @@ def word(row):
     # The files of the model changed around this photo, and nothing proves that the ones it is named after judged it: no
     # evidence for them, and a miss all the same.
     added = "label_added_after_training"
-    held = (drift or a["config"].get("baseReason") == added or a.get("reason") == added
+    # A valid photo score can survive a failed calibration. It still charges a miss, but cannot
+    # earn a catch or a confirmed good, even after a review replaces the displayed reason.
+    held = (drift or a["config"].get("baseReason") in (
+                added, "calibration_processing_failed", "insufficient_good_score_variation")
+            or a.get("reason") == added
             or bool(a.get("filesUnproven") or row.get("storedUnreadable") or stored_values.marks(row)))
     audit = a["stream"] == "audit"
     given = passed_automatically(row)

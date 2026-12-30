@@ -90,6 +90,7 @@ def test_data_from_elsewhere_waits_for_approval(granted, tmp_path, way, first):
     elif way == "registry elsewhere":
         target = tmp_path / "other"
         (target / "projects").mkdir(parents=True)
+        shutil.copytree(data / "accounts", target / "accounts")
         shutil.copy2(data / folder_grants.REGISTRY, target)
     elif way == "registry put back":
         # Kept aside while the original still exists: it is another file.
@@ -132,7 +133,8 @@ def test_the_upgrade_tool_keeps_them_and_prints_the_numbers(granted, tmp_path):
     shutil.copytree(REPO / "backend", checkout / "backend", ignore=shutil.ignore_patterns("tests", "__pycache__"))
     (checkout / "deploy").mkdir()
     tools.mkdir()
-    shutil.copy2(REPO / "deploy" / "upgrade", checkout / "deploy")
+    for script_name in ("upgrade", "prepared.py", "require-data"):
+        shutil.copy2(REPO / "deploy" / script_name, checkout / "deploy")
     shutil.copy2(REPO / "deploy" / "RELEASE", checkout / "deploy")
     (checkout / ".gitattributes").write_text("deploy/RELEASE export-subst\n")
 
@@ -165,6 +167,7 @@ def test_the_upgrade_tool_keeps_them_and_prints_the_numbers(granted, tmp_path):
     done = subprocess.run([str(checkout / "deploy" / "upgrade"), str(checkout), str(tools / "teamctl"), target],
                           env=env, capture_output=True, text=True, encoding="utf-8", timeout=240)
     assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
+    assert (checkout / ".team-backend/.installed-data").read_text() == f"{data}\n"
     assert "허용 경로 · 유지 2개 · 승인 대기 1개" in done.stdout
     assert (tmp_path / "service").read_text().split() == ["stop", "start"]
     assert seen(data) == (2, ("kept", 2, 1))

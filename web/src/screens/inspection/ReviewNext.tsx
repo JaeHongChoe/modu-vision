@@ -1,3 +1,4 @@
+import { countWaiting } from '../../domain/waitingCount';
 import { PreparingRecords, preparingRecords, waitForRecords } from '../access/recordPreparation';
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -36,7 +37,7 @@ export function CopyAway({ row }: { row: InspectionRow }) {
 /** 의견이 갈린 사진의 묶음만 (오늘의 같은 줄) */
 export const disputes = (items: readonly QueueItem[]) => {
   const found = items.filter((item) => item.disputed);
-  return { first: found[0], total: found.reduce((n, item) => n + (item.group?.total ?? 1), 0) };
+  return { first: found[0], total: countWaiting(found).total };
 };
 
 /** 이견 정리를 기록한 뒤: 몇 장이 남았는지와 다음 사진. 없으면 오늘로 돌아간다. */

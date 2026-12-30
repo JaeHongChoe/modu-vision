@@ -484,12 +484,10 @@ def test_a_training_being_published_does_not_replace_the_operating_model(judged,
 ])
 def test_comparison_probes_service_settings_without_writing_live_record(tmp_path, monkeypatch, settings, reply, expected):
     import sys
-    from pathlib import Path
     from types import SimpleNamespace
 
     checkout = tmp_path / "checkout"
     (checkout / "backend").mkdir(parents=True)
-    (checkout / "backend/inspection_device.py").touch()
     live = tmp_path / "state/inspection-device.json"
     live.parent.mkdir()
     live.write_text("service")
@@ -503,14 +501,80 @@ def test_comparison_probes_service_settings_without_writing_live_record(tmp_path
 
     def probe(cmd, *, env, **kwargs):
         seen.append({k: env[k] for k in ("MODU_PATCH_ORT_DEVICE", "MV_INSPECTION_DEVICE") if k in env})
-        out = Path(cmd[cmd.index("--data") + 1])
-        (out / "state").mkdir(exist_ok=True)
-        (out / "state/inspection-device.json").write_text("comparison")
+        assert cmd[-2:] == ["probe-read-only", "--print-device"]
+        assert "--data" not in cmd and "MV_DATA" not in env
         return SimpleNamespace(returncode=0, stdout=reply + "\n")
 
     monkeypatch.setitem(sys.modules, "service_environment", SimpleNamespace(service_settings=service_settings))
     monkeypatch.setattr(comparison.subprocess, "run", probe)
+    monkeypatch.setattr(comparison.tempfile, "TemporaryDirectory", lambda: pytest.fail("unexpected scratch folder"))
     found = comparison.environment(tmp_path, checkout)
     assert seen == [settings]
     assert found["MODU_PATCH_ORT_DEVICE"] == expected
     assert live.read_text() == "service"
+
+
+def test_older_comparison_probe_writes_only_in_a_scratch_folder(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from pathlib import Path
+
+    checkout = tmp_path / "checkout"
+    (checkout / "backend").mkdir(parents=True)
+    (checkout / "backend/__init__.py").touch()
+    # Exercise the previous argument parser, including its exact response to a command it does not know.
+    (checkout / "backend/inspection_device.py").write_text("""
+import argparse, os
+from pathlib import Path
+parser = argparse.ArgumentParser()
+parser.add_argument("command", choices=["probe", "show"])
+parser.add_argument("--data", required=True)
+parser.add_argument("--print-device", action="store_true")
+args = parser.parse_args()
+assert args.command == "probe" and args.data == os.environ["MV_DATA"]
+out = Path(args.data)
+assert not list(out.iterdir())
+(out / "state").mkdir()
+(out / "state/inspection-device.json").write_text("comparison")
+print("cuda:1")
+""")
+    live = tmp_path / "state/inspection-device.json"
+    live.parent.mkdir()
+    live.write_text("service")
+    monkeypatch.setitem(sys.modules, "service_environment", SimpleNamespace(service_settings=lambda *_: {}))
+    monkeypatch.setenv("MV_DATA", str(tmp_path))
+    calls, run = [], comparison.subprocess.run
+
+    def probe(cmd, **kwargs):
+        calls.append(cmd)
+        if "--data" in cmd:
+            assert Path(cmd[cmd.index("--data") + 1]) != tmp_path
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(comparison.subprocess, "run", probe)
+    assert comparison.environment(tmp_path, checkout)["MODU_PATCH_ORT_DEVICE"] == "cuda:1"
+    first, second = calls
+    assert first[-2:] == ["probe-read-only", "--print-device"]
+    assert second[-4:-2] == ["probe", "--data"]
+    assert not Path(second[-2]).exists() and live.read_text() == "service"
+
+
+@pytest.mark.parametrize("failure", ["timeout", "launch", "exit", "bad-arguments", "no-answer", "bad-device"])
+def test_failed_read_only_probe_never_tries_a_writing_probe(tmp_path, monkeypatch, failure):
+    import sys
+    from types import SimpleNamespace
+
+    def probe(cmd, **kwargs):
+        assert cmd[-2:] == ["probe-read-only", "--print-device"]
+        if failure == "timeout":
+            raise comparison.subprocess.TimeoutExpired(cmd, 135)
+        if failure == "launch":
+            raise OSError("cannot start")
+        code = {"exit": 78, "bad-arguments": 2}.get(failure, 0)
+        out = {"bad-device": "cuda:-1", "no-answer": "", "bad-arguments": ""}.get(failure, "cuda:1")
+        return SimpleNamespace(returncode=code, stdout=out, stderr="argument --data: invalid choice")
+
+    monkeypatch.setitem(sys.modules, "service_environment", SimpleNamespace(service_settings=lambda *_: {}))
+    monkeypatch.setattr(comparison.subprocess, "run", probe)
+    monkeypatch.setattr(comparison.tempfile, "TemporaryDirectory", lambda: pytest.fail("unexpected scratch folder"))
+    assert comparison.environment(tmp_path, tmp_path)["MODU_PATCH_ORT_DEVICE"] == "cpu"

@@ -268,6 +268,8 @@ def timer(tmp_path):
     """Runs the real script as the timer does. ``timer.log`` holds what it asked systemd."""
     data, tools = tmp_path / "data", tmp_path / "bin"
     (data / "projects").mkdir(parents=True)
+    from backend.tests.prepared_installation import prepare
+    prepare(data)
     (data / "sample").write_bytes(os.urandom(4096))
     tools.mkdir()
     (tools / "systemctl").write_text(SYSTEMCTL)
@@ -1136,7 +1138,7 @@ def test_the_unit_of_the_web_server_grants_what_it_granted_before():
     granted = [line for line in text.splitlines() if re.match(r"(No|Protect|ReadWrite|Private|Restrict|Lock|Ambient|Cap|User|Supp)", line)]
     assert granted == [
         "NoNewPrivileges=yes", "PrivateUsers=yes", "ProtectSystem=strict", "ProtectHome=read-only",
-        "ReadWritePaths=%h/.local/share/modu-team", "PrivateTmp=yes",
+        "ReadWritePaths=-%h/.local/share/modu-team", "PrivateTmp=yes",
         "ProtectKernelTunables=yes", "ProtectControlGroups=yes", "RestrictSUIDSGID=yes",
         "LockPersonality=yes", "RestrictRealtime=yes",
     ]

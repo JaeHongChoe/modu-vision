@@ -8,7 +8,6 @@ WorkingDirectory=%h/modu-vision
 EnvironmentFile=%h/.config/modu-team/env
 ExecStart=%h/modu-vision/deploy/run --port 8443 --origin https://localhost:8443 --cert %h/.local/share/modu-team/tls/server.crt --key %h/.local/share/modu-team/tls/server.key
 Restart=on-failure
-RestartPreventExitStatus=78
 RestartSec=5
 KillMode=mixed
 TimeoutStopSec=85
@@ -22,7 +21,7 @@ ProtectSystem=strict
 # strict leaves /home, /root and /run/user to this setting
 ProtectHome=read-only
 # Every path is read-only now: the data folder is the one place the server writes (install-service renders it)
-ReadWritePaths=%h/.local/share/modu-team
+ReadWritePaths=-%h/.local/share/modu-team
 PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectControlGroups=yes

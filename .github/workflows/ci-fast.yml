@@ -113,11 +113,17 @@ jobs:
           python scripts/generate_api_types.py --check
           python scripts/generate_web_api_types.py --check
           python scripts/generate_assistant_coverage.py --check
-      - name: Related backend tests and source guards
+      - name: Select backend tests, and say whether this lane can run them
+        id: select
         env:
           BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
         run: |
           python scripts/ci/related_checks.py select --kind pytest --base "$BASE" > "$RUNNER_TEMP/files"
+          python -m scripts.ci.suite backend --plan --selection "$RUNNER_TEMP/files" --part ${{ matrix.shard }}/4 --processes 3
+      # Too long a selection is not started. ci-merge-gate.yml keeps such a head from merging without the full regression.
+      - name: Related backend tests and source guards
+        if: steps.select.outputs.fits != 'false'
+        run: |
           python -m scripts.ci.suite backend --selection "$RUNNER_TEMP/files" --part ${{ matrix.shard }}/4 --processes 3
 
   pages:

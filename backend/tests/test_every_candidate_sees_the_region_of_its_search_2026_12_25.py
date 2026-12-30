@@ -17,9 +17,8 @@ from backend.api.v2 import detection, inspection_region, model_manifests, routes
 from backend.api.v2.enhancement_options import EnhancementRecipe
 from backend.api.v2.region_geometry import FILL
 from backend.tests.test_api_v2 import create, wait
-from backend.tests.test_evaluation_proves_its_photos_2026_12_25 import mask_the_right_edge, photos_of
+from backend.tests.test_evaluation_proves_its_photos_2026_12_25 import mask_the_right_edge, photos_of, stopping_engines
 from backend.tests.test_model_identity_after_a_move_2026_12_24 import opened
-from backend.tests.test_training_after_a_move_2026_12_25 import stopping_engine
 
 TASKS = ["classification", "detection", "segmentation", "anomaly"]
 WAYS = ["automatic", "chosen by a person"]
@@ -76,20 +75,18 @@ def searched(tmp_path, monkeypatch, task, way, *, region=True, settle=lambda pro
 
     app = create_app(str(tmp_path / "projects"))
     app.state.device_preference = "cpu"
-    for engine in ("MODU_GETITUNE_PYTHON", "MODU_ANOMALY_PYTHON"):
-        monkeypatch.setenv(engine, str(stopping_engine(tmp_path)))
-    # Where a server switches the pretrained files off, the further candidates would start from nothing and are left out.
-    monkeypatch.delenv("MODU_GETITUNE_PRETRAINED", raising=False)
+    stopping_engines(tmp_path, monkeypatch)
     if task == "anomaly":
         # create() covers project creation only. Each candidate also checks the stand-in engine at launch.
         monkeypatch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
-    monkeypatch.setattr(training_options, "available", lambda model: True)   # the engine that ends asks for no weights
     shown, score.asked = search_jobs.child_view, []
 
     def ended_well(request, project, jid, entry=None):
         view = shown(request, project, jid, entry)
         trained = store.job_entry(project, jid).get("manifestDigest")
-        return dict(view, state="done", stage="done") if view["state"] == "failed" and trained else view
+        if view["state"] == "failed" and trained and "종료 코드 3" in (view.get("error") or ""):
+            return dict(view, state="done", stage="done")
+        return view
 
     monkeypatch.setattr(search_jobs, "child_view", ended_well)
     monkeypatch.setattr(training_options, "compare", score)

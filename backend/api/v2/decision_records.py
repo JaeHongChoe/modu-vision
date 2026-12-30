@@ -3459,7 +3459,8 @@ def dispatch(app):
                             continue
                         marks, at = None, at_rest.now()
                         if not answers_a_line and common is not None:
-                            marks = at_rest.records(folder), at_rest.inspections(folder), jobs.get(str(folder.parent), ())
+                            marks = (at_rest.records(folder), at_rest.inspections(folder), jobs.get(str(folder.parent), ()),
+                                     at_rest.by_heart(folder))
                             if inputs.holds(folder, marks, common):
                                 continue
                         manifest = json.loads((folder.parent / "project.json").read_text(encoding="utf-8"))
@@ -3473,7 +3474,7 @@ def dispatch(app):
                 if stop.is_set():
                     return
                 with unstarted.logged(directory, "Decision delivery ledger unavailable"):
-                    at, marks = at_rest.now(), at_rest.records(directory)
+                    at, marks = at_rest.now(), (at_rest.records(directory), at_rest.by_heart(directory))
                     if notices.holds(directory, marks) or at_rest.linked(directory) or opening(directory):
                         continue
                     from .drift import queue_alerts

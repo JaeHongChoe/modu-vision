@@ -1,20 +1,25 @@
-"""The tests that would be skipped in every lane. pytest itself says what a test uses: ``discover`` reads the source and can
-miss a way to ask for an engine, but the test then stands here.
+"""The fast first look for tests that would be skipped in every lane. The proof is the joined result of the full regression
+(``outcomes.py``). pytest itself says what a test uses: ``discover`` reads the source and can miss a way to ask for an engine,
+but the test then stands here.
 
 A child process collects, without running a test, the files that load any file with a skip, under the settings of the
 processor lane (no engine is named). It tells the marks that skip a test there, and every function that runs for a test:
 itself, its fixtures (also those that nobody asks for by name) and the hooks of a ``conftest.py``.
 
 - A test that a mark skips there has to be free of it in a lane that has its file. A second collection with the variables
-  of that lane tells.
+  of that lane tells, also for the tests of a file that only opens there.
+- A test whose body skips before any condition runs nowhere.
 - A function that skips, and names a lane's variable with all it rests on, needs its file in that lane.
-- What no lane runs on purpose stands below with where it runs: the reasons of marks, the fixtures that skip for another
-  reason, and the variables that no lane sets. A new one is told until somebody writes it down.
+- What no lane runs on purpose stands in ``skipped-everywhere.txt``. The fixtures that skip for another reason and the
+  variables that no lane sets stand below with where they run. A new one is told until somebody writes it down.
 
-A test that skips in its own body for a reason without a variable (a tool that the machine lacks) is not judged.
+A test that skips in its own body under a condition without a variable (a tool that the machine lacks) is not judged here.
+
+python -m scripts.ci.nowhere    prints what it finds
 """
 from __future__ import annotations
 
+import ast
 from concurrent.futures import ThreadPoolExecutor
 import inspect
 import json
@@ -30,17 +35,13 @@ VARIABLE = re.compile(r'''(?:environ(?:\.get)?|getenv)\s*[\[(]\s*['"]([A-Z][A-Z0
 HOOKS = ('pytest_runtest_protocol', 'pytest_runtest_setup', 'pytest_runtest_call', 'pytest_fixture_setup', 'pytest_pyfunc_call')
 SETUPS = ('setUpModule', 'setup_module', 'setup_function', 'setUpClass', 'setup_class', 'setUp', 'setup_method')
 
+PROOF = ('This is the fast first look. The proof is the joined result of the full regression: the job "every test ran in some lane" '
+         'of .github/workflows/ci.yml (scripts/ci/outcomes.py).')
+
 CODEX, REAL, MACHINE = 'by hand, with a pinned Codex', 'by hand, on photos of a customer', 'on a hosted or server machine that has it'
+# The reasons of marks that a hosted lane does not have. What no lane runs stands in skipped-everywhere.txt.
 REASONS = {
-    'ONNX Runtime with the OpenVINO execution provider is not installed': MACHINE,
-    'requires an explicitly selected free CUDA GPU and the CUDA GetiTune interpreter': 'by hand, on a free GPU',
-    'requires pinned development installation': CODEX, 'requires throwaway Codex 0.172': CODEX,
-    'requires two development Codex installs': CODEX, 'requires development server': CODEX,
-    'requires pinned Linux Codex installation': CODEX,
-    'needs transformers and the local SAM2 / Grounding DINO folders (MV_SAM2_DIR, MV_GROUNDING_DINO_DIR)': 'by hand, with the weights',
     'this machine has the command': 'on a machine without a GPU driver',
-    'Darwin metadata integration': 'on a Mac', 'actual macOS inherited ACL fixture': 'on a Mac', 'actual macOS ACL fixtures': 'on a Mac',
-    'Metal device unavailable': 'on a Mac', 'Windows file sharing semantics': 'on Windows',
     'builds an image from the network: hosted machines only': 'on the hosted machines',
     'the file of that case is not in this copy of the tree': 'in the whole tree',
 }
@@ -139,32 +140,59 @@ def _collect(root, paths, variables):
     return [tuple(mark) for mark in told['marks']], told['functions']
 
 
+def _closed(root, file):
+    """``(test, why)`` of every test of this file whose body skips before any condition."""
+    def why(body):
+        for node in body:
+            if isinstance(node, (ast.With, ast.AsyncWith)) and 'raises' not in ast.unparse(node.items[0]) and (found := why(node.body)):
+                return found
+            call = node.value if isinstance(node, ast.Expr) else node.exc if isinstance(node, ast.Raise) else None
+            name = ast.unparse(call.func if isinstance(call, ast.Call) else call) if call else ''
+            if isinstance(call, ast.Call) and name in ('pytest.skip', 'skip', 'self.skipTest') or name.split('.')[-1] == 'SkipTest':
+                return f'always skips: {ast.unparse(call)}'
+        return None
+
+    waiting = [ast.parse((root / file).read_text(encoding='utf-8'))]
+    while waiting:
+        for node in waiting.pop().body:
+            if isinstance(node, ast.ClassDef):
+                waiting.append(node)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith('test') and (told := why(node.body)):
+                yield node.name, told
+
+
 def nowhere(root=None, processes=2):
     """``[(test file, the test or function, why)]`` of what no lane runs."""
-    from scripts.ci import suite
+    from scripts.ci import outcomes, suite
     from scripts.ci.related_checks import ROOT, _consumers
     root = Path(root or ROOT).resolve()
     paths = suite.discover('backend', root)
     every = [path.relative_to(root).as_posix() for path in (root / 'backend').rglob('*.py')
              if path.name == 'conftest.py' or path.is_relative_to(root / 'backend/tests')]
-    skipping = {path for path in every if SKIP.search((root / path).read_text(encoding='utf-8'))}
+    skipping = {path for path in every if 'skip' in (root / path).read_text(encoding='utf-8').lower()}
     paths = sorted(set().union(*_consumers(skipping, set(paths), root).values()))
     lanes = {lane: set(suite.discover(lane, root)) for lane in suite.MARKERS}
+    listed = {(test.split('::')[0], test.split('::')[-1]) for test in outcomes.known()}
     with ThreadPoolExecutor(processes) as pool, tempfile.TemporaryDirectory() as folder:
         told = list(pool.map(lambda part: _collect(root, part, {}), suite.split(paths, processes, 'backend', root)))
         marks = [mark for part, _ in told for mark in part]
-        functions = {file: own for _, part in told for file, own in part.items()}
+        functions = {file: {tuple(place) for place in own} for _, part in told for file, own in part.items()}
         held = {file for file, *_ in marks}
         # Any file and any folder stand for an engine and its weights: nothing is started.
         engine = dict(MODU_GETITUNE_PYTHON=sys.executable)
         named = dict(engine=engine, anomaly=dict(engine, MODU_ANOMALY_PYTHON=sys.executable, MODU_ANOMALY_WEIGHTS=sys.executable),
                      smartlabel=dict(MV_SAM_COLD_CPU_PYTHON=sys.executable, MV_SAM_COLD_MODELS=folder))
         asked = [(sorted(held & lanes[lane]), named[lane]) for lane in lanes]
-        still = [{mark[:2] for mark in part} for part, _ in pool.map(lambda own: _collect(root, *own), asked)]
-    found = []
-    for file, name, why in marks:
-        runs = any(file in own and not {(file, name), (file, '')} & skipped for (own, _), skipped in zip(asked, still))
-        if not runs and why not in REASONS:
+        still = list(pool.map(lambda own: _collect(root, *own), asked))
+    for _, part in still:
+        for file, own in part.items():
+            functions.setdefault(file, set()).update(tuple(place) for place in own)
+    # What each lane skips, the processor lane first. A file that only an engine opens shows its own marks only there.
+    skipped = [(held, {mark[:2] for mark in marks}), *((set(own), {mark[:2] for mark in part}) for (own, _), (part, _) in zip(asked, still))]
+    found = [(file, name, why) for file in skipping & set(paths) for name, why in _closed(root, file) if (file, name) not in listed]
+    for file, name, why in {*marks, *(mark for part, _ in still for mark in part)}:
+        runs = any(file in own and not {(file, name), (file, '')} & closed for own, closed in skipped)
+        if not runs and why not in REASONS and (file, name or file) not in listed:
             found.append((file, name or 'the whole file', why))
     for file, own in functions.items():
         for fixture, place, name in own:
@@ -183,4 +211,8 @@ def nowhere(root=None, processes=2):
 
 
 if __name__ == '__main__':
-    sys.exit(_child(*sys.argv[1:]))
+    if sys.argv[1:]:
+        sys.exit(_child(*sys.argv[1:]))
+    rows = nowhere()
+    print(*(' | '.join(row) for row in rows), PROOF, sep='\n')
+    sys.exit(bool(rows))

@@ -39,7 +39,7 @@ def instrument(out, detail):
 
     current = contextvars.ContextVar("load_cost", default=None)
     running, guard = collections.Counter(), threading.Lock()
-    log = open(out, "a", buffering=1)
+    log = open(out, "a", buffering=1, encoding="utf-8")
     threadpool = fastapi.routing.run_in_threadpool
 
     async def measured(call, *args, **kwargs):
@@ -106,7 +106,7 @@ def instrument(out, detail):
             used = collections.Counter()
             for one in threading.enumerate():
                 with contextlib.suppress(OSError):
-                    fields = Path(f"/proc/self/task/{one.native_id}/stat").read_text().rpartition(")")[2].split()
+                    fields = Path(f"/proc/self/task/{one.native_id}/stat").read_text(encoding="utf-8").rpartition(")")[2].split()
                     used[one.name.rstrip("0123456789-_")] += (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
             here = usage(os.getpid())
             log.write(json.dumps(dict(at=time.time(), used=used, threads=here["threads"], mb=here["mb"], files=here["files"])) + "\n")
@@ -145,7 +145,7 @@ def instrument(out, detail):
                 if stack:
                     seen[names.get(ident, "?").split("_")[0].rstrip("0123456789-") + " | " + " < ".join(stack[:4])] += 1
             if time.monotonic() - last > 10:
-                Path(str(out) + ".stacks").write_text(json.dumps(seen.most_common(60), indent=1))
+                Path(str(out) + ".stacks").write_text(json.dumps(seen.most_common(60), indent=1), encoding="utf-8")
                 last = time.monotonic()
     threading.Thread(target=sample, daemon=True, name="load-sampler").start()
 
@@ -214,6 +214,22 @@ def sign_in(api, origin, name="admin", password=PASSWORD):
     return {"Origin": origin, "X-CSRF-Token": answer.json()["csrf_token"]}
 
 
+def closed(args, httpx, cookies):
+    """``closed`` first pages one after the other, each closed after half a second. Then the next list and the next home."""
+    rows = []
+    for n, route in enumerate(["home"] * args.closed + ["projects", "home"]):
+        number, last = f"{args.name}-0-{route}-{n}", n >= args.closed
+        began, row = time.monotonic(), dict(id=f"{args.name}-0-{route}-{n}", route=route, leaves=not last)
+        try:
+            with httpx.Client(base_url=args.origin, verify=False, cookies=cookies[0], timeout=300 if last else .5) as api:
+                body = api.get("/api/v2/" + route, params=dict(limit=args.limit), headers={"x-load-id": number}).json()
+            row.update(status=200, items=len(body["items"]), uncounted=len(body.get("uncounted", ())))
+        except httpx.TimeoutException:
+            row.update(status="left")
+        rows.append(dict(row, seconds=time.monotonic() - began, at=time.time()))
+    Path(args.out).write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+
+
 def load(args):
     """``clients`` pages ask for both lists every ``every`` seconds; the last ``leaving`` of them give up and ask again. They
     belong to ``persons`` different administrators. Every ``writes`` seconds the note of a project is changed, if asked for."""
@@ -232,6 +248,8 @@ def load(args):
             one.post("/api/session/password", json=dict(current_password=PASSWORD, new_password=OWN)).raise_for_status()
             sign_in(one, args.origin, name, OWN)
         cookies.append(one.cookies)
+    if args.closed:
+        return closed(args, httpx, cookies)
     end, rows, guard = time.monotonic() + args.seconds, [], threading.Lock()
 
     def page(who, route, leaves):
@@ -270,13 +288,13 @@ def load(args):
         one.join()
     if args.writes:
         writes.join()
-    Path(args.out).write_text("\n".join(map(json.dumps, rows)))
+    Path(args.out).write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
 
 
 # ---------------------------------------------------------------- one measurement
 
 def usage(pid):
-    fields = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()
+    fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rpartition(")")[2].split()
     return dict(cpu=(int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK"), threads=int(fields[17]),
                 mb=int(fields[21]) * os.sysconf("SC_PAGE_SIZE") // 2**20, files=len(os.listdir(f"/proc/{pid}/fd")))
 
@@ -329,7 +347,7 @@ def run(args):
     dist = REPO / "web/dist"
     if not dist.exists():
         (dist / "assets").mkdir(parents=True)
-        (dist / "index.html").write_text("load")
+        (dist / "index.html").write_text("load", encoding="utf-8")
     me = [sys.executable, "-m", "scripts.rebuild.measure_home_load"]
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))   # the server below is stopped as well
     server = None
@@ -339,15 +357,15 @@ def run(args):
                        check=True, capture_output=True)
         if not data.exists():
             subprocess.run([sys.executable, "-m", "backend.team_server", "init", "--data", data], input=PASSWORD + "\n",
-                           text=True, check=True, env=env, cwd=REPO, stdout=subprocess.DEVNULL)
+                           text=True, encoding="utf-8", check=True, env=env, cwd=REPO, stdout=subprocess.DEVNULL)
         (data / "projects").mkdir(exist_ok=True)
         (data / "server.jsonl").unlink(missing_ok=True)
         there = sum(not one.name.startswith(".") for one in (data / "projects").iterdir())
-        errors = open(out / "server.log", "w")
+        errors = open(out / "server.log", "w", encoding="utf-8")
         pinned = ["taskset", "-c", args.cores] if args.cores else []   # as a small server, and beside the work of others
         server = subprocess.Popen([*pinned, *me, "serve", "--data", data, "--port", str(args.port), "--origin", origin,
                                    "--there", str(there), *(["--detail"] if args.detail else [])],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, text=True, cwd=REPO,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, text=True, encoding="utf-8", cwd=REPO,
                                   env=dict(env, MALLOC_ARENA_MAX="2"))   # as deploy/run starts it
         import httpx
         started = time.monotonic()
@@ -365,7 +383,7 @@ def run(args):
             for line in server.stdout:
                 if line.strip() == reply:
                     return
-            raise SystemExit((out / "server.log").read_text()[-3000:])
+            raise SystemExit((out / "server.log").read_text(encoding="utf-8")[-3000:])
 
         for size in map(int, args.sizes.split(",")):
             began = time.monotonic()
@@ -383,26 +401,27 @@ def run(args):
                 name = f"{size}p{clients}c{leaving}l"
                 before, began, started = usage(server.pid), time.monotonic(), time.time()
                 subprocess.run([*me, "load", "--origin", origin, "--clients", str(clients), "--leaving", str(leaving), "--seconds",
-                                str(args.seconds), "--name", name, "--limit", str(args.limit), "--persons", str(args.persons), "--writes", str(args.writes), "--longest", str(args.longest), "--out", out / f"{name}.jsonl"],
+                                str(args.seconds), "--name", name, "--limit", str(args.limit), "--persons", str(args.persons), "--closed", str(args.closed), "--writes", str(args.writes), "--longest", str(args.longest), "--out", out / f"{name}.jsonl"],
                                check=True, env=env, cwd=REPO)
                 after, took, ended = usage(server.pid), time.monotonic() - began, time.time()
                 # What a given-up request goes on doing: wait until no list is computed any more.
                 quiet = time.monotonic()
-                while time.monotonic() - quiet < 40:
-                    served = [json.loads(line) for line in (data / "server.jsonl").read_text().splitlines()]
+                while time.monotonic() - quiet < (300 if args.closed else 40):
+                    served = [json.loads(line) for line in (data / "server.jsonl").read_text(encoding="utf-8").splitlines()]
                     if sum("began" in row for row in served) == sum("route" in row for row in served):
                         break
                     time.sleep(.5)
                 spent = [row for row in served if "used" in row and started <= row["at"] <= ended]
                 served = [row for row in served if "route" in row]
-                rows = [json.loads(line) for line in (out / f"{name}.jsonl").read_text().splitlines()]
+                rows = [json.loads(line) for line in (out / f"{name}.jsonl").read_text(encoding="utf-8").splitlines()]
                 told = tell(name, size, clients, leaving, rows, served, before, after, took, time.monotonic() - quiet)
                 if len(spent) > 1:
                     span = spent[-1]["at"] - spent[0]["at"]
-                    told["course"] = course(rows, spent, started)
+                    if not args.closed:
+                        told["course"] = course(rows, spent, started)
                     told["by_thread"] = {key: round((n - spent[0]["used"].get(key, 0)) / span, 2) for key, n in spent[-1]["used"].items()
                                          if n - spent[0]["used"].get(key, 0) > .02 * span}
-                with open(out / "results.jsonl", "a") as log:
+                with open(out / "results.jsonl", "a", encoding="utf-8") as log:
                     log.write(json.dumps(told, ensure_ascii=False) + "\n")
                 print(json.dumps(told, ensure_ascii=False), flush=True)
             if args.detail and (stacks := data / "server.jsonl.stacks").exists():
@@ -423,7 +442,7 @@ def main():
     parser.add_argument("command", choices=("run", "serve", "load"))
     for name, kind, usual in (("out", str, None), ("data", str, None), ("port", int, 8931), ("origin", str, None), ("name", str, "x"),
                               ("sizes", str, "50,100,200,300"), ("seconds", float, 45), ("every", float, 3), ("patience", float, 2), ("longest", float, 60),
-                              ("limit", int, 500), ("persons", int, 1), ("writes", float, 0), ("settle", float, 5), ("there", int, 0),
+                              ("limit", int, 500), ("persons", int, 1), ("closed", int, 0), ("writes", float, 0), ("settle", float, 5), ("there", int, 0),
                               ("keep", str, None), ("cores", str, "")):
         parser.add_argument("--" + name, type=kind, default=usual)
     parser.add_argument("--clients", default="1,3,6")

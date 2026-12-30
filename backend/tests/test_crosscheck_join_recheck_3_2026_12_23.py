@@ -640,6 +640,7 @@ def test_one_log_for_each_failed_state(site, monkeypatch):
 
     site.caplog.clear()
     monkeypatch.setattr(drift_watch, "tick", tick_once)
+    monkeypatch.setattr(drift_watch, "_due", lambda _: True)   # a project in which nothing happens gets no worker otherwise
     for target in targets:
         states[target] = "first"
     rounds()

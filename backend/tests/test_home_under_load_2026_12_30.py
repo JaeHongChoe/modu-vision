@@ -10,7 +10,8 @@ import threading
 import pytest
 
 from backend.api.v2 import (
-    at_rest, decision_records, drift_gate, drift_watch, home_summary, notice_follow, record_wait, routes, shared_cards, store,
+    at_rest, carried, decision_records, drift_gate, drift_watch, evaluation_orientation, home_summary, notice_follow, pass_stops,
+    record_wait, routes, shared_cards, store, unstarted,
 )
 from backend.tests.test_api_v2 import create, server  # noqa: F401  (server: fixture)
 from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, project_of, stand_in, terminal, upload
@@ -143,15 +144,14 @@ def test_pages_that_ask_together_share_one_computation_for_each_project(many, pa
     assert home(api) == expected and {seen.count[pid] for pid in own} == {1}   # and nothing was computed for the next page
 
 
-def ask_and_leave(api, app, path, leave):
-    """One request over the connection itself. ``leave``: the client closes it then."""
+def ask_and_leave(api, app, path, leave, times=1, ended=None):
+    """Requests over the connection itself, all in one event loop. ``leave``: their client closes them then."""
     host = "testserver"
     scope = dict(type="http", asgi={"version": "3.0"}, http_version="1.1", method="GET", scheme="http", path=path, raw_path=path.encode(),
                  query_string=b"limit=500", root_path="", client=("testclient", 1), server=(host, 80), state={},
                  headers=[(b"host", host.encode()), (b"x-vision-token", app.state.api_token.encode())])
 
-    async def run():
-        import anyio
+    async def request():
         sent = False
 
         async def receive():
@@ -165,7 +165,14 @@ def ask_and_leave(api, app, path, leave):
 
         async def send(message):
             pass
-        await app(scope, receive, send)
+        await app(dict(scope, state={}), receive, send)
+        if ended is not None:
+            ended.append(path)
+
+    async def run():
+        async with anyio.create_task_group() as group:
+            for _ in range(times):
+                group.start_soon(request)
     import anyio
     anyio.run(run)
 
@@ -193,6 +200,29 @@ def test_a_page_that_is_given_up_ends_at_the_next_project(many, patient, monkeyp
         assert len(answers[0]["items"]) == len(projects) and {seen.count[pid] for pid in own} == {1}
     else:
         assert len(seen.count) == 30 and seen.now.total() == 0   # none after the one that was being computed
+
+
+def test_closed_pages_do_not_pile_up(many, patient, monkeypatch):
+    """Twenty pages ask and are closed while the first computation stands still: all but this one end at once, those that had
+    no thread yet as well as those that waited on one. Whoever asks then is answered, and nothing was computed twice."""
+    app, api, own = many
+    everyone(api)
+    shared_cards.forget()
+    stop = own[29]
+    seen, leave, ended = Computations(monkeypatch, stop=stop), threading.Event(), []
+    left = in_threads([lambda: ask_and_leave(api, app, "/api/v2/home", leave, times=20, ended=ended)])
+    assert seen.reached.wait(LONG)
+    until(lambda: len(shared_cards._guard._waiters) == record_wait.ROOM - 1)   # the others hold no thread
+    assert len(everyone(api)) >= PROJECTS   # and the list is answered beside them
+    leave.set()
+    until(lambda: len(ended) == 19)
+    assert seen.now.total() == 1
+    before = sum(seen.count.values())
+    seen.go.set()
+    left()
+    assert len(ended) == 20 and sum(seen.count.values()) == before and not shared_cards._running
+    assert {row["projectId"] for row in home(api)["items"]} >= set(own)
+    assert seen.of_one == 1 and {seen.count[pid] for pid in own} == {1}
 
 
 def _pages():
@@ -457,3 +487,38 @@ def test_the_delivery_loop_comes_back_for_what_time_makes_due(server, monkeypatc
     with decision_records.connection(directory) as db:
         db.execute("insert into mes.outbox(body,due) values('{\"type\":\"input_stopped\"}',?)", (4e9,))
     assert decision_records._next_round(directory) is None
+
+
+@pytest.mark.parametrize("known", ("start raised", "start under way", "settings lost", "inspection damaged", "inspection waits",
+                                   "ledger lost", "compared again", "models examined"))
+def test_nobody_rests_on_the_files_of_a_project_that_is_stopped_in_the_memory_alone(server, monkeypatch, known):  # noqa: F811
+    """No file says that a start raised or that an inspection does not open. A loop that asked the files alone would tell
+    nobody, and a kept number would stand on a page that has to name the project as stopped."""
+    app, api = server
+    pid = create(api, f"멈춘 프로젝트 {known}")
+    project = project_of(app, pid)
+    directory = store.v2_dir(project)
+    key, resting = str(directory), at_rest.Resting()
+
+    def marks():
+        return at_rest.records(directory), at_rest.by_heart(directory)
+    resting.keep(directory, marks(), at_rest.now() + at_rest.SETTLED, float("inf"))
+    assert resting.holds(directory, marks())
+    where, name, value = {
+        "start raised": (unstarted, "_starts", dict(project=project, at="2026-12-30T00:00:00+00:00", error="x")),
+        "start under way": (pass_stops, "_beginning", None),
+        "settings lost": (pass_stops, "_unread", ["2026-12-30T00:00:00+00:00", 2]),
+        "inspection damaged": (unstarted, "_inspections", {"run": "2026-12-30T00:00:00+00:00"}),
+        "inspection waits": (unstarted, "_waiting", {"run": ["2026-12-30T00:00:00+00:00", 0, OSError()]}),
+        "ledger lost": (unstarted, "_ledgers", dict(rounds=unstarted.ROUNDS, stamp=None)),
+        "compared again": (carried, "_stale", None),
+        "models examined": (evaluation_orientation, "_running", (project, threading.Event())),
+    }[known]
+    kept = getattr(where, name)
+    if isinstance(kept, dict):
+        monkeypatch.setitem(kept, key, value)
+    elif isinstance(kept, set):
+        monkeypatch.setattr(where, name, kept | {key})
+    else:
+        monkeypatch.setattr(where, name, value)
+    assert not resting.holds(directory, marks())

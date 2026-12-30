@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import pytest
@@ -15,10 +16,6 @@ REPO = Path(__file__).resolve().parents[2]
 EVALUATE, PREDICT, MODEL = line_inference.evaluate, routes._predict, routes._model
 
 
-def om(number, says):
-    return pytest.mark.xfail(strict=True, reason=f"OM{number} {says}")
-
-
 def tree(folder):
     return {str(p.relative_to(folder)): p.read_bytes() if p.is_file() else None for p in folder.rglob("*")}
 
@@ -26,8 +23,14 @@ def tree(folder):
 # ---------------------------------------------------------------- A. the data folder is not there
 
 @pytest.fixture
-def server(tmp_path):
+def server(tmp_path, request):
     """A copy of the scripts beside the real programs. The service is registered; systemd and the network are stand-ins."""
+    case = getattr(request.node, "callspec", None)
+    if case and case.params.get("name") in ("install-service", "install-service-self-signed"):
+        # The service cannot see /tmp or /var/tmp. A refusal of a temporary path would hide the disk check.
+        place = TemporaryDirectory(dir=REPO)
+        request.addfinalizer(place.cleanup)
+        tmp_path = Path(place.name)
     install, home, tools = tmp_path / "install", tmp_path / "home", tmp_path / "bin"
     shutil.copytree(REPO / "deploy", install / "deploy")
     (install / ".offline-device").write_text("cpu\n")
@@ -98,14 +101,7 @@ def called(server, name):
                        MV_ENABLE_OCR="1")
 
 
-OM2 = om(2, "the backup and the upgrade write where the disk is missing")
-OM3 = om(3, "a tool a person calls writes where the disk is missing")
-LEFT = {("backup-scheduled", "empty"): OM2, **{(name, state): mark for state in ("missing", "empty") for name, mark in {
-    "backup-stop-service": OM2, "resume-after-backup": OM2, "install-service-self-signed": OM3, "self-signed-cert": OM3,
-    "install-optional": OM3, "device-probe": OM3, "register-pretrained": OM3}.items()}}
-
-
-@pytest.mark.parametrize("name, state", [pytest.param(name, state, id=f"{name}-{state}", marks=LEFT.get((name, state), ()))
+@pytest.mark.parametrize("name, state", [pytest.param(name, state, id=f"{name}-{state}")
                                          for name in ENTRIES for state in ("missing", "empty")])
 def test_no_entry_writes_where_the_disk_is_not_mounted(server, name, state):
     if state == "empty":
@@ -113,6 +109,8 @@ def test_no_entry_writes_where_the_disk_is_not_mounted(server, name, state):
     before = tree(server.volume)
     result = called(server, name)
     assert tree(server.volume) == before, (result.returncode, result.stdout[-600:], result.stderr[-600:])
+    if name in ("install-service", "install-service-self-signed"):
+        assert result.returncode == 78 and str(server.data) in result.stderr and "디스크" in result.stderr, result.stderr
 
 
 PASSWORD = "a first installation phrase\n"
@@ -127,7 +125,7 @@ if [[ $1 == -m && $2 == backend.team_server ]]; then shift 2; exec "{sys.executa
 exec "{sys.executable}" "$@"
 """)
     server.env.update(SERVER=SERVER, MV_INSPECTION_DEVICE="cpu")
-    made = server.call("deploy/offline/start", "--init-only", incoming=PASSWORD)
+    made = server.call("deploy/offline/start", "--init-only", "--new-installation", incoming=PASSWORD)
     assert made.returncode == 0, made.stderr
     server.accounts = server.data / "accounts/accounts.sqlite"
     server.start = lambda **more: server.call("deploy/run", "--behind-proxy", **more)
@@ -165,7 +163,6 @@ DAMAGED = dict(cut=cut_short, empty=emptied, garbage=not_a_database, unreadable=
                restore_cut=restore_cut)
 
 
-@om(4, "an account store that cannot be used does not end the start for good with a sentence")
 @pytest.mark.parametrize("damage", DAMAGED)
 def test_a_start_beside_an_account_store_that_cannot_be_used(prepared, damage):
     DAMAGED[damage](prepared)
@@ -179,7 +176,6 @@ def test_a_start_beside_an_account_store_that_cannot_be_used(prepared, damage):
     assert (result.returncode, after - names, "Traceback" in result.stderr) == (78, set(), False), result.stderr[-900:]
 
 
-@om(9, "after a power failure in a write of the accounts a healthy server does not start again")
 def test_a_start_after_a_power_failure_in_a_write_of_the_accounts(prepared):
     """What the power failure leaves: the changed file and its journal, held by nobody. Any ordinary opening rolls it back."""
     import sqlite3
@@ -217,7 +213,6 @@ def test_a_start_while_another_process_holds_the_account_store(prepared):
     assert result.returncode == 1 and "계정" in result.stderr, result.stderr[-900:]   # tried again by the service manager
 
 
-@om(4, "a read-only folder ends in a traceback")
 def test_a_start_on_a_folder_that_became_read_only(prepared):
     folders = [prepared.data, *(p for p in prepared.data.rglob("*") if p.is_dir())]
     for folder in folders:
@@ -266,14 +261,13 @@ def test_the_disk_that_comes_after_a_refused_start_is_whole(prepared):
 from backend.tests.test_installer_first_day import site  # noqa: E402,F401
 
 
-@om(1, "a repeated deploy/install makes a second, empty installation")
 def test_a_repeated_installation_does_not_begin_a_second_one_on_a_missing_disk(site):  # noqa: F811
     """The whole ``deploy/install`` with the real account program. The service is registered with this folder, so this is no
     first preparation; the operator adds an option while the disk is away."""
     root, env, tmp = site
     uv = tmp / "bin/uv"
     uv.write_text(uv.read_text().replace(
-        "printf '#!/bin/sh\\nexit 0\\n' > \"$last/bin/python\"", "cp \"$REAL\" \"$last/bin/python\""))
+        'cp "$STUB_PYTHON" "$last/bin/python"', 'cp "$REAL" "$last/bin/python"'))
     assert "$REAL" in uv.read_text()
     real = tmp / "real"
     real.write_text(f'#!/bin/bash\nif [[ $2 == backend.team_server ]]; then shift 2; exec "{sys.executable}" -c "$SERVER" "$@"; fi\nexit 0\n')
@@ -296,7 +290,6 @@ def test_a_repeated_installation_does_not_begin_a_second_one_on_a_missing_disk(s
     assert "started" not in started.stdout, (again.returncode, again.stdout[-300:], "an empty second installation answers")
 
 
-@OM2
 def test_an_upgrade_leaves_an_empty_mount_point_as_it_is(server):
     server.data.mkdir()
     git = ["git", "-c", "user.name=t", "-c", "user.email=t", "-C", server.install]
@@ -306,7 +299,6 @@ def test_an_upgrade_leaves_an_empty_mount_point_as_it_is(server):
     assert result.returncode != 0 and not list(server.data.iterdir()), result.stderr[-500:]
 
 
-@om(5, "a restore into an existing empty folder names no way out")
 def test_a_restore_into_a_folder_the_operator_made_says_what_path_to_name(prepared):
     archive = prepared.tmp / "save.tar.gz"
     assert prepared.start().returncode == 0
@@ -409,6 +401,12 @@ def test_a_photo_judged_with_other_enhancement_settings_than_the_training(plant,
         job["enhancement"] = recorded
     row = photo(plant.manager, inspected(plant))
     assert (row["verdict"], row["reasonCode"]) == ("REVIEW", "enhancement_mismatch"), row
+    from backend.api.v2.decision_reasons import MESSAGES
+
+    sentence = MESSAGES[row["reasonCode"]]
+    assert "모델 담당자" in sentence and "다시 학습" in sentence
+    messages = (REPO / "web/src/messages.enhancement.ts").read_text(encoding="utf-8")
+    assert messages.split("enhancement_mismatch:", 1)[1].lstrip().startswith(f"'{sentence}'")
 
 
 def test_good_photos_without_a_spread_of_scores(plant, monkeypatch):  # noqa: F811
@@ -538,6 +536,13 @@ def test_the_list_of_results_counts_only_photos_with_an_answer(evaluated):
 
 # ---------------------------------------------------------------- the time estimate
 
+@pytest.fixture
+def pretraining_enabled(monkeypatch):
+    # The CPU journey lane disables all classifier pretraining. These cases explicitly request it.
+    monkeypatch.delenv("MODU_GETITUNE_PRETRAINED", raising=False)
+
+
+@pytest.mark.usefixtures("pretraining_enabled")
 @pytest.mark.parametrize("model", ["efficientnet_b0", "efficientnet_b3"])
 def test_a_chosen_model_is_asked_and_recorded_under_the_same_basis(api_server, monkeypatch, model):  # noqa: F811
     """The author's case leaves the model to the server. Here a person chooses it in the form."""
@@ -581,7 +586,6 @@ def test_a_chosen_model_is_asked_and_recorded_under_the_same_basis(api_server, m
 
 # ---------------------------------------------------------------- the shown batch size
 
-@om(7, "the form shows a batch size the engine lowers")
 @pytest.mark.parametrize("task", ["detection", "segmentation"])
 def test_the_form_of_every_task_shows_the_batch_the_engine_uses(api_server, monkeypatch, task):  # noqa: F811
     """getitune_fit.fit caps the batch at the training photos for all three tasks."""
@@ -603,6 +607,8 @@ def test_the_form_of_every_task_shows_the_batch_the_engine_uses(api_server, monk
             name=f"{i}.png", label="", file=f"{i}.png", split="train" if i < 2 else "val", width=64, height=64, reviewed=True,
             boxes=[dict(id="b", cls="불량", x=1, y=1, w=9, h=9)] if task == "detection" else [], sha256=f"{i:064x}",
             added_at=time.time() + i) for i in range(12)})
+    with store.transaction(_project(app, pid)) as state:
+        state["frozenTrainingSplits"] = {p["sha256"]: p["split"] for p in state["photos"].values()}
     models = api.get(f"/api/v2/projects/{pid}/training/catalogue").raise_for_status().json()["models"]
     shown = {m["model"]: m["defaults"].get("batchSize") for m in models if m["defaults"].get("batchSize")}
     assert shown and {model: n for model, n in shown.items() if n > 2 and model != "rfdetr_nano_obb"} == {}, shown
@@ -614,6 +620,7 @@ ENGINE = os.environ.get("MODU_GETITUNE_PYTHON", "")
 
 
 @pytest.mark.skipif(not Path(ENGINE).is_file(), reason="Set MODU_GETITUNE_PYTHON to the separate GetiTune interpreter")
+@pytest.mark.usefixtures("pretraining_enabled")
 @pytest.mark.parametrize("model, name", [("efficientnet_b0", "분류 경량형"), ("efficientnet_b3", "분류 정밀형")])
 def test_a_file_that_vanishes_after_the_last_check_ends_the_job_without_a_model(api_server, tmp_path, monkeypatch, model, name):  # noqa: F811
     """The whole way: the training is accepted, the file goes when the engine process begins, and the real engine reads it."""

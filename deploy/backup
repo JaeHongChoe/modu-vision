@@ -14,6 +14,7 @@ archive=$(realpath -ms "$1")  # links as typed: backend.team_restore checks wher
 root=$(realpath -m "${MV_DATA:?MV_DATA를 지정하십시오.}")
 cd "$(dirname "$0")/.."
 python=${VISION_AI_PYTHON:-.team-backend/bin/python}
+deploy/require-data "$root"
 if [[ $pause == 1 ]]; then
     # A link in place of the lock would have this script open a file elsewhere, a pipe would let it wait.
     . deploy/data-names

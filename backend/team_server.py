@@ -816,6 +816,7 @@ def main():
     parser.add_argument('command', choices=['init', 'serve', 'reset-admin-password'])
     parser.add_argument('--data', type=Path, required=True)
     parser.add_argument('--admin')
+    parser.add_argument('--new-installation', action='store_true')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8443)
     parser.add_argument('--origin', action='append',
@@ -837,16 +838,22 @@ def main():
                          ('MODU_SPLIT_MANIFEST_DIR', 'splits'), ('MODU_THUMBNAIL_CACHE_DIR', 'thumbs')]:
         os.environ[name] = str(data / folder)
     from backend import data_names
-    from backend.team_restore import BINDING, DataFolderError, data_lock, require_accounts, write_json
+    from backend.team_restore import BINDING, data_lock, write_json
+    from deploy.prepared import DataFolderError, require_prepared
 
-    if args.command == "init":
-        data.mkdir(parents=True, exist_ok=True)
+    if args.new_installation and args.command != "init":
+        parser.error("--new-installation은 처음 설치할 때만 사용할 수 있습니다.")
     if args.command == "reset-admin-password" and not args.admin:
         parser.error("비밀번호를 재설정할 관리자 로그인 아이디를 --admin으로 지정하십시오.")
     try:
+        if args.command == "init":
+            data_names.own_store(data, "accounts/accounts.sqlite")
+            require_prepared(data, prepare=True, new_installation=args.new_installation)
+            data.mkdir(parents=True, exist_ok=True)
         with data_lock(data):
             if args.command == "reset-admin-password":
-                require_accounts(data)
+                data_names.own_store(data, "accounts/accounts.sqlite")
+                require_prepared(data)
                 if not sys.stdin.isatty():
                     parser.error("관리자 비밀번호는 서버 터미널에서 직접 재설정하십시오.")
                 reset_administrator(data, args.admin)
@@ -855,11 +862,12 @@ def main():
                 data_names.own_store(data, "accounts/accounts.sqlite")
                 if not (data / "projects").exists():
                     write_json(data / BINDING, {"root": str(data)})
-                account = AccountStore(data / "accounts" / "accounts.sqlite")
-                if not account.users(limit=1):
-                    bootstrap_administrator(account, 'admin' if args.admin is None else args.admin)
+                store = data / "accounts" / "accounts.sqlite"
+                if not store.exists():
+                    bootstrap_administrator(store, 'admin' if args.admin is None else args.admin)
                 else:
                     print('이미 계정이 있어 첫 관리자를 다시 만들지 않았습니다. 기존 비밀번호를 사용하십시오.')
+                require_prepared(data, remember=True, starting=True)
                 return
             from backend import line_records
             line_records.refuse(data)
@@ -905,6 +913,10 @@ def _administrator_password(admin, *, recovery=False):
 
 def bootstrap_administrator(account, admin):
     password = _administrator_password(admin)
+    # A cancelled first password must not leave a store indistinguishable from a damaged installation.
+    if isinstance(account, Path):
+        AccountStore._check_username(admin)
+        account = AccountStore(account)
     account.bootstrap(admin, password)
     print(f'첫 관리자 계정 ‘{admin}’을 만들었습니다.')
 
@@ -943,10 +955,13 @@ def serve(parser, args, data):
                              args.link_origin and own_address(args.link_origin))
     except ValueError as error:
         parser.error(str(error))
+    from backend import data_names
     from backend.team_installation import running_installation
-    from backend.team_restore import BINDING, migrate, old_root, require_accounts
+    from backend.team_restore import BINDING, migrate, old_root
+    from deploy.prepared import require_prepared
 
-    require_accounts(data)
+    data_names.own_store(data, "accounts/accounts.sqlite")
+    require_prepared(data, remember=True, starting=True)
     if args.behind_proxy:
         if args.host != '127.0.0.1':
             parser.error('Proxy mode requires a loopback listener')

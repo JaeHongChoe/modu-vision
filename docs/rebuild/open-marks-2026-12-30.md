@@ -44,7 +44,9 @@
 
 분류 설정 화면에서 서버의 기본 묶음 크기가 학습 사진 수보다 커도 그대로 보였습니다. `training_catalogue`는 두 분류 모델에 대해 `getitune_fit.fit`처럼 학습용 사진 수와 기본 묶음 크기 중 작은 값을 표시합니다. 검증·시험 사진은 제외하며 학습 요청과 엔진 설정은 그대로입니다. `test_form_batch_fits_the_training_split`에서 학습 4장, 검증 2장, 시험 2장일 때 두 모델 모두 4장을 표시했습니다. 이 사례에서는 모델을 학습하지 않았습니다.
 
-## R751 · 서버 시작 전 데이터 폴더 확인
+## R751 · 서버 시작 전 데이터 폴더 확인 (첫 수정 당시)
+
+아래의 계정 저장소 열기 방식과 서비스 재시작 정책은 이 문서 뒤의 OM9와 OM6에서 변경했습니다.
 
 개발 서버에서 실제 명령과 앱 구성을 사용하고 수신 함수만 대역으로 바꿨습니다. 수정 전에는 폴더가 없으면 운영체제 오류 번호와 경로만 나왔습니다. 빈 폴더를 주면 계정 0개로 수신 함수에 도달하고 프로젝트 저장소까지 생겼습니다. 첫 관리자 입력을 마치지 못한 설치에서도 서버가 시작됐습니다.
 
@@ -109,4 +111,319 @@ code=exited, status=226/NAMESPACE
 
 **업데이트 후 서비스 등록**
 
-새로 등록한 서비스는 데이터 폴더 확인 단계에서 종료 코드 78로 멈추면 자동으로 다시 시작하지 않습니다. 이전에 등록한 서비스는 같은 설정으로 다시 등록할 때까지 5초마다 시작을 다시 시도하되 누락된 데이터 폴더를 만들지 않습니다. 서비스 상태에 `226/NAMESPACE`가 보이면 실행 전에 서비스 관리자가 쓰기 허용 경로를 찾지 못했을 수 있습니다. 저널에 나온 경로와 마운트 상태부터 확인하십시오.
+이 단락은 첫 수정 당시의 안내입니다. 아래 OM6 결정으로 대체했습니다. 서비스는 5초마다 시작을 다시 시도하며 누락된 데이터 폴더를 만들지 않습니다. 서비스 상태에 `226/NAMESPACE`가 보이면 실행 전에 서비스 관리자가 쓰기 허용 경로를 찾지 못했을 수 있습니다. 저널에 나온 경로와 마운트 상태부터 확인하십시오.
+
+## R751 후속 점검 · 데이터 디스크가 보이지 않을 때의 설치와 유지 관리
+
+서버 시작을 막아도 설치를 다시 실행하면 빈 마운트 지점에 관리자를 만들 수 있었습니다. 예약 백업은 실패 표시와 잠금 파일을 남겼고, 백업 뒤 재시작과 인증서 발급, 선택 파일 설치, 판정 장치 확인, 업그레이드도 원래 디스크가 없는 곳에 폴더를 만들었습니다.
+
+### 확인 기준과 기록
+
+셸 명령은 `deploy/require-data`를 거쳐 Python 명령과 같은 `deploy/prepared.py`의 `require_prepared`를 실행합니다. 표준 라이브러리로 기존 `accounts/accounts.sqlite`만 읽기·쓰기 모드로 열어 미완료 쓰기를 복구한 뒤 `users`에 계정이 하나라도 있는지 확인합니다. 경로 기록이나 빈 계정 파일만으로는 시작할 수 없습니다. 준비되지 않았으면 경로와 디스크 연결, 마운트, 서비스 설정을 확인하는 방법을 알리고 78로 끝냅니다. 데이터 폴더 아래에 잠금 파일이나 실패 표시를 남기지 않습니다.
+
+첫 설치와 복원은 계정이 없을 때도 가능합니다. 이때는 서비스 계정의 설정 폴더(`XDG_CONFIG_HOME` 또는 홈의 `.config`)에서 웹 서버와 예약 백업 유닛의 데이터 경로, 환경 파일의 `MV_DATA`, 별도 지정한 `MODU_SERVICE_ENV`와 설치 폴더의 `.team-backend/.installed-data`를 확인합니다. 설치할 때 만든 유닛의 `ReadWritePaths` 중 첫 경로가 데이터 폴더입니다. 어느 한 곳이라도 같은 경로를 가리키면 디스크를 확인하라는 문장을 출력하고 중단합니다. 운영자가 이 경로에 새로 설치하거나 복원하기로 결정한 경우에만 첫 준비 명령에 `--new-installation`을 붙입니다. 이 옵션으로 기존 자료를 덮어쓸 수는 없습니다. 경로가 등록되지 않았다면 인증서나 첫 관리자 비밀번호 파일만 있어도 첫 설치를 진행합니다.
+
+`.team-backend/.installed-data`에는 데이터 폴더의 절대 경로 한 줄만 저장합니다. 계정이 만들어진 것을 확인한 뒤 같은 폴더의 임시 파일을 이름 변경으로 교체합니다. 이전 설치는 준비된 폴더에서 설치, 업그레이드, 시작 중 처음 실행한 명령이 기록을 채웁니다. 이동한 폴더에 계정이 있으면 새 경로를 기록합니다. `.team-backend/.installed-options`는 장치와 설치 옵션을, `.team-install-lock.log`는 설치 작업을 기록합니다. 둘 다 데이터 경로 기록을 대신하지 않습니다. `deploy/uninstall:75–78`에서 실행 환경과 함께 경로 기록도 지웁니다. 남겨 둔 서비스 환경 파일은 이후에도 확인합니다. 경로 기록은 백업 대상이 아닙니다.
+
+기록은 설치 폴더와 서비스 계정 단위입니다. 이전 버전에서 서비스를 등록하지 않았고 경로 기록도 남기기 전에 디스크를 분리했다면 첫 설치와 구별할 수 없습니다. 읽기 전용 서비스나 컨테이너에서는 설치 폴더의 기록을 만들거나 바꿀 수 없을 때 경고하고 준비된 데이터로 시작합니다. 이때 서비스 등록 정보가 있으면 그 정보가 보호합니다. 쓰기 가능한 설치 환경에서 설치나 업그레이드를 실행하면 기록이 남습니다.
+
+### 명령별 확인 위치
+
+| 명령 | 처음 확인하는 곳과 동작 |
+| --- | --- |
+| `deploy/install` | 47행에서 첫 설치 여부를 확인하며, 123–125행에서 관리자 준비와 경로 기록을 마치고 실행 환경을 설치합니다. |
+| `deploy/offline/start`, `deploy/offline/prove-service` | 12·14행에서 첫 준비와 시작을 구분합니다. 검증용 서버도 6행에서 인증서를 만들기 전에 확인합니다. |
+| `deploy/run`, `deploy/install-service` | 각각 17행과 68행에서 포트 확인이나 인증서 생성에 앞서 확인합니다. |
+| `deploy/self-signed-cert`, `deploy/install-optional` | 각각 56행과 42행입니다. 등록되지 않은 경로에서는 계정보다 먼저 실행할 수 있습니다. 인증서 조회와 선택 파일 검증은 쓰지 않습니다. |
+| `deploy/install-runtime`, `deploy/register-pretrained` | 각각 175행과 6행에서 확인합니다. 설치 상태 조회는 쓰지 않습니다. |
+| `deploy/backup`, `deploy/backup-scheduled`, `deploy/resume-after-backup` | 각각 17행, 5행, 15행입니다. 예약 백업은 실패 표시를 쓰는 처리기를 등록하기 전에, 재시작은 이 백업이 서비스를 멈춘 경우에 잠금을 잡기 전에 확인합니다. |
+| `deploy/upgrade` | 46행에서 확인합니다. 이전 설치에 검사 도구가 없으면 61행에서 대상 커밋의 같은 Python 코드를 실행합니다. 되돌리는 도중 이전 코드로 바뀌었다면 53행에서 보관한 검사 도구를 확인한 뒤 실행합니다. |
+| `deploy/restore` | 21행에서 첫 준비 여부를 확인한 뒤 같은 옵션을 복원 명령에 전달합니다. |
+| `backend/team_server.py` | 851행에서 초기화, 856행에서 비밀번호 재설정, 964행에서 시작을 확인합니다. 870행은 초기화 성공 뒤 경로를 기록합니다. |
+| `backend/team_restore.py` | 2254행에서 백업, 점검, 이관, 복원을 확인합니다. `data_lock`도 폴더가 사라졌을 때 같은 오류를 냅니다. |
+| `backend/inspection_device.py` | 308행에서 장치 확인 전, 240행에서 기록 직전에 확인합니다. |
+
+### 복원과 예약 백업
+
+아직 없는 새 경로로 복원할 수 있습니다. 이미 있는 빈 폴더는 `team_restore.is_mount`가 운영체제의 마운트 여부와 `/proc/self/mountinfo`에서 확인합니다. 빈 마운트 지점에 디스크가 붙지 않았으면 명시 옵션을 주어도 복원하지 않습니다. 이 확인으로 연결된 디스크가 의도한 디스크인지는 구별할 수 없습니다. 등록된 경로에 새로 복원하는 방법은 배포 안내와 관리자 안내서에 반영했습니다.
+
+예약 백업을 거절하면 `modu-team-backup.service`가 실패 상태가 되고 원인은 `journalctl --user -u modu-team-backup.service`에 남습니다. 이 유닛은 한 번 실행하고 끝납니다. 다음 예약 시각은 타이머가 정합니다. 디스크를 다시 연결한 뒤에도 같은 설치의 유닛에 실패 상태와 종료 시각이 남아 있으면 `backup_schedule.read`와 `cut_short`가 이를 읽습니다. `operations_status.storage_issues`는 `backup_failed`, 백업 화면은 `scheduledCutAt`을 표시합니다. 자세한 문장은 저널에서 확인해야 합니다. 다음 성공이 있거나 재부팅 등으로 유닛 상태가 사라지면 이 실패를 데이터 폴더에서 복원해 표시할 수 없습니다. `test_a_run_killed_before_it_wrote_anything_is_a_failure_without_a_result`가 실패 표시 파일 없이 유닛 상태만 남은 경우와 다음 성공을 다룹니다.
+
+### 판정 장치 확인 명령을 부르는 곳
+
+- `deploy/install-runtime:151`의 `|| true`는 그대로입니다. GPU 선택 시에도 첫 계정을 만든 뒤 `install-runtime auto`를 부릅니다. 직접 실행해도 175행에서 먼저 확인하므로 시작부터 계정이 없으면 78로 끝납니다. 확인 뒤에 디스크가 사라지면 장치 확인 명령이 쓰기를 거절하지만 이 줄은 오류를 전달하지 않습니다. 실제 GPU 설치는 실행하지 않고 순서를 코드로 확인했습니다.
+- `deploy/run:63`은 17행을 통과한 폴더만 사용합니다. 이후의 장치 확인 실패는 기존처럼 CPU로 처리하며 서버 시작에서도 계정 저장소를 확인합니다.
+- `scripts/rebuild/gpu_install_check.py:17`은 `gpu_exercises.settings`가 `GPU_SET_DATA`에서 얻은 `args.data`를 넘깁니다. 설치한 폴더가 준비되지 않았으면 `check_output`이 78을 받아 중단합니다.
+- `backend/upgrade_comparison.py:902`는 대조할 버전에서 `probe-read-only --print-device`를 실행합니다. 경로나 계정이 필요 없고 `checked_probe()`의 결과만 출력합니다. 명령행 해석기가 새 명령을 모른다고 답할 때만 이전 방식으로 임시 폴더에 기록하고 지웁니다. 시간 초과, 다른 오류와 잘못된 출력은 다시 실행하지 않습니다. 답이 없으면 CPU를 쓰는 기존 규칙은 유지했습니다.
+
+### 설치와 복구 절차를 읽어 본 결과
+
+- `.github/workflows/installed-service.yml`에서 `service_settings.sh`는 서비스의 쓰기 제한을 조사합니다. `installed_service.sh:19–28`은 사전 점검 뒤 첫 비밀번호 파일만 있는 미등록 경로에 설치합니다. 계정을 만든 뒤 선택 파일을 설치하고 자체 서명 인증서를 발급하며 서비스를 등록합니다. 시작과 로그인, 학습, 판정, 쓰기 제한 확인은 모두 준비된 경로에서 진행합니다.
+- `.github/workflows/customer-life.yml`의 A는 `customer_life.sh`에서 공개 버전을 설치한 뒤 인증서와 서비스를 준비합니다. 백업과 업그레이드, 되돌리기와 재업그레이드는 계정이 있는 폴더에서 실행합니다. 복원 두 번은 타이머와 서버를 멈추고 각각 기록에 없는 새 경로로 진행합니다. 복원 뒤 서비스 설정과 인증서를 옮겨 등록합니다. 삭제 후 다시 설치할 때는 기존 계정이 남아 있습니다.
+- B는 이전 버전을 백업하고 서비스 설정과 유닛을 옮긴 뒤 `deploy/offline/build`와 묶음 검증을 실행합니다. 묶음의 `install --no-init`은 실행 환경만 준비합니다. 첫 설치는 인증서만 있는 미등록 경로에서 `--init-only`를 실행하며, 오프라인 업데이트는 계정이 남아 있는 기존 경로를 사용합니다. 되돌릴 때는 새 데이터를 옮기고 **이전 공개 버전**의 `deploy/restore`를 실행합니다(362행). 현재 고정된 공개 버전에는 경로 확인과 새 옵션이 없습니다. 앞으로 이 규칙을 포함한 버전으로 기준을 올리면 이 단계는 등록된 경로로 복원하므로 디스크를 확인한 뒤 `--new-installation`을 명시해야 합니다.
+- C는 별도 디스크를 마운트한 뒤 첫 설치를 하고 공간 부족, 백업·설치·이관 중단과 포트 충돌을 재현합니다. 업그레이드와 복구 명령을 시작할 때 계정이 남아 있습니다. `upgrade_rehearsal.sh`도 준비된 경로에서 업그레이드하고 서로 다른 새 경로로 복원합니다. 이들 여정의 스크립트와 워크플로는 바꾸지 않았습니다.
+- `web/scripts/team-e2e.sh`와 `web/e2e-tour/first-two-days.sh`는 복원 점검과 첫날 화면에서 사용할 예약 백업을 준비합니다. 계정 없는 폴더의 백업을 시험하는 절차는 아니었습니다. 전자는 백업용 관리자를 따로 준비하고 후자는 첫 관리자 준비를 백업 앞으로 옮겼습니다. 계정이 없는 백업의 거절은 `test_team_data_start.py`에서 확인합니다.
+
+### OM4·OM5·OM9 · 계정 저장소 확인 결과
+
+아래 ‘경로’ 자리에는 실제 절대 경로가 나옵니다. 종료 코드는 이 확인에서 중단했을 때의 값입니다. 통과한 명령의 최종 결과는 각 명령이 결정합니다.
+
+| 상태 | 종료 코드 | 안내 |
+| --- | --- | --- |
+| 경로 없음 | 78 | 데이터 폴더 ‘경로’를 찾을 수 없습니다. 디스크가 연결되고 마운트되었는지, 폴더를 다른 위치로 옮겼는지, 서비스 설정의 폴더 경로가 맞는지 확인하십시오. 처음 설치할 때만 `deploy/install` 또는 `deploy/offline/start --init-only`로 설치를 완료하십시오. |
+| 계정 파일 없음 | 78 | 데이터 폴더 ‘경로’에 설치가 완료된 기록이 없습니다. 데이터 디스크가 마운트되지 않았거나 설치가 끝나지 않았을 수 있습니다. 디스크 연결과 서비스 설정의 폴더 경로를 확인하십시오. 처음 설치할 때만 `deploy/install` 또는 `deploy/offline/start --init-only`로 설치를 완료하십시오. |
+| 등록된 경로에서 첫 설치 또는 복원 시도 | 78 | 데이터 폴더 ‘경로’에 설치가 등록되어 있습니다. 디스크가 연결되지 않았을 수 있습니다. 마운트 상태와 서비스 설정의 경로를 확인하십시오. 이 경로에 새로 설치할 때만 첫 설치 명령에 `--new-installation`을 붙여 다시 실행하십시오. 복원 명령에서는 마지막 문장이 ‘이 경로에 새로 복원할 때만 복원 명령에 `--new-installation`을 붙여 다시 실행하십시오.’입니다. |
+| 등록 정보 확인 실패 | 78 | 데이터 폴더 ‘경로’의 설치 등록 여부를 확인할 수 없습니다. 서비스 설정을 확인하십시오. |
+| 폴더에 쓰기 불가 | 78 | 데이터 폴더 ‘경로’에 쓸 수 없어 계정 저장소를 복구할 수 없습니다. 디스크가 읽기 전용인지, 서비스 계정에 쓰기 권한이 있는지 확인하십시오. |
+| 미완료 복원 | 78 | 데이터 폴더 ‘경로’의 복원이 끝나지 않았습니다. 같은 백업과 경로로 복원을 다시 실행하십시오. 복원 명령 자체는 기존 중단 기록을 검증합니다. |
+| 폴더 밖을 가리키는 계정 파일 | 1 | 데이터 폴더 ‘경로’의 계정 저장소가 폴더 밖을 가리킵니다. 바로 가기를 지운 뒤 다시 실행하십시오. |
+| 일반 파일 아님 | 78 | 데이터 폴더 ‘경로’의 계정 저장소가 일반 파일이 아닙니다. 설치 경로를 확인하십시오. |
+| 하드 링크 | 1 | 데이터 폴더 ‘경로’의 계정 저장소에 하드 링크가 있습니다. 다른 이름을 지운 뒤 다시 실행하십시오. |
+| 읽기 권한 없음 | 78 | 데이터 폴더 ‘경로’의 계정 파일을 읽을 수 없습니다. 서비스 계정의 읽기 권한을 확인하십시오. |
+| 계정 파일이나 상위 폴더에 쓰기 불가 | 78 | 데이터 폴더 ‘경로’의 계정 저장소에 쓸 수 없습니다. 파일과 상위 폴더의 쓰기 권한을 확인하십시오. |
+| 저널에 접근하거나 복구할 수 없음 | 78 | 데이터 폴더 ‘경로’의 계정 저장소를 복구할 수 없습니다. 디스크 상태와 계정 파일 및 저널의 읽기·쓰기 권한을 확인하십시오. |
+| 빈 파일 | 78 | 데이터 폴더 ‘경로’의 계정 파일이 비어 있습니다. 원래 디스크와 백업의 계정 파일을 확인하십시오. |
+| 형식 오류 | 78 | 데이터 폴더 ‘경로’의 계정 파일 형식이 올바르지 않습니다. 원래 계정 저장소의 위치를 확인하십시오. |
+| 잘린 파일 | 78 | 데이터 폴더 ‘경로’의 계정 파일이 일부만 남아 있습니다. 디스크를 점검하고 온전한 백업에서 복원하십시오. |
+| 무결성 또는 구조 오류 | 78 | 데이터 폴더 ‘경로’의 계정 저장소가 손상되었거나 구조가 다릅니다. 백업을 확인하고 복원하십시오. |
+| 계정 0개 | 78 | 데이터 폴더 ‘경로’의 계정 저장소에 계정이 없습니다. 원래 디스크와 백업을 확인하십시오. |
+| 다른 작업이 사용 중 | 1 | 데이터 폴더 ‘경로’의 계정 저장소를 다른 작업이 사용 중입니다. 작업이 끝난 뒤 다시 시도하십시오. |
+| 그 밖의 접근 오류 | 78 | 데이터 폴더 ‘경로’의 계정 저장소를 읽을 수 없습니다. 디스크와 접근 권한을 확인하십시오. |
+| 설치 경로 기록 실패 | 78 | 데이터 폴더 ‘경로’의 경로를 저장할 수 없습니다. 설치 폴더의 쓰기 권한을 확인하십시오. 시작 때 설치 폴더가 읽기 전용이면 경고 후 진행합니다. |
+| 정상 계정 또는 원상 복구된 계정, 허용된 첫 준비 | 통과 | 추가 안내 없음 |
+| 사람이 만든 빈 일반 폴더에 복원 | 1 | 복원 대상 ‘경로’이 이미 있습니다. 디스크를 마운트한 빈 폴더나 아직 없는 새 데이터 경로를 지정하십시오. |
+
+계정 저장소는 `shared_accounts.AccountStore`가 SQLite 기본 롤백 저널 방식(`DELETE`)으로 엽니다. 정전으로 커밋 전의 변경이 본 파일에 남은 경우 읽기 전용 연결에서 되돌릴 수 없었습니다. 이제 공통 검사에서 기존 파일만 여는 `mode=rw`로 연결해 첫 읽기(`PRAGMA schema_version`)에서 SQLite가 복구하도록 합니다. 그 뒤에 헤더, 페이지 길이, `quick_check`, 계정 열과 첫 행을 확인합니다. 계정이 없던 위치에는 파일을 만들지 않습니다. 복구할 저널은 지우거나 무시하지 않습니다. OM9 사례는 커밋되지 않은 변경과 저널을 함께 되놓고 첫 시작과 두 번째 시작이 모두 성공하며 저널이 처리된 것을 확인합니다. 별도 사례가 저널 모드와 읽기 불가능한 저널의 거절도 확인합니다.
+
+시작 전에 이번 수정으로 여는 데이터베이스는 계정 저장소 하나입니다. 장치 확인과 기록 전, 설치 경로 기록 전에도 같은 검사를 통과합니다. 장치 기록 자체는 JSON이고 경로 기록은 텍스트입니다. 둘 다 SQLite를 열지 않습니다. `team_server`에서 시작 전에 `team_restore.account_summary`를 부르던 경로는 없어졌습니다. `team_restore`의 백업에서 계정 요약과 비밀 설정을 뺀 사본을 읽기 전에는 명령 진입 때 원본 계정을 복구합니다. 복원할 때 계정 요약은 백업에서 꺼낸 사본을 검사합니다. 이 함수들은 독립적으로 읽기 전용 연결을 열면 저널을 복구하지 못합니다. 그 밖에 판정 기록의 목록과 시각, 사진 유실, 알림 수신처를 읽는 연결은 백업·복원용입니다. 이번에 시작 전에 새로 여는 WAL 저장소는 없습니다.
+
+### OM6 · 늦게 연결된 디스크
+
+서비스의 `RestartPreventExitStatus=78`을 없앴습니다. `Restart=on-failure`와 `RestartSec=5`로 재시도합니다. 관리자는 상태에서 `activating (auto-restart)`와 `status=78/CONFIG`를, 저널에서 위의 경로와 조치 문장을 볼 수 있습니다. 디스크가 돌아오면 별도 시작 명령이 필요 없습니다. 이전에 등록한 서비스도 실패 후 재시도합니다. 새로 등록할 때 데이터 경로만 `ReadWritePaths=-…`로 지정하여 경로 자체가 없어도 서비스 관리자가 실행 전에 `226/NAMESPACE`로 끝내지 않게 했습니다. 기존 등록을 바꾸지 않으면 경로가 없을 때 종전 시스템 문장이 보일 수 있습니다.
+
+쓰기 제한이 적용된 경우 해당 경로가 사라지면 상위 폴더는 `ProtectSystem=strict`와 `ProtectHome=read-only` 범위에 남아 있어 서비스가 경로를 만들 수 없습니다. 별도 허용한 검사 폴더와 가중치 경로, 격리된 임시 폴더의 권한은 그대로입니다. 운영체제에서 이 제한을 지원하지 않아 설치 시 제한을 뺀 경우에도 시작 스크립트가 먼저 중단합니다.
+
+`mvg workflow installed-service.yml` 실행 52733719496(`23ff0ec2ff`)은 두 작업 모두 통과했습니다. 각 운영체제에서 빈 폴더와 없는 폴더를 차례로 두고, 각 상태에서 두 차례 한국어 거절과 경로 불변을 확인했습니다. 실제 폴더를 되놓은 뒤 자동으로 다시 응답하기까지 호스팅 환경의 Ubuntu 24.04에서는 각각 19초, Ubuntu 22.04에서는 각각 24초가 걸렸습니다. 두 작업 모두 원래 데이터 폴더에서 서비스가 실행 중임을 마지막에 확인했습니다.
+
+계정 복구까지 포함한 `2d49483aa`에서 같은 `mvg` 실행 52736174590의 두 작업도 통과했습니다. 빈 폴더와 없는 경로 순으로 Ubuntu 24.04에서 15초와 14초, Ubuntu 22.04에서 24초와 24초였습니다. 각 경우에 거절 두 번, 경로 불변, 시작 명령 없는 회복과 최종 정상 기동을 확인했습니다. 두 실행의 시간은 각 호스팅 작업에서 기존 설치 여정을 마친 뒤 측정한 값이며 개발 서버나 실제 장비의 복구 시간은 아닙니다.
+
+### OM7·OM8 · 학습 묶음과 판정 사유
+
+검출과 영역 분할의 `training_catalogue`는 두 작업의 학습 입력을 만드는 `snapshot`과 같은 `detection.assign_state`를 확인한 사진의 사본에 적용합니다. 학습 배정 결과만 세고 분류와 같은 곳에서 묶음 크기의 상한을 적용합니다. 웹에서 다시 계산하지 않습니다. 훈련 자료의 분할과 엔진 코드는 그대로입니다. 별도 엔진인 회전 박스 실험 모델은 `rfdetr_fit`이 설정값을 그대로 사용해 표시값도 4입니다.
+
+검토자가 넣은 12장(학습 2장, 검증 10장)은 사진별 표시는 있으나 이전 학습과 분할 기록이 모두 없었습니다. 개발 서버에서 확인한 결과 이 상태에서는 두 작업 모두 첫 학습 규칙대로 9장과 3장으로 다시 나눠 묶음이 4였습니다. 같은 사진의 분할 기록이 있으면 두 작업 모두 2장과 10장이 유지돼 묶음이 2였습니다. 이 차이는 입력을 직접 만든 사례에서 확인했으며 화면에서 정한 분할이 유실되는 현상은 확인되지 않았습니다. `test_dense_batch_catalogue.py`는 첫 학습, 일부만 배정된 자료, 입력 참조가 없는 옛 학습을 두 작업에서 검사합니다. 옛 학습은 `splits.record`가 사진별 표시를 분할 기록으로 쓰므로 2장과 10장을 유지합니다.
+
+판정 결과와 웹의 `enhancement_mismatch` 문장을 ‘학습 기록과 모델 파일의 화질 개선 설정이 다릅니다. 모델 담당자가 다시 학습해야 합니다.’로 통일했습니다. 개발 서버의 임시 팀 서버에 예제 사진과 판정 기록을 넣고 1366×768과 1920×1080에서 위치 검출·영역 분할 경량형의 고급 학습 설정, 결정 기록 목록과 상세를 원래 크기로 확인했습니다. 학습 두 장을 기록했을 때 두 화면에서 모두 ‘한 번에 보는 사진 수’의 빈칸과 기본값에 2가 보였습니다. 작은 화면의 목록에서 긴 안내가 잘려 문장을 줄이고, 다시 캡처해 두 줄 안에 조치까지 나오는 것을 확인했습니다. 상세에는 원본 사진을 찾지 못한 안내도 따로 표시됩니다. 캡처는 저장소 밖에 두었습니다.
+
+### 검토자가 작성한 시험의 변경 내역
+
+기준은 `e702f46855`에 합쳐진 `test_crosscheck_openmarks_2026_12_30.py`입니다. 검토자가 복구한 가져오기와 검출용 이름표 및 12장 준비 자료를 유지했습니다. 예상 실패 표시를 모두 걷어낸 뒤 표시를 만들던 공통 함수도 지웠습니다.
+
+| 사례 | 변경 | 이유 |
+| --- | --- | --- |
+| `prepared` 공통 준비 | 첫 준비에 `--new-installation` 추가 | 이 대역은 준비하기 전부터 서비스가 경로를 등록해 두었습니다. 명시한 첫 설치만 허용합니다. |
+| `test_a_start_after_a_power_failure_in_a_write_of_the_accounts` | OM9 예상 실패 표시 제거 | 복구 가능한 저널로 두 번 시작하고 자동 복구를 확인했습니다. |
+| `test_a_repeated_installation_does_not_begin_a_second_one_on_a_missing_disk` | OM1 표시 제거, 설치 대역의 인터프리터 교체 대상 줄을 현재 대역에 맞춤 | 공통 대역도 준비된 저장소를 만듭니다. 이 사례는 계속 실제 계정 프로그램을 사용합니다. |
+| `test_no_entry_writes_where_the_disk_is_not_mounted` | OM2·OM3의 매개변수별 표시와 표시용 사전 제거 | 쓰기 전후 비교와 명령별 매개변수를 모두 유지했습니다. |
+| `test_no_entry_writes_where_the_disk_is_not_mounted`의 두 서비스 등록 경로 | 설치 자료를 저장소 안의 임시 폴더로 옮기고 78과 경로·디스크 안내까지 확인 | 호스팅 환경의 임시 경로는 서비스에서 볼 수 없어 디스크 확인보다 먼저 거절됐습니다. 기존 비교를 통과해도 OM3가 해결됐다는 뜻은 아니었습니다. |
+| `test_a_chosen_model_is_asked_and_recorded_under_the_same_basis`, `test_a_file_that_vanishes_after_the_last_check_ends_the_job_without_a_model` | 두 모델에 대해 이 사례 안에서만 사전 학습 금지 설정을 해제 | CPU 실행에서 요청 자체가 422로 끝났습니다. 앞 사례는 파일 확인을 대역으로 처리하고 뒤 사례는 임시 파일을 만들었다가 없앱니다. 기존 검증은 유지했습니다. |
+| `test_an_upgrade_leaves_an_empty_mount_point_as_it_is` | OM2 표시 제거 | 백업 폴더보다 먼저 설치를 확인합니다. |
+| `test_a_start_beside_an_account_store_that_cannot_be_used`, `test_a_start_on_a_folder_that_became_read_only` | OM4 표시 제거 | 계정과 폴더의 이상을 장치 기록 전에 거절합니다. |
+| `test_a_restore_into_a_folder_the_operator_made_says_what_path_to_name` | OM5 표시 제거 | 복원할 수 있는 경로를 안내합니다. |
+| `test_the_form_of_every_task_shows_the_batch_the_engine_uses` | 조정자의 결정에 따라 기존 12장의 학습 2장·검증 10장을 `frozenTrainingSplits`에 기록하고 OM7 표시 제거 | 실제로 2장을 유지하는 상태에서 확인합니다. 검토자의 마지막 검증문은 한 글자도 바꾸지 않았습니다. |
+| `test_a_photo_judged_with_other_enhancement_settings_than_the_training` | OM8에서 두 문구가 같고 담당자와 재학습을 말하는지 추가 확인. 웹 형식 검사에 따라 속성명과 값 사이에 줄바꿈도 허용하고 문자열 전체는 그대로 대조 | 기존 판정과 사유 코드 확인만으로는 잘못된 안내를 잡을 수 없었습니다. |
+
+개발 서버에서 `3234766e34`의 시험 자료와 분할 기록을 그대로 두고 `training_options.py`만 `e702f46855`의 수정 전 파일로 바꾼 뒤 `--runxfail`로 실행했습니다. 검출 세 모델과 영역 분할 두 모델이 모두 4를 보여 두 사례가 원래 검증문에서 실패했습니다. 파일을 되돌린 뒤 `2598b17fe`에서 같은 두 사례와 첫 학습·이전 버전·일부 배정 여섯 사례, 되돌리기 세 사례를 실행해 11개 모두 통과한 다음 OM7의 예상 실패 표시를 제거했습니다.
+
+### 업그레이드를 되돌리다가 중단된 경우
+
+업그레이드를 되돌리는 중간에도 복원 중단과 같은 파일 이름을 사용합니다. 이때 계정 폴더 자체가 이미 옮겨졌을 수 있습니다. 처음에는 이 상태를 전부 거절해 파일 이동이나 코드 교체 도중 실패하면 안내받은 재개 명령까지 막혔습니다. 이제 `deploy/upgrade --return`으로 이어서 실행할 때만 중단 표시의 내용, 설치 폴더에 보관된 기록의 해시, 되돌리기 단계와 설치 경로를 대조한 뒤 진행합니다. 실제 이동 전에는 기존 도구가 사본과 도구 전체를 다시 확인합니다. 일반 시작과 업그레이드에는 이 예외가 적용되지 않습니다. 미완료 표시만 만들어 둔 경우도 두 번 거절하고 경로가 바뀌지 않는지 점검했습니다.
+
+### 후속 수정의 검증 기록
+
+`cc3844f027` 이후 검토본 `0de613025e`, `294a77d12f`, `e702f46855`와 R760이 포함된 `5a680c2db9`를 차례로 합쳤습니다. 공통 확인은 `558ba8c3b1`, 설치 경로 기록과 첫 준비 예외는 `6530a7b5be`·`6bc4a10a45`, 기록 없는 장치 확인은 `4c2e072f7a`, 계정 검사와 서비스 재시도는 `41c9aa66ac`·`23ff0ec2ff`·`88d0a9bc51`, 중단된 되돌리기 재개는 `2598b17fe6`입니다. 묶음 크기와 사유 안내는 `20b020f4eb`·`d8ce8254ad`·`76c438514b`, 검토 사례와 새 분할 시험은 `cd927eca75`·`0e1bec515c`입니다. 요청·응답 모델을 바꾸지 않아 형식 생성기는 실행하지 않았습니다.
+
+#### 수정 도중 실패한 사례와 재확인
+
+아래는 개발 서버 `mvr`의 실행별 수치입니다. 중복 실행을 합산하지 않았습니다.
+
+- 첫 11개 파일은 404개 통과, 1개 건너뜀, 2개 실패였습니다. `backend/tests/test_crosscheck_deploy_2026_12_22.py::test_refusal_cleans_up_before_restart`에서 대상 밖에 둔 손상 파일을 백업이 건너뛰었습니다. `backend/tests/test_second_start.py::test_real_second_start_replays_from_the_recorded_seed`는 별도 문제 R760으로 중단됐습니다.
+- 자동 정리 플러그인을 끄고 위 백업 사례, `backend/tests/test_backup_secrets_by_hand_2026_12_22.py::test_a_failed_backup_leaves_nothing_behind_and_starts_the_service_again`, `backend/tests/test_crosscheck_openmarks_2026_12_30.py::test_the_form_of_every_task_shows_the_batch_the_engine_uses[detection]`, `backend/tests/test_crosscheck_openmarks_2026_12_30.py::test_the_form_of_every_task_shows_the_batch_the_engine_uses[segmentation]`을 실행해 4개가 실패했습니다. 당시 검출의 이름표와 검토 사진 수가 잘못됐고 분할 기록이 없었습니다. 위 표의 최종 준비 자료를 적용했습니다.
+- `88d0a9bc51`에서 정전·권한·잠금 등 9개는 통과하고 `test_refusal_cleans_up_before_restart`는 여전히 실패했습니다. 읽을 수 없는 학습 시간 저장소도 일반 파일로 백업할 수 있었습니다. `2d49483aa8`에서 백업할 때 반드시 설정을 읽고 지워야 하는 도우미 저장소를 손상시키도록 시험 자료를 바꿨습니다. 중단 뒤 재시작과 파일 정리에 관한 검증문은 유지했습니다.
+- `2d49483aa8`의 12개 파일에서 439개 통과, 2개 건너뜀, 1개 실패였습니다. `backend/tests/test_data_folder_links.py::test_a_link_that_stays_inside_the_data_folder_is_no_reason_to_stop`이 바로 가기에서 계정을 만들려다 멈췄습니다. 플러그인을 끄고 이 사례와 위 백업 거절을 다시 실행했을 때도 바로 가기 사례만 실패했습니다. `47b6c47ca1`에서 계정부터 준비하고 옮긴 뒤 연결하니 해당 파일 23개가 통과했습니다.
+- `47b6c47ca1`의 10개 파일에서 441개 통과, 1개 실패였습니다. `backend/tests/test_server_setup.py::test_forced_stop_preserves_unconfirmed_attempt_and_previous_backup`은 백업을 끊기 전에 계정이 없어 거절됐습니다. 플러그인을 끈 재실행도 같았습니다. `b9433fc524`에서 계정이 있는 상태로 바꿔 해당 파일 60개가 통과했습니다.
+- `76c438514b`의 15개 파일은 542개 통과, 3개 실패였습니다. `backend/tests/test_crosscheck_deploy_2026_12_22.py::test_rollback_failures_keep_a_recoverable_copy[git]`과 `backend/tests/test_crosscheck_deploy_2026_12_22.py::test_rollback_failures_keep_a_recoverable_copy[mv]`는 플러그인을 꺼도 실패해 위와 같이 재개 조건을 고쳤습니다. R760은 pytest의 루트가 `backend`여서 전체 경로를 준 제외 옵션이 듣지 않고 다시 실행됐습니다. 두 차례 멈춘 엔진은 담당 조정자가 해당 프로세스 번호와 작업을 확인하고 종료했습니다. 최초 실행에서 제 TERM 신호만으로는 종료되지 않았습니다. 조정자의 지시에 따라 R760 수정본을 합친 뒤 `3234766e34`에서 해당 파일 전체를 실행해 5개 통과했습니다. 최종 실행에서도 제외하지 않았습니다.
+
+#### 화면과 브라우저
+
+- 개발 서버 `mvr`에서 임시 팀 서버로 `admin-setup.spec.ts`, `server-care.spec.ts`, `rehearsal.spec.ts`와 화면 확인용 임시 시험을 실행했습니다. 첫 실행은 19개 통과, 1개 건너뜀, 1개 실패였습니다. `[team] › e2e-team/server-care.spec.ts:69:1 › 업그레이드 준비는 상태와 명령을 보이고 사전 점검만 실행한다`에서 제가 화면 확인용으로 넣은 판정 기록 8건이 업그레이드 점검에 잡혔습니다. 화면 확인을 해당 점검 뒤로 옮겨 20개 통과, 1개 건너뜀, 실패 없음이었습니다. 전용 GPU 설치가 필요한 사례는 실행하지 않았습니다.
+- `mvg http` 실행 52737456061(`9c6fca11f9`)은 57개 통과, 1개 건너뜀, 실패 없음입니다. `criterion-change`, `enhancement`, `ocr`, `site-time`, `status-reads`, `training-facts`, `training-rounds`, `training` 여덟 브라우저 파일을 실행했습니다.
+
+#### 최종 검증
+
+개발 서버에서 진행한 백엔드 검사는 한 번에 한 작업, 최대 네 프로세스였습니다. 아래 두 묶음은 `0e1bec515c`에서 실행했습니다. 30개 파일에서 1,138개 통과, 2개 건너뜀, 실패와 예상 실패는 없었습니다.
+
+- `mvr` 첫 묶음은 621개 통과, 2개 건너뜀입니다. `test_crosscheck_deploy_2026_12_22.py`, `test_crosscheck_openmarks_2026_12_30.py`, `test_site_zone_installation_2026_12_24.py`, `test_crosscheck_firstday_2026_12_22.py`, `test_backup_restore_review_2026_12_22.py`, `test_server_care_2026_12_22.py`, `test_team_data_start.py`, `test_installer_first_day.py`, `test_dense_batch_catalogue.py`, `test_opened_server.py`, `test_service_text_encoding.py`, `test_release_gate.py`, `test_site_time_guard.py`, `test_second_start.py`, `test_kept_memory_limit_2026_12_30.py`를 실행했습니다. 검토자의 105개와 재시작 5개가 모두 통과했습니다. 개발 서버에 장치 조회 명령이 있어 명령이 없을 때의 한 사례를 건너뛰었고, 호스팅 환경에서만 허용하는 이미지 빌드도 건너뛰었습니다.
+- `mvr` 둘째 묶음은 517개 통과입니다. `test_crosscheck_allowed_folders_round2_2026_12_22.py`, `test_release_lock_records.py`, `test_backup_secrets_by_hand_2026_12_22.py`, `test_crosscheck_joins_2026_12_29.py`, `test_folder_grants_upgrade_2026_12_22.py`, `test_team_restore_photos.py`, `test_upgrade_comparison.py`, `test_server_setup.py`, `test_team_relocation.py`, `test_data_folder_links.py`, `test_install_guards.py`, `test_inspection_device.py`, `test_inspection_probe_process.py`, `test_acceptance_service_sandbox.py`, `test_container_backup.py`를 실행했습니다.
+- 공개 실행에서 제외된 시험의 첫 `mvr` 실행은 40개 통과, 2개 예상 실패, 1개 실패였습니다. 공개 실행에서 제외된 파일 한 개의 `test_a_failed_scheduled_backup_never_writes_outside_the_data_folder`가 계정부터 확인하면서 원래의 실패 처리에 도달하지 못했습니다. 플러그인을 끈 재실행도 같은 결과였습니다. `f3aeda70b0`에서 이 시험의 계정만 준비한 뒤 공개 실행에서 제외된 시험을 모두 다시 실행해 41개 통과, 2개 예상 실패, 실패 없음이었습니다.
+- `f3aeda70b0`의 `mvr` 브라우저 시험에서 `install-guidance.spec.ts`와 `admin-setup.spec.ts`는 10개 모두 통과했습니다.
+- `f3aeda70b0`에서 개발 서버의 `sh integrations/tests/server-test.sh`로 `test_doctor.py`, `test_replay.py`, `test_soak.py`를 실행했습니다. 63개 통과, 2개 건너뜀, 실패 없음입니다.
+- 웹 검사의 첫 실행은 개발 서버 `mvr`과 호스팅 `mvg web` 52746081149 모두 형식 검사에서 중단됐습니다. 형식 검사기가 지적한 `messages.enhancement.ts`의 한 줄을 `9e225d9609`에서 나눴습니다. 문구는 같습니다.
+
+### 사전 학습 파일이 없는 환경에서의 시험
+
+학습을 지시하는 서버에서만 `training_options.available`을 바꾼 탓에 학습 작업을 받은 별도 프로세스에는 가중치가 없었습니다. 그 프로세스는 학습 직전에 같은 함수를 다시 호출합니다. 시험용 엔진이 종료 코드 3을 내기 전에 ‘분류 경량형’의 파일이 없다고 거절했습니다. 또 후보 비교 시험은 학습 입력 기록만 남으면 모든 실패를 완료로 간주해 이 문제를 드러내지 않았습니다.
+
+`1472924435`에서 평가와 후보 비교에 쓰는 준비 함수 `stopping_engines`를 하나로 모았습니다. 이 시험에서만 두 엔진 실행 파일을 종료 코드 3을 내는 프로그램으로 지정하고, 임시 폴더에 경량형과 정밀형 각각의 대역 파일을 만듭니다. 실제 파일 이름은 제품의 `CACHE_FILES`에서 가져오며 서버와 작업 프로세스가 같은 폴더를 읽습니다. 후보 비교에서도 종료 코드 3을 확인해야 완료로 간주합니다. 제품 코드, 파일이 없어지는 시험, 실제 학습을 시작하는 환경은 바꾸지 않았습니다.
+
+새 시험 `backend/tests/test_stand_in_training_weights.py`는 두 폴더를 비운 상태에서 시작합니다. 실제 학습 입력에 경량형과 사전 학습이 지정되고 작업 프로세스가 대역 엔진까지 도달하며 처음의 빈 폴더에는 아무것도 쓰지 않는지 확인합니다. 이 파일은 `scripts/ci/suite.py`가 모든 백엔드 시험을 모으는 호스팅 `backend` 작업에서 실행합니다. 가중치나 별도 학습 환경이 있어야만 실행하는 조건은 없습니다.
+
+호스팅 `engine` 작업은 CPU용 별도 파이썬을 설치하고 `MODU_GETITUNE_PRETRAINED=0`으로 실행합니다. 분류 가중치는 제공하지 않습니다. `test_getitune_journey.live_daemon`도 기본값이 0이며 도우미의 `product_session`도 0을 지정합니다. 이 경로의 실제 경량형·정밀형 학습과 자동 후보 비교는 처음부터 학습합니다. 사전 학습을 명시적으로 요구하고 파일이 없는 경우에는 거절하는 것이 제품 규칙입니다. 이 거절과 파일 삭제, 비어 있거나 손상된 파일을 확인하는 시험은 각자 파일 상태를 정합니다. 재시작·후보 선택에서 직접 어댑터를 부르는 대역 시험은 같은 프로세스에서 파일의 유무를 지정하며 실제 재시작은 처음부터 학습합니다. 업그레이드 비교의 장치 확인은 모델을 학습하지 않습니다.
+
+#### 빈 폴더에서 재현한 실패
+
+개발 서버 `mvr`에서 수정 전 `f3aeda70b0`의 두 캐시 환경 변수 `PRETRAINED_WEIGHTS_CACHE_DIR`, `TORCH_HOME`을 같은 빈 임시 폴더와 그 아래 경로로 지정하고 별도 엔진 설정을 해제했습니다. 네 파일에서 228개 통과, 39개 실패, 건너뜀과 예상 실패 없음입니다. `test_no_page_compares_photos_2026_12_25.py`에서 22개 통과와 4개 실패, `test_evaluation_proves_its_photos_2026_12_25.py`에서 155개 통과와 35개 실패였습니다. `test_no_read_adds_a_file_to_a_designated_model_2026_12_25.py`의 19개와 `test_every_candidate_sees_the_region_of_its_search_2026_12_25.py`의 32개가 통과했습니다. 마지막 파일은 대역 엔진까지 가지 않아도 통과하던 상태입니다. 아래 39개 모두 같은 경량형 파일 거절로 종료 코드 3을 보지 못했습니다.
+
+```text
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_a_model_from_before_the_manifests[classification]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-another picture]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-in another mode]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-in another size]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-missing]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-no picture]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-one pixel changed]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-the original changed]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-the original missing]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-the same pixels in other bytes]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-the unmasked original]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[classification-turned]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-another picture]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-in another mode]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-in another size]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-missing]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-no picture]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-one pixel changed]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-the original changed]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-the original missing]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-the same pixels in other bytes]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-the unmasked original]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_under_a_masked_region[validation scores-turned]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_without_a_region[classification-missing]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_without_a_region[classification-one byte changed]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_without_a_region[classification-the same pixels in other bytes]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_without_a_region[validation scores-missing]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_without_a_region[validation scores-one byte changed]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_an_evaluation_without_a_region[validation scores-the same pixels in other bytes]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_the_photo_that_is_refused_is_the_last_and_the_model_was_given_none[classification]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_the_photo_that_is_refused_is_the_last_and_the_model_was_given_none[validation scores]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_the_photos_that_are_as_they_were_are_evaluated[classification-a masked region]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_the_photos_that_are_as_they_were_are_evaluated[classification-no region]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_the_photos_that_are_as_they_were_are_evaluated[validation scores-a masked region]
+backend/tests/test_evaluation_proves_its_photos_2026_12_25.py::test_the_photos_that_are_as_they_were_are_evaluated[validation scores-no region]
+backend/tests/test_no_page_compares_photos_2026_12_25.py::test_a_model_is_not_designated_on_a_photo_that_is_another_one[classification]
+backend/tests/test_no_page_compares_photos_2026_12_25.py::test_no_page_compares_photos_itself[classification]
+backend/tests/test_no_page_compares_photos_2026_12_25.py::test_the_time_of_a_new_model_is_measured_after_the_job_of_its_page[classification]
+backend/tests/test_no_page_compares_photos_2026_12_25.py::test_what_is_not_known_yet_never_reads_as_good[classification]
+```
+
+`1472924435`에서 `mvg web` 52750624170은 형식 확인, 린트, 단위 시험과 빌드를 모두 통과했습니다. 이 작업의 출력에는 단위 시험 수가 없습니다.
+
+### R359 후속 · 사유의 분류와 표본 집계
+
+`36c2a15d93`에서 다섯 거절 사유(`model_deleted`, `not_found`, `line_model_mode`, `enhancement_mismatch`, `unsupported_model`)를 모델이 판정하지 못한 경우로 분류했습니다. 라인 시간의 실패 목록과 현장 근거의 판정 없음 목록, 알림과 공유 사유 처리 시험, 재검 안내 설계표에 반영했습니다. `learned_enhancement_requires_review`, `calibration_processing_failed`, `insufficient_good_score_variation`은 모델 답이나 점수가 있어 기존 라인 시간 분류를 유지했습니다. 여덟 사유의 통지와 확인 절차는 개별 기록을 따릅니다.
+
+학습한 화질 개선 모델 때문에 재검이 된 사진은 실제 정책에서 표본에 들지 않았습니다. 나머지 두 점수 보류 사유는 사람이 확인하면 양품이나 검출한 불량으로 집계됐습니다. `b3f1362899`에서 `field_evidence.word`가 표본을 뽑을 때의 사유를 확인해 해당 부품을 두 수에서 뺐습니다. 사람의 결정으로 화면의 사유가 바뀌어도 이 규칙이 적용됩니다. 모델이 양품으로 보았으나 사람이 불량으로 확인한 경우에는 놓친 검사 기록 한 건이 그대로 남습니다.
+
+#### 개발 서버에서 수정 전후 확인한 경우
+
+- `mvr`에서 `1472924435`의 빈 가중치 폴더 15개 파일은 583개 통과, 1개 실패였습니다. `backend/tests/test_no_page_compares_photos_2026_12_25.py::test_the_time_of_a_new_model_is_measured_after_the_job_of_its_page[anomaly]`가 평가 작업 두 개를 보았습니다. 플러그인을 끈 단독 재확인과 기본 설정으로 파일 전체를 다시 실행했을 때는 통과했습니다. 원인을 단정하지 않았습니다.
+- `mvr`에서 `17b9c188b0`의 사유 분류 시험은 686개 통과, 10개 예상 실패입니다. `test_line_timing` 81개, `test_field_tally_2026_12_24` 180개, `test_notice_fields_2026_12_23` 32개, `test_every_shared_reason_ends_in_a_round_2026_12_25` 60개, `test_acceptance_service_unit` 4개가 모두 통과했습니다. 나머지는 `test_no_page_compares_photos_2026_12_25` 26개, 라인 시간 교차 확인 두 파일 29개와 37개, `test_evidence_outlook` 237개 통과와 10개 예상 실패입니다.
+- `mvr`에서 `17b9c188b0`의 표본 시험과 위 이상 탐지 한 사례를 플러그인 없이 실행해 9개 통과, 6개 실패였습니다. 이 중 화질 개선 두 사례는 실제 정책을 건너뛰고 표본을 만든 준비가 잘못됐습니다. `6f8d5817d2`에서 실제 정책을 거치도록 고치고 `e01c24f85c`에서 확인한 결과 9개 통과, 아래 화질 개선 이외의 네 사례가 실패했습니다. 이 네 사례에서 점수 보류의 유리한 집계를 재현했습니다.
+
+```text
+backend/tests/test_answer_of_the_model_2026_12_25.py::test_a_held_score_can_charge_a_miss_but_never_give_credit[True-OK-insufficient_good_score_variation]
+backend/tests/test_answer_of_the_model_2026_12_25.py::test_a_held_score_can_charge_a_miss_but_never_give_credit[False-NG-insufficient_good_score_variation]
+backend/tests/test_answer_of_the_model_2026_12_25.py::test_a_held_score_can_charge_a_miss_but_never_give_credit[False-NG-learned_enhancement_requires_review]
+backend/tests/test_answer_of_the_model_2026_12_25.py::test_a_held_score_can_charge_a_miss_but_never_give_credit[True-OK-learned_enhancement_requires_review]
+backend/tests/test_answer_of_the_model_2026_12_25.py::test_a_held_score_can_charge_a_miss_but_never_give_credit[False-NG-calibration_processing_failed]
+backend/tests/test_answer_of_the_model_2026_12_25.py::test_a_held_score_can_charge_a_miss_but_never_give_credit[True-OK-calibration_processing_failed]
+```
+
+#### 사전 학습 파일 없이 실행한 과정
+
+`mvr`에서 `e01c24f85c`의 가중치 캐시 두 곳을 비우고 GPU와 이상 탐지 엔진을 끈 채 자동 학습, 도우미, 자동 학습 재시작, 실제 CPU 엔진, 샘플 프로젝트, 후보의 평가 전 상태, 처음부터 학습, 여섯 번째 교차 확인을 실행했습니다. 8개 파일 171개 통과, 3개 건너뜀, 실패와 예상 실패 없음입니다. 건너뛴 것은 `test_getitune_journey`의 오프라인 특징 추출 1개와 `test_sample_project`의 특징 모델 2개입니다. 분류 가중치가 없어 건너뛴 과정은 없습니다.
+
+`mvr`에서 `5bd7f52250`의 가중치 폴더를 비우고 호스팅 CPU 실행과 같이 `MODU_GETITUNE_PRETRAINED=0`을 지정했습니다. 검토자의 `test_crosscheck_openmarks_2026_12_30`은 105개 모두 통과했습니다. 경량형과 정밀형의 시간 산정 및 파일 소실 네 사례도 실행했습니다. 두 서비스 설치 사례는 호스팅 환경에서 경로가 임시 폴더라는 이유만으로 먼저 중단되는 일을 막고, 폴더가 없거나 비어 있을 때 디스크 안내와 78을 확인했습니다.
+
+### 현장 근거 재집계와 업그레이드 안내
+
+`62be646661`에서 처음 여는 프로젝트별 판정 저장소의 `field_repairs`에 새 집계 기준 `stored_evidence_without_uncalibrated_credit`을 남깁니다. `field_evidence._recount_stored_evidence`가 이전 요약과 부품별 집계, 판정 기록에 나타난 기준을 함께 찾습니다. 운영 모델이 없는 프로젝트도 새 버전의 `upgrade_comparison.compare`가 보고서를 쓰기 전에 저장소를 엽니다. 기존 프로젝트에 저장소가 없으면 빈 저장소를 만들지 않습니다. 비교 전의 점검이나 이전 버전의 답을 기록할 때에는 이 절차를 실행하지 않습니다.
+
+이전 수와 새 수의 차이를 기준별로 구해 줄어든 양품과 검출한 불량을 각각 합합니다. 다른 기준에서 늘어난 수로 감소분을 상쇄하지 않습니다. 집계 결과와 기준 표시, `field_credit_recounts`의 두 수는 같은 저장점 안에서 바뀝니다. 이 표는 `backend/upgrade_changes.py`에 다시 만들 수 있는 집계로 등록했습니다. `test_held_score_recount`는 기록을 쓰는 순간에 오류를 일으켜 옛 요약만 남는지, 다음 시작에서 한 번만 다시 계산하는지, 시작과 비교를 반복해도 같은 숫자를 한 번만 기록하는지 확인합니다. 이전 요약의 기준을 뒷받침할 판정이 없거나 기존 집계에 포함된 판정 일부가 없어졌으면 두 수 모두 미상으로 남깁니다. `8447e4f838`은 손상된 판정의 색인을 만들지 못하는 경우에도 미상으로 안내하고, 기존 보고서가 읽지 못한 기록 목록을 유지합니다. 잠금이나 쓰기 실패를 완료로 처리하지 않습니다.
+
+업그레이드 명령의 출력과 저장한 보고서의 `notices` 및 기존 API에 추가한 문구는 다음 두 가지입니다. 관리자 화면의 기존 대조 카드는 이 목록을 표시하지 않습니다. 해당 화면과 응답 형식은 변경하지 않았습니다.
+
+- {name} · 판정 기록을 다시 집계해 확인한 양품 {good:,}개와 검출한 불량 {caught:,}개를 현장 근거에서 제외했습니다.
+- {name} · 판정 기록이 부족해 현장 근거에서 제외한 양품과 불량 수를 알 수 없습니다. 판정 기록과 백업을 확인하십시오.
+
+| 집계가 쓰이는 곳 | 보류한 점수로 할 수 없는 일 | 이번 배포에서 가능한 일 |
+| --- | --- | --- |
+| `field_evidence.permission`, `authority`, 검사·라인의 합격 조건 | 같은 모델과 기준으로 보정에 성공한 뒤에도 예전 검출 수로 목표를 충족하거나 자동 합격을 열 수 없습니다. | 자동 합격은 배포 설정으로도 닫혀 있습니다. 실제 배포 설정과 잠금을 푼 시험 설정에서 모두 확인합니다. |
+| `reentry_facts`, `pass_progress.conditions` | 재지정 뒤의 양품 한 개나 필요한 검출 수를 채울 수 없습니다. | 부품 집계와 사람 확인은 계속합니다. 재지정으로 자동 합격이 열리지 않습니다. |
+| `evidence_outlook.settled`와 `plan`, `routing_forecast.forecast` | 확인을 마친 검출 수나 목표 충족 여부를 부풀려 남은 검사량을 줄이지 못합니다. | 현재 배포는 자동 합격까지의 전망을 내지 않습니다. 잠금을 풀어도 근거가 된 불량이 없다고 답합니다. |
+| `routes._evidence_view`, `home_summary`, `report_cover.inspection_cover` | 검증된 모델이나 목표 충족으로 표시할 수 없습니다. | 새 검사 보고서와 현장 수는 표시됩니다. 과거 검사 시점의 기록 및 이미 출력한 문서는 바꾸지 않습니다. |
+| `calibration.proposal` | 이 표의 두 수를 사용해 기준 완화를 제안하는 경로가 없습니다. 별도로 확인한 분류 사진을 읽습니다. | 문제가 된 두 사유는 이상 탐지에서 나오며 이 제안은 분류만 지원합니다. |
+
+`5bd7f52250`의 개발 서버 `mvr` 15개 파일은 1,057개 통과, 10개 예상 실패, 2개 실패, 건너뜀 없음입니다. 위 교차 확인 외에 `test_held_score_recount`, `test_journey_notices_2026_12_30`, `test_life_sentences_2026_12_30`, `test_upgrade_changes_2026_12_23`, `test_upgrade_comparison`, `test_release_lock_upgrade`, `test_upgrade_report_words_2026_12_30`, `test_answer_of_the_model_2026_12_25`, `test_field_tally_2026_12_24`, `test_pass_progress`, `test_field_evidence`, `test_evidence_outlook`, `test_release_lock_pass`, `test_review_realdata_fixes_2026_12_18`을 실행했습니다.
+
+- `backend/tests/test_upgrade_comparison.py::test_an_approval_names_the_records_nobody_could_read`에서 잘린 판정 때문에 색인을 만들지 못했습니다. 위의 손상된 기록 처리로 이어진 사례입니다.
+- `backend/tests/test_upgrade_report_words_2026_12_30.py::test_the_release_comes_first_without_changing_which_photos_wait`에서 문구 비교 전에 검토 대기열의 `modelStops` 키가 없어 중단됐습니다. 공유 브랜치의 대기열 변경과 겹치는 사례여서 담당자에게 알렸습니다.
+
+`a5630980d0`에서 개발 서버 `mvr`의 `mv_free_apps`를 끄고 위 두 실패를 다시 확인했습니다. 같은 두 사례가 실패했고 8개가 통과했습니다. 현장 근거와 새 검사 보고서의 문구를 확인하는 다섯 사례는 모두 통과했습니다.
+
+#### 판정 100만 건의 첫 집계
+
+`2eb76271c8`의 개발 서버에서 `mvr`로 한 번 측정했습니다. 시험 대기열을 거치지 않은 단일 측정이며 이 작업의 다른 서버 실행은 없었습니다. 시작할 때 데이터 볼륨의 여유 공간은 321.881 GiB였습니다. 임시 프로젝트 한 곳에 판정마다 별도의 부품을 두고 보정에 실패한 점수와 사람이 확인한 불량을 100만 건 넣었습니다. 저장된 옛 요약은 검출 100만 개였습니다. 부품별 집계는 새로 구성했습니다. 기록 생성 시간과 애플리케이션의 나머지 초기화 시간은 포함하지 않았습니다.
+
+| 개발 서버에서 측정한 구간 | 시작 당시 부하 평균(1·5·15분) | 판정 저장소를 열고 집계와 변경 기록을 읽은 시간 | 제외한 양품·검출한 불량 | 남은 검출 수 |
+| --- | --- | --- | --- | --- |
+| 업데이트 후 첫 열기 | 20.27 · 39.54 · 45.45 | 152.167초 | 0개 · 1,000,000개 | 0개 |
+| 다시 열기 | 46.46 · 38.88 · 44.07 | 0.006초 | 0개 · 1,000,000개 | 0개 |
+
+프로세스의 저장소 준비 표시를 비운 뒤 두 번째로 열었습니다. 임시 폴더에 할당된 디스크 블록을 0.2초마다 확인한 최대 크기는 2,549,088,256바이트입니다. 측정 직후 판정 기록과 집계를 포함한 임시 폴더를 지웠고 여유 공간은 323.517 GiB였습니다. 실제 현장의 사진과 모델, 사용자 데이터는 사용하지 않았습니다.
+
+### 대조 도중 판정 기록을 쓰고 있을 때
+
+`2eb76271c8`의 개발 서버 `mvr` 실행에서 616개 통과, 1개 예상 실패, 7개 실패, 건너뜀 없음이었습니다. 잘린 판정의 보고와 승인 사례는 이때부터 통과했습니다. 앞서 적은 `backend/tests/test_upgrade_report_words_2026_12_30.py::test_the_release_comes_first_without_changing_which_photos_wait`의 대기열 키 오류와 아래 여섯 실패가 남았습니다. `4b224aca9f`에서 `mv_free_apps`를 끄고 `test_upgrade_record_busy`를 다시 실행해 같은 여섯 사례가 실패하고 3개가 통과했습니다.
+
+```text
+backend/tests/test_upgrade_record_busy.py::test_upgrade_waits_for_record_file[slow_request-preview]
+backend/tests/test_upgrade_record_busy.py::test_upgrade_waits_for_record_file[persistent-preview]
+backend/tests/test_upgrade_record_busy.py::test_upgrade_waits_for_record_file[persistent-predict]
+backend/tests/test_upgrade_record_busy.py::test_upgrade_waits_for_record_file[slow_request-predict]
+backend/tests/test_upgrade_record_busy.py::test_upgrade_waits_for_record_file[short-preview]
+backend/tests/test_upgrade_record_busy.py::test_upgrade_waits_for_record_file[short-predict]
+```
+
+판정 대조가 끝나기 전에 집계 결과를 읽으면서, 미리 보기와 판정 요청이 잠긴 저장소를 다시 확인할 기회를 잃었습니다. `a355bd89e0`에서 판정 대조를 먼저 마친 뒤 보고서를 만들기 직전에 집계 결과를 읽도록 했습니다. 기록 본문을 담을 열조차 없는 저장소에는 빈 표를 만들지 않습니다. 보고 단계에도 잠겨 있으면 종료 코드 5로 다시 시도하라고 안내합니다. 이때 추가한 문장은 “서버가 바빠 판정 기록을 확인하지 못했습니다. 잠시 후 업그레이드를 다시 시도하십시오.”입니다.
+
+- 위 15개 파일은 `test_held_score_recount`, `test_upgrade_comparison`, `test_upgrade_changes_2026_12_23`, `test_journey_notices_2026_12_30`, `test_life_sentences_2026_12_30`, `test_upgrade_report_words_2026_12_30`, `test_release_lock_upgrade`, `test_upgrade_record_busy`, `test_upgrade_first_start_2026_12_23`, `test_start_count_2026_12_29`, `test_complete_counts_2026_12_29`, `test_evaluation_identity_2026_12_29`, `test_crosscheck_drift_round3_2026_12_22`, `test_second_check_recount_2026_12_29`, `test_count_of_both_sides_2026_12_25`입니다.
+- 개발 서버 `mvr`에서 `8031536f3c`의 집계·잠금·대조·업그레이드 변경 목록·고객 여정 안내·문구·배포 잠금·서버 시작·서비스 설정·정적 검사 4개를 다시 확인했습니다. 공개 실행에서 제외된 검사까지 포함해 560개 통과, 2개 예상 실패, 건너뜀과 실패 없음입니다. `test_held_score_recount` 6개, `test_upgrade_record_busy` 9개 모두 통과했습니다. 이 실행에서는 공개 실행 제외 검사에 쓰던 파일 패턴이 14개로 풀려 13개와 함께 총 27개가 됐습니다. 한 번에 약 15개로 제한하라는 지시를 초과했습니다. 동시에 4개 프로세스만 실행했고 다른 서버 실행과 겹치지 않았습니다. 조정자에게 알렸습니다.
+- `mvg pytest` 52753660367에서 `e01c24f85c`의 학습 시작 관련 133개 파일은 4,285개 통과, 121개 건너뜀, 10개 예상 실패, 2개 실패였습니다. `backend/tests/test_model_files_unreadable_2026_12_27.py::test_neighbour_and_replacement[anomaly]`의 목록 비교와 `backend/tests/test_scale_requests_2026_12_29.py::test_line_pass_rules_match_lookup_revision`의 조회 버전 9가 실패했습니다. 후자의 기준은 합친 `43da7930f0`에 있습니다. 분류 가중치가 없다는 이유로 실패한 사례는 없었습니다.
+
+### 빈 가중치 폴더와 복원 경로의 최종 확인
+
+`8031536f3c`에서 `test_stand_in_training_weights`가 두 준비 경로를 모두 거칩니다. 평가의 마스크 없는 분류 학습과 페이지의 마스크가 있는 다른 프로젝트 학습을 같은 빈 캐시에서 시작했습니다. 두 작업 모두 실제 작업 프로세스가 제품의 파일 확인을 거쳐 대역 엔진의 종료 코드 3까지 도달했습니다. 가중치가 없는 호스트의 기본 폴더는 비워 둡니다. 엔진과 제품의 파일 요구 조건은 바꾸지 않았습니다.
+
+- `mvr`에서 가중치 폴더를 비운 7개 파일은 302개 통과, 1개 실패, 예상 실패와 건너뜀 없음입니다. 공통 준비 확인 1개, `test_evaluation_proves_its_photos_2026_12_25` 190개, `test_no_page_compares_photos_2026_12_25` 26개, `test_rollback_set_aside_2026_12_22` 23개, `test_acceptance_service_unit` 4개, `test_scale_requests_2026_12_29` 11개가 모두 통과했습니다. `test_model_files_unreadable_2026_12_27`은 47개 통과, 1개 실패입니다.
+- 실패한 `backend/tests/test_model_files_unreadable_2026_12_27.py::test_neighbour_and_replacement[detection]`은 파일을 지운 뒤 254행의 `pages() == before`에서 이웃 프로젝트의 홈 목록 값(인덱스 2)이 달랐습니다. 같은 검증이 앞서 호스팅 52753660367에서는 `[anomaly]`에서 실패했습니다. 조정자가 다른 브랜치에서도 여러 종류로 재현돼 담당자가 따로 확인 중이라고 알려 왔습니다. 이 사례와 대기열의 `modelStops`는 이 작업에서 바꾸지 않았습니다.
+- `test_restore_into_an_empty_mounted_folder`는 원문 그대로 실행했습니다. 일반 폴더가 이미 있으면 “이미 있습니다”로 거절합니다. 마운트한 것으로 설정한 폴더에 파일을 두면 “이미 자료가 있습니다”와 종료 코드 1을 받고 기존 내용이 보존됩니다. 파일을 치우고 같은 폴더에 복원하면 0으로 끝나고 새 경로가 기록됩니다. 계정 저장소가 생기고 복원 중 표시가 사라지며, 복원 기록에 검증 완료와 스냅숏 시각이 모두 남았습니다. 이 시험은 마운트 판별만 대역으로 두었습니다.
+- `46225b3817`의 개발 서버 `mvr`에서 `integrations/tests/test_server_reasons.py`와 `test_replay.py` 11개가 통과했습니다. 실패, 건너뜀, 예상 실패는 없습니다.
+
+### 마지막 재확인과 정리
+
+- `4b224aca9f`의 호스팅 단일 프로세스 재실행(`mvg pytest` 52765885302)은 `test_model_files_unreadable_2026_12_27`과 `test_scale_requests_2026_12_29` 두 파일 59개 모두 통과했습니다. 조정자가 이웃 프로젝트 비교의 담당자를 확인해 개발 서버에서 이 사례만 따로 다시 실행하지 않았습니다.
+- `46225b3817`의 개발 서버 `mvr`에서 웹 타입 검사, 린트, 형식 검사와 빌드가 통과했습니다. 단위 시험은 406개 파일에서 3,801개 통과, 9개 예상 실패, 실패와 건너뜀 없음입니다. 빌드에 큰 묶음 안내가 남았습니다.
+- 마지막 제품 변경은 `a355bd89e0`, 두 번째 사용처까지 확인하는 마지막 시험 변경은 `8031536f3c`입니다. 이후에는 보고서만 수정했습니다. `8031536f3c`에서 개발 서버의 두 실행은 합계 862개 통과, 1개 실패, 2개 예상 실패, 건너뜀 없음입니다. 두 실행에서 서비스 설정 시험 4개가 중복됩니다. 이번 작업에서 전체 백엔드 시험은 실행하지 않았습니다. 집계와 업그레이드, 사유 코드에 직간접으로 의존하는 공개 시험 153개 파일의 별도 호스팅 목록은 조정자에게 전달했습니다. 이 목록 전체를 한 번 더 실행한 결과는 없습니다. 대기열 키 오류는 조정자가 합친 버전에서 확인합니다.
+- 계정·설치와 복원 검사는 실제 서비스 등록이나 디스크 분리 없이 실행했습니다. 개발 서버에서 GPU 설치와 실장비 시험은 하지 않았습니다. 응답 모델이 바뀌지 않아 이번 후속 수정에서는 타입을 다시 생성하지 않았습니다. 업그레이드 알림은 터미널과 저장된 보고서에만 추가했고 새로 바꾼 화면은 없습니다.
+- 직접 실행한 시험과 그 하위 학습·웹 서버, 브라우저, 측정 프로세스, 호스팅 실행을 기다리는 명령은 모두 종료했습니다. 개발 서버에서 작업 및 임시 폴더를 사용하는 프로세스를 확인했을 때 목록 확인용 셸만 남았고, 화면 확인에 썼던 세 포트에는 수신 중인 프로그램이 없었습니다. `mvr --drop`으로 서버 작업 폴더와 임시 폴더를 지웠습니다.

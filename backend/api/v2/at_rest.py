@@ -65,6 +65,16 @@ def inspections(directory):
         "run.sqlite", "run.sqlite-wal", "intake.sqlite", "intake.sqlite-wal"))) for name in names)
 
 
+def by_heart(directory):
+    """What the service knows of a project without a file that says it: a start that raised or is under way, inspections that do
+    not open, settings that are lost, a comparison that is made again. Who rests on the files rests on this as well, or
+    a project that is stopped in the memory alone would be told to nobody."""
+    from . import carried, evaluation_orientation, pass_stops, unstarted
+
+    return (unstarted.known(directory), pass_stops.known(directory), carried.known(directory),
+            evaluation_orientation.checking(dict(project_dir=str(directory.parent))))
+
+
 def everything(directory):
     """What a summary of the project is read from: its records, its inspections and the files of its models."""
     parent = os.path.dirname(str(directory))

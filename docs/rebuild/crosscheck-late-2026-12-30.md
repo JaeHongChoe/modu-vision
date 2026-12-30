@@ -539,3 +539,96 @@ Development server (`mvr`) only, synthetic projects and isolated pytest trees. E
 Across the final runs, counting each selected case once except the five requested repeats, **235 passed, 0 unexpected failures, 6 expected failures and 5 skipped**. Playwright counts Q57 in its passing total. Vitest's existing expected failure was `src/crosscheckListread.test.tsx > Y9 미리 읽은 뒤 더 앞선 불합격이 도착하면 현재 첫 사진을 맡고 연다`. The rollback failures and their exact names appear above. An intermediate Python collection stopped at a stray period in the added controls before running tests. I removed it. The first formatting and lint checks flagged a tuple layout and an unused initializer. After correction and again after the box additions, Prettier and ESLint passed for the reader spec and project `tsc --noEmit` passed.
 
 No full backend or web suite, hosted jobs, engine training, private data, actual browser crash or forced cache eviction. The draft checks used simulated lifecycle events. The team and HTTP cases used real isolated servers. All pytest, Node, browser and test-server processes finished. A final process listing found only the checking shell and neither fixed port listening. The development checkout was dropped.
+
+## Seventh reading — server
+
+**Do not sign.** The joined check can say every test ran even though pytest deselected one parameter or an expected failure in setup prevented the body from running.
+
+Reviewed `847b6f0b92`, including `661fe3ac35`. **Q53–56 close on their original cases.** The four deleted lines in `backend/tests/test_crosscheck_late_sixth_2026_12_30.py` are exactly the four strict expected-failure decorators.
+
+### Before and after
+
+One group rollback of `scripts/ci/{nowhere,related_checks,suite}.py` and `backend/api/v2/duplicate_labels.py` to `847b6f0b92^1` left all five fixture controls passing and produced exactly the four failures below. I restored those files. The reader's nine cases and the author's 21 joined-outcome cases then passed together on mvr.
+
+| Closed | Failing node on rollback, passing on the repair | Why |
+|---|---|---|
+| Q53 | `backend/tests/test_crosscheck_late_sixth_2026_12_30.py::test_body_that_always_skips` | `nowhere.py:145–161,192` checks the unconditional call. An actual skip inside a test produces a skipped XML record even for a conditional call. |
+| Q54 | `backend/tests/test_crosscheck_late_sixth_2026_12_30.py::test_plain_skip_mark` | The collection filter accepts “skip” without parentheses. The joined result also sees the bare decorator. |
+| Q55 | `backend/tests/test_crosscheck_late_sixth_2026_12_30.py::test_fill_during_rename` | After a missing file or a digest mismatch, `duplicate_labels.py:153–171` takes the project lock, checks the current record and reads its file before unlocking. The original rename interval now produces the hash on that fill. |
+| Q56 | `backend/tests/test_crosscheck_late_sixth_2026_12_30.py::test_module_opens_but_test_stays_closed` | `nowhere.py:186–196` includes newly exposed items. `outcomes.py:83–88` ignores the whole-file skip once an item appears and checks each emitted item. |
+
+### What is joined
+
+- `.github/workflows/ci.yml:66–74,167–175,221–254,288–296,382–390,425–458` covers eight backend shards with three XMLs each, three engine shards and one each for anomaly, smartlabel and Linux integrations, plus two XMLs for Windows. That is 15 named downloads and 32 XML files. The last job needs all six jobs or matrices and runs after failures unless cancelled. A missing download or wrong count fails the join. With no matches the download itself can fail. A cancelled workflow is not a completed success. A prior failure can leave useful XML and a green join while the parent workflow still fails.
+- Each upload uses a stable name, overwrite and seven days' retention. A retry that uploads replaces that name. The download uses the run ID, with no attempt check in `outcomes.py`. Other, untouched shards can therefore contribute an earlier attempt. The join cannot detect a stale artifact if a new attempt didn't replace it. A failed job still fails its workflow. For separate runs `related_checks.py:264–281` accepts **any** completed success among the exact commit's returned runs, even alongside a later failure. I checked that rule with supplied records, without using a hosted account.
+- The join covers Python in `backend/tests` and `integrations/tests`. It reads the emitted identities, including class and parameter, not an inventory from before deselection. It rejects a listed test when it runs again or disappears, including a rename. Passing or failing counts as execution. A normal expected failure counts and an explicit `run=False` with the pytest `[NOTRUN]` prefix does not. A fixture error counts as a failure and the producer job goes red. That is different from a fixture reporting an expected failure.
+- Keep a nonpublished fixture exception in a separate local overlay read by the local check only. In the published tree default to no extra exceptions and validate that any loaded overlay names an existing local test.
+
+### Ten lines checked against the tests
+
+| Lines in `scripts/ci/skipped-everywhere.txt` | Result |
+|---|---|
+| 6 | Matches. `test_api_v2_segmentation.py:282–285` requires an explicit GPU smoke run. |
+| 7, 8, 9 | Match. The cancellation and both journeys take the CUDA fixture in `test_getitune_cuda.py:14–43`, which checks Linux, the interpreter and a visible device. |
+| 10 | Incorrect. `test_getitune_cuda.py:93–106` needs the interpreter and deliberately hides the devices. `suite.py:39,247` excludes that whole file from the engine lane. The specific test passed on mvr with devices hidden. |
+| 11 | Matches. `test_smartlabel_cold_start.py:13–18` asks for a CUDA interpreter and weights. The hosted job sets the CPU variant only. |
+| 42, 43, 44 | Match. `test_ocr_family.py:263–272,395–403,326–334` checks installed assets and, for training, a separate worker. |
+| 47 | Matches. `test_v2_enhancement.py:271–282` requires the optional restoration interpreter. |
+
+The five old `through-another` combinations are no longer generated by the author's matrix. The reader still runs those five controls. I checked prerequisites for these ten lines, not whether every promised manual run happened.
+
+### New findings
+
+The cases below are strict expected failures in `backend/tests/test_crosscheck_late_seventh_2026_12_30.py`. The first two used real pytest runs on small synthetic trees. They did not require a failing producer job.
+
+| Number | Severity | Place | Input, result and required distinction | Case |
+|---|---|---|---|---|
+| Q58 | MAJOR | `scripts/ci/outcomes.py:68–75,102–114` | A collection hook deselects the second of two parameters and reports the deselection to pytest. Only the first runs. The XML contains only that one. A single emitted case covers the entire file for the join, which reports success. Compare against the identities collected before deselection, including each parameter. | `test_deselected_parameter` |
+| Q59 | MAJOR | `scripts/ci/outcomes.py:56–65,85–88` | A device fixture calls `pytest.xfail` during setup. The body never writes its entry marker. Pytest emits an expected failure without the NOTRUN prefix and the join counts the body as executed. Record whether the call phase was entered. This is separate from an expected failure inside the body. | `test_setup_xfail` |
+| Q60 | MEDIUM | `scripts/ci/outcomes.py:30–40,77–88`, `skipped-everywhere.txt:10` | The list says a free GPU is needed for a case that hides all devices. The reason is never consulted after parsing. Even a fixture with an exception for a GPU and an actual skip for a camera passes the join. Recheck the reason when a prerequisite changes. | `test_hidden_devices_reason`, `test_wrong_prerequisite` |
+| Q61 | MEDIUM | `scripts/ci/outcomes.py:95–104` | Replace a missing engine result with valid XML containing zero test cases. With the same file covered by the ordinary lane, the join changes from red to green and prints “nothing” for the engine. Require evidence from each expected producer. A normal pytest invocation with nothing collected ordinarily exits nonzero, so this demonstrates a false green **join**, not a successful full workflow. | `test_empty_lane_result` |
+| Q62 | MEDIUM | `backend/api/v2/duplicate_labels.py:205–217,275–292` | The author disclosed a reused pathname. I moved a rotated older photo and then moved its already upright copy, under the same filename, into the vacated place. The cheap header check reads the second photo and sees no rotation, so it never asks `_content` to validate the first. The scan records completion without its upright digest. Even a second fill misses the conflicting labels on those identical upright pixels. Check identity before accepting a negative header result. No incorrect verdict demonstrated. | `test_reused_name_at_orientation_check` |
+
+**Controls.** `test_names_and_parameters` uses two same-named files and the same test name in different directories. Their records remain distinct. A skipped parameter with `::` in its ID is still required even when its sibling with a dot runs. Listed cases that ran or were renamed fail the join. That is why Q58 specifically needs a case missing from the XML altogether.
+
+### Upload contents
+
+I inspected the shape of the rollback XML and generated one controlled failure with synthetic values (`test_result_fields`). Besides names, timings and failure text there were suite counts, timestamp, hostname, properties, a failure message attribute, assertion detail, captured standard output and an absolute temporary path. Skip reasons also travel in the XML. An assertion, print or property containing a credential could therefore carry it into the upload. The workflow uploads the XML unchanged. I found no actual credential in the probe, used no real credential as input and did not inspect any credential files. The workflow token shown in `ci.yml:455` is scoped to the later download step. The test jobs disable checkout credential persistence. These choices do not sanitize test output.
+
+### Fast run and merge
+
+On mvr, `test_real_fast_selection` used `backend/api/v2/store.py` as the changed path with the seventh reader file excluded from the estimate. It selected **475 files**, about **74 minutes** for the longest part. These are predictions from `seconds.json`, not measurements of a hosted run.
+
+1. `ci-fast.yml:111–129` checks generated files on shard one. Each shard plans the same selection across four parts with three processes each. `suite.py:269–288,346–348` compares the longest estimated process to 18 minutes, emits `fits=false` and exits successfully. The log and summary state the count, estimated time, budget, that none started and that full regression decides. The backend test step is skipped, including the source guards in that step. The fast workflow can be green. The legacy comparison excludes skipped steps from its successful baselines (`related_checks.py:230–244`).
+2. `CONTRIBUTING.md:36–39` calls for a maintainer to dispatch `ci.yml` on the PR head in this repository, then rerun Merge readiness. `ci-merge-gate.yml:16–40` checks out the base implementation and passes the PR head SHA to the full-regression command. A fast result alone never satisfies its query.
+3. The statement that merging is impossible without that success assumes the repository actually requires this gate and does not allow a bypass for the merge in question. I could not verify that setting. The workflow file alone supplies a check result.
+
+### Photo saves, moves and deletions
+
+In addition to the rename interval in Q55, I ran these nodes in `backend/tests/test_late_requests_second_2026_12_30.py` on mvr.
+
+- `test_a_photo_that_gets_another_label_in_between_has_its_hash_too` moves one and deletes another while filling. The remaining rows have hashes.
+- `test_a_photo_that_moves_twice_while_it_is_looked_for_has_its_hash` exercises repeated moves during a read.
+- `test_the_name_that_a_moved_photo_left_can_be_another_photos` checks a wrong path, missing ID and changed bytes.
+- `test_an_older_photo_that_moves_has_its_upright_hash_in_the_same_fill` covers a vacated path without reuse.
+- `test_a_save_in_between_and_a_changed_file_are_kept` checks an intervening note, changed bytes and changed catalogue digest.
+
+I saw no lost label, duplicate row or assignment of another photo's hash. `_keep_pixels` reads the current row under lock and only updates an existing ID with the same byte digest and no pixel hash. Q62 loses the opportunity to derive a needed digest before that safeguard is reached.
+
+### Seventh reading runs
+
+All runs used `mvr` on the development server. These counts are for the outer pytest invocations. The nested tiny trees deliberately generate XML for passes, skips, errors and failures, including `backend/tests/test_one.py::test_example` for the upload inspection.
+
+| Scope | Passed | Failed | Expected failures | Skipped |
+|---|---:|---:|---:|---:|
+| Sixth reader file on group rollback | 5 | 4 | 0 | 0 |
+| Restored sixth reader file and `test_joined_outcomes_2026_12_30.py` | 30 | 0 | 0 | 0 |
+| Five listed photo cases and `backend/tests/test_getitune_cuda.py::test_cuda_request_with_hidden_devices_fails_before_admission`, devices hidden | 6 | 0 | 0 | 0 (164 deselected) |
+| Initial seventh reader and guards | 91 | 1 | 4 | 0 |
+| Repeat of the one setup failure with `-p no:mv_free_apps` | 0 | 1 | 0 | 0 |
+| Final seventh reader, `test_repository_checks.py`, `test_opened_server.py`, `test_service_text_encoding.py`, `test_release_gate.py` | 91 | 0 | 6 | 0 |
+| `test_every_test_has_a_lane_2026_12_30.py` | 16 | 0 | 0 | 0 |
+
+**Final focused runs total 143 passes, 0 unexpected failures, 6 strict expected failures and 0 skips.** The initial `backend/tests/test_crosscheck_late_seventh_2026_12_30.py::test_reused_name_at_orientation_check` failed its setup assertion both with and without the plugin. The synthetic project placed the first photo in a legacy folder, so the second move could not reuse its path. I gave the first row the storage folder used by current moves and verified actual pathname reuse before checking the missing hash. The six expected failures cover five findings, including two checks of Q60.
+
+No whole backend suite, hosted workflow, real job retry, Windows run, browser, GPU or model training. No product changes. I did not verify repository settings, the entire exceptions list, the author's unrelated failures or the outcome of the new hosted run. All pytest processes and their children ended. The final process listing showed only the checking shell. I dropped the development checkout.
