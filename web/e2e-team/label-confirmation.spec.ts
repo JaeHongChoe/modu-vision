@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
-import { partImage } from '../e2e-http/images';
+import { colourImage } from '../e2e-http/images';
 import { importPhotos, login, saveGoodLabel, secondPerson, send, shot, train } from './two-people';
 
 /**
@@ -24,46 +24,34 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
   second.on('pageerror', (e) => errors.push(e.message));
 
   try {
-    // 불량을 전부 틀린 모델에서는 이름표 변경을 요청할 수 없다. 맞힌 불량이 있고 놓친 불량도 두 장 이상 나온 프로젝트로
-    // 진행하고, 다섯 번 안에 나오지 않으면 실패한다. 같은 사진은 언제나 같게 나뉘어 같은 결과가 나오므로, 다시 준비할 때는 다른
-    // 사진을 쓴다. 첫 묶음은 단일 설치 시험과 같은 장수와 사진으로 준비한다. 결과는 CPU에 따라서도 달라진다.
-    const prepare = async (set: number) => {
-      const name = '확인 요청 시험 ' + randomBytes(3).toString('hex');
-      const created = await send(page, '/projects', 'POST', { name, task: 'classification' });
-      expect(created.status).toBe(201);
-      const id: string = created.value.id;
-      const project = '/projects/' + id;
-      const images = (prefix: string, n: number, seed: number, defect: boolean) =>
-        Array.from({ length: n }, (_, i) => ({
-          name: `${prefix}-${i}.png`,
-          data: partImage(set * 10_000 + seed + i, defect),
-        }));
-      // 불량 폴더에 정상과 같은 모양을 섞어 모델이 놓친 불량으로 나오게 한다.
-      await importPhotos(page, id, images('good', set === 7 ? 160 : 120, 5000, false), '정상');
-      await importPhotos(page, id, images('bad', 60, 6000, true), '불량');
-      await importPhotos(page, id, images('doubt', 40, 7000, false), '불량');
-      expect((await saveGoodLabel(page, project, '정상')).status).toBe(200);
-      expect(
-        (
-          await send(page, project + '/access/assignment', 'PUT', {
-            userId,
-            role: 'labeller',
-          })
-        ).status,
-      ).toBe(200);
-      const model = await train(page, id, { speed: 'fast' });
-      const results = `${project}/models/${model}/results`;
-      const recorded = (await send(page, results)).value;
-      return { name, id, project, model, results, recorded };
-    };
-    const eligible = ({ recorded }: Awaited<ReturnType<typeof prepare>>) => {
-      const wrong = recorded.mistakes.filter((m: { truth?: string }) => m.truth === '불량').length;
-      return wrong >= 2 && wrong < recorded.evaluationFacts.defects;
-    };
-    let ready = await prepare(7);
-    for (const set of [6, 9, 5, 8]) if (!eligible(ready)) ready = await prepare(set);
-    expect(eligible(ready)).toBe(true);
-    const { name, id, project, model, results, recorded } = ready;
+    // 불량을 전부 틀린 모델에서는 이름표 변경을 요청할 수 없으므로, 맞힌 불량과 놓친 불량이 함께 있어야 한다. 양품은 초록,
+    // 불량은 붉은 단색이라 어느 장비에서 학습해도 가려 배우고, 불량 폴더에 섞은 초록 사진만 놓친 불량이 된다. 형태가 비슷한
+    // 부품 사진으로는 같은 장비에서도 불량을 전부 놓치거나 하나도 놓치지 않은 모델이 나왔다.
+    const name = '확인 요청 시험 ' + randomBytes(3).toString('hex');
+    const created = await send(page, '/projects', 'POST', { name, task: 'classification' });
+    expect(created.status).toBe(201);
+    const id: string = created.value.id;
+    const project = '/projects/' + id;
+    const images = (prefix: string, n: number, seed: number, defect: boolean) =>
+      Array.from({ length: n }, (_, i) => ({
+        name: `${prefix}-${i}.png`,
+        data: colourImage(seed + i, defect),
+      }));
+    await importPhotos(page, id, images('good', 160, 0, false), '정상');
+    await importPhotos(page, id, images('bad', 120, 200, true), '불량');
+    await importPhotos(page, id, images('doubt', 40, 400, false), '불량');
+    expect((await saveGoodLabel(page, project, '정상')).status).toBe(200);
+    expect(
+      (await send(page, project + '/access/assignment', 'PUT', { userId, role: 'labeller' }))
+        .status,
+    ).toBe(200);
+    const model = await train(page, id, { speed: 'fast' });
+    const results = `${project}/models/${model}/results`;
+    const recorded = (await send(page, results)).value;
+    const wrong = recorded.mistakes.filter((m: { truth?: string }) => m.truth === '불량');
+    const said = `놓친 불량 ${wrong.length}장, 시험 불량 ${recorded.evaluationFacts.defects}장`;
+    expect(wrong.length, said).toBeGreaterThanOrEqual(2);
+    expect(wrong.length, said).toBeLessThan(recorded.evaluationFacts.defects);
 
     await page.goto(`/p/${id}/result`);
     const missed = page.locator('.wrong-group.missed article.wrong');

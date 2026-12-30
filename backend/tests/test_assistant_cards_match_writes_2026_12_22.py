@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.api.v2 import decision_records, drift_gate, evaluation_newness, photo_pages, project_removal, store
+from backend.api.v2 import carried, decision_records, drift_gate, evaluation_newness, photo_pages, project_removal, store
 from backend.tests.assistant_every_tool import Everything
 from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2 import png, wait as wait_job
@@ -190,16 +190,20 @@ def test_one_damaged_byte_in_the_ledger_ends_no_card(session, monkeypatch, cut):
                 "select id, body from mes.decisions")}
             assert found[sound]["decisionId"] == sound and found[damaged] is None, (private, found)
     spoil(project, damaged, cut=cut)
-    # The running server compares the project again as soon as it meets the record, and answers 503 until that is done.
+    # The running server compares the project again as soon as it meets the record, and answers 503 until that is done: to
+    # the card, and to the run that a person approves. The pages are asked until it met the record and compared them all.
     until, waited = time.monotonic() + 60, []
     while True:
-        rid, card = propose(session, pid, "review_inspection", jid=jid, pid=rows["1.png"]["id"], body=dict(
-            decision="NG", override=False, revision=0, policyRevision=summary["policyRevision"]))
-        if card.get("status") != 503 or time.monotonic() > until:
+        answer = client.get(f"/api/v2/projects/{pid}/decisions")
+        with decision_records.connection(here) as db:
+            aside = db.execute("select count(*) from mes.damaged_decisions").fetchone()[0]
+        if answer.status_code == 200 and aside and carried.ready(project):
             break
-        answer = client.get(run)
-        waited.append((answer.status_code, answer.text[:300]))
-        time.sleep(1)
+        waited.append((answer.status_code, aside, answer.text[:300]))
+        assert time.monotonic() < until, waited[-3:]
+        time.sleep(.2)
+    rid, card = propose(session, pid, "review_inspection", jid=jid, pid=rows["1.png"]["id"], body=dict(
+        decision="NG", override=False, revision=0, policyRevision=summary["policyRevision"]))
     assert card["type"] == "approval", (card, waited)
     ended = finish(client, rid, card, visibleMs=900)
     assert ended["state"] == "done", (ended, waited)
