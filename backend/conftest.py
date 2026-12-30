@@ -52,6 +52,14 @@ _SESSION_STORE_ENV = {name: os.environ.get(name) for name in (
 )}
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items):
+    """Two tests with one name cannot be told apart in the results (scripts/ci/record.py)."""
+    from scripts.ci.record import refuse_doubled
+
+    refuse_doubled(items)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def steady_disk():
     """Keep the real capacity calculation and all its import aliases. Cases can override either layer."""

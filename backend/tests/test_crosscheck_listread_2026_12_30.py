@@ -510,7 +510,7 @@ def test_unfinished_single_and_today(project, monkeypatch):
     monkeypatch.setattr(queue.carried, "require_ready", lambda _: None)
     monkeypatch.setattr(queue, "visible_projects", lambda _: ())
     answer = queue._today(project, SimpleNamespace(state=SimpleNamespace()))
-    assert answer["unavailable"] == {"p": "unavailable"}
+    assert answer["unavailable"] == {"p": "records_preparing"}
     assert not answer["items"] and not answer["counts"] and not answer.get("modelStops")
 
 

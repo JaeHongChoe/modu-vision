@@ -88,9 +88,11 @@ def _identity(root):
     return root, db.st_dev, db.st_ino
 
 
-def remember_predictions(root, rows, items):
+def remember_predictions(root, db, rows, items):
     key = _identity(root)
+    digests = _recorded_digests(db, [row["id"] for row in rows if row["result"]])
     with _guard:
+        _keep_digests(key, digests)
         for row, item in zip(rows, items, strict=True):
             raw = ('{"reason":"legacy_model_inputs"}' if item.get("reason") == "legacy_model_inputs"
                    else row["result"])
@@ -101,6 +103,41 @@ def remember_predictions(root, rows, items):
             _predictions.move_to_end(entry)
         while len(_predictions) > _PREDICTIONS:
             _predictions.popitem(last=False)
+
+
+# What a watch recorded as the digest of a photo does not change after the verdict: (digest,), or () where none is recorded.
+_digests: OrderedDict[tuple, tuple] = OrderedDict()
+
+
+def _recorded_digests(db, pids):
+    if "digest" not in {row[1] for row in db.execute("pragma table_info(snapshots)")}:
+        return dict.fromkeys(pids, ())
+    found = {pid: (digest,) for pid, digest in db.execute(
+        "select pid,digest from snapshots where pid in (select value from json_each(?))", (json.dumps(pids),))}
+    return {pid: found.get(pid, ()) for pid in pids}
+
+
+def _keep_digests(key, digests):
+    for pid, digest in digests.items():
+        _digests[(*key, pid)] = digest
+        _digests.move_to_end((*key, pid))
+    while len(_digests) > _PREDICTIONS:
+        _digests.popitem(last=False)
+
+
+def recorded_digest(root, item):
+    """(digest,) of the photo when it was secured, () where the inspection recorded none. Like the prediction, a listed
+    photo is told without a read of the file, which can wait behind a writer."""
+    key, pid = _identity(root), item["id"]
+    with _guard:
+        if (*key, pid) in _digests:
+            return _digests[(*key, pid)]
+    with inspection.connection(root) as db:
+        found = _recorded_digests(db, [pid])
+    if item.get("verdict"):   # before the verdict the photo can still be given up
+        with _guard:
+            _keep_digests(key, found)
+    return found[pid]
 
 
 def _row(request, jid, pid):
@@ -213,7 +250,7 @@ def _jpeg(image, quality=90):
 def inspection_photo_view(project_id: str, jid: str, pid: int, request: Request) -> PhotoView:
     root, item = _row(request, jid, pid)
     path = root / str(item["id"])
-    content = image_cache.content_id(path)
+    content = image_cache.judged(root, item, None)
     width, height = _size(path)
     return PhotoView(photoContent=content, width=width, height=height, tileSize=TILE, maxLevel=levels(width, height),
                      baseLongSide=min(BASE, max(width, height)), region=_region(root, item))
@@ -228,7 +265,7 @@ def inspection_photo_view(project_id: str, jid: str, pid: int, request: Request)
 def inspection_photo_base(project_id: str, jid: str, pid: int, request: Request, overlay: bool = False,
                           content: Content = None):
     root, item = _row(request, jid, pid)
-    now = image_cache.pinned(root / str(item["id"]), content)
+    now = image_cache.judged(root, item, content)
     overlay = overlay and inspection.paints(request, root, item)
 
     def render():
@@ -260,7 +297,7 @@ def inspection_photo_tile(
 ):
     root, item = _row(request, jid, pid)
     path = root / str(item["id"])
-    now = image_cache.pinned(path, content)
+    now = image_cache.judged(root, item, content)
     overlay = overlay and inspection.paints(request, root, item)
     width, height = _size(path)
     span = TILE * 2 ** level

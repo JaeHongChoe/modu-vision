@@ -1554,11 +1554,22 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         ? Object.keys(r.dataset.photos).length
         : r.dataset.photos.length;
     const models = r.project.status === 'trained' ? 1 : 0;
+    const unknown = scene.has('holds-unavailable');
+    const lost = scene.has('undelivered-corrections');
+    const correctionIds = lost ? ['inspection-1', 'inspection-2'] : [];
+    const correctionMessage = unknown
+      ? '수신처에 전달되지 않는 판정 정정 통보가 몇 건인지 확인할 수 없습니다.'
+      : lost
+        ? `수신처에 전달되지 않는 판정 정정 통보가 2건 있습니다. 판정 번호 ${correctionIds.join(', ')}.`
+        : '';
     return {
       name: r.project.name,
       photos,
       models,
-      undeliveredCorrections: scene.has('undelivered-corrections') ? 2 : 0,
+      undeliveredCorrections: unknown ? null : lost ? 2 : 0,
+      correctionIds,
+      correctionMessage:
+        correctionMessage && correctionMessage + ' 변경된 판정을 수신처에 직접 알려 주십시오.',
     };
   }
 
@@ -3558,7 +3569,6 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       ...counts,
       excluded: 0,
       holds: await site.removalHolds(id),
-      undeliveredCorrections: scene.has('holds-unavailable') ? null : counts.undeliveredCorrections,
     };
   };
   if (scene.has('daily-rejections')) {

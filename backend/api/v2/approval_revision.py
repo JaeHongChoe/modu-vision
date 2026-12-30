@@ -51,6 +51,17 @@ def scope(name, args, *, preview=False):
 # approval is never about it.
 READ_RECORDS = frozenset({"frozenResults", "evaluation", "comparisonScores", "durationRecorded"})
 
+# A hold and the policy that can place it remain material even while the
+# background watch is rebuilding its measurement window after ledger loss.
+DRIFT = {
+    "driftHold": "변화 감지에 따른 자동 합격 보류",
+    "driftHoldNumber": "변화 감지 보류 횟수",
+    "driftHoldHistory": "변화 감지 보류 이력",
+    "driftWatchSettings": "변화 감지 보류 설정",
+    "driftReference": "변화 감지 기준 자료",
+    "driftNotices": "변화 감지 통보 대기 내역",
+}
+
 # Order matters: it is the order of the revision and of the names in a refusal.
 PARTS = (
     ("photos", "사진 기록", frozenset({
@@ -76,6 +87,7 @@ PARTS = (
         "secondCheckPercent", "secondCheckFollow", "secondCheckBlind", "partCheckAllowed", "goodOnlyStartingMode", "fieldAuditPercent", "fieldPendingHours", "fieldHoldout",
         "fieldCandidates", "fieldComparisons", "fieldFrozenAt",
     })),
+    *((key, label, frozenset({key})) for key, label in DRIFT.items()),
     ("reviews", "재검 기록", frozenset({"reviewResults", "reviewClaims", "archivedInspections"})),
     ("access", "접근 권한", frozenset({
         "projectRoles", "accessMode", "teamDefaultRole", "projectOwner", "accessHistory", "created_by", "account_user",
@@ -108,7 +120,20 @@ def _ended(job):
 def parts(state):
     grouped = {code: {} for code, _, _ in PARTS} | {OTHER[0]: {}}
     owner = {key: code for code, _, keys in PARTS for key in keys}
+    # drift_watch.holds reads an untouched project as zero. Once the watch
+    # has written a hold, history or start, a missing number means unknown.
+    if not any(k in state for k in ("driftHoldNumber", "driftHold", "driftHoldHistory", "driftWatchStart")):
+        grouped["driftHoldNumber"]["driftHoldNumber"] = 0
     for key, value in state.items():
+        if key in ("driftWatch", "driftWatchStart"):
+            continue  # current measurements and the cursor, never the policy, reference or actual hold
+        if key == "driftHoldHistory" and isinstance(value, list):
+            # _start_again records the new cursor once after a lost ledger.
+            # Keep placements, acknowledgements, releases and unknown events.
+            value = [entry for entry in value if not (isinstance(entry, dict)
+                     and entry.get("event") == "restarted" and entry.get("cause") == "ledger")]
+            if not value:
+                continue
         if key in ("stateRevision", "photoLabels", "mapNotes"):
             continue  # counts every save, or is counted from the photos; the parts themselves are compared
         grouped[owner.get(key, OTHER[0])][key] = _jobs(value) if key == "jobs" and isinstance(value, dict) else value
@@ -226,7 +251,7 @@ def _scoped_parts(state, name, args):
                 relevant.pop(key, None)
             grouped = parts(relevant)
             # OTHER keeps the rule of parts(): a key that nobody has classified yet is still covered.
-            bound = {k: grouped[k] for k in ("photos", "labels", "models", "criterion", OTHER[0])}
+            bound = {k: grouped[k] for k in ("photos", "labels", "models", "criterion", *DRIFT, OTHER[0])}
             if name in STARTS:
                 bound.update((k, _digest(state.get(k))) for k in SAMPLING)
             return bound

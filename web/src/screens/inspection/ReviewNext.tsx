@@ -13,6 +13,7 @@ import {
 import type { Action } from '../../api/generated';
 import type { QueueItem } from '../../api/projectAccess';
 import { useSaveMutation } from '../../api/saveMutation';
+import { ReadFailure } from '../StorageReadNotice';
 import { Button } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { inspection as M } from '../../messages';
@@ -57,6 +58,16 @@ export function AfterSettlement({ projectId }: { projectId: string }) {
       access!.act(projectId, { item: item.id, action: 'claim' } satisfies Action),
   });
   if (preparingRecords(left.failureReason)) return <PreparingRecords />;
+  if (left.isError)
+    return (
+      <ReadFailure
+        error={left.error}
+        message={RN.disputesFailed}
+        onRetry={() => void left.refetch()}
+        standalone
+        projectId={projectId}
+      />
+    );
   if (!left.data) return null;
   const { first, total } = disputes(left.data.items);
   const to = first && target(projectId, first);

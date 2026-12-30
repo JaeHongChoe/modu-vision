@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ApiError, useInspections } from '../../api';
 import { useUpgradeChange, useUpgradeComparisons } from '../../api/setupHooks';
 import type { UpgradeComparisons } from '../../api/setup';
@@ -194,10 +194,25 @@ export function ApprovalScope({ report }: { report: Report }) {
   );
 }
 
-/** 막힌 보고서 하나의 승인. 비밀번호는 보낸 뒤 바로 지운다. */
-function Approval({ report }: { report: Report }) {
+/** 화면의 보고서를 지금 믿을 수 있는가. 아니면 승인을 보내지 않고 그 까닭을 적는다. */
+type Reading = 'read' | 'reading' | 'failed';
+
+/**
+ * 막힌 보고서 하나의 승인. 비밀번호는 보낸 뒤 바로 지운다. 화면에 있는 보고서만 승인한다: 서버가 거절하면 보고서를 다시
+ * 읽고, 다 읽기 전에는 보낼 수 없다. 다른 보고서가 오면 이 칸은 새로 만들어져 사유가 비어 있다.
+ */
+export function Approval({
+  report,
+  reading,
+  open,
+  setOpen,
+}: {
+  report: Report;
+  reading: Reading;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}) {
   const change = useUpgradeChange();
-  const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [password, setPassword] = useState('');
   const id = useId();
@@ -207,7 +222,8 @@ function Approval({ report }: { report: Report }) {
         <Button onClick={() => setOpen(true)}>{M.approve}</Button>
       </div>
     );
-  const ready = reason.trim().length >= 10 && password !== '' && !change.isPending;
+  const ready =
+    reading === 'read' && reason.trim().length >= 10 && password !== '' && !change.isPending;
   return (
     <form
       className="stack"
@@ -271,8 +287,24 @@ function Approval({ report }: { report: Report }) {
         >
           {M.cancel}
         </Button>
+        {reading !== 'read' && (
+          <span role="status" className="small">
+            {reading === 'reading' ? M.rereading : M.notReread}
+          </span>
+        )}
       </div>
     </form>
+  );
+}
+
+/** 승인을 적던 보고서가 다른 보고서로 바뀌었다. 새 보고서 앞에 두고, 적던 칸이 없어지므로 초점도 여기로 옮긴다. */
+function ReportChanged() {
+  const note = useRef<HTMLParagraphElement>(null);
+  useEffect(() => note.current?.focus(), []);
+  return (
+    <p role="alert" tabIndex={-1} ref={note} className="prelabel-note warn report-changed">
+      {M.reportChanged}
+    </p>
   );
 }
 
@@ -441,8 +473,12 @@ function References({ data }: { data: UpgradeComparisons }) {
 export function UpgradeComparisonCard() {
   const query = useUpgradeComparisons();
   const data = query.data;
+  /** 승인 칸을 연 보고서 */
+  const [asked, setAsked] = useState<string | null>(null);
   if (data && !data.teamInstall) return null;
   const [latest, ...earlier] = data?.reports ?? [];
+  // 승인을 마친 보고서의 칸은 끝났다. 다음 보고서는 적던 중에 바뀐 것이 아니다.
+  if (asked !== null && latest?.id === asked && latest.approval) setAsked(null);
   return (
     <section aria-labelledby="upgrade-comparison-title" className="stack">
       <h2 id="upgrade-comparison-title" className="h3">
@@ -473,6 +509,9 @@ export function UpgradeComparisonCard() {
             </p>
           )}
           <h3 className="h4">{M.latest}</h3>
+          {asked !== null && latest && latest.id !== asked && !latest.approval && (
+            <ReportChanged key={latest.id} />
+          )}
           {latest ? (
             <ReportFacts report={latest} />
           ) : (
@@ -484,7 +523,13 @@ export function UpgradeComparisonCard() {
                 {M.approved}
               </p>
             ) : (
-              <Approval key={latest.id} report={latest} />
+              <Approval
+                key={latest.id}
+                report={latest}
+                reading={query.isFetching ? 'reading' : query.isError ? 'failed' : 'read'}
+                open={asked !== null}
+                setOpen={(open) => setAsked(open ? latest.id : null)}
+              />
             ))}
           {earlier.length > 0 && (
             <Fold summary={M.earlierCount(earlier.length)}>

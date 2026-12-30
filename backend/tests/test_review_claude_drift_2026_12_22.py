@@ -915,7 +915,7 @@ def test_a_watch_loop_that_ended_holds(tmp_path, monkeypatch, real_watch):
     def end(*_):
         raise SystemExit
 
-    monkeypatch.setattr(watch, "Path", end)
+    monkeypatch.setattr(watch.at_rest, "ledgers", end)
     watch.dispatch(SimpleNamespace(state=SimpleNamespace(inspection_shutdown=threading.Event(), project_dir="unused")))
     started[0].join(10)
     assert watch.unwatched(state, "m", "run") == "drift_calculation_failed"

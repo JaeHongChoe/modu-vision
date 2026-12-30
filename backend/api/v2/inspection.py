@@ -1026,8 +1026,8 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
                 try:
                     data = watch.secured_bytes(root, row["id"], row["digest"])
                     details = carry.evidence(data, spec, result, None)
-                except watch.CopyChanged:
-                    result.update(reason=watch.CHANGED, processingError=watch.CHANGED)
+                except (watch.CopyChanged, watch.Unconfirmed) as exc:
+                    result.update(reason=exc.code, processingError=exc.code, **({"keptFile": exc.kept} if exc.kept else {}))
                 except (ValueError, OSError, Image.DecompressionBombError) as exc:
                     logging.warning("A photo waiting at the stop could not be opened: %s", type(exc).__name__)
                     result.update(reason="unreadable", processingError="unreadable")
@@ -1038,7 +1038,7 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
                         carry.write(db, row["id"], details)
                     db.execute("update photos set result=? where id=?", (json.dumps(result), row["id"]))
                     if result.get("processingError") == watch.CHANGED:
-                        watch.give_up(db, row["id"], row["name"], row["receivedAt"])
+                        watch.give_up(db, row["id"], row["name"], row["receivedAt"], time.time())
                     carried.first_record(project, db, root, spec, row["id"], data)
                     db.commit()
             except Exception as exc:
@@ -1066,7 +1066,7 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
                                f"{missing} without a decision record"
                                + (f"; photos whose record raised: {left[:20]}" if left else "")) from cause
         with writes.store(root.name):
-            watch.clean_spool(root, db, intake)
+            watch.clean_spool(root, db, intake, ended=True)
 
 
 def hold_pass(result, project, recipe, state, field_config, files):
@@ -1417,7 +1417,7 @@ def work(request, project, root):
                 data, candidate = None, False
                 model_root = Path(project["models_dir"]) / recipe["modelId"]
                 try:
-                    data = watch.secured_bytes(root, row["id"], row["digest"])
+                    data = watch.secured_bytes(root, row["id"], row["digest"], watched=bool(recipe.get("watch")))
                     if stamp is None or carry.runtime_stamp(model_root) != stamp:
                         # The model files changed since the last photo. Read them again:
                         # the same model goes on, another one judges nothing (model_binding).
@@ -1473,6 +1473,7 @@ def work(request, project, root):
                         verdict="REVIEW",
                         reason=getattr(exc, "code", "processing_failed"),
                         processingError=getattr(exc, "code", "processing_failed"),
+                        **({"keptFile": exc.kept} if getattr(exc, "kept", None) else {}),
                     )
                 judged_by, unproven = identity, False
                 if stamp is None or carry.runtime_stamp(model_root) != stamp:
@@ -1650,7 +1651,9 @@ def work(request, project, root):
                         (json.dumps(result), row["id"]),
                     )
                     if result.get("processingError") == watch.CHANGED:
-                        watch.give_up(db, row["id"], row["name"], received_at)
+                        watch.give_up(db, row["id"], row["name"], received_at, watch.clock(root).now())
+                    if recipe.get("watch"):
+                        watch_progress.finished(db, received_at - watch.clock(root).owed["run"], watch.clock(root).now())
                     drift_watch.note(db, root.parent.parent, f"{root.name}-{row['id']}", stream=stream,
                                      aside=drift_held and not drift_watch.held(current_state, recipe["modelId"]))
                     carried.first_record(project, db, root, recipe, row["id"], data)
@@ -3478,7 +3481,7 @@ def inspection_results(
         visible = rows[:limit]
         reviews = getattr(request.state, "inspection_review_results", None)
         items = [photo_view(db, root, project_id, values(row), spec, reviews=reviews) for row in visible]
-        photo_tiles.remember_predictions(root, visible, items)
+        photo_tiles.remember_predictions(root, db, visible, items)
         attach_settlements(db, project, request, jid, items)
         attach_region_answers(db, request, items)
         attach_second_checks(db, request, jid, items)
@@ -3844,9 +3847,9 @@ def inspection_image(
                 raise ApiV2Error(422, "region_preview_unavailable", "검사 당시 가린 곳을 확인할 수 없습니다.")
     if item.get("reason") == "too_large":
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.")
-    from .image_cache import cached, pinned, read_as
+    from .image_cache import cached, judged, read_as
     path = root / str(item["id"])
-    now = pinned(path, content)
+    now = judged(root, item, content)
     # ``paint=false`` leaves the outlines alone: for a page that was not told the size of the photo and cannot draw them.
     variant = inspection_region.digest_of(region) if region else "lines" if overlay and not paint else int(overlay)
     key = f"inspection-v3/{project_id}/{jid}/{pid}-{now}-{size}-{variant}.jpg"

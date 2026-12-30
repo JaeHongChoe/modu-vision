@@ -882,6 +882,15 @@ function Todo({
       <h2 id="op-todo" className="h3">
         {M.todo.title}
       </h2>
+      {!secondPreparing &&
+        second.read &&
+        second.query.isFetchedAfterMount &&
+        second.query.isSuccess &&
+        second.query.data.modelWarnings?.[project.id] === 'model_files_unconfirmed' && (
+          <p className="small" role="status">
+            {modelHold.fileWarning}
+          </p>
+        )}
       {stops.map((stop) => (
         <ModelHoldLine key={stop.reason} stop={stop} />
       ))}
@@ -904,7 +913,7 @@ function Todo({
           {M.loading}
         </p>
       ) : stops.length ? (
-        available > 0 && (
+        available > 0 ? (
           <div className="op-todo-row">
             <div>
               <p className="op-big">{M.todo.review(available)}</p>
@@ -920,6 +929,8 @@ function Todo({
               </Link>
             )}
           </div>
+        ) : second.lists.length ? null : (
+          <p className="small muted">{modelHold.unavailable}</p>
         )
       ) : total > 0 && first ? (
         <div className="op-todo-row">

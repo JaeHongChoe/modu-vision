@@ -152,13 +152,15 @@ class ModelStop(BaseModel):
 
 
 class ReviewQueueView(BaseModel):
+    # One informational notice per project. Its photos still await a person in items.
+    modelWarnings: dict[str, Literal["model_files_unconfirmed"]] = Field(default_factory=dict)
     modelStops: list[ModelStop] = Field(default_factory=list)
     items: list[ReviewItem]
     counts: dict[str, int]
     # Only a Today summary includes the other visible projects. An empty list
     # means no work, a missing project or an explicit error never means zero.
     otherProjects: dict[str, list[ReviewItem]] = Field(default_factory=dict)
-    unavailable: dict[str, Literal["review_origin_missing", "upgrade_check_running", "unavailable"]] = Field(
+    unavailable: dict[str, Literal["review_origin_missing", "upgrade_check_running", "records_preparing", "unavailable"]] = Field(
         default_factory=dict)
     # On a summary, by project: the inspections that cannot be read now, and how many photos of them wait and are in no list
     # and no number of this answer. The operation status names these inspections. Absent: none.
@@ -566,7 +568,7 @@ def one_line(item):
     return lambda heads, unreadable: [head for head in heads if head["id"] == item]
 
 
-def entries(project, state, request, *, photos=None, catalog=None, only_line=False, only_inspection=False, lines=_every, deadline=None, model_stops=None,
+def entries(project, state, request, *, photos=None, catalog=None, only_line=False, only_inspection=False, lines=_every, deadline=None, model_stops=None, model_warnings=None,
             held="each", focus=None, left_out=None, passed_over=None, remaining=None, apart=(), enough=None, cut=None):
     """Everything that waits. The line records come first, those ``lines`` picks (``_line_items``). None: none of them.
 
@@ -731,7 +733,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                            or role in ("admin", "manager") and hold.reason != verdicts.DELETED_REJECT}
             unread = _unread_passes(db, models, state)
             if model_stops is not None and (role == "admin" or role in access.ALLOWED["inspect"]):
-                model_stops.extend(held_now.model_stops(models, db, state, lambda did: present(*_run_photo(did), many=True)))
+                model_stops.extend(held_now.model_stops(models, db, state, lambda did: present(*_run_photo(did), many=True), model_warnings))
             # An answer kept about a photo names it among the candidates (``photo_candidates``): it is not looked up a second time.
             whole.update(own_rejects)
             if held == "grouped":
@@ -1093,7 +1095,7 @@ def _today(primary, request):
         except ApiV2Error as exc:
             # The Today response names this project as unknown, even when
             # it is the primary one. A single-project list still propagates 503.
-            code = exc.code if exc.code in ("review_origin_missing", carried.CHECK_RUNNING) else "unavailable"
+            code = exc.code if exc.code in ("review_origin_missing", carried.CHECK_RUNNING, "records_preparing") else "unavailable"
         except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
             record_wait.remember(store.v2_dir(project), exc)
             code = "unavailable"
@@ -1106,6 +1108,7 @@ def _today(primary, request):
     if result is None:
         raise ApiV2Error(403, "forbidden", access.ACTION_DENIAL["review"])
     others, left_out = {}, dict(result.get("leftOut") or {})
+    warnings = dict(result.get("modelWarnings", {}))
     stops = list(result.get("modelStops", ()))
     for project in visible_projects(request):
         if project["id"] == primary["id"]:
@@ -1117,7 +1120,10 @@ def _today(primary, request):
         if other is not None and project["id"] not in unavailable:
             others[project["id"]] = other["items"]
             stops.extend(other.get("modelStops", ()))
+            warnings.update(other.get("modelWarnings", {}))
             left_out.update(other.get("leftOut") or {})
+    if warnings:
+        result["modelWarnings"] = warnings
     if stops:
         result["modelStops"] = stops
     return dict(result, otherProjects=others, unavailable=unavailable, **({"leftOut": left_out} if left_out else {}))
@@ -1178,7 +1184,10 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
                     and (item["claimedBy"] is not None if claimedOnly else includeClaimed or item["claimedBy"] in (None, user)))
 
         skip, line_groups, line_counts, left_out = offset, {}, {}, {}
-        stops = []
+        stops, warnings = [], {}
+
+        def notices():
+            return {**({"modelStops": stops} if stops else {}), **({"modelWarnings": warnings} if warnings else {})}
 
         def page(heads, unreadable):
             nonlocal skip
@@ -1220,7 +1229,8 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
         with closing(photos()) as rows, closing(entries(
                 project, state, request, photos=rows, catalog=db, only_line=kind == "line",
                 only_inspection=source == "inspection", lines=lines,
-                held="grouped" if summary else "each", deadline=deadline, model_stops=stops, focus=focus, left_out=left_out, apart=without, enough=enough, cut=cut,
+                held="grouped" if summary else "each", deadline=deadline, model_stops=stops, model_warnings=warnings,
+                focus=focus, left_out=left_out, apart=without, enough=enough, cut=cut,
                 passed_over=passed_over if plain else None, remaining=(lambda: skip) if plain else None)) as queue:
             # The filters see an item as it is shown: a waiting pass is no second check for who decides photos.
             available = (item for item in map(public_item, queue) if wanted(item))
@@ -1239,7 +1249,7 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
                 line_originals.explain(project, groups)
                 # Only what was read to its end can say it: a page stops where it is full.
                 missing = dict(inspections=len(left_out), photos=sum(left_out.values())) if left_out else None
-                return dict(items=groups, counts={**line_counts, **counts}, **({"modelStops": stops} if stops else {}),
+                return dict(items=groups, counts={**line_counts, **counts}, **notices(),
                             **({"leftOut": {project["id"]: missing}} if missing else {}))
             items = []
             for item in available:
@@ -1253,7 +1263,7 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
     if cut and len(items) < limit:
         return _read_queue(project, request, limit=limit, offset=offset, includeClaimed=includeClaimed, claimedOnly=claimedOnly, kind=kind,
                            focus=focus, source=source, rejects=rejects, without=without, enough=8 * enough, deadline=deadline)
-    return dict(items=items, counts=dict(Counter(count_key(r) for r in items)), **({"modelStops": stops} if stops else {}))
+    return dict(items=items, counts=dict(Counter(count_key(r) for r in items)), **notices())
 
 
 @router.get("/settings", response_model_exclude_none=True, openapi_extra=policy("read"))

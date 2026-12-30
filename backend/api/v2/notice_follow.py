@@ -339,6 +339,28 @@ def follow(directory):
     _queue(directory, looked, answered, {row[0] for row in page}, place)
 
 
+def next_round(directory, db):
+    """In how many seconds ``follow`` has something to do for this project although nothing is written in it: 0 at once, None
+    never. What only time changes is a pass that a receiver was told of (the slow round over ``notice_told``), or one that
+    waits for a person since a restore."""
+    from . import carried, evaluation_orientation, pass_stops, restored_passes
+
+    project = dict(project_dir=str(directory.parent))
+    if (_lost(directory) or pass_stops.starting(project) or not carried.ready(project) or evaluation_orientation.checking(project)
+            or not (directory / "catalog.sqlite").is_file()):
+        return 0
+    seen = _seen.get(str(directory), {})
+    row = db.execute("select mark,change from mes.notice_place where id=1").fetchone()
+    if (not seen.get("changes", set()).issuperset(CHANGES) or not row or row[1] or row[0] != settings_mark(directory, db)
+            or db.execute("select 1 from mes.notice_look limit 1").fetchone()):
+        return 0
+    if not db.execute("select 1 from mes.hook").fetchone():
+        if not restored_passes.floor(db) or not db.execute("select 1 from mes.restored_records limit 1").fetchone():
+            return None
+        return 0 if seen.get("heldFast", True) else ROLL_SECONDS
+    return ROLL_SECONDS if db.execute("select 1 from mes.notice_told limit 1").fetchone() else None
+
+
 def _beside(directory, lost):
     """``follow`` while the check of photo orientations runs. The passes that ended for another reason are told now. How far a
     change was compared is not moved on, so that every record is compared once more after the check, and what a new version

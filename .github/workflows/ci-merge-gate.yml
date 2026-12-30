@@ -1,7 +1,8 @@
 name: Merge readiness
 
 # Re-run this gate after Product regression (ci.yml) succeeds on the PR head.
-# Only the full run in this repository counts. A push requires a new success.
+# Only the full run in this repository counts, and of those on this head the one that was started last, in whatever state it is.
+# A push requires a new success.
 "on":
   pull_request:
   workflow_dispatch:

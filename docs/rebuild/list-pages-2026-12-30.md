@@ -288,3 +288,102 @@ mvr에서 위 15건만 `-p no:mv_free_apps`로 다시 실행했다. 같은 15건
 - mvg team 52775077678, 1e8b1c2e0a에서 `line-review.spec.ts`, `roles.spec.ts`, `review-pages.spec.ts`, `label-claim.spec.ts` 실행이 제출 시점에 진행 중이다. 호스팅 결과는 아직 집계하지 않았다. 승인 카드 시험 두 건은 시험 화면 수정이 합쳐진 뒤 다시 확인해야 한다.
 - 백엔드 전체와 연동 전체는 실행하지 않았다. 마지막 수정은 오늘의 재검 영역과 안내에 한정했다. 그 뒤 대역 시험의 나머지 파일과 운영 현황·라인의 HTTP 시험, 호스팅 서버 시험은 반복하지 않았다.
 - 개발 서버에서 시작한 pytest, npm, TypeScript, ESLint, Prettier, Vitest, 빌드, 브라우저와 시험 서버, 현장 시계 실행은 모두 끝났다. 작업 폴더와 임시 폴더를 사용하는 프로세스를 나열해 확인용 셸만 남았고 사용한 포트에 대기 중인 서버가 없음을 확인했다. `mvr --drop`으로 작업 폴더와 임시 자료를 지웠다. 호스팅 실행은 유지하고, 해당 로그를 쓴 로컬 대기 프로세스만 번호를 확인해 종료했다.
+
+## 세 번째 제출 · 2026-12-31
+
+공동 작업 e785aa0061에 이어 화면 검토 d8f068f036, 서버 검토 89c6e58921을 순서대로 병합했다. 병합 결과는 c9533734b5다.
+
+### 항목별 변경
+
+| 항목 | 커밋 | 전 | 후 |
+|---|---|---|---|
+| LG3 | 78f681c92d | 자동 합격을 연 판에서 모델 조치가 있으면 검사자가 맡을 수 있는 두 번째 확인 4장이 재검 1장 옆에서 빠졌다. 모두 빠지면 설명도 없었다. | 재검 1장과 두 사람 확인 4장을 각각 표시한다. 두 번째 확인은 해당 묶음의 첫 사진을 맡아 연다. 관리 권한을 새로 주지 않는다. 첫 의견을 숨겨 서버에서 일반 재검으로 준 사진은 그대로 재검에만 든다. 다른 사람이 맡은 사진은 열 수 없다고 안내하고, 열 묶음이 없으면 직접 확인할 수 있는 재검 사진이 없다고 밝힌다. |
+| LG4 | 78f681c92d | 이견 정리 후 조회에 실패하면 다음 사진 안내가 비거나 이전 응답을 쓸 수 있었다. | ‘의견이 갈린 사진이 몇 장 남았는지 확인하지 못했습니다.’와 ‘다시 시도’를 표시한다. 재조회가 성공할 때까지 이전 사진을 여는 단추가 없다. 준비 중이면 자동 재확인한다. |
+| LG5 | 78f681c92d | 확인 목록 조회가 전부 실패해도 검사 요약을 먼저 받았으면 ‘일부 프로젝트’라고 했다. | 읽은 프로젝트가 없으면 ‘재검과 이름표 확인 목록을 불러오지 못했습니다.’라고 한다. LP2의 재검 확인 영역과 다시 시도는 남고 장수는 없다. 일부를 읽은 때에만 ‘일부 프로젝트’라고 한다. |
+| LG6 | 78f681c92d | 500개씩 읽는 사이 앞에서 한 곳이 빠지면 두 쪽 어디에도 없는 프로젝트는 미집계에서도 빠졌다. | `getHome`이 합친 최종 응답을 `useHome`이 별도로 읽은 프로젝트 목록과 대조한다. 집계, 미집계, 중단 안내 모두에 없는 곳은 이름과 ‘남은 확인 장수와 자동 합격 상태를 확인하지 못했습니다. 자동으로 다시 확인합니다.’를 표시한다. 새 집계가 오면 수로 돌아간다. 두 목록에서 모두 사라진 프로젝트는 이 대조만으로 찾을 수 없다. |
+| LG7 | 78f681c92d | 거르기 단추가 ‘재검 1,002,806’처럼 수만 표시했다. | `countWaiting`으로 센 수에 사진은 ‘장’, 이름표 요청은 ‘건’을 붙인다. |
+| LG8 | 이 문서 | 확인 수를 표시하는 곳 가운데 아래 항목이 표에서 빠졌다. | 위치, 근거 필드, 계산 함수와 관련 시험을 보완했다. 이 항목은 문서 수정이다. |
+| LR10 | 70d41a5b1c, 78f681c92d | 운영 모델 파일이 판정 당시와 같은지 확인할 수 없다는 안내가 한 장씩 볼 때만 나왔다. | 출시판의 확인 목록에 `modelWarnings`로 프로젝트별 사유를 보낸다. 오늘과 운영 현황은 사진 위에서 한 번만 ‘운영 모델 파일이 판정 당시와 같은지 확인할 수 없습니다. 이전에 자동으로 합격한 사진을 한 장씩 확인하십시오.’라고 한다. 이 안내에는 별도 장수가 없고 모든 사진이 확인 목록에 남는다. |
+| LR11 | 70d41a5b1c, 78f681c92d | 준비 중인 프로젝트도 조회 실패로 묶고 30초 뒤 다시 읽었다. | 오늘은 `unavailable` 안의 `records_preparing`을 구분한다. 프로젝트 이름과 ‘이전 결정 기록을 정리하는 중입니다. 잠시 후 자동으로 다시 확인합니다.’를 표시한다. 해당 프로젝트가 있는 동안 5초 간격으로 확인 목록을 다시 읽는다. 다른 프로젝트의 목록과 선택한 종류를 유지하며 준비 중인 곳에는 장수나 실패 경고를 붙이지 않는다. |
+| R763 | 70d41a5b1c | 출시판에서도 `modelStops`가 있다고 가정해 문장과 사진을 대조하기 전에 시험이 끝났다. | 출시판에서 필드가 없고 검색과 확인 목록의 사진 번호가 정확히 같은지 확인한다. 자동 합격을 열면 이 사례에서 파일을 확인할 수 없는 한 장만 사유 한 줄에 들어가고 같은 사진은 목록에서 빠진다. 문구 변경 전후의 사진 집합과 출시 안내가 먼저 오는 문장도 대조한다. |
+
+LR10에서 파일 확인은 판정 조건이 같은 묶음의 대표 기록을 읽을 때 함께 한다. 같은 프로젝트 안에서 파일을 한 번만 대조하도록 기존 확인 절차를 쓴다. 이미 별도 사유로 막힌 묶음은 기존 순서를 따른다. 홈 요약이나 프로젝트 자체의 응답 형식은 바꾸지 않았다. 담당자가 수리하는 LG1, LG2, Y18의 조회 시점과 표시, LR7–LR9, LR12, Y12, Y14–Y16의 구현과 예상 실패 표시는 건드리지 않았다.
+
+### LG8 · 두 번째 제출의 장수 표에 추가할 곳
+
+| 표시 위치 | 수를 주는 함수와 필드 | 관련 사례 또는 확인 범위 |
+|---|---|---|
+| 자동 합격 기준 카드 | `PassCriterionCard.tsx`의 `HeldCriterion`에서 `inspectionWork`로 정한 검사들의 `reviewCount`를 `reviewQueue` → `countWaiting`으로 합친다. | `inspection.test.ts`의 검사 묶음. LG1의 조회 시점은 별도 작업이다. |
+| 검사 화면 머리글·요약·거르기 | `RunView.tsx`의 `Run`은 `openReviewCount`로 `reviewCount`에서 `unconfirmedPassCount`와 `othersRejectCount`를 뺀다. `Summary`와 `Results`는 원래 `reviewCount`를 쓰고 불합격을 포함하는 항목만 `counts.NG`를 더한다. | `inspection.test.ts`와 화면 코드 대조 |
+| 검사 표와 역할별 검사 목록 | `RunsTable`은 `reviewCount`를 그대로 표시한다. `ProjectRoute.tsx`의 `Rows`도 같은 값을 쓰며 불합격 포함 항목에만 `counts.NG`를 더한다. | `RunsTable.tsx`, `ProjectRoute.tsx` 코드 대조 |
+| 한 장씩 확인의 남은 사진 | `ReviewMode`가 `reviewTally`로 현재 재검인 행을 세고, 아직 읽을 행이 있으면 `remainingReview`가 `reviewCount`와 저장 중인 판정을 대조한다. 불합격 확인 중에는 `rejectsLeft`의 본인 몫과 타인 몫도 더한다. 모르는 수는 비운다. | `reviewTally.test.tsx` |
+| 다음 검사 단추 | `ReviewNext.tsx`의 `nextRun`은 `reviewCount - unconfirmedPassCount`가 양수인 같은 운영 구분의 가장 오래된 검사를 고른다. `othersRejectCount`는 빼지 않아 본인이 마칠 수 없는 검사도 고를 수 있다. | `reviewWalk.test.tsx`의 다음 검사. 이 차이는 이번에 고치지 않았다. |
+| 운영 현황의 오늘 검사 | `useToday`에서 `decisionSummary.waiting`을 받아 `TodayFigures`가 표시한다. 집계 경로가 없는 서버에서는 `todayCounts`로 세고 일부만 알 때는 하한임을 밝힌다. | `operationToday.test.ts` |
+| 삭제한 검사 대기와 다른 사람의 두 번째 확인 | 운영 현황의 `Todo`가 추이의 `openDeletedReviews`, 현장 근거의 `secondChecksPending`과 `deletedSecondChecks`를 해당 권한과 조건에서 표시한다. | `OperationOverview.tsx` 코드 대조 |
+| 읽지 못해 뺀 사진 | `LeftOutNote`가 `leftOut[projectId].photos`와 `inspections`를 표시한다. 확인할 수 있는 수와 별개다. | `HeldElsewhere.test.tsx` |
+| 도우미의 확인 대기 | `inspectionSnapshot`과 `retiredRun`에서 각각 `reviewCount`가 유효하고 `processed` 이내인지 확인한다. `inspectionText`와 `operationChanges`의 안내에 쓴다. | `inspectionProgress.crosscheck.test.ts`, `operationApproval.ts` 코드 대조 |
+
+### 세 번째 실행 기록
+
+모두 개발 서버에서 `mvr`로 실행했다. 먼저 서버 변경 70d41a5b1c에서 검토자 사례와 R763을 포함한 다음 여섯 파일이 220개 통과, 10개 예상 실패, 건너뜀과 일반 실패 0개였다. `test_crosscheck_listread_2026_12_30.py`, `test_crosscheck_listwaits_2026_12_30.py`, `test_list_waits_2026_12_30.py`, `test_queue_model_stops_2026_12_30.py`, `test_sums_while_the_index_is_filled_2026_12_30.py`, `test_upgrade_report_words_2026_12_30.py`.
+
+예상 실패 표시를 지우기 전에는 다음 두 사례가 성공하여 엄격한 예상 실패 검사가 두 건을 실패로 보고했다. 이때 나머지 네 건은 통과했다.
+
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_the_one_cause_of_many_photos_is_said_somewhere_above_the_photo`
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_today_says_that_a_project_is_being_prepared`
+
+처음 웹 검사는 의존성이 없어 시작하지 못했다. 개발 서버에서 `npm ci` 후 다시 실행했다. 화면 시험에서도 표시를 지우기 전 33개 통과, 1개 예상 실패 외에 다음 다섯 건이 성공해 엄격한 예상 실패 검사가 실패로 보고했다. 이들 일곱 건에서만 표시를 지웠다.
+
+- LG3 모델 조치가 있어도 검사자가 볼 수 있는 두 번째 확인 네 장을 빼지 않는다
+- LG4 이견 정리 뒤 남은 장수를 읽지 못하면 그 사실을 말한다
+- LG5 모든 프로젝트를 읽지 못했으면 일부라고 하지 않는다
+- LG6 홈 요약에 아예 없는 프로젝트를 읽지 못한 프로젝트로 표시한다
+- LG7 종류 단추의 장수에 단위가 있다
+
+이하 코드 78f681c92d에서 확인했다.
+
+- `mvr` 두 API 형식 생성기 재검사, Prettier, TypeScript, ESLint 모두 통과. 웹 단위 시험 전체 408개 파일 3,828개 통과, 10개 예상 실패, 건너뜀과 일반 실패 0개. `crosscheckListpages.test.tsx`는 기존 14개와 추가 4개 모두 통과했다.
+- `mvr` 모의 서버의 `list-preparing.spec.ts`, `crosscheck-listpages.spec.ts`, `today.spec.ts`, `second-check.spec.ts`에서 21개 통과, 6개 예상 실패, 건너뜀과 일반 실패 0개. Playwright 합계 27개에 예상 실패도 들어간다. 검토자의 10건 가운데 4건은 통과했고 아래 3건은 ‘확인 목록 1366’과 ‘확인 목록 1920’에서 각각 예상대로 실패했다.
+  - LG1 운영 현황에 다시 들어와 검사 목록을 읽는 동안 이전의 0장으로 할 일이 없다고 하지 않는다
+  - LG2 브라우저가 오프라인이라고 알려도 응답하는 서버의 재검을 운영 현황에 보인다
+  - LG2 열어 둔 운영 현황은 브라우저가 오프라인이라고 알려도 재검 장수를 다시 읽는다
+- 모의 화면을 1366×768과 1920×1080에서 원래 크기로 보았다. 오늘에서 기록 준비 안내와 모델 파일 안내가 각 프로젝트 위에 한 번씩 나오고, 일부를 읽지 못한 경우 긴 프로젝트 이름과 ‘재검 1,002,806장’이 잘리지 않았다. 운영 현황의 지금 할 일에는 재검 1장과 두 사람 확인 4장 옆에 각각 시작 단추가 보였다. 이견 정리 실패와 회복, 한 곳도 못 읽은 경우와 빈 묶음은 단위 시험으로 확인했다.
+
+`mvr`에서 `held_now`, `review_queue`, `modelStops`, `records_preparing`을 참조하는 나머지 서버 시험 45개 파일을 네 번으로 나누었다. 한 번에 최대 네 프로세스로 실행했다. 이 네 번은 반복 확인용으로 `MV_TEST_ONE_API_DESCRIPTION=1`, `MV_TEST_NO_FSYNC=1`을 썼다. 매번 API 설명을 생성하고 쓰기 완료를 확인하는 출시 검증은 별도다. 1~3차는 78f681c92d, 4차는 LP1 시험만 고친 e58b2053ab다.
+
+| mvr | 통과 | 예상 실패 | 실패 | 건너뜀 |
+|---|---:|---:|---:|---:|
+| 1차 | 367 | 31 | 0 | 0 |
+| 2차 | 296 | 1 | 1 | 0 |
+| 3차 | 2,417 | 15 | 1 | 0 |
+| 4차 | 734 | 0 | 4 | 0 |
+
+- 1차 · `test_assistant_collection_pages.py`, `test_assistant_product_journeys.py`, `test_crosscheck_closed_release_2026_12_30.py`, `test_crosscheck_days_2026_12_30.py`, `test_crosscheck_guard_2026_12_22.py`, `test_crosscheck_heldjoin_2026_12_30.py`, `test_crosscheck_join_recheck_5_2026_12_24.py`, `test_crosscheck_lineorig_2026_12_22.py`, `test_crosscheck_mutation_2026_12_17.py`, `test_crosscheck_rounds_sixth_2026_12_26.py`, `test_crosscheck_verdict_round6_2026_12_22.py`, `test_data_workbench_readonly_storage.py`
+- 2차 · `test_drift_and_cards_2026_12_29.py`, `test_drift_days.py`, `test_held_line_sample_2026_12_29.py`, `test_held_numbers_2026_12_30.py`, `test_inspection_history.py`, `test_inspection_runs.py`, `test_label_quality.py`, `test_line_good_rests_2026_12_29.py`, `test_line_join_2026_12_23.py`, `test_line_originals.py`, `test_lock_order_2026_12_29.py`, `test_one_answer_one_moment_2026_12_30.py`
+- 3차 · `test_one_verdict_at_every_exit.py`, `test_opinions_2026_12_22.py`, `test_people_differ_2026_12_29.py`, `test_product_data_workbench.py`, `test_project_roles.py`, `test_queue_scale_2026_12_29.py`, `test_recheck_reasons_2026_12_23.py`, `test_release_lock_exits.py`, `test_release_lock_line.py`, `test_reports_of_open_photos_2026_12_30.py`, `test_review_list_grows_2026_12_30.py`, `test_review_pace_2026_12_20.py`
+- 4차 · `test_second_person_rows_2026_12_29.py`, `test_secondcheck_undo_2026_12_24.py`, `test_two_person_pages_2026_12_29.py`, `test_unreadable_action_2026_12_25.py`, `test_unreadable_files_2026_12_24.py`, `test_v2_operation_trends.py`, `test_v2_photo_organize.py`, `test_verdict_enumeration.py`, `test_waiting_passes_have_a_place_2026_12_25.py`
+
+다음 두 건은 처음 실패했고, 같은 반복 확인 설정에서 `-p no:mv_free_apps`로 한 건씩 재실행하고 기본 플러그인을 켜서 둘을 같이 실행했다. 결과 차이와 시험 번호를 전달했다. 실행 순서와 부하도 달라서 플러그인이 원인이라고 판단할 수 없다.
+
+- `backend/tests/test_lock_order_2026_12_29.py::test_every_project_page_during_commits`는 개발 서버 부하 25.60에서 확인 목록이 200을 반환했지만 2.608초 걸려 2초를 넘겼다. 잠금 순서 위반과 503은 없었다. 플러그인을 끄고 1통과, 다시 켜고 두 건 모두 통과했다. 132개 요청 중 최대 시간은 각각 부하 26.21에서 1.274초, 부하 35.82에서 1.775초였다.
+- `backend/tests/test_review_list_grows_2026_12_30.py::test_a_role_that_was_taken_away_is_not_remembered`는 역할을 지운 직후 `access.visible`이 참이었다. 플러그인을 끄고도 1실패, 다시 켠 두 건에서는 통과했다. 반복 확인용 옵션을 모두 빼고 이 한 건을 다시 실행해도 통과했다. 이 시험은 목록을 요청하지 않고 접근 권한을 직접 확인한다. 접근 권한 코드는 수정하지 않았다.
+
+LP1 시험 e58b2053ab는 앞서 ‘출시판에서 사유별 줄을 없애면’이라고 남긴 변경을 반영했다. `tests/e2e/test_list_pages.py::test_held_pass_has_one_place[review]`와 `tests/e2e/test_list_pages.py::test_held_pass_has_one_place[today]`에서 출시판은 모델 교체 직후와 불합격을 연결하지 못한 뒤 모두 (0, 4)이며 `modelStops`가 없다. 자동 합격을 열었을 때는 기존 (4, 0)과 (0, 4)를 모두 요구한다.
+
+- `mvr` e58b2053ab에서 LP1 두 건과 공개 실행에서 제외되는 보안 시험 14개 파일을 함께 실행해 43개 통과, 2개 예상 실패, 일반 실패와 건너뜀 0개였다.
+
+4차의 다음 네 건은 `mvr`에서 반복 확인용 옵션을 빼고 `-p no:mv_free_apps`로 다시 실행해도 0통과, 4실패, 0건너뜀이었다. 재실행 시작 시 개발 서버 부하 32.31, 남은 공간 323GB로 5분의 1보다 많았다. 첫 사례는 운영 현황의 중단 안내와 홈의 중단 안내가 일치하지 않았다. 나머지 세 사례는 처음에 합격 폴더에 있던 사진이 검사 파일을 열지 못한 첫 회에 이미 재검으로 옮겨졌다. 기록에는 검사 파일을 열 수 없다는 오류가 있었다.
+
+- `backend/tests/test_unreadable_files_2026_12_24.py::test_one_project_keeps_no_page_from_everybody[inspection-at a start]`
+- `backend/tests/test_unreadable_files_2026_12_24.py::test_an_inspection_file_that_does_not_open_is_waited_for_one_round[a_folder]`
+- `backend/tests/test_unreadable_files_2026_12_24.py::test_an_inspection_file_that_does_not_open_is_waited_for_one_round[no_right]`
+- `backend/tests/test_unreadable_files_2026_12_24.py::test_an_inspection_file_that_does_not_open_is_waited_for_one_round[closed_place]`
+
+같은 네 건을 비교하려고 이번에 바꾼 서버 모듈 두 개를 병합 직후 c9533734b5의 내용으로 잠시 되돌렸다. `mvr` 기본 설정에서 0통과, 4실패, 0건너뜀이며 실패한 단언도 모두 같았다. 개발 서버 시작 부하 34.77, 남은 공간 319GB였다. 이 네 건은 변경 전에도 재현되었다. 두 모듈을 e58b2053ab로 복원하고 차이가 없는지 확인했다.
+
+- `mvr` e58b2053ab HTTP 브라우저 시험 14개 통과, 실패와 건너뜀 0개. `today-single.spec.ts`, `today-aggregate.spec.ts`, `start-rows.spec.ts`, `operation-review-order.spec.ts`, `routing.spec.ts`, `upgrade-check.spec.ts`를 실행했다.
+- `mvr` e58b2053ab 팀 서버 브라우저 시험 18개 통과, 실패와 건너뜀 0개. `second-check.spec.ts`, `review-pages.spec.ts`, `line-review.spec.ts`, `roles.spec.ts`를 실행했다.
+
+서버 시험은 위 여섯 파일, 네 묶음, LP1과 비공개 실행분을 합쳐 `mvr` 4,077통과, 59예상 실패, 6실패, 0건너뜀이었다. 표시를 지우기 전의 실행과 재실행은 이 합계에서 뺐다. 여섯 건 가운데 두 건은 재실행에서 통과했고 네 건은 변경 전 서버에서도 실패했다. 이견 정리 실패와 빈 상태는 이번에 따로 촬영하지 않았다. 전체 백엔드, 전체 브라우저, 도우미 브라우저, 외부 연동 시험과 호스팅 실행은 하지 않았다. 전체 백엔드는 통합 단계에서 실행한다.
+
+개발 서버에서 시작한 pytest, 웹 검사와 빌드, Playwright, HTTP·팀 서버와 시험용 인증 서버가 모두 끝났다. 작업 폴더와 임시 폴더의 프로세스를 나열했을 때 확인용 셸만 남았고 지정한 웹 포트에 열린 서버는 없었다. `mvr --drop`으로 작업 폴더와 임시 폴더를 삭제했다. 화면 캡처는 저장소 밖에 두었다.

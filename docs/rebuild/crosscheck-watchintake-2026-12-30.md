@@ -114,3 +114,199 @@
 - 개발 서버 mvr에서 수정본으로 교차 시험 파일 전체를 실행했습니다(시작 1분 부하 23.60). 기존 세 사례를 포함해 21건 통과, 엄격한 예상 실패 26건입니다. 기존 미결 14건에 Z16–Z25의 12건이 더해졌습니다. 새로 추가한 나머지 8건은 통과했습니다. 작성자 파일 `backend/tests/test_watch_intake_2026_12_30.py`는 21건 통과(시작 부하 기록 미확보), `backend/tests/test_watch_intake.py`는 41건 통과(22.52)입니다.
 - 같은 mvr에서 `backend/tests/test_opened_server.py` 4건(23.40), `backend/tests/test_service_text_encoding.py` 5건(19.08), `backend/tests/test_release_gate.py` 59건(18.43)이 통과했습니다. 괄호는 시작 1분 부하입니다. **수정본 여섯 파일 합계는 통과 151건, 엄격한 예상 실패 26건, 실패·건너뜀·예상 밖 통과 각 0건**입니다. 앞의 수정 제거 시험 3건은 별도입니다.
 - 수정 제거 시험과 여섯 파일을 각각 단일 pytest로 차례대로 실행했습니다. 일곱 프로세스가 모두 종료됐으며 테스트 서버를 포함해 작업·임시 폴더에서 남은 프로세스가 없음을 확인하고 `mvr --drop`으로 정리했습니다. 실제 전원 차단, 운영 데이터의 백업·복원과 장치 간 이동, 실제 카메라·모델, 브라우저, 전체 백엔드 묶음은 실행하지 않았습니다. 전체 접수 판단과 다른 수정의 재검토는 다음 차례입니다.
+
+## 두 번째 검토
+**승인 보류.** A 사진을 보고 합격을 확정한 뒤 파일을 B로 바꾸면 감시 중 복사와 종료 후 내보내기 모두 B를 합격 폴더에 넣습니다. 올리기·일회 폴더 검사도 같은 결과입니다.
+기준은 `bff34a1aed`입니다. 원 사례 Z1–Z25는 종결합니다. 다른 입력에서 MAJOR 9건, MEDIUM 8건을 확인했습니다.
+
+### 원래 사례와 단언
+
+아래 시험은 `backend/tests/test_crosscheck_watchintake_2026_12_30.py`의 `test_` 뒤 이름입니다. 기존 예상 실패 표시를 뗀 같은 파일로 개발 서버 mvr에서 수정 전 `a7eee0911d`(시작 1분 부하 29.06, `-p no:mv_free_apps`)은 21 통과·26 실패, 수정 후 `bff34a1aed`(21.64)은 47 통과였습니다. 두 경우 건너뜀 0입니다. Z2·7·15는 전자에도 수정이 들어 있어 위의 `3b9deb924a` 실패와 `b58b1d8c6e` 통과를 대조했습니다.
+
+| 번호 | 기존 조건 | 사례 |
+|---|---|---|
+| Z1 | 종결 | same_size_in_place_overwrite[1], [10] |
+| Z2 | 종결 | new_look_during_cleanup |
+| Z3 | 종결 | clock_back_after_observation |
+| Z4 | 종결 | read_straddles_admission[True], [False] |
+| Z5 | 종결(계약 변경) | withdrawn_marker |
+| Z6 | 종결 | rename_rate |
+| Z7 | 종결 | inspection_file_replaced |
+| Z8 | 종결 | run_writer_during_copy |
+| Z9 | 종결 | growing_age |
+| Z10 | 종결 | half_is_not_below |
+| Z11 | 종결 | between_checks |
+| Z12 | 종결 | pause_repair_resume_during_prediction |
+| Z13 | 종결 | stopped_progress_filter[60] (응답과 소스 조건) |
+| Z14 | 종결 | rehearsal_processing_error |
+| Z15 | 종결 | restart_before_queue_insert |
+| Z16 | 종결 | cleanup_between_mkdir_and_note[marker], [rename] |
+| Z17 | 종결 | replay_kept_file_after_commit |
+| Z18 | 종결 | move_pending_rename_to_new_inode |
+| Z19 | 종결 | unclaimed_file_on_upgrade[True], [False] |
+| Z20 | 종결 | prior_quarantine_survives |
+| Z21 | 종결 | stop_after_read_before_marker_copy_note |
+| Z22 | 종결 | unverified_pending_watch_photo |
+| Z23 | 종결 | display_after_replacement |
+| Z24 | 종결 | cannot_move_bad_copy |
+| Z25 | 종결 | two_pending_copies_before_first_digest_check |
+
+- 첫 독자 파일은 Z5 외에 단언을 그대로 두었습니다. Z5는 표시 대기 0, 큐 1, 미판정 1, 지연 참과 최초 시각 10000을 모두 요구합니다. `test_watch_intake.py:131`, `test_watch_replaced_photos.py:168`도 회수 뒤 이미 확보한 한 장의 이관과 표시 복귀 뒤 중복 방지를 확인합니다. 이관만으로 추론 성공까지 증명하지는 않습니다.
+- `test_watch_replaced_photos.py:327–346,860–864`는 모르는 파일의 이름과 보관 행, 직접 제거한 뒤 빈 폴더 정리, 교체된 과대 사본의 잔류를 확인합니다. 예전의 무조건 삭제 기대는 폐기했습니다. 종료 처리가 직접 지울 수 있는 사본을 골라 지우는지는 빈 폴더만으로 확인할 수 없습니다.
+- `test_watch_rule_2026_12_23.py:293–317`은 **약해졌습니다**. 기본 방식의 누락을 같은 이름의 더 이른 미사용 행 하나로 대신합니다. 꺼낸 행을 다시 쓰지 않는 장점은 있지만, 그때부터 계속 쓰던 동일 사진인지, 전혀 다른 과거 미완성 사진인지 확인하지 않습니다. `of`의 직접 시간 일치는 여전히 전체 목록에서 찾습니다.
+- `test_inspection_throughput_equivalence.py:337–350`의 커밋은 12→12→18회로 정확히 제한합니다. 관찰 전후 각 1회씩이며 다른 연결에서 보이는 여섯 행, 순서·시각·해시와 이관당 1회는 유지합니다. 작성자 날짜 파일은 필드·중단 전 읽기·마지막 온전한 사본 검사를 더했습니다.
+
+### 신규 발견
+
+위치는 별도 표시가 없으면 `backend/api/v2/` 아래입니다. 사례는 `backend/tests/test_crosscheck_watchintake_second_2026_12_31.py`의 `test_` 뒤 이름입니다. 복원 시험은 접수와 검사 DB를 서로 다른 시점으로 되돌린 조건과 같은 시점의 재시작을 구분합니다.
+
+| 번호 | 심각도 | 위치 | 입력과 실제 결과 | 필요한 동작 | 사례 |
+|---|---|---|---|---|---|
+| Z26 | MAJOR | inspection.py:748–770,5083–5094,5145–5150 | 감시에서 A를 보고 합격 확정 후 서버 번호 파일을 B로 바꿈. 실시간과 종료 후 복사 모두 합격 폴더에 B 한 장 | 검증한 A만 내주고 없으면 복사를 거절하고 알려야 함 | only_judged_bytes_in_pass[watch-True], [watch-False] |
+| Z27 | MAJOR | inspection.py:475,1420,5083–5094, image_cache.py:59–63 | 올리기·일회 폴더 검사에서 같은 교체. 사진 5종 모두 200, 내보낸 합격 폴더도 B | 판정한 바이트의 해시로 모든 표시·사본을 검증 | batch_views[upload], [folder], only_judged_bytes_in_pass[upload-False], [folder-False] |
+| Z28 | MEDIUM | photo_tiles.py:86–99,128–140 | 목록에서 A를 읽고 같은 DB 파일에 B 행을 복원. 번호 파일은 A인데 기억한 A로 통과 | 현재 행 B와 대조해 409 | restore_into_open_database |
+| Z29 | MEDIUM | photo_tiles.py:112–117, image_cache.py:59–63 | 이미 판정한 감시의 snapshots 행 삭제 또는 digest만 NULL, 목록 재조회 뒤 번호 파일 교체. 정상 판정이면 대조 없이 새 파일 허용 | 감시 판정의 근거가 없으면 표시 거절 | missing_watch_evidence |
+| Z30 | MAJOR | watch_intake.py:59–71,116–128,184–208, watch.py:1508–1513 | BMP 앞뒤 64 KiB만 채우고 가운데를 0으로 둔 채 안정화 시간 경과. 정상 해시로 확보해 추론 입력이 됨 | 완료 신호가 없는 장비의 긴 쓰기 중단을 합격 근거로 삼지 않아야 함 | head_and_tail_with_empty_middle, while_middle_is_still_empty, head_and_tail_completed_before_quiet |
+| Z31 | MEDIUM | watch_journal.py:40–45,99–101, watch.py:305–311,374 | 이전 버전 미확보 행을 갱신하고, 접수 조회와 검사 조회 사이에 이관. ticket이 NULL이라 본 수 1에 미확보 1과 미판정 1 | 이관 전 기존 대기 행에도 같은 번호 부여 | upgrade_during_handoff |
+| Z32 | MAJOR | watch_journal.py:90–98 | 접수에는 이관 완료, 검사 DB만 이관 전으로 복원. 원본이 떠나면 완료 행을 지워 본 수와 유실 모두 0. 남은 번호 파일도 행과 연결되지 않음 | 사진을 복구하거나 최소한 대조 불가·유실로 남겨야 함 | older_run_without_camera_file |
+| Z33 | MAJOR | watch.py:1456,1533–1536 | 기본 방식, 같은 파일을 4초마다 76번 이름 변경. 304초 뒤 미확보 1인데 최초 시각을 계속 새로 써서 지연 거짓 | 이름을 따라 최초 시각을 넘겨야 함 | renamed_each_look |
+| Z34 | MAJOR | watch.py:1407–1423,1485 | 완료한 이름에 같은 크기·수정 시각의 다른 BMP. 새 해시를 읽은 직후 중단, 원본 회수. 이전 사진만 본 수에 남고 유실 0 | 대조 전 관찰 기록을 남기고 재시작 때 미확인을 알려야 함 | stop_after_comparison |
+| Z35 | MAJOR | watch.py:416–428 | 기본 방식에서 사본을 모두 쓴 직후 원본이 떠나고 쓰기 종료 오류 발생. 유일한 정상 사본을 삭제해 재시작 때 유실 처리 | 이름·해시로 검증해 이어받아야 함 | close_error_with_source_gone |
+| Z36 | MEDIUM | watch_journal.py:40–44,132–135 | arrivals에 ticket을 추가한 커밋 뒤 intake.given 추가 전 조회. 없는 열을 읽어 OperationalError | 한 트랜잭션에서 갱신하거나 각 열을 따로 확인 | snapshot_between_migration_commits |
+| Z37 | MEDIUM | scripts/acceptance/watch_rehearsal.py:80–81,124–126 | 발송·결과·번호 파일은 일치하지만 장부 파일이 없으면 비교값 None도 성공(0) | 대조 불가는 실패로 처리 | rehearsal_requires_ledger |
+| Z38 | MEDIUM | report_tables.py:62–76,1074–1077 | 자동 합격을 불합격으로 정정한 행의 축소 사진 생성기에 교체된 번호 파일 전달. 교체본의 JPEG가 나옴 | 해당 행의 근거를 대조해 축소 사진을 생략하거나 원판정 사진만 표시 | miss_report_thumbnail |
+| Z39 | MEDIUM | watch.py:596–598,621–624 | 보관 사본을 꺼내고 빈 .spool까지 제거하면 재시작 뒤에도 보관 1 | 폴더가 없음을 확인하면 남은 수 0 | empty_kept_after_manual_retrieval |
+| Z40 | MEDIUM | watch_journal.py:95–101, watch.py:751–756 | 반대로 접수만 큐 삽입 전으로 복원. 검사에 이미 들어간 ticket을 다시 세어 본 수 2, 미판정 1. 다시 넘기지는 않음 | 같은 ticket은 한 번만 집계 | older_intake_before_queue |
+| Z41 | MAJOR | watch.py:57–70,1173,1208–1210, watch_progress.py:152–155, inspection.py:1656 | 이관 후 추론이 길어져 보조 스레드만 폴더를 읽을 때 시계가 1시간 후퇴. 301초 뒤에도 미판정 1, 지연 거짓 | 검사 파일에 아직 반영하지 못한 시간도 조회와 알림에 포함 | clock_back_with_worker_in_prediction |
+| Z42 | MAJOR | operations_status.py:577–581,1184–1206, inspection.py:1018–1045 | 301초 대기 기록을 남긴 직후 사람이 종료. 304초 점검에서 종료된 감시가 빠져 알림 없음 | 종료된 감시도 전달하지 않은 초과 기록을 한 번 알려야 함 | manual_stop_before_next_notice |
+
+### W1–W8의 판단
+
+- **W1 · 반려(Z26).** 개발 서버의 임시 입력·출력 폴더와 실제 API를 사용했습니다. 모의 추론은 A만 받아 재검을 냈고, 화면용 사진을 열고 사람이 합격으로 확정한 상태를 확인했습니다. 실시간 시험은 출력만 보류했다가 파일 교체 뒤 원래 복사 함수를 실행했습니다. 두 경우 모두 실제 목적지의 바이트가 B였습니다. `copy_file`(inspection.py:4929–4954)이 저장하는 값은 그때 읽은 B의 해시입니다. `live_copies.py:623–642`의 복구용 집합도 현재 파일과 확보 해시를 모두 허용합니다. 재확인하는 판정과 사본의 내용이 일치해야 합니다. 확보본에서 판정한 A를 재현해 내보내고, 게시할 임시 파일의 해시도 해당 판정과 대조해야 합니다. 대조할 수 없으면 합격 게시를 막고 관리자에게 알려야 합니다. 현재 이관 직후 큐 사본을 지우므로 번호 파일까지 바뀌면 별도 정상본이 보장되지 않습니다.
+- **W2 · 반려(Z27).** 두 방식 모두 별도의 감시용 확보 해시가 없습니다. 장부의 `photoHash`와 분류 검사의 `evidence.photoContent`(inspection.py:1495–1500)는 있을 수 있습니다. 화면과 판정별 결과 폴더는 이 값으로 보호하지 않습니다. 올리기와 일회 폴더는 실시간 자동 복사 대상이 아니며, 사용자가 요청한 판정별 복사 자체가 사진을 내보내는 경로입니다. Z38은 그 밖의 보고서 축소 사진으로, 생성 함수까지 확인했습니다.
+- **W3 · 일부 동의.** `test_ticket_floor_after_restoring_earlier_counter`에서 이관한 번호보다 작은 given은 다시 열 때 올라갑니다. 구버전 미확보 행에 ticket이 없는 Z31과 양쪽 파일의 시점이 다른 Z32·40까지 막지는 않습니다.
+- **W4 · 조건부 허용.** 앞으로 뛴 시각을 실제 경과로 보아 일찍 지연을 알립니다. 재검·확인이 늘어나는 쪽입니다. 뒤로 뛸 때 추론이 길어지면 반대로 지연을 놓칩니다(Z41). 추론을 마치면 보정할 수 있지만 그전에는 알리지 않습니다.
+- **W5 · 반려(Z42).** 사람이 종료하면 다음 점검에서 빠집니다. 점검 간격은 5초지만 점검 자체가 늦으면 공백이 더 깁니다. 종료 처리 중 미판정 사진을 재검으로 남겨도(inspection.py:1018–1045) 초과 사실을 전달하지 못합니다. 직접 합격을 만들지는 않지만 보류할 대상을 놓칠 수 있습니다.
+- **W6 · 반려(Z34).** 원래 이름의 새 내용까지 읽고도 흔적이 없어집니다. 직접 합격 판정은 없지만 부품을 검사·재검에서 모두 놓치는 방향입니다.
+- **W7 · 허용.** 불완전한 사본도 확인 대상으로 보존합니다. 검사한 정상본 수와 혼동하지 않아야 합니다. 재검이 늘어나는 방향입니다. 20바이트에서 중단하고 원본이 떠난 시험에서 유실 1, 보관 1, 추론 대기 0이었습니다.
+- **W8 · 반려(Z28·29).** 키는 경로·장치·파일 번호·사진 번호입니다. 번호 파일만 바꾸면 목록을 읽은 뒤에도 다섯 곳 모두 409를 답합니다. 검사 DB의 파일 번호가 바뀌면 다시 읽습니다. 같은 파일에 SQLite 백업을 덮으면 다음 목록 조회나 캐시 축출 전까지 옛 해시가 쓰입니다. 실제 판정 행이 정상 사용 중 바뀐다는 증거는 없습니다. 별도로 판정 뒤 해시가 사라지면 새로 읽어도 거절이 보장되지 않습니다.
+
+### 여섯 규칙의 적용 위치
+
+1. **읽기 전 저장**. 새 이름은 `watch.py:1468–1506`에서 최초 행을 저장한 뒤 끝을 읽거나 확보합니다. 교체가 확실하면 앞 사진의 큐와 새 행을 함께 저장합니다. `watch_intake.py:155,174`의 링크·직접 복사와 `watch.py:420–425`의 안정화 후 쓰기도 먼저 이름을 기록합니다. 단, 재사용 이름의 접두부·내용 비교(1361–1364,1418,1444–1450)는 새 기록보다 먼저입니다.
+2. **사본 삭제**. `_let_go`는 유일한 결정 지점이 아닙니다. 아래 행 번호는 별도 표시가 없으면 `watch.py`입니다.
+   - 호출합니다. 중단된 확보 재처리(465), 이관 확정 뒤 남은 큐 재처리(755), 일반·종료 이관(837), 대기 사본 변경(1295), 링크·복사 시도 뒤 남은 이름과 성장 전 사본(1497,1499)입니다. 531–548행에서 불필요하다고 전달받거나 링크 수가 2 이상이면 삭제합니다. 그 밖에는 보관 행을 남깁니다. 읽을 수 없어 결과에 직접 이름을 남긴 사본(519–523,722–729)은 삭제 대상에서 빠집니다.
+   - 호출하지 않습니다. 시작(`inspection.py:492`)과 종료(1069)의 `clean_spool`은 586–626행에서 목록·진행 중 이름·보관 행·결과 이름을 제외하고 32자리 소문자 16진 이름과 해시, `_stands`로 직접 삭제합니다. 파일 이름만으로 작성자가 입증되지는 않습니다. 종료 때만 빈 폴더를 지웁니다. 종료 중 `admit_stopped`(848–870)는 일반 이관과 같은 경로입니다.
+   - 직접 삭제합니다. 쓰기 오류(427, `watch_intake.py:177–180`의 원본 속성 일치 시), 파생 파일(795), `receive.discard`(1258–1263)의 표시 복귀 중복·파생 파일·큐 사본 교체·단일 DB 이관(1272,1286,1320,1334)입니다. 링크는 `_unlink`(574–583), 나머지는 `_discard`(526–528)입니다. 번호 파일 쓰기 실패·일시 정지(932,939)는 확정 전 번호만 반납하며 사본 큐는 남습니다. 675–692행의 격리는 이동입니다.
+3. **추론과 종료**. `inspection.py:502–503,1420,1653–1658`과 `1018–1043`은 확보 해시로 같은 메모리 바이트를 검증합니다. 차이는 유실, 해시 부재는 확인 불가입니다. 격리 이동 실패도 추론을 허용하지 않습니다. `decision_records.py:735–740`은 이 경우 번호 파일을 다시 해시하지 않습니다. 대기 중 같은 내용은 `watch.py:703–717,810`에서 앞 파일부터 검사합니다.
+4. **사진을 내주는 곳**. 일반·겹쳐 보기·모델 입력(`inspection.py:3832–3859`), 큰 보기 정보·기본 그림·조각(`photo_tiles.py:250–255,265–279,287–316`), 화소(`photo_pixels.py:133–141`)는 모두 `image_cache.judged`(55–63)를 거칩니다. 새로 그릴 때 `read_as`가 읽은 바이트를 다시 확인합니다. 크기만 읽는 `_size(path)`는 확인 뒤 경로를 다시 엽니다. 목록·추세의 그림 주소도 일반 이미지로 갑니다. 분류 설명 지도는 원본을 내주지 않고 별도 화소·모델 근거를 봅니다(`explanations.py:388–409,481–492`). 현장 학습 원본은 장부 해시를 대조합니다(`field_learning.py:596–602`). 실시간 판정별 사본·결과 폴더·보고서 축소 사진에는 같은 보호가 없습니다. 결과 CSV(`inspection.py:4662–4665`)에는 사진 파일이 없습니다.
+5. **대기**. `watch.py:29–87`은 실제로는 벽시계가 뒤로 간 차이만 접수·검사 파일에서 각각 뺍니다. 재시작 당시 미래인 시각은 현재로 맞춥니다. `watch_progress.py:111–157`은 읽어서 본 초과와 종료 시 기록한 최장 대기를 합칩니다. `operations_status.py:1023–1042,1177–1206`은 끝난 초과도 전송 대상으로 삼고 절반 미만에서 해제합니다. `WatchDelay.tsx:117–128,283–306`은 중지 대기를 포함합니다. 종료된 작업은 `operations_status.py:577–581`에서 빠집니다.
+6. **집계와 제어**. `inspection.py:2690–2702`와 `operations_status.py:581–592`는 접수를 먼저 읽고 검사 DB의 한 시점에서 대조합니다. `watch.py:265–315`는 이미 넘어간 번호를 대기에서 빼고 늦게 생긴 번호를 본 수에 더합니다. 1533–1536행은 이름 변경의 속도 중복을 상쇄합니다. 928–941행은 번호 파일을 쓰고 나서 쓰기 예약을 잡습니다. `watch_looks.py:53–65,163–177`과 `watch_journal.py:105–116`은 정지·재개 전 오류를 구분합니다. 예행은 처리 오류·미발송·중복·유실과 장부 차이를 검사합니다(`scripts/acceptance/watch_rehearsal.py:76–126`).
+
+### 쓰는 중인 사진과 갱신
+
+- **Z1과 Z30.** 작성자가 센 294/466은 파일을 쓰는 도중의 관찰 횟수입니다. 판정 건수가 아닙니다. `watch_intake.py:59–71,116–128,184–208`에서 구한 해시는 다음 확인에서 **이전 내용의 유실을 셀 때** 씁니다. 앞뒤를 먼저 쓴 BMP를 안정 시간 안에 채우면 본 수 2, 유실 1, 미판정 1로 과다 집계하고 완성본만 검사에 넘깁니다. 반대로 중간에 안정 시간보다 길게 멈추면 `watch.py:1512–1513`은 길이와 시각이 안정된 중간본을 확보합니다. 실제 모의 추론에도 가운데가 빈 바이트가 들어갑니다. 정상 해시가 있어도 결함이 있는 부분이 아직 기록되지 않았을 수 있습니다. 합격 또는 실제 출하까지 시험하지 않았습니다. 이 장비는 임시 이름에서 완성 뒤 이름을 바꾸거나 완료 표시를 쓰고, 게시 뒤에는 고치지 않아야 합니다(`docs/manual/administrator.md:464,473`).
+- **기존 파일.** 단일 검사 DB에서 분리할 때 `watch_journal.py:53–81`은 공통 열을 옮기고 키 없는 큐에는 키를 붙입니다. 분리된 구버전 파일은 열 때 새 열과 보관 표를 더하고 키와 건수를 다시 계산합니다(40–47,84–102). `watch_progress.py:117–140`은 60초를 넘겨 끝난 대기가 생길 때만 검사 파일에 표를 만들고 최장 기록을 유지합니다. 구버전에서 끝난 대기 시간은 소급할 수 없습니다. 구형 열만 둔 표시 방식의 사본과 큐를 각각 원본 없이 열고 다시 열어 한 장씩만 이관되고 301초가 유지되는지 검사했습니다(`test_upgrade_and_reopen`). 기존 `test_upgrade_intake_without_keeping`도 별도로 있습니다. 갱신 도중 읽기와 구형 미확보 행은 Z36·31입니다.
+- **복원.** `backend/team_restore.py:519–526,1228,1284–1297,1384–1424`의 SQLite 파일별 검사만으로 두 파일이 같은 사진까지 기록했는지는 알 수 없습니다. 두 파일 중 하나만 과거로 돌린 Z32·40은 시점 차가 있을 때의 결과입니다. 정상 백업 도구가 그 조합을 만든다는 증거는 없습니다. 둘 다 과거라면 그 뒤에만 들어왔다가 떠난 사진을 두 DB만으로 발견할 수 없습니다. 당시 파일과 발송 장부가 별도로 필요합니다.
+
+### 상태 조회가 503을 답할 때
+
+`inspection.py:3023–3035,2690,2888–2895`에서 검사·접수·프로젝트·판정 장부를 읽습니다. 두 사람 확인 설정이 세 번 연속 달라지면 `settings_changing`, 판정 변경을 반영 중이면 `decision_change_pending`(224행, `carried.py:2398`), 프로젝트를 여는 단계에서는 `upgrade_check_running`·`upgrade_check_failed`도 가능합니다(`routes.py:194`, `carried.py:2792–2824`). SQLite 사용 중·잠김은 `record_file_in_use`와 재시도 헤더 5초, 열 수 없거나 손상된 기록은 `record_file_unreadable`이 될 수 있습니다(`errors.py:41,112,135–139`, `unstarted.py:758`, `record_wait.py:17,105`). `test_watch_status_busy_then_available`에서 접수 조회에 잠김 오류를 주자 실제 GET이 503과 해당 헤더를, 제거하자 200을 답했습니다. 작성자의 두 번은 응답 본문이 없어 원인을 특정할 수 없습니다.
+
+사례의 `live.shown()`은 실패 응답에 바로 예외를 냅니다. 반면 검사 화면은 처음부터 실패하면 오류와 다시 시도를, 앞서 읽은 적이 있으면 그 내용과 오류 안내·다시 시도를 보입니다(`web/src/screens/inspection/RunView.tsx:139–154`, `keepRead.ts:14–24`, `RunReadError.tsx:16–55`). 자동 조회는 5초, 10초, 이후 30초 간격이고 성공하면 진행 중 1초, 그 밖에는 10초로 돌아갑니다(`web/src/api/hooks.ts:1196–1204`, `inspectionPolling.ts:5,20–27`). 운영 현황의 알림 점검은 따로 읽을 수 없는 감시만 빼고 기존 활성 알림을 유지합니다(`operations_status.py:548–566,1184–1193`).
+
+### 실행과 한계
+
+모두 개발 서버 mvr에서 한 번에 pytest 한 프로세스로 실행했습니다. 괄호는 시작 1분 부하입니다. 최종 두 파일은 **56 통과, 엄격한 예상 실패 24, 실패·예상 밖 통과·건너뜀 각 0**입니다. 첫 독자 파일은 47 통과(21.64), 두 번째 파일은 9 통과·예상 실패 24(31.30)입니다.
+
+- 첫 독자 파일을 과거 코드로 실행한 첫 준비에서는 Git 내보내기에서 공통 디스크 대역이 빠져 파일 전체 47건이 준비 오류였습니다(본문 실행 0). 대역 폴더를 포함해 다시 실행한 수정 전후 결과는 첫 표 위에 있습니다.
+- 두 번째 파일 초안(23.00)은 통과 4·엄격한 예상 실패 12·실패 4(예상 밖 통과 1 포함)였습니다. 합격 폴더 네 조건에서 모의 모델의 학습 이력을 빠뜨렸고 감시 종료를 완료로 잘못 기다렸습니다. 학습 이력이 없으면 합격을 보류합니다(`pass_stops.py:1085–1097`). 시험 준비와 종료 조건을 바로잡고 `-p no:mv_free_apps --runxfail`로 중간본(28.97)을 돌려 통과 7·의도한 실패 21을 확인했습니다. 같은 조건에서 플러그인 차이를 비교한 실행은 아닙니다. 건너뜀은 모두 0입니다.
+
+- **한 번에 한 가지 수정만 뺀 대조**(23.44, `-p no:mv_free_apps`). 새 시험 파일에 실행 중에만 쓰는 pytest 훅을 잠시 두고 각 사례에서 함수 한 곳 또는 읽은 화면 소스 한 곳만 메모리에서 되돌린 다음 복구했습니다. Z3은 시각 보정, Z4는 이관된 대기 제외와 늦은 번호 가산을 각각, Z5는 확보한 사본 우선 처리, Z6은 속도 차감, Z7은 추론 전 대조, Z8은 쓰기 예약 순서, Z9는 최초 시각 유지, Z10은 경계 포함, Z11은 끝난 지연 반영, Z12는 정지 회차 구별, Z13은 중지 포함, Z14는 처리 오류 제외, Z20은 격리 이름 충돌 방지, Z24는 장부의 교체본 해시 제외를 뺐습니다. 15건 모두 해당 단언에서 실패했습니다(통과·건너뜀 0). Z13은 이전 필터 문구만 되살린 시험입니다. Z24에서 원본은 다시 판정했지만 장부에 교체본 해시가 남았습니다. 제품 파일·기존 시험·스크립트에는 쓰지 않았습니다. 임시 훅을 지운 뒤 앞서 실행한 두 번째 파일과 일치함을 확인했습니다.
+
+<details>
+<summary>수정 전과 시험 초안의 실패 목록</summary>
+
+수정 전 26건
+
+```text
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_same_size_in_place_overwrite[1]
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_same_size_in_place_overwrite[10]
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_clock_back_after_observation
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_read_straddles_admission[True]
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_read_straddles_admission[False]
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_withdrawn_marker
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_rename_rate
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_run_writer_during_copy
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_growing_age
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_half_is_not_below
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_between_checks
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_pause_repair_resume_during_prediction
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_stopped_progress_filter[60]
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_rehearsal_processing_error
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_cleanup_between_mkdir_and_note[marker]
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_cleanup_between_mkdir_and_note[rename]
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_replay_kept_file_after_commit
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_move_pending_rename_to_new_inode
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_unclaimed_file_on_upgrade[True]
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_unclaimed_file_on_upgrade[False]
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_prior_quarantine_survives
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_stop_after_read_before_marker_copy_note
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_unverified_pending_watch_photo
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_display_after_replacement
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_cannot_move_bad_copy
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_two_pending_copies_before_first_digest_check
+```
+
+한 가지 수정만 뺀 실행의 의도한 실패 15건
+
+```text
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_clock_back_after_observation
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_read_straddles_admission[True]
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_read_straddles_admission[False]
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_withdrawn_marker
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_rename_rate
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_run_writer_during_copy
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_inspection_file_replaced
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_growing_age
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_half_is_not_below
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_between_checks
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_pause_repair_resume_during_prediction
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_stopped_progress_filter[60]
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_rehearsal_processing_error
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_prior_quarantine_survives
+backend/tests/test_crosscheck_watchintake_2026_12_30.py::test_cannot_move_bad_copy
+```
+
+초안 실패 4건은 아래 네 `test_only_judged_bytes_in_pass`입니다. `watch-True`가 엄격한 예상 밖 통과였습니다. 중간본의 의도한 실패 21건은 다음과 같습니다.
+
+```text
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_batch_views[upload]
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_only_judged_bytes_in_pass[watch-False]
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_empty_kept_after_manual_retrieval
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_renamed_each_look
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_only_judged_bytes_in_pass[watch-True]
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_only_judged_bytes_in_pass[folder-False]
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_only_judged_bytes_in_pass[upload-False]
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_older_run_without_camera_file
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_stop_after_comparison
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_batch_views[folder]
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_restore_into_open_database
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_snapshot_between_migration_commits
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_miss_report_thumbnail
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_head_and_tail_with_empty_middle
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_close_error_with_source_gone
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_upgrade_during_handoff
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_older_intake_before_queue
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_rehearsal_requires_ledger
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_missing_watch_evidence[delete from snapshots]
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_missing_watch_evidence[update snapshots set digest=null]
+backend/tests/test_crosscheck_watchintake_second_2026_12_31.py::test_while_middle_is_still_empty
+```
+
+</details>
+
+### 확인하지 않은 것
+
+- 전체 백엔드 묶음, 작성자의 별도 파일 재실행, 브라우저와 실제 알림 수신처, 실제 모델·장비·네트워크 폴더, 운영 설치의 갱신·백업 복원, 실제 전원 차단은 제외했습니다. 화면은 소스만 읽었습니다. 시간·중단·저장 오류와 DB 교체는 합성 입력 또는 주입한 조건입니다. 시계 후퇴 때의 정체는 검사 작업자가 이관 후 더 진행하지 않는 순서로, 종료 직전 알림은 저장한 초과 기록과 종료 상태로 재현했습니다.
+- 실행한 pytest 일곱 개(과거 코드 준비 오류와 재실행, 첫 독자 파일, 새 파일 초안·중간·최종, 수정별 대조)는 모두 종료했습니다. 작업·임시 폴더에서 실행 중인 프로세스를 조회해 확인용 셸만 남았고 이 셸도 끝났습니다. `mvr --drop`으로 두 폴더를 정리했습니다.
