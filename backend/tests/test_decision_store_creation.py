@@ -8,9 +8,18 @@ from backend.api.v2 import alert_mail, decision_records
 
 
 def statements(directory):
-    seen = []
-    with closing(sqlite3.connect(":memory:")) as db:
+    """Every statement of the opening. A new store is made by a connection of its own, in a file that is given its name
+    when it is whole."""
+    seen, real = [], sqlite3.connect
+
+    def traced(*args, **kwargs):
+        db = real(*args, **kwargs)
         db.set_trace_callback(lambda text: seen.append(" ".join(text.lower().split())))
+        return db
+
+    with closing(real(":memory:")) as db, pytest.MonkeyPatch.context() as patch:
+        db.set_trace_callback(lambda text: seen.append(" ".join(text.lower().split())))
+        patch.setattr(sqlite3, "connect", traced)
         decision_records.attach(db, directory)
         db.set_trace_callback(None)
         tables = {row[0] for row in db.execute("select name from mes.sqlite_master where type='table'")}
@@ -39,8 +48,8 @@ def test_an_interrupted_creation_leaves_no_partial_store(tmp_path, monkeypatch):
             decision_records.attach(db, tmp_path)
         assert not db.in_transaction
     monkeypatch.undo()
-    with closing(sqlite3.connect(tmp_path / decision_records.FILE)) as db:
-        assert db.execute("select count(*) from sqlite_master").fetchone() == (0,)
+    # Opening the public path with sqlite3.connect would itself leave a tableless ledger.
+    assert not (tmp_path / decision_records.FILE).exists()
     _, tables = statements(tmp_path)
     assert {"decisions", "mail_outbox"} <= tables
 

@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
-import type { InspectionPhoto } from '../src/api/generated';
+import type { InspectionPhoto, RoutingForecast } from '../src/api/generated';
 import { designate } from '../e2e/designate';
 import { partImage } from './images';
 import { downloadInspectionReport } from './inspection-report';
@@ -98,18 +98,21 @@ test('모델·현장 검사 보고서의 첫 쪽이 서버 기록과 맞고 A4�
 
   // 모델 결과 보고서
   await page.goto(`/p/${id}/result`);
-  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await page.locator('details.other-actions > summary').click();
   await page.getByRole('button', { name: /모델 결과 보고서/ }).click();
   const modelCard = page.locator('.report-box').first();
   await expect(modelCard.getByText('보고서를 만들었습니다.')).toBeVisible({ timeout: 120_000 });
   await expect(modelCard).toContainText('보고서 요청 시각');
+  // 만든 보고서의 창은 첫 카드의 단추 위에 놓인다. 닫으면 지정한 뒤에도 닫혀 있고, 단추를 누르면 다시 열린다.
+  await modelCard.getByRole('button', { name: '닫기', exact: true }).click();
   await designate(
     page,
     page.getByRole('button', { name: '운영 모델로 지정…', exact: true }),
     '보고서 시험',
   );
   expect(await api(base)).toMatchObject({ activeModelId: model });
+  await expect(page.locator('.result-title')).toContainText('운영 중');
+  await expect(page.locator('.report-panel')).toHaveCount(0);
+  await modelCard.getByRole('button', { name: '모델 결과 보고서', exact: true }).click();
   await expect(modelCard).toContainText('운영 모델이나 판정 근거가 바뀌었습니다.');
   await expect(modelCard.getByRole('button', { name: '인쇄·PDF로 저장' })).toBeHidden();
   await modelCard.getByText('변경 전 보고서 보기').click();
@@ -124,6 +127,8 @@ test('모델·현장 검사 보고서의 첫 쪽이 서버 기록과 맞고 A4�
   const modelPopup = await openPrint(context, modelCard);
   await expect(modelCard).not.toContainText('변경 전 보고서 보기');
   const modelCover = modelPopup.locator('section.cover');
+  const forecast = await api<RoutingForecast>(base + '/models/' + model + '/routing-forecast');
+  await expect(modelCover).toContainText(forecast.modelUse!.sentence);
   const documentNumber = await modelCover.locator('.doc-id dd').first().innerText();
   expect(documentNumber).toMatch(/^RPT-[0-9A-F]{10}$/);
   expect(documentNumber).not.toBe(oldNumber);
@@ -189,17 +194,57 @@ test('모델·현장 검사 보고서의 첫 쪽이 서버 기록과 맞고 A4�
       .querySelectorAll('details.run-fold')
       .forEach((d) => ((d as HTMLDetailsElement).open = true)),
   );
-  const card = page.getByRole('heading', { name: '검사 보관' }).locator('..');
+  const card = page.getByRole('group', { name: '보고서와 CSV' });
   await expect(card.getByRole('button', { name: '현장 검사 보고서', exact: true })).toBeVisible();
   await downloadInspectionReport(card, false);
   const runPopup = await openPrint(context, card);
   const runCover = runPopup.locator('section.cover');
   await expect(runCover.getByRole('heading', { level: 1 })).toContainText('현장 검사 보고서');
-  await expect(kpi(runCover, '놓친 불량 정정').locator('.k-value')).toHaveText(`${misses}장`);
+  await expect(kpi(runCover, '놓친 불량 정정').locator('.k-value')).toHaveText(
+    rows.some((r) => r.verdict === 'OK') ? `${misses}장` : '자동 합격 없음',
+  );
+  await expect(runCover).toContainText('모델 판단대로였다면 놓쳤을 불량');
   await expect(kpi(runCover, '확인 없이 자동 합격').locator('.k-value')).toHaveText(`${unseen}장`);
   await expect(runCover.locator('.facts')).toContainText('사진 6장');
   await expect(runCover.locator('svg.chart')).toHaveCount(2);
   await printable(runPopup, 'inspection');
+  // 실제 첫 쪽에 검사 기준 변경, 두 사람 확인, 이견과 현재 검사 영역이 모두 들어가는 경우의 인쇄 여백.
+  await runCover.evaluate((cover) => {
+    const facts = cover.querySelector('.facts dl')!;
+    for (const [label, value] of [
+      [
+        '검사 기준 변경',
+        '1회 · 모든 구간을 포함합니다. 사진 번호별로 검사 기준 변경 기록을 확인하십시오.',
+      ],
+      ['마지막 구간 검사 영역', '판 1 · 사진 전체'],
+      ['현재 판정의 두 사람 확인', '확인 대기 1장 · 동의 2장 · 다른 의견 1장 · 대조 불가 1장'],
+      ['의견이 달랐던 사진', '2장 · 이 가운데 담당자가 이견을 정리한 사진 1장'],
+      ['합격으로 정리한 이견', '1장 (사진 번호 3) · 한 사람 이상이 불합격으로 판정했습니다.'],
+      ['두 사람 확인 목록의 답', '동의 2건 · 다른 의견 1건 · 되돌림 1건'],
+      [
+        '현재 검사 영역',
+        '판 2 · 검사 뒤 영역이 바뀌었습니다. 검사 당시의 자동 합격은 이 보고서에서 재검으로 표시하고, 당시 판정은 따로 적습니다.',
+      ],
+    ] as const) {
+      const term = document.createElement('dt');
+      const description = document.createElement('dd');
+      term.textContent = label;
+      description.textContent = value;
+      facts.append(term, description);
+    }
+    const notes = cover.querySelector('.notes')!;
+    while (notes.children.length < 8) {
+      const note = document.createElement('li');
+      note.textContent =
+        '판정 당시의 두 사람 확인 설정을 알 수 없어 당시 합격이었는지 확인할 수 없는 재검 사진이 1장 있습니다.';
+      notes.append(note);
+    }
+    document.querySelector('main.detail')!.remove();
+  });
+  await expect(runCover.getByText('현재 검사 영역', { exact: true })).toBeVisible();
+  expect((await runCover.boundingBox())!.height).toBeLessThanOrEqual(1024);
+  const firstPage = await runPopup.pdf({ preferCSSPageSize: true });
+  expect(firstPage.toString('latin1').match(/\/Type\s*\/Page\b/g)).toHaveLength(1);
   await runPopup.close();
 
   // 다른 담당자가 같은 검사에서 한 장을 더 확정하면 갱신 전 내려받기도 변경을 확인한다.
@@ -246,7 +291,8 @@ test('진짜 서버 빌드에서도 도움말이 이 서버의 파일만으로 �
   await manual.goto('/help/reports');
   await expect(manual.getByRole('heading', { level: 1, name: '보고서와 서명' })).toBeVisible();
   const figures = manual.locator('.help-doc img');
-  await expect(figures).toHaveCount(2);
+  // 그림 수는 설명서를 고칠 때마다 달라진다. 여기서는 있는 그림이 모두 열리는지 본다.
+  await expect(figures).not.toHaveCount(0);
   for (const img of await figures.all()) {
     await img.scrollIntoViewIfNeeded();
     await expect

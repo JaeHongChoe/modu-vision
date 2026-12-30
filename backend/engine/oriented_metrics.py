@@ -42,10 +42,7 @@ def summarize(rows, classes, budgets=(1,3,5,10)):
                     break
             else:
                 false += 1
-            for overlap,key,_ in candidates:
-                if overlap >= .5 and key not in strict:
-                    strict.add(key)
-                    break
+            take_strict(candidates, strict)
         candidates_seen += len(group)
         strict_records.append((score, candidates_seen - len(strict), len(strict)))
         records.append((score,false,len(pointed),len(strict),len(errors)))
@@ -62,3 +59,26 @@ def summarize(rows, classes, budgets=(1,3,5,10)):
                             angleCount=axes,angleMedian=float(np.median(errors[:axes])) if axes else None,
                             angleP90=float(np.percentile(errors[:axes],90)) if axes else None))
     return dict(photos=len(rows),truthBoxes=total,budgets=metrics)
+
+def take_strict(candidates, strict):
+    """The strict IoU50 column, independent of the more lenient pointing matches."""
+    for overlap, key, _ in candidates:
+        if overlap >= .5 and key not in strict:
+            strict.add(key)
+            return key
+    return None
+
+
+def strict_matches(labels, boxes):
+    """One photo at a fixed cutoff instead of a false-positive budget."""
+    targets = [RotatedBox(**a["rotated"]) for a in labels]
+    strict, matches = set(), {}
+    for j in sorted(range(len(boxes)), key=lambda k: -boxes[k]["confidence"]):
+        box = boxes[j]
+        pred = RotatedBox(**box["rotated"])
+        candidates = [(rotated_iou(pred, target), i, None) for i, target in enumerate(targets)
+                      if labels[i]["cls"] == box["cls"]]
+        index = take_strict(sorted(candidates, reverse=True), strict)
+        if index is not None:
+            matches[j] = index
+    return matches

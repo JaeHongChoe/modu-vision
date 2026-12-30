@@ -42,7 +42,7 @@ def exercise(api, root, action, ids):
         assert designated.status_code == 200, designated.text
         folder = next((root / "projects").glob("classification-*"))
         with decision_records.connection(folder / "v2") as db:
-            decision_records.save(db, dict(decisionId="saved", time="2026-12-03T00:00:00Z", modelId=model))
+            decision_records.save(db, dict(decisionId="saved", source="run", time="2026-12-03T00:00:00Z", modelId=model))
         ids.write_text(json.dumps([projects, model]), encoding="utf-8")
     else:
         projects, model = json.loads(ids.read_bytes())

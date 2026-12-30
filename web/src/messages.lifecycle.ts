@@ -1,3 +1,4 @@
+import type { RejectHolds, RemovalSummary } from './api/generated';
 import { formatGiB } from './domain/format';
 import { num as count } from './domain/num';
 
@@ -128,8 +129,11 @@ export const lifecycle = {
 
   // 검사 보관·삭제
   archiveHeading: '검사 보관',
-  archiveLead:
-    '보관한 검사는 계속 볼 수 있습니다. 현장 근거에 필요한 재검은 보관 후에도 대기 목록에 남습니다. 모델을 삭제하려면 그 모델로 한 검사를 모두 보관하십시오. 운영 모델이라면 다른 모델을 먼저 지정해야 합니다.',
+  archiveLead: '보관한 검사도 계속 볼 수 있습니다. 모델이나 검사를 삭제하려면 먼저 보관하십시오.',
+  archiveTitle: '검사를 보관하시겠습니까?',
+  archiveBody: (waiting: number) =>
+    `검사 목록의 ‘보관함’으로 옮깁니다. 사진과 판정은 그대로 남고 계속 볼 수 있습니다. 보관을 되돌리는 기능은 없습니다.${waiting ? ` 확인 대기 ${count(waiting)}장이 남아 있습니다. 현장 근거에 필요한 재검만 보관 후에도 대기 목록에 남습니다.` : ''}`,
+  archiveKeep: '보관하지 않음',
   archiveFailed: '검사 보관 상태를 불러오지 못했습니다.',
   archivePermission: '검사 보관과 삭제는 프로젝트 담당자나 서버 관리자가 할 수 있습니다.',
   archive: '보관',
@@ -139,8 +143,9 @@ export const lifecycle = {
   pendingChecks: '운영 현황에서 남은 확인 보기',
   deleteRun: '검사 삭제',
   deleteRunTitle: '검사를 삭제하시겠습니까?',
+  /** 서버가 삭제를 막는 것은 현장 근거로 정한 사진뿐이다. 나머지 재검은 남아 있어도 삭제된다 */
   deleteRunBody:
-    '현장 근거에 필요한 재검과 두 사람 확인을 마친 뒤 삭제할 수 있습니다. 이 검사에 저장한 사진과 판정 파일을 삭제하면 되돌릴 수 없습니다. 결정 기록과 이미 만든 보고서, 별도로 복사한 사진은 남습니다.',
+    '이 검사에 저장한 사진과 판정 파일을 삭제하면 되돌릴 수 없습니다. 결정 기록과 이미 만든 보고서, 별도로 복사한 사진은 남습니다. 현장 근거로 정한 사진의 확인이 남아 있을 때만 서버가 삭제하지 않습니다.',
   deleteRunConfirm: '삭제',
   deleteRunKeep: '삭제하지 않음',
   deleted: (at: string) => `${at}에 삭제했습니다. 검사 사진을 열거나 판정을 바꿀 수 없습니다.`,
@@ -161,6 +166,9 @@ export const lifecycle = {
   // 디스크
   disk: {
     title: '저장 공간',
+    parts: '저장 공간의 구분',
+    capacityPart: '용량과 보관',
+    backupPart: '백업',
     backupLabel: '백업',
     backup: (finished: string | null, schedule: 'active' | 'inactive' | 'unknown') =>
       `${finished ? `마지막 완료 ${finished}` : '기록 없음'} · ${
@@ -170,7 +178,6 @@ export const lifecycle = {
           unknown: '예약 상태 확인 불가',
         }[schedule]
       }`,
-    lead: '표는 제품에서 관리하는 파일의 크기입니다. 같은 파일은 한 번만 셉니다. 막대는 다른 프로그램의 파일도 포함한 저장 장치 전체의 사용률입니다.',
     volume: (pct: string) => `저장 볼륨 사용률 ${pct}`,
     volumeUnknown: '저장 볼륨의 사용률을 확인할 수 없습니다. 서버의 디스크 상태를 확인하십시오.',
     allProjects: '전체 프로젝트와 공용 캐시',
@@ -198,6 +205,8 @@ export const lifecycle = {
     incomplete: '일부 저장 공간 정보를 읽지 못했습니다. 확인하지 못한 값은 합산하지 않았습니다.',
     projectsFailed: '프로젝트 목록을 읽지 못했습니다.',
     projectsLoading: '프로젝트 목록을 읽는 중입니다.',
+    targetLoading: '프로젝트 이름을 확인하는 중입니다.',
+    targetFailed: '선택한 프로젝트의 이름을 확인하지 못했습니다.',
     notFound: '이 주소의 프로젝트를 찾을 수 없습니다. 프로젝트 목록을 다시 확인하십시오.',
     select: '프로젝트 선택',
     nearlyFull: (free: string, minimum: string) =>
@@ -205,6 +214,9 @@ export const lifecycle = {
     healthy: '최소 여유보다 공간이 적으면 서버가 새 학습·검사·가져오기를 받지 않습니다.',
     loading: '저장 공간을 읽는 중입니다.',
     failed: '저장 공간을 읽지 못했습니다.',
+    /** 여러 조회가 함께 실패했을 때 구역마다 적는 한 줄 */
+    serverFailed: '서버 전체의 사용량을 읽지 못했습니다.',
+    projectFailed: '이 프로젝트의 사용량을 읽지 못했습니다.',
     projectPick: '프로젝트',
     noProjects: '프로젝트가 없습니다. 오늘 화면의 새 검사에서 프로젝트를 먼저 만드십시오.',
   },
@@ -233,15 +245,22 @@ export const lifecycle = {
   // 보고서
   report: {
     button: '보고서 만들기',
+    close: '닫기',
     model: '모델 결과 보고서',
     inspection: '현장 검사 보고서',
-    trial: '시험 검사 보고서 · 현장 판정 아님',
+    trial: '비운영 검사 보고서 · 현장 판정 아님',
+    evaluation: '품목 평가표 보고서',
+    evaluationScope:
+      '저장한 평가표의 수치와 사진별 구분을 그대로 담습니다. 뒤에 바뀐 판정은 반영하지 않습니다.',
+    evaluationXlsx: 'XLSX에는 평가한 사진의 전체 목록이 들어 있습니다.',
     trialScope:
       '시험에 사용한 기준과 사진별 결과, 변경 이력을 담습니다. 출하 근거로 사용하지 마십시오.',
     creating:
       '보고서를 만드는 중입니다. 사진이 많은 검사는 몇 분 걸릴 수 있습니다. 이 화면을 떠나도 서버에서 계속 만듭니다.',
     ready: '보고서를 만들었습니다.',
     requestedAt: (time: string) => `보고서 요청 시각 ${time}`,
+    issuedAt: (time: string) =>
+      `발행 당시의 기록 · 발행 시각 ${time}. 그 뒤에 바뀐 판정은 ‘다시 만들기’로 만든 보고서에 적용합니다.`,
     number: (number: string) => `문서 번호 ${number}`,
     changedModel:
       '보고서를 요청한 뒤 운영 모델이나 판정 근거가 바뀌었습니다. 현재 상태로 인쇄하거나 내려받으려면 ‘다시 만들기’를 누르십시오.',
@@ -261,10 +280,71 @@ export const lifecycle = {
     failed: '보고서를 만들지 못했습니다.',
     interrupted: '서버가 다시 시작되어 보고서 작업이 중단되었습니다. 다시 만드십시오.',
     again: '다시 만들기',
-    downloaded: (name: string) => `${name} 파일을 내려받았습니다.`,
+    downloaded: (name: string) => `${name} 파일 내려받기를 시작했습니다.`,
     modelScope:
       '모델 보고서는 시험 사진과 모델 선택에도 쓴 검증 사진을 구분하고, 판정 기준은 만든 시점의 값을 씁니다.',
     inspectionScope:
       '현장 보고서에서 각 사진을 접수할 때 적용한 기준과 자동 판정, 현재 판정 및 변경 이력을 확인할 수 있습니다. 실시간 검사 중 기준이 바뀌면 구간별로 기록합니다.',
   },
 };
+
+/**
+ * 업그레이드 확인: 서버를 올린 뒤 이전 검사 기록을 다시 읽어 판정을 대조하는 동안의 머리글 안내.
+ * 끝날 때까지 그 프로젝트의 검사와 판정은 응답하지 않는다.
+ */
+export const upgradeCheck = {
+  starting:
+    '서버를 시작하면서 이 프로젝트의 판정 기록을 확인하고 있습니다. 확인이 끝날 때까지 검사와 판정은 응답하지 않습니다. 잠시 뒤 다시 시도하십시오.',
+  title: '업그레이드 확인을 진행하는 중입니다.',
+  body: '이전 검사 기록을 다시 읽어 판정을 대조하고 있습니다. 확인이 끝날 때까지 이 프로젝트의 검사와 판정은 응답하지 않으며, 끝나면 화면을 자동으로 다시 읽습니다.',
+  progress: (done: number, total: number) =>
+    `검사 기록 ${count(total)}건 가운데 ${count(done)}건을 확인했습니다.`,
+  finishing: '검사 기록을 모두 읽었습니다. 이어받은 판정을 대조하는 중입니다.',
+  counting: '확인할 검사 기록을 세는 중입니다.',
+  bar: '업그레이드 확인 진행',
+} as const;
+
+export const readingHolds = '보류 확인 중…';
+
+export function correctionWarning(n: number | null | undefined, deleted: boolean) {
+  if (n === 0) return '';
+  if (!knownSize(n))
+    return '전송하지 못한 판정 정정 통보가 몇 건인지 확인할 수 없습니다. 정정할 판정이 있으면 수신처에 직접 알려 주십시오.';
+  const message = deleted
+    ? `판정 정정 통보 ${count(n)}건을 보내지 못했습니다.`
+    : `삭제하면 판정 정정 통보 ${count(n)}건을 보낼 수 없습니다.`;
+  return message + ' 변경된 판정을 수신처에 직접 알려 주십시오.';
+}
+
+/** 프로젝트 삭제 확인: 남은 일과 운영 모델. 서버가 세지 못한 수는 세지 못했다고 말한다 */
+export function projectRemovalWork(seen?: Partial<RemovalSummary>) {
+  const { undecided, secondChecks, operating, undeliveredCorrections } = seen ?? {};
+  const warning = correctionWarning(undeliveredCorrections, false);
+  const waiting = [
+    undecided && `사람이 판정하지 않은 재검 ${count(undecided)}장`,
+    secondChecks && `두 번째 사람의 확인을 기다리는 ${count(secondChecks)}장`,
+  ].filter(Boolean);
+  return (
+    (warning ? warning + ' ' : '') +
+    (operating ? '이 프로젝트에는 지금 운영 중인 모델이 있습니다. ' : '') +
+    (undecided === null
+      ? '남은 재검 수는 확인하지 못했습니다. '
+      : waiting.length
+        ? `${waiting.join('과 ')}이 남아 있습니다. `
+        : '')
+  );
+}
+
+export function removalWarning(holds?: RejectHolds | null) {
+  if (!holds)
+    return ' 불합격 기록에 따른 합격 보류 건수를 확인할 수 없습니다. 삭제하면 보류가 풀릴 수 있으므로 해당 부품을 따로 보관하십시오.';
+  const { unidentified, fileNames, pictures } = holds;
+  const reasons = [
+    unidentified && `사진을 알 수 없어 프로젝트 전체의 합격을 보류한 기록 ${count(unidentified)}건`,
+    fileNames && `같은 파일 이름의 합격을 보류한 기록 ${count(fileNames)}건`,
+    pictures && `같은 사진의 합격을 보류한 기록 ${count(pictures)}건`,
+  ].filter(Boolean);
+  return reasons.length
+    ? ` 삭제하면 불합격 기록에 따른 합격 보류가 풀립니다(${reasons.join(', ')}). 해당 부품은 따로 보관하십시오.`
+    : '';
+}
