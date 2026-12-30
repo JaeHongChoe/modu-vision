@@ -177,7 +177,7 @@ async function confirmControls(page: Page) {
   });
 }
 
-test('같은 학습 결과를 다시 읽을 때 폴더 검사 시작의 초점과 위치를 확인한다', async ({ page }, info) => {
+test('같은 학습 결과를 다시 읽을 때 첫 동작 단추의 초점과 위치를 확인한다', async ({ page }, info) => {
   const { project } = JSON.parse(readFileSync(join(outFolder(), 'place.json'), 'utf8'));
   await signInAsAdmin(page);
   const path = '**/routing-forecast';
@@ -186,19 +186,22 @@ test('같은 학습 결과를 다시 읽을 때 폴더 검사 시작의 초점�
   const response = await first;
   expect(response.status()).toBe(200);
   const body = await response.body();
-  const strip = page.getByTestId('decision-strip');
-  const inspect = strip.getByRole('button', { name: '폴더 검사 시작' });
+  const strip = page.locator('.decision');
+  const inspect = page.locator('.use-actions button').first();
   await measure(page, '학습 결과', '.result-page:has(.use-actions button) .result-figures > summary');
   await inspect.focus();
   await expect(inspect).toBeFocused();
   const before = await inspect.evaluateHandle(el => {
     const rect = el.getBoundingClientRect();
     const label = el.textContent;
-    return (next: Element) => ({
+    return () => {
+      const next = [...document.querySelectorAll('.use-actions button')].find(n => n.textContent === label);
+      return {
+      start: label === '폴더 검사 시작', present: !!next, 
       sameNode: next === el, connected: el.isConnected, focused: next === document.activeElement,
-      sameLabel: label === next.textContent, dx: Math.round(next.getBoundingClientRect().x - rect.x),
-      dy: Math.round(next.getBoundingClientRect().y - rect.y),
-    });
+      dx: next && Math.round(next.getBoundingClientRect().x - rect.x),
+      dy: next && Math.round(next.getBoundingClientRect().y - rect.y),
+    }};
   });
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve });
@@ -211,9 +214,9 @@ test('같은 학습 결과를 다시 읽을 때 폴더 검사 시작의 초점�
     });
     await reading;
     await expect(strip).toHaveAttribute('aria-busy','true');
-    console.log('RESULT pending',info.project.name, JSON.stringify(await inspect.evaluate((el,fn)=>fn(el),before)));
+    console.log('RESULT pending',info.project.name, JSON.stringify(await before.evaluate(fn => fn())));
   } finally {release()}
   await expect(strip).not.toHaveAttribute('aria-busy','true');
   await measure(page, '학습 결과', '.result-page:has(.use-actions button) .result-figures > summary');
-  console.log('RESULT replay',info.project.name, JSON.stringify(await inspect.evaluate((el,fn)=>fn(el),before)));
+  console.log('RESULT replay',info.project.name, JSON.stringify(await before.evaluate(fn => fn())));
 });
