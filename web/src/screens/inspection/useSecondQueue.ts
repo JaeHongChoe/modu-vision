@@ -1,3 +1,4 @@
+import { waitForRecords } from '../access/recordPreparation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useApi, useCapabilities, type Project } from '../../api';
@@ -19,6 +20,7 @@ export function useSecondQueue(project: Project) {
     project.access.actions.includes('manage')
   );
   const query = useQuery({
+    ...waitForRecords,
     queryKey: ['review-queue', id, 'second'],
     queryFn: () => api!.queue(id, { kind: 'second', source: 'inspection', summary: true }),
     enabled,

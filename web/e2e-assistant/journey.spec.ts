@@ -1750,7 +1750,8 @@ test('질문을 끝내 달라고 하면 도우미는 카드 없이 오늘의 그
     await task.getByLabel('답 (필수)').fill('가공 자국입니다.');
     const send = task.getByRole('button', { name: '답 보내기' });
     await expect(async () => {
-      await send.click({ timeout: 2000 });
+      if (new URL(page.url()).pathname === '/') return;
+      if (await send.isVisible()) await send.click({ timeout: 2000 });
       await expect(page).toHaveURL(new RegExp('/$'), { timeout: 2000 });
     }).toPass({ timeout: 30_000 });
     // 답한 질문은 목록에서 빠지고, 남은 질문이 그 줄에 온다

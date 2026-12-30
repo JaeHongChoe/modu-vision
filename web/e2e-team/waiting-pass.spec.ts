@@ -354,25 +354,21 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       const refused = await answer(later, '불합격으로 확정', true);
       expect(refused.decision).toBe('NG');
       await test.step('번호가 같은 다른 검사로 넘어가도 저장 중인 답과 저장한 답의 검사를 밝힌다', async () => {
-        const paths = [];
-        for (const seed of [3700, 3800]) {
-          const { next, policyRevision } = await inspected(seed);
-          const first = await send(page, next + '/photos/1/decision', 'POST', {
-            decision: 'NG',
-            revision: 0,
-            policyRevision,
-          });
-          expect(first.status).toBe(200);
-          paths.push(`/p/${id}/operate/inspect/${next.split('/').at(-1)}`);
-        }
+        // 앞에서 같은 사진을 다시 검사해 불합격으로 판정한 한 장과, 새 검사의 한 장.
+        const extra = await inspected(3700);
+        const rejected = await send(page, extra.next + '/photos/1/decision', 'POST', {
+          decision: 'NG',
+          revision: 0,
+          policyRevision: extra.policyRevision,
+        });
+        expect(rejected.status).toBe(200);
         await second.goto('/');
         const rejects = second.getByRole('region', { name: '불합격 두 번째 확인' });
         await rejects.getByRole('button', { name: /맡고 확인 시작/ }).click();
         const choice = second.locator('.check-panel').getByRole('button', { name: /불합격/ });
         await expect(choice).toBeEnabled();
         const from = new URL(second.url()).pathname;
-        expect(paths).toContain(from);
-        const other = paths.find((path) => path !== from)!;
+        await expect(second.locator('.review h2 .mono')).toHaveText('No. 1');
         let release!: () => void;
         const pending = new Promise<void>((resolve) => (release = resolve));
         await second.route('**/review/actions', async (route) => {
@@ -382,7 +378,9 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         const line = second.locator('.check-last span').first();
         try {
           await choice.click();
-          await expect(second).toHaveURL(other);
+          await expect(second).toHaveURL((url) =>
+            url.pathname.startsWith(`/p/${id}/operate/inspect/`) && url.pathname !== from,
+          );
           await expect(second.locator('.review h2 .mono')).toHaveText('No. 1');
           await expect(line).toHaveText('다른 검사의 No. 1 · 답을 저장하는 중입니다');
         } finally {

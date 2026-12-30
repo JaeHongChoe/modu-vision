@@ -547,7 +547,7 @@ test('되돌리기와 이전 다음에 누른 키는 보고 있는 사진에만 
       await expect(line(second).locator('span').first()).toHaveText(`다른 검사의 ${first} · 동의로 기록했습니다`);
       await expect.poll(() => opened(second)).not.toBe(firstOpened);
       await second.unroute(actions);
-      const open = await opened(second);
+      const nextOpened = await opened(second);
       await second.locator('.review[data-confirm-photo]').waitFor();
 
       const refuse = '**/photos/*/decision?*';
@@ -562,7 +562,7 @@ test('되돌리기와 이전 다음에 누른 키는 보고 있는 사진에만 
       await undoThenHammer(second, ['a', 'd']);
       expect((await reply).status()).toBe(409);
       await expect(line(second).getByRole('alert')).toBeVisible();
-      expect(await opened(second)).toBe(open);
+      expect(await opened(second)).toBe(nextOpened);
       expect(answers).toEqual(['agree']);
       await second.unroute(refuse);
       // 거절된 뒤에도 다시 누르면 되돌린다

@@ -1,3 +1,4 @@
+import { PreparingRecords, preparingRecords } from '../access/recordPreparation';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -191,6 +192,7 @@ function OfferedLineReview({ project, decisionId }: { project: Project; decision
     !busy &&
     !failed &&
     !query.error &&
+    !preparingRecords(query.failureReason) &&
     shown &&
     typeof revision === 'number' &&
     Number.isSafeInteger(revision) &&
@@ -352,6 +354,8 @@ function OfferedLineReview({ project, decisionId }: { project: Project; decision
         )}
         {!valid ? (
           <FormError>{canInspect ? M.unavailable : M.readOnly}</FormError>
+        ) : preparingRecords(query.failureReason) ? (
+          <PreparingRecords />
         ) : !ready || !item ? (
           query.isFetching ? (
             <LoadingBlock />

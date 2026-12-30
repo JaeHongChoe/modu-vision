@@ -1,3 +1,4 @@
+import { PreparingRecords, preparingRecords } from '../access/recordPreparation';
 import { PassNote } from '../../components/ReleaseNote';
 import { release } from '../../messages.release';
 import { unknownScaleMeaning } from '../../messages.seen';
@@ -825,8 +826,10 @@ function Todo({
   const line = useLineQueue(project);
   const shared = useContext(SharedReadCode);
   const linePending = line.enabled && line.query.isPending;
+  const linePreparing = line.enabled && preparingRecords(line.query.failureReason);
   const lineError = line.enabled && line.query.isError;
   const second = useSecondQueue(project);
+  const secondPreparing = second.enabled && preparingRecords(second.query.failureReason);
   const secondError = second.enabled && second.query.isError;
   const secondPending = second.enabled && !secondError && !second.query.isFetchedAfterMount;
 
@@ -835,6 +838,8 @@ function Todo({
   const manage = project.access?.actions.includes('manage') ?? true;
   const otherChecks = inspect && !manage ? 0 : (field?.secondChecksPending ?? 0);
   const empty =
+    !linePreparing &&
+    !secondPreparing &&
     !linePending &&
     !lineError &&
     line.total === 0 &&
@@ -948,12 +953,14 @@ function Todo({
           )}
         </div>
       )}
-      {(linePending || secondPending) && !runs.isPending && (
+      {linePreparing || secondPreparing ? (
+        <PreparingRecords />
+      ) : (linePending || secondPending) && !runs.isPending && (
         <p className="small muted" role="status">
           {M.loading}
         </p>
       )}
-      {lineError ? (
+      {linePreparing ? null : lineError ? (
         <div className="row">
           <FormError>{M.todo.lineError}</FormError>
           {!shared?.(line.query.error) && !storageWarning(line.query.error) && (
@@ -988,7 +995,7 @@ function Todo({
         )
       )}
       {line.open.error && <FormError>{line.open.error.message}</FormError>}
-      {secondError ? (
+      {secondPreparing ? null : secondError ? (
         <div className="row">
           <FormError>{M.todo.secondError}</FormError>
           {!shared?.(second.query.error) && !storageWarning(second.query.error) && (

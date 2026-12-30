@@ -351,6 +351,7 @@ export const settings = {
 } as const;
 
 export const queue = {
+  preparing: '이전 결정 기록을 정리하는 중입니다. 잠시 후 자동으로 다시 확인합니다.',
   /** 오늘의 확인 목록은 할 수 있는 일로 나눈다: 검사 사진(재검)이 먼저, 그다음 이름표 */
   loading: '재검과 이름표 확인 목록을 불러오고 있습니다.',
   partial: '불러온 항목',

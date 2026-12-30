@@ -1,3 +1,4 @@
+import { PreparingRecords, preparingRecords, waitForRecords } from './recordPreparation';
 import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -208,6 +209,7 @@ export interface QueueRows {
   missing: { project: ProjectSummary; noPhoto: boolean; checking: boolean }[];
   /** 지금 읽을 수 없어 목록에서 뺀 검사와 사진 */
   leftOut: { project: ProjectSummary; inspections: number; photos: number }[];
+  preparing?: boolean;
   pending: boolean;
 }
 
@@ -223,6 +225,7 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
   const targets = api ? projects.filter((p) => p.access?.actions.includes('review')) : [];
   const ids = targets.map((p) => p.id);
   const query = useQuery({
+    ...waitForRecords,
     queryKey: ['review-queue', 'today', ids],
     queryFn: () => api!.today(ids),
     enabled: ids.length > 0,
@@ -231,6 +234,7 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
     networkMode: 'always',
   });
   // 다른 화면에서 마친 확인을 다시 누르지 않도록 새 조회가 끝나야 목록을 엽니다.
+  const preparing = preparingRecords(query.failureReason);
   const pending = ids.length > 0 && (!query.isFetchedAfterMount || query.isPending);
   const data = !pending && query.isSuccess ? query.data : undefined;
   const rows: QueueRows['rows'] = [];
@@ -252,6 +256,7 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
     }
   }
   return {
+    preparing,
     total: ids.length,
     loaded: pending ? 0 : ids.length - missing.length,
     retry: () => void query.refetch(),
@@ -404,6 +409,7 @@ export function TodayQueue({
   const orphan = (shown: readonly string[]) =>
     failure && !shown.includes(failure.block) && <FormError>{failure.message}</FormError>;
   if (!rows.length) {
+    if (queue.preparing) return <PreparingRecords />;
     if (!failed && !pending) return orphan([]);
     if (!inspectionTotals.length)
       return (
@@ -435,6 +441,7 @@ export function TodayQueue({
   const labels = rows.filter((r) => !isInspection(r.item));
   return (
     <>
+      {queue.preparing && <PreparingRecords />}
       {orphan(
         [
           review.length > 0 && 'home-review',
@@ -488,6 +495,7 @@ export function TodayQueue({
 }
 
 function QueueNotice({ queue, hasTotals = false }: { queue: QueueRows; hasTotals?: boolean }) {
+  if (queue.preparing) return null;
   if (!queue.failed && !queue.pending) return null;
   const failedNames = queue.missing.map(({ project, noPhoto, checking }) => (
     <span className="queue-missing" key={project.id}>
@@ -582,7 +590,8 @@ function QueueBlock({
   const kinds = ORDER.filter((k) => rows.some((r) => r.item.kind === k));
   const active = kind && kinds.includes(kind) ? kind : '';
   const groups = groupRows(active ? rows.filter((r) => r.item.kind === active) : rows);
-  const asked = useAskedQuestion(rows.some((r) => r.item.kind === 'expert'));
+  const { asked, preparing } = useAskedQuestion(rows.some((r) => r.item.kind === 'expert'));
+  const busy = mutation.isPending || queue.preparing || preparing;
   const isAsked = (g: Group) => g.kind === 'expert' && g.project.id === asked?.project;
   const askedAt = groups.findIndex(isAsked);
   const row = useArrival(askedAt >= 0);
@@ -604,6 +613,7 @@ function QueueBlock({
       <div className="home-head">
         <h2 id={id}>{title}</h2>
         <QueueNotice queue={queue} />
+        {preparing && !queue.preparing && <PreparingRecords />}
         {inspection && shared && <p className="small muted">{note}</p>}
         <HeldLine
           projects={passProjects(rows)}
@@ -701,7 +711,7 @@ function QueueBlock({
                       <Button
                         variant={main ? 'primary' : 'default'}
                         aria-label={LH.startAria(name, g.project.name)}
-                        disabled={mutation.isPending}
+                        disabled={busy}
                         onClick={() => {
                           if (start.kind !== 'expert') return go(g.project.id, start);
                           // 단일 사용자의 메모도 서버에서 이 요청만 맡아야 완료할 수 있다.
@@ -716,7 +726,7 @@ function QueueBlock({
                     ) : null}
                     {shared && mine.length > 0 && (
                       <LinkButton
-                        disabled={mutation.isPending}
+                        disabled={busy}
                         aria-label={M.releaseAria(name, g.project.name)}
                         onClick={() =>
                           send(
@@ -738,7 +748,7 @@ function QueueBlock({
                     {!shared ? null : mine.length ? (
                       <Button
                         variant={main ? 'primary' : 'default'}
-                        disabled={mutation.isPending}
+                        disabled={busy}
                         aria-label={M.resumeAria(name, g.project.name)}
                         onClick={() => go(g.project.id, start)}
                       >
@@ -747,7 +757,7 @@ function QueueBlock({
                     ) : (
                       <Button
                         variant={main ? 'primary' : 'default'}
-                        disabled={mutation.isPending}
+                        disabled={busy}
                         aria-label={M.claimAria(name, g.project.name)}
                         onClick={() => {
                           const item = start;

@@ -1,3 +1,4 @@
+import { PreparingRecords, preparingRecords, waitForRecords } from './recordPreparation';
 import { usePersonName } from '../TeamSession';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -53,6 +54,21 @@ import { ClaimEnded } from './ClaimEnded';
 
 /** 이보다 긴 사진은 화면이 줄인 사진을 먼저 보인다. 원본을 받아야 원본 픽셀을 본 것이다. */
 const PREVIEW = 2048;
+const CLAIM_READ_MS = 30_000;
+
+export async function readClaim<T>(request: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      request,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(M.refreshFailed)), CLAIM_READ_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 const wholePage = { current: typeof document === 'undefined' ? null : document.body };
 
 type Decision = { action: Action['action']; extraMarks?: 'add' | 'wrong' };
@@ -91,20 +107,23 @@ export function ReviewAssignment({
       ? item
       : null;
   const claim = useQuery({
+    ...waitForRecords,
     queryKey: [...keys.labelClaim(projectId), editing?.id],
     enabled: !!access && !!editing,
     queryFn: async () => {
-      const list = await access!.queue(projectId, {
-        summary: true,
-        kind: editing!.kind,
-        focus: editing!.id,
-      });
+      const list = await readClaim(
+        access!.queue(projectId, {
+          summary: true,
+          kind: editing!.kind,
+          focus: editing!.id,
+        }),
+      );
       const current = list.items.find((row) => row.id === editing!.id && row.claimedBy);
       if (expert && (current?.reason !== editing!.reason || current?.at !== editing!.at))
         return null;
       return current ?? null;
     },
-    refetchInterval: 30_000,
+    refetchInterval: CLAIM_READ_MS,
     gcTime: 0,
   });
   const noteId = useId();
@@ -218,9 +237,17 @@ export function ReviewAssignment({
       if (expert || correction) void claim.refetch();
     },
     onSuccess: async (_, { action, extraMarks }) => {
-      await cache.invalidateQueries({ queryKey: ['review-queue', projectId] });
-      await cache.invalidateQueries({ queryKey: ['label-quality', projectId] });
-      if (expert) await cache.invalidateQueries({ queryKey: questionsKey(projectId) });
+      // 답의 저장은 끝났다. 각 화면의 새 조회가 오늘 이동과 저장 안내를 늦추지 않게 한다.
+      const refresh = (queryKey: readonly string[]) => cache.invalidateQueries({ queryKey });
+      if (expert && action === 'resolve') {
+        void refresh(['review-queue', projectId]);
+        void refresh(['label-quality', projectId]);
+        void refresh(questionsKey(projectId));
+      } else {
+        await refresh(['review-queue', projectId]);
+        await refresh(['label-quality', projectId]);
+        if (expert) await refresh(questionsKey(projectId));
+      }
       if (correction || extraMarks === 'add') {
         // 확정하거나 내 표시를 더하면 이름표가 바뀐다. 자료와 결과의 현재 이름표를 다시 읽는다.
         for (const queryKey of [
@@ -274,6 +301,7 @@ export function ReviewAssignment({
   if (onPhoto) return null;
   const place = (card: ReactNode) => (expertHost ? createPortal(card, expertHost.node) : card);
   const assignmentName = editing?.photoName && <bdi className="mono">{editing.photoName}</bdi>;
+  if (editing && preparingRecords(claim.failureReason)) return place(<PreparingRecords />);
   if (editing && (claim.isError || !claim.data)) {
     if (claim.isPending)
       return place(
