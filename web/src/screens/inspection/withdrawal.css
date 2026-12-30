@@ -1,0 +1,31 @@
+/* 합격 취소의 경고는 같은 화면의 다른 안내보다 먼저 읽혀야 한다. 색은 .warn이 쓰는 것뿐이다. */
+[data-withdrawal] > .warn {
+  border-color: var(--review);
+  border-left-width: 4px;
+}
+[data-withdrawal] > .warn p {
+  font-size: inherit;
+  color: inherit;
+}
+/* 낮은 창(확대한 화면)에서는 경고가 사진의 자리를 다 쓰지 않게 사진 칸의 최소 높이를 지킨다 (useFitHeight). 조금 내리면
+   사진과 확정 단추가 함께 보인다. */
+@media (max-height: 600px) {
+  .review:has([data-withdrawal]) .review-grid {
+    --fit-floor: 1;
+  }
+}
+/* 첫 답을 기다리는 한 줄은 위 칸과 아래 칸 사이의 여백에 놓인다. */
+:has(> .withdrawal-wait) {
+  position: relative;
+}
+.withdrawal-wait {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin: 0;
+  line-height: var(--s-3);
+  white-space: nowrap;
+}
+.screen > :has(> .withdrawal-wait) > .withdrawal-wait {
+  margin-top: var(--s-2);
+}
