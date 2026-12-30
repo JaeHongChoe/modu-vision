@@ -200,11 +200,9 @@ def _model_catalog(project: Dict[str, Any]) -> List[Dict[str, Any]]:
         if isinstance(trained_set, str) and trained_set != project.get("active_labelset_id", "default"):
             continue
         meta_path = directory / "model_meta.json"
-        try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            if not isinstance(meta, dict):
-                continue
-        except (OSError, ValueError):
+        from backend.api.v2 import model_description
+        meta = model_description.optional(meta_path)
+        if not meta:
             continue
         task = receipt.get("task") or meta.get("task")
         if task != project["task"] or meta.get("task") not in (None, task):
