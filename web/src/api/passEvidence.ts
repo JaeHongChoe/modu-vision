@@ -1,4 +1,4 @@
-import type { PassCriterion, ReentryEvidence } from './generated';
+import type { PassCriterion, PassLineAdvice, ReentryEvidence } from './generated';
 
 /**
  * 자동 합격의 근거. 서버의 validationPolicy(분류: 결과·프로젝트, 이상 영역: 결과 사실·프로젝트)를 화면 모양으로 옮긴다.
@@ -26,25 +26,36 @@ export type HoldReason =
   | 'calibration_defect_missed'
   | 'normal_label_changed'
   | 'no_training_pass_cutoff'
+  | 'trained_from_nothing'
+  | 'model_without_pass_cutoff'
+  | 'label_added_after_training'
+  | 'more_than_two_labels'
   | 'redesignation_confirmation_required'
   | (string & {});
+
+/** 다시 학습해 자동 합격을 열 수 있는 모델. null이면 이 프로젝트에서는 열 수 없다 */
+export type CutoffRemedy = 'fast_classifier' | null;
 
 export interface PassEvidence {
   /** 허용 창을 열 때 확인한 정책·판정 이력·현장 근거의 버전입니다. */
   releaseRevision?: string;
   regionRevision?: number;
   passCriterion?: Pick<PassCriterion, 'rule'> & Partial<PassCriterion>;
+  /** 합격선이 없는 모델: 원인과 할 일을 서버가 문장으로 준다. 다시 학습해도 열 수 없으면 retrain이 false다. */
+  passLine?: PassLineAdvice;
   /** 근거를 계산한 모델. 조기 허용은 이 모델(가장 최근 모델)에만 보낸다. */
   modelId: string | null;
   /** 자동 합격 판단에 쓴 합격 기준 (0~1). 조기 허용 요청에 그대로 보낸다. */
   threshold: number | null;
   /** 보류 이유. null이면 자동 합격이 열려 있다. */
   reason: HoldReason | null;
+  /** 합격 기준을 정하지 못하는 모델의 자동 합격을 여는 길 (서버 classification_gate.cutoff_remedy). 없으면 열 길이 없다 */
+  remedy?: CutoffRemedy;
   /** 담당자가 근거 부족을 알고 먼저 허용한 기록 (감사 기록). 기준·근거가 바뀌면 서버가 지운다. */
   override: { actor: string; at: number; writtenReason?: string } | null;
   /** 보류 사유를 확인할 수 없거나 전수 재검과 모순되어 허용으로 단정할 수 없는 정책 */
   incompleteOpenPolicy?: true;
-  /** 프로젝트의 목표 미검률 (0~1) */
+  /** 프로젝트의 놓친 불량 비율 목표 (0~1) */
   missRateTarget: number;
   /** 기본값과 서버에서 읽은 목표를 구별한다. */
   missRateTargetKnown?: boolean;
@@ -86,6 +97,8 @@ export interface PassEvidence {
 export interface FieldCounts {
   /** 삭제한 검사의 미확인 기록으로 근거를 모두 대조할 수 없다. */
   deletedReview?: boolean;
+  /** 삭제한 검사에서 한 사람이 합격으로 확정했으나 두 번째 확인을 받을 수 없는 사진 수 */
+  deletedSecondChecks?: number;
   /** 마지막 판정에 필요한 동의가 없어 막은 불량으로 셀 수 없는 사진 수 */
   secondChecksPending?: number;
   waitingForReview?: {
@@ -154,6 +167,7 @@ export function fieldCounts(v: unknown): FieldCounts | null {
   const waiting = f.waitingForReview as Record<string, unknown> | null | undefined;
   return {
     ...(f.deletedReview === true ? { deletedReview: true } : {}),
+    ...(int(f.deletedSecondChecks) > 0 ? { deletedSecondChecks: int(f.deletedSecondChecks) } : {}),
     ...(waiting && typeof waiting === 'object'
       ? {
           waitingForReview: {
@@ -210,7 +224,7 @@ function readReentry(value: unknown): ReentryEvidence | null {
     !count(caught) ||
     !count(missed) ||
     !count(confirmedGood) ||
-    !count(additionalZeroMissDefectsNeeded) ||
+    !(additionalZeroMissDefectsNeeded === null || count(additionalZeroMissDefectsNeeded)) ||
     (missRateUpper95 !== null &&
       !(typeof missRateUpper95 === 'number' && missRateUpper95 >= 0 && missRateUpper95 <= 1))
   )
@@ -223,6 +237,13 @@ function fieldParts(p: Record<string, unknown>): Partial<PassEvidence> {
   const out: Partial<PassEvidence> = {};
   if (typeof p.releaseRevision === 'string') out.releaseRevision = p.releaseRevision;
   if (typeof p.regionRevision === 'number') out.regionRevision = p.regionRevision;
+  const line = p.passLine as Partial<PassLineAdvice> | null | undefined;
+  if (
+    (line?.cause === 'model_kind' || line?.cause === 'training_photos') &&
+    typeof line.retrain === 'boolean' &&
+    typeof line.advice === 'string'
+  )
+    out.passLine = { cause: line.cause, retrain: line.retrain, advice: line.advice };
   const criterion = p.passCriterion as Partial<PassCriterion> | null | undefined;
   if (
     criterion?.rule &&
@@ -292,6 +313,7 @@ export function passEvidenceFromPolicy(
     // 분류는 effectiveThreshold, 이상 영역은 threshold(= 합격 기준)
     threshold: num(policy.effectiveThreshold) ?? num(policy.threshold),
     reason,
+    ...(policy.remedy === 'fast_classifier' ? { remedy: policy.remedy } : {}),
     override,
     ...(incompleteOpenPolicy ? { incompleteOpenPolicy: true as const } : {}),
     missRateTarget: target ?? 0.05,
@@ -324,6 +346,7 @@ export function passEvidenceFromOperating(oe: unknown): PassEvidence | null {
       reason:
         o.reason ??
         (o.status === 'open' || o.status === 'unverified_pass' ? null : 'miss_bound_exceeded'),
+      remedy: o.remedy,
       // 운영 근거는 프로젝트의 전수 재검 필드 대신 status로 허용 여부를 보낸다.
       reviewAllNormal: o.status !== 'open' && o.status !== 'unverified_pass',
       autoOkOverride: o.autoOkOverride,
@@ -345,6 +368,7 @@ export function passEvidenceFromOperating(oe: unknown): PassEvidence | null {
             'verified',
             'closedAgainReason',
             'passCriterion',
+            'passLine',
             'registeredUnits',
             'verifiedOpenedUnits',
           ] as const

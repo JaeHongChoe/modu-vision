@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readHistory, clipRequest } from './history';
+import { LastAct } from '../screens/inspection/confirmGate';
+import { readHistory, clipRequest, guardHistoryClick } from './history';
 import type { RunSummary, AssistantApi } from './types';
 
 function makeRows(n: number): RunSummary[] {
@@ -69,4 +70,23 @@ describe('지난 요청의 범위', () => {
     expect(clipRequest(text + ' 확인')).toBe(text + '…');
     expect(clipRequest(null)).toBe('');
   });
+});
+
+it('승인 자리의 지난 요청은 마우스를 옮긴 뒤에만 열고 키는 바로 받는다', () => {
+  const last = new LastAct();
+  const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() };
+  const press = () => guardHistoryClick(event, (act) => last.refuses(act) === null);
+  last.down('mouse', 100, 200);
+  last.acted('approval');
+  last.down('mouse', 100, 200);
+  press();
+  last.key();
+  press();
+  last.down('mouse', 100, 200);
+  press();
+  last.move('mouse', 160, 200);
+  last.down('mouse', 100, 200);
+  press();
+  expect(event.preventDefault).toHaveBeenCalledTimes(2);
+  expect(event.stopPropagation).toHaveBeenCalledTimes(2);
 });

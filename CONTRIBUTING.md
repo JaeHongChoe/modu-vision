@@ -1,230 +1,80 @@
-# 기여 안내 (Contributing)
+# 기여 안내
 
-이 문서는 새 PC에서 저장소를 받아 실행하고, 변경을 시험하고, 풀 리퀘스트(PR)를 여는 과정을 설명합니다. 의존성 설치와 테스트 명령은 CI(`.github/workflows/`)가 실행하는 것과 같은 인자를 씁니다.
+제품은 Linux x86_64 한 대에서 운영하는 팀 서버입니다. Windows PC에서는 HTTPS로 접속합니다. Windows 서버를 개발할 계획은 없습니다. 라인 PC의 수집기, 게이트웨이와 점검 도구는 Linux와 Windows용입니다. [설치와 운영](docs/deploy.md) · [현재 확인 범위](docs/STATUS.md)
 
-현재 제품은 Linux 서버에 설치해 브라우저로 쓰는 팀 서버입니다(`web/`, `backend/`, `deploy/`, `integrations/`). 팀 서버의 설치는 [README](README.md)와 [설치 및 운영 안내](docs/deploy.md)에, 화면과 백엔드의 개발 검사는 README의 "개발 검사" 절과 [web/README.md](web/README.md)에 있습니다. 이 문서의 1~3절에 나오는 Electron 개발 모드와 데스크톱·로컬 브라우저 e2e는 저장소에 남아 있는 이전 데스크톱 앱(`src/`)의 명령이며, Python 환경과 백엔드 시험의 설치 방법은 둘에 공통입니다.
+## 1. Linux에서 시작하기
 
-## 1. 새 PC에서 시작하기 (Fresh checkout)
-
-필요한 버전은 Python 3.13(잠금 파일이 3.13용입니다)과 Node.js 24입니다. CI와 같은 버전입니다. Python 의존성은 해시로 고정한 CPU 환경이라 GPU 없이 동작하고, 화면과 데스크톱 셸은 `npm ci`로 `package-lock.json` 그대로 설치합니다.
-
-### Windows 11 x64 (PowerShell)
-
-PowerShell의 기본 실행 정책은 `Activate.ps1`과 `npm.ps1` 스크립트를 막을 수 있습니다. 실행 정책을 바꾸지 않도록 가상환경의 Python을 직접 부르고 `npm.cmd`를 씁니다. `python` 명령은 Microsoft Store 안내로 연결될 수 있으므로 Python 런처 `py`로 가상환경을 만듭니다.
-
-```powershell
-git clone https://github.com/JaeHongChoe/modu-vision.git
-cd modu-vision
-py -3.13 -m venv .venv
-.venv\Scripts\python.exe -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-windows-py313-cpu.lock
-npm.cmd ci
-```
-
-이 안내의 다른 명령에서 `python`은 `.venv\Scripts\python.exe`로, `npm`과 `npx`는 `npm.cmd`와 `npx.cmd`로 바꿔 실행합니다.
-
-### Linux x64 (bash)
+Git, uv에서 찾을 수 있는 Python 3.13, Node.js 24와 npm이 필요합니다. 검사할 저장소 주소나 로컬 사본 경로를 `MV_REPOSITORY`로 지정합니다. 작업할 브랜치가 기본 브랜치와 다르면 복제 후 해당 브랜치로 전환하십시오.
 
 ```bash
-git clone https://github.com/JaeHongChoe/modu-vision.git
-cd modu-vision
-python3.13 -m venv .venv   # Python 3.13이 없으면 배포판 패키지나 python.org 설치본으로 먼저 설치합니다
-source .venv/bin/activate
-python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
-npm ci
+git clone "$MV_REPOSITORY" newcomer
+cd newcomer
 ```
 
-### macOS arm64 (zsh 또는 bash)
+[README의 개발 검사](README.md#개발-검사)를 위에서부터 실행하십시오. CPU 패키지는 해시로 고정하고 화면 패키지는 `web/`에서 `npm ci`로 설치합니다. 검사가 끝나면 같은 셸에서 가상환경을 유지하고 저장소 루트에서 계속합니다. 이미 이 절차를 마친 사본은 바로 2절로 갑니다.
 
-macOS용 고정 잠금 파일은 아직 없어 `requirements.txt`의 버전을 설치합니다. 테스트 도구는 잠금 파일과 같은 버전으로 함께 설치합니다.
-
-```bash
-git clone https://github.com/JaeHongChoe/modu-vision.git
-cd modu-vision
-python3.13 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt pytest==9.0.3
-npm ci
-```
-
-이전 데스크톱 앱의 개발 모드 실행: `npm run dev`. 화면과 백엔드를 함께 띄웁니다.
-
-Windows 실행·검사 순서는 [빠른 시작](docs/quickstart-windows.md), 오류 재현·진단 자료와 공개 후보 검사는 [문제 해결](docs/troubleshooting.md)을 확인하세요.
-
-### 환경 변수 지정
-
-이 안내의 환경 변수는 셸마다 이렇게 지정합니다.
-
-- bash, zsh: `export MV_E2E_BROWSER_CHANNEL=chrome`
-- PowerShell: `$env:MV_E2E_BROWSER_CHANNEL = 'chrome'`
-
-## 2. CPU 데모 (CPU demo)
+## 2. 합성 사진으로 CPU 학습 확인하기
 
 ```bash
 python scripts/cpu_demo.py
 ```
 
-- 작은 합성 데이터를 만듭니다. 두 색상에 따라 분류한 이미지이며, train/val/test로 나뉩니다.
-- 앱과 같은 학습 엔진으로 분류 모델을 CPU에서 학습하고, 따로 둔 test 이미지로 평가합니다.
-- GPU, 네트워크, 내려받는 가중치 없이 실행할 수 있습니다.
-- 결과로 측정한 분류 정확도(`accuracy`)와 저장된 모델 파일 목록을 출력합니다.
-- 이 데모는 설치가 처음부터 끝까지 동작하는지 보여 줄 뿐, 실제 부품에 대한 모델 품질을 뜻하지 않습니다.
-- `--keep`이나 `--workdir 경로`를 주면 결과 폴더를 남깁니다.
-- 학습 엔진이 남기는 작업 기록과 저장소는 결과 폴더 안의 `app data`에만 쓰며, 사용자의 앱 데이터는 바꾸지 않습니다.
+공통 백엔드의 기존 학습 API로 두 색을 구별하는 모델을 처음부터 학습합니다. 결과에서 `cpu_demo`가 `completed`인지, `evaluated_split`이 `test`인지, `accuracy`와 모델 파일 목록이 있는지 확인합니다. 임시 폴더에만 기록합니다. 팀 로그인, 별도 학습 엔진의 설치와 생산 부품의 품질은 이 데모로 확인할 수 없습니다.
 
-## 3. 집중 테스트 (Focused tests)
-
-작업별 테스트는 `backend/tests/test_service_s<단계>_<번호>.py` 형식입니다. 바꾼 영역의 테스트를 먼저 실행하세요.
+## 3. 집중 검사
 
 ```bash
-python -m pytest backend/tests/test_service_s1_04.py -q
-npm run typecheck
-npm run test:renderer
+python -m pytest backend/tests/test_service_s6_07.py scripts/tests/test_publication_audit.py -q
 ```
 
-- 실제 화면 e2e: `npm run test:e2e:browser`
-  - Chromium이 없으면 `npx playwright install chromium`을 실행하거나, 설치된 Chrome을 쓰도록 `MV_E2E_BROWSER_CHANNEL=chrome`을 설정합니다.
-  - Windows에서는 가상환경을 활성화하지 않았으므로 e2e가 쓸 Python을 지정합니다: `$env:MV_E2E_PYTHON = (Resolve-Path .venv\Scripts\python.exe)`.
-- Electron e2e: `npm run test:e2e:electron`. `npm ci`로 잠금 파일의 Electron 버전을 설치한 뒤 실행합니다.
-- 회귀 범위의 기준은 `.github/workflows/ci.yml`(Linux)과 `.github/workflows/windows-native.yml`(Windows)이 실행하는 목록입니다.
+위 예는 기여 안내의 명령과 버전, CPU 데모, 공개 파일 점검 도구를 검사합니다. [코드 안내](docs/CODE_GUIDE.md)에서 변경한 기능에 해당하는 서버·화면 검사를 찾아 추가로 실행하십시오. 단위 시험과 실제 브라우저 시험, 설치본 시험은 각각 따로 기록합니다.
 
-### CI: 빠른 검사와 전체 회귀 (Fast checks and the full regression)
+## 4. 변경과 검토
 
-- **빠른 검사**(`.github/workflows/ci-fast.yml`, "Linux fast checks")는 PR을 열거나 커밋을 올릴 때마다 돕니다. 같은 브랜치의 이전 빠른 검사는 새 커밋이 오면 멈춥니다. 작업은 병렬로 돕니다.
-  - `static`: 전체 회귀와 같은 명령으로 범위·증거 게이트, 타입 검사, 렌더러 회귀, 빌드, e2e 하네스, 릴리스 준비 검사를 합니다.
-  - `pytest`(6개로 나눔): 전체 회귀의 pytest 목록 가운데 바뀐 테스트, 바뀐 백엔드 모듈을 읽는 테스트, CI 구조 테스트를 고릅니다. 목록 밖의 테스트는 고르지 않습니다.
-  - `browser`(4개로 나눔): 바뀐 화면 e2e 스펙을 `@owned-model` 없이 돌립니다.
-  - "바뀐 것"은 이 브랜치에서 빠른 검사가 마지막으로 통과한 커밋부터 셉니다. 그런 커밋이 없으면 기준 브랜치와 갈라진 지점부터 셉니다. 중간 실행이 취소돼도 그 변경은 다음 실행이 다시 고릅니다.
-  - 고르는 규칙은 `scripts/ci/related_checks.py`에 있습니다. 화면 코드만 바뀌면 화면 스펙은 고르지 않습니다. 이때는 렌더러 회귀와 직접 앱 확인으로 보고, 필요한 스펙은 수동 실행의 `specs` 입력으로 더합니다.
-- **전체 회귀**(`.github/workflows/ci.yml`, "Linux CPU source checks", 작업 `source`·`browser`)의 테스트 목록, 단언, 시간 예산은 바뀌지 않았습니다. 바뀐 것은 실행 시점입니다. PR 커밋마다 자동으로 돌지 않고, 병합할 head에 대해 수동으로 실행합니다. main에 푸시되면 다시 돕니다.
-  - 실행: `gh workflow run ci.yml --ref <브랜치>`(또는 Actions 화면의 "Run workflow").
-  - 확인: `gh run list --workflow ci.yml --branch <브랜치>`에서 그 실행의 커밋이 PR의 마지막 커밋과 같은지 봅니다.
-- **병합 조건**: PR의 마지막 커밋에서 빠른 검사의 모든 작업이 통과해야 합니다. 같은 커밋에서 전체 회귀도 성공해야 합니다.
-  - 별도 워크플로 "Merge readiness"(`.github/workflows/ci-merge-gate.yml`)의 `full regression on this exact head`가 이 조건을 확인합니다. 전체 회귀가 통과하기 전에는 실패로 남고, 통과한 뒤 다시 실행하면 통과합니다.
-  - 게이트를 빠른 검사와 다른 워크플로에 둔 이유: 빠른 검사가 통과하면 다음 커밋의 선택 범위가 그 커밋부터 시작합니다. 전체 회귀를 아직 실행하지 않았거나 실패했어도 마찬가지입니다.
-  - 커밋을 하나라도 더 올리면 그 커밋에서 전체 회귀를 다시 실행해야 합니다.
-- 테스트는 사용자의 데이터를 바꾸지 않습니다. `backend/conftest.py`가 테스트 세션마다 임시 폴더를 만들고, 앱 데이터(작업 기록, 예약), 흐름 템플릿, 저장된 분할, 썸네일을 그 안으로 돌립니다.
-  - pytest 밖에서 백엔드 스크립트나 CLI를 직접 실행할 때는 `VISION_AI_STUDIO_USER_DATA_DIR`, `MODU_FLOW_TEMPLATE_DIR`, `MODU_SPLIT_MANIFEST_DIR`, `MODU_THUMBNAIL_CACHE_DIR`를 임시 폴더로 지정하고, `VISION_RESOURCE_LEASE_DB`는 지정하지 않습니다(그러면 앱 데이터 폴더 안에 만들어집니다).
-  - 테스트가 만든 가짜 프로세스에는 실제 프로세스 번호를 쓰지 마세요. 종료는 테스트가 시작한 프로세스에만, 그 핸들로 보냅니다.
+- 한 변경에서 하나의 문제를 다룹니다. 재현하는 시험을 먼저 만들고 변경 뒤에는 같은 시험과 영향을 받는 시험을 실행합니다.
+- 사용자에게 미치는 영향과 이유를 커밋 본문에 씁니다. 저장소를 포크해 작업 브랜치에서 변경한 뒤 원본의 `main`을 대상으로 PR을 열고 [검토 양식](.github/PULL_REQUEST_TEMPLATE.md)을 채웁니다.
+- PR을 열거나 갱신하면 [빠른 검사](.github/workflows/ci-fast.yml)가 형식과 코드 규칙, 단위 시험, 소스와 생성 파일을 확인합니다. [선택 규칙](scripts/ci/related_checks.py)에 따라 변경과 관련된 서버·브라우저 시험을 고르고, 라인 코드가 바뀌면 Linux 연결 시험을 실행합니다. 작업당 제한은 25분입니다.
+- 병합 전에는 관리자가 저장소의 작업 브랜치에서 [전체 검사](.github/workflows/ci.yml)를 수동으로 실행합니다. 포크에서 온 PR은 같은 커밋을 원본 저장소의 브랜치로 가져와 실행합니다. 완료 후 [병합 검사](.github/workflows/ci-merge-gate.yml)를 다시 실행하십시오. PR의 마지막 커밋에서 전체 검사가 성공해야 통과합니다.
+- `main`에 올리면 전체 검사가 다시 실행됩니다. 서버, 웹, 브라우저, CPU 학습·이상 탐지·영역 제안, Linux와 Windows 라인 연결, 루트 패키지를 검사합니다. 이전 앱의 `legacy-` 작업은 수동으로만 실행합니다.
+- 구현, 학습·검사 실행, Windows 실행, 실제 장비, 모델 품질, 라이선스·배포 승인을 구분합니다. 실행하지 않은 항목은 미확인으로 남깁니다.
 
-## 4. 변경과 PR (Changes and pull requests)
-
-### 작업 단위
-
-- 하나의 PR은 하나의 작업(예: `S2-07`)이나 하나의 버그를 다룹니다.
-- 브랜치 이름은 `fix/…`, `feat/…`, `docs/…`처럼 짓습니다.
-
-### 변경 순서
-
-1. 바꾸기 전에 실패하는 테스트로 문제를 재현합니다.
-2. 변경을 구현합니다.
-3. 같은 테스트와 영향을 받는 테스트를 통과시킵니다.
-
-### 커밋 메시지
-
-- 형식은 `fix(flow): …`, `feat(training): …`, `docs(ledger): …`입니다.
-- 본문에는 무엇이 왜 바뀌었는지 사용자 관점에서 씁니다.
-
-### PR 열기
-
-1. 저장소를 fork하고, 1단계처럼 fork를 clone합니다.
-2. `git switch -c fix/짧은-설명`으로 브랜치를 만듭니다.
-3. 커밋한 뒤 `git push -u origin fix/짧은-설명`으로 fork에 올립니다.
-4. GitHub에서 fork의 브랜치로 이 저장소 `main`에 대한 PR을 열고, PR 템플릿의 근거 항목을 채웁니다.
-
-### 근거를 구분해 적기
-
-다음은 서로 다른 근거입니다. 실행하지 않은 것은 확인된 것으로 쓰지 않고 "대기"로 남깁니다.
-
-- 코드 구현
-- 실제 학습·검사 실행
-- native Windows 실행
-- 실제 장비
-- 모델 품질
-- 라이선스·서명·배포 승인
-
-## 5. 구조와 모듈 지도 (Architecture and module map)
+## 5. 어느 코드를 고칠 것인가
 
 | 위치 | 역할 |
 | --- | --- |
-| `src/main/` | 이전 데스크톱 앱의 Electron 메인 프로세스. 백엔드를 띄우고 멈추는 `supervisor.ts`, IPC, 배포 상태를 다룹니다. |
-| `src/preload/` | 화면에 노출하는 데스크톱 기능(preload bridge)입니다. |
-| `src/renderer/` | 이전 데스크톱 앱의 React 화면입니다. 데스크톱 전용 기능은 반드시 `services/hostAdapter.ts`를 거칩니다. |
-| `backend/api/` | FastAPI 경로입니다. 학습, 데이터셋, 플로우, 검사, 작업 사건(`/api/job-events`), 팀 계정을 다룹니다. |
-| `backend/engine/` | 학습 엔진, 소유 작업자 프로세스, 작업 원장(`job_store.py`), 플로우 실행, 데이터셋 색인입니다. |
-| `backend/api/v2/` | 팀 서버 웹 화면의 프로젝트·사진·학습·판정 API입니다. |
-| `web/` | 팀 서버의 브라우저 화면(React, TypeScript, Vite)입니다. 화면 문구는 `web/src/messages*.ts`에 모았습니다. |
-| `deploy/` | 팀 서버의 설치, 실행, 서비스 등록, 백업, 복구, 업그레이드 스크립트입니다. |
-| `integrations/` | 라인 연결: 카메라 수집기, PLC 게이트웨이, Python·.NET·C++ 클라이언트입니다. |
-| `backend/contracts/` | 인증, 프로젝트 문맥, 권한 규칙입니다. |
-| `backend/tests/`, `scripts/e2e/` | 백엔드 테스트, 그리고 실제 화면·Electron e2e 하네스입니다. |
-| `build/` | 패키징 설정과 CI 잠금 파일입니다. |
-| `docs/` | 제품 상태, 사용·운영 안내, 지원·라이선스 표입니다. |
+| `deploy/` | 설치, 실행, 서비스 등록, 복구와 버전 교체 |
+| `backend/` | 팀 서버의 조립과 데이터 관리 |
+| `backend/api/v2/` | 프로젝트, 사진, 모델과 검사 API |
+| `backend/engine/` | 학습과 작업 원장 |
+| `backend/assistant/` | 도우미가 요청한 작업과 승인 |
+| `backend/tests/` | 서버 시험 |
+| `web/src/` | React 화면, 문구, API 연결과 단위 시험 |
+| `web/e2e-team/` | 로그인한 팀 서버에서의 브라우저 시험 |
+| `integrations/` | 카메라 수집기, PLC 게이트웨이와 클라이언트 |
+| `docs/` | 설명서와 검증 기록 |
 
-## 6. 코드 규칙 (Coding rules)
+## 6. 변경할 때 지킬 것
 
-- **텍스트 파일 인코딩**
-  - 읽고 쓸 때 `encoding='utf-8'`을 명시합니다. 전역 UTF-8 모드에 기대지 않으며, `test_service_text_encoding.py`가 이를 검사합니다.
-  - 사용자가 가져온 라벨 파일은 UTF-8(BOM 허용)을 먼저 시도하고, 아니면 PC의 기본 인코딩으로 읽습니다.
-- **경로**: 공백과 한글이 들어간 경로가 Windows와 macOS 모두에서 동작해야 하며, 테스트에도 그런 경로를 넣습니다.
-- **테스트 데이터**: 테스트는 임시 데이터 폴더(`VISION_AI_STUDIO_USER_DATA_DIR`)를 씁니다. 사용자의 홈 저장소를 건드리지 않습니다.
-- **프로세스**: 코드가 직접 시작한 프로세스만 그 핸들로 멈춥니다. 번호(PID)로 다른 프로세스에 신호를 보내지 않으며, 테스트에서 지어낸 PID를 쓰지 않습니다.
-- **공개 파일**: 코드, 테스트, 예제, 로그, 커밋에 실제 검사 이미지, 고객 데이터, 개인정보, 비밀번호·토큰·키를 넣지 않습니다. 예제는 합성 데이터와 환경변수를 씁니다.
-- **화면 문구**: 사용자에게 보이는 문구는 한국어로 쓰고, 오류는 다음에 할 일을 알려 줍니다.
+불량 부품을 합격시켜서는 안 됩니다. 사람이 더 많이 확인하더라도 모르는 값을 0으로 바꾸지 마십시오. 기존 저장 자료를 계속 읽을 수 있게 하고, 변환이 필요하면 백업·대조·되돌리기 방법을 남기십시오. 기존 API·CSV와 새 형식의 차이를 시험하십시오.
 
-## 7. 담당 영역 (Ownership)
+- 텍스트 파일은 UTF-8을 명시하고 경로에 공백과 한글이 있는 경우를 시험합니다. [화면 용어](web/src/messages.ts)와 [스타일](web/src/styles/tokens.css)을 따릅니다.
+- [서버 시험 설정](backend/conftest.py)은 저장 경로를 분리합니다. 별도 스크립트를 실행할 때도 `VISION_AI_STUDIO_USER_DATA_DIR`, `MODU_FLOW_TEMPLATE_DIR`, `MODU_SPLIT_MANIFEST_DIR`, `MODU_THUMBNAIL_CACHE_DIR`를 전용 임시 폴더 아래로 돌리고 `VISION_RESOURCE_LEASE_DB`를 해제합니다. 직접 시작한 프로세스만 그 핸들로 종료합니다.
+- 합성 자료를 씁니다. 고객 자료, 실제 검사 사진, 개인정보, 비밀번호·토큰·키는 코드, 커밋, 시험, 로그와 제보에 넣지 않습니다. 사전 학습 파일을 동봉하거나 자동으로 받는 동작을 추가하지 않습니다. [팀 서버 파일 검토표](docs/team-model-licenses.md)
 
-- 저장소 관리자(maintainers)가 모든 PR을 검토하고 병합합니다.
-- 영역별 확인 기준:
-  - 학습·작업 원장: 취소, 재연결, 예약 자원의 근거가 분리되어 있는가.
-  - 데이터셋: 원본을 바꾸지 않는가, 버전이 고정되어 있는가.
-  - 플로우: 백엔드와 화면의 연결 규칙이 같은가.
-  - 검사 서비스·배포: 실행 위치와 장치가 명시되어 있는가.
-  - Electron·설치: Windows와 POSIX 동작이 같은가.
-  - CI·릴리스: 잠금 파일과 근거 기록이 있는가.
-- 병합 전에 구현한 사람이 아닌 검토자가 실패 재현과 영향 범위를 확인합니다. 영역별 담당 지정 파일(CODEOWNERS)은 아직 없으며, 관리자가 검토자를 정합니다.
+## 7. 이전 제품 경로와 소스 검사
 
-## 8. 지원 범위 (Support matrix)
+Electron과 루트의 `npm run dev`, `npm run web`은 더 이상 개발하지 않습니다. 이전 코드의 호환성을 조사할 때는 아래 범위를 구분하십시오.
 
-| 항목 | 지원 | 현재 근거 |
+| 대상 | Python / Node.js / Electron | 근거 |
 | --- | --- | --- |
-| 팀 서버 | Linux x86_64 (Ubuntu 22.04에서 시험) | `deploy/install`이 Linux x86_64가 아니면 설치를 거절합니다. Windows와 macOS에는 서버 설치 경로가 없습니다. 실제 카메라·PLC 시운전은 하지 않았습니다([제품 상태](docs/STATUS.md)). |
-| 라인 PC (수집기·게이트웨이) | Linux x86_64 | Windows 라인 PC는 아직 지원하지 않습니다. |
-| Windows 11 x64 | 이전 데스크톱 앱의 소스 검사 | 설치하지 않은 소스 트리의 CPU 검사가 GitHub Windows Server 2025 runner에서 실행됩니다. 실제 Windows 11 장비와 서명된 설치본은 대기 상태입니다. |
-| macOS arm64 | 개발 환경 | 개발 중 로컬 실행. 공증된 배포본은 대기 상태입니다. |
-| Linux x64 | CI | Ubuntu runner에서 CPU 검사와 화면 e2e를 실행합니다. |
-| Python / Node.js / Electron | 3.13 / 24 / 44 | Python 의존성은 `build/ci/*.lock`, Electron과 화면 의존성은 `package-lock.json`으로 고정하고, Python과 Node.js 버전은 CI 워크플로가 정합니다. |
-| 장치 | CPU 항상 지원. CUDA·MPS는 선택. | CI는 CPU만 검사합니다. GPU 실행은 장비별로 따로 확인합니다. |
+| 이전 데스크톱 앱 | 3.13 / 24 / 44 | [패키지](package.json) · [배포 대상별 조건](docs/release-platform-matrix.md) |
 
-- 모델군은 4개입니다. classification, detection, segmentation, `anomaly`를 지원합니다.
-- 각 모델군의 실제 설정 항목은 `python -m backend.training_cli capabilities`가 보여 줍니다.
-- 모델과 가중치 라이선스는 [docs/model-license-matrix.md](docs/model-license-matrix.md)에 있습니다.
-- 배포 대상별 빌드·서명 조건은 [docs/release-platform-matrix.md](docs/release-platform-matrix.md)에 있습니다.
+[이전 앱 Linux 소스 검사](.github/workflows/legacy-ci.yml)의 설치 명령은 `python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock`입니다. 이 작업은 이전 앱도 검사하므로 1절과 달리 공용 잠금 파일 전체를 설치합니다.
 
-## 9. 변경·지원 중단·릴리스 정책 (Change, deprecation and release governance)
+[이전 앱 Windows 소스 검사](.github/workflows/legacy-windows-native.yml)의 CPU 의존성 설치 명령은 `python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-windows-py313-cpu.lock`입니다. Windows 라인 PC 검사는 [별도 작업](.github/workflows/line-windows.yml)입니다.
 
-### 호환성
+[공통 학습 엔진](backend/engine/training_engine.py)의 모델군은 4개입니다. `classification`, `detection`, `segmentation`, `anomaly`입니다. 팀 서버에서 선택할 수 있는 검사 유형은 [품질 담당자 안내](docs/manual/quality.md)를 확인하십시오.
 
-- 저장 형식(프로젝트, 플로우, 작업 원장, API 응답)을 바꾸는 변경은 이전에 저장된 데이터를 계속 읽을 수 있어야 합니다. 작업 원장과 REST API에는 아직 형식 버전 표기가 없으므로, 버전을 도입하는 변경은 따로 제안합니다.
-- 저장된 값의 의미를 바꾸는 변경에는 원본 백업과 검증 기록을 남기는 명시적 변환이 필요합니다.
+## 8. 비공개 제보
 
-### 지원 중단
-
-다음 정책을 따릅니다.
-
-- 기능이나 형식을 없애기 전에 릴리스 노트로 알립니다.
-- 적어도 한 번의 minor 릴리스 동안 경고와 함께 유지합니다.
-- 기존 데이터는 변환할 때까지 읽을 수 있어야 합니다.
-
-### 릴리스
-
-- 아직 정식 릴리스는 없습니다. 첫 릴리스부터 버전은 SemVer를 따르고, 채널은 stable과 beta로 합니다.
-- 릴리스 후보는 Linux와 Windows CI 통과, 라이선스 목록, 검증 기록을 갖춰야 합니다.
-- 서명·공증·실제 설치 검증이 없는 산출물은 그 상태를 그대로 표시합니다.
-
-## 10. 보안 문제 (Security)
-
-취약점의 내용은 공개 이슈에 쓰지 말고 [SECURITY.md](SECURITY.md)의 절차를 따르세요. GitHub의 비공개 신고를 쓸 수 없으면 이슈의 **비공개 연락 요청** 양식을 씁니다.
-
-## 11. 행동 강령 (Code of conduct)
-
-모든 참여는 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)를 따릅니다. 위반은 이슈의 **비공개 연락 요청** 양식으로 알립니다(내용은 쓰지 않습니다).
+취약점은 [보안 정책](SECURITY.md), 행동 강령 위반은 [행동 강령](CODE_OF_CONDUCT.md)의 절차를 따릅니다. **비공개 연락 요청** 양식 자체는 공개됩니다. 문제의 종류와 내용은 비공개 채널이 열린 뒤에만 전하십시오.

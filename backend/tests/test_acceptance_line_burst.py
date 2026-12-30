@@ -23,6 +23,8 @@ import pytest
 
 from backend.tests import fault_harness as h
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 BURST = 200
 
 
