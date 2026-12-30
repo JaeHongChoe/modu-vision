@@ -468,7 +468,7 @@ function PhotoQueues({
   if (!rows.length) {
     if (queue.preparing) return <PreparingRecords />;
     if (!failed && !pending) return orphan([]);
-    if (!inspectionTotals.length)
+    if (!inspectionTotals.length || queue.modelStops?.length)
       return (
         <>
           <QueueNotice queue={queue} />

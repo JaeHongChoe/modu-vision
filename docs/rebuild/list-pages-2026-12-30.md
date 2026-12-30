@@ -71,3 +71,44 @@
 
 - mvg assistant 52707703302는 서버 병합 전에 7fac29d69f에서 시작한 `journey.spec.ts` 전체이며 27통과, 0실패, 0오류, 0건너뜀이다. ‘질문을 끝내 달라고 하면’도 통과했다.
 - mvr에서 병합 후 두 API 생성기의 `--check` 통과. 이어진 서버 시험은 작업 세션이 중단되어 결과가 없었다. 재개할 때 서버 작업 폴더에 확인용 셸만 남아 있었다. 화면과 시험을 반영한 작업본에서 mvr 타입 검사, 변경 파일 ESLint, 웹 단위 시험 `projectAccess.test.ts`와 `crosscheckListread.test.tsx` 14통과, 0실패, 0건너뜀이다. 서버 렌더링 경고가 남았다.
+
+## LP1 · 사진 자체에 별도 사유가 생긴 뒤 두 번 센 합격
+
+62e3061af7에는 모델 보류와 별도로 사람에게 사진 확인을 맡기는 조건이 있다. `held_now.model_stops`는 모델 단독 합격을 사유별로 세고, `Held.model`은 불합격을 어느 사진에도 연결할 수 없을 때 그 장수를 사진 목록에 남긴다. 두 숫자에 같은 사진이 있는지 화면은 알 수 없다.
+
+팀 서버 시험에서 합격 네 장을 기록하고 운영 모델을 바꿨다. 모델을 바꾼 직후 (모델 보류, 사진 재검)은 (4, 0)이었다. 어느 사진에도 연결할 수 없는 불합격을 넣자 (4, 4)가 됐다. 결정에 따르면 사진에 할 일이 있는 동안은 (0, 4)여야 한다. 오늘과 ‘지금 할 일’은 받은 장수만 표시한다. 개별 조치가 필요한 사진을 화면에서 빼면 맡을 수 없는 일이 생긴다.
+
+- mvr 임시 시험 `test_combined_UOnwCp.py::test_combined` 0통과, 1실패, 0건너뜀. mvr `-p no:mv_free_apps`의 `test_combined_Kdi1YB.py::test_combined`도 0통과, 1실패, 0건너뜀이다. 두 번째에는 오늘도 (4, 4)였다. 임시 파일은 삭제했다.
+- 같은 조건을 `tests/e2e/test_list_pages.py`에 옮겼다. 팀 서버의 실제 확인 목록과 오늘 응답을 사용하고 추론 결과와 과거의 자동 합격 조건은 기존 서버 시험과 같은 대역이다.
+
+## 화면과 실행 기록 추가
+
+- mvr team 787dd60ee5에서 `second-check.spec.ts`, `second-check-undo.spec.ts`, `undo-keys.spec.ts`, `waiting-pass.spec.ts` 전체 7통과, 0실패, 0건너뜀. 1366×768과 1920×1080에서 오늘, 운영 현황의 지금 할 일, 동의 뒤 다시 연 한 장씩 확인을 원래 크기로 봤다. 오늘은 두 프로젝트의 보류 3장과 4장 옆에 각 이름과 링크가 보였고, 확인할 사진은 첫 프로젝트의 2장뿐이었다. 지금 할 일은 해당 프로젝트의 3장과 재검 2장만 표시했다. 두 링크로 운영 모델을 열었다. 대역은 학습 모델이 없는 빈 프로젝트를 쓰므로 운영 현황 상단에 학습 안내가 함께 있다. 오늘 대역에서 앞선 시험의 무관한 프로젝트를 생략하면 부분 조회 실패도 보였다. 대역이 이 프로젝트를 빈 묶음으로 돌려주도록 수정했다.
+- LP2 · 한 장씩 확인의 동의 안내와 이름 뒤 마침표는 두 크기에서 모두 읽혔다. 1366×768에서 오른쪽 위 설명 영역의 ‘새 창에서 사진 보기’ 링크가 아래 판정 영역의 경계에 걸려 일부만 보였다. 1920×1080에서는 전부 보였다. 설명 영역 배치는 이번 변경 범위 밖이다.
+- mvr f53e90f167에서 두 생성기의 `--check`, 변경한 웹 파일의 Prettier, 타입 검사 통과. 전체 ESLint는 위와 같은 변경 밖 파일 한 곳에서 실패했다. 웹 단위 시험 전체 400개 파일에서 3,686통과, 13예상 실패, 0일반 실패, 0건너뜀이다.
+- mvr ca025ee63에서 `tests/e2e/test_list_pages.py::test_held_pass_has_one_place[review]`, `tests/e2e/test_list_pages.py::test_held_pass_has_one_place[today]` 두 경우 모두 LP1의 (4, 4)만 허용하는 엄격한 예상 실패다. 0통과, 2예상 실패, 0일반 실패, 0건너뜀.
+
+## 서버 병합본에서 더 확인한 범위
+
+- mvr ca025ee637에서 변경한 웹 파일의 ESLint 통과. `second-check.spec.ts` 전체는 4통과, 0실패, 0건너뜀이다. 마지막 화면에서 두 크기 모두 오늘의 부분 조회 실패 문장이 사라지고 프로젝트 이름, 장수, 원인과 링크가 한 줄에 들어갔다. 운영 현황에서도 한 줄이며 그 아래 ‘재검 2장’과 ‘이 목록에서 직접 확인할 수 있는 사진만 셉니다.’가 보인다.
+- mvr 4c85a99d56에서 `backend/tests/test_queue_model_stops_2026_12_30.py`, `test_list_waits_2026_12_30.py`, `test_sums_while_the_index_is_filled_2026_12_30.py`, `test_v2_operation_trends.py` 155통과, 15실패, 0건너뜀이다. 실패는 모두 세 번째 파일에서 나왔다. 모델 공통 사유 11건은 이 병합본의 `to_confirm` 시험 함수가 사진 목록만 확인해 사유별 보류를 놓쳤다. 나머지 네 건은 원인 불명 불합격과 색인 채우기, 자동 합격 허용 상태, 큰 원장의 준비 중 거절이다. 이후 서버 작업의 `list-waits-2026-12-30.md`와 3fdc1cbfe0에서 해당 함수와 조건이 바뀐 것을 확인했다. 이 실행에는 이후 서버 변경이 없다.
+
+### 실패한 시험 번호
+
+- `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_a_later_release_that_opens_the_pass_says_no_more_either[a person's pass, a reject nobody can link to its photo]`
+- `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_no_sum_says_pass_where_the_photo_does_not[the evaluation no longer allows it]`
+- `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_no_sum_says_pass_where_the_photo_does_not[another good label]`
+- `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_a_later_release_that_opens_the_pass_says_no_more_either[the model's pass]`
+- `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_no_sum_says_pass_where_the_photo_does_not[another inspection region]`
+- `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_no_sum_says_pass_where_the_photo_does_not[another operating model]`
+- `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_no_sum_says_pass_where_the_photo_does_not[a change of the model files on record]`
+- `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_no_sum_says_pass_where_the_photo_does_not[a person's pass, a reject nobody can link to its photo]`
+- `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_a_large_ledger_gives_no_work_list_before_its_records_are_counted`
+- `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_no_sum_says_pass_where_the_photo_does_not[other model files]`
+- `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_no_sum_says_pass_where_the_photo_does_not[no model files kept]`
+- `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_no_sum_says_pass_where_the_photo_does_not[judged with the same place hidden, by an earlier version]`
+- `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_no_sum_says_pass_where_the_photo_does_not[no good label]`
+- `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_no_sum_says_pass_where_the_photo_does_not[something is hidden from the model now]`
+- `backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_no_sum_says_pass_where_the_photo_does_not[another pass criterion]`
+
+mvr에서 위 15건만 `-p no:mv_free_apps`로 다시 실행했다. 같은 15건이 실패했고 0통과, 0건너뜀이다.

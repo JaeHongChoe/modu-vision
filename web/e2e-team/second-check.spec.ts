@@ -1277,9 +1277,13 @@ test('모델 변경으로 보류한 합격은 오늘과 지금 할 일에 한 �
       const url = new URL(route.request().url());
       if (url.searchParams.has('includeOtherProjects')) {
         const primary = url.pathname.split('/').at(-2)!;
-        const groups = { [a.id]: rows, [b.id]: [], [outside.projectId]: [] };
-        const items = groups[primary] ?? [];
-        delete groups[primary];
+        // 앞선 시험의 프로젝트도 빈 묶음으로 답한다. 빠뜨리면 실제 조회 실패 안내가 함께 나온다.
+        const actual = await (await route.fetch()).json();
+        const groups = Object.fromEntries(
+          Object.keys(actual.otherProjects ?? {}).map((id) => [id, id === a.id ? rows : []]),
+        );
+        groups[outside.projectId] = [];
+        const items = primary === a.id ? rows : [];
         return route.fulfill({
           json: { items, otherProjects: groups, modelStops: [stop, other, outside] },
         });
@@ -1305,6 +1309,7 @@ test('모델 변경으로 보류한 합격은 오늘과 지금 할 일에 한 �
   await expect(page.getByText('합격 99장 보류')).toHaveCount(0);
   await expect(page.locator('.queue-row')).toHaveCount(1);
   await expect(page.locator('.queue-row .st')).toHaveText(/^2장/);
+  await expect(page.getByText('일부 프로젝트의 할 일을 불러오지 못했습니다.')).toHaveCount(0);
   await held.scrollIntoViewIfNeeded();
   await look(page, 'holds-today');
   await held.getByRole('link').click();

@@ -378,7 +378,7 @@ export const modelHold = {
     evidence: '자동 합격 근거 확인',
     normal: '양품 이름표 확인',
   },
-  available: '이 목록에서 직접 확인할 수 있는 사진입니다. 모델별 보류 장수는 제외했습니다.',
+  available: '이 목록에서 직접 확인할 수 있는 사진만 셉니다.',
 } as const;
 
 export const queue = {

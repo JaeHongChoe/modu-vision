@@ -895,7 +895,7 @@ function Todo({
           retryLabel={M.todo.reload}
           onRetry={() => void runs.refetch()}
         />
-      ) : secondPreparing || secondPending ? null : !runs.data ? (
+      ) : secondPreparing || (secondPending && runs.data) ? null : !runs.data ? (
         <p className="small muted" role="status">
           {M.loading}
         </p>
