@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import decision_records
+from backend.tests.test_closed_release_answers_2026_12_30 import comparison
 from scripts.acceptance import customer_api as journey
 
 WEBHOOK, STATUS, SERVER = journey.NOTICES
@@ -259,3 +260,55 @@ def test_a_service_that_cannot_be_read_is_not_a_missing_one(monkeypatch):
 def test_the_reasons_of_a_hold_are_those_of_the_product():
     text = (Path(__file__).parents[1] / "api/v2/designation.py").read_text(encoding="utf-8")
     assert all(f'"{notice}"' in text for notice in journey.UNPROVEN)
+
+
+@pytest.fixture
+def journeyed(tmp_path, monkeypatch, capsys):
+    """The whole comparison, as the journey runs it: the queue beside the answers, and a page about the gates before them."""
+    def said(queue, url="https://receiver.invalid", **more):
+        told = answers(queue)
+        receiver = dict(enabled=bool(url), url=url, configuredBy="admin" if url else None, **more)
+        return {"/projects": dict(items=[]), "/home": dict(items=[]), "/projects/project1/decision-webhook": told[WEBHOOK] | receiver,
+                "/server/admin-summary": told[SERVER]}
+
+    read = comparison(said(BACKUP), tmp_path, monkeypatch, capsys)
+    (tmp_path / "before.notices").write_text(json.dumps(BACKUP), encoding="utf-8")
+    (tmp_path / "received").write_text("".join(json.dumps(event) + "\n" for event in RECEIVED), encoding="utf-8")
+    monkeypatch.setenv("MV_DATA", str(tmp_path))
+    monkeypatch.setattr(journey, "service", lambda: None)
+
+    def step(name, queue, change=lambda told: None):
+        told = said(queue, reentryRequired=False) if queue["address"] else said(queue, None, reentryRequired=True)
+        change(told)
+        monkeypatch.setattr(journey, "notices_in", lambda source: queue)
+        return read(name, told)
+    return step
+
+
+def test_the_whole_comparison_holds_the_notices_against_their_queue(journeyed):
+    for name, queue in (("compare", LATER), ("restore-1", RESTORED), ("restore-2", RESTORED)):
+        assert journeyed(name, queue) == []
+
+
+@pytest.mark.parametrize("name, queue", [("compare", LATER), ("restore-1", RESTORED)])
+@pytest.mark.parametrize("path, change", [
+    ("/projects/project1/decision-webhook", lambda told: told.update(pendingCount=9)),
+    ("/projects/project1/decision-webhook", lambda told: told["attempts"].pop()),
+    ("/server/admin-summary", lambda told: told["alerts"].update(heldAlerts=7))])
+def test_the_whole_comparison_refuses_what_the_queue_does_not_hold(journeyed, name, queue, path, change):
+    assert journeyed("compare", LATER) == []
+    assert any("does not say what the queue holds" in line for line in journeyed(name, queue, lambda told: change(told[path])))
+
+
+@pytest.mark.parametrize("name, queue, held, refused", [
+    ("compare", LATER, None, False),   # an update keeps the unit of the published version, which holds no measurement
+    ("restore-1", RESTORED, None, True), ("restore-2", RESTORED, "unknown", True), ("restore-1", RESTORED, "unrestricted", False)])
+def test_only_a_unit_of_the_published_version_may_not_know_its_restriction(journeyed, monkeypatch, name, queue, held, refused):
+    def told(value):
+        return lambda answers: answers["/server/admin-summary"].update(writeRestriction=value)
+
+    monkeypatch.setattr(journey, "service", lambda: dict(held=None, program=True, data=True))
+    assert journeyed("compare", LATER, told("unknown")) == []
+    monkeypatch.setattr(journey, "service", lambda: dict(held=held, program=True, data=True))
+    failed = [line for line in journeyed(name, queue, told(held or "unknown")) if "measured nothing" in line]
+    assert bool(failed) is refused

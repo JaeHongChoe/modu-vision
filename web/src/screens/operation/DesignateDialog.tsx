@@ -262,6 +262,9 @@ function Body({
   const thenRows = thenMisses(preview.candidateTraining, preview.modelId);
   const currentThenRows = thenMisses(preview.currentTraining, other);
   // 놓친 불량의 칸이 전체 장수까지 말하면 같은 장수를 다음 줄에 되풀이하지 않는다
+  // 다른 기록의 놓친 수가 표에 보인 수를 넘지 않으면 같은 말의 되풀이다: 자세히에서만 말한다.
+  const later = preview.candidateLaterResults;
+  const laterTold = !!later && !sorting && laterResultsTold(later, shownMisses(nowRows));
   const totalsShown = (other ? [nowRows, currentRows] : [nowRows]).every(
     (rows) => shownMisses(rows).length > 0 && shownMisses(rows).every((r) => r.total != null),
   );
@@ -790,9 +793,9 @@ function Body({
           <strong>{candidate}</strong> · {M.dialog.fieldResult(fieldResult)}
         </p>
       )}
-      {preview.candidateLaterResults && (
+      {later && !laterTold && (
         <p className="small candidate-risk" role="note" data-testid="designation-later-results">
-          <strong>{candidate}</strong> · {M.dialog.laterResults(preview.candidateLaterResults)}
+          <strong>{candidate}</strong> · {M.dialog.laterResults(later)}
         </p>
       )}
       {project?.task === 'anomaly' && <p className="small muted">{M.dialog.anomalyOvercalls}</p>}
@@ -853,6 +856,11 @@ function Body({
 
       <Fold summary={R2.details}>
         <div className="stack dd-details">
+          {later && laterTold && (
+            <p className="small" data-testid="designation-later-results">
+              <strong>{candidate}</strong> · {M.dialog.laterResults(later)}
+            </p>
+          )}
           {sortOnlyWarning ? (
             <p className="small">{M.sorting.details}</p>
           ) : preview.warning === 'missed_defects' ? (
@@ -1233,6 +1241,17 @@ function missRows({
       total: total(f.split),
     }))
     .sort((a, b) => Number(b.split === 'test') - Number(a.split === 'test'));
+}
+
+/** 다시 평가한 기록과 모델 비교 기록이 말하는 놓친 불량이 모두 표에 보인 수 안에 있는가 */
+export function laterResultsTold(
+  { evaluation, comparison }: NonNullable<DesignationPreview['candidateLaterResults']>,
+  shown: readonly { missed: number }[],
+): boolean {
+  const told = Math.max(0, ...shown.map((row) => row.missed));
+  return [evaluation, comparison].every(
+    (result) => !result || (result.missed > 0 && result.missed <= told),
+  );
 }
 
 /** 표에는 첫 평가(시험이 있으면 시험)와, 놓침이나 오분류가 있는 다른 평가만 보인다. 나머지는 자세히에 있다. */

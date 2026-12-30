@@ -436,6 +436,22 @@ def held_without_proof(left, right):
                if key in left and key in right)
 
 
+def person_ends(review, drawn, rejected, total, percent, before=None):
+    """Both ends of the share that a person gets, as review_counts.routed_counts gives them for ``drawn`` of the rejects.
+    None: so many cannot have been drawn at this share. ``before``: the ends without any sample, where they were told."""
+    if type(drawn) not in (int, float) or drawn != int(drawn) or not 0 <= drawn <= rejected:
+        return None   # drawn photo by photo: a whole number of the rejects
+    if type(percent) not in (int, float) or not total:
+        return None
+    if percent in (0, 100) and drawn != rejected * percent / 100:
+        return None   # none at 0 %, every one at 100 %
+    if rejected and percent < 100:
+        return interval95(review + int(drawn), total)
+    # None to draw from, or every one drawn: calibration.person_interval95, the range without a sample at the project's share.
+    rate = percent / 100
+    return tuple(rate + (1 - rate) * end for end in before or interval95(review, total))
+
+
 def sampled_rejects(left, right):
     """The forecast without what the sample of the rejects moved. The published release sent no reject of a held model
     without a pass line to a person. Since 2026-12-29 a share of them goes (reject_samples), so the photos for a person and
@@ -449,14 +465,9 @@ def sampled_rejects(left, right):
             or x["photos"] != y["photos"] or None in (a["personShareLow"], b["personShareLow"])):
         return right
     total, drawn, low, high = a["photos"], b["rejectSample"], b["personShareLow"], b["personShareHigh"]
-    if a["rejected"]:   # drawn photo by photo
-        ends = type(drawn) is not bool and drawn == int(drawn) and all(math.isclose(told, end, rel_tol=1e-9, abs_tol=1e-12) for told, end in zip(
-            (low, high), interval95(int(a["review"] + drawn), total)))   # review_counts.routed_counts
-    else:   # none to draw from: only the range of what a line would send, at the project's share
-        rate = right["auditPercent"] / 100
-        ends = all(abs(rate + (1 - rate) * before - after) < 1e-9
-                   for before, after in ((a["personShareLow"], low), (a["personShareHigh"], high)))
-    if not (ends and 0 <= drawn <= a["rejected"] and abs(b["personShare"] - (a["review"] + drawn) / total) < 1e-9
+    ends = person_ends(a["review"], drawn, a["rejected"], total, right["auditPercent"], (a["personShareLow"], a["personShareHigh"]))
+    if not (ends and all(math.isclose(told, end, rel_tol=1e-9, abs_tol=1e-12) for told, end in zip((low, high), ends))
+            and abs(b["personShare"] - (a["review"] + drawn) / total) < 1e-9
             and [b["toPerson"], *(y[key] for key in loads)] ==
             [a["review"] + drawn, *(round(y["photos"] * share) for share in (b["personShare"], low, high))]):
         return right
@@ -913,7 +924,9 @@ def restriction_told(answer, running):
 
 
 NOT_SHOWN = "automatic_pass_not_offered"
-LINE_MISSING = "no_training_pass_cutoff"   # what the published version said of a model without a pass line
+# What the published version said of a model without a pass line: it has none, or the one it has is for another good class
+# (classification_gate.policy: both put a 1 in its place). The product calls both ``noPassLine``.
+LINE_MISSING = ("no_training_pass_cutoff", "normal_label_changed")
 CLOSED = ("compare", "restore-1", "restore-2")
 HOME = "/api/v2/home"
 CAPABILITIES = "/api/v2/capabilities"
@@ -1190,9 +1203,10 @@ def workload_says(left, right, policy, calibration):
     if photos:
         passed, missed = photos["passed"], left["stored"]["missed"]
         review, drawn = photos["review"] + passed, at(right, ("evaluation", "rejectSample"))
-        if not (type(drawn) in (int, float) and drawn == int(drawn) and 0 <= drawn <= photos["rejected"]):
-            return None   # drawn photo by photo: a whole number of the rejects
-        low, high = interval95(review + int(drawn), photos["photos"])
+        ends = person_ends(review, drawn, photos["rejected"], photos.get("photos"), left.get("auditPercent"))
+        if ends is None:
+            return None
+        low, high = ends
         said = dict(passed=0, review=review, reviewGood=photos["reviewGood"] + passed - missed,
                     reviewDefects=photos["reviewDefects"] + missed, rejectSample=drawn, toPerson=review + drawn,
                     personShare=(review + drawn) / photos["photos"], personShareLow=low, personShareHigh=high)
@@ -1229,17 +1243,45 @@ def policy_says(old, evaluation):
     if not evaluation or evaluation.counts(old["effectiveThreshold"], held=held) != a:
         return None   # nothing can be told from other photos than these
     says = {("additionalZeroMissDefectsNeeded",): None, ("notShown",): NOT_SHOWN, ("heldCounts",): a}
-    if old["reason"] == LINE_MISSING:
+    if old["reason"] in LINE_MISSING:
         says |= {("noPassLine",): True, ("ordinaryThreshold",): evaluation.ordinary, ("independentMisses",): None,
                  ("missRateUpper95",): None, ("counts",): evaluation.counts(evaluation.ordinary, called=True)}
     else:   # what the model says of the photos before any of them is held
-        says["counts",] = evaluation.counts(old["effectiveThreshold"])
+        says |= {("noPassLine",): ABSENT, ("counts",): evaluation.counts(old["effectiveThreshold"])}
     says |= pass_rule_says(old)
     if old.get("reviewAllNormal") is False:   # people had proved the model in the field: no proof opens a pass here
         says |= {("reviewAllNormal",): True, ("verified",): False}
         says |= {("fieldConfig", key): ABSENT for key in ("managerException", "override")
                  if (old.get("fieldConfig") or {}).get(key, 0) is None}
     return says
+
+
+def held_out_says(right, results, evaluation, without):
+    """The new figures of the test photos in the preview, counted again from the published results: the matrix has the defects,
+    and each defect that was called good is one of the mistakes, with how sure the model was (evaluation_charts._point)."""
+    def nothing(*place):
+        return {place: ABSENT if at(right, place) is ABSENT else None}
+
+    points = [("preview", "sweep", i) for i in range(len(evaluation.points))]
+    says = {}
+    for point in points:
+        says |= nothing(*point, "test")   # what the photos would do with an open pass is not said
+    if results.get("split") != "test":
+        for point in points:
+            says |= nothing(*point, "testDefects") | nothing(*point, "testPassCandidateDefects")
+        return says | nothing("preview", "testUnavailable")
+    matrix, normal = results.get("confusion") or {}, evaluation.normal
+    called = [m["confidence"] for m in results.get("mistakes") or [] if m["truth"] not in normal and m["prediction"] in normal]
+    rows = [(row, truth) for truth, row in zip(matrix.get("labels") or (), matrix.get("cells") or ()) if truth not in normal]
+    if (not matrix or results.get("usedForSelection") or None in called
+            or len(called) != sum(n for row, _ in rows for n, name in zip(row, matrix["labels"]) if name in normal)):
+        for point in points:   # a test that cannot be counted again: why, and no figure (classification_assessment.replay)
+            says |= nothing(*point, "testDefects") | nothing(*point, "testPassCandidateDefects")
+        return says | {("preview", "testUnavailable", "reason"): re.compile("[a-z_]+")}
+    for point, threshold in zip(points, evaluation.points):
+        says |= {(*point, "testDefects"): sum(sum(row) for row, _ in rows),
+                 (*point, "testPassCandidateDefects"): sum(without or sure >= threshold for sure in called)}
+    return says | nothing("preview", "testUnavailable")
 
 
 def release_says(group, url, left, right):
@@ -1326,7 +1368,7 @@ def release_says(group, url, left, right):
         if left.get("stored"):
             says |= {("stored", "minimum"): None, ("stored", "needed"): None}
         if left.get("field"):
-            says |= {("field",): None} if (policy or {}).get("reason") == LINE_MISSING else {("field", "needed"): None}
+            says |= {("field",): None} if (policy or {}).get("reason") in LINE_MISSING else {("field", "needed"): None}
         if left["held"] is False:
             load = workload_says(left, right, policy, published(f"/projects/{project}/models/{model}/calibration"))
             return load and says | load
@@ -1336,9 +1378,11 @@ def release_says(group, url, left, right):
             return {}
         if not evaluation:
             return None
-        policy = (published(f"/projects/{project}/models/{model}/results") or {}).get("validationPolicy") or {}
-        without = policy.get("reason") == LINE_MISSING
-        says = {("preview", "notShown"): NOT_SHOWN,
+        results = published(f"/projects/{project}/models/{model}/results") or {}
+        reason = (results.get("validationPolicy") or {}).get("reason")
+        without = reason in LINE_MISSING
+        says = {("preview", "notShown"): NOT_SHOWN, ("preview", "noPassLine"): without,
+                **({("preview", "fixedReason"): reason} if reason == "normal_label_changed" else {}),
                 **({("preview", "automaticPassHeld"): True} if left["preview"].get("automaticPassHeld") is False else {}),
                 ("preview", "currentThreshold"): evaluation.ordinary if without else left["preview"]["currentThreshold"]}
         if says["preview", "currentThreshold"] not in evaluation.points:
@@ -1350,7 +1394,7 @@ def release_says(group, url, left, right):
             says[(*point, "passCandidateDefects")] = evaluation.missed(0 if without else threshold)
         if without and evaluation.missed(0):
             says["preview", "zeroMissThreshold"] = None   # no threshold finds a defect that the model called good
-        return says
+        return says | held_out_says(right, results, evaluation, without)
     if not policy:
         return {}
     own = policy_says(policy, evaluation)
@@ -1363,7 +1407,7 @@ def release_says(group, url, left, right):
             says |= {("operatingEvidence", "status"): "held", ("operatingEvidence", "verified"): False,
                      ("operatingEvidence", "reason"): re.compile("[a-z_]+")}
         says |= {("operatingEvidence", "additionalZeroMissDefectsNeeded"): None, ("operatingEvidence", "notShown"): NOT_SHOWN}
-        if policy["reason"] == LINE_MISSING:
+        if policy["reason"] in LINE_MISSING:
             says |= {("operatingEvidence", key): None for key in ("independentMisses", "validationMisses", "caught")}
     return says
 
@@ -1521,13 +1565,16 @@ def snapshot(name, save):
             fail(f"{group} says nothing of the write restriction")
         if status == 200 and group == SERVER + "/admin-summary" and "writeRestriction" in (answer := json.loads(content)):
             result(f"write restriction {answer['writeRestriction']}, the service {running}")
+            if running and step in ("restore-1", "restore-2", "reinstall") and answer["writeRestriction"] not in MEASURED:
+                # Only a unit that the published version registered may not know. This one was registered by this release.
+                fail(f"{group} .writeRestriction the registration of this release measured nothing")
             if wrong := restriction_told(answer, running):
                 fail(f"{group} .writeRestriction {', '.join(sorted(wrong))}")
         if status == 200 and url.endswith((".csv", "format=csv")) and (names := twice(content)):
             fail(f"{group} names a column twice {','.join(sorted(names))}")
             continue
-        if status == 200 and step in CLOSED and rule in GATES and (places := set(opens(json.loads(content)))):
-            fail(f"{group} opens what this release keeps shut {','.join(sorted(places))}")
+        if status == 200 and step in CLOSED and rule in GATES and (opened := set(opens(json.loads(content)))):
+            fail(f"{group} opens what this release keeps shut {','.join(sorted(opened))}")
         ruled = status == old == 200 and step in CLOSED and rule in RULED
         if old != status and (old, status) == (422, 200) and explained(group, before, content):
             changed_status += 1

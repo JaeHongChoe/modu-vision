@@ -105,6 +105,7 @@ import { LineResponseLink } from './LineResponseScreen';
 import { fieldSample, supportsOpenSummary } from './evidenceSample';
 import { FieldGroupingNote, ReadOnlyEvidence } from './ReadOnlyEvidence';
 import { TrendsLink, TrendsSummary } from './TrendsSummary';
+import { WatchDelay } from './WatchDelay';
 
 /**
  * 운영 → 현황 (운영의 첫 화면). 작업자가 먼저 볼 것은 일감이다:
@@ -298,6 +299,7 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
           active={false}
         />
       )}
+      <WatchDelay project={project} />
     </>
   );
   // 운영 모델이 없다는 안내를 첫 화면에 두도록 다른 운영 알림과 따로 놓는다. key가 있어 화면 상태가 바뀌어도 이어진다.

@@ -44,7 +44,7 @@ from . import carried, copy_verdict, doubted_values, inspection_counts, inspecti
 from .original_input import INPUT_GUIDANCE, require_original
 from .watch_intake import FileChanged, signature
 from . import anomaly, calibration, designation, field_evidence, label_names, missed_evidence, model_kind, model_version, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry, unstarted
-from . import copy_records, evaluation_jobs, inspection_writes
+from . import copy_records, evaluation_jobs, inspection_writes, watch_progress
 from .inspection_writes import InspectionStopped
 from .errors import ApiV2Error, NotKnownYet, not_found
 from .inspection_contract import (
@@ -2765,6 +2765,8 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
                 recipe["modelSwitches"] = watch_changes(db, frozen)
             arrivals = db.execute("SELECT count(*) FROM arrivals WHERE done=0").fetchone()[0] + watch.superseded(db)
             recipe["queueLength"] = arrivals + total - sum(r["n"] for r in buckets)
+            known = check_state or (store.metadata(project)[0] if project else None)
+            recipe["watchProgress"] = watch_progress.view(db, root, known, running=state == "running" and not paused)
             recipe["duplicateFrames"] = watch.duplicate_frames(db)
             recipe["replacedPhotos"] = watch.replaced_photos(db)
             if recipe["watch"].get("publication") == "marker":

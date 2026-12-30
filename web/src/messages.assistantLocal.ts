@@ -450,6 +450,7 @@ export const assistantLocal = {
     endingBody: '확인할 일 목록에서 항목과 맡은 사람을 다시 확인하십시오.',
     today: '오늘 열기',
   },
+  approvalUnread: '내용을 끝까지 확인하면 승인할 수 있습니다.',
   approvalTooEarly:
     '승인 요청이 화면에 나온 직후의 누름은 받지 않았습니다. 내용을 확인한 뒤 다시 누르십시오.',
   settingsChange: {

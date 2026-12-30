@@ -977,7 +977,11 @@ class ComparedModel(ModelMetric):
     """Good photos the model answered at least as strictly as its strictest answer to a defect, before any hold."""
     modelReview: int | None = None
     heldPasses: int | None = None
-    """The two parts of ``review``: the model was not sure, or it called the photo good and the pass is held."""
+    """The two parts of ``review``: the model was not sure, or it called the photo good and the pass is held. Candidates are
+    ranked by ``modelReview``, without the hold."""
+    recordedReview: int | None = None
+    """``review`` as it was counted without the hold of this release, where that is another number. It ranks a model
+    without ``modelReview``."""
     locationHits: int | None = None
     photos: list[ComparedPhotoResult] | None = None
     timing: ModelTiming | None = None

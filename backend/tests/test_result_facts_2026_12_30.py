@@ -7,7 +7,7 @@ import pytest
 
 from backend.api.v2 import (
     display_names, evaluation_charts, evaluation_orientation, inspection_region, model_manifests, model_use, report_tables,
-    review_counts, routing_forecast, training_options,
+    response_models, review_counts, routes, routing_forecast, store, stored_results, training_options,
 )
 from backend.tests.test_api_v2_report_cover import PROJECT, named  # noqa: F401
 from backend.tests.test_crosscheck_resultpage_2026_12_30 import retest, source  # noqa: F401
@@ -150,6 +150,16 @@ def test_a_model_with_a_pass_line_still_counts_by_its_threshold(source):  # noqa
     assert preview["zeroMissThreshold"] == .86
 
 
+def test_a_line_for_another_good_class_is_no_line(source):  # noqa: F811
+    """K22: the good class of the project is no longer the one that the line of the model was made for."""
+    source[3].metadata["passGate"].update(normalClass="bad", cutoff=.8)
+    (source[3].root / "validation-groups.json").write_text("[0]")
+    preview = chart(source, [("bad", "good", .85)])
+    assert preview["noPassLine"] and preview["fixedReason"] == "normal_label_changed" and not preview["adjustable"]
+    assert {step["passCandidateDefects"] for step in preview["sweep"]} == {1}
+    assert preview["zeroMissThreshold"] is None and preview["currentThreshold"] == .6
+
+
 def test_an_unknown_answer_is_not_the_absence_of_good_photos():
     """P4: only where every photo is known can the test photos be said to hold no good one."""
     unknown = [dict(verdict="REVIEW"), dict(verdict="NG", defective=None)]
@@ -218,3 +228,81 @@ def test_no_photo_is_shown_behind_the_table_of_other_test_photos(source, monkeyp
     assert evaluation_charts._confusion(project, entry, Shown()) is None
     monkeypatch.setattr(model_manifests, "test_photo_ids", lambda *_: {"other"})
     assert evaluation_charts._confusion(project, entry, Shown())["cells"][1][0] == dict(count=1, photoIds=["other"])
+
+
+@pytest.fixture
+def compared(monkeypatch, source, retest):  # noqa: F811
+    """The comparison of the same model with its evaluation made again: ``compared(stored)``, ``stored`` is a kept one."""
+    project, state, entry, _ = source
+    for pid, photo in state["photos"].items():
+        photo["sha256"] = pid
+    monkeypatch.setattr(routes, "_model", lambda *_, **__: None)
+    monkeypatch.setattr(store, "job_entry", lambda *_: entry)
+    monkeypatch.setattr(model_manifests, "model_state", lambda *_: deepcopy(state))
+    monkeypatch.setattr(inspection_region, "live", lambda *_: state)
+    monkeypatch.setattr(training_options.model_files, "digest_of", lambda *_: "")
+
+    def answer(stored=None, split=None):
+        if stored:
+            monkeypatch.setattr(training_options, "_score", lambda *_, **__: deepcopy(stored))
+        out = training_options.compare(None, project, ["m"], split)
+        response_models.ComparedModel.model_validate(out["models"][0])
+        return out["models"][0]
+    return answer
+
+
+def work(score):
+    return tuple(score.get(key) for key in ("review", "modelReview", "heldPasses", "recordedReview"))
+
+
+def test_a_comparison_counts_the_same_work_as_the_result_page(source, compared):  # noqa: F811
+    """R739: the passes that a person confirms while this release opens no automatic pass."""
+    page = source[2]["evaluations"][0]["metrics"]
+    score = compared()
+    assert work(score) == (5, 0, 5, 0)
+    assert (score["review"], score["modelReview"]) == (page["review"], page["modelReview"])
+    assert [call["verdict"] for call in score["photos"]] == [call["verdict"] for call in page["photos"]]
+    assert {call["modelVerdict"] for call in score["photos"]} == {"OK", "NG"}
+
+
+def test_a_comparison_in_an_open_release_keeps_its_numbers(opened_release, compared):
+    score = compared()
+    assert work(score) == (0, 0, 0, None)
+    assert {call["verdict"] for call in score["photos"]} == {"OK", "NG"}
+
+
+def kept(**calls):
+    """A comparison as an earlier version stored it: the calls do not say what their photo is."""
+    kinds = dict(passed=("OK", "OK"), unsure=("REVIEW", "REVIEW"), rejected=("NG", "NG"))
+    photos = [dict(photoId=str(i), verdict=verdict, modelVerdict=raw, missed=False, prediction="bad" if raw == "NG" else "good")
+              for i, (verdict, raw) in enumerate(kinds[kind] for kind, number in calls.items() for _ in range(number))]
+    return dict(split="test", total=len(photos), models=[dict(
+        modelId="m", total=len(photos), photos=photos, missed=0, falseRejects=0, wrong=0, review=calls["unsure"])])
+
+
+def test_a_comparison_stored_before_is_told_with_the_hold(compared):
+    stored = kept(passed=5, unsure=2, rejected=3)
+    assert work(compared(stored)) == (7, 2, 5, 2)
+    assert "defective" not in stored["models"][0]["photos"][0] and stored["models"][0]["review"] == 2
+
+
+def test_the_hold_does_not_change_which_candidate_is_better(compared):
+    """More rejected and less passed looks like less work while every pass is held. The model's own figure still tells."""
+    a, b = compared(kept(passed=2, unsure=3, rejected=5)), compared(kept(passed=5, unsure=2, rejected=3))
+    assert a["review"] < b["review"] and a["modelReview"] > b["modelReview"]
+    assert (a["modelReview"], b["modelReview"]) == (a["recordedReview"], b["recordedReview"]) == (3, 2)
+
+
+def test_the_figures_that_rank_a_search_are_left_alone(source, compared):  # noqa: F811
+    for photo in source[1]["photos"].values():
+        photo["split"] = "val"
+    score = compared(kept(passed=5, unsure=2, rejected=3), "val")
+    assert score["review"] == 2 and "recordedReview" not in score and "heldPasses" in score
+
+
+def test_a_photo_without_an_answer_is_work_and_leaves_the_parts_out(compared):
+    stored = kept(passed=5, unsure=2, rejected=2)
+    score = stored["models"][0]
+    score["photos"].append(dict(photoId="9", verdict="REVIEW", modelVerdict=None, missed=None))
+    score.update(total=10, failed=1, missed=None, review=3)
+    assert work(compared(stored)) == (8, None, None, 3)
