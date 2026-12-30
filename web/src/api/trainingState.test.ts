@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { summaryFromServer, projectFromServer, trainingJobFromServer } from './http/mapping';
 import type { ServerJob, ServerProject } from './http/serverTypes';
 import type { TrainingRun } from './types';
@@ -34,6 +34,10 @@ const project = (over: Partial<ServerProject> = {}): ServerProject => ({
   coverUrl: null,
   ...over,
 });
+
+// 만든 날(monthDay)은 아직 브라우저의 날짜다: site-time-exceptions.json 묶음 2. 고치면 이 두 줄을 지운다.
+beforeAll(() => void vi.stubEnv('TZ', 'Asia/Seoul'));
+afterAll(() => void vi.unstubAllEnvs());
 
 describe('마지막 학습의 실패와 중지', () => {
   it('이전 모델이 있어도 새 학습이 실패했으면 오늘 화면은 "모델 완성"이라 하지 않는다', () => {

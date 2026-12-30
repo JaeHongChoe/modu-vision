@@ -1,29 +1,22 @@
 /* ===== S3 ===== */
-.s3 {
-  max-width: 760px;
-  /* 다른 단계와 본문 왼쪽 끝을 맞춘다 (가운데로 모으면 단계를 넘길 때 왼쪽 끝이 튄다) */
-  margin: 0;
-  width: 100%;
-}
+/* 시작 단추 위의 세 줄. 읽는 동안에도 같은 자리를 차지한다. */
 .recap {
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+.recap > div {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: 8rem minmax(0, 1fr);
   gap: var(--s-3);
+  padding-block: var(--s-2);
+  border-bottom: 1px solid var(--line);
 }
-.recap div {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  padding: var(--s-4) var(--s-4);
-}
-.recap b {
-  display: block;
-  font-size: var(--fs-num);
-  line-height: 1.2;
-}
-.recap span {
-  font-size: var(--fs-sm);
+.recap dt {
   color: var(--text-2);
+}
+.recap dd {
+  margin: 0;
+  font-weight: 600;
 }
 .center {
   display: flex;
@@ -220,27 +213,16 @@ select:not([class]),
   border-top: 1px solid var(--line);
   padding-top: var(--s-4);
 }
+/* 시작 단추는 세 줄 바로 아래에 있고, 그것을 여는 확인란은 단추 뒤에 나와 단추를 밀지 않는다. */
 .train-acts {
-  padding: var(--s-4) 0;
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: var(--s-3);
 }
-@media (max-height: 840px) {
-  .screen.s3 {
-    gap: var(--s-4);
-  }
-  .train-acts {
-    padding-block: var(--s-1);
-  }
-  .train-acts:has(> button + button) {
-    flex-direction: row;
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-}
-.recap span.small {
-  display: block;
-  margin-top: var(--s-1);
-  font-size: var(--fs-xs);
-  color: var(--text-3);
+.train-acts > .start-confirm {
+  flex: 0 0 100%;
+  margin-top: 0;
 }
 
 /* 문자 읽기 만들기: 두 칸 선택은 전체 폭으로 늘이지 않는다 */
@@ -252,6 +234,7 @@ select:not([class]),
   max-width: 100%;
 }
 .reading-train .seg label {
+  flex: 1 0 auto;
   padding-inline: var(--s-4);
 }
 
@@ -307,6 +290,7 @@ select:not([class]),
   text-align: left;
 }
 .table-wrap {
+  position: relative; /* .table-scroll과 같은 까닭 */
   overflow-x: auto;
   max-width: 100%;
 }
@@ -316,4 +300,40 @@ select:not([class]),
   padding: 0;
   display: grid;
   gap: var(--s-3);
+}
+
+/* 운영에 지정할 수 없는 모델이 된다는 확인 상자: 상자와 문장이 한 줄에 놓인다 */
+.start-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 6px;
+}
+.start-confirm input {
+  margin-top: 4px;
+}
+
+/* 완료량을 아직 모르는 작업 */
+:is(.prog, .loading-bar)[role='progressbar']:not([aria-valuenow]) i {
+  width: 32%;
+  animation: progress-sweep 1.4s ease-in-out infinite alternate;
+}
+@keyframes progress-sweep {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(210%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.prog, .loading-bar)[role='progressbar']:not([aria-valuenow]) i {
+    animation: none;
+    width: 100%;
+    background: repeating-linear-gradient(120deg, var(--accent) 0 5px, transparent 5px 10px);
+  }
+}
+.train-details .guide-card {
+  margin: 0;
 }

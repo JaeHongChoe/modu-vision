@@ -93,7 +93,7 @@ def scope_device_holders(request, leases, devices):
                                        row["mode"], row["registry_root"], row["project_dir"], allow_path_key=True)
             if project and (not actor or actor["administrator"] or visible(project, actor)):
                 projects[job] = project["id"]
-        except (KeyError, TypeError, ValueError, HTTPException):
+        except (KeyError, TypeError, ValueError, HTTPException, ApiV2Error):
             continue
         except (OSError, sqlite3.DatabaseError) as exc:
             if storage_full(exc, request.app.state.project_dir):
@@ -242,7 +242,7 @@ def _view(request, lease, *, confirmation_recorded=False):
 
 
 def reservations(request, leases):
-    with leases.connect() as db:
+    with leases.reading() as db:
         held = [dict(row) for row in db.execute("SELECT * FROM leases WHERE uncertain=1 ORDER BY job_id")]
     return [item for lease in held if (item := _view(request, lease)) is not None]
 

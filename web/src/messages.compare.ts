@@ -21,6 +21,7 @@ export const comparePhotos = {
   pickA: '모델 A',
   pickB: '모델 B',
   disagreeOnly: '판정이 다른 사진만',
+  errorsOnly: (n: number) => `모델 A가 양품으로 오분류한 불량만 (${ko(n)}장)`,
   count: (shown: number, total: number) => `목록에 표시한 사진 ${ko(shown)} / ${ko(total)}장`,
   disagreements: (n: number) => `판정이 다른 사진 ${ko(n)}장`,
   colPhoto: '사진',
