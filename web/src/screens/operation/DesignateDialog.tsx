@@ -302,6 +302,7 @@ function Body({
       (forecast.data?.modelUse ?? candidateModel?.modelUse)?.code === 'not_usable');
   const [confirmed, setConfirmed] = useState(false);
   const unconfirmed = notUsable && !confirmed;
+  const confirmField = useRef<HTMLInputElement>(null);
   const submit = () => {
     if (blocked || missing || unconfirmed || designate.isPending) return;
     designate.mutate(
@@ -451,7 +452,7 @@ function Body({
                 ? record.reevaluateFirst(reevaluate)
                 : M.dialog.notUprightTitle
               : filesWarning && files
-                ? record.evaluationFilesTitle(files)
+                ? null // 아래의 한 문장이 사실과 다음 할 일을 함께 말한다
                 : preview.warning === 'no_defect_comparison'
                   ? noneTitle
                   : unreadWarning
@@ -1063,6 +1064,7 @@ function Body({
       {notUsable && (
         <label className="check">
           <input
+            ref={confirmField}
             type="checkbox"
             checked={confirmed}
             onChange={(e) => setConfirmed(e.target.checked)}
@@ -1088,6 +1090,16 @@ function Body({
             {M.dialog.reasonMissing}
           </button>
         )}
+        {!missing && unconfirmed && (
+          <button
+            type="button"
+            id={`${reasonId}-needed`}
+            className="link dd-needed"
+            onClick={() => confirmField.current?.focus()}
+          >
+            {M.dialog.confirmMissing}
+          </button>
+        )}
         <AlertDialog.Cancel asChild>
           <Button>{M.dialog.cancel}</Button>
         </AlertDialog.Cancel>
@@ -1095,7 +1107,7 @@ function Body({
           type="submit"
           variant={preview.warning ? 'danger' : 'primary'}
           disabled={blocked || missing || unconfirmed || designate.isPending}
-          aria-describedby={missing ? `${reasonId}-needed` : undefined}
+          aria-describedby={missing || unconfirmed ? `${reasonId}-needed` : undefined}
           aria-busy={designate.isPending}
         >
           {designate.isPending
@@ -1223,8 +1235,9 @@ function missRows({
     .sort((a, b) => Number(b.split === 'test') - Number(a.split === 'test'));
 }
 
-/** 표에는 첫 평가(시험이 있으면 시험)와, 놓침이 있는 다른 평가만 보인다. 나머지는 자세히에 있다. */
-const shownMisses = (rows: MissRow[]) => rows.filter((row, i) => i === 0 || row.missed > 0);
+/** 표에는 첫 평가(시험이 있으면 시험)와, 놓침이나 오분류가 있는 다른 평가만 보인다. 나머지는 자세히에 있다. */
+const shownMisses = (rows: MissRow[]) =>
+  rows.filter((row, i) => i === 0 || row.missed > 0 || (row.errors ?? 0) > 0);
 
 function Misses({
   unread,
@@ -1247,6 +1260,11 @@ function Misses({
               </span>
               {row.total != null && (
                 <span className="muted small">{M.dialog.total(row.total)}</span>
+              )}
+              {(row.errors ?? 0) > 0 && (
+                <span className="small dd-normal">
+                  <span className="miss">{M.dialog.wrongGoodCount(row.errors)}</span>
+                </span>
               )}
             </div>
           ))

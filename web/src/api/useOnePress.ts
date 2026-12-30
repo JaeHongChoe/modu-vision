@@ -18,8 +18,10 @@ function signature(input: unknown) {
 
 export type Press = { key: string; retry: boolean };
 
-export function useOnePress(subject: string) {
-  const current = useRef<{ input: string; key: string } | null>(null);
+/** shared: 같은 일의 단추가 화면의 다른 자리로 옮겨 가도 이어지는 요청. 없으면 이 단추만의 것이다. */
+export function useOnePress(subject: string, shared?: { current: Intent | null }) {
+  const own = useRef<Intent | null>(null);
+  const current = shared ?? own;
   const [checking, setChecking] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -29,7 +31,7 @@ export function useOnePress(subject: string) {
     };
   }, []);
 
-  const send = sender(subject, current, setChecking, () => mounted.current);
+  const send = sender(subject, current, setChecking, () => !!shared || mounted.current);
   return {
     send,
     checking: checking ? onePress.checking(subject) : null,

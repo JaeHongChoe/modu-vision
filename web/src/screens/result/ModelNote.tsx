@@ -73,6 +73,8 @@ export function ModelNote({
     forbidden?: boolean;
     /** 검사 부적합: 이 모델의 지정은 운영 → 모델에서 확인란과 함께 한다. 새 모델의 지정은 막지 않는다 */
     unfit?: boolean;
+    /** 저장한 평가가 지금의 조건과 다르다: 새 모델의 줄에도 다시 평가하라는 말이 붙는다 */
+    outdated?: boolean;
     action: ReactNode;
     secondary: ReactNode;
   };
@@ -109,7 +111,25 @@ export function ModelNote({
   // 검사할 수 없는 모델은 지정도 서버가 거절한다. 단추를 두지 않고 그 이유를 말한다.
   const usedRefusal = used?.inspectionRefusal?.message;
   const newerRefusal = newer?.inspectionRefusal?.message;
-  if (models.isLoading) return <>{inspectionNotice}</>;
+  if (models.isLoading) {
+    // 운영 모델보다 나중에 학습한 모델이 있으면 목록이 오기 전에 그 줄과 단추의 자리를 둔다: 아래가 밀리지 않는다.
+    const later =
+      readiness && canOperate && activeId && project.latestModelId && project.latestModelId !== activeId;
+    return later ? (
+      <div className="model-note stack use-actions result-region-kept" aria-hidden="true">
+        <div className="designation-candidate">
+          <b>{AB.candidate}</b>
+          {readiness.outdated && <p className="small candidate-risk">{M.designate}</p>}
+        </div>
+        <p className="small use-verdict">{AB.newerDesignation}</p>
+        <div className="row">
+          <span className="btn">{M.designate}</span>
+        </div>
+      </div>
+    ) : (
+      <>{inspectionNotice}</>
+    );
+  }
   if (models.isError)
     return (
       <>

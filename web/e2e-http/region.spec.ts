@@ -249,8 +249,8 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   const exported = await page.context().newPage();
   await exported.setViewportSize({ width: 1366, height: 768 });
   const evidence = exported.locator('#pass-evidence').getByRole('button', { name: /근거 보기/ });
-  const trainingScore = exported.locator('.score .cap').first();
-  let scoreTop: number;
+  const figures = exported.locator('.result-figures > summary');
+  let figuresTop: number;
   let waitingTop: number;
   let release!: () => void;
   const delayed = new Promise<void>((resolve) => {
@@ -279,7 +279,7 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
     await expect(exported.locator('.score .cap').first()).toContainText('학습 당시 검사 영역');
     await expect(exported.getByTestId('decision-strip')).not.toContainText('놓친');
     await expect(evidence).toBeVisible();
-    scoreTop = (await trainingScore.boundingBox())!.y;
+    figuresTop = (await figures.boundingBox())!.y;
     waitingTop = (await evidence.boundingBox())!.y;
   } finally {
     release();
@@ -291,7 +291,7 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   const estimate = exported.locator('[data-figure="review"]');
   await expect(exported.getByTestId('result-region')).toContainText('이전 검사 영역');
   expect(Math.abs((await evidence.boundingBox())!.y - waitingTop)).toBeLessThan(8);
-  expect(Math.abs((await trainingScore.boundingBox())!.y - scoreTop)).toBeLessThan(8);
+  expect(Math.abs((await figures.boundingBox())!.y - figuresTop)).toBeLessThan(8);
   await expect(exported.locator('.score .cap').first()).toContainText('학습 당시 검사 영역');
   const historical = exported.getByTestId('previous-region-preview');
   await expect(historical.locator('summary')).toContainText('학습 당시 검사 영역');
@@ -363,7 +363,8 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await expect(change).toContainText('학습 당시 검사 영역');
   const verdict = change.locator('.dd-verdict');
   await expect(verdict).toContainText('현재 검사 영역으로 평가하기 전에는');
-  expect((await verdict.innerText()).match(/합격 후보도 사람이 확인합니다/g)).toHaveLength(1);
+  // 보류의 까닭은 경고 묶음에 한 번 있다 (접힌 줄도 센다)
+  expect((await verdict.textContent())!.match(/합격 후보도 사람이 확인합니다/g)).toHaveLength(1);
   await change.getByRole('button', { name: '취소' }).click();
   await expect(estimate).not.toContainText('1,000장 중');
   await exported.goto(`/p/${id}/operate/model/package`);
@@ -380,7 +381,10 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
     );
   }
   await exported.goto(`/p/${id}/operate`);
-  await expect(exported.getByText(/다시 평가한 결과만으로는 자동 합격 기준/)).toBeVisible();
+  // 자동 합격을 열지 않는 버전은 여는 조건을 말하지 않고 보류만 말한다
+  await expect(exported.getByRole('region', { name: '상태', exact: true })).toContainText(
+    '자동 합격을 보류합니다.',
+  );
   await expect(exported.getByText('저장 평가의 불량 비교 결과가 미측정입니다.')).toHaveCount(0);
   await exported.setViewportSize({ width: 1366, height: 768 });
   await exported.goto(`/p/${id}/operate/inspect`);
@@ -560,12 +564,10 @@ test('가린 곳이 있는 프로젝트에는 자동 합격이 없다: 그릴 �
   const maskedFact = '가린 곳의 불량은 모델이 볼 수 없습니다.';
   const maskedNow = `${maskedFact} 이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.`;
   /** 가림을 자동 합격이 없는 까닭으로 말하지 않고, 버전의 문장은 한 화면에 많아야 한 번이다 */
-  const oneReleaseSentence = async (most = 1) => {
+  const oneReleaseSentence = async () => {
     const text = await page.locator('main').innerText();
     expect(text).not.toContain('자동 합격이 없습니다');
-    expect(text.split('이번 버전은 자동 합격을 열지 않습니다').length - 1).toBeLessThanOrEqual(
-      most,
-    );
+    expect(text.split('이번 버전은 자동 합격을 열지 않습니다').length - 1).toBeLessThanOrEqual(1);
   };
   await expect(status).toContainText('가린 곳이 있습니다');
   await expect(status).toContainText(maskedNow);
@@ -591,8 +593,7 @@ test('가린 곳이 있는 프로젝트에는 자동 합격이 없다: 그릴 �
   await expect(page.locator('[aria-labelledby="region-card-title"]')).toContainText(maskedNow);
   await page.goto(`/p/${id}/result`);
   await expect(page.getByTestId('decision-strip')).toContainText(maskedFact);
-  // 결론과 자동 합격 카드(PassEvidence.tsx)가 한 번씩 말한다
-  await oneReleaseSentence(2);
+  await oneReleaseSentence();
   await shot(page, '5-result');
   await page.goto(`/p/${id}/operate`);
   await expect(page.locator('[aria-labelledby="op-status"]')).toContainText(maskedFact);
@@ -602,7 +603,9 @@ test('가린 곳이 있는 프로젝트에는 자동 합격이 없다: 그릴 �
   await page.getByRole('button', { name: '패키지 만들기' }).click();
   await expect(page.locator('.package-ready')).toContainText(maskedFact);
   await oneReleaseSentence();
-  await expect(page.locator('.package-ready')).toContainText('가린 곳의 불량은 검사하지 않습니다.');
+  await expect(page.locator('.package-ready')).not.toContainText(
+    '가린 곳의 불량은 검사하지 않습니다.',
+  );
   await shot(page, '7-package');
 
   await page.goto(`/p/${id}/operate/inspect`);

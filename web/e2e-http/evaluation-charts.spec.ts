@@ -140,6 +140,8 @@ test('분류: 서버가 계산한 분포·놓친 불량을 보여 주고, 엄격
   );
 
   // 결과 머리의 혼동 행렬: 칸을 누르면 서버의 사진이 열린다
+  // 행렬은 접어 둔 상세 수치 안에 있다
+  await page.locator('.result-figures > summary').click();
   const matrix = page.locator('table.cm');
   await expect(matrix).toContainText('칸을 누르면 그 사진이 열립니다.');
   await matrix.locator('button.cm-open').first().click();
@@ -263,14 +265,18 @@ test('분류가 틀린 불량을 모두 재검하더라도 오분류를 먼저 �
     missed: 0,
   });
   const strip = page.getByTestId('decision-strip');
-  await expect(strip.locator('[data-figure="miss"]')).toHaveText(
-    '불량 8장 중 놓친 사진이 없습니다.',
+  // 가장 엄격한 기준에서는 양품도 합격으로 보지 못한다. 놓친 불량이 없다는 말이 아니라 쓸 수 없다는 결론이 앞에 선다.
+  await expect(strip.locator('[data-figure="miss"]')).toHaveText('이 모델로 검사하지 마십시오.');
+  await expect(strip.locator('.decision-sub').first()).toContainText(
+    '합격으로 본 사진이 없습니다.',
   );
   // 모델이 양품으로 본 불량 2장은 판정 기준에 걸려 재검에 있다
   await expect(strip.locator('[data-row="defect"] td').first()).toHaveText('0');
   await expect(page.locator('body')).not.toContainText('평가에서 놓친 불량 없음');
   await expect(page.locator('body')).not.toContainText('평가 사진의 불량은 모두 찾았습니다');
   const wrong = page.locator('.wrong-group.missed');
+  await expect(wrong.getByRole('heading', { name: /불량을 양품으로 오분류/ })).toBeVisible();
+  await expect(page.locator('.wrong-group').first()).toHaveClass(/missed/);
   await expect(wrong.getByRole('button', { name: /사진 열기/ })).toHaveCount(2);
 });
 

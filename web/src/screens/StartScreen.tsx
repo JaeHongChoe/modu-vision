@@ -443,6 +443,7 @@ function FieldNoticeLine({
   notices: HomeState['notices'];
   projects: ProjectSummary[];
 }) {
+  const { automaticPass } = useRelease();
   const [dismissed, setDismissed] = useState(readDismissed);
   const names = new Map(projects.map((p) => [p.id, p.name]));
   const shown = notices
@@ -473,7 +474,7 @@ function FieldNoticeLine({
       role="status"
     >
       <p>
-        {E.notice[n.kind](name, n.missSource)}
+        {E.notice[n.kind](name, n.missSource, automaticPass)}
         {n.basis && E.notice.openedBasis(n.basis.defects, n.basis.misses)}
         {when && <span className="muted">{E.notice.at(when)}</span>}{' '}
         <Link className="link" to={evidencePath(shown.projectId)}>

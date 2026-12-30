@@ -13,7 +13,7 @@ import { useAccount, usePersonName } from '../TeamSession';
 import { CheckIcon, SortIcon } from '../../components/icons';
 import { evidence as E } from '../../messages.evidence';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
-import { HeldNote } from '../result/PassEvidence';
+import { HeldNote, isHeld } from '../result/PassEvidence';
 import {
   ExplanationControls,
   ExplanationLayer,
@@ -83,6 +83,7 @@ import {
   reviewPrefetchCount,
   reviewRunStatus,
   reviewReason,
+  shortHold,
   unsupportedPhoto,
   nextPending,
   step,
@@ -1037,6 +1038,15 @@ export function ReviewMode({
           row.failThreshold !== undefined
         ? RF.opinion.bandReview
         : reviewReason(row);
+  /** 사진 위의 보류 안내가 이번 버전의 문장을 이미 말하는 때에는 짧은 표시로 쓴다 */
+  const shownReason =
+    modelReason &&
+    !sorting &&
+    !check &&
+    !period?.label &&
+    (run.automaticPassHeld ?? isHeld(project))
+      ? shortHold(modelReason)
+      : modelReason;
   /** 합격으로 판정했지만 지금은 재검인 사진: 무엇을 기다리는지가 지금의 이유다 */
   const stopped = !rejectOnly && !!row.recordedVerdict && !!row.handoutStop?.message;
   const again = rejectOnly
@@ -1045,13 +1055,13 @@ export function ReviewMode({
       : carryNotice.recheckReason.record_unmatched
     : (returned ?? (opinionsDiffer(row) && isPending(row) ? RF.returned : null));
   /** 위에 다른 이유를 적었거나 확정한 사진이면 모델의 이유는 아래에 처음의 이유로 적는다 */
-  const firstReason = again || stopped || (confirmed && !independent) ? modelReason : null;
+  const firstReason = again || stopped || (confirmed && !independent) ? shownReason : null;
   /** 이 창에서 저장한 판정: 이 사람이 누른 대로 센다 */
   const given = [...saved.keys()].map((id) => answers.current.get(id));
   const finished = !check && !more?.syncError && !undoing && closing;
   /** 확정할 것이 없는 마지막 사진: 단추 자리에서 마쳤다고 말한다. 되짚어 보는 사진에는 그 사진의 단추를
-   *  두고, 되짚어 가서 방금 확정한 사진이면 그 확정으로 마친 것이므로 여기에서 말한다. */
-  const endsHere = finished && !rowPending && (opened.from === null || mine);
+   *  두고, 되짚어 가서 맨 나중에 확정한 사진이면 그 확정으로 마친 것이므로 여기에서 말한다. */
+  const endsHere = finished && !rowPending && (opened.from === null || latest?.rowId === row.id);
   return (
     <div
       className="review"
@@ -1302,7 +1312,7 @@ export function ReviewMode({
               <RecordedVerdict row={row} />
             ) : again || (modelReason && (!confirmed || independent)) ? (
               <p className="review-why small">
-                <span className="muted">{RF.reasonTitle}</span> {again ?? modelReason}
+                <span className="muted">{RF.reasonTitle}</span> {again ?? shownReason}
               </p>
             ) : null}
             {isAuditSample(row) && (
@@ -1498,7 +1508,10 @@ export function ReviewMode({
                   </span>
                 </p>
               )}
-              {!settlesHere && <DefinitionToggle definition={definition} />}
+              {/* 마친 뒤에는 정할 것이 없다. 펼쳐 둔 정의는 접을 수 있게 남긴다. */}
+              {!settlesHere && (!endsHere || definition.open) && (
+                <DefinitionToggle definition={definition} />
+              )}
               {finished && (endsHere || rowPending) && (
                 <ReviewEnd
                   waiting={!!(recheckLeft || unchecked || rejects.others)}
@@ -1509,6 +1522,7 @@ export function ReviewMode({
                   }
                   next={<NextRun projectId={project.id} run={run} takes={takes} />}
                   backLabel={returnToToday ? M.reviewToday : RF.doneBack}
+                  backShort={returnToToday ? M.reviewToday : RF.doneBackShort}
                   onBack={() => {
                     if (takes('leave')) onClose();
                   }}

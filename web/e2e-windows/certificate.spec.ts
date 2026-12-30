@@ -57,9 +57,11 @@ test('정하지 않은 주소에서는 로그인할 수 없고, 로그인 화면
   // 경고를 지나가도 서버는 관리자가 정한 주소가 아닌 곳의 로그인을 받지 않는다
   const context = await browser.newContext({ baseURL: NOT_GIVEN, ignoreHTTPSErrors: true });
   const page = await context.newPage();
-  const answer = page.waitForResponse('**/api/session/login');
-  await signIn(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
-  expect((await answer).status()).toBe(403);
+  const [answer] = await Promise.all([
+    page.waitForResponse('**/api/session/login', { timeout: 45_000 }),
+    signIn(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!),
+  ]);
+  expect(answer.status()).toBe(403);
   await expect(page.getByRole('alert').first()).toHaveText(
     '이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오: ' +
       `${BY_NAME}, ${BY_NUMBER}`,

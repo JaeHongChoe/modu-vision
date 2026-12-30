@@ -99,3 +99,14 @@ describe('학습 사진만 다른 방향으로 읽은 모델', () => {
     expect(html).not.toContain('다시 평가');
   });
 });
+
+it('자동 합격을 열지 않는 버전의 지정 창은 그 길을 권하지 않는다 (R671)', () => {
+  const held = {
+    ...forecast,
+    evaluationOrientation: null,
+    holdReason: 'trained_from_nothing',
+  } as RoutingForecast;
+  const html = show(<ForecastView forecast={held} variant="dialog" titleId="t" />);
+  expect(html).toContain('합격 기준');
+  expect(html).not.toContain('빠른 분류');
+});

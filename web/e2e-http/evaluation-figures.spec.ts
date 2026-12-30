@@ -97,6 +97,12 @@ for (const [width, height] of [
       page.getByText('저장된 평가 결과를 읽을 수 없습니다', { exact: true }),
     ).toBeVisible();
     await expect(page.getByText(/목록과 수치에는 읽을 수 있는 사진만 있어/)).toBeVisible();
+    // 카드는 다 읽지 못한 평가의 장수를 말하지 않는다. 읽은 사진만 센 수는 접은 칸에 그 말과 함께 있다.
+    const strip = page.getByTestId('decision-strip');
+    await expect(strip.locator('[data-figure="miss"]')).toHaveText(/판단할 수 없습니다\.$/);
+    await expect(strip).not.toContainText(/불량 \d+장|놓친 사진이 없습니다/);
+    await expect(strip.getByRole('table')).toHaveCount(0);
+    await page.getByText('사진별 판정과 판정 기준', { exact: true }).click();
     await expect(page.getByText('읽을 수 있는 시험 불량 1장 중 1장 검출').first()).toBeVisible();
     await expect(page.getByText('시험 불량 1장 중 1장 검출', { exact: true })).toHaveCount(0);
     // 제목 아래의 문장도 읽은 사진만 센 수임을 밝히고 초록으로 표시하지 않는다.
@@ -220,7 +226,13 @@ for (const [width, height] of [
     // 영역 분할의 제목도 읽은 사진만 센 수임을 밝힌다.
     const masks = (await fixture('evaluation_fixture', 'unread-results', 'segmentation')).trim();
     await page.goto(`/p/${masks}/result`);
-    await expect(title).toHaveText(/^읽을 수 있는 사진 기준 · /);
+    await expect(
+      page.getByText('저장된 평가 결과를 읽을 수 없습니다', { exact: true }),
+    ).toBeVisible();
+    await page.getByText('종류별 표, 사진별 판정과 판정 기준', { exact: true }).click();
+    await expect(
+      page.getByRole('heading', { level: 3, name: /^읽을 수 있는 사진 기준 · / }),
+    ).toBeVisible();
     await expect(none).toHaveCount(0);
     await expect(
       page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/).filter({ visible: true }),

@@ -34,7 +34,7 @@ test('팀 계정으로 사진 가져오기부터 새 사진 판정과 로그아�
     expect(await imported.json()).toMatchObject({ normalLabel: '정상' });
     await page.getByRole('button', { name: '학습 시작', exact: true }).click();
     await expect(page).toHaveURL(/\/result$/, { timeout: 220000 });
-    // 맞힌 장수는 접힌 `평가 상세 수치`에 있다
+    // 맞힌 장수는 접힌 `기준 적용 전 판정과 상세 수치`에 있다
     await page.locator('.result-figures > summary').click();
     await expect(page.locator('.score')).toBeVisible();
     const { latestModelId } = await (await page.request.get('/api/v2/projects/' + project)).json();

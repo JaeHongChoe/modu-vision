@@ -13,6 +13,7 @@ import re
 import stat
 import shutil
 import tempfile
+import threading
 import time
 import unicodedata
 from functools import cache
@@ -41,6 +42,7 @@ router = APIRouter(prefix="/projects/{project_id}")
 Format = Literal["coco", "yolo", "voc", "folders", "labelme", "dota", "yolo_obb"]
 STAGE_SECONDS = 30 * 60
 STAGE_BYTES = 256 * 1024**2
+MASK_PIXELS_PER_PHOTO = 3_600_000_000  # 300 full-size masks on a 4,000 by 3,000 photo.
 FAULTY_LISTED = 50
 FOLDERS_LISTED = 200
 FOLDER_ENTRIES = 2000
@@ -208,8 +210,16 @@ class StagedLabelApply(LabelImport):
     previewToken: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+_staging_locks = {}
+
+
+def staging_lock(project):
+    """Keep a staged upload from expiring or being applied twice while its masks are drawn off the project lock."""
+    return _staging_locks.setdefault(str(store.v2_dir(project)), threading.Lock())
+
+
 def apply_staged(request, project, body, jid):
-    with store.project_lock(project):
+    with staging_lock(project):
         key = staging_key(request, body.previewToken)
         now = time.time()
         with read_form.collecting():
@@ -749,7 +759,8 @@ def bounds(box, polygons, size):
     return box, fitted if clipped else polygons, clipped
 
 
-def photo_labels(task, size, mapped, reviewed, source, actor, ordered_head=False, *, origin=None, authors=()):
+def photo_labels(task, size, mapped, reviewed, source, actor, ordered_head=False, *, origin=None, authors=(),
+                 checkpoint=lambda: None):
     """``origin`` says who imported the labels, when and with which receipt; ``authors`` holds, per label, who drew it
     where the file names an account of this installation. The importing person is never the author."""
     data = dict(labelSource=source, reviewed=reviewed)
@@ -773,6 +784,7 @@ def photo_labels(task, size, mapped, reviewed, source, actor, ordered_head=False
     if task == "detection":
         by_id = {b["id"]: b for b in data["boxes"]}
         for i, (_, _, polygons, rle) in enumerate(mapped):
+            checkpoint()
             rotated = None
             if polygons:
                 rotated = minimum_box([p for poly in polygons for p in poly],
@@ -796,6 +808,7 @@ def photo_labels(task, size, mapped, reviewed, source, actor, ordered_head=False
             raise ApiV2Error(422, "invalid_mask_class", "마스크에 사용할 결함 종류가 너무 많습니다.")
         mask = np.zeros((h,w), dtype=np.uint8)
         for cls, box, polygons, rle in mapped:
+            checkpoint()
             if rle is not None:
                 left, marked = decode_rle(rle, size)
                 mask[:, left:left + marked.shape[1]][marked != 0] = classes.index(cls) + 1
@@ -864,7 +877,23 @@ def attach_labels(request, project, jid, payload, targets, *, imported):
             "inputChanges": routes._input_changes(project, state)}
 
 
-def plan(entries, state, project, options, request, checkpoint, *, folder_revision=None, jid=None):
+def check_mask_pixels(task, path, size, mapped):
+    """Count one photo-sized drawing per mask, including boxes and polygons painted for segmentation."""
+    if task == "segmentation":
+        count = sum(rle is not None or box is not None for _, box, _, rle in mapped)
+    elif task == "detection":
+        count = sum(rle is not None and not polygons for _, _, polygons, rle in mapped)
+    else:
+        return
+    pixels = size[0] * size[1]
+    if count * pixels > MASK_PIXELS_PER_PHOTO:
+        raise ApiV2Error(422, "mask_pixel_limit",
+                         f"‘{path}’ 사진의 마스크 합계가 한도({MASK_PIXELS_PER_PHOTO:,}화소)를 넘습니다. "
+                         f"이 사진은 마스크를 {MASK_PIXELS_PER_PHOTO // pixels:,}개까지 가져올 수 있습니다.",
+                         details={"relativePath": str(path), "limitPixels": MASK_PIXELS_PER_PHOTO})
+
+
+def plan(entries, state, project, options, request, checkpoint, *, lock_for_commit, folder_revision=None, jid=None):
     task = project["task"]
     actor = getattr(request.state, "team_actor", {}).get("username", "process-token")
     indexed, images, hashes, pixels = {}, Images(), {}, {}
@@ -1037,6 +1066,7 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
         cleared.discard(path)
         del targets[path], payload[path]
 
+    pending = []
     for path, size in images.items():
         checkpoint()
         # Repeated input bytes can have contradictory annotations. Do not silently choose the first file.
@@ -1048,6 +1078,7 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
         record = pairing.records.get(path, {})
         drawn_by = label_pairing.box_authors(record, rows.get(path, []), known_accounts, now)
         for author, (source, box, polygons, rle) in zip(drawn_by, rows.get(path, []), strict=True):
+            checkpoint()
             if not isinstance(source, str):
                 raise invalid(path)
             source_counts[source] += 1
@@ -1129,10 +1160,16 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
         people = sum(author is not None for author in authors)
         authors_kept += people
         added[path] = [cls for cls, *_ in mapped], people
+        check_mask_pixels(task, path, size, mapped)
+        pending.append((path, size, mapped, reviewed, origin, authors))
+
+    # No photo is drawn until every photo in the import fits.
+    for path, size, mapped, reviewed, origin, authors in pending:
+        checkpoint()
         try:
             payload[path] = photo_labels(task, size, mapped, reviewed, options.format, actor,
                                          options.firstCornerAtHead and state.get("directionEnabled", False),
-                                         origin=origin, authors=authors)
+                                         origin=origin, authors=authors, checkpoint=checkpoint)
         except ValueError as exc:
             raise invalid(path) from exc
         except ApiV2Error as exc:
@@ -1144,6 +1181,7 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
             # The marks of the file are too small to leave a pixel: they take the place of nothing.
             (unconfirmed if review_claims.needs_label(state["photos"][targets[path]], task) else kept).add(path)
             leave(path)
+    lock_for_commit()
     # A defect that a model missed is taken away only by two people, whatever is ticked here.
     for path in label_pairing.takes_a_miss_away(project, state, payload, targets):
         protected[str(path)] = "missed_defect"
@@ -1277,10 +1315,23 @@ def run(request, project, options, entries, jid, *, stage=False, folder_revision
     def checkpoint():
         receiving.advance(project,jid,"indexing","indexing")
 
-    with store.project_lock(project):
-        state = store.read_state(project)
+    with ExitStack() as locks:
+        if stage and options.previewToken is None:
+            locks.enter_context(staging_lock(project))
+        with store.project_lock(project):
+            state = store.read_state(project)
+            mark = store.catalogue_mark(project)
+
+        def lock_for_commit():
+            # Parsing and painting use the snapshot. Check it again before consulting the missed-defect
+            # record and keep the lock from there through the last write, including attached labels.
+            locks.enter_context(store.project_lock(project))
+            checkpoint()
+            if mark != store.catalogue_mark(project) or (mark is None and options.previewToken is not None):
+                raise ApiV2Error(409, "preview_changed", "프로젝트가 바뀌었습니다. 다시 미리보기를 실행하십시오.")
+
         payload, hashes, report, targets = plan(entries, state, project, options, request, checkpoint,
-                                                folder_revision=folder_revision, jid=jid)
+                                                lock_for_commit=lock_for_commit, folder_revision=folder_revision, jid=jid)
         if options.previewToken is None:
             if stage:
                 stage_upload(request, project, report, entries, checkpoint)

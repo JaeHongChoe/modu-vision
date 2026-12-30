@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { png } from './images';
-import { OPENED } from './opened';
+import { OPENED, OPENED_PREFIX } from './opened';
 import { api, backend, fixture, seedDetection, token, trainFast, until } from './site-helpers';
 
 /**
@@ -166,7 +166,10 @@ const known = (pixels: number | null) =>
   );
 
 test.beforeAll(async () => {
-  test.setTimeout(900_000);
+  // 기능을 연 서버에서 도는 라인 확인은 이 프로젝트를 쓰지 않는다. 쓰지 않을 학습에 십여 분을 들이지 않는다.
+  if (test.info().project.name.startsWith(OPENED_PREFIX)) return;
+  // 이 학습은 4코어 CPU에서 757초가 걸린 적이 있다. trainFast가 진행 중인 학습을 기다리는 2,400초보다 먼저 끊지 않는다.
+  test.setTimeout(2_700_000);
   project = (await seedDetection('e2e 사진을 본 만큼', 40, 28)).id;
   model = await trainFast(project);
 });

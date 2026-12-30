@@ -6,7 +6,9 @@ reading the others again:
 
 - ``field_tally_rows``: what the count reads of one record.
 - ``field_tally_names``: what makes photos one unit (their bundle and the bundles it is linked with, the same bytes, the
-  same lot), and the unit that has it. All records link their unit, including those that do not count.
+  same lot), and the unit that has it. All records link their unit, including those that do not count. A row has the names
+  that its record says itself; a unit has also those that its bundles were put under (``field_links``), so that the joining
+  of two groups joins their units and changes no row of the records before it (``linked``).
 - ``field_tally_units``: what one unit counts for, and its place in the order of arrival. A catch counts only as far as
   every unit before it was reviewed, so the first unit that waits is looked up and the ones before it are counted.
 - ``field_tallies``: the sums of a rule.
@@ -22,6 +24,8 @@ import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime
+
+from . import field_links
 
 STREAMS = {"unsampled": 0, "audit": 1}   # any other one is reviewed like a sample, without its clock
 ADDED = ("missed", "unsampledConfirmations", "unsampledGood", "unsampledDefects", "auditBundles", "auditMissed", "auditPending",
@@ -67,7 +71,7 @@ def schema(db):
 
 def _names(row):
     a = row["fieldAssignment"]
-    said = [("b", a["bundle"]), *(("b", linked) for linked in a.get("linkedBundles", ())), ("h", row["photoHash"]), ("g", a["group"])]
+    said = [*(("b", bundle) for bundle in field_links.named(a)), ("h", row["photoHash"]), ("g", a["group"])]
     return tuple(dict.fromkeys(hashlib.blake2b(f"{tag}{value}".encode("utf-8", "surrogatepass"), digest_size=12).digest()
                                for tag, value in said if value))
 
@@ -146,10 +150,12 @@ def build(db, key, since, rows, *, stream=False):
     rule = db.execute("insert into mes.field_tallies(key,since,sums) values(?,?,'{}')", (key, since)).lastrowid
     if stream:
         # On an upgrade, link the records on disk. No list of all assignments or all units.
+        known = {}
         for row, word in rows:
             if word["seen"]:
                 names = _names(row)
-                unit, gone = _unit_of(db, rule, 1, names)
+                unit, gone = _unit_of(db, rule, 1, field_links.names_above(db, names, known))
+                known.clear() if len(known) > 50_000 else None
                 for other in gone:
                     db.execute("update mes.field_tally_rows set unit=? where unit=?", (unit, other))
                 _put(db, rule, row, word, unit, names)
@@ -199,9 +205,10 @@ def _joined(named):
 
 def _load(db, rule, rows):
     """Units of their own for these records. No other record of the rule has a name of theirs. Returns the units."""
-    first, named, kept = _next(db, 1), {}, []
-    for names, unit, (row, facts) in _joined([(_names(row), (row, _facts(row, word))) for row, word in rows if word["seen"]]):
-        named.update(dict.fromkeys(names, first + unit))
+    first, named, kept, known = _next(db, 1), {}, [], {}
+    for every, unit, (names, row, facts) in _joined([(field_links.names_above(db, names := _names(row), known),
+                                                      (names, row, _facts(row, word))) for row, word in rows if word["seen"]]):
+        named.update(dict.fromkeys(every, first + unit))
         kept.append((rule, row["decisionId"], _place(row), first + unit, b"".join(names), *(facts[name] for name in FACTS)))
     db.executemany(f"insert into mes.field_tally_rows values({','.join('?' * (5 + len(FACTS)))})", kept)
     db.executemany("insert into mes.field_tally_names values(?,1,?,?)", ((rule, name, unit) for name, unit in named.items()))
@@ -336,7 +343,7 @@ def change(db, key, since, row, word, fetch, *, totals=True):
         if kept:
             unit = kept[0]
         else:
-            unit, gone = _unit_of(db, rule, 1, names)
+            unit, gone = _unit_of(db, rule, 1, field_links.names_above(db, names))
             for other in gone:
                 _forget(db, sums, other)
                 db.execute("update mes.field_tally_rows set unit=? where unit=?", (unit, other))
@@ -349,6 +356,32 @@ def change(db, key, since, row, word, fetch, *, totals=True):
             _add(sums, _store(db, rule, measured), 1)
     db.execute("update mes.field_tallies set sums=?,since=? where rule=?", (json.dumps(sums), since, rule))
     return _totals(db, rule, sums, since) if totals else sums
+
+
+def linked(db, key, bundles):
+    """``bundles`` were just put under another one (``field_links.join``): the units that have them are one with its unit from
+    now on, in the same transaction. Nothing to do where no record of the rule has one of them yet."""
+    found = _sums(db, key)
+    if not found:
+        return   # the rule is counted from its records, and they are read with the links
+    (rule, sums), units = found, set()
+    for bundle in bundles:
+        name = field_links.name_of(bundle)
+        if not db.execute("select 1 from mes.field_tally_names where rule=? and space=1 and name=?", (rule, name)).fetchone():
+            continue
+        unit, gone = _unit_of(db, rule, 1, field_links.names_above(db, (name,)))
+        for other in gone:
+            _forget(db, sums, other)
+            db.execute("update mes.field_tally_rows set unit=? where unit=?", (unit, other))
+        units -= gone
+        if gone:
+            units.add(unit)
+    for unit in units:
+        _forget(db, sums, unit)
+        for measured in _measured(db, "unit=?", (unit,)):
+            _add(sums, _store(db, rule, measured), 1)
+    if units:
+        db.execute("update mes.field_tallies set sums=? where rule=?", (json.dumps(sums), rule))
 
 
 def _sums(db, key):

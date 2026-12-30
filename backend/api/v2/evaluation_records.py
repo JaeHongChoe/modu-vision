@@ -11,8 +11,8 @@ import logging
 from datetime import datetime, timezone
 
 from . import (
-    decision_records, field_evidence, history_entries, inspection_region, opinions, pass_stops, record_recovery, store,
-    stored_values, verdicts,
+    decision_records, field_evidence, field_links, history_entries, inspection_region, opinions, pass_stops, record_recovery,
+    store, stored_values, verdicts,
 )
 
 REVIEW, PASS = ("재검", "REVIEW"), ("합격", "OK")
@@ -261,7 +261,7 @@ def _usable(item):
     and not in the middle of the count."""
     from .operation_trends import initial_verdict
     assignment = item.get("fieldAssignment") or {}
-    hash((item["photoHash"], *group_of(item), assignment.get("bundle"), *(assignment.get("linkedBundles") or [])))
+    hash((item["photoHash"], *group_of(item), *field_links.named(assignment)))
     if "verdict" in item:
         judged(item), recorded_pass(item), hash(initial_verdict(item))
 
@@ -542,10 +542,11 @@ def numbered(item):
     return bool(item.get("partId") or (assignment.get("group") and not assignment.get("approximate")))
 
 
-def unit_lookup(records, picture, looks=True, mapping=dict):
+def unit_lookup(records, picture, looks=True, mapping=dict, joined=()):
     """Look up the final unit of any item. One part number, folder or picture is one unit. With ``looks`` also
     records that look alike. Looking alike only takes evidence away: a photo that looks like a missed part is no proof
-    of a miss, so what is known about a part is asked without it."""
+    of a miss, so what is known about a part is asked without it. ``joined``: the bundles that the ledger says are one,
+    in pairs (``field_links.pairs``); a record names only some of them."""
     parents = mapping()
 
     def root(tag):
@@ -561,14 +562,17 @@ def unit_lookup(records, picture, looks=True, mapping=dict):
         assignment = item.get("fieldAssignment") or {}
         tags = [("number", value) for value in group_of(item)]
         if looks:
-            tags.extend(("bundle", value) for value in (assignment.get("bundle"), *(assignment.get("linkedBundles") or []))
-                        if value)
+            tags.extend(("bundle", value) for value in field_links.named(assignment))
         if tags:
             owner = root(("picture", picture(item)))
             for tag in tags:
                 other = root(tag)
                 if other != owner:
                     parents[other] = owner
+    for bundle, higher in joined if looks else ():
+        one, other = root(("bundle", bundle)), root(("bundle", higher))
+        if one != other:
+            parents[one] = other
     return lambda item: root(("picture", picture(item)))
 
 

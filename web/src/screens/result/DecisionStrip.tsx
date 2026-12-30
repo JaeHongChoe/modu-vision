@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useApi, type Project } from '../../api';
 import type { ModelUse } from '../../api/generated';
@@ -55,6 +55,8 @@ export function DecisionStrip({
   pretraining,
   boxLimit,
   trialOnly,
+  outdated,
+  passCard = false,
   actions,
 }: {
   project: Project;
@@ -75,6 +77,10 @@ export function DecisionStrip({
   pretraining?: PretrainedState | null | undefined;
   boxLimit?: boolean | undefined;
   trialOnly?: boolean | undefined;
+  /** 저장한 평가가 지금의 기준과 달라 표가 나오지 않는다는 것을 예상량보다 먼저 안다 */
+  outdated?: boolean | undefined;
+  /** 바로 아래에 자동 합격 카드가 있다. 이번 버전의 자동 합격에 관한 문장은 그 카드가 한 번 말한다 (R685) */
+  passCard?: boolean;
   /** 다음 할 일의 단추 */
   actions?: ReactNode;
 }) {
@@ -122,7 +128,7 @@ export function DecisionStrip({
   let headline = said?.headline ?? `${D.verdict[verdict]}.`;
   let lines: (string | null | undefined | false)[] = said
     ? replacing
-      ? [D.replacing]
+      ? [said.rest, D.replacing]
       : [said.rest, trains && use!.action]
     : [];
   if (own) {
@@ -146,7 +152,14 @@ export function DecisionStrip({
       badge = D.badge.caution;
       tone = 'warn';
       headline = `${D.trialOnly}.`;
-      lines = [D.trialScope, pretraining && pretraining !== 'used' && nextTraining(pretraining)];
+      // 지정할 수 있는 사람에게는 오른쪽의 지정 안내가 까닭과 할 일을 말한다
+      lines = [
+        D.trialScope,
+        !(actions && designates) &&
+          pretraining &&
+          pretraining !== 'used' &&
+          nextTraining(pretraining),
+      ];
     } else if (orientation && !measured) {
       headline = `${record.reevaluateFirst(orientation)}.`;
       lines = [record.reevaluateWhy(orientation)];
@@ -213,8 +226,21 @@ export function DecisionStrip({
       storedMet(forecast, modelId, use.split),
     );
   else if (cells) basis = null;
+  // 다시 읽는 동안과 읽지 못한 뒤에는 앞의 높이를 지킨다: 아래에서 누르려던 단추가 움직이지 않는다.
+  const box = useRef<HTMLElement>(null);
+  const height = useRef(0);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const waiting = query.isFetching || query.isError;
+    el.style.minHeight = waiting && height.current ? `${height.current}px` : '';
+    if (!waiting || !height.current) height.current = el.getBoundingClientRect().height;
+  });
+  // 처음 읽을 때는 나올 것의 자리만 둔다. 표가 나오지 않을 결과에는 표의 자리도 두지 않는다.
+  const noTable = outdated || holdReason?.startsWith('inspection_region_');
   return (
     <section
+      ref={box}
       className="decision"
       aria-labelledby="operating-preparation"
       aria-busy={query.isFetching || undefined}
@@ -238,17 +264,18 @@ export function DecisionStrip({
             {headline}
           </strong>
           {text && <p className="decision-sub">{text}</p>}
-          {!own && !stopped && !unsure && !trialOnly && verdict !== 'improve' && (
+          {!passCard && !own && !stopped && !unsure && !trialOnly && verdict !== 'improve' && (
             <PassNote className="decision-sub" said={text} />
           )}
         </div>
         {actions}
       </div>
-      {!own && (cells || query.isFetching) && (
+      {!own && (cells || (query.isFetching && !noTable)) && (
         <UseTable cells={cells ?? null} use={use} basis={basis} errorsLink={errorsLink} />
       )}
       {!own && (
         <div className="use-notes small">
+          {query.isFetching && <span aria-hidden="true">&nbsp;</span>}
           {summary && !use && !changed && !orientation && (
             <span data-testid="stored-summary">{summary}</span>
           )}

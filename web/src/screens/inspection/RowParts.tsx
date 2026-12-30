@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { InspectionRow } from '../../api';
-import { isAuditSample, isPending, reviewReason } from '../../domain/inspection';
+import { isAuditSample, isPending, reviewReason, shortHold } from '../../domain/inspection';
 import { inspection as M } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 
@@ -34,13 +34,15 @@ export function RowThumb({ row }: { row: InspectionRow }) {
 export function RowReason({ row, usual = null }: { row: InspectionRow; usual?: string | null }) {
   if (!isPending(row) || isAuditSample(row) || !row.reason) return null;
   // 가장 많은 사유는 표 위에 한 번 있다. 행에는 다른 사유만 쓴다.
-  if (!row.needsReview && usual && reviewReason(row) === usual) return null;
+  const reason = reviewReason(row);
+  if (!row.needsReview && usual && reason === usual) return null;
+  const text = reason && shortHold(reason);
   return row.needsReview ? (
     <span className="note-line">
       {row.reason !== 'legacy_model_inputs' && <>{RF.firstReasonTitle} · </>}
-      {reviewReason(row)}
+      {text}
     </span>
   ) : (
-    <> · {reviewReason(row)}</>
+    <> · {text}</>
   );
 }
