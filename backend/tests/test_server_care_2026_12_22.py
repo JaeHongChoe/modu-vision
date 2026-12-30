@@ -362,6 +362,7 @@ def test_a_full_disk_during_the_backup_keeps_the_old_ones_and_records_the_reason
     calls = timer.log.read_text().splitlines()
     assert [line.split()[1] for line in calls if line.split()[1] in ("stop", "start")] == ["stop", "start"]
     assert team_restore.backup_history(timer.data)[0]["result"] == "failed"
+    timer.hook()  # The next run has room again.
     assert timer.run().returncode == 0 and backup_schedule.failure(timer.data) == (None, None)
 
 
