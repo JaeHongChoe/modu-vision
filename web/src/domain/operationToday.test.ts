@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Decision } from '../api/line';
-import {
-  countableToday,
-  nextMidnight,
-  runOfDecision,
-  startOfToday,
-  startOfTomorrow,
-  todayCounts,
-} from './operationToday';
+import { countableToday, runOfDecision, todayCounts } from './operationToday';
+import { browserDay } from './operationTime';
 
 const d = (over: Partial<Decision>): Decision => ({
   decisionId: 'run1-1',
@@ -162,14 +156,18 @@ describe('todayCounts', () => {
     expect(runOfDecision({ decisionId: 'abc-12', source: 'api' })).toBeNull();
   });
 
-  it('starts today at local midnight', () => {
-    const at = new Date(2026, 11, 9, 15, 30);
-    expect(new Date(startOfToday(at)).getHours()).toBe(0);
-    expect(new Date(startOfToday(at)).getDate()).toBe(9);
-    expect(new Date(nextMidnight(startOfToday(at)))).toEqual(new Date(2026, 11, 10));
-    expect(startOfTomorrow(at)).toBe(new Date(2026, 11, 10).toISOString());
-    expect(startOfTomorrow(new Date(2026, 11, 31, 23, 59))).toBe(
-      new Date(2027, 0, 1).toISOString(),
-    );
+  it('starts today at the midnight of the installation, wherever the browser is', () => {
+    // 15:30 UTC on the 9th is already 00:30 of the 10th in the installation (Asia/Seoul).
+    expect(browserDay(new Date('2026-12-09T15:30:00Z'))).toEqual({
+      timeZone: 'Asia/Seoul',
+      day: '2026-12-10',
+      start: '2026-12-09T15:00:00.000Z',
+      end: '2026-12-10T15:00:00.000Z',
+      now: '2026-12-09T15:30:00.000Z',
+    });
+    expect(browserDay(new Date('2026-12-31T14:59:00Z'))).toMatchObject({
+      day: '2026-12-31',
+      end: '2026-12-31T15:00:00.000Z',
+    });
   });
 });

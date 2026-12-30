@@ -43,12 +43,26 @@ def cli(*args):
     assert result.returncode==0,(result.stdout,result.stderr)
     return [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{')]
 
+def detection_config(tmp_path):
+    """Exercise checkpoint loading offline with an untrained detector local to this case."""
+    import torch
+    from backend.engine.detection import create_detection_model
+
+    path = tmp_path / "detector.pt"
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(42)
+        model = create_detection_model(backbone="yolo26n", num_classes=2, pretrained=False)
+        torch.save({"model": model.detector}, path)
+    return json.dumps(dict(image_size=64, batch_size=2, pretrained_checkpoint=str(path),
+                           pretrained_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+
+
 def test_real_detection_cli_outputs_reusable_config_evaluation_and_predictions(tmp_path):
     source,labels,_=fixture(tmp_path);output=tmp_path/'output'
     hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in source.iterdir()}
     prepared=cli('prepare','--task','detection','--source',source,'--labels',labels,'--output',output)[-1]
     assert prepared['source_dataset_path']==str(source)
-    events=cli('train','--output',output,'--mode','quick','--epochs','1','--config-json',json.dumps({'image_size':64,'batch_size':2}))
+    events=cli('train','--output',output,'--mode','quick','--epochs','1','--config-json',detection_config(tmp_path))
     run=events[-1];assert run['status']=='completed',run
     assert any(row.get('event')=='progress' and row.get('trials') for row in events)
     manifest=run['artifacts'];assert Path(manifest['model']['path']).is_file()
@@ -77,7 +91,7 @@ def test_actual_background_cli_owner_and_repeat_result_publication(tmp_path):
     opened=api.post('/api/project/open',json={'project_dir':str(output)})
     assert opened.status_code==200,opened.text
     assert opened.json()['source_dataset_dir']==str(source)
-    queued=cli('train','--output',output,'--background','--epochs','1','--config-json',json.dumps({'image_size':64,'batch_size':2}))[-1]
+    queued=cli('train','--output',output,'--background','--epochs','1','--config-json',detection_config(tmp_path))[-1]
     assert queued['owner_pid']==queued['process_pid'] and queued['owner_pid']!=os.getpid()
     from backend.engine import training_engine as engine
     deadline=time.monotonic()+30
@@ -145,6 +159,7 @@ def test_engine_rejects_escaped_labels_and_source_edits_and_marks_orphan(tmp_pat
 
 
 def test_failed_label_revision_keeps_old_preparation_and_cooperative_rest_cancel(tmp_path):
+    import threading
     import torch
     import time
     from backend.main import create_app
@@ -162,8 +177,11 @@ def test_failed_label_revision_keeps_old_preparation_and_cooperative_rest_cancel
     app=create_app(project_dir=str(tmp_path/'projects'));api=TestClient(app,headers={'X-Vision-Token':app.state.api_token})
     accepted=api.post('/api/engine/train',json={'output_dir':output,'background':True,'epochs_per_trial':500,'config':{'image_size':64,'batch_size':2}})
     assert accepted.status_code==200,accepted.text
-    run_id=accepted.json()['run_id'];params={'output_dir':output,'run_id':run_id};deadline=time.monotonic()+10
-    while time.monotonic()<deadline:
+    run_id=accepted.json()['run_id'];params={'output_dir':output,'run_id':run_id}
+    # Wait on the run's own thread, not on a time: on a loaded machine the first epoch and the cooperative stop
+    # can each take longer than a fixed wait, and the run is still correctly 'stopping' until its thread ends.
+    worker,=[thread for thread in threading.enumerate() if thread.name==f'engine-{run_id[:8]}']
+    while worker.is_alive():
         status=api.get('/api/engine/status',params=params).json()
         if status.get('search',{}).get('trials',[{}]) and status.get('search',{}).get('trials',[{}])[-1].get('progress',{}).get('epoch',0)>0:break
         time.sleep(.01)
@@ -171,10 +189,8 @@ def test_failed_label_revision_keeps_old_preparation_and_cooperative_rest_cancel
     with pytest.raises(ValueError,match='already been started'):engine.execute_run(output,run_id)
     cancelled=api.post('/api/engine/cancel',json=params)
     assert cancelled.status_code==200,cancelled.text
-    while time.monotonic()<deadline:
-        status=api.get('/api/engine/status',params=params).json()
-        if status['status'] not in {'running','queued','stopping'}:break
-        time.sleep(.01)
+    worker.join(300);assert not worker.is_alive(),'the cancelled run did not stop'
+    status=api.get('/api/engine/status',params=params).json()
     assert status['status']=='cancelled' and status['winner'] is None and not status['artifacts'],status
 
 def test_engine_rest_search_config_reuse_and_invalid_controls(tmp_path):

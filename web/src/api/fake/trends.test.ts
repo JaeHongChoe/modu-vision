@@ -33,6 +33,12 @@ describe('가짜 운영 추이', () => {
     expect((await make('none').trends('p1', 7)).hold).toBeNull();
   });
 
+  it('이번 버전의 장면에서는 합격한 사진을 모두 사람이 보았습니다', async () => {
+    const { days } = await make('closed-release').trends('p1', 30);
+    // 사람이 보지 않은 사진은 모델이 불합격으로 답한 것뿐이다
+    for (const d of days) expect(d.total - d.routed).toBeLessThanOrEqual(d.failed);
+  });
+
   it('검색은 부품 번호 앞부분, 사진 이름 어디든, 불량 종류와 보류 판단으로 거릅니다', async () => {
     const api = make();
     const all = await api.search('p1', { q: 'cam', limit: 200 });

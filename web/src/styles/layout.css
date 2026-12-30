@@ -1,3 +1,19 @@
+/* ===== 화면의 틀 =====
+   모든 화면은 같은 왼쪽 끝에서 시작하고 같은 너비를 쓴다. 값은 여기 한 곳에만 둔다.
+   머리글은 늘 창 전체 폭이므로 제품 이름은 화면을 옮겨도 움직이지 않고, 본문의 왼쪽 끝도 그 이름에 맞는다.
+   사진을 놓고 일하는 화면(사진과 이름표, 한 장씩 확인, 편집기)만 창 전체 폭을 쓴다. */
+:root {
+  --page-w: 1600px;
+}
+main {
+  max-width: var(--page-w);
+  margin: 0;
+  padding: var(--s-5) var(--s-5) 120px;
+}
+main:has(> .data-screen, > .reading-data, > .lq-review, > .screen.rg, .inspection .review-grid) {
+  max-width: none;
+}
+
 /* ===== 상단 ===== */
 .top {
   position: sticky;
@@ -7,8 +23,6 @@
   border-bottom: 1px solid var(--line);
 }
 .top-in {
-  max-width: 1180px;
-  margin: 0 auto;
   padding: var(--s-3) var(--s-5);
   display: grid;
   /* 단계 표시는 가운데에 두되, 오른쪽 단추(단축키·도움말·도우미·계정)가 길어지면 단계 표시를 덮지 않고
@@ -16,11 +30,6 @@
   grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: var(--s-3);
-}
-/* 도우미와 계정 단추가 함께 있으면 본문 양옆의 빈 폭도 사용한다.
-   학습과 운영 화면에서 앞부분이 같은 짧은 프로젝트 이름도 구별할 수 있게 한다. */
-.top-in:has(.proj-full):has(.assistant-toggle) {
-  max-width: 1366px;
 }
 .brand {
   display: flex;
@@ -47,7 +56,8 @@
   color: var(--text-3);
   border-left: 1px solid var(--line-strong);
   padding-left: var(--s-3);
-  max-width: 22ch;
+  /* 긴 이름은 진행 단계 앞까지 남은 폭을 다 쓰고 그 뒤에서 말줄임한다 */
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -104,6 +114,10 @@
 .journey li.done .dot {
   background: var(--accent);
   border-color: var(--accent);
+}
+/* 읽지 못한 단계: 마쳤는지 모르므로 동그라미를 비우지 않고 뺀다. 자리는 남겨 읽은 뒤에 막대가 움직이지 않는다. */
+.journey li.unread .dot {
+  visibility: hidden;
 }
 .journey li.cur button {
   color: var(--accent);
@@ -169,7 +183,7 @@
 .account-trigger {
   list-style: none;
 }
-.account-trigger::-webkit-details-marker {
+.account-trigger::before {
   display: none;
 }
 .account-trigger span {
@@ -219,11 +233,6 @@
   width: 100%;
 }
 
-main {
-  max-width: 1180px;
-  margin: 0 auto;
-  padding: var(--s-6) var(--s-5) 120px;
-}
 .screen {
   display: flex;
   flex-direction: column;
@@ -234,6 +243,42 @@ main {
   font-weight: 600;
   color: var(--text-3);
   margin-bottom: var(--s-1);
+}
+/* 화면의 머리 (components/PageHeading.tsx의 PageHead): 돌아가는 연결과 제목 위의 줄은 한 줄에 둔다 */
+.page-over {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s-3);
+  margin-bottom: var(--s-1);
+}
+.page-over > .eyebrow {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.crumb {
+  display: inline-block;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+.crumb::before {
+  content: '‹ ';
+  /* 읽기 이름에는 꺾쇠를 넣지 않는다 */
+  content: '‹ ' / '';
+}
+.crumb:hover {
+  text-decoration: underline;
+}
+.page-head h1 {
+  margin: 0;
+}
+.page-head .lead {
+  margin-top: var(--s-2);
 }
 .lead {
   font-size: var(--fs-md);
@@ -294,7 +339,9 @@ a.brand:focus-visible .proj-full {
   flex-direction: column;
   gap: var(--s-3);
 }
+/* 자리의 기준을 여기에 둔다. 두지 않으면 표의 화면 읽기용 숨은 글이 이 칸을 벗어나 화면 전체를 가로로 넓힌다. */
 .table-scroll {
+  position: relative;
   overflow-x: auto;
 }
 /* 열이 많은 표는 좁은 폭에서 글자가 한 자씩 접히지 않도록 최소 폭을 두고 가로로 넘긴다 */
@@ -321,6 +368,10 @@ a.brand:focus-visible .proj-full {
 }
 .state-block {
   padding: var(--s-7) 0;
+}
+/* 화면 전체를 기다릴 때는 내용이 놓일 자리를 먼저 잡는다 */
+.screen[aria-busy='true'] > .state-block {
+  min-height: 60vh;
 }
 .section-lead {
   margin: var(--s-1) 0 var(--s-4);
@@ -361,6 +412,8 @@ a.brand:focus-visible .proj-full {
 .form-error {
   color: var(--fail);
   font-size: var(--fs-sm);
+  /* 창 안으로 옮길 때 가장자리에서 소수점 픽셀만큼 잘리거나 고정된 머리글에 가리지 않게 한다 */
+  scroll-margin-block: calc(var(--header-h) + var(--s-2)) var(--s-2);
 }
 .form-ok {
   color: var(--pass);
@@ -436,6 +489,18 @@ a.brand:focus-visible .proj-full {
 }
 .folder-table .warn-text {
   display: block;
+}
+.folder-table td:last-child .btn {
+  width: 100%;
+}
+.folder-issue {
+  min-width: 7.5em;
+}
+.folder-issue summary {
+  cursor: pointer;
+}
+.folder-issue p {
+  margin: var(--s-2) 0 0;
 }
 .day-input {
   width: 9.5em;

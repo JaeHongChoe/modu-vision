@@ -151,10 +151,10 @@ test.describe('라벨 초안', () => {
     await centre(page);
     // 자동 초안(확인한 사진으로 만든 초안)이 끝나기를 기다렸다가 모두 제외한다
     await expect(drafts(page).getByText(/시험한 결과 초안/)).toBeVisible({ timeout: 10_000 });
-    const rejectAll = drafts(page).getByRole('button', { name: '모두 제외' });
+    const rejectAll = page.getByRole('button', { name: '모두 제외' });
     if (await rejectAll.isVisible()) await rejectAll.click();
     await expect(drafts(page).getByText('이 사진에는 초안이 없습니다.')).toBeVisible();
-    await expect(drafts(page).getByRole('button', { name: /모두 채택/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /모두 채택/ })).toHaveCount(0);
     await page.keyboard.press('1');
     await page.keyboard.press('g');
     await expect(drafts(page).getByRole('button', { name: /박스를 영역으로/ })).toHaveAttribute(
@@ -178,7 +178,7 @@ test.describe('라벨 초안', () => {
       page.getByText('초안 1개를 채택했습니다. 사진 확인은 따로 하십시오.').first(),
     ).toBeVisible();
     await expect(page.getByText('칠한 종류: 균열')).toBeVisible();
-    await expect(page.getByText('아직 확인하지 않음')).toBeVisible();
+    await expect(page.getByText('확인 전', { exact: true })).toBeVisible();
     await expect(page.locator('.draft-layer .draft-shape')).toHaveCount(0);
     await expect(page.getByText('확인한 사진 10 / 14장')).toBeVisible();
   });
@@ -204,9 +204,10 @@ test.describe('라벨 초안', () => {
     await expect(bar.getByText(/미확인 사진을 열면 초안을 자동으로 만듭니다/)).toBeVisible();
     const jump = page.getByRole('button', { name: /초안 \d+개 검토/ });
     await expect(jump).toBeVisible();
+    // 초안을 정하는 단추는 옆 칸 맨 위에 있다
+    await expect(page.getByRole('button', { name: '모두 제외' })).toBeInViewport();
     await jump.click();
     await expect(bar).toBeFocused();
-    await expect(bar.getByRole('button', { name: '모두 제외' })).toBeInViewport();
     // 자동 만들기를 끄면 이 브라우저에 프로젝트별로 기억한다
     await bar.getByRole('checkbox', { name: '다음 사진을 열면 자동으로 만들기' }).uncheck();
     await expect(bar.getByText(/자동 초안 만들기를 껐습니다/)).toBeVisible();
@@ -250,6 +251,7 @@ test.describe('라벨 초안', () => {
     await open.click();
     const drawer = page.getByRole('dialog', { name: '초안 한꺼번에 확인' });
     await expect(drawer.locator('.draft-card').first()).toBeVisible();
+    await expect(drawer.getByText(/선택한 초안 [1-9]\d*개/)).toBeVisible();
     const total = Number(
       (await drawer.getByText(/선택한 초안 \d+개/).innerText()).match(/초안 (\d+)개/)![1],
     );
@@ -260,6 +262,10 @@ test.describe('라벨 초안', () => {
     await drawer.locator('.draft-card-list input[type=checkbox]').first().uncheck();
     await expect(drawer.getByText(`선택한 초안 ${total - 1}개`, { exact: false })).toBeVisible();
     await drawer.getByRole('button', { name: '선택한 초안 채택' }).click();
+    const ask = page.getByRole('alertdialog', { name: `사진 11장의 초안 ${total - 1}개` });
+    // 묻는 동안에는 아무것도 저장하지 않았다: 목록이 그대로다
+    await expect(page.locator('.draft-card')).toHaveCount(11);
+    await ask.getByRole('button', { name: `초안 ${total - 1}개 채택` }).click();
     await expect(
       drawer.getByText(`초안 ${total - 1}개를 채택하고 0개를 제외했습니다.`),
     ).toBeVisible();
