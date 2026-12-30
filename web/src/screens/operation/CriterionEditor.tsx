@@ -1,5 +1,4 @@
 import { thresholdPercent } from '../../domain/thresholdText';
-import { region } from '../../messages.region';
 import { routing } from '../../messages.routing';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -17,14 +16,7 @@ import { evidence as E } from '../../messages.evidence';
 import { overview } from '../../messages.operation';
 import { ActionMessage } from '../StorageReadNotice';
 import { cardHelpProps } from '../help/CardHelp';
-import {
-  criterionChange,
-  hasException,
-  longMinimum,
-  readableReason,
-  shownMinimum,
-  type CriterionDraft,
-} from './criterion';
+import { criterionChange, longMinimum, shownMinimum, type CriterionDraft } from './criterion';
 import { operatePath } from './paths';
 
 const M = overview.passCriterion;
@@ -71,61 +63,46 @@ function SavedChange({
   criterion,
   modelId,
   stale,
+  reading,
   children,
 }: {
   submission: Submission;
   criterion: PassCriterion;
   modelId: string | null;
   stale: boolean;
+  /** 저장은 끝났고 현재 기준을 다시 읽는 중이다. 아직 견주지 않는다 */
+  reading: boolean;
   children: ReactNode;
 }) {
   const { request, reviewed } = submission;
   const minimum = request.minimumDefects ?? reviewed.minimumDefects;
   const exact = request.minimumDefects == null ? (reviewed.minimumDefectsExact ?? null) : null;
-  const allow = request.allowException ?? hasException(reviewed);
-  const exceptionReason =
-    request.allowException == null
-      ? (reviewed.exceptionReason ?? reviewed.reason ?? null)
-      : request.allowException
-        ? request.reason
-        : null;
-  const currentReason = criterion.exceptionReason ?? criterion.reason ?? null;
-  const reasonChanged =
-    request.expectedModelId === modelId &&
-    allow &&
-    hasException(criterion) &&
-    exceptionReason !== currentReason;
   const different =
-    request.expectedModelId !== modelId ||
-    minimum !== criterion.minimumDefects ||
-    exact !== (criterion.minimumDefectsExact ?? null) ||
-    allow !== hasException(criterion) ||
-    exceptionReason !== currentReason;
+    !reading &&
+    (request.expectedModelId !== modelId ||
+      minimum !== criterion.minimumDefects ||
+      exact !== (criterion.minimumDefectsExact ?? null));
   return (
     <div role="status" className="stack">
-      <p className={stale || different ? 'warn' : undefined}>
-        {stale ? M.savedUnverified : different ? M.savedDifferent : M.saved} {children}
+      <p className={!reading && (stale || different) ? 'warn' : undefined}>
+        {reading
+          ? M.savedReading
+          : stale
+            ? M.savedUnverified
+            : different
+              ? M.savedDifferent
+              : M.saved}{' '}
+        {children}
       </p>
       <p className="small">
-        {M.savedHere} · {M.savedSetting(request.minimumDefects ?? shownMinimum(reviewed), allow)} ·{' '}
+        {M.savedHere} · {M.savedSetting(request.minimumDefects ?? shownMinimum(reviewed))} ·{' '}
         {modelLabel(request.expectedModelId)}
       </p>
       {exact && (stale || different) && <OriginalMinimum criterion={reviewed} />}
       {!stale && different && (
-        <>
-          <p className="small">
-            {M.current(shownMinimum(criterion), hasException(criterion))} · {modelLabel(modelId)}
-            {reasonChanged && <> · {M.reasonChanged}</>}
-          </p>
-          {reasonChanged && exceptionReason && (
-            <details className="small">
-              <summary>{M.savedReason}</summary>
-              <bdi className="op-criterion-reason">
-                {readableReason(exceptionReason) ? exceptionReason : M.unreadableReason}
-              </bdi>
-            </details>
-          )}
-        </>
+        <p className="small">
+          {M.current(shownMinimum(criterion))} · {modelLabel(modelId)}
+        </p>
       )}
     </div>
   );
@@ -181,6 +158,8 @@ export function CriterionEditor({
   }, [conflict, draft, stale, modelPending, onCheck]);
   const [confirming, setConfirming] = useState(false);
   const submitted = useRef(false);
+  // 서버가 저장했다고 답했다. 현재 기준을 다시 읽는 동안에도 그 사실을 먼저 알린다
+  const [stored, setStored] = useState(false);
   const submit = useRef<HTMLButtonElement>(null);
   const count = useRef<HTMLInputElement>(null);
   const comparison = useRef<HTMLDivElement>(null);
@@ -195,7 +174,9 @@ export function CriterionEditor({
     mutationFn: ({ request, reviewed }: Submission) =>
       change(id, request, reviewed.approvalRevision ?? undefined),
     retry: false,
+    onMutate: () => setStored(false),
     onSuccess: async () => {
+      setStored(true);
       setDraft(null);
       // 상위 프로젝트 조회가 실패해도 저장 결과와 이력 경로가 사라지지 않도록
       // 화면이 열려 있으면 권한 변경을 확인하는 운영 현황의 재조회를 쓴다.
@@ -237,7 +218,6 @@ export function CriterionEditor({
     revision: revision ?? '',
     count: '',
     reason: '',
-    allow: hasException(criterion),
   };
   const differentModel = !!draft && draft.modelId !== modelId;
   const recheckModel = modelPending || differentModel;
@@ -262,15 +242,11 @@ export function CriterionEditor({
   const restricted = !!(stopped || criterion.regionHold);
   const loweringBlocked =
     restricted && input.count !== '' && Number(input.count) < input.reviewed.minimumDefects;
-  const cannotSave = disabled || loweringBlocked || (restricted && input.allow);
-  const changingMinimum =
-    input.count !== '' && Number(input.count) !== input.reviewed.minimumDefects;
-  const edit = (fields: Partial<Pick<CriterionDraft, 'allow' | 'count' | 'reason'>>) => {
+  const cannotSave = disabled || loweringBlocked;
+  const edit = (fields: Partial<Pick<CriterionDraft, 'count' | 'reason'>>) => {
     if (disabled) return;
     save.reset();
-    // 장수가 바뀌면 먼저 해제하고 담당자가 다시 선택하고 확인한 경우에만 유지한다.
-    const resetException = fields.count !== undefined && hasException(input.reviewed);
-    setDraft({ ...input, ...fields, ...(resetException ? { allow: false } : {}) });
+    setDraft({ ...input, ...fields });
   };
   const reset = () => {
     if (blocked || (!differentModel && !changedBasis && revision === draft?.revision)) return;
@@ -289,12 +265,7 @@ export function CriterionEditor({
     const request = confirmation ? { ...plan.input, confirmation } : plan.input;
     save.mutate({ request, reviewed: input.reviewed });
   };
-  const word =
-    plan.confirmation === 'release'
-      ? E.release.confirmWord
-      : plan.confirmation === 'keep'
-        ? M.keepWord
-        : M.relaxWord;
+  const word = M.relaxWord;
   // 저장 응답만 유실될 수 있다. 이력과 대조하는 사이에 이 화면의 초안을 없애지 않는다.
   const uncertain =
     save.isError && !changed(save.error) && !storageWarning(save.error) && !forbidden(save.error);
@@ -312,8 +283,9 @@ export function CriterionEditor({
   );
   return (
     <>
-      {save.isSuccess && (
+      {(save.isSuccess || (save.isPending && stored)) && (
         <SavedChange
+          reading={save.isPending}
           submission={save.variables}
           criterion={criterion}
           modelId={modelId}
@@ -372,7 +344,7 @@ export function CriterionEditor({
                   {M.priorModel} · {modelLabel(input.modelId)}
                 </p>
               )}
-              <p>{M.prior(shownMinimum(input.reviewed), hasException(input.reviewed))}</p>
+              <p>{M.prior(shownMinimum(input.reviewed))}</p>
               <OriginalMinimum criterion={input.reviewed} />
               {compare ? (
                 <>
@@ -381,7 +353,7 @@ export function CriterionEditor({
                       {M.currentModel} · {modelLabel(modelId)}
                     </p>
                   )}
-                  <p>{M.current(shownMinimum(criterion), hasException(criterion))}</p>
+                  <p>{M.current(shownMinimum(criterion))}</p>
                   <OriginalMinimum criterion={criterion} />
                 </>
               ) : !verified ? (
@@ -440,50 +412,16 @@ export function CriterionEditor({
               </>
             )}
           </p>
+          {restricted && !loweringBlocked && <p className="small warn">{M.beforeRaise}</p>}
           {loweringBlocked && (
             <p className="form-error" role="alert">
               {M.noLowering}
             </p>
           )}
-          {input.modelId && changingMinimum && hasException(input.reviewed) && !input.allow && (
-            <p className="small" role="status">
-              {M.resetException}
+          {input.modelId && !restoration && (
+            <p className="small" role="note">
+              {criterion.exceptionNotice ?? M.unavailable}
             </p>
-          )}
-          {input.modelId &&
-            (restricted && !hasException(input.reviewed) ? (
-              <p className="small">
-                {criterion.regionHold ? region.status.exceptionBlocked : M.blocked}
-              </p>
-            ) : (
-              <div className="stack">
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    disabled={disabled}
-                    checked={input.allow}
-                    onChange={(event) => edit({ allow: event.target.checked })}
-                  />
-                  {restricted ? M.revokeException : spatial ? M.storedAllow : M.allow}
-                  {!restricted && input.reviewed.regionRevision != null && (
-                    <span className="small muted">
-                      {' '}
-                      · {region.status.areaOfApproval(input.reviewed.regionRevision)}
-                    </span>
-                  )}
-                </label>
-                {recheckModel || restricted ? null : input.allow ? (
-                  <p className="warn small">
-                    {restoration ? M.enhancementChange : spatial ? M.fieldRequired : M.earlyPass}{' '}
-                    {hasException(input.reviewed) && M.keepHint}
-                  </p>
-                ) : (
-                  hasException(input.reviewed) && <p className="small muted">{M.removeHint}</p>
-                )}
-              </div>
-            ))}
-          {spatial && modelId && !restricted && !input.allow && !hasException(input.reviewed) && (
-            <p className="small">{M.fieldRequired}</p>
           )}
           <label className="field">
             <span className="flabel">{M.reason}</span>
@@ -519,7 +457,7 @@ export function CriterionEditor({
             >
               {M.save}
             </Button>
-            {save.isPending ? (
+            {save.isPending && !stored ? (
               <span role="status">{M.saving}</span>
             ) : (
               !disabled &&
@@ -562,15 +500,7 @@ export function CriterionEditor({
               </strong>
             </p>
             <p className="warn small">
-              {recheckModel
-                ? M.draftPending
-                : restoration
-                  ? M.enhancementScope
-                  : input.allow
-                    ? spatial
-                      ? M.fieldRequired
-                      : M.exceptionHint
-                    : M.relaxHint}
+              {recheckModel ? M.draftPending : restoration ? M.enhancementScope : M.relaxHint}
             </p>
             {plan.input.minimumDefects == null ? (
               <p>{M.existing(shownMinimum(input.reviewed))}</p>
@@ -582,7 +512,6 @@ export function CriterionEditor({
               </p>
             )}
             <OriginalMinimum criterion={input.reviewed} />
-            {!recheckModel && plan.input.allowException === false && <p>{M.removeHint}</p>}
             {!cannotSave && ruleLabel && <p className="small">{ruleLabel}</p>}
             {!cannotSave && children}
             {plan.input.reason.length > 60 || plan.input.reason.includes('\n') ? (

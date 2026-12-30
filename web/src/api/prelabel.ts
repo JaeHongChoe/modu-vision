@@ -36,6 +36,8 @@ export interface PrelabelCalibration {
   defectivePhotos?: number;
   minimumPhotos?: number;
   minimumDefectivePhotos?: number;
+  /** 지금 분할 비율에서 검증 사진이 최소 장수가 되는 데 필요한 확인한 사진 수 */
+  photosNeeded?: number;
   calibratedAt?: string;
   excludedTrainDuplicates?: number;
 }

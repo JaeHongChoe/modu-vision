@@ -24,7 +24,7 @@ def test_ci_receipt_records_failed_skipped_and_missing_tests_without_release_cla
 def test_runtime_artifact_path_uses_step_context_instead_of_job_context():
     # The runner context exists in step env, but is not permitted in job env.
     # YAML parsing alone cannot detect the rejection before a hosted job starts.
-    for name in ["ci.yml", "windows-native.yml"]:
+    for name in ["legacy-ci.yml", "legacy-windows-native.yml"]:
         workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
         e2e_steps = []
         for job in workflow["jobs"].values():
