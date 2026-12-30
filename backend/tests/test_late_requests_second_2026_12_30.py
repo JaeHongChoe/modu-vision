@@ -615,8 +615,7 @@ def test_a_committed_evaluation_of_a_deleted_model_is_gone(asked, monkeypatch):
 
 def test_one_revision_of_unseen_photos_is_one_question(asked, monkeypatch):
     from backend.api.v2 import unseen_comparison as unseen
-    place, mid, request = asked
-    monkeypatch.setattr(evaluation_jobs, "require_models", lambda *_: None)
+    place, _, request = asked
     begun = []
 
     def start(_, project, body, receipt):

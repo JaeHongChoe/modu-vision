@@ -95,14 +95,15 @@ def comparison(request, project, kind, inputs, begin, now=lambda: None, models=(
 
 
 def require_models(project, models):
-    """A kept answer about a model is none any more when the model was deleted since."""
+    """A kept answer about a model is none any more when the model was deleted since. A deleted model keeps its row; an id
+    without one was never a model that anybody deleted."""
     for mid in models:
         try:
             gone = store.job_entry(project, mid).get("deletedAt")
         except ApiV2Error as exc:
             if exc.status != 404:
                 raise
-            gone = True
+            gone = False
         if gone:
             raise ApiV2Error(410, "request_item_deleted", "이 요청으로 평가한 모델이 삭제되어 평가 결과가 없습니다.")
 
