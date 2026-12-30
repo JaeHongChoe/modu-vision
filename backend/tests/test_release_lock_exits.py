@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend import release_gate
-from backend.api.v2 import decision_records, designation, held_now, pass_stops, store, verdicts
+from backend.api.v2 import decision_records, designation, held_now, operation_trends, pass_stops, store, verdicts
 from backend.assistant import runtime
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests import test_one_verdict_at_every_exit as exits
@@ -244,7 +244,11 @@ def _several(reviewers, monkeypatch, earlier, runs):  # noqa: F811
     with decision_records.connection(store.v2_dir(case.project)) as db:
         for age, identifier in enumerate(names):
             at = f"2026-11-{20 - age:02d}T00:00:00"
-            db.execute("update mes.trend_waiting set at=? where id=?", (at, identifier))
+            # Date the records themselves so the index and summaries read the same time.
+            db.execute("update mes.decisions set at=? where id=?", (at, identifier))
+        db.commit()
+        while not operation_trends._fill_lookup(db):
+            pass
     return case, names
 
 
@@ -254,8 +258,14 @@ def test_the_review_list_keeps_them_in_a_group_of_their_own_the_oldest_first(rev
     stand.stand_in(monkeypatch, stand.held_pass)
     new = stand.upload(case.api, case.base, ["new-0.png", "new-1.png", "new-2.png", "new-3.png", "new-4.png"])
     stand.terminal(case.api, new)
+    # The new inspection was made with the stored evaluation closed. Its one
+    # remedy takes the old passes out of the photo list until that changes.
+    blocked = case.api.get(case.base + "/review").raise_for_status().json()
+    assert not any(item.get("earlierPass") for item in blocked["items"])
+    stand._STORED_EVALUATION_PASSES["on"] = True
     items = case.api.get(case.base + "/review").raise_for_status().json()["items"]
     old = [item["id"].removeprefix("inspection/") for item in items if item.get("earlierPass")]
+    assert blocked["modelStops"] == [dict(projectId=case.project["id"], reason="pass_candidate_held", count=len(old), page="evidence")]
     dated = [identifier for identifier in old if identifier in names]
     assert dated == list(reversed(names))
     marks = [bool(item.get("earlierPass")) for item in items]
