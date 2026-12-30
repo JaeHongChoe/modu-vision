@@ -204,7 +204,7 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_list_waits_2026_12_30.py' 'backend/tests/test_crosscheck_listread_2026_12_30.py' 'backend/tests/test_crosscheck_heldjoin_2026_12_30.py' 'backend/tests/test_review_list_grows_2026_12_30.py' 'backend/tests/test_queue_scale_2026_12_29.py' 'backend/tests/test_held_numbers_2026_12_30.py' 'backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py' 'backend/tests/test_index_fill_2026_12_27.py' 'backend/tests/test_v2_operation_trends.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_list_waits_2026_12_30.py' 'backend/tests/test_crosscheck_listread_2026_12_30.py' 'backend/tests/test_crosscheck_heldjoin_2026_12_30.py' 'backend/tests/test_index_fill_2026_12_27.py' 'backend/tests/test_queue_model_stops_2026_12_30.py' 'backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_a_later_release_that_opens_the_pass_says_no_more_either' 'backend/tests/test_sums_while_the_index_is_filled_2026_12_30.py::test_a_large_ledger_gives_no_work_list_before_its_records_are_counted' 'backend/tests/test_two_person_pages_2026_12_29.py::test_a_manager_settles_such_a_reject_with_a_reason'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true

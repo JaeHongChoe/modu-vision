@@ -227,3 +227,22 @@ def test_the_pages_of_the_work_list_are_its_parts(plant):  # noqa: F811
     for size in (17, 200):
         parts = [item["id"] for offset in range(0, len(whole) + size, size) for item in page(plant, offset, size)]
         assert parts == whole
+
+
+@pytest.mark.parametrize("lost", [True, False])
+def test_refill_reconciles_the_counts(plant, lost, caplog):  # noqa: F811
+    write(plant, [photo(1, "OK"), photo(2, "합격")])
+    with ledger.connection(plant.directory) as db:
+        if lost:
+            db.execute("drop table mes.trend_waiting")
+            trends.schema(db)
+            assert not kept(db)
+        else:
+            db.execute("update mes.trend_run_passes set n=n+1")
+            db.execute("update mes.trend_lookup_fill set last=0,done=0")
+        db.commit()
+        assert trends._fill_lookup(db)
+        assert kept(db) == [tuple(row) for row in db.execute(COUNTED)]
+        assert sum(n for *_, n in kept(db)) == 2
+    if not lost:
+        assert "Rebuilt trend_run_passes" in caplog.text

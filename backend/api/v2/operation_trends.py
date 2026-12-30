@@ -205,6 +205,8 @@ def _fill_lookup(db):
         if len(rows) < size:
             break
     done = ready and not _dirty_lookup(db)
+    if chunk and ready:
+        waiting_records.check_numbers(db)
     db.commit()
     return done
 
@@ -523,13 +525,17 @@ def _help_lookup(project):
         with closing(sqlite3.connect(":memory:", uri=True, timeout=0, factory=record_wait.Ledger)) as db:
             decision_records.record_recovery.as_text(db, directory)
             db.execute("attach database ? as mes", (path.as_uri() + "?mode=rw",))
-            if not db.execute("select 1 from mes.sqlite_master where name='trend_lookup_fill'").fetchone():
+            if db.execute("""select count(*) from mes.sqlite_master where
+                    name in ('trend_lookup_fill','trend_waiting','trend_lookup','trend_facts','sheet_choices')""").fetchone()[0] != 5:
                 return
             row = db.execute("select last,done from mes.trend_lookup_fill where id=?", (LOOKUP_REVISION,)).fetchone()
             if not row or (not row[1] and db.execute(
                     "select 1 from mes.decisions where rowid>? limit 1 offset ?", (row[0], FILL_CHUNK)).fetchone()):
                 return
-            _fill_lookup(db)
+            # Unlinked rejects use trend_facts to find the human passes they hold.
+            # Never publish a new lookup ahead of its facts, even on a first start.
+            if prepare(db, budget=0, directory=directory) is None:
+                _fill_lookup(db)
     except sqlite3.OperationalError as exc:
         if not record_wait.busy(exc):
             raise
@@ -555,7 +561,19 @@ def begin_complete(db, project, deadline=None):
             raise ApiV2Error(503, "records_preparing", held_now.PREPARING)
         if left > FILL_HOLD:
             _help_lookup(project)
-        time.sleep(min(FILL_PAUSE, left))
+        time.sleep(max(0, min(FILL_PAUSE, deadline - time.monotonic())))
+
+
+def _ledger_stamp(file):
+    """A repair can commit on the very same inode after we last finished."""
+    info = file.stat()
+    identity = info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
+    try:
+        wal = file.with_name(file.name + "-wal").stat()
+        identity += (wal.st_ino, wal.st_mtime_ns, wal.st_ctime_ns, wal.st_size)
+    except FileNotFoundError:
+        pass
+    return identity
 
 
 def _fill_step(folder, stop, finished):
@@ -568,15 +586,7 @@ def _fill_step(folder, stop, finished):
     if (folder.name.startswith(".") or folder.is_symlink() or directory.is_symlink() or file.is_symlink()
             or not file.is_file()):
         return
-    # A repair can commit on the very same inode after we last finished. Keep the
-    # pre-read stamp: a write during this turn must trigger another look too.
-    info = file.stat()
-    identity = info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
-    try:
-        wal = file.with_name(file.name + "-wal").stat()
-        identity += (wal.st_ino, wal.st_mtime_ns, wal.st_ctime_ns, wal.st_size)
-    except FileNotFoundError:
-        pass
+    identity = _ledger_stamp(file)
     if finished.get(folder) == identity:
         return
     finished.pop(folder, None)
@@ -602,7 +612,12 @@ def _fill_step(folder, stop, finished):
                 return
             changes = db.total_changes
             if prepare(db, budget=0, directory=directory) is None and _fill_lookup(db) and drift_days.fill(db):
-                finished[folder] = identity
+                # Keep the stamp from after our own writes, before the final
+                # check. A concurrent repair either shows here or changes it.
+                after = _ledger_stamp(file)
+                if after[:2] != identity[:2] or not lookup_ready(db) or _dirty_lookup(db):
+                    return False
+                finished[folder] = after
                 # An index already complete at startup took no write lock and needs no pause.
                 return True if db.total_changes != changes else None
             return False

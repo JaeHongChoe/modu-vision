@@ -109,9 +109,12 @@ def test_a_later_release_that_opens_the_pass_says_no_more_either(state, reviewer
     case.expected, case.happened, case.state = expected, happen, state
     if happen is not None:
         happen(case)
-    wanted = listed if make is exits.Case.by_person else REVIEW
+    # A single inspection can still give its own conservative answer from the photo file.
+    # The combined counts and work list wait for the small index to finish first.
     for moment in MOMENTS:
-        assert _asked(case, moment, SUMS) == {exit.__name__: wanted for exit in SUMS}, moment.__name__
+        assert _asked(case, moment, SUMS) == {
+            exit.__name__: REVIEW if make is exits.Case.automatic and exit in (exits.summary_count, exits.pass_filter)
+            else listed for exit in SUMS}, moment.__name__
     filled(case)
     assert {exit.__name__: exit(case) for exit in SUMS} == {exit.__name__: listed for exit in SUMS}
 
@@ -141,11 +144,13 @@ def test_a_large_ledger_gives_no_work_list_before_its_records_are_counted(review
     case = earlier(exits.Case.automatic, exits.Case(reviewers, monkeypatch))
     monkeypatch.setattr(pass_releases, "BOUND", 0)
     nothing_counted(case)
-    answer = case.api.get(case.base + "/review")
-    assert answer.status_code == 503 and answer.json()["code"] == "records_preparing"
-    assert answer.json()["message"] == held_now.PREPARING
-    today = case.api.get(case.base + "/review", params=dict(summary="true", includeOtherProjects="true")).raise_for_status().json()
-    assert today["unavailable"] == {case.project["id"]: "upgrade_check_running"} and not today["items"]
+    with monkeypatch.context() as stalled:
+        stalled.setattr(operation_trends, "FILL_SECONDS", 0)
+        for url in (case.base + "/review", case.base + "/review?summary=true&includeOtherProjects=true",
+                    case.base + "/inspections", "/api/v2/home"):
+            answer = case.api.get(url)
+            assert answer.status_code == 503 and answer.json()["code"] == "records_preparing", answer.text
+            assert answer.json()["message"] == held_now.PREPARING
     assert exits.summary_count(case) == run_in_the_list(case) == overview(case) == REVIEW
     index_being_filled(case)
     assert exits.to_confirm(case) == REVIEW

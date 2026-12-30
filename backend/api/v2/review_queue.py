@@ -144,7 +144,15 @@ class LeftOut(BaseModel):
     photos: int
 
 
+class ModelStop(BaseModel):
+    projectId: str
+    reason: str
+    count: int
+    page: Literal["model", "settings", "region", "evidence"]
+
+
 class ReviewQueueView(BaseModel):
+    modelStops: list[ModelStop] = Field(default_factory=list)
     items: list[ReviewItem]
     counts: dict[str, int]
     # Only a Today summary includes the other visible projects. An empty list
@@ -362,17 +370,18 @@ def _line_items(project, state, actor, observed_at, choose, deadline=None):
         if db is None:
             return
 
-        if deadline is not None:
-            from .operation_trends import begin_complete
-            begin_complete(db, project, deadline)
-            db.rollback()
-
         def unreadable(*heads):
             """The photos of these records that are gone, are not what was judged or cannot be decoded."""
             return line_inference.unreadable_photos(db, {head["digest"] for head in heads if head["photoAvailable"]})
 
         for _ in range(3):   # a decision stored between the two readings leaves a place that another record takes
-            chosen = choose(_line_heads(db, state, actor, observed_at), unreadable)
+            if deadline is not None:
+                from .operation_trends import begin_complete
+                begin_complete(db, project, deadline)
+            heads = _line_heads(db, state, actor, observed_at)
+            if deadline is not None:
+                db.rollback()
+            chosen = choose(heads, unreadable)
             records = _line_records(db, chosen)
             if len(records) == len({head["id"] for head in chosen}):
                 break
@@ -557,7 +566,7 @@ def one_line(item):
     return lambda heads, unreadable: [head for head in heads if head["id"] == item]
 
 
-def entries(project, state, request, *, photos=None, catalog=None, only_line=False, only_inspection=False, lines=_every, deadline=None,
+def entries(project, state, request, *, photos=None, catalog=None, only_line=False, only_inspection=False, lines=_every, deadline=None, model_stops=None,
             held="each", focus=None, left_out=None, passed_over=None, apart=(), enough=None, cut=None):
     """Everything that waits. The line records come first, those ``lines`` picks (``_line_items``). None: none of them.
 
@@ -643,7 +652,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 continue
             if spec_of(run) is False:
                 left_out[run] += 1
-            elif os.path.isfile(folder_of(run) + str(photo)):
+            elif held_now.photo_there(folder_of(run) + str(photo)):
                 yield recheck(run, photo, rank, basis)
         if enough is not None and len(rows) > enough:
             rank, run, photo, _ = rows[enough]
@@ -705,6 +714,8 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
             own_rejects = {did: hold for did, hold in models.persons.items() if actor in hold.people or left_behind.get(did)
                            or role in ("admin", "manager") and hold.reason != verdicts.DELETED_REJECT}
             unread = _unread_passes(db, models, state)
+            if model_stops is not None and (role == "admin" or role in access.ALLOWED["inspect"]):
+                model_stops.extend(held_now.model_stops(models, db, state))
             # An answer kept about a photo names it among the candidates (``photo_candidates``): it is not looked up a second time.
             whole.update(own_rejects)
             if held == "grouped":
@@ -782,7 +793,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 if (spec := spec_of(run)) is False:
                     left_out[run] += 1
                     continue
-                if not store.file_there(inspection.home(project) / run / pid):
+                if not held_now.photo_there(inspection.home(project) / run / pid):
                     continue
                 spec = spec or {}
                 if run not in run_names:
@@ -878,7 +889,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 if (spec := spec_of(run)) is False:
                     left_out[run] += number
                     continue
-                if number == 1 and not store.file_there(inspection.home(project) / run / pid):   # one row for many: the others stand
+                if number == 1 and not held_now.photo_there(inspection.home(project) / run / pid):   # one row for many: the others stand
                     continue
                 if passed_over is not None and passed_over("inspection/" + did):
                     continue
@@ -890,14 +901,20 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                           **({"earlierPass": True} if models.release else {}),
                           **({"stands": number} if number > 1 else {}))
     def pending():
+        front = []
         if (lines is not None and not only_inspection
                 and (role == "admin" or role in access.ALLOWED[KINDS["line"]])):
-            yield from _line_items(project, state, actor, observed_at, lines, deadline)
+            front = list(_line_items(project, state, actor, observed_at, lines, deadline))
         if only_line:
+            yield from front
             return
-        for item in inspections():
-            mine.pop((item.get("run"), item.get("photoId")), None)   # it is asked of them already, as its second person
-            yield item
+        with closing(inspections()) as records:
+            # Even a page filled by line work carries the project-wide remedies.
+            first = list(islice(records, 1)) if front and model_stops is not None else ()
+            yield from front
+            for item in chain(first, records):
+                mine.pop((item.get("run"), item.get("photoId")), None)   # it is asked of them already, as its second person
+                yield item
         if cut:
             return
         for did, fields, reason, unended in mine.values():
@@ -1064,6 +1081,7 @@ def _today(primary, request):
     if result is None:
         raise ApiV2Error(403, "forbidden", access.ACTION_DENIAL["review"])
     others, left_out = {}, dict(result.get("leftOut") or {})
+    stops = list(result.get("modelStops", ()))
     for project in visible_projects(request):
         if project["id"] == primary["id"]:
             continue
@@ -1073,7 +1091,10 @@ def _today(primary, request):
         other = read(project)
         if other is not None and project["id"] not in unavailable:
             others[project["id"]] = other["items"]
+            stops.extend(other.get("modelStops", ()))
             left_out.update(other.get("leftOut") or {})
+    if stops:
+        result["modelStops"] = stops
     return dict(result, otherProjects=others, unavailable=unavailable, **({"leftOut": left_out} if left_out else {}))
 
 
@@ -1132,6 +1153,7 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
                     and (item["claimedBy"] is not None if claimedOnly else includeClaimed or item["claimedBy"] in (None, user)))
 
         skip, line_groups, line_counts, left_out = offset, {}, {}, {}
+        stops = []
 
         def page(heads, unreadable):
             nonlocal skip
@@ -1173,7 +1195,7 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
         with closing(photos()) as rows, closing(entries(
                 project, state, request, photos=rows, catalog=db, only_line=kind == "line",
                 only_inspection=source == "inspection", lines=lines,
-                held="grouped" if summary else "each", deadline=deadline, focus=focus, left_out=left_out, apart=without, enough=enough, cut=cut,
+                held="grouped" if summary else "each", deadline=deadline, model_stops=stops, focus=focus, left_out=left_out, apart=without, enough=enough, cut=cut,
                 passed_over=passed_over if plain else None)) as queue:
             # The filters see an item as it is shown: a waiting pass is no second check for who decides photos.
             available = (item for item in map(public_item, queue) if wanted(item))
@@ -1192,7 +1214,7 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
                 line_originals.explain(project, groups)
                 # Only what was read to its end can say it: a page stops where it is full.
                 missing = dict(inspections=len(left_out), photos=sum(left_out.values())) if left_out else None
-                return dict(items=groups, counts={**line_counts, **counts},
+                return dict(items=groups, counts={**line_counts, **counts}, **({"modelStops": stops} if stops else {}),
                             **({"leftOut": {project["id"]: missing}} if missing else {}))
             items = []
             for item in available:
@@ -1206,7 +1228,7 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
     if cut and len(items) < limit:
         return _read_queue(project, request, limit=limit, offset=offset, includeClaimed=includeClaimed, claimedOnly=claimedOnly, kind=kind,
                            focus=focus, source=source, rejects=rejects, without=without, enough=8 * enough, deadline=deadline)
-    return dict(items=items,counts=dict(Counter(count_key(r) for r in items)))
+    return dict(items=items, counts=dict(Counter(count_key(r) for r in items)), **({"modelStops": stops} if stops else {}))
 
 
 @router.get("/settings", response_model_exclude_none=True, openapi_extra=policy("read"))

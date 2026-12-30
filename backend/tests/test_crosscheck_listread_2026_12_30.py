@@ -111,7 +111,6 @@ def test_one_waiting_photo_at_both_instants(project, monkeypatch, before):
     assert sum(counts.values()) == 1, counts
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Y3 directory counts as an openable photo")
 def test_only_files_count(project):
     put(project, photo(1), photo(2))
     path = inspection.home(project) / RUN / "1"
@@ -164,7 +163,6 @@ def check_numbers(db):
     assert numbers(db) == sorted((*k, v) for k, v in actual.items())
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Y7 existing counter survives loss and refill of its source")
 def test_rebuild_missing_table(project):
     put(project, photo(1, "합격"))
     with ledger.connection(store.v2_dir(project)) as db:

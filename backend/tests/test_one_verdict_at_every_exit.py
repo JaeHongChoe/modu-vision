@@ -765,8 +765,13 @@ def pass_filter(case):
 
 def to_confirm(case):
     """Is the photo in the list of what a person has to confirm? A second check is in the list of the other person."""
-    items = [item for reader in (case.api, case.other)
-             for item in reader.get(case.base + "/review").raise_for_status().json()["items"]]
+    answers = [reader.get(case.base + "/review").raise_for_status().json() for reader in (case.api, case.other)]
+    # A single-photo case with one remedy for the whole model is counted there.
+    reason = getattr(case, "expected", (None, None, None))[2]
+    if reason and any(stop["projectId"] == case.project["id"] and stop["reason"] == reason and stop["count"] == 1
+                      for answer in answers for stop in answer.get("modelStops", ())):
+        return REVIEW
+    items = [item for answer in answers for item in answer["items"]]
     return REVIEW if any(str(item["id"]).endswith(case.id) or item["kind"] == "second" and item["run"] == run_id(case.run)
                          for item in items) else PASS
 

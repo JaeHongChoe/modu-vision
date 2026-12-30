@@ -102,3 +102,18 @@ def test_another_write_invalidates_finished(inspection, monkeypatch):
     trends._fill_step(folder, stop, done)
     with ledger.connection(case.directory) as db:
         assert not trends._dirty_lookup(db)
+
+
+def test_stop_notice_uses_the_current_role(plant):  # noqa: F811
+    from backend.api.v2 import unstarted
+
+    actor = dict(id="7", administrator=False, username="reader")
+    with store.transaction(plant.project) as state:
+        state.update(accessMode="assigned", projectRoles={"7": "inspector"})
+    unstarted.settings(plant.project)
+    with store.transaction(plant.project) as state:
+        state["projectRoles"] = {}
+    assert unstarted.notice(plant.project, unstarted.INSPECTIONS, actor) is None
+    with store.transaction(plant.project) as state:
+        state["projectRoles"] = {"7": "viewer"}
+    assert unstarted.notice(plant.project, unstarted.INSPECTIONS, actor).projectId == plant.project["id"]

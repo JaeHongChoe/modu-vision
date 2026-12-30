@@ -26,6 +26,7 @@ from functools import lru_cache
 import hashlib
 import json
 import math
+import logging
 
 from . import decision_reasons, history_entries, review_claims, stored_values
 
@@ -202,6 +203,7 @@ def _line_differs(identifier, body):
 
 
 def schema(db):
+    created = not db.execute("select 1 from mes.sqlite_master where name='trend_waiting'").fetchone()
     db.execute("""create table if not exists mes.trend_waiting(
         id text primary key, kind integer, at text, basis text, person text, digest text,
         revision integer, said text, said_at text, photo integer, differs integer not null, rank real) without rowid""")
@@ -221,10 +223,10 @@ def schema(db):
         begin delete from trend_waiting where id=old.id; end""")
     db.execute("""create trigger if not exists mes.trend_waiting_rename after update of id on decisions
         when old.id is not new.id begin delete from trend_waiting where id=old.id; end""")
-    _passes_of_runs(db)
+    _passes_of_runs(db, created)
 
 
-def _passes_of_runs(db):
+def _passes_of_runs(db, created):
     """``trend_run_passes``: how many rows of the passes the model gave each inspection has, by what their photos came in with. The
     file keeps the number with every row that is written or taken away, so no sum over inspections reads the rows themselves."""
     there = db.execute("select 1 from mes.sqlite_master where name='trend_run_passes'").fetchone()
@@ -237,8 +239,25 @@ def _passes_of_runs(db):
     db.execute(f"""create trigger if not exists mes.trend_run_passes_less after delete on trend_waiting when old.kind={PASSED} begin
         update trend_run_passes set n=n-1 where (run,basis)=({of("old.")});
         delete from trend_run_passes where (run,basis)=({of("old.")}) and n<=0; end""")
-    if not there:
-        db.execute(f"insert into mes.trend_run_passes select {of('')},count(*) from mes.trend_waiting where kind={PASSED} group by 1,2")
+    if created or not there:
+        rebuild_numbers(db)
+
+
+def rebuild_numbers(db):
+    db.execute("delete from mes.trend_run_passes")
+    db.execute(f"""insert into mes.trend_run_passes
+                   select substr(rtrim(id,'0123456789'),1,length(rtrim(id,'0123456789'))-1),coalesce(basis,''),count(*)
+                   from mes.trend_waiting where kind={PASSED} group by 1,2""")
+
+
+def check_numbers(db):
+    """The insert and delete triggers rebuild each group as its rows are refilled.
+    Check the total via the kind index once, before publishing the last chunk."""
+    actual, = db.execute("select count(*) from mes.trend_waiting where kind=?", (PASSED,)).fetchone()
+    kept, = db.execute("select coalesce(sum(n),0) from mes.trend_run_passes").fetchone()
+    if actual != kept:
+        rebuild_numbers(db)
+        logging.getLogger(__name__).warning("Rebuilt trend_run_passes after refill: kept %s, expected %s", kept, actual)
 
 
 @lru_cache(None)
