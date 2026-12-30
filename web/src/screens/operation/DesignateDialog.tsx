@@ -262,6 +262,9 @@ function Body({
   const thenRows = thenMisses(preview.candidateTraining, preview.modelId);
   const currentThenRows = thenMisses(preview.currentTraining, other);
   // 놓친 불량의 칸이 전체 장수까지 말하면 같은 장수를 다음 줄에 되풀이하지 않는다
+  // 다른 기록의 놓친 수가 표에 보인 수를 넘지 않으면 같은 말의 되풀이다: 자세히에서만 말한다.
+  const later = preview.candidateLaterResults;
+  const laterTold = !!later && !sorting && laterResultsTold(later, shownMisses(nowRows));
   const totalsShown = (other ? [nowRows, currentRows] : [nowRows]).every(
     (rows) => shownMisses(rows).length > 0 && shownMisses(rows).every((r) => r.total != null),
   );
@@ -302,6 +305,7 @@ function Body({
       (forecast.data?.modelUse ?? candidateModel?.modelUse)?.code === 'not_usable');
   const [confirmed, setConfirmed] = useState(false);
   const unconfirmed = notUsable && !confirmed;
+  const confirmField = useRef<HTMLInputElement>(null);
   const submit = () => {
     if (blocked || missing || unconfirmed || designate.isPending) return;
     designate.mutate(
@@ -451,7 +455,7 @@ function Body({
                 ? record.reevaluateFirst(reevaluate)
                 : M.dialog.notUprightTitle
               : filesWarning && files
-                ? record.evaluationFilesTitle(files)
+                ? null // 아래의 한 문장이 사실과 다음 할 일을 함께 말한다
                 : preview.warning === 'no_defect_comparison'
                   ? noneTitle
                   : unreadWarning
@@ -789,9 +793,9 @@ function Body({
           <strong>{candidate}</strong> · {M.dialog.fieldResult(fieldResult)}
         </p>
       )}
-      {preview.candidateLaterResults && (
+      {later && !laterTold && (
         <p className="small candidate-risk" role="note" data-testid="designation-later-results">
-          <strong>{candidate}</strong> · {M.dialog.laterResults(preview.candidateLaterResults)}
+          <strong>{candidate}</strong> · {M.dialog.laterResults(later)}
         </p>
       )}
       {project?.task === 'anomaly' && <p className="small muted">{M.dialog.anomalyOvercalls}</p>}
@@ -852,6 +856,11 @@ function Body({
 
       <Fold summary={R2.details}>
         <div className="stack dd-details">
+          {later && laterTold && (
+            <p className="small" data-testid="designation-later-results">
+              <strong>{candidate}</strong> · {M.dialog.laterResults(later)}
+            </p>
+          )}
           {sortOnlyWarning ? (
             <p className="small">{M.sorting.details}</p>
           ) : preview.warning === 'missed_defects' ? (
@@ -1063,6 +1072,7 @@ function Body({
       {notUsable && (
         <label className="check">
           <input
+            ref={confirmField}
             type="checkbox"
             checked={confirmed}
             onChange={(e) => setConfirmed(e.target.checked)}
@@ -1088,6 +1098,16 @@ function Body({
             {M.dialog.reasonMissing}
           </button>
         )}
+        {!missing && unconfirmed && (
+          <button
+            type="button"
+            id={`${reasonId}-needed`}
+            className="link dd-needed"
+            onClick={() => confirmField.current?.focus()}
+          >
+            {M.dialog.confirmMissing}
+          </button>
+        )}
         <AlertDialog.Cancel asChild>
           <Button>{M.dialog.cancel}</Button>
         </AlertDialog.Cancel>
@@ -1095,7 +1115,7 @@ function Body({
           type="submit"
           variant={preview.warning ? 'danger' : 'primary'}
           disabled={blocked || missing || unconfirmed || designate.isPending}
-          aria-describedby={missing ? `${reasonId}-needed` : undefined}
+          aria-describedby={missing || unconfirmed ? `${reasonId}-needed` : undefined}
           aria-busy={designate.isPending}
         >
           {designate.isPending
@@ -1223,8 +1243,20 @@ function missRows({
     .sort((a, b) => Number(b.split === 'test') - Number(a.split === 'test'));
 }
 
-/** 표에는 첫 평가(시험이 있으면 시험)와, 놓침이 있는 다른 평가만 보인다. 나머지는 자세히에 있다. */
-const shownMisses = (rows: MissRow[]) => rows.filter((row, i) => i === 0 || row.missed > 0);
+/** 다시 평가한 기록과 모델 비교 기록이 말하는 놓친 불량이 모두 표에 보인 수 안에 있는가 */
+export function laterResultsTold(
+  { evaluation, comparison }: NonNullable<DesignationPreview['candidateLaterResults']>,
+  shown: readonly { missed: number }[],
+): boolean {
+  const told = Math.max(0, ...shown.map((row) => row.missed));
+  return [evaluation, comparison].every(
+    (result) => !result || (result.missed > 0 && result.missed <= told),
+  );
+}
+
+/** 표에는 첫 평가(시험이 있으면 시험)와, 놓침이나 오분류가 있는 다른 평가만 보인다. 나머지는 자세히에 있다. */
+const shownMisses = (rows: MissRow[]) =>
+  rows.filter((row, i) => i === 0 || row.missed > 0 || (row.errors ?? 0) > 0);
 
 function Misses({
   unread,
@@ -1247,6 +1279,11 @@ function Misses({
               </span>
               {row.total != null && (
                 <span className="muted small">{M.dialog.total(row.total)}</span>
+              )}
+              {(row.errors ?? 0) > 0 && (
+                <span className="small dd-normal">
+                  <span className="miss">{M.dialog.wrongGoodCount(row.errors)}</span>
+                </span>
               )}
             </div>
           ))

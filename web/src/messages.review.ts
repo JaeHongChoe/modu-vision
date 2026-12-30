@@ -223,6 +223,8 @@ export const reviewFlow = {
   doneTeam: '두 사람 확인 대상은 다른 사람의 ‘오늘’에 표시됩니다.',
   browse: '한 장씩 보기',
   doneBack: '검사 결과로 돌아가기',
+  /** 좁은 칸의 단추에 보이는 글. 단추의 이름은 위의 온전한 말이다 */
+  doneBackShort: '검사 결과로',
   machine: (word: string) => `자동 판정 ${word}`,
   /** 처리하지 못한 사진(열 수 없거나 판정하지 못한 사진)을 사유와 함께 불합격으로 닫기 */
   closure: {

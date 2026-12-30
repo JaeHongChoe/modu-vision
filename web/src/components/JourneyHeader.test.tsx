@@ -49,6 +49,26 @@ it('검사자가 주소로 학습 화면을 열면 지금 있는 칸을 그린�
   expect(bar('train', ['start', 'data'], true)[2]).toEqual(['학습', 'cur']);
 });
 
+it('프로젝트를 읽지 못한 동안에는 지금 있는 칸 말고는 마쳤는지 모르는 칸으로 둔다', () => {
+  const html = renderToStaticMarkup(
+    <JourneyHeader
+      current="result"
+      reached={new Set<JourneyStep>(['start'])}
+      trainingRunning={false}
+      hasProject
+      unread
+      onNavigate={() => undefined}
+    />,
+  );
+  expect([...html.matchAll(/<li class="([^"]*)">/g)].map(([, state]) => state)).toEqual([
+    'done',
+    'unread',
+    'unread',
+    'cur',
+    'area unread',
+  ]);
+});
+
 it('학습하는 사람의 막대는 다섯 칸 그대로다', () => {
   expect(bar('operate', ['start', 'data', 'train', 'result', 'operate'], false, 1, true)).toEqual([
     ['오늘', 'done'],

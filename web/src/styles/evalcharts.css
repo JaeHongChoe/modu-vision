@@ -7,6 +7,13 @@
   flex-direction: column;
   gap: var(--s-4);
 }
+.tp-waiting {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  padding: var(--s-4);
+}
 .threshold-preview > .tp-head h2 {
   margin: 0;
 }

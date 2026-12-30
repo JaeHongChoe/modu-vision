@@ -10,7 +10,7 @@ import { PassNote } from '../../components/ReleaseNote';
 import { TypedConfirmDialog } from '../../components/Dialogs';
 import { ProgressBar } from '../../components/ProgressBar';
 import { useRoutingForecast } from '../../api/routingForecast';
-import { RoutingForecastBlock } from './RoutingForecast';
+import { ForecastStatus, RoutingForecastBlock } from './RoutingForecast';
 import { PassProgressDetails, PassProgressLine } from './PassProgress';
 import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
@@ -27,7 +27,7 @@ import {
   type EvidenceState,
 } from '../../domain/passEvidence';
 import { release } from '../../messages.release';
-import { evidence as M, evidenceTime, holdAdvice } from '../../messages.evidence';
+import { evidence as M, evidenceTime, offered, offeredAdvice } from '../../messages.evidence';
 import { overview } from '../../messages.operation';
 import { holdAction, neverOpens, storedFirst } from '../../domain/nextStep';
 import { formatDateTime } from '../../domain/format';
@@ -68,19 +68,6 @@ const ACTION = {
     after: M.checkInspectionsAfter,
   },
 } as const;
-
-/** 자동 합격을 열지 않는 버전에서도 남는 할 일. 여는 조건을 채우려는 단추는 두지 않는다. */
-const WORK = new Set([
-  'unmeasured_pass_miss',
-  'confirmed_pass_miss',
-  'overdue_audit',
-  'label_added_after_training',
-  'normal_label_changed',
-  'scratch_initialization',
-  'insufficient_localization',
-  'independent_defect_missed',
-  'calibration_defect_missed',
-]);
 
 /** 결과 화면에서 근거 블록이 있는 곳. 일하는 화면의 "근거 보기"가 이곳을 열고 접힘을 펼친다. */
 export const EVIDENCE_ANCHOR = 'pass-evidence';
@@ -203,7 +190,7 @@ export function PassEvidencePanel({
   // 양품만으로 시작해 불량 사진이 없는 경우에는 검사 결과에서 실제 불량을 먼저 찾는다.
   const collectFirst = e.onlyGood && !forecast.data?.labelledDefects;
   const act = !automaticPass
-    ? WORK.has(e.reason ?? '')
+    ? offered(automaticPass, e.reason)
       ? holdAction(e.reason, e.passLine)
       : 'none'
     : state === 'goodOnly' || (stored && !collectFirst)
@@ -292,15 +279,24 @@ export function PassEvidencePanel({
         <PassProgressDetails forecast={forecast.data} />
       )}
 
-      {(open || forecast.isError) && canOperate && e.reason !== 'normal_label_changed' && (
-        <RoutingForecastBlock
-          projectId={project.id}
-          modelId={e.modelId}
-          variant="full"
-          afterDesignation={trialRelease}
-          designationBlocked={designationBlocked}
-        />
-      )}
+      {canOperate &&
+        e.reason !== 'normal_label_changed' &&
+        (open ? (
+          <RoutingForecastBlock
+            projectId={project.id}
+            modelId={e.modelId}
+            variant="full"
+            afterDesignation={trialRelease}
+            designationBlocked={designationBlocked}
+          />
+        ) : (
+          // 접힌 칸에서는 이미 읽은 답의 실패만 말한다. 여기서 새로 읽는 칸을 열면 실패할 때마다 다시 요청한다.
+          forecast.isError && (
+            <p className="small muted routing-forecast">
+              <ForecastStatus query={forecast} />
+            </p>
+          )
+        ))}
 
       {full && action && (
         <div className="evidence-acts">
@@ -317,7 +313,7 @@ export function PassEvidencePanel({
               to={`/p/${project.id}/${lineRetrain ? 'train/advanced/settings' : ACTION[action].path}`}
               title={
                 e.reason === 'label_added_after_training'
-                  ? holdAdvice(e.reason)
+                  ? (offeredAdvice(automaticPass, e.reason) ?? undefined)
                   : (lineRetrain?.advice ?? ACTION[action].after)
               }
             >
@@ -438,10 +434,10 @@ export function EvidenceDetails({
         />
       ) : (
         e.reason &&
-        (automaticPass || WORK.has(e.reason)) &&
+        offered(automaticPass, e.reason) &&
         !(designationBlocked && e.reason === 'scratch_initialization') &&
         state !== 'open' &&
-        state !== 'unverified' && <p>{holdAdvice(e.reason, e.remedy)}</p>
+        state !== 'unverified' && <p>{offeredAdvice(automaticPass, e.reason, e.remedy)}</p>
       )}
       <ReentryDetails evidence={e} />
       {ff && (
@@ -717,7 +713,8 @@ export function refusalReason(
   remedy?: CutoffRemedy,
   passLine?: PassEvidence['passLine'],
 ): string {
-  if (neverOpens(reason)) return `${M.summary.held[reason]} ${holdAdvice(reason, remedy)}`;
+  // 자동 합격을 여는 버전의 설정에서만 부른다.
+  if (neverOpens(reason)) return `${M.summary.held[reason]} ${offeredAdvice(true, reason, remedy)}`;
   const refusal = M.actions.releaseRefused;
   if (passLine) return `${passLine.advice} ${refusal.other}`;
   if (Object.hasOwn(refusal, reason)) return refusal[reason as keyof typeof refusal];

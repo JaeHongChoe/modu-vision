@@ -428,7 +428,12 @@ for (const [width, height] of [
     // 사진 전체가 머리글 바로 아래에 보이도록 옮긴다
     await page.locator('.review-image').evaluate((photo) => {
       photo.scrollIntoView({ block: 'start', behavior: 'instant' });
-      const bar = document.querySelector('.op-tabs')!.getBoundingClientRect().bottom;
+      // 휴대전화 너비에서는 묶음 줄이 없어 머리글이 마지막 줄이다
+      const bar = Math.max(
+        ...['header.top', '.op-tabs'].map(
+          (name) => document.querySelector(name)!.getBoundingClientRect().bottom,
+        ),
+      );
       window.scrollBy({ top: photo.getBoundingClientRect().top - bar, behavior: 'instant' });
     });
     await expect(submit).toBeEnabled();
@@ -457,6 +462,9 @@ test('420×800: 안내가 나와 이견 정리 양식이 움직여도 같은 자
     content: `.settle-form button[type=submit] { position: relative; z-index: 1; left: ${spot[0] - at[0]}px }`,
   });
   await page.evaluate((by) => window.scrollBy({ top: by, behavior: 'instant' }), at[1] - spot[1]);
+  // 양식이 사진 바로 아래에 있어 화면을 옮기는 것만으로 닿지 않으면 나머지는 단추를 내린다
+  const rest = spot[1] - (await middle(page, '이견 정리 기록'))[1];
+  await page.addStyleTag({ content: `.settle-form button[type=submit] { top: ${rest}px }` });
   await expect(submit).toBeEnabled();
   expect(await under(page, spot)).toBe('이견 정리 기록');
   for (let i = 0; i < 3; i++) {

@@ -25,10 +25,10 @@ from pathlib import Path
 
 import numpy as np
 
-from . import evidence_units, model_manifests, read_form, store
+from . import evidence_units, label_names, model_manifests, read_form, store
 from .errors import ApiV2Error
 
-FORM = 1   # Raised when the file says something else than before (``test_label_save_form_2026_12_29.py`` watches this).
+FORM = 2   # Raised when the file says something else than before (``test_label_save_form_2026_12_29.py`` watches this).
 NAME = f"comparison-{FORM}.bin"
 MAGIC = b"MVINPUT1"
 COMPARED, TEST, CARRIED, DEFECT = 1, 2, 4, 8
@@ -87,6 +87,8 @@ def _made(manifest, data, digest):
     spelled = {row["label"] for row in photos.values() if row.get("label")}
     twins = len({model_manifests._name(label) for label in spelled}) != len(spelled)
     labels = sorted(spelled.union(catalogue_labels(frozen)))   # those without a photo too, as ``store.all_labels``
+    # The names that only looked like the good one then (``label_names.apart``).
+    others = label_names.apart(frozen) if manifest.get("task") == "classification" else frozenset()
     places = _places(data, manifest, photos) if data is not None else None
     rows = [encoded(photo) for photo in photos.values()]
     if inline := places is None:
@@ -127,7 +129,7 @@ def _made(manifest, data, digest):
         tables["before"] = np.array([pid.encode() for pid in kept] or [b""], bytes)[:len(kept)]
         tables["before_digests"] = _table(map(bytes.fromhex, kept.values()), 32)
     if measured:
-        tables["measured"] = _table(model_manifests._compared_rows(photos).values(), 32)
+        tables["measured"] = _table(model_manifests._compared_rows(photos, others=others).values(), 32)
     else:
         trained = evidence_units.Trained(manifest)
         tested = [at for at, flag in enumerate(flags) if flag & TEST]
@@ -297,7 +299,7 @@ class Input:
         photo = self.photo(at)
         old = missed_evidence.present(photo)
         marks = model_manifests._marks(old) if old is not None else None
-        if self.twins and marks and old.get("label"):
+        if marks and old.get("label"):
             marks["originalLabel"] = old["label"]
         return photo.get("sha256"), marks, bool(self.flag(at) & CARRIED)
 

@@ -60,6 +60,7 @@ CALLERS = {
         api/v2/inspection_region.py:_normal_changed
         api/v2/pass_line.py:before_default
         api/v2/pass_line.py:before_training
+        api/v2/label_names.py:apart
         api/v2/label_names.py:keep_aliases
         api/v2/label_names.py:names_of
         api/v2/label_names.py:of_others

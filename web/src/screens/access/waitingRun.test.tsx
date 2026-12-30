@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { ApiProvider, keys, type InspectionRow, type InspectionRun, type Project } from '../../api';
 import { createFakeApi } from '../../api/fake';
+import { release } from '../../messages.release';
 import { RunStatus } from '../inspection/RunStatus';
 import { RunView } from '../inspection/RunView';
 import { InspectionDetail, LimitedRuns } from './ProjectRoute';
@@ -153,6 +154,29 @@ it.each(['담당자', '검사자'] as const)(
         html,
       )?.[1];
     expect([1, 2, 3].map(action)).toEqual(['확인', '보기', '확인']);
+  },
+);
+
+it.each([
+  ['담당자', 1],
+  ['담당자', 3],
+  ['검사자', 1],
+  ['검사자', 3],
+] as const)(
+  '자동 합격을 열지 않는다는 문장은 %s의 검사 화면에 한 번만 있다 (합격 후보 %i장)',
+  (role, count) => {
+    const rows = Array.from({ length: count }, (_, at) => ({
+      id: at + 1,
+      name: `${at + 1}.png`,
+      verdict: 'REVIEW',
+      reason: 'pass_candidate_held',
+      decision: null,
+      reviewer: null,
+      reviewedAt: null,
+      decisionRevision: 0,
+    })) as InspectionRow[];
+    const html = page(role, run({ state: 'completed', processed: 4, reviewCount: count }), rows);
+    expect(html.split(release.automaticPass).length - 1).toBe(1);
   },
 );
 

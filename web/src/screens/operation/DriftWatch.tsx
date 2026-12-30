@@ -9,7 +9,6 @@ import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
 import { Segmented } from '../../components/Segmented';
-import { PassNote } from '../../components/ReleaseNote';
 import { Pill } from '../../components/Tag';
 import { formatDateTime } from '../../domain/format';
 import {
@@ -153,18 +152,21 @@ function WatchBody({
           {line}
         </p>
       ))}
-      {automaticPass
-        ? earning.length > 0 && <p className="small">{M.earning.people}</p>
-        : (earning.length > 0 || !!w.hold || w.state === 'held') && <PassNote />}
+      {/* 열지 않는 버전의 문장은 이 화면의 상태나 자동 합격 기준 칸이 이미 말했다. 여기서는 상태의 표시만 둔다. */}
+      {automaticPass && earning.length > 0 && <p className="small">{M.earning.people}</p>}
       {w.hold?.cause === 'number' && <p className="small">{M.numberLost}</p>}
       {(w.hold?.inputs ?? []).length > 0 ? (
         <p className="small">
           {M.inputs.cause(w.hold!.inputs!.map((i) => inputLabel(i.key, i.name)).join(', '))}
         </p>
       ) : (
-        w.input && <p className="small muted">{M.inputs.shown(inputLabel(w.input, w.inputName))}</p>
+        // 입력이 올린 사진 하나뿐이거나 위의 문장이 입력마다의 장수를 이미 말했으면 새로 아는 것이 없다.
+        w.input &&
+        (w.input !== 'run' || ((w.inputs?.length ?? 0) > 1 && !earning.length)) && (
+          <p className="small muted">{M.inputs.shown(inputLabel(w.input, w.inputName))}</p>
+        )
       )}
-      {w.input && !w.issues?.includes('unscored') && (
+      {w.input && w.unscored !== 0 && !w.issues?.includes('unscored') && (
         <p className="small muted">{M.inputs.unscored(w.unscored ?? null)}</p>
       )}
       {(w.state === 'caution' || w.state === 'held') && (

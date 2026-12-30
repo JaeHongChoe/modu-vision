@@ -630,7 +630,7 @@ def _digests(root, pid):
         if store.run_file(root) and not os.path.islink(root / "run.sqlite"):
             # Only the unlocked comparison in _bounded may wait. Publication and callers
             # holding either file must still fail immediately, without a partial answer.
-            wait = max(0, getattr(_question, "read_until", 0) - time.monotonic())
+            wait = max(0, getattr(_asking, "read_until", 0) - time.monotonic())
             with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=wait)) as db:
                 db.execute("begin")
                 if "digest" in {row[1] for row in record_wait.first(db, "pragma table_info(snapshots)")}:
@@ -3419,11 +3419,13 @@ def _bounded(project, row, known_pass, seconds=None):
     until = time.monotonic() + min(limit, 5)
 
     def compare():
-        _question.read_until = until
+        # _question is cleared as soon as the rename ends. The digest check in
+        # _replaced still belongs to this unlocked move and needs the same deadline.
+        _asking.read_until = until
         try:
             return _move(project, row, known_pass)
         finally:
-            vars(_question).pop("read_until", None)
+            del _asking.read_until
 
     return _in_time(row.get("open") or row["folder"], compare, limit, late=late)
 

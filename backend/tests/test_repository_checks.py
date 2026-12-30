@@ -48,6 +48,43 @@ def test_largest_first_and_unknown_size_fallback(tmp_path, monkeypatch):
     assert suite.split(files, 2, 'backend', tmp_path) == [[files[2]], files[1::-1]]
 
 
+def test_a_file_whose_cases_need_an_engine_runs_in_a_job_that_has_it():
+    """Whatever a skip asks for, also through another test module (R566)."""
+    chosen = {lane: set(suite.discover(lane)) for lane in suite.MARKERS}
+    asked, nowhere = set(), []
+    for path in suite.discover('backend'):
+        text = suite.skips(ROOT / path)
+        for lane, marker in suite.MARKERS.items():
+            if marker in text and suite.ELSEWHERE.get(Path(path).name) != lane:
+                asked.add(lane)
+                if path not in chosen[lane]:
+                    nowhere.append((lane, path))
+    assert asked == set(suite.MARKERS) and not nowhere
+
+
+@pytest.mark.parametrize('source, chosen', [
+    ("from backend.tests.test_first import ENGINE\n@pytest.mark.skipif(not ENGINE, reason='')\ndef test_it(): pass", True),
+    ("from backend.tests.test_first import NEEDED\n@NEEDED\ndef test_it(): pass", True),
+    ("from backend.tests.test_first import trained\ndef test_it(trained): pass", True),
+    ("from backend.tests.test_second import AGAIN\n@pytest.mark.skipif(not AGAIN, reason='')\ndef test_it(): pass", True),
+    ("from backend.tests import test_first\n@pytest.mark.skipif(not test_first.ENGINE, reason='')\ndef test_it(): pass", True),
+    ("@pytest.mark.parametrize('a', [pytest.param(1, marks=pytest.mark.skipif(not ENGINE, reason=''))])\ndef test_it(a):\n"
+     "    from backend.tests.test_first import ENGINE", True),
+    ("from backend.tests.test_first import helper\ndef test_it(): helper()", False),
+    ("from backend.tests.test_first import ENGINE\ndef test_it(): print(ENGINE)", False),
+])
+def test_the_word_for_an_engine_is_followed_into_other_test_modules(tmp_path, source, chosen):
+    folder = tmp_path / 'backend/tests'
+    folder.mkdir(parents=True)
+    word = 'MODU_' + 'GETITUNE_PYTHON'
+    (folder / 'test_first.py').write_text(
+        f"import os\nENGINE = os.environ.get('{word}')\nNEEDED = pytest.mark.skipif(not ENGINE, reason='')\n"
+        "@pytest.fixture\ndef trained():\n    if not ENGINE:\n        pytest.skip('')\ndef helper(): pass\n", encoding='utf-8')
+    (folder / 'test_second.py').write_text('from backend.tests.test_first import ENGINE as FOUND\nAGAIN = bool(FOUND)\n', encoding='utf-8')
+    (folder / 'test_third.py').write_text(source, encoding='utf-8')
+    assert ('backend/tests/test_third.py' in suite.discover('engine', tmp_path)) is chosen
+
+
 def test_every_backend_file_reaches_the_matrix_and_engine_filters_are_live():
     paths = suite.discover('backend')
     assert set(related.ALWAYS_PYTEST) <= set(paths)

@@ -1,6 +1,7 @@
 """Stop an actual writer until SQLite reports the first collision. No sleep or load assumption."""
 from contextlib import closing, contextmanager
 import sqlite3
+from threading import get_ident
 
 import pytest
 
@@ -10,13 +11,16 @@ from backend.api.v2 import decision_records, drift_gate, drift_watch, store
 @contextmanager
 def blocked(monkeypatch, path, statement, *, reservation=False):
     """Open only the gap between the first busy result and the caller's next attempt."""
-    connect = sqlite3.connect
+    connect, owner = sqlite3.connect, get_ident()
     waits = []
     with closing(connect(path)) as writer:
         writer.execute("begin immediate" if reservation else "begin exclusive")
 
         def opened(file, *args, **kwargs):
-            if str(path) not in str(file) and file != ":memory:":
+            # A real project path can be percent-encoded in its SQLite URI. No
+            # background reader may release this thread's test writer.
+            if get_ident() != owner or (str(path) not in str(file) and path.resolve().as_uri() not in str(file)
+                                        and file != ":memory:"):
                 return connect(file, *args, **kwargs)
 
             class Reader(kwargs.get("factory", sqlite3.Connection)):

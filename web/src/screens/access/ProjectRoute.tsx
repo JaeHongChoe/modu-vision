@@ -1,9 +1,12 @@
+import { inspectionBlock, pretrainedForbids, serverTrialOnly } from '../../domain/nextStep';
+import { decisionVerdict } from '../../domain/resultDecision';
 import { isUnknownOutcome } from '../../api/unknownOutcome';
 import { retainedProject } from '../../api/projectFile';
 import { Fold } from '../../components/Fold';
 import { DeletedRun } from '../inspection/RunLifecycle';
 import { PhotoGallery } from './PhotoGallery';
 import { TrainingTimeNote } from './TrainingTimeNote';
+import { standingHolds } from '../../messages.evidence';
 import { region } from '../../messages.region';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { permission } from '../../messages.access';
@@ -83,6 +86,7 @@ import {
   isAuditSample,
   type RowFilter,
   reviewReason,
+  saysHold,
   runReviewLead,
   rowVerdict,
   saidDecision,
@@ -105,8 +109,10 @@ import { SegmentationSummary } from '../result/SegmentationReview';
 import { PassEvidencePanel } from '../result/PassEvidence';
 import { DecisionStrip } from '../result/DecisionStrip';
 import { EvaluationOrientationNotice } from '../result/EvaluationOrientationNotice';
+import { ReviewEstimate } from '../result/RoutingForecast';
 import type { InspectionRun } from '../../api';
 import type { InspectionRow } from '../../api/inspection';
+import { PassNote } from '../../components/ReleaseNote';
 import { Card } from '../../components/Card';
 import { InspectionHistoryWarning } from '../inspection/InspectionHistoryWarning';
 import { Tag } from '../../components/Tag';
@@ -364,7 +370,16 @@ function AssignedPhoto({ id, target }: { id: string; target: string }) {
 }
 
 // 요약과 저장한 사진은 품질 담당자와 같은 기준으로 읽고, 새 사진 판정과 기준 변경은 열지 않는다.
-function StoredEvaluation({ project, data }: { project: Project; data: Results }) {
+function StoredEvaluation({
+  project,
+  data,
+  passed,
+}: {
+  project: Project;
+  data: Results;
+  /** 서버가 쓸 수 있다고 한 모델인가. 아니면 옛 수치를 합격 색으로 보이지 않는다 */
+  passed: boolean;
+}) {
   if (data.patch)
     return (
       <>
@@ -390,7 +405,7 @@ function StoredEvaluation({ project, data }: { project: Project; data: Results }
       </p>
       <ul className="facts">
         {data.facts.map((f) => (
-          <li key={f.text} className={f.tone}>
+          <li key={f.text} className={f.tone === 'ok' && !passed ? undefined : f.tone}>
             {f.text}
           </li>
         ))}
@@ -456,6 +471,8 @@ function ResultView({ project }: { project: Project }) {
   const ready = !error && !opening && !models.isLoading && usedId && q.data ? q.data : null;
   const headline =
     ready && `${ready.headline.before}${ready.headline.highlight}${ready.headline.after}`;
+  const dense = ready?.dense ?? null;
+  const use = forecast.data?.modelUse ?? models.data?.items.find((m) => m.id === usedId)?.modelUse;
   const pictured =
     ready?.dense || ready?.detection || ready?.segmentation || ready?.anomaly || ready?.patch;
   return (
@@ -480,6 +497,20 @@ function ResultView({ project }: { project: Project }) {
               <strong>{record.reevaluateFirst(again)}.</strong> {record.reevaluateWhy(again)}
             </p>
           )}
+          {/* 다시 평가할 때까지 결론과 자동 합격 카드가 없다. 합격 후보를 사람이 확인한다는 말은 남긴다. */}
+          {again &&
+            showRegion &&
+            !sorting &&
+            standingHolds([
+              forecast.data?.regionHold,
+              showEvidence ? evidence?.reason : null,
+              forecast.data?.holdReason,
+            ]).map((text) => (
+              <p key={text} className="warn" role="status">
+                {text}
+              </p>
+            ))}
+          {again && showRegion && !sorting && <PassNote />}
           {/* 카드의 수도 학습 당시의 것이다. 접힌 곳이 아니라 카드보다 먼저 말한다. */}
           {!again && !ready.patch && !ready.segmentation && !ready.anomaly && (
             <TrainingTimeNote project={project} />
@@ -487,8 +518,18 @@ function ResultView({ project }: { project: Project }) {
           {!again && showRegion && (
             <DecisionStrip
               project={project}
-              verdict="held"
+              verdict={decisionVerdict({
+                forbidden: inspectionBlock(dense) !== null || pretrainedForbids(dense),
+                missed: facts?.missed,
+                held: true,
+                noDefects: facts?.defects === 0,
+              })}
+              boxLimit={dense?.next === 'boxLimit'}
+              trialOnly={serverTrialOnly(dense)}
+              pretraining={dense?.pretrained}
+              pretrained={pretrainedForbids(dense) && inspectionBlock(dense) !== 'recall'}
               holdReason={evidence?.reason}
+              passCard={!again && !!showEvidence}
               headline={(sorting && headline) || undefined}
               summary={(!facts && !pictured && headline) || undefined}
               missed={
@@ -514,7 +555,8 @@ function ResultView({ project }: { project: Project }) {
                   forecast.data?.regionHold) && (
                   <strong>{region.status.originalScope(forecast.data)}</strong>
                 )}
-                <StoredEvaluation project={project} data={ready} />
+                <StoredEvaluation project={project} data={ready} passed={use?.code === 'usable'} />
+                {showRegion && !sorting && <ReviewEstimate project={project} />}
               </div>
             </Fold>
           )}
@@ -1158,6 +1200,10 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         </Card>
       ) : (
         <Card pad className="stack">
+          {!saysHold(usual) &&
+            list.rows.some(
+              (row) => isPending(row) && !isAuditSample(row) && saysHold(reviewReason(row)),
+            ) && <PassNote />}
           {usual && <p className="small">{RS.commonReason(usual)}</p>}
           <div className="table-scroll">
             <table className="data-table inspector-results">

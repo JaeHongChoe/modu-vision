@@ -101,5 +101,5 @@ def test_a_miss_stays_a_defect_of_its_label_in_every_spelling():
     state = dict(photos={}, labels=["양품", NFD("균열")], normal_label="양품")
     unknown = type("Record", (), dict(roles_known=False, good=set(), truth=truth))()
     assert missed_evidence.shows_defect(project, state, unknown, dict(label=NFD("균열")))
-    was_good = type("Record", (), dict(roles_known=True, good={store.label_key("정상")}, truth=truth))()
+    was_good = type("Record", (), dict(roles_known=True, active=[], good={store.label_key("정상")}, truth=truth))()
     assert not missed_evidence.shows_defect(project, dict(state, labels=[NFD("정상")]), was_good, dict(label=NFD("정상")))

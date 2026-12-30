@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { openRunList } from './fault-app';
+import { openRunList, startFolderRun } from './fault-app';
 
 // 전화 너비. 가짜 어댑터 위에서 돈다.
 test.use({ viewport: { width: 420, height: 800 } });
@@ -53,4 +53,25 @@ test('420px 오늘: 재검 줄의 단추는 글 아래에 있어 글이 좁은 �
   const text = await box(row.locator('.meta'));
   expect(text.width).toBeGreaterThan(200);
   expect((await box(row.locator('.acts'))).y).toBeGreaterThanOrEqual(text.y + text.height);
+});
+
+test('420px 한 장씩 확인: 화면을 옮기지 않아도 사진 전체, 확정 단추, 재검으로 온 이유가 함께 보인다', async ({
+  page,
+}) => {
+  await startFolderRun(page);
+  await page.getByRole('button', { name: '확인 시작' }).first().click({ timeout: 20_000 });
+  const review = page.locator('.review');
+  await expect(review.locator('.zs-viewport')).toBeVisible();
+  for (let i = 0; i < 20 && !(await review.locator('.decide-btn.pass').isVisible()); i++)
+    await page.keyboard.press(']');
+  const pass = review.locator('.decide-btn.pass');
+  await expect(pass).toBeEnabled();
+  for (const part of [
+    review.locator('.zs-viewport'),
+    pass,
+    review.locator('.decide-btn.fail'),
+    review.locator('.review-why'),
+  ])
+    await expect(part).toBeInViewport({ ratio: 1 });
+  expect((await box(review.locator('.review-why'))).y).toBeGreaterThan((await box(pass)).y);
 });

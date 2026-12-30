@@ -8,10 +8,12 @@ import {
   canFoldPreview,
   canReset,
   countOutcomes,
+  countsCalledGood,
   formatThreshold,
   histogramLanes,
   laneZones,
   measuredPreview,
+  modelCounts,
   outcomeCells,
   photoOutcome,
   saveBlock,
@@ -370,4 +372,48 @@ it('학습 기록의 양품 이름표가 다르면 확신도와 구분한다', (
   const reason = saveBlock(p, 1, true)!;
   expect(evalCharts.blocked[reason]).toContain('다시 학습하십시오');
   expect(evalCharts.blocked[reason]).not.toContain('100%');
+});
+
+describe('자동 합격을 열지 않는 버전의 답에서도 놓친 불량은 서버가 센 수다', () => {
+  const closed = (p: ThresholdPreview): ThresholdPreview => ({
+    ...p,
+    sweep: p.sweep.map((point) => ({ ...point, opened: null, test: null })),
+  });
+
+  it('opened를 뺀 답에서 얻은 수가 모든 기준값에서 서버의 opened와 같다', () => {
+    for (const [name, value] of Object.entries(fixture)) {
+      const p = value as ThresholdPreview;
+      if (!p?.sweep?.some((point) => point.opened)) continue;
+      for (const point of p.sweep)
+        expect(modelCounts(closed(p), point.threshold), `${name} ${point.threshold}`).toEqual(
+          modelCounts(p, point.threshold),
+        );
+    }
+  });
+
+  it('합격 기준이 없는 모델이 낮은 확신도로 양품이라 한 불량도 놓친 불량이며 그 사진을 보인다', () => {
+    const base = closed(calm());
+    const row = base.photos.find((photo) => photo.defective)!;
+    const photo = { ...row, predicted: base.normalLabels[0]!, score: 0.55 };
+    const held = countOutcomes({ ...base, currentThreshold: 0.6 }, 0.6, true, [photo]);
+    const p: ThresholdPreview = {
+      ...base,
+      currentThreshold: 0.6,
+      photos: [photo],
+      sweep: [{ threshold: 0.6, opened: null, held, test: null, passCandidateDefects: 1 }],
+    };
+    expect(held).toMatchObject({ missed: 0, reviewDefect: 1 });
+    expect(modelCounts(p, 0.6)).toMatchObject({ defects: 1, missed: 1, review: 0 });
+    expect(countsCalledGood(p, 0.6)).toBe(true);
+    expect(outcomeCells(p, 0.6, false).defect.pass).toEqual([photo]);
+    expect(canFoldPreview(p, { missed: 0 })).toBe(false);
+  });
+
+  it('서버가 세지 않은 놓친 불량은 0장이 아니라 모르는 수다', () => {
+    const p = { ...calm(), sweep: [] };
+    const counts = modelCounts(p, p.currentThreshold);
+    expect(counts.missed).toBeNull();
+    expect(measuredPreview(p, p.currentThreshold, counts).missed).toBeNull();
+    expect(canFoldPreview(p, { missed: 0 })).toBe(false);
+  });
 });

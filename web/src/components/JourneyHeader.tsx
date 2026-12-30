@@ -26,6 +26,8 @@ interface JourneyHeaderProps {
   /** 운영 안쪽에서 운영 현황으로 돌아갈 수 있다. */
   insideOperation?: boolean;
   hasProject: boolean;
+  /** 프로젝트를 읽지 못해 어느 단계까지 마쳤는지 모른다. 빈 동그라미는 할 일로 읽히므로 그리지 않는다. */
+  unread?: boolean;
   /** 운영 칸을 그리지 않는다 (사진 복원처럼 운영할 판정이 없는 작업) */
   noOperate?: boolean;
   /**
@@ -48,6 +50,7 @@ export function JourneyHeader({
   photoCount,
   trained = false,
   hasProject,
+  unread = false,
   insideOperation = false,
   noOperate = false,
   noTrain = false,
@@ -57,6 +60,7 @@ export function JourneyHeader({
     ([k]) => !(k === 'operate' && noOperate) && !(k === 'train' && noTrain && current !== 'train'),
   );
   const idx = steps.findIndex(([k]) => k === current);
+  const unknown = (key: JourneyStep) => unread && key !== 'start' && key !== current;
   return (
     <nav aria-label={app.journeyNav}>
       <ol className="journey">
@@ -79,7 +83,12 @@ export function JourneyHeader({
             !(key === 'train' && trainingRunning) &&
             hasProject;
           return (
-            <li key={key} className={[state, area ? 'area' : ''].filter(Boolean).join(' ')}>
+            <li
+              key={key}
+              className={[state, area ? 'area' : '', unknown(key) ? 'unread' : '']
+                .filter(Boolean)
+                .join(' ')}
+            >
               <button
                 type="button"
                 aria-label={label}

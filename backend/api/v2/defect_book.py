@@ -205,6 +205,7 @@ def add_defect_reference(project_id: str, cls: str, request: Request, body: NewD
                 if item.get("requestDigest") == fields["requestDigest"]:
                     one_press.check(item["inputDigest"], fields["inputDigest"])
                     return dict(book_view(project, state), idempotentReplay=True)
+            one_press.refuse_used(state, fields["requestDigest"])
         if sum(r["kind"] == body.kind for r in refs) >= PER_KIND:
             raise ApiV2Error(409, "too_many_references", f"한 구분에 기준 사진은 {PER_KIND}장까지 둘 수 있습니다.")
         try:
@@ -236,10 +237,12 @@ def add_defect_reference(project_id: str, cls: str, request: Request, body: NewD
                summary="불량 정의서 기준 사진 삭제", openapi_extra=policy("write"))
 def remove_defect_reference(project_id: str, ref: str, request: Request) -> dict:
     project = routes._project(request)
+    from . import one_press
     with store.transaction(project) as state:
         for cls, entry in moved(project, state).items():
             refs = entry.get("references", [])
-            if any(r["id"] == ref for r in refs):
+            if gone := next((r for r in refs if r["id"] == ref), None):
+                one_press.use_up(state, gone.get("requestDigest"), "기준 사진")
                 entry["references"] = [r for r in refs if r["id"] != ref]
                 touch(state, request, "defect_book_reference_removed", cls=cls, reference=ref)
                 break
@@ -266,6 +269,9 @@ def remove_defect_class(project_id: str, cls: str, request: Request, expectedVer
         if entry is None:
             raise not_found("결함 종류")
         touch(state, request, "defect_book_class_removed", cls=cls)
+        from . import one_press
+        for row in entry.get("references", []):
+            one_press.use_up(state, row.get("requestDigest"), "기준 사진")
         refs = [r["id"] for r in entry.get("references", [])]
     for ref in refs:
         (folder(project) / f"{ref}.jpg").unlink(missing_ok=True)

@@ -29,5 +29,6 @@ exit 0
         assert lines == []
     else:
         line, = lines
+        assert "관리자 안내의 ‘서비스 쓰기 제한’" in line
         assert "처음 등록할 때와 같은 인수" in line and "서비스를 중지" in line
         assert "MV_DATA=" in line and "deploy/install-service" in line

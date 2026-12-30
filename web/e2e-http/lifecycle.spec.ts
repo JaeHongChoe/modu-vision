@@ -92,7 +92,8 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
   await page
     .locator('.run-table tbody tr')
     .filter({ hasText: 'chk-0.png' })
-    .getByRole('button', { name: /확인$/ })
+    // 판정이 끝난 사진의 단추는 ‘보기’이고, 사람의 판정이 남은 사진은 ‘확인’이다
+    .getByRole('button', { name: /(보기|확인)$/ })
     .click();
   const opening = page.waitForEvent('popup');
   await page.getByRole('link', { name: /^새 창에서 사진 보기/ }).click();

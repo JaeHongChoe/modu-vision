@@ -1,3 +1,4 @@
+import { useRelease } from '../../api/release';
 import { region } from '../../messages.region';
 import { permission } from '../../messages.access';
 import { useEffect, useRef, useState } from 'react';
@@ -218,6 +219,7 @@ export function Ready({
   const sorting = c.sorting ?? project.classificationMode === 'sorting';
   const normalChanged =
     !sorting && c.region?.approvalBlockedBy === 'inspection_region_normal_changed';
+  const { automaticPass } = useRelease();
   const hidden = !sorting && c.region?.approvalBlockedBy === 'inspection_region_hidden';
   const role = (file: string) =>
     ((restoration || sorting) && M.otherRoles[file]) || M.roles[file] || M.roleOther;
@@ -242,8 +244,9 @@ export function Ready({
               tone="warn"
               title={M.regionHeld}
               body={
-                ((normalChanged || hidden) && c.region.masked ? M.regionMask + ' ' : '') +
-                region.status.hold[c.region.approvalBlockedBy]
+                (c.region.masked && (normalChanged || (hidden && automaticPass))
+                  ? M.regionMask + ' '
+                  : '') + region.status.hold[c.region.approvalBlockedBy]
               }
             />
           )}

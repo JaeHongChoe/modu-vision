@@ -7,6 +7,8 @@ from weakref import WeakValueDictionary
 
 from pydantic import BaseModel, model_serializer
 
+from backend.contracts.josa import particle
+
 from .errors import ApiV2Error
 
 
@@ -50,6 +52,26 @@ def admission(number):
         return _locks.setdefault(number, Lock())
 
 
+USED = "usedRequests"   # in the settings of a project: the requests whose object was deleted, with what it was
+
+
+def deleted(what):
+    """A request answers for one press. What it made was deleted since: sent again, by a slow connection or by a browser that
+    repeats, it makes nothing. Another press has another number."""
+    return ApiV2Error(410, "request_item_deleted", f"이 요청으로 만든 {what}{particle(what, '이/가')} 삭제되어 다시 만들지 않았습니다.")
+
+
+def use_up(state, number, what):
+    """In the commit that deletes what this request made."""
+    if number:
+        state.setdefault(USED, {})[number] = what
+
+
+def refuse_used(state, number):
+    if number and (what := (state.get(USED) or {}).get(number)):
+        raise deleted(what)
+
+
 def check(saved, sent):
     if saved != sent:
         raise ApiV2Error(409, "idempotency_conflict", "같은 요청 번호로 다른 내용이 이미 접수되었습니다.")
@@ -70,6 +92,8 @@ def existing(db, table, fields):
                      (fields["requestDigest"],)).fetchone()
     if row:
         record = json.loads(row[1])
+        if record.get("deletedAt"):   # only a model is deleted and keeps its row
+            raise deleted("모델")
         check(record["inputDigest"], fields["inputDigest"])
         return row[0], record
 

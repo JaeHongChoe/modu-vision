@@ -2983,6 +2983,10 @@ def _published(directory, notice):
             with connection(directory) as db:
                 stops = pass_stops.Stops(project, store.metadata(project)[0], db)
                 stopped = stops.reason(item)
+                # Reading the actions can itself start a comparison. Its transaction queues the
+                # complete re-check under a newer revision. Keep this row as fallback until then.
+                if stopped == pass_stops.UNMATCHED and carried.comparing_action(project, run, item.get("rowId")):
+                    return None
                 if stopped == pass_stops.UNREADABLE and stops.odd(item):
                     return unreadable()
                 moment = stops.momentary(item, stopped)

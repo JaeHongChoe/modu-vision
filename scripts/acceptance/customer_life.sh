@@ -78,7 +78,34 @@ listener() {
     # shellcheck disable=SC2024
     sudo ip netns exec receipt sudo -u "$USER" python3 "$src/scripts/acceptance/customer_api.py" listen "$LIFE" "$peer" \
         >"$LIFE/listener.log" 2>&1 &
+    # Every step counts on this receiver, so its silence has to say why before the first notice.
+    local code=0
+    for _ in {1..20}; do
+        code=0
+        curl -s -o /dev/null --max-time 2 --cacert "$LIFE/ca.crt" "https://$peer:9443" || code=$?
+        ((code)) || break
+        sleep 1
+    done
+    if ((code)); then
+        fail "receiver does not answer: curl=$code process=$(cat "$LIFE/listener.pid" 2>/dev/null || echo none) $(grep -oE '^[A-Za-z.]+(Error|Exception)|sudo: [a-z ]+' "$LIFE/listener.log" | tail -1 || true)"
+    fi
     printf 'MODU_WEBHOOK_ALLOWLIST=%s\nSSL_CERT_FILE=%s/ca.crt\n' "$peer" "$LIFE" >> "$config"
+}
+readable() {
+    # The machine's own python3 runs the receiver and the recorder of the commands. On Ubuntu 22.04 it is 3.10, older than
+    # the product's. A script it cannot read has to stop the journey here, not to look like a silent receiver later.
+    local file said
+    for file in "$src"/scripts/acceptance/customer_*.py; do
+        if ! said=$(python3 -c 'import sys
+name = sys.argv[1]
+try:
+    compile(open(name, encoding="utf-8").read(), name, "exec")
+except SyntaxError as error:
+    sys.exit("line %s: %s" % (error.lineno, (error.text or "").strip()))' "$file" 2>&1); then
+            fail "$(python3 --version) of this machine cannot read ${file##*/} $said"
+            exit 1
+        fi
+    done
 }
 certificate() {
     mkdir -p "$MV_DATA/tls"
@@ -201,6 +228,7 @@ restore() {
 remove_install() {
     step=remove
     backup removal
+    api notices retained "$LIFE/removal.tar.gz"
     api save retained
     deploy/uninstall >"$LIFE/remove.log" 2>&1 || fail "uninstall exit=$?"
     while read -r line; do result "$line"; done < "$LIFE/remove.log"
@@ -393,6 +421,7 @@ qualify() {
 }
 if [[ ${1:-} == isolated ]]; then nested=yes; isolated "$2"; exit; fi
 if [[ ${1:-} == qualify ]]; then nested=yes; qualify "$2"; exit; fi
+readable
 openssl rand -hex 24 > "$LIFE/admin-password"
 if [[ $PART == B ]]; then offline; exit; fi
 if [[ $PART == C ]]; then
@@ -416,6 +445,7 @@ api save before
 step=backup
 backup published
 sha256sum "$LIFE/published.tar.gz" > "$LIFE/published.sha"
+api notices before "$LIFE/published.tar.gz"
 step=update
 api admin
 upgrade
