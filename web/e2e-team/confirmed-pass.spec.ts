@@ -282,7 +282,17 @@ test('폴더 검사에서 사람의 합격 확정, 복사, 통보, CSV, 새 보�
       await page.goto(`/p/${id}/operate/inspect/${first.run}`);
       await expect(badge(a)).toBeVisible();
       await expect(page.locator('[data-inspection-row] .vbadge.ok')).toHaveCount(0);
-      await expect(page.getByText(LOCKED).first()).toBeVisible();
+      // 문장은 화면마다 한 번이고, 표의 행에는 짧은 표시만 있다
+      await expect(page.getByText(LOCKED)).toHaveCount(1);
+      await expect(page.getByText(LOCKED)).toBeVisible();
+      await page.goto(`/p/${id}/operate/records`);
+      const held = page.locator('table.decision-table tbody tr', {
+        hasText: /자동 합격(을)? 보류/,
+      });
+      await expect(held.first()).toBeVisible();
+      await expect(page.getByText(LOCKED)).toHaveCount(1);
+      await page.goto(`/p/${id}/operate/inspect/${first.run}`);
+      await expect(badge(a)).toBeVisible();
       await told(`${first.run}-${a}`).toBe('재검');
     });
 

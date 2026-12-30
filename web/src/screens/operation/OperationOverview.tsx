@@ -1,5 +1,6 @@
 import { PassNote } from '../../components/ReleaseNote';
 import { release } from '../../messages.release';
+import { unknownScaleMeaning } from '../../messages.seen';
 import { OperationalNotices } from './OperationalNotices';
 import { OperatingPill } from './FilesChangedNotice';
 import { NoInspectionModel } from './BeforeDesignation';
@@ -1769,6 +1770,7 @@ function TodayFigures({
           {unknownScale > 0 && (
             <p>
               {M.today.unknownScale} {n(unknownScale)}
+              <span className="muted"> · {unknownScaleMeaning}</span>
             </p>
           )}
         </div>

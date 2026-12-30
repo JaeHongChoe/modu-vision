@@ -107,8 +107,9 @@ test('프로젝트가 없어져도 머리글에 이름과 마친 단계가 남�
   const name = page.locator('header .brand .proj');
   await expect(name).not.toBeEmpty();
   const before = await name.innerText();
-  // 새로 열면 가짜 서버가 비워져 방금 만든 프로젝트가 없다
-  await page.reload();
+  // 새로 열면 가짜 서버가 비워져 방금 만든 프로젝트가 없다.
+  // 지금 보는 단계의 단추는 늘 눌리지 않으므로, 마친 단계는 다음 단계의 주소에서 본다.
+  await page.goto(`${new URL(page.url()).pathname.replace(/\/data.*$/, '/train')}?fake=fast`);
   await expect(page.locator('#main').getByRole('alert')).toBeVisible();
   await expect(name).toHaveText(before);
   await expect(

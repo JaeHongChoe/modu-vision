@@ -28,8 +28,10 @@ for (const role of ['admin', 'manager', 'team', 'labeller', 'inspector', 'viewer
     } else {
       await expect(page.getByRole('alert')).toContainText('프로젝트 설정은 담당자가 바꿉니다');
       await expect(page.getByRole('alert')).toContainText(
-        '소유자의 역할을 복구하려면 서버 관리자에게 요청하십시오.',
+        '설정이나 역할을 바꾸려면 프로젝트 담당자나 서버 관리자에게 요청하십시오.',
       );
+      // 이 사람이 할 수 없는 일(소유자의 역할 복구)은 설명하지 않는다
+      await expect(page.getByRole('alert')).not.toContainText('소유자');
       await expect(page.getByRole('alert')).toContainText(
         role === 'team'
           ? '팀원'

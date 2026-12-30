@@ -23,7 +23,8 @@ import { useToast } from '../../components/Toast';
 import { DownloadRefusal } from '../../components/FileDownload';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { RecordedVerdict } from '../../components/RecordedVerdict';
-import { secondCheckText } from '../../domain/inspection';
+import { saysHold, secondCheckText, shortHold } from '../../domain/inspection';
+import { PassNote } from '../../components/ReleaseNote';
 import { operationBound, operationStamp } from '../../domain/operationTime';
 import { useOperationDay } from '../../api/operationDay';
 import { overview } from '../../messages.operation';
@@ -418,6 +419,7 @@ function RecordListing({
                 : L.decisions.empty}
           </p>
         )}
+        {data?.items.some((d) => saysHold(reasonsOf(d))) && <PassNote />}
         {data && data.items.length > 0 && (
           <div className="table-scroll">
             <table className="data-table decision-table">
@@ -755,7 +757,7 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
     d.recordedVerdict && I.recordedVerdict(verdictLabel(d.recordedVerdict)),
     d.secondCheck && secondCheckText(d.secondCheck, d.secondOpinionBasis),
     typeof closure === 'string' && RF.closure.line(closure),
-    reasonsOf(d),
+    shortHold(reasonsOf(d)),
     d.partCheck && I.decisionPart,
   ]
     .filter(Boolean)
