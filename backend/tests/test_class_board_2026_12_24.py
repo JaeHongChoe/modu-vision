@@ -1,10 +1,12 @@
 """The board of a classification project: the order of the kinds, imported labels, and taking a label back."""
 import json
+import shutil
 import sqlite3
+import subprocess
 
 import pytest
 
-from backend.api.v2 import label_undo, moves, photo_pages, routes, store
+from backend.api.v2 import label_order, label_undo, moves, photo_pages, routes, store
 from backend.tests.test_api_v2 import create, imported, move_photos, photos, png, relabel, server  # noqa: F401
 from backend.tests.test_api_v2_label_exchange import upload
 from backend.tests.test_crosscheck_verdict import project_of
@@ -106,6 +108,37 @@ def test_moves_renames_and_deletions_do_not_move_the_other_kinds(server):
     assert order(api, pid) == ["하", "가", first[1]]
 
 
+def rename(api, pid, old, new):
+    answer = api.patch(base(pid) + "/labels", params={"label": old}, json={"name": new})
+    assert answer.status_code == 200, answer.text
+
+
+def test_a_name_that_is_used_again_keeps_its_place_on_a_rename(server):
+    """What happened to an earlier kind of the same name, a deletion or a rename, says nothing about this one."""
+    _, api = server
+    pid = create(api, "다시 쓴 이름")
+    add(api, pid, "자국", "찍힘")
+    assert api.delete(base(pid) + "/labels", params={"label": "자국"}).status_code == 200
+    rename(api, pid, "찍힘", "눌림")
+    add(api, pid, "자국", "찍힘", "정상")
+    assert order(api, pid) == ["눌림", "자국", "찍힘", "정상"]
+    rename(api, pid, "자국", "흠집")   # its name was deleted once
+    assert order(api, pid) == ["눌림", "흠집", "찍힘", "정상"]
+    rename(api, pid, "찍힘", "패임")   # its name was renamed once, into a kind that is still there
+    assert order(api, pid) == ["눌림", "흠집", "패임", "정상"]
+
+
+def test_a_kind_that_is_deleted_and_not_made_again_leaves_the_order(server):
+    app, api = server
+    pid = create(api, "지운 이름표")
+    add(api, pid, "자국", "찍힘", "정상")
+    rename(api, pid, "자국", "흠집")
+    assert api.delete(base(pid) + "/labels", params={"label": "흠집"}).status_code == 200
+    assert order(api, pid) == ["찍힘", "정상"] == saved_order(app, pid)
+    rename(api, pid, "찍힘", "패임")
+    assert order(api, pid) == ["패임", "정상"] == saved_order(app, pid)
+
+
 def test_a_project_from_an_earlier_version_keeps_the_order_its_board_showed(server):
     app, api = server
     pid = create(api, "이전 판")
@@ -120,6 +153,89 @@ def test_a_project_from_an_earlier_version_keeps_the_order_its_board_showed(serv
     assert order(api, pid) == ["긁힘", "이물"]
     add(api, pid, "가루")
     assert order(api, pid) == ["긁힘", "이물", "가루"]
+
+
+MIXED = ("양품", "10", "2", "02", "-1", "1.5", "4294967295", "4294967294", "0")
+SHOWN = ["0", "2", "10", "4294967294", "-1", "02", "1.5", "4294967295", "양품"]   # the last ones as they are stored: by name
+
+
+def from_before(app, api, *names):
+    """A project as the earlier version left it: no order, the counts by name."""
+    pid = create(api, "숫자 이름 이전 판")
+    add(api, pid, *names)
+    with sqlite3.connect(store.v2_dir(project_of(app, pid)) / "catalog.sqlite") as db:
+        db.execute("DROP TABLE label_order")
+        assert list(json.loads(db.execute("SELECT counts FROM meta").fetchone()[0])["labels"]) == sorted(names, key=str.casefold)
+    db.close()
+    return pid
+
+
+def saved_order(app, pid):
+    with sqlite3.connect(store.v2_dir(project_of(app, pid)) / "catalog.sqlite") as db:
+        found = db.execute("SELECT name FROM sqlite_master WHERE name='label_order'").fetchone()
+        names = [name for name, in db.execute("SELECT name FROM label_order ORDER BY place")] if found else None
+    db.close()
+    return names
+
+
+def test_the_browser_lists_the_names_as_the_rule_says():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Requires node")
+    stored = dict.fromkeys(sorted(MIXED, key=str.casefold), 1)
+    told = subprocess.run([node, "-e", "console.log(JSON.stringify(Object.keys(JSON.parse(process.argv[1]))))", "--", json.dumps(stored)],
+                          capture_output=True, encoding="utf-8", check=True, timeout=30).stdout
+    assert label_order.shown_before(stored) == json.loads(told) == SHOWN
+
+
+@pytest.mark.parametrize("names, shown", [(("양품", "10", "2"), ["2", "10", "양품"]), (MIXED, SHOWN)])
+def test_an_update_moves_no_number_key(server, names, shown):
+    """A number key means the place in this list. The first read after the update writes it, and nothing moves it later."""
+    app, api = server
+    pid = from_before(app, api, *names)
+    assert saved_order(app, pid) is None
+    assert order(api, pid) == shown == saved_order(app, pid)
+    add(api, pid, "1")   # it would come first on the board of the earlier version
+    assert order(api, pid) == [*shown, "1"]
+    assert api.patch(base(pid) + "/labels", params={"label": "10"}, json={"name": "3"}).status_code == 200
+    assert order(api, pid) == [*("3" if name == "10" else name for name in shown), "1"]
+
+
+@pytest.mark.parametrize("first", ["photos", "a kind", "a rename", "a copy"])
+def test_whatever_comes_first_after_the_update_finds_the_order_of_the_board(server, first):
+    app, api = server
+    pid = from_before(app, api, "양품", "10", "2")
+    expected = ["2", "10", "양품"]
+    if first == "photos":   # an upload counts its kinds without writing the order
+        imported(api, pid, labels=("1", "양품"), per_label=2)
+        expected += ["1"]
+    elif first == "a kind":
+        add(api, pid, "1")
+        expected += ["1"]
+    elif first == "a rename":
+        assert api.patch(base(pid) + "/labels", params={"label": "2"}, json={"name": "11"}).status_code == 200
+        expected[0] = "11"
+    else:   # a card reads a copy in its present shape, and the file stays as it was
+        project = project_of(app, pid)
+        with photo_pages.arranged_connection(project) as db:
+            state, counts = photo_pages.metadata(db)
+            assert label_order.view(db, project, counts)["labelOrder"] == expected
+        assert saved_order(app, pid) is None
+    assert order(api, pid) == expected
+    # The next commit writes the kind of an upload, at the place where it is shown already.
+    assert saved_order(app, pid) == (expected[:-1] if first == "photos" else expected)
+    add(api, pid, "0")
+    assert order(api, pid) == [*expected, "0"] == saved_order(app, pid)
+
+
+def test_an_order_that_is_saved_stays(server):
+    app, api = server
+    pid = create(api, "저장한 순서")
+    add(api, pid, "양품", "10", "2")
+    for _ in range(2):
+        with photo_pages.connection(project_of(app, pid)) as db:
+            assert label_order.ready(db)
+        assert order(api, pid) == ["양품", "10", "2"] == saved_order(app, pid)
 
 
 # ---------------------------------------------------------------- imported labels

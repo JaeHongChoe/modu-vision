@@ -93,7 +93,7 @@
 - H3 두 시험은 요청 뒤에도 작은 원장의 색인이 미완성이라고 가정했다. 이제 보류 건수와 함께 요청 안에서 완료됐음을 확인한다. 큰 원장 시험은 채우기를 멈추고 오늘을 포함한 네 경로에 503을 요구한다. 자동 합격을 연 시험은 재작성이 끝난 뒤 돌려준 정상 합격과, 아직 준비 중일 때 검사 파일 자체에서 찾은 보수적 재검을 구분한다. 원장 마지막 변경 시각은 쓰기를 끝낸 뒤 다시 읽고 뒤따른 변경을 확인한다.
 - mvr `62e3061af7`의 응답 모델로 두 타입 생성기를 실행했다. 측정은 같은 커밋에 임시 비교 코드를 추가해 2 통과, 실패·건너뜀 0이었다.
 - mvr `5b2137c720`에서 검토자의 파일 21 통과, `test_list_waits_2026_12_30.py` 17 통과. 실패·예상 실패·건너뜀 0. 검토자의 기존 기대값을 유지하고 표시 12개를 모두 뺐다.
-- mvr `8cd6bc0fb6`에서 공개 실행 제외 대상 중 관련된 `test_review_security_third_fx_verdictout_1_2026_12_22.py` 2 통과, 실패·건너뜀 0.
+- mvr `8cd6bc0fb6`에서 공개 실행 제외 대상 중 관련된 파일 1개 2 통과, 실패·건너뜀 0.
 - mvg 52706990146, `8eeacd58c1`에서 84 통과, 1 예상 실패(Y10 변경 전), 실패·건너뜀 0. 검토자 파일과 `test_list_waits_2026_12_30.py`, `test_crosscheck_heldjoin_2026_12_30.py`, `test_index_fill_2026_12_27.py`, `test_queue_model_stops_2026_12_30.py`를 실행했다. 추가로 `test_sums_while_the_index_is_filled_2026_12_30.py`의 `test_a_later_release_that_opens_the_pass_says_no_more_either`, `test_a_large_ledger_gives_no_work_list_before_its_records_are_counted`와 `test_two_person_pages_2026_12_29.py`의 `test_a_manager_settles_such_a_reject_with_a_reason`을 실행했다. LW3의 자동 합격 허용 상태와 준비 중 거절을 확인했다.
 - mvr `8cd6bc0fb6`의 `test_queue_model_stops_2026_12_30.py` 18 통과, 실패·건너뜀 0. 여덟 가지 변경을 두 설정에서 확인하고, 실제 검사 파일이 있는 프로젝트에서 네 표기와 오늘·확인 목록·홈·보관 수를 비교했다.
 - mvr `8cd6bc0fb6`의 `test_held_numbers_2026_12_30.py` 23 통과, 실패·건너뜀 0. 원본 표를 다시 만들 때의 보관 수와 잘못된 합계 복구, 깊은 페이지의 읽기 비용 및 이름을 포함한다.
@@ -101,7 +101,7 @@
 - **LW4**. 일별 추이에서 이전 사실 표까지 다시 채우면 대기 색인을 묻기 전에 진행률을 반환했다. 두 작업이 겹치는 경우에도 대기 색인의 503 거절이 먼저 적용되도록 했다.
 - mvr `3fdc1cbfe0`, `test_list_waits_2026_12_30.py` 19 통과, `test_v2_operation_trends.py` 72 통과. 실패·건너뜀 0. 두 표를 함께 다시 채울 때 거절하는 경우와 사실 표만 다시 만들 때의 기존 진행 표시를 구별했다.
 - mvr `3fdc1cbfe0`의 `test_crosscheck_listread_2026_12_30.py` 21 통과, 예상 실패·실패·건너뜀 0.
-- mvr `3fdc1cbfe0`의 공개 실행 제외 대상 `test_review_security_third_fx_verdictout_1_2026_12_22.py`도 다시 실행해 2 통과, 실패·건너뜀 0. 이 커밋의 개발 서버 네 파일은 합계 114 통과다.
+- mvr `3fdc1cbfe0`의 공개 실행 제외 대상 파일 1개도 다시 실행해 2 통과, 실패·건너뜀 0. 이 커밋의 개발 서버 네 파일은 합계 114 통과다.
 
 ## 남은 확인
 
@@ -171,7 +171,7 @@
 | 파일 | 결과 |
 |---|---|
 | `test_opened_server.py`, `test_service_text_encoding.py`, `test_release_gate.py`, `test_unreadable_files_2026_12_24.py` | 121 통과 |
-| `test_one_answer_one_moment_2026_12_30.py`, `test_review_counts.py`, `test_review_security_third_fx_verdictout_1_2026_12_22.py` | 29 통과 |
+| `test_one_answer_one_moment_2026_12_30.py`, `test_review_counts.py`, 공개 실행 제외 대상 파일 1개 | 29 통과 |
 | `test_crosscheck_listread_2026_12_30.py`, `test_list_waits_2026_12_30.py`, `test_crosscheck_heldjoin_2026_12_30.py` | 52 통과 |
 | `test_lock_order_2026_12_29.py`, `test_line_request_leaves_its_number_2026_12_30.py` | 29 통과, 1 예상 실패, 1 시간 초과 |
 | `test_two_person_pages_2026_12_29.py`, `test_reports_of_open_photos_2026_12_30.py`, `test_review_list_grows_2026_12_30.py` | 81 통과 |
@@ -189,3 +189,136 @@
 - `web/e2e-http/watch-progress.spec.ts :: 오늘: 뒤처진 감시가 있는 프로젝트를 알리고 그 검사를 연다`
 
 전체 백엔드 시험은 통합 때 실행한다. 첫 인계 시점에 개발 서버 시험과 호스팅 재실행이 끝나지 않아 개발 서버 작업 폴더를 유지했다. 관련 키와 경로로 찾은 백엔드 파일 82개의 목록은 통합 담당자에게 전달했다. 전체 목록, 웹 단위 시험, 화면 캡처, GPU 학습은 이 단계에서 실행하지 않았다.
+
+## 재검토 후 적용한 기준
+
+첫 인계 뒤 `e7c1f67d59`를 합쳤다. 아래 기준이 앞의 원인별 집계와 준비 중 응답에 관한 설명에 우선한다. LR1은 `5144e58e1e`, LR2–4는 `e17b2bd90c`, LR5는 `f9bbf3ec03`에 반영했다. 시험과 저장 키 확인은 `e7de4e0016`, `5ad517b807`, `cf3fefabe0`, `57c82e1723`에 담았다.
+
+### 첫 인계의 나머지 결과
+
+- `2a94abd955`의 mvr 두 번째 묶음은 개발 서버 부하 22.41에서 시작해 17.60에서 끝났다. 첫 인계 때 진행 중이던 다섯 파일에서 652 통과, 15 예상 실패였다. 위 표의 20개 파일 전체에서 처음에 964 통과, 16 예상 실패, 1 실패, 건너뜀 0이었다. 시간 기준을 넘은 한 파일의 단독 재실행 결과는 앞에 적었다.
+- mvg http 52733596780에서 앞의 실패 여섯 건이 있던 세 파일을 같은 `2a94abd955`에서 함께 다시 실행했다. 28 통과, 실패·건너뜀 0이었다. 처음의 다섯 파일 실행에서 어느 요청이 얼마 동안 잠금을 기다렸는지 알 수 있는 서버 기록이 없다. 여섯 건의 원인을 특정하지 못했다.
+
+### 대기 사진을 세는 기준
+
+- LR1. 삭제 안내는 원장의 검사와 라인 판정 모두에 `stored_values.verdict_sql`과 `stored_values.verdict`를 사용한다. 저장한 원문은 바꾸지 않는다.
+- LR2. 한 장의 검사 영역 등 판정 근거를 확인할 수 없으면 그 사진을 기존 사유 `pass_unconfirmed`로 확인 목록에 남긴다. 색인에는 같은 모델·도착 조건이라도 저장한 판정 근거가 다르면 별도 키가 있다. 색인 밖에서 고친 사진은 현재 기록을 직접 읽는다. 이 사유에 `records_preparing`을 쓰지 않는다.
+- LR3. 출시 상태에서 모델이 단독으로 합격시킨 사진은 사람이 정할 때까지 사진별 확인에 남는다. 기준을 바꾸거나 다시 되돌려도 네 장이면 네 장이다. 이때 원인별 줄은 없다. 별도의 안내 필드를 추가하지 않았다. 사진에는 자동 합격을 열지 않았다는 기존 사유나 해당 사진에 남은 확인 사유가 있다. 자동 합격을 연 경우에만 모델에 대한 한 조치로 처리할 사진을 원인별 줄에 센다. 사진별 이의와 변화 감지 보류가 먼저다. **자동 합격을 열기 전**에는 같은 값으로 되돌렸을 때 변경 번호가 달라도 조치가 끝나도록 해야 한다. 이 동작은 이번 범위에서 제외했으며 엄격한 예상 실패 두 건으로 남겼다.
+- LR4. 파일이 없는 수를 따로 표시하는 대신 양쪽 모두 `held_now.photo_there`로 일반 파일 여부를 확인한다. 자동 합격을 연 경우 원인별 줄은 해당 근거의 사진 번호를 검사별 파일 목록과 비교한다. 삭제된 검사, 디렉터리, 사라진 파일은 세지 않는다. 먼저 색인에서 변경 표시가 있는 번호를 제외한 뒤, 그 번호는 현재 기록으로 한 번만 센다.
+- LR5. 한 프로젝트의 목록과 요약은 색인 준비가 끝나지 않으면 503 `records_preparing`으로 거절한다. 여러 프로젝트를 함께 읽는 홈은 그 프로젝트를 `uncounted`에 이름과 함께 넣는다. 오늘은 `unavailable`에 그 프로젝트 번호를 넣고 해당 프로젝트의 장수를 내지 않는다. 나머지 프로젝트는 계속 읽는다. 한 페이지의 모든 원장에 채우기 대기 시간 4초를 한 번만 배정한다.
+- 화면 코드에서 `StartScreen.tsx`의 `queue.uncounted`가 이름과 미확인 문구를 표시한다. `TodayQueue.tsx`는 `unavailable`인 프로젝트를 읽지 못한 목록에 이름으로 표시하고 합계에서 제외한다. 웹 파일과 응답 형식은 바꾸지 않았다.
+
+### LR1에서 찾은 다른 비교
+
+제품의 파이썬 코드에서 원장의 `$.verdict`를 뽑는 SQL과 `verdict`를 직접 비교하는 곳을 찾았다. 아래 위치는 `e7c1f67d59`를 합친 뒤의 소스 기준이며 경로를 생략한 파일은 `backend/api/v2/` 아래에 있다. 별도 모듈이 다루는 라인·저장 예전 형식·복사·통지의 쓰기와 복구 동작은 변경하지 않았다. 검색으로 찾은 위치가 모두 같은 오류를 일으킨다고 확인한 것은 아니다.
+
+| 용도 | 한쪽 표기를 직접 비교하거나 자체 조건으로 해석하는 위치 |
+|---|---|
+| 라인과 다른 검사의 판정 연결 | `carried.py` 77·83·92·102·108·602–669·1386–1387·1499–1530·1593–1645·1720·1753·1808·1857·2035·2596–2610·2707·2941·3044·3225·3494–3497·3591 |
+| 라인 판정 이력, 일별 수치와 표본 확인 | `decision_records.py` 184·1087·1234·1424·1753·2130·2195–2238·2937·3236, `access.py` 240–243, `review_claims.py` 681, `explanation_access.py` 254 |
+| 현장 근거와 변화 감지 | `field_evidence.py` 66·1121, `drift_watch.py` 1498·1580, `field_learning.py` 330·448·626, `inspection_evidence.py` 228, `inspection_region.py` 317 |
+| 기록·사진 보관과 복사 | `line_originals.py` 717–734·1477·1499, `live_copies.py` 454(복사 계획의 의존 여부), `record_recovery.py` 249·506·932–934·978, `restored_passes.py` 91 |
+| 통지·해제와 라인 응답 | `notice_follow.py` 120·271, `pass_releases.py` 305, `pass_stops.py` 297·614·981–983, `line_answers.py` 256·332·360–369·520, `line_inference.py` 402–490·626–649·1129–1133·1252–1276·1656–1691·1728·1799·1930 |
+| 업그레이드와 사전 확인 | `backend/team_upgrade_precheck.py` 233·238·312·354, `backend/upgrade_return.py` 553·1411 |
+
+두 표기를 직접 열거하는 예도 있다. `decision_records.py` 140–144·188·1216–1244·1465·1739·1776·1836·1864·2854·3012–3014·3071, `drift.py` 199–207, `field_evidence.py` 1079, `notice_follow.py` 649·762 등이다. `review_queue.py`의 사진 행과 `operation_trends.py`의 집계는 공통 함수로 바꾼 뒤의 값을 비교한다. 원장 이외에는 검사 파일의 결과(`inspection.py`, `inspection_counts.py`), 이미 판정한 응답과 표시용 행(`verdicts.py`, `review_counts.py`, `report_access.py`, `backend/assistant/decision_preview.py` 등)에도 같은 단어가 있다. 검사 원본의 모델 판정과 분류 이름은 원장의 최종 판정과 구분했다.
+
+### 기존 시험에서 바꾼 조건
+
+이 표의 수 쌍은 **사진별 확인, 모델 조치** 순서다. 첫 인계의 LP1 표는 열 제목대로 반대 순서다. 파일은 모두 `backend/tests/` 아래에 있다.
+
+| 파일 | 시험 | 이전 | 이후 |
+|---|---|---|---|
+| `test_one_answer_one_moment_2026_12_30.py` | `test_an_answer_under_steady_change_is_refused_and_not_mixed` | 프로젝트 없이 읽기를 대신함 | 실제 프로젝트 원장을 열고 이전과 같은 여섯 번 및 거절 코드 확인 |
+| 같은 파일 | `test_a_reject_that_comes_in_between_is_in_all_of_the_answer_or_in_nothing` | 보류 집계 직후 쓰기를 시도 | 여러 파일을 읽는 경우 원장을 놓은 직후 쓰기 성공까지 확인. 한 시점의 답과 같아야 하는 조건 유지 |
+| `test_one_verdict_at_every_exit.py` | `test_every_way_out_has_a_row` | 보류 사진을 확인하는 경로가 등록 목록에 없음 | `held_now.model_stops`와 `to_confirm` 연결을 필수로 확인 |
+| `test_scale_requests_2026_12_29.py` | `test_line_pass_rules_match_lookup_revision` | 색인 8까지만 라인 합격의 기준값 지정 | 색인 9도 버전 8과 동일한 값을 요구. 저장 표기와 검사 설정이 바뀌어도 라인 합격 여부는 동일 |
+| `test_held_line_sample_2026_12_29.py` | `test_the_list_finds_it_by_the_index_and_the_index_of_an_earlier_version_is_made_anew` | 이전 색인으로 목록을 열 수 있어야 함 | 합류한 `1b21eeb799`의 조건대로 재작성 중 목록 503, 완료 후 원장에 남은 한 장과 목록·요약의 두 수 일치. `ae1cd125c`에서 재작성 중 단독 요약의 503도 확인 |
+| `test_crosscheck_listwaits_2026_12_30.py` | `test_deleting_a_project_counts_what_waits` | OK·REVIEW에서 1장 예상 실패 | 같은 1장 조건 |
+| 같은 파일 | `test_line_and_list_hold_each_pass_once` | 변경 뒤 두 설정 모두 (0,4) | 출시 (4,0), 허용 (0,4) |
+| 같은 파일 | `test_a_pass_with_a_second_cause_stands_in_one_place` | 합계 4만 확인 | 두 설정 모두 합계 4와 (4,0) 확인 |
+| 같은 파일 | `test_the_line_counts_only_photos_that_are_there` | 출시에서 파일 한 장을 빼고 (3,0) → (0,3) | 출시 (3,0) 유지, 허용 (0,0) → (0,3) |
+| 같은 파일 | `test_unknown_cause_stays_in_the_list` | 출시에서 (4,0) | 두 설정에서 (4,0) |
+| 같은 파일 | `test_the_cause_put_right_gives_the_photos_back` | 출시 (0,4) 뒤 복귀 시 사진 4장 | 출시 변경과 복귀 모두 (4,0), 허용 (0,4) 뒤 복귀 (0,0)은 예상 실패 |
+| 같은 파일 | `test_one_damaged_record_refuses_no_other_work` | 출시에서 두 프로젝트가 모두 200 | 두 응답 조건을 유지하고 두 설정 및 색인 반영 전후에 해당 사진의 사유와 장수도 확인 |
+| 같은 파일 | `test_photos_of_one_arrival_under_two_criteria_are_told_apart` | 출시 (1,3) | 출시 (4,0), 허용 (0,3). 새 기준에 맞는 한 장은 허용 상태에서 보류되지 않음 |
+| 같은 파일 | `test_a_deleted_inspection_is_in_no_line` | 출시 (0,1) → (0,0) | 출시 (1,0), 허용 (0,1)에서 삭제 후 모두 (0,0) |
+| 같은 파일 | `test_no_line_of_a_project_without_the_right` | 출시에서 권한 있는 사람에게만 줄 한 개 | 두 설정에서 권한이 없으면 둘 다 보이지 않음. 권한이 있으면 출시 사진 한 장, 허용 조치 한 줄 |
+| 같은 파일 | `test_today_names_or_refuses_a_project_that_is_filled` | 오늘 전체 503 | 오늘 200과 준비 중인 프로젝트만 미확인. 그 프로젝트 단독 요약은 여전히 503 |
+| 같은 파일 | `test_the_overview_goes_on_beside_a_project_that_is_filled` | 200과 다른 프로젝트 및 미확인 프로젝트의 번호 | 동일 |
+| 같은 파일 | `test_no_exit_says_pass` | 홈·오늘의 503 허용. 오늘의 사진 누락은 실패 | 홈 카드는 1장이거나 이름만 있는 미확인. 오늘이 미확인이면 그 프로젝트의 수치·사진·조치 줄이 없고 다른 프로젝트에도 그 사진이 없어야 함 |
+| `test_queue_model_stops_2026_12_30.py` | `test_one_action_for_the_model` | 두 설정 모두 (0,4) | 여덟 원인별로 출시 (4,0)과 검사 화면 4장, 허용 (0,4) 및 원래의 사유와 페이지 |
+| 같은 파일 | `test_a_pass_has_only_one_place_until_the_photo_obligation_ends` | 두 설정에서 (0,4) → 연결 불가 (4,0) → 해소 (0,4) → 한 장만 이의 (1,3) → 변경 후 (1,3) → 해소 (0,4) | 출시에서는 언제나 (4,0), 허용에서는 종전의 모든 이동 조건 유지 |
+| `test_release_lock_exits.py` | `test_the_review_list_keeps_them_in_a_group_of_their_own_the_oldest_first` | 저장 평가를 닫으면 이전 합격은 모델 조치에만 있음 | 출시에서는 평가를 다시 열기 전후 동일한 사진과 순서. 허용에서만 모델 조치 한 줄. 새 검사 우선과 이전 합격의 오래된 순서 유지 |
+| `test_list_waits_2026_12_30.py` | `test_no_answer_while_incomplete` | 네 경로 모두 503 | 오늘만 해당 프로젝트를 미확인으로 두고 빈 수치 사전 반환. 나머지 503과 경로별 시간 한도 유지 |
+| `test_sums_while_the_index_is_filled_2026_12_30.py` | `test_a_large_ledger_gives_no_work_list_before_its_records_are_counted` | 네 경로 모두 503 | 홈과 오늘은 해당 프로젝트를 미확인으로 표기. 단독 목록과 검사 목록의 거절 코드와 문구 유지 |
+| `test_crosscheck_listread_2026_12_30.py` | `test_one_waiting_photo_at_both_instants` | 첫 읽기 전 변경 후 합계 1 | 원장을 놓은 직후 양방향으로 변경. 현재 응답은 변경 전 전체와 같고 다음 요청의 사진 이름은 변경 후 값 |
+| 같은 파일 | `test_dirty_order` | 뒤 사진만 고쳐 목록 순서 확인 | 앞이나 뒤를 각각 고쳐 전체 목록의 순서와 요약의 첫 사진을 확인 |
+| 같은 파일 | `test_skip_avoids_per_photo_lookups` | 24장 끝을 넘겨 파일 확인 호출 수만 확인 | 25장의 마지막 장을 조회해 일반 재검과 보류 합격 두 경로 모두 앞 24장의 이름을 읽지 않는지 확인 |
+| `test_list_waits_2026_12_30.py` | `test_another_write_invalidates_finished` | 재작성 뒤 변경 표시가 사라짐 | 쓰기 직후 완료 표식이 달라지는지도 확인. 마지막 확인 직후의 쓰기는 검토자의 `test_a_write_after_the_last_look_is_found_in_the_next_round`로 따로 확인 |
+
+LW3은 `test_a_request_cannot_complete_the_lookup_before_the_facts`를 추가했다. 사실 표를 아직 채우는 중이면 요청이 대기 색인을 먼저 완성하지 못한다. 같은 입력의 두 기준과 삭제된 검사는 표의 검토자 시험을 두 설정으로 확장했다.
+
+### 표시를 없애기 전의 시험
+
+- mvg pytest 52734875021, `f9bbf3ec03`. `test_crosscheck_listwaits_2026_12_30.py`, `test_queue_model_stops_2026_12_30.py`, `test_release_lock_exits.py`, `test_list_waits_2026_12_30.py`, `test_sums_while_the_index_is_filled_2026_12_30.py`, `test_review_counts.py`에서 281 통과, 15 실패, 4 예상 실패, 건너뜀 0. 아래 앞 12건은 예상 실패로 둔 조건을 통과했다. 끝 세 건에서는 앞 시험에서 채우기를 멈춘 프로젝트까지 미확인 명단에 들어갔다. 같은 이유로 LR5 홈 시험은 예상 실패로 남았다. 두 파일에서 매 시험마다 별도 프로젝트 폴더를 쓰는 기존 `test_drift_join_2026_12_23.server`로 바꿨다. 명단을 비교하는 조건은 유지했다.
+
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_deleting_a_project_counts_what_waits[OK]`
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_deleting_a_project_counts_what_waits[REVIEW]`
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_a_pass_with_a_second_cause_stands_in_one_place[True]`
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_a_pass_with_a_second_cause_stands_in_one_place[False]`
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_the_line_counts_only_photos_that_are_there[True]`
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_the_line_counts_only_photos_that_are_there[False]`
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_the_cause_put_right_gives_the_photos_back[criterion-True]`
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_the_cause_put_right_gives_the_photos_back[good label-True]`
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_one_damaged_record_refuses_no_other_work[True-True]`
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_one_damaged_record_refuses_no_other_work[True-False]`
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_one_damaged_record_refuses_no_other_work[False-True]`
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_one_damaged_record_refuses_no_other_work[False-False]`
+- `backend/tests/test_list_waits_2026_12_30.py::test_no_answer_while_incomplete[shipped-True]`
+- `backend/tests/test_list_waits_2026_12_30.py::test_no_answer_while_incomplete[open-False]`
+- `backend/tests/test_list_waits_2026_12_30.py::test_no_answer_while_incomplete[open-True]`
+
+- mvg pytest 52737946729, `cf3fefabe0`, 한 프로세스. `test_list_waits_2026_12_30.py`, `test_crosscheck_listread_2026_12_30.py` 전체와 아래 홈 시험에서 50 통과, 1 실패, 예상 실패·건너뜀 0. 아래 한 건은 예상 실패로 둔 조건을 통과했다. 이 실행 후 LR5 표시를 없앴다.
+
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_the_overview_goes_on_beside_a_project_that_is_filled`
+
+### LR6 맨 뒤 페이지와 원장 쓰기
+
+개발 서버에서 `57c82e1723`을 mvr로 실행했다. 시험 프로세스 하나에서 검사 40개에 각각 2만 장씩 합성한 합격 기록 80만 건을 사용했다. 사진은 빈 일반 파일의 하드 링크로 만들었고 보관된 원본을 복사하지 않았다. 마지막의 원장은 1,704,226,816바이트였다. 2만 건 예비 실행과 80만 건 본 실행은 각각 1 통과였다. 측정용 임시 파일과 데이터는 실행을 마치고 지웠다.
+
+출시 설정에서 한 번에 20장씩 `GET /review`를 요청했다. 아래 수치는 조건별 네 번 중 각 열의 최댓값이다. 부하는 14.92–16.96이었다. 원장을 연결한 SQLite의 `BEGIN`부터 `COMMIT` 또는 `ROLLBACK`을 시작하기까지의 시간은 SQL 추적으로 쟀다. 이는 트랜잭션 시간이며 실제 쓰기 대기는 따로 쟀다.
+
+|마지막 페이지의 조건|시작 위치|응답 시간|가장 긴 트랜잭션|한 요청의 트랜잭션 합계|
+|---|---:|---:|---:|---:|
+|파일 모두 있음|799,980|1.325초|0.522초|0.523초|
+|100장마다 한 파일이 없음|791,980|3.053초|0.669초|1.163초|
+|위 조건에 색인에 반영되지 않은 변경 2,000건|791,980|6.534초|2.690초|4.796초|
+
+- 마지막 조건에서 한 요청을 더 보내고 첫 검사 조회가 원장을 읽기 시작한 뒤 다른 스레드의 별도 연결이 `BEGIN EXCLUSIVE`를 요청했다. 부하 16.73, 응답 6.028초, 쓰기 대기 2.031초였다. 독점 잠금을 얻자마자 돌려주었다. 실제 불합격 저장 전체의 소요 시간은 이 측정으로 알 수 없다.
+- 첫 요청은 첫 페이지였고 부하 15.36에서 4.728초 걸렸다. 그중 관측한 가장 긴 원장 트랜잭션은 0.115초였다. 첫 요청에만 드는 시간의 원인은 분리해 확인하지 않았다.
+- 파일이 없으면 먼저 가져온 후보만으로 마지막 페이지가 차지 않아 `_read_queue`가 더 많은 후보를 다시 요청한다. 색인 밖 변경도 있으면 `waiting_rows`가 `_times`로 앞서 읽은 모든 번호의 시각을 다시 가져온다. 한 요청에서 약 80만 건의 시각을 두 번 조회하며 긴 트랜잭션도 두 번 확인했다.
+- 제안은 색인을 읽을 때 번호와 시각을 함께 가져오고 변경한 사진만 별도로 시각을 읽어 순서대로 합치는 것이다. 뒤쪽 페이지에서는 여분의 후보를 더 읽어 다시 읽는 경우를 줄일 수 있다. 그래도 부족하면 지금처럼 이어서 읽어야 한다. 짧게 나누어 읽으려면 같은 연결에서 정렬 키로 이어 가되, 읽기 전후 `mes.data_version`과 파일 교체 여부 및 설정을 대조해 달라졌을 때 전부 다시 읽거나 거절해야 한다. 대조 없이 원장을 먼저 놓으면 한 응답에 두 시점이 섞일 수 있다. Y2를 유지하는 것이 전제다. 이 제안은 구현하거나 시간을 재지 않았다. 이번 출시에서는 위 조건에서 사람의 저장이 약 2초 기다리는 경우를 허용한다. 라인을 열기 전에는 목록을 읽느라 라인의 응답이 기다리지 않도록 해야 한다.
+
+### 두 번째 인계의 실행 기록
+
+`57c82e1723`의 개발 서버 mvr 검사에서 부하 19.44로 시작해 16.19로 끝났다. 네 프로세스에서 408 통과, 3 예상 실패, 실패와 건너뜀 0이었다. 아래 파일은 모두 `backend/tests/` 아래에 있다.
+
+| 시험 파일 | 결과 |
+|---|---|
+| `test_crosscheck_listwaits_2026_12_30.py`, `test_review_counts.py` | 83 통과, 2 예상 실패 |
+| `test_release_lock_exits.py`, `test_one_answer_one_moment_2026_12_30.py` | 120 통과, 1 예상 실패 |
+| `test_sums_while_the_index_is_filled_2026_12_30.py`, `test_queue_model_stops_2026_12_30.py`, `test_list_waits_2026_12_30.py`, `test_crosscheck_listread_2026_12_30.py` | 135 통과 |
+| `test_opened_server.py`, `test_release_gate.py`, `test_service_text_encoding.py`, `test_review_security_third_fx_verdictout_1_2026_12_22.py` | 70 통과 |
+
+예상 실패 세 건은 다음과 같다.
+
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_the_cause_put_right_gives_the_photos_back[criterion-False]`
+- `backend/tests/test_crosscheck_listwaits_2026_12_30.py::test_the_cause_put_right_gives_the_photos_back[good label-False]`
+- `backend/tests/test_release_lock_exits.py::test_every_count_and_filter_follows_every_state_of_an_earlier_version[a person's pass, no identity of the picture, then rejected]`
+
+개발 서버 mvr에서 웹 단위 시험은 의존 파일이 없어 처음에는 시작하지 못했다. 프로젝트의 잠금 파일로 의존성을 설치한 뒤 `web/src/api/http/siteFolders.test.ts` 15건이 통과했다.
+
+`ffcd016f71`을 합친 `ae1cd125c`에는 다음 두 가지 수정이 이미 들어 있다. `d34f392b7c`가 `stored_evaluation_pass` 준비 절차를 다시 등록했고 `1b21eeb799`가 이전 색인에서는 목록을 거절하도록 시험을 고쳤다. 이 두 변경 전의 호스팅 결과와 합친 뒤의 결과를 분리했다. 목록 시험은 `bac39f724`에서 고친 부분과 합류한 시험이 겹쳐서 합류한 쪽의 원래 시간 한도를 유지하고 요약 요청에 대한 거절 검사만 더했다.
+
+분류 시험 4건은 `mvg pytest`에서 사전 학습 파일이 없을 때 건너뛰지 않고 실패한다. 공통 준비 함수 `test_evaluation_proves_its_photos_2026_12_25.trainings`가 학습기를 종료 코드 3을 내는 대역으로 바꾼다. 따라서 실제 엔진으로 학습하는 `mvg engine`보다 일반 `mvg pytest`에서 실행할 시험이다. 그러나 대역을 시작하기 전 제품이 `efficientnet_b0`의 파일을 먼저 확인한다. 두 호스팅 환경 모두 이 파일을 제공하지 않는다. 이 준비 절차는 변경하지 않았다.

@@ -97,7 +97,6 @@ test('Q47 확정 답을 받은 뒤 목록을 기다리는 동안에도 결정을
     await expect(second.locator('#main h1')).toHaveText('오늘');
     console.info('Q47 after refresh', notices);
     expect(errors).toEqual([]);
-    test.fail(true, 'Q47 확정한 결정을 목록 응답 뒤에야 알립니다.');
     expect(timely).toBe(true);
   } finally {
     release();

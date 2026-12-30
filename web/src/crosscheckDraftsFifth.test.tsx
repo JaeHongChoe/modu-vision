@@ -40,7 +40,7 @@ async function documentFor(session: ReturnType<typeof storage>) {
   };
 }
 
-it.fails('Q48 떠날 때 시작한 본인 확인이 뒤로 가기 뒤에 끝나면 보내기 전에 묻는다', async () => {
+it('Q48 떠날 때 시작한 본인 확인이 뒤로 가기 뒤에 끝나면 보내기 전에 묻는다', async () => {
   const { open, write, server, world } = draftWorld();
   write(withRegions('start'));
   const m = await documentFor(storage());
@@ -65,7 +65,7 @@ it.fails('Q48 떠날 때 시작한 본인 확인이 뒤로 가기 뒤에 끝나�
   expect([world.puts, server()]).toEqual([0, 'start']);
 });
 
-it.fails('Q49 되살린 문서가 같은 창의 다음 문서에 남긴 영역을 확인 없이 덮지 않는다', async () => {
+it('Q49 되살린 문서가 같은 창의 다음 문서에 남긴 영역을 확인 없이 덮지 않는다', async () => {
   const { open, write, world, server } = draftWorld();
   write(withRegions('start'));
   const session = storage();

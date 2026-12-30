@@ -5404,6 +5404,7 @@ export type RemovalSummary = {
   undecided?: number | null;
   secondChecks?: number | null;
   operating?: boolean | null;
+  undeliveredCorrections?: number | null;
 };
 
 export type ReplacedPhoto = {

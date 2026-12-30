@@ -26,6 +26,7 @@ unset MODU_TEST_DATA_DIR
 found=$("$VISION_AI_PYTHON" -c 'from scripts.ci.related_checks import full_pytest_references as files; print(*files(), sep="\n")')
 [[ -n $found ]] || { echo "no test file found in backend/tests" >&2; exit 1; }
 mapfile -t files <<<"$found"
+parts=$(( ${#files[@]} < 8 ? ${#files[@]} : 8 ))   # an empty part would run everything that pytest finds by itself
 out=$(mktemp -d "${TMPDIR:?}/full-suite.XXXXXXXX")
 pids=()
 cleanup() {
@@ -46,7 +47,7 @@ start=$(date +%s)
 order=()
 seed=
 if "$VISION_AI_PYTHON" -c "import pytest_randomly" 2>/dev/null; then seed=${MV_TEST_SEED:-$(( (RANDOM << 15) | RANDOM ))}; fi
-for n in {0..7}; do
+for ((n=0; n<parts; n++)); do
   shard=()
   for ((i=n; i<${#files[@]}; i+=8)); do shard+=("${files[i]}"); done
   if [[ -n $seed ]]; then order=("--randomly-seed=$seed"); fi
@@ -57,7 +58,7 @@ for n in {0..7}; do
 done
 rc=0
 for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
-for n in {0..7}; do
+for ((n=0; n<parts; n++)); do
   echo "shard $n: $(tail -1 "$out/r$n.log")"
   if ! grep -q "name=\"release_values\" value=\"$release\"" "$out/r$n.xml" 2>/dev/null; then
     echo "shard $n: its result file does not say that it ran on the values asked for ($release)"; rc=1

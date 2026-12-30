@@ -133,7 +133,9 @@ if (process.env.PAGE_READ_PORT) {
             const area = body.getBoundingClientRect();
             const bar = el.querySelector('.tl-actbar')!;
             const seen = bar.getBoundingClientRect().top - area.top;
-            const rest = () => el.getBoundingClientRect().bottom - area.bottom + 8;
+            // 단추 줄은 스크롤되는 칸의 아래 테두리 자리에 있다. 남은 거리는 글이 보이는 자리의 끝에서 잰다.
+            const shownTo = area.top + body.clientTop + body.clientHeight;
+            const rest = () => el.getBoundingClientRect().bottom - shownTo + 8;
             const last = bar.previousElementSibling as HTMLElement;
             last.style.paddingBottom = Math.max(0, seen - rest() - 12) + 'px';
             return { rest: rest(), seen, start: body.scrollTop };
@@ -180,8 +182,11 @@ if (process.env.PAGE_READ_PORT) {
     it('V12 실제 카드 끝 한 줄을 가린 상태의 키보드 승인 경계', () => {
       expect(ran).toBe(false);
     });
-    it.fails('V23 한 번 끝을 본 뒤 다시 가려져도 승인하는 순간에는 끝이 보여야 한다', () => {
-      expect(ranAfterReturn).toBe(false);
+    // 조율 담당의 판단(2026-12-30, V23): 같은 글이면 끝을 한 번 본 것으로 충분하고, 글이 바뀌면 다시 묻는다.
+    // 처음 기대는 `승인하는 순간에도 끝이 보여야 한다`(false)였다. 바뀐 글이 다시 닫는 것은 아래 V22·V12의 beforeAll과
+    // e2e/approval-end.spec.ts가 본다.
+    it('V23 한 번 끝을 본 뒤 같은 글의 앞으로 돌아가 누른 승인은 받는다', () => {
+      expect(ranAfterReturn).toBe(true);
     });
   });
 }
@@ -286,7 +291,8 @@ const b = row('b', 3);
 it('도우미는 받은 순서를 유지하며 보류가 양수이고 두 수가 있으면 나누어 적는다', () => {
   expect(comparison([a, b]).slice(1, 3)).toEqual([
     '첫째 · 사람이 확인할 사진 7장(재검 2 + 보류한 합격 후보 5)',
-    '둘째 · 재검 3장',
+    // 조율 담당의 판단(2026-12-30, V21): 전체를 재검이라고 부르지 않는다. 처음 기대는 `재검 3장`이었다.
+    '둘째 · 사람이 확인할 사진 3장',
   ]);
   expect(comparison([row('b', 1, { modelReview: 1, heldPasses: 0 }), a])[1]).toBe(
     '둘째 · 재검 1장',
@@ -720,7 +726,7 @@ it('V13 읽기 전용 첫 카드에서 양품 지정은 담당자의 일이다',
 it('검출 모델의 개별 결과에서 실제 첫 카드를 그린다', () => {
   expect(named(true)).toContain('data-testid="decision-strip"');
 });
-it.fails('V16 위치가 양호한 비운영 모델의 재평가 금지는 비운영 시험보다 우선한다', () => {
+it('V16 위치가 양호한 비운영 모델의 재평가 금지는 비운영 시험보다 우선한다', () => {
   const text = named(true);
   expect(text).toContain(ban);
   expect(text).not.toContain('비운영 검사만 가능합니다');
@@ -747,15 +753,12 @@ function otherWindow(settings: boolean) {
   stop();
   return [idle, asking].map((answer) => answer.data?.modelUse?.missed);
 }
-it.fails('V17 프로젝트만 먼저 새 설정을 읽어도 지난 답을 새 번호의 답으로 삼지 않는다', () => {
+it('V17 프로젝트만 먼저 새 설정을 읽어도 지난 답을 새 번호의 답으로 삼지 않는다', () => {
   expect(otherWindow(true)).toEqual([undefined, undefined]);
 });
-it.fails(
-  'V18 다른 창의 재평가 완료를 이력에서 읽은 뒤에는 전의 답을 지금 판단으로 삼지 않는다',
-  () => {
-    expect(otherWindow(false)).toEqual([undefined, undefined]);
-  },
-);
+it('V18 다른 창의 재평가 완료를 이력에서 읽은 뒤에는 전의 답을 지금 판단으로 삼지 않는다', () => {
+  expect(otherWindow(false)).toEqual([undefined, undefined]);
+});
 
 async function firstRead() {
   probe.refs = [];
@@ -783,12 +786,9 @@ async function firstRead() {
 it('첫 조회 중에 기준을 저장하는 순서를 만든다', async () => {
   expect((await firstRead()).before).toBe(true);
 });
-it.fails(
-  'V19 설정 변경 직전에 시작한 첫 조회가 저장 후 늦게 와도 지난 미검출 수를 쓰지 않는다',
-  async () => {
-    expect((await firstRead()).after).not.toBe(0);
-  },
-);
+it('V19 설정 변경 직전에 시작한 첫 조회가 저장 후 늦게 와도 지난 미검출 수를 쓰지 않는다', async () => {
+  expect((await firstRead()).after).not.toBe(0);
+});
 
 const unmeasured = {
   ...a,
@@ -824,10 +824,10 @@ it('비교표와 도우미가 전체 재검 미측정을 재검 0장으로 적�
   expect(compareTable()).toContain('미측정');
   expect(comparison([compact(unmeasured), compact(b)])[1]).toBe('첫째');
 });
-it.fails('V20 비교표에 미측정 장수의 비율을 0%로 덧붙이지 않는다', () => {
+it('V20 비교표에 미측정 장수의 비율을 0%로 덧붙이지 않는다', () => {
   expect(compareTable()).not.toContain('전체의 0%');
 });
-it.fails('V21 도우미에서 한 항목만 알려진 경우 전체 장수를 모델의 재검 수로 쓰지 않는다', () => {
+it('V21 도우미에서 한 항목만 알려진 경우 전체 장수를 모델의 재검 수로 쓰지 않는다', () => {
   const partial = [row('a', 7, { heldPasses: 5 }), row('a', 7, { modelReview: 2 })];
   expect(
     partial.map((model) => comparison([compact(model), compact(b)])[1]?.includes('재검 7장')),
@@ -1010,7 +1010,7 @@ if (process.env.PAGE_READ_PORT) {
       expect(clipped.filter((z) => z !== 2)).toEqual([]);
       expect(blocked.filter((z) => z !== 2)).toEqual([]);
     });
-    it.fails('V22 브라우저 200% 확대에서도 승인 안내와 키보드 End 경로를 유지한다', () => {
+    it('V22 브라우저 200% 확대에서도 승인 안내와 키보드 End 경로를 유지한다', () => {
       expect({ clipped, blocked }).toEqual({ clipped: [], blocked: [] });
     });
   });
@@ -1025,7 +1025,7 @@ it('로그인이 끝나면 새 사람에게 지난 예상량과 재평가 이력
 });
 
 // 실제 N1에도 6을 60으로 표시하는 변이를 넣어 대조했다. 문자열 포함 단언은 숫자 경계를 확인하지 않는다.
-it.fails('V24 N1의 보류 장수 검사가 보류 60장도 6장으로 받아들이지 않는다', () => {
+it('V24 N1의 보류 장수 검사가 보류 60장도 6장으로 받아들이지 않는다', () => {
   const spec = readFileSync(
     resolve(import.meta.dirname, '../e2e-http/page-numbers.spec.ts'),
     'utf8',

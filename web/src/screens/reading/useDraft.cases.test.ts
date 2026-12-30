@@ -789,22 +789,77 @@ describe('문서가 가진 초안들', () => {
       },
     );
 
-    it('브라우저가 되살린 문서도 떠나기 전에 만든 것을 다시 묻는다', async () => {
-      const { m, d } = await maker();
+    /** 브라우저가 문서를 넣어 두거나(pagehide) 되살린다(pageshow) */
+    const stored = (m: { target: EventTarget }, name: 'pagehide' | 'pageshow') =>
+      m.target.dispatchEvent(Object.assign(new Event(name), { persisted: true }));
+
+    it('브라우저가 넣어 둔 문서는 아무것도 보내지 않고, 돌아오면 다시 불러와 묻는다', async () => {
+      const { m, d, session } = await maker();
+      const reload = vi.fn();
+      Object.assign(m.target, { location: { reload } });
       const puts = world.puts;
-      m.target.dispatchEvent(new Event('pagehide'));
-      await soon();
-      expect(world.puts - puts).toBe(1);
+      stored(m, 'pagehide');
       world.down = false;
       await retried();
       m.target.dispatchEvent(new Event('online'));
+      d.retry();
       await retried();
-      m.target.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
-      await soon();
-      expect([world.puts - puts, server(), d.get().sync.state]).toEqual([1, 'first', 'question']);
+      expect([world.puts - puts, reload.mock.calls.length]).toEqual([0, 0]);
+      stored(m, 'pageshow');
+      // 다시 불러오는 동안 브라우저가 묻지 않고, 그 사이에 그린 것도 받지 않는다
+      d.update({ regions: [region('late')] });
       d.choose('mine');
+      await retried();
+      expect([reload.mock.calls.length, m.asks(), ids(d.get().draft)]).toEqual([1, false, 'a']);
+      const again = await load(session);
+      const c = again.windowDraft(api, place);
+      c.open();
+      await retried();
+      expect([world.puts - puts, server(), c.get().sync.state]).toEqual([0, 'first', 'question']);
+      c.choose('mine');
       await soon();
-      expect([server(), d.get().sync.state]).toEqual(['a', 'saved']);
+      expect([server(), c.get().sync.state]).toEqual(['a', 'saved']);
+    });
+
+    it('보내지 않은 것이 없는 문서도 돌아오면 다시 불러온다', async () => {
+      const m = await load(new Map());
+      const reload = vi.fn();
+      Object.assign(m.target, { location: { reload } });
+      m.windowDraft(api, place).open();
+      await soon();
+      stored(m, 'pagehide');
+      stored(m, 'pageshow');
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('넣어 둔 뒤에 온 저장의 답은 다음 문서가 창의 저장소에 남긴 것을 지우지 않는다', async () => {
+      const session = new Map<string, string>();
+      const m = await load(session);
+      let answer!: () => void;
+      const held = new Promise<void>((done) => {
+        answer = done;
+      });
+      const slow: typeof api = {
+        ...api,
+        putRegionDraft: async (...args) => {
+          const saved = await api.putRegionDraft(...args);
+          await held;
+          return saved;
+        },
+      };
+      const d = m.windowDraft(slow, place);
+      d.open();
+      await soon();
+      d.update({ regions: [region('a')] });
+      d.flush();
+      await soon();
+      expect(server()).toBe('a');
+      stored(m, 'pagehide');
+      const next = session.get(unsentKey)!.replaceAll('"a"', '"b"');
+      session.set(unsentKey, next);
+      answer();
+      await retried();
+      expect(session.get(unsentKey)).toBe(next);
     });
 
     it('초안을 받지 않는 로그인에서 이어서 고쳤어도 다시 받게 되면 묻는다', async () => {

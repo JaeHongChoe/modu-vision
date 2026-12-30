@@ -197,7 +197,23 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
     const again = page
       .locator('article.wrong')
       .filter({ has: page.locator(`[data-photo="${photoId}"]`) });
-    await again.getByRole('button', { name: '요청 취소' }).click();
+    const withdraw = again.getByRole('button', { name: '요청 취소' });
+    await expect(withdraw).toBeEnabled();
+    // 목록이 늦게 와도 취소한 결과를 먼저 알리고, 그동안 다시 누르지 못한다
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    const lists = /\/label-requests(\?|$)/;
+    await page.route(lists, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await withdraw.click();
+    await expect(page.locator('.toast')).toHaveText('이름표 확인 요청을 취소했습니다.');
+    await expect(withdraw).toBeDisabled();
+    release();
+    await page.unroute(lists);
     await expect(
       again.getByRole('button', { name: '이름표 확인 요청', exact: true }),
     ).toBeVisible();

@@ -14,6 +14,7 @@ from typing import Any
 from backend.engine.flowchart_engine import FlowchartEngine, FlowchartPipeline, ordered_linear_nodes
 from backend.engine.industrial_adapters import read_image_safely_rgb
 from backend.engine.model_tasks import flow_model_task
+from backend.engine.native_threads import allowed_threads
 
 
 def _sha256(path: Path) -> str:
@@ -186,7 +187,7 @@ def _owned_runtime_environment(temporary: Path, options: dict[str, Any]) -> dict
     """Carry OS/device/parity settings; keep credentials, plugins and caches private."""
     allowed = ('PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'LANG', 'LC_ALL', 'LC_CTYPE',
                'CUDA_VISIBLE_DEVICES', 'NVIDIA_VISIBLE_DEVICES', 'CUDA_DEVICE_ORDER', 'PYTORCH_ENABLE_MPS_FALLBACK',
-               'HF_HUB_OFFLINE', 'TRANSFORMERS_OFFLINE', 'HF_DATASETS_OFFLINE',
+               'OMP_THREAD_LIMIT', 'HF_HUB_OFFLINE', 'TRANSFORMERS_OFFLINE', 'HF_DATASETS_OFFLINE',
                'VISION_PACKAGE_PARITY_IDENTITY', 'VISION_PACKAGE_PARITY_CUDA_BUDGET_MB')
     env = {key: os.environ[key] for key in allowed if key in os.environ}
     home, cache, scratch = temporary/'home', temporary/'cache', temporary/'tmp'
@@ -201,9 +202,10 @@ def _owned_runtime_environment(temporary: Path, options: dict[str, Any]) -> dict
                # settings also isolate its cache; source Python uses -I/-B/-X.
                PYTHONNOUSERSITE='1', PYTHONDONTWRITEBYTECODE='1',
                PYTHONPYCACHEPREFIX=str(temporary/'bytecode'))
+    threads = str(allowed_threads(options['cpu_threads']))
     for key in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'NUMEXPR_NUM_THREADS',
                 'VECLIB_MAXIMUM_THREADS', 'BLIS_NUM_THREADS'):
-        env[key] = str(options['cpu_threads'])
+        env[key] = threads
     return env
 
 
@@ -285,7 +287,7 @@ def worker_main():
     from backend.engine.runtime_configuration import runtime_options
     options=runtime_options(raw['options'])
     import torch
-    torch.set_num_threads(options['cpu_threads'])
+    torch.set_num_threads(allowed_threads(options['cpu_threads']))
     result=run_flow_package(root,Path(raw['image_path']),raw.get('image_id'),device=options['device'],cpu_threads=options['cpu_threads'],_owned_worker=True)
     output.write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8')
 

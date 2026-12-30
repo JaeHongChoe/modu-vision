@@ -163,6 +163,8 @@ function OfferedLineReview({ project, decisionId }: { project: Project; decision
   });
   const failed = save.error || release.error;
   const busy = save.isPending || open.isPending || release.isPending;
+  // 확정은 저장되었고 목록만 다시 읽는 중이다. 결과를 말하고, 저장된 판정 번호로 하는 되돌리기는 바로 받는다
+  const stored = save.isPending && Boolean(saved && save.variables.body.verdict);
   const item = saved?.item ?? (save.error || save.isPending ? save.variables?.item : current);
   const valid = enabled && /^[\w-]{1,128}$/.test(decisionId);
   const ready = valid && query.isFetchedAfterMount && !!item && item.id === 'line/' + decisionId;
@@ -226,7 +228,7 @@ function OfferedLineReview({ project, decisionId }: { project: Project; decision
     !!saved &&
     saved.outcome !== 'disagreed' &&
     saved.outcome !== 'open' &&
-    !busy &&
+    (!busy || stored) &&
     !failed;
   const decide = (verdict: Verdict, token?: ConfirmToken | null) => {
     if (!item) return;
@@ -272,7 +274,7 @@ function OfferedLineReview({ project, decisionId }: { project: Project; decision
         e.defaultPrevented ||
         e.altKey ||
         e.repeat ||
-        busy ||
+        (busy && !stored) ||
         document.querySelector('[role="dialog"],[role="alertdialog"]')
       )
         return;
@@ -537,7 +539,7 @@ function OfferedLineReview({ project, decisionId }: { project: Project; decision
                 </div>
                 <div className="decide-status small" role="status" data-place={LW.samePlace}>
                   <PlaceNote by={gate.refused} />
-                  {save.isPending ? (
+                  {save.isPending && !stored ? (
                     save.variables.body.verdict ? (
                       M.waiting
                     ) : (

@@ -147,6 +147,7 @@ def write_record(root, project, actor, removed, work, holds=None, request=None):
     line = json.dumps(dict(at=datetime.now(timezone.utc).isoformat(), project=project["id"], name=project["name"],
                            by=actor, endedRejectHolds=holds, photos=removed["photos"], models=removed["models"],
                            secondChecks=work[0] if work else None, undecided=work[1] if work else None,
+                           undeliveredCorrections=removed.get("undeliveredCorrections"),
                            **({"request": request} if request else {})),
                       ensure_ascii=False)
     try:

@@ -65,7 +65,7 @@ import { JudgmentNotice, JudgmentPhoto } from './JudgmentPhoto';
 import { common, lightbox as LB, result as M, app, detection as D } from '../../messages';
 import { DecisionStrip, type Missed } from './DecisionStrip';
 import { decisionVerdict } from '../../domain/resultDecision';
-import { inspectionBlock, pretrainedForbids, serverTrialOnly } from '../../domain/nextStep';
+import { decisionLimits, inspectionBlock, pretrainedForbids } from '../../domain/nextStep';
 import { DetectionMistakeGrid } from './DetectionMistakeGrid';
 
 interface ReviewProps {
@@ -201,14 +201,9 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         summary={R.evaluationFacts || R.dense || R.detection ? undefined : headline}
         basis={basis}
         errorsLink={canShowErrors ? '#wrong-good' : undefined}
-        boxLimit={R.dense?.next === 'boxLimit'}
-        trialOnly={serverTrialOnly(R.dense)}
+        {...decisionLimits(R.dense)}
         passCard={!pinned && !sorting && !!evidence}
         outdated={!!R.evaluationRequired && !R.currentEvaluation}
-        pretraining={R.dense?.pretrained}
-        pretrained={
-          pretrainedForbids(R.dense ?? null) && inspectionBlock(R.dense ?? null) !== 'recall'
-        }
         actions={
           <ApplyBar
             sorting={sorting}

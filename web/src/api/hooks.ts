@@ -1826,8 +1826,6 @@ export function useReevaluate(
         item,
         ...(old ?? []).filter((x) => x.id !== item.id),
       ]);
-      // 다시 평가해도 설정 번호는 그대로다. 앞의 평가로 만든 답을 직접 버린다.
-      dropRoutingForecast(qc, projectId);
       void qc.invalidateQueries({ queryKey: keys.results(projectId) });
       void qc.invalidateQueries({ queryKey: keys.models(projectId) });
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });

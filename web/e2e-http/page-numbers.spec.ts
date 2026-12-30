@@ -61,7 +61,9 @@ test('N1 세 모델의 비교 결론은 견준 두 모델의 수만 말하고 �
     '모델이 확신하지 못한 사진은 이 2개 모델이 모두 0장으로 같습니다.',
   );
   for (const at of [0, 1])
-    await expect(table.locator('tbody tr').nth(at)).toContainText('보류한 합격 후보 6');
+    await expect(
+      table.locator('tbody tr').nth(at).getByText('재검 0 + 보류한 합격 후보 6', { exact: true }),
+    ).toBeVisible();
   await capture(page, 'n1-comparison', said);
 });
 

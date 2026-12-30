@@ -32,7 +32,6 @@ def test_move_many_is_one_save(tmp_path, monkeypatch, task):
     assert 1 <= len(scans) <= 4
 
 
-@pytest.mark.xfail(strict=True, reason="Q50 autouse fixture imported by conftest is absent from engine discovery")
 def test_imported_autouse(tmp_path):
     folder = tmp_path / "backend/tests"
     folder.mkdir(parents=True)
@@ -46,7 +45,6 @@ def test_imported_autouse(tmp_path):
     assert suite.discover("engine", tmp_path) == ["backend/tests/test_use.py"]
 
 
-@pytest.mark.xfail(strict=True, reason="Q51 the fixture used by the test depends on a relatively imported helper")
 @pytest.mark.parametrize("changed", ["support", "conftest"])
 def test_changed_fixture(tmp_path, changed):
     folder = tmp_path / "backend/tests"
@@ -64,7 +62,6 @@ class RepeatedScan(AssertionError):
     pass
 
 
-@pytest.mark.xfail(strict=True, raises=RepeatedScan, reason="Q52 full photo scan for each chunk of 100 at startup")
 def test_historical_photos_are_not_all_read_per_chunk(tmp_path, monkeypatch):
     site = Site(tmp_path, "classification", 3, count=301)
     with store.transaction(site.project) as state:

@@ -25,6 +25,7 @@ from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 import torch
 from frozen_features import Features, extract, WEIGHTS, MEAN, STD
+from native_threads import allowed_threads
 from pass_cutoff import learned_good
 
 
@@ -49,7 +50,7 @@ def fit(path):
     y = np.array([i for _, i in rows])
     if set(y) != set(range(len(classes))) or len(classes) < 2:
         raise ValueError("각 클래스의 학습 사진이 필요합니다.")
-    torch.set_num_threads(3)
+    torch.set_num_threads(allowed_threads(3))
     # The adapter exposes only the reserved physical GPU to this subprocess.
     device = "cuda:0" if recipe["device"].startswith("cuda") else "cpu"
     torch.manual_seed(recipe.get("advanced", {}).get("seed", 472))

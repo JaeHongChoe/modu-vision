@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { accountError, session, SessionError, type User } from '../api/session';
 import { Button } from '../components/Button';
+import { readingDraftSync as RS } from '../messages.editorFrame';
 import { sso as S } from '../messages.notify';
 import { account as A, ssoAdmin as SA, ssoErrors } from '../messages.team';
 import { RetryNotice } from '../components/StateMessage';
@@ -194,6 +195,8 @@ export function SsoMenu({
       />
       <p className="small muted" id="link-password-note">
         {S.linkPasswordNote(name)}
+        <br />
+        {RS.beforeLink}
       </p>
       {problem && (
         <p className="form-error" role="alert" id="link-password-error">

@@ -1781,7 +1781,8 @@ def model_criterion(project, state, model_id, facts):
         if entry is None and state.get("evaluationInputs") and project.get("project_dir"):
             entry = store.job_entry(project, model_id)
         if inventory:
-            criterion["certification"]["notice"] = "이전 평가에 쓴 모델 파일을 확인할 수 없습니다. 다시 학습하십시오."
+            criterion["certification"]["notice"] = "이전 평가에 쓴 모델 파일을 확인할 수 없습니다." + release_answers.said(
+                " 다시 학습하십시오.", "")
         elif entry and "evaluationInputs" in state and (change := model_manifests.input_change(state, entry)):
             criterion["certification"]["reason"] = "other_criterion"
             criterion["certification"]["notice"] = (evaluation_orientation.sentence(dict(status="inputs", **change)) +
