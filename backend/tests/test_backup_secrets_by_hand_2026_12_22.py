@@ -216,7 +216,7 @@ def test_an_upgrade_says_when_the_overdue_backup_alert_is_off_and_changes_nothin
 
 def fail_the_backup(data):
     """The check before the stop passes, the backup itself does not: a store in the data folder is no database."""
-    (data / "other.sqlite").write_bytes(b"not a database" * 100)
+    (data / "assistant/assistant.sqlite").write_bytes(b"not a database" * 100)
 
 
 def test_a_failed_backup_leaves_nothing_behind_and_starts_the_service_again(upgrade, site):

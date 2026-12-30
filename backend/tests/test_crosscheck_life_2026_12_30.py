@@ -562,7 +562,6 @@ def test_changed_good_class_has_no_valid_line(check, monkeypatch):
 
 # Second reading. A notice has to survive both boundaries, from snapshot into the
 # archive, and from its outbox row into the body that reaches the receiver.
-@gap("K23")
 def test_lost_in_backup(check, tmp_path, monkeypatch):
     live = queue(last=2, waiting=[[2, "decision", 0, "a"]])
     archive = queue(waiting=[], address=False)
@@ -582,7 +581,6 @@ def test_lost_in_backup(check, tmp_path, monkeypatch):
     reject(errors)
 
 
-@gap("K24")
 @pytest.mark.parametrize("field", ["photoHash", "value"])
 def test_missing_notice_fact(field):
     body = (dict(decisionId="a", verdict="불합격", photoHash="a" * 64) if field == "photoHash"
@@ -596,7 +594,6 @@ def test_missing_notice_fact(field):
     reject(delivery(backup, now, [receipt]))
 
 
-@gap("K25")
 def test_return_delivery(check, tmp_path, monkeypatch):
     body = dict(decisionId="a", verdict="불합격")
     saved = queue(texts=[[1, body]], bodies=[[1, life.digest(body)]])
@@ -615,7 +612,6 @@ def test_return_delivery(check, tmp_path, monkeypatch):
     reject(check(path, before, dict(before, attempts=[attempt], pendingCount=0), step="return"))
 
 
-@gap("K26")
 def test_impossible_retry(check, tmp_path, monkeypatch):
     earlier = queue(waiting=[])
     now = queue(waiting=[], last=2, attempts=[[2, *tried()[1:]]])
@@ -638,7 +634,6 @@ def sample_pair(share):
                      daily=dict(photos=5, toPerson=round(share * 5), toPersonLow=round(low * 5), toPersonHigh=round(high * 5)))
 
 
-@gap("K27")
 def test_rounded_daily_load(check):
     old, new = sample_pair(.5000000001)
     del old["notShown"]
@@ -646,13 +641,11 @@ def test_rounded_daily_load(check):
     reject(check(M + "/routing-forecast", old, new))
 
 
-@gap("K28")
 def test_reinstall_sample(check):
     old, new = sample_pair(.5)
     reject(check(M + "/routing-forecast", old, new, step="reinstall"))
 
 
-@gap("K29")
 def test_first_verdict(check):
     record = dict(source="run", modelVerdict="NG", initialVerdict="불합격", verdict="불합격",
                   overrideHistory=[dict(revision=1, decision="NG")])
@@ -661,7 +654,6 @@ def test_first_verdict(check):
     reject(check(P + "/decisions", old, new))
 
 
-@gap("K30")
 def test_test_misses(check, monkeypatch):
     item = dict(id="m", metrics=dict(test=dict(missed=1, defects=1)))
     results = dict(split="test", evaluationFacts=dict(split="test", missed=1, defects=1))
@@ -672,14 +664,12 @@ def test_test_misses(check, monkeypatch):
     reject(check(P + "/models", dict(items=[item]), dict(items=[dict(item, modelUse=use)])))
 
 
-@gap("K30")
 def test_more_miscalls_than_defects(check):
     facts = dict(split="test", defects=1, missed=1)
     reject(check(M + "/results", dict(evaluationFacts=facts),
                  dict(evaluationFacts=dict(facts, misclassifiedDefects=2))))
 
 
-@gap("K31")
 def test_label_ending_in_plus(check):
     def answer(n):
         return dict(counts=dict(labels={"A+": n}))
@@ -698,7 +688,6 @@ def preview(speck):
     return out.getvalue()
 
 
-@gap("K32")
 def test_missing_speck(check):
     original, blank = preview(True), preview(False)
     assert life.picture(original).getpixel((20, 20))[0] < 5
@@ -706,14 +695,12 @@ def test_missing_speck(check):
     reject(check(P + "/photos/1/preview", original, blank))
 
 
-@gap("K33")
 def test_explanation_disappears(check):
     heatmap = io.BytesIO()
     life.picture(preview(True)).save(heatmap, "PNG")
     reject(check(M + "/explanations/photos/1", heatmap.getvalue(), dict(available=False, reasonCode="anything")))
 
 
-@gap("K34")
 def test_restriction_inside_value(monkeypatch):
     shown = 'MainPID=42\nEnvironment="NOTE=state MODU_SERVICE_WRITE_RESTRICTION=disabled"\n'
     monkeypatch.setenv("MV_TEAM_UNIT", "test.service")
@@ -724,7 +711,6 @@ def test_restriction_inside_value(monkeypatch):
 
 
 
-@gap("K35")
 def test_ambiguous_refusal(check):
     path = P + "/ocr/region-draft"
     earlier = dict(code="not_found")
@@ -767,7 +753,6 @@ def inspect_copies(tmp_path, monkeypatch, step):
     return copies, rows, errors, log
 
 
-@gap("K36")
 def test_defect_passes_after_return(tmp_path, monkeypatch):
     copies, rows, errors, _ = inspect_copies(tmp_path, monkeypatch, "return")
     rows[1]["verdict"] = "OK"
@@ -775,14 +760,12 @@ def test_defect_passes_after_return(tmp_path, monkeypatch):
     reject(errors)
 
 
-@gap("K37")
 def test_held_count(tmp_path, monkeypatch):
     _, _, _, log = inspect_copies(tmp_path, monkeypatch, "compare")
     assert "copies=6 passes=1" in log[-1]
     reject("held since the update=1" in log[-1])
 
 
-@gap("K38")
 def test_marked_photo_called_empty(check):
     def exported(**extra):
         record = dict(id=1, photoId="1", file_name="images/1-a.png", originalName="a.png",
@@ -796,7 +779,6 @@ def test_marked_photo_called_empty(check):
     reject(check(P + "/label-exports/yolo", exported(), exported(confirmedEmpty=True)))
 
 
-@gap("K39")
 def test_class_order(check):
     path = P + "/photos/counts"
     old = dict(counts=dict(labels={"불량": 1, "양품": 1}))

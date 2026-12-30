@@ -159,7 +159,7 @@ const hasContent = (d: ReadingDraft) =>
  * 여러 창이 함께 읽는 초안은 서버의 것 하나다. 보내지 않은 내용은 이 창만 가진다(메모리와 sessionStorage).
  * 쓸 때마다 그 내용이 시작한 판을 함께 보내고, 서버가 낡은 판이라고 거절하면 서버를 다시 읽어 사람에게 묻는다.
  * 스스로 보내는 것은 살아 있는 이 문서가 만든 것뿐이다(made). 다시 불러오거나, 창을 복제하거나, 브라우저가 되살려
- * 찾은 것은 어디서 왔는지 가리지 않고 먼저 보이고 묻는다.
+ * 찾은 것은 어디서 왔는지 가리지 않고 먼저 보이고 묻는다. 브라우저가 넣어 둔 문서는 살아 있지 않다(putAway).
  * 서버에 하는 일은 하나씩 차례로 한다.
  */
 export class WindowDraft {
@@ -247,7 +247,7 @@ export class WindowDraft {
     { automatic = false } = {},
   ) => {
     // 화면은 로그아웃하는 동안에도 잠긴다. 그래도 들어온 변경은 버리지 않고 떠나기 전에 묻는다
-    if (!settledContent(this.view.sync)) return;
+    if (putAway || !settledContent(this.view.sync)) return;
     this.content =
       typeof patch === 'function' ? patch(this.content) : { ...this.content, ...patch };
     if (!automatic || this.unsent) {
@@ -275,7 +275,7 @@ export class WindowDraft {
   };
 
   readonly show = (side: Side) => {
-    if (!this.asked || this.busy || signingOut) return;
+    if (putAway || !this.asked || this.busy || signingOut) return;
     if (side === 'server') return this.readFirst(async () => void (await this.refresh()));
     this.asked = { ...this.asked, side };
     this.emit();
@@ -284,7 +284,7 @@ export class WindowDraft {
   /** 눌렀을 때 화면에 있던 질문에만 답한다. 서버를 새로 읽는 동안에는 받지 않는다 */
   readonly choose = (side: Side) => {
     const q = this.asked;
-    if (!q || this.busy || signingOut) return;
+    if (putAway || !q || this.busy || signingOut) return;
     if (side === 'server') return this.readFirst(() => this.takeServer());
     if (q.from === 'old') {
       if (this.oldGone()) return this.readFirst(() => this.withdraw());
@@ -343,7 +343,7 @@ export class WindowDraft {
     clearTimeout(this.timer);
   }
 
-  /** 문서가 떠난다. 마지막으로 한 번 보내고, 그 뒤에 남은 것은 찾은 것으로 친다 */
+  /** 문서가 닫힌다. 마지막으로 한 번 보내고, 그 뒤에 남은 것은 찾은 것으로 친다 */
   left() {
     if (this.made) this.flush();
     this.enqueue(async () => {
@@ -373,7 +373,7 @@ export class WindowDraft {
   }
 
   private async sync(): Promise<void> {
-    if (this.paused || this.asked) return;
+    if (putAway || this.paused || this.asked) return;
     if (this.problem === 'refused' || this.problem === 'rejected') return;
     if (this.known && !this.unsent) return;
     clearTimeout(this.timer);
@@ -384,6 +384,8 @@ export class WindowDraft {
       if (!this.manual && !this.paused) this.later(retryDelay(this.checks++));
       return this.emit();
     }
+    // 누구의 로그인인지 묻는 사이에 브라우저가 이 문서를 넣어 두었을 수 있다
+    if (putAway) return;
     this.checks = 0;
     this.manual = false;
     if (!this.known || !this.made) return this.read();
@@ -392,12 +394,15 @@ export class WindowDraft {
     try {
       saved = await this.api.putRegionDraft(this.place.projectId, this.base, toServer(body));
     } catch (e) {
+      if (putAway) return;
       const code = e instanceof ApiError ? e.code : '';
       if (code === 'revision_conflict') return this.read();
       // 거절은 보낸 내용의 것이다. 그 사이 고친 내용은 아직 보내 보지 않았다
       if (REJECTED.includes(code) && !same(this.content, body)) return this.later(SAVE_DELAY_MS);
       return this.fail(e);
     }
+    // 창의 저장소에는 이제 다음 문서의 내용이 있을 수 있다. 늦은 답으로 지우거나 덮지 않는다
+    if (putAway) return;
     this.base = saved.revision;
     this.expiresAt = saved.expiresAt;
     this.problem = null;
@@ -415,6 +420,7 @@ export class WindowDraft {
   /** 서버를 읽어 이 창의 내용과 견준다 */
   private async read(): Promise<void> {
     const res = await this.fetch();
+    if (putAway) return;
     this.known = true;
     this.problem = null;
     this.attempt = 0;
@@ -510,6 +516,7 @@ export class WindowDraft {
       this.asked = { ...q, unread: true };
       return false;
     }
+    if (putAway) return false;
     this.expiresAt = res.expiresAt;
     if (res.draft && same(q.mine, res.draft)) {
       this.settle(q, res.draft, res.revision);
@@ -652,23 +659,31 @@ const warn = (event: BeforeUnloadEvent) => {
   event.returnValue = true;
 };
 let released = false;
+/**
+ * 브라우저가 이 문서를 넣어 두었다(뒤로 가기에 대비한 보관). 그때부터 이 문서는 살아 있지 않다. 아무것도 보내지
+ * 않고 창의 저장소에 쓰지도 않는다. 돌아오면 다시 불러와 새 문서로 시작하므로 거짓으로 되돌리지 않는다.
+ */
+let putAway = false;
 function guardExit() {
   if (typeof window === 'undefined') return;
   window.removeEventListener('beforeunload', warn);
-  if (!released && unsentDrafts().length > 0) window.addEventListener('beforeunload', warn);
+  if (!released && !putAway && unsentDrafts().length > 0)
+    window.addEventListener('beforeunload', warn);
 }
 
 let listening = false;
 function listen() {
   if (listening || typeof window === 'undefined') return;
   listening = true;
-  // 떠나기로 했으면 마지막으로 한 번 보낸다. 브라우저가 이 문서를 되살려도 남은 것은 다시 묻는다
-  window.addEventListener('pagehide', () => unsentDrafts().forEach((d) => d.left()));
-  window.addEventListener('pageshow', (e) => {
-    if (!e.persisted) return;
-    released = false;
-    unsentDrafts().forEach((d) => d.flush());
+  // 닫히는 문서는 마지막으로 한 번 보낸다. 넣어 두는 문서는 보내지 않는다. 내용은 창의 저장소에 있고 돌아오면 묻는다
+  window.addEventListener('pagehide', (e) => {
+    if (!e.persisted) return unsentDrafts().forEach((d) => d.left());
+    putAway = true;
     guardExit();
+  });
+  // 저장된 것도 이 창의 다음 문서가 바꾸었을 수 있다. 보내지 않은 것이 없어도 다시 불러온다
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) window.location?.reload();
   });
   window.addEventListener('online', () => drafts.forEach((d) => d.reconnected()));
   window.addEventListener('mv-expired', () => drafts.forEach((d) => d.signedOut()));

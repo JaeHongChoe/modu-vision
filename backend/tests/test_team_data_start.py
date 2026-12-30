@@ -258,7 +258,11 @@ def test_restore_to_an_empty_mounted_volume_on_another_machine(tmp_path, monkeyp
     inode = target.stat().st_ino
     monkeypatch.setattr(team_restore, "is_mount", lambda path: path == target)
     monkeypatch.setattr(sys, "argv", ["restore", "restore", str(target), str(archive)])
-    team_restore.main()
+    old_mask = os.umask(0o077)
+    try:
+        team_restore.main()
+    finally:
+        os.umask(old_mask)
     assert target.stat().st_ino == inode and (target / "accounts/accounts.sqlite").is_file()
 
 
@@ -293,3 +297,24 @@ def test_restore_command_can_create_a_missing_destination(launch, tmp_path, regi
             assert refused.returncode == 78 and tree(data.parent) == before and "--new-installation" in refused.stderr
     result = start("restore", *(["--new-installation"] if registered else []), archive)
     assert result.returncode == 0 and (data / "accounts/accounts.sqlite").is_file(), result.stderr
+
+
+def test_unreadable_account_journal_blocks_recovery_without_a_write(tmp_path):
+    import sqlite3
+    from backend.tests.prepared_installation import prepare
+
+    root = tmp_path / "data"
+    path = prepare(root)
+    with sqlite3.connect(path) as db:
+        assert db.execute("pragma journal_mode").fetchone() == ("delete",)
+    journal = path.with_name(path.name + "-journal")
+    journal.write_bytes(b"journal")
+    before = tree(root)
+    journal.chmod(0)
+    try:
+        result = run(root, "serve", "--behind-proxy")
+        assert result.returncode == 78 and "복구" in result.stderr and "저널" in result.stderr
+        assert "Traceback" not in result.stderr
+    finally:
+        journal.chmod(0o600)
+    assert tree(root) == before

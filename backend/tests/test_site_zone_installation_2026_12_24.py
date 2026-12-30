@@ -556,8 +556,8 @@ COPY --from=ghcr.io/astral-sh/uv:{uv} /uv /usr/local/bin/uv
 COPY . /opt/modu
 WORKDIR /opt/modu
 RUN UV_PYTHON_INSTALL_DIR=/opt/python uv venv --python {python} .team-backend
+RUN install -d -o 10001 -g 10001 /data/accounts && install -o 10001 -g 10001 -m 600 fixture/accounts/accounts.sqlite /data/accounts/
 USER 10001:10001
-RUN mkdir -p /data/accounts && cp fixture/accounts/accounts.sqlite /data/accounts/
 ENTRYPOINT ["deploy/offline/start"]
 """
 

@@ -411,7 +411,7 @@ export const enhancementErrors: Record<string, string> = {
   enhancement_audit_labels: '검증과 시험에 각각 양품과 불량 사진이 있어야 비교할 수 있습니다.',
   enhancement_audit_failed:
     '검증·시험 사진에서 판정 비교를 끝내지 못했습니다. 사진 파일이 바뀌었는지 확인하십시오.',
-  enhancement_mismatch: '모델에 기록된 보정 설정과 파일이 맞지 않습니다. 다시 학습하십시오.',
+  enhancement_mismatch: '학습 기록과 모델 파일의 화질 개선 설정이 달라 판정하지 않았습니다. 모델 담당자에게 다시 학습해 달라고 요청하십시오.',
   invalid_restoration_pair: '같은 장면의 서로 다른 입력 사진과 목표 사진을 지정하십시오.',
   scene_conflict:
     '같은 사진이나 같은 부품이 서로 다른 장면에 들어 있습니다. 한 장면으로 묶으십시오.',

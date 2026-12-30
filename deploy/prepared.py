@@ -107,6 +107,36 @@ def _check_accounts(root, path):
         raise DataFolderError(f"데이터 폴더 ‘{root}’의 계정 파일을 읽을 수 없습니다. 서비스 계정의 읽기 권한을 확인하십시오.")
     if not os.access(path, os.W_OK) or not os.access(path.parent, os.W_OK):
         raise DataFolderError(f"데이터 폴더 ‘{root}’의 계정 저장소에 쓸 수 없습니다. 파일과 상위 폴더의 쓰기 권한을 확인하십시오.")
+    # SQLite can modify these names while recovering a write interrupted by a power loss.
+    path = path.resolve()
+    for suffix in ("-journal", "-wal", "-shm"):
+        side = path.with_name(path.name + suffix)
+        if os.path.lexists(side) and (side.is_symlink() or not side.is_file() or side.stat().st_nlink > 1
+                                     or not os.access(side, os.R_OK | os.W_OK)):
+            raise _recovery_error(root)
+    try:
+        # The first read recovers a hot rollback journal. mode=rw can never create a missing database.
+        with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)) as db:
+            db.execute("PRAGMA schema_version").fetchone()
+            _check_header(root, path)
+            if db.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+                raise sqlite3.DatabaseError()
+            if not db.execute("SELECT id, username, salt, password_hash, administrator, disabled FROM users LIMIT 1").fetchone():
+                raise DataFolderError(f"데이터 폴더 ‘{root}’의 계정 저장소에 계정이 없습니다. 원래 디스크와 백업을 확인하십시오.")
+    except sqlite3.Error as exc:
+        if getattr(exc, "sqlite_errorcode", None) in (5, 6) or "locked" in str(exc):
+            raise ValueError(f"데이터 폴더 ‘{root}’의 계정 저장소를 다른 작업이 사용 중입니다. 작업이 끝난 뒤 다시 시도하십시오.") from exc
+        if path.with_name(path.name + "-journal").exists():
+            raise _recovery_error(root) from exc
+        _check_header(root, path)
+        raise DataFolderError(f"데이터 폴더 ‘{root}’의 계정 저장소가 손상되었거나 구조가 다릅니다. 백업을 확인하고 복원하십시오.") from exc
+
+
+def _recovery_error(root):
+    return DataFolderError(f"데이터 폴더 ‘{root}’의 계정 저장소를 복구할 수 없습니다. 디스크 상태와 계정 파일 및 저널의 읽기·쓰기 권한을 확인하십시오.")
+
+
+def _check_header(root, path):
     size = path.stat().st_size
     if not size:
         raise DataFolderError(f"데이터 폴더 ‘{root}’의 계정 파일이 비어 있습니다. 원래 디스크와 백업의 계정 파일을 확인하십시오.")
@@ -118,17 +148,6 @@ def _check_accounts(root, path):
     page = 65536 if page == 1 else page
     if len(header) < 100 or not page or size % page:
         raise DataFolderError(f"데이터 폴더 ‘{root}’의 계정 파일이 일부만 남아 있습니다. 디스크를 점검하고 온전한 백업에서 복원하십시오.")
-    try:
-        # Keep SQLite's locks. An exclusive writer is a temporary condition and needs a retry.
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-            if db.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
-                raise sqlite3.DatabaseError()
-            if not db.execute("SELECT id, username, salt, password_hash, administrator, disabled FROM users LIMIT 1").fetchone():
-                raise DataFolderError(f"데이터 폴더 ‘{root}’의 계정 저장소에 계정이 없습니다. 원래 디스크와 백업을 확인하십시오.")
-    except sqlite3.Error as exc:
-        if getattr(exc, "sqlite_errorcode", None) in (5, 6) or "locked" in str(exc):
-            raise ValueError(f"데이터 폴더 ‘{root}’의 계정 저장소를 다른 작업이 사용 중입니다. 작업이 끝난 뒤 다시 시도하십시오.") from exc
-        raise DataFolderError(f"데이터 폴더 ‘{root}’의 계정 저장소가 손상되었거나 구조가 다릅니다. 백업을 확인하고 복원하십시오.") from exc
 
 
 def require_prepared(root, *, prepare=False, new_installation=False, remember=False, starting=False, restore=False):
@@ -137,7 +156,7 @@ def require_prepared(root, *, prepare=False, new_installation=False, remember=Fa
     path = root / "accounts/accounts.sqlite"
     try:
         if root.is_dir() and not os.access(root, os.W_OK | os.X_OK):
-            raise DataFolderError(f"데이터 폴더 ‘{root}’에 쓸 수 없습니다. 디스크가 읽기 전용인지, 서비스 계정에 쓰기 권한이 있는지 확인하십시오.")
+            raise DataFolderError(f"데이터 폴더 ‘{root}’에 쓸 수 없어 계정 저장소를 복구할 수 없습니다. 디스크가 읽기 전용인지, 서비스 계정에 쓰기 권한이 있는지 확인하십시오.")
         if (root / ".team-restore-incomplete").exists():
             if restore:  # begin_restore validates the original marker before an interrupted restore can resume.
                 return

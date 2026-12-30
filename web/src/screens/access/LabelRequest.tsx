@@ -1,5 +1,5 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { keys, useApi, useCapabilities, useProject, type Project } from '../../api';
 import {
@@ -10,6 +10,7 @@ import {
   type LabelRequestView,
   type OriginalLabel,
 } from '../../api/labelRequests';
+import { useMutationWithError } from '../../api/saveMutation';
 import { Button, LinkButton } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { Pill } from '../../components/Tag';
@@ -162,8 +163,11 @@ export function WithdrawRequest({
 }) {
   const api = useApi().labelRequests!;
   const cache = useQueryClient();
-  const withdraw = useMutation({
+  const toast = useToast();
+  // 목록을 다시 읽는 동안에는 결과를 먼저 알리고 단추를 잠가 둔다
+  const withdraw = useMutationWithError<void, LabelRequestView>({
     mutationFn: () => api.withdraw(projectId, request.id, ''),
+    onSuccess: () => toast(S.withdrawn),
     onSettled: () =>
       Promise.all([
         cache.invalidateQueries({ queryKey: requestsKey(projectId) }),
@@ -307,7 +311,7 @@ export function AskLabelDialog({
   const restOnly = Boolean(batch) && asked.length === 0;
   const waiting = data?.request?.state === 'open' ? data.request : null;
   const clean = reason.trim();
-  const send = useMutation({
+  const send = useMutationWithError<void, Awaited<ReturnType<typeof api.ask>> | { items: [] }>({
     mutationFn: async () =>
       restOnly
         ? { items: [] }

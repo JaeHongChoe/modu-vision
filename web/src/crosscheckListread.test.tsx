@@ -140,6 +140,6 @@ beforeAll(async () => {
   cache.clear();
 });
 
-it.fails('Y11 답을 저장했으면 맡기 재조회가 끝나기 전에도 오늘로 돌아간다', () => {
+it('Y11 답을 저장했으면 맡기 재조회가 끝나기 전에도 오늘로 돌아간다', () => {
   expect(returnedWhileReading).toBe(true);
 });

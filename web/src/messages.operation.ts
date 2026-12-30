@@ -820,6 +820,7 @@ export const overview = {
     savedSetting: (n: number | string) => `최소 ${num(n)}장`,
     savedDifferent:
       '이 화면에서 저장한 값이 현재 기준과 다릅니다. 변경 이력에서 모델과 장수를 대조하십시오.',
+    savedReading: '저장했습니다. 현재 기준을 다시 읽는 중입니다.',
     savedUnverified: '저장을 마쳤지만 현재 기준을 확인할 수 없습니다. 다시 확인하십시오.',
     history: '모델 화면에서 변경 이력 보기',
     historyInTab: '모델 화면에서 변경 이력 보기 (새 탭)',

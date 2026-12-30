@@ -56,7 +56,10 @@ def test_a_reject_that_comes_in_between_is_in_all_of_the_answer_or_in_nothing(co
     summary = exits.terminal(case.api, other)
     stand._STORED_EVALUATION_PASSES["on"] = True
     row, = _get(case, other + "/photos")["items"]
-    before, read, asked, failed = counted(case), held_now.read, [], []
+    # A multi-file answer ends its ledger transaction in Moment.read. Pause
+    # after that return, not inside its nested request for the held passes.
+    owner = held_now.Moment if counted in (first_page, list_of_inspections, change_watch) else held_now
+    before, read, asked, failed = counted(case), owner.read, [], []
 
     def reject():
         try:
@@ -72,10 +75,12 @@ def test_a_reject_that_comes_in_between_is_in_all_of_the_answer_or_in_nothing(co
             person.start()
             person.join(5)   # an answer in one transaction lets nobody store until it was read: then it is stored after it
             asked.append(person)
+            if owner is held_now.Moment:
+                assert not person.is_alive(), "the ledger must have been released before the inspection is opened"
         return found
 
     with monkeypatch.context() as meanwhile:
-        meanwhile.setattr(held_now, "read", between)
+        meanwhile.setattr(owner, "read", between)
         found = counted(case)
         asked[1].join(60)
     assert not asked[1].is_alive() and not failed, failed
@@ -84,7 +89,12 @@ def test_a_reject_that_comes_in_between_is_in_all_of_the_answer_or_in_nothing(co
     assert found in (before, after), (before, found, after)
 
 
-def test_an_answer_under_steady_change_is_refused_and_not_mixed(monkeypatch):
+def test_an_answer_under_steady_change_is_refused_and_not_mixed(monkeypatch, tmp_path):
+    # A project without a ledger has no holds to read. Only the results change here.
+    project = dict(id="p", project_dir=str(tmp_path), task="classification", name="검사")
+    store.init_project(project)
+    with decision_records.connection(store.v2_dir(project)):
+        pass
     held = iter([held_now.Held() for _ in range(6)])
 
     def read(*_, **__):
@@ -95,7 +105,7 @@ def test_an_answer_under_steady_change_is_refused_and_not_mixed(monkeypatch):
     monkeypatch.setattr(held_now, "read", read)
     monkeypatch.setattr(held_now.Moment, "_written", lambda self: object())
     with pytest.raises(held_now.ApiV2Error) as refused:
-        held_now.at_one_moment(None, None, lambda moment: moment.held)
+        held_now.at_one_moment(project, {}, lambda moment: moment.held)
     assert refused.value.code == "settings_changing" and next(held, None) is None
 
 
@@ -121,3 +131,100 @@ def test_the_watch_is_asked_of_the_same_reading(filled, reviewers, monkeypatch, 
     seen = held.watch.stops.ledger
     assert seen.same(dict(look, seq=look["seq"] + 100)) and not seen.same(dict(look, ledger="other"))
     assert type(seen.now[1]) is int   # the number of a record, which another look may compare or keep
+
+
+def test_short_commit_at_the_end_of_a_real_refill(reviewers, monkeypatch, opened_release):  # noqa: F811
+    """The ledger wait alone used up the project timeout. No hook in the reader."""
+    import os
+    import sqlite3
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+
+    from backend.api.v2 import operation_trends as trends, record_wait, unstarted
+
+    case = exits.Case(reviewers, monkeypatch)
+    stand._STORED_EVALUATION_PASSES["on"] = True
+    exits.stand_in(monkeypatch, exits.model_pass)
+    case.run = exits.upload(case.api, case.base, ["part.png", "other.png"])
+    exits.terminal(case.api, case.run)
+    expected = first_page(case)
+    directory = store.v2_dir(case.project)
+    with decision_records.connection(directory) as db:
+        db.execute("update mes.trend_lookup_fill set last=0,done=0")
+        db.execute("delete from mes.trend_waiting")
+    # More than one chunk remains, so the request cannot complete it by itself.
+    monkeypatch.setattr(trends, "FILL_CHUNK", 1)
+    with ThreadPoolExecutor(1) as pool, closing(sqlite3.connect(case.root / "run.sqlite")) as writer:
+        began = time.monotonic()
+        page = pool.submit(first_page, case)
+        time.sleep(record_wait.PROJECT_SECONDS + .4)
+        assert not page.done()
+        writer.execute("begin exclusive")
+        with decision_records.connection(directory) as db:
+            while not trends._fill_lookup(db):
+                pass
+        time.sleep(.32)
+        during = page.done()
+        writer.commit()
+        assert page.result(timeout=5) == expected
+        print("refill + short commit, seconds", round(time.monotonic() - began, 3), "load", os.getloadavg()[0])
+        assert not during
+
+        # A longer write can outlast the allowance. The card must not vanish.
+        writer.execute("begin exclusive")
+        busy = _get(case, "/api/v2/home")
+        assert not any(item["projectId"] == case.project["id"] for item in busy["items"])
+        notice, = [row for row in busy["stoppedProjects"] if row["projectId"] == case.project["id"]]
+        assert notice["reason"] == unstarted.SUMMARY and notice["message"] == unstarted.MESSAGES[unstarted.SUMMARY]
+        # Simulate losing confirmation of the reader's role at notice time.
+        with monkeypatch.context() as roles:
+            roles.setattr(unstarted, "_role", lambda *_: (False, None))
+            refused = case.api.get("/api/v2/home")
+        writer.rollback()
+        assert refused.status_code == 503 and refused.json()["code"] == "records_preparing", refused.text
+        assert first_page(case) == expected
+
+
+def test_rejects_during_real_first_pages(reviewers, monkeypatch, opened_release):  # noqa: F811
+    """HTTP against both stores. No interception of a read, write or lock."""
+    import os
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    case = exits.Case(reviewers, monkeypatch).automatic()
+    stand._STORED_EVALUATION_PASSES["on"] = False
+    exits.stand_in(monkeypatch, exits.held_pass)
+    other = exits.upload(case.api, case.base, [f"copy-{n}.png" for n in range(32)])
+    summary = exits.terminal(case.api, other)
+    stand._STORED_EVALUATION_PASSES["on"] = True
+    photos = _get(case, other + "/photos")["items"]
+    assert len(photos) == 32
+    started, done = threading.Event(), threading.Event()
+    pages, times = [], []
+
+    def reading():
+        while not done.is_set():
+            started.set()
+            pages.append(first_page(case))
+
+    load = os.getloadavg()[0]
+    with ThreadPoolExecutor(1) as pool:
+        reader = pool.submit(reading)
+        try:
+            assert started.wait(5)
+            began = time.monotonic()
+            for item in photos:
+                start = time.monotonic()
+                stand.decide(case.other, other, summary, item["id"], "NG", item["decisionRevision"],
+                             override=True).raise_for_status()
+                times.append(time.monotonic() - start)
+                if len(times) >= 3 and time.monotonic() - began >= 3:
+                    break
+                time.sleep(.1)
+        finally:
+            done.set()
+            reader.result(timeout=10)
+    print("concurrent home", len(pages), "rejects", len(times), "slowest", round(max(times), 3),
+          "seconds", round(time.monotonic() - began, 3), "load", load, os.getloadavg()[0])
+    assert len(pages) >= 2 and max(times) < 4

@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 from types import SimpleNamespace
 import zipfile
@@ -13,8 +14,11 @@ import zipfile
 from PIL import Image
 import pytest
 
+from backend.api.v2 import label_order, store
+from backend.tests.test_api_v2 import server, wait  # noqa: F401
 from backend.tests.test_closed_release_answers_2026_12_30 import comparison
 from backend.tests.test_crosscheck_comparison_2026_12_30 import ADMIN, M, P, R, attempt, blob, compare, observe, queue  # noqa: F401
+from backend.tests.test_crosscheck_verdict import project_of
 from scripts.acceptance import customer_api as life
 from scripts.rebuild.installed_smoke import photo
 
@@ -143,8 +147,8 @@ def test_a_preview_may_be_compressed_in_another_way_and_shows_the_same_photo():
     by more than that, and so do a black picture and a smaller one."""
     photos = [Image.open(io.BytesIO(photo(400 + i, kind)[0])) for i in range(6) for kind in ("good", "defect")]
     for i, one in enumerate(photos):
-        for quality in (75, 90):
-            assert life.same_picture(file_of(one, "JPEG", quality=quality, subsampling=2), file_of(one, "JPEG", quality=92, subsampling=0))
+        for quality in (85, 90, 92):   # both releases save each preview at the same quality
+            assert life.same_picture(file_of(one, "JPEG", quality=quality, subsampling=2), file_of(one, "JPEG", quality=quality, subsampling=0))
         for other in photos[i + 1:]:
             assert not life.same_picture(file_of(one, "JPEG", quality=90), file_of(other, "JPEG", quality=90)), i
     assert not life.same_picture(PNG, file_of(Image.new("RGB", photos[0].size)))
@@ -167,6 +171,69 @@ def test_the_map_of_a_decision_is_fetched(monkeypatch):
         monkeypatch.setattr(life, "api", SimpleNamespace(origin="", http=SimpleNamespace(get=get)), raising=False)
         assert life.drawn(url, told) is right
     assert {*asked} == {url + "/map.png"}
+
+
+@pytest.mark.parametrize("part, evaluated, reason, right", [
+    ("test", "test", "unrecorded", True), ("test", "test", "no_prediction", False), ("val", "test", "no_prediction", False),
+    ("val", "test", "not_evaluated", True), ("test", "val", "not_evaluated", True), ("test", "test", "not_evaluated", False),
+    ("val", "test", "unrecorded", False), ("test", "val", "no_prediction", False), (None, "test", "no_prediction", False),
+    ("val", None, "no_prediction", False), ("val", "test", "photo_changed", False), ("test", "test", "time_limit", False)])
+def test_a_map_that_was_drawn_is_only_missing_where_the_evaluation_says_why(monkeypatch, part, evaluated, reason, right):
+    """The published version drew validation and test photos; its evaluation holds the calls of one of the two."""
+    results = dict(split=evaluated, explanationPhotos=[dict(photoId="1", split=part)] if part else [])
+    monkeypatch.setattr(life, "published", {M + "/results": results}.get)
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    told = blob(dict(available=False, mapUrl=None, reasonCode=reason, reason="표시할 수 없습니다."))
+    assert life.explained(life.MODEL + "/explanations/photos/*", PNG, told, "/api/v2" + M + "/explanations/photos/1") is right
+
+
+def catalogue(**model):
+    return dict(models=[dict(dict(model="efficientnet_b0", engineAvailable=False, pretrainedChoices=[False], defaults={}, ranges={}), **model)])
+
+
+@pytest.mark.parametrize("step", ["compare", "restore-1", "restore-2"])
+@pytest.mark.parametrize("shares, right", [
+    ([.75, .25, 0.], True), ([.75, .25, 0], True), ([.75, .25, .01], False), ([.7, .3, 0.], False), ([.75, .25, False], False),
+    ([.75, .25, None], False), ([.75, .25], False), ([.75, .25, 0., 0.], False), (None, False)])
+def test_a_share_of_nothing_is_the_same_number_however_it_is_written(tmp_path, compare, step, shares, right):  # noqa: F811
+    """A project of fewer than 30 photos: the published program answers [0.75,0.25,0], this one [0.75,0.25,0.0]."""
+    path = P + "/training/catalogue"
+    new = catalogue(defaults=dict(splitRatios=shares))
+    (tmp_path / "compare").mkdir()   # a restore is held against the answer after the update as well: here the same one
+    (tmp_path / "compare/0").write_bytes(blob(new))
+    (tmp_path / "compare/0.status").write_text("200")
+    errors = compare({path: catalogue(defaults=dict(splitRatios=[.75, .25, 0]))}, {path: new}, step=step)
+    assert (errors == []) is right, errors
+
+
+def test_the_shares_of_a_small_project_are_those_of_the_product():
+    from backend.api.v2.splits import default_ratios
+    assert json.dumps(list(default_ratios(12))) == "[0.75, 0.25, 0.0]"
+    published_ones = [.75, .25, 0]
+    assert [*life.changes(published_ones, list(default_ratios(12)))] == ["[]"]   # what the second hosted life said
+
+
+@pytest.mark.parametrize("added, right", [
+    (dict(defaults=dict(splitRatios=[.7, .15, .15])), True), (dict(defaults=dict(splitRatios=[.7, "x", .15])), False),
+    (dict(defaults=dict(other=[1, 2])), False), (dict(fromNothing=dict(batchSize=8, labels=2, minimumSteps=1, photos=12, rounds=1)), True),
+    (dict(fromNothing=dict(batchSize=8, labels=[2], minimumSteps=1, photos=12, rounds=1)), False), (dict(other=dict(inner=[1, 2])), False)])
+def test_an_added_list_is_one_addition_and_its_elements_are_no_difference(compare, added, right):  # noqa: F811
+    """Also a list inside an added object. The rule of the field reads what it holds; a field without a rule is refused by its name."""
+    path = P + "/training/catalogue"
+    old, new = catalogue(), catalogue(**added)
+    assert all(place.endswith("+") and "[]" not in place.removeprefix(".models[]") for place in life.changes(old, new))
+    errors = compare({path: old}, {path: new})
+    assert (errors == []) is right, errors
+    assert all(" adds " in error for error in errors)
+
+
+@pytest.mark.parametrize("refused, right", [([], True), (["dent"], True), ([1], False), ("dent", False)])
+def test_a_list_inside_an_added_object_is_read_by_the_rule_of_the_object(compare, refused, right):  # noqa: F811
+    session = dict(state="reused", refused=refused, photos=2, defects=1, goods=1, differing=0, checkedAt=None)
+    assert [*life.changes({}, dict(sessionReuse=session))] == [".sessionReuse+"]
+    errors = compare({M + "/acceleration": {}}, {M + "/acceleration": dict(sessionReuse=session)})
+    assert (errors == []) is right, errors
+    assert all(" adds .sessionReuse" in error for error in errors)
 
 
 # ---------- one to one, by identity, in every project
@@ -484,7 +551,7 @@ RIGHT = {
     P + "/decisions": (dict(items=[dict(verdict="불합격", overrideHistory=[dict(revision=1)])]), dict(
         items=[dict(verdict="불합격", overrideHistory=[dict(revision=1)], firstAnswer=dict(verdict="재검", reasonDetails=[]))])),
     P + "/photos/counts": (dict(counts=dict(labels=dict(a=1, b=2))), dict(
-        counts=dict(labels=dict(a=1, b=2), labelOrder=["b", "a"], importedLabels={}))),
+        counts=dict(labels=dict(a=1, b=2), labelOrder=["a", "b"], importedLabels={}))),
     P + "/training/estimate": ({}, dict(singleReason=None, fromNothing=None, evaluationSample=dict(
         split="val", good=0, defects=1, minimum=5, passMinimum=None))),
     M + "/acceleration": ({}, dict(earlierApproval=None, sessionReuse=dict(
@@ -503,13 +570,20 @@ def test_only_the_update_and_a_restore_after_it_add_anything(compare, path, step
     assert (errors == []) is right, errors
 
 
-def labels(form, **added):
-    photo = dict(id=1, photoId="a", file_name="images/a.png", reviewed=True, **added)
+def labels(form, marked=True, **added):
+    """An export of one photo, with a box of the kind ``pit`` at (0, 0) or without a mark."""
+    photo = dict(id=1, photoId="a", file_name="images/a.png", reviewed=True, width=2, height=2, **added)
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as bundle:
         bundle.writestr("photos.json", json.dumps([photo]))
         if form == "coco":
-            bundle.writestr("annotations.json", json.dumps(dict(images=[photo], annotations=[dict(id=1, image_id=1)], categories=[])))
+            bundle.writestr("annotations.json", json.dumps(dict(images=[photo], categories=[dict(id=0, name="pit")], annotations=[
+                dict(id=1, image_id=1, category_id=0, bbox=[0, 0, 1, 1])] * marked)))
+        elif form == "yolo":
+            bundle.writestr("classes.txt", "pit")
+            bundle.writestr("labels/a.txt", "0 0.25 0.25 0.5 0.5" * marked)
+        elif form == "labelme":
+            bundle.writestr("images/a.json", json.dumps(dict(shapes=[dict(label="pit", shape_type="rectangle", points=[[0, 0], [1, 1]])] * marked)))
     return out.getvalue()
 
 
@@ -526,10 +600,21 @@ def test_an_export_of_labels_adds_only_where_they_come_from(monkeypatch, form, a
     assert not life.same_labels(labels(form), labels(form, **added))
 
 
-def test_a_marked_photo_is_not_confirmed_as_empty(monkeypatch):
+@pytest.mark.parametrize("form", ["coco", "yolo", "labelme"])
+def test_a_marked_photo_is_not_confirmed_as_empty(monkeypatch, form):
     monkeypatch.setattr(life, "step", "compare", raising=False)
-    assert life.same_labels(labels("yolo"), labels("yolo", confirmedEmpty=True))
-    assert not life.same_labels(labels("coco"), labels("coco", confirmedEmpty=True))
+    assert life.same_labels(labels(form, False), labels(form, False, confirmedEmpty=True))
+    assert not life.same_labels(labels(form), labels(form, confirmedEmpty=True))
+    assert not life.same_labels(labels("none"), labels("none", confirmedEmpty=True))   # no file says that it has no mark
+
+
+@pytest.mark.parametrize("form", ["coco", "yolo", "labelme"])
+@pytest.mark.parametrize("change, right", [({}, True), (dict(cls="dent"), False), (dict(x=1), False), (dict(w=2), False)])
+def test_a_box_with_an_author_is_one_of_the_marks(monkeypatch, form, change, right):
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    author = dict(cls="pit", x=0, y=0, w=1, h=1, createdBy="a", createdAt="2026-12-30T00:00:00Z") | change
+    assert life.same_labels(labels(form), labels(form, boxAuthors=[author])) is right
+    assert not life.same_labels(labels(form), labels(form, boxAuthors=[author] * 2))
 
 
 @pytest.mark.parametrize("told, right", [(dict(heldCount=0, message=None), False), (None, False), ("the product", True)])
@@ -579,3 +664,347 @@ def test_the_table_of_the_additions_speaks_of_routes_that_exist_and_in_the_words
     for file, sentences in said.items():
         text = re.sub(r'"\s*\n\s*"', "", (root / file).read_text(encoding="utf-8"))
         assert all(sentence in text for sentence in sentences), file
+
+
+# ---------- after the second reading (section 9): a notice is followed from the snapshot, by its content, and a value that follows
+# from stored facts is derived
+
+DRIFT = dict(type="drift_alert", project="p", day="2026-12-30", modelId="m", metric="volume", value=8, threshold=5, message="x")
+
+
+def filed(**notices):
+    """The keys of a queue that hold the text of each notice."""
+    texts = [[int(number.lstrip("n")), body] for number, body in notices.items()]
+    return dict(texts=texts, bodies=[[number, life.digest(body)] for number, body in texts])
+
+
+LOST = {
+    "a decision": (queue(), queue(waiting=[]), [], "a waiting notice is lost"),
+    "a decision whose event was there before the snapshot": (
+        queue(), queue(waiting=[]), [dict(delivery="1", decisionId="a")], "a waiting notice is lost"),
+    "a failed alert": (queue(failed=[[1, "drift_alert"]], waiting=[]), queue(waiting=[]), [], "a failed notice is lost"),
+    "the text of a decision": (queue(**filed(n1=text())), queue(**filed(n1=text(verdict="합격"))), [], "a waiting notice says something else"),
+    "the text of a failed alert": (queue(waiting=[], failed=[[1, "drift_alert"]], **filed(n1=DRIFT)),
+                                   queue(waiting=[], failed=[[1, "drift_alert"]], **filed(n1=dict(DRIFT, value=1))), [],
+                                   "a waiting notice says something else"),
+    "an attempt": (queue(waiting=[[1, "decision", 1, "a"]], attempts=[FAILED]), queue(), [], "the attempts do not continue those of the backup"),
+    "a decision of another project": (two(), two(waiting=[]), [], "a waiting notice is lost"),
+    "another project": (two(), queue(others={}), [], "the queue is gone")}
+
+
+def backed_up(tmp_path, monkeypatch, live, held, events, before=0):
+    errors, folder = [], tmp_path / "before"
+    folder.mkdir()
+    (tmp_path / "base").write_text(P)
+    (tmp_path / "received").write_text("".join(json.dumps(event) + "\n" for event in events))
+    (folder / "arrived").write_text(str(before))
+    if live is not None:
+        (folder / "notices").write_text(json.dumps(live))
+    for name, value in dict(root=tmp_path, step="backup", fail=errors.append, notices_in=lambda source: held).items():
+        monkeypatch.setattr(life, name, value, raising=False)
+    life.keep_notices("before", tmp_path)
+    assert json.loads((tmp_path / "before.notices").read_text()) == held
+    return errors
+
+
+@pytest.mark.parametrize("live, held, events, said", LOST.values(), ids=LOST)
+def test_a_backup_that_loses_a_notice_is_no_baseline(tmp_path, monkeypatch, live, held, events, said):
+    held = dict(held, address=False)
+    errors = backed_up(tmp_path, monkeypatch, live, held, events, before=len(events))
+    assert any(error.endswith(": " + said) for error in errors), errors
+
+
+@pytest.mark.parametrize("live, held, events", [
+    (queue(), queue(), []), (two(), two(), []), (queue(waiting=[]), queue(waiting=[], last=1), []),
+    (queue(), queue(waiting=[], attempts=[attempt()]), [dict(delivery="1", decisionId="a")]),   # it went out before the backup
+    (queue(waiting=[[1, "drift_alert", 9, None]], **filed(n1=DRIFT)),   # it failed for good, with the sentence of now
+     queue(waiting=[], failed=[[1, "drift_alert"]], **filed(n1=dict(DRIFT, message="y"))), [])])
+def test_a_backup_keeps_the_queue_as_it_was(tmp_path, monkeypatch, live, held, events):
+    assert backed_up(tmp_path, monkeypatch, live, dict(held, address=False), events) == []
+
+
+def test_without_the_queue_of_the_snapshot_nothing_can_be_told(tmp_path, monkeypatch, compare):  # noqa: F811
+    (tmp_path / "url").write_text("x")
+    assert "notices: no queue of the backup to hold them against" in compare({}, {})
+
+
+@pytest.mark.parametrize("held, live, events, said", [
+    (queue(), queue(waiting=[]), [], "a waiting notice is lost"), (two(), two(waiting=[]), [], "a waiting notice is lost"),
+    # Number 1 was a test of an earlier server, long ago. Nothing says that this decision arrived.
+    (queue(), queue(waiting=[]), [dict(delivery="1", decisionId="a")], "a waiting notice is lost"),
+    (queue(), queue(), [], None), (queue(**filed(n1=text())), queue(**filed(n1=text())), [dict(delivery="1", type="test")], None),
+    (queue(), queue(waiting=[], attempts=[attempt()]), [dict(delivery="1", decisionId="a")], None)])
+def test_a_backup_before_the_snapshot_is_held_against_it(tmp_path, monkeypatch, held, live, events, said):
+    """The removal: customer_life.sh reads its backup first and saves the answers of the server after it."""
+    script = (SCRIPTS / "customer_life.sh").read_text(encoding="utf-8")
+    assert script.index("api notices retained") < script.index("api save retained")
+    assert script.index("api save before") < script.index("api notices before")
+    errors = []
+    (tmp_path / "base").write_text(P)
+    (tmp_path / "url").write_text("x")
+    (tmp_path / "received").write_text("".join(json.dumps(event) + "\n" for event in events))
+    monkeypatch.setenv("MV_DATA", str(tmp_path))
+    queues = iter([dict(held, address=False), live])
+    for name, value in dict(root=tmp_path, step="remove", fail=errors.append, notices_in=lambda source: next(queues), routes=lambda: [],
+                            get=lambda path: dict(items=[]), service=lambda: None, verify_passes=lambda copies: None).items():
+        monkeypatch.setattr(life, name, value, raising=False)
+    life.keep_notices("retained", tmp_path)
+    assert errors == []
+    life.snapshot("retained", True)
+    assert errors == ([f"notices in the backup{' of another project' if 'others' in held else ''}: {said}"] if said else [])
+
+
+@pytest.mark.parametrize("repaired", [True, False])
+def test_the_journey_shows_a_number_key_that_moved(server, tmp_path, monkeypatch, repaired):  # noqa: F811
+    """The project that the journey makes, as the published version leaves it, read by the product with the repair and without."""
+    app, client = server
+
+    def v2(method, path, **kwargs):
+        return client.request(method, "/api/v2" + path, **kwargs).raise_for_status().json()
+
+    def import_photos(base, files, paths):
+        reply = client.post(f"/api/v2{base}/imports", files=[("files", one) for one in files], data=dict(relativePaths=paths))
+        assert wait(client, base.rpartition("/")[2], reply.raise_for_status().json()["id"])["state"] == "done"
+
+    for name, value in dict(api=SimpleNamespace(v2=v2, import_photos=import_photos), photo=photo, step="work").items():
+        monkeypatch.setattr(life, name, value, raising=False)
+    path = life.numbered() + "/photos/counts"
+    told = client.get("/api/v2" + path).json()
+    before = dict(told, counts={key: value for key, value in told["counts"].items() if key not in ("labelOrder", "importedLabels")})
+    project = project_of(app, path.split("/")[2])
+    with sqlite3.connect(store.v2_dir(project) / "catalog.sqlite") as db:
+        db.execute("DROP TABLE label_order")
+    db.close()
+    if not repaired:
+        monkeypatch.setattr(label_order, "shown_before", list)
+    folder, errors = tmp_path / "before", []
+    folder.mkdir()
+    for name, body in {"urls": ["/api/v2" + path], "events": [], "sorted": {}, "0": before, "0.status": 200}.items():
+        (folder / name).write_text(json.dumps(body))
+    http = SimpleNamespace(get=lambda url, timeout: client.get(url))
+    for name, value in dict(root=tmp_path, step="compare", api=SimpleNamespace(origin="", http=http), get=lambda path: dict(items=[]),
+                            service=lambda: None, fail=errors.append, verify_passes=lambda copies: None, expected_copies=dict).items():
+        monkeypatch.setattr(life, name, value, raising=False)
+    life.snapshot("before", False)
+    assert (errors == []) if repaired else any(".counts.labelOrder+" in error for error in errors), errors
+
+
+@pytest.mark.parametrize("step", ["compare", "return", "restore-1", "restore-2", "reinstall"])
+@pytest.mark.parametrize("body, change", [
+    (text(), dict(verdict="합격", humanVerdict="OK")), (text(), dict(verdict="재검")), (text(name="a.png"), dict(name="b.png")),
+    (DRIFT, dict(value=1)), (DRIFT, dict(more=1))])
+def test_the_text_of_a_notice_is_held_against_every_server(compare, tmp_path, monkeypatch, step, body, change):  # noqa: F811
+    kind, said = body.get("type", "decision"), "a notice arrived that says something else than the one that waited"
+    frozen = step.startswith("restore")
+    waited = queue(waiting=[[1, kind, 0, body.get("decisionId")]], address=not frozen, **filed(n1=body))
+    now = waited if frozen else queue(waiting=[], attempts=[[*attempt()[:-1], kind]])
+    observe(tmp_path, monkeypatch, waited, now, [dict(body, delivery="1")])
+    assert compare({}, {}, step=step) == []
+    observe(tmp_path, monkeypatch, waited, now, [dict(body, delivery="1", **change)])
+    assert f"notices: {said}" in compare({}, {}, step=step)
+
+
+@pytest.mark.parametrize("body", [text(verdict="재검", humanVerdict=None, reasons=["NG"], score=.5, policy=dict(threshold=.5), time="t"), DRIFT])
+def test_each_fact_of_the_queue_arrives(body):
+    waited, sent = queue(**filed(n1=body)), dict(body, delivery="1")
+    assert not life.says_otherwise(waited, 1, sent)
+    assert not life.says_otherwise(waited, 1, {key: value for key, value in sent.items() if key != "message"})
+    for key in body.keys() - {"message", "humanVerdict"}:
+        assert life.says_otherwise(waited, 1, {one: value for one, value in sent.items() if one != key}), key
+
+
+def test_the_facts_are_those_that_the_product_sends():
+    from backend.api.v2 import notice_body
+    assert {*life.DECISION_FACTS, *life.TAKEN_OVER} == notice_body.DECISION.keys() - {"noticeRevision"}
+    alerts = {kind: {*fields} - {"message"} for kind, fields in notice_body.ALERTS.items()}
+    named = {kind for kind, fields in alerts.items() if fields != {"type", "time", "project"}}
+    assert named <= life.ALERT_FACTS.keys()
+    for kind, fields in life.ALERT_FACTS.items():
+        assert {*fields} - {"project"} == alerts[kind] - {"project"}, kind
+
+
+@pytest.mark.parametrize("step", ["compare", "return", "restore-2"])
+def test_a_photo_that_was_no_pass_never_arrives_as_one(compare, tmp_path, monkeypatch, step):  # noqa: F811
+    """Whatever the number is: also for a decision that had not waited."""
+    old = {P + "/decisions": dict(items=[dict(decisionId="a", verdict="불합격", reasons=["NG"]), dict(decisionId="b", verdict="합격", reasons=["HUMAN"])])}
+    idle = queue(waiting=[], last=0, address=not step.startswith("restore"))
+    for decision, verdict, right in (("a", "합격", False), ("a", "OK", False), ("a", "불합격", True), ("b", "합격", True), ("c", "합격", True)):
+        observe(tmp_path, monkeypatch, idle, idle, [dict(delivery="3", decisionId=decision, verdict=verdict, humanVerdict=verdict)])
+        said = [error for error in compare(old, old, step=step) if "published record" in error]
+        assert (not said) is right, (decision, verdict)
+
+
+def retried(number=1, kind="drift_alert", attempts=1):
+    return dict(lineKeys=[], retryingAlerts=[dict(deliveryId=number, type=kind, attempts=attempts)])
+
+
+@pytest.mark.parametrize("answer, right", [
+    (retried(), True), (retried(attempts=2), False), (retried(kind="low_disk_space"), False), (retried(2), False), (retried(3), True),
+    (retried(3, attempts=2), False), (retried(4), False), (retried(5), False), (retried(6, "backup_failed", 3), True),
+    (retried(6, "backup_failed", 11), False), (retried(attempts=True), False), (retried(attempts=-1), False)])
+def test_an_alert_that_is_tried_again_is_one_of_the_queue(tmp_path, monkeypatch, answer, right):
+    """1 waits, 3 was delivered at its second attempt, 4 is a decision, 5 nobody knows, and of 6 only the receipt is left."""
+    monkeypatch.setattr(life, "root", tmp_path, raising=False)
+    (tmp_path / "base").write_text(P)
+    alert = [1, "drift_alert", 1, None]
+    before = queue(waiting=[alert], last=1)
+    now = queue(waiting=[alert], last=6, attempts=[[4, "t", 1, 204, None, "decision"], [3, "t", 2, 204, None, "drift_alert"],
+                                                  [3, "t", 1, None, "timeout", "drift_alert"]])
+    received = [dict(delivery="6", type="backup_failed")]
+    assert (life.notices_told(life.PROJECT + "/operations-status", answer, before, now, received) == set()) is right
+
+
+def test_only_alerts_can_be_tried_again():
+    now = queue(waiting=[], last=3, attempts=[attempt(2), [3, "t", 1, 204, None, "drift_alert"]])
+    assert life.alerts_told(queue(waiting=[]), now)[1] == 1
+
+
+@pytest.mark.parametrize("name", ["A+", "A-", "a.b", "a[]", 'a"', "length", "content", "", "A+-"])
+def test_a_name_of_the_data_is_no_sign_of_the_comparison(compare, name):  # noqa: F811
+    path = P + "/photos/counts"
+    for step in ("compare", "return"):
+        assert compare({path: dict(counts=dict(labels={name: 1}))}, {path: dict(counts=dict(labels={name: 0}))}, step=step)
+    assert compare({path: dict(counts=dict(labels={name: 1}))}, {path: dict(counts=dict(labels={}))}, step="return")
+    table = P + "/decisions?format=csv"
+    if name.strip("-+") and '"' not in name:
+        assert compare({table: f"a,{name}\n1,2\n"}, {table: f"a,{name}\n1,3\n"}, step="return")
+    assert [*life.changes({"a": {"b": 1}}, {"a": {"b": 2}})] != [*life.changes({"a.b": 1}, {"a.b": 2})]
+
+
+@pytest.mark.parametrize("ground, mark", [((118, 121, 126), (78, 81, 86)), ((40, 38, 36), (90, 88, 86)), ((214, 210, 198), (255, 255, 255))])
+def test_a_small_mark_that_is_gone_is_another_picture(ground, mark):
+    for quality in (85, 92):
+        plain = Image.new("RGB", (96, 96), ground)
+        marked = plain.copy()
+        for x in (40, 41):
+            for y in (40, 41):
+                marked.putpixel((x, y), mark)
+        whole = file_of(marked, "JPEG", quality=quality, subsampling=2)
+        assert life.same_picture(whole, file_of(marked, "JPEG", quality=quality, subsampling=0))
+        assert not life.same_picture(whole, file_of(plain, "JPEG", quality=quality, subsampling=0))
+
+
+@pytest.mark.parametrize("before, code, right", [
+    (PNG, "unrecorded", True), (PNG, "unsupported_model", False), (PNG, "no_prediction", False), (PNG, "failed", False),
+    (b'{"code":"not_found"}', "unrecorded", True), (b'{"code":"not_found"}', "unsupported_model", True), (b'{"code":"not_found"}', "no_prediction", True),
+    (b'{"code":"not_found"}', "model_missing", False), (b'{"code":"not_found"}', "photo_changed", False), (b'{"code":"not_found"}', None, False)])
+def test_a_map_is_missing_for_a_reason_that_applies(monkeypatch, before, code, right):
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    monkeypatch.setattr(life, "published", lambda path: None)   # nothing says that the photo lies outside the evaluation
+    group, told = life.MODEL + "/explanations/photos/*", dict(available=False, mapUrl=None, reasonCode=code, reason="x")
+    assert life.explained(group, before, json.dumps(told).encode(), "/x") is right
+    assert not life.explained(group, before, json.dumps(dict(told, reason="")).encode(), "/x")
+    from backend.api.v2 import explanations
+    assert {*life.NO_MAP} <= explanations.REASONS.keys()
+
+
+@pytest.mark.parametrize("line, held", [
+    ("MODU_SERVICE_WRITE_RESTRICTION=applied", "applied"), ('A=1 "MODU_SERVICE_WRITE_RESTRICTION=applied" B=2', "applied"),
+    ('"NOTE=a MODU_SERVICE_WRITE_RESTRICTION=applied"', None), ('"NOTE=\\"MODU_SERVICE_WRITE_RESTRICTION=applied\\""', None),
+    ("MODU_SERVICE_WRITE_RESTRICTION=applied MODU_SERVICE_WRITE_RESTRICTION=disabled", "applied and disabled"), ('"A=1', "unread")])
+def test_the_environment_of_the_service_is_read_by_assignments(monkeypatch, line, held):
+    monkeypatch.setenv("MV_TEAM_UNIT", "x")
+    monkeypatch.setenv("MV_DATA", "/data")
+    monkeypatch.setattr(life.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout=f"MainPID=42\nEnvironment={line}\n"))
+    monkeypatch.setattr(Path, "read_text", lambda *a, **kw: "1 0 8:1 / / rw - ext4 root rw\n")
+    running = life.service()
+    assert ("unread" in running) if held == "unread" else running["held"] == held
+
+
+def test_a_refusal_with_two_codes_is_refused_on_either_side(tmp_path, monkeypatch, compare):  # noqa: F811
+    errors, before, url = [], tmp_path / "before", "/api/v2" + P + "/ocr/region-draft"
+    once, twice = b'{"code":"not_found"}', b'{"code":"forbidden","code":"not_found"}'
+    for old, new, right in ((once, once, True), (once, twice, False), (twice, once, False), (twice, twice, False)):
+        for name, body in (("urls", json.dumps([url]).encode()), ("0", old), ("0.status", b"404")):
+            (before / name).write_bytes(body)
+        api = SimpleNamespace(origin="", http=SimpleNamespace(get=lambda url, timeout: SimpleNamespace(status_code=404, content=new)))
+        for name, value in dict(api=api, get=lambda path: dict(items=[]), fail=errors.append).items():
+            monkeypatch.setattr(life, name, value, raising=False)
+        errors.clear()
+        life.snapshot("before", False)
+        assert (errors == []) is right, (old, new, errors)
+
+
+FIRST = [dict(source=source, modelVerdict=model, initialVerdict=initial, verdict="불합격", overrideHistory=history, time="2026-12-30T02:00:00+00:00",
+              fieldAssignment=dict(automaticPass=automatic) if automatic != "absent" else None, **more)
+         for source in ("run", "watch", "api", "folder", None) for model in ("OK", "NG", None) for initial in ("합격", "불합격", "재검", None)
+         for history in ([], [dict(revision=1)], [dict(at="2026-12-30T01:00:00+00:00")], [dict(at="2026-12-30T03:00:00+00:00")])
+         for automatic in (True, False, None, "absent") for more in ({}, dict(decisionSourceRun="r"), dict(humanVerdict="NG"))]
+
+
+def test_the_first_verdict_is_that_of_the_product(monkeypatch):
+    from backend.api.v2 import field_evidence, operation_trends
+    monkeypatch.setattr(field_evidence, "assigned", lambda item: item.get("fieldAssignment") or {})
+    for record in (*FIRST, dict(rejectSample=dict(percent=5))):
+        assert life.first_verdict(record) == operation_trends.initial_verdict(record), record
+
+
+@pytest.mark.parametrize("labels, order", [
+    (["불량", "양품"], ["불량", "양품"]), (["양품", "10", "2"], ["2", "10", "양품"]), (["b", "01", "0", "a"], ["0", "b", "01", "a"]),
+    (["-1", "1.5", "4294967295", "7"], ["7", "-1", "1.5", "4294967295"])])
+def test_the_board_of_a_browser(labels, order):
+    assert life.board_order(dict.fromkeys(labels, 1)) == order
+
+
+DERIVED = {
+    "a mistake of the other kind": (M + "/results", dict(mistakes=[dict(truth="bad", prediction="good")]), "kind", "missed", "falseAlarm"),
+    "a false alarm called a miss": (M + "/results", dict(mistakes=[dict(truth="good", prediction="bad")]), "kind", "falseAlarm", "missed"),
+    "another defect called a miss": (M + "/results", dict(mistakes=[dict(truth="bad", prediction="worse")]), "kind", "other", "missed")}
+
+
+@pytest.mark.parametrize("path, old, key, right, wrong", DERIVED.values(), ids=DERIVED)
+def test_the_kind_of_a_mistake_follows_from_its_names(monkeypatch, path, old, key, right, wrong):
+    monkeypatch.setattr(life, "evaluated", lambda *place: SimpleNamespace(normal=["good"]))
+    was = old["mistakes"][0]
+    assert life.mistake_kind(right, was, (), "/api/v2" + path)
+    assert not life.mistake_kind(wrong, was, (), "/api/v2" + path)
+
+
+def test_a_reject_that_was_taken_back_stays_known(monkeypatch):
+    url, was = "/api/v2" + R + "/photos", row(decisionRevision=2)
+    listed = dict(items=[dict(decisionId="r-1", overrideHistory=[dict(revision=1, decision="NG"), dict(revision=2, decision=None)])])
+    monkeypatch.setattr(life, "published", {P + "/decisions": listed}.get)
+    assert life.rejected_before(True, was, (), url) and not life.rejected_before(False, was, (), url)
+    monkeypatch.setattr(life, "published", lambda path: None)
+    assert life.rejected_before(True, was, (), url) and not life.rejected_before(True, row(), (), url)
+
+
+def test_the_digest_in_an_export_is_that_of_the_photo(monkeypatch):
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    monkeypatch.setattr(life, "published", {P + "/photos": dict(items=[dict(id="a", photoVersion="1" * 64)])}.get)
+    url = "/api/v2" + P + "/label-exports/yolo"
+    assert life.same_labels(labels("yolo"), labels("yolo", sha256="1" * 64), url)
+    assert not life.same_labels(labels("yolo"), labels("yolo", sha256="2" * 64), url)
+
+
+@pytest.mark.parametrize("split, use, right", [
+    ("test", dict(code="misses", missed=1), True), ("test", dict(code="usable", missed=0), False), ("test", dict(code="usable", missed=None), False),
+    ("test", dict(code="not_usable", missed=None), True), ("val", dict(code="usable", missed=0), True)])
+def test_a_known_miss_is_not_forgotten(monkeypatch, split, use, right):
+    monkeypatch.setattr(life, "published", {M + "/results": dict(split="test", evaluationFacts=dict(missed=1, defects=1))}.get)
+    value = dict(name="a", sentence="b", action="c", good=1, goodPassed=1, defects=1, review=0, missUnits=0, total=2, noGoodPass=False,
+                 rangeOnly=False, noPassLine=False, wrongClasses=[], split=split, short=[]) | use
+    assert life.usable(value, {}, ({},), "/api/v2" + M + "/routing-forecast") is right
+
+
+@pytest.mark.parametrize("step", ["return", "reinstall"])
+def test_the_programs_of_a_package_change_with_the_update_only(compare, monkeypatch, step):  # noqa: F811
+    path, kept = M + "/package", {}
+    def bundle(text):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as zipped:
+            zipped.writestr("predict.py", text)
+            zipped.writestr("model", "x")
+        return out.getvalue()
+    folder = life.root / "before"
+    kept["old"], kept["new"] = bundle("a"), bundle("b")
+    for where, right in (("compare", True), (step, False)):
+        errors = []
+        (folder / "urls").write_text(json.dumps(["/api/v2" + path]))
+        (folder / "0").write_bytes(kept["old"])
+        (folder / "0.status").write_text("200")
+        api = SimpleNamespace(origin="", http=SimpleNamespace(get=lambda url, timeout: SimpleNamespace(status_code=200, content=kept["new"])))
+        for name, value in dict(step=where, api=api, get=lambda path: dict(items=[]), fail=errors.append).items():
+            monkeypatch.setattr(life, name, value, raising=False)
+        life.snapshot("before", False)
+        assert (errors == []) is right, errors

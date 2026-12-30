@@ -2247,6 +2247,7 @@ WAYS_OUT = {
     "runtime.Runtime": (assistant_photos, assistant_records),
     # Every sum, filter and list of photos: the same question once for all the photos that came in alike.
     "held_now._Watch": (search,),
+    "held_now.model_stops": (to_confirm,),
     "decision_preview._from_inspection": (approval_card,),
     "decision_preview._from_line": (line_card,),
     # It hands nothing out: would a change of the settings bring a pass of the line back? The assistant asks before a card.
@@ -2296,7 +2297,7 @@ def test_every_way_out_has_a_row():
     named = {exit for exits in WAYS_OUT.values() for exit in exits}
     assert named == {*HANDING_OUT, *SHOWN, *ON_THE_LINE, line_list, line_card, change_answer, approval_card,
                      removal_count, line_example, photo_example, photo_truth, kept_truth, proposed_label,
-                     omitted_from_backup} and set(HANDING_OUT) == set(ON_PHOTOS)
+                     omitted_from_backup, to_confirm} and set(HANDING_OUT) == set(ON_PHOTOS)
 
 
 @pytest.fixture

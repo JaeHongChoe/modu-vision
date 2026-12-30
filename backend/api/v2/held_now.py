@@ -197,6 +197,10 @@ class Held:
             # A separate word on this picture must still be settled.
             whose = f"({whose}) and (w.basis not in (select value from json_each(?)) or w.id in (select value from json_each(?)))"
             said.extend((json.dumps(sorted(self.model_only)), json.dumps(list(self.rejected))))
+            if self.unlinked:
+                # Only the reject itself can be exempt from an unlinked word.
+                whose = f"(w.id is not ? or ({whose}))"
+                said.insert(0, self.exempt)
         return f"select w.id,{reason} as reason from {passes} where {named_so} and {whose} and {where}", (*named, *said, *args)
 
     def passes(self, index=""):
@@ -477,13 +481,25 @@ def model_stops(held, db, state):
                     raise ApiV2Error(503, "records_preparing", PREPARING)
                 return code if code in MODEL_PAGE else None
 
+    # The broad release lock gives way to one remedy for a whole model. A
+    # particular reject, an unlinked word or a watch hold still needs the photo.
     counts, reasons = Counter(), {}
-    for basis, body in _bases(db, records=True):
-        if code := reason(record_recovery.readable(body) or {}):
+    if held.unlinked:
+        # At most one record is free of the objection. Do not walk every pass.
+        if not held.exempt or held.exempt.rpartition("-")[0] in held.deleted:
+            return []
+        examples = db.execute(f"""select w.basis,d.body from mes.trend_waiting w join mes.decisions d on d.id=w.id
+                                 where w.id=? and {MODEL}""", (held.exempt,))
+    else:
+        examples = _bases(db, records=True)
+    for basis, body in examples:
+        if basis not in held.closed and (code := reason(record_recovery.readable(body) or {})):
             reasons[basis] = code
-    if reasons:
-        if not held.unlinked:
-            held.model_only = reasons.keys() - held.closed.keys()
+    held.model_only = set(reasons)
+    if held.unlinked:
+        if reasons and held.exempt not in held.rejected:
+            counts.update(reasons.values())
+    elif reasons:
         if held.unkept:
             for identifier, basis in db.execute(f"select id,basis from mes.trend_waiting where kind={waiting_records.PASSED}"):
                 if basis in reasons and identifier.rpartition("-")[0] not in held.deleted:
@@ -492,19 +508,26 @@ def model_stops(held, db, state):
             for run, basis, n in db.execute("select run,basis,n from mes.trend_run_passes"):
                 if basis in reasons and run not in held.deleted:
                     counts[reasons[basis]] += n
+        # The counters include every indexed pass. Subtract only clean named
+        # objections here. Dirty replacements are accounted for once below.
+        for identifier, basis in db.execute(f"""select w.id,w.basis from json_each(?) j
+                cross join mes.trend_waiting w on w.id=j.value where {MODEL}""", (json.dumps(list(held.rejected)),)):
+            if basis in reasons and identifier.rpartition("-")[0] not in held.deleted:
+                counts[reasons[basis]] -= 1
     if held.late:
         for identifier, basis, body in db.execute(f"""select l.id,w.basis,d.body from mes.trend_lookup l
                 left join mes.trend_waiting w on w.id=l.id and w.kind={waiting_records.PASSED}
                 left join mes.decisions d on d.id=l.id where l.dirty=1"""):
             if identifier.rpartition("-")[0] in held.deleted:
                 continue
-            if basis in reasons:
+            if not held.unlinked and basis in reasons:
                 counts[reasons[basis]] -= 1
+            if identifier in held.rejected and held.rejected[identifier].reason != held.release:
+                continue
             record = record_recovery.readable(body) or {}
             if _models_own(record) and not record.get("trial") and (code := reason(record)):
                 counts[code] += 1
-                if held.release and held.rejected.get(identifier) == Hold(held.release):
-                    del held.rejected[identifier]
+                held.rejected.pop(identifier, None)
     return [dict(projectId=held.project["id"], reason=code, count=n, page=MODEL_PAGE[code])
             for code, n in sorted(counts.items()) if n > 0]
 

@@ -257,6 +257,35 @@ test('다시 불러온 뒤에는 어느 화면에서도 스스로 보내지 않�
   await expect.poll(saved).toEqual(['KB-######']);
 });
 
+test('브라우저가 넣어 두었다가 되살린 창은 보내지 않고 다시 불러와 묻는다', async ({ page }) => {
+  const { read, saved } = await started(page, '되살린 창');
+  const before = await read();
+  await page.route(DRAFT, (route) => route.abort());
+  await setPattern(page, 'KB-######');
+  await expect(line(page)).toContainText('바꾼 내용은 이 창에만 있으며');
+  await page.unroute(DRAFT);
+  const writes: string[] = [];
+  const dialogs: string[] = [];
+  page.on('request', (r) => r.method() === 'PUT' && DRAFT.test(r.url()) && writes.push(r.url()));
+  page.on('dialog', (dialog) => {
+    dialogs.push(dialog.type());
+    void dialog.accept();
+  });
+  // 시험 브라우저는 되살리기(뒤로-앞으로 캐시)를 끄고 돌므로 브라우저가 보내는 두 사건을 그대로 보낸다
+  const loaded = page.waitForEvent('load');
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  });
+  await loaded;
+  await expect(line(page)).toContainText('이 창이나 다른 창에서 저장하지 못한 초안이 남아 있으며', {
+    timeout: 20_000,
+  });
+  expect([writes, dialogs, (await read()).revision]).toEqual([[], [], before.revision]);
+  await use(page, '남아 있던 초안 사용');
+  await expect.poll(saved).toEqual(['KB-######']);
+});
+
 test('복제한 창은 따라온 변경을 보내지 않고 묻는다. 그린 창은 스스로 저장한다', async ({
   page,
   context,

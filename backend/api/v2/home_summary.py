@@ -16,7 +16,7 @@ from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
 from . import access, evaluation_jobs, inspection, listed_files, model_binding, model_description, photo_pages, release_answers, review_counts, routes, store
 from .errors import ApiV2Error, NotKnownYet
-from . import line_keys, operations_status, unstarted
+from . import line_keys, operations_status, record_wait, unstarted
 
 router = APIRouter()
 
@@ -234,7 +234,10 @@ def model_action(project, state, model_id, designated, latest, last_inspected=No
 
 def _runs(project, actor, state, archives, required, moment):
     """The inspections that the first page counts, under what holds a pass at this moment (``held_now.Moment``)."""
-    runs, names, passes = [], {}, moment.held
+    runs, names = [], {}
+    # The ledger transaction ends before we open the first inspection.
+    with record_wait.before_inspections(store.v2_dir(project)):
+        passes = moment.held
     for root in inspection.home(project).glob("[!.]*"):
         if ((root.name in archives and root.name not in required)
                 or root.is_symlink() or not store.run_file(root)):
@@ -383,6 +386,7 @@ def summarize(project, actor=None):
 def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> HomeSummary:
     actor = getattr(request.state, "team_actor", None)
     items, uncounted, seen = [], [], []
+    busy_projects = set()
     from . import carried
     from .carried import CHECK_RUNNING
     # Cut the page before omitting a stopped project. Its recovery or loss between requests must not move later rows.
@@ -411,6 +415,8 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
         except Exception as exc:
             if getattr(exc, "code", None) in (CHECK_RUNNING, "records_preparing"):
                 raise
+            if record_wait.busy(exc):
+                busy_projects.add(project["id"])
             # The project keeps its place. The log has the cause and the follow-up loop checks it again.
             if not isinstance(exc, _UnknownInspection):
                 unstarted.say(store.v2_dir(project), "The first page goes on without a project", exc)
@@ -431,6 +437,12 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
         from . import upgrade_space
         kept = upgrade_space.notice(Path(request.app.state.project_dir).parent)
         warning = dict(message=DISK_MESSAGE + (" " + kept if kept else ""), freeBytes=free, minimumFreeBytes=minimum)
+    stopped = unstarted.listed(request, seen)
+    # Keep the other projects available when the notice names the busy one.
+    # If its role cannot be confirmed now, neither disclose it nor drop it silently.
+    if busy_projects.difference(row.projectId for row in stopped):
+        from .held_now import PREPARING
+        raise ApiV2Error(503, "records_preparing", PREPARING)
     # The device is shown on the home screen only when training cannot start because of it.
     return {"places": places, "items": items, "uncounted": uncounted, "trainingDevice": training_device.problem(request), "storageWarning": warning,
-            "stoppedProjects": unstarted.listed(request, seen)}
+            "stoppedProjects": stopped}

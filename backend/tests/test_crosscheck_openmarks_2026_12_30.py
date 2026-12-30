@@ -15,10 +15,6 @@ REPO = Path(__file__).resolve().parents[2]
 EVALUATE, PREDICT, MODEL = line_inference.evaluate, routes._predict, routes._model
 
 
-def om(number, says):
-    return pytest.mark.xfail(strict=True, reason=f"OM{number} {says}")
-
-
 def tree(folder):
     return {str(p.relative_to(folder)): p.read_bytes() if p.is_file() else None for p in folder.rglob("*")}
 
@@ -171,6 +167,30 @@ def test_a_start_beside_an_account_store_that_cannot_be_used(prepared, damage):
     assert (result.returncode, after - names, "Traceback" in result.stderr) == (78, set(), False), result.stderr[-900:]
 
 
+def test_a_start_after_a_power_failure_in_a_write_of_the_accounts(prepared):
+    """What the power failure leaves: the changed file and its journal, held by nobody. Any ordinary opening rolls it back."""
+    import sqlite3
+
+    writer = sqlite3.connect(prepared.accounts, isolation_level=None)
+    writer.execute("pragma cache_size=2")
+    writer.execute("begin immediate")
+    for number in range(400):   # more than the cache holds, so the file itself is changed before the commit
+        writer.execute("insert into audit values(?,1,'admin','x',?)", (str(number), "y" * 900))
+    journal = Path(str(prepared.accounts) + "-journal")
+    left = {path: path.read_bytes() for path in (prepared.accounts, journal)}
+    writer.execute("rollback")
+    writer.close()
+    assert left[journal] and not journal.exists()
+    for path, data in left.items():
+        path.write_bytes(data)
+    first, second = prepared.start(), prepared.start()   # the service manager tries again
+    still = journal.exists()
+    with sqlite3.connect(prepared.accounts) as db:   # the control: an ordinary opening finds the account
+        assert db.execute("select count(*) from users").fetchone() == (1,)
+    assert prepared.start().returncode == 0
+    assert (first.returncode, second.returncode, still) == (0, 0, False), first.stderr[-600:]
+
+
 def test_a_start_while_another_process_holds_the_account_store(prepared):
     import sqlite3
 
@@ -312,6 +332,7 @@ def exits(case):
 
 from backend.tests import test_one_verdict_at_every_exit as every  # noqa: E402
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: E402,F401
+from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: E402,F401  (autouse)
 from backend.tests.test_team_server import team  # noqa: E402,F401
 
 
@@ -371,6 +392,11 @@ def test_a_photo_judged_with_other_enhancement_settings_than_the_training(plant,
         job["enhancement"] = recorded
     row = photo(plant.manager, inspected(plant))
     assert (row["verdict"], row["reasonCode"]) == ("REVIEW", "enhancement_mismatch"), row
+    from backend.api.v2.decision_reasons import MESSAGES
+
+    sentence = MESSAGES[row["reasonCode"]]
+    assert "모델 담당자" in sentence and "다시 학습" in sentence
+    assert f"enhancement_mismatch: '{sentence}'" in (REPO / "web/src/messages.enhancement.ts").read_text(encoding="utf-8")
 
 
 def test_good_photos_without_a_spread_of_scores(plant, monkeypatch):  # noqa: F811
@@ -543,7 +569,6 @@ def test_a_chosen_model_is_asked_and_recorded_under_the_same_basis(api_server, m
 
 # ---------------------------------------------------------------- the shown batch size
 
-@om(7, "the form shows a batch size the engine lowers")
 @pytest.mark.parametrize("task", ["detection", "segmentation"])
 def test_the_form_of_every_task_shows_the_batch_the_engine_uses(api_server, monkeypatch, task):  # noqa: F811
     """getitune_fit.fit caps the batch at the training photos for all three tasks."""
@@ -559,14 +584,25 @@ def test_the_form_of_every_task_shows_the_batch_the_engine_uses(api_server, monk
     pid = create(api, "적은 사진", task)
     if task == "detection":
         with store.transaction(_project(app, pid)) as state:
-            state["classes"] = [dict(name="불량", role="defect", color="#c00000")]
+            state["labels"] = ["불량"]
     with photo_pages.connection(_project(app, pid)) as db:
         photo_pages.insert_photos(db, {f"p_{i:032x}": dict(
             name=f"{i}.png", label="", file=f"{i}.png", split="train" if i < 2 else "val", width=64, height=64, reviewed=True,
             boxes=[dict(id="b", cls="불량", x=1, y=1, w=9, h=9)] if task == "detection" else [], sha256=f"{i:064x}",
-            added_at=time.time() + i) for i in range(4)})
-    models = api.get(f"/api/v2/projects/{pid}/training/catalogue").raise_for_status().json()["models"]
-    shown = {m["model"]: m["defaults"].get("batchSize") for m in models if m["defaults"].get("batchSize")}
+            added_at=time.time() + i) for i in range(10 if task == "detection" else 4)})
+
+    def batches():
+        models = api.get(f"/api/v2/projects/{pid}/training/catalogue").raise_for_status().json()["models"]
+        return {m["model"]: m["defaults"].get("batchSize") for m in models if m["defaults"].get("batchSize")}
+
+    # The first training redraws the split. Detection needs ten reviews, segmentation draws three of four.
+    first = batches()
+    assert {n for model, n in first.items() if model != "rfdetr_nano_obb"} == {4 if task == "detection" else 3}
+    # Only an earlier training's recorded split holds two photos in train when the rest are in val.
+    with store.transaction(_project(app, pid)) as state:
+        state["frozenTrainingSplits"] = {p["sha256"]: p["split"] for p in state["photos"].values()}
+    shown = batches()
+    assert {n for model, n in shown.items() if model != "rfdetr_nano_obb"} == {2}
     assert shown and {model: n for model, n in shown.items() if n > 2 and model != "rfdetr_nano_obb"} == {}, shown
 
 
