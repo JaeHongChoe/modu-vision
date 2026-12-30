@@ -67,5 +67,8 @@ unset TMPDIR
 printf '%s\n' "$device" > .offline-device
 if (( init )); then
     deploy/offline/start --init-only
+    echo "설치를 마쳤습니다. HTTPS 인증서를 준비하고 설치 폴더에서 deploy/offline/start로 서버를 시작하십시오."
+else
+    echo "실행 환경을 설치했습니다. 설치 폴더에서 deploy/offline/start --init-only로 첫 관리자 계정을 준비하십시오."
 fi
 trap - EXIT

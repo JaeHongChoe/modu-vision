@@ -88,14 +88,6 @@
   margin-left: var(--s-2);
 }
 
-/* 학습 화면의 샘플 안내 */
-.guide-card {
-  border-left: 3px solid var(--accent);
-}
-.guide-card p {
-  margin: 0;
-}
-
 /* 원본 확인 실패의 사진 목록 */
 .integrity-list {
   margin: 0;
