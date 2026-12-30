@@ -9,14 +9,20 @@ export function Fold({
   children,
   open,
   className,
+  onToggle,
 }: {
   summary: string;
   children: ReactNode;
   open?: boolean;
   className?: string;
+  onToggle?: (open: boolean) => void;
 }) {
   return (
-    <details className={['adv', className].filter(Boolean).join(' ')} open={open}>
+    <details
+      className={['adv', className].filter(Boolean).join(' ')}
+      open={open}
+      {...(onToggle && { onToggle: (e) => onToggle(e.currentTarget.open) })}
+    >
       <summary>{summary}</summary>
       <div className="body">{children}</div>
     </details>

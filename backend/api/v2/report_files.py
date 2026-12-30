@@ -34,17 +34,26 @@ def value_text(value):
 
 
 def write_evaluation_csv(path, tables):
-    columns = ("불량 사진 집계", "집계 사진", "불량 사진", "놓친 불량")
+    from .evaluation_orientation import AGAIN, WAITING
+    columns = ("불량 사진 집계", "집계 사진", "불량 사진")
     summary = next((table for table in tables if table.name == "모델 평가 집계"), None)
     with path.open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
         facts = dict(tables[0].rows) if summary is None or tables[0].name == "보고서 정보" else {}
         retained = ("모델 번호", "모델 삭제 시각", "사용 제한") if "모델 삭제 시각" in facts else ()
         if summary is None:
-            columns += retained
+            kinds = [key for key in ("평가 사진", "정답과 같게 분류한 사진", "다르게 분류", "재검 예상", "재검") if key in facts]
+            if "놓친 불량" not in facts and kinds[1:]:  # Sorting: without a good label nothing passes, so no defect is missed.
+                columns = tuple(kinds)
+            else:
+                if "불량을 양품으로 오분류" in facts:
+                    columns += ("불량을 양품으로 오분류",)
+                columns += ("놓친 불량", *retained)
             if "자동 합격 기준" in facts:
+                # The published name of the column. Where the pass is held it gives the reason of the hold.
                 columns += ("자동 합격 기준", "자동 합격 예외 사유")
-            for key in ("검사 구분", "검사 영역", "판정 집계 범위", "재평가 · 놓친 불량"):
+                facts["자동 합격 예외 사유"] = facts.get("자동 합격 보류 사유") or facts.get("자동 합격 예외 사유")
+            for key in ("검사 구분", "검사 영역", "판정 집계 범위", "재평가 · 놓친 불량", AGAIN, WAITING):
                 if key in facts:
                     columns += (key,)
             writer.writerow(columns)
@@ -57,11 +66,11 @@ def write_evaluation_csv(path, tables):
 
 def printed_tables(tables):
     """Keep scores and dispositions together on A4. Both halves retain the photo number."""
-    from .report_tables import Table
+    from .report_tables import CRITERION_REASON, Table
 
     audit = {"검토자", "검토 시각", "이전 검사 ID", "변경 차수"}
     if not getattr(getattr(tables, "cover", None), "sorting", False):
-        audit.update(("자동 합격 기준", "자동 합격 예외 사유"))
+        audit.update(("자동 합격 기준", CRITERION_REASON))
     for table in tables:
         if table.name != "사진별 판정" or not audit.issubset(table.columns):
             yield table
@@ -186,7 +195,7 @@ def write_xlsx(path, tables):
                     elif i == 0 and table.columns == ("항목", "내용"):
                         style = "2"
                     if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-                        numeric = "5" if index % 2 else "6"
+                        numeric = ("7" if index % 2 else "8") if layout.long_number(value) else "5" if index % 2 else "6"
                         ET.SubElement(ET.SubElement(row_node, "c", s=numeric), "v").text = str(value)
                     else:
                         cell = ET.SubElement(row_node, "c", t="inlineStr", s=style)

@@ -1,7 +1,38 @@
 import { describe, expect, it } from 'vitest';
 import { friendlyMessage } from './api/errors';
 import { modelPackage } from './messages';
-import { diskCapacity, diskRate, diskSize, storageText } from './messages.lifecycle';
+import {
+  correctionWarning,
+  diskCapacity,
+  diskRate,
+  diskSize,
+  projectRemovalWork,
+  removalWarning,
+  storageText,
+} from './messages.lifecycle';
+
+describe('프로젝트 삭제와 정정 통보', () => {
+  it('삭제 전과 후에 각각 건수를 밝히고 직접 알리도록 안내한다', () => {
+    const before = projectRemovalWork({ undeliveredCorrections: 2 });
+    const after = correctionWarning(3, true);
+    const message = '판정 번호 test-1 외 2건을 수신처에 직접 알려 주십시오.';
+    expect(
+      projectRemovalWork({ correctionMessage: message, undeliveredCorrections: 3 }).trim(),
+    ).toBe(message);
+    expect(before).toContain('2건을 보낼 수 없습니다');
+    expect(after).toContain('3건을 보내지 못했습니다');
+    for (const message of [before, after]) expect(message).toContain('수신처에 직접 알려');
+  });
+
+  it('알 수 없는 건수와 0건을 구별한다', () => {
+    for (const n of [null, undefined]) {
+      expect(projectRemovalWork({ undeliveredCorrections: n })).toContain('확인할 수 없습니다');
+      expect(correctionWarning(n, true)).toContain('확인할 수 없습니다');
+    }
+    expect(projectRemovalWork({ undeliveredCorrections: 0 })).toBe('');
+    expect(correctionWarning(0, true)).toBe('');
+  });
+});
 
 describe('여유 공간 비교', () => {
   const minimumFreeBytes = 5 * 1024 ** 3;
@@ -76,4 +107,28 @@ describe('여유 공간 비교', () => {
     expect(diskRate(capacity(totalBytes + 1).ratio)).toBe('미확인');
     expect(capacity(NaN)).toMatchObject({ lowSpace: null, free: '미확인' });
   });
+});
+
+describe('사진 원본을 확인하지 못했을 때', () => {
+  it('끝난 모델의 평가에서는 바뀐 사진과 할 일을, 그 밖에는 사진 폴더 확인을 안내한다', () => {
+    const evaluated = friendlyMessage('photo_integrity', '서버 문장', { evaluationPhoto: 'a.png' });
+    expect(evaluated).toBe(
+      '학습 후 사진이 없어졌거나 바뀌어 결과를 다시 계산할 수 없습니다: a.png. 다시 학습하십시오.',
+    );
+    const original = { evaluationPhoto: 'a.png', changed: 'original' };
+    expect(friendlyMessage('photo_integrity', '서버 문장', original)).toBe(
+      '서버에 보관한 사진 원본이 없거나 내용이 달라 결과를 계산할 수 없습니다: a.png. 관리자에게 사진 폴더 확인과 재색인을 요청하십시오.',
+    );
+    for (const details of [undefined, { photoIds: ['p_1'] }])
+      expect(friendlyMessage('photo_integrity', '서버 문장', details)).toContain('재색인');
+  });
+});
+
+it('삭제로 풀리는 보류만 구분한다', () => {
+  expect(removalWarning({ unidentified: 0, fileNames: 0, pictures: 0 })).toBe('');
+  const text = removalWarning({ unidentified: 2, fileNames: 3, pictures: 1 });
+  expect(text).toContain('프로젝트 전체의 합격을 보류한 기록 2건');
+  expect(text).toContain('같은 파일 이름의 합격을 보류한 기록 3건');
+  expect(text).toContain('같은 사진의 합격을 보류한 기록 1건');
+  expect(removalWarning(null)).toContain('확인할 수 없습니다');
 });

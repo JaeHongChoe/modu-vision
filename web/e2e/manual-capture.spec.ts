@@ -2,6 +2,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { confirmKey } from './confirm';
+import { cleanHeight, insideShot } from './manual-crop';
 
 /**
  * 사용 설명서(docs/manual)의 화면 그림을 가짜 어댑터의 합성 값으로 다시 찍는다.
@@ -22,20 +24,33 @@ mkdirSync(OUT, { recursive: true });
 const h1 = (page: Page, text: string | RegExp) =>
   expect(page.getByRole('heading', { name: text, level: 1 })).toBeVisible();
 
-async function shot(page: Page, name: string, target?: Locator) {
+async function shot(page: Page, name: string, target?: Locator, most = 1100) {
   // 알림은 3초 안에 사라진다. 머리글이 가운데에 끼지 않게 맨 위로 올린다.
   await page.waitForTimeout(3600);
   if (!target) await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(200);
   const file = join(OUT, `${name}.png`);
-  if (target) await target.screenshot({ path: file });
-  else {
-    // 머리글을 포함한 쪽 전체 (너무 길면 1100px까지)
-    const height = await page.evaluate(() => document.documentElement.scrollHeight);
+  if (target) {
+    // 카드보다 화면이 낮으면 위와 아래에 붙은 막대가 카드 가운데에 찍힌다. 찍는 동안만 감춘다.
+    const bars = (visibility: string) =>
+      page.evaluate((v) => {
+        for (const bar of document.querySelectorAll<HTMLElement>('header.top, .footdock'))
+          bar.style.visibility = v;
+      }, visibility);
+    await bars('hidden');
+    await target.screenshot({ path: file });
+    await bars('');
+  } else {
+    // 머리글을 포함한 쪽 전체 (너무 길면 most까지). 아래에 붙은 막대가 있으면 막대가 가운데에 끼지 않게 한 화면만 찍는다.
+    // 너무 길면 글줄이나 표의 줄 사이에서 자른다.
+    const docked = await page.evaluate(() =>
+      document.querySelector('.footdock, .footbar, [data-bottom-bar]') ? window.innerHeight : 0,
+    );
+    const height = docked || (await cleanHeight(page, most));
     await page.screenshot({
       path: file,
       fullPage: true,
-      clip: { x: 0, y: 0, width: 1280, height: Math.min(height, 1100) },
+      clip: { x: 0, y: 0, width: page.viewportSize()!.width, height: Math.min(height, most) },
     });
   }
 }
@@ -47,7 +62,9 @@ async function openTool(page: Page, tool: string) {
 }
 
 async function pickYolo(page: Page) {
-  const dir = mkdtempSync(join(tmpdir(), 'mv-manual-'));
+  // 화면에 고른 폴더의 이름이 나온다
+  const dir = join(mkdtempSync(join(tmpdir(), 'mv-manual-')), '이름표 자료');
+  mkdirSync(dir);
   for (let i = 0; i < 8; i++) writeFileSync(join(dir, `f${i}.txt`), '0 0.5 0.5 0.2 0.2');
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: '폴더 고르기' }).click();
@@ -81,7 +98,18 @@ test('검출: 박스 편집과 이름표 가져오기', async ({ page }) => {
   await page.getByRole('button', { name: '미리보기', exact: true }).click();
   const drawer = page.getByRole('dialog');
   await expect(drawer.getByRole('group', { name: '미리보기 결과' })).toBeVisible();
+  // 창 안에서 넘기는 내용이 다 들어가는 높이
+  const more = await drawer.evaluate((el) =>
+    Math.max(
+      0,
+      ...[el, ...el.querySelectorAll('*')].map((e) =>
+        /auto|scroll/.test(getComputedStyle(e).overflowY) ? e.scrollHeight - e.clientHeight : 0,
+      ),
+    ),
+  );
+  await page.setViewportSize({ width: 1280, height: 900 + more });
   await shot(page, 'import', drawer);
+  await page.setViewportSize({ width: 1280, height: 900 });
   await drawer.getByRole('button', { name: '가져오기', exact: true }).click();
   await expect(drawer.getByRole('status', { name: '가져오기를 마쳤습니다' })).toBeVisible();
   await shot(page, 'import-done', drawer);
@@ -97,7 +125,16 @@ test('사진 보기: 400%로 키우고 밝기·대비를 연 박스 편집기', 
   await expect(stage.locator('.zs-viewport')).toHaveAttribute('data-zoom', '4.0000');
   await stage.getByRole('button', { name: '밝기·대비' }).click();
   await stage.getByRole('slider', { name: /^밝기/ }).fill('130');
+  // 가운데 단추로 끌어 사진 아래쪽의 긁힘을 화면 가운데로 옮긴다
   const box = (await stage.locator('.zs-viewport').boundingBox())!;
+  for (let i = 0; i < 2; i++) {
+    await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.8);
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.move(box.x + box.width * 0.55 - 44, box.y + box.height * 0.8 - 274, {
+      steps: 8,
+    });
+    await page.mouse.up({ button: 'middle' });
+  }
   await page.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.5);
   await stage.scrollIntoViewIfNeeded();
   await shot(page, 'viewer', stage);
@@ -125,8 +162,8 @@ test('분할: 마스크 편집', async ({ page }) => {
   await shot(page, 'mask');
 });
 
-test.describe('편집기: 1366×768에서 도우미 창을 열어 양옆 칸이 접힌 마스크 편집기', () => {
-  test.use({ viewport: { width: 1366, height: 768 } });
+test.describe('편집기: 1367×768에서 도우미 창을 열어 양옆 칸이 접힌 마스크 편집기', () => {
+  test.use({ viewport: { width: 1367, height: 768 } });
   test('편집기: 접힌 양옆 칸', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('mv-assistant-open', '1'));
     await page.goto('/?fake=fast&assistant=idle');
@@ -176,9 +213,8 @@ test('사전 박스', async ({ page }) => {
   await expect(page).toHaveURL(/\/result$/, { timeout: 30_000 });
   await page.getByRole('button', { name: /사진과 이름표/ }).click();
   await h1(page, '사진과 이름표');
-  await page
-    .getByRole('button', { name: '검증 사진으로 사전 박스 기준 계산', exact: true })
-    .click();
+  await page.locator('.prelabel-panel > summary').click();
+  await page.getByRole('button', { name: '초안 정확도 맞추기', exact: true }).click();
   await expect(
     page.getByRole('button', {
       name: /^사전 박스 만들기 \(잘못된 박스 사진당 평균 3개 이하 · 권장\)/,
@@ -211,15 +247,19 @@ test('실시간 검사와 재검토 필요', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   for (let i = 0; i < 2; i++) {
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await page
-      .getByRole('heading', { level: 1, name: /^검사를 마쳤/ })
+      .getByRole('heading', { level: 1, name: /^(검사를 마쳤|자동 검사 후 다시 판정할)/ })
       .waitFor({ timeout: 30_000 });
-    if (i === 0) await page.getByRole('button', { name: '← 검사 목록' }).click();
+    if (i === 0) await page.getByRole('button', { name: '검사 목록', exact: true }).click();
   }
   await page.getByRole('button', { name: /^9번 / }).click();
   await expect(page.getByText('재검토가 필요한 사진입니다', { exact: true })).toBeVisible();
-  await shot(page, 'review-needed');
+  // 넓은 창에서는 옆 칸이 안에서 스크롤해 글이 잘린다. 위아래로 쌓이는 폭에서 쪽 전체를 찍는다.
+  await page.setViewportSize({ width: 1040, height: 1000 });
+  await expect(page.getByRole('button', { name: '이전 검사 열기' })).toBeVisible();
+  await shot(page, 'review-needed', undefined, 2000);
 });
 
 test('학습, 학습 중 편집, 결과, 다시 평가', async ({ page }) => {
@@ -239,7 +279,7 @@ test('학습, 학습 중 편집, 결과, 다시 평가', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast&record=changed,partial');
   await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
   await expect(page.locator('.model-record')).toContainText('사진 3장');
-  await page.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+  await page.getByRole('button', { name: '현재 기준으로 다시 평가' }).click();
   await expect(page.getByText('다시 평가했습니다.')).toBeVisible();
   await page.locator('details.record-history summary').click();
   await shot(page, 'result-reevaluated', page.locator('.model-record'));
@@ -266,8 +306,9 @@ test('학습, 학습 중 편집, 결과, 다시 평가', async ({ page }) => {
 test('판정 기준과 점수 분포', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast');
   const card = page.getByTestId('threshold-preview');
-  await card.getByRole('button', { name: /놓친 불량 0 경계/ }).click();
-  await expect(card.getByTestId('tp-value')).toHaveText('0.67 (67%)');
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
+  await card.getByRole('button', { name: /검증 경계/ }).click();
+  await expect(card.getByTestId('tp-value')).toHaveText('67%');
   // 포인터 설명이 그림에 남지 않게 치우고, 붙어 있는 머리글이 카드를 덮지 않게 숨긴 뒤 쪽 전체에서 카드만 자른다
   await page.mouse.move(0, 0);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -301,7 +342,7 @@ test('학습 곡선과 한 장 처리 시간', async ({ page }) => {
   // 모델 목록의 한 장 처리 칸과 기록 칸 (잰 장치·사진 크기·잰 사진 수)
   await page.goto('/p/recent-screw/operate/model?fake=fast');
   const models = page.getByRole('table', { name: '완료한 모델' });
-  await models.getByRole('button', { name: '기록된 설정 보기' }).first().click();
+  await models.getByRole('button', { name: '평가·설정 보기' }).first().click();
   await expect(page.getByTestId('model-timing')).toContainText('중앙값');
   await shot(page, 'model-timing', page.getByTestId('model-timing'));
 });
@@ -313,14 +354,11 @@ test('사전 학습 파일이 없는 검출 학습, 낮은 검출 결과, 자동
   await expect(page.getByText('사전 학습 없이 처음부터 학습합니다')).toBeVisible();
   await shot(page, 'train');
   await page.goto('/p/sample-detection/result?fake=fast&record=dense-poor');
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('곳만 찾았습니다');
+  await expect(page.getByTestId('decision-strip')).toContainText('놓쳤습니다');
   await shot(page, 'result-weak');
-  await page.goto('/p/recent-screw/result?fake=fast');
-  await expect(page.getByTestId('routing-forecast')).toBeVisible();
-  await shot(page, 'pass-card', page.getByRole('region', { name: '자동 합격' }));
-  await page.goto('/p/recent-screw/operate?fake=fast&record=pilot-readiness');
+  await page.goto('/p/recent-screw/operate?fake=fast&record=today');
   await h1(page, '운영 현황');
-  await expect(page.getByRole('heading', { name: '자동 합격 기준' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '오늘 검사' })).toBeVisible();
   await shot(page, 'operate');
 });
 
@@ -338,11 +376,12 @@ test('검출 오판정 사진 격자와 운영 모델 지정 창', async ({ page
     .click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByTestId('designation-daily')).toBeVisible();
-  await shot(page, 'designate', dialog);
+  await page.waitForTimeout(400);
+  await insideShot(page, dialog, join(OUT, 'designate.png'));
 });
 
 test('운영 추이', async ({ page }) => {
-  await page.goto('/p/recent-screw/operate/trends?fake=fast&days=30');
+  await page.goto('/p/recent-screw/operate/trends?fake=fast&days=30&field=closed-release');
   await h1(page, '운영 추이');
   await expect(page.getByRole('group', { name: /^확정분 수율\./ })).toBeVisible();
   await shot(page, 'trends');
@@ -353,7 +392,7 @@ test('샘플로 시작한 학습 화면과 결과', async ({ page }) => {
   await page.locator('.sample-line').getByRole('button', { name: '샘플로 시작' }).click();
   await h1(page, '사진과 이름표');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
-  await expect(page.locator('.guide-card')).toBeVisible();
+  await expect(page.locator('.guide-card')).toHaveCount(1);
   await shot(page, 'sample-train');
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page.locator('.result-sample')).toBeVisible({ timeout: 20_000 });
@@ -368,22 +407,24 @@ test('검토 대기와 한 장씩 확인, 맡은 확인', async ({ page }) => {
   await shot(page, 'review');
   await page.goto('/p/recent-screw/settings?fake=fast&role=manager');
   await h1(page, '프로젝트 설정');
-  await shot(page, 'access');
+  await shot(page, 'access', page.locator('#project-access'));
   await page.goto('/p/recent-screw/settings?fake=fast&role=manager');
   await page.getByRole('radio', { name: /^지정한 사람만/ }).check();
-  await shot(page, 'access-preview');
+  await shot(page, 'access-preview', page.locator('#project-access'));
 });
 
 test('검사 사진의 두 사람 확인과 판정별 복사', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast&review=second-inspection');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     '검사를 마쳤지만 확인할 사진이 남아 있습니다',
     { timeout: 15_000 },
   );
   // 판정별 복사를 마친 줄
-  await page.locator('summary', { hasText: '보관 · 보고서 · 결과 저장' }).click();
+  await page.locator('summary', { hasText: '판정별 폴더로 복사 · 보관' }).click();
+  await page.getByLabel('판정별 복사 폴더').selectOption('검사 보관');
   await page.getByRole('button', { name: '복사', exact: true }).click();
   const outputs = page.locator('.outputs');
   await expect(outputs.getByRole('status')).toContainText('판정별 복사를 마쳤습니다');
@@ -394,7 +435,7 @@ test('검사 사진의 두 사람 확인과 판정별 복사', async ({ page }) 
   for (let i = 0; i < 30 && !(await reject.isVisible()); i++) await page.keyboard.press(']');
   for (let i = 0; i < 3; i++) {
     await expect(reject).toBeEnabled();
-    await page.keyboard.press('f');
+    await confirmKey(page, 'f');
     await expect(page.locator('.review-last')).toContainText('기록했습니다');
   }
   await page.getByRole('link', { name: /^모두비전 오늘로/ }).click();
@@ -405,7 +446,31 @@ test('검사 사진의 두 사람 확인과 판정별 복사', async ({ page }) 
     .click();
   await h1(page, '두 사람 확인');
   await expect(page.getByLabel('두 사람 확인 위치')).toHaveText('1번째 · 남은 3장');
+  // 옆 칸의 안내가 확정 단추 위에서 잘리지 않는 높이
+  await page.setViewportSize({ width: 1280, height: 1040 });
   await shot(page, 'second-check');
+});
+
+test('검사 작업자 안내: 한 장씩 확인과 다시 묻는 합격', async ({ page }) => {
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast');
+  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
+  await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+  await page.getByRole('button', { name: '확인 시작' }).first().click({ timeout: 30_000 });
+  // 옆 칸의 이유와 확정 단추가 한 화면에 나오는 높이
+  await page.setViewportSize({ width: 1280, height: 1040 });
+  // 모델이 불량으로 본 사진: 합격을 누르면 한 번 더 묻는다
+  const opinion = page.locator('.review .review-opinion dd').first();
+  for (let i = 0; i < 40; i++) {
+    await page.locator('.review[data-confirm-photo]').waitFor();
+    if ((await opinion.count()) && (await opinion.innerText()).startsWith('불량')) break;
+    await page.keyboard.press(']');
+  }
+  await expect(opinion).toHaveText(/^불량/);
+  await shot(page, 'inspector-review');
+  await confirmKey(page, 'p');
+  await expect(page.locator('.review .decide-armed')).toContainText('Enter 키를 누르거나');
+  await shot(page, 'inspector-pass-again', page.locator('.review-side'));
 });
 
 test('관리 화면', async ({ page }) => {
@@ -415,9 +480,11 @@ test('관리 화면', async ({ page }) => {
     ['folders', '/admin/folders?fake=fast', /서버 폴더/],
     ['gpu', '/admin/gpus?fake=fast', '서버 GPU'],
     ['storage', '/admin/storage?fake=fast', /저장 공간/],
-    ['line', '/admin/line-keys?fake=fast', /라인 연동/],
-    ['decisions', '/admin/decisions?fake=fast', /결정 기록/],
+    ['line', '/admin/line-keys?fake=fast', '통보 설정'],
+    ['decisions', '/admin/decisions?fake=fast&record=closed-release', /결정 기록/],
   ] as const) {
+    // 결정 기록의 표는 좁은 창에서 시각과 판정이 잘린다
+    await page.setViewportSize({ width: name === 'decisions' ? 1920 : 1280, height: 900 });
     await page.goto(path);
     await h1(page, heading);
     if (name === 'folders') {
@@ -426,9 +493,10 @@ test('관리 화면', async ({ page }) => {
     }
     await shot(page, name);
   }
-  await page.goto('/admin/storage?fake=fast&record=team-backups');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/admin/storage?fake=fast&record=team-backups#backup-title');
   await h1(page, /저장 공간/);
-  await shot(page, 'backups', page.getByRole('region', { name: '백업' }));
+  await shot(page, 'backups', page.getByRole('region', { name: '백업' }).locator('.card').first());
   await page.goto('/admin/storage?fake=fast');
   await h1(page, /저장 공간/);
   await page.getByRole('radio', { name: '최근 모델만 남김' }).check();
@@ -463,7 +531,7 @@ test('프로젝트 설정의 맡은 확인과 두 사람 확인, 맡은 항목�
   await expect(claims.getByRole('row').nth(1)).toContainText('민수');
   const second = page.locator('details.adv').filter({ hasText: '두 사람 확인' });
   await second.locator('summary').click();
-  await shot(page, 'access-claims');
+  await shot(page, 'access-claims', claims);
 
   await page.goto('/?fake=fast&role=labeller');
   await expect(page.locator('.queue-row').first()).toBeVisible();
@@ -473,6 +541,7 @@ test('프로젝트 설정의 맡은 확인과 두 사람 확인, 맡은 항목�
     .getByRole('button', { name: /맡고 확인 시작/ })
     .click();
   await expect(page.locator('.claim-bar')).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 1040 });
   await shot(page, 'review-claimed');
   await page.getByRole('link', { name: '모두비전 오늘' }).click();
   await expect(page.locator('.queue-row').first()).toContainText('내가 맡음');
@@ -527,7 +596,7 @@ test('이름표 품질: 독립 표시, 반려 사유, 불량 정의서, 일치 �
   await h1(page, '이름표 품질');
   await shot(page, 'defect-book');
   await page.goto('/p/recent-bracket/label-quality?fake=fast&role=manager&view=agreement');
-  await expect(page.locator('.lq-page table').first()).toBeVisible();
+  await expect(page.locator('#main table').first()).toBeVisible();
   await shot(page, 'label-agreement');
   await page.goto('/p/recent-bracket/label-quality?fake=fast&role=manager&view=people');
   await expect(page.getByRole('row', { name: /민수/ })).toBeVisible();
@@ -535,19 +604,19 @@ test('이름표 품질: 독립 표시, 반려 사유, 불량 정의서, 일치 �
 });
 
 test('검사 실행 가속', async ({ page }) => {
-  await page.goto('/p/recent-screw/operate/model/acceleration?fake=fast&accel=applied');
+  await page.goto('/p/recent-screw/operate/model/acceleration?fake=fast&accel=stale');
   await h1(page, '검사 실행 가속');
   await shot(page, 'acceleration');
   await page.goto('/p/recent-screw/operate/model/acceleration?fake=fast&accel=refuse');
   await h1(page, '검사 실행 가속');
   await page
-    .getByRole('table', { name: '이 서버에서 쓸 수 있는 실행 방식' })
+    .getByRole('table', { name: '이 서버에서 측정할 수 있는 실행 방식' })
     .getByRole('row')
     .filter({ hasText: 'OpenVINO' })
     .getByRole('button', { name: '동등성 확인' })
     .click();
   const report = page.locator('[aria-labelledby="accel-report"]');
-  await expect(report.locator('[data-state]')).toHaveText('사용 거절', { timeout: 20_000 });
+  await expect(report.locator('[data-state]')).toHaveText('기준 미충족', { timeout: 20_000 });
   // 긴 카드를 찍을 때 고정 머리글이 카드 위에 겹치지 않게 한다
   await page.evaluate(() => {
     for (const el of document.querySelectorAll<HTMLElement>('body *')) {

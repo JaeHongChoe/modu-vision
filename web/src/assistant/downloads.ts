@@ -1,7 +1,7 @@
+import { ownFetch } from '../api/ownSignIn';
 import { Http } from '../api/http/client';
 import type { StepItem, Timeline } from './timeline';
 import { ApiError } from '../api/types';
-import { formatShortId } from '../domain/format';
 import { modelNumber } from '../domain/modelNames';
 import { exchange } from '../messages.site';
 import { assistantLocal as L } from '../messages.assistantLocal';
@@ -73,7 +73,12 @@ function decisions(base: string, raw: string): AssistantFile | null {
 }
 
 /** 지난 요청도 현재 프로젝트·도구와 일치하는 서버의 다운로드 경로만 허용한다. */
-export function assistantFile(project: string, tool: string, url: unknown): AssistantFile | null {
+export function assistantFile(
+  project: string,
+  tool: string,
+  url: unknown,
+  names: Record<string, string> = {},
+): AssistantFile | null {
   const base = '/projects/' + project + '/';
   const prefix = '/api/v2' + base;
   if (
@@ -97,14 +102,14 @@ export function assistantFile(project: string, tool: string, url: unknown): Assi
             format: 'csv',
             kind: D.inspection,
             run: id,
-            description: D.run(formatShortId(id)),
+            description: names[id] ?? L.unnamed.run,
           }
         : null;
     }
     case 'download_model_package': {
       const id = /^models\/([A-Za-z0-9_-]{1,100})\/package$/.exec(part)?.[1];
       return id && modelNumber(id)
-        ? { path, format: 'zip', kind: D.model, description: D.modelNumber(modelNumber(id)) }
+        ? { path, format: 'zip', kind: D.model, description: names[id] ?? L.unnamed.model }
         : null;
     }
     case 'download_report': {
@@ -114,7 +119,6 @@ export function assistantFile(project: string, tool: string, url: unknown): Assi
             path,
             format: match[2] as Format,
             kind: D.report,
-            description: D.reportNumber(formatShortId(match[1]!)),
           }
         : null;
     }
@@ -127,7 +131,12 @@ export function assistantFile(project: string, tool: string, url: unknown): Assi
     case 'mask_labelme': {
       const id = /^photos\/p_([a-f0-9]{32})\/mask\/labelme$/.exec(part)?.[1];
       return id
-        ? { path, format: 'json', kind: D.labelMe, description: D.photo(formatShortId(id)) }
+        ? {
+            path,
+            format: 'json',
+            kind: D.labelMe,
+            description: names['p_' + id] ?? L.unnamed.photo,
+          }
         : null;
     }
     case 'export_snapshot': {
@@ -137,7 +146,7 @@ export function assistantFile(project: string, tool: string, url: unknown): Assi
             path,
             format: 'csv',
             kind: D.snapshot,
-            description: D.snapshotNumber(formatShortId(id)),
+            description: names['s_' + id] ?? L.unnamed.snapshot,
           }
         : null;
     }
@@ -170,7 +179,7 @@ export function stepFile(step: StepItem, project: string | null, timeline: Timel
     )
   )
     return null;
-  return assistantFile(project, step.tool, step.result?.downloadUrl);
+  return assistantFile(project, step.tool, step.result?.downloadUrl, timeline.names);
 }
 
 export function pageAfter(file: AssistantFile, value: string): AssistantFile | null {
@@ -189,7 +198,7 @@ export function pageAfter(file: AssistantFile, value: string): AssistantFile | n
 export async function receiveFile(file: AssistantFile, signal: AbortSignal) {
   const http = new Http({
     fetch: (path, options) =>
-      fetch(path, {
+      ownFetch(path, {
         ...options,
         signal,
         cache: 'no-store',

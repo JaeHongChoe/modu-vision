@@ -1,3 +1,4 @@
+import { own } from '../domain/own';
 import { errors as M } from '../messages';
 import { siteErrors } from '../messages.site';
 import { ApiError } from './types';
@@ -13,6 +14,10 @@ export function errorReferences(code: string, details?: Record<string, unknown>)
       ),
     ];
   }
+  if (code === 'label_confirmation_required') {
+    const ids = details?.photoIds;
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+  }
   const stale = details?.staleDecisionId;
   return typeof stale === 'string' ? [stale] : [];
 }
@@ -20,6 +25,12 @@ export function errorReferences(code: string, details?: Record<string, unknown>)
 /** 507은 진행 여부를 알 수 없다는 뜻이다. 특정 작업의 실패로 바꾸지 않는다. */
 export function storageWarning(error: unknown): string | null {
   return error instanceof ApiError && error.code === 'disk_nearly_full' ? error.message : null;
+}
+
+export function recordWarning(error: unknown): string | null {
+  return error instanceof ApiError && error.code === 'record_file_in_use'
+    ? error.message
+    : storageWarning(error);
 }
 
 export function isRevisionConflict(
@@ -42,7 +53,7 @@ export function friendlyMessage(
   details?: Record<string, unknown>,
 ): string {
   if (code === 'forbidden') return formal(serverMessage);
-  const known = M.byCode[code] ?? siteErrors[code];
+  const known = own(M.byCode, code) ?? own(siteErrors, code);
   if (typeof known === 'string') return known;
   if (typeof known === 'function') return known(serverMessage, details);
   return formal(serverMessage);
@@ -59,11 +70,11 @@ export function readinessReason(
   reason: string | null,
 ): string | null {
   if (reason === null) return null;
-  const known = code ? M.readiness[code] : undefined;
+  const known = code ? own(M.readiness, code) : undefined;
   return known ?? formal(reason);
 }
 
 /** 서버가 code 없이 보내는 안내 문장 중 화면 용어와 다른 것. code가 있으면 code로 고른다. */
 export function serverNotice(text: string, code?: string | null): string {
-  return (code ? M.warningCodes[code] : undefined) ?? M.notices[text] ?? formal(text);
+  return (code ? own(M.warningCodes, code) : undefined) ?? own(M.notices, text) ?? formal(text);
 }
