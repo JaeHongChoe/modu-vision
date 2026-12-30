@@ -14,6 +14,7 @@ import { ErrorBlock } from '../../components/StateMessage';
 import { metricLine } from '../../domain/training';
 import { trainingRunNumber } from '../../domain/modelNames';
 import { common as actions, training } from '../../messages';
+import { record } from '../../messages.record';
 import { scorePercentText } from '../../domain/thresholdText';
 import { Card } from '../../components/Card';
 import { TrainingPages } from '../../components/TrainingPages';
@@ -24,6 +25,7 @@ import {
   type CurveTone,
 } from '../../components/CurveChart';
 import { formatDateTime } from '../../domain/format';
+import { foundText } from '../../domain/resultDecision';
 import { curves as M, type ScoreKey } from '../../messages.trainingCurves';
 import { trainingState as S } from '../../messages.trainingState';
 import '../../styles/curves.css';
@@ -150,6 +152,8 @@ export function SeriesCurves({
     label: M.score.labels[k],
     values: valuesOf(points, k),
     ...styleAt(i),
+    // 재현율은 찾은 비율이므로 올려 쓰지 않는다
+    ...(k === 'recall' ? { format: (v: number) => foundText(v, 1) } : {}),
   }));
   const verdict = present(
     has(points, 'missed') && {
@@ -258,6 +262,7 @@ function SingleFitValidation({ projectId, jobId }: { projectId: string; jobId: s
   const [open, setOpen] = useState(false);
   const models = useModels(projectId, open);
   const model = models.data?.items.find((m) => m.id === jobId);
+  const again = model?.evaluationRequired;
   const summary = metricLine('val', model?.metrics.val ?? null);
   return (
     <details className="adv" onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -270,6 +275,10 @@ function SingleFitValidation({ projectId, jobId }: { projectId: string; jobId: s
             </p>
           ) : models.isError ? (
             <ErrorBlock message={models.error.message} onRetry={() => void models.refetch()} />
+          ) : again ? (
+            <p className="small">
+              <strong>{record.reevaluateFirst(again)}.</strong> {record.reevaluateWhy(again)}
+            </p>
           ) : summary ? (
             <div className="stack-sm">
               <p>{summary}</p>
@@ -387,14 +396,26 @@ export function TrainingCurvesSection({ projectId }: { projectId: string }) {
   const history = useTrainingHistory(projectId, insight);
   const runs = (history.data ?? []).filter((r) => r.state !== 'queued');
   const [runId, setRunId] = useState<string | null>(null);
+  const [folded, setFolded] = useState<boolean | null>(null);
   const chosen = runs.find((r) => r.id === runId) ?? runs[0];
   // 이 프로젝트에서 시작한 학습이 없으면 칸을 두지 않는다 (모델마다의 곡선은 모델 목록에서 본다)
+  const live = chosen?.state === 'running' || chosen?.state === 'stopping';
+  const curves = useTrainingCurves(projectId, insight ? chosen?.id : null, live);
   if (!insight || (!chosen && !history.newer && !history.older)) return null;
-  return (
-    <Card pad className="stack-sm curves-panel" aria-labelledby="training-curves-title">
-      <h2 id="training-curves-title" className="h4">
-        {M.title}
-      </h2>
+  // 하나뿐인 학습에 회차 기록이 없으면 빈 칸을 두지 않는다. 다른 학습이 있으면 고를 수 있게 남긴다.
+  const drawn = curves.data?.series.some((s) => s.points.length > 0);
+  const nothing =
+    curves.data && !drawn && !curves.data.series.some((s) => s.method === 'single_fit');
+  if (nothing && !live && runs.length === 1 && !history.newer && !history.older) return null;
+  // 최근 학습에 그릴 곡선이 없으면 칸을 펼쳐 두지 않고 접는다. 다른 학습의 곡선과 저장된 검증 결과는 접기 안에 있다.
+  // 한 번 정한 모양은 안에서 다른 학습을 골라도 바꾸지 않는다. 답을 받기 전에는 칸을 그리지 않는다.
+  if (folded === null) {
+    if (drawn || curves.isError || (history.data && !chosen)) setFolded(false);
+    else if (curves.data && !live) setFolded(true);
+    return null;
+  }
+  const body = (
+    <>
       <p className="small muted">{M.lead}</p>
       <TrainingPages history={history} />
       {history.isError || !history.data ? null : !chosen ? (
@@ -423,14 +444,21 @@ export function TrainingCurvesSection({ projectId }: { projectId: string }) {
               </select>
             </div>
           </div>
-          <TrainingCurvesView
-            projectId={projectId}
-            runId={chosen.id}
-            showValidation
-            live={chosen.state === 'running' || chosen.state === 'stopping'}
-          />
+          <TrainingCurvesView projectId={projectId} runId={chosen.id} showValidation live={live} />
         </>
       )}
+    </>
+  );
+  return folded ? (
+    <Fold summary={M.noneLatest} className="curves-panel">
+      <div className="stack-sm">{body}</div>
+    </Fold>
+  ) : (
+    <Card pad className="stack-sm curves-panel" aria-labelledby="training-curves-title">
+      <h2 id="training-curves-title" className="h4">
+        {M.title}
+      </h2>
+      {body}
     </Card>
   );
 }

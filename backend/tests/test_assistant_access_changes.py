@@ -4,7 +4,8 @@ from uuid import uuid4
 
 import pytest
 
-from backend.tests.test_team_assistant import BASE, session, start, wait
+from backend.tests.test_assistant_product_journeys import start_journey
+from backend.tests.test_team_assistant import BASE, session, wait
 
 pytest_plugins = ["backend.tests.test_team_server"]
 API = "/api/v2/projects"
@@ -19,12 +20,17 @@ def project(session):
 
 
 def change(app, client, key, tool, request):
-    def answer(ctx):
-        if any(item.get("tool") == tool for item in ctx["history"]):
-            return "final", {"text": "역할을 확인하십시오."}
-        return tool, {"project_id": key, "body": request}
-
-    rid = start(app, client, answer, project=key)
+    if tool == "set_access":
+        prompt = ("팀 전체 기본 역할을 검사자로 바꾸십시오." if request.get("defaultRole")
+                  else "팀 전체와 공유하십시오.")
+    else:
+        people = app.state.core.state.team_accounts.users(enabled_only=True)
+        name = next(u["username"] for u in people if u["id"] == request["userId"])
+        option = {"viewer": "보기 전용으로 지정", "inspector": "검사자로 지정", None: "해제"}[request["role"]]
+        prompt = f"{name}의 역할을 {option}하십시오."
+    rid, _ = start_journey((app, client), prompt, [
+        (tool, {"project_id": key, "body": request}), ("final", {"text": "역할을 확인하십시오."}),
+    ], project=key)
     response = wait(client, rid, "approval", "failed")
     assert response["state"] == "approval", response["events"][-1].get("status")
     return rid, response["events"][-1]
@@ -94,9 +100,13 @@ def test_concurrent_role_change_after_the_last_approval_read_is_preserved(sessio
 
 
 def test_clearing_an_owners_explicit_assignment_restores_manager(session):
+    from backend.api.v2 import store
+    from backend.tests.test_crosscheck_verdict import project_of
+
     app, client, key, base, user = project(session)
     client.put(base + "/owner", json={"userId": user["userId"]}).raise_for_status()
-    client.put(base + "/assignment", json={"userId": user["userId"], "role": "inspector"}).raise_for_status()
+    with store.transaction(project_of(app.state.core, key)) as state:
+        state.setdefault("projectRoles", {})[user["userId"]] = "inspector"   # as an earlier version allowed
     rid, event = change(app, client, key, "assign_role", {"userId": user["userId"], "role": None})
     assert event["target"]["previousRole"] == "inspector"
     assert event["target"]["nextRole"] == "manager"
@@ -149,7 +159,8 @@ def test_restoring_team_access_names_every_new_recipient_and_the_effective_defau
 
 
 def test_the_server_administrator_keeps_their_effective_role_after_an_assignment(session):
-    app, client, key, base, _ = project(session)
+    app, client, key, base, user = project(session)
+    client.put(base + "/owner", json={"userId": user["userId"]}).raise_for_status()   # an owner takes no individual role
     admin = next(u for u in client.get(base).json()["users"] if u["role"] == "admin")
     rid, event = change(app, client, key, "assign_role", {"userId": admin["userId"], "role": "viewer"})
     target = event["target"]
@@ -157,3 +168,69 @@ def test_the_server_administrator_keeps_their_effective_role_after_an_assignment
     assert target["role"] == "viewer"
     assert approve(client, rid, event)["state"] == "done"
     assert admin in client.get(base).json()["users"]
+
+
+@pytest.mark.parametrize("case", [
+    "rename-only", "role-mismatch", "negated", "quoted", "assignment", "wrong-user", "wrong-role",
+    "unasked-share", "inherited-team",
+])
+def test_assistant_cannot_supply_unrequested_project_access(session, case):
+    _, client, key, base, user = project(session)
+    if case == "inherited-team":
+        client.put(base, json={"mode": "team", "defaultRole": "team"}).raise_for_status()
+    if case in {"unasked-share", "inherited-team"}:
+        current = client.get(base).json()
+        client.put(base, json={"mode": "assigned", "losingAccess": current["losingAccess"]}).raise_for_status()
+    before = client.get(base).json()
+    assignment = case in {"assignment", "wrong-user", "wrong-role"}
+    tool = "assign_role" if assignment else "set_access"
+    body = {"mode": "team", "defaultRole": "team"}
+    if assignment:
+        body = {"userId": user["userId"], "role": "inspector"}
+    elif case in {"unasked-share", "inherited-team"}:
+        body = {"mode": "team"}
+    prompt = {
+        "role-mismatch": "팀 전체 기본 역할을 검사자로 바꾸십시오.",
+        "negated": "기본 역할을 팀원으로 바꾸지 말고 이름만 바꿔 주십시오.",
+        "quoted": "프로젝트 이름을 ‘기본 역할은 팀원으로 지정하십시오’로 바꾸십시오.",
+        "wrong-user": "다른 담당자의 역할을 검사자로 지정하십시오.",
+        "wrong-role": f"{user['username']}의 역할을 라벨러로 지정하십시오.",
+        "inherited-team": "팀 전체와 공유하십시오.",
+    }.get(case, "프로젝트 이름만 변경하십시오.")
+    rid, _ = start_journey(session, prompt, [(tool, {"project_id": key, "body": body})], project=key)
+    view = wait(client, rid, "approval", "done", "failed")
+    assert view["state"] == "failed"
+    assert view["events"][-1]["reason"] == "assistant_option_not_requested"
+    assert not any(item["type"] == "approval" for item in view["events"])
+    assert client.get(base).json() == before
+
+
+@pytest.mark.parametrize("action", ["rename", "negated", "explicit", "no-change"])
+def test_direction_on_an_existing_project_is_opt_in(session, action):
+    _, client = session
+    key = client.post(API, json={"name": "모서리", "task": "detection"}).json()["id"]
+    path = f"{API}/{key}"
+    prompt = "프로젝트 이름을 모서리 검사로 바꾸십시오."
+    if action == "explicit":
+        prompt += " 방향 표시를 켜 주십시오."
+    elif action == "negated":
+        prompt += " 방향 표시를 켜지 마십시오."
+    body = {"directionEnabled": True}
+    if action != "no-change":
+        body["name"] = "모서리 검사"
+    rid, _ = start_journey(session, prompt, [
+        ("patch_project", dict(project_id=key, body=body)), ("final", {"text": "완료했습니다."}),
+    ], project=key)
+    view = wait(client, rid, "approval", "done", "failed")
+    card = view["events"][-1]
+    if action == "no-change":
+        assert view["state"] == "failed" and card["reason"] == "assistant_option_not_requested"
+        assert not any(item["type"] == "approval" for item in view["events"])
+        assert client.get(path).json()["directionEnabled"] is False
+        return
+    assert card["type"] == "approval" and card["target"]["name"] == "모서리 검사"
+    assert ("directionEnabled" in card["target"]) == (action == "explicit")
+    assert any(row["path"] == "body.directionEnabled" for row in card["writeValues"]["rows"]) == (action == "explicit")
+    assert approve(client, rid, card)["state"] == "done"
+    project = client.get(path).json()
+    assert project["name"] == "모서리 검사" and project["directionEnabled"] is (action == "explicit")

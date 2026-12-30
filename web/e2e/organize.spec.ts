@@ -1,13 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openFind } from './label-page';
 import { contrast, type Rgb } from '../src/domain/colorVision';
 
-// 자료 정리: 사진 이름 검색, 태그·촬영 정보 지정과 조건, CSV로 촬영 정보 불러오기, 스냅샷 비교.
+// 자료 정리: 사진 이름 검색, 태그·촬영 정보 지정과 조건, CSV로 촬영 정보 불러오기, 저장한 시점 비교.
 // 가짜 어댑터(?fake=fast)의 샘플 프로젝트(양품 12장 · 불량 12장, IMG_001~IMG_024) 위에서 돈다.
 
 async function sample(page: Page) {
   await page.goto('/?fake=fast');
   await page.getByRole('button', { name: '샘플로 시작' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
+  await openFind(page);
 }
 
 const bar = (page: Page) => page.getByRole('region', { name: '자료 정리' });
@@ -25,9 +27,6 @@ test('사진 이름으로 찾으면 맞는 사진만 보이고, 주소에 남으
   page,
 }) => {
   await sample(page);
-  await expect(bar(page)).toContainText(
-    '이름, 이름표 상태, 태그, LOT, 카메라, 촬영일로 사진을 찾을 수 있습니다.',
-  );
   await expect(thumbs(page)).toHaveCount(24);
   const bins = await page.locator('[id^="bin-"]').count();
 
@@ -144,7 +143,7 @@ test('CSV로 촬영 정보를 미리 보고, 맞지 않는 줄은 이유와 함�
   await expect(drawer(page)).toContainText('값의 형식이 맞지 않습니다');
   // 미리 보기만으로는 바뀌지 않는다
   await page.keyboard.press('Escape');
-  await expect(pick(page, 'LOT').locator('option')).toHaveCount(1);
+  await expect(pick(page, 'LOT')).toHaveCount(0);
 
   await openTool(page, '촬영 정보 불러오기(CSV)');
   await drawer(page)
@@ -162,17 +161,17 @@ test('CSV로 촬영 정보를 미리 보고, 맞지 않는 줄은 이유와 함�
   await expect(thumbs(page).first()).toHaveAttribute('aria-label', /IMG_001/);
 });
 
-test('스냅샷을 만들고 이름표를 옮긴 뒤 지금과 비교해 바뀐 사진만 본다', async ({ page }) => {
+test('자료 시점을 저장하고 이름표를 옮긴 뒤 지금과 비교해 바뀐 사진만 본다', async ({ page }) => {
   await sample(page);
-  await openTool(page, '스냅샷');
-  await expect(drawer(page)).toContainText('아직 스냅샷이 없습니다.');
-  await drawer(page).getByLabel('스냅샷 이름').fill('1차 학습 전');
-  await drawer(page).getByRole('button', { name: '스냅샷 만들기' }).click();
-  await expect(page.getByText('스냅샷 ‘1차 학습 전’을 만들었습니다.')).toBeVisible();
+  await openTool(page, '자료 시점 저장');
+  await expect(drawer(page)).toContainText('아직 저장한 시점이 없습니다.');
+  await drawer(page).getByLabel('시점 이름').fill('1차 학습 전');
+  await drawer(page).getByRole('button', { name: '자료 시점 저장' }).click();
+  await expect(page.getByText('자료 시점 ‘1차 학습 전’을 저장했습니다.')).toBeVisible();
   await expect(drawer(page).getByRole('row', { name: /1차 학습 전/ })).toContainText('24장');
   // 같은 이름은 다시 만들지 않는다
-  await drawer(page).getByLabel('스냅샷 이름').fill('1차 학습 전');
-  await drawer(page).getByRole('button', { name: '스냅샷 만들기' }).click();
+  await drawer(page).getByLabel('시점 이름').fill('1차 학습 전');
+  await drawer(page).getByRole('button', { name: '자료 시점 저장' }).click();
   await expect(drawer(page).getByRole('row', { name: /1차 학습 전/ })).toHaveCount(1);
   await page.keyboard.press('Escape');
 
@@ -186,7 +185,7 @@ test('스냅샷을 만들고 이름표를 옮긴 뒤 지금과 비교해 바뀐 
     .click();
   await expect(page.getByText(/^이름표 변경 완료 · .+ · 사진 1장$/)).toBeVisible();
 
-  await openTool(page, '스냅샷');
+  await openTool(page, '자료 시점 저장');
   await drawer(page).getByRole('button', { name: '지금과 비교' }).click();
   await expect(drawer(page)).toContainText('‘1차 학습 전’과 지금 비교');
   const counts = drawer(page).locator('.snapshot-counts');
@@ -204,18 +203,18 @@ test('스냅샷을 만들고 이름표를 옮긴 뒤 지금과 비교해 바뀐 
 
   // 목록 내려받기
   await bar(page).getByRole('button', { name: '조건 지우기' }).click();
-  await openTool(page, '스냅샷');
+  await openTool(page, '자료 시점 저장');
   const download = page.waitForEvent('download');
   await drawer(page).getByRole('button', { name: '1차 학습 전 사진 목록 CSV 내려받기' }).click();
   const file = await download;
   expect(file.suggestedFilename()).toMatch(/\.csv$/);
 
   // 지우기는 확인을 거친다
-  await drawer(page).getByRole('button', { name: '1차 학습 전 스냅샷 지우기' }).click();
-  await expect(page.getByText('스냅샷 ‘1차 학습 전’을 지울까요?')).toBeVisible();
+  await drawer(page).getByRole('button', { name: '1차 학습 전 저장한 시점 지우기' }).click();
+  await expect(page.getByText('저장한 시점 ‘1차 학습 전’을 지울까요?')).toBeVisible();
   await page.getByRole('button', { name: '지우기', exact: true }).last().click();
-  await expect(page.getByText('스냅샷을 지웠습니다.')).toBeVisible();
-  await expect(drawer(page)).toContainText('아직 스냅샷이 없습니다.');
+  await expect(page.getByText('저장한 시점을 지웠습니다.')).toBeVisible();
+  await expect(drawer(page)).toContainText('아직 저장한 시점이 없습니다.');
 });
 
 for (const width of [1366, 1920]) {

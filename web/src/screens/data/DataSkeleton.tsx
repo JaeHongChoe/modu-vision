@@ -1,14 +1,11 @@
-import { common } from '../../messages';
+import { PageHead } from '../../components/PageHeading';
+import { app, common } from '../../messages';
 
 /** 사진과 이름표를 불러오는 동안의 자리. 실제 화면과 같은 배치라 다 불러와도 화면이 튀지 않는다. */
 export function DataSkeleton() {
   return (
-    <section className="screen" aria-busy="true">
-      <div>
-        <div className="sk sk-line" style={{ width: 140 }} />
-        <div className="sk sk-title" />
-        <div className="sk sk-line" style={{ width: '50%' }} />
-      </div>
+    <section className="screen data-screen has-board" aria-busy="true">
+      <PageHead title={app.steps.data} />
       <div className="sk sk-block" style={{ height: 72 }} />
       <div className="s2-grid">
         <div className="bins">
