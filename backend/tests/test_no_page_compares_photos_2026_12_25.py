@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from backend.api.v2 import approval_revision, evaluation_jobs, inspection, model_manifests, model_timing, routes, store
-from backend.engine import segmentation_runtime
+from backend.engine import patchcore_runtime, segmentation_runtime
 from backend.engine.getitune_detection import OWN_EVALUATION, Detector
 from backend.engine.getitune_portable import rect
 from backend.tests.test_a_lost_evaluation_starts_one_job_2026_12_25 import (  # noqa: F401  (started is a fixture)
@@ -323,6 +323,8 @@ def test_a_time_is_no_time_of_photos_that_were_not_judged(trainings, monkeypatch
     monkeypatch.setattr(model_timing, "measure", measured)
     monkeypatch.setattr(routes, "_predict", noted)
     with on_the_pages(trainings, monkeypatch, task) as there:
+        stands = patchcore_runtime.evaluate   # the stand-in of the training is asked with shapes, a prediction asks without
+        monkeypatch.setattr(patchcore_runtime, "evaluate", lambda root, source, shapes=(), **_: stands(root, source, shapes))
         with store.edit_job(there.project, there.model) as entry:
             entry["last_state"] = "running"
         routes.recover_trainings(there.api.app, there.project)
