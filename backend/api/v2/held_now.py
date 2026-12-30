@@ -38,8 +38,8 @@ MODEL = f"w.kind={waiting_records.PASSED} and w.id not in (select id from mes.tr
 # The same passes while ``trend_waiting`` is not complete. One that repeats a decision is among them: it is none either.
 BY_FACTS = """(select id,at,'' as basis from mes.trend_facts
     where final='P' and human is null and trial=0 and instr(id,'-')>0) w"""
-SAYS_PASS = """case when json_valid(body) then
-    json_extract(body,'$.verdict') in ('합격','OK') and json_extract(body,'$.source') in ('run','watch')
+SAYS_PASS = f"""case when json_valid(body) then
+    {stored_values.verdict_sql()}='합격' and json_extract(body,'$.source') in ('run','watch')
     and json_extract(body,'$.humanVerdict') is null and not coalesce(json_extract(body,'$.trial'),0)
     and not coalesce(json_extract(body,'$.sorting'),0) end"""
 BY_RECORDS = f"(select id,at,'' as basis from mes.decisions where {SAYS_PASS}) w"
@@ -105,9 +105,9 @@ class Held:
             self.persons.update((identifier, Hold(record_recovery.UNLINKED, frozenset())) for identifier, in db.execute(
                 """select p.run||'-'||p.pid from mes.photo_decisions p join mes.trend_facts f on f.id=p.run||'-'||p.pid
                    where p.decision='OK' and p.trial=0 and p.sorting=0 and f.final='P' and f.human='OK'""" if self.facts else
-                """select d.id from mes.photo_decisions p join mes.decisions d on d.id=p.run||'-'||p.pid
+                f"""select d.id from mes.photo_decisions p join mes.decisions d on d.id=p.run||'-'||p.pid
                    where p.decision='OK' and p.trial=0 and p.sorting=0 and case when json_valid(d.body) then
-                       json_extract(d.body,'$.verdict') in ('합격','OK') and json_extract(d.body,'$.humanVerdict')='OK' end""")
+                       {stored_values.verdict_sql("d.body")}='합격' and json_extract(d.body,'$.humanVerdict')='OK' end""")
                 if identifier != self.exempt and identifier.rpartition("-")[0] not in self.deleted)
 
     def _by_picture(self, db, state):
@@ -513,7 +513,7 @@ def _countable(held, db):
     """Until the facts of the trends name every record, a list of the passes that wait reads them all: not those of a large ledger."""
     from . import pass_releases
 
-    if held.together and not held.facts and pass_releases._many(db):
+    if held.together and not held.ready and not held.facts and pass_releases._many(db):
         raise ApiV2Error(503, "records_preparing", PREPARING)
 
 

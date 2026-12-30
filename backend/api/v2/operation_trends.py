@@ -869,7 +869,7 @@ def evidence_url(project_id, body, ledger):
 
 
 # ``decision_records.line_sample_held`` over ``mes.decisions``.
-SAMPLE_HELD = f"""(json_extract(body,'$.source')='api' and json_extract(body,'$.verdict')='합격'
+SAMPLE_HELD = f"""(json_extract(body,'$.source')='api' and {stored_values.verdict_sql()}='합격'
     and {field_evidence.ODD_ASSIGNMENT})"""
 
 

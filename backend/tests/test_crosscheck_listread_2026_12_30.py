@@ -337,7 +337,6 @@ def test_growth_budget_catches_full_projection(project, monkeypatch):
         assert large - small < 300 <= after - before
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Y10 every skipped model pass needs a separate path check")
 def test_skip_avoids_per_photo_lookups(project, monkeypatch):
     put(project, *(photo(n, "합격") for n in range(1, 25)))
     original = store.file_there
