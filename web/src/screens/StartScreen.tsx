@@ -16,6 +16,7 @@ import { UnsavedAnswers } from './inspection/UnsavedNotice';
 import { useGoneKeeps } from './data/useGoneKeeps';
 import { showsCreateBlock } from '../domain/teamStart';
 import { limitedHome as LH } from '../messages.team';
+import { PreparingRecords } from './access/recordPreparation';
 import { ExpertAnswers, useExpertAnswers } from './access/ExpertAnswers';
 import { HeldLine, LeftOutNote, TodayQueue, heldNamed, useQueueRows } from './access/TodayQueue';
 import { evidencePath } from './result/PassEvidence';
@@ -108,6 +109,7 @@ export function StartScreen() {
   const queue = useHome(projects.data);
   const reviewQueue = useQueueRows(access ? (projects.data ?? []) : []);
   const answers = useExpertAnswers(projects.data ?? []);
+  const summaryUnknown = hasSummary && (queue.failed || !!queue.preparing);
   const readFailed = projects.isError || queue.failed || answers.isError;
   const combined =
     readFailed &&
@@ -174,6 +176,7 @@ export function StartScreen() {
       {firstPage && createAt !== 'top' && (
         <FirstProjects projects={firstPage} pending={opening || pending} />
       )}
+      {queue.preparing && !reviewQueue.preparing && <PreparingRecords />}
       {readFailed && (
         <HomeReadFailure
           projects={projects}
@@ -242,7 +245,7 @@ export function StartScreen() {
               inspectionTotals={queue.summarized && !teamSettings ? queue.entries : []}
               {...(queue.summarized
                 ? { held: queue.held, uncounted: queue.uncounted }
-                : hasSummary && queue.failed
+                : summaryUnknown
                   ? { held: null }
                   : {})}
             />
@@ -271,7 +274,7 @@ export function StartScreen() {
         <ResumeBlock
           projects={projects.data ?? []}
           pending={pending}
-          summaryFailed={hasSummary && queue.failed}
+          summaryFailed={summaryUnknown}
           uncounted={queue.uncounted}
           next={queue.next}
           held={queue.held}

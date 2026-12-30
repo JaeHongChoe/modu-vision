@@ -15,6 +15,7 @@ import { partImage, writeFolder } from '../e2e-http/images';
 test.skip(!process.env.MV_TEAM_TEST_PASSWORD, 'Requires an isolated team server.');
 test.use({ viewport: { width: 1366, height: 900 } });
 
+const homeSummary = (url: URL) => url.pathname === '/api/v2/home';
 const preparing = '이전 결정 기록을 정리하는 중입니다. 잠시 후 자동으로 다시 확인합니다.';
 const refusal = {
   status: 503,
@@ -545,10 +546,11 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     // 준비 중에는 실패나 빈 목록으로 표시하지 않는다. 안내 뒤에 스스로 다시 읽는다.
     const todayList = (url: URL) =>
       url.pathname.endsWith('/review') && url.searchParams.has('includeOtherProjects');
+    await second.route(homeSummary, (route) => route.fulfill(refusal), { times: 1 });
     await second.route(todayList, (route) => route.fulfill(refusal), { times: 1 });
     await second.goto('/');
     await expect(second.getByRole('status').filter({ hasText: preparing })).toBeVisible();
-    await expect(second.getByRole('alert').filter({ hasText: /목록/ })).toHaveCount(0);
+    await expect(second.getByRole('alert').filter({ hasText: /목록|오늘 화면/ })).toHaveCount(0);
     await look(second, 'today-preparing');
     // 한 사람의 불합격은 이미 불합격이다. 재검 목록이 아니라 제 이름의 목록에 있다.
     const queueRow = second
@@ -1299,7 +1301,12 @@ test('모델 변경으로 보류한 합격은 오늘과 지금 할 일에 한 �
       return route.continue();
     },
   );
+  // 홈 요약만 준비 중이어도 받은 확인 목록은 그대로 쓴다.
+  await page.route(homeSummary, (route) => route.fulfill(refusal), { times: 1 });
   await page.goto('/');
+  const progress = page.getByRole('status').filter({ hasText: preparing });
+  await expect(progress).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: /오늘 화면/ })).toHaveCount(0);
   const held = page.locator('.held-note').filter({ hasText: '합격 3장 보류' });
   await expect(held).toContainText(a.name);
   await expect(held).toContainText('운영 모델이 바뀌었습니다.');
@@ -1310,6 +1317,9 @@ test('모델 변경으로 보류한 합격은 오늘과 지금 할 일에 한 �
   await expect(page.locator('.queue-row')).toHaveCount(1);
   await expect(page.locator('.queue-row .st')).toHaveText(/^2장/);
   await expect(page.getByText('일부 프로젝트의 할 일을 불러오지 못했습니다.')).toHaveCount(0);
+  await look(page, 'home-preparing');
+  await expect(progress).toHaveCount(0, { timeout: 12_000 });
+  await expect(page.getByRole('alert').filter({ hasText: /오늘 화면/ })).toHaveCount(0);
   await held.scrollIntoViewIfNeeded();
   await look(page, 'holds-today');
   await held.getByRole('link').click();
