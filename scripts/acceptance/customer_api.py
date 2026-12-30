@@ -717,13 +717,14 @@ def notices_told(group, answer, backup, now):
             wrong.add(".pendingCount")
         return wrong
     if now["address"]:
-        low = len(sure & alerts & {*backup["retried"]} & {*now["retried"]})
+        must = sure & alerts & {*backup["retried"]} & {*now["retried"]}   # tried again before the answer and after it
         high, held = len(sure | alerts | {row[0] for row in now["attempts"] if row[0] > backup["last"]}), 0
     else:
-        low, high, held = 0, 0, len(alerts)
+        must, high, held = set(), 0, len(alerts)
     if group == PROJECT + "/operations-status":
         said = answer.get("retryingAlerts", [])
-        if not low <= len(said) <= high or len({item["deliveryId"] for item in said}) != len(said):
+        numbers = [item["deliveryId"] for item in said]
+        if must - {*numbers} or len(numbers) > high or len({*numbers}) != len(numbers):
             wrong.add(".retryingAlerts")
         for item in said:
             first, last = (queue.get(item["deliveryId"]) for queue in (early, late))
@@ -734,7 +735,7 @@ def notices_told(group, answer, backup, now):
             wrong.add(".receiverReentry.heldCount")
     else:
         said, named = answer["alerts"], answer["alerts"].get("projectIdsByAlert", {})
-        if not low <= said.get("retryingAlerts", 0) <= high:
+        if not len(must) <= said.get("retryingAlerts", 0) <= high:
             wrong.add(".alerts.retryingAlerts")
         if said.get("heldAlerts", held) != held:
             wrong.add(".alerts.heldAlerts")
