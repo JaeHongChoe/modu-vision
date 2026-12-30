@@ -41,7 +41,6 @@ def test_no_line_chart_and_replay_guard(source):
     assert scores is None and error["reason"] == "manifest_mismatch"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="P2 시험 사진 번호 불일치")
 def test_chart_requires_test_identity(source):
     project, state, entry, _ = source
     preview, _ = evaluation_charts._classification(project, "m", entry, state, None)
@@ -92,13 +91,11 @@ def test_retest_model_and_operating_rule(retest):
     assert retest["evaluation"]["photos"] == 10
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="P3 재평가의 합격 후보를 재검에서 누락")
 def test_retest_held_passes(retest):
     ev = retest["evaluation"]
     assert (ev["passed"], ev["review"], retest["daily"]["toPerson"]) == (0, 5, 550)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="P4 재평가의 양품을 0장으로 표시")
 def test_retest_goods(retest):
     assert retest["evaluation"]["good"] == retest["modelUse"]["good"]
 

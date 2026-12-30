@@ -82,6 +82,7 @@ import {
 import { reviewEntryState } from './inspection/useReviewEntry';
 import { passLineProjects } from '../domain/nextStep';
 import { PretrainedCreateWarning } from '../components/PretrainedPath';
+import { WatchBehindToday } from './operation/WatchDelay';
 
 /** 첫 줄 세 카드. 분류 카드는 양품/불량과 종류 분류를 함께 맡는다(분류 방식은 카드를 고른 뒤 정한다). */
 const MAIN: TaskKind[] = ['goodbad', 'location', 'segmentation'];
@@ -188,6 +189,7 @@ export function StartScreen() {
         ) : null,
       )}
       <LeftOutNote leftOut={reviewQueue.leftOut} />
+      <WatchBehindToday />
       <FieldNoticeLine notices={queue.notices} projects={projects.data ?? []} />
       {queue.uncounted.map(({ projectId, name }) => (
         <p className="held-note" key={projectId} role="status">

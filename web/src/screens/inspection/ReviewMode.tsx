@@ -11,6 +11,7 @@ import { ReviewedRegion } from './InspectionRegionNotice';
 import { RegionLegend, RegionOutline } from './RegionOutline';
 import { useAccount, usePersonName } from '../TeamSession';
 import { CheckIcon, SortIcon } from '../../components/icons';
+import { mayTakeFocus } from '../../assistant/keepFocus';
 import { evidence as E } from '../../messages.evidence';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
 import { HeldNote, isHeld } from '../result/PassEvidence';
@@ -336,6 +337,8 @@ export function ReviewMode({
     const el = root.current;
     if (!el) return;
     const active = document.activeElement;
+    // 사진이 늦게 준비되거나 바뀌어도 도우미에 적고 있는 사람의 초점은 가져오지 않는다. 가져오면 이어서 누른 키가 판정이 된다.
+    if (!force && !mayTakeFocus()) return;
     if (!force && active && active !== document.body && active !== el && el.contains(active)) {
       if (!active.classList.contains('zs-viewport')) return;
     }

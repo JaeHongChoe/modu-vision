@@ -3,7 +3,7 @@ import { acted, confirmButtonHandlers, useConfirmGate } from '../screens/inspect
 import { shownFor } from '../api/inspection';
 import { lowWindow as LW } from '../messages.lowwindow';
 import { usePersonName } from '../screens/TeamSession';
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { FilesRequest } from './FilesRequest';
 import { DownloadAction } from './DownloadAction';
 import { stepFile } from './downloads';
@@ -741,6 +741,60 @@ export function approvalAct(
   return `approve:${tool}:${stable([Object.fromEntries(kept), review?.recordedAs])}`;
 }
 
+/** 읽지 않은 줄이 단추 뒤에 남았다고 보는 높이(px): 한 줄 */
+const UNREAD_PX = 24;
+
+/** 단추 줄 앞의 글. 늦게 열린 섬네일과, 화면을 옮길 때 나왔다 없어지는 안내(data-passing)는 내용이 바뀐 것이 아니다. */
+const contentOf = (bar: HTMLElement) =>
+  [...(bar.parentElement?.children ?? [])]
+    .filter((part) => part !== bar && !part.hasAttribute('data-passing'))
+    .map((part) => part.textContent)
+    .join('|');
+
+/**
+ * 승인 카드의 단추 줄은 긴 카드에서도 창의 아래 끝에 남는다. 단추가 먼저 보여도 읽지 않은 내용을 승인하지 않게,
+ * 내용의 끝이 한 번 보인 뒤부터 승인을 받는다. 그 뒤에 내용이 바뀌면 새 끝이 보일 때까지 다시 받지 않는다.
+ * 거절은 언제나 받는다.
+ */
+function useReadEnd(on: boolean) {
+  const row = useRef<HTMLDivElement>(null);
+  const [read, setRead] = useState(false);
+  /** 단추 줄이 내용 위에 떠 있다 */
+  const [floats, setFloats] = useState(false);
+  useLayoutEffect(() => {
+    const bar = row.current;
+    const card = bar?.parentElement;
+    const area = bar?.closest<HTMLElement>('.ap-body');
+    if (!on || !bar || !card) return;
+    let seen: string | null = null;
+    const measure = () => {
+      const end = bar.previousElementSibling?.getBoundingClientRect().bottom ?? 0;
+      // 줄 안의 안내는 다 읽으면 없어지므로 단추만으로 잰다. 안내의 높이까지 세면 조금 긴 카드는 끝내 읽은 것이 되지 않는다.
+      const acts = bar.querySelector('.tl-acts')?.getBoundingClientRect().top ?? 0;
+      const hidden = end + parseFloat(getComputedStyle(bar).paddingTop) - acts;
+      setFloats(hidden > 1);
+      const content = contentOf(bar);
+      const shown = hidden <= UNREAD_PX && end > (area?.getBoundingClientRect().top ?? 0);
+      if (shown) seen = content;
+      setRead(seen === content);
+    };
+    // 처음에는 지켜보기를 시작할 때 잰다: 그때는 창이 카드의 자리로 이미 옮겨져 있다.
+    const sizes = new ResizeObserver(measure);
+    if (area) sizes.observe(area);
+    sizes.observe(card);
+    const changes = new MutationObserver(measure);
+    changes.observe(card, { childList: true, subtree: true, characterData: true });
+    const scrolls = area ?? window;
+    scrolls.addEventListener('scroll', measure);
+    return () => {
+      sizes.disconnect();
+      changes.disconnect();
+      scrolls.removeEventListener('scroll', measure);
+    };
+  }, [on]);
+  return { row, read: on && read, floats };
+}
+
 function Approval({
   item,
   props,
@@ -786,8 +840,15 @@ function Approval({
   const [loaded, setLoaded] = useState(false);
   const picture = pending && verification?.url ? item.requestId + verification.url : null;
   // 사진이 없는 카드는 승인 단추가 놓인 줄이 화면에 나온 때부터 같은 시간을 잰다.
-  const shown = picture ?? (pending && !warning ? item.requestId : null);
+  const end = useReadEnd(pending && (!(drawing || verification?.url) || loaded));
+  const shown = picture ?? (pending && !warning && end.read ? item.requestId : null);
   const guard = useConfirmGate(picture && !loaded ? null : shown);
+  // 끝을 재기 전의 아주 이른 누름도 까닭을 말하게, 재기 전에도 문에 묻는다. 문은 끝을 본 뒤에만 받는다.
+  const asked = end.read
+    ? shown
+    : pending && !picture && !warning && !end.floats
+      ? item.requestId
+      : null;
   // 안내는 단추 아래에 두고 다음 누름에도 지우지 않는다. 누르는 동안 단추가 움직이면 그 누름을 잃는다.
   const [tooEarly, setTooEarly] = useState(false);
   if (!picture && guard.early && !tooEarly) setTooEarly(true);
@@ -801,9 +862,10 @@ function Approval({
     !warning &&
     (!drawing || loaded) &&
     (!verification || checked) &&
-    (!picture || guard.open);
+    (!picture || guard.open || !end.read);
   const decide = async (approve: boolean, visibleMs?: number) => {
-    if (!pending || busy || checking || checkingDecision || (approve && !canApprove)) return;
+    if (!pending || busy || checking || checkingDecision || (approve && !(canApprove && end.read)))
+      return;
     acted(approvalAct(item, approve));
     setSamePlace(null);
     setBusy(true);
@@ -895,6 +957,38 @@ function Approval({
       ))}
     </>
   );
+  const unread = end.floats && !end.read && !warning;
+  // 떠 있는 줄은 아래 끝에 붙어 있어 안내를 단추 위에, 제자리의 줄은 단추 아래에 둔다: 어느 쪽도 단추를 옮기지 않는다.
+  const notes = (
+    <>
+      {unread && (
+        <p id={`ap-unread-${item.id}`} className="small muted">
+          {L.approvalUnread}
+        </p>
+      )}
+      {samePlace && (
+        <p className="tl-note" role="status">
+          <PlaceNote by={samePlace} approval />
+        </p>
+      )}
+      {tooEarly && !samePlace && (
+        <p className="tl-note" role="status">
+          {L.approvalTooEarly}
+        </p>
+      )}
+      {checkingDecision || (busy && !checking) ? (
+        <p className="tl-note" role="status">
+          {M.approval.checking}
+        </p>
+      ) : (
+        failed && (
+          <p className="tl-note" role="alert">
+            <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />
+          </p>
+        )
+      )}
+    </>
+  );
   return (
     <div
       className={pending ? 'tl-card approval' : 'tl-card'}
@@ -934,51 +1028,39 @@ function Approval({
           {!warning && loss && !summary.some((line) => line.endsWith(loss)) && (
             <p className="tl-note">{loss}</p>
           )}
-          {picture && guard.covered && <p className="tl-note">{LW.approvalNotInView}</p>}
-          <div className="tl-acts" ref={picture ? undefined : guard.viewport}>
-            <Button
-              size="sm"
-              disabled={busy || checking || checkingDecision}
-              onClick={() => guard.takes(approvalAct(item, false)) && void decide(false)}
-            >
-              {M.approval.reject}
-            </Button>
-            <Button
-              size="sm"
-              variant="danger"
-              disabled={busy || !canApprove}
-              aria-disabled={!guard.open || undefined}
-              {...confirmButtonHandlers(
-                { ...guard, photo: shown },
-                shown,
-                (token) => void decide(true, picture ? shownFor(token.visibleMs) : undefined),
-                { act: approvalAct(item, true) },
-              )}
-            >
-              {M.approval.approve}
-            </Button>
+          {picture && guard.covered && (
+            <p className="tl-note" data-passing>
+              {LW.approvalNotInView}
+            </p>
+          )}
+          <div className={end.floats ? 'tl-actbar over' : 'tl-actbar'} ref={end.row}>
+            {end.floats && notes}
+            <div className="tl-acts" ref={picture ? undefined : guard.viewport}>
+              <Button
+                size="sm"
+                disabled={busy || checking || checkingDecision}
+                onClick={() => guard.takes(approvalAct(item, false)) && void decide(false)}
+              >
+                {M.approval.reject}
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={busy || !canApprove}
+                aria-disabled={!guard.open || !end.read || undefined}
+                aria-describedby={unread ? `ap-unread-${item.id}` : undefined}
+                {...confirmButtonHandlers(
+                  { ...guard, photo: asked },
+                  asked,
+                  (token) => void decide(true, picture ? shownFor(token.visibleMs) : undefined),
+                  { act: approvalAct(item, true) },
+                )}
+              >
+                {M.approval.approve}
+              </Button>
+            </div>
+            {!end.floats && notes}
           </div>
-          {samePlace && (
-            <p className="tl-note" role="status">
-              <PlaceNote by={samePlace} approval />
-            </p>
-          )}
-          {tooEarly && !samePlace && (
-            <p className="tl-note" role="status">
-              {L.approvalTooEarly}
-            </p>
-          )}
-          {checkingDecision || (busy && !checking) ? (
-            <p className="tl-note" role="status">
-              {M.approval.checking}
-            </p>
-          ) : (
-            failed && (
-              <p className="tl-note" role="alert">
-                <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />
-              </p>
-            )
-          )}
         </>
       ) : (
         <>

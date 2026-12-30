@@ -504,9 +504,7 @@ def _watched_rows(request, project, root, recipe, db, load_model, writes, looks)
     while True:
         if stopping.is_set() or ledger().get(root.name).state == "stopping":
             return
-        paused = db.execute("select paused from watch_state").fetchone()[0]
-        looks.sync(paused)
-        if watch_error(db) or paused:
+        if looks.sync(db):   # paused, or stopped by a fault
             stopping.wait(.25)
             continue
         looks.check()
@@ -2354,8 +2352,8 @@ def watch_control(project_id: str, jid: str, action: Literal["pause", "resume"],
         if action == "pause":
             watch.record_stop(db)
         db.execute("update watch_state set paused=?", (action == "pause",))
-        watch_journal.set_paused(root, action == "pause")   # the looks beside the judging ask there
         db.commit()
+        watch_journal.set_paused(root, action == "pause")   # the looks beside the judging ask there
         if identity is not None:
             # The registry still excludes a competing start. Publish the new folders and resume atomically.
             book = ledger()

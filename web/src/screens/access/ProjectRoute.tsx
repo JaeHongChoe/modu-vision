@@ -86,6 +86,7 @@ import {
   isAuditSample,
   type RowFilter,
   reviewReason,
+  saysHold,
   runReviewLead,
   rowVerdict,
   saidDecision,
@@ -1199,6 +1200,10 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         </Card>
       ) : (
         <Card pad className="stack">
+          {!saysHold(usual) &&
+            list.rows.some(
+              (row) => isPending(row) && !isAuditSample(row) && saysHold(reviewReason(row)),
+            ) && <PassNote />}
           {usual && <p className="small">{RS.commonReason(usual)}</p>}
           <div className="table-scroll">
             <table className="data-table inspector-results">

@@ -81,9 +81,13 @@ async function toolsSpan(page: Page): Promise<[number, number]> {
  */
 async function pressApprove(card: Locator) {
   const button = card.getByRole('button', { name: '승인하고 실행' });
+  await showEnd(card);
   await button.scrollIntoViewIfNeeded({ timeout: 30000 });
   await button.click({ timeout: 30000 });
 }
+
+/** 창보다 긴 카드는 내용의 끝을 본 뒤에 승인을 받는다. 사람처럼 끝까지 내린다. */
+const showEnd = (card: Locator) => card.evaluate((el) => el.scrollIntoView({ block: 'end' }));
 
 async function approveWrite(panel: Locator, line: string | RegExp) {
   const card = panel.locator('[data-approval]').filter({ hasText: line }).last();
@@ -691,6 +695,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           });
           await expect(decision).toBeInViewport({ ratio: 1 });
           await shot(preview, alreadyReviewed ? 'labels-decline' : 'labels-approval');
+          if (!alreadyReviewed) await showEnd(approval);
           await decision.click();
           await expect(dock.getByLabel('도우미에게 요청')).toBeEnabled({ timeout: 30000 });
           if (alreadyReviewed) expect(await photos()).toHaveLength(0);

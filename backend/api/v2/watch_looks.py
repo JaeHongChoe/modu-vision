@@ -34,6 +34,7 @@ class Looks:
         self.needs_worker, self.failure = False, None
         self.ended, self.lock, self.last = threading.Event(), threading.Lock(), None
         self.journal = watch_journal.open_for(root, db)
+        self.sync(db)   # before the thread looks: a worker can begin under a watch that a fault or a person stopped
         self.pace = watch_progress.begin(root)
         self.thread = threading.Thread(target=contextvars.copy_context().run, args=(self._run,), name="WatchLooks", daemon=True)
         try:
@@ -54,10 +55,23 @@ class Looks:
         if self.failure is not None:
             raise self.failure
 
-    def sync(self, paused):
-        if bool(self.journal.execute("select paused from watch_state").fetchone()[0]) != bool(paused):
-            self.journal.execute("update watch_state set paused=?", (int(bool(paused)),))
+    def sync(self, db):
+        """The looks rest while the watch is paused or stopped by a fault. Asked again under the lock of the file: whoever
+        pauses or resumes stores it in ``run.sqlite`` first and here afterwards. Returns whether they rest."""
+        rest = self._rests(db)
+        if bool(self.journal.execute("select paused from watch_state").fetchone()[0]) != rest:
+            self.journal.execute("begin immediate")
+            rest = self._rests(db)
+            self.journal.execute("update watch_state set paused=?", (int(rest),))
             self.journal.commit()
+        if rest:
+            self.failure = None   # of the folder before the stop: a person may repair it before resuming
+        return rest
+
+    @staticmethod
+    def _rests(db):
+        from .inspection import watch_error
+        return bool(watch_error(db) or db.execute("select paused from watch_state").fetchone()[0])
 
     def lying(self, db, fd):
         """(``restored_passes.lying``.) Another volume can be mounted there under a running watch, so every round asks."""
@@ -146,11 +160,11 @@ class Looks:
                         continue
                     try:
                         self._look(journal)
-                    except watch.Paused:
+                    except (watch.Paused, InspectionStopped):
                         continue
-                    except sqlite3.OperationalError as exc:
-                        if not record_wait.busy(exc):
-                            raise
+                    except Exception as exc:
+                        if not (isinstance(exc, sqlite3.OperationalError) and record_wait.busy(exc)):
+                            self.failure = exc   # the worker ends the watch with it (``check``)
         except InspectionStopped:
             return
         except Exception as exc:

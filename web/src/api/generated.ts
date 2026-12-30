@@ -6399,6 +6399,8 @@ export type ThresholdPreview = {
   automaticRejectHeld?: boolean;
   previousRegion?: boolean;
   normalLabels: Array<string>;
+  noPassLine?: boolean;
+  testUnavailable?: HeldOutReplay | null;
   zeroMissThreshold: number | null;
   photos: Array<PreviewPhoto>;
   sweep: Array<SweepPoint>;

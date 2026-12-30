@@ -295,6 +295,31 @@ def test_a_pause_ends_the_looks_beside_the_judging(live):
     until(lambda: len(live.judged) == 2)
 
 
+def test_a_repaired_folder_is_looked_into_again_after_one_restart_by_a_person(live):
+    """A page that is open on a stopped watch starts its worker. What that one saw of the wrong folder is no fault later."""
+    live.start()
+    live.publish("before.bmp", 1)
+    ready(live)
+    away = live.folder.with_name("away")
+    live.folder.rename(away)
+    live.folder.mkdir()
+    until(lambda: live.api.get(live.run).json()["state"] == "failed")
+    end = time.monotonic() + 10 * LOOK
+    while time.monotonic() < end:
+        assert live.api.get(live.run).json()["state"] == "failed"   # and each of these reads may begin a worker
+        time.sleep(LOOK / 2)
+    live.folder.rmdir()
+    away.rename(live.folder)
+    live.api.post(live.run + "/watch/resume").raise_for_status()
+    end = time.monotonic() + 20 * LOOK
+    while time.monotonic() < end:
+        status = live.api.get(live.run).json()
+        assert status["state"] == "running", status.get("stopReason")
+        time.sleep(LOOK / 2)
+    after = live.publish("after.bmp", 2)
+    until(lambda: after in live.judged)
+
+
 def test_an_inspection_of_the_earlier_version_goes_on_with_what_it_had_found(live):
     """What stood in the file of the inspection moves once: finished files stay finished, a waiting copy is judged."""
     live.start(publication="rename", quietSeconds=60)
