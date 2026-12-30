@@ -239,7 +239,7 @@ def test_e_project_positions_do_not_hide_a_lost_or_reordered_project(compared, t
     before.write_text(json.dumps(old), encoding="utf-8")
     # A twin of the first project, with the photos from which its figures are counted.
     urls = json.loads((tmp_path / "before/urls").read_text(encoding="utf-8"))
-    for path in (PROJECT, MODEL + "/evaluation-charts"):
+    for path in (PROJECT, MODEL + "/evaluation-charts", MODEL + "/results"):
         twin = path.replace("project1", "project2")
         answers[twin] = answers[path]
         (tmp_path / f"before/{len(urls)}").write_text(json.dumps(ANSWERS["before"][path]), encoding="utf-8")
