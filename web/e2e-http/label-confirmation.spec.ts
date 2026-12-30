@@ -3,6 +3,7 @@ import type {
   LabelRequestPage,
   ManifestEvaluation,
   ModelResultsResponse,
+  PhotoPageResponse,
 } from '../src/api/generated';
 import { colourImage } from './images';
 import { api, call, trainFast, upload } from './site-helpers';
@@ -23,8 +24,10 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
   test.setTimeout(900_000);
   page.setDefaultTimeout(60_000);
   await page.setViewportSize({ width: 1366, height: 900 });
-  // 놓친 불량이 있어야 볼 것이 있고, 불량을 전부 틀린 모델에서는 이름표 변경을 요청할 수 없다. 양품은 초록, 불량은 붉은
-  // 단색이라 어느 장비에서 학습해도 가려 배우고, 불량 폴더에 섞은 초록 사진만 놓친 불량이 된다.
+  // 놓친 불량이 있어야 볼 것이 있고, 불량을 전부 틀린 모델에서는 이름표 변경을 요청할 수 없다. 양품은 초록,
+  // 불량은 붉은 단색이고, 학습이 보지 않는 시험용 사진 가운데 초록 8장만 불량으로 이름표를 바꾼다. 분할은 사진을 넣을 때
+  // 정해지고 이름표를 바꾸어도 그대로다. 학습용 사진에 섞은 초록 불량은 모델이 점의 위치로 가려내어 놓친 불량이 하나도
+  // 없었다.
   const { id } = await api<{ id: string }>('/projects', {
     name: '이름표 확인 요청',
     task: 'classification',
@@ -39,8 +42,7 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
     }));
   await upload(id, [
     ...images('good', '정상', 160, 0, false),
-    ...images('bad', '불량', 120, 200, true),
-    ...images('doubt', '불량', 40, 400, false),
+    ...images('bad', '불량', 152, 1000, true),
   ]);
   // 화면처럼 방금 읽은 설정의 판번호를 함께 보낸다.
   const saved = await call(base, {
@@ -49,13 +51,22 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
     headers: { 'If-Match': (await call(base)).headers.get('etag')! },
   });
   expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+  const { items: held } = await api<PhotoPageResponse>(
+    `${base}/photos?label=${encodeURIComponent('정상')}&split=test&limit=8`,
+  );
+  const mislabelled = await api<{ items: { split: string }[] }>(`${base}/photos/move`, {
+    ids: held.map((p) => p.id),
+    label: '불량',
+    revisions: Object.fromEntries(held.map((p) => [p.id, p.revision])),
+  });
+  expect(mislabelled.items.map((p) => p.split)).toEqual(Array(8).fill('test'));
   const model = await trainFast(id);
   const results = `${base}/models/${model}/results`;
   const recorded = await api<ModelResultsResponse>(results);
   const wrong = (recorded.mistakes ?? []).filter(
     (m) => m.truth === '불량' && m.prediction === '정상',
   ).length;
-  const said = `놓친 불량 ${wrong}장, 시험 불량 ${recorded.evaluationFacts?.defects}장`;
+  const said = `놓친 불량 ${wrong}장, 시험 불량 ${recorded.evaluationFacts?.defects}장, 과검출 ${(recorded.mistakes ?? []).length - wrong}장`;
   expect(wrong, said).toBeGreaterThan(0);
   expect(wrong, said).toBeLessThan(recorded.evaluationFacts?.defects ?? 0);
 

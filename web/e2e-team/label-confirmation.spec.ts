@@ -25,8 +25,9 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
 
   try {
     // 불량을 전부 틀린 모델에서는 이름표 변경을 요청할 수 없으므로, 맞힌 불량과 놓친 불량이 함께 있어야 한다. 양품은 초록,
-    // 불량은 붉은 단색이라 어느 장비에서 학습해도 가려 배우고, 불량 폴더에 섞은 초록 사진만 놓친 불량이 된다. 형태가 비슷한
-    // 부품 사진으로는 같은 장비에서도 불량을 전부 놓치거나 하나도 놓치지 않은 모델이 나왔다.
+    // 불량은 붉은 단색이고, 학습이 보지 않는 시험용 사진 가운데 초록 4장만 불량으로 이름표를 바꾼다. 분할은 사진을 넣을 때
+    // 정해지고 이름표를 바꾸어도 그대로다. 학습용 사진에 섞은 초록 불량은 모델이 점의 위치로 가려내어 놓친 불량이 하나도
+    // 없었다. 시험 서버의 한 회차만 학습하는 'fast'로는 모든 사진에 같은 답을 하는 모델이 나와, 나아지지 않을 때까지 학습한다.
     const name = '확인 요청 시험 ' + randomBytes(3).toString('hex');
     const created = await send(page, '/projects', 'POST', { name, task: 'classification' });
     expect(created.status).toBe(201);
@@ -37,19 +38,30 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
         name: `${prefix}-${i}.png`,
         data: colourImage(seed + i, defect),
       }));
-    await importPhotos(page, id, images('good', 160, 0, false), '정상');
-    await importPhotos(page, id, images('bad', 120, 200, true), '불량');
-    await importPhotos(page, id, images('doubt', 40, 400, false), '불량');
+    await importPhotos(page, id, images('good', 80, 0, false), '정상');
+    await importPhotos(page, id, images('bad', 80, 1000, true), '불량');
     expect((await saveGoodLabel(page, project, '정상')).status).toBe(200);
+    const held = (
+      await send(page, `${project}/photos?label=${encodeURIComponent('정상')}&split=test&limit=4`)
+    ).value.items as { id: string; revision: number }[];
+    const mislabelled = await send(page, project + '/photos/move', 'POST', {
+      ids: held.map((p) => p.id),
+      label: '불량',
+      revisions: Object.fromEntries(held.map((p) => [p.id, p.revision])),
+    });
+    expect(mislabelled.status, JSON.stringify(mislabelled.value)).toBe(200);
+    expect(mislabelled.value.items.map((p: { split: string }) => p.split)).toEqual(
+      Array(4).fill('test'),
+    );
     expect(
       (await send(page, project + '/access/assignment', 'PUT', { userId, role: 'labeller' }))
         .status,
     ).toBe(200);
-    const model = await train(page, id, { speed: 'fast' });
+    const model = await train(page, id, { speed: 'precise' });
     const results = `${project}/models/${model}/results`;
     const recorded = (await send(page, results)).value;
     const wrong = recorded.mistakes.filter((m: { truth?: string }) => m.truth === '불량');
-    const said = `놓친 불량 ${wrong.length}장, 시험 불량 ${recorded.evaluationFacts.defects}장`;
+    const said = `놓친 불량 ${wrong.length}장, 시험 불량 ${recorded.evaluationFacts.defects}장, 과검출 ${recorded.mistakes.length - wrong.length}장`;
     expect(wrong.length, said).toBeGreaterThanOrEqual(2);
     expect(wrong.length, said).toBeLessThan(recorded.evaluationFacts.defects);
 
