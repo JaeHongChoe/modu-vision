@@ -16,6 +16,7 @@ from onnx import helper, numpy_helper
 import onnxruntime as ort
 import torch
 from backend.engine import ocr_runtime as runtime
+from backend.engine.native_threads import allowed_threads
 
 
 def distance(a, b):
@@ -28,11 +29,22 @@ def distance(a, b):
     return costs[-1]
 
 
+def options(item):
+    """The line's own reading options for the policy version and the rule this crop belongs to."""
+    return runtime.reading_options(item.get("policyVersion"), item.get("rule") or {})
+
+
+def variants(crop, item):
+    """The enhanced pictures the line also reads for this crop."""
+    sparse = options(item)["sparse"]
+    return [runtime.enhance(crop, embossed, sparse=sparse) for embossed in (False, True)]
+
+
 def evaluate(items, session, alphabet, enhanced):
     stats = {}
     for item in items:
         crop = cv2.imread(str(item["path"]))
-        text, _ = runtime.read_crop(crop, session, alphabet, enhanced)
+        text, _ = runtime.read_crop(crop, session, alphabet, enhanced, **options(item))
         for key in {"all", item.get("style", "all")}:
             row = stats.setdefault(key, dict(crops=0, characters=0, edits=0, exact=0))
             row["crops"] += 1
@@ -49,7 +61,7 @@ def evaluate(items, session, alphabet, enhanced):
 
 def train(root, assets, enhanced, epochs):
     torch.manual_seed(42)
-    torch.set_num_threads(2)
+    torch.set_num_threads(allowed_threads(2))
     samples = json.loads((root / "samples.json").read_text(encoding="utf-8"))
     train_rows = [r for r in samples if r["split"] == "train"]
     test_rows = [r for r in samples if r["split"] == "test"]
@@ -69,7 +81,7 @@ def train(root, assets, enhanced, epochs):
     w = numpy_helper.to_array(constants["linear_8.w_0"]).copy()
     b = numpy_helper.to_array(constants["linear_8.b_0"]).copy()
     opts = ort.SessionOptions()
-    opts.intra_op_num_threads = 2
+    opts.intra_op_num_threads = allowed_threads(2)
     feature_output = helper.make_tensor_value_info(
         matmul.input[0], onnx.TensorProto.FLOAT, [1, None, w.shape[0]]
     )
@@ -86,11 +98,8 @@ def train(root, assets, enhanced, epochs):
     dataset = []
     for r in train_rows:
         crop = cv2.imread(str(r["path"]))
-        variants = [crop]
-        if enhanced:
-            variants.extend(runtime.enhance(crop, mode) for mode in (False, True))
         target = torch.tensor([remap[index[c]] for c in r["text"]])
-        for variant in variants:
+        for variant in [crop, *(variants(crop, r) if enhanced else ())]:
             f = torch.from_numpy(
                 features.run([matmul.input[0]], {"x": runtime.input_tensor(variant)})[
                     0

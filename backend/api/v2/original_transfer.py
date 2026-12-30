@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 
-from . import model_manifests, photo_pages, store
+from . import model_manifests, photo_pages, read_form, store
 from .errors import ApiV2Error
 
 BATCH = 16
@@ -135,6 +135,8 @@ def _run(project, key):
 
 
 def start(project):
+    if read_form.active():
+        return None
     key = marker(project)
     with _guard:
         if key.is_file():
@@ -142,7 +144,11 @@ def start(project):
         if key not in _workers:
             thread = threading.Thread(target=_run, args=(project,key), daemon=True, name="original-transfer")
             _workers[key] = thread
-            thread.start()
+            try:
+                thread.start()
+            except RuntimeError:
+                _workers.pop(key, None)
+                raise
         return _workers[key]
 
 

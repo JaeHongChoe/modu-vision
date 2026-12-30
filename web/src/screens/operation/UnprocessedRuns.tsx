@@ -2,19 +2,29 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '../../components/Button';
 import { formatShortId, formatStamp } from '../../domain/format';
+import { runStateText, type Reception } from '../../domain/inspection';
 import { inspection } from '../../messages';
 import { operation, overview } from '../../messages.operation';
 import { runPages } from '../../messages.inspect';
 import type { IncompleteRun } from './inspectionWork';
+import { useReception } from '../inspection/useReception';
 import { operatePath } from './paths';
 
 const M = overview.todo;
 const PAGE_SIZE = 5;
 
-function RecordRow({ projectId, item }: { projectId: string; item: IncompleteRun }) {
+function RecordRow({
+  projectId,
+  item,
+  reception,
+}: {
+  projectId: string;
+  item: IncompleteRun;
+  reception: Reception;
+}) {
   const { run, left } = item;
   const number = formatShortId(run.id);
-  const state = Object.hasOwn(inspection.state, run.state) ? inspection.state[run.state] : null;
+  const state = Object.hasOwn(inspection.state, run.state) ? runStateText(run, reception) : null;
   const quantity =
     left === null ? M.leftUnknown : run.watch ? M.leftFiles(left) : inspection.unprocessed(left);
   const time = formatStamp(run.createdAt);
@@ -62,6 +72,10 @@ export function UnprocessedRuns({
   operate: boolean;
 }) {
   const [page, setPage] = useState(0);
+  const input = useReception(
+    projectId,
+    items.map(({ run }) => run),
+  );
   const [first, ...rest] = items;
   if (!first) return null;
   const pages = Math.ceil(rest.length / PAGE_SIZE);
@@ -69,7 +83,7 @@ export function UnprocessedRuns({
   const start = current * PAGE_SIZE;
   return (
     <div className="trends-caution stack-sm" role="group" aria-label={M.leftTitle}>
-      <RecordRow projectId={projectId} item={first} />
+      <RecordRow projectId={projectId} item={first} reception={input.of(first.run.id)} />
       <p className="small">{M.leftNote(operate)}</p>
       {!operate && items.some(({ run }) => !run.deletedAt && run.watch) && (
         <p className="small">{M.leftLimited}</p>
@@ -80,7 +94,12 @@ export function UnprocessedRuns({
           <summary>{M.moreRuns(rest.length)}</summary>
           <div className="stack">
             {rest.slice(start, start + PAGE_SIZE).map((item) => (
-              <RecordRow key={item.run.id} projectId={projectId} item={item} />
+              <RecordRow
+                key={item.run.id}
+                projectId={projectId}
+                item={item}
+                reception={input.of(item.run.id)}
+              />
             ))}
             {pages > 1 && (
               <div className="row">

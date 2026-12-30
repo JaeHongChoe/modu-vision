@@ -1,7 +1,7 @@
 """Acceptance review: a power cut during a restore leaves the previous installation usable.
 
 A small installation is backed up once. The restore command's work runs 200 times and is cut with SIGKILL at a
-seeded random point each time. After every cut:
+seeded point each time: once at every write, and the rest of the rounds between the writes. After every cut:
 
 * the previous installation is byte for byte what it was and a server started on it signs in and lists its
   project;
@@ -58,6 +58,9 @@ def serve(data: Path, dist: Path):
 
 class Restore:
     plain = True
+    # The cuts between two writes are set by the file accesses of the restore too, not by the clock alone. By the
+    # clock alone a slow trial run put most of them after the end of the faster rounds that followed.
+    guard_timers = True
     timeout = 120
     imports = ("backend.team_restore", "backend.team_server", "backend.main")
     listener = True
@@ -134,4 +137,5 @@ def test_power_cut_during_restore_leaves_the_previous_installation_usable(tmp_pa
     summary = h.sweep(tmp_path, f"{__name__}:SCENARIO", points=200, seed=SEED)
     assert summary["calibration"] == [], summary
     assert summary["violation_rounds"] == 0, summary
+    assert summary["boundary_points"] == summary["boundaries"], summary
     assert summary["killed"] >= 150, summary

@@ -12,7 +12,7 @@ describe('사진 뷰어의 바탕과 원본 해상도 주소', () => {
       original: { url: `${root}/original`, width: 5472, height: 3648 },
     });
     expect(r).toEqual({
-      base: `${root}/preview?size=2048`,
+      base: `${root}/preview?size=2048&colour=444`,
       baseLongSide: 2048,
       detail: `${root}/full.jpg`,
     });
