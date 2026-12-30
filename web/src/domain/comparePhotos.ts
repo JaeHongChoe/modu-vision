@@ -1,9 +1,45 @@
 import type { ComparedCall, ComparedPhoto } from '../api/training';
 import { comparePhotos as M } from '../messages.compare';
+import { classReview } from '../messages.routing';
 import { scorePercentText } from './thresholdText';
 import { patchScore, patchThreshold } from './patchScore';
 import type { Mark } from '../api/types';
 import { toPercent } from './detectionGeometry';
+
+const measured = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+
+/** 불량 수는 모델별로 동결한 정답에서 읽는다. 두 번째 모델에 첫 번째 모델의 정답을 적용하지 않는다. */
+export function classificationCounts(
+  row: {
+    defects?: unknown;
+    misclassifiedDefects?: unknown;
+    missed?: unknown;
+    wrong?: unknown;
+    total?: unknown;
+    failed?: unknown;
+  },
+  size: number,
+) {
+  const { defects, misclassifiedDefects: errors, missed, wrong, total } = row;
+  if (
+    row.failed ||
+    !measured(total) ||
+    total !== size ||
+    !measured(defects) ||
+    !defects ||
+    defects > total ||
+    !measured(errors) ||
+    errors > defects ||
+    !measured(missed) ||
+    missed > errors ||
+    !measured(wrong) ||
+    wrong < errors ||
+    wrong > total
+  )
+    return null;
+  return { errors, missed, defects };
+}
 
 /** 첫 모델의 정답만 내려오므로 정답과 사진이 같고 모든 사진이 포함될 때만 표본 부재를 단정한다. */
 export function comparisonEvidence(
@@ -72,6 +108,10 @@ export function callProblem(photo: ComparedPhoto, call: ComparedCall | null, sor
       : null;
   }
   const outcome = callOutcome(photo, call);
+  if (call?.misclassifiedDefect)
+    return outcome === 'miss'
+      ? `${classReview.errors} · ${classReview.criterion}`
+      : classReview.errors;
   return outcome === 'miss' ? M.miss : outcome === 'over' ? M.over : null;
 }
 

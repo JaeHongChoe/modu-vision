@@ -20,6 +20,8 @@ export interface CurveLine {
   tone: CurveTone;
   marker: CurveMarker;
   dashed?: boolean;
+  /** 이 선의 값만 다르게 쓴다. 없으면 그림의 format */
+  format?: (v: number) => string;
 }
 
 export interface CurveChartProps {
@@ -194,7 +196,7 @@ export function CurveChart(props: CurveChartProps) {
       epoch,
       lines.map((l) => {
         const v = l.values[i];
-        return `${l.label} ${v === null || v === undefined ? noValue : format(v)}`;
+        return `${l.label} ${v === null || v === undefined ? noValue : (l.format ?? format)(v)}`;
       }),
     );
   };
@@ -397,7 +399,7 @@ export function CurveChart(props: CurveChartProps) {
                     const v = l.values[i];
                     return (
                       <td key={l.key} className="num">
-                        {v === null || v === undefined ? noValue : format(v)}
+                        {v === null || v === undefined ? noValue : (l.format ?? format)(v)}
                       </td>
                     );
                   })}

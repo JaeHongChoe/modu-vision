@@ -2,7 +2,7 @@
 # Invoked inside the qualification network namespace.
 set -euo pipefail
 cd "$1"
-export MV_DATA="$2" CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+export MV_DATA="$2" MV_TIMEZONE=Asia/Seoul CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 mkdir -p "$MV_DATA/tls"
 ip link set lo up
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \

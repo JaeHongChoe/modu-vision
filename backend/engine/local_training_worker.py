@@ -779,7 +779,7 @@ def execute_basic(spec_path):
     """CLI entry: build and fit the same basic trainer in this owned process."""
     from backend.engine.training_status import _StatusWriter, _TrainingStatusCallback, _failed_status
     from backend.engine.dataset_loaders import split_root_scope
-    from backend.engine.training_provenance import validate_training_binding
+    from backend.engine.training_provenance import persist_model_binding, validate_training_binding
     from backend.engine.shared_scheduler import ResourceLeases
     from backend.engine.warm_start import WarmStartParent
     from backend.api.routes_training import JobRecord, _write_job_receipt
@@ -853,6 +853,10 @@ def execute_basic(spec_path):
             state = 'aborted' if event.is_set() or _cancelled(root, spec['job_id']) else trained.get('status', 'failed')
             if state not in {'completed', 'failed', 'aborted'}:
                 raise ValueError('Basic trainer returned an unsupported terminal state')
+            if state == 'completed':
+                # Before the end is reported: from then on the server notes the files of the model. The receipt below
+                # writes the same origin and changes nothing.
+                persist_model_binding(root, spec.get('dataset_binding'))
             result = writer.update(status=state, best_metric=trained.get('best_metric'), result=trained)
         record = JobRecord(spec['job_id'], spec['task'], spec['preset'], spec['dataset_path'], str(root), result['status'],
                            source_dataset_path=spec.get('source_dataset_path'), dataset_fingerprint=spec.get('dataset_fingerprint'),
