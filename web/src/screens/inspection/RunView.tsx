@@ -1472,7 +1472,10 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
         </div>
       )}
       {copy.data && !copy.isPending && (
-        <div className="stack small" role={missingOriginals || changedPhotos.length ? 'alert' : 'status'}>
+        <div
+          className="stack small"
+          role={missingOriginals || changedPhotos.length ? 'alert' : 'status'}
+        >
           <strong className={missingOriginals ? 'form-error' : undefined}>
             {missingOriginals ? CR.partial(copiedTo, missingOriginals) : CR.done(copiedTo)}
           </strong>
