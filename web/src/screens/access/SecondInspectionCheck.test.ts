@@ -5,6 +5,7 @@ import { queue } from '../../messages.access';
 import { blockedReason, firstDecision, openingRun, target } from './TodayQueue';
 import {
   answerAct,
+  answeredNo,
   isInspectionCheck,
   nextCheck,
   checkCount,
@@ -92,6 +93,11 @@ describe('두 사람 확인의 답', () => {
       'No. 39 · 동의로 기록했습니다',
       'No. 39 · 다른 의견으로 기록했습니다',
     ]);
+  });
+  it('다른 검사의 같은 번호가 열려 있으면 방금 답한 사진을 열린 사진과 구별해 부른다', () => {
+    expect(answeredNo({ run: 'a', id: 7 }, { run: 'a' })).toBe('No. 7');
+    expect(answeredNo({ run: 'a', id: 7 }, { run: 'b' })).toBe('다른 검사의 No. 7');
+    expect(answeredNo({ run: 'a', id: 7 }, null)).toBe('No. 7');
   });
   it('되돌린 사진은 같은 두 사람 확인으로, 아니면 일반 재검으로 다시 연다', () => {
     const [again, blocked, recheck] = reopenItems(

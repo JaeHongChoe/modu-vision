@@ -243,6 +243,21 @@ def test_the_service_installer_creates_the_certificate_for_the_origin_name(site)
     assert f"--cert {tls / 'server.crt'}" in unit and f"--port {port}" in unit
 
 
+def test_the_registered_service_limits_the_memory_kept_for_threads_also_after_an_update(site):
+    """R696. An update does not write the unit: an installation gets the limit when its service is registered again."""
+    _, env, _ = site
+    run(site, "install").check_returncode()
+    options = ("--port", free_port(), "--self-signed", "--no-start")
+    assert run(site, "install-service", *options).returncode == 0
+    unit = Path(env["XDG_CONFIG_HOME"]) / "systemd" / "user" / "modu-team.service"
+    limit = "Environment=MALLOC_ARENA_MAX=2"
+    service = unit.read_text(encoding="utf-8").partition("[Service]")[2].partition("[Install]")[0].splitlines()
+    assert service.count(limit) == 1
+    unit.write_text(unit.read_text(encoding="utf-8").replace(limit + "\n", ""), encoding="utf-8")   # of an earlier version
+    assert run(site, "install-service", *options).returncode == 0
+    assert unit.read_text(encoding="utf-8").splitlines().count(limit) == 1
+
+
 def test_a_taken_port_is_refused_with_what_to_change(site):
     _, env, _ = site
     run(site, "install").check_returncode()

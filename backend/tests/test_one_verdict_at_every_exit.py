@@ -2206,6 +2206,8 @@ WAYS_OUT = {
     "decision_records._published": (notice, line_notice),
     "decision_records._deliver_one": (notice, line_notice),
     "decision_records._still_newest": (notice, line_notice),
+    # The last corrections owed at project removal still go through the normal sender (test_notices_third_2026_12_30).
+    "decision_records._corrections": (notice, line_notice),
     # What the receiver holds against the verdict of now, and how many notices a change would send: they queue or count,
     # the notice itself goes the way above (``test_notice_follow_2026_12_23.py`` has the table over the conditions).
     "notice_follow._differing": (notice, line_notice),

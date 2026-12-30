@@ -231,9 +231,12 @@ def test_comparison_counts_a_carried_miss_equally_from_saved_and_fresh_answers(s
     assert len(seen) == len(truth) == 50  # Only the second model had to answer.
     assert next(p for p in result["photos"] if p["id"] == pid)["defective"] is True
     kept, now = result["models"]
+    passes = sum(label == GOOD for label in truth.values())   # each is confirmed by a person while passes are held
+    assert passes
     counts = ("total", "missed", "falseRejects", "flaggedGood", "review", "wrong")
-    assert [kept[k] for k in counts] == [now[k] for k in counts] == [50, 1, 0, 0, 0, 1]
+    assert [kept[k] for k in counts] == [now[k] for k in counts] == [50, 1, 0, 0, passes, 1]
     for score in (kept, now):
+        assert (score["modelReview"], score["heldPasses"], score["recordedReview"]) == (0, passes, 0)
         assert [call["photoId"] for call in score["photos"] if call["missed"]] == [pid]
 
 

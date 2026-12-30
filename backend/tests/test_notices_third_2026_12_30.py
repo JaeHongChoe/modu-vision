@@ -187,6 +187,9 @@ def test_dropped_work_cannot_keep_its_notice(release, reviewers, monkeypatch):
     case = Unread(reviewers, monkeypatch).made("newest", "off")
     assert carried.idle(30)
     with carried._work, monkeypatch.context() as patch:
+        # wait_for(..., 0) briefly releases its condition, even at zero. Keep the real worker
+        # behind its original condition for the lifetime of this simulated service.
+        patch.setattr(carried, "_work", threading.Condition())
         other = dict(project_dir=str(case.receiver.directory.parent / "another"))
         patch.setattr(carried, "_worker", threading.current_thread())
         patch.setattr(carried, "_tasks", deque([(other, False)]))

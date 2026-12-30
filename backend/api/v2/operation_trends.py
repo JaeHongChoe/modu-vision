@@ -490,9 +490,9 @@ FILL_REVISION = 12
 # - ``trend_waiting`` (since 3): a condition of ``waiting_records`` (5: a line pass whose sample assignment says nothing waits,
 #   and a re-check that a person passed is no longer among the waiting ones of ``trend_line_reviews``;
 #   6: ``PASSED``, the model's own passes by what the change watch is asked with, and a settlement that leaves a reject standing;
-#   7: a line pass is none while ``release_gate.line()`` is closed).
+#   7: a line pass is none while ``release_gate.line()`` is closed; 8: ``_open_photo``, what the review list shows of a re-check).
 # Revision 2 came with the partial index ``reviewed_photo_page`` too. SQLite keeps that one itself: it needs no fill.
-LOOKUP_REVISION = 7
+LOOKUP_REVISION = 8
 # A line decision waits while a chunk holds the ledger, and the line gets its answer within a second.
 FILL_CHUNK = 2000
 FILL_STEP = 100

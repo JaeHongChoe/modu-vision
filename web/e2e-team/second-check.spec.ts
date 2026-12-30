@@ -645,7 +645,10 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     await expect(finish).toContainText('두 사람 확인 대상은 다른 사람의 ‘오늘’에 표시됩니다.');
     await expect(finish).not.toContainText('내려받');
     await expect(finish).not.toContainText('복사');
+    // 마침 단추는 방금 누른 불합격 단추의 자리에 있다. 포인터를 옮기지 않은 누름은 받지 않으므로 사람처럼 옮긴 뒤 누른다.
+    await finish.hover({ position: { x: 4, y: 4 } });
     await finish.getByRole('button', { name: '검사 결과로 돌아가기' }).click();
+    await expect(review).toHaveCount(0);
     await expect(second.getByRole('cell', { name: /^확인 대기(?: · |$)/ })).toHaveCount(0);
     expect((await send(page, run)).value.reviewCount).toBe(0);
     // 새로고침하지 않은 관리자 창에도 검사자가 끝낸 작업을 반영한다.
@@ -922,6 +925,8 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       const hasPassGate = await checkCalibration('inspector');
       await second.goto(`/p/${id}/result`);
       await expect(second.getByTestId('result-region')).toContainText('이전 검사 영역');
+      // 이번 버전은 자동 합격을 열지 않으므로 검사 영역 때문에 합격을 보류한다고 말하지 않는다.
+      await expect(second.getByTestId('result-region')).not.toContainText('합격 후보도');
       await expect(second.locator('.result-title')).toContainText(
         '이 모델 뒤에 학습한 모델이 있습니다',
       );

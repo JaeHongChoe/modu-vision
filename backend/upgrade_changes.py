@@ -111,7 +111,7 @@ LEFT = {store: set(names.split()) for store, names in {
         notice_place notice_receiver notice_start notice_told outbox photo_copies photo_decisions photo_disputes reject_alerts
         removal_revision restored_at restored_copies restored_folders restored_numbers restored_records restored_revision
         restored_runs review_pace sheet_changes sheet_choices trend_facts trend_line_reviews trend_lookup trend_lookup_fill
-        trend_ready trend_run_reviews trend_totals trend_types trend_waiting unread_notices""",
+        trend_ready trend_run_passes trend_run_reviews trend_totals trend_types trend_waiting unread_notices""",
 }.items()}
 LABELS = {ACCOUNTS: "계정", FOLDERS: "검사 폴더", KEYS: "라인 키", ASSISTANT: "도우미", RESOURCES: "학습 자원", JOBS: "작업",
           CATALOG: "사진 목록과 설정", LEDGER: "판정 기록"}

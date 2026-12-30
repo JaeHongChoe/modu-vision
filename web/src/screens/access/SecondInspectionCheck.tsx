@@ -114,6 +114,9 @@ export const reopenItems = (item: QueueItem, photo: { run: string; id: number })
   })),
 ];
 
+/** 방금 답한 사진을 열린 사진 옆에서 부르는 말. 이어서 여는 사진은 다른 검사의 것일 수 있고 그 번호가 같을 수 있다. */
+export const answeredNo = (answered: { run: string; id: number }, open: { run: string } | null) =>
+  open && open.run !== answered.run ? M.otherRun(I.rowNo(answered.id)) : I.rowNo(answered.id);
 /** 검사 사진의 두 사람 확인인가 (사진·이름표의 두 사람 확인은 다른 화면이다) */
 export const isInspectionCheck = (item: QueueItem | undefined): item is QueueItem =>
   item?.kind === 'second' && item.source === 'inspection';
@@ -535,8 +538,8 @@ export function SecondInspectionCheck({
         {undo.isPending
           ? M.undoing
           : lastState === 'sending'
-            ? M.storing(I.rowNo(lastPhoto.id))
-            : M.recorded(I.rowNo(lastPhoto.id), last.choice)}
+            ? M.storing(answeredNo(lastPhoto, at))
+            : M.recorded(answeredNo(lastPhoto, at), last.choice)}
       </span>
       <Button
         size="sm"

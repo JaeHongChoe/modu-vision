@@ -139,6 +139,7 @@ def test_acceleration_warning_survives_the_hold():
     assert "lenient" in acceleration.compare(answer(RULE, **a), answer(RULE, **b), ("good",), spec)[0]
 
 
+@pytest.mark.usefixtures("opened_release")   # while every pass is held, a region adds no re-check to see
 def test_comparison_counts_every_pass_as_a_recheck_and_keeps_the_miss(evaluation):
     project, _ = evaluation
     before = training_options.compare(None, project, [MODEL])["models"][0]

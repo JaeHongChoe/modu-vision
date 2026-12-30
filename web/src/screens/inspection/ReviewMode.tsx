@@ -127,7 +127,7 @@ import {
   type PassButton,
 } from '../../domain/reviewOpinion';
 import { intoView, onePress, useReviewSteps } from './useReviewSteps';
-import { afterUndo, nextStep, previousStep, type Step } from '../../domain/reviewSteps';
+import { afterUndo, endsOn, nextStep, previousStep, type Step } from '../../domain/reviewSteps';
 import { reviewSteps as ST } from '../../messages.steps';
 import { shortcutKey } from '../../domain/reviewKeys';
 import { returnedCause, returnedWithoutCause } from '../../domain/returnedPass';
@@ -1062,9 +1062,9 @@ export function ReviewMode({
   /** 이 창에서 저장한 판정: 이 사람이 누른 대로 센다 */
   const given = [...saved.keys()].map((id) => answers.current.get(id));
   const finished = !check && !more?.syncError && !undoing && closing;
-  /** 확정할 것이 없는 마지막 사진: 단추 자리에서 마쳤다고 말한다. 되짚어 보는 사진에는 그 사진의 단추를
-   *  두고, 되짚어 가서 맨 나중에 확정한 사진이면 그 확정으로 마친 것이므로 여기에서 말한다. */
-  const endsHere = finished && !rowPending && (opened.from === null || latest?.rowId === row.id);
+  /** 확정할 것이 없는 마지막 사진: 단추 자리에서 마쳤다고 말한다. 되짚어 보는 사진은 endsOn이
+   *  정한다. */
+  const endsHere = finished && !rowPending && endsOn(opened, decided);
   return (
     <div
       className="review"

@@ -2640,6 +2640,20 @@ def _waiting_passes(buckets, number):
     return [entry for entry in [*buckets, dict(bucket="REVIEW", pending=1, n=number)] if entry["n"] > 0]
 
 
+def _held_together(db, run, recipe, passes, passed, pending_copies):
+    """``(number, named)``: how many of the model's passes of this inspection are held together (``held_now``), and the held ones that are
+    asked by their number. ``passed``: the photos that this file shows as a pass. The number comes from the ledger without its records
+    only while both files have the same number of passes by the model alone; in every other case each photo is asked."""
+    if not pending_copies and next(iter(_bad_intervals(db, recipe)), None) is None and (counted := passes.counted(run)):
+        own, held, named = counted
+        # By the index of the decided photos: SQLite would begin with every photo of the inspection.
+        people = db.execute("""select count(*) from photos p cross join status_items s on s.id=p.id
+                               where p.decision is not null and s.processed=1 and s.pending=0 and s.bucket=json_quote('OK')""").fetchone()[0]
+        if own == passed - people:
+            return held, named
+    return 0, passes.of(run)
+
+
 def status(root, *, project=None, model_entries=None, model_names=None, check_state=None, tell_waiting=True, reader=None, held_passes=None, detail=False):
     """``reader``: who asks (``actor``). ``held_passes``: ``held_now.read`` of the project, where many inspections are asked."""
     # The worker commits per-photo results and evidence before publishing its
@@ -2714,6 +2728,7 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
         decision_version = inspection_counts.change_number(db)
         recipe["handledCount"] = inspection_counts.handled_count(db)
         waiting = set()   # the passes that wait for their second person, already counted as waiting below
+        models_own = sum(entry["n"] for entry in buckets if (entry["bucket"], entry["pending"]) == ("OK", 0))   # and those people gave
         # The records are read; the setting is read now, never before them (R6-26).
         check_state = review_claims.read_after(project, check_state)
         # A run without its decision history (an earlier version's) is still counted: its persons' passes are
@@ -2729,12 +2744,13 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
         if recipe["mode"] != "sorting" and (project or held_passes):
             # So is one that something outside the inspection holds, the model's passes too (``held_now``).
             from . import held_now
-            stopped = (held_now.read(project, check_state or store.metadata(project)[0]) if held_passes is None else held_passes).of(root.name)
+            passes = held_now.read(project, check_state or store.metadata(project)[0]) if held_passes is None else held_passes
+            together, stopped = _held_together(db, root.name, recipe, passes, models_own, pending_copies)
             stopped = {pid: stopped[pid] for pid, in db.execute(
                 """select id from status_items where processed=1 and pending=0 and bucket=json_quote('OK')
                    and id in (select value from json_each(?))""", (json.dumps(list(stopped)),)) if pid not in waiting}
-            if stopped:
-                buckets = _waiting_passes(buckets, len(stopped))
+            if stopped or together:
+                buckets = _waiting_passes(buckets, len(stopped) + together)
                 if others := sum(hold.people is not None and reader not in hold.people for hold in stopped.values()):
                     recipe["othersRejectCount"] = others
         if recipe["mode"] != "sorting":
@@ -2939,7 +2955,7 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
                 continue
             try:
                 if category == "deleted":
-                    held = held_now.read(project, state) if held is None else held
+                    held = held_now.read(project, state, sums=True) if held is None else held
                     summary = release_answers.record(held.deleted_run(jid, info))
                     if not getattr(request.state, "tell_waiting", True) and summary.get("mode") != "sorting":
                         summary = {key: value for key, value in summary.items()
@@ -2950,7 +2966,7 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
                     if not re.fullmatch("[a-f0-9]{32}", jid):
                         raise not_found("검사 작업")
                     launch(request, project, root)
-                    held = held_now.read(project, state) if held is None else held
+                    held = held_now.read(project, state, sums=True) if held is None else held
                     summary = status(root, project=project, check_state=state, reader=actor(request), held_passes=held,
                                      tell_waiting=getattr(request.state, "tell_waiting", True))
                     unstarted.summary_read(project, jid)
