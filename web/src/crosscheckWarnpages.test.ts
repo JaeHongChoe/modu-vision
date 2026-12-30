@@ -78,13 +78,16 @@ it.fails('W1 사진의 경고가 도착하기 전에 보낸 검사 조회는 두
   expect(d.said()).toEqual(Object.values(both));
 });
 
-it.fails('W2 유실을 알린 전체 조회보다 먼저 보낸 답으로 확인 불가 안내를 거두지 않는다', async () => {
-  const d = desk();
-  const old = d.project();
-  await d.answer(1, d.project(), { ledgerLoss: { hadAddress: true } });
-  await d.answer(0, old, {});
-  expect(d.book.unknown('p')).toBe(true);
-});
+it.fails(
+  'W2 유실을 알린 전체 조회보다 먼저 보낸 답으로 확인 불가 안내를 거두지 않는다',
+  async () => {
+    const d = desk();
+    const old = d.project();
+    await d.answer(1, d.project(), { ledgerLoss: { hadAddress: true } });
+    await d.answer(0, old, {});
+    expect(d.book.unknown('p')).toBe(true);
+  },
+);
 
 it('늦게 다시 온 과거 경고도 다음 전체 조회 뒤에는 남지 않는다', async () => {
   const d = desk();
