@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { cpus } from 'node:os';
 import { randomBytes } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { colourImage } from '../e2e-http/images';
 import { importPhotos, login, saveGoodLabel, send, train } from './two-people';
 
@@ -57,11 +59,18 @@ test('sets', async ({ page }) => {
     said.length === 1 && said.push(JSON.stringify(r.mistakes[0]));
     const wrong = r.mistakes.filter((m: M) => m.truth === '불량');
     const sure = r.mistakes.map((m: M) => m.confidence ?? 0).sort();
+    const found = (readdirSync(process.env.MV_TEAM_DATA!, { recursive: true }) as string[]).filter((f) =>
+      f.endsWith(join(model, 'model_meta.json')),
+    );
+    const folder = join(process.env.MV_TEAM_DATA!, found[0] ?? '', '..');
+    const json = (file: string) => JSON.parse(readFileSync(join(folder, file), 'utf8'));
+    const meta = json('model_meta.json');
+    const recipe = json('getitune-input.json');
+    const facts = [meta.checkpoint_selection, meta.epochsRun, meta.validation_metrics, meta.trainingOptions?.seed, meta.trainingOptions?.startNumber, recipe.normal_classes, meta.classes];
     said.push(
-      `${name}: missed ${wrong.length} of ${r.evaluationFacts?.defects} (doubt ${wrong.filter((m: M) => held.some((p) => JSON.stringify(m).includes(p.id))).length}), false ${r.mistakes.length - wrong.length}, sure ${sure[0]}..${sure.at(-1)}, ${took} s kept ${JSON.stringify(r.trainingOptions?.checkpointSelection)}`,
+      `${name}: missed ${wrong.length} of ${r.evaluationFacts?.defects} (doubt ${wrong.filter((m: M) => held.some((p) => JSON.stringify(m).includes(p.id))).length}), false ${r.mistakes.length - wrong.length}, sure ${sure[0]}..${sure.at(-1)}, ${took} s kept ${JSON.stringify(facts)}`,
     );
   };
-  for (let i = 0; i < 26; i++) await measure('S160-160+8', 160, 160, 0, 8);
-  for (let i = 0; i < 8; i++) await measure('L320-280+8', 320, 280, 0, 8);
+  for (let i = 0; i < 34; i++) await measure('S160-160+8', 160, 160, 0, 8);
   throw new Error(said.join('\n'));
 });
