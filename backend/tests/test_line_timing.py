@@ -47,7 +47,7 @@ FAILURES = {"processing_failed", "engine_error", "no_verdict", "unreadable", "to
             "no_photo", "photo_incomplete", "invalid_request_key", "model_files_changed", "inspection_region_unreadable",
             "stored_unreadable", "model_not_ready",  # no model could judge it
             "removed_before_inspection", "replaced_before_inspection",
-            "stopped_before_inspection", "stopped_without_copy", "kept_photo_unused",  # the model never saw the photo
+            "stopped_before_inspection", "stopped_without_copy", "kept_photo_unused", "secured_copy_changed",  # the model never saw the photo
             "record_damaged",  # nobody can read what was decided: not known is not judged
             *INPUT_GUIDANCE}
 # Placed before the work that brings them is merged; there each of them has a message.

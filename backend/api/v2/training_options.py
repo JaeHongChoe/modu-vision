@@ -821,7 +821,9 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                    previewUrl=evidence and f"{evidence}/{pid}/preview")
               for pid in sorted(first)]
     return {**{k: v for k, v in metrics[0].items() if k not in ("reviewThresholdOverride", "classificationCriterion")},
-            "models": [dict(r["models"][0], **review_parts(r["models"][0])) for r in metrics],
+            # The search ranks its candidates by what is counted here of the validation photos (``search_jobs.rank``).
+            "models": [compared_work(r["models"][0]) if split is None else dict(r["models"][0], **review_parts(r["models"][0]))
+                       for r in metrics],
             "regionRevision": inspection_region.revision(settings) if region else None,
             "photos": photos,
             "comparability": "same_manifest" if len(set(digests)) == 1 else "same_photos",
@@ -830,6 +832,18 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                                         - set.intersection(*(set(answer(cohort[pid], good)) for _, cohort, good in snapshots))) for pid in changes),
             "rankingAllowed": not changes and not any(r["models"][0].get("failed") for r in metrics),
             "canReevaluate": first_split == "test"}
+
+
+def compared_work(score):
+    """A model of a comparison with the work of people as its result page tells it. While this release opens no automatic pass
+    the photos that the model would pass go to a person: they are in ``review`` and ``heldPasses``, and their calls say
+    REVIEW. Which candidate is better is told by ``modelReview``, else ``recordedReview``, else ``review``, as
+    ``model_use.retested`` reads them. The kept scores are not changed, so that older ones are told by the same rule."""
+    from . import release_answers, review_counts
+    if release_answers.closed() and score.get("photos"):
+        score = dict(review_counts.held_scores(score), photos=[
+            dict(call, verdict="REVIEW") if call.get("verdict") == "OK" else call for call in score["photos"]])
+    return dict(score, **review_parts(score))
 
 
 def review_parts(score):
@@ -1324,7 +1338,7 @@ def compare_models(project_id: str, request: Request, body: Comparison):
         from .ocr_learning import compare as fn
     return evaluation_jobs.comparison(request, project, "compare", body.models,
         lambda receipt: evaluation_jobs.run(project,"comparison",fn,request,project,body.models,receipt=receipt),
-        now=lambda: evaluation_jobs.asked_now(project))
+        now=lambda: evaluation_jobs.asked_now(project), models=body.models)
 
 
 class Search(BaseModel):

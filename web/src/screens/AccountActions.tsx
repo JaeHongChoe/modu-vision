@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { SessionError, session } from '../api/session';
 import { storageWarning } from '../api/storageWarning';
 import { storageText } from '../messages.lifecycle';
 import { account as M } from '../messages.team';
 import { sso as S } from '../messages.notify';
 import { StorageLink } from './StorageReadNotice';
+import { ConfirmDialog } from '../components/Dialogs';
+import { readingDraftSync as RS } from '../messages.editorFrame';
+import { lockForSignOut, releaseAfterSignOut, sendBeforeSignOut } from './reading/windowDraft';
 import { leave, openToday, tellOtherTabs } from './signInKeeping';
 
 type Action = 'logout' | 'everywhere' | 'unlink';
@@ -24,10 +27,21 @@ function failure(action: Action, error: unknown): AccountFailure {
 /** 메뉴를 닫아도 해제·종료 요청은 계속된다. 서버가 결과를 확인한 뒤에만 화면을 다시 읽는다. */
 export function useAccountAction(report: (problem: AccountFailure | null) => void) {
   const [pending, setPending] = useState<Action | null>(null);
-  const run = async (action: Action) => {
+  // 로그아웃한 뒤에는 보낼 수도 남을 수도 없다. 저장하지 못한 초안이 있으면 요청하기 전에 묻는다
+  const [asked, setAsked] = useState<{ action: Action; held: boolean } | null>(null);
+  const run = async (action: Action, sure = false) => {
     if (pending) return;
     setPending(action);
     report(null);
+    // 누른 때부터 답이 올 때까지 초안을 고치지 못한다. 거절되면 다시 연다
+    if (action !== 'unlink') lockForSignOut(true);
+    const left = action === 'unlink' || sure ? null : await sendBeforeSignOut();
+    if (left) {
+      lockForSignOut(false);
+      setPending(null);
+      setAsked({ action, ...left });
+      return;
+    }
     try {
       const confirmed =
         action === 'unlink'
@@ -41,6 +55,7 @@ export function useAccountAction(report: (problem: AccountFailure | null) => voi
       if (confirmed === true) {
         if (action === 'unlink') window.location.reload();
         else {
+          releaseAfterSignOut();
           leave();
           tellOtherTabs();
           openToday();
@@ -51,9 +66,23 @@ export function useAccountAction(report: (problem: AccountFailure | null) => voi
     } catch (error) {
       report(failure(action, error));
     }
+    if (action !== 'unlink') lockForSignOut(false);
     setPending(null);
   };
-  return { pending, run };
+  const question: ReactNode = asked && (
+    <ConfirmDialog
+      open
+      title={RS.signOutTitle}
+      body={asked.held ? RS.signOutHeld : RS.signOutLost}
+      keepLabel={RS.signOutStay}
+      confirmLabel={RS.signOutGo}
+      onOpenChange={(open) => {
+        if (!open) setAsked(null);
+      }}
+      onConfirm={() => void run(asked.action, true)}
+    />
+  );
+  return { pending, run: (action: Action) => run(action), question };
 }
 
 export function AccountActionNotice({

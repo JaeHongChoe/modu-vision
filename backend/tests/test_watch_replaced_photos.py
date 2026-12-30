@@ -158,12 +158,13 @@ def test_a_photo_overwritten_after_its_marker_is_recorded_once_while_the_next_is
     assert [(inbox.root / pid).read_bytes() for pid in "12"] == [picture(10), picture(52)]
 
 
-def test_a_marker_taken_back_returns_the_photo_to_waiting_and_loses_nothing(inbox):
+def test_a_marker_taken_back_changes_nothing_for_a_secured_photo_and_loses_nothing(inbox):
     inbox.publish("marker", 10)
     inbox.scan("marker", 1000.)
     (inbox.folder / "part.png.ready").unlink()
     inbox.scan("marker", 1006.)
-    assert inbox.photos() == [] and watch.waiting_for_marker(inbox.db) == 1  # taken back before it was read
+    # Ruling on Z5 of 2026-12-30: the photo was secured, so it is judged, and it is not one that waits for its marker.
+    assert inbox.photos() == [("part.png", None)] and watch.waiting_for_marker(inbox.db) == 0
     inbox.mark()
     inbox.scan("marker", 1007.)
     inbox.scan("marker", 1013.)
@@ -323,15 +324,20 @@ def test_the_first_sighting_survives_read_retries_of_an_earlier_version(inbox):
     assert received(inbox) == [1000.]
 
 
-def test_a_kept_photo_survives_a_restart_and_nothing_else_stays_in_the_spool(inbox):
+def test_a_kept_photo_survives_a_restart_and_so_does_a_file_that_nobody_claims(inbox):
     inbox.publish("rename", 10)
     inbox.scan("rename", 1000)
     kept, = spooled(inbox)
     (inbox.root / ".spool" / "left by a crash").write_bytes(b"x")
     watch.clean_spool(inbox.root, inbox.db)
-    assert spooled(inbox) == [kept]
-    watch.clean_spool(inbox.root)
-    assert not (inbox.root / ".spool").exists()
+    # Nothing proves that the product wrote it and that nobody needs it (ruling on Z19 of 2026-12-30).
+    foreign = inbox.root / ".spool" / "left by a crash"
+    assert spooled(inbox) == sorted([kept, foreign])
+    assert [name for name, in inbox.db.execute("select name from watch_kept")] == [foreign.name]
+    foreign.unlink()
+    kept.unlink()
+    watch.clean_spool(inbox.root, inbox.db, ended=True)
+    assert not (inbox.root / ".spool").exists() and not inbox.db.execute("select 1 from watch_kept").fetchone()
     # The copy is gone, the photo is not: it is read from its folder.
     inbox.scan("rename", 1005.1)
     inbox.scan("rename", 1005.4)
@@ -851,7 +857,9 @@ def test_an_answer_about_the_copy_ends_the_wait_at_once(inbox, answer, ending):
         watch.admit_stopped(inbox.root, inbox.db, options, limit, None)
     (_, result), = inbox.photos()
     assert result["reason"] == ("replaced_before_inspection" if ending == "replaced" else "stopped_without_copy")
-    assert "keptFile" not in result and watch.superseded(inbox.db) == 0 and kept not in spooled(inbox)
+    assert "keptFile" not in result and watch.superseded(inbox.db) == 0
+    # A copy that is there and was not used stays (ruling on Z16 to Z19 of 2026-12-30), unless the file has another name yet.
+    assert (kept in spooled(inbox)) is (answer == "too large" and ending == "replaced")
 
 
 @pytest.mark.parametrize("mode", MODES)

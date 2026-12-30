@@ -580,8 +580,8 @@ def _watch_source(project, root, active, default, now, settings=None):
     intake = watch_journal.snapshot(root)
     with inspection.connection(root) as db:  # read after the ledger state, as before
         db.execute("begin")
+        spec = stored_values.run_spec(db)   # first read retries between commits, then the snapshot is pinned
         number = watch.stop_number(db)
-        spec = stored_values.run_spec(db)
         options = spec.get("watch")
         error = inspection.watch_error(db)
         paused = db.execute("select paused from watch_state").fetchone()[0]
@@ -992,6 +992,7 @@ def notice(project, kind, row, now):
 
 
 BEHIND_MESSAGE = "폴더 감시의 판정이 밀렸습니다. 들어온 사진이 정한 시간 안에 판정되지 않고 있습니다."
+LATE_MESSAGE = "폴더 감시에서 정한 시간보다 오래 기다린 사진이 있었습니다. 그 사진의 처리는 끝났습니다."
 
 
 def behind_notices(project, current, now):
@@ -1000,15 +1001,17 @@ def behind_notices(project, current, now):
     found, between = {}, set()
     for row in current["watches"]:
         told = row.get("watchProgress")
-        if not told or row["state"] != "running" or not told["oldestWaitingAt"]:
+        if not told:
             continue
         key = "watch_behind", row["id"]
-        if told["behind"]:
+        if told["behind"] or told["lateSince"]:
             found[key] = None, dict(
                 type="watch_behind", time=timestamp(now), project=project["id"], inputType="watch", inputId=row["id"],
-                modelId=row["modelId"], oldestWaitingAt=told["oldestWaitingAt"], waiting=told["unsecured"] + told["unjudged"],
-                lost=told["lost"], limitSeconds=told["behindLimitSeconds"], message=BEHIND_MESSAGE)
-        elif now - datetime.fromisoformat(told["oldestWaitingAt"]).timestamp() > told["behindLimitSeconds"] / 2:
+                modelId=row["modelId"], oldestWaitingAt=told["oldestWaitingAt"] if told["behind"] else told["lateSince"],
+                waiting=told["unsecured"] + told["unjudged"], lost=told["lost"], limitSeconds=told["behindLimitSeconds"],
+                message=BEHIND_MESSAGE if told["behind"] else LATE_MESSAGE)
+        elif (row["state"] == "running" and told["oldestWaitingAt"]
+              and now - datetime.fromisoformat(told["oldestWaitingAt"]).timestamp() >= told["behindLimitSeconds"] / 2):
             between.add(key)
     return found, between
 
@@ -1167,6 +1170,15 @@ def queue_alerts(project, *, now=None):
         active["inspection", "cpu"] = (fallback["since"], dict(
             type="inspection_on_cpu", project=project["id"], time=fallback["since"], message=fallback["message"]))
     active.update(server_certificate.alerts(project["id"], now))
+    _queue(project, directory, now, current, active, unavailable)
+    for row in current["watches"]:   # told, or nobody to tell
+        if (row.get("watchProgress") or {}).get("lateSince"):
+            root = inspection.home(project) / row["id"]
+            with unstarted.logged(root, "The longest wait stays for the next check"), inspection.connection(root) as db:
+                watch_progress.reported(db, root, row["watchProgress"]["lateSeconds"] + 1)
+
+
+def _queue(project, directory, now, current, active, unavailable):
     with decision_records.connection(directory) as db:
         _queue_rejections(db, project["id"], now)
         listens = alert_retries.webhook_enabled(db) or decision_records.held_after_restore(db)

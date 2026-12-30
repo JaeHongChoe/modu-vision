@@ -20,15 +20,14 @@ NO_VALID_CUTOFF = UNSCORED | {"label_added_after_training"}
 
 
 def project_normal_classes(classes: Iterable[str], state: dict, model_roles: Optional[Mapping[str, str]] = None) -> set:
-    """An explicit role is authoritative, including when a model lacks that class. A class that is like a good name in all
-    but the capitals is not good if it was another label's."""
-    from . import store
+    """An explicit role is authoritative, including when a model lacks that class. Which spelling of a good name is good says
+    ``label_names.called_good``, for the evaluations as well."""
+    from . import label_names, store
     names = store.normal_names(state)
-    found = normal_classes(classes, names, model_roles, fallback_unmatched=False)
-    if names and (alike := found.difference(names)):
-        from .label_names import of_others
-        found -= of_others(state, alike)
-    return found
+    if not names:
+        return normal_classes(classes, names, model_roles, fallback_unmatched=False)
+    others = label_names.apart(state)
+    return {name for name in map(str, classes) if label_names.called_good(name, names, others)}
 
 
 OF_TRAINING = "labelsOfTraining"   # in the state of a comparison: its labels are those of the training of the model

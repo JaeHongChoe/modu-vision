@@ -13,6 +13,7 @@ from .inspection_writes import prediction_write
 from .errors import ApiV2Error
 
 CHANGED = "사진 파일이 바뀌었습니다. 사진을 다시 여십시오."
+NOT_JUDGED = "저장된 파일이 검사한 사진과 달라 표시할 수 없습니다."
 UNREADABLE = "이미지를 열 수 없습니다."
 _contents = {}
 _guard = threading.Lock()
@@ -48,6 +49,20 @@ def pinned(path, content):
     now = content_id(path)
     if content and content != now:
         raise ApiV2Error(409, "photo_changed", CHANGED)
+    return now
+
+
+def judged(root, item, content):
+    """``pinned`` for a photo of an inspection. A watch keeps the digest that each photo had when it was secured. A file with
+    other bytes is not the photo that was judged, whether the caller asks for a content or not."""
+    from . import inspection
+    now = pinned(root / str(item["id"]), content)
+    with inspection.connection(root) as db:
+        row = None
+        if db.execute("select 1 from sqlite_master where name='snapshots'").fetchone():
+            row = db.execute("select digest from snapshots where pid=?", (item["id"],)).fetchone()
+    if row and (row[0] is None and inspection.without_photo(item) or row[0] not in (None, now)):
+        raise ApiV2Error(409, "photo_changed", NOT_JUDGED)
     return now
 
 

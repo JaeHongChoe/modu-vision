@@ -1,7 +1,13 @@
 import { Fragment, useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { ApiError, useApi, type InspectionRun, type Project } from '../../api';
+import {
+  ApiError,
+  isInterruptedWatch,
+  useApi,
+  type InspectionRun,
+  type Project,
+} from '../../api';
 import type { InspectionStatus, WatchProgress } from '../../api/generated';
 import { Button } from '../../components/Button';
 import { Fold } from '../../components/Fold';
@@ -12,6 +18,7 @@ import {
   elapsed,
   limitSeconds,
   waitedSeconds,
+  waitingPhotos,
 } from '../../domain/watchProgress';
 import { line as L } from '../../messages.line';
 import { limitText, watchProgress as M } from '../../messages.watchProgress';
@@ -38,12 +45,46 @@ function BehindNotice({
   );
 }
 
+/** 멈춘 감시는 새 사진을 확인하지 않지만 가지고 있던 사진은 그대로 기다린다. 다시 시작할 때까지 없어지지 않는 알림이다. */
+function StoppedNotice({
+  progress,
+  name,
+  children,
+}: {
+  progress: WatchProgress;
+  name?: string;
+  children?: ReactNode;
+}) {
+  const waiting = waitingPhotos(progress);
+  if (!waiting) return null;
+  return (
+    <div className="warn" data-watch-stopped="">
+      <b role="alert">{name ? `${M.stoppedTitle} · ${name}` : M.stoppedTitle}</b>
+      <p>
+        {M.stoppedWaiting(waiting)} {M.hold}
+      </p>
+      {children && <div className="acts">{children}</div>}
+    </div>
+  );
+}
+
 function Lost({ progress, children }: { progress: WatchProgress; children?: ReactNode }) {
-  if (!progress.lost) return null;
+  const unknown = progress.lostUnknown ?? 0;
+  if (!progress.lost && !unknown) return null;
   return (
     <div className="warn" data-watch-lost="">
-      <p>{M.lost(progress.lost)}</p>
-      {children && <div className="acts">{children}</div>}
+      {progress.lost > 0 && <p>{M.lost(progress.lost)}</p>}
+      {unknown > 0 && <p data-watch-unknown="">{M.lostUnknown(unknown)}</p>}
+      {children && progress.lost > 0 && <div className="acts">{children}</div>}
+    </div>
+  );
+}
+
+function KeptCopies({ progress }: { progress: WatchProgress }) {
+  if (!progress.keptCopies) return null;
+  return (
+    <div className="warn" data-watch-kept="">
+      <p>{M.keptCopies(progress.keptCopies)}</p>
     </div>
   );
 }
@@ -57,7 +98,7 @@ function Figures({ progress: p }: { progress: WatchProgress }) {
     [M.oldestLabel, at ? M.since(at, waitedSeconds(p, Date.now())) : M.none],
     [M.lastLook, formatStampSeconds(p.lastLookAt) ?? M.notLooked],
     [M.paceLabel, M.paceValue(p.receivedPerMinute ?? null, p.finishedPerMinute ?? null)],
-    [M.lostLabel, M.photos(p.lost)],
+    [M.lostLabel, M.lostValue(p.lost, p.lostUnknown ?? 0)],
     [M.seen, p.seen == null ? M.seenUnknown : M.photos(p.seen)],
   ];
   return (
@@ -83,11 +124,13 @@ export function RunWatchProgress({
   const progress = run.watchProgress;
   if (!progress) return null;
   const names = run.replacedPhotos?.recent ?? [];
-  const active = ACTIVE.includes(run.state);
-  if (!active && !progress.lost) return null;
+  const stopped = isInterruptedWatch(run);
+  const active = ACTIVE.includes(run.state) || (stopped && waitingPhotos(progress) > 0);
+  if (!active && !progress.lost && !progress.lostUnknown && !progress.keptCopies) return null;
   return (
     <div className="stack" style={{ marginBlock: 'var(--s-3)' }}>
       <BehindNotice progress={progress} />
+      {stopped && <StoppedNotice progress={progress} />}
       <Lost progress={progress}>
         {names.length > 0 && (
           <details className="small">
@@ -108,9 +151,14 @@ export function RunWatchProgress({
           </details>
         )}
       </Lost>
+      <KeptCopies progress={progress} />
       {active && (
         <Fold
-          summary={M.summary(progress.unsecured, progress.unjudged)}
+          summary={M.summary(
+            progress.unsecured,
+            progress.unjudged,
+            stopped ? waitingPhotos(progress) : 0,
+          )}
           open={progress.behind || undefined}
         >
           <Figures progress={progress} />
@@ -245,10 +293,11 @@ export function WatchDelay({ project }: { project: Project }) {
     refetchInterval: 15_000,
   });
   const watches = (status.data?.watches ?? []).flatMap((w) =>
-    w.watchProgress && w.state !== 'stopped' ? [{ ...w, progress: w.watchProgress }] : [],
+    w.watchProgress ? [{ ...w, progress: w.watchProgress, stopped: w.state === 'stopped' }] : [],
   );
   if (!watches.length) return null;
   const sum = (of: 'unsecured' | 'unjudged') => watches.reduce((n, w) => n + w.progress[of], 0);
+  const held = watches.reduce((n, w) => n + (w.stopped ? waitingPhotos(w.progress) : 0), 0);
   const limit = status.data?.watchBehindLimitSeconds ?? watches[0]!.progress.behindLimitSeconds;
   const to = (id: string) => operatePath(project.id, `inspect/${id}`);
   const name = (w: (typeof watches)[number]) => w.displayName ?? undefined;
@@ -261,18 +310,29 @@ export function WatchDelay({ project }: { project: Project }) {
               {M.open}
             </Link>
           </BehindNotice>
+          {w.stopped && (
+            <StoppedNotice progress={w.progress} name={name(w)}>
+              <Link className="btn sm" to={to(w.id)}>
+                {M.open}
+              </Link>
+            </StoppedNotice>
+          )}
           <Lost progress={w.progress}>
             <Link className="link" to={to(w.id)}>
               {M.lostLink}
             </Link>
           </Lost>
+          <KeptCopies progress={w.progress} />
         </Fragment>
       ))}
-      <Fold summary={M.summary(sum('unsecured'), sum('unjudged'))}>
+      <Fold summary={M.summary(sum('unsecured'), sum('unjudged'), held)}>
         <div className="stack">
           {watches.map((w) => (
             <div key={w.id} className="stack-sm">
-              <b>{w.displayName ? L.live.folder(w.displayName) : M.unnamed}</b>
+              <b>
+                {w.displayName ? L.live.folder(w.displayName) : M.unnamed}
+                {w.stopped && ` · ${M.stopped}`}
+              </b>
               <Figures progress={w.progress} />
             </div>
           ))}

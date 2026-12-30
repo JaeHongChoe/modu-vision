@@ -3,10 +3,13 @@ from collections import Counter
 from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 from functools import cache
+import heapq
 import json
 import logging
+import math
 import os
 import sqlite3
+import time
 from itertools import chain, groupby, islice
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -141,7 +144,15 @@ class LeftOut(BaseModel):
     photos: int
 
 
+class ModelStop(BaseModel):
+    projectId: str
+    reason: str
+    count: int
+    page: Literal["model", "settings", "region", "evidence"]
+
+
 class ReviewQueueView(BaseModel):
+    modelStops: list[ModelStop] = Field(default_factory=list)
     items: list[ReviewItem]
     counts: dict[str, int]
     # Only a Today summary includes the other visible projects. An empty list
@@ -270,7 +281,7 @@ _LINE_COLUMNS = f"""{line_inference.BASIS_SQL} AS basis,
          WHEN json_extract(body,'$.modelVerdict')='NG' THEN '불합격' ELSE '재검' END AS automatic,
     CASE WHEN json_extract(body,'$.lineSecondCheck.state')='pending'
          THEN coalesce(json_extract(body,'$.sourceDecisionChanged.reason'), {stored_values.reason_sql("initialReasons")})
-         WHEN json_extract(body,'$.verdict')='합격' THEN
+         WHEN {stored_values.verdict_sql()}='합격' THEN
              CASE WHEN {history_entries.UNSUPPORTED_GOOD} THEN '{verdicts.LEGACY_HELD}' ELSE '{pass_stops.UNMATCHED}' END
          ELSE {stored_values.reason_sql()} END AS reason,
     json_object('prediction', json_extract(body,'$.prediction'), 'policy', json_object(
@@ -352,7 +363,7 @@ def _parsed(text):
         return None
 
 
-def _line_items(project, state, actor, observed_at, choose):
+def _line_items(project, state, actor, observed_at, choose, deadline=None):
     """The line records ``choose`` picks from the heads, whole. ``choose(heads, unreadable)``: ``unreadable(head)`` reads
     the photo. Every statement is read to its end, so nobody who writes waits while photos are read."""
     with _ledger(project) as db:
@@ -364,7 +375,13 @@ def _line_items(project, state, actor, observed_at, choose):
             return line_inference.unreadable_photos(db, {head["digest"] for head in heads if head["photoAvailable"]})
 
         for _ in range(3):   # a decision stored between the two readings leaves a place that another record takes
-            chosen = choose(_line_heads(db, state, actor, observed_at), unreadable)
+            if deadline is not None:
+                from .operation_trends import begin_complete
+                begin_complete(db, project, deadline)
+            heads = _line_heads(db, state, actor, observed_at)
+            if deadline is not None:
+                db.rollback()
+            chosen = choose(heads, unreadable)
             records = _line_records(db, chosen)
             if len(records) == len({head["id"] for head in chosen}):
                 break
@@ -403,9 +420,10 @@ def _line_items(project, state, actor, observed_at, choose):
         yield dict(id=head["id"], kind="line", **fields)
 
 
-def _inspection_snapshot(db, state, *, own_rejects=()):
-    """The inspected photos that can wait, in ``review_items``. Release the decision ledger before opening any run or
-    yielding a partial page.
+def _inspection_snapshot(db, state, *, own_rejects=(), whole=None):
+    """The inspected photos that can wait, in ``review_items``. True: without the ordinary re-checks, about which the index says
+    everything, unless they are among ``whole``. False: there is no index yet, and these are all. The caller releases the decision
+    ledger before it opens any run or yields a partial page.
 
     Inspection commits update the run and ledger together. A reader holding a ledger
     cursor while it waits for the run can block that same commit. Keep only the queue
@@ -417,7 +435,8 @@ def _inspection_snapshot(db, state, *, own_rejects=()):
     # With the check on every person's pass is asked about anyway; switched off, only the ones somebody answered about.
     second_checks = review_claims.checking(state)
     answered = [] if second_checks else review_claims.answered_photos(state)
-    candidates = "id IN (SELECT id FROM candidates) AND" if waiting_records.photo_candidates(db, state, own_rejects) else ""
+    indexed = waiting_records.photo_candidates(db, state, own_rejects, whole)
+    candidates = "id IN (SELECT id FROM candidates) AND" if indexed else ""
     # Only re-read candidates already indexed by a write or the incremental fill.
     # Keep the ordinary waiting queries below even while that fill is incomplete.
     damaged = """CASE WHEN id IN (SELECT id FROM mes.trend_line_reviews
@@ -436,19 +455,47 @@ def _inspection_snapshot(db, state, *, own_rejects=()):
                -- (decision_records.unmatched), whether the two-person check is on or off; with the check off, one a second
                -- person answered about (decision_records.held_by_answer); with the check on, a person's pass whose history holds a manager's
                -- settlement (checked by who stands behind it, J5) or ends in no entry of a decision.
-               CASE WHEN json_extract(body,'$.verdict')='합격' AND (
+               CASE WHEN {stored_values.verdict_sql()}='합격' AND (
                     {decision_records.ILLEGIBLE} OR {answered_for} OR ? AND {waiting_records.SETTLED})
                     THEN body END AS whole
         FROM {waiting_records.READABLE}
         WHERE {candidates} json_extract(body,'$.source')!='api'
-          AND (damaged OR json_extract(body,'$.verdict')='재검'
+          AND (damaged OR {stored_values.verdict_sql()}='재검'
                OR (? AND json_extract(latest,'$.event')='decision')
                OR whole IS NOT NULL OR id IN (SELECT value FROM json_each(?)))""",
                (json.dumps(answered), second_checks, second_checks, json.dumps(list(own_rejects))))
     for identifier in waiting_records.unread(db):
         decision_records.unreadable_record(identifier)
-    db.commit()  # the ledger cannot be detached inside a transaction
-    db.execute("DETACH DATABASE mes")
+    return indexed
+
+
+SPARE = 50   # so many more than a page shows are read for it at first (``_read_queue``)
+NAMES = 50   # the names of so many photos of the list are read at a time
+
+
+def _photo_names(db, identifiers):
+    """Read only the names the page shows, from the same snapshot as the ranks."""
+    return {did: _text(name) for did, name in db.execute(
+        "select id,name from review_names where id in (select value from json_each(?))", (json.dumps(identifiers),))}
+
+
+def _keep_names(db, identifiers):
+    db.execute("create temp table review_names(id text primary key,name) without rowid")
+    if identifiers:
+        db.execute(f"""insert or ignore into review_names
+                    select id,json_extract(body,'$.name') from {waiting_records.READABLE}
+                    where id in (select value from json_each(?))""", (json.dumps(identifiers),))
+
+
+def _place(score, run, photo):
+    """The place of an inspected photo in the list, as SQLite sorts ``review_items``: without a score first, then the highest one."""
+    number = isinstance(score, (int, float))
+    return 0 if score is None else 2 if number else 1, -score if number else 0, str(run or ""), photo if isinstance(photo, int) else 0
+
+
+def _score(rank):
+    """The defect score that a ``rank`` of ``waiting_records`` stands for. None: the photo has none, or it is not said (audit)."""
+    return None if rank == -math.inf else 0.0 - rank
 
 
 def _unread_passes(db, models, state):
@@ -519,14 +566,21 @@ def one_line(item):
     return lambda heads, unreadable: [head for head in heads if head["id"] == item]
 
 
-def entries(project, state, request, *, photos=None, catalog=None, only_line=False, only_inspection=False, lines=_every,
-            held="each", focus=None, left_out=None):
+def entries(project, state, request, *, photos=None, catalog=None, only_line=False, only_inspection=False, lines=_every, deadline=None, model_stops=None,
+            held="each", focus=None, left_out=None, passed_over=None, remaining=None, apart=(), enough=None, cut=None):
     """Everything that waits. The line records come first, those ``lines`` picks (``_line_items``). None: none of them.
 
     ``held``: of the model's passes that are held now (``held_now``, there can be as many as the project has) ``each`` one, last
     of the inspected photos; ``grouped``: one row for each inspection, which ``stands`` for so many photos; None: none of them;
-    or the one item that is asked for. ``focus``: an item that gets a row of its own all the same. ``left_out``: a dictionary that
-    takes the inspections that cannot be read, with the number of photos that would have been looked at in each."""
+    or the one item that is asked for. ``grouped`` is said of the ordinary re-checks as well (``waiting_records.open_groups``).
+    ``focus``: an item that gets a row of its own all the same, and so do ``apart`` and the ones somebody claimed. ``left_out``: a dictionary that
+    takes the inspections that cannot be read, with the number of photos that would have been looked at in each. ``passed_over``: asked of
+    each of the model's passes and of the ordinary re-checks that has its place in the list, by its item: True when it lies before the page,
+    so that no row is made of it.
+
+    All that the list says of inspected photos is read from the ledger at one moment (``held`` ``grouped`` counts the many of an inspection after
+    it). ``enough``: no more than so many of the ordinary re-checks and of the model's passes are read then. A list that would go on
+    behind them ends, and says so in the set ``cut``: its caller asks for more, in another moment, and forgets this answer."""
     left_out = {} if left_out is None else left_out
     actor = identity(request)
     signed_in = getattr(request.state, "team_actor", None) is not None
@@ -550,13 +604,34 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
     mine = {}   # the photos that somebody passed and that the person asking can end, or has to see to: with the reason of the hold
     models = held_now.Held()
     ending = who_can_end.Ending(project, state, request)
+    alone = {item.removeprefix("inspection/") for item in (*state.get("reviewClaims", {}), *apart, focus or "") if item.startswith("inspection/")}
+
+    @cache
+    def root_of(run):
+        return inspection.home(project) / run
+
+    @cache
+    def files_of(run):
+        # At a deep offset, one directory read replaces a path lookup per skipped record.
+        try:
+            with os.scandir(root_of(run)) as entries:
+                return {entry.name for entry in entries if entry.name.isdecimal() and held_now.photo_there(entry)}
+        except OSError:
+            return None   # a folder may allow looking up a name but not listing it
+
+    def present(run, pid):
+        if deep and (files := files_of(run)) is not None:
+            return pid in files
+        return held_now.photo_there(root_of(run) / pid)
+
+    deep = False
 
     def spec_of(run):
         """What an inspection was started with: None where it has no file any more, whose photos are shown all the same, and
         False where the file is there and cannot be read now. Such an inspection is named (``inspection_unreadable``) and
         its photos are left out, since none can be opened; the list goes on with every other one."""
         if run not in specs:
-            root = inspection.home(project) / run
+            root = root_of(run)
             specs[run] = None
             try:
                 if not root.is_symlink() and (closed := unstarted.does_not_open(root)):
@@ -576,11 +651,77 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
         specs[run] = False
         left_out.setdefault(run, 0)
 
+    passes, more = [], None if enough is None else enough + 1   # the model's passes that ``inspections`` found; one more tells that there are more
+
+    def recheck(run, photo, rank, basis, **fields):
+        """``(place, row)`` of a re-check about which there is nothing more to say than that it waits. Its name is read when it is shown."""
+        spec = spec_of(run) or {}
+        if run not in run_names:
+            run_names[run] = (spec.get("displayName") or display_names.run_name(spec)) if spec else None
+        score = _score(rank)
+        return _place(score, run, photo), row("inspection", f"{run}-{photo}", run=run, runDisplayName=run_names[run], photoId=str(photo),
+                                              photoName=None, defectScore=score, **fields,
+                                              **({"trial": True} if basis == waiting_records.TRIAL or spec.get("trial") else {}))
+
+    def ordinary(rows, unavailable):
+        """The ordinary re-checks in the order of the list. The last one is None where more of them were there than were read."""
+        coming[:] = [f"{run}-{photo}" for _, run, photo, _ in rows]
+        places.update((did, place) for place, did in enumerate(coming))
+        for rank, run, photo, basis in rows[:enough]:
+            if run in unavailable:
+                continue
+            if spec_of(run) is False:
+                left_out[run] += 1
+            elif present(run, str(photo)):
+                yield recheck(run, photo, rank, basis)
+        if enough is not None and len(rows) > enough:
+            rank, run, photo, _ = rows[enough]
+            yield _place(_score(rank), run, photo), None
+
+    def grouped(db, whole, runs):
+        """Only the ledger and directory here. An inspection may be opened only after detaching the ledger."""
+        for run, top, numbers in runs:
+            if (folder := held_now.photos_there(project, run, top)) is None:
+                continue
+            there = (folder.last, folder.gone) if folder.gone or top > folder.last else ()
+            for rank, photo, basis, number in waiting_records.open_groups(db, whole, run, numbers, *there):
+                yield run, photo, rank, basis, number
+
+    def representatives(groups, unavailable):
+        found = []
+        for run, photo, rank, basis, number in groups:
+            if run in unavailable:
+                continue
+            if spec_of(run) is False:
+                left_out[run] += number
+                continue
+            found.append(recheck(run, photo, rank, basis, **({"stands": number} if number > 1 else {})))
+        return sorted(found, key=lambda entry: entry[0])
+
+    names, places, coming = {}, {}, []   # ``coming``: the ordinary re-checks that were read, in their order
+
+    def named(db, item):
+        """This ordinary re-check with the name of its photo, which is read for some that follow it as well."""
+        did = item["id"].removeprefix("inspection/")
+        if did not in names:
+            place = places.get(did, 0)
+            some = coming[place:place + NAMES] or [did]
+            names.update(_photo_names(db, some))
+        return dict(item, photoName=names.get(did))
+
     def inspections():
         with _ledger(project) as db:
             if db is None:
                 return
-            nonlocal models
+            nonlocal models, deep
+            whole = set(review_claims.answered_photos(state))
+            # A lazy stream. It reads nothing until the snapshot and its exclusions are fixed.
+            runs = waiting_records.open_runs(db, whole) if held == "grouped" else ()
+            if deadline is None:
+                db.execute("begin")
+            else:
+                from .operation_trends import begin_complete
+                begin_complete(db, project, deadline)
             models = held_now.read(project, state, ledger=db)
             # Only its author takes a reject back whose inspection is gone: the manager is told of it when the author cannot any
             # more (``who_can_end``). Of every other hold the manager is told as well.
@@ -589,7 +730,43 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
             own_rejects = {did: hold for did, hold in models.persons.items() if actor in hold.people or left_behind.get(did)
                            or role in ("admin", "manager") and hold.reason != verdicts.DELETED_REJECT}
             unread = _unread_passes(db, models, state)
-            _inspection_snapshot(db, state, own_rejects=own_rejects)
+            if model_stops is not None and (role == "admin" or role in access.ALLOWED["inspect"]):
+                model_stops.extend(held_now.model_stops(models, db, state))
+            # An answer kept about a photo names it among the candidates (``photo_candidates``): it is not looked up a second time.
+            whole.update(own_rejects)
+            if held == "grouped":
+                whole.update(alone)
+            indexed = _inspection_snapshot(db, state, own_rejects=own_rejects, whole=whole)
+            groups, rechecks = [], []
+            if indexed:
+                if held == "grouped":
+                    groups = list(grouped(db, whole, runs))
+                else:
+                    rechecks = waiting_records.open_rows(db, whole, more)
+            if held == "each":
+                passes.extend((did, reason, 1) for did, reason in held_now.waiting_rows(models, db, more))
+            elif held == "grouped":
+                passes.extend(held_now.waiting_models(project, models, only=sorted(alone), ledger=db))
+                passes.extend(held_now.waiting_models(project, models, grouped=True, without=alone, ledger=db))
+            elif held is not None:
+                passes.extend(held_now.waiting_models(project, models, only=[held.removeprefix("inspection/")], ledger=db))
+            # Cursor into each ordered stream. Even if every earlier candidate is visible,
+            # the records before these positions cannot reach the page. Missing photos,
+            # claims and exclusions only move its start further back.
+            skip = remaining() if remaining is not None else 0
+            deep = skip >= 16
+            before = db.execute("select count(*) from review_items").fetchone()[0] if skip else 0
+            ordinary_start = max(0, skip - before)
+            pass_start = max(0, ordinary_start - len(rechecks) - len(own_rejects))
+            ids = [f"{run}-{photo}" for run, photo, *_ in groups]
+            ids.extend(f"{run}-{photo}" for _, run, photo, _ in rechecks[ordinary_start:])
+            pass_ids = [did for did, *_ in passes[pass_start:]]
+            ids.extend(pass_ids)
+            _keep_names(db, ids)
+            db.commit()  # the ledger cannot be detached inside a transaction
+            db.execute("DETACH DATABASE mes")
+            if pass_ids:
+                names.update(_photo_names(db, pass_ids))
             unavailable = inspection.deleted_run_ids(state).union(routes.unlinked_inspections(request, project))
             left_out.update(unread)
             # Earlier ledger rows only recorded scores while automatic pass was held.
@@ -614,13 +791,24 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     leave_out(run_id, exc)
             records = db.execute("""SELECT d.id, summary, latest,
                        CASE WHEN d.audit THEN NULL WHEN l.id IS NULL THEN d.score ELSE l.score END AS rank_score,
-                       d.whole, d.damaged
+                       d.whole, d.damaged, coalesce(l.run,d.run), coalesce(l.pid,d.pid)
                 FROM review_items d LEFT JOIN legacy_ranks l ON d.id=l.id
                 ORDER BY rank_score DESC NULLS FIRST, coalesce(l.run,d.run), coalesce(l.pid,d.pid), d.id""")
-            for did, summary, latest, score, whole, damaged in records:
+            told = (((_place(record[3], *record[-2:])), record) for record in records)
+            waiting = () if not indexed else representatives(groups, unavailable) if held == "grouped" else ordinary(rechecks, unavailable)
+            for _, record in heapq.merge(told, waiting, key=lambda entry: entry[0]):
+                if record is None:
+                    cut.add("rechecks")   # what stands behind the ones that were read is not known: nothing may follow
+                    return
+                if isinstance(record, dict):
+                    if passed_over is None or not passed_over(record["id"]):
+                        yield named(db, record)
+                    continue
+                did, summary, latest, score, whole, damaged, *_ = record
                 said, entry = _parsed(summary), _parsed(latest)
                 damaged = damaged or said is None or bool(latest) and entry is None
                 d = dict(zip(_QUEUE_FIELDS, said or ()))
+                d["verdict"] = stored_values.verdict(d.get("verdict"))
                 d["overrideHistory"] = [entry] if latest else []
                 run, pid = _run_photo(did)
                 if run in unavailable:
@@ -630,7 +818,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 if (spec := spec_of(run)) is False:
                     left_out[run] += 1
                     continue
-                if not store.file_there(inspection.home(project) / run / pid):
+                if not present(run, pid):
                     continue
                 spec = spec or {}
                 if run not in run_names:
@@ -716,21 +904,9 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                         fields["sorting"] = True
                     yield from second("inspection", did, event.get("actor"), value, revision, at=event.get("at"), **fields)
     def model_passes():
-        claimed = [item.removeprefix("inspection/") for item in state.get("reviewClaims", {}) if item.startswith("inspection/")]
-        if focus and focus.startswith("inspection/") and focus.removeprefix("inspection/") not in claimed:
-            claimed.append(focus.removeprefix("inspection/"))
-        if held == "each":
-            found = held_now.waiting_models(project, models)
-        elif held == "grouped":
-            found = chain(held_now.waiting_models(project, models, only=claimed),
-                          held_now.waiting_models(project, models, grouped=True, without=claimed))
-        else:
-            found = held_now.waiting_models(project, models, only=[held.removeprefix("inspection/")])
+        found = iter(passes[:enough] if held == "each" else passes)
         unavailable = inspection.deleted_run_ids(state).union(routes.unlinked_inspections(request, project))
-        while part := list(islice(found, held_now.TAIL)):
-            with _ledger(project) as db:
-                names = dict(db.execute("select id,name from mes.trend_facts where id in (select value from json_each(?))",
-                                        (json.dumps([did for did, *_ in part]),))) if db else {}
+        while part := list(islice(found, NAMES)):
             for did, reason, number in part:
                 run, pid = _run_photo(did)
                 if run in unavailable:
@@ -738,7 +914,9 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 if (spec := spec_of(run)) is False:
                     left_out[run] += number
                     continue
-                if number == 1 and not store.file_there(inspection.home(project) / run / pid):   # one row for many: the others stand
+                if number == 1 and not present(run, pid):   # one row for many: the others stand
+                    continue
+                if passed_over is not None and passed_over("inspection/" + did):
                     continue
                 spec = spec or {}
                 if run not in run_names:
@@ -748,19 +926,30 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                           **({"earlierPass": True} if models.release else {}),
                           **({"stands": number} if number > 1 else {}))
     def pending():
+        front = []
         if (lines is not None and not only_inspection
                 and (role == "admin" or role in access.ALLOWED[KINDS["line"]])):
-            yield from _line_items(project, state, actor, observed_at, lines)
+            front = list(_line_items(project, state, actor, observed_at, lines, deadline))
         if only_line:
+            yield from front
             return
-        for item in inspections():
-            mine.pop((item.get("run"), item.get("photoId")), None)   # it is asked of them already, as its second person
-            yield item
+        with closing(inspections()) as records:
+            # Even a page filled by line work carries the project-wide remedies.
+            first = list(islice(records, 1)) if front and model_stops is not None else ()
+            yield from front
+            for item in chain(first, records):
+                mine.pop((item.get("run"), item.get("photoId")), None)   # it is asked of them already, as its second person
+                yield item
+        if cut:
+            return
         for did, fields, reason, unended in mine.values():
             yield row("inspection", did, **fields, reason=reason, reasonText=unended or reason_message(reason) if reason == verdicts.DELETED_REJECT
                       else pass_stops.shown(reason)["message"])
         if held is not None:
             yield from model_passes()
+            if enough is not None and len(passes) > enough:
+                cut.add("passes")
+                return
         if only_inspection:
             return
         corrections = label_requests.by_photo(state)
@@ -872,16 +1061,38 @@ def review_queue(project_id:str, request:Request, limit: Limit = 100, offset: Of
                        without=frozenset(without))
 
 
+_silent = {}   # project store -> the state of its catalogue in which nothing waited for anybody (``_says_nothing``)
+
+
+def _says_nothing(project, state, role, groups):
+    """Nothing of this project waits, whoever asks and until its catalogue changes: it has no decision ledger, nobody holds a claim,
+    no second person is asked, and the list of an administrator, who sees every kind of work, is empty."""
+    return (not groups and role == "admin" and not _has_ledger(project) and not review_claims.percent(state)
+            and not any(state.get(key) for key in ("reviewClaims", "expertFlags")) and not label_requests.by_photo(state))
+
+
+def _has_ledger(project):
+    return os.path.lexists(store.v2_dir(project) / decision_records.FILE)
+
+
 def _today(primary, request):
     """Keep the primary project's normal summary and add one item per other group."""
+    from .operation_trends import FILL_SECONDS
+    deadline = time.monotonic() + FILL_SECONDS
     unavailable = {}
 
     def read(project):
         try:
             # A project whose inspections are being read again after an upgrade answers no queue either.
             carried.require_ready(project)
-            return _read_queue(project, request, summary=True, today=True)
+            seen = unstarted.catalogue_state(project)
+            if seen and _silent.get(str(store.v2_dir(project))) == seen and not _has_ledger(project):
+                allowed = access.allowed_actions(access.role(unstarted.roles(project), getattr(request.state, "team_actor", None)))
+                return dict(items=[], counts={}) if "review" in allowed else None
+            return _read_queue(project, request, summary=True, today=True, seen=seen, deadline=deadline)
         except ApiV2Error as exc:
+            if exc.code == "records_preparing":
+                raise
             code = exc.code if exc.code in ("review_origin_missing", carried.CHECK_RUNNING) else "unavailable"
         except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
             record_wait.remember(store.v2_dir(project), exc)
@@ -895,6 +1106,7 @@ def _today(primary, request):
     if result is None:
         raise ApiV2Error(403, "forbidden", access.ACTION_DENIAL["review"])
     others, left_out = {}, dict(result.get("leftOut") or {})
+    stops = list(result.get("modelStops", ()))
     for project in visible_projects(request):
         if project["id"] == primary["id"]:
             continue
@@ -904,12 +1116,18 @@ def _today(primary, request):
         other = read(project)
         if other is not None and project["id"] not in unavailable:
             others[project["id"]] = other["items"]
+            stops.extend(other.get("modelStops", ()))
             left_out.update(other.get("leftOut") or {})
+    if stops:
+        result["modelStops"] = stops
     return dict(result, otherProjects=others, unavailable=unavailable, **({"leftOut": left_out} if left_out else {}))
 
 
 def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, claimedOnly=False,
-                summary=False, kind=None, focus=None, source=None, today=False, rejects=None, without=frozenset()):
+                summary=False, kind=None, focus=None, source=None, today=False, rejects=None, without=frozenset(), seen=None, enough=None, deadline=None):
+    from .operation_trends import FILL_SECONDS
+    if deadline is None:
+        deadline = time.monotonic() + FILL_SECONDS
     with photo_pages.connection(project) as db:
         state, _ = photo_pages.metadata(db)
         role = access.role(state, getattr(request.state, "team_actor", None))
@@ -960,6 +1178,7 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
                     and (item["claimedBy"] is not None if claimedOnly else includeClaimed or item["claimedBy"] in (None, user)))
 
         skip, line_groups, line_counts, left_out = offset, {}, {}, {}
+        stops = []
 
         def page(heads, unreadable):
             nonlocal skip
@@ -982,12 +1201,27 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
             line_groups.update((head["id"], head["group"]) for head in groups)
             return groups
 
+        def passed_over(item):
+            """There can be as many passes of the model and ordinary re-checks as the project has photos: one that nobody claimed and that
+            lies before the page only counts. The others are asked like every item (``wanted``)."""
+            nonlocal skip
+            if not skip or item in claims or item in without:
+                return False
+            skip -= 1
+            return True
+
+        claims = state.get("reviewClaims", {})
+        plain = (not summary and (role == "admin" or role in access.ALLOWED[KINDS["inspection"]])
+                 and wanted(dict(id="", kind="inspection", claimedBy=None)))
+        cut = set()   # a photo that others claimed or whose file is gone takes no place: some more than the page has are read
+        enough = (enough or offset + limit + len(claims) + SPARE) if plain else None
         lines = (groups_of if summary else page) if kind in (None, "line") and source is None else None
         # The next inspection check should not walk the training catalogue on every decision.
         with closing(photos()) as rows, closing(entries(
                 project, state, request, photos=rows, catalog=db, only_line=kind == "line",
                 only_inspection=source == "inspection", lines=lines,
-                held="grouped" if summary else "each", focus=focus, left_out=left_out)) as queue:
+                held="grouped" if summary else "each", deadline=deadline, model_stops=stops, focus=focus, left_out=left_out, apart=without, enough=enough, cut=cut,
+                passed_over=passed_over if plain else None, remaining=(lambda: skip) if plain else None)) as queue:
             # The filters see an item as it is shown: a waiting pass is no second check for who decides photos.
             available = (item for item in map(public_item, queue) if wanted(item))
             if summary:
@@ -999,11 +1233,13 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
                     groups.append(dict(item, group=line_groups[item["id"]]))
                 others, counts = _overview(available, user, focus)
                 groups += others
+                if seen and _says_nothing(project, state, role, groups):
+                    _silent[str(store.v2_dir(project))] = seen
                 groups = groups if today else groups[offset:offset + limit]
                 line_originals.explain(project, groups)
                 # Only what was read to its end can say it: a page stops where it is full.
                 missing = dict(inspections=len(left_out), photos=sum(left_out.values())) if left_out else None
-                return dict(items=groups, counts={**line_counts, **counts},
+                return dict(items=groups, counts={**line_counts, **counts}, **({"modelStops": stops} if stops else {}),
                             **({"leftOut": {project["id"]: missing}} if missing else {}))
             items = []
             for item in available:
@@ -1014,7 +1250,10 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
                 if len(items) == limit:
                     break
             line_originals.explain(project, items)
-    return dict(items=items,counts=dict(Counter(count_key(r) for r in items)))
+    if cut and len(items) < limit:
+        return _read_queue(project, request, limit=limit, offset=offset, includeClaimed=includeClaimed, claimedOnly=claimedOnly, kind=kind,
+                           focus=focus, source=source, rejects=rejects, without=without, enough=8 * enough, deadline=deadline)
+    return dict(items=items, counts=dict(Counter(count_key(r) for r in items)), **({"modelStops": stops} if stops else {}))
 
 
 @router.get("/settings", response_model_exclude_none=True, openapi_extra=policy("read"))

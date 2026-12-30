@@ -803,6 +803,7 @@ export type ComparedModel = {
   rejectedGoods?: number | null;
   modelReview?: number | null;
   heldPasses?: number | null;
+  recordedReview?: number | null;
   locationHits?: number | null;
   photos?: Array<ComparedPhotoResult> | null;
   timing?: ModelTiming | null;
@@ -1696,8 +1697,10 @@ export type EvaluationPending = {
   id: string;
   projectId: string;
   kind: "comparison" | "reevaluation" | "results" | "sheet";
-  state: "running";
-  stage: "waiting" | "evaluating";
+  state: "running" | "failed";
+  stage: "waiting" | "evaluating" | "failed";
+  code?: string | null;
+  error?: string | null;
   modelId?: string | null;
   progress?: {
     [key: string]: number;
@@ -2636,6 +2639,7 @@ export type InspectionStatus = {
   queueLength?: number | null;
   watchProgress?: WatchProgress | null;
   waitingForMarker?: number | null;
+  watchTimings?: WatchTimings | null;
   duplicateFrames?: DuplicateFrames | null;
   replacedPhotos?: ReplacedPhotos | null;
   waitsForFile?: InspectionWaits | null;
@@ -3824,6 +3828,13 @@ export type ModelResultsResponse = {
   qualityWarnings?: Array<{ [key: string]: unknown }> | null;
   falsePerPhoto?: number | null;
   [key: string]: unknown;
+};
+
+export type ModelStop = {
+  projectId: string;
+  reason: string;
+  count: number;
+  page: "model" | "settings" | "region" | "evidence";
 };
 
 export type ModelTiming = {
@@ -5400,7 +5411,7 @@ export type ReplacedPhoto = {
   receivedAt: string | null;
   replacedAt: string;
   removed?: boolean;
-  cause?: "too_large" | "no_space" | "read_failed" | "rewritten" | null;
+  cause?: "too_large" | "no_space" | "read_failed" | "rewritten" | "changed" | null;
 };
 
 export type ReplacedPhotos = {
@@ -5729,6 +5740,7 @@ export type ReviewPacePage = {
 };
 
 export type ReviewQueueView = {
+  modelStops?: Array<ModelStop>;
   items: Array<ReviewItem>;
   counts: {
     [key: string]: number;
@@ -7057,6 +7069,12 @@ export type WatchChart = {
   recent: Array<number>;
 };
 
+export type WatchDuration = {
+  count: number;
+  totalMs: number;
+  worstMs: number;
+};
+
 export type WatchEvent = {
   event: "placed" | "released" | "designation_cleared" | "rechecked" | "restarted";
   at: string;
@@ -7153,8 +7171,12 @@ export type WatchProgress = {
   receivedPerMinute?: number | null;
   finishedPerMinute?: number | null;
   lost: number;
+  lostUnknown?: number | null;
+  keptCopies?: number | null;
   behindLimitSeconds: number;
   behind: boolean;
+  lateSince?: string | null;
+  lateSeconds?: number | null;
 };
 
 export type WatchRecheck = {
@@ -7175,6 +7197,15 @@ export type WatchReference = {
 export type WatchSettings = {
   holdAt: "severe" | "caution" | "off";
   revision?: number;
+};
+
+export type WatchTimings = {
+  photos: WatchDuration;
+  model: WatchDuration;
+  projectWait: WatchDuration;
+  ledgerWait: WatchDuration;
+  retry: WatchDuration;
+  writing: WatchDuration;
 };
 
 export type WebhookConfigured = {

@@ -883,6 +883,7 @@ export type ComparedModel = {
   rejectedGoods?: number | null;
   modelReview?: number | null;
   heldPasses?: number | null;
+  recordedReview?: number | null;
   locationHits?: number | null;
   photos?: Array<ComparedPhotoResult> | null;
   timing?: ModelTiming | null;
@@ -3769,6 +3770,13 @@ export type ModelInputSizes = {
   };
 };
 
+export type ModelStop = {
+  projectId: string;
+  reason: string;
+  count: number;
+  page: "model" | "settings" | "region" | "evidence";
+};
+
 export type ModelTiming = {
   modelId: string;
   measuredAt: string;
@@ -5276,6 +5284,7 @@ export type ReviewPacePage = {
 };
 
 export type ReviewQueueView = {
+  modelStops?: Array<ModelStop>;
   items: Array<ReviewItem>;
   counts: {
     [key: string]: number;
@@ -6682,8 +6691,12 @@ export type WatchProgress = {
   receivedPerMinute?: number | null;
   finishedPerMinute?: number | null;
   lost: number;
+  lostUnknown?: number | null;
+  keptCopies?: number | null;
   behindLimitSeconds: number;
   behind: boolean;
+  lateSince?: string | null;
+  lateSeconds?: number | null;
 };
 
 export type WatchRecheck = {

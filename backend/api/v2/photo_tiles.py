@@ -213,7 +213,7 @@ def _jpeg(image, quality=90):
 def inspection_photo_view(project_id: str, jid: str, pid: int, request: Request) -> PhotoView:
     root, item = _row(request, jid, pid)
     path = root / str(item["id"])
-    content = image_cache.content_id(path)
+    content = image_cache.judged(root, item, None)
     width, height = _size(path)
     return PhotoView(photoContent=content, width=width, height=height, tileSize=TILE, maxLevel=levels(width, height),
                      baseLongSide=min(BASE, max(width, height)), region=_region(root, item))
@@ -228,7 +228,7 @@ def inspection_photo_view(project_id: str, jid: str, pid: int, request: Request)
 def inspection_photo_base(project_id: str, jid: str, pid: int, request: Request, overlay: bool = False,
                           content: Content = None):
     root, item = _row(request, jid, pid)
-    now = image_cache.pinned(root / str(item["id"]), content)
+    now = image_cache.judged(root, item, content)
     overlay = overlay and inspection.paints(request, root, item)
 
     def render():
@@ -260,7 +260,7 @@ def inspection_photo_tile(
 ):
     root, item = _row(request, jid, pid)
     path = root / str(item["id"])
-    now = image_cache.pinned(path, content)
+    now = image_cache.judged(root, item, content)
     overlay = overlay and inspection.paints(request, root, item)
     width, height = _size(path)
     span = TILE * 2 ** level

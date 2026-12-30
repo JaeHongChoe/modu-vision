@@ -104,6 +104,37 @@ describe('모델 비교표의 순서와 표시', () => {
     expect(fewestMarks([], none).size).toBe(0);
   });
 
+  it('보류한 합격 후보가 많은 모델을 뒤로 보내지 않는다: 확신하지 못한 사진이 적은 쪽이 앞이다 (R739)', () => {
+    // 열 장씩: a는 2장 합격, 3장 재검, 5장 불합격. b는 5장 합격, 2장 재검, 3장 불합격. 합격은 모두 보류되어 사람이 본다.
+    const rows = (part: (unsure: number) => Partial<CandidateValidation>) => [
+      m('a', 0, 0, 5, { total: 10, ...part(3) }),
+      m('b', 0, 0, 7, { total: 10, ...part(2) }),
+    ];
+    for (const models of [
+      rows((n) => ({ modelReview: n, heldPasses: n === 3 ? 2 : 5 })),
+      rows((n) => ({ recordedReview: n })),
+    ]) {
+      const sorted = orderComparison(models, none);
+      expect(ids(sorted)).toEqual(['b', 'a']);
+      expect(fewestMarks(sorted, none).get('b')).toEqual({ first: 'tied', tieBreak: 'review' });
+      const said = comparisonConclusion(sorted, none, (id) => id, null);
+      expect(said).toContain(
+        '모델이 확신하지 못한 사진은 ‘b’에서 2장으로 가장 적습니다(2장, 3장).',
+      );
+      expect(said).not.toContain('사람이 확인할 사진은');
+    }
+    // 뺀 모델이 있으면 같은 수로 견주고 범위도 함께 적는다.
+    const every = new Map([['useless', 5]]);
+    const some = orderComparison(
+      [m('useless', 0, 5, 0), ...rows((n) => ({ modelReview: n, heldPasses: n === 3 ? 2 : 5 }))],
+      every,
+    );
+    expect(ids(some)).toEqual(['b', 'a', 'useless']);
+    expect(comparisonConclusion(some, every, (id) => id, null)).toContain(
+      '이 2개 모델 중 모델이 확신하지 못한 사진은 ‘b’에서 2장으로 가장 적습니다(2장, 3장).',
+    );
+  });
+
   it('첫 기준을 재지 않은 모델이 있으면 맨 뒤에 놓고 어느 모델도 낫다고 하지 않는다', () => {
     const rows = orderComparison(
       [m('unknown', null, 1, 0), m('a', 3, 1, 2), m('b', 1, 1, 2)],
@@ -118,6 +149,27 @@ describe('모델 비교표의 순서와 표시', () => {
     const mixed = orderComparison([m('w', null, 1, 0, { wrong: 0 }), m('a', 3, 1, 2)], none);
     expect(ids(mixed)).toEqual(['a', 'w']);
     expect(fewestMarks(mixed, none).size).toBe(0);
+  });
+
+  it('빼고 견준 결론은 제외한 모델을 밝히고 문장마다 견준 범위를 적는다', () => {
+    const every = new Map([['useless', 9]]);
+    const said = (...rows: CandidateValidation[]) =>
+      comparisonConclusion(orderComparison(rows, every), every, (id) => id, 4);
+    const useless = m('useless', 0, 9, 0);
+    const range = '양품을 모두 불량으로 본 ‘useless’ 모델을 제외하고 나머지 2개를 비교했습니다.';
+    expect(said(useless, m('a', 1, 0, 6), m('b', 2, 0, 7))).toBe(
+      `${range} 이 2개 모델 중 놓친 불량은 ‘a’에서 불량 4장 중 1장으로 가장 적습니다. 이 2개 모델 중 사람이 확인할 사진은 ‘a’에서 6장으로 가장 적습니다(6장, 7장).`,
+    );
+    expect(said(useless, m('a', 1, 0, 6), m('b', 1, 0, 6))).toBe(
+      `${range} 놓친 불량은 이 2개 모델이 모두 불량 4장 중 1장으로 같습니다. 사람이 확인할 사진은 이 2개 모델이 모두 6장으로 같습니다.`,
+    );
+    expect(said(useless, m('a', 1, 0, 6), m('b', 1, 0, 5), m('c', 2, 0, 5))).toContain(
+      '이 3개 모델 중 놓친 불량이 불량 4장 중 1장으로 가장 적은 모델이 둘 이상입니다.',
+    );
+    // 표의 모델을 모두 견주었으면 범위를 덧붙이지 않는다.
+    expect(said(m('a', 1, 0, 6), m('b', 1, 0, 6))).toBe(
+      '놓친 불량은 모든 모델이 불량 4장 중 1장으로 같습니다. 사람이 확인할 사진은 모두 6장으로 같습니다.',
+    );
   });
 
   it('과검출을 일부 모델만 쟀으면 동률을 가르지 않는다', () => {

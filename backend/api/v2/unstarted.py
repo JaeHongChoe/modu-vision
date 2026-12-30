@@ -87,6 +87,7 @@ _resume = {}        # project store -> inspections whose start failed without ev
 _omitted = {}       # project store -> inspections the list could not summarize
 _failing = {}       # (project store, step of a loop) -> what it raised last (``logged``)
 _roles = {}         # project store -> the settings that say who has which role, as they were read last
+_read = {}          # project store -> the state of the catalogue (``catalogue_state``) in which they were read
 _marks = {}         # project store -> ``StoppedProject.noticeKey``
 
 
@@ -141,11 +142,34 @@ def damage(exc):
 
 # ---------------------------------------------------------------- the settings, as every request needs them first
 
+SETTLED = 2 * 10**9   # so long (ns) after its last change the state of a file names one content
+
+
+def catalogue_state(project):
+    """What tells one content of the project's catalogue from another, asked before it is read. None: it changed just now, or is not there."""
+    try:
+        file = os.stat(store.v2_dir(project) / "catalog.sqlite")
+    except OSError:
+        return None
+    changed = max(file.st_mtime_ns, file.st_ctime_ns)
+    return (file.st_dev, file.st_ino, file.st_size, file.st_mtime_ns, file.st_ctime_ns) if time.time_ns() - changed > SETTLED else None
+
+
+def roles(project):
+    """The settings that ``access.role`` asks: what was read of them last while the catalogue has not changed, else ``settings``. A
+    list over all projects asks this of each and opens none of them for it."""
+    key, now = _key(project), catalogue_state(project)
+    with _guard:
+        if now and _read.get(key) == now and key in _roles:
+            return _roles[key]
+    return settings(project)
+
+
 def settings(project):
     """The settings of the project, or ``ApiV2Error(503, SETTINGS)`` when what is stored are none."""
     from .photo_pages import connection, metadata
 
-    key = _key(project)
+    key, seen = _key(project), catalogue_state(project)
     try:
         with connection(project) as db:
             state, _ = metadata(db)
@@ -160,19 +184,21 @@ def settings(project):
         raise ApiV2Error(503, SETTINGS, MESSAGES[SETTINGS], details=dict(since=since)) from exc
     with _guard:
         _since.pop(key, None)
-        _roles[key] = {name: state[name] for name in _ROLE_KEYS if name in state}
+        _roles[key], _read[key] = {name: state[name] for name in _ROLE_KEYS if name in state}, seen
     return state
 
 
 def _role(project, actor):
-    """``(known, role)``: what the settings said when they were read last. An administrator needs none."""
+    """``(known, role)``: the role when the notice is written. An administrator needs none."""
     from .access import role
 
     if not actor or actor["administrator"]:
         return True, "admin"
-    with _guard:
-        kept = _roles.get(_key(project))
-    return kept is not None, role(kept, actor) if kept is not None else None
+    try:
+        return True, role(settings(project), actor)
+    except (ApiV2Error, *UNREADABLE):
+        # Never identify a stopped project by the role a reader used to have.
+        return False, None
 
 
 def notice(project, reason, actor, unread=()):
@@ -241,7 +267,7 @@ def forget(app):
     root = Path(app.state.project_dir).resolve()
     with _guard:
         for known in (_resume, _omitted, _summary_faults, _starts, _since, _inspections, _waiting, _unwritten, _nameless,
-                      _ledgers, _suspects, _checked, _corrected, _roles, _marks):
+                      _ledgers, _suspects, _checked, _corrected, _roles, _read, _marks):
             for key in [key for key in known if Path(key).resolve().is_relative_to(root)]:
                 known.pop(key)
         for key in [key for key in _failing if Path(key[0]).resolve().is_relative_to(root)]:

@@ -85,12 +85,9 @@ it('비교표는 양품을 전부 불합격으로 본 모델을 뒤로 보내며
   expect(fewestMarks(ordered, excluded).size).toBe(0);
 });
 
-it.fails(
-  'N1 비교 결론에서 세 번째 모델과 다른 두 모델의 수를 모든 모델의 수라고 쓰지 않는다',
-  () => {
-    expect(comparisonConclusion(ordered, excluded, name, 5)).not.toContain('모든 모델이');
-  },
-);
+it('N1 비교 결론에서 세 번째 모델과 다른 두 모델의 수를 모든 모델의 수라고 쓰지 않는다', () => {
+  expect(comparisonConclusion(ordered, excluded, name, 5)).not.toContain('모든 모델이');
+});
 
 it('양불 검사의 오분류가 0이어도 놓친 불량을 모르면 순위를 매기지 않는다', () => {
   const unknown = [{ ...score('a', null, 1, 4), wrong: 0 }, score('b', 1, 0, 6)];
@@ -140,7 +137,7 @@ it('실시간 검사에서 예상 간격을 넘긴 경우와 정상 수신이 �
   expect(status('running', false)).toContain('받는 중');
 });
 
-it.fails('N2 검사 목록이 갱신되기 전에도 서버가 멈춤을 알린 입력은 받는 중이 아니다', () => {
+it('N2 검사 목록이 갱신되기 전에도 서버가 멈춤을 알린 입력은 받는 중이 아니다', () => {
   expect(status('stopped', false)).not.toContain('받는 중');
 });
 
@@ -214,11 +211,11 @@ it('다른 모델의 집계만 있는 경우에도 서버가 보낸 현재 보�
   expect(beforeDesignation).toContain('변화 감지');
 });
 
-it.fails('N3 이전 모델이 1,001장을 판정한 기간은 검사 기록이 없는 기간이 아니다', () => {
+it('N3 이전 모델이 1,001장을 판정한 기간은 검사 기록이 없는 기간이 아니다', () => {
   expect(onlyPrevious).toContain('이전 모델 1,001장');
 });
 
-it.fails('N4 지정 직전의 집계가 남아 있어도 지금 지정된 모델이 없다고 단정하지 않는다', () => {
+it('N4 지정 직전의 집계가 남아 있어도 지금 지정된 모델이 없다고 단정하지 않는다', () => {
   expect(beforeDesignation).not.toContain('운영 모델이 아직 없습니다');
 });
 
@@ -345,7 +342,7 @@ it.fails('N8 첫 불합격의 별도 목록을 보는 검사자에게 재검 수
   expect(inspector).not.toContain('재검으로 남은 사진의 수만 보입니다');
 });
 
-it.fails('N9 시험과 검증의 총수와 놓침이 같아도 시험에 검증의 분모를 붙이지 않는다', () => {
+it('N9 시험과 검증의 총수와 놓침이 같아도 시험에 검증의 분모를 붙이지 않는다', () => {
   // 서버 사례 test_equal_totals_can_still_describe_different_evaluations와 같은 두 평가입니다.
   const item = {
     metrics: { test: { total: 10, missed: 1 }, val: { total: 10 } },

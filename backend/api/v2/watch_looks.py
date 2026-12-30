@@ -53,7 +53,10 @@ class Looks:
     def check(self):
         """What ended the looks of the thread ends the watch, as when the worker meets it."""
         if self.failure is not None:
-            raise self.failure
+            turn, failure = self.failure
+            if turn is None or turn == watch_journal.turn(self.journal):
+                raise failure
+            self.failure = None   # of the time before a pause: a person may have repaired the folder meanwhile
 
     def sync(self, db):
         """The looks rest while the watch is paused or stopped by a fault. Asked again under the lock of the file: whoever
@@ -148,6 +151,7 @@ class Looks:
                 logging.warning("A look into the input folder %s took %.1f s", self.folder, self.last - began)
 
     def _run(self):
+        turn = None
         try:
             with closing(watch_journal.connect(self.root, self.ended)) as journal:
                 pause = LOOK_SECONDS
@@ -156,6 +160,7 @@ class Looks:
                     if self.last is not None and (rest := self.last + LOOK_SECONDS - time.monotonic()) > .05:
                         pause = rest   # the worker looked meanwhile
                         continue
+                    turn = watch_journal.turn(journal)
                     if journal.execute("select paused from watch_state").fetchone()[0]:
                         continue
                     try:
@@ -164,12 +169,12 @@ class Looks:
                         continue
                     except Exception as exc:
                         if not (isinstance(exc, sqlite3.OperationalError) and record_wait.busy(exc)):
-                            self.failure = exc   # the worker ends the watch with it (``check``)
+                            self.failure = turn, exc   # the worker ends the watch with it (``check``)
         except InspectionStopped:
             return
         except Exception as exc:
             if not self.ended.is_set():
-                self.failure = exc
+                self.failure = turn, exc
 
     def _look(self, journal):
         from .lifecycle import check_space

@@ -120,3 +120,245 @@ web/e2e-http/reading-draft.spec.ts:154–284 exercises Data in two tabs and chec
 On the development server, mvr ran `cd web && npm test -- src/crosscheckLate.test.tsx src/screens/reading/useDraft.cases.test.ts --reporter=verbose`. First run 54 passed and 10 expected failures. With the same-photo control added, 55 passed and 10 expected failures. After formatting at `2e9606292`, 55 passed and 10 expected failures again, with Prettier passing on the test file. All three had 0 skipped and 0 unexpected failures. The verbose logs showed each Q18–Q27 observation before its expected assertion failure. No product files changed.
 
 These are hook, storage, element key and static rendering checks with simulated requests. Q25 exercises the consequence of unmounting, with the expiry event path checked in source. I did not run live browsers, two installed versions, an actual quota fill, account changes, network redirects, the full web or backend suite, or a separate typecheck. I inspected the author's browser cases in source. The dependency install, test runs, formatter and diff exited. Only the checking shell appeared in the checkout process list. There were no services or detached processes to stop. `mvr --drop` removed the checkout and temporary directory.
+
+## Third reading: the drafts built anew
+
+**Do not sign.** Five MAJOR, four MEDIUM and one MINOR. Reviewed joint head `f2572c36f39e` including `f3107069b7`. A server choice can discard the current drawing unseen or publish the very drawing the operator meant to discard.
+Bare file names refer to `web/src/screens/reading`. App, messages, domain and api paths start at `web/src`. Cases in `web/src/crosscheckDraftsThird.test.tsx` use the production object, controlled replies and separate stores.
+
+| ID | Severity | Place | Input | Answer | Required | Evidence |
+|---|---|---|---|---|---|---|
+| Q28 | MAJOR | windowDraft.ts:233–242, 408–430, DraftSaveLine.tsx:76–92 | Server changes during a conflict. Press server preview and then use server before preview returns. | The first reply updates the question. The queued second action accepts that new question and deletes the only local drawing with no new consent. | Bind clicks to the question shown when pressed or wait for the preview. | Q28 delayed GET |
+| Q29 | MAJOR | windowDraft.ts:393–406, 421–428 | Pick the server after its draft expires during a conflict. | The window sends its own rejected drawing with null base and reports saved. | Explain expiry and ask again before sending the opposite choice. | Q29 captured PUT |
+| Q30 | MAJOR | windowDraft.ts:176–182, 445–449, 512–515 and domain/reading.ts:324–336 | Clear while offline, undo the clear when storage fills, reload and reconnect. | The warning covers losing the last edit. The older pending clear remains and silently deletes the original server region even though the last screen matched it. | Invalidate an obsolete pending write if its replacement fails. | Q30 restored session and wakeDrafts |
+| Q31 | MINOR | windowDraft.ts:206–209, 296–313, 456–458 | Server rejects the body as too large. Navigate away. | A second identical PUT runs despite state 6 promising only an edit or explicit retry. | Keep the rejection until a change or retry. | Q31 PUT count |
+| Q32 | MEDIUM | DraftSaveLine.tsx:43–61, messages.editorFrame.ts:56–66,78–80 | Close with a pending send or unanswered conflict and working session storage. | The line says saving or choose. Neither mentions losing the window copy on close. The browser handler is present. | Include the promised close warning in both states. | Q32 rendered lines |
+| Q33 | MEDIUM | ../AccountActions.tsx:36–58 and windowDraft.ts:525–529,557–559 | Start logout clean. Edit while awaiting its reply with storage blocked. | The line warns, but a successful reply disables the guard and redirects without a leave question about the new work. | Prevent new edits during logout or preserve the guard for changes made after the check. | Q33 logout hook, delayed reply |
+| Q34 | MAJOR | windowDraft.ts:512–515, domain/reading.ts:309–318, App.tsx:68 | A newly opened tab inherits a snapshot containing a pending clear. The original undoes the clear. Start the app in the copy, outside the editor. | The copy sends the obsolete clear without review and deletes the server region. | Distinguish a reload from an inherited snapshot or require review before publishing a copy. | Q34 simulates copied session storage, no browser claim |
+| Q35 | MEDIUM | windowDraft.ts:272–285,301–305, api/ownSignIn.ts:35–44 | Ownership check temporarily cannot complete. Restore connectivity and wait past the retry limit. | The line promises automatic retry, but the object is paused and sends nothing. | Recheck after a transient failure or tell the person a manual retry is needed. | Q35 controlled ownership result |
+| Q36 | MAJOR | domain/reading.ts:358–362, windowDraft.ts:366–375 | Legacy slot has two real pending branches. First matches server, second is unique. | Migration ignores others and silently removes the entire slot. The unique region has no remaining copy. | Preserve all outstanding branches or ask before deleting unseen ones. | Q36 legacy payload |
+| Q37 | MEDIUM | windowDraft.ts:197–201, 366–375, 421–430 | Two windows offer the same old copy. A discards it. Close and reopen B's reading page. | B still offers the discarded copy although the old slot is gone. | Check that the offered legacy copy is still current before offering it again. | Q37 two independent windows with shared old store |
+
+### A. What the rewritten cases establish
+
+Q13 now tests two open windows and a reply that never arrives. It no longer closes both and expects recovery, an accepted loss. Q14 checks the line before and after failure. Q15 and Q19 still test independent matching edits. Q18 and Q23 use locked previews instead of editable shared branches. Q20 adds a revision change, so it no longer tests an unchanged base. There is no operation to discard a peer's edit now.
+Q21 covers one completed refresh at a time (Q28–29). Q22 covers an old writer after a new window opens, not migration of multiple old branches. Q24 checks training including retry. Q25 checks reuse of the in-memory object, not actual login or reload. Q26 keeps the other window alive. Q27 changes the server side since local edits are locked. These changes mostly follow the new ruling.
+
+### B. Window lifetime
+
+The registry separates accounts and projects. Expiry pauses the document. An edit made without session space can resume in that same document for the same person. Reload is different (Q30).
+Two flushes during one slow successful PUT do not duplicate the accepted write. A newer edit follows with the returned revision. No choice is displayed during that send. Q28 instead concerns queued reads, and Q31 a rejected write.
+
+### C. Accepted losses and warnings
+
+The failure, rejection and unsupported-login lines warn about closing. The browser handler covers ordinary departure with unsent edits, subject to browser interaction rules. Saving and unresolved choice miss the promised line (Q32). A full store adds a reload warning, including before an account change or external sign-in. Expiry alone need not discard memory. Explicit logout has a gap (Q33).
+A fresh offline window is locked and says why. A crash or power loss cannot prompt. Saved drafts show dates when rendered within seven days of expiry. No timer refreshes a long-open line. Photo errors hide both lines and Data also omits it with no photos (ReadingData.tsx:166–168,197–209, ReadingTrain.tsx:180–183).
+
+### D. Background sends
+
+App mounts useUnsentDrafts inside the signed-in workspace. It enumerates the current owner's entries and sends even off the project page, without rechecking project access locally. A simulated 403 gets one PUT, no automatic repeat, and retains the draft. This tests the client contract only.
+There is no provenance check distinguishing a copied session from a reload (Q34). A temporarily inconclusive ownership check also differs from losing the connection during PUT (Q35).
+
+### E. Old copies
+
+A failed initial read leaves old storage alone. Team keys ignore ownerless copies and other accounts. The raw-value check preserves a newer legacy write. Once per object is not once per installation (Q37). A confirmed copy with no server draft still gets an explicit offer.
+The migration notes specify newest only. Q36 is a silent loss outside the accepted list. The author's multi-entry fixture uses an empty secondary draft (useDraft.cases.test.ts:311–325), so it misses this loss.
+
+### Third reading checks and limits
+
+On mvr, both focused Vitest runs (`8bc6243e52` and formatted `b9b8f86ec`) of `web/src/crosscheckDraftsThird.test.tsx` and `web/src/crosscheckLate.test.tsx` had 22 passes, 10 expected failures (Q28–Q37), 0 skips and 0 unexpected failures each. I checked each logged observation against the table. Prettier passed on the new file. My first standalone TypeScript check omitted the project's ES2023 library and reported TS2339 and TS7006 at thresholdPreview.ts:209. The focused check passed with the configured ES2023 and DOM libraries.
+
+I did not run live browsers, login or access changes, actual storage exhaustion or cloning, the full web or backend suite. Q34 assumes a duplicated session store. Q33 uses the logout hook with a simulated reply and redirect. The storage, document events, revisioned API and clock were simulated. The installer, test runners, formatter, diff and compiler exited. Only the checking shell remained in the checkout process list. No services or detached processes needed stopping. `mvr --drop` removed the checkout and temporary directory.
+
+## Repair of the third reading: Q28–Q37
+
+All ten are repaired. Their cases in `web/src/crosscheckDraftsThird.test.tsx` pass as written and carry no mark. Bare file names refer to `web/src/screens/reading`. The rules and states are in [the note on the drafts](reading-drafts-2026-12-30.md).
+
+| ID | What happens now | Further cases |
+|---|---|---|
+| Q28 | From the press until the server's copy has been read, neither choice nor preview can be pressed. A press that still arrives is dropped. If the copy changed, the new question is shown. | useDraft.cases: a choice during the reading is not taken |
+| Q29 | If the server's copy is gone when it is chosen, nothing is sent. The line says it expired and offers to use or discard this window's draft. | both answers after expiry |
+| Q30 | If the replacement of a pending write cannot be stored, the older one is removed before the line changes. | the case itself |
+| Q31 | A refusal for size is kept with the draft, across pages and a reload, until the content changes or retry is pressed. | reload, then retry |
+| Q32 | The saving line and the choosing line both say that closing loses the content. | the case itself |
+| Q33 | The editor is locked from the press on sign-out to the reply, and opens again on a refusal, an error or an open question. | lock and refusal |
+| Q34 | Each window has a name and writes it with its pending draft. A copied window gets a new name, so an inherited draft is never sent before a person chooses it in the editor. If the window that made it answers, the inherited draft is dropped and the server's is shown. | reload, maker open, maker closed (both answers), one browser case |
+| Q35 | The owner check is repeated five times at 2, 4, 8, 16 and 30 seconds. Then the line says a press is needed. A returning connection also starts it again. | the limit and the press |
+| Q36 | Every real branch that differs from the server is asked in turn. The old slot stays until all are answered. | two real branches, asked one by one |
+| Q37 | The old slot is read again before an offer is shown and before its answer is applied. If it is gone or rewritten, the offer is withdrawn and the line says so. | both answers after the copy went |
+
+**Q33.** The case adds an edit to the object directly, past the locked editor. The object therefore still takes such an edit and keeps the browser's leave question if the window's storage refused it.
+
+**Q34, first window closed before the copy starts.** Nobody answers within one second. Nothing is sent from outside the editor, and the editor asks with the inherited draft beside the server's. No loss is added. If the closing window's last write did reach the server, both are equal and nothing is asked.
+
+### Accepted losses
+
+The list in the note had six points and has seven now; the ruling speaks of nine, so please check that the same list is meant. None was removed.
+
+- Q30 adds one: when the window's storage refuses new content, the older stored content goes too, so a reload loses everything unsent in that window. The line says so.
+- Q32 makes the line announce the first loss (closing with unsent or unanswered content) in every state.
+- Q36 ends the silent loss of other branches, which was never on the list.
+
+### Findings of my own
+
+| ID | Severity | Finding | State |
+|---|---|---|---|
+| Q38 | MEDIUM | A click that only selected a region counted as a move by zero (`RegionCanvas.tsx`). It wrote the unchanged draft, gave the server a new revision, added an empty undo step, and could make another window with unsent work ask for no reason. | Repaired: an unchanged box is not a change. The browser case for copied windows clicks a region and expects no write. |
+| Q39 | MINOR | A window the browser has put to sleep cannot answer within one second. Its copy then asks as if it were closed. Nothing is sent unseen, and the sleeping window's own later write is refused as stale and asks. | Left, by reasoning only; not tried in a browser |
+| Q40 | MINOR | A reload in the middle of answering several old branches asks again about those already discarded, because the old slot is never rewritten. | Left, stated in the note |
+
+### Changes to existing cases
+
+- `crosscheckLate.test.tsx`, Q23: the assertion that the line before the choice does not say 사라집니다 is removed. Q32 now requires that warning.
+- The same file reads the question's text from its new place in the messages.
+- `crosscheckDraftsThird.test.tsx`: besides the marks, one type annotation changed. ESLint (`consistent-type-imports`) failed on the file as merged.
+
+`web/src/domain/reading.ts` also changed. It is outside the folders named in the limits, but holds the storage functions that Q30, Q31, Q34 and Q36 concern.
+
+### Checks
+
+All on the development server through `mvr`.
+
+| Lane | Result |
+|---|---|
+| prettier, ESLint, tsc | passed on the final files |
+| Vitest, 30 files (drafts, domain/reading, the crosscheck files that use them, messages, manual phrases) | 285 passed |
+| Browser, real server, `reading-draft` | 8 passed; the copied-window case 4 more times, 4 passed |
+| Browser, real server, `reading` | 1 passed |
+| Browser, simulated server, `reading-draft` and `reading` | 8 passed |
+| Browser, team server, `signin` | 20 passed |
+
+The Vitest, `reading`, simulated-server and team runs came before the last two edits of `reading-draft.spec.ts`; nothing else changed after them.
+
+Failures on the way:
+
+- The first unit run had two failures: a branch equal to the server was asked about later (repaired), and a new case of mine counted the window's name as a draft.
+- `복제한 창은 따라온 옛 변경을 보내지 않고, 남긴 창이 닫혔으면 편집기에서 묻는다` failed in three runs. The first failure was Q38. The others came from the test: the closing window's last write reached the server after the test's network block had ended with its page, as a log of the requests and of the server's draft showed. The case now cuts the network inside that document. It also keeps the second copy offline until then. No assertion was weakened.
+
+Looked at in 1366x768 and 1920x1080: question from another window and from another PC, server changed meanwhile, old copy alone and beside a server draft, copied window, storage refused, not saved, not read, and not saved on the training page. The lines for an expired server copy, a stopped owner check, a withdrawn old copy and the sign-out lock were checked by unit cases only, not looked at.
+
+Not run: the whole web suite, the backend suite, other browsers than Chromium, a real full disk. The copied window was made with `window.open`, not with the browser's own duplicate command. No process of mine is left; the servers ended with their test runs, and `mvr --drop` removed the checkout.
+
+## Fourth reading: late requests and window drafts
+
+**A · Do not sign.** At `ab8749a584`, matching write counts can still hide a corrected defect from the pass rule (Q41). Only the test fixture opened the release. Both shipped locks remain closed.
+**B · Do not sign.** An unanswered expiry and a copied session can still publish a draft without consent (Q44, Q45).
+
+### A · Server decisions
+
+In `backend/tests/test_crosscheck_late_2026_12_30.py` the fourteen marks came off without changing the assertions. Case names below omit `test_`.
+
+| Finding | Decision | Code and case |
+|---|---|---|
+| Q1 | Closed | `classification_gate.unlearned_defect` checks the actual learned class, including rename history. `another_defect_class` covers two defect spellings and three spellings of good. |
+| Q2 | Closed | `routes.check_destination` uses the same good role as the verdict. `destination_agrees_with_verdict`. |
+| Q3 | Closed | `label_names.called_good` distinguishes a real competing spelling. `one_spelling`, `recorded_role_wins`. |
+| Q4 | Closed | Registry records deletion before folder removal. `lost_project_record` covers write failure and truncation. |
+| Q5 | Closed | `defect_book.add_defect_reference` searches the whole book. `reference_number_changes_class`. |
+| Q6 | Closed | Same lookup precedes class validation. `reference_class_gone`. |
+| Q7 | Closed | `routes._sent_by` checks the earlier sender, including excluded photos. `same_legacy_import`. |
+| Q8 | Closed on this version | `routes._import_receipt` searches overflow receipts. `evicted_import`. |
+| Q9 | Open | `input_answers._current` rejects a different write number in `previous_base`. Equal numbers can still return OK in Q41. |
+| Q10 | Closed | `evaluation_jobs.require_models` checks existence before replay. `removed_model_receipt`. |
+| Q11 | Closed | `compare_unseen` distinguishes inspection revisions. `new_unseen_revision`. |
+| Q12 | Closed | `evaluation_jobs.previous` reports failure and reason. `failed_receipt`. |
+| Q16 | Closed for hosted discovery | `_pytest_files` takes the union of both filename forms. `suffix_file` and new `discovery_and_shards`. |
+| Q17 | Closed for the reported import | `suite.skips` follows module attributes. `module_import`. Implicit fixtures still escape this check (Q42). |
+
+### Further findings
+
+| ID | Severity | Place | Input and observed answer | Required result and evidence |
+|---|---|---|---|---|
+| Q41 | MAJOR | `backend/api/v2/input_answers.py:103–108,130–134,198–204,235–272` | Correct a good test photo to 균열. Either the previous row in `photo_changes` wrongly contains its new body, or only the base row comes from another save of the same backup with the same write count. After another unrelated edit, both catalogues keep the unchanged evaluation digest and predict OK. | Recount or hold for REVIEW. A full comparison gives one label change. In the second case the real correction already gave REVIEW before substituting the genuine sibling base. `test_same_count_other_input[previous-photo]` and `[sibling-base]`. These require inconsistent stored evidence. A normal restore of a whole catalogue was not enough. |
+| Q42 | MINOR | `scripts/ci/suite.py:142–178` | A test takes a fixture by argument from `conftest.py`. Only that fixture skips without the engine. Engine selection is empty in this small tree. | Include the caller in the engine lane. CPU discovery alone leaves its body skipped. `test_conftest_engine_fixture`. |
+| Q43 | MINOR | `scripts/ci/related_checks.py:87–126` | Change `backend/tests/helper.py` used via `from .helper import VALUE`. The related selection is empty in the small package. | Include the caller. `test_related_relative_helper`. In the real tree mandatory and AST guard cases still run, so a nonempty list can conceal the omission. |
+| Q44 | MAJOR | `windowDraft.ts:202–207,418–426,489–516,555–559` | Pick server after it expires during a conflict. The fresh expiry question stays unanswered. Reload in the same window. The stored draft lacks the question. A stale PUT conflicts, GET returns no draft, a second PUT with null base saves the local drawing. | Preserve the decision across reload and background wake. The server should stay empty. Fourth Q44. |
+| Q45 | MAJOR | `windowDraft.ts:203,615–625,666–670,691–697` | Leave the document offline with a pending clear. Copy that session after pagehide, e.g. while away from the editor document. A copy with the `left:` marker takes the original identity and `wakeDrafts` publishes the unseen clear. | Ask before sending inherited work. Fourth Q45 copies storage into another document explicitly. This proves the consequence of the marker, not which browser commands copy it. |
+| Q46 | MEDIUM | `windowDraft.ts:377–383,567–570` | Edit to a smaller draft while the first PUT is pending. Its delayed size refusal labels the smaller draft rejected, persists the refusal and stops saving. | Apply the refusal to the sent body only. Send the correction or tell the person that it has never been tried. Fourth Q46. |
+
+**Selection.** In the hosted full backend lane a nested `test_a.py`, `b_test.py` and `test_c_test.py` each occur exactly once across four parts. Each selects itself on change. No complete omission there. A focused line or browser selection can be empty by design. The separate development-server script `scripts/rebuild/run_backend_tests.sh:27` uses two top-level globs. It misses subdirectories and lists a double match twice. Q42 and Q43 are small counterexamples for future tests, with no identified current production test stranded.
+
+**Return to the previous release.** `backend/upgrade_changes.py:98–101,180,340–351` treats both tables as known without a separate loss entry. `photo_writes` is derived bookkeeping. `import_receipts` retains a human request's result beyond 500, which the old code cannot replay from this table. A supported return restores the earlier snapshot, including any then-current `import_keys`. Later photo and job work can disappear and is reported separately (`backend/upgrade_return.py:844–850,909ff`). Neither table holds the only photo or human label. The general return warning does not explain that a late import number absent from the restored set can run again. No live downgrade exercised.
+
+**Order-dependent hosted failure.** I found no new write in the read-only assistant preview that would directly increase the failure rate of `test_assistant_reads_change_nothing_2026_12_22.py::test_no_tool_moves_a_log_that_was_left_beside_a_store`. The changed destination check uses labels already in memory. Old catalogues have extra repair work at preparation (`photo_pages.py:208–212`, `input_answers.py:497–548`), and file additions can change shard order. Those could shift timing. No frequency measurement or cause claimed.
+
+### B · Draft decisions
+
+The original numbered cases in `web/src/crosscheckDraftsThird.test.tsx` retain their assertions. “Fourth” identifies the new file `web/src/crosscheckDraftsFourth.test.tsx`. Locations below are in `web/src/screens/reading/windowDraft.ts` unless named.
+
+| Finding | Decision | Code and case |
+|---|---|---|
+| Q28 | Closed | 277–314 lock preview and choice together. Third Q28 delays the read and presses again. |
+| Q29 | Open across reload | 489–525 re-ask in Third Q29. Fourth Q44 loses that question. |
+| Q30 | Closed | `domain/reading.ts:329–341` removes the previous unsent value on failure. Third Q30 checks the server, Fourth Q30 checks removal immediately. |
+| Q31 | Closed for a rejected body | 347–366, 555–570 retain the refusal across page changes. Third Q31. A later body is different (Q46). |
+| Q32 | Closed | `DraftSaveLine.tsx:48–61` includes the close warning while saving and choosing. Third Q32. |
+| Q33 | Closed | `AccountActions.tsx` and 708–740 lock the editor and check late changes. Third Q33 also injects a late change directly. |
+| Q34 | Open for copied departure state | 202–204, 400–421 distinguish a new owner for Third Q34. Fourth Q45 retains the old identity instead. |
+| Q35 | Closed | 368–375 retry checks at 2, 4, 8, 16 and 30 seconds, then require a press. Third Q35 and `useDraft.cases`. |
+| Q36 | Closed | 461–478 examine other branches even when the first matches the server. Third Q36. |
+| Q37 | Closed | 230, 290, 523 recheck the legacy slot on open and choice. Third Q37. |
+| Q38 | Closed | `RegionCanvas.tsx:68` suppresses the identical box. Fourth Q38 dispatches pointer-up for zero movement and for one pixel. |
+| Q39 | Open, MEDIUM for wording | 631–648 treat silence as no owner. Fourth Q39 simulates silence beyond one second. No unseen PUT, but `messages.editorFrame.ts:83` says “닫힌 다른 창” without knowing it closed. Say “다른 창” instead. The extra question alone is minor. |
+| Q40 | Open, MINOR | 461–478 keep answers in memory until all are given. Fourth Q40 discards A, sees B and reloads to A again. No automatic write. Point 5 omits the repetition. |
+
+**Q23.** The remaining equality in `crosscheckLate.test.tsx:211–221` detects a new warning on preview but allows a false warning on both sides. Q32 requires a close warning even before preview. Fourth Q23 adds `expect(before).not.toContain(RS.notHeld);`, checks `RS.closeUnanswered`, and checks that the content stays held. This distinguishes a safe reload from closing the window. The old product exit prompt no longer applies.
+
+**Q24.** Yes. Lines 261–276 still check the rendered training failure, retry and conflict state. `RS.origin.mine.differs` carries the same sentence “이 창의 초안과 서버의 초안이 다릅니다.” for this origin.
+
+### Seven limits and the line manual
+
+The list is the seven bullets under “사라지는 것” in `reading-drafts-2026-12-30.md`. The point numbers below refer to `docs/manual/quality.md:142–145`.
+
+| Limit | Customer decision | Does the manual explain it? |
+|---|---|---|
+| Close before save or choice | Accept with warning. | Yes, points 3–4 say what disappears. |
+| Login cannot save, then close | Accept only if the operator knows this login cannot save. | Partial. The live refusal says so. Point 4 suggests a retry will follow. |
+| New window offline | Accept. Preventing edits protects a server draft the operator has not seen. | Point 2 says editing waits for a read. Points 3–5 do not explicitly say a new offline window cannot display it either. |
+| Crash or restart | Accept as best effort. | Missing. Point 4 describes ordinary reload only. |
+| Server expiry after 30 days | Accept expiry with a fresh choice for pending work. | Points 2–3 explain retention and expiry clearly. Q44 breaks the fresh choice on reload. |
+| No window storage, then account switch or external login | Unacceptable without a warning before leaving the document. | Point 4 promises resumption. The storage line mentions reload, not the login exception. |
+| Replacement refused, previous pending copy removed too | Accept deleting the obsolete write to avoid a stale clear, conditional on warning. | Point 4 promises reload recovery. The live line warns of loss. The purge concerns this account and project key, not every project in the window. |
+
+Suggested addition to point 4 for the last two limits: “브라우저 저장 공간을 쓸 수 없다는 안내가 나오면 이 프로젝트에서 아직 보내지 못한 내용은 앞서 그린 영역까지 이 화면에만 남습니다. ‘서버에 저장됨’이 나올 때까지 새로고침하거나 계정을 바꾸거나 사내 계정으로 다시 로그인하지 마십시오.”
+
+### Regression checks on the development server
+
+All runs used `mvr`. Temporary reversions were confined to this checkout and restored before the final runs. New open findings have expected-failure cases, with no repair to revert.
+
+**A, without the two MAJOR repairs.** Restored `classification_gate.py` from the first parent of `87a3fc66a6` and bypassed just the commit comparison in `input_answers._current`. Three failed as intended, zero passed or skipped. Both Q1 cases received OK without a hold. Q9 returned OK with an unchanged digest.
+
+- `backend/tests/test_crosscheck_late_2026_12_30.py::test_previous_base`
+- `backend/tests/test_crosscheck_late_2026_12_30.py::test_another_defect_class[three-spellings-of-good]`
+- `backend/tests/test_crosscheck_late_2026_12_30.py::test_another_defect_class[two-defects]`
+
+**B, without the draft repairs.** Restored only `domain/reading.ts` and `screens/reading/windowDraft.ts` from the first parent of `4523b7ff21`, keeping today's cases. Five failed as intended, zero passed, ten filtered out. In order the outcomes were a discarded local draft, a published local draft, two unwanted clears and a missing second legacy branch.
+
+- `src/crosscheckDraftsThird.test.tsx > Q28 서버 보기의 답이 오기 전에 누른 선택으로 새 판을 확정하지 않는다`
+- `src/crosscheckDraftsThird.test.tsx > Q29 서버 쪽을 고를 때 기한이 지났으면 이 창의 초안을 보내지 않는다`
+- `src/crosscheckDraftsThird.test.tsx > Q30 저장소가 나중에 가득 차도 취소한 지우기를 다시 불러와 보내지 않는다`
+- `src/crosscheckDraftsThird.test.tsx > Q34 새 창에 복사된 옛 편집을 그 창에서 보지도 않고 전송하지 않는다`
+- `src/crosscheckDraftsThird.test.tsx > Q36 옛 사본의 첫 초안이 서버와 같아도 함께 남은 다른 영역을 버리지 않는다`
+
+**Q30 alone.** Removing only the cleanup call from `writeUnsent` gave one failure, one pass and 21 filtered out. Third Q30 still passed. Its simulated reload has a new window identity so Q34 prevents sending the old clear. Fourth Q30 caught one item left instead of zero.
+
+- `src/crosscheckDraftsFourth.test.tsx > Q30 새 내용이 들어가지 않으면 앞서 남긴 지우기도 그 자리에서 없어진다`
+
+**Restored A.** 184 passed, four strict expected failures, zero skipped or failed. Files under `backend/tests`: `test_crosscheck_late_fourth_2026_12_30.py`, `test_crosscheck_late_2026_12_30.py`, `test_late_requests_second_2026_12_30.py`, `test_opened_server.py`, `test_service_text_encoding.py`, `test_release_gate.py`. The initial invocation using plain `python` ran no tests. The server's configured interpreter ran the checks. Expected failures in the fourth file:
+
+- `backend/tests/test_crosscheck_late_fourth_2026_12_30.py::test_same_count_other_input[previous-photo]`
+- `backend/tests/test_crosscheck_late_fourth_2026_12_30.py::test_same_count_other_input[sibling-base]`
+- `backend/tests/test_crosscheck_late_fourth_2026_12_30.py::test_related_relative_helper`
+- `backend/tests/test_crosscheck_late_fourth_2026_12_30.py::test_conftest_engine_fixture`
+
+After removing one trailing blank line, I reran the fourth server file and the three required checks (`test_opened_server`, `test_service_text_encoding`, `test_release_gate`) at `72728a3c1`. The result was 69 passed, the same four expected failures, zero skipped or failed.
+
+**Restored B.** Both runs of `src/crosscheckDraftsFourth.test.tsx`, `src/crosscheckDraftsThird.test.tsx`, `src/crosscheckLate.test.tsx`, `src/screens/reading/useDraft.cases.test.ts` gave 101 passes, five expected failures, zero skipped or failed per run. The final run followed the isolated Q30 experiment. Prettier and ESLint passed on the new reader file and `tsc --noEmit` passed on the web project. I checked the observed values for all five expected failures, including the saved local branch in Q44 and the empty server region list in Q45.
+
+- `src/crosscheckDraftsFourth.test.tsx > Q40 다음 옛 초안을 고르던 중 다시 불러와도 버린 것을 또 묻지 않는다`
+- `src/crosscheckDraftsFourth.test.tsx > Q44 서버 초안이 만료되어 다시 물은 뒤 다시 불러와도 답을 기다린다`
+- `src/crosscheckDraftsFourth.test.tsx > Q39 답이 늦은 다른 창을 이미 닫혔다고 단정하지 않는다`
+- `src/crosscheckDraftsFourth.test.tsx > Q45 다른 문서로 떠난 뒤 복제한 창도 따라온 내용을 몰래 보내지 않는다`
+- `src/crosscheckDraftsFourth.test.tsx > Q46 앞서 보낸 내용의 거절을 그 뒤 고친 초안에 붙이지 않는다`
+
+**Scope.** No full backend or web suite, hosted run, live upgrade or return, engine training, browser run, real quota exhaustion or real sleeping or duplicated tab. No product or existing test changes. The configured Python checks, Node tools and temporary test processes all exited. The checkout process list showed only the listing shell, which exited too. No detached job to stop. `mvr --drop` removed the checkout.

@@ -95,9 +95,9 @@ LEFT = {store: set(names.split()) for store, names in {
     ASSISTANT: "events runs uploads",
     RESOURCES: "devices leases member_jobs",
     JOBS: "artifacts attempts cancel_intents events jobs member_jobs meta migrations quotas",
-    CATALOG: """excluded_photos jobs label_order label_requests label_undo meta missed_defects missed_scans missed_truths
-        model_files original_transfer parts photo_answers photo_assign photo_assignment_undo photo_changes photo_info photo_tags photos prelabel_batches
-        prelabel_calibrations prelabel_events repaired_preview_models session_reuse snapshot_photos snapshots suffixes
+    CATALOG: """excluded_photos import_receipts jobs label_order label_requests label_undo meta missed_defects missed_scans missed_truths
+        model_files original_transfer parts photo_answers photo_assign photo_assignment_undo photo_changes photo_info photo_tags photo_writes photos
+        prelabel_batches prelabel_calibrations prelabel_events repaired_preview_models session_reuse snapshot_photos snapshots suffixes
         transfer_rate""",
     LEDGER: """alert_first_failure alert_round_start carry_index carry_lines carry_pending carry_returned carry_runs
         commissioning_decisions commissioning_window copy_files copy_findings damaged_decisions decision_revisions decisions deleted_read deleted_words
@@ -111,7 +111,7 @@ LEFT = {store: set(names.split()) for store, names in {
         notice_place notice_receiver notice_start notice_told outbox photo_copies photo_decisions photo_disputes reject_alerts
         removal_revision restored_at restored_copies restored_folders restored_numbers restored_records restored_revision
         restored_runs review_pace sheet_changes sheet_choices trend_facts trend_line_reviews trend_lookup trend_lookup_fill
-        trend_ready trend_run_reviews trend_totals trend_types trend_waiting unread_notices""",
+        trend_ready trend_run_passes trend_run_reviews trend_totals trend_types trend_waiting unread_notices""",
 }.items()}
 LABELS = {ACCOUNTS: "계정", FOLDERS: "검사 폴더", KEYS: "라인 키", ASSISTANT: "도우미", RESOURCES: "학습 자원", JOBS: "작업",
           CATALOG: "사진 목록과 설정", LEDGER: "판정 기록"}

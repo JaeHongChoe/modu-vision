@@ -155,18 +155,26 @@ def write_record(root, project, actor, removed, work, holds=None, request=None):
         _log.exception("The deletion of a project could not be recorded: %s", line)
 
 
-def made_and_deleted(root, number):
-    """Whether this request made a project that was deleted since: by the record of the deletions, or by a folder whose
-    deletion was cut off before it was recorded."""
+def made_and_deleted(root, number, registry=None):
+    """Whether this request made a project that was deleted since: by the receipt in the registry of the projects, by the
+    record of the deletions, or by a folder whose deletion was cut off before it was recorded.
+
+    The project of a request has the first letters of its number as its id. So a line that names this id and no request,
+    of an earlier version or cut off, is taken for its deletion: nothing is made then, and another press has another number."""
+    if registry is not None and registry.was_deleted(number):
+        return True
     try:
         with open(Path(root) / RECORD, encoding="utf-8", errors="replace") as stream:
             for line in stream:
-                if number in line:
-                    try:
-                        if json.loads(line).get("request") == number:
-                            return True
-                    except (ValueError, AttributeError):
-                        continue   # a line that was cut off
+                if number[:8] not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                    if row.get("request", number) == number and (row.get("project") == number[:8] or "request" in row):
+                        return True
+                except (ValueError, AttributeError):
+                    if f'"project": "{number[:8]}"' in line or number in line:
+                        return True   # a line that was cut off
     except FileNotFoundError:
         pass
     for folder in Path(root).glob(".deleted-*"):

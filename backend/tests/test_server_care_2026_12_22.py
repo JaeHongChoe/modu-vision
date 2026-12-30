@@ -275,6 +275,7 @@ def timer(tmp_path):
     log = tmp_path / "systemctl.log"
     log.touch()
     env = {"PATH": f"{tools}:{os.environ['PATH']}", "HOME": str(tmp_path), "LANG": "C.UTF-8", "MV_DATA": str(data),
+           "PYTHONPATH": str(REPO / "backend/tests/steady_disk"),
            "VISION_AI_PYTHON": sys.executable, "SYSTEMCTL_LOG": str(log), "TMPDIR": str(tmp_path),
            "MODU_SERVICE_ENV": "/dev/null"}  # no service, so no file of its settings to ask what stays out
 

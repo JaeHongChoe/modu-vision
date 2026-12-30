@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Dialog, type Locator, type Page } from '@playwright/test';
 import { manage, openNewUser } from './users';
 import { randomBytes } from 'node:crypto';
 import { png, writeFolder } from '../e2e-http/images';
@@ -494,7 +494,7 @@ test('저장하지 않은 박스가 있는 앞사람의 탭에 남기로 해도 
   }
 });
 
-test('저장하지 못한 읽기 초안은 다음 사람의 로그인으로 보내지 않고, 본인이 다시 열면 이어서 저장한다', async ({
+test('저장하지 못한 읽기 초안은 다음 사람의 로그인으로 보내지 않고, 본인이 그 창에서 로그인하면 이어서 저장한다', async ({
   page,
   browser,
 }) => {
@@ -539,17 +539,91 @@ test('저장하지 못한 읽기 초안은 다음 사람의 로그인으로 보�
     expect(writes).toEqual([]);
     expect((await send(second, path)).value.draft).toBeNull();
 
-    // 본인이 돌아오면 저장하지 못한 변경이 그대로 있고 서버에 이어서 저장된다
+    // 다른 창에는 보내지 않은 내용이 없다. 본인이 그 창에서 다시 로그인하면 이어서 저장한다
     await signOut(second);
-    await signIn(second, one);
-    await expect(today(second)).toBeVisible();
-    expect((await send(second, path)).value.draft.regions[0].rule.pattern).toBe('KA-######');
-    await second.setViewportSize({ width: 1600, height: 900 });
-    await second.goto(`/p/${id}/data`);
-    await expect(second.getByLabel('형식', { exact: true })).toHaveValue('KB-######');
+    await second.close();
+    await expect(page.getByRole('heading', { name: '로그인', exact: true })).toBeVisible();
+    await signIn(page, one);
+    await expect(today(page)).toBeVisible();
     await expect
-      .poll(async () => (await send(second, path)).value.draft.regions[0].rule.pattern)
+      .poll(async () => (await send(page, path)).value.draft?.regions[0].rule.pattern)
       .toBe('KB-######');
+
+    // 보내지 못한 채 로그아웃하려 하면 요청하기 전에 묻는다
+    await page.goto(`/p/${id}/data`);
+    const first = page.locator('.reading-main').getByRole('button', { name: /^영역 1 왼쪽/ });
+    await first.click();
+    await page.route('**/ocr/region-draft', (route) => route.abort());
+    await pattern.fill('KC-######');
+    await expect(line.getByRole('button')).toBeVisible();
+    const logouts: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().endsWith('/api/session/logout')) logouts.push(r.url());
+    });
+    const ask = page.getByRole('alertdialog');
+    const leave = async () => {
+      await page.getByLabel(/계정 메뉴/).click();
+      await page.getByRole('button', { name: '로그아웃', exact: true }).click();
+    };
+    await leave();
+    await expect(ask).toContainText('저장하지 못한 문자 읽기 초안이 있습니다');
+    if (process.env.MV_CAPTURE_DIR)
+      for (const [width, height] of [
+        [1366, 768],
+        [1920, 1080],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: `${process.env.MV_CAPTURE_DIR}/sign-out-${width}.png` });
+      }
+    await ask.getByRole('button', { name: '로그아웃하지 않기' }).click();
+    await expect(pattern).toHaveValue('KC-######');
+    expect(logouts).toEqual([]);
+    await leave();
+    await ask.getByRole('button', { name: '로그아웃', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '로그인', exact: true })).toBeVisible();
+    expect(logouts).toHaveLength(1);
+    await page.unroute('**/ocr/region-draft');
+    await signIn(page, one);
+    await expect
+      .poll(async () => (await send(page, path)).value.draft?.regions[0].rule.pattern)
+      .toBe('KC-######');
+
+    // 서버가 로그인을 끝내면 물을 수 없다. 같은 창에서 같은 계정으로 돌아오면 묻지 않고 이어서 저장한다.
+    // 창의 저장소까지 쓸 수 없으면(둘째) 문서를 다시 읽지 않으므로 그때도 남는다
+    const questions: string[] = [];
+    for (const [value, full] of [
+      ['KD-######', false],
+      ['KE-######', true],
+    ] as const) {
+      await page.goto(`/p/${id}/data`);
+      await first.click();
+      if (full)
+        await page.evaluate(() => {
+          Storage.prototype.setItem = () => {
+            throw new DOMException('full', 'QuotaExceededError');
+          };
+        });
+      await page.route('**/ocr/region-draft', (route) => route.abort());
+      await pattern.fill(value);
+      await expect(line.getByRole('button')).toBeVisible();
+      const heard = (dialog: Dialog) => {
+        questions.push(dialog.type());
+        void dialog.accept();
+      };
+      page.on('dialog', heard);
+      await page.context().clearCookies();
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(page.getByRole('heading', { name: '로그인', exact: true })).toBeVisible();
+      await page.unroute('**/ocr/region-draft');
+      await signIn(page, one);
+      await expect(line).toContainText('서버에 저장됨');
+      await first.click();
+      await expect(pattern).toHaveValue(value);
+      expect((await send(page, path)).value.draft.regions[0].rule.pattern).toBe(value);
+      page.off('dialog', heard);
+    }
+    expect(questions).toEqual([]);
   } finally {
     await context.close();
   }

@@ -171,6 +171,7 @@ def test_line_pass_rules_match_lookup_revision():
     kept = dict.fromkeys((2, 3, 4, 5, 6), "4d1a08b22c587039cd9c5bd58233c2c2a34adea0e097ae332c512983907cb767")
     # Revision 7: no line pass is one while the release answers no line.
     kept[7] = "6ec80e702cf7ce262c13880263b1927cfa02f2a100daddd1c0aea505806a1da3"
+    kept[8] = kept[7]   # R695, what the review list shows of an inspected photo: the rules of a line pass did not change
     assert earlier_line_answers() == kept.get(trends.LOOKUP_REVISION), (
         "If line pass answers changed, raise operation_trends.LOOKUP_REVISION and record the new digest here.")
 

@@ -193,19 +193,19 @@ def add_defect_reference(project_id: str, cls: str, request: Request, body: NewD
     from PIL import Image, ImageOps
     project = routes._project(request)
     with store.transaction(project) as state:
+        from . import one_press
+        fields = one_press.stamp(request, "reference", [cls, body.model_dump(mode="json")])
+        if fields:   # Of the whole book, and first of all: the class or the photo may be gone since.
+            for item in (item for entry in moved(project, state).values() for item in entry.get("references", [])):
+                if item.get("requestDigest") == fields["requestDigest"]:
+                    one_press.check(item["inputDigest"], fields["inputDigest"])
+                    return dict(book_view(project, state), idempotentReplay=True)
+            one_press.refuse_used(state, fields["requestDigest"])
         known_class(project, state, cls)
         photo = routes._photo(project, state, body.photoId)
         legacy_inputs.require_readable(photo)
         entry = moved(project, state).setdefault(cls, {"references": []})
         refs = entry.setdefault("references", [])
-        from . import one_press
-        fields = one_press.stamp(request, "reference", [cls, body.model_dump(mode="json")])
-        if fields:
-            for item in refs:
-                if item.get("requestDigest") == fields["requestDigest"]:
-                    one_press.check(item["inputDigest"], fields["inputDigest"])
-                    return dict(book_view(project, state), idempotentReplay=True)
-            one_press.refuse_used(state, fields["requestDigest"])
         if sum(r["kind"] == body.kind for r in refs) >= PER_KIND:
             raise ApiV2Error(409, "too_many_references", f"한 구분에 기준 사진은 {PER_KIND}장까지 둘 수 있습니다.")
         try:

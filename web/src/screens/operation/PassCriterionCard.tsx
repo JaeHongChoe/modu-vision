@@ -3,7 +3,7 @@ import { region } from '../../messages.region';
 import { classReview, routing } from '../../messages.routing';
 import { evidence as E } from '../../messages.evidence';
 import { evidenceState, isModelStop } from '../../domain/passEvidence';
-import { evidencePath, ReentryDetails } from '../result/PassEvidence';
+import { CountStopped, evidencePath, ReentryDetails } from '../result/PassEvidence';
 import { useFieldLimit } from './useFieldLimit';
 import { fieldSample } from './evidenceSample';
 import { useApi, useInspections, type Project } from '../../api';
@@ -293,9 +293,7 @@ function OpenCriterionCard({
               {!field.field?.deletedReview && field.field?.waitingForReview && (
                 <>
                   {' '}
-                  {field.field.waitingForReview.secondCheck
-                    ? E.field.earlierSecond
-                    : routing.fieldPending}
+                  <CountStopped projectId={project.id} waiting={field.field.waitingForReview} />
                 </>
               )}
               {field.field?.secondChecksPending && (

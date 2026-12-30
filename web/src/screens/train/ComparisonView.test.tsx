@@ -101,7 +101,7 @@ describe('모델 비교표', () => {
       '‘둘째 모델 · 번호 bbbbbb’ 모델은 비교한 13장 중 9장을 사람이 확인해야 합니다.',
     );
     expect(html).not.toContain('‘첫 모델 · 번호 aaaaaa’ 모델은 비교한');
-    expect(html).toContain('같으면 과검출, 사람이 확인할 사진이 적은 순서입니다.');
+    expect(html).toContain('같으면 과검출, 모델이 확신하지 못한 사진이 적은 순서입니다.');
     expect(html).toContain('양품을 모두 불량으로 본 모델은 놓친 불량이 적어도 맨 아래에 둡니다.');
   });
 

@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+from pathlib import Path
 import sqlite3
 import threading
 import time
@@ -15,7 +16,8 @@ from types import SimpleNamespace
 from PIL import Image
 import pytest
 
-from backend.api.v2 import decision_records, home_summary, inspection, routes, store, watch, watch_journal, watch_looks, watch_progress
+from backend.api.v2 import (decision_records, home_summary, inspection, routes, store, watch, watch_intake, watch_journal,
+                            watch_looks, watch_progress)
 from backend.tests.test_operating_model import _project, mark_designated
 
 QUIET, LOOK = .3, .1
@@ -225,7 +227,7 @@ def test_a_file_that_is_still_written_or_gets_another_name_is_no_loss(live):
     os.rename(live.folder / "before.bmp", live.folder / "after.bmp")
     until(lambda: len(live.judged) == 2 and live.shown()[1]["unsecured"] == 0)
     status, told = live.shown()
-    assert (told["seen"], told["lost"], status["total"]) == (2, 0, 2)
+    assert (told["seen"], told["lost"], told["lostUnknown"], status["total"]) == (2, 0, 0, 2)
 
 
 def test_a_restart_in_the_backlog_goes_on_without_a_second_verdict(live):
@@ -351,7 +353,7 @@ def test_the_fields_say_since_when_a_watch_is_behind_and_the_limit_is_a_setting(
     ready(live)
     assert live.shown()[1] | dict(lastLookAt=None) == dict(
         seen=0, unsecured=0, unjudged=0, oldestWaitingAt=None, lastLookAt=None, receivedPerMinute=None, finishedPerMinute=None,
-        lost=0, behindLimitSeconds=300, behind=False)
+        lost=0, lostUnknown=0, keptCopies=0, behindLimitSeconds=300, behind=False, lateSince=None, lateSeconds=None)
     live.go.clear()
     live.publish("a.bmp", 1)
     told = until(lambda: (found := live.shown()[1])["unjudged"] == 1 and found)
@@ -491,3 +493,619 @@ def test_the_first_page_names_the_watch_whose_oldest_photo_waits_longest(tmp_pat
             until(lambda: behind() is None)
         finally:
             go.set()
+
+
+@pytest.fixture(params=["shipped", "opened"])
+def release(request):
+    """The two states of the release (backend/conftest.py)."""
+    if request.param == "opened":
+        request.getfixturevalue("opened_release")
+    return request.param
+
+
+class Stop(BaseException):
+    """The service ends here."""
+
+
+@pytest.mark.parametrize("mode", ["settled", "rename", "marker"])
+def test_a_stop_at_any_step_leaves_no_photo_that_is_neither_judged_nor_counted(tmp_path, monkeypatch, mode):
+    """Every commit, every read, every written file and every removed copy is a step. The service ends before it, and once
+    after the last one; the camera takes its photo away meanwhile.
+
+    What the service had read or listed is held against what it says afterwards, not against the rows it happens to have (Z21),
+    and every whole copy that was there at the end of the service is there after the next start (Z16 to Z19)."""
+    data, left = picture(7), [None]
+    now = SimpleNamespace(at=10000.)
+    monkeypatch.setattr(watch, "time", SimpleNamespace(time=lambda: now.at))
+
+    def counted(original):
+        def step(*args, **kwargs):
+            if left[0] is not None:
+                if left[0] == 0:
+                    raise Stop
+                left[0] -= 1
+            return original(*args, **kwargs)
+        return step
+
+    # sqlite3 hands ``commit`` of a subclass to Python; the inspection file is opened with the same class here
+    monkeypatch.setattr(watch_journal.Journal, "commit", counted(sqlite3.Connection.commit), raising=False)
+    for name in ("write_bytes", "unlink"):
+        monkeypatch.setattr(Path, name, counted(getattr(Path, name)))
+    monkeypatch.setattr(os, "link", counted(os.link))
+    opened, read = os.open, []
+
+    def open_file(name, *args, **kwargs):
+        if name == "part.bmp" and kwargs.get("dir_fd") is not None:
+            if left[0] == 0:
+                raise Stop
+            read.append(1)
+            if left[0]:
+                left[0] -= 1
+        return opened(name, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", open_file)
+
+    def run(root, folder):
+        db = sqlite3.connect(root / "run.sqlite", factory=watch_journal.Journal)
+        db.row_factory = sqlite3.Row
+        if not db.execute("select 1 from sqlite_master").fetchone():
+            db.execute("create table photos(id integer primary key,name text,result text)")
+            watch.initialize(db)
+            watch.ensure_seen(db)
+            watch._ensure_frames(db)
+            watch._ensure_publications(db)
+        journal = watch_journal.open_for(root, db)
+        watch.clean_spool(root, db, journal)
+        options = watch.Watch(folder="input", publication=mode, quietSeconds=5).model_dump()
+
+        def look(after):
+            now.at += after
+            fd = os.open(folder, os.O_DIRECTORY)
+            try:
+                watch.scan_folder(root, journal, ".", options, {".bmp"}, 10000, fd, None, 0, None, None, 0, None)
+            finally:
+                os.close(fd)
+            watch.admit_portion(root, db, journal, 10000, None, None, 8, None)
+        return db, journal, look
+
+    steps, ended = 0, False
+    while not ended:
+        root, folder = tmp_path / f"run{steps}", tmp_path / f"camera{steps}"
+        root.mkdir()
+        folder.mkdir()
+        left[0] = None
+        photo = folder / "part.bmp"
+        db, journal, look = run(root, folder)
+        photo.write_bytes(data)
+        if mode == "marker":
+            (folder / "part.bmp.ready").touch()
+        left[0] = steps
+        read.clear()
+        try:
+            look(0)
+            look(6)
+            ended = True
+        except Stop:
+            pass
+        left[0] = None
+        for connection in (journal, db):
+            connection.rollback()
+            connection.close()
+        with closing(sqlite3.connect(root / "intake.sqlite")) as other:
+            found = other.execute("select count(*) from arrivals").fetchone()[0]
+        assert found or not read, (mode, steps, "the photo was read, and no row says that it was seen")
+        photo.unlink()
+        whole = {p for p in root.glob("**/*") if p.is_file() and p.read_bytes() == data}
+        db, journal, look = run(root, folder)
+        look(6)
+        look(6)
+        told = watch_progress.view(db, root, {}, watch_journal.snapshot(root), running=True, now=now.at)
+        judged = [row[0] for row in db.execute("select digest from snapshots where digest is not null")]
+        where = (mode, steps, told, judged)
+        assert (told["seen"], told["unsecured"], len(judged) + told["lost"]) == (found, 0, found), where
+        if judged:
+            assert judged == [hashlib.sha256(data).hexdigest()] and any(
+                path.read_bytes() == data for path in root.iterdir() if path.name.isdigit()), where
+        copied = any(p.read_bytes() == data for p in root.glob("**/*") if p.is_file())
+        assert copied or not whole, (*where, "the start removed the last whole copy")
+        assert judged or not found or not copied, where   # lost only where no whole copy is left
+        for connection in (journal, db):
+            connection.close()
+        steps += 1
+    assert steps > 6
+
+
+def test_a_changed_file_of_the_inspection_is_no_verdict_and_its_photo_is_judged_when_it_comes_again(release, live):
+    """Z7, with the counts of the pages and the record: the other bytes stand under no name."""
+    original, swapped = watch.admit_portion, []
+
+    def swap(root, *args, **kwargs):
+        taken = original(root, *args, **kwargs)
+        if taken and not swapped:
+            swapped.append(True)
+            (root / "1").write_bytes(picture(99))
+        return taken
+
+    live.monkeypatch.setattr(watch, "admit_portion", swap)
+    live.start()
+    first = live.publish("one.bmp", 1)
+    until(lambda: live.shown()[1]["lost"] == 1)
+    row = live.api.get(live.run + "/photos/1")
+    status, told = live.shown()
+    assert status["replacedPhotos"]["recent"][0]["cause"] == "changed" and told["unjudged"] == 0
+    assert row.status_code in (404, 405, 422) or row.json().get("reason") == watch.CHANGED
+    live.publish("again.bmp", 1)
+    until(lambda: live.judged)
+    idle(live)
+    assert live.judged == [first]
+    with decision_records.connection(store.v2_dir(live.project)) as db:
+        records = [json.loads(body) for body, in db.execute("select body from mes.decisions order by id")]
+    assert [(r["photoHash"], r["verdict"], r["reasons"]) for r in records][0] == (None, "재검", [watch.CHANGED])
+    assert records[1]["photoHash"] == first
+
+
+@pytest.mark.parametrize("taken_away", [False, True])
+def test_a_photo_whose_marker_is_taken_back_after_its_copy_was_made_is_judged_like_any_other(release, live, taken_away):
+    """Z5 as it was ruled: one state at a time, and the first time stays."""
+    live.monkeypatch.setattr(watch_looks, "LOOK_SECONDS", .05)
+    live.start(publication="marker", quietSeconds=1.5)
+    ready(live)
+    digest = live.publish("a.bmp", 1)
+    marker = live.folder / "a.bmp.ready"
+    marker.touch()
+    until(lambda: live.shown()[1]["unjudged"] == 1)
+    since = live.shown()[1]["oldestWaitingAt"]
+    marker.unlink()
+    if taken_away:
+        (live.folder / "a.bmp").unlink()
+    time.sleep(.4)
+    status, told = live.shown()
+    if told["unjudged"]:
+        assert (told["oldestWaitingAt"], status["queueLength"], status["waitingForMarker"]) == (since, 1, 0)
+    until(lambda: live.judged)
+    idle(live)
+    assert live.judged == [digest] and live.shown()[1]["lost"] == 0
+
+
+def test_a_file_that_keeps_growing_is_waited_for_since_its_first_sight(live):
+    live.start(quietSeconds=2)
+    ready(live)
+    data, seen = picture(3), set()
+    for size in range(40, 70, 2):
+        (live.folder / "a.bmp").write_bytes(data[:size])
+        time.sleep(.15)
+        if at := live.shown()[1]["oldestWaitingAt"]:
+            seen.add(at)
+    assert len(seen) == 1
+    (live.folder / "a.bmp").write_bytes(data)
+    until(lambda: live.judged)
+    assert live.judged == [hashlib.sha256(data).hexdigest()]
+
+
+def test_a_file_that_gets_another_name_is_one_photo_for_the_pace(live):
+    live.start(quietSeconds=1)
+    ready(live)
+    live.publish("a.bmp", 1)
+    until(lambda: live.shown()[1]["seen"] == 1)
+    (live.folder / "a.bmp").rename(live.folder / "b.bmp")
+    until(lambda: live.judged)
+    idle(live)
+    pace = watch_progress.pace(live.root)
+    assert sum(count for _, count in pace._seen) == 1 == live.shown()[1]["seen"]
+
+
+def test_a_wait_above_the_limit_is_told_by_the_next_check_although_nothing_waits_any_more(release, live):
+    """Z11 through the worker and the ledger: once, with the first time of that photo, and it ends."""
+    from backend.api.v2 import operations_status
+    live.start()
+    ready(live)
+    directory = store.v2_dir(live.project)
+    with decision_records.connection(directory) as db:
+        db.execute("insert into mes.hook values(1,'unused','test')")
+
+    def told():
+        operations_status.queue_alerts(live.project)
+        with decision_records.connection(directory) as db:
+            return ([body for raw, in db.execute("select body from mes.outbox order by id")
+                     if (body := json.loads(raw)).get("type") == "watch_behind"],
+                    db.execute("select count(*) from mes.input_stopped where kind='watch_behind'").fetchone()[0])
+
+    ended = watch_progress.finished
+    live.monkeypatch.setattr(watch_progress, "finished", lambda db, since, now: ended(db, since - 400, now))
+    live.publish("a.bmp", 1)
+    until(lambda: live.judged)
+    idle(live)
+    notices, active = told()
+    assert [(n["message"], n["waiting"]) for n in notices] == [(operations_status.LATE_MESSAGE, 0)] and active == 1
+    assert told() == (notices, 0) and told() == (notices, 0)
+
+
+def test_a_stored_time_in_the_future_counts_as_now_after_a_start(live):
+    live.go.clear()
+    live.start(quietSeconds=60)
+    ready(live)
+    live.publish("a.bmp", 1)
+    until(lambda: live.shown()[1]["unsecured"] == 1)
+    live.app.state.inspection_shutdown.set()
+    until(lambda: live.root not in inspection._workers)
+    with sqlite3.connect(live.root / "intake.sqlite", timeout=30) as db:
+        db.execute("update arrivals set seen=seen+3600,due=due+3600")
+    watch._clocks.clear()   # as in a new process
+    live.app.state.inspection_shutdown.clear()
+    live.api.get(live.run).raise_for_status()
+    until(lambda: watch_journal_oldest(live) <= time.time())
+    with sqlite3.connect(live.root / "intake.sqlite", timeout=30) as db:
+        until(lambda: db.execute("select due from arrivals").fetchone()[0] <= time.time() + 60)
+
+
+def test_a_stopped_watch_says_what_it_still_holds(live):
+    live.start(quietSeconds=60)
+    ready(live)
+    live.publish("a.bmp", 1)
+    until(lambda: live.shown()[1]["unsecured"] == 1)
+    live.folder.rename(live.folder.with_name("away"))
+    until(lambda: live.api.get(live.run).json()["state"] == "failed")
+    row, = live.api.get(live.base + "/operations-status").json()["watches"]
+    assert row["state"] == "stopped" and row["watchProgress"]["unsecured"] == 1
+    assert live.shown()[0]["queueLength"] == 1
+
+
+@pytest.mark.parametrize("found", [dict(), dict(lost=1), dict(failed={"processing_failed": 1}), dict(unlikeTheRecord=1),
+                                   dict(judged=3), dict(judgedUnsent=1), dict(judgedTwice=1), dict(neither=1)])
+def test_the_rehearsal_ends_well_only_when_every_photo_has_one_verdict_on_its_own_bytes(monkeypatch, found):
+    from pathlib import Path
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts/acceptance"))
+    import watch_rehearsal
+    good = dict(sent=4, judged=4, lost=0, failed={}, unlikeTheRecord=0, judgedUnsent=0, judgedTwice=0, neither=0)
+    assert watch_rehearsal.verdict([good]) == 0 and watch_rehearsal.verdict([good, good | found]) == int(bool(found))
+
+
+# --- Z1: a whole photo of a look that is another one at the next look (no completion method)
+
+def scene(number, *, dark=False, size=(320, 240)):
+    """A photo with structure. ``dark``: its upper rows are clipped to black, which are the last bytes of a BMP."""
+    picture = Image.effect_noise(size, 40).convert("RGB")
+    picture.paste((number % 200 + 20, 90, 60), (10, 100, 60, 160))
+    if dark:
+        picture.paste((0, 0, 0), (0, 0, size[0], 40))
+    return picture
+
+
+def saved(kind, number, **options):
+    out = io.BytesIO()
+    scene(number, **options).save(out, kind)
+    return out.getvalue()
+
+
+def write_over(path, data):
+    """In place and without a moment in which the file is empty."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o644)
+    try:
+        assert os.pwrite(fd, data, 0) == len(data)
+        os.ftruncate(fd, len(data))
+    finally:
+        os.close(fd)
+
+
+def known_whole(path):
+    fd = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        return watch_intake.whole_digest(fd, path.name, watch_intake.signature(path.stat()), 1 << 30)[0]
+    finally:
+        os.close(fd)
+
+
+def test_a_whole_photo_overwritten_before_it_was_secured_is_counted_and_named(release, live):
+    live.start(quietSeconds=3)
+    ready(live)
+    first, second = picture(1), picture(2)
+    write_over(live.folder / "part.bmp", first)
+    until(lambda: live.shown()[1]["unsecured"] == 1)
+    write_over(live.folder / "part.bmp", second)
+    until(lambda: live.shown()[1]["seen"] == 2)
+    until(lambda: live.judged)
+    idle(live)
+    status, told = live.shown()
+    assert (told["lost"], told["lostUnknown"]) == (1, 0)
+    assert [(lost["name"], lost["cause"], lost["removed"]) for lost in status["replacedPhotos"]["recent"]] == [
+        ("part.bmp", "rewritten", False)]
+    assert live.judged == [hashlib.sha256(second).hexdigest()]
+
+
+def test_the_same_bytes_written_again_and_bytes_put_behind_a_whole_photo_are_no_other_photo(live):
+    live.start(quietSeconds=3)
+    ready(live)
+    data = picture(1)
+    write_over(live.folder / "part.bmp", data)
+    until(lambda: live.shown()[1]["unsecured"] == 1)
+    write_over(live.folder / "part.bmp", data)
+    time.sleep(4 * LOOK)
+    with (live.folder / "part.bmp").open("ab") as stream:
+        stream.write(b"tag")
+    until(lambda: live.judged)
+    idle(live)
+    told = live.shown()[1]
+    assert (told["seen"], told["lost"], told["lostUnknown"]) == (1, 0, 0)
+
+
+UNREADABLE_ENDS = {
+    "a BMP whose upper rows are black": lambda number: saved("BMP", number, dark=True),
+    "a TIFF whose lower rows are black": lambda number: _turned(saved("BMP", number, dark=True)),
+    "a JPEG with bytes behind its end mark": lambda number: saved("JPEG", number).ljust(90_000, b"p"),
+    "a PNG with bytes behind its last chunk": lambda number: saved("PNG", number).ljust(260_000, b"p"),
+    "a BMP without its length": lambda number: (data := saved("BMP", number))[:2] + bytes(4) + data[6:],
+}
+
+
+def _turned(data):
+    out = io.BytesIO()
+    Image.open(io.BytesIO(data)).transpose(Image.Transpose.FLIP_TOP_BOTTOM).save(out, "TIFF")
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("form", UNREADABLE_ENDS)
+def test_a_photo_that_cannot_say_it_is_whole_is_not_counted_as_no_loss(release, live, form):
+    first, second = (UNREADABLE_ENDS[form](number) for number in (1, 2))
+    path = live.folder / ("part." + form.split()[1].lower())
+    assert len(first) == len(second) and first != second
+    live.start(quietSeconds=3)
+    ready(live)
+    write_over(path, first)
+    until(lambda: live.shown()[1]["unsecured"] == 1)
+    assert known_whole(path) is None
+    write_over(path, second)
+    until(lambda: live.shown()[1]["lostUnknown"] == 1)
+    write_over(path, UNREADABLE_ENDS[form](3))   # one photo is asked about once, however often it changes
+    until(lambda: live.judged)
+    idle(live)
+    told = live.shown()[1]
+    assert (told["seen"], told["lost"], told["lostUnknown"]) == (1, 0, 1)
+    live.restart()
+    ready(live)
+    assert live.shown()[1]["lostUnknown"] == 1
+
+
+@pytest.mark.parametrize("kind", ["BMP", "PNG", "JPEG", "TIFF", "WEBP"])
+def test_a_half_written_photo_is_never_called_whole(tmp_path, kind):
+    """Growing, or with its full size from the start and filled from the front or from the end."""
+    path, data = tmp_path / "part.bin", saved(kind, 5)
+    path.write_bytes(data)
+    assert known_whole(path) == hashlib.sha256(data).hexdigest()
+    for end in range(0, len(data), max(1, len(data) // 60)):
+        for state in (data[:end], data[:end] + bytes(len(data) - end), bytes(len(data) - end) + data[len(data) - end:]):
+            path.write_bytes(state)
+            assert known_whole(path) is None or len(data) - end < watch_intake.TAIL, (kind, end)
+
+
+def test_a_photo_that_grows_look_by_look_leaves_nothing_unknown(live):
+    live.start(quietSeconds=3)
+    ready(live)
+    for kind in ("BMP", "PNG", "JPEG", "TIFF", "WEBP"):
+        data, path = saved(kind, 7), live.folder / f"part.{kind.lower()}"
+        with path.open("wb") as stream:
+            for part in range(4):
+                stream.write(data[part * len(data) // 4:(part + 1) * len(data) // 4])
+                stream.flush()
+                time.sleep(2 * LOOK)
+    until(lambda: len(live.judged) == 5)
+    idle(live)
+    told = live.shown()[1]
+    assert (told["seen"], told["lost"], told["lostUnknown"]) == (5, 0, 0)
+
+
+# --- what the reader's report lists under G and no case here asked through the running watch
+
+def test_a_photo_taken_over_while_a_page_reads_is_counted_once(live):
+    """Z4: the intake is read, the photo goes on into the inspection, and the inspection is read."""
+    live.go.clear()
+    live.start()
+    ready(live)
+    read, moved = watch_journal.snapshot, []
+
+    def slowly(root):
+        found = read(root)
+        if found and found["waiting"] and not moved:
+            moved.append(1)
+            until(lambda: live.digests())
+        return found
+
+    live.monkeypatch.setattr(watch_journal, "snapshot", slowly)
+    live.publish("part.bmp", 1)
+    until(lambda: (live.shown(), moved)[1])   # ``shown`` compares the numbers of every answer
+    told = live.shown()[1]
+    assert (told["seen"], told["unsecured"], told["unjudged"]) == (1, 0, 1)
+
+
+def test_a_pause_does_not_wait_for_a_photo_that_is_still_being_written_into_the_inspection(live):
+    """Z8."""
+    writing, go_on, write = threading.Event(), threading.Event(), Path.write_bytes
+
+    def slowly(path, data):
+        if path.parent == getattr(live, "root", None) and path.name.isdigit():
+            writing.set()
+            assert go_on.wait(60)
+        return write(path, data)
+
+    live.start()
+    ready(live)
+    live.monkeypatch.setattr(Path, "write_bytes", slowly)
+    try:
+        digest = live.publish("part.bmp", 1)
+        assert writing.wait(40)
+        with closing(sqlite3.connect(live.root / "run.sqlite", timeout=10)) as db:
+            db.execute("begin immediate")   # what every control does first
+            db.rollback()
+    finally:
+        go_on.set()
+    until(lambda: live.judged)
+    assert live.judged == [digest]
+
+
+@pytest.mark.parametrize("share, ends", [(.5, False), (.49, True)])
+def test_the_notice_of_a_watch_that_is_behind_ends_below_half_of_the_limit_and_not_at_it(share, ends):
+    """Z10."""
+    from datetime import datetime, timezone
+    from backend.api.v2 import operations_status
+    first = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    told = dict(oldestWaitingAt=first.isoformat(), behind=False, lateSince=None, behindLimitSeconds=300, unsecured=1,
+                unjudged=0, lost=0)
+    _, between = operations_status.behind_notices(
+        {"id": "p"}, {"watches": [dict(id="run", state="running", modelId="m", watchProgress=told)]}, first.timestamp() + 300 * share)
+    assert (("watch_behind", "run") in between) is not ends
+
+
+def test_an_error_met_before_a_pause_is_dropped_after_the_repair(live):
+    """Z12: the look meets it while the model works on a photo; a person pauses, repairs and starts again."""
+    live.go.clear()
+    live.start()
+    ready(live)
+    first = live.publish("before.bmp", 1)
+    until(lambda: live.digests())
+    looks, run = [], watch_looks.Looks._look
+
+    def look(self, journal):
+        looks.append(self)
+        return run(self, journal)
+
+    live.monkeypatch.setattr(watch_looks.Looks, "_look", look)
+    away = live.folder.with_name("away")
+    live.folder.rename(away)
+    live.folder.mkdir()
+    until(lambda: looks and looks[-1].failure)
+    live.api.post(live.run + "/watch/pause").raise_for_status()
+    live.folder.rmdir()
+    away.rename(live.folder)
+    live.api.post(live.run + "/watch/resume").raise_for_status()
+    live.go.set()
+    after = live.publish("after.bmp", 2)
+    until(lambda: len(live.judged) == 2 or live.api.get(live.run).json()["state"] == "failed")
+    assert live.judged == [first, after]
+
+
+# --- the rule of removal, and pictures that are the judged bytes (Z16 to Z25)
+
+def test_two_equal_photos_that_wait_together_are_judged_from_the_good_copy(release, live):
+    """Z25: both stand in the queue before the first one is taken, and the first file is damaged before its verdict."""
+    admit, admitted, held = watch._admit, [], threading.Event()
+    portion = watch.admit_portion
+
+    def together(root, db, journal, *args, **kwargs):
+        return portion(root, db, journal, *args, **kwargs) if held.is_set() else 0
+
+    def damaged(root, *args, **kwargs):
+        admit(root, *args, **kwargs)
+        if not admitted:
+            admitted.append(1)
+            (root / "1").write_bytes(picture(200))
+
+    live.monkeypatch.setattr(watch, "admit_portion", together)
+    live.monkeypatch.setattr(watch, "_admit", damaged)
+    live.start(publication="rename")
+    ready(live)
+    digest = live.publish("a.bmp", 1)
+    live.publish("b.bmp", 1)
+
+    def waiting():
+        with closing(sqlite3.connect(live.root / watch_journal.FILE)) as db:
+            return db.execute("select count(*) from watch_superseded").fetchone()[0] == 2
+
+    until(waiting)
+    for name in ("a.bmp", "b.bmp"):
+        (live.folder / name).unlink()
+    held.set()
+    until(lambda: live.judged)
+    idle(live)
+    status, told = live.shown()
+    assert live.judged == [digest] and (told["seen"], told["lost"], status["duplicateFrames"]["skipped"]) == (2, 1, 0)
+
+
+def test_equal_photos_in_a_row_keep_their_order_and_their_warning(live):
+    """The check of the first one, which waits for its verdict, changes neither."""
+    live.start()
+    ready(live)
+    live.go.clear()
+    live.publish("0.bmp", 9)
+    until(lambda: live.shown()[1]["unjudged"] == 1)
+    for name, number in (("1", 1), ("2", 1), ("3", 1), ("4", 2)):
+        live.publish(name + ".bmp", number)
+        until(lambda name=name: live.shown()[1]["seen"] == int(name) + 1 and not live.shown()[1]["unsecured"])
+    live.go.set()
+    until(lambda: len(live.judged) == 3)
+    idle(live)
+    repeats = live.shown()[0]["duplicateFrames"]
+    assert (repeats["skipped"], bool(repeats["lastAlertAt"])) == (2, True)
+
+
+@pytest.mark.parametrize("moved", [True, False], ids=["moved aside", "cannot be moved"])
+def test_a_photo_without_its_digest_is_held_and_its_file_stays(release, live, moved):
+    """Z22, and what becomes of the picture: no page shows it as the photo of the record."""
+    replace, portion, taken = os.replace, watch.admit_portion, []
+
+    def refused(source, target, *args, **kwargs):
+        if not moved and str(source).endswith("/1"):
+            raise OSError(5, "cannot move")
+        return replace(source, target, *args, **kwargs)
+
+    def forgotten(root, db, *args, **kwargs):
+        count = portion(root, db, *args, **kwargs)
+        if count and not taken:
+            taken.append(count)
+            db.execute("update snapshots set digest=null")
+            db.commit()
+        return count
+
+    live.monkeypatch.setattr(os, "replace", refused)
+    live.monkeypatch.setattr(watch, "admit_portion", forgotten)
+    live.start()
+    ready(live)
+    live.publish("part.bmp", 1)
+    until(lambda: live.shown()[0]["processed"] == 1)
+    row, = live.api.get(live.run + "/photos").json()["items"]
+    assert not live.judged and row["reason"] == watch.KEPT_UNUSED and row["verdict"] == "REVIEW"
+    assert any(p.read_bytes() == picture(1) for p in live.root.glob("**/*") if p.is_file())
+    assert ("keptFile" in row) is moved
+    assert live.api.get(live.run + "/photos/1/image").status_code in (409, 422)
+    record, = live.api.get(live.base + "/decisions").json()["items"]
+    assert record["photoHash"] is None
+    again = live.publish("again.bmp", 1)
+    until(lambda: live.judged)
+    assert live.judged == [again]
+
+
+def test_every_way_to_a_picture_refuses_a_file_that_was_replaced_after_the_verdict(release, live):
+    """Z23: the image, the tiles of the large view, its size and its pixels."""
+    live.start()
+    ready(live)
+    live.publish("part.bmp", 1)
+    until(lambda: live.judged)
+    idle(live)
+    ways = ["image", "view", "view/base.jpg", "view/0/0/0.jpg", "pixels/0/0.png"]
+    assert {live.api.get(f"{live.run}/photos/1/{way}").status_code for way in ways} == {200}
+    (live.root / "1").write_bytes(picture(2))
+    for way in ways:
+        answer = live.api.get(f"{live.run}/photos/1/{way}")
+        assert (answer.status_code, answer.json()["code"]) == (409, "photo_changed"), way
+
+
+def test_a_copy_that_nobody_can_place_stays_and_is_counted_for_the_administrator(live):
+    """Z17 to Z19: also after the end of the inspection. One whose bytes were judged is needless and goes."""
+    live.start()
+    ready(live)
+    live.publish("part.bmp", 1)
+    until(lambda: live.judged)
+    idle(live)
+    live.app.state.inspection_shutdown.set()
+    until(lambda: live.root not in inspection._workers)
+    spool = live.root / watch.SPOOL
+    spool.mkdir(exist_ok=True)
+    strange = {"a" * 32: picture(50), "note.bmp": picture(1)}
+    for name, data in strange.items():
+        (spool / name).write_bytes(data)
+    (spool / ("b" * 32)).write_bytes(picture(1))   # of the photo that was judged
+    live.app.state.inspection_shutdown.clear()
+    live.api.get(live.run).raise_for_status()
+    until(lambda: live.shown()[1]["keptCopies"] == 2 and not (spool / ("b" * 32)).exists())
+    assert {p.name: p.read_bytes() for p in spool.iterdir()} == strange
+    live.api.post(live.run + "/cancel").raise_for_status()
+    until(lambda: live.shown()[0]["state"] == "aborted")
+    assert {p.name: p.read_bytes() for p in spool.iterdir()} == strange and live.shown()[1]["keptCopies"] == 2

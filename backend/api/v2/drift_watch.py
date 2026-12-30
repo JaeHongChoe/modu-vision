@@ -47,7 +47,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
-from . import drift_gate, drift_measures as dm
+from . import drift_gate, drift_measures as dm, record_wait
 from .stored_values import MAX_TEXT
 from .drift_reference import FEATURES, ledger_call, ledger_score
 
@@ -307,7 +307,8 @@ def unwatched(state, model_id, stream, *, ledger=None, gate=None):
         look = facts["look"]
         if not drift_gate.looking(facts) or look["model"] != model_id:
             return FAILED
-        return None if _same_ledger(look, ledger_state(state.directory, ledger)) else COLLECTING
+        return None if (ledger.same(look) if isinstance(ledger, LedgerSeen) else
+                        _same_ledger(look, ledger_state(state.directory, ledger))) else COLLECTING
     except sqlite3.Error:
         logger.warning("Drift watch store unavailable", exc_info=True)
         return FAILED
@@ -569,17 +570,37 @@ def ledger_schema(db):
 def ledger_state(directory, db=None):
     """``(identity, number of the last record)`` of the project's ledger, or None where there is none."""
     from . import decision_records
+    if isinstance(db, LedgerSeen):
+        return db.now
     if db is None:
         path = directory / decision_records.FILE
         if not path.is_file():
             return None
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as own:
+            own.execute("begin")   # the first read takes the snapshot for the identity and sequence together
             return _ledger_state(own, "main")
     return _ledger_state(db, "mes")
 
 
+class LedgerSeen:
+    """In the place of the connection (``ledger``), for an answer that goes on after its reading of the ledger was closed: the
+    ledger as that reading had it. A look that ends meanwhile has read more records than the answer, and the ledger lost none
+    by that: when it was whole at the time of the reading, only its identity is asked later."""
+
+    def __init__(self, state, db):
+        self.now, self.whole = ledger_state(None, db), False
+        try:
+            look = (_facts(state) or {}).get("look")
+        except sqlite3.Error:
+            return   # ``unwatched`` meets the same and says so
+        self.whole = bool(look and self.now and _same_ledger(look, self.now))
+
+    def same(self, look):
+        return look["ledger"] == self.now[0] if self.whole else _same_ledger(look, self.now)
+
+
 def _ledger_state(db, schema):
-    tables = {row[0] for row in db.execute(
+    tables = {row[0] for row in record_wait.first(db,
         f"select name from {schema}.sqlite_master where name in ('ledger_identity','drift_order')")}
     if "ledger_identity" not in tables:
         return None
@@ -603,7 +624,7 @@ _numbering = {}   # project folder -> the lock of the one thread that numbers it
 
 def number(directory):
     """``ordered`` as a work of its own: the comparison of a start, a look of the watch and an inspection do it before
-    they begin. It is one write of the ledger, about three seconds per 100,000 records, and happens once per ledger."""
+    they begin. The older records are prepared before one atomic publication per ledger."""
     from . import decision_records
     if not (directory / decision_records.FILE).is_file():
         return
@@ -672,33 +693,32 @@ def _need_order(db, directory):
     raise Unnumbered("database is locked: its earlier records are being numbered")
 
 
-def ordered(db, directory):
-    """Make sure the ledger numbers its records in the order they are first written (``drift_order.seq``).
-
-    A trigger does it in the transaction of the record itself, so no writer can leave one out, and correcting a
-    record later does not move it. Records of an earlier version are numbered once, in the order of their times; what
-    is numbered already keeps its number, its input and its mark. Each part is looked at by itself: a ledger that
-    lost one of them (a partial restore) gets that one back and the records written meanwhile their number."""
-    if _numbered(db):
-        return
-    if not db.in_transaction:
-        db.execute("begin immediate")
-        if _numbered(db):   # another connection did it while this one waited
-            db.execute("commit")
-            return
-    db.execute("create table if not exists mes.drift_order(seq integer primary key autoincrement, id text not null unique, "
-               "model text, stream text, aside integer not null default 0)")
-    db.execute("create index if not exists mes.drift_order_input on drift_order(model,stream,seq)")
-    db.execute("create table if not exists mes.drift_note(id text primary key, stream text, aside integer not null default 0)")
-    numbered_before = db.execute("select coalesce(max(seq),0) from mes.drift_order").fetchone()[0]
-    readable = "(select id,at,case when json_valid(body) then body end as body from mes.decisions)"
-    db.execute(f"""insert or ignore into mes.drift_order(id,model,stream) select id,{_MODEL.format('body')},{_STREAM.format('body')}
-        from {readable} where id not in (select id from mes.drift_order) order by at,id""")
+def _prepare_order(db, directory, *, pages):
+    """Keep only the fields to publish. Each page releases its read of the ledger before the next one."""
+    db.execute("drop table if exists temp.earlier_order")
+    db.execute("create temp table earlier_order(n integer primary key, id, at, model, stream, run)")
+    after = None
+    while True:
+        # Read by physical row in bounded groups. Sort the small projection, not the JSON records.
+        where, values = ("", ()) if after is None else ("where rowid>?", (after,))
+        db.execute(f"""insert into temp.earlier_order
+            select n,id,at,{_MODEL.format('body')},{_STREAM.format('body')},
+                case when id like '%-%' and json_extract(body,'$.source') in ('run','watch') then substr(id,1,32) end
+            from (select rowid as n,id,at,case when json_valid(body) then body end as body
+                  from mes.decisions {where} order by rowid limit 2048 offset 0)""", values)
+        if pages:
+            db.commit()   # only private rows, never a caller's transaction
+        last = db.execute("select max(n) from temp.earlier_order").fetchone()[0]
+        if last == after:
+            break
+        after = last
+    runs = db.execute("select distinct run from temp.earlier_order where run is not null").fetchall()
+    if runs:
+        db.execute("create index temp.earlier_id on earlier_order(id)")
     changes = None
-    for run, in db.execute(f"select distinct substr(id,1,32) from {readable} where id like '%-%' "
-                           "and json_extract(body,'$.source') in ('run','watch')").fetchall():
+    for run, in runs:
         if not re.fullmatch(r"[0-9a-f]{32}", run):
-            continue   # not the record of an inspection
+            continue
         folder = _folder(directory, run)
         if folder == "":
             continue
@@ -709,8 +729,50 @@ def ordered(db, directory):
             changes = inspection_folders.registrations(directory) if changes is None else changes
             found = _registered(changes, folder, (_receipt(directory, run) or {}).get("createdAt"))
             stream = found and FOLDER + found
-        db.execute("update mes.drift_order set stream=? where id>=? and id<? and seq>?",
-                   (stream, run + "-", run + ".", numbered_before))
+        db.execute("update temp.earlier_order set stream=? where id>=? and id<?", (stream, run + "-", run + "."))
+    db.execute("create index temp.earlier_time on earlier_order(at,id)")
+    if pages:
+        db.commit()
+
+
+def ordered(db, directory):
+    """Make sure the ledger numbers its records in the order they are first written (``drift_order.seq``).
+
+    A trigger does it in the transaction of the record itself, so no writer can leave one out, and correcting a
+    record later does not move it. Records of an earlier version are numbered once, in the order of their times; what
+    is numbered already keeps its number, its input and its mark. Each part is looked at by itself: a ledger that
+    lost one of them (a partial restore) gets that one back and the records written meanwhile their number."""
+    if _numbered(db):
+        return
+    if db.in_transaction:
+        _prepare_order(db, directory, pages=False)
+    else:
+        # Only publish a projection of one unchanged ledger. data_version is compared on the same
+        # connection, once before any page and again after excluding all other writers.
+        for attempt in range(2):
+            version = record_wait.first(db, "pragma mes.data_version").fetchone()
+            _prepare_order(db, directory, pages=True)
+            record_wait.first(db, "begin immediate")
+            if _numbered(db):   # another connection did it while this one waited
+                db.rollback()
+                db.execute("drop table temp.earlier_order")
+                return
+            if db.execute("pragma mes.data_version").fetchone() == version:
+                break
+            if not attempt:
+                db.rollback()
+        else:
+            # Continuous external edits: take one stable reading under the reservation, never
+            # discard a concurrent insertion or starve the start of the inspection.
+            _prepare_order(db, directory, pages=False)
+    db.execute("create table if not exists mes.drift_order(seq integer primary key autoincrement, id text not null unique, "
+               "model text, stream text, aside integer not null default 0)")
+    db.execute("create index if not exists mes.drift_order_input on drift_order(model,stream,seq)")
+    db.execute("create table if not exists mes.drift_note(id text primary key, stream text, aside integer not null default 0)")
+    db.execute("""insert or ignore into mes.drift_order(id,model,stream)
+        select id,model,stream from temp.earlier_order
+        where id not in (select id from mes.drift_order) order by at,id""")
+    db.execute("drop table temp.earlier_order")
     readable = "(case when json_valid(new.body) then new.body end)"   # a damaged record is numbered too, not refused
     db.execute(f"""create trigger if not exists mes.drift_order_record after insert on decisions
         when not exists(select 1 from drift_order where id=new.id) begin
@@ -1567,7 +1629,8 @@ def note_recalls_left(project):
     if not path.is_file():
         return
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
-        if (not db.execute("select 1 from sqlite_master where name='drift_recalls'").fetchone()
+        db.execute("begin")
+        if (not record_wait.first(db, "select 1 from sqlite_master where name='drift_recalls'").fetchone()
                 or not db.execute("select 1 from drift_recalls where noted=0 and (state is not null or process!=?) "
                                   "limit 1", (drift_gate.RUN,)).fetchone()):
             return

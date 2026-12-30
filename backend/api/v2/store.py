@@ -292,7 +292,8 @@ def distinct_labels(names):
     for name in names:
         if index.setdefault(label_key(name), name) != name:
             raise ApiV2Error(422, "ambiguous_label",
-                             "같게 보이는 이름표가 있습니다. 사진과 이름표에서 한쪽의 이름을 바꾸십시오.")
+                             "같게 보이는 이름표가 있습니다. 사진과 이름표에서 한쪽의 이름을 바꾸거나, "
+                             "사진이 없는 쪽을 삭제하십시오.")
     return index
 
 

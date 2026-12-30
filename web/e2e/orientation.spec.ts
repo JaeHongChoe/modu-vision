@@ -61,7 +61,9 @@ test('보기 전용 결과: 학습 사진만 돌아간 모델은 문장과 수�
 }) => {
   await page.goto('/p/recent-screw/result?fake=fast&role=viewer&record=turned-learned');
   const notice = page.getByTestId('evaluation-orientation');
-  await expect(notice.getByRole('paragraph')).toHaveText([LEARNED]);
+  await expect(notice.getByRole('paragraph')).toHaveText([
+    LEARNED.replace('다시 학습하십시오.', '담당자가 다시 학습해야 합니다.'),
+  ]);
   await expect(notice.getByRole('button')).toHaveCount(0);
   // 놓친 불량은 누르지 않아도 보이고, 나머지 수치는 한 접힘에 있다
   await expect(page.locator('[data-figure="miss"]')).toBeInViewport();

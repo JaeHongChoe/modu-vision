@@ -351,6 +351,8 @@ MODU_INSPECTION_COPY_RETENTION_DAYS=0
 
 컨테이너와 오프라인 묶음에는 서비스 환경 파일이 없습니다. Compose 파일과 같은 폴더의 `.env`에 `MV_TIMEZONE=Asia/Seoul`을 적으십시오. 값이 없으면 `docker compose` 명령이 이 설정의 이름을 알리고 끝납니다. `deploy/offline/start`를 직접 실행하면 `deploy/install-service`와 같은 규칙으로 묻거나 멈춥니다. 답은 저장하지 않으므로 상시 운영에서는 `MV_TIMEZONE`을 지정하십시오.
 
+서버는 이미 해제한 메모리를 스레드마다 계속 차지하지 않도록 `MALLOC_ARENA_MAX=2`로 시작합니다. `deploy/run`이 이 값을 정하고 사용자 서비스, 오프라인 묶음, Compose가 모두 이 명령으로 서버를 시작하므로 설치 방식에 따른 차이가 없으며, 업데이트한 설치도 서비스를 다시 등록할 필요 없이 새 버전으로 시작할 때 적용됩니다. 학습처럼 끝나면 메모리를 모두 돌려주는 별도 작업에는 전달하지 않습니다. 서비스 환경 파일이나 Compose의 `.env`에 `MALLOC_ARENA_MAX`를 직접 지정하면 서버와 작업 모두 그 값을 씁니다.
+
 등록 뒤에는 상태와 로그를 확인하십시오. 서버를 다시 시작할 때만 검사와 학습을 마치고 `deploy/teamctl restart`를 실행합니다.
 
 ```bash

@@ -107,9 +107,9 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
         <div>
           <span>
             {L.live.queue}
-            {paused && ` · ${L.live.lastScan}`}
+            {resume && ` · ${L.live.lastScan}`}
           </span>{' '}
-          <b>{interrupted ? '—' : (run.queueLength ?? '—')}</b>
+          <b>{run.queueLength ?? '—'}</b>
         </div>
         {marker && (
           <div>

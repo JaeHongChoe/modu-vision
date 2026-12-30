@@ -27,7 +27,8 @@ def run(*args, **options):
 def test_a_delivery_made_of_the_commit_does_not_carry_it(tmp_path):
     """deploy/offline/build unpacks ``git archive`` of the commit. The rest of web/ is in it."""
     source, git = tmp_path / "source", ["git", "-c", "user.name=t", "-c", "user.email=t@localhost"]
-    for name in (".gitattributes", "web/e2e-line/serve_opened.py", "web/e2e-http/opened.ts", "deploy/RELEASE"):
+    for name in (".gitattributes", "web/e2e-line/serve_opened.py", "web/e2e-http/opened.ts", "deploy/RELEASE",
+                 "backend/tests/steady_disk/sitecustomize.py"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPO / name, source / name)
     for command in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "one"], ["archive", "-o", str(tmp_path / "a.tar"), "HEAD"]):
@@ -35,7 +36,7 @@ def test_a_delivery_made_of_the_commit_does_not_carry_it(tmp_path):
     with tarfile.open(tmp_path / "a.tar") as delivered:
         names = delivered.getnames()
     assert "web/e2e-http/opened.ts" in names and "deploy/RELEASE" in names
-    assert not [name for name in names if "e2e-line" in name]
+    assert not [name for name in names if "e2e-line" in name or "steady_disk" in name]
     assert 'archive "$commit"' in (REPO / "deploy/offline/build").read_text(encoding="utf-8")
 
 

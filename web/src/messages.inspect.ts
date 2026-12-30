@@ -281,6 +281,8 @@ export const secondCheck = {
   tooEarly: '사진이 화면에 나온 직후의 누름은 받지 않았습니다. 사진을 확인한 뒤 다시 누르십시오.',
   opening: '다음 두 사람 확인을 여는 중입니다.',
   nextFailed: '다음 사진을 열지 못했습니다.',
+  /** 열린 사진과 다른 검사의 사진: 검사마다 번호가 1부터라 번호만으로는 열린 사진과 같은 사진으로 보인다 */
+  otherRun: (no: string) => `다른 검사의 ${no}`,
   /** 본인이 방금 기록한 답 한 줄. 첫 의견과 같은지는 말하지 않는다. */
   recorded: (no: string, action: 'agree' | 'disagree' | 'OK' | 'NG') =>
     `${no} · ${{ OK: '합격으로', NG: '불합격으로', agree: '동의로', disagree: '다른 의견으로' }[action]} 기록했습니다`,
