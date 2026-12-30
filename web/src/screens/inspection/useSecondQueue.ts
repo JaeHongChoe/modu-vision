@@ -19,11 +19,21 @@ export function useSecondQueue(project: Project) {
     project.access?.actions.includes('inspect') &&
     project.access.actions.includes('manage')
   );
+  const read =
+    !!api &&
+    (project.access?.actions.includes('review') ?? true) &&
+    (project.access?.actions.includes('inspect') ?? true);
   const query = useQuery({
     ...waitForRecords,
-    queryKey: ['review-queue', id, 'second'],
-    queryFn: () => api!.queue(id, { kind: 'second', source: 'inspection', summary: true }),
-    enabled,
+    queryKey: ['review-queue', id, 'second', enabled],
+    queryFn: async () => {
+      // 검사별 재검 수에는 보류 장수가 섞일 수 있다. 사유가 있으면 같은 응답의 사진 묶음만 센다.
+      const checks = await api!.queue(id, { kind: 'second', source: 'inspection', summary: true });
+      return checks.modelStops?.some((stop) => stop.projectId === id)
+        ? api!.queue(id, { summary: true })
+        : checks;
+    },
+    enabled: read,
     refetchOnMount: 'always',
     refetchInterval: 30_000,
   });
@@ -37,7 +47,12 @@ export function useSecondQueue(project: Project) {
     onSuccess: (route) => navigate(route.path, { state: route.state }),
     onSettled: () => void cache.invalidateQueries({ queryKey: ['review-queue', id] }),
   });
-  const items = enabled && query.isFetchedAfterMount && query.isSuccess ? query.data.items : [];
+  const data = read && query.isFetchedAfterMount && query.isSuccess ? query.data : undefined;
+  const stops = data?.modelStops?.filter((stop) => stop.projectId === id) ?? [];
+  const items = enabled ? (data?.items.filter(isInspectionCheck) ?? []) : [];
+  const photos = stops.length
+    ? (data?.items.filter((item) => item.kind === 'inspection' || item.kind === 'blocked') ?? [])
+    : [];
   // 오늘과 같이 나눈다: 기다리는 합격의 확인과 불합격의 확인은 서로 다른 목록이며, 연 화면의 남은 수도 그 목록의 수다.
   const lists = [false, true].flatMap((rejects) => {
     const own = items.filter((item) => (item.confirmsReject === true) === rejects);
@@ -53,5 +68,5 @@ export function useSecondQueue(project: Project) {
         ]
       : [];
   });
-  return { enabled, query, open, lists };
+  return { enabled, read, query, open, lists, stops, photos };
 }

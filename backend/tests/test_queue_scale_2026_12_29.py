@@ -286,7 +286,10 @@ def test_a_photo_that_is_put_back_is_looked_at_again(photographed):
 # ------------------------------------------------------------------ the same photos
 
 def whole(monkeypatch, call):
+    """The list read from every record. What holds a pass (``held_now``) is asked as before: while the index is not whole all of
+    the model's passes wait (test_sums_while_the_index_is_filled_2026_12_30.py)."""
     with monkeypatch.context() as slow:
+        slow.setattr(held_now, "waiting_records", SimpleNamespace(**vars(waiting_records)))
         slow.setattr(waiting_records, "ready", lambda db: False)
         return call()
 
@@ -676,3 +679,14 @@ def test_a_pass_whose_entry_is_not_whole_is_found_although_nobody_answered(plant
     found = ledger.unmatched_passes(plant.project, state)
     assert ledger.unmatched(row, state)
     assert found and [item["decisionId"] for item in found["items"]] == [f"{RUN}-12"]
+
+
+def test_shipped_release_counts_the_tail_in_arrival_order(plant):  # noqa: F811
+    files(plant, 1, 2, 3)
+    write(plant, [photo(1, "합격"), photo(2, "OK", time="2026-12-02T00:00:00+00:00"), photo(3, "REVIEW")])
+    with ledger.connection(plant.directory) as db:
+        db.execute("update mes.decisions set at=at where id=?", (f"{RUN}-2",))
+    page = plant.api.get(plant.base + "/review").raise_for_status().json()
+    summary = plant.api.get(plant.base + "/review", params=dict(summary=True)).raise_for_status().json()
+    assert [row["photoId"] for row in page["items"]] == ["3", "1", "2"]
+    assert page["counts"] == summary["counts"] == {"inspection": 3}

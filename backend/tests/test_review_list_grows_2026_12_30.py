@@ -80,9 +80,13 @@ def test_the_index_and_the_records_give_one_list(plant, each_read, monkeypatch, 
     with ledger.connection(plant.directory) as db:   # written past the index: read by itself until it is indexed again
         for did in pick.sample(names, 5):
             db.execute("update mes.decisions set body=json_set(body,'$.verdict','불합격') where id=?", (did,))
+    omitted = [row["id"] for row in page(plant)[:15]]
+    assert len(omitted) == 15 and all("/" in item for item in omitted)
+    assert not set(omitted).intersection(row["id"] for row in page(plant, without=omitted))
+    assert sum(today(plant, without=omitted)["counts"].values()) == sum(today(plant)["counts"].values()) - len(omitted)
     asked = [lambda: page(plant), lambda: page(plant, 37, 41), lambda: page(plant, kind="inspection"), lambda: page(plant, claimedOnly=True),
-             lambda: page(plant, includeClaimed=True), lambda: page(plant, without=names[:15]), lambda: today(plant),
-             lambda: today(plant, without=names[:15]), lambda: today(plant, focus=f"inspection/{names[40]}")]
+             lambda: page(plant, includeClaimed=True), lambda: page(plant, without=omitted), lambda: today(plant),
+             lambda: today(plant, without=omitted), lambda: today(plant, focus=f"inspection/{names[40]}")]
     for number, ask in enumerate(asked):
         assert ask() == each_read(ask), number
     assert len(page(plant)) > 100

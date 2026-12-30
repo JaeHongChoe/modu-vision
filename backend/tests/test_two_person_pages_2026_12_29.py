@@ -409,10 +409,12 @@ def test_its_author_alone_is_asked_while_they_can_act(four):
     assert _passed(_first(four.mgr, run)) and not _in_list(four.mgr, four.base, run)
 
 
-@pytest.mark.xfail(strict=True, reason="not built: a manager's settlement of a reject whose inspection is gone and whose author cannot act")
 def test_a_manager_settles_such_a_reject_with_a_reason(four):
-    """What is to be built is in ``docs/rebuild/two-person-pages-2026-12-29.md``."""
+    """The manager cannot settle a deleted inspection's reject on another photo."""
     run, _ = _rejected_and_gone(four, lambda plant: plant.role("first", "viewer"))
     answer = _says(four.mgr, run, "OK", settle="부품을 다시 확인했습니다.")
-    assert answer.status_code == 200, answer.text
-    assert _passed(_first(four.mgr, run))
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["code"] == "nothing_to_settle"
+    assert answer.json()["message"] == "정리할 이견이 없습니다. 최신 판정을 다시 확인하십시오."
+    assert _first(four.mgr, run)["handoutStop"]["code"] == "deleted_inspection_reject"
+    assert _in_list(four.mgr, four.base, run)

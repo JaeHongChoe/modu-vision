@@ -9,6 +9,7 @@ import { AfterSettlement } from './screens/inspection/ReviewNext';
 import type { QueueItem } from './api/projectAccess';
 import { ToastProvider } from './components/Toast';
 import { readClaim, ReviewAssignment } from './screens/access/ReviewAssignment';
+import { ModelHoldLine } from './screens/access/TodayQueue';
 import { SecondInspectionCheck } from './screens/access/SecondInspectionCheck';
 
 vi.mock('react', async (original) => ({
@@ -219,8 +220,10 @@ it('세 조회를 모두 보류해도 답 저장을 마치고 오늘로 이동�
 
 it('한 장씩 확인에서 이견 정리 뒤 준비 중이면 같은 목록을 다시 읽고 다른 오류는 반복하지 않는다', async () => {
   vi.useFakeTimers();
-  const cache = new QueryClient();
+  // 이미 연 화면의 갱신이다. 서버 렌더링이 새로 붙을 때 다시 읽기를 시작하지 않는다.
+  const cache = new QueryClient({ defaultOptions: { queries: { refetchOnMount: false } } });
   const queryKey = ['review-queue', 'p', 'disputed'];
+  cache.setQueryData(queryKey, { items: [] });
   const read = vi
     .fn()
     .mockRejectedValueOnce(new ApiError('records_preparing', '준비 중'))
@@ -240,20 +243,54 @@ it('한 장씩 확인에서 이견 정리 뒤 준비 중이면 같은 목록을 
       </QueryClientProvider>,
     );
   try {
+    render();
     const loading = cache.fetchQuery({ queryKey, queryFn: read, ...waitForRecords });
     await vi.advanceTimersByTimeAsync(4_999);
     expect(read).toHaveBeenCalledTimes(1);
     const notice = render();
+    await vi.advanceTimersByTimeAsync(1);
+    await loading;
     expect(notice).toContain('이전 결정 기록을 정리하는 중입니다.');
     expect(notice).toContain('role="status"');
     expect(notice).not.toContain('alert');
-    await vi.advanceTimersByTimeAsync(1);
-    await loading;
     expect(read).toHaveBeenCalledTimes(2);
     expect(render()).not.toContain('정리하는 중입니다.');
     expect(waitForRecords.retry(0, new ApiError('forbidden', '거절'))).toBe(false);
   } finally {
     cache.clear();
     vi.useRealTimers();
+  }
+});
+
+it('모델 보류 사유마다 조치할 화면 하나를 연결하고 모르는 사유도 장수를 알린다', () => {
+  for (const [reason, page, path] of [
+    ['model_not_designated', 'model', 'operate/model'],
+    ['model_files_changed', 'model', 'operate/model'],
+    ['model_files_unconfirmed', 'model', 'operate/model'],
+    ['pass_rule_changed', 'settings', 'settings#pass-targets'],
+    ['normal_label_required', 'settings', 'data#normal-label'],
+    ['normal_label_changed', 'settings', 'data#normal-label'],
+    ['inspection_region_changed', 'region', 'settings/region'],
+    ['inspection_region_hidden', 'region', 'settings/region'],
+    ['inspection_region_unreadable', 'region', 'settings/region'],
+    ['pass_candidate_held', 'evidence', 'result#pass-evidence'],
+    ['label_added_after_training', 'evidence', 'result#pass-evidence'],
+    ['unrecognized', 'model', null],
+  ] as const) {
+    const row = renderToStaticMarkup(
+      <MemoryRouter>
+        <ModelHoldLine name="검사 예시" stop={{ projectId: 'p', reason, count: 17, page }} />
+      </MemoryRouter>,
+    );
+    expect(row).toContain('검사 예시');
+    expect(row).toContain('합격 17장 보류');
+    if (path) {
+      expect(row.match(/href=/g)).toHaveLength(1);
+      expect(row).toContain('href="/p/p/' + path + '"');
+      expect(row).not.toContain('담당자에게 확인하십시오');
+    } else {
+      expect(row).not.toContain('href=');
+      expect(row).toContain('보류 사유와 조치 방법을 프로젝트 담당자에게 확인하십시오.');
+    }
   }
 });

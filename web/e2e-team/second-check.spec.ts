@@ -1244,3 +1244,78 @@ test('두 사람 확인과 맡은 확인을 읽지 못하면 저장 공간을 �
   expect(saves).toBe(1);
   expect(await get()).toBe(0);
 });
+
+test('모델 변경으로 보류한 합격은 오늘과 지금 할 일에 한 줄만 표시하고 사진 수에서 뺀다', async ({
+  page,
+}) => {
+  await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
+  await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
+  const create = async (title: string) => {
+    const name = title + ' ' + randomBytes(3).toString('hex');
+    const result = await send(page, '/projects', 'POST', { name, task: 'classification' });
+    expect(result.status).toBe(201);
+    return { name, id: result.value.id as string };
+  };
+  const a = await create('운영 모델 교체');
+  const b = await create('검사 영역 변경');
+  const rows = [
+    {
+      kind: 'inspection',
+      id: 'inspection/run-1',
+      run: 'run',
+      photoId: '1',
+      claimedBy: null,
+      group: { total: 2, mine: 0, rejected: 0 },
+    },
+  ];
+  const stop = { projectId: a.id, reason: 'model_not_designated', count: 3, page: 'model' };
+  const other = { projectId: b.id, reason: 'inspection_region_changed', count: 4, page: 'region' };
+  const outside = { ...stop, projectId: 'outside', count: 99 };
+  await page.route(
+    (url) => url.pathname.endsWith('/review') && url.searchParams.has('summary'),
+    async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.has('includeOtherProjects')) {
+        const primary = url.pathname.split('/').at(-2)!;
+        const groups = { [a.id]: rows, [b.id]: [], [outside.projectId]: [] };
+        const items = groups[primary] ?? [];
+        delete groups[primary];
+        return route.fulfill({
+          json: { items, otherProjects: groups, modelStops: [stop, other, outside] },
+        });
+      }
+      if (
+        url.pathname.endsWith('/' + a.id + '/review') &&
+        url.searchParams.get('kind') !== 'line'
+      ) {
+        return route.fulfill({
+          json: { items: url.searchParams.has('kind') ? [] : rows, modelStops: [stop, other] },
+        });
+      }
+      return route.continue();
+    },
+  );
+  await page.goto('/');
+  const held = page.locator('.held-note').filter({ hasText: '합격 3장 보류' });
+  await expect(held).toContainText(a.name);
+  await expect(held).toContainText('운영 모델이 바뀌었습니다.');
+  const region = page.locator('.held-note').filter({ hasText: '합격 4장 보류' });
+  await expect(region).toContainText(b.name);
+  await expect(region.getByRole('link')).toHaveAttribute('href', '/p/' + b.id + '/settings/region');
+  await expect(page.getByText('합격 99장 보류')).toHaveCount(0);
+  await expect(page.locator('.queue-row')).toHaveCount(1);
+  await expect(page.locator('.queue-row .st')).toHaveText(/^2장/);
+  await held.scrollIntoViewIfNeeded();
+  await look(page, 'holds-today');
+  await held.getByRole('link').click();
+  await expect(page).toHaveURL('/p/' + a.id + '/operate/model');
+  await page.goto('/p/' + a.id + '/operate');
+  const todo = page.getByRole('region', { name: '지금 할 일' });
+  await expect(todo.locator('.held-note')).toHaveCount(1);
+  await expect(todo.locator('.held-note')).toContainText('합격 3장 보류');
+  await expect(todo.locator('.op-big')).toHaveText('재검 2장');
+  await todo.scrollIntoViewIfNeeded();
+  await look(page, 'holds-list');
+  await todo.locator('.held-note').getByRole('link').click();
+  await expect(page).toHaveURL('/p/' + a.id + '/operate/model');
+});

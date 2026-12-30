@@ -704,7 +704,8 @@ def test_held_passes_use_one_snapshot_and_leave_the_callers_transaction(tmp_path
     def during(held, db, state):
         # After asking about the watch, before asking about the picture. Even at this
         # boundary no other connection can publish newer facts than the first query saw.
-        assert held.watch.stops.ledger is db
+        # The watch has the ledger as this connection read it, and keeps no connection for later.
+        assert held.watch.stops.ledger.now == drift_watch.ledger_state(None, db)
         with closing(sqlite3.connect(directory / decision_records.FILE, timeout=0)) as writer:
             writer.execute("update counter set i=i+1")
             with pytest.raises(sqlite3.OperationalError, match="locked"):
@@ -713,7 +714,7 @@ def test_held_passes_use_one_snapshot_and_leave_the_callers_transaction(tmp_path
         return by_picture(held, db, state)
 
     monkeypatch.setattr(held_now.Held, "_by_picture", during)
-    assert held_now.read(project, {}).watch.stops.ledger is None
+    assert isinstance(held_now.read(project, {}).watch.stops.ledger, drift_watch.LedgerSeen)
     with decision_records.connection(directory) as db:
         held_now.read(project, {}, ledger=db)
         assert not db.in_transaction

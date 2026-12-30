@@ -85,7 +85,6 @@ def test_cut_claims_ties_and_dirty_records(project, monkeypatch):
     assert [r["photoId"] for r in read(p, without=omitted)["items"]] == ["9", "5", "13", "6"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Y1 model pass vanishes during lookup refill")
 def test_refill_keeps_model_pass(project):
     put(project, photo(1, "합격"), photo(2))
     with ledger.connection(store.v2_dir(project)) as db:
@@ -98,7 +97,6 @@ def test_refill_keeps_model_pass(project):
 
 
 @pytest.mark.parametrize("before", [True, False])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Y2 grouped count straddles reclassification")
 def test_one_waiting_photo_at_both_instants(project, monkeypatch, before):
     a, b = photo(1), photo(1, reasons=["changed_evidence", "low_confidence"])
     put(project, a if before else b)
@@ -113,7 +111,6 @@ def test_one_waiting_photo_at_both_instants(project, monkeypatch, before):
     assert sum(counts.values()) == 1, counts
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Y3 directory counts as an openable photo")
 def test_only_files_count(project):
     put(project, photo(1), photo(2))
     path = inspection.home(project) / RUN / "1"
@@ -124,7 +121,6 @@ def test_only_files_count(project):
     assert (summary["counts"], summary["items"][0]["photoId"], visible) == ({"inspection": 1}, "2", ["2"])
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Y4 name from a later version of the photo")
 def test_name_and_score_coexist(project, monkeypatch):
     put(project, photo(1))
     original = queue._photo_names
@@ -138,7 +134,6 @@ def test_name_and_score_coexist(project, monkeypatch):
     assert (item["photoName"], item["defectScore"]) in {("1.png", .5), ("new.png", .1)}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Y5 dirty pass beyond the first batch is missing")
 def test_dirty_tail(project):
     put(project, photo(1, "합격"), photo(2, "합격"))
     with ledger.connection(store.v2_dir(project)) as db:
@@ -149,7 +144,6 @@ def test_dirty_tail(project):
 
 
 @pytest.mark.parametrize("word", ["OK", "REVIEW"])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Y6 supported stored verdict absent from review list")
 def test_stored_word(project, word):
     put(project, photo(1, word))
     held = held_now.read(project, store.metadata(project)[0], sums=True)
@@ -169,7 +163,6 @@ def check_numbers(db):
     assert numbers(db) == sorted((*k, v) for k, v in actual.items())
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Y7 existing counter survives loss and refill of its source")
 def test_rebuild_missing_table(project):
     put(project, photo(1, "합격"))
     with ledger.connection(store.v2_dir(project)) as db:
@@ -227,7 +220,6 @@ def test_second_check_and_mismatched_counter(project):
     assert held.deleted_run(RUN, old)["counts"] == {"OK": 1, "REVIEW": 1}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Y8 newly dirty pass jumps ahead of an older one")
 def test_dirty_order(project):
     put(project, photo(1, "합격"), photo(2, "합격", time="2026-12-02T00:00:00+00:00"))
     with ledger.connection(store.v2_dir(project)) as db:
@@ -235,7 +227,6 @@ def test_dirty_order(project):
     assert [i["photoId"] for i in read(project)["items"]] == ["1", "2"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Y1 fallback has no model holds during refill")
 def test_refill_hold_input_to_overview(project):
     put(project, photo(1, "합격"))
     with ledger.connection(store.v2_dir(project)) as db:

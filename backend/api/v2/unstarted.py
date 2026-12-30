@@ -189,14 +189,16 @@ def settings(project):
 
 
 def _role(project, actor):
-    """``(known, role)``: what the settings said when they were read last. An administrator needs none."""
+    """``(known, role)``: the role when the notice is written. An administrator needs none."""
     from .access import role
 
     if not actor or actor["administrator"]:
         return True, "admin"
-    with _guard:
-        kept = _roles.get(_key(project))
-    return kept is not None, role(kept, actor) if kept is not None else None
+    try:
+        return True, role(settings(project), actor)
+    except (ApiV2Error, *UNREADABLE):
+        # Never identify a stopped project by the role a reader used to have.
+        return False, None
 
 
 def notice(project, reason, actor, unread=()):

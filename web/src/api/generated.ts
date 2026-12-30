@@ -3827,6 +3827,13 @@ export type ModelResultsResponse = {
   [key: string]: unknown;
 };
 
+export type ModelStop = {
+  projectId: string;
+  reason: string;
+  count: number;
+  page: "model" | "settings" | "region" | "evidence";
+};
+
 export type ModelTiming = {
   modelId: string;
   measuredAt: string;
@@ -5730,6 +5737,7 @@ export type ReviewPacePage = {
 };
 
 export type ReviewQueueView = {
+  modelStops?: Array<ModelStop>;
   items: Array<ReviewItem>;
   counts: {
     [key: string]: number;

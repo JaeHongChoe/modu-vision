@@ -191,6 +191,24 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         ).toBe(200);
       // 더 물을 것이 없는 사진의 단추는 '보기'다.
       await shown('합격', /part\.png, 합격 · 보기$/);
+      await second.goto(`/p/${id}/operate/inspect/${sent.value.id}`);
+      await second.locator('[data-inspection-row="1"]').getByRole('button').first().click();
+      await expect(second.locator('.decide-status')).toContainText(
+        `이 판정에 동의했습니다 · ${username}.`,
+      );
+      const dir = process.env.MV_LOOK_DIR;
+      if (dir) {
+        const size = second.viewportSize()!;
+        for (const [width, height] of [
+          [1366, 768],
+          [1920, 1080],
+        ] as const) {
+          await second.setViewportSize({ width, height });
+          await second.waitForTimeout(250);
+          await second.screenshot({ path: join(dir, `agreement-${width}.png`) });
+        }
+        await second.setViewportSize(size);
+      }
     });
     await test.step('같은 사진이 다른 검사에서 불합격이면 합격은 재검이고, 당시 판정과 이유를 옆에 적는다', async () => {
       const again = await upload(

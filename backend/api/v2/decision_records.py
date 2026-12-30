@@ -1034,40 +1034,39 @@ _DAILY_FIELDS = ("source", "runId", "verdict", "trial", "sorting", "humanVerdict
                  "reasons", "initialReasons")
 
 
-def _daily_rows(directory, lower, upper, answered):
-    # Read one indexed range and one snapshot. Do not send images, regions, policies or
-    # entire histories to the browser. Release the ledger before opening any legacy run.
+def _daily_rows(db, lower, upper, answered):
+    # Read one indexed range. Do not send images, regions, policies or
+    # entire histories to the browser. The caller releases the ledger before it opens any legacy run.
     from . import verdicts
 
-    with reading(directory) as db:
-        return db.execute("""
-            select at, id, case when not """ + record_recovery.UNREADABLE + """ then json_array(
-                json_extract(body, '$.overrideHistory[#-1]', ?, '$.decisionId', '$.time'),
-                json_type(body, '$.humanVerdict') is not null and json_type(body, '$.modelVerdict') is not null,
-                json_type(body, '$.overrideHistory') = 'array' and
-                    (json_array_length(body, '$.overrideHistory') = 0 or
-                     json_type(body, '$.overrideHistory[#-1]') = 'object'),
-                -- After an undo or a disagreement, the decision it let stand (``checked_entry``).
-                case when json_extract(body, '$.overrideHistory[#-1].event') in ('undo','disagreement') then json((
-                    select value from json_each(body, '$.overrideHistory')
-                    where case when type='object' then json_extract(value, '$.stands') end order by key desc limit 1)) end,
-                -- A pass whose history holds a manager's settlement is checked by who stands behind it (J5): the
-                -- whole record, for these few only.
-                case when json_extract(body, '$.humanVerdict') = 'OK' and exists (
-                    select 1 from json_each(body, '$.overrideHistory')
-                    where case when type='object' then json_extract(value, '$.event') end = 'settlement') then json(body) end,
-                -- The history of an inspected photo that cannot be read: the whole record as well (``unmatched``).
-                case when json_extract(body, '$.source') in ('run', 'watch') and """ + ILLEGIBLE + """ then json(body) end,
-                -- What the sample assignment of a line pass says (``line_sample_held``): read once, not asked in parts.
-                case when json_extract(body, '$.source') = 'api' and json_extract(body, '$.verdict') = '합격'
-                    then json_extract(body, '$.fieldAssignment') end,
-                -- A person's pass on a photo that a second person answered about (``held_by_answer``).
-                case when """ + ANSWERED + """ then json(body) end,
-                json_type(body,'$.reasons') is not null, json_type(body,'$.initialReasons') is not null
-            ) end, case when json_valid(body) then json_extract(body, """ +
-            ", ".join(f"'$.{key}'" for key in _DAILY_FIELDS) + """) end
-            from mes.decisions where at >= ? and at < ? order by at, id
-        """, (f"$.{verdicts.CAPTURE_FIELD}", json.dumps(answered), lower, upper)).fetchall()
+    return db.execute("""
+        select at, id, case when not """ + record_recovery.UNREADABLE + """ then json_array(
+            json_extract(body, '$.overrideHistory[#-1]', ?, '$.decisionId', '$.time'),
+            json_type(body, '$.humanVerdict') is not null and json_type(body, '$.modelVerdict') is not null,
+            json_type(body, '$.overrideHistory') = 'array' and
+                (json_array_length(body, '$.overrideHistory') = 0 or
+                 json_type(body, '$.overrideHistory[#-1]') = 'object'),
+            -- After an undo or a disagreement, the decision it let stand (``checked_entry``).
+            case when json_extract(body, '$.overrideHistory[#-1].event') in ('undo','disagreement') then json((
+                select value from json_each(body, '$.overrideHistory')
+                where case when type='object' then json_extract(value, '$.stands') end order by key desc limit 1)) end,
+            -- A pass whose history holds a manager's settlement is checked by who stands behind it (J5): the
+            -- whole record, for these few only.
+            case when json_extract(body, '$.humanVerdict') = 'OK' and exists (
+                select 1 from json_each(body, '$.overrideHistory')
+                where case when type='object' then json_extract(value, '$.event') end = 'settlement') then json(body) end,
+            -- The history of an inspected photo that cannot be read: the whole record as well (``unmatched``).
+            case when json_extract(body, '$.source') in ('run', 'watch') and """ + ILLEGIBLE + """ then json(body) end,
+            -- What the sample assignment of a line pass says (``line_sample_held``): read once, not asked in parts.
+            case when json_extract(body, '$.source') = 'api' and json_extract(body, '$.verdict') = '합격'
+                then json_extract(body, '$.fieldAssignment') end,
+            -- A person's pass on a photo that a second person answered about (``held_by_answer``).
+            case when """ + ANSWERED + """ then json(body) end,
+            json_type(body,'$.reasons') is not null, json_type(body,'$.initialReasons') is not null
+        ) end, case when json_valid(body) then json_extract(body, """ +
+        ", ".join(f"'$.{key}'" for key in _DAILY_FIELDS) + """) end
+        from mes.decisions where at >= ? and at < ? order by at, id
+    """, (f"$.{verdicts.CAPTURE_FIELD}", json.dumps(answered), lower, upper)).fetchall()
 
 
 def _direct_change(event):
@@ -1093,9 +1092,12 @@ def decision_summary(project_id: str, request: Request,
     from . import held_now
 
     settings = store.metadata(project)[0]
-    held = held_now.read(project, settings)
-    settings = held.settings(settings)
-    rows = _daily_rows(directory, _ledger_bound(lower), _ledger_bound(upper), review_claims.answered_photos(settings))
+    with reading(directory) as db:
+        from .operation_trends import begin_complete
+        begin_complete(db, project)   # what holds a pass and the records of the day are of one moment
+        held = held_now.read(project, settings, ledger=db)
+        settings = held.settings(settings)
+        rows = _daily_rows(db, _ledger_bound(lower), _ledger_bound(upper), review_claims.answered_photos(settings))
     checks = settings if review_claims.checking(settings) else None
     from . import verdicts
     counts = DecisionSummary(inspected=0, passed=0, failed=0, waiting=0, sorted=0,

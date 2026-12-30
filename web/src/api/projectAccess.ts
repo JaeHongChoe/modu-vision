@@ -132,7 +132,9 @@ export function forgetVerdicts(cache: QueryClient, id: string) {
   });
 }
 
-export type TodayReview = {
+type WorkList = Pick<ReviewQueueView, 'modelStops'> & { items: QueueItem[] };
+
+export type TodayReview = Pick<ReviewQueueView, 'modelStops'> & {
   groups: Record<string, QueueItem[]>;
   unavailable: NonNullable<ReviewQueueView['unavailable']>;
   /** 지금 읽을 수 없어 목록과 건수에 넣지 못한 검사와 사진 */
@@ -229,7 +231,7 @@ export interface ProjectAccessApi {
       /** 방금 답해 저장 중인 항목: 목록과 남은 수에서 뺀다 */
       without?: readonly string[];
     },
-  ): Promise<{ items: QueueItem[] }>;
+  ): Promise<WorkList>;
   act(id: string, action: Action): Promise<unknown>;
   linePhotoUrl?(id: string, decisionId: string): string;
   /** 업그레이드 확인(이전 검사 기록 다시 읽기)이 진행 중인지와 진행 정도. 확인 중에도 답하는 유일한 요청 */
@@ -376,15 +378,17 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
     async today(ids) {
       const first = ids[0];
       if (!first) return { groups: {}, unavailable: {} };
-      const result = await http.get<{
-        items: QueueItem[];
-        otherProjects?: Record<string, QueueItem[]>;
-        unavailable?: TodayReview['unavailable'];
-        leftOut?: TodayReview['leftOut'];
-      }>(base(first) + '/review?summary=true&includeOtherProjects=true');
+      const result = await http.get<
+        WorkList & {
+          otherProjects?: Record<string, QueueItem[]>;
+          unavailable?: TodayReview['unavailable'];
+          leftOut?: TodayReview['leftOut'];
+        }
+      >(base(first) + '/review?summary=true&includeOtherProjects=true');
       return {
         groups: { ...result.otherProjects, [first]: result.items },
         unavailable: result.unavailable ?? {},
+        modelStops: result.modelStops,
         leftOut: result.leftOut ?? {},
       };
     },
@@ -401,7 +405,7 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
       if (options?.page) {
         q.set('limit', String(options.page.limit));
         q.set('offset', String(options.page.offset));
-        return http.get<{ items: QueueItem[] }>(base(id) + '/review?' + q.toString());
+        return http.get<WorkList>(base(id) + '/review?' + q.toString());
       }
       // 요약을 지원하지 않는 이전 서버도 남은 항목을 빠짐없이 받는다.
       return http.collection(base(id) + '/review' + (q.size ? '?' + q.toString() : ''));

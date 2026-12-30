@@ -10,7 +10,7 @@ import {
   type ProjectSummary,
   type ReviewEntry,
 } from '../../api';
-import type { Action } from '../../api/generated';
+import type { Action, ModelStop } from '../../api/generated';
 import { useSaveMutation } from '../../api/saveMutation';
 import { expectedClaim, forgetVerdicts, type QueueItem } from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
@@ -21,7 +21,7 @@ import { useToast } from '../../components/Toast';
 import { common, inspection } from '../../messages';
 import { num } from '../../domain/num';
 import { formatShortId, formatTimeOfDay } from '../../domain/format';
-import { claim as C, queue as M } from '../../messages.access';
+import { claim as C, queue as M, modelHold as S } from '../../messages.access';
 import { operation as O } from '../../messages.operation';
 import { home as H } from '../../messages.home';
 import { passHold, type PassHolds } from '../../api/homeHooks';
@@ -209,6 +209,7 @@ export interface QueueRows {
   missing: { project: ProjectSummary; noPhoto: boolean; checking: boolean }[];
   /** 지금 읽을 수 없어 목록에서 뺀 검사와 사진 */
   leftOut: { project: ProjectSummary; inspections: number; photos: number }[];
+  modelStops?: { project: ProjectSummary; stop: ModelStop }[];
   preparing?: boolean;
   pending: boolean;
 }
@@ -239,6 +240,15 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
   const data = !pending && query.isSuccess ? query.data : undefined;
   const rows: QueueRows['rows'] = [];
   const missing: QueueRows['missing'] = [];
+  const modelStops: NonNullable<QueueRows['modelStops']> = [];
+  const named = new Map(targets.map((p) => [p.id, p]));
+  if (!preparing && data) {
+    for (const stop of data.modelStops ?? []) {
+      const project = named.get(stop.projectId);
+      if (project && Array.isArray(data.groups[project.id]) && !data.unavailable[project.id])
+        modelStops.push({ project, stop });
+    }
+  }
   if (!pending) {
     for (const project of targets) {
       const items = data?.groups[project.id];
@@ -257,6 +267,7 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
   }
   return {
     preparing,
+    modelStops,
     total: ids.length,
     loaded: pending ? 0 : ids.length - missing.length,
     retry: () => void query.refetch(),
@@ -269,6 +280,39 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
     }),
     pending,
   };
+}
+
+// 사유별로 한 번만 센 서버의 장수다. 사진 묶음이나 맡기 대상으로 만들지 않는다.
+export function ModelHoldLine({ stop, name }: { stop: ModelStop; name?: string }) {
+  const { projectId: id, reason, count, page } = stop;
+  const known = Object.hasOwn(S.reason, reason);
+  const destination =
+    page === 'settings' && (reason === 'normal_label_required' || reason === 'normal_label_changed')
+      ? 'normal'
+      : page;
+  const paths = {
+    model: operatePath(id, 'model'),
+    settings: `/p/${id}/settings#pass-targets`,
+    region: `/p/${id}/settings/region`,
+    evidence: evidencePath(id),
+    normal: `/p/${id}/data#normal-label`,
+  };
+  return (
+    <p className="held-note small" role="status">
+      {name && (
+        <strong>
+          <bdi>{name}</bdi>
+        </strong>
+      )}
+      <Pill tone="warn">{S.count(count)}</Pill>
+      <span>{known ? S.reason[reason] : S.unknown}</span>
+      {known && Object.hasOwn(paths, destination) && (
+        <Link className="link" to={paths[destination]}>
+          {S.link[destination]}
+        </Link>
+      )}
+    </p>
+  );
 }
 
 /** 읽을 수 없어 목록에서 뺀 검사: 몇 건인지 한 줄로 말하고, 그 이름이 있는 운영 현황의 안내로 보낸다. */
@@ -385,13 +429,7 @@ export function HeldLine({
  * 오늘의 확인할 일. 역할이 할 수 있는 일로 나눈다: 재검 확인(검사 사진)이 먼저, 그다음 이름표 확인.
  * 두 목록을 한 줄로 섞지 않는다. 권하는 단추(주 단추)는 맨 위 목록의 첫 줄 하나다.
  */
-export function TodayQueue({
-  queue,
-  inspectionTotals,
-  held,
-  uncounted,
-  primary = true,
-}: {
+interface TodayQueueProps {
   queue: QueueRows;
   /** 단일 사용자의 이번 화면에서 다시 읽은 검사별 합계. 사진과 맡기는 확인 목록에서만 받습니다. */
   inspectionTotals: ReviewEntry[];
@@ -401,7 +439,26 @@ export function TodayQueue({
   held?: PassHolds | null;
   /** 이번 요약에서 세지 못한 프로젝트. 보류가 아니라고 읽지 않는다 */
   uncounted?: HomeState['uncounted'];
-}) {
+}
+
+export function TodayQueue(props: TodayQueueProps) {
+  return (
+    <>
+      {props.queue.modelStops?.map(({ project, stop }) => (
+        <ModelHoldLine key={project.id + '/' + stop.reason} name={project.name} stop={stop} />
+      ))}
+      <PhotoQueues {...props} />
+    </>
+  );
+}
+
+function PhotoQueues({
+  queue,
+  inspectionTotals,
+  held,
+  uncounted,
+  primary = true,
+}: TodayQueueProps) {
   const { rows, failed, pending } = queue;
   const { key, state } = useLocation();
   // 맡기·해제가 거절되면 새 목록에서 그 줄이 사라질 수 있다. 까닭은 줄이 아니라 이 화면이 가지고 있다.

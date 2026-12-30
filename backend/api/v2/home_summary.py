@@ -232,25 +232,9 @@ def model_action(project, state, model_id, designated, latest, last_inspected=No
     return "start_inspection"
 
 
-@listed_files.listing()
-@inspection.listed_jobs()
-def summarize(project, actor=None):
-    from . import field_evidence
-    from .model_kind import project_model_kind
-
-    with photo_pages.connection(project) as db:
-        db.execute("BEGIN")
-        state, counts = photo_pages.metadata(db)
-        if not access.role(state, actor):
-            return None
-        cover = db.execute("""SELECT id FROM photos WHERE json_extract(body,'$.inputIssue') IS NULL
-                              ORDER BY added,id LIMIT 1""").fetchone()
-        state["jobs"] = dict((jid, json.loads(body)) for jid, body in db.execute("select id, body from jobs"))
-    archives = state.get("archivedInspections", {})
-    required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")})
-    from . import held_now
-
-    runs, names, passes = [], {}, held_now.read(project, state, sums=True)
+def _runs(project, actor, state, archives, required, moment):
+    """The inspections that the first page counts, under what holds a pass at this moment (``held_now.Moment``)."""
+    runs, names, passes = [], {}, moment.held
     for root in inspection.home(project).glob("[!.]*"):
         if ((root.name in archives and root.name not in required)
                 or root.is_symlink() or not store.run_file(root)):
@@ -275,6 +259,28 @@ def summarize(project, actor=None):
                     raise
                 if not unstarted.inspection_unreadable(project, root.name, exc):
                     raise _UnknownInspection from exc
+    return runs
+
+
+@listed_files.listing()
+@inspection.listed_jobs()
+def summarize(project, actor=None):
+    from . import field_evidence
+    from .model_kind import project_model_kind
+
+    with photo_pages.connection(project) as db:
+        db.execute("BEGIN")
+        state, counts = photo_pages.metadata(db)
+        if not access.role(state, actor):
+            return None
+        cover = db.execute("""SELECT id FROM photos WHERE json_extract(body,'$.inputIssue') IS NULL
+                              ORDER BY added,id LIMIT 1""").fetchone()
+        state["jobs"] = dict((jid, json.loads(body)) for jid, body in db.execute("select id, body from jobs"))
+    archives = state.get("archivedInspections", {})
+    required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")})
+    from . import held_now
+
+    runs = held_now.at_one_moment(project, state, lambda moment: _runs(project, actor, state, archives, required, moment))
     runs.sort(key=lambda run: (run["createdAt"] or "", run["id"]), reverse=True)
     latest = next(iter(runs), None)
     review_run, trials = review_queue(runs)
@@ -403,7 +409,7 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
                 if access.role(store.metadata(project)[0], actor):
                     uncounted.append(dict(projectId=project["id"], name=project["name"]))
         except Exception as exc:
-            if getattr(exc, "code", None) == CHECK_RUNNING:
+            if getattr(exc, "code", None) in (CHECK_RUNNING, "records_preparing"):
                 raise
             # The project keeps its place. The log has the cause and the follow-up loop checks it again.
             if not isinstance(exc, _UnknownInspection):

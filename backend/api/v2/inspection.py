@@ -2644,7 +2644,7 @@ def _held_together(db, run, recipe, passes, passed, pending_copies):
                                where p.decision is not null and s.processed=1 and s.pending=0 and s.bucket=json_quote('OK')""").fetchone()[0]
         if own == passed - people:
             return held, named
-    return 0, passes.of(run)
+    return 0, passes.inside(run, db, recipe)
 
 
 def status(root, *, project=None, model_entries=None, model_names=None, check_state=None, tell_waiting=True, reader=None, held_passes=None, detail=False):
@@ -2885,10 +2885,12 @@ def list_inspections(project_id: str, request: Request,
         with one_press.admission(number):
             receipt = _received(request, project, number)
             return {"items": [receipt] if receipt else []}
+    from . import held_now
     recover_staging(project)
     state, _ = store.metadata(project)
     for _ in range(3):
-        page = _inspection_page(project, request, state, archive, modelId, limit, offset)
+        page = held_now.at_one_moment(project, state, lambda moment, state=state: _inspection_page(
+            project, request, state, archive, modelId, limit, offset, moment))
         latest, _ = store.metadata(project)
         if review_counts.check_settings(latest) == review_counts.check_settings(state):
             return page
@@ -2897,11 +2899,10 @@ def list_inspections(project_id: str, request: Request,
 
 
 @listed_jobs()
-def _inspection_page(project, request, state, archive, modelId, limit, offset):
-    from . import held_now
+def _inspection_page(project, request, state, archive, modelId, limit, offset, moment):
     archives = state.get("archivedInspections", {})
     zone = display_names.display_zone(request)
-    items, held, unreadable = [], None, []
+    items, unreadable = [], []
     remaining = offset
     with ledger()._connect() as jobs:
         for jid, initial in jobs.execute(
@@ -2950,8 +2951,7 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
                 continue
             try:
                 if category == "deleted":
-                    held = held_now.read(project, state, sums=True) if held is None else held
-                    summary = release_answers.record(held.deleted_run(jid, info))
+                    summary = release_answers.record(moment.held.deleted_run(jid, info))
                     if not getattr(request.state, "tell_waiting", True) and summary.get("mode") != "sorting":
                         summary = {key: value for key, value in summary.items()
                                    if key not in ("secondChecks", "unconfirmedPassCount")}
@@ -2961,8 +2961,7 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
                     if not re.fullmatch("[a-f0-9]{32}", jid):
                         raise not_found("검사 작업")
                     launch(request, project, root)
-                    held = held_now.read(project, state, sums=True) if held is None else held
-                    summary = status(root, project=project, check_state=state, reader=actor(request), held_passes=held,
+                    summary = status(root, project=project, check_state=state, reader=actor(request), held_passes=moment.held,
                                      tell_waiting=getattr(request.state, "tell_waiting", True))
                     unstarted.summary_read(project, jid)
             except ApiV2Error:
@@ -3557,7 +3556,7 @@ def inspection_results(
                 hidden = review_claims.unconfirmed_passes(db, check_state, jid) | {
                     pid for pid, in db.execute("""select id from status_items where processed=1 and pending=0 and bucket=json_quote('OK')
                         and id in (select value from json_each(?))""",
-                                               (json.dumps(list(held_now.read(project, check_state).of(jid))),))}
+                                               (json.dumps(list(held_now.read(project, check_state).inside(jid, db, spec))),))}
                 intervals = list(_bad_intervals(db, spec))
                 if hidden or intervals:
                     clause = "id IN (SELECT value FROM json_each(?))"

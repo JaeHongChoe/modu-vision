@@ -80,11 +80,11 @@ def test_a_page_that_sums_reads_no_pass_of_an_inspection(case, steps, state, pat
 
 def both(case, monkeypatch):
     """The counts of the inspection by the kept numbers and photo by photo. Also: was the second way needed at once?"""
-    asked, of = [], held_now.Held.of
+    asked, inside = [], held_now.Held.inside   # the one other way: it asks the photos of the inspection
     fields = lambda: {key: value for key, value in case.api.get(case.run).raise_for_status().json().items()  # noqa: E731
                       if key in ("counts", "reviewCount", "othersRejectCount", "unconfirmedPassCount")}
     with monkeypatch.context() as watched:
-        watched.setattr(held_now.Held, "of", lambda self, *a, **k: asked.append(1) or of(self, *a, **k))
+        watched.setattr(held_now.Held, "inside", lambda self, *a, **k: asked.append(1) or inside(self, *a, **k))
         kept = fields()
     with monkeypatch.context() as slow:
         slow.setattr(held_now.Held, "counted", lambda *_: None)
@@ -227,3 +227,22 @@ def test_the_pages_of_the_work_list_are_its_parts(plant):  # noqa: F811
     for size in (17, 200):
         parts = [item["id"] for offset in range(0, len(whole) + size, size) for item in page(plant, offset, size)]
         assert parts == whole
+
+
+@pytest.mark.parametrize("lost", [True, False])
+def test_refill_reconciles_the_counts(plant, lost, caplog):  # noqa: F811
+    write(plant, [photo(1, "OK"), photo(2, "합격")])
+    with ledger.connection(plant.directory) as db:
+        if lost:
+            db.execute("drop table mes.trend_waiting")
+            trends.schema(db)
+            assert not kept(db)
+        else:
+            db.execute("update mes.trend_run_passes set n=n+1")
+            db.execute("update mes.trend_lookup_fill set last=0,done=0")
+        db.commit()
+        assert trends._fill_lookup(db)
+        assert kept(db) == [tuple(row) for row in db.execute(COUNTED)]
+        assert sum(n for *_, n in kept(db)) == 2
+    if not lost:
+        assert "Rebuilt trend_run_passes" in caplog.text

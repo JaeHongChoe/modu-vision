@@ -307,7 +307,8 @@ def unwatched(state, model_id, stream, *, ledger=None, gate=None):
         look = facts["look"]
         if not drift_gate.looking(facts) or look["model"] != model_id:
             return FAILED
-        return None if _same_ledger(look, ledger_state(state.directory, ledger)) else COLLECTING
+        return None if (ledger.same(look) if isinstance(ledger, LedgerSeen) else
+                        _same_ledger(look, ledger_state(state.directory, ledger))) else COLLECTING
     except sqlite3.Error:
         logger.warning("Drift watch store unavailable", exc_info=True)
         return FAILED
@@ -569,6 +570,8 @@ def ledger_schema(db):
 def ledger_state(directory, db=None):
     """``(identity, number of the last record)`` of the project's ledger, or None where there is none."""
     from . import decision_records
+    if isinstance(db, LedgerSeen):
+        return db.now
     if db is None:
         path = directory / decision_records.FILE
         if not path.is_file():
@@ -576,6 +579,23 @@ def ledger_state(directory, db=None):
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as own:
             return _ledger_state(own, "main")
     return _ledger_state(db, "mes")
+
+
+class LedgerSeen:
+    """In the place of the connection (``ledger``), for an answer that goes on after its reading of the ledger was closed: the
+    ledger as that reading had it. A look that ends meanwhile has read more records than the answer, and the ledger lost none
+    by that: when it was whole at the time of the reading, only its identity is asked later."""
+
+    def __init__(self, state, db):
+        self.now, self.whole = ledger_state(None, db), False
+        try:
+            look = (_facts(state) or {}).get("look")
+        except sqlite3.Error:
+            return   # ``unwatched`` meets the same and says so
+        self.whole = bool(look and self.now and _same_ledger(look, self.now))
+
+    def same(self, look):
+        return look["ledger"] == self.now[0] if self.whole else _same_ledger(look, self.now)
 
 
 def _ledger_state(db, schema):
