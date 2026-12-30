@@ -8,21 +8,19 @@ import { Pill } from '../../components/Tag';
 import { useDismissibleToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
 import { formatDateTime, formatShortId } from '../../domain/format';
-import { carriedDecisionOf, decisionWord } from '../../domain/inspection';
+import {
+  carriedDecisionOf,
+  decisionWord,
+  inspectionOutlines,
+  previousDecisionLine as previousLine,
+  undoneToRecheck,
+} from '../../domain/inspection';
 import { inspection } from '../../messages';
 import { carry as C } from '../../messages.line';
 import { carryNotice as N } from '../../messages.inspect';
-
-/** 재검토가 필요한 사진의 이전 판정 문장 (목록 한 줄, 설명 본문). 이전 판정을 모르는 이전 서버는 null */
-function previousLine(row: InspectionRow, kind: 'row' | 'body', sorting: boolean): string | null {
-  const p = row.previousDecision;
-  if (!p) return null;
-  const run = formatShortId(p.sourceRun);
-  if (p.decision === null) return kind === 'row' ? N.rowRegion(run) : N.bodyRegion(run);
-  const word =
-    (p.sourceSorting ?? sorting) ? inspection.sortedKind(p.decision) : decisionWord(p.decision);
-  return kind === 'row' ? N.rowDecision(word, run) : N.bodyDecision(word, run);
-}
+import { reviewNext as RN } from '../../messages.reviewnext';
+import { shortcutKey } from '../../domain/reviewKeys';
+import { acted, type ConfirmGuard } from './useConfirmGate';
 
 function CarriedLine({ who, when }: { who: string | null; when: string | null | undefined }) {
   const stamp = formatDateTime(when);
@@ -52,6 +50,14 @@ export function CarryMarker({ row, sorting }: { row: InspectionRow; sorting: boo
       </span>
     );
   }
+  // 앞의 판정 상태 문장에 붙지 않게 한 칸 띄운다.
+  if (undoneToRecheck(row))
+    return (
+      <>
+        {' '}
+        <span className="carry-tag small">{previousLine(row, 'row', sorting)}</span>
+      </>
+    );
   const carried = carriedDecisionOf(row);
   if (carried)
     return (
@@ -67,7 +73,7 @@ export function CarryMarker({ row, sorting }: { row: InspectionRow; sorting: boo
 
 /**
  * 한 장씩 확인 화면의 이어받은 판정과 재검토 필요 설명, 영역별 확인·해제.
- * 영역 기록은 사진 판정을 바꾸지 않고, 근거가 바뀌었으면 서버가 409로 거절해 최신 상태를 다시 읽는다.
+ * 불량으로 확인한 영역은 그 사진에 대한 불량 의견이라 합격이던 사진이 재검 대기가 된다. 근거가 바뀌었으면 서버가 409로 거절해 최신 상태를 다시 읽는다.
  */
 export function CarryPanel({
   projectId,
@@ -76,15 +82,21 @@ export function CarryPanel({
   row,
   regionMode,
   locked,
+  rejectOnly = false,
   highlighted,
   onHighlight,
   onCompare,
+  takes,
 }: {
   projectId: string;
   runId: string;
   sorting: boolean;
   row: InspectionRow;
+  /** 방금 기록한 자리에서 다른 단추를 누른 것이 아닌가 (확정 보호) */
+  takes: ConfirmGuard['takes'];
   locked: boolean;
+  /** 서버가 영역의 확인·해제를 받지 않는 사진. 재검 이유는 판정 옆에 이미 있다. */
+  rejectOnly?: boolean;
   regionMode: 'blind' | 'unmapped' | 'hidden' | 'visible';
   highlighted: number | null;
   onHighlight: (index: number) => void;
@@ -98,11 +110,26 @@ export function CarryPanel({
   const review = useReviewRegion(projectId, runId);
   const regions = regionMode === 'blind' ? [] : (row.regionDecisions ?? []);
   const visible = regionMode === 'visible';
+  const { outlines, offset } = inspectionOutlines(row);
+  /** 모델이 찾은 불량의 종류. 자리와 짝지을 수 없으면 적지 않는다. */
+  const kindOf = (i: number) => (offset === null ? undefined : outlines[offset + i]?.cls);
+  /** 기록하는 중인 영역: 그동안 다른 영역은 바로 답할 수 있다 */
+  const [saving, setSaving] = useState<ReadonlySet<number>>(new Set());
   const carried = carriedDecisionOf(row);
-  if (!row.needsReview && !carried && regions.length === 0) return null;
-  const source = carried ? formatShortId(carried.sourceRun) : '';
-  const record = (index: number, decision: 'confirm' | 'dismiss', hash: string) => {
-    if (locked || !visible || review.isPending) return;
+  const asks = row.needsReview && !rejectOnly;
+  const answers = visible && !locked && !rejectOnly && regions.length > 0;
+  /** 이 영역에 지금 할 수 있는 답인가. 이미 한 답은 다시 받지 않는다. */
+  const canSay = (index: number, decision: 'confirm' | 'dismiss') => {
+    const r = regions[index];
+    if (!r || !answers || saving.has(index)) return false;
+    return decision === 'confirm'
+      ? !(r.decision === 'confirm' && !(r.defectStands && !r.ownDefect))
+      : !(r.decision === 'dismiss' && !r.ownDefect);
+  };
+  const record = (index: number, decision: 'confirm' | 'dismiss', hash: string, key = false) => {
+    if (!canSay(index, decision)) return;
+    const act = `area:${index}:${decision}`;
+    if (!key && !takes(act)) return;
     const message = (text: string) => C.regionMessage(inspection.rowNo(row.id), text);
     // 포인터로 가리킨 곳과 키보드로 누른 단추가 다르면 먼저 기록할 위치를 보여 준다.
     if (highlighted !== index) {
@@ -110,31 +137,50 @@ export function CarryPanel({
       dismiss.current = toast(message(C.regionCheckAgain(index + 1)), undefined, 'page');
       return;
     }
-    review.mutate(
-      { rowId: row.id, index, decision, evidenceHash: hash },
-      {
-        onSuccess: () => {
-          dismiss.current = toast(
-            message(C.regionRecorded(index + 1, decision)),
-            undefined,
-            'page',
-          );
-        },
-        onError: (e) =>
-          toast(message(e instanceof ApiError ? e.message : C.regionFailed), undefined, 'page'),
+    if (!key) acted(act);
+    const settle = (text: string) => {
+      setSaving((was) => new Set([...was].filter((i) => i !== index)));
+      return toast(message(text), undefined, 'page');
+    };
+    setSaving((was) => new Set(was).add(index));
+    // 영역마다 따로 보내고 따로 답을 듣는다: 앞의 영역을 기록하는 동안 다음 영역에 답한 것이 빠지지 않는다.
+    const shown = regions[index]!.decision;
+    review.mutateAsync({ rowId: row.id, index, decision, evidenceHash: hash, shown }).then(
+      () => {
+        dismiss.current = settle(C.regionRecorded(index + 1, decision));
       },
+      (e: unknown) => void settle(e instanceof ApiError ? e.message : C.regionFailed),
     );
   };
+  const onKey = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  onKey.current = (e) => {
+    const key = shortcutKey(e);
+    if (!answers || e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (key !== 'n' && key !== 'b' && key !== 'u') return;
+    if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
+    e.preventDefault();
+    if (key === 'n') return onHighlight(((highlighted ?? -1) + 1) % regions.length);
+    // 표시한 영역이 없으면 record가 첫 영역을 보이기만 하고 기록하지 않는다.
+    const index = highlighted ?? 0;
+    record(index, key === 'b' ? 'confirm' : 'dismiss', regions[index]!.evidenceHash, true);
+  };
+  useEffect(() => {
+    const listen = (e: KeyboardEvent) => onKey.current(e);
+    window.addEventListener('keydown', listen);
+    return () => window.removeEventListener('keydown', listen);
+  }, []);
+  if (!asks && !carried && regions.length === 0) return null;
+  const source = carried ? formatShortId(carried.sourceRun) : '';
   const stateWord = (d: 'confirm' | 'dismiss' | null) =>
     d === 'confirm' ? C.stateConfirm : d === 'dismiss' ? C.stateDismiss : C.stateNone;
   return (
     <div className="stack carry-panel">
-      {row.needsReview && (
+      {asks && (
         <div role="alert">
           <WarningBox
             tone="warn"
             title={C.needsReviewTitle}
-            body={previousLine(row, 'body', sorting) ?? C.needsReviewBody}
+            body={previousLine(row, 'body', sorting) ?? N.recheckBody(N.unknownReason)}
           >
             {row.previousDecision && (
               <SourcePhoto
@@ -184,6 +230,7 @@ export function CarryPanel({
           <p className="small">
             {visible ? C.regionFocus : regionMode === 'hidden' ? C.regionHidden : C.regionUnmapped}
           </p>
+          {answers && <p className="small muted">{RN.regionKeys}</p>}
           <ul className="stack review-regions">
             {regions.map((r, i) => (
               <li
@@ -200,16 +247,19 @@ export function CarryPanel({
                 <span>
                   {visible ? (
                     <LinkButton
-                      aria-label={C.regionLocate(i + 1)}
+                      aria-label={C.regionLocate(i + 1, kindOf(i))}
                       aria-pressed={highlighted === i}
                       onClick={() => onHighlight(i)}
                     >
-                      {C.regionLine(i + 1)}
+                      {C.regionLine(i + 1, kindOf(i))}
                     </LinkButton>
                   ) : (
-                    <b>{C.regionLine(i + 1)}</b>
+                    <b>{C.regionLine(i + 1, kindOf(i))}</b>
                   )}{' '}
-                  · {stateWord(r.decision)}
+                  · {saving.has(i) ? RN.regionSaving : stateWord(r.decision)}
+                  {r.defectStands && r.decision !== 'confirm' && (
+                    <> · {r.ownDefect ? C.stateOwnDefect : C.stateDefectStands}</>
+                  )}
                   {r.decision && (
                     <span className="small muted">
                       {' '}
@@ -217,28 +267,30 @@ export function CarryPanel({
                     </span>
                   )}
                 </span>
-                <span className="row">
-                  <Button
-                    size="sm"
-                    aria-label={C.confirmAria(i + 1)}
-                    disabled={locked || !visible || review.isPending || r.decision === 'confirm'}
-                    onClick={() => record(i, 'confirm', r.evidenceHash)}
-                  >
-                    {C.confirm}
-                  </Button>
-                  <Button
-                    size="sm"
-                    aria-label={C.dismissAria(i + 1)}
-                    disabled={locked || !visible || review.isPending || r.decision === 'dismiss'}
-                    onClick={() => record(i, 'dismiss', r.evidenceHash)}
-                  >
-                    {C.dismiss}
-                  </Button>
-                </span>
+                {!rejectOnly && (
+                  <span className="row">
+                    <Button
+                      size="sm"
+                      aria-label={C.confirmAria(i + 1)}
+                      disabled={!canSay(i, 'confirm')}
+                      onClick={() => record(i, 'confirm', r.evidenceHash)}
+                    >
+                      {C.confirm}
+                    </Button>
+                    <Button
+                      size="sm"
+                      aria-label={C.dismissAria(i + 1)}
+                      disabled={!canSay(i, 'dismiss')}
+                      onClick={() => record(i, 'dismiss', r.evidenceHash)}
+                    >
+                      {C.dismiss}
+                    </Button>
+                  </span>
+                )}
               </li>
             ))}
           </ul>
-          <p className="small muted">{C.regionNote}</p>
+          {!rejectOnly && <p className="small muted">{C.regionNote}</p>}
         </div>
       )}
     </div>

@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import unicodedata
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -92,6 +93,16 @@ def wait(api, project, job, until=("done", "failed", "stopped"), timeout=180, co
         time.sleep(0.5)
 
 
+@contextmanager
+def anomaly_engine_installed():
+    """State the anomaly engine as installed. Most tests of photos, evidence and policy need an anomaly project, not its
+    optional training engine, and must not depend on the machine they run on. A test that trains checks the real
+    installation instead, and the refusal without the engine has its own tests (test_v2_data_readiness.py)."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
+        yield
+
+
 @pytest.fixture
 def installed_optional_task_engines(monkeypatch, tmp_path):
     """Advertise installations for tests that stub inference or seed saved models."""
@@ -101,10 +112,24 @@ def installed_optional_task_engines(monkeypatch, tmp_path):
         (tmp_path / filename).touch()
     monkeypatch.setenv("MODU_OCR_WEIGHTS", str(tmp_path))
     monkeypatch.setenv("MODU_ENHANCEMENT_PYTHON", sys.executable)
+    with anomaly_engine_installed():
+        yield
+
+
+def seen(api, path):
+    """The settings revision a person has on the screen: choosing the good label must name it."""
+    return {"If-Match": api.get(path).headers["etag"]}
+
+
+def save_good_label(api, path, label):
+    """Choose the good label of the project at ``path`` (``/api/v2/projects/{id}``), or None for no good label, as a
+    person does who has just read the labels. The server refuses the choice without the revision they read."""
+    return api.patch(path, headers=seen(api, path), json={"normalLabel": label})
 
 
 def create(api, name="분류", task="classification"):
-    response = api.post("/api/v2/projects", json={"name": name, "task": task})
+    with anomaly_engine_installed() if task == "anomaly" else nullcontext():
+        response = api.post("/api/v2/projects", json={"name": name, "task": task})
     assert response.status_code == 201, response.text
     return response.json()["id"]
 
@@ -119,12 +144,12 @@ def imported(api, project, **drop):
     return job
 
 
-def relabel(api, project, photo, label):
+def relabel(api, project, photo, label, *, reason=None):
     """A label save names the revision the caller just read."""
     current = photo["revision"] if "revision" in photo else next(
         row["revision"] for row in photos(api, project, limit=500)["items"] if row["id"] == photo["id"])
     return api.patch(f"/api/v2/projects/{project}/photos/{photo['id']}",
-                     json={"label": label, "revision": current})
+                     json={"label": label, "revision": current, **({"reason": reason} if reason else {})})
 
 
 def move_photos(api, project, ids, label):
@@ -150,7 +175,7 @@ def trained(server):
     app, api = server
     project = create(api, "검사 분류")
     job = imported(api, project)
-    assert job["import"] == {"added": 16, "skipped": []}
+    assert job["import"] == {"added": 16, "skipped": [], "recordedDefects": 0}
     listing = photos(api, project)
     assert listing["counts"] == {"total": 16, "train": 12, "val": 4, "test": 0, "unlabeled": 0,
                                  "labels": {"NG": 8, "OK": 8}}
@@ -173,6 +198,15 @@ def trained(server):
     started = api.post(f"/api/v2/projects/{project}/training", json={"speed": "fast"})
     assert started.status_code == 202, started.text
     model = started.json()["id"]
+    # No status request settles this run. The worker must publish it by itself.
+    from backend.api.v2 import store
+    from backend.tests.test_crosscheck_paths import until
+    from backend.tests.test_operating_model import _project
+    current = _project(app, project)
+    until(lambda: store.job_entry(current, model)["last_state"] in ("done", "failed"), 180)
+    assert store.job_entry(current, model)["last_state"] == "done"
+    from backend.api.v2 import routes
+    until(lambda: routes._kept_evaluation(current, model) is not None, 60)
     done = wait(api, project, model)
     assert done["state"] == "done" and done["modelId"] == model and done["device"] == "cpu", done
     return project, model
@@ -210,7 +244,10 @@ def test_journey_predict_one_new_photo(server, trained, tmp_path, monkeypatch):
                         files={"file": ("new.png", png(dot=200), "image/png")})
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["prediction"] in {"OK", "NG"} and body["verdict"] in {"OK", "NG", "REVIEW"}
+    assert body["prediction"] in {"OK", "NG"}
+    # The model was just trained and has no field evidence: a normal top label goes to a person and never
+    # passes, and only a defect prediction can be a reject.
+    assert body["verdict"] in ({"REVIEW"} if body["prediction"] == "OK" else {"NG", "REVIEW"}), body
     assert 0 < body["confidence"] <= 1
     assert not list((Path(app.state.project_dir)).glob("*/v2/predict/*")), "the uploaded photo is not kept"
     data = io.BytesIO()
@@ -466,16 +503,24 @@ def test_predict_without_a_normal_class_returns_the_top_label_and_no_verdict(ser
     assert body["verdict"] is None  # no class is a recognised normal class
 
 
+def stored_threshold(app, project, value):
+    """Prepare a project whose stored threshold is ``value``. The route takes none that makes a pass easier."""
+    from backend.api.v2 import store
+    folder, = Path(app.state.project_dir).glob(f"*-{project}")
+    with store.transaction({"project_dir": str(folder), "task": "classification"}) as state:
+        state["review_threshold"] = value
+
+
 def test_predict_holds_a_normal_top_label_without_prospective_evidence(server, trained):
     app, api = server
     project, model = trained
-    assert api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": 0}).status_code == 200
+    stored_threshold(app, project, 0)   # the route takes no looser rule
     try:
         body = api.post(f"/api/v2/projects/{project}/models/{model}/predict",
                         files={"file": ("new.png", png(dot=201), "image/png")}).json()
         assert body["verdict"] == ("REVIEW" if body["prediction"] == "OK" else "NG")
     finally:
-        api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": None})
+        stored_threshold(app, project, None)
 
 
 def test_wrapper_folder_is_stripped_despite_hidden_and_non_image_files(server):
@@ -508,7 +553,7 @@ def test_same_class_across_korean_folder_spellings_keeps_its_first_name(server, 
     assert duplicate.status_code == 409 and duplicate.json()["code"] == "label_exists"
     renamed = api.patch(base + "/labels/" + initial[1], json={"name": other[0]})
     assert renamed.status_code == 409 and renamed.json()["code"] == "label_exists"
-    assert api.patch(base, json={"normalLabel": other[0]}).json()["normalLabel"] == initial[0]
+    assert save_good_label(api, base, other[0]).json()["normalLabel"] == initial[0]
     assert photos(api, project)["counts"]["labels"] == dict.fromkeys(initial, 2)
 
 
@@ -538,7 +583,7 @@ def test_legacy_equivalent_labels_stay_separate_until_the_operator_renames_one(s
         state["normal_label"] = "양품"
     before = photos(api, project)["counts"]["labels"]
     assert before == {"양품": 3, alias: 0, "불량": 3}
-    selection = api.patch(base, json={"normalLabel": alias})
+    selection = save_good_label(api, base, alias)
     assert selection.status_code == 422 and selection.json()["code"] == "ambiguous_label"
     automatic = api.post(base + "/training", json={"candidateBudget": 2})
     assert automatic.status_code == 422 and automatic.json()["code"] == "ambiguous_label"
@@ -684,7 +729,7 @@ def test_detection_search_without_candidates_picks_its_own(server, monkeypatch):
     project = create(api, "후보 없는 탐색", task="detection")
     chosen = []
 
-    def stop_before_training(request, project_, candidates, max_runs):
+    def stop_before_training(request, project_, candidates, max_runs, **kwargs):
         chosen.extend(candidates)
         raise ApiV2Error(409, "stopped_by_test", "시험이 학습 시작 전에 멈췄습니다.")
 
@@ -715,18 +760,31 @@ def test_wrong_photo_keeps_its_photo_after_it_is_moved(server):
     assert all(latest[pid] == split for pid, split in before.items())
     new_ids = latest.keys() - before.keys()
     assert len(new_ids) == 2 and all(latest[pid] in ("train", "val") for pid in new_ids)
+    # The newly added photos change only the catalogue indicator, not the evaluation.
+    _, _, added_sheets = files(api, api.post(report_url))
     wrong = first["mistakes"][0]["photo"]
     other = "NG" if wrong["label"] == "OK" else "OK"
-    assert relabel(api, project, wrong, other).status_code == 200
+    if other == "OK":
+        # A missed defect becomes good only with a second person. Another defect label is an ordinary correction.
+        refused = relabel(api, project, wrong, other, reason="원본의 표면을 다시 확인했습니다.")
+        assert refused.status_code == 409 and refused.json()["code"] == "label_confirmation_required"
+        other = "긁힘"
+        assert api.post(f"/api/v2/projects/{project}/labels", json={"name": other}).status_code in (200, 201)
+    assert relabel(api, project, wrong, other, reason="원본의 표면을 다시 확인했습니다.").status_code == 200
     after = api.get(f"/api/v2/projects/{project}/models/{model}/results")
     assert after.status_code == 200, after.text
     body = after.json()
+    for key in ("evaluationOrientation", "evaluationRequired"):
+        notice = body.pop(key)
+        assert (notice["status"], notice["change"], notice["photos"]) == ("inputs", "labels", 1)
     assert body == first
     # A correction joins live revisions only on request. Its read must not alter the frozen evidence.
     edit_url = f"/api/v2/projects/{project}/models/{model}/results?includeCurrentLabels=true"
     editable = api.get(edit_url).json()
     target = editable.pop("currentLabels")[wrong["id"]]
     assert target == dict(label=other, revision=wrong["revision"] + 1, predictionAvailable=True)
+    for key in ("evaluationOrientation", "evaluationRequired"):
+        assert editable.pop(key) == after.json()[key]
     assert editable == first
     label_url = f"/api/v2/projects/{project}/photos/{wrong['id']}"
     stale = api.patch(label_url, json=dict(label=wrong["label"], revision=wrong["revision"], existingLabelOnly=True))
@@ -741,22 +799,51 @@ def test_wrong_photo_keeps_its_photo_after_it_is_moved(server):
     moved = next(m for m in body["mistakes"] if m["photo"]["id"] == wrong["id"])
     assert moved["photo"]["label"] == wrong["label"] and moved["truth"] == wrong["label"]  # truth as evaluated
     assert api.delete(f"/api/v2/projects/{project}/photos/{wrong['id']}").status_code == 200
-    gone = next(m for m in api.get(f"/api/v2/projects/{project}/models/{model}/results").json()["mistakes"]
-                if m["name"] == moved["name"])
+    removed = api.get(f"/api/v2/projects/{project}/models/{model}/results").raise_for_status().json()
+    for key in ("evaluationOrientation", "evaluationRequired"):
+        notice = removed.pop(key)
+        assert (notice["status"], notice["change"], notice["photos"]) == ("inputs", "gone", 1)
+    assert removed == first
+    gone = next(m for m in removed["mistakes"] if m["name"] == moved["name"])
     assert gone == moved
     assert api.get(edit_url).json()["currentLabels"][wrong["id"]] is None
     archived = api.get(gone["photo"]["thumbnailUrl"])
     assert archived.status_code == 200 and archived.headers["content-type"] == "image/jpeg"
 
-    _, _, later_sheets = files(api, api.post(report_url))
+    _, workbook, later_sheets = files(api, api.post(report_url))
     # All historical answers are identical. Apart from the document identity the live catalogue
-    # indicator must change in exactly one cell, from unchanged to changed.
+    # indicator must change in exactly one cell, from unchanged to changed. The first sheet is the first page: it says
+    # that its figures are of the training time (test_papers_first_page_2026_12_24.py).
     import re
+    original_sheets, added_sheets = (sheets.split("</worksheet>", 1)[1] for sheets in (original_sheets, added_sheets))
     identity = r"\d{4}-\d{2}-\d{2}T[\d:.+-]+Z?|\d{4}-\d{2}-\d{2} \d{2}:\d{2}|RPT-[0-9A-F]{10}"
     indicator = r'(>데이터 변경</t></is></c><c [^>]+><is><t [^>]+>)없음(</t>)'
     expected, replacements = re.subn(indicator, r"\g<1>있음\g<2>", original_sheets)
     assert replacements == 1
-    assert re.sub(identity, "", later_sheets) == re.sub(identity, "", expected)
+    assert re.sub(identity, "", added_sheets) == re.sub(identity, "", expected)
+
+    # Once an evaluated photo is gone the workbook separates the dated record from today's figures.
+    from xml.etree import ElementTree
+    from backend.api.v2.display_names import local_timestamp
+
+    def rows(sheet):
+        return [tuple("".join(cell.itertext()) for cell in row)
+                for row in ElementTree.fromstring(sheet + "</worksheet>").findall(".//{*}row")]
+
+    assert "이전 평가 기록 · 현재 검사 성능 아님" in workbook
+    _, info, record, end = later_sheets.split("</worksheet>")
+    assert end == ""
+    reason = "평가한 사진 1장이 현재 목록에 없습니다."
+    now = rows(re.sub(identity, "", info))
+    previous = rows(re.sub(identity, "", expected.split("</worksheet>")[0]))
+    assert now[:-4] == previous[:previous.index(("시험 사진", str(first["splitCounts"]["test"]))) + 1]
+    assert now[-4:] == [("다시 평가 필요", reason + " 다시 평가할 시험 사진이 없으므로 다시 학습하십시오."),
+                        ("놓친 불량", "다시 평가 필요"), ("과검출", "다시 평가 필요"), ("재검", "다시 평가 필요")]
+    facts = first["evaluationFacts"]
+    assert rows(record) == [
+        ("항목", "값"), ("평가 시각", local_timestamp(first["evaluatedAt"])), ("평가 사진", str(first["total"])),
+        ("불량 사진", str(facts["defects"])), ("놓친 불량", str(facts["missed"])),
+        ("정답과 같게 분류한 사진", str(first["correct"])), ("사용 제한", reason)]
 
 
 # ---------------------------------------------------------------- label roles, review verdict, project delete, resend
@@ -802,26 +889,36 @@ def test_recorded_normal_label_drives_pass_fail_and_review(server):
     # Review below the threshold
     assert api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": 0.99}).json()["reviewThreshold"] == 0.99
     assert judge()["verdict"] == "REVIEW"
-    assert api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": None}).json()["reviewThreshold"] == 0.6
+    # The default is looser than .99: a reset is refused as any looser value is.
+    reset = api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": None})
+    assert (reset.status_code, reset.json()["code"]) == (422, "looser_pass_rule")
     assert api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": 1.5}).status_code == 422
-    api.patch(f"/api/v2/projects/{project}", json={"reviewThreshold": 0})
+    stored_threshold(app, project, None)
+    assert api.get(f"/api/v2/projects/{project}").json()["reviewThreshold"] == 0.6
+    stored_threshold(app, project, 0)
     # Renaming the normal label keeps the role, also for the model trained with the old name
     renamed = api.patch(f"/api/v2/projects/{project}/labels/좋음", json={"name": "합격"})
     assert renamed.json()["normalLabel"] == "합격"
     body = judge()
     assert body["prediction"] in {"좋음", "나쁨"} and body["verdict"] == ("REVIEW" if body["prediction"] == "좋음" else "NG")
-    # Another label taking the old name is not normal
-    api.patch(f"/api/v2/projects/{project}/labels/나쁨", json={"name": "좋음"})
-    assert "좋음" not in state_of(app, project)["normal_aliases"]
+    # The model still answers with the old name of the good label. A defect label that took it would make every
+    # defect passed under that name look correct, so the rename is refused.
+    refused = api.patch(f"/api/v2/projects/{project}/labels/나쁨", json={"name": "좋음"})
+    assert refused.status_code == 409 and refused.json()["code"] == "label_name_used"
+    # A new label may not take it either
+    refused = api.post(f"/api/v2/projects/{project}/labels", json={"name": "좋음"})
+    assert refused.status_code == 409 and refused.json()["code"] == "label_name_used"
+    assert state_of(app, project)["normal_aliases"] == ["좋음"]
+    api.post(f"/api/v2/projects/{project}/labels", json={"name": "우수"}).raise_for_status()
     assert api.get(f"/api/v2/projects/{project}").json()["normalLabel"] == "합격"
     # Changing the role later must name an existing label; null clears it
-    assert api.patch(f"/api/v2/projects/{project}", json={"normalLabel": "없는것"}).status_code == 404
-    assert api.patch(f"/api/v2/projects/{project}", json={"normalLabel": "좋음"}).json()["normalLabel"] == "좋음"
-    assert api.patch(f"/api/v2/projects/{project}", json={"normalLabel": None}).json()["normalLabel"] is None
+    assert save_good_label(api, f"/api/v2/projects/{project}", "없는것").status_code == 404
+    assert save_good_label(api, f"/api/v2/projects/{project}", "우수").json()["normalLabel"] == "우수"
+    assert save_good_label(api, f"/api/v2/projects/{project}", None).json()["normalLabel"] is None
     assert judge()["verdict"] is None  # 합격/좋음 are not built-in normal names
     # Deleting the (empty) normal label removes the role
     api.post(f"/api/v2/projects/{project}/labels", json={"name": "보류"})
-    api.patch(f"/api/v2/projects/{project}", json={"normalLabel": "보류"})
+    save_good_label(api, f"/api/v2/projects/{project}", "보류")
     deleted = api.delete(f"/api/v2/projects/{project}/labels/보류")
     assert deleted.json()["normalLabel"] is None
 
@@ -849,9 +946,9 @@ def test_no_good_label_is_distinct_from_legacy_automatic_roles(server, variant):
     # Merely changing display metadata must not change the policy.
     api.patch(url, json={"variant": None if variant else "kinds"}).raise_for_status()
     roles(set() if variant else {"합격"})
-    api.patch(url, json={"normalLabel": "REVIEW"}).raise_for_status()
+    save_good_label(api, url, "REVIEW").raise_for_status()
     roles({"REVIEW"})
-    api.patch(url, json={"normalLabel": None}).raise_for_status()
+    save_good_label(api, url, None).raise_for_status()
     roles(set())
 
 
@@ -923,16 +1020,64 @@ def test_delete_project_removes_only_its_folder_and_refuses_while_training(serve
     assert api.delete(f"/api/v2/projects/{project}").status_code == 404
 
 
-def test_duration_estimate_uses_finished_matching_run(server,trained):
+def test_duration_estimate_uses_finished_matching_run(server, trained):
     _, api = server
     project, jid = trained
     base = f"/api/v2/projects/{project}"
-    view = api.get(base+"/training/estimate").json()
-    job = api.get(base+"/jobs/"+jid).json()
+    job = wait(api, project, jid, until=("failed", "stopped"),
+               condition=lambda row: row["state"] == "done" and row.get("finishedAt"), timeout=30)
+    assert job["state"] == "done" and job["finishedAt"], job
+    view = api.get(base+"/training/estimate").raise_for_status().json()
     assert view["basis"]["task"] == "classification"
     assert {"jobId":jid,"seconds":job["elapsedSeconds"]} in view["basis"]["samples"]
     assert view["estimatedSeconds"] > 0
     assert api.get(base+"/training/estimate?speed=precise").json()["basis"] is None
+
+
+def test_estimate_after_done_before_the_ledger_commits(server, monkeypatch):
+    from backend.api.routes_training import TrainingLedgerLink
+
+    _, api = server
+    project = create(api)
+    imported(api, project)
+    base = f"/api/v2/projects/{project}"
+    entered, release, committed = threading.Event(), threading.Event(), threading.Event()
+    submitted = threading.Event()
+    finish = TrainingLedgerLink.finished
+
+    def paused(link, status, error=None):
+        if not submitted.wait(30) or link.job_id != jid:
+            return finish(link, status, error)
+        entered.set()
+        if not release.wait(240):
+            return finish(link, status, error)
+        finish(link, status, error)
+        committed.set()
+
+    # The worker has published the model and released its lock when it calls finished.
+    monkeypatch.setattr(TrainingLedgerLink, "finished", paused)
+    try:
+        started = api.post(base + "/training", json={"speed": "fast"}).raise_for_status()
+        jid = started.json()["id"]
+        submitted.set()
+        assert entered.wait(180), f"{jid} did not reach ledger completion"
+        first = api.get(base + "/jobs/" + jid).raise_for_status().json()
+        assert first["state"] == "running" and first["stage"] == "finishing", first
+        assert not first.get("modelId")
+        wait_for_model_timings()
+    finally:
+        release.set()
+    assert committed.wait(60), f"{jid} did not finish writing the ledger"
+    first = wait(api, project, jid)
+    assert first["state"] == "done", first
+    estimate = api.get(base + "/training/estimate").raise_for_status().json()
+    # No further read should be needed to record the sample.
+    job = api.get(base + "/jobs/" + jid).raise_for_status().json()
+    assert job["finishedAt"] and job["elapsedSeconds"] > 0, job
+    sample = {"jobId": jid, "seconds": job["elapsedSeconds"]}
+    again = api.get(base + "/training/estimate").raise_for_status().json()
+    assert sample in again["basis"]["samples"], again
+    assert sample in estimate["basis"]["samples"], estimate
 
 
 def test_classification_model_list_reads_only_jobs_and_metadata(server, monkeypatch):
@@ -948,3 +1093,75 @@ def test_classification_model_list_reads_only_jobs_and_metadata(server, monkeypa
 
     monkeypatch.setattr(photo_pages, "records", records)
     assert api.get(f"/api/v2/projects/{project}/models").json() == {"items": [], "activeModelId": None}
+
+
+def test_worker_evaluates_once_without_holding_the_project(server, monkeypatch, caplog):
+    from backend.api import routes_training
+    from backend.api.v2 import durations, model_timing, routes, store, training_curves
+    from backend.assistant.comparison_preview import preview_comparison
+    from backend.tests.test_operating_model import _project
+
+    app, api = server
+    pid = create(api, "학습 종료와 조회")
+    imported(api, pid, offset=1750)
+    project = _project(app, pid)
+    entered, release, queued, resume, curve = (threading.Event() for _ in range(5))
+    calls = []
+    evaluate = routes._evaluate
+
+    def held(request, current, mid, *args, **kwargs):
+        if current["id"] == pid:
+            calls.append(mid)
+            entered.set()
+            assert release.wait(60)
+        return evaluate(request, current, mid, *args, **kwargs)
+
+    def measure(*args):
+        calls.append("timing")
+        queued.set()
+        assert resume.wait(60)
+        raise RuntimeError("timing unavailable")
+
+    def final_curve(*args):
+        calls.append("curve")
+        curve.set()
+        raise OSError("curve unavailable")
+
+    def unavailable(*args):
+        calls.append("duration")
+        raise OSError("estimate unavailable")
+
+    monkeypatch.setattr(routes, "_evaluate", held)
+    monkeypatch.setattr(durations, "record", unavailable)
+    monkeypatch.setattr(model_timing, "after_training", measure)
+    monkeypatch.setattr(training_curves, "observe", final_curve)
+    base = f"/api/v2/projects/{pid}"
+    started = api.post(base + "/training", json={"speed": "fast"}).raise_for_status()
+    mid = started.json()["id"]
+    lock = store.project_lock(project)
+    try:
+        assert entered.wait(180)
+        assert lock.acquire(timeout=5), "evaluation held the project lock"
+        lock.release()
+        assert api.get(base).raise_for_status().json()["id"] == pid
+        manager, jobs = routes_training.training_job_manager, routes_training.job_ledger()
+        assert routes_training._own_data_folder(jobs.path.parent)
+        routes_training._ledger_maintenance_tick(manager, jobs)
+        assert calls == [mid]
+        release.set()
+        assert queued.wait(60)
+        if lock.acquire(blocking=False):
+            lock.release()
+            pytest.fail("done was visible before timing was queued")
+    finally:
+        release.set()
+        resume.set()
+    assert curve.wait(60)
+    from backend.tests.test_crosscheck_paths import until
+    until(lambda: f"Could not record final training curve for {mid}" in caplog.text)
+    assert wait(api, pid, mid)["state"] == "done"
+    assert store.job_entry(project, mid)["last_state"] == "done"
+    assert preview_comparison(project, {"administrator": True}, [mid])["comparisonSplit"] == "val"
+    assert calls == [mid, "duration", "timing", "curve"]
+    for what in ("record training duration", "queue model timing", "record final training curve"):
+        assert f"Could not {what} for {mid}" in caplog.text

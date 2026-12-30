@@ -1,5 +1,5 @@
 import { assistant as M } from '../messages';
-import { recordedModelName } from '../domain/modelNames';
+import { assistantLocal as L } from '../messages.assistantLocal';
 import { readableText } from '../domain/readableText';
 import { jobKind, startJobKind, type JobKind } from './jobProgress';
 import { inspectionSnapshot } from './inspectionProgress';
@@ -87,10 +87,15 @@ export interface ApprovalItem {
   tool: string;
   operationTitle?: string;
   target: NonNullable<ServerEvent['target']>;
+  writeValues?: unknown;
+  pendingFiles?: ServerEvent['pendingFiles'];
+  pendingTranscript?: ServerEvent['pendingTranscript'];
   photoCount: number | null;
   modelCount: number | null;
   recoverable: boolean | null;
+  loss?: string;
   decision: 'approved' | 'rejected' | null;
+  notExecuted?: 'expired' | 'refused';
 }
 export interface FinalItem {
   kind: 'final';
@@ -114,6 +119,8 @@ export interface ErrorItem {
   tool?: string;
   /** 사내 설치 모델 연결의 실패 코드 (assistant_local_…) */
   code?: string;
+  /** 도우미가 하지 않고 사람이 직접 처리할 화면 (assistant_own_page) */
+  place?: unknown;
 }
 export type TimelineItem =
   PlanItem | StepItem | QuestionItem | FilesItem | ApprovalItem | FinalItem | ErrorItem;
@@ -176,7 +183,9 @@ function linkFor(
       return 'settings#project-members';
     case 'patch_project':
       return approved &&
-        (Object.hasOwn(approved, 'missRateTarget') || Object.hasOwn(approved, 'targetReviewShare'))
+        ['missRateTarget', 'targetReviewShare', 'fieldSettings'].some((key) =>
+          Object.hasOwn(approved, key),
+        )
         ? 'settings#pass-targets'
         : 'data';
     case 'create_project':
@@ -346,16 +355,23 @@ export function labelName(t: Pick<Timeline, 'aliases' | 'aliasOrder'>, value: st
 
 /**
  * 본문 속의 별칭(label_…), 사진 ID(p_…), 모델 ID(job_…)를 화면에 보일 이름으로 바꾼다.
- * 모델은 서버가 준 표시 이름, 모르면 짧은 모델 번호로 부른다 (내부 식별자를 그대로 보이지 않는다).
+ * 모델은 서버가 준 표시 이름, 모르면 이름을 확인할 수 없다고 말한다 (내부 식별자를 그대로 보이지 않는다).
  */
 export function withLabels(
   t: Pick<Timeline, 'aliases' | 'aliasOrder'> & Partial<Pick<Timeline, 'names'>>,
   text: string,
 ): string {
-  return text
-    .replace(/label_[0-9a-f]{12}/g, (m) => labelName(t, m))
-    .replace(/p_[0-9a-f]{32}/g, (m) => t.names?.[m] ?? m)
-    .replace(/job_(?:[a-z]+_)*[0-9a-f]{8,}/g, (m) => t.names?.[m] ?? recordedModelName(null, m));
+  return (
+    text
+      .replace(/label_[0-9a-f]{12}/g, (m) => labelName(t, m))
+      .replace(/\bp_[0-9a-f]{32}\b/g, (m) => t.names?.[m] ?? L.unnamed.photo)
+      .replace(/\bs_[0-9a-f]{32}\b/g, (m) => t.names?.[m] ?? L.unnamed.snapshot)
+      .replace(/\bjob_(?:[a-z]+_)*[0-9a-f]{8,}\b/g, (m) => t.names?.[m] ?? L.unnamed.model)
+      // 라인 키의 번호는 장비의 기록과 대조하는 값이라 화면처럼 그대로 보인다.
+      .replace(/(키 번호[\s·:]*)?\b[0-9a-f]{32}\b/g, (m, key) =>
+        key ? m : (t.names?.[m] ?? L.unnamed.thing),
+      )
+  );
 }
 
 /** 서버가 결과와 함께 준 표시 이름: 별칭 → 이름표, 사진 ID → 파일 이름 */
@@ -412,6 +428,16 @@ export function foldEvents(
   }
 
   for (const ev of events) {
+    const pending = openApproval(t);
+    if (
+      pending &&
+      (pending.pendingFiles !== undefined || pending.pendingTranscript !== undefined)
+    ) {
+      const item = { ...pending };
+      delete item.pendingFiles;
+      delete item.pendingTranscript;
+      replace(t.items.length - 1, item);
+    }
     const amount =
       typeof ev.usage === 'number' &&
       Number.isSafeInteger(ev.usage) &&
@@ -574,9 +600,15 @@ export function foldEvents(
           tool: approvalTool(ev),
           ...(ev.operationTitle ? { operationTitle: ev.operationTitle } : {}),
           target: ev.target ?? {},
+          ...(ev.writeValues === undefined ? {} : { writeValues: ev.writeValues }),
+          ...(ev.pendingFiles === undefined ? {} : { pendingFiles: ev.pendingFiles }),
+          ...(ev.pendingTranscript === undefined
+            ? {}
+            : { pendingTranscript: ev.pendingTranscript }),
           photoCount: ev.projectPhotoCount ?? null,
           modelCount: ev.projectModelCount ?? null,
           recoverable: ev.recoverable ?? null,
+          ...(ev.loss ? { loss: ev.loss } : {}),
           decision: null,
         });
         break;
@@ -591,7 +623,12 @@ export function foldEvents(
         if (index >= 0)
           replace(index, {
             ...(t.items[index] as ApprovalItem),
-            decision: (ev.approved ?? !ev.text.includes('거절')) ? 'approved' : 'rejected',
+            decision:
+              ev.approved === true || (ev.approved == null && ev.text === '작업을 승인했습니다.')
+                ? 'approved'
+                : ev.approved === false || ev.text.includes('거절')
+                  ? 'rejected'
+                  : null,
           });
         break;
       }
@@ -608,6 +645,19 @@ export function foldEvents(
         break;
       case 'error': {
         const status = ev.status ?? null;
+        // 승인 직후 실행 전에 프로젝트를 다시 읽는다. 그 조회에서 거부된 일도 카드에 알린다.
+        // 승인한 작업 자체의 실행 기록이 있으면 그 뒤의 실패로 앞선 결정을 바꾸지 않는다.
+        const index = lastIndex((item) => item.kind !== 'step' || item.tool !== 'get_project');
+        const previous = t.items[index];
+        if (
+          previous?.kind === 'approval' &&
+          previous.decision !== 'rejected' &&
+          (status === 401 || status === 403 || status === 412 || status === 422)
+        )
+          replace(index, {
+            ...previous,
+            notExecuted: status === 401 ? 'expired' : 'refused',
+          });
         t.items.push({
           kind: 'error',
           id,
@@ -616,6 +666,7 @@ export function foldEvents(
           reason: reasonFor(status, t.items[t.items.length - 1]),
           ...(ev.reason ? { code: ev.reason } : {}),
           ...(ev.tool ? { tool: ev.tool } : {}),
+          ...(ev.place ? { place: ev.place } : {}),
         });
         break;
       }

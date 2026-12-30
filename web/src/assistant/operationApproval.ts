@@ -1,5 +1,6 @@
-import { formatRunName, formatShortId, formatStamp } from '../domain/format';
+import { formatEventTime, formatStamp } from '../domain/format';
 import { modelNumber } from '../domain/modelNames';
+import { unnamedModel } from './cardNames';
 import { num } from '../domain/num';
 import { assistant as M } from '../messages';
 import { assistantLocal as L } from '../messages.assistantLocal';
@@ -41,9 +42,8 @@ function watchStart(target: Target) {
     defaultIntervalSeconds,
   } = target;
   const interval = expectedIntervalSeconds ?? defaultIntervalSeconds;
-  const number = model(target.model_id);
   if (
-    !number ||
+    !model(target.model_id) ||
     !readable(folder) ||
     !hash(target.inputRevision) ||
     !publication ||
@@ -68,7 +68,7 @@ function watchStart(target: Target) {
   if (!dest) return null;
   return [
     '입력 폴더 · ' + folder,
-    '현재 운영 모델 번호 · ' + number,
+    ...unnamedModel(target),
     dest,
     '사진이 들어오는 방식 · ' + line.watch.arrival[publication].label,
     '안정화 대기 시간 ' + quietSeconds + '초 · 최대 ' + num(maxAttempts) + '회 시도',
@@ -107,7 +107,7 @@ function retiredRun(item: ApprovalItem, run: Record<string, unknown>) {
       '장 처리 · 미처리 ' +
       num(total - processed) +
       '장',
-    '재검 대기 ' + num(reviewCount) + '장 · 재검토 필요 ' + num(needsReviewCount) + '장',
+    '확인 대기 ' + num(reviewCount) + '장 · 재검토 필요 ' + num(needsReviewCount) + '장',
     '사람의 판정 이력 · 사진 ' + num(decisions) + '건 · 영역 ' + num(regionDecisions) + '건',
   ];
   switch (item.tool) {
@@ -163,12 +163,18 @@ export function operationChanges(item: ApprovalItem): string[] | null {
       : '입력 기록 미확인';
   const lines = [
     source,
-    run.createdAt ? formatRunName(run.createdAt, jid) : '시작 시각 미확인',
-    '검사 번호 ' + formatShortId(jid) + ' · 모델 번호 ' + model(run.modelId),
+    run.createdAt ? '시작 시각 · ' + formatEventTime(run.createdAt) : '시작 시각 미확인',
+    ...unnamedModel(target),
     (run.archived ? '보관함 · ' : '') +
-      (run.trial ? '시험 검사 · ' : '') +
+      (run.trial ? '비운영 검사 · ' : '') +
       M.results.inspection.state[run.state]!,
   ];
+  if (run.watch && run.state === 'failed')
+    lines.push(
+      readable(run.stopReason)
+        ? '중지 사유 · ' + run.stopReason
+        : '중지 사유가 기록되지 않았습니다.',
+    );
   if (run.copyTo !== undefined) {
     if (!run.watch || !readable(run.copyTo)) return null;
     lines.push('실시간 복사 폴더 등록 이름 · ' + run.copyTo);
@@ -207,13 +213,14 @@ export function copyNeedsAttention(item: TimelineItem): boolean {
 
 export function copyReceipt(
   title: string,
-  { processed, copiedCount: copied }: Record<string, unknown>,
+  { processed, copiedCount: copied, restoredHeld }: Record<string, unknown>,
 ) {
   if (!count(processed) || !count(copied) || copied > processed)
     return { title, lines: [O.missingCount], warningLines: [0] };
   if (processed === 0) return { title, lines: [O.empty], warningLines: [0] };
   const summary = O.copied(processed, copied);
+  const held = count(restoredHeld) && restoredHeld > 0 ? [O.restoredHeld(restoredHeld)] : [];
   return processed === copied
-    ? { title, lines: [summary] }
-    : { title, lines: [summary, O.partial(processed - copied)], warningLines: [1] };
+    ? { title, lines: [summary, ...held] }
+    : { title, lines: [summary, O.partial(processed - copied), ...held], warningLines: [1] };
 }

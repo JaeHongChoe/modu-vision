@@ -85,15 +85,38 @@ export function createHttpAssistant(options: ClientOptions = {}): AssistantApi {
       });
     },
     events: async (runId, after) => {
-      const { data: page, headers } = await http.getWithHeaders<Partial<EventsPage>>(
+      const { data: page, headers } = await http.jsonWithHeaders<Partial<EventsPage>>(
         `${base}/runs/${encodeURIComponent(runId)}/events?after=${after}`,
+        { signal: AbortSignal.timeout(30_000) },
       );
+      const events = page.events ?? [];
+      // 전사 원문은 이 응답의 대기 요청에만 연결한다. 저장된 사건에 섞여 있으면 무시한다.
+      for (const event of events) delete event.pendingTranscript;
+      // 예전 기록은 계속 읽을 수 있다. 승인 대기 중인 실제 요청에 값 목록이 없으면 실행을 막는다.
+      const pending = events.at(-1);
+      if (page.state === 'approval' && pending?.type === 'approval') {
+        if (pending.writeValues === undefined) pending.writeValues = null;
+        if (pending.tool === 'accept') {
+          const draft = page.pendingTranscript;
+          pending.pendingTranscript =
+            draft && draft.requestId === pending.requestId && draft.projectId === page.project
+              ? draft
+              : null;
+        }
+        if (pending.tool === 'import_photos' || pending.tool === 'inspect_uploaded') {
+          const files = page.pendingFiles;
+          pending.pendingFiles =
+            files && files.requestId === pending.requestId && files.tool === pending.tool
+              ? files
+              : null;
+        }
+      }
       return {
         connection: connection(headers),
         project: page.project ?? null,
         state: page.state ?? 'failed',
         message: page.message ?? '',
-        events: page.events ?? [],
+        events,
         labelChoices: page.labelChoices ?? {},
         cursor: page.cursor ?? after,
       };
@@ -101,12 +124,18 @@ export function createHttpAssistant(options: ClientOptions = {}): AssistantApi {
     answer: async (runId, requestId, answer) => {
       await http.post(`${base}/runs/${encodeURIComponent(runId)}/answer`, { requestId, answer });
     },
-    approve: async (runId, requestId, approve) => {
-      const data = await http.post<AssistantApproval>(
+    approve: async (runId, requestId, approve, visibleMs) => {
+      const data = await http.json<AssistantApproval>(
         `${base}/runs/${encodeURIComponent(runId)}/approval`,
-        { requestId, approve },
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ requestId, approve, visibleMs }),
+          signal: AbortSignal.timeout(30_000),
+        },
       );
-      if (approve && data?.accepted === true && data.removal) return data.removal;
+      if (data?.accepted !== true) throw new ApiError('unconfirmed', '');
+      if (approve && data.removal) return data.removal;
     },
     attachFiles: async (runId, requestId, handles) => {
       await http.post(`${base}/runs/${encodeURIComponent(runId)}/files`, { requestId, handles });

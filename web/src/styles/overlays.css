@@ -294,6 +294,9 @@ div.lightbox {
   max-width: none;
   pointer-events: none;
 }
+.toasts[data-checking] {
+  z-index: 52;
+}
 .toast {
   max-width: 100%;
   overflow-wrap: anywhere;
