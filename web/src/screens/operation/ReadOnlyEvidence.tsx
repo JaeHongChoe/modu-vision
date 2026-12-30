@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { PassEvidence } from '../../api/passEvidence';
+import { useRelease } from '../../api/release';
 import { evidence as E } from '../../messages.evidence';
 import { overview as M } from '../../messages.operation';
 import { helpPath } from '../help/manual';
@@ -26,6 +27,7 @@ export function ReadOnlyEvidence({
   label: string;
   groupingShown?: boolean;
 }) {
+  const { automaticPass } = useRelease();
   const sample = fieldSample(evidence);
   const target = readableTarget(evidence);
   const upper = readableUpper(evidence, sample);
@@ -40,10 +42,14 @@ export function ReadOnlyEvidence({
             ? E.field.fieldValue(sample.defects, sample.caught, sample.missed)
             : M.state.unknownCount}
         </dd>
-        <dt>{E.fact.bound}</dt>
-        <dd>{bound}</dd>
-        <dt>{M.state.target}</dt>
-        <dd>{target === null ? M.state.unknownCount : M.state.targetValue(target)}</dd>
+        {automaticPass && (
+          <>
+            <dt>{E.fact.bound}</dt>
+            <dd>{bound}</dd>
+            <dt>{M.state.target}</dt>
+            <dd>{target === null ? M.state.unknownCount : M.state.targetValue(target)}</dd>
+          </>
+        )}
       </dl>
       {!sample && <p className="small warn">{M.state.damaged}</p>}
       {!groupingShown &&
@@ -53,8 +59,8 @@ export function ReadOnlyEvidence({
           <FieldGroupingNote approximate={evidence.field.approximateUnits} />
         )}
       {evidence.field && <p className="small muted">{E.field.order}</p>}
-      <p className="small muted">{M.state.evidenceNote}</p>
-      <Link className="link" to={helpPath('auto-pass', '1-자동-합격이-열리는-기준과-조건')}>
+      {automaticPass && <p className="small muted">{M.state.evidenceNote}</p>}
+      <Link className="link" to={helpPath('auto-pass')}>
         {M.state.evidenceHelp}
       </Link>
     </details>

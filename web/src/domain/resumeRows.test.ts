@@ -1,10 +1,46 @@
 import { describe, expect, it } from 'vitest';
-import { matchingProjects, resumeRows } from './resumeRows';
+import { matchingProjects, operatingFirst, resumeRows, shownAbove } from './resumeRows';
 
 const projects = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `p${i + 1}` }));
 const ids = (rows: readonly { id: string }[]) => rows.map((r) => r.id);
 
+describe('operatingFirst', () => {
+  it('운영 중인 프로젝트를 먼저, 그다음은 최근에 검사한 순서로 두고 검사가 없으면 받은 순서를 지킨다', () => {
+    const rows = [
+      { id: 'empty' },
+      { id: 'stopped', activeModelId: 'm', modelFilesChangedAt: '2026-01-01' },
+      { id: 'tried', activeModelId: null },
+      { id: 'older', activeModelId: 'm' },
+      { id: 'newer', activeModelId: 'm' },
+      { id: 'empty2' },
+    ];
+    const at: Record<string, string> = {
+      tried: '2026-01-04T00:00:00Z',
+      older: '2026-01-02T00:00:00Z',
+      newer: '2026-01-03T00:00:00Z',
+    };
+    expect(ids(operatingFirst(rows, (row) => at[row.id]))).toEqual([
+      'newer',
+      'older',
+      'tried',
+      'empty',
+      'stopped',
+      'empty2',
+    ]);
+  });
+});
+
 describe('resumeRows', () => {
+  it('보기 전용 계정에는 확인 목록이 없으므로 재검이 남은 운영 프로젝트도 먼저 보인다', () => {
+    const all = projects(8);
+    const waiting = [{ project: { id: 'p1' } }, { project: { id: 'p2' } }];
+    const first = (above: ReadonlySet<string>) => ids(resumeRows(all, above, false, 5))[0];
+    expect(first(shownAbove(true, [], waiting))).toBe('p1');
+    // 목록에 이름이 나온 사람에게는 되풀이하지 않는다
+    expect(first(shownAbove(true, waiting, waiting))).toBe('p3');
+    expect(first(shownAbove(false, [], waiting))).toBe('p3');
+  });
+
   it('프로젝트가 한도 이하이면 위 목록에 나온 프로젝트도 접지 않는다', () => {
     expect(ids(resumeRows(projects(5), new Set(['p1', 'p2']), false, 5))).toEqual([
       'p1',

@@ -246,7 +246,7 @@ class JobStore:
         return dict(row) if row is not None else None
 
     def transition(self, job_id: str, expected_revision: int, event: str, payload: Any = None,
-                   fencing_token: Optional[int] = None) -> JobRef:
+                   fencing_token: Optional[int] = None, *, watch_folders=None) -> JobRef:
         now = time.time_ns()
         with self._tx() as db:
             row = self._job(db, job_id)
@@ -257,6 +257,13 @@ class JobStore:
             if row['revision'] != expected_revision:
                 raise StaleRevision(f'{job_id} is at revision {row["revision"]}, not {expected_revision}')
             state = next_state(row['state'], event)
+            if watch_folders is not None:
+                spec = json.loads(row['spec_json'])
+                if event != 'resume' or row['kind'] != 'inspection' or not spec.get('watch'):
+                    raise JobConflict('Only a restored watch can change folders.')
+                spec['watchFolderIdentity'], spec['watchCopyIdentity'], spec['folderId'] = watch_folders
+                db.execute('UPDATE jobs SET spec_json=?, spec_sha256=? WHERE id=?',
+                           (json.dumps(spec, sort_keys=True), spec_digest(spec), job_id))
             revision = row['revision'] + 1
             db.execute('UPDATE jobs SET state=?, revision=?, updated_ns=? WHERE id=?', (state, revision, now, job_id))
             if state in TERMINAL or event == 'requeue':  # a requeued job's next claim opens a new attempt

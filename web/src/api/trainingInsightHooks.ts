@@ -4,6 +4,7 @@ import { keys } from './hooks';
 import type { ModelTimingStatus, TrainingCurves } from './trainingInsight';
 
 const insightKeys = {
+  measured: (projectId: string) => ['measuredTimes', projectId] as const,
   curves: (projectId: string, runId: string) => ['trainingCurves', projectId, runId] as const,
 };
 
@@ -64,6 +65,16 @@ export function useModelTiming(projectId: string, modelId: string | null | undef
   });
 }
 
+/** 모델 종류마다 이 서버에서 잰 처리 시간. 읽지 못해도 학습 설정은 그대로 쓸 수 있으므로 오류를 알리지 않는다. */
+export function useMeasuredTimes(projectId: string) {
+  const insight = useApi().trainingInsight;
+  return useQuery({
+    queryKey: insightKeys.measured(projectId),
+    queryFn: () => (insight as NonNullable<typeof insight>).getMeasuredTimes(projectId),
+    enabled: Boolean(insight && projectId),
+  });
+}
+
 export function useMeasureModelTiming(projectId: string) {
   const insight = useApi().trainingInsight;
   const qc = useQueryClient();
@@ -73,6 +84,7 @@ export function useMeasureModelTiming(projectId: string) {
     onSuccess: (status) => {
       qc.setQueryData(keys.modelTiming(projectId, status.modelId), status);
       void qc.invalidateQueries({ queryKey: keys.models(projectId) });
+      void qc.invalidateQueries({ queryKey: insightKeys.measured(projectId) });
     },
   });
 }

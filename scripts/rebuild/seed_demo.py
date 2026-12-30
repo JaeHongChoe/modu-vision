@@ -245,6 +245,12 @@ def review(args, admin, base, run, truth):
                 base + "/review/actions",
                 json=dict(item=item["id"], action="claim"),
             )
+            # The server takes a pass only for a photo it sent to this account 0.4 s or more ago.
+            reviewer.http.get(
+                f"{reviewer.origin}{base}/inspections/{run['id']}/photos/{photo['id']}/image",
+                timeout=300,
+            ).raise_for_status()
+            time.sleep(0.5)
             reviewer.call(
                 "POST",
                 base + f"/inspections/{run['id']}/photos/{photo['id']}/decision",
