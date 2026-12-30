@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { savedRemoval } from './removal';
+import { removedName, savedRemoval } from './removal';
 import { emptyTimeline, foldEvents } from './timeline';
 import { call, ok, failed } from './testEvents';
 import type { ServerEvent } from './types';
@@ -50,4 +50,17 @@ it('같은 승인과 같은 프로젝트의 서버 결과로만 삭제 여부를
   ]) {
     expect(read(...first, call('delete_project'), ok('delete_project', result))).toBeNull();
   }
+});
+
+it('삭제한 뒤에는 마지막 승인 카드에 있던 프로젝트 이름을 쓰고 번호로 대신하지 않는다', () => {
+  const card = (projectName?: string, id = requestId): ServerEvent => ({
+    ...approval,
+    requestId: id,
+    target: { project_id: target, ...(projectName === undefined ? {} : { projectName }) },
+  });
+  const name = (...entries: ServerEvent[]) =>
+    removedName(foldEvents(emptyTimeline(), entries).items);
+  expect(name(card('표면 점검'))).toBe('표면 점검');
+  expect(name(card('이전 이름'), card('바뀐 이름', 'second'))).toBe('바뀐 이름');
+  for (const missing of [name(), name(card()), name(card(' '))]) expect(missing).toBeNull();
 });
