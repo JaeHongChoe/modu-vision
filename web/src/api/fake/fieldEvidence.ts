@@ -125,6 +125,7 @@ export function noticeFor(
   if (!opened && !closed && !(newMiss && change.stream === 'audit')) return null;
   return {
     type: opened ? 'field_gate_opened' : newMiss ? 'field_pass_miss' : 'field_gate_closed',
+    missSource: change.stream === 'unsampled' ? 'automatic' : change.stream,
     time: change.time,
     modelId: change.modelId,
     decisionId: `${change.runId}-${change.rowId}`,

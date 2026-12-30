@@ -81,7 +81,7 @@ def server_queue(request: Request, limit: Limit = 100, offset: Offset = 0) -> Se
 
     items = []
     claims = shared_leases()
-    with claims.connect() as leases:
+    with claims.reading() as leases:
         for row, name in page:
             lease = leases.execute("SELECT selector FROM leases WHERE host='local-compute' AND job_id=?", (row["id"],)).fetchone()
             selector = (lease["selector"] or "") if lease else ""

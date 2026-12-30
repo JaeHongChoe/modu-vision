@@ -165,6 +165,12 @@ class ContextRegistry:
             db.execute('INSERT INTO project_locations VALUES(?,?,?,?)', (key,workspace,identifier,path))
             return key
 
+    def registered_folders(self, identifier: str) -> list[Path]:
+        """Known locations only, without opening or normalizing a project file."""
+        with self._db() as db:
+            rows = db.execute('SELECT path FROM project_locations WHERE project_id=?', (identifier,)).fetchall()
+        return [self.root / row[0] for row in rows]
+
     def local_project(self, identifier: str, request, *, workspace_id: str | None = None):
         from backend.api.routes_project import _load_history, _load_project
         if not isinstance(identifier, str) or not re.fullmatch(_ID, identifier):
