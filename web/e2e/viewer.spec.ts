@@ -159,7 +159,7 @@ test.describe('박스 편집기', () => {
     );
   });
 
-  test('밝기·대비는 보기만 바꾸고 사진 주소와 박스는 그대로이며, 사진을 넘겨도 유지되고 원래대로 돌린다', async ({
+  test('밝기·대비는 보기만 바꾸고 사진 주소와 박스는 그대로이며, 원래대로 돌리고 사진을 넘기면 남지 않는다', async ({
     page,
   }) => {
     await bracket(page);
@@ -189,17 +189,19 @@ test.describe('박스 편집기', () => {
     // 막대를 닫아도 조정 중임을 알린다
     await toolbar(page).getByRole('button', { name: '밝기·대비' }).click();
     await expect(page.getByText('보기 조정 중 · 밝기 160% · 대비 140%')).toBeVisible();
-    await page.keyboard.press(']');
-    await expect(page.getByText('보기 조정 중 · 밝기 160% · 대비 140%')).toBeVisible();
+    const filter = () => img.evaluate((e) => getComputedStyle(e).filter);
     await page.getByRole('button', { name: '원래대로' }).click();
-    await expect
-      .poll(() =>
-        v
-          .locator('img.zs-photo')
-          .first()
-          .evaluate((e) => getComputedStyle(e).filter),
-      )
-      .toBe('none');
+    await expect.poll(filter).toBe('none');
+    // 다른 사진은 늘 원래 밝기로 열리고, 돌아와도 마찬가지다
+    await toolbar(page).getByRole('button', { name: '밝기·대비' }).click();
+    await bright.fill('160');
+    await expect.poll(filter).toBe('brightness(1.6) contrast(1)');
+    for (const key of [']', '[']) {
+      await page.keyboard.press(key);
+      await expect(img).toBeVisible();
+      await expect.poll(filter).toBe('none');
+      await expect(page.getByText(/보기 조정 중/)).toHaveCount(0);
+    }
   });
 
   test('확대하면 미니맵이 보이고 누른 자리로 옮긴다. 방향키로도 옮긴다', async ({ page }) => {
@@ -311,6 +313,7 @@ test.describe('한 장씩 확인', () => {
   }) => {
     await page.goto('/p/sample-detection/operate/inspect?fake=fast&record=dense-moderate');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
     // 검사가 끝난 뒤에 연다: 검사 중에는 불합격 줄이 하나씩 늘어, 넘길 다음 사진이 아직 없을 수 있다.

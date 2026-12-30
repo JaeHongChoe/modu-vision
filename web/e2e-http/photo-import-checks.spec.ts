@@ -1,3 +1,4 @@
+import { captureLabelPage } from '../e2e/label-page';
 import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -263,6 +264,13 @@ test('짝이 하나도 없으면 가져오기 전에 크게 알리고, 가져온
       { timeout: 60_000 },
     );
     await expect(done).not.toContainText('확인한 이름표로 들어갔습니다');
+    await expect(done).toContainText('사진을 프로젝트에 저장했습니다.');
+    await expect(done).not.toContainText('사진과 이름표가 프로젝트에 저장되었습니다.');
+    await expect(done.locator('button.primary')).toHaveText('이름표 붙이기');
+    await captureLabelPage(page, 'labels');
+    await done.getByRole('button', { name: '이름표 붙이기' }).click();
+    await expect(done).toHaveCount(0);
+    await expect(page).toHaveURL(/\/data$/);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -470,12 +478,20 @@ test('이미 올린 사진은 중복으로 추가하지 않고 미편집 원본�
     const initial = await api<Listed>(`/projects/${id}/photos`);
     expect(initial.items).toHaveLength(3);
     const report = await previewCoco(page, id, dir);
+    // 기본은 이미 있는 사진에 이름표를 넣는 것이다. 건너뛰면 가져올 것이 없다.
+    await expect(
+      report.getByRole('radio', { name: /^이미 있는 사진에 이름표 넣기/ }),
+    ).toBeChecked();
+    await expect(report).toContainText('이름표를 넣을 기존 사진 3장 · 새로 추가할 사진 0장');
+    const attach = report.getByRole('button', { name: '이름표만 가져오기' });
+    await expect(attach).toBeEnabled();
+    await report.getByRole('radio', { name: '이미 있는 사진은 건너뛰기' }).check();
+    await expect(attach).toBeDisabled();
+    await report.getByRole('button', { name: '설정을 적용해 다시 미리보기' }).click();
     await expect(report).toContainText('중복 사진을 제외하면 가져올 사진이 없습니다.');
     await expect(report.getByRole('button', { name: '가져오기', exact: true })).toBeDisabled();
     await expect(report.getByText(/이름을 바꾸거나/)).toHaveCount(0);
-    await report.getByRole('radio', { name: '기존 사진에 이름표만 추가' }).check();
-    const attach = report.getByRole('button', { name: '이름표만 가져오기' });
-    await expect(attach).toBeDisabled();
+    await report.getByRole('radio', { name: /^이미 있는 사진에 이름표 넣기/ }).check();
     await report.getByRole('button', { name: '설정을 적용해 다시 미리보기' }).click();
     await expect(report).toContainText('확인 3장 · 미확인 0장');
     await attach.click();
@@ -487,8 +503,9 @@ test('이미 올린 사진은 중복으로 추가하지 않고 미편집 원본�
     expect(after.items.every((p) => p.reviewed && p.boxes?.length === 1)).toBe(true);
     await page.keyboard.press('Escape');
     const again = await previewCoco(page, id, dir);
-    await expect(again).toContainText('중복 사진을 제외하면 가져올 사진이 없습니다.');
-    await expect(again.getByRole('radio', { name: '기존 사진에 이름표만 추가' })).toHaveCount(0);
+    await expect(again).toContainText('새로 추가하거나 바꿀 것이 없습니다.');
+    await expect(again).toContainText('그대로 두는 사진: 확인 3장 · 미확인 0장');
+    await expect(again.getByRole('button', { name: '가져오기', exact: true })).toBeDisabled();
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -580,12 +597,12 @@ test('분할 폴더에서 사진만 가져와도 암묵적으로 확인하지 �
     await choose('사진 더 넣기');
     await page.getByRole('button', { name: '미리보기', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '이름표 가져오기' });
-    await expect(dialog).toContainText('중복 사진을 제외하면 가져올 사진이 없습니다.');
-    await dialog.getByRole('radio', { name: '기존 사진에 이름표만 추가' }).check();
-    await dialog.getByRole('button', { name: '설정을 적용해 다시 미리보기' }).click();
-    await expect(dialog).toContainText('확인 0장 · 미확인 12장');
+    // 표시가 없는 기록 3장은 바꿀 것이 없으므로 이름표를 넣을 사진은 9장이다.
+    await expect(dialog).toContainText('이름표를 넣을 기존 사진 9장 · 새로 추가할 사진 0장');
+    await expect(dialog).toContainText('파일에 표시가 없는 사진은 모두 3장입니다.');
+    await expect(dialog).toContainText('확인 0장 · 미확인 9장');
     await dialog.getByRole('button', { name: '이름표만 가져오기' }).click();
-    await expect(dialog).toContainText('기존 사진 12장에 이름표를 저장했습니다.');
+    await expect(dialog).toContainText('기존 사진 9장에 이름표를 저장했습니다.');
     await page.keyboard.press('Escape');
     await expect(page.locator('.upload.warn')).toHaveCount(0);
     const after = await api<{ items: { id: string; reviewed: boolean; maskClasses: string[] }[] }>(
@@ -803,7 +820,11 @@ test('이상 영역에서 이름표 없는 원본 때문에 불량을 지우지 
   const photos = async () => (await api<Listed>(`/projects/${id}/photos`)).items;
   await page.goto(`/p/${id}/data`);
   await expect(page.getByText('중복 사진 13쌍', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '중복 사진 삭제' }).click();
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const shortcut = page.locator('.footdock').getByRole('button', { name: '중복 확인' });
+  await expect(page.locator('.footdock')).toContainText('중복 13쌍');
+  await expect(shortcut).toBeInViewport({ ratio: 1 });
+  await shortcut.click();
   const dialog = page.getByRole('dialog', { name: '중복 사진 확인' });
   const confirm = page.getByRole('alertdialog');
   await expect(dialog).toContainText('전체 13쌍 · 이름표가 다른 사진 1쌍');

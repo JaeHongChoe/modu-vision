@@ -1,30 +1,50 @@
+import { PreparingRecords, preparingRecords } from '../access/recordPreparation';
+import { canTrain } from '../../domain/resumeStep';
+import { PassNote } from '../../components/ReleaseNote';
+import { release } from '../../messages.release';
+import { unknownScaleMeaning } from '../../messages.seen';
+import { OperationalNotices } from './OperationalNotices';
+import { OperatingPill } from './FilesChangedNotice';
 import { NoInspectionModel } from './BeforeDesignation';
 import { lastDeletedModel } from '../result/DeletedModel';
 import { trainingInProgress } from '../../domain/tasks';
-import { ModelInputHold } from '../result/ModelInputHold';
-import { NormalLabelLink, PassSettings } from './PassSettings';
+import { forLater, NormalLabelLink, PassSettings } from './PassSettings';
 import {
   pretrainingBlocks,
   recordedPretraining,
   registrationHelps,
 } from '../../domain/denseReading';
 import { region } from '../../messages.region';
-import { markerWait, reviewQueue } from '../../domain/inspection';
+import { markerWait, reviewQueue, runStateText, waitsToStore } from '../../domain/inspection';
 import { stoppedRun } from '../../messages.inspect';
 import { FormError } from '../../components/FormError';
+import { useModelGate } from '../inspection/ModelGateNote';
 import { useLineQueue } from '../inspection/useLineQueue';
+import { ModelHoldLine, target } from '../access/TodayQueue';
+import { modelHold } from '../../messages.access';
 import { useSecondQueue } from '../inspection/useSecondQueue';
+import { useReception } from '../inspection/useReception';
+import { receptionFailed } from '../../messages.inputState';
 import { recordsQuery } from '../../domain/trends';
-import { Fragment, useId } from 'react';
+import { SharedReadCode } from '../sharedReadCode';
+import { Fragment, useCallback, useContext, useId, useRef, useSyncExternalStore } from 'react';
+import { useFitHeight } from '../data/useFitHeight';
 import { ActionMessage, ReadFailure, useStorageReadNotice } from '../StorageReadNotice';
 import { storageWarning } from '../../api/storageWarning';
-import { RejectSafetyNotice } from './RejectSafetyNotice';
+import { DriftWatchCard } from './DriftWatch';
 import { inspectionNeedsPretrained } from '../../messages.weak';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
 import { permission } from '../../messages.access';
 import { common } from '../../messages';
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
-import { inputAlerts, lineKeyNames } from './inputAlerts';
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryFilters,
+  type UseQueryResult,
+} from '@tanstack/react-query';
+import { useOperationDay } from '../../api/operationDay';
+import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAlerts';
 import { lineChangeUnconfirmed } from '../../api/line';
 import { inspectionWork, unprocessedCount } from './inspectionWork';
 import { UnprocessedRuns } from './UnprocessedRuns';
@@ -38,64 +58,113 @@ import {
   keys,
   useApi,
   useCanAdminister,
+  useCapabilities,
   useDesignations,
   useInspections,
   useModels,
+  useRelease,
   useTrainingCatalogue,
   type InspectionRun,
   type Project,
 } from '../../api';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
-import { PageHeading } from '../../components/PageHeading';
+import { Fold } from '../../components/Fold';
+import { operationStamp } from '../../domain/operationTime';
+import { PageHead } from '../../components/PageHeading';
 import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
 import { WarningBox } from '../../components/Warning';
-import {
-  formatDateTime,
-  formatDay,
-  formatRunName,
-  formatTimeOfDay,
-  formatUnix,
-} from '../../domain/format';
+import { formatDateTime, formatRunName, formatShortId, formatUnix } from '../../domain/format';
 import { MIN_PHOTOS_TO_BUILD, MIN_REVIEWED_PHOTOS } from '../../domain/checks';
 import { modelTitle, recordedModelName } from '../../domain/modelNames';
 import { evidenceState } from '../../domain/passEvidence';
-import { evidence as E } from '../../messages.evidence';
+import { offersFirstInspection } from '../../domain/nextStep';
+import { evidence as E, fieldLimit } from '../../messages.evidence';
+import { home } from '../../messages.home';
+import { deletedInspection } from '../../messages.deleted';
+import { countScope } from '../../messages.counts';
 import { area as A, operation as O, overview as M } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
 import type { OperationsStatus } from '../../api/generated';
 import { rejectSafetyKey } from '../../api/calibration';
+import { overviewAnchors, todayFigures as T } from '../../messages.sfAdmin';
+import { OPERATION_ANCHORS } from '../admin/summaryLinks';
+import { useSettingsAnchor } from '../admin/useSettingsAnchor';
 
 const H = O.history;
 import { reviewEntryState } from '../inspection/useReviewEntry';
 import { TONE, evidencePath, evidenceSummary } from '../result/PassEvidence';
 import { helpPath } from '../help/manual';
 import { useAccount, usePersonName } from '../TeamSession';
+import { useFieldLimit } from './useFieldLimit';
 import { PassCriterionCard } from './PassCriterionCard';
 import { criterionConflict, readableCriterion } from './criterion';
 import { operatePath } from './paths';
-import { DeliveryFailures } from './DeliveryFailures';
-import { FailedMailAlerts } from './FailedMailAlerts';
 import { useToday, type TodayState } from './useToday';
 import { useReviewUpdates } from './useReviewUpdates';
+import { useOperatingModel } from './useOperatingModel';
 import { useOverviewTrends } from '../../api/trendsHooks';
+import { LineResponseLink } from './LineResponseScreen';
 import { fieldSample, supportsOpenSummary } from './evidenceSample';
 import { FieldGroupingNote, ReadOnlyEvidence } from './ReadOnlyEvidence';
 import { TrendsLink, TrendsSummary } from './TrendsSummary';
+import { WatchDelay } from './WatchDelay';
 
 /**
  * 운영 → 현황 (운영의 첫 화면). 작업자가 먼저 볼 것은 일감이다:
  * ① 지금 할 일(재검·표본 확인) → ② 상태(운영 모델, 자동 합격) → ③ 입력(실시간 검사·라인) → ④ 오늘 검사 → 변화 감지.
  * 모든 수는 서버가 이미 가진 값(검사 목록, 지정 이력, 자동 합격 근거, 결정 기록)에서 온다. 새 지표를 지어내지 않는다.
  */
+const connectionLost = (error: unknown) =>
+  error instanceof ApiError &&
+  ['unreachable', 'network', 'http-502', 'http-503', 'http-504'].includes(error.code);
+
 export function OperationOverview({ project }: { project: Project }) {
+  const client = useQueryClient();
+  const cache = client.getQueryCache();
+  const subscribe = useCallback((notify: () => void) => cache.subscribe(notify), [cache]);
+  const filter: QueryFilters = {
+    type: 'active',
+    predicate: (q) => q.queryKey[1] === project.id && connectionLost(q.state.error),
+  };
+  const group = useSyncExternalStore(
+    subscribe,
+    () => {
+      const failed = cache.findAll(filter);
+      if (failed.length < 2) return null;
+      return failed.every((q) => q.queryKey[0] === 'inspections') ? M.todo.reload : common.retry;
+    },
+    () => null,
+  );
+  return (
+    <SharedReadCode.Provider value={group ? connectionLost : null}>
+      <Overview
+        project={project}
+        outage={
+          group && (
+            <RetryNotice
+              message={common.serverUnreachable}
+              retryLabel={group}
+              onRetry={() => void client.refetchQueries(filter, { cancelRefetch: false })}
+            />
+          )
+        }
+      />
+    </SharedReadCode.Provider>
+  );
+}
+
+function Overview({ project, outage }: { project: Project; outage: React.ReactNode }) {
   usePageTitle(M.title, project.name);
+  const calendar = useOperationDay(project.id);
+  const clock = calendar.error ? undefined : calendar.data;
   const team = useAccount() !== null;
   const { hash } = useLocation();
   const models = useModels(project.id);
   const items = models.data?.items ?? [];
   const activeId = models.data?.activeModelId ?? null;
+  const operating = useOperatingModel(project.id, activeId);
   const updates = useReviewUpdates(project.id, activeId !== null);
   const trends = useOverviewTrends(project.id);
   const uncertain =
@@ -153,6 +222,7 @@ export function OperationOverview({ project }: { project: Project }) {
         key={project.id}
         project={project}
         modelId={status.data.activeModelId}
+        operating={operating}
         criterion={status.data.passCriterion}
         revision={status.data.passCriterionRevision}
         stale={status.isError || updates.isError}
@@ -162,6 +232,10 @@ export function OperationOverview({ project }: { project: Project }) {
       />
     </PassSettings>
   );
+  // 관리 요약의 할 일은 알림이나 상태 칸을 바로 연다.
+  const settled = !models.isPending && !status.isPending;
+  useSettingsAnchor(OPERATION_ANCHORS.notices, settled, 'start');
+  useSettingsAnchor(OPERATION_ANCHORS.status, settled, 'start');
   const operate = project.access?.actions.includes('operate') ?? true;
   const navigate = useNavigate();
   const latest = items.find((model) => model.id === project.latestModelId) ?? items[0];
@@ -173,28 +247,46 @@ export function OperationOverview({ project }: { project: Project }) {
   const pretrainedMissing =
     items.length > 0 &&
     items.every((model) => model.inputFormatBlocked || pretrainingBlocks(model));
+  // 검사할 수 없는 모델은 지정할 수도 없다: 지정하라고 권하지 않는다
+  const noneAllowed =
+    items.length > 0 &&
+    items.every(
+      (model) =>
+        model.inputFormatBlocked || pretrainingBlocks(model) || Boolean(model.inspectionRefusal),
+    );
   const chooseOther =
     !pretrainedMissing &&
-    pretrainingBlocks(latest) &&
+    (pretrainingBlocks(latest) || !!latest?.inspectionRefusal) &&
+    !noneAllowed &&
     (!project.access || project.access.canDesignate);
   const noOperatingHint = pretrainedMissing
     ? needsPretrained
-    : chooseOther
-      ? M.noOperating.other
-      : !project.access || project.access.canDesignate
-        ? project.classificationMode === 'sorting'
-          ? O.sorting.designate
-          : M.noOperating.body
-        : M.noOperating.bodyLimited;
+    : noneAllowed
+      ? M.noOperating.noneAllowed
+      : chooseOther
+        ? latest?.inspectionRefusal
+          ? M.noOperating.otherWeak
+          : M.noOperating.other
+        : !project.access || project.access.canDesignate
+          ? project.classificationMode === 'sorting'
+            ? O.sorting.designate
+            : M.noOperating.body
+          : M.noOperating.bodyLimited;
 
   const storageNotice = useStorageReadNotice(project.id);
+  const daily = status.data?.dailyRejections;
   const head = (
     <>
-      <div className="page-head">
-        <p className="eyebrow">{A.eyebrow(project.name)}</p>
-        <PageHeading>{M.title}</PageHeading>
-        <p className="lead">{project.task === 'enhancement' ? M.restoration.lead : M.lead}</p>
-      </div>
+      <PageHead above={A.eyebrow(project.name)} title={M.title}>
+        {daily ? (
+          <p className="lead warn" role="alert">
+            {daily}
+          </p>
+        ) : (
+          project.task === 'enhancement' && <p className="lead">{M.restoration.lead}</p>
+        )}
+      </PageHead>
+      {outage}
       {storageNotice}
       {(status.data?.normalLabelRequired || project.normalLabelRequired) && (
         <WarningBox tone="warn" title={M.normalRequired.title} body={M.normalRequired.body}>
@@ -206,24 +298,42 @@ export function OperationOverview({ project }: { project: Project }) {
           key={'inputs-' + project.id}
           project={project}
           inputs={status}
-          alerts={inputAlerts(status.data, undefined, team)}
+          alerts={inputAlerts(status.data, undefined, team, clock)}
           blocked={!models.isSuccess}
           active={false}
         />
       )}
-      <OperationalNotices
-        key={project.id}
-        project={project}
-        status={status}
-        activeId={models.isSuccess && !changed ? activeId : undefined}
-        held={models.isSuccess && !changed && !activeId && latest?.inputFormatBlocked}
-      />
+      <WatchDelay project={project} />
     </>
+  );
+  // 운영 모델이 없다는 안내를 첫 화면에 두도록 다른 운영 알림과 따로 놓는다. key가 있어 화면 상태가 바뀌어도 이어진다.
+  const noticeRef = useRef<HTMLDivElement>(null);
+  // 알림 아래의 간격과 지금 할 일의 제목, 첫 동작까지 남긴다.
+  useFitHeight(noticeRef, { reserve: 184, min: 120, floorRatio: 0 });
+  const notices = (
+    <div key={project.id} className="op-notice-frame">
+      <div
+        ref={noticeRef}
+        id={OPERATION_ANCHORS.notices}
+        className="op-notices"
+        role="group"
+        aria-label={overviewAnchors.notices}
+        tabIndex={-1}
+      >
+        <OperationalNotices
+          project={project}
+          status={status}
+          activeId={models.isSuccess && !changed ? activeId : undefined}
+          held={models.isSuccess && !changed && !activeId && latest?.inputFormatBlocked}
+        />
+      </div>
+    </div>
   );
   if (models.isLoading)
     return (
       <section className="screen op-overview">
         {head}
+        {notices}
         <LoadingBlock text={M.loading} />
       </section>
     );
@@ -231,6 +341,7 @@ export function OperationOverview({ project }: { project: Project }) {
     return (
       <section className="screen op-overview">
         {head}
+        {notices}
         <ReadFailure block error={models.error} message={M.modelsFailed} onRetry={refreshModel} />
         <TrendsLink project={project} />
         {criterion}
@@ -240,6 +351,7 @@ export function OperationOverview({ project }: { project: Project }) {
     return (
       <section className="screen op-overview">
         {head}
+        {notices}
         {project.task === 'enhancement' ? (
           <RestorationStep project={project} sharedWarning={!!storageNotice} />
         ) : trainingInProgress(project) || lastDeletedModel(project) ? (
@@ -247,7 +359,13 @@ export function OperationOverview({ project }: { project: Project }) {
         ) : (
           <NoModel project={project} sharedWarning={!!storageNotice} />
         )}
-        <Todo project={project} operating={false} showSamples={false} trends={trends} />
+        <Todo
+          daily={daily}
+          project={project}
+          operating={false}
+          showSamples={false}
+          trends={trends}
+        />
         <TrendsLink project={project} />
         {/* 모델이 없어도 담당자는 자동 합격 기준을 미리 정할 수 있다 */}
         {criterion}
@@ -260,7 +378,7 @@ export function OperationOverview({ project }: { project: Project }) {
         <div role="status">
           <WarningBox
             tone="warn"
-            title={pretrainedMissing ? M.noOperating.blockedTitle : M.noOperating.title}
+            title={noneAllowed ? M.noOperating.blockedTitle : M.noOperating.title}
             body={noOperatingHint}
           >
             <Button
@@ -280,11 +398,18 @@ export function OperationOverview({ project }: { project: Project }) {
               </Button>
             )}
             {pretrainedMissing && registrationHelps(cause) && <PretrainedAdminLink button />}
+            <FirstInspection
+              project={project}
+              operate={operate}
+              pretrainingBlocked={pretrainingBlocks(latest)}
+            />
           </WarningBox>
         </div>
       )}
+      {notices}
       {!activeId && <TrendsLink project={project} />}
       <Todo
+        daily={daily}
         project={project}
         operating={!changed && activeId !== null}
         showSamples={!updates.isError}
@@ -292,12 +417,14 @@ export function OperationOverview({ project }: { project: Project }) {
       />
       <Status
         project={project}
+        clock={clock}
         activeId={activeId}
         inputs={status}
         refreshModel={changed ? refreshModel : undefined}
         evidenceError={updates.error}
         checkCriterion={conflict ? checkCriterion : undefined}
         refreshEvidence={updates.isError ? () => void updates.refetch() : undefined}
+        noted={!!criterion && !forLater(project)}
       />
       {criterion}
       {activeId && (
@@ -307,10 +434,32 @@ export function OperationOverview({ project }: { project: Project }) {
           )}
           <Today project={project} uncertain={uncertain} />
           <TrendsSummary project={project} query={trends} />
-          <DriftEntry project={project} />
+          <DriftWatchCard project={project} />
         </>
       )}
     </section>
+  );
+}
+
+/** 지정 전에도 할 수 있는 폴더 검사(비운영 검사)로 바로 간다. 검사할 수 없거나 아직 모르면 아무것도 두지 않는다. */
+function FirstInspection({
+  project,
+  operate,
+  pretrainingBlocked,
+}: {
+  project: Project;
+  operate: boolean;
+  pretrainingBlocked: boolean;
+}) {
+  const navigate = useNavigate();
+  const caps = useCapabilities();
+  const gate = useModelGate(project);
+  if (!caps.inspection || !offersFirstInspection(gate, { operate, pretrainingBlocked }))
+    return null;
+  return (
+    <Button size="sm" onClick={() => navigate(operatePath(project.id, 'inspect'))}>
+      {M.todo.startInspection}
+    </Button>
   );
 }
 
@@ -440,7 +589,8 @@ function NoModel({ project, sharedWarning }: PreparationProps) {
   const loading = checkPhotos && counts.isPending;
   const unknown = checkPhotos && !loading && !known;
   const storage = unknown && storageWarning(counts.error);
-  const localRetry = unknown && !(storage && sharedWarning);
+  const shared = useContext(SharedReadCode);
+  const localRetry = unknown && !(storage && sharedWarning) && !shared?.(counts.error);
   const recover = operate && project.status !== 'training' && (sharedWarning || !!storage);
   const shortfall = known
     ? preparationShortfall(project.task, ready, facets.labelStates?.marked)
@@ -531,9 +681,18 @@ function InputWarnings({
   const { site } = useApi();
   const canManage = site && (!project.access || project.access.actions.includes('manage'));
   const resume = useMutation({
-    mutationFn: async ({ id, line }: { id: string; line: boolean; source: string }) => {
-      if (line) await site!.resumeInferenceKey(project.id, id);
-      else await site!.controlWatch(project.id, id, 'resume');
+    mutationFn: async ({
+      id,
+      line,
+      number,
+    }: {
+      id: string;
+      line: boolean;
+      number: number;
+      source: string;
+    }) => {
+      if (line) await site!.resumeInferenceKey(project.id, id, number);
+      else await site!.controlWatch(project.id, id, 'resume', number);
     },
     onSettled: () => inputs.refetch(),
   });
@@ -633,96 +792,16 @@ function InputWarnings({
   );
 }
 
-function OperationalNotices({
-  held,
-  project,
-  activeId,
-  status,
-}: {
-  project: Project;
-  activeId: string | null | undefined;
-  held?: boolean;
-  status: UseQueryResult<OperationsStatus>;
-}) {
-  const api = useApi();
-  const copy = M.deliveryFailures;
-  const retry = useMutation({
-    mutationFn: (id: number) => api.retryOperationalAlert(project.id, id),
-    onSettled: () => status.refetch(),
-  });
-  const current = status.isSuccess ? status.data : undefined;
-  const alerts = current?.failedAlerts ?? [];
-  const admin = project.access?.actions.includes('admin') ?? true;
-  return (
-    <>
-      <RejectSafetyNotice
-        projectId={project.id}
-        {...(activeId !== undefined && { activeModelId: activeId })}
-        activeRejectStop={status.isSuccess ? status.data.activeRejectStop : null}
-        canDesignate={project.access?.canDesignate ?? true}
-      />
-      {status.isLoading && (
-        <p className="small muted" aria-live="polite">
-          {M.statusLoading}
-        </p>
-      )}
-      {status.isError && (
-        <ReadFailure
-          error={status.error}
-          message={M.statusFailed}
-          retryLabel={M.reloadStatus}
-          onRetry={() => void status.refetch()}
-        />
-      )}
-      {held ? (
-        <ModelInputHold project={project} retirement={current?.designationRemoval} />
-      ) : (
-        current?.designationRemoval && (
-          <WarningBox
-            tone="warn"
-            title={copy.types.designation_removed}
-            body={current.designationRemoval}
-          />
-        )
-      )}
-      {current?.backupScheduleRequired && (
-        <WarningBox
-          tone="warn"
-          title={M.backupSchedule.title}
-          body={admin ? M.backupSchedule.admin : M.backupSchedule.body}
-        >
-          {admin && (
-            <Link className="link" to="/admin/storage#backup-title">
-              {M.backupSchedule.link}
-            </Link>
-          )}
-        </WarningBox>
-      )}
-      <DeliveryFailures
-        projectId={project.id}
-        admin={admin}
-        channel="webhook"
-        items={alerts}
-        retrying={
-          status.data?.webhookBlocked ? status.data.heldAlerts : status.data?.retryingAlerts
-        }
-        blocked={status.data?.webhookBlocked ? 'webhook' : null}
-        unavailable={status.isError}
-        retry={retry}
-      />
-      <FailedMailAlerts project={project} />
-    </>
-  );
-}
-
 /** ① 지금 할 일. 검사 목록의 사진, 라인 요청과 표본 묶음은 단위가 다르다. */
 function Todo({
+  daily,
   project,
   operating,
   showSamples,
   trends,
 }: {
   project: Project;
+  daily?: string | null;
   operating: boolean;
   showSamples: boolean;
   trends: ReturnType<typeof useOverviewTrends>;
@@ -734,34 +813,47 @@ function Todo({
   const report = trends.isSuccess && !trends.data.preparing ? trends.data : null;
   const deleted = report?.openDeletedReviews ?? 0;
   const lineCount = report?.openLineReviews;
-  const lineClear = lineCount === 0;
+  const offered = useRelease();
+  const lineClear = !offered.line || lineCount === 0;
   const records = operatePath(project.id, 'records');
   const reviewRecords = canSearch ? records + '?verdict=' + encodeURIComponent('재검') : records;
   const navigate = useNavigate();
   const inspect = project.access?.actions.includes('inspect') ?? true;
   const operate = project.access?.actions.includes('operate') ?? true;
   const { open, active, incomplete, unknownReviews } = inspectionWork(
-    runs.isSuccess ? runs.data : [],
-    removed.isSuccess ? removed.data : [],
+    runs.isSuccess ? (runs.data ?? []) : [],
+    removed.isSuccess ? (removed.data ?? []) : [],
   );
-  const { total, trialCount, first, runs: openCount } = reviewQueue(open);
+  const { total, waiting, others, trialCount, first, runs: openCount } = reviewQueue(open);
   const trialOnly = total > 0 && trialCount === total;
   const line = useLineQueue(project);
+  const shared = useContext(SharedReadCode);
   const linePending = line.enabled && line.query.isPending;
+  const linePreparing = line.enabled && preparingRecords(line.query.failureReason);
   const lineError = line.enabled && line.query.isError;
   const second = useSecondQueue(project);
-  const secondError = second.enabled && second.query.isError;
-  const secondPending = second.enabled && !secondError && !second.query.isFetchedAfterMount;
+  const secondPreparing = second.read && preparingRecords(second.query.failureReason);
+  const secondError = second.read && second.query.isError;
+  const secondPending = second.read && !secondError && !second.query.isFetchedAfterMount;
+  const stops = secondPreparing ? [] : second.stops;
+  const available = second.photos.reduce((sum, item) => sum + (item.group?.total ?? 1), 0);
+  const photo = second.photos[0];
+  const route = photo && target(project.id, photo);
 
   const field = operating && showSamples ? project.passEvidence?.field : null;
-  const otherChecks = field?.secondChecksPending ?? 0;
+  // 두 번째 확인을 기다리는 수는 담당자와 보기 전용에게만 말한다. 판정하는 검사자에게는 모두 평소의 재검이다.
+  const manage = project.access?.actions.includes('manage') ?? true;
+  const otherChecks = inspect && !manage ? 0 : (field?.secondChecksPending ?? 0);
   const empty =
+    !stops.length &&
+    !linePreparing &&
+    !secondPreparing &&
     !linePending &&
     !lineError &&
     line.total === 0 &&
     !secondPending &&
     !secondError &&
-    second.total === 0 &&
+    second.lists.length === 0 &&
     !otherChecks &&
     !field?.deletedReview;
   const pending = field?.auditPendingKnown === false ? null : field?.auditPending;
@@ -787,9 +879,14 @@ function Todo({
       <h2 id="op-todo" className="h3">
         {M.todo.title}
       </h2>
+      {stops.map((stop) => (
+        <ModelHoldLine key={stop.reason} stop={stop} />
+      ))}
       {field?.deletedReview && (
         <p className="small" role="status">
-          {E.field.deletedReview}
+          {field.deletedSecondChecks
+            ? deletedInspection.secondChecks(field.deletedSecondChecks)
+            : E.field.deletedReview}
         </p>
       )}
       {runs.isError ? (
@@ -797,23 +894,41 @@ function Todo({
           error={runs.error}
           message={M.runsFailed}
           retryLabel={M.todo.reload}
-          onRetry={() => {
-            void runs.refetch();
-            if (removed.isError) void removed.refetch();
-          }}
+          onRetry={() => void runs.refetch()}
         />
-      ) : !runs.data ? (
+      ) : secondPreparing || (secondPending && runs.data) ? null : !runs.data ? (
         <p className="small muted" role="status">
           {M.loading}
         </p>
+      ) : stops.length ? (
+        available > 0 && (
+          <div className="op-todo-row">
+            <div>
+              <p className="op-big">{M.todo.review(available)}</p>
+              <p className="small muted">{modelHold.available}</p>
+            </div>
+            {route && (
+              <Link
+                className="btn primary"
+                to={route.path}
+                state={{ review: true, photoId: route.state.photoId }}
+              >
+                {M.todo.start}
+              </Link>
+            )}
+          </div>
+        )
       ) : total > 0 && first ? (
         <div className="op-todo-row">
           <div>
             <p className="op-big">{M.todo.review(total)}</p>
             <p className="small muted">
-              {M.todo.reviewRuns(openCount)}
+              {M.todo.reviewRuns(openCount)} · {countScope.inspections}
               {first.pendingFieldReview && <> · {M.todo.archivedReview}</>}
             </p>
+            {waiting > 0 && (
+              <p className="small">{M.todo.parts(total - waiting, waiting, others)}</p>
+            )}
             {unknownReviews && <p className="small">{M.todo.knownOnly}</p>}
             {!inspect && <p className="small muted">{M.todo.readOnly}</p>}
             {trialCount > 0 && (
@@ -822,11 +937,20 @@ function Todo({
               </p>
             )}
           </div>
-          {inspect ? (
+          {inspect && waiting === total ? null : inspect ? (
             <Button
               variant="primary"
               size="big"
-              aria-label={trialOnly ? M.todo.startTrialAria(total) : M.todo.startAria(total)}
+              aria-label={
+                waiting > 0
+                  ? M.todo.startFirstAria(
+                      trialOnly ? M.todo.startTrial : M.todo.start,
+                      total - waiting,
+                    )
+                  : trialOnly
+                    ? M.todo.startTrialAria(total)
+                    : M.todo.startAria(total)
+              }
               onClick={() =>
                 navigate(operatePath(project.id, `inspect/${first.id}`), {
                   state: reviewEntryState,
@@ -850,7 +974,7 @@ function Todo({
         </div>
       ) : unknown || deleted > 0 || incomplete.length > 0 || !removed.isSuccess ? null : (
         <div className="op-todo-row">
-          <p>{active ? M.todo.noReviewYet : M.todo.none}</p>
+          {!daily && <p>{active ? M.todo.noReviewYet : M.todo.none}</p>}
           {operate && (
             <Button onClick={() => navigate(operatePath(project.id, 'inspect'))}>
               {M.todo.startInspection}
@@ -858,29 +982,42 @@ function Todo({
           )}
         </div>
       )}
-      {(linePending || secondPending) && !runs.isPending && (
-        <p className="small muted" role="status">
-          {M.loading}
-        </p>
+      {linePreparing || secondPreparing ? (
+        <PreparingRecords />
+      ) : (
+        (linePending || secondPending) &&
+        !runs.isPending && (
+          <p className="small muted" role="status">
+            {M.loading}
+          </p>
+        )
       )}
-      {lineError ? (
+      {linePreparing ? null : lineError ? (
         <div className="row">
           <FormError>{M.todo.lineError}</FormError>
-          <Button size="sm" onClick={() => void line.query.refetch()}>
-            {common.retry}
-          </Button>
+          {!shared?.(line.query.error) && !storageWarning(line.query.error) && (
+            <Button size="sm" onClick={() => void line.query.refetch()}>
+              {common.retry}
+            </Button>
+          )}
         </div>
       ) : (
         line.first && (
           <div className="op-todo-row">
             <div>
-              <p className="op-big">{M.todo.linePhotos(line.total)}</p>
-              <p className="small muted">{M.todo.linePhotoScope}</p>
+              <p className="op-big">
+                {(line.withoutPhoto ? M.todo.lineRecords : M.todo.linePhotos)(line.total)}
+              </p>
+              <p className="small muted">
+                {line.withoutPhoto ? M.todo.lineNoPhoto(line.withoutPhoto) : M.todo.linePhotoScope}
+              </p>
             </div>
             <Button
-              variant={total ? 'default' : 'primary'}
+              variant={total > waiting ? 'default' : 'primary'}
               size="big"
-              aria-label={M.todo.lineStartAria(line.total)}
+              aria-label={(line.withoutPhoto ? M.todo.lineRecordsStartAria : M.todo.lineStartAria)(
+                line.total,
+              )}
               disabled={line.open.isPending}
               onClick={() => line.first && line.open.mutate(line.first)}
             >
@@ -890,34 +1027,53 @@ function Todo({
         )
       )}
       {line.open.error && <FormError>{line.open.error.message}</FormError>}
-      {secondError ? (
+      {secondPreparing ? null : secondError ? (
         <div className="row">
-          <FormError>{M.todo.secondError}</FormError>
-          <Button
-            size="sm"
-            onClick={() => void second.query.refetch()}
-            disabled={second.query.isFetching}
-          >
-            {common.retry}
-          </Button>
+          <FormError>{second.enabled ? M.todo.secondError : M.runsFailed}</FormError>
+          {!shared?.(second.query.error) && !storageWarning(second.query.error) && (
+            <Button
+              size="sm"
+              onClick={() => void second.query.refetch()}
+              disabled={second.query.isFetching}
+            >
+              {common.retry}
+            </Button>
+          )}
         </div>
-      ) : second.first ? (
-        <div className="op-todo-row">
-          <div>
-            <p className="op-big">{M.todo.second(second.total)}</p>
-            <p className="small muted">{M.todo.secondScope}</p>
-            {second.trialCount > 0 && <Pill tone="warn">{O.trial.count(second.trialCount)}</Pill>}
+      ) : second.lists.length ? (
+        second.lists.map((list, index) => (
+          <div className="op-todo-row" key={String(list.rejects)}>
+            <div>
+              <p className="op-big">
+                {(list.rejects ? M.todo.rejects : M.todo.second)(list.total)}
+              </p>
+              <p className="small muted">
+                {M.todo.secondScope}
+                {list.rejects ? (
+                  <> {M.todo.rejectsApart}</>
+                ) : (
+                  !stops.length && total > 0 && <> {M.todo.secondIncluded}</>
+                )}
+              </p>
+              {list.trialCount > 0 && <Pill tone="warn">{O.trial.count(list.trialCount)}</Pill>}
+            </div>
+            <Button
+              variant={
+                (stops.length ? available : total - waiting) > 0 || line.total || index > 0
+                  ? 'default'
+                  : 'primary'
+              }
+              size="big"
+              aria-label={(list.rejects ? M.todo.rejectsStartAria : M.todo.secondStartAria)(
+                list.total,
+              )}
+              disabled={second.open.isPending}
+              onClick={() => second.open.mutate(list.first)}
+            >
+              {M.todo.secondStart}
+            </Button>
           </div>
-          <Button
-            variant={total || line.total ? 'default' : 'primary'}
-            size="big"
-            aria-label={M.todo.secondStartAria(second.total)}
-            disabled={second.open.isPending}
-            onClick={() => second.first && second.open.mutate(second.first)}
-          >
-            {M.todo.secondStart}
-          </Button>
-        </div>
+        ))
       ) : (
         !secondPending &&
         !field?.deletedReview &&
@@ -941,21 +1097,20 @@ function Todo({
           operate={operate}
         />
       )}
-      {!runs.isError &&
-        (removed.isError ? (
-          <ReadFailure
-            error={removed.error}
-            message={M.todo.deletedFailed}
-            onRetry={() => void removed.refetch()}
-          />
-        ) : (
-          runs.isSuccess &&
-          removed.isPending && (
-            <p role="status" className="small muted">
-              {M.loading}
-            </p>
-          )
-        ))}
+      {removed.isError ? (
+        <ReadFailure
+          error={removed.error}
+          message={M.todo.deletedFailed}
+          onRetry={() => void removed.refetch()}
+        />
+      ) : (
+        runs.isSuccess &&
+        removed.isPending && (
+          <p role="status" className="small muted">
+            {M.loading}
+          </p>
+        )
+      )}
       {(incomplete.length > 0 || removed.isError) &&
         total === 0 &&
         operate &&
@@ -991,6 +1146,9 @@ function Todo({
                   <span className="small muted">{M.todo.lineScope}</span>
                 </p>
                 <p className="small muted">{M.todo.lineDetails}</p>
+                {line.total > 0 && line.total !== lineCount && (
+                  <p className="small muted">{countScope.lineAll}</p>
+                )}
                 <p className="small">{M.todo.lineHold}</p>
               </div>
             ) : (
@@ -1044,14 +1202,19 @@ function Todo({
  */
 function Status({
   project,
+  clock,
   activeId,
   inputs,
   refreshModel,
   checkCriterion,
   evidenceError,
   refreshEvidence,
+  noted,
 }: {
+  /** 바로 아래 자동 합격 기준 카드가 잠금 문장을 말한다 */
+  noted: boolean;
   project: Project;
+  clock?: InputClock;
   activeId: string | null;
   inputs: UseQueryResult<OperationsStatus>;
   refreshModel: (() => void) | undefined;
@@ -1076,16 +1239,24 @@ function Status({
       : recordedModelName(saved?.modelDisplayName, id);
     return title === number ? title : `${title} (${number})`;
   };
+  const { automaticPass } = useRelease();
+  const fallback = useFieldLimit(project, activeId);
+  // 다시 학습해야 풀리는 보류. 조건을 채워 풀리는 보류와 달리 지금 할 일이 있으므로 한 문장으로 남긴다.
+  const retrain =
+    (inputs.isSuccess &&
+      inputs.data.activeModelId === activeId &&
+      fieldLimit(inputs.data.trainingHold, automaticPass, undefined, canTrain(project))) ||
+    null;
+  const limit = retrain ?? fallback;
   const e = project.passEvidence;
+  // 아래 자동 합격 기준 카드와 같은 규칙이다. 이미 있는 근거와 놓친 불량은 숨기지 않는다.
+  const sorts = project.classificationMode === 'sorting' || (!e && forLater(project));
   const own = e && (e.modelId === null || e.modelId === activeId);
   const areaHold = inputs.isSuccess ? inputs.data.passCriterion?.regionHold : null;
   const reentry = own && e.reason === 'redesignation_confirmation_required';
-  const state = reentry ? 'held' : own ? evidenceState(e) : null;
-  // 서면 예외는 저장 설정이다. 근거를 확인할 수 없어 보류 중이면 현재 허용처럼 덧붙이지 않는다.
-  const heldWithException =
-    state === 'held' &&
-    (e?.passCriterion?.rule === 'manager_exception' ||
-      e?.passCriterion?.rule === 'legacy_allowance');
+  const state = reentry ? 'held' : own ? (automaticPass ? evidenceState(e) : 'held') : null;
+  const summary =
+    own && !automaticPass && !reentry ? evidenceSummary(e, person, false, canTrain(project)) : null;
   // 저장 평가의 사진 수와 분리한다. 재지정 보류 중에는 재지정 이후의 확인 수만 먼저 보인다.
   const field = !reentry && activeId && e?.modelId === activeId ? e.field : null;
   const sample = own ? fieldSample(e) : null;
@@ -1099,11 +1270,17 @@ function Status({
     !reentry && own && !sample && ((field?.missed ?? 0) > 0 || (e.misses ?? 0) > 0);
   const hasGroups = !!(field && (sample?.defects || field.approximateUnits));
   const team = useAccount() !== null;
-  const alerts = inputs.data ? inputAlerts(inputs.data, modelName, team) : [];
+  const stopped = Boolean(activeId && inputs.data?.modelFilesChangedAt);
+  // 위의 알림이 이유와 다시 지정하는 단추를 보이므로 상태 칸에서 같은 말을 되풀이하지 않는다.
+  const alerts = inputs.data
+    ? inputAlerts(inputs.data, modelName, team, clock).filter(
+        ({ key }) => !(activeId && key === 'model_files_changed'),
+      )
+    : [];
   if (!refreshModel && !activeId && alerts.length === 0) return null;
   return (
     <Card pad className="stack" role="region" aria-labelledby="op-status">
-      <h2 id="op-status" className="h3">
+      <h2 id="op-status" className="h3" tabIndex={-1}>
         {M.state.title}
       </h2>
       <InputWarnings
@@ -1132,17 +1309,23 @@ function Status({
             .filter((key) => key.state !== 'stopped')
             .map((key) => (
               <Fragment key={key.id}>
-                <dt>{M.inputs.lineKey(keyName(key))}</dt>
+                <dt>
+                  {M.inputs.lineKey(keyName(key))}
+                  {key.lastPhotoAt && <div className="small muted">{inputZone(clock)}</div>}
+                </dt>
                 <dd>
                   {key.lastPhotoAt === null
                     ? M.inputs.lineKeyNone
-                    : M.inputs.lineKeyPhoto(formatDateTime(key.lastPhotoAt))}
+                    : M.inputs.lineKeyPhoto(
+                        operationStamp(key.lastPhotoAt, clock?.timeZone ?? 'UTC'),
+                      )}
                 </dd>
               </Fragment>
             ))}
           <dt>{M.state.model}</dt>
           <dd>
-            <b>{activeId ? modelName(activeId) : M.noOperating.title}</b>{' '}
+            <b>{activeId ? modelName(activeId) : M.state.noModel}</b>{' '}
+            {stopped && <OperatingPill stopped />}{' '}
             {entry && (
               <span className="muted">
                 {M.state.designated(
@@ -1155,29 +1338,52 @@ function Status({
               {M.state.history}
             </Link>
           </dd>
-          {!e &&
+          {stopped && !sorts && (
+            <>
+              <dt>{M.state.autoPass}</dt>
+              <dd>
+                <Pill tone={TONE.held}>{E.state.held}</Pill> {O.filesChanged.short}
+                {!noted && <PassNote />}
+              </dd>
+            </>
+          )}
+          {!stopped &&
+            !e &&
             activeId &&
-            project.classificationMode !== 'sorting' &&
-            (project.task === 'goodbad' || project.task === 'kinds') && (
+            !sorts &&
+            (project.passState || project.task === 'goodbad' || project.task === 'kinds') && (
               <>
                 <dt>{M.state.autoPass}</dt>
                 <dd>
-                  {inputs.isSuccess &&
-                  inputs.data.activeModelId === activeId &&
-                  inputs.data.passCriterion?.rule === 'held' &&
-                  readableCriterion(inputs.data.passCriterion, activeId) ? (
+                  {limit ? (
+                    <>
+                      <Pill tone="warn">{E.state.held}</Pill> {limit}
+                    </>
+                  ) : project.passState === 'unknown' ? (
+                    <span className="pass-flag unknown">{home.passUnknown}</span>
+                  ) : project.passState === 'held' ? (
+                    <>
+                      <Pill tone="warn">{E.state.held}</Pill> {M.state.notEvaluated}
+                    </>
+                  ) : inputs.isSuccess &&
+                    inputs.data.activeModelId === activeId &&
+                    inputs.data.passCriterion?.rule === 'held' &&
+                    readableCriterion(inputs.data.passCriterion, activeId) ? (
                     <>
                       <Pill tone="warn">{E.state.held}</Pill> {M.passCriterion.held}
                     </>
+                  ) : !automaticPass ? (
+                    <Pill tone="warn">{E.state.held}</Pill>
                   ) : (
                     <span className="muted">
                       {inputs.isLoading ? M.loading : M.state.notMeasured}
                     </span>
                   )}
+                  {!noted && <PassNote />}
                 </dd>
               </>
             )}
-          {e && project.classificationMode !== 'sorting' && (
+          {!stopped && e && !sorts && (
             <>
               <dt>{M.state.autoPass}</dt>
               <dd>
@@ -1221,7 +1427,7 @@ function Status({
                       </span>
                     ) : reentry ? (
                       <>
-                        {M.state.reentryHold(e.reentry)}{' '}
+                        {M.state.reentryHold(e.reentry, automaticPass)}{' '}
                         <Link
                           className="link"
                           to={helpPath('auto-pass', '이전-운영-모델을-다시-지정할-때')}
@@ -1232,17 +1438,17 @@ function Status({
                           <p className="muted small">{M.state.reentryCounts(e.reentry)}</p>
                         )}
                       </>
-                    ) : heldWithException ? (
-                      <>
-                        {evidenceSummary({ ...e, passCriterion: undefined }, person)}{' '}
-                        {M.passCriterion.heldWithException}
-                      </>
+                    ) : // 보류의 이유와 조건은 결과 확인에 한 번만 있다. 여기에는 표시와 연결, 다시 학습하라는 안내만 둔다.
+                    state === 'held' ? (
+                      (retrain ?? (summary === release.automaticPass ? null : summary))
                     ) : (
-                      evidenceSummary(e, person)
+                      (limit ?? evidenceSummary(e, person, false, canTrain(project)))
                     )}{' '}
                     {missed !== null && missed > 0 && (
                       <p role="status">
-                        <strong className="hold-line miss">{M.state.fieldMisses(missed)}</strong>
+                        <strong className="hold-line miss">
+                          {M.state.fieldMisses(missed, inputs.data?.disputedMissCount ?? 0)}
+                        </strong>
                       </p>
                     )}
                     {unconfirmedMiss && (
@@ -1268,6 +1474,7 @@ function Status({
                 ) : (
                   <span className="muted">{M.state.otherModel}</span>
                 )}
+                {!inputs.isError && !noted && <PassNote />}
               </dd>
               {inputs.isSuccess &&
                 field &&
@@ -1304,17 +1511,19 @@ function Inputs({
 }) {
   const runs = useInspections(project.id);
   const today = useToday(project.id);
-  const site = useApi().site;
+  const { line } = useRelease();
+  const lineShown = Boolean(useApi().site) && line;
   const navigate = useNavigate();
   const manage = project.access?.actions.includes('manage') ?? true;
   const watches = (runs.data ?? []).filter(watching);
+  const reception = useReception(project.id, watches);
   const last = (runId: string) => {
     if (today.isError) return M.inputs.unknown;
     if (!today.data) return today.isLoading ? M.inputs.loading : null;
     if (today.data.capped || today.data.excluded || partial) return M.inputs.partial;
     const at = today.data.counts.lastByRun.get(runId);
     if (!at) return M.inputs.noneToday;
-    const time = formatTimeOfDay(at);
+    const time = operationStamp(at, today.data.timeZone)?.slice(11);
     return time ? M.inputs.watchLast(time) : M.inputs.unknown;
   };
   return (
@@ -1322,13 +1531,13 @@ function Inputs({
       <h2 id="op-inputs" className="h3">
         {M.inputs.title}
       </h2>
+      {today.data && !today.isError && (
+        <p className="small muted">{M.today.zone(today.data.timeZone, today.data.legacy)}</p>
+      )}
       {runs.isError ? (
-        <ReadFailure
-          error={runs.error}
-          message={M.inputs.failed}
-          retryLabel={M.inputs.reload}
-          onRetry={() => void runs.refetch()}
-        />
+        <p className="small muted" role="status">
+          {M.inputs.failed}
+        </p>
       ) : runs.isPending ? (
         <p role="status">{M.loading}</p>
       ) : watches.length === 0 ? (
@@ -1350,13 +1559,24 @@ function Inputs({
             const waiting = unprocessedCount(r);
             const interrupted = isInterruptedWatch(r);
             const markers = markerWait(r);
+            const arriving = r.state === 'running' ? reception.of(r.id) : null;
             const label = `${M.inputs.watch} · ${r.watch?.folder ?? formatRunName(r.createdAt, r.id)}`;
             return (
               <li key={r.id}>
                 <span className="op-list-main">
                   <b>{label}</b>
-                  <Pill tone={interrupted ? 'bad' : r.state === 'running' ? 'ok' : 'warn'}>
-                    {M.inputs.watchState[r.state] ?? r.state}
+                  <Pill
+                    tone={
+                      interrupted
+                        ? 'bad'
+                        : arriving === 'receiving' && !waitsToStore(r)
+                          ? 'ok'
+                          : 'warn'
+                    }
+                  >
+                    {arriving
+                      ? runStateText(r, arriving)
+                      : (M.inputs.watchState[r.state] ?? r.state)}
                   </Pill>
                   {r.modelId !== activeId && <Pill tone="warn">{M.inputs.otherModel}</Pill>}
                 </span>
@@ -1388,8 +1608,16 @@ function Inputs({
           })}
         </ul>
       )}
+      {reception.error && (
+        <ReadFailure
+          error={reception.error}
+          message={receptionFailed}
+          onRetry={reception.retry}
+          projectId={project.id}
+        />
+      )}
       {runs.isSuccess && watches.length > 0 && <p className="small muted">{M.inputs.watchNote}</p>}
-      {site && (
+      {lineShown && (
         <p className="small">
           <b>{M.inputs.line}</b>{' '}
           <span className="muted">
@@ -1401,10 +1629,13 @@ function Inputs({
                   ? M.inputs.partial
                   : today.data.counts.lineLast
                     ? M.inputs.lineLast(
-                        formatTimeOfDay(today.data.counts.lineLast) ?? today.data.counts.lineLast,
+                        operationStamp(today.data.counts.lineLast, today.data.timeZone)?.slice(
+                          11,
+                        ) ?? M.inputs.unknown,
                       )
                     : M.inputs.lineNone}
-          </span>
+          </span>{' '}
+          <LineResponseLink projectId={project.id} />
         </p>
       )}
     </Card>
@@ -1422,7 +1653,9 @@ function Today({ project, uncertain }: { project: Project; uncertain: number | n
           {M.today.title}
         </h2>
         <span className="small muted">
-          {M.today.since(formatDay(today.data ? new Date(today.data.start) : new Date()))}
+          {today.data &&
+            !today.isError &&
+            M.today.since(today.data.day, today.data.timeZone, today.data.legacy)}
         </span>
       </div>
       {!site ? (
@@ -1430,11 +1663,7 @@ function Today({ project, uncertain }: { project: Project; uncertain: number | n
       ) : today.isError ? (
         <ReadFailure
           error={today.error}
-          message={
-            today.error instanceof ApiError && today.error.code === 'decision_summary_unavailable'
-              ? M.today.summaryUnavailable
-              : M.today.failed
-          }
+          message={M.today.failed}
           onRetry={() => void today.refetch()}
         />
       ) : !today.data ? (
@@ -1455,6 +1684,9 @@ function Today({ project, uncertain }: { project: Project; uncertain: number | n
   );
 }
 
+/** 이름을 다 적지 않고 보이는 기록 수 */
+const UNREADABLE_SHOWN = 5;
+
 function TodayFigures({
   state,
   projectId,
@@ -1464,14 +1696,17 @@ function TodayFigures({
   projectId: string;
   uncertain: number | null;
 }) {
+  const { line } = useRelease();
   const c = state.counts;
+  const { withoutEnlargement = 0, unknownScale = 0 } = c.humanPasses ?? {};
   const incomplete = state.excluded || (uncertain ?? 0) > 0;
-  const lowerBound = state.capped || incomplete;
+  const uncounted = c.uncounted ?? 0;
+  const lowerBound = state.capped || incomplete || uncounted > 0;
   if (!lowerBound && c.inspected === 0 && c.trial === 0 && uncertain === null) return null;
   if (!lowerBound && c.inspected === 0 && c.trial === 0)
     return <p className="muted">{M.today.empty}</p>;
   const n = lowerBound ? M.today.atLeast : M.today.count;
-  const day = formatDay(new Date(state.start));
+  const day = state.day;
   return (
     <>
       {incomplete && (
@@ -1484,11 +1719,67 @@ function TodayFigures({
           {M.today.capped(state.read)}
         </p>
       )}
-      <div className={c.sorted > 0 ? 'stat-row op-stats with-sorting' : 'stat-row op-stats'}>
+      {uncounted > 0 && (
+        <div className="warn small" role="status">
+          <p>{M.today.uncounted(uncounted)}</p>
+          <ul aria-label={M.today.uncountedList}>
+            {(c.uncountedRecords ?? []).slice(0, UNREADABLE_SHOWN).map((id) => (
+              <li key={id}>{id}</li>
+            ))}
+          </ul>
+          {uncounted > UNREADABLE_SHOWN && <p>{M.passCopy.more(uncounted - UNREADABLE_SHOWN)}</p>}
+        </div>
+      )}
+      {(c.unreadable?.length ?? 0) > 0 && (
+        <div className="warn small" role="status">
+          <p>{M.today.unreadable(c.unreadable!.length)}</p>
+          <ul aria-label={M.today.unreadableList}>
+            {c.unreadable!.slice(0, UNREADABLE_SHOWN).map((id) => {
+              const line = c.unreadableLines?.includes(id) ?? !id.includes('-');
+              const cut = line ? -1 : id.lastIndexOf('-');
+              const run = cut > 0 ? id.slice(0, cut) : id;
+              return (
+                <li key={id}>
+                  <span title={id}>{formatShortId(run) + id.slice(run.length)}</span>{' '}
+                  {c.unreadableFailed?.includes(id) && <strong>{M.today.keptReject} </strong>}
+                  <Link
+                    className="link"
+                    to={
+                      line
+                        ? operatePath(projectId, 'records') +
+                          '?field=decision&q=' +
+                          encodeURIComponent(id)
+                        : operatePath(projectId, `inspect/${encodeURIComponent(run)}`)
+                    }
+                  >
+                    {line ? M.today.records : M.passCopy.link}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+          {c.unreadable!.length > UNREADABLE_SHOWN && (
+            <p>{M.passCopy.more(c.unreadable!.length - UNREADABLE_SHOWN)}</p>
+          )}
+        </div>
+      )}
+      <div
+        className={
+          'stat-row op-stats' +
+          (c.sorted > 0 ? ' with-sorting' : '') +
+          (c.trial > 0 ? ' with-trial' : '')
+        }
+      >
         <div>
           <b>{n(c.inspected)}</b>
-          <span>{M.today.inspected}</span>
+          <span>{T.operating}</span>
         </div>
+        {c.trial > 0 && (
+          <div>
+            <b>{n(c.trial)}</b>
+            <span>{T.trial}</span>
+          </div>
+        )}
         <div>
           <b>{n(c.pass)}</b>
           <span>{M.today.pass}</span>
@@ -1512,10 +1803,35 @@ function TodayFigures({
           <span>{M.today.confirmed}</span>
         </div>
       </div>
-      <p className="small muted">
-        {M.today.note}
-        {c.trial > 0 &&
-          ` ${lowerBound ? M.today.partialTrial(c.trial) : M.today.trial(c.trial)}`}{' '}
+      {(withoutEnlargement > 0 || unknownScale > 0) && (
+        <div className="small">
+          <h3 className="h4">{M.today.humanPasses}</h3>
+          {withoutEnlargement > 0 && (
+            <p>
+              {M.today.withoutEnlargement} {n(withoutEnlargement)}
+            </p>
+          )}
+          {unknownScale > 0 && (
+            <p>
+              {M.today.unknownScale} {n(unknownScale)}
+              <span className="muted"> · {unknownScaleMeaning}</span>
+            </p>
+          )}
+        </div>
+      )}
+      {(c.quick ?? 0) > 0 && <p className="small">{M.today.quick(c.quick!)}</p>}
+      <Fold summary={M.today.method}>
+        {[
+          ...(c.trial > 0 ? [T.apart] : []),
+          ...M.today.methodLines,
+          ...(line ? [M.today.methodLine] : []),
+        ].map((line) => (
+          <p key={line} className="small">
+            {line}
+          </p>
+        ))}
+      </Fold>
+      <p className="small">
         <Link
           className="link"
           to={
@@ -1529,22 +1845,5 @@ function TodayFigures({
         </Link>
       </p>
     </>
-  );
-}
-
-/** 변화 감지(날마다의 판정 변화)는 현황에서 연다 */
-function DriftEntry({ project }: { project: Project }) {
-  const field = useApi().field;
-  if (!field) return null;
-  return (
-    <div className="adv-entry">
-      <div>
-        <h2>{M.drift.title}</h2>
-        <p className="small muted">{M.drift.lead}</p>
-      </div>
-      <Link className="btn" to={operatePath(project.id, 'drift')}>
-        {M.drift.open}
-      </Link>
-    </div>
   );
 }
