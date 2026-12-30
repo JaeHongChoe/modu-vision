@@ -196,6 +196,7 @@ def test_mail_goes_only_to_the_installed_relay(team, monkeypatch):
     assert connected == [("relay.mail.test", 587)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_no_read_route_or_log_line_holds_a_secret_after_every_settings_route(team, monkeypatch, caplog, capfd,
                                                                              tmp_path):
     app, client = team

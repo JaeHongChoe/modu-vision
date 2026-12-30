@@ -20,6 +20,8 @@ test('자동 학습의 전체 경과 시간과 남은 시간', async ({ page }) 
   const time = page.getByTestId('training-time');
   await expect(time).toContainText('지금까지의 진행 속도 기준', { timeout: 30_000 });
   await expect(page.getByTestId('candidate-time')).toContainText(/남음/);
+  // 남은 시간은 모델 학습 단계의 값이다
+  await expect(page.locator('section.s3')).toContainText('회차 진행 중', { timeout: 30_000 });
   await page
     .locator('section.s3 .card')
     .first()
@@ -29,6 +31,7 @@ test('자동 학습의 전체 경과 시간과 남은 시간', async ({ page }) 
 test('폴더 검사의 처리 속도와 남은 시간', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=&record=auto-pass-open');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   const pace = page.getByTestId('inspection-pace');
   await expect(pace).toContainText(/분당 [\d.,]+장 · /);
