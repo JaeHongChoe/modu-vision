@@ -86,6 +86,7 @@ def segmentation_learning_rate(recipe):
 
 
 def fit(path, work):
+    from native_threads import allowed_threads
     root = path.parent
     cancel = root / "local_cancel.json"
     recipe = json.loads(path.read_text(encoding="utf-8"))
@@ -181,7 +182,7 @@ def fit(path, work):
         settings["data.train_subset.augmentations_cpu"] = ([] if segmentation else [
             dict(class_path="getitune.data.augmentation.transforms.Resize" if detection else "torchvision.transforms.v2.Resize",
                  init_args=dict(size=[size, size], **({"keep_aspect_ratio": True, "pad_value": 114} if detection else {})))])
-    torch.set_num_threads(4)
+    torch.set_num_threads(allowed_threads(4))
     seed_everything(seed, workers=True)
     initial_digest = None
     if (model in ("yolox_tiny", "segnext_t") or model == "yolox_s" and recipe.get("pinWeights")) and recipe["pretrained"]:

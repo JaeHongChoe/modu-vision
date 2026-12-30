@@ -2,6 +2,8 @@
 import argparse
 from contextlib import closing
 import errno
+import hashlib
+import json
 import os
 from pathlib import Path
 import shlex
@@ -150,7 +152,30 @@ def _check_header(root, path):
         raise DataFolderError(f"데이터 폴더 ‘{root}’의 계정 파일이 일부만 남아 있습니다. 디스크를 점검하고 온전한 백업에서 복원하십시오.")
 
 
-def require_prepared(root, *, prepare=False, new_installation=False, remember=False, starting=False, restore=False):
+def _returning(root):
+    """An interrupted upgrade return can have moved the live accounts away already.
+
+    Only its own command may resume it. The return tool verifies the complete record and tools before moving data.
+    """
+    marker = root / ".team-restore-incomplete"
+    kept = root / ".before-upgrade"
+    record = kept / "return.json"
+    if any(p.is_symlink() for p in (marker, kept, record)) or not marker.is_file() or not record.is_file():
+        return False
+    try:
+        if marker.read_bytes() != b"set aside in progress\n":
+            return False
+        data = record.read_bytes()
+        seal = json.loads(Path(".team-previous/seal.json").read_bytes())
+        facts = json.loads(data)
+        return (hashlib.sha256(data).hexdigest() in seal["record"] and facts["phase"] == "returning"
+                and facts["checkout"] == str(Path.cwd()))
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def require_prepared(root, *, prepare=False, new_installation=False, remember=False, starting=False, restore=False,
+                     resume_return=False):
     """The first installation and restore may create a destination. A present store is never a new installation."""
     root = Path(root).resolve()
     path = root / "accounts/accounts.sqlite"
@@ -158,6 +183,8 @@ def require_prepared(root, *, prepare=False, new_installation=False, remember=Fa
         if root.is_dir() and not os.access(root, os.W_OK | os.X_OK):
             raise DataFolderError(f"데이터 폴더 ‘{root}’에 쓸 수 없어 계정 저장소를 복구할 수 없습니다. 디스크가 읽기 전용인지, 서비스 계정에 쓰기 권한이 있는지 확인하십시오.")
         if (root / ".team-restore-incomplete").exists():
+            if resume_return and _returning(root):
+                return
             if restore:  # begin_restore validates the original marker before an interrupted restore can resume.
                 return
             raise DataFolderError(f"데이터 폴더 ‘{root}’의 복원이 끝나지 않았습니다. 같은 백업과 경로로 복원을 다시 실행하십시오.")
@@ -186,13 +213,14 @@ if __name__ == "__main__":
     parser.add_argument("root", type=Path)
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--restore", action="store_true")
+    parser.add_argument("--resume-return", action="store_true")
     parser.add_argument("--new-installation", action="store_true")
     parser.add_argument("--remember", action="store_true")
     parser.add_argument("--starting", action="store_true")
     args = parser.parse_args()
     try:
         require_prepared(args.root, prepare=args.prepare, new_installation=args.new_installation,
-                         remember=args.remember, starting=args.starting, restore=args.restore)
+                         remember=args.remember, starting=args.starting, restore=args.restore, resume_return=args.resume_return)
     except DataFolderError as error:
         parser.exit(78, f"{error}\n")
     except ValueError as error:

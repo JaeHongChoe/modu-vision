@@ -67,14 +67,16 @@ def _training_children():
     # engine file as __main__ after installing these limits.
     import subprocess
 
-    engine = HERE.parents[2] / "engine"
+    engine = (HERE.parents[2] / "engine").resolve()
     original = subprocess.Popen.__init__
 
     def init(self, args, *positional, **kwargs):
         if isinstance(args, (list, tuple)) and len(args) >= 3 and args[1] == "-I":
             index = 3 if args[2] == "-u" else 2
-            if len(args) > index and str(args[index]).endswith("_fit.py") and Path(args[index]).parent == engine:
-                args = [*args[:index], str(HERE), *args[index:]]
+            if len(args) > index and not str(args[index]).startswith("-"):
+                script = (Path(kwargs.get("cwd") or ".") / args[index]).resolve()
+                if script.parent == engine and script.name.endswith("_fit.py"):
+                    args = [*args[:index], str(HERE), *args[index:]]
         elif isinstance(args, (list, tuple)) and len(args) >= 3 and (
                 (args[1] == "-m" and str(args[2]).startswith("backend.")) or
                 (args[1] == "-c" and "from backend.main import" in str(args[2]))):

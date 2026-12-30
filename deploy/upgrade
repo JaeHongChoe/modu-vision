@@ -39,9 +39,18 @@ esac
 
 checkout=$(realpath -e "$1")
 data=$(realpath -m "${MV_DATA:?Set MV_DATA to the existing team data folder.}")
+check=(--remember)
+if [[ $mode == return && -z $from && -f $data/.team-restore-incomplete ]]; then check+=(--resume-return); fi
 # This tool also runs as a single exported script against an older checkout, before the new release is unpacked.
 if [[ -x $checkout/deploy/require-data ]]; then
-    (cd "$checkout" && deploy/require-data "$data" --remember)
+    (cd "$checkout" && deploy/require-data "$data" "${check[@]}")
+elif [[ $mode == return && -f $checkout/.team-previous/tools/prepared.py ]]; then
+    sum=$(sha256sum < "$checkout/.team-previous/tools/prepared.py")
+    if ! grep -qsF -- "\"prepared.py\": \"${sum%% *}\"" "$checkout/.team-previous/seal.json"; then
+        echo "되돌리기용 설치 확인 도구가 바뀌었습니다. 설치 폴더의 사본을 확인하십시오." >&2
+        exit 1
+    fi
+    (cd "$checkout" && python3 -IB .team-previous/tools/prepared.py "$data" "${check[@]}")
 else
     case $mode in
         upgrade) source_revision=$3;;
@@ -49,7 +58,7 @@ else
         *) source_revision=HEAD;;
     esac
     guard=$(git -C "$checkout" show "$source_revision:deploy/prepared.py")
-    (cd "$checkout" && python3 -IB -c "$guard" "$data" --remember)
+    (cd "$checkout" && python3 -IB -c "$guard" "$data" "${check[@]}")
 fi
 if [[ $(stat -c %u -- "$data") != "$EUID" ]]; then
     echo "데이터 폴더의 소유자와 다른 계정입니다. 서비스를 실행하는 계정으로 실행하십시오. 다른 계정이 만든 파일은 서비스가 읽지 못합니다." >&2
@@ -119,6 +128,7 @@ unpack() {  # COMMIT
     done
     mkdir "$stage/release"
     git archive "$1" backend deploy/RELEASE deploy/prepared.py | tar -x -C "$stage/release"
+    cp -- "$stage/release/deploy/prepared.py" "$tools/"
     for needed in "${tool_files[@]}"; do cp -- "$stage/release/backend/$needed" "$tools/"; done
     install -m 700 -- "$self" "$tools/upgrade"
 }

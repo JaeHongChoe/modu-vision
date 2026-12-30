@@ -333,8 +333,7 @@ def later_notices(case):
     return [(n["verdict"], n["noticeRevision"]) for n in told(case)]
 
 
-@pytest.mark.parametrize("looked", [
-    pytest.param("no page", marks=pytest.mark.xfail(raises=Finding, strict=True, reason="W3")), "the page of the deletion"])
+@pytest.mark.parametrize("looked", ["no page", "the page of the deletion"])
 @pytest.mark.parametrize("before", ["queued", "received"])
 def test_an_inspection_deleted_before_anybody_met_the_photo_leaves_no_pass(reviewers, monkeypatch, before, looked):  # noqa: F811
     """No exit read the photo, so no name waits for the comparison. The deletion is the last chance to read its history."""
@@ -410,7 +409,6 @@ def test_an_inspection_deleted_after_a_restart_is_settled(reviewers, monkeypatch
     assert exits.day_count(case) == REVIEW and not case.receiver.queued()
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W4")
 def test_a_project_with_a_photo_nobody_met_is_deleted_at_the_first_approval(reviewers, monkeypatch):  # noqa: F811
     """The receiver answers. Only the comparison has not come yet."""
     case = exits.Case(reviewers, monkeypatch).by_person()
@@ -429,7 +427,6 @@ def test_a_project_with_a_photo_nobody_met_is_deleted_at_the_first_approval(revi
     assert [n["verdict"] for n in told(case)] == [PASS, REVIEW]
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W5")
 def test_the_number_of_undelivered_corrections_stays_with_the_deletion(reviewers, monkeypatch):  # noqa: F811
     case = exits.Case(reviewers, monkeypatch).by_person()
     assert exits.notice(case) == PASS
@@ -447,7 +444,6 @@ def test_the_number_of_undelivered_corrections_stays_with_the_deletion(reviewers
         raise Finding(sorted(line))
 
 
-@pytest.mark.xfail(raises=Finding, strict=True, reason="W6")
 def test_the_sentence_of_the_five_seconds_names_the_comparison(reviewers, monkeypatch):  # noqa: F811
     case = Unread(reviewers, monkeypatch).made("newest", "off")
     with first_read(monkeypatch):

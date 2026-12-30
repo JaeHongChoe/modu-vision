@@ -137,10 +137,12 @@ def test_install_refuses_an_account_store_behind_a_link(site, outside, name, tar
 
 @linux
 def test_a_link_that_stays_inside_the_data_folder_is_no_reason_to_stop(site):
-    (site[2] / "data/store").mkdir(parents=True)
-    plant(site, "accounts", site[2] / "data/store")
     from backend.tests.prepared_installation import prepare
-    prepare(site[2] / "data")
+
+    data = site[2] / "data"
+    prepare(data)
+    (data / "accounts").rename(data / "store")
+    plant(site, "accounts", data / "store")
     assert run(site, "install").returncode == 0
 
 

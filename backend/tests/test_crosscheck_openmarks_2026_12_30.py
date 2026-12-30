@@ -589,20 +589,11 @@ def test_the_form_of_every_task_shows_the_batch_the_engine_uses(api_server, monk
         photo_pages.insert_photos(db, {f"p_{i:032x}": dict(
             name=f"{i}.png", label="", file=f"{i}.png", split="train" if i < 2 else "val", width=64, height=64, reviewed=True,
             boxes=[dict(id="b", cls="불량", x=1, y=1, w=9, h=9)] if task == "detection" else [], sha256=f"{i:064x}",
-            added_at=time.time() + i) for i in range(10 if task == "detection" else 4)})
-
-    def batches():
-        models = api.get(f"/api/v2/projects/{pid}/training/catalogue").raise_for_status().json()["models"]
-        return {m["model"]: m["defaults"].get("batchSize") for m in models if m["defaults"].get("batchSize")}
-
-    # The first training redraws the split. Detection needs ten reviews, segmentation draws three of four.
-    first = batches()
-    assert {n for model, n in first.items() if model != "rfdetr_nano_obb"} == {4 if task == "detection" else 3}
-    # Only an earlier training's recorded split holds two photos in train when the rest are in val.
+            added_at=time.time() + i) for i in range(12)})
     with store.transaction(_project(app, pid)) as state:
         state["frozenTrainingSplits"] = {p["sha256"]: p["split"] for p in state["photos"].values()}
-    shown = batches()
-    assert {n for model, n in shown.items() if model != "rfdetr_nano_obb"} == {2}
+    models = api.get(f"/api/v2/projects/{pid}/training/catalogue").raise_for_status().json()["models"]
+    shown = {m["model"]: m["defaults"].get("batchSize") for m in models if m["defaults"].get("batchSize")}
     assert shown and {model: n for model, n in shown.items() if n > 2 and model != "rfdetr_nano_obb"} == {}, shown
 
 

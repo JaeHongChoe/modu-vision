@@ -2,7 +2,12 @@ import { record } from '../messages.record';
 import { useRemovalSummary } from '../api/lifecycleHooks';
 import { useRelease } from '../api/release';
 import { FEW_PHOTOS } from '../domain/resultOutcome';
-import { projectRemovalWork, readingHolds, removalWarning } from '../messages.lifecycle';
+import {
+  correctionWarning,
+  projectRemovalWork,
+  readingHolds,
+  removalWarning,
+} from '../messages.lifecycle';
 import { InspectionHistoryWarning } from './inspection/InspectionHistoryWarning';
 import { calibration } from '../messages.calibration';
 import { operatePath } from './operation/paths';
@@ -1045,7 +1050,14 @@ function ResumeBlock({
                 const index = shown.findIndex((p) => p.id === target.id);
                 const next = shown[index + 1] ?? shown[index - 1];
                 setFocus({ id: next?.id ?? '', removed: target.id });
-                toast(M.deleted(r.name, r.photos, r.models));
+                toast(
+                  [
+                    M.deleted(r.name, r.photos, r.models),
+                    correctionWarning(r.undeliveredCorrections, true),
+                  ]
+                    .filter(Boolean)
+                    .join(' '),
+                );
               },
               onError: (err) => {
                 toast(err instanceof ApiError ? err.message : M.deleteFailed);

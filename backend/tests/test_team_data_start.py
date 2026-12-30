@@ -165,6 +165,7 @@ def test_installed_unit_retries_when_the_disk_is_late():
 @pytest.mark.parametrize("entry", [
     ("backup", "copy.tar.gz"), ("backup", "--stop-service", "copy.tar.gz"), ("backup-scheduled",),
     ("resume-after-backup",), ("upgrade", ".", "deploy/teamctl", "1234567"),
+    ("upgrade", "--return", ".", "deploy/teamctl"),
     ("install-service", "--self-signed", "--no-start"), ("self-signed-cert",), ("install-optional", "weights"),
     ("register-pretrained",), ("install-runtime", "cpu"), ("inspection_device", "probe", "--data", "{data}"),
     ("install",), ("offline/start", "--init-only"), ("restore", "save.tar.gz"),
@@ -318,3 +319,15 @@ def test_unreadable_account_journal_blocks_recovery_without_a_write(tmp_path):
     finally:
         journal.chmod(0o600)
     assert tree(root) == before
+
+
+def test_a_restore_marker_alone_never_allows_an_upgrade_return(launch, tmp_path):
+    data, start = launch
+    (data / ".before-upgrade").mkdir(parents=True)
+    (data / ".team-restore-incomplete").write_text("set aside in progress\n")
+    (data / ".before-upgrade/return.json").write_text('{"phase": "returning"}')
+    before = tree(data.parent)
+    for _ in range(2):
+        result = start("upgrade", "--return", ".", "deploy/teamctl")
+        assert result.returncode == 78 and "복원" in result.stderr
+        assert tree(data.parent) == before

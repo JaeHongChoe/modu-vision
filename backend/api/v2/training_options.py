@@ -322,9 +322,12 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
             except ApiV2Error:  # 빠른 분류 has an engine of its own, and it can be the only one
                 break
     elif task in ("detection", "segmentation"):
-        # Reviewed photos are drawn again at start, except for groups held by an earlier training.
-        assigned = splits.assign(task, state["photos"], splits.record(state), state=state, **(custom or {}))
-        train_count = sum(side == "train" for side in assigned.values())
+        from . import detection
+
+        # Both snapshot writers assign the reviewed photos in place. Keep the catalogue read-only.
+        checked = [(pid, p.copy()) for pid, p in state["photos"].items() if p.get("reviewed")]
+        detection.assign_state(state, checked, masks=task == "segmentation")
+        train_count = sum(p["split"] == "train" for _, p in checked)
     has_inspection_training = any(j["kind"] == "training" and job_model_kind(j) == "inspection"
                                   for j in state["jobs"].values())
     for entry in entries:

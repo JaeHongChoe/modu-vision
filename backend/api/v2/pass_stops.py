@@ -191,6 +191,10 @@ def ended(record):
 
 def shown(code, assignment=None):
     """The stop as a listed row carries it (``handoutStop``)."""
+    if code == model_binding.UNCONFIRMED and not release_gate.automatic_pass():
+        # An older pass can lack a fingerprint. Keep the stop, but say first why even a match would need a person.
+        return dict(code=code, message=release_gate.AUTOMATIC_PASS_MESSAGE +
+                    " 운영 모델의 파일이 이 사진을 판정한 파일과 같은지는 확인되지 않았습니다.")
     return dict(code=code, message=SINCE.get(code) or reason_message(code, assignment)) if code else None
 
 

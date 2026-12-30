@@ -1,3 +1,98 @@
+**Do not sign the comparison at `294a77d12f`.** It can accept a lost notice, a reversed verdict and a known miss reported as zero.
+
+## Third reading
+
+Places refer to `scripts/acceptance/customer_api.py` unless otherwise specified. Cases omit `test_` in `backend/tests/test_crosscheck_life_2026_12_30.py`.
+
+| ID | Severity | Place | Input | Accepted as | Required | Case |
+|---|---|---|---|---|---|---|
+| K40 | MEDIUM | 1673–75,2364–72,2378–83 | Catalogue defaults [0.75,0.25,0] become [0.75,0.25,1e-13]. | Zero under the shared absolute tolerance of 1e-12. | Permit only an exact numeric zero. | nonzero_share |
+| K41 | MAJOR | 995–1006 | Same decision and final reject. Receipt changes initialVerdict to 합격, modelVerdict to OK, or humanVerdict from NG to null. | Field present, same decision. | Preserve the recorded verdicts on an unchanged reject. | changed_notice_fact |
+| K42 | MAJOR | 1054–63,1122–28,2853–66 | On return a second project's published reject arrives as a pass under a fresh number. This project has no receiver. | Only the journey project's list is consulted. | Check every project's earlier decisions and whether it can send. | other_project_receipt |
+| K43 | MAJOR | 2833–40,2917–24 | A pending decision disappears between removal backup and retained snapshot. Its only new attempt times out. An old receipt has the same number. | Counts that earlier receipt at this step. | Record a listener boundary at backup. Require evidence of delivery after it. | stale_receipt_before_removal |
+| K44 | MAJOR | 1164–84,1190–98,1223–33 | One unattempted alert, zero first failures in both queues. Page shows one retry at attempt 0. | ID known, within maximum. | Require evidence of first failure as in `alert_retries.py:48–54`. | unattempted_retry |
+| K45 | MAJOR | 1930–53 | One test defect and one miss. New modelUse says usable with split null and zero misses, or 2 test misses. | New split selects its own lower bound. No upper bound. | Require the known cohort and a count within its known defect total. | model_use_bounds |
+| K46 | MEDIUM | 328–39,2298–2300 | No labelOrder, labels reverse key order on update or return. | Equal dictionaries. | Compare the effective browser order, including fallback in `web/src/api/http/mapping.ts:296`. | implicit_class_order |
+| K47 | MAJOR | 2995–3005 | Final update reread changes an NG outside the pass folder to REVIEW. | Only new passes and old pass holds checked. | A published reject remains a reject. | lost_rejection_on_reread |
+| K48 | MEDIUM | 607–13 | A held model draws one reject and says toPerson=true. | Boolean equals 1 before normalization. | Require a count before removing the change. | boolean_workload |
+| K49 | MAJOR | 2014–35 | Initial 재검 and model OK. Only a partial automaticPass assignment or a date without a time makes the new firstAnswer say 합격. | Accepts that pass. | `operation_trends.py:215–55` and `field_evidence.py:528–41,577–92` give 재검. The author's comparison test replaces the assignment reader. | no_proof_of_initial_pass |
+| K50 | MEDIUM | 2223,2305 | Newly added defaults.splitRatios is empty or [1,1,1]. | Every item numeric. | Require three feasible shares summing to one. | new_split_defaults |
+| K51 | MAJOR | 2660–62,2833–40,2853–66 | Alert 2 joins after the removal backup. Retained queue and page have one pending. On reinstall both have zero, without attempt or receipt. | Reinstall compares against the earlier empty backup. Only attempts are read from the retained queue. | Reconcile the retained snapshot too. | notice_created_between_backup_and_removal |
+
+### Original cases on the joined code
+
+Closed here means the exact original difference is refused. Related new inputs have separate numbers.
+
+| ID | Status | Place and reason |
+|---|---|---|
+| K23 | Closed | 2905–16,2927–36 compare the earlier snapshot against the archive for each project. The reverse order is checked at 2833–40,2917–24. See K43 and K51. |
+| K24 | Closed | 966–1006 require the queued photo hash and alert value to arrive. See K41 for changes to values. |
+| K25 | Closed | 1054–55,2862–63 compare receipts against the known body through return. See K42 for a new number. |
+| K26 | Closed | 1164–98,1223–33 require evidence for the ID, type and upper attempt bound. See K44. |
+| K27 | Closed | 605–12 round the daily load from the count and recomputed bounds. See K48. |
+| K28 | Closed | 2748–57 apply the sample exception only at update and restore. |
+| K29 | Closed | 2014–44 derive the original verdict of the run from its model and history. See K49. |
+| K30 | Closed | 1886–93,1930–53 bound misclassifications and require the known miss for the supplied split. See K45. |
+| K31 | Closed | 322–52,381–89 quote reserved punctuation before classifying a change as an addition. |
+| K32 | Closed | 714–30 compare luminance per pixel as well as block means. Section 9.3 documents remaining colour and contrast limits. |
+| K33 | Closed | 2418–45,2690–96,2715–17 restrict missing-map reasons by the published photo's evaluated split. |
+| K34 | Closed | 1311–16 split the quoted environment into assignments and match the whole name. |
+| K35 | Closed | 2579–88,2633–36,2648–49 refuse repeated keys on both sides of a refusal. |
+| K36 | Closed | 2995–98 compare verdict, human decision, revision and review flag on return. See K47 for update. |
+| K37 | Closed | 2984–3006 the held count survives the separate per-row check. |
+| K38 | Closed | 2463–91,2522–30 check the marks in the label files before confirming empty. |
+| K39 | Closed | 2187–91,2298–2300 check the exact added order against published browser order. See K46 for absence. |
+
+**Split ratios.** The zero rule starts from an integer zero in the published default list and applies only to the corresponding positions at update and restore. The control accepts 0 → 0.0 there. It rejects a changed nonzero ratio, 1 → 1.0, booleans, null, both length changes, the same conversion in ranges or on another route, and the exception on return or reinstall. K40 is a tolerance error in this position. K50 is the distinct rule for a newly added list. The author's nonzero control uses .01, outside the tolerance.
+
+**Product review.** Classification boards use `/photos/counts` (`routes.py:1733–53`, `web/src/api/http/index.ts:418–19,494–513`). Existing orders stay. For an old catalogue without one, `label_order.py:21–47` places canonical array indices below 4294967295 first, then the stored names. A rename follows only the new log suffix (50–75). A folder upload can leave new names in counts until the next full commit. They are appended on read. The ordinary connection upgrades in a transaction with a second readiness check. The read-only card upgrades a copy (`photo_pages.py:84–106,159–76,187–229`). Skipping `regrouped` outside anomaly projects at 301 does not remove a write. Only anomaly projects use its result at 318–22.
+
+For each of added and name order, I read a four-photo page, removed the synthetic catalogue's order table to represent the published schema, and continued the cursor across migration. Both repeated pages matched exactly, and three pages matched all nine distinct rows of one full read. The board kept 2, 10, 02, appended 1 and 20, and kept 1's place on renaming to 3. No order or page drift reproduced in these sequential requests. The ordinary photo page sorts by (added,id) or (filename,id) (`photo_pages.py:533–73,600–09`). A concurrent change between reads was not simulated.
+
+### Third reading verification
+
+I fast-forwarded to `294a77d12f`, kept the unmarked tests and temporarily restored the checker and both product files together from `670bfeecb0`. I restored all three joined files after the development-server copy was made. This is a group rollback. It proves sensitivity to removal of the repairs together. It does not isolate the necessity of each changed line.
+
+The first mvr invocation rejected the unsupported `-n` option before collection. With the project interpreter and no worker option, **mvr rollback** of the review file had 40 passed, 19 deliberately failed, 0 skipped and 0 xfailed. All 13 cases covering the 11 MAJOR findings and all 6 MEDIUM cases failed with `Silent: wrong answer accepted`. No missing helper or unrelated exception caused a failure.
+
+<details>
+<summary>Exact failed rollback node IDs</summary>
+
+```text
+backend/tests/test_crosscheck_life_2026_12_30.py::test_ambiguous_refusal
+backend/tests/test_crosscheck_life_2026_12_30.py::test_class_order
+backend/tests/test_crosscheck_life_2026_12_30.py::test_defect_passes_after_return
+backend/tests/test_crosscheck_life_2026_12_30.py::test_explanation_disappears
+backend/tests/test_crosscheck_life_2026_12_30.py::test_first_verdict
+backend/tests/test_crosscheck_life_2026_12_30.py::test_held_count
+backend/tests/test_crosscheck_life_2026_12_30.py::test_impossible_retry
+backend/tests/test_crosscheck_life_2026_12_30.py::test_label_ending_in_plus
+backend/tests/test_crosscheck_life_2026_12_30.py::test_lost_in_backup
+backend/tests/test_crosscheck_life_2026_12_30.py::test_marked_photo_called_empty
+backend/tests/test_crosscheck_life_2026_12_30.py::test_missing_notice_fact[photoHash]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_missing_notice_fact[value]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_missing_speck
+backend/tests/test_crosscheck_life_2026_12_30.py::test_more_miscalls_than_defects
+backend/tests/test_crosscheck_life_2026_12_30.py::test_reinstall_sample
+backend/tests/test_crosscheck_life_2026_12_30.py::test_restriction_inside_value
+backend/tests/test_crosscheck_life_2026_12_30.py::test_return_delivery
+backend/tests/test_crosscheck_life_2026_12_30.py::test_rounded_daily_load
+backend/tests/test_crosscheck_life_2026_12_30.py::test_test_misses
+```
+
+</details>
+
+**mvr restored at `e857af200`** ran `backend/tests/test_crosscheck_life_2026_12_30.py`, `backend/tests/test_acceptance_guards_2026_12_30.py` and `backend/tests/test_class_board_2026_12_24.py` together. 645 passed, 18 strict xfailed, 0 skipped and 0 failed. All 59 original cases passed. The K51 case was added after that run began.
+
+**mvr at `2f2fc49fb`** reran the whole review file with K51. 62 passed, 19 strict xfailed, 0 skipped, 0 xpassed and 0 failed. The 19 counterexamples cover 12 findings (8 MAJOR, 4 MEDIUM). Each requires `Silent`, which means a completed comparison reported no difference. K43 isolates the backup-to-snapshot step. It does not establish that the next comparison would also miss the same loss. K51 exercises both comparisons with the alert created in between.
+
+These synthetic answers show gaps in the release evidence. They do not establish that a hosted server gave those answers. I ran no hosted journey, installation, external delivery, real customer backup, browser, training or whole backend suite. All pytest commands, their workers and short-lived children ended. The development checkout and scratch process inventory was empty and `mvr --drop` removed both directories. Only this report and the review tests changed permanently.
+
+**I do not sign the customer life comparison because it can accept a lost notice, a reversed verdict and a known miss reported as zero.**
+
+### Earlier readings
+
+
 **Do not sign the comparison at `3214ae75cf`.** A backup can lose a pending notice and still serve as the reference for its own restore.
 
 ## Second reading

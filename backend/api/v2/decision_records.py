@@ -3139,12 +3139,26 @@ def _queue_corrections(db, pending):
     return list(queued.values())
 
 
+def undelivered_on_removal(project, state):
+    """Preview only. With a receiver, deletion requires acknowledgement of every correction.
+    Without one, count what approval would leave unsent, without naming work or sending it."""
+    directory = store.v2_dir(project)
+    try:
+        with read_form.reading(), preview_connection(directory) as db:
+            if db.execute("select 1 from mes.hook where url is not null").fetchone():
+                return 0
+            return sum(1 for _ in _corrections(db, project, state))
+    except (ApiV2Error, OSError, sqlite3.Error, *ODD):
+        return None
+
+
 def settle_removal(project, removed):
     """The caller holds the project lock, after checking authority and before counting the work removed.
     Approval never sends a pass. A receiver which did not accept a correction keeps the project intact."""
     from backend.engine.runtime_process_control import runtime_state_lock
     from . import carried, inspection, project_removal
 
+    removed["undeliveredCorrections"] = 0
     directory = store.v2_dir(project)
     if not (directory / FILE).is_file():
         return
@@ -3181,7 +3195,8 @@ def settle_removal(project, removed):
     if left:
         raise ApiV2Error(409, "corrections_pending",
                          f"전송하지 못한 판정 정정 통보가 {left}건 있어 프로젝트를 삭제하지 않았습니다. "
-                         "전송이 끝난 뒤 다시 승인하거나 설정에서 통보를 해제하십시오.", details=dict(count=left))
+                         "전송이 끝난 뒤 다시 승인하십시오. 서버 관리자는 설정에서 통보를 해제할 수 있습니다.",
+                         details=dict(count=left))
 
 
 def _waiting_action(directory, oid, notice, until):
@@ -3196,7 +3211,8 @@ def _waiting_action(directory, oid, notice, until):
             dict(project_dir=str(directory.parent)), notice.get("runId"), notice.get("rowId"))):
         return False
     with connection(directory) as db:
-        db.execute("""update mes.outbox set body=?,held=1,action_until=?,due=? where id=?""",
+        # This short comparison has its own deadline. Only unreadable settings count as held.
+        db.execute("""update mes.outbox set body=?,held=0,action_until=?,due=? where id=?""",
                    (json.dumps(notice_body.decision(notice), ensure_ascii=False), until,
                     min(until, now + NOTICE_HOLD_SECONDS), oid))
     return True

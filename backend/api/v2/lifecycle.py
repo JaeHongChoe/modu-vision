@@ -115,6 +115,7 @@ class RemovalSummary(BaseModel):
     undecided: int | None = None
     secondChecks: int | None = None
     operating: bool | None = None
+    undeliveredCorrections: int | None = None
 
 
 class ArtifactEvent(BaseModel):
@@ -524,10 +525,12 @@ def removal_holds(project_id: str, request: Request, run: str | None = None, inc
     project = routes._project(request)
     with store.project_lock(project):
         if includeProject and run is None:
+            from .decision_records import undelivered_on_removal
             state = store.read_state(project)
             work = open_work(project) or (None, None)
             return dict(summary(project, state), secondChecks=work[0], undecided=work[1],
-                        operating=bool(state.get("activeModelId")))
+                        operating=bool(state.get("activeModelId")),
+                        undeliveredCorrections=undelivered_on_removal(project, state))
         return ending_holds(project, store.metadata(project)[0], run)
 
 

@@ -255,8 +255,6 @@ def test_no_line_approval_preview():
     assert (exc.value.status_code, exc.value.detail) == (403, release_gate.LINE_MESSAGE)
 
 
-@pytest.mark.xfail(strict=True, reason="N5 검사 보고서의 가림 설명이 가림을 자동 합격을 막은 이유로 씁니다",
-                   raises=AssertionError)
 def test_masked_report_has_no_conditional_opening():
     from backend.api.v2 import inspection_region, report_cover
 
@@ -267,8 +265,6 @@ def test_masked_report_has_no_conditional_opening():
     assert "가린 곳이 있어 자동 합격이 없습니다" not in note
 
 
-@pytest.mark.xfail(strict=True, reason="N6 서명용 보고서에서 예외 허용 여부를 확인하라고 안내합니다",
-                   raises=AssertionError)
 def test_signature_does_not_offer_an_exception():
     from backend.api.v2 import report_cover
 

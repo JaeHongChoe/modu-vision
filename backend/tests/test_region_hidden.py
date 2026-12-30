@@ -725,13 +725,32 @@ def test_a_live_copy_that_is_late_goes_to_the_review_folder(operating, output, m
     assert file.parent.name == "재검"
 
 
-def test_the_inspection_report_says_its_passes_are_history():
+def test_closed_report_and_outlook_name_the_blind_spot():
+    from backend.api.v2.evidence_outlook import CLOSED_BECAUSE
+
+    hidden = report_cover.outlived_region({}, {inspection_region.KEY: dict(revision=3, exclude=[COVER])})
+    sentence = "가린 곳이 있습니다. 가린 곳의 불량은 모델이 볼 수 없습니다."
+    assert CLOSED_BECAUSE[HIDDEN] == sentence
+    assert hidden == f"판 3 · 가림 적용 · {sentence}"
+    changed = report_cover.outlived_region({}, {inspection_region.KEY: dict(revision=3, exclude=[KEEP])})
+    assert changed.endswith("검사 뒤 영역이 바뀌었습니다.")
+    assert report_cover.held_reason("rotated_pass_not_offered", None) == (
+        CLOSED_BECAUSE["rotated_pass_not_offered"]) == "회전 박스 모델의 합격 후보도 사람이 확인합니다."
+
+
+def test_the_inspection_report_says_its_passes_are_history(opened_release):
+    from backend.api.v2.evidence_outlook import CLOSED_BECAUSE
+
+    assert CLOSED_BECAUSE[HIDDEN] == "가린 곳이 있어 자동 합격이 없습니다."
+    assert report_cover.held_reason("rotated_pass_not_offered", None) == (
+        CLOSED_BECAUSE["rotated_pass_not_offered"]) == "회전 박스 모델에는 자동 합격을 제공하지 않으므로 합격 후보도 사람이 확인합니다."
     spec = dict(policyState={})
     assert report_cover.outlived_region(spec, {}) is None
     hidden = report_cover.outlived_region(spec, {inspection_region.KEY: dict(revision=3, exclude=[COVER])})
-    assert "판 3" in hidden and "자동 합격이 없습니다" in hidden
-    assert "영역이 바뀌었습니다" in report_cover.outlived_region(
-        spec, {inspection_region.KEY: dict(revision=3, exclude=[KEEP])})
+    history = "검사 당시의 자동 합격은 이 보고서에서 재검으로 표시하고, 당시 판정은 따로 적습니다."
+    assert hidden == f"판 3 · 가림 적용 · 가린 곳이 있어 자동 합격이 없습니다. {history}"
+    changed = report_cover.outlived_region(spec, {inspection_region.KEY: dict(revision=3, exclude=[KEEP])})
+    assert changed.endswith(f"검사 뒤 영역이 바뀌었습니다. {history}")
 
 
 # ---------------------------------------------------------------- comparison and threshold preview

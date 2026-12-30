@@ -620,8 +620,10 @@ def test_the_backup_folder_shows_what_it_holds_and_when_the_next_backup_will_not
 def test_forced_stop_preserves_unconfirmed_attempt_and_previous_backup(tmp_path):
     from backend import team_restore
     from backend.api.v2.server_setup import backup_overview
+    from backend.tests.prepared_installation import prepare
 
     root = tmp_path / "data"
+    prepare(root)
     (root / "projects").mkdir(parents=True)
     (root / "cache").mkdir(exist_ok=True)
     (root / "cache" / "sample").write_bytes(b"before")
