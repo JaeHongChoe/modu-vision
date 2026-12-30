@@ -237,6 +237,7 @@ def test_an_approval_while_the_records_are_compared_says_so_and_changes_nothing(
     def ask():
         return propose(session, pid, "review_inspection", jid=run.split("/")[-1], pid=photo_id, body=dict(
             decision="NG", override=False, revision=0, policyRevision=summary["policyRevision"]))
+    before = client.get(run + "/photos").raise_for_status().json()["items"]
     rid, card = ask()
     owed(project)
     ended = finish(client, rid, card, visibleMs=900)
@@ -251,8 +252,7 @@ def test_an_approval_while_the_records_are_compared_says_so_and_changes_nothing(
         client.get(f"/api/v2/projects/{pid}/decisions")
         assert time.monotonic() < until
         time.sleep(.05)
-    row, = client.get(run + "/photos").raise_for_status().json()["items"]
-    assert (row["decision"], row["revision"]) == (None, 0), row
+    assert client.get(run + "/photos").raise_for_status().json()["items"] == before and before[0]["decision"] is None
     rid, card = ask()   # the same request again
     assert finish(client, rid, card, visibleMs=900)["state"] == "done"
     row, = client.get(run + "/photos").raise_for_status().json()["items"]
@@ -284,7 +284,7 @@ def test_what_a_run_did_before_the_records_were_compared_is_not_denied(session, 
     invoke = app.state.assistant.invoke
 
     async def late(r, name, args):
-        if name == "list_photos":
+        if name == "list_photos" and r.get("operation_requested"):   # each run also lists photos before its first act
             owed(project)
         return await invoke(r, name, args)
     monkeypatch.setattr(app.state.assistant, "invoke", late)

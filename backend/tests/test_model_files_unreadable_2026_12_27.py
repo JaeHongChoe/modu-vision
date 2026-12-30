@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.tests.model_fixture import write_model
-from backend.api.v2 import inspection, line_inference, listed_files, routes, store
+from backend.api.v2 import home_summary, inspection, line_inference, listed_files, routes, store
 from backend.api.v2.errors import ApiV2Error
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import CRACK, MODEL, OLD, site  # noqa: F401
 from backend.tests.stored_result_models import HARMED, WHOLE, two  # noqa: F401
@@ -241,15 +241,15 @@ def test_home_waits_for_the_files_of_a_recorded_evaluation(two, monkeypatch):  #
         return next(row for row in rows if row["projectId"] == project["id"])
 
     first = home()
-    assert first["automaticPassUnknown"] and first["passCriterion"] is None, first["passCriterion"]
+    # What the evaluation allows is not known. The pass is held whatever it says, and that is told.
+    assert first["automaticPassHeld"] is True and first["passCriterion"] is None, first
     listed_files._reader.submit(int).result(timeout=30)
     known = home()
-    assert not known["automaticPassUnknown"]
-    assert known["passCriterion"]["certification"]["met"] is True
+    assert known["automaticPassHeld"] is True and known["passCriterion"]["certification"]["met"] is True
 
 
 def test_home_tells_a_recorded_stop_while_the_files_are_checked(two, monkeypatch):  # noqa: F811
-    """The digests are held back: the pass side is not known, and the stop of the rejects and of the passes is told at once (R781)."""
+    """The digests are held back: the allowance is not known, and every stop on record is told at once (R781)."""
     from backend.api.v2 import calibration, decision_records, field_evidence
     from backend.engine import model_files
 
@@ -274,7 +274,8 @@ def test_home_tells_a_recorded_stop_while_the_files_are_checked(two, monkeypatch
             return next(row for row in rows if row["projectId"] == project["id"])
 
         for row in (home(), home()):
-            assert row["automaticPassUnknown"] and row["automaticPassHeld"] is None and row["passCriterion"] is None, row
+            assert row["automaticPassHeld"] is True and not row["automaticPassUnknown"], row
+            assert row["passCriterion"] is None, row   # what the files decide
             assert row["passAuthority"] is None and row["passReason"] is None, row
             assert row["automaticRejectHeld"] is True, row
             assert row["latestFieldNotice"]["type"] == "overdue_audit", row
@@ -282,8 +283,22 @@ def test_home_tells_a_recorded_stop_while_the_files_are_checked(two, monkeypatch
         go.set()
     listed_files._reader.submit(int).result(timeout=30)
     known = home()
-    assert not known["automaticPassUnknown"] and known["automaticRejectHeld"] is True
+    assert known["automaticPassHeld"] is True and known["passCriterion"] and known["automaticRejectHeld"] is True
     assert known["latestFieldNotice"]["type"] == "overdue_audit"
+
+
+@pytest.mark.parametrize("facts,state,held", [
+    (dict(automaticPassSuspended=False, fieldConfig={}), {}, False),
+    (dict(automaticPassSuspended=True, fieldConfig=dict(key="k")), {}, False),   # only the criterion holds: it reads the files
+    (dict(automaticPassSuspended=True, fieldConfig=dict(key="k"), fieldReason="stored_evaluation_required"), {}, False),
+    (dict(automaticPassSuspended=True, enhancement=dict(method="clahe")), {}, False),
+    (dict(automaticPassSuspended=True, fieldConfig=dict(key="k"), fieldReason="miss_bound_exceeded"), {}, True),
+    (dict(automaticPassSuspended=True, fieldConfig=dict(key="k"), regionHeld=True), {}, True),
+    (dict(automaticPassSuspended=True), dict(normalLabelRequired=True), True),
+    (dict(automaticPassSuspended=True), {}, True),   # a model without any evidence of its own
+])
+def test_which_holds_need_no_model_file(facts, state, held):
+    assert home_summary._held_without_evaluation(facts, state) is held
 
 
 @pytest.mark.parametrize("kind", ["classification", "detection", "segmentation", "anomaly"])

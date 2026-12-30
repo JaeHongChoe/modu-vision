@@ -57,15 +57,11 @@ test('sets', async ({ page }) => {
     said.length === 1 && said.push(JSON.stringify(r.mistakes[0]));
     const wrong = r.mistakes.filter((m: M) => m.truth === '불량');
     const sure = r.mistakes.map((m: M) => m.confidence ?? 0).sort();
-    const curve = (await send(page, `/projects/${id}/trainings/${model}/curves`)).value;
-    const rounds = (curve?.series?.[0]?.points ?? [])
-      .filter((_: unknown, i: number) => i % 5 === 4)
-      .map((e: object) => Object.values(e).map((v) => (typeof v === 'number' ? +v.toFixed(3) : v)));
     said.push(
-      `${name}: missed ${wrong.length} of ${r.evaluationFacts?.defects} (doubt ${wrong.filter((m: M) => held.some((p) => JSON.stringify(m).includes(p.id))).length}), false ${r.mistakes.length - wrong.length}, sure ${sure[0]}..${sure.at(-1)}, ${took} s kept ${curve?.series?.[0]?.keptEpoch} ${JSON.stringify(rounds).slice(0, 330)}`,
+      `${name}: missed ${wrong.length} of ${r.evaluationFacts?.defects} (doubt ${wrong.filter((m: M) => held.some((p) => JSON.stringify(m).includes(p.id))).length}), false ${r.mistakes.length - wrong.length}, sure ${sure[0]}..${sure.at(-1)}, ${took} s kept ${JSON.stringify(r.trainingOptions?.checkpointSelection)}`,
     );
   };
-  for (let i = 0; i < 10; i++) await measure('S160-160+8', 160, 160, 0, 8);
-  for (let i = 0; i < 10; i++) await measure('L320-280+8', 320, 280, 0, 8);
+  for (let i = 0; i < 26; i++) await measure('S160-160+8', 160, 160, 0, 8);
+  for (let i = 0; i < 8; i++) await measure('L320-280+8', 320, 280, 0, 8);
   throw new Error(said.join('\n'));
 });
