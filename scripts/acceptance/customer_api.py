@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+import locale
 import math
 import os
 import re
@@ -1190,7 +1191,8 @@ def service():
     One that is there and cannot be read is no such server (``unread``)."""
     try:
         shown = subprocess.run(["systemctl", "--user", "show", "modu-team.service", "-p", "MainPID", "-p", "Environment"],
-                               capture_output=True, text=True, timeout=20, check=True).stdout
+                               capture_output=True, encoding=locale.getpreferredencoding(False), errors="replace", timeout=20,
+                               check=True).stdout
         # The whole assignment: another name can end with this one. Two that differ are no answer.
         held = {*re.findall(r'(?:^Environment=|[ "])MODU_SERVICE_WRITE_RESTRICTION=([^\s"]*)', shown, re.MULTILINE)}
         mounts = (Path("/proc") / re.search(r"MainPID=([1-9]\d*)", shown)[1] / "mountinfo").read_text(encoding="utf-8")
