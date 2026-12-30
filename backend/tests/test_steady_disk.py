@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from backend import disk_space
-from backend.api.v2 import lifecycle, line_originals
+from backend.api.v2 import drift_watch, lifecycle, line_originals
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
@@ -45,6 +45,8 @@ def test_the_fifth_protects_space_without_changing_a_replay(request, monkeypatch
     usage = shutil.disk_usage(".")
     free = usage.total // 5 + spare
     monkeypatch.setattr(shutil, "disk_usage", lambda path: usage._replace(free=free, used=usage.total - free))
+    # Keep an empty service round from superseding the fixture's confirmation of the new key.
+    monkeypatch.setattr(drift_watch, "tick", lambda *args, **kwargs: None)
     # Create the record only after setting the disk. Ask again once the writer has finished.
     _, send = request.getfixturevalue("line")
     assert line_originals.drain()
