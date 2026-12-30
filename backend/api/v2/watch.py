@@ -120,7 +120,7 @@ PUBLICATION_TABLES = {
 # A row of the queue whose content nobody has any more.
 LOST = f"spool is null and reason in ('{REPLACED}','{REMOVED}')"
 PUBLICATION_COLUMNS = {"arrivals": {**_COPY, "mark": "text", "returned": "integer", "absent": "integer",
-                                    "access": "text"},
+                                    "access": "text", "key": "text"},
                        "watch_superseded": {**_COPY, "key": "text", "modified": "integer", "checked": "integer", "failure": "text"}, "watch_replaced": {"cause": "text"}, "watch_skips": {"seen": "real", "total": "integer", "arrival": "text"}}
 
 
@@ -132,7 +132,8 @@ def _ensure_publications(db):
     ``mark``: the completion mark under which the bytes were last compared (``marked``),
     null while there is none. ``returned``: the photo was admitted before, its mark came back and its bytes could not be
     read then. ``absent``: a complete scan did not find the file any more; it is compared by content when it is there
-    again. ``access``: who may read the file (``access_of``), as the bytes were last compared.
+    again. ``access``: who may read the file (``access_of``), as the bytes were last compared. ``key``: the one its photo had
+    in the queue of the intake.
     ``watch_superseded``: publications another one replaced, until they are recorded; in the file of the intake
     (``watch_journal``) every secured photo that waits to be judged. ``key`` names it there and in ``snapshots.arrival``
     or ``watch_skips.arrival`` once it was taken. ``checked``: its copy was read and decoded when it was secured.
@@ -272,12 +273,13 @@ def _enqueue(db, name, row, reason, now, quiet, **secured):
     """One received photo in the queue. ``secured``: what the reading of its copy found, in place of what ``row`` says."""
     value = dict(spool=row["spool"], digest=row["digest"], linked=row["linked"], cause=row["cause"], checked=None,
                  failure=None) | secured
-    signed = json.loads(row["signature"]) if row["signature"] else None
+    signed, key = json.loads(row["signature"]) if row["signature"] else None, uuid.uuid4().hex
     db.execute("""insert into watch_superseded(name,signature,seen,spool,digest,linked,cause,reason,at,unread,restore_hold,driftSeen,
                   key,modified,checked,failure) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                (name, row["signature"], _waiting_since(row, quiet), value["spool"], value["digest"], value["linked"],
-                value["cause"], reason, now, row["unread"], row["restore_hold"], row["driftSeen"], uuid.uuid4().hex,
+                value["cause"], reason, now, row["unread"], row["restore_hold"], row["driftSeen"], key,
                 signed and signed[3], value["checked"], value["failure"]))
+    return key
 
 
 def _supersede(db, name, row, reason, now, quiet, **secured):
@@ -464,6 +466,7 @@ def _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, before_
                     db.commit()
                 else:
                     journal.execute("update intake set seen=seen-1")
+                    journal.execute("update arrivals set key=null where key=?", (row["key"],))   # no record will name it
                     _drop(journal, row)
                 _discard(root, row["spool"])
                 continue
@@ -866,10 +869,11 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
         if data is not None:
             own = row["spool"] if row["spool"] and not row["linked"] and row["digest"] == digest else _keep(root, data)
         reason = REPLACED if own else failure
-        _enqueue(db, relative, row, reason, now, quiet, spool=own, digest=digest, linked=0 if data is not None else row["linked"],
-                 checked=int(data is not None), failure=None if kept else failure)
-        db.execute("update arrivals set done=1,previous_digest=?,spool=null,returned=null,unread=null where name=?",
-                   (digest, relative))
+        key = _enqueue(db, relative, row, reason, now, quiet, spool=own, digest=digest,
+                       linked=0 if data is not None else row["linked"],
+                       checked=int(data is not None), failure=None if kept else failure)
+        db.execute("update arrivals set done=1,previous_digest=?,key=?,spool=null,returned=null,unread=null where name=?",
+                   (digest, key, relative))
         try:
             _unless_paused(db)
         except Paused:
@@ -1082,11 +1086,12 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
                 spool, digest, linked, cause = kept or (None, None, None, None)
                 db.execute("""insert or replace into
                               arrivals(name,signature,due,attempts,done,previous_digest,seen,spool,digest,linked,cause,
-                              mark,returned,access,restore_hold,driftSeen) values(?,?,?,0,0,?,?,?,?,?,?,?,?,?,?,?)""",
+                              mark,returned,access,restore_hold,driftSeen,key) values(?,?,?,0,0,?,?,?,?,?,?,?,?,?,?,?,?)""",
                            (relative, encoded, now + quiet, returned or (row["previous_digest"] if row else None), seen,
                             spool, digest, linked, cause, mark, returned and 1, access, 1 if hold else -floor,
                             # A file still being written came when it was first found.
-                            row["driftSeen"] if row and not row["done"] else json.dumps(before)))
+                            row["driftSeen"] if row and not row["done"] else json.dumps(before),
+                            row["key"] if row else None))
                 if not row or row["done"]:
                     count(1)
                 try:

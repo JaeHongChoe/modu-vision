@@ -481,6 +481,8 @@ def pending_rows(request, project, root, recipe, db, load_model, writes):
     with writes.store(root.name, db):
         watch.ensure_activity(db)
         watch.ensure_seen(db)
+        watch._ensure_frames(db)   # both before the first look counts anything
+        watch._ensure_publications(db)
         watch_schema(db)
         db.execute("create index if not exists pending_photos on photos(id) where result is null")
         db.commit()

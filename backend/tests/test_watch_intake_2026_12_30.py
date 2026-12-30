@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from PIL import Image
 import pytest
 
-from backend.api.v2 import decision_records, inspection, routes, store, watch, watch_journal, watch_looks, watch_progress
+from backend.api.v2 import decision_records, home_summary, inspection, routes, store, watch, watch_journal, watch_looks, watch_progress
 from backend.tests.test_operating_model import _project, mark_designated
 
 QUIET, LOOK = .3, .1
@@ -46,7 +46,7 @@ def live(tmp_path, monkeypatch):
     config.write_text(json.dumps({"input": {"cam": str(folder)}}), encoding="utf-8")
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(folder.parent))
-    monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(tmp_path / "user"))
+    monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(tmp_path / "state" / "user"))
     monkeypatch.setattr(routes, "_model", lambda *a, **kw: None)
     monkeypatch.setattr(inspection, "Detector", lambda *a: object())
     monkeypatch.setattr(watch_looks, "LOOK_SECONDS", LOOK)
@@ -60,10 +60,10 @@ def live(tmp_path, monkeypatch):
         return dict(verdict="REVIEW", reason="low_confidence", confidence=.5, boxes=[])
 
     monkeypatch.setattr(routes, "_predict", predict)
-    app = create_app(project_dir=str(tmp_path / "projects"))
+    app = create_app(project_dir=str(tmp_path / "state" / "projects"))
     with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
         pid = create(api, task="detection")
-        mark_designated(tmp_path / "projects", pid, "test")
+        mark_designated(tmp_path / "state" / "projects", pid, "test")
         project, base = _project(app, pid), f"/api/v2/projects/{pid}"
 
         def start(**options):
@@ -80,8 +80,8 @@ def live(tmp_path, monkeypatch):
         def shown():
             status = api.get(it.run).raise_for_status().json()
             told = status["watchProgress"]
-            finished = status["processed"] - status["replacedPhotos"]["count"] + status["duplicateFrames"]["skipped"]
-            if told["seen"] is not None:
+            if told["seen"] is not None:   # before the first look nothing was counted
+                finished = status["processed"] - status["replacedPhotos"]["count"] + status["duplicateFrames"]["skipped"]
                 assert told["seen"] == finished + told["unsecured"] + told["unjudged"] + told["lost"], status
             return status, told
 
@@ -353,3 +353,110 @@ def test_the_pace_is_told_once_there_is_one():
     assert pace.rates() == (3., 1.)
     pace.began -= 1000
     assert pace.rates() == (.6, .2)   # over the last five minutes
+
+
+def test_a_watch_that_is_behind_is_told_once_without_a_page_and_again_after_it_caught_up(live):
+    from backend.api.v2 import alert_mail, notice_body, operations_status
+    live.monkeypatch.setenv("MODU_SMTP_HOST", "localhost")
+    live.monkeypatch.setenv("MODU_SMTP_FROM", "notice@" + "local.invalid")
+    live.start()
+    ready(live)
+    directory = store.v2_dir(live.project)
+    with decision_records.connection(directory) as db:
+        db.execute("insert into mes.hook values(1,'unused','test')")
+        db.execute("insert into mes.mail_route values(1,'[]','test','')")
+
+    def told(at):
+        operations_status.queue_alerts(live.project, now=at)
+        with decision_records.connection(directory) as db:
+            return [[body for raw, in db.execute(f"select body from mes.{table} order by id")
+                     if (body := json.loads(raw))["type"] == "watch_behind"] for table in ("outbox", "mail_outbox")]
+
+    live.go.clear()
+    live.publish("a.bmp", 1)
+    until(lambda: live.shown()[1]["unjudged"] == 1)
+    since = watch_journal_oldest(live)
+    assert told(since + 299) == [[], []]
+    (notice,), (mail,) = told(since + 301)
+    assert [len(kind) for kind in told(since + 500)] == [1, 1], "one notice for one delay"
+    assert [len(kind) for kind in told(since + 200)] == [1, 1], "around the limit it does not end"
+    told(since + 301)
+    assert (notice["waiting"], notice["lost"], notice["limitSeconds"]) == (1, 0, 300)
+    assert notice_body.alert(notice) == notice and notice["message"] == operations_status.BEHIND_MESSAGE
+    text = alert_mail.compose(directory, mail, 1, ["a"]).get_content()
+    assert "폴더 감시 지연" in text and "기다리는 사진: 1장" in text and "실시간 검사 폴더 cam" in text
+    live.go.set()
+    until(lambda: live.shown()[1]["unjudged"] == 0)
+    told(time.time())
+    live.go.clear()
+    live.publish("b.bmp", 2)
+    until(lambda: live.shown()[1]["unjudged"] == 1)
+    assert [len(kind) for kind in told(watch_journal_oldest(live) + 301)] == [2, 2]
+    live.api.post(live.run + "/watch/pause").raise_for_status()
+    assert not live.api.get(live.base + "/operations-status").json()["watches"][0]["watchProgress"]["behind"]
+
+
+def watch_journal_oldest(live):
+    from datetime import datetime
+    return datetime.fromisoformat(live.shown()[1]["oldestWaitingAt"]).timestamp()
+
+
+def test_the_first_page_names_the_watch_whose_oldest_photo_waits_longest(tmp_path, monkeypatch):
+    """Two watches of one project, and a model that hangs. The page is asked 400 s later than the clock says; the limit is 300 s."""
+    from fastapi.testclient import TestClient
+    from backend.main import create_app
+    from backend.tests.test_api_v2 import create
+
+    folders = {name: tmp_path / "share" / name for name in ("one", "two")}
+    for folder in folders.values():
+        folder.mkdir(parents=True)
+    config = tmp_path / "folders.json"
+    config.write_text(json.dumps({"input": {name: str(folder) for name, folder in folders.items()}}), encoding="utf-8")
+    monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path / "share"))
+    monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(tmp_path / "state" / "user"))
+    monkeypatch.setattr(routes, "_model", lambda *a, **kw: None)
+    monkeypatch.setattr(inspection, "Detector", lambda *a: object())
+    go, late = threading.Event(), [0]
+    monkeypatch.setattr(home_summary, "time", SimpleNamespace(time=lambda: time.time() + late[0]))
+
+    def predict(*_, **__):
+        assert go.wait(120)
+        return dict(verdict="REVIEW", reason="low_confidence", confidence=.5, boxes=[])
+
+    monkeypatch.setattr(routes, "_predict", predict)
+    app = create_app(project_dir=str(tmp_path / "state" / "projects"))
+    with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
+        try:
+            pid = create(api, task="detection")
+            mark_designated(tmp_path / "state" / "projects", pid, "test")
+            runs = {name: api.post(f"/api/v2/projects/{pid}/models/test/inspections/watch",
+                                   json={"folder": name, "quietSeconds": .3, "maxAttempts": 2}).raise_for_status().json()["id"]
+                    for name in folders}
+
+            def behind():
+                item, = api.get("/api/v2/home").raise_for_status().json()["items"]
+                return item["watchBehind"]
+
+            def publish(name, number):
+                (folders[name] / "next.tmp").write_bytes(picture(number))
+                os.replace(folders[name] / "next.tmp", folders[name] / f"{number}.bmp")
+
+            late[0] = 400
+            assert behind() is None, "nothing waits"
+            publish("two", 1)
+            told = until(behind)
+            assert (told["count"], told["inputId"], told["inputName"], told["waiting"]) == (1, runs["two"], "two", 1)
+            oldest = told["oldestWaitingAt"]
+            assert set(told) == {"count", "inputId", "inputName", "waiting", "oldestWaitingAt", "receivedPerMinute",
+                                 "finishedPerMinute"} and str(tmp_path) not in json.dumps(told)
+            publish("one", 2)
+            told = until(lambda: (found := behind())["count"] == 2 and found)
+            assert (told["inputId"], told["inputName"], told["oldestWaitingAt"]) == (runs["two"], "two", oldest)
+            late[0] = 0
+            assert behind() is None, "photos wait, and for less than the limit"
+            go.set()
+            late[0] = 400
+            until(lambda: behind() is None)
+        finally:
+            go.set()

@@ -2596,6 +2596,7 @@ export type HomeProject = {
   passCriterion?: PassCriterion | null;
   latestFieldNotice?: FieldNotice | { [key: string]: unknown } | null;
   latestInputNotice?: InputStoppedNotice | null;
+  watchBehind?: WatchBehind | null;
   awaitingReviewCount: number;
   trialReviewCount?: number;
   waitsToStore?: boolean | null;
@@ -6558,6 +6559,16 @@ export type Watch = {
   temporaryPattern?: string;
   copyTo?: string | null;
   expectedIntervalSeconds?: number | null;
+};
+
+export type WatchBehind = {
+  count: number;
+  inputId: string;
+  inputName?: string | null;
+  waiting: number;
+  oldestWaitingAt: string;
+  receivedPerMinute?: number | null;
+  finishedPerMinute?: number | null;
 };
 
 export type WatchCause = {

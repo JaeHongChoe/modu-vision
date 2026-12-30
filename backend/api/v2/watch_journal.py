@@ -36,6 +36,7 @@ def open_for(root, run, ended=None):
         if not _ready(db):
             _create(db, run, watch)
         watch._ensure_publications(db)
+        _agree(db, run, watch)
         return db
     except BaseException:
         db.close()
@@ -66,12 +67,28 @@ def _create(db, run, watch):
                        (tuple(row) for row in run.execute(f"select {','.join(names)} from {table}").fetchall()))
     for number, in db.execute("select id from watch_superseded where key is null").fetchall():
         db.execute("update watch_superseded set key=? where id=?", (uuid.uuid4().hex, number))
-    seen = (run.execute("select count(*) from photos").fetchone()[0]
-            + (watch._skipped(run) if "watch_skips" in there else 0)
-            + db.execute("select count(*) from arrivals where done!=1").fetchone()[0]
-            + db.execute("select count(*) from watch_superseded").fetchone()[0])
     db.execute("create table intake(id integer primary key check(id=1), seen integer not null)")
-    db.execute("insert into intake values(1,?)", (seen,))
+    db.execute("insert into intake values(1,0)")   # counted in ``_agree``
+    db.commit()
+
+
+def _agree(db, run, watch):
+    """An older ``run.sqlite`` can come back beside this file, from a copy that knows fewer photos. What was handed over to
+    the lost part is found in the folder again: its row says "finished", and no record of the inspection has its key."""
+    queue = db.execute("select key from watch_superseded").fetchall()
+    columns = {table: {row[1] for row in run.execute(f"pragma table_info({table})")} for table in ("snapshots", "watch_skips")}
+    known = {row[0] for table, there in columns.items() if "arrival" in there
+             for row in run.execute(f"select arrival from {table} where arrival is not null")}
+    waiting = {row[0] for row in queue}
+    gone = [(name,) for name, key in db.execute("select name,key from arrivals where done=1 and key is not null")
+            if key not in known and key not in waiting]
+    if gone:
+        db.executemany("delete from arrivals where name=?", gone)
+        db.execute("delete from arrival_seen where name=''")   # they came at some moment since the start of the watch
+    seen = (run.execute("select count(*) from photos").fetchone()[0] + len(waiting - known)
+            + (watch._skipped(run) if columns["watch_skips"] else 0)
+            + db.execute("select count(*) from arrivals where done!=1").fetchone()[0])
+    db.execute("update intake set seen=? where seen!=?", (seen, seen))
     db.commit()
 
 
