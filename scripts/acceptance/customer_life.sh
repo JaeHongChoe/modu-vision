@@ -197,12 +197,20 @@ return_old() {
     step="return"
     python3 "$src/scripts/acceptance/customer_run.py" "$step" deploy/upgrade --return --accept-loss "$digest" "$PWD" "$PWD/deploy/teamctl" ||
         fail "return exit=$?"
-    if [[ $(git rev-parse HEAD) == "$old" ]]; then
-        ready "$old"
-        api compare before
-        step=update-again
-        upgrade
+    # A command that says nothing is wrong and changes nothing is no return: neither the comparison nor what follows it
+    # would say anything about one.
+    if [[ $(git rev-parse HEAD) != "$old" ]]; then
+        fail "the return left the program at $(git rev-parse HEAD)"
+        exit 1
     fi
+    ready "$old"
+    if [[ $(health) != "$old" ]]; then
+        fail "the returned server does not run the published version"
+        exit 1
+    fi
+    api compare before
+    step=update-again
+    upgrade
 }
 restore() {
     local previous=$MV_DATA code=0

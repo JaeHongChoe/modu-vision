@@ -150,7 +150,6 @@ def test_two_json_verdicts(check):
     reject(check(path, old, bad))
 
 
-@gap("K6")
 def test_unknown_miss(check):
     old = dict(validationMissed=None, evaluation=dict(split="val", missed=1))
     reject(check(M + "/designation-preview", dict(candidateTraining=old),
@@ -169,7 +168,6 @@ def test_blocked_pass(monkeypatch):
     reject(wrong or list(life.changes(old, kept)))
 
 
-@gap("K8")
 @pytest.mark.parametrize("previous", [404, 422])
 def test_wrong_map(check, previous):
     new = dict(available=True, mapUrl="/api/v2/home")
@@ -243,7 +241,6 @@ def test_drift_new_pass(check):
     reject(check(P + "/drift", dict(days=[old]), dict(days=[new])))
 
 
-@gap("K12")
 def test_unreadable_moves_to_tomorrow(check, monkeypatch):
     path = P + "/drift"
     old = dict(days=[day(28), day(29)])
@@ -306,7 +303,6 @@ def test_html_instead_of_picture(check, suffix):
     reject(check(P + suffix, picture.getvalue(), b"<html>error</html>"))
 
 
-@gap("K16")
 @pytest.mark.parametrize("path", [ADMIN, "/capabilities"])
 def test_missing_required_answer(check, path):
     refused = dict(code="forbidden")
@@ -341,7 +337,6 @@ def shell(tmp_path, code):
     return done
 
 
-@gap("K17")
 def test_noop_return(tmp_path):
     text = (SCRIPTS / "customer_life.sh").read_text()
     function = text[text.index("return_old() {"):text.index("\nrestore() {")]
@@ -388,7 +383,6 @@ def test_outer_exit_marker(tmp_path, failed):
     assert done.returncode == int(failed)
 
 
-@gap("K19")
 def test_restriction_substring(monkeypatch):
     shown = "MainPID=42\nEnvironment=OTHER_MODU_SERVICE_WRITE_RESTRICTION=disabled\n"
     monkeypatch.setenv("MV_TEAM_UNIT", "test.service")
