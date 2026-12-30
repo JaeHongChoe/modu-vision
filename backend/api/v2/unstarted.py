@@ -417,6 +417,13 @@ def held(directory, *, include_busy=True):
     return entry["project"] if entry and (include_busy or not entry.get("busy")) else None
 
 
+def failing(directory):
+    """Did a step of a loop raise for this project when it was made last? Only the step itself can take that back (``works``), so
+    no loop rests on the project until then: the page of the operation would go on naming a fault that has ended."""
+    with _guard:
+        return any(key == str(directory) for key, _ in _failing)
+
+
 def known(directory):
     """What only the memory of the service says of this project and no file of it (``at_rest.by_heart``). ``directory``: its
     ``v2`` folder."""

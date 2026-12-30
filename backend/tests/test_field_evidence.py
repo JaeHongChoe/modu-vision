@@ -1163,3 +1163,19 @@ def test_an_automatic_pass_does_not_wait_for_anybody(tmp_path):
         assert row["fieldAssignment"]["stream"] == "audit"
         confirm(db, row, "NG")
         assert evidence.read(db, cfg["key"])["caught"] == before + 1
+
+
+@pytest.mark.parametrize("opened", [False, True])
+@pytest.mark.parametrize("kind", ["field_gate_opened", "field_gate_closed", "field_pass_miss"])
+def test_a_notice_never_lowers_the_measured_misses(monkeypatch, opened, kind):
+    """Whatever a release closes, and however the gate stood: what was counted stays as it was counted."""
+    from backend import release_gate
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", opened)
+    for closed in (True, False):
+        for reason in (None, "field_miss", "miss_bound_exceeded"):
+            measured = dict(independentMisses=2, independentDefects=60, missRateUpper95=.1)
+            gate = dict(measured, reviewAllNormal=closed, verified=not closed, reason=reason)
+            told = evidence.notice_now(dict(type=kind, gate=gate, previousGate=dict(gate, independentMisses=1), message="m"))
+            assert {key: told["gate"][key] for key in measured} == measured, (closed, reason)
+            assert told["previousGate"]["independentMisses"] == 1
+            assert opened or told["gate"]["reviewAllNormal"] is True

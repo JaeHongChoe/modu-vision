@@ -3469,7 +3469,7 @@ def dispatch(app):
                             line_answers.recover(project)
                         waits = operations_status.queue_alerts(project)
                         if marks is not None:
-                            inputs.keep(folder, marks, at, None if waits else float("inf"), common)
+                            inputs.keep(folder, marks, at, None if waits or unstarted.failing(folder) else float("inf"), common)
             for directory in at_rest.ledgers(app.state.project_dir):
                 if stop.is_set():
                     return
@@ -3486,7 +3486,7 @@ def dispatch(app):
                     while deliver(directory) and time.monotonic() < until and not stop.is_set():
                         pass
                     if at_rest.settled(marks, at):
-                        notices.keep(directory, marks, at, _next_round(directory))
+                        notices.keep(directory, marks, at, None if unstarted.failing(directory) else _next_round(directory))
     thread = threading.Thread(target=loop,name="InspectionWebhook",daemon=True)
     thread.start()
     background(app, thread)

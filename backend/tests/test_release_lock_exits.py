@@ -106,6 +106,26 @@ def test_a_notice_that_was_queued_as_a_pass_leaves_as_a_recheck(reviewers, monke
     assert left and {n["verdict"] for n in left} == {REVIEW} and left[-1]["reasons"] == [CODE]
 
 
+def test_no_number_of_an_earlier_version_sends_the_models_pass_after_another_start(reviewers, monkeypatch, earlier):  # noqa: F811
+    """The number was queued as a pass and tried by the earlier version. This version opens the ledger, does not reach the
+    receiver, is started again and reaches it: nothing that it sends is a pass."""
+    from backend.api.v2 import notice_follow
+    case = _passed_by_the_model(reviewers, monkeypatch, earlier)
+    case.receiver.status = 503
+    earlier(decision_records.announce, case.receiver.directory, case.id)
+    earlier(lambda: case.receiver.deliver(due=True))
+    assert [n["verdict"] for n in case.receiver.sent if n.get("decisionId") == case.id][-1:] == [PASS]
+    tried = len(case.receiver.sent)
+    for status in (503, 204, 204):   # each round is a start of its own: what the process had in its memory is gone
+        notice_follow._seen.clear()
+        case.receiver.status = status
+        for _ in range(3):
+            case.receiver.deliver(due=True)
+    since = [n for n in case.receiver.sent[tried:] if n.get("decisionId") == case.id]
+    assert PASS not in [n["verdict"] for n in since]
+    assert since or [n for n in case.receiver.sent[tried:] if n.get("type") == "passes_changed"]   # and the receiver is told
+
+
 def test_a_person_confirms_it_and_an_undo_brings_no_pass_back(reviewers, monkeypatch, earlier):  # noqa: F811
     case = _passed_by_the_model(reviewers, monkeypatch, earlier)
     answer = stand.decide(case.api, case.run, case.summary, 1, "OK", 0, visibleMs=600)

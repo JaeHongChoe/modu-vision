@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -522,3 +523,67 @@ def test_nobody_rests_on_the_files_of_a_project_that_is_stopped_in_the_memory_al
     else:
         monkeypatch.setattr(where, name, value)
     assert not resting.holds(directory, marks())
+
+
+def test_a_project_that_is_compared_after_an_upgrade_is_listed_and_measured_while_its_lock_is_held(server, monkeypatch, patient):  # noqa: F811
+    """OM10. What its model may pass is not known until the comparison has ended, and the first page asks its own progress. The
+    storage page measures its files, so its number is neither a zero nor an old one."""
+    app, api = server
+    stand_in(monkeypatch, held_pass)
+    pid, base, project = goodbad(app, api, "대조 중")
+    without = api.get("/api/v2/server/disk-usage").raise_for_status().json()["bytes"]
+    terminal(api, upload(api, base, ["a.png"]))
+    row = lambda: next(one for one in api.get("/api/v2/projects?limit=500").raise_for_status().json()["items"] if one["id"] == pid)  # noqa: E731
+    before = row()
+    held, go = threading.Event(), threading.Event()
+
+    def recount():
+        with store.project_lock(project):
+            held.set()
+            go.wait(LONG)
+    one = threading.Thread(target=recount, daemon=True)
+    one.start()
+    assert held.wait(LONG)
+    try:
+        monkeypatch.setitem(carried._checking, str(store.v2_dir(project)), dict(done=0, total=1))
+        listed, disk = in_threads([row, lambda: api.get("/api/v2/server/disk-usage").raise_for_status().json()])()
+        assert one.is_alive()
+        assert listed["automaticPassState"] == "unknown" and "validationPolicy" not in listed
+        assert (listed["name"], listed["photoCount"]) == (before["name"], before["photoCount"])
+        assert disk["bytes"]["runs"] > without["runs"] and disk["unavailableProjects"] == 0
+    finally:
+        go.set()
+        one.join(LONG)
+    monkeypatch.delitem(carried._checking, str(store.v2_dir(project)))
+    assert row() == before
+
+
+def test_a_step_that_failed_is_made_again_although_no_file_of_the_project_changes(server, monkeypatch):  # noqa: F811
+    """The operation page names a step of a loop that raised until that step has succeeded. A loop that rested on the project
+    meanwhile would leave a fault on the page that ended long ago."""
+    app, api = server
+    stand_in(monkeypatch, held_pass)
+    _, base, project = goodbad(app, api, "한 번 실패")
+    terminal(api, upload(api, base, ["a.png"]))
+    directory, tick, broken, tries = store.v2_dir(project), drift_watch.tick, [True], []
+
+    def once(folder, **values):
+        if folder == directory and not values:   # the look of the loop that delivers
+            tries.append(bool(broken))
+            if broken:
+                raise OSError("the disk did not answer")
+        return tick(folder, **values)
+    monkeypatch.setattr(drift_watch, "tick", once)
+    stop = threading.Event()
+    loops = SimpleNamespace(state=SimpleNamespace(project_dir=app.state.project_dir, inspection_shutdown=stop))
+    named = lambda: (str(directory), "Drift watch unavailable") in unstarted._failing  # noqa: E731
+    try:
+        decision_records.dispatch(loops)
+        until(lambda: tries.count(True) >= 3 and named())
+        broken.clear()
+        until(lambda: False in tries and not named())
+    finally:
+        stop.set()
+        for thread in loops.state.inspection_threads:
+            thread.join(LONG)
+        unstarted.works(directory, "Drift watch unavailable")

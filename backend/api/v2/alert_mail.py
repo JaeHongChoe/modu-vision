@@ -446,7 +446,7 @@ def _dispatch_file(file, origin, resting=None):
         if deliver(directory, origin):
             unstarted.works(directory, step)
             if at_rest.settled(marks, at):
-                resting.keep(directory, marks, at, float("inf") if _nothing_waits(directory) else None)
+                resting.keep(directory, marks, at, float("inf") if _nothing_waits(directory) and not unstarted.failing(directory) else None)
     except Exception as exc:
         unstarted.say(directory, step, exc)
 

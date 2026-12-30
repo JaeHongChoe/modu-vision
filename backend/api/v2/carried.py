@@ -2694,7 +2694,7 @@ def _compared(project):
 def known(directory):
     """What only the memory of the service says of the comparison of this project (``at_rest.by_heart``)."""
     key = str(directory)
-    return key in _built, key in _stale, checking(dict(project_dir=str(directory.parent))) is not None
+    return key in _built, key in _stale, key in _checking and checking(dict(project_dir=str(directory.parent))) is not None
 
 
 def ready(project):

@@ -749,6 +749,22 @@ def test_what_an_upgrade_changes_is_told_with_one_number(compared, stopped, revi
     assert (shown["kind"], shown["ended"], len(shown["items"])) == ("upgrade", 8, 8)
 
 
+def test_a_number_counts_each_record_that_it_covers_once(reviewers, line, monkeypatch):  # noqa: F811
+    """The records that the one notice stands for are the ones in its two numbers: none beside them, and none in both."""
+    case = photo(Case.repeated)(reviewers, line, monkeypatch)
+    many(case, 4)
+    forget(case)
+    compared_again(case)
+    drain(case)
+    number, = numbers(case)
+    with decision_records.connection(case.receiver.directory) as db:
+        covered = db.execute("""select i.id,i.verdict from mes.notice_change_items i join mes.notice_told t using(id)
+                                where i.change=? and t.counted=i.change""", (number["change"],)).fetchall()
+    said = [verdict for _, verdict in covered]
+    assert len({identifier for identifier, _ in covered}) == len(covered) == number["ended"] + number["standing"] > 1
+    assert (said.count(REVIEW), said.count(PASS)) == (number["ended"], number["standing"])
+
+
 def test_after_the_number_each_record_is_told_again(reviewers, line, monkeypatch):  # noqa: F811
     case = photo(Case.repeated)(reviewers, line, monkeypatch)
     forget(case)

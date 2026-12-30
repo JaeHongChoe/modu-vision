@@ -2,8 +2,10 @@
 what no rule names is a difference, an answer is read strictly before it is compared, and things are matched one to one by
 their identity in every project (docs/rebuild/customer-life-2026-12-30.md, section 8). All answers are synthetic."""
 from copy import deepcopy
+from datetime import datetime, timezone
 import io
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -285,7 +287,10 @@ def test_a_pass_under_a_new_number_needs_a_person():
 def test_a_later_number_says_the_same(later, right):
     row = [2, "decision", 0, later["decisionId"]]
     now = queue(last=2, waiting=[row], texts=[[2, later]])
+    now["attempts"] = [[1, "2026-12-30T01:00:03Z", 1, None, "superseded", "decision"]]
     assert ("a waiting notice is lost" in life.notices_follow(queue(texts=[[1, text()]]), now, [])) is not right
+    now["attempts"] = []   # nothing says that it took the place of number 1
+    assert "a waiting notice is lost" in life.notices_follow(queue(texts=[[1, text()]]), now, [])
 
 
 def test_what_arrived_accounts_for_the_same_record_only():
@@ -782,13 +787,17 @@ def test_the_journey_shows_a_number_key_that_moved(server, tmp_path, monkeypatch
     with sqlite3.connect(store.v2_dir(project) / "catalog.sqlite") as db:
         db.execute("DROP TABLE label_order")
     db.close()
-    if not repaired:
-        monkeypatch.setattr(label_order, "shown_before", list)
     folder, errors = tmp_path / "before", []
     folder.mkdir()
     for name, body in {"urls": ["/api/v2" + path], "events": [], "sorted": {}, "0": before, "0.status": 200}.items():
         (folder / name).write_text(json.dumps(body))
-    http = SimpleNamespace(get=lambda url, timeout: client.get(url))
+
+    def read(url, timeout):
+        with monkeypatch.context() as without:   # only the server is without the repair: the comparison asks the function too
+            if not repaired:
+                without.setattr(label_order, "shown_before", list)
+            return client.get(url)
+    http = SimpleNamespace(get=read)
     for name, value in dict(root=tmp_path, step="compare", api=SimpleNamespace(origin="", http=http), get=lambda path: dict(items=[]),
                             service=lambda: None, fail=errors.append, verify_passes=lambda copies: None, expected_copies=dict).items():
         monkeypatch.setattr(life, name, value, raising=False)
@@ -823,11 +832,13 @@ def test_each_fact_of_the_queue_arrives(body):
 
 
 def test_the_facts_are_those_that_the_product_sends():
+    """No list of them stands in the comparison: every field that leaves is asked of notice_body, also below a field."""
     from backend.api.v2 import notice_body
-    assert life.DECISION_FACTS == notice_body.DECISION
-    assert life.EVERY_ALERT == notice_body._ALERT and {kind for kind, fields in notice_body.ALERTS.items() if "message" not in fields} == {*life.UNWORDED}
+    kept = {key: f"{key} of the record" for key, below in notice_body.DECISION.items() if below is None} | dict(memo="stays")
+    assert life.named_body(kept) == notice_body.decision(kept) and "memo" not in life.named_body(kept)
     for kind, fields in notice_body.ALERTS.items():
-        assert {*life.ALERT_FACTS.get(kind, life.EVERY_ALERT)} == {*fields}, kind
+        kept = {key: f"{key} of the notice" for key in fields} | dict(type=kind, memo="stays")
+        assert life.named_body(kept) == notice_body.alert(kept) and "memo" not in life.named_body(kept)
 
 
 @pytest.mark.parametrize("step", ["compare", "return", "restore-2"])
@@ -961,9 +972,9 @@ HELD_ONCE = dict(source="run", modelVerdict="OK", initialVerdict="재검", verdi
 
 
 def test_the_first_verdict_is_that_of_the_product():
-    """The restated rule against the function of the product, with nothing of it replaced: a field at a time is absent, is of
-    another kind, or says something else."""
-    from backend.api.v2 import field_evidence
+    """The answer is held against operation_trends.initial_verdict for every record: a field at a time is absent, is of another
+    kind, or says something else. No other verdict is accepted."""
+    from backend.api.v2 import decision_records, field_evidence
     from backend.api.v2.operation_trends import initial_verdict
     odd = ("absent", None, "", " ", "\ud800", "x", "audit", "rejected", 0, 1.5, True, False, [], ["x"], [""], {}, dict(a=1), '["m"]', '[" "]', "[]", "{}")
     names = [*WHOLE, "linkedBundles", "reason", "passAuthority", "bundleGroup", "assignedAt", "receivedAt", "linkedBundleCount", "auditDeadline",
@@ -978,12 +989,19 @@ def test_the_first_verdict_is_that_of_the_product():
     records = [*FIRST, *(dict(HELD_ONCE, fieldAssignment=found) for found in drawn), *(
         dict(HELD_ONCE, overrideHistory=[dict(at=at)], time=time, **more) for at in MOMENTS for time in MOMENTS
         for more in ({}, dict(decisionSourceRun="r"), dict(fieldAssignment=dict(WHOLE, automaticPass=False))))]
+    asked = 0
     for record in records:
-        assert life.first_verdict(deepcopy(record)) == initial_verdict(deepcopy(record)), record
-    assert [life.assignment(dict(fieldAssignment=found)) for found in drawn] == [field_evidence.assigned(dict(fieldAssignment=found)) for found in drawn]
+        if record.get("overrideHistory") and not decision_records.undecided_sample(record):
+            due, asked = initial_verdict(deepcopy(record)), asked + 1
+            for verdict in {due, "합격", "불합격", "재검", None}:
+                assert life.first_answer(dict(verdict=verdict, reasonDetails=[]), record, (), "") is (verdict == due), (verdict, record)
+        else:
+            assert life.first_answer(None, record, (), "") and not life.first_answer(dict(verdict="합격", reasonDetails=[]), record, (), "")
+    assert asked > 1000
     # Without the proof that the inspection wrote, no pass is told.
-    assert life.first_verdict(HELD_ONCE) == life.first_verdict(dict(HELD_ONCE, fieldAssignment=dict(automaticPass=True))) == "재검"
-    assert life.first_verdict(dict(HELD_ONCE, fieldAssignment=dict(WHOLE, automaticPass=True))) == "합격"
+    first = dict(verdict="합격", reasonDetails=[])
+    assert not life.first_answer(first, HELD_ONCE, (), "") and not life.first_answer(first, dict(HELD_ONCE, fieldAssignment=dict(automaticPass=True)), (), "")
+    assert life.first_answer(first, dict(HELD_ONCE, fieldAssignment=dict(WHOLE, automaticPass=True)), (), "")
 
 
 @pytest.mark.parametrize("labels, order", [
@@ -1042,7 +1060,7 @@ def told_use(split="test", **counts):
 
 @pytest.mark.parametrize("known, use, right", [
     (1, told_use(missed=1), True), (1, told_use(), False), (0, told_use(), True), (1, told_use(missed=2), True),
-    (0, told_use("val"), True), (0, told_use(None), False), (None, told_use(None, missed=1), True), (0, told_use(missed=None), True),
+    (0, told_use("val"), False), (0, told_use(None), False), (None, told_use(None, missed=1), False), (0, told_use(missed=None), False),
     (0, told_use(defects=9, total=19), False), (0, dict(told_use(), missed=11), False), (0, dict(told_use(), missed=False), False),
     (0, dict(told_use(missed=None), code="usable"), False), (0, dict(told_use(review=None), code="usable"), False),
     (0, dict(told_use(good=3, total=13), code="usable"), False), (1, dict(told_use(missed=1), code="usable"), False),
@@ -1054,18 +1072,29 @@ def test_what_is_said_of_a_model_stays_inside_what_was_compared(monkeypatch, kno
     assert life.usable(use, {}, ({},), "/api/v2" + M + "/routing-forecast") is right
 
 
-def test_the_use_of_a_model_is_that_of_the_product():
-    """Every answer of model_use.answer over whole, small, absent and impossible figures: the restated rule gives the same code,
-    accepts the figures, and never lets one through as usable that the product does not call so."""
+@pytest.mark.parametrize("split", ["test", "val"])
+def test_the_use_of_a_model_is_that_of_the_product(monkeypatch, split):
+    """Whole, small, absent and impossible figures: accepted is what model_use.from_evaluation says of the published
+    evaluation, and the same figures with another word of the product about them are refused."""
     from itertools import product
-    numbers = (None, 0, 1, 4, 5, 6, 12)
-    for good, defects, missed, review, rejected, deferred, extra in product(
-            numbers, numbers, (None, 0, 1, 3, 6), (None, 0, 1, 5, 12), (None, 0, 5), (None, 0, 1, 5), (0, 1, None)):
-        total = None if None in (good, defects, extra) else good + defects + extra
-        said = told_use(good=good, defects=defects, missed=missed, review=review, rejected=rejected, reviewGood=deferred, total=total)
-        assert life.use_code(said) == said["code"], said
-        assert life.figures_agree(said), said
-    assert life.MIN_COMPARED == __import__("backend.api.v2.model_use", fromlist=["x"]).MIN_COMPARED
+    from backend.api.v2 import model_use
+    url, codes = "/api/v2" + M + "/routing-forecast", set()
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    for good, defects, missed, complete in product((None, 0, 4, 5, 12), (None, 0, 4, 5, 12), (None, 0, 1, 3), (None, False)):
+        if None not in (missed, defects) and missed > defects:
+            continue
+        facts = {key: value for key, value in dict(defects=defects, missed=missed).items() if value is not None}
+        result = dict(split=split, evaluationFacts=facts, **({} if complete is None else dict(countsComplete=complete)))
+        monkeypatch.setattr(life, "published", {M + "/results": result}.get)
+        due = model_use.from_evaluation(dict(task="classification"), dict(result, validationPolicy={}), {}, [], False)
+        due = due and json.loads(json.dumps(due))
+        if due is None:
+            continue
+        assert life.usable(due, {}, ({},), url), (result, due)
+        codes.add(due["code"])
+        for change in ({"code": "usable"} if due["code"] != "usable" else {"code": "misses"}, {"missed": 7}, {"split": "train"}, {"bound": 0.}, {"more": 1}):
+            assert not life.usable(dict(due, **change), {}, ({},), url), (result, change)
+    assert len(codes) > 1
 
 
 def test_the_shares_of_a_split_are_those_that_the_product_takes():
@@ -1170,17 +1199,26 @@ def test_a_pass_that_nothing_proves_any_more_leaves_as_the_table_says(reviewers,
         assert life.differing(kept, dict(event, **change)), change
 
 
-@pytest.mark.parametrize("kind", sorted(life.ALERT_FACTS))
+def every_alert():
+    from backend.api.v2 import notice_body
+    return sorted(notice_body.ALERTS)
+
+
+@pytest.mark.parametrize("kind", every_alert())
 def test_the_table_on_the_way_holds_for_every_alert(tmp_path, monkeypatch, kind):
     from backend.api.v2 import notice_body
     from backend.tests.test_notice_fields_2026_12_23 import deliver
     kept = dict({key: 3 if key in ("consecutive", "photos") else f"{key} of the notice" for key in notice_body.ALERTS[kind]}, type=kind)
+    if kind == "frozen_camera":
+        kept.update(inputType="watch")   # the product writes these three itself when it sends
     if "gate" in kept:
         kept.update(gate=dict(reviewAllNormal=False, reason=None), previousGate=dict(reviewAllNormal=False, reason=None), history=True)
     sent = deliver(tmp_path, monkeypatch, dict(kept, note="stays"))
     assert life.differing(dict(kept, note="stays"), dict(sent, delivery="1", arrivedAt=1.)) == set()
     for key in kept.keys() - {"type"}:
         assert key in life.differing(kept, {one: value for one, value in sent.items() if one != key}), key
+    for change in (dict(note="stays"), dict(project="another")):
+        assert life.differing(kept, dict(sent, **change)), change
 
 
 def test_every_exception_names_its_reason():
@@ -1239,7 +1277,9 @@ def test_a_project_without_a_receiver_has_no_receipts(compare, tmp_path, monkeyp
 
 
 @pytest.mark.parametrize("listed, sent, right", [
-    (dict(modelDisplayName="ResNet-18 · 09:00"), dict(modelDisplayName="ResNet-18 · 00:00"), True), (dict(modelId="m"), dict(modelId="n"), False),
+    (dict(modelDisplayName="ResNet-18 · 2026-12-30 09:00"), dict(modelDisplayName="ResNet-18 · 2026-12-30 00:00"), True),
+    (dict(modelDisplayName="ResNet-18 · 2026-12-30 09:00"), dict(modelDisplayName="ResNet-18 · 2026-12-30 00:07"), False),
+    (dict(modelDisplayName="ResNet-18 · 2026-12-30 09:00"), dict(modelDisplayName="ResNet-50 · 2026-12-30 00:00"), False), (dict(modelId="m"), dict(modelId="n"), False),
     (dict(prediction="a"), {}, True),   # the list and the notice do not name the same fields: only what both name is compared
     (dict(fieldAssignment=dict(stream="audit"), regions=[]), dict(fieldAssignment=dict(stream="audit", wouldPass=True), regions=[1]), True),
     (dict(fieldAssignment=dict(stream="held")), dict(fieldAssignment=dict(stream="held", wouldPass=True)), False),
@@ -1263,3 +1303,381 @@ def test_a_summary_takes_the_place_of_a_pass_only():
 def test_a_share_that_is_nearly_zero_is_not_zero():
     assert life.close(0, 0.) and life.close(.1 + .2, .3)
     assert not any((life.close(1e-13, 0.), life.close(0., 1e-13), life.close(False, 0.), life.close(None, 0.), life.close(.3, .3000001)))
+
+
+# ---------- the fifth round (section 12): the construction itself. Each case below would be red over the comparison before it.
+
+def with_first(body, **values):
+    return queue(waiting=[[1, body.get("type", "decision"), 0, body.get("decisionId")]], **filed(n1=body), **values)
+
+
+def followed_notice(monkeypatch):
+    """A field that the product names tomorrow is held against the queue; one that it stops naming is refused."""
+    from backend.api.v2 import notice_body
+    kept = text(shift="A")
+    before = life.differing(kept, dict(text(), shift="A")), life.differing(kept, dict(text(), shift="B"))
+    monkeypatch.setattr(notice_body, "DECISION", {**notice_body.DECISION, "shift": None})
+    return before, ({"shift"}, {"shift"}), (life.differing(kept, dict(text(), shift="A")), life.differing(kept, dict(text(), shift="B"))), (set(), {"shift"})
+
+
+def followed_gate(monkeypatch):
+    from backend.api.v2 import field_evidence
+    kept = dict(type="field_pass_miss", gate=dict(reviewAllNormal=True, independentMisses=1), message="m")
+    other = dict(kept, gate=dict(reviewAllNormal=True, independentMisses=2))
+    before = bool(life.differing(kept, other))
+    monkeypatch.setattr(field_evidence, "notice_now", lambda notice: dict(notice, gate=dict(notice["gate"], independentMisses=2)))
+    return before, True, bool(life.differing(kept, other)), False
+
+
+def followed_hold(monkeypatch):
+    from backend.api.v2 import decision_reasons
+    kept = text(verdict="합격", humanVerdict=None, reasons=["OK"], reasonDetails=[dict(code="OK", message="a")])
+    def sent(message):
+        return dict(kept, verdict="재검", reasons=[life.STOP["code"]], reasonDetails=[dict(code=life.STOP["code"], message=message)])
+    before = life.differing(kept, sent(life.STOP["message"])), life.differing(kept, sent("다른 문장입니다."))
+    monkeypatch.setattr(decision_reasons, "reason_details", lambda codes, assigned=None: [dict(code=code, message="다른 문장입니다.") for code in codes])
+    return before, (set(), {"reasonDetails"}), (life.differing(kept, sent("다른 문장입니다.")),), (set(),)
+
+
+def followed_model(monkeypatch):
+    from backend.api.v2 import model_use
+    monkeypatch.setattr(life, "published", {M + "/results": dict(split="test", evaluationFacts=dict(defects=10, missed=1))}.get)
+    def says(use):
+        return life.usable(json.loads(json.dumps(use)), {}, ({},), "/api/v2" + M + "/routing-forecast")
+    def due():
+        return model_use.from_evaluation(dict(task="classification"), dict(split="test", evaluationFacts=dict(defects=10, missed=1), validationPolicy={}), {}, [], False)
+    old, asked = due(), model_use.from_evaluation
+    before = says(old), says(dict(old, code="reviewed"))
+    monkeypatch.setattr(model_use, "from_evaluation", lambda *args, **named: (one := asked(*args, **named)) and dict(one, code="reviewed"))
+    return before, (True, False), (says(old), says(due())), (False, True)
+
+
+def followed_forecast(monkeypatch):
+    from backend.api.v2 import routing_forecast
+    old = dict(held=True, holdReason="x", evaluation=None, stored=None, field=None, remedy="a")
+    said = [routing_forecast.told(json.loads(json.dumps(old)))]
+    monkeypatch.setattr(routing_forecast, "told", lambda out: dict(out, remedy="tomorrow"))
+    said.append(routing_forecast.told(json.loads(json.dumps(old))))
+    monkeypatch.undo()
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    policy = dict(noPassLine=False)
+    monkeypatch.setattr(life, "published", lambda path: dict(validationPolicy=policy, activeModelId="m", split="test") if "?" not in path else None)
+    def remedy():
+        return (life.release_says(life.MODEL + "/routing-forecast", "/api/v2" + M + "/routing-forecast", old, said[0]) or {}).get(("remedy",), "unsaid")
+    before = remedy()
+    monkeypatch.setattr(routing_forecast, "told", lambda out: dict(out, remedy="tomorrow"))
+    return before, None, remedy(), "tomorrow"
+
+
+def followed_list(monkeypatch):
+    """The hidden fields of a photo that waits in the random sample."""
+    from backend.api.v2 import decision_records
+    row = dict(decisionId="a", verdict="재검", prediction=None, score=.5, fieldAssignment=dict(stream="audit", sampled=True))
+    monkeypatch.setattr(decision_records, "undecided_sample", lambda record: True)
+    monkeypatch.setattr(decision_records, "hide_pending_prediction", lambda shown: shown.update(prediction=None))
+    before = life.as_listed("prediction", row, dict(prediction="a")), life.as_listed("score", row, dict(score=.7))
+    monkeypatch.setattr(decision_records, "hide_pending_prediction", lambda shown: shown.update(score=.5))
+    return before, ("a", .5), (life.as_listed("prediction", row, dict(prediction="a")), life.as_listed("score", row, dict(score=.7))), (None, .7)
+
+
+@pytest.mark.parametrize("followed", [followed_notice, followed_gate, followed_hold, followed_model, followed_forecast, followed_list])
+def test_the_comparison_follows_a_changed_function_of_the_product(monkeypatch, followed):
+    """Rule 1. The function of the product is another one; no line of the comparison is."""
+    before, due_before, after, due_after = followed(monkeypatch)
+    assert before == due_before and after == due_after, (before, after)
+
+
+def built(place, leaf):
+    """An answer with ``leaf`` at the place, in the first of two rows of each list on the way."""
+    inner = leaf
+    for part in reversed(place.strip(".").split(".")):
+        name, _, listed = part.partition("[")
+        inner = {name: [inner, {"id": "another"}] if listed else inner, "beside": 1}
+    return inner
+
+
+def table_places():
+    for name, table in (("TO_DATE", life.TO_DATE), ("UPDATED", life.UPDATED), ("AGAIN", life.AGAIN)):
+        for group, places in table.items():
+            for place in places.split():
+                if place != "bytes" and not place.endswith(".length"):   # such a list is that of another folder, or measured again
+                    yield pytest.param(name, group, place, id=f"{name} {group} {place}")
+
+
+def left_over(name, group, old, new):
+    """What the comparison reports for two answers of a route, after the exceptions of this table."""
+    if name == "AGAIN":
+        allowed = life.AGAIN[group].split()
+        return {place for place in life.changes(old, new) if not life.excepted(place, allowed)} | {*life.beyond(group, old, new, {*allowed})}
+    allowed = life.expected(group)
+    return {*life.changes(old, new), *life.beyond(group, old, new, allowed)} - allowed
+
+
+@pytest.mark.parametrize("name, group, place", table_places())
+def test_an_exception_allows_one_change_and_no_other(monkeypatch, name, group, place):
+    """Rule 2, over every entry of the three tables: another value is allowed; a field that joins inside it, a fact that goes
+    and a row that goes are not, unless the entry says with a sign, or EMPTIED with a reason, that it may go."""
+    step = "restore-1" if name == "AGAIN" else "compare"
+    monkeypatch.setattr(life, "step", step, raising=False)
+    gone, plain = place.endswith("-"), place.rstrip("+-")
+    old = built(plain, "a")
+    if gone:
+        new = json.loads(json.dumps(old).replace(json.dumps(plain.rpartition(".")[2]) + ': "a", ', ""))
+        assert new != old and not left_over(name, group, old, new)
+        assert left_over(name, group, old, built(plain, "b"))   # it may go, and it may not say something else
+        assert left_over(name, group, old, built(plain, None))
+        return
+    assert not left_over(name, group, old, built(plain, "b"))
+    assert bool(left_over(name, group, old, built(plain, None))) is (step not in life.EMPTIED.get(place, ())), "a fact that goes"
+    assert left_over(name, group, old, built(plain, dict(b=1))) and left_over(name, group, built(plain, dict(a=1)), built(plain, dict(a=1, b=1)))
+    assert left_over(name, group, built(plain, ["a", "b"]), built(plain, ["a"])), "a row that goes"
+    assert left_over(name, group, old, dict(built(plain, "b"), more=1))
+
+
+@pytest.mark.parametrize("table", life.ON_THE_WAY)
+def test_an_exception_of_a_notice_allows_one_change_and_no_other(table):
+    """Rule 2 for what leaves the server: for each field that a table names."""
+    details = [dict(code="NG", message="a"), dict(code="LOW", message="b")]
+    facts = dict(rejectSample=dict(percent=5), sourceDecisionChanged=dict(reason="r"), noticeRevision=3, carriedDecision=dict(decision="OK"),
+                 decisionSourceRun="r", regionDecisions=[dict(decision="OK")], policy=dict(threshold=.5))
+    if table == "an alert":
+        kept = dict(type="low_disk_space", project="p", time="t", message="a")
+        sent = dict(kept, message="b")
+    elif table == "a decision":
+        kept = text(reasons=["NG", "LOW"], reasonDetails=details, **facts)
+        sent = dict(kept, reasonDetails=[dict(one, message="c") for one in details])
+    else:
+        kept = text(verdict="합격", humanVerdict="OK", reasons=["OK"], reasonDetails=[dict(code="OK", message="a")], **facts)
+        sent = dict(kept, verdict="재검", humanVerdict=None, reasons=[life.STOP["code"]], reasonDetails=[life.STOP], carriedDecision=None,
+                    decisionSourceRun=None, regionDecisions=None, sourceDecisionChanged=None)
+    may_go = {key for key in kept if sent.get(key) is None}
+    assert life.differing(kept, sent) == set()
+    for key in kept.keys() - {"type"}:
+        value = sent[key]
+        if key not in may_go:
+            assert key in life.differing(kept, dict(sent, **{key: None})), f"{key} goes"
+        if isinstance(value, dict):
+            assert key in life.differing(kept, dict(sent, **{key: dict(value, more=1)})), f"a field joins {key}"
+        if isinstance(value, list):
+            longer = [dict(one, more=1) if isinstance(one, dict) else one + "x" for one in value]
+            assert key in life.differing(kept, dict(sent, **{key: longer})) and key in life.differing(kept, dict(sent, **{key: value[1:]})), key
+    assert life.differing(kept, dict(sent, more=1)) == {"more"}
+
+
+def test_an_exception_of_a_photo_allows_one_change_and_no_other(monkeypatch):
+    """Rule 2 for the rows of an inspection, of one that changes nothing and of one that is held now."""
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    url, drawn = "/api/v2" + R + "/photos", dict(fieldAssignment=dict(stream="unsampled", wouldPass=True))
+    for old, new in ((whole(**drawn), whole(**drawn)), (whole(verdict="OK", **drawn), dict(HELD_ROW, **drawn))):
+        assert life.another_photo(old, new, url) == set()
+        for key in new:
+            if new[key] is not None:
+                assert key in life.another_photo(old, dict(new, **{key: None}), url), key
+            assert key in life.another_photo(old, {one: value for one, value in new.items() if one != key}, url), key
+        assert "fieldAssignment" in life.another_photo(old, dict(new, fieldAssignment=dict(new["fieldAssignment"], more=1)), url)
+        assert "more" in life.another_photo(old, dict(new, more=1), url)
+
+
+@pytest.mark.parametrize("group", sorted(life.GROWING))
+def test_a_list_that_grows_keeps_every_row(monkeypatch, group):
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    recipes = [*life.product("server_setup").registry.RECIPES]
+    for place, (names, _) in life.GROWING[group].items():
+        rows = [{names[0]: name, "a": 1} for name in recipes[:3]]
+        def left(old, new):
+            old, new = (built("." + ".".join(place), listed) for listed in (old, new))
+            joined, _ = life.without_new_rows(group, old, new)
+            return {*life.changes(old, joined)} - life.expected(group)
+        assert not left(rows[:2], rows) and not left(rows[1:], rows)
+        for new in (rows[1:], [], [rows[1], rows[0], rows[2]], [dict(rows[0], a=2), *rows[1:]], [dict(rows[0], more=1), *rows[1:]],
+                    [{**rows[0], "a": None}, *rows[1:]], [rows[0], rows[0], rows[1]]):
+            assert left(rows[:2], new), (place, new)
+    if group == life.SERVER + "/pretrained":
+        assert life.without_new_rows(group, dict(items=[]), dict(items=[dict(recipe="unknown")]))[1] == 0
+
+
+REJECT, PASS_ = text(), text(verdict="합격", humanVerdict=None)
+REPLACED = [2, "2026-12-30T01:00:03Z", 1, None, "superseded", "decision"]
+
+
+def order(kind, place):
+    """What the comparison says of one kind of evidence, at its place in the order of events and out of it."""
+    if kind == "a receipt after the reading of the queue":
+        waited, gone = with_first(REJECT, at=5.), queue(waiting=[])
+        event = dict(REJECT, delivery="1", arrivedAt=6. if place else 4.)
+        return life.notices_follow(waited, gone, [event], life.arrived_after(waited, [event]))
+    if kind == "a receipt after the reading of this project's own queue":
+        waited, gone = with_first(REJECT, at=5.), queue(waiting=[])
+        event = dict(REJECT, delivery="1", arrivedAt=6. if place else 4.)
+        return life.notices_follow(waited, gone, [event], life.arrived_after(waited, [event], dict(at=1.)))   # the first of all was read at 1
+    if kind == "a receipt with an attempt that was made since":
+        made = attempt(1)
+        waited, now = with_first(REJECT, attempts=[] if place else [made]), queue(waiting=[], attempts=[made])
+        return life.receipts_match(waited, now, [dict(REJECT, delivery="1")], 0)
+    if kind == "a later number with the attempt of the one that it replaced":
+        waited = with_first(REJECT)
+        later = queue(last=2, waiting=[[2, "decision", 0, "a"]], texts=[[2, REJECT]], attempts=[[1, *REPLACED[1:]]] if place else [])
+        return {one for one in life.notices_follow(waited, later, []) if "lost" in one}
+    if kind == "a later number whose replacement was made after the backup":
+        done = [1, *REPLACED[1:]]
+        waited = with_first(REJECT, attempts=[] if place else [done])
+        later = queue(last=2, waiting=[[2, "decision", 0, "a"]], texts=[[2, REJECT]], attempts=[done])
+        return {one for one in life.notices_follow(waited, later, []) if "lost" in one}
+    if kind == "a summary that counts each record once":
+        covered = [["c", "a", "재검"], *([] if place else [["c", "a", "합격"]])]
+        told = dict(change="c", ended=1, standing=0 if place else 1)
+        now = queue(last=2, waiting=[[2, "passes_changed", 0, None]], covered=covered, summaries=[told])
+        return {one for one in life.notices_follow(with_first(PASS_), now, []) if "lost" in one}
+    # a pass of the model alone, that the published server sent before this release opened the ledger
+    event = dict(PASS_, delivery="1", arrivedAt=datetime(2026, 12, 30, 1 if place else 3, tzinfo=timezone.utc).timestamp())
+    now = queue(waiting=[], attempts=[attempt()], opened="2026-12-30T02:00:00+00:00")
+    return {one for one in life.receipts_match(with_first(PASS_), now, [event], 0) if "no person" in one}
+
+
+KINDS = ("a receipt after the reading of the queue", "a receipt after the reading of this project's own queue",
+         "a receipt with an attempt that was made since", "a later number with the attempt of the one that it replaced",
+         "a later number whose replacement was made after the backup", "a summary that counts each record once",
+         "a pass of the model alone from the published server")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_evidence_counts_at_its_own_place_in_the_order_of_events(monkeypatch, kind):
+    """Rule 3."""
+    monkeypatch.setattr(life, "step", "continue", raising=False)
+    assert order(kind, True) == set()
+    assert order(kind, False)
+
+
+def test_no_number_excuses_a_pass_between_two_installations_of_this_release(monkeypatch):
+    event = dict(PASS_, delivery="1", arrivedAt=datetime(2026, 12, 30, 1, tzinfo=timezone.utc).timestamp())
+    now = queue(waiting=[], attempts=[attempt()], opened="2026-12-30T02:00:00+00:00")
+    for step, right in (("compare", True), ("continue", True), ("reinstall", False)):
+        monkeypatch.setattr(life, "step", step, raising=False)
+        assert ("a pass went out that no person gave" in life.receipts_match(with_first(PASS_), now, [event], 0)) is not right, step
+
+
+def test_each_queue_is_read_at_its_own_moment(tmp_path, monkeypatch):
+    clock = iter(range(1, 100))
+    monkeypatch.setattr(life, "root", tmp_path, raising=False)
+    monkeypatch.setattr(life, "time", SimpleNamespace(time=lambda: float(next(clock))))
+    (tmp_path / "base").write_text(P)
+    for number in ("p", "q"):
+        folder = tmp_path / f"projects/demo-{number}/v2"
+        folder.mkdir(parents=True)
+        (folder / life.LEDGER).touch()
+    monkeypatch.setattr(life, "queue_of", lambda file: next(clock) and queue(waiting=[]))
+    found = life.notices_in(tmp_path)
+    assert {found["at"], found["others"]["q"]["at"]} == {2., 4.}   # after each was read, not once before all
+
+
+# ---------- what the fourth hosted life showed (section 13)
+
+def said(revision, decision, event="decision"):
+    return dict(pid=1, revision=revision, event=event, previous=None, decision=decision, actor="admin", at=f"2026-12-30T01:00:0{revision}+00:00")
+
+
+def recorded(*history, **values):
+    """A record of the published version: a photo that waited for a person at first."""
+    last = history[-1]["decision"] if history else None
+    return dict(decisionId="r-1", rowId=1, name="part-0.png", photoHash="1", source="run", modelVerdict="REVIEW", initialVerdict="재검", humanVerdict=last,
+                verdict={"OK": "합격", "NG": "불합격", None: "재검"}[last], reasons=["HUMAN" if last else "low_confidence"], overrideHistory=[*history]) | values
+
+
+@pytest.fixture
+def beside(tmp_path, monkeypatch):
+    """``beside(record, *events)``: what is said of the notices of one photo beside its published record."""
+    (tmp_path / "before").mkdir()
+    (tmp_path / "before/urls").write_text("[]")
+    monkeypatch.setattr(life, "root", tmp_path, raising=False)
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+
+    def read(record, *events):
+        monkeypatch.setattr(life, "published", lambda path: dict(items=[record]))
+        return life.against_the_record("p", [dict(event, delivery=str(number), project="p", arrivedAt=1.) for number, event in enumerate(events, 1)])
+    return read
+
+
+def test_a_notice_is_held_against_the_record_as_it_stood(beside):
+    ok, undone, ng = said(1, "OK"), said(2, None, "undo"), said(1, "NG")
+    waits, passed, refused = recorded(), recorded(ok), recorded(ng)
+    for record, notices in ((passed, [waits, passed]), (refused, [waits, refused]), (recorded(ng, undone), [waits, refused, recorded(ng, undone)]),
+                            (recorded(ok, undone), [waits, passed, recorded(ok, undone)])):
+        assert beside(record, *notices) == set(), record["overrideHistory"]
+    # A pass before anybody gave one, after the reject and after the undo: whatever the record says in the end.
+    for record, event in ((passed, dict(waits, verdict="합격")), (refused, dict(refused, verdict="합격")), (recorded(ok, undone), dict(recorded(ok, undone), verdict="합격")),
+                          (recorded(ng, undone), dict(refused, verdict="합격"))):
+        found, = beside(record, event)
+        assert found.startswith("one arrived as a pass for a photo that the published record does not pass"), (record, event)
+    for change in (dict(photoHash="2"), dict(modelVerdict="OK"), dict(verdict="불합격"), dict(humanVerdict="NG"), dict(overrideHistory=[said(1, "NG")])):
+        assert beside(passed, dict(waits, **change)), change
+
+
+def test_a_difference_of_a_notice_is_one_line_that_names_it(beside, tmp_path, monkeypatch):
+    record, wrong = recorded(said(1, "OK")), dict(recorded(), photoHash="2", name="second.png")
+    for number, stage in enumerate(("before", "compare")):
+        (tmp_path / stage).mkdir(exist_ok=True)
+        (tmp_path / stage / "events").write_text(json.dumps([dict(wrong, delivery="1", project="p", arrivedAt=1.)]))
+        os.utime(tmp_path / stage / "events", (number, number))
+    line, = beside(record, wrong)
+    assert line == f"{life.ANOTHER}: first at the snapshot, photo 1, name,photoHash; verdict 재검 -> 재검, revision 1 -> 0"
+    assert "part-0" not in line and "second" not in line
+    assert beside(record, wrong) == {line}   # asked twice at one stage
+    monkeypatch.setattr(life, "step", "return")
+    assert beside(record, wrong) == set() and beside(record, dict(wrong, score=2), dict(wrong, name="third.png"))
+
+
+def test_a_refused_answer_does_not_hide_which_snapshot_it_is(compare, tmp_path, monkeypatch):  # noqa: F811
+    """The names of the refusals took the place of the name of the snapshot, and every notice since the beginning counted as new."""
+    path, asked = P + "/review/label-check", []
+    idle, event = queue(waiting=[], at=1.), dict(delivery="1", type="low_disk_space", arrivedAt=1.)
+    observe(tmp_path, monkeypatch, idle, idle, [event])
+    (tmp_path / "before/arrived").write_text("1")
+    since = life.since_the_queue
+    monkeypatch.setattr(life, "since_the_queue", lambda name, received: asked.append(name) or since(name, received))
+    assert compare({}, {}) is not None and asked == ["before"]
+    refused = json.dumps(dict(code="invalid_request")).encode()
+    (tmp_path / "before/urls").write_text(json.dumps(["/api/v2" + path]))
+    (tmp_path / "before/0").write_bytes(refused)
+    (tmp_path / "before/0.status").write_text("422")
+    monkeypatch.setattr(life, "api", SimpleNamespace(origin="", http=SimpleNamespace(get=lambda url, timeout: SimpleNamespace(status_code=422, content=refused))))
+    life.snapshot("before", False)
+    assert asked == ["before"] * 2
+
+
+def test_the_published_version_sends_the_body_as_it_waited_and_this_release_names_no_person(monkeypatch):
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    kept = text(overrideHistory=[said(1, "NG")])
+    assert "actor" in kept["overrideHistory"][0]
+    waited, sent = with_first(kept), dict(kept, delivery="1", arrivedAt=datetime(2026, 12, 30, 1, tzinfo=timezone.utc).timestamp())
+    for opened, right in (("2026-12-30T02:00:00+00:00", True), ("2026-12-30T00:30:00+00:00", False)):
+        found = life.receipts_match(waited, queue(waiting=[], attempts=[attempt()], opened=opened, **filed(n1=kept)), [sent], 0)
+        assert (found == set()) is right, found
+    assert life.differing(kept, life.named_body(kept)) == set()
+    assert life.differing(kept, dict(kept, overrideHistory=[dict(said(1, "NG"), actor="another")])) == {"overrideHistory"}
+
+
+def test_a_pass_that_the_journey_took_back_is_asked_for_in_every_field(monkeypatch):
+    monkeypatch.setattr(life, "step", "continue", raising=False)
+    monkeypatch.setattr(life, "get", lambda path: dict(displayName="폴더 검사"))
+    old = whole(verdict="NG", decision="OK", decisionRevision=1, reviewer="admin", reviewedAt="t", previousDecision=None, returnedFor=None, reasonCode="operator_decision")
+    due, url = life.rejected_since(old, R, 1, "a.png"), "/api/v2" + R + "/photos"
+    assert due["reasonMessage"] and due["decisionRevision"] == 2 and life.another_photo(due, dict(due), url) == set()
+    assert life.another_photo(due, old, url) >= {"decision", "verdict", "returnedFor", "rejectElsewhere"}   # it still passes
+    for key in ("decision", "verdict", "decisionRevision", "needsReview", "returnedFor", "reasonMessage", "previousDecision", "rejectElsewhere", "reviewer"):
+        assert key in life.another_photo(due, dict(due, **{key: "x"}), url), key
+
+
+@pytest.mark.parametrize("notices, right", [
+    ([("합격", "OK", 1, 5), ("재검", None, 2, 6)], True), ([("합격", "OK", 1, 5)], False), ([("재검", None, 2, 6)], False), ([], False),
+    ([("합격", "OK", 1, 5), ("재검", None, 2, 6), ("합격", "OK", 3, 7)], False), ([("합격", "OK", 1, 5), ("재검", None, 2, 5)], False),
+    ([("합격", "OK", 1, 5), ("불합격", "NG", 2, 6)], False)])
+def test_the_receiver_is_told_that_a_pass_was_taken_back(tmp_path, monkeypatch, notices, right):
+    errors = []
+    (tmp_path / "url").write_text("registered")
+    (tmp_path / "copy").write_text(json.dumps([R, "x"]))
+    sent = [dict(decisionId="r-1", verdict=verdict, humanVerdict=human, delivery=str(number), noticeRevision=revision,
+                 reasons=["changed_evidence", "conflicting_decisions"]) for verdict, human, number, revision in notices]
+    for name, value in dict(root=tmp_path, step="continue", fail=errors.append, notices=lambda: sent, time=SimpleNamespace(sleep=lambda seconds: None)).items():
+        monkeypatch.setattr(life, name, value, raising=False)
+    life.taken_back_told(P)
+    assert (errors == []) is right, errors

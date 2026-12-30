@@ -7,12 +7,14 @@ import io
 import json
 from pathlib import Path
 import re
+import zipfile
 
 import pytest
 
 from backend import release_gate
-from backend.api.v2 import (decision_reasons, designation, exception_policy, inspection_folders, model_binding, model_use,
-                            operations_status, pass_line, pass_stops, sample_project, task_availability, verdicts, watch_progress)
+from backend.api.v2 import (decision_reasons, designation, exception_policy, field_evidence, inspection_folders, inspection_region,
+                            model_binding, model_use, operations_status, pass_line, pass_stops, report_cover, sample_project,
+                            task_availability, training_options, verdicts, watch_progress)
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.test_acceptance_guards_2026_12_30 import HELD_ROW, whole
 from backend.tests.test_crosscheck_comparison_2026_12_30 import P, R, compare  # noqa: F401
@@ -20,6 +22,7 @@ from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
 from backend.tests.test_model_use import counts
 from backend.tests.test_release_lock_exits import _several, earlier  # noqa: F401
+from backend.tests.test_split_record_2026_12_22 import project_state
 from backend.tests.test_team_server import team  # noqa: F401
 from backend.tests.test_upgrade_report_words_2026_12_30 import _upgrade_notice
 from scripts.acceptance import customer_api as life
@@ -135,11 +138,39 @@ def test_the_published_version_keeps_its_own_sentence():
 
 # ---------- the other sentences that change with the release: the comparison quotes none of them, and refuses the opened form
 
-# Only a report of an inspection or a model says these. The comparison reads no sentence of a report.
-REPORT_ONLY = {"report_cover.py"}
+def before_a_training(monkeypatch):
+    """The model that has a pass line is installed, so the advice names the way to it."""
+    monkeypatch.setattr(training_options, "frozen_available", lambda: True)
+    state = project_state("classification", 3, 3, labels=["good", "defect"], normal_label="good", explicit_roles=True)
+    return pass_line.before_training(state, "efficientnet_b0")
+
+
+# {the part of a sentence that only an opened release says: how the product is asked for the whole of it}
+ASKED = {
+    0: _upgrade_notice,
+    1: lambda _: pass_stops.shown(model_binding.UNCONFIRMED)["message"],
+    2: lambda _: pass_line.after_training(dict(recipe="efficientnet_b0"))["advice"],
+    3: before_a_training,
+    4: lambda _: model_use.answer(counts(6, 6))["action"],
+    5: lambda _: report_cover.held_reason(field_evidence.REENTRY_REASON, None),
+    6: lambda _: report_cover.outlived_region({}, {inspection_region.KEY: dict(revision=3, exclude=[dict(kind="rect", points=[[.7, .1], [.9, .9]], handling="review")])}),
+}
+
+
+@pytest.mark.parametrize("number", range(len(life.OPENED)))
+def test_each_part_is_said_by_the_opened_release_and_not_by_the_closed_one(number, release, monkeypatch):
+    """The product is asked, in both states, for the sentence of each entry. That another entry stands in the same source line
+    proves nothing of this one."""
+    release(True)
+    opened = ASKED[number](monkeypatch)
+    release(False)
+    closed = ASKED[number](monkeypatch)
+    assert opened and closed and life.OPENED[number] in opened and not life.said_when_opened(closed), (opened, closed)
+    assert life.OPENED[number] in life.said_when_opened(life.spoken(json.dumps(dict(message=opened)).encode()))   # with escapes
 
 
 def test_every_sentence_that_changes_with_the_release_is_known_to_the_comparison():
+    """Those of a report too: the journey reads reports as pages, tables and workbooks."""
     unknown, seen = [], 0
     for path in sorted((ROOT / "backend/api/v2").glob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -147,9 +178,33 @@ def test_every_sentence_that_changes_with_the_release_is_known_to_the_comparison
                     and (getattr(getattr(node.func, "value", None), "id", None) == "release_answers" or path.name == "release_answers.py")):
                 seen += 1
                 opened = ast.literal_eval(node.args[0])
-                if path.name not in REPORT_ONLY and not any(one in opened or opened.strip() in one for one in life.OPENED):
+                if not any(one in opened or opened.strip() in one for one in life.OPENED):
                     unknown.append((path.name, node.lineno, opened))
     assert seen >= 8 and not unknown
+
+
+def carried(form, words):
+    """The sentence as an answer carries it."""
+    if form == "a page":
+        return f"<html><body><p>{words[:9]}<b>{words[9:]}</b></p></body></html>".encode()
+    if form == "a page with numbered letters":
+        return ("<p>" + "".join(f"&#{ord(one)};" for one in words) + "</p>").encode()
+    if form == "a workbook":
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as bundle:
+            bundle.writestr("xl/sharedStrings.xml", f"<sst><si><t>{words}</t></si></sst>")
+        return out.getvalue()
+    if form == "a refusal":
+        return json.dumps(dict(code="x", message=words)).encode()
+    return json.dumps(dict(body=json.dumps(dict(message=words)))).encode()   # a text that carries an answer
+
+
+@pytest.mark.parametrize("form", ["a page", "a page with numbered letters", "a workbook", "a refusal", "an answer in an answer"])
+def test_a_sentence_is_read_whatever_carries_it(form):
+    for sentence in life.OPENED:
+        assert sentence in life.said_when_opened(life.spoken(carried(form, f"앞. {sentence} 뒤."))), sentence
+    assert not life.said_when_opened(life.spoken(carried(form, life.STOP["message"])))
+    assert life.spoken(b"\x89PNG" + life.OPENED[0].encode()) == ""   # a picture says nothing
 
 
 @pytest.mark.parametrize("ask", [

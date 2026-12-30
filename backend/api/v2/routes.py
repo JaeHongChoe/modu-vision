@@ -435,9 +435,14 @@ def _arrange(project, db):
 
 def _list_card(request, project, actor, *, brief=False):
     """No model needs a photo-level policy check before the first training. ``brief``: the page has no time left. The project
-    is in the list with its name, its kind and who may do what; what its model may pass is said to be unknown."""
+    is in the list with its name, its kind and who may do what; what its model may pass is said to be unknown. So is a project
+    whose records are being compared after an upgrade: nothing passes in it until then, and its own pages say how far it is."""
+    from . import carried
     from .access import role
 
+    if carried.checking(project):
+        brief = True
+        shared_cards.not_kept()
     with photo_pages.connection(project) as db:
         if not brief:
             _arrange(project, db)

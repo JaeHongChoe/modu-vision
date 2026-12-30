@@ -621,7 +621,7 @@ def test_another_value_where_a_claim_names_the_owner(plant):
 
 
 def test_one_log_for_each_failed_state(site, monkeypatch):
-    from backend.api.v2 import drift_watch
+    from backend.api.v2 import at_rest, drift_watch
 
     seen, states = [], {}
     tick = drift_watch.tick
@@ -640,7 +640,8 @@ def test_one_log_for_each_failed_state(site, monkeypatch):
 
     site.caplog.clear()
     monkeypatch.setattr(drift_watch, "tick", tick_once)
-    monkeypatch.setattr(drift_watch, "_due", lambda _: True)   # a project in which nothing happens gets no worker otherwise
+    # The loop that delivers makes these looks. It rests on a project in which nothing happens once a look has succeeded.
+    monkeypatch.setattr(at_rest.Resting, "holds", lambda *_: False)
     for target in targets:
         states[target] = "first"
     rounds()

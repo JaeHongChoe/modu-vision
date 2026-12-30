@@ -451,28 +451,28 @@ a와 b는 없습니다. 세는 중이라는 표시(`fieldEvidenceRecount`, `afte
 
 ### 10.2 규칙 1의 예외
 
-**통보**(`ON_THE_WAY`). 비교하는 필드는 제품이 내보내는 필드 전부입니다(`notice_body.DECISION`, `ALERTS`와 같은지 시험이 확인합니다). 대기열에만 있고 내보내지 않는 필드가 도착하면 차이입니다.
+**통보**(`ON_THE_WAY`). 비교하는 필드는 제품이 내보내는 필드 전부이며, 제품의 `notice_body.decision`과 `alert`에 물어 정합니다(12절). 대기열에만 있고 내보내지 않는 필드가 도착하면 차이입니다.
 
 | 단계 | 필드 | 다를 수 있는 값 | 까닭 |
 |---|---|---|---|
 | 판정이 나갈 때 | `noticeRevision` | 전보다 큰 정수 | 나갈 때 번호를 매깁니다 |
 | | `reasonDetails` | 코드와 순서가 같은 다른 문장 | 문장은 보내는 버전의 것입니다 |
-| | `rejectSample`, `sourceDecisionChanged` | 값 없이 새로 생김 | 새 버전이 기록에 더한 필드입니다 |
+| | `rejectSample`, `sourceDecisionChanged` | 값 없이 새로 생김. 있던 값이 비면 차이입니다 | 새 버전이 기록에 더한 필드입니다 |
 | 합격이 재검으로 나갈 때만 | `verdict` | `재검` | 증거가 없는 합격은 재검으로 보냅니다(`_published`) |
-| | `reasons`, `reasonDetails` | 비어 있지 않고 `OK`가 없는 이유와 그 문장 | 합격한 이유 대신 보류한 이유를 적습니다 |
+| | `reasons`, `reasonDetails` | 제품이 아는 코드이고 전의 이유와 하나도 겹치지 않는 이유, 그리고 제품이 그 코드에 대해 말하는 문장. 바뀌지 않았으면 차이입니다 | 합격한 이유 대신 보류한 이유를 적습니다 |
 | | `humanVerdict`, `carriedDecision`, `decisionSourceRun`, `regionDecisions`, `sourceDecisionChanged` | 없음 | 이어받은 판정은 합격과 함께 빠집니다 |
-| 공개판의 판정 목록과 견줄 때 | `modelDisplayName` | 다른 이름 | 목록은 자동 이름의 시각을 읽는 사람의 시간대로 적습니다 |
-| | `fieldAssignment`, `regions`, `regionDecisions` | 표본 사진에서 목록이 가린 값 | 표본 사진은 판정하기 전에 모델의 답을 목록에 보이지 않습니다 |
+| 공개판의 판정 목록과 견줄 때 | `modelDisplayName` | 자동 이름의 시각만. 두 시각의 차이는 15분의 배수이고 26시간 이내 | 목록은 자동 이름의 시각을 읽는 사람의 시간대로 적습니다(`display_names.saved_model_name`) |
+| | `decision_records.hide_pending_prediction`이 가리는 필드 | 아직 판정하지 않은 표본 사진에서 목록이 가린 값 | 표본 사진은 판정하기 전에 모델의 답을 목록에 보이지 않습니다(`undecided_sample`) |
 | 알림이 나갈 때 | `message` | 다른 문장(빈 문장은 차이) | 문장은 나갈 때 적습니다. `test`와 `drift_alert`에는 문장이 없습니다 |
 | `frozen_camera` | `inputType`, `consecutive` | `watch`, 3 | 나갈 때 적습니다 |
-| 현장 근거의 알림 셋 | `gate`, `previousGate`, `history` | 닫힌 기준, 참 | 이전 버전이 연 기준을 닫힌 것으로 알립니다(`notice_now`) |
+| 현장 근거의 알림 셋 | `gate`, `previousGate`, `history` | 제품의 `field_evidence.notice_now`가 이 알림에 대해 주는 값 그대로 | 이전 버전이 연 기준을 닫힌 것으로 알립니다 |
 
 **사진**(`another_photo`). 여정의 검사 사진 6장을 단계마다 다시 읽습니다.
 
 | 단계 | 필드 | 다를 수 있는 값 | 까닭 |
 |---|---|---|---|
 | 되돌리기, 중단 뒤의 확인(`records`), 이전 묶음으로 되돌리기 | 없음 | | 공개판이 답합니다 |
-| 새 버전이 답하는 모든 단계 | `photo_says`가 이름을 적은 필드 | 정해진 값 하나 | 사람이 주지 않은 합격은 이유와 함께 기다립니다. 표본 사진의 모델 답은 가립니다 |
+| 새 버전이 답하는 모든 단계 | `photo_says`가 이름을 적은 필드 | 정해진 값 하나. 여러 필드는 모두 함께 바뀌어야 합니다 | 사람이 주지 않은 합격은 이유와 함께 기다립니다. 표본 사진의 모델 답은 가립니다 |
 | | `PHOTO_ROW`의 새 필드 | 필드마다의 규칙 | 새 버전이 더한 필드입니다 |
 | | `heatmapLabel`, `heatmapUrl` | 없어짐 | 그림은 `explanationUrl`에서 필요할 때 엽니다 |
 | 새 모델을 쓰기 시작한 뒤(`continue`) | `handoutStop`, `reasonCode`, `reasonMessage` | 세 곳이 같은 다른 이유 | 보류한 까닭이 새 모델을 따를 수 있습니다. 보류한 합격에만 적용합니다 |
@@ -483,7 +483,7 @@ a와 b는 없습니다. 세는 중이라는 표시(`fieldEvidenceRecount`, `afte
 
 | 경계 | 앞에 알려진 것 | 도착으로 세는 것 |
 |---|---|---|
-| 처음 저장 → 백업 | 저장할 때의 대기열 | 대기열을 읽은 뒤 받은 통보 |
+| 처음 저장 → 백업 | 저장할 때의 대기열 | 그 프로젝트의 대기열을 읽은 뒤 받은 통보(`arrived_after`) |
 | 제거의 백업 → 제거 전 저장 | 백업의 대기열 | 백업을 마친 뒤 받은 통보 |
 | 업데이트, 되돌리기 | 백업의 대기열 | 백업을 마친 뒤 받은 통보 |
 | 복원 | 백업의 대기열 | 없음. 받는 곳이 없으므로 모두 기다려야 합니다 |
@@ -494,19 +494,20 @@ a와 b는 없습니다. 세는 중이라는 표시(`fieldEvidenceRecount`, `afte
 | 예외 (`BEYOND`) | 까닭 |
 |---|---|
 | 되돌리기와 복원에서, 업데이트한 서버가 새로 만든 통보 | 더 이른 백업으로 돌아가므로 그 안에 없습니다. 운영자가 분실 목록을 보고 받아들입니다(`--accept-loss`) |
-| 다른 말을 하게 되어 새 번호로 바뀐 통보(`superseded`) | 새 번호의 통보를 대신 확인합니다 |
+| 다른 말을 하게 되어 새 번호로 바뀐 통보(`superseded`) | 바뀌었다고 적은 시도의 기록과 새 번호의 통보를 둘 다 확인합니다 |
 
-여러 합격을 한 번에 알리는 통보(`passes_changed`)는 합격이던 판정의 자리만 대신합니다. 불합격이나 재검을 대신하지 못합니다.
+여러 합격을 한 번에 알리는 통보(`passes_changed`)는 합격이던 판정의 자리만 대신합니다. 불합격이나 재검을 대신하지 못합니다. 덮는 판정마다 두 수 가운데 정확히 하나에 한 번 들어 있어야 합니다.
 
 ### 10.4 규칙 3에서 다시 적은 규칙과 시험
 
-| 다시 적은 규칙 | 제품의 함수 | 격자 |
+12절의 회차부터 대부분은 다시 적지 않고 제품의 함수를 부릅니다. 남은 것은 하나입니다.
+
+| 규칙 | 지금 | 시험 |
 |---|---|---|
-| 처음 판정(`first_verdict`, `assignment`) | `operation_trends.initial_verdict`, `field_evidence.assigned` | 출처, 모델 판정, 이력, 시각의 형식, 배정의 필드 하나씩을 없애거나 다른 형식으로 바꾼 것. 제품의 함수는 하나도 바꿔 끼우지 않습니다 |
-| 모델의 사용(`use_code`, `figures_agree`) | `model_use.answer` | 수 7개를 없음, 0, 작은 수, 넘는 수로 바꾼 것 |
-| 나누기 비율(`split_shares`) | `training_options.resolve`, `splits.default_ratios` | 비율 셋의 조합과 개수가 다른 목록 |
-| 이름표의 순서(`board_order`) | `label_order.shown_before` | 숫자 이름, 0으로 시작하는 이름, 큰 수 |
-| 검증 사진의 수, 95% 구간, 하루의 비율 | `verdict.validation_counts`, `calibration.interval95`, `review_counts.rates` | 5절과 8절의 시험 그대로입니다 |
+| 처음 판정 | `operation_trends.initial_verdict`, `decision_records.undecided_sample`을 부릅니다 | 기록의 필드를 하나씩 없애거나 다른 형식으로 바꾸어, 제품이 말하는 판정만 받아들이는지 봅니다 |
+| 모델의 사용 | `model_use.from_evaluation`을 부릅니다 | 평가의 수를 없음, 0, 작은 수로 바꾼 조합. 제품이 말하는 답만 받아들입니다 |
+| 이름표의 순서, 검증 사진의 수, 95% 구간, 하루의 비율 | `label_order.shown_before`, `verdict.validation_counts`와 `called_good_counts`, `calibration.interval95`, `review_counts.rates`를 부릅니다 | 5절과 8절의 시험 그대로입니다 |
+| 나누기 비율(`split_shares`) | 다시 적은 규칙입니다. 제품의 검사는 `training_options.resolve` 안에 있어 따로 부를 수 없습니다 | 비율 셋의 조합과 개수가 다른 목록으로 `resolve`와 대조합니다 |
 
 이름표의 순서는 `labelOrder`, 없으면 브라우저가 객체를 읽는 순서로 비교합니다. 이름별 표(`perClass`)도 같습니다.
 
@@ -518,8 +519,13 @@ a와 b는 없습니다. 세는 중이라는 표시(`fieldEvidenceRecount`, `afte
 | 되돌리기의 경계 | 되돌린 자료는 업데이트 도구가 만든 백업이며, 여정이 그 시각을 모릅니다 | 공개판 백업의 시각 뒤에 받은 통보. 업데이트한 서버가 보낸 것도 도착으로 셉니다 |
 | 시도가 20건을 넘은 목록 | 제품이 마지막 20건만 남깁니다 | 목록이 끊겼을 때만, 받은 통보가 있으면 다시 시도했다는 말을 받아들입니다 |
 | 라인의 판정 통보 | 나갈 때 형식이 바뀝니다(`for_line`). 이 여정에는 없습니다 | 다른 판정과 같은 표. 있으면 차이로 나옵니다 |
-| 시험 사진에서 양품으로 본 불량의 수 | 공개판이 시험 사진의 목록을 남기지 않습니다 | 알려진 놓친 수 이상, 불량의 수 이하 |
-| 모델을 쓸 수 없다는 답(`not_usable`) | 파일과 위치의 까닭은 수에 나타나지 않습니다 | 언제나 받아들입니다. 더 엄격한 쪽입니다 |
+| 시험 사진의 양품 수와 재검 수 | 공개판이 시험 사진의 목록을 남기지 않습니다 | 저장한 혼동 행렬과 놓친 수를 넣고, 모르는 수만 답에서 가져와 `from_evaluation`에 다시 묻습니다. 답 전체가 같아야 합니다 |
+| 모델 다음에 할 일(`action`, `step`, `shortLabel`) | 프로젝트의 지금 사진 수와 서버에 설치된 파일을 따릅니다(`pass_line.helps`). 서버 밖에서 부를 수 없습니다 | 문장이 있는지와 정해진 단계의 이름인지만 봅니다 |
+| 서버나 장부가 있어야 답하는 규칙(`policy_says`, `photo_says`, `decision_says`, `home_says`, `days_say`, `queue_says`, `workload_says`, `catalogue_says`, `outlook_told`, `reuse_told`) | 제품의 함수가 요청, 프로젝트 폴더, 장부의 연결을 받습니다 | 다시 적은 규칙. 저장한 실제 답(`held_passes_answers.json`)과 실제 경로의 시험으로 대조합니다. `catalogue_says`는 사전 학습 파일이 일부만 있는 서버의 기본 모델을 맞히지 못합니다(12.6) |
+| 상태 알림이 나갈 때 고치는 부분(`as_it_leaves`) | 제품이 `_deliver_one` 안에서 바로 고칩니다 | 문장의 상수는 제품에서 읽고, 알림의 종류마다 실제로 보낸 것과 대조하는 시험이 있습니다 |
+| 공개판이 보낸 알림의 문장 | 공개판의 프로그램은 여기에서 부를 수 없습니다 | 문장이 있는지만 봅니다. 새 버전만 보낼 수 있는 때(`reinstall`)에는 새 버전의 문장이어야 합니다 |
+| 복원한 폴더의 백업 목록 | 백업 목록은 자료 폴더의 것이라 백업에 들어 있지 않습니다 | 공개판의 답에 있던 줄은 모두 있어야 합니다. 업데이트 뒤의 답과는 견주지 않습니다 |
+| `release_answers.said`를 거치지 않고 버전에 따라 갈리는 보고서의 제목과 설명(`report_cover.evidence_chart`) | 문장이 아니라 그림 전체가 갈립니다 | 비교하지 않습니다 |
 | 양품 이름표를 모르는 모델의 틀린 판정의 종류(`mistakes[].kind`) | 이름만으로 어느 쪽인지 알 수 없습니다 | `missed`나 `falseAlarm`인지만 봅니다 |
 | 두 번째 여정(B)의 작은 프로젝트 | 공개판의 답을 저장하지 않습니다 | 사진의 모든 필드. `passHoldReason`과 `rejectedBefore`는 사진만으로 봅니다 |
 | 처음 판정의 이유, 안내 문장, 학습의 예상치, 백업의 크기 | 8.4와 같습니다 | 형식, 범위, 서로 맞는 합 |
@@ -608,7 +614,7 @@ a와 b는 없습니다. 세는 중이라는 표시(`fieldEvidenceRecount`, `afte
 
 - **공개판**은 자기 문장을 그대로 말합니다. 옮겨 적은 것은 “모델이 합격으로 판정했습니다.” 하나이며, 저장한 공개판의 답에 있는 문장입니다. 바꾸지 않았습니다.
 - **새 버전**은 닫힌 버전의 문장만 말해야 합니다. 여정에는 자동 합격을 여는 서버를 읽는 단계가 없습니다. `/capabilities`가 두 잠금을 모두 닫혔다고 답하지 않으면 그것이 이미 차이입니다. 그래서 여는 버전의 문장은 받아들이는 자리가 없습니다.
-- 여는 버전만 하는 말은 `OPENED`에 적었습니다. 위의 두 문장과, 옮겨 적지 않던 세 표현(`pass_line.py`의 “자동 합격이 열리지 않…”과 “자동 합격을 사용하려면”, `model_use.py`의 “자동 합격 조건을 확인하십시오.”)입니다. 새 버전의 답 어디에든 있으면, 공개판이 같은 말을 했더라도 실패입니다. 문장이 있기만 하면 받아들이던 자리(`text`)도 이 말은 거절합니다.
+- 여는 버전만 하는 말은 `OPENED`에 적었습니다. 위의 두 문장과, 옮겨 적지 않던 세 표현(`pass_line.py`의 “자동 합격이 열리지 않…”과 “자동 합격을 사용하려면”, `model_use.py`의 “자동 합격 조건을 확인하십시오.”)입니다. 여기에 보고서만 하는 두 문장(`report_cover.py`)을 더했습니다. 새 버전의 답 어디에든 있으면, 공개판이 같은 말을 했더라도 실패입니다. 답은 읽는 사람이 보는 글로 풀어서 봅니다(`spoken`). 거절한 답, `\u`로 적은 글자, HTML, 표와 통합 문서, 제거 전에 저장하는 답이 모두 들어갑니다. 문장이 있기만 하면 받아들이던 자리(`text`)도 이 말은 거절합니다.
 - 업데이트 뒤 다른 모델을 운영에 쓴 다음(`continue`)에는 사진의 보류 사유가 바뀔 수 있어 문장을 정하지 않습니다. 이제 사유 코드가 그대로이면 문장도 `STOP`과 같아야 합니다.
 
 ### 11.3 시험
@@ -616,9 +622,9 @@ a와 b는 없습니다. 세는 중이라는 표시(`fieldEvidenceRecount`, `afte
 `backend/tests/test_life_sentences_2026_12_30.py`가 표의 문장마다 제품의 함수를 불러, 닫힌 버전과 여는 버전에서 각각 견줍니다. 소스의 글을 찾던 시험 두 개는 이것으로 바꾸었습니다.
 
 - 제품이 문장이나 그 부분을 바꾸면 실패합니다. 부분을 바꾼 제품으로 이를 확인하는 시험이 있습니다.
-- 대조 도구에 새 문장을 옮겨 적고 이 표에 올리지 않으면 실패합니다. 제품에 버전에 따라 갈리는 문장(`release_answers.said`)이 늘어도, 대조 도구가 모르면 실패합니다. 보고서에만 나오는 두 문장(`report_cover.py`)은 대조 도구가 읽지 않아 뺐습니다.
+- 대조 도구에 새 문장을 옮겨 적고 이 표에 올리지 않으면 실패합니다. 제품에 버전에 따라 갈리는 문장(`release_answers.said`)이 늘어도, 대조 도구가 모르면 실패합니다. `OPENED`의 항목마다 제품을 두 상태에서 불러, 여는 버전만 그 말을 하는지 봅니다. 보고서의 두 문장도 들어갑니다.
 - 이전 버전이 준 합격을 실제 경로로 읽어, 사진·판정 목록·검색·파일 네 개의 답이 `photo_says`와 `decision_says`가 말하는 값과 같은지 봅니다. 잠금을 열면 모두 달라집니다.
-- 저장한 답(`held_passes_answers.json`)은 새 버전 쪽의 두 문장만 글자로 바꾸었습니다(132곳과 7곳). 공개판 쪽은 그대로입니다. 새로 받은 답이 아닙니다.
+- 저장한 답(`held_passes_answers.json`)은 이때 두 문장을 글자로 바꾸었습니다. 12절의 회차에서 두 버전의 실제 프로그램으로 새로 받았습니다(12.5).
 
 ### 11.4 확인한 것과 확인하지 않은 것
 
@@ -637,3 +643,135 @@ a와 b는 없습니다. 세는 중이라는 표시(`fieldEvidenceRecount`, `afte
 - 새 시험을 고치기 전 대조 도구(cf7513eb87)에 돌리면 62건 가운데 34건이 실패합니다. 그때 없던 이름 둘(`OPENED`, `said_when_opened`)은 채워 넣고 돌렸습니다.
 - 첫 실행에서는 새 시험 11건이 실패했습니다. 시험의 잘못이었고(다른 사진의 줄을 읽음, 복원과 견줄 업데이트의 답을 저장하지 않음), 제품이나 대조 도구의 차이는 아니었습니다.
 - 네 번째 설치본 여정은 아직 돌리지 않았습니다. 백엔드 전체 시험과 웹 시험도 돌리지 않았습니다.
+
+## 12. 네 번째로 읽은 검토의 지적 16건 (K52~K67)과 만드는 방법
+
+이번 회차는 지적마다 고치는 대신 대조 도구를 만드는 방법을 바꾸었습니다. 지적은 두 습관에서 나왔습니다. 제품의 규칙을 자기 말로 다시 적는 것과, 달라도 되는 것을 까닭보다 넓게 손으로 적는 것입니다. 제품의 프로그램은 고치지 않았습니다.
+
+### 12.1 만드는 규칙과 자리
+
+1. **다시 적지 않고 부릅니다.** 모델, 기준, 보류, 통보가 무엇을 말해도 되는지는 공개판의 자료를 넣고 새 버전의 함수에 묻습니다(`product`). 부를 수 없는 것만 다시 적고 10.5에 까닭을 적습니다.
+2. **손으로 적지 않고 끌어냅니다.** 예외는 제품의 필드 목록에서 나온 이름 하나와, 거기에 허용하는 바뀜 **하나**입니다. 나머지는 전체를 비교합니다. 있던 사실이 비거나, 줄이 없어지거나, 안쪽에 새 필드가 생기면 차이입니다.
+3. **증거에는 순서가 있습니다.** 받은 통보, 번호, 시도는 사건의 순서에서 자기 자리에 있을 때만 셉니다.
+4. **문장은 읽는 사람이 보는 글로 봅니다.** 새 버전의 모든 답에서 봅니다.
+
+| 규칙 | 묻는 것 | 대조 도구의 자리 | 제품의 함수 |
+|---|---|---|---|
+| 1 | 모델을 무엇이라고 하는가 (K52, K53) | `usable` | `model_use.from_evaluation`, `verdict.called_good_counts` |
+| 1 | 현장 근거의 알림 (K60) | `as_it_leaves` | `field_evidence.notice_now` |
+| 1 | 보류한 이유와 문장 (K58) | `held_reasons`, `held_details` | `pass_stops.shown`, `decision_reasons.reason_details` |
+| 1 | 내보내는 필드 (K59) | `named_body` | `notice_body.decision`, `notice_body.alert` |
+| 1 | 예측 화면에서 빼는 것 | `release_says` | `routing_forecast.told` |
+| 1 | 처음 판정, 이름표의 순서, 구간, 하루의 비율, 시도의 한도 | `first_answer`, `board_order`, `interval95`, `yields`, `alerts_told` | `operation_trends.initial_verdict`, `label_order.shown_before`, `calibration.interval95`, `review_counts.rates`, `decision_records.ALERT_ATTEMPT_LIMIT` |
+| 2 | 통보의 예외 (K57, K59) | `ON_THE_WAY`, `differing` | 위의 필드 목록 |
+| 2 | 판정 목록과 통보의 차이 (K67) | `as_listed` | `decision_records.undecided_sample`, `hide_pending_prediction`, `display_names.saved_model_name` |
+| 2 | 화면의 답의 예외 (K66) | `beyond`, `EMPTIED`, `GROWING`, `excepted` | 사전 학습 목록은 `registry.RECIPES`에 있는 것만 늘 수 있습니다 |
+| 2 | 다시 읽은 사진 (K61) | `another_photo` | `photo_says` 전부가 함께 |
+| 3 | 대기열을 읽은 시각 (K65) | `notices_in`, `arrived_after` | 프로젝트마다 자기 장부를 읽은 뒤의 시각 |
+| 3 | 새 번호 (K56) | `notices_follow` | 바뀐 번호의 `superseded` 시도가 있어야 합니다(`_discard`) |
+| 3 | 요약 통보 (K55) | `counted_by` | 덮는 판정마다 정확히 한 종류에 한 번(`notice_follow._finish`) |
+| 3 | 옛 번호의 합격 (K54) | `receipts_match`, `by_this_release` | 새 버전이 장부를 처음 연 시각(`notice_changes`), 다시 설치한 뒤에는 언제나 거절 |
+| 4 | 여는 버전의 문장 (K62, K63, K64) | `spoken`, `OPENED` | `test_life_sentences_2026_12_30.py`가 항목마다 두 상태에서 묻습니다 |
+
+제품의 함수를 부르면 대조 도구는 그 함수가 틀릴 때 함께 틀립니다. 그래서 중대한 지적마다 제품 쪽의 시험을 둘째 그물로 두었습니다.
+
+### 12.2 둘째 그물: 제품의 시험
+
+| 지적 | 제품이 해서는 안 되는 일 | 제품의 시험 | 파일 |
+|---|---|---|---|
+| K52 | 평가하지 않은 쪽의 수로 놓친 불량을 가림 | `test_only_the_evaluated_photos_speak_for_a_model` (새로 씀). 분할은 전부터 있던 `test_clean_validation_cannot_erase_test_misses_at_the_current_threshold` | `test_model_use.py` |
+| K53 | 다 세지 못한 모델을 쓸 수 있다고 함 | `test_a_model_with_incomplete_counts_is_never_usable` (새로 씀) | `test_model_use.py` |
+| K54 | 닫힌 버전이 다시 시작한 뒤 옛 번호로 모델만의 합격을 보냄 | `test_no_number_of_an_earlier_version_sends_the_models_pass_after_another_start` (새로 씀), `test_a_notice_that_was_queued_as_a_pass_leaves_as_a_recheck` | `test_release_lock_exits.py` |
+| K55 | 요약 통보가 어느 수에도 없는 판정을 덮음 | `test_a_number_counts_each_record_that_it_covers_once` (새로 씀), `test_what_an_upgrade_changes_is_told_with_one_number` | `test_notice_follow_2026_12_23.py` |
+| K56 | 통보가 까닭을 적은 시도 없이 대기열에서 사라짐 | `test_no_number_leaves_the_queue_without_an_attempt_that_says_why` (새로 씀) | `test_waiting_pass_outputs_2026_12_22.py` |
+| K60 | 닫은 기준이 잰 놓친 불량의 수를 줄임 | `test_a_notice_never_lowers_the_measured_misses` (새로 씀) | `test_field_evidence.py` |
+| K65 | 응답을 받지 못한 통보를 대기열에서 지움 | `test_a_notice_whose_answer_was_lost_waits_and_is_sent_again_under_its_number` (새로 씀) | `test_waiting_pass_outputs_2026_12_22.py` |
+
+### 12.3 만드는 방법을 확인하는 시험
+
+모두 `backend/tests/test_acceptance_guards_2026_12_30.py`에 있습니다.
+
+- 규칙 1: `test_the_comparison_follows_a_changed_function_of_the_product`. 시험에서 제품의 함수 여섯 개를 바꾸면 대조 도구가 고치지 않고도 따라갑니다.
+- 규칙 2: `test_an_exception_allows_one_change_and_no_other`(`TO_DATE`, `UPDATED`, `AGAIN`의 모든 항목), `test_an_exception_of_a_notice_allows_one_change_and_no_other`(`ON_THE_WAY`의 표 셋), `test_an_exception_of_a_photo_allows_one_change_and_no_other`(`PHOTO_ROW`, `photo_says`), `test_a_list_that_grows_keeps_every_row`(`GROWING`). 안쪽의 새 필드, 비운 사실, 없어진 줄을 하나씩 넣습니다.
+- 규칙 3: `test_evidence_counts_at_its_own_place_in_the_order_of_events`(증거의 종류 7개), `test_no_number_excuses_a_pass_between_two_installations_of_this_release`, `test_each_queue_is_read_at_its_own_moment`.
+
+비워도 되는 사실은 `EMPTIED`에 단계와 까닭이 있습니다. 평가의 수(`passCriterion.facts`)는 보류의 까닭과 함께 비고, 백업의 기록과 통보 주소는 복원한 폴더에 없습니다.
+
+### 12.4 시험에서 바꾼 것
+
+검토자의 파일에서는 `@gap(...)` 줄 16개만 지웠습니다(예상한 실패 21건). 다른 줄은 그대로입니다. 내 시험에서 바꾼 것은 다음과 같습니다.
+
+| 시험 | 바뀐 것 | 까닭 |
+|---|---|---|
+| `test_the_facts_are_those_that_the_product_sends`, `test_the_table_on_the_way_holds_for_every_alert` | 없어진 손 목록 대신 `notice_body`에 물음 | 규칙 1 |
+| `test_the_first_verdict_is_that_of_the_product`, `test_the_use_of_a_model_is_that_of_the_product` | 다시 적은 규칙과 제품의 비교 대신, 제품이 말하는 답만 받아들이는지 봄 | 규칙 1 |
+| `test_what_is_said_of_a_model_stays_inside_what_was_compared` | 받아들이던 경우 3개를 거절로 바꿈(다른 쪽의 수, 쪽을 모르는 수, 모르는 놓친 수) | K52, K53 |
+| `test_a_decision_that_arrives_says_what_the_published_list_says` | 모델 이름을 실제 형식으로 쓰고, 거절할 이름 둘을 더함 | K67 |
+| `test_a_later_number_says_the_same`, `test_a_decision_may_go_out_under_a_later_number_or_with_the_notice_of_the_update` | 바뀐 번호의 시도를 더하고, 없으면 거절하는지 봄 | K56 |
+| `test_the_journey_shows_a_number_key_that_moved` | 고치지 않은 함수를 서버가 답할 때만 끼움 | 대조 도구도 같은 함수를 부릅니다 |
+| `test_every_sentence_that_changes_with_the_release_is_known_to_the_comparison` | 보고서를 빼던 예외를 지움 | K63 |
+
+### 12.5 저장한 답을 새로 받음
+
+`backend/tests/fixtures/held_passes_answers.json`을 개발 서버에서 공개판과 01bca85c4a의 실제 프로그램으로 새로 받았습니다. 합성 사진 460장으로 학습하고 불량을 사람이 확인해 공개판이 자동 합격을 연 뒤, 검사와 판정을 하고 업데이트했습니다. 두 쪽에서 GET 2,009건을 저장했고, 전과 같은 부분을 뽑았습니다. 손으로 고친 글자는 없습니다. 프로젝트, 모델, 검사의 번호만 이름으로 바꾸었습니다. 표본으로 뽑히는 사진이 실행마다 달라서 수가 조금 다릅니다(재검 1장이 3장, 합격 42장이 39장, 막은 불량 101장이 100장). 복원의 답은 이번에 받지 않았습니다.
+
+### 12.6 확인한 것과 확인하지 않은 것
+
+모두 개발 서버에서 돌렸습니다. 전체 시험은 돌리지 않았습니다.
+
+| 시험 | 결과 | 돌린 때 |
+|---|---|---|
+| 검토자의 파일, `test_journey_notices_2026_12_30`, `test_life_sentences_2026_12_30`, `test_acceptance_guards_2026_12_30` | 1,045건 통과 | 마지막 수정 뒤 |
+| 다른 비교 시험 7개 파일 | 323건 통과 | 마지막 수정 뒤 |
+| `test_model_use`, `test_field_evidence` | 125건 통과 | 마지막 수정 뒤 |
+| `test_release_gate`, `test_site_time_guard` | 130건 통과 | 마지막 수정 뒤 |
+| `test_service_text_encoding` | 5건 통과 | 마지막 수정 뒤 |
+| `test_opened_server` | 통과(`test_release_gate`, `test_site_time_guard`, `test_service_text_encoding`와 함께 139건) | 대조 도구의 마지막 수정(`differing`) 전 |
+| `test_class_board_2026_12_24` | 22건 통과 | 대조 도구의 마지막 수정(`differing`) 전 |
+| `test_release_lock_exits`, `test_notice_follow_2026_12_23`, `test_waiting_pass_outputs_2026_12_22` | 324건 통과, 예상한 실패 1건 | 13절의 수정 전. 이 파일들과 제품은 그 뒤 바뀌지 않았습니다 |
+
+확인하지 않은 것은 다음과 같습니다.
+
+- 호스티드 실행은 이 상태로 돌지 않았습니다. `return`과 `reinstall`의 새 규칙은 합성한 답의 시험으로만 보았습니다.
+- 제품의 함수가 틀리면 대조 도구도 함께 틀립니다. 12.2의 시험이 막는 것은 중대한 지적 7건의 잘못입니다. 부르는 다른 함수에는 이번에 시험을 더하지 않았습니다.
+- 둘째 그물의 시험은 제품의 지금 동작에서 통과합니다. 제품을 일부러 틀리게 바꾸어 실패하는지는 보지 않았습니다.
+- 저장한 답을 옛 대조 도구와 새 대조 도구로 나란히 비교하지 않았습니다.
+
+## 13. 네 번째 호스티드 실행의 두 줄 (경로 A)
+
+경로 B와 C는 통과했고, 경로 A는 두 시스템에서 같은 두 가지로 실패했습니다. 두 가지 모두 대조 도구의 오류입니다. 제품의 문제는 찾지 못했습니다.
+
+### 13.1 무엇이 일어났는가
+
+개발 서버에서 경로 A의 단계를 실제 수신기와 함께 다시 돌리고, 받은 통보를 하나씩 그 시점의 기록과 맞추었습니다. 공개판이 판정 통보 10건, 업데이트 뒤의 `continue`가 8건을 보냈습니다. 호스티드 실행의 수와 같습니다. 18건 모두 보낸 시점의 기록과 맞았고, 합격이 아닌 사진을 합격이라고 한 통보는 없습니다.
+
+| 줄 | 원인 | 고친 것 |
+|---|---|---|
+| 통보가 기록과 다르다 (다섯 단계에서 같은 줄) | `snapshot`에서 거절된 답을 적는 반복문이 스냅샷의 이름을 덮어썼습니다. 그래서 처음부터 받은 통보가 모두 새 통보가 되었고, 사람이 판정하기 전의 통보를 마지막 기록과 견주었습니다 | 이름을 나누었습니다. 통보마다 쓰인 시점의 기록과 견줍니다(`as_it_stood`). 이제 받은 통보 전부를 봅니다 |
+| 사진 1이 다른 판정으로 돌아왔다 | `continue`에서 사람이 같은 사진을 새 검사에서 불합격으로 판정합니다. 제품은 두 판정이 어긋나므로 앞의 합격을 거두고 재검으로 돌립니다. 제품의 정한 규칙이고 대조 도구가 몰랐습니다 | 거둔 뒤의 모든 필드를 정확히 요구합니다(`rejected_since`). 합격이 그대로 남아도 실패합니다 |
+
+사진 1의 통보는 이 순서로 도착했습니다. 재검(사람의 판정 전), 합격(판정 뒤, 개정 1), 재검(`changed_evidence`, `conflicting_decisions`, 개정 2). 정정은 합격을 거둔 지 약 1.7초 뒤에 마지막 통보로 왔습니다. 이제 이 순서와 정정의 도착을 실행마다 요구합니다(`taken_back_told`).
+
+두 단계가 경로 A에만 있습니다. 통보를 받는 수신기와 `continue`입니다. B는 네트워크가 없고 C는 중단 시험 뒤에 끝납니다.
+
+### 13.2 실패할 때 적는 것
+
+통보의 줄은 처음 도착한 단계, 실행 안의 사진 번호, 다른 필드의 이름, 판정과 개정의 두 값을 적습니다. 경로와 사람의 이름은 적지 않습니다. 같은 원인은 처음 본 단계에서 한 번만 적습니다. 사진의 줄도 다른 필드의 이름과 판정, 개정의 두 값을 적습니다.
+
+### 13.3 다시 돌리면서 찾은 대조 도구의 다른 잘못
+
+이번 회차의 규칙 2가 정상인 답을 실패로 본 자리입니다. 호스티드 실행 전에 고쳤습니다.
+
+- 업데이트 뒤 `/training/estimate`의 `.basis`와 `.estimatedSeconds`가 비는 것. 새 버전은 학습 시간을 모델, 사진 크기, 라벨 수, 장치까지 맞춰 찾으므로 공개판의 시간이 맞지 않습니다(`durations.basis`).
+- 복원 뒤 `/server/disk-usage`의 `.backup.finishedAt`이 비는 것. 새 폴더에는 아직 백업이 없습니다.
+- 공개판이 보낸 통보의 안쪽 필드(`policy`, `overrideHistory`). 공개판은 기록을 그대로 보냅니다. 기록과 같은 값일 때만 받아들이고, 새 버전이 보낸 통보에서는 여전히 거절합니다.
+
+### 13.4 다시 돌린 것의 범위
+
+`customer_life.sh`가 아니라 같은 `customer_api.py`를 부르는 줄인 실행입니다. 설치, 작업, 백업, 업데이트, 비교, `continue`, 복원 두 번을 돌렸습니다. `return`, `reinstall`, 서비스 등록, 중단 시험은 돌리지 않았습니다. 제품은 서버 자신의 주소로는 통보를 보내지 않습니다(바른 동작입니다). 그래서 이 실행에서만 수신기의 주소를 서버의 주소 목록에서 가렸습니다. 이 가림은 저장소에 없습니다. 이 실행에서는 `/acceleration`의 `.cores`와 `.backupScheduleOff` 두 줄이 실패로 남습니다. 앞의 것은 서비스가 쓸 수 있는 프로세서의 수이고, 공용 서버가 실행마다 나누어 주는 수(24개 또는 20개)를 따라 바뀝니다. 두 버전이 묻는 함수는 같습니다. 뒤의 것은 백업 예약을 등록하지 않은 까닭입니다. 호스티드 실행은 두 줄에서 실패하지 않았습니다.
+
+### 13.5 시험
+
+`test_acceptance_guards_2026_12_30.py`에 더했습니다: `test_a_notice_is_held_against_the_record_as_it_stood`, `test_a_difference_of_a_notice_is_one_line_that_names_it`, `test_a_refused_answer_does_not_hide_which_snapshot_it_is`, `test_the_published_version_sends_the_body_as_it_waited_and_this_release_names_no_person`, `test_a_pass_that_the_journey_took_back_is_asked_for_in_every_field`, `test_the_receiver_is_told_that_a_pass_was_taken_back`(7건).
+
+오류를 일부러 되돌려도 보았습니다. 스냅샷의 이름을 다시 덮어쓰면 `test_a_refused_answer_does_not_hide_which_snapshot_it_is`가 실패합니다. 통보를 마지막 기록과 견주면 앞의 두 시험이 실패합니다. 다른 시험은 되돌려 보지 않았습니다.
