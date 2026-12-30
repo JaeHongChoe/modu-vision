@@ -83,7 +83,8 @@ function ApprovalScroll({ panel }: { panel: RefObject<HTMLDivElement | null> }) 
     const bar = card.querySelector<HTMLElement>('.tl-actbar')?.offsetHeight ?? 0;
     const seen = area.height - bar;
     const rest = content.bottom - area.bottom + 8;
-    body.scrollTop += direction === 'start' ? content.top - area.top : rest > seen ? seen - 24 : rest;
+    body.scrollTop +=
+      direction === 'start' ? content.top - area.top : rest > seen ? seen - 24 : rest;
   };
   return <Button onClick={show}>{direction === 'start' ? L.approvalStart : L.approvalNext}</Button>;
 }

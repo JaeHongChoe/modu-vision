@@ -849,8 +849,12 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       await expect(card.getByRole('button', { name: '화면에서 보기' })).toBeVisible();
       await card.getByRole('button', { name: '화면에서 보기' }).click({ timeout: 5000 });
       await expect(page.locator('.thumb[aria-pressed="true"]')).toHaveCount(2);
-      await expect(panel.getByRole('button', { name: /확인이 필요한 항목 1건으로 이동/ })).toBeVisible();
-      await panel.getByRole('button', { name: /확인이 필요한 항목 1건으로 이동/ }).click({ timeout: 5000 });
+      await expect(
+        panel.getByRole('button', { name: /확인이 필요한 항목 1건으로 이동/ }),
+      ).toBeVisible();
+      await panel
+        .getByRole('button', { name: /확인이 필요한 항목 1건으로 이동/ })
+        .click({ timeout: 5000 });
       await expect(card.getByRole('button', { name: '거절' })).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(card.getByRole('button', { name: '승인하고 실행' })).toBeFocused();
