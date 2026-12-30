@@ -114,7 +114,7 @@ test('검출과 운영에서 해당 화면의 도우미 예시만 보여 준다'
     const dock = page.locator('[data-assistant-panel]');
     const example = dock.locator('.ap-chip').filter({ hasText: word }).first();
     await expect(example).toBeVisible();
-    await expect(dock).not.toContainText('정상 이름표');
+    await expect(dock).not.toContainText('양품 이름표');
     await expect(dock.getByLabel('도우미에게 요청')).toHaveAttribute(
       'placeholder',
       new RegExp(word),
@@ -252,4 +252,18 @@ test('외부 공급자는 요약이 외부로 간다고 알리고, 사내 모델
   await expect(panel.locator('.tl-item.ending')).toContainText(
     L.errors.assistant_local_unreachable!,
   );
+});
+
+test('예시 프로젝트 요약은 결과와 같은 시험 장수와 재검 예상량을 보여 준다', async ({ page }) => {
+  await page.goto('/p/recent-screw/result?fake=fast');
+  const workload = page.locator('[data-figure="review"]');
+  await expect(workload).toContainText('시험 40장 중 재검 34장');
+  const toggle = page.locator('.assistant-toggle');
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  const dock = page.locator('[data-assistant-panel]');
+  await dock.getByLabel('도우미에게 요청').fill('현재 프로젝트를 요약해 주십시오.');
+  await dock.getByRole('button', { name: '보내기', exact: true }).click();
+  const summary = dock.locator('.tl-card.final');
+  await expect(summary).toContainText('시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출');
+  await expect(summary).toContainText('시험 사진 40장 중 재검 34장');
 });

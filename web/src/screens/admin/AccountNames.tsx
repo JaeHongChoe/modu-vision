@@ -73,22 +73,39 @@ export function useAccountName(field: NameField, help?: string) {
   };
 }
 
-export function DisplayNameForm({ user, onSave }: { user: User; onSave: (value: string) => void }) {
+export function DisplayNameForm({
+  user,
+  onSave,
+}: {
+  user: User;
+  onSave: (
+    seen: User,
+    value: string,
+    onChanged: (current: User) => void,
+  ) => Promise<boolean | void>;
+}) {
   const display = useAccountName('display');
+  const [draft, setDraft] = useState<{ text: string; seen: User } | null>(null);
+  const text = draft?.text ?? user.display_name ?? user.username;
   return (
     <form
       className="row team-rename"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!display.error)
-          onSave(String(new FormData(event.currentTarget).get('display_name') ?? ''));
+        if (display.error) return;
+        void onSave(draft?.seen ?? user, text, (current) => {
+          setDraft((d) => d && { ...d, seen: current });
+        }).then((saved) => {
+          if (saved) setDraft(null);
+        });
       }}
     >
       <input
         className="input sm"
         name="display_name"
         required
-        defaultValue={user.display_name ?? user.username}
+        value={text}
+        onChange={(event) => setDraft({ text: event.target.value, seen: draft?.seen ?? user })}
         aria-label={M.displayName + ' (' + user.username + ')'}
         {...display.props}
       />

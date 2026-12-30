@@ -2,6 +2,8 @@
  * 라벨 편집기의 배치(접히는 옆 칸)와 여러 단계 되돌리기, 저장하지 않은 획 복구, 초안 작업 이어 보기 문구.
  * 용어는 messages.ts 머리말의 용어집을 따른다.
  */
+import { num } from './domain/num';
+
 export const editorFrame = {
   undo: '되돌리기',
   redo: '다시 실행',
@@ -48,9 +50,28 @@ export const readingDraftSync = {
   saving: '서버에 저장하는 중…',
   failed: '서버에 저장하지 못했습니다. 이 브라우저에는 남아 있습니다.',
   retry: '다시 저장',
-  conflict:
-    '다른 곳에서 먼저 바꾼 영역과 규칙을 불러왔습니다. 이 화면에서 바꾼 내용은 적용되지 않았습니다.',
+  lost: '서버와 이 브라우저에 모두 저장하지 못했습니다. 이 화면을 떠나면 바꾼 내용이 사라집니다.',
+  choose: (mine: number, server: number) =>
+    `저장하지 못한 변경이 있고 서버의 초안과 다릅니다. 영역은 이 화면에 ${num(mine)}개, 서버에 ${num(server)}개입니다. 사용할 초안을 선택하십시오. 선택하지 않은 초안은 지워집니다.`,
+  chooseLost:
+    '이 브라우저에는 저장하지 못했습니다. 선택하기 전에 이 화면을 떠나면 바꾼 내용이 사라집니다.',
+  useMine: '이 화면의 초안 사용',
+  useServer: '서버의 초안 사용',
   moved: '이 브라우저에만 있던 영역과 규칙을 서버에 옮겼습니다.',
+  // 이 화면에만 있는 초안과 여러 창의 초안 (Q13, Q14)
+  savingOnlyHere:
+    '서버에 저장하는 중입니다. 이 브라우저에는 저장하지 못해 바꾼 내용이 이 화면에만 있습니다. 서버에 저장되기 전에 이 화면을 떠나면 바꾼 내용이 사라집니다.',
+  loadingOnlyHere:
+    '서버의 초안을 확인하는 중입니다. 이 브라우저에는 저장하지 못해 바꾼 내용이 이 화면에만 있습니다. 지금 이 화면을 떠나면 바꾼 내용이 사라집니다.',
+  chooseOthers: (mine: number, others: number[], server: number | null) =>
+    `이 브라우저의 다른 창에서 바꾼 초안이 서버에 저장되지 않은 채 남아 있습니다. 영역은 이 화면에 ${num(mine)}개, 남아 있는 초안에 ${others.map((n) => `${num(n)}개`).join(', ')}${server === null ? '' : `, 서버에 ${num(server)}개`}입니다. 내용을 확인한 뒤 사용할 초안을 선택하십시오. 선택하지 않은 초안은 지워집니다.`,
+  viewOther: (n: number, total: number) =>
+    total > 1 ? `남아 있는 초안 ${num(n)} 보기` : '남아 있는 초안 보기',
+  leaveTitle: '바꾼 내용이 이 화면에만 있습니다',
+  leaveBody:
+    '서버와 이 브라우저에 아직 저장하지 못했습니다. 지금 이동하면 바꾼 영역, 규칙, 정답이 사라질 수 있습니다.',
+  leaveStay: '이 화면에 머무르기',
+  leaveGo: '저장하지 않고 이동',
 } as const;
 
 export const draftJobResume = {
