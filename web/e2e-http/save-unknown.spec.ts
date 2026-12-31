@@ -407,6 +407,8 @@ for (const leave of ['안내를 닫은', '다른 화면에 다녀온'] as const)
         });
         await page.locator('a[href="/"]').first().click();
         await expect(page).toHaveURL(/\/$/);
+        // 주소가 먼저 바뀐다. 사진 화면이 실제로 닫힌 뒤에 돌아온다.
+        await expect(page.getByRole('region', { name: '사진 업로드' })).toHaveCount(0);
         await page.goBack();
         await expect(page).toHaveURL(new RegExp(`/p/${at.id}/data`));
         expect(await page.evaluate(() => 'same' in window)).toBe(true);
