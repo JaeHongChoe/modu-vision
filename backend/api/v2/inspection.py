@@ -3019,7 +3019,7 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
         id=root.name,
         needsReviewCount=blocked,
         decisionVersion=decision_version,
-        state="paused" if paused and state == "running" else "needs_review" if blocked > undecided and state == "completed" else state,
+        state="paused" if paused and state == "running" else "needs_review" if blocked > recipe.get("undecidableReviewCount", 0) and state == "completed" else state,
         total=total,
         processed=sum(r["n"] for r in buckets),
         reviewCount=review_count,
