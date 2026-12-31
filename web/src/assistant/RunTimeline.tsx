@@ -1,3 +1,4 @@
+import { CorrectionList } from '../components/CorrectionList';
 import { PlaceNote } from '../screens/inspection/PlaceNote';
 import { acted, confirmButtonHandlers, useConfirmGate } from '../screens/inspection/useConfirmGate';
 import { shownFor } from '../api/inspection';
@@ -971,6 +972,7 @@ function Approval({
               ))}
             </ul>
           )}
+          {item.tool === 'delete_project' && <CorrectionList removal={removal} />}
           {pending && attachments && (
             <FoldedValues
               kind="files"

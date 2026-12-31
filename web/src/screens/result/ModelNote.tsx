@@ -1,3 +1,4 @@
+import { ModelStanding } from '../../components/ModelStanding';
 import {
   pretrainingBlocks,
   recordedPretraining,
@@ -11,11 +12,7 @@ import { Button, LinkButton } from '../../components/Button';
 import { Fold } from '../../components/Fold';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
 import { DesignateDialog } from '../operation/DesignateDialog';
-import {
-  FilesChangedNotice,
-  OperatingPill,
-  operatingStopped,
-} from '../operation/FilesChangedNotice';
+import { FilesChangedNotice, operatingStopped } from '../operation/FilesChangedNotice';
 import { DesignationHistory } from '../operation/DesignationHistory';
 import { useResultModel } from './useResultModel';
 import { ReportButton } from './ReportButton';
@@ -218,7 +215,8 @@ export function ModelNote({
         <div className={records || inspection ? 'small stack' : 'model-note small stack'}>
           {!inspection ? (
             <p role="status">
-              <b>{M.label}</b> {identity} <OperatingPill stopped={stopped} /> {!newer && list}
+              <b>{M.label}</b> {identity} <ModelStanding item={used} operating stopped={stopped} />{' '}
+              {!newer && list}
             </p>
           ) : (
             !newer && list
@@ -388,7 +386,7 @@ export function ModelNote({
             ) : inspectionState === 'blocked' ? (
               <Pill tone="warn">{I.gateBlockedTag}</Pill>
             ) : activeId ? (
-              <OperatingPill stopped={stopped} />
+              <ModelStanding item={used} operating stopped={stopped} />
             ) : (
               <Pill tone="warn">{M.none}</Pill>
             )}

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from '../../api/cacheWrite';
 import { useApi, useCapabilities, type Photo } from '../../api';
 import type {
   DefectBookView,
@@ -189,7 +190,7 @@ function ClassCard({
   const [removingClass, setRemovingClass] = useState<number | null>(null);
   const { viewer, show } = useRefViewer(book.task);
   const label = wholeImageLabel(book.task);
-  const done = (next: DefectBookView) => cache.setQueryData(bookKey(projectId), next);
+  const done = (next: DefectBookView) => storeWrite(cache, bookKey(projectId), next);
   const save = useMutation({
     mutationFn: () =>
       api.editClass(projectId, entry.cls, {
@@ -482,7 +483,7 @@ function ReferencePicker({
   const add = useMutation({
     mutationFn: (photoId: string) => api.addReference(projectId, cls, { photoId, kind, caption }),
     onSuccess: (next) => {
-      cache.setQueryData(bookKey(projectId), next);
+      storeWrite(cache, bookKey(projectId), next);
       toast(M.added);
       onClose();
     },

@@ -18,6 +18,18 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
+DIGEST = "photoDigest"
+"""In the stored result of a photo: the SHA-256 of the bytes that were judged. A verdict goes out with these alone
+(``image_cache``)."""
+RECORDS = "recordsPhotoDigests"
+"""In the settings of an inspection: it was made by a release that writes ``DIGEST`` into the result of every photo it reads."""
+
+
+def record_digest(result, data):
+    """Every kind of inspection writes down here, with the result, which bytes it was made from."""
+    result[DIGEST] = hashlib.sha256(data).hexdigest()
+
+
 def runtime_stamp(root):
     """A cheap sign, taken for every photo, that what ``runtime_identity`` names was replaced. None (a file went away
     meanwhile) counts as changed."""

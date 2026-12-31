@@ -1014,7 +1014,10 @@ export interface Reevaluation {
     wrong?: number | null;
     missed?: number | null;
     falseRejects?: number | null;
+    /** 사람이 확인할 사진 전체. 부르는 말은 domain/reviewCount가 정한다 */
     review?: number | null;
+    modelReview?: number | null;
+    recordedReview?: number | null;
   } | null;
 }
 

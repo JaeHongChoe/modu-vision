@@ -52,6 +52,7 @@ import { Button } from '../components/Button';
 import { FormError } from '../components/FormError';
 import { Card } from '../components/Card';
 import { MenuButton } from '../components/MenuButton';
+import { CorrectionList } from '../components/CorrectionList';
 import { ConfirmDialog, Drawer } from '../components/Dialogs';
 import { useToast } from '../components/Toast';
 import { PageHeading } from '../components/PageHeading';
@@ -123,6 +124,10 @@ export function StartScreen() {
     !reviewQueue.loaded &&
     !reviewQueue.preparingProjects?.length &&
     reviewQueue.missing.every((item) => !item.noPhoto && !item.checking);
+  // 확인 목록이 이전 기록을 정리하는 중이라고 답한 프로젝트는 그 문장 하나로 말한다 (LG11). 세지 못했다는 사실(queue.uncounted)은
+  // 다음 할 일과 보류를 고를 때 그대로 쓴다.
+  const preparing = new Set(reviewQueue.preparingProjects?.map((p) => p.id));
+  const uncounted = queue.uncounted.filter((p) => !preparing.has(p.projectId));
   const hasProjects = (projects.data?.length ?? 0) > 0;
   const account = useAccount();
   const teamSettings = Boolean(useCapabilities().teamSettings);
@@ -203,7 +208,7 @@ export function StartScreen() {
       <LeftOutNote leftOut={reviewQueue.leftOut} />
       <WatchBehindToday />
       <FieldNoticeLine notices={queue.notices} projects={projects.data ?? []} />
-      {queue.uncounted.map(({ projectId, name }) => (
+      {uncounted.map(({ projectId, name }) => (
         <p className="held-note" key={projectId} role="status">
           <Pill tone="warn">{H.passUnknown}</Pill>
           <strong className="note-line">{name}</strong>
@@ -247,24 +252,25 @@ export function StartScreen() {
         </div>
       )}
       <UnsavedAnswers projects={projects.data ?? []} />
-      {access
-        ? !combined && (
-            <TodayQueue
-              queue={reviewQueue}
-              inspectionTotals={queue.summarized && !teamSettings ? queue.entries : []}
-              {...(queue.summarized
-                ? { held: queue.held, uncounted: queue.uncounted }
-                : summaryUnknown
-                  ? { held: null }
-                  : {})}
-            />
-          )
-        : queue.entries.length > 0 && (
-            <ReviewBlock
-              entries={queue.entries}
-              {...(queue.summarized ? { held: queue.held } : {})}
-            />
-          )}
+      {access ? (
+        <TodayQueue
+          covered={combined}
+          queue={reviewQueue}
+          inspectionTotals={queue.summarized && !teamSettings ? queue.entries : []}
+          {...(queue.summarized
+            ? { held: queue.held, uncounted: queue.uncounted }
+            : summaryUnknown
+              ? { held: null }
+              : {})}
+        />
+      ) : (
+        queue.entries.length > 0 && (
+          <ReviewBlock
+            entries={queue.entries}
+            {...(queue.summarized ? { held: queue.held } : {})}
+          />
+        )
+      )}
       <ExpertAnswers answers={answers} />
       <TrainingAlerts projects={projects.data ?? []} />
       {projects.isPending && !firstPage && (
@@ -296,6 +302,7 @@ export function StartScreen() {
           pending={pending}
           summaryFailed={summaryUnknown}
           uncounted={queue.uncounted}
+          preparing={preparing}
           next={queue.next}
           held={queue.held}
           passAuthority={queue.passAuthority}
@@ -673,6 +680,7 @@ function ResumeBlock({
   pending,
   summaryFailed,
   uncounted,
+  preparing,
   next,
   held,
   passAuthority,
@@ -688,6 +696,8 @@ function ResumeBlock({
   summaryFailed: boolean;
   /** 요약은 왔지만 이번에 세지 못한 프로젝트 */
   uncounted: HomeState['uncounted'];
+  /** 이전 기록을 정리하는 중이라고 위에서 이미 말한 프로젝트 */
+  preparing: ReadonlySet<string>;
   next: Next;
   /** 프로젝트 요약의 자동 합격 보류 여부 (근거가 있는 프로젝트만) */
   held: PassHolds;
@@ -769,6 +779,7 @@ function ResumeBlock({
     summaryFailed || uncounted.some((u) => u.projectId === p.id);
   const unconfirmed = (p: ProjectSummary) =>
     unread(p) &&
+    (summaryFailed || !preparing.has(p.id)) &&
     (p.activeModelId || p.resumeAt === 'result') &&
     p.task !== 'reading' &&
     p.task !== 'enhancement';
@@ -1059,6 +1070,7 @@ function ResumeBlock({
           M.deleteBody +
           removalWarning(preview.data?.holds)
         }
+        details={<CorrectionList removal={preview.data} />}
         keepLabel={common.cancel}
         confirmLabel={M.deleteConfirm}
         onConfirm={() => {

@@ -498,6 +498,8 @@ export interface InspectionCopy {
   regionHeld?: number;
   /** 복원한 뒤 사람이 다시 판정하지 않아 합격이나 종류 대신 재검 폴더에 넣은 사진 수 */
   restoredHeld?: number;
+  /** 저장된 파일이 판정한 사진과 달라 복사하지 않은 사진 */
+  notCopied?: { id: number; name: string; message: string }[];
 }
 
 export const isActiveRun = (s: InspectionState): boolean =>

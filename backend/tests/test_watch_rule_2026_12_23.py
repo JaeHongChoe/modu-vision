@@ -158,9 +158,14 @@ class World:
                 earlier.unfinished = earlier.unfinished or earlier.name == name
         self.versions[hashlib.sha256(data).hexdigest()] = SimpleNamespace(
             name=name, number=self.levels, first=None, last=None, since=None, complete=False, faulted=False,
-            unfinished=False)
+            unfinished=False, file=self.file_of(path))
         self.note("write", name, self.levels, "same size and time" if keep_times else "",
                   "in place" if in_place else "")
+
+    @staticmethod
+    def file_of(path):
+        info = path.stat()
+        return info.st_dev, info.st_ino, info.st_size
 
     def set_mark(self, name):
         mark = self.mark(name)
@@ -309,8 +314,12 @@ class World:
             if version.complete and not version.unfinished and not (admitted or noted or queued):
                 # Without a completion method a file that nobody could read, or that changed before it was secured, is one
                 # that is still written: it waits since its first sight, which can be before these bytes were there. One
-                # entry stands for one photo.
-                since = [entry for entry in spare if entry[0] == relative and entry[1] < version.first]
+                # entry stands for one photo, and only for the file that was seen then: it is one that was still written
+                # while it is this very file and did not get shorter. Any other one was another photo with an entry of its own.
+                since = [entry for entry in spare if entry[0] == relative and entry[1] < version.first
+                         and any(earlier.name == version.name and earlier.unfinished and earlier.first is not None
+                                 and earlier.first <= entry[1] <= earlier.last and earlier.file[:2] == version.file[:2]
+                                 and earlier.file[2] <= version.file[2] for earlier in self.versions.values())]
                 if self.mode == "settled" and since:
                     spare.remove(max(since, key=lambda entry: entry[1]))
                     continue

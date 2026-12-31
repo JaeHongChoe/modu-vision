@@ -193,7 +193,7 @@ def whole_folder(older, then=lambda: None):  # noqa: F811
 
     def first():
         shutil.copytree(older.root, keep)
-        shutil.copy(older.older, older.file)
+        older.whole_older_folder()
         for name in ("two.png", "three.png"):
             (cam / name).unlink()
         (older.root / "3").unlink()   # the older folder had no such picture
@@ -234,7 +234,7 @@ def newest_put_back(older, then=lambda: None):  # noqa: F811
 
     def first():
         shutil.copytree(older.root, keep)
-        shutil.copy(older.older, older.file)
+        older.whole_older_folder()
         (cam / "two.png").unlink()
         (older.root / "2").unlink()
         with decision_records.connection(store.v2_dir(older.part.project)) as db:   # and the record of that time
@@ -421,7 +421,7 @@ def test_a_photo_that_waits_keeps_its_number_and_its_picture(older, between):  #
 
     def first():
         shutil.copy(older.file, keep)
-        shutil.copy(older.older, older.file)
+        older.whole_older_folder()
         for name in ("two.png", "three.png"):
             (cam / name).unlink()
     older.plant.restarted(first)

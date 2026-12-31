@@ -1086,7 +1086,7 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         # Read without storing anything: the project is refused or deleted, never changed first.
         state = store.preview_state(project)
         _check_approval_revision(request, state)
-        from .project_removal import accepts_statements, check_summary, inventory, reviewed_removal, summary
+        from .project_removal import accepts_counts, check_summary, inventory, reviewed_removal, summary
         from .decision_records import corrections_on_removal, settle_removal
         corrections = corrections_on_removal(project, state)
         shown = summary(project, state, corrections)
@@ -1117,12 +1117,16 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         with guard_removal(project) as review:
             current = review.corrections if review else corrections_on_removal(project, state)
             final = summary(project, state, current, review=review)
-            if not accepts_statements(shown, final):
+            # The sender can acknowledge named corrections after the approval.
+            # No new decision or revision may be lost during this step.
+            if not set(current.revisions) <= set(corrections.revisions) or not accepts_counts(shown, final):
                 raise ApiV2Error(409, "project_removal_changed", "삭제할 자료가 바뀌었습니다. 수량을 다시 확인하십시오.", details=final)
             work = final["secondChecks"], final["undecided"]
             holds = final["holds"]
             if holds:
-                holds = {key: value for key, value in holds.items() if key not in ("secondChecks", "undecided")}
+                holds = {key: value for key, value in holds.items() if key not in ("secondChecks", "undecided", "correctionSet")}
+                if holds["pictures"] is None:
+                    holds = None
             parts = list(current.unreadable)
             if None in work:
                 parts.append("두 번째 확인 대기 및 판정하지 않은 재검")
@@ -3784,6 +3788,8 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
                 project, model_id, lambda: classification_assessment.read(project, live, model_id, recorded))
             if assessment:
                 result = dict(result, validationPolicy=assessment.policy)
+                if assessment.forecast:
+                    result["settingsForecast"] = dict(assessment.forecast, settingsRevision=_policy_revision(live))
         result = dict(result, operatingEvidence=_operating_evidence(project, model_id, result, live, tell_waiting=tell_waiting))
         if includeCurrentLabels and project["task"] == "classification":
             # Keep frozenResults and every mistake's training answer unchanged. The correction UI

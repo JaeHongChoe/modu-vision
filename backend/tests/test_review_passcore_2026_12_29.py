@@ -14,7 +14,7 @@ import pytest
 from backend.api.v2 import carried, decision_records, designation, field_evidence as evidence, inspection, store
 from backend.tests.test_copy_folder_mark_2026_12_24 import again
 from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import allow, isolated, local, register  # noqa: F401
-from backend.tests.test_crosscheck_paths import shade, stop, until
+from backend.tests.test_crosscheck_paths import publish, shade, stop, until
 from backend.tests.test_crosscheck_verdict import goodbad, model_pass, stand_in, terminal
 from backend.tests.drift_seed import WATCH_OFF
 from backend.tests.test_damaged_history_loses_no_reject_2026_12_26 import nameless, unlinked
@@ -87,13 +87,13 @@ class Plant:
     def live(self, wanted):
         """One live inspection that copies by verdict. The photo comes after the model was read."""
         started = self.api.post(self.base + "/models/model/inspections/watch",
-                                json=dict(folder="검사", copyTo="검사", quietSeconds=.1))
+                                json=dict(folder="검사", copyTo="검사", quietSeconds=.1, publication="rename"))
         assert started.status_code == 202, started.text
         self.run = self.base + "/inspections/" + started.json()["id"]
         try:
             until(lambda: self.asked > self.unread or self.unread and self.asked)
             time.sleep(.5)
-            (self.share / "in" / "part.png").write_bytes(shade(200))
+            publish(self.share / "in" / "part.png", shade(200))
             until(lambda: self.files(wanted))
         finally:
             stop(self.api, self.run)

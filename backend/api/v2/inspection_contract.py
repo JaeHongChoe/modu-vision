@@ -362,6 +362,12 @@ class InspectionFolders(BaseModel):
                                           "one takes copies.")
 
 
+class NotCopied(BaseModel):
+    id: int
+    name: str
+    message: str
+
+
 class InspectionCopy(Receipt):
     folder: str
     # 판정별 복사 폴더 안에 만든 하위 폴더 (프로젝트·검사 시각·검사 이름·복사 시각)
@@ -372,6 +378,8 @@ class InspectionCopy(Receipt):
     regionHeld: int = 0
     # 복원한 뒤 사람이 다시 판정하지 않아 합격이나 종류 대신 재검 폴더에 넣은 사진 수 (restored_passes)
     restoredHeld: int = 0
+    # 저장된 파일이 판정한 사진과 달라 복사하지 않은 사진
+    notCopied: list[NotCopied] = []
 
 
 class InspectionList(BaseModel):

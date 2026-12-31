@@ -12,9 +12,9 @@ import { permission } from '../../messages.access';
 import { usePersonName } from '../TeamSession';
 import { DeletedRun, RunLifecycle } from './RunLifecycle';
 import { WatchPanel } from './WatchPanel';
-import { ReadFailure } from '../StorageReadNotice';
+import { ReceptionFailure } from './ReceptionFailure';
 import { useReception } from './useReception';
-import { liveLead, receptionFailed } from '../../messages.inputState';
+import { liveLead } from '../../messages.inputState';
 import { CopyFolderHold } from './CopyFolderHold';
 import { useReviewEntry, useReviewReturn } from './useReviewEntry';
 import { entryReady, useStartWait } from './useStartWait';
@@ -493,14 +493,7 @@ function Run({
               <WatchPanel projectId={project.id} run={run} />
             ) : (
               <>
-                {input.error && (
-                  <ReadFailure
-                    error={input.error}
-                    message={receptionFailed}
-                    onRetry={input.retry}
-                    projectId={project.id}
-                  />
-                )}
+                <ReceptionFailure projectId={project.id} reception={input} />
                 <p className="small muted">{permission.manage}</p>
               </>
             ))}
@@ -1384,8 +1377,11 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
   const active = isOpenRun(run);
   const blocked = run.needsReviewCount ?? 0;
   const copyError = copy.error instanceof ApiError ? copy.error : null;
+  const changedPhotos = copy.data?.notCopied ?? [];
   const missingOriginals = copy.data?.copied
-    ? run.processed - Object.values(copy.data.copied).reduce((total, n) => total + n, 0)
+    ? run.processed -
+      changedPhotos.length -
+      Object.values(copy.data.copied).reduce((total, n) => total + n, 0)
     : 0;
   const copiedTo = copy.data ? outputFolderLabel(folders.data, copy.data.folder) : '';
   return (
@@ -1469,10 +1465,18 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
         </div>
       )}
       {copy.data && !copy.isPending && (
-        <div className="stack small" role={missingOriginals ? 'alert' : 'status'}>
+        <div
+          className="stack small"
+          role={missingOriginals || changedPhotos.length ? 'alert' : 'status'}
+        >
           <strong className={missingOriginals ? 'form-error' : undefined}>
             {missingOriginals ? CR.partial(copiedTo, missingOriginals) : CR.done(copiedTo)}
           </strong>
+          {changedPhotos.length > 0 && (
+            <strong className="form-error">
+              {CR.changed(changedPhotos.map((photo) => photo.name))}
+            </strong>
+          )}
           <span className="mono">{CR.where(copy.data.snapshot)}</span>
           {copy.data.copied && <span>{CR.counts(copy.data.copied)}</span>}
           {!!copy.data.regionHeld && <span>{CR.regionHeld(copy.data.regionHeld)}</span>}

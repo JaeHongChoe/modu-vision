@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from './cacheWrite';
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
 import type { RegionBody } from './region';
@@ -22,7 +23,7 @@ export function useSetInspectionRegion(projectId: string) {
   return useMutation({
     mutationFn: (body: RegionBody) => site.setInspectionRegion(projectId, body),
     onSuccess: (state) => {
-      qc.setQueryData(regionKey(projectId), state);
+      storeWrite(qc, regionKey(projectId), state);
       dropRoutingForecast(qc, projectId);
       void qc.invalidateQueries({ queryKey: ['results', projectId] });
       void qc.invalidateQueries({ queryKey: ['evaluationCharts', projectId] });

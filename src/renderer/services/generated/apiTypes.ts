@@ -2742,6 +2742,7 @@ export type InspectionCopy = {
   };
   regionHeld?: number;
   restoredHeld?: number;
+  notCopied?: Array<NotCopied>;
 };
 
 export type InspectionDevice = {
@@ -3857,6 +3858,12 @@ export type NewUser = {
   password: string;
   administrator?: boolean;
   display_name?: string | null;
+};
+
+export type NotCopied = {
+  id: number;
+  name: string;
+  message: string;
 };
 
 export type NotDelivered = {
@@ -5398,6 +5405,8 @@ export type RoutingForecast = {
   fastest?: Array<"add_defects_and_retrain" | "retrain_without_misses" | "confirm_defects" | "finish_pass_candidates">;
   progress?: PassProgress | null;
   notShown?: "automatic_pass_not_offered" | null;
+  settingsRevision?: string | null;
+  evaluationId?: string | null;
 };
 
 export type RunRequest = {

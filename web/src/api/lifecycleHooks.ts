@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { ApiError } from './types';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation, voidAfterWrite } from './cacheWrite';
 import { useApi } from './context';
 import {
   keys,
@@ -95,15 +96,13 @@ export function useArchiveActions(
   const archiveKey = lifeKeys.archive(projectId, runId);
   const done = (receipt: InspectionArchive | undefined) => {
     if (receipt?.id === runId) {
-      // 삭제 전 요청이 늦게 도착해도 삭제 기록을 덮어쓰지 못하게 합니다.
-      void qc.cancelQueries({ queryKey: archiveKey });
-      qc.setQueryData(archiveKey, receipt);
+      storeWrite(qc, archiveKey, receipt);
     } else {
       // 파일 정리 실패나 응답 중단 전에 삭제 시각이 이미 기록됐을 수 있습니다.
       void qc.invalidateQueries({ queryKey: archiveKey });
     }
     void qc.invalidateQueries({ queryKey: lifeKeys.projectDisk(projectId) });
-    void qc.invalidateQueries({ queryKey: ['inspections', projectId] });
+    void voidAfterWrite(qc, keys.inspections(projectId), runId);
   };
   return {
     archive: useMutation({
@@ -221,11 +220,9 @@ export function useSetRetention(projectId: string) {
   return useMutation({
     mutationFn: ({ retention, previous }: { retention: Retention; previous: number | null }) =>
       site.setRetention(projectId, retention, previous),
-    onSuccess: async (value) => {
-      // PUT returns the policy only. A transfer poll begun before the write must not undo it.
+    onSuccess: (value) => {
       const queryKey = lifeKeys.retention(projectId);
-      await qc.cancelQueries({ queryKey });
-      qc.setQueryData<RetentionStatus>(queryKey, (old) => ({ ...old, ...value }));
+      storeWrite<RetentionStatus>(qc, queryKey, (old) => ({ ...old, ...value }));
     },
   });
 }

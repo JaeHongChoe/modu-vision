@@ -1,5 +1,6 @@
 import { useSaveMutation } from './saveMutation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation } from './cacheWrite';
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
 
@@ -30,9 +31,8 @@ export function useSetAlertMail(projectId: string) {
       queueRevision?: string;
     }) => site.setAlertMail(projectId, recipients, revision, queueRevision),
     onError: () => qc.invalidateQueries({ queryKey: key(projectId) }),
-    onSuccess: async (state) => {
-      await qc.cancelQueries({ queryKey: key(projectId) });
-      qc.setQueryData(key(projectId), state);
+    onSuccess: (state) => {
+      storeWrite(qc, key(projectId), state);
       void qc.invalidateQueries({ queryKey: ['alertMailFailures', projectId] });
     },
   });

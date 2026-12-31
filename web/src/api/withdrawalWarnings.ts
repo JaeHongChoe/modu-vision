@@ -26,6 +26,8 @@ type Source = {
       named?: (answer: Answer, project: string) => [string, Warned][];
       /** 사본의 목록을 끝까지 실은 답이면 거기에 적힌 사진. 아니면 null */
       listed?: (answer: Answer, project: string) => string[] | null;
+      /** 합격 폴더에 남은 사본의 수와, 답의 수와 목록이 서로 맞는가 */
+      copies?: (answer: Answer, project: string) => { count: number; clear: boolean };
     }
 );
 
@@ -34,6 +36,10 @@ const onRun = (project: string, run: string) => place.run(project, run);
 const onDrift = (project: string) => place.drift(project);
 const onLine = (project: string, decision: string) => place.line(project, decision);
 
+type Copy = PassCopyIssues['items'][number];
+/** 합격 폴더에 넣으려던 사본인데 넣었는지 확인되지 않았다. 옮길 곳이 없으므로 합격이 취소된 사본이 아니다. */
+const planned = (copy: Copy) => copy.state === 'waiting' && copy.place === '합격' && !copy.target;
+
 /** 합격이 아니게 되었는데 사본이 아직 합격 폴더에 있는 사진 (서버의 inPassFolder와 같은 조건) */
 const inPassFolder = (answer: Answer, project: string): [string, Warned][] =>
   (answer.passCopyWarning ? (answer.passCopyIssues?.items ?? []) : [])
@@ -41,6 +47,7 @@ const inPassFolder = (answer: Answer, project: string): [string, Warned][] =>
       (copy) =>
         copy.state === 'waiting' &&
         copy.place === '합격' &&
+        !planned(copy) &&
         copy.target !== '합격' &&
         !copy.folderChanged,
     )
@@ -49,17 +56,44 @@ const inPassFolder = (answer: Answer, project: string): [string, Warned][] =>
       { passCopyWarning: answer.passCopyWarning },
     ]);
 
+const STATES = [
+  'missing',
+  'waiting',
+  'released',
+  'unconfirmed',
+  'unclear',
+  'found',
+  'elsewhere',
+  'foreign',
+  'replaced',
+  'unlisted',
+  'noted',
+] as const satisfies readonly Copy['state'][];
+
+/** 다음 쪽이 없다고 하면서 센 수보다 적게 실은 답은 빠진 사진이 있어, 사본이 어떻게 되었는지 확인할 수 없다. */
+const clear = (answer: Answer, project: string): boolean => {
+  const issues = answer.passCopyIssues;
+  if (!issues || issues.next !== null) return true;
+  return (
+    inPassFolder(answer, project).length >= (issues.inPassFolder ?? 0) &&
+    STATES.every(
+      (state) => issues.items.filter((copy) => copy.state === state).length >= (issues[state] ?? 0),
+    )
+  );
+};
+
 /**
  * 사본의 목록을 끝까지 실은 답이면 거기에 적힌 모든 사진. 서버가 옮길 수 없는 폴더의 사본처럼 서버의 개수에 들지 않는
- * 상태도 꺼냈다고 확인된 것은 아니므로 함께 넣는다. 다음 쪽이 없다고 하면서 센 수보다 적게 실은 답은 빠진 사진이 있다.
+ * 상태도 꺼냈다고 확인된 것은 아니므로 함께 넣는다. 합격이 취소되지 않은 사본은 넣지 않는다.
  */
 const wholeList = (answer: Answer, project: string): string[] | null => {
   const issues = answer.passCopyIssues;
   // 경고는 있는데 목록이 없는 답은 어느 사진인지 말하지 않은 답이다.
   if (!issues) return answer.passCopyWarning ? null : [];
-  if (issues.next !== null || inPassFolder(answer, project).length < (issues.inPassFolder ?? 0))
-    return null;
-  return issues.items.map((copy) => place.photo(project, copy.run, copy.photoId));
+  if (issues.next !== null || !clear(answer, project)) return null;
+  return issues.items
+    .filter((copy) => !planned(copy))
+    .map((copy) => place.photo(project, copy.run, copy.photoId));
 };
 
 export const WITHDRAWAL_SOURCES: readonly Source[] = [
@@ -90,6 +124,10 @@ export const WITHDRAWAL_SOURCES: readonly Source[] = [
     known: (answer) => !answer.stopped && !answer.ledgerLoss,
     named: inPassFolder,
     listed: wholeList,
+    copies: (answer, project) => ({
+      count: answer.passCopyWarning ? (answer.passCopyIssues?.inPassFolder ?? 0) : 0,
+      clear: clear(answer, project),
+    }),
   },
 ];
 
@@ -110,7 +148,7 @@ function listened(method: Method, owner: object, source: Source, book: Withdrawa
   return (project, ...rest) => {
     const began = 'read' in source ? book.begin() : 0;
     const sent = method.call(owner, project, ...rest);
-    // 나중에 보낸 요청의 답을 이미 써서 거둔 요청(statusReads.ts)의 답은 적지 않는다.
+    // 나중에 보낸 요청의 답을 이미 썼거나 시간이 지나 거둔 요청(statusReads.ts)의 답은 적지 않는다.
     const dropped = () => rest.some((one: unknown) => one instanceof AbortSignal && one.aborted);
     if (!(sent instanceof Promise)) return sent;
     return sent.then((answer: Answer | null | undefined) => {
@@ -122,6 +160,7 @@ function listened(method: Method, owner: object, source: Source, book: Withdrawa
           source.known?.(answer) ?? true,
           source.named?.(answer, project),
           source.listed?.(answer, project),
+          source.copies?.(answer, project),
         );
       return answer;
     });

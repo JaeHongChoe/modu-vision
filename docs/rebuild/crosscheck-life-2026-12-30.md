@@ -925,3 +925,141 @@ I used synthetic answers and queues. The later-stage cases run the actual snapsh
 The final mvr run included `test_crosscheck_life_2026_12_30.py`, `test_acceptance_guards_2026_12_30.py` and `test_journey_notices_2026_12_30.py` in full. All 122 original review cases passed. All fourteen strict examples reproduced the ten new findings, nine MAJOR and one MEDIUM. The six pytest commands and children exited. No detached process was started, the process inventory for the development checkout and scratch folder was empty, and `mvr --drop` removed both.
 
 **I do not sign the customer-life comparison at `6b21880bbe` because it can accept a lost rejection or pass withdrawal, a pass before approval and a usable model with conflicting defect counts.**
+
+
+
+## Seventh reading
+
+**Do not sign `a0a14abe4e`.** The fourteen old probes for K83–K92 now get objections. In the new probes the comparison accepts a run whose rejection reached the receiver only as review, a run that counts a pass with no supporting photo, and usable cards that contradict other numbers of their evaluation. It also counts a receipt that reverses the final rejection after the last state check. These are differences in prepared answers and logs. I found no evidence that any of them occurred in hosted run `52876155052`.
+
+### What the new tests show
+
+The cases are in `backend/tests/test_crosscheck_life_2026_12_30.py` at `fa14df67ff`. Each strict mark catches only `Silent`, raised when the expected objection is absent. File locations below refer to `scripts/acceptance/customer_api.py` on the reviewed head. I kept the comparison and product unchanged. In the examples, the inspection, ledger, evaluation and listener are independent sources. A discrepancy between them is the injected fault. I did not infer that the current writer produces the discrepancy in normal operation.
+
+| ID | Kind | Case, with `test_` omitted | Evidence the comparison accepts |
+|---|---|---|---|
+| K93 | 1 | `continued_run_and_its_ledger[weak]` | The continued inspection lists two NGs, one by a person and one automatic. Photo 2 is NG on the photo page too. Its decision list entry and only receipt both say 재검. The ID is present. Lines 461–480 check membership, then use only the list for the verdict. Lines 3032–40 read the run and photos again for warnings alone. |
+| K94 | 2 | `continued_run_and_its_ledger[pass]` | The same run counts NG=1, OK=1. Photo 1 is a human NG. Photo 2 is REVIEW without a person, and the ledger and receiver also have no pass. Every photo is accounted for. The run's OK count has no possible owner. The old six copies in `verify_passes` are a different inspection. |
+| K95 | 3 | `one_test_evaluation_in_the_model_list[total]` | On the very row that adds the usable card, `metrics.test.total` is 21. The test matrix, result, facts and card have 20. At 2834–46 the checker takes only defects from the listed denominators. The published list does carry total (`888996cf5f`, training_options.py:1394). |
+| K96 | 3 | `one_test_evaluation_in_the_model_list[overcalls]` | One good photo was called defective with confidence 1. The matrix, mistake and published overcalls agree. The usable card says all ten good photos passed, zero rejected and zero deferred. Lines 2852–58 supply rejected from the card itself. The published raw count alone need not imply a rejection at a different threshold. Here even the class prediction rules out ten good passes. |
+| K97 | 3 | `validation_recount_against_the_same_split[chart]` | The validation matrix, photos and facts give 9 good and 11 defective. The validation chart and counts derived from it give 10 and 10. Both total 20. Lines 2842–49 omit the counts returned by `policy_says` from the agreement test, then use them for the usable card. A separate extra photo against the facts is correctly refused. |
+| K101 | 1 | `last_batch_receipt_between_two_reads[True]` | The NG and identical retry have number and revision 104. During the operations-status read a fresh 105 for that decision says review, the same fault as §15.3 P12's “review after” at a later point. Both reads have matching attempt logs. The final receiver follows 105. Calling `last_word` on those final receipts objects. `inspect_last` reads them at 510 but checks only queue, transport and retry after the state check at 473–76. |
+
+The run cases use the two separate answers the comparison actually reads. The product counts buckets in `inspection.py:2814–22,2876` and stores records separately in `decision_records.py:224,432`. For K93–94 compare effective photo verdicts with the complete run counts and the ledger after decisions settle. For K95–97 include the model list total and policy recount, and test the card's cells against known class calls. For K101 use one final sample of queue and listener for the transport and state checks. The same six receipts should have the same outcome regardless of when the status page was read.
+
+**Output with no FAILED line.** K93 and K94 both emitted the first line below. K95–97 all emitted the middle three. K101 emitted the final two. The tests intercept `fail` and inspect its arguments as well as exercising the normal `result` path.
+
+```
+RESULT continue: notices since the update: 3 decisions listed, 3 of them told, the last word of each is the one of the list, and no page warns of a correction or a copy any more
+RESULT compare: GET 1 {200: 1} differing bodies=1 status changes=0
+RESULT compare: /api/v2/projects/*/models added .items[].modelUse+
+RESULT compare: listener=0 types={}
+RESULT inspect-last: notices since the update: 2 decisions listed, 2 of them told, the last word of each is the one of the list, and no page warns of a correction or a copy any more
+RESULT inspect-last: inspected after the reinstall=2 receipts=6 without an answer=1
+```
+
+### Not holding the signature
+
+- K98 (list) `reject_before_its_request` was refused before the round. With a saved time 0.4 seconds before the start mark and a receipt 0.2 seconds before it, the one-second tolerance lets the saved clock override the listener's order for NG. The receiver still gets NG.
+- K99 (list) `withdrawal_uses_smaller_unused_number` was refused before the round. Delivery 2 withdraws pass 3, with distinct numbers and a rising revision. The receiver takes it. Normal increasing allocation would not produce that sequence.
+- K100 (list) `success_before_first_receipt` isolates `every_state_told`. Its range starts at the minimum receipt, so an earlier successful attempt can lie outside it. `receipts_match` objects when invoked on the same log.
+- K102 (list) The warning helpers and some counts still use raw arrivals. A stream objection can accompany the wrong warning diagnosis.
+- K103 (list) The restore exception at 539–42 omits sorting and permits fewer secondary changes than `decision_records._waited_pass` at 2887–2907, yet requires no evidence that this pass actually waited in the restored backup.
+- K104 (list) The lost-answer switch selects the next decision, and the final count checks one unanswered number twice. The RESULT lines alone cannot identify the silent verdict, the number or the two bodies.
+- K105 (list) `receiver` flags but saves a first unnumbered new-release decision when nothing is held, despite §15.1 saying it ignores it. The stream objection prevents a silent success.
+- K106 (list) K84 and K85 also leave delivery gaps. Their tests can pass when a different rule catches the same input.
+
+### K83–K92 and the evidence for P1–P14
+
+All fourteen original examples now pass as rejection tests. Each “yes” below means the cited tests require a negative result for their bad example, and the named function checks that part of the property. It does not claim that deleting just that function would make every cited test fail. I ran the tests and traced their assertions. I did not reproduce the author's mutation counts. Names below abbreviate the test names in §15.3, in the same order.
+
+| P | Function and negative example | Limits and old cases |
+|---|---|---|
+| 1 | Yes. `receiver` drops duplicates, compares the bodies and checks the previous answer. K85 reused number and the guard's model matrix both exercise it. | K85 reported. The matrix separately asserts which receipt wins. A restored repeat is an explicit exception, K103. |
+| 2 | Yes. `receiver` reports missing, lower and equal revisions on changed new content. | K89 reported in all three forms. The guard also checks retention of the largest revision. The old release has no revision. |
+| 3 | Yes. `out_of_time` compares the saved history times and carried review time with arrival. Both the request-interval and whole-body tests make arrivals too early. | K90 reported. The test concerns saved decision times, not every timestamp on a notice. K98 concerns the missing lower bound from the mark. |
+| 4 | Yes. `against_the_record` asks for the projected keys and checks values via `as_it_stood`, `as_listed` and `differing`. Both tests remove whole keys. | K86 reported for verdict and policy. The missing-key tests alone do not check substitutions. The earlier stage matrix changes retained fields. |
+| 5 | Yes for the lists used. `last_word` compares the winner's verdict and history length. The named guard removes and overwrites the withdrawal and removes the published pass. | The guard does not itself drop a final NG. P12 does. K93 and K101 limit the claim. |
+| 6 | Yes. `every_state_told` checks published sequences and matches missing states to distinct intervening supersessions on the new release. Both tests cover omissions. | K83 reported. A 204 cannot substitute for a missing state. §15.4's anonymous supersession limit and K100 remain. |
+| 7 | Yes. `decisions_kept` checks histories, timing and missing marked IDs. The named guard independently removes a row, a change or its time and adds an unmarked decision. | K84 reported. Line 471 separately requires membership of the new photos. It does not read their verdicts. |
+| 8 | Yes. `data_of` selects the list in `against_the_record`. Both tests replay a discarded inspection. | K92 reported. `last_word` can also object to the new winner. `stands` scopes marked decisions. |
+| 9 | Yes for the three cited bad passes through `out_of_time` and record matching. `receipts_match` adds the sender and delivery bound for automatic passes. | The three cited reader tests do not call `receipts_match`. The guard `test_a_pass_under_a_new_number_needs_a_person` tests that part. It is not called at continue. K94 involves a count, without a pass receipt. |
+| 10 | Yes. `taken_back_told` and `corrects` require a withdrawal decision after rejection starts, with undo and both reasons. Both reader tests require a complaint. | They also call record matching if necessary. The alert and bad history are distinct cases. This tests the journey's first photo. |
+| 11 | Yes. `every_state_told` and `last_word` scope the exemption to a waiting decision ID. The latter also requires an address. | K91 reported. Its missing initial state tests only the former. The P5 guard checks the other ID, alert and missing address. A failed row grants neither exemption. |
+| 12 | Yes on the sampled batch. `inspect_last` calls `reconcile`, then `notices_follow` and `receipts_match`, and checks retry multiplicity. | One control and seven bad cases. “Reject lost” also removes the unanswered delivery. “Review after” arrives before reconciliation. K101 moves only the arrival window. |
+| 13 | Partial. `usable` compares matrix, cohort, facts and listed defects. The two cited tests require rejection of conflicting denominators. | K88 reported. K95–97 break the broader claim. |
+| 14 | Yes. `unnamed` explicitly asks `correction_warned` and `copy_warned` even for missing keys. | K87 reported for both. The author's guard substitutes truth predicates for the warning functions. The reader uses both real predicates and additionally checks due and spurious values. |
+
+### Receiver and deleted checks
+
+The guide at `docs/manual/administrator.md:693–699` gives three steps. The listener reads the delivery header and JSON. It does not authenticate or check timestamp freshness (steps 1–2, excluded in §15.4). For step 3 the model discards repeats keyed by project and delivery and takes the largest integer revision by decision ID. The normal callers split projects first. The model's winner map itself is keyed by ID alone. It processes unnumbered published decisions in arrival order until a numbered winner stands. It also diagnoses sender faults, including a repeated answered delivery and changed content without a rising revision. A receiver following the guide can simply drop a repeat. Reporting it is an additional comparison check. See K103 and K105.
+
+Remaining decisions outside the model are at 417–27 (pre-filtering to one ID before deduplication, then using raw review and pass positions), 479 (count of any mentioned ID, even on an alert), 3000–04 (last arrival per ID for the warning), 3016–19 and 4095–98 (last raw verdict, without project filtering, for correction timing), 3934–47 (history lengths from arrivals, including repeats) and 510–18 (final sample). State and “told” claims need the accepted sequence or winners from a common sample. Transport evidence still needs raw receipts, including attempts, retries, listener continuity, the duplicate prohibition and silence while unregistered. The restored warning also needs the server's own cutoff because that server has no ledger of the discarded run.
+
+| Deleted check in §15.1 | Present coverage and difference |
+|---|---|
+| Any delivery seen in an earlier snapshot | P1 checks the whole history within each project. Cross-project numbers, unanswered retries and the restore exception can now pass deliberately. The unchanged listener prefix is still checked. |
+| Cut off `last_word` at return | P5 and P8 keep receiver state across the boundary and restrict supporting lists. P7 scopes the acts. K92 now fails the comparison. |
+| Compare withdrawal numbers with the pass | P1 and P2 protect identity and revision. P5 and P10 check the resulting correction. None requires a larger unused delivery number, K99. |
+| Disable all published sequence checks on any pending or failed entry | P6 and P11 narrow that exemption. P5 still checks the winner. K91 now fails the comparison. |
+| Require the start mark for the named decision | P3 checks saved time, P7 checks the marked interval with tolerance, P9 still uses approval marks and P10 uses the start of withdrawal. K98 shows the uncovered NG order. |
+| Let the summary replace the defect count | P13 rejects conflicting denominators before using measured counts. K88 now fails the comparison. The other sources in K95–97 remain separate. |
+
+I loaded the previous checker from `a9d86169fe` as a separate module in the development checkout's temporary directory. The exact K98 and K99 inputs produced objections there, and neither produces one now. No acceptance file was replaced.
+
+### Hosted evidence and the lines outside §15
+
+I read the five supplied RESULT files of `52876155052`, 1,242 lines in all. The hosted revision is the snapshot `ecf80e2dc5` of `a0a14abe4e` (C line 50), the published one `888996cf5f`. Section 15 describes a different, development-server replay. It does not supply the following hosted values. The ranges count from one in each supplied file and group repeated diagnostics and field inventories by their printed headings. Times, storage sizes, generated identifiers and ordering vary between jobs.
+
+| A 22.04 | A 24.04 | What those lines say and why |
+|---|---|---|
+| 1–6 | 1–6 | Published install succeeds, unit status 218 triggers the explicit retry without ProtectKernelModules (`customer_life.sh:121–133`). Revision and sign-in succeed. Scheduled backup is enabled, then the script stops the timer at 161 to avoid an interruption. |
+| 7–20 | 7–20 | Inspector and key, one hook test, seeded detection/segmentation/anomaly 16/16/4, training, six inspected, pass/reject/undo, no old sheet route, reports, sorting 36/6. Line 12 is a deliberate order difference. `numbered` checks four each of 2, 10 and dent and zero of 02. Browser order 2, 10, 02, dent differs from count key order. `reordered` checks the displayed order (§9.4). |
+| 21–35 | 21–35 | Snapshot 1,503 GETs, 1,431 successes, 52 missing and 20 invalid requests. Section 8.3 explains the individual refusals. Twelve receipts are ten decisions, a test and drift. Four marks, six copies, one pass. Published backup has twelve attempts and no wait or failure. |
+| 36–52, 228–236 | 36–52, 229–237 | Upgrade twice, exit 0. First admin checks show GPUs 200, readiness 404 then 200 and issues 0→1. The issue ID is absent. Both upgrades print certificate scope, readiness and possible 503 during checks, explicit return instructions, UTC fallback, inactive timer and missing write-restriction measurement. None is a failed receipt. |
+| 53–70 | 53–71 | Six label exports retain content with provenance. Twice six maps, two packages with instruction/reference changes, evaluation files absent with unknown misses and noted with 2→2. Forecast unknown without measured cohort, sampled rejects on the held model. Admin, backups and pretrained gain 3/2/2 rows. See the exceptions below. |
+| 71–156 | 72–157 | 1,503 GETs, 1,477 successes, six 404s and twenty 422s. The 46 old missing explanation routes now answer. Six refusal groups, 11 “as this release says it”, 43 “added”, 25 “expected”. These are grouped paths, not individual requests. |
+| 157–161 | 158–162 | Address present, queues empty. The thirteenth receipt is a certificate alert. The six original decisions and copies still have one pass. |
+| 162–175 | 163–176 | Operator moves the old pass aside, then the new run, NG, sheet, report and backup. The first photo moves to revision 2, leaving five reviews and one NG. The warning was present before the correction arrived. The listener trace is review, pass (both unnumbered), withdrawal (numbered). Twelve IDs listed and told after drain. |
+| 176–204 | 177–205 | Exit 3 is the required loss preview. It warns of the human NG, six new decisions, one model, sheet and report, two changed jobs, designation and excluded audit/chat data. Acknowledged return exits 0 and runs the published revision. |
+| 205–227 | 206–228 | Two packages match. Admin/backup rows +3/+3. Same statuses as the old snapshot, 12 differing bodies from session time, free space, acceleration and backup metadata. No queue wait. Listener 21, including 18 decisions. The return restores the old one-pass record. The operator's move persists. |
+| 237–343, 344–450 | 238–345, 346–453 | Each restore succeeds with six matches. Exports, packages, forecasts and pretrained rows +2 repeat. Same GET totals and statuses as compare. Each has 11 release changes, 43 additions and 27 expected groups. Webhook address/owner/enabled and pretrained install directory join the latter. Backup fields now describe a restore. Listener 22 both times, still 18 decisions. The intervening arrival is a second certificate alert before the first disconnected interval. |
+| 451–454 | 454–457 | Re-registration shows a certificate alert and test. Removal backup shows zero waiting or failed and **2 attempts on 22.04, 3 on 24.04**. That timing difference is outside §15. The next saved listener has 25 receipts, including four certificate alerts. The two hook-time receipts alone do not account for the increase of three. |
+| 455–488 | 458–491 | Removal baseline 1,643 GETs. 1,565 OK, five 409, eighteen 403, forty-six 422 and nine 404 (§8.3). Three 404s are the discarded report and its HTML and spreadsheet. Seven service intervals, five decisions, no pass copy. Units, environments, rollback code and built web assets removed, data, configuration and checkout retained. |
+| 489–530 | 492–533 | Reinstall succeeds. Two packages match, same refusal groups and statuses. The 28 changed bodies concern sessions, space, clocks, drift, operation day, acceleration, sheet preview, copy checks/retention and readiness. Empty queue, address present, listener still 25. |
+| 531–533 | 534–536 | Final batch after the retained comparison. Eight decisions listed, eight told, two inspected, five receipts, one unanswered. Cleanup inactive. |
+
+The 11 release-change groups cover projects and project detail, drift, operation trends, catalogue, routing forecast, designation preview, charts, results, operations status and review settings. The field inventories at 89–156, 269–338 and 376–445 on 22.04 (90–157, 271–340 and 379–448 on 24.04) are checked by `expected`, `beyond`, `unnamed` and the special file rules. They include session, capabilities, home, project settings, records/exports, folders, labels, inspection images and rows, training, models, reports and server data. The lines identify field names only. Matching groups cannot establish that all values agree.
+
+- **Proposal.** Only 24.04 A lines 63, 248 and 356 swap one train→val and one val→train. That is one different photos response, accounting for 503 versus 502 bodies at each comparison. Lines 3770–75 waive the split field for four anomaly photos with no trained model at the closed-release stages. They do not require the swap to balance. The logs do not identify why the proposal changed.
+- **Restored queue.** A 339/446 and 341/449 respectively show 0→1 waiting, zero failed, address false. `notices_follow` allows an unattempted alert and forbids a fresh decision or test without the address (§6.2). The subsequent certificate alert fits. The waiting row's type and ID are absent from RESULT.
+- **Write restriction.** A 67/68 show unknown with writable program and data on the inherited unit. After registration 22.04 A 249/356/493 shows applied, program read-only and data writable. Only 24.04 A 251/359/496 shows unrestricted and both writable. `service` and `restriction_told` check the unit and mounts (§6.1).
+- **Final receipts.** `customer_life.sh:245–268,483–485` orders the hook, removal, reinstall, retained comparison and final batch. `inspect_last` opens the pass photo and sets the silent flag before NG. The listener records the request and closes without answering. The five receipts fit two initial decisions, OK, NG and its retry. The same P1–7 and P9 rules run on the first sample. K101 and K104 bound what the later count proves. Snapshot and removal save evidence for compare and reinstall. The published sequence check runs at compare, the new sequence checks at the two reconciliations, and the other compared stages run stream and last-word checks.
+
+**B, 22.04 only.** Lines 1–7 repeat the published startup and small eight-photo case. Lines 8–10 are a real publication block, exit 1 and 34 licence flags, with no customer archive. The harness explicitly accepts this only with pre-publication evidence and no archive (shell 404–417). Lines 11–21 show unpacking, loopback-only qualification, offline install and update, sign-in and eight retained verdicts. Revision `null` is what the offline script expects. Lines 22–27 return to the old revision and eight verdicts and show inactive cleanup at all three levels.
+
+**C, both systems.** Line 1 reports prerequisites exit 1, which `first_day` logs and continues past. The reason is absent. Lines 2–17 repeat startup, 218 workaround, role and project setup including numbered labels and a five-project, six-row baseline. Lines 18–21 reject the dirty checkout. Lines 22–27 reject low space before stopping. Lines 28–36 show free space zero, error 28 and a failed backup followed by restart. Lines 37–44, 45–53 and 54–62 show deliberate exits −9 during backup, installation and after migration, offline probes and subsequent recovery. The tails include the old copy warning, test-client import, build chunk advice and certificate warning. Lines 63–73 show the occupied port, incomplete automatic return and recovery command, then the old version and matching model, decisions and CSV again. Neither B nor C connects a receiver. Green here does not clear the licence review or explain the prerequisite failure.
+
+### Checks and limits
+
+All seven pytest runs below used the development server through `mvr`. Zero skips throughout. Two earlier invocations found no bare python or pytest executable and ran no tests. I used the interpreter provided by the project for all seven. The first validation mutation was a correct rejection, so I kept it as a passing control and separately tested the chart discrepancy.
+
+| Run | Passed | Failed | Strict expected failures |
+|---|---:|---:|---:|
+| First probes | 3 | 1 strict XPASS | 7 |
+| Same validation node without mv_free_apps | 0 | 1 strict XPASS | 0 |
+| Prior checker, K98 and K99 | 0 | 2 intentional strict XPASS | 0 |
+| Prior checker, same two with --runxfail and without mv_free_apps | 2 | 0 | 0 |
+| Final 14 probes and controls | 5 | 0 | 9 |
+| Whole four files on test commit `fa14df67ff` | 1,076 | 0 | 9 |
+| Six signing cases and five controls, stdout enabled, without mv_free_apps | 5 | 0 | 6 |
+
+The whole-file run included `test_crosscheck_life_2026_12_30.py` (153 previous plus five new passed and nine strict expected failures), `test_acceptance_guards_2026_12_30.py`, `test_preview_comparison_2026_12_30.py` (imports the review fixtures) and `test_journey_notices_2026_12_30.py`. Exact development-stage XPASS nodes, the first one twice and the others on the old checker only, follow.
+
+```
+backend/tests/test_crosscheck_life_2026_12_30.py::test_validation_recount_against_the_same_split[True]
+backend/tests/test_crosscheck_life_2026_12_30.py::test_reject_before_its_request
+backend/tests/test_crosscheck_life_2026_12_30.py::test_withdrawal_uses_smaller_unused_number
+```
+
+I read existing hosted RESULT lines only. I did not run installations, upgrades, any hosted jobs or life routes, the whole backend suite, web tests, screens, lint or format checks. The new cases use synthetic data. I did not inspect the hosted raw queues, request bodies or headers. All commands and test children exited. No detached processes were started. The checkout and scratch process inventory showed only the inventory shell itself, which exited. `mvr --drop` removed both directories.

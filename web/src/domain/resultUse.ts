@@ -12,16 +12,14 @@ export interface UseStatement {
   headline: string;
   /** 큰 글자가 말하지 않은 나머지 */
   rest: string;
-  tone: 'ok' | 'warn' | 'bad';
 }
 
-const TONE = { usable: 'ok', misses: 'warn', too_few: 'warn', not_usable: 'bad' } as const;
+const KNOWN: readonly string[] = ['usable', 'misses', 'too_few', 'not_usable'];
 
 export function statementOf(use: ModelUse): UseStatement {
   const { defects, missed, sentence, noPassLine } = use;
   // 화면이 모르는 판단은 서버의 문장만 옮긴다. 합격으로도, 놓친 수로도 읽지 않는다.
-  if (!Object.hasOwn(TONE, use.code)) return { headline: sentence, rest: '', tone: 'warn' };
-  const tone = TONE[use.code];
+  if (!KNOWN.includes(use.code)) return { headline: sentence, rest: '' };
   const without = (...parts: string[]) =>
     parts
       .reduce((text, part) => text.replace(part, ''), sentence)
@@ -29,21 +27,20 @@ export function statementOf(use: ModelUse): UseStatement {
       .trim();
   if (use.code === 'too_few') {
     const few = use.name === '사진 부족';
-    return { headline: few ? D.tooFew : D.unknown, rest: without('판단할 수 없습니다.'), tone };
+    return { headline: few ? D.tooFew : D.unknown, rest: without('판단할 수 없습니다.') };
   }
   if (use.code === 'not_usable' && !missed)
-    return { headline: `${D.verdict.improve}.`, rest: without(`${D.verdict.improve}.`), tone };
+    return { headline: `${D.verdict.improve}.`, rest: without(`${D.verdict.improve}.`) };
   const headline = D.missed(defects, missed ?? 0, '장', noPassLine);
-  return {
+  const rest = without(
     headline,
-    rest: without(
-      headline,
-      D.missed(null, missed ?? 0, '장', noPassLine),
-      '현재 기준으로 평가에서 놓친 불량이 없습니다.',
-      '평가에서 불량을 양품으로 본 사진이 없습니다.',
-    ),
-    tone,
-  };
+    D.missed(null, missed ?? 0, '장', noPassLine),
+    '현재 기준으로 평가에서 놓친 불량이 없습니다.',
+    '평가에서 불량을 양품으로 본 사진이 없습니다.',
+  );
+  // 승인된 사전 학습 파일이 없는 모델에는 서버가 그 까닭만 적는다. 큰 글자가 놓친 수이면 금지는 여기서 말한다 (R777).
+  const forbids = use.code === 'not_usable' && !rest.includes(D.verdict.improve);
+  return { headline, rest: forbids ? `${D.verdict.improve}. ${rest}`.trim() : rest };
 }
 
 /**
@@ -176,7 +173,7 @@ export function stepOf(use: ModelUse): UseStep {
           : D.addPhotos,
     };
   if (step) return { kind: STEPS.includes(step) ? step : 'none' };
-  if (!Object.hasOwn(TONE, code)) return { kind: 'none' };
+  if (!KNOWN.includes(code)) return { kind: 'none' };
   if (code === 'not_usable' || use.wrongClasses.length) return { kind: 'advanced' };
   return { kind: code === 'misses' ? 'misses' : 'inspect' };
 }

@@ -20,7 +20,7 @@ from backend.engine.class_semantics import class_semantics_record
 from backend.api.v2.enhancement_options import EnhancementRecipe
 from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_api_v2 import move_photos, photos
-from backend.tests.test_crosscheck_paths import until
+from backend.tests.test_crosscheck_paths import publish, until
 from backend.tests.test_crosscheck_verdict import decide, terminal
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import (  # noqa: F401
     CRACK, DOORS, GOOD, MODEL, OLD, SCRATCH, earlier_version, left_behind, renamed, site,
@@ -219,11 +219,11 @@ def test_a_live_inspection_goes_on_with_a_person_after_the_change(site, monkeypa
     place = site(OLD)
     place.train()
     monkeypatch.setattr(Classifier, "predict", lambda self, image: (CRACK, .99))
-    sent = place.api.post(f"{place.base}/models/{MODEL}/inspections/watch", json=dict(folder="cam", quietSeconds=.1))
+    sent = place.api.post(f"{place.base}/models/{MODEL}/inspections/watch", json=dict(folder="cam", quietSeconds=.1, publication="rename"))
     run = f"{place.base}/inspections/{sent.raise_for_status().json()['id']}"
 
     def photo(number):
-        (place.inbox / f"live-{number}.png").write_bytes(place.picture())
+        publish(place.inbox / f"live-{number}.png", place.picture())
         until(lambda: (view := place.api.get(run).json()).get("processed") == number or view.get("error") or view.get("watchError"), 60)
         items = place.api.get(run + "/photos").json()["items"]
         return {row["name"]: (row["verdict"], row["reasonCode"]) for row in items}

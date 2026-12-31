@@ -504,6 +504,27 @@ describe('HTTP 어댑터: 프로젝트 관리와 양품 이름표', () => {
       ['DELETE', '/projects/p1', undefined],
     ]);
   });
+  it('삭제 승인에는 확인한 전체 판정의 식별값과 예시만 보낸다', async () => {
+    const s = fakeServer(() => ({ name: '나사', removed: { photos: 0, models: 1 } }));
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    const ids = Array.from({ length: 200 }, (_, i) => `inspection-${i + 1}`);
+    const correctionSet = 'a'.repeat(64);
+    await api.deleteProject('p1', {
+      name: '나사',
+      photos: 0,
+      models: 1,
+      excluded: 0,
+      holds: { pictures: 1, fileNames: 0, unidentified: 0, correctionSet },
+      undeliveredCorrections: null,
+      correctionSet,
+      correctionIds: ids.slice(0, 5),
+      allCorrectionIds: ids,
+    });
+    const params = new URLSearchParams(s.calls.at(-1)?.url.split('?')[1]);
+    expect(JSON.parse(params.get('expectedHolds')!).correctionSet).toBe(correctionSet);
+    expect(JSON.parse(params.get('expectedCorrectionIds')!)).toEqual(ids.slice(0, 5));
+    expect(params.toString()).not.toContain('inspection-200');
+  });
   it('삭제 응답에서 전송하지 못한 정정 건수를 읽는다', async () => {
     const s = fakeServer(() => ({
       name: '나사',

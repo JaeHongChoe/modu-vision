@@ -79,6 +79,8 @@ export function reevaluationFromServer(e: ManifestEvaluation): Reevaluation {
           missed: e.metrics.missed ?? null,
           falseRejects: e.metrics.falseRejects ?? null,
           review: e.metrics.review ?? null,
+          ...(e.metrics.modelReview != null ? { modelReview: e.metrics.modelReview } : {}),
+          ...(e.metrics.recordedReview != null ? { recordedReview: e.metrics.recordedReview } : {}),
         }
       : null,
   };
