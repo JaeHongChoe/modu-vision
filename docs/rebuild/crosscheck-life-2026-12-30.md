@@ -1399,3 +1399,114 @@ I ran `test_return_before_switch_2026_12_31.py`, `test_return_copies_2026_12_24.
 I ran the separate interrupted checkout once and the 12-pair measurement once. All synthetic installations were confined to scratch folders. The test controllers stopped their own service PIDs, listeners closed and their threads joined. The killed upgrade and Git processes were reaped. Pytest, measurement and scratch commands exited. The final process inventory for the checkout and its temporary directory showed only the inventory shell, which exited. No detached work remains. `mvr --drop` removed both server directories.
 
 I did not run `test_upgrade_return_2026_12_22.py`, the broader related files assigned to the coordinator, the whole backend suite, hosted jobs, the full life routes, actual system service registration, an actual power cut, any page, web, lint or formatting checks, or the ninth comparison round.
+
+## Ninth reading, first part
+
+I read the four changes joined at `97547f5b11` on the joint tree `c3a5ef77c8`. The six new test functions are from `da570273a2` and `037af528be`. None of these reader changes modifies the product.
+
+**R808 remains unsigned for the full return path.** The four original cases now pass, and I found no way for a direct upgrade from the published version to create the legacy record in K124. With an intermediate writer the command supplied by today's tool can still remove a human rejection from live operation without first listing it. The fact that the administrator can recover it from a separate ledger limits the loss, but does not preserve the operating decision.
+
+### What the earlier cases now prove
+
+The author removed the two parameter marks in `2941c611f1`, the startup case's mark in `826c28ee05` and the snapshot case's mark in `23129b2850`. No other lines in those four cases changed.
+
+| Finding | Ruling on the original case |
+|---|---|
+| K115 | Closed for the sealed `switching` record. `test_r808_earlier_copy[printed]` runs the command from the second upgrade. It asks before exchange and the human NG stays live. The installed service is `d7cd1b7ff6` and the **writer** is `2ab0b5103d`. |
+| K116 | Closed for today's writer. `test_r808_return_record_before_startup_marker` cuts at entry to `_mark`. The startup guard now refuses even without the marker. The case can pass there without testing a retry. The author's separate tests insert a new decision before the marker, after it and between moves, and require fresh consent. See K124 for older writers. |
+| K117 | Closed for the same `switching` record. `test_r808_earlier_copy[changed]` checks the first list, records a second NG outside it, then uses the original approval. The new comparison stops the exchange and asks again. The reader checks the prompt and surviving NG, without matching every ID in the replacement list. |
+| K118 | Closed. `test_r808_meanwhile_rechecks_the_record` still catches two stale reads after a successful POST. `decide_meanwhile` now checks the same photo's decision and CSV verdict before saving the snapshot. The three new controls isolate each read. |
+| K119 | Open in part. The manual distinguishes an automatic return before startup with settings changes only from a person's return. Its promise that every resume lists new records, and its assumption that the printed command uses today's tool, still fail in K124. |
+| K120 | Closed. A dirty checkout with an unfinished phase gets a Korean explanation and return command before `room`. Unrelated local changes get separate instructions. This fixes the missing direction. Which tool is named still depends on K124. |
+| K121 | Closed. The file comparison excludes only the two store names and their exact `-wal`, `-shm` and `-journal` companions. The opinion test now requires a nonempty request list and `check` in every request. |
+
+**R817 is closed by inspection.** `scripts/ci/nowhere.py` removes `LD_LIBRARY_PATH` via `ORDINARY` before looking for unexplained conditions. The test passes it to a child when set. The two history-dependent node IDs are listed separately in `scripts/ci/skipped-everywhere.txt`. I did not run the lane inventory.
+
+### The six added cases
+
+All names below start with `test_ninth_` in `backend/tests/test_crosscheck_life_2026_12_30.py`. Each gap is strict and accepts only the test's `Silent` exception.
+
+| Case | Setup and check | Result |
+|---|---|---|
+| `returning_without_a_recheck` | Interrupt the writer at the temporary marker, restart, reject a photo through the API and show that today's comparison sees it. Run either the printed command or today's shell. Require a list before removing that decision. Check the actual module digest and the aside ledger on loss. | K124, four expected failures |
+| `unsealed_next_step` | Stop the first generation before checkout, restart and reject. Check both refusals, unchanged controller calls, HEAD, health and ledger. Look for the kept folder or directions to the manual. | K125, one expected failure |
+| `offline_checkout_omits_earlier_tools` | Read the fixture subtree from a Git archive of HEAD. Fail if it includes the nested tools archive. | K126, one expected failure |
+| `comparison_client` | Compare the two clients on a synthetic authenticated prediction and designation preview. Check filename, bytes, sign-in and answers. | Plain passes. Gzip is K127, one expected failure. |
+| `meanwhile_needs_both_readings` | POST returns NG. Accept NG and 불합격 together, object to a stale page alone and a stale CSV alone. | Three pass |
+| `resume_preview_checks_which_service_runs` | Allow an earlier startup check, restart before the marker and reject. Compare the preview with controller calls, health and a signed-in models request. | K128, one expected failure |
+
+### Remaining findings
+
+**K124 (major).** An interrupted return leaves a sealed `returning` record before the startup marker. The `2ab0b5103d` return from `opened` retains `openedAt` and lacks `installing`. A failed install with the `16984d9803` tools instead leaves `installing=true` and no opening time. Neither records `asked` or `finished`. The earlier startup check lets the installed target run. A person rejects a photo and today's `to_accept` finds its ID. Both forms miss `begun_earlier`. The next upgrade exits 1 with a command naming the earlier tool. Following it or invoking today's `deploy/upgrade --return` directly runs the writer's kept `upgrade_return.py put-back` (digest traced). Its `first` block is skipped. It moves the live ledger aside, puts back the kept data and starts the previous version, exit 0. The current shell copies the kept Python files into staging. It skips `programs_of_this_tool`, and `asks_again` cannot find `to_accept` there. No “전체 목록” or `--accept-loss` comes first. The rejection remains in the named sibling `.after-upgrade-…` directory. The success message gives the folder, without identifying the missing rejection. The author's `test_a_finished_upgrade_and_the_word_are_no_earlier_form` explicitly expects the `openedAt` classification on a `returning` record. Both paths should show the new rows and wait for consent before exchange.
+
+In the four K124 parameters below, `printed` runs the exact command from the refused upgrade and `current` invokes today's shell directly. K125 in the test marks refers to the separate unsealed refusal.
+
+All four runs printed this refusal from `room` after the service accepted the new rejection. The blocks quote the relevant output from the second server run. `SCRATCH` replaces only the temporary root. The commit IDs belong to the synthetic installations.
+
+```text
+끝나지 않은 업그레이드가 있습니다. 먼저 이전 버전으로 되돌리십시오.
+  MV_DATA='SCRATCH/team data' SCRATCH/checkout/.team-previous/tools/upgrade --return SCRATCH/checkout SCRATCH/checkout/deploy/teamctl
+```
+
+| Writer | Command | Exit | Rejection after the return |
+|---|---|---:|---|
+| `2ab0b5103d` | current | 0 | Only in the named aside, no prompt |
+| `2ab0b5103d` | printed | 0 | Only in the named aside, no prompt |
+| `16984d9803` | current | 0 | Only in the named aside, no prompt |
+| `16984d9803` | printed | 0 | Only in the named aside, no prompt |
+
+With `current` and `2ab0b5103d`, the successful return printed four lines.
+
+```text
+검사 출력 사본은 관리 → 저장 공간에서 보관 기한을 다시 저장할 때까지 자동으로 지우지 않습니다.
+이전 커밋 95fc86b18ed4 · 판정 기록 6건 확인
+새 버전에서 기록한 데이터는 SCRATCH/team data.after-upgrade-20261231T193522Z에 남겨 두었습니다. 대조를 마친 뒤 지우십시오.
+이전 버전으로 되돌리고 서비스를 시작했습니다: 95fc86b18ed47790304b0a1cd07400f4cbfdac48
+```
+
+With `current` and `16984d9803`, the installer had failed before the upgrade could record `opened`. The return used different wording for the folder and omitted the retention instruction.
+
+```text
+이전 커밋 ecfc8092f5d4 · 판정 기록 6건 확인
+되돌리기 전의 데이터는 SCRATCH/team data.after-upgrade-20261231T193328Z에 남겨 두었습니다. 대조를 마친 뒤 지우십시오.
+이전 버전으로 되돌리고 서비스를 시작했습니다: ecfc8092f5d4ff46445b791a8cb8863b40ff0f12
+```
+
+For each writer, `printed` gave the same lines as `current` except for the installation's commit and timestamp. “판정 기록 6건 확인” counts the restored rows. It cannot show that a human changed one of them.
+
+**Recovery.** In each case the test locates the same decision ID (inspection and photo number) with `humanVerdict=NG` in the set-aside `projects/*/v2/line-decisions.sqlite`. The earlier version's live ledger has no human NG for that ID. The ID may still exist with its earlier answer. Keep the folder, reconcile the inspection and photo against the site record and any downstream action, then record and check the rejection again through the service before resuming input. This restores the effective decision, without reconstructing its original history. `docs/deploy.md:779–781` says to keep the folder and compare manually because there is no merge tool. It gives no procedure to find and reapply an unlisted ID. I did not attempt that manual recovery.
+
+**Smallest change.** For `phase=returning`, treat missing `asked` (even an empty list counts as present) as the sign of an earlier writer regardless of `openedAt` or `installing`, in Python, the shell and the startup check.
+
+**K125 (medium).** The `d7cd1b7ff6` writer puts its programs under `.before-upgrade/tools` without a seal. The next upgrade and direct return both exit 1. At `room`, verification stops with “되돌리기용 사본의 기록이나 도구가 만들 때와 달라 아무것도 실행하거나 지우지 않았습니다. 누가 바꾸었는지 확인하십시오.” No command is named. The direct shell cannot find `.team-previous/tools`, so no Python return module copies anything. It says “되돌리기용 사본이 없습니다.” and “이전 버전으로 되돌릴 수 있는 업그레이드 전 백업도 없습니다: SCRATCH/team data/backups”. These messages concern what this tool recognizes. The earlier copy still exists. `return_from_backup.available` excludes backups of the installed commit. The earlier installed commit is still up (HTTP 200), no controller action ran, and the human rejection remains live. There is no exchange or aside. Refusing unauthenticated tools is appropriate. Identify the unsealed copy, say which version is running and point to steps for preserving live work and recovering by hand. `docs/deploy.md` describes ordinary backup recovery and the aside folder, but gives no step-by-step procedure for this record.
+
+**Publication boundary for K124 and K125.** The published `888996cf5f` has no `backend/upgrade_return.py` or `--return` mode. **No direct upgrade from that published tree to this one can write either legacy record.** The shell unpacks the target's programs before checkout (`deploy/upgrade:580,665`). Target `keep` seals the record with `installing=false`. The first `put_back` writes `asked` and `finished=false` in the same record that changes the phase to `returning` (`backend/upgrade_return.py:2347–2356`). Even a return prepared from backup starts at `opened` and uses today's `put_back`. The published service can start without looking at the marker, but that cannot turn today's writer into the earlier one. Both legacy cases require use of an unpublished intermediate upgrade tool, even if the earlier checkout began as the published release. The writer can be exported separately. The earlier checkout alone does not identify it. I exercised `2ab0b5103d` and `16984d9803` for K124. Source comparison extends the second result back to `672c48fb63`, whose return differs only in the free-space scan. I did not execute every revision.
+
+**K126 (list).** Only tests refer to the archive by name. `earlier_tools` extracts one revision with the data filter in the test installation's scratch directory. The product never opens the inner archive and gives no message about it. It travels with the installation anyway. No `export-ignore` applies. `deploy/upgrade:133` stages the entire backend, `deploy/offline/build:57` exports the full checkout and `deploy/offline/install:41` copies it into the destination. The executable tools list does not select the archive. Exclude the fixture from release exports if it belongs only in the test tree.
+
+**K127 (medium).** `cb042f51b2` replaced FastAPI's `TestClient` with a synchronous HTTPX client over `ASGITransport` to remove a developer warning. Both callers still use `X-Vision-Token` from the app, the same project routes, retries, upload and redirect handling. `Answers` uses POST prediction and GET designation preview with app errors returned as responses. `compare_readings` uses POST prediction and GET `photos?limit=1` with exceptions propagated. Ordinary answers agree. With a gzip JSON answer the earlier reader returns NG. The new reader decodes in `aread()`, copies the content-encoding header onto those bytes, then raises `DecodingError` on a second decode. It cannot report that verdict difference. Pass through the raw stream or clear encoding and correct the length after decoding. This is a synthetic compatibility case. I found no gzip middleware on the current routes or evidence of a silent pass.
+
+**K128 (medium).** A return cut before the marker with an earlier startup check allows an actual service restart and another rejection. The resume preview reads the rejection, writes a loss list and exits 3 with the approval command. It also says “지금 실행 중인 버전이 없으므로 라인은 모든 부품을 재검으로 보내십시오.” No stop has occurred. Health and the authenticated models route still answer 200. The author's case explicitly expects that sentence. Check service state or state only what is known about the pending return and the need to keep input closed.
+
+### Development server evidence
+
+One `mvr` pytest run at `037af528be`, one-minute load 23.98 at start, seed 2304368541. All six files ran whole, including the history-dependent parameters. The first launcher attempt had no `python` on PATH and collected nothing. The run below used the project's configured backend interpreter.
+
+| File under `backend/tests` | Passed | Strict expected failures | Failed | Skipped |
+|---|---:|---:|---:|---:|
+| `test_crosscheck_life_2026_12_30.py` | 181 | 18 | 0 | 0 |
+| `test_return_before_switch_2026_12_31.py` | 39 | 0 | 0 | 0 |
+| `test_return_goes_on_2026_12_31.py` | 20 | 0 | 0 | 0 |
+| `test_return_copies_2026_12_24.py` | 51 | 0 | 0 | 0 |
+| `test_upgrade_settings_2026_12_22.py` | 25 | 0 | 0 | 0 |
+| `test_in_process_client_2026_12_31.py` | 3 | 0 | 0 | 0 |
+| **Total** | **319** | **18** | **0** | **0** |
+
+Ten expected failures are K98–100 and K107–113. The six new functions account for four passes and the other eight expected failures.
+
+The second `mvr` run started at load 33.75. It repeated all four K124 parameters and K125 with output visible, plus two deliberate K121 mutations limited to their own tests. The run had 0 passes, 5 strict expected failures, 2 intended failures, 0 skipped. Each mutation hit the tightened assertion. The unmodified counterparts passed above.
+
+- `backend/tests/test_upgrade_settings_2026_12_22.py::test_a_return_on_a_data_folder_that_is_a_mount_point` failed at line 220. In the fixture's temporary release only, making `put_back` create `.context.sqlite3.extra` after `restore_notices.apply` left exactly that extra file on the returned side. The former prefix test would have hidden it.
+- `backend/tests/test_return_copies_2026_12_24.py::test_an_unfinished_upgrade_with_a_whole_copy_moves_nothing` failed at line 480. Replacing `_disputed` in memory with a function returning an empty dictionary left the pass in place and `made.asked == []`. The old `all` check would have accepted that.
+
+I did not run `test_upgrade_return_2026_12_22.py` (the cases import its installation fixture), the whole backend suite, a hosted job, full customer journeys, the offline build, a live installation upgrade from the published commit, a physical power cut or any browser tests. The service tests used synthetic data and local controllers. The fixtures stopped their services and closed the listener. Both pytest processes exited. The final inventory of the checkout and temporary tree found only the inventory shell and its filter, which exited. No detached process remained. `mvr --drop` removed both server directories.

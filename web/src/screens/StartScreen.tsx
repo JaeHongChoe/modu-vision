@@ -52,7 +52,7 @@ import { Button } from '../components/Button';
 import { FormError } from '../components/FormError';
 import { Card } from '../components/Card';
 import { MenuButton } from '../components/MenuButton';
-import { CorrectionList } from '../components/CorrectionList';
+import { changedDecisions, CorrectionList } from '../components/CorrectionList';
 import { ConfirmDialog, Drawer } from '../components/Dialogs';
 import { useToast } from '../components/Toast';
 import { PageHeading } from '../components/PageHeading';
@@ -96,6 +96,7 @@ import { WatchBehindToday } from './operation/WatchDelay';
 const MAIN: TaskKind[] = ['goodbad', 'location', 'segmentation'];
 /** "실험용 검사 유형" 접힘 안의 실험용 유형 (docs/STATUS.md의 실험용) */
 const MORE: TaskKind[] = ['reading', 'enhancement', 'anomaly'];
+type Receipt = { title: string; message: string; removal: unknown; lostId?: string };
 const RECENT_SHOWN = 5;
 const copyHold = overview.copyHold;
 
@@ -159,7 +160,7 @@ export function StartScreen() {
   );
   const [drafting, setDrafting] = useState(false);
   // 마지막 프로젝트를 삭제하면 이어하기 목록도 사라진다. 정정 안내는 그 밖에 둔다.
-  const [receipt, setReceipt] = useState<{ title: string; message: string }>();
+  const [receipt, setReceipt] = useState<Receipt>();
 
   return (
     <section className="screen home" aria-labelledby="h1">
@@ -293,7 +294,19 @@ export function StartScreen() {
           if (!open) setReceipt(undefined);
         }}
       >
+        {receipt?.lostId && (
+          <p role="status">
+            {projects.isFetching
+              ? '프로젝트 목록을 다시 읽고 있습니다.'
+              : projects.isError
+                ? '프로젝트 목록을 다시 읽지 못했습니다.'
+                : projects.data?.some((p) => p.id === receipt.lostId)
+                  ? '다시 읽은 목록에 프로젝트가 있습니다.'
+                  : '다시 읽은 목록에 프로젝트가 없습니다.'}
+          </p>
+        )}
         <p role="alert">{receipt?.message}</p>
+        <CorrectionList removal={receipt?.removal} receipt />
       </Drawer>
       {hasProjects && (
         <ResumeBlock
@@ -692,7 +705,7 @@ function ResumeBlock({
   above,
   passShown,
 }: {
-  showReceipt: (receipt: { title: string; message: string }) => void;
+  showReceipt: (receipt: Receipt) => void;
   projects: ProjectSummary[];
   pending: boolean;
   summaryFailed: boolean;
@@ -728,6 +741,7 @@ function ResumeBlock({
   );
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
   const preview = useRemovalSummary();
+  const [changed, setChanged] = useState('');
   const recent = useRef<HTMLUListElement>(null);
   const [focus, setFocus] = useState<{ id: string; removed?: string }>();
   useEffect(() => {
@@ -743,9 +757,13 @@ function ResumeBlock({
     target?.focus();
     setFocus(undefined);
   }, [focus, everything, preview.isPending, renaming, pending]);
-  const reviewRemoval = (target: ProjectSummary) => {
+  const reviewRemoval = (target: ProjectSummary, before?: unknown) => {
+    setChanged('');
     setDeleting(target);
     preview.mutate(target, {
+      onSuccess: (next) => {
+        if (before) setChanged(changedDecisions(before, next));
+      },
       onError: () => {
         setFocus({ id: target.id });
         setDeleting(null);
@@ -1010,9 +1028,11 @@ function ResumeBlock({
                   {caps.projectManagement &&
                     (!r.access || r.access.actions.includes('operate')) && (
                       <MenuButton
-                        disabled={preview.isPending}
+                        disabled={preview.isPending || remove.isPending}
                         label={
-                          deleting?.id === r.id && preview.isPending ? (
+                          remove.isPending && remove.variables.id === r.id ? (
+                            <span role="status">삭제 중…</span>
+                          ) : deleting?.id === r.id && preview.isPending ? (
                             <span role="status">{readingHolds}</span>
                           ) : (
                             <span aria-hidden="true">{H.resume.manage}</span>
@@ -1085,48 +1105,53 @@ function ResumeBlock({
           M.deleteBody +
           removalWarning(preview.data?.holds)
         }
-        details={<CorrectionList removal={preview.data} />}
+        details={
+          <>
+            {changed && <p role="alert">{changed}</p>}
+            <CorrectionList removal={preview.data} />
+          </>
+        }
         keepLabel={common.cancel}
         confirmLabel={M.deleteConfirm}
         onConfirm={() => {
           const target = deleting;
           if (!target || !preview.data) return;
           const seen = preview.data;
-          remove.mutate(
-            { id: target.id, seen },
-            {
-              onSuccess: (r) => {
-                const index = shown.findIndex((p) => p.id === target.id);
-                const next = shown[index + 1] ?? shown[index - 1];
-                setFocus({ id: next?.id ?? '', removed: target.id });
-                const title = M.deleted(r.name, r.photos, r.models);
-                const message = removalStatement(r);
-                if (
-                  r.correctionMessage ||
-                  r.undeliveredCorrections !== 0 ||
-                  r.secondChecks !== 0 ||
-                  r.undecided !== 0
-                )
-                  showReceipt({ title, message });
-                else toast(title + ' ' + message);
-              },
-              onError: (err) => {
-                if (
-                  !(err instanceof ApiError) ||
-                  err.code === 'unreachable' ||
-                  /^http-5/.test(err.code)
-                ) {
-                  showReceipt({
-                    title: `‘${seen.name}’ 프로젝트의 삭제 결과를 확인하지 못했습니다.`,
-                    message: removalStatement(seen, 'lost'),
-                  });
-                  return;
-                }
-                toast(err.message || M.deleteFailed);
-                const row = everything.find((p) => p.id === target.id);
-                if (row && err instanceof ApiError && err.code === 'project_removal_changed')
-                  reviewRemoval(row);
-              },
+          // 목록을 다시 읽어 마지막 프로젝트가 사라져도 결과는 부모 창에 남긴다.
+          void remove.mutateAsync({ id: target.id, seen }).then(
+            (r) => {
+              const index = shown.findIndex((p) => p.id === target.id);
+              const next = shown[index + 1] ?? shown[index - 1];
+              setFocus({ id: next?.id ?? '', removed: target.id });
+              const title = M.deleted(r.name, r.photos, r.models);
+              const message = removalStatement(r);
+              if (
+                r.correctionMessage ||
+                r.undeliveredCorrections !== 0 ||
+                r.secondChecks !== 0 ||
+                r.undecided !== 0
+              )
+                showReceipt({ title, message, removal: r });
+              else toast(title + ' ' + message);
+            },
+            (err: unknown) => {
+              if (
+                !(err instanceof ApiError) ||
+                err.code === 'unreachable' ||
+                /^http-5/.test(err.code)
+              ) {
+                showReceipt({
+                  title: `‘${seen.name}’ 프로젝트의 삭제 결과를 확인하지 못했습니다.`,
+                  message: removalStatement(seen, 'lost'),
+                  removal: seen,
+                  lostId: target.id,
+                });
+                return;
+              }
+              toast((err instanceof Error && err.message) || M.deleteFailed);
+              const row = everything.find((p) => p.id === target.id);
+              if (row && err instanceof ApiError && err.code === 'project_removal_changed')
+                reviewRemoval(row, seen);
             },
           );
         }}

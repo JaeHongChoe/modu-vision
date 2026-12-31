@@ -75,7 +75,7 @@ TOLD = {
     "learned_enhancement_requires_review", "normal_label_required", "miss_bound_exceeded", "independent_defect_missed",
     "no_independent_defect_check", "insufficient_good_score_variation", "calibration_defect_missed",
     "calibration_processing_failed", "stored_evaluation_required", "automatic_pass_suspended",
-    "automatic_pass_override_revoked", "automatic_pass_not_offered", "line_not_offered", "pass_candidate_held", "unverifiable_inputs",
+    "automatic_pass_override_revoked", "automatic_pass_not_offered", "line_not_offered", "pass_candidate_held", "no_completion_signal", "unverifiable_inputs",
     "redesignation_confirmation_required", "confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit",
     "inspection_region_changed", "inspection_region_incomplete", "inspection_region_missed",
     "inspection_region_normal_changed"}
@@ -539,7 +539,8 @@ def in_process(app, *, raises=False, **headers):
         def handle_request(self, request):
             async def answered():
                 reply = await self.inside.handle_async_request(request)
-                return reply.status_code, reply.headers, await reply.aread()
+                # As it was sent: the client decodes it once, by the headers that come with it.
+                return reply.status_code, reply.headers, b"".join([part async for part in reply.aiter_raw()])
             status, sent, content = asyncio.run(answered())
             return httpx.Response(status, headers=sent, stream=httpx.ByteStream(content), request=request)
 

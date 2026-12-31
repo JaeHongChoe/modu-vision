@@ -480,7 +480,7 @@ def test_no_sentence_names_the_kept_tool_of_an_earlier_release(cut, monkeypatch,
     spec = importlib.util.spec_from_file_location("prepared", upgrades.REPO / "deploy/prepared.py")
     prepared = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(prepared)
-    undo.mark(cut.data, cut.checkout, phase=phase, installing=True)
+    undo.mark(cut.data, cut.checkout, phase=phase, installing=True, asked=[])
     if earlier:
         of_an_earlier_release(cut.data, cut.checkout)
     for running in ("/tools of today/upgrade", None):
@@ -506,8 +506,10 @@ def test_no_sentence_names_the_kept_tool_of_an_earlier_release(cut, monkeypatch,
 
 
 def test_a_finished_upgrade_and_the_word_are_no_earlier_form():
-    assert undo.begun_earlier(dict(phase="switching", openedAt=None)) and undo.begun_earlier(dict(phase="returning"))
-    assert not undo.begun_earlier(dict(phase="switching", openedAt=None, installing=False)) and not undo.begun_earlier(dict(phase="returning", openedAt=LATER))
+    assert undo.begun_earlier(dict(phase="switching", openedAt=None)) and undo.begun_earlier(dict(phase="returning", asked=[]))
+    assert not undo.begun_earlier(dict(phase="switching", openedAt=None, installing=False)) and not undo.begun_earlier(dict(phase="opened", openedAt=LATER))
+    for word in (dict(openedAt=LATER), dict(installing=True), dict(installing=False, openedAt=LATER, finished=False)):   # K124
+        assert undo.begun_earlier(dict(phase="returning", **word)) and not undo.begun_earlier(dict(phase="returning", asked=[], **word))
 
 
 def test_the_places_that_can_name_the_kept_tool_are_these():

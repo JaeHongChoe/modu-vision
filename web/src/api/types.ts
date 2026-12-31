@@ -422,6 +422,7 @@ export interface DeleteProjectResult {
   name: string;
   undeliveredCorrections?: number | null;
   correctionIds?: string[];
+  unverifiedDecisionIds?: string[];
   correctionMessage?: string;
   photos: number;
   models: number;

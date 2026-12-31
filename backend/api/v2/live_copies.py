@@ -638,7 +638,8 @@ def _planned(db, root, pid):
 
 
 def _digests(root, pid):
-    """What the inspection says about this photo's bytes."""
+    """What the inspection says about this photo's bytes. A stored value that is no digest says nothing about them: the photo
+    is known by its file then, as where none was recorded."""
     from . import record_wait
     digests = set()
     if root.is_symlink():
@@ -652,10 +653,10 @@ def _digests(root, pid):
             with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=wait)) as db:
                 db.execute("begin")
                 if "digest" in {row[1] for row in record_wait.first(db, "pragma table_info(snapshots)")}:
-                    digests |= {value for value, in db.execute("select digest from snapshots where pid=?", (pid,)) if value}
+                    digests |= {value for value, in db.execute("select digest from snapshots where pid=?", (pid,)) if stored_values.sha256(value)}
                 if not digests and "result" in {row[1] for row in db.execute("pragma table_info(photos)")}:
                     digests |= {value for value, in db.execute(
-                        "select json_extract(result,'$.photoDigest') from photos where id=? and json_valid(result)", (pid,)) if value}
+                        "select json_extract(result,'$.photoDigest') from photos where id=? and json_valid(result)", (pid,)) if stored_values.sha256(value)}
     except (OSError, sqlite3.Error) as exc:
         if record_wait.busy(exc):
             # The caller can hold both stores for publication. A partial set cannot prove a different photo.

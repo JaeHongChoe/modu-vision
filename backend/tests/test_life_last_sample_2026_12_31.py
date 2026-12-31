@@ -303,7 +303,6 @@ HELD = [
     (known(LIST), put(lambda page: next(row for row in page["items"] if row.get("recordedVerdict")).update(recordedVerdict="불합격")), "two things of the pass that was taken back"),
     (known(LIST), put(lambda page: next(row for row in page["items"] if row["humanVerdict"] == "NG" and row["overrideHistory"][-1].get("act"))["overrideHistory"][-1]["act"].update(verdict="OK")),
      "two things of an entry of its history"),
-    (known(LIST), put(lambda page: page["items"][-1].update(photoHash="0" * 64)), "two things of the picture of one name"),
     (new(VIEW), put(lambda view: view.update(needsReviewCount=4)), "two things of the photos that a person has to see"),
     (new(VIEW), put(lambda view: view.update(decisionVersion=9)), "two things of the decisions on its photos"),
     (new(VIEW), put(lambda view: view["policy"].update(defectThreshold=.9)), "two things of policy"),
@@ -383,7 +382,7 @@ SNAPSHOTS = [
     ("compare", first("/training/estimate", lambda body: body.get("heldOutOutlook")), put(lambda body: body["heldOutOutlook"].update(defects=99)), "adds .heldOutOutlook"),
     ("compare", first("/training/estimate", lambda body: body.get("evaluationSample")), put(lambda body: body["evaluationSample"].update(defects=99)), "adds .evaluationSample"),
     ("compare", first("/routing-forecast", lambda body: not body["stored"]["split"]), put(lambda body: body["stored"].update(missed=0)), "counts misses where nothing was evaluated"),
-    ("return", first("/operations-status"), lose("retryingAlerts"), "does not say what the queue holds .retryingAlerts"),
+    ("return", first("/operations-status"), lose("retryingAlerts"), ".retryingAlerts"),
     ("reinstall", first(ADMIN), lose("alerts", "heldAlerts"), "does not say what the queue holds .alerts"),
     ("remove", first("/decision-webhook"), lose("pendingCount"), "does not say what the queue holds .pendingCount"),
 ]

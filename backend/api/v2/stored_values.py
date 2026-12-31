@@ -5,6 +5,7 @@ different kind is not permission. Never use these projections for a write.
 """
 from functools import lru_cache
 import json
+import re
 
 from . import pass_invariant, record_wait
 
@@ -98,6 +99,25 @@ def _count(value):
 
 def _number(value):
     return type(value) in (float, int) and -1e100 < value < 1e100
+
+
+def text(value):
+    """A single stored text (a reason, an error), or None. What another kind of value said is not known."""
+    return value if _text(value) else None
+
+
+def sha256(value):
+    """A stored digest of bytes, or None."""
+    return value if isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) else None
+
+
+def count(value):
+    return value if _count(value) else None
+
+
+def moment(value):
+    """A stored time that a clock and a calendar can have (until the year 9999), or None."""
+    return value if type(value) in (float, int) and 0 <= value < 253402300800 else None
 
 
 def _objects(value):
@@ -358,6 +378,7 @@ _PHOTO_FIELDS = {
     **dict.fromkeys(("heldModelGood", "modelWouldPass"), _boolean),
     **dict.fromkeys(("boxes", "regions", "readings"), _objects),
     **dict.fromkeys(("inspectionRegion", "enhancement"), lambda v: isinstance(v, dict)),
+    "photoDigest": lambda v: sha256(v) is not None,   # ``inspection_evidence.DIGEST``
     "candidates": _candidates, "handled": _handled, "verdictAtThreshold": lambda v: v in WORDS,
 }
 

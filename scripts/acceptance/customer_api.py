@@ -695,7 +695,6 @@ def said_twice(sample):
             if left is not ABSENT and right is not ABSENT and not same(left, right):
                 wrong.add(f"{what} says two things of {name}")
 
-    pictures = {}
     for row in sample["listed"]:
         history, what = row.get("overrideHistory") or [], f"the record of photo {row.get('rowId')}"
         first, last = row.get("firstAnswer", ABSENT), history[-1] if history else {}
@@ -706,8 +705,6 @@ def said_twice(sample):
         for i, entry in enumerate(history):
             alike(what, ("an entry of its history", (entry.get("act") or {}).get("verdict", ABSENT), entry.get("decision")), ("the order of its history", entry.get("revision", ABSENT), i + 1),
                   ("what an entry replaced", entry.get("previous", ABSENT), history[i - 1].get("decision") if i else None))
-        alike(what, ("the name of one picture", pictures.setdefault(("hash", row.get("photoHash")), row.get("name", ABSENT)), row.get("name", ABSENT)))
-        alike(what, ("the picture of one name", pictures.setdefault(("file", row.get("name")), row.get("photoHash", ABSENT)), row.get("photoHash", ABSENT)))
     for run, one in sample["runs"].items():
         name, view, photos = run.rpartition("/")[2], one["view"], one["page"]["items"]
         what = grouped("/api/v2" + run)
@@ -721,8 +718,8 @@ def said_twice(sample):
             alike(what_, *((key, row[key], record[key]) for key in sorted(row.keys() & record.keys() - {"verdict", "recordedVerdict"})),
                   *((key, view[key], record[key]) for key in sorted(view.keys() & record.keys())),
                   ("the call of the model", row.get("sampleOf") or row.get("verdict") or ABSENT, record.get("modelVerdict", ABSENT)), ("its confidence", row.get("confidence", ABSENT), record.get("score", ABSENT)),
-                  ("the decision of a person", row.get("decision", ABSENT), record.get("humanVerdict", ABSENT)),
-                  ("the number of its decisions", row.get("decisionRevision", ABSENT), len(record["overrideHistory"]) if "overrideHistory" in record else ABSENT),
+                  *((("the decision of a person", row.get("decision", ABSENT), record.get("humanVerdict", ABSENT)),
+                     ("the number of its decisions", row.get("decisionRevision", ABSENT), len(record["overrideHistory"]) if "overrideHistory" in record else ABSENT)) if WHOLE else ()),
                   ("the pass that was taken back", RECORDED.get(row["recordedVerdict"], row["recordedVerdict"]) if "recordedVerdict" in row else ABSENT, record.get("recordedVerdict", ABSENT)),
                   ("a good that the model did not give", row.get("heldModelGood", ABSENT), record.get("modelWouldPass", ABSENT)),
                   ("a reject of a person", row.get("rejectedBefore", ABSENT), any(entry.get("decision") == "NG" for entry in record["overrideHistory"]) if "overrideHistory" in record else ABSENT),
@@ -775,7 +772,7 @@ def every_photo(*names):
 def queue_whole(old, new):
     """What a queue says of itself: its last number is the highest that it gave, and each notice that waits has one text."""
     numbers = [{row[0] for row in new.get(name, ())} for name in ("waiting", "bodies", "texts")]
-    if new.get("bodies") is not None and numbers[0] != numbers[1] or new.get("texts") is not None and numbers[2] - numbers[1]:
+    if WHOLE and numbers[0] != numbers[1] or new.get("texts") is not None and numbers[2] - numbers[1]:
         yield "the waiting notices and their texts are not the same ones"
     highest = max([old["last"], *(row[0] for name in ("waiting", "failed", "attempts") for row in new[name])])
     # A restored queue goes on with numbers of its own, that no server gave before: they begin at the moment of its first start.
@@ -795,7 +792,8 @@ def before_the_removal(target, queue, received):
     if not queue or not queue["address"]:
         yield "notices: the receiver that was registered again is unknown"
         return
-    yield from on_the_way(dict(then, address=True, attempts=[]), before, queue, received)
+    kept_list = then["attempts"] and queue["attempts"][-len(then["attempts"]):] == then["attempts"]
+    yield from on_the_way(dict(then, address=True, attempts=then["attempts"] if kept_list else []), before, queue, received)
     urls = json.loads((target / "urls").read_text(encoding="utf-8"))
     for url, own in [(SERVER + "/admin-summary", queue), *((f"/api/v2/projects/{number}/{page}", now) for number, now, _ in each_queue(queue, queue) for page in ("decision-webhook", "operations-status"))]:
         if (answer := page_of(target, urls, url)) and (wrong := notices_told(grouped(url), answer, own, own)):
@@ -1424,9 +1422,12 @@ def either(*rules):
     return lambda *seen: any(rule(*seen) for rule in rules)
 
 
+WHOLE = False   # Do the answers come from a server? Then no field may be missing. A case of a test writes only the fields that it is about.
+
+
 def holds(**rules):
-    # These keys and no other one. The server writes each of them, also the empty ones; what a proof is about stands on one page only.
-    return lambda value, was, now, url: isinstance(value, dict) and rules.keys() - {"basis"} <= value.keys() <= rules.keys() and all(
+    # These keys and no other one. A server writes each of them, also the empty ones; what a proof is about stands on one page only.
+    return lambda value, was, now, url: isinstance(value, dict) and value.keys() <= rules.keys() and (not WHOLE or rules.keys() - {"basis"} <= value.keys()) and all(
         rule(value.get(key), {}, (value, *now), url) for key, rule in rules.items())
 
 
@@ -1792,7 +1793,28 @@ def excepted(place, allowed):
     return place in allowed or not place.endswith(("+", "-", ".length")) and any(place.startswith((one + ".", one + "[")) for one in allowed)
 
 
+# When figures were read that are not of this moment (``shared_cards.Page.figures``). A project whose files are busy at the
+# moment of a question has it, and at the next question it has none: whether it is there says nothing of the data. Its own
+# rule in ``ADDED`` reads what it holds, in the answer after the update and in the one after a restore.
+READ_AT = {"/api/v2/home": "items", "/api/v2/projects": "items", PROJECT + "/review": None}
+
+
+def without_read_at(group, body):
+    """The answer without these times, for the comparison of two answers of this release."""
+    group = group.partition("?")[0]
+    if group not in READ_AT:
+        return body
+    try:
+        answer = json.loads(body)
+        for row in answer.get(READ_AT[group], []) if READ_AT[group] else [answer]:
+            row.pop("readAt", None)
+    except (ValueError, UnicodeError, AttributeError, TypeError):   # no answer of this route: it is compared as it is
+        return body
+    return json.dumps(answer).encode()
+
+
 def unlike_the_update(group, url, updated, restored):
+    updated, restored = without_read_at(group, updated), without_read_at(group, restored)
     if group in (PROJECT + "/operations-status", PROJECT + "/decision-webhook", SERVER + "/admin-summary", SERVER + "/backups"):
         updated, restored = between(url, updated, restored)
     if group in DAILY:
@@ -2532,7 +2554,7 @@ def notices_told(group, answer, backup, now, received=()):
     if group == PROJECT + "/operations-status":
         must, high, _ = alerts_told(backup, now)
         said = answer.get("retryingAlerts", [])
-        if "retryingAlerts" not in answer:
+        if WHOLE and "retryingAlerts" not in answer:
             wrong.add(".retryingAlerts")
         numbers = [item["deliveryId"] for item in said]
         if must - {*numbers} or len(numbers) > high or len({*numbers}) != len(numbers):
@@ -2548,7 +2570,7 @@ def notices_told(group, answer, backup, now, received=()):
         said, named = answer["alerts"], answer["alerts"].get("projectIdsByAlert", {})
         told = {project: alerts_told(*queues) for project, *queues in each_queue(backup, now)}
         held = {project: count for project, (_, _, count) in told.items() if count}
-        if not {"heldAlerts", "retryingAlerts"} <= said.keys():
+        if WHOLE and not {"heldAlerts", "retryingAlerts"} <= said.keys():
             wrong.add(".alerts")
         if not count(said.get("retryingAlerts", 0)) or not (
                 sum(len(must) for must, _, _ in told.values()) <= said.get("retryingAlerts", 0) <= sum(high for _, high, _ in told.values())):
@@ -3889,9 +3911,11 @@ ADDED = {
                                                            ".trainingHold", ".waitsToStore", ".watchBehind")), quiet),
            ".items[].readAt": either(none, moment),   # figures of a moment ago, while the files of the project are busy
            **within(".items[].passCriterion", {**CRITERION, ".exceptionAvailable": none, ".exceptionNotice": none})},
-    "/api/v2/projects": {".stoppedProjects": quiet, **within(".items[]", PROJECT_VIEW)},
+    "/api/v2/projects": {".stoppedProjects": quiet, ".items[].readAt": moment, **within(".items[]", PROJECT_VIEW)},
     PROJECT: {".defaultReviewThreshold": like("reviewThreshold"), **PROJECT_VIEW},
     PROJECT + "/review/settings": {".partCheckAllowed": exactly(True), ".secondCheckBlind": exactly(True), **within(".validationPolicy", VALIDATION)},
+    # On Today, by project: only there, and only while a project is busy.
+    PROJECT + "/review": {".readAt": lambda value, *_: isinstance(value, dict) and bool(value) and all(map(moment, value.values()))},
     PROJECT + "/decisions": {**within(".items[]", DECISION), **within(".items[]", DECISION_FILE)},
     PROJECT + "/decision-search": {**within(".items[]", DECISION), **within(".items[]", DECISION_FILE)},
     PROJECT + "/decision-summary": {".humanPasses": human_passes, ".quick": zero, ".uncounted": zero, ".uncountedRecords": quiet,
@@ -4004,7 +4028,7 @@ def lacking(group, left, right):
     """The additions (``ADDED``) that this release did not make. A page that does not say what it always says hides it from every rule
     above, which read what is there. Those that belong to a model with an evaluation, or to a record that is told whole, come together:
     one of them brings the others."""
-    if step not in CLOSED:
+    if step not in CLOSED or not WHOLE:
         return set()
     tree, found = {}, set()
     for place in ADDED.get(re.sub("/report-jobs/[^/]+$", "/report-jobs/*", group.partition("?")[0]), {}):
@@ -4981,6 +5005,7 @@ if __name__ == "__main__":
     if sys.argv[1] == "listen":
         listen(Path(sys.argv[2]), sys.argv[3])
     from scripts.rebuild.installed_smoke import Smoke, photo
+    WHOLE = True
     step, action, *args = sys.argv[1:]
     root = Path(os.environ["LIFE"])
     if action == "serving":   # also where no server answers

@@ -8,14 +8,16 @@ import json
 import os
 import random
 import sqlite3
+import threading
 from collections import Counter
 from contextlib import closing
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from backend.api.v2 import carried, decision_records as ledger, held_now, inspection, operation_trends as trends, pass_stops
-from backend.api.v2 import review_queue as queue, store, stored_values, waiting_order, waiting_records
+from backend.api.v2 import review_queue as queue, store, stored_values, unstarted, waiting_order, waiting_records
 from backend.api.v2.errors import ApiV2Error
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.test_copy_folders_follow_2026_12_23 import floor  # noqa: F401  (fixture)
@@ -637,3 +639,79 @@ def test_the_loop_corrects_the_receiver_and_takes_the_copy_out_of_the_pass_folde
     until(lambda: stored() == ("재검", DOUBT), 60)
     assert [item["reason"] for item in floor.api.get(floor.base + "/review").json()["items"]] == ["stored_unreadable"]
     floor.check(part, "재검")
+
+
+def one_round(project_):
+    """One round of ``carried.follow_up`` itself, with its threads and what holds a fault of one project."""
+    class Once:
+        def __init__(self):
+            self.had = set()
+
+        def wait(self, interval=None):
+            first = threading.get_ident() not in self.had
+            self.had.add(threading.get_ident())
+            return not first
+
+        def is_set(self):
+            return False
+
+    app = SimpleNamespace(state=SimpleNamespace(project_dir=Path(project_["project_dir"]).parent, inspection_shutdown=Once()))
+    loop = carried.follow_up(app)
+    for thread in {loop, *getattr(app.state, "inspection_threads", ())}:
+        thread.join(60)
+        assert not thread.is_alive()
+    compared(project_)
+
+
+@pytest.fixture
+def three(reviewers, monkeypatch):  # noqa: F811
+    """Three inspections with a passed photo each, in the order in which the round comes to them."""
+    api, _, base, project_ = reviewers
+    for name in ("a.png", "b.png", "c.png"):
+        run = upload(api, base, [name])
+        decide(api, run, terminal(api, run), 1, "OK", 0, visibleMs=700).raise_for_status()
+    # Whoever else would find the change: only the look is asked here.
+    monkeypatch.setattr(carried, "unreadable_action", lambda db, pids: None)
+    home = inspection.home(project_)
+    runs = [entry.name for entry in os.scandir(home) if entry.name[0] != "." and (home / entry.name / "run.sqlite").is_file()]
+    assert len(runs) == 3
+
+    def verdicts():
+        with ledger.connection(store.v2_dir(project_)) as db:
+            return [json.loads(db.execute("select body from mes.decisions where id=?", (run + "-1",)).fetchone()[0])["verdict"]
+                    for run in runs]
+
+    assert verdicts() == ["합격"] * 3
+    return SimpleNamespace(project=project_, home=home, runs=runs, verdicts=verdicts)
+
+
+@pytest.mark.parametrize("settled", [0, 10 ** 18], ids=["known from now on", "changed just now"])
+def test_the_round_comes_to_the_inspections_behind_a_healthy_one(three, monkeypatch, settled):
+    monkeypatch.setattr(carried, "SETTLED_NS", settled)
+    for run in three.runs[1:]:
+        change_outside(three.home / run / "run.sqlite")
+    one_round(three.project)
+    assert three.verdicts() == ["합격", "재검", "재검"]
+    assert not unstarted.step_failed(store.v2_dir(three.project), "Decision follow-up failed")
+
+
+def test_a_fault_at_one_inspection_keeps_no_other_from_its_look_and_is_told_once(three, monkeypatch, caplog):
+    first, _, last = three.runs
+    change_outside(three.home / last / "run.sqlite")
+    mark = carried._mark
+
+    def fails(root, *given, **more):
+        if root.name == first:
+            raise ValueError("no such thing")
+        return mark(root, *given, **more)
+
+    told = lambda: [record.getMessage() for record in caplog.records if "could not be looked at" in record.getMessage()]  # noqa: E731
+    with monkeypatch.context() as patch:
+        patch.setattr(carried, "_mark", fails)
+        for _ in range(3):
+            one_round(three.project)
+            assert three.verdicts() == ["합격", "합격", "재검"]
+    assert len(told()) == 1 and first in told()[0]
+    change_outside(three.home / first / "run.sqlite")
+    one_round(three.project)   # the fault is gone, and the inspection was not taken for known
+    assert three.verdicts() == ["재검", "합격", "재검"] and len(told()) == 1

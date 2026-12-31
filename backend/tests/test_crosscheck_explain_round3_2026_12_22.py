@@ -53,12 +53,12 @@ def test_photo_cache_after_restore(server, monkeypatch, suffix):
     original = (root / "1").read_bytes()
     Image.new("RGB", (80, 32), "white").save(root / "1", "PNG")
     image = url.removesuffix("explanation") + suffix
-    before = api.get(image)
-    before.raise_for_status()
+    refused = api.get(image)   # not the photo that was judged: since Z26 it is not shown either, at none of the addresses
+    assert (refused.status_code, refused.json()["code"]) == (409, "photo_changed")
     assert api.get(url).json()["reasonCode"] == "photo_changed"
     (root / "1").write_bytes(original)
     after = api.get(image)
-    after.raise_for_status()
+    after.raise_for_status()   # neither a picture of the other file nor the refusal itself was kept
     picture = api.get(url + ".png")
     if picture.status_code in (409, 422):
         return

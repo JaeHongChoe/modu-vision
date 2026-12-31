@@ -132,7 +132,6 @@ def test_z45_missing_copy_is_named(site):
         assert "a.bmp" in refused.text
 
 
-@finding("Z46 a typed but invalid photoDigest breaks the result lookup")
 def test_z46_unreadable_digest_refuses_one_picture(camera):
     c = camera
     admit(c)
@@ -288,7 +287,6 @@ def test_z51_slow_clock_never_reports_a_delay(camera, monkeypatch):
         assert state["behind"]
 
 
-@finding("Z52 the older pass basis has no completion field and passes the ledger check")
 def test_z52_old_basis_at_reevaluation(default_watch, monkeypatch):
     c = default_watch
     from backend import release_gate

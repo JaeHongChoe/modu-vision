@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { grayTiff, partImage, png } from './images';
 import { blobPhoto, photosOf, waitForMarks, waitForSeen } from './label-photos';
-import { api, fixture, upload } from './site-helpers';
+import { api, call, confirmScratchStart, fixture, pickStrength, upload } from './site-helpers';
 
 async function pick(page: Page) {
   const chooser = page.waitForEvent('filechooser');
@@ -599,4 +599,279 @@ test('SV19 폴더 검사 판정의 답과 재조회를 잃으면 저장되지 �
   await page.waitForTimeout(500);
   const body = await page.locator('body').innerText();
   expect(body).not.toContain('저장되지 않은 판정이');
+});
+
+for (const kind of ['불량 없음', '박스', '마스크'] as const) {
+  test(`SV21 ${kind} 재전송의 판 충돌 뒤 읽을 수 없을 때 이동 물음이 첫 저장을 부정하지 않는다`, async ({
+    page,
+  }) => {
+    const mask = kind === '마스크';
+    const id = await open(page, mask ? 'segmentation' : 'detection');
+    await waitForSeen(page);
+    const replies: number[] = [];
+    await page.route(mask ? '**/mask' : '**/annotation', async (route) => {
+      if (route.request().method() !== 'PUT') return route.continue();
+      const response = await route.fetch();
+      replies.push(response.status());
+      if (replies.length === 1) return route.abort('connectionreset');
+      return route.fulfill({ response });
+    });
+    await page.route('**/photos/counts*', (r) =>
+      replies.length ? r.abort('connectionreset') : r.continue(),
+    );
+    if (kind === '불량 없음') await page.keyboard.press('Shift+N');
+    else if (mask) {
+      const area = page.getByRole('application', { name: /마스크 편집 영역/ });
+      const box = (await area.boundingBox())!;
+      await page.mouse.move(box.x + box.width * 0.36, box.y + box.height * 0.35);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.36, box.y + box.height * 0.53, { steps: 7 });
+      await page.mouse.up();
+      await page.getByRole('button', { name: '저장', exact: true }).click();
+    } else {
+      await page.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
+      await page.keyboard.press('Enter');
+    }
+    const line = page.locator('.save-line');
+    await expect(line).toContainText('확인하지 못했습니다');
+    await line.getByRole('button', { name: '다시 저장' }).click();
+    await expect(line.getByRole('button', { name: '다시 불러오기' })).toBeVisible();
+    expect(replies[1]).toBe(409);
+    const [stored] = await photosOf(id);
+    if (mask) expect(stored?.maskClasses).toEqual(['흠']);
+    else if (kind === '박스') expect(stored?.boxes).toHaveLength(1);
+    else expect(stored?.reviewed).toBe(true);
+    await page.locator('a[href="/"]').first().click();
+    const question = page.getByRole('alertdialog');
+    await expect(question).toBeVisible();
+    const text = await question.innerText();
+    test.fail(true, '이미 저장된 첫 전송도 저장하지 않았다고 말한다');
+    expect(text).not.toMatch(/저장하지 (못한|않은)/);
+  });
+}
+
+test('SV22 학습 시작 응답을 잃고 재전송만 거절되어도 실행 중인 학습을 시작하지 못했다고 하지 않는다', async ({
+  page,
+}) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '다시 누른 시작',
+    task: 'classification',
+    variant: 'goodbad',
+    normalLabel: '양품',
+  });
+  await upload(
+    id,
+    Array.from({ length: 16 }, (_, i) => ({
+      name: `${i}.png`,
+      path: `${i < 8 ? '양품' : '흠'}/${i}.png`,
+      buffer: partImage(i + 400, i >= 8),
+    })),
+  );
+  await page.goto(`/p/${id}/train`);
+  await pickStrength(page, '빠르게');
+
+  await confirmScratchStart(page);
+  let job = '';
+  const keys: string[] = [];
+  await page.route(/\/training$/, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    keys.push(route.request().headers()['idempotency-key']!);
+    if (keys.length === 1) {
+      const response = await route.fetch();
+      expect(response.status()).toBe(202);
+      job = (await response.json()).id;
+      return route.abort('connectionreset');
+    }
+    return route.fulfill({ status: 507, json: { code: 'disk_nearly_full', message: '공간 부족' } });
+  });
+  let text: string;
+  try {
+    await page.getByRole('button', { name: '학습 시작', exact: true }).click();
+    await expect.poll(() => keys.length).toBe(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    const alert = page.getByRole('alert').first();
+    await expect(alert).toBeVisible();
+    text = await alert.innerText();
+    const recorded = await api<{ state: string }>('/projects/' + id + '/jobs/' + job);
+    expect(['queued', 'running', 'done']).toContain(recorded.state);
+  } finally {
+    if (job)
+      await call('/projects/' + id + '/jobs/' + job + '/cancel', { method: 'POST', json: {} });
+  }
+  test.fail(
+    true,
+    '같은 키의 재전송이 거절되자 서버가 이미 접수한 첫 학습까지 시작하지 못했다고 한다',
+  );
+  expect(text).not.toMatch(/학습을 시작하지 못했습니다|학습을 시작하지 않았습니다/);
+});
+
+/** 취소 때에는 확인하지 못하고, 다시 고를 때부터 접수 내역을 읽을 수 있다. */
+async function selectAfterCancel(page: Page, id: string, choose: () => Promise<void>) {
+  let release!: () => void;
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  let asked = 0;
+  await page.route(/\/jobs\/[^/?]+$/, async (route) => {
+    if (++asked > 2) return route.continue();
+    await held;
+    return route.abort('connectionreset');
+  });
+  try {
+    await choose();
+    await expect.poll(() => asked).toBe(1);
+    await expect.poll(async () => (await photosOf(id)).length).toBe(1);
+    await page.getByRole('button', { name: '업로드 취소' }).click();
+    release();
+    await expect(page.getByRole('button', { name: '사진 목록 다시 읽기' })).toBeVisible();
+    await choose();
+    await expect.poll(() => asked).toBeGreaterThan(2);
+  } finally {
+    release();
+  }
+}
+
+async function pendingComparison(page: Page) {
+  const { id } = await api<{ id: string }>('/projects', {
+    task: 'detection',
+    name: '읽기가 멈춘 사진',
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(File.prototype, 'lastModified', { get: () => 1700000000000 });
+    File.prototype.arrayBuffer = () => new Promise<ArrayBuffer>(() => undefined);
+  });
+  await page.goto('/p/' + id + '/data');
+  const choose = async () => {
+    const chooser = page.waitForEvent('filechooser');
+    await page
+      .getByRole('button', { name: /^사진 (선택|더 넣기)$/ })
+      .first()
+      .click();
+    await (
+      await chooser
+    ).setFiles({ name: 'part.png', mimeType: 'image/png', buffer: blobPhoto(7).buffer });
+  };
+  await selectAfterCancel(page, id, choose);
+  const panel = page.locator('.upload.warn');
+  await expect(panel).toContainText('비교하고 있습니다');
+  return { id, choose, panel };
+}
+
+test('SV23 전송한 파일 하나의 읽기가 끝나지 않아도 비교에서 빠져나올 수 있다', async ({ page }) => {
+  const { panel } = await pendingComparison(page);
+  await page.waitForTimeout(9000);
+  const blocked =
+    (await panel.getByText(/비교하고 있습니다/).isVisible()) &&
+    !(await panel.locator('button:enabled').count());
+  test.fail(true, '접수 내역의 한도와 별개로 비교를 기다려 안내에 단추가 돌아오지 않는다');
+  expect(blocked).toBe(false);
+});
+
+test('SV24 같은 경로의 두 파일 중 뒤에 있는 사진만 저장됐을 때 그 한 장을 다시 넣지 않는다', async ({
+  page,
+}) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    task: 'detection',
+    name: '같은 이름의 두 사진',
+  });
+  await page.addInitScript(() =>
+    Object.defineProperty(File.prototype, 'lastModified', { get: () => 1700000000000 }),
+  );
+  await page.goto('/p/' + id + '/data');
+  // 두 하위 폴더의 같은 이름이 검출에서는 한 경로가 된다. 여기서는 그 순서를 고정한다.
+  const choose = async () => {
+    const chooser = page.waitForEvent('filechooser');
+    await page
+      .getByRole('button', { name: /^사진 (선택|더 넣기)$/ })
+      .first()
+      .click();
+    await (
+      await chooser
+    ).setFiles(
+      [Buffer.from('broken'), blobPhoto(7).buffer].map((buffer) => ({
+        name: 'part.png',
+        mimeType: 'image/png',
+        buffer,
+      })),
+    );
+  };
+  await selectAfterCancel(page, id, choose);
+  const panel = page.locator('.upload.warn');
+  await expect(panel.getByRole('button').first()).toBeVisible();
+  const next = panel.getByRole('button', { name: /앞선 전송을 그만두고.*1장 보내기/ });
+  if ((await next.isVisible()) && !(await panel.getByText(/중복될 수 있습니다/).isVisible())) {
+    const answer = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().includes('/imports?'),
+    );
+    await next.click();
+    await answer;
+    await expect(page.getByRole('button', { name: '업로드 취소' })).toHaveCount(0);
+  }
+  const count = (await photosOf(id)).length;
+  test.fail(
+    true,
+    '건너뛴 첫 파일을 저장된 것으로 짚어, 이미 들어간 뒤 파일을 새 번호로 한 번 더 올린다',
+  );
+  expect(count).toBe(1);
+});
+
+test('SV25 판정의 답을 잃고 행이 잠시 비어 있어도 10초 뒤 다시 묻는다', async ({ page }) => {
+  const { project, run } = JSON.parse(await fixture('review_walk_fixture')) as {
+    project: string;
+    run: string;
+  };
+  await page.goto(`/p/${project}/operate/inspect/${run}`);
+  await page.getByRole('button', { name: '확인 시작', exact: true }).first().click();
+  await page.locator('.review[data-confirm-photo]').waitFor();
+  let sent = false;
+  let reads = 0;
+  await page.route('**/decision', async (r) => {
+    sent = true;
+    return r.fulfill({ status: 504, body: 'gateway timeout' });
+  });
+  // 사진 한 장의 첫 두 조회만 성공한 빈 쪽이다. 세 번째부터는 실제 서버에 닿는다.
+  await page.route('**/inspections/*/photos?*', (r) => {
+    if (!sent) return r.continue();
+    if (new URL(r.request().url()).searchParams.get('limit') !== '1') return r.continue();
+    return ++reads <= 2 ? r.fulfill({ json: { items: [], nextCursor: null } }) : r.continue();
+  });
+  await page.keyboard.press('f');
+  await expect.poll(() => reads).toBe(2);
+  const notice = page.locator('.unsaved-decisions:not(:empty)').first();
+  await expect(notice).toContainText('저장되었는지 확인하지 못한 판정');
+  await page.waitForTimeout(12000);
+  test.fail(true, '빈 쪽은 오류가 아니어서 10초 간격의 재조회가 멎는다');
+  expect(reads).toBeGreaterThan(2);
+});
+
+test('SV26 이 창이 보낸 첫 획이 저장됐을 때 복구본 안내가 다른 곳의 수정이라고 하지 않는다', async ({
+  page,
+}) => {
+  const { paint } = await lostStroke(page);
+  await page.getByRole('button', { name: '되돌리기', exact: true }).click();
+  await paint(0.71);
+  await page.locator('.save-line').getByRole('button', { name: '다시 저장' }).click();
+  const offer = page.locator('.mask-recovery');
+  await expect(offer.getByRole('button', { name: '획 복원' })).toBeEnabled();
+  await expect(page.locator('.save-line')).toContainText('앞서 보낸 마스크가 저장되어');
+  const message = await offer.innerText();
+  test.fail(true, '이 창의 첫 저장임을 확인한 뒤에도 다른 곳에서 바꿨다고 한다');
+  expect(message).not.toContain('다른 곳에서');
+});
+
+test('SV27 접수 내역을 읽고도 비교 중인 사진을 다시 고르면 묻지 않고 두 번째로 저장하지 않는다', async ({
+  page,
+}) => {
+  const { id, choose, panel } = await pendingComparison(page);
+  await page.waitForTimeout(1200);
+  const pickAgain = page.getByRole('button', { name: /^사진 (선택|더 넣기)$/ }).first();
+  if ((await panel.isVisible()) && (await pickAgain.isVisible()) && (await pickAgain.isEnabled())) {
+    await choose();
+    await page.waitForTimeout(1600);
+    await expect(page.getByRole('button', { name: '업로드 취소' })).toHaveCount(0);
+  }
+  const count = (await photosOf(id)).length;
+  test.fail(true, '비교 중에 같은 파일을 다시 고르자 동의 없이 새 전송으로 한 장이 더 생긴다');
+  expect(count).toBe(1);
 });

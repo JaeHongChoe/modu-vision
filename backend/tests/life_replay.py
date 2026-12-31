@@ -176,7 +176,7 @@ class Life:
         ended = datetime.fromtimestamp(run["ended"], timezone.utc)
         api = SimpleNamespace(origin="", http=SimpleNamespace(get=lambda url, timeout=0: read(url)), v2=lambda method, path, **kw: call(method, "/api/v2" + path, **kw), wait=follow, call=call)
         # The photos of the last batch are the recorded ones: two others would be other parts.
-        with changed(root=root, step=stage, api=api, fail=errors.append, result=lambda line: None, notices_in=queue, service=lambda: None, clock=lambda: ended, decide=decide,
+        with changed(WHOLE=True, root=root, step=stage, api=api, fail=errors.append, result=lambda line: None, notices_in=queue, service=lambda: None, clock=lambda: ended, decide=decide,
                      notices=lambda: deepcopy(events if phase[0] else events[:before]), mark=lambda *_, **__: None, routes=lambda: listed,
                      photo=lambda *_: (b"x",), time=SimpleNamespace(sleep=lambda _: None, time=lambda: run["ended"]),
                      **({} if published is None else dict(published=published))):

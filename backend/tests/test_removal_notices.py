@@ -177,7 +177,8 @@ def test_unknown_across_receipt_upgrade(controlled_index, session, reviewers, mo
             db.execute("drop table notice_corrections")
         decision_records.forget(directory)
     seen = seen_before(case)
-    assert seen["undeliveredCorrections"] is None and seen["correctionIds"] == [case.id]
+    assert seen["undeliveredCorrections"] is None and seen["correctionIds"] == []
+    assert seen["unverifiedDecisionIds"] == [case.id]
     assert seen["secondChecks"] is None and seen["undecided"] is None
     if route == "assistant":
         rid, _, card = pending(session, "delete_project", dict(project_id=case.project["id"]))

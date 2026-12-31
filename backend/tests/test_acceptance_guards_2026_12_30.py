@@ -243,6 +243,47 @@ def test_a_list_inside_an_added_object_is_read_by_the_rule_of_the_object(compare
     assert all(" adds .sessionReuse" in error for error in errors)
 
 
+READ = "2026-12-31T04:05:06.700000+00:00"
+TODAY = P + "/review?summary=true&includeOtherProjects=true"
+
+
+def shown(path, *read_at):
+    """An answer of the page, with the time at which its figures were read where one is given."""
+    told = dict(readAt=read_at[0]) if read_at else {}
+    if path == TODAY:
+        return dict(items=[], counts={}, otherProjects={}, unavailable={}, **told)
+    return dict(items=[dict(dict(id="p", projectId="p", name="a goodbad b"), **told)])
+
+
+@pytest.mark.parametrize("path, read_at, right", [
+    *((path, read_at, right) for path in ("/projects", "/home") for read_at, right in (
+        ((), True), ((READ,), True), (("soon",), False), ((7,), False), (("2026-12-31T04:05:06",), False))),
+    ("/projects", (None,), False), ("/home", (None,), True),   # the list says it only of a busy project
+    *((TODAY, read_at, right) for read_at, right in (
+        ((), True), (({"p": READ},), True), (({"p": READ, "q": READ},), True), (({},), False), (({"p": None},), False), ((READ,), False)))])
+def test_the_time_of_figures_of_a_moment_ago_is_named_where_a_project_can_be_busy(compare, path, read_at, right):  # noqa: F811
+    errors = compare({path: shown(path)}, {path: shown(path, *read_at)})
+    assert (errors == []) is right, errors
+    assert all("readAt" in error for error in errors)
+
+
+@pytest.mark.parametrize("path, first, second", [
+    *((path, first, second) for path in ("/projects", "/home") for first, second in (
+        ((), (READ,)), ((READ,), ()), ((READ,), (READ.replace("06", "09"),)))),
+    ("/home", (None,), (READ,)), ("/home", (READ,), (None,)),
+    (TODAY, (), ({"p": READ},)), (TODAY, ({"p": READ},), ()), (TODAY, ({"p": READ},), ({"q": READ},))])
+def test_a_project_can_be_busy_after_the_update_or_after_the_restore_alone(tmp_path, compare, path, first, second):  # noqa: F811
+    """A restore is held against the answer after the update: that a project was busy at one of the two moments is no difference."""
+    (tmp_path / "compare").mkdir()
+    (tmp_path / "compare/0").write_bytes(blob(shown(path, *first)))
+    (tmp_path / "compare/0.status").write_text("200")
+    assert compare({path: shown(path)}, {path: shown(path, *second)}, step="restore-1") == []
+    other = shown(path, *second)
+    other["items" if path == TODAY else "stoppedProjects"] = [dict(id="x")]
+    assert any("differs from the answer after the update" in error for error in
+               compare({path: shown(path)}, {path: other}, step="restore-1"))
+
+
 # ---------- one to one, by identity, in every project
 
 def text(**values):
@@ -2135,9 +2176,9 @@ def test_the_warning_of_a_copy_stands_while_the_file_lies_in_the_pass_folder(jou
 
 @pytest.mark.parametrize("key", ["correctionWarning", "passCopyWarning"])
 def test_no_warning_stays_when_the_receiver_has_every_correction(key):
-    clean = dict(status=dict(correctionWarning=None, passCopyWarning=None), runs={R: dict(view={}, photos=[{}, {}])})
+    clean = dict(status=dict(correctionWarning=None, passCopyWarning=None), runs={R: dict(view={}, page=dict(items=[{}, {}]))})
     assert not [*life.no_warning_left(P, clean, [R])]
-    for path, one in ((P + "/operations-status", clean["status"]), (R, clean["runs"][R]["view"]), ("photos", clean["runs"][R]["photos"][1])):
+    for path, one in ((P + "/operations-status", clean["status"]), (R, clean["runs"][R]["view"]), ("photos", clean["runs"][R]["page"]["items"][1])):
         one[key] = life.warning(key)
         found = [*life.no_warning_left(P, clean, [R])]
         one.pop(key)

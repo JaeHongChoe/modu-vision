@@ -158,7 +158,8 @@ NONE_MATCHES = ""
 def _recorded_digests(db, pids):
     """The SHA-256 of the bytes each photo was judged from. None: the inspection recorded none, as releases before this
     did for uploads and folders, or the photo was never judged. ``NONE_MATCHES``: it should have, and does not say it (or
-    says two), so no file is known to be the photo.
+    says two, or what stands there is no digest), so no file is known to be the photo. An error or a reason that cannot be
+    read explains no missing digest.
 
     The fact that tells the two apart is ``RECORDS``, or the column of a watch, which every release with a watch filled."""
     chosen = json.dumps(list(pids))
@@ -167,7 +168,7 @@ def _recorded_digests(db, pids):
     secured = dict(db.execute("select pid,digest from snapshots where pid in (select value from json_each(?))",
                               (chosen,)).fetchall()) if watched else {}
     must = watched or "run" in has and any(
-        row[0] for row in db.execute(f"select json_extract(spec,'$.{RECORDS}') from run where json_valid(spec)"))
+        row[0] not in (None, "false") for row in db.execute(f"select json_type(spec,'$.{RECORDS}') from run where json_valid(spec)"))
     found = dict.fromkeys(pids)
     for pid, valid, said, raw in db.execute(
             f"""select id,json_valid(result),
@@ -182,15 +183,16 @@ def _recorded_digests(db, pids):
                 digest, error, reason = (result.get(name) for name in (DIGEST, "processingError", "reason"))
             except (ValueError, TypeError, AttributeError):
                 digest = error = reason = None
-        told = {value for value in (digest, secured.get(pid)) if value}
-        item = dict(processingError=error, reason=reason)
-        if len(told) == 1:
+        said = [value for value in (digest, secured.get(pid)) if value is not None]
+        told = {stored_values.sha256(value) for value in said}   # None: a value that is no digest
+        item = dict(processingError=stored_values.text(error), reason=stored_values.text(reason))
+        if len(told) == 1 and None not in told:
             found[pid], = told
         elif told or must and not inspection.failed(item) or watched and inspection.without_photo(item):
             found[pid] = NONE_MATCHES
     for pid, digest in secured.items():   # not judged yet
-        if found[pid] is None and digest:
-            found[pid] = digest
+        if found[pid] is None and digest is not None:
+            found[pid] = stored_values.sha256(digest) or NONE_MATCHES
     return found
 
 
@@ -222,13 +224,14 @@ def display_item(root, pid):
     with _guard:
         raw = _predictions.get(key)
     if raw is None:
-        with inspection.connection(root) as db: 
+        with inspection.connection(root) as db:
             item = inspection.photo(db, pid)
             inspection.inspection_counts.ensure(root)
             item = inspection.checked_result(item, inspection.carry.read(db, pid) or {})
             remember_predictions(root, db, [dict(id=pid, result=True)], [item])
     else:
-        item = dict(json.loads(raw), id=pid)
+        # As the first reading told it: a value of another kind is not handed on.
+        item = dict(json.loads(raw) if raw == LEGACY else stored_values.photo(json.loads(raw)), id=pid)
     if item.get("reason") == "too_large":
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.")
     code = item.get("processingError") or stored_issue(root / str(pid))

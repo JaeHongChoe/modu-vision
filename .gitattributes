@@ -6,3 +6,5 @@ deploy/RELEASE export-subst
 web/e2e-line export-ignore
 # The deterministic disk reading belongs only to test processes.
 backend/tests/steady_disk export-ignore
+# Upgrade tools of earlier releases, for the tests of a return: no delivery carries them.
+backend/tests/fixtures/earlier_upgrade_tools.tar.xz export-ignore

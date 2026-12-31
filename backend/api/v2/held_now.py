@@ -2,13 +2,14 @@
 
 ``pass_stops.Stops`` says it of one photo, wherever that photo is shown. A sum, a filter and a work list cannot ask it of every
 photo of a project, so they ask here, of the ledger alone, and ALL OF THEM HERE: the summary of an inspection and its filter,
-the overview, 오늘, the work list, the search and the trends. The four conditions, in the order in which ``CONDITIONS`` names them:
+the overview, 오늘, the work list, the search and the trends. The five conditions, in the order in which ``CONDITIONS`` names them:
 
 - a reject that nobody can link to its photo (``mes.unlinked_words``): it holds every pass of the project;
 - the watch over changes (``pass_stops._change_watch``): it holds the passes the model gave, by what their photos' arrival
   kept (``drift_watch.intake``). A record that kept nothing of it is no pass;
 - what people say of the same picture elsewhere (``carried.standing``): a reject, a dispute, a reject in an inspection that was
   deleted. It holds the model's passes and a person's own, also one given after that reject;
+- how a photo came in (``pass_stops._signal``): without a completion signal the model alone passes none;
 - this release (``release_gate.automatic_pass``): while it opens no automatic pass, every pass that an earlier one gave by the
   model alone waits for a person (docs/rebuild/design-release-locks-2026-12-23.md, 3.3).
 
@@ -32,7 +33,7 @@ import numpy as np
 
 from backend import release_gate
 from .errors import ApiV2Error
-from . import at_rest, carried, decision_reasons, decision_records, drift_watch, inspection, model_binding, opinions, pass_stops, record_recovery, record_wait, review_claims, store, stored_values, verdicts, waiting_order, waiting_records
+from . import at_rest, carried, decision_reasons, decision_records, drift_watch, inspection, model_binding, opinions, pass_stops, record_recovery, record_wait, review_claims, store, stored_values, verdicts, waiting_order, waiting_records, watch
 
 # Named in the queries: SQLite takes the index of the kinds instead and reads every pass of the model.
 BASIS = "indexed by trend_waiting_model"
@@ -100,6 +101,7 @@ class Held:
         self.facts = _counted(db)
         if self.ready:
             self.closed = self.watch.keys(db)
+            self.closed = self.watch.unsigned(db) | self.closed   # the watch over changes is asked first
             made = {name for name, in db.execute(
                 "select name from mes.sqlite_master where name in ('trend_waiting_oldest','trend_run_passes')")}
             self.oldest = OLDEST if "trend_waiting_oldest" in made else ""
@@ -184,7 +186,8 @@ class Held:
                 self.itself.add(identifier)
                 continue
             reason = self._outside(identifier, *_arrival(row)) or row.get("pixels") and (
-                against(row["pixels"], (run, int(pid)), False) or [None])[0] or self.release
+                against(row["pixels"], (run, int(pid)), False) or [None])[0] or self.watch.signal(
+                    identifier, row.get("passBasis"), row.get("intake")) or self.release
             if reason:
                 self.rejected[identifier] = Hold(reason)
 
@@ -232,11 +235,12 @@ class Held:
         """Is there a hold over many of the model's passes at once?"""
         return self.asks and bool(self.rest or self.ready and (self.unlinked or self.closed))
 
-    def photo(self, identifier, model, known, intake):
+    def photo(self, identifier, model, known, intake, *, came=False, judged=None):
         """The reason for this pass of the model, whose record is at hand (``known``: it keeps what it was judged by). None:
-        nothing here holds it."""
+        nothing here holds it. ``came``: ask as well how the photo came in; ``judged`` is the ``passBasis`` then."""
         rejected = self.rejected[identifier].reason if identifier in self.rejected else None
-        return self._outside(identifier, model, known, intake) or rejected or self.rest
+        return (self._outside(identifier, model, known, intake) or rejected
+                or came and self.watch and self.watch.signal(identifier, judged, intake) or self.rest)
 
     def _outside(self, identifier, model, known, intake):
         if self.unlinked and identifier != self.exempt:
@@ -244,12 +248,14 @@ class Held:
         return self.watch.reason(model, known, intake) if self.watch else None
 
     def first(self, identifier, reason):
-        """``reason``: of the passes that are held together. What was said of the picture goes before that of the release."""
-        return self.rejected[identifier].reason if reason == self.rest and identifier in self.rejected else reason
+        """``reason``: of the passes that are held together. What was said of the picture goes before how the photo came in and
+        before the release."""
+        return self.rejected[identifier].reason if reason in (self.rest, watch.NO_SIGNAL) and identifier in self.rejected else reason
 
     def record(self, row):
         """``photo`` for a stored record that says pass: only a pass the model gave alone is asked about."""
-        return None if not _models_own(row) else self.photo(row.get("decisionId"), *_arrival(row))
+        return None if not _models_own(row) else self.photo(row.get("decisionId"), *_arrival(row), came=True,
+                                                            judged=row.get("passBasis"))
 
     def of(self, run, *, ledger=None):
         """``{photo: Hold}`` of one inspection."""
@@ -370,6 +376,23 @@ class _Watch:
             self.said[text] = self.stops._asked(pass_stops._change_watch, self.stops,
                                                 pass_stops.Pass(pass_stops.PHOTO, pass_stops.OWN, model, intake=intake))
         return self.said[text]
+
+    def signal(self, identifier, judged, intake):
+        """Was this photo taken in without a completion signal (``pass_stops._signal``)? Then a person passes it."""
+        def ask():
+            run, _, pid = identifier.rpartition("-")
+            return pass_stops._signal(self.stops, pass_stops.Pass(
+                pass_stops.PHOTO, pass_stops.OWN, judged=judged, photo=(run, int(pid)), intake=intake))
+        return self.stops._asked(ask)
+
+    def unsigned(self, db):
+        """The same as ``keys``. A basis has the start of the inspection in it, so all its photos came in one way."""
+        found = {}
+        for basis, body in _bases(db, records=True):
+            row = record_recovery.readable(body) or {}
+            if reason := self.signal(str(row.get("decisionId")), row.get("passBasis"), row.get("intake")):
+                found[basis] = reason
+        return found
 
     def keys(self, db):
         """``{basis: reason}`` of the rows of ``trend_waiting`` that it holds. One record says for all of a basis what was read

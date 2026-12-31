@@ -383,3 +383,135 @@ Development server, load 23 to 39.
 - *The LL12 case* `test_a_pass_from_before_the_history_is_withdrawn_later` failed in the coordinator's run on the same commit. Here it passed in 5 of 5 runs, so its result is not stable. I did not look for the cause, as asked. It holds until it is explained.
 - No other case of mine changed its result. The repair does not close LL16, LL17 or LL18.
 - **Not run:** the whole backend suite, web, browser, native Windows, the hosted lane, a complete restore, an upgrade of a real old installation. The ledgers of the published releases are built from their code in this repository. Two cases of LL19 and LL20 go through a real inspection, a receiver and the three pages.
+
+# Fourth reading, part 1b: the second attempt at R799
+
+Read at `d0f295c50e`, which holds the author's branch at `75be39084b` with the product commit `9ee3d4da4f`. No product file was changed. New cases are at the end of `backend/tests/test_crosscheck_longlocks_fourth_2026_12_31.py`. The author's round on LL15 to LL18 was not read. All measurements: development server, synthetic inputs.
+
+**Verdict: the joint branch may not take the second attempt yet, and LL24 alone holds it: after a restore by the release of 2026-12-04, the receiver can keep a withdrawn 합격 and nobody is told.** The repair is small: take out `_confirmed` and always offer.
+
+| No. | Severity | What happens | Repair, as I see it |
+|---|---|---|---|
+| LL24 | **major** | `_confirmed` takes delivery attempts that run without a gap from number 1 as proof that the receiver has the correction. The backup of 2026-12-04 keeps the address, the person who entered it and the attempts, and its restore leaves no mark. Sequence: a correction is confirmed, a backup is made, a person passes the photo and the receiver takes 합격, the backup is restored, the update runs. The entry then says 불합격, confirmed. There is no warning and no offer, and the receiver holds 합격. The same happens when the address was entered after the backup and again after the restore. Two cases, built with the published functions. | Drop `_confirmed`. Only ledgers with at most 20 notices could ever use it, so the price is at most 20 repeated notices. |
+| LL25 | medium | The release of 2026-12-04 did not mark its sorting records. They are entered and warned of, but `_differing` has no answer for them, so they are never offered. By reading, a new class does not end the warning either. This breaks ruling D. Two cases. | Recognise the sorting inspection from its own file, or let the offer send what the listing shows. |
+| LL26 | medium | The rest of LL12. While the upgrade compares, three acts leave the pass in the comparison: an agreement is taken back, the same picture is rejected in another inspection, the second check is switched on. The record is then counted as changed by the upgrade, which is untrue. Its own correction is never sent. The receiver gets only the number (`passes_changed`), and the warning stays until somebody gives a new verdict (ruling D). Three cases. | Call `decided` wherever a notice of a decision is queued (`queue_notice`, `announce`), and for the records that another photo or a setting ends. |
+| LL27 | minor | `test_published_receipts` skips in the full regression. `ci.yml` fetches one published commit, `888996cf5f`, at depth 1, and the case needs `1eb724fa74` and `9613fe3bc0`. See section 7. | Fetch these two commits in the backend lane as well. |
+| LL28 | minor | The limit of ruling C is not stated exactly, a second limit is not stated, and the manual names neither. See section 6. | Correct the sentence and add it to the manual. |
+
+LL26 is not major by the rule of this task: the record stays in the list of warnings that the photo, the inspection and the operation page read, so people are told. It comes close, because the receiver is never told which photo it is.
+
+**LL23 was partly my mistake.** I wrote that such a series proves the delivery. It does so only for a ledger that was never restored, and no ledger says whether it was. `test_a_correction_that_was_confirmed_before_the_update` holds the same ledger as LL24 and asks for no warning. When LL24 is repaired, that case has to ask instead that the offer ends the warning.
+
+## 1. The proofs against the published code
+
+I read each branch of `_history` that answers False against both releases.
+
+| Branch | Holds? |
+|---|---|
+| sorting | Yes. A class leaves as "분류 · name". Records of 2026-12-04 do not carry the mark (LL25). |
+| a repeated reject with its source and no history | Yes, both releases, folder runs and live watches: the repeated word is stored before the first notice, in one transaction. |
+| a line answer without an edit | Yes. The stored answer was the only notice. |
+| the first verdict, or the model's where it is missing | Yes. An undo on 2026-12-17 can rewrite the first verdict; the model's own verdict is asked first. |
+
+No branch is wrong within the life of one ledger. **All of them assume that the ledger was not put back.** If a published release restored a backup, a pass given after that backup is not in it, and a record with only rejects is proven "never a pass". The ledger holds no trace of this. The release of 2026-12-17 leaves `last-restore.json` in the backup folder. The limit is as old as the backups, but the table does not name it (LL28).
+
+Entered although no pass left, accepted by ruling A: untouched line failures without `modelVerdict`, held line passes, and repeated rejects of 2026-12-04 that needed a review.
+
+## 2. and 3. `_confirmed`, `_original` and `_withdrawn`
+
+- `_confirmed` is wrong: LL24.
+- `_original`: 14 forms of the older text, among them locked, no table, no row, no file and links. Only the whole text answers; every other form ends in a warning. Each read took less than 2 s, and no file was changed.
+- Return after a first opening that read such a text: works, and nothing is left beside `run.sqlite`.
+
+## 4. The offer
+
+- **What ends the warning.** A 재검 or 불합격 goes out as an ordinary notice. Its 2xx answer ends the warning. A 503, a restart, a list made anew and the restore step were covered in part 1 and by the author's `test_an_uncertain_withdrawal_without_a_queue_is_offered_again`; both pass here. I made no new case for a second update between offer and confirmation.
+- **Does the upgrade call them changed? No.** Its counts stayed 0 and 0, and `passesChanged` was empty, in all four runs.
+
+| Entries | First opening | `seed` | Longest answer of a page | Sent | Most waiting | A person's new reject meanwhile |
+|---|---|---|---|---|---|---|
+| 1,000, history | 0.51 s | 0.05 s | 1.29 s | all 1,000 in 294 s | 996 | 0.8 s, 2 notices before it |
+| 1,000, withdrawn text | 0.58 s | 0.16 s | 1.27 s | all 1,000 in 351 s | 996 | 0.7 s, 2 before it |
+| 100,000, history | 10.65 s | 1.77 s | 5.1 s | 371 in 420 s | 74,029 | 0.6 s, 1 before it |
+| 100,000, withdrawn text | 15.23 s | not caught | 10.72 s | 614 in 420 s | 99,501 | 0.5 s, 1 before it |
+
+- With 100,000 entries the pages answered 503 during the opening. In the withdrawn form they answered nothing else until my measurement ended, about 1 s after the opening.
+- At the measured pace, 100,000 offers take about 19 to 31 hours. This is calculated, not run. The warning counts all of them until then. A person's new decision does not wait behind them.
+- In the last row another loop of the service ran `seed`, so I have only the wait for it.
+- By reading: when a removed address is entered again, the standing corrections go to the new address. The manual tells this for a changed address only.
+
+## 5. LL12 and R821
+
+**Ways a person can act while the first start compares:**
+
+| Act | Reaches `decided` in the transaction of its notice? |
+|---|---|
+| verdict of a photo, also in a disagreement; region; line | yes |
+| agreement taken back; agreement of the second person | no. The first is shown (LL26), the second is read. |
+| the same picture rejected elsewhere; the second check switched on | no, shown (LL26) |
+| other labels and settings; exclusion of a photo; removal of an inspection | no, by reading |
+| removal of a project | it queues its corrections itself |
+| restore | it sets its own marks |
+
+**The red LL12 case.** `test_a_pass_from_before_the_history_is_withdrawn_later`, copied with its state kept, passed 60 of 60 times beside other runs at a load of 18 to 25. With an opening of the ledger forced between any two of its 22 drops it also passed 22 of 22 times. So I did not reproduce the failure itself.
+
+What I can say about it: its end state was a queued 재검 that no round sends, a pass receipt and three warnings. I can produce that state reliably by dropping `notice_told` while `notice_changes` stays. `_open` then adds the record to a comparison that is already marked done. `_next_notice` holds the 재검 until that comparison has judged the record, which never happens. Only a test that drops tables one by one gets there: no published release has any of these tables, and `_create` makes them all in one transaction. So I take the failure for a fault of the case's set-up, but I have not shown which interleaving led to it. If the state ever arose in an installation, the correction would never be sent. A cheap guard is to let `_open` add nothing to a finished comparison.
+
+A second silent state ends by itself: while the comparison of the start is owed, no round offers anything. The follow-up loop then makes it without a request, and the correction left after 4.6 s (`test_a_correction_while_the_comparison_of_the_start_is_owed`).
+
+**R821: the correction is sent later. It is not lost.**
+
+1. *Which call:* `notice_follow.schema` calls `_create` from whichever loop or request opens the ledger first. The error goes up to the loop, is logged, and the next round tries again.
+2. *Two forms, both made on purpose:*
+
+| Missing | The refusal | The page meanwhile | After the lock ended |
+|---|---|---|---|
+| every notice table, as at a real update | after 15.0 s, in each of four loops | 503 `upgrade_check_running` | sent after 1.0 s, entry confirmed, warning gone |
+| the receipts alone, as in the coordinator's case | at once, 0.0 s (LL16) | 503 `record_file_in_use` | sent after 9.6 s, the same |
+
+3. *The coordinator's case waits too short, by reading.* It makes its 20 rounds without a pause. A refusal of the second form costs no time, so one short lock can use up all 20.
+4. *What the second attempt changes:* `seed` runs inside that creation and holds the write lock longer: 0.05 s for 1,000 records, 1.77 s for 100,000. It is one transaction, so a refusal leaves nothing half filled.
+
+My first version of the first form heard nothing for 90 s. That was a fault of the case: it kept the memory of a process that had already compared, and a real update is a new process.
+
+## 6. The limit of ruling C
+
+The stated sentence is not exact. The backup of 2026-12-04 does *not* remove the person who entered the address, so with the tools of that release the trace stays. The trace is lost only in this order: the address was removed or changed under 2026-12-04 with no attempt since; a backup was then made by 2026-12-17 or newer, which takes the address and that person out; that backup is restored and updated before an address is entered again.
+
+It is not the only limit: section 1 has the restored ledger. The manual and `docs/deploy.md` tell an administrator neither.
+
+## 7. Where `test_published_receipts` runs
+
+| Place | Result |
+|---|---|
+| development server | runs, 2 passed |
+| `ci-fast.yml` on a pull request, if the file is selected as related | has the whole history, by reading |
+| `ci.yml`, full regression | skips. The job "every test ran in some lane" then turns red, because the skip is not listed. |
+| snapshot branches for the hosted lane | shallow checkout: skips, and nothing turns red |
+
+So a snapshot without history does let a new form through unnoticed. All of this is by reading; no hosted run was made. The two LL24 cases read one published commit and skip in the same places. My other cases build their ledgers by hand and always run.
+
+## 8. Runs
+
+| File, on `d0f295c50e` | Passed | Failed | Expected failures |
+|---|---|---|---|
+| `test_crosscheck_longlocks_2026_12_30` | 48 | 0 | 0 |
+| `test_crosscheck_longlocks_second_2026_12_30` | 38 | 0 | 0 |
+| `test_crosscheck_longlocks_third_2026_12_31` | 43 | 0 | 3 (LL16 two, LL17) |
+| `test_crosscheck_longlocks_fourth_2026_12_31`, the 36 old cases | 36 | 0 | 0 |
+| the same file with part 1b | 57 | 0 | 7 (LL24 two, LL25 two, LL26 three) |
+| `test_published_receipts` | 2 | 0 | 0 |
+| `test_upgrade_receipt_history` | 10 | 0 | 0 |
+| `test_notice_follow_2026_12_23`, alone | 179 | 0 | 0 |
+
+No skips. **Changed cases:** one case of the third file, `test_a_first_fill_that_cannot_read_the_settings`, failed in the first run. The fault was in my set-up: a loop could make the list again before the case blocked the settings. It is corrected and passes. The mark of LL18 was already taken off by another merged branch, so three marks are left in that file, not four.
+
+**The ten former marks:**
+
+| Marks | Result |
+|---|---|
+| LL19 (three), LL20 (two), LL21, LL22 | green for the right reason |
+| the two cases with a receiver and the pages | green for the right reason |
+| LL23 | green for a wrong reason: it rests on `_confirmed` (LL24) |
+
+**Not run:** the whole backend suite, web, browser, native Windows, any hosted lane, and a real old installation.

@@ -281,7 +281,7 @@ def _more_photos(case, count):
     return told
 
 
-@pytest.mark.parametrize("damaged", [False, pytest.param(True, marks=_finding("W37"))])
+@pytest.mark.parametrize("damaged", [False, pytest.param(True)])
 def test_a_project_that_goes_on_inspecting_can_be_deleted(at_rest, reviewers, monkeypatch, damaged):  # noqa: F811
     """One more pass is told between each dialog and its approval, as on a running line. No correction is owed."""
     case = _told(exits.Case(reviewers, monkeypatch), 9)
@@ -300,7 +300,7 @@ def test_a_project_that_goes_on_inspecting_can_be_deleted(at_rest, reviewers, mo
     raise Finding(said)
 
 
-@pytest.mark.parametrize("damaged", [False, pytest.param(True, marks=_finding("W38"))])
+@pytest.mark.parametrize("damaged", [False, pytest.param(True)])
 def test_a_pass_that_stands_is_not_named_as_a_correction(at_rest, reviewers, monkeypatch, damaged):  # noqa: F811
     """The receiver has nine passes and all nine stand. The list is titled 확인된 정정 통보의 판정 번호 전체."""
     case = _told(exits.Case(reviewers, monkeypatch), 9)
@@ -334,7 +334,7 @@ def _settings(case, **body):
         return browser.put(path, json=body, headers=revisions)
 
 
-@pytest.mark.parametrize("table", [None, *(pytest.param(name, marks=_finding("W39"))
+@pytest.mark.parametrize("table", [None, *(pytest.param(name)
                                            for name in ("hook_actor", "alert_first_failure", "input_stopped"))])
 def test_nothing_waits_for_a_receiver_that_was_switched_off(at_rest, reviewers, monkeypatch, table):  # noqa: F811
     """The settings then say of each waiting notice that it is an operating alert and goes to the next address."""
@@ -355,7 +355,6 @@ def test_nothing_waits_for_a_receiver_that_was_switched_off(at_rest, reviewers, 
 
 
 @pytest.mark.parametrize("table", ["hook_actor", "input_stopped"])
-@_finding("W40")
 def test_a_restore_that_waits_is_not_called_unreadable(at_rest, reviewers, monkeypatch, table):  # noqa: F811
     """The settings can be read and say that the address has to be entered again. What cannot be read is another page."""
     case = reading._owed_with_receiver(exits.Case(reviewers, monkeypatch))
@@ -371,7 +370,7 @@ def test_a_restore_that_waits_is_not_called_unreadable(at_rest, reviewers, monke
         raise Finding(answer.json()["message"])
 
 
-@pytest.mark.parametrize("table", [None, pytest.param("failed_alerts", marks=_finding("W44"))])
+@pytest.mark.parametrize("table", [None, pytest.param("failed_alerts")])
 def test_the_settings_page_can_switch_off_a_receiver_that_is_gone(at_rest, reviewers, monkeypatch, table):  # noqa: F811
     """The refusal names the settings. The page offers the switch only after it has read them; a bare request works."""
     case = reading._owed_with_receiver(exits.Case(reviewers, monkeypatch))
@@ -389,7 +388,7 @@ def test_the_settings_page_can_switch_off_a_receiver_that_is_gone(at_rest, revie
         raise Finding(table, state.status_code, state.json()["message"])
 
 
-@pytest.mark.parametrize("tables", [("decision_revisions",), pytest.param(("decision_revisions", "hook_revision"), marks=_finding("W45"))])
+@pytest.mark.parametrize("tables", [("decision_revisions",), pytest.param(("decision_revisions", "hook_revision"))])
 def test_the_two_refusals_do_not_send_the_person_in_a_circle(at_rest, reviewers, monkeypatch, tables):  # noqa: F811
     """The receiver answers and the dialog names the correction. The deletion names the settings, the settings the deletion."""
     case = reading._owed_with_receiver(exits.Case(reviewers, monkeypatch))
@@ -403,7 +402,6 @@ def test_the_two_refusals_do_not_send_the_person_in_a_circle(at_rest, reviewers,
 
 # ------------------------------------------------------------------ 8. what another person meets during a deletion
 
-@_finding("W41")
 def test_a_save_during_a_deletion_learns_of_the_deletion(at_rest, reviewers, monkeypatch):  # noqa: F811
     """The save waits for the project as it does during both scans of a large ledger, and nothing of it is stored."""
     case = _told(exits.Case(reviewers, monkeypatch), 2)

@@ -105,10 +105,26 @@ def install_error_handlers(app) -> None:
     from fastapi.concurrency import run_in_threadpool
     from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 
+    def removed(request):
+        # Only a project that existed when this request was scoped can
+        # disappear during a lock wait. Denied access is not deletion.
+        from pathlib import Path
+        project = getattr(request.state, "scoped_project", None)
+        if project and project.get("project_dir"):
+            try:
+                Path(project["project_dir"]).stat()
+            except FileNotFoundError:
+                return True
+            except OSError:
+                pass
+        return False
+
     @app.exception_handler(ApiV2Error)
     async def _v2_error(request: Request, exc: ApiV2Error):
         if isinstance(exc, NotKnownYet) and exc.work:
             return await run_in_threadpool(exc.work.receipt)
+        if exc.code == "record_file_unreadable" and removed(request):
+            exc = ApiV2Error(404, "not_found", "프로젝트를 찾을 수 없습니다.")
         body = {"code": exc.code, "message": exc.message}
         if exc.details is not None:
             body["details"] = exc.details
@@ -132,6 +148,8 @@ def install_error_handlers(app) -> None:
         SQLite reports a page that found no room as SQLITE_FULL, but a write-ahead log or shared-memory file that
         could not grow as an I/O error: that one counts as the same shortage only while the volume is out of room.
         A file that is damaged or does not open is answered with who has to do what (503)."""
+        if _is_v2(request) and removed(request):
+            return await _v2_error(request, ApiV2Error(404, "not_found", "프로젝트를 찾을 수 없습니다."))
         if not _is_v2(request) or not storage_full(exc, getattr(request.app.state, "project_dir", None)):
             from . import record_wait
             from .unstarted import damage, file_error

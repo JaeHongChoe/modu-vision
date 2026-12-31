@@ -86,11 +86,16 @@ def test_change_after_five(at_rest, session, reviewers, monkeypatch, change, rou
     assert current["correctionIds"] == shown["correctionIds"]
     assert current["correctionSet"] != shown["correctionSet"]
     if route == "assistant":
-        assert reading._approve(session, rid, card)["status"] == 412
+        error = reading._approve(session, rid, card)
+        assert error["status"] == 412
+        message = error["text"]
     else:
         refused = reading._confirmed(case, shown)
         assert refused.status_code == 409
         assert refused.json()["details"]["correctionSet"] == current["correctionSet"]
+        message = refused.json()["message"]
+    if change in ("added", "exchanged"):
+        assert "1건 추가" in message and "검사를 잠시 중지" in message
     assert case.root.exists()
 
 

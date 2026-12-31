@@ -99,6 +99,9 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+BY_HAND = "확인할 수 없는 되돌리기용 사본"   # the section of docs/deploy.md
+
+
 def write_json(path, value, data=None):
     """``data``: the data folder above ``path``, where the server can write. No folder below it is followed as a link."""
     data_names.write_json(data or path.parent, path.relative_to(data or path.parent), value, make=data is not None)
@@ -135,12 +138,35 @@ def write_record(data, checkout, facts, **more):
     write_json(seal, dict(known, record=[following]))
 
 
+def _unsealed(data, checkout):
+    """What is known of a copy that an unpublished earlier tool made without a seal, or whose seal is gone (K125)."""
+    pid = _server(data.resolve())
+    answer = _health(pid) if pid is not None else None
+    try:
+        installed = _git(checkout, "rev-parse", "HEAD")
+    except (OSError, subprocess.CalledProcessError):
+        installed = "확인하지 못했습니다"
+    if answer is not None and answer.get("revision"):
+        runs = f"지금 실행 중인 버전: {answer['revision']}"
+    elif answer is not None:
+        runs = f"서비스가 응답하지만 버전을 알리지 않습니다. 설치 폴더의 버전: {installed}"
+    else:
+        runs = f"응답하는 서비스를 찾지 못했습니다. 설치 폴더의 버전: {installed}"
+    return (f"되돌리기용 사본이 있지만 이 도구로는 확인할 수 없습니다: {data / KEPT}\n"
+            f"  사본을 만들 때 적는 확인 정보가 없습니다({checkout / RUNTIMES / SEAL}). 앞선 버전의 도구가 만든 사본일 수 있습니다.\n"
+            f"  {runs}\n"
+            "  이 사본의 도구는 실행하지 않았고 아무것도 바꾸지 않았습니다. 사본과 데이터 폴더를 지우지 마십시오.\n"
+            f"  지금까지의 기록을 지키면서 직접 복구하는 순서는 업그레이드하려는 버전의 docs/deploy.md에서 ‘{BY_HAND}’ 절을 보십시오.")
+
+
 def verify(data, checkout):
     """The record, once it and the tools are what was written at the time. None when nothing is kept."""
     try:
         text = data_names.read(data, Path(KEPT) / RECORD)
     except FileNotFoundError:
         return None
+    if not os.path.lexists(checkout / RUNTIMES / SEAL):
+        raise Refused(_unsealed(data, checkout))
     changed = Refused("되돌리기용 사본의 기록이나 도구가 만들 때와 달라 아무것도 실행하거나 지우지 않았습니다. 누가 바꾸었는지 "
                       "확인하십시오.")
     try:
@@ -264,14 +290,17 @@ def _scan(folder, running=False):
                 yield path, info
 
 
-BEGUN_EARLIER = ("이 업그레이드는 앞선 버전의 도구로 시작했습니다. 설치 폴더에 보관된 그 도구는 사본을 만든 뒤에 남은 기록을 보여 주지 않고 되돌리므로 "
+BEGUN_EARLIER = ("이 업그레이드나 되돌리기는 앞선 버전의 도구로 시작했습니다. 설치 폴더에 보관된 그 도구는 그 뒤에 남은 기록을 보여 주지 않고 되돌리므로 "
                  "실행하지 마십시오.")
 
 
 def begun_earlier(facts):
-    """Was this unfinished upgrade begun by a release whose tool puts the copy back without showing what was recorded since? Its
-    record does not have the word ``installing`` (deploy/upgrade and deploy/prepared.py ask the same). One that was opened is
-    finished: every tool asks before it takes that back."""
+    """Was this unfinished upgrade, or its return, begun by a release whose tool puts the copy back without showing what was recorded
+    since? deploy/upgrade and deploy/prepared.py ask the same. An upgrade of theirs does not have the word ``installing``; one that
+    was opened is finished, and every tool asks before it takes that back. A return of theirs does not say what a person was asked,
+    whatever else is on record (K124): there every record is new. An empty list says it."""
+    if facts.get("phase") == "returning" and "asked" not in facts:
+        return True
     return "installing" not in facts and not facts.get("openedAt")
 
 

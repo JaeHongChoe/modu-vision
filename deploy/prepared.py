@@ -212,7 +212,8 @@ def _unfinished(root, starting, restore, resume_return):
     if marker or starting:
         try:
             facts = json.loads((root / ".before-upgrade/return.json").read_bytes())
-            phase, earlier, over = facts["phase"], "installing" not in facts and not facts.get("openedAt"), _returned(root, facts)
+            phase, over = facts["phase"], _returned(root, facts)
+            earlier = phase == "returning" and "asked" not in facts or "installing" not in facts and not facts.get("openedAt")
         except (OSError, ValueError, TypeError, KeyError):
             phase = None
         # P2: no service starts while the record says that a return is under way, whether the marker is there or not.
@@ -225,7 +226,7 @@ def _unfinished(root, starting, restore, resume_return):
                 tool = str(kept) if phase == "returning" and kept.is_file() else (
                     os.environ.get("MV_RETURN_TOOL") or f"{Path.cwd()}/deploy/upgrade")
                 tool = shlex.join([tool] if os.access(tool, os.X_OK) else ["bash", tool])
-                said = ("이 업그레이드는 앞선 버전의 도구로 시작했습니다. 설치 폴더에 보관된 그 도구는 사본을 만든 뒤에 남은 기록을 보여 주지 않고 "
+                said = ("이 업그레이드나 되돌리기는 앞선 버전의 도구로 시작했습니다. 설치 폴더에 보관된 그 도구는 그 뒤에 남은 기록을 보여 주지 않고 "
                         "되돌리므로 실행하지 마십시오. ")
             raise ValueError(f"끝나지 않은 업그레이드 또는 되돌리기가 있습니다. {said}다음 명령으로 deploy/upgrade --return을 실행하십시오.\n"
                              f"  MV_DATA={shlex.quote(str(root))} {tool} --return {checkout} {checkout}/deploy/teamctl")

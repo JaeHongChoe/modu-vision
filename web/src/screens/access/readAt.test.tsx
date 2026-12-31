@@ -8,7 +8,7 @@ import { ToastProvider } from '../../components/Toast';
 import { formatSecondOfDay } from '../../domain/format';
 import { StartScreen } from '../StartScreen';
 
-/** 검사가 쉬지 않고 저장하는 프로젝트: 조금 전에 읽은 내용 옆에 그 시각을 적는다. */
+/** 이번에 읽지 못한 프로젝트: 조금 전에 읽은 내용 옆에 그 시각을 적는다. */
 vi.mock('react', async (original) => ({
   ...(await original<object>()),
   useSyncExternalStore: (_: unknown, read: () => unknown) => read(),
@@ -99,8 +99,10 @@ it('조금 전에 읽은 프로젝트의 줄과 확인 목록에만 읽은 시�
   expect(time).toMatch(/^\d\d:\d\d:\d\d$/);
   expect(html).toContain(`<span class="small muted" data-read-at="p">${time}에 읽은 내용</span>`);
   expect(html).toContain(
-    `검사 결과를 저장하고 있어 ${formatSecondOfDay(COUNTED)}에 읽은 내용을 표시합니다.`,
+    `지금 내용을 아직 읽지 못해 ${formatSecondOfDay(COUNTED)}에 읽은 내용을 표시합니다.`,
   );
+  // 시간이 모자랐거나 기록을 정리하는 중일 때도 나오는 문장이다.
+  expect(html).not.toContain('저장하고 있어');
   expect(html).toMatch(new RegExp(`aria-label="[^"]*이름 p[^"]*${time}에 읽은 내용`));
   expect(html).not.toContain('data-read-at="q"');
   expect(html.match(/data-read-at="p"/g)).toHaveLength(2);

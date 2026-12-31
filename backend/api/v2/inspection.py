@@ -748,7 +748,9 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
     """Sort each judged photo of a watch once. Which folder is ``watch_copy_label``; how a copy gets there and what is
     on record about it belongs to ``live_copies`` (``finish_earlier_attempt``, ``StagedCopy``, ``record_copy``).
     ``opened``: the registered folder of ``output_fd``. It raises ``FolderNotConfirmed`` when its mark is gone meanwhile.
-    A photo whose judged bytes nobody has any more gets no copy, and is done; the others are copied, and then it is told."""
+    A photo whose judged bytes nobody has any more gets no copy, and is done; the others are copied, and then it is told.
+    One whose record cannot be read gets none either where nobody knows which bytes were judged: the results show it as
+    unreadable, and the watch goes on."""
     from .image_cache import judged_bytes
     from .lifecycle import check_space
 
@@ -780,7 +782,10 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
         try:
             data = judged_bytes(root, pid, db)
         except ApiV2Error:
-            changed.append(photo)
+            if _unreadable(db, pid):
+                logging.warning("The record of photo %s of inspection %s cannot be read, so it was not copied", pid, root.name)
+            else:
+                changed.append(photo)
             live_copies.record_copy(project, db, root, pid, "", None)
             continue
         check_space(output_fd, required=len(data))
@@ -811,6 +816,10 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
 
 
 COPY_CHANGED = "판정한 뒤 파일이 바뀌어 복사하지 않았습니다."
+
+
+def _unreadable(db, pid):
+    return values(db.execute("select * from photos where id=?", (pid,)).fetchone()).get("reason") == stored_values.UNREADABLE
 
 
 def _not_copied(names):
@@ -1067,8 +1076,9 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
             try:
                 spec = photo_recipe(db, recipe, row["id"])
                 result = dict(verdict="REVIEW", reason=watch.STOPPED, heldModelGood=False, defectScore=None)
-                if row["receivedAt"] is not None:
-                    result["receivedAt"] = row["receivedAt"]
+                received_at = stored_values.moment(row["receivedAt"])
+                if received_at is not None:
+                    result["receivedAt"] = received_at
                 data = details = None
                 try:
                     data = watch.secured_bytes(root, row["id"], row["digest"])
@@ -1086,10 +1096,10 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
                         carry.write(db, row["id"], details)
                     db.execute("update photos set result=? where id=?", (json.dumps(result), row["id"]))
                     if result.get("processingError") == watch.CHANGED:
-                        watch.give_up(db, row["id"], row["name"], row["receivedAt"], time.time())
-                    if row["receivedAt"] is not None:   # its wait ends with the stop
+                        watch.give_up(db, row["id"], row["name"], received_at, time.time())
+                    if received_at is not None:   # its wait ends with the stop
                         ended_at = watch.clock(root).now()
-                        watch_progress.finished(db, row["receivedAt"] - watch.clock(root).owed["run"], ended_at)
+                        watch_progress.finished(db, received_at - watch.clock(root).owed["run"], ended_at)
                     carried.first_record(project, db, root, spec, row["id"], data)
                     db.commit()
             except Exception as exc:
@@ -1582,7 +1592,7 @@ def work(request, project, root):
                     if decided and not details:
                         details = dict(pixels=None, fingerprint=None, regions=[], sourceRun=None,
                                        needsReview=False, blockOnUndo=False)
-                    received_at = row["receivedAt"] or recipe.get("receivedAt") or (
+                    received_at = stored_values.moment(row["receivedAt"]) or recipe.get("receivedAt") or (
                         datetime.fromisoformat(recipe["createdAt"]).timestamp() if recipe.get("createdAt") else 0.)
                     result["receivedAt"] = received_at
                     # The files that judged this photo, for every later question about its pass (pass_stops.basis).
@@ -5128,7 +5138,8 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
     copied = {}
     written, folders = [], {}
     missing = 0
-    changed = []   # their file is no longer the photo that was judged
+    changed = []   # their file is no longer the photo that was judged, or nobody can read which one was (``unreadable``)
+    unreadable = 0
     passes = []
     files = []   # (photo, file name, photo name, folder), stored before the copy becomes visible
     inside = {}  # verdict folder -> the folder itself (``live_copies.identity``)
@@ -5154,7 +5165,9 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
                 try:
                     data = judged_bytes(root, pid, db)
                 except ApiV2Error:
-                    changed.append(dict(id=pid, name=name, message=COPY_CHANGED))
+                    unread = _unreadable(db, pid)
+                    unreadable += unread
+                    changed.append(dict(id=pid, name=name, message=stored_values.MESSAGE if unread else COPY_CHANGED))
                     continue
                 if label == LABEL["OK"]:
                     passes.append(pid)
@@ -5168,12 +5181,13 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
                 region_held += reason in inspection_region.STOPS
                 restored_held += reason == restored_passes.HELD
             if not copied and changed:
-                raise ApiV2Error(409, "photo_changed", _not_copied([row["name"] for row in changed]))
+                raise ApiV2Error(409, "photo_changed", stored_values.MESSAGE if unreadable == len(changed) else _not_copied(
+                    [row["name"] for row in changed if row["message"] == COPY_CHANGED]))
             if not copied:
                 raise ApiV2Error(409, "copy_originals_missing",
                                  "검사에 저장된 원본 사진이 없어 복사하지 못했습니다. 입력 폴더와 검사 기록을 확인하십시오.")
             # Keep the scope in the published name even when the project or input folder needs shortening.
-            scope = display_names.export_scope(unprocessed, missing, len(changed))
+            scope = display_names.export_scope(unprocessed, missing, len(changed) - unreadable, unreadable)
             limit = os.fpathconf(parent_fd, "PC_NAME_MAX")
             minimum = 64 + len(os.fsencode(prefix + scope))
             if 0 <= limit < minimum:

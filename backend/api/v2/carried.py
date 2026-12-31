@@ -3693,13 +3693,37 @@ def _settings_unread(db):
     return damaged, damaged and db.execute("select 1 from photos where decision='OK' limit 1").fetchone() is not None
 
 
+def _changed(lies):
+    """When a file of an inspection changed last: ``lies`` is what ``unstarted._stamp`` says, the store with its log, and the
+    journal. Each is a mark of ``at_rest`` or None. A file that could not be asked (``object()``) counts as changed now."""
+    (file, log), journal = lies[0] or (None, None), lies[1]
+    return max((part[3] if isinstance(part, tuple) else time.time_ns() for part in (file, log, journal) if part), default=0)
+
+
+def _look_at(project, run, noted, ledger, unread):
+    """One inspection of the look below. False: asked again in the next round."""
+    directory, found = store.v2_dir(project), []
+    mark = _mark(directory / "inspections" / run, lambda db: found.extend(_settings_unread(db)), timeout=0)
+    if mark is None:
+        return False   # in use, or damaged, which ``unstarted`` comes to
+    if (noted is None or noted[0] != mark) and follows(project, run, ledger, waits=(.02, .1)) == record_recovery.UNAVAILABLE:
+        return False
+    damaged, stands = found
+    if damaged is not None and damaged != (run in unread):
+        unread.symmetric_difference_update({run})
+        if stands or not damaged:
+            ask_again(directory, run, read=True)
+    return True
+
+
 def look_at_inspections(project):
     """In each round of the follow-up loop: was an inspection changed by something else than this server? No reader has to
     meet it, and none waits for this. Only the state of the files is asked; one that is another than at the last look is
     opened, for its mark (``follows``) and its settings. The loop compares the project for a mark that the ledger does not
     follow, and for settings that cannot be read any more or can be read again. So an outside change is known at the latest
     ``RETRY_SECONDS`` and one round after it was made. The first look of a process reads every mark once. What moves no mark (bytes that were damaged in place) is found by its first reader
-    (``unreadable_action``). Returns the inspections that were opened."""
+    (``unreadable_action``). A fault at one inspection is told in the log and keeps no other from its look. Returns the
+    inspections that were opened."""
     from . import inspection, unstarted
 
     key, directory, home = _key(project), store.v2_dir(project), inspection.home(project)
@@ -3720,22 +3744,14 @@ def look_at_inspections(project):
     unread = _unread_settings.setdefault(key, set())
     with decision_records.connection(directory) as ledger:
         for run in asked:
-            if run not in deleted:
-                found = []
-                mark = _mark(home / run, lambda db, found=found: found.extend(_settings_unread(db)), timeout=0)
-                if mark is None:
-                    continue   # in use, or damaged, which ``unstarted`` comes to: asked again in the next round
-                noted = ledger.execute("select mark from mes.carry_runs where run=?", (run,)).fetchone()
-                if (noted is None or noted[0] != mark) and follows(project, run, ledger, waits=(.02, .1)) == record_recovery.UNAVAILABLE:
+            # A ledger that cannot be read ends the look: it is asked outside of what is held for one inspection.
+            noted = run in deleted or ledger.execute("select mark from mes.carry_runs where run=?", (run,)).fetchone()
+            with unstarted.logged(directory, f"The inspection {run} could not be looked at"):   # the next one is looked at all the same
+                if noted is not True and not _look_at(project, run, noted, ledger, unread):
                     continue
-                damaged, stands = found
-                if damaged is not None and damaged != (run in unread):
-                    unread.symmetric_difference_update({run})
-                    if stands or not damaged:
-                        ask_again(directory, run, read=True)
-            # Two changes within one tick of the file system leave the same state: a file so new is looked at again.
-            if time.time_ns() - max((part[3] for part in lie[run] if part), default=0) > SETTLED_NS:
-                known[run] = lie[run]
+                # Two changes within one tick of the file system leave the same state: a file so new is looked at again.
+                if time.time_ns() - _changed(lie[run]) > SETTLED_NS:
+                    known[run] = lie[run]
     return asked
 
 

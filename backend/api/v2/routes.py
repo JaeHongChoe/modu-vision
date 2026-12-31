@@ -1087,7 +1087,8 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         raise ApiV2Error(409, "project_outside_root", "서버 프로젝트 폴더 밖에 있는 프로젝트는 여기서 지울 수 없습니다.")
     # The request that made it, sent again, waits until the deletion is recorded.
     number = (store.metadata(project)[0].get("creationReceipt") or {}).get("requestDigest")
-    with one_press.admission(number[:8] if number else None), store.project_lock(project):
+    from .project_removal import counting_work
+    with one_press.admission(number[:8] if number else None), store.project_lock(project), counting_work(project):
         from .access import require_action, role
         require_action(role(store.metadata(project)[0], getattr(request.state, "team_actor", None)), "manage")
         protect_deletion(project)
@@ -1101,7 +1102,7 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         # Read without storing anything: the project is refused or deleted, never changed first.
         state = store.preview_state(project)
         _check_approval_revision(request, state)
-        from .project_removal import accepts_counts, check_summary, inventory, reviewed_removal, summary
+        from .project_removal import accepts_counts, check_summary, inventory, page_change, reviewed_removal, summary
         from .decision_records import corrections_on_removal, settle_removal
         corrections = corrections_on_removal(project, state)
         shown = summary(project, state, corrections)
@@ -1112,7 +1113,7 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         unknown = corrections.count is None and (corrections.receiver is not False or corrections.lost_ledger)
         if (missing and (legacy and corrections.count != 0 or unknown)
                 or not check_summary(shown, expectedHolds, expectedUndeliveredCorrections, expectedCorrectionIds)):
-            raise ApiV2Error(409, "project_removal_changed", "삭제할 자료가 바뀌었습니다. 수량을 다시 확인하십시오.", details=shown)
+            raise ApiV2Error(409, "project_removal_changed", page_change(project, expectedHolds, corrections), details=shown)
         if (expectedName is not None and expectedName != shown["name"]
                 or expectedPhotos is not None and expectedPhotos != shown["photos"]
                 or expectedExcluded is not None and expectedExcluded != shown["excluded"]

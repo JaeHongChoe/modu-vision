@@ -22,6 +22,7 @@ from backend.tests.test_return_before_switch_2026_12_31 import (  # noqa: F401
 pytestmark = earlier.pytestmark
 NEW = f"{copies.RUN}-2"
 LEDGER = copies.LEDGER.format("sample")
+WAITS = "되돌리기가 아직 끝나지 않았습니다. 끝날 때까지 라인 입력을 열지 말고 라인은 모든 부품을 재검으로 보내십시오."
 GUARD = """(starting and phase == "switching") or (phase == "returning" and (
                 starting and (marker or not over) or marker and _returning(root)))"""
 
@@ -237,7 +238,7 @@ def test_a_reject_made_while_the_return_was_cut_short_is_shown_and_needs_consent
         found = "- 새 판정 1건"
     asked = go_on(site)
     assert asked.returncode == 3 and found in asked.stdout and "확인한 목록에 없는 기록" in asked.stdout, (asked.stdout, asked.stderr)
-    assert "--accept-loss " in printed(asked.stdout) and upgrades.NONE_RUNS in asked.stdout
+    assert "--accept-loss " in printed(asked.stdout) and WAITS in asked.stdout and upgrades.NONE_RUNS not in asked.stdout, "nobody asked the service"
     # A list that is not the one of now: nothing goes on, and no version is started.
     calls = site.calls()
     other = site.run(

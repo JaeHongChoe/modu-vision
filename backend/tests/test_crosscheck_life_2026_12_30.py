@@ -4,6 +4,7 @@ import io
 import json
 import sqlite3
 import subprocess
+import sys
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -2378,3 +2379,270 @@ def test_r808_meanwhile_rechecks_the_record(tmp_path, monkeypatch):
     assert posts == [("POST", R + "/photos/1/decision", "NG")]
     life.attempt("records", lambda: life.records(False))
     reject(errors)
+
+
+# Ninth reading. Use the installed release's real start check and the writer's
+# own Python and shell. The current comparison runs against this earlier pair.
+@pytest.fixture
+def ninth_installation(tmp_path):
+    from backend.tests import test_upgrade_return_2026_12_22 as upgrades
+
+    site = upgrades.Installation(tmp_path)
+    assert not subprocess.check_output(["ss", "-Hltn", "sport", "=", str(site.port)])
+    try:
+        # No outgoing hook is needed for the two ledgers here.
+        site.run("deploy/teamctl", "start")
+        assert site.health() == 200
+        site.before = site.records()
+        yield site
+    finally:
+        site.run("deploy/teamctl", "stop", check=False)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux deploy scripts")
+@pytest.mark.parametrize("writer", ["2ab0b5103d", "16984d9803"])
+@pytest.mark.parametrize("command", ["printed", "current"])
+def test_ninth_returning_without_a_recheck(ninth_installation, writer, command):
+    """The first return stops inside _mark. Both shells must ask about a later rejection."""
+    import shutil
+    from backend import upgrade_return as undo
+    from backend.tests import test_return_before_switch_2026_12_31 as old
+    from backend.tests import test_return_goes_on_2026_12_31 as resume
+
+    site = ninth_installation
+    checkout, data, root = site.checkout, site.data, site.checkout.parent
+    controller = checkout / "deploy/teamctl"
+    current = old.upgrades.REPO / "deploy/upgrade"
+    late = writer != old.WRITER
+    today = site.release("deploy/added", "#!/bin/sh\n")
+    tools = old.earlier_tools(old.WRITER, root / "earlier")
+    shell = tools / "deploy/upgrade"
+    module = tools / "backend/upgrade_return.py"
+
+    def show(path):
+        return subprocess.run(["git", "show", f"{writer}:{path}"], cwd=old.upgrades.REPO, capture_output=True)
+
+    def screen(name, done):
+        text = done.stdout + done.stderr
+        print(writer, command, name, done.returncode, text.replace(str(root), "SCRATCH"), flush=True)
+        return text
+
+    # Only these two tools changed between the two generations. The test
+    # archive stops at the first. A snapshot can still test both record shapes.
+    prepared = checkout / "deploy/prepared.py"
+    original = show("deploy/prepared.py")
+    if original.returncode == 0:
+        prepared.write_bytes(original.stdout)
+        if late:
+            for path, dest in (("deploy/upgrade", shell), ("backend/upgrade_return.py", module)):
+                raw = show(path)
+                assert raw.returncode == 0
+                dest.write_bytes(raw.stdout)
+    else:
+        text = prepared.read_text()
+        assert text.count(resume.GUARD) == 1
+        prepared.write_text(text.replace(resume.GUARD, 'marker and phase == "returning" and starting'))
+    for file in (tools / "backend").iterdir():
+        shutil.copyfile(file, checkout / "backend" / file.name)
+    shutil.copyfile(shell, checkout / "deploy/upgrade")
+    # Trace only the module identity, never inputs or environment values.
+    site.env["TRACE_FILE"] = str(root / "modules")
+    old.rollback.script(checkout / ".team-backend/bin/python", f"""#!/bin/sh
+case "$1" in
+    */upgrade_return.py) echo "$2 $(sha256sum < "$1")" >> "$TRACE_FILE";;
+esac
+exec "{sys.executable}" "$@"
+""")
+    # A directory at the temporary marker path makes the real _mark fail
+    # before it publishes the startup marker. Remove it only after the cut.
+    obstruction = data / (undo.MARKER_FILE + ".tmp")
+    install = '#!/bin/sh\nmkdir "$MV_DATA/.team-restore-incomplete.tmp"\nexit 7\n' if late else old.INSTALLS
+    target = site.release("deploy/install", install)
+    upgrade = site.run(shell, checkout, controller, target, check=False)
+    screen("upgrade", upgrade)
+    assert site.head() == target
+    if late:
+        assert upgrade.returncode == 7
+    else:
+        assert upgrade.returncode == 0 and undo.record(data)["phase"] == "opened"
+        obstruction.mkdir()
+        cut = site.run(shell, "--return", checkout, controller, check=False)
+        text = screen("first return", cut)
+        if cut.returncode == 3:
+            assert not old.rejects(site.ledger)
+            cut = old.by_hand(site, old.printed(text))
+            screen("first consent", cut)
+        assert cut.returncode == 1
+    obstruction.rmdir()
+    if late and original.returncode:
+        undo.mark(data, checkout, installing=True)
+    facts = undo.verify(data, checkout)
+    assert facts["phase"] == "returning" and not (data / undo.MARKER_FILE).exists()
+    assert "asked" not in facts and "finished" not in facts
+    assert (facts.get("installing") is True and not facts.get("openedAt")) if late else (
+        "installing" not in facts and facts["openedAt"])
+    assert not old.rejects(site.ledger)
+    site.run(controller, "start")
+    assert site.health() == 200
+    key = old.rejected_by_a_person(site, 0)
+    assert old.rejects(site.ledger) == {key}
+    assert any(row.get("id") == key for row in undo.to_accept(data))
+    refused = site.upgrade(today)
+    said = screen("room", refused)
+    assert refused.returncode == 1 and "끝나지 않은 업그레이드" in said
+    assert old.rejects(site.ledger) == {key} and site.health() == 200
+    trace = root / "modules"
+    trace.write_text("")
+    if command == "printed":
+        back = old.by_hand(site, old.printed(said))
+    else:
+        back = site.run(current, "--return", checkout, controller, check=False)
+    text = screen("resume", back)
+    if back.returncode == 3:
+        assert "--accept-loss" in text and "전체 목록:" in text and key in old.rejects(site.ledger)
+        return
+    assert back.returncode == 0 and site.head() == site.previous and site.health() == 200
+    actions = trace.read_text().splitlines()
+    used = hashlib.sha256(module.read_bytes()).hexdigest()
+    assert any(line.startswith("put-back " + used) for line in actions)
+    if key not in old.rejects(site.ledger) and "--accept-loss" not in text and "전체 목록:" not in text:
+        aside, = site.kept_aside()
+        ledger, = aside.glob("projects/*/v2/line-decisions.sqlite")
+        assert key in old.rejects(ledger) and str(aside) in text
+        print(writer, command, "writer module confirmed, rejection only in named aside", flush=True)
+        raise Silent("a pre-P1 return resumed without asking about the new rejection")
+    assert key in old.rejects(site.ledger)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux deploy scripts")
+def test_ninth_unsealed_next_step(ninth_installation):
+    """The earlier installation is still up. Can an administrator identify the unsealed copy and preserve its newer work?"""
+    from backend.tests import test_return_before_switch_2026_12_31 as old
+
+    site = ninth_installation
+    prepared = site.checkout / "deploy/prepared.py"
+    text = prepared.read_text()
+    assert text.count(old.GUARD) == 1
+    prepared.write_text(text.replace(old.GUARD, "if"))
+    site.previous = site.commit()
+    target = old.begun_by(site, "d7cd1b7ff6", stand_in=False)
+    key = old.rejected_by_a_person(site, 0)
+    assert (site.data / ".before-upgrade/tools/upgrade").is_file()
+    assert not (site.checkout / ".team-previous/seal.json").exists()
+    calls = site.calls()
+    screens = []
+    for done in (site.upgrade(target), site.run(old.upgrades.REPO / "deploy/upgrade", "--return",
+                                               site.checkout, site.checkout / "deploy/teamctl", check=False)):
+        screens.append(done.stdout + done.stderr)
+        print("unsealed", done.returncode, screens[-1].replace(str(site.checkout.parent), "SCRATCH"), flush=True)
+        assert done.returncode == 1 and site.head() == site.previous and site.health() == 200
+        assert site.calls() == calls and old.rejects(site.ledger) == {key}
+    if not any(".before-upgrade" in text or "docs/deploy.md" in text for text in screens):
+        raise Silent("neither refusal identifies the preserved return directory or points to manual recovery")
+
+
+def test_ninth_offline_checkout_omits_earlier_tools():
+    """Use the same Git export rules as the full checkout step of deploy/offline/build."""
+    import tarfile
+
+    repo = Path(__file__).resolve().parents[2]
+    fixture = "backend/tests/fixtures/earlier_upgrade_tools.tar.xz"
+    archive = subprocess.check_output(["git", "archive", "HEAD", "backend/tests/fixtures"], cwd=repo)
+    with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
+        if fixture in bundle.getnames():
+            raise Silent("the checkout sent to the offline installer contains earlier upgrade tools")
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_ninth_comparison_client(compressed):
+    """Can the upgrade still see a change of verdict if the answer has a content encoding?"""
+    import gzip
+
+    from fastapi import FastAPI, Header, Response, UploadFile
+    from fastapi.testclient import TestClient
+    from backend import upgrade_comparison as compare
+
+    app, requests = FastAPI(), []
+    headers = {"X-Vision-Token": "synthetic"}
+
+    @app.post("/api/v2/projects/p/models/m/predict")
+    def predict(file: UploadFile, x_vision_token: str = Header()):
+        requests.append((file.filename, file.file.read(), x_vision_token))
+        raw = b'{"verdict":"NG","confidence":0.8}'
+        if compressed:
+            return Response(gzip.compress(raw), media_type="application/json", headers={"Content-Encoding": "gzip"})
+        return Response(raw, media_type="application/json")
+
+    @app.get("/api/v2/projects/p/models/m/designation-preview")
+    def preview(x_vision_token: str = Header()):
+        requests.append(x_vision_token)
+        return {"passCriterion": {"rule": "held"}}
+
+    answers = compare.Answers.__new__(compare.Answers)
+    answers.client = TestClient(app, headers=headers, raise_server_exceptions=False)
+    prior = answers.photo("p", "m", "part.png", b"abc")
+    assert prior["verdict"] == "NG" and answers.passes("p", "m") is False
+    answers.client = compare.in_process(app, **headers)
+    assert answers.passes("p", "m") is False
+    try:
+        now = answers.photo("p", "m", "part.png", b"abc")
+    except Exception as exc:
+        if not compressed or type(exc).__name__ != "DecodingError":
+            raise
+        assert requests[0] == requests[-1] == ("part.png", b"abc", "synthetic")
+        raise Silent("the old client read the rejection and the new client tried to decode the same gzip body twice") from exc
+    assert requests == [("part.png", b"abc", "synthetic"), "synthetic", "synthetic", ("part.png", b"abc", "synthetic")]
+    assert prior == now
+
+
+@pytest.mark.parametrize("page,csv_word", [("NG", "불합격"), (None, "불합격"), ("NG", "재검")])
+def test_ninth_meanwhile_needs_both_readings(tmp_path, monkeypatch, page, csv_word):
+    pages = {"/projects": dict(items=[dict(id="p", name="sample")]), P + "/models": dict(activeModelId="m"),
+             R: dict(policyRevision=1), R + "/results.csv": "번호,현재 판정\n1,재검\n".encode(),
+             R + "/photos": dict(items=[dict(id=1, decision=None, decisionRevision=0, verdict="REVIEW")])}
+    errors = []
+    (tmp_path / "base").write_text(P)
+    (tmp_path / "copy").write_bytes(blob([R, "copy"]))
+    monkeypatch.setattr(life, "root", tmp_path, raising=False)
+    monkeypatch.setattr(life, "step", "before-switch", raising=False)
+    monkeypatch.setattr(life, "fail", errors.append)
+    monkeypatch.setattr(life, "get", pages.__getitem__)
+
+    def reply(method, path, json):
+        assert (method, path, json["decision"]) == ("POST", R + "/photos/1/decision", "NG")
+        pages[R + "/photos"]["items"][0].update(decision=page)
+        pages[R + "/results.csv"] = f"번호,현재 판정\n1,{csv_word}\n".encode()
+        return dict(decision="NG", decisionRevision=1)
+
+    monkeypatch.setattr(life, "api", SimpleNamespace(v2=reply), raising=False)
+    life.records(True)
+    life.decide_meanwhile()
+    if page == "NG" and csv_word == "불합격":
+        assert not errors
+    else:
+        assert len(errors) == 1 and "the reject of photo 1" in errors[0]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux deploy scripts")
+def test_ninth_resume_preview_checks_which_service_runs(ninth_installation, monkeypatch):
+    """The author's earlier-start fixture asks for a line saying no version runs. Check actual health too."""
+    from backend.tests import test_return_goes_on_2026_12_31 as resume
+
+    site = ninth_installation
+    path = site.checkout / "deploy/prepared.py"
+    text = path.read_text()
+    assert text.count(resume.GUARD) == 1
+    path.write_text(text.replace(resume.GUARD, 'marker and phase == "returning" and (starting or _returning(root))'))
+    site.previous = site.commit()
+    resume.under_way(site, monkeypatch, "before the mark")
+    site.run("deploy/teamctl", "start")
+    assert site.health() == 200
+    key = resume.rejected_by_a_person(site, 0)
+    calls = site.calls()
+    asked = resume.go_on(site)
+    assert asked.returncode == 3 and "--accept-loss" in asked.stdout
+    assert key in resume.earlier.rejects(site.ledger)
+    if resume.upgrades.NONE_RUNS in asked.stdout and site.calls() == calls and site.health() == 200:
+        with site.browser() as client:
+            assert client.get(site.project + "/models").status_code == 200
+        raise Silent("the preview says no version is running while the service still answers")

@@ -155,8 +155,8 @@ CLOCK = {
     ("/api/session/me", r"\.session\.(absolute_expires_at|expires_at|now)", ("figure",)): MOMENT,
     ("/api/v2/server/admin-summary|/api/v2/server/disk-usage|" + P + "/disk-usage", r"\.(storage\.)?freeBytes|\.bytes\.(caches|models|runs)", ("number",)):
         "the room on the disk, measured at each question: of the caches, and what is free. What the projects hold is added up and compared with the server",
-    ("/api/v2/server/inspection-folders", r"\.orderRevision", ("revision",)): GIVEN,
 }
+ORDER = {("/api/v2/server/inspection-folders", r"\.orderRevision", ("revision",)): GIVEN}   # where the stage before does not give it
 MEASURED = CLOCK | {
     (P, "etag that no forecast names", ("revision",)): GIVEN,
     ("the queue", r"(\.others\.\w+)?\.at", None): OWN_MARK,
@@ -197,13 +197,14 @@ SILENT = {
     "continue": SAMPLE | {
         (P + r"/inspections/\*", r"\.(invalidatedReviewCount|modelInputReviewCount)", None): "photos that wait for another reason; the photos that wait are counted by the photos themselves",
         (P + r"/inspections/\*/photos", r"\.items\[\]\.previousDecision\.sourceSorting", None): "whether the earlier inspection sorted by kind; the photo and the decision that it names are looked up",
+        (P + r"/inspections/\*/photos", r"\.items\[\]\.rejectSample", ("gone",)): TOLD_TWICE,
         (P + "/operations-status", r"\.(passCriterionRevision|passCriterion\.approvalRevision)", ("revision", "gone")): GIVEN,
         (P + "/operations-status", r"\.passCriterion\.facts\.selectionMissed", None): "nothing was chosen by its misses in this journey; the misses of the evaluation are held against the policy of the inspection",
         ("the queue", r"\.others(\.\w+)?", ("gone",)): NO_RECEIVER,
     },
     "inspect-last": SAMPLE,
     # The stages with a snapshot. "before" is the stage "compare" with a change in the saved answer of the published version.
-    "compare": MEASURED | {
+    "compare": MEASURED | ORDER | {
         (P + r"/decision-search\?q=\.png", r"\.items\[\]\.(firstAnswer|recordedVerdict|rejectSample)", ("gone",)): TOLD_TWICE,
         (P + "/decisions", r"\.items\[\]\.firstAnswer", ("gone",)): TOLD_TWICE,
         (P + r"/inspections/\*/(photos|rows)", r"\.items\[\]\.undoneToRecheck", ("gone",)): "that the last decision was taken back, which the history of the photo and the count of its decisions say too",
@@ -224,7 +225,7 @@ SILENT = {
         ("/api/v2/server/inspection-folders", r"\.allowedFolders\[\](\.\w+)?", None): "the places where the administrator lets folders lie, and whether they can be written; a page that offers a choice",
         ("the receipts", r"\[\]\.(answered|arrivedAt)", None): OWN_MARK,
     },
-    "before": CLOCK | {
+    "before": CLOCK | ORDER | {
         ("/api/v2(/home|/projects.*)", r".*", ("gone",)):
             "a hole in the saved answer of the published version. What this release says there is a field that joins, and has a rule of its own that does not read the hole",
         (P + "/decision-webhook", r"\.(attempts|pendingCount)", ("gone",)): "the page that the published version showed; the comparison reads its queue instead",
@@ -236,9 +237,9 @@ SILENT = {
         (P + "/training/estimate", r"\.estimatedSeconds", None): "advice for a training that was not started",
     },
     "return": MEASURED | RESTORED,
-    "restore-1": MEASURED | RESTORED | STARTED,
-    "restore-2": MEASURED | RESTORED | STARTED,
-    "remove": MEASURED | FIRST | {
+    "restore-1": MEASURED | ORDER | RESTORED | STARTED,
+    "restore-2": MEASURED | ORDER | RESTORED | STARTED,
+    "remove": MEASURED | ORDER | FIRST | {
         (P + r"/models/\*/acceleration", r"\.sessionReuse\.(goods|photos)", ("number",)): PROBE,
     },
     "reinstall": MEASURED | {

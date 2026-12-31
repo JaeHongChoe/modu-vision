@@ -236,3 +236,116 @@ Z20과 Z24, 그리고 Z3~Z14는 이렇게 하나씩 빼 보지 않았습니다. 
 **돌리지 않은 것.** 백엔드 전체 묶음(`run_backend_tests.sh`)과 호스팅 백엔드 시험은 돌리지 않았습니다.
 
 규칙 C, D, E는 모두 `watch.py`를 바꾸므로 커밋 하나(`01ca647590`)에 함께 있습니다.
+
+# 네 번째 수정 R806, R807 · 2026년 12월 31일
+합친 코드 `7eaebbeef7` 위의 작업입니다. 제품 수정은 `d1dd272aad`, 시험은 `test_damaged_values_in_a_watch_2026_12_31.py`입니다.
+
+## R806: 읽을 수 없는 저장값 하나는 쪽도 회차도 끝내지 않는다
+원인은 `photo_tiles._recorded_digests`가 저장된 `reason`을 그대로 `inspection.failed`에 넘긴 것입니다. 이제 저장값은 `stored_values`로 읽습니다(`text`, `sha256`, `count`, `moment`를 더했고, `photoDigest`는 사진 기록의 검사 항목이 되었습니다). 읽을 수 없는 값은 합격의 근거가 되지 않습니다.
+
+**이 작업의 세 차례 수정이 더한 줄 가운데 저장값을 쓰는 곳**
+
+| 곳 | 쓰던 값 | 잘못된 값일 때 전 → 지금 |
+|---|---|---|
+| `photo_tiles._recorded_digests` | `reason`, `processingError`, `photoDigest`, `snapshots.digest` | 결과 쪽 500 → 해시가 없는 까닭이 되지 못함. 해시가 아닌 값은 "어느 파일도 그 사진이 아님"(409) |
+| 같은 함수의 `recordsPhotoDigests` | 검사 설정의 표시 | 0, 빈 글이면 "남기지 않는 판"으로 읽음 → 없거나 `false`일 때만 그렇게 읽음 |
+| `photo_tiles.display_item` | 기억해 둔 결과 전체 | 처음 읽을 때와 달리 값을 고르지 않음 → 같은 방법으로 읽음 |
+| `live_copies._digests` | 두 해시 | 해시가 아닌 값과 대조해 복사본을 못 알아봄 → 저장된 파일의 해시로 알아봄 |
+| `decision_records.derive` | `photoHash`, `photoDigest` | 그대로 새 기록에 씀 → 글이 아니면 쓰지 않음 |
+| `inspection.copy_watch_results` | `photoDigest` | **감시가 멈춤** → 그 사진만 복사하지 않고 감시는 계속함(서버 기록에 남음). 파일이 정말 바뀐 사진은 규칙 A대로 멈춰 알림 |
+| `inspection.sorted_copy` | 같음 | "파일이 바뀌었다"고 말함 → `notCopied`와 폴더 이름에 읽을 수 없는 기록으로 나옴 |
+| `inspection.record_stopped`, `work` | `receivedAt` | 계산에서 끝남 → 시각이 없는 사진으로 읽음 |
+| `watch.without_signal`, `pass_stops._signal` | `publication`, `withoutSignal` | 모르는 방식을 **완료 신호가 있는 것으로 읽음** → 신호가 없는 것으로 읽어 합격하지 않음 |
+| `watch.waiting_counts`, `replaced_photos`, `watch_progress.finished`, `longest`, `reported` | 처음 본 시각, 기다린 길이 | 상태 쪽이 끝남 → 나이에서만 빠지고 장수에는 남음 |
+| `watch_journal.snapshot` | `seen`, `given`, `unknown` | 상태 쪽이 끝남 → "세지 않음"(null), 다음 시작에서 다시 셈 |
+| `watch_journal._agree` | 표(`ticket`, `key`)의 번호 | 감시가 시작하지 못함 → 번호가 아닌 것은 이전 버전의 이름으로 읽음 |
+| 접수 줄을 읽는 `watch`의 비교 전부(`_gone_before_secured`, `_another_photo`, `_cannot_tell`, `_take_up`, `_scan`) | `signature`, `keeping`, `due`, `seen`, `unread`, `attempts`, `done` | 폴더 확인이 끝남 → 시작할 때 `watch._readable`이 그 값만 비움. 사진은 장수에 남고, 파일은 바이트로 다시 대조하며, 이름을 잃은 사본은 사람이 볼 것으로 남음 |
+| `watch.replaced_photos`, `clean_spool`, `_needless_after` | 결과의 `reason`, `keptFile` | JSON이 아닌 결과에서 끝남 → 말하지 않은 것으로 읽음 |
+
+**사례.** 값의 종류(목록, 숫자, null, 모르는 단어)마다, 여섯 항목(`reason`, `processingError`, `verdict`, `name`, `photoDigest`, `receivedAt`)을 결과 쪽, 감시 회차, 복사 회차에서 봅니다. 접수 줄의 잘못된 값 33가지는 두 방식(`settled`, `rename`)과 두 상태(기다림, 끝남)에서 봅니다. 복사 회차에서 감시가 멈추던 것은 이 사례가 찾았습니다.
+
+**그대로 둔 것 두 가지**
+- `reason`의 모르는 단어는 제품 전체에서 읽을 수 있는 글로 봅니다(`stored_values.photo`). 그런 단어가 있는 `OK` 기록은 이전처럼 합격입니다. 이 작업에서 바꾸지 않았습니다. 판단이 필요하면 알려 주십시오.
+- 접수 줄의 값은 감시가 시작할 때 살핍니다. 돌고 있는 감시의 접수 파일이 그 사이에 손상된 경우는 다음 시작까지 다루지 않습니다.
+
+## R807: `no_completion_signal`의 자리
+재검이며 합격이 아닙니다. 모델은 이 사진을 판정했고 합격 후보로 보았으므로, 사람이 확인해야 하는 이웃(`model_files_unconfirmed`, `pass_candidate_held`)과 같이 세고 잽니다.
+- `backend/line_timing.py`의 `JUDGED_REASONS`(시험은 그대로), `backend/upgrade_comparison.py`의 `TOLD`
+- 라인 게이트웨이: `integrations/gateway/commission.py`의 `REASONS`
+- 설명서: `line-connection.md` 6.4의 사유 표, `administrator.md`의 사유 코드 설명
+- 이미 있던 곳: `decision_reasons.MESSAGES`, `pass_stops.REASONS`(한 기록), 웹의 `messages.ts`
+- 넣지 않은 곳: `held_now.MODEL_PAGE`(모델 하나를 고치면 풀리는 사유만), 웹의 `heldReason.SAID`(문장을 숨기는 목록이라 넣으면 까닭이 보이지 않음)
+
+이 사유는 `기본`으로 받은 실시간 검사의 사진에만 붙습니다. 라인 요청에는 붙지 않는다고 설명서에 적었습니다.
+
+## R812: 출시 잠금이 마지막 조건이다
+`pass_stops.CONDITIONS`에서 `completion_signal`을 `release` 앞, `rejected_elsewhere` 뒤로 옮겼습니다. 가드(`test_release_lock_exits.py`)는 합친 코드의 것 그대로입니다.
+
+순서만 바꾸면 이전 판이 남긴 합격에서 두 답이 갈라집니다. 검사를 여는 쪽(사진 목록, 보고서)은 감시 설정을 읽어 `no_completion_signal`을 말하고, 판정 기록만 읽는 쪽(알림, 결정 목록, 장수)은 기록에 그 항목이 없어 `automatic_pass_not_offered`를 말합니다. 그래서 접수 방식을 묻는 함수를 하나로 했습니다(`pass_stops._signal`, `_way_of_intake`). 기록에 답이 없으면 그 검사의 감시 설정에 묻고, 한 검사에 한 번만 엽니다. 검사가 없으면 신호가 없는 것으로 봅니다. 장수와 목록(`held_now`), 날짜별 변화(`drift_days`)도 같은 함수를 씁니다. 다섯 번째 수정의 Z52 가운데 이 부분을 먼저 넣은 것입니다.
+
+새로 판정하는 사진은 이 순서와 관계가 없습니다. 판정할 때 이미 재검으로 기록하기 때문입니다. 잠금이 닫혀 있으면 그 까닭은 `pass_candidate_held`(잠금의 문장)이고, 열려 있으면 `no_completion_signal`입니다.
+
+**잠금이 닫혀 있을 때, 신호 없는 감시가 이전 판에서 받은 합격이 곳마다 말하는 것.** 개발 서버에서 같은 사례를 두 순서로 돌려 읽었습니다(부하 약 23). 판정은 모든 곳에서 두 순서 모두 재검입니다.
+
+| 곳 | 조건이 잠금 뒤에 있을 때 | 지금 |
+|---|---|---|
+| 알림 | `automatic_pass_not_offered` | `no_completion_signal` |
+| 분류 폴더 | `재검` 폴더(까닭을 쓰지 않음) | `재검` 폴더 |
+| 결정 목록 | `automatic_pass_not_offered` | `no_completion_signal` |
+| 사진 목록 | `automatic_pass_not_offered` | `no_completion_signal` |
+| 보고서 | 잠금의 문장 | `no_completion_signal`의 문장 |
+
+- 사람이 보는 문장은 "이번 버전은 자동 합격을 열지 않습니다"에서 "사진이 들어오는 방식이 '기본'이어서 저장이 끝난 파일인지 확인할 수 없습니다"로 바뀝니다. 뒤의 문장은 사람이 고칠 수 있는 일입니다.
+- 세는 까닭(`held_now`)도 `no_completion_signal`이며, 위의 목록과 같습니다.
+- 잠금이 열려 있으면 어느 순서에서도 `no_completion_signal`입니다. `이름 바꾸기`로 받은 사진은 전과 같습니다. 닫혀 있으면 잠금의 까닭, 열려 있으면 합격입니다.
+- 까닭을 놓는 표는 R807 그대로입니다. 순서가 바뀌어도 새로 넣거나 뺄 까닭이 없습니다.
+
+사례: `test_completion_signal_before_the_lock_2026_12_31.py`.
+
+## 호스팅 전체 실행에서 빨갰던 이전 사례 21건
+기준은 합친 코드 `7eaebbeef7`이고, 같은 서버에서 나란히 돌렸습니다.
+
+| 사례 | 수 | 기준에서 | 결정 |
+|---|---|---|---|
+| `test_release_lock_exits…lock_is_the_last_condition…` | 1 | 빨강 | R812로 제품을 고침. 시험은 바꾸지 않음 |
+| `test_review_verdict_third…rv3_5…` | 1 | 빨강 | **준비를 바꿈.** 사례의 주제는 백업 중의 불합격이므로 감시를 `rename`으로 받음 |
+| `test_upgrade_opinions_corpus…return_agrees…` | 11 | 빨강 | **준비를 바꿈.** 준비 자료의 기록이 다른 파일의 해시를 갖고 있었음. 자료의 파일 해시를 넣고, 그 판에 없던 표시를 뺌 |
+| `test_crosscheck_explain_round3…photo_cache_after_restore` | 3 | 빨강 | **기대값을 바꿈, 조정자의 허락(Z26).** 바뀐 파일은 409 `photo_changed`로 거절됨. 되돌린 뒤 다시 보이는 확인은 그대로이고, 거절도 남지 않음을 뜻함. 세 주소의 답은 같은 형식임 |
+| `test_long_copy…move_waits_for_snapshot_digest` | 1 | **초록** | **준비를 바꿈.** 이 수정이 해시가 아닌 값을 읽지 않으므로 진짜 해시를 넣음 |
+| `test_rollback_set_aside…starts_the_service_again` | 3 | 빨강 | 손대지 않음. 기록에 `stop`이 없음 |
+| `test_upgrade_changes…every_table_and_store…` | 1 | 빨강 | 손대지 않음. 다른 작업의 표 `trend_waiting_changes`가 목록에 없음 |
+
+## R814: 말뭉치 사례 11건이 `photo_changed`로 거절된 까닭
+시험 준비의 문제이며 제품은 바꾸지 않았습니다.
+1. **저장값.** 검사 설정의 `recordsPhotoDigests`입니다. 이 판은 사진마다 해시를 남긴다는 뜻으로 이 표시를 적습니다. 도우미 `_put_in_run`은 이 판이 만든 검사에 이전 판의 `photos` 줄을 덮어씁니다. 그 줄의 결과에는 `photoDigest`가 없고, 표시는 그대로 남습니다. 그래서 `photo_tiles._recorded_digests`는 해시가 있어야 하는데 없는 사진으로 읽습니다. 옛 파일의 해시가 옮겨 온 것은 아닙니다.
+2. **증명.** 기준 `7eaebbeef7`에서 도우미가 이 표시만 빼게 하면 11건이 모두 통과합니다(개발 서버, 부하 약 30).
+3. **수정.** 도우미가 표시를 빼고, 판정 기록의 `photoHash`에 자료 파일의 해시를 넣습니다. 뒤의 것은 이 수정에는 필요하지 않지만, 사진과 기록이 같은 파일을 가리키게 합니다. 확인하는 줄은 바꾸지 않았습니다.
+4. **같은 도우미를 쓰는 곳.** `test_crosscheck_upgrade_merge_2026_12_28.py` 하나입니다. 기준과 이 작업에서 모두 27건 통과로, 같은 문제가 없습니다.
+5. **이전 판의 실제 기록.** 그 판의 검사 설정에는 표시가 없으므로 이 까닭으로 거절되지 않습니다.
+
+## 확인
+**호스팅, 전체 백엔드.** `db45bfb3f9`에서 통과 19,382, 실패 21, 예정된 실패 104, 건너뜀 158입니다. 이 실행에서 세지 못한 321개 파일은 `fbc71439b0`에서 돌려 통과 9,099, 실패 0, 예정된 실패 38, 건너뜀 34입니다. 합계는 통과 28,481, 실패 21이며, 실패는 위 표의 21건입니다. 두 실행 모두 R812보다 앞섭니다.
+
+**호스팅, R812 뒤.** 바뀐 함수에 닿는 332개 파일을 `ac44b20c13`에서 돌렸습니다: 통과 12,946, 실패 4, 예정된 실패 125, 건너뜀 8입니다.
+- 실패 3은 위 표의 `rollback_set_aside`이며 기준에서도 빨강입니다.
+- 실패 1은 이 작업의 `test_damaged_values…copy_round…`입니다. 까닭은 사례의 준비입니다. 준비가 저장값을 한 줄씩 제품 밖에서 고치고, 그때마다 제품은 검사 기록과 판정의 대조를 새로 해야 합니다. 한 대조가 끝나고 다음 대조가 필요해진 사이에 온 조회가 503 `upgrade_check_failed`를 받습니다. 호스팅에서 8번 가운데 3번 나왔고, 개발 서버에서는 24번 모두 통과했습니다. 실패한 대조는 없었습니다. 이제 준비가 값을 한 번에 고치며(`60c4eb0e32`), 확인하는 줄은 그대로입니다. 고친 뒤: 호스팅에서 24번 되풀이해 모두 통과했고, 같은 도우미를 쓰는 파일까지 통과 288, 실패 0입니다
+- **제품에서 본 것(고치지 않음).** 이때 `carried.require_ready`는 실패한 대조가 없는데도 "대조하지 못했습니다 … 서버 관리자에게 알리십시오"라고 답합니다. 맞는 답은 "대조하는 중"(`upgrade_check_running`)입니다. 다음 조회가 다시 대조하므로 판정이 잘못 나가지는 않습니다. 기준에 있던 코드이고 이 작업의 범위가 아닙니다.
+
+**호스팅, 라인 게이트웨이.** `107f300c9f`에서 통과 1,185, 실패 0, 건너뜀 74입니다.
+
+**호스팅, 고객의 하루.** `cf53610244`에서 실패로 끝났고, 실패한 줄은 알려진 두 가지뿐입니다. 하나는 정정 경고(`correctionWarning`: 비교와 오프라인 업데이트), 다른 하나는 자동 되돌리기(`port`: 출력된 복구 명령이 3으로 끝나 이전 버전으로 돌아가지 않음)입니다. 이 작업에서 온 줄은 없습니다.
+
+**개발 서버(부하 23~31).**
+| 무엇 | 결과 |
+|---|---|
+| 21건을 두 코드에서 | 기준 `7eaebbeef7`: 빨강 20, 초록 1(`test_long_copy`). `da78c4a136`: 빨강 4(`rollback_set_aside` 3, `upgrade_changes` 1). 이 4건은 기준에서도 빨강 |
+| `test_release_lock_exits.py` 전체 | 통과 111, 예정된 실패 1 |
+| 감시, 손상된 값, `test_line_timing`, 긴 복사, 말뭉치, 설명 3차, 판정 3차 | 통과 312, 건너뜀 3, 예정된 실패 4 |
+| 세는 곳과 목록의 두 묶음 | 통과 649 / 통과 718, 예정된 실패 10, 실패 1 |
+| 새 R812 사례 | 세 번 모두 통과 5 |
+| 말뭉치 파일 전체, 같은 도우미를 쓰는 파일 | 통과 13, 통과 27 |
+| 공개 사본에서 빠지는 두 파일(`homeload`, `security_third`) | 통과 3과 예정된 실패 8, 통과 2 |
+
+실패 1은 `test_lock_order_2026_12_29::test_a_commit_changes_no_answer`입니다. 2초 안이어야 하는데 2.43초였습니다. 따로 네 번씩 돌리면 이 작업과 기준에서 모두 통과하므로 서버의 부하로 봅니다.
+
+**돌리지 않은 것.** R812 뒤에는 전체 백엔드를 다시 돌리지 않고 위의 332개 파일만 돌렸습니다. 그 뒤에는 시험의 준비만 바뀌었습니다. 화면은 바꾸지 않아 웹 시험과 화면 확인을 하지 않았습니다.
