@@ -840,11 +840,6 @@ function putAnnotation(
   annotation: Annotation,
   counted?: Pick<Extract<Dataset, { kind: 'detection' }>, 'readiness'>,
 ) {
-  const known = qc.getQueryData<Dataset>(keys.dataset(projectId));
-  const newest = known?.kind === 'detection' ? known.annotations[photoId]?.revision : undefined;
-  // 늦게 온 답은 그 뒤의 저장보다 옛것일 수 있다.
-  if (newest !== undefined && annotation.revision !== undefined && annotation.revision < newest)
-    return;
   putSaved(qc, projectId, (previous) =>
     previous.kind === 'detection'
       ? {
@@ -862,11 +857,23 @@ function putAnnotation(
   void qc.invalidateQueries({ queryKey: ['prelabelPhoto', projectId, photoId] });
 }
 
+/** 기다림이 끝난 뒤에 안 저장. 그 사이에 더 새로운 저장이 목록에 들어왔으면 덮지 않는다. */
+function putLateAnnotation(...args: Parameters<typeof putAnnotation>) {
+  const [qc, projectId, photoId, annotation] = args;
+  const known = qc.getQueryData<Dataset>(keys.dataset(projectId));
+  const newest = known?.kind === 'detection' ? known.annotations[photoId]?.revision : undefined;
+  // 늦게 온 답은 그 뒤의 저장보다 옛것일 수 있다.
+  if (newest !== undefined && annotation.revision !== undefined && annotation.revision < newest)
+    return;
+  putAnnotation(...args);
+}
+
 /** 저장의 답은 잃었지만 저장된 것을 뒤늦게 알았다. 그 사진의 박스만 목록에 넣는다. */
 export function useFoundAnnotation(projectId: string) {
   const qc = useQueryClient();
   return useCallback(
-    (photoId: string, annotation: Annotation) => putAnnotation(qc, projectId, photoId, annotation),
+    (photoId: string, annotation: Annotation) =>
+      putLateAnnotation(qc, projectId, photoId, annotation),
     [qc, projectId],
   );
 }
@@ -897,7 +904,7 @@ export function useSaveAnnotation(projectId: string) {
         const answer = await within(left(until), async (late) => {
           const saved = await write();
           // 기다림이 끝난 뒤에 저장되었다고 답했다. 다시 읽은 것과 같이 그 사진의 박스만 목록에 넣는다.
-          if (late()) putAnnotation(qc, projectId, photo.id, saved.annotation, saved);
+          if (late()) putLateAnnotation(qc, projectId, photo.id, saved.annotation, saved);
           return saved;
         });
         if (!answer) throw new ApiError('unreachable', common.serverUnreachable);

@@ -5,9 +5,10 @@ import { expect, it, vi } from 'vitest';
 import { ApiError, usePhotoWrite, type ImportResult } from './api';
 import { ApiProvider } from './api/context';
 import { createFakeApi } from './api/fake';
+import { createHttpApi } from './api/http';
 import { creationRequests } from './api/useOnePress';
 import { KIND_GONE } from './domain/boxKinds';
-import { board, onePress, segmentation, upload } from './messages';
+import { board, common, onePress, segmentation, upload } from './messages';
 import { saveState as S } from './messages.editor';
 import { PhotoOutcomeNotice } from './screens/data/PhotoOutcomeNotice';
 import { boxBeforeTrain, maskProblem, SaveLine } from './screens/data/SaveLine';
@@ -123,6 +124,22 @@ async function start(end?: Error) {
     vi.useRealTimers();
   }
 }
+
+/** 작업의 중지. 화면은 오류의 문장을 그대로 보이고, 중지 단추는 그대로 남는다. */
+const stop = (answer: () => Promise<Response>) => async () => {
+  let says = '';
+  await createHttpApi({ fetch: answer as typeof fetch })
+    .cancelTrainingJob('p~j')
+    .catch((e: Error) => (says = e.message));
+  return { says, offers: [] };
+};
+const json = (body: object, status: number) =>
+  Promise.resolve(
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
 
 const READ_LIST = [board.readList];
 const acts = Object.fromEntries(
@@ -261,6 +278,18 @@ const TABLE: Record<
       noAnswer: [onePress.unknown('검사가'), []],
     },
   },
+  '작업 중지': {
+    row: {
+      stored: stop(() => json({ id: 'j', state: 'stopping', progress: 0 }, 200)),
+      refused: stop(() => json({ code: 'not_allowed_here', message: REFUSED }, 409)),
+      noAnswer: stop(() => Promise.reject(new TypeError('network'))),
+    },
+    want: {
+      stored: ['', []],
+      refused: [REFUSED, []],
+      noAnswer: [common.serverUnreachable, []],
+    },
+  },
 };
 
 const denies =
@@ -273,7 +302,8 @@ for (const [place, { row, want }] of Object.entries(TABLE))
     const { says, offers } = typeof cell === 'function' ? await cell() : cell;
     expect([says, offers]).toEqual(want[outcome]);
     if (outcome !== 'noAnswer') return;
-    expect(says).toMatch(/확인하지 못했습니다/);
+    // 중지는 저장한 것을 말하지 않는다. 답이 없으면 서버에 연결하지 못했다고만 한다.
+    if (place !== '작업 중지') expect(says).toMatch(/확인하지 못했습니다/);
     // '저장이 확인된 파일이 없습니다'는 확인하지 못했다는 말이다.
     const rest = says.replace(upload.noReceivedFiles, '');
     expect(rest).not.toMatch(denies);
