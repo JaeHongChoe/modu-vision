@@ -14,7 +14,7 @@ from backend import inspection_device, team_restore, upgrade_comparison as compa
 from backend.api.v2 import carried, decision_records as ledger, field_evidence as evidence, field_tally, store, upgrade_comparisons
 from backend.tests.test_a_project_is_repaired_before_its_first_request_2026_12_26 import place, site  # noqa: F401
 from backend.tests.test_crosscheck_openmarks_2026_12_30 import prepared, server, tree  # noqa: F401
-from backend.tests.test_crosscheck_openmarks_second_2026_12_31 import BEFORE, held_recount, om, returning, told  # noqa: F401
+from backend.tests.test_crosscheck_openmarks_second_2026_12_31 import BEFORE, begun, held_recount, om, returning, told  # noqa: F401
 from backend.tests.test_crosscheck_upgrade_merge_2026_12_28 import _comparison_project, _fake_answers
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_field_evidence import config, confirm, inspect
@@ -454,8 +454,9 @@ def in_time(call, limit=30):
 
 def test_the_list_and_the_storage_page_during_a_recount_say_what_is_so(held_recount):  # noqa: F811
     here = held_recount
-    threading.Thread(target=lambda: here.api.get(here.base + "/photos"), daemon=True).start()
-    assert here.began.wait(20)
+    asking = threading.Thread(target=lambda: here.api.get(here.base + "/photos"), daemon=True)
+    asking.start()
+    begun(here, asking)
     rows, _ = in_time(lambda: here.api.get("/api/v2/projects"))
     assert rows[0] == 200 and rows[1] < 5, rows
     row, = [row for row in rows[2]["items"] if row["id"] == here.base.rsplit("/", 1)[1]]

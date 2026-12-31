@@ -346,6 +346,9 @@ def set_aside(directory, file, home, project_id):
             operation_trends.record(db, item)
             if key is None and not skipped and not _line_word(db, identifier)[0] and not harmless(fact):
                 unlink(db, identifier, None, None, item["name"], "line")
+        if damaged and db.execute("select 1 from mes.sqlite_master where name='notice_corrections'").fetchone():
+            from . import decision_records
+            decision_records.correction_warnings(db, changed={identifier: False for identifier, *_ in damaged})
         db.execute("commit")
         return len(damaged)
     except BaseException:

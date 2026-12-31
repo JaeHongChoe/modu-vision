@@ -3,6 +3,7 @@ what no rule names is a difference, an answer is read strictly before it is comp
 their identity in every project (docs/rebuild/customer-life-2026-12-30.md, section 8). All answers are synthetic."""
 from copy import deepcopy
 from datetime import datetime, timezone
+import contextlib
 import io
 import json
 import os
@@ -815,6 +816,7 @@ def test_the_text_of_a_notice_is_held_against_every_server(compare, tmp_path, mo
     kind, said = body.get("type", "decision"), "a notice arrived that says something else than the one that waited"
     frozen = step.startswith("restore")
     waited = queue(waiting=[[1, kind, 0, body.get("decisionId")]], address=not frozen, at=5, **filed(n1=body))
+    body = dict(body, noticeRevision=1) if step == "reinstall" and kind == "decision" else body   # this release sent it
     now = waited if frozen else queue(waiting=[], attempts=[[*attempt()[:-1], kind]])
     observe(tmp_path, monkeypatch, waited, now, [dict(body, delivery="1", arrivedAt=6.)])
     assert compare({}, {}, step=step) == []
@@ -1285,7 +1287,7 @@ def test_a_project_without_a_receiver_has_no_receipts(compare, tmp_path, monkeyp
     (dict(modelDisplayName="ResNet-18 · 2026-12-30 09:00"), dict(modelDisplayName="ResNet-18 · 2026-12-30 00:00"), True),
     (dict(modelDisplayName="ResNet-18 · 2026-12-30 09:00"), dict(modelDisplayName="ResNet-18 · 2026-12-30 00:07"), False),
     (dict(modelDisplayName="ResNet-18 · 2026-12-30 09:00"), dict(modelDisplayName="ResNet-50 · 2026-12-30 00:00"), False), (dict(modelId="m"), dict(modelId="n"), False),
-    (dict(prediction="a"), {}, True),   # the list and the notice do not name the same fields: only what both name is compared
+    (dict(prediction="a"), {}, False), ({}, dict(prediction="a"), True),   # a body is whole; what the list hides is no difference
     (dict(fieldAssignment=dict(stream="audit"), regions=[]), dict(fieldAssignment=dict(stream="audit", wouldPass=True), regions=[1]), True),
     (dict(fieldAssignment=dict(stream="held")), dict(fieldAssignment=dict(stream="held", wouldPass=True)), False),
     (dict(fieldAssignment=dict(stream="audit")), dict(fieldAssignment=dict(stream="held")), False), (dict(regions=[]), dict(regions=[1]), False)])
@@ -1701,6 +1703,7 @@ def test_a_pass_that_the_journey_took_back_is_asked_for_in_every_field(monkeypat
 def test_the_receiver_is_told_that_a_pass_was_taken_back(tmp_path, monkeypatch, notices, right):
     errors = []
     (tmp_path / "url").write_text("registered")
+    (tmp_path / "base").write_text(P)
     (tmp_path / "copy").write_text(json.dumps([R, "x"]))
     (tmp_path / "rejected").write_text(json.dumps([P + "/inspections/new", 1, "part-0.png"]))
     os.utime(tmp_path / "rejected", (5.5, 5.5))
@@ -1917,7 +1920,9 @@ def test_rule_4_a_correction_is_a_decision_that_takes_the_pass_back(journal):
         events, kept = deepcopy(journal.events), journal.events[:]
         change(events)
         journal.events[:] = events
+        (journal.root / "reported").unlink(missing_ok=True)
         life.taken_back_told(P)
+        journal.errors += life.stream(journal.events)
         journal.events[:] = kept
         return [*journal.errors]
 
@@ -1927,7 +1932,7 @@ def test_rule_4_a_correction_is_a_decision_that_takes_the_pass_back(journal):
                    dict(reasons=["changed_evidence"]), dict(reasons=[]), dict(overrideHistory=history[:1]), dict(overrideHistory=[]), dict(overrideHistory=None),
                    dict(overrideHistory=[history[0], dict(history[1], decision="OK")]),
                    dict(overrideHistory=[history[0], dict(history[1], previous="NG")]), dict(overrideHistory=[history[0], {key: value for key, value in history[1].items() if key != "previous"}]), dict(overrideHistory=[history[0], dict(history[1], event="decision")]),
-                   dict(decisionId="r-2"), dict(place=19), dict(noticeRevision=None), dict(delivery="1")):
+                   dict(decisionId="r-2"), dict(place=19), dict(noticeRevision=None), dict(delivery="2")):
         assert left(lambda events: events[2].update(change)), change
     for gone in (0, 1, 2):   # the first review, the pass, the correction
         assert left(lambda events: events.pop(gone)), gone
@@ -1942,7 +1947,9 @@ def test_rule_4_the_published_server_tells_every_state(journal):
         events = deepcopy(journal.events)
         change(events)
         assert [*life.every_state_told(idle, events)] and story
-        assert not [*life.every_state_told(queue(), events)]   # one still waits: then nothing is said here
+        assert not [*life.every_state_told(queue(waiting=[[9, "decision", 0, "r-1"]]), events)]   # its own decision still waits
+        for other in ([9, "drift_alert", 0, None], [9, "decision", 0, "r-2"], [9, "field_pass_miss", 0, "r-1"]):
+            assert [*life.every_state_told(queue(waiting=[other], failed=[[8, "drift_alert"]]), events)], other
 
 
 def test_rule_5_no_number_comes_from_the_card_alone(monkeypatch):
@@ -2063,3 +2070,277 @@ def test_a_backup_is_told_by_each_release_with_its_own_fields(monkeypatch):
         assert [life.joins(life.SERVER + "/backups", ("history",), one, {}) for one in (row, earlier_form)] == [whole, short]
         for key, value in dict(result="failed", durationSeconds=60., archive="../a.tar.gz", photos=0, error="x", finishedAt="soon", startedAt="2999-01-01T00:00:00+00:00").items():
             assert not life.joins(life.SERVER + "/backups", ("history",), dict(row if whole else earlier_form, **{key: value}), {}), key
+
+
+# ---------- the seventh round (section 15): the model of the receiver, and what is asked of its state
+
+def runs_of_a_server(journal):
+    """Published from 0, this release from 10, the return from 40, this release again from 50, two restores at 60 and 70."""
+    for second, release in ((10, life.RELEASED), (40, life.PUBLISHED), (50, life.RELEASED), (60, life.NOBODY), (70, life.NOBODY), (75, life.RELEASED)):
+        journal.act("serving", second, second + 1, release=release, opened=at_second(second))
+
+
+def test_the_model_receiver_drops_repeats_and_follows_the_largest_revision(journal):
+    runs_of_a_server(journal)
+    ok, ng = said(1, "OK"), said(1, "NG")
+    waits, passed, refused = (life.named_body(recorded(*history)) for history in ((), (ok,), (ng,)))
+
+    def read(*steps):
+        events = [dict(one, place=second, arrivedAt=BEGAN + second, delivery=str(number), **({} if revision is None else dict(noticeRevision=revision)), **more)
+                  for second, number, revision, one, more in ((*step, {})[:5] for step in steps)]
+        follows, wrong = life.receiver(events)
+        return follows["r-1"]["place"], len(wrong)
+
+    for steps, due in (
+            ([(1, 1, None, waits), (2, 2, None, passed)], (2, 0)),                          # the published server, in order
+            ([(12, 1, 5, waits), (13, 2, 6, refused)], (13, 0)),
+            ([(12, 1, 5, waits), (13, 2, 6, waits)], (13, 0)),                              # the same said again
+            ([(12, 1, 5, waits), (13, 2, 5, waits)], (12, 0)),
+            ([(12, 1, 5, waits), (13, 2, 5, refused)], (12, 1)), ([(12, 1, 5, waits), (13, 2, 4, refused)], (12, 1)),
+            ([(12, 1, 5, waits), (13, 2, None, refused)], (12, 1)), ([(12, 1, 5, waits), (13, 2, True, refused)], (12, 1)),
+            ([(12, 1, 5, waits), (13, 2, "6", refused)], (12, 1)), ([(12, 1, None, waits)], (12, 1)),
+            ([(1, 1, None, waits), (12, 2, None, refused)], (1, 1)),
+            ([(12, 1, 5, refused), (42, 2, None, waits)], (12, 1)),                          # the returned server knows no revision
+            ([(12, 1, 5, waits), (13, 1, 5, waits)], (12, 1)),                               # the receiver had taken it
+            ([(12, 1, 5, waits, dict(answered=False)), (13, 1, 5, waits)], (12, 0)), ([(12, 1, 5, waits, dict(answered=False)), (13, 1, 5, waits), (14, 1, 5, waits)], (12, 1)),
+            ([(12, 1, 5, waits), (13, 1, 6, refused)], (12, 1)), ([(12, 1, 5, waits), (13, 1, 5, dict(waits, score=1))], (12, 1)),
+            ([(12, 1, 5, waits), (42, 1, 5, waits)], (12, 1)), ([(12, 1, 5, waits), (52, 1, 5, waits)], (12, 1)),   # taken, and sent by another run
+            ([(12, 1, 5, waits, dict(answered=False)), (42, 1, 5, waits)], (12, 0)),
+            ([(12, 1, 5, passed), (76, 1, 5, dict(passed, modelDisplayName="other", overrideHistory=[]))], (12, 0)),   # what the guide says of a restore
+            ([(12, 1, 5, passed), (76, 1, 5, dict(passed, photoHash="2"))], (12, 1)), ([(12, 1, 5, passed), (76, 1, 6, passed)], (12, 1)),
+            ([(12, 1, 5, passed), (76, 1, 5, refused)], (12, 1)), ([(12, 1, 5, refused), (76, 1, 5, refused)], (12, 1)),
+            ([(12, 1, 5, passed), (13, 1, 5, dict(passed, modelDisplayName="other"))], (12, 1))):
+        assert read(*steps) == due, (steps, read(*steps))
+    events = [dict(waits, project=project, delivery="1", place=12, arrivedAt=BEGAN + 12, noticeRevision=5, score=n, decisionId=f"{project}-1") for n, project in enumerate("pq")]
+    assert life.receiver(events)[1] == []   # a number counts in its project
+    alert = dict(type="drift_alert", decisionId="r-1", project="p", delivery="1", place=12, arrivedAt=BEGAN + 12)
+    assert life.receiver([alert]) == ({}, [])
+
+
+def test_the_objections_of_the_stream_are_told_once(journal, monkeypatch):
+    journal.story()
+    assert life.stream(journal.events) == set()
+    journal.events[-1].update(delivery="2")
+    line, = life.stream(journal.events)
+    assert line.startswith("a delivery number arrived again with another body: first at continue, photo 1, verdict ") and "part-0" not in line
+    monkeypatch.setattr(life, "step", "return")
+    assert life.stream(journal.events) == set()
+
+
+def test_a_list_belongs_to_the_data_that_had_the_inspection(journal):
+    runs_of_a_server(journal)
+    assert [life.data_of(dict(place=second)) for second in (1, 12, 39, 41, 52, 61, 71, 90)] == [0, 0, 0, 1, 1, 2, 3, 3]
+    for second, inside in ((5, {-1, 0, 1, 2, 3}), (20, {0}), (55, {1}), (80, {3})):
+        assert {data for data in range(-1, 4) if life.stands(dict(at=BEGAN + second), data)} == inside, second
+    refused = recorded(dict(said(1, "NG"), at=at_second(20)), decisionId="new-1", runId="new")
+    (journal.root / "rejected").write_text(json.dumps([P + "/inspections/new", 1, "part-0.png"]))
+    journal.act("decide", 20, 21, decision="new-1", verdict="NG")
+    (journal.root / "inspected").write_text(json.dumps([refused]))
+    waits = recorded(decisionId="new-1", runId="new")
+    for second, record, right in ((15, waits, True), (22, refused, True), (42, refused, False), (76, waits, False), (76, refused, False)):
+        journal.events[:] = []
+        journal.arrives(second, life.named_body(record), noticeRevision=second)
+        assert (journal.found() == set()) is right, second
+    (journal.root / "inspected-3").write_text(json.dumps([waits]))
+    assert journal.found() and life.lists() == [(0, [refused]), (3, [waits])]
+    journal.events[0].update(life.named_body(waits))
+    assert journal.found() == set()   # the list of these data has it
+
+
+def test_a_pass_is_taken_back_only_on_the_data_that_had_the_reject(journal):
+    story = journal.story()
+    journal.act("serving", 40, 41, release=life.PUBLISHED)
+    journal.act("serving", 50, 51, release=life.RELEASED, opened=at_second(50))
+    for second, right in ((22, True), (39, True), (52, False)):   # the list of these data does not have it, so the published history has to
+        journal.events[-1].update(place=second, arrivedAt=BEGAN + second)
+        assert (story.found() == set()) is right, second
+
+
+def test_the_receiver_ends_with_the_last_word_of_every_record(journal):
+    story, one = journal.story(), queue(waiting=[], address=True)
+    (journal.root / "inspected").write_text(json.dumps([story.taken]))
+    assert life.last_word(journal.events, one) == set()
+    kept = deepcopy(journal.events)
+    for change in (lambda events: events.pop(), lambda events: events.clear(), lambda events: events[-1].update(verdict="합격"), lambda events: events[-1].pop("verdict"),
+                   lambda events: events[-1].update(noticeRevision=None), lambda events: events[-1].update(overrideHistory=[]),
+                   lambda events: events.append(dict(life.named_body(story.passed), noticeRevision=10, delivery="50", place=70, arrivedAt=BEGAN + 70))):
+        journal.events[:] = deepcopy(kept)
+        change(journal.events)
+        assert life.last_word(journal.events, one), change
+        assert not life.last_word(journal.events, dict(one, waiting=[[9, "decision", 0, "r-1"]]))
+        for other in ([9, "decision", 0, "r-2"], [9, "drift_alert", 0, None], [9, "field_pass_miss", 0, "r-1"]):
+            assert life.last_word(journal.events, dict(one, waiting=[other])), other
+        assert life.last_word(journal.events, dict(one, address=False, waiting=[[9, "decision", 0, "r-1"]]))
+    (journal.root / "inspected").unlink()
+    journal.events[:] = kept[:1]
+    assert life.last_word(journal.events, one)   # the published record alone: its pass was not told
+
+
+def test_a_state_that_was_not_told_has_a_supersession_of_its_own(journal):
+    journal.act("serving", 10, 12, release=life.RELEASED, opened=at_second(11))
+    rows = [recorded(said(1, "NG"), decisionId=name, rowId=n) for n, name in enumerate(("new-1", "new-2"), 1)]
+    sent = [dict(life.named_body(row), delivery=str(number)) for number, row in ((14, recorded(decisionId="new-1")), (15, recorded(decisionId="new-2")), (18, rows[0]), (20, rows[1]))]
+
+    def left(events, *replaced):
+        attempts = [[number, "2026-12-30T01:00:01Z", 1, None, life.SUPERSEDED, "decision"] for number in replaced]
+        return [*life.every_state_told(queue(waiting=[], attempts=attempts), events, rows)]
+
+    assert left(sent) == []
+    assert left(sent[1:]) and left(sent[1:], 19) and left(sent[1:], 14) == []
+    assert left(sent[2:], 14) and left(sent[2:], 14, 15) == [] and left(sent[2:], 14, 19) == []   # one attempt stands for one state
+    assert left(sent[:2] + sent[3:], 17)   # the last word is never replaced
+
+    def used(*numbers, **more):
+        attempts = [[number, "", 1, None, life.SUPERSEDED, "decision"] for number in numbers]
+        return [*life.every_state_told(queue(**dict(dict(waiting=[], last=20, attempts=attempts), **more)), sent, rows)]
+
+    assert used(16, 17, 19) == [] == used(16, 19, waiting=[[17, "drift_alert", 0, None]]) == used(16, 19, failed=[[17, "drift_alert"]])
+    assert used(16, 19) and used(16, 17, 19, last=21)   # a number that nothing accounts for, whoever's it was
+    assert not [*life.every_state_told(queue(waiting=[[9, "decision", 0, "new-1"]]), sent[1:], rows)]
+
+
+def test_a_decision_of_the_journey_is_in_the_list_of_its_server(journal):
+    story = journal.story()
+    refused = recorded(dict(said(1, "NG"), at=at_second(20)), decisionId="new-1", runId="new")
+    assert [*life.decisions_kept(0, [story.taken, refused])] == [] == [*life.decisions_kept(-1, [story.passed])]
+    for rows in ([story.taken, recorded(decisionId="new-1")], [story.passed, refused], [refused], [story.taken],
+                 [story.taken, dict(refused, overrideHistory=[dict(said(1, "NG"), at=at_second(30))])], [story.taken, refused, recorded(said(1, "OK"), decisionId="new-2")]):
+        assert [*life.decisions_kept(0, rows)], rows
+
+
+def test_a_body_is_whole_and_nothing_arrives_before_it_was_saved(journal):
+    policy = dict(reviewThreshold=.8)
+    story = journal.story()
+    for record in (story.first, story.passed):
+        record.update(policy=policy)
+    for event in journal.events:
+        event.update(policy=policy)
+    assert journal.found() == set()
+    for n in range(3):
+        for field in ("policy", "verdict", "reasons", "photoHash", "humanVerdict", "modelVerdict"):
+            kept = journal.events[n].pop(field)
+            assert journal.found(), (n, field)
+            journal.events[n][field] = kept
+    for n, second, right in ((1, 1.9, False), (1, 2., True), (2, 19., False), (2, 20.5, True)):
+        kept = journal.events[n]["arrivedAt"]
+        journal.events[n]["arrivedAt"] = BEGAN + second
+        assert (journal.found() == set()) is right, (n, second)
+        journal.events[n]["arrivedAt"] = kept
+    journal.events[0].update(carriedDecision=dict(reviewedAt=at_second(5)))
+    story.passed.update(carriedDecision=dict(reviewedAt=at_second(5)))
+    journal.events[1].update(carriedDecision=dict(reviewedAt=at_second(5)))
+    assert any("before the decision" in one for one in journal.found())
+
+
+@pytest.mark.parametrize("wrong", [None, "never again", "another number", "another body", "pass lost", "reject lost", "no revision", "review after"])
+def test_the_last_batch_goes_through_the_same_rules(journal, monkeypatch, wrong):
+    """``inspect_last`` against a small server: two photos, a pass and a reject, and no answer to the reject once."""
+    runs_of_a_server(journal)
+    (journal.root / "line").mkdir()
+    (journal.root / "inspected").write_text("[]")
+    clock, rows, tries = [80], {}, []
+    first = [recorded(decisionId=f"z-{n}", rowId=n, name=f"last-{n - 1}.png", runId="z") for n in (1, 2)]
+
+    def tell(record, number, **more):
+        clock[0] += 1
+        event = dict(life.named_body(record), delivery=str(number), noticeRevision=clock[0] * 10, place=len(journal.events), arrivedAt=BEGAN + clock[0]) | more
+        journal.events.append({key: value for key, value in event.items() if key != "noticeRevision" or value is not None})
+        tries.insert(0, [number, at_second(clock[0]), 1 + sum(row[0] == number for row in tries), None if more.get("answered") is False else 204, "timeout" if more.get("answered") is False else None, "decision"])
+
+    def v2(method, path, json=None, **_):
+        if path.endswith("/folder"):
+            for n, one in enumerate(first, 1):
+                rows[n] = one
+                tell(one, 100 + n)
+            return dict(id="z")
+        if path.endswith("/decision"):
+            n, verdict = int(path.split("/")[-2]), json["decision"]
+            clock[0] += 1
+            rows[n] = recorded(dict(said(1, verdict), at=at_second(clock[0])), **{key: first[n - 1][key] for key in ("decisionId", "rowId", "name", "runId")})
+            if verdict == "OK" and wrong != "pass lost":
+                tell(rows[n], 103)
+            if verdict == "NG":
+                assert (journal.root / "silent").exists()
+                (journal.root / "silent").unlink()
+                revision = None if wrong == "no revision" else 9000
+                if wrong != "reject lost":
+                    tell(rows[n], 104, answered=False, noticeRevision=revision)
+                if wrong not in ("never again", "reject lost"):
+                    tell(rows[n] if wrong != "another body" else dict(rows[n], score=3), 105 if wrong == "another number" else 104, noticeRevision=revision)
+                if wrong == "review after":
+                    tell(first[1], 106 if wrong == "another number" else 105, noticeRevision=9001)
+            return dict(decision=verdict)
+        return {}
+
+    @contextlib.contextmanager
+    def acting(name, **facts):
+        with (journal.root / "acts").open("a") as stream:
+            for phase in ("start", "end"):
+                stream.write(json.dumps(dict(act=name, phase=phase, at=BEGAN + clock[0], place=len(journal.events), **facts)) + "\n")
+                if phase == "start":
+                    yield
+
+    answers = {"/models": lambda: dict(activeModelId="m"), "/decisions": lambda: dict(items=[*rows.values()]), "/photos": lambda: dict(items=[dict(id=n, decisionRevision=0) for n in rows])}
+    for name, value in dict(api=SimpleNamespace(v2=v2, wait=lambda *_, **__: dict(policyRevision=1)), acting=acting, photo=lambda *_: (b"x",), journeyed=lambda: "p",
+                            get=lambda path: next((make() for end, make in answers.items() if path.endswith(end)), {}),
+                            notices_in=lambda source: queue(waiting=[], last=max([100, *(row[0] for row in tries)]), attempts=deepcopy(tries))).items():
+        monkeypatch.setattr(life, name, value, raising=False)
+    monkeypatch.setenv("MV_DATA", str(journal.root))
+    (journal.root / "acts").write_text("".join(json.dumps(dict(json.loads(line), place=0)) + "\n" for line in (journal.root / "acts").read_text().splitlines()))
+    life.inspect_last()
+    assert (journal.errors == []) is (wrong is None), journal.errors
+
+
+def test_the_listener_is_silent_once_and_only_for_a_decision(tmp_path, monkeypatch):
+    import http.client
+    import threading
+    made = []
+
+    class Plain(life.HTTPServer):
+        def __init__(self, address, handler):
+            super().__init__(("127.0.0.1", 0), handler)
+            made.append(self)
+    monkeypatch.setattr(life, "HTTPServer", Plain)
+    monkeypatch.setattr(life.ssl, "SSLContext", lambda kind: SimpleNamespace(load_cert_chain=lambda *files: None, wrap_socket=lambda plain, server_side: plain))
+    thread = threading.Thread(target=life.listen, args=(tmp_path, "127.0.0.1"), daemon=True)
+    thread.start()
+    while not made:
+        time.sleep(.01)
+    (tmp_path / "silent").touch()
+    heard = []
+    for body in (dict(type="drift_alert"), dict(decisionId="a"), dict(decisionId="a")):
+        link = http.client.HTTPConnection("127.0.0.1", made[0].server_port, timeout=10)
+        try:
+            link.request("POST", "/", json.dumps(body).encode(), {"X-Modu-Delivery-Id": "7"})
+            heard.append(link.getresponse().status)
+        except (http.client.HTTPException, ConnectionError):
+            heard.append(None)
+        link.close()
+    made[0].shutdown()
+    thread.join(10)
+    made[0].server_close()
+    assert heard == [204, None, 204] and not (tmp_path / "silent").exists()
+    assert [json.loads(line).get("answered") for line in (tmp_path / "received").read_text().splitlines()] == [True, False, True]
+
+
+def test_the_numbers_of_one_evaluation_agree(monkeypatch):
+    url, normal = "/api/v2" + M + "/routing-forecast", {M + "/evaluation-charts": dict(preview=dict(normalLabels=["양품"]))}
+    photos = [dict(split="test", label="양품" if i % 2 else "불량") for i in range(20)]
+    matrix = dict(labels=["불량", "양품"], cells=[[10, 0], [0, 10]])
+    fewer = dict(labels=["불량", "양품"], cells=[[9, 0], [0, 10]])
+    for facts, confusion, listed, right in (
+            (dict(missed=0, defects=10, total=20), matrix, 10, True), (dict(missed=0, defects=9), matrix, None, False), (dict(missed=0, defects=10, total=21), matrix, None, False),
+            (dict(missed=0, defects=10), fewer, None, False), (dict(missed=0, defects=10), None, 9, False), (dict(missed=0), None, 10, True), (dict(missed=0), None, 11, False)):
+        was = {} if listed is None else dict(metrics=dict(test=dict(defects=listed)))
+        monkeypatch.setattr(life, "published", {M + "/results": dict(split="test", evaluationFacts=facts, confusion=confusion), P + "/photos": dict(items=photos), **normal}.get)
+        assert life.usable(told_use(), was, ({},), url) is right, (facts, confusion, listed)
+
+
+def test_a_warning_is_asked_for_without_its_key(monkeypatch):
+    status = life.PROJECT + "/operations-status"
+    monkeypatch.setattr(life, "step", "compare", raising=False)
+    for due in (True, False):
+        monkeypatch.setitem(life.ADDED, status, {"." + key: lambda value, *_, due=due: bool(value) is due for key in life.WARNINGS})
+        for right in ({}, dict(correctionWarning="x"), dict.fromkeys(life.WARNINGS, "x"), dict.fromkeys(life.WARNINGS)):
+            missing = {place for place in life.unnamed(status, "/api/v2" + P + "/operations-status", {}, right)}
+            assert (missing == set()) is all(bool(right.get(key)) is due for key in life.WARNINGS), (due, right)

@@ -206,12 +206,14 @@ class _Work:
                     self.future.set_exception(exc)
 
     def _leave(self, exc):
+        global _left
         ended, self.ended = self.ended, None   # once, also when the receipt of a finished job cannot be written
         if ended:
             ended()
         with _shared_lock:
             if _shared.get(self.shared) is self:
                 del _shared[self.shared]
+                _left += 1
                 _failed.pop(self.shared, None)
                 if self.view["kind"] != "sheet" and exc is not None and getattr(exc, "code", None) != "evaluation_files_changed":
                     _remember(self.project, self.shared, exc)
@@ -259,6 +261,7 @@ class _Work:
 
 
 _shared, _shared_lock = {}, threading.Lock()
+_left = 0   # how many jobs ended, under ``_shared_lock``: whoever read before the last of them looks again (``evaluated``)
 # Failed results use the same keys as the requests that share them. A missing
 # input cannot heal on a timer. Only its stamp, its model, or an explicit request
 # can warrant another try. A transient engine failure can be retried later.
@@ -505,6 +508,7 @@ def evaluated(project, model_id, what, have, make, *, job=None, together=None, a
     ``what``: which evaluation of the model it is, with the thresholds for one that depends on them. ``job``: what the
     job does when the answer to a page needs more than this one. ``aside``: makes it and stores nothing. A card or a tool of
     the assistant changes nothing and starts nothing (``read_form``), so it gets that one."""
+    left = _left
     found = have()
     if found is not None:
         return found
@@ -524,7 +528,8 @@ def evaluated(project, model_id, what, have, make, *, job=None, together=None, a
         # A synchronous measurement already running has the individual key.
         with _shared_lock:
             each, group = (*base, what), (*base, together)
-            if each not in _shared and group not in _shared:
+            # (A job that ended since ``have`` was asked has stored it: the next photo of the line finds it.)
+            if each not in _shared and group not in _shared and left == _left:
                 try:
                     _failure(project, each, _Page(looking=True))
                     _failure(project, group, _Page(looking=True))
@@ -537,12 +542,20 @@ def evaluated(project, model_id, what, have, make, *, job=None, together=None, a
     locked = store.project_lock(project)._is_owned()
     if page and (listed_files.active() or page.photos + photos > model_manifests.MANY or (together and locked)):
         shared = (*base, together or what)
-        with _shared_lock:
-            failed = _failure(project, shared, page)
-            if page.waiting:
-                for each in together or (what,):
-                    _failed.pop((*base, each), None)
-            raise NotKnownYet(results(project, model_id, shared, job or make), failed if page.looking else None)
+        while True:
+            with _shared_lock:
+                if shared in _shared or left == _left:
+                    failed = _failure(project, shared, page)
+                    if page.waiting:
+                        for each in together or (what,):
+                            _failed.pop((*base, each), None)
+                    raise NotKnownYet(results(project, model_id, shared, job or make), failed if page.looking else None)
+                left = _left
+            # The job can have ended between the look above and this lock: it is not made a second time. (Not looked at under
+            # the lock: reading an evaluation can wait for a project whose request waits for this lock.)
+            found = have()
+            if found is not None:
+                return found
     if page:
         page.photos += photos
     if together is None:

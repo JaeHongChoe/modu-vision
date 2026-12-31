@@ -12,7 +12,13 @@ function book() {
     kept,
     said: (scope: string) => shownAt(kept.snapshot(), scope).sentences,
     read: (scope: string, answer: object, known?: boolean) =>
-      kept.read(kept.begin(), [[scope, answer]], known),
+      kept.read(
+        kept.begin(),
+        [[scope, answer]],
+        known,
+        [],
+        'passCopyWarning' in answer ? null : [],
+      ),
   };
 }
 
@@ -39,7 +45,7 @@ describe('합격 취소 경고', () => {
     read(photo, {});
     read(run, {});
     expect(said(run)).toEqual(['사본']);
-    read('p', COPY);
+    kept.read(kept.begin(), [['p', COPY]], true, [], [photo]);
     expect(said(run)).toEqual(['사본']);
     read('p', {});
     expect(said(run)).toEqual([]);
@@ -126,6 +132,84 @@ describe('합격 취소 경고', () => {
     ]);
     expect(said(photo)).toEqual(['통보']);
     expect(said(place.photo('p', 'r', 4))).toEqual(['사본']);
+  });
+
+  it('빠진 사진이 없는 답은 말하지 않은 사진과 검사에서 읽은 사본 경고만 거둔다', () => {
+    const { kept, said } = book();
+    const [gone, stays] = [place.photo('p', 'gone', 1), place.photo('p', 'r', 4)];
+    const list = [[stays, COPY]] as const;
+    const early = kept.begin();
+    for (const at of [gone, stays, photo, place.run('p', 'gone'), run])
+      kept.read(kept.begin(), [[at, { ...COPY, ...NOTICE }]]);
+    kept.acted(photo, COPY);
+    kept.read(early, [['p', { ...COPY, ...NOTICE }]], true, list, [stays]);
+    expect(said(gone)).toEqual(['사본', '통보']);
+    // 앞의 답이 다시 확인한 경고가 아니므로 그 뒤에 보낸 읽기가 거둔다.
+    kept.read(kept.begin(), [['p', { ...COPY, ...NOTICE }]], true, list, [stays]);
+    expect(said(gone)).toEqual(['통보']);
+    expect(said(place.run('p', 'gone'))).toEqual(['통보']);
+    expect(said(stays)).toEqual(['사본', '통보']);
+    expect(said(run)).toEqual(['사본', '통보']);
+    // 쓰기가 남긴 경고도 그 뒤에 보낸 답의 목록에 없으면 사본이 남은 사진이 아니다.
+    expect(said(photo)).toEqual(['통보']);
+  });
+
+  it('방금 취소한 사진의 표시는 그 뒤의 빠짐없는 목록에 없을 때만 거두고, 프로젝트의 경고는 남는다', () => {
+    const other = place.photo('p', 'other', 1);
+    const elsewhere = [[other, COPY]] as const;
+    const after = (known: boolean, listed: string[] | null) => {
+      const { kept, said } = book();
+      const early = kept.begin();
+      kept.acted(photo, COPY);
+      kept.read(early, [['p', COPY]], true, elsewhere, [other]);
+      expect(said(photo)).toEqual(['사본']);
+      kept.read(kept.begin(), [['p', COPY]], known, elsewhere, listed);
+      expect(said('p')).toEqual(['사본']);
+      return said(photo).length > 0;
+    };
+    expect(after(true, [other])).toBe(false);
+    expect(after(true, [other, photo])).toBe(true);
+    // 다음 쪽이 있는 답과 알 수 없다고 한 답은 빠짐없다고 해도 거두지 않는다.
+    expect(after(true, null)).toBe(true);
+    expect(after(false, [other])).toBe(true);
+  });
+
+  it('프로젝트의 경고가 없는 답이라도 목록에 그 사진이 있거나 목록이 끝나지 않았으면 쓰기의 사본 표시는 남는다', () => {
+    const { kept, said } = book();
+    kept.acted(photo, { ...COPY, ...NOTICE });
+    kept.read(kept.begin(), [['p', {}]], true, [], [photo]);
+    expect(said(photo)).toEqual(['사본']);
+    kept.read(kept.begin(), [['p', {}]], true, [], null);
+    expect(said(photo)).toEqual(['사본']);
+    kept.read(kept.begin(), [['p', {}]], true, [], []);
+    expect(said(photo)).toEqual([]);
+    // 사진 목록에서 읽은 표시는 그 종류의 경고가 없는 답이 거둔다.
+    kept.read(kept.begin(), [[photo, COPY]]);
+    kept.read(kept.begin(), [['p', {}]], true, [], [photo]);
+    expect(said(photo)).toEqual([]);
+  });
+
+  it('검사 전체를 취소한 표시는 목록에 그 검사의 사진이 있으면 남고, 없으면 거둔다', () => {
+    const { kept, said, read } = book();
+    kept.acted(run, COPY);
+    kept.read(kept.begin(), [['p', COPY]], true, [[photo, COPY]], [photo]);
+    expect(said(run)).toEqual(['사본']);
+    kept.acted(place.line('p', 'd'), COPY);
+    kept.read(kept.begin(), [['p', COPY]], true, [], [place.photo('p', 'other', 1)]);
+    expect(said(run)).toEqual([]);
+    // 라인 사진은 목록과 맞출 수 없어 경고가 없는 답만 거둔다.
+    expect(said(place.lines('p'))).toEqual(['사본']);
+    read('p', {});
+    expect(said(place.lines('p'))).toEqual([]);
+  });
+
+  it('쓰기의 답만 있는 범위인지와 그 종류를 말한다', () => {
+    const { kept, read } = book();
+    const only = () => shownAt(kept.snapshot(), run).onlyActs;
+    kept.acted(photo, NOTICE);
+    expect(only()).toEqual(['correctionWarning']);
+    read(photo, COPY);
+    expect(only()).toBeNull();
   });
 
   it('같은 경고를 다시 읽으면 화면을 다시 그리지 않는다', () => {

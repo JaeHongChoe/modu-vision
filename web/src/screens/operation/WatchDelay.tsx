@@ -1,5 +1,6 @@
 import { Fragment, useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { statusQuery } from '../../api/statusReads';
 import { Link } from 'react-router-dom';
 import { ApiError, isInterruptedWatch, useApi, type InspectionRun, type Project } from '../../api';
 import { useHomeSummary } from '../../api/homeHooks';
@@ -214,8 +215,7 @@ export function WatchLimit({ project, seconds }: { project: Project; seconds: nu
     onSettled: () => qc.invalidateQueries({ queryKey }),
   });
   const reading = useQuery({
-    queryKey,
-    queryFn: () => api.operationsStatus(project.id),
+    ...statusQuery(api, project.id),
   }).isFetching;
   const changed = save.error instanceof ApiError && save.error.code === 'watch_limit_changed';
   const submit = (e: FormEvent) => {
@@ -276,8 +276,7 @@ export function WatchLimit({ project, seconds }: { project: Project; seconds: nu
 export function WatchDelay({ project }: { project: Project }) {
   const api = useApi();
   const status = useQuery({
-    queryKey: ['operations-status', project.id],
-    queryFn: () => api.operationsStatus(project.id),
+    ...statusQuery(api, project.id),
     refetchInterval: 15_000,
   });
   const watches = (status.data?.watches ?? []).flatMap((w) =>

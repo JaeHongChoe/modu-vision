@@ -21,7 +21,6 @@ import {
   type RetentionStatus,
 } from './lifecycle';
 import { diskRead, useRefreshAtMidnight } from './siteRefresh';
-import { useWithdrawalStatus } from './withdrawalHooks';
 import { useAccount } from '../screens/TeamSession';
 
 /** 관리자 전용 동작을 보일지. 팀 로그인이 없는 구성은 서버가 판단하므로 보이고, 팀 로그인은 관리자만 본다. */
@@ -76,8 +75,6 @@ export function useInspectionRecord(projectId: string, runId: string) {
   const archive = useInspectionArchive(projectId, runId);
   const deleted = archive.data?.deletedAt ? archive.data : null;
   const query = useInspection(projectId, deleted ? undefined : runId);
-  // 합격 취소의 경고는 검사와 함께 묻고, 검사는 그 답을 기다리지 않는다.
-  useWithdrawalStatus(projectId, { opening: true, enabled: !deleted });
   const missing = query.error instanceof ApiError && query.error.code === 'not_found';
   const refresh = archive.refetch;
   useEffect(() => {

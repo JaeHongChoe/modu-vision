@@ -215,9 +215,10 @@ def test_changed_disclosure_during_subscription_approval_can_be_refused(accounts
     assert admin.get("/api/v2/projects/" + project).is_success
 
 
-@pytest.mark.parametrize("status,reason", [(409, "assistant_copy_incomplete"), (507, "disk_nearly_full")])
+@pytest.mark.parametrize("status,reason", [(409, "assistant_copy_incomplete"), (507, "disk_nearly_full"),
+                                           (503, "assistant_records_preparing")])
 def test_subscription_stops_before_a_second_call_or_success_after_a_product_error(accounts, monkeypatch, status, reason):
-    from backend.assistant import operation_preview
+    from backend.assistant import operation_preview, records_preparing
 
     admin, _, rt = accounts
     assert admin.put(CONN + "/admin", json={"enabled": True}).is_success
@@ -229,6 +230,8 @@ def test_subscription_stops_before_a_second_call_or_success_after_a_product_erro
         if name == "list_projects":
             calls.append(name)
             if len(calls) == 1:
+                if status == 503:
+                    raise records_preparing.RecordsPreparing()
                 raise HTTPException(status, operation_preview.INCOMPLETE if status == 409 else "공간 부족")
         return await invoke(run, name, args)
 
@@ -281,9 +284,10 @@ def test_subscription_ends_with_the_server_receipt_when_a_project_is_removed(acc
     approval = wait(admin, rid, "approval")["events"][-1]
     result = admin.post(BASE + f"/runs/{rid}/approval",
                         json={"requestId": approval["requestId"], "approve": True})
-    assert result.json() == dict(accepted=True, removal=dict(project=project, complete=True, undeliveredCorrections=0, correctionIds=[], correctionMessage=""))
+    assert result.json() == dict(accepted=True, removal=dict(project=project, complete=True, secondChecks=0, undecided=0, undeliveredCorrections=0, correctionIds=[], correctionMessage=""))
     events = wait(admin, rid, "done")["events"]
-    assert events[-1]["type"] == "final" and events[-1]["text"] == "프로젝트를 삭제했습니다."
+    assert events[-1]["type"] == "final" and events[-1]["text"] == (
+        "프로젝트를 삭제했습니다. 미전송 정정 통보 0건입니다. 두 번째 확인 대기 0장입니다. 판정하지 않은 재검 0장입니다.")
     assert admin.get("/api/v2/projects/" + project).status_code == 404
 
 

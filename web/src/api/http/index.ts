@@ -759,7 +759,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
             expectedPhotos: String(seen.photos),
             expectedExcluded: String(seen.excluded),
             expectedModels: String(seen.models),
-            expectedHolds: JSON.stringify(seen.holds),
+            expectedHolds: JSON.stringify({
+              ...seen.holds,
+              secondChecks: seen.secondChecks ?? null,
+              undecided: seen.undecided ?? null,
+            }),
             expectedUndeliveredCorrections: JSON.stringify(seen.undeliveredCorrections ?? null),
             expectedCorrectionIds: JSON.stringify(seen.correctionIds ?? []),
           })
@@ -769,7 +773,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           ServerProjectDeleted & {
             removed: Pick<
               DeleteProjectResult,
-              'undeliveredCorrections' | 'correctionIds' | 'correctionMessage'
+              | 'secondChecks'
+              | 'undecided'
+              | 'undeliveredCorrections'
+              | 'correctionIds'
+              | 'correctionMessage'
             >;
           }
         >(`/projects/${id}${query}`),
@@ -781,6 +789,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         name: r.name,
         photos,
         models,
+        secondChecks: r.removed.secondChecks,
+        undecided: r.removed.undecided,
         undeliveredCorrections,
         correctionIds,
         correctionMessage,
@@ -1543,8 +1553,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         body: JSON.stringify(input),
       });
     },
-    operationsStatus: (projectId) =>
-      http.get<OperationsStatus>(`/projects/${projectId}/operations-status`),
+    operationsStatus: (projectId, signal) =>
+      http.get<OperationsStatus>(`/projects/${projectId}/operations-status`, signal),
     saveWatchLimit: (projectId, input) =>
       http.json<WatchLimit>(`/projects/${projectId}/operations-status/watch-limit`, {
         method: 'PUT',

@@ -22,6 +22,10 @@ if refuse_foreign "$root" backups/upgrade.lock 2>/dev/null; then
         exit 0
     fi
 fi
+# A manual stop may have cancelled this restart while the backup lock was busy.
+exec 8<deploy
+flock 8
+[[ -e $stopped && $(<"$stopped") == "$root" ]] || exit 0
 echo "백업이 끝나기 전에 중단되어 서비스를 다시 시작합니다." >&2
 deploy/teamctl start
 rm -f -- "$stopped"

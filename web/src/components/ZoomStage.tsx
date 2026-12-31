@@ -76,6 +76,11 @@ export interface StageHandle {
    * 이 배율로는 기다려도 본 것으로 세지 않는다. 받지 못한 원본은 values()의 originalNotSeen이 말한다.
    */
   nothingSharper: () => boolean;
+  /**
+   * 아직 답이 없는 원본 사진을 청한 때 (performance.now). 청하지 않았거나 답이 왔으면 null이다.
+   * 조각으로 받는 원본은 청한 때가 조각마다 달라 null이다.
+   */
+  originalAskedAt: () => number | null;
 }
 
 export interface ZoomStageProps {
@@ -766,11 +771,13 @@ export function ZoomStage({
     state: 'loading' | 'ready' | 'failed';
     /** 받은 원본 사진의 긴 변 (원본보다 작을 수 있다) */
     side: number;
+    /** 청한 때 (performance.now) */
+    askedAt?: number;
   } | null>(null);
   const detailState = detail?.key === detailKey ? detail.state : 'idle';
   useEffect(() => {
     if (needsDetail && detailSrc && detailState === 'idle')
-      setDetail({ key: detailKey, state: 'loading', side: 0 });
+      setDetail({ key: detailKey, state: 'loading', side: 0, askedAt: performance.now() });
   }, [needsDetail, detailSrc, detailState, detailKey]);
 
   /* 조각: 움직임이 멈춘 뒤 보이는 자리만 받는다. 새 단계가 다 올 때까지 이전 단계를 아래에 둔다. */
@@ -951,7 +958,8 @@ export function ZoomStage({
       setLost({ ...lost, asking: new Set([...lost.asking, ...asked]) });
       setTileState((s) => new Map([...s].filter(([, state]) => state !== 'failed')));
     }
-    if (askDetail) setDetail({ key: detailKey, state: 'loading', side: 0 });
+    if (askDetail)
+      setDetail({ key: detailKey, state: 'loading', side: 0, askedAt: performance.now() });
     return askTiles || askDetail;
   };
   const partOnly = needsDetail && sharp;
@@ -1027,6 +1035,8 @@ export function ZoomStage({
   /* 화면에 내주는 값. 본 시간은 마지막으로 센 때까지의 것이다 (많아야 0.1초 적다) */
   const nothingSharperRef = useRef(nothingSharper);
   nothingSharperRef.current = nothingSharper;
+  const originalAskedAt = useRef<number | null>(null);
+  originalAskedAt.current = detailState === 'loading' ? (detail?.askedAt ?? null) : null;
   const facts = useRef({ adjust, originalNotSeen });
   facts.current = { adjust, originalNotSeen };
   const values = useCallback((askedScale?: number) => {
@@ -1054,6 +1064,7 @@ export function ZoomStage({
       fit: toFit,
       retryOriginal,
       nothingSharper: () => nothingSharperRef.current,
+      originalAskedAt: () => originalAskedAt.current,
     }),
     [values, goTo, backToLast, nextPart, toFit, retryOriginal],
   );

@@ -2705,6 +2705,11 @@ def known(directory):
     return key in _built, key in _stale, key in _checking and checking(dict(project_dir=str(directory.parent))) is not None
 
 
+def comparison_failed(project):
+    with _guard:
+        return _key(project) in _failed
+
+
 def ready(project):
     """Has this process compared the project's records with its inspections, and does that still hold?"""
     return _compared(project) and checking(project) is None
@@ -2857,9 +2862,13 @@ def ensure(project, *, stop=None, announce=False):
     if not store.v2_dir(project).is_dir():
         return
 
-    def progress(done, total, recount=None):
-        if stop is not None and done < total and stop():
+    def check_stop():
+        if stop is not None and stop():
             raise Stopped()
+
+    def progress(done, total, recount=None):
+        if done < total:
+            check_stop()
         if announce:
             with _guard:
                 _checking[key] = dict(done=done, total=total)
@@ -2886,7 +2895,8 @@ def ensure(project, *, stop=None, announce=False):
         try:
             from . import drift_watch, inspection
             # A rule is counted once, after the last record: nothing between here and ``finish`` reads what it counted.
-            with decision_records.field_evidence.together(progress=recount_progress):
+            with decision_records.field_evidence.together(progress=recount_progress) as recount:
+                recount.check_stop = check_stop
                 # Before anything reads the ledger: a row that cannot be read is kept apart, and a re-check stands there.
                 if record_recovery.set_aside(store.v2_dir(project), decision_records.FILE, inspection.home(project), project.get("id")):
                     _unindexed.clear()   # the indexes over the ledger can be made now

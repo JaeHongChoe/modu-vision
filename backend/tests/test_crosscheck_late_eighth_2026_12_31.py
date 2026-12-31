@@ -31,8 +31,10 @@ def record(package, source, *, lane="backend", attempt=1, expected=0):
     xml = results / f"outcomes-{lane}/0.xml"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "MV_", "MODU_"))}
     env.update(PYTHONPATH=str(related_checks.ROOT), GITHUB_RUN_ATTEMPT=str(attempt))
+    # The next lane can rewrite this fresh package with the same size and timestamp.
+    # Keep the node ID stable without leaving bytecode for that lane to reuse.
     job = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "scripts.ci.record",
+        [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "scripts.ci.record",
          f"--record={xml}", f"--basetemp={root / 'temp'}", "backend/tests"],
         cwd=root, env=env, capture_output=True,
     )

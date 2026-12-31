@@ -306,6 +306,7 @@ def test_who_is_not_known_to_work_in_the_project_reads_no_name(plant, monkeypatc
     plant.client.headers.update(login(plant.client, "member"))
     said, home = plant.stopped(odd, unstarted.SETTINGS)
     assert said["name"] is None and said["projectId"] is None and "Odd" not in json.dumps(home, ensure_ascii=False)
+    assert plant.client.get(odd.base + "/operations-status/pass-copies?offset=20").raise_for_status().json() is None
 
 
 def test_an_inspection_file_that_cannot_be_opened_stops_only_itself(plant):
@@ -385,13 +386,17 @@ def test_no_pass_leaves_in_any_round_before_the_last_step_of_the_start(plant, mo
         answer(plant.client, odd.run, word).raise_for_status()
         until(lambda: receiver.verdicts(odd.run)[-1:] == [{"NG": "불합격", "OK": "합격"}[word]], 30)
     until(lambda: plant.folder(odd) == PASS, 30)
-    into, resume = live_copies._into, inspection.resume_inspections
+    rename, resume = live_copies._rename, inspection.resume_inspections
 
-    def moved(parent, name, places, target):
-        found = into(parent, name, places, target)
-        if name in {path.name for path in odd.copy.rglob("*.png")}:
-            moves.append(found[2])
-        return found
+    def moved(name, source, new, dest, file=None):
+        result = rename(name, source, new, dest, file)
+        # A call without an open file recurses with it. Count a landed file
+        # once, by its destination directory in this project's output.
+        if file is not None:
+            for path in odd.copy.rglob("*.png"):
+                if path.name == new and os.path.samestat(path.parent.stat(), os.fstat(dest)):
+                    moves.append(path.parent.name)
+        return result
 
     def raises(app, request, project):
         if broken and project["project_dir"] == odd.project["project_dir"]:
@@ -399,7 +404,7 @@ def test_no_pass_leaves_in_any_round_before_the_last_step_of_the_start(plant, mo
             raise RuntimeError("the last step of a start")
         return resume(app, request, project)
 
-    monkeypatch.setattr(live_copies, "_into", moved)
+    monkeypatch.setattr(live_copies, "_rename", moved)
     monkeypatch.setattr(inspection, "resume_inspections", raises)
     before = len(receiver.verdicts(odd.run))
     for _ in range(2):

@@ -1511,3 +1511,221 @@ test('줄여 본 사진을 확대했으나 원본을 받지 못하면 물음이 
   await expect(question(page)).toContainText('사진의 일부만 보고 있습니다.');
   expect((await photo(id, 1)).reviewed).toBe(false);
 });
+
+/* ---------- 끝내 본 것으로 세지 않는 사진 ---------- */
+
+const ORIGINAL_LATE =
+  '이 사진의 원본을 아직 받지 못했습니다. 지금 보이는 사진에서는 작은 불량이 보이지 않을 수 있습니다. 그대로 불량 없음으로 확인하려면 한 번 더 누르십시오.';
+const ORIGINAL_LOST =
+  '이 사진의 원본을 받지 못했습니다. 지금 보이는 사진에서는 작은 불량이 보이지 않을 수 있습니다. 그대로 불량 없음으로 확인하려면 한 번 더 누르십시오.';
+const NOTHING_SHARPER =
+  '이 사진은 지금 보이는 것보다 선명한 사진이 없습니다. 작은 불량은 보이지 않을 수 있습니다. 그대로 불량 없음으로 확인하려면 한 번 더 누르십시오.';
+const NOT_COUNTED =
+  '사진이 모두 표시되었는지 확인하지 못했습니다. 작은 불량은 보이지 않을 수 있습니다. 그대로 불량 없음으로 확인하려면 한 번 더 누르십시오.';
+/** 화면이 원본을 기다리는 한도 (REREAD_LIMIT_MS, 8초)와 여유 */
+const LIMIT = { timeout: 11_000 };
+const ORIGINAL = '**/photos/*/full.jpg';
+
+/** 물음에 배율이나 단추가 없고, 읽기 전의 누름은 아무것도 하지 않으며, 읽은 뒤의 누름은 확인한다. */
+async function confirmsAfterReading(page: Page, id: string, text: string, sent: string[], of = 3) {
+  await expect(question(page)).toHaveText(text);
+  await expect(question(page).getByRole('button')).toHaveCount(0);
+  await page.keyboard.press('Shift+N');
+  await page.waitForTimeout(400);
+  await expect(question(page)).toHaveText(text);
+  expect(sent).toEqual([]);
+  await page.waitForTimeout(900);
+  await page.keyboard.press('Shift+N');
+  await at(page, 2, of);
+  expect(sent).toEqual(['PUT']);
+  expect((await photo(id, 1)).reviewed).toBe(true);
+}
+/** 줄인 사진의 맞춤이 필요한 배율(10%)보다 크다 */
+async function statedLarge(name: string, task: 'detection' | 'segmentation' = 'detection') {
+  const id = await project(task, name, largePhotos());
+  await api(`/projects/${id}/smallest-defect`, { pixels: 120 }, 'PUT');
+  return id;
+}
+
+test('원본을 받지 못한 뒤 전체를 보면 받지 못했다고 말하고, 읽은 뒤 다시 누르면 확인한다', async ({
+  page,
+}) => {
+  const id = await statedLarge('받지 못한 원본');
+  const sent = writes(page);
+  await page.route(ORIGINAL, (route) => route.abort());
+  await openBoxes(page, id);
+  await page.keyboard.press('Shift+0');
+  await expect(page.locator('.zs')).toHaveAttribute('data-original-not-seen', 'not-loaded');
+  await page.keyboard.press('0');
+  await expect(percent(page)).not.toHaveText('100%');
+  await page.keyboard.press('Shift+N');
+  await expect(question(page)).toHaveText(ORIGINAL_LOST);
+  await expect(page.locator('.zs').getByRole('button', { name: '다시 받기' })).toBeEnabled();
+  await capture(page, 'original-lost');
+  await confirmsAfterReading(page, id, ORIGINAL_LOST, sent);
+});
+
+test.describe('전체를 볼 때에도 원본이 필요한 고해상도 화면', () => {
+  test.use({ deviceScaleFactor: 3, viewport: { width: 1920, height: 1080 } });
+
+  for (const task of ['detection', 'segmentation'] as const) {
+    const open = task === 'detection' ? openBoxes : openAreas;
+
+    test(`${task} 원본을 받지 못하면 받지 못했다고 말하고, 읽은 뒤 다시 누르면 확인한다`, async ({
+      page,
+    }) => {
+      const id = await statedLarge('고해상도 받지 못함', task);
+      const sent = writes(page);
+      await page.route(ORIGINAL, (route) => route.abort());
+      await open(page, id);
+      await expect(page.locator('.zs')).toHaveAttribute('data-original-not-seen', 'not-loaded');
+      await page.keyboard.press('Shift+N');
+      await expect(page.locator('.zs').getByRole('button', { name: '다시 받기' })).toBeEnabled();
+      await confirmsAfterReading(page, id, ORIGINAL_LOST, sent);
+    });
+
+    test(`${task} 원본의 답이 오지 않으면 8초까지는 기다리고, 그 뒤에는 읽고 다시 눌러 확인한다`, async ({
+      page,
+    }) => {
+      const id = await statedLarge('고해상도 답 없음', task);
+      const sent = writes(page);
+      let asked = 0;
+      await page.route(ORIGINAL, () => {
+        asked ||= Date.now();
+        return new Promise(() => undefined);
+      });
+      await open(page, id);
+      await page.keyboard.press('Shift+N');
+      await expect(question(page)).toHaveText(NOT_SHOWN);
+      await readQuestion(page);
+      await page.keyboard.press('Shift+N');
+      await expect(question(page)).toHaveText(NOT_SHOWN);
+      await expect(question(page)).toHaveText(ORIGINAL_LATE, LIMIT);
+      // 누른 때가 아니라 원본을 청한 때부터 센다
+      const waited = Date.now() - asked;
+      console.info(task, '원본을 청한 뒤 문장이 바뀌기까지', waited);
+      expect(waited).toBeGreaterThan(7_500);
+      expect(waited).toBeLessThan(9_500);
+      await capture(page, `original-late-${task}`);
+      await confirmsAfterReading(page, id, ORIGINAL_LATE, sent);
+    });
+  }
+
+  test('한도가 지난 뒤에 온 원본도 본 것으로 세고, 물음이 사라진 뒤 한 번 눌러 확인한다', async ({
+    page,
+  }) => {
+    const id = await statedLarge('늦게 온 원본');
+    const sent = writes(page);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(ORIGINAL, async (route) => {
+      await held;
+      await route.continue();
+    });
+    try {
+      await openBoxes(page, id);
+      // 한도가 이미 지났으면 처음부터 아직 받지 못했다고 말한다
+      await page.waitForTimeout(8_000);
+      await page.keyboard.press('Shift+N');
+      await expect(question(page)).toHaveText(ORIGINAL_LATE);
+    } finally {
+      release();
+    }
+    await expect(question(page)).toHaveCount(0);
+    expect(sent).toEqual([]);
+    await page.keyboard.press('Shift+N');
+    await at(page, 2, 3);
+    expect(sent).toEqual(['PUT']);
+  });
+
+  test('기다리던 원본을 받지 못하게 되면 물음은 남고 말만 바뀐다', async ({ page }) => {
+    const id = await statedLarge('기다리다 받지 못함');
+    const sent = writes(page);
+    let fail!: () => void;
+    const held = new Promise<void>((resolve) => {
+      fail = resolve;
+    });
+    await page.route(ORIGINAL, async (route) => {
+      await held;
+      await route.abort();
+    });
+    await openBoxes(page, id);
+    await page.keyboard.press('Shift+N');
+    await expect(question(page)).toHaveText(NOT_SHOWN);
+    await readQuestion(page);
+    fail();
+    await confirmsAfterReading(page, id, ORIGINAL_LOST, sent);
+  });
+});
+
+test('줄여 본 물음에서 확대한 원본의 답이 오지 않으면 8초 뒤 읽고 다시 눌러 확인한다', async ({
+  page,
+}) => {
+  const id = await project('detection', '확대한 원본의 답 없음', largePhotos());
+  const sent = writes(page);
+  await page.route(ORIGINAL, () => new Promise(() => undefined));
+  await openBoxes(page, id);
+  await page.keyboard.press('Shift+N');
+  await question(page).getByRole('button', { name: '100%로 보기' }).click();
+  await expect(question(page)).toHaveText(NOT_SHOWN);
+  await expect(question(page)).toHaveText(ORIGINAL_LATE, LIMIT);
+  await confirmsAfterReading(page, id, ORIGINAL_LATE, sent);
+});
+
+test('알린 크기보다 작은 사진뿐이면 더 선명한 사진이 없다고 말하고, 읽은 뒤 다시 누르면 확인한다', async ({
+  page,
+}) => {
+  const id = await project('detection', '작은 그림', smallPhotos(3));
+  const sent = writes(page);
+  await page.route(/\/photos\?/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const p of body.items) Object.assign(p, { width: p.width * 2, height: p.height * 2 });
+    await route.fulfill({ response, json: body });
+  });
+  await openBoxes(page, id);
+  expect(Number.parseInt((await percent(page).textContent())!)).toBeGreaterThan(100);
+  await page.keyboard.press('Shift+N');
+  await confirmsAfterReading(page, id, NOTHING_SHARPER, sent);
+});
+
+test('창이 보이지 않는 동안에는 한도가 없고, 다시 보인 뒤 8초까지 세지 못하면 확인하지 못했다고 말한다', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const id = await project('detection', '보이지 않는 창', smallPhotos(3));
+  const sent = writes(page);
+  await page.addInitScript(() => {
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { get: () => hidden });
+    Object.assign(window, {
+      hide: (now: boolean) => {
+        hidden = now;
+        document.dispatchEvent(new Event('visibilitychange'));
+      },
+    });
+    const Real = window.IntersectionObserver;
+    window.IntersectionObserver = class extends Real {
+      constructor(run: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        super((entries, self) => {
+          if (!entries.some((e) => e.target.matches('.zs-viewport'))) run(entries, self);
+        }, options);
+      }
+    };
+  });
+  const hide = (now: boolean) =>
+    page.evaluate((h) => (window as unknown as { hide: (h: boolean) => void }).hide(h), now);
+  await openBoxes(page, id);
+  await page.keyboard.press('Shift+N');
+  await expect(question(page)).toHaveText(NOT_SHOWN);
+  await hide(true);
+  await page.waitForTimeout(9_500);
+  await expect(question(page)).toHaveText(NOT_SHOWN);
+  await hide(false);
+  await page.waitForTimeout(6_500);
+  await expect(question(page)).toHaveText(NOT_SHOWN);
+  await expect(question(page)).toHaveText(NOT_COUNTED);
+  await confirmsAfterReading(page, id, NOT_COUNTED, sent);
+});

@@ -47,6 +47,8 @@ async function inspectionPage(page: Page) {
     reads: 0,
     hold: null as Promise<void> | null,
     waiting: [] as number[],
+    total: 1001,
+    counts: 0,
     flagged: [] as number[],
     requests: [] as number[],
     failCount: false,
@@ -81,15 +83,15 @@ async function inspectionPage(page: Page) {
               mode: 'inspection',
               classes: ['OK', 'NG'],
               state: 'completed',
-              total: state.waiting.length ? 1001 : 1,
-              processed: state.waiting.length ? 1001 : 1,
+              total: state.waiting.length ? state.total : 1,
+              processed: state.waiting.length ? state.total : 1,
               secondCheckVersion: state.revision,
               counts: state.waiting.length
-                ? { REVIEW: 1001 }
+                ? { REVIEW: state.total }
                 : state.written
                   ? { NG: 1 }
                   : { REVIEW: 1 },
-              reviewCount: state.waiting.length ? 1001 : state.written ? 0 : 1,
+              reviewCount: state.waiting.length ? state.total : state.written ? 0 : 1,
               createdAt: '2026-12-20T12:00:00Z',
               folder: null,
               uploadedCount: 1,
@@ -114,11 +116,14 @@ async function inspectionPage(page: Page) {
       const after = Number(params.get('after'));
       const pending = params.has('awaitingSecond');
       const limit = Number(params.get('limit') ?? 100);
-      const ids = pending ? state.waiting : Array.from({ length: 1001 }, (_, i) => i + 1);
+      const ids = pending ? state.waiting : Array.from({ length: state.total }, (_, i) => i + 1);
       if (pending) {
         state.requests.push(after);
+      }
+      if (limit > 100) {
+        state.counts++;
         if (state.failCount) return route.abort('failed');
-        if (state.pauseCount && after > 0) await state.pauseCount;
+        if (state.pauseCount) await state.pauseCount;
       }
       const rest = ids.filter((id) => id > after);
       const items = rest.slice(0, limit).map((id) => ({
@@ -189,16 +194,16 @@ test('다른 검사의 사본 경고는 화면 이동과 두 차례의 통신 �
   await write();
   state.failures = 100;
   const start = state.reads;
-  await expect.poll(() => state.reads, { timeout: 45_000 }).toBeGreaterThanOrEqual(start + 2);
+  await expect.poll(() => state.reads, { timeout: 75_000 }).toBeGreaterThanOrEqual(start + 2);
   await expect(page.getByText(withdrawal.readFailed)).toBeVisible();
   await visibleBox(page, [COPY]);
   state.failures = 0;
   state.status = { ledgerLoss: { hadAddress: true } };
   const next = state.reads;
-  await expect.poll(() => state.reads, { timeout: 25_000 }).toBeGreaterThan(next);
+  await expect.poll(() => state.reads, { timeout: 40_000 }).toBeGreaterThan(next);
   await visibleBox(page, [COPY]);
   state.status = {};
-  await expect(warning(page)).toHaveCount(0, { timeout: 25_000 });
+  await expect(warning(page)).toHaveCount(0, { timeout: 40_000 });
 });
 
 test('W3 다른 검사에 사본을 남긴 판정 뒤 새로 고쳐도 전체 확인 전에는 경고가 남는다', async ({
@@ -232,7 +237,7 @@ test('W4 같은 검사를 보던 다른 탭에도 다른 검사의 사본 경고
   });
   await expect(other.locator(row)).toContainText('불합격');
   await visibleBox(page, [COPY]);
-  await expect(warning(other)).toContainText(COPY, { timeout: 20_000 });
+  await expect(warning(other)).toContainText(COPY, { timeout: 40_000 });
   const seen = await warning(other).allTextContents();
   console.info('W4', { alerts: seen.length });
   expect(seen.join('')).toContain(COPY);
@@ -502,11 +507,10 @@ test('W7 운영 기록과 관리자 기록에서 판정을 읽을 때 프로젝�
     await page.waitForTimeout(300);
     seen.push(await page.getByText(COPY).isVisible());
   }
-  test.fail(true, 'W7 결정 기록의 두 경로 모두 프로젝트의 경고를 읽지 않는다');
   expect(seen, '전체 조회 횟수 ' + reads).toEqual([true, true]);
 });
 
-test('보이는 탭은 15초에, 가려진 탭은 다시 보일 때 전체를 읽는다', async ({ page }) => {
+test('보이는 탭은 30초에, 가려진 탭은 다시 보일 때 전체를 읽는다', async ({ page }) => {
   const { state, attach } = await inspectionPage(page);
   state.status = {};
   await page.clock.install();
@@ -514,11 +518,11 @@ test('보이는 탭은 15초에, 가려진 탭은 다시 보일 때 전체를 �
   await expect(page.locator('.withdrawal-wait')).toHaveCount(0);
   expect(state.reads).toBe(1);
   state.status = { passCopyWarning: COPY };
-  await page.clock.fastForward(15_000);
+  await page.clock.fastForward(30_000);
   await visibleBox(page, [COPY]);
   expect(state.reads).toBe(2);
   await visibility(page, 'hidden');
-  for (let i = 0; i < 4; i++) await page.clock.fastForward(15_000);
+  for (let i = 0; i < 4; i++) await page.clock.fastForward(30_000);
   expect(state.reads).toBe(2);
   state.status = {};
   await visibility(page, 'visible');
@@ -547,14 +551,13 @@ test('W8 가려지기 전 조회가 아직 끝나지 않았어도 다시 보인 
   const early = await page.getByText(COPY).isVisible();
   await page.clock.fastForward(15_000);
   await visibleBox(page, [COPY]);
-  test.fail(true, 'W8 다시 보일 때 오래된 요청과 합쳐져 새 조회가 다음 간격까지 없다');
   expect(early).toBe(true);
 });
 
 const heading = (page: Page) =>
   page.locator('summary').filter({ hasText: inspection.secondCheckList });
 
-test('W9 대기 사진 천 장을 셀 때 첫 15초 안에 대기 목록은 한 쪽만 읽는다', async ({ page }) => {
+test('W9 대기 사진 천 장의 검사에서는 대기 목록을 읽지 않고 수 없이 표시한다', async ({ page }) => {
   const { state, attach } = await inspectionPage(page);
   state.pending = state.warned = true;
   state.waiting = Array.from({ length: 1000 }, (_, i) => i + 1);
@@ -564,17 +567,13 @@ test('W9 대기 사진 천 장을 셀 때 첫 15초 안에 대기 목록은 한 
   await attach(page);
   const summary = heading(page);
   await expect(summary).toBeVisible();
-  await expect.poll(() => state.requests.length).toBeGreaterThan(0);
-  await expect(summary).not.toContainText(MARK);
+  await expect(summary).toContainText(withdrawal.amongRun);
   pause.release();
   await page.waitForTimeout(2800);
   const pages = [...state.requests];
-  if (pages.length > 1) {
-    await expect(summary).toContainText(withdrawal.among(2));
-    expect(state.requests).toEqual(Array.from({ length: 10 }, (_, i) => i * 100));
-  }
-  test.fail(true, 'W9 100장씩 열 쪽을 한 주기에 모두 요청한다');
-  expect(pages).toEqual([0]);
+  await expect(summary).toContainText(withdrawal.amongRun);
+  expect(pages).toEqual([]);
+  expect(state.counts).toBe(0);
 });
 
 test('W10 대기 사진이 늘어 새로 세는 중에 이전의 작은 수를 완료된 수처럼 보이지 않는다', async ({
@@ -582,6 +581,7 @@ test('W10 대기 사진이 늘어 새로 세는 중에 이전의 작은 수를 �
 }) => {
   const { state, attach } = await inspectionPage(page);
   state.pending = state.warned = true;
+  state.total = 101;
   state.waiting = Array.from({ length: 100 }, (_, i) => i + 1);
   state.flagged = [1, 101];
   await page.clock.install();
@@ -593,7 +593,7 @@ test('W10 대기 사진이 늘어 새로 세는 중에 이전의 작은 수를 �
   state.waiting.push(101);
   state.revision++;
   await page.clock.fastForward(10_000);
-  await expect.poll(() => state.requests.includes(100)).toBe(true);
+  await expect(summary).toContainText(withdrawal.amongCounting);
   const during = await summary.innerText();
   pause.release();
   await expect(summary).toContainText(withdrawal.among(2));
@@ -602,7 +602,8 @@ test('W10 대기 사진이 늘어 새로 세는 중에 이전의 작은 수를 �
   await page.clock.fastForward(10_000);
   await expect(summary).toContainText(withdrawal.among(1));
   state.failCount = true;
-  await page.clock.fastForward(15_000);
+  state.revision++;
+  await page.clock.fastForward(10_000);
   await expect(summary).toContainText(withdrawal.amongFailed);
   await expect(summary).not.toContainText(withdrawal.among(1));
   state.failCount = false;
@@ -612,10 +613,11 @@ test('W10 대기 사진이 늘어 새로 세는 중에 이전의 작은 수를 �
   await expect(summary).not.toContainText(withdrawal.amongFailed);
   await expect(summary).not.toContainText(MARK);
   await visibleBox(page, [COPY]);
-  test.fail(true, 'W10 새 대기 목록을 받기 전에 이전 1장을 그대로 표시한다');
   expect(during.includes(withdrawal.among(1)) && !/확인 중|세는 중|있습니다/.test(during)).toBe(
     false,
   );
+  expect(state.requests).toEqual([]);
+  expect(state.counts).toBe(5);
 });
 
 test(
@@ -643,7 +645,6 @@ test(
     await page.clock.fastForward(16_000);
     await page.waitForTimeout(300);
     expect(queue).toBe(before);
-    test.fail(true, 'W11 30초 간격인 라인 대기열보다 운영 현황을 두 배 자주 읽는다');
     expect(reads).toBe(1);
   },
 );
@@ -691,7 +692,6 @@ for (const outcome of ['같은 보고서', '다른 보고서', '조회 실패', 
           await expect(submit).toHaveCount(0);
           await expect(card.getByText(M.approved)).toBeVisible();
           const changed = await card.getByText(M.reportChanged).count();
-          test.fail(true, 'W12 새 보고서가 이미 승인되었으면 보고서 교체를 알리지 않는다');
           expect(changed).toBe(1);
         } else {
           await expect(card.getByText(M.reportChanged)).toBeFocused();

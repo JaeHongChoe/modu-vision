@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { partImage } from '../e2e-http/images';
 import { createFakeSetup } from '../src/api/fake/setup';
 import { inspection, withdrawal } from '../src/messages';
@@ -41,11 +41,13 @@ async function open(
     waiting = 0,
     warned = [] as number[],
     status,
+    asked,
   }: {
     photos?: number;
     waiting?: number;
     warned?: number[];
     status: (route: Route, answer: (body?: object) => Promise<void>) => Promise<void>;
+    asked?: (query: URLSearchParams) => void;
   },
 ) {
   const created = await send(page, '/projects', 'POST', {
@@ -97,6 +99,7 @@ async function open(
   );
   await page.route(url + '/photos?*', (route) => {
     const query = new URL(route.request().url()).searchParams;
+    asked?.(query);
     const after = Number(query.get('after') ?? 0);
     const items = rows.filter(
       (row) => row.id > after && (!query.has('awaitingSecond') || row.id <= waiting),
@@ -135,6 +138,29 @@ const tops = (page: Page) =>
       all.map((el) => Math.round(el.getBoundingClientRect().top + window.scrollY)),
     );
 
+/** 첫 답을 기다리는 한 줄과 겹치는 글자. 글꼴마다 다른 위아래 여백은 빼고 글자의 높이만 잰다. */
+async function covered(page: Page) {
+  const box = (await page.locator('.withdrawal-wait').boundingBox())!;
+  return page.evaluate(({ x, y, width, height }) => {
+    const mine = document.querySelector('.withdrawal-wait')!;
+    const walk = document.createTreeWalker(document.querySelector('main')!, NodeFilter.SHOW_TEXT);
+    const hit: string[] = [];
+    while (walk.nextNode()) {
+      if (mine.contains(walk.currentNode) || !walk.currentNode.textContent!.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(walk.currentNode);
+      const half = parseFloat(getComputedStyle(walk.currentNode.parentElement!).fontSize) / 2;
+      for (const r of range.getClientRects()) {
+        const middle = (r.top + r.bottom) / 2;
+        const level = middle - half < y + height && middle + half > y;
+        if (r.width > 1 && r.left < x + width && r.right > x && level)
+          hit.push(walk.currentNode.textContent!);
+      }
+    }
+    return hit;
+  }, box);
+}
+
 test('첫 답이 늦어도 사진과 단추는 바로 쓰고, 확인 중이라는 줄이 없어져도 아무것도 움직이지 않는다', async ({
   page,
 }) => {
@@ -152,23 +178,7 @@ test('첫 답이 늦어도 사진과 단추는 바로 쓰고, 확인 중이라�
   await expect(line).toHaveText(withdrawal.waiting);
   await expect(warning(page)).toHaveCount(0);
   await shot(page, 'waiting-run');
-  // 목록의 줄은 다른 글자와 겹치지 않는다.
-  const box = (await line.boundingBox())!;
-  const over = await page.evaluate(({ x, y, width, height }) => {
-    const mine = document.querySelector('.withdrawal-wait')!;
-    const walk = document.createTreeWalker(document.querySelector('main')!, NodeFilter.SHOW_TEXT);
-    const hit: string[] = [];
-    while (walk.nextNode()) {
-      if (mine.contains(walk.currentNode) || !walk.currentNode.textContent!.trim()) continue;
-      const range = document.createRange();
-      range.selectNodeContents(walk.currentNode);
-      for (const r of range.getClientRects())
-        if (r.width > 1 && r.left < x + width && r.right > x && r.top < y + height && r.bottom > y)
-          hit.push(walk.currentNode.textContent!);
-    }
-    return hit;
-  }, box);
-  expect(over).toEqual([]);
+  expect(await covered(page)).toEqual([]);
   await page.locator('[data-inspection-row="1"]').getByRole('button').first().click();
   const reject = page
     .locator('.review')
@@ -181,6 +191,37 @@ test('첫 답이 늦어도 사진과 단추는 바로 쓰고, 확인 중이라�
   release();
   await expect(line).toHaveCount(0);
   expect(await tops(page)).toEqual(before);
+});
+
+test('첫 답을 기다리는 줄은 어느 화면에서도 다른 글자와 겹치지 않는다', async ({ page }) => {
+  let hold = false;
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const project = await open(page, {
+    status: async (_, answer) => {
+      if (hold) await wait;
+      await answer();
+    },
+  });
+  hold = true;
+  for (const path of [
+    `/admin/decisions?project=${project}`,
+    `/p/${project}/operate`,
+    `/p/${project}/operate/records`,
+    `/p/${project}/operate/model/calibration`,
+    `/p/${project}/settings`,
+    `/p/${project}/label-quality`,
+    `/p/${project}/data`,
+    `/p/${project}/train`,
+  ]) {
+    await page.goto(path);
+    await expect(page.locator('main h1').first()).toBeVisible();
+    await expect(page.locator('.withdrawal-wait')).toBeVisible();
+    expect(await covered(page), path).toEqual([]);
+  }
+  release();
 });
 
 test('프로젝트의 경고는 서버의 개수와 운영 현황으로 가는 길을 함께 보인다', async ({ page }) => {
@@ -225,8 +266,17 @@ test('탭이 다시 보이면 정해진 간격을 기다리지 않고 프로젝�
   await expect(warning(page)).toContainText(COPY, { timeout: 5_000 });
 });
 
-test('접힌 두 번째 확인 목록의 제목이 경고가 있는 대기 사진만 쪽을 넘어 센다', async ({ page }) => {
+test('접힌 두 번째 확인 목록의 제목은 대기 목록을 읽지 않고 요청 한 번으로 경고가 있는 대기 사진만 센다', async ({
+  page,
+}) => {
+  let counts = 0;
+  let lists = 0;
+  await page.clock.install();
   await open(page, {
+    asked: (query) => {
+      if (query.has('awaitingSecond')) lists++;
+      if (query.get('limit') === '500') counts++;
+    },
     photos: 130,
     waiting: 120,
     warned: [2, 115, 125],
@@ -235,10 +285,51 @@ test('접힌 두 번째 확인 목록의 제목이 경고가 있는 대기 사�
   const fold = page.locator('details.adv').filter({ hasText: inspection.secondCheckList });
   await expect(fold.locator('summary')).toContainText(withdrawal.among(2));
   await expect(fold).not.toHaveAttribute('open', '');
+  await page.clock.fastForward(60_000);
+  await page.waitForTimeout(500);
+  expect([counts, lists]).toEqual([1, 0]);
   await fold.locator('summary').evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await shot(page, 'second-check');
   await fold.locator('summary').press('Enter');
   await expect(page.locator('.second-check-table').getByText(withdrawal.mark)).toHaveCount(1);
+});
+
+test('답 하나에 들지 않는 검사의 제목은 수를 적지 않고 아무것도 묻지 않는다', async ({ page }) => {
+  const asked: string[] = [];
+  await open(page, {
+    photos: 501,
+    waiting: 120,
+    warned: [2],
+    asked: (query) => void asked.push(`${query.get('limit')} ${query.has('awaitingSecond')}`),
+    status: (_, answer) => answer({ passCopyWarning: COPY }),
+  });
+  const summary = page.locator('summary').filter({ hasText: inspection.secondCheckList });
+  await expect(summary).toContainText(withdrawal.amongRun);
+  await page.waitForTimeout(500);
+  expect(asked.filter((query) => query !== '100 false')).toEqual([]);
+});
+
+test('프로젝트의 화면을 옮기면 경고를 다시 읽고, 어느 화면에서나 한 번만 보인다', async ({
+  page,
+}) => {
+  let reads = 0;
+  const project = await open(page, {
+    status: async (_, answer) => {
+      reads++;
+      await answer({ passCopyWarning: COPY });
+    },
+  });
+  await expect(warning(page)).toHaveCount(1);
+  for (const path of ['records', 'trends', 'model/field', 'model/calibration', 'drift']) {
+    const before = reads;
+    await page.evaluate((to) => {
+      history.pushState({}, '', to);
+      dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+    }, `/p/${project}/operate/${path}`);
+    await expect.poll(() => reads, { message: path }).toBeGreaterThan(before);
+    await expect(page.getByText(COPY)).toHaveCount(1);
+    await expect(warning(page)).toBeInViewport({ ratio: 0.99 });
+  }
 });
 
 test('거절된 뒤 다른 보고서가 오면 사유가 비고 바뀌었다고 말하며, 읽지 못하면 보낼 수 없다', async ({
@@ -313,6 +404,7 @@ test('거절된 뒤 다른 보고서가 오면 사유가 비고 바뀌었다고 
   const changed = card.getByText(M.reportChanged);
   await expect(changed).toBeVisible();
   await expect(changed).toBeFocused();
+  await expect(changed).toContainText(M.sentApproval.notRecorded);
   // 고정된 머리에 가리지 않고, 새 보고서보다 먼저 읽힌다.
   const top = (await changed.boundingBox())!.y;
   expect(top).toBeGreaterThanOrEqual((await page.locator('header').first().boundingBox())!.height);
@@ -330,4 +422,305 @@ test('거절된 뒤 다른 보고서가 오면 사유가 비고 바뀌었다고 
   await fill('새 보고서를 처음부터 확인했습니다.');
   await submit.click();
   await expect.poll(() => sends).toEqual(['next-report']);
+});
+
+test('최신과 이전 보고서의 승인 칸은 서로의 사유와 비밀번호를 나누지 않고 누른 보고서만 보낸다', async ({
+  page,
+}) => {
+  const setup = createFakeSetup({
+    speedUp: 1000,
+    noPretrained: false,
+    diskFull: false,
+    team: true,
+    upgradeBlocked: true,
+    operating: () => [{ projectId: 'p', projectName: '검사', modelId: 'm' }],
+  });
+  const data = await setup.getUpgradeComparisons();
+  const newest = data.reports[0]!;
+  const older = { ...structuredClone(newest), id: 'older-report' };
+  data.reports = [newest, older];
+  const gates = { read: Promise.resolve(), answer: Promise.resolve() };
+  const hold = (name: keyof typeof gates) => {
+    let release = () => {};
+    gates[name] = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return () => release();
+  };
+  const url = '**/api/v2/server/upgrade-comparisons';
+  const sends: string[] = [];
+  await page.route(url, async (route) => {
+    await gates.read;
+    await route.fulfill({ json: data });
+  });
+  await page.route(url + '/*/approval', async (route) => {
+    sends.push(route.request().url().split('/').at(-2)!);
+    await gates.answer;
+    await route.fulfill({ status: 409, json: { code: 'revision_conflict' } });
+  });
+  await page.goto('/admin/upgrade');
+  const card = page.getByRole('region', { name: M.title });
+  const fold = card.locator('details').filter({ hasText: M.newerReport });
+  const part = (form: Locator) => ({
+    form,
+    reason: form.getByLabel(M.reason),
+    submit: form.locator('button[type="submit"]'),
+  });
+  const a = part(card.locator('form:not(details form)'));
+  const b = part(fold.locator('form'));
+  const newestPassword = a.form.getByLabel(M.password);
+  const olderPassword = b.form.getByLabel(M.password);
+  const NEWEST = '최신 보고서의 사진을 확인했습니다.';
+  const OLDER = '이전 보고서의 사진을 확인했습니다.';
+  await fold.locator('summary').first().click();
+  await expect(card.getByRole('button', { name: M.approve })).toHaveCount(2);
+  await fold.getByRole('button', { name: M.approve }).click();
+  await expect(b.form).toHaveCount(1);
+  await expect(a.form).toHaveCount(0);
+  await expect(card.getByText(M.reportChanged)).toHaveCount(0);
+  await card.getByRole('button', { name: M.approve }).click();
+  await b.reason.fill(OLDER);
+  await olderPassword.fill('입력 시험');
+  await expect(a.reason).toHaveValue('');
+  await expect(newestPassword).toBeEmpty();
+  await a.reason.fill(NEWEST);
+  await expect(a.submit).toBeDisabled();
+  await newestPassword.fill('입력 시험');
+  await expect(b.reason).toHaveValue(OLDER);
+
+  // 이전 보고서의 승인을 보내는 동안 최신의 칸은 기다린다.
+  const answer = hold('answer');
+  let read = hold('read');
+  await b.submit.click();
+  await expect(a.form.getByText(M.otherSending)).toBeVisible();
+  await expect(a.submit).toBeDisabled();
+  await a.reason.press('Control+Enter');
+  await newestPassword.press('Enter');
+  // 거절되면 다 읽을 때까지 두 칸이 모두 기다린다. 사유는 칸마다 남는다.
+  answer();
+  for (const { form, submit } of [a, b]) {
+    await expect(form.getByText(M.rereading)).toBeVisible();
+    await expect(submit).toBeDisabled();
+  }
+  await newestPassword.press('Enter');
+  expect(sends).toEqual([older.id]);
+  read();
+  await expect(a.submit).toBeEnabled();
+  await expect(card.getByText(M.reportChanged)).toHaveCount(0);
+  await expect(a.reason).toHaveValue(NEWEST);
+  await expect(b.reason).toHaveValue(OLDER);
+  await expect(olderPassword).toBeEmpty();
+  await expect(b.submit).toBeDisabled();
+  // 결과는 칸이 아니라 카드에 한 줄로 있고, 아래의 칸에서 보냈어도 보인다.
+  const outcome = card.getByText(M.sentApproval.notRecorded);
+  await expect(outcome).toHaveCount(1);
+  await expect(outcome).toBeInViewport({ ratio: 0.99 });
+  for (const { form } of [a, b]) await expect(form.getByRole('alert')).toHaveCount(0);
+
+  // 최신의 승인이 거절되고 새 보고서가 오면 최신의 자리만 바뀐다.
+  read = hold('read');
+  const next = { ...structuredClone(newest), id: 'next-report' };
+  data.reports = [next, newest, older];
+  await a.submit.click();
+  await expect(b.form.getByText(M.rereading)).toBeVisible();
+  read();
+  const changed = card.getByText(M.reportChanged);
+  await expect(changed).toBeFocused();
+  await expect(changed).toHaveCount(1);
+  await expect(changed).toContainText(M.sentApproval.notRecorded);
+  await expect(a.reason).toHaveValue('');
+  await expect(newestPassword).toBeEmpty();
+  await expect(b.form).toHaveCount(1);
+  await expect(b.reason).toHaveValue(OLDER);
+  await olderPassword.fill('입력 시험');
+  await b.submit.click();
+  await expect.poll(() => sends).toEqual([older.id, newest.id, older.id]);
+  // 이전의 칸을 써도 최신이 바뀌었다는 말은 남는다.
+  await expect(changed).toHaveCount(1);
+  await a.reason.fill(NEWEST);
+  await newestPassword.fill('입력 시험');
+  await a.submit.click();
+  await expect.poll(() => sends).toEqual([older.id, newest.id, older.id, next.id]);
+
+  // 그사이 다른 사람이 이전 보고서를 승인했으면 그 칸만 없어지고 그 승인이 보인다.
+  await expect(a.reason).toHaveValue(NEWEST);
+  await olderPassword.fill('입력 시험');
+  await expect(b.submit).toBeEnabled();
+  Object.assign(older, { approval: { at: older.at, by: '다른 관리자', reason: OLDER } });
+  await b.submit.click();
+  await expect(b.form).toHaveCount(0);
+  await expect(fold).toContainText('승인 다른 관리자');
+  await expect(a.form).toHaveCount(1);
+  await expect(a.reason).toHaveValue(NEWEST);
+  await expect(card.getByText(M.reportChanged)).toHaveCount(0);
+});
+
+test('접힌 제목의 수는 센 시각과 함께 있고 펼칠 때, 탭이 돌아올 때, 5분마다 다시 센다', async ({
+  page,
+}) => {
+  const counts: string[] = [];
+  const warned = [2, 3];
+  await page.clock.install();
+  await open(page, {
+    photos: 130,
+    waiting: 120,
+    warned,
+    asked: (query) => void (query.get('limit') === '500' && counts.push('')),
+    status: (_, answer) => answer({ passCopyWarning: COPY }),
+  });
+  const summary = page.locator('summary').filter({ hasText: inspection.secondCheckList });
+  const time = /\d{2}:\d{2} 기준/;
+  await expect(summary).toContainText(withdrawal.among(2));
+  await expect(summary).toContainText(time);
+  expect(counts).toHaveLength(1);
+  await page.clock.fastForward(290_000);
+  await page.waitForTimeout(300);
+  expect(counts).toHaveLength(1);
+  const first = await summary.innerText();
+  await page.clock.fastForward(11_000);
+  await expect.poll(() => counts.length).toBe(2);
+  await expect(summary).not.toHaveText(first);
+  await summary.press('Enter');
+  await expect.poll(() => counts.length).toBe(3);
+  await summary.press('Enter');
+  await page.waitForTimeout(300);
+  expect(counts).toHaveLength(3);
+  for (const state of ['hidden', 'visible'])
+    await page.evaluate((value) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    }, state);
+  await expect.poll(() => counts.length).toBe(4);
+  await expect(summary).toContainText(time);
+});
+
+test('답이 느려도 30초마다 새로 묻고, 열린 요청은 둘을 넘지 않으며, 앞의 답도 보인다', async ({
+  page,
+}) => {
+  const waits: ((body: object) => Promise<void>)[] = [];
+  let hold = false;
+  await page.clock.install();
+  // 거둔 요청은 서버에서 알 수 없으므로 화면에서 센다.
+  await page.addInitScript(() => {
+    const count = { open: 0, most: 0 };
+    Object.assign(window, { statusReads: count });
+    const send = window.fetch;
+    window.fetch = async (input, init) => {
+      if (!String(input).endsWith('/operations-status')) return send(input, init);
+      count.most = Math.max(count.most, ++count.open);
+      try {
+        return await send(input, init);
+      } finally {
+        count.open--;
+      }
+    };
+  });
+  const reads = () =>
+    page.evaluate(
+      () => (window as unknown as { statusReads: { open: number; most: number } }).statusReads,
+    );
+  await open(page, {
+    status: async (_, answer) => {
+      if (!hold) return answer();
+      await new Promise<void>((done) => {
+        waits.push(async (body) => {
+          await answer(body).catch(() => undefined);
+          done();
+        });
+      });
+    },
+  });
+  await expect(page.locator('.withdrawal-wait')).toHaveCount(0);
+  hold = true;
+  for (let n = 1; n <= 4; n++) {
+    await page.clock.fastForward(30_000);
+    await expect.poll(() => waits.length).toBe(n);
+  }
+  // 거둔 요청은 다음 요청을 보낸 바로 뒤에 끝나므로 세는 순간에는 셋까지 보일 수 있다.
+  await expect.poll(async () => (await reads()).open).toBe(2);
+  expect((await reads()).most).toBeLessThanOrEqual(3);
+  await waits[0]!({ passCopyWarning: COPY });
+  await expect(warning(page)).toContainText(COPY);
+  // 앞의 경고가 오기 전에 보낸 요청은 경고를 거두지 않고, 그 뒤에 보낸 요청이 거둔다.
+  await waits[3]!({});
+  await expect(warning(page)).toContainText(COPY);
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => waits.length).toBe(5);
+  await waits[4]!({});
+  await expect(warning(page)).toHaveCount(0);
+});
+
+test('보낸 승인의 결과는 서버의 답만으로 말하고, 칸이 닫혀도 닫을 때까지 보이는 곳에 있다', async ({
+  page,
+}) => {
+  const setup = createFakeSetup({
+    speedUp: 1000,
+    noPretrained: false,
+    diskFull: false,
+    team: true,
+    upgradeBlocked: true,
+    operating: () => [{ projectId: 'p', projectName: '검사', modelId: 'm' }],
+  });
+  const data = await setup.getUpgradeComparisons();
+  const newest = data.reports[0]!;
+  const older = { ...structuredClone(newest), id: 'older-report' };
+  data.reports = [newest, older];
+  const REASON = '이전 보고서의 사진을 확인했습니다.';
+  const url = '**/api/v2/server/upgrade-comparisons';
+  let reply: 'lost' | 'password' | 'record' = 'lost';
+  await page.route(url, (route) => route.fulfill({ json: data }));
+  await page.route(url + '/*/approval', async (route) => {
+    if (reply === 'password')
+      return route.fulfill({
+        status: 403,
+        json: { code: 'reauthentication_failed', message: '비밀번호가 맞지 않습니다.' },
+      });
+    // 기록했지만 답은 오지 않는다. 목록에는 이 사람의 승인이 있다.
+    Object.assign(reply === 'lost' ? newest : older, {
+      approval: { at: older.at, by: '관리자', reason: REASON },
+    });
+    return reply === 'lost' ? route.abort('failed') : route.fulfill({ json: data });
+  });
+  await page.goto('/admin/upgrade');
+  const card = page.getByRole('region', { name: M.title });
+  const line = card.locator('.approval-notice p');
+  const fold = card.locator('details').filter({ hasText: M.newerReport });
+  const submit = async (part: Locator) => {
+    await part.getByLabel(M.reason).fill(REASON);
+    await part.getByLabel(M.password).fill('입력 시험');
+    await part.getByRole('button', { name: M.submit, exact: true }).click();
+  };
+  await card.getByRole('button', { name: M.approve }).first().click();
+  await submit(card.locator('form:not(details form)'));
+  await expect(line).toContainText(M.sentApproval.unknown);
+  await expect(card.getByText(M.approved)).toBeVisible();
+  await expect(card.getByText(M.sentApproval.recorded)).toHaveCount(0);
+  await shot(page, 'outcome-unknown');
+
+  await fold.locator('summary').first().click();
+  await fold.getByRole('button', { name: M.approve }).click();
+  const form = fold.locator('form');
+  reply = 'password';
+  await submit(form);
+  await expect(line).toHaveText(`${M.sentApproval.notRecorded} 비밀번호가 맞지 않습니다.`);
+  await expect(line).toBeInViewport({ ratio: 0.99 });
+  await expect(form.getByLabel(M.reason)).toHaveValue(REASON);
+  // 칸을 적는 동안 결과의 줄이 적는 곳을 가리지 않는다.
+  await form.getByLabel(M.password).scrollIntoViewIfNeeded();
+  const [said, field] = [
+    (await line.boundingBox())!,
+    (await form.getByLabel(M.password).boundingBox())!,
+  ];
+  expect(said.y + said.height).toBeLessThanOrEqual(field.y);
+  await shot(page, 'outcome-refused');
+
+  reply = 'record';
+  await submit(form);
+  await expect(line).toHaveText(M.sentApproval.recorded);
+  await expect(line).toHaveRole('status');
+  await expect(form).toHaveCount(0);
+  await expect(line).toBeInViewport({ ratio: 0.99 });
+  await shot(page, 'outcome-recorded');
+  await card.getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(line).toHaveCount(0);
 });

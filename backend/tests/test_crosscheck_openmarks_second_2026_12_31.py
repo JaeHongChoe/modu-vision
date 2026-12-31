@@ -184,10 +184,18 @@ OF_SERVER = sorted(path for path in LISTED if "{" not in path) + ["/health"]
 WAITS = ("/api/v2/projects", "/api/v2/server/disk-usage")   # 프로젝트 목록, 관리 → 저장 공간
 
 
+def begun(here, asking=None):
+    """Wait for the recount as long as anybody can still begin it, however slow the machine is: the request that asks for the
+    project, or the comparison it left behind. Over without a recount is a failure, slow is none."""
+    while not here.began.wait(.1):
+        over = not (asking and asking.is_alive()) and carried.idle(0)
+        assert not over or here.began.is_set(), "the request and its comparison ended without a recount"
+
+
 def asked(here, paths, limit=15):
     """The status and the seconds of each page, or None for one that had no answer after ``limit`` seconds."""
     here.api.get(here.base + "/photos")
-    assert here.began.wait(20)
+    begun(here)
     answers = {}
 
     def ask(path):

@@ -73,12 +73,20 @@ class Floor:
         return listed, receipt
 
     def reject(self, monkeypatch, word="NG"):
-        """A person decides about every photo, and nothing is moved yet."""
+        """The drive refuses the first move, including its fallback. The test runs the next round."""
+        refused = set()
+
+        def unavailable(source, *args, **kwargs):
+            refused.add(source)
+            raise PermissionError("output drive is read-only")
+
         with monkeypatch.context() as patch:
+            patch.setattr(copies, "_rename", unavailable)
             patch.setattr(copies, "settle", lambda *args, **kwargs: 0)
             for row in self.api.get(self.run + "/photos").json()["items"]:
                 decide(self.api, self.run, self.api.get(self.run).json(), row["id"], word, row["decisionRevision"],
                        override=True, visibleMs=700).raise_for_status()
+        assert refused == {path.name for path in self.files}
 
     def told(self):
         found = copies.issues(self.project)

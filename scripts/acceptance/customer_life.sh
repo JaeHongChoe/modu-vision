@@ -264,6 +264,8 @@ remove_install() {
     register
     ready "$MV_RELEASE"
     api compare retained
+    step=inspect-last
+    api last
 }
 interruptions() {
     local code digest started unit="$units/modu-team.service"

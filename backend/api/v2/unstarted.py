@@ -240,7 +240,7 @@ def removal_read(request):
     """Only the assistant's catalogue preview needs these reads to reach the
     removal card. Never use a request header as authority for this exception."""
     from . import approval_revision
-    return (approval_revision.previewing.get() and approval_revision.scoped()
+    return (approval_revision.removal_preview()
             and request.scope["route"].name in ("get_project", "list_photos"))
 
 
@@ -265,7 +265,8 @@ def admitted(request, project, actor, open_routes):
     # Only whole-project removal can proceed without this ledger. Return the real
     # settings so access.enforce still checks the caller's role on both routes.
     route = request.scope["route"].name
-    if (reason == START and ledger_lost(project)
+    from . import carried
+    if (reason == START and (ledger_lost(project) or carried.comparison_failed(project))
             and (removal_read(request) or route == "delete_project" or route == "removal_holds" and "run" not in request.query_params
                  and request.query_params.get("includeProject", "").lower() == "true")):
         return state

@@ -106,14 +106,31 @@ export const withdrawal = {
   unknown: '합격 취소가 모두 완료되었는지 확인할 수 없습니다.',
   /** 프로젝트 전체의 첫 답을 기다리는 동안. 경고가 없다고도 끝났다고도 하지 않는다. */
   waiting: '합격 취소가 완료되었는지 확인하고 있습니다.',
-  /** 연 검사의 사진이 아닌 경고의 제목. 개수는 서버가 말한 때만 적는다. */
+  /** 프로젝트의 틀에 있는 경고의 제목. 개수는 서버가 말한 때만 적는다. */
   project: (copies: number) =>
     ['합격 취소 미완료', '프로젝트 전체', copies > 0 && `사본 ${copies.toLocaleString('ko-KR')}개`]
       .filter(Boolean)
       .join(' · '),
   toStatus: '운영 현황 보기',
-  /** 접힌 목록의 제목 옆 */
+  /** 연 검사에 딸린 한 줄. 번호는 이 창에서 방금 취소한 사진이다. */
+  ofRun: (photos: string[]) =>
+    '이 검사에 합격 취소가 완료되지 않은 사진이 있습니다.' +
+    (photos.length ? ` 방금 취소한 사진: ${photos.join(', ')}` : ''),
+  /** 쓰기의 답만 있고 서버의 다음 답이 아직 없는 때. 사본이 어디에 남았는지는 말하지 않는다. */
+  justNow: (what: '사진' | '라인 사진', photos: string[], copy: boolean, notice: boolean) =>
+    [
+      photos.length > 0 && `방금 취소한 ${what}: ${photos.join(', ')}.`,
+      copy && '사본이 합격 폴더에 남아 있는지 확인하고 있습니다.',
+      notice && '수신처에 취소가 전달되었는지 확인하고 있습니다.',
+    ]
+      .filter(Boolean)
+      .join(' '),
+  /** 접힌 목록의 제목 옆. 수는 센 때의 것이므로 시각과 함께만 적는다. */
   among: (photos: number) => `합격 취소 미완료 ${photos.toLocaleString('ko-KR')}장`,
+  amongAt: (time: string) => `${time} 기준`,
+  amongCounting: '합격 취소 미완료 · 확인 중',
+  /** 대기 사진 중에 있는지는 모르고 검사에 있는 것만 아는 때 */
+  amongRun: '이 검사에 합격 취소 미완료 사진 있음',
   amongFailed: '합격 취소 미완료 사진 수를 확인하지 못했습니다.',
   readFailed: '합격 취소의 경고를 확인하지 못했습니다.',
 } as const;

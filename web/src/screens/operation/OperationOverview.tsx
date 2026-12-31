@@ -44,6 +44,7 @@ import {
   type QueryFilters,
   type UseQueryResult,
 } from '@tanstack/react-query';
+import { statusQuery } from '../../api/statusReads';
 import { useOperationDay } from '../../api/operationDay';
 import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAlerts';
 import { lineChangeUnconfirmed } from '../../api/line';
@@ -111,7 +112,6 @@ import { fieldSample, supportsOpenSummary } from './evidenceSample';
 import { FieldGroupingNote, ReadOnlyEvidence } from './ReadOnlyEvidence';
 import { TrendsLink, TrendsSummary } from './TrendsSummary';
 import { WatchDelay } from './WatchDelay';
-import { WithdrawalWarnings } from '../inspection/WithdrawalWarnings';
 
 /**
  * 운영 → 현황 (운영의 첫 화면). 작업자가 먼저 볼 것은 일감이다:
@@ -175,8 +175,7 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
   const api = useApi();
   const cache = useQueryClient();
   const status = useQuery({
-    queryKey: ['operations-status', project.id],
-    queryFn: () => api.operationsStatus(project.id),
+    ...statusQuery(api, project.id),
     refetchInterval: 15_000,
   });
   // 두 요청 사이에 다른 담당자가 지정할 수 있다. 이전 모델의 합격 상태를 현재 상태로 표시하지 않는다.
@@ -288,7 +287,6 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
           project.task === 'enhancement' && <p className="lead">{M.restoration.lead}</p>
         )}
       </PageHead>
-      <WithdrawalWarnings projectId={project.id} />
       {outage}
       {storageNotice}
       {(status.data?.normalLabelRequired || project.normalLabelRequired) && (

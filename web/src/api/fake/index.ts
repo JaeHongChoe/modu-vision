@@ -1566,6 +1566,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       name: r.project.name,
       photos,
       models,
+      secondChecks: unknown ? null : 0,
+      undecided: unknown ? null : 0,
       undeliveredCorrections: unknown ? null : lost ? 2 : 0,
       correctionIds,
       correctionMessage:
