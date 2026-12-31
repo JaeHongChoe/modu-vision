@@ -28,6 +28,8 @@ export * from './trainingInsight';
 export * from './trainingInsightHooks';
 export { ApiProvider, useApi, useCapabilities } from './context';
 export * from './hooks';
+export * from './release';
 export * from './homeHooks';
 export * from './photoView';
+export * from './photoAsk';
 export * from './photoViewHooks';

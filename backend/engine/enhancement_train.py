@@ -12,6 +12,7 @@ from PIL import Image, ImageOps
 
 from .enhancement_convert import export
 from .enhancement_portable import check_size, tiled
+from .native_threads import allowed_threads
 
 DEGRADATION_VERSION = "blur-gaussian_noise-low_light-area_downscale-v1"
 
@@ -82,7 +83,7 @@ def train(manifest, device="cpu"):
     settings = json.loads(manifest.read_text(encoding="utf-8"))
     opts, rows = settings["options"], settings["pairs"]
     torch.manual_seed(opts["seed"])
-    torch.set_num_threads(4)
+    torch.set_num_threads(allowed_threads(4))
     if device != "cpu" and torch.cuda.device_count() != 1:
         raise RuntimeError("화질 개선 학습에는 GPU 한 개만 노출하십시오.")
     rng = np.random.default_rng(opts["seed"])
@@ -113,7 +114,7 @@ def train(manifest, device="cpu"):
     graph = root / "enhancement.onnx"
     export(model, graph)
     options = ort.SessionOptions()
-    options.intra_op_num_threads = 4
+    options.intra_op_num_threads = allowed_threads(4)
     runtime = ort.InferenceSession(str(graph), options, providers=["CPUExecutionProvider"])
     results = []
     for row in rows:

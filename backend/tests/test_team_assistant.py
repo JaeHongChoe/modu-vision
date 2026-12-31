@@ -5,6 +5,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.assistant import intent
 from backend.assistant.catalogue import catalogue, operation_coverage
 from backend.assistant.provider import FakeProvider, OpenAIProvider
 from backend.tests.test_api_v2 import folder_drop, png
@@ -80,6 +81,22 @@ def test_evaluation_summary_keeps_only_consistent_aggregate_counts():
     assert evaluation_summary({"task": "text_reading"}) == {}
 
 
+def test_assistant_distinguishes_classification_errors_from_saved_pass_candidates():
+    from backend.assistant.runtime import evaluation_summary
+
+    saved = dict(defects=4, missed=0, total=8, split="test", misclassifiedDefects=4)
+    assert evaluation_summary({"evaluationFacts": dict(saved, photos=[{"name": "숨김"}])}) == {
+        "evaluationFacts": saved,
+    }
+    for invalid in (True, -1, 5, 1.2, "4"):
+        assert evaluation_summary({"evaluationFacts": dict(saved, misclassifiedDefects=invalid)}) == {
+            "evaluationFacts": None,
+        }
+    assert evaluation_summary({"evaluationFacts": dict(saved, missed=3, misclassifiedDefects=2)}) == {
+        "evaluationFacts": None,
+    }
+
+
 def test_journey(session):
     app, c = session
     files, data = folder_drop()
@@ -119,13 +136,14 @@ def test_journey(session):
         return "final", {"text": "검증 사진 네 장과 새 사진의 판정을 확인했습니다."}
 
     rid = start(app, c, scenario, handles=[folder, sample])
-    for tool in ("patch_project", "start_training"):
+    # Every write waits for a card, the new project and the import included (security review RV-8).
+    for tool in ("create_project", "import_photos", "patch_project", "start_training"):
         event = wait(c, rid, "approval")["events"][-1]
         assert event["tool"] == tool
         assert c.post(f"{BASE}/runs/{rid}/approval", json={
             "requestId": event["requestId"], "approve": True,
         }).is_success
-        if tool == "patch_project":
+        if tool != "start_training":
             while c.get(f"{BASE}/runs/{rid}/events").json()["events"][-1] == event:
                 time.sleep(0.01)
     events = wait(c, rid, "done")["events"]
@@ -167,7 +185,16 @@ def test_controls_and_scope(session):
     decision = {"requestId": approval["requestId"], "approve": True}
     response = c.post(url, json=decision)
     assert response.is_success
-    assert response.json() == {"accepted": True, "removal": {"project": project, "complete": True}}
+    assert response.json() == {
+        "accepted": True,
+        "removal": {
+            "project": project,
+            "complete": True,
+            "correctionIds": [],
+            "correctionMessage": "",
+            "undeliveredCorrections": 0,
+        },
+    }
     assert c.post(url, json=decision).status_code in (404, 409)
     # Removal now ends the run immediately, even if the provider would request it again.
     finished = wait(c, rid, "done")["events"]
@@ -371,7 +398,7 @@ def test_gpu_approval_requires_available_devices(session, gpu_approval_server, d
     assert result["events"][-1]["reason"] == reason
     assert "GPU" in result["events"][-1]["text"]
     with pool.connect() as db:
-        assert db.execute("select count(*) from gpu_settings").fetchone()[0] == 0
+        assert gpu_pool.settings(db, -1)["maxConcurrentJobs"] == -1   # nothing was stored
 
 
 @pytest.mark.parametrize(("change", "reason"), [
@@ -380,6 +407,8 @@ def test_gpu_approval_requires_available_devices(session, gpu_approval_server, d
     ("hidden", "gpu_unavailable"),
 ])
 def test_gpu_approval_rechecks_the_device_before_saving(session, gpu_approval_server, change, reason):
+    from backend.engine import gpu_pool
+
     app, client = session
     pool, devices, training = gpu_approval_server
 
@@ -404,11 +433,13 @@ def test_gpu_approval_rechecks_the_device_before_saving(session, gpu_approval_se
     assert result["state"] == "failed"
     assert result["events"][-1]["reason"] == reason
     with pool.connect() as db:
-        assert db.execute("select count(*) from gpu_settings").fetchone()[0] == 0
+        assert gpu_pool.settings(db, -1)["maxConcurrentJobs"] == -1   # nothing was stored
 
 
 @pytest.mark.parametrize("race", [False, True])
 def test_gpu_approval_checks_the_saved_settings_at_write(session, monkeypatch, gpu_approval_server, race):
+    from backend.engine import gpu_pool
+
     app, client = session
     pool, _, _ = gpu_approval_server
     path = "/api/v2/server/gpus/settings"
@@ -422,7 +453,7 @@ def test_gpu_approval_checks_the_saved_settings_at_write(session, monkeypatch, g
     async def write_after_last_preview(run, name, args):
         if name == "set_gpu_settings" and race:
             with pool.connect() as db:
-                db.execute("insert or replace into gpu_settings values(1,?)", (json.dumps(other),))
+                gpu_pool.save_settings(db, json.dumps(other))
         return await invoke(run, name, args)
 
     monkeypatch.setattr(rt, "invoke", write_after_last_preview)
@@ -486,9 +517,12 @@ def test_time_and_token_limits(session):
     assert len([e for e in ledger["events"] if e["type"] == "call"]) == 1
 
 
-def test_recorded_provider_run(session):
+@pytest.mark.parametrize("message", ["secret-file.png 프로젝트를 확인해 주십시오.",
+                                     "secret-file.png 사진으로 새 프로젝트를 만들어 주십시오."])
+def test_recorded_provider_run(session, message):
     app, c = session
     turns = []
+    read_only = intent.classify(message) == intent.READ_ONLY
 
     def respond(request):
         payload = json.loads(request.content)
@@ -496,13 +530,18 @@ def test_recorded_provider_run(session):
         assert payload["store"] is False and payload["parallel_tool_calls"] is False
         specs = {t["name"]: t for t in payload["tools"]}
         assert "approval" not in specs and "settings" not in specs
-        assert "handle" in specs["import_photos"]["parameters"]["required"]
-        assert (
-            specs["create_project"]["parameters"]["properties"]["body"]["properties"][
-                "name"
-            ]["type"]
-            == "string"
-        )
+        if read_only:
+            # A question is offered no tool that writes (security review RV-8).
+            assert "import_photos" not in specs and "create_project" not in specs
+            assert "list_projects" in specs
+        else:
+            assert "handle" in specs["import_photos"]["parameters"]["required"]
+            assert (
+                specs["create_project"]["parameters"]["properties"]["body"]["properties"][
+                    "name"
+                ]["type"]
+                == "string"
+            )
         assert "secret-file.png" not in payload["input"]
         if turns:
             assert ctx["history"][-1] == {
@@ -534,7 +573,7 @@ def test_recorded_provider_run(session):
         "recorded", "gpt-4.1-mini", httpx.MockTransport(respond)
     )
     rid = c.post(
-        BASE + "/runs", json={"message": "secret-file.png 프로젝트를 확인해 주십시오."}
+        BASE + "/runs", json={"message": message}
     ).json()["id"]
     assert wait(c, rid, "done")["events"][-1]["usage"] == 202
 
@@ -561,15 +600,14 @@ def test_subject_bound_upload_and_revoked_session(session):
     )
     prompt = wait(c, rid, "approval")["events"][-1]
     assert c.post("/api/session/logout").is_success
-    response = peer.post(
+    unseen = peer.post(
         f"{BASE}/runs/{rid}/approval",
         json={"requestId": prompt["requestId"], "approve": True},
     )
-    assert response.is_success and response.json().get("removal") is None
+    assert unseen.status_code == 409
     events = wait(peer, rid, "failed")["events"]
     assert events[-1]["status"] == 401
-    assert events[-1]["reason"] == "assistant_removal_session_expired"
-    assert events[-1]["tool"] == "delete_project"
+    assert not any(e["type"] == "decision" for e in events)
     assert not any((e.get("operationId") or "").startswith("delete_project_") for e in events)
     assert peer.get("/api/v2/projects/" + pid).is_success
 

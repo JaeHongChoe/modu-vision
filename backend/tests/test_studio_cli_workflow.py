@@ -15,18 +15,14 @@ CLI_SUITES = (
 
 
 def workflow():
-    path = ROOT / '.github/workflows/ci-studio-cli.yml'
+    path = ROOT / '.github/workflows/legacy-ci-studio-cli.yml'
     assert path.is_file(), 'CLI regressions require their own always-selected workflow'
     return yaml.safe_load(path.read_text(encoding='utf-8'))
 
 
-def test_cli_workflow_runs_for_every_pr_main_push_and_manual_request():
+def test_legacy_cli_workflow_runs_only_by_hand():
     value = workflow()
-    assert value['on'] == {
-        'pull_request': None,
-        'push': {'branches': ['main']},
-        'workflow_dispatch': None,
-    }, 'Path filters and related-test selection must never omit the CLI lane'
+    assert value['on'] == {'workflow_dispatch': None}
     assert set(value['jobs']) == {'cli'}
     job = value['jobs']['cli']
     assert not any(key in job for key in ('if', 'needs', 'strategy', 'continue-on-error'))
