@@ -14,3 +14,18 @@
     --fit-floor: 1;
   }
 }
+/* 첫 답을 기다리는 한 줄은 위 칸과 아래 칸 사이의 여백에 놓인다. */
+:has(> .withdrawal-wait) {
+  position: relative;
+}
+.withdrawal-wait {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin: 0;
+  line-height: var(--s-3);
+  white-space: nowrap;
+}
+.screen > :has(> .withdrawal-wait) > .withdrawal-wait {
+  margin-top: var(--s-2);
+}

@@ -27,6 +27,7 @@ import { OperationOverview } from '../operation/OperationOverview';
 import { LineReview } from './LineReview';
 import { ReviewMode } from './ReviewMode';
 import { RunView } from './RunView';
+import { SecondCheckNotice } from './SecondCheckNotice';
 
 // 서버에서 그리는 시험에는 화면 밖의 저장소를 읽는 두 번째 함수가 필요하다. 브라우저에서는 쓰이지 않는다.
 vi.mock('react', async (original) => {
@@ -149,7 +150,7 @@ const watch = {
   chart: null,
   reference: null,
 };
-function draw(api: Api, node: ReactElement, path = '/', seen: object = status) {
+function draw(api: Api, node: ReactElement, path = '/', seen: object | null = status) {
   const qc = new QueryClient();
   const rows = [row(1), row(2)];
   qc.setQueryData(keys.inspection('p', 'r'), run);
@@ -161,7 +162,7 @@ function draw(api: Api, node: ReactElement, path = '/', seen: object = status) {
       });
   qc.setQueryData(['inspectionRows', 'p', 'r', 'claimed', 2], { items: [row(2)] });
   qc.setQueryData(keys.project('p'), viewer);
-  qc.setQueryData(['operations-status', 'p'], seen);
+  if (seen) qc.setQueryData(['operations-status', 'p'], seen);
   qc.setQueryData(keys.models('p'), { items: [{ id: 'm', projectId: 'p' }], activeModelId: 'm' });
   qc.setQueryData(['driftWatch', 'p'], watch);
   qc.setQueryData(['drift', 'p', 7], { days: [], thresholds: {} });
@@ -181,20 +182,27 @@ function draw(api: Api, node: ReactElement, path = '/', seen: object = status) {
 
 const SURFACES: Record<
   string,
-  { act: keyof Floor & ('photo' | 'line' | 'drift'); page: (api: Api) => string }
+  {
+    act: keyof Floor & ('photo' | 'line' | 'drift');
+    page: (api: Api, seen?: object | null) => string;
+  }
 > = {
-  '검사 결과': { act: 'photo', page: (api) => draw(api, <RunView project={manager} runId="r" />) },
+  '검사 결과': {
+    act: 'photo',
+    page: (api, seen) => draw(api, <RunView project={manager} runId="r" />, '/', seen),
+  },
   '검사자의 검사 결과': {
     act: 'photo',
-    page: (api) => draw(api, <InspectionDetail project={project(['read', 'inspect'])} runId="r" />),
+    page: (api, seen) =>
+      draw(api, <InspectionDetail project={project(['read', 'inspect'])} runId="r" />, '/', seen),
   },
   '보기 전용의 검사 결과': {
     act: 'photo',
-    page: (api) => draw(api, <InspectionDetail project={viewer} runId="r" />),
+    page: (api, seen) => draw(api, <InspectionDetail project={viewer} runId="r" />, '/', seen),
   },
   '한 장씩 확인': {
     act: 'photo',
-    page: (api) =>
+    page: (api, seen) =>
       draw(
         api,
         <ReviewMode
@@ -204,22 +212,25 @@ const SURFACES: Record<
           startId={2}
           onClose={() => {}}
         />,
+        '/',
+        seen,
       ),
   },
   '보기 전용의 사진': {
     act: 'photo',
-    page: (api) =>
+    page: (api, seen) =>
       draw(
         api,
         <Routes>
           <Route path="/p/:projectId/*" element={<ProjectRoute>{null}</ProjectRoute>} />
         </Routes>,
         '/p/p/operate/inspect/r',
+        seen,
       ),
   },
   '라인 사진 확인': {
     act: 'line',
-    page: (api) => draw(api, <LineReview project={manager} decisionId="d" />),
+    page: (api, seen) => draw(api, <LineReview project={manager} decisionId="d" />, '/', seen),
   },
   '변화 감지': { act: 'drift', page: (api) => draw(api, <DriftWatchCard project={manager} />) },
   '운영 현황': { act: 'photo', page: (api) => draw(api, <OperationOverview project={viewer} />) },
@@ -233,6 +244,7 @@ function box(markup: string) {
   for (const tag of ['details', 'dialog'])
     expect(before.split(`<${tag}`).length, tag).toBe(before.split(`</${tag}>`).length);
   const alert = markup.indexOf('role="alert"', start);
+  if (alert < 0) return null;
   const text = markup.slice(alert, markup.indexOf('</div>', alert));
   expect(text).not.toMatch(/<button|<summary|hidden/);
   return text;
@@ -328,6 +340,127 @@ describe('검사의 경고', () => {
       />,
     );
     expect(box(markup)).toContain(`${M.mark} · ${inspection.rowNo(2)}`);
+  });
+});
+
+/** 검사나 라인 사진의 판정을 보이는 화면 */
+const VERDICTS = Object.keys(SURFACES).filter((name) => !['변화 감지', '운영 현황'].includes(name));
+
+describe('프로젝트 전체의 답', () => {
+  const STATUS = {
+    passCopyWarning: COPY,
+    passCopyIssues: {
+      missing: 0,
+      waiting: 3,
+      inPassFolder: 3,
+      total: 3,
+      items: [2, 9].map((photoId) => ({
+        run: photoId === 2 ? 'r' : 'other',
+        photoId,
+        name: 'part.png',
+        folder: 'out',
+        state: 'waiting',
+        at: '2026-12-26T01:00:00+00:00',
+        place: '합격',
+        target: '재검',
+      })),
+    },
+  };
+
+  it.each(VERDICTS)(
+    '%s: 새로 연 화면도 다른 검사의 경고를 프로젝트의 경고로 보이고 개수와 운영 현황으로 가는 길을 둔다',
+    async (name) => {
+      const f = floor();
+      const elsewhere = {
+        ...STATUS,
+        passCopyIssues: { ...STATUS.passCopyIssues, items: [STATUS.passCopyIssues.items[1]] },
+      };
+      f.answers.status = elsewhere;
+      await f.readStatus();
+      const markup = SURFACES[name]!.page(f.api, { ...status, ...elsewhere });
+      expect(box(markup)).toContain('합격 취소 미완료 · 프로젝트 전체 · 사본 3개');
+      expect(box(markup)).toContain(`<p>${COPY}</p>`);
+      expect(markup.split(COPY)).toHaveLength(2);
+      expect(box(markup)).not.toContain('<a');
+      expect(markup).toMatch(/href="\/p\/p\/operate"[^>]*>운영 현황 보기<\/a>/);
+      f.answers.status = {};
+      await f.readStatus();
+      expect(box(SURFACES[name]!.page(f.api))).toBeNull();
+    },
+  );
+
+  it('서버가 개수를 말하지 않은 취소 통보의 경고에는 개수를 적지 않는다', async () => {
+    const f = floor();
+    f.answers.status = { correctionWarning: NOTICE };
+    await f.readStatus();
+    const text = box(SURFACES['검사 결과']!.page(f.api, { ...status, ...f.answers.status }))!;
+    expect(text).toContain('합격 취소 미완료 · 프로젝트 전체</b>');
+  });
+
+  it('답이 연 검사의 사진을 말하면 그 사진에 표시하고 프로젝트의 경고로 다시 적지 않는다', async () => {
+    const f = floor();
+    f.answers.status = STATUS;
+    await f.readStatus();
+    const markup = SURFACES['검사 결과']!.page(f.api, { ...status, ...STATUS });
+    expect(markup.match(/class="pill warn"[^>]*>.*?합격 취소 미완료/g)).toHaveLength(1);
+    expect(markup.split(COPY)).toHaveLength(2);
+    expect(markup).not.toContain('프로젝트 전체 ·');
+  });
+
+  it.each(VERDICTS)(
+    '%s: 첫 답이 오기 전에는 확인하고 있다고만 하고 사진과 단추는 그대로 있다',
+    (name) => {
+      const said = '합격 취소가 완료되었는지 확인하고 있습니다.';
+      const f = floor();
+      const before = SURFACES[name]!.page(f.api, null);
+      expect(before.split(said)).toHaveLength(2);
+      expect(box(before)).toBeNull();
+      const after = SURFACES[name]!.page(f.api);
+      expect(after).not.toContain(said);
+      expect(before.match(/<(button|img)/g)?.length).toBe(after.match(/<(button|img)/g)?.length);
+    },
+  );
+
+  it.each(VERDICTS)('%s: 서버가 알 수 없다고 하면 경고 상자 없이 한 줄로 말한다', async (name) => {
+    const f = floor();
+    f.answers.status = { ledgerLoss: { hadAddress: true } };
+    await f.readStatus();
+    const markup = SURFACES[name]!.page(f.api);
+    expect(markup.split(M.unknown)).toHaveLength(2);
+    const mine = markup.slice(markup.indexOf('data-withdrawal'), markup.indexOf(M.unknown));
+    expect(mine).not.toContain('role="alert"');
+  });
+});
+
+describe('접힌 두 번째 확인 대기 목록', () => {
+  const secondChecks = { pending: 3, agreed: 0, disagreed: 0, unmatched: 0 };
+  const waits = { ...run, secondChecks } as InspectionRun;
+  const heading = (api: Api, ids: number[] | null) => {
+    const qc = new QueryClient();
+    if (ids)
+      qc.setQueryData(['withdrawnAmongPending', 'p', 'r', undefined, undefined, secondChecks], ids);
+    const markup = renderToStaticMarkup(
+      <QueryClientProvider client={qc}>
+        <ApiProvider api={api}>
+          <SecondCheckNotice projectId="p" run={waits} />
+        </ApiProvider>
+      </QueryClientProvider>,
+    );
+    expect(markup).toContain('<details class="adv"><summary>');
+    return /<summary>(.*?)<\/summary>/
+      .exec(markup)![1]!
+      .replace(/<[^>]+>/g, '')
+      .trim();
+  };
+
+  it('제목이 대기 사진 가운데 경고가 있는 사진만 세고, 다 읽기 전과 경고가 없을 때는 수를 적지 않는다', async () => {
+    const f = floor();
+    expect(heading(f.api, [2, 5])).toBe(inspection.secondCheckList);
+    f.answers.row = BOTH;
+    await f.readRows();
+    expect(heading(f.api, null)).toBe(inspection.secondCheckList);
+    expect(heading(f.api, [1, 5])).toBe(inspection.secondCheckList);
+    expect(heading(f.api, [1, 2, 5])).toBe(`${inspection.secondCheckList} 합격 취소 미완료 1장`);
   });
 });
 

@@ -85,6 +85,49 @@ describe('합격 취소 경고', () => {
     expect(kept.unknown('p')).toBe(false);
   });
 
+  it('읽은 경고가 도착하기 전에 보낸 읽기는 거두지 않고, 도착한 뒤에 보낸 읽기만 거둔다', () => {
+    const { kept, said, read } = book();
+    const rows = kept.begin();
+    const early = kept.begin();
+    kept.read(rows, [[photo, COPY]]);
+    kept.read(early, [[run, {}]]);
+    expect(said(photo)).toEqual(['사본']);
+    read(run, {});
+    expect(said(photo)).toEqual([]);
+  });
+
+  it('더 넓은 범위의 답이 다시 확인한 경고도 그 답이 도착하기 전에 보낸 읽기가 거두지 않는다', () => {
+    const { kept, said, read } = book();
+    read(run, COPY);
+    const early = kept.begin();
+    read('p', COPY);
+    kept.read(early, [[run, {}]]);
+    expect(said(run)).toEqual(['사본']);
+    read(run, {});
+    expect(said(run)).toEqual([]);
+    expect(said('p')).toEqual(['사본']);
+  });
+
+  it('알 수 없다는 안내도 그 답이 도착하기 전에 보낸 읽기가 거두지 않는다', () => {
+    const { kept, read } = book();
+    const early = kept.begin();
+    read('p', {}, false);
+    kept.read(early, [['p', {}]]);
+    expect(kept.unknown('p')).toBe(true);
+    read('p', {});
+    expect(kept.unknown('p')).toBe(false);
+  });
+
+  it('답이 번호로 말한 사진에만 표시를 남기고, 말하지 않은 사진과 다른 종류는 거두지 않는다', () => {
+    const { kept, said } = book();
+    kept.read(kept.begin(), [[photo, NOTICE]]);
+    kept.read(kept.begin(), [['p', { ...COPY, ...NOTICE }]], true, [
+      [place.photo('p', 'r', 4), COPY],
+    ]);
+    expect(said(photo)).toEqual(['통보']);
+    expect(said(place.photo('p', 'r', 4))).toEqual(['사본']);
+  });
+
   it('같은 경고를 다시 읽으면 화면을 다시 그리지 않는다', () => {
     const { kept, read } = book();
     read(run, COPY);

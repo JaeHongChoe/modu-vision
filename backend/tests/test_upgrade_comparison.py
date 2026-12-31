@@ -578,3 +578,82 @@ def test_failed_read_only_probe_never_tries_a_writing_probe(tmp_path, monkeypatc
     monkeypatch.setattr(comparison.subprocess, "run", probe)
     monkeypatch.setattr(comparison.tempfile, "TemporaryDirectory", lambda: pytest.fail("unexpected scratch folder"))
     assert comparison.environment(tmp_path, tmp_path)["MODU_PATCH_ORT_DEVICE"] == "cpu"
+
+
+def comparison_run(data, *, blocks=(), unread=(), judged=8):
+    from backend.tests.test_release_lock_upgrade import model
+
+    facts = dict(models=[model(photos=10, judged=judged, unread=list(unread), notCompared=10 - judged)],
+                 blocks=list(blocks), rows=[], rowsTotal=0)
+    status = comparison.finish(data, NEXT, facts)
+    return status, comparison.recent(data)[0]
+
+
+@pytest.mark.parametrize("difference, expected", [
+    (dict(), None),
+    (dict(blocks=[]), None),
+    (dict(blocks=[finding(), finding("2.png", "2" * 64)]), "전환 차단 항목이 1건"),
+    (dict(unread=["r1"]), None),
+    (dict(unread=["r1", "r3"]), "읽지 못한 기록이 1건 있습니다(r3)"),
+    (dict(judged=9), None),
+    (dict(judged=7), "8장에서 7장으로 줄었습니다"),
+], ids=["equal", "fewer findings", "new finding", "fewer unread", "different unread", "more photos", "fewer photos"])
+def test_an_approval_bounds_each_part_of_the_next_comparison(tmp_path, difference, expected):
+    initial = dict(blocks=[finding()], unread=["r1", "r2"], judged=8)
+    status, first = comparison_run(tmp_path, **initial)
+    assert status == comparison.BLOCKED
+    comparison.approve(tmp_path, first["id"], "admin", REASON)
+    # Even after the original report expires, the approval still has to stand on its own.
+    (tmp_path / comparison.REPORTS / (first["id"] + ".json")).unlink()
+    status, later = comparison_run(tmp_path, **(initial | difference))
+    if expected:
+        assert status == comparison.BLOCKED and later["result"] == "blocked"
+        assert expected in "\n".join(later["notices"])
+        assert expected in "\n".join(comparison.summary(later))
+    else:
+        assert status == 0 and later["result"] == "overridden"
+
+
+def test_unread_alone_and_a_count_without_names(tmp_path):
+    status, first = comparison_run(tmp_path, unread=["r1", "r2"], judged=10)
+    assert status == comparison.BLOCKED and not first["blocks"]
+    assert "기록 2건을 읽을 수 없어 판정이 바뀌었는지 알 수 없습니다" in "\n".join(comparison.summary(first))
+    approved = comparison.approve(tmp_path, first["id"], "admin", REASON)
+    assert comparison_run(tmp_path, unread=["r1", "r2"], judged=10)[0] == 0
+    row, = approved["unread"]
+    row["total"] = len(row.pop("records"))
+    for records, allowed in [(["a"], True), (["a", "b"], True), (["a", "b", "c"], False)]:
+        facts = dict(models=[], unread=[dict(project="p", name="부품", records=records)], blocks=[])
+        assert bool(list(comparison._differences(approved, [], facts))) is not allowed
+
+
+def test_older_approval_holds_only_for_a_run_without_gaps(tmp_path):
+    _, first = comparison_run(tmp_path, blocks=[finding()], unread=["r1"])
+    approved = comparison.approve(tmp_path, first["id"], "admin", REASON)
+    approved["covers"] = [comparison.key(finding())]
+    path = tmp_path / comparison.REPORTS / (first["id"] + ".approval.json")
+    comparison.write_json(path, approved, tmp_path)
+    assert comparison_run(tmp_path, blocks=[finding()], unread=["r1"], judged=10)[0] == comparison.BLOCKED
+    assert comparison_run(tmp_path, blocks=[finding()], judged=9)[0] == comparison.BLOCKED
+    assert comparison_run(tmp_path, blocks=[finding()], judged=10)[0] == 0
+
+
+def test_terminal_names_a_newer_report_before_accepting_an_earlier_one(tmp_path, monkeypatch, capsys):
+    from backend.engine.shared_accounts import AccountStore
+
+    AccountStore(tmp_path / "accounts/accounts.sqlite").bootstrap("admin", PASSWORD)
+    _, earlier = report(tmp_path, finding())
+    _, latest = report(tmp_path, finding(), finding("2.png", "2" * 64))
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("getpass.getpass", lambda prompt: PASSWORD)
+    capsys.readouterr()
+    for selected, warning in ((earlier, True), (latest, False)):
+        def answer_prompt(prompt):
+            if "아이디" in prompt:
+                assert (comparison.NEWER_REPORT in capsys.readouterr().out) is warning
+                return "admin"
+            return REASON
+
+        monkeypatch.setattr("builtins.input", answer_prompt)
+        comparison.approve_in_terminal(tmp_path, selected["id"])
+        assert comparison.approval(tmp_path, selected["id"])["report"] == selected["id"]

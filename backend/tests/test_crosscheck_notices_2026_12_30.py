@@ -783,3 +783,342 @@ def test_how_long_the_histories_of_a_healthy_inspection_take(reviewers, monkeypa
         begun = time.monotonic()
         assert carried.settle_before_removal(case.project, case.root, store.metadata(case.project)[0]) == set()
         print("HISTORIES", count, round(time.monotonic() - begun, 2), "s, load", os.getloadavg())
+
+
+# ------------------------------------------------------------------ F. fourth reading: a way out, one number, the first approval
+
+def _page(case, table):
+    """The first page of a table as a failed disk leaves it."""
+    file = case.receiver.directory / decision_records.FILE
+    with closing(sqlite3.connect(file)) as db:
+        db.execute("pragma wal_checkpoint(truncate)")
+        size = db.execute("pragma page_size").fetchone()[0]
+        page, = db.execute("select rootpage from sqlite_master where type='table' and name=?", (table,)).fetchone()
+    for end in ("-wal", "-shm"):
+        file.with_name(file.name + end).unlink(missing_ok=True)
+    with open(file, "r+b") as stream:
+        stream.seek((page - 1) * size)
+        stream.write(b"\xee" * size)
+    decision_records.forget(case.receiver.directory)
+
+
+def _body(case):
+    """One byte of the stored decision, in the file itself: the indexes stay as they are."""
+    file = case.receiver.directory / decision_records.FILE
+    with closing(sqlite3.connect(file)) as db:
+        db.execute("pragma wal_checkpoint(truncate)")
+        body, = db.execute("select cast(body as blob) from decisions where id=?", (case.id,)).fetchone()
+    data = file.read_bytes()
+    if data.count(body[:200]) != 1:
+        pytest.fail("the body is not in one piece")
+    at = data.index(body[:200])
+    with open(file, "r+b") as stream:
+        stream.seek(at)
+        stream.write(b"x")
+    decision_records.forget(case.receiver.directory)
+
+
+def _body_without_indexes(case):
+    """The same in a ledger of a version that did not have the indexes over the text yet."""
+    _body(case)
+    with closing(sqlite3.connect(case.receiver.directory / decision_records.FILE)) as db, db:
+        for name, in db.execute("select name from sqlite_master where type='index' and tbl_name='decisions' "
+                                "and sql like '%json%'").fetchall():
+            db.execute(f'drop index "{name}"')
+    decision_records.forget(case.receiver.directory)
+
+
+def _no_words_told(case):
+    """The ledger of a version before ``notice_told``, with one row that is no UTF-8."""
+    spoil(case.project, case.id)
+    with closing(sqlite3.connect(case.receiver.directory / decision_records.FILE)) as db, db:
+        db.execute("drop table notice_told")
+    decision_records.forget(case.receiver.directory)
+
+
+def _confirmed(case, seen):
+    """What the page sends after its dialog."""
+    return approved(case, expectedName=seen["name"], expectedPhotos=seen["photos"], expectedExcluded=seen["excluded"],
+                    expectedModels=seen["models"], expectedHolds=json.dumps(seen["holds"]),
+                    expectedUndeliveredCorrections=json.dumps(seen["undeliveredCorrections"]),
+                    expectedCorrectionIds=json.dumps(seen["correctionIds"]))
+
+
+def _card(session, case):  # noqa: F811
+    from backend.tests.test_assistant_decision_preview import pending
+    rid, _, card = pending(session, "delete_project", dict(project_id=case.project["id"]))
+    return rid, card
+
+
+def _approve(session, rid, card):  # noqa: F811
+    from backend.tests.test_assistant_project_removal import removal
+    from backend.tests.test_team_assistant import wait
+    removal(session[1], rid, card)
+    return wait(session[1], rid, "done", "failed")["events"][-1]
+
+
+@pytest.fixture
+def at_rest(monkeypatch):
+    """What runs behind the requests runs where a case puts it. Returns the look of the watch."""
+    from backend.api.v2 import operation_trends
+    tick = drift_watch.tick
+    monkeypatch.setattr(decision_records, "dispatch", lambda app: None)
+    monkeypatch.setattr(operation_trends, "start_filling", lambda app: None)
+    monkeypatch.setattr(drift_watch, "tick", lambda *given, **named: None)
+    monkeypatch.setattr(carried, "follow_up", lambda app: None)
+    return tick
+
+
+@pytest.mark.parametrize("damage", ["body", *(
+    pytest.param(name, marks=pytest.mark.xfail(raises=Finding, strict=True, reason=number))
+    for name, number in (("decisions", "W14"), ("notice_pass_due", "W14"), ("body, no index", "W14"),
+                         ("earlier ledger", "W15")))])
+def test_a_project_with_a_damaged_ledger_can_be_deleted(at_rest, reviewers, monkeypatch, damage):  # noqa: F811
+    """No receiver is set, the preview says that the number is unknown, and the person approves exactly that."""
+    case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    {"body": _body, "body, no index": _body_without_indexes, "earlier ledger": _no_words_told}.get(damage, lambda case: _page(case, damage))(case)
+    said = []
+    for _ in range(3):
+        assert carried.idle(30)
+        shown = case.api.get(case.base + "/removal-holds?includeProject=true")
+        if shown.status_code != 200:
+            said.append((shown.status_code, shown.json()["code"]))
+            continue
+        assert shown.json()["undeliveredCorrections"] is None
+        answer = _confirmed(case, shown.json())
+        if answer.status_code == 200:
+            assert recorded(case)["undeliveredCorrections"] is None
+            return
+        said.append((answer.status_code, answer.json()["code"]))
+    raise Finding(damage, said)
+
+
+@pytest.mark.parametrize("table", ["outbox", "failed_alerts", "mail_outbox", "mail_route"])
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W19")
+def test_the_assistant_deletes_what_the_page_deletes(at_rest, session, reviewers, monkeypatch, table):  # noqa: F811
+    from backend.tests.test_assistant_decision_preview import start_journey
+    from backend.tests.test_team_assistant import wait
+    case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    _page(case, table)
+    target = dict(project_id=case.project["id"])
+    rid, _ = start_journey(session, "삭제하십시오.", [("delete_project", target), ("final", {"text": "끝"})], project=target["project_id"])
+    event = wait(session[1], rid, "approval", "failed")["events"][-1]
+    _confirmed(case, seen_before(case)).raise_for_status()   # the control: the page is a way out
+    if event["type"] != "approval":
+        raise Finding(event["status"], event["reason"], event["text"])
+
+
+def _one_undecided(case):
+    with decision_records.connection(case.receiver.directory) as db:
+        at, body = db.execute("select at, body from mes.decisions where id=?", (case.id,)).fetchone()
+        key = f"{case.root.name}-2"
+        row = dict(json.loads(body), decisionId=key, rowId=2, verdict=REVIEW, humanVerdict=None)
+        db.execute("insert into mes.decisions values(?,?,?)", (key, at, json.dumps(row, ensure_ascii=False)))
+    return key
+
+
+def _restored_by_the_index(case):
+    from backend.api.v2 import operation_trends
+    operation_trends._fill_step(case.receiver.directory.parent, threading.Event(), {})
+    carried.require_ready(case.project)
+
+
+@pytest.mark.parametrize("way", ["assistant", "page"])
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W16")
+def test_open_work_that_was_not_shown_is_not_deleted_in_silence(at_rest, session, reviewers, monkeypatch, way):  # noqa: F811
+    """``assistant``: the card says unknown, and at the approval one photo waits for a decision. ``page``: the dialog said
+    that nothing is left. The deletion is refused with the new number, or its answer tells the person."""
+    case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    if way == "assistant":
+        _one_undecided(case)
+        spoil(case.project, case.id)
+        rid, card = _card(session, case)
+        assert card["target"]["removal"]["undecided"] is None
+        _restored_by_the_index(case)
+        assert seen_before(case)["undecided"] == 1
+        end = _approve(session, rid, card)
+        if end.get("status") in (409, 412) or "재검" in end["text"]:
+            return
+    else:
+        shown = seen_before(case)
+        assert shown["undecided"] == 0
+        _one_undecided(case)
+        end = _confirmed(case, shown)
+        if end.status_code == 409:
+            return
+        end = end.json()["removed"]
+    raise Finding(way, recorded(case)["undecided"], end)
+
+
+@pytest.mark.parametrize("change", ["$.verdict", "$.fieldOpenedAt"])
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W17")
+def test_a_restored_decision_that_is_changed_before_the_approval_is_noticed(at_rest, session, reviewers, monkeypatch, change):  # noqa: F811
+    case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    spoil(case.project, case.id)
+    rid, card = _card(session, case)
+    _restored_by_the_index(case)
+    with decision_records.connection(case.receiver.directory) as db:
+        db.execute("update mes.decisions set body=json_set(body,?,?) where id=?",
+                   (change, REVIEW if change == "$.verdict" else "2026-12-30T12:00:00Z", case.id))
+    end = _approve(session, rid, card)
+    if end.get("status") != 412:
+        raise Finding(change, end["type"], recorded(case)["undecided"])
+
+
+@pytest.mark.parametrize("order", ["store unreadable", "history full", "caution told", "pixels", "notice delivered"])
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W18")
+def test_the_first_approval_stands_when_no_person_changed_anything(at_rest, session, reviewers, monkeypatch, order):  # noqa: F811
+    from backend.api.v2 import duplicate_labels
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    if order != "notice delivered":
+        assert exits.notice(case) == PASS
+    assert carried.idle(30)
+    directory = case.receiver.directory
+    at_rest(directory, force=True)
+    model = store.metadata(case.project)[0]["activeModelId"]
+    with store.transaction(case.project) as state:
+        if order == "history full":
+            state.update(driftHoldNumber=drift_watch.HISTORY_LIMIT, driftHoldHistory=[
+                dict(event="placed", at=f"2026-12-01T00:{n // 60:02d}:{n % 60:02d}+00:00", modelId=model, level=2, measures=[])
+                for n in range(drift_watch.HISTORY_LIMIT)])
+        elif order == "caution told":
+            state["driftNotices"] = [dict(eventId="a" * 32, type="drift_watch", project=case.project["id"], modelId=model,
+                                          state="caution", level=1, time=drift_watch.now_iso(), photos=200, input="run",
+                                          inputName=None, measure=None, inputSource=None)]
+        elif order == "pixels":
+            state.pop(duplicate_labels.UPRIGHT, None)
+    if order == "history full":
+        for file in directory.glob(decision_records.FILE + "*"):
+            file.unlink()
+        seen_before(case)   # the ledger is made again from the inspections
+    rid, card = _card(session, case)
+    if order == "store unreadable":
+        for file in directory.glob(drift_gate.FILE + "-*"):
+            file.unlink()
+        (directory / drift_gate.FILE).write_bytes(b"damaged" * 1000)
+    if order == "pixels":
+        duplicate_labels.fill_pixel_hashes(case.project, threading.Event())
+    elif order == "notice delivered":
+        case.receiver.deliver(due=True)
+        assert not case.receiver.queued()
+    else:
+        for _ in range(2):
+            at_rest(directory, force=True)
+    end = _approve(session, rid, card)
+    if end.get("status") == 412:
+        raise Finding(order, end["text"])
+    assert end["type"] != "error", end
+
+
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W18")
+def test_what_a_start_prepares_does_not_change_the_card(tmp_path):
+    """``input_answers.prepare_all`` keeps answers for the first save, one project after another, behind every start."""
+    from backend.api.v2 import input_answers, photo_pages
+    from backend.tests.label_save_sequences import Site
+    from backend.tests.test_label_save_damage_2026_12_29 import saved
+    site = Site(tmp_path, "classification", 3)
+    site.train()
+    saved(site)
+    with photo_pages.connection(site.project) as db:
+        input_answers.forget(db)
+        db.commit()
+
+    def card():
+        with store.project_lock(site.project):
+            return project_removal.preview(site.project)
+    shown = card()
+    assert shown.accepts(card())
+    input_answers.prepare(site.project)
+    now = card()
+    if not shown.accepts(now):
+        raise Finding([name for name in shown.__dataclass_fields__ if getattr(shown, name) != getattr(now, name)])
+
+
+def test_the_six_named_parts_of_the_watch_stop_an_approval_by_their_name():
+    """The three tools of the repair, and those whose card rests on the operating model."""
+    from backend.api.v2 import approval_revision, routes
+    before = dict(activeModelId="m", driftHoldNumber=0, driftWatchStart=dict(seq=1), driftWatch=dict(level=0))
+    changes = dict(driftHold=dict(modelId="m"), driftHoldNumber=3, driftHoldHistory=[dict(event="released")],
+                   driftWatchSettings=dict(holdAt="off"), driftReference=dict(modelId="m"), driftNotices=[dict(state="held")])
+    assert changes.keys() == approval_revision.DRIFT.keys()
+    for tool in ("delete_project", "start_training", "inspect_folder", "inspect_uploaded", "start_watch", "activate_model",
+                 "reevaluate", "fine_tune", "set_recipe", "a tool added later"):
+        with approval_revision.scope(tool, {}):
+            shown = SimpleNamespace(headers={"if-match": approval_revision.revision(before)})
+            routes._check_approval_revision(shown, dict(before, driftWatch=dict(level=2), driftWatchStart=dict(seq=9)))
+            for key, value in changes.items():
+                with pytest.raises(ApiV2Error) as refused:
+                    routes._check_approval_revision(shown, dict(before, **{key: value}))
+                assert refused.value.status == 412
+                assert approval_revision.DRIFT[key] in refused.value.message and "그 밖" not in refused.value.message
+            for cause in ("store", "restored", None):
+                with pytest.raises(ApiV2Error):   # only the restart after another ledger is no change
+                    routes._check_approval_revision(shown, dict(before, driftHoldHistory=[dict(event="restarted", cause=cause)]))
+            for mark in ("driftHold", "driftHoldHistory", "driftWatchStart"):   # something was written and the number is gone
+                unknown = {mark: [dict(event="placed")] if mark == "driftHoldHistory" else dict(modelId="m")}
+                assert drift_watch.holds(unknown) is None
+                assert approval_revision.changed(approval_revision.revision(unknown), approval_revision.revision(
+                    dict(unknown, driftHoldNumber=0))) == [approval_revision.DRIFT["driftHoldNumber"]]
+
+
+@pytest.mark.parametrize("receiver", ["off", "on"])
+@pytest.mark.parametrize("form", ["OK", "NG", "REVIEW", "another word", "line", "line, person"])
+def test_every_stored_form_is_counted_the_same_at_the_three_places(at_rest, reviewers, monkeypatch, form, receiver):  # noqa: F811
+    case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    owed = case.id
+    if form.startswith("line"):
+        owed = "line-1"
+        with decision_records.connection(case.receiver.directory) as db:
+            at, body = db.execute("select at, body from mes.decisions where id=?", (case.id,)).fetchone()
+            row = dict(json.loads(body), decisionId=owed, source="api", rowId=None, runId=None,
+                       **(dict(verdict="불합격", humanVerdict="NG") if "person" in form else dict(verdict=REVIEW, humanVerdict=None)))
+            db.execute("insert into mes.decisions values(?,?,?)", (owed, at, json.dumps(row, ensure_ascii=False)))
+            db.execute("update mes.notice_pass_due set id=?", (owed,))
+    else:
+        case.record(lambda row: row.update(verdict=form))
+    if receiver == "on":
+        with decision_records.connection(case.receiver.directory) as db:
+            db.execute("insert into mes.hook values (1,'','')")
+    shown = seen_before(case)
+    names = "undeliveredCorrections", "correctionIds", "correctionMessage", "secondChecks", "undecided"
+    first = {name: shown[name] for name in names}
+    removed = _confirmed(case, shown).raise_for_status().json()["removed"]
+    assert first == {name: removed[name] for name in names} == {name: recorded(case)[name] for name in names}
+    if form == "another word":
+        assert first["undeliveredCorrections"] is None
+    else:
+        assert first["undeliveredCorrections"] == int(receiver == "off")
+        assert first["correctionIds"] == ([owed] if receiver == "off" else [])
+        assert len(told(case)) + sum(n.get("decisionId") == "line-1" for n in case.receiver.sent) == 1 + (receiver == "on")
+    assert first["undecided"] == int(form in ("OK", "REVIEW", "line"))
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_the_recount_table_changes_no_number_of_the_preview(at_rest, reviewers, monkeypatch, known):  # noqa: F811
+    from backend.tests.test_removal_notices import before_recount
+    case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    _one_undecided(case)
+    if not known:
+        spoil(case.project, case.id)
+    present = seen_before(case)
+    before_recount(case.receiver.directory)
+    assert seen_before(case) == present
+    with decision_records.connection(case.receiver.directory):
+        pass   # makes the table
+    assert seen_before(case) == present
+    assert (present["undeliveredCorrections"], present["undecided"]) == ((1, 1) if known else (None, None))
+
+
+@pytest.mark.parametrize("form", ["NG", "REVIEW"])
+@pytest.mark.xfail(raises=Finding, strict=True, reason="W20")
+def test_the_correction_of_a_removal_speaks_the_words_of_every_notice(at_rest, reviewers, monkeypatch, form):  # noqa: F811
+    """A record of an earlier version keeps its spelling. The receiver knows 합격, 재검 and 불합격."""
+    case = owed_without_receiver(exits.Case(reviewers, monkeypatch))
+    case.record(lambda row: row.update(verdict=form))
+    with decision_records.connection(case.receiver.directory) as db:
+        db.execute("insert into mes.hook values (1,'','')")
+    _confirmed(case, seen_before(case)).raise_for_status()
+    first, last = told(case)
+    assert first["verdict"] == PASS
+    if last["verdict"] not in ("재검", "불합격"):
+        raise Finding(last["verdict"])

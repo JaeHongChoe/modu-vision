@@ -187,7 +187,11 @@ def require_stopped(root):
         if answer.returncode == 0 and answer.stdout.strip() in ("inactive", "failed"):
             return
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        pass
+        answer = None
+    if answer is None or answer.returncode:
+        raise DataFolderError(f"이 터미널에서는 데이터 폴더 ‘{root}’에 등록된 서비스의 상태를 확인할 수 없습니다. "
+                              "서비스 계정의 로그인 세션이 없을 수 있습니다. 서비스 계정으로 직접 로그인한 뒤 서비스를 중지하고 "
+                              "디스크를 확인하십시오. 이 경로에 새로 복원할 때만 --new-installation을 지정하십시오.")
     raise DataFolderError(f"deploy/teamctl stop으로 데이터 폴더 ‘{root}’에 등록된 서비스를 중지하고 "
                           "디스크의 마운트 상태를 확인한 뒤 이 경로에 새로 복원할 때만 --new-installation을 지정하십시오.")
 

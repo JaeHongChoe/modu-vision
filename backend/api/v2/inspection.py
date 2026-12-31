@@ -632,7 +632,9 @@ def write_watch_copies(request, project, root, db, recipe):
             return False
         if refused:
             raise
-        raise ApiV2Error(503, "output_unavailable", f"출력 폴더 ‘{name}’에 사본을 쓸 수 없습니다. 폴더의 연결과 권한을 확인하십시오.") from exc
+        raise ApiV2Error(503, "output_unavailable",
+                         f"출력 폴더 ‘{name}’에 사본을 쓸 수 없습니다. 폴더의 연결과 권한을 확인하십시오. "
+                         "쓰기 제한을 적용한 서비스가 시작된 뒤 폴더를 만들거나 연결했다면 서비스를 다시 시작해야 쓸 수 있습니다.") from exc
     if db.execute("select 1 from sqlite_master where name='copy_wait'").fetchone() and db.execute(
             "select 1 from copy_wait").fetchone():
         with writes.store(root.name, db):

@@ -104,7 +104,18 @@ export const withdrawal = {
   mark: '합격 취소 미완료',
   /** 서버가 알 수 없다고 한 때: 경고가 없어도 이상이 없다고 읽지 않게 한다 */
   unknown: '합격 취소가 모두 완료되었는지 확인할 수 없습니다.',
-  readFailed: '합격 취소의 경고를 다시 확인하지 못했습니다.',
+  /** 프로젝트 전체의 첫 답을 기다리는 동안. 경고가 없다고도 끝났다고도 하지 않는다. */
+  waiting: '합격 취소가 완료되었는지 확인하고 있습니다.',
+  /** 연 검사의 사진이 아닌 경고의 제목. 개수는 서버가 말한 때만 적는다. */
+  project: (copies: number) =>
+    ['합격 취소 미완료', '프로젝트 전체', copies > 0 && `사본 ${copies.toLocaleString('ko-KR')}개`]
+      .filter(Boolean)
+      .join(' · '),
+  toStatus: '운영 현황 보기',
+  /** 접힌 목록의 제목 옆 */
+  among: (photos: number) => `합격 취소 미완료 ${photos.toLocaleString('ko-KR')}장`,
+  amongFailed: '합격 취소 미완료 사진 수를 확인하지 못했습니다.',
+  readFailed: '합격 취소의 경고를 확인하지 못했습니다.',
 } as const;
 
 const photoFormats = 'PNG, JPEG, BMP, TIFF, WebP';

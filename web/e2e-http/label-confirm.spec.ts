@@ -1327,3 +1327,165 @@ test('이름표에서 잰 크기는 불량 없음을 묻는 배율을 높이기�
     expect((await photo(id, 1)).reviewed).toBe(false);
   }
 });
+
+/* ---------- 화면이 사진을 아직 다 표시하지 못한 때 ---------- */
+
+const NOT_SHOWN = '사진을 아직 다 표시하지 못했습니다. 표시가 끝난 뒤 다시 누르십시오.';
+const writes = (page: Page) => {
+  const sent: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() !== 'GET' && /\/(annotation|mask)$/.test(new URL(r.url()).pathname))
+      sent.push(r.method());
+  });
+  return sent;
+};
+
+for (const task of ['detection', 'segmentation'] as const) {
+  const canvas = (page: Page) => (task === 'detection' ? stage(page) : mask(page));
+
+  test(`${task} 사진이 나온 뒤 화면이 0.25초 멈추면 줄여 보았다고 하지 않고, 다 표시한 뒤 한 번 눌러 확인한다`, async ({
+    page,
+  }) => {
+    const id = await project(task, '잠깐 멈춘 화면', smallPhotos(2));
+    const sent = writes(page);
+    await page.addInitScript((p) => {
+      localStorage.setItem(`mv.drafts.auto.${p}`, 'off');
+      const said: { text: string; buttons: number }[] = [];
+      Object.assign(window, { said });
+      let stalled = false;
+      const press = () => {
+        for (const type of ['keydown', 'keyup'])
+          document.body.dispatchEvent(
+            new KeyboardEvent(type, {
+              key: 'N',
+              code: 'KeyN',
+              shiftKey: true,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+      };
+      new MutationObserver(() => {
+        const note = document.querySelector('.reduced-photo');
+        if (note && said.at(-1)?.text !== note.textContent)
+          said.push({
+            text: note.textContent ?? '',
+            buttons: note.querySelectorAll('button').length,
+          });
+        if (
+          stalled ||
+          !document.querySelector(
+            '.stage[aria-busy="false"], .mask-stage[aria-busy="false"], [role="application"][aria-busy="false"]',
+          )
+        )
+          return;
+        stalled = true;
+        setTimeout(() => {
+          const from = performance.now();
+          while (performance.now() - from < 250);
+        }, 100);
+        // 확인하는 누름을 받기 시작한 직후, 아직 본 것으로 세기 전에 두 번 누른다.
+        setTimeout(press, 450);
+        setTimeout(press, 510);
+      }).observe(document, { subtree: true, childList: true, attributes: true });
+    }, id);
+    await page.goto(`/p/${id}/data`);
+    await expect(canvas(page)).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
+    const said = () =>
+      page.evaluate(
+        () => (window as unknown as { said: { text: string; buttons: number }[] }).said,
+      );
+    await expect.poll(said).toEqual([{ text: NOT_SHOWN, buttons: 0 }]);
+    await expect(question(page)).toHaveCount(0);
+    expect(sent).toEqual([]);
+    await expect(position(page)).toHaveText('1 / 2');
+    await page.keyboard.press('Shift+N');
+    await at(page, 2, 2);
+    expect(sent).toEqual(['PUT']);
+    expect((await photo(id, 1)).reviewed).toBe(true);
+  });
+
+  for (const viewport of [
+    { width: 1366, height: 768 },
+    { width: 1920, height: 1080 },
+  ])
+    test(`${task} ${viewport.width} 다 표시하지 못한 사진은 몇 번 눌러도 확인하지 않고, 다 표시하면 물음이 사라진다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      const id = await project(task, '표시가 늦는 화면', smallPhotos(2));
+      const sent = writes(page);
+      // 본 시간을 세는 화면의 답을 붙잡는다. 놓을 때까지 사진은 본 것이 되지 않는다.
+      await page.addInitScript((p) => {
+        localStorage.setItem(`mv.drafts.auto.${p}`, 'off');
+        const Real = window.IntersectionObserver;
+        let held: (() => void)[] | null = [];
+        window.IntersectionObserver = class extends Real {
+          constructor(run: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+            super((entries, self) => {
+              if (held && entries.some((e) => e.target.matches('.zs-viewport')))
+                held.push(() => run(entries, self));
+              else run(entries, self);
+            }, options);
+          }
+        };
+        Object.assign(window, {
+          showAll: () => {
+            const waiting = held ?? [];
+            held = null;
+            for (const run of waiting) run();
+          },
+        });
+      }, id);
+      await page.goto(`/p/${id}/data`);
+      await expect(canvas(page)).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
+      await waitForMarks(page);
+      expect(Number.parseInt((await percent(page).textContent())!)).toBeGreaterThan(100);
+      await page.keyboard.press('Shift+N');
+      await expect(question(page)).toHaveText(NOT_SHOWN);
+      await expect(question(page).getByRole('button')).toHaveCount(0);
+      await capture(page, `not-shown-${task}`);
+      await page.keyboard.press('Shift+N');
+      await readQuestion(page);
+      await page.keyboard.press('Shift+N');
+      await page.waitForTimeout(500);
+      await expect(question(page)).toHaveText(NOT_SHOWN);
+      expect(sent).toEqual([]);
+      expect((await photo(id, 1)).reviewed).toBe(false);
+      await page.evaluate(() => (window as unknown as { showAll: () => void }).showAll());
+      await expect(question(page)).toHaveCount(0);
+      expect(sent).toEqual([]);
+      await page.keyboard.press('Shift+N');
+      await at(page, 2, 2);
+      expect(sent).toEqual(['PUT']);
+      expect((await photo(id, 1)).reviewed).toBe(true);
+    });
+}
+
+test('줄여 본 사진의 물음은 100%로 보면 원본이 오기 전에도 끝나고, 다시 누르면 지금 상태로 묻는다', async ({
+  page,
+}) => {
+  const id = await project('detection', '물은 뒤 확대', largePhotos());
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/photos/*/full.jpg', async (route) => {
+    await held;
+    await route.continue();
+  });
+  try {
+    await openBoxes(page, id);
+    await page.keyboard.press('Shift+N');
+    await expect(question(page)).toContainText('줄여 보고 있습니다.');
+    await question(page).getByRole('button', { name: '100%로 보기' }).click();
+    await expect(percent(page)).toHaveText('100%');
+    await expect(question(page)).toHaveCount(0);
+    await page.keyboard.press('Shift+N');
+    await expect(question(page)).toContainText('사진의 일부만 보고 있습니다.');
+    expect((await photo(id, 1)).reviewed).toBe(false);
+  } finally {
+    release();
+  }
+  await expect(question(page)).toHaveCount(0);
+});

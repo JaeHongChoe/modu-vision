@@ -178,3 +178,7 @@
 .copy-reports th {
   width: 14em;
 }
+/* 초점이 옮겨 왔을 때 고정된 머리에 가리지 않게 한다. */
+.report-changed {
+  scroll-margin-top: calc(var(--header-h) + var(--s-5));
+}

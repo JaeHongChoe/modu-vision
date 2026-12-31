@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { StageHandle } from './ZoomStage';
+import type { StageValues } from '../domain/stageView';
 import { neededScale } from '../domain/neededScale';
 import { useSmallestDefect } from '../api/smallestDefect';
 import { viewer } from '../messages.viewer';
@@ -13,6 +14,23 @@ import { personAct, type PersonAct } from './personAct';
  * 두 번 클릭(보통 0.5초)보다 길다. 그보다 이른 누름은 물음을 그대로 두고 아무것도 하지 않는다.
  */
 export const QUESTION_READ_MS = 1000;
+
+/**
+ * 본 것으로 세지 않은 사진을 지금 어떻게 보고 있는가. 물음의 말은 이것과 맞아야 한다.
+ * - reduced: 필요한 배율보다 작게 보인다 (배율을 모르는 사진도 여기에 든다)
+ * - partial: 필요한 배율 이상으로 확대해 일부만 보인다
+ * - waiting: 전체가 필요한 배율 이상으로 보이지만, 화면이 아직 다 표시하지 못해 본 것으로 세지 않았다
+ * - lost: 전체가 필요한 배율 이상으로 보이지만, 원본을 받지 못했거나 미리 보기뿐이라 기다려도 세지 않는다
+ */
+export type UnseenView = 'reduced' | 'partial' | 'waiting' | 'lost';
+export function unseenView(
+  now: Pick<StageValues, 'scaleBrowserPixels' | 'enlarged' | 'originalNotSeen'>,
+  needed: number,
+): UnseenView {
+  if ((now.scaleBrowserPixels ?? 0) < needed) return 'reduced';
+  if (now.enlarged) return 'partial';
+  return now.originalNotSeen === null || now.originalNotSeen === 'loading' ? 'waiting' : 'lost';
+}
 
 /** 필요한 배율로 실제로 본 자리가 있어야 한다. 앞 사진에서 이어진 확대 배율은 세지 않는다. */
 function useSeenAtScale(photoId: string | undefined, ready: boolean, scale: number) {
@@ -63,9 +81,9 @@ function useSeenAtScale(photoId: string | undefined, ready: boolean, scale: numb
       const scale = read()?.scaleBrowserPixels;
       return scale == null ? null : viewer.zoomValue(Math.floor(scale * 100 + 1e-3) / 100);
     },
-    partialNow: () => {
+    unseenNow: (): UnseenView => {
       const now = read();
-      return Boolean(now?.enlarged && (now.scaleBrowserPixels ?? 0) >= scale);
+      return now ? unseenView(now, scale) : 'reduced';
     },
     // 빠르게 줄였다가 같은 배율로 돌아오면 확대 화면이 같은 값을 다시 알리지 않는다.
     // 단추로 바꾼 직후에도 화면의 실제 배율과 원본을 본 면적을 읽는다.
@@ -90,6 +108,7 @@ export const answers = (act: PersonAct, asked: { by: PersonAct; shownAt: number 
  * 줄여 본 사진을 불량 없음으로 확인할 때 한 번 더 묻는다. 확인하는 단추와 키는 저장하기 직전에 `pass()`를 부르고,
  * true일 때만 저장한다. false이면 `notice`가 이유와 `필요한 배율로 보기`를 보인다. 같은 사진에서 사람이 따로 다시 누르면
  * true다: 누르고 있는 키의 되풀이, 두 번 클릭의 둘째 클릭, 물음을 읽기 전의 누름은 답이 아니다(`answers`).
+ * 화면이 사진을 아직 다 표시하지 못한 것(`waiting`)이면 그렇다고만 말하고, 다시 눌러도 본 것으로 셀 때까지 false다.
  */
 export function useReducedPhoto(options: {
   projectId: string;
@@ -104,50 +123,83 @@ export function useReducedPhoto(options: {
   const scale = data?.stated == null ? Math.max(1, needed) : needed;
   const target = viewer.zoomValue(scale);
   const view = useSeenAtScale(photoId, ready, scale);
-  const [asked, setAsked] = useState<{ id: string; percent: string; partial: boolean } | null>(
+  const [asked, setAsked] = useState<{ id: string; percent: string; view: UnseenView } | null>(
     null,
   );
-  const question = useRef<{ id: string; by: PersonAct; shownAt: number | null } | null>(null);
+  const question = useRef<{
+    id: string;
+    by: PersonAct;
+    shownAt: number | null;
+    view: UnseenView;
+  } | null>(null);
+  const percentNow = () => view.percent() ?? viewer.zoomFit;
+  /** 보는 상태가 달라져 물음의 말이 맞지 않게 되면 물음은 끝난다. 다시 누르면 그때의 상태로 묻는다. */
+  const follow = () => {
+    const open = question.current;
+    if (!open || open.id !== photoId || open.view === 'partial') return;
+    if (view.unseenNow() !== open.view) {
+      question.current = null;
+      setAsked(null);
+      return;
+    }
+    const percent = percentNow();
+    setAsked((a) => (a && a.percent !== percent ? { ...a, percent } : a));
+  };
   useEffect(() => {
     question.current = null;
     setAsked(null);
   }, [photoId, scale]);
   const shown = Boolean(asked && asked.id === photoId && !view.seen);
+  const partial = asked?.view === 'partial';
   useEffect(() => {
     if (shown && question.current) question.current.shownAt ??= performance.now();
   }, [shown, asked]);
   return {
-    stageProps: view.stageProps,
+    stageProps: {
+      ...view.stageProps,
+      onValues: () => {
+        if (!view.seenNow()) follow();
+      },
+    },
     pass: (): boolean => {
       if (!photoId) return false;
       if (view.seenNow()) return true;
+      follow();
       const act = personAct();
       const before = question.current;
-      if (before?.id === photoId) return answers(act, before);
-      question.current = { id: photoId, by: act, shownAt: null };
-      setAsked({
-        id: photoId,
-        percent: view.percent() ?? viewer.zoomFit,
-        partial: view.partialNow(),
-      });
+      if (before?.id === photoId) return before.view !== 'waiting' && answers(act, before);
+      const unseen = view.unseenNow();
+      question.current = { id: photoId, by: act, shownAt: null, view: unseen };
+      setAsked({ id: photoId, percent: percentNow(), view: unseen });
       return false;
     },
     notice:
       asked && shown ? (
-        <div className={`reduced-photo${asked.partial ? ' beside-map' : ''}`} role="alert">
-          <p>{asked.partial ? M.partial : M.reduced(asked.percent, target)}</p>
-          <Button
-            size="sm"
-            onClick={() => {
-              if (!asked.partial) return view.toScale();
-              // 사진 전체를 보게 되면 물음은 끝난다. 다시 누르면 그때의 배율로 묻는다.
-              view.toFit();
-              question.current = null;
-              setAsked(null);
-            }}
-          >
-            {asked.partial ? M.toWhole : M.toScale(target)}
-          </Button>
+        <div className={`reduced-photo${partial ? ' beside-map' : ''}`} role="alert">
+          <p>
+            {asked.view === 'waiting'
+              ? M.notShownYet
+              : partial
+                ? M.partial
+                : M.reduced(asked.percent, target)}
+          </p>
+          {asked.view !== 'waiting' && (
+            <Button
+              size="sm"
+              onClick={() => {
+                if (!partial) {
+                  view.toScale();
+                  return follow();
+                }
+                // 사진 전체를 보게 되면 물음은 끝난다. 다시 누르면 그때의 배율로 묻는다.
+                view.toFit();
+                question.current = null;
+                setAsked(null);
+              }}
+            >
+              {partial ? M.toWhole : M.toScale(target)}
+            </Button>
+          )}
         </div>
       ) : null,
   };
