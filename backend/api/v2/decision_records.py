@@ -2639,6 +2639,7 @@ def webhook_state(project_id: str, request: Request, response: Response) -> Webh
         except sqlite3.DatabaseError as exc:
             if getattr(exc, "sqlite_errorcode", 0) & 255 != sqlite3.SQLITE_CORRUPT:
                 raise
+            db.rollback()  # committing the failed read repeats SQLITE_CORRUPT
             actor = None
     return dict(enabled=bool(hook), reentryRequired=reentry, configuredBy=actor[0] if hook and actor else None, url=hook[0] if hook else None,
                 pendingCount=pending, failedCount=failed,
@@ -3424,13 +3425,8 @@ def _removal_losses(ledger, project, state, pending, unknown):
             except REMOVAL_ERRORS:
                 unknown.add("합격 통보 기록")
         uncertain.update(indexed)
-    else:
-        # A stale warning cannot overturn a pass that we just checked. A
-        # correction with no primary receipt, however, still has to be named.
-        for key in indexed - pending.keys() - uncertain:
-            if not ledger.execute("select 1 from mes.notice_pass_due where id=?", (key,)).fetchone():
-                uncertain.add(key)
-                unknown.add("합격 통보 기록")
+    # A readable primary receipt and the current decision supersede stale
+    # warnings. Only a failed primary read needs the secondary names.
 
     # Only a removal that depends on a send needs to check the write path.
     # SQLite checks every b-tree, including the ones used after transport.
