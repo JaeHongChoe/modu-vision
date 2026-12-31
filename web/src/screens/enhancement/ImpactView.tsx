@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import { numberedModelTitle } from '../../domain/modelNames';
-import { useNavigate } from 'react-router-dom';
 import {
   ApiError,
   useAuditEnhancement,
@@ -14,13 +13,13 @@ import {
   type EnhancementRecipe,
   type Project,
 } from '../../api';
-import { Button, LinkButton } from '../../components/Button';
+import { Button } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { comparisonTestCount } from '../../domain/training';
 import { training as T } from '../../messages';
 import { Card } from '../../components/Card';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { Pill } from '../../components/Tag';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import {
@@ -137,7 +136,7 @@ function Report({ audit, projectId }: { audit: EnhancementAudit; projectId: stri
         {reading.contradiction && <p className="small">{M.contradiction}</p>}
       </div>
 
-      {/* 새로 놓친 불량을 가장 먼저 보인다 */}
+      {/* 미검 위험이 커진 불량을 가장 먼저 보인다 */}
       <section className={`enh-new${newTotal > 0 ? ' some' : ''}`} aria-labelledby="enh-new-title">
         <h3 id="enh-new-title" className="h4">
           {M.impactNewTitle}
@@ -176,7 +175,6 @@ function Report({ audit, projectId }: { audit: EnhancementAudit; projectId: stri
 
 /** 4. 확인하고 쓰기 · 검사 영향 확인: 보정 없이와 보정하여 같은 검증·시험 사진의 판정을 비교한다. */
 export function ImpactView({ project }: { project: Project }) {
-  const navigate = useNavigate();
   usePageTitle(M.impactTitle, project.name);
   const { models, usedId: current, activeId } = useResultModel(project);
   const recipe = useEnhancementRecipe(project.id);
@@ -285,15 +283,14 @@ export function ImpactView({ project }: { project: Project }) {
   );
   return (
     <section className="screen s4">
-      <div>
-        <p className="eyebrow">{project.name}</p>
-        <PageHeading>{M.impactTitle}</PageHeading>
-        <p className="lead">{M.impactLead}</p>
+      <PageHead
+        back={{ to: `/p/${project.id}/result`, label: M.impactBack }}
+        above={project.name}
+        title={M.impactTitle}
+        lead={M.impactLead}
+      >
         <p className="small muted">{M.limits}</p>
-        <LinkButton onClick={() => navigate(`/p/${project.id}/result`)}>
-          ← {M.impactBack}
-        </LinkButton>
-      </div>
+      </PageHead>
 
       <Card pad role="region" className="stack" aria-labelledby="enh-impact-setup">
         <h2 id="enh-impact-setup" className="h3">

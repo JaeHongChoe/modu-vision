@@ -8,13 +8,12 @@ import { allowance as M } from '../messages.record';
  */
 export function AllowanceLine({
   kind,
-  inline = false,
+  show,
 }: {
   kind: 'uploads' | 'jobs';
-  /** 다른 글줄 안(사진 추가 칸)에 넣을 때: <span>으로 그린다 */
-  inline?: boolean;
+  /** 작업: 다 쓴 알림과 남은 수를 다른 곳에 둘 때 하나만 그린다 */
+  show?: 'out' | 'left';
 }) {
-  const Tag = inline ? 'span' : 'p';
   const q = useAllowances();
   const data = q.data;
   if (!data) return null;
@@ -26,24 +25,26 @@ export function AllowanceLine({
     const window = M.window(u.windowSeconds);
     if (files === 0 || bytes === 0)
       return (
-        <Tag className="allowance-line out" role="alert">
+        <p className="allowance-line out" role="alert">
           {M.uploadsOut(window)}
-        </Tag>
+        </p>
       );
     return (
-      <Tag className="allowance-line small muted">
+      <p className="allowance-line small muted">
         {M.uploadsLeft(files, formatBytes(bytes), window)}
-      </Tag>
+      </p>
     );
   }
   const j = data.jobs;
   if (!j) return null;
   const left = Math.max(0, j.limit - j.used);
   if (left === 0)
-    return (
+    return show === 'left' ? null : (
       <p className="allowance-line out" role="alert">
         {M.jobsOut(j.limit)}
       </p>
     );
-  return <p className="allowance-line small muted">{M.jobsLeft(left, j.limit)}</p>;
+  return show === 'out' ? null : (
+    <p className="allowance-line small muted">{M.jobsLeft(left, j.limit)}</p>
+  );
 }

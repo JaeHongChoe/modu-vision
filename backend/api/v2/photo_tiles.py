@@ -10,7 +10,9 @@ model input: tiles are display copies in the thumbnail cache.
 import io
 import json
 import threading
+import time
 from collections import OrderedDict
+from typing import Annotated
 
 from fastapi import APIRouter, Path, Query, Request
 from fastapi.responses import Response
@@ -19,9 +21,10 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
-from . import image_cache, inspection
+from . import image_cache, inspection, inspection_region, routes, shown, stored_values
 from .access import ROUTES
 from .errors import ApiV2Error, not_found
+from .inspection_evidence import DIGEST, RECORDS
 from .original_input import INPUT_GUIDANCE, stored_issue
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -40,6 +43,15 @@ _locks: dict[tuple, threading.Lock] = {}
 _guard = threading.Lock()
 
 
+class PhotoRegion(BaseModel):
+    """The inspection region this photo was judged with, in 0..1 of the upright photo. Shapes alone: what somebody
+    wrote about them stays in the settings."""
+
+    include: list[inspection_region.RegionShape]
+    """Empty: the whole photo but for ``exclude``."""
+    exclude: list[inspection_region.RegionShape]
+
+
 class PhotoView(BaseModel):
     """Original pixel size and tile pyramid of one inspected photo (after EXIF orientation)."""
 
@@ -48,6 +60,13 @@ class PhotoView(BaseModel):
     tileSize: int
     maxLevel: int
     baseLongSide: int
+    photoContent: str
+    """SHA-256 of the stored file. The base picture and the tiles take it as ``content``; a map names its own."""
+    region: PhotoRegion | None = None
+    """None: the whole photo was inspected, or the region of the day cannot be told."""
+
+
+Content = Annotated[str | None, Query(pattern="^[0-9a-f]{64}$")]
 
 
 def levels(width, height):
@@ -59,30 +78,140 @@ def levels(width, height):
 
 # Only the immutable machine result is used to paint overlays. While an operator
 # confirms photos, reading it back from run.sqlite can wait behind an exclusive
-# disk sync on every keystroke. Never cache decisions, evidence or permissions.
+# disk sync on every keystroke. Never cache decisions, evidence or permissions: whether
+# the marks may be painted at all is asked each time (``inspection.paints``).
 _predictions: OrderedDict[tuple, str] = OrderedDict()
 _PREDICTIONS = 1024
 _MAX_RESULT = 16 * 1024
 
 
 def _identity(root):
-    db = (root / "run.sqlite").stat()
-    return root, db.st_dev, db.st_ino
+    """The inspection file as it is now. What is remembered of it belongs to this state: after any write into it, by whom and
+    in whatever way (a decision, a backup restored into the open file), it is read again. No file handle is opened here:
+    closing one would end the locks that SQLite holds on the file for this process."""
+    def state(path):
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            return None
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    path = root / "run.sqlite"
+    path.stat()
+    return root, state(path), state(root / "run.sqlite-wal")
 
 
-def remember_predictions(root, rows, items):
+# The clock of a file system moves in steps of up to this long: two writes within one step leave the same times.
+_STEP_NS = 20_000_000
+
+
+def _settled(root):
+    """``_identity``, asked when a later write can no longer leave the same one. None where the times cannot tell (a clock
+    that was set back): nothing is remembered then."""
+    for _ in range(3):
+        key = _identity(root)
+        age = time.time_ns() - max(max(state[3:]) for state in key[1:] if state)
+        if age >= _STEP_NS:
+            return key
+        if age < 0:
+            return None
+        time.sleep((_STEP_NS - age) / 1e9)
+    return None
+
+
+def remember_predictions(root, db, rows, items):
+    key = _settled(root)
+    if key is None:
+        return
+    # Read again between two looks at the file: ``rows`` can be older than the first.
+    pids = [row["id"] for row in rows if row["result"]]
+    digests = _recorded_digests(db, pids)
+    results = dict(db.execute("""select id,case when length(result)<=? then result end from photos
+                                 where id in (select value from json_each(?))""", (_MAX_RESULT, json.dumps(pids))).fetchall())
+    if _identity(root) != key:
+        return
+    with _guard:
+        _remember(_digests, key, digests)
+        _remember(_predictions, key, {
+            item["id"]: LEGACY if item.get("reason") == "legacy_model_inputs" else results.get(item["id"])
+            for item in items if item["id"] in results and (
+                results[item["id"]] or item.get("reason") == "legacy_model_inputs")})
+
+
+LEGACY = '{"reason":"legacy_model_inputs"}'
+
+
+def _remember(memory, key, found):
+    for pid, value in found.items():
+        memory[(*key, pid)] = value
+        memory.move_to_end((*key, pid))
+    while len(memory) > _PREDICTIONS:
+        memory.popitem(last=False)
+
+
+# The digest each photo was judged from (``_recorded_digests``), as the file told it in the state it is remembered with.
+_digests: OrderedDict[tuple, str | None] = OrderedDict()
+
+NONE_MATCHES = ""
+
+
+def _recorded_digests(db, pids):
+    """The SHA-256 of the bytes each photo was judged from. None: the inspection recorded none, as releases before this
+    did for uploads and folders, or the photo was never judged. ``NONE_MATCHES``: it should have, and does not say it (or
+    says two, or what stands there is no digest), so no file is known to be the photo. An error or a reason that cannot be
+    read explains no missing digest.
+
+    The fact that tells the two apart is ``RECORDS``, or the column of a watch, which every release with a watch filled."""
+    chosen = json.dumps(list(pids))
+    has = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+    watched = "snapshots" in has and "digest" in {row[1] for row in db.execute("pragma table_info(snapshots)")}
+    secured = dict(db.execute("select pid,digest from snapshots where pid in (select value from json_each(?))",
+                              (chosen,)).fetchall()) if watched else {}
+    must = watched or "run" in has and any(
+        row[0] not in (None, "false") for row in db.execute(f"select json_type(spec,'$.{RECORDS}') from run where json_valid(spec)"))
+    found = dict.fromkeys(pids)
+    for pid, valid, said, raw in db.execute(
+            f"""select id,json_valid(result),
+                case when json_valid(result) then json_extract(result,'$.{DIGEST}','$.processingError','$.reason') end,
+                case when not json_valid(result) then result end
+                from photos where result is not null and id in (select value from json_each(?))""", (chosen,)).fetchall():
+        if valid:
+            digest, error, reason = json.loads(said)
+        else:   # Python writes numbers that SQLite does not read (NaN)
+            try:
+                result = json.loads(raw)
+                digest, error, reason = (result.get(name) for name in (DIGEST, "processingError", "reason"))
+            except (ValueError, TypeError, AttributeError):
+                digest = error = reason = None
+        said = [value for value in (digest, secured.get(pid)) if value is not None]
+        told = {stored_values.sha256(value) for value in said}   # None: a value that is no digest
+        item = dict(processingError=stored_values.text(error), reason=stored_values.text(reason))
+        if len(told) == 1 and None not in told:
+            found[pid], = told
+        elif told or must and not inspection.failed(item) or watched and inspection.without_photo(item):
+            found[pid] = NONE_MATCHES
+    for pid, digest in secured.items():   # not judged yet
+        if found[pid] is None and digest is not None:
+            found[pid] = stored_values.sha256(digest) or NONE_MATCHES
+    return found
+
+
+def recorded_digest(root, pid, db=None):
+    """``_recorded_digests`` of one photo. ``db``: the open inspection of a caller that acts on the answer. Without it a
+    listed photo is told from memory while the file is unchanged, because a read can wait behind a writer."""
+    if db is not None:
+        return _recorded_digests(db, [pid])[pid]
     key = _identity(root)
     with _guard:
-        for row, item in zip(rows, items, strict=True):
-            raw = ('{"reason":"legacy_model_inputs"}' if item.get("reason") == "legacy_model_inputs"
-                   else row["result"])
-            if not raw or len(raw) > _MAX_RESULT:
-                continue
-            entry = (*key, row["id"])
-            _predictions[entry] = raw
-            _predictions.move_to_end(entry)
-        while len(_predictions) > _PREDICTIONS:
-            _predictions.popitem(last=False)
+        if (*key, pid) in _digests:
+            return _digests[(*key, pid)]
+    key = _settled(root)
+    with inspection.connection(root) as db:
+        found = _recorded_digests(db, [pid])
+    if key is not None and _identity(root) == key:
+        with _guard:
+            _remember(_digests, key, found)
+    return found[pid]
 
 
 def _row(request, jid, pid):
@@ -99,8 +228,10 @@ def display_item(root, pid):
             item = inspection.photo(db, pid)
             inspection.inspection_counts.ensure(root)
             item = inspection.checked_result(item, inspection.carry.read(db, pid) or {})
+            remember_predictions(root, db, [dict(id=pid, result=True)], [item])
     else:
-        item = dict(json.loads(raw), id=pid)
+        # As the first reading told it: a value of another kind is not handed on.
+        item = dict(json.loads(raw) if raw == LEGACY else stored_values.photo(json.loads(raw)), id=pid)
     if item.get("reason") == "too_large":
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.")
     code = item.get("processingError") or stored_issue(root / str(pid))
@@ -109,9 +240,41 @@ def display_item(root, pid):
     return item
 
 
-def _size(root, item):
+# A region never changes under its digest, so each run is read once for each region (see ``_predictions``).
+_regions: OrderedDict[tuple, PhotoRegion] = OrderedDict()
+_REGIONS = 256
+
+
+def _region(root, item):
+    recorded = item.get("inspectionRegion")
+    digest = recorded.get("digest") if isinstance(recorded, dict) else None
+    if not isinstance(digest, str) or digest == inspection_region.digest_of(None):
+        return None
+    key = (*_identity(root), digest)
+    with _guard:
+        if key in _regions:
+            return _regions[key]
     try:
-        with Image.open(root / str(item["id"])) as source:
+        with inspection.connection(root) as db:
+            region = inspection.scored_region(
+                inspection.photo_recipe(db, stored_values.run_spec(db), item["id"]), item)
+    except (ValueError, TypeError):
+        return None   # nobody can read the settings of this inspection: its photo is shown all the same
+    if region is None:
+        return None
+    drawn = inspection_region.geometry.canonical(region)
+    found = PhotoRegion(**{name: [dict(kind=shape["kind"], points=shape["points"]) for shape in drawn[name]]
+                           for name in ("include", "exclude")})
+    with _guard:
+        _regions[key] = found
+        while len(_regions) > _REGIONS:
+            _regions.popitem(last=False)
+    return found
+
+
+def _size(data):
+    try:
+        with Image.open(data) as source:
             width, height = source.size
             if source.getexif().get(0x0112) in (5, 6, 7, 8):
                 width, height = height, width
@@ -120,9 +283,10 @@ def _size(root, item):
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.") from None
 
 
-def _render(root, item, overlay):
-    """The whole photo at original resolution, raster overlays painted, outlines left out."""
-    key = (str(root), int(item["id"]), bool(overlay))
+def _render(root, item, overlay, content):
+    """The whole photo at original resolution, raster overlays painted, outlines left out. Only from the file whose
+    SHA-256 is ``content``."""
+    key = (str(root), int(item["id"]), content, bool(overlay))
     with _guard:
         if key in _rendered:
             _rendered.move_to_end(key)
@@ -132,15 +296,14 @@ def _render(root, item, overlay):
         with _guard:
             if key in _rendered:
                 return _rendered[key]
+        original = image_cache.read_as(root / str(item["id"]), content)
         if overlay:
-            plain = {k: v for k, v in item.items() if k not in ("boxes", "regions")}
-            width, height = _size(root, item)
-            data = inspection.render_image(root, plain, max(width, height), True)
+            data = inspection.render_image(root, item, max(_size(io.BytesIO(original))), True, outlines=False, data=original)
             with Image.open(io.BytesIO(data)) as painted:
                 image = painted.convert("RGB")
         else:
             try:
-                with Image.open(root / str(item["id"])) as source:
+                with Image.open(io.BytesIO(original)) as source:
                     image = ImageOps.exif_transpose(source).convert("RGB")
             except (ValueError, OSError, Image.DecompressionBombError):
                 raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.") from None
@@ -155,20 +318,18 @@ def _render(root, item, overlay):
 
 def _jpeg(image, quality=90):
     out = io.BytesIO()
-    image.save(out, "JPEG", quality=quality)
+    image.save(out, "JPEG", quality=quality, subsampling=0)
     return out.getvalue()
-
-
-def _headers():
-    return {"Cache-Control": "private, max-age=3600"}
 
 
 @router.get("/inspections/{jid}/photos/{pid}/view", openapi_extra=policy("read"))
 def inspection_photo_view(project_id: str, jid: str, pid: int, request: Request) -> PhotoView:
     root, item = _row(request, jid, pid)
-    width, height = _size(root, item)
-    return PhotoView(width=width, height=height, tileSize=TILE, maxLevel=levels(width, height),
-                     baseLongSide=min(BASE, max(width, height)))
+    path = root / str(item["id"])
+    content = image_cache.judged(root, item, None)
+    width, height = _size(path)
+    return PhotoView(photoContent=content, width=width, height=height, tileSize=TILE, maxLevel=levels(width, height),
+                     baseLongSide=min(BASE, max(width, height)), region=_region(root, item))
 
 
 @router.get(
@@ -177,18 +338,20 @@ def inspection_photo_view(project_id: str, jid: str, pid: int, request: Request)
     responses={200: {"content": {"image/jpeg": {}}}},
     openapi_extra=policy("read"),
 )
-def inspection_photo_base(project_id: str, jid: str, pid: int, request: Request, overlay: bool = False):
+def inspection_photo_base(project_id: str, jid: str, pid: int, request: Request, overlay: bool = False,
+                          content: Content = None):
     root, item = _row(request, jid, pid)
-    if item.get("reason") == "legacy_model_inputs":
-        overlay = False
+    now = image_cache.judged(root, item, content)
+    overlay = overlay and inspection.paints(request, root, item)
 
     def render():
-        image = _render(root, item, overlay).copy()
+        image = _render(root, item, overlay, now).copy()
         image.thumbnail((BASE, BASE))
         return _jpeg(image)
 
-    key = f"inspection-view/{project_id}/{jid}/{pid}-base-{int(overlay)}"
-    return Response(image_cache.cached(key, render), media_type="image/jpeg", headers=_headers())
+    key = f"inspection-view-444/{project_id}/{jid}/{pid}-{now}-base-{int(overlay)}"
+    return shown.photo_response(request, routes._project(request), shown.inspected(jid, pid),
+                                image_cache.cached(key, render), content=now)
 
 
 @router.get(
@@ -206,25 +369,27 @@ def inspection_photo_tile(
     col: int = Path(ge=0),
     row: int = Path(ge=0),
     overlay: bool = Query(False),
+    content: Content = None,
 ):
     root, item = _row(request, jid, pid)
-    if item.get("reason") == "legacy_model_inputs":
-        overlay = False
-    width, height = _size(root, item)
+    path = root / str(item["id"])
+    now = image_cache.judged(root, item, content)
+    overlay = overlay and inspection.paints(request, root, item)
+    width, height = _size(path)
     span = TILE * 2 ** level
     if level > levels(width, height) or col * span >= width or row * span >= height:
         raise not_found("사진 조각")
 
     def render():
-        image = _render(root, item, overlay)
+        image = _render(root, item, overlay, now)
         box = (col * span, row * span, min(width, (col + 1) * span), min(height, (row + 1) * span))
         tile = image.crop(box)
         if level:
             tile = tile.reduce(2 ** level)
         return _jpeg(tile)
 
-    key = f"inspection-view/{project_id}/{jid}/{pid}-{level}-{col}-{row}-{int(overlay)}"
-    return Response(image_cache.cached(key, render), media_type="image/jpeg", headers=_headers())
+    key = f"inspection-view-444/{project_id}/{jid}/{pid}-{now}-{level}-{col}-{row}-{int(overlay)}"
+    return Response(image_cache.cached(key, render), media_type="image/jpeg", headers=image_cache.headers(now, content))
 
 
 @router.get(

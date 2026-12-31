@@ -36,17 +36,20 @@ def free_port():
 @pytest.fixture
 def stub(tmp_path):
     log = tmp_path / "stub.jsonl"
-    port = free_port()
-    server = serve(port, KEY, str(log))
+    # Let the listener choose the port and own it until teardown. A probe would release it.
+    server = serve(0, KEY, str(log))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
     def rows():
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
-    yield f"http://127.0.0.1:{port}/v1", rows
-    server.shutdown()
-    server.server_close()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/v1", rows
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
 
 
 @pytest.fixture
@@ -566,9 +569,10 @@ def test_https_with_the_site_certificate_authority(session, tmp_path, no_externa
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=site-llm",
                     "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", str(key), "-out", str(cert)],
                    check=True, capture_output=True)
-    port = free_port()
-    server = serve(port, KEY, None, str(cert), str(key))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server = serve(0, KEY, None, str(cert), str(key))
+    port = server.server_port
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
     try:
         url = f"https://127.0.0.1:{port}/v1"
         assert configure(c, url).status_code == 200
@@ -596,6 +600,7 @@ def test_https_with_the_site_certificate_authority(session, tmp_path, no_externa
         assert r.status_code == 422 and r.json()["code"] == "assistant_local_url"
     finally:
         server.shutdown()
+        thread.join()
         server.server_close()
 
 
@@ -649,3 +654,45 @@ def test_outdated_probe_does_not_mark_new_settings_as_tested(session, stub, monk
     monkeypatch.setattr(LocalProvider, "probe", late_probe)
     assert c.post(BASE + "/settings/test").status_code == 409
     assert c.get(BASE + "/settings").json()["local_tools"] is None
+
+
+def test_local_probe_deadline_includes_silent_server(monkeypatch):
+    monkeypatch.setattr(lp, "PROBE_SECONDS", 1, raising=False)
+
+    async def check():
+        received = asyncio.Event()
+
+        async def silent(reader, writer):
+            try:
+                await reader.readuntil(b"\r\n\r\n")
+                received.set()
+                await reader.read()
+            finally:
+                writer.close()
+
+        async with await asyncio.start_server(silent, "localhost", 0, family=socket.AF_INET) as server:
+            host, port = server.sockets[0].getsockname()
+            provider = LocalProvider(f"http://{host}:{port}/v1", "m")
+            with pytest.raises(LocalProviderError) as error:
+                await asyncio.wait_for(provider.probe(), 3)
+            assert received.is_set()
+            assert error.value.code == "assistant_local_probe_timeout"
+            assert "30초" in error.value.message
+
+    asyncio.run(check())
+
+
+def test_local_probe_one_deadline_for_chat_tools_and_listing(monkeypatch):
+    monkeypatch.setattr(lp, "PROBE_SECONDS", 1, raising=False)
+    paths = []
+
+    async def reply(request):
+        paths.append(request.url.path)
+        await asyncio.sleep(0.8 if request.method == "GET" else 0.25)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+
+    provider = LocalProvider("http://localhost/v1", "m", transport=httpx.MockTransport(reply))
+    with pytest.raises(LocalProviderError) as error:
+        asyncio.run(provider.probe())
+    assert error.value.code == "assistant_local_probe_timeout"
+    assert paths == ["/v1/chat/completions", "/v1/chat/completions", "/v1/models"]

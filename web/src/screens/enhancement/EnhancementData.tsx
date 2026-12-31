@@ -27,7 +27,7 @@ export function EnhancementData({ project }: { project: Project }) {
   const caps = useCapabilities();
   usePageTitle(M.dataTitle, project.name);
   const photos = useEnhancementPhotos(project.id);
-  const uploader = useUpload(project.id);
+  const uploader = useUpload(project.id, { list: enhancementKeys.photos(project.id) });
   const markStep = useMarkStep(project.id);
   const marked = useRef(false);
   useEffect(() => {

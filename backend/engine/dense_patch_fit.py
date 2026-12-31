@@ -18,6 +18,7 @@ from PIL import Image
 from scipy import ndimage
 from dense_backbones import BACKBONES
 from dense_patch import photo, crop, normalize, origins, scan
+from native_threads import allowed_threads
 
 
 class Encoder(nn.Module):
@@ -348,7 +349,7 @@ def fit(recipe, root):
     opts = recipe["advanced"]
     torch.manual_seed(opts.get("seed", 42))
     rng = np.random.default_rng(opts.get("seed", 42))
-    torch.set_num_threads(4)
+    torch.set_num_threads(allowed_threads(4))
     device = "cuda:0" if recipe["device"].startswith("cuda") else "cpu"
     name, file, sha = BACKBONES[opts["model"]]
     weights = Path(os.environ["MODU_ANOMALY_WEIGHTS"]).with_name(file)

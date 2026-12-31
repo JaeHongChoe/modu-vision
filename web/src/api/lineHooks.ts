@@ -1,8 +1,14 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useOnePress } from './useOnePress';
+import { useMutationWithError, useSaveMutation } from './saveMutation';
+import { keepPreviousData, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation, useQuery, voidAfterWrite } from './cacheWrite';
+import { ledgerFileName } from '../domain/ledgerFile';
 import { useApi } from './context';
+import { useFileDownload } from './fileDownload';
 import { inspectionStartError, keys } from './hooks';
 import type { InspectionChoice } from './inspection';
 import { useSiteApi } from './siteHooks';
+import type { Project, ProjectSummary } from './types';
 import type {
   DecisionExportFormat,
   DecisionExportQuery,
@@ -23,7 +29,10 @@ export function useReviewRegion(projectId: string, runId: string) {
       index: number;
       decision: RegionChoice;
       evidenceHash: string;
-    }) => site.reviewRegion(projectId, runId, v.rowId, v.index, v.decision, v.evidenceHash),
+      /** 화면이 보여 준 이 영역의 답. 서버의 답이 그사이 바뀌었으면 기록하지 않고 거절한다. */
+      shown: RegionChoice | null;
+    }) =>
+      site.reviewRegion(projectId, runId, v.rowId, v.index, v.decision, v.evidenceHash, v.shown),
     // 근거가 바뀌어 거절되어도(409) 최신 상태를 다시 읽는다.
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: keys.inspection(projectId, runId) });
@@ -35,25 +44,36 @@ export function useReviewRegion(projectId: string, runId: string) {
 export function useStartWatch(projectId: string, expected: InspectionChoice) {
   const site = useSiteApi();
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (options: WatchRequest) => site.startWatch(projectId, options, expected),
+  const press = useOnePress('실시간 검사가');
+  const mutation = useMutationWithError({
+    mutationFn: (options: WatchRequest) =>
+      press.send(
+        [projectId, expected, options],
+        (act) => site.startWatch(projectId, options, expected, act),
+        async () => {
+          await qc.refetchQueries({ queryKey: keys.inspections(projectId) });
+          return undefined;
+        },
+      ),
     onError: (error) => inspectionStartError(qc, projectId, error),
     onSuccess: (run) => {
-      qc.setQueryData(keys.inspection(projectId, run.id), run);
-      void qc.invalidateQueries({ queryKey: keys.inspections(projectId) });
+      storeWrite(qc, keys.inspection(projectId, run.id), run);
+      void voidAfterWrite(qc, keys.inspections(projectId), run.id);
     },
   });
+  return { ...mutation, checking: press.checking };
 }
 
 export function useControlWatch(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { runId: string; action: WatchAction }) =>
-      site.controlWatch(projectId, v.runId, v.action),
+    mutationFn: (v: { runId: string; action: WatchAction; expectedStop?: number }) =>
+      site.controlWatch(projectId, v.runId, v.action, v.expectedStop),
+    onError: (_, v) => qc.invalidateQueries({ queryKey: keys.inspection(projectId, v.runId) }),
     onSuccess: (run) => {
-      qc.setQueryData(keys.inspection(projectId, run.id), run);
-      void qc.invalidateQueries({ queryKey: keys.inspections(projectId) });
+      storeWrite(qc, keys.inspection(projectId, run.id), run);
+      void voidAfterWrite(qc, keys.inspections(projectId), run.id);
     },
   });
 }
@@ -84,7 +104,7 @@ export function useCreateInferenceKey(projectId: string) {
 export function useConfigureInferenceKey(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: ({
       id,
       settings,
@@ -108,7 +128,7 @@ export function useRevokeInferenceKey(projectId: string) {
       site.revokeInferenceKey(projectId, id, revision),
     onSuccess: (_, { id }) => {
       // 회수가 확정되면 새 목록을 기다리는 동안에도 종전의 사용 가능 상태를 표시하지 않는다.
-      qc.setQueryData<KeySummary[]>(['inferenceKeys', projectId], (list) =>
+      storeWrite<KeySummary[]>(qc, ['inferenceKeys', projectId], (list) =>
         list?.map((key) => (key.id === id ? { ...key, revoked: true } : key)),
       );
     },
@@ -132,16 +152,29 @@ export function useDecisions(projectId: string | undefined, query: DecisionQuery
 
 export function useExportDecisions(projectId: string) {
   const site = useSiteApi();
-  return useMutation({
-    mutationFn: (v: { query: DecisionExportQuery; format: DecisionExportFormat }) =>
-      site.exportDecisions(projectId, v.query, v.format),
-  });
+  const qc = useQueryClient();
+  return useFileDownload(
+    async (v: { query: DecisionExportQuery; format: DecisionExportFormat; part: number }) => {
+      const file = await site.exportDecisions(projectId, v.query, v.format);
+      // 관리 화면은 프로젝트를 열지 않고 목록에서 고르므로, 이름이 목록에만 있을 수 있다.
+      const name =
+        qc.getQueryData<Project>(keys.project(projectId))?.name ??
+        qc.getQueryData<ProjectSummary[]>(keys.projects)?.find((p) => p.id === projectId)?.name ??
+        '';
+      return { ...file, filename: ledgerFileName(name, v.query, v.format) };
+    },
+    ({ filename }, { part }) => decisionFileName(filename, part),
+  );
 }
+
+/** 나누어 받는 파일은 둘째부터 번호를 붙인다. */
+export const decisionFileName = (filename: string, part: number): string =>
+  part === 1 ? filename : filename.replace(/(\.[^.]+)$/, `-${part}$1`);
 
 export function useSetWebhook(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: ({
       url,
       revision,
