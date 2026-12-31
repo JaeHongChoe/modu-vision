@@ -1,7 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
-import { readStatusNow, statusQuery, statusReads } from './statusReads';
+import { leaveStatus, readStatusNow, statusQuery, statusReads } from './statusReads';
 import { withdrawalBook } from './withdrawalWarnings';
 
 /** 보이는 탭이 프로젝트의 경고를 다시 읽는 간격. 사본의 이동과 수신 확인은 서버가 알려 주지 않는다. */
@@ -31,6 +31,13 @@ export function useWithdrawalStatus(projectId: string, page: string) {
     if (statusReads(api, projectId).last === opened.current.turn)
       void readStatusNow(api, qc, projectId);
   }, [api, qc, projectId, page]);
+  // 다른 프로젝트로 옮기면 이 프로젝트의 느린 조회가 자리를 차지하지 않는다. 화면이 모두 내려간 뒤에 확인한다.
+  useEffect(
+    () => () => {
+      window.setTimeout(() => leaveStatus(api, qc, projectId), 0);
+    },
+    [api, qc, projectId],
+  );
   // 가려지기 전에 보낸 요청의 답은 다시 보인 뒤의 답이 아니다.
   useEffect(
     () =>
@@ -56,7 +63,7 @@ export function useWithdrawalStatus(projectId: string, page: string) {
       // 다른 까닭으로 읽었으면 그때부터 30초를 센다.
       const left = statusReads(api, projectId).sentAt + WITHDRAWAL_READ_MS - performance.now();
       if (left > 0) return wait(left);
-      if (focusManager.isFocused()) void readStatusNow(api, qc, projectId, true);
+      if (focusManager.isFocused()) void readStatusNow(api, qc, projectId);
       wait(WITHDRAWAL_READ_MS);
     };
     wait(WITHDRAWAL_READ_MS);

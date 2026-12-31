@@ -11,17 +11,19 @@ import { withdrawalBook } from './withdrawalWarnings';
  *
  * 1. 새로 물은 요청은 가고 있던 요청을 기다리지도 거두지도 않는다. 답은 오는 대로 쓴다.
  * 2. 이미 쓴 답보다 먼저 물은 요청만 거둔다. 그 답은 지난 것이므로 늦게 와도 쓰지 않는다.
- * 3. 가고 있는 요청은 넷까지이고, 넷째 자리는 30초의 시계만 쓴다. 답이 2분 안에 오면 시계는 자리를 기다리지 않는다.
- *    자리가 없을 때 물은 것은 하나로 기억했다가 요청 하나가 끝나는 대로 보낸다.
+ * 3. 가고 있는 요청은 한 창에서 프로젝트와 화면을 모두 합해 둘까지이다. 브라우저는 서버 하나에 연결을 여섯까지만 여므로
+ *    (HTTP/1.1) 느린 조회가 사진과 목록과 확정의 연결을 차지하지 않게 한다. 자리가 없을 때 물은 것은 프로젝트마다 하나로
+ *    기억했다가 물은 차례대로, 요청 하나가 끝나는 대로 보낸다.
  * 4. 2분 동안 답이 없는 요청은 읽지 못한 것으로 끝낸다.
+ * 5. 보는 화면이 없어진 프로젝트의 요청은 끝낸다. 새로 연 프로젝트가 그 답을 기다리지 않는다.
+ *
+ * 그래서 보고 있는 동안 생긴 경고는 (30초와 답 한 번 가운데 긴 것) + 답 한 번 안에 보인다.
  */
-export const MOST_OPEN = 4;
-const MOST_BESIDE_CLOCK = MOST_OPEN - 1;
+export const MOST_OPEN = 2;
 export const STATUS_READ_LIMIT_MS = 120_000;
 
-type Reading = { turn: number; began: number; stop: AbortController };
+type Reading = { turn: number; began: number; stop: AbortController; left?: boolean };
 type Later = {
-  clock: boolean;
   promise: Promise<OperationsStatus>;
   resolve: (answer: OperationsStatus | Promise<OperationsStatus>) => void;
   reject: (error: unknown) => void;
@@ -39,16 +41,25 @@ interface Reads {
   /** 쓴 답보다 나중에 물었으나 읽지 못한 마지막 요청 */
   failed: { turn: number; error: unknown } | null;
 }
-/** 같은 경고를 적는 Api는 읽는 차례도 하나이다. */
-const byBook = new WeakMap<WithdrawalBook, Map<string, Reads>>();
+/** 한 창의 조회. 같은 경고를 적는 Api는 읽는 차례와 자리도 하나이다. */
+interface Desk {
+  projects: Map<string, Reads>;
+  /** 자리를 기다리는 물음을 물은 차례대로 보내는 일 */
+  line: { reads: Reads; seen: () => boolean; send: () => void; drop: () => void }[];
+}
+const byBook = new WeakMap<WithdrawalBook, Desk>();
 
 export function statusReads(api: Api, projectId: string): Readonly<Reads> {
   return readsOf(api, projectId);
 }
-function readsOf(api: Api, projectId: string): Reads {
+function deskOf(api: Api): Desk {
   const book = withdrawalBook(api);
-  let projects = byBook.get(book);
-  if (!projects) byBook.set(book, (projects = new Map()));
+  let desk = byBook.get(book);
+  if (!desk) byBook.set(book, (desk = { projects: new Map(), line: [] }));
+  return desk;
+}
+function readsOf(api: Api, projectId: string): Reads {
+  const { projects } = deskOf(api);
   let reads = projects.get(projectId);
   if (!reads) {
     reads = { last: 0, sentAt: 0, open: [], later: null, used: null, failed: null };
@@ -56,35 +67,61 @@ function readsOf(api: Api, projectId: string): Reads {
   }
   return reads;
 }
+const free = (desk: Desk) =>
+  [...desk.projects.values()].reduce((n, { open }) => n + open.length, 0) < MOST_OPEN;
+
+/** 자리가 나는 대로 기억해 둔 물음을 보낸다. 보는 화면이 없는 프로젝트의 것은 버린다. */
+function next(desk: Desk) {
+  while (desk.line.length && free(desk)) {
+    const one = desk.line.shift()!;
+    if (one.seen()) one.send();
+    else one.drop();
+  }
+}
 
 export const statusKey = (projectId: string) => ['operations-status', projectId] as const;
 
 /** 운영 현황을 읽는 모든 조회가 쓴다. */
 export const statusQuery = (api: Api, projectId: string) => ({
   queryKey: statusKey(projectId),
-  queryFn: ({ client }: { client: QueryClient }) => ask(api, client, projectId, false),
+  queryFn: ({ client }: { client: QueryClient }) => ask(api, client, projectId),
 });
 
+const watched = (client: QueryClient, projectId: string) =>
+  (client
+    .getQueryCache()
+    .find({ queryKey: statusKey(projectId), exact: true })
+    ?.getObserversCount() ?? 0) > 0;
+const cancelled = () => new ApiError('aborted', common.cancelled);
+
 /** 지금 묻는다. 자리가 없으면 기억해 둔다. 돌려주는 답은 이 물음이나 그 뒤의 물음의 것이다. */
-function ask(api: Api, client: QueryClient, projectId: string, clock: boolean) {
+function ask(api: Api, client: QueryClient, projectId: string) {
+  const desk = deskOf(api);
   const reads = readsOf(api, projectId);
-  if (reads.open.length < (clock ? MOST_OPEN : MOST_BESIDE_CLOCK))
-    return send(api, client, projectId, reads);
-  if (!reads.later) {
-    let resolve!: Later['resolve'], reject!: Later['reject'];
-    const promise = new Promise<OperationsStatus>((yes, no) => {
-      resolve = yes;
-      reject = no;
-    });
-    reads.later = { clock, promise, resolve, reject };
-  }
-  reads.later.clock ||= clock;
-  return reads.later.promise;
+  if (reads.later) return reads.later.promise;
+  if (free(desk)) return send(api, client, projectId, reads);
+  let resolve!: Later['resolve'], reject!: Later['reject'];
+  const promise = new Promise<OperationsStatus>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  reads.later = { promise, resolve, reject };
+  desk.line.push({
+    reads,
+    seen: () => watched(client, projectId),
+    send: () => {
+      reads.later = null;
+      resolve(send(api, client, projectId, reads));
+    },
+    drop: () => {
+      reads.later = null;
+      reject(cancelled());
+    },
+  });
+  return promise;
 }
 
 function send(api: Api, client: QueryClient, projectId: string, reads: Reads) {
-  const later = reads.later;
-  reads.later = null;
   const mine: Reading = {
     turn: ++reads.last,
     began: withdrawalBook(api).begin(),
@@ -92,10 +129,7 @@ function send(api: Api, client: QueryClient, projectId: string, reads: Reads) {
   };
   reads.sentAt = performance.now();
   reads.open.push(mine);
-  const answer = read(api, client, projectId, reads, mine);
-  // 기억해 둔 물음은 이 요청의 답을 함께 받는다.
-  later?.resolve(answer);
-  return answer;
+  return read(api, client, projectId, reads, mine);
 }
 
 async function read(
@@ -120,6 +154,7 @@ async function read(
     if (client.getQueryState(key)) client.setQueryData(key, answer);
     return answer;
   } catch (error) {
+    if (mine.left) throw error;
     if (reads.used && reads.used.turn > mine.turn) return reads.used.answer;
     if (reads.used?.turn !== mine.turn && !(reads.failed && reads.failed.turn > mine.turn))
       reads.failed = { turn: mine.turn, error };
@@ -130,12 +165,7 @@ async function read(
     throw error;
   } finally {
     reads.open = reads.open.filter((one) => one !== mine);
-    const { later } = reads;
-    if (later && !client.getQueryState(key)) {
-      reads.later = null;
-      later.reject(new ApiError('aborted', common.cancelled));
-    } else if (later && reads.open.length < (later.clock ? MOST_OPEN : MOST_BESIDE_CLOCK))
-      void send(api, client, projectId, reads).catch(() => undefined);
+    next(deskOf(api));
   }
 }
 
@@ -148,7 +178,7 @@ function answered(api: Api, projectId: string, stop: AbortController) {
     }, STATUS_READ_LIMIT_MS);
     stop.signal.addEventListener('abort', () => {
       clearTimeout(timer);
-      reject(new ApiError('aborted', common.cancelled));
+      reject(cancelled());
     });
     api
       .operationsStatus(projectId, stop.signal)
@@ -157,12 +187,23 @@ function answered(api: Api, projectId: string, stop: AbortController) {
   });
 }
 
-/** 가고 있는 요청과 별개로 지금 새로 읽는다. 답과 실패는 조회에 적힌다. `clock`은 30초의 시계가 물을 때이다. */
-export async function readStatusNow(
-  api: Api,
-  client: QueryClient,
-  projectId: string,
-  clock = false,
-) {
-  await ask(api, client, projectId, clock).catch(() => undefined);
+/** 가고 있는 요청과 별개로 지금 새로 읽는다. 답과 실패는 조회에 적힌다. */
+export async function readStatusNow(api: Api, client: QueryClient, projectId: string) {
+  await ask(api, client, projectId).catch(() => undefined);
+}
+
+/** 프로젝트의 화면을 떠났다. 보는 곳이 없으면 가고 있는 요청과 기억해 둔 물음을 끝내고 자리를 내준다. */
+export function leaveStatus(api: Api, client: QueryClient, projectId: string) {
+  if (watched(client, projectId)) return;
+  const desk = deskOf(api);
+  const reads = readsOf(api, projectId);
+  const waiting = desk.line.filter((one) => one.reads === reads);
+  desk.line = desk.line.filter((one) => one.reads !== reads);
+  for (const one of waiting) one.drop();
+  for (const one of reads.open) {
+    one.left = true;
+    one.stop.abort();
+  }
+  // 조회는 묻기 전의 상태로 돌아가고 실패로 남지 않는다.
+  void client.cancelQueries({ queryKey: statusKey(projectId), exact: true });
 }

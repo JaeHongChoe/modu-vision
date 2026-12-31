@@ -465,7 +465,7 @@ def test_an_unfinished_upgrade_goes_back_by_itself_and_no_pass_stays(site, monke
     path = made.kept / LEDGER.format("sample")
     damage(path, "decisions") if how == "a damaged page" else closes(path, how)
     undo.ready(made.data, made.checkout)
-    aside, notes = undo.put_back(made.data, made.checkout)
+    aside, notes = undo.put_back(made.data, made.checkout, unattended=True)
     told = "\n".join(notes)
     assert made.places(1) == made.places(2) == [live.REVIEW]
     assert f"사본 2장을 뺐습니다. {undo.NO_PASS['damaged']}" in told and LEDGER.format("sample") in told
@@ -476,7 +476,8 @@ def test_an_unfinished_upgrade_with_a_whole_copy_moves_nothing(site, monkeypatch
     made = Return(site, monkeypatch, {1: (live.PASS, live.PASS)}, phase="switching")
     undo.mark(made.data, made.checkout, decisions={"sample": 1})
     _, notes = undo.put_back(made.data, made.checkout)
-    assert made.places(1) == [live.PASS] and made.asked == [] and undo.KEEP_ASIDE not in notes
+    assert made.places(1) == [live.PASS] and undo.KEEP_ASIDE not in notes
+    assert all("check" in asked for asked in made.asked), "the opinions are compared, and no copy is asked about"
 
 
 @pytest.mark.parametrize("what", ["the previous commit is missing", "the accounts cannot be read",
