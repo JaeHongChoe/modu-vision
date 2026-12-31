@@ -146,6 +146,38 @@ GIVEN = "a revision that the server gives to a new state and that no other answe
 OWN_MARK = "a mark of the reading itself, not of the server: when the queue was read, when and in which order the listener took a notice"
 OPTIONAL = "a field that this release gives to its own inspections and that no earlier one has; without it nothing else is said"
 WARNED = "a number of alarms on the pictures, not of photos; an alarm holds a pass back, and every verdict is judged by itself"
+NO_RECEIVER = "the queue of a project without a receiver, which is empty: it reads as one that has none"
+TOLD_TWICE = "a second telling of what the record says in its history and the other pages of the same photo say too; told in another way it draws an objection"
+MOMENT = "the moment of the question"
+ROOM = "the free room of the disk at the moment of the question"
+PROBE = "with how many photos the server tried its own speed after this start; no photo of an inspection and no verdict"
+CLOCK = {
+    ("/api/session/me", r"\.session\.(absolute_expires_at|expires_at|now)", ("figure",)): MOMENT,
+    ("/api/v2/server/admin-summary|/api/v2/server/disk-usage|" + P + "/disk-usage", r"\.(storage\.)?freeBytes|\.bytes\.(caches|models|runs)", ("number",)):
+        "the room on the disk, measured at each question: of the caches, and what is free. What the projects hold is added up and compared with the server",
+    ("/api/v2/server/inspection-folders", r"\.orderRevision", ("revision",)): GIVEN,
+}
+MEASURED = CLOCK | {
+    (P, "etag that no forecast names", ("revision",)): GIVEN,
+    ("the queue", r"(\.others\.\w+)?\.at", None): OWN_MARK,
+}
+FIRST_NUMBER = "where the numbers of a restored queue begin, a moment. No notice has it, and the next stage holds the numbers that are given against it"
+RESTORED = {
+    ("the queue", r"(\.others\.\w+)?\.last", ("number",)): FIRST_NUMBER,
+    ("the queue", r"\.others\.\w+", ("gone",)): NO_RECEIVER,
+}
+STARTED = {
+    ("the queue", r"\.(texts(\[\])?|bodies\[\]\[\])", None):
+        "an alert that the restored server wrote itself, as the comparison reads it: the digest and the words come from one row. When it arrives, its words are held against these",
+    (P + r"/models/\*/acceleration", r"\.sessionReuse\.(defects|goods|photos)", ("number",)): PROBE,
+}
+FIRST = {   # pages that the published version does not have: the snapshot before the removal is the first that asks for them
+    (P + "/(drift/watch(/passes)?|evaluation-sheet-preview|evaluation-sheets|label-imports/folders|label-quality/waiting|label-requests|removal-holds|review/questions|"
+         r"smallest-defect(/model-inputs)?|start-check)|/api/v2/server/(backups/controls|certificate|copy-reports|copy-retention|upgrade-comparisons|upgrade-readiness)",
+     r".*", ("gone", "figure", "number")):
+        "a page that only this release has, asked for the first time: no earlier answer names the value. It states no verdict, no count of inspected photos and no figure of a card. "
+        "The reinstalled server is held against it field by field",
+}
 # What the two stages that save no snapshot leave open (their sample: the list, the inspections, the page of the operation, queue, receipts).
 SAMPLE = {
     (P + "/decisions", r"\.items\[\]\.(firstAnswer|overrideHistory\[\]\.act(\.verdict)?|overrideHistory\[\]\.pid)", ("gone", "number")):
@@ -157,7 +189,6 @@ SAMPLE = {
     (P + r"/inspections/\*/photos", r"\.items\[\]\.evidenceHash", ("revision",)): GIVEN,
     (P + r"/inspections/\*/photos", r"\.total", ("gone",)): "the number is held against the list; without it the list itself is counted",
     ("the queue", r"(\.others\.\w+)?\.at", None): OWN_MARK,
-    ("the queue", r"\.others\.\w+\.address", ("yes or no",)): "a word of the comparison: whether another project, which has no receiver, could send; it sends nothing",
     ("the receipts", r"\[\]\.(answered|arrivedAt|place)", None): OWN_MARK,
     ("the receipts", r"\[\]\.noticeRevision", ("number",)):
         "one between two others of the same photo: the order is judged for every receipt, and the receiver follows the last, whose verdict is the one of the list",
@@ -168,9 +199,52 @@ SILENT = {
         (P + r"/inspections/\*/photos", r"\.items\[\]\.previousDecision\.sourceSorting", None): "whether the earlier inspection sorted by kind; the photo and the decision that it names are looked up",
         (P + "/operations-status", r"\.(passCriterionRevision|passCriterion\.approvalRevision)", ("revision", "gone")): GIVEN,
         (P + "/operations-status", r"\.passCriterion\.facts\.selectionMissed", None): "nothing was chosen by its misses in this journey; the misses of the evaluation are held against the policy of the inspection",
-        ("the queue", r"\.others(\.\w+)?", ("gone",)): "the queue of a project without a receiver, which is empty: it reads as one that has none",
+        ("the queue", r"\.others(\.\w+)?", ("gone",)): NO_RECEIVER,
     },
     "inspect-last": SAMPLE,
+    # The stages with a snapshot. "before" is the stage "compare" with a change in the saved answer of the published version.
+    "compare": MEASURED | {
+        (P + r"/decision-search\?q=\.png", r"\.items\[\]\.(firstAnswer|recordedVerdict|rejectSample)", ("gone",)): TOLD_TWICE,
+        (P + "/decisions", r"\.items\[\]\.firstAnswer", ("gone",)): TOLD_TWICE,
+        (P + r"/inspections/\*/(photos|rows)", r"\.items\[\]\.undoneToRecheck", ("gone",)): "that the last decision was taken back, which the history of the photo and the count of its decisions say too",
+        (P + "/decision-webhook", r"\.attempts\[\]", ("gone",)): "the newest attempt can be made after the page was read; the queue itself holds every one",
+        (P + "/decision-webhook", r"\.reentryRequired", ("gone",)): "whether the address has to be given again: this server has it, and sends",
+        (P + "/inspection-folders", r"\.(input|output)Marks\.\w+", ("revision",)): GIVEN,
+        (P + "/inspection-folders", r"\.inputs\[\]\.output", ("yes or no",)): "whether an input folder is also one for copies; the copies themselves are read from the disk",
+        (P + r"/inspections/\*", r"\.ownOutputMark", ("nothing",)): GIVEN,
+        (P + r"/models/\*/designation-preview", r"\.candidateEvaluationFiles\.canReevaluate", ("yes or no",)): "whether the button to evaluate again can be pressed; a request for it is judged by itself",
+        (P + r"/models/\*/evaluation-charts", r"\.preview\.sweep\[\]\.test", ("gone",)): "the figure of the test photos at a line, which is null here: the reason beside it is judged",
+        (P + r"/models/\*/explanations/photos/\*", r"\.(photoContent|target)", None): "the names under a map of one photo: which photo, and which kind the map is for; no verdict and no count",
+        (P + r"/models/\*/routing-forecast", r"\.progress\.target", ("figure",)): "the share of missed defects that the user aims at, a setting; it is no result of the model",
+        (P + "/operations-status", r"\.disputedMissCount", ("nothing",)): "nothing and none both say that no miss is disputed",
+        (P + "/operations-status", r"\.passCopyIssues\.items\[\]\.finding", ("number",)): "the number under which the server keeps this finding; the copy is named by its file, and that is judged",
+        (P + "/operations-status", r"\.passCriterionRevision", ("revision",)): GIVEN,
+        (P + "/training/(catalogue|estimate)", r"\.(models\[\]\.(defaults\.epochs|fromNothing)|evaluationSample\.good|fromNothing|heldOutOutlook|largePhotos)(\..+)?", None):
+            "advice for a training that was not started: its length, its steps, how large the photos are. The photos and defects of each part are judged by their sum",
+        ("/api/v2/server/inspection-folders", r"\.allowedFolders\[\](\.\w+)?", None): "the places where the administrator lets folders lie, and whether they can be written; a page that offers a choice",
+        ("the receipts", r"\[\]\.(answered|arrivedAt)", None): OWN_MARK,
+    },
+    "before": CLOCK | {
+        ("/api/v2(/home|/projects.*)", r".*", ("gone",)):
+            "a hole in the saved answer of the published version. What this release says there is a field that joins, and has a rule of its own that does not read the hole",
+        (P + "/decision-webhook", r"\.(attempts|pendingCount)", ("gone",)): "the page that the published version showed; the comparison reads its queue instead",
+        ("/api/v2/server/pretrained", r"\.items\[\]", ("gone",)): "a model file of the server that joined",
+        ("/api/v2/home", r"\.items\[\]\.automaticPassHeld", ("yes or no",)): "this release keeps automatic pass shut, whatever the published one said, and that is what is asked of it",
+        (P + "/models/.*|" + P + "/operations-status", r"\.passCriterion\.approvalRevision", ("revision",)): "the approval of the published version, which the update ends",
+        (P + "/operations-status", r"\.passCriterion\.exceptionEnabled", ("nothing",)): "no exception is in force in this release, whatever the published one said",
+        (P + r"/models/\*/routing-forecast", r"\.evaluation\.toPerson", ("figure",)): "the share that this release counts again from the photos; the count is judged, not this earlier share",
+        (P + "/training/estimate", r"\.estimatedSeconds", None): "advice for a training that was not started",
+    },
+    "return": MEASURED | RESTORED,
+    "restore-1": MEASURED | RESTORED | STARTED,
+    "restore-2": MEASURED | RESTORED | STARTED,
+    "remove": MEASURED | FIRST | {
+        (P + r"/models/\*/acceleration", r"\.sessionReuse\.(goods|photos)", ("number",)): PROBE,
+    },
+    "reinstall": MEASURED | {
+        ("/api/v2/server/copy-reports", r"\.items\[\]\.(checkedAt|unrecordedAt)", ("figure",)): MOMENT,
+        ("/api/v2/server/upgrade-readiness", r"\.freeBytes", ("number",)): ROOM,
+    },
 }
 
 
@@ -299,11 +373,13 @@ def sweep_answers(sweep, source=None, groups=None):
                     return snapshot and healthy.judge(stage, healthy.lay(stage), None, {url: other}, published=published())
             sweep.ask(group, where, kind, judge, whole)
             (small / "reported").unlink(missing_ok=True)
-        head = told[url][-1][2]
-        for name, value in head.items() if snapshot and not source else ():   # the number of the settings that the project answers with
+        named_again = snapshot and any(one.startswith(url + "/models/") and '"settingsRevision":"' in told[one][-1][1].replace(": ", ":") for one in asked)
+        head = {} if source else {name + ("" if named_again else " that no forecast names"): value for name, value in told[url][-1][2].items()}
+        for named, value in head.items() if snapshot else ():   # the number of the settings that the project answers with
+            name = named.partition(" ")[0]
             for one in others(value)[1]:
-                sweep.ask(group, name, "revision", lambda: healthy.judge(stage, small, part, published=published(), heads={url: head | {name: one}}),
-                          lambda: healthy.judge(stage, healthy.lay(stage), None, published=published(), heads={url: head | {name: one}}))
+                sweep.ask(group, named, "revision", lambda: healthy.judge(stage, small, part, published=published(), heads={url: {name: one}}),
+                          lambda: healthy.judge(stage, healthy.lay(stage), None, published=published(), heads={url: {name: one}}))
     if not snapshot:
         still_quiet(healthy, stage, root)
 

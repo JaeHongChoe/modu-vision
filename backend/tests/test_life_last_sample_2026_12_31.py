@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.tests import life_replay
 from scripts.acceptance import customer_api as life
 
 P, RUN, NEW = "/projects/p", "/projects/p/inspections/r", "/projects/p/inspections/new"
@@ -255,3 +256,164 @@ recovery @7
 
     assert "revision=live" in after("yes") and "FAILED answered before recovery" in after("yes")
     assert "revision=offline" in after("no") and "FAILED" not in after("no")
+
+
+# ---------- The same rules on the recorded answers of a healthy life: one wrong value, and the words that find it.
+
+@pytest.fixture(scope="module")
+def healthy(tmp_path_factory):
+    return life_replay.Life(tmp_path_factory.mktemp("sample"))
+
+
+
+def known(kind):
+    return lambda life_, url: kind(url) and life_.answers["compare"].get(url) is not None
+
+
+def new(kind):
+    return lambda life_, url: kind(url) and life_.answers["compare"].get(url) is None
+
+
+LIST, PAGE, VIEW, OPERATION = (lambda url: url.endswith("/decisions")), (lambda url: url.endswith("/photos")), (
+    lambda url: url.count("/") == 6 and "/inspections/" in url), (lambda url: url.endswith("/operations-status"))
+
+
+def decided(rows):
+    return next(row for row in rows if row["overrideHistory"] and row["overrideHistory"][-1].get("act"))
+
+
+def put(change):
+    """A change in place, as a function of the answer."""
+    return lambda answer: [change(answer), answer][1]
+
+
+HELD = [
+    # against the stage before
+    (known(VIEW), put(lambda view: view.update(total=7)), "has another total than at the stage before"),
+    (known(PAGE), put(lambda page: page["items"][2].update(defectScore=.99)), "photo 3 has another defectScore than at the stage before"),
+    (known(VIEW), put(lambda view: view.update(invalidatedReviewCount=1)), "has another invalidatedReviewCount than at the stage before"),
+    (new(VIEW), put(lambda view: view.pop("quickDecisionCount")), "is new and lacks quickDecisionCount"),
+    (new(VIEW), put(lambda view: view.update(handledCount=2)), "is new and counts handledCount"),
+    (new(PAGE), put(lambda page: page["items"][3].pop("confidence")), "photo 4 lacks confidence"),
+    (known(LIST), put(lambda page: page["items"][-1].pop("score")), "the record of photo 6 lacks score"),
+    (known(OPERATION), put(lambda page: page.update(omittedInspectionCount=3)), "has another omittedInspectionCount than at the stage before"),
+    (known(OPERATION), put(lambda page: page["passCriterion"].update(minimumDefects=1)), "has another minimumDefects in the rule of the pass"),
+    # one sample against itself
+    (known(LIST), put(lambda page: decided(page["items"])["firstAnswer"].update(verdict="합격")), "two things of its first answer"),
+    (known(LIST), put(lambda page: next(row for row in page["items"] if row.get("recordedVerdict")).update(recordedVerdict="불합격")), "two things of the pass that was taken back"),
+    (known(LIST), put(lambda page: next(row for row in page["items"] if row["humanVerdict"] == "NG" and row["overrideHistory"][-1].get("act"))["overrideHistory"][-1]["act"].update(verdict="OK")),
+     "two things of an entry of its history"),
+    (known(LIST), put(lambda page: page["items"][-1].update(photoHash="0" * 64)), "two things of the picture of one name"),
+    (new(VIEW), put(lambda view: view.update(needsReviewCount=4)), "two things of the photos that a person has to see"),
+    (new(VIEW), put(lambda view: view.update(decisionVersion=9)), "two things of the decisions on its photos"),
+    (new(VIEW), put(lambda view: view["policy"].update(defectThreshold=.9)), "two things of policy"),
+    (new(PAGE), put(lambda page: page.update(total=9)), "two things of the length of its list"),
+    (new(PAGE), put(lambda page: page["items"][2].update(verdict="NG")), "two things of the call of the model"),
+    (new(PAGE), put(lambda page: page["items"][3].update(defectScore=.1)), "two things of defectScore"),
+    (new(PAGE), put(lambda page: next(row for row in page["items"] if row.get("previousDecision"))["previousDecision"].update(decision="OK", sourcePhotoId=4)), "names a decision that no person gave"),
+    (known(OPERATION), put(lambda page: page["passCriterion"]["facts"].update(missed=5)), "two things of the evaluation, missed"),
+    (known(OPERATION), put(lambda page: page["passCriterion"]["certification"].update(met=True)), "two things of the proof of the rule, met"),
+    (known(OPERATION), put(lambda page: page.update(activeModelId="job_" + "0" * 32)), "two things of the designated model"),
+]
+
+
+@pytest.mark.parametrize("which, change, words", HELD, ids=[words for *_, words in HELD])
+def test_one_wrong_value_in_the_last_sample(healthy, which, change, words):
+    root = healthy.lay("continue")
+    assert healthy.judge("continue", root) == []
+    url, = [url for url in healthy.sample("continue") if which(healthy, url)]
+    answer = change(json.loads(healthy.answers["continue"][url][-1][1]))
+    (root / "reported").unlink(missing_ok=True)
+    said_ = healthy.judge("continue", root, answers={url: json.dumps(answer, ensure_ascii=False)})
+    assert any(words in one for one in said_), said_
+
+
+@pytest.mark.parametrize("change, words", [
+    (lambda queue, events: queue.update(last=queue["last"] + 1), "the last number of a queue is not the highest that it gave"),
+    (lambda queue, events: next(iter(queue["others"].values())).update(last=7), "the last number of a queue is not the highest that it gave"),
+    (lambda queue, events: events.pop(1), "what the receiver took before this stage reads in another way now"),
+    (lambda queue, events: events[2].update(message="another"), "what the receiver took before this stage reads in another way now"),
+    (lambda queue, events: queue["attempts"].pop(), "the attempts do not continue those of the backup")],
+    ids=["a number too high", "of another project", "a receipt is gone", "a receipt says something else", "an attempt is gone"])
+def test_one_wrong_value_on_the_way_to_the_receiver(healthy, change, words):
+    root = healthy.lay("continue")
+    queue = json.loads(healthy.text(healthy.run_of("continue")["queues"][-1]))
+    events = [json.loads(line) for line in (root / "received").read_text(encoding="utf-8").splitlines()]
+    change(queue, events)
+    said_ = healthy.judge("continue", root, queues=[queue], received=events)
+    assert any(words in one for one in said_), said_
+
+
+# ---------- The stages with a snapshot: what two pages say of one thing, what this release always adds, and the queue before the removal.
+
+def first(end, asked=lambda body: True):
+    """The address of the first answer that ends so and holds what is asked for."""
+    return lambda life_, stage: next(url for url in life_.urls(stage) if url.endswith(end) and life_.answers[stage][url][-1][0] == 200 and asked(json.loads(life_.answers[stage][url][-1][1])))
+
+
+def lose(*way):
+    def change(answer):
+        for key in way[:-1]:
+            answer = answer[key]
+        del answer[way[-1]]
+    return put(change)
+
+
+ADMIN, STORES, DISK = "/server/admin-summary", "/server/backups", "/server/disk-usage"
+POLICY_OF = lambda body: (body.get("validationPolicy") or {}).get("passCriterion")
+MODELLED = lambda body: body.get("candidate")
+COPY = lambda body: body.get("passCopyIssues")
+SNAPSHOTS = [
+    ("compare", first(STORES), put(lambda body: body["files"].update(count=99)), "two pages say two things of the backups .files.count"),
+    ("return", first(ADMIN), put(lambda body: body["backup"]["history"][0].update(photos=99)), "two pages say two things of the backups .history[].photos"),
+    ("restore-1", first(ADMIN), put(lambda body: body["backup"]["lastRestore"].update(decisions=99)), "two pages say two things of the backups .lastRestore.decisions"),
+    ("compare", first("/review/settings", POLICY_OF), put(lambda body: body["validationPolicy"]["passCriterion"].update(approvalRevision="0" * 64)), "two pages say two things of the policy .passCriterion.approvalRevision"),
+    ("compare", first("/designation-preview", MODELLED), put(lambda body: body["candidateTraining"].update(passThreshold=.5)), "two pages say two things of the pass line of a model .line"),
+    ("compare", first("/models", lambda body: any((one["metrics"].get("test") or {}).get("missed") for one in body["items"])),
+     put(lambda body: next(one for one in body["items"] if (one["metrics"].get("test") or {}).get("missed"))["metrics"]["test"].update(misclassifiedDefects=3)), "two pages say two things of the evaluation of a model .misclassifiedDefects"),
+    ("restore-2", first(DISK), put(lambda body: body["bytes"].update(models=1)), "does not have the sum of its projects models"),
+    ("compare", first(ADMIN), put(lambda body: body["alerts"].update(copyNotices=2)), "does not count the copies that the pages of the projects name"),
+    ("compare", first("/operations-status", COPY), lose("passCriterion", "certification"), "lacks what this release adds .passCriterion.certification"),
+    ("compare", first("/routing-forecast"), lose("modelUse"), "lacks what this release adds .modelUse"),
+    ("compare", first("/results", lambda body: body.get("evaluationFacts")), lose("evaluationFiles"), "lacks what this release adds .evaluationFiles"),
+    ("compare", first("/operations-status", COPY), lose("passCopyIssues", "items", 0, "inPassFolder"), "adds .passCopyIssues"),
+    ("compare", first("/operations-status", COPY), put(lambda body: body["passCopyIssues"]["items"][0].update(inPassFolder=True)), "adds .passCopyIssues"),
+    ("compare", first("/operations-status", COPY), put(lambda body: body["passCopyIssues"]["items"][0].update(place="불합격")), "adds .passCopyIssues"),
+    ("compare", first("/designation-preview", MODELLED), put(lambda body: body["candidateMisses"].update(missed=4)), "adds .candidateMisses"),
+    ("compare", first("/training/estimate", lambda body: body.get("heldOutOutlook")), put(lambda body: body["heldOutOutlook"].update(defects=99)), "adds .heldOutOutlook"),
+    ("compare", first("/training/estimate", lambda body: body.get("evaluationSample")), put(lambda body: body["evaluationSample"].update(defects=99)), "adds .evaluationSample"),
+    ("compare", first("/routing-forecast", lambda body: not body["stored"]["split"]), put(lambda body: body["stored"].update(missed=0)), "counts misses where nothing was evaluated"),
+    ("return", first("/operations-status"), lose("retryingAlerts"), "does not say what the queue holds .retryingAlerts"),
+    ("reinstall", first(ADMIN), lose("alerts", "heldAlerts"), "does not say what the queue holds .alerts"),
+    ("remove", first("/decision-webhook"), lose("pendingCount"), "does not say what the queue holds .pendingCount"),
+]
+
+
+@pytest.mark.parametrize("stage_, where, change, words", SNAPSHOTS, ids=[f"{one[0]}: {one[-1]} {i}" for i, one in enumerate(SNAPSHOTS)])
+def test_one_wrong_value_in_a_snapshot(healthy, stage_, where, change, words):
+    root = healthy.lay(stage_)
+    assert healthy.judge(stage_, root) == []
+    url = where(healthy, stage_)
+    answer = change(json.loads(healthy.answers[stage_][url][-1][1]))
+    said_ = healthy.judge(stage_, healthy.lay(stage_), answers={url: json.dumps(answer, ensure_ascii=False)})
+    assert any(words in one for one in said_), said_
+
+
+@pytest.mark.parametrize("stage_, change, words", [
+    ("compare", lambda queue, events: queue.update(last=99), "the last number of a queue is not the highest that it gave"),
+    ("restore-1", lambda queue, events: queue["bodies"].clear(), "the waiting notices and their texts are not the same ones"),
+    ("remove", lambda queue, events: queue.update(address=False), "the receiver that was registered again is unknown"),
+    ("remove", lambda queue, events: next(iter(queue["others"].values())).update(address=True), "a receiver is registered or gone, and nobody did it"),
+    ("reinstall", lambda queue, events: queue.update(address=False), "a receiver is registered or gone, and nobody did it"),
+    ("remove", lambda queue, events: events[5].update(message="another"), "listener history changed"),
+    ("return", lambda queue, events: events[15].update(delivery="99"), "listener history changed"),
+    ("remove", lambda queue, events: events.pop(), "a recorded delivery did not arrive")],
+    ids=["a number too high", "a text is gone", "the receiver is gone", "a receiver of another project", "the receiver is gone again", "an old receipt", "a receipt of the stage between", "the last receipt is gone"])
+def test_one_wrong_value_in_the_queue_of_a_snapshot(healthy, stage_, change, words):
+    root = healthy.lay(stage_)
+    queues = [json.loads(healthy.text(one)) for one in healthy.run_of(stage_)["queues"]]
+    events = [json.loads(line) for line in (root / "received").read_text(encoding="utf-8").splitlines()]
+    change(queues[-1], events)
+    queues = [queues[-1] if one and one["address"] is queues[-1]["address"] else one for one in queues[:-1]] + queues[-1:]
+    said_ = healthy.judge(stage_, root, queues=queues, received=events)
+    assert any(words in one for one in said_), said_

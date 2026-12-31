@@ -772,14 +772,44 @@ def every_photo(*names):
     result(f"verdicts of {photos} photos in {len(names)} inspections were held against the list of decisions and the counts")
 
 
+def queue_whole(old, new):
+    """What a queue says of itself: its last number is the highest that it gave, and each notice that waits has one text."""
+    numbers = [{row[0] for row in new.get(name, ())} for name in ("waiting", "bodies", "texts")]
+    if new.get("bodies") is not None and numbers[0] != numbers[1] or new.get("texts") is not None and numbers[2] - numbers[1]:
+        yield "the waiting notices and their texts are not the same ones"
+    highest = max([old["last"], *(row[0] for name in ("waiting", "failed", "attempts") for row in new[name])])
+    # A restored queue goes on with numbers of its own, that no server gave before: they begin at the moment of its first start.
+    if new["last"] != highest and not ((step == "return" or step.startswith("restore-")) and new["last"] > highest and not {row[0] for row in new["waiting"]} - {row[0] for row in old["waiting"]}):
+        yield "the last number of a queue is not the highest that it gave"
+
+
+def before_the_removal(target, queue, received):
+    """The queue and the receipts of the snapshot that the reinstalled server is held against. Since the second restore the receiver was
+    registered again, which begins a new list of attempts (``registered``), and what waited went out."""
+    kept = [root / "restore-2" / name for name in ("notices", "events")]
+    if not all(one.exists() for one in kept):
+        return
+    then, before = (json.loads(one.read_text(encoding="utf-8")) for one in kept)
+    if received[:len(before)] != before:
+        yield "listener history changed"
+    if not queue or not queue["address"]:
+        yield "notices: the receiver that was registered again is unknown"
+        return
+    yield from on_the_way(dict(then, address=True, attempts=[]), before, queue, received)
+    urls = json.loads((target / "urls").read_text(encoding="utf-8"))
+    for url, own in [(SERVER + "/admin-summary", queue), *((f"/api/v2/projects/{number}/{page}", now) for number, now, _ in each_queue(queue, queue) for page in ("decision-webhook", "operations-status"))]:
+        if (answer := page_of(target, urls, url)) and (wrong := notices_told(grouped(url), answer, own, own)):
+            yield f"{grouped(url)} does not say what the queue holds {','.join(sorted(wrong))}"
+
+
 def on_the_way(then, before, now, received):
     """What is wrong with the queue and the receipts of a stage that goes on with the queue of the stage before (``then``, and the
     receipts ``before``), in the project of the journey and in every other one."""
     for project, old, new in each_queue(then, now):
         own, since = notices_of(project, received), len(notices_of(project, before))
-        if new["last"] != max([old["last"], *(row[0] for name in ("waiting", "failed", "attempts") for row in new[name])]):
-            yield "notices: the last number of a queue is not the highest that it gave"
-        for one in sorted(notices_follow(old, new, own[since:], arrived_after(old, own[since:], then)) | receipts_match(old, new, own, since)):
+        if old["address"] is not new["address"]:
+            yield "notices: a receiver is registered or gone, and nobody did it"
+        for one in sorted({*queue_whole(old, new)} | notices_follow(old, new, own[since:], arrived_after(old, own[since:], then)) | receipts_match(old, new, own, since)):
             yield f"notices{'' if project == journeyed() else ' of another project'}: {one}"
 
 
@@ -1395,8 +1425,8 @@ def either(*rules):
 
 
 def holds(**rules):
-    # These keys and no other one. A key that is left out counts as None.
-    return lambda value, was, now, url: isinstance(value, dict) and value.keys() <= rules.keys() and all(
+    # These keys and no other one. The server writes each of them, also the empty ones; what a proof is about stands on one page only.
+    return lambda value, was, now, url: isinstance(value, dict) and rules.keys() - {"basis"} <= value.keys() <= rules.keys() and all(
         rule(value.get(key), {}, (value, *now), url) for key, rule in rules.items())
 
 
@@ -2496,12 +2526,14 @@ def notices_told(group, answer, backup, now, received=()):
             high = len({*early, *late, *(row[0] for row in last if row not in said)} - left)
         else:
             low = high = len(late)
-        if not count(answer["pendingCount"]) or not low <= answer["pendingCount"] <= high:
+        if not count(answer.get("pendingCount")) or not low <= answer["pendingCount"] <= high:
             wrong.add(".pendingCount")
         return wrong
     if group == PROJECT + "/operations-status":
         must, high, _ = alerts_told(backup, now)
         said = answer.get("retryingAlerts", [])
+        if "retryingAlerts" not in answer:
+            wrong.add(".retryingAlerts")
         numbers = [item["deliveryId"] for item in said]
         if must - {*numbers} or len(numbers) > high or len({*numbers}) != len(numbers):
             wrong.add(".retryingAlerts")
@@ -2516,6 +2548,8 @@ def notices_told(group, answer, backup, now, received=()):
         said, named = answer["alerts"], answer["alerts"].get("projectIdsByAlert", {})
         told = {project: alerts_told(*queues) for project, *queues in each_queue(backup, now)}
         held = {project: count for project, (_, _, count) in told.items() if count}
+        if not {"heldAlerts", "retryingAlerts"} <= said.keys():
+            wrong.add(".alerts")
         if not count(said.get("retryingAlerts", 0)) or not (
                 sum(len(must) for must, _, _ in told.values()) <= said.get("retryingAlerts", 0) <= sum(high for _, high, _ in told.values())):
             wrong.add(".alerts.retryingAlerts")
@@ -3190,8 +3224,7 @@ def missed_when_chosen(value, was, now, url):
 
 
 def known_misses(value, was, now, url):
-    """designation.known_misses: the highest count that any record of the model gives. It may not be lower than one that the
-    same answer names, and names no other kind."""
+    """designation.known_misses: the highest count that any record of the model gives. Every one of them stands in the same answer."""
     named = dict(missed="missed", heldMissed="missed", validationMissed="missed", misclassifiedDefects="misclassifiedDefects",
                  validationMisclassifiedDefects="misclassifiedDefects", missedLocations="missedLocations", selectionMissed="selectionMissed")
     found = dict(missed=0, misclassifiedDefects=0, missedLocations=0)
@@ -3205,8 +3238,8 @@ def known_misses(value, was, now, url):
             read(inner)
 
     read({key: one for key, one in now[-1].items() if not key.startswith("current") and key != "candidateMisses"})
-    return isinstance(value, dict) and value.keys() <= {*named.values()} and all(
-        count(value.get(key)) and value[key] >= least for key, least in found.items())
+    found["missed"] = max(found["missed"], found.get("selectionMissed", 0))   # the misses among the photos that the model was chosen by
+    return isinstance(value, dict) and same(value, found)
 
 
 def results_of(now, url):
@@ -3384,6 +3417,76 @@ def one_moment(target, urls):
                 yield f"{grouped(own + '/routing-forecast')} does not name the newest evaluation of the history"
 
 
+def items_by(one, key="id"):
+    return {row.get(key): row for row in one.get("items") or ()} if isinstance(one, dict) else {}
+
+
+def told_twice(page, url):
+    """(what it is, one telling, the other) of everything that two pages of one stage say of a project: the card in the list and the
+    project itself, the rule of the pass on every page that has it, an inspection in the list and by itself, a photo on both of its lists."""
+    project, status = page(url) or {}, page(url + "/operations-status") or {}
+    policy = project.get("validationPolicy") or {}
+    yield "the project", items_by(page("/api/v2/projects")).get(url.rpartition("/")[2]), project
+    yield "the settings", project, page(url + "/review/settings")
+    yield "the policy", policy, (page(url + "/review/settings") or {}).get("validationPolicy")
+    yield "the rule of the pass", policy.get("passCriterion"), status.get("passCriterion")
+    for number, model in items_by(page(url + "/models")).items():
+        own = f"{url}/models/{number}"
+        result, preview = page(own + "/results") or {}, page(own + "/designation-preview") or {}
+        if number == project.get("activeModelId"):
+            yield "the policy", policy, result.get("validationPolicy")
+            yield "the policy", policy, result.get("operatingEvidence")
+            yield "the rule of the pass", status.get("passCriterion"), (result.get("operatingEvidence") or {}).get("passCriterion")
+        yield "the rule of the pass", status.get("passCriterion"), preview.get("passCriterion")
+        yield "the evaluation of a model", result.get("evaluationFacts"), preview.get("candidate")
+        yield "the evaluation of a model", result.get("evaluationFacts"), (model.get("metrics") or {}).get(result.get("split"))
+        if "passThreshold" in (preview.get("candidateTraining") or {}) and result:
+            yield "the pass line of a model", *(dict(line=one) for one in (preview["candidateTraining"]["passThreshold"], (result.get("validationPolicy") or {}).get("selectedThreshold")))
+        yield "the files of an evaluation", result.get("evaluationFiles"), preview.get("candidateEvaluationFiles")
+    for number, listed_ in items_by(page(url + "/inspections")).items():
+        run = f"{url}/inspections/{number}"
+        yield "an inspection", listed_, page(run)
+        rows = items_by(page(run + "/rows"))
+        for photo_, row in items_by(page(run + "/photos")).items():
+            yield "a photo of an inspection", row, rows.get(photo_)
+    records = items_by(page(url + "/decisions"), "decisionId")
+    for number, row in items_by(page(f"{url}/decision-search?q=.png"), "decisionId").items():
+        yield "a decision", records.get(number), row
+
+
+def said_alike(target, urls):
+    """Two pages of one stage that say the same thing say it alike, field by field where both have the field. One of them alone cannot be
+    wrong then, and what is measured at every request (``TO_DATE``) is on one page only."""
+    kept = {}
+
+    def page(url):
+        if url not in kept:
+            kept[url] = page_of(target, urls, url)
+        return kept[url]
+
+    pairs = [("the backups", (page(SERVER + "/admin-summary") or {}).get("backup"), page(SERVER + "/backups"))]
+    projects = [url for url in urls if re.fullmatch("/api/v2/projects/[^/?]+", url)]
+    for url in projects:
+        pairs += told_twice(page, url)
+    found = {}
+    for what, one, other in pairs:
+        if isinstance(one, dict) and isinstance(other, dict):
+            both = one.keys() & other.keys()
+            found.setdefault(what, set()).update(place.rstrip("+-") for place in changes({key: one[key] for key in both}, {key: other[key] for key in both})
+                                                 if not place.startswith(".certification.basis"))   # only one page says what the proof is about
+    for what, places in found.items():
+        if places:
+            yield f"two pages say two things of {what} {','.join(sorted(places))}"
+    said = (page(SERVER + "/admin-summary") or {}).get("alerts") or {}
+    if "copyNotices" in said and not same(said["copyNotices"], sum(len(((page(url + "/operations-status") or {}).get("passCopyIssues") or {}).get("items") or ()) for url in projects)):
+        yield f"{SERVER}/admin-summary does not count the copies that the pages of the projects name"
+    held = [(page(url + "/disk-usage") or {}).get("bytes") or {} for url in projects]
+    used = (page(SERVER + "/disk-usage") or {}).get("bytes") or {}
+    if held and all(held) and (other := {key for key in ("photos", "models", "runs", "linePhotos") if key in used and all(key in one for one in held)
+                                         and not same(used[key], sum(one[key] for one in held))}):
+        yield f"{SERVER}/disk-usage does not have the sum of its projects {','.join(sorted(other))}"
+
+
 def newest(history):
     return max(history, key=lambda one: one.get("evaluatedAt") or "", default={}).get("id")
 
@@ -3449,8 +3552,8 @@ def stored_miscalls(value, was, now, url):
     """``called_good`` of the evaluation that the forecast shows. Where this release says that no misses were measured, there is
     nothing to count either (``no_evaluation``)."""
     stored = now[0]
-    if value is None and not stored.get("split"):
-        return (stored.get("certification") or {}).get("reason") == "no_evaluation"
+    if not stored.get("split"):
+        return value is None and (stored.get("certification") or {}).get("reason") == "no_evaluation"
     return called_good()(value, was, now, url)
 
 
@@ -3567,7 +3670,14 @@ def outlook_told(value, was, now, url):
                   **dict.fromkeys(("trainPhotos", "trainDefects", "validationDefects", "testDefects"), count))
     return value is None or holds(changeable=flag, defects=count, enough=none, minimum=none, need=none, notice=none,
                                   notShown=exactly(NOT_SHOWN), now=whole)(value, was, now, url) and (
-        value["defects"] >= sum(value["now"][key] for key in ("trainDefects", "validationDefects", "testDefects")))
+        value["defects"] == sum(value["now"][key] for key in ("trainDefects", "validationDefects", "testDefects")))
+
+
+def sample_told(value, was, now, url):
+    """evaluation_sample: the photos that the coming evaluation is made on. Its defects are those of the same part in the outlook."""
+    outlook = ((now[0].get("heldOutOutlook") or {}).get("now") or {}) if value else {}
+    return value is None or holds(split=exactly("val", "test"), good=count, defects=count, minimum=exactly(5), passMinimum=none)(value, was, now, url) and (
+        value["defects"] == outlook.get({"val": "validationDefects", "test": "testDefects"}[value["split"]], value["defects"]))
 
 
 def reuse_told(value, was, now, url):
@@ -3610,7 +3720,7 @@ RECEIVER_REENTRY = "판정 통보 수신 주소가 복원되지 않았습니다.
 UNCONFIRMED = ("이전 버전에서 등록한 판정별 복사 폴더입니다. 공유 폴더가 연결되어 있는지 확인한 뒤 '복사 폴더 확인'을 누르십시오. "
                "확인하기 전에는 이 폴더에 사본을 새로 넣지 않습니다.")   # inspection_folders.MARK_ISSUES
 UNLISTED = holds(state=exactly("unlisted"), inPassFolder=exactly(False), warnsPhoto=exactly(False), run=exactly(""), publication=exactly(""), photoId=zero, folderChanged=exactly(False),
-                 finding=count, **dict.fromkeys(("at", "file", "folder", "place"), text),
+                 finding=count, place=exactly("합격"), **dict.fromkeys(("at", "file", "folder"), text),
                  **dict.fromkeys(("cause", "name", "other", "path", "reason", "target"), none))
 COUNTS = holds(**dict.fromkeys(("total", "good", "defects", "missed", "rejected", "review", "reviewGood", "reviewDefect"), count))
 
@@ -3860,7 +3970,7 @@ ADDED = {
     PROJECT + "/training/estimate": {
         ".conflictingDuplicates": none, ".passLineNotice": either(none, text), ".heldOutOutlook": outlook_told,
         ".designationBlocker": either(none, holds(code=exactly("pretrained_required"), message=text, howToRegister=text)),
-        ".evaluationSample": either(none, holds(split=exactly("val", "test"), good=count, defects=count, minimum=exactly(5), passMinimum=none)),
+        ".evaluationSample": sample_told,
         ".fromNothing": either(none, holds(reason=exactly("file_missing"), model=text,
                                            **dict.fromkeys(("photos", "batchSize", "rounds", "steps", "minimumSteps"), count))),
         ".largePhotos": either(none, holds(**dict.fromkeys(("photos", "medianWidth", "medianHeight", "tilesPerPhoto"), count), warning=none,
@@ -3882,6 +3992,54 @@ ADDED = {
                                       addedAt=either(none, moment), writable=flag, issue=none)),
         ".changeable": exactly(True), ".grantsReview": quiet, ".items[].issues.output": exactly(UNCONFIRMED),
         ".items[].outputDirectory": either(none, digits(24)), ".items[].outputMark": exactly("unconfirmed")},
+}
+
+
+# An addition that this release says only where there is something to say. Every other one is in every answer of this release.
+SOMETIMES = {".firstAnswer", ".handoutStop", ".kind", ".readAt", ".recordedVerdict", ".rejectSample", ".testCounts", ".unavailableProjects", ".undoneToRecheck", ".passLineNotice",
+             ".fromNothing"}
+
+
+def lacking(group, left, right):
+    """The additions (``ADDED``) that this release did not make. A page that does not say what it always says hides it from every rule
+    above, which read what is there. Those that belong to a model with an evaluation, or to a record that is told whole, come together:
+    one of them brings the others."""
+    if step not in CLOSED:
+        return set()
+    tree, found = {}, set()
+    for place in ADDED.get(re.sub("/report-jobs/[^/]+$", "/report-jobs/*", group.partition("?")[0]), {}):
+        if place.isascii():   # a column of a file has the name that a person reads (``new_columns``)
+            above, _, name = place.rpartition(".")
+            tree.setdefault(above, set()).add("." + name)
+
+    def at_place(one, other, way, names, path):
+        if isinstance(one, list) and isinstance(other, list):
+            for a, b in zip(one, other):
+                at_place(a, b, way, names, path)
+        elif isinstance(one, dict) and isinstance(other, dict):
+            if way:
+                if way[0] in one and way[0] in other:
+                    at_place(one[way[0]], other[way[0]], way[1:], names, path)
+                return
+            new = {name for name in names if name[1:] not in one}
+            here = {name for name in new if name[1:] in other}
+            due = new - SOMETIMES
+            if here & due or not due & TOGETHER_WITH.get((group.partition("?")[0], path), set()):
+                found.update(f"{path}{name}" for name in due - here)
+    for above, names in tree.items():
+        at_place(left, right, [part for part in above.replace("[]", "").split(".") if part], names, above)
+    return found
+
+
+# {(a page, a place on it): the additions there that come together or not at all}: a model without an evaluation has none of them.
+TOGETHER_WITH = {
+    (PROJECT + "/models", ".items[].metrics.val"): {".misclassifiedDefects", ".missed", ".wrong"},
+    (PROJECT + "/models", ".items[].metrics.test"): {".misclassifiedDefects", ".wrong", ".earlierMissed"},
+    (MODEL + "/results", ""): {".evaluationFiles", ".settingsForecast"},
+    (MODEL + "/results", ".operatingEvidence"): {".missedRecords", ".passLine", ".notShown", ".remedy"},
+    (PROJECT + "/photos/*", ".counts"): {".importedLabels", ".labelOrder"},
+    (PROJECT + "/decisions", ".items[]"): {".handled", ".partCheck"},
+    (PROJECT + "/decision-search", ".items[]"): {".handled", ".partCheck"},
 }
 
 
@@ -4167,7 +4325,7 @@ def snapshot(name, save):
     differing, changed_status = 0, 0
     kept, running = root / f"{name}.notices", service()
     backup = json.loads(kept.read_text(encoding="utf-8")) if not save and kept.exists() else None
-    unreadable, refused, additions = {}, Counter(), {}
+    unreadable, refused, additions, absent = {}, Counter(), {}, {}
     moving, places = {}, {}   # the pages that tell of notices, by the project whose queue they tell of
     if backup:
         places = {group.replace(PROJECT, "/api/v2/projects/" + number): number
@@ -4313,6 +4471,8 @@ def snapshot(name, save):
                            f"{(right.get('evaluationFacts') or {}).get('missed')}")
                 if group == MODEL + "/routing-forecast" and status == 200 and step in CLOSED:   # what the update changes, once
                     a, b = left.get("stored") or {}, right.get("stored") or {}
+                    if (b.get("certification") or {}).get("reason") == "no_evaluation" and b.get("missed", ABSENT) is not None:
+                        fail(f"{group} counts misses where nothing was evaluated")
                     if a.get("missed") == 0 and b.get("missed") is None and not a.get("split") and not b.get("split") and (
                             b.get("certification") or {}).get("reason") == "no_evaluation":
                         result("no good class or defect cohort: forecast leaves an unmeasured count unknown")
@@ -4331,6 +4491,8 @@ def snapshot(name, save):
                 fields.update(reordered(left, right))
                 fields.update(beyond(group, left, right, expected(group)))
                 additions.setdefault(group, {}).update(unnamed(rule, url, left, right))
+                if status == old == 200:
+                    absent.setdefault(group, set()).update(lacking(group, json.loads((folder / str(i)).read_bytes()), json.loads(response.content)))
                 if url.endswith("/photos") and "/inspections/" in url and status == 200 and step == "compare":
                     maps = 0
                     for a, b in zip(left["items"], right["items"]):
@@ -4367,7 +4529,7 @@ def snapshot(name, save):
                                 fail(f"{url} {method} {side} missed {missed(before_model)} -> {missed(after_model)}")
             except (ValueError, UnicodeError):
                 fields.add("bytes")
-    for one in () if step in BEFORE_THE_UPDATE else (*cards_agree(target, urls), *one_moment(target, urls)):
+    for one in () if step in BEFORE_THE_UPDATE else (*cards_agree(target, urls), *one_moment(target, urls), *said_alike(target, urls)):
         fail(one)
     if step == "remove":
         for one in as_restored(target, urls):
@@ -4390,6 +4552,9 @@ def snapshot(name, save):
     for group, joining in additions.items():
         for place, held in sorted(joining.items()):
             fail(f"{group} adds {place} {held}")
+    for group, gone in absent.items():
+        if gone:
+            fail(f"{group} lacks what this release adds {','.join(sorted(gone))}")
     for one in unreadable:
         fail(one)
     sorted_root = root / "line/sorted"
@@ -4417,6 +4582,9 @@ def snapshot(name, save):
     received = notices()
     for one in the_order_holds(received, save):
         fail(f"notices: {one}")
+    if step == "remove" and save and (root / "url").exists():
+        for one in before_the_removal(target, json.loads((target / "notices").read_text(encoding="utf-8")), received):
+            fail(one)
     if not (save or backup) and (root / "url").exists():
         fail("notices: no queue of the backup to hold them against")
     if backup:
@@ -4437,7 +4605,7 @@ def snapshot(name, save):
             for number, (then, waits) in queues.items():
                 own = "" if number == journeyed() else f" of project {list(queues).index(number)}"
                 arrived, new = notices_of(number, received), notices_of(number, fresh)
-                wrong = notices_follow(then, waits, new, arrived_after(then, new, backup)) | against_the_record(number, arrived, waits) | stream(arrived, waits)
+                wrong = {*queue_whole(then, waits)} | notices_follow(then, waits, new, arrived_after(then, new, backup)) | against_the_record(number, arrived, waits) | stream(arrived, waits)
                 if acts("serving") and any(sender(event, waits) is None for event in new):
                     wrong.add("one arrived and nothing proves which server sent it")
                 if not own:
@@ -4459,7 +4627,8 @@ def snapshot(name, save):
                 for number, then, waits in each_queue(saved, now):
                     new = notices_of(number, fresh)
                     for one in sorted(notices_follow(then, waits, new, arrived_after(then, new, saved)) | (
-                            {"the queue is gone"} if waits is QUIET and then is not QUIET else set())):
+                            {"the queue is gone"} if waits is QUIET and then is not QUIET else set()) | (
+                            {"a receiver is registered or gone, and nobody did it"} if then["address"] is not waits["address"] else set())):
                         fail(f"notices of the snapshot{'' if number == journeyed() else ' of another project'}: {one}")
             for url, (group, answer) in moving.items():
                 if wrong := notices_told(group, answer, *queues.get(places[url], (backup, now))
@@ -4477,10 +4646,10 @@ def snapshot(name, save):
                     json.loads(text) if (text := file.read_text(encoding="utf-8")).startswith("[") else [*map(json.loads, text.splitlines())]):
                 fail("notices: one arrived while no server knew the address")
                 break
-    if not save:
-        initial = json.loads((folder / "events").read_text(encoding="utf-8"))
-        if received[:len(initial)] != initial:
-            fail("listener history changed")
+    # What an earlier stage saved of the listener stands as it was: the snapshots and the last samples of the stages without one.
+    earlier = [json.loads(file.read_text(encoding="utf-8")).get("received") or [] for file in root.glob("sample*")]
+    if any(received[:len(one)] != one for one in ([] if save else [json.loads((folder / "events").read_text(encoding="utf-8"))]) + earlier):
+        fail("listener history changed")
     verify_passes(copies)
 
 

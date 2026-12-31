@@ -561,4 +561,4 @@ def test_the_tools_of_an_installation_speak_korean():
                     found.append(f"deploy/{name}:{number}: {words}")
     assert not found, found
     shell = (upgrades.REPO / "deploy/upgrade").read_text(encoding="utf-8")
-    assert re.findall(r"^\s*git checkout .*", shell, re.M) == ['git checkout -q --detach "$next"  # both versions are named above, where the service stops']
+    assert re.findall(r"^\s*git checkout .*", shell, re.M) == ['git checkout --detach -q "$next"  # both versions are named above, where the service stops']
