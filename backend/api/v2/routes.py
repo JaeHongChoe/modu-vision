@@ -46,7 +46,7 @@ from . import training_history, training_curves, model_timing
 from . import inspection_region, evaluation_orientation, inspection_writes, sample_recipe, scratch_recipe
 from backend.engine import model_files
 from . import model_description, model_version, read_form
-from . import approval_revision, listed_files, release_answers
+from . import approval_revision, listed_files, record_wait, release_answers, shared_cards
 from .original_input import INPUT_GUIDANCE, require_original, require_original_bytes
 from . import legacy_inputs, model_binding
 from .model_kind import active_model, job_model_kind, project_model_kind, require_model_kind
@@ -182,7 +182,7 @@ def _engine(call, *args, code: Optional[str] = None, **kwargs):
 
 # ---------------------------------------------------------------- project helpers
 
-def _project(request: Request, *, read_only=False) -> dict:
+def _project(request: Request, *, read_only=False, removing=False) -> dict:
     """The path's project, already resolved and bound to this request by ProjectContextMiddleware; projects of the
     old desktop app (without v2 state) are not addressable here."""
     project = getattr(request.state, "scoped_project", None)
@@ -192,7 +192,14 @@ def _project(request: Request, *, read_only=False) -> dict:
     from . import carried
     # While the project's inspections are being read again after an upgrade or a restore, nothing of it is
     # answered from records that are still being compared: 503 with the progress (start-check reads it).
-    carried.require_ready(project, line=bool(getattr(request.state, "line_key_id", None)))
+    try:
+        carried.require_ready(project, line=bool(getattr(request.state, "line_key_id", None)))
+    except ApiV2Error as exc:
+        from . import unstarted
+        if (exc.code not in (carried.CHECK_FAILED, "record_file_unreadable")
+                or not (removing or unstarted.removal_read(request))):
+            raise
+        return project  # no import, move or transfer can start on this exception
     if read_only:
         return project
     import_files.recover(project)
@@ -225,7 +232,7 @@ def unlinked_inspections(request, project):
     return getattr(state, "unlinked_inspections", {}).get(project["project_dir"], ())
 
 
-def _project_view(project: dict, state: dict, actor=None, *, request=None, detector_evaluation=None) -> dict:
+def _project_view(project: dict, state: dict, actor=None, *, request=None, detector_evaluation=None, brief=False) -> dict:
     from .access import effective_access
     from .sample_project import sample_owner
     photos = state["photos"]
@@ -245,7 +252,7 @@ def _project_view(project: dict, state: dict, actor=None, *, request=None, detec
     resume = "results" if latest_model else "train" if latest else "photos" if photos else "photos"
     cover = min((item for item in photos.items() if not item[1].get("inputIssue")),
                 key=lambda item: item[1]["added_at"], default=None)
-    roles = _roles(project, state, detector_evaluation=detector_evaluation)
+    roles = _brief_roles(project, state) if brief else _roles(project, state, detector_evaluation=detector_evaluation)
     if missing := unlinked_inspections(request, project):
         roles["unlinkedInspections"] = len(missing)
     if project["task"] == "classification" and store.normal_names(state) == []:
@@ -303,6 +310,14 @@ def has_evaluation(state):
     """Does a finished training keep results that a first good label would give a meaning?"""
     return any(job["kind"] == "training" and job.get("last_state") == "done" and not job.get("deletedAt")
                for job in state.get("jobs", {}).values())
+
+
+def _brief_roles(project, state):
+    """The settings alone. A model whose permission nobody computed is one of which it is not known."""
+    roles = {"normalLabel": store.normal_label(state)}
+    if active_model(project, state) or _latest_model(state):
+        roles["automaticPassState"] = "unknown"
+    return roles
 
 
 def _roles(project: dict, state: dict, *, detector_evaluation=None) -> dict:
@@ -408,17 +423,44 @@ def _thumbnail_url(project: dict, photo_id: str) -> str:
 
 # ---------------------------------------------------------------- projects
 
-def _list_card(request, project, actor):
-    """No model needs a photo-level policy check before the first training."""
+LIST_COMPUTE_SECONDS, LIST_WAIT_SECONDS = 1.5, 1.8   # as in ``home_summary``
+PARTITIONS_WAIT = .25
+
+
+def _arrange(project, db):
+    """Finish the splits that an import left open, for the next reader too. The list does not wait for whoever works in the
+    project: none of what it says depends on a split."""
+    lock = store.project_lock(project)
+    if photo_pages.metadata(db)[0].get("partitionsPending") and lock.acquire(
+            timeout=record_wait.seconds(store.v2_dir(project), PARTITIONS_WAIT)):
+        try:
+            photo_pages.finish_partitions(db, project, photo_pages.metadata(db)[0])
+            db.commit()
+        finally:
+            lock.release()
+
+
+def _list_card(request, project, actor, *, brief=False):
+    """No model needs a photo-level policy check before the first training. ``brief``: the page has no time left. The project
+    is in the list with its name, its kind and who may do what; what its model may pass is said to be unknown. So is a project
+    whose records are being compared after an upgrade: nothing passes in it until then, and its own pages say how far it is."""
+    from . import carried
     from .access import role
 
-    with store.project_lock(project), photo_pages.connection(project) as db:
+    if carried.checking(project):
+        brief = True
+        shared_cards.not_kept()
+    with photo_pages.connection(project) as db:
+        if not brief:
+            _arrange(project, db)
+        db.execute("begin")
         settings, counts = photo_pages.metadata(db)
         if not role(settings, actor):
             return None
-        photo_pages.finish_partitions(db, project, settings)
+        if settings.get("partitionsPending"):   # somebody worked in the project: the next list tries again
+            shared_cards.not_kept()
         jobs = photo_pages.records(db, "jobs")
-        full = any(job["kind"] == "training" for job in jobs.values()) or settings.get("photoLabels") is None
+        full = not brief and (any(job["kind"] == "training" for job in jobs.values()) or settings.get("photoLabels") is None)
         if full:
             state = dict(settings, photos=photo_pages.records(db, "photos"), jobs=jobs)
         else:
@@ -426,7 +468,11 @@ def _list_card(request, project, actor):
             cover = db.execute("""SELECT id FROM photos WHERE coalesce(json_extract(body,'$.inputIssue'), '') = ''
                                   ORDER BY added,rowid LIMIT 1""").fetchone()
             state = dict(store.without_photos(settings, counts), jobs=jobs)
-    view = _project_view(project, state, actor, request=request)
+    if any(job.get("last_state") in ("queued", "running", "stopping") for job in jobs.values()):
+        shared_cards.not_kept()
+    view = _project_view(project, state, actor, request=request, brief=brief)
+    if listed_files.waits():
+        shared_cards.not_kept()
     if full:
         return view
     return dict(view, photoCount=counts["total"], coverUrl=_thumbnail_url(project, cover[0]) if cover else None)
@@ -434,12 +480,22 @@ def _list_card(request, project, actor):
 
 @router.get("/projects", responses=output.json_response(output.ProjectListResponse), openapi_extra=policy('read'))
 def list_projects(request: Request, limit: Limit = 100, offset: Offset = 0):
+    return shared_cards.one_answer(request, ("projects", limit, offset), LIST_WAIT_SECONDS,
+                                   lambda: _listed_projects(request, limit, offset))
+
+
+def _listed_projects(request, limit, offset):
     from . import unstarted
     rows, seen = [], []
     actor = getattr(request.state, "team_actor", None)
+    page = shared_cards.Page(request, "projects", LIST_COMPUTE_SECONDS, LIST_WAIT_SECONDS)
     for project in islice(visible_projects(request), offset, None):
         try:
-            if view := _list_card(request, project, actor):
+            try:
+                view, _ = page.ask(project, lambda project=project: _list_card(request, project, actor))
+            except shared_cards.NotInTime:
+                view = _list_card(request, project, actor, brief=True)
+            if view:
                 rows.append(view)
                 seen.append(project)
         except (*unstarted.UNREADABLE, OSError) as exc:
@@ -480,7 +536,7 @@ def _publish_project(request, body, number):
                 one_press.check(receipt.get("inputDigest"), one_press.digest(body.model_dump(exclude_unset=True)))
                 return dict(receipt["result"], access=effective_access(state, actor), idempotentReplay=True)
             from .project_removal import made_and_deleted
-            if made_and_deleted(root, number):
+            if made_and_deleted(root, number, request.app.state.context_registry):
                 raise one_press.deleted("프로젝트")
         return _publish_new(request, body, number)
 
@@ -579,14 +635,15 @@ def _create_project(request: Request, name: str, task: str, *, staging_root: Pat
 
 class StartCheck(BaseModel):
     """Whether the project's inspections are being read again after an upgrade or a restore, and how far
-    (counted in inspections). While it runs every other request of the project answers 503
+    (inspections, or the unit named by recount). While it runs every other request of the project answers 503
     ``upgrade_check_running``."""
     running: bool
     done: int | None = None
     total: int | None = None
+    recount: str | None = None
 
 
-@router.get("/projects/{project_id}/start-check", openapi_extra=policy('direct'))
+@router.get("/projects/{project_id}/start-check", response_model_exclude_unset=True, openapi_extra=policy('direct'))
 def project_start_check(project_id: str, request: Request) -> StartCheck:
     # Not through ``_project``: this is the one request of the project that answers during the check.
     project = getattr(request.state, "scoped_project", None)
@@ -594,7 +651,7 @@ def project_start_check(project_id: str, request: Request) -> StartCheck:
         raise ApiV2Error(404, "not_found", "프로젝트를 찾을 수 없습니다.")
     from . import carried
     state = carried.checking(project)
-    return dict(running=bool(state), **(state or {}))
+    return dict(running=bool(state), **(state or dict(done=None, total=None)))
 
 
 @router.get("/projects/{project_id}", responses=output.json_response(output.ProjectResponse), openapi_extra=policy('read'))
@@ -999,7 +1056,8 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
 @router.delete("/projects/{project_id}", responses=output.json_response(output.ProjectDeleted), openapi_extra=policy('destructive'))
 def delete_project(project_id: str, request: Request, expectedName: str | None = None,
                    expectedPhotos: int | None = None, expectedModels: int | None = None,
-                   expectedHolds: str | None = None, expectedExcluded: int | None = None):
+                   expectedHolds: str | None = None, expectedExcluded: int | None = None,
+                   expectedUndeliveredCorrections: str | None = None, expectedCorrectionIds: str | None = None):
     """Deletes the project permanently: its whole folder (project.json, photos, unlabeled photos, trained models,
     evaluations, saved split, v2 state). Refused while a training job or an import runs (409), and while the old
     desktop renderer has this project open as its current project (409 project_open). Nothing is recoverable from
@@ -1007,7 +1065,7 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
     import shutil
     from backend.api.v2.inspection import protect_deletion
     from backend.api import routes_project as projects
-    project = _project(request)
+    project = _project(request, removing=True)
     root = Path(request.app.state.project_dir).resolve()
     folder = Path(project["project_dir"]).resolve()
     if folder.parent != root or folder.is_symlink():
@@ -1028,17 +1086,22 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         # Read without storing anything: the project is refused or deleted, never changed first.
         state = store.preview_state(project)
         _check_approval_revision(request, state)
-        from .project_removal import inventory, summary
-        shown = summary(project, state)
-        try:
-            holds = json.loads(expectedHolds) if expectedHolds is not None else shown["holds"]
-        except ValueError:
-            raise ApiV2Error(422, "invalid_request", "합격 보류 건수를 다시 확인하십시오.") from None
+        from .project_removal import accepts_statements, check_summary, inventory, reviewed_removal, summary
+        from .decision_records import corrections_on_removal, settle_removal
+        corrections = corrections_on_removal(project, state)
+        shown = summary(project, state, corrections)
+        # Older pages only confirmed the other counts. They cannot approve losing
+        # corrections. A card carries its own snapshot, checked by settle_removal.
+        missing = expectedUndeliveredCorrections is None and reviewed_removal.get() is None
+        legacy = any(value is not None for value in (expectedName, expectedPhotos, expectedModels, expectedExcluded, expectedHolds))
+        unknown = corrections.count is None and (corrections.receiver is not False or corrections.lost_ledger)
+        if (missing and (legacy and corrections.count != 0 or unknown)
+                or not check_summary(shown, expectedHolds, expectedUndeliveredCorrections, expectedCorrectionIds)):
+            raise ApiV2Error(409, "project_removal_changed", "삭제할 자료가 바뀌었습니다. 수량을 다시 확인하십시오.", details=shown)
         if (expectedName is not None and expectedName != shown["name"]
                 or expectedPhotos is not None and expectedPhotos != shown["photos"]
                 or expectedExcluded is not None and expectedExcluded != shown["excluded"]
-                or expectedModels is not None and expectedModels != shown["models"]
-                or holds != shown["holds"]):
+                or expectedModels is not None and expectedModels != shown["models"]):
             raise ApiV2Error(409, "project_removal_changed", "삭제할 자료가 바뀌었으니 이름과 수량을 다시 확인하십시오.",
                              details=shown)
         project["name"] = shown["name"]
@@ -1049,12 +1112,29 @@ def delete_project(project_id: str, request: Request, expectedName: str | None =
         # First an atomic rename to a hidden name, so a half-removed folder is never listed or opened as a project.
         tombstone = root / f".deleted-{project['id']}-{uuid.uuid4().hex[:8]}"
         from .inspection import actor
-        from .project_removal import guard_removal, open_work, write_record
-        holds = shown["holds"]
-        work = open_work(project)
-        if work:
-            removed.update(secondChecks=work[0], undecided=work[1])
-        with guard_removal(project):
+        from .project_removal import guard_removal, write_record
+        settle_removal(project, removed, corrections, state=state)
+        with guard_removal(project) as review:
+            current = review.corrections if review else corrections_on_removal(project, state)
+            final = summary(project, state, current, review=review)
+            if not accepts_statements(shown, final):
+                raise ApiV2Error(409, "project_removal_changed", "삭제할 자료가 바뀌었습니다. 수량을 다시 확인하십시오.", details=final)
+            work = final["secondChecks"], final["undecided"]
+            holds = final["holds"]
+            if holds:
+                holds = {key: value for key, value in holds.items() if key not in ("secondChecks", "undecided")}
+            parts = list(current.unreadable)
+            if None in work:
+                parts.append("두 번째 확인 대기 및 판정하지 않은 재검")
+            removed.update(secondChecks=work[0], undecided=work[1], **current.fields())
+            if parts:
+                removed["unreadableParts"] = parts
+            if number:   # Before the folder goes: a deletion that nobody can tell of later is not begun.
+                try:
+                    request.app.state.context_registry.request_deleted(number, project["id"])
+                except (OSError, sqlite3.Error) as exc:
+                    raise ApiV2Error(503, "storage_unavailable",
+                                     "삭제 기록을 저장하지 못해 프로젝트를 지우지 않았습니다. 저장 공간을 확인한 뒤 다시 시도하십시오.") from exc
             os.replace(folder, tombstone)
         write_record(root, project, actor(request), removed, work, holds, request=number)
         shutil.rmtree(tombstone, ignore_errors=True)
@@ -1273,6 +1353,36 @@ def register_imported_classes(state, annotation):
             state["labels"].append(cls)
 
 
+def _import_receipt(db, state, number):
+    """What this number of a request imported, however long ago."""
+    if found := (state.get("import_keys") or {}).get(number):
+        return found
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_receipts'").fetchone():
+        if row := db.execute("SELECT body FROM import_receipts WHERE number=?", (number,)).fetchone():
+            return json.loads(row[0])
+
+
+def _sent_by(db, job_id, request):
+    """Whether the person of this request sent an import whose number was kept without the person. Its photos tell it, the
+    excluded ones too. Where none does, the request is refused: a second import and another person's answer are both wrong."""
+    actor = getattr(request.state, "team_actor", None)
+    row = db.execute("SELECT body FROM jobs WHERE id=?", (job_id,)).fetchone()
+    ids = json.dumps((json.loads(row[0]).get("kept") if row else None) or [])
+    owners = set()
+    for table in ("photos", "excluded_photos"):
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+            owners.update(owner for owner, in db.execute(
+                f"SELECT DISTINCT json_extract(body,'$.addedById') FROM {table} WHERE id IN (SELECT value FROM json_each(?))", (ids,)))
+    owners.discard(None)
+    if owners:
+        return actor is not None and owners == {actor["id"]}
+    if actor is None:
+        return True   # a server without accounts has one person
+    raise ApiV2Error(409, "import_sender_unknown",
+                     "이전 버전에서 받은 요청 번호라 누가 보냈는지 확인할 수 없어 가져오지 않았습니다. "
+                     "사진 목록에 이미 있는지 확인한 뒤, 없으면 새 요청으로 가져오십시오.")
+
+
 def _import(request: Request, project: dict, entries, forced_label: Optional[str], key: Optional[str], jid: str,
             *, exchange=None, part_key=None, expected_normal=None) -> dict:
     from PIL import Image, UnidentifiedImageError
@@ -1287,10 +1397,11 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
         state, counts = photo_pages.metadata(db)
         state.update(photos={}, jobs={})
         if key is not None:
-            keys = state.get("import_keys", {})
-            seen = keys.get(number)
-            if seen is None and (keys.get(key) or {}).get("fingerprint") == fingerprint:
-                seen = keys[key]  # An earlier version kept the bare number: only the same photos are its repetition.
+            seen = _import_receipt(db, state, number)
+            if seen is None:   # An earlier version kept the bare number: only the same photos of the same person repeat it.
+                bare = _import_receipt(db, state, key)
+                if bare and bare["fingerprint"] == fingerprint and _sent_by(db, bare["job_id"], request):
+                    seen = bare
             if seen is not None:
                 if seen["fingerprint"] != fingerprint:
                     raise ApiV2Error(409, "idempotency_conflict",
@@ -1304,7 +1415,7 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
             (exchanged[path].get("label"), path.name, upload) for path, upload in entries
         ]
         if project["task"] == "classification":
-            check_import_roles(state, (label for label, _, _ in planned), expected_normal)
+            check_import_roles(store.without_photos(state, counts), (label for label, _, _ in planned), expected_normal)
         from backend.api.v2 import labelme
         annotations, sidecars = (labelme.annotations(entries, MAX_FILE_BYTES)
                                  if exchange is None and project["task"] in ("anomaly","detection","segmentation") else ({}, set()))
@@ -1511,8 +1622,12 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
             if key is not None:
                 keys = state.setdefault("import_keys", {})
                 keys[number] = {"job_id": job_id, "fingerprint": fingerprint, "at": time.time()}
-                for old in sorted(keys, key=lambda k: keys[k]["at"])[:-IDEMPOTENCY_KEPT]:
-                    del keys[old]  # the newest keys are kept; a resend comes soon after its request
+                # The settings of the project keep the newest. The others go to a table, and none is ever forgotten.
+                older = sorted(keys, key=lambda k: keys[k]["at"])[:-IDEMPOTENCY_KEPT]
+                if older:
+                    db.execute("CREATE TABLE IF NOT EXISTS import_receipts(number TEXT PRIMARY KEY, body TEXT NOT NULL)")
+                    db.executemany("INSERT OR REPLACE INTO import_receipts VALUES(?,?)",
+                                   [(old, json.dumps(keys.pop(old))) for old in older])
             batch_files.publish()
             photo_pages.append(db,project,state,counts)
             db.commit()
@@ -1794,17 +1909,19 @@ def _record_corrections(request, project, state, ids, label, reason):
 def check_destination(state, label, expected):
     if expected is None or not label:
         return
-    current = store.role_key(label) == store.role_key(state.get("normal_label") or "")
+    current = label_names.is_good(state, label)
     if current != expected:
         raise ApiV2Error(409, "label_role_changed", "양품 지정이 바뀌었으니 대상 이름표를 다시 확인하십시오.",
                          details={"label": label, "normal": current, "normalLabel": state.get("normal_label")})
 
 
 def check_import_roles(state, labels, expected):
+    """``expected``: the good label that the person saw. Is each of these names good by it, and by the one of now?"""
     if expected is not None:
+        seen = dict(state, normal_label=expected or None, normal_aliases=[])
         for name in set(labels):
             if name:
-                check_destination(state, name, store.role_key(name) == store.role_key(expected))
+                check_destination(state, name, label_names.is_good(seen, name))
 
 
 def _bulk_move(request, project, body):
@@ -2044,7 +2161,9 @@ def _label(state: dict, name: str) -> str:
 async def create_label(project_id: str, request: Request):
     """``{"name"}``: an empty label. It has no folder until a photo gets it, so training never sees a class without
     photos; training refuses while any label has fewer than two photos (422 not_enough_photos)."""
-    project = _project(request)
+    # The first line record can be getting its sequence number. On the event
+    # loop require_ready cannot wait for that writer, even for a single row.
+    project = await run_in_threadpool(_project, request)
     if project["task"] not in ("detection","segmentation"):
         _classification(project)
     body = await _body(request, LabelBody)
@@ -2379,8 +2498,12 @@ def _duration_device(request, project):
 def _scratch_facts(request, project, state, speed, advanced=None):
     """What the page says before a one-click classification training that starts from nothing; None for all others.
     With ``advanced`` the same question about a further candidate of the automatic training."""
+    return _scratch_and_backbone(request, project, state, speed, advanced)[0]
+
+
+def _scratch_and_backbone(request, project, state, speed, advanced=None):
     if project["task"] != "classification":
-        return None
+        return None, None
     state = {**state, "photos": {pid: dict(p) for pid, p in state["photos"].items()}}
     try:
         _prepare_split(project, state, None)
@@ -2388,13 +2511,14 @@ def _scratch_facts(request, project, state, speed, advanced=None):
                                    input_state=state, advanced=advanced,
                                    model=(advanced.model or "recipe") if advanced else None)
     except ApiV2Error:  # no engine or no usable GPU: the page says that instead
-        return None
+        return None, None
     chosen = sample_recipe.settings(project, state, config, advanced, advanced is not None)
-    return scratch_recipe.facts(state, config.config_overrides or {}, chosen and chosen.model_dump(exclude_none=True))
+    defaults = config.config_overrides or {}
+    return scratch_recipe.facts(state, defaults, chosen and chosen.model_dump(exclude_none=True)), defaults.get("backbone")
 
 
-def _duration_basis(request, project, state, speed, scratch=None):
-    basis = durations.basis(request,project,state,speed,_training_profile(request))
+def _duration_basis(request, project, state, speed, scratch=None, backbone=None):
+    basis = durations.basis(request, project, state, speed, _training_profile(request), backbone)
     if scratch:  # every strength trains alike; times of the shorter trainings from before this rule do not count
         basis.update(preset="precise", scratchRounds=scratch["rounds"])
     if sample_recipe.is_sample(project, state):
@@ -2413,8 +2537,8 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
     if measuredTimes:  # the settings page asks only for the per-photo times this server recorded for each model kind
         return dict(estimatedSeconds=None, basis=None, measuredTimes=model_timing.measured_times(request, project))
     state = store.read_state(project)
-    scratch = _scratch_facts(request, project, state, speed)
-    basis = _duration_basis(request, project, state, speed, scratch)
+    scratch, backbone = _scratch_and_backbone(request, project, state, speed)
+    basis = _duration_basis(request, project, state, speed, scratch, backbone)
     from backend.engine.training_recipes import initialization
     from . import model_use, review_queue, task_availability, training_device
     # The training screen states an unusable GPU before anyone presses start (same sentence as the preflight).
@@ -2557,7 +2681,7 @@ def _candidate_estimate(request, project, body, validation_only, *, automatic=Fa
         return dict(estimatedSeconds=None,basis=None)
     state, defaults, options, _ = _training_preview(request, project, body, automatic=automatic)
     scratch = scratch_recipe.facts(state, defaults, options)
-    basis = dict(_duration_basis(request, project, state, body.speed, scratch),
+    basis = dict(_duration_basis(request, project, state, body.speed, scratch, defaults.get("backbone")),
                  device=durations.device_kind(defaults.get("getitune_device") or _server_device(request)))
     if body.advanced is not None:  # a one-button run records the sample and rounds, not advanced options
         basis["advanced"] = options
@@ -2799,7 +2923,8 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
                   **training_importers(state["photos"].values()),
                   reviewedBy=sorted({p["reviewedBy"] for p in state["photos"].values() if not imported_label(p)
                                      if p.get("split") and p.get("reviewedBy")}),
-                  durationBasis={**_duration_basis(request,project,state,speed,scratch),
+                  durationBasis={**_duration_basis(request, project, state, speed, scratch,
+                                                    (config.config_overrides or {}).get("backbone")),
                                  "device": durations.device_kind((config.config_overrides or {}).get("getitune_device") or config.device), **({"advanced": given} if advanced and (given := config.config_overrides.get("advanced")) else {}),
                                  **({"validationOnly": True} if validation_only else {})},
                   created_by=getattr(request.state, "team_actor", {}).get("username", "process-token"))
@@ -3659,6 +3784,8 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
                 project, model_id, lambda: classification_assessment.read(project, live, model_id, recorded))
             if assessment:
                 result = dict(result, validationPolicy=assessment.policy)
+                if assessment.forecast:
+                    result["settingsForecast"] = dict(assessment.forecast, settingsRevision=_policy_revision(live))
         result = dict(result, operatingEvidence=_operating_evidence(project, model_id, result, live, tell_waiting=tell_waiting))
         if includeCurrentLabels and project["task"] == "classification":
             # Keep frozenResults and every mistake's training answer unchanged. The correction UI
@@ -4344,8 +4471,8 @@ def _anomaly_predict(project, model_id, data, name, policy_state=None, runtime=N
             keep_answer(output)
             # Not a defect measurement, and never a pass: a person looks at the capture.
             output.update(verdict="REVIEW", reason=anomaly.CAPTURE_FAULT, heldModelGood=False, captureFault=fault)
-    except inspection_writes.InspectionStopped:
-        raise
+    except (inspection_writes.InspectionStopped, NotKnownYet):
+        raise   # an evaluation that a job is making is no failure of this photo
     except Exception:
         logging.getLogger(__name__).exception("PatchCore prediction failed")
         output["processingError"] = "processing_failed"
@@ -4700,7 +4827,7 @@ def reevaluate(project_id: str, model_id: str, request: Request,
             number = one_press.digest([number, evaluation_jobs.asked_now(project)])
             fingerprint = one_press.digest([model_id, expectedRegionRevision])
             request.state.evaluation_key = [number, fingerprint]
-            pending = evaluation_jobs.previous(project, number, fingerprint)
+            pending = evaluation_jobs.previous(project, number, fingerprint, [model_id])
             if isinstance(pending, dict):
                 return pending
             # A restart between publishing the evaluation and updating the polling receipt
@@ -4709,6 +4836,7 @@ def reevaluate(project_id: str, model_id: str, request: Request,
             for report in entry.get("evaluations") or ():
                 if report.get("requestDigest") == number:
                     one_press.check(report["inputDigest"], fingerprint)
+                    evaluation_jobs.require_models(project, [model_id])
                     return dict({k: v for k, v in report.items() if k not in ("requestDigest", "inputDigest")},
                                 idempotentReplay=True)
             if pending is not None:

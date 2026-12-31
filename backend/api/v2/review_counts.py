@@ -130,13 +130,17 @@ def model_outlook(request, project, model_id):
 
     The answer of ``/routing-forecast`` and of anything else that shows the same numbers. ``progress`` is None for
     tasks and modes that have no automatic pass. Both parts take the stored evaluation from one reading (``seen``), and
-    settings that changed while it was computed start it again: one answer describes one moment."""
-    from . import pass_progress, routing_forecast
+    settings that changed while it was computed start it again: one answer describes one moment, and names it by the
+    settings revision and the newest evaluation."""
+    from . import pass_progress, routes, routing_forecast, stored_results
 
     def compute():
         seen = {}
         out = routing_forecast.forecast(request, project, model_id, seen)
-        return dict(routing_forecast.told(out), progress=pass_progress.build(project, model_id, seen, out["held"]))
+        history = stored_results.row(project, model_id).get("evaluations") or ()
+        newest = max(history, key=lambda item: item.get("evaluatedAt") or 0, default={})
+        return dict(routing_forecast.told(out), progress=pass_progress.build(project, model_id, seen, out["held"]),
+                    settingsRevision=routes._policy_revision(seen["state"]), evaluationId=newest.get("id"))
     return at_one_moment(compute, lambda: settings(project, model_id))
 
 

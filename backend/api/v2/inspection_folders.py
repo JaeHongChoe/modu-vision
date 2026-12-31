@@ -241,6 +241,8 @@ def open_directory(value, kind, *, allowed, own):
             if kind == "output":
                 mode |= os.W_OK
             if not os.access(".", mode, dir_fd=fd, effective_ids=True):
+                if kind == "output" and os.fstatvfs(fd).f_flag & os.ST_RDONLY:
+                    raise OSError(errno.EROFS, "read-only output")
                 raise PermissionError
         except FileNotFoundError as exc:
             raise ApiV2Error(422, "folder_missing", "서버에 해당 폴더가 없습니다.") from exc

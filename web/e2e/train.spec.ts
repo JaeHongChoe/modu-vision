@@ -451,7 +451,11 @@ test('후보 시험이 끝나면 검증으로 고른 후보를 보이고, 검증
     ),
   ).toBeVisible();
   await expect(
-    search.getByText(/검증: 불량을 양품으로 오분류 \d+장 · 과검출 \d+장 · 재검 \d+장/).first(),
+    search
+      .getByText(
+        /검증: 불량을 양품으로 오분류 \d+장 · 과검출 \d+장 · (?:재검|사람이 확인할 사진) \d+장/,
+      )
+      .first(),
   ).toBeVisible();
   await expect(search.getByText(/이 숫자는 검증 사진으로 구한 것이며/)).toBeVisible();
   // 후보 직접 지정: 2~4개

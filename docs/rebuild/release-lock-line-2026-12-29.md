@@ -81,6 +81,108 @@ N은 서로 다른 판정 번호의 수다. 한 판정이 여러 표에 있어�
 - **도우미의 카드.** 합격을 적는 카드는 만들지 않는다. 라인 키의 카드는 회수뿐이다. 다만 그 카드의 "장비를 다시 연결하려면 새 라인 키가 필요합니다."(`approval_loss.py`)는 이번 버전에서 새 키를 발급하지 않으므로 화면을 맡은 작업이 고친다.
 - **사본, 통보, 내려받기.** 새 형식은 없다. 문자 읽기 묶음은 두 값을 열어도 합격을 내지 않게 했다. 다른 묶음과 같고, 양쪽의 규칙 가운데 엄격한 쪽이다.
 
+### 합격 1,000,000건이 모두 재검일 때 걸린 시간
+
+이번 버전에서는 모델이 혼자 합격시킨 이전 기록이 전부 재검이 된다. 검사 200건에 나눈 합격 1,000,000건으로 화면의 요청을 잰 값이다(`backend/tests/bench_held_passes_2026_12_29.py`, 개발 서버, 단위 초, 처음 한 번과 그 뒤 세 번). 같은 서버에서 다른 시험이 함께 돌고 있었다. 1분 부하는 막는 것이 없을 때 28~42, 이번 버전일 때 25~26이었다.
+
+|요청|막는 것이 없을 때: 가운데 / 가장 느림|이번 버전: 가운데 / 가장 느림|보류된 합격을 읽는 범위|
+|---|---|---|---|
+|검사 하나(사진 5,000장)|0.16 / 0.23|0.15 / 0.19|그 검사만|
+|검사 안에서 재검, 합격으로 거르기(사진 한 장인 검사)|0.08, 0.09 / 0.09|0.06, 0.08 / 0.09|그 검사만|
+|검사 목록|0.37 / 0.51|1.06 / 1.21|목록에 보이는 검사마다|
+|전체 현황|0.65 / 1.14|**2.18 / 2.77**|모든 검사, 전부|
+|전체 현황의 하루|0.85 / 1.11|1.22 / 1.48|그날의 기록|
+|오늘|0.08 / 0.08|0.90 / 1.00|전부(`waiting_models`, 검사마다 묶어 셈)|
+|확인할 목록 / 1,000건 뒤|0.08, 0.05 / 0.08|0.43, 1.79 / 1.97|앞에서부터 보이는 곳까지|
+|검색: 재검|**42.2 / 43.3**|0.55 / 0.60|전부(임시 표로 옮김)|
+|검색: 합격|0.12 / 0.13|1.16 / 1.27|전부(임시 표로 옮김)|
+|추이 30일|0.11 / 0.13|1.04 / 1.31|전부(임시 표로 옮김)|
+|변화 감지 30일|**72.3 / 98.0**|**113.4 / 113.9**|기간의 모든 기록을 본문까지|
+
+- 잠금 때문에 2초를 넘은 것은 전체 현황 하나다. 검사 200건의 수를 검사마다 따로 센다.
+- 변화 감지 화면은 잠금이 없어도 1분을 넘는다. 하루씩 모든 기록의 본문을 읽기 때문이다(`drift.day_rows`). 재검이 거의 없는 프로젝트의 재검 검색도 전부를 훑어 수십 초가 걸린다. 둘 다 이 작업 전부터 있던 것이고 고치지 않았다.
+- 무엇이 막는지 묻는 일 자체는 0.05초다.
+- 업데이트 뒤 처음 색인을 채우는 데 이 양에서 232초와 406초가 걸렸다. 그동안의 건수는 아래에 있다.
+
+### 색인을 채우는 동안과 장부가 없을 때 (R682, H1~H4, H8)
+
+업데이트 뒤 기록의 색인을 채우는 동안, 색인보다 새 기록이 2,000건을 넘을 때, 그리고 장부 파일이 없을 때에는 어떤 합격을 멈춰야 하는지 싸게 알 수 없다. 이제 그동안에는 모델이 혼자 준 합격을 모두 재검으로 센다. 사람이 준 합격은 그대로 합격이다. 어느 화면, 파일, 답도 사진 자체의 판정보다 합격을 많이 말하지 않는다.
+
+**합계를 읽는 출구:** 검사 요약과 그 필터, 검사 목록, 개요, 오늘, 확인 목록, 검색, 추이, 지운 검사의 요약. 보고서, 판정 파일, 알림, 사본, 프로젝트 삭제는 사진마다 묻는다.
+
+|항목|전|지금|
+|---|---|---|
+|H1. 색인보다 새 기록이 2,000건을 넘음|색인이 완전하다고 보고 새 기록의 합격을 셈|색인이 완전하지 않다고 보고 모두 재검|
+|H2. 장부 파일이 없는 프로젝트의 검사 답(`GET` 검사 한 건)|HTTP 200, 합격 1, 재검 없음. 사진 한 장의 답은 재검|HTTP 200, 재검 1. 사진 한 장의 답과 같음|
+|H2. 같은 프로젝트의 검사 목록, 개요, 지운 검사의 요약|합격 1|재검 1|
+|H3. 업데이트 뒤 색인을 채우는 동안|확인 목록과 오늘은 이전 합격을 빠뜨리고, 추이와 검색은 합격으로 셈|모두 재검으로 셈. 기록 수도 세지 못한 큰 장부(20,000건 초과)는 확인 목록이 503 `records_preparing`|
+|H4. 읽는 사이에 불합격이 저장됨|앞뒤 두 순간이 한 답에 섞일 수 있음|한 순간의 답이거나, 다시 셈. 세 번 모두 바뀌면 503 `settings_changing`|
+|H8. 드리프트 감시가 본 장부|다른 연결로 다시 읽어 다른 순간일 수 있음|답을 만든 연결이 읽은 장부로 물음|
+
+H2에서 첫 검토자의 시험은 장부가 없는 프로젝트에 잠금 이유와 합격 0을 요구한다. 지금 답이 그렇다. 그 시험이 옳은 이유로 계속 실패할 경우는 알지 못한다. 업데이트 뒤 첫 시작은 장부를 검사 파일에서 다시 만들므로, 장부가 없는 상태는 그 전이나 파일을 잃은 때뿐이다.
+
+**H4에서 한 번의 읽기로 묶은 곳.** 하루 요약은 멈춘 합격과 기록을 한 트랜잭션에서 읽는다. 추이와 검색은 전부터 그랬다. 검사 목록, 개요, 변화 보고서는 검사마다 파일이 따로 있어 한 트랜잭션으로 묶을 수 없다. 장부를 오래 열어 두면 판정을 저장하는 사람이 503을 받으므로, 앞뒤를 견주고 달라졌으면 다시 센다. 확인 목록(`review_queue.py`, `waiting_rows`)은 두 사람 확인 작업이 한 트랜잭션으로 고쳤고 `dd30d8f05e`에서 합쳐졌다.
+
+**고치기 전 코드에서의 시험.** 합친 줄기 `2ae3f154cb`에 새 시험 파일만 넣고 돌렸다.
+
+|시험|이전 코드에서 실패|이전 코드에서 통과|
+|---|---:|---:|
+|색인, 장부 없음(H1~H3)|38|27|
+|한 순간의 답(H4, H8)|7|1|
+|라인 요청의 번호(R693)|8|0|
+
+한 순간의 답에서 양쪽 모두 통과하는 1건은 전부터 장부 하나만 한 번에 읽던 출구다. 색인 시험에서 양쪽 모두 통과하는 27건은 사람이 준 합격과, 기록 자체가 이미 재검인 상태다. 수리가 지나쳐 사람의 합격까지 재검으로 바꾸지 않는지 지킨다.
+
+**시간.** 합격 1,000,000건, 검사 200건에서 다시 쟀다(같은 벤치, 개발 서버, 초, 가운데 / 가장 느림, 1분 부하 28~55).
+
+|요청|색인이 찼을 때|색인을 채우는 동안|기록 수도 세기 전|
+|---|---|---|---|
+|검사 하나와 그 필터|0.11 이하 / 0.13|0.10 이하 / 0.10|0.10 이하 / 0.15|
+|검사 목록|0.31 / 0.47|0.32 / 0.35|0.35 / 0.42|
+|전체 현황 / 그날|0.89, 0.94 / 1.17|0.77, 1.03 / 1.70|0.62, 0.89 / 0.96|
+|오늘|0.90 / 1.41|**32.3 / 35.1**|**29.1 / 30.0**|
+|확인할 목록 / 1,000건 뒤|0.31, 2.00 / 2.59|**33.7, 28.5 / 35.7**|**41.9, 38.7 / 42.2** 뒤 503|
+|검색 재검, 합격|0.62, 0.66 / 1.01|0.55, 0.86 / 0.92|4.1, 4.4 / 4.7 뒤 503|
+|추이 30일|0.82 / 0.91|1.37 / 1.62|4.19 / 4.50|
+|변화 감지 30일|3.31 / 3.84|3.26 / 3.39|4.01 / 4.43|
+
+이만한 장부에서 오늘과 확인할 목록은 색인이 다 찰 때까지 30~40초가 걸린다. 색인이 없으면 이 두 화면의 앞선 질문이 장부 전체를 읽기 때문이다(`waiting_records.unread`, `photo_candidates`). 세기 전에 거절하는 답도 이 읽기 뒤에 나와서 그만큼 늦다. 이 읽기는 이 작업 전부터 있었고 고치지 않았다. 20,000건에서는 두 화면 모두 약 1.2초 이하다. 색인을 채우는 일은 업데이트 뒤 한 번이고, 이 양에서 4~7분이었다. 이 문단과 위의 표는 `84804cc527`까지의 값이다. 그 뒤 `3b9deb924a`에서 두 화면의 기다림을 약 4초로 제한했다(8절의 R740).
+
+### 답을 받지 못한 라인 요청 (R693)
+
+- 요청이 도착하면 모델을 돌리기 전에 판정 번호와 사진 해시를 한 번의 저장으로 남긴다. 저장하지 못하면 모델을 돌리지 않는다.
+- 소유가 남은 3건은 서버를 다시 시작해야만 풀렸다. 그동안 라인은 503 `decision_pending`을 받았다. 이제 요청이 끝나면 바로 풀린다. 그 순간 장부가 잠겨 있으면 프로세스가 기억해 두고 다음 순회에서 저장하며, 그 사이에 다시 온 요청도 받는다.
+- 해시가 없던 4건은 키를 잡은 직후 장부가 잠긴 경우다. 이유 `processing_failed`가 해시보다 먼저 정해졌다. 이제 사진을 읽은 직후 해시를 넣는다.
+- 답을 받지 못한 요청을 900초 동안 아무도 다시 보내지 않으면, 받은 번호 그대로 재검 기록이 된다. 이유는 `processing_failed`다.
+- 503 답의 `details.decisionId`, 다시 보낸 요청의 답, 기록은 모두 같은 번호다. 보낸 쪽이 결과를 찾는 방법은 설명서 `line-connection.md` 6.4에 있다.
+
+### 첫 검토자의 시험 파일 (`test_crosscheck_heldjoin_2026_12_30.py`)
+
+첫 검토자가 01-04까지 다시 읽을 수 없어 조정자가 정한 대로 고쳤다(`561975d287`, 이 파일만). 이전 코드(`2ae3f154cb`에 이 파일만)에서 아홉 건 모두 실패했고, 수리한 코드에서는 여덟 건이 통과했다. H5는 그때 예상 실패였고, 두 사람 확인 작업을 합친 뒤에는 필요 없어 빠졌다.
+
+|시험|지금|
+|---|---|
+|H1|기대를 바꿈. `held.ready`를 더 요구하지 않는다. 이만큼 새 기록이 있으면 색인을 완전하다고 보지 않기 때문이다. 이전 코드의 답은 합격 5, 검색 5, 멈춘 수 2,000|
+|H2|예상 실패 표시만 뗌|
+|H3, 색인이 차지 않았을 때 다른 곳의 불합격|예상 실패 표시만 뗌|
+|H3, 잠긴 버전에서 채우는 동안|예상 실패 표시만 뗌|
+|H4, 모델의 합격|형식을 바꿈. 사람이 요약 곁에서 저장하고 장부를 기다린다. 두 읽기가 한 트랜잭션이라 그 안에 끼어드는 저장은 이제 잠긴 장부에 걸린다. 이전 코드의 답은 앞도 뒤도 아닌 합격 1, 불합격 1|
+|H4, 사람의 합격|위와 같음|
+|H5, 지운 마지막 줄|두 사람 확인 작업이 고쳤고 그쪽이 시험을 뺐다. 목록을 한 순간에 읽는다|
+|H8, 앞 절반|예상 실패 표시만 뗌|
+|손으로 합친 곳의 거래|형식을 바꿈. `stops.ledger`는 연결이 아니라 그 연결이 읽은 장부다. 감시가 읽는 동안에도 그 뒤에도 두 번째 연결을 열지 않는지 묻는다. 이전 코드는 읽은 뒤에 두 번째 연결을 연다|
+
+### 두 사람 확인 작업과 합치며 정한 것 (`dd30d8f05e`)
+
+|파일|정한 것|
+|---|---|
+|`held_now.py`|한 검사에서 멈춘 수는 그쪽의 `Held.counted`(`trend_run_passes`)가 말한다. 그 수를 쓸 수 없으면 이쪽의 `Held.inside`가 검사의 사진마다 묻는다. 그 자리에서 `Held.of`로 묻던 길은 뺐다. 목록은 그쪽의 `waiting_rows`가 한 트랜잭션에서 읽고, 나눠 읽던 이쪽의 길은 뺐다. 색인을 채우는 동안의 규칙(`rest`, `passes`)과 `LedgerSeen`, `Moment`는 이쪽 것이다. 이름이 겹친 이쪽의 `counted`는 `facts`로 바꿨다. 큰 장부의 거절은 `_countable` 하나가 두 목록에 함께 쓰인다|
+|`home_summary.py`|이쪽의 `at_one_moment`를 남기고, 그 읽기가 그쪽의 `sums=True`를 쓴다|
+|`inspection.py`|`status`는 그쪽의 `_held_together`를 쓰고, 그 안에서 수를 쓸 수 없을 때의 길만 `inside`다. 검사 목록은 이쪽의 `at_one_moment`로 읽는다|
+|`test_crosscheck_heldjoin_2026_12_30.py`|H5, H6, H7과 H8의 뒤 절반은 그쪽, 나머지는 이쪽 것이다|
+
+`test_held_numbers_2026_12_30.py`는 두 번째 길을 `of` 대신 `inside`로 지켜본다. 묻는 것은 같다.
+
 ## 4. 이전 버전이 자동으로 합격시킨 사진의 사본
 
 업데이트한 뒤 첫 시작에 합격 폴더를 떠나 지금 판정의 폴더로 간다. 설계의 D7을 이렇게 고쳤다.
@@ -133,15 +235,17 @@ N은 서로 다른 판정 번호의 수다. 한 판정이 여러 표에 있어�
 
 ### 두 값을 이름으로 여는 시험
 
-`opened_release`를 부르는 파일은 226개다(`git grep -l opened_release -- 'backend/tests/test_*.py'`). 75개는 파일 전체를, 151개는 그 기능에 관한 시험 함수나 준비 단계만 연다. 나머지는 모두 나가는 값으로 돈다. 지우거나 건너뛰거나 예상 실패로 바꾼 시험은 없다.
+`opened_release`를 부르는 파일은 292개다(`git grep -l opened_release -- 'backend/tests/test_*.py'`, `49645cb2fd`에서 셈). 95개는 파일 전체를, 197개는 그 기능에 관한 시험 함수나 준비 단계만 연다. 나머지는 모두 나가는 값으로 돈다. 지우거나 건너뛰거나 예상 실패로 바꾼 시험은 없다.
+
+아래 무리의 수는 281개였을 때(`202b5bd480`) 센 것이다. 그 뒤에 12개가 더해지고 하나가 빠졌다. 더해진 것은 다른 작업의 시험과 R682, H4, R693의 시험이다.
 
 |무리|파일|여는 까닭|
 |---|---|---|
-|라인의 요청, 답, 키, 사진, 확인, 시간|53|라인의 기능 자체를 시험한다. 닫힌 버전에서는 첫 요청이 403이다|
-|합격 폴더의 사본|24|모델이 혼자 합격시킨 사진의 사본이 합격 폴더에 들어가고 나오는 규칙이다. 닫힌 버전에서는 들어가는 파일이 없다|
-|이전 기록, 오래된 검사 파일, 업데이트, 복원|40|모델이 모든 사진을 합격시키는 상황에서 사람의 불합격이 사라지지 않는지, 이전 버전이 준 합격이 언제 끝나는지 본다|
-|모델 혼자의 합격을 여는 조건과 끝내는 것|30|현장 근거, 드리프트, 검사 영역, 모델 파일, 이름표, 이름이 바뀐 양품 이름표, 표본이 합격을 열거나 멈추는지 본다|
-|같은 판정이 모든 출구에서 같은지|79|목록, 파일, 보고서, 통보, 두 사람 확인이 모델이나 라인의 합격을 같게 말하는지 본다. 합격이 없으면 견줄 것이 없다|
+|라인의 요청, 답, 키, 사진, 확인, 시간|59|라인의 기능 자체를 시험한다. 닫힌 버전에서는 첫 요청이 403이다|
+|합격 폴더의 사본|26|모델이 혼자 합격시킨 사진의 사본이 합격 폴더에 들어가고 나오는 규칙이다. 닫힌 버전에서는 들어가는 파일이 없다|
+|이전 기록, 오래된 검사 파일, 업데이트, 복원|42|모델이 모든 사진을 합격시키는 상황에서 사람의 불합격이 사라지지 않는지, 이전 버전이 준 합격이 언제 끝나는지 본다|
+|모델 혼자의 합격을 여는 조건과 끝내는 것|47|현장 근거, 드리프트, 검사 영역, 모델 파일, 이름표, 이름이 바뀐 양품 이름표, 표본이 합격을 열거나 멈추는지 본다|
+|같은 판정이 모든 출구에서 같은지|107|목록, 파일, 보고서, 통보, 두 사람 확인이 모델이나 라인의 합격을 같게 말하는지 본다. 합격이 없으면 견줄 것이 없다|
 
 열기 전에 시험마다 무엇을 묻는지 읽었다. 실패하지만 잠금을 묻지 않는 시험은 열지 않고 원인을 고쳤다(3절의 두 곳, 하루 요약, 조건 5의 넷). 한 시험 안에서 한 경우만 해당하면 그 경우만 연다.
 
@@ -151,7 +255,250 @@ N은 서로 다른 판정 번호의 수다. 한 판정이 여러 표에 있어�
 
 ### 실행
 
-{{RUNS}}
+**바탕 위에서 (`57b8f78057`에 이 작업만).** 처음의 넓은 실행 일부는 값이 열린 채로 돌았다. 스스로 값을 닫는 시험이 `opened_release`를 부르면, 끝난 뒤에 열린 값이 다음 시험에 남았다. 이제 모든 시험이 나가는 값으로 시작한다(`begin_as_shipped`, `7b815df1ab`). 그래서 52484842029의 수는 나가는 값의 증거로 쓰지 않는다.
+
+|무엇|값|결과|
+|---|---|---|
+|잠금의 시험 10파일(서버)|나가는 값, `--shipped-release`|387 통과, 0 실패|
+|`integrations`(호스팅 52517356178)|나가는 값, 라인의 시험은 연 서버|1,158 통과, 0 실패, 74 건너뜀(환경)|
+|사본의 시험 63파일(호스팅 52475513675)|이름으로 엶|2,720 통과, 1 실패(이름으로 열어 고침), 41 예상 실패, 3 건너뜀|
+|넓은 실행 477파일(호스팅 52484842029)|일부가 열려 있었음|15,184 통과, 132 실패, 9 오류. 141건 가운데 102건은 모두 열어도 같음(바탕의 알려진 실패), 나머지는 고침|
+|공개하지 않는 시험 21파일(서버)|나가는 값, 이름으로 엶|0 실패|
+|팀 화면(52469349615), HTTP 화면(52466965326), 브라우저(52470181265)|나가는 값, `OPENED` 꼬리표는 연 서버|13, 20, 85 통과, 0 실패. 건너뜀 25는 전부터 있던 것|
+
+**합친 뒤.** 전체 시험은 조정자가 합친 줄기에서 두 가지로 돌린다. 여기서 확인한 것은 다음과 같다.
+
+|머리|어디서, 무엇|결과|
+|---|---|---|
+|`49645cb2fd`|개발 서버, 62파일|2,653 통과, 0 실패, 76 예상 실패, 11 건너뜀. 한꺼번에 일곱 프로세스까지 돌려 서버 부하가 71까지 올랐던 때의 실행이다. 실패한 시험이 없어 다시 볼 것은 없었다|
+|`d34eeca29a`|호스팅 52688925094, 56파일|2,074 통과, 0 실패, 14 예상 실패, 8 건너뜀|
+|`bdc2e02587`|개발 서버, 호스팅에서 돌리지 않는 11파일|174 통과, 0 실패, 15 예상 실패|
+|`1615a2c0f0`|호스팅 52697011119, 185파일(이 작업의 `84804cc527`과 합친 줄기 `3b9deb924a`보다 앞)|8,642 통과, 6 실패, 136 예상 실패, 34 건너뜀. 여섯 건은 아래|
+|`3b9deb924a`|개발 서버, 이 작업과 가까운 6파일|138 통과, 2 실패(아래)|
+
+`1615a2c0f0`의 여섯 건:
+
+- `test_one_answer_one_moment_2026_12_30.py::test_an_answer_under_steady_change_is_refused_and_not_mixed`: 시험의 대역이 새 인자를 받지 않았다. `84804cc527`에서 고쳤고 그 머리에서 8건이 통과했다.
+- `test_api_v2_report_cover.py::test_inspection_report_first_page_counts_corrections`: 시험의 대역이 `Held.of`만 가지고 있는데 제품은 이제 `Held.inside`를 부른다. 대역의 이름만 고쳤고 기대하는 수는 그대로다. `3b9deb924a`에 이 고침을 더해 파일 전체 55건이 통과했다.
+- `test_model_files_unreadable_2026_12_27.py::test_neighbour_and_replacement` 두 건: 이 작업 없이도 때때로 실패한다(8절).
+- `test_crosscheck_guard_2026_12_22.py::test_wall_clock_jump`: 0.4초 한도에서 0.449초였다. 개발 서버에서 혼자 세 번 돌리면 0.03~0.05초로 모두 통과한다. 호스팅 기계의 부하로 본다.
+- `test_review_verdict_fixes_2026_12_18.py::test_the_inspection_list_does_not_count_a_repeat_still_waiting_to_be_returned_as_a_pass`: 때때로 실패한다. 8절에 적었다.
+
+`3b9deb924a`의 두 건은 `test_one_answer_one_moment_2026_12_30.py`의 `test_an_answer_under_steady_change_is_refused_and_not_mixed`와 `test_a_reject_that_comes_in_between_is_in_all_of_the_answer_or_in_nothing[first_page]`이다. 조정자의 말대로 `b495b01d26`을 쓴 작업이 고치며 여기서는 손대지 않았다. 185파일의 넓은 실행은 `3b9deb924a`에서 다시 하지 않았다.
+
+합친 줄기를 두 번 더 병합한 뒤:
+
+|머리|어디서, 무엇|결과|
+|---|---|---|
+|`1f55455321`|개발 서버, 잠금의 출구·감시·보고서 8파일|514 통과, 2 실패, 1 예상 실패|
+|`0438e121db`|호스팅 52718253283, 확인 목록·보류·잠금을 묻는 84파일|5,103 통과, 4 실패, 81 예상 실패, 3 건너뜀|
+|`aa66448e38`|개발 서버, 고친 시험의 파일|`test_release_lock_exits.py`와 `test_api_v2_report_cover.py` 166 통과, 1 예상 실패. `test_held_line_sample_2026_12_29.py` 6 통과|
+|`6f488ecd21`(줄기 `294a77d12f` 포함)|개발 서버, 앞에서 실패한 곳의 파일|202 통과, 0 실패, 1 예상 실패. `test_one_verdict_at_every_exit.py`는 표의 시험 한 건만 돌렸다|
+
+- `test_release_lock_exits.py::test_the_review_list_keeps_them_in_a_group_of_their_own_the_oldest_first`: 합친 목록은 모델 전체의 까닭을 한 줄로 모은다. 시험이 평가까지 끄고 있어 사진 줄이 비었다. 확인 목록을 맡은 작업도 같은 곳을 고쳐 `294a77d12f`에 들어왔다. 그쪽의 시험을 남기고 여기서 고친 것(두 시험으로 나눔)은 버렸다. 남긴 시험이 두 경우를 모두 본다.
+- `test_watch_intake_2026_12_30.py::test_a_watch_that_is_behind_is_told_once_without_a_page_and_again_after_it_caught_up`: 여러 시험과 함께 돌 때 503 한 번. 혼자 네 번 돌리면 네 번 통과한다.
+- `test_one_verdict_at_every_exit.py::test_every_way_out_has_a_row`: 합쳐진 `held_now.model_stops`가 출구의 표에 없었다. 줄기에도 같은 고침이 들어와 그쪽을 남겼다.
+- `test_held_line_sample_2026_12_29.py`의 이전 색인 시험: 색인을 다시 만드는 동안 목록이 장부를 읽는다고 기대했다. R740의 규칙대로 503 `records_preparing`을 기대하고, 색인이 끝난 뒤 그 기록이 목록에 있는지 본다.
+- 84파일의 나머지 두 실패는 위의 `test_one_answer_one_moment_2026_12_30.py` 두 건이다. 그 고침은 `294a77d12f`에 들어 있다.
+
+합칠 때 돌릴 시험 파일(196개, `backend/tests/` 아래):
+
+```text
+test_a_lost_evaluation_starts_one_job_2026_12_25.py
+test_a_page_shows_one_moment_2026_12_25.py
+test_a_project_is_repaired_before_its_first_request_2026_12_26.py
+test_a_stop_is_said_where_people_look_2026_12_25.py
+test_acceptance_input.py
+test_acceptance_line_burst.py
+test_acceptance_line_key_busy.py
+test_acceptance_load.py
+test_acceptance_object_ids.py
+test_acceptance_route_matrix.py
+test_alert_mail.py
+test_answer_of_the_model_2026_12_25.py
+test_api_v2_detection.py
+test_api_v2_home_operations.py
+test_api_v2_patchcore.py
+test_api_v2_report_cover.py
+test_api_v2_segmentation.py
+test_assistant_approval_door_2026_12_24.py
+test_backup_while_writing_2026_12_24.py
+test_batch_join_2026_12_25.py
+test_card_ends_no_model_hold_2026_12_29.py
+test_carried_decisions.py
+test_closed_release_answers_2026_12_30.py
+test_complete_counts_2026_12_29.py
+test_copy_notices_are_told_2026_12_25.py
+test_count_of_both_sides_2026_12_25.py
+test_crosscheck_assistant_merge_2026_12_29.py
+test_crosscheck_astra_fix_2026_12_20.py
+test_crosscheck_closed_release_2026_12_30.py
+test_crosscheck_comparison_2026_12_30.py
+test_crosscheck_drift_2026_12_20.py
+test_crosscheck_drift_merge_2026_12_29.py
+test_crosscheck_drift_round2_2026_12_22.py
+test_crosscheck_drift_round3_2026_12_22.py
+test_crosscheck_existing_linehard_2026_12_22.py
+test_crosscheck_explain_merge_2026_12_28.py
+test_crosscheck_good_label_seams_2026_12_26.py
+test_crosscheck_guard_2026_12_22.py
+test_crosscheck_held_2026_12_28.py
+test_crosscheck_heldjoin_2026_12_30.py
+test_crosscheck_integration_repairs_2026_12_27.py
+test_crosscheck_join_3c_2026_12_24.py
+test_crosscheck_join_recheck_3_2026_12_23.py
+test_crosscheck_join_recheck_4_2026_12_24.py
+test_crosscheck_late_2026_12_30.py
+test_crosscheck_life_2026_12_30.py
+test_crosscheck_line_server_2026_12_22.py
+test_crosscheck_linehard_2026_12_22.py
+test_crosscheck_lineorig_2026_12_22.py
+test_crosscheck_lineorig_round2_2026_12_22.py
+test_crosscheck_linetime_2026_12_22.py
+test_crosscheck_linetime_round2_2026_12_22.py
+test_crosscheck_locks_merge_2026_12_29.py
+test_crosscheck_merge_proof_2026_12_29.py
+test_crosscheck_nightjoins_2026_12_30.py
+test_crosscheck_notices_2026_12_30.py
+test_crosscheck_paths.py
+test_crosscheck_regionalign_round2_2026_12_22.py
+test_crosscheck_resultcounts_2026_12_22.py
+test_crosscheck_resultpage_2026_12_30.py
+test_crosscheck_review_guard_2026_12_20.py
+test_crosscheck_rounds_sixth_2026_12_26.py
+test_crosscheck_verdict.py
+test_crosscheck_verdict_round5_2026_12_22.py
+test_crosscheck_verdict_round6_2026_12_22.py
+test_crosscheck_verdict_second_2026_12_19.py
+test_crosscheck_web_operation_2026_12_29.py
+test_damaged_results_pages_2026_12_25.py
+test_day_input_reads.py
+test_day_one_calibration.py
+test_day_one_routing.py
+test_decision_summary.py
+test_drift_and_cards_2026_12_29.py
+test_drift_days.py
+test_drift_hold_paths.py
+test_drift_intake.py
+test_drift_join_2026_12_23.py
+test_edge_labels_2026_12_27.py
+test_evaluation_identity_2026_12_29.py
+test_evaluation_orientation_2026_12_22.py
+test_evidence_outlook.py
+test_explanation_access_2026_12_22.py
+test_field_evidence.py
+test_field_tally_2026_12_24.py
+test_files_leave_as_one_moment_2026_12_25.py
+test_first_opinion_unseen_2026_12_22.py
+test_good_label_readers_2026_12_24.py
+test_good_without_sample_2026_12_29.py
+test_held_files_2026_12_27.py
+test_held_line_sample_2026_12_29.py
+test_held_numbers_2026_12_30.py
+test_held_out_replay_fallback.py
+test_held_passes_answers_2026_12_30.py
+test_history_entries_2026_12_24.py
+test_inspection_runs.py
+test_journey_notices_2026_12_30.py
+test_late_requests_2026_12_30.py
+test_legacy_model_inputs.py
+test_line_answers_2026_12_22.py
+test_line_capture_2026_12_22.py
+test_line_capture_evidence.py
+test_line_commissioning.py
+test_line_confirmation_join_2026_12_24.py
+test_line_dispute_2026_12_24.py
+test_line_first_reject_2026_12_22.py
+test_line_good_rests_2026_12_29.py
+test_line_inference.py
+test_line_join_2026_12_23.py
+test_line_originals.py
+test_line_originals_ledger.py
+test_line_pass_not_released_2026_12_22.py
+test_line_pass_stop_2026_12_22.py
+test_line_prerequisites_2026_12_22.py
+test_line_request_leaves_its_number_2026_12_30.py
+test_line_timing.py
+test_line_unjudgeable_photo_2026_12_22.py
+test_listed_files_2026_12_28.py
+test_lock_order_2026_12_29.py
+test_lost_ledger_2026_12_27.py
+test_model_binding_2026_12_22.py
+test_model_files_unreadable_2026_12_27.py
+test_model_input_orientation_2026_12_22.py
+test_model_without_the_good_class_2026_12_26.py
+test_names_of_deleted_labels_2026_12_25.py
+test_no_page_compares_photos_2026_12_25.py
+test_no_read_adds_a_file_to_a_designated_model_2026_12_25.py
+test_older_file_loses_no_reject_2026_12_25.py
+test_one_answer_one_moment_2026_12_30.py
+test_one_checked_reading_2026_12_25.py
+test_one_damaged_record_2026_12_29.py
+test_one_project_stops_no_start_2026_12_23.py
+test_one_verdict_at_every_exit.py
+test_open_totals_2026_12_23.py
+test_operating_model.py
+test_operations_stage2.py
+test_pass_line_for_several_kinds_2026_12_29.py
+test_patch_classification.py
+test_people_differ_2026_12_29.py
+test_photo_hold_gap_2026_12_22.py
+test_project_roles.py
+test_queue_scale_2026_12_29.py
+test_quiet_ledger_2026_12_23.py
+test_reason_of_the_photo.py
+test_record_recovery_2026_12_23.py
+test_record_size_2026_12_30.py
+test_region_hidden.py
+test_release_lock_answers.py
+test_release_lock_exits.py
+test_release_lock_line.py
+test_release_lock_line_passes.py
+test_release_lock_pass.py
+test_release_lock_records.py
+test_reports_of_open_photos_2026_12_30.py
+test_repository_checks.py
+test_result_facts_2026_12_30.py
+test_review_astra_walk_2026_12_19.py
+test_review_claude_drift_2026_12_22.py
+test_review_claude_guard_2026_12_22.py
+test_review_counts.py
+test_review_firstuser_2026_12_19.py
+test_review_list_grows_2026_12_30.py
+test_review_pace_2026_12_20.py
+test_review_security_fifth_2026_12_30.py
+(공개 실행에서 빼 둔 파일 3개)
+test_review_verdict_fixes_2026_12_18.py
+test_review_verdict_fourth_2026_12_19.py
+test_review_verdict_fourth_fixes_2026_12_20.py
+test_review_verdict_third_2026_12_19.py
+test_scale_requests_2026_12_29.py
+test_second_person_rows_2026_12_29.py
+test_stored_values_2026_12_26.py
+test_sums_while_the_index_is_filled_2026_12_30.py
+test_team_operational_storage.py
+test_today_model_action.py
+test_unmatched_records_2026_12_23.py
+test_unmatched_withheld_2026_12_25.py
+test_unproven_side_values_2026_12_22.py
+test_unreadable_action_2026_12_25.py
+test_unreadable_evidence_2026_12_23.py
+test_unreadable_files_2026_12_24.py
+test_unsupported_good_2026_12_24.py
+test_v2_hardening_contract.py
+test_v2_operation_trends.py
+test_v2_training_failures.py
+test_verdict_enumeration.py
+test_verdict_merge_2026_12_22.py
+test_verdict_round5_fixes_2026_12_22.py
+test_waiting_inspection_says_so_2026_12_25.py
+test_waiting_pass_outputs_2026_12_22.py
+test_waiting_passes_have_a_place_2026_12_25.py
+test_waiting_photo_facts_2026_12_30.py
+test_watch_intake.py
+test_watch_intake_2026_12_30.py
+test_weak_model_no_pass_2026_12_25.py
+```
 
 ## 8. 남은 것
 
@@ -160,3 +507,7 @@ N은 서로 다른 판정 번호의 수다. 한 판정이 여러 표에 있어�
 - 로컬 시작을 거절하는 일(설계 1.6절)은 이 작업에 들어 있지 않다. 그때까지 닿는 것은 6절에 있다.
 - 사람에게 가는 `passes_changed` 메일이 한 번의 시험 실행에서 같은 내용으로 두 번 나간 적이 있다. 같은 시험을 13번 되풀이했으나 다시 나오지 않았고 까닭은 찾지 못했다. 같은 변경에 같은 받는 곳이면 한 번만 넣게 막아 두었다.
 - 등록한 폴더가 다른 폴더로 바뀌어 옮길 수 없는 사본이 수천 개이면, 서버는 1분마다 하나씩 다시 확인하며 그 일을 계속한다. 전부터 있던 동작이고 시험 자료 2,500개에서 보았다.
+- **R740은 합친 줄기 `3b9deb924a`에 들어갔다(다른 작업).** 큰 장부의 색인을 채우는 동안 오늘과 확인할 목록이 약 4초를 기다린 뒤 503 `records_preparing`으로 답하게 바꾼 것이다. 까닭과 시험은 `docs/rebuild/list-waits-2026-12-30.md`에 있다. 그 전의 값은 1,000,000건에서 오늘 32초, 확인할 목록 34초, 세기 전의 거절은 약 40초 뒤이고 20,000건에서는 약 1.2초였다. 느린 질문은 `waiting_records.unread`와 `photo_candidates`이고 이 작업에서는 바꾸지 않았다. 바뀐 뒤의 1,000,000건은 다시 재지 않았다. `3b9deb924a`의 오늘과 확인할 목록 화면은 30초마다 다시 묻는다(`useToday.ts`, `TodayQueue.tsx`). 이 거절 코드를 이름으로 구별하는 곳은 `web/src/api/routingForecast.ts`뿐이라, 두 화면에 정리 중임을 따로 알리는 문장은 코드에서 찾지 못했다. 화면을 띄워 확인하지는 않았다.
+- `test_model_files_unreadable_2026_12_27.py::test_neighbour_and_replacement`는 이 작업 없이도 때때로 실패한다. 합친 줄기 `90cb2ecc0e`에서 두 번 돌려 두 번, `2ae3f154cb`에서 두 번 가운데 한 번, 이 작업에서 두 번 돌려 두 번 한 건 이상 실패했다. 첫 화면의 이웃 프로젝트 줄이 두 번 읽는 사이에 달라진다.
+- **긴 읽기가 검사 하나를 붙잡고 있으면 검사 목록 전체가 503이 될 수 있다.** 한 검사의 파일을 오래 읽는 동안 그 검사로 되돌림이 저장되려 하면 목록이 약 5초를 기다리고, 때로는 `record_file_in_use`로 거절한다. 합격으로 잘못 보이지는 않는다. 같은 시험을 되풀이하면 작업의 바탕 `57b8f78057`에서 8번 모두 200, R682 전인 `2ae3f154cb`에서 8번 가운데 2번이 503, `3b9deb924a`에서 2번 가운데 1번이 503이었다. 바탕에서도 5초를 기다린 때가 있다. 거절은 파일을 처음 읽는 곳(`record_wait.first`)에서 났다. R682부터의 변경이 만든 것은 아니고, 어느 변경이 만들었는지는 확인하지 않았다. 기다리는 한도를 맡은 작업이 정할 일로 남긴다.
+- **잠금으로 멈춘 이전 합격은 확인 목록에 두 가지로 나온다.** 잠금만 까닭이면 사진마다 한 줄이고 오래된 것부터다(`earlierPass`). 모델 전체의 까닭도 있으면(운영 모델, 기준, 영역, 모델 파일, 평가) 사진 줄에서 빠지고 까닭마다 한 줄과 장수로만 나온다(`modelStops`, `docs/rebuild/list-waits-2026-12-30.md`의 규칙). 그 까닭을 풀어도 잠금은 남으므로 사진은 그때 다시 한 장씩 목록에 나온다. 두 경우를 `test_release_lock_exits.py`의 한 시험이 차례로 확인한다. **화면은 이 머리에 없다.** `web/src`에서 `modelStops`는 만들어진 형식 파일에만 있어, 지금은 화면에서 그 장수를 볼 수 없다. 화면은 `pg-listpages-1`이 만들고 있으며, 출시 전에 함께 합쳐져야 한다.

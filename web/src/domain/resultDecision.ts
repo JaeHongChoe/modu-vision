@@ -53,6 +53,18 @@ export function foundText(part: number, whole: number): string {
   return tenths < 1 ? '0.1% 미만' : `${(tenths / 10).toFixed(1)}%`;
 }
 
+/**
+ * 평가 사진에 양품이 있는지 모르는가. 서버는 정답을 모르는 사진이 있으면 good을 비운다.
+ * 이전 기록의 0장은 같은 평가의 모델 판단이 양품을 세었으면 없다는 뜻이 아니다.
+ */
+export function goodUnknown(forecast?: RoutingForecast | null): boolean {
+  const ev = forecast?.evaluation;
+  const use = forecast?.modelUse;
+  if (!ev || !(ev.photos > 0)) return false;
+  if (ev.good === null) return true;
+  return ev.good === 0 && (use?.good ?? 0) > 0 && (use?.split == null || use.split === ev.split);
+}
+
 /** 이미 반올림한 하루 장수를 다시 환산하면 적은 검사량에서 크게 왜곡된다. */
 export function reviewLoad(forecast?: RoutingForecast | null) {
   const ev = forecast?.evaluation;
@@ -63,7 +75,13 @@ export function reviewLoad(forecast?: RoutingForecast | null) {
     ev.personShareLow === 1 &&
     ev.personShareHigh === 1;
   // 모두 확인하도록 정한 경우에만 양품이나 불량이 빠진 평가로도 확인량을 안다.
-  if (!all && ev && ev.photos > 0 && (ev.good === 0 || ev.good === ev.photos)) {
+  if (
+    !all &&
+    !goodUnknown(forecast) &&
+    ev &&
+    ev.photos > 0 &&
+    (ev.good === 0 || ev.good === ev.photos)
+  ) {
     const gap = ev.good === 0 ? ('good' as const) : ('defect' as const);
     return { per: null, all, gap };
   }

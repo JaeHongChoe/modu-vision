@@ -63,7 +63,15 @@ def thumb(path, root):
     if path is None or path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
         return None
     try:
-        with Image.open(path) as image:
+        source = path
+        if path.name.isdecimal() and (root / "run.sqlite").is_file():   # a photo beside its verdict
+            from .errors import ApiV2Error
+            from .image_cache import judged_bytes
+            try:
+                source = io.BytesIO(judged_bytes(root, int(path.name)))
+            except ApiV2Error:
+                return None
+        with Image.open(source) as image:
             from .photo_format import representation_error
             if representation_error(image):
                 return None
@@ -252,7 +260,7 @@ def rows_for_model(project, model_id, result, entry, state, policy):
     if not normal or policy.get("reviewThreshold") is None:
         return [dict(row, verdict=None, verdictAtThreshold=None, defective=None) for row in raw], False
     # No pass line: the ordinary decision, and a defect called good is missed (``verdict.called_good_counts``).
-    ordinary = (result.get("validationPolicy") or {}).get("ordinaryThreshold")
+    ordinary = (result.get("settingsForecast") or {}).get("ordinaryThreshold")
     from .missed_evidence import still_missed
     kept = still_missed(project, model_id, {r["photoId"] for r in raw if r.get("photoId") and r["truth"] in normal})
     result_rows = []

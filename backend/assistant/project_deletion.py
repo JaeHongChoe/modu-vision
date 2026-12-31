@@ -43,4 +43,8 @@ def receipt(project, response):
     if (not isinstance(response, dict) or response.get("deleted") != project
             or response.get("recoverable") is not False or type(response.get("complete")) is not bool):
         raise HTTPException(422, UNKNOWN)
-    return dict(project=project, complete=response["complete"])
+    removed = response.get("removed") or {}
+    return dict(project=project, complete=response["complete"],
+                secondChecks=removed.get("secondChecks"), undecided=removed.get("undecided"),
+                undeliveredCorrections=removed.get("undeliveredCorrections"),
+                correctionIds=removed.get("correctionIds", []), correctionMessage=removed.get("correctionMessage", ""))

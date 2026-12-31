@@ -16,6 +16,7 @@ const seed = async (
     | '--perfect'
     | '--conflict'
     | '--deleted-review'
+    | '--waiting-review'
     | '--caught'
     | '--one-pass',
   paused = false,
@@ -688,6 +689,26 @@ test('삭제한 검사의 근거가 남으면 확인할 수 없는 사진 대신
   await expect(evidence).toContainText('관리자와 삭제 전 백업');
   await expect(evidence.getByRole('link', { name: '앞선 검사 확인' })).toHaveCount(0);
   await expect(evidence).not.toContainText('앞선 합격 후보의 재검을 끝내십시오');
+});
+
+test('앞선 사진 한 장이 사람을 기다리면 현장 수 옆에서 그 까닭과 사진을 한 번 알린다 (R728)', async ({
+  page,
+  request,
+}) => {
+  const { project } = await seed('--waiting-review');
+  const { validationPolicy } = await (await request.get(`/api/v2/projects/${project}`)).json();
+  const { heldCaught } = validationPolicy.fieldEvidence.waitingForReview;
+  expect(heldCaught).toBeGreaterThan(0);
+  await page.goto(`/p/${project}/result`);
+  const evidence = page.locator('#pass-evidence');
+  await evidence.getByRole('button', { name: /근거 보기/ }).click();
+  await expect(evidence.getByText(/현장 확인의 집계가 멈췄으며/)).toHaveCount(1);
+  await expect(evidence).toContainText(
+    `이 사진을 판정하면 집계를 기다리는 불량 부품 ${heldCaught}개를 차례대로 집계합니다.`,
+  );
+  const link = evidence.getByRole('link', { name: '앞선 검사 확인' });
+  await expect(link).toHaveCount(1);
+  await expect(link).toHaveAttribute('href', `/p/${project}/operate/inspect/${'a'.repeat(32)}`);
 });
 
 // 조건마다 센 표는 자동 합격이 열린 뒤에만 있다.

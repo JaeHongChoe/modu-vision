@@ -519,6 +519,8 @@ def test_backup_cli_reports_success_and_failure(tmp_path):
     root = tmp_path / "data"
     (root / "projects").mkdir(parents=True)
     repo = Path(__file__).resolve().parents[2]
+    from backend.tests.prepared_installation import prepare
+    prepare(root)
     command = [sys.executable, "-m", "backend.team_restore", "backup", str(root), str(tmp_path / "one.tar.gz")]
     done = subprocess.run(command, cwd=repo, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
@@ -538,6 +540,8 @@ def test_interrupted_backup_is_visible_and_previous_archive_restores(tmp_path, s
     (root / "cache").mkdir(exist_ok=True)
     (root / "cache" / "sample").write_bytes(b"original")
     previous = tmp_path / "first.tar.gz"
+    from backend.tests.prepared_installation import prepare
+    prepare(root)
     command = [sys.executable, "-m", "backend.team_restore"]
     subprocess.run([*command, "backup", root, previous], check=True)
     target = tmp_path / "next.tar.gz"
@@ -616,8 +620,10 @@ def test_the_backup_folder_shows_what_it_holds_and_when_the_next_backup_will_not
 def test_forced_stop_preserves_unconfirmed_attempt_and_previous_backup(tmp_path):
     from backend import team_restore
     from backend.api.v2.server_setup import backup_overview
+    from backend.tests.prepared_installation import prepare
 
     root = tmp_path / "data"
+    prepare(root)
     (root / "projects").mkdir(parents=True)
     (root / "cache").mkdir(exist_ok=True)
     (root / "cache" / "sample").write_bytes(b"before")

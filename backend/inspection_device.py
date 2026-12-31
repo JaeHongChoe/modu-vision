@@ -29,7 +29,7 @@ import tempfile
 STATE = "inspection-device.json"
 TOLERANCE = 1e-4
 PROBE_TIMEOUT = 120
-_PROBE_COMMAND = [sys.executable, "-c",
+_PROBE_COMMAND = [sys.executable, "-B", "-c",
                   "import json; from backend.inspection_device import probe; print(json.dumps(probe()))"]
 
 MESSAGES = {
@@ -236,6 +236,8 @@ def fallback():
 
 
 def write(data, result):
+    from deploy.prepared import require_prepared
+    require_prepared(data)
     previous = read(data) or {}
     expected = (str(previous.get("device")).startswith("cuda:") or previous.get("cpuSince")
                 or os.getenv("MODU_PATCH_ORT_DEVICE", "").startswith("cuda:")
@@ -288,17 +290,33 @@ def checked_probe():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=["probe", "show"])
-    parser.add_argument("--data", required=True, help="the team data folder (MV_DATA)")
+    parser.add_argument("command", choices=["probe", "probe-read-only", "show"])
+    parser.add_argument("--data", help="the team data folder (MV_DATA)")
     parser.add_argument("--print-device", action="store_true",
                         help="print only the chosen device (cpu or cuda:N) on standard output, the message on stderr")
     args = parser.parse_args(argv)
-    result = read(args.data) if args.command == "show" else checked_probe()
+    if args.command != "probe-read-only" and not args.data:
+        parser.error("--data로 데이터 폴더를 지정하십시오.")
+    if args.command == "probe-read-only":
+        if args.data is not None:
+            parser.error("기록을 남기지 않는 검사 장치 확인에는 --data를 지정할 수 없습니다.")
+        result = checked_probe()
+    elif args.command == "probe":
+        from deploy.prepared import DataFolderError, require_prepared
+
+        try:
+            require_prepared(args.data)
+            result = checked_probe()
+            write(args.data, result)
+        except DataFolderError as exc:
+            parser.exit(78, f"{exc}\n")
+        except ValueError as exc:
+            parser.exit(1, f"{exc}\n")
+    else:
+        result = read(args.data)
     if result is None:
         print("검사 장치 기록이 없습니다. 서비스를 시작하면 기록됩니다.", file=sys.stderr)
         return 1
-    if args.command == "probe":
-        write(args.data, result)
     lines = [result["message"]] + ([result["fix"]] if result.get("fix") else [])
     if args.print_device:
         print("\n".join(lines), file=sys.stderr)

@@ -18,7 +18,7 @@ from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import isolated, l
 from backend.tests.test_crosscheck_allowed_folders_round2_2026_12_22 import (  # noqa: F401
     deliver, line, reject, sorted_pass, status_of_copy,
 )
-from backend.tests.test_crosscheck_paths import returns, shade, stop, until
+from backend.tests.test_crosscheck_paths import publish, returns, shade, stop, until
 from backend.tests.test_crosscheck_verdict import decide, passed, stored_evaluation_pass  # noqa: F401
 from backend.tests.test_folder_grants_upgrade_2026_12_22 import granted  # noqa: F401
 from backend.tests.test_pass_copy_place_2026_12_22 import receipt, shown, stop_at_publication
@@ -219,9 +219,9 @@ def test_released_file_behind_waiting_rows(sorted_pass):  # noqa: F811
 def test_same_input_name_two_inspections(sorted_pass):  # noqa: F811
     api, project, first, share, _, _, original = sorted_pass
     base = first.rsplit("/inspections", 1)[0]
-    (share / "in" / "part.png").write_bytes(shade(201))
+    publish(share / "in" / "part.png", shade(201))
     start = api.post(base + "/models/model/inspections/watch",
-                     json=dict(folder="검사", copyTo="검사", quietSeconds=.1))
+                     json=dict(folder="검사", copyTo="검사", quietSeconds=.1, publication="rename"))
     start.raise_for_status()
     second = base + "/inspections/" + start.json()["id"]
     try:

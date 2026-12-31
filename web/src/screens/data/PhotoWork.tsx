@@ -3,6 +3,7 @@ import { useId, useState, type ReactNode } from 'react';
 import {
   ApiError,
   isSelectionChanged,
+  saidInOutcome,
   useApi,
   useAssignablePeople,
   useAssignPhotos,
@@ -22,6 +23,7 @@ import { usePageToast, useToast } from '../../components/Toast';
 import { formatUnix } from '../../domain/format';
 import { anomaly, common } from '../../messages';
 import { photoWork as W } from '../../messages.photowork';
+import { PhotoOutcomeNotice } from './PhotoOutcomeNotice';
 import '../../styles/organize.css';
 
 /** 서버가 한 번에 받는 사진 번호 수 (backend photo_tags.MAX_SELECTED) */
@@ -91,12 +93,16 @@ export function usePhotoWork(
                 { ids: r.excluded, revisions: r.revisions },
                 {
                   onSuccess: (back) => toast(W.bulk.undone(back.restored.length)),
-                  onError: (err) => toast(errorText(err, W.bulk.undoFailed)),
+                  onError: (err) => {
+                    if (!saidInOutcome(err)) toast(errorText(err, W.bulk.undoFailed));
+                  },
                 },
               ),
           });
         },
-        onError: (err) => toast(errorText(err, W.bulk.excludeFailed)),
+        onError: (err) => {
+          if (!saidInOutcome(err)) toast(errorText(err, W.bulk.excludeFailed));
+        },
       },
     );
   };
@@ -319,6 +325,8 @@ export function ExcludedPanel({ projectId, project }: { projectId: string; proje
   const purge = usePurgeExcluded(projectId);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [failure, setFailure] = useState('');
+  const fail = (err: unknown, fallback: string) =>
+    setFailure(saidInOutcome(err) ? '' : errorText(err, fallback));
   const [confirmPurge, setConfirmPurge] = useState<Record<string, number> | null>(null);
   const items = page.data?.pages.flatMap((p) => p.items) ?? [];
   const total = page.data?.pages[0]?.total ?? 0;
@@ -345,6 +353,7 @@ export function ExcludedPanel({ projectId, project }: { projectId: string; proje
   return (
     <div className="excluded">
       <p className="muted">{W.excluded.lead}</p>
+      <PhotoOutcomeNotice projectId={projectId} />
       {failure && (
         <p role="alert" className="form-error">
           {failure}
@@ -433,7 +442,7 @@ export function ExcludedPanel({ projectId, project }: { projectId: string; proje
                           : W.excluded.restored(r.restored.length),
                       );
                     },
-                    onError: (err) => setFailure(errorText(err, W.excluded.restoreFailed)),
+                    onError: (err) => fail(err, W.excluded.restoreFailed),
                   },
                 )
               }
@@ -469,7 +478,7 @@ export function ExcludedPanel({ projectId, project }: { projectId: string; proje
                 setPicked(new Set());
                 toast(W.excluded.purged(r.deleted.length));
               },
-              onError: (err) => setFailure(errorText(err, W.excluded.purgeFailed)),
+              onError: (err) => fail(err, W.excluded.purgeFailed),
             },
           )
         }

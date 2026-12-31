@@ -264,7 +264,7 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
       fail();
     }
     await expect(queue.getByRole('alert')).toContainText(
-      '일부 프로젝트의 할 일을 불러오지 못했습니다.',
+      '재검과 이름표 확인 목록을 불러오지 못했습니다.',
       { timeout: 20_000 },
     );
     await expect(queue.getByRole('radio', { name: /^전체/ })).toHaveCount(0);

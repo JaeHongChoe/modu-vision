@@ -3,19 +3,22 @@ import {
   boxFromDrag,
   cleanRule,
   confidenceLevel,
+  draftDifferences,
   draftProblems,
   emptyDraft,
   growBox,
-  loadDraft,
-  loadUnsent,
   matchesPattern,
   moveBox,
+  readOldCopy,
+  readUnsent,
+  removeOldCopy,
   resizeBox,
   satisfies,
-  saveDraft,
   scoreFloor,
   sortReadingOrder,
   weakestIndex,
+  writeUnsent,
+  type ReadingDraft,
 } from './reading';
 
 describe('상자 편집', () => {
@@ -87,51 +90,99 @@ describe('초안', () => {
     return {
       getItem: (k: string) => m.get(k) ?? null,
       setItem: (k: string, v: string) => void m.set(k, v),
+      removeItem: (k: string) => void m.delete(k),
     };
   };
 
-  it('저장하고 다시 읽으며 깨진 값은 빈 초안으로 읽는다', () => {
+  const old = 'mv-reading-draft:';
+  const mine: ReadingDraft = {
+    ...emptyDraft(),
+    referencePhotoId: 'p1',
+    regions: [{ id: 'r1', box: [0, 0, 10, 10], rule: {} }],
+  };
+
+  it('보내지 않은 내용은 프로젝트와 계정마다 따로 남는다', () => {
     const s = store();
-    const d = {
-      ...emptyDraft(),
-      referencePhotoId: 'p1',
-      regions: [{ id: 'r1', box: [0, 0, 10, 10] as [number, number, number, number], rule: {} }],
+    expect(writeUnsent('a', { draft: mine }, s, 'one')).toBe(true);
+    expect(readUnsent('a', s, 'one')).toEqual({ draft: mine });
+    for (const [project, owner] of [
+      ['b', 'one'],
+      ['a', 'two'],
+      ['a', undefined],
+    ] as const)
+      expect(readUnsent(project, s, owner)).toBeNull();
+    writeUnsent('a', null, s, 'one');
+    expect(readUnsent('a', s, 'one')).toBeNull();
+    s.setItem('mv-reading-unsent:a', '{깨짐');
+    expect(readUnsent('a', s)).toBeNull();
+    expect(readUnsent('a', null)).toBeNull();
+    const full = {
+      ...s,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
     };
-    saveDraft('a', d, s);
-    expect(loadDraft('a', s).regions).toHaveLength(1);
-    s.setItem('mv-reading-draft:b', '{깨짐');
-    expect(loadDraft('b', s)).toEqual(emptyDraft());
-    expect(loadDraft('c', null)).toEqual(emptyDraft());
+    expect([writeUnsent('a', { draft: mine }, full), writeUnsent('a', null, null)]).toEqual([
+      false,
+      false,
+    ]);
   });
 
-  it('팀에서는 계정마다 따로 두고, 작성자가 없는 이전 초안은 보이지도 지워지지도 않는다', () => {
+  it('이전 버전의 사본은 두 형식 모두 읽고, 서버가 받았다고 적힌 것을 가려낸다', () => {
     const s = store();
-    const mine = { ...emptyDraft(), referencePhotoId: 'p1' };
-    saveDraft('a', mine, s, 'one');
-    expect(loadDraft('a', s, 'one').referencePhotoId).toBe('p1');
-    expect(loadDraft('a', s, 'two')).toEqual(emptyDraft());
-    expect(loadDraft('a', s)).toEqual(emptyDraft());
-    // 이전 버전과 로그인 없는 설치의 키
-    saveDraft('a', { ...mine, referencePhotoId: 'old' }, s);
-    expect(s.getItem('mv-reading-draft:a')).toContain('old');
-    expect(loadDraft('a', s, 'two')).toEqual(emptyDraft());
-    expect(loadDraft('a', s, 'one').referencePhotoId).toBe('p1');
-    expect(loadDraft('a', s).referencePhotoId).toBe('old');
+    const put = (more: object) => s.setItem(old + 'a', JSON.stringify({ ...mine, ...more }));
+    put({});
+    expect(readOldCopy('a', s)).toMatchObject({ draft: mine, confirmed: false });
+    put({ base: 'r1' });
+    expect(readOldCopy('a', s)).toMatchObject({ draft: mine, confirmed: true });
+    put({ unsent: { revision: 'r1', writer: 'w', sent: [] }, others: [{ draft: emptyDraft() }] });
+    expect(readOldCopy('a', s)).toMatchObject({ confirmed: false });
+    expect(readOldCopy('a', s)!.draft).toEqual(mine);
+    s.setItem(old + 'a', '{깨짐');
+    expect(readOldCopy('a', s)).toBeNull();
+    expect(readOldCopy('a', null)).toBeNull();
   });
 
-  it('서버에 저장하지 못한 사본은 시작한 서버 초안과 함께 남고, 초안의 내용에는 섞이지 않는다', () => {
+  it('팀에서는 계정이 적힌 사본만 읽고, 작성자가 없는 사본은 보이지도 지워지지도 않는다', () => {
     const s = store();
-    const mine = { ...emptyDraft(), referencePhotoId: 'p1' };
-    saveDraft('a', mine, s, 'one', { revision: 'r1' });
-    expect(loadDraft('a', s, 'one')).toEqual(mine);
-    expect(loadUnsent('a', s, 'one')).toEqual({ draft: mine, revision: 'r1' });
-    expect(loadUnsent('a', s, 'two')).toBeNull();
-    // 서버가 받았으면 표시가 없다
-    saveDraft('a', mine, s, 'one');
-    expect(loadUnsent('a', s, 'one')).toBeNull();
-    saveDraft('a', mine, s, 'one', { revision: null });
-    expect(loadUnsent('a', s, 'one')).toEqual({ draft: mine, revision: null });
-    expect(loadUnsent('a', null, 'one')).toBeNull();
+    const raw = JSON.stringify(mine);
+    s.setItem(old + 'a', raw);
+    expect(readOldCopy('a', s, 'one')).toBeNull();
+    removeOldCopy('a', raw, s, 'one');
+    expect(s.getItem(old + 'a')).toBe(raw);
+    s.setItem(old + 'team/one/a', raw);
+    expect(readOldCopy('a', s, 'one')?.draft).toEqual(mine);
+    expect(readOldCopy('a', s, 'two')).toBeNull();
+  });
+
+  it('읽은 뒤에 이전 버전의 창이 새로 쓴 사본은 지우지 않는다', () => {
+    const s = store();
+    s.setItem(old + 'a', '새로 쓴 것');
+    removeOldCopy('a', '읽은 것', s);
+    expect(s.getItem(old + 'a')).toBe('새로 쓴 것');
+    removeOldCopy('a', '새로 쓴 것', s);
+    expect(s.getItem(old + 'a')).toBeNull();
+  });
+
+  it('두 초안에서 다른 부분을 이름으로 알리고, 저장되지 않는 차이는 다르다고 하지 않는다', () => {
+    const cases: [Partial<ReadingDraft>, string[]][] = [
+      [{}, []],
+      [{ regions: [{ id: 'r1', box: [0, 0, 10, 10], rule: { expected: '', length: 0 } }] }, []],
+      [{ calibration: [{ photoId: 'p1', texts: [] }] }, []],
+      [{ checkAnswers: false, answerRegionIds: null }, []],
+      [{ referencePhotoId: 'p2' }, ['reference']],
+      [{ regions: [] }, ['regions']],
+      [{ regions: [{ id: 'r1', box: [0, 0, 10, 12], rule: {} }] }, ['regions']],
+      [{ regions: [{ id: 'r1', box: [0, 0, 10, 10], rule: { expected: 'A' } }] }, ['rules']],
+      [{ calibration: [{ photoId: 'p1', texts: ['A'] }] }, ['answers']],
+      [{ checkAnswers: true }, ['answers']],
+      [{ detector: 'server' }, ['settings']],
+      [{ enhanced: false, referencePhotoId: null }, ['reference', 'settings']],
+    ];
+    for (const [change, parts] of cases) {
+      expect(draftDifferences(mine, { ...mine, ...change })).toEqual(parts);
+      expect(draftDifferences({ ...mine, ...change }, mine)).toEqual(parts);
+    }
   });
 
   it('리더를 만들기 전에 서버가 거절할 이유를 먼저 찾는다', () => {

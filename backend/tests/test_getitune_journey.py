@@ -33,7 +33,9 @@ def live_daemon(tmp_path, *, setup=None):
     def start(device="cpu", pretrained="0"):
         log = tmp_path / f"server-{len(children)}.log"
         with log.open("wb") as output:
-            entry = ["-m", "backend.main"] if not setup else ["-c", setup + "\nfrom backend.main import main; main()"]
+            # The training interpreter may already have a sitecustomize of its own.
+            disk = "from backend.tests.steady_disk.sitecustomize import install; install()"
+            entry = ["-c", "\n".join((disk, setup or "", "from backend.main import main; main()"))]
             child = subprocess.Popen([sys.executable, *entry, "--project-dir", str(tmp_path / "projects"),
                                       "--port", "0", "--device", device], env=dict(env, MODU_GETITUNE_PRETRAINED=pretrained), stdout=output, stderr=subprocess.STDOUT)
         children.append(child)

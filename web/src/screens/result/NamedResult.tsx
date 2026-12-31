@@ -18,11 +18,12 @@ import { unreportedTestCount, usableModel } from '../../domain/training';
 import { operation as O } from '../../messages.operation';
 import { app, result as M, server, train, training } from '../../messages';
 import { DesignateDialog } from '../operation/DesignateDialog';
-import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
+import { OperatingState } from './OperatingState';
 import { AnomalyReview } from './AnomalyReview';
 import { SavedEvaluation } from './DeletedModel';
 import { HeldResult } from './ModelInputHold';
 import { ModelReading } from './ModelReading';
+import { EvaluationOrientationNotice } from './EvaluationOrientationNotice';
 import { ModelNotices } from './ModelNotices';
 import { PatchSummary, PatchTable } from './PatchReview';
 import { ResultRegion } from './ResultModelLine';
@@ -140,10 +141,7 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
               <span>학습 강도 {training.speedWord[item.speed]}</span>
             )}
             {active ? (
-              <OperatingPill
-                stopped={operatingStopped(project)}
-                replace={item?.modelUse?.code === 'not_usable'}
-              />
+              <OperatingState project={project} modelId={modelId} item={item} />
             ) : (
               <>운영 모델이 아닙니다.</>
             )}
@@ -181,7 +179,11 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
         ) : empty ? (
           <section className="screen stack">
             <h2>{server.noEvaluation}</h2>
-            <p>시험이나 검증에 쓸 사진을 추가한 뒤 다시 학습하십시오.</p>
+            <p>
+              {operate
+                ? '시험이나 검증에 쓸 사진을 추가한 뒤 다시 학습하십시오.'
+                : '담당자가 시험이나 검증에 쓸 사진을 추가한 뒤 다시 학습해야 합니다.'}
+            </p>
             {operate && (
               <Link className="link" to={`/p/${project.id}/data`}>
                 사진과 이름표
@@ -196,6 +198,14 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
                 tone="warn"
                 title={O.dialog.unreadTitle}
                 body={M.unreadResults(data.unreadResults)}
+              />
+            )}
+            {data.evaluationOrientation && (
+              <EvaluationOrientationNotice
+                projectId={project.id}
+                modelId={modelId}
+                facts={data.evaluationOrientation}
+                readOnly={!operate}
               />
             )}
             {data.patch ? (

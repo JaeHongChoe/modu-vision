@@ -8,6 +8,7 @@ One seed gives one sequence of what a sender, a disk and the people around them 
 and each time it waits, the next things happen. The clock of the scan is the test's, the files and their attributes
 are real. A failure prints the seed and the sequence; ``MV_WATCH_RULE_SEED=<seed>`` runs that one alone.
 """
+from contextlib import closing
 import errno
 import hashlib
 import io
@@ -23,7 +24,7 @@ from fastapi import Request
 from PIL import Image
 import pytest
 
-from backend.api.v2 import decision_records, inspection, routes, watch
+from backend.api.v2 import decision_records, inspection, routes, watch, watch_journal, watch_looks
 from backend.tests.test_operating_model import _project, mark_designated
 
 MODES = ("marker", "rename", "settled")
@@ -54,6 +55,7 @@ def service(tmp_path_factory):
         patch.setattr(inspection, "Detector", lambda *a: object())
         patch.setattr(inspection, "launch", lambda *a: None)  # the test is the only worker
         patch.setattr(inspection, "launch_later", lambda *a: None)
+        patch.setattr(watch_looks, "LOOK_SECONDS", 3600)  # only the worker looks: a thread would have no place in a sequence
         app = create_app(project_dir=str(state / "projects"))
         with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
             pid = create(api, task="detection")
@@ -156,9 +158,14 @@ class World:
                 earlier.unfinished = earlier.unfinished or earlier.name == name
         self.versions[hashlib.sha256(data).hexdigest()] = SimpleNamespace(
             name=name, number=self.levels, first=None, last=None, since=None, complete=False, faulted=False,
-            unfinished=False)
+            unfinished=False, file=self.file_of(path))
         self.note("write", name, self.levels, "same size and time" if keep_times else "",
                   "in place" if in_place else "")
+
+    @staticmethod
+    def file_of(path):
+        info = path.stat()
+        return info.st_dev, info.st_ino, info.st_size
 
     def set_mark(self, name):
         mark = self.mark(name)
@@ -266,6 +273,9 @@ class World:
         for digest, version in self.versions.items():
             if digest not in there:
                 version.since = None
+                # Without a completion method a photo that left before its quiet time was over is a lost one, and one of
+                # its own when it comes back (R692).
+                version.faulted = version.faulted or self.mode == "settled" and version.first is not None
                 continue
             version.since = version.since or at
             # Without a completion method a file counts once it stayed for its quiet time.
@@ -280,10 +290,12 @@ class World:
             digests = [row[0] for row in db.execute("select digest from snapshots where digest is not null")]
             records = [(row["name"], row["receivedAt"]) for row in db.execute(
                 "select name,receivedAt from photos join snapshots on pid=id where digest is null")]
-            waiting = [(row["name"], row["seen"]) for row in db.execute("select name,seen from arrivals where done!=1")]
-            waiting += [(row["name"], row["seen"]) for row in db.execute("select name,seen from watch_superseded")]
+        with closing(watch_journal.connect(self.root)) as intake:
+            waiting = [(row["name"], row["seen"]) for row in intake.execute("select name,seen from arrivals where done!=1")]
+            waiting += [(row["name"], row["seen"]) for row in intake.execute("select name,seen from watch_superseded")]
         if len(set(digests)) != len(digests):
             raise Broken("the same photo stands in two records")
+        spare = records + waiting   # what no photo has claimed yet
         for digest, version in self.versions.items():
             if version.first is None:
                 if digest in digests:
@@ -292,10 +304,25 @@ class World:
             relative = version.name if version.name in ROOT_NAMES else "batch/" + version.name
 
             def of(entries, version=version, relative=relative):
-                return [at for name, at in entries if name == relative and version.first <= at <= version.last]
+                found = [at for name, at in entries if name == relative and version.first <= at <= version.last]
+                for at in found if version.complete and not version.unfinished else ():
+                    if (relative, at) in spare:
+                        spare.remove((relative, at))
+                return found
 
             admitted, noted, queued = digest in digests, of(records), of(waiting)
             if version.complete and not version.unfinished and not (admitted or noted or queued):
+                # Without a completion method a file that nobody could read, or that changed before it was secured, is one
+                # that is still written: it waits since its first sight, which can be before these bytes were there. One
+                # entry stands for one photo, and only for the file that was seen then: it is one that was still written
+                # while it is this very file and did not get shorter. Any other one was another photo with an entry of its own.
+                since = [entry for entry in spare if entry[0] == relative and entry[1] < version.first
+                         and any(earlier.name == version.name and earlier.unfinished and earlier.first is not None
+                                 and earlier.first <= entry[1] <= earlier.last and earlier.file[:2] == version.file[:2]
+                                 and earlier.file[2] <= version.file[2] for earlier in self.versions.values())]
+                if self.mode == "settled" and since:
+                    spare.remove(max(since, key=lambda entry: entry[1]))
+                    continue
                 raise Broken(f"photo {version.number} ({relative}) was seen and is nowhere")
             if not version.faulted and admitted + len(noted) + len(queued) > 1:
                 raise Broken(f"photo {version.number} ({relative}) is counted {(admitted, noted, queued)}")
@@ -312,7 +339,8 @@ class World:
             repeats = watch.duplicate_frames(db)["skipped"]  # each has an entry of its own in the ledger, and no photo
             left = 0
             if self.mode == "settled":
-                left, = db.execute("select count(*) from arrivals where done!=1").fetchone()
+                with closing(watch_journal.connect(self.root)) as intake:
+                    left, = intake.execute("select count(*) from arrivals where done!=1").fetchone()
         counts = (status["total"], status["processed"], sum(status["counts"].values()), decisions - repeats,
                   status["queueLength"])
         if counts != (photos, photos, photos, photos, left):

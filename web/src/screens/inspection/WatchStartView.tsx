@@ -22,6 +22,7 @@ import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { WarningBox } from '../../components/Warning';
 import { formatRunName } from '../../domain/format';
 import { inspection as I } from '../../messages';
+import { arrivalRule } from '../../messages.folders';
 import { line as L } from '../../messages.line';
 import { operation as O } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
@@ -283,6 +284,9 @@ export function WatchStartView({ project }: { project: Project }) {
                           <b>{L.watch.arrival[m].label}</b>
                           <span className="small">{L.watch.arrival[m].body}</span>
                           <span className="small muted">{L.watch.arrival[m].caution}</span>
+                          {m === 'settled' && !sorting && (
+                            <span className="small muted">{arrivalRule.settledNoPass}</span>
+                          )}
                         </span>
                       </label>
                     ))}

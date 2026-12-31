@@ -14,6 +14,7 @@ archive=$(realpath -ms "$1")  # links as typed: backend.team_restore checks wher
 root=$(realpath -m "${MV_DATA:?MV_DATA를 지정하십시오.}")
 cd "$(dirname "$0")/.."
 python=${VISION_AI_PYTHON:-.team-backend/bin/python}
+deploy/require-data "$root"
 if [[ $pause == 1 ]]; then
     # A link in place of the lock would have this script open a file elsewhere, a pipe would let it wait.
     . deploy/data-names
@@ -32,13 +33,17 @@ if [[ $pause == 1 ]]; then
         deploy/teamctl start || exit 1
         rm -f -- "$stopped"
     }
+    # Serialize the decision to restart with a manual stop, even if teamctl has no MV_DATA.
+    # Both use the installation's deploy directory, so a killed backup cannot leave a held lock file.
+    exec 8<deploy
+    flock 8
     # Only restart a unit that was active before this invocation.
     state=$(systemctl --user show "${MV_TEAM_UNIT:-modu-team.service}" -p ActiveState --value)
     case "$state" in
         active)
             printf '%s\n' "$root" > "$stopped"
             trap resume EXIT
-            deploy/teamctl stop
+            systemctl --user stop -- "${MV_TEAM_UNIT:-modu-team.service}"
             if [[ $(systemctl --user show "${MV_TEAM_UNIT:-modu-team.service}" -p Result --value) != success ]]; then
                 echo "서비스가 정상적으로 종료되지 않았습니다. 서비스 로그를 확인하십시오." >&2
                 exit 1

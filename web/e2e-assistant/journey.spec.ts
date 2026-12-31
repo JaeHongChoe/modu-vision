@@ -89,6 +89,42 @@ async function pressApprove(card: Locator) {
 /** 창보다 긴 카드는 내용의 끝을 본 뒤에 승인을 받는다. 사람처럼 끝까지 내린다. */
 const showEnd = (card: Locator) => card.evaluate((el) => el.scrollIntoView({ block: 'end' }));
 
+/**
+ * `승인 내용 더 보기`를 끝까지 누른다. 몇 번인지는 글꼴과 창의 높이에 달려 있어 세지 않는다. 누를 때마다 앞으로 나아가고,
+ * 단추 줄 바로 뒤에 있던 첫 줄이 창 안에 남는다: 읽지 않은 줄을 건너뛰지 않는다.
+ */
+async function readToEnd(panel: Locator, card: Locator) {
+  const more = panel.getByRole('button', { name: '승인 내용 더 보기' });
+  const first = panel.getByRole('button', { name: '승인 내용 처음 보기' });
+  /** 카드의 위 끝에서 잰, 지금 보이는 내용의 위와 아래 */
+  const seen = () =>
+    card.evaluate((el) => {
+      const top = el.getBoundingClientRect().top;
+      const body = el.closest('.ap-body')!.getBoundingClientRect();
+      const bar = el.querySelector('.tl-actbar')!.getBoundingClientRect();
+      return { from: body.top - top, to: Math.min(body.bottom, bar.top) - top };
+    });
+  /** 남은 거리가 글이 보이는 높이 안이면 한 번에 끝에 닿는다 */
+  const near = () =>
+    card.evaluate((el) => {
+      const area = el.closest('.ap-body')!;
+      const end = area.getBoundingClientRect().top + area.clientHeight;
+      return el.getBoundingClientRect().bottom - end + 8 <= area.clientHeight;
+    });
+  let last = false;
+  for (let presses = 0; presses < 12; presses += 1) {
+    await expect(more.or(first)).toBeInViewport({ ratio: 1 });
+    if (last) await expect(first).toBeVisible();
+    if (await first.isVisible()) return;
+    last = await near();
+    const before = await seen();
+    await more.click({ timeout: 5000 });
+    await expect.poll(async () => (await seen()).from).toBeGreaterThan(before.from);
+    expect((await seen()).from).toBeLessThanOrEqual(before.to + 1);
+  }
+  await expect(first).toBeVisible();
+}
+
 async function approveWrite(panel: Locator, line: string | RegExp) {
   const card = panel.locator('[data-approval]').filter({ hasText: line }).last();
   await expect(card).toBeVisible({ timeout: 90000 });
@@ -560,7 +596,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           await expect(stopNote).not.toContainText('학습');
           await expect(stopNote).toBeInViewport({ ratio: 1 });
           await shot(member, 'inspection-approval');
-          await approval.getByRole('button', { name: '승인하고 실행' }).click();
+          await pressApprove(approval);
           await expect(dock.getByLabel('도우미에게 요청')).toBeEnabled({ timeout: 60000 });
           await expect(approval.locator('[data-approval-files]')).toHaveCount(0);
           const rows = await inspections();
@@ -794,10 +830,29 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       const button = card.getByRole('button', { name: '승인하고 실행' });
       await expect(heading).toBeInViewport({ ratio: 1 });
       await expect(more).toBeInViewport({ ratio: 1 });
-      await more.click();
+      await expect(button).toBeInViewport({ ratio: 1 });
+      // 끝에서 한 줄 모자란 자리에서는 Enter로도 실행하지 않는다 (V12)
+      await card.evaluate((el) => {
+        const bar = el.querySelector('.tl-actbar')!;
+        const covered = () =>
+          bar.previousElementSibling!.getBoundingClientRect().bottom -
+          bar.getBoundingClientRect().top;
+        el.closest('.ap-body')!.scrollTop += covered() - 20;
+      });
+      await page.waitForTimeout(700);
+      await expect(button).toHaveAttribute('aria-disabled', 'true');
+      await button.evaluate((el) => el.focus({ preventScroll: true }));
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(700);
+      await expect(button).toHaveAttribute('aria-disabled', 'true');
+      await expect(page.locator('#main').getByText('전체 16장')).toBeVisible();
+      await button.evaluate((el) => (el as HTMLElement).blur());
+      await card.evaluate((node) => node.scrollIntoView({ block: 'start' }));
+      await readToEnd(panel, card);
       await expect(button).toBeInViewport({ ratio: 1 });
       await expect(button).not.toBeFocused();
-      await first.click();
+      await expect(first).toBeVisible();
+      await first.click({ timeout: 5000 });
       await expect(heading).toBeInViewport({ ratio: 1 });
       await expect(card).toBeVisible();
       await expect(page.locator('#main').getByText('전체 16장')).toBeVisible();
@@ -809,7 +864,9 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       await expect(targets.locator('bdi')).toHaveText([/\.png$/i, /\.png$/i]);
       const warning = card.getByText('삭제한 뒤에는 복구할 수 없습니다.', { exact: true });
       const approve = card.getByRole('button', { name: '승인하고 실행' });
-      await approve.scrollIntoViewIfNeeded();
+      // 카드가 창보다 길다. 전에는 이 문장이 떠 있는 단추 줄 밑에 가린 채로도 화면 안이라고 세었다.
+      await showEnd(card);
+      await expect(approve).toBeInViewport({ ratio: 1 });
       await expect(warning).toBeInViewport({ ratio: 1 });
       expect(
         await card.evaluate((el) => {
@@ -818,9 +875,15 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           return lines.getBoundingClientRect().top >= targets.getBoundingClientRect().bottom - 1;
         }),
       ).toBe(true);
-      await card.getByRole('button', { name: '화면에서 보기' }).click();
+      await expect(card.getByRole('button', { name: '화면에서 보기' })).toBeVisible();
+      await card.getByRole('button', { name: '화면에서 보기' }).click({ timeout: 5000 });
       await expect(page.locator('.thumb[aria-pressed="true"]')).toHaveCount(2);
-      await panel.getByRole('button', { name: /확인이 필요한 항목 1건으로 이동/ }).click();
+      await expect(
+        panel.getByRole('button', { name: /확인이 필요한 항목 1건으로 이동/ }),
+      ).toBeVisible();
+      await panel
+        .getByRole('button', { name: /확인이 필요한 항목 1건으로 이동/ })
+        .click({ timeout: 5000 });
       await expect(card.getByRole('button', { name: '거절' })).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(card.getByRole('button', { name: '승인하고 실행' })).toBeFocused();
@@ -1716,7 +1779,8 @@ test('질문을 끝내 달라고 하면 도우미는 카드 없이 오늘의 그
     await task.getByLabel('답 (필수)').fill('가공 자국입니다.');
     const send = task.getByRole('button', { name: '답 보내기' });
     await expect(async () => {
-      await send.click({ timeout: 2000 });
+      if (new URL(page.url()).pathname === '/') return;
+      if (await send.isVisible()) await send.click({ timeout: 2000 });
       await expect(page).toHaveURL(new RegExp('/$'), { timeout: 2000 });
     }).toPass({ timeout: 30_000 });
     // 답한 질문은 목록에서 빠지고, 남은 질문이 그 줄에 온다
@@ -2374,6 +2438,14 @@ test('도우미는 저장 공간 부족으로 연결 상태나 집계를 읽을 
   }
 });
 
+const noLostCorrections = {
+  secondChecks: 0,
+  undecided: 0,
+  undeliveredCorrections: 0,
+  correctionIds: [],
+  correctionMessage: '',
+};
+
 test('삭제 응답을 잃은 관리자는 본인이 승인한 삭제의 저장된 결과를 대조한다', async ({
   browser,
 }) => {
@@ -2396,11 +2468,11 @@ test('삭제 응답을 잃은 관리자는 본인이 승인한 삭제의 저장�
       const response = await route.fetch();
       expect(await response.json()).toEqual({
         accepted: true,
-        removal: { project: id, complete: true },
+        removal: { project: id, complete: true, ...noLostCorrections },
       });
       await route.abort('connectionreset');
     });
-    await pending.getByRole('button', { name: '승인하고 실행' }).click();
+    await pressApprove(pending);
     await expect
       .poll(async () => (await page.request.get('/api/v2/projects/' + id)).status())
       .toBe(404);
@@ -2410,7 +2482,7 @@ test('삭제 응답을 잃은 관리자는 본인이 승인한 삭제의 저장�
       expect.arrayContaining([
         expect.objectContaining({
           type: 'result',
-          result: { deleted: id, complete: true, recoverable: false },
+          result: { deleted: id, complete: true, recoverable: false, ...noLostCorrections },
         }),
       ]),
     );
@@ -2461,7 +2533,7 @@ test('담당자가 기록 변경 뒤 다시 승인하면 삭제 결과만 받고
       data: { name: '정정한 프로젝트 이름' },
     });
     expect(changed.status()).toBe(200);
-    await button.click();
+    await pressApprove(card);
     await expect(panel.getByRole('alert')).toContainText('프로젝트를 삭제하지 않았습니다');
     expect((await page.request.get(path)).status()).toBe(200);
     await ask(member, prompt);
@@ -2482,10 +2554,13 @@ test('담당자가 기록 변경 뒤 다시 승인하면 삭제 결과만 받고
       await route.fulfill({ response });
     });
     try {
-      await button.click();
+      await pressApprove(card);
       await expect
         .poll(() => receipt)
-        .toEqual({ accepted: true, removal: { project: id, complete: true } });
+        .toEqual({
+          accepted: true,
+          removal: { project: id, complete: true, ...noLostCorrections },
+        });
       await expect(card.getByRole('heading')).toHaveText('삭제 결과 확인 중');
       await expect(card).not.toContainText('승인하시겠습니까?');
       await expect(button).toBeDisabled();
@@ -2534,7 +2609,6 @@ test('프로젝트 설정 변경을 승인하기 전에 이름과 확인 비율�
     const status = async () => (await page.request.get(url)).json();
     await page.goto('/p/' + project + '/operate');
     const card = panel.locator('[data-approval]');
-    const accept = card.getByRole('button', { name: '승인하고 실행' });
     const prompt = '[설정 확인] 이름과 확인으로 보낼 양품 비율을 변경하십시오.';
     await ask(page, prompt);
     await expect(card).toContainText('프로젝트 이름 · ‘초기 검사’ → ‘표면 검사’');
@@ -2543,12 +2617,12 @@ test('프로젝트 설정 변경을 승인하기 전에 이름과 확인 비율�
     expect(await status()).toMatchObject({ name: '초기 검사', targetReviewShare: 0.12 });
     const updated = await page.request.patch(url, { headers, data: { targetReviewShare: 0.14 } });
     expect(updated.status()).toBe(200);
-    await accept.click();
+    await pressApprove(card);
     await expect(panel.locator('.tl-card.ending')).toContainText('프로젝트가 바뀌었습니다');
     expect(await status()).toMatchObject({ name: '초기 검사', targetReviewShare: 0.14 });
     await ask(page, prompt);
     await expect(card).toContainText('확인으로 보낼 양품 비율 · 14% → 15%');
-    await accept.click();
+    await pressApprove(card);
     await expect(panel.locator('.tl-card.final')).toContainText('설정을 변경했습니다.');
     expect(await status()).toMatchObject({ name: '표면 검사', targetReviewShare: 0.15 });
     const view = panel.getByRole('link', { name: '자동 합격 기준 보기' });
@@ -2590,7 +2664,6 @@ test('도우미가 재검률만 변경하고 승인 중에 바뀐 다른 허용 
     expect(await edit({ ...first, revision: 0 })).toEqual(first);
     await page.goto(`/p/${project}/operate/drift`);
     const card = panel.locator('[data-approval]');
-    const accept = card.getByRole('button', { name: '승인하고 실행' });
     const prompt = '[재검률 변경] 재검률만 0.1%로 바꾸십시오.';
     await ask(page, prompt);
     await expect(card).toContainText('재검률 · 7% → 0.1%');
@@ -2600,7 +2673,7 @@ test('도우미가 재검률만 변경하고 승인 중에 바뀐 다른 허용 
     expect(await read()).toEqual(first);
     const second = { ...first, inputRelativeChange: 0.63, revision: 2 };
     expect(await edit({ revision: 1, inputRelativeChange: 0.63 })).toEqual(second);
-    await accept.click();
+    await pressApprove(card);
     await expect(panel.locator('.tl-card.ending')).toContainText(
       '확인한 프로젝트나 설정이 바뀌었습니다',
     );
@@ -2609,7 +2682,7 @@ test('도우미가 재검률만 변경하고 승인 중에 바뀐 다른 허용 
     await expect(card).toContainText('사진 특성 변화 · 63% → 63% (현재 값 유지)');
     await expect(card).toContainText('합격 → 불합격 변경률 · 0.5% → 0.5% (현재 값 유지)');
     await shot(page, 'drift-approval');
-    await accept.click();
+    await pressApprove(card);
     await expect(panel.locator('.tl-card.final')).toContainText('재검률만 변경했습니다.');
     expect(await read()).toEqual({ ...second, reviewRate: 0.001, revision: 3 });
     await expect(panel).toContainText('저장한 허용 범위');
@@ -2731,7 +2804,6 @@ test('도우미의 기본 역할 승인에서 권한과 명단을 확인하고 �
     expect(people.length).toBeGreaterThan(0);
     await page.goto('/p/' + project + '/operate');
     const card = panel.locator('.tl-card.approval');
-    const accept = card.getByRole('button', { name: '승인하고 실행' });
     const prompt = '[기본 변경] 기본 역할을 검사자로 바꾸십시오.';
     await ask(page, prompt);
     await expect(card).toContainText('팀 전체 기본 역할 · 보기 전용 → 검사자');
@@ -2745,12 +2817,12 @@ test('도우미의 기본 역할 승인에서 권한과 명단을 확인하고 �
       data: { mode: 'team', defaultRole: 'labeller' },
     });
     expect(updated.status()).toBe(200);
-    await accept.click();
+    await pressApprove(card);
     await expect(panel.locator('.tl-card.ending')).toContainText('프로젝트가 바뀌었습니다');
     expect((await status()).defaultRole).toBe('labeller');
     await ask(page, prompt);
     await expect(card).toContainText('팀 전체 기본 역할 · 라벨러 → 검사자');
-    await accept.click();
+    await pressApprove(card);
     await expect(panel.locator('.tl-card.final')).toContainText('기본 역할을 변경했습니다.');
     expect((await status()).defaultRole).toBe('inspector');
     const view = panel.getByRole('link', { name: '프로젝트 접근 보기' });
@@ -2808,7 +2880,7 @@ test('도우미가 미검률을 강화하면 열린 설정은 따라가고 작�
       await ask(page, '[목표 변경] 놓친 불량 비율 목표를 2%로 변경해 주십시오.');
       const approval = panel.locator('.tl-card.approval');
       await expect(approval).toContainText('놓친 불량 비율 목표 · 5% → 2%');
-      await approval.getByRole('button', { name: '승인하고 실행' }).click();
+      await pressApprove(approval);
       await expect(panel.locator('.tl-card.final')).toContainText(
         '놓친 불량 비율 목표를 변경했습니다.',
       );

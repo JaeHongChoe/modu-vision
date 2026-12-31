@@ -236,6 +236,8 @@ def test_uninstall_leaves_the_service_of_a_checkout_whose_path_contains_its_own(
 @linux
 def test_a_second_install_run_says_who_is_installing_and_ends(site):
     root, env, tmp = site
+    from backend.tests.prepared_installation import prepare
+    prepare(tmp / "data")
     gate = tmp / "gate"
     gate.touch()
     first = subprocess.Popen(["bash", str(root / "deploy/install")], cwd=root, stdin=subprocess.DEVNULL,
@@ -275,6 +277,8 @@ def installed(site):
 ])
 def test_a_runtime_that_cannot_be_fetched_leaves_the_one_in_use(site, has, command):
     root, _, tmp = site
+    from backend.tests.prepared_installation import prepare
+    prepare(tmp / "data")
     (root / ".team-backend/bin").mkdir(parents=True)
     executable(root / ".team-backend/bin/python", STUB)
     (tmp / "installed" / has).touch()
@@ -292,6 +296,8 @@ def test_a_runtime_that_cannot_be_fetched_leaves_the_one_in_use(site, has, comma
 @linux
 def test_a_failed_web_build_keeps_the_screens_in_use(site):
     root, _, tmp = site
+    from backend.tests.prepared_installation import prepare
+    prepare(tmp / "data")
     dist = root / "web/dist"
     dist.mkdir()
     (dist / "index.html").write_text("old\n")
@@ -312,6 +318,8 @@ def test_a_failed_web_build_keeps_the_screens_in_use(site):
 @linux
 def test_an_exchange_cut_halfway_is_put_back(site):
     root, _, _ = site
+    from backend.tests.prepared_installation import prepare
+    prepare(site[2] / "data")
     old = root / "web/.build/old/dist"
     old.mkdir(parents=True)
     (old / "index.html").write_text("old\n")
@@ -337,6 +345,8 @@ def service(site):
     executable(tmp / "bin/systemctl", SYSTEMCTL)
     executable(tmp / "bin/slow-python", '#!/bin/bash\ntouch "$REACHED"\nexec sleep 60\n')
     (tmp / "state").write_text("active\n")
+    from backend.tests.prepared_installation import prepare
+    prepare(tmp / "data")
     (tmp / "data/backups").mkdir(parents=True)
     env.update(SERVICE_STATE=str(tmp / "state"), REACHED=str(tmp / "reached"), VISION_AI_PYTHON=str(tmp / "bin/slow-python"))
     return site
@@ -402,6 +412,8 @@ def test_a_finished_backup_leaves_nothing_for_the_unit_to_do(service):
 @pytest.mark.parametrize("old", [False, True])
 def test_gpu_install_keeps_only_the_cudnn_required_by_training(site, old):
     root, _, tmp = site
+    from backend.tests.prepared_installation import prepare
+    prepare(tmp / "data")
     (root / ".team-backend/bin").mkdir(parents=True)
     executable(root / ".team-backend/bin/python", STUB)
     (tmp / "installed/nvidia-cudnn-cu13").touch()
@@ -431,3 +443,47 @@ def test_the_installer_checks_the_loaded_cudnn_not_just_the_package(monkeypatch)
         device.check_cudnn("nvidia-cudnn-cu13==9.13.0.50")
     library.cudnnGetVersion = lambda: 91300
     device.check_cudnn("nvidia-cudnn-cu13==9.13.0.50")
+
+
+@linux
+def test_manual_stop_waits_for_the_scheduled_backup_to_restart_the_service(service):
+    root, env, tmp = service
+    executable(tmp / "bin/hold", """#!/bin/bash
+touch "$REACHED"
+for attempt in {1..300}; do
+    [[ ! -e $REACHED ]] && exit 0
+    sleep .1
+done
+exit 1
+""")
+    with subprocess.Popen(["bash", "deploy/backup", "--stop-service", str(tmp / "a.tar.gz")], cwd=root,
+                          env={**env, "VISION_AI_PYTHON": str(tmp / "bin/hold"), "MV_BACKUP_KIND": "scheduled"}) as backup:
+        try:
+            deadline = time.monotonic() + 30
+            while not (tmp / "reached").exists():
+                assert backup.poll() is None and time.monotonic() < deadline
+                time.sleep(.05)
+            assert (tmp / "state").read_text() == "inactive\n"
+            for _ in range(2):
+                refused = run(service, "teamctl", "stop")
+                assert refused.returncode != 0
+                assert all(text in refused.stderr for text in
+                           ("백업이 진행", "다시 시작", "systemctl --user status modu-team-backup.service",
+                            "deploy/backup --stop-service", "실행한 터미널", "deploy/teamctl stop"))
+                assert refused.stderr.strip() in (ROOT / "docs/deploy.md").read_text(encoding="utf-8")
+        finally:
+            (tmp / "reached").unlink(missing_ok=True)
+        assert backup.wait(timeout=30) == 0
+    assert (tmp / "state").read_text() == "active\n"
+    assert run(service, "teamctl", "stop").returncode == 0
+    assert (tmp / "state").read_text() == "inactive\n"
+
+
+@linux
+def test_manual_stop_cancels_the_pending_restart_of_a_killed_backup(service):
+    root, _, tmp = service
+    assert interrupted_backup(service, signal.SIGKILL, group=True) == "inactive"
+    assert (root / ".team-service-stopped.log").exists()
+    assert run(service, "teamctl", "stop").returncode == 0
+    assert run(service, "resume-after-backup").returncode == 0
+    assert (tmp / "state").read_text() == "inactive\n"

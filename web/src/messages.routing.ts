@@ -83,6 +83,7 @@ export const routing = {
   title: '사람이 확인할 양',
   loading: '재검 예상량을 계산하는 중…',
   failed: '재검 예상량을 계산하지 못했습니다.',
+  changing: '설정이 바뀌는 중입니다. 잠시 후 다시 시도하십시오.',
   preparing: '이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 시도하십시오.',
   volumeExample: '검사량 예시',
   volumeRecent: (days: number) => `최근 14일 중 운영 검사 ${ko(days)}일 평균`,
@@ -97,6 +98,9 @@ export const routing = {
   regionLink: '검사 영역과 평가 상태 확인',
   missingSample: (gap: 'good' | 'defect', split?: string | null) =>
     `${evaluationName(split)} 사진에 ${gap === 'good' ? '양품' : '불량'}이 없어 현장 재검량을 예측할 수 없습니다.`,
+  /** 정답을 모르는 사진이 있어 양품이 없다고도 있다고도 할 수 없는 평가 */
+  goodUnknown: (split?: string | null) =>
+    `${evaluationName(split)} 사진 중 정답을 알 수 없는 사진이 있어 양품이 포함되었는지 확인할 수 없습니다.`,
   goodAtRisk: (good: number, rejected: number, split?: string | null) =>
     rejected === good
       ? `${evaluationName(split)} 양품 ${ko(good)}장 모두 불합격 후보입니다.`

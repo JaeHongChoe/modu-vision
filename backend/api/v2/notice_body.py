@@ -41,6 +41,7 @@ FIELD_NOTICES = ("field_gate_opened", "field_gate_closed", "field_pass_miss")
 ALERTS = {
     "test": ("type", "project", "time"),
     "input_stopped": (*_ALERT, *_INPUT, "lastPhotoAt", "expectedIntervalSeconds"),
+    "watch_behind": (*_ALERT, *_INPUT, "oldestWaitingAt", "waiting", "lost", "limitSeconds"),
     "frozen_camera": (*_ALERT, *_INPUT, "consecutive"),
     "designation_removed": _ALERT, "model_files_changed": _ALERT,
     "backup_failed": _ALERT, "backup_overdue": _ALERT, "low_disk_space": _ALERT,
@@ -71,7 +72,12 @@ def _named(value, fields):
 
 def decision(record):
     """A decision notice from a record of the ledger (or from what an earlier version queued)."""
-    return _named(record, DECISION)
+    from . import stored_values
+    notice = _named(record, DECISION)
+    if notice and "verdict" in notice and not notice.get("sorting"):
+        word = stored_values.verdict(notice["verdict"])
+        notice["verdict"] = word if word in stored_values.LABELS else "재검"
+    return notice
 
 
 def alert(notice):

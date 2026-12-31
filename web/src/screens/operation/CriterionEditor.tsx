@@ -1,7 +1,8 @@
 import { thresholdPercent } from '../../domain/thresholdText';
 import { routing } from '../../messages.routing';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '../../api/cacheWrite';
 import { Link } from 'react-router-dom';
 import { ApiError, keys, useCanAdminister, type Project } from '../../api';
 import type {
@@ -63,25 +64,36 @@ function SavedChange({
   criterion,
   modelId,
   stale,
+  reading,
   children,
 }: {
   submission: Submission;
   criterion: PassCriterion;
   modelId: string | null;
   stale: boolean;
+  /** 저장은 끝났고 현재 기준을 다시 읽는 중이다. 아직 견주지 않는다 */
+  reading: boolean;
   children: ReactNode;
 }) {
   const { request, reviewed } = submission;
   const minimum = request.minimumDefects ?? reviewed.minimumDefects;
   const exact = request.minimumDefects == null ? (reviewed.minimumDefectsExact ?? null) : null;
   const different =
-    request.expectedModelId !== modelId ||
-    minimum !== criterion.minimumDefects ||
-    exact !== (criterion.minimumDefectsExact ?? null);
+    !reading &&
+    (request.expectedModelId !== modelId ||
+      minimum !== criterion.minimumDefects ||
+      exact !== (criterion.minimumDefectsExact ?? null));
   return (
     <div role="status" className="stack">
-      <p className={stale || different ? 'warn' : undefined}>
-        {stale ? M.savedUnverified : different ? M.savedDifferent : M.saved} {children}
+      <p className={!reading && (stale || different) ? 'warn' : undefined}>
+        {reading
+          ? M.savedReading
+          : stale
+            ? M.savedUnverified
+            : different
+              ? M.savedDifferent
+              : M.saved}{' '}
+        {children}
       </p>
       <p className="small">
         {M.savedHere} · {M.savedSetting(request.minimumDefects ?? shownMinimum(reviewed))} ·{' '}
@@ -147,6 +159,8 @@ export function CriterionEditor({
   }, [conflict, draft, stale, modelPending, onCheck]);
   const [confirming, setConfirming] = useState(false);
   const submitted = useRef(false);
+  // 서버가 저장했다고 답했다. 현재 기준을 다시 읽는 동안에도 그 사실을 먼저 알린다
+  const [stored, setStored] = useState(false);
   const submit = useRef<HTMLButtonElement>(null);
   const count = useRef<HTMLInputElement>(null);
   const comparison = useRef<HTMLDivElement>(null);
@@ -161,7 +175,9 @@ export function CriterionEditor({
     mutationFn: ({ request, reviewed }: Submission) =>
       change(id, request, reviewed.approvalRevision ?? undefined),
     retry: false,
+    onMutate: () => setStored(false),
     onSuccess: async () => {
+      setStored(true);
       setDraft(null);
       // 상위 프로젝트 조회가 실패해도 저장 결과와 이력 경로가 사라지지 않도록
       // 화면이 열려 있으면 권한 변경을 확인하는 운영 현황의 재조회를 쓴다.
@@ -268,8 +284,9 @@ export function CriterionEditor({
   );
   return (
     <>
-      {save.isSuccess && (
+      {(save.isSuccess || (save.isPending && stored)) && (
         <SavedChange
+          reading={save.isPending}
           submission={save.variables}
           criterion={criterion}
           modelId={modelId}
@@ -441,7 +458,7 @@ export function CriterionEditor({
             >
               {M.save}
             </Button>
-            {save.isPending ? (
+            {save.isPending && !stored ? (
               <span role="status">{M.saving}</span>
             ) : (
               !disabled &&

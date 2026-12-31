@@ -50,6 +50,7 @@ import { Pill, Tag } from '../../components/Tag';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { labelTone } from '../../domain/dataset';
 import { mapStartsOn } from '../../domain/explanation';
+import { canTrain } from '../../domain/resumeStep';
 import { inspectionTask } from '../../domain/tasks';
 import { groupWrong, wrongKind } from '../../domain/wrong';
 import { classReview } from '../../messages.routing';
@@ -64,7 +65,7 @@ import { JudgmentNotice, JudgmentPhoto } from './JudgmentPhoto';
 import { common, lightbox as LB, result as M, app, detection as D } from '../../messages';
 import { DecisionStrip, type Missed } from './DecisionStrip';
 import { decisionVerdict } from '../../domain/resultDecision';
-import { inspectionBlock, pretrainedForbids, serverTrialOnly } from '../../domain/nextStep';
+import { decisionLimits, inspectionBlock, pretrainedForbids } from '../../domain/nextStep';
 import { DetectionMistakeGrid } from './DetectionMistakeGrid';
 
 interface ReviewProps {
@@ -152,12 +153,11 @@ export function ReviewView({ project, results: R }: ReviewProps) {
             (evidence.validation?.misses ?? (evidence.field ? undefined : evidence.misses))
           : undefined;
   const held = folderPassHeld(evidence, project.activeModelId);
-  const missedNow =
-    R.dense?.next === 'boxLimit'
-      ? undefined
-      : R.evaluationFacts === undefined
-        ? legacyMissedDefects
-        : R.evaluationFacts?.missed;
+  const missedNow = R.dense?.incomplete
+    ? undefined
+    : R.evaluationFacts === undefined
+      ? legacyMissedDefects
+      : R.evaluationFacts?.missed;
   const verdict = decisionVerdict({
     forbidden: inspectionBlock(R.dense ?? null) !== null || pretrainedForbids(R.dense ?? null),
     missed: missedNow,
@@ -169,8 +169,11 @@ export function ReviewView({ project, results: R }: ReviewProps) {
     !!classErrors && R.wrong.some((photo) => wrongKind(photo, project.normalLabel) === 'missed');
   const labelReview = forecast.labelReview ?? model?.modelUse;
   const waiting = forecast.labelReview === undefined && !labelReview && forecast.isFetching;
-  const wrongClasses = labelReview?.wrongClasses ?? [];
-  const passed = (forecast.data?.modelUse ?? model?.modelUse)?.code === 'usable';
+  // 이름표 단추만 지난 답을 쓴다. 문장과 색은 지금의 답만 따른다: 읽지 못했거나 확인 중이면 아무 말도 하지 않는다 (V5).
+  const present =
+    forecast.isError || forecast.isFetching ? null : (forecast.data?.modelUse ?? model?.modelUse);
+  const wrongClasses = present?.wrongClasses ?? [];
+  const passed = present?.code === 'usable';
   const headline = `${R.headline.before}${R.headline.highlight}${R.headline.after}`;
   const facts = (
     <>
@@ -197,14 +200,9 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         summary={R.evaluationFacts || R.dense || R.detection ? undefined : headline}
         basis={basis}
         errorsLink={canShowErrors ? '#wrong-good' : undefined}
-        boxLimit={R.dense?.next === 'boxLimit'}
-        trialOnly={serverTrialOnly(R.dense)}
+        {...decisionLimits(R.dense)}
         passCard={!pinned && !sorting && !!evidence}
         outdated={!!R.evaluationRequired && !R.currentEvaluation}
-        pretraining={R.dense?.pretrained}
-        pretrained={
-          pretrainedForbids(R.dense ?? null) && inspectionBlock(R.dense ?? null) !== 'recall'
-        }
         actions={
           <ApplyBar
             sorting={sorting}
@@ -234,8 +232,10 @@ export function ReviewView({ project, results: R }: ReviewProps) {
       )}
       {wrongClasses.length > 0 && (
         <p className="warn-text">
-          모델이 ‘{wrongClasses.join('’, ‘')}’ 사진을 모두 잘못 분류했습니다. 이름표를 바꾸지 말고
-          모델을 다시 학습하십시오.
+          모델이 ‘{wrongClasses.join('’, ‘')}’ 사진을 모두 잘못 분류했습니다.{' '}
+          {canTrain(project)
+            ? '이름표를 바꾸지 말고 모델을 다시 학습하십시오.'
+            : '담당자가 모델을 다시 학습해야 합니다.'}
         </p>
       )}
 
@@ -428,9 +428,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
             <p role="note">{M.temperatureAtBound}</p>
           )}
           {R.dense && <DenseReadingView reading={R.dense} unit={W.unit.detection} />}
-          {R.dense && R.dense.next !== 'boxLimit' && (
-            <p className="small muted">{W.readingGuide}</p>
-          )}
+          {R.dense && !R.dense.incomplete && <p className="small muted">{W.readingGuide}</p>}
           {/* 검증 점수만으로 선별한 사진 수는 판정 기준을 적용한 결과와 분리합니다. */}
           {R.detection?.sortingSummary && <p>{R.detection.sortingSummary}</p>}
           {facts}
@@ -866,7 +864,7 @@ function WrongCard({
  * 서버의 평가 사실이 없는 옛 결과만 위치 수(곳)를 쓴다.
  */
 function decisionMissed(R: Results, missed: number | undefined): Missed | null {
-  if (R.dense?.next === 'boxLimit' || R.unreadResults?.includes('training')) return null;
+  if (R.dense?.incomplete || R.unreadResults?.includes('training')) return null;
   const facts = R.evaluationFacts;
   const object = R.dense?.object;
   if (!facts && object && object.total > 0)

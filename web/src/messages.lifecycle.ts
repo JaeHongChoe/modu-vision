@@ -297,8 +297,8 @@ export const upgradeCheck = {
     '서버를 시작하면서 이 프로젝트의 판정 기록을 확인하고 있습니다. 확인이 끝날 때까지 검사와 판정은 응답하지 않습니다. 잠시 뒤 다시 시도하십시오.',
   title: '업그레이드 확인을 진행하는 중입니다.',
   body: '이전 검사 기록을 다시 읽어 판정을 대조하고 있습니다. 확인이 끝날 때까지 이 프로젝트의 검사와 판정은 응답하지 않으며, 끝나면 화면을 자동으로 다시 읽습니다.',
-  progress: (done: number, total: number) =>
-    `검사 기록 ${count(total)}건 가운데 ${count(done)}건을 확인했습니다.`,
+  progress: (done: number, total: number, recount?: string) =>
+    recount ?? `검사 기록 ${count(total)}건 가운데 ${count(done)}건을 확인했습니다.`,
   finishing: '검사 기록을 모두 읽었습니다. 이어받은 판정을 대조하는 중입니다.',
   counting: '확인할 검사 기록을 세는 중입니다.',
   bar: '업그레이드 확인 진행',
@@ -306,22 +306,43 @@ export const upgradeCheck = {
 
 export const readingHolds = '보류 확인 중…';
 
+export function removalStatement(value: unknown, phase: 'lost' | 'preview' | 'result' = 'result') {
+  const row = (value ?? {}) as Record<string, unknown>;
+  const amount = (label: string, n: unknown) =>
+    knownSize(n) ? `${label} ${count(n)}장입니다.` : `${label} 건수는 확인하지 못했습니다.`;
+  const correction =
+    typeof row.correctionMessage === 'string' && row.correctionMessage
+      ? row.correctionMessage
+      : row.undeliveredCorrections === 0
+        ? '미전송 정정 통보 0건입니다.'
+        : correctionWarning(
+            knownSize(row.undeliveredCorrections) ? row.undeliveredCorrections : null,
+            phase === 'result',
+          );
+  return (
+    (phase === 'lost' ? '승인 전에 확인한 내용입니다. ' : '') +
+    `${amount('두 번째 확인 대기', row.secondChecks)} ${amount('판정하지 않은 재검', row.undecided)} ${correction}`
+  );
+}
+
+export function correctionWarning(n: number | null | undefined, deleted: boolean) {
+  if (n === 0) return '';
+  if (!knownSize(n))
+    return '전송하지 못한 판정 정정 통보가 몇 건인지 확인할 수 없습니다. 정정할 판정이 있으면 수신처에 직접 알려 주십시오.';
+  const message = deleted
+    ? `판정 정정 통보 ${count(n)}건을 보내지 못했습니다.`
+    : `삭제하면 판정 정정 통보 ${count(n)}건을 보낼 수 없습니다.`;
+  return message + ' 변경된 판정을 수신처에 직접 알려 주십시오.';
+}
+
 /** 프로젝트 삭제 확인: 남은 일과 운영 모델. 서버가 세지 못한 수는 세지 못했다고 말한다 */
 export function projectRemovalWork(seen?: Partial<RemovalSummary>) {
-  if (!seen || seen.undecided === undefined) return '';
-  const { undecided, secondChecks, operating } = seen;
-  const waiting = [
-    undecided && `사람이 판정하지 않은 재검 ${count(undecided)}장`,
-    secondChecks && `두 번째 사람의 확인을 기다리는 ${count(secondChecks)}장`,
-  ].filter(Boolean);
-  return (
-    (operating ? '이 프로젝트에는 지금 운영 중인 모델이 있습니다. ' : '') +
-    (undecided === null
-      ? '남은 재검 수는 확인하지 못했습니다. '
-      : waiting.length
-        ? `${waiting.join('과 ')}이 남아 있습니다. `
-        : '')
-  );
+  const { undecided, secondChecks, operating, undeliveredCorrections } = seen ?? {};
+  const active = operating ? '이 프로젝트에는 지금 운영 중인 모델이 있습니다. ' : '';
+  if (secondChecks !== undefined || undecided !== undefined)
+    return active + removalStatement(seen, 'preview') + ' ';
+  const warning = seen?.correctionMessage || correctionWarning(undeliveredCorrections, false);
+  return active + (warning ? warning + ' ' : '');
 }
 
 export function removalWarning(holds?: RejectHolds | null) {

@@ -328,3 +328,23 @@ def test_what_is_in_no_backup_is_no_difference_of_the_restore(tmp_path, monkeypa
     assert unlike(webhook, open_hook, dict(gone, reentryRequired=False))
     lost = alerts(1, 2)
     assert unlike(server, alerts(1, 0), lost)
+
+
+@pytest.mark.parametrize("wrong", ["old_place", "other_threshold", "other_counts", "no_revision", "forecast_revision", "forecast_evaluation"])
+def test_what_follows_the_settings_is_apart_and_names_them(compared, wrong):
+    """The measured part never holds the threshold in force. What does is named by the settings it was computed for."""
+    answers = deepcopy(ANSWERS["compare"])
+    results, forecast = answers[MODEL + "/results"], answers[MODEL + "/routing-forecast"]
+    if wrong == "old_place":
+        results["validationPolicy"]["ordinaryThreshold"] = .6
+    elif wrong == "other_threshold":
+        results["settingsForecast"]["ordinaryThreshold"] = .7
+    elif wrong == "other_counts":
+        results["settingsForecast"]["counts"].update(missed=2)
+    elif wrong == "no_revision":
+        results["settingsForecast"]["settingsRevision"] = None
+    elif wrong == "forecast_revision":
+        forecast["settingsRevision"] = "unknown"
+    else:
+        forecast["evaluationId"] = "unknown"
+    must_refuse(compared, answers)

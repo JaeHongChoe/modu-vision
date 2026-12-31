@@ -202,7 +202,7 @@ export const reviewFlow = {
   answerFirst: '의견을 낸 뒤 표시',
   agreedTeam: '다른 사람이 이 판정에 동의했습니다.',
   /** 동의한 본인에게만. 다른 사람에게는 누가 동의했는지 말하지 않는다. */
-  agreedOwn: (who: string) => `이 판정에 동의했습니다${who ? ` · ${who}` : ''}`,
+  agreedOwn: (who: string) => `이 판정에 동의했습니다${who ? ` · ${who}` : ''}.`,
   overturned: '모델 판단과 다르게 확정',
   /** 한 장씩 확인의 머리: 이 화면에서 아직 끝나지 않은 사진 */
   remaining: (n: number) => (n === 0 ? '남은 사진 없음' : `남은 사진 ${num(n)}장`),

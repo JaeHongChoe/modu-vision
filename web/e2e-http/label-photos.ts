@@ -12,6 +12,15 @@ export async function waitForMarks(page: Page) {
   await page.waitForFunction((at) => performance.now() - at >= 400, painted);
 }
 
+/**
+ * 사진을 본 것으로 셀 때까지 기다린다. 화면은 본 시간을 눈금마다 0.1초까지만 세므로, 바쁜 기계에서는 사진이 나온 뒤
+ * 0.4초가 지나도 아직 다 세지 않았을 수 있다. 그때 누른 ‘불량 없음’은 저장하지 않고 한 번 더 묻는다.
+ */
+export const waitForSeen = (page: Page) =>
+  page.waitForFunction(
+    () => Number(document.querySelector<HTMLElement>('[data-share-seen]')?.dataset.shareSeen) > 0,
+  );
+
 /** 라벨 초안 시험과 라벨링 시간 측정의 합성 사진 (240×160). */
 export const W = 240;
 export const H = 160;

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-root=$(realpath -e "${MV_DATA:?MV_DATA를 지정하십시오.}")
+root=$(realpath -m "${MV_DATA:?MV_DATA를 지정하십시오.}")
+"$(dirname "$0")/require-data" "$root"
 folder="$root/backups/scheduled"
 . "$(dirname "$0")/data-names"
 log=$(mktemp) || log=/dev/null

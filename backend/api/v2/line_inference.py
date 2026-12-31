@@ -92,6 +92,8 @@ class LineAnswer(BaseModel):
 
 class LineDecision(LineAnswer):
     """The record as people read it, with its history. ``verdict`` is the current one, as in every list (``pass_stops``)."""
+    passCopyWarning: str | None = None
+    correctionWarning: str | None = None
     handoutStop: DecisionReason | None = None
     recordedVerdict: str | None = None
     overrideHistory: list[dict]
@@ -973,8 +975,9 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
         try:
             answer = _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key, bundleId, partId,
                             commissioningRun, deadline, capture is not None)
-        except BaseException:
-            _release(request)
+        except BaseException as exc:
+            # A refusal is an answer; what the server could not do is none, and ends as a re-check (``line_answers._unanswered``).
+            _release(request, exc.code if isinstance(exc, ApiV2Error) and exc.status < 500 else None)
             raise
     # Commissioning is a trial apart from production.
     answer = answer if commissioningRun is not None else handed_out(answer)
@@ -989,14 +992,14 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
     return decision_records.for_line(answer)
 
 
-def _release(request):
+def _release(request, refused=None):
     """The request ends without an answer, whatever the reason: its key is free for the same request (``release_request``)."""
     held = getattr(request.state, "line_request", None)
     if held is None:
         return
     request.state.line_request = None
     try:
-        line_answers.release_request(*held)
+        line_answers.release_request(*held, refused)
     except Exception:
         logging.exception("A line request key could not be released")
 
@@ -1083,6 +1086,9 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
             unnamed = True
             line_photo.require_photo(data, routes.MAX_FILE_BYTES)
             unnamed = False
+        if data and len(data) <= routes.MAX_FILE_BYTES:
+            # Before anything else can fail: whatever becomes of this request, it can be compared with what the device sent.
+            item["photoHash"] = hashlib.sha256(data).hexdigest()
         if data and (refused or len(data) <= routes.MAX_FILE_BYTES) and commissioning is None and former is None:
             _photo_arrived(key_folder, key_id, model_id, received.timestamp())
         if idempotency_key is not None and not line_photo.REQUEST_KEY.fullmatch(idempotency_key):
@@ -1098,11 +1104,13 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
             fingerprint = json.dumps(identity)
             taken = line_answers.take_request(project, idempotency_key, fingerprint, key_id, owner=_PROCESS_INSTANCE,
                                               decision_id=item["decisionId"], unproven=unproven,
+                                              arrived=dict(item, approximatePart=partId is None, **({"partId": partId} if partId else {})),
                                               only_key=lambda: _only_key(key_folder, project_id, key_id))
             replay = taken.answer
             if replay is not None:
                 if line_answers.is_open(replay["decisionId"]):
-                    raise ApiV2Error(503, "decision_pending", "이 키의 검사가 아직 확정되지 않았습니다.")
+                    raise ApiV2Error(503, "decision_pending", "이 키의 검사가 아직 확정되지 않았습니다.",
+                                     details=dict(decisionId=replay["decisionId"]))
                 if taken.unproven and not replay.get("capture"):
                     # The same request, now with what the device knows of its photo.
                     line_answers.mark_unproven(project, idempotency_key, replay["decisionId"], data=data)
@@ -1150,12 +1158,8 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
             if not item.get("linePixels"):
                 item["linePixels"] = _pixels(data)  # the process ended before the picture was compared
         elif unread:
-            if data and not refused:
-                item["photoHash"] = hashlib.sha256(data).hexdigest()
             item.update(reasons=[refused or STOP_UNCONFIRMED])
         elif refused:
-            if data and len(data) <= routes.MAX_FILE_BYTES:
-                item["photoHash"] = hashlib.sha256(data).hexdigest()
             if not follows_designation:
                 try:
                     routes.require_model_kind(project, model_id, kind="inspection")
@@ -1167,7 +1171,6 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
         elif len(data) > routes.MAX_FILE_BYTES:
             item.update(reasons=["too_large"])
         else:
-            item["photoHash"] = hashlib.sha256(data).hexdigest()
             routes.require_model_kind(project, model_id, kind="inspection")
             if not follows_designation:
                 designation.require_designated(project, model_id, "line")
@@ -1244,7 +1247,8 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
             raise
         logging.exception("A line decision could not be recorded")
         raise ApiV2Error(503, "decision_pending",
-                         "판정을 기록하지 못했습니다. 같은 요청 키와 사진으로 다시 보내십시오.") from exc
+                         "판정을 기록하지 못했습니다. 같은 요청 키와 사진으로 다시 보내십시오.",
+                         details=dict(decisionId=item["decisionId"]) if reserved else None) from exc
     if data and item.get("photoHash") and commissioning is None:
         evaluation_newness.note(project, data)  # the record is kept; read by a thread of its own, after the answer
     if item["verdict"] != "합격":
@@ -1861,7 +1865,12 @@ def _told_a_person(request, project, state, db, item):
         told["reasonDetails"] = [*told["reasonDetails"], dict(code="first_answer_rejected", message=(
             f"사람 의견: 양품 ({who}, {display_names.local_timestamp(last['at'], display_names.display_zone(request))}). 라인에 불합격으로 답한 부품이므로 "
             "판정은 불합격입니다. 부품을 다시 쓰려면 새 요청으로 다시 검사하십시오."))]
-    return decision_records.as_sent(told)
+    answer = decision_records.as_sent(told)
+    if warning := getattr(db, "withdraw_warning", None):
+        answer["passCopyWarning"] = warning
+    if warning := getattr(db, "correction_warning", None):
+        answer["correctionWarning"] = warning
+    return answer
 
 
 class LineSettlement(BaseModel):

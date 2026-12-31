@@ -113,11 +113,17 @@ jobs:
           python scripts/generate_api_types.py --check
           python scripts/generate_web_api_types.py --check
           python scripts/generate_assistant_coverage.py --check
-      - name: Related backend tests and source guards
+      - name: Select backend tests, and say whether this lane can run them
+        id: select
         env:
           BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
         run: |
           python scripts/ci/related_checks.py select --kind pytest --base "$BASE" > "$RUNNER_TEMP/files"
+          python -m scripts.ci.suite backend --plan --selection "$RUNNER_TEMP/files" --part ${{ matrix.shard }}/4 --processes 3
+      # Too long a selection is not started. The check of ci-merge-gate.yml fails for such a head until the full regression passed on it.
+      - name: Related backend tests and source guards
+        if: steps.select.outputs.fits != 'false'
+        run: |
           python -m scripts.ci.suite backend --selection "$RUNNER_TEMP/files" --part ${{ matrix.shard }}/4 --processes 3
 
   pages:
@@ -184,4 +190,4 @@ jobs:
           PYTHONPATH: integrations/python:integrations/gateway:integrations/collector:integrations/tests
         run: |
           mapfile -t files < "$RUNNER_TEMP/line"
-          python -m pytest -q -rfEs "${files[@]}"
+          python -m pytest -q -rfEs -p scripts.ci.record --record "$RUNNER_TEMP/names.xml" "${files[@]}"

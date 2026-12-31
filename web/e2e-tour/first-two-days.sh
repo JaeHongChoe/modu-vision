@@ -18,9 +18,9 @@ export ENGINEER="q$(openssl rand -hex 4)" OWNER="a$(openssl rand -hex 4)"
 export TEMPORARY="$(openssl rand -base64 28)" INITIAL="$(openssl rand -base64 28)"
 export MODU_INSPECTION_FOLDERS="$WALK/folders.json" MODU_INSPECTION_ROOTS="$WALK/inputs"
 mkdir -p "$WALK/team/projects" "$WALK/team/backups/scheduled"
+printf '%s\n' "$INITIAL" | "$py" -m backend.team_server init --data "$WALK/team" --admin "$OWNER" >/dev/null
 MODU_SERVICE_ENV=/dev/null "$py" -m backend.team_restore backup "$WALK/team" \
   "$WALK/team/backups/scheduled/$(date -u +%Y%m%dT%H%M%S%NZ).tar.gz" >"$WALK/backup.log" 2>&1
-printf '%s\n' "$INITIAL" | "$py" -m backend.team_server init --data "$WALK/team" --admin "$OWNER" >/dev/null
 "$py" e2e-tour/parts.py
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout "$WALK/key.pem" -out "$WALK/cert.pem" 2>/dev/null
 export URL="https://localhost:$PORT"

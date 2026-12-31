@@ -68,7 +68,7 @@ describe('현재 기준으로 다시 평가한 수치', () => {
     expect(said({ ...counts, missed: 2 })).toEqual([
       '시험 사진 1,200장',
       '놓친 불량 2장',
-      '재검 5장',
+      '사람이 확인할 사진 5장',
     ]);
     expect(said({ ...counts, missed: null })[1]).toBe('놓친 불량 미측정');
     expect(said({ total: 1200, wrong: null, missed: null, review: 5 })[1]).toBe('놓친 불량 미측정');
@@ -115,6 +115,18 @@ it('열지 못한 원본만 자동으로 다시 확인하며 학습 방향이 �
     expect(text).toContain(
       '이 안내가 계속 남으면 다시 학습하십시오. 이 모델의 자동 합격은 보류됩니다.',
     );
+  }
+});
+
+it('학습할 수 없는 사람에게는 새 학습을 시키지 않고 누가 하는지 말한다 (R745)', () => {
+  for (const learned of [
+    { status: 'affected', photos: 12, unread: 0 },
+    { status: 'unknown', photos: 0, unread: 2 },
+  ] as const) {
+    expect(record.orientationTraining(learned)).toContain('다시 학습하십시오.');
+    const told = record.orientationTraining(learned, true);
+    expect(told).toContain('담당자가 다시 학습해야 합니다. 이 모델의 자동 합격은 보류됩니다.');
+    expect(told).not.toContain('하십시오');
   }
 });
 

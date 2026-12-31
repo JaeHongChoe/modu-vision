@@ -228,6 +228,18 @@ def train(spec, callback, cancelled):
         visible = environment.get("CUDA_VISIBLE_DEVICES")
         environment["CUDA_VISIBLE_DEVICES"] = options.get("scheduled_gpu_uuid") or (visible.split(",")[index] if visible else str(index))
         environment["MODU_TRAINING_JOB"] = root.name
+    def start_engine():
+        # Recheck after the start callback and any photo preparation, for each attempt.
+        if recipe["pretrained"] and model in ("efficientnet_b0", "efficientnet_b3"):
+            from backend.api.v2 import training_options
+            try:
+                present = training_options.available(model)
+            except OSError:  # removed between is_file() and stat()
+                present = False
+            if not present:
+                raise RuntimeError(f"‘{training_options.DISPLAY_NAMES[model]}’ " + stay_offline.SENTENCE)
+        return _run_engine(command, environment, callback, cancelled, recipe, model)
+
     with ExitStack() as stack:
         if options.get("enhancement"):
             from backend.engine.enhancement_training_input import materialize
@@ -235,7 +247,7 @@ def train(spec, callback, cancelled):
             if worker_path is None:
                 return {"status": "aborted"}
             command[4] = str(worker_path)
-        code = _run_engine(command, environment, callback, cancelled, recipe, model)
+        code = start_engine()
         if scratch and code in (FROM_NOTHING_EXIT, SWITCHED_OFF_EXIT):
             # No model was exported. Keep the exact materialized photos, even with enhancement.
             if cancelled.is_set() or (root / "local_cancel.json").exists():
@@ -250,7 +262,7 @@ def train(spec, callback, cancelled):
             callback.on_training_start(dict(config, scratchStart=2))
             if cancelled.is_set() or (root / "local_cancel.json").exists():
                 return {"status": "aborted"}
-            code = _run_engine(command, environment, callback, cancelled, recipe, model)
+            code = start_engine()
     if cancelled.is_set():
         return {"status": "aborted"}
     if code:

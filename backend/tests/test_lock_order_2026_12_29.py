@@ -179,12 +179,13 @@ def test_an_edit_of_the_same_file_is_read_again(tmp_path):
             assert not item.get("sorting")
 
 
-def _guard(monkeypatch):
+def _guard(monkeypatch, waits=None):
     """Keep the caller's ledger visible across helper calls. A connection alone is no lock:
     look for a transaction which read mes, or a loop still stepping through its cursor."""
     local = threading.local()
     opened = sqlite3.connect
     violations = []
+    caller = threading.get_ident()
 
     class Cursor(sqlite3.Cursor):
         def __next__(self):
@@ -214,7 +215,17 @@ def _guard(monkeypatch):
         locked = False
 
         def execute(self, sql, *args, **kwargs):
-            cursor = self.cursor(Cursor).execute(sql, *args, **kwargs)
+            # Count time blocked in SQLite, including each short busy retry. The caller
+            # makes the reports directly. HTTP readers carry the GET context across threads.
+            # Exclude the writer, maintenance, and time building or transporting the response.
+            reading = waits is not None and (threading.get_ident() == caller or record_wait._current.get() is not None)
+            if reading:
+                began, cpu = time.monotonic(), time.thread_time()
+            try:
+                cursor = self.cursor(Cursor).execute(sql, *args, **kwargs)
+            finally:
+                if reading:
+                    waits.append(max(0, (time.monotonic() - began) - (time.thread_time() - cpu)))
             query = sql.lower().strip()
             if query.startswith("attach") and "as mes" in query:
                 self.attached = bool(args and decision_records.FILE in str(args[0]))
@@ -460,6 +471,8 @@ def test_a_commit_changes_no_answer(factory, monkeypatch):
         answer.pop("now", None)
         if answer.get("pace"):
             answer["pace"].pop("photosPerMinute", None)
+        for field in ("lastLookAt", "receivedPerMinute", "finishedPerMinute"):   # of this moment, like the pace
+            (answer.get("watchProgress") or {}).pop(field, None)
         return answer
 
     pages = [run + suffix for run in (part.watch, part.run) for suffix in ("", "/photos", "/report")]
@@ -467,7 +480,8 @@ def test_a_commit_changes_no_answer(factory, monkeypatch):
         "operation-day", "decision-summary", "decision-search", "operation-trends", "decisions"))
     before = {page: read(page) for page in pages}
     assert before[base + "/decision-summary"]["passed"] == 2
-    violations = _guard(monkeypatch)
+    waits, blocked = [], []
+    violations = _guard(monkeypatch, waits)
     stopped, first = threading.Event(), threading.Event()
     began = time.monotonic()
     differences, durations = [], []
@@ -477,9 +491,12 @@ def test_a_commit_changes_no_answer(factory, monkeypatch):
             assert first.wait(5)
             for _ in range(3):
                 for page in pages:
+                    waits.clear()
                     start = time.monotonic()
                     actual = read(page)
                     durations.append((time.monotonic() - start, page))
+                    assert waits, page
+                    blocked.append((sum(waits), page))
                     if actual != before[page]:
                         if isinstance(actual, dict):
                             fields = [k for k in actual if actual[k] != before[page].get(k)]
@@ -489,10 +506,11 @@ def test_a_commit_changes_no_answer(factory, monkeypatch):
         finally:
             stopped.set()
     print("reads", len(durations), "changed", len(differences), differences, "max", max(durations),
-          "commits", job.result(), "load", os.getloadavg()[0], flush=True)
+          "SQLite wait", max(blocked), "commits", job.result(), "load", os.getloadavg()[0], flush=True)
     assert not violations, violations[:2]
     assert not differences
-    assert max(durations)[0] < 2
+    assert len(durations) == 33
+    assert max(blocked)[0] < 2, max(blocked)
 
 
 def test_a_busy_source_retries_the_photo(server, monkeypatch):  # noqa: F811
@@ -702,7 +720,8 @@ def test_held_passes_use_one_snapshot_and_leave_the_callers_transaction(tmp_path
     def during(held, db, state):
         # After asking about the watch, before asking about the picture. Even at this
         # boundary no other connection can publish newer facts than the first query saw.
-        assert held.watch.stops.ledger is db
+        # The watch has the ledger as this connection read it, and keeps no connection for later.
+        assert held.watch.stops.ledger.now == drift_watch.ledger_state(None, db)
         with closing(sqlite3.connect(directory / decision_records.FILE, timeout=0)) as writer:
             writer.execute("update counter set i=i+1")
             with pytest.raises(sqlite3.OperationalError, match="locked"):
@@ -711,7 +730,7 @@ def test_held_passes_use_one_snapshot_and_leave_the_callers_transaction(tmp_path
         return by_picture(held, db, state)
 
     monkeypatch.setattr(held_now.Held, "_by_picture", during)
-    assert held_now.read(project, {}).watch.stops.ledger is None
+    assert isinstance(held_now.read(project, {}).watch.stops.ledger, drift_watch.LedgerSeen)
     with decision_records.connection(directory) as db:
         held_now.read(project, {}, ledger=db)
         assert not db.in_transaction

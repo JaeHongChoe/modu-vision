@@ -11,7 +11,8 @@ body alone and by the same conditions the lists ask, and decides nothing by itse
 - ``CHECKED``: one that can wait only while the two-person check is on: a person's decision, a settled pass.
 - ``PASSED``: a pass the model gave. It waits only while something outside its inspection holds it (``held_now``), which the
   row answers without its body: what the change watch is asked with (``basis``, ``arrival``) and its picture (``digest``).
-- ``UNREAD``: a body that is no JSON. It is read each time, and says there what it says without this table.
+- ``UNREAD``: a body that is no JSON, or JSON that is no record (it does not even say where it came from). It is read each time, and
+  says there what it says without this table.
 - ``differs``: people can disagree on it.
 
 The state names the rest: a pass somebody answered about with the check off, and the asking person's own held passes
@@ -26,6 +27,7 @@ from functools import lru_cache
 import hashlib
 import json
 import math
+import logging
 
 from . import decision_reasons, history_entries, review_claims, stored_values
 
@@ -58,8 +60,8 @@ def line_asked():
     (``pass_stops``) because its history does not support the good it rests on or its sample assignment says nothing. Not a
     re-check that a person has passed: it stays one because nothing proves its photo (``verdicts.line``), or because the rest
     of the record cannot be read (``GOOD_WITHOUT_SAMPLE``), and there is nothing left to decide."""
-    return f"""(json_extract(body,'$.verdict')='재검' AND json_extract(body,'$.humanVerdict') IS NOT 'OK'
-    OR json_extract(body,'$.verdict')='합격' AND ({history_entries.UNSUPPORTED_GOOD}
+    return f"""({stored_values.verdict_sql()}='재검' AND json_extract(body,'$.humanVerdict') IS NOT 'OK'
+    OR {stored_values.verdict_sql()}='합격' AND ({history_entries.UNSUPPORTED_GOOD}
         OR {ODD_SAMPLE} AND NOT {GOOD_WITHOUT_SAMPLE}))"""
 
 
@@ -68,9 +70,9 @@ def asks(item):
     from .decision_records import good_without_sample
     from .field_evidence import complete
 
-    if item.get("verdict") == "재검":
+    if stored_values.verdict(item.get("verdict")) == "재검":
         return item.get("humanVerdict") != "OK"
-    if item.get("verdict") != "합격":
+    if stored_values.verdict(item.get("verdict")) != "합격":
         return False
     if item.get("humanVerdict") == "OK" and not history_entries.supports_good(item):
         return True
@@ -84,6 +86,16 @@ READABLE = "(SELECT id, at, CASE WHEN json_valid(body) THEN body END AS body FRO
 # Only the candidates that a write or the filling has indexed already are read again by Python.
 LINE_DAMAGED = """CASE WHEN EXISTS (SELECT 1 FROM mes.trend_line_reviews WHERE trend_line_reviews.id=decisions.id)
     THEN stored_bad(cast(body as blob)) ELSE 0 END"""
+# The same for an inspected photo, which the review list then shows as one that cannot be read.
+# An inspected photo is "<inspection>-<number>". The index of open photos has the two apart, and is asked for this one photo alone:
+# its rows can be as many as the photos that wait.
+OPEN_PHOTO = """EXISTS (SELECT 1 FROM mes.trend_run_reviews r WHERE r.pending
+        AND r.run=substr(rtrim(id,'0123456789'),1,length(rtrim(id,'0123456789'))-1)
+        AND r.photo=substr(id,length(rtrim(id,'0123456789'))+1))"""
+PHOTO_DAMAGED = f"""CASE WHEN EXISTS (SELECT 1 FROM mes.trend_line_reviews WHERE trend_line_reviews.id=decisions.id) OR {OPEN_PHOTO}
+    THEN stored_bad(cast(body as blob)) ELSE 0 END"""
+# Not a record. Asked of a body that may be no JSON at all.
+NO_RECORD = "coalesce(case when json_valid(body) then json_extract(body,'$.source') is null end,1)"
 # The entry a second person checks: the last one, or after an undo or a disagreement the decision it let stand
 # (``decision_records.checked_entry``).
 CHECKED_ENTRY = """CASE WHEN json_type(body,'$.overrideHistory[#-1]')='object'
@@ -123,7 +135,7 @@ def register(db):
     bytes: a text that is no UTF-8 can be JSON to SQLite, and Python would refuse it together with the whole answer."""
     db.create_function("stored_bad", 1, lambda body: stored_values.bad_record(body), deterministic=True)
     db.create_function("sample_odd", 1, _sample_odd, deterministic=True)
-    db.create_function("arrival_basis", 1, _arrival_basis, deterministic=True)
+    db.create_function("arrival_basis", 2, _arrival_basis, deterministic=True)
     db.create_function("line_differs", 2, _line_differs, deterministic=True)
     db.create_function("open_photo", 2, _open_photo, deterministic=True)
 
@@ -148,8 +160,10 @@ def arrived(raw):
 
 
 @lru_cache(4096)
-def _arrival_basis(raw):
-    return hashlib.blake2b(arrival(*arrived(raw)).encode(), digest_size=12).hexdigest()
+def _arrival_basis(raw, settings):
+    # One representative can speak for the whole group only when it was judged
+    # by the same model, criterion, labels, region and files as well.
+    return hashlib.blake2b(arrival(*arrived(raw)).encode() + (settings or b""), digest_size=12).hexdigest()
 
 
 def _sample_odd(raw):
@@ -172,7 +186,7 @@ def _open_photo(identifier, body):
     from .decision_records import record_recovery
 
     row = record_recovery.readable(body)
-    if row is None or row.get("verdict") != "재검" or row.get("sorting") or row.get("overrideHistory") or row.get("humanVerdict"):
+    if row is None or stored_values.verdict(row.get("verdict")) != "재검" or row.get("sorting") or row.get("overrideHistory") or row.get("humanVerdict"):
         return None
     run, photo, score, reasons = row.get("runId"), row.get("rowId"), row.get("defectScore"), stored_values.reason_codes(row.get("reasons"))
     if (not isinstance(run, str) or not run.isalnum() or type(photo) is not int or not 0 <= photo < 2**63 or identifier != f"{run}-{photo}"
@@ -200,6 +214,7 @@ def _line_differs(identifier, body):
 
 
 def schema(db):
+    created = not db.execute("select 1 from mes.sqlite_master where name='trend_waiting'").fetchone()
     db.execute("""create table if not exists mes.trend_waiting(
         id text primary key, kind integer, at text, basis text, person text, digest text,
         revision integer, said text, said_at text, photo integer, differs integer not null, rank real) without rowid""")
@@ -219,10 +234,27 @@ def schema(db):
         begin delete from trend_waiting where id=old.id; end""")
     db.execute("""create trigger if not exists mes.trend_waiting_rename after update of id on decisions
         when old.id is not new.id begin delete from trend_waiting where id=old.id; end""")
-    _passes_of_runs(db)
+    _passes_of_runs(db, created)
+    _changes(db)
 
 
-def _passes_of_runs(db):
+CHANGES = 20_000   # so many of the latest changes are named
+
+
+def _changes(db):
+    """``trend_waiting_changes``: which rows were written or taken away, in this order. Whoever keeps the rows in memory
+    (``waiting_order``) reads the few that changed since. ``mark``: a number says nothing after another ledger was put in the place
+    of this one, so each entry has something that no other ledger has. There is always one."""
+    if not db.execute("select 1 from mes.sqlite_master where name='trend_waiting_changes'").fetchone():
+        db.execute("create table if not exists mes.trend_waiting_changes(seq integer primary key, id text, mark blob not null)")
+        db.execute("insert into mes.trend_waiting_changes(id,mark) values(null,randomblob(8))")
+    for event, row in (("insert", "new"), ("update", "new"), ("delete", "old")):
+        db.execute(f"""create trigger if not exists mes.trend_waiting_changes_{event} after {event} on trend_waiting begin
+            insert into trend_waiting_changes(id,mark) values({row}.id,randomblob(8));
+            delete from trend_waiting_changes where seq=last_insert_rowid()-{CHANGES}; end""")
+
+
+def _passes_of_runs(db, created):
     """``trend_run_passes``: how many rows of the passes the model gave each inspection has, by what their photos came in with. The
     file keeps the number with every row that is written or taken away, so no sum over inspections reads the rows themselves."""
     there = db.execute("select 1 from mes.sqlite_master where name='trend_run_passes'").fetchone()
@@ -235,8 +267,25 @@ def _passes_of_runs(db):
     db.execute(f"""create trigger if not exists mes.trend_run_passes_less after delete on trend_waiting when old.kind={PASSED} begin
         update trend_run_passes set n=n-1 where (run,basis)=({of("old.")});
         delete from trend_run_passes where (run,basis)=({of("old.")}) and n<=0; end""")
-    if not there:
-        db.execute(f"insert into mes.trend_run_passes select {of('')},count(*) from mes.trend_waiting where kind={PASSED} group by 1,2")
+    if created or not there:
+        rebuild_numbers(db)
+
+
+def rebuild_numbers(db):
+    db.execute("delete from mes.trend_run_passes")
+    db.execute(f"""insert into mes.trend_run_passes
+                   select substr(rtrim(id,'0123456789'),1,length(rtrim(id,'0123456789'))-1),coalesce(basis,''),count(*)
+                   from mes.trend_waiting where kind={PASSED} group by 1,2""")
+
+
+def check_numbers(db):
+    """The insert and delete triggers rebuild each group as its rows are refilled.
+    Check the total via the kind index once, before publishing the last chunk."""
+    actual, = db.execute("select count(*) from mes.trend_waiting where kind=?", (PASSED,)).fetchone()
+    kept, = db.execute("select coalesce(sum(n),0) from mes.trend_run_passes").fetchone()
+    if actual != kept:
+        rebuild_numbers(db)
+        logging.getLogger(__name__).warning("Rebuilt trend_run_passes after refill: kept %s, expected %s", kept, actual)
 
 
 @lru_cache(None)
@@ -244,11 +293,8 @@ def _marks():
     from .decision_records import ILLEGIBLE
 
     basis, waits = line_columns()
-    # An inspected photo is "<inspection>-<number>". The index of open photos has the two apart.
-    pending = """EXISTS (SELECT 1 FROM mes.trend_run_reviews r WHERE r.pending
-        AND r.run=substr(rtrim(id,'0123456789'),1,length(rtrim(id,'0123456789'))-1)
-        AND r.photo=substr(id,length(rtrim(id,'0123456789'))+1))"""
-    source, verdict = "json_extract(body,'$.source')", "json_extract(body,'$.verdict')"
+    pending = OPEN_PHOTO
+    source, verdict = "json_extract(body,'$.source')", stored_values.verdict_sql()
     # ``limit -1``: SQLite reads each body once and does not ask the conditions again for every column.
     return f"""insert or replace into mes.trend_waiting({COLUMNS})
         select id,kind,at,basis,
@@ -264,13 +310,14 @@ def _marks():
                case when kind={PHOTO} and basis is not null then case when json_extract(body,'$.fieldAssignment.stream') is 'audit'
                          then -9e999 else coalesce(-json_extract(body,'$.defectScore'),-9e999) end end
         from (select id,at,body,kind,differs,
-                     case kind when {LINE} then {basis} when {PASSED} then arrival_basis({ARRIVAL})
+                     case kind when {LINE} then {basis} when {PASSED} then arrival_basis({ARRIVAL},
+                         cast(json_extract(json_remove(body,'$.passBasis.receivedAt'),'$.passBasis') as blob))
                                when {PHOTO} then open_photo(id,cast(body as blob)) end as basis,
                      case when kind={LINE} then {FIRST_PERSON} end as person,
                      case when kind={CHECKED} then {CHECKED_ENTRY} end as entry,
                      case when kind={CHECKED} then {verdict}='합격' and {SETTLED} end as settled
               from (select id,at,body,
-                           case when not coalesce(json_valid(body),0) then {UNREAD}
+                           case when {NO_RECORD} then {UNREAD}
                                 when {source}='api' then case when {waits} then {LINE} end
                                 when {source}!='api' then case
                                     when {verdict}='재검' or {pending} or {verdict}='합격' and {ILLEGIBLE} then {PHOTO}
@@ -295,15 +342,17 @@ def ready(db):
             and not db.execute("select 1 from mes.decisions where id is null").fetchone())   # no row can name that one
 
 
-_LIVE = f"select id from mes.trend_lookup where dirty=1 union select id from mes.trend_waiting where kind={UNREAD}"
+LIVE = f"select id from mes.trend_lookup where dirty=1 union select id from mes.trend_waiting where kind={UNREAD}"
 
 
-def unread(db):
-    """The rows that are no JSON: written while the server runs, since a start sets them aside. All are asked only while the
-    index is not complete, when every query here reads the whole ledger."""
-    among = f"id in ({_LIVE}) and" if ready(db) else ""
+def unread(db, *, nameless=True):
+    """The rows that are no record (``NO_RECORD``): written while the server runs, since a start sets them aside. All are asked only
+    while the index is not complete, when every query here reads the whole ledger. ``nameless``: False leaves out an object that says
+    nothing of its origin. Its photo waits all the same, but it is of no model."""
+    among = f"id in ({LIVE}) and" if ready(db) else ""
     return [identifier for identifier, in db.execute(
-        f"select id from mes.decisions where {among} not coalesce(json_valid(body),0)").fetchall()]
+        f"select id from mes.decisions where {among} {NO_RECORD}"
+        + ("" if nameless else " and coalesce(case when json_valid(body) then json_type(body) end,'')<>'object'")).fetchall()]
 
 
 def restored(db):
@@ -319,7 +368,7 @@ def lines(db):
     asked = f"""select id,at,{basis} as basis,{FIRST_PERSON} as person,json_extract(body,'$.photoHash') as digest
                 from {READABLE} where :live: json_extract(body,'$.source')='api' and ({held} or {waits})"""
     if ready(db):
-        live = _LIVE + (" union select id from mes.restored_records where held=1" if held != "0" else "")
+        live = LIVE + (" union select id from mes.restored_records where held=1" if held != "0" else "")
         asked = f"""select id,at,basis,person,digest from mes.trend_waiting where kind={LINE} and id not in ({live})
                     union all {asked.replace(":live:", f"id in ({live}) and")}"""
     return db.execute(f"select id,basis,person,digest from ({asked.replace(':live:', '')}) order by at,id").fetchall()
@@ -333,7 +382,7 @@ def photo_candidates(db, state, own, whole=None):
         return False
     alone = not db.in_transaction   # else the caller goes on reading in the same moment
     db.execute("create temp table candidates(id text primary key) without rowid")
-    db.execute(f"insert or ignore into candidates {_LIVE} "
+    db.execute(f"insert or ignore into candidates {LIVE} "
                + (f"union select id from mes.trend_waiting where kind={PHOTO}" if whole is None else
                   f"""union select id from mes.trend_waiting indexed by trend_waiting_told where kind={PHOTO} and basis is null
                       union select id from mes.trend_waiting where {ORDINARY} and id in (select value from json_each(?))"""),
@@ -413,4 +462,4 @@ def _agreed(state, identifier, actor, revision, decision, at, photo):
 
 def differing(db):
     """The records on which people can differ, as a condition for a query over ``mes.decisions``."""
-    return f"id in ({_LIVE} union select id from mes.trend_waiting where differs=1)" if ready(db) else "1"
+    return f"id in ({LIVE} union select id from mes.trend_waiting where differs=1)" if ready(db) else "1"

@@ -6,7 +6,7 @@ if [[ $(id -u) == 0 ]]; then
 fi
 umask 077
 cd "$(dirname "$0")/.."
-data=$(realpath "${MV_DATA:-$HOME/.local/share/modu-team}")
+data=$(realpath -m "${MV_DATA:-$HOME/.local/share/modu-team}")
 weights="$data/weights"
 root=${MV_INSTALL_ROOT:-$PWD}
 mode=${1-all}
@@ -38,7 +38,10 @@ want() {
 }
 
 # Checking files changes nothing and needs no lock.
-[[ $mode == verify* ]] || . deploy/install-lock
+if [[ $mode != verify* ]]; then
+    deploy/require-data "$data" --prepare
+    . deploy/install-lock
+fi
 
 if [[ $mode == all ]]; then
     if want MV_ENABLE_OCR_TRAIN; then

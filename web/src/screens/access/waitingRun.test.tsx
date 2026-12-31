@@ -1,13 +1,22 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiProvider, keys, type InspectionRow, type InspectionRun, type Project } from '../../api';
 import { createFakeApi } from '../../api/fake';
 import { release } from '../../messages.release';
 import { RunStatus } from '../inspection/RunStatus';
 import { RunView } from '../inspection/RunView';
 import { InspectionDetail, LimitedRuns } from './ProjectRoute';
+
+// 정적으로 그리면 조회가 끝난 때가 없다. 화면을 연 뒤에 목록을 받은 것으로 둔다.
+vi.mock('@tanstack/react-query', async (original) => {
+  const lib = await original<{ useQuery: (options: object) => object }>();
+  return {
+    ...lib,
+    useQuery: (options: object) => ({ ...lib.useQuery(options), isFetchedAfterMount: true }),
+  };
+});
 
 const project = {
   id: 'p1',

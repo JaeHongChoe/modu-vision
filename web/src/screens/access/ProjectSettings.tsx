@@ -7,7 +7,8 @@ import { RegionCard } from '../data/RegionCard';
 import { SmallestDefectCard } from './SmallestDefectCard';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation, useWaitingQuery } from '../../api/cacheWrite';
 import {
   useApi,
   useCapabilities,
@@ -1499,7 +1500,7 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
       if (!confirmed) return;
       setSaved({ value, message: M.second.saved(value, now()) });
       // 비율만 보냈으므로 서버는 가림 설정을 그대로 둔다. 캐시도 그 값을 남긴다.
-      cache.setQueryData<CheckSettings>(key, (old) => ({ ...old, secondCheckPercent: value }));
+      storeWrite<CheckSettings>(cache, key, (old) => ({ ...old, secondCheckPercent: value }));
       setDraft(undefined);
       void copies.refetch();
     },
@@ -1544,7 +1545,7 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
         setSwitchDone({ name, message: M.second.blindChanged });
         return;
       }
-      cache.setQueryData<CheckSettings>(key, (old) => (old ? { ...old, [name]: on } : old));
+      storeWrite<CheckSettings>(cache, key, (old) => (old ? { ...old, [name]: on } : old));
       setSwitchDone({
         name,
         message: (name === 'secondCheckBlind' ? M.second.blindSaved : M.second.partSaved)(
@@ -2177,7 +2178,7 @@ function Claims({ id, api }: { id: string; api: ProjectAccessApi }) {
   const [note, setNote] = useState('');
   const [done, setDone] = useState<{ text: string; item: QueueItem; taken: boolean } | null>(null);
   const noteId = useId();
-  const q = useQuery({
+  const q = useWaitingQuery({
     queryKey: ['review-queue', id, 'claimed'],
     queryFn: () => api.queue(id, { includeClaimed: true, claimedOnly: true }),
     enabled: open,

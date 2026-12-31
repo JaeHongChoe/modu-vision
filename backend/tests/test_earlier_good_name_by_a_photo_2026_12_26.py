@@ -21,7 +21,7 @@ from backend.engine.class_semantics import class_semantics_record
 from backend.engine.getitune_runtime import Classifier
 from backend.engine.pass_cutoff import learned_good
 from backend.tests.test_api_v2 import create, folder_drop, move_photos, photos, png, wait
-from backend.tests.test_crosscheck_paths import until
+from backend.tests.test_crosscheck_paths import publish, until
 from backend.tests.test_crosscheck_verdict import project_of, terminal
 from backend.tests.test_team_server import ORIGIN, PASSWORD, login
 
@@ -118,9 +118,10 @@ class Site:
                 path.unlink()
 
         def live():
-            sent = api.post(model + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1)).raise_for_status()
+            sent = api.post(model + "/inspections/watch",
+                            json=dict(folder="cam", quietSeconds=.1, publication="rename")).raise_for_status()
             run, path = f"{self.base}/inspections/{sent.json()['id']}", self.inbox / "live.png"
-            path.write_bytes(self.picture())
+            publish(path, self.picture())
             until(lambda: api.get(run).json().get("processed") == 1, 60)
             answer = told(run)
             api.post(run + "/cancel")
@@ -292,6 +293,7 @@ def earlier_version(monkeypatch):
         from backend.api.v2 import label_names
         earlier.setattr(label_names, "good_aliases", lambda state: state.get("normal_aliases", []))
         earlier.setattr(label_names, "of_others", lambda *args: set())
+        earlier.setattr(label_names, "apart", lambda state: frozenset())   # the verdict asks this one since 2026-12-30
         earlier.setattr(designation, "_end_taken_names", lambda project, meta, db: False, raising=False)
         earlier.setattr(model_manifests, "input_change", lambda state, entry: None)
         for module in (verdict, inspection):

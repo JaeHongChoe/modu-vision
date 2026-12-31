@@ -3,6 +3,7 @@ import { assistant as M } from '../messages';
 import { classReview } from '../messages.routing';
 import { comparisonIds } from '../domain/modelNames';
 import { classificationCounts } from '../domain/comparePhotos';
+import { reviewText } from '../domain/reviewCount';
 import { accuracyText } from '../domain/resultOutcome';
 import { labelName, type Timeline } from './timeline';
 
@@ -94,7 +95,14 @@ export function comparisonSummary(
         detail.push(data ? missLines(m, cohort(result.split), [])[0]! : classReview.count(null));
       if (wrong !== null && wrong <= total)
         detail.push(`${classification ? '전체 ' : ''}오분류 ${formatCount(wrong)}장`);
-      if (review !== null && review <= total) detail.push(`재검 ${formatCount(review)}장`);
+      if (review !== null && review <= total)
+        detail.push(
+          reviewText({
+            review,
+            modelReview: count(m.modelReview),
+            heldPasses: count(m.heldPasses),
+          }),
+        );
     }
     lines.push(detail.join(' · '));
   });

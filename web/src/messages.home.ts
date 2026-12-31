@@ -11,8 +11,7 @@ export const home = {
   summaryUnreachable: '서버에 연결하지 못했습니다. 연결을 확인한 뒤 다시 시도하십시오.',
   summaryCaution:
     '이어하기에는 프로젝트의 진행 상태만 반영합니다. 자동 합격 표시가 없으면 합격 허용으로 판단하지 마십시오.',
-  uncounted:
-    '두 사람 확인 설정이나 기록이 바뀌는 중이라 남은 확인 장수와 자동 합격 상태를 읽지 못했습니다. 자동으로 다시 확인합니다.',
+  uncounted: '남은 확인 장수와 자동 합격 상태를 확인하지 못했습니다. 자동으로 다시 확인합니다.',
   heldLocations: (n: number) => `위치를 찾지 못한 불량 사진 ${num(n)}장`,
   heldMinimum: (n: number, minimum: number) =>
     `저장 평가의 불량 사진 ${num(n)}장 · 기준 ${num(minimum)}장 이상`,

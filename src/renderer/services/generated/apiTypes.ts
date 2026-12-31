@@ -1621,6 +1621,8 @@ export type DriftReport = {
 };
 
 export type DriftWatch = {
+  passCopyWarning?: string | null;
+  correctionWarning?: string | null;
   state: "normal" | "caution" | "held" | "collecting" | "no_reference" | "no_model" | "incomplete";
   issues?: Array<"calculation" | "notice" | "missing" | "unscored">;
   unscored?: number;
@@ -2020,7 +2022,7 @@ export type ExplanationResponse = {
   method?: "class_activation" | "patch_similarity" | "reciprocam" | null;
   target?: string | null;
   label: string;
-  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "undecided" | "blind_sample" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
+  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "not_evaluated" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "undecided" | "blind_sample" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
   reason?: string | null;
   photoContent?: string | null;
   milliseconds?: number | null;
@@ -2060,14 +2062,14 @@ export type FacetCount = {
 
 export type FailedAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections" | "copies_confirm" | "copies_not_written" | "backups_unreadable";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections" | "copies_confirm" | "copies_not_written" | "backups_unreadable" | "watch_behind";
   failedAt: string;
   attempts: number;
 };
 
 export type FailedMail = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections" | "copies_confirm" | "copies_not_written" | "backups_unreadable";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections" | "copies_confirm" | "copies_not_written" | "backups_unreadable" | "watch_behind";
   failedAt: string;
   attempts: number;
   partial?: boolean;
@@ -2740,6 +2742,7 @@ export type InspectionCopy = {
   };
   regionHeld?: number;
   restoredHeld?: number;
+  notCopied?: Array<NotCopied>;
 };
 
 export type InspectionDevice = {
@@ -3369,6 +3372,8 @@ export type LineConfirmed = {
   sourceDecisionChanged?: SourceDecisionChanged | null;
   regionDecisions?: Array<{ [key: string]: unknown }>;
   changedAfterFirstReply?: ChangedAfterFirstReply | null;
+  passCopyWarning?: string | null;
+  correctionWarning?: string | null;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   overrideHistory: Array<{ [key: string]: unknown }>;
@@ -3405,6 +3410,8 @@ export type LineDecision = {
   sourceDecisionChanged?: SourceDecisionChanged | null;
   regionDecisions?: Array<{ [key: string]: unknown }>;
   changedAfterFirstReply?: ChangedAfterFirstReply | null;
+  passCopyWarning?: string | null;
+  correctionWarning?: string | null;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   overrideHistory: Array<{ [key: string]: unknown }>;
@@ -3770,6 +3777,13 @@ export type ModelInputSizes = {
   };
 };
 
+export type ModelStop = {
+  projectId: string;
+  reason: string;
+  count: number;
+  page: "model" | "settings" | "region" | "evidence";
+};
+
 export type ModelTiming = {
   modelId: string;
   measuredAt: string;
@@ -3844,6 +3858,12 @@ export type NewUser = {
   password: string;
   administrator?: boolean;
   display_name?: string | null;
+};
+
+export type NotCopied = {
+  id: number;
+  name: string;
+  message: string;
 };
 
 export type NotDelivered = {
@@ -3959,6 +3979,8 @@ export type OperationsStatus = {
   fieldEvidenceRecount?: FieldEvidenceRecount | null;
   returnedInheritedDecisions?: ReturnedInheritedDecisions | null;
   passCopyIssues?: PassCopyIssues | null;
+  passCopyWarning?: string | null;
+  correctionWarning?: string | null;
   upgradedPassCopies?: UpgradedPassCopies | null;
   pendingInheritedReturns?: number | null;
   withdrawnLinePasses?: WithdrawnLinePasses | null;
@@ -5166,7 +5188,7 @@ export type RetentionTrashRequest = {
 
 export type RetryingAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections" | "copies_confirm" | "copies_not_written" | "backups_unreadable" | null;
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections" | "copies_confirm" | "copies_not_written" | "backups_unreadable" | "watch_behind" | null;
   attempts: number;
   partial?: boolean;
 };
@@ -5277,6 +5299,10 @@ export type ReviewPacePage = {
 };
 
 export type ReviewQueueView = {
+  modelWarnings?: {
+    [key: string]: "model_files_unconfirmed";
+  };
+  modelStops?: Array<ModelStop>;
   items: Array<ReviewItem>;
   counts: {
     [key: string]: number;
@@ -5285,7 +5311,7 @@ export type ReviewQueueView = {
     [key: string]: Array<ReviewItem>;
   };
   unavailable?: {
-    [key: string]: "review_origin_missing" | "upgrade_check_running" | "unavailable";
+    [key: string]: "review_origin_missing" | "upgrade_check_running" | "records_preparing" | "unavailable";
   };
   leftOut?: {
     [key: string]: LeftOut;
@@ -5379,6 +5405,8 @@ export type RoutingForecast = {
   fastest?: Array<"add_defects_and_retrain" | "retrain_without_misses" | "confirm_defects" | "finish_pass_candidates">;
   progress?: PassProgress | null;
   notShown?: "automatic_pass_not_offered" | null;
+  settingsRevision?: string | null;
+  evaluationId?: string | null;
 };
 
 export type RunRequest = {
@@ -5848,6 +5876,7 @@ export type StartCheck = {
   running: boolean;
   done?: number | null;
   total?: number | null;
+  recount?: string | null;
 };
 
 export type StartRequest = {
@@ -6193,7 +6222,7 @@ export type UnnumberedPartsChange = {
 export type UnreadNotice = {
   deliveryId: number;
   channel: "webhook" | "mail";
-  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections" | "copies_confirm" | "copies_not_written" | "backups_unreadable" | null;
+  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections" | "copies_confirm" | "copies_not_written" | "backups_unreadable" | "watch_behind" | null;
   decisionId?: string | null;
   foundAt: string;
 };
@@ -6373,6 +6402,7 @@ export type UpgradeModelCheck = {
   notPassed: number;
   judged: number;
   unchanged: number;
+  heldCandidates?: number | null;
   newPass: number;
   lostPass: number;
   changed: number;
@@ -6683,8 +6713,12 @@ export type WatchProgress = {
   receivedPerMinute?: number | null;
   finishedPerMinute?: number | null;
   lost: number;
+  lostUnknown?: number | null;
+  keptCopies?: number | null;
   behindLimitSeconds: number;
   behind: boolean;
+  lateSince?: string | null;
+  lateSeconds?: number | null;
 };
 
 export type WatchRecheck = {

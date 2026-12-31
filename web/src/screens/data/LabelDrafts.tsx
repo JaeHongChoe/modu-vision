@@ -2,6 +2,7 @@ import { editorKeysBlocked } from '../../domain/reviewKeys';
 import { useChangedSuggestions } from '../../components/useChangedSuggestions';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite } from '../../api/cacheWrite';
 import { ApiError, keys, useApi, type Dataset, type Photo } from '../../api';
 import type {
   DraftJob,
@@ -200,7 +201,7 @@ export function useLabelDrafts(host: DraftHost) {
         setJob(next);
         if (next.state !== 'running') {
           if (next.kind === 'examples' && next.examples)
-            cache.setQueryData(keys.draftExamples(projectId), next.examples);
+            storeWrite(cache, keys.draftExamples(projectId), next.examples);
           if (next.state === 'failed') setMessage(next.error ?? M.found(0));
           else if (next.state === 'stopped') setMessage(M.stopped);
           else if (next.kind === 'similar') setMessage(M.foundMany(next.made, next.total));
@@ -273,9 +274,11 @@ export function useLabelDrafts(host: DraftHost) {
         asked.current.add(photo.id);
         const sent = new Set([...accept, ...reject].map((d) => d.id));
         suggestion.expectLocal(draftMarks(drafts.filter((d) => !sent.has(d.id))));
-        if (done.accepted) await host.accepted(done.revision, accept);
+        // 저장된 결과를 먼저 알리고, 사진의 표시는 그 뒤에 다시 읽는다
+        const reading = done.accepted ? host.accepted(done.revision, accept) : null;
         host.notify(done.accepted ? M.acceptedSome(done.accepted) : M.rejectedSome(done.rejected));
         setSelected(null);
+        await reading;
         await refresh();
       } catch (e) {
         fail(e);
@@ -960,13 +963,13 @@ function DraftReview({
       const accepted = result.photos.reduce((n, p) => n + p.accepted, 0);
       const rejected = result.photos.reduce((n, p) => n + p.rejected, 0);
       const mine = result.photos.find((p) => p.photoId === here);
-      if (mine?.accepted) {
-        const ids = new Set(items.find((i) => i.photoId === here)?.accept);
-        await host.accepted(
-          mine.revision,
-          all.filter((d) => ids.has(d.id)),
-        );
-      }
+      const ids = new Set(items.find((i) => i.photoId === here)?.accept);
+      const reading = mine?.accepted
+        ? host.accepted(
+            mine.revision,
+            all.filter((d) => ids.has(d.id)),
+          )
+        : null;
       const done = M.reviewDone(accepted, rejected);
       const stored = result.photos.filter((p) => p.accepted).length;
       const answer =
@@ -975,6 +978,7 @@ function DraftReview({
       setNote(answer);
       host.notify(answer);
       setPicked(new Set());
+      await reading;
       await onChanged(result.photos.map((p) => p.photoId));
     } catch (e) {
       setNote(e instanceof Error ? e.message : M.reviewConflicts(1));

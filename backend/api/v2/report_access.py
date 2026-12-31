@@ -59,13 +59,15 @@ def _every(db, model):
 
 def _any_open(db, project, state, reader, kind, target, model, until):
     deleted, directory, modes = inspection.deleted_run_ids(state), store.v2_dir(project), {}
-    ready = waiting_records.ready(db)
+    # What the model passed and a person is asked about now. While the index is not complete each record says it itself.
+    held = held_now.read(project, state, ledger=db)
+    ready = held.ready
     if kind == "inspection":
         among, args = "d.id>=? and d.id<?", record_recovery.keys(target)
         unread = db.execute(f"select 1 from mes.decisions d where {among} and not coalesce(json_valid(body),0) limit 1", args).fetchone()
         rows = db.execute(f"select id,at,body from mes.decisions d where {among}", args)
     else:
-        unread = ready and waiting_records.unread(db)   # a record that cannot be read may be any photo of the model
+        unread = ready and waiting_records.unread(db, nameless=False)   # a record that cannot be read may be any photo of the model
         if ready:
             # One small row stands for each record that can wait, so the ledger is not read for this.
             db.execute("drop table if exists temp.candidates")
@@ -83,8 +85,6 @@ def _any_open(db, project, state, reader, kind, target, model, until):
         return ((identifier or "").rpartition("-")[0] not in deleted and (kind == "inspection" or of == model)
                 and (until is None or (at or "")[:19] <= until))
 
-    # What the model passed and a person is asked about now. While the index is not complete each record says it itself.
-    held = held_now.read(project, state, ledger=db)
     # A refusal keeps this frame until it was answered; a reading left open in it would let nobody store meanwhile.
     with closing(rows):
         for identifier, at, body in rows:
@@ -104,8 +104,8 @@ def _any_open(db, project, state, reader, kind, target, model, until):
         row = db.execute("select at,body from mes.decisions where id=?", (identifier,)).fetchone()
         if row and inside(identifier, row[0], (record_recovery.readable(row[1]) or {}).get("modelId")):
             return True
-    if not held.together:
-        return False
+    if not ready or not held.together:
+        return False   # not ready: each record was asked above
     query, given = held.model("w.basis in (select value from json_each(?)) and (? is null or substr(w.at,1,19)<=?)",
                               (json.dumps(held_now.bases(db, model)), until, until), index=held_now.BASIS)
     return any(identifier.rpartition("-")[0] not in deleted for identifier, _ in db.execute(query, given))

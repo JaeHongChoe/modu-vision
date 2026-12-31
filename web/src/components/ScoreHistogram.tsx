@@ -549,19 +549,20 @@ export function ScoreHistogram({
               </g>
             );
           })}
-          {/* 기준값 손잡이: 첫 줄 위 */}
-          <g
-            className="sh-handle"
-            transform={`translate(${x(threshold)} ${TOP - 2})`}
-            onPointerDown={(e) => {
-              if (!onThreshold) return;
-              e.preventDefault();
-              setDragging(true);
-            }}
-          >
-            <title>{M.dragHandle}</title>
-            <path d="M-6 -12 L6 -12 L6 -4 L0 2 L-6 -4 Z" />
-          </g>
+          {/* 기준값 손잡이: 첫 줄 위. 옮길 수 없으면 두지 않는다 */}
+          {onThreshold && (
+            <g
+              className="sh-handle"
+              transform={`translate(${x(threshold)} ${TOP - 2})`}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+            >
+              <title>{M.dragHandle}</title>
+              <path d="M-6 -12 L6 -12 L6 -4 L0 2 L-6 -4 Z" />
+            </g>
+          )}
           {saved !== null && saved !== threshold && saved >= domain.from && (
             <text
               x={x(saved) + (savedAtRight ? -4 : 4)}

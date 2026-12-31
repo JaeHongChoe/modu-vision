@@ -1,20 +1,27 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useApi, type Project } from '../../api';
-import type { ModelUse } from '../../api/generated';
+import type { ModelUse, RoutingForecast } from '../../api/generated';
 import { useRelease } from '../../api/release';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { EvaluationMisses } from '../../components/EvaluationMisses';
 import { PassNote } from '../../components/ReleaseNote';
-import { Pill } from '../../components/Tag';
-import type { PretrainedState } from '../../domain/denseReading';
+import { StandingPill } from '../../components/ModelStanding';
+import { pretrainingFirst, type PretrainedState } from '../../domain/denseReading';
 import { neverOpens } from '../../domain/nextStep';
 import { decisionVerdict, type DecisionVerdict } from '../../domain/resultDecision';
 import { canTrain } from '../../domain/resumeStep';
 import { resultBasis } from '../../domain/resultBasis';
-import { adviceOf, statementOf } from '../../domain/resultUse';
+import { adviceOf, forbidsAgain, judgedAgain, statementOf } from '../../domain/resultUse';
+import { TONE } from '../../domain/modelStanding';
+import { standingOf, type Standing } from '../../domain/standing';
 import { missCounts as C } from '../../messages';
-import { labelChanged, labelRequired } from '../../messages.evalcharts';
+import {
+  labelChanged,
+  labelChangedRead,
+  labelRequired,
+  labelRequiredRead,
+} from '../../messages.evalcharts';
 import { routingHold } from '../../messages.evidence';
 import { operation } from '../../messages.operation';
 import { record } from '../../messages.record';
@@ -90,57 +97,93 @@ export function DecisionStrip({
   const forecast = query.isError ? null : query.data;
   const stopped = operatingStopped(project);
   const reason = forecast ? forecast.holdReason : holdReason;
+  const trains = canTrain(project);
   const labelNotice =
     project.normalLabelRequired || reason === 'normal_label_required'
-      ? labelRequired
+      ? trains
+        ? labelRequired
+        : labelRequiredRead
       : reason === 'normal_label_changed'
-        ? labelChanged
+        ? trains
+          ? labelChanged
+          : labelChangedRead
         : reason === 'label_added_after_training'
           ? routingHold(reason)
           : null;
   const checking = !own && (query.isFetching || query.isError);
-  const changed = checking || forecast?.regionMismatch || forecast?.regionHold;
   const measured = forecast?.regionEvaluation;
   const orientation = forecast?.evaluationOrientation;
-  const advice = own || changed || stopped || labelNotice ? null : adviceOf(project, forecast);
+  const judged = own || checking || stopped ? null : adviceOf(project, forecast);
   // 다른 파일로 한 평가이면 그 평가에서 읽은 위치와 학습 기록의 제한도 지금 모델의 것이 아니다.
-  const use = (trialOnly || pretrained || boxLimit) && advice?.step !== 'evaluate' ? null : advice;
+  const outside = judged?.step === 'evaluate';
+  const regionHeld = !!(forecast?.regionMismatch || forecast?.regionHold);
+  const banned = judged?.code === 'not_usable';
+  /** 저장한 평가나 학습 기록만으로 이미 아는 금지. 비운영 검사만 되는 모델은 금지가 아니라 제한이다 */
+  const barred = !outside && verdict === 'improve' && !trialOnly;
+  const { standing } = standingOf({
+    forbidden: banned || barred,
+    held: labelNotice || (!judged && (orientation || regionHeld)),
+    limited: !outside && trialOnly,
+    warned: judged && judged.code !== 'usable',
+  });
+  const limited = standing === 'limited';
+  // 서버의 판단이 가장 무거운 말일 때만 카드가 그 문장으로 말한다.
+  const use = (standing === 'forbidden' ? banned : standing !== 'held' && !limited) ? judged : null;
+  const changed = checking || (regionHeld && !use);
   if (use)
     verdict = decisionVerdict({
       modelUse: use,
-      forbidden: verdict === 'improve',
+      forbidden: banned,
       held: forecast?.held ?? true,
       missed: use.missed ?? undefined,
     });
-  else if ((orientation || (changed && forecast?.regionHold)) && verdict === 'ready')
-    verdict = 'held';
+  else if (standing === 'held' && (trialOnly || verdict === 'ready')) verdict = 'held';
   const said = use && statementOf(use);
-  const trains = canTrain(project);
   const designates = project.access?.canDesignate ?? !project.access;
   const replacing =
     !trains && use?.code === 'not_usable' && !!project.activeModelId && forecast?.held !== false;
-  const unsure = checking && verdict !== 'improve' && !trialOnly;
-  const known = !changed && missed?.missed !== undefined && missed.defects !== 0;
+  // 아직 읽지 못한 답이 금지일 수 있다. 이미 아는 금지만 그보다 먼저 말한다.
+  const unsure = checking && !barred;
+  const known = !changed && !orientation && missed?.missed !== undefined && missed.defects !== 0;
 
   let badge: string = said ? use!.name : D.badge[verdict];
-  let tone: 'ok' | 'warn' | 'bad' =
-    said?.tone ?? (verdict === 'ready' ? 'ok' : verdict === 'improve' ? 'bad' : 'warn');
+  // 카드의 색도 목록과 같은 표에서 나온다. 걸리는 것이 있으면 저장한 평가가 좋아도 초록이 아니다 (V30).
+  const shown: Standing =
+    own || (unsure && !stopped)
+      ? 'warned'
+      : stopped
+        ? 'forbidden'
+        : standing !== 'clear'
+          ? standing
+          : verdict === 'ready' || use
+            ? 'clear'
+            : verdict === 'improve'
+              ? 'forbidden'
+              : verdict === 'held'
+                ? 'held'
+                : 'warned';
   let headline = said?.headline ?? `${D.verdict[verdict]}.`;
   let lines: (string | null | undefined | false)[] = said
     ? replacing
       ? [said.rest, D.replacing]
       : [said.rest, trains && use!.action]
     : [];
+  // 금지 옆에 함께 두는 안내. 놓친 불량 때문인 보류는 금지와 같은 사실이라 되풀이하지 않는다.
+  const beside = [
+    labelNotice,
+    regionHeld && !judgedAgain(forecast) && regionSaid(forecast!),
+    !judged && orientation && !measured && `${record.reevaluateFirst(orientation)}.`,
+  ];
+  const nextStart =
+    trains && pretraining && pretraining !== 'used' ? nextTraining(pretraining) : null;
+  if (said && banned) lines.push(nextStart, ...beside);
   if (own) {
     headline = own;
     badge = operation.sorting.title;
-    tone = 'warn';
   } else if (stopped) {
-    tone = 'bad';
     headline = operation.filesChanged.short;
   } else if (unsure) {
     badge = D.checkingBadge;
-    tone = 'warn';
     headline = query.isError ? region.status.failed : region.status.loading;
     lines = [
       query.isError && region.status.checkArea,
@@ -148,22 +191,12 @@ export function DecisionStrip({
       labelNotice,
     ];
   } else if (!said) {
-    if (trialOnly) {
+    if (limited) {
       badge = D.badge.caution;
-      tone = 'warn';
       headline = `${D.trialOnly}.`;
       // 지정할 수 있는 사람에게는 오른쪽의 지정 안내가 까닭과 할 일을 말한다
-      lines = [
-        D.trialScope,
-        !(actions && designates) &&
-          pretraining &&
-          pretraining !== 'used' &&
-          nextTraining(pretraining),
-      ];
-    } else if (orientation && !measured) {
-      headline = `${record.reevaluateFirst(orientation)}.`;
-      lines = [record.reevaluateWhy(orientation)];
-    } else if (verdict === 'improve') {
+      lines = [D.trialScope, !(actions && designates) && nextStart];
+    } else if (standing === 'forbidden') {
       if (known) headline = D.missed(missed!.defects, missed!.missed!, missed!.unit);
       lines = [
         known && `${D.verdict.improve}.`,
@@ -176,21 +209,17 @@ export function DecisionStrip({
                 ? W.unsupported
                 : D.verdictWhyPretrained
             : D.verdictWhy.improve,
-        trains && pretraining && pretraining !== 'used' && nextTraining(pretraining),
+        nextStart,
+        ...beside,
       ];
-    } else if (forecast?.regionHold || forecast?.regionMismatch) {
+    } else if (orientation && !measured) {
+      headline = `${record.reevaluateFirst(orientation)}.`;
+      lines = [record.reevaluateWhy(orientation, !trains)];
+    } else if (forecast && regionHeld) {
       if (measured?.missed != null)
         headline = D.missed(measured.defectPhotos ?? null, measured.missed);
       lines = [
-        forecast.regionHold === 'inspection_region_hidden'
-          ? region.status.hold[forecast.regionHold]
-          : forecast.regionHold === 'inspection_region_normal_changed'
-            ? region.status.normalChanged
-            : forecast.regionMismatch
-              ? region.status.changed
-              : measured
-                ? region.status.checkReassessment
-                : forecast.regionHold && region.status.hold[forecast.regionHold],
+        regionSaid(forecast),
         measured ? region.status.evaluation(measured) : region.status.notMeasured,
       ];
     } else {
@@ -212,8 +241,12 @@ export function DecisionStrip({
       ];
     }
   }
+  // 보류 옆에는 사용 범위의 제한도 함께 둔다.
+  if (standing === 'held' && trialOnly) lines.push(`${D.trialOnly}.`);
   const text = lines.filter(Boolean).join(' ');
-  const locations = use || !changed ? missed?.locations : null;
+  // 다시 평가한 모델의 판단 옆에는 처음 평가의 위치를 붙이지 않고, 처음 평가의 수는 그 이름으로 남긴다.
+  const again = judgedAgain(forecast) || forbidsAgain(forecast);
+  const locations = !again && (use || !changed) ? missed?.locations : null;
   const cells = use?.cells;
   // 표의 제목은 서버가 센 묶음과 장수를 따른다. 시험이 깨끗해도 검증에서 놓치면 서버는 검증 사진의 표를 준다.
   if (use?.split && use.total != null)
@@ -246,14 +279,14 @@ export function DecisionStrip({
       aria-busy={query.isFetching || undefined}
       data-testid="decision-strip"
     >
-      <div className={`use-card usebar is-${tone}`} data-figure="use">
+      <div className={`use-card usebar is-${TONE[shown]}`} data-figure="use">
         <div className="use-copy">
           <div className="use-head">
             <h2 id="operating-preparation" tabIndex={-1}>
               {D.use}
             </h2>
             {/* 판정을 멈춘 모델의 표시는 제목 옆에 있다. 카드는 까닭을 말한다. */}
-            {!stopped && <Pill tone={tone}>{badge}</Pill>}
+            {!stopped && <StandingPill standing={shown} word={badge} />}
           </div>
           <strong
             className="decision-verdict"
@@ -264,7 +297,7 @@ export function DecisionStrip({
             {headline}
           </strong>
           {text && <p className="decision-sub">{text}</p>}
-          {!passCard && !own && !stopped && !unsure && !trialOnly && verdict !== 'improve' && (
+          {!passCard && !own && !stopped && !unsure && !limited && standing !== 'forbidden' && (
             <PassNote className="decision-sub" said={text} />
           )}
         </div>
@@ -302,9 +335,9 @@ export function DecisionStrip({
               total={measured.missed}
             />
           )}
-          {!checking && (changed || orientation) && missed?.missed !== undefined && (
+          {!checking && (changed || again || orientation) && missed?.missed !== undefined && (
             <span>
-              {orientation && !changed
+              {orientation && !changed && !again
                 ? record.earlierRecord
                 : region.status.originalScope(forecast)}{' '}
               · {D.missed(missed.defects, missed.missed, missed.unit)}
@@ -316,18 +349,29 @@ export function DecisionStrip({
   );
 }
 
-const nextTraining = (state: PretrainedState) =>
-  state === 'approval_missing'
-    ? W.next.pretrainedApproval
-    : state === 'unsupported'
-      ? W.supportedAlternative
-      : state === 'disabled'
-        ? W.next.pretrainedOn
-        : state === 'hash_mismatch'
-          ? W.next.pretrainedHash
-          : state === 'server_disabled'
-            ? D.afterSettings
-            : W.next.pretrainedOff;
+/** 검사 영역의 안내 한 문장 */
+const regionSaid = ({ regionHold, regionMismatch, regionEvaluation }: RoutingForecast) =>
+  regionHold === 'inspection_region_hidden'
+    ? region.status.hold[regionHold]
+    : regionHold === 'inspection_region_normal_changed'
+      ? region.status.normalChanged
+      : regionMismatch
+        ? region.status.changed
+        : regionEvaluation
+          ? region.status.checkReassessment
+          : regionHold && region.status.hold[regionHold];
+
+/** 다시 학습하기 전에 할 일. 무엇이 먼저인지는 다음 할 일과 같은 표(pretrainingFirst)가 정하고 여기서는 카드의 말만 고른다 */
+const nextTraining = (state: PretrainedState) => {
+  const step = pretrainingFirst(state, true);
+  return !step
+    ? W.supportedAlternative
+    : step === 'pretrainedServer'
+      ? D.afterSettings
+      : step === 'pretrainedFile'
+        ? W.next.pretrainedOff
+        : W.next[step];
+};
 
 /** 평가 사진 전부를 한 번씩 센 표. 수가 하나라도 없거나 합계가 맞지 않으면 서버가 표를 주지 않는다. */
 function UseTable({

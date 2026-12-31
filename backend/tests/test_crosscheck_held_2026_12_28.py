@@ -450,6 +450,7 @@ def test_f5_unreadable_ledger_mark_hides_and_erases_unconfirmed_ledger_loss(revi
     assert json.loads(mark_path.read_bytes())["loss"] == disk_loss
 
 
+# The expectation was changed on 2026-12-30 by the coordinator's ruling: docs/rebuild/late-requests-second-2026-12-30.md, Q1.
 @pytest.mark.usefixtures("opened_release")
 def test_f8_decomposed_hangul_photo_label_triggers_false_unlearned_defect_hold(site, monkeypatch):  # noqa: F811
     place = site(OLD)
@@ -465,7 +466,7 @@ def test_f8_decomposed_hangul_photo_label_triggers_false_unlearned_defect_hold(s
         state["photos"][pid]["label"] = unicodedata.normalize("NFD", CRACK)
 
     after = place.api.post(model + "/predict", files=dict(file=("part.png", place.picture(), "image/png"))).raise_for_status().json()
-    assert after["verdict"] == "OK", (after["verdict"], after.get("reason"))
+    assert (after["verdict"], after.get("reason")) == ("REVIEW", "label_added_after_training")
 
 
 
