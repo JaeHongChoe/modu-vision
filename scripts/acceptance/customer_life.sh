@@ -327,7 +327,7 @@ before_switch() {
     [[ -f $LIFE/at-the-switch && $(git rev-parse HEAD) == "$old" && -f $MV_DATA/.before-upgrade/return.json ]] || fail "not stopped between copy and switch"
     systemctl --user restart modu-team || true
     ready "$old" || return 1
-    api between
+    api meanwhile
     pid=$(systemctl --user show modu-team -p MainPID --value)
     bash "$LIFE/upgrade" "$PWD" "$PWD/deploy/teamctl" "$MV_RELEASE" > "$LIFE/$step.next" 2>&1 || code=$?
     if ((code == 0)) || ! grep -Fq "$said" "$LIFE/$step.next" || ! grep -Fq 'tools/upgrade --return' "$LIFE/$step.next"; then
@@ -360,7 +360,7 @@ interruptions() {
             low-space) fallocate -l "$(($(df --output=avail -B1 "$MV_DATA" | tail -1) - 100*1024**2))" "$MV_DATA/backups/filler";;
         esac
         code=0
-        hook=env
+        hook="env"
         if [[ $step == before-switch ]]; then hook=at_the_switch; fi
         MV_UPGRADE_START_WAIT=15 "$hook" python3 "$src/scripts/acceptance/customer_run.py" "$step" bash "$LIFE/upgrade" \
             "$PWD" "$PWD/deploy/teamctl" "$MV_RELEASE" || code=$?

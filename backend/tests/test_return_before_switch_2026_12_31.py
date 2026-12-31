@@ -83,6 +83,18 @@ def test_a_change_of_the_settings_is_asked_about_when_a_person_returns():
     assert undo._asked([changed, new, told], "starting", True) == [changed, new]
 
 
+@pytest.mark.parametrize("running", [True, False])
+def test_a_journal_that_is_gone_again_ends_only_the_look_after_the_stop(tmp_path, monkeypatch, running):
+    """The space is measured while the service writes (seen in a hosted life: the upgrade was refused over such a file)."""
+    (tmp_path / "ledger.sqlite").write_bytes(b"1234")
+    monkeypatch.setattr(undo.os, "walk", lambda *a, **kw: [(str(tmp_path), [], ["ledger.sqlite", "ledger.sqlite-journal"])])
+    if running:
+        assert [path.name for path, _ in undo._scan(tmp_path, running=True)] == ["ledger.sqlite"]
+    else:
+        with pytest.raises(FileNotFoundError):
+            list(undo._scan(tmp_path))
+
+
 # ---------- the commands ----------
 
 GUARD = 'if (starting and phase == "switching") or'

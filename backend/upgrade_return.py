@@ -247,14 +247,21 @@ def runtimes(checkout):
                   if path.name != RUNTIMES and path.is_dir() and not path.is_symlink())
 
 
-def _scan(folder):
-    """(path, stat) of every file below, never following a link to a folder."""
+def _scan(folder, running=False):
+    """(path, stat) of every file below, never following a link to a folder. ``running``: the service works on them meanwhile, and
+    a file of the moment (the journal of a database) can be gone before it is looked at. After the stop nothing may be missing."""
     def failed(error):
-        raise error
+        if not (running and isinstance(error, FileNotFoundError)):
+            raise error
     for here, _, files in os.walk(folder, onerror=failed):
         for name in files:
             path = Path(here) / name
-            yield path, path.lstat()
+            try:
+                info = path.lstat()
+            except FileNotFoundError as error:
+                failed(error)
+            else:
+                yield path, info
 
 
 def _return_command(data, checkout):
@@ -287,7 +294,7 @@ def room(data, checkout):
                 if not path.is_symlink() and path.lstat().st_dev != device:
                     raise Refused(f"데이터 폴더 안의 {path.relative_to(data)}이(가) 다른 디스크에 있어 업그레이드가 실패했을 때 "
                                   "자동으로 되돌릴 수 없습니다. 데이터 폴더 전체를 한 디스크에 두고 다시 실행하십시오.")
-        for path, info in _scan(top) if top.is_dir() else [(top, top.lstat())]:
+        for path, info in _scan(top, running=True) if top.is_dir() else [(top, top.lstat())]:
             if written_once(path.relative_to(data), False):
                 photos += info.st_size
             else:
