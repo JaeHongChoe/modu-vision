@@ -990,7 +990,13 @@ test('답이 61초 걸리는 동안 목록이 같은 두 경고를 거듭 확인
   });
   live = true;
   const title = warning(page).locator('b');
-  await expect(title).toHaveText(/프로젝트 전체/);
+  // 목록을 먼저 읽고 물은 첫 답이면 한 개가 맞다. 목록이 두 장을 다시 말한 때부터 잰다.
+  await expect(async () => {
+    await page.clock.runFor(1_000);
+    now += 1_000;
+    await expect(title).toHaveText(withdrawal.project(null), { timeout: 200 });
+  }).toPass({ timeout: 30_000 });
+  const start = now;
   const before = lists;
   let since: number | null = null;
   while (now < 300_000) {
@@ -1006,10 +1012,13 @@ test('답이 61초 걸리는 동안 목록이 같은 두 경고를 거듭 확인
     if (text === withdrawal.project(2)) since ??= now;
     if (since !== null) expect(text, `${now / 1000}초`).toBe(withdrawal.project(2));
   }
-  expect(since).toBeLessThanOrEqual(2 * SLOW + 2_000);
+  expect(since! - start).toBeLessThanOrEqual(2 * SLOW + 2_000);
   expect(lists - before).toBeGreaterThan(20);
   expect(most).toBeLessThanOrEqual(2);
-  console.log('title number', JSON.stringify({ since, lists: lists - before, most }));
+  console.log(
+    'title number',
+    JSON.stringify({ took: since! - start, lists: lists - before, most }),
+  );
 });
 
 test('수와 목록이 맞지 않는 답이 이어지면 표시를 모두 남기고 한 번만 바로 다시 물으며, 맞는 답이 바로잡는다', async ({

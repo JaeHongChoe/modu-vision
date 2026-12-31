@@ -173,6 +173,19 @@ describe('사본의 목록', () => {
       count: () => book.copies('p'),
       recount: () => book.recount('p'),
       unsettled: () => book.unsettled('p'),
+      /** 물은 뒤 답을 손으로 보내는 사진 목록 */
+      lateRows: (...ids: number[]) => {
+        let send = () => {};
+        answer = new Promise<object>((resolve) => {
+          send = () =>
+            resolve({ items: ids.map((id) => ({ id, passCopyWarning: TEXT })), nextCursor: null });
+        });
+        const done = api.listInspectionRows('p', 'r', {});
+        return async () => {
+          send();
+          await done;
+        };
+      },
       /** 답을 손으로 보내는 운영 현황 */
       late: () => {
         let send: (body: object) => void = () => {};
@@ -286,6 +299,18 @@ describe('사본의 목록', () => {
     expect(d.count()).toBeNull();
     await d.status(issues(1, [second]).passCopyIssues);
     expect([d.count(), d.marks()]).toEqual([1, ['photo/2']]);
+  });
+
+  it('답보다 먼저 물었으나 그 답을 물은 뒤에 도착한 목록의 사진도 합해 견준다', async () => {
+    const d = desk();
+    await d.status(issues(2, [withdrawn, second]).passCopyIssues);
+    const list = d.lateRows(1, 2);
+    const early = d.late();
+    await list();
+    await early(issues(1, [withdrawn]));
+    expect([d.marks(), d.count()]).toEqual([['photo/1', 'photo/2'], null]);
+    await d.status(issues(1, [withdrawn]).passCopyIssues);
+    expect([d.marks(), d.count()]).toEqual([['photo/1'], 1]);
   });
 
   it('같은 경고를 목록이 거듭 확인해도 맞는 수를 내리지 않는다', async () => {

@@ -16,8 +16,8 @@
  *    수와 목록이 서로 맞지 않는 답은 사본의 것이든 통보의 것이든 어떤 표시도 거두지 않는다.
  * 6. 알 수 없다는 안내도 그 답이 도착한 뒤에 보낸, 알 수 있다고 한 읽기만 거둔다.
  * 7. 프로젝트의 사본 수는 이 창이 아는 것보다 적게 말하지 않는다. 그 수를 말한 답의 수와 목록이 맞지 않거나, 답이 세지 않은
- *    사본의 경고가 새로 생겼거나, 답이 적은 사본과 그 뒤에 물어 다시 확인한 사진을 합하면 그 수보다 많을 때는 모르는 것으로
- *    한다. 같은 사진을 다시 확인한 것만으로는 합이 늘지 않으므로 맞는 수를 내리지 않는다.
+ *    사본의 경고가 새로 생겼거나, 답이 적은 사본과 그 답을 물은 뒤에 다시 확인된 사진을 합하면 그 수보다 많을 때는 모르는
+ *    것으로 한다. 같은 사진을 다시 확인한 것만으로는 합이 늘지 않으므로 맞는 수를 내리지 않는다.
  */
 export const WARNING_FIELDS = ['passCopyWarning', 'correctionWarning'] as const;
 export type WarningField = (typeof WARNING_FIELDS)[number];
@@ -44,9 +44,9 @@ export interface Withdrawal {
 /**
  * at: 경고를 싣거나 다시 확인한 마지막 답이 도착한 순번.
  * since: 경고가 이곳에 처음 생긴 순번. 쓰기의 답은 올 때마다 새 일이다.
- * asked: 이곳의 경고를 말한 읽기 가운데 가장 늦게 물은 것의 순번. 쓰기만 말했으면 0이다.
+ * heard: 이곳의 경고를 직접 말한 마지막 읽기가 도착한 순번. 쓰기만 말했으면 0이다.
  */
-type Kept = Withdrawal & { at: number; since: number; asked: number };
+type Kept = Withdrawal & { at: number; since: number; heard: number };
 /** 답이 말한 사본의 수(말하지 않았으면 null)와, 그 답의 수와 목록이 서로 맞는가 */
 export type Copies = { count: number | null; clear: boolean };
 /** 프로젝트를 읽은 마지막 답의 사본 수, 그 답을 물은 순번, 답이 번호로 말한 사본마다 그 사진 */
@@ -102,15 +102,15 @@ export class WithdrawalBook {
   unsettled = (project: string) => (this.unclear.get(project) ?? 0) > 1;
 
   /**
-   * 마지막 답이 번호로 말한 사본과, 그 답보다 나중에 물은 읽기가 말한 다른 사진의 수. 사진을 모르는 검사는 한 장으로 센다.
-   * newest는 그 읽기 가운데 가장 늦게 물은 것의 순번이다.
+   * 마지막 답이 번호로 말한 사본과, 그 답을 물은 뒤에 도착한 읽기가 말한 다른 사진의 수. 사진을 모르는 검사는 한 장으로
+   * 센다. 그 답이 거둘 수 없는 읽은 표시는 모두 여기에 든다. newest는 그 읽기 가운데 가장 늦게 도착한 것의 순번이다.
    */
   private known(project: string, last: Counted) {
     const later = this.kept.filter(
       (item) =>
         item.field === 'passCopyWarning' &&
         item.from === 'read' &&
-        item.asked > last.began &&
+        item.heard > last.began &&
         inside(item.place, place.runs(project)),
     );
     const photos = later.map((item) => item.place);
@@ -121,7 +121,7 @@ export class WithdrawalBook {
     );
     return {
       copies: last.named.length + others.length,
-      newest: Math.max(0, ...later.map((item) => item.asked)),
+      newest: Math.max(0, ...later.map((item) => item.heard)),
     };
   }
   private weigh(project: string) {
@@ -163,7 +163,7 @@ export class WithdrawalBook {
     const before = projects.map(this.said).join();
     let changed = false;
     for (const [scope, answer] of answers) {
-      changed = this.keep(scope, answer, 'read', arrived, began) || changed;
+      changed = this.keep(scope, answer, 'read', arrived) || changed;
       const whole = !scope.includes('/');
       if (whole) {
         this.counted.set(scope, { ...copies, began, named: named.map(([at]) => at) });
@@ -197,29 +197,33 @@ export class WithdrawalBook {
       this.kept = left;
       changed = true;
     }
-    for (const [at, answer] of named)
-      changed = this.keep(at, answer, 'read', arrived, began) || changed;
+    for (const [at, answer] of named) changed = this.keep(at, answer, 'read', arrived) || changed;
     projects.forEach((project) => this.weigh(project));
     if (changed || projects.map(this.said).join() !== before) this.changed();
   }
 
-  private keep(
-    at: string,
-    answer: Warned | null | undefined,
-    from: Kept['from'],
-    time: number,
-    asked = 0,
-  ) {
+  private keep(at: string, answer: Warned | null | undefined, from: Kept['from'], time: number) {
     let changed = false;
     for (const field of WARNING_FIELDS) {
       const text = answer?.[field];
       if (!text) continue;
       const prior = this.kept.find((k) => k.field === field && k.place === at && k.from === from);
       if (!prior)
-        this.kept = [...this.kept, { field, place: at, text, from, at: time, since: time, asked }];
+        this.kept = [
+          ...this.kept,
+          {
+            field,
+            place: at,
+            text,
+            from,
+            at: time,
+            since: time,
+            heard: from === 'read' ? time : 0,
+          },
+        ];
       else {
         prior.at = time;
-        prior.asked = Math.max(prior.asked, asked);
+        if (from === 'read') prior.heard = time;
         if (from === 'act') prior.since = time;
         else if (prior.text === text) continue;
         prior.text = text;
