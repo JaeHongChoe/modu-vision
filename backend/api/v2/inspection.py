@@ -590,6 +590,24 @@ def _repeated_frame(looks, db, root, recipe, *args):
     looks.pace.done()
 
 
+COPY_FAILURES = {
+    errno.EROFS: "출력 폴더가 읽기 전용입니다. 쓰기 제한을 적용한 서비스가 시작된 뒤 폴더를 만들거나 연결했다면 서비스를 다시 시작해야 쓸 수 있습니다.",
+    errno.EACCES: "출력 폴더에 쓸 권한이 없습니다. 서비스 계정의 폴더 접근 권한과 쓰기 권한을 확인하십시오.",
+    errno.ENOTDIR: "출력 폴더 경로에 폴더가 아닌 파일이 있습니다. 등록한 경로와 해당 파일의 위치를 확인하십시오.",
+    errno.ESTALE: "공유 폴더와의 연결이 끊겼습니다. 공유 서버와 출력 폴더의 연결 상태를 확인하십시오.",
+    errno.ENOENT: "출력 폴더를 찾을 수 없습니다. 등록한 경로와 폴더의 연결 상태를 확인하십시오.",
+}
+COPY_UNAVAILABLE = "출력 폴더를 열거나 쓸 수 없습니다. 폴더 경로와 공유 연결, 서비스 계정의 쓰기 권한을 확인하십시오."
+
+
+def copy_failure(name, cause):
+    if cause == errno.EPERM:
+        cause = errno.EACCES
+    elif cause in (errno.ENOTCONN, errno.ENETDOWN, errno.EHOSTUNREACH):
+        cause = errno.ESTALE
+    return f"출력 폴더 ‘{name}’에 검사 사본을 쓰지 못했습니다. {COPY_FAILURES.get(cause, COPY_UNAVAILABLE)}"
+
+
 def write_watch_copies(request, project, root, db, recipe):
     """Copy what is judged into the output folder of the watch. A full volume is waited for (False). A folder that cannot
     be opened or written stops the watch, as any other fault of it. Both are written down until the copies are there."""
@@ -623,7 +641,8 @@ def write_watch_copies(request, project, root, db, recipe):
                 return None
     except (ApiV2Error, OSError) as exc:
         refused = isinstance(exc, ApiV2Error)
-        full = exc.code == "disk_nearly_full" if refused else exc.errno in (errno.ENOSPC, errno.EDQUOT)
+        cause = getattr(exc.__cause__ if refused else exc, "errno", None)
+        full = (refused and exc.code == "disk_nearly_full") or cause in (errno.ENOSPC, errno.EDQUOT)
         if full or path is None or not refused or exc.code in ("copy_folder_no_answer", "folder_changed"):
             with writes.store(root.name, db):
                 _copies_wait(request, db, name, path, "full" if full else "unavailable")
@@ -631,10 +650,12 @@ def write_watch_copies(request, project, root, db, recipe):
             logging.warning("%s", exc.message if refused else exc)
             return False
         if refused:
-            raise
-        raise ApiV2Error(503, "output_unavailable",
-                         f"출력 폴더 ‘{name}’에 사본을 쓸 수 없습니다. 폴더의 연결과 권한을 확인하십시오. "
-                         "쓰기 제한을 적용한 서비스가 시작된 뒤 폴더를 만들거나 연결했다면 서비스를 다시 시작해야 쓸 수 있습니다.") from exc
+            if exc.code not in ("folder_missing", "not_a_folder", "folder_permission", "folder_unavailable"):
+                raise
+            cause = cause or {"folder_permission": errno.EACCES, "not_a_folder": errno.ENOTDIR,
+                              "folder_missing": errno.ENOENT}.get(exc.code)
+            raise ApiV2Error(exc.status, exc.code, copy_failure(name, cause)) from exc
+        raise ApiV2Error(503, "output_unavailable", copy_failure(name, cause)) from exc
     if db.execute("select 1 from sqlite_master where name='copy_wait'").fetchone() and db.execute(
             "select 1 from copy_wait").fetchone():
         with writes.store(root.name, db):
@@ -728,6 +749,7 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
     ``opened``: the registered folder of ``output_fd``. It raises ``FolderNotConfirmed`` when its mark is gone meanwhile."""
     from .lifecycle import check_space
 
+    live_copies.line_outputs_allowed(required=True)
     recipe = recipe or {}
     limit = os.fpathconf(output_fd, "PC_NAME_MAX")
     live_copies.run_columns(db)
@@ -2694,9 +2716,11 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
     with (decision_records.beside_inspection(directory) if has_ledger else nullcontext() as ledger_db,
           connection(root) as db):
         quick = None
+        warnings = {}
         if detail and project and ledger_db is not None:
             from . import review_pace
             quick = review_pace.quick(ledger_db, check_state or {}, run=root.name)
+            live_copies.withdrawal_warnings(ledger_db, root.name, summary=warnings)
         db.execute("begin")
         recipe = stored_values.run_spec(db)
         recipe["policyRevision"] = policy_revision(root.name, recipe, db)
@@ -2836,6 +2860,7 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
             if not tell_waiting:
                 quick -= {f"{root.name}-{pid}" for pid in waiting}
             recipe["quickDecisionCount"] = len(quick)
+            recipe.update(warnings)
         if waiting and tell_waiting:
             # The part of reviewCount that nobody has to decide first. A person who decides photos is not told: the
             # number would say how many of them had been passed.
@@ -3026,8 +3051,6 @@ def inspection_status(project_id: str, jid: str, request: Request):
     project = routes._project(request)
     root = context(request, jid)
     summary, state = _status_at_one_moment(request, project, root)
-    with decision_records.reading(root.parent.parent) as book:
-        live_copies.withdrawal_warnings(book, jid, summary=summary)
     actor = getattr(request.state, "team_actor", None)
     if summary.get("watch") and (actor is None or actor["administrator"]):
         if times := request.app.state.inspection_writes.watches.get(root):
@@ -5057,6 +5080,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
     ``registration``: the one ``parent_fd`` was opened for. ``opened``: that registered folder, whose mark is read once more
     before anything is visible (``live_copies.may_appear``)."""
     from . import drift_gate
+    live_copies.line_outputs_allowed(required=True)
     inspection_counts.ensure(root)
     region_held = 0   # copies that the inspection region alone keeps out of the pass folder
     restored_held = 0   # ... and those that wait for a person after a restore

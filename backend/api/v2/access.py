@@ -76,7 +76,7 @@ def enforce(request: Request):
     if project:
         from . import unstarted
         from .photo_pages import connection, metadata
-        state = unstarted.admitted(request, project, actor, ("operations_status", "project_start_check"))
+        state = unstarted.admitted(request, project, actor, ("operations_status", "list_pass_copies", "project_start_check"))
         if state is None:
             return   # the route answers with what keeps the project from being read
         assigned = role(state, actor)

@@ -6,6 +6,7 @@ The earlier version is the time in which the value was open. Real folders and re
 ``test_copy_folders_follow_2026_12_23``."""
 from __future__ import annotations
 
+import contextlib
 from functools import partial
 import io
 import sqlite3
@@ -17,7 +18,8 @@ from PIL import Image
 import pytest
 
 from backend import release_gate
-from backend.api.v2 import copy_records, decision_records, live_copies, notice_follow, store
+from backend.engine.file_replace import replace_file
+from backend.api.v2 import carried, copy_records, decision_records, live_copies, notice_follow, store
 from backend.tests import test_notice_follow_2026_12_23 as notices
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (fixtures)
@@ -144,13 +146,14 @@ def test_files_that_were_taken_long_ago_are_one_number_and_no_message_each(floor
         file.unlink()
     case = SimpleNamespace(receiver=receiver, project=floor.project, record_id=f"{run_id(run)}-1", api=floor.api, base=floor.base)
     settled(case)
-    notices.forget(case)
-    notices.with_mail(case)
-    earlier()
-    first_start(floor, listed)
-    left = sorted(floor.out.rglob("*.png"))
-    assert len(left) == MANY // 2 and {file.parent.name for file in left} == {REVIEW}
-    notices.drain(case)
+    with notices.the_only_sender(case):   # from the ledger of the earlier version to the numbers of this one
+        notices.forget(case)
+        notices.with_mail(case)
+        earlier()
+        first_start(floor, listed)
+        left = sorted(floor.out.rglob("*.png"))
+        assert len(left) == MANY // 2 and {file.parent.name for file in left} == {REVIEW}
+        notices.drain(case)
     number, = notices.numbers(case)
     assert (number["cause"], number["ended"], number["standing"]) == ("upgrade", MANY, 0)
     assert [n for n in receiver.sent[1:] if n.get("type") != "passes_changed"] == []   # [0]: what the earlier version sent
@@ -170,12 +173,13 @@ def test_three_changes_of_one_update_are_one_notice_for_each_receiver(reviewers,
     told = {case.repeated().id, case.automatic().id}
     other_model_files(case)
     case.record_id = case.id
-    notices.forget(case)
-    with decision_records.connection(case.receiver.directory) as db:
-        passes, = db.execute("select count(*) from mes.decisions where json_extract(body,'$.verdict')='합격'").fetchone()
-    notices.with_mail(case)
-    earlier()
-    notices.drain(case)
+    with notices.the_only_sender(case):
+        notices.forget(case)
+        with decision_records.connection(case.receiver.directory) as db:
+            passes, = db.execute("select count(*) from mes.decisions where json_extract(body,'$.verdict')='합격'").fetchone()
+        notices.with_mail(case)
+        earlier()
+        notices.drain(case)
     number, = notices.numbers(case)
     message, = [mail for mail in notices.mails(case) if mail["type"] == "passes_changed"]
     assert number["change"] == message["change"] == notice_follow.CHANGES[0]
@@ -188,14 +192,42 @@ def test_three_changes_of_one_update_are_one_notice_for_each_receiver(reviewers,
 def test_a_ledger_that_counted_the_other_two_already_counts_the_lock_once(reviewers, line, monkeypatch, earlier):  # noqa: F811
     case = notices.OWN(reviewers, line, monkeypatch)
     notices.announced(case)
-    with decision_records.connection(case.receiver.directory) as db:   # as a version left it that did not have the lock
-        db.execute("delete from mes.notice_changes where change=?", (LOCK,))
-        db.execute("delete from mes.notice_change_items where change=?", (LOCK,))
-    notice_follow._seen.clear()
-    earlier()
-    notices.drain(case)
+    with notices.the_only_sender(case):
+        with decision_records.connection(case.receiver.directory) as db:   # as a version left it that did not have the lock
+            db.execute("delete from mes.notice_changes where change=?", (LOCK,))
+            db.execute("delete from mes.notice_change_items where change=?", (LOCK,))
+        notice_follow._seen.clear()
+        earlier()
+        notices.drain(case)
     assert [(n["change"], n["ended"]) for n in notices.numbers(case)] == [(LOCK, 1)]
     assert notices.told(case, 1) == []
+
+
+def test_what_a_running_server_knew_of_a_ledger_is_not_said_of_another_one_in_its_place(reviewers, line, monkeypatch, earlier):  # noqa: F811
+    """A ledger that an earlier version left is put in the place of the file of the running server. Its passes that ended
+    with this version are counted once, like after a start, and are no change of a setting that nobody made."""
+    case = notices.OWN(reviewers, line, monkeypatch)
+    notices.with_mail(case)
+    notices.announced(case)
+    path = store.v2_dir(case.project) / decision_records.FILE
+    older = path.with_name("older.sqlite")
+    with notices.the_only_sender(case):
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.execute("vacuum into ?", (str(older),))
+        with contextlib.closing(sqlite3.connect(older)) as db, db:
+            for kind in ("trigger", "table"):
+                for name, in db.execute("select name from sqlite_master where type=? and name like 'notice_%'", (kind,)).fetchall():
+                    db.execute(f"drop {kind} {name}")
+        replace_file(older, path)
+        earlier()
+        before = len(case.receiver.sent)
+        for _ in range(2):
+            carried.ensure(case.project)
+            notices.drain(case)
+    number, = notices.numbers(case)
+    assert (number["cause"], number["ended"]) == ("upgrade", 1) and case.receiver.sent[before:] == [number]
+    assert [(mail["change"], mail["cause"]) for mail in notices.mails(case) if mail["type"] == "passes_changed"] == [
+        (number["change"], "upgrade")]
 
 
 def _renamed_at_once(tmp_path, monkeypatch, count):

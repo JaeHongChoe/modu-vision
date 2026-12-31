@@ -1590,6 +1590,13 @@ class _RecountProgress:
         self.report = report
         self.rule = ""
         self.message = None
+        self.check_stop = None
+
+    def begin(self, index, label):
+        # A small rule may report only its final total, or have no records at all.
+        if index > 1 and self.check_stop:
+            self.check_stop()
+        self.rule = label
 
     def records(self, done, total):
         self.message = f"{self.rule}판정 기록 {total:,}건 가운데 {done:,}건을 읽었습니다."
@@ -1611,7 +1618,7 @@ def together(*, progress=None):
     token = _together.set(True)
     report = _recount_progress.set(_RecountProgress(progress) if progress else None)
     try:
-        yield
+        yield _recount_progress.get()
     finally:
         _recount_progress.reset(report)
         _together.reset(token)
@@ -1660,7 +1667,7 @@ def recount_withdrawals(db, affected):
     progress = _recount_progress.get()
     for index, (key, fallback) in enumerate(affected.items(), 1):
         if progress:
-            progress.rule = f"집계 기준 {index:,}/{len(affected):,} · "
+            progress.begin(index, f"집계 기준 {index:,}/{len(affected):,} · ")
         one = (fallback or {}).get("onlyRecord")
         since = _since(db, key, fallback)
         _keep(db, key, _count_one(db, key, since, *one) if one else _after_change(db, key, since))
@@ -1779,7 +1786,7 @@ def finish(db, *, verify=True):
     progress = _recount_progress.get()
     for index, key in enumerate(sorted(keys), 1):
         if progress:
-            progress.rule = f"판정 반영 후 집계 기준 {index:,}/{len(keys):,} · "
+            progress.begin(index, f"판정 반영 후 집계 기준 {index:,}/{len(keys):,} · ")
         since = _since(db, key)
         kept = db.execute("select rule,sums from mes.field_tallies where key=?", (key,)).fetchone()
         if not current or key in rebuild or not kept or not evidence_check.current(kept[1]):

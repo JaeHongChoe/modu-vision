@@ -511,8 +511,11 @@ test('최신과 이전 보고서의 승인 칸은 서로의 사유와 비밀번�
   await expect(b.reason).toHaveValue(OLDER);
   await expect(olderPassword).toBeEmpty();
   await expect(b.submit).toBeDisabled();
-  await expect(b.form.getByRole('alert')).toBeVisible();
-  await expect(a.form.getByRole('alert')).toHaveCount(0);
+  // 결과는 칸이 아니라 카드에 한 줄로 있고, 아래의 칸에서 보냈어도 보인다.
+  const outcome = card.getByText(M.sentApproval.notRecorded);
+  await expect(outcome).toHaveCount(1);
+  await expect(outcome).toBeInViewport({ ratio: 0.99 });
+  for (const { form } of [a, b]) await expect(form.getByRole('alert')).toHaveCount(0);
 
   // 최신의 승인이 거절되고 새 보고서가 오면 최신의 자리만 바뀐다.
   read = hold('read');
@@ -550,4 +553,174 @@ test('최신과 이전 보고서의 승인 칸은 서로의 사유와 비밀번�
   await expect(a.form).toHaveCount(1);
   await expect(a.reason).toHaveValue(NEWEST);
   await expect(card.getByText(M.reportChanged)).toHaveCount(0);
+});
+
+test('접힌 제목의 수는 센 시각과 함께 있고 펼칠 때, 탭이 돌아올 때, 5분마다 다시 센다', async ({
+  page,
+}) => {
+  const counts: string[] = [];
+  const warned = [2, 3];
+  await page.clock.install();
+  await open(page, {
+    photos: 130,
+    waiting: 120,
+    warned,
+    asked: (query) => void (query.get('limit') === '500' && counts.push('')),
+    status: (_, answer) => answer({ passCopyWarning: COPY }),
+  });
+  const summary = page.locator('summary').filter({ hasText: inspection.secondCheckList });
+  const time = /\d{2}:\d{2} 기준/;
+  await expect(summary).toContainText(withdrawal.among(2));
+  await expect(summary).toContainText(time);
+  expect(counts).toHaveLength(1);
+  await page.clock.fastForward(290_000);
+  await page.waitForTimeout(300);
+  expect(counts).toHaveLength(1);
+  const first = await summary.innerText();
+  await page.clock.fastForward(11_000);
+  await expect.poll(() => counts.length).toBe(2);
+  await expect(summary).not.toHaveText(first);
+  await summary.press('Enter');
+  await expect.poll(() => counts.length).toBe(3);
+  await summary.press('Enter');
+  await page.waitForTimeout(300);
+  expect(counts).toHaveLength(3);
+  for (const state of ['hidden', 'visible'])
+    await page.evaluate((value) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    }, state);
+  await expect.poll(() => counts.length).toBe(4);
+  await expect(summary).toContainText(time);
+});
+
+test('답이 느려도 30초마다 새로 묻고, 열린 요청은 둘을 넘지 않으며, 앞의 답도 보인다', async ({
+  page,
+}) => {
+  const waits: ((body: object) => Promise<void>)[] = [];
+  let hold = false;
+  await page.clock.install();
+  // 거둔 요청은 서버에서 알 수 없으므로 화면에서 센다.
+  await page.addInitScript(() => {
+    const count = { open: 0, most: 0 };
+    Object.assign(window, { statusReads: count });
+    const send = window.fetch;
+    window.fetch = async (input, init) => {
+      if (!String(input).endsWith('/operations-status')) return send(input, init);
+      count.most = Math.max(count.most, ++count.open);
+      try {
+        return await send(input, init);
+      } finally {
+        count.open--;
+      }
+    };
+  });
+  const reads = () =>
+    page.evaluate(
+      () => (window as unknown as { statusReads: { open: number; most: number } }).statusReads,
+    );
+  await open(page, {
+    status: async (_, answer) => {
+      if (!hold) return answer();
+      await new Promise<void>((done) => {
+        waits.push(async (body) => {
+          await answer(body).catch(() => undefined);
+          done();
+        });
+      });
+    },
+  });
+  await expect(page.locator('.withdrawal-wait')).toHaveCount(0);
+  hold = true;
+  for (let n = 1; n <= 4; n++) {
+    await page.clock.fastForward(30_000);
+    await expect.poll(() => waits.length).toBe(n);
+  }
+  // 거둔 요청은 다음 요청을 보낸 바로 뒤에 끝나므로 세는 순간에는 셋까지 보일 수 있다.
+  await expect.poll(async () => (await reads()).open).toBe(2);
+  expect((await reads()).most).toBeLessThanOrEqual(3);
+  await waits[0]!({ passCopyWarning: COPY });
+  await expect(warning(page)).toContainText(COPY);
+  // 앞의 경고가 오기 전에 보낸 요청은 경고를 거두지 않고, 그 뒤에 보낸 요청이 거둔다.
+  await waits[3]!({});
+  await expect(warning(page)).toContainText(COPY);
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => waits.length).toBe(5);
+  await waits[4]!({});
+  await expect(warning(page)).toHaveCount(0);
+});
+
+test('보낸 승인의 결과는 서버의 답만으로 말하고, 칸이 닫혀도 닫을 때까지 보이는 곳에 있다', async ({
+  page,
+}) => {
+  const setup = createFakeSetup({
+    speedUp: 1000,
+    noPretrained: false,
+    diskFull: false,
+    team: true,
+    upgradeBlocked: true,
+    operating: () => [{ projectId: 'p', projectName: '검사', modelId: 'm' }],
+  });
+  const data = await setup.getUpgradeComparisons();
+  const newest = data.reports[0]!;
+  const older = { ...structuredClone(newest), id: 'older-report' };
+  data.reports = [newest, older];
+  const REASON = '이전 보고서의 사진을 확인했습니다.';
+  const url = '**/api/v2/server/upgrade-comparisons';
+  let reply: 'lost' | 'password' | 'record' = 'lost';
+  await page.route(url, (route) => route.fulfill({ json: data }));
+  await page.route(url + '/*/approval', async (route) => {
+    if (reply === 'password')
+      return route.fulfill({
+        status: 403,
+        json: { code: 'reauthentication_failed', message: '비밀번호가 맞지 않습니다.' },
+      });
+    // 기록했지만 답은 오지 않는다. 목록에는 이 사람의 승인이 있다.
+    Object.assign(reply === 'lost' ? newest : older, {
+      approval: { at: older.at, by: '관리자', reason: REASON },
+    });
+    return reply === 'lost' ? route.abort('failed') : route.fulfill({ json: data });
+  });
+  await page.goto('/admin/upgrade');
+  const card = page.getByRole('region', { name: M.title });
+  const line = card.locator('.approval-notice p');
+  const fold = card.locator('details').filter({ hasText: M.newerReport });
+  const submit = async (part: Locator) => {
+    await part.getByLabel(M.reason).fill(REASON);
+    await part.getByLabel(M.password).fill('입력 시험');
+    await part.getByRole('button', { name: M.submit, exact: true }).click();
+  };
+  await card.getByRole('button', { name: M.approve }).first().click();
+  await submit(card.locator('form:not(details form)'));
+  await expect(line).toContainText(M.sentApproval.unknown);
+  await expect(card.getByText(M.approved)).toBeVisible();
+  await expect(card.getByText(M.sentApproval.recorded)).toHaveCount(0);
+  await shot(page, 'outcome-unknown');
+
+  await fold.locator('summary').first().click();
+  await fold.getByRole('button', { name: M.approve }).click();
+  const form = fold.locator('form');
+  reply = 'password';
+  await submit(form);
+  await expect(line).toHaveText(`${M.sentApproval.notRecorded} 비밀번호가 맞지 않습니다.`);
+  await expect(line).toBeInViewport({ ratio: 0.99 });
+  await expect(form.getByLabel(M.reason)).toHaveValue(REASON);
+  // 칸을 적는 동안 결과의 줄이 적는 곳을 가리지 않는다.
+  await form.getByLabel(M.password).scrollIntoViewIfNeeded();
+  const [said, field] = [
+    (await line.boundingBox())!,
+    (await form.getByLabel(M.password).boundingBox())!,
+  ];
+  expect(said.y + said.height).toBeLessThanOrEqual(field.y);
+  await shot(page, 'outcome-refused');
+
+  reply = 'record';
+  await submit(form);
+  await expect(line).toHaveText(M.sentApproval.recorded);
+  await expect(line).toHaveRole('status');
+  await expect(form).toHaveCount(0);
+  await expect(line).toBeInViewport({ ratio: 0.99 });
+  await shot(page, 'outcome-recorded');
+  await card.getByRole('button', { name: '닫기', exact: true }).click();
+  await expect(line).toHaveCount(0);
 });

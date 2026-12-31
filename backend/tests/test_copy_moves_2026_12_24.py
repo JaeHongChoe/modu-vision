@@ -634,21 +634,56 @@ def test_a_photo_that_is_passed_again_while_its_folder_is_away_leaves_no_line(fl
     assert items(floor) is None and floor.files(part.run) == [(1, REJECT)]
 
 
-@pytest.mark.parametrize("kind", ["watch", "sorted"])
-@pytest.mark.parametrize("act", ["a person rejects", "a label changes"])
-def test_the_line_of_a_file_that_was_saved_during_the_move(floor, monkeypatch, kind, act):  # noqa: F811
+def exchange_during_move(floor, monkeypatch, kind, act):
+    # The fixture pauses the minute comparison. Also pause its independent
+    # short retries so the first answer can be checked before any second try.
+    monkeypatch.setattr(live, "retry_withdrawals", lambda project: 0)
     part = floor.copied(kind)
     floor.say(part, "OK")
     settled(floor)
     copy, = floor.out.rglob("*.png")
+    original = copy.read_bytes()
     with monkeypatch.context() as patch:
         kept = saved_at(patch, "while the folder is opened", copy)
         floor.say(part, "NG" if act == "a person rejects" else None)
         settled(floor)
     target = REJECT if act == "a person rejects" else REVIEW
+    return copy, kept, original, target
+
+
+def check_replacement(floor, copy, kept, original, target, retry):
+    # A third file has taken the name in the destination in the meantime.
+    occupied = copy.parent.parent / target / copy.name
+    occupied.parent.mkdir(exist_ok=True)
+    occupied.write_bytes(b"another file at the destination")
+    retry(floor.project)
+    settled(floor)
+    assert not copy.exists() and kept.read_bytes() == original
+    assert occupied.read_bytes() == b"another file at the destination"
+    item, = items(floor)
+    assert (item["state"], item["place"], item["other"]) == (live.REPLACED, target, copy.name)
+    moved = floor.out / item["file"]
+    assert moved.parent == occupied.parent and moved != occupied and moved.read_bytes() == MINE
+    assert live.issues(floor.project)["waiting"] == 0
+
+
+@pytest.mark.parametrize("kind", ["watch", "sorted"])
+@pytest.mark.parametrize("act", ["a person rejects", "a label changes"])
+def test_the_line_of_a_file_that_was_saved_during_the_move(floor, monkeypatch, kind, act):  # noqa: F811
+    retry = live.retry_withdrawals
+    copy, kept, original, target = exchange_during_move(floor, monkeypatch, kind, act)
     item, = items(floor)
     assert (item["state"], item["reason"], item["place"], item["target"]) == ("waiting", live.REPLACED, PASS, target)
     assert copy.read_bytes() == MINE and kept.exists() and not (copy.parent.parent / target / copy.name).exists()
+    check_replacement(floor, copy, kept, original, target, retry)
+
+
+@pytest.mark.parametrize("start", [False, True], ids=["minute", "start"])
+@pytest.mark.parametrize("kind", ["watch", "sorted"])
+def test_a_replacement_leaves_by_the_same_rule_in_a_full_comparison(floor, monkeypatch, start, kind):  # noqa: F811
+    copy, kept, original, target = exchange_during_move(floor, monkeypatch, kind, "a person rejects")
+    check_replacement(floor, copy, kept, original, target,
+                      lambda project: live.settle(project, start=start, retry=True, wait=None, join=True))
 
 
 @pytest.mark.parametrize("kind", ["watch", "sorted"])

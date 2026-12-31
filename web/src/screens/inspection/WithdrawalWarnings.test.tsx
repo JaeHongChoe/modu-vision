@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ApiProvider,
   keys,
+  useApi,
   type Api,
   type InspectionRow,
   type InspectionRun,
@@ -18,10 +19,11 @@ import {
 import { createFakeApi } from '../../api/fake';
 import { opened } from '../../api/release.fixture';
 import { SERVER_PAGE } from '../../api/serverPage';
-import { withWithdrawals } from '../../api/withdrawalWarnings';
+import { statusReads } from '../../api/statusReads';
+import { withdrawalBook, withWithdrawals } from '../../api/withdrawalWarnings';
 import { ToastProvider } from '../../components/Toast';
-import { formatShortId } from '../../domain/format';
-import type { Warned } from '../../domain/withdrawal';
+import { formatShortId, formatTimeOfDay } from '../../domain/format';
+import { place, shownAt, type Warned } from '../../domain/withdrawal';
 import { inspection, withdrawal as M } from '../../messages';
 import { ProjectWarnings } from '../ProjectWarnings';
 import { InspectionDetail, ProjectRoute } from '../access/ProjectRoute';
@@ -350,8 +352,53 @@ describe('검사에 딸린 것', () => {
         onClose={() => {}}
       />,
     );
-    expect(markup).toContain(M.ofRun([inspection.rowNo(2)]));
+    // 서버의 다음 답이 오기 전에는 이 검사에 남았다고 하지 않는다.
+    expect(markup).toContain(
+      '방금 취소한 사진: No. 2. 사본이 합격 폴더에 남아 있는지 확인하고 있습니다. 수신처에 취소가 전달되었는지 확인하고 있습니다.',
+    );
+    expect(markup).not.toContain(M.ofRun([]));
     expect(box(markup)).not.toContain(inspection.rowNo(2));
+  });
+
+  it('취소한 사진이 다른 검사에만 남았다는 답이 오면 이 검사의 한 줄과 표시를 거둔다', async () => {
+    const f = floor();
+    f.answers.act = { passCopyWarning: COPY };
+    await f.photo();
+    const page = () => SURFACES['검사 결과']!.page(f.api);
+    expect(page()).toContain('data-withdrawal-here');
+    const item = { run: 'other', photoId: 9, state: 'waiting', place: '합격', target: '재검' };
+    const issues = { waiting: 1, inPassFolder: 1, items: [item], next: null };
+    // 센 수보다 적게 실은 답과, 서버가 옮길 수 없는 폴더에 이 사진의 사본이 있다는 답은 거두지 않는다.
+    const mine = { run: 'r', photoId: 2, target: '재검' };
+    for (const over of [
+      { inPassFolder: 2 },
+      { items: [item, { ...mine, state: 'released', place: '합격' }] },
+      { items: [item, { ...mine, state: 'unconfirmed', place: '합격' }] },
+      { items: [item, { ...mine, state: 'waiting', place: null, folderChanged: true }] },
+    ]) {
+      // 프로젝트의 경고가 없는 답이라도 목록에 이 사진이 있으면 남는다.
+      for (const warning of [{ passCopyWarning: COPY }, {}]) {
+        f.answers.status = { ...warning, passCopyIssues: { ...issues, inPassFolder: 0, ...over } };
+        await f.readStatus();
+        expect(page(), JSON.stringify(over)).toContain('data-withdrawal-here');
+      }
+    }
+    f.answers.status = { passCopyWarning: COPY };
+    await f.readStatus();
+    expect(page()).toContain('data-withdrawal-here');
+    f.answers.status = { passCopyWarning: COPY, passCopyIssues: issues };
+    await f.readStatus();
+    expect(page()).not.toContain('data-withdrawal-here');
+    expect(page()).not.toContain('pill warn');
+    expect(box(page())).toContain(COPY);
+    f.answers.act = { passCopyWarning: COPY };
+    await f.photo();
+    f.answers.status = {
+      passCopyWarning: COPY,
+      passCopyIssues: { ...issues, items: [{ ...item, run: 'r', photoId: 2 }] },
+    };
+    await f.readStatus();
+    expect(page()).toContain(M.ofRun([inspection.rowNo(2)]));
   });
 
   it('라인 사진은 문장을 되풀이하지 않고 취소가 끝나지 않은 사진의 번호만 더한다', async () => {
@@ -359,13 +406,43 @@ describe('검사에 딸린 것', () => {
     f.answers.act = BOTH;
     await f.line();
     const markup = SURFACES['라인 사진 확인']!.page(f.api);
-    expect(markup).toContain(M.ofLine([formatShortId('d')]));
+    expect(markup).toContain(M.justNow('라인 사진', [formatShortId('d')], true, true));
     expect(markup.split(COPY)).toHaveLength(2);
   });
 });
 
 /** 검사나 라인 사진의 판정을 보이는 화면 */
 const VERDICTS = Object.keys(SURFACES).filter((name) => !['변화 감지', '운영 현황'].includes(name));
+
+it('화면이 일부만 바꾼 Api를 써도 틀이 읽은 답이 화면의 표시를 거두고, 읽는 차례도 하나이다', async () => {
+  const f = floor();
+  const seen: Api[] = [];
+  const Look = () => {
+    seen.push(useApi());
+    return null;
+  };
+  // AskedPhotoGuard처럼 바깥의 것을 옮겨 담는다.
+  const Inner = () => (
+    <ApiProvider api={{ ...useApi() }}>
+      <Look />
+    </ApiProvider>
+  );
+  renderToStaticMarkup(
+    <ApiProvider api={f.api}>
+      <Look />
+      <Inner />
+    </ApiProvider>,
+  );
+  const [frame, page] = seen as [Api, Api];
+  expect(page).not.toBe(frame);
+  f.answers.act = { passCopyWarning: COPY };
+  await page.undoInspection('p', 'r', 2, { revision: 0, policyRevision: 'x' });
+  const marks = (api: Api) => shownAt(withdrawalBook(api).snapshot(), place.run('p', 'r')).places;
+  expect([marks(frame), marks(page)]).toEqual([['photo/2'], ['photo/2']]);
+  await frame.operationsStatus('p');
+  expect([marks(frame), marks(page)]).toEqual([[], []]);
+  expect(statusReads(page, 'p')).toBe(statusReads(frame, 'p'));
+});
 
 describe('프로젝트 전체의 답', () => {
   const STATUS = {
@@ -455,7 +532,7 @@ describe('프로젝트 전체의 답', () => {
 
 describe('접힌 두 번째 확인 대기 목록', () => {
   const secondChecks = { pending: 3, agreed: 0, disagreed: 0, unmatched: 0 };
-  type Seen = { ids: number[]; whole: boolean } | Error | null;
+  type Seen = { at: string; pending: number; marked: number; whole: boolean } | Error | null;
   const heading = (api: Api, seen: Seen, total = 5) => {
     const waits = { ...run, total, secondChecks } as InspectionRun;
     const qc = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
@@ -479,7 +556,8 @@ describe('접힌 두 번째 확인 대기 목록', () => {
       .trim();
     return text.slice(inspection.secondCheckList.length).trim();
   };
-  const whole = (...ids: number[]) => ({ ids, whole: true });
+  const at = '2026-12-31T01:02:00Z';
+  const counted = (marked: number, over = {}) => ({ at, pending: 3, marked, whole: true, ...over });
   const warned = async () => {
     const f = floor();
     f.answers.row = BOTH;
@@ -488,21 +566,21 @@ describe('접힌 두 번째 확인 대기 목록', () => {
   };
 
   it('경고가 없는 검사의 제목에는 아무것도 없다', () => {
-    expect(heading(floor().api, whole(1, 2, 5))).toBe('');
+    expect(heading(floor().api, counted(1))).toBe('');
   });
 
-  it('다 센 뒤에만 수를 적고, 세는 동안에는 표시와 확인 중만 보인다', async () => {
+  it('다 센 뒤에만 센 시각과 함께 수를 적고, 세는 동안에는 표시와 확인 중만 보인다', async () => {
     const api = await warned();
     expect(heading(api, null)).toBe('합격 취소 미완료 · 확인 중');
-    expect(heading(api, whole(1, 2, 5))).toBe('합격 취소 미완료 1장');
-    expect(heading(api, whole(1, 3, 5))).toBe('');
+    expect(heading(api, counted(1))).toBe(`합격 취소 미완료 1장 ${formatTimeOfDay(at)} 기준`);
+    expect(heading(api, counted(0))).toBe('');
     expect(heading(api, new Error('읽지 못했습니다.'))).toBe(M.amongFailed);
   });
 
   it('다 담기지 않은 답이나 대기 수와 맞지 않는 답으로는 수를 적지 않는다', async () => {
     const api = await warned();
-    expect(heading(api, { ids: [1, 2, 5], whole: false })).toBe(M.amongRun);
-    expect(heading(api, whole(1, 2))).toBe(M.amongRun);
+    expect(heading(api, counted(1, { whole: false }))).toBe(M.amongRun);
+    expect(heading(api, counted(1, { pending: 2 }))).toBe(M.amongRun);
   });
 
   it('답 하나에 들지 않는 검사는 세지 않고, 대기 사진이 아니라 검사에 있다고만 한다', async () => {

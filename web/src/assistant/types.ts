@@ -199,6 +199,9 @@ export interface ServerEvent {
 }
 
 export interface RemovalReceipt {
+  secondChecks?: number | null;
+  undecided?: number | null;
+  undeliveredCorrections?: number | null;
   correctionMessage?: string;
   project: string;
   complete: boolean;

@@ -21,6 +21,32 @@ CHANGED = "확인한 뒤 프로젝트나 검사·결정 기록 또는 전송 대
 UNAVAILABLE = "삭제할 자료의 범위를 확인할 수 없습니다. 프로젝트와 결정 기록을 확인하고 관리자에게 문의하십시오."
 
 
+def accepts_count(shown, current):
+    """Only the same or less loss was approved. Unknown can resolve to zero."""
+    return (shown is None or type(shown) is int and shown >= 0) and (
+        current == shown or current is not None and current <= (shown or 0))
+
+
+def accepts_statements(shown, current):
+    return (all(accepts_count(shown[key], current[key]) for key in ("undeliveredCorrections", "secondChecks", "undecided"))
+            and (shown["undeliveredCorrections"] != current["undeliveredCorrections"]
+                 or shown["correctionIds"] == current["correctionIds"]))
+
+
+def statement_text(values):
+    parts = []
+    for key, label, unit in (("undeliveredCorrections", "미전송 정정 통보", "건"),
+                             ("secondChecks", "두 번째 확인 대기", "장"), ("undecided", "판정하지 않은 재검", "장")):
+        value = values[key]
+        parts.append(f"{label} 건수는 확인하지 못했습니다." if value is None else f"{label} {value:,}{unit}입니다.")
+    return " ".join(parts)
+
+
+def statements(corrections, work):
+    waiting, undecided = work or (None, None)
+    return dict(secondChecks=waiting, undecided=undecided, **corrections.fields())
+
+
 @dataclass(frozen=True)
 class Review:
     project_id: str
@@ -43,18 +69,18 @@ class Review:
     files: str
 
     def accepts(self, current):
-        if self == current:
-            return True
-        # The index filler may discover a damaged decision after the card. A
-        # reconstruction from an unchanged inspection can resolve unknown work.
-        # The original bytes, every previously recovered row and the correction
-        # loss itself must still match. Never excuse an amendment to a known row.
-        if self.corrections.count is not None or not self.recovered < current.recovered:
+        if approval_revision.delivered(self.webhook, current.webhook):
+            current = replace(current, webhook=self.webhook)
+        if approval_revision.delivered(self.mail, current.mail):
+            current = replace(current, mail=self.mail)
+        if not accepts_statements(self.counts(), current.counts()):
             return False
-        expected = replace(self, recovered=current.recovered)
-        if self.second_checks is None and self.undecided is None:
-            expected = replace(expected, second_checks=current.second_checks, undecided=current.undecided)
-        return expected == current
+        # A recovery must have the same original bytes and agree with the inspection.
+        # Every row already restored when the card was shown must still be present unchanged.
+        if not self.recovered <= current.recovered:
+            return False
+        return replace(self, recovered=current.recovered, corrections=current.corrections,
+                       second_checks=current.second_checks, undecided=current.undecided) == current
 
     def counts(self):
         return dict(photos=self.photos, excluded=self.excluded, models=self.models, snapshots=self.snapshots,
@@ -62,16 +88,29 @@ class Review:
                     trainingOriginals=self.trainingOriginals,
                     pending=self.webhook[0] + self.mail[0] if self.webhook else None,
                     failed=self.webhook[1] + self.mail[1] if self.webhook else None,
-                    secondChecks=self.second_checks, undecided=self.undecided, **self.corrections.fields())
+                    **statements(self.corrections, (self.second_checks, self.undecided)))
 
 
 RECORD = "deleted-projects.jsonl"   # beside the projects, so it stays when one of them is deleted
 
 
+def _withdrawn_at_removal(row, unreadable_actions):
+    """The last comparison will withdraw this pass. An unreadable run falls back to its whole ledger."""
+    if row.get("source") not in ("run", "watch"):
+        return False
+    run, _, pid = row["decisionId"].rpartition("-")
+    unreadable = unreadable_actions.get(run)
+    return unreadable is None or int(pid) in unreadable
+
+
 def _open_work(project, db):
-    """``(decisions waiting for a second person, rechecks nobody has decided)`` that go with the project. A stored pass
-    that is none now (``pass_stops``) is a re-check here as in every list. ``db`` has the decision ledger attached."""
-    from . import inspection, pass_stops, stored_values
+    """Count second checks and undecided re-checks in the attached ledger, including the actions
+    that deletion itself will settle. An external edit to a score follows the ordinary count rule."""
+    from . import carried, inspection, pass_stops, read_form, stored_values
+    # A migration preview uses JSON null for unreadable text. Do not count it as no work.
+    if carried.comparison_failed(project) or db.execute(
+            "select 1 from mes.decisions where json_type(body) is not 'object' limit 1").fetchone():
+        return None, None
     directory, state = store.v2_dir(project), store.metadata(project)[0]
     waiting, undecided = db.execute(f"""
         select count(case when json_extract(body,'$.lineSecondCheck.state')='pending' then 1 end),
@@ -80,36 +119,43 @@ def _open_work(project, db):
         from mes.decisions where json_extract(body,'$.source')='api'""").fetchone()
     gone, stops, modes = inspection.deleted_run_ids(state), pass_stops.Stops(project, state, db), {}
     # What nobody has to answer any more, a reject that is not a person's, is not read.
-    for did, body in db.execute(f"""
-            select id, cast(body as blob) from mes.decisions where json_extract(body,'$.source')!='api'
-            and ({stored_values.verdict_sql()}!='불합격' or json_extract(body,'$.humanVerdict') is not null)
-            union all select id, cast(body as blob) from mes.decisions where json_extract(body,'$.source')='api'
-            and {stored_values.verdict_sql()}='합격'"""):
-        row = json.loads(body)
-        row["verdict"] = stored_values.verdict(row.get("verdict"))
-        line = row["source"] == "api"
-        if not line and did.rpartition("-")[0] in gone:
-            continue
-        decision_records.restore_sorting(row, directory, modes)
-        if row.get("verdict") == "재검":
-            undecided += 1
-        elif (not line and row.get("humanVerdict") and not decision_records.unmatched(row, state)
-              and decision_records.awaits_second(row, state)):
-            waiting += 1   # what its own record does not support waits for a new decision, not for a second person
-        elif row.get("verdict") == "합격" and not row.get("sorting") and (
-                decision_records.pass_held(row, state) is not None or stops.reason(row, counting=True)):
-            undecided += 1
+    # Like other counts, follow the ledger without re-reading photo results. Only the
+    # histories that deletion settles need an advance look, on the run-mode connection.
+    unreadable_actions = {}
+    with read_form.reading():
+        for did, body in db.execute(f"""
+                select id, cast(body as blob) from mes.decisions where json_extract(body,'$.source')!='api'
+                and ({stored_values.verdict_sql()}!='불합격' or json_extract(body,'$.humanVerdict') is not null)
+                union all select id, cast(body as blob) from mes.decisions where json_extract(body,'$.source')='api'
+                and {stored_values.verdict_sql()}='합격'"""):
+            row = json.loads(body)
+            row["verdict"] = stored_values.verdict(row.get("verdict"))
+            line = row["source"] == "api"
+            if not line and did.rpartition("-")[0] in gone:
+                continue
+            decision_records.restore_sorting(row, directory, modes, unreadable_actions=unreadable_actions)
+            if row.get("verdict") == "재검":
+                undecided += 1
+            elif (not line and row.get("humanVerdict") and not decision_records.unmatched(row, state)
+                  and decision_records.awaits_second(row, state)):
+                waiting += 1   # what its own record does not support waits for a new decision, not for a second person
+            elif row.get("verdict") == "합격" and not row.get("sorting") and (
+                    decision_records.pass_held(row, state) is not None or stops.reason(row, counting=True)
+                    or _withdrawn_at_removal(row, unreadable_actions)):
+                undecided += 1
     return waiting, undecided
 
 
-def open_work(project):
-    """``_open_work`` for a deletion that was not reviewed first. None: the records cannot be read."""
+def open_work(project, db=None):
+    """Use the same test of the records on both routes, including a missing ledger."""
     directory = store.v2_dir(project)
     try:
         if not (directory / decision_records.FILE).is_file():
             return None if ledger_mark.expected(project, directory, (directory / "inspections").glob("[!.]*")) else (0, 0)
-        with decision_records.preview_connection(directory, removal=True) as db:
+        if db is not None:
             return _open_work(project, db)
+        with decision_records.preview_connection(directory, removal=True) as ledger:
+            return _open_work(project, ledger)
     except decision_records.REMOVAL_ERRORS:
         return None
 
@@ -164,6 +210,7 @@ def write_record(root, project, actor, removed, work, holds=None, request=None):
     line = json.dumps(dict(at=datetime.now(timezone.utc).isoformat(), project=project["id"], name=project["name"],
                            by=actor, endedRejectHolds=holds, photos=removed["photos"], models=removed["models"],
                            secondChecks=work[0] if work else None, undecided=work[1] if work else None,
+                           unreadableParts=removed.get("unreadableParts", []),
                            undeliveredCorrections=removed.get("undeliveredCorrections"),
                            correctionIds=removed.get("correctionIds", []), correctionMessage=removed.get("correctionMessage", ""),
                            **({"request": request} if request else {})),
@@ -238,8 +285,6 @@ def _runs(directory):
     return tuple(sorted(rows))
 
 
-# Progress of work that the server does by itself. Nothing in them is a person's.
-PROGRESS = {"original_transfer", "transfer_rate", "suffixes", "training_keys"}
 # Files whose content is compared as records, or that hold only measurements and progress of the server. The receipt of
 # the decision ledger (``ledger_mark``) is written when the ledger is next opened for writing, here by the deletion itself.
 # The change watch writes its last look every few seconds, and the pixels of inspected photos are read behind their answers.
@@ -287,7 +332,7 @@ def _catalogue(db):
     yield approval_revision.parts(state)
     for name, in db.execute("""select name from sqlite_master where type='table' and name not like 'sqlite!_%' escape '!'
                                order by name""").fetchall():
-        if name not in PROGRESS | {"photos", "jobs", "meta", "parts"}:
+        if name not in approval_revision.PROGRESS | {"photos", "jobs", "meta", "parts"}:
             for row in db.execute(f'select * from "{name}" order by rowid'):
                 yield name, *row
 
@@ -312,18 +357,38 @@ def _stored(project):
                 stored=stored, files=_digest(filter(_keeps, files)))
 
 
-def _decision_rows(db, corrections, recovered):
+def _from_inspection(project, run, pid, at, body):
+    """Never excuse a subsequent edit as a reconstruction. Derive the complete row as carried._records does."""
+    from . import inspection
+    directory = store.v2_dir(project)
+    root = directory / "inspections" / run
+    try:
+        if not re.fullmatch("[a-f0-9]{32}", run):
+            return False
+        with closing(sqlite3.connect((root / "run.sqlite").as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("attach database ? as mes", ((directory / decision_records.FILE).as_uri() + "?mode=ro",))
+            spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
+            record = decision_records.derive(db, root, project["id"], inspection.photo_recipe(db, spec, pid), pid)
+            record["reasonDetails"] = decision_records.reason_details(
+                record.get("reasons", []), record.get("fieldAssignment"), record)
+            return record["time"] == at and json.loads(body) == record
+    except decision_records.REMOVAL_ERRORS:
+        return False
+
+
+def _decision_rows(db, corrections, recovered, project):
     """Bind an unknown receipt to the bytes kept by record_recovery.set_aside.
     Fingerprint a rebuilt row separately, so the next edit remains visible."""
     if corrections.count is not None:
         yield from db.execute("select id, at, cast(body as blob) from mes.decisions order by id")
         return
-    for did, at, body, prior, original in db.execute("""
-            select d.id,d.at,cast(d.body as blob),x.at,cast(x.body as blob)
+    for did, at, body, prior, original, run, pid in db.execute("""
+            select d.id,d.at,cast(d.body as blob),x.at,cast(x.body as blob),x.run,x.pid
             from mes.decisions d left join mes.notice_pass_due p on p.id=d.id
             left join mes.damaged_decisions x on x.id=p.id and x.run is not null and x.restored is not null
             order by d.id"""):
-        if original is not None:
+        if original is not None and _from_inspection(project, run, pid, at, body):
             recovered.add(hashlib.sha256(json.dumps((did, at, body), default=repr).encode()).digest())
             yield did, prior, original
         else:
@@ -342,12 +407,10 @@ def _read(project, *, preview):
     state = store.metadata(project)[0]
     runs = _runs(directory)
     path = directory / decision_records.FILE
-    preview = preview or not path.is_file()
-    connect = decision_records.preview_connection(directory, removal=True) if preview else decision_records.connection(directory)
     with ExitStack() as stack:
         try:
-            db = stack.enter_context(connect)
-            db.execute("begin" if preview else "begin immediate")
+            db = stack.enter_context(decision_records.preview_connection(directory, removal=True))
+            db.execute("begin")
             corrections = decision_records.corrections_on_removal(project, state, db=db)
             if corrections.receiver is None:
                 raise ValueError("ledger unavailable")
@@ -355,28 +418,30 @@ def _read(project, *, preview):
             digest = hashlib.sha256()
             decisions = 0
             recovered = set()
-            for row in _decision_rows(db, corrections, recovered):
+            for row in _decision_rows(db, corrections, recovered, project):
                 digest.update(json.dumps(row, default=repr).encode())
                 decisions += 1
             for table in ("hook", "mail_route"):
                 if db.execute("select 1 from mes.sqlite_master where name=?", (table,)).fetchone():
-                    digest.update(_digest(db.execute(f"select * from mes.{table} order by rowid")).encode())
+                    try:
+                        digest.update(_digest(db.execute(f"select * from mes.{table} order by rowid")).encode())
+                    except decision_records.REMOVAL_ERRORS:
+                        digest.update(table.encode())
             version = digest.hexdigest()
-            webhook = decision_records.queue_state(db)
-            mail = decision_records.queue_state(db, mail=True)
             try:
-                work = _open_work(project, db)
+                webhook = approval_revision.deliveries(db)
+                mail = approval_revision.deliveries(db, mail=True)
             except decision_records.REMOVAL_ERRORS:
-                work = (None, None)
+                webhook, mail = (), ()
+            work = open_work(project, db) or (None, None)
         except decision_records.REMOVAL_ERRORS:
             # A broken ledger must not masquerade as an empty one. Bind the card to
             # the files themselves until the ledger is readable again.
             corrections = decision_records.corrections_on_removal(project, state)
-            if corrections.receiver is not None:
-                raise
-            decisions, webhook, mail, work, recovered = None, (), (), (None, None), set()
+            decisions, webhook, mail, recovered = None, (), (), set()
+            work = open_work(project) or (None, None)
             version = _digest((f.name, f.stat().st_ino, f.stat().st_size, f.stat().st_mtime_ns)
-                              for f in sorted(directory.glob(path.name + "*")) if not f.is_symlink())
+                              for f in sorted(directory.glob(path.name + "*")) if not f.is_symlink() and not f.name.endswith("-shm"))
         yield Review(project["id"], name, runs, decisions, version, frozenset(recovered), webhook, mail,
                      corrections, *work, **_stored(project))
 
@@ -403,25 +468,34 @@ def after_settlement(project, review):
 @contextmanager
 def guard_removal(project):
     expected = reviewed_removal.get()
-    if expected is None:
-        yield
-        return
-    # Photo and region decisions reserve the attached ledger in the same write transaction.
-    # Keep the reservation through the atomic rename but never modify this file after the move.
+    # Reserve the original ledger through the atomic rename, without migrating it.
+    # A corrupt file that cannot even be opened is still bound by the project lock.
     checked = False
     try:
-        with _read(project, preview=False) as current:
-            if not expected.accepts(current):
-                raise ApiV2Error(412, "revision_changed", CHANGED)
+        with ExitStack() as stack:
+            path = store.v2_dir(project) / decision_records.FILE
+            if path.is_file():
+                try:
+                    raw = stack.enter_context(closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True)))
+                    raw.execute("begin immediate")
+                except sqlite3.DatabaseError as exc:
+                    if getattr(exc, "sqlite_errorcode", None) in (sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_BUSY):
+                        from .errors import record_in_use
+                        raise record_in_use() from exc
+                    if storage_full(exc, project["project_dir"]):
+                        raise
+            current = stack.enter_context(_read(project, preview=False)) if expected is not None else None
+            if expected is not None and not expected.accepts(current):
+                raise ApiV2Error(412, "revision_changed", CHANGED, details=current.counts())
             checked = True
-            yield
+            yield current
     except (OSError, ValueError, sqlite3.Error) as exc:
         if checked or storage_full(exc, project["project_dir"]):
             raise
         raise ApiV2Error(422, "removal_unavailable", UNAVAILABLE) from exc
 
 
-def summary(project, state, corrections=None):
+def summary(project, state, corrections=None, *, review=None):
     from backend.api import routes_project
     name = routes_project._load_project(Path(project["project_dir"]))["name"]
     models = sum(1 for job in state["jobs"].values() if job["kind"] == "training"
@@ -429,5 +503,35 @@ def summary(project, state, corrections=None):
     with photo_pages.arranged_connection(project) as db:
         excluded = db.execute("select count(*) from excluded_photos").fetchone()[0]
     corrections = corrections or decision_records.corrections_on_removal(project, state)
+    work = (review.second_checks, review.undecided) if review else open_work(project) or (None, None)
+    holds = ending_holds(project, state)
+    # Older pages echo the complete holds object, even when they do not yet name the work counts.
+    if holds is not None:
+        holds.update(secondChecks=work[0], undecided=work[1])
     return dict(name=name, photos=len(state["photos"]), excluded=excluded, models=models,
-                holds=ending_holds(project, state), **corrections.fields())
+                holds=holds, **statements(corrections, work))
+
+
+def check_summary(shown, expected_holds, expected_corrections, expected_ids):
+    """Compare the numbers from the dialog, including an explicit null for an unreadable count."""
+    expected = dict(shown)
+    try:
+        if expected_corrections is not None:
+            expected["undeliveredCorrections"] = json.loads(expected_corrections)
+        if expected_ids is not None:
+            expected["correctionIds"] = json.loads(expected_ids)
+        if expected_holds is not None:
+            holds = json.loads(expected_holds)
+            if isinstance(holds, dict):
+                for key in ("secondChecks", "undecided"):
+                    if key in holds:
+                        expected[key] = holds.pop(key)
+                holds = holds or None
+            actual = shown["holds"]
+            if actual:
+                actual = {key: value for key, value in actual.items() if key not in ("secondChecks", "undecided")}
+            if holds != actual:
+                return False
+    except (ValueError, RecursionError):
+        return False
+    return accepts_statements(expected, shown)

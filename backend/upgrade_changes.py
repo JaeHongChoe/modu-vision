@@ -102,8 +102,8 @@ LEFT = {store: set(names.split()) for store, names in {
     # On upgrade, notice_pass_due starts with passes and uncertain receipts in notice_told and passes still in outbox.
     # Like those delivery records it is left out of the settings comparison. It remembers which decisions may need
     # a correction before removal, but grants no access and never decides a verdict.
-    # On first creation, notice_corrections lists withdrawn passes in notice_pass_due that notice_told
-    # says the receiver may still hold. It is a delivery warning outside the settings comparison.
+    # On first creation, notice_corrections lists ended passes the receiver may still hold, including
+    # uncertain receipts after a restore or before notice_told existed. It is outside the settings comparison.
     # It grants no access and never decides a verdict.
     LEDGER: """alert_first_failure alert_round_start carry_index carry_lines carry_pending carry_returned carry_runs
         commissioning_decisions commissioning_window copy_files copy_findings damaged_decisions decision_revisions decisions deleted_read deleted_words

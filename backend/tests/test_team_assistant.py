@@ -192,6 +192,8 @@ def test_controls_and_scope(session):
             "complete": True,
             "correctionIds": [],
             "correctionMessage": "",
+            "secondChecks": 0,
+            "undecided": 0,
             "undeliveredCorrections": 0,
         },
     }

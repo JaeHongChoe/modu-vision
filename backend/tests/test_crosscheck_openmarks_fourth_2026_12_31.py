@@ -113,7 +113,6 @@ def test_an_approval_without_counts_holds_for_a_run_without_gaps(run):
     assert run(row(10, unread=["r1"]), blocks=[finding()])[0] == comparison.BLOCKED
 
 
-@om(24, "the page of the running release writes approvals the new tool never accepts, and nothing names the terminal")
 def test_a_person_who_approves_on_the_page_of_the_running_release_can_go_on(run):
     """During an upgrade the page is served by the earlier release. A run with a gap is refused after every such approval."""
     for _ in range(3):
@@ -124,7 +123,6 @@ def test_a_person_who_approves_on_the_page_of_the_running_release_can_go_on(run)
     pytest.fail("\n".join(report["notices"]))
 
 
-@om(25, "one damaged approval of any release stops every later upgrade, also one without a finding, and leaves no report")
 @pytest.mark.parametrize("text", ["", "{", "[]", "{}", '{"next": "%s", "covers": ["[\\"judged\\", [[1]]]"]}' % NEXT],
                          ids=["empty", "cut off", "a list", "no fields", "a count of another form"])
 def test_a_damaged_approval_does_not_stop_a_clean_run(run, text):
@@ -147,7 +145,6 @@ def test_a_damaged_approval_is_never_an_approval(run, text):
     assert status == comparison.BLOCKED
 
 
-@om(26, "two photos nobody compared were approved, and the same approval covers ninety-two")
 def test_an_approval_does_not_cover_more_photos_without_a_comparison(run):
     _, report = run(row(8, 10))
     run.approve(report)
@@ -155,7 +152,6 @@ def test_an_approval_does_not_cover_more_photos_without_a_comparison(run):
     assert status == comparison.BLOCKED, later["result"]
 
 
-@om(27, "records without a number are one record, however many they are")
 def test_records_without_a_number_are_counted(tmp_path):
     data, _ = _comparison_project(tmp_path)
     with closing(sqlite3.connect(data / "projects/p1/v2" / ledger.FILE)) as db, db:
@@ -165,7 +161,6 @@ def test_records_without_a_number_are_counted(tmp_path):
     assert len(target["unread"]) == 3, target["unread"]
 
 
-@om(28, "a refusal names the project by its internal number")
 def test_a_refusal_names_the_project_as_people_do(run):
     _, first = run(row(project="0f3c9a"))
     run.approve(first)
@@ -217,7 +212,6 @@ def test_each_sentence_of_the_recount_counts_to_its_own_end(tmp_path, monkeypatc
         assert steps[0][1] <= records
 
 
-@om(29, "a stop is no longer asked for between the rules of a recount")
 def test_a_stop_between_two_small_rules_ends_the_recount(tmp_path):
     directory = project(tmp_path, "p1")
     earlier_release(directory)
@@ -257,7 +251,6 @@ def test_a_restart_is_named_for_the_restriction_and_not_for_a_full_disk(monkeypa
     assert causes == ["unavailable" if says else "full"] and ("서비스를 다시 시작" in message) is says
 
 
-@om(30, "a missing right and a file in the place of the folder are answered with a restart")
 @pytest.mark.parametrize("code", [errno.EACCES, errno.ENOTDIR, errno.ESTALE], ids=errno.errorcode.get)
 def test_a_restart_is_not_named_where_it_cannot_help(monkeypatch, code):
     """The restriction of the service answers EROFS. These three have another cause."""
@@ -283,7 +276,6 @@ def test_the_commands_of_the_guide_exist():
     assert (REPO / "deploy/modu-team-backup.timer").is_file()
 
 
-@om(32, "a scheduled backup that already runs starts the service again in the middle of a manual copy")
 def test_the_guide_waits_for_a_backup_that_runs_already():
     """`systemctl stop` of a timer leaves the backup it started. That one ends with `deploy/teamctl start`."""
     assert "trap resume EXIT" in (REPO / "deploy/backup").read_text(encoding="utf-8")

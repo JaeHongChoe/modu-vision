@@ -306,6 +306,8 @@ export type AssistantProjectUsage = {
 export type AssistantRemoval = {
   project: string;
   complete: boolean;
+  secondChecks: number | null;
+  undecided: number | null;
   undeliveredCorrections: number | null;
   correctionIds: Array<string>;
   correctionMessage: string;
@@ -4998,6 +5000,14 @@ export type ProjectDeleted = {
   kept: Array<string>;
 };
 
+export type ProjectHolds = {
+  unidentified: number;
+  fileNames: number;
+  pictures: number;
+  secondChecks?: number | null;
+  undecided?: number | null;
+};
+
 export type ProjectJob = {
   id: string;
   kind: "training";
@@ -5415,7 +5425,7 @@ export type RemovalSummary = {
   excluded: number;
   photos: number;
   models: number;
-  holds: RejectHolds | null;
+  holds: ProjectHolds | null;
   undecided?: number | null;
   secondChecks?: number | null;
   operating?: boolean | null;

@@ -481,7 +481,11 @@ def history(state):
 
 
 def _record(state, **event):
-    state[HISTORY] = [*history(state), dict(at=now_iso(), **event)][-HISTORY_LIMIT:]
+    from . import approval_revision
+    rows = history(state)
+    if len(rows) == HISTORY_LIMIT:
+        approval_revision.keep_displaced(rows, event)
+    state[HISTORY] = [*rows, dict(at=now_iso(), **event)][-HISTORY_LIMIT:]
 
 
 def since(state, model_id):

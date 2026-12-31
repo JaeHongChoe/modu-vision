@@ -82,6 +82,8 @@ def _windows_doctor(monkeypatch, answer):
     asked = []
 
     def powershell(script, **variables):
+        if names := variables.get("MODU_SERVICES"):   # the doctor asks before it opens the PLC or the camera
+            return dict.fromkeys(names.split(","), "Stopped")
         path = variables.get("MODU_ACL_PATH")
         asked.append(path)
         return [{"owner": platform.ADMINISTRATORS, "entries": answer(str(item))}

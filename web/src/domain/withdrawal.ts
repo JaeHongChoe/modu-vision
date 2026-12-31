@@ -4,12 +4,15 @@
  *
  * 1. 경고를 실은 답은 쓰기이든 읽기이든 그 자리에 경고를 남긴다.
  * 2. 쓰기의 답은 경고를 거두지 않는다. 경고가 없는 답도 이상이 없다는 뜻이 아니다.
- * 3. 읽기는 그 범위에서 읽은 경고만 거둔다. 경고를 싣거나 다시 확인한 마지막 답이 도착한 뒤에 보낸 읽기여야 한다.
- *    그때 이미 가고 있던 읽기는 거두지 않는다. 늦게 온 답이 끝난 경고를 잠시 되살리는 일은 있어도 먼저 거두지는 않는다.
- * 4. 쓰기의 답은 같은 사진의 다른 검사에 남은 사본도 말할 수 있고, 어느 검사인지는 싣지 않는다. 그래서 쓰기가 남긴
- *    경고는 프로젝트 전체를 읽은 답(운영 현황)만 거둔다.
- * 5. 서버가 알 수 없다고 한 읽기(프로젝트 중지, 기록 유실)는 아무것도 거두지 않는다. 알 수 없다는 안내도 3과 같이
- *    그 답이 도착한 뒤에 보낸 읽기만 거둔다.
+ * 3. 경고를 거둘 수 있는 답은 `read`의 `may` 한 곳이 정한다. 서버가 알 수 있다고 한 답이어야 하고(프로젝트 중지와 기록
+ *    유실의 답은 아니다), 경고를 싣거나 다시 확인한 마지막 답이 도착한 뒤에 보낸 읽기여야 한다. 늦게 온 답이 끝난 경고를
+ *    잠시 되살리는 일은 있어도 먼저 거두지는 않는다.
+ * 4. 쓰기가 남긴 경고는 그 순간의 말이다. 쓰기의 답은 같은 사진의 다른 검사에 남은 사본도 말할 수 있고 어느 검사인지는
+ *    싣지 않으므로, 프로젝트 전체를 읽은 답(운영 현황)만 거둔다. 그 가운데 사본의 표시는 사본의 목록을 끝까지 실은 답에 그
+ *    사진이 어떤 상태로도 없을 때만 거둔다. 프로젝트의 경고가 없는 답이라도 목록에 그 사진이 있으면 남는다.
+ * 5. 읽은 경고는 그 종류의 경고를 싣지 않은 답이 거둔다. 사본의 경고는 끝까지 실은 목록에 그 검사나 사진이 없어도 거둔다.
+ *    취소 통보의 경고에는 목록이 없어, 다른 사진의 통보가 남아 있으면 통보가 끝난 사진의 표시도 남을 수 있다.
+ * 6. 알 수 없다는 안내도 그 답이 도착한 뒤에 보낸, 알 수 있다고 한 읽기만 거둔다.
  */
 export const WARNING_FIELDS = ['passCopyWarning', 'correctionWarning'] as const;
 export type WarningField = (typeof WARNING_FIELDS)[number];
@@ -63,14 +66,14 @@ export class WithdrawalBook {
   /**
    * `began`에 보낸 읽기의 답. `known`이 거짓이면 경고가 없어도 거두지 않는다.
    * `named`는 답이 번호로 말한 사진의 경고이다. 답은 일부만 말할 수 있으므로 여기에 없는 사진은 거두지 않는다.
-   * `all`이면 사본이 남은 사진을 빠짐없이 말한 답이다. 그때는 답이 말하지 않은 검사와 사진에서 읽은 사본 경고도 거둔다.
+   * `listed`는 사본의 목록을 끝까지 실은 답에만 있고, 그 목록에 어떤 상태로든 적힌 사진들이다.
    */
   read(
     began: number,
     answers: readonly (readonly [string, Warned])[],
     known = true,
     named: readonly (readonly [string, Warned])[] = [],
-    all = false,
+    listed: readonly string[] | null = null,
   ) {
     const arrived = ++this.clock;
     let changed = false;
@@ -85,19 +88,18 @@ export class WithdrawalBook {
       }
       const left = this.kept.filter((item) => {
         if (!inside(item.place, scope)) return true;
-        const ended =
-          all &&
-          item.field === 'passCopyWarning' &&
-          item.from === 'read' &&
-          item.at < began &&
-          item.place.startsWith(scope + '/run/') &&
-          !named.some(([at]) => inside(at, item.place));
-        if (ended) return false;
-        if (answer[item.field]) {
-          item.at = arrived;
-          return true;
-        }
-        return !known || item.at >= began || (item.from === 'act' && !whole);
+        const copyOfAct = item.from === 'act' && item.field === 'passCopyWarning';
+        const complete = listed !== null;
+        const may =
+          known && item.at < began && (item.from === 'read' || whole) && (complete || !copyOfAct);
+        const onList =
+          complete && item.field === 'passCopyWarning' && item.place.startsWith(scope + '/run/')
+            ? listed.some((at) => inside(at, item.place))
+            : null;
+        const said = Boolean(answer[item.field]);
+        const holds = onList === null ? said : onList && (said || copyOfAct);
+        if (holds) item.at = arrived;
+        return holds || !may;
       });
       if (left.length === this.kept.length) continue;
       this.kept = left;
@@ -137,6 +139,8 @@ export interface Shown {
   acts: string[];
   /** 이 범위 안에서 경고가 있는 곳 */
   places: string[];
+  /** 이 범위의 경고가 모두 쓰기의 답에서 왔으면 그 종류. 서버가 이 범위에 남았다고 말한 적은 없다. */
+  onlyActs: WarningField[] | null;
 }
 
 /** 한 범위에서 보일 것. 그 안의 어느 한 곳에라도 경고가 있으면 범위에도 있다. */
@@ -151,5 +155,8 @@ export function shownAt(kept: readonly Withdrawal[], scope: string): Shown {
     ),
     acts: rest(here.filter((item) => item.from === 'act')),
     places: rest(here),
+    onlyActs: here.some((item) => item.from === 'read')
+      ? null
+      : WARNING_FIELDS.filter((field) => here.some((item) => item.field === field)),
   };
 }

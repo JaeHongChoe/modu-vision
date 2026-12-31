@@ -124,6 +124,11 @@ def test_synthesis_model_record(tmp_path, model, mode):
                 obj = json.loads(ann[1][1])
                 obj["shapes"] = []
                 ann = ("files", (ann[1][0], json.dumps(obj), "application/json"))
+                # A good photo shows no defect. With the square still in it nothing tells the two kinds apart, and the
+                # product rightly keeps no such model: a matter of the order of the photos, which is new in every project.
+                plain = io.BytesIO()
+                Image.new("RGB", (96, 96), (20 + i, 25, 25)).save(plain, "PNG")
+                image = ("files", (image[1][0], plain.getvalue(), "image/png"))
             files.extend((image, ann))
         job = api.post(base + "/imports", files=files)
         assert wait(api, pid, job.json()["id"])["state"] == "done"

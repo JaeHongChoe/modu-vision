@@ -36,12 +36,13 @@ export function removalPreview(item: ApprovalItem): string[] | null {
     secondChecks,
     undecided,
     correctionMessage,
+    undeliveredCorrections,
   } = removal as Record<string, unknown>;
   if (!count(photos) || !count(excluded) || !count(models) || !count(snapshots)) return null;
   if (!count(originals)) return null;
   if (!count(inspections)) return null;
   const unknownLedger =
-    decisions === null &&
+    (decisions === null || count(decisions)) &&
     pending === null &&
     failed === null &&
     typeof correctionMessage === 'string' &&
@@ -59,8 +60,16 @@ export function removalPreview(item: ApprovalItem): string[] | null {
     ...(originals ? [R.originals(originals)] : []),
     count(decisions) ? R.records(inspections, decisions) : R.unknownLedger(inspections),
     count(secondChecks) && count(undecided) ? R.openWork(secondChecks, undecided) : R.unknownWork,
-    ...(typeof correctionMessage === 'string' && correctionMessage ? [correctionMessage] : []),
-    ...(count(pending) && count(failed) ? [R.alerts(pending, failed)] : []),
+    ...(typeof correctionMessage === 'string' && correctionMessage
+      ? [correctionMessage]
+      : undeliveredCorrections === 0
+        ? ['미전송 정정 통보 0건']
+        : []),
+    ...(count(pending) && count(failed)
+      ? [R.alerts(pending, failed)]
+      : count(decisions)
+        ? ['통보·메일 전송 대기 건수와 실패 건수를 확인할 수 없습니다.']
+        : []),
     R.effect,
     R.backup,
     M.approval.irreversible,

@@ -22,7 +22,7 @@ from pydantic import ValidationError
 from backend import release_gate
 from backend.api.v2 import stored_values
 
-from . import own_page
+from . import own_page, records_preparing
 DECISIONS = {"review_inspection", "undo_inspection", "review_region", "confirm_line"}
 UNAVAILABLE = "판정 대상이나 변경할 내용을 확인할 수 없습니다. 검사와 사진, 판정 내용을 확인한 뒤 다시 요청하십시오."
 CHANGED = "판정이나 검사 기준이 바뀌어 적용하지 않았습니다. 최신 기록을 확인한 뒤 다시 요청하십시오."
@@ -653,6 +653,7 @@ def decision_preview(core, user, name, target):
     except (ValueError, TypeError, KeyError, IndexError, OverflowError):
         raise HTTPException(422, UNAVAILABLE) from None
     except ApiV2Error as exc:
+        records_preparing.refused(exc.status, exc.code)
         if exc.status == 404:
             raise HTTPException(422, UNAVAILABLE) from None
         raise HTTPException(exc.status, exc.message) from None

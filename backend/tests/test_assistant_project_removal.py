@@ -47,7 +47,7 @@ def test_two_sessions_can_confirm_only_one_removal(session):
         with ThreadPoolExecutor(2) as pool:
             replies = list(pool.map(lambda peer: peer.post(url, json=body), peers))
         assert [r.json() for r in replies if r.is_success] == [
-            dict(accepted=True, removal=dict(project=pid, complete=True, undeliveredCorrections=0, correctionIds=[], correctionMessage=""))]
+            dict(accepted=True, removal=dict(project=pid, complete=True, secondChecks=0, undecided=0, undeliveredCorrections=0, correctionIds=[], correctionMessage=""))]
         assert sum(r.status_code in {404, 409} for r in replies) == 1
         result = wait(client, rid, "done")
         assert [e["approved"] for e in result["events"] if e["type"] == "decision"] == [True]
@@ -146,7 +146,7 @@ def test_a_lock_that_the_server_makes_meanwhile_does_not_refuse_the_removal(sess
     kept.write_text("기록")
     assert project_removal.preview(project).files != before
     kept.unlink()
-    assert removal(client, rid, event) == dict(accepted=True, removal=dict(project=pid, complete=True, undeliveredCorrections=0, correctionIds=[], correctionMessage=""))
+    assert removal(client, rid, event) == dict(accepted=True, removal=dict(project=pid, complete=True, secondChecks=0, undecided=1, undeliveredCorrections=0, correctionIds=[], correctionMessage=""))
     assert client.get(f"{API}/{pid}").status_code == 404
 
 
@@ -158,7 +158,7 @@ def test_a_photo_that_somebody_opens_meanwhile_does_not_refuse_the_removal(sessi
     rid, _, event = pending(session, "delete_project", dict(project_id=pid))
     look(client, path, 1)
     assert (project_path(app, pid) / "v2" / shown.FILE).is_file()
-    assert removal(client, rid, event) == dict(accepted=True, removal=dict(project=pid, complete=True, undeliveredCorrections=0, correctionIds=[], correctionMessage=""))
+    assert removal(client, rid, event) == dict(accepted=True, removal=dict(project=pid, complete=True, secondChecks=0, undecided=1, undeliveredCorrections=0, correctionIds=[], correctionMessage=""))
     assert client.get(f"{API}/{pid}").status_code == 404
 
 
@@ -176,7 +176,7 @@ def test_only_confirmed_removal_returns_a_minimal_receipt(session, inspection_pr
                 return real(path, *args, **kwargs)
 
         monkeypatch.setattr(shutil, "rmtree", keep_removed)
-    assert removal(client, rid, event) == dict(accepted=True, removal=dict(project=pid, complete=not leftover, undeliveredCorrections=0, correctionIds=[], correctionMessage=""))
+    assert removal(client, rid, event) == dict(accepted=True, removal=dict(project=pid, complete=not leftover, secondChecks=0, undecided=1, undeliveredCorrections=0, correctionIds=[], correctionMessage=""))
     assert client.get(f"{API}/{pid}").status_code == 404
     view = wait(client, rid, "done")
     assert provider.calls == ["delete_project"]

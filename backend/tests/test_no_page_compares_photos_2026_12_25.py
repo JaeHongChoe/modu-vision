@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from backend.api.v2 import approval_revision, evaluation_jobs, inspection, model_manifests, model_timing, routes, store
-from backend.engine import segmentation_runtime
+from backend.engine import patchcore_runtime, segmentation_runtime
 from backend.engine.getitune_detection import OWN_EVALUATION, Detector
 from backend.engine.getitune_portable import rect
 from backend.tests.test_a_lost_evaluation_starts_one_job_2026_12_25 import (  # noqa: F401  (started is a fixture)
@@ -295,6 +295,74 @@ def test_the_time_of_a_new_model_is_measured_after_the_job_of_its_page(trainings
         assert model_timing.read(there.project, there.model)
         ended()
         assert len(started[0]) <= 1 and set(compared) <= {("model-evaluation", False)}
+
+
+@pytest.mark.parametrize("task", TASKS)
+def test_a_time_is_no_time_of_photos_that_were_not_judged(trainings, monkeypatch, started, task):  # noqa: F811
+    """The timing meets the evaluation while its job runs. It waits for the job, and every photo it times was judged."""
+    timed, judged, measure, predict = threading.Event(), [], model_timing.measure, routes._predict
+    compare = model_manifests.frozen_difference
+
+    def held(*args, **more):
+        if threading.current_thread().name.startswith("model-evaluation"):
+            assert timed.wait(120)
+        return compare(*args, **more)
+
+    def measured(*args, **more):
+        try:
+            return measure(*args, **more)
+        finally:
+            timed.set()   # it waits for the job from here on, or went on without it
+
+    def noted(*args, **more):
+        result = predict(*args, **more)
+        judged.append(result.get("processingError"))
+        return result
+
+    monkeypatch.setattr(model_manifests, "frozen_difference", held)
+    monkeypatch.setattr(model_timing, "measure", measured)
+    monkeypatch.setattr(routes, "_predict", noted)
+    with on_the_pages(trainings, monkeypatch, task) as there:
+        stands = patchcore_runtime.evaluate   # the stand-in of the training is asked with shapes, a prediction asks without
+        monkeypatch.setattr(patchcore_runtime, "evaluate", lambda root, source, shapes=(), **_: stands(root, source, shapes))
+        with store.edit_job(there.project, there.model) as entry:
+            entry["last_state"] = "running"
+        routes.recover_trainings(there.api.app, there.project)
+        wait_for_model_timings()
+        assert model_timing.read(there.project, there.model)
+        ended()
+        assert judged and set(judged) == {None} and len(started[0]) <= 1
+
+
+def test_a_job_that_ends_between_the_look_and_the_lock_is_not_made_again(trainings, monkeypatch):  # noqa: F811
+    with on_the_pages(trainings, monkeypatch, "anomaly") as there:
+        ended()
+        stored, made, looks = [], [], []
+        shared = (str(there.project["project_dir"]), there.model,
+                  store.job_entry(there.project, there.model).get("manifestDigest"), "the gap")
+
+        def make():
+            made.append(threading.current_thread().name)
+            stored.append("evaluated")
+
+        def have():
+            looks.append(len(stored))
+            if len(looks) > 1:
+                return stored[0] if stored else None
+            with evaluation_jobs._shared_lock:   # not there yet, and before anything else is asked its job begins and ends
+                job = evaluation_jobs.results(there.project, there.model, shared, make)
+            job.future.result(60)
+            return None
+
+        page = evaluation_jobs._Page()
+        page.photos = model_manifests.MANY + 1
+        token = evaluation_jobs._page.set(page)
+        try:
+            assert evaluation_jobs.evaluated(there.project, there.model, "the gap", have, make) == "evaluated"
+        finally:
+            evaluation_jobs._page.reset(token)
+        ended()
+        assert len(made) == 1 and looks == [0, 1]
 
 
 def test_an_inspection_that_a_page_starts_again_is_no_page(monkeypatch, tmp_path):
