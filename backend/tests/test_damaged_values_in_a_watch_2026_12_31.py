@@ -169,47 +169,31 @@ def test_a_watch_goes_on_beside_damaged_records(live):  # noqa: F811
 # ------------------------------------------------------------------ the copy round
 
 @pytest.mark.usefixtures("line_passes", "opened_release")
-@pytest.mark.parametrize("again", range(8))
-def test_the_copy_round_takes_no_damaged_record_for_a_pass_and_copies_its_neighbours(watching, monkeypatch, caplog, again):  # noqa: F811
-    from backend.api.v2 import errors
-    import traceback
-    init, seen = errors.ApiV2Error.__init__, []
-
-    def noted(self, status, *a, **k):
-        init(self, status, *a, **k)
-        if status == 503:
-            seen.append("".join(traceback.format_stack(limit=9)) + traceback.format_exc())
-    from backend.api.v2 import carried
-    ensure = carried.ensure
-
-    def told(*a, **k):
-        try:
-            return ensure(*a, **k)
-        except Exception:
-            seen.append("ENSURE " + traceback.format_exc())
-            raise
-    monkeypatch.setattr(carried, "ensure", told)
+@pytest.mark.parametrize("again", range(24))
+def test_the_copy_round_takes_no_damaged_record_for_a_pass_and_copies_its_neighbours(watching, monkeypatch, again):  # noqa: F811
     api, base, project, start, drop, copies = watching
     assert allow_exception(api, base).status_code == 200
     copy, left = inspection.copy_watch_results, {f"{field}-{kind}.png": (field, KINDS[kind]) for field, kind in CASES}
 
+    names = ["first.png", *left, "last.png"]
+
     def damaged_first(root, db, *args, **kwargs):
-        for row in db.execute("select id,name,result from photos where result is not null").fetchall():
+        # All at once, before the first copy: each change that the product did not make asks for one comparison of the records.
+        judged = db.execute("select id,name,result from photos where result is not null").fetchall()
+        if left and len(judged) < len(names):
+            return None
+        for row in judged:
             if row["name"] in left:
                 field, value = left.pop(row["name"])
                 db.execute("update photos set result=? where id=?", (json.dumps(dict(json.loads(row["result"]), **{field: value})), row["id"]))
-                db.commit()
+        db.commit()
         return copy(root, db, *args, **kwargs)
 
     monkeypatch.setattr(inspection, "copy_watch_results", damaged_first)
     run = start()
-    names = ["first.png", *left, "last.png"]
     for number, name in enumerate(names):
         drop(name, 200, str(number))   # one shade, so one verdict, and other bytes
-    try:
-        until(lambda: api.get(run).raise_for_status().json()["processed"] == len(names))
-    except AssertionError as exc:
-        raise AssertionError(str(exc) + "\nSTACK\n" + "\n".join(seen)[-5000:]) from None
+    until(lambda: api.get(run).raise_for_status().json()["processed"] == len(names))
     until(lambda: not left and {"first.png", "last.png"} <= set(copies().get("합격", ())))
     passed = set(copies()["합격"])
     for field, kind in CASES:
