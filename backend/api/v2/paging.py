@@ -16,20 +16,16 @@ _manifests = {}   # project folder -> (state of its files, the project as they d
 KEEP = 8000
 
 
-def _load(directory, listed, before=None):
+def _load(directory, listed):
     """``_load_project_unfenced`` for a list, read again only when one of the two files that say it was written or linked.
-    ``before``: ``at_rest.before_reading`` of the project, in which the state of both files stands already."""
+    The state of both stands in what the page asked of the project's files just before (``at_rest.before_reading``)."""
     from backend.api.routes_project import _load_project_unfenced, reading
 
     if not listed or not reading():   # outside of a GET the project gets its current form while it is loaded
         return _load_project_unfenced(directory)
-    names = "project.json", "labelsets.json"
-    if before:
-        at, (records, labelsets, *_) = before
-        found = records[0], labelsets
-    else:
-        at, found = at_rest.now(), [at_rest.mark(f"{directory}/{name}") for name in names]
-    marks = tuple((mark, os.path.islink(f"{directory}/{name}")) for mark, name in zip(found, names))
+    at, (records, labelsets, *_) = at_rest.before_reading(Path(directory) / "v2", record_wait.began())
+    marks = ((records[0], os.path.islink(f"{directory}/project.json")),
+             (labelsets, os.path.islink(f"{directory}/labelsets.json")))
     kept = _manifests.get(str(directory))
     if kept and kept[0] == marks:
         return pickle.loads(kept[1])   # a copy of its own for each reader
@@ -51,7 +47,7 @@ def listed(project):
     directory = Path(project["project_dir"]).resolve()
     before = at_rest.before_reading(directory / "v2")
     try:
-        again = store.ListedProject(_load(directory, True, before), directory)
+        again = store.ListedProject(_load(directory, True), directory)
     except (IncompleteProject, ValueError, HTTPException, OSError):
         return project
     again.before = before
@@ -117,7 +113,7 @@ def visible_projects(request):
                         # Before anything of it is read, or an answer could be kept beside files it was not read from.
                         before_it = at_rest.before_reading(directory / "v2", record_wait.began()) if first_page else None
                         try:
-                            project = _load(directory, first_page, before_it)
+                            project = _load(directory, first_page)
                         except IncompleteProject as exc:
                             project = exc.project  # still listed; opening it says what is missing
                         if first_page and directory.name != "..":

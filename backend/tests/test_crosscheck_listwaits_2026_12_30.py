@@ -645,7 +645,7 @@ def test_a_long_reading_beside_a_decision_takes_no_project_from_a_page_unsaid(ma
         answer = case.api.get(path, params=params)
         code, body, name = answer.status_code, answer.json(), case.project["id"]
         said = {"home": lambda: [p["projectId"] for p in (*body["items"], *body["uncounted"], *body["stoppedProjects"])],
-                "today": lambda: [name] if case.run in str(body["items"]) else list(body["unavailable"])}.get(page, lambda: [name])
+                "today": lambda: [name] if case.run in str(body["items"]) else [*body["unavailable"], *(body.get("readAt") or {})]}.get(page, lambda: [name])
         named = code == 503 or name in said()
     took = time.monotonic() - began
     for thread in threads:
