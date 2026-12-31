@@ -27,7 +27,9 @@ for (const size of SIZES) {
         await expect(uncompared).toContainText('고정한 평가 사진으로 비교하지 않고 지정했습니다.');
         await expect(uncompared).toBeInViewport();
         await expect(uncompared.getByRole('link')).toHaveCount(0);
-        await expect(lost).toContainText('가리지 않은 사진으로 학습했습니다. 다시 학습하십시오.');
+        await expect(lost).toContainText(
+          '가리지 않은 사진으로 학습했습니다. 담당자가 다시 학습해야 합니다.',
+        );
         await expect(lost).toBeInViewport();
         await shot(page, `s480-sentences-${role}`);
 

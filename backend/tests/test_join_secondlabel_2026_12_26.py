@@ -17,6 +17,7 @@ def actual_evidence(site, monkeypatch):  # noqa: F811
         monkeypatch.setattr(field_evidence, name, value)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("name", [OLD, "FINE"], ids=["1a", "1b"])
 def test_a_defect_keeps_its_old_name_out_of_the_good_class(left, monkeypatch, name):  # noqa: F811
     place = left(name)
@@ -30,6 +31,7 @@ def test_a_defect_keeps_its_old_name_out_of_the_good_class(left, monkeypatch, na
     assert place.doors() == REJECTED
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_2_two_model_classes_have_good_names(site, monkeypatch):  # noqa: F811
     place = site("양품", GOOD, missed=0)
     place.move_to_crack(GOOD)
@@ -51,6 +53,7 @@ def test_2_two_model_classes_have_good_names(site, monkeypatch):  # noqa: F811
     assert place.doors() == HELD
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_3_a_single_class_but_no_pass_line(site, monkeypatch):  # noqa: F811
     place = site("양품", GOOD, missed=0, pass_line=False)
     new_label(place, "다른 종류")
@@ -70,6 +73,7 @@ def test_3_a_single_class_but_no_pass_line(site, monkeypatch):  # noqa: F811
     assert place.doors() == REJECTED
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_4_the_role_is_gone_before_a_new_label_takes_the_name(site, monkeypatch):  # noqa: F811
     place = site(OLD, SCRATCH, missed=0)
     with store.transaction(place.project) as state:

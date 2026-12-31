@@ -12,13 +12,13 @@ import {
 import type { Decision } from '../../api/line';
 import { HeatmapControls } from '../../components/HeatmapOverlay';
 import { ToastProvider } from '../../components/Toast';
+import { inspection as M } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { line } from '../../messages.line';
 import { verdictChanges } from '../admin/DecisionsPanel';
 import { CarryPanel } from './CarryPanel';
 import { ReviewMode } from './ReviewMode';
 import { answerCounts, nextRun } from './ReviewNext';
-import { useSecondCheckOn } from './useSecondCheckOn';
 
 // 브라우저 없이 그린다: 화면 밖의 값은 지금 값을 한 번 읽는다.
 vi.mock('react', async (original) => ({
@@ -162,15 +162,25 @@ it('찾은 영역의 줄은 불량의 종류를 적고, 자리와 짝지을 수 
   expect(panel({ ...row, boxes: row.boxes!.slice(1) })).not.toContain('찍힘');
 });
 
-it('두 사람 확인은 프로젝트의 설정을 따르고 팀 서버라는 것만으로 말하지 않는다 (S218)', () => {
-  const asked = (percent?: number) => {
-    const client = new QueryClient();
-    if (percent !== undefined)
-      client.setQueryData(['access', 'p', 'second-check'], { secondCheckPercent: percent });
-    const Probe = () => <i>{String(useSecondCheckOn('p'))}</i>;
-    return text(html(<Probe />, client));
-  };
-  expect([asked(), asked(0), asked(100)]).toEqual(['false', 'false', 'true']);
+it('두 사람 확인은 서버가 사진에 실어 보낸 상태로 말하고, 팀 서버라는 것만으로 말하지 않는다 (S218)', () => {
+  // 설정은 답하지 않는다: 검사자에게는 서버가 거절한다.
+  const said = (over: Partial<InspectionRow>, r = run()) =>
+    text(
+      review(
+        photo({
+          decision: 'NG',
+          decisionRevision: 1,
+          reviewer: '다른 사람',
+          undoRecords: 'disagreement',
+          ...over,
+        }),
+        r,
+      ),
+    );
+  expect(said({ secondCheck: 'pending' })).toContain(M.secondCheckPending);
+  expect(said({ secondCheck: 'pending' })).not.toContain(RF.savedNote);
+  expect(said({})).toContain(RF.savedNote);
+  expect(said({})).not.toContain('두 사람 확인');
 });
 
 it('첫 확정은 확인이고, 수정은 판정을 바꿨을 때만 센다 (S61)', () => {

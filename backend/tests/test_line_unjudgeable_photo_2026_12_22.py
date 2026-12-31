@@ -16,6 +16,8 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, review
 from backend.tests.test_line_prerequisites_2026_12_22 import check, line_key, must, own_pass, recorded  # noqa: F401
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def picture(fmt, *, deep=False, frames=1, info=None):
     out = io.BytesIO()

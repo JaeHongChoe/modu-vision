@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { api, upload } from './site-helpers';
-import { blobPhoto, photosOf, waitForMarks } from './label-photos';
+import { blobPhoto, photosOf, waitForMarks, waitForSeen } from './label-photos';
 
 // 편집 기록 (r3-editor, 실제 서버): 저장하지 않은 마스크 획은 이 브라우저에 복구본으로 남아 다시 불러온 뒤 되살릴 수 있고,
 // 저장한 마스크도 되돌리기·다시 실행으로 서버에 되돌린다. 박스 편집기도 같은 단추와 키를 쓴다.
@@ -529,6 +529,7 @@ async function openTwoPhotos(page: Page, name: string) {
   await expect(page.getByRole('button', { name: '불량 없음', exact: true })).toBeEnabled();
   await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
   await waitForMarks(page); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+  await waitForSeen(page);
   return id;
 }
 
@@ -832,12 +833,19 @@ test('사진 찾기에서 저장에 실패한 박스를 잃지 않고 다시 저
   const search = page.getByRole('searchbox', { name: '사진 이름 검색' });
   await search.fill('part');
   await expect(page.locator('.strip-organize')).toContainText('조건에 맞는 사진 2장만 보입니다.');
+  // 촬영일 칸은 촬영일이 있는 사진에만 나온다. 늘 있는 가져온 날짜로 날짜 칸을 본다.
+  const bar = page.getByRole('region', { name: '자료 정리' });
+  await bar.getByRole('button', { name: '조건 더 보기' }).click();
+  const added = bar.getByLabel('가져온 날짜 시작', { exact: true });
+  await expect(added).toBeEnabled();
   await page.route('**/annotation', (r) => r.abort('connectionreset'), { times: 1 });
   await page.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: '다시 저장' })).toBeVisible();
   await expect(search).toBeDisabled();
-  await expect(page.getByLabel('촬영일 시작', { exact: true })).toBeDisabled();
+  await expect(added).toBeDisabled();
+  // 다른 사진으로 옮겨 갈 수 있는 조건은 하나도 쓸 수 없다
+  await expect(bar.locator(':is(input, select, button):enabled')).toHaveCount(0);
   await expect(
     page.locator('.strip-organize').getByRole('button', { name: '조건 지우기' }),
   ).toBeDisabled();

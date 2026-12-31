@@ -258,13 +258,13 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   await expect(page).toHaveURL(/\/train$/);
   const setup = page
     .locator('details.adv')
-    .filter({ hasText: '사진을 나누는 비율은 첫 학습 전에만' });
+    .filter({ hasText: '학습·검증·시험 비율은 첫 학습 전에만 정할 수 있습니다' });
   await expect(setup.locator('summary')).toBeVisible();
   await setup.locator('summary').click();
   await setup.getByRole('link', { name: '학습·검증·시험 비율 정하기' }).click();
   await expect(page.locator('#adv-split-0')).toBeFocused();
   await expect(page.locator('#adv-split-0')).toBeInViewport();
-  await page.getByRole('button', { name: /학습으로 돌아가기/ }).click();
+  await page.locator('.page-over').getByRole('link', { name: '학습', exact: true }).click();
   // 이동이 끝나기 전의 고급 화면에 있는 확인 상자를 누르지 않도록 기다린다
   await expect(page).toHaveURL(/\/train$/);
   await confirmScratchStart(page);
@@ -590,8 +590,14 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
     `/projects/${projectId}/models/${latestModelId}/routing-forecast`,
   );
   expect(forecast.evaluation?.photos).toBeGreaterThan(0);
+  // 재검 예상량은 위에서 이미 펼친 상세 수치 안에 있다
   const workload = page.locator('[data-figure="review"]');
-  if (forecast.evaluation?.good === 0) {
+  await expect(workload).toBeVisible();
+  if (forecast.modelUse?.noGoodPass) {
+    // 양품을 하나도 합격으로 보지 못한 모델의 확인량은 성능처럼 보이는 숫자로 말하지 않는다
+    await expect(workload).toContainText('양품을 가리지 못합니다');
+    await expect(workload).not.toContainText('1,000장');
+  } else if (forecast.evaluation?.good === 0) {
     await expect(workload).toContainText('예측 보류');
     await expect(workload).toContainText('양품이 없어 현장 재검량을 예측할 수 없습니다');
     await expect(page.getByTestId('routing-forecast')).not.toContainText(/하루 1,000장|95% 범위/);
@@ -610,7 +616,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   await expect(use.locator('[data-verdict]')).toHaveAttribute('data-verdict', 'improve');
   // 이유는 사전 학습 파일이거나, 위치까지 약한 모델이면 찾는 비율이다
   await expect(use).toContainText(
-    /승인된 사전 학습 파일 없이 학습한 모델이라 운영 검사에 쓸 수 없습니다\.|불량을 찾는 비율이 낮아/,
+    /승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 사용할 수 없습니다\.|불량을 찾는 비율이 낮아/,
   );
   await page.goto(`/p/${projectId}/operate/inspect`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('폴더 검사');
@@ -897,7 +903,9 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(run.policyRevision).toMatch(/^[0-9a-f]{64}$/);
   expect(run.policy).toMatchObject({ normalLabel: '양품' });
   await openFolds(page);
-  await expect(page.getByText(/각 사진의 자동 합격 여부는 판정 시점의 운영 모델/)).toBeVisible();
+  await expect(
+    page.getByText(/각 사진은 판정할 때의 운영 모델과 설정으로 판정합니다/),
+  ).toBeVisible();
   await expect(page.getByText("서버 폴더 '라인 1 입고'").first()).toBeVisible();
   await expect(page.getByText('양품 이름표: 양품')).toBeVisible();
   // 서버가 줄인 사진: 열 수 있는 사진은 섬네일이 보이고, 열 수 없는 사진은 깨진 그림 대신 이유를 말한다
@@ -940,7 +948,6 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     // 분류 사진에는 테두리가 없다. O는 모델이 본 곳을 켜고 끈다.
     const map = page.getByRole('checkbox', { name: '모델이 본 곳 표시' });
     await expect(map).not.toBeChecked();
-    await expect(page.getByLabel('한 장씩 확인')).toContainText('O 모델 표시 숨기기·복원');
     await page.keyboard.press('?');
     await expect(page.getByRole('dialog')).toContainText('사진 보기');
     await expect(page.getByRole('dialog')).toContainText('모델 표시 숨기기·복원');
@@ -1211,7 +1218,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   await shot(page, 'inspect-5-stopped');
   await openFolds(page);
   const omitted = (stopped.total - stopped.processed).toLocaleString('ko-KR');
-  await expect(page.locator('.outputs')).toContainText(`미처리 ${omitted}장`);
+  await expect(page.locator('.run-files')).toContainText(`미처리 ${omitted}장`);
   const [partialCsv] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('link', { name: '결과 파일(CSV) 내려받기' }).click(),

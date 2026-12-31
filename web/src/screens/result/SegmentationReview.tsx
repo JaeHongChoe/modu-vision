@@ -51,6 +51,8 @@ import {
 } from '../../domain/segmentation';
 import { ruleLimit, scorePercentText, thresholdPercent } from '../../domain/thresholdText';
 import { ConfirmDialog } from '../../components/Dialogs';
+import { useRelease } from '../../api/release';
+import { release } from '../../messages.release';
 import { app, common, result, segResult as M, server, verdictWord } from '../../messages';
 import { mistake as MK } from '../../messages.review';
 import { ConfusionCell } from '../../components/ScoreBlock';
@@ -63,8 +65,9 @@ import { JudgmentNotice, JudgmentPhoto } from './JudgmentPhoto';
 import { PredictionRegions } from './PredictionRegions';
 import { ApplyBar, ModelRecords } from './ApplyBar';
 import { DecisionStrip } from './DecisionStrip';
+import { ReviewEstimate } from './RoutingForecast';
 import { decisionVerdict } from '../../domain/resultDecision';
-import { inspectionBlock, pretrainedForbids, serverTrialOnly } from '../../domain/nextStep';
+import { decisionLimits, inspectionBlock, pretrainedForbids } from '../../domain/nextStep';
 import { evidenceState } from '../../domain/passEvidence';
 
 const PHOTO_PAGE = 24;
@@ -148,9 +151,8 @@ export function SegmentationReview({
         })}
         holdReason={pass?.reason}
         basis={basis}
-        trialOnly={serverTrialOnly(reading)}
-        pretraining={reading?.pretrained}
-        pretrained={pretrainedForbids(reading) && inspectionBlock(reading) !== 'recall'}
+        passCard={!pinned}
+        {...decisionLimits(reading)}
         missed={
           facts.evaluationFacts
             ? {
@@ -184,6 +186,7 @@ export function SegmentationReview({
           showLegacyBound={!evidence}
           holdReason={pass?.reason}
         />
+        <ReviewEstimate project={project} />
         <div className="s4-grid">
           <div className="stack">
             <ClassTable facts={facts} />
@@ -455,6 +458,17 @@ export function SegmentationSummary({
 function PassNotice({ facts }: { facts: SegmentationResults }) {
   const reason = suspensionOf(facts);
   const e = facts.passEvidence;
+  const { automaticPass } = useRelease();
+  // 이 버전에서는 근거를 갖춘 모델도 보류다. 시험 사진에 놓친 불량이 있을 때만 그 이유를 말한다.
+  if (
+    !automaticPass &&
+    (!reason || (reason === 'independentMissed' && !independentCounts(facts.photos).missedDefects))
+  )
+    return (
+      <div role="status">
+        <WarningBox tone="warn" title={M.suspended} body={release.automaticPass} />
+      </div>
+    );
   if (!reason)
     return (
       <WarningBox
@@ -471,7 +485,11 @@ function PassNotice({ facts }: { facts: SegmentationResults }) {
         : M.suspendedReasons.independentMissed;
   return (
     <div role="status">
-      <WarningBox tone="warn" title={M.suspended} body={`${body} ${M.suspendedHow}`} />
+      <WarningBox
+        tone="warn"
+        title={M.suspended}
+        body={`${body} ${automaticPass ? M.suspendedHow : release.automaticPass}`}
+      />
     </div>
   );
 }

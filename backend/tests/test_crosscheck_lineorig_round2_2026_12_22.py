@@ -16,6 +16,8 @@ from backend.tests.test_crosscheck_verdict import decide, terminal, upload
 from backend.tests.test_line_originals import DEFAULTS, fresh, line, outcome, sha  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 @pytest.mark.parametrize("where", ["cold", "check", "confirm", "carried"])
 def test_storage_barrier(line, monkeypatch, where):
@@ -213,7 +215,8 @@ def test_remove_with_open_second_check(line):
     from backend.api.v2 import project_removal
     assert project_removal.preview(line.project).counts() == dict(
         photos=0, excluded=0, models=1, snapshots=0, trainingOriginals=0,
-        inspections=0, decisions=2, pending=0, failed=0, secondChecks=1, undecided=1)
+        inspections=0, decisions=2, pending=0, failed=0, secondChecks=1, undecided=1,
+        correctionIds=[], correctionMessage="", undeliveredCorrections=0)
     response = line.api.delete(line.base)
     assert response.status_code == 200 and response.json()["complete"] and not path.exists()
     removed = response.json()["removed"]

@@ -53,6 +53,15 @@ def test_parent_reader_uses_childs_recorded_test_cohort(recorded):
     assert "시험 사진 1장의 저장된 문자 읽기 성적" in " ".join(card["writeChange"]["lines"])
 
 
+def test_the_summary_keeps_the_two_parts_of_the_photos_for_a_person():
+    from backend.assistant.runtime import Runtime
+
+    first = dict(modelId="job_101010", total=8, missed=0, falseRejects=0, review=7, modelReview=2, heldPasses=5)
+    second = dict(modelId="job_202020", total=8, missed=0, falseRejects=0, review=1, modelReview=1, heldPasses=0)
+    said = object.__new__(Runtime).compact({"labels": {}}, {"split": "test", "total": 8, "models": [first, second]})
+    assert [[row[key] for key in ("review", "modelReview", "heldPasses")] for row in said["models"]] == [[7, 2, 5], [1, 1, 0]]
+
+
 def test_comparison_names_the_holdout_before_opening_it(product_session):  # noqa: F811
     _, client = product_session
     project = client.post(API, json={"name": "비교", "task": "classification", "normalLabel": "OK"}).json()["id"]
@@ -66,6 +75,9 @@ def test_comparison_names_the_holdout_before_opening_it(product_session):  # noq
     assert ranked["state"] == "done" and ranked["split"] == "val"
     models = [entry["modelId"] for entry in ranked["models"]]
     assert len(models) == 2
+    # Automatic names include the minute. The two sequential trainings may cross its boundary.
+    for mid in models:
+        client.patch(f"{base}/models/{mid}", json={"name": "검사 후보"}).raise_for_status()
 
     def inventory():
         return client.get(base + "/models").json()["items"]
@@ -97,7 +109,12 @@ def test_comparison_names_the_holdout_before_opening_it(product_session):  # noq
     assert card["type"] == "approval"
     lines = " ".join(card["target"]["writeChange"]["lines"])
     assert f"시험 사진 {count}장" in lines and "독립적인 최종 성능 근거" in lines
-    assert all(mid.removeprefix("job_")[:6] in lines for mid in models)
+    # The card puts the model descriptions above the lines about the holdout.
+    targets = card["target"]["modelLines"]
+    assert len(targets) == len(models)
+    for mid, line in zip(models, targets, strict=True):
+        assert "검사 후보" in line and "학습 시작" in line
+        assert f"모델 번호 {mid.removeprefix('job_')[:6]}" in line
     assert unopened()
     respond(client, rid, "approval", card, approve=False)
     assert unopened()

@@ -11,7 +11,7 @@ import pytest
 
 from backend.api.v2 import decision_records, inspection, photo_pages, store
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
-from backend.tests.test_crosscheck_paths import until, watching  # noqa: F401
+from backend.tests.test_crosscheck_paths import publish, until, watching  # noqa: F401
 from backend.tests.test_crosscheck_verdict import goodbad, model_pass, stand_in, terminal
 from backend.tests.test_names_of_deleted_labels_2026_12_25 import MODEL, NFC, NFD, site  # noqa: F401
 
@@ -43,6 +43,7 @@ db.close()
                 raise
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kind", ["ledger", "catalogue"])
 def test_no_single_pass(site, kind):  # noqa: F811
     place = site(NFC, NFD, missed=0)
@@ -53,10 +54,10 @@ def test_no_single_pass(site, kind):  # noqa: F811
 
     directory = store.v2_dir(place.project)
     files = dict(ledger=directory / decision_records.FILE, catalogue=directory / "catalog.sqlite")
-    live = api.post(model + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1))
+    live = api.post(model + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1, publication="rename"))
     watch = f"{place.base}/inspections/{live.raise_for_status().json()['id']}"
     try:
-        (place.inbox / "live.png").write_bytes(place.picture())
+        publish(place.inbox / "live.png", place.picture())
         until(lambda: api.get(watch).json().get("processed") == 1, 60)
         clean = predict().raise_for_status().json()
         assert clean["verdict"] == "OK", clean
@@ -117,8 +118,11 @@ def test_busy_error(server, monkeypatch):
 
 
 @pytest.mark.parametrize("page", ["home", "projects", "today"])
-def test_many_held_projects_share_one_wait(server, page):  # noqa: F811
+def test_many_held_projects_share_one_wait(server, page, monkeypatch):  # noqa: F811
+    from backend.api.v2 import unstarted
     from backend.tests.test_crosscheck_verdict import project_of
+    # Today opens no project in which nothing waited and nothing changed. Here each one is opened, however long the case takes.
+    monkeypatch.setattr(unstarted, "SETTLED", 10**15)
     app, api = server
     primary = create(api, "free")
     ids = [create(api, f"busy-{page}-{n}") for n in range(5)]
@@ -280,6 +284,7 @@ def test_single_photo_engine_error_is_private(server, monkeypatch, caplog):
     assert "weights.bin" not in response.text and "weights.bin" in caplog.text
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kind", ["catalogue", "ledger", "finished", "rejected", "comparison", "live"])
 def test_line_and_watch_during_lock(site, kind, monkeypatch):  # noqa: F811
     from backend.api.v2 import carried, unstarted
@@ -299,7 +304,7 @@ def test_line_and_watch_during_lock(site, kind, monkeypatch):  # noqa: F811
     jid = sent.raise_for_status().json()["id"]
     run = f"{place.base}/inspections/{jid}"
     summary = terminal(api, run)
-    live = api.post(model + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1))
+    live = api.post(model + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1, publication="rename"))
     wid = live.raise_for_status().json()["id"]
     watch = f"{place.base}/inspections/{wid}"
     directory, root = store.v2_dir(place.project), inspection.home(place.project)
@@ -317,7 +322,7 @@ def test_line_and_watch_during_lock(site, kind, monkeypatch):  # noqa: F811
             return inspection.watch_error(db)
 
     try:
-        (place.inbox / "live.png").write_bytes(place.picture())
+        publish(place.inbox / "live.png", place.picture())
         until(lambda: api.get(watch).json().get("processed") == 1, 60)
         assert api.get(watch + "/photos").json()["items"][0]["verdict"] == "OK"
         if kind == "rejected":
@@ -331,7 +336,7 @@ def test_line_and_watch_during_lock(site, kind, monkeypatch):  # noqa: F811
             if kind == "comparison":
                 carried.ask_again(directory, jid, read=True)
                 assert not carried.ready(place.project)
-            (place.inbox / "arrival.png").write_bytes(data)
+            publish(place.inbox / "arrival.png", data)
             if kind == "finished":
                 answer = line(place.picture()).raise_for_status().json()
                 # The line still reads prior regions. A busy history may hold this answer,

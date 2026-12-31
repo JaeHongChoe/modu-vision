@@ -41,8 +41,9 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend import release_gate
 from backend.assistant.catalogue import policy
-from . import field_reviews, review_claims, store, stored_values, verdicts
+from . import field_reviews, release_answers, review_claims, store, stored_values, verdicts
 from .errors import ApiV2Error
 from .history_entries import UNSUPPORTED_GOOD, supports_good
 
@@ -538,7 +539,8 @@ class CalibrationRouted(BaseModel):
 
 class CalibrationOutcome(BaseModel):
     held: CalibrationRouted
-    opened: CalibrationRouted
+    opened: CalibrationRouted | None = None
+    """The same photos with automatic pass open. None while this release does not open it (``Calibration.notShown``)."""
 
 
 class RejectSafety(BaseModel):
@@ -622,6 +624,7 @@ class Calibration(BaseModel):
     canRollback: bool
     rejectSafety: RejectSafety | None = None
     history: list[CalibrationEntry]
+    notShown: release_answers.NotShown | None = None
 
 
 class CalibrationApply(BaseModel):
@@ -802,6 +805,18 @@ def proposal(project, model_id, state, *, actor=None):
     return out
 
 
+def told(out):
+    """The proposal as it leaves the server. While this release opens no automatic pass, nothing says where the photos would go
+    with it open: not the counts, nor the advice to train again that rests on them (``review_share``)."""
+    if not release_answers.closed():
+        return out
+    out = dict(out, notShown=release_gate.AUTOMATIC_PASS_CODE,
+               **{key: dict(out[key], opened=None) for key in ("before", "after") if out.get(key)})
+    if out.get("retrainReason") == "review_share":
+        out.update(suggestRetrain=False, retrainReason=None)
+    return out
+
+
 def _check_region(state, expected):
     from . import inspection_region
     if inspection_region.revision(state) != expected:
@@ -819,7 +834,7 @@ def calibration_preview(project_id: str, model_id: str, request: Request):
     from . import routes
     project = routes._project(request)
     routes._model(request, project, model_id)
-    return proposal(project, model_id, store.read_state(project), actor=_actor(request))
+    return told(proposal(project, model_id, store.read_state(project), actor=_actor(request)))
 
 
 def _entry(request, project, model_id, action, reason, before, after, facts=None):
@@ -909,7 +924,7 @@ def apply_calibration(project_id: str, model_id: str, request: Request, body: Ca
             db.execute("update meta set body=? where id=1", (json.dumps(meta),))
         if fresh_fit:
             reset_safety(project, model_id, at, checked=safety)
-    return proposal(project, model_id, store.read_state(project), actor=_actor(request))
+    return told(proposal(project, model_id, store.read_state(project), actor=_actor(request)))
 
 
 @router.post("/models/{model_id}/calibration/rollback", response_model=Calibration,
@@ -954,7 +969,7 @@ def rollback_calibration(project_id: str, model_id: str, request: Request, body:
         # Reinstate an earlier stop before restoring its thresholds. Never clear an outstanding one.
         if applied and applied.get("refitRejects", True):
             reset_safety(project, model_id, at, rollback=True, restore=applied.get("previousSuspension"))
-    return proposal(project, model_id, store.read_state(project), actor=_actor(request))
+    return told(proposal(project, model_id, store.read_state(project), actor=_actor(request)))
 
 
 @router.get("/reject-safety", response_model=RejectSafetyList, openapi_extra=policy("read"))

@@ -1,4 +1,5 @@
 import { workloadRange, perThousandRange } from '../../domain/workloadRange';
+import { useRelease } from '../../api/release';
 import type { RoutingForecast } from '../../api/routingForecast';
 import {
   conditionCells,
@@ -12,6 +13,7 @@ import {
 import { neverOpens } from '../../domain/nextStep';
 import { reviewLoad } from '../../domain/resultDecision';
 import { progress as M } from '../../messages.counts';
+import { arrivalRule } from '../../messages.folders';
 import '../../styles/pass-progress.css';
 
 /** 허용 뒤의 양 한 줄. 줄지 않으면 화살표 대신 말과 이유로 적는다. */
@@ -40,8 +42,9 @@ const withoutLine = (f: RoutingForecast) => !!f.modelUse?.noPassLine || neverOpe
 
 /** 접힌 자동 합격 카드의 한 줄 */
 export function PassProgressLine({ forecast }: { forecast?: RoutingForecast }) {
+  const { automaticPass } = useRelease();
   const p = forecast?.progress;
-  if (!p || !forecast.held || withoutLine(forecast)) return null;
+  if (!automaticPass || !p || !forecast.held || withoutLine(forecast)) return null;
   const { met, total } = progressSummary(p);
   const opened = openedText(p, forecast);
   const pace = p.pace;
@@ -56,8 +59,9 @@ export function PassProgressLine({ forecast }: { forecast?: RoutingForecast }) {
 }
 
 export function PassProgressDetails({ forecast }: { forecast?: RoutingForecast }) {
+  const { automaticPass } = useRelease();
   const p = forecast?.progress;
-  if (!p || !forecast.held || withoutLine(forecast)) return null;
+  if (!automaticPass || !p || !forecast.held || withoutLine(forecast)) return null;
   const left = p.conditions.filter((row) => row.state !== 'met');
   const met = p.conditions.filter((row) => row.state === 'met');
   const field = p.conditions.find((row) => row.key === 'field_defects');
@@ -76,11 +80,12 @@ export function PassProgressDetails({ forecast }: { forecast?: RoutingForecast }
       )}
       {field && (
         <ul className="small muted pass-progress-rules">
-          {p.fieldMissed > 0 && field.required != null && (
+          {p.fieldMissed > 0 && field.required != null && p.fieldBase != null && (
             <li>{M.raised(p.fieldMissed, p.fieldBase, field.required)}</li>
           )}
           <li>{M.missRule}</li>
           <li>{M.resetRule}</li>
+          <li>{arrivalRule.settledNoPass}</li>
         </ul>
       )}
       <Pace pace={p.pace} />

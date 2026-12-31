@@ -1,9 +1,29 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// 자동 합격(결과 확인), 목표 미검률·먼저 허용(프로젝트 설정), 보류 한 줄과 재검 순서, 두 단계 멈춤, 샘플 표지. 가짜 어댑터 위에서 돈다.
+// 자동 합격(결과 확인), 놓친 불량 비율 목표·먼저 허용(프로젝트 설정), 보류 한 줄과 재검 순서, 두 단계 멈춤, 샘플 표지. 가짜 어댑터 위에서 돈다.
 // 가짜 양품/불량 결과: 검증 불량 7장 중 1장 놓침(보류). ?record=auto-pass-open 이면 60장 모두 막음(허용).
 
 const evidence = (page: Page) => page.getByRole('region', { name: '자동 합격' });
+const LOCKED = '이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.';
+const noPromise = async (page: Page) => {
+  // `칸을 누르면 그 사진이 열립니다.`는 사진을 여는 말이다. 자동 합격이 언제 열리는지 말하는 문장만 찾는다
+  for (const words of [
+    '더 확인하고',
+    '남은 조건',
+    '예상 시점',
+    '허용 후',
+    '이후 버전',
+    '다음 버전',
+    /(자동 합격|합격 후보)[^.]*(열립니다|열 수 있습니다)/,
+    /때까지 (자동 합격|합격 후보)|전까지 자동 합격|자동 합격을 위해/,
+  ])
+    await expect(page.locator('#main')).not.toContainText(words);
+};
+/** MV_CAPTURE_DIR가 있으면 화면을 그 폴더에 남긴다 (저장소 밖) */
+const capture = async (page: Page, name: string) => {
+  const dir = process.env.MV_CAPTURE_DIR;
+  if (dir) await page.screenshot({ path: `${dir}/locked-${name}.png` });
+};
 
 test('검사자의 근거 보기는 보류 근거를 펼치고 설정·학습 단추를 노출하지 않는다', async ({
   page,
@@ -18,10 +38,10 @@ test('검사자의 근거 보기는 보류 근거를 펼치고 설정·학습 �
   await expect(box.locator('a[href*="/settings"], a[href$="/train"]')).toHaveCount(0);
 });
 
-test('보류: 접힌 카드는 표시 하나이고, 까닭과 숫자와 순위는 근거 보기 안에만 있다', async ({
+test('보류: 접힌 카드는 표시 하나이고, 까닭과 숫자와 순위는 근거 보기 안에만 있다 (자동 합격을 여는 서버)', async ({
   page,
 }) => {
-  await page.goto('/p/recent-screw/result?fake=fast');
+  await page.goto('/p/recent-screw/result?fake=fast,opened');
   const box = evidence(page);
   await expect(box).toBeVisible();
   await expect(box.getByText('보류', { exact: true })).toBeVisible();
@@ -30,10 +50,14 @@ test('보류: 접힌 카드는 표시 하나이고, 까닭과 숫자와 순위�
   await expect(box.locator('.btn')).toHaveCount(0);
   expect((await box.boundingBox())?.height ?? 999).toBeLessThan(90);
   await expect(page.locator('#main .btn.primary')).toHaveCount(1);
-  await expect(page.locator('.usebar')).toContainText('불량 7장 중 1장을 놓쳤습니다.');
+  // 같은 수는 한 번만 쓴다: 놓친 수는 문장에, 불량 전체와 그 놓친 수는 바로 아래 근거 한 줄에 있다
+  await expect(page.locator('.usebar')).toContainText('불량 1장을 놓쳤습니다.');
+  const summary = page.getByTestId('stored-summary');
+  await expect(summary).toBeVisible();
+  await expect(summary).toHaveText('시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출');
   await box.getByRole('button', { name: /근거 보기/ }).click();
   await expect(box).toContainText(
-    '합격 후보도 사람이 확인하십시오. 현장에서 확인한 결과만으로는 놓친 불량이 목표 범위 안에 있다고 판단할 수 없습니다.',
+    '현장에서 확인한 결과만으로는 놓친 불량이 목표 범위 안에 있다고 판단할 수 없어 자동 합격을 보류합니다.',
   );
   await expect(box).toContainText(
     '불량 부품 120개를 더 확인하고 하나도 놓치지 않으면 자동 합격이 열립니다',
@@ -64,6 +88,56 @@ test('보류: 접힌 카드는 표시 하나이고, 까닭과 숫자와 순위�
   await expect(table.getByRole('row', { name: /상위 5%/ })).toContainText('2 / 34장');
 });
 
+for (const [name, query, checked] of [
+  ['열린 적이 없는 프로젝트', 'fake=fast', '부품 7개 (6개 막음 · 1개 놓침)'],
+  [
+    '업그레이드 전에 자동 합격이 있던 프로젝트',
+    'fake=fast,closed&record=auto-pass-open',
+    '부품 97개 (모두 막음)',
+  ],
+] as const)
+  for (const [width, height] of [
+    [1366, 768],
+    [1920, 1080],
+  ] as const)
+    test(`자동 합격을 열지 않는 버전: ${name}의 결과와 기준은 여는 조건을 말하지 않는다 (${width})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await page.goto(`/p/recent-screw/result?${query}`);
+      const box = evidence(page);
+      await expect(box.getByText('보류', { exact: true })).toBeVisible();
+      await expect(box).toContainText(LOCKED);
+      await capture(page, `result-${query.length}-${width}`);
+      await box.getByRole('button', { name: /근거 보기/ }).click();
+      // 확인한 불량과 놓친 불량의 수는 잠긴 뒤에도 남는다
+      await expect(box.locator('.evidence-details')).toContainText('따로 확인한 불량' + checked);
+      await expect(box.getByRole('progressbar')).toHaveCount(0);
+      await noPromise(page);
+      await box.scrollIntoViewIfNeeded();
+      await capture(page, `evidence-${query.length}-${width}`);
+      await page.goto(`/p/recent-screw/settings?${query}&role=manager#pass-targets`);
+      const card = page.getByRole('region', { name: '자동 합격 기준' });
+      await expect(card).toContainText(LOCKED);
+      await expect(card.getByLabel('놓친 불량 비율 목표 (%)')).toBeVisible();
+      await expect(card.locator('.hint')).toHaveCount(0);
+      await expect(card.locator('p.small')).toHaveCount(2);
+      await noPromise(page);
+      await capture(page, `criteria-${query.length}-${width}`);
+      await page.goto(`/p/recent-screw/operate?${query}`);
+      // 서버가 합격 기준을 보내지 않은 현황에는 기준 카드가 없다: 잠금 문장은 상태 카드의 자동 합격 칸에 한 번만 있고,
+      // 그 칸에는 근거로 가는 길 하나뿐이다. 기준 카드의 문장은 e2e-http의 region과 operation-reentry가 본다.
+      await expect(page.getByText(LOCKED)).toHaveCount(1);
+      const held = page
+        .getByRole('region', { name: '상태', exact: true })
+        .locator('dt:text-is("자동 합격") + dd');
+      await expect(held).toContainText(LOCKED);
+      await expect(held.getByRole('link')).toHaveText(['근거 보기']);
+      await expect(held).not.toContainText(/\d+장 이상|\d+[개장]|오분류/);
+      await noPromise(page);
+      await capture(page, `overview-${query.length}-${width}`);
+    });
+
 test('허용: 무엇을 확인했는지와 애매한 사진은 계속 재검이라는 것을 말하고, 보증으로 읽히지 않는다', async ({
   page,
 }) => {
@@ -87,7 +161,7 @@ test('허용: 무엇을 확인했는지와 애매한 사진은 계속 재검이�
 test('근거가 모자란 보류는 어떤 담당자 허용으로도 풀 수 없고, 결과와 설정이 같은 이유와 풀리는 길을 말한다', async ({
   page,
 }) => {
-  await page.goto('/p/recent-screw/result?fake=fast&role=manager');
+  await page.goto('/p/recent-screw/result?fake=fast,opened&role=manager');
   const box = evidence(page);
   await expect(box.getByRole('button', { name: /먼저 허용/ })).toHaveCount(0);
   await box.getByRole('button', { name: /근거 보기/ }).click();
@@ -103,29 +177,25 @@ test('근거가 모자란 보류는 어떤 담당자 허용으로도 풀 수 없
   await expect(card).toContainText(
     '불량을 놓칠 위험이 목표 이내라고 확인되지 않은 모델은 담당자가 먼저 허용할 수 없습니다',
   );
-  await page.getByRole('link', { name: '결과 확인으로 돌아가기' }).click();
+  await page.locator('.page-over').getByRole('link', { name: '결과 확인' }).click();
   await expect(box.getByText('보류', { exact: true })).toBeVisible();
 });
 
-test('담당자가 목표 미검률을 바꾸면 허용 여부와 필요한 불량 수만 다시 판단한다', async ({
+test('담당자가 놓친 불량 비율 목표를 바꾸면 허용 여부와 필요한 불량 수만 다시 판단한다', async ({
   page,
 }) => {
-  await page.goto('/p/recent-screw/result?fake=fast&role=manager#pass-evidence');
+  await page.goto('/p/recent-screw/result?fake=fast,opened&role=manager#pass-evidence');
   await evidence(page)
     .getByRole('link', { name: /자동 합격 기준/ })
     .click();
   await expect(page).toHaveURL(/\/settings#pass-targets$/);
   const card = page.getByRole('region', { name: '자동 합격 기준' });
   await expect(card).toBeVisible();
-  const field = card.getByLabel('목표 미검률 (%)');
+  const field = card.getByLabel('놓친 불량 비율 목표 (%)');
   await expect(field).toHaveValue('5');
-  await expect(card).toContainText('불량 100개 중 합격으로 빠져나갈 수 있는 수를 5개 이하로');
-  await expect(card).toContainText('진행 중인 검사의 남은 사진에도 새 목표를 적용하며');
+  // 칸 아래의 회색 글은 고칠 값이 있을 때만 나온다. 항목의 뜻은 설명서에 있다.
+  await expect(card.locator('.hint')).toHaveCount(0);
   await expect(card.getByLabel('확인으로 보낼 양품 비율 (%)')).toHaveCount(0);
-  await field.fill('0.1');
-  await expect(card).toContainText('불량 1,000개 중 합격으로 빠져나갈 수 있는 수를 1개 이하로');
-  await field.fill('2.5');
-  await expect(card).toContainText('불량 1,000개 중 합격으로 빠져나갈 수 있는 수를 25개 이하로');
   await field.fill('0.19');
   await expect(field).toHaveAttribute('aria-invalid', 'true');
   await expect(card).toContainText('0.1% 단위로 입력하십시오.');
@@ -134,17 +204,16 @@ test('담당자가 목표 미검률을 바꾸면 허용 여부와 필요한 불�
   await expect(card.getByText('0.1 이상 5 이하로 입력하십시오.')).toBeVisible();
   await expect(card.getByRole('button', { name: '저장', exact: true })).toBeDisabled();
   await field.fill('3');
-  await expect(card).toContainText('수를 3개 이하로');
   await card.getByRole('button', { name: '저장', exact: true }).click();
-  await expect(card.getByText('저장했습니다: 목표 미검률.')).toBeVisible();
+  await expect(card.getByText('저장했습니다: 놓친 불량 비율 목표.')).toBeVisible();
   await expect(card.getByText('지금 목표 3%')).toBeVisible();
   // 같은 근거, 새 목표: 상한은 그대로이고 필요한 불량 수만 달라진다
   await page.getByRole('link', { name: '결과 확인으로 이동' }).click();
   const box = evidence(page);
+  await box.getByRole('button', { name: /근거 보기/ }).click();
   await expect(box).toContainText(
     '불량 부품 207개를 더 확인하고 하나도 놓치지 않으면 자동 합격이 열립니다',
   );
-  await box.getByRole('button', { name: /근거 보기/ }).click();
   await expect(box).toContainText('60.6% 이하라고만 말할 수 있습니다 (목표 3% 이하)');
 });
 
@@ -275,7 +344,7 @@ test('이상 영역: 긴 소수 기준과 시험 수가 넓은 화면에서 잘�
 test('이상 영역: 보류 근거와, 양품만으로 정한 모델의 불량 검증 없음', async ({ page }) => {
   await page.goto('/p/sample-anomaly/result?fake=fast');
   await expect(evidence(page).getByText('보류', { exact: true })).toBeVisible();
-  // 시험 표의 기준은 항상 보인다. 근거 보기 안의 수치가 펼치기 전에 중복 노출되지 않아야 한다.
+  // 시험 표의 기준은 사진별 결과와 함께 접혀 있다. 근거 보기 안의 수치가 펼치기 전에 중복 노출되지 않아야 한다.
   const caption = page.locator('.verdict-hero .cm caption');
   await expect(caption).toHaveText(/^시험 사진, 기준 \d/);
   const thresholdLine = evidence(page).getByText(/^시험 사진, 기준 \d/);
@@ -284,24 +353,33 @@ test('이상 영역: 보류 근거와, 양품만으로 정한 모델의 불량 �
     .getByRole('button', { name: /근거 보기/ })
     .click();
   await expect(thresholdLine).toBeVisible();
+  await page.locator('summary', { hasText: '사진별 판정과 판정 기준' }).click();
+  await expect(caption).toBeVisible();
   await expect(thresholdLine).toHaveText(await caption.innerText());
   // 양품만으로 정한 모델은 기본으로 검증될 때까지 보류이고, 검증된 것처럼 보이지 않는다
-  await page.goto('/p/sample-anomaly/result?fake=fast&record=anomaly-good-only&role=manager');
   const box = evidence(page);
+  const unchecked = '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다.';
+  await page.goto('/p/sample-anomaly/result?fake=fast&record=anomaly-good-only&role=manager');
+  await expect(box.getByText('보류', { exact: true })).toBeVisible();
+  await expect(box).toContainText(LOCKED);
+  await expect(page.locator('.usebar')).toContainText(unchecked);
+  await box.getByRole('button', { name: /근거 보기/ }).click();
+  await noPromise(page);
+  // 현장 확인으로 가는 길과 그것만으로는 모자란다는 말은 자동 합격을 여는 서버에만 있다
+  await page.goto(
+    '/p/sample-anomaly/result?fake=fast,opened&record=anomaly-good-only&role=manager',
+  );
   await expect(box.getByText('보류', { exact: true })).toBeVisible();
   await expect(page.locator('#main .btn.primary')).toHaveCount(1);
   await box.getByRole('button', { name: /근거 보기/ }).click();
   await expect(box.getByRole('link', { name: '검사 결과 확인' })).toBeVisible();
-  await expect(page.locator('.usebar')).toContainText(
-    '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다.',
-  );
+  await expect(page.locator('.usebar')).toContainText(unchecked);
   await expect(box).toContainText('현장 확인만으로는 저장 평가 기준을 충족할 수 없습니다.');
   await expect(box).not.toContainText('하나도 놓치지 않으면 자동 합격이 열립니다');
-  // 이상 영역에는 담당자 예외가 없다: 설정에 불량 검증 없이 합격하는 시작 방식이 없고 그 이유가 적혀 있다
+  // 이상 영역에는 담당자 예외가 없다: 설정에 불량 검증 없이 합격하는 시작 방식이 없다
   await box.getByRole('link', { name: /자동 합격 기준/ }).click();
   const card = page.getByRole('region', { name: '자동 합격 기준' });
   await expect(card.getByRole('radio', { name: /불량 검증 없음/ })).toHaveCount(0);
-  await expect(card).toContainText('불량 검증 없이 합격을 허용하는 시작 방식은 제공하지 않습니다');
 });
 
 test('만들기의 중지는 접수(중지하는 중) 뒤 서버 확인이 와야 중지됨이 되고, 빠른 분류 기록을 보인다', async ({
@@ -322,12 +400,10 @@ test('만들기의 중지는 접수(중지하는 중) 뒤 서버 확인이 와�
   });
   await expect(page.locator('.lead')).toContainText('장치 반납을 확인했습니다');
 
-  // 오늘의 목록에 샘플 표지가 붙는다
+  // 오늘의 목록에 샘플 표지가 붙는다. 운영 중인 프로젝트가 먼저라 맨 윗줄은 아니다
   await page.getByRole('link', { name: '모두비전 오늘로' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('오늘');
-  await expect(
-    page.locator('.recent-row').first().getByText('샘플', { exact: true }),
-  ).toBeVisible();
+  await expect(page.locator('.recent-row').getByText('샘플', { exact: true })).toBeVisible();
 });
 
 test('기본 학습은 빠른 분류로 기록되고 걸린 시간을 보이며, 이어 학습할 수 없는 모델은 고르는 목록에서 빠진다', async ({
@@ -342,6 +418,8 @@ test('기본 학습은 빠른 분류로 기록되고 걸린 시간을 보이며,
   // 주소를 새로 열면 가짜 서버가 비워지므로 화면 안에서 고급 → 모델 목록으로 간다
   await page.getByRole('button', { name: '고급', exact: true }).click();
   await page.getByRole('link', { name: '모델 목록과 비교' }).click();
+  // 걸린 시간은 그 모델의 학습 기록 안에 있다
+  await page.getByRole('button', { name: '평가·설정 보기', exact: true }).first().click();
   await expect(page.getByText(/학습에 걸린 시간 12\.4초/).first()).toBeVisible();
   // 모델 목록은 운영 → 모델에 있다. 화면 안에서 고급 학습으로 돌아간다.
   await page.goBack();

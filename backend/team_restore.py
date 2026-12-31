@@ -21,7 +21,7 @@ import time
 from types import SimpleNamespace
 from urllib.parse import quote
 
-from backend import data_names, folder_grants, restore_notices, site_time
+from backend import data_names, folder_grants, line_records, restore_notices, site_time
 from backend.restore_notices import _decision_stores, _mark_restored as _mark_restored, _tell_again as _tell_again
 from backend.key_material import private_key as _private_key
 from backend.kept_line_photos import DIGEST as LINE_PHOTO, FOLDERS as LINE_FOLDERS
@@ -104,7 +104,11 @@ def data_lock(root, *, busy=None, wait=0.0, waiting=None):
     """
     import fcntl
 
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        from deploy.prepared import missing_folder
+        raise missing_folder(root) from exc
     try:
         deadline = time.monotonic() + max(0.0, wait)
         told = False
@@ -1825,6 +1829,12 @@ def skipped_notice(skipped):
             f"{', '.join(skipped['names'])}{more} · 필요한 파일이면 따로 보관하십시오.")
 
 
+def _can_be_opened(root, for_return):
+    """A return gives the data back to the version that made it."""
+    if not for_return:
+        line_records.refuse(root, line_records.RESTORE)
+
+
 def restore_legacy(root, archive_sha256, *, acknowledged=False, for_return=False):
     # Manual tar archives used a top-level data directory. Upgrade archives used ".".
     if not (root / "projects").is_dir():
@@ -1837,6 +1847,7 @@ def restore_legacy(root, archive_sha256, *, acknowledged=False, for_return=False
             wrapper.rename(inner)
             for child in inner.iterdir():
                 child.rename(root / child.name)
+    _can_be_opened(root, for_return)
     migrate(root, old_root(root), restore=True)
     dropped = _drop_subscriptions(root)
     _end_sign_ins(root)
@@ -2109,6 +2120,7 @@ def _restore_locked(root, archive, expected_sha256, *, acknowledged=False, earli
                              "백업할 때와 다릅니다. 백업 파일을 원본과 대조하십시오.")
         if altered:
             raise ValueError(f"재확인 필요 · 기록 저장소 SHA-256 불일치 · {altered}")
+        _can_be_opened(root, for_return)
         migrate(root, manifest["root"], restore=True)
         dropped = _drop_subscriptions(root)
         _end_sign_ins(root)
@@ -2216,6 +2228,8 @@ def interruptible_backup():
 
 
 def main():
+    from deploy.prepared import DataFolderError, require_prepared
+
     parser = argparse.ArgumentParser()
     # check: can this release back up that data folder with this Python? Run by deploy/upgrade before it stops anything.
     parser.add_argument("action", choices=["backup", "restore", "migrate", "check"])
@@ -2226,7 +2240,10 @@ def main():
     parser.add_argument("--kind", choices=BACKUP_KINDS, default=os.environ.get("MV_BACKUP_KIND") or "manual")
     parser.add_argument("--ack-pretrained-removal", action="store_true")
     parser.add_argument("--ack-earlier-clock", action="store_true")
+    parser.add_argument("--new-installation", action="store_true")
     args = parser.parse_args()
+    if args.new_installation and args.action != "restore":
+        parser.error("--new-installation은 복원할 때만 사용할 수 있습니다.")
     if args.action == "restore" and args.root.is_symlink():
         print("복원 실패 · 복원 대상에 바로 가기를 사용할 수 없습니다.", file=sys.stderr)
         sys.exit(1)
@@ -2234,12 +2251,14 @@ def main():
     os.umask(0o077)
     os.environ["VISION_AI_STUDIO_USER_DATA_DIR"] = str(root / "state")
     try:
+        require_prepared(root, restore=args.action == "restore", new_installation=args.new_installation)
         if args.action == "check":
             usable()
             ready_to_back_up(root)
         elif args.action == "migrate":
             with data_lock(root):
                 data_names.look_over(root, leave=SKIP | {name.name for name in root.iterdir() if beside_the_data(name.name)})
+                line_records.refuse(root, line_records.MOVE)
                 migrate(root, old_root(root))
         else:
             if not args.archive:
@@ -2285,8 +2304,12 @@ def main():
                     raise
             else:
                 if root.exists() and not (root / INCOMPLETE).is_file() and not is_mount(root):
+                    if root.is_dir() and not any(root.iterdir()):
+                        raise ValueError(f"복원 대상 ‘{root}’이 이미 있습니다. 디스크를 마운트한 빈 폴더나 아직 없는 새 데이터 경로를 지정하십시오.")
                     raise ValueError("복원 대상이 이미 있습니다. 아직 없는 새 데이터 경로를 지정하십시오.")
                 restore(root, archive, args.sha256, acknowledged=args.ack_pretrained_removal, earlier_clock=args.ack_earlier_clock)
+    except DataFolderError as exc:
+        parser.exit(78, f"{exc}\n")
     except PretrainedReview as exc:
         print(exc, file=sys.stderr)
         sys.exit(3)

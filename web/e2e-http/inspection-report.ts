@@ -31,4 +31,5 @@ export async function downloadInspectionReport(card: Locator, trial: boolean) {
       .subarray(0, 2)
       .toString(),
   ).toBe('PK');
+  return contents;
 }

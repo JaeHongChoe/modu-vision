@@ -1,5 +1,6 @@
 import type { DriftWatch, WatchMeasure } from '../api/generated';
 import { driftWatch as M } from '../messages.drift';
+import { drift as DAILY } from '../messages.field';
 
 /** 변화 감지 칸의 다음 할 일 하나 */
 export type NextAction =
@@ -69,13 +70,18 @@ export function earningSentences(w: DriftWatch): string[] {
   const measured = ['normal', 'caution', 'collecting', 'incomplete'].includes(w.state);
   if (!measured || w.settings.holdAt === 'off' || !w.modelId) return [];
   if (!w.inputs?.length) return w.passHold ? [M.earning.none(w.required, w.window)] : [];
-  return w.inputs
-    .filter((i) => !i.cleared)
-    .map((i) =>
-      i.photos < w.window
-        ? M.earning.count(inputLabel(i.key, i.name), i.photos, w.required, w.window)
-        : M.earning.range(inputLabel(i.key, i.name), w.window),
-    );
+  const open = w.inputs.filter((i) => !i.cleared);
+  const few = open.filter((i) => i.photos < w.window);
+  const ranges = open
+    .filter((i) => i.photos >= w.window)
+    .map((i) => M.earning.range(inputLabel(i.key, i.name), w.window));
+  if (few.length < 2)
+    return [
+      ...few.map((i) => M.earning.count(inputLabel(i.key, i.name), i.photos, w.required, w.window)),
+      ...ranges,
+    ];
+  const counted = few.map((i) => M.earning.counted(inputLabel(i.key, i.name), i.photos));
+  return [M.earning.counts(counted.join(', '), w.required, w.window), ...ranges];
 }
 
 /** 화면의 한 문장: 무엇이 바뀌었는지 (사진 수 포함). 바뀐 것이 없으면 null */
@@ -105,6 +111,66 @@ export function measureDetail(m: WatchMeasure, required: number): string {
 export function judgement(m: WatchMeasure): string {
   return m.level == null ? M.details.notMeasured : M.details.levels[Math.min(m.level, 2)]!;
 }
+
+/** 서버의 상태를 한 문장으로 */
+function headline(w: DriftWatch): string {
+  const sentence = changeSentence(headlineMeasure(w), w.reference?.inputSource ?? null);
+  switch (w.state) {
+    case 'no_model':
+      return M.headline.noModel;
+    case 'no_reference':
+      return w.reference ? M.headline.smallReference : M.headline.noReference;
+    case 'collecting':
+      return earningSentences(w).length
+        ? M.headline.gathering
+        : M.headline.collecting(w.photos, w.required);
+    case 'normal':
+      return M.headline.normal(w.photos);
+    case 'held':
+      if (w.recovered) return M.headline.recovered;
+      return sentence ?? M.headline.unknown;
+    case 'incomplete':
+      return comparedInRange(w) ? M.headline.partial : M.headline.incomplete;
+    default:
+      return sentence ?? M.headline.incomplete;
+  }
+}
+
+/** 날짜별 판정 변화를 읽어야 결론이 정해지는 상태. 그 전에는 정상이라고도 할 일이 없다고도 하지 않는다. */
+export const needsDays = (w: DriftWatch) =>
+  !rejectedDay(w) && ['normal', 'collecting', 'incomplete'].includes(w.state);
+
+export interface Conclusion {
+  /** M.states의 열쇠. out: 날짜별 판정 변화에 허용 범위를 벗어난 항목이 있음 */
+  state: string;
+  sentence: string;
+  /** 결론에 밀렸지만 숨기지 않는 다른 사실 */
+  also: string | null;
+}
+
+/**
+ * 변화 감지의 결론 하나. 운영 현황의 칸과 변화 감지 화면이 함께 쓴다. 결론은 서버의 상태이며, 그 상태가 할 일을 말하지
+ * 않을 때만(정상 · 판단 전 · 확인 필요) 날짜별로 허용 범위를 벗어난 항목이 앞선다. 오늘 사진이 거의 모두 불합격이면 그것이
+ * 먼저다. out: 벗어난 항목의 이름
+ */
+export function conclusion(w: DriftWatch, out: readonly string[]): Conclusion {
+  const beyond = out.length ? M.headline.out(DAILY.headline.out(out.length), out) : null;
+  const rejected = rejectedDay(w);
+  if (rejected) return { state: 'incomplete', sentence: rejected, also: beyond };
+  const said = headline(w);
+  if (beyond && ['normal', 'collecting', 'incomplete'].includes(w.state))
+    return { state: 'out', sentence: beyond, also: said };
+  return { state: w.state, sentence: said, also: beyond };
+}
+
+const TONES: Partial<Record<string, 'ok' | 'warn' | 'bad'>> = {
+  normal: 'ok',
+  caution: 'warn',
+  held: 'bad',
+  incomplete: 'warn',
+  out: 'warn',
+};
+export const stateTone = (state: string) => TONES[state];
 
 /** 막대그림의 칸: 기준선(평가 사진 비율)과 최근 사진 비율. 가장 큰 값으로 높이를 맞춘다. */
 export function chartBars(chart: NonNullable<DriftWatch['chart']>) {

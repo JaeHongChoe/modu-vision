@@ -20,7 +20,7 @@ def test_one_inspection_all_optional_columns(tmp_path, monkeypatch):
             INSERT INTO decision_actions VALUES(1, 3, '{"partChecked":true}');
         """)
     stops = SimpleNamespace(heading="지금 합격으로 내보내지 않는 이유", state={}, unread=False)
-    moment = SimpleNamespace(stops=stops, holds=lambda: True)
+    moment = SimpleNamespace(stops=stops, holds=lambda: True, ledger=None)
     monkeypatch.setattr(leaving, "moment", lambda *a, **kw: nullcontext(moment))
     monkeypatch.setattr(inspection, "handout_stops", lambda *a: {1: {"message": "기준 변경"}})
     monkeypatch.setattr(stored_values, "run_spec", lambda db: dict(trial=True, task="detection"))

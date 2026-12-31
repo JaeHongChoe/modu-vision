@@ -19,6 +19,9 @@ def field_dir(tmp_path):
     directory.mkdir()
     return directory
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def config(model="m", n=12, **extra):
     return evidence.configuration(model, dict(independentDefects=n, independentMisses=0,
@@ -186,7 +189,7 @@ def test_blocked_catch_points_to_earlier_pending_review(tmp_path):
         confirm(db, newer, "NG")
         totals = evidence.read(db, cfg["key"])
         assert totals["caught"] == 0
-        assert totals["waitingForReview"] == {"runId": "run", "rowId": 1, "decisionId": "a"}
+        assert totals["waitingForReview"] == {"runId": "run", "rowId": 1, "decisionId": "a", "returnedFor": None, "heldCaught": 1}
         confirm(db, older, "OK")
         totals = evidence.read(db, cfg["key"])
         assert totals["caught"] == 1 and totals["waitingForReview"] is None
@@ -357,7 +360,8 @@ def test_pending_second_check_blocks_a_later_catch_without_replaying_a_receipt(t
         confirm(db, following, "NG")
         field = evidence.read(db, cfg["key"])
         assert field["caught"] == 95 and field["secondChecksPending"] == 1
-        assert field["waitingForReview"] == dict(runId="run", rowId=1, decisionId="run-1", secondCheck=True)
+        assert field["waitingForReview"] == dict(runId="run", rowId=1, decisionId="run-1", secondCheck=True,
+                                                 returnedFor=None, heldCaught=1)
         db.execute("insert into mes.field_review_state values(1,'100/old') on conflict(slot) do update set version='100/old'")
         # One agreement completes two parts. Only the gate transition is new.
         prior = db.execute("select count(*) from mes.outbox").fetchone()[0]
@@ -1159,3 +1163,19 @@ def test_an_automatic_pass_does_not_wait_for_anybody(tmp_path):
         assert row["fieldAssignment"]["stream"] == "audit"
         confirm(db, row, "NG")
         assert evidence.read(db, cfg["key"])["caught"] == before + 1
+
+
+@pytest.mark.parametrize("opened", [False, True])
+@pytest.mark.parametrize("kind", ["field_gate_opened", "field_gate_closed", "field_pass_miss"])
+def test_a_notice_never_lowers_the_measured_misses(monkeypatch, opened, kind):
+    """Whatever a release closes, and however the gate stood: what was counted stays as it was counted."""
+    from backend import release_gate
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", opened)
+    for closed in (True, False):
+        for reason in (None, "field_miss", "miss_bound_exceeded"):
+            measured = dict(independentMisses=2, independentDefects=60, missRateUpper95=.1)
+            gate = dict(measured, reviewAllNormal=closed, verified=not closed, reason=reason)
+            told = evidence.notice_now(dict(type=kind, gate=gate, previousGate=dict(gate, independentMisses=1), message="m"))
+            assert {key: told["gate"][key] for key in measured} == measured, (closed, reason)
+            assert told["previousGate"]["independentMisses"] == 1
+            assert opened or told["gate"]["reviewAllNormal"] is True

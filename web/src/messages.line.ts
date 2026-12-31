@@ -413,12 +413,11 @@ export const line = {
   // 검사 화면의 감시 상태
   live: {
     title: '실시간 검사',
-    watching: inputState.receiving,
     interrupted: inputState.stopped,
     interruptedAction: '원인을 해결한 뒤 ‘다시 시작’을 누르면 같은 검사를 이어 갑니다.',
     interruptedAsk: '운영 담당자에게 원인을 확인하고 검사를 다시 시작하도록 요청하십시오.',
     interruptedBody:
-      '새 사진을 판정하지 않습니다. 대기 수는 검사를 다시 시작해 폴더를 확인한 뒤 표시합니다. 아래 결과에는 중단 전 처리한 사진만 포함됩니다.',
+      '새 사진을 판정하지 않습니다. 대기 수는 멈추기 전 마지막으로 폴더를 확인했을 때의 값입니다. 기다리는 사진은 다시 시작하면 이어서 검사합니다. 아래 결과에는 중단 전 처리한 사진만 포함됩니다.',
     paused: inputState.stopped,
     stopping: '중지하는 중',
     stopped: '중지함',
@@ -453,6 +452,7 @@ export const line = {
       no_space: '저장 공간이 부족해 사본을 만들지 못함',
       read_failed: '사진을 읽지 못해 사본을 만들지 못함',
       rewritten: '사본을 만드는 동안 사진이 바뀜',
+      changed: '확보한 사본의 내용이 바뀌었거나 사본이 없어짐',
     } as Record<string, string>,
     queue: '검사 대기 중인 파일',
     queueNote: '검사 대기 수에는 안정화·재시도·판정을 기다리는 파일만 포함됩니다.',
@@ -601,6 +601,15 @@ export const line = {
       `프로젝트 ${project}의 단일 사진 판정 한 가지입니다. 학습·검사·보고서·설정에는 쓸 수 없습니다.`,
     stateRevoked: '회수함',
     stateActive: '사용 가능',
+    /** 라인 연동을 제공하지 않는 버전에서 이전 버전의 키 */
+    stateLeft: '회수하지 않음',
+    revokeLeft: '회수한 키는 되돌릴 수 없습니다.',
+    /** 그 카드에는 감시 설정이 없으므로 이름과 번호만 대조하라고 한다 */
+    leftNotRevoked:
+      '라인 키의 회수 상태가 바뀌어 회수하지 않았습니다. 목록에서 키 이름과 번호를 다시 확인하십시오.',
+    /** 라인 연동을 제공하지 않는 버전의 머리 문장과 이름 */
+    introNotices: '프로젝트를 선택한 뒤 통보 방식(웹훅, 메일)을 설정하십시오.',
+    jumpsNotices: '통보 설정 바로가기',
     examplesTitle: '라인 PC 호출 예 (Python)',
     expand: '전체 코드 보기',
     fold: '코드 접기',
@@ -671,7 +680,8 @@ export const line = {
     noChanges: '이 검사에 사람이 남긴 판정 이력이 없습니다.',
     clock: (zone: string) => `시각은 ${zone} 기준입니다.`,
     openPhoto: '검사 사진 보기',
-    openHistory: (name: string, said: string) => `${name} · ${said} · 이력 보기`,
+    openHistory: (name: string, id: string, said: string) =>
+      `${name} · 결정 번호 ${id} · ${said} · 이력 보기`,
     editTitle: '판정 이력',
     closeHistory: '판정 이력 닫기',
     firstDecision: '최초 기록',
@@ -864,7 +874,8 @@ export const line = {
     failed: '저장하지 못했습니다.',
     forbidden: '관리자만 바꿀 수 있습니다.',
   },
-  nav: { keys: '라인 연동', decisions: '결정 기록' },
+  /** notices: 라인 연동을 제공하지 않는 버전에서 같은 화면의 이름 */
+  nav: { keys: '라인 연동', notices: '통보 설정', decisions: '결정 기록' },
   examples: {
     /** 사진 한 장의 판정을 확인하는 예시. 실제 장비에서는 전체 처리 시간에 별도의 기한을 둔다. */
     python: (server: string, project: string, model: string) =>

@@ -143,7 +143,7 @@ test('CSV로 촬영 정보를 미리 보고, 맞지 않는 줄은 이유와 함�
   await expect(drawer(page)).toContainText('값의 형식이 맞지 않습니다');
   // 미리 보기만으로는 바뀌지 않는다
   await page.keyboard.press('Escape');
-  await expect(pick(page, 'LOT').locator('option')).toHaveCount(1);
+  await expect(pick(page, 'LOT')).toHaveCount(0);
 
   await openTool(page, '촬영 정보 불러오기(CSV)');
   await drawer(page)

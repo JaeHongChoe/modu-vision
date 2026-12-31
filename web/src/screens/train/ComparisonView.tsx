@@ -11,7 +11,8 @@ import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
 import { Pill } from '../../components/Tag';
-import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
+import { ModelStanding } from '../../components/ModelStanding';
+import { operatingStopped } from '../operation/FilesChangedNotice';
 import { WarningBox } from '../../components/Warning';
 import { pretrainingBlocks } from '../../domain/denseReading';
 import { classificationCounts, comparisonEvidence } from '../../domain/comparePhotos';
@@ -24,7 +25,9 @@ import {
   orderComparison,
   rejectsEveryGood,
 } from '../../domain/comparisonOrder';
-import { differenceFrom, reviewShare } from '../../domain/training';
+import { judgesQuality } from '../../domain/tasks';
+import { reviewNote, reviewsMost } from '../../domain/reviewCount';
+import { differenceFrom } from '../../domain/training';
 import { training as M } from '../../messages';
 import { record as R } from '../../messages.record';
 import { operation as O } from '../../messages.operation';
@@ -61,7 +64,8 @@ export function ComparisonView({
   const showWrong = c.models.some((r) => r.wrong != null);
   const incomplete = c.models.some((r) => !!r.failed);
   const showInspection = incomplete || c.models.some((r) => r.missed != null);
-  const sorting = showWrong && !showInspection;
+  // 놓친 불량을 재지 않았다고 종류 분류가 되지는 않는다.
+  const sorting = showWrong && !showInspection && !judgesQuality(project);
   const classification =
     showInspection && c.models.some((m) => m.photos?.some((p) => p.prediction));
   const sameSet =
@@ -81,12 +85,13 @@ export function ComparisonView({
   const everyGood = showInspection
     ? rejectsEveryGood(c.models, sameTruth ? c.photos : null, c.total)
     : new Map<string, number>();
-  const rows = ranked ? orderComparison(c.models, everyGood) : c.models;
+  const rows = ranked ? orderComparison(c.models, everyGood, sorting) : c.models;
   // 첫 칸이 같은 모델이 여럿이면 "공동 최소"로 함께 표시한다 (첫 행만 낫다고 읽히지 않게).
   // 순서와 차이는 유지하되, 오분류한 불량이 있거나 장수를 모를 때 '최소'를 강조하지 않는다.
   const highlight =
     !classification || rows.every((r) => classificationCounts(r, c.total)?.errors === 0);
-  const marks = ranked && highlight ? fewestMarks(rows, everyGood) : new Map<string, FewestMark>();
+  const marks =
+    ranked && highlight ? fewestMarks(rows, everyGood, sorting) : new Map<string, FewestMark>();
   const paired = rows.filter((r) => r.photos?.length).length >= 2;
   const byWrong = !showInspection;
   const basis =
@@ -104,9 +109,7 @@ export function ComparisonView({
   };
   const numbered = (id: string) => `${name(id)} · ${M.modelNumber(modelNumber(id))}`;
   const mostlyReview =
-    noDefects || sorting
-      ? []
-      : rows.filter((r) => r.review > 0 && r.review * 2 >= (r.total ?? c.total));
+    noDefects || sorting ? [] : rows.filter((r) => reviewsMost(r, r.total ?? c.total));
   // 차이는 운영 모델이 비교에 들어 있을 때만 참고로 보인다.
   const base = ranked ? rows.find((r) => r.modelId === activeModelId) : undefined;
   const diff = (
@@ -127,7 +130,7 @@ export function ComparisonView({
     : noGood
       ? M.compareNoGood
       : ranked
-        ? comparisonConclusion(rows, everyGood, numbered, defects)
+        ? comparisonConclusion(rows, everyGood, numbered, defects, sorting)
         : M.conclusionNone;
   return (
     <Card pad className="stack comparison">
@@ -175,7 +178,7 @@ export function ComparisonView({
               )}
               {!sorting && (
                 <th scope="col" className="num">
-                  {M.colReview}
+                  {M.colPersonReview}
                 </th>
               )}
               {showWrong && (
@@ -194,7 +197,6 @@ export function ComparisonView({
           <tbody>
             {rows.map((r) => {
               const item = items.find((i) => i.id === r.modelId);
-              const share = reviewShare(r.review, r.total ?? c.total);
               const mark = marks.get(r.modelId);
               const rejected = everyGood.get(r.modelId);
               return (
@@ -211,7 +213,7 @@ export function ComparisonView({
                     <span className="small muted">{M.modelNumber(modelNumber(r.modelId))}</span>
                     <div>
                       {r.modelId === activeModelId && (
-                        <OperatingPill stopped={operatingStopped(project)} />
+                        <ModelStanding item={item} operating stopped={operatingStopped(project)} />
                       )}
                       {r.modelId !== activeModelId &&
                         project.access &&
@@ -290,7 +292,7 @@ export function ComparisonView({
                   {!sorting && (
                     <Count
                       value={r.review}
-                      note={M.reviewShareNote(share)}
+                      note={reviewNote(r, r.total ?? c.total)}
                       diff={diff(r, (m) => m.review)}
                     />
                   )}
@@ -427,6 +429,7 @@ function ClassificationCount({
           ) : (
             <span>{classReview.unavailable}</span>
           ))}
+        {!!facts.errors && facts.missed === 0 && <span>{classReview.reviewed}</span>}
       </div>
     </td>
   );
@@ -441,7 +444,7 @@ function Count({
 }: {
   value: number | null;
   miss?: boolean;
-  note?: string;
+  note?: string | null;
   diff: string | null;
 }) {
   return (

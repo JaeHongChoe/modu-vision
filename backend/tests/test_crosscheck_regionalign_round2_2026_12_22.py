@@ -92,6 +92,7 @@ def plate(scene, flawed, moved):
     return image
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("scene", [
     "neighbor", "elsewhere", "partial", "reflection", "other_type", "jig", "rotation", "scale",
 ])
@@ -115,6 +116,7 @@ def test_hidden_flaw(operating, tmp_path, monkeypatch, scene):
         assert inspect(operating, "line", "plate.png", photo(moved, True), tmp_path, monkeypatch) == ("재검", HIDDEN)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_label_hidden_by_a_small_shift(operating, tmp_path, monkeypatch):
     _, api, pid, project = operating
     base = f"/api/v2/projects/{pid}"
@@ -142,6 +144,7 @@ def keyed(operating, data, key):
     return line(operating, data, key=key)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_keyed_deep_input(operating):
     _, api, pid, project = operating
     activate(project)
@@ -162,6 +165,7 @@ def test_keyed_deep_input(operating):
            (results, reservations, records, len(visible)))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize(("before", "after"), [
     (None, [COVER]), ([KEEP], [COVER]), (None, [KEEP]), ([KEEP], []),
 ], ids=["add_hidden", "hide_kept", "add_kept", "remove"])
@@ -259,6 +263,7 @@ def test_mixed_comparison(evaluation, monkeypatch):
     assert result["rankingAllowed"] and counts[0] == counts[1], counts
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_copy_after_change(operating, output):
     """One current verdict at every exit (ruling of 2026-12-23, which replaced "keeps 합격 in the list"): a pass that is
     none now reads 재검, with what was said at the time beside it."""
@@ -275,6 +280,7 @@ def test_copy_after_change(operating, output):
     assert file.parent.name == "재검"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_keyed_depth_http(team):
     _, client = team
     headers = login(client, "admin")

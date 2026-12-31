@@ -266,6 +266,7 @@ class Site:
             Path(self.decoder).touch()
             self.camera["camera"]["ffmpeg"] = self.decoder
         self.ntp(True)
+        self.service("inactive")
         self.running = {}
         self.collector(camera="up")
 
@@ -275,6 +276,13 @@ class Site:
         script = self.bin / "timedatectl"
         script.write_text(f"#!/bin/sh\necho {'yes' if synchronized else 'no'}\n", encoding="utf-8")
         script.chmod(0o755)
+
+    def service(self, state):
+        """What the service manager says of both services. Windows is asked itself: they are not installed there."""
+        if os.name != "nt":
+            script = self.bin / "systemctl"
+            script.write_text(f"#!/bin/sh\n{f'echo {state}' if state else 'exit 1'}\n", encoding="utf-8")
+            script.chmod(0o755)
 
     def collector(self, *, age=0.0, **values):
         data = {"camera": "up", "kind": "ffmpeg", "trigger": "free", "lastError": None, "frames": 120,
@@ -590,6 +598,129 @@ def test_camera_faults_without_hardware(line_pc, monkeypatch, tmp_path):
     _expect(rows, "camera", "skip", "--camera")
 
 
+class Opened:
+    """A camera that counts who opens it."""
+
+    def __init__(self, monkeypatch):
+        import collector
+        self.times = 0
+        monkeypatch.setattr(collector, "open_source", self)
+
+    def __call__(self, settings):
+        self.times += 1
+        raise RuntimeError("opened")
+
+
+def _refusing(monkeypatch, path, refusals):
+    """``path`` refuses its next readers as Windows does while the file is replaced."""
+    read, left = Path.read_text, [refusals]
+
+    def refused(self, *args, **more):
+        if self == path and left[0]:
+            left[0] -= 1
+            error = PermissionError(13, "The process cannot access the file")
+            error.winerror = 32
+            raise error
+        return read(self, *args, **more)
+
+    monkeypatch.setattr(Path, "read_text", refused)
+    return left
+
+
+def test_the_moment_in_which_the_status_file_is_replaced_opens_no_camera(line_pc, monkeypatch):
+    camera = Opened(monkeypatch)
+    left = _refusing(monkeypatch, line_pc.site.collector_status, 3)
+    rows, failed = line_pc.site.check(monkeypatch)
+    _expect(rows, "camera", "warn", "카메라 수집기가 동작 중입니다")
+    assert not failed and left == [0] and camera.times == 0
+
+
+def test_a_status_file_that_stays_unreadable_is_named_and_opens_no_camera(line_pc, monkeypatch):
+    camera = Opened(monkeypatch)
+    monkeypatch.setattr(doctor, "SHARED_SECONDS", .1)
+    _refusing(monkeypatch, line_pc.site.collector_status, 10 ** 9)
+    rows, failed = line_pc.site.check(monkeypatch)
+    _expect(rows, "camera", "fail", "확인 필요: 카메라 상태를 알 수 없습니다. 카메라 수집기의 상태 파일을 읽지 못했습니다(PermissionError)")
+    assert failed and camera.times == 0
+
+
+@pytest.mark.parametrize("state,said", [
+    ("active", "서비스는 실행 중이지만 상태 파일이 갱신되지 않습니다"), ("activating", "서비스는 실행 중이지만"),
+    ("", "멈춰 있는지도 확인하지 못했습니다"), ("inactive", None), ("failed", None)])
+@pytest.mark.parametrize("file", ["old", "missing"])
+def test_only_a_collector_that_is_stopped_leaves_its_camera_to_the_doctor(line_pc, monkeypatch, state, said, file):
+    import line_platform
+    site, camera = line_pc.site, Opened(monkeypatch)
+    site.collector(age=60)
+    if file == "missing":
+        site.collector_status.unlink()
+    site.camera["camera"]["ffmpeg"] = site.decoder
+    if os.name == "nt":
+        answer = {"active": True, "activating": True, "": None}.get(state, False)
+        monkeypatch.setattr(line_platform, "service_runs", lambda service: answer)
+    site.service(state)
+    rows, _ = site.check(monkeypatch)
+    _expect(rows, "camera", "fail", said or "카메라 영상을 받지 못했습니다")
+    assert camera.times == (said is None)
+
+
+class Linked:
+    """Counts who opens a connection to the PLC."""
+
+    def __init__(self, monkeypatch):
+        self.times, self.open = 0, gateway.open_link
+        monkeypatch.setattr(gateway, "open_link", self)
+
+    def __call__(self, config):
+        self.times += 1
+        return self.open(config)
+
+
+def test_the_moment_in_which_the_status_file_is_replaced_opens_no_connection_to_the_plc(line_pc, monkeypatch):
+    plc = Linked(monkeypatch)
+    line_pc.site.gateway()
+    left = _refusing(monkeypatch, line_pc.site.gateway_status, 3)
+    rows, failed = line_pc.site.check(monkeypatch)
+    _expect(rows, "plc", "pass", "게이트웨이가 PLC와 연결되어 있고")
+    assert not failed and left == [0] and plc.times == 0
+
+
+@pytest.mark.parametrize("how", ["refused", "half written", "no status"])
+def test_a_gateway_whose_status_cannot_be_read_keeps_its_connection_to_itself(line_pc, monkeypatch, how):
+    """The service manager is not asked: it would say here that the gateway is stopped."""
+    site, plc = line_pc.site, Linked(monkeypatch)
+    monkeypatch.setattr(doctor, "SHARED_SECONDS", .1)
+    site.gateway()
+    if how == "refused":
+        _refusing(monkeypatch, site.gateway_status, 10 ** 9)
+    else:
+        site.running.pop(site.gateway_status)   # it is not written again before the check (Windows)
+        site.gateway_status.write_text('{"connected": tr' if how == "half written" else "[]", encoding="utf-8")
+    rows, failed = site.check(monkeypatch)
+    _expect(rows, "plc", "fail", "확인 필요: PLC 상태를 알 수 없습니다. 게이트웨이의 상태 파일을 읽지 못했습니다(")
+    assert "점검을 다시 실행하십시오" in rows["plc"][1]
+    _expect(rows, "spool", "warn", "확인 필요: 게이트웨이의 상태 파일을 읽지 못했습니다(")
+    assert failed and plc.times == 0
+
+
+@pytest.mark.parametrize("state,said", [
+    ("active", "서비스는 실행 중이지만 상태 파일이 갱신되지 않습니다"), ("activating", "서비스는 실행 중이지만"),
+    ("", "멈춰 있는지도 확인하지 못했습니다"), ("inactive", None), ("failed", None)])
+@pytest.mark.parametrize("file", ["old", "missing"])
+def test_only_a_gateway_that_is_stopped_leaves_the_plc_to_the_doctor(line_pc, monkeypatch, state, said, file):
+    import line_platform
+    site, plc = line_pc.site, Linked(monkeypatch)
+    if file == "old":
+        site.gateway(age=60)
+    if os.name == "nt":
+        answer = {"active": True, "activating": True, "": None}.get(state, False)
+        monkeypatch.setattr(line_platform, "service_runs", lambda service: answer)
+    site.service(state)
+    rows, failed = site.check(monkeypatch)
+    _expect(rows, "plc", "fail" if said else "pass", said or "PLC 명령 워드를 읽었습니다: 부품 번호 17, 하트비트 5")
+    assert failed == bool(said) and plc.times == (said is None)
+
+
 # --------------------------------------------------------------------------- camera.env, PLC password, server-role modes
 
 def _camera_with_password(monkeypatch, seen):
@@ -784,6 +915,8 @@ def test_signed_opc_ua_files_are_verified_before_the_start(line_pc, pki, monkeyp
 
 def test_the_doctor_follows_a_running_gateway(tmp_path, monkeypatch):
     monkeypatch.setattr(doctor, "FRESH_SECONDS", 1.5)
+    # The gateway of this case is no service: its status alone says that it runs.
+    monkeypatch.setattr(doctor.line_platform, "service_runs", lambda service: False)
 
     def plc_check(line):
         config = SimpleNamespace(status_file=str(line.workdir / "status.json"), watchdog=line.watchdog, spool=line.spool,
@@ -1020,6 +1153,7 @@ def test_the_plc_side_of_the_handshake_is_checked(line_pc, monkeypatch, state, s
 # --------------------------------------------------------------------------- contract with the real server
 
 @pytest.mark.skipif(os.name == "nt", reason="Linux inspection server")
+@pytest.mark.usefixtures("opened_release")  # the server's answers to a line's key
 def test_the_line_key_probe_against_the_real_team_server(team, tmp_path):
     """The doctor's request, sent to the real application over a socket: 422 means a valid key."""
     import uvicorn

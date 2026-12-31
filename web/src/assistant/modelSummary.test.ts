@@ -16,7 +16,10 @@ const summary = (result: Record<string, unknown>) => {
 const comparison = (models: unknown[], extra: Record<string, unknown> = {}) => {
   const timeline = foldEvents(emptyTimeline(), [
     call('compare_models'),
-    ok('compare_models', { total: 8, split: 'test', models, ...extra }),
+    {
+      ...ok('compare_models', { total: 8, split: 'test', models, ...extra }),
+      displayNames: { job_100001: '표면 1' },
+    },
   ]);
   const step = timeline.items[0] as StepItem;
   return { ...describeStep(step, timeline), path: screenPath('demo', 'operate/model', step) };
@@ -33,10 +36,18 @@ it('비교한 모델만 다시 선택하고 시험 사진 사용과 정답 차�
   expect(card.path).toBe('/p/demo/operate/model?compare=job_100001,job_100003');
   expect(card.lines[0]).toContain('시험 사진 8장');
   expect(card.lines[1]).toContain('순위를 매기지 않습니다');
-  expect(card.lines[2]).toBe('모델 번호 100001 · 오분류 4장 · 재검 8장');
-  expect(card.lines[3]).toBe('모델 번호 100003 · 재검 1장');
+  expect(card.lines[2]).toBe('표면 1 · 오분류 4장 · 사람이 확인할 사진 8장');
+  expect(card.lines[3]).toBe('이름을 확인할 수 없는 모델 · 사람이 확인할 사진 1장');
   expect(card.lines[4]).toContain('독립적인 최종 성능 근거');
   expect(card.warningLines).toEqual([1, 2, 4]);
+});
+
+it('비교 카드의 사람이 확인할 사진은 결과 화면처럼 두 부분으로 적는다 (R739)', () => {
+  const card = comparison([
+    { modelId: 'job_100001', total: 8, wrong: null, review: 7, modelReview: 2, heldPasses: 5 },
+    { modelId: 'job_100002', total: 8, wrong: null, review: 3 },
+  ]);
+  expect(card.lines[1]).toBe('표면 1 · 사람이 확인할 사진 7장(재검 2 + 보류한 합격 후보 5)');
 });
 
 it('비교할 때 모델이 틀린 불량과 저장한 판정 기준에서 놓친 불량을 함께 경고한다', () => {

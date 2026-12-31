@@ -1,5 +1,5 @@
 import { assistant as M } from '../messages';
-import { recordedModelName } from '../domain/modelNames';
+import { assistantLocal as L } from '../messages.assistantLocal';
 import { readableText } from '../domain/readableText';
 import { jobKind, startJobKind, type JobKind } from './jobProgress';
 import { inspectionSnapshot } from './inspectionProgress';
@@ -355,16 +355,23 @@ export function labelName(t: Pick<Timeline, 'aliases' | 'aliasOrder'>, value: st
 
 /**
  * 본문 속의 별칭(label_…), 사진 ID(p_…), 모델 ID(job_…)를 화면에 보일 이름으로 바꾼다.
- * 모델은 서버가 준 표시 이름, 모르면 짧은 모델 번호로 부른다 (내부 식별자를 그대로 보이지 않는다).
+ * 모델은 서버가 준 표시 이름, 모르면 이름을 확인할 수 없다고 말한다 (내부 식별자를 그대로 보이지 않는다).
  */
 export function withLabels(
   t: Pick<Timeline, 'aliases' | 'aliasOrder'> & Partial<Pick<Timeline, 'names'>>,
   text: string,
 ): string {
-  return text
-    .replace(/label_[0-9a-f]{12}/g, (m) => labelName(t, m))
-    .replace(/p_[0-9a-f]{32}/g, (m) => t.names?.[m] ?? m)
-    .replace(/job_(?:[a-z]+_)*[0-9a-f]{8,}/g, (m) => t.names?.[m] ?? recordedModelName(null, m));
+  return (
+    text
+      .replace(/label_[0-9a-f]{12}/g, (m) => labelName(t, m))
+      .replace(/\bp_[0-9a-f]{32}\b/g, (m) => t.names?.[m] ?? L.unnamed.photo)
+      .replace(/\bs_[0-9a-f]{32}\b/g, (m) => t.names?.[m] ?? L.unnamed.snapshot)
+      .replace(/\bjob_(?:[a-z]+_)*[0-9a-f]{8,}\b/g, (m) => t.names?.[m] ?? L.unnamed.model)
+      // 라인 키의 번호는 장비의 기록과 대조하는 값이라 화면처럼 그대로 보인다.
+      .replace(/(키 번호[\s·:]*)?\b[0-9a-f]{32}\b/g, (m, key) =>
+        key ? m : (t.names?.[m] ?? L.unnamed.thing),
+      )
+  );
 }
 
 /** 서버가 결과와 함께 준 표시 이름: 별칭 → 이름표, 사진 ID → 파일 이름 */

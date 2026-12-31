@@ -22,11 +22,17 @@ for (const [width, height] of [
         };
         // 카드의 세로 위치는 안내 글의 줄 수를 따르므로 가로만 비교한다
         const card = box('.card');
-        return { title: box('h1'), lead: box('.lead').slice(0, 2), card: [card[0], card[2]] };
+        // 저장 공간에는 안내 글이 없으므로 안내 글은 사전 학습 파일 화면과 비교한다
+        const lead = el.querySelector('.lead') ? box('.lead').slice(0, 2) : null;
+        return { frame: { title: box('h1'), card: [card[0], card[2]] }, lead };
       });
     };
     const storage = await frame('storage');
-    expect(await frame('assistant')).toEqual(storage);
+    const pretrained = await frame('pretrained');
+    const assistant = await frame('assistant');
+    expect(assistant.frame).toEqual(storage.frame);
+    expect(assistant.lead).not.toBeNull();
+    expect(assistant.lead).toEqual(pretrained.lead);
   });
 
 test('GPU 화면의 대기열은 학습과 검사가 함께 있는 목록이라고 말한다', async ({ page }) => {

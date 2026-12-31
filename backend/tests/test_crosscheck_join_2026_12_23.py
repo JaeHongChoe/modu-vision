@@ -2,6 +2,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
+import pytest
+
 from backend.tests.test_api_v2 import save_good_label
 from backend.tests.test_crosscheck_paths import watching  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line  # noqa: F401
@@ -114,6 +116,7 @@ def test_one_good_in_settlement(reviewers):
     check(row["verdict"] != "합격", (row["verdict"], photo(api, run)["decision"]))
 
 
+@pytest.mark.usefixtures("opened_release")
 @finding("J6 (open, line-contract build R14): 두 사람 확인을 켜도 라인의 한 사람 합격은 그대로입니다")
 def test_line_single_good_after_raise(reviewers, line):
     from backend.tests.test_verdict_enumeration import STATED
@@ -405,7 +408,7 @@ def test_second_account_display_and_disable(reviewers, team):
     other.post(base + "/review/actions", json=dict(item=f"inspection/{run_id(run)}-1", action="claim")).raise_for_status()
     look(other, run, 1)
     api.patch(url, json=dict(disabled=True)).raise_for_status()
-    answer = decide(other, run, summary, 1, "OK", 1, seen=False, visibleMs=700)
+    answer = decide(other, run, summary, 1, "OK", 0, seen=False, visibleMs=700)   # the number shown to them
     assert answer.status_code in (401, 403)
     assert photo(api, run)["decision"] == "REVIEW"
 
@@ -498,6 +501,7 @@ carried.ensure(project, announce=True)
         assert photo(api, run)["returnedFor"] == "carried_pass_ended"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_waiting_pass_after_undo(reviewers, line):
     from backend.tests.test_verdict_enumeration import STATED
 
@@ -523,6 +527,7 @@ def test_line_waiting_pass_after_undo(reviewers, line):
     assert resend().raise_for_status().json()["verdict"] == "재검"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_legacy_held_photo_and_line(reviewers, line):
     from backend.api.v2 import decision_records
     from backend.tests.test_crosscheck_verdict_second_2026_12_19 import undo
@@ -584,7 +589,7 @@ def test_removed_member_and_case(reviewers, team):
     preview = api.get(base + "/access").raise_for_status().json()
     api.put(base + "/access", json=dict(mode="assigned", losingAccess=preview["losingAccess"])).raise_for_status()
     api.put(base + "/access/assignment", json=dict(userId=member, role=None)).raise_for_status()
-    response = decide(other, run, summary, 1, "OK", 1, seen=False, visibleMs=700)
+    response = decide(other, run, summary, 1, "OK", 0, seen=False, visibleMs=700)   # the number shown to them
     assert response.status_code in (403, 404)
     assert photo(api, run)["decision"] == "REVIEW"
 
@@ -612,6 +617,7 @@ def test_deleted_source_and_catalogue_missing(reviewers, monkeypatch):
     assert all(items[run_id(run) + "-1"]["verdict"] == "재검" for run in copies)
 
 
+@pytest.mark.usefixtures("opened_release")
 @finding("J6b (open, line-contract build R14): 두 사람 확인을 꺼도 라인의 첫 합격은 대기합니다")
 def test_line_wait_after_switch_off(reviewers, line):
     from backend.tests.test_verdict_enumeration import STATED
@@ -647,6 +653,7 @@ def test_undo_completed_photo_settlement(reviewers):
     assert ledger(api, base)[key]["verdict"] != "합격"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_undo_completed_line_settlement(reviewers, line):
     api, other, base, project = reviewers
     url, resend = line

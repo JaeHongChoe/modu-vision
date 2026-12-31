@@ -1,7 +1,15 @@
+import { countWaiting } from '../../domain/waitingCount';
+import {
+  PREPARATION_WAIT,
+  PreparingRecords,
+  preparingRecords,
+  waitForRecords,
+} from './recordPreparation';
 import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { useWaitingQuery } from '../../api/cacheWrite';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   useApi,
   useCapabilities,
@@ -9,7 +17,7 @@ import {
   type ProjectSummary,
   type ReviewEntry,
 } from '../../api';
-import type { Action } from '../../api/generated';
+import type { Action, ModelStop } from '../../api/generated';
 import { useSaveMutation } from '../../api/saveMutation';
 import { expectedClaim, forgetVerdicts, type QueueItem } from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
@@ -18,9 +26,8 @@ import { Segmented } from '../../components/Segmented';
 import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import { common, inspection } from '../../messages';
-import { num } from '../../domain/num';
 import { formatShortId, formatTimeOfDay } from '../../domain/format';
-import { claim as C, queue as M } from '../../messages.access';
+import { claim as C, queue as M, modelHold as S } from '../../messages.access';
 import { operation as O } from '../../messages.operation';
 import { home as H } from '../../messages.home';
 import { passHold, type PassHolds } from '../../api/homeHooks';
@@ -31,6 +38,7 @@ import { imported as IM } from '../../messages.secondlabel';
 import { operatePath } from '../operation/paths';
 import { evidencePath, isHeld } from '../result/PassEvidence';
 import { limitedHome as LH } from '../../messages.team';
+import { askedQuestion, useArrival, useAskedQuestion } from './askedQuestion';
 
 type Kind = QueueItem['kind'];
 /** 먼저 할 일부터: 두 사람 확인 → 이름표 확인 요청 → 전문가 확인 → 재검 → 다시 확인 → 이름표 확인 → 제안 확인 */
@@ -58,11 +66,8 @@ interface Group {
   mine: QueueItem[];
 }
 
-/** 요약을 받으면 첫 항목 한 건이 묶음 전체를 대표한다. 이전 서버는 모든 항목을 돌려준다. */
-const itemCount = (item: QueueItem) => item.group?.total ?? 1;
-const rowCount = (rows: QueueRows['rows']) => rows.reduce((n, r) => n + itemCount(r.item), 0);
-const groupCount = (g: Group) => g.items[0]?.group?.total ?? g.items.length;
-const mineCount = (g: Group) => g.items[0]?.group?.mine ?? g.mine.length;
+const rowCount = (rows: QueueRows['rows']) => countWaiting(rows.map(({ item }) => item)).total;
+const groupCount = (g: Group) => countWaiting(g.items).total;
 
 /** 의견이 갈린 사진은 그 프로젝트의 다른 재검보다 먼저 둔다. */
 const place = (g: Group) =>
@@ -108,11 +113,8 @@ export function groupRows(rows: { project: ProjectSummary; item: QueueItem }[]):
 
 /** 목록과 단추는 맡은 사진을 먼저 여는 실제 순서를 함께 따른다. */
 export function openingRun(items: readonly QueueItem[], first: QueueItem | undefined): string {
-  if (!first?.run || items.some((item) => !item.run)) return '';
-  const count = first.group
-    ? first.group.runCount
-    : items.filter((item) => item.run === first.run).length;
-  const total = first.group?.total ?? items.length;
+  if (!first?.run) return '';
+  const { total, runCount: count } = countWaiting(items, first.run);
   return count && count < total ? H.review.openingRun(formatShortId(first.run), count) : '';
 }
 
@@ -179,11 +181,12 @@ export function detail(
   }
   if (g.kind === 'blocked') return blockedReason(first, groupCount(g));
   if (g.noPhoto) return M.lineNoPhotoWhy;
-  const rejected = g.items.filter((i) => i.rejection);
-  const r = first.group?.firstRejection ?? rejected[0]?.rejection;
+  const r =
+    g.items.find((i) => i.group?.firstRejection)?.group?.firstRejection ??
+    g.items.find((i) => i.rejection)?.rejection;
   if (g.kind === 'photo' && r) {
     return LQ.rejected(
-      first.group?.rejected ?? rejected.length,
+      countWaiting(g.items).rejected,
       person(r.by),
       r.reasons.map((code) => REASONS[code].name).join(', '),
     );
@@ -207,6 +210,10 @@ export interface QueueRows {
   missing: { project: ProjectSummary; noPhoto: boolean; checking: boolean }[];
   /** 지금 읽을 수 없어 목록에서 뺀 검사와 사진 */
   leftOut: { project: ProjectSummary; inspections: number; photos: number }[];
+  modelStops?: { project: ProjectSummary; stop: ModelStop }[];
+  preparingProjects?: ProjectSummary[];
+  fileWarnings?: ProjectSummary[];
+  preparing?: boolean;
   pending: boolean;
 }
 
@@ -221,38 +228,62 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
   const api = useApi().projectAccess;
   const targets = api ? projects.filter((p) => p.access?.actions.includes('review')) : [];
   const ids = targets.map((p) => p.id);
-  const query = useQuery({
+  const query = useWaitingQuery({
+    ...waitForRecords,
     queryKey: ['review-queue', 'today', ids],
     queryFn: () => api!.today(ids),
     enabled: ids.length > 0,
     staleTime: 0,
-    refetchInterval: 30000,
+    refetchInterval: ({ state }) =>
+      ids.some((id) => state.data?.unavailable[id] === 'records_preparing')
+        ? PREPARATION_WAIT
+        : 30_000,
     networkMode: 'always',
   });
   // 다른 화면에서 마친 확인을 다시 누르지 않도록 새 조회가 끝나야 목록을 엽니다.
-  const pending = ids.length > 0 && (!query.isFetchedAfterMount || query.isPending);
-  const data = !pending && query.isSuccess ? query.data : undefined;
+  const preparing = preparingRecords(query.failureReason);
+  const pending = ids.length > 0 && query.isPending;
+  const data = !pending && !preparing && query.isSuccess ? query.data : undefined;
   const rows: QueueRows['rows'] = [];
   const missing: QueueRows['missing'] = [];
-  if (!pending) {
+  const modelStops: NonNullable<QueueRows['modelStops']> = [];
+  const preparingProjects: ProjectSummary[] = [];
+  const fileWarnings: ProjectSummary[] = [];
+  const named = new Map(targets.map((p) => [p.id, p]));
+  if (data) {
+    for (const stop of data.modelStops ?? []) {
+      const project = named.get(stop.projectId);
+      if (project && Array.isArray(data.groups[project.id]) && !data.unavailable[project.id])
+        modelStops.push({ project, stop });
+    }
+  }
+  if (!pending && !preparing) {
     for (const project of targets) {
       const items = data?.groups[project.id];
       const error = data?.unavailable[project.id];
       // 권한 변경·조회 실패로 빠진 프로젝트를 남은 일 0건으로 표시하지 않습니다.
-      if (!Array.isArray(items) || error) {
+      if (error === 'records_preparing') {
+        preparingProjects.push(project);
+      } else if (!Array.isArray(items) || error) {
         missing.push({
           project,
           noPhoto: error === 'review_origin_missing',
           checking: error === 'upgrade_check_running',
         });
       } else {
+        if (data?.modelWarnings?.[project.id] === 'model_files_unconfirmed')
+          fileWarnings.push(project);
         for (const item of items) rows.push({ project, item });
       }
     }
   }
   return {
+    preparing,
+    modelStops,
     total: ids.length,
-    loaded: pending ? 0 : ids.length - missing.length,
+    preparingProjects,
+    fileWarnings,
+    loaded: pending || preparing ? 0 : ids.length - missing.length - preparingProjects.length,
     retry: () => void query.refetch(),
     rows,
     failed: missing.length > 0,
@@ -263,6 +294,39 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
     }),
     pending,
   };
+}
+
+// 사유별로 한 번만 센 서버의 장수다. 사진 묶음이나 맡기 대상으로 만들지 않는다.
+export function ModelHoldLine({ stop, name }: { stop: ModelStop; name?: string }) {
+  const { projectId: id, reason, count, page } = stop;
+  const known = Object.hasOwn(S.reason, reason);
+  const destination =
+    page === 'settings' && (reason === 'normal_label_required' || reason === 'normal_label_changed')
+      ? 'normal'
+      : page;
+  const paths = {
+    model: operatePath(id, 'model'),
+    settings: `/p/${id}/settings#pass-targets`,
+    region: `/p/${id}/settings/region`,
+    evidence: evidencePath(id),
+    normal: `/p/${id}/data#normal-label`,
+  };
+  return (
+    <p className="held-note small" role="status">
+      {name && (
+        <strong>
+          <bdi>{name}</bdi>
+        </strong>
+      )}
+      <Pill tone="warn">{S.count(count)}</Pill>
+      <span>{known ? S.reason[reason] : S.unknown}</span>
+      {known && Object.hasOwn(paths, destination) && (
+        <Link className="link" to={paths[destination]}>
+          {S.link[destination]}
+        </Link>
+      )}
+    </p>
+  );
 }
 
 /** 읽을 수 없어 목록에서 뺀 검사: 몇 건인지 한 줄로 말하고, 그 이름이 있는 운영 현황의 안내로 보낸다. */
@@ -379,13 +443,7 @@ export function HeldLine({
  * 오늘의 확인할 일. 역할이 할 수 있는 일로 나눈다: 재검 확인(검사 사진)이 먼저, 그다음 이름표 확인.
  * 두 목록을 한 줄로 섞지 않는다. 권하는 단추(주 단추)는 맨 위 목록의 첫 줄 하나다.
  */
-export function TodayQueue({
-  queue,
-  inspectionTotals,
-  held,
-  uncounted,
-  primary = true,
-}: {
+interface TodayQueueProps {
   queue: QueueRows;
   /** 단일 사용자의 이번 화면에서 다시 읽은 검사별 합계. 사진과 맡기는 확인 목록에서만 받습니다. */
   inspectionTotals: ReviewEntry[];
@@ -395,15 +453,77 @@ export function TodayQueue({
   held?: PassHolds | null;
   /** 이번 요약에서 세지 못한 프로젝트. 보류가 아니라고 읽지 않는다 */
   uncounted?: HomeState['uncounted'];
+  /** 오늘 전체의 읽기 실패 안내가 이 목록의 실패까지 말한다. 목록은 그리지 않아도 사람이 고른 것은 지킨다 */
+  covered?: boolean;
+}
+
+/** 한 목록에서 사람이 고른 종류와 펼친 상태 */
+interface Chosen {
+  kind: Kind | '';
+  all: boolean;
+}
+const NOTHING_CHOSEN: Chosen = { kind: '', all: false };
+
+/**
+ * 고른 종류와 `모두 보기`는 받은 답이 아니라 사람의 것이다 (LG10). 목록이 사라지는 읽기 실패와 다시 시도를 지나도 남도록
+ * 목록이 아니라 화면이 가진다.
+ */
+export function TodayQueue({ covered = false, ...props }: TodayQueueProps) {
+  const [chosen, setChosen] = useState<Readonly<Record<string, Chosen>>>({});
+  if (covered) return null;
+  const choice = (list: string) => ({
+    chosen: chosen[list] ?? NOTHING_CHOSEN,
+    onChoose: (next: Chosen) => setChosen((before) => ({ ...before, [list]: next })),
+  });
+  return (
+    <>
+      {props.queue.preparingProjects?.map((project) => (
+        <p key={project.id} className="small muted" role="status">
+          <bdi>{project.name}</bdi> · {formatShortId(project.id)} · {M.preparing}
+        </p>
+      ))}
+      {props.queue.fileWarnings?.map((project) => (
+        <p key={project.id} className="small" role="status">
+          <strong>
+            <bdi>{project.name}</bdi>
+          </strong>{' '}
+          · {S.fileWarning}
+        </p>
+      ))}
+      {props.queue.modelStops?.map(({ project, stop }) => (
+        <ModelHoldLine key={project.id + '/' + stop.reason} name={project.name} stop={stop} />
+      ))}
+      <PhotoQueues {...props} choice={choice} />
+    </>
+  );
+}
+
+function PhotoQueues({
+  queue,
+  inspectionTotals,
+  held,
+  uncounted,
+  primary = true,
+  choice,
+}: Omit<TodayQueueProps, 'covered'> & {
+  choice: (list: string) => { chosen: Chosen; onChoose: (next: Chosen) => void };
 }) {
   const { rows, failed, pending } = queue;
+  const { key, state } = useLocation();
   // 맡기·해제가 거절되면 새 목록에서 그 줄이 사라질 수 있다. 까닭은 줄이 아니라 이 화면이 가지고 있다.
   const [failure, setFailure] = useState<Failure | null>(null);
   const orphan = (shown: readonly string[]) =>
     failure && !shown.includes(failure.block) && <FormError>{failure.message}</FormError>;
   if (!rows.length) {
+    if (queue.preparing) return <PreparingRecords />;
     if (!failed && !pending) return orphan([]);
-    if (!inspectionTotals.length)
+    const excluded = new Set([
+      ...queue.missing.map(({ project }) => project.id),
+      ...(queue.preparingProjects ?? []).map((project) => project.id),
+      ...(uncounted ?? []).map((p) => p.projectId),
+    ]);
+    const known = inspectionTotals.filter(({ project }) => !excluded.has(project.id));
+    if (!inspectionTotals.length || queue.modelStops?.length)
       return (
         <>
           <QueueNotice queue={queue} />
@@ -412,17 +532,18 @@ export function TodayQueue({
       );
     // 목록을 기다리는 동안에도 이번에 확인한 재검 수는 남깁니다.
     // 첫 사진을 확인하기 전에는 이전 목록이나 확인 시작 단추를 표시하지 않습니다.
-    const total = inspectionTotals.reduce((sum, entry) => sum + entry.total, 0);
-    const trial = inspectionTotals.reduce((sum, entry) => sum + entry.trialCount, 0);
+    const { total, trialCount: trial } = countWaiting(known);
     return (
       <section className="home-block" aria-labelledby="home-review" aria-busy={pending}>
         <div className="home-head">
           <h2 id="home-review">{M.titleReview}</h2>
-          <QueueNotice queue={queue} hasTotals />
-          <p className="small muted">
-            {M.totalsOnly} {H.review.count(total)}
-            {trial > 0 && ` · ${O.trial.count(trial)}`}
-          </p>
+          <QueueNotice queue={queue} />
+          {known.length > 0 && (
+            <p className="small muted">
+              {M.totalsOnly} {H.review.count(total)}
+              {trial > 0 && ` · ${O.trial.count(trial)}`}
+            </p>
+          )}
         </div>
         {orphan([])}
       </section>
@@ -431,8 +552,11 @@ export function TodayQueue({
   const review = rows.filter((r) => isInspection(r.item) && !r.item.confirmsReject);
   const rejects = rows.filter((r) => r.item.confirmsReject);
   const labels = rows.filter((r) => !isInspection(r.item));
+  // 도우미가 질문을 가리켜 온 이동마다 거르기를 풀고 그 줄을 다시 보인다.
+  const labelList = askedQuestion(state) ? key : 'labels';
   return (
     <>
+      {queue.preparing && <PreparingRecords />}
       {orphan(
         [
           review.length > 0 && 'home-review',
@@ -442,6 +566,7 @@ export function TodayQueue({
       )}
       {review.length > 0 && (
         <QueueBlock
+          {...choice('home-review')}
           id="home-review"
           title={M.titleReview}
           queue={queue}
@@ -456,6 +581,7 @@ export function TodayQueue({
       )}
       {rejects.length > 0 && (
         <QueueBlock
+          {...choice('home-rejects')}
           id="home-rejects"
           title={M.titleRejects}
           queue={queue}
@@ -469,6 +595,8 @@ export function TodayQueue({
       )}
       {labels.length > 0 && (
         <QueueBlock
+          {...choice(labelList)}
+          key={labelList}
           id="home-labels"
           title={M.titleLabels}
           queue={queue}
@@ -483,7 +611,8 @@ export function TodayQueue({
   );
 }
 
-function QueueNotice({ queue, hasTotals = false }: { queue: QueueRows; hasTotals?: boolean }) {
+function QueueNotice({ queue }: { queue: QueueRows }) {
+  if (queue.preparing) return null;
   if (!queue.failed && !queue.pending) return null;
   const failedNames = queue.missing.map(({ project, noPhoto, checking }) => (
     <span className="queue-missing" key={project.id}>
@@ -495,9 +624,7 @@ function QueueNotice({ queue, hasTotals = false }: { queue: QueueRows; hasTotals
   return (
     <div className="row small" role={queue.failed ? 'alert' : 'status'}>
       {queue.failed ? (
-        <span className="form-error">
-          {queue.missing.length === queue.total && !hasTotals ? M.allFailed : M.failed}
-        </span>
+        <span className="form-error">{queue.loaded === 0 ? M.allFailed : M.failed}</span>
       ) : (
         <span className="muted">{M.loading}</span>
       )}
@@ -530,7 +657,11 @@ function QueueBlock({
   note = M.scope,
   held,
   uncounted,
+  chosen,
+  onChoose,
 }: {
+  chosen: Chosen;
+  onChoose: (next: Chosen) => void;
   queue: QueueRows;
   failure: Failure | null;
   onFailure: (failure: Failure | null) => void;
@@ -553,8 +684,7 @@ function QueueBlock({
   const toast = useToast();
   // 로그인 없는 단일 사용자 설치에는 나눠 맡을 사람이 없다: 맡기·맡은 사람·해제 없이 바로 확인한다.
   const shared = Boolean(useCapabilities().teamSettings);
-  const [kind, setKind] = useState<Kind | ''>('');
-  const [all, setAll] = useState(false);
+  const { kind, all } = chosen;
   const mutation = useSaveMutation({
     mutationFn: ({ id, action }: { id: string; action: Action }) => api.act(id, action),
     // 맡기를 마친 사진은 바로 엽니다. 오늘로 돌아오면 새 집계를 읽습니다.
@@ -578,7 +708,12 @@ function QueueBlock({
   const kinds = ORDER.filter((k) => rows.some((r) => r.item.kind === k));
   const active = kind && kinds.includes(kind) ? kind : '';
   const groups = groupRows(active ? rows.filter((r) => r.item.kind === active) : rows);
-  const shown = all ? groups : groups.slice(0, SHOWN);
+  const { asked, preparing } = useAskedQuestion(rows.some((r) => r.item.kind === 'expert'));
+  const busy = mutation.isPending || queue.preparing || preparing;
+  const isAsked = (g: Group) => g.kind === 'expert' && g.project.id === asked?.project;
+  const askedAt = groups.findIndex(isAsked);
+  const row = useArrival(askedAt >= 0);
+  const shown = all ? groups : groups.filter((_, i) => i < SHOWN || i === askedAt);
   const go = (id: string, item: QueueItem) => {
     const t = target(id, item);
     if (!t) return;
@@ -596,6 +731,7 @@ function QueueBlock({
       <div className="home-head">
         <h2 id={id}>{title}</h2>
         <QueueNotice queue={queue} />
+        {preparing && !queue.preparing && <PreparingRecords />}
         {inspection && shared && <p className="small muted">{note}</p>}
         <HeldLine
           projects={passProjects(rows)}
@@ -609,17 +745,16 @@ function QueueBlock({
             label={M.filter}
             value={active}
             onChange={(v) => {
-              setKind(v);
-              setAll(false);
+              onChoose({ kind: v, all: false });
             }}
             options={[
               {
                 value: '' as const,
-                label: `${queue.pending || queue.failed ? M.partial : M.all} ${num(rowCount(rows))}`,
+                label: `${queue.pending || queue.failed || queue.preparingProjects?.length ? M.partial : M.all} ${unit(rowCount(rows))}`,
               },
               ...kinds.map((k) => ({
                 value: k,
-                label: `${M.kinds[k]} ${num(rowCount(rows.filter((r) => r.item.kind === k)))}`,
+                label: `${M.kinds[k]} ${unit(rowCount(rows.filter((r) => r.item.kind === k)))}`,
               })),
             ]}
           />
@@ -632,12 +767,27 @@ function QueueBlock({
               const trial = g.items[0]?.trial;
               const label = g.disputed ? M.disputed : g.noPhoto ? M.lineNoPhoto : M.kinds[g.kind];
               const name = trial ? `${label} · ${O.trial.tag}` : label;
-              const start = (shared && g.mine[0]) || g.items[0]!;
-              const extra = detail(g, start, person);
+              // 도우미가 가리킨 질문이면 묶음의 첫 질문이 아니라 그 질문을 보이고 연다.
+              const question = index === askedAt ? asked!.item : null;
+              const mine = question ? (question.claimedBy ? [question] : []) : g.mine;
+              const held = countWaiting(question ? [question] : g.items).mine;
+              const start = question ?? ((shared && mine[0]) || g.items[0]!);
+              const extra = question
+                ? [
+                    M.opens(null, question.photoName ?? null),
+                    question.reason && M.because(question.reason),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : detail(g, start, person);
               const part = inspection ? openingRun(g.items, start) : '';
               const main = primary && index === 0;
               return (
-                <li key={g.key} className="queue-row">
+                <li
+                  key={g.key}
+                  className="queue-row"
+                  {...(question ? { ref: row, tabIndex: -1, 'aria-current': true } : {})}
+                >
                   <span className="kind">
                     <Pill>{label}</Pill>
                   </span>
@@ -661,11 +811,11 @@ function QueueBlock({
                       {(g.noPhoto ? M.count : unit)(groupCount(g))}
                       {part && ` · ${part}`}
                       {shared && ' · '}
-                      {!shared ? null : g.mine.length ? (
+                      {!shared ? null : mine.length ? (
                         <span title={M.claimRule}>
-                          {g.mine[0]!.claimedAt && formatTimeOfDay(g.mine[0]!.claimedAt)
-                            ? M.mineSince(mineCount(g), formatTimeOfDay(g.mine[0]!.claimedAt)!)
-                            : M.mine(mineCount(g))}
+                          {mine[0]!.claimedAt && formatTimeOfDay(mine[0]!.claimedAt)
+                            ? M.mineSince(held, formatTimeOfDay(mine[0]!.claimedAt)!)
+                            : M.mine(held)}
                         </span>
                       ) : (
                         M.open
@@ -678,7 +828,7 @@ function QueueBlock({
                       <Button
                         variant={main ? 'primary' : 'default'}
                         aria-label={LH.startAria(name, g.project.name)}
-                        disabled={mutation.isPending}
+                        disabled={busy}
                         onClick={() => {
                           if (start.kind !== 'expert') return go(g.project.id, start);
                           // 단일 사용자의 메모도 서버에서 이 요청만 맡아야 완료할 수 있다.
@@ -691,18 +841,18 @@ function QueueBlock({
                         {LH.start}
                       </Button>
                     ) : null}
-                    {shared && g.mine.length > 0 && (
+                    {shared && mine.length > 0 && (
                       <LinkButton
-                        disabled={mutation.isPending}
+                        disabled={busy}
                         aria-label={M.releaseAria(name, g.project.name)}
                         onClick={() =>
                           send(
                             {
                               id: g.project.id,
                               action: {
-                                item: g.mine[0]!.id,
+                                item: mine[0]!.id,
                                 action: 'release',
-                                expectedClaim: expectedClaim(g.mine[0]!),
+                                expectedClaim: expectedClaim(mine[0]!),
                               },
                             },
                             () => toast(M.released),
@@ -712,10 +862,10 @@ function QueueBlock({
                         {M.release}
                       </LinkButton>
                     )}
-                    {!shared ? null : g.mine.length ? (
+                    {!shared ? null : mine.length ? (
                       <Button
                         variant={main ? 'primary' : 'default'}
-                        disabled={mutation.isPending}
+                        disabled={busy}
                         aria-label={M.resumeAria(name, g.project.name)}
                         onClick={() => go(g.project.id, start)}
                       >
@@ -724,7 +874,7 @@ function QueueBlock({
                     ) : (
                       <Button
                         variant={main ? 'primary' : 'default'}
-                        disabled={mutation.isPending}
+                        disabled={busy}
                         aria-label={M.claimAria(name, g.project.name)}
                         onClick={() => {
                           const item = start;
@@ -744,7 +894,7 @@ function QueueBlock({
           </ul>
           {groups.length > SHOWN && (
             <div className="queue-foot">
-              <LinkButton aria-expanded={all} onClick={() => setAll(!all)}>
+              <LinkButton aria-expanded={all} onClick={() => onChoose({ kind, all: !all })}>
                 {all ? M.showFewer(title) : M.showAll(title, groups.length)}
               </LinkButton>
             </div>

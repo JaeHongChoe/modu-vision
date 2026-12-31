@@ -9,9 +9,10 @@ import {
   useProject,
   type Project,
 } from '../../api';
-import { Button, LinkButton } from '../../components/Button';
-import { PageHeading } from '../../components/PageHeading';
+import { Button } from '../../components/Button';
+import { PageHead } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { training } from '../../messages';
 import { enhancement as M } from '../../messages.enhancement';
 import { usePageTitle } from '../../usePageTitle';
 import { useRestorationChoice } from './useRestorationChoice';
@@ -88,16 +89,14 @@ export function EnhancementTrain({ project, embedded }: { project: Project; embe
   const restoration = catalogue.data.models.find((m) => m.model === 'restoration');
   return (
     <section className="screen s3">
-      <div>
-        <p className="eyebrow">{project.name}</p>
-        <PageHeading>{M.trainTitle}</PageHeading>
-        <p className="lead">{inspection ? M.trainLead : M.restorationTrainLead}</p>
-        {inspection && (
-          <LinkButton onClick={() => navigate(`/p/${project.id}/train`)}>
-            ← {M.backToTrain}
-          </LinkButton>
-        )}
-      </div>
+      <PageHead
+        {...(inspection
+          ? { back: { to: `/p/${project.id}/train`, label: training.backToTrain } }
+          : {})}
+        above={project.name}
+        title={M.trainTitle}
+        lead={inspection ? M.trainLead : M.restorationTrainLead}
+      />
       <div className="subnav" role="tablist" aria-label={M.trainTitle}>
         {(
           [

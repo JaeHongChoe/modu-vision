@@ -63,7 +63,9 @@ test('서버 폴더: 기존 설정을 이관해 보이고, 새 폴더를 등록�
   await page.getByLabel('이름', { exact: true }).fill('e2e 새 입력');
   await page.getByLabel('입력 폴더 경로').fill('/etc');
   await page.getByRole('button', { name: '등록', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('허용한 경로 안의 폴더');
+  await expect(page.getByRole('alert')).toContainText(
+    '허용하지 않은 경로입니다. 아래 ‘경로 추가’에서 먼저 허용하십시오.',
+  );
 
   await page.getByLabel('입력 폴더 경로').fill(fresh);
   await page.getByRole('button', { name: '등록', exact: true }).click();

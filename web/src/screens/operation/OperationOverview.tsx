@@ -1,9 +1,15 @@
+import { countWaiting } from '../../domain/waitingCount';
+import { PreparingRecords, preparingRecords } from '../access/recordPreparation';
+import { canTrain } from '../../domain/resumeStep';
+import { PassNote } from '../../components/ReleaseNote';
+import { release } from '../../messages.release';
+import { unknownScaleMeaning } from '../../messages.seen';
 import { OperationalNotices } from './OperationalNotices';
-import { OperatingPill } from './FilesChangedNotice';
+import { ModelStanding } from '../../components/ModelStanding';
 import { NoInspectionModel } from './BeforeDesignation';
 import { lastDeletedModel } from '../result/DeletedModel';
 import { trainingInProgress } from '../../domain/tasks';
-import { NormalLabelLink, PassSettings } from './PassSettings';
+import { forLater, NormalLabelLink, PassSettings } from './PassSettings';
 import {
   pretrainingBlocks,
   recordedPretraining,
@@ -15,7 +21,10 @@ import { stoppedRun } from '../../messages.inspect';
 import { FormError } from '../../components/FormError';
 import { useModelGate } from '../inspection/ModelGateNote';
 import { useLineQueue } from '../inspection/useLineQueue';
+import { ModelHoldLine, target } from '../access/TodayQueue';
+import { modelHold } from '../../messages.access';
 import { useSecondQueue } from '../inspection/useSecondQueue';
+import { useReception } from '../inspection/useReception';
 import { recordsQuery } from '../../domain/trends';
 import { SharedReadCode } from '../sharedReadCode';
 import { Fragment, useCallback, useContext, useId, useRef, useSyncExternalStore } from 'react';
@@ -28,12 +37,13 @@ import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/Pr
 import { permission } from '../../messages.access';
 import { common } from '../../messages';
 import {
-  useMutation,
   useQuery,
   useQueryClient,
   type QueryFilters,
   type UseQueryResult,
 } from '@tanstack/react-query';
+import { useMutation } from '../../api/cacheWrite';
+import { statusQuery } from '../../api/statusReads';
 import { useOperationDay } from '../../api/operationDay';
 import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAlerts';
 import { lineChangeUnconfirmed } from '../../api/line';
@@ -53,6 +63,7 @@ import {
   useDesignations,
   useInspections,
   useModels,
+  useRelease,
   useTrainingCatalogue,
   type InspectionRun,
   type Project,
@@ -99,6 +110,7 @@ import { LineResponseLink } from './LineResponseScreen';
 import { fieldSample, supportsOpenSummary } from './evidenceSample';
 import { FieldGroupingNote, ReadOnlyEvidence } from './ReadOnlyEvidence';
 import { TrendsLink, TrendsSummary } from './TrendsSummary';
+import { WatchDelay } from './WatchDelay';
 
 /**
  * 운영 → 현황 (운영의 첫 화면). 작업자가 먼저 볼 것은 일감이다:
@@ -162,8 +174,7 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
   const api = useApi();
   const cache = useQueryClient();
   const status = useQuery({
-    queryKey: ['operations-status', project.id],
-    queryFn: () => api.operationsStatus(project.id),
+    ...statusQuery(api, project.id),
     refetchInterval: 15_000,
   });
   // 두 요청 사이에 다른 담당자가 지정할 수 있다. 이전 모델의 합격 상태를 현재 상태로 표시하지 않는다.
@@ -292,6 +303,7 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
           active={false}
         />
       )}
+      <WatchDelay project={project} />
     </>
   );
   // 운영 모델이 없다는 안내를 첫 화면에 두도록 다른 운영 알림과 따로 놓는다. key가 있어 화면 상태가 바뀌어도 이어진다.
@@ -412,17 +424,13 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
         evidenceError={updates.error}
         checkCriterion={conflict ? checkCriterion : undefined}
         refreshEvidence={updates.isError ? () => void updates.refetch() : undefined}
+        noted={!!criterion && !forLater(project)}
       />
       {criterion}
       {activeId && (
         <>
           {!changed && !storageWarning(status.error) && (
-            <Inputs
-              project={project}
-              activeId={activeId}
-              partial={(uncertain ?? 0) > 0}
-              sources={status.data?.watches}
-            />
+            <Inputs project={project} activeId={activeId} partial={(uncertain ?? 0) > 0} />
           )}
           <Today project={project} uncertain={uncertain} />
           <TrendsSummary project={project} query={trends} />
@@ -805,7 +813,8 @@ function Todo({
   const report = trends.isSuccess && !trends.data.preparing ? trends.data : null;
   const deleted = report?.openDeletedReviews ?? 0;
   const lineCount = report?.openLineReviews;
-  const lineClear = lineCount === 0;
+  const offered = useRelease();
+  const lineClear = !offered.line || lineCount === 0;
   const records = operatePath(project.id, 'records');
   const reviewRecords = canSearch ? records + '?verdict=' + encodeURIComponent('재검') : records;
   const navigate = useNavigate();
@@ -820,16 +829,25 @@ function Todo({
   const line = useLineQueue(project);
   const shared = useContext(SharedReadCode);
   const linePending = line.enabled && line.query.isPending;
+  const linePreparing = line.enabled && preparingRecords(line.query.failureReason);
   const lineError = line.enabled && line.query.isError;
   const second = useSecondQueue(project);
-  const secondError = second.enabled && second.query.isError;
-  const secondPending = second.enabled && !secondError && !second.query.isFetchedAfterMount;
+  const secondPreparing = second.read && preparingRecords(second.query.failureReason);
+  const secondError = second.read && second.query.isError;
+  const secondPending = second.read && !secondError && second.query.isPending;
+  const stops = secondPreparing ? [] : second.stops;
+  const available = countWaiting(second.photos).total;
+  const photo = second.photos[0];
+  const route = photo && target(project.id, photo);
 
   const field = operating && showSamples ? project.passEvidence?.field : null;
   // 두 번째 확인을 기다리는 수는 담당자와 보기 전용에게만 말한다. 판정하는 검사자에게는 모두 평소의 재검이다.
   const manage = project.access?.actions.includes('manage') ?? true;
   const otherChecks = inspect && !manage ? 0 : (field?.secondChecksPending ?? 0);
   const empty =
+    !stops.length &&
+    !linePreparing &&
+    !secondPreparing &&
     !linePending &&
     !lineError &&
     line.total === 0 &&
@@ -861,6 +879,18 @@ function Todo({
       <h2 id="op-todo" className="h3">
         {M.todo.title}
       </h2>
+      {!secondPreparing &&
+        second.read &&
+        second.query.isFetchedAfterMount &&
+        second.query.isSuccess &&
+        second.query.data.modelWarnings?.[project.id] === 'model_files_unconfirmed' && (
+          <p className="small" role="status">
+            {modelHold.fileWarning}
+          </p>
+        )}
+      {stops.map((stop) => (
+        <ModelHoldLine key={stop.reason} stop={stop} />
+      ))}
       {field?.deletedReview && (
         <p className="small" role="status">
           {field.deletedSecondChecks
@@ -875,10 +905,30 @@ function Todo({
           retryLabel={M.todo.reload}
           onRetry={() => void runs.refetch()}
         />
-      ) : !runs.data ? (
+      ) : secondPreparing || (secondPending && runs.data) ? null : !runs.data ? (
         <p className="small muted" role="status">
           {M.loading}
         </p>
+      ) : stops.length ? (
+        available > 0 ? (
+          <div className="op-todo-row">
+            <div>
+              <p className="op-big">{M.todo.review(available)}</p>
+              <p className="small muted">{modelHold.available}</p>
+            </div>
+            {route && (
+              <Link
+                className="btn primary"
+                to={route.path}
+                state={{ review: true, photoId: route.state.photoId }}
+              >
+                {M.todo.start}
+              </Link>
+            )}
+          </div>
+        ) : second.lists.length ? null : (
+          <p className="small muted">{modelHold.unavailable}</p>
+        )
       ) : total > 0 && first ? (
         <div className="op-todo-row">
           <div>
@@ -943,12 +993,17 @@ function Todo({
           )}
         </div>
       )}
-      {(linePending || secondPending) && !runs.isPending && (
-        <p className="small muted" role="status">
-          {M.loading}
-        </p>
+      {linePreparing || secondPreparing ? (
+        <PreparingRecords />
+      ) : (
+        (linePending || secondPending || removed.isPending) &&
+        !runs.isPending && (
+          <p className="small muted" role="status">
+            {M.loading}
+          </p>
+        )
       )}
-      {lineError ? (
+      {linePreparing ? null : lineError ? (
         <div className="row">
           <FormError>{M.todo.lineError}</FormError>
           {!shared?.(line.query.error) && !storageWarning(line.query.error) && (
@@ -983,9 +1038,9 @@ function Todo({
         )
       )}
       {line.open.error && <FormError>{line.open.error.message}</FormError>}
-      {secondError ? (
+      {secondPreparing ? null : secondError ? (
         <div className="row">
-          <FormError>{M.todo.secondError}</FormError>
+          <FormError>{second.shared ? M.todo.secondError : M.runsFailed}</FormError>
           {!shared?.(second.query.error) && !storageWarning(second.query.error) && (
             <Button
               size="sm"
@@ -1008,13 +1063,17 @@ function Todo({
                 {list.rejects ? (
                   <> {M.todo.rejectsApart}</>
                 ) : (
-                  total > 0 && <> {M.todo.secondIncluded}</>
+                  !stops.length && total > 0 && <> {M.todo.secondIncluded}</>
                 )}
               </p>
               {list.trialCount > 0 && <Pill tone="warn">{O.trial.count(list.trialCount)}</Pill>}
             </div>
             <Button
-              variant={total > waiting || line.total || index > 0 ? 'default' : 'primary'}
+              variant={
+                (stops.length ? available : total - waiting) > 0 || line.total || index > 0
+                  ? 'default'
+                  : 'primary'
+              }
               size="big"
               aria-label={(list.rejects ? M.todo.rejectsStartAria : M.todo.secondStartAria)(
                 list.total,
@@ -1161,7 +1220,10 @@ function Status({
   checkCriterion,
   evidenceError,
   refreshEvidence,
+  noted,
 }: {
+  /** 바로 아래 자동 합격 기준 카드가 잠금 문장을 말한다 */
+  noted: boolean;
   project: Project;
   clock?: InputClock;
   activeId: string | null;
@@ -1188,19 +1250,24 @@ function Status({
       : recordedModelName(saved?.modelDisplayName, id);
     return title === number ? title : `${title} (${number})`;
   };
+  const { automaticPass } = useRelease();
   const fallback = useFieldLimit(project, activeId);
   // 다시 학습해야 풀리는 보류. 조건을 채워 풀리는 보류와 달리 지금 할 일이 있으므로 한 문장으로 남긴다.
   const retrain =
     (inputs.isSuccess &&
       inputs.data.activeModelId === activeId &&
-      fieldLimit(inputs.data.trainingHold)) ||
+      fieldLimit(inputs.data.trainingHold, automaticPass, undefined, canTrain(project))) ||
     null;
   const limit = retrain ?? fallback;
   const e = project.passEvidence;
+  // 아래 자동 합격 기준 카드와 같은 규칙이다. 이미 있는 근거와 놓친 불량은 숨기지 않는다.
+  const sorts = project.classificationMode === 'sorting' || (!e && forLater(project));
   const own = e && (e.modelId === null || e.modelId === activeId);
   const areaHold = inputs.isSuccess ? inputs.data.passCriterion?.regionHold : null;
   const reentry = own && e.reason === 'redesignation_confirmation_required';
-  const state = reentry ? 'held' : own ? evidenceState(e) : null;
+  const state = reentry ? 'held' : own ? (automaticPass ? evidenceState(e) : 'held') : null;
+  const summary =
+    own && !automaticPass && !reentry ? evidenceSummary(e, person, false, canTrain(project)) : null;
   // 저장 평가의 사진 수와 분리한다. 재지정 보류 중에는 재지정 이후의 확인 수만 먼저 보인다.
   const field = !reentry && activeId && e?.modelId === activeId ? e.field : null;
   const sample = own ? fieldSample(e) : null;
@@ -1269,7 +1336,7 @@ function Status({
           <dt>{M.state.model}</dt>
           <dd>
             <b>{activeId ? modelName(activeId) : M.state.noModel}</b>{' '}
-            {stopped && <OperatingPill stopped />}{' '}
+            {stopped && <ModelStanding operating stopped />}{' '}
             {entry && (
               <span className="muted">
                 {M.state.designated(
@@ -1282,18 +1349,19 @@ function Status({
               {M.state.history}
             </Link>
           </dd>
-          {stopped && project.classificationMode !== 'sorting' && (
+          {stopped && !sorts && (
             <>
               <dt>{M.state.autoPass}</dt>
               <dd>
                 <Pill tone={TONE.held}>{E.state.held}</Pill> {O.filesChanged.short}
+                {!noted && <PassNote />}
               </dd>
             </>
           )}
           {!stopped &&
             !e &&
             activeId &&
-            project.classificationMode !== 'sorting' &&
+            !sorts &&
             (project.passState || project.task === 'goodbad' || project.task === 'kinds') && (
               <>
                 <dt>{M.state.autoPass}</dt>
@@ -1315,15 +1383,18 @@ function Status({
                     <>
                       <Pill tone="warn">{E.state.held}</Pill> {M.passCriterion.held}
                     </>
+                  ) : !automaticPass ? (
+                    <Pill tone="warn">{E.state.held}</Pill>
                   ) : (
                     <span className="muted">
                       {inputs.isLoading ? M.loading : M.state.notMeasured}
                     </span>
                   )}
+                  {!noted && <PassNote />}
                 </dd>
               </>
             )}
-          {!stopped && e && project.classificationMode !== 'sorting' && (
+          {!stopped && e && !sorts && (
             <>
               <dt>{M.state.autoPass}</dt>
               <dd>
@@ -1367,7 +1438,7 @@ function Status({
                       </span>
                     ) : reentry ? (
                       <>
-                        {M.state.reentryHold(e.reentry)}{' '}
+                        {M.state.reentryHold(e.reentry, automaticPass)}{' '}
                         <Link
                           className="link"
                           to={helpPath('auto-pass', '이전-운영-모델을-다시-지정할-때')}
@@ -1380,9 +1451,9 @@ function Status({
                       </>
                     ) : // 보류의 이유와 조건은 결과 확인에 한 번만 있다. 여기에는 표시와 연결, 다시 학습하라는 안내만 둔다.
                     state === 'held' ? (
-                      retrain
+                      (retrain ?? (summary === release.automaticPass ? null : summary))
                     ) : (
-                      (limit ?? evidenceSummary(e, person))
+                      (limit ?? evidenceSummary(e, person, false, canTrain(project)))
                     )}{' '}
                     {missed !== null && missed > 0 && (
                       <p role="status">
@@ -1414,6 +1485,7 @@ function Status({
                 ) : (
                   <span className="muted">{M.state.otherModel}</span>
                 )}
+                {!inputs.isError && !noted && <PassNote />}
               </dd>
               {inputs.isSuccess &&
                 field &&
@@ -1443,19 +1515,20 @@ function Inputs({
   project,
   activeId,
   partial,
-  sources,
 }: {
   project: Project;
   activeId: string;
   partial: boolean;
-  sources: OperationsStatus['watches'] | undefined;
 }) {
   const runs = useInspections(project.id);
   const today = useToday(project.id);
-  const site = useApi().site;
+  const { line } = useRelease();
+  const lineShown = Boolean(useApi().site) && line;
   const navigate = useNavigate();
   const manage = project.access?.actions.includes('manage') ?? true;
   const watches = (runs.data ?? []).filter(watching);
+  // 읽지 못했다는 안내와 다시 읽는 단추는 위의 운영 알림에 있다. 여기서는 검사마다 모른다고만 한다.
+  const reception = useReception(project.id, watches);
   const last = (runId: string) => {
     if (today.isError) return M.inputs.unknown;
     if (!today.data) return today.isLoading ? M.inputs.loading : null;
@@ -1498,9 +1571,7 @@ function Inputs({
             const waiting = unprocessedCount(r);
             const interrupted = isInterruptedWatch(r);
             const markers = markerWait(r);
-            const silent =
-              r.state === 'running' &&
-              !!sources?.find((source) => source.id === r.id)?.inputStopped;
+            const arriving = r.state === 'running' ? reception.of(r.id) : null;
             const label = `${M.inputs.watch} · ${r.watch?.folder ?? formatRunName(r.createdAt, r.id)}`;
             return (
               <li key={r.id}>
@@ -1510,14 +1581,14 @@ function Inputs({
                     tone={
                       interrupted
                         ? 'bad'
-                        : r.state === 'running' && !waitsToStore(r) && !silent
+                        : arriving === 'receiving' && !waitsToStore(r)
                           ? 'ok'
                           : 'warn'
                     }
                   >
-                    {waitsToStore(r)
-                      ? runStateText(r)
-                      : (M.inputs.watchState[silent ? 'silent' : r.state] ?? r.state)}
+                    {arriving
+                      ? runStateText(r, arriving)
+                      : (M.inputs.watchState[r.state] ?? r.state)}
                   </Pill>
                   {r.modelId !== activeId && <Pill tone="warn">{M.inputs.otherModel}</Pill>}
                 </span>
@@ -1550,7 +1621,7 @@ function Inputs({
         </ul>
       )}
       {runs.isSuccess && watches.length > 0 && <p className="small muted">{M.inputs.watchNote}</p>}
-      {site && (
+      {lineShown && (
         <p className="small">
           <b>{M.inputs.line}</b>{' '}
           <span className="muted">
@@ -1629,6 +1700,7 @@ function TodayFigures({
   projectId: string;
   uncertain: number | null;
 }) {
+  const { line } = useRelease();
   const c = state.counts;
   const { withoutEnlargement = 0, unknownScale = 0 } = c.humanPasses ?? {};
   const incomplete = state.excluded || (uncertain ?? 0) > 0;
@@ -1746,13 +1818,18 @@ function TodayFigures({
           {unknownScale > 0 && (
             <p>
               {M.today.unknownScale} {n(unknownScale)}
+              <span className="muted"> · {unknownScaleMeaning}</span>
             </p>
           )}
         </div>
       )}
       {(c.quick ?? 0) > 0 && <p className="small">{M.today.quick(c.quick!)}</p>}
       <Fold summary={M.today.method}>
-        {[...(c.trial > 0 ? [T.apart] : []), ...M.today.methodLines].map((line) => (
+        {[
+          ...(c.trial > 0 ? [T.apart] : []),
+          ...M.today.methodLines,
+          ...(line ? [M.today.methodLine] : []),
+        ].map((line) => (
           <p key={line} className="small">
             {line}
           </p>

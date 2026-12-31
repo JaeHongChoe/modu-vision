@@ -285,8 +285,12 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
     const openDetails = async (modelId: string) => {
       const shown = models.getByRole('button', { name: '평가·설정 접기' });
       if (await shown.count()) await shown.click();
+      // 시험 사진을 이미 썼다는 사실은 펼치지 않아도 모델의 줄에 보인다
+      await expect(rowOf(modelId).locator('.model-facts')).toContainText(
+        '시험 사진 사용 · 모델 비교',
+      );
       await rowOf(modelId).getByRole('button', { name: '평가·설정 보기' }).click();
-      await expect(details).toContainText('시험 사진 사용 · 모델 비교');
+      await expect(details).toBeVisible();
     };
     for (const m of pair) await openDetails(m.id);
     const listed = await api<{ items: { testPhotoUses?: string[] }[] }>(

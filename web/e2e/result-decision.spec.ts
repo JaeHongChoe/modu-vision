@@ -34,7 +34,7 @@ for (const [scene, missed, locations] of [
     await designate.click();
     const dialog = page.getByRole('alertdialog');
     await expect(dialog.getByRole('row', { name: /^놓친 불량/ })).toContainText(
-      `검증에서 놓친 불량 ${missed}장`,
+      `검증 ${missed}장 / 19장`,
     );
     await expect(dialog.getByRole('row', { name: /^위치를 찾지 못한 불량 사진/ })).toContainText(
       `검증 ${locations}장`,
@@ -160,7 +160,7 @@ test('운영 모델 지정 창: 숫자와 한 줄 판정이 먼저, 자세한 �
   // 경고는 한 문장만 펼쳐 두고 나머지는 한 접힘에 있다
   await expect(dialog.locator('.dd-verdict > p')).toHaveCount(1);
   await expect(dialog.locator('.dd-verdict')).toContainText(
-    /불량 [\d,]+장이 합격 후보입니다\.|합격 후보로 본 불량 · 시험 [\d,]+장 · 검증 [\d,]+장/,
+    /불량 [\d,]+장이 합격 후보입니다\.|불량 [\d,]+장을 놓쳤습니다/,
   );
   await expect(dialog.locator('.dd-verdict')).not.toContainText('사유를 적으십시오');
   await expect(dialog.getByTestId('designation-daily')).toBeVisible();
@@ -214,9 +214,12 @@ test('운영 모델 유무와 관계없이 지정 사유와 단추가 긴 표와
       await expect(confirm).toBeDisabled();
       await dialog.getByText('자세히: 바뀌는 것과 판정 기준').click();
       await dialog.getByTestId('routing-forecast').scrollIntoViewIfNeeded();
-      await visible();
-      await dialog.getByText('지정 사유를 두 글자 이상 적으십시오.').click();
+      // 긴 설명을 내려 읽는 동안에도 단추와 남은 일이 보이고, 누르면 사유 칸 전체가 단추 위에 나온다
+      const needed = dialog.getByRole('button', { name: '지정 사유를 두 글자 이상 적으십시오.' });
+      for (const part of [needed, confirm]) await expect(part).toBeInViewport({ ratio: 1 });
+      await needed.click();
       await expect(field).toBeFocused();
+      await visible();
       await field.fill('확인');
       await expect(confirm).toBeEnabled();
       await visible();

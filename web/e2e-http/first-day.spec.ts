@@ -27,21 +27,25 @@ async function capture(page: Page, name: string) {
   await page.emulateMedia({ colorScheme: 'light' });
 }
 
-test('결과 화면은 놓친 불량이 없으면 첫 폴더 검사를, 있으면 모델 개선을 지정보다 먼저 권한다', async ({
+test('결과 화면은 비교한 사진이 적으면 사진 추가를, 놓친 불량이 있으면 모델 개선을 지정보다 먼저 권한다', async ({
   page,
 }) => {
   const ids = JSON.parse(await fixture('evaluation_fixture', 'binary')) as Record<string, string>;
 
   await page.goto(`/p/${ids.zero}/result`);
-  await expect(usebar(page)).toContainText('놓친 사진이 없습니다.');
-  await expect.poll(() => visibleActions(page)).toEqual(['폴더 검사 시작', '운영 모델로 지정…']);
+  // 불량 한 장으로는 놓치지 않았다고 말하지 않는다: 사진 추가가 먼저이고, 첫 폴더 검사도 바로 할 수 있다.
+  await expect(usebar(page)).toContainText('비교한 불량 1장, 양품 1장으로는 부족합니다.');
+  await expect(usebar(page)).not.toContainText('놓친 사진이 없습니다');
+  await expect
+    .poll(() => visibleActions(page))
+    .toEqual(['사진 추가', '운영 모델로 지정…', '폴더 검사 시작']);
   await usebar(page).scrollIntoViewIfNeeded();
   await capture(page, '1-result-no-miss');
 
   await page.goto(`/p/${ids.missed}/result`);
-  // 비교한 불량 한 장을 놓쳤으므로 재학습을 먼저 권한다.
+  // 비교한 불량 한 장을 놓쳤다. 이름표마다 사진이 모자라므로 서버는 다시 학습하기 전에 사진 추가를 권한다.
   await expect(page.getByTestId('decision-strip')).toContainText('불량 1장 중 1장을 놓쳤습니다.');
-  await expect.poll(() => visibleActions(page)).toEqual(['고급 학습으로 다시 학습']);
+  await expect.poll(() => visibleActions(page)).toEqual(['사진 추가', '모델 목록에서 고르기']);
   await usebar(page).scrollIntoViewIfNeeded();
   await capture(page, '1-result-missed');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -62,7 +66,7 @@ test('결과 화면은 놓친 불량이 없으면 첫 폴더 검사를, 있으�
   await api(`/projects/${ids.zero}/models/${MODEL}/active`, { reason: '첫 운영 시험' }, 'PUT');
   await page.goto(`/p/${ids.zero}/result`);
   await expect(page.locator('.result-title')).toContainText('운영 중');
-  await expect.poll(() => visibleActions(page)).toEqual(['폴더 검사 시작']);
+  await expect.poll(() => visibleActions(page)).toEqual(['사진 추가', '폴더 검사 시작']);
 });
 
 test('불량 위치를 찾지 못한 모델은 결과와 현황 어디에서도 폴더 검사를 권하지 않는다', async ({
@@ -183,7 +187,8 @@ test('양품만 있으면 불량 사진 추가를 먼저 권하고 합성 실험
   const reason = await anomalyReason();
   await expect(anomalyLink(page)).toHaveCount(reason ? 0 : 1);
   await expect(main).toContainText(
-    reason ?? '불량 사진으로 검증하기 전까지 합격 후보는 항상 사람이 확인합니다.',
+    reason ??
+      '불량을 놓치는지는 불량 사진으로만 확인할 수 있습니다. 합격 후보는 사람이 확인합니다.',
   );
   await capture(page, reason ? '2-good-only-no-engine' : '2-good-only');
 
@@ -205,7 +210,7 @@ test('이상 영역 학습 환경이 있으면 양품만 있는 프로젝트에�
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('radio', { name: /^양품 사진으로 이상 영역 찾기/ })).toBeChecked();
   await expect(page.locator('label.taskcard:has(:checked)')).toContainText(
-    '불량 사진으로 검증하기 전까지 합격 후보는 항상 사람이 확인합니다.',
+    '불량을 놓치는지는 불량 사진으로만 확인할 수 있습니다. 합격 후보는 사람이 확인합니다.',
   );
   await capture(page, '2-anomaly-start');
   await page.locator('#main').getByRole('button', { name: '프로젝트 만들기', exact: true }).click();
@@ -302,6 +307,8 @@ test('학습 전에 어느 이름표가 양품인지 한 번 묻고, 답한 이�
   await expect(next).toHaveCount(0);
   await expect(bar).toContainText('나머지 이름표는 모두 불량으로 봅니다.');
   await expect(bar).not.toContainText('제안합니다');
+  // 같은 물음을 오른쪽 칸에서 되풀이하지 않는다. 답한 뒤에 그 칸이 나온다
+  await expect(normal).toHaveCount(0);
   // 위쪽의 학습 단계로도 물음을 건너뛰지 않는다
   await expect(
     page.locator('header').getByRole('button', { name: '학습', exact: true }),
@@ -365,7 +372,8 @@ test('양품으로 보이는 이름은 제안만 하고, 확인하기 전에는 
   await expect(question.getByRole('button', { name: '양품 · 5장' })).toHaveClass(/primary/);
   await expect(question.getByRole('button', { name: '불량 · 5장' })).not.toHaveClass(/primary/);
   await expect(next).toHaveCount(0);
-  await expect(normal).toHaveValue('');
+  // 묻는 동안 오른쪽 칸은 없다. 제안한 이름이 고른 것처럼 보이는 곳도 없다
+  await expect(normal).toHaveCount(0);
   await capture(page, '5-suggest');
   await page.setViewportSize({ width: 390, height: 844 });
   await capture(page, '5-suggest-narrow');

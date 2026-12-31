@@ -35,7 +35,12 @@ import {
   unsavedTime,
 } from './AccountSecurity';
 import { Button } from '../components/Button';
-import { AccountActionNotice, useAccountAction, type AccountFailure } from './AccountActions';
+import {
+  AccountActionNotice,
+  useAccountAction,
+  useDraftLoss,
+  type AccountFailure,
+} from './AccountActions';
 import { BrandMark } from '../components/icons';
 import { LoadingBlock, RetryNotice } from '../components/StateMessage';
 import { Handover, type HandoverPassword } from './admin/Handover';
@@ -80,6 +85,7 @@ import {
 
 import { OtherPerson } from './OtherPerson';
 import { OwnPages } from './OwnPages';
+import { draftsHeld, releaseDrafts } from './reading/windowDraft';
 import { dropAnswers, onOtherTab, openToday, tellOtherTabs } from './signInKeeping';
 
 import './team.css';
@@ -199,6 +205,7 @@ function FirstPassword({
         >
           {M.logout}
         </Button>
+        {firstExit.question}
       </div>
     </main>
   );
@@ -223,6 +230,8 @@ export function TeamSession({ children }: { children: ReactNode }) {
   const signedIn = useRef(false);
   /** 이 문서가 화면을 보여 준 마지막 계정. 다른 사람이 로그인하면 문서를 버리고 오늘을 새로 연다. */
   const holder = useRef<string | null>(null);
+  const holderName = useRef<string | null>(null);
+  const loss = useDraftLoss();
   /** 이 탭의 사람이 아닌 사람이 로그인했는데, 저장하지 않은 편집 때문에 탭을 떠나지 않았다 */
   const [taken, setTaken] = useState(false);
   const leaving = useRef(false);
@@ -239,7 +248,10 @@ export function TeamSession({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (user) {
       signedIn.current = true;
-      if (!user.password_change_required) holder.current = user.id;
+      if (!user.password_change_required) {
+        holder.current = user.id;
+        holderName.current = user.username;
+      }
       if (user.session) absoluteSeconds.current = user.session.absolute_seconds;
     }
   }, [user]);
@@ -390,7 +402,9 @@ export function TeamSession({ children }: { children: ReactNode }) {
         carried={carried}
         onDone={() => {
           carried.current = undefined;
-          if ((holder.current && holder.current !== user.id) || refusedAddress(user)) {
+          const another = !!holder.current && holder.current !== user.id;
+          if (another || refusedAddress(user)) {
+            if (another || draftsHeld()) releaseDrafts();
             openToday();
             return;
           }
@@ -445,7 +459,11 @@ export function TeamSession({ children }: { children: ReactNode }) {
                 : !user.sso_linked
                   ? { note: accountText.detached }
                   : ssoName
-                    ? { label: S.renew(ssoName), note: S.renewNote, onClick: startSso }
+                    ? {
+                        label: S.renew(ssoName),
+                        note: S.renewNote,
+                        onClick: () => void loss.ask('company').then((go) => go && startSso()),
+                      }
                     : {
                         label: common.retry,
                         note: SA.loadFailed,
@@ -460,6 +478,7 @@ export function TeamSession({ children }: { children: ReactNode }) {
         <HeaderNotices.Provider value={notices}>
           <LateNotice.Provider value={setLateNotice}>
             <OwnReset.Provider value={afterOwnReset}>
+              {loss.question}
               <OwnPages person={user.id}>
                 <PeopleProvider>{children}</PeopleProvider>
               </OwnPages>
@@ -478,6 +497,8 @@ export function TeamSession({ children }: { children: ReactNode }) {
           e.preventDefault();
           if (pending) return;
           const data = Object.fromEntries(new FormData(e.currentTarget));
+          // 앞사람과 글자까지 같은 아이디가 아니면 잃을 초안이 있을 때 먼저 묻는다
+          if (!(await loss.ask('account', data.username === holderName.current))) return;
           setPending(true);
           try {
             const result = await session<{ user: User; session: User['session'] }>(
@@ -493,12 +514,21 @@ export function TeamSession({ children }: { children: ReactNode }) {
               closeSignIn(result.user.password_change_required ? result.user.id : undefined);
             else holdSignIn(result.user.id);
             if ((another || refusedAddress(result.user)) && !result.user.password_change_required) {
+              // 앞사람의 읽기 초안을 두고 떠날지 다음 사람에게 묻지 않는다. 창의 저장소에 있으면 본인에게 돌아간다.
+              if (another || draftsHeld()) releaseDrafts();
               openToday();
               return;
             }
             // 자리를 비운 동안 서버의 판정 안내가 바뀌었을 수 있다. 같은 주소에서 새 화면과 새 세션을 읽는다.
             // 임시 비밀번호나 저장소에 남길 수 없던 미저장 알림은 메모리에서 계속 전달한다.
-            if (ended && !result.user.password_change_required && (!unsaved || readUnsaved())) {
+            // 창의 저장소에 남길 수 없던 읽기 초안도 문서와 함께 사라지므로, 그때는 다시 읽지 않고 이어서 저장한다.
+            if (
+              ended &&
+              !result.user.password_change_required &&
+              (!unsaved || readUnsaved()) &&
+              draftsHeld()
+            ) {
+              releaseDrafts();
               location.reload();
               return;
             }
@@ -574,6 +604,7 @@ export function TeamSession({ children }: { children: ReactNode }) {
         {ssoName && <SsoSignIn name={ssoName} />}
         <p className="small muted">{U.browsers}</p>
       </form>
+      {loss.question}
     </main>
   );
 }
@@ -584,7 +615,8 @@ const ssoInformational = (code: string) =>
 
 export function AccountHeader() {
   const user = useContext(Context);
-  const person = usePersonName();
+  // 본인이 어느 계정으로 로그인했는지는 표시 이름만으로 알 수 없다.
+  const person = usePersonName(true);
   const people = useContext(People);
   const menu = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
@@ -595,7 +627,7 @@ export function AccountHeader() {
     setExpanded(false);
     setError(null);
   };
-  const { pending, run } = useAccountAction((problem) => {
+  const { pending, run, question } = useAccountAction((problem) => {
     if (!menu.current) return;
     if (!problem || menu.current.open) setError(problem);
     if (!problem || !menu.current.open) showLateNotice(problem);
@@ -608,7 +640,7 @@ export function AccountHeader() {
     return () => document.removeEventListener('pointerdown', dismiss);
   }, []);
   if (!user) return null;
-  return (
+  const options = (
     <details
       ref={menu}
       className="account-menu"
@@ -694,7 +726,7 @@ export function AccountHeader() {
         {/* 이 계정의 모든 세션을 끝낸다 (잃어버린 기기, 공용 PC). 다시 로그인하면 되므로 확인 상자는 두지 않는다. */}
         <button
           type="button"
-          className="btn ghost"
+          className="btn"
           aria-disabled={!!pending}
           aria-busy={pending === 'everywhere'}
           title={M.logoutEverywhereNote}
@@ -716,6 +748,12 @@ export function AccountHeader() {
         )}
       </div>
     </details>
+  );
+  return (
+    <>
+      {options}
+      {question}
+    </>
   );
 }
 
@@ -928,6 +966,7 @@ export function UsersScreen() {
           )}
           {directory.isError && !message?.review && (
             <ReadFailure
+              block={!storageWarning(directory.error)}
               standalone
               error={directory.error}
               message={U.failed}

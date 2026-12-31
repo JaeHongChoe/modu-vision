@@ -1,3 +1,4 @@
+import { hashKey } from '@tanstack/react-query';
 import type { ReadingBox, Reading, TextRule } from '../api/reading';
 import { sfResult } from '../messages.sfResult';
 
@@ -236,72 +237,195 @@ export const emptyDraft = (): ReadingDraft => ({
   automatic: false,
 });
 
-// 팀에서는 계정마다 따로 둔다. 작성자가 없는 이전 버전의 초안은 누구에게도 보이지 않고 지우지도 않는다.
-// 로그인 없이 쓰는 설치는 이전 키를 그대로 쓴다.
-const storageKey = (projectId: string, owner?: string) =>
+export type DraftPart = 'reference' | 'regions' | 'rules' | 'answers' | 'settings';
+
+/** 두 초안에서 서로 다른 부분. 비어 있으면 같은 초안이다. 설정처럼 그림에서 보이지 않는 차이도 이름으로 알린다. */
+export function draftDifferences(a: ReadingDraft, b: ReadingDraft): DraftPart[] {
+  const shared = new Set(
+    b.regions.map((r) => r.id).filter((id) => a.regions.some((r) => r.id === id)),
+  );
+  const parts = (d: ReadingDraft): Record<DraftPart, unknown> => ({
+    reference: d.referencePhotoId ?? null,
+    regions: d.regions.map((r) => [r.id, r.box ?? null]),
+    // 한쪽에만 있는 영역은 이미 영역의 차이다
+    rules: Object.fromEntries(
+      d.regions.filter((r) => shared.has(r.id)).map((r) => [r.id, cleanRule(r.rule)]),
+    ),
+    answers: [
+      d.calibration.filter((c) => c.texts.length > 0),
+      d.answerRegionIds ?? null,
+      d.checkAnswers ?? false,
+    ],
+    settings: [d.detector, d.recognizer, d.enhanced, d.automatic],
+  });
+  const [one, two] = [parts(a), parts(b)];
+  return (Object.keys(one) as DraftPart[]).filter((k) => hashKey([one[k]]) !== hashKey([two[k]]));
+}
+
+// 팀에서는 계정마다 따로 둔다. 로그인 없이 쓰는 설치의 이름에는 계정이 없다.
+const named = (name: string, projectId: string, owner?: string) =>
   owner === undefined
-    ? `mv-reading-draft:${projectId}`
-    : `mv-reading-draft:team/${encodeURIComponent(owner)}/${projectId}`;
+    ? `${name}:${projectId}`
+    : `${name}:team/${encodeURIComponent(owner)}/${projectId}`;
 
-/** 영역과 정답은 리더를 만들기 전에는 서버에 없다. 화면을 오가도 남도록 이 브라우저에만 보관한다. */
-export function loadDraft(
-  projectId: string,
-  storage: Pick<Storage, 'getItem'> | null,
-  owner?: string,
-): ReadingDraft {
-  try {
-    const raw = storage?.getItem(storageKey(projectId, owner));
-    if (!raw) return emptyDraft();
-    const v = JSON.parse(raw) as Partial<StoredDraft>;
-    delete v.unsent;
-    return { ...emptyDraft(), ...v, regions: Array.isArray(v.regions) ? v.regions : [] };
-  } catch {
-    return emptyDraft();
-  }
+export type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+const asDraft = (v: Partial<ReadingDraft>): ReadingDraft => ({
+  ...emptyDraft(),
+  ...v,
+  regions: Array.isArray(v.regions) ? v.regions : [],
+  calibration: Array.isArray(v.calibration) ? v.calibration : [],
+});
+
+/**
+ * 이 창이 보내지 않은 내용 (sessionStorage). 다시 불러오거나 복제한 창, 되살린 창이 찾는다.
+ * 찾은 것은 사람에게 묻기 전에 보내지 않으므로, 누가 언제 남겼는지는 적지 않는다.
+ */
+export interface UnsentDraft {
+  draft: ReadingDraft;
 }
 
-/** 서버가 받았다고 답하지 않은 사본. revision은 그 변경을 시작한 서버 초안이며, 서버에 초안이 없었으면 null이다. */
-interface StoredDraft extends ReadingDraft {
-  unsent?: { revision: string | null };
-}
+const unsentKey = (projectId: string, owner?: string) =>
+  named('mv-reading-unsent', projectId, owner);
 
-/** 이 브라우저에 남은 사본이 서버에 저장되지 못한 것이면 그 사본과 시작한 서버 초안 */
-export function loadUnsent(
+export function readUnsent(
   projectId: string,
-  storage: Pick<Storage, 'getItem'> | null,
+  storage: Store | null,
   owner?: string,
-): { draft: ReadingDraft; revision: string | null } | null {
+): UnsentDraft | null {
   try {
-    const raw = storage?.getItem(storageKey(projectId, owner));
-    const unsent = raw ? (JSON.parse(raw) as Partial<StoredDraft>).unsent : undefined;
-    return unsent
-      ? { draft: loadDraft(projectId, storage, owner), revision: unsent.revision ?? null }
-      : null;
+    const v = JSON.parse(
+      storage?.getItem(unsentKey(projectId, owner)) ?? 'null',
+    ) as UnsentDraft | null;
+    return v?.draft ? { draft: asDraft(v.draft) } : null;
   } catch {
     return null;
   }
 }
 
-export function saveDraft(
-  projectId: string,
-  draft: ReadingDraft,
-  storage: Pick<Storage, 'setItem'> | null,
+/** 이 계정이 이 창에 보내지 않은 내용을 남긴 프로젝트 */
+export function unsentProjects(
+  storage: Pick<Storage, 'length' | 'key'> | null,
   owner?: string,
-  unsent?: StoredDraft['unsent'],
-): void {
+): string[] {
+  const start = unsentKey('', owner);
   try {
-    storage?.setItem(
-      storageKey(projectId, owner),
-      JSON.stringify(unsent ? { ...draft, unsent } : draft),
-    );
+    return Array.from({ length: storage?.length ?? 0 }, (_, i) => storage!.key(i) ?? '')
+      .filter((key) => key.startsWith(start) && (owner !== undefined || !key.includes(':team/')))
+      .map((key) => key.slice(start.length));
   } catch {
-    /* 저장할 수 없어도 화면은 그대로 쓴다 */
+    return [];
   }
 }
 
-export function browserStorage(): Storage | null {
+/**
+ * 이 창의 저장소에 남겼으면 true. null이면 지운다.
+ * 남기지 못하면 앞서 남긴 것도 지운다. 두면 다시 불러온 뒤에 사람이 이미 되돌린 옛 변경을 권한다.
+ */
+export function writeUnsent(
+  projectId: string,
+  value: UnsentDraft | null,
+  storage: Store | null,
+  owner?: string,
+): boolean {
   try {
-    return typeof localStorage === 'undefined' ? null : localStorage;
+    if (value) storage?.setItem(unsentKey(projectId, owner), JSON.stringify(value));
+    else storage?.removeItem(unsentKey(projectId, owner));
+    return storage !== null;
+  } catch {
+    if (value) writeUnsent(projectId, null, storage, owner);
+    return false;
+  }
+}
+
+/** 이전 버전이 localStorage에 남긴 사본. 이 버전은 읽고 지우기만 하고 쓰지 않는다. */
+export interface OldCopy {
+  raw: string;
+  draft: ReadingDraft;
+  /** 서버가 받은 내용이라고 적혀 있다. 보내지 않은 것이 없다 */
+  confirmed: boolean;
+  /** 다른 창이 남긴, 보내지 못한 초안들 */
+  others: ReadingDraft[];
+}
+
+const oldKey = (projectId: string, owner?: string) => named('mv-reading-draft', projectId, owner);
+
+/** 팀에서는 계정이 적힌 사본만 읽는다. 작성자를 모르는 사본은 누구에게도 보이지 않고 지우지도 않는다. */
+export function readOldCopy(
+  projectId: string,
+  storage: Store | null,
+  owner?: string,
+): OldCopy | null {
+  try {
+    const raw = storage?.getItem(oldKey(projectId, owner));
+    if (!raw) return null;
+    const v = JSON.parse(raw) as Partial<ReadingDraft> & {
+      unsent?: unknown;
+      base?: unknown;
+      others?: ({ draft?: Partial<ReadingDraft> } | null)[];
+    };
+    const confirmed = !v.unsent && typeof v.base === 'string';
+    const others = (Array.isArray(v.others) ? v.others : []).flatMap((o) =>
+      o?.draft ? [asDraft(o.draft)] : [],
+    );
+    for (const key of ['unsent', 'base', 'others'] as const)
+      delete (v as Record<string, unknown>)[key];
+    return { raw, draft: asDraft(v), confirmed, others };
+  } catch {
+    return null;
+  }
+}
+
+/** 읽은 뒤에 이전 버전의 창이 새로 쓴 사본은 지우지 않는다. */
+export function removeOldCopy(
+  projectId: string,
+  raw: string,
+  storage: Store | null,
+  owner?: string,
+) {
+  try {
+    if (storage?.getItem(oldKey(projectId, owner)) === raw)
+      storage.removeItem(oldKey(projectId, owner));
+  } catch {
+    /* 저장소를 쓸 수 없는 브라우저 */
+  }
+}
+
+const answeredKey = (projectId: string, owner?: string) =>
+  named('mv-reading-answered', projectId, owner);
+
+/** 이전 버전의 사본에 든 초안 가운데 이 창에서 이미 답한 것 (sessionStorage). 사본을 지울 때 함께 지운다. */
+export function readAnswered(
+  projectId: string,
+  storage: Store | null,
+  owner?: string,
+): ReadingDraft[] {
+  try {
+    const v: unknown = JSON.parse(storage?.getItem(answeredKey(projectId, owner)) ?? '[]');
+    return Array.isArray(v) ? v.map((d) => asDraft((d ?? {}) as Partial<ReadingDraft>)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeAnswered(
+  projectId: string,
+  drafts: ReadingDraft[] | null,
+  storage: Store | null,
+  owner?: string,
+) {
+  try {
+    if (drafts?.length) storage?.setItem(answeredKey(projectId, owner), JSON.stringify(drafts));
+    else storage?.removeItem(answeredKey(projectId, owner));
+  } catch {
+    /* 남기지 못하면 다시 불러온 뒤에 한 번 더 묻는다 */
+  }
+}
+
+/** 저장소를 막은 브라우저에서는 이름을 읽는 것만으로 예외가 난다. */
+export function browserStorage(kind: 'localStorage' | 'sessionStorage'): Storage | null {
+  try {
+    return globalThis[kind] ?? null;
   } catch {
     return null;
   }

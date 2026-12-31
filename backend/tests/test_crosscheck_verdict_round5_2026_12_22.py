@@ -25,6 +25,9 @@ from backend.tests.test_team_server import team  # noqa: F401
 from backend.tests.test_verdict_enumeration import STATED, _restart
 from backend.tests.test_verdict_settlement_2026_12_20 import settle
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def finding(reason):
     return pytest.mark.xfail(strict=True, raises=Unsafe, reason=reason)
@@ -381,11 +384,12 @@ def test_undo_against_second_check(reviewers):
     percent(api, base, 100)
     run, summary = first_pass(api, base)
     look(other, run, 1)    # for an inspector the photo is an ordinary re-check, and the ordinary answer is the second opinion
+    shown = photo(other, run)["decisionRevision"]   # with the number of their own row; another one would be refused in any order
     ready = Barrier(2, timeout=15)
 
     def agree():
         ready.wait()
-        return decide(other, run, summary, 1, "OK", 1, seen=False, visibleMs=600)
+        return decide(other, run, summary, 1, "OK", shown, seen=False, visibleMs=600)
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(agree)

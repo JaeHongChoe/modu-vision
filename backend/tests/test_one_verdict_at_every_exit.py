@@ -54,6 +54,9 @@ from backend.tests.test_waiting_pass_outputs_2026_12_22 import (  # noqa: F401  
 )
 from backend.tests.whole_records import drawn
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 PASS, REVIEW, REJECT = "합격", "재검", "불합격"
 DEFECT, GOOD = dict(verdict="NG"), dict(verdict="OK", visibleMs=600, **STATED)
 TAKEN_BACK = dict(verdict=None)
@@ -762,8 +765,13 @@ def pass_filter(case):
 
 def to_confirm(case):
     """Is the photo in the list of what a person has to confirm? A second check is in the list of the other person."""
-    items = [item for reader in (case.api, case.other)
-             for item in reader.get(case.base + "/review").raise_for_status().json()["items"]]
+    answers = [reader.get(case.base + "/review").raise_for_status().json() for reader in (case.api, case.other)]
+    # A single-photo case with one remedy for the whole model is counted there.
+    reason = getattr(case, "expected", (None, None, None))[2]
+    if reason and any(stop["projectId"] == case.project["id"] and stop["reason"] == reason and stop["count"] == 1
+                      for answer in answers for stop in answer.get("modelStops", ())):
+        return REVIEW
+    items = [item for answer in answers for item in answer["items"]]
     return REVIEW if any(str(item["id"]).endswith(case.id) or item["kind"] == "second" and item["run"] == run_id(case.run)
                          for item in items) else PASS
 
@@ -860,6 +868,38 @@ def test_a_frozen_pass_is_worth_what_its_record_reads_now(state, reviewers, monk
     if happen is not None:
         happen(case)
     assert kept_truth(case) == expected[0]
+
+
+@pytest.mark.parametrize("state", FROZEN)
+def test_a_proposed_good_label_is_offered_only_while_its_record_reads_pass(state, reviewers, monkeypatch):
+    make, happen, expected = FROZEN[state]
+    case = make(Case(reviewers, monkeypatch))
+    assert (photo_example(case), proposed_label(case)) == (PASS, PASS)
+    if happen is not None:
+        happen(case)
+    assert proposed_label(case) == (PASS if expected[0] == PASS else REVIEW)
+
+
+@pytest.mark.parametrize("settled", (lambda case: second_person(case.other, case.base, case.run),
+                                     lambda case: percent(case.api, case.base, 0)),
+                         ids=("the second person agrees", "the second check is turned off"))
+def test_a_proposed_good_label_comes_back_with_the_pass(settled, reviewers, monkeypatch):
+    case = Case(reviewers, monkeypatch).by_person()
+    assert photo_example(case) == PASS
+    waiting(case)
+    assert proposed_label(case) == REVIEW
+    settled(case)
+    assert proposed_label(case) == PASS
+
+
+def test_a_proposed_good_label_comes_back_when_a_later_condition_ends(reviewers, monkeypatch, later_condition):
+    case = Case(reviewers, monkeypatch).by_person()
+    assert photo_example(case) == PASS
+    before = pass_stops.CONDITIONS
+    asked = later_condition()
+    assert proposed_label(case) == REVIEW and ("photo", "person") in asked
+    monkeypatch.setattr(pass_stops, "CONDITIONS", before)
+    assert proposed_label(case) == PASS
 
 
 STILL_OPEN = pytest.mark.xfail(strict=True, raises=AssertionError, reason=OPEN)
@@ -985,6 +1025,7 @@ def _said_by(api, case):
         words[WORDS[verdict]] = (page["total"], len(page["items"]))
     heading = api.get(case.run).raise_for_status().json()
     listed, = [run for run in api.get(case.base + "/inspections").raise_for_status().json()["items"] if run["id"] == run_id(case.run)]
+    summed = trends(api, case.base)   # first: the change watch adds these totals, and names none while they are being made
     drift = api.get(case.base + "/drift").raise_for_status().json()
     [drift.pop(key, None) for key in ("generatedAt", "checkedAt")]
     return {
@@ -998,7 +1039,7 @@ def _said_by(api, case):
             case.base + "/decisions?newestFirst=true").raise_for_status().json()["items"]),
         "search": {verdict: len(api.get(case.base + "/decision-search", params=dict(verdict=verdict)).raise_for_status().json()["items"])
                    for verdict in (PASS, REJECT, REVIEW)},
-        "trends": trends(api, case.base),
+        "trends": summed,
         "today": today(api, case.base),
         "change watch": drift,
         **{f"assistant, {name}": Counter(row.get("decision") or row["verdict"] for row in _for_the_assistant(
@@ -1074,7 +1115,9 @@ def test_that_a_first_opinion_waits_is_told_to_everyone_but_the_person_who_can_g
         records = api.get(case.base + "/decisions?newestFirst=true").raise_for_status().json()["items"]
         inspected, recorded = _files(api, case)
         waiting = [row for row in rows if (row["decision"] or row["verdict"]) == "REVIEW"]
-        assert len(waiting) == 10 and all(row["decisionRevision"] == 1 for row in rows)
+        assert len(waiting) == 10
+        # Nor does the number say it to the person who can still decide second: a photo that nobody decided has 0 (R195).
+        assert all(row["decisionRevision"] == (0 if reader == "decides second" and row in waiting else 1) for row in rows), reader
         found = {
             "photo": [any(row.get("secondCheck") or row.get("reasonMessage") == sign for row in rows)],
             "record": [any(row.get("secondCheck") or pass_stops.SECOND_PERSON in row["reasons"] for row in records)],
@@ -1165,7 +1208,10 @@ def test_a_photo_taken_from_today_is_taken_once_and_decided_as_the_second_opinio
     second.post(act, json=dict(item=item, action="claim")).raise_for_status()
     policy = second.get(case.run).json()["policyRevision"]
     stand.look(second, case.run, 10)
-    answer = second.post(case.run + "/photos/10/decision", json=dict(decision="OK", revision=1, policyRevision=policy, visibleMs=700))
+    shown = _photos(second, case.run)["items"][9]
+    assert (shown["id"], shown["decisionRevision"]) == (10, 0), shown   # the number does not tell of the first pass
+    answer = second.post(case.run + "/photos/10/decision", json=dict(
+        decision="OK", revision=shown["decisionRevision"], policyRevision=policy, visibleMs=700))
     assert answer.raise_for_status().json()["secondCheck"] == "agreed"
     assert second.get(case.run).json()["reviewClaims"] == {"9": "other"}
     assert _today(second, case.base)[0] == dict(inspection=15)   # one agreed, one taken by the manager
@@ -2124,6 +2170,21 @@ def kept_truth(case):
     return next(word for word, counts in words.items() if counts == found)
 
 
+def proposed_label(case):
+    """The good label that was proposed for the photo while its pass stood: every page offers it and the totals count it, or
+    neither does. A proposal is a good or nothing, so a reject given since reads like a wait here."""
+    shown = [photo for photo in case.api.get(case.base + "/photos").raise_for_status().json()["items"]
+             if photo.get("labelSource") == "field"]
+    listed = case.api.get(case.base + "/photos?fieldPending=true").raise_for_status().json()["items"]
+    totals = case.api.get(case.base + "/field").raise_for_status().json()
+    assert len(shown) == 1, shown   # the photo stays in the project whatever its proposal is worth
+    found = shown[0]["pendingLabel"] is not None, len(listed), sum(totals["byDecision"].values())
+    words = {PASS: (True, 1, 1), REVIEW: (False, 0, 0)}
+    assert found in words.values(), found
+    assert [photo["pendingLabel"] for photo in listed] == [shown[0]["pendingLabel"]] * len(listed)
+    return PASS if found == words[PASS] else REVIEW
+
+
 def change_answer(case, row):
     """The answer to a decision, an undo or a region answer is the row of the list."""
     listed, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
@@ -2150,6 +2211,8 @@ WAYS_OUT = {
     "decision_records._published": (notice, line_notice),
     "decision_records._deliver_one": (notice, line_notice),
     "decision_records._still_newest": (notice, line_notice),
+    # The last corrections owed at project removal still go through the normal sender (test_notices_third_2026_12_30).
+    "decision_records._corrections": (notice, line_notice),
     # What the receiver holds against the verdict of now, and how many notices a change would send: they queue or count,
     # the notice itself goes the way above (``test_notice_follow_2026_12_23.py`` has the table over the conditions).
     "notice_follow._differing": (notice, line_notice),
@@ -2174,7 +2237,7 @@ WAYS_OUT = {
     "inspection.inspection_results": (photo_list, photo_rows),
     "inspection.shown_photo": (change_answer,),
     "inspection.change_decision": (change_answer,),
-    "inspection.review_region": (change_answer,),
+    "inspection._answered_region": (change_answer,),
     "inspection.csv_chunks": (inspection_file,),
     "report_tables._standing": (report,),
     # A file is compared once more when it is complete: it asks the same conditions again and gives no verdict itself.
@@ -2183,7 +2246,8 @@ WAYS_OUT = {
     "sheet_changes.Snapshot": (evaluation_sheet,),  # the same holds again at the count and at the save
     "runtime.Runtime": (assistant_photos, assistant_records),
     # Every sum, filter and list of photos: the same question once for all the photos that came in alike.
-    "held_now._Watch": (search, search_filter),
+    "held_now._Watch": (search,),
+    "held_now.model_stops": (to_confirm,),
     "decision_preview._from_inspection": (approval_card,),
     "decision_preview._from_line": (line_card,),
     # It hands nothing out: would a change of the settings bring a pass of the line back? The assistant asks before a card.
@@ -2196,6 +2260,8 @@ WAYS_OUT = {
     "line_originals.left_out": (omitted_from_backup,),
     "field_learning._require_pass": (line_example, photo_example, photo_truth),
     "field_learning._present_truths": (kept_truth,),
+    # The labels whose pass is none any more are offered to nobody (also ``test_field_label_in_force_2026_12_29.py``).
+    "field_learning.out_of_force": (proposed_label,),
     "line_inference.automatic_pass_stop": (line_answer, line_resend),
     # The one step that both answers to a person take: the record as it now stands.
     "decision_records.stands_now": (line_decision,),
@@ -2230,7 +2296,8 @@ def test_every_way_out_has_a_row():
     assert found == set(WAYS_OUT)
     named = {exit for exits in WAYS_OUT.values() for exit in exits}
     assert named == {*HANDING_OUT, *SHOWN, *ON_THE_LINE, line_list, line_card, change_answer, approval_card,
-                     removal_count, line_example, photo_example, photo_truth, kept_truth, omitted_from_backup} and set(HANDING_OUT) == set(ON_PHOTOS)
+                     removal_count, line_example, photo_example, photo_truth, kept_truth, proposed_label,
+                     omitted_from_backup, to_confirm} and set(HANDING_OUT) == set(ON_PHOTOS)
 
 
 @pytest.fixture
@@ -2439,6 +2506,10 @@ NOT_ASKED = {
     "region_evaluated": {**JUDGED_BY, line_own: BY_A_NEW_REQUEST},
     "field_evidence": {**JUDGED_BY, line_own: BY_A_NEW_REQUEST},
     "rejected_elsewhere": REPEATS,
+    "release": {**REPEATS, line_person: LOOKED, photo_person: LOOKED},
+    "completion_signal": {**REPEATS, line_own: "a request brings its photo whole, or it is refused", line_person: LOOKED,
+                          photo_person: LOOKED},
+    "line_offered": dict.fromkeys((photo_own, photo_repeated, photo_person), "it is about the line; an inspection is offered"),
 }
 
 

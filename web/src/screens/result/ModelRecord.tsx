@@ -364,17 +364,22 @@ export function summaryOf(e: Reevaluation, anomaly = false): string {
   const limits =
     e.passThreshold == null
       ? ''
-      : ` · 평가 당시 합격선 ${threshold(e.passThreshold, anomaly)}` +
-        (e.failThreshold == null ? '' : ` · 불합격선 ${threshold(e.failThreshold, anomaly)}`);
+      : e.failThreshold == null
+        ? ` · 평가 당시 판정 기준 ${threshold(e.passThreshold, anomaly)}`
+        : ` · 평가 당시 합격으로 보는 기준 ${threshold(e.passThreshold, anomaly)}` +
+          ` · 불합격으로 보는 기준 ${threshold(e.failThreshold, anomaly)}`;
   return countsOf(e) + limits;
 }
 
 function countsOf(e: Reevaluation): string {
   if (hasFailures(e)) return M.unscored;
   const m = e.metrics;
-  if (!m || !m.total) return M.noneLeft;
+  // 장수를 모르는 것과 남은 사진이 없는 것은 다르다 (V27).
+  if (e.evaluated === 0 || m?.total === 0) return M.noneLeft;
+  if (!m) return M.unknown;
   if (m.missed != null || m.falseRejects != null)
-    return M.resultInspection(m.missed, m.falseRejects, m.review, m.missUnavailable);
+    return M.resultInspection(m.missed, m.falseRejects, m, m.missUnavailable);
   if (m.correct == null && m.wrong == null) return M.unknown;
-  return M.resultCorrect(m.correct ?? m.total - (m.wrong ?? 0), m.total);
+  const correct = m.correct ?? (m.total == null ? null : m.total - (m.wrong ?? 0));
+  return correct === null ? M.unknown : M.resultCorrect(correct, m.total);
 }

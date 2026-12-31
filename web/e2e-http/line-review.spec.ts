@@ -1,13 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { execFile } from 'node:child_process';
-import { join, resolve } from 'node:path';
-import { promisify } from 'node:util';
 import { api, call, fixture } from './site-helpers';
 
 // 진짜 백엔드의 라인 재검 화면: 모델 판단을 보이지 않는 사진을 합격으로 확정하려면 같은 판정 번호에서 두 번 눌러야 하고,
 // 첫 누름은 서버에 아무것도 기록하지 않는다. 불합격은 한 번에 기록된다. 라인 사진은 line_review_fixture가 기록한다.
 
-// 비동기로 실행한다: 동기 실행이 이벤트 루프를 막는 동안 서버가 닫은 유휴 연결을 다음 요청이 다시 쓰지 않게 한다.
 const seedLine = async (
   project: string,
   count: number,
@@ -17,23 +13,11 @@ const seedLine = async (
   rejected = 0,
 ) =>
   JSON.parse(
-    (
-      await promisify(execFile)(
-        (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
-        [
-          '-m',
-          'web.e2e-http.line_review_fixture',
-          join(process.env.MV_E2E_TMP!, 'projects'),
-          project,
-          String(count),
-          String(withoutPhoto),
-          String(damaged),
-          String(unproven),
-          String(rejected),
-        ],
-        { cwd: resolve('..'), encoding: 'utf8' },
-      )
-    ).stdout,
+    await fixture(
+      'line_review_fixture',
+      project,
+      ...[count, withoutPhoto, damaged, unproven, rejected].map(String),
+    ),
   ) as [string, string];
 
 type Queue = { items: { id: string }[] };
@@ -287,8 +271,12 @@ test('사진이 보관되지 않은 라인 기록의 합격은 부품을 직접 
 
   // 판정 기록에서도 누가 무엇을 확인했는지 보인다.
   await page.goto(`/p/${id}/operate/records`);
-  await expect(page.getByText('부품을 직접 확인함').first()).toBeVisible();
-  await expect(page.getByText('보관함의 부품을 꺼내 외관을 확인함').first()).toBeVisible();
+  const record = page.getByRole('row').filter({ has: page.getByRole('button', { name: part }) });
+  await expect(record).toContainText('부품 직접 확인');
+  await record.getByRole('button', { name: part }).click();
+  const detail = page.getByRole('dialog');
+  await expect(detail.getByText(/부품을 직접 확인함 · .+ · \d/)).toBeVisible();
+  await expect(detail.getByText('보관함의 부품을 꺼내 외관을 확인함')).toBeVisible();
 
   // 직접 요청해도 표시 없는 합격은 받지 않는다. 불합격은 한 번에 기록된다.
   const undone = await call(`/projects/${id}/line-decisions/${part}/confirmation`, {

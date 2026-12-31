@@ -155,7 +155,7 @@ def test_a_pass_that_was_told_is_corrected_while_a_settled_pass_stands_beside_it
 def test_a_setting_that_cannot_be_carried_out_is_not_stored(plant):
     inspected(plant, *TWO_GOODS)
 
-    def breaks(*args):
+    def breaks(*args, **kwargs):
         raise RuntimeError("the evidence cannot be counted")
     before = store.metadata(plant.project)[0]
     with plant.monkeypatch.context() as patch:
@@ -215,7 +215,7 @@ def test_one_record_that_cannot_be_interpreted_stops_nothing_else(plant, origin,
     if origin == "agreed":
         summary = terminal(plant.manager, run)
         for person in (plant.first, plant.second):
-            decide(person, run, summary, 2, "OK", 0 if person is plant.first else 1, visibleMs=700).raise_for_status()
+            decide(person, run, summary, 2, "OK", 0, visibleMs=700).raise_for_status()   # the second reads it as undecided
         good = inspected(plant, ("first", "OK"), ("second", "OK"))
     identifier = f"{run_id(run)}-{1 if origin == 'settled' else 2}"
     drain(case)

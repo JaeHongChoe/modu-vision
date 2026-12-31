@@ -1,3 +1,4 @@
+import { ModelStanding } from '../../components/ModelStanding';
 import {
   pretrainingBlocks,
   recordedPretraining,
@@ -11,11 +12,7 @@ import { Button, LinkButton } from '../../components/Button';
 import { Fold } from '../../components/Fold';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
 import { DesignateDialog } from '../operation/DesignateDialog';
-import {
-  FilesChangedNotice,
-  OperatingPill,
-  operatingStopped,
-} from '../operation/FilesChangedNotice';
+import { FilesChangedNotice, operatingStopped } from '../operation/FilesChangedNotice';
 import { DesignationHistory } from '../operation/DesignationHistory';
 import { useResultModel } from './useResultModel';
 import { ReportButton } from './ReportButton';
@@ -23,8 +20,7 @@ import { operatePath } from '../operation/paths';
 import { SynthesisRecordView } from './SynthesisRecord';
 import { ModelRecord } from './ModelRecord';
 import { Pill } from '../../components/Tag';
-import { metricLine, recordedSorting } from '../../domain/training';
-import { region } from '../../messages.region';
+import { recordedSorting } from '../../domain/training';
 import { modelNumber, modelTitle } from '../../domain/modelNames';
 import { ErrorBlock } from '../../components/StateMessage';
 import { inspection as I, training as T } from '../../messages';
@@ -33,6 +29,9 @@ import { record as RT } from '../../messages.record';
 import { applyBar as AB } from '../../messages.review';
 
 const H = M.history;
+
+/** 결과 화면에서 평가 기록이 접혀 있는 자리 */
+export const RECORDS = 'result-records';
 
 /**
  * 운영 모델을 알린다. 운영 모델은 사람이 지정한 모델 하나뿐이며 저절로 정해지지 않는다.
@@ -56,8 +55,11 @@ export function ModelNote({
   inspectionNotice?: ReactNode;
   inspectionState?: 'pending' | 'blocked' | 'ready';
   pretrainedBlocked?: boolean;
-  /** 결과 화면은 다음 할 일(첫 카드)과 기록(맨 아래)을 나누어 둔다 */
-  part?: 'all' | 'actions' | 'records';
+  /**
+   * 결과 화면은 다음 할 일(첫 카드)과 기록(맨 아래)을 나누어 둔다.
+   * 모델 패키지는 어느 모델인지만 알린다(`name`): 지정과 그 안내는 운영 → 모델에 있다.
+   */
+  part?: 'all' | 'actions' | 'records' | 'name';
   readiness?: {
     /** 카드가 말하지 않은 막힌 까닭. 없으면 빈 글자 */
     lead: string;
@@ -66,6 +68,10 @@ export function ModelNote({
     improves?: boolean;
     /** 이 모델로 검사하지 말아야 한다: 주 행동은 모델 개선이고, 이 모델의 지정 단추는 두지 않는다 */
     forbidden?: boolean;
+    /** 검사 부적합: 이 모델의 지정은 운영 → 모델에서 확인란과 함께 한다. 새 모델의 지정은 막지 않는다 */
+    unfit?: boolean;
+    /** 저장한 평가가 지금의 조건과 다르다: 새 모델의 줄에도 다시 평가하라는 말이 붙는다 */
+    outdated?: boolean;
     action: ReactNode;
     secondary: ReactNode;
   };
@@ -79,6 +85,7 @@ export function ModelNote({
   const admin = useCanAdminister();
   const sorting = project.classificationMode === 'sorting';
   const records = part === 'records';
+  const nameOnly = part === 'name';
   const used = items.find((i) => i.id === usedId);
   const canOperate = project.access?.canDesignate ?? !project.access;
   // 운영 모델보다 나중에 학습한 모델: 다시 학습해도 운영 모델은 바뀌지 않으므로 따로 알린다
@@ -101,7 +108,29 @@ export function ModelNote({
   // 검사할 수 없는 모델은 지정도 서버가 거절한다. 단추를 두지 않고 그 이유를 말한다.
   const usedRefusal = used?.inspectionRefusal?.message;
   const newerRefusal = newer?.inspectionRefusal?.message;
-  if (models.isLoading) return <>{inspectionNotice}</>;
+  if (models.isLoading) {
+    // 운영 모델보다 나중에 학습한 모델이 있으면 목록이 오기 전에 그 줄과 단추의 자리를 둔다: 아래가 밀리지 않는다.
+    const later =
+      readiness &&
+      canOperate &&
+      activeId &&
+      project.latestModelId &&
+      project.latestModelId !== activeId;
+    return later ? (
+      <div className="model-note stack use-actions result-region-kept" aria-hidden="true">
+        <div className="designation-candidate">
+          <b>{AB.candidate}</b>
+          {readiness.outdated && <p className="small candidate-risk">{M.designate}</p>}
+        </div>
+        <p className="small use-verdict">{AB.newerDesignation}</p>
+        <div className="row">
+          <span className="btn">{M.designate}</span>
+        </div>
+      </div>
+    ) : (
+      <>{inspectionNotice}</>
+    );
+  }
   if (models.isError)
     return (
       <>
@@ -134,7 +163,8 @@ export function ModelNote({
   const refusal = activeId ? newerRefusal : usedRefusal;
   const spatial = project.task === 'location' || project.task === 'segmentation';
   const refused = !!refusal || (!activeId && spatial && forbidden);
-  const canStart = canOffer && canOperate && !blocked && !refused;
+  const unfit = activeId ? newer?.modelUse?.code === 'not_usable' : !!readiness?.unfit;
+  const canStart = canOffer && canOperate && !blocked && !refused && !unfit;
   // 아직 운영 모델이 없으면 첫 검사(놓친 불량이 있으면 모델 개선)를 지정 단추보다 먼저 보인다.
   // 폴더 검사는 지정 없이 할 수 있고 그 합격 후보는 재검으로 남는다.
   // 운영 모델이 있고 새 모델을 권할 때는 접어 둔다: 그때 폴더 검사는 새 모델이 아니라 운영 모델로 돈다.
@@ -185,7 +215,8 @@ export function ModelNote({
         <div className={records || inspection ? 'small stack' : 'model-note small stack'}>
           {!inspection ? (
             <p role="status">
-              <b>{M.label}</b> {identity} <OperatingPill stopped={stopped} /> {!newer && list}
+              <b>{M.label}</b> {identity} <ModelStanding item={used} operating stopped={stopped} />{' '}
+              {!newer && list}
             </p>
           ) : (
             !newer && list
@@ -196,15 +227,21 @@ export function ModelNote({
               <p>
                 {M.newer} {modelTitle(newer, catalogue)}
                 <span className="muted"> · {T.modelNumber(modelNumber(newer.id))}</span>{' '}
-                {!records && canOperate && !newerBlocked && !newerRefusal && (
+                {!records && !nameOnly && canOperate && !newerBlocked && !newerRefusal && (
                   <Button size="sm" onClick={() => setDesignating(newer.id)}>
                     {M.designate}
                   </Button>
                 )}{' '}
                 {list}
               </p>
-              {!canOperate && <p>{M.designationLimited}</p>}
-              <p className="muted">{newerBlocked ? newerAdvice : (newerRefusal ?? M.newerNote)}</p>
+              {!nameOnly && (
+                <>
+                  {!canOperate && <p>{M.designationLimited}</p>}
+                  <p className="muted">
+                    {newerBlocked ? newerAdvice : (newerRefusal ?? M.newerNote)}
+                  </p>
+                </>
+              )}
             </>
           )}
         </div>
@@ -222,14 +259,14 @@ export function ModelNote({
               </>
             )}
             {usedId === project.latestAutoModelId ? M.autoSelected : M.latest}{' '}
-            {!records && canOperate && !usedBlocked && !usedRefusal && (
+            {!records && !nameOnly && canOperate && !usedBlocked && !usedRefusal && (
               <Button size="sm" onClick={() => setDesignating(usedId)}>
                 {M.designate}
               </Button>
             )}{' '}
             {list}
           </p>
-          {!canOperate && <p>{M.designationLimited}</p>}
+          {!canOperate && !nameOnly && <p>{M.designationLimited}</p>}
           {!pretrainedBlocked && !(inspection && usedBlocked) && (
             <p className="muted">
               {usedBlocked
@@ -261,10 +298,15 @@ export function ModelNote({
       )}
     </>
   );
-  if (records) return <Fold summary={AB.details}>{details}</Fold>;
+  if (records)
+    return (
+      <div id={RECORDS}>
+        <Fold summary={AB.details}>{details}</Fold>
+      </div>
+    );
   return (
     <>
-      {!record && part === 'all' && <FilesChangedNotice project={project} />}
+      {!record && (part === 'all' || nameOnly) && <FilesChangedNotice project={project} />}
       {readiness ? (
         <div className="model-note stack use-actions">
           {newer && canOperate && (
@@ -273,26 +315,11 @@ export function ModelNote({
                 {AB.candidate} · {modelTitle(newer, catalogue)}
               </b>{' '}
               <span className="small muted">· {T.modelNumber(modelNumber(newer.id))}</span>
-              <div className={newerMissed ? 'small candidate-risk' : 'small muted'}>
-                {wasSorting ? T.metricSorting : region.status.originalMiss} ·{' '}
-                {(['test', 'val'] as const)
-                  .map((split) => {
-                    const metric = newer.metrics[split];
-                    return wasSorting ||
-                      sorting ||
-                      metric?.missed != null ||
-                      metric?.missedLocations
-                      ? metricLine(split, metric)
-                      : null;
-                  })
-                  .filter(Boolean)
-                  .join(' · ') ||
-                  (newer.evaluationRequired
-                    ? RT.reevaluateFirst(newer.evaluationRequired)
-                    : wasSorting
-                      ? T.metricSortingUnknown
-                      : T.metricUnmeasured)}
-              </div>
+              {newer.evaluationRequired && (
+                <p className="small candidate-risk">
+                  {RT.reevaluateFirst(newer.evaluationRequired)}
+                </p>
+              )}
             </div>
           )}
           {verdict && (
@@ -338,6 +365,14 @@ export function ModelNote({
                   {M.designate}
                 </Button>
               )}
+              {/* 부적합한 모델의 지정은 확인란이 있는 모델 목록에서만 한다. 길은 연결로 남긴다. */}
+              {unfit && canOperate && !list ? (
+                <LinkButton onClick={() => navigate(operatePath(project.id, 'model'))}>
+                  {M.goToList}
+                </LinkButton>
+              ) : (
+                (newer || unfit) && list
+              )}
               {!newer && readiness.secondary}
             </div>
           )}
@@ -351,7 +386,7 @@ export function ModelNote({
             ) : inspectionState === 'blocked' ? (
               <Pill tone="warn">{I.gateBlockedTag}</Pill>
             ) : activeId ? (
-              <OperatingPill stopped={stopped} />
+              <ModelStanding item={used} operating stopped={stopped} />
             ) : (
               <Pill tone="warn">{M.none}</Pill>
             )}

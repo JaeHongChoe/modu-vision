@@ -27,15 +27,14 @@ import { answersFor, sortReadingOrder, type RegionDraft } from '../../domain/rea
 import { usePageTitle } from '../../usePageTitle';
 import { UploadPanel } from '../data/UploadPanel';
 import { useUpload } from '../data/useUpload';
+import { DraftSaveLine } from './DraftSaveLine';
 import { RegionCanvas } from './RegionCanvas';
 import { RuleEditor } from './RuleEditor';
 import { useDraft } from './useDraft';
-import { emptyHistory, record, redo, undo, type History } from '../../domain/editHistory';
-import { saveState as S } from '../../messages.editor';
+import { isLocked, settledContent } from './windowDraft';
 import { readingDraftSync as RS } from '../../messages.editorFrame';
-import type { DraftSync } from './useDraft';
+import { emptyHistory, record, redo, undo, type History } from '../../domain/editHistory';
 import { KeyHelp, regionKeyRows } from '../data/KeyHelp';
-import { clockText } from '../data/useBoxEdits';
 import { CollapseButton, SideRail, UndoRedo } from '../data/EditorFrame';
 import { useFitHeight } from '../data/useFitHeight';
 import { readingWidths, useEditorPanels } from '../data/useEditorPanels';
@@ -77,11 +76,18 @@ export function ReadingData({ project }: { project: Project }) {
   const reference = list.find((p) => p.id === draft.referencePhotoId) ?? null;
   // 지정한 참조 사진이 없으면 첫 사진을 참조 사진으로 삼는다. 서버 초안을 불러온 뒤에만 정한다
   // (먼저 정하면 이 변경이 서버의 영역 초안을 빈 초안으로 덮는다).
-  const draftLoading = draftSync.sync.state === 'loading';
+  const { state: draftState } = draftSync.sync;
+  // 서버의 초안을 읽기 전과 두 초안 가운데 고르는 동안에는 고칠 수 없다
+  const locked = isLocked(draftSync.sync);
+  const unread = draftState === 'reading' || draftState === 'unread';
+  // 남아 있던 초안은 서버를 읽지 못하는 동안에도 보인다
+  const hidden = unread && !draftSync.sync.unsent;
+  const settled = settledContent(draftSync.sync);
+  const hold = locked ? { inert: '' } : {};
   useEffect(() => {
-    if (!draftLoading && !draft.referencePhotoId && list[0])
-      update({ referencePhotoId: list[0].id });
-  }, [list, draft.referencePhotoId, update, draftLoading]);
+    if (!locked && !draft.referencePhotoId && list[0])
+      update({ referencePhotoId: list[0].id }, { automatic: true });
+  }, [list, draft.referencePhotoId, update, locked]);
 
   const pick = () => {
     if (uploader.busy) return;
@@ -97,11 +103,13 @@ export function ReadingData({ project }: { project: Project }) {
   const history = useRef<History<typeof snapshot>>(emptyHistory());
   const [, setHistoryTick] = useState(0);
   const setRegions = (regions: RegionDraft[], group?: string) => {
+    if (locked) return;
     history.current = record(history.current, snapshot, group);
     setHistoryTick((n) => n + 1);
     update(answersFor(draft, sortReadingOrder(regions)));
   };
   const stepHistory = (dir: 'undo' | 'redo') => {
+    if (locked) return;
     const res = (dir === 'undo' ? undo : redo)(history.current, snapshot);
     if (!res) return;
     history.current = res.history;
@@ -109,6 +117,12 @@ export function ReadingData({ project }: { project: Project }) {
     update(res.value);
     if (selected && !res.value.regions.some((r) => r.id === selected)) setSelected(null);
   };
+  // 고칠 수 없는 동안 화면의 초안이 통째로 바뀔 수 있다. 앞 초안의 이력으로 되돌리지 않는다
+  useEffect(() => {
+    if (settled) return;
+    history.current = emptyHistory();
+    setHistoryTick((n) => n + 1);
+  }, [settled]);
   const stepRef = useRef(stepHistory);
   stepRef.current = stepHistory;
   useEffect(() => {
@@ -156,12 +170,18 @@ export function ReadingData({ project }: { project: Project }) {
     return <ErrorBlock message={M.data.loadFailed} onRetry={() => void photos.refetch()} />;
   if (photos.isPending) return <LoadingBlock text={common.loading} />;
 
-  const ready = Boolean(reference) && draft.regions.length > 0;
-  const why = !reference
-    ? M.data.needReference
-    : draft.regions.length === 0
-      ? M.data.needRegion
-      : M.data.ready(draft.regions.length);
+  const ready = !unread && Boolean(reference) && draft.regions.length > 0;
+  const why = unread
+    ? RS[draftState]
+    : draftState === 'question'
+      ? RS.chooseFirst
+      : locked
+        ? RS.signingOut
+        : !reference
+          ? M.data.needReference
+          : draft.regions.length === 0
+            ? M.data.needRegion
+            : M.data.ready(draft.regions.length);
 
   return (
     <section className="screen reading-data">
@@ -197,26 +217,30 @@ export function ReadingData({ project }: { project: Project }) {
           className="reading-editor"
           ref={fit}
           data-side={panels.side}
-          // 서버 초안을 불러오는 동안은 고칠 수 없다 (불러온 초안이 이 브라우저의 사본을 대신한다)
-          aria-busy={draftLoading}
+          aria-busy={draftState === 'reading'}
         >
           <div className="reading-main">
             <div className="reading-bar">
               <UndoRedo
                 undo={() => stepHistory('undo')}
                 redo={() => stepHistory('redo')}
-                canUndo={history.current.past.length > 0}
-                canRedo={history.current.future.length > 0}
+                canUndo={!locked && history.current.past.length > 0}
+                canRedo={!locked && history.current.future.length > 0}
                 undoSteps={history.current.past.length}
                 redoSteps={history.current.future.length}
               />
-              <Button size="sm" disabled={!reference || proposals.isPending} onClick={ask}>
+              <Button
+                size="sm"
+                disabled={locked || !reference || proposals.isPending}
+                onClick={ask}
+              >
                 {proposals.isPending ? M.data.proposalsLoading : M.data.proposalsAsk}
               </Button>
               <DraftSaveLine {...draftSync} />
             </div>
-            {reference ? (
+            {hidden ? null : reference ? (
               <div
+                {...hold}
                 className="region-fit"
                 style={{ ['--region-ratio' as string]: String(reference.width / reference.height) }}
               >
@@ -260,7 +284,7 @@ export function ReadingData({ project }: { project: Project }) {
                     {D.pickFolder}
                   </Button>
                 </div>
-                <div className="photo-strip">
+                <div {...hold} className="photo-strip">
                   {list.map((p) => (
                     <button
                       key={p.id}
@@ -296,7 +320,7 @@ export function ReadingData({ project }: { project: Project }) {
               </Card>
 
               {(found || proposals.isError) && (
-                <Card pad className="stack" aria-labelledby="proposals-title">
+                <Card {...hold} pad className="stack" aria-labelledby="proposals-title">
                   <h2 id="proposals-title" className="h3">
                     {M.data.proposals}
                   </h2>
@@ -337,9 +361,9 @@ export function ReadingData({ project }: { project: Project }) {
                 </Card>
               )}
 
-              <Card pad className="stack">
+              <Card {...hold} pad className="stack">
                 <h2 className="h3">{M.data.regionsTitle}</h2>
-                {sorted.length === 0 ? (
+                {hidden ? null : sorted.length === 0 ? (
                   <p className="muted">{M.data.regionsEmpty}</p>
                 ) : (
                   <>
@@ -391,34 +415,5 @@ export function ReadingData({ project }: { project: Project }) {
         </Button>
       </div>
     </section>
-  );
-}
-
-/** 영역 초안의 저장 상태: 서버에 저장됨(다른 PC에서도 보임), 저장 중, 실패(다시 저장), 다른 곳의 변경을 불러옴 */
-function DraftSaveLine({ sync, retry }: { sync: DraftSync; retry: () => void }) {
-  const time = (at: number | null) => (at ? clockText(new Date(at)) : '');
-  return (
-    <p
-      className={`save-line small${sync.state === 'failed' || sync.state === 'conflict' ? '' : ' muted'}`}
-      role="status"
-    >
-      {sync.state === 'loading' && null}
-      {sync.state === 'saving' && RS.saving}
-      {sync.state === 'saved' &&
-        (sync.moved
-          ? RS.moved
-          : `${sync.at ? RS.saved(time(sync.at)) : ''} ${RS.savedNote}`.trim())}
-      {sync.state === 'local' &&
-        (sync.at ? `${S.browserOnly(time(sync.at))} ${S.browserOnlyNote}` : M.data.draftNote)}
-      {sync.state === 'conflict' && RS.conflict}
-      {sync.state === 'failed' && (
-        <>
-          {RS.failed}{' '}
-          <Button size="sm" onClick={retry}>
-            {RS.retry}
-          </Button>
-        </>
-      )}
-    </p>
   );
 }

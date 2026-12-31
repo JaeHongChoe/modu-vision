@@ -67,3 +67,14 @@ it('처음 알게 된 시각은 유지하고 진행 정도만 고친다. 끝나�
   clearStartCheck();
   expect(currentStartCheck()).toBeNull();
 });
+
+it('같은 숫자라도 집계 단계가 달라지면 단위와 설명을 바꾼다', () => {
+  const path = '/projects/p1/review';
+  reportStartCheck(path, { done: 1, total: 2, recount: '판정 기록' });
+  reportStartCheck(path, { done: 1, total: 2, recount: '부품 묶음' });
+  expect(currentStartCheck()?.recount).toBe('부품 묶음');
+  updateStartCheck(1, 2, '다음 기준의 판정 기록');
+  expect(currentStartCheck()?.recount).toBe('다음 기준의 판정 기록');
+  updateStartCheck(1, 2);
+  expect(currentStartCheck()?.recount).toBeUndefined();
+});

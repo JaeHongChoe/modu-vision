@@ -66,7 +66,7 @@ def example(schema):
         return example(schema["anyOf"][0])
     kind = schema.get("type")
     if kind == "object":
-        return {key: example(schema["properties"][key]) for key in schema.get("required", [])}
+        return {key: "시험" if key == "name" else example(schema["properties"][key]) for key in schema.get("required", [])}
     if kind == "array":
         return [example(schema.get("items", {})) for _ in range(schema.get("minItems", 0))]
     if kind in ("integer", "number"):

@@ -22,7 +22,7 @@ import pytest
 
 from backend.api.v2 import carried, decision_records, inspection, line_inference, live_copies, pass_stops, store
 from backend.tests.test_carried_decisions import ledger, photo, run_id
-from backend.tests.test_crosscheck_paths import shade, until
+from backend.tests.test_crosscheck_paths import publish, shade, until
 from backend.tests.photo_shown import look
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
     decide, goodbad, held_pass, model_pass, stand_in, stored_evaluation_pass, terminal,
@@ -48,10 +48,10 @@ class Floor:
         """A photo the model could not pass by itself, copied while it waits for a person."""
         if kind == "watch":
             started = self.api.post(self.base + "/models/model/inspections/watch",
-                                    json={"folder": "cam", "quietSeconds": .1, "copyTo": "sorted"})
+                                    json={"folder": "cam", "quietSeconds": .1, "publication": "rename", "copyTo": "sorted"})
             assert started.status_code == 202, started.text
             run = self.base + "/inspections/" + started.json()["id"]
-            (self.inbox / name).write_bytes(shade(value))
+            publish(self.inbox / name, shade(value))
             until(lambda: self.files(run))
             self.api.post(run + "/cancel")
             until(lambda: self.api.get(run).json()["state"] not in ("running", "accepted", "paused"), 30)
@@ -117,7 +117,8 @@ class Floor:
 
     def say(self, part, word, who=None, **more):
         """A person's verdict, or with ``None`` the undo of their own."""
-        who, row = who or self.api, photo(self.api, part.run, part.pid)
+        who = who or self.api
+        row = photo(who, part.run, part.pid)   # with the number that this person is shown
         revision = row["decisionRevision"]
         if word is None:
             answer = who.delete(f"{part.run}/photos/{part.pid}/decision",
@@ -674,6 +675,7 @@ def rejects_the_picture_elsewhere(floor, part):
     assert carried.idle(30)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("held_by", [another_operating_model, a_drift_hold])
 @pytest.mark.parametrize("person", [rejects_the_photo, rejects_the_picture_elsewhere])
@@ -741,6 +743,7 @@ def test_an_upgrade_moves_no_earlier_copy_until_its_verdict_changes(floor, kind)
 
 # ---------------------------------------------------------------- the model's own pass
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_pass_of_the_model_follows_the_hold_and_its_release(floor, monkeypatch):
     """No person says anything: what stops the pass at every exit takes its file out in the minute loop."""
     from backend.tests.test_crosscheck_paths import allow_exception
@@ -812,6 +815,7 @@ OUTSIDE = {"unlinked_reject": a_reject_nobody_can_link, "inspection_unavailable"
            "conflicting_decisions": a_line_reject_after_the_inspection_was_deleted}
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("reason", OUTSIDE)
 def test_the_loop_takes_a_persons_pass_out_when_something_else_ends_it(floor, kind, reason):
@@ -1177,6 +1181,7 @@ def test_the_loop_takes_out_a_persons_pass_that_only_its_receipt_knew(floor, how
     assert folders(floor) == [REVIEW] and floor.issues() is None
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("how", FORGOTTEN)
 @pytest.mark.parametrize("ends", [a_drift_hold, lambda floor: rejects_the_picture_elsewhere(floor, None)],
@@ -1208,6 +1213,7 @@ def test_a_reject_that_had_not_moved_its_file_takes_it_out_at_the_start(floor, h
     assert folders(floor) == [REJECT] and floor.said(part) == REJECT and floor.issues() is None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_first_start_takes_out_a_pass_of_the_earlier_version_that_is_none_now(floor, monkeypatch):
     """Its automatic pass reads as a re-check in this version, and a copy made for a download holds it as a pass."""
     from backend.tests.test_crosscheck_paths import allow_exception
@@ -1332,9 +1338,9 @@ def test_a_watch_that_runs_while_the_ledger_goes_passes_no_rejected_picture(floo
     older = _copy(store.v2_dir(floor.project) / decision_records.FILE)
     floor.say(SimpleNamespace(run=run, id=run_id(run), summary=summary, pid=1), "NG", floor.other, override=True)
     started = floor.api.post(floor.base + "/models/model/inspections/watch",
-                             json={"folder": "cam", "quietSeconds": .1, "copyTo": "sorted"}).raise_for_status()
+                             json={"folder": "cam", "quietSeconds": .1, "publication": "rename", "copyTo": "sorted"}).raise_for_status()
     exchanged(floor, None if LEDGERS[ledger_is] else older)
-    (floor.inbox / "again.png").write_bytes(shade(200))
+    publish(floor.inbox / "again.png", shade(200))
     until(lambda: folders(floor), 30)
     assert folders(floor) in ([REVIEW], [REJECT])   # the person's reject answers for the picture as soon as it is found
     until(lambda: answers(floor), 20)

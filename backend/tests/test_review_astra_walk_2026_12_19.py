@@ -19,6 +19,7 @@ pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the 
 
 # AW-1, fixed by the verdict rewrite of the base (no pass after one person on a line photo): a line
 # resend stays unanswered until a second person agrees.
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_pass_is_not_answered_before_a_second_person_agrees(team, monkeypatch):  # noqa: F811
     app, api = team
     api.headers.update(login(api, "admin"))

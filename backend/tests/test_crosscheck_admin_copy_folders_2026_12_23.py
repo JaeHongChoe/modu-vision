@@ -65,6 +65,7 @@ def test_hold_committed_before_watch_rename(line, monkeypatch):
         raise Finding("A committed unlinked rejection preceded the visible pass")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_stop_after_export_plan(sorted_pass, monkeypatch):
     api, project, run, share, *_ = sorted_pass
     key, plan, stopped = str(store.v2_dir(project)), copies.plan, []
@@ -85,7 +86,7 @@ def test_stop_after_export_plan(sorted_pass, monkeypatch):
         pass_stops.started(key)
 
 
-@finding("AC3 withdrawal is visible after the decision committed")
+@pytest.mark.usefixtures("opened_release")
 def test_reader_at_withdrawal(sorted_pass, monkeypatch):
     api, project, run, _, _, _, path = sorted_pass
     move, seen = copies._move, []
@@ -104,6 +105,7 @@ def test_reader_at_withdrawal(sorted_pass, monkeypatch):
         raise Finding("The file could still be taken after rejection")
 
 
+@pytest.mark.usefixtures("opened_release")
 @finding("AC4 a timed out rename can release a rejected part")
 def test_rejection_while_enter_is_late(sorted_pass, monkeypatch):
     api, project, run, _, _, _, path = sorted_pass
@@ -135,6 +137,7 @@ def test_rejection_while_enter_is_late(sorted_pass, monkeypatch):
         raise Finding("The rename completed after the second rejection, before late repair")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_changed_bytes_never_enter_pass(sorted_pass):
     api, project, run, _, _, _, path = sorted_pass
     reject(api, run, project)
@@ -156,6 +159,7 @@ def forget_export(project, run, *, receipt_too):
             assert db.execute("delete from export_copies").rowcount == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_export_newer_than_backup(two_copies):
     api, project, run, _, _, _, exported = two_copies
     forget_export(project, run, receipt_too=True)
@@ -165,6 +169,7 @@ def test_export_newer_than_backup(two_copies):
         raise Finding("Only the watch file was withdrawn")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_return_after_manual_clearance(two_copies):
     api, project, run, _, _, _, exported = two_copies
     with ledger(project) as db:
@@ -182,6 +187,7 @@ def test_return_after_manual_clearance(two_copies):
         raise Finding("The acknowledged row also suppresses a later sighting")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_receipt_read_error_at_start(two_copies, monkeypatch):
     api, project, run, _, _, _, exported = two_copies
     reject(api, run, project)
@@ -207,6 +213,7 @@ def test_receipt_read_error_at_start(two_copies, monkeypatch):
         raise Finding("A normal retry missed a file recoverable at a second start")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_unowned_file_with_watch_prefix(sorted_pass):
     """AC9, rewritten to decision 1 of the settlement (2026-12-23): a file under the name of a copy whose photo the
     inspection does not know still leaves the pass folder for 재검, with a finding, and never over another file."""
@@ -229,6 +236,7 @@ def test_unowned_file_with_watch_prefix(sorted_pass):
     assert (item["state"], item["photoId"], item["place"]) == (copies.FOUND, 98765, copies.REVIEW)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_withdrawal_does_not_modify_replacement(sorted_pass):
     api, project, run, share, _, _, path = sorted_pass
     away, _ = replace_folder(share / "out")
@@ -240,6 +248,7 @@ def test_withdrawal_does_not_modify_replacement(sorted_pass):
         raise Finding("The server moved an unrelated photo on the other drive")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_export_to_replaced_registration(sorted_pass):
     api, _, run, share, *_ = sorted_pass
     replace_folder(share / "out")
@@ -259,6 +268,7 @@ def test_first_publication_preserves_other_bytes(line):
         raise Finding("The other photo disappeared during publication")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_no_clobber_on_withdrawal(sorted_pass):
     api, project, run, _, _, _, path = sorted_pass
     dest = path.parents[1] / copies.REJECT / path.name
@@ -269,6 +279,7 @@ def test_no_clobber_on_withdrawal(sorted_pass):
         raise Finding("One of two distinct files is irretrievably gone")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_record_after_flush_error(sorted_pass, monkeypatch):
     api, project, run, _, _, _, path = sorted_pass
 
@@ -283,6 +294,7 @@ def test_record_after_flush_error(sorted_pass, monkeypatch):
         raise Finding("The operator is sent to the old folder after a successful rename")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_stop_between_export_commits(two_copies):
     _, project, run, _, _, _, exported = two_copies
     root = inspection.home(project) / run.split("/")[-1]
@@ -316,6 +328,7 @@ def test_newer_failed_publication_survives_conversion(tmp_path):
             raise Finding("An earlier settled row superseded the later open one")
 
 
+@pytest.mark.usefixtures("opened_release")
 @finding("AC17 the old receipt's folder identity does not survive conversion")
 def test_premerge_pass_folder_identity(sorted_pass):
     _, project, run, _, _, _, path = sorted_pass
@@ -355,6 +368,7 @@ def test_unbounded_rename_under_project_lock(line, monkeypatch, kind):
         raise Finding("A direct output rename can wait with the project locked")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_pass_missing_at_start_is_visible(sorted_pass):
     """AC19, rewritten to decision 4 of the settlement (2026-12-23): a published pass that was taken out of the folder is
     no finding, a person takes these files. The record still says that it was published, where and when."""
@@ -436,6 +450,7 @@ def test_join_conversion_can_resume_between_columns(tmp_path):
                 (".stage", None, None, 0)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_stop_after_export_rename_then_pickup(two_copies):
     api, project, run, share, _, _, exported = two_copies
     snapshot = exported.parents[1]
@@ -454,6 +469,7 @@ def test_stop_after_export_rename_then_pickup(two_copies):
         raise Finding("The consumed snapshot has neither a record nor a missing-pass alert")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_comparison_raises_after_finding_a_stale_pass(sorted_pass, monkeypatch):
     _, project, _, _, _, _, path = sorted_pass
     with ledger(project) as db:

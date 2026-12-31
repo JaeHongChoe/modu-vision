@@ -179,6 +179,26 @@ def test_the_comparison_key_names_the_good_role(two, monkeypatch):
     assert set(store.job_entry(here, WHOLE)["comparisonScores"]) > keys
 
 
+def test_a_comparison_kept_by_an_earlier_version_is_counted_anew(two, monkeypatch):
+    """It named no missed defect of a classifier without a pass line. The list of models names them since the update."""
+    _, _, here = two("classification")
+    asked = []
+    # A kept comparison is used again only while it is whole, so this one has what every answer has.
+    monkeypatch.setattr(training_options, "_score", lambda *a, **_kw: asked.append(a[2]) or dict(
+        split="val", splitDigest="0" * 64, models=[dict(modelId=WHOLE, missed=3)]))
+    training_options.compare(None, here, [WHOLE])
+    with store.edit_job(here, WHOLE) as entry:
+        (key, scores), = entry["comparisonScores"].items()
+        earlier = key.replace("-scored-v3", "-scored-v2")
+        entry["comparisonScores"] = {earlier: dict(scores, models=[dict(modelId=WHOLE, missed=0)])}
+    assert earlier != key
+    training_options.compare(None, here, [WHOLE])
+    assert asked == [[WHOLE], [WHOLE]]
+    assert store.job_entry(here, WHOLE)["comparisonScores"][key]["models"][0]["missed"] == 3
+    training_options.compare(None, here, [WHOLE])
+    assert len(asked) == 2   # what this version counted is used again
+
+
 @pytest.mark.parametrize("refused", ["the second is not ready", "it knows no photos", "it saw other photos", "it cannot be scored"])
 def test_a_refused_comparison_stores_nothing(two, monkeypatch, refused):
     """R183. The scores of the first model were stored before the second one was asked."""
@@ -276,6 +296,7 @@ def test_no_candidate_zero_after_a_role_change(two, monkeypatch):
     assert record["validationMissed"] is None
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("when", ["before", "during"])
 def test_a_hold_keeps_the_miss_until_after_the_label_is_removed(site, line_passes, monkeypatch, when):
     from backend.api.v2 import decision_records, line_inference
@@ -349,6 +370,7 @@ def test_classifier_measures_its_own_bundle(site, monkeypatch, when):
         assert measured["modelFiles"] != model_files.fingerprint(root)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("change", ["files", "contents", "truth", "good", "region", "upright"])
 def test_one_answer_at_every_door(site, line_passes, monkeypatch, change):
     from backend.api.v2 import approval_revision, inspection_region
@@ -453,6 +475,7 @@ def test_an_open_page_cannot_restart_a_known_failure(project, monkeypatch):
         assert calls == [.4, .4]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_does_not_wait_for_the_pages_measurement(product, monkeypatch):
     from backend.tests.test_weak_model_no_pass_2026_12_25 import GOOD, RAISED
     place = product("detection", GOOD)
@@ -610,6 +633,7 @@ def test_waiting_for_a_read_is_not_a_change(site, monkeypatch):
     assert not read().get("evaluationRequired")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_page_cannot_occupy_either_line(product, monkeypatch):
     from backend.tests.test_weak_model_no_pass_2026_12_25 import GOOD, RAISED
     place, other = product("detection", GOOD), product("detection", GOOD)
@@ -643,6 +667,7 @@ def test_a_page_cannot_occupy_either_line(product, monkeypatch):
         page.result(timeout=15).raise_for_status()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_missing_photo_keeps_the_reject_on_the_line(product, monkeypatch):
     from backend.tests.test_weak_model_no_pass_2026_12_25 import GOOD, RAISED
     place = product("detection", GOOD)

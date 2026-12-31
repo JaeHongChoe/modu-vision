@@ -102,6 +102,7 @@ def by_its_record_alone(older):  # noqa: F811
     older.ledger("delete from mes.photo_decisions where run=? and pid=2", older.name)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("known", (by_its_record, by_its_index_alone, by_its_record_alone))
 def test_a_rejected_picture_is_no_pass_when_its_number_gets_another_one(older, known):  # noqa: F811
     older.folder()
@@ -137,6 +138,7 @@ def test_the_page_waits_for_nobody_who_writes(older, tmp_path):  # noqa: F811
         assert not db.execute("select 1 from sqlite_master").fetchone()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_its_author_ends_it_and_nobody_else(older):  # noqa: F811
     older.folder()
     rejected(older)
@@ -150,6 +152,7 @@ def test_its_author_ends_it_and_nobody_else(older):  # noqa: F811
     assert carried.idle(30) and said_of(older, run) == (PASS, "OK") and passes(older, TWO)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("last", ("taken back", "called good", "rejected again"))
 def test_the_word_that_stood_last_is_the_one_that_weighs(older, last):  # noqa: F811
     older.folder()
@@ -190,7 +193,7 @@ def whole_folder(older, then=lambda: None):  # noqa: F811
 
     def first():
         shutil.copytree(older.root, keep)
-        shutil.copy(older.older, older.file)
+        older.whole_older_folder()
         for name in ("two.png", "three.png"):
             (cam / name).unlink()
         (older.root / "3").unlink()   # the older folder had no such picture
@@ -209,6 +212,7 @@ def whole_folder(older, then=lambda: None):  # noqa: F811
     older.plant.restarted(back)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_reject_given_on_the_older_folder_stands_when_the_newest_is_put_back(older):  # noqa: F811
     whole_folder(older)
     until(lambda: len(older.rows()) == 4 and all(row[2] for row in older.rows()), 40)   # other.png is still in the camera's folder
@@ -230,7 +234,7 @@ def newest_put_back(older, then=lambda: None):  # noqa: F811
 
     def first():
         shutil.copytree(older.root, keep)
-        shutil.copy(older.older, older.file)
+        older.whole_older_folder()
         (cam / "two.png").unlink()
         (older.root / "2").unlink()
         with decision_records.connection(store.v2_dir(older.part.project)) as db:   # and the record of that time
@@ -265,6 +269,7 @@ def a_damaged_record(older):  # noqa: F811
     damage_live(older.part.project, older.name + "-2")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("when", ("the next person", "the start"))
 @pytest.mark.parametrize("what", (an_early_decision, a_damaged_record))
 def test_a_reject_that_only_the_index_holds_is_not_written_over(older, monkeypatch, what, when):  # noqa: F811
@@ -296,6 +301,7 @@ def test_a_reject_that_only_the_index_holds_is_not_written_over(older, monkeypat
     never_passes(older, TWO)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_settled_disagreement_is_no_reject_that_the_file_lacks(older):  # noqa: F811
     """The index has a reject for a pass that somebody took back and a manager settled to good, although nobody said reject.
     The file holds all of it, so nothing is refused, also where the record cannot be read, and the comparison makes no
@@ -349,6 +355,7 @@ def damage_answer(older, key, value, place=0):  # noqa: F811
     older.ledger("update mes.decisions set body=? where id=?", json.dumps(record), older.name + "-2")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("case", DAMAGED)
 def test_a_damaged_answer_of_the_record_does_not_reach_the_file(older, case):  # noqa: F811
     confirmed(older)
@@ -366,6 +373,7 @@ def test_a_damaged_answer_of_the_record_does_not_reach_the_file(older, case):  #
     never_passes(older, TWO)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_damaged_answer_before_the_last_whole_one_does_not_follow_it(older):  # noqa: F811
     """The member had called the region good before they confirmed it, and one digit of the earlier time is damaged."""
     older.model.boxes = BOXES
@@ -402,6 +410,7 @@ def test_an_action_with_a_damaged_name_refuses_nothing_either(older):  # noqa: F
 
 # ------------------------------------------------------------------ R319: the number of a photo that still waits
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("between", (False, True), ids=("", "a person rejects the other picture"))
 def test_a_photo_that_waits_keeps_its_number_and_its_picture(older, between):  # noqa: F811
     older.live(admitted=False)
@@ -412,7 +421,7 @@ def test_a_photo_that_waits_keeps_its_number_and_its_picture(older, between):  #
 
     def first():
         shutil.copy(older.file, keep)
-        shutil.copy(older.older, older.file)
+        older.whole_older_folder()
         for name in ("two.png", "three.png"):
             (cam / name).unlink()
     older.plant.restarted(first)
@@ -463,6 +472,7 @@ def test_the_rest_of_a_failed_write_frees_its_number(older, monkeypatch):  # noq
     assert older.rows()[2][:2] == (3, "three.png") and (older.root / "3").read_bytes() == shade(THREE)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_picture_no_row_names_is_not_written_over(older):  # noqa: F811
     """The service stopped between the picture and its row, or the file is one that knows less: nobody can tell which."""
     older.live(admitted=False)

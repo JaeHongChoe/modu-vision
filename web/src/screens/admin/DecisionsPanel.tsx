@@ -23,7 +23,8 @@ import { useToast } from '../../components/Toast';
 import { DownloadRefusal } from '../../components/FileDownload';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { RecordedVerdict } from '../../components/RecordedVerdict';
-import { secondCheckText } from '../../domain/inspection';
+import { saysHold, secondCheckText, shortHold } from '../../domain/inspection';
+import { PassNote } from '../../components/ReleaseNote';
 import { operationBound, operationStamp } from '../../domain/operationTime';
 import { useOperationDay } from '../../api/operationDay';
 import { overview } from '../../messages.operation';
@@ -31,6 +32,7 @@ import { carry, line as L } from '../../messages.line';
 import { inspection as I, verdictWord } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { ProjectPicker, useProjectPick } from './ProjectPicker';
+import { ProjectWarnings } from '../ProjectWarnings';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
 import { photoOfDecision } from '../../domain/fieldNotice';
 import { LinePhotoView } from './LinePhotoView';
@@ -73,6 +75,7 @@ export function DecisionsPanel() {
   );
   return (
     <div className="stack">
+      {projectId && <ProjectWarnings key={projectId} projectId={projectId} page="" />}
       {query.isPending && <LoadingBlock text={L.keys.loading} />}
       {query.isError && (
         <RetryNotice message={L.keys.failed} onRetry={() => void query.refetch()} />
@@ -418,6 +421,7 @@ function RecordListing({
                 : L.decisions.empty}
           </p>
         )}
+        {data?.items.some((d) => saysHold(reasonsOf(d))) && <PassNote />}
         {data && data.items.length > 0 && (
           <div className="table-scroll">
             <table className="data-table decision-table">
@@ -636,7 +640,8 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
           .map((r) => r.message || reasonText(r.code))
           .join(' '),
       }
-    : { verdict: d.verdict, why: reasonsOf(d) };
+    : // 답한 뒤에 판정이 바뀐 기록은 답한 판정이 첫 자동 판정이다. 바뀐 이유는 아래 ‘당시 판정’ 줄이 말한다.
+      { verdict: d.recordedVerdict ?? d.verdict, why: d.recordedVerdict ? '' : reasonsOf(d) };
   return (
     <div className="stack">
       <div className="stack-sm">
@@ -651,7 +656,9 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
       {first && (
         <section className="stack-sm">
           <h4>{M.automatic}</h4>
-          <RecordBadge verdict={first.verdict} />
+          <div>
+            <RecordBadge verdict={first.verdict} />
+          </div>
           {first.why && <p>{first.why}</p>}
           <p className="small muted">{operationStamp(d.time, timeZone, true) ?? d.time}</p>
         </section>
@@ -697,7 +704,7 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
             {d.partCheck.note}
           </p>
         )}
-        {(edited || d.secondCheck) && (
+        {(edited || d.secondCheck || d.recordedVerdict) && (
           <p>
             {M.current} · <b>{verdictLabel(d.verdict)}</b>
             {d.secondCheck && <> · {secondCheckText(d.secondCheck, d.secondOpinionBasis)}</>}
@@ -747,12 +754,12 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
   const changes = verdictChanges(d.overrideHistory);
   const first = changes === 0 && editors.length === 1 ? editors[0] : undefined;
   const said = changes ? L.decisions.changedTimes(changes) : L.decisions.confirmedBy(first);
-  // 한 줄에 다 들어가지 않는 이유는 상세와 이 칸의 title에 온전히 있다.
+  // 두 줄에 다 들어가지 않는 이유는 상세와 이 칸의 title에 온전히 있다.
   const why = [
     d.recordedVerdict && I.recordedVerdict(verdictLabel(d.recordedVerdict)),
     d.secondCheck && secondCheckText(d.secondCheck, d.secondOpinionBasis),
     typeof closure === 'string' && RF.closure.line(closure),
-    reasonsOf(d),
+    shortHold(reasonsOf(d)),
     d.partCheck && I.decisionPart,
   ]
     .filter(Boolean)
@@ -769,14 +776,14 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
         <RecordBadge verdict={d.verdict} trial={Boolean(d.trial)} />
       </td>
       <td className="small" title={why}>
-        {why}
+        <div className="decision-why">{why}</div>
       </td>
       <td className="small" title={editors.join(', ') || undefined}>
         <LinkButton
           aria-haspopup="dialog"
           aria-label={
             count
-              ? L.decisions.openHistory(d.name, said)
+              ? L.decisions.openHistory(d.name, d.decisionId, said)
               : L.decisions.openDetails(d.name, d.decisionId)
           }
           onClick={() => setOpen(true)}

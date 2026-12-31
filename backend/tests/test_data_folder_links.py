@@ -76,6 +76,8 @@ def test_backup_refuses_an_archive_path_that_leaves_the_data_folder(site, outsid
     from backend.tests.test_api_v2 import create
 
     data = site[2] / "data"
+    from backend.tests.prepared_installation import prepare
+    prepare(data)
     app = create_app(project_dir=str(data / "projects"))
     with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
         create(api)
@@ -135,8 +137,12 @@ def test_install_refuses_an_account_store_behind_a_link(site, outside, name, tar
 
 @linux
 def test_a_link_that_stays_inside_the_data_folder_is_no_reason_to_stop(site):
-    (site[2] / "data/store").mkdir(parents=True)
-    plant(site, "accounts", site[2] / "data/store")
+    from backend.tests.prepared_installation import prepare
+
+    data = site[2] / "data"
+    prepare(data)
+    (data / "accounts").rename(data / "store")
+    plant(site, "accounts", data / "store")
     assert run(site, "install").returncode == 0
 
 
@@ -149,6 +155,8 @@ def test_install_runtime_writes_its_records_inside_the_data_folder(site, outside
     (root / ".team-backend/bin").mkdir(parents=True)
     shutil.copy2(real_python(site), root / ".team-backend/bin/python")
     plant(site, name, outside / target)
+    from backend.tests.prepared_installation import prepare
+    prepare(tmp / "data")
     reply = run(site, "install-runtime", "remove", "openvino", MV_INSPECTION_DEVICE="cpu")
     assert untouched(outside)
     assert reply.returncode == code, reply.stderr
@@ -161,6 +169,8 @@ def test_the_device_record_is_not_written_through_a_link(tmp_path, outside):
     state = tmp_path / "data/state"
     state.mkdir(parents=True)
     (state / "inspection-device.tmp").symlink_to(outside / "keep")
+    from backend.tests.prepared_installation import prepare
+    prepare(tmp_path / "data")
     inspection_device.write(tmp_path / "data", {"device": "cpu"})
     assert untouched(outside)
     assert inspection_device.state_path(tmp_path / "data").stat().st_mode & 0o777 == 0o600

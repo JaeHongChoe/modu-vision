@@ -9,7 +9,8 @@ import { assistantLocal as L } from '../messages.assistantLocal';
 import { assistant as M } from '../messages';
 import { userIsBusy, watchActivity } from './activity';
 import { forgetOthers, readStored, waitingCards, writeStored } from './remembered';
-import { savedRemoval } from './removal';
+import { removalStatement } from '../messages.lifecycle';
+import { savedRemoval, removedName } from './removal';
 import { useAssistantApi } from './context';
 import { useAccount } from '../screens/TeamSession';
 import { attachmentDenied } from './useAttachment';
@@ -75,7 +76,8 @@ export interface RunControls {
   unavailable: boolean;
   checkingRemoval: boolean;
   checkingDecision?: string;
-  removal: { project: string; complete: boolean | null } | null;
+  /** 삭제한 프로젝트. 이름은 승인 카드가 보여 준 그대로이며, 카드를 받지 못했으면 없다. */
+  removal: { name: string | null; complete: boolean | null; correctionMessage?: string } | null;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -107,7 +109,12 @@ export function useAssistantRun(project: string | undefined, connection?: string
     requestId: string;
   } | null>(null);
   const awaitingRead = useRef<typeof checkingDecision>(null);
-  const removalAttempt = useRef<{ id: string; project: string; requestId: string } | null>(null);
+  const removalAttempt = useRef<{
+    id: string;
+    project: string;
+    requestId: string;
+    before: string;
+  } | null>(null);
   const returningHome = useRef(false);
   const [changedRun, setChangedRun] = useState<string | null>(null);
   const [announce, setAnnounce] = useState('');
@@ -173,7 +180,7 @@ export function useAssistantRun(project: string | undefined, connection?: string
   }, []);
 
   const finishRemoval = useCallback(
-    (id: string, target: string, complete: boolean | null) => {
+    (id: string, target: string, complete: boolean | null, correctionMessage?: string) => {
       for (const key of [target, 'start']) if (readStored(key) === id) writeStored(key, null);
       for (const key of [
         'project',
@@ -193,13 +200,14 @@ export function useAssistantRun(project: string | undefined, connection?: string
       ])
         void qc.invalidateQueries({ queryKey });
       if (viewRef.current?.id !== id) return;
+      const name = removedName(viewRef.current.timeline.items);
       removalAttempt.current = null;
       followRef.current = false;
       commit(null);
       setAttached(null);
       setLost(false);
       setUnavailable(false);
-      setRemoval({ project: target, complete });
+      setRemoval({ name, complete, correctionMessage });
       if (projectRef.current === target) {
         returningHome.current = true;
         navigateRef.current('/', { replace: true });
@@ -242,7 +250,12 @@ export function useAssistantRun(project: string | undefined, connection?: string
           if (e instanceof ApiError && (e.code === 'http-404' || e.code === 'http-403')) {
             if (removalAttempt.current?.id === attachedId) {
               // 기록을 읽을 수 없다는 사실만으로 삭제 성공을 단정할 수 없다.
-              finishRemoval(attachedId, removalAttempt.current.project, null);
+              finishRemoval(
+                attachedId,
+                removalAttempt.current.project,
+                null,
+                removalAttempt.current.before,
+              );
               return;
             }
             if (readStored(scope) === attachedId) writeStored(scope, null);
@@ -269,7 +282,11 @@ export function useAssistantRun(project: string | undefined, connection?: string
         if (attempt?.id === attachedId && page.project === attempt.project) {
           const complete = savedRemoval(timeline, attempt.project, attempt.requestId);
           if (complete !== null) {
-            finishRemoval(attachedId, attempt.project, complete);
+            const step = timeline.items.findLast(
+              (i) => i.kind === 'step' && i.tool === 'delete_project',
+            );
+            const message = removalStatement(step?.kind === 'step' ? step.result : null);
+            finishRemoval(attachedId, attempt.project, complete, message);
             return;
           }
           if (!isActive(page.state) && page.events.length < PAGE) removalAttempt.current = null;
@@ -435,7 +452,12 @@ export function useAssistantRun(project: string | undefined, connection?: string
       const removing =
         approve && item?.tool === 'delete_project' && item.requestId === requestId && target;
       if (removing) {
-        removalAttempt.current = { id, project: removing, requestId };
+        removalAttempt.current = {
+          id,
+          project: removing,
+          requestId,
+          before: removalStatement(item.target.removal, 'lost'),
+        };
         setCheckingRemoval(id);
       }
       try {
@@ -446,7 +468,7 @@ export function useAssistantRun(project: string | undefined, connection?: string
           receipt.project === removing &&
           typeof receipt.complete === 'boolean'
         )
-          finishRemoval(id, removing, receipt.complete);
+          finishRemoval(id, removing, receipt.complete, removalStatement(receipt));
         return null;
       } catch (error) {
         if (checkConnection(error, id)) {

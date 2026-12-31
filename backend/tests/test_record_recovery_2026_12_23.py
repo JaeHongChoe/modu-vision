@@ -569,6 +569,7 @@ def test_j14_interrupted(reviewers, monkeypatch):
     assert photo(api, second)["decision"] == "REVIEW"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_j14_a_damaged_line_pass_is_the_answer_kept_for_its_request(reviewers, line):
     api, _, base, project = reviewers
     damage(project, "line-pass")
@@ -577,6 +578,7 @@ def test_j14_a_damaged_line_pass_is_the_answer_kept_for_its_request(reviewers, l
     assert line[1]().raise_for_status().json()["verdict"] == "합격"
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("facts", (False, True))
 def test_j14_a_damaged_line_reject_keeps_its_weight(facts, reviewers, line):
     api, other, base, project = reviewers
@@ -592,6 +594,7 @@ def test_j14_a_damaged_line_reject_keeps_its_weight(facts, reviewers, line):
     assert photo(api, run)["decision"] != "OK"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_j14_a_damaged_line_record_whose_picture_is_not_known_can_be_answered(reviewers, line):
     api, other, base, project = reviewers
     url, send = line
@@ -612,6 +615,7 @@ def test_j14_a_damaged_line_record_whose_picture_is_not_known_can_be_answered(re
     is_pass(api, base, run, 2)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("ends", ("the ledger is restored", "a person checks the part"))
 def test_j14_a_damaged_line_record_nothing_is_known_of_holds_until(ends, reviewers, line):
     api, _, base, project = reviewers
@@ -656,7 +660,7 @@ def test_a_damaged_record_never_opens_a_report_to_the_second_person(reviewers):
         return answer.status_code, answer.json()["code"] if answer.status_code != 200 else None
     assert asks() == (200, None)
     percent(api, base, 100)
-    assert asks() == (403, "blind_second_check")
+    assert asks() == (403, "report_photos_open")
     damage_live(project, key(run))
     assert asks() == (403, "decision_unreadable")
     percent(api, base, 0)
@@ -669,14 +673,22 @@ def test_a_damaged_record_never_opens_a_report_to_the_second_person(reviewers):
 
 def spoil(project, identifier, *, cut=False, table="decisions", column="body", key="id"):
     """One byte that no UTF-8 has, as a damaged page leaves it. In a name SQLite still reads the row as valid JSON
-    (``cut``: the text also ends there), and Python cannot read the column at all. Returns the bytes that are stored."""
+    (``cut``: the text also ends there), and Python cannot read the column at all. Returns the bytes that are stored.
+
+    The indexes over the ledger stay as they are, as they do beside a damaged page. SQLite refuses to index a text that is cut
+    off, so the row is written while this connection does not know them, in one transaction and with their entries put back:
+    a running server that finds them gone would make them again, before this row is written or over it."""
     path = store.v2_dir(project) / decision_records.FILE
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=30)
+    over_json = "type='index' and tbl_name='decisions' and sql like '%json%'"
     with db:
+        db.execute("begin immediate")
         if cut:
-            for name, in db.execute("select name from sqlite_master where type='index' and tbl_name='decisions' "
-                                    "and sql like '%json%'").fetchall():
-                db.execute(f'drop index "{name}"')
+            shape = db.execute("pragma schema_version").fetchone()
+            db.execute("pragma writable_schema=on")
+            indexes = db.execute(f"select rowid,type,name,tbl_name,rootpage,sql from sqlite_master where {over_json}").fetchall()
+            db.execute(f"delete from sqlite_master where {over_json}")
+            db.execute("pragma writable_schema=reset")
         raw, = db.execute(f"select cast({column} as blob) from {table} where {key}=?", (identifier,)).fetchone()
         at = re.search(rb'"name": ?"', raw).end()   # SQLite's own ``json_set`` writes no space
         spoiled = raw[:at] + b"\xff" + (b"" if cut else raw[at:])
@@ -684,6 +696,10 @@ def spoil(project, identifier, *, cut=False, table="decisions", column="body", k
         assert bool(db.execute(f"select json_valid({column}) from {table} where {key}=?", (identifier,)).fetchone()[0]) is not cut
         with pytest.raises(sqlite3.OperationalError):
             db.execute(f"select {column} from {table} where {key}=?", (identifier,)).fetchone()
+        if cut:
+            db.execute("pragma writable_schema=on")
+            db.executemany("insert into sqlite_master(rowid,type,name,tbl_name,rootpage,sql) values(?,?,?,?,?,?)", indexes)
+            assert indexes and db.execute("pragma schema_version").fetchone() == shape
     db.close()
     return spoiled
 
@@ -741,6 +757,7 @@ def test_a_row_that_is_no_text_and_whose_inspection_is_gone_is_no_pass(reviewers
     is_pass(api, base, run)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_key_that_is_no_text(reviewers, line):
     """The record knows its key. Where that is lost too, it stands as a re-check somebody can answer, and holds."""
     api, _, base, project = reviewers
@@ -788,6 +805,7 @@ def test_a_row_that_becomes_no_text_while_the_server_runs(reviewers):
     assert trends(api, base) == totals and kept_bytes(project, key(run)) == spoiled
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_record_that_is_no_text_is_the_answer_kept_for_its_request(reviewers, line):
     api, _, base, project = reviewers
     spoil(project, "line-pass")
@@ -796,6 +814,7 @@ def test_a_line_record_that_is_no_text_is_the_answer_kept_for_its_request(review
     assert line[1]().raise_for_status().json()["verdict"] == "합격"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_record_and_its_kept_answer_are_both_no_text(reviewers, line):
     api, _, base, project = reviewers
     spoil(project, "line-pass")
@@ -859,6 +878,7 @@ PAGES = ("/decisions?limit=1000", "/review", "/operations-status", "/operation-t
          "/line-decisions/line-pass/photo")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("word", (None, "NG", "OK"))
 @pytest.mark.parametrize("kind", DAMAGE)
 def test_r467_one_damaged_line_record_stops_nothing_else(reviewers, line, kind, word):
@@ -889,6 +909,7 @@ def test_r467_one_damaged_line_record_stops_nothing_else(reviewers, line, kind, 
     assert stored(project, "line-pass")["verdict"] == "재검"   # nobody can say what the line was told
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("elsewhere", (True, False), ids=("its answer was kept", "known nowhere else"))
 @pytest.mark.parametrize("kind", DAMAGE)
 def test_r468_a_confirmed_miss_stays_in_the_count_after_its_record_was_damaged(reviewers, line, kind, elsewhere):
@@ -909,27 +930,64 @@ def test_r468_a_confirmed_miss_stays_in_the_count_after_its_record_was_damaged(r
         assert counted(project) == (True, 0, True)
 
 
+def another_miss(project, other, base):
+    """A second photo that the same rule let pass, and that somebody rejected."""
+    with book(project) as db:
+        record = stored(project, "line-pass")
+        record.update(decisionId="line-second", name="second.png", photoHash="b" * 64)
+        record.pop("fieldImageAvailable", None)
+        record["fieldAssignment"].update(bundle="b" * 64, group="second", linkedBundles=[])
+        db.execute("begin immediate")
+        decision_records.save(db, record)
+    other.put(base + "/line-decisions/line-second/confirmation", json=dict(revision=0, verdict="NG")).raise_for_status()
+
+
+def misses(project):
+    """How many misses the count of the only rule holds, and whether it says that one of its passes was a miss."""
+    with book(project) as db:
+        (rule,), = db.execute("select key from mes.field_summary").fetchall()
+        found = field_evidence.read(db, rule)
+    return found["missed"], bool(found["observedPassMiss"])
+
+
+@pytest.mark.usefixtures("opened_release")
+@pytest.mark.parametrize("beside", (False, True), ids=("alone", "beside another miss"))
 @pytest.mark.parametrize("settled", ("NG", "OK"))
-@pytest.mark.parametrize("elsewhere", (True, False), ids=("its answer was kept", "known nowhere else"))
-def test_r468_a_disagreement_about_a_damaged_record_is_settled_like_any_other(reviewers, line, elsewhere, settled):
-    """Settled as a defect the miss counts, settled as good it is gone, also after a start."""
+@pytest.mark.parametrize("finder", ("the manager", "somebody else"))
+@pytest.mark.parametrize("record", ("whole", "its answer was kept", "known nowhere else"))
+def test_r468_a_disagreement_about_a_damaged_record_is_settled_like_any_other(reviewers, line, record, finder, settled, beside):
+    """Settled as a defect the miss counts. Settled as good it is gone when the manager who settles found the defect. The
+    reject of somebody else is not ended by one person's good (``opinions``): that miss goes when its author says good too.
+    The same at once and after a start, for a damaged record and a whole one, and never for the miss of another photo."""
     api, other, base, project = reviewers
     url, _ = line
     percent(api, base, 0)
-    other.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
-    if not elsewhere:
+    if beside:
+        another_miss(project, other, base)
+    first, then = (api, other) if finder == "the manager" else (other, api)
+    first.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
+    if record == "known nowhere else":
         known_nowhere_else(project)
-    bad_block(project, "in the sample")
+    if record != "whole":
+        bad_block(project, "in the sample")
     _restart(project)
-    api.put(url, json=dict(revision=1, verdict="OK", **STATED)).raise_for_status()
+    then.put(url, json=dict(revision=1, verdict="OK", **STATED)).raise_for_status()
     assert stored(project, "line-pass")["reasons"] == ["conflicting_decisions"]
+    assert misses(project) == (1 + beside, True)
     _restart(project)
     settled_line(api, url, 2, settled).raise_for_status()
+    stands = settled == "NG" or finder == "somebody else"
     for _ in range(2):
-        assert counted(project)[0] is (settled == "NG")
+        assert misses(project) == (stands + beside, stands or beside)
         _restart(project)
+    if settled == "OK" and stands:
+        other.put(url, json=dict(revision=3, verdict="OK", **STATED)).raise_for_status()
+        for _ in range(2):
+            assert misses(project) == (int(beside), beside)
+            _restart(project)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_r468_a_photo_of_the_sample_goes_on_waiting_after_its_record_was_damaged(reviewers, line):
     api, _, base, project = reviewers
     url, _ = line
@@ -988,6 +1046,7 @@ def test_r467_the_damaged_receipt_of_a_skipped_file_stays_one_and_holds_nothing(
         assert [row["decisionId"] for row in found] == [identifier]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("lost", ("null", "x'ff00'"), ids=("no key", "a key that is no text"))
 def test_r467_a_damaged_row_without_a_key_is_found_again(reviewers, line, lost):
     """The row knows its key when its text can be read. Else it stands as a re-check under a key of its own."""

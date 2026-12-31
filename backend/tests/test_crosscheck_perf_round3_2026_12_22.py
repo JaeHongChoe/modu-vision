@@ -19,6 +19,7 @@ from backend.engine import inspection_session, model_files
 from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_acceleration import fake_openvino, finish, url  # noqa: F401
 from backend.tests.test_api_v2 import png, server  # noqa: F401
+from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_perf_2026_12_20 import graph
 from backend.tests.test_crosscheck_perf_round2_2026_12_22 import defect, judged, require
 from backend.tests.test_inspection_runs import terminal
@@ -80,6 +81,7 @@ def test_single_prediction_after_stop(server, operating, monkeypatch):
             later.json().get("reason") == model_binding.REASON, later.text)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_patch_appears_only_during_prediction(station, monkeypatch):
     root = Path(station.project["models_dir"]) / "m"
     write_model(root)
@@ -568,7 +570,8 @@ def quiet_watch(tmp_path, tmp_path_factory, monkeypatch):
 
 def test_stop_during_quiet_period(quiet_watch):
     api, folder, base, run = quiet_watch
-    assert (folder / "part.png").stat().st_nlink == 2
+    # The photo is on record before its copy is made.
+    until(lambda: (folder / "part.png").stat().st_nlink == 2)
     (folder / "part.png").unlink()
     api.post(run + "/cancel").raise_for_status()
     ended = terminal(api, run)
@@ -687,6 +690,7 @@ def test_detector_threshold_swapped_at_freeze(server, monkeypatch):
     require(seen[0][:2] == (.4, "NG") or seen[0][2] == model_binding.REASON, str(seen))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("result", ["NG", "REVIEW"])
 def test_line_change_latches_on_every_verdict(station, monkeypatch, result):
     root = Path(station.project["models_dir"]) / "m"
@@ -837,6 +841,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert problem() == "check_superseded"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_status_without_another_request(station, monkeypatch):
     from backend.api.v2 import line_flights
     monkeypatch.setattr(line_flights, "_evaluation", dict(
@@ -845,6 +850,7 @@ def test_status_without_another_request(station, monkeypatch):
     assert any(entry["stopReason"] for entry in station.stopped())
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_keeper_fails_after_connect(tmp_path, monkeypatch):
     from backend.api.v2 import line_keys
     from backend.engine import sqlite_wal
@@ -883,6 +889,7 @@ def test_line_and_folder_after_normal_only_proof(server, operating, monkeypatch)
     require(rows[1]["verdict"] != "OK", str([(r["prediction"], r["verdict"]) for r in rows]))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_replay_on_activity_update_error(station, monkeypatch):
     from backend.api.v2 import line_keys
     from backend.tests.test_review_claude_perf_2026_12_22 import REJECT
@@ -904,6 +911,7 @@ def test_replay_on_activity_update_error(station, monkeypatch):
             db.execute("drop trigger no_refresh")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_replay_after_excluding_part_of_photo(station, monkeypatch):
     from backend.api.v2 import inspection_region
     from backend.tests.test_crosscheck_perf_round2_2026_12_22 import allow_initial_pass
@@ -922,6 +930,7 @@ def test_replay_after_excluding_part_of_photo(station, monkeypatch):
     require(answer["verdict"] != "합격", str(answer["reasons"]))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_commit_observes_model_stop(station, monkeypatch):
     from backend.tests.test_crosscheck_perf_round2_2026_12_22 import allow_initial_pass
     root = Path(station.project["models_dir"]) / "m"

@@ -17,6 +17,7 @@ from backend.tests.model_fixture import write_model
 from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import detection, inspection_region, model_manifests, prelabel, routes, segmentation, store
 from backend.api.v2 import training_options
+from backend.api.v2.training_options import available
 from backend.api.v2.errors import ApiV2Error
 from backend.engine import patch_runtime, patchcore_runtime, segmentation_runtime
 from backend.engine.getitune_detection import Detector
@@ -78,6 +79,23 @@ def splits_by_number(photos, assigned=None, *, masks=False, kept=None, groups=No
         photo["split"] = assigned[pid] if assigned else (kept or {}).get(photo["sha256"], side)
 
 
+def stopping_engines(folder, patch):
+    """The worker checks the classifier files in a separate process, before it calls the stand-in."""
+    engine = stopping_engine(folder)
+    for name in ("MODU_GETITUNE_PYTHON", "MODU_ANOMALY_PYTHON"):
+        patch.setenv(name, str(engine))
+    cache, torch = folder / "weights", folder / "torch"
+    patch.setenv("PRETRAINED_WEIGHTS_CACHE_DIR", str(cache))
+    patch.setenv("TORCH_HOME", str(torch))
+    patch.delenv("MODU_GETITUNE_PRETRAINED", raising=False)
+    files = {"efficientnet_b0": cache, "efficientnet_b3": torch / "hub/checkpoints"}
+    for model, directory in files.items():
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / training_options.CACHE_FILES[model]).write_bytes(b"stand-in")
+    # Only the other model families need the server-side stand-in.
+    patch.setattr(training_options, "available", lambda model: model not in files or available(model))
+
+
 @pytest.fixture(scope="module")
 def trainings(tmp_path_factory):
     """(task, region) -> the project and the id of its model, made once for all cases."""
@@ -91,11 +109,9 @@ def trainings(tmp_path_factory):
         folder = tmp_path_factory.mktemp(task)
         app = create_app(str(folder / "projects"))
         app.state.device_preference = "cpu"
-        for engine in ("MODU_GETITUNE_PYTHON", "MODU_ANOMALY_PYTHON"):
-            patch.setenv(engine, str(stopping_engine(folder)))
+        stopping_engines(folder, patch)
         if task == "anomaly":
             patch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
-        patch.setattr(training_options, "available", lambda model: True)   # the engine that ends asks for no weights
         patch.setattr(detection, "assign_splits", splits_by_number)   # the masks of segmentation ask it as well
         with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
             pid = create(api, "평가 사진 확인", "classification" if task == "patch" else task)

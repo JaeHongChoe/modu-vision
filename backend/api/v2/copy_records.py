@@ -19,6 +19,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from functools import partial
 import hashlib
+from itertools import islice
 import json
 import logging
 import os
@@ -210,27 +211,61 @@ class _Changes:
                 _writer.submit(self.drain)
 
     def drain(self):
+        alone = 0   # how many of the next ones are written by themselves, after they could not be written together
         while True:
             with _guard:
                 if not self.queue or self.queue[0].write is None:
                     return
-                entry = self.queue[0]
-            changed = None
-            try:
-                changed = entry.write()
-            except Exception:
-                logging.getLogger(__name__).exception("사본의 위치를 기록하지 못했습니다.")
+                entries = [self.queue[0]] if alone else _together(self.queue)
+            results = _moved_together(entries) if len(entries) > 1 else None
+            if results is None:   # one, or they could not be written together: each by itself, in the same order
+                alone = max(alone, len(entries)) - 1
+                entries, results = entries[:1], [None]
+                try:
+                    results = [entries[0].write()]
+                except Exception:
+                    logging.getLogger(__name__).exception("사본의 위치를 기록하지 못했습니다.")
             with self.ready:
-                self.queue.popleft()
-                if entry.move:
-                    self.pending_moves -= 1
-                    if changed is not False:  # an uncertain result also requires a fresh look
-                        self.revision += 1
-                else:
-                    self.publications += 1
+                for entry, changed in zip(entries, results):
+                    self.queue.popleft()
+                    if entry.move:
+                        self.pending_moves -= 1
+                        if changed is not False:  # an uncertain result also requires a fresh look
+                            self.revision += 1
+                    else:
+                        self.publications += 1
+                    if entry.done is not None:
+                        entry.done.set()
                 self.ready.notify_all()
-                if entry.done is not None:
-                    entry.done.set()
+
+
+WRITTEN_AT_ONCE = 500   # how many moves are recorded in one step, which holds the store
+
+
+def _together(queue):
+    """The first entry, and the moves right behind it that one transaction can record with it. A folder of an earlier release
+    leaves the pass folder with thousands of renames in a moment (``live_copies._leave``): with a transaction for each, the
+    store is locked for minutes, and the status page and the move of the next folder wait for it until they give up."""
+    first, taken = queue[0], []
+    for entry in islice(queue, WRITTEN_AT_ONCE):
+        if not (entry.move and entry.done is None and getattr(entry.write, "func", None) is _MOVED
+                and entry.write.args[0] == getattr(first.write, "args", (None,))[0]):
+            break
+        taken.append(entry)
+    return taken or [first]
+
+
+def _moved_together(entries):
+    """What ``moved`` answers for each of them, in their order, or None when nothing of it was written."""
+    data = entries[0].write.args[0]
+    try:
+        if not (Path(data) / FILE).is_file():
+            return [False] * len(entries)
+        with connection(data) as db, db:
+            return [_move(db, *entry.write.args[1:], **entry.write.keywords) for entry in entries]
+    except Exception:
+        logging.getLogger(__name__).warning("옮긴 사본의 위치를 한꺼번에 기록하지 못해 하나씩 기록합니다.", exc_info=True)
+        return None
 
 
 _writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="inspection-copy-records")
@@ -334,26 +369,33 @@ def moved(data, output, before, after, registration, root, reservation=None, num
     try:
         if (Path(data) / FILE).is_file():
             with connection(data) as db, db:
-                # A waiting rename can take a file the check has not reached. Only that
-                # unused reservation can be cancelled, never an interrupted private rename.
-                query = """update or replace copies set path=?,aside=null where output=? and path=? and root_ino=?
-                           and (? is null or registration=?) and (aside is null or aside=?)"""
-                args = (after, str(output), before, root, registration, registration, reservation)
-                if expected is not None:
-                    # Only a matching original that appeared ahead of this move in the same writer can follow it.
-                    query += " and ino=? and size=? and mtime_ns=?"
-                    args += (expected.st_ino, expected.st_size, expected.st_mtime_ns)
-                cursor = db.execute(query, args)
-                if cursor.rowcount and number:
-                    db.execute("update copies set ino=? where output=? and path=? and root_ino=?", (number, str(output), after, root))
-                if cursor.rowcount and made and after.count("/") > 1:
-                    db.execute("""insert or replace into folders select registration,output,?,?,root_ino,written_at
-                                  from folders where output=? and path=? and root_ino=?""",
-                               (after.rpartition("/")[0], made, str(output), after.partition("/")[0], root))
-                return cursor.rowcount > 0
+                return _move(db, output, before, after, registration, root, reservation, number, made, expected=expected)
         return False
     except Exception:
         logging.getLogger(__name__).exception("옮긴 검사 사본을 기록하지 못했습니다. 이 사본은 자동으로 지우지 않습니다.")
+
+
+_MOVED = moved
+
+
+def _move(db, output, before, after, registration, root, reservation=None, number=None, made=None, *, expected=None):
+    # A waiting rename can take a file the check has not reached. Only that
+    # unused reservation can be cancelled, never an interrupted private rename.
+    query = """update or replace copies set path=?,aside=null where output=? and path=? and root_ino=?
+               and (? is null or registration=?) and (aside is null or aside=?)"""
+    args = (after, str(output), before, root, registration, registration, reservation)
+    if expected is not None:
+        # Only a matching original that appeared ahead of this move in the same writer can follow it.
+        query += " and ino=? and size=? and mtime_ns=?"
+        args += (expected.st_ino, expected.st_size, expected.st_mtime_ns)
+    cursor = db.execute(query, args)
+    if cursor.rowcount and number:
+        db.execute("update copies set ino=? where output=? and path=? and root_ino=?", (number, str(output), after, root))
+    if cursor.rowcount and made and after.count("/") > 1:
+        db.execute("""insert or replace into folders select registration,output,?,?,root_ino,written_at
+                      from folders where output=? and path=? and root_ino=?""",
+                   (after.rpartition("/")[0], made, str(output), after.partition("/")[0], root))
+    return cursor.rowcount > 0
 
 
 @dataclass(frozen=True)
@@ -468,8 +510,9 @@ def answer(db, registration, output, question, by):
         db.execute("insert or replace into answers values(?,?,?,?,?,?)",
                    (registration, str(output), question["until"], question["count"], time.time(), by))
         db.execute("""update reports set body=json_set(body, '$.question.confirmedAt', ?)
-                      where registration=? and output=? and json_extract(body, '$.question.count')=?""",
-                   (time.time(), registration, str(output), question["count"]))
+                      where registration=? and output=? and json_extract(body, '$.question.count')=?
+                      and json_extract(body, '$.question.until')=?""",
+                   (time.time(), registration, str(output), question["count"], question["until"]))
 
 
 def forget_answer(db, registration):
@@ -499,6 +542,8 @@ class CopyQuestion(BaseModel):
     total: int = Field(ge=1)
     serverTime: float
     newestAt: float
+    # Copies written up to this moment would go. It names the check that asked: the answer sends it back.
+    until: float
     # Set when an administrator has confirmed; the check that follows deletes them.
     confirmedAt: float | None = None
 
@@ -533,6 +578,8 @@ def open_questions(data):
 
 class CopyReport(BaseModel):
     """What the last check of one output folder removed and left."""
+    # The registration. Names can be exchanged between two of them; an answer to ``question`` sends it back.
+    folderId: str
     name: str
     output: str
     checkedAt: float | None = None
@@ -574,5 +621,5 @@ def copy_reports(request: Request) -> CopyReports:
     for body in bodies.values():
         if body.get("error") == _OLD_OUTSIDE_ROOTS:
             body.update(outsideRoots=True, error=OUTSIDE_ROOTS)
-    return CopyReports(items=[CopyReport(**bodies.get(row["id"], {}), name=row["name"], output=row["output"])
+    return CopyReports(items=[CopyReport(**bodies.get(row["id"], {}), folderId=row["id"], name=row["name"], output=row["output"])
                               for row in rows])

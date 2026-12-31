@@ -163,19 +163,20 @@ def pixels_for_sheet(work, project, state, model, hashes, seen, first, rest, not
 
 
 def prepare(item, task, criterion, regions):
-    from . import evaluation_records as records
+    from . import evaluation_records as records, release_answers
     item["pass"] = (records.passes_now(task, item, criterion, regions)
                     if item["found"] or item["fell"] else records.recorded_pass(item))
     if item["pass"] is None:
         item["wasCandidate"] = records.recorded_pass(item) is True
     if assignment := item.get("fieldAssignment"):
-        item["fieldAssignment"] = {k: v for k, v in assignment.items() if k not in ("config", "key")}
+        item["fieldAssignment"] = release_answers.public(
+            {k: v for k, v in assignment.items() if k not in ("config", "key")})
 
 
 def project_records(work, db, project, state, model, criterion, first, last, now, hashes, groups, progress,
                     note_pixels, projection=None, snapshot=None):
     """Spool once, then replay without keeping a project connection busy."""
-    from . import evaluation_records as records, evaluation_sheets as sheets
+    from . import evaluation_records as records, evaluation_sheets as sheets, field_links
     if projection is None:
         raw, links, unread = work.rows(), work.rows(), work.rows()
 
@@ -242,6 +243,6 @@ def project_records(work, db, project, state, model, criterion, first, last, now
             risks.append(item)
         known.append({key: item[key] for key in ("photoHash", "decisionId", "partId", "fieldAssignment", "miss")})
     rows, tally = sheets.classify(chosen, seen, hashes, groups, copies, same, Together(known, links),
-                                  mapping=work.mapping, snapshot=snapshot)
+                                  mapping=work.mapping, snapshot=snapshot, joined=field_links.pairs(db))
     return (fixed, why, designated, start, end, zone, chosen, skipped, outside, waiting,
             copies, compared, newness, picture, rows, tally, risks, missed_records, unread)

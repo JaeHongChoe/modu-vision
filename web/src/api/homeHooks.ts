@@ -1,11 +1,13 @@
 import { useEffect, useRef } from 'react';
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, useCapabilities } from './context';
 import { keys } from './hooks';
+import { preparingRecords, waitForRecords } from './recordPreparation';
+import { useRelease } from './release';
 import { isOpenRun, type InspectionRun } from './inspection';
 import type { HomeOverview, HomeProject } from './gpu';
 import type { TrainingDeviceState } from './generated';
-import { ApiError, type ProjectSummary } from './types';
+import { type Api, ApiError, type ProjectSummary } from './types';
 import { fieldLimit } from '../messages.evidence';
 import { home } from '../messages.home';
 import { overview } from '../messages.operation';
@@ -34,9 +36,9 @@ export interface ReviewEntry {
 /** 서버 요약의 다음 할 일 (이어하기 줄의 문장과 여는 곳) */
 export type NextAction = HomeProject['nextAction'];
 
-function heldReason(item: HomeProject) {
+function heldReason(item: HomeProject, automaticPass: boolean) {
   if (item.automaticPassHeld && item.access?.actions.includes('manage') && item.trainingHold)
-    return fieldLimit(item.trainingHold);
+    return fieldLimit(item.trainingHold, automaticPass);
   const rule = item.passCriterion;
   if (!item.automaticPassHeld || !item.access?.actions.includes('manage') || rule?.rule !== 'held')
     return null;
@@ -106,6 +108,7 @@ export interface HomeState {
   /** 서버 요약을 읽었다 (held에 없는 프로젝트는 보류가 아니다) */
   summarized: boolean;
   loading: boolean;
+  preparing?: boolean;
   failed: boolean;
   unreachable: boolean;
   retry: () => void;
@@ -117,9 +120,14 @@ export interface HomeState {
  * 검사 목록을 읽어 재검이 남은 검사를 고른다. 검사 목록은 검사 화면과 같은 캐시 키를 쓴다.
  */
 /** 서버의 첫 화면 요약 (`GET /home`). 서버가 주지 않으면 읽지 않는다. */
-function useHomeSummary() {
-  const site = useApi().site;
-  return useQuery({
+export function useHomeSummary() {
+  return useQuery(homeQuery(useApi().site));
+}
+
+/** 답이 15초보다 오래 걸리면 그 답을 기다린다. 간격이 지나도 같은 화면이 두 번째 조회를 겹쳐 보내지 않는다. */
+export function homeQuery(site: Api['site']) {
+  return queryOptions({
+    ...waitForRecords,
     queryKey: ['home'],
     queryFn: ({ signal }) => site!.getHome!(signal),
     enabled: Boolean(site?.getHome),
@@ -223,8 +231,11 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const api = useApi();
   const caps = useCapabilities();
   const site = api.site;
+  const { automaticPass } = useRelease();
   const summary = useHomeSummary();
-  const current = summary.isFetchedAfterMount && summary.isSuccess ? summary.data : undefined;
+  const preparing = summary.isFetching && preparingRecords(summary.failureReason);
+  const current =
+    !preparing && summary.isFetchedAfterMount && summary.isSuccess ? summary.data : undefined;
   useProjectChanges(current, summary.dataUpdatedAt);
   const fallback = !site?.getHome;
   const refresh = summary.refetch;
@@ -267,8 +278,22 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const notices: HomeState['notices'] = [];
   const waiting: HomeState['waiting'] = new Set();
   if (!fallback) {
-    // 다른 사람이 판정을 마쳤을 수 있습니다. 오늘로 돌아온 뒤 받은 요약만 작업 단추로 씁니다.
+    // 재시도 중에는 이전 장수를 쓰지 않는다. 이 화면에서 받은 미집계 표시는 새 답까지 남긴다.
+    // 쪽 사이에서 앞의 프로젝트가 사라지면 경계의 한 곳은 어느 쪽에도 오지 않는다.
+    // 최신 요약과 별도로 읽은 프로젝트 목록을 대조한다. 중단 안내가 있는 곳은 되풀이하지 않는다.
+    const last = summary.isFetchedAfterMount ? summary.data : undefined;
+    const uncounted = [...(last?.uncounted ?? [])];
+    if (last) {
+      const named = new Set(last.items.map((p) => p.projectId));
+      for (const p of last.stoppedProjects ?? []) if (p.projectId) named.add(p.projectId);
+      for (const p of uncounted) named.add(p.projectId);
+      for (const p of projects ?? []) {
+        if (!named.has(p.id)) uncounted.push({ projectId: p.id, name: p.name });
+      }
+    }
+    const unknown = new Set(uncounted.map((p) => p.projectId));
     for (const item of current?.items ?? []) {
+      if (unknown.has(item.projectId)) continue;
       const review =
         item.reviewRun ?? (item.latestRun?.id === item.reviewRunId ? item.latestRun : null);
       const nextRun = item.nextAction === 'review_inspection' ? review : item.latestRun;
@@ -285,7 +310,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
           ? overview.passCriterion[item.passCriterion.rule]
           : null,
         item.passReason ? `사유 ${item.passReason}` : null,
-        heldReason(item),
+        heldReason(item, automaticPass),
       ]
         .filter(Boolean)
         .join(' · ');
@@ -332,7 +357,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       rejectStops,
       losses,
       copyHolds,
-      uncounted: current?.uncounted ?? [],
+      uncounted,
       passAuthority,
       passReasons,
       waiting,
@@ -342,7 +367,8 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       stoppedProjects: current?.stoppedProjects,
       summarized: Boolean(current),
       loading: !summary.isFetchedAfterMount || summary.isPending,
-      failed: summary.isFetchedAfterMount && summary.isError,
+      preparing,
+      failed: !preparing && summary.isFetchedAfterMount && summary.isError,
       unreachable: summary.error instanceof ApiError && summary.error.code === 'unreachable',
       retry: () => void summary.refetch({ cancelRefetch: false }),
     };

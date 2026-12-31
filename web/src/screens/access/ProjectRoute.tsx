@@ -1,9 +1,12 @@
+import { decisionLimits, inspectionBlock, pretrainedForbids } from '../../domain/nextStep';
+import { decisionVerdict } from '../../domain/resultDecision';
 import { isUnknownOutcome } from '../../api/unknownOutcome';
 import { retainedProject } from '../../api/projectFile';
 import { Fold } from '../../components/Fold';
 import { DeletedRun } from '../inspection/RunLifecycle';
 import { PhotoGallery } from './PhotoGallery';
 import { TrainingTimeNote } from './TrainingTimeNote';
+import { standingHolds } from '../../messages.evidence';
 import { region } from '../../messages.region';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { permission } from '../../messages.access';
@@ -56,10 +59,12 @@ import { keepsPage, missingRun } from '../inspection/keepRead';
 import { Segmented } from '../../components/Segmented';
 import { RowReason, RowThumb } from '../inspection/RowParts';
 import { RunStatus } from '../inspection/RunStatus';
+import { useReception } from '../inspection/useReception';
 import { RunsTable } from '../inspection/RunsTable';
 import { SecondCheckNotice } from '../inspection/SecondCheckNotice';
 import { ReviewMode, ReviewImage } from '../inspection/ReviewMode';
 import { CheckRejects, CopyAway } from '../inspection/ReviewNext';
+import { WithdrawalMark, WithdrawalOfRun } from '../inspection/WithdrawalWarnings';
 import { reviewNext as RN } from '../../messages.reviewnext';
 import { stageNav } from '../../messages.workscreen';
 import { shortcutKey } from '../../domain/reviewKeys';
@@ -77,10 +82,12 @@ import {
   commonReason,
   decisionStatus,
   heldPassCount,
+  asksReview,
   isPending,
   isAuditSample,
   type RowFilter,
   reviewReason,
+  saysHold,
   runReviewLead,
   rowVerdict,
   saidDecision,
@@ -103,8 +110,10 @@ import { SegmentationSummary } from '../result/SegmentationReview';
 import { PassEvidencePanel } from '../result/PassEvidence';
 import { DecisionStrip } from '../result/DecisionStrip';
 import { EvaluationOrientationNotice } from '../result/EvaluationOrientationNotice';
+import { ReviewEstimate } from '../result/RoutingForecast';
 import type { InspectionRun } from '../../api';
 import type { InspectionRow } from '../../api/inspection';
+import { PassNote } from '../../components/ReleaseNote';
 import { Card } from '../../components/Card';
 import { InspectionHistoryWarning } from '../inspection/InspectionHistoryWarning';
 import { Tag } from '../../components/Tag';
@@ -362,7 +371,16 @@ function AssignedPhoto({ id, target }: { id: string; target: string }) {
 }
 
 // 요약과 저장한 사진은 품질 담당자와 같은 기준으로 읽고, 새 사진 판정과 기준 변경은 열지 않는다.
-function StoredEvaluation({ project, data }: { project: Project; data: Results }) {
+function StoredEvaluation({
+  project,
+  data,
+  passed,
+}: {
+  project: Project;
+  data: Results;
+  /** 서버가 쓸 수 있다고 한 모델인가. 아니면 옛 수치를 합격 색으로 보이지 않는다 */
+  passed: boolean;
+}) {
   if (data.patch)
     return (
       <>
@@ -381,7 +399,6 @@ function StoredEvaluation({ project, data }: { project: Project; data: Results }
   if (data.anomaly) return <ReadOnlyAnomaly facts={data.anomaly} />;
   return (
     <>
-      <TrainingTimeNote project={project} />
       <p className="lead">
         {data.headline.before}
         <strong>{data.headline.highlight}</strong>
@@ -389,7 +406,7 @@ function StoredEvaluation({ project, data }: { project: Project; data: Results }
       </p>
       <ul className="facts">
         {data.facts.map((f) => (
-          <li key={f.text} className={f.tone}>
+          <li key={f.text} className={f.tone === 'ok' && !passed ? undefined : f.tone}>
             {f.text}
           </li>
         ))}
@@ -453,6 +470,12 @@ function ResultView({ project }: { project: Project }) {
   const sorting = project.classificationMode === 'sorting';
   const facts = q.data?.evaluationFacts;
   const ready = !error && !opening && !models.isLoading && usedId && q.data ? q.data : null;
+  const headline =
+    ready && `${ready.headline.before}${ready.headline.highlight}${ready.headline.after}`;
+  const dense = ready?.dense ?? null;
+  const use = forecast.data?.modelUse ?? models.data?.items.find((m) => m.id === usedId)?.modelUse;
+  const pictured =
+    ready?.dense || ready?.detection || ready?.segmentation || ready?.anomaly || ready?.patch;
   return (
     <section className="screen result-page">
       {ready ? (
@@ -472,19 +495,41 @@ function ResultView({ project }: { project: Project }) {
           )}
           {again && ready.evaluationOrientation?.status !== again.status && (
             <p className="warn" role="status">
-              <strong>{record.reevaluateFirst(again)}.</strong> {record.reevaluateWhy(again)}
+              <strong>{record.reevaluateFirst(again)}.</strong> {record.reevaluateWhy(again, true)}
             </p>
+          )}
+          {/* 다시 평가할 때까지 결론과 자동 합격 카드가 없다. 합격 후보를 사람이 확인한다는 말은 남긴다. */}
+          {again &&
+            showRegion &&
+            !sorting &&
+            standingHolds([
+              forecast.data?.regionHold,
+              showEvidence ? evidence?.reason : null,
+              forecast.data?.holdReason,
+            ]).map((text) => (
+              <p key={text} className="warn" role="status">
+                {text}
+              </p>
+            ))}
+          {again && showRegion && !sorting && <PassNote />}
+          {/* 카드의 수도 학습 당시의 것이다. 접힌 곳이 아니라 카드보다 먼저 말한다. */}
+          {!again && !ready.patch && !ready.segmentation && !ready.anomaly && (
+            <TrainingTimeNote project={project} />
           )}
           {!again && showRegion && (
             <DecisionStrip
               project={project}
-              verdict="held"
+              verdict={decisionVerdict({
+                forbidden: inspectionBlock(dense) !== null || pretrainedForbids(dense),
+                missed: facts?.missed,
+                held: true,
+                noDefects: facts?.defects === 0,
+              })}
+              {...decisionLimits(dense)}
               holdReason={evidence?.reason}
-              headline={
-                sorting
-                  ? `${ready.headline.before}${ready.headline.highlight}${ready.headline.after}`
-                  : undefined
-              }
+              passCard={!again && !!showEvidence}
+              headline={(sorting && headline) || undefined}
+              summary={(!facts && !pictured && headline) || undefined}
               missed={
                 facts
                   ? {
@@ -508,7 +553,8 @@ function ResultView({ project }: { project: Project }) {
                   forecast.data?.regionHold) && (
                   <strong>{region.status.originalScope(forecast.data)}</strong>
                 )}
-                <StoredEvaluation project={project} data={ready} />
+                <StoredEvaluation project={project} data={ready} passed={use?.code === 'usable'} />
+                {showRegion && !sorting && <ReviewEstimate project={project} />}
               </div>
             </Fold>
           )}
@@ -790,6 +836,7 @@ function ReadOnlyInspectionPhoto({
           />
         </div>
         {run.trial && <p className="small">{operation.trial.note}</p>}
+        <WithdrawalOfRun projectId={project.id} run={run.id} />
         <div className="review-grid" ref={fit}>
           <div className="review-image" aria-busy={state === 'loading'}>
             {state === 'error' ? (
@@ -826,6 +873,7 @@ function ReadOnlyInspectionPhoto({
             <p className="mono name">{row.name}</p>
             <div className="row review-verdict">
               <VerdictBadge tone={v.tone}>{v.text}</VerdictBadge>
+              <WithdrawalMark projectId={project.id} run={run.id} photo={row.id} />
             </div>
             {!row.needsReview && (
               <p>
@@ -974,6 +1022,7 @@ function ClaimedReview({
 
 function Rows({ project, run, read }: { project: Project; run: InspectionRun; read: boolean }) {
   const person = usePersonName();
+  const reception = useReception(project.id, [run]);
   const [active, setActive] = useState<number | null>(null);
   const [filter, setFilter] = useState<RowFilter>('all');
   const { list, rank, ranked, period } = useReviewRows(project, run, filter, {
@@ -1070,8 +1119,9 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
           </div>
         )}
       </div>
+      <WithdrawalOfRun projectId={project.id} run={run.id} />
       <div className="row">
-        <RunStatus run={run} />
+        <RunStatus run={run} reception={reception.of(run.id)} />
         <span className="small muted num">{inspection.runProgress(run.processed, run.total)}</span>
         {run.reviewCount > 0 && <strong>{inspection.needsAttention(run.reviewCount)}</strong>}
         {inspect && list.allClaimed && <p className="small muted">{inspection.allClaimed}</p>}
@@ -1151,6 +1201,10 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         </Card>
       ) : (
         <Card pad className="stack">
+          {!saysHold(usual) &&
+            list.rows.some(
+              (row) => isPending(row) && !isAuditSample(row) && saysHold(reviewReason(row)),
+            ) && <PassNote />}
           {usual && <p className="small">{RS.commonReason(usual)}</p>}
           <div className="table-scroll">
             <table className="data-table inspector-results">
@@ -1197,6 +1251,7 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
                         <VerdictBadge tone={v.tone}>{v.text}</VerdictBadge>
                       </td>
                       <td>
+                        <WithdrawalMark projectId={project.id} run={run.id} photo={row.id} />{' '}
                         {!row.needsReview &&
                           decisionStatus(
                             row,
@@ -1219,10 +1274,14 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
                         <td>
                           <Button
                             size="sm"
-                            aria-label={L.rows.openAria(row.name)}
+                            aria-label={
+                              asksReview(row)
+                                ? L.rows.openAria(row.name)
+                                : L.rows.viewAria(row.name)
+                            }
                             onClick={() => openRow(row.id)}
                           >
-                            {L.rows.open}
+                            {asksReview(row) ? L.rows.open : L.rows.view}
                           </Button>
                         </td>
                       )}

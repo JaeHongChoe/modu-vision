@@ -546,10 +546,10 @@ describe('검사 승인 전에 확인할 범위', () => {
     recoverable: null,
     target: { model_id: 'job_abcdef0001', trial: false, inspectionPhotoCount: 2 },
   };
-  it('프로젝트 사진 수와 이번 첨부 장수, 모델 번호와 시험 여부를 구별한다', () => {
+  it('프로젝트 사진 수와 이번 첨부 장수, 모델과 시험 여부를 번호 없이 구별한다', () => {
     expect(describeApproval(approval, labels)).toEqual([
       '검사할 사진 2장',
-      '모델 번호 · abcdef',
+      '이름을 확인할 수 없는 모델',
       '현재 운영 모델로 검사합니다.',
     ]);
     const byFolder = {
@@ -559,7 +559,7 @@ describe('검사 승인 전에 확인할 범위', () => {
     };
     expect(describeApproval(byFolder, labels)).toEqual([
       '입력 폴더 · 입력',
-      '모델 번호 · 123456',
+      '이름을 확인할 수 없는 모델',
       '비운영 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.',
     ]);
   });

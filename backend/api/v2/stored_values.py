@@ -13,6 +13,22 @@ MESSAGE = "저장한 기록의 일부를 읽을 수 없습니다. 부품을 다�
 RULES = ("stored_evaluation", "manager_exception", "legacy_allowance", "held")
 WORDS = ("OK", "NG", "REVIEW")
 LABELS = ("합격", "불합격", "재검", "건너뜀", *WORDS)
+VERDICTS = dict(zip(WORDS, LABELS))
+PASS = (VERDICTS["OK"], "OK")
+
+
+def verdict(word):
+    """One meaning for both spellings, without rewriting the record or a sorting label."""
+    return VERDICTS.get(word, word) if isinstance(word, str) else word
+
+
+def verdict_sql(column="body"):
+    """The same mapping for the index and its live tail. Only internal SQL identifiers here."""
+    value = f"json_extract({column},'$.verdict')"
+    cases = " ".join(f"when '{key}' then '{verdict(key)}'" for key in WORDS)
+    return f"(case {value} {cases} else {value} end)"
+
+
 MAX_TEXT = 4096
 
 

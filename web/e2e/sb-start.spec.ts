@@ -83,7 +83,7 @@ test('이름은 한 줄로 적고 수신 주소 거절은 주소 칸에서 읽�
     ['line-keys', '.line-key-input', 'keyname'],
   ] as const) {
     await page.setViewportSize({ width: 1366, height: 768 });
-    await page.goto(`/admin/${route}?fake=fast`);
+    await page.goto(`/admin/${route}?fake=fast,opened`);
     const field = page.locator(selector).first();
     await expect(field).toHaveCSS('resize', 'none');
     await expect(field).toHaveAttribute('rows', '1');

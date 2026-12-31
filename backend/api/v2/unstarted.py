@@ -87,6 +87,7 @@ _resume = {}        # project store -> inspections whose start failed without ev
 _omitted = {}       # project store -> inspections the list could not summarize
 _failing = {}       # (project store, step of a loop) -> what it raised last (``logged``)
 _roles = {}         # project store -> the settings that say who has which role, as they were read last
+_read = {}          # project store -> the state of the catalogue (``catalogue_state``) in which they were read
 _marks = {}         # project store -> ``StoppedProject.noticeKey``
 
 
@@ -141,11 +142,34 @@ def damage(exc):
 
 # ---------------------------------------------------------------- the settings, as every request needs them first
 
+SETTLED = 2 * 10**9   # so long (ns) after its last change the state of a file names one content
+
+
+def catalogue_state(project):
+    """What tells one content of the project's catalogue from another, asked before it is read. None: it changed just now, or is not there."""
+    try:
+        file = os.stat(store.v2_dir(project) / "catalog.sqlite")
+    except OSError:
+        return None
+    changed = max(file.st_mtime_ns, file.st_ctime_ns)
+    return (file.st_dev, file.st_ino, file.st_size, file.st_mtime_ns, file.st_ctime_ns) if time.time_ns() - changed > SETTLED else None
+
+
+def roles(project):
+    """The settings that ``access.role`` asks: what was read of them last while the catalogue has not changed, else ``settings``. A
+    list over all projects asks this of each and opens none of them for it."""
+    key, now = _key(project), catalogue_state(project)
+    with _guard:
+        if now and _read.get(key) == now and key in _roles:
+            return _roles[key]
+    return settings(project)
+
+
 def settings(project):
     """The settings of the project, or ``ApiV2Error(503, SETTINGS)`` when what is stored are none."""
     from .photo_pages import connection, metadata
 
-    key = _key(project)
+    key, seen = _key(project), catalogue_state(project)
     try:
         with connection(project) as db:
             state, _ = metadata(db)
@@ -160,19 +184,21 @@ def settings(project):
         raise ApiV2Error(503, SETTINGS, MESSAGES[SETTINGS], details=dict(since=since)) from exc
     with _guard:
         _since.pop(key, None)
-        _roles[key] = {name: state[name] for name in _ROLE_KEYS if name in state}
+        _roles[key], _read[key] = {name: state[name] for name in _ROLE_KEYS if name in state}, seen
     return state
 
 
 def _role(project, actor):
-    """``(known, role)``: what the settings said when they were read last. An administrator needs none."""
+    """``(known, role)``: the role when the notice is written. An administrator needs none."""
     from .access import role
 
     if not actor or actor["administrator"]:
         return True, "admin"
-    with _guard:
-        kept = _roles.get(_key(project))
-    return kept is not None, role(kept, actor) if kept is not None else None
+    try:
+        return True, role(settings(project), actor)
+    except (ApiV2Error, *UNREADABLE):
+        # Never identify a stopped project by the role a reader used to have.
+        return False, None
 
 
 def notice(project, reason, actor, unread=()):
@@ -210,6 +236,14 @@ def why(project):
     return START if started else None
 
 
+def removal_read(request):
+    """Only the assistant's catalogue preview needs these reads to reach the
+    removal card. Never use a request header as authority for this exception."""
+    from . import approval_revision
+    return (approval_revision.removal_preview()
+            and request.scope["route"].name in ("get_project", "list_photos"))
+
+
 def admitted(request, project, actor, open_routes):
     """For ``access.enforce``: the settings, or a refusal. None on one of the ``open_routes``, which answer with
     ``request.state.project_stopped``."""
@@ -228,7 +262,15 @@ def admitted(request, project, actor, open_routes):
         raise ApiV2Error(404, "not_found", "프로젝트를 찾을 수 없습니다.")
     if reason == START and started.get("busy"):
         raise record_in_use()
-    if request.scope["route"].name in open_routes:
+    # Only whole-project removal can proceed without this ledger. Return the real
+    # settings so access.enforce still checks the caller's role on both routes.
+    route = request.scope["route"].name
+    from . import carried
+    if (reason == START and (ledger_lost(project) or carried.comparison_failed(project))
+            and (removal_read(request) or route == "delete_project" or route == "removal_holds" and "run" not in request.query_params
+                 and request.query_params.get("includeProject", "").lower() == "true")):
+        return state
+    if route in open_routes:
         request.state.project_stopped = stopped
         return None
     raise ApiV2Error(503, reason, stopped.message, details=stopped.model_dump(exclude_none=True))
@@ -241,7 +283,7 @@ def forget(app):
     root = Path(app.state.project_dir).resolve()
     with _guard:
         for known in (_resume, _omitted, _summary_faults, _starts, _since, _inspections, _waiting, _unwritten, _nameless,
-                      _ledgers, _suspects, _checked, _corrected, _roles, _marks):
+                      _ledgers, _suspects, _checked, _corrected, _roles, _read, _marks):
             for key in [key for key in known if Path(key).resolve().is_relative_to(root)]:
                 known.pop(key)
         for key in [key for key in _failing if Path(key[0]).resolve().is_relative_to(root)]:
@@ -389,6 +431,23 @@ def held(directory, *, include_busy=True):
     with _guard:
         entry = _starts.get(str(Path(directory) / "v2"))
     return entry["project"] if entry and (include_busy or not entry.get("busy")) else None
+
+
+def failing(directory):
+    """Did a step of a loop raise for this project when it was made last? Only the step itself can take that back (``works``), so
+    no loop rests on the project until then: the page of the operation would go on naming a fault that has ended."""
+    with _guard:
+        return any(key == str(directory) for key, _ in _failing)
+
+
+def known(directory):
+    """What only the memory of the service says of this project and no file of it (``at_rest.by_heart``). ``directory``: its
+    ``v2`` folder."""
+    key = str(directory)
+    with _guard:
+        started, ledger = _starts.get(key), _ledgers.get(key)
+        return (started and (started["at"], bool(started.get("busy"))), _since.get(key), bool(ledger and ledger["rounds"] >= ROUNDS),
+                *(tuple(sorted(kept.get(key, ()))) for kept in (_inspections, _waiting, _unwritten, _omitted)))
 
 
 def unlisted(project):

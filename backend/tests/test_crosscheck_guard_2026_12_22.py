@@ -323,10 +323,10 @@ DIFFERENT_WRITES = [
 def test_other_writes(writes):
     assert all(answers.keys() == writes["empty"].keys() for answers in writes.values())
     for key in writes["empty"]:
-        if key[0].endswith("/reports"):    # no report is made for a person while what was said is hidden from them
-            assert all((writes[world][key][0], json.loads(writes[world][key][2])["code"]) == (403, "blind_second_check")
-                       for world in ("OK", "NG")), key
-            assert len({arm[key] for world, arm in writes.items() if world not in ("OK", "NG")}) == 1, key
+        if key[0].endswith("/reports"):    # no report is made for a person while a photo in it is open for them, whoever decided it
+            # The project has no evaluation sheet: that is said first, and alike.
+            told = (404, "not_found") if "/evaluation-sheets/" in key[0] else (403, "report_photos_open")
+            assert {(arm[key][0], json.loads(arm[key][2])["code"]) for arm in writes.values()} == {told}, key
         elif key[0] not in DIFFERENT_WRITES:
             assert len({arm[key] for arm in writes.values()}) == 1, key
 
@@ -465,7 +465,8 @@ def test_settlement(copy, first, second):
         else:
             assert row["decision"] is None and row["returnedForDisagreement"]
     disputes = copy.people["manager"].get(copy.base + "/review/disagreements").json()["items"]
-    assert disputes == ([] if first == second else [result])
+    # Whoever settles the difference is given both opinions beside what is stored.
+    assert disputes == ([] if first == second else [dict(result, firstOpinion=first, laterOpinion=second)])
 
 
 
@@ -625,13 +626,14 @@ def test_other_reads(reads, copy):
 
 def test_no_total_is_refused_because_something_waits(reads):
     """The end of the cross-check's ``test_other_reads``, which expected 403 here (G9, withdrawn). A report says who
-    decided what: it is the one file that is refused while something waits (section 12 of the joined branch)."""
+    decided what: it is the one file that is refused while a photo in it is open for the reader, and alike whether nobody
+    or somebody else has decided it."""
     for path, status in (("/operation-trends", 200), ("/drift", 200), ("/decision-summary", 200),
-                         ("/report-jobs/{job_id}/{format}", 200)):
-        # A finished file opens too. Only the format this report does not have is not found.
+                         ("/report-jobs/{job_id}/{format}", 403)):
+        # Only the format this report does not have is not found.
         for world in reads:
             found = {v[0] for (r, p, _), v in reads[world].items() if r == "inspector" and p == path} - {404}
-            assert found == {403 if path.startswith("/report-jobs") and world in ("OK", "NG") else status}, (world, path)
+            assert found == {status}, (world, path)
 
 
 @pytest.mark.parametrize("path", DIFFERENT_READS)
@@ -679,6 +681,7 @@ def test_pace_during_assignment(copy, role):
 
 
 # With a kept photo a statement is refused for everybody, so nothing is told there any more.
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kept", [True, pytest.param(False, marks=known(
     "X10 (G6), closes with the trunk's switch of the part statement. The same part statement discloses that another person passed this line record"))])
 def test_line_statement(line_records, kept):  # noqa: F811

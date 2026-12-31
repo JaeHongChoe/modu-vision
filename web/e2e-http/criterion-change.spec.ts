@@ -328,6 +328,31 @@ test('기준 저장 전에 연결이 끊기면 사유를 보존하고 다시 저
   expect(await records()).toHaveLength(1);
 });
 
+test('기준을 저장했으면 현재 기준을 다시 읽는 동안에도 알리고, 그동안 다시 저장하지 못한다', async ({
+  page,
+}) => {
+  const id = await fresh();
+  const { count, reason, save, card } = await start(page, id);
+  await count.fill('45');
+  await reason.fill('저장 응답 확인');
+  let release!: () => void;
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  await page.route('**/operations-status', async (route) => {
+    if (route.request().method() === 'GET') await held;
+    await route.continue();
+  });
+  await save.click();
+  await expect(card).toContainText('저장했습니다. 현재 기준을 다시 읽는 중입니다.');
+  await expect(card).toContainText('이 화면에서 저장한 기준 · 최소 45장');
+  await expect(card).not.toContainText('저장하는 중입니다.');
+  await expect(save).toBeDisabled();
+  release();
+  await expect(card).toContainText('자동 합격 기준을 저장했습니다.');
+  await expect(card).toContainText('45장 이상');
+});
+
 for (const failed of ['프로젝트', '운영 기준', '두 조회 모두'] as const) {
   test(`기준 저장을 마친 뒤 ${failed} 응답이 끊겨도 저장한 수와 이력 확인 경로가 남는다`, async ({
     page,
@@ -696,7 +721,10 @@ test('기준 완화 확인 중 운영 모델이 바뀌면 원래 모델과 초�
   const modelList = '**/api/v2' + path + '/models*';
   await page.route(modelList, (route) => route.abort('connectionreset'));
   await check.click();
-  await expect(page.getByText('모델 목록을 불러오지 못했습니다.', { exact: true })).toBeVisible();
+  // 까닭 뒤에 할 일이 한 문장으로 붙는다
+  await expect(
+    page.getByRole('alert').filter({ hasText: '모델 목록을 불러오지 못했습니다.' }),
+  ).toBeVisible();
   await expect(reason).toHaveValue('지정 모델 검토');
   await expect(save).toBeDisabled();
   await page.unroute(modelList);

@@ -290,6 +290,7 @@ select:not([class]),
   text-align: left;
 }
 .table-wrap {
+  position: relative; /* .table-scroll과 같은 까닭 */
   overflow-x: auto;
   max-width: 100%;
 }

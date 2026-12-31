@@ -5,7 +5,9 @@ repaired it, and the first request can be any: a photo at a door, a photo of the
 name "Fine" of the good label stands on a defect (``test_earlier_good_name_by_a_photo_2026_12_26``, whose site this uses), and
 the model learned "Fine" as the good label: it passes a part by a name that is a defect today."""
 import json
+import os
 import shutil
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -20,15 +22,42 @@ from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import (  # noqa
 )
 from backend.tests.test_team_server import ORIGIN
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 ASKED = ("REVIEW", "normal_label_changed")
 
 
+def open_stores(*folders):
+    """The databases below these folders that a thread of the server has open at this moment."""
+    held, roots = set(), [os.path.realpath(folder) + os.sep for folder in folders]
+    for one in os.listdir("/proc/self/fd"):
+        try:
+            path = os.readlink("/proc/self/fd/" + one)
+        except OSError:   # closed meanwhile
+            continue
+        if ".sqlite" in path and path.startswith(tuple(roots)):
+            held.add(path)
+    return held
+
+
 def put_back(place):
-    """The folder goes and comes back as another copy, as from an archive."""
+    """The folder goes and comes back as another copy, as from an archive. An archive is no picture of a write under way: the
+    rounds of the server write here too, and a store that is moved while one is open leaves its journal in the copy, which
+    the old connection then deletes by its path under whoever reads the copy (R790)."""
     until(lambda: not inspection._workers, 60)
     folder = Path(place.project["project_dir"])
     archive, copy = (folder.parent.parent / name for name in ("archive", "copy"))
-    folder.rename(archive)   # in one step: a thread of the server can still write a file there
+
+    def moved():
+        if open_stores(folder):
+            return False
+        folder.rename(archive)   # in one step: a thread of the server can still write a file there
+        if open_stores(folder, archive):   # opened between the look and the move
+            archive.rename(folder)
+            return False
+        return True
+
+    until(moved, 60)
     shutil.copytree(archive, copy, symlinks=True)
     copy.rename(folder)      # in one step too: a thread that opens the store of half a project makes a new one in it
     shutil.rmtree(archive, ignore_errors=True)
@@ -137,6 +166,27 @@ def test_a_repaired_project_costs_a_look_at_one_file(place, monkeypatch):
     put_back(place)   # another copy again
     photos()
     assert len(made) == 1
+
+
+def test_a_comparison_that_broke_off_once_is_made_again_without_a_request(place, monkeypatch):
+    """The folder is whole again and one reading of its ledger failed: the project says so, and answers later without a
+    restart and without anybody asking (R790)."""
+    real, calls = carried.record_recovery.set_aside, []
+
+    def breaks_once(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("disk I/O error")
+        return real(*args)
+
+    place.api.get(place.base + "/photos").raise_for_status()
+    monkeypatch.setattr(carried.record_recovery, "set_aside", breaks_once)
+    put_back(place)
+    refused = place.api.get(place.base + "/photos")
+    assert (refused.status_code, refused.json()["code"]) == (503, carried.CHECK_FAILED) and len(calls) == 1
+    until(lambda: carried.ready(place.project), 60)   # no request in between
+    assert len(calls) == 2
+    place.api.get(place.base + "/photos").raise_for_status()
 
 
 def test_a_repair_that_fails_is_not_taken_as_made(place, monkeypatch):

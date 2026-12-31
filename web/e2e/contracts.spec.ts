@@ -55,7 +55,7 @@ test('학습 중에도 사진을 고칠 수 있고, 고친 장수는 다음 학�
   await expect(progress).toBeEnabled();
   await expect(page.locator('.footbar')).toContainText('이번 학습에는 시작할 때 저장한');
   await expect(page.locator('.footbar')).not.toContainText('학습할 수 있습니다.');
-  await expect(page.locator('.lead').first()).not.toContainText('다음: 학습');
+  await expect(page.locator('#main')).not.toContainText('다음: 학습');
   const next = (await progress.boundingBox())!;
   const overlaps =
     toast.x < next.x + next.width &&

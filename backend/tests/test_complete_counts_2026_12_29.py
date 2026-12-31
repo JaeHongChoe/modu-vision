@@ -243,6 +243,7 @@ def test_review_pace_reads_actions_and_direct_changes_not_empty_histories(tmp_pa
         db.rollback()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_proof_connection_yields_to_a_writer_within_one_slice(tmp_path, monkeypatch):
     from backend.tests.test_start_count_2026_12_29 import join, launch, prepare
 
@@ -261,7 +262,9 @@ def test_proof_connection_yields_to_a_writer_within_one_slice(tmp_path, monkeypa
     assert waits == [int(evidence_check.SLICE * 1000)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_delivery_loops_leave_the_opening_ledger_to_its_start(tmp_path, monkeypatch):
+    from threading import current_thread
     from types import SimpleNamespace
     from backend.api.v2 import alert_mail, carried, drift, line_answers, live_copies, operations_status, unstarted
 
@@ -282,14 +285,21 @@ def test_delivery_loops_leave_the_opening_ledger_to_its_start(tmp_path, monkeypa
     monkeypatch.setattr(unstarted, "inspections_again", lambda *_: None)
     monkeypatch.setattr(live_copies, "retry_waiting", lambda project: seen.append(("copy", project["project_dir"])))
 
+    # Both five-second loops must run. Give each a pending withdrawal,
+    # including in the project whose first opening is not yet complete.
+    for directory in directories:
+        monkeypatch.setitem(live_copies._urgent, str(directory), dict(project_dir=str(directory.parent)))
+    monkeypatch.setattr(live_copies, "retry_withdrawals", lambda p: seen.append(("withdraw", p["project_dir"])))
+
     class OneRound:
         def __init__(self):
             self.visited = set()
 
         def wait(self, interval):
-            if interval in self.visited:
+            thread = current_thread()
+            if thread in self.visited:
                 return True
-            self.visited.add(interval)
+            self.visited.add(thread)
             return False
 
         def is_set(self):
@@ -301,5 +311,5 @@ def test_delivery_loops_leave_the_opening_ledger_to_its_start(tmp_path, monkeypa
     for thread in app.state.inspection_threads:
         thread.join(5)
         assert not thread.is_alive()
-    names = ("copy", "drift", "follow", "hook", "input", "line", "mail")
+    names = ("copy", "drift", "follow", "hook", "input", "line", "mail", "withdraw")
     assert sorted(seen) == [(name, str(directories[1].parent)) for name in names]

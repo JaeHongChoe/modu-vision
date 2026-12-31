@@ -228,7 +228,7 @@ def guard_update(name, project_id, revision, waiting=None, count=None, percent=N
         current_revision = approval_revision.revision(state)
         if project.get("id") != project_id or current_revision != revision:
             names = approval_revision.changed(revision, current_revision)
-            raise ApiV2Error(412, "revision_changed", approval_revision.message(names or ["프로젝트 번호"]))
+            raise ApiV2Error(412, "revision_changed", approval_revision.message(names or ["프로젝트"]))
         if waiting is not None and count(project_id, percent, state) != waiting:
             raise ApiV2Error(412, "revision_changed", approval_revision.message([WAITING]))
 

@@ -43,6 +43,7 @@ def queue_counts(plant):
     return waiting(False), waiting(True), data["openLineReviews"]
 
 
+@pytest.mark.usefixtures("opened_release")
 @finding("J6-2 라인 검토 목록 한 건이 지금 할 일에는 없습니다")
 def test_the_number_of_lines_waiting_before_the_next_start(plant, line):
     from backend.api.v2 import operation_trends
@@ -71,6 +72,7 @@ def answer(person, url, index, word):
     return answer.status_code
 
 
+@pytest.mark.usefixtures("opened_release")
 @finding("J6-3 재검으로 표시한 라인에서 새 합격과 철회를 모두 거절합니다")
 def test_the_reviewer_asked_for_can_end_the_wait(plant, line):
     url, _ = line
@@ -95,6 +97,7 @@ def test_the_reviewer_asked_for_can_end_the_wait(plant, line):
     check(200 in outcomes and not lines.asked_for(plant), outcomes)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_reviewer_can_still_reject(plant, line):
     url, _ = line
     held_line(plant, url)
@@ -169,6 +172,7 @@ def test_a_recovered_photo_over_two_comparisons(plant):
     check(word != "합격", word)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("form", ["original", "damaged", "damaged before"])
 def test_the_later_recovery_preserves_a_known_line_reject(plant, line, form):
     url, send = line
@@ -189,6 +193,7 @@ def test_the_later_recovery_preserves_a_known_line_reject(plant, line, form):
     check("합격" not in (later, shown), (first, row["verdict"], result, later, shown))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_start_plans_and_an_unchanged_line(plant, line):
     lines.tell(plant, line[0], 0, (("second", "NG"), ("start", "damaged before")))
     _restart(plant.project, upgrade=True, service=True)
@@ -293,6 +298,7 @@ def test_sorting_a_new_picture_after_closing_one_that_did_not_open(server, monke
             _restart(projects[-1], upgrade=True, service=True)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_one_line_without_a_list_leaves_the_review_page_available(plant, line):
     import sqlite3
 
@@ -308,6 +314,7 @@ def test_one_line_without_a_list_leaves_the_review_page_available(plant, line):
     check(result == (200, True), result)
 
 
+@pytest.mark.usefixtures("opened_release")
 @finding("J6-9 하루 집계가 재검 라인을 합격과 사람 확인으로 셉니다")
 def test_a_day_with_one_line_whose_history_no_longer_supports_its_good(plant, line):
     held_line(plant, line[0])
@@ -320,6 +327,7 @@ def test_a_day_with_one_line_whose_history_no_longer_supports_its_good(plant, li
     check(seen == (0, 0, 1), seen)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_restored_line_agreement_needs_both_signatures(plant, line):
     setting, steps, _ = lines.STORIES["settled"]
     lines.tell(plant, line[0], setting, steps)
@@ -374,6 +382,7 @@ def test_the_third_inspection_counts_what_its_photo_says(plant, setting):
     check(now == ("재검", "REVIEW", 0, 0, 0, [0, 1], [0, 2]), now)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("setting", [0, 100])
 def test_who_stands_behind_the_new_good_after_a_start(plant, line, setting):
     url = line[0]

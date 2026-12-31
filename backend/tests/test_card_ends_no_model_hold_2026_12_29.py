@@ -6,9 +6,8 @@ import re
 
 import pytest
 
-from backend.api.v2 import designation, model_manifests, pass_holds, photo_pages, store, verdicts
+from backend.api.v2 import designation, drift_watch, model_manifests, pass_holds, photo_pages, store, verdicts
 from backend.assistant import own_page
-from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_api_v2_prelabel import prelabel_project, submit, wait as job_ends  # noqa: F401
 from backend.tests.test_assistant_approval_door_2026_12_24 import approve, no_card, propose
@@ -16,9 +15,10 @@ from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, stand_in, terminal, upload
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line  # noqa: F401
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import CRACK, MODEL, OLD, SCRATCH, site  # noqa: F401
+from backend.tests.test_edge_labels_2026_12_27 import confirmed_line  # noqa: F401  (fixture)
 from backend.tests.test_line_answers_2026_12_22 import sender  # noqa: F401
 from backend.tests.test_line_pass_stop_2026_12_22 import listed
-from backend.tests.test_line_prerequisites_2026_12_22 import infer, line_key, own_pass  # noqa: F401
+from backend.tests.test_line_prerequisites_2026_12_22 import infer, own_pass  # noqa: F401
 from backend.tests.test_assistant_product_journeys import respond
 from backend.tests.test_team_assistant import session, wait  # noqa: F401
 
@@ -30,12 +30,16 @@ ASK = "요청한 사진을 처리하십시오."
 @pytest.fixture
 def reviewers(session, monkeypatch):  # noqa: F811
     """Both handles refer to the same signed-in manager."""
+    # The fixture confirms the new key on first use. A newer look at the empty test window
+    # between drift_gate.number and finish would discard that confirmation on the first resend.
+    monkeypatch.setattr(drift_watch, "tick", lambda *args, **kwargs: None)
     app, api = session
     _, base, project = goodbad(app.state.core, api, "이름을 다시 쓴 사진")
     stand_in(monkeypatch, held_pass)
     return api, api, base, project
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("tool", ["delete_inspection", "undo_inspection"])
 def test_line_pass_held_by_file_name(session, sender, tool):  # noqa: F811
     api, base, project, send, _ = sender
@@ -66,13 +70,11 @@ def test_line_pass_held_by_file_name(session, sender, tool):  # noqa: F811
 class Held:
     """A trained model that passed a part on the line, and the photos of the project."""
 
-    def __init__(self, site, monkeypatch):  # noqa: F811
-        self.place = place = site(OLD)
-        place.train()
-        monkeypatch.setattr(Classifier, "predict", lambda *_: (OLD, .99))
+    def __init__(self, place, key):
+        self.place = place
         self.api, self.base, self.project = place.api, place.base, place.project
         self.session, self.pid = (place.api.app, place.api), place.project["id"]
-        self.key, self.data = line_key(self.api, self.base, "검사"), place.picture()
+        self.key, self.data = key, place.picture()
         self.answer = self.send()
         assert self.answer["verdict"] == "합격"
 
@@ -103,10 +105,11 @@ class Held:
 
 
 @pytest.fixture
-def held(site, monkeypatch, line_passes):  # noqa: F811
-    return Held(site, monkeypatch)
+def held(confirmed_line, opened_release):  # noqa: F811
+    return Held(*confirmed_line)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("tool", ["patch_photo", "bulk_move"])
 def test_the_last_photo_of_a_new_defect_label(held, tool):
     row = held.place.scratches()[0]
@@ -123,6 +126,7 @@ def test_the_last_photo_of_a_new_defect_label(held, tool):
     assert held.now() == ("재검", "재검")   # whose key was refused meanwhile stays refused (R483)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("tool", ["patch_photo", "bulk_move"])
 def test_the_recorded_labels_of_the_evaluated_photos(held, tool):
     """No new label: the only hold is that the evaluation was made of other labels (``other_criterion``)."""
@@ -136,6 +140,7 @@ def test_the_recorded_labels_of_the_evaluated_photos(held, tool):
     assert held.now() == ("재검", "재검")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_more_photos_of_the_new_label_have_their_card(held):
     first, second, *_ = held.place.scratches()
     held.new_label(first)
@@ -145,6 +150,7 @@ def test_more_photos_of_the_new_label_have_their_card(held):
     assert store.read_state(held.project)["photos"][second["id"]]["label"] == NEW and held.now() == ("재검", "재검")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_nothing_is_asked_without_such_a_hold(held, monkeypatch):
     """The usual state: the settings alone say that the model is not held by its photos."""
     monkeypatch.setattr(pass_holds, "_criterion", lambda *args: pytest.fail("the evaluation was read"))
@@ -154,6 +160,7 @@ def test_nothing_is_asked_without_such_a_hold(held, monkeypatch):
     approve(held.session, rid, card)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_approved_act_is_asked_again_where_it_is_stored(held, monkeypatch):
     """The hold is one that the last look before the approval did not find."""
     row = held.place.scratches()[0]
@@ -171,6 +178,7 @@ def test_the_approved_act_is_asked_again_where_it_is_stored(held, monkeypatch):
     assert held.now() == ("재검", "재검")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_what_cannot_be_calculated_has_no_card_during_such_a_hold(held):
     assert [pass_holds.ends_hold(held.project, tool, {}) for tool in sorted(pass_holds.UNKNOWN)] == [False] * 3
     held.new_label(held.place.scratches()[0])
@@ -217,6 +225,7 @@ def same_as_the_route(project, tool, args, act):
     return judged(before) != expected
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_copy_is_what_the_route_makes(held):
     api, base, project = held.api, held.base, held.project
     first, second, third, fourth = held.place.scratches()
@@ -267,6 +276,7 @@ def test_the_copy_of_marks_is_what_the_route_makes(prelabel_project):  # noqa: F
     assert used == [True, True]   # confirmed, the class is in use; taken back, it is not
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_unread_model_is_no_hold_of_the_photos(held, monkeypatch):
     held.new_label(held.place.scratches()[0])
     state = catalogue(held.project)

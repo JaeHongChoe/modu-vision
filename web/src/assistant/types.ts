@@ -79,6 +79,7 @@ export interface ServerEvent {
     projectName?: string;
     reindex?: unknown;
     removal?: unknown;
+    projectCreatedAt?: string | null;
     classChange?: unknown;
     drawing?: unknown;
     cardPhotos?: unknown;
@@ -180,6 +181,8 @@ export interface ServerEvent {
     decisionId?: string;
     item?: string;
     action?: string;
+    /** 확인할 일의 항목: 사진, 목록, 지금 맡은 사람과 전문가에게 물은 질문 (review_preview.py) */
+    reviewItem?: unknown;
   };
   projectPhotoCount?: number | null;
   projectModelCount?: number | null;
@@ -196,6 +199,10 @@ export interface ServerEvent {
 }
 
 export interface RemovalReceipt {
+  secondChecks?: number | null;
+  undecided?: number | null;
+  undeliveredCorrections?: number | null;
+  correctionMessage?: string;
   project: string;
   complete: boolean;
 }

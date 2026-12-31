@@ -202,7 +202,7 @@ export const reviewFlow = {
   answerFirst: '의견을 낸 뒤 표시',
   agreedTeam: '다른 사람이 이 판정에 동의했습니다.',
   /** 동의한 본인에게만. 다른 사람에게는 누가 동의했는지 말하지 않는다. */
-  agreedOwn: (who: string) => `이 판정에 동의했습니다${who ? ` · ${who}` : ''}`,
+  agreedOwn: (who: string) => `이 판정에 동의했습니다${who ? ` · ${who}` : ''}.`,
   overturned: '모델 판단과 다르게 확정',
   /** 한 장씩 확인의 머리: 이 화면에서 아직 끝나지 않은 사진 */
   remaining: (n: number) => (n === 0 ? '남은 사진 없음' : `남은 사진 ${num(n)}장`),
@@ -211,18 +211,20 @@ export const reviewFlow = {
   unchecked: (n: number) => `모델이 불합격으로 본 사진 ${num(n)}장은 사람이 확인하지 않았습니다.`,
   checkRejects: '불합격 사진 확인',
   /** 마침 안내: 이 창에서 확인한 장수. 종류 분류에는 합격·불합격이 없다. */
-  done: (total: number, by: { pass: number; fail: number; handled: number } | null) =>
-    `${num(total)}장 확인을 마쳤습니다${
-      by
-        ? `(합격 ${num(by.pass)} · 불합격 ${num(by.fail)}${by.handled ? ` · 처리 완료 ${num(by.handled)}` : ''})`
-        : ''
-    }`,
+  done: (total: number, by: { pass: number; fail: number; handled: number } | null) => {
+    const handled = by?.handled ? ` · 처리 완료 ${num(by.handled)}` : '';
+    return by
+      ? `${num(total)}장 확인을 마쳤습니다(합격 ${num(by.pass)} · 불합격 ${num(by.fail)}${handled})`
+      : `${num(total)}장 확인을 마쳤습니다`;
+  },
   /** 이 화면에서 확정할 것이 없고 다른 검사에 확인할 사진이 있을 때 */
   nextRun: '다음 검사 확인',
   rejectsHeld: (n: number) => `다른 사람이 맡아 확인하는 불합격 사진 ${num(n)}장`,
   doneTeam: '두 사람 확인 대상은 다른 사람의 ‘오늘’에 표시됩니다.',
   browse: '한 장씩 보기',
   doneBack: '검사 결과로 돌아가기',
+  /** 좁은 칸의 단추에 보이는 글. 단추의 이름은 위의 온전한 말이다 */
+  doneBackShort: '검사 결과로',
   machine: (word: string) => `자동 판정 ${word}`,
   /** 처리하지 못한 사진(열 수 없거나 판정하지 못한 사진)을 사유와 함께 불합격으로 닫기 */
   closure: {

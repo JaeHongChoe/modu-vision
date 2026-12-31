@@ -25,7 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.staticfiles import StaticFiles
 
-from backend import credential_admission, line_timing
+from backend import credential_admission, line_timing, release_gate
 from backend.credential_admission import FailureWindow
 from backend.engine.shared_accounts import (DEVICE_COOKIE_SECONDS, AccountError, AccountStore, SessionUnavailable,
                                             device_cookie)
@@ -192,7 +192,8 @@ class TeamAccess:
         self.line_checks = FailureWindow(per_peer=120, total=960, reserve=10)
 
     async def __call__(self, scope, receive, send):
-        line = scope['type'] == 'http' and scope['method'] == 'POST' and LINE_INFER.fullmatch(scope['path'])
+        line = (scope['type'] == 'http' and scope['method'] == 'POST' and release_gate.line()
+                and LINE_INFER.fullmatch(scope['path']))
         try:
             return await self._answer(scope, receive, send)
         finally:
@@ -230,6 +231,12 @@ class TeamAccess:
                     from backend import site_time
                     h[site_time.HEADER] = site_time.zone_name()
             await send(message)
+
+        # Before a sign-in, a key or a body is looked at, and before anything is counted or timed.
+        from backend.api.v2 import line_keys
+        if line_keys.refused(request.method, path):
+            return await JSONResponse({"code": release_gate.LINE_CODE, "message": release_gate.LINE_MESSAGE,
+                                       "detail": release_gate.LINE_MESSAGE}, 403)(scope, receive, headers)
 
         async def reject(status, ended=None, code=None):
             if path.startswith("/api/v2/server/inspection-folders") and request.method in {"POST", "PATCH", "DELETE"}:
@@ -518,11 +525,14 @@ def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
     @asynccontextmanager
     async def lifespan(app):
         async with core.router.lifespan_context(core):
-            await beside(line_timing.start, core.state.project_dir)
+            answers_a_line = release_gate.line()
+            if answers_a_line:
+                await beside(line_timing.start, core.state.project_dir)
             try:
                 yield
             finally:
-                await beside(line_timing.stop, core.state.project_dir)
+                if answers_a_line:
+                    await beside(line_timing.stop, core.state.project_dir)
                 await app.state.assistant.close()
                 from backend.api.routes_training import training_job_manager
                 training_job_manager.abort_all()
@@ -806,6 +816,7 @@ def main():
     parser.add_argument('command', choices=['init', 'serve', 'reset-admin-password'])
     parser.add_argument('--data', type=Path, required=True)
     parser.add_argument('--admin')
+    parser.add_argument('--new-installation', action='store_true')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8443)
     parser.add_argument('--origin', action='append',
@@ -817,44 +828,52 @@ def main():
     parser.add_argument('--behind-proxy', action='store_true')
     parser.add_argument('--device', choices=['cpu', 'cuda'], default='cpu')
     args = parser.parse_args()
+    if os.environ.pop('MODU_MALLOC_ARENA_DEFAULT', None):
+        # deploy/run limits the memory that malloc keeps for each thread, and malloc has read that by now. A process that
+        # is started from here ends and gives everything back: it gets the limit only where the customer set one.
+        os.environ.pop('MALLOC_ARENA_MAX', None)
     os.umask(0o077)
     data = args.data.resolve()
     for name, folder in [('VISION_AI_STUDIO_USER_DATA_DIR', 'state'), ('MODU_FLOW_TEMPLATE_DIR', 'flows'),
                          ('MODU_SPLIT_MANIFEST_DIR', 'splits'), ('MODU_THUMBNAIL_CACHE_DIR', 'thumbs')]:
         os.environ[name] = str(data / folder)
     from backend import data_names
-    from backend.team_restore import BINDING, data_lock, migrate, old_root, write_json
+    from backend.team_restore import BINDING, data_lock, write_json
+    from deploy.prepared import DataFolderError, require_prepared
 
-    if args.command == "init":
-        data.mkdir(parents=True, exist_ok=True)
-    if args.command == "reset-admin-password":
-        if not args.admin:
-            parser.error("비밀번호를 재설정할 관리자 로그인 아이디를 --admin으로 지정하십시오.")
-        if not sys.stdin.isatty():
-            parser.error("관리자 비밀번호는 서버 터미널에서 직접 재설정하십시오.")
-        if not (data / "accounts" / "accounts.sqlite").is_file():
-            parser.error("계정 저장소를 찾을 수 없습니다. 설치할 때 사용한 데이터 폴더를 확인하십시오.")
+    if args.new_installation and args.command != "init":
+        parser.error("--new-installation은 처음 설치할 때만 사용할 수 있습니다.")
+    if args.command == "reset-admin-password" and not args.admin:
+        parser.error("비밀번호를 재설정할 관리자 로그인 아이디를 --admin으로 지정하십시오.")
     try:
+        if args.command == "init":
+            data_names.own_store(data, "accounts/accounts.sqlite")
+            require_prepared(data, prepare=True, new_installation=args.new_installation)
+            data.mkdir(parents=True, exist_ok=True)
         with data_lock(data):
-            if args.command in ("init", "reset-admin-password"):   # run by the administrator, outside the service's isolation
-                data_names.own_store(data, "accounts/accounts.sqlite")
             if args.command == "reset-admin-password":
+                data_names.own_store(data, "accounts/accounts.sqlite")
+                require_prepared(data)
+                if not sys.stdin.isatty():
+                    parser.error("관리자 비밀번호는 서버 터미널에서 직접 재설정하십시오.")
                 reset_administrator(data, args.admin)
                 return
             if args.command == "init":
+                data_names.own_store(data, "accounts/accounts.sqlite")
                 if not (data / "projects").exists():
                     write_json(data / BINDING, {"root": str(data)})
-                account = AccountStore(data / "accounts" / "accounts.sqlite")
-                if not account.users(limit=1):
-                    bootstrap_administrator(account, 'admin' if args.admin is None else args.admin)
+                store = data / "accounts" / "accounts.sqlite"
+                if not store.exists():
+                    bootstrap_administrator(store, 'admin' if args.admin is None else args.admin)
                 else:
                     print('이미 계정이 있어 첫 관리자를 다시 만들지 않았습니다. 기존 비밀번호를 사용하십시오.')
+                require_prepared(data, remember=True)
                 return
-            if (data / BINDING).is_file() and (previous := old_root(data)) != str(data):
-                migrate(data, previous, restore=True)
-            from backend.team_installation import running_installation
-            with running_installation(data):
-                serve(parser, args, data)
+            from backend import line_records
+            line_records.refuse(data)
+            serve(parser, args, data)
+    except DataFolderError as exc:
+        parser.exit(getattr(os, "EX_CONFIG", 78), f"{exc}\n")
     except (ValueError, OSError) as exc:
         parser.exit(1, f"{exc}\n")
 
@@ -894,6 +913,10 @@ def _administrator_password(admin, *, recovery=False):
 
 def bootstrap_administrator(account, admin):
     password = _administrator_password(admin)
+    # A cancelled first password must not leave a store indistinguishable from a damaged installation.
+    if isinstance(account, Path):
+        AccountStore._check_username(admin)
+        account = AccountStore(account)
     account.bootstrap(admin, password)
     print(f'첫 관리자 계정 ‘{admin}’을 만들었습니다.')
 
@@ -926,19 +949,33 @@ def reset_administrator(data, admin):
 
 
 def serve(parser, args, data):
-    import uvicorn
-
     os.environ["MODU_REQUIRE_DENSE_REGISTRATION"] = "1"
     try:
         origins = link_first(map(own_address, args.origin or ['https://localhost:8443']),
                              args.link_origin and own_address(args.link_origin))
     except ValueError as error:
         parser.error(str(error))
+    from backend import data_names
+    from backend.team_installation import running_installation
+    from backend.team_restore import BINDING, migrate, old_root
+    from deploy.prepared import require_prepared
+
+    data_names.own_store(data, "accounts/accounts.sqlite")
+    require_prepared(data, remember=True, starting=True)
     if args.behind_proxy:
         if args.host != '127.0.0.1':
             parser.error('Proxy mode requires a loopback listener')
     elif not (args.cert and args.key):
         parser.error('Supply --cert and --key or --behind-proxy')
+    if (data / BINDING).is_file() and (previous := old_root(data)) != str(data):
+        migrate(data, previous, restore=True)
+    with running_installation(data):
+        _listen(args, data, origins)
+
+
+def _listen(args, data, origins):
+    import uvicorn
+
     app = make_app(data, Path(__file__).resolve().parents[1] / 'web/dist', origins, args.device,
                    SessionPolicy.from_environment(), behind_proxy=args.behind_proxy)
     from backend.api.v2 import server_certificate

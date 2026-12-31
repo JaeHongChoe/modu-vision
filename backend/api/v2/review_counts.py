@@ -11,8 +11,8 @@ glossary entry              definition / denominator                     where
 확인 대기                    still 재검, or a pass that waits for its      ``inspected()["waiting"]``
                             second person
 현재 판정 (합격, 불합격)      the verdict that stands now                  ``inspected()["passed"]``, ``["rejected"]``
-확정분 수율                  합격 / (합격 + 불합격), none while a pass     ``inspected()["yieldRate"]``
-                            candidate waits (운영 추이)
+확정분 수율                  합격 / (합격 + 불합격); while pass candidates    ``inspected()["yieldRate"]``,
+                            wait the range they leave open (운영 추이)     ``["yieldHigh"]``
 미처리                       no verdict, in no other number               ``inspected()["unprocessed"]``
 평가 사진의 재검              evaluation photos at the current criteria    ``routed_counts()["review"]`` / ``["photos"]``
 사람이 확인할 양              re-checks plus the random sample             ``routed_counts()["toPerson"]``, ``["personShare"]``
@@ -31,12 +31,21 @@ from __future__ import annotations
 REVIEW, PASS, REJECT = ("REVIEW", "재검"), ("OK", "합격"), ("NG", "불합격")
 """Inspection files keep the codes and the decision ledger the Korean words; both are the same three verdicts."""
 
+YIELD_WIDTH = .05
+"""The widest range of a yield that is still told. A period that contains today always has a few waiting photos."""
+
 
 def rates(total, passed, failed, pending, routed, candidates=0):
-    """``routed`` / ``total`` is 재검률. The yield leaves out what nobody confirmed. None, never 0, without a base, and
-    while pass candidates (``candidates``) wait: only the rejects are decided then."""
-    decided = passed + failed
-    return dict(yieldRate=passed / decided if decided and not candidates else None, reviewRate=routed / total if total else None)
+    """``routed`` / ``total`` is 재검률. None, never 0, without a base.
+
+    The yield is a range while pass candidates (``candidates``) wait, because the rejects are decided at once and the
+    passes are not: ``yieldRate`` if all of them turn out defective, ``yieldHigh`` if all are good. Both are the same
+    number when none waits, and both are None when nothing is decided or the range is wider than ``YIELD_WIDTH``. Other
+    photos that wait are left out."""
+    base = passed + failed + candidates
+    told = passed + failed > 0 and candidates <= base * YIELD_WIDTH
+    return dict(yieldRate=passed / base if told else None, yieldHigh=(passed + candidates) / base if told else None,
+                reviewRate=routed / total if total else None)
 
 
 def inspected(records):
@@ -86,11 +95,34 @@ def routed_counts(rows, held, percent, split=None, sampled=None):
         high = interval95(review + selected + (unknown if percent else 0), total)[1]
     good = sum(row.get("defective") is False for row in rows)
     good_rejected = sum(row.get("defective") is False and row["verdict"] == "NG" for row in rows)
+    if not good and any(row.get("defective") is None for row in rows):
+        good = good_rejected = None   # one of them may be good: that there is none is not known
     return dict(split=split, photos=total, passed=passed, rejected=rejected, review=review, reviewDefects=defects,
                 reviewGood=review_good, reviewUnknown=review - defects - review_good, rejectSample=round(sample, 1), toPerson=round(to_person, 1),
                 personShare=to_person / total if total else 0.,
                 personShareLow=low, personShareHigh=high,
-                good=good, goodRejected=good_rejected, goodRejectUpper95=upper95(good_rejected, good))
+                good=good, goodRejected=good_rejected, goodRejectUpper95=upper95(good_rejected, good) if good else None)
+
+
+def held_review(scores):
+    """How many photos of an evaluation made again go to a person while pass candidates do. ``scores["review"]`` was counted
+    when the evaluation was made and can leave out the photos that the model would pass. None when the calls that say so
+    are not all there: the number is then unknown, not the lower one."""
+    if scores.get("review") is None:
+        return None
+    calls = scores.get("photos") or ()
+    if not calls or len(calls) != scores.get("total", len(calls)):
+        return None
+    return sum(call.get("verdict") in ("REVIEW", "OK") for call in calls)
+
+
+def held_scores(scores):
+    """The sums of an evaluation made again as they are told now. While this release opens no automatic pass, ``review`` holds
+    the pass candidates as well; ``recordedReview`` is then the number that was stored, where it is another one."""
+    from . import release_answers
+    if not release_answers.closed() or (now := held_review(scores)) == scores.get("review"):
+        return scores
+    return dict(scores, review=now, recordedReview=scores["review"])
 
 
 def model_outlook(request, project, model_id):
@@ -98,13 +130,17 @@ def model_outlook(request, project, model_id):
 
     The answer of ``/routing-forecast`` and of anything else that shows the same numbers. ``progress`` is None for
     tasks and modes that have no automatic pass. Both parts take the stored evaluation from one reading (``seen``), and
-    settings that changed while it was computed start it again: one answer describes one moment."""
-    from . import pass_progress, routing_forecast
+    settings that changed while it was computed start it again: one answer describes one moment, and names it by the
+    settings revision and the newest evaluation."""
+    from . import pass_progress, routes, routing_forecast, stored_results
 
     def compute():
         seen = {}
         out = routing_forecast.forecast(request, project, model_id, seen)
-        return dict(out, progress=pass_progress.build(project, model_id, seen, out["held"]))
+        history = stored_results.row(project, model_id).get("evaluations") or ()
+        newest = max(history, key=lambda item: item.get("evaluatedAt") or 0, default={})
+        return dict(routing_forecast.told(out), progress=pass_progress.build(project, model_id, seen, out["held"]),
+                    settingsRevision=routes._policy_revision(seen["state"]), evaluationId=newest.get("id"))
     return at_one_moment(compute, lambda: settings(project, model_id))
 
 

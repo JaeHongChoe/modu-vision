@@ -4,7 +4,7 @@ import { useTrainingCatalogue, type Project } from '../../api';
 import { useResultModel } from './useResultModel';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { region as regionCopy } from '../../messages.region';
-import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
+import { OperatingState } from './OperatingState';
 import { operatePath } from '../operation/paths';
 import { Pill } from '../../components/Tag';
 import { modelNumber, numberedModelTitle } from '../../domain/modelNames';
@@ -47,10 +47,15 @@ export function ResultTitle({ project, report = true }: { project: Project; repo
       {!activeId ? (
         <Pill tone="warn">{M.notOperating}</Pill>
       ) : (
-        <OperatingPill stopped={operatingStopped(project)} replace={use?.code === 'not_usable'} />
+        <OperatingState project={project} modelId={shownId ?? null} item={shown} />
       )}
       {report && shownId && (
-        <ReportButton compact projectId={project.id} target={{ kind: 'model', modelId: shownId }} />
+        <ReportButton
+          compact
+          floating
+          projectId={project.id}
+          target={{ kind: 'model', modelId: shownId }}
+        />
       )}
       <p className="small muted result-model-line" role="note">
         {!shown
@@ -84,7 +89,8 @@ export function ResultTitle({ project, report = true }: { project: Project; repo
           ) : (
             <span>{items.length < 2 ? M.compareNeedsTwo : M.compareNeedsSameSplit}</span>
           ))}
-        {shown?.learningCheckFailed && (
+        {/* 저장된 평가가 이미 판단했으면(평가 통과) 자동 확인의 실패는 모델 목록에만 남긴다: 한 화면이 두 말을 하지 않는다. */}
+        {shown?.learningCheckFailed && use?.code !== 'usable' && (
           <span className="warn-text">
             <br />
             {record.learningCheckFailed}

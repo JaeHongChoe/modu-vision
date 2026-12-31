@@ -22,6 +22,7 @@ def write(project, body):
         db.execute("update mes.decisions set body=? where id='line-pass'", (json.dumps(body),))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("lost", [True, False])
 def test_part_lost_or_never_sent(room, reviewers, line, lost):
     api, _, base, project = reviewers
@@ -43,6 +44,7 @@ def test_part_lost_or_never_sent(room, reviewers, line, lost):
         result.raise_for_status()
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("before", ("nobody decided it", "a person had rejected it"))
 def test_what_is_left_of_an_assignment_holds_up_nothing_once_a_person_rejected(room, reviewers, line, before):
     """R468 keeps it for the count of its rule. Every training asks for the parts of the proposed and the frozen photos

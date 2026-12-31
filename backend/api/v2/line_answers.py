@@ -12,9 +12,14 @@ takes it over in its own transaction. What is left over when that record could n
 instead of a second evaluation (``found``), or becomes a record of its own (``recover``). A reject that arrives after the
 request was answered (a timeout) is added to that record as the model's finding (``_add_late``).
 
+**Neither.** The key, the number of the decision, the photo's hash and everything else the record will say of the request
+(``arrived``) are written in one transaction before the model runs (``take_request``). A request that ends without an answer
+frees its key at once: the same request sent again is judged as the same decision. One that is never sent again becomes a
+re-check of its own after ``UNANSWERED_SECONDS`` (``_unanswered``), so each number that was given ends as a record.
+
 The open answers live in this process, which owns the data folder (``line_inference._PROCESS_INSTANCE``)."""
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import sqlite3
@@ -29,7 +34,7 @@ from fastapi.responses import JSONResponse
 from PIL import Image
 
 from backend import line_timing
-from . import carried, decision_records, field_evidence, inspection_evidence, store, stored_values, verdicts
+from . import carried, decision_records, field_evidence, inspection_evidence, line_keys, store, stored_values, verdicts
 from .decision_reasons import reason_details
 from .errors import ApiV2Error
 
@@ -47,10 +52,14 @@ PASS_RELEASED = False
 PASS_NOT_RELEASED = "line_pass_not_released"
 # A finding this old belongs to no request of this process any more (a request waits 30 seconds at most).
 LEFT_OVER_SECONDS = 90
+# A request without an answer waits this long for the device to send it again: the gateway does so every 10 minutes at the
+# latest, and a photo that is judged then can still be found defective. After that a person looks for the part.
+UNANSWERED_SECONDS = 900
 REJECT_WAIT_MS = 2000   # a reject waits this long for the ledger before the record is left to carry it alone
 _INSTANCE = uuid.uuid4().hex
 _guard = threading.Lock()
 _open: dict[str, dict] = {}
+_unreleased: dict[tuple, str | None] = {}   # (ledger, request key) that this process no longer judges and could not free -> its refusal
 
 
 def not_passed(item, reason):
@@ -390,11 +399,13 @@ class Taken(NamedTuple):
 
 def _request_table(db):
     db.execute("""create table if not exists mes.line_requests(
-               key text primary key, fingerprint text, decision text, owner text, line_key text, decision_id text, capture text)""")
+               key text primary key, fingerprint text, decision text, owner text, line_key text, decision_id text, capture text,
+               arrived text, refused text)""")
     present = {column[1] for column in db.execute("pragma mes.table_info(line_requests)")}
-    for column in ("owner", "line_key", "decision_id", "capture"):
+    for column in ("owner", "line_key", "decision_id", "capture", "arrived", "refused"):
         if column not in present:
             db.execute(f"alter table mes.line_requests add column {column} text")
+    db.execute("create index if not exists mes.line_requests_open on line_requests(key) where decision is null")   # asked every few seconds
 
 
 def _conflict(message="같은 키로 다른 검사 요청을 보냈습니다."):
@@ -402,14 +413,22 @@ def _conflict(message="같은 키로 다른 검사 요청을 보냈습니다."):
 
 
 @line_timing.finds_stored
-def take_request(project, key, fingerprint, line_key, *, owner, decision_id, unproven, only_key):
+def take_request(project, key, fingerprint, line_key, *, owner, decision_id, unproven, only_key, arrived=None):
     """The stored answer of this request key, or the key is taken for a photo that is judged now. A request key belongs to
     the line key that used it first: another device is refused, whatever it sends. A stored answer of a version that kept
     no line key is given only when ``only_key()``: nobody else can have sent that request.
 
     ``unproven`` is part of what identifies a request, kept in its own column beside ``fingerprint`` because it only ever
     grows: a request that says more than the one before is still the same request, one that says less changes nothing. It
-    is kept whatever becomes of the request that said it (refused, failed, still being judged, cut off with the process)."""
+    is kept whatever becomes of the request that said it (refused, failed, still being judged, cut off with the process).
+
+    ``arrived``: the record as far as it is known before the model runs, with the photo's hash and its time. It is written
+    together with the key and the number, and becomes the record of a request that never gets an answer (``_unanswered``)."""
+    mark = _mark(project, key)
+
+    def known(number):
+        return None if arrived is None else json.dumps(dict(arrived, decisionId=number), ensure_ascii=False)
+
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("begin immediate")
         _request_table(db)
@@ -420,14 +439,15 @@ def take_request(project, key, fingerprint, line_key, *, owner, decision_id, unp
             _conflict()  # the model rejected the photo of this request and its record could not be written
         if row is None:
             decision_id = left[2] if left else decision_id
-            db.execute("insert into mes.line_requests(key,fingerprint,owner,line_key,decision_id,capture) values(?,?,?,?,?,?)",
-                       (key, fingerprint, owner, line_key, decision_id, "unproven" if unproven else None))
+            db.execute("insert into mes.line_requests(key,fingerprint,owner,line_key,decision_id,capture,arrived) values(?,?,?,?,?,?,?)",
+                       (key, fingerprint, owner, line_key, decision_id, "unproven" if unproven else None, known(decision_id)))
             return Taken(None, decision_id, unproven)
         # The input the request came from: the row and the stored answer both say it, and both must be this line key.
         owners = {row[3], (json.loads(row[1]).get("lineKey") or {}).get("id") if row[1] is not None else None} - {None}
         if line_key is not None and (owners != {line_key} if owners else row[1] is not None and not only_key()):
             _conflict("다른 라인 키가 이미 사용한 요청 키입니다. 새 요청 키로 사진을 제출하십시오.")
-        released = row[1] is None and row[2] is None  # it had no answer: refused, or its record could not be written
+        free = row[2] is None or mark in _unreleased
+        released = row[1] is None and free  # it had no answer: refused, or its record could not be written
         same = row[0] == fingerprint or _completes(row, fingerprint)
         if not same and not released:
             _conflict()
@@ -437,13 +457,20 @@ def take_request(project, key, fingerprint, line_key, *, owner, decision_id, unp
         if row[1] is not None:
             answer = json.loads(row[1])
             return Taken(answer, answer["decisionId"], unproven)
-        if row[2] == owner:
+        if row[2] == owner and not free:
             db.commit()  # what this request said of its photo is kept
-            raise ApiV2Error(503, "decision_pending", "이 키의 검사가 아직 확정되지 않았습니다.")
+            raise ApiV2Error(503, "decision_pending", "이 키의 검사가 아직 확정되지 않았습니다.", details=dict(decisionId=row[4]))
         # The team installation owns its data lock for the service lifetime. Another photo gets a decision of its own.
         decision_id = (left[2] if left else row[4] if same else None) or decision_id
-        db.execute("update mes.line_requests set owner=?,line_key=coalesce(?,line_key),fingerprint=?,decision_id=? where key=?",
-                   (owner, line_key, fingerprint, decision_id, key))
+        db.execute("update mes.line_requests set owner=?,line_key=coalesce(?,line_key),fingerprint=?,decision_id=?,arrived=?,refused=null where key=?",
+                   (owner, line_key, fingerprint, decision_id, known(decision_id), key))
+        was = _unreleased.pop(mark, db)   # before the commit: ``_unanswered`` frees no key that a new request holds
+        try:
+            db.commit()
+        except BaseException:
+            if was is not db:
+                _unreleased[mark] = was
+            raise
         return Taken(None, decision_id, unproven)
 
 
@@ -456,11 +483,21 @@ def _completes(row, fingerprint):
     return (first[:1], first[3:]) == (again[:1], again[3:])
 
 
-def release_request(project, key):
+def _mark(project, key):
+    return str(store.v2_dir(project)), key
+
+
+def release_request(project, key, refused=None):
     """The request ended without an answer. The same request sent again is judged again instead of waiting on this process
-    for good, as the same decision, and what was said of the photo stays with the key."""
-    with decision_records.connection(store.v2_dir(project)) as db:
-        db.execute("update mes.line_requests set owner=null where key=? and decision is null", (key,))
+    for good, as the same decision, and what was said of the photo stays with the key. ``refused``: the device was told
+    this reason, so no record has to say it. When the ledger cannot be written now the key is free all the same: this process
+    knows it (``_unreleased``) and writes it later (``_unanswered``)."""
+    try:
+        with decision_records.connection(store.v2_dir(project)) as db:
+            db.execute("update mes.line_requests set owner=null,refused=? where key=? and decision is null", (refused, key))
+    except BaseException:
+        _unreleased[_mark(project, key)] = refused
+        raise
 
 
 def said_unproven(db, key):
@@ -570,6 +607,57 @@ def found(project, key):
 
 
 def recover(project):
+    """Every few seconds: what a request left behind that ended without its answer. Returns how many records it made."""
+    line_keys.require_line()
+    return _findings(project) + _unanswered(project)
+
+
+def _unanswered(project):
+    """Requests that arrived and never got an answer (their record could not be written, the process ended): nobody sent them
+    again, so each becomes a re-check under the number it was given, with the photo's hash, and answers a late resend. The
+    model may or may not have seen the photo; what it rejected is a finding and is there already (``_findings``)."""
+    directory = store.v2_dir(project)
+    path = directory / decision_records.FILE
+    if not path.is_file():
+        return 0
+    if waiting := [mark for mark in list(_unreleased) if mark[0] == str(directory)]:
+        with decision_records.connection(directory) as db:
+            db.execute("begin immediate")   # a new request with the key writes under the same lock
+            freed = [(_unreleased[mark], mark[1]) for mark in waiting if mark in _unreleased]
+            db.executemany("update mes.line_requests set owner=null,refused=? where key=? and decision is null", freed)
+        for mark in waiting:
+            _unreleased.pop(mark, None)
+    before = (datetime.now(timezone.utc) - timedelta(seconds=UNANSWERED_SECONDS)).isoformat()
+    left = """decision is null and refused is null and arrived is not null and coalesce(owner,'')<>?
+              and json_extract(arrived,'$.time')<?"""
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as look:
+        if "arrived" not in {row[1] for row in look.execute("pragma table_info(line_requests)")} or not look.execute(
+                f"select 1 from line_requests where {left} limit 1", (_request_owner(), before)).fetchone():
+            return 0
+    done = 0
+    with store.project_lock(project), decision_records.connection(directory) as db:
+        db.execute("begin immediate")
+        for key, text, capture in db.execute(
+                f"select key,arrived,capture from mes.line_requests where {left}", (_request_owner(), before)).fetchall():
+            item = json.loads(text)
+            if finding_of(db, key) or db.execute("select 1 from mes.decisions where id=?", (item["decisionId"],)).fetchone():
+                continue
+            if capture:
+                item["capture"] = "unproven"
+            item["reasonDetails"] = reason_details(item["reasons"])
+            decision_records.save(db, item)
+            db.execute("update mes.line_requests set decision=? where key=?", (json.dumps(item), key))
+            done += 1
+    return done
+
+
+def _request_owner():
+    from . import line_inference   # it imports this module
+
+    return line_inference._PROCESS_INSTANCE
+
+
+def _findings(project):
     """Rejects left over by a process that ended, or by a record that could not be written and was never asked for again:
     each becomes a record that waits for a person, and answers a resend of its request."""
     path = store.v2_dir(project) / decision_records.FILE

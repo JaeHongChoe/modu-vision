@@ -25,9 +25,12 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 
-from . import field_evidence, store
+from backend import release_gate
+
+from . import field_evidence, release_answers, store
 from .sequential_gate import needed, upper95
 from .verdict import NO_CUTOFF_FAMILY, NO_VALID_CUTOFF
 
@@ -58,9 +61,9 @@ HELD_AGAIN = "every_pass_candidate_goes_to_a_person_again"
 NEVER = "unmeasured_pass_miss"
 """The stop that no confirmation clears for this model: nothing is forecast for a time that cannot come."""
 
-CLOSED_BECAUSE = {
+_REASONS = {
     "miss_bound_exceeded": "지금까지의 현장 근거로는 놓칠 수 있는 비율(95% 신뢰)이 목표 이내라고 확인할 수 없습니다.",
-    "evidence_check_running": "서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.",
+    "evidence_check_running": "표본 집계를 판정 기록과 대조하고 있습니다. 합격 후보는 재검으로 보냅니다.",
     "stored_evaluation_required": "모델 선택에 쓰지 않은 시험 사진으로 저장 평가 기준을 충족하지 못했습니다.",
     "redesignation_confirmation_required": "운영 모델을 다시 지정했으므로 그 뒤에 들어온 부품만으로 필요한 불량 수를 다시 "
                                            "채워야 하며, 놓친 불량이 없고 확정한 양품이 1개 이상 있어야 합니다.",
@@ -84,12 +87,12 @@ CLOSED_BECAUSE = {
     "insufficient_localization": "평가에서 위치를 찾은 불량이 전체의 10% 이하입니다.",
     "rotated_pass_not_offered": "회전 박스 모델에는 자동 합격을 제공하지 않으므로 합격 후보도 사람이 확인합니다.",
     "scratch_initialization": "승인된 사전 학습 파일로 학습한 모델이 아닙니다.",
-    "no_training_pass_cutoff": "이 모델에는 합격선이 없어 어떤 사진도 합격 후보가 되지 않습니다.",
-    "trained_from_nothing": "사전 학습 파일 없이 만든 모델이라 합격선이 없으며, 어떤 사진도 합격 후보가 되지 않습니다.",
-    "model_without_pass_cutoff": "합격선을 정하지 않는 종류의 모델이라 어떤 사진도 합격 후보가 되지 않습니다.",
-    "more_than_two_labels": "이전 버전에서 이름표 3개 이상으로 학습한 모델에는 합격선이 없어 어떤 사진도 합격 후보가 되지 않습니다.",
+    "no_training_pass_cutoff": "이 모델에는 합격 기준이 없어 어떤 사진도 합격 후보가 되지 않습니다.",
+    "trained_from_nothing": "사전 학습 파일 없이 만든 모델이라 합격 기준이 없으며, 어떤 사진도 합격 후보가 되지 않습니다.",
+    "model_without_pass_cutoff": "합격 기준을 정하지 않는 종류의 모델이라 어떤 사진도 합격 후보가 되지 않습니다.",
+    "more_than_two_labels": "이전 버전에서 이름표 3개 이상으로 학습한 모델에는 합격 기준이 없어 어떤 사진도 합격 후보가 되지 않습니다.",
     "label_added_after_training": "학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다.",
-    "normal_label_changed": "학습할 때와 양품 이름표가 달라 이 모델의 합격선을 쓸 수 없습니다.",
+    "normal_label_changed": "학습할 때와 양품 이름표가 달라 이 모델의 판정 기준을 쓸 수 없습니다.",
     "independent_defect_missed": "시험 사진의 불량을 합격 후보로 보았습니다.",
     "calibration_defect_missed": "판정 기준을 정할 때 쓴 불량 사진을 합격 후보로 보았습니다.",
     "no_independent_defect_check": "점수를 확인한 시험 불량 사진이 없습니다.",
@@ -97,6 +100,27 @@ CLOSED_BECAUSE = {
     "calibration_processing_failed": "점수를 계산하지 못한 검증 사진이 있어 판정 기준을 확인할 수 없습니다.",
     "line_pass_not_released": "이번 버전의 라인 연동은 합격을 내보내지 않습니다. 합격 후보는 사람이 확인합니다.",
 }
+
+
+class _ReasonSentences(Mapping):
+    """Choose the wording when a reader asks, even if the list was imported before the release opened."""
+
+    def __iter__(self):
+        return iter(_REASONS)
+
+    def __len__(self):
+        return len(_REASONS)
+
+    def __getitem__(self, code):
+        if release_answers.closed():
+            if code == "inspection_region_hidden":
+                return "가린 곳이 있습니다. 가린 곳의 불량은 모델이 볼 수 없습니다."
+            if code == "rotated_pass_not_offered":
+                return "회전 박스 모델의 합격 후보도 사람이 확인합니다."
+        return _REASONS[code]
+
+
+CLOSED_BECAUSE = _ReasonSentences()
 """Why automatic pass is closed now, by the reason the gate itself gives. Screens show this and keep no list of their
 own. Some codes come from branches that are not merged yet. A test fails when the gate can return a code without one."""
 
@@ -108,8 +132,7 @@ NO_SOURCE, BLIND_ROLE = "none", "blind_role"
 only an answer from an account with the project role for blind confirmation can count."""
 
 EVIDENCE_FROM = {
-    "not_in_this_version": "이번 버전은 현장에서 확정한 불량과 놓친 불량을 기록하지만, 현장 근거로 자동 합격을 허용하지는 "
-                           "않습니다. 이후 버전에서 달라지기 전까지 직행률은 0%입니다.",
+    "not_in_this_version": release_gate.AUTOMATIC_PASS_MESSAGE,
     "one_account": "로그인 없이 쓰거나 계정이 하나뿐인 설치에서는 자동 합격이 보류된 상태로 유지됩니다. 합격 후보는 사람이 "
                    "확인합니다.",
     "no_blind_account": "현장 근거를 쌓으려면 ‘가림 확인’ 역할의 계정이 필요하며, 이 프로젝트에는 아직 없습니다. 프로젝트 "
@@ -492,6 +515,8 @@ def first_pass_yield(gate, counts, evidence, why=None):
     passed on.
 
     While automatic pass is not allowed the yield is 0% whatever this returns: no pass candidate leaves."""
+    if release_answers.closed():
+        return NoPlan(why="not_in_this_version")
     missing = not_counted(gate)
     if missing not in (None, "deleted_review"):     # that one leaves only the count of confirmed defects unknown
         return NoPlan(why=missing)
@@ -533,6 +558,8 @@ def plan(gate, seen, evidence):
     Only photos received while automatic pass is held can add evidence. So after it had been allowed and was held again,
     the answer carries ``HELD_AGAIN``: until the count is met every pass candidate goes to a person again. A miss is never
     forgotten, and no period starts with a fresh allowance."""
+    if release_answers.closed():
+        return NoPlan(why="not_in_this_version")
     why = not_counted(gate)
     if why:
         return NoPlan(why=why)

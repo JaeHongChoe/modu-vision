@@ -1,8 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 import threading
 
+import pytest
+
 from backend.api.v2 import line_answers, line_inference
 from backend.tests.test_team_server import login, team
+
+pytestmark = pytest.mark.usefixtures("opened_release")  # the server's answers to a line
 
 
 def test_retry_while_first_request_is_in_flight(team, monkeypatch):

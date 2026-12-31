@@ -303,7 +303,9 @@ test.describe('폴더 검사', () => {
     // 이 검사가 쓴 판정 기준: 서버가 접수 때 기록한 값과 출처·시각 (확인할 사진이 남아 있어 접혀 있다)
     await page.locator('details.run-fold > summary').first().click();
     await expect(page.getByRole('heading', { name: '이 검사가 쓴 판정 기준' })).toBeVisible();
-    await expect(page.getByText(/각 사진의 자동 합격 여부는 판정 시점의 운영 모델/)).toBeVisible();
+    await expect(
+      page.getByText(/각 사진은 판정할 때의 운영 모델과 설정으로 판정합니다/),
+    ).toBeVisible();
     await expect(page.getByText(/합격으로 예측한 사진: 확신도 60% 미만이면 재검/)).toBeVisible();
     // 판정으로 거르기
     await page.getByRole('radio', { name: /^불합격/ }).check({ force: true });
@@ -489,6 +491,10 @@ test.describe('모델 패키지', () => {
     await page.goto('/p/recent-screw/operate/model/package?fake=fast');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 패키지');
     await expect(page.getByText(/패키지를 만들 때의 판정 기준/)).toBeVisible();
+    // 보고서 단추는 위의 글에 붙지 않는다
+    const note = (await page.locator('.page-head > .model-note').last().boundingBox())!;
+    const report = page.locator('.page-head').getByRole('button', { name: /보고서/ });
+    expect((await report.boundingBox())!.y - note.y - note.height).toBeGreaterThanOrEqual(12);
     await page.getByRole('button', { name: '패키지 만들기' }).click();
     await expect(page.getByText('서버가 패키지를 만드는 중입니다…')).toBeVisible();
     await expect(page.getByRole('heading', { name: '패키지를 만들었습니다' })).toBeVisible();

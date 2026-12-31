@@ -41,6 +41,7 @@ function emptyDay(day: string): DriftDay {
     day,
     status: 'unknown',
     volume: 0,
+    otherModels: 0,
     verdictMix: {},
     reviewRate: null,
     reviewed: 0,
@@ -118,6 +119,7 @@ function buildDays(scene: string, keys: string[], t: Thresholds, urls: string[])
       day: key,
       status: alerts.length ? 'alert' : passToFailRate == null ? 'unknown' : 'within_thresholds',
       volume,
+      otherModels: 0,
       verdictMix: {
         합격: pass - passToFail + failToPass,
         재검: review - decided,

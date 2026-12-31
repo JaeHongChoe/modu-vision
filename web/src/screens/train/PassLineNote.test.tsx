@@ -4,7 +4,7 @@ import { createFakeApi } from '../../api/fake';
 import { NO_PASS_LINE } from '../../api/fake/training';
 import { PassLineNote } from './StartChecks';
 
-describe('합격선을 정할 수 없는 모델의 학습 전 안내', () => {
+describe('합격 기준을 정할 수 없는 모델의 학습 전 안내', () => {
   it('서버가 준 문장을 그대로 적고, 없으면 아무것도 그리지 않는다', () => {
     const text = renderToStaticMarkup(<PassLineNote notice={NO_PASS_LINE} />);
     expect(text).toContain(NO_PASS_LINE);

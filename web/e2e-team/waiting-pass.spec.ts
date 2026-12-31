@@ -151,7 +151,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       await expect(row.locator('.vbadge')).toHaveText(badge);
       await expect(row.getByRole('button', { name: spoken })).toBeVisible();
     };
-    const waiting = /part\.png, 재검 · 두 사람 확인 대기$/;
+    const waiting = /part\.png, 재검 · 두 사람 확인 대기 · 확인$/;
     await test.step('첫 사람의 합격: 배지와 낭독 문구는 재검, 판정은 보조 문구', async () => {
       await shown('재검', waiting);
       await expect(row).toContainText('첫 판정: 합격');
@@ -166,7 +166,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
     });
     await test.step('불합격으로 바꿨다가 되돌려도 앞선 합격은 되살아나지 않는다', async () => {
       expect((await decide('NG', 1)).status).toBe(200);
-      await shown('불합격', /part\.png, 불합격$/);
+      await shown('불합격', /part\.png, 불합격 · 확인$/);
       const query = new URLSearchParams({ revision: '2', policyRevision });
       const undone = await send(page, `${run}/photos/1/decision?${query}`, 'DELETE');
       expect(undone.status).toBe(200);
@@ -189,7 +189,26 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         expect(
           (await send(second, project + '/review/actions', 'POST', { item, action })).status,
         ).toBe(200);
-      await shown('합격', /part\.png, 합격$/);
+      // 더 물을 것이 없는 사진의 단추는 '보기'다.
+      await shown('합격', /part\.png, 합격 · 보기$/);
+      await second.goto(`/p/${id}/operate/inspect/${sent.value.id}`);
+      await second.locator('[data-inspection-row="1"]').getByRole('button').first().click();
+      await expect(second.locator('.decide-status')).toContainText(
+        `이 판정에 동의했습니다 · ${username}.`,
+      );
+      const dir = process.env.MV_LOOK_DIR;
+      if (dir) {
+        const size = second.viewportSize()!;
+        for (const [width, height] of [
+          [1366, 768],
+          [1920, 1080],
+        ] as const) {
+          await second.setViewportSize({ width, height });
+          await second.waitForTimeout(250);
+          await second.screenshot({ path: join(dir, `agreement-${width}.png`) });
+        }
+        await second.setViewportSize(size);
+      }
     });
     await test.step('같은 사진이 다른 검사에서 불합격이면 합격은 재검이고, 당시 판정과 이유를 옆에 적는다', async () => {
       const again = await upload(
@@ -220,7 +239,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       await page.goto(`/p/${id}/operate/inspect/${sent.value.id}`);
       await expect(row.locator('.vbadge')).toHaveText('재검');
       await expect(row.locator('.vbadge.ok')).toHaveCount(0);
-      await expect(row).toContainText('당시 판정 합격');
+      await expect(row).toContainText('당시 판정: 합격');
     });
     await test.step('두 번째 사람이 평소의 한 장씩 확인에서 내린 판정은 두 번째 의견으로 기록된다', async () => {
       const blind = { secondCheckPercent: 100, secondCheckBlind: true };
@@ -352,6 +371,42 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       expect((await send(page, project + '/access/assignment', 'PUT', role)).status).toBe(200);
       const refused = await answer(later, '불합격으로 확정', true);
       expect(refused.decision).toBe('NG');
+      await test.step('번호가 같은 다른 검사로 넘어가도 저장 중인 답과 저장한 답의 검사를 밝힌다', async () => {
+        // 앞에서 같은 사진을 다시 검사해 불합격으로 판정한 한 장과, 새 검사의 한 장.
+        const extra = await inspected(3700);
+        const rejected = await send(page, extra.next + '/photos/1/decision', 'POST', {
+          decision: 'NG',
+          revision: 0,
+          policyRevision: extra.policyRevision,
+        });
+        expect(rejected.status).toBe(200);
+        await second.goto('/');
+        const rejects = second.getByRole('region', { name: '불합격 두 번째 확인' });
+        await rejects.getByRole('button', { name: /맡고 확인 시작/ }).click();
+        const choice = second.locator('.check-panel').getByRole('button', { name: /불합격/ });
+        await expect(choice).toBeEnabled();
+        const from = new URL(second.url()).pathname;
+        await expect(second.locator('.review h2 .mono')).toHaveText('No. 1');
+        let release!: () => void;
+        const pending = new Promise<void>((resolve) => (release = resolve));
+        await second.route('**/review/actions', async (route) => {
+          if (route.request().postDataJSON().action === 'decide') await pending;
+          await route.continue();
+        });
+        const line = second.locator('.check-last span').first();
+        try {
+          await choice.click();
+          await expect(second).toHaveURL(
+            (url) => url.pathname.startsWith(`/p/${id}/operate/inspect/`) && url.pathname !== from,
+          );
+          await expect(second.locator('.review h2 .mono')).toHaveText('No. 1');
+          await expect(line).toHaveText('다른 검사의 No. 1 · 답을 저장하는 중입니다');
+        } finally {
+          release();
+        }
+        await expect(line).toHaveText('다른 검사의 No. 1 · 불합격으로 기록했습니다');
+        await second.unroute('**/review/actions');
+      });
     });
   } finally {
     await ctx.close();

@@ -256,7 +256,7 @@ def submit(request, project, candidates, budget, *, automatic=False, confirmatio
             roles = store.without_photos(meta, counts)
             entry["policy"]["normalRevision"] = meta.get("normalRevision", 0)
             entry["policy"]["normal_aliases"] = label_names.good_aliases(roles)
-            if others := label_names.of_others(roles):
+            if others := label_names.apart(roles):
                 entry["policy"]["namesOfOthers"] = sorted(others)
             save(project, jid, entry)
             thread = threading.Thread(

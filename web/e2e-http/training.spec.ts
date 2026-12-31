@@ -1,4 +1,3 @@
-import { resultInspection } from '../e2e/result-actions';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +11,7 @@ import {
   resultWhileMoving,
   untilWhileMoving,
 } from './site-helpers';
+import { reviewText } from '../src/domain/reviewCount';
 
 /**
  * 진짜 백엔드로 걷는 고급 학습: 카탈로그, 고급 설정으로 학습, 이어 학습과 서버의 거절 이유, 모델 목록·기록된 설정·비교,
@@ -96,7 +96,9 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   expect(first).toHaveLength(2);
   const older = project.latestModelId;
   expect(older).toBe(initialSearch.selectedModelId);
-  await expect(page.getByText(/자동 학습에서 선택한 .*결과를 표시합니다/)).toBeVisible();
+  await expect(
+    page.getByText('운영 모델이 없어 자동 학습에서 선택한 모델을 표시합니다.'),
+  ).toBeVisible();
   await page.goto(`/p/${projectId}/operate/model`);
   const candidates = advanced(page).locator('table.model-table tbody tr');
   await expect(candidates).toHaveCount(2);
@@ -339,7 +341,15 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await expect(page.getByRole('button', { name: '선택한 모델 비교' })).toBeEnabled();
   await page.goto(`/p/${projectId}/result`);
   await expect(page.locator('.result-title')).toContainText('운영 중');
-  await (await resultInspection(page)).click();
+  // 새 모델을 권하는 동안 결과 화면은 운영 모델로 도는 검사를 지정 옆에 두지 않는다. 검사는 운영 현황에서 시작한다.
+  const useActions = page.locator('.usebar');
+  await expect(useActions.getByRole('button', { name: '운영 모델로 지정…' })).toBeVisible();
+  await expect(useActions.getByRole('button', { name: '폴더 검사 시작' })).toHaveCount(0);
+  await page
+    .getByRole('navigation', { name: /단계/ })
+    .getByRole('button', { name: '운영', exact: true })
+    .click();
+  await page.locator('#main').getByRole('button', { name: '폴더 검사 시작' }).first().click();
   await expect(page).toHaveURL(/\/operate\/inspect/);
   await expect(page.locator('.model-note')).toContainText('운영 중');
   await page.goto(`/p/${projectId}/operate/model/package`);
@@ -453,8 +463,8 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
     if (c.validation)
       await expect(recovered).toContainText(
         c.validation.missed === null
-          ? `검증: 오분류 ${c.validation.wrong == null ? '미측정' : `${c.validation.wrong}장`} · 재검 ${c.validation.review}장`
-          : `검증: 불량을 양품으로 오분류 ${c.validation.missed}장 · 과검출 ${c.validation.falseRejects == null ? '미측정' : `${c.validation.falseRejects}장`} · 재검 ${c.validation.review}장`,
+          ? `검증: 오분류 ${c.validation.wrong == null ? '미측정' : `${c.validation.wrong}장`} · ${reviewText(c.validation)}`
+          : `검증: 불량을 양품으로 오분류 ${c.validation.missed}장 · 과검출 ${c.validation.falseRejects == null ? '미측정' : `${c.validation.falseRejects}장`} · ${reviewText(c.validation)}`,
       );
   await expect(recovered.locator('.candidate.sel')).toHaveCount(1);
   await expect(recovered).toContainText(/이 숫자는 검증 사진으로 구한 것이며/);

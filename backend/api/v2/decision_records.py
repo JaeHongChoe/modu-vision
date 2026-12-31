@@ -3,6 +3,7 @@ from contextlib import ExitStack, closing, contextmanager, nullcontext
 from functools import lru_cache
 from contextvars import ContextVar
 import csv
+from dataclasses import dataclass
 from datetime import date, datetime, time as midnight, timedelta, timezone
 from functools import lru_cache
 import hashlib
@@ -26,13 +27,13 @@ from pydantic import BaseModel, Field, HttpUrl, field_validator
 from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
-from backend import webhook_transport
+from backend import line_records, release_gate, webhook_transport
 from . import record_wait, seen_values
 from . import (
     alert_retries, field_evidence, field_reviews, history_entries, leaving, ledger_mark, notice_body, opinions, read_form,
-    record_recovery, review_claims, review_pace as pace, routes, store, stored_values, verdicts,
+    record_recovery, release_answers, review_claims, review_pace as pace, routes, store, stored_values, verdicts,
 )
-from .errors import ApiV2Error
+from .errors import ApiV2Error, storage_full
 from .history_entries import RESTORING, checked_entry
 from .operation_time import midnight_utc, server_zone, zone_name
 from .decision_reasons import SOURCE_WAITING, DecisionReason, neutral_record, reason_details
@@ -60,6 +61,8 @@ NOTICE_DECISION = ("case when json_valid(body) and json_extract(body,'$.type') i
 NOTICE_REVISION = "noticeRevision"
 # How long a decision notice waits for its next look when the record cannot be read as settled right now.
 NOTICE_HOLD_SECONDS = 5
+# One ordinary re-read interval for a named photo. The original deadline survives a stop and a retry.
+ACTION_WAIT_SECONDS = 5
 # How long one project's notices are sent before the next project has its turn.
 ROUND_SECONDS = 1
 
@@ -126,6 +129,61 @@ def attach(db, directory):
         _remember(db, directory, _shape(db, path))
 
 
+def _pass_receipts(db):
+    """Remember a queued pass until a correction is accepted. Its outbox row can be superseded,
+    or removed when the receiver is disabled. No address or notice body is kept here."""
+    if db.execute("select 1 from mes.sqlite_master where name='notice_pass_due'").fetchone():
+        return
+    db.execute("savepoint pass_receipts")
+    try:
+        db.execute("create table if not exists mes.notice_pass_due(id text primary key) without rowid")
+        db.execute("""insert or ignore into mes.notice_pass_due select id from mes.notice_told
+                      where verdict in ('합격','OK') or sure=0""")
+        db.execute(f"""insert or ignore into mes.notice_pass_due select {NOTICE_DECISION} from mes.outbox
+                       where case when json_valid(body) then json_extract(body,'$.verdict') end in ('합격','OK')""")
+        db.execute("""create trigger if not exists mes.queued_pass after insert on outbox
+                      when case when json_valid(new.body) then json_extract(new.body,'$.verdict') end in ('합격','OK')
+                      begin insert or ignore into notice_pass_due values(json_extract(new.body,'$.decisionId')); end""")
+    except BaseException:
+        db.execute("rollback to pass_receipts")
+        raise
+    finally:
+        db.execute("release pass_receipts")
+
+
+# The receiver saw a pass or might still hold it after an unconfirmed correction.
+_MAY_HOLD_PASS = "(t.verdict in ('합격','OK') or t.sure is not 1)"
+
+
+def _correction_receipts(db):
+    """Build the small status-page subset once, after _pass_receipts. Creation and fill
+    must commit together. A queued notice alone never reached a receiver. Missing or
+    unreadable current evidence cannot establish that a previously offered pass still stands.
+    """
+    exists = "select 1 from mes.sqlite_master where name='notice_corrections'"
+    if db.execute(exists).fetchone():
+        return
+    path = next((path for _, name, path in db.execute("pragma database_list") if name == "mes"), "")
+    state = None
+    if path and (Path(path).parent / "catalog.sqlite").is_file() and db.execute(
+            "select 1 from mes.notice_told limit 1").fetchone():
+        state = _settings(Path(path).parent)
+    db.execute("savepoint correction_receipts")
+    try:
+        # Reserve the writer BEFORE taking the snapshot. A shared-to-reserved
+        # upgrade can deadlock and SQLite refuses it without a busy wait.
+        db.execute("update mes.notice_told set sure=sure where 0")
+        if db.execute(exists).fetchone():
+            return
+        db.execute("create table mes.notice_corrections(id text primary key) without rowid")
+        correction_warnings(db, rebuild=True, state=state)
+    except BaseException:
+        db.execute("rollback to correction_receipts")
+        raise
+    finally:
+        db.execute("release correction_receipts")
+
+
 def _shape(db, path):
     count = record_wait.first(db, "pragma mes.schema_version").fetchone()[0]   # the first reading makes a missing file
     file = path.stat()
@@ -148,6 +206,17 @@ def exchanged(directory):
     return not file.st_size or (file.st_dev, file.st_ino) != known[:2]
 
 
+def known_file(directory):
+    """The ledger file this process made sure of last (``_shape``), or None."""
+    path = str(directory / FILE)
+    return _sure.get(path) or _pending_mark.get(path)
+
+
+def same_file(before, now):
+    """Is what ``known_file`` said ``before`` still the same ledger? Tables that were added to it are no exchange (``attach``)."""
+    return not before or not now or before[:2] == now[:2] and before[2] <= now[2] and before[3] <= now[3]
+
+
 def forget(directory):
     _sure.pop(str(directory / FILE), None)
     _pending_mark.pop(str(directory / FILE), None)
@@ -168,7 +237,10 @@ REVIEWED_PHOTO = """case when json_valid(body) then json_extract(body,'$.source'
 
 
 def _schema(db):
+    new = db.execute("pragma mes.schema_version").fetchone()[0] == 0
     db.execute("create table if not exists mes.decisions(id text primary key, at text, body text)")
+    if new:
+        line_records.mark(db, "mes")   # there is no body to read: no start of this version has to
     db.execute("create index if not exists mes.decision_time on decisions(at,id)")
     db.execute(f"create index if not exists mes.decided_line_page on decisions({LINE_PAGE_ORDER},id) "
                f"where {LINE_PAGE_CANDIDATE}")
@@ -190,9 +262,10 @@ def _schema(db):
     db.execute("create table if not exists mes.hook(id integer primary key, url text, secret text)")
     db.execute("""create table if not exists mes.outbox(id integer primary key autoincrement,
                body text, attempts integer default 0, due real default 0, revision integer, sent text,
-               held integer not null default 0, follow integer not null default 0)""")
+               held integer not null default 0, follow integer not null default 0, action_until real)""")
     columns = {row[1] for row in db.execute("pragma mes.table_info(outbox)")}
-    for column in ("revision integer", "sent text", "held integer not null default 0", "follow integer not null default 0"):   # an outbox of an earlier version
+    for column in ("revision integer", "sent text", "held integer not null default 0", "follow integer not null default 0",
+                   "action_until real"):   # an outbox of an earlier version
         if column.split()[0] not in columns:
             try:
                 within = db.in_transaction
@@ -226,6 +299,8 @@ def _schema(db):
     restored_passes.count_on(db)   # after both queues were made
     restored_passes.follow_copies(db)   # after ``copy_files`` was
     notice_follow.schema(db)
+    _pass_receipts(db)
+    _correction_receipts(db)
     unread_notices.schema(db)
     # Install the journal writers only at the first sheet. An upgrade can
     # rebuild millions of derived picture rows before any preview exists.
@@ -233,16 +308,16 @@ def _schema(db):
 
 
 @contextmanager
-def preview_connection(directory, *, private=False, as_is=False):
+def preview_connection(directory, *, private=False, as_is=False, removal=False):
     """Read existing records without running migrations or creating an empty ledger on disk. ``private``: a copy whose
     tables the caller may complete (``read_form.unsealed``). ``as_is``: an older ledger is read as it is; the caller asks
     itself whether a table is there. So a page copies no ledger."""
     with closing(sqlite3.connect(":memory:", uri=True, timeout=record_wait.seconds(directory, 15), factory=read_form.Reading)) as db:
-        attach_preview(db, directory, private=private, as_is=as_is)
+        attach_preview(db, directory, private=private, as_is=as_is, removal=removal)
         yield db.seal()
 
 
-def attach_preview(db, directory, *, private=False, as_is=False):
+def attach_preview(db, directory, *, private=False, as_is=False, removal=False):
     """The ledger for a card: the file as it is, read-only. A missing or older one is made up in private, in the
     shape that ``attach`` gives the stored one. ``db`` accepts URIs. A row that nobody can read stays one in the copy
     too, in a form that the indexes made for it can take."""
@@ -255,7 +330,9 @@ def attach_preview(db, directory, *, private=False, as_is=False):
             db.commit()
         return
     record_wait.first(db, "attach database ? as mes", (read_form.uri(path),))
-    if as_is or not private and complete(db):
+    # Removal reads the original pass receipts. Do not replace damaged text by
+    # JSON null in a migration copy just because a status index or recount receipt is absent.
+    if as_is or not private and complete(db, removal=removal):
         return
     db.execute("detach database mes")
     with read_form.unsealed(db):
@@ -282,9 +359,10 @@ def _kept_names():
             "select name from mes.sqlite_master where name not like 'sqlite!_%' escape '!'"))
 
 
-def complete(db):
+def complete(db, *, removal=False):
     """Does the attached ledger have everything that this version keeps in one?"""
-    return _kept_names() <= {row[0] for row in db.execute("select name from mes.sqlite_master")}
+    required = _kept_names() - {"notice_corrections", "field_credit_recounts"} if removal else _kept_names()
+    return required <= {row[0] for row in record_wait.first(db, "select name from mes.sqlite_master")}
 
 
 _COLUMNS = """select t.name,c.name from mes.sqlite_master t, pragma_table_info(t.name,'mes') c
@@ -313,13 +391,35 @@ def reading(directory):
         yield db
 
 
+_beside = threading.local()
+
+
+@contextmanager
+def beside_inspection(directory, ledger=None):
+    """Open before BEGIN on the inspection. A nested read (including review_claims._ledger)
+    can then use the same handle, without attempting an upgrade under the inspection lock.
+    No transaction on the ledger spans the page. Never lend a connection to another thread."""
+    with nullcontext(ledger) if ledger is not None else reading(directory) as book:
+        previous = getattr(_beside, "current", None)
+        _beside.current = directory, book
+        try:
+            yield book
+        finally:
+            _beside.current = previous
+
+
 @contextmanager
 def connection(directory):
+    current = getattr(_beside, "current", None)
+    if current and current[0] == directory:
+        yield current[1]
+        return
     if read_form.active():
         with preview_connection(directory) as db:
             yield db
         return
-    with closing(sqlite3.connect(":memory:", timeout=record_wait.seconds(directory, 15))) as db, db:
+    wait = record_wait.seconds(directory, 15)
+    with closing(sqlite3.connect(":memory:", timeout=wait, factory=record_wait.Ledger)) as db, db:
         attach(db, directory)
         yield db
 
@@ -328,6 +428,69 @@ def connection(directory):
 check_before_save: ContextVar[Callable[[sqlite3.Connection, dict], None] | None] = ContextVar(
     "check_before_save", default=None
 )
+
+
+CORRECTION_WARNING = ("수신처에서 합격 취소 통보를 받았는지 아직 확인되지 않았습니다. "
+                      "해당 부품을 출하하지 마십시오. 운영 현황에서 통보 상태를 확인하십시오.")
+
+
+def correction_warnings(db, *, rebuild=False, state=None, changed=None, run=None, photos=None):
+    """The warning is the intersection of possible delivery and a pass that no longer stands.
+
+    Materialize that answer when a verdict or its effective standing changes. A queued pass
+    alone creates no notice_told row. The three page scopes read the same indexed answer
+    without opening a second file or walking all the passes on every request.
+    """
+    if rebuild or changed is not None:
+        if changed is None:
+            # The delivery history can predate notice_pass_due, or have become uncertain
+            # again at restore. Do not restrict this reading to queued passes.
+            # Only stored passes need the catalogue. No inspection is opened
+            # with the writer reserved. Unreadable bodies cannot prove a pass.
+            stored_pass = """coalesce(case when json_valid(d.body) then
+                json_extract(d.body,'$.verdict') in ('합격','OK') end,0)"""
+            source = f"""from mes.notice_told t left join mes.decisions d on d.id=t.id
+                         where {_MAY_HOLD_PASS}"""
+            db.execute(f"insert into mes.notice_corrections select t.id {source} and not {stored_pass}")
+            if state is not None:
+                rows = db.execute(f"select t.id,cast(d.body as blob) {source} and {stored_pass}")
+                db.executemany("insert into mes.notice_corrections values(?)",
+                               ((key,) for key, body in rows if not correction_pass(record_recovery.readable(body) or {}, state)))
+        else:
+            # A later pass or an accepted correction ends the warning. An older
+            # acknowledgement is not a change of the present receipt.
+            standing = [(key,) for key, stands in changed.items() if stands]
+            ended = [(key,) for key, stands in changed.items() if not stands]
+            if standing:
+                db.executemany("delete from mes.notice_corrections where id=?", standing)
+            if ended:
+                db.executemany(f"""insert or ignore into mes.notice_corrections
+                    select id from mes.notice_told t where id=? and {_MAY_HOLD_PASS}""", ended)
+        return
+    if photos is not None:
+        return [pid for pid, in db.execute("""select p.value from json_each(?) p cross join mes.notice_corrections n
+                                             where n.id=?||'-'||p.value""", (json.dumps(list(photos)), run))]
+    if run is not None:
+        return db.execute("select 1 from mes.notice_corrections where id>? and id<? limit 1",
+                          (run + "-", run + ".")).fetchone()
+    return db.execute("select 1 from mes.notice_corrections limit 1").fetchone()
+
+
+def correction_pass(item, state):
+    if item.get("verdict") not in stored_values.PASS:
+        return False
+    try:
+        return state is None or pass_held(item, state) is None
+    except ODD:
+        return False
+
+
+def correction_due(db, identifier):
+    correction_warnings(db, changed={identifier: False})
+    if db.execute("select 1 from mes.notice_corrections where id=?", (identifier,)).fetchone():
+        if isinstance(db, record_wait.Ledger):
+            db.correction_warning = CORRECTION_WARNING
+        return CORRECTION_WARNING
 
 
 def save(db, item, *, field_state=None, evidence=True, notice_after=0):
@@ -381,6 +544,10 @@ def save(db, item, *, field_state=None, evidence=True, notice_after=0):
     db.execute("insert or replace into mes.decisions values(?,?,?)", (item["decisionId"],item["time"],body))
     pace.record(db, item)
     queued = queue_notice(db, item["decisionId"], body, after=notice_after)
+    if correction_pass(item, field_state):
+        correction_warnings(db, changed={item["decisionId"]: True})
+    else:
+        correction_due(db, item["decisionId"])
     if not evidence:
         pass   # nothing is counted, and nothing taken out of the count
     elif sampled:
@@ -504,7 +671,7 @@ def _file_id(path):
 
 def reserve_run(db, root):
     """Start a write, including an upgrade or a comparison which cannot yet update the change mark."""
-    db.execute("begin immediate")
+    record_wait.first(db, "begin immediate")
     # Before the first write, even a cache spill cannot yet block readers.
     try:
         key = _file_id(root / "run.sqlite")
@@ -523,9 +690,14 @@ def reserve_run(db, root):
             _run_modes[db] = key, sorting
 
 
-def _sorting(path):
+def _sorting(path, check_inspection=None):
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+            if check_inspection is not None:
+                # Compare the carried mark on the mode read. Removal can then use
+                # the second connection for the original score and action history.
+                db.execute("begin")
+                check_inspection(path.parent.name, db)
             return stored_values.run_spec(db).get("mode") == "sorting"
     except sqlite3.OperationalError as exc:
         if not record_wait.busy(exc):
@@ -573,7 +745,7 @@ def sorting_result(record):
         record["verdict"] = f"분류 · {name}"
 
 
-def restore_sorting(record, directory, modes):
+def restore_sorting(record, directory, modes, *, check_inspection=None):
     """Read the frozen run mode for older rows. Never infer the mode from label spelling."""
     if (record.get("sorting") or record.get("source") not in ("run", "watch")
             or "humanVerdict" not in record or "modelVerdict" not in record):
@@ -588,7 +760,7 @@ def restore_sorting(record, directory, modes):
         if root.parent.is_symlink() or root.is_symlink() or os.path.islink(path) or not store.run_file(root):
             return
         try:
-            modes[run] = _sorting(path)
+            modes[run] = _sorting(path, check_inspection)
         except (sqlite3.Error, TypeError, ValueError, OSError, AttributeError):
             return  # Preserve the original record if a run can no longer be read.
     if modes[run]:
@@ -629,10 +801,10 @@ def derive(db, root, project_id, spec, pid, data=None):
     answers = runs.carry.region_answers(db, pid)
     if withdrawn:
         details = dict(details, regions=[], sourceRun=None)
-    digest = previous.get("photoHash")
+    digest = previous.get("photoHash") or item.get("photoDigest")   # ``photo_tiles.DIGEST``: the bytes that were judged
     if data is not None:
         digest = hashlib.sha256(data).hexdigest()
-    elif not digest and store.file_there(root / str(pid)):
+    elif not digest and not runs.without_photo(item) and store.file_there(root / str(pid)):
         with (root / str(pid)).open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
     history, acts = [], {}
@@ -855,12 +1027,13 @@ def for_line(record):
     told = {key: bare(value) for key, value in record.items() if key in _LINE_TOLD}
     if not isinstance(told.get("fieldAssignment"), dict | None):
         told["fieldAssignment"] = None   # damaged in the ledger: the record keeps it, and its pass is held (``pass_stops``)
-    return told
+    return release_answers.record(told)
 
 
 def as_sent(record):
     """The answer to a person's decision on a line record. Their pass on a photo that is not proven to show its part
     (``verdicts.capture_unproven``) is told as every list tells it (``show_verdict``). A copy; a reject leaves as it is."""
+    record = release_answers.record(record)
     if not verdicts.capture_unproven(record):
         return record
     out = dict(record)
@@ -1008,40 +1181,39 @@ _DAILY_FIELDS = ("source", "runId", "verdict", "trial", "sorting", "humanVerdict
                  "reasons", "initialReasons")
 
 
-def _daily_rows(directory, lower, upper, answered):
-    # Read one indexed range and one snapshot. Do not send images, regions, policies or
-    # entire histories to the browser. Release the ledger before opening any legacy run.
+def _daily_rows(db, lower, upper, answered):
+    # Read one indexed range. Do not send images, regions, policies or
+    # entire histories to the browser. The caller releases the ledger before it opens any legacy run.
     from . import verdicts
 
-    with reading(directory) as db:
-        return db.execute("""
-            select at, id, case when not """ + record_recovery.UNREADABLE + """ then json_array(
-                json_extract(body, '$.overrideHistory[#-1]', ?, '$.decisionId', '$.time'),
-                json_type(body, '$.humanVerdict') is not null and json_type(body, '$.modelVerdict') is not null,
-                json_type(body, '$.overrideHistory') = 'array' and
-                    (json_array_length(body, '$.overrideHistory') = 0 or
-                     json_type(body, '$.overrideHistory[#-1]') = 'object'),
-                -- After an undo or a disagreement, the decision it let stand (``checked_entry``).
-                case when json_extract(body, '$.overrideHistory[#-1].event') in ('undo','disagreement') then json((
-                    select value from json_each(body, '$.overrideHistory')
-                    where case when type='object' then json_extract(value, '$.stands') end order by key desc limit 1)) end,
-                -- A pass whose history holds a manager's settlement is checked by who stands behind it (J5): the
-                -- whole record, for these few only.
-                case when json_extract(body, '$.humanVerdict') = 'OK' and exists (
-                    select 1 from json_each(body, '$.overrideHistory')
-                    where case when type='object' then json_extract(value, '$.event') end = 'settlement') then json(body) end,
-                -- The history of an inspected photo that cannot be read: the whole record as well (``unmatched``).
-                case when json_extract(body, '$.source') in ('run', 'watch') and """ + ILLEGIBLE + """ then json(body) end,
-                -- What the sample assignment of a line pass says (``line_sample_held``): read once, not asked in parts.
-                case when json_extract(body, '$.source') = 'api' and json_extract(body, '$.verdict') = '합격'
-                    then json_extract(body, '$.fieldAssignment') end,
-                -- A person's pass on a photo that a second person answered about (``held_by_answer``).
-                case when """ + ANSWERED + """ then json(body) end,
-                json_type(body,'$.reasons') is not null, json_type(body,'$.initialReasons') is not null
-            ) end, case when json_valid(body) then json_extract(body, """ +
-            ", ".join(f"'$.{key}'" for key in _DAILY_FIELDS) + """) end
-            from mes.decisions where at >= ? and at < ? order by at, id
-        """, (f"$.{verdicts.CAPTURE_FIELD}", json.dumps(answered), lower, upper)).fetchall()
+    return db.execute("""
+        select at, id, case when not """ + record_recovery.UNREADABLE + """ then json_array(
+            json_extract(body, '$.overrideHistory[#-1]', ?, '$.decisionId', '$.time'),
+            json_type(body, '$.humanVerdict') is not null and json_type(body, '$.modelVerdict') is not null,
+            json_type(body, '$.overrideHistory') = 'array' and
+                (json_array_length(body, '$.overrideHistory') = 0 or
+                 json_type(body, '$.overrideHistory[#-1]') = 'object'),
+            -- After an undo or a disagreement, the decision it let stand (``checked_entry``).
+            case when json_extract(body, '$.overrideHistory[#-1].event') in ('undo','disagreement') then json((
+                select value from json_each(body, '$.overrideHistory')
+                where case when type='object' then json_extract(value, '$.stands') end order by key desc limit 1)) end,
+            -- A pass whose history holds a manager's settlement is checked by who stands behind it (J5): the
+            -- whole record, for these few only.
+            case when json_extract(body, '$.humanVerdict') = 'OK' and exists (
+                select 1 from json_each(body, '$.overrideHistory')
+                where case when type='object' then json_extract(value, '$.event') end = 'settlement') then json(body) end,
+            -- The history of an inspected photo that cannot be read: the whole record as well (``unmatched``).
+            case when json_extract(body, '$.source') in ('run', 'watch') and """ + ILLEGIBLE + """ then json(body) end,
+            -- What the sample assignment of a line pass says (``line_sample_held``): read once, not asked in parts.
+            case when json_extract(body, '$.source') = 'api' and json_extract(body, '$.verdict') = '합격'
+                then json_extract(body, '$.fieldAssignment') end,
+            -- A person's pass on a photo that a second person answered about (``held_by_answer``).
+            case when """ + ANSWERED + """ then json(body) end,
+            json_type(body,'$.reasons') is not null, json_type(body,'$.initialReasons') is not null
+        ) end, case when json_valid(body) then json_extract(body, """ +
+        ", ".join(f"'$.{key}'" for key in _DAILY_FIELDS) + """) end
+        from mes.decisions where at >= ? and at < ? order by at, id
+    """, (f"$.{verdicts.CAPTURE_FIELD}", json.dumps(answered), lower, upper)).fetchall()
 
 
 def _direct_change(event):
@@ -1067,9 +1239,12 @@ def decision_summary(project_id: str, request: Request,
     from . import held_now
 
     settings = store.metadata(project)[0]
-    held = held_now.read(project, settings)
-    settings = held.settings(settings)
-    rows = _daily_rows(directory, _ledger_bound(lower), _ledger_bound(upper), review_claims.answered_photos(settings))
+    with reading(directory) as db:
+        from .operation_trends import begin_complete
+        begin_complete(db, project)   # what holds a pass and the records of the day are of one moment
+        held = held_now.read(project, settings, ledger=db)
+        settings = held.settings(settings)
+        rows = _daily_rows(db, _ledger_bound(lower), _ledger_bound(upper), review_claims.answered_photos(settings))
     checks = settings if review_claims.checking(settings) else None
     from . import verdicts
     counts = DecisionSummary(inspected=0, passed=0, failed=0, waiting=0, sorted=0,
@@ -1180,7 +1355,7 @@ def decision_summary(project_id: str, request: Request,
         if verdict == "합격" and verdicts.capture_unproven({"source": source, verdicts.CAPTURE_FIELD: capture}):
             counts.waiting += 1
             continue
-        if verdict in ("재검", "REVIEW"):
+        if verdict in ("재검", "REVIEW") or _line_is_closed(dict(source=source, verdict=verdict), settings):
             counts.waiting += 1
             continue
         if verdict in ("합격", "OK"):
@@ -1295,6 +1470,15 @@ def uninterpreted(row):
                                             "sample assignment" if sample_unreadable(row) else "two-person check", name,
                                             exc_info=sys.exc_info()[0] is not None)
     return "unmatched"
+
+
+def unreadable_record(identifier):
+    """A ledger row that nobody can read as a record: named once, no pass and no reject, and left out of what is asked of all
+    the others (R28). The next start sets it aside (``record_recovery.set_aside``)."""
+    name = str(identifier)
+    if name not in _uninterpreted and len(_uninterpreted) < NAMED:
+        _uninterpreted.add(name)
+        logging.getLogger(__name__).warning("The decision record %s cannot be read; it counts as no pass and no reject", name)
 
 
 ODD = (AttributeError, IndexError, KeyError, TypeError, ValueError)   # what a record of another form raises
@@ -1692,12 +1876,20 @@ def _line_says_otherwise(row, state):
         return None if standing["verdict"] == "합격" else list(standing["reasons"])
 
 
+def _line_is_closed(row, state):
+    """The entry ``line_offered`` of ``pass_stops.CONDITIONS`` for the lists and the counts: a pass that a person gave a line
+    record is held by nothing else there."""
+    if row.get("source") == "api" and row.get("verdict") in stored_values.PASS and not release_gate.line():
+        return [release_gate.LINE_CODE]
+
+
 # Each: (row, state) -> the reasons why a stored pass is none now, or None. ``state``: the project's catalogue state,
 # or a function that reads it. A condition on the model's own passes also has to be asked by the outputs that pick
 # their candidates in SQL (``operation_trends``: ``human='OK'`` or a history that is ``ILLEGIBLE``) and by
 # ``decision_summary``. If a line answer changes here, in verdicts.line or in stored_values.record,
 # raise operation_trends.LOOKUP_REVISION to rebuild the kept pass candidates.
-PASS_CONDITIONS = (_cannot_be_matched, _somebody_differs, _waits_for_second_person, _answer_holds, _line_says_otherwise)
+PASS_CONDITIONS = (_cannot_be_matched, _somebody_differs, _waits_for_second_person, _answer_holds, _line_says_otherwise,
+                   _line_is_closed)
 
 
 def pass_held(row, state):
@@ -1998,7 +2190,7 @@ def _stops(project, rows, modes, moment=None):
     for row in rows:
         row.pop(pass_stops.FIELD, None)
         restore_sorting(row, directory, modes)
-        if row.get("verdict") == "합격" and not row.get("sorting"):
+        if row.get("verdict") in stored_values.PASS and not row.get("sorting"):
             passes.append(row)
     if not passes:
         return found
@@ -2026,11 +2218,14 @@ def _before_the_pass(row, entries, state, reader):
             isinstance(entry, dict) and type(entry.get("revision")) is int for entry in entries):
         return []
     run, _, pid = str(row.get("decisionId")).rpartition("-")
-    said = [(entry["revision"], entry.get("decision"), entry.get("actor") == reader) for entry in entries]
+    said = [(entry["revision"], entry.get("decision"), entry.get("actor") == reader) for entry in entries
+            if not review_claims.untold(entry.get("decision"), entry.get("previous", ""), entry.get("actor") == reader)]
     number = review_claims.shown_number(said, said[-1][0], review_claims.numbers_shown(state, run, pid, reader)) if said else 0
     kept = [entry for entry in entries if entry["revision"] <= number]
     if kept and kept[-1].get("decision") is not None:
-        kept[-1] = {"revision": number}   # a decision that they knew and that is none any more
+        # A decision that they knew and that is none any more. While it stood they read that there was one and not whose
+        # (a reject that waits for its second person), so it is not said now either.
+        return [{"revision": entry["revision"]} for entry in kept[:-1]] + [{"revision": number}]
     return kept
 
 
@@ -2121,6 +2316,7 @@ def decision_response(request, project, rows, limit, format, moment=None):
         if ended and row.get("verdict") == "재검":   # the same for every reader; left out below where a second person is asked
             row[pass_stops.RECORDED] = "합격"
         before = [row["modelReason"]] if row.get("modelReason") else row.get("initialReasons") or []
+        row_reasons = row.get("initialReasons") or []
         row.pop("firstAnswer", None)   # what this answer says, never what a record holds
         # Asked of the record as it is kept, and of a page only: a file has the fields it always had.
         first = (dict(verdict=initial_verdict(row), reasonDetails=reason_details(before, row.get("fieldAssignment"), row))
@@ -2144,9 +2340,12 @@ def decision_response(request, project, rows, limit, format, moment=None):
             entries = row.get("overrideHistory") or []
             row.update(humanVerdict=None, overrideHistory=[{"revision": index + 1} for index in range(len(entries))])
             if row.get("verdict") == "재검":
-                # That the record cannot be matched names nobody: the photo says it to everybody too.
-                row.update(reasons=row["reasons"] if _names(row, NOT_MATCHED) else list(before),
-                           overrideHistory=_before_the_pass(row, entries, review_state, blind))
+                # That the record cannot be matched names nobody: the photo says it to everybody too. Which of its entries
+                # this reader knew nobody can say then, so there are none.
+                if _names(row, NOT_MATCHED):
+                    row["overrideHistory"] = []
+                else:
+                    row.update(reasons=list(before), overrideHistory=_before_the_pass(row, entries, review_state, blind))
             if row.get("regionDecisions"):
                 row["regionDecisions"] = unanswered_regions(row["regionDecisions"], blind)
             # The keys too are those of a record nobody decided. That of an inspected photo has its first answer and an
@@ -2157,7 +2356,10 @@ def decision_response(request, project, rows, limit, format, moment=None):
                     row.pop(key, None)
             if kept:
                 row["carriedDecision"] = None
-            first = None
+            if row.get("source") == "api" or row.get("verdict") != "재검" or not row["overrideHistory"]:
+                first = None   # (a photo with a history that they know has one, as where nobody passed it since)
+            elif first:   # with the reason that a photo has which nobody has passed since
+                first["reasonDetails"] = reason_details(row_reasons, row.get("fieldAssignment"), row)
         if first and not undecided_sample(row):
             row["firstAnswer"] = first
         if blind and row.get("source") == "api":
@@ -2171,7 +2373,7 @@ def decision_response(request, project, rows, limit, format, moment=None):
             hide_pending_prediction(row)
         good = good_without_sample(row)
         _sample_shown(row, assignment)
-        _held_now(row, stops.get(row["decisionId"]) if row.get("verdict") == "합격" else None, good)
+        _held_now(row, stops.get(row["decisionId"]) if row.get("verdict") in stored_values.PASS else None, good)
         model_id = row.get("modelId")  # a record of an earlier version may have none, and empty fields are dropped above
         if row.get("modelDisplayName"):
             row["modelDisplayName"] = saved_model_name(row["modelDisplayName"], row.get("modelVersion"), zone)
@@ -2183,6 +2385,7 @@ def decision_response(request, project, rows, limit, format, moment=None):
                     model_names[model_id] = "학습 모델"
             row["modelDisplayName"] = model_names[model_id]
     cursor = rows[-1]["decisionId"] if more else None
+    rows = [release_answers.record(row) for row in rows]
     if format == "json":
         return dict(items=rows,nextCursor=cursor)
     headers = {"X-Next-Cursor": cursor or "", "X-Record-Count": str(len(rows))}
@@ -2357,7 +2560,7 @@ class ReviewPacePage(BaseModel):
     unreadableRecords: int = Field(0, description="Unreadable ledger rows across all dates. Their decision times are unknown.")
 
 
-FAST_MS = 1000
+FAST_MS = pace.FAST_MS
 
 
 def review_pace_counts(directory, state, lower, upper):
@@ -2541,10 +2744,11 @@ def _anything_due(db, now):
     """Can ``readmit_alerts`` or ``_next_notice`` have something to do? Asked four times a second of every project, so
     without the write lock; what is found is looked at again with it."""
     return bool(db.execute(f"""select exists(select 1 from mes.hook where url is not null) and (
-        exists(select 1 from mes.outbox where follow in (0,1) and (due<=:now or due>:late))
+        exists(select 1 from mes.outbox where follow in (0,1) and (due<=:now or due>:late) and {alert_retries.sent_now("body")})
         or exists(select 1 from mes.failed_alerts where unixepoch(failed_at) is not null
                   and id not in (select id from mes.alert_first_failure))
-        or exists(select 1 {_EXPIRED}) or exists(select 1 {_ROUNDS}))""", _times(now)).fetchone()[0])
+        or exists(select 1 {_EXPIRED} and {alert_retries.sent_now("o.body")})
+        or exists(select 1 {_ROUNDS} and {alert_retries.sent_now("f.body")}))""", _times(now)).fetchone()[0])
 
 
 def readmit_alerts(db, now):
@@ -2557,7 +2761,7 @@ def readmit_alerts(db, now):
     # A round already in the outbox can outlive the window during downtime.
     # Preserve its failure for the operator, who can still start a manual round.
     from . import unread_notices
-    expired = db.execute(f"select o.id, o.body, a.at, o.attempts {_EXPIRED}", _times(now)).fetchall()
+    expired = db.execute(f"select o.id, o.body, a.at, o.attempts {_EXPIRED} and {alert_retries.sent_now('o.body')}", _times(now)).fetchall()
     for oid, body, first, attempts in expired:
         kind = (unread_notices.read(body) or {}).get("type")
         if kind is None:
@@ -2567,7 +2771,7 @@ def readmit_alerts(db, now):
         at = last[0] if last else datetime.fromtimestamp(first, timezone.utc).isoformat()
         db.execute("insert or replace into mes.failed_alerts values(?,?,?,?,?)", (oid, kind, body, at, attempts))
         db.execute("delete from mes.outbox where id=?", (oid,))
-    rows = db.execute(f"select f.id,f.body {_ROUNDS}", _times(now)).fetchall()
+    rows = db.execute(f"select f.id,f.body {_ROUNDS} and {alert_retries.sent_now('f.body')}", _times(now)).fetchall()
     db.executemany("insert or replace into mes.alert_round_start values(?,?)", ((oid, now) for oid, _ in rows))
     db.executemany("insert into mes.outbox(id,body) values(?,?)", rows)
     db.executemany("delete from mes.failed_alerts where id=?", ((identifier,) for identifier, _ in rows))
@@ -2578,6 +2782,9 @@ def deliver(directory):
     (``notice_follow``). Returns False when there was nothing to send."""
     from backend.engine.runtime_process_control import runtime_state_lock
     from . import notice_follow, unstarted
+
+    if os.environ.get("MODU_UPGRADE_COMPARISON"):
+        return False   # includes the direct correction path on project removal
 
     if not (directory / FILE).is_file():
         return False   # nothing was ever queued
@@ -2615,9 +2822,17 @@ def agreement_stored(directory, identifier):
     try:
         if (directory / FILE).is_file():
             with connection(directory) as db:
+                if db.execute("select 1 from mes.notice_corrections where id=?", (identifier,)).fetchone():
+                    state = _settings(directory)
+                    if state is not None:
+                        db.execute("begin immediate")
+                        body = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
+                        if body and correction_pass(record_recovery.readable(body[0]) or {}, state):
+                            correction_warnings(db, changed={identifier: True})
                 if not restored_passes.marked(db, identifier):
                     return
-                db.execute("begin immediate")
+                if not db.in_transaction:
+                    db.execute("begin immediate")
                 restored_passes.agreement(db, identifier, True)
                 row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
                 if row:
@@ -2714,6 +2929,7 @@ def _next_notice(db, now, decisions):
     def first(follow):
         return db.execute(f"""select o.id,o.body,o.attempts,h.url,h.secret,o.revision from mes.outbox o, mes.hook h
                               where h.url is not null and o.follow=? and (o.due<=? or o.due>?){only}
+                              and {alert_retries.sent_now("o.body")}
                               order by {"o.due,o.id" if follow else "o.id"} limit 1""",
                           (follow, now, now + DUE_HORIZON)).fetchone()
 
@@ -2855,6 +3071,10 @@ def _answered(directory, notice):
     return line_inference.current_answer(_manifest(directory), item)
 
 
+class _Comparing(dict):
+    """A complete re-check ready for transport if the worker cannot finish it in time."""
+
+
 def _published(directory, notice):
     """A decision notice as it is sent now: the record as it stands, with the verdict every listing shows
     (``show_verdict``). The queued body is never sent as it was stored: the person's pass in it can wait for a
@@ -2920,13 +3140,16 @@ def _published(directory, notice):
             held = show_verdict(item, settings).get("verdict") != stored
         except ODD:
             return unreadable()
-        stopped, moment = None, False
+        stopped, moment, comparing = None, False, False
         if item.get("verdict") in ("합격", "OK") and lost:
             stopped = pass_stops.UNREADABLE
         elif item.get("verdict") in ("합격", "OK"):
             with connection(directory) as db:
                 stops = pass_stops.Stops(project, store.metadata(project)[0], db)
                 stopped = stops.reason(item)
+                # Reading the actions can itself start a comparison. Its transaction queues the
+                # complete re-check under a newer revision. Keep this row as fallback until then.
+                comparing = stopped == pass_stops.UNMATCHED and carried.comparing_action(project, run, item.get("rowId"))
                 if stopped == pass_stops.UNREADABLE and stops.odd(item):
                     return unreadable()
                 moment = stops.momentary(item, stopped)
@@ -2934,22 +3157,25 @@ def _published(directory, notice):
         raise CannotTell(type(exc).__name__) from exc
     finally:
         lock.release()
-    if answer is not None and answer["verdict"] != "합격" and item.get("verdict") == "합격":
+    if answer is not None and answer["verdict"] not in stored_values.PASS and item.get("verdict") in stored_values.PASS:
         item.update(verdict=answer["verdict"], reasons=stored_values.reason_codes(answer.get("reasons")), humanVerdict=None,
                     reasonDetails=answer.get("reasonDetails") or [])
     if (stopped == pass_stops.UNREADABLE or moment) and not lost:
         raise CannotTell(stopped)
-    if stopped and item.get("verdict") == "합격":
+    if stopped and item.get("verdict") in stored_values.PASS:
         # A stop that came after the answer does not change the record, but its pass is not handed out any more.
         item.update(verdict=pass_stops.current(item["verdict"], stopped), reasons=[stopped], humanVerdict=None)
         item["reasonDetails"] = [pass_stops.shown(stopped, item.get("fieldAssignment"))]
+        if stopped == pass_stops.UNMATCHED and run and carried.action_owed(project, run, item.get("rowId")):
+            item["reasons"] = ["changed_evidence", stopped]
+            item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"))
     if held or item.get("reasons") == [SECOND_CHECK_PENDING] or stored_values.UNREADABLE in item.get("reasons", []):
         # One person's word is in the history. It is not the verdict of the part.
         item["humanVerdict"] = None
         item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"))
     for key in (*OWN_FACTS, pass_stops.RECORDED):   # a notice says the verdict of now; the history of the record says the rest
         item.pop(key, None)
-    return item
+    return _Comparing(item) if comparing else item
 
 
 def _settings(directory):
@@ -2991,6 +3217,7 @@ def _still_newest(directory, oid, attempts, notice, settings):
                 return False
             row = db.execute("select body from mes.decisions where id=?", (notice["decisionId"],)).fetchone()
             if not passing:
+                correction_warnings(db, changed={notice["decisionId"]: False})
                 notice_follow.sending(db, oid, notice, record_recovery.readable(row[0] if row else None) or {})
                 return True
             now = _settings(directory) if held and row and not pass_stops.starting(project) else None
@@ -3002,6 +3229,7 @@ def _still_newest(directory, oid, attempts, notice, settings):
                     if ((item.get("source") != "api" or now == settings)
                             and show_verdict(item, now).get("verdict") == notice["verdict"]
                             and not pass_stops.Stops(project, now, db).reason(item)):
+                        correction_warnings(db, changed={notice["decisionId"]: True})
                         notice_follow.sending(db, oid, notice, json.loads(row[0]))
                         return True
                 except (CannotTell, ApiV2Error, sqlite3.Error, OSError, *ODD):
@@ -3013,21 +3241,295 @@ def _still_newest(directory, oid, attempts, notice, settings):
             lock.release()
 
 
-def _deliver_one(directory):
+def _corrections(db, project, state):
+    """Current re-checks and rejects for a pass which is or was on the way to this receiver."""
+    from . import pass_stops
+
+    stops = pass_stops.Stops(project, state, db)
+    with stops.originals():
+        for identifier, body, damaged in db.execute("""
+                select p.id,cast(d.body as blob),x.id from mes.notice_pass_due p
+                left join mes.decisions d on d.id=p.id
+                left join mes.damaged_decisions x on x.id=p.id order by p.id"""):
+            item = record_recovery.readable(body)
+            if (not item or item.get("decisionId") != identifier
+                    or item.get("verdict") not in (*NO_PASS, *stored_values.PASS)):
+                yield identifier, None  # a receipt without a readable decision is not a settled pass
+                continue
+            if damaged:
+                # A comparison can reconstruct this row between preview and approval.
+                # Its old receipt is still uncertain. Send any known correction as well.
+                yield identifier, None
+            if item.get("sorting"):
+                continue
+            try:
+                if (item.get("verdict") in NO_PASS or item.get("verdict") in stored_values.PASS
+                        and (pass_held(item, state) is not None or stops.reason(item))):
+                    yield identifier, body.decode()
+            except REMOVAL_ERRORS:
+                yield identifier, None
+
+
+def _queue_corrections(db, pending):
+    """Keep the newest correction and its retry number. Only a waiting pass needs replacing."""
+    queued = {}
+    for oid, identifier, revision, attempts in db.execute(f"select id,{NOTICE_DECISION},revision,attempts from mes.outbox").fetchall():
+        if identifier not in pending:
+            continue
+        if revision != _notice_revision(db, identifier):
+            _discard(db, oid, attempts, "superseded")
+        else:
+            queued[identifier] = oid
+    for identifier, body in pending.items():
+        if identifier not in queued:
+            queued[identifier] = queue_notice(db, identifier, body)
+    return list(queued.values())
+
+
+CORRECTION_EXAMPLES = 5
+REMOVAL_ERRORS = (ApiV2Error, OSError, sqlite3.Error, RecursionError, *ODD)
+
+
+@dataclass(frozen=True)
+class CorrectionLoss:
+    count: int | None
+    ids: tuple[str, ...] = ()
+    receiver: bool | None = None
+    lost_ledger: bool = False
+    unreadable: tuple[str, ...] = ()
+
+    def fields(self):
+        if self.count is None:
+            message = "수신처에 전달되지 않는 판정 정정 통보가 몇 건인지 확인할 수 없습니다."
+        elif self.count:
+            message = f"수신처에 전달되지 않는 판정 정정 통보가 {self.count:,}건 있습니다."
+        else:
+            message = ""
+        if self.ids:
+            more = self.count - len(self.ids) if self.count else 0
+            message += " 판정 번호 " + ", ".join(self.ids) + (f" 외 {more:,}건" if more else "") + "."
+        if message:
+            message += " 변경된 판정을 수신처에 직접 알려 주십시오."
+        return dict(undeliveredCorrections=self.count, correctionIds=list(self.ids), correctionMessage=message)
+
+
+@contextmanager
+def _removal_read(directory, db):
+    """A damaged page can prevent the preview's migration copy. Read whatever
+    original receipts are still accessible, without writing to the file."""
+    if db is not None:
+        yield db
+        return
+    with ExitStack() as stack:
+        try:
+            ledger = stack.enter_context(preview_connection(directory, removal=True))
+        except sqlite3.DatabaseError:
+            ledger = stack.enter_context(preview_connection(directory, as_is=True))
+        yield ledger
+
+
+def _removal_losses(ledger, project, state, pending, unknown):
+    """Do not let one failed read hide a decision found by another. Where a write
+    might fail, name known corrections before asking for authority to remove."""
+    receiver = None
+    try:
+        receiver = bool(ledger.execute("select 1 from mes.hook where url is not null").fetchone())
+    except REMOVAL_ERRORS:
+        unknown.add("통보 수신처")
+    for table in ("outbox", "failed_alerts", "mail_outbox", "mail_route", "mail_failed", "mail_accepted"):
+        try:
+            ledger.execute(f"select count(*) from mes.{table} not indexed").fetchone()
+        except REMOVAL_ERRORS:
+            unknown.add(table)
+    uncertain = set()
+    try:
+        for identifier, body in _corrections(ledger, project, state):
+            if body is None:
+                uncertain.add(identifier)
+                unknown.add("판정 정정 통보")
+            else:
+                pending[identifier] = body
+    except REMOVAL_ERRORS:
+        unknown.add("판정 정정 통보")
+        # A failed join can still leave readable pass receipts. The decision
+        # itself might be missing, so do not send a verdict from a receipt.
+        try:
+            uncertain.update(row[0] for row in ledger.execute("select id from mes.notice_pass_due"))
+        except REMOVAL_ERRORS:
+            unknown.add("합격 통보 기록")
+
+    # Only a removal that depends on a send needs to check the write path.
+    # SQLite checks every b-tree, including the ones used after transport.
+    if receiver and pending:
+        try:
+            if ledger.execute("pragma mes.quick_check(1)").fetchone()[0] != "ok":
+                unknown.add("통보 전송 기록")
+        except REMOVAL_ERRORS:
+            unknown.add("통보 전송 기록")
+    if not receiver or "통보 전송 기록" in unknown:
+        uncertain.update(pending)
+    ids = sorted(key for key in uncertain if isinstance(key, str) and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", key))
+    return receiver, tuple(ids[:CORRECTION_EXAMPLES])
+
+
+def corrections_on_removal(project, state, *, db=None, pending=None):
+    """One reading for the preview, approval and receipt. Never repair a row to compute
+    the number. Keep the known deliveries even if another decision is unreadable."""
+    directory = store.v2_dir(project)
+    if pending is None:
+        pending = {}
+    from . import carried
+    receiver, lost, lost_ledger = None, [], False
+    unknown = set()
+    if carried.comparison_failed(project):
+        unknown.add("검사와 판정 대조")
+    part = "판정 기록"
+    try:
+        if not (directory / FILE).is_file():
+            if ledger_mark.expected(project, directory, (directory / "inspections").glob("[!.]*")):
+                return CorrectionLoss(None, unreadable=(part,))
+            return CorrectionLoss(0, receiver=False)
+        if not (directory / FILE).stat().st_size:
+            return CorrectionLoss(None, unreadable=(part,))
+        lost_ledger = "loss" in ledger_mark.read(directory, report=False)
+        if lost_ledger:
+            unknown.add(part)
+        with read_form.reading(), _removal_read(directory, db) as ledger:
+            receiver, lost = _removal_losses(ledger, project, state, pending, unknown)
+    except REMOVAL_ERRORS:
+        unknown.add(part)
+    return CorrectionLoss(None if unknown else 0 if receiver else len(pending), tuple(lost), receiver, lost_ledger,
+                          tuple(sorted(unknown)))
+
+
+def settle_removal(project, removed, approved=None, *, state=None):
+    """Compare the card before our writes. The lock on the project spans settlement
+    and rename. The final ledger reservation checks for changes after settlement."""
+    from . import project_removal
+
+    review = project_removal.reviewed_removal.get()
+    if review is not None and not review.accepts(now := project_removal.preview(project)):
+        raise ApiV2Error(412, "revision_changed", project_removal.CHANGED, details=now.counts())
+    if state is None:
+        state = store.preview_state(project)
+    if approved is None:
+        approved = corrections_on_removal(project, state)
+    removed.update(approved.fields())
+    directory = store.v2_dir(project)
+    if not (directory / FILE).is_file() or approved.receiver is None:
+        return
+    try:
+        _settle_and_send(project, directory, state, approved)
+    except REMOVAL_ERRORS as exc:
+        if isinstance(exc, ApiV2Error) and exc.code not in ("upgrade_check_failed", "record_file_unreadable"):
+            raise
+        if storage_full(exc, project["project_dir"]):
+            raise
+        # An unknown number alone never waives delivery. Only decisions explicitly
+        # named for manual correction can outlive a failed write or acknowledgement.
+        pending = {}
+        now = corrections_on_removal(project, state, pending=pending)
+        if now.receiver and not pending.keys() <= set(approved.ids):
+            raise ApiV2Error(409, "project_removal_changed",
+                             "정정 통보를 전송하지 못했습니다. 판정 번호를 다시 확인하십시오. "
+                             "서버 관리자는 설정에서 통보를 해제할 수 있습니다.",
+                             details=project_removal.summary(project, state, now)) from exc
+    if review is not None:
+        project_removal.after_settlement(project, review)
+
+
+def _settle_and_send(project, directory, state, approved):
+    from backend.engine.runtime_process_control import runtime_state_lock
+    from . import carried, inspection
+
+    for root in inspection.home(project).glob("[!.]*"):
+        if re.fullmatch("[a-f0-9]{32}", root.name) and not root.is_symlink():
+            try:
+                carried.settle_before_removal(project, root, state)
+            except REMOVAL_ERRORS:
+                # Only project removal can use this fallback. A single inspection still
+                # has to supply its own archived summary and the words it keeps.
+                carried.settle_from_ledger(project, root)
+    if not approved.receiver:
+        return
+    with connection(directory) as db:
+        db.execute("begin immediate")
+        pending = {}
+        # The write reservation keeps this reading current. A corrupt read can
+        # roll back its transaction, so keep it off the writer's connection.
+        current = corrections_on_removal(project, state, pending=pending)
+        from . import project_removal
+        if not project_removal.accepts_statements(project_removal.statements(approved, None), project_removal.statements(current, None)):
+            raise ApiV2Error(409, "project_removal_changed", "정정 통보 내역이 바뀌었습니다. 다시 확인한 뒤 삭제를 승인하십시오.",
+                             details=project_removal.summary(project, state, current))
+        if not pending or not current.receiver:
+            return
+        queued = _queue_corrections(db, pending)
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(runtime_state_lock(directory, filename="alert-delivery.lock"))
+        except ValueError:
+            pass   # another dispatcher has the queue
+        else:
+            until = time.monotonic() + ROUND_SECONDS
+            for oid in queued:
+                _deliver_one(directory, correction=oid)
+                if time.monotonic() >= until:
+                    break
+    with connection(directory) as db:
+        left = db.execute("select count(*) from mes.notice_pass_due where id in (select value from json_each(?))",
+                          (json.dumps(list(pending)),)).fetchone()[0]
+    if left:
+        raise ApiV2Error(409, "corrections_pending",
+                         f"전송하지 못한 판정 정정 통보가 {left}건 있어 프로젝트를 삭제하지 않았습니다. "
+                         "전송이 끝난 뒤 다시 승인하십시오. 서버 관리자는 설정에서 통보를 해제할 수 있습니다.",
+                         details=dict(count=left))
+
+
+def _waiting_action(directory, oid, notice, until):
+    """Store the safe answer itself so an expired wait never has to take the worker's lock.
+    _claim and _still_newest still check its revision before the transport starts."""
+    from . import carried
+
+    now = time.time()
+    if until is None:
+        until = now + ACTION_WAIT_SECONDS
+    elif not (now < until <= now + ACTION_WAIT_SECONDS and carried.comparing_action(
+            dict(project_dir=str(directory.parent)), notice.get("runId"), notice.get("rowId"))):
+        return False
+    with connection(directory) as db:
+        # This short comparison has its own deadline. Only unreadable settings count as held.
+        db.execute("""update mes.outbox set body=?,held=0,action_until=?,due=? where id=?""",
+                   (json.dumps(notice_body.decision(notice), ensure_ascii=False), until,
+                    min(until, now + NOTICE_HOLD_SECONDS), oid))
+    return True
+
+
+def _deliver_one(directory, *, correction=None):
     """Send the next notice that is due. Returns False when there is none."""
     from . import carried, notice_follow
 
+    if os.environ.get("MODU_UPGRADE_COMPARISON"):
+        return False   # includes the direct correction path on project removal
+
     with connection(directory) as db:
-        if not _anything_due(db, time.time()):
+        if correction is None and not _anything_due(db, time.time()):
             return False
         db.execute("begin immediate")
-        readmit_alerts(db, time.time())
+        if correction is None:
+            readmit_alerts(db, time.time())
         now = time.time()
         # No decision leaves while the project's records are compared with its inspections after an upgrade.
-        row = _next_notice(db, now, not carried.checking(dict(project_dir=str(directory.parent))))
+        if correction is None:
+            row = _next_notice(db, now, not carried.checking(dict(project_dir=str(directory.parent))))
+        else:
+            row = db.execute("""select o.id,o.body,o.attempts,h.url,h.secret,o.revision from mes.outbox o, mes.hook h
+                                where h.url is not null and o.id=? and (o.due<=? or o.due>?)""",
+                             (correction, now, now + DUE_HORIZON)).fetchone()
         if not row:
             return False
         oid, body, attempts, url, secret, _ = row
+        until = db.execute("select action_until from mes.outbox where id=?", (oid,)).fetchone()[0]
         destination_revision = _hook_revision(db)
         # Release the write lock before contacting the receiver. Another dispatcher
         # may reclaim this attempt if the sender dies during its bounded delivery.
@@ -3038,8 +3540,13 @@ def _deliver_one(directory):
     notice = json.loads(body)
     if _attempt_kind(notice) == "decision":
         try:
-            settings = _settings(directory)   # before the verdict is read: a change in between is seen
-            published = _published(directory, notice)
+            if until is not None and notice.get("verdict") == "재검" and record_recovery.UNMATCHED in notice.get("reasons", []):
+                settings, published = None, _Comparing(notice)
+            else:
+                settings = _settings(directory)   # before the verdict is read: a change in between is seen
+                published = _published(directory, notice)
+            if isinstance(published, _Comparing) and _waiting_action(directory, oid, published, until):
+                return True
         except (CannotTell, *ODD) as exc:   # one record: its notice waits, the others go on
             logging.warning("A queued pass cannot be compared with its project (%s); its notice is held", exc)
             with connection(directory) as db:
@@ -3048,6 +3555,8 @@ def _deliver_one(directory):
                 if held:
                     db.execute("update mes.outbox set held=held+1,due=? where id=?", (time.time() + retry_delay(held[0] + 1), oid))
             return True
+        if correction is not None and published and published.get("verdict") not in NO_PASS:
+            published = None
         if not published:
             with connection(directory) as db:
                 db.execute("begin immediate")
@@ -3077,6 +3586,9 @@ def _deliver_one(directory):
         elif notice.get("type") in OPERATIONAL_ALERTS:
             from .operations_status import STORAGE_MESSAGES
             notice["message"] = STORAGE_MESSAGES[notice["type"]]
+        elif notice.get("type") in notice_body.FIELD_NOTICES:   # it can have waited while a version took the place of another
+            from .field_evidence import notice_now
+            notice = notice_now(notice)
         kept = notice_body.alert(notice)
         if kept != json.loads(body):
             body = json.dumps(kept, ensure_ascii=False)
@@ -3113,7 +3625,11 @@ def _deliver_one(directory):
         # response as a delivery to the newly configured destination.
         if destination_revision == _hook_revision(db):
             if error is None and _attempt_kind(notice) == "decision":
-                notice_follow.delivered(db, notice)
+                if _notice_revision(db, notice["decisionId"]) == notice[NOTICE_REVISION]:
+                    notice_follow.delivered(db, notice)
+                    if notice.get("verdict") in NO_PASS:
+                        db.execute("delete from mes.notice_pass_due where id=?", (notice["decisionId"],))
+                        db.execute("delete from mes.notice_corrections where id=?", (notice["decisionId"],))
             if not _attempt_has_kind(db):
                 db.execute("alter table mes.delivery_attempts add column kind text")
             db.execute("""insert into mes.delivery_attempts(outbox_id,at,attempt,http_status,error,kind)
@@ -3145,15 +3661,36 @@ def opening(directory):
     return carried.checking(dict(project_dir=str(directory.parent))) is not None
 
 
+def _next_round(directory):
+    """When the delivery loop has to come back to this project although nothing is written in it (monotonic). None: at once.
+    A queue that is not empty keeps its own times in the ledger, so such a project is asked in every round, as ever."""
+    from . import notice_follow
+
+    began = time.monotonic()
+    with connection(directory) as db:
+        if (db.execute("select 1 from mes.drift_dirty limit 1").fetchone()
+                or db.execute("select 1 from mes.hook where url is not null").fetchone() and (
+                    db.execute("select 1 from mes.outbox limit 1").fetchone()
+                    or db.execute("select 1 from mes.failed_alerts limit 1").fetchone())):
+            return None
+        wait = notice_follow.next_round(directory, db)
+    return float("inf") if wait is None else began + wait if wait else None
+
+
 def dispatch(app):
     stop = app.state.inspection_shutdown
+    answers_a_line = release_gate.line()
+    if not answers_a_line:
+        logging.warning("라인 연동이 잠겨 있어 답 복구, 라인 알림, 라인 사진 정리, 응답 시간 기록을 실행하지 않습니다.")
     def loop():
-        from . import line_answers, operations_status, unstarted
+        from . import at_rest, line_answers, operations_status, unstarted
 
         next_input_check = 0.
+        inputs, notices = at_rest.Resting(), at_rest.Resting()
         while not stop.wait(.25):
             if time.monotonic() >= next_input_check:
                 next_input_check = time.monotonic() + 5
+                common, jobs = operations_status.of_the_installation(app.state.project_dir)
                 for folder in Path(app.state.project_dir).glob("*/v2"):
                     if stop.is_set():
                         return
@@ -3164,23 +3701,36 @@ def dispatch(app):
                     with unstarted.logged(folder, "Inspection input status unavailable"):
                         if opening(folder):
                             continue
+                        marks, at = None, at_rest.now()
+                        if not answers_a_line and common is not None:
+                            marks = (at_rest.records(folder), at_rest.inspections(folder), jobs.get(str(folder.parent), ()),
+                                     at_rest.by_heart(folder))
+                            if inputs.holds(folder, marks, common):
+                                continue
                         manifest = json.loads((folder.parent / "project.json").read_text(encoding="utf-8"))
                         project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(folder.parent))
-                        line_answers.recover(project)
-                        operations_status.queue_alerts(project)
-            for file in Path(app.state.project_dir).glob("*/v2/" + FILE):
+                        if answers_a_line:
+                            line_answers.recover(project)
+                        waits = operations_status.queue_alerts(project)
+                        if marks is not None:
+                            inputs.keep(folder, marks, at, None if waits or unstarted.failing(folder) else float("inf"), common)
+            for directory in at_rest.ledgers(app.state.project_dir):
                 if stop.is_set():
                     return
-                with unstarted.logged(file.parent, "Decision delivery ledger unavailable"):
-                    if not file.is_symlink() and not file.parent.parent.is_symlink() and not opening(file.parent):
-                        from .drift import queue_alerts
-                        with unstarted.logged(file.parent, "Drift evidence unavailable"):
-                            queue_alerts(file.parent)
-                        # A change of a setting can concern many records at once: more than one notice in a round,
-                        # as long as the receiver takes them quickly.
-                        until = time.monotonic() + ROUND_SECONDS
-                        while deliver(file.parent) and time.monotonic() < until and not stop.is_set():
-                            pass
+                with unstarted.logged(directory, "Decision delivery ledger unavailable"):
+                    at, marks = at_rest.now(), (at_rest.records(directory), at_rest.by_heart(directory))
+                    if notices.holds(directory, marks) or at_rest.linked(directory) or opening(directory):
+                        continue
+                    from .drift import queue_alerts
+                    with unstarted.logged(directory, "Drift evidence unavailable"):
+                        queue_alerts(directory)
+                    # A change of a setting can concern many records at once: more than one notice in a round,
+                    # as long as the receiver takes them quickly.
+                    until = time.monotonic() + ROUND_SECONDS
+                    while deliver(directory) and time.monotonic() < until and not stop.is_set():
+                        pass
+                    if at_rest.settled(marks, at):
+                        notices.keep(directory, marks, at, None if unstarted.failing(directory) else _next_round(directory))
     thread = threading.Thread(target=loop,name="InspectionWebhook",daemon=True)
     thread.start()
     background(app, thread)

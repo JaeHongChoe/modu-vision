@@ -13,6 +13,7 @@ from starlette.responses import Response
 
 from backend.api.v2 import decision_records, drift_watch, line_answers, store
 from backend.tests.drift_seed import confirm_inputs
+from backend.tests.release_values import opening
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import as_an_earlier_release_answered
 from backend.tests.test_crosscheck_verdict import DESIGNATED, decide, project_of, stand_in, terminal, upload
@@ -26,6 +27,8 @@ from backend.tests.test_line_prerequisites_2026_12_22 import (  # noqa: F401
     infer, line_key, own_pass, recorded,
 )
 from backend.tests.test_team_server import team  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 
 def unreleased(finding):
@@ -377,7 +380,7 @@ def interrupted(api, base, key, phase, code):
     import subprocess
     import sys
 
-    command = "from backend.tests.test_crosscheck_linehard_2026_12_22 import cut_process; cut_process()"
+    command = opening() + "from backend.tests.test_crosscheck_linehard_2026_12_22 import cut_process; cut_process()"
     child = subprocess.run([sys.executable, "-c", command], timeout=120, text=True,
                            input=json.dumps([str(api.app.state.team_data), base, key, phase,
                                              line_answers.PASS_RELEASED]))

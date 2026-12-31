@@ -390,6 +390,7 @@ def test_unknown_location_of_an_old_download(floor, monkeypatch):
     check(seen == [["재검"]] * 3, seen)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_text_in_place_of_a_boolean(reviewers, monkeypatch):
     from backend.tests.test_crosscheck_verdict import allow_exception, model_pass, stand_in
     from backend.tests.test_unreadable_evidence_2026_12_23 import OTHER, PART, SAME_NAME, inspect, words
@@ -620,7 +621,7 @@ def test_another_value_where_a_claim_names_the_owner(plant):
 
 
 def test_one_log_for_each_failed_state(site, monkeypatch):
-    from backend.api.v2 import drift_watch
+    from backend.api.v2 import at_rest, drift_watch
 
     seen, states = [], {}
     tick = drift_watch.tick
@@ -639,6 +640,8 @@ def test_one_log_for_each_failed_state(site, monkeypatch):
 
     site.caplog.clear()
     monkeypatch.setattr(drift_watch, "tick", tick_once)
+    # The loop that delivers makes these looks. It rests on a project in which nothing happens once a look has succeeded.
+    monkeypatch.setattr(at_rest.Resting, "holds", lambda *_: False)
     for target in targets:
         states[target] = "first"
     rounds()

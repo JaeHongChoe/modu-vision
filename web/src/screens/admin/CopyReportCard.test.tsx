@@ -21,20 +21,37 @@ const page = (team = true) =>
 describe('검사 사본 정리', () => {
   it('허용한 경로 밖의 출력은 사본을 세지 못한 이유와 서버 폴더 링크를 보인다', () => {
     const error = '이 출력 폴더는 허용한 경로 밖에 있습니다.';
-    items = [{ name: '보관함', output: '/srv/out', outsideRoots: true, error, unrecorded: 2 }];
+    items = [
+      {
+        folderId: 'f1',
+        name: '보관함',
+        output: '/srv/out',
+        outsideRoots: true,
+        error,
+        unrecorded: 2,
+      },
+    ];
     const html = page();
     expect(html).toContain(error);
     expect(html).toContain('href="/admin/folders"');
     expect(html).toContain('관리 → 서버 폴더');
     expect(html).not.toContain(M.unrecordedNote);
     expect(html).toContain(M.unchecked);
-    items = [{ name: '보관함', output: '/srv/out', error: '출력 폴더를 읽을 수 없습니다.' }];
+    items = [
+      {
+        folderId: 'f1',
+        name: '보관함',
+        output: '/srv/out',
+        error: '출력 폴더를 읽을 수 없습니다.',
+      },
+    ];
     expect(page()).not.toContain('/admin/folders');
   });
 
   it('출력 폴더마다 지운 수와 남긴 수를 이유와 함께 보인다', () => {
     items = [
       {
+        folderId: 'f1',
         name: '보관함',
         output: '/srv/out',
         checkedAt: 1_800_000_000,
@@ -59,6 +76,7 @@ describe('검사 사본 정리', () => {
   it('기록이 없는 사본은 수와 위치를 알리고 직접 지우도록 안내한다', () => {
     items = [
       {
+        folderId: 'f1',
         name: '보관함',
         output: '/srv/out',
         checkedAt: 1_800_000_000,
@@ -78,6 +96,7 @@ describe('검사 사본 정리', () => {
   it('임시 이름으로 남은 파일은 이름과 원래 위치를 보인다', () => {
     items = [
       {
+        folderId: 'f1',
         name: '보관함',
         output: '/srv/out',
         checkedAt: 1_800_000_000,
@@ -93,6 +112,7 @@ describe('검사 사본 정리', () => {
   });
 
   const waiting = (confirmedAt: number | null): CopyReport => ({
+    folderId: 'f1',
     name: '보관함',
     output: '/srv/out',
     checkedAt: 1_800_000_000,
@@ -103,6 +123,7 @@ describe('검사 사본 정리', () => {
       total: 1_260,
       serverTime: 1_800_000_000,
       newestAt: 1_768_000_000,
+      until: 1_797_408_000,
       confirmedAt,
     },
   });
@@ -132,8 +153,9 @@ describe('검사 사본 정리', () => {
   });
 
   it('점검하지 않은 출력을 사본이 없는 출력으로 보이지 않는다', () => {
-    items = [{ name: '새 출력', output: '/srv/new' }];
+    items = [{ folderId: 'f2', name: '새 출력', output: '/srv/new' }];
     expect(page()).toContain(M.notChecked);
     expect(page()).toContain(M.unrecordedValue(null, null));
+    expect(page()).toContain(`<td>${M.unchecked}</td>`);
   });
 });

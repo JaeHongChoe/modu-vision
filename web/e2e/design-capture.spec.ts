@@ -113,8 +113,7 @@ const STATES: State[] = [
     path: settings('admin'),
     ready: h1('프로젝트 설정'),
     prep: async (p) => {
-      await open('라인 연동')(p);
-      await expect(p.getByRole('row', { name: /라인 키/ })).toBeVisible();
+      await open('통보 설정')(p);
     },
   },
   {
@@ -263,7 +262,7 @@ const STATES: State[] = [
     path: drift(),
     ready: h1('변화 감지'),
     prep: async (p) => {
-      await p.getByRole('radio', { name: '최근 30일' }).check({ force: true });
+      await p.getByRole('radio', { name: '30일' }).check({ force: true });
       await expect(p.locator('.trend-bars g[data-total]')).toHaveCount(30);
     },
   },

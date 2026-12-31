@@ -6,7 +6,10 @@ import json
 import logging
 import os
 import sqlite3
+import sys
+import threading
 import time
+import traceback
 from collections import Counter
 from contextlib import closing
 from types import SimpleNamespace
@@ -34,6 +37,19 @@ MEMORY = ((carried, ("_built", "_dirty", "_stale", "_behind", "_checking", "_fai
           (live_copies, ("_starting", "_retry_at", "_compare_at", "_waiting", "_unseen", "_corrected", "_unread_runs", "_open_since",
                          "_closed", "_withheld")),
           (pass_stops, ("_unread", "_said", "_not_started", "_beginning")), (decision_records, ("_sure",)))
+
+
+def files_rest(seconds=30):
+    """A stop of the service ends its process. Here the threads that move copies outlast it, and one can still store what it did
+    in the file of an inspection: a file that is exchanged meanwhile would be damaged. One that hangs is not waited for longer."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        movers = {thread.ident for thread in threading.enumerate() if thread.name.startswith("pass-copy")}
+        frames = [frame for ident, frame in sys._current_frames().items() if ident in movers]
+        busy = any(step.f_globals.get("__name__") == live_copies.__name__ for frame in frames for step, _ in traceback.walk_stack(frame))
+        if not busy and live_copies._mover._work_queue.empty() and live_copies._settlement._work_queue.empty():
+            return
+        time.sleep(.02)
 
 
 class Plant:
@@ -81,6 +97,7 @@ class Plant:
         """The service stops, ``between`` happens to the files, and it starts with nothing in memory."""
         self.client.__exit__(None, None, None)
         until(lambda: not inspection._workers, 30)
+        files_rest()
         between()
         for module, names in MEMORY:
             for name in names:
@@ -223,6 +240,29 @@ def test_a_project_file_that_is_no_json_stops_no_start_either(plant):
     plant.works(odd)
 
 
+def test_a_ledger_that_is_no_database_gives_no_record_and_no_pass_and_stops_no_start(plant):
+    """The release that answers no line asks every ledger for line records (``line_records``). This one cannot say: its project
+    is held alone."""
+    odd, other, kept = plant.odd, plant.other, {}
+    ledger = odd.settings.parent / decision_records.FILE
+
+    def damaged():
+        kept.update({file: file.read_bytes() for file in ledger.parent.glob(ledger.name + "*")})
+        for file in kept:
+            file.unlink()
+        ledger.write_bytes(b"no database at all " * 400)
+
+    plant.restarted(damaged)
+    plant.works(other)
+    until(lambda: plant.folder(odd) == REVIEW, 30)
+    for path in ("/decisions", "/decision-search?verdict=합격", "/inspections", "/photos", odd.run.removeprefix(odd.base) + "/photos"):
+        answer = plant.client.get(odd.base + path)
+        said = {item.get("verdict") for item in answer.json().get("items", [])} | {
+            item.get("decision") for item in answer.json().get("items", [])}
+        assert not said & {PASS, "OK"}, (path, answer.status_code, answer.text)
+    assert ledger.read_bytes() == b"no database at all " * 400
+
+
 def test_settings_that_become_unreadable_while_the_server_runs_are_told(plant):
     odd, other, kept = plant.odd, plant.other, _copy(plant.odd.settings)
     no_json(odd)
@@ -283,6 +323,7 @@ def test_who_is_not_known_to_work_in_the_project_reads_no_name(plant, monkeypatc
     plant.client.headers.update(login(plant.client, "member"))
     said, home = plant.stopped(odd, unstarted.SETTINGS)
     assert said["name"] is None and said["projectId"] is None and "Odd" not in json.dumps(home, ensure_ascii=False)
+    assert plant.client.get(odd.base + "/operations-status/pass-copies?offset=20").raise_for_status().json() is None
 
 
 def test_an_inspection_file_that_cannot_be_opened_stops_only_itself(plant):
@@ -362,13 +403,17 @@ def test_no_pass_leaves_in_any_round_before_the_last_step_of_the_start(plant, mo
         answer(plant.client, odd.run, word).raise_for_status()
         until(lambda: receiver.verdicts(odd.run)[-1:] == [{"NG": "불합격", "OK": "합격"}[word]], 30)
     until(lambda: plant.folder(odd) == PASS, 30)
-    into, resume = live_copies._into, inspection.resume_inspections
+    rename, resume = live_copies._rename, inspection.resume_inspections
 
-    def moved(parent, name, places, target):
-        found = into(parent, name, places, target)
-        if name in {path.name for path in odd.copy.rglob("*.png")}:
-            moves.append(found[2])
-        return found
+    def moved(name, source, new, dest, file=None):
+        result = rename(name, source, new, dest, file)
+        # A call without an open file recurses with it. Count a landed file
+        # once, by its destination directory in this project's output.
+        if file is not None:
+            for path in odd.copy.rglob("*.png"):
+                if path.name == new and os.path.samestat(path.parent.stat(), os.fstat(dest)):
+                    moves.append(path.parent.name)
+        return result
 
     def raises(app, request, project):
         if broken and project["project_dir"] == odd.project["project_dir"]:
@@ -376,7 +421,7 @@ def test_no_pass_leaves_in_any_round_before_the_last_step_of_the_start(plant, mo
             raise RuntimeError("the last step of a start")
         return resume(app, request, project)
 
-    monkeypatch.setattr(live_copies, "_into", moved)
+    monkeypatch.setattr(live_copies, "_rename", moved)
     monkeypatch.setattr(inspection, "resume_inspections", raises)
     before = len(receiver.verdicts(odd.run))
     for _ in range(2):
@@ -517,6 +562,7 @@ def _damage(project, run, how):
     file.write_bytes(b"\xff" * len(kept) if how == "whole" else kept[:4096] + b"\xff" * (len(kept) - 4096))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damage", ("whole", "pages"))
 def test_a_damaged_inspection_holds_by_its_records_and_stops_no_new_one(reviewers, monkeypatch, caplog, damage):
     """The person's reject and the open photo of the damaged inspection still hold their pictures and names, in a new

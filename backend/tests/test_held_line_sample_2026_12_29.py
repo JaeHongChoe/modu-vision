@@ -15,6 +15,8 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, review
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_unmatched_records_2026_12_23 import PASS, REVIEW, line_record, waits_unmatched, without_its_key
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 LINE = "line-pass"
 
 
@@ -67,8 +69,15 @@ def test_the_list_finds_it_by_the_index_and_the_index_of_an_earlier_version_is_m
         db.execute("delete from mes.trend_line_reviews where id=?", (LINE,))
         db.execute("update mes.trend_lookup_fill set id=4")
     decision_records.forget(store.v2_dir(project))   # the new version opens the ledger for the first time
-    assert waiting(api, base)   # until the index is made anew the list reads the ledger
-    assert overview(project) == 1
+    # A read cannot upgrade an earlier index. The background opens it for writing.
+    refused = api.get(base + "/review")
+    assert (refused.status_code, refused.json()["code"]) == (503, "records_preparing"), refused.text
+    with monkeypatch.context() as preparing:
+        preparing.setattr(operation_trends, "FILL_SECONDS", 0)
+        summary = api.get(base + "/review", params=dict(summary=True))
+        assert (summary.status_code, summary.json().get("code")) == (503, "records_preparing"), summary.text
+    assert overview(project) == 1   # makes it anew, as the background work of the service does
+    assert waiting(api, base)
     with decision_records.connection(store.v2_dir(project)) as db:
         assert waiting_records.ready(db)
         assert db.execute("select 1 from mes.trend_waiting where id=? and kind=?", (LINE, waiting_records.LINE)).fetchone()

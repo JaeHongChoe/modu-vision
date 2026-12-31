@@ -164,7 +164,8 @@ def inspect(operating, source, name, data, root, monkeypatch):
         listing.write_text(json.dumps({"input": {"camera": str(camera)}}), encoding="utf-8")
         monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(listing))
         monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(camera))
-        response = api.post(post, json=dict(folder="camera", **({"quietSeconds": .1} if source == "watch" else {})))
+        response = api.post(post, json=dict(folder="camera", **(
+            {"quietSeconds": .1, "publication": "rename"} if source == "watch" else {})))
     assert response.is_success, response.text
     run = f"{base}/inspections/{response.json()['id']}"
     try:
@@ -183,6 +184,7 @@ def inspect(operating, source, name, data, root, monkeypatch):
 
 # ---------------------------------------------------------------- every route
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("source", SOURCES)
 @pytest.mark.parametrize(("stored", "name", "expected"), [
     ("excluded", "ok.png", ("재검", HIDDEN)),
@@ -197,6 +199,7 @@ def test_a_hidden_area_gives_no_pass_on_any_route(operating, camera_root, monkey
     assert inspect(operating, source, name, part(), camera_root, monkeypatch) == expected
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("source", SOURCES)
 def test_an_area_hidden_while_the_model_runs_holds_that_photo(operating, camera_root, monkeypatch, source):
     project = operating[3]
@@ -211,6 +214,7 @@ def test_an_area_hidden_while_the_model_runs_holds_that_photo(operating, camera_
     assert inspect(operating, source, "ok.png", part(), camera_root, monkeypatch) == ("재검", HIDDEN)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("hidden", [False, True])
 @pytest.mark.parametrize("source", ["upload", "line"])
 def test_a_pass_of_a_person_is_not_repeated_for_the_next_photo(operating, monkeypatch, source, hidden):
@@ -259,6 +263,7 @@ def test_one_fixed_reason_for_every_would_be_pass(operating, monkeypatch, task, 
         assert "가린 곳" in decision_reasons.reason_message(HIDDEN)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("setting", [
     dict(position=dict(file="a" * 32, tolerance=.05, anchor=[[.4, .37], [.61, .62]])),
     dict(positionCheck=True, positionTolerance=.05, positionAnchor=[[.4, .37], [.61, .62]], referencePhotoId="p"),
@@ -356,6 +361,7 @@ def region_column(row):
     return next((dict(header=key, value=value) for key, value in row.items() if key.startswith("판정 당시 검사 영역")), None)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize(("before", "after", "reason"), [
     (None, dict(exclude=[COVER]), HIDDEN),
     (None, dict(exclude=[KEEP]), CHANGED),
@@ -401,6 +407,7 @@ def judged_before_the_change(operating, output):
     return api, base, run, project
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_report_says_recheck_for_an_outlived_pass_and_what_was_said(operating, judged_before_the_change, output):
     from datetime import datetime, timezone
     api, base, run, project = judged_before_the_change
@@ -486,6 +493,7 @@ def test_only_a_photo_that_kept_no_region_reads_as_the_whole_photo(stamp, said):
     assert report_cover.scored_region_label(stamp) == said
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_saved_policy_always_says_that_it_was_read(operating):
     """``recorded_digest`` tells a policy that was read by its threshold, also in a project without a region."""
     _, api, pid, _ = operating
@@ -512,6 +520,7 @@ def listed(api, base, run, place):
     return api.get(run + "/photos").raise_for_status().json()["items"][0]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("place", ["list", "export", "search", "photos"])
 def test_a_list_says_recheck_for_an_outlived_pass_and_names_the_stop(judged_before_the_change, place):
     api, base, run, _ = judged_before_the_change
@@ -553,6 +562,7 @@ def verify_nothing_leaves(verdicts, record):
     assert (verdicts, record["verdict"]) == (["재검"], "재검")
 
 
+@pytest.mark.usefixtures("opened_release")
 @AFTER
 @pytest.mark.parametrize("source", ["upload", "line"])
 def test_an_undo_brings_no_pass_back(operating, monkeypatch, source, after, reason):
@@ -588,6 +598,7 @@ def test_an_undo_brings_no_pass_back(operating, monkeypatch, source, after, reas
     verify_nothing_leaves(delivered(), ledger_row(api, base))
 
 
+@pytest.mark.usefixtures("opened_release")
 @AFTER
 @pytest.mark.parametrize("source", ["upload", "line"])
 def test_a_notice_that_waited_brings_no_earlier_pass(operating, monkeypatch, source, after, reason):
@@ -625,11 +636,13 @@ def judged_with_it_hidden(operating):
     return api, base
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_pass_judged_with_the_same_place_hidden_is_none(judged_with_it_hidden):
     row = ledger_row(*judged_with_it_hidden)
     assert (row["verdict"], row[pass_stops.RECORDED], row[pass_stops.FIELD]["code"]) == ("재검", "합격", HIDDEN)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_resend_of_a_line_pass_judged_with_the_same_place_hidden(operating, judged_with_it_hidden):
     try:
         answer = line(operating, part(), key="first")
@@ -639,6 +652,7 @@ def test_a_resend_of_a_line_pass_judged_with_the_same_place_hidden(operating, ju
         assert (answer["verdict"], answer["reasons"]) == ("재검", [HIDDEN])
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_unchanged_region_and_a_person_keep_their_pass(operating, output):
     _, api, pid, project = operating
     base = f"/api/v2/projects/{pid}"
@@ -658,12 +672,14 @@ def test_an_unchanged_region_and_a_person_keep_their_pass(operating, output):
     assert api.post(run + "/copy", json={"folder": "target"}).json()["copied"] == {"합격": 1}
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_project_without_a_region_gets_the_same_csv_as_before(operating):
     _, api, pid, _ = operating
     row = exported(api, upload(api, f"/api/v2/projects/{pid}"))
     assert row["현재 판정"] == "합격" and region_column(row) is None
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("moment", ["before", "during"])
 def test_a_copy_never_keeps_a_pass_when_the_region_cannot_be_told(operating, output, monkeypatch, moment):
     _, api, pid, project = operating
@@ -710,13 +726,32 @@ def test_a_live_copy_that_is_late_goes_to_the_review_folder(operating, output, m
     assert file.parent.name == "재검"
 
 
-def test_the_inspection_report_says_its_passes_are_history():
+def test_closed_report_and_outlook_name_the_blind_spot():
+    from backend.api.v2.evidence_outlook import CLOSED_BECAUSE
+
+    hidden = report_cover.outlived_region({}, {inspection_region.KEY: dict(revision=3, exclude=[COVER])})
+    sentence = "가린 곳이 있습니다. 가린 곳의 불량은 모델이 볼 수 없습니다."
+    assert CLOSED_BECAUSE[HIDDEN] == sentence
+    assert hidden == f"판 3 · 가림 적용 · {sentence}"
+    changed = report_cover.outlived_region({}, {inspection_region.KEY: dict(revision=3, exclude=[KEEP])})
+    assert changed.endswith("검사 뒤 영역이 바뀌었습니다.")
+    assert report_cover.held_reason("rotated_pass_not_offered", None) == (
+        CLOSED_BECAUSE["rotated_pass_not_offered"]) == "회전 박스 모델의 합격 후보도 사람이 확인합니다."
+
+
+def test_the_inspection_report_says_its_passes_are_history(opened_release):
+    from backend.api.v2.evidence_outlook import CLOSED_BECAUSE
+
+    assert CLOSED_BECAUSE[HIDDEN] == "가린 곳이 있어 자동 합격이 없습니다."
+    assert report_cover.held_reason("rotated_pass_not_offered", None) == (
+        CLOSED_BECAUSE["rotated_pass_not_offered"]) == "회전 박스 모델에는 자동 합격을 제공하지 않으므로 합격 후보도 사람이 확인합니다."
     spec = dict(policyState={})
     assert report_cover.outlived_region(spec, {}) is None
     hidden = report_cover.outlived_region(spec, {inspection_region.KEY: dict(revision=3, exclude=[COVER])})
-    assert "판 3" in hidden and "자동 합격이 없습니다" in hidden
-    assert "영역이 바뀌었습니다" in report_cover.outlived_region(
-        spec, {inspection_region.KEY: dict(revision=3, exclude=[KEEP])})
+    history = "검사 당시의 자동 합격은 이 보고서에서 재검으로 표시하고, 당시 판정은 따로 적습니다."
+    assert hidden == f"판 3 · 가림 적용 · 가린 곳이 있어 자동 합격이 없습니다. {history}"
+    changed = report_cover.outlived_region(spec, {inspection_region.KEY: dict(revision=3, exclude=[KEEP])})
+    assert changed.endswith(f"검사 뒤 영역이 바뀌었습니다. {history}")
 
 
 # ---------------------------------------------------------------- comparison and threshold preview
@@ -742,6 +777,7 @@ def evaluation(operating, monkeypatch):
     return project, state
 
 
+@pytest.mark.usefixtures("opened_release")   # while every pass is held, a region adds no re-check to see
 def test_a_comparison_is_scored_again_under_another_region(evaluation):
     project, _ = evaluation
     whole = training_options.compare(None, project, [MODEL])
@@ -756,6 +792,7 @@ def test_a_comparison_is_scored_again_under_another_region(evaluation):
     assert (review["regionRevision"], review["models"][0]["review"]) == (2, 0)
 
 
+@pytest.mark.usefixtures("opened_release")   # while every pass is held, a region adds no re-check to see
 def test_all_compared_models_share_one_region(evaluation, monkeypatch):
     project, state = evaluation
     with store.transaction(project) as current:

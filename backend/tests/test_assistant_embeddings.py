@@ -101,6 +101,9 @@ def test_live_counts_and_stop_are_scoped_to_the_same_pending_job(session, monkey
         assert view["state"] == "approval"
         card = view["events"][-1]
         assert "2장" in card["target"]["writeChange"]["lines"][0]
+        # The value has the word of that line, and the number is there for the technical details alone.
+        row = next(row for row in card["writeValues"]["rows"] if row["path"] == "jid")
+        assert row["value"] == "특징 계산" and row["id"] == jid and row["value"] in card["target"]["writeChange"]["lines"][0]
         if stop == "after":
             finish("done")
         respond(client, rid, "approval", card, approve=True)

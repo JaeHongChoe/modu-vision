@@ -127,12 +127,16 @@ function withSweep(base: Omit<ThresholdPreview, 'sweep' | 'zeroMissThreshold'>):
   const ts = [...new Set([...GRID, base.currentThreshold, base.selectedThreshold])].sort(
     (a, b) => a - b,
   );
-  p.sweep = ts.map((t) => ({
-    threshold: t,
-    opened: countOutcomes(p, t, false),
-    held: countOutcomes(p, t, true),
-  }));
-  const safe = p.sweep.filter((s) => s.opened.missed === 0).map((s) => s.threshold);
+  p.sweep = ts.map((t) => {
+    const opened = countOutcomes(p, t, false);
+    return {
+      threshold: t,
+      opened,
+      held: countOutcomes(p, t, true),
+      passCandidateDefects: opened.missed,
+    };
+  });
+  const safe = p.sweep.filter((s) => s.passCandidateDefects === 0).map((s) => s.threshold);
   p.zeroMissThreshold = safe.length
     ? p.stricter === 'higher'
       ? Math.min(...safe)

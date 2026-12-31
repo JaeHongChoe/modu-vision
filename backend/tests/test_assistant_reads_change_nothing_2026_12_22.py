@@ -6,6 +6,7 @@
 import os
 from contextlib import closing
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -87,17 +88,94 @@ NO_CARD = {
     "set_gpu_settings": "needs a computer with a GPU",
     "start_watch": "needs a designated model",
 }
+# A tool whose other steps have a card: this one never has.
+NO_CARD_STEP = {
+    ("review_action", "resolve"): "a person types the answer to the question on the page (AD-15)",
+}
 
 
+@pytest.fixture
+def own_stores(tmp_path_factory, monkeypatch):
+    """Leave the session's jobs and reservations (including logs from earlier tests) untouched.
+
+    The job ledger follows the environment. The training manager captured its lease store at
+    import, so point it at the same new folder before the team server starts.
+
+    Returns what ends the server's own look at the reservations (``JobLedgerMaintenance``, every few seconds). It is no
+    tool: it frees what ended jobs left. While it reads, SQLite keeps an empty log and an index beside the store, and a
+    comparison at that moment would name them for whichever tool is on.
+    """
+    from backend.api import routes_training
+    from backend.engine.shared_scheduler import shared_leases
+
+    monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(tmp_path_factory.mktemp("stores")))
+    monkeypatch.setattr(routes_training.training_job_manager, "_leases", shared_leases())
+    look, one, ended = routes_training._ledger_maintenance_tick, threading.Lock(), []
+
+    def tick(*args):
+        with one:
+            return True if ended else look(*args)
+
+    def end():
+        with one:   # the look that is on has ended, and none follows
+            ended.append(True)
+
+    monkeypatch.setattr(routes_training, "_ledger_maintenance_tick", tick)
+    return end
+
+
+@pytest.fixture
+def session_clock(team, monkeypatch):
+    # The POST that starts a run counts as session activity. Keep the account clock at sign-in
+    # so no renewal falls inside the file comparison. Compare the whole account file as before.
+    accounts = team[0].state.accounts
+    clock = [accounts.now()]
+    monkeypatch.setattr(accounts, "now", lambda: clock[0])
+    return clock
+
+
+def test_starting_a_read_renews_only_the_session_after_a_minute(session_clock, session):  # noqa: F811
+    """Shipped release. The POST renews the idle limit before list_photos runs. Polling does not."""
+    app, client = session
+    pid = create(client, "조회")
+    accounts = app.state.accounts
+
+    def times():
+        with accounts._db() as db:
+            row, = db.execute("select last_seen,expires,absolute_expires from sessions")
+            return tuple(row)
+
+    seen, expires, limit = times()
+    before = listing(accounts.path.parent)
+    session_clock[0] += 59
+    call_every(session, pid, [])
+    assert times() == (seen, expires, limit)
+    session_clock[0] += 1
+    client.get("/api/session/me").raise_for_status()
+    assert times() == (seen, expires, limit)
+    assert listing(accounts.path.parent) == before
+    observed, files = [], []
+
+    def record(*_):
+        observed.append(times())
+        files.append(listing(accounts.path.parent))
+
+    call_every(session, pid, [("list_photos", dict(project_id=pid))], record)
+    assert changes(before, files[0]) == [accounts.path.as_posix()]
+    assert files[0] == files[1] == listing(accounts.path.parent)
+    assert observed == [(seen + 60, min(limit, expires + 60), limit)] * 2
+
+
+@pytest.mark.usefixtures("opened_release", "session_clock")
 @pytest.mark.parametrize("who", ["admin", "member"])
 @pytest.mark.parametrize("state", STATES, ids=lambda f: f.__name__)
 def test_no_preview_read_or_refused_card_changes_a_file(  # noqa: F811
-        session, prelabel_project, monkeypatch, tmp_path, tmp_path_factory, state, who):
+        own_stores, session, prelabel_project, monkeypatch, tmp_path, tmp_path_factory, state, who):
     folders = tmp_path_factory.mktemp("folders")
     it = Everything(session, prelabel_project, monkeypatch, folders, decided=True)
     it.client.headers.update(login(it.client, who))
     it.upload()
-    stop_transport(it.app)
+    stop_transport(it.app), own_stores()
     state(it)
     # The server's data folder, its own folder of stores (leases, trials) and the registered folders.
     places = (tmp_path, Path(os.environ["VISION_AI_STUDIO_USER_DATA_DIR"]), folders)
@@ -117,6 +195,14 @@ def test_no_preview_read_or_refused_card_changes_a_file(  # noqa: F811
         if who == "admin":
             assert {name for name, tool in it.tools.items() if tool["approval"] and not outcomes[name]["card"]
                     } - NO_CARD.keys() == set()
+            assert outcomes["review_action"]["card"]   # of the step that takes an item
+            it.client.post(it.base + "/review/flag", json=dict(photoId=it.photos[0], reason="긁힘입니까?")).raise_for_status()
+            question, = [row["id"] for row in it.client.get(it.base + "/review").json()["items"] if row["kind"] == "expert"]
+            for name, action in NO_CARD_STEP:
+                seen = listing(*places)
+                step = call_every(session, it.pid, [
+                    (name, dict(project_id=it.pid, body=dict(item=question, action=action)))], compare)[name]
+                assert not step["card"], step
     # A run of a person who is not an administrator takes one of the server's places for runs, in the ledger of all work.
     started = {Path(name).name for name in changed.pop("start of the run", [])}
     assert started <= {"ledger.sqlite3", "ledger.sqlite3-shm", "ledger.sqlite3-wal"}
@@ -135,14 +221,13 @@ def leave_log(path):
     path.write_bytes(kept[0]), log.write_bytes(kept[1])
 
 
-def test_no_tool_moves_a_log_that_was_left_beside_a_store(session, prelabel_project, monkeypatch, tmp_path, tmp_path_factory):  # noqa: F811
+@pytest.mark.usefixtures("opened_release", "session_clock")
+def test_no_tool_moves_a_log_that_was_left_beside_a_store(own_stores, session, prelabel_project, monkeypatch, tmp_path, tmp_path_factory):  # noqa: F811
     """A reader that opens a store for writing, and is the last to close it, moves such a log into the file. The content is
     the same and the file is another one: a reading changes no file. Its index (``-shm``) is made anew by whoever reads."""
     it = Everything(session, prelabel_project, monkeypatch, tmp_path_factory.mktemp("folders"), decided=True)
     it.upload()
-    stop_transport(it.app)
-    # Once a minute the sign-in, not a tool, notes in the accounts that the session is in use.
-    monkeypatch.setattr(it.app.state.accounts, "touch", lambda *args, **more: None)
+    stop_transport(it.app), own_stores()
     places = (tmp_path, Path(os.environ["VISION_AI_STUDIO_USER_DATA_DIR"]))
     # A request that asks for the machine's work at this moment, such as the one that waited for the run, still has the
     # store of the reservations open.
@@ -209,14 +294,14 @@ def test_only_the_read_marks_of_an_index_are_left_out(tmp_path):
     assert changes(before, listing(tmp_path)) == []
 
 
-def test_first_results_of_a_new_model_are_told_and_not_kept(session, tmp_path):  # noqa: F811
+def test_first_results_of_a_new_model_are_told_and_not_kept(own_stores, session, tmp_path):  # noqa: F811
     """방금 학습한 모델의 결과를 도우미가 처음 읽어도 답이 나오고, 평가 파일과 기록은 화면이나 지정이 남깁니다."""
     app, client = session
     pid = create(client, "첫 평가")
     imported(client, pid)
     mid = train(client, pid)["modelId"]
     model_timing._background.submit(int).result(60)   # the server times each new model by itself; let it finish
-    stop_transport(app)
+    stop_transport(app), own_stores()
     places = (tmp_path, Path(os.environ["VISION_AI_STUDIO_USER_DATA_DIR"]))
     before = listing(*places)
     told = call_every(session, pid, [(tool, dict(project_id=pid, model_id=mid)) for tool in (

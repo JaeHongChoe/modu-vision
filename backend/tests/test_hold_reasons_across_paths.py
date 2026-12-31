@@ -20,7 +20,8 @@ from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixtur
 from backend.tests.test_operating_model import _project, mark_designated, stand_in_weights
 from backend.tests.whole_records import drawn
 
-pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+# The stops of a model's own pass and the pass path of the line are the subject; the product releases neither yet.
+pytestmark = pytest.mark.usefixtures("line_passes", "opened_release")
 
 MODEL = "job_hold_reasons"
 SOURCES = ["upload", "folder", "watch", "line"]
@@ -73,7 +74,7 @@ def _inspect(app, api, pid, project, source, tmp_path, monkeypatch):
     if source == "upload":
         response = api.post(post, files={"files": ("part.png", png())})
     else:
-        response = api.post(post, json=dict(folder="camera", **({"quietSeconds": .1} if source == "watch" else {})))
+        response = api.post(post, json=dict(folder="camera", **({"quietSeconds": .1, "publication": "rename"} if source == "watch" else {})))
     response.raise_for_status()
     run = base + "/inspections/" + response.json()["id"]
     try:

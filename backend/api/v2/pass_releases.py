@@ -31,7 +31,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 
-from . import read_form, store
+from . import read_form, record_wait, store
 from .errors import ApiV2Error
 
 CODE = "passes_released"
@@ -54,6 +54,8 @@ class Question:
         self.only, self.found = only, None
 
 
+# The trial writes are rolled back. No file may move while they run.
+simulating = ContextVar("simulating_pass_releases", default=False)
 _question: ContextVar[Question | None] = ContextVar("pass_releases_question", default=None)
 
 
@@ -171,7 +173,8 @@ def trial(project, root=None):
     if not ledger.is_file() or root is not None and not store.run_file(root):
         raise read_form.refused()
     with (inspection.store_busy(), store.project_lock(project),
-          closing(sqlite3.connect(root / "run.sqlite" if root else ":memory:", timeout=15)) as db):
+          closing(sqlite3.connect(root / "run.sqlite" if root else ":memory:", timeout=15,
+                                  factory=record_wait.Ledger)) as db):
         if root:
             db.row_factory = sqlite3.Row
         record_recovery.as_text(db, directory)
@@ -194,9 +197,11 @@ def trial(project, root=None):
 @contextmanager
 def _taken_back(db):
     db.execute("savepoint pass_releases")
+    token = simulating.set(True)
     try:
         yield
     finally:
+        simulating.reset(token)
         db.execute("rollback to pass_releases")
         db.execute("release pass_releases")
 

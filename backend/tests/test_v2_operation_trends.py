@@ -50,6 +50,7 @@ def decided(item):
     return dict(item, overrideHistory=[said])
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_fact_of_line_and_folder_records():
     held = trends.fact(line("a", "재검"))
     assert (held["routed"], held["would_pass"], held["held"], held["final"]) == (1, 1, 1, "R")
@@ -194,6 +195,7 @@ def test_unreadable_time_is_saved_but_left_out_of_trends(server):
     assert (saved, facts, total) == (1, 0, 0)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_uncertain_history_counts_each_decision_once_until_repaired(server):
     app, api = server
     pid, _, directory, ledger = seed(app, api)
@@ -274,6 +276,7 @@ def test_existing_partial_facts_are_reconciled_without_reclassifying_valid_decis
         assert db.execute("select body from mes.damaged_decisions where id='damaged'").fetchone()[0] == "{"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_trends_days_pareto_and_hold(server, monkeypatch):
     monkeypatch.setenv("TZ", "UTC")
     app, api = server
@@ -534,6 +537,7 @@ def test_ledgers_written_before_trends_are_backfilled(server):
     assert again["totals"] == report["totals"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_previously_indexed_sorting_keeps_labels_and_pending_work_distinct(server):
     from contextlib import closing
     import sqlite3
@@ -751,6 +755,7 @@ def test_search_handles_equivalent_korean_in_names_and_part_prefixes_without_cha
             assert exported["부품 번호"] == f"{decomposed}-02"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_open_line_reviews_are_all_dates_excluding_trials_and_resolved_records(server):
     app, api = server
     pid, _, directory, ledger = seed(app, api)
@@ -776,6 +781,7 @@ def test_open_line_reviews_are_all_dates_excluding_trials_and_resolved_records(s
     assert api.get(url).json()["openLineReviews"] == 2
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_old_trends_backfill_line_reviews_once_without_recounting_or_stale_decisions(server, monkeypatch):
     app, api = server
     pid, _, directory, ledger = seed(app, api)
@@ -847,6 +853,7 @@ def test_search_follows_trend_instants_across_midnight_offsets_and_page_boundari
 
 
 @pytest.mark.parametrize("upgrading", [False, True])
+@pytest.mark.usefixtures("opened_release")
 def test_search_matches_canonical_spellings_without_merging_records(server, upgrading):
     app, api = server
     pid, _, directory, ledger = seed(app, api)
@@ -903,6 +910,7 @@ def test_search_matches_canonical_spellings_without_merging_records(server, upgr
     dict(line("run-1", "합격"), source="watch", overrideHistory=["nobody can read this"]),
     dict(line("run-1", "합격"), overrideHistory=["nobody can read this"]),
 ), ids=("odd assignment", "odd history", "odd line history"))
+@pytest.mark.usefixtures("opened_release")
 def test_a_pass_of_the_model_that_its_record_cannot_support_is_counted_and_found_as_its_row_reads(server, item):
     """R41: one verdict at every exit. Nobody decided on the photo, and what the record says of it cannot be read."""
     app, api = server

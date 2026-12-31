@@ -47,7 +47,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
-from . import drift_gate, drift_measures as dm
+from . import at_rest, drift_gate, drift_measures as dm, record_wait
 from .stored_values import MAX_TEXT
 from .drift_reference import FEATURES, ledger_call, ledger_score
 
@@ -80,9 +80,11 @@ ANY_INPUT = "any input"      # not an input: the question about the project as a
 UNWATCHED = (NO_REFERENCE, FAILED, COLLECTING, WRITING)
 _ENDED = threading.Event()   # the loop that places holds ended although the service still runs: known at once
 WORKERS = 64                 # projects that can be slow at the same time before another one waits for them
+AT_ONCE = 4                  # looks that compute at the same time, beside the pages of the same service (``_turn``)
+TURN_WAIT = 1.               # a look waits no longer than this for its turn: slow projects never keep another one waiting
 LOCK_WAIT = .5               # a busy project is left after this long and looked at again on the next round
 # The reason a held model's pass criterion shows (designation.pass_criterion), on screens and on each held photo.
-CRITERION_REASON = "변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인하고 해제할 때까지 합격 후보는 사람이 확인합니다."
+CRITERION_REASON = "변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인해야 합니다. 합격 후보는 사람이 확인합니다."
 
 
 def now_iso():
@@ -307,7 +309,8 @@ def unwatched(state, model_id, stream, *, ledger=None, gate=None):
         look = facts["look"]
         if not drift_gate.looking(facts) or look["model"] != model_id:
             return FAILED
-        return None if _same_ledger(look, ledger_state(state.directory, ledger)) else COLLECTING
+        return None if (ledger.same(look) if isinstance(ledger, LedgerSeen) else
+                        _same_ledger(look, ledger_state(state.directory, ledger))) else COLLECTING
     except sqlite3.Error:
         logger.warning("Drift watch store unavailable", exc_info=True)
         return FAILED
@@ -478,7 +481,11 @@ def history(state):
 
 
 def _record(state, **event):
-    state[HISTORY] = [*history(state), dict(at=now_iso(), **event)][-HISTORY_LIMIT:]
+    from . import approval_revision
+    rows = history(state)
+    if len(rows) == HISTORY_LIMIT:
+        approval_revision.keep_displaced(rows, event)
+    state[HISTORY] = [*rows, dict(at=now_iso(), **event)][-HISTORY_LIMIT:]
 
 
 def since(state, model_id):
@@ -569,17 +576,37 @@ def ledger_schema(db):
 def ledger_state(directory, db=None):
     """``(identity, number of the last record)`` of the project's ledger, or None where there is none."""
     from . import decision_records
+    if isinstance(db, LedgerSeen):
+        return db.now
     if db is None:
         path = directory / decision_records.FILE
         if not path.is_file():
             return None
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as own:
+            own.execute("begin")   # the first read takes the snapshot for the identity and sequence together
             return _ledger_state(own, "main")
     return _ledger_state(db, "mes")
 
 
+class LedgerSeen:
+    """In the place of the connection (``ledger``), for an answer that goes on after its reading of the ledger was closed: the
+    ledger as that reading had it. A look that ends meanwhile has read more records than the answer, and the ledger lost none
+    by that: when it was whole at the time of the reading, only its identity is asked later."""
+
+    def __init__(self, state, db):
+        self.now, self.whole = ledger_state(None, db), False
+        try:
+            look = (_facts(state) or {}).get("look")
+        except sqlite3.Error:
+            return   # ``unwatched`` meets the same and says so
+        self.whole = bool(look and self.now and _same_ledger(look, self.now))
+
+    def same(self, look):
+        return look["ledger"] == self.now[0] if self.whole else _same_ledger(look, self.now)
+
+
 def _ledger_state(db, schema):
-    tables = {row[0] for row in db.execute(
+    tables = {row[0] for row in record_wait.first(db,
         f"select name from {schema}.sqlite_master where name in ('ledger_identity','drift_order')")}
     if "ledger_identity" not in tables:
         return None
@@ -603,7 +630,7 @@ _numbering = {}   # project folder -> the lock of the one thread that numbers it
 
 def number(directory):
     """``ordered`` as a work of its own: the comparison of a start, a look of the watch and an inspection do it before
-    they begin. It is one write of the ledger, about three seconds per 100,000 records, and happens once per ledger."""
+    they begin. The older records are prepared before one atomic publication per ledger."""
     from . import decision_records
     if not (directory / decision_records.FILE).is_file():
         return
@@ -672,33 +699,32 @@ def _need_order(db, directory):
     raise Unnumbered("database is locked: its earlier records are being numbered")
 
 
-def ordered(db, directory):
-    """Make sure the ledger numbers its records in the order they are first written (``drift_order.seq``).
-
-    A trigger does it in the transaction of the record itself, so no writer can leave one out, and correcting a
-    record later does not move it. Records of an earlier version are numbered once, in the order of their times; what
-    is numbered already keeps its number, its input and its mark. Each part is looked at by itself: a ledger that
-    lost one of them (a partial restore) gets that one back and the records written meanwhile their number."""
-    if _numbered(db):
-        return
-    if not db.in_transaction:
-        db.execute("begin immediate")
-        if _numbered(db):   # another connection did it while this one waited
-            db.execute("commit")
-            return
-    db.execute("create table if not exists mes.drift_order(seq integer primary key autoincrement, id text not null unique, "
-               "model text, stream text, aside integer not null default 0)")
-    db.execute("create index if not exists mes.drift_order_input on drift_order(model,stream,seq)")
-    db.execute("create table if not exists mes.drift_note(id text primary key, stream text, aside integer not null default 0)")
-    numbered_before = db.execute("select coalesce(max(seq),0) from mes.drift_order").fetchone()[0]
-    readable = "(select id,at,case when json_valid(body) then body end as body from mes.decisions)"
-    db.execute(f"""insert or ignore into mes.drift_order(id,model,stream) select id,{_MODEL.format('body')},{_STREAM.format('body')}
-        from {readable} where id not in (select id from mes.drift_order) order by at,id""")
+def _prepare_order(db, directory, *, pages):
+    """Keep only the fields to publish. Each page releases its read of the ledger before the next one."""
+    db.execute("drop table if exists temp.earlier_order")
+    db.execute("create temp table earlier_order(n integer primary key, id, at, model, stream, run)")
+    after = None
+    while True:
+        # Read by physical row in bounded groups. Sort the small projection, not the JSON records.
+        where, values = ("", ()) if after is None else ("where rowid>?", (after,))
+        db.execute(f"""insert into temp.earlier_order
+            select n,id,at,{_MODEL.format('body')},{_STREAM.format('body')},
+                case when id like '%-%' and json_extract(body,'$.source') in ('run','watch') then substr(id,1,32) end
+            from (select rowid as n,id,at,case when json_valid(body) then body end as body
+                  from mes.decisions {where} order by rowid limit 2048 offset 0)""", values)
+        if pages:
+            db.commit()   # only private rows, never a caller's transaction
+        last = db.execute("select max(n) from temp.earlier_order").fetchone()[0]
+        if last == after:
+            break
+        after = last
+    runs = db.execute("select distinct run from temp.earlier_order where run is not null").fetchall()
+    if runs:
+        db.execute("create index temp.earlier_id on earlier_order(id)")
     changes = None
-    for run, in db.execute(f"select distinct substr(id,1,32) from {readable} where id like '%-%' "
-                           "and json_extract(body,'$.source') in ('run','watch')").fetchall():
+    for run, in runs:
         if not re.fullmatch(r"[0-9a-f]{32}", run):
-            continue   # not the record of an inspection
+            continue
         folder = _folder(directory, run)
         if folder == "":
             continue
@@ -709,8 +735,50 @@ def ordered(db, directory):
             changes = inspection_folders.registrations(directory) if changes is None else changes
             found = _registered(changes, folder, (_receipt(directory, run) or {}).get("createdAt"))
             stream = found and FOLDER + found
-        db.execute("update mes.drift_order set stream=? where id>=? and id<? and seq>?",
-                   (stream, run + "-", run + ".", numbered_before))
+        db.execute("update temp.earlier_order set stream=? where id>=? and id<?", (stream, run + "-", run + "."))
+    db.execute("create index temp.earlier_time on earlier_order(at,id)")
+    if pages:
+        db.commit()
+
+
+def ordered(db, directory):
+    """Make sure the ledger numbers its records in the order they are first written (``drift_order.seq``).
+
+    A trigger does it in the transaction of the record itself, so no writer can leave one out, and correcting a
+    record later does not move it. Records of an earlier version are numbered once, in the order of their times; what
+    is numbered already keeps its number, its input and its mark. Each part is looked at by itself: a ledger that
+    lost one of them (a partial restore) gets that one back and the records written meanwhile their number."""
+    if _numbered(db):
+        return
+    if db.in_transaction:
+        _prepare_order(db, directory, pages=False)
+    else:
+        # Only publish a projection of one unchanged ledger. data_version is compared on the same
+        # connection, once before any page and again after excluding all other writers.
+        for attempt in range(2):
+            version = record_wait.first(db, "pragma mes.data_version").fetchone()
+            _prepare_order(db, directory, pages=True)
+            record_wait.first(db, "begin immediate")
+            if _numbered(db):   # another connection did it while this one waited
+                db.rollback()
+                db.execute("drop table temp.earlier_order")
+                return
+            if db.execute("pragma mes.data_version").fetchone() == version:
+                break
+            if not attempt:
+                db.rollback()
+        else:
+            # Continuous external edits: take one stable reading under the reservation, never
+            # discard a concurrent insertion or starve the start of the inspection.
+            _prepare_order(db, directory, pages=False)
+    db.execute("create table if not exists mes.drift_order(seq integer primary key autoincrement, id text not null unique, "
+               "model text, stream text, aside integer not null default 0)")
+    db.execute("create index if not exists mes.drift_order_input on drift_order(model,stream,seq)")
+    db.execute("create table if not exists mes.drift_note(id text primary key, stream text, aside integer not null default 0)")
+    db.execute("""insert or ignore into mes.drift_order(id,model,stream)
+        select id,model,stream from temp.earlier_order
+        where id not in (select id from mes.drift_order) order by at,id""")
+    db.execute("drop table temp.earlier_order")
     readable = "(case when json_valid(new.body) then new.body end)"   # a damaged record is numbered too, not refused
     db.execute(f"""create trigger if not exists mes.drift_order_record after insert on decisions
         when not exists(select 1 from drift_order where id=new.id) begin
@@ -934,6 +1002,7 @@ def headline(results, state=None):
 # ---------------------------------------------------------------- background actuator
 
 _SEEN = {}
+_REST = {}   # project folder -> (state of its files, number of the look): nothing was found to do for this state (``_still``)
 _SEEN_LOCK = threading.Lock()
 THROTTLE = 2.  # seconds between two looks at one project from the background loop
 
@@ -1086,8 +1155,8 @@ def _unreadable(project, model):
     return dict(hold=dict(level=2, measures=[], photos=None, inputs=[], cause="number"),
                 notice=dict(eventId=uuid.uuid4().hex, type="drift_watch", project=project["id"], modelId=model, state="held",
                             level=2, time=now_iso(), photos=0, input=None, inputName=None, measure=None, inputSource=None,
-                            message="변화 감지의 보류 번호를 읽을 수 없어 자동 합격을 보류했습니다. 관리 담당자가 확인하고 "
-                                    "해제할 때까지 합격 후보는 사람이 확인합니다."))
+                            message="변화 감지의 보류 번호를 읽을 수 없어 자동 합격을 보류했습니다. 관리 담당자가 원인을 "
+                                    "확인해야 합니다. 합격 후보는 사람이 확인합니다."))
 
 
 def _start_again(directory, project, model, lost):
@@ -1120,18 +1189,56 @@ def _known(directory, model):
     return facts, here
 
 
+def _still(directory, marks, begun):
+    """Is the project as the last look left it, so that this look stands for now as well? Asked of the state of its files
+    alone (``at_rest``): no file is opened and nothing is written for a project in which nothing happens. Whatever changes
+    the settings, the ledger or the store of the watch makes the next look a whole one again."""
+    key = str(directory)
+    with _SEEN_LOCK:
+        last, rest = _SEEN.get(key), _REST.get(key)
+        if not last or not rest or rest[0] != marks or not 0 <= begun - last[1] <= drift_gate.STALL:
+            return False
+        _SEEN[key] = last[0], begun
+        renew = begun - rest[2] > drift_gate.STALL / 3
+        if renew:
+            _REST[key] = *rest[:2], begun
+    if renew:
+        drift_gate.refresh(directory, begun, rest[1])
+    return True
+
+
+def speaks(directory):
+    """Does the last look at a project in which nothing happens speak for now? Asked without a file: ``_still`` renews it."""
+    with _SEEN_LOCK:
+        last, rest = _SEEN.get(str(directory)), _REST.get(str(directory))
+    return bool(last and rest and time.monotonic() - last[1] <= drift_gate.STALL and not _ENDED.is_set())
+
+
+def _due(directory):
+    """For the loop: does this project need a worker now?"""
+    begun = time.monotonic()
+    with _SEEN_LOCK:
+        last = _SEEN.get(str(directory))
+    if last and begun - last[1] < THROTTLE:
+        return False
+    return not _still(directory, at_rest.records(directory), begun)
+
+
 def tick(directory, *, force=False, stop=None):
     """Evaluate the operating model's window when new photos arrived; record changes, place holds, alert.
     ``stop``: the service's stop signal; nothing is written once it is set."""
     from . import decision_records, line_stops
     from .drift import model_state
-    manifest = json.loads((directory.parent / "project.json").read_text(encoding="utf-8"))
-    project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(directory.parent))
     key, begun = str(directory), time.monotonic()
     with _SEEN_LOCK:
         last = _SEEN.get(key)
         if not force and last and begun - last[1] < THROTTLE:
             return None
+    asked, marks = at_rest.now(), at_rest.records(directory)   # before anything is read: a write meanwhile makes the next look a whole one
+    if not force and _still(directory, marks, begun):
+        return None
+    manifest = json.loads((directory.parent / "project.json").read_text(encoding="utf-8"))
+    project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(directory.parent))
     state, look = {}, None
     try:
         state = model_state(project)
@@ -1152,10 +1259,16 @@ def tick(directory, *, force=False, stop=None):
         signature = _signature(directory, state)
         if (not force and last and last[0] == signature and not state.get(PENDING) and facts and not facts["lost"]
                 and model not in facts["found"] and drift_gate.looking(facts)):
-            if begun - facts["look"]["at"] > drift_gate.STALL / 3 and state.get(REFERENCE):
-                drift_gate.refresh(directory, begun)
+            number_of_look, renewed = facts["look"]["number"], facts["look"]["at"]
+            if begun - renewed > drift_gate.STALL / 3:
+                drift_gate.refresh(directory, begun, number_of_look)
+                renewed = begun
             with _SEEN_LOCK:
                 _SEEN[key] = (signature, begun)
+                if at_rest.settled(marks, asked):
+                    _REST[key] = marks, number_of_look, renewed
+                else:
+                    _REST.pop(key, None)
             return None
         look = drift_gate.number(directory)
         model, reference, results = evaluate_inputs(project, state)
@@ -1239,7 +1352,7 @@ def _told(directory, project, model):
     logger.warning("Drift watch cannot reach project %s; its automatic passes are held", project["id"])
     notice = dict(eventId=uuid.uuid4().hex, type="drift_watch", project=project["id"], modelId=model, state="unwatched",
                   level=None, time=now_iso(), photos=0, input=None, inputName=None, measure=None, inputSource=None,
-                  message="변화 감지가 이 프로젝트를 감시하지 못하고 있습니다. 다시 감시할 때까지 합격 후보는 사람이 확인합니다.")
+                  message="변화 감지가 이 프로젝트를 감시하지 못하고 있습니다. 합격 후보는 사람이 확인합니다.")
 
     def send():
         for _ in range(120):   # the ledger answers within a minute, or the notice is given up
@@ -1253,6 +1366,21 @@ def _told(directory, project, model):
     threading.Thread(target=send, name="DriftNotice", daemon=True).start()
 
 
+_turns = threading.BoundedSemaphore(AT_ONCE)
+
+
+@contextmanager
+def _turn():
+    """Many projects can become due at the same moment: a start, a restore, a change of the clock. Their looks then take
+    turns, so that the pages of the service are answered meanwhile. Who waited for ``TURN_WAIT`` goes on without one."""
+    had = _turns.acquire(timeout=TURN_WAIT)
+    try:
+        yield
+    finally:
+        if had:
+            _turns.release()
+
+
 START_WAIT = 30.   # a start waits this long for the first looks; a project without one stays closed and goes on
 
 
@@ -1264,13 +1392,16 @@ def dispatch(app):
     project. Returns an event that is set when every project had its first look, successful or not."""
     from . import decision_records
     _silent.clear()
+    with _SEEN_LOCK:
+        _REST.clear()
     stop, failing, busy, guard = app.state.inspection_shutdown, set(), set(), threading.Lock()
     looked, waiting, first = threading.Event(), set(), None   # the projects of the first round without a look yet
     _ENDED.clear()
 
     def look(directory):
         try:
-            tick(directory, stop=stop)
+            with _turn():
+                tick(directory, stop=stop)
             failing.discard(directory)
         except Busy:
             pass   # looked at again on the next round
@@ -1290,21 +1421,22 @@ def dispatch(app):
         nonlocal first
         while True:
             try:
-                ledgers = [file for file in Path(app.state.project_dir).glob("*/v2/" + decision_records.FILE)
-                           if not (file.is_symlink() or file.parent.is_symlink() or file.parent.parent.is_symlink())]
+                ledgers = at_rest.ledgers(app.state.project_dir)
             except OSError:
                 logger.exception("Drift watch cannot list the projects")
                 ledgers = []
-            for file in ledgers:
+            for directory in ledgers:
                 if stop.is_set():
                     return
+                if not _due(directory) or at_rest.linked(directory):
+                    continue
                 with guard:
-                    if file.parent in busy:
+                    if directory in busy:
                         continue
-                    busy.add(file.parent)
+                    busy.add(directory)
                     if first is None:
-                        waiting.add(file.parent)
-                pool.submit(look, file.parent)
+                        waiting.add(directory)
+                pool.submit(look, directory)
             with guard:
                 first = True
                 if not waiting:
@@ -1463,7 +1595,7 @@ def recheck(project, request, expected):
     every photo in one state or the other, and asking again goes on with the rest. Each execution has a row of its own
     (``drift_recalls``: who, when, which hold, how many), counted up in the transaction that sends the photos: one that
     was cut off has its row and its count too. Returns how many were sent."""
-    from . import carried, decision_records, inspection, inspection_counts, live_copies, pass_recall, store
+    from . import carried, decision_records, inspection, inspection_counts, live_copies, pass_recall, record_recovery, store
     actor = (getattr(request.state, "team_actor", None) or {}).get("username", "process-token")
     directory, now = store.v2_dir(project), store.metadata(project)[0]
     runs, lines, unsent = {}, [], 0
@@ -1481,6 +1613,8 @@ def recheck(project, request, expected):
         return held(state, state.get("activeModelId")) and hold_id(state[HOLD]) == expected
 
     def count(db, sent=0, unsent=0, state=None):
+        if warning := getattr(db, "correction_warning", None):
+            request.state.correction_warning = warning
         if sent or unsent:
             db.execute("insert or ignore into mes.drift_recalls(id,process,hold,model,actor,at) values(?,?,?,?,?,?)", entry)
         db.execute("update mes.drift_recalls set sent=sent+?,unsent=unsent+?,state=? where id=?",
@@ -1491,16 +1625,24 @@ def recheck(project, request, expected):
         for run, photos in runs.items():
             root = inspection.home(project) / run
             inspection_counts.ensure(root)
-            for start in range(0, len(photos), RECALL_LINES):   # an inspection can hold tens of thousands
+            start = 0
+            while start < len(photos):   # an inspection can hold tens of thousands
                 with store.project_lock(project), inspection.connection(root) as db:
                     state = store.metadata(project)[0]
                     if not stands(state):
                         return sent
                     decision_records.begin_run_write(db, root)
-                    done = sum(pass_recall.send_back(project, db, root, pid, pass_recall.RECHECK, actor, state=state)
-                               for pid in photos[start:start + RECALL_LINES])
+                    done = 0
+                    for pid in photos[start:start + RECALL_LINES]:
+                        done += pass_recall.send_back(project, db, root, pid, pass_recall.RECHECK, actor, state=state)
+                        start += 1
+                        if hasattr(db, "withdraw_until"):
+                            # Release the ledger after a folder visit. The next photo gets its own time to leave.
+                            break
                     count(db, done)
                     db.commit()
+                    if warning := getattr(db, "withdraw_warning", None):
+                        request.state.withdraw_warning = warning
                 sent += done
         for start in range(0, len(lines), RECALL_LINES):
             with store.project_lock(project), decision_records.connection(directory) as db:
@@ -1510,7 +1652,11 @@ def recheck(project, request, expected):
                 done = 0
                 for identifier in lines[start:start + RECALL_LINES]:
                     row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
-                    item = json.loads(row[0]) if row else {}
+                    item = record_recovery.readable(row[0]) if row else {}
+                    if item is None:   # no pass any more, and the others are sent back
+                        decision_records.unreadable_record(identifier)
+                        unsent += 1
+                        continue
                     if item.get("verdict") != "합격" or item.get("humanVerdict") or item.get("carriedDecision"):
                         continue  # a person or the line changed it since the list was read
                     # The record itself reaches the webhook and the CSV; one more notice per part would only repeat it.
@@ -1563,7 +1709,8 @@ def note_recalls_left(project):
     if not path.is_file():
         return
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
-        if (not db.execute("select 1 from sqlite_master where name='drift_recalls'").fetchone()
+        db.execute("begin")
+        if (not record_wait.first(db, "select 1 from sqlite_master where name='drift_recalls'").fetchone()
                 or not db.execute("select 1 from drift_recalls where noted=0 and (state is not null or process!=?) "
                                   "limit 1", (drift_gate.RUN,)).fetchone()):
             return

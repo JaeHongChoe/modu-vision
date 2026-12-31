@@ -48,13 +48,50 @@ def test_largest_first_and_unknown_size_fallback(tmp_path, monkeypatch):
     assert suite.split(files, 2, 'backend', tmp_path) == [[files[2]], files[1::-1]]
 
 
+def test_a_file_whose_cases_need_an_engine_runs_in_a_job_that_has_it():
+    """Whatever a skip asks for, also through another test module (R566)."""
+    chosen = {lane: set(suite.discover(lane)) for lane in suite.MARKERS}
+    asked, nowhere = set(), []
+    for path in suite.discover('backend'):
+        text = suite.skips(ROOT / path)
+        for lane, marker in suite.MARKERS.items():
+            if marker in text:
+                asked.add(lane)
+                if path not in chosen[lane]:
+                    nowhere.append((lane, path))
+    assert asked == set(suite.MARKERS) and not nowhere
+
+
+@pytest.mark.parametrize('source, chosen', [
+    ("from backend.tests.test_first import ENGINE\n@pytest.mark.skipif(not ENGINE, reason='')\ndef test_it(): pass", True),
+    ("from backend.tests.test_first import NEEDED\n@NEEDED\ndef test_it(): pass", True),
+    ("from backend.tests.test_first import trained\ndef test_it(trained): pass", True),
+    ("from backend.tests.test_second import AGAIN\n@pytest.mark.skipif(not AGAIN, reason='')\ndef test_it(): pass", True),
+    ("from backend.tests import test_first\n@pytest.mark.skipif(not test_first.ENGINE, reason='')\ndef test_it(): pass", True),
+    ("@pytest.mark.parametrize('a', [pytest.param(1, marks=pytest.mark.skipif(not ENGINE, reason=''))])\ndef test_it(a):\n"
+     "    from backend.tests.test_first import ENGINE", True),
+    ("from backend.tests.test_first import helper\ndef test_it(): helper()", False),
+    ("from backend.tests.test_first import ENGINE\ndef test_it(): print(ENGINE)", False),
+])
+def test_the_word_for_an_engine_is_followed_into_other_test_modules(tmp_path, source, chosen):
+    folder = tmp_path / 'backend/tests'
+    folder.mkdir(parents=True)
+    word = 'MODU_' + 'GETITUNE_PYTHON'
+    (folder / 'test_first.py').write_text(
+        f"import os\nENGINE = os.environ.get('{word}')\nNEEDED = pytest.mark.skipif(not ENGINE, reason='')\n"
+        "@pytest.fixture\ndef trained():\n    if not ENGINE:\n        pytest.skip('')\ndef helper(): pass\n", encoding='utf-8')
+    (folder / 'test_second.py').write_text('from backend.tests.test_first import ENGINE as FOUND\nAGAIN = bool(FOUND)\n', encoding='utf-8')
+    (folder / 'test_third.py').write_text(source, encoding='utf-8')
+    assert ('backend/tests/test_third.py' in suite.discover('engine', tmp_path)) is chosen
+
+
 def test_every_backend_file_reaches_the_matrix_and_engine_filters_are_live():
     paths = suite.discover('backend')
     assert set(related.ALWAYS_PYTEST) <= set(paths)
     assert set(paths) == {p.relative_to(ROOT).as_posix() for p in (ROOT / 'backend/tests').glob('test_*.py')} | {
         path for path in paths if path.count('/') > 2}
     assert 'backend/tests/test_automatic_training.py' in suite.discover('engine')
-    assert 'backend/tests/test_getitune_cuda.py' not in suite.discover('engine')
+    assert 'backend/tests/test_getitune_cuda.py' in suite.discover('engine')   # one of its cases needs no GPU
     assert {'backend/tests/test_anomalib_catalogue.py', 'backend/tests/test_sample_project.py',
             'backend/tests/test_api_v2_patchcore.py'} <= set(suite.discover('anomaly'))
     assert 'backend/tests/test_smartlabel_cold_start.py' in suite.discover('smartlabel')
@@ -113,12 +150,15 @@ def test_product_workflows_are_read_only_and_never_publish_test_data():
     for flow in (full, fast):
         assert flow['permissions'] == {'contents': 'read'}
         assert flow['env']['HF_HUB_OFFLINE'] == '1'
-        assert 'secrets.' not in str(flow) and 'upload-artifact' not in str(flow)
+        assert 'secrets.' not in str(flow)
+        # The result files of the tests, and nothing else, leave the machine (test_joined_outcomes_2026_12_30).
+        uploads = [step for job in flow['jobs'].values() for step in job['steps'] if 'upload-artifact' in step.get('uses', '')]
+        assert all(step['with']['path'] == '${{ runner.temp }}/outcomes/*.xml' for step in uploads) and (flow is full or not uploads)
         for job in flow['jobs'].values():
             assert job['steps'][0]['with']['persist-credentials'] is False
     sizes = {'backend': 8, 'web-browser': 4, 'team-browser': 3, 'http-browser': 8, 'engine': 3}
     assert set(full['jobs']) == set(sizes) | {'web', 'root-static', 'integrations', 'line-pc-windows',
-                                             'assistant-browser', 'anomaly', 'smartlabel'}
+                                             'assistant-browser', 'anomaly', 'smartlabel', 'outcomes'}
     for name, count in sizes.items():
         job = full['jobs'][name]
         key, parts = next(iter(job['strategy']['matrix'].items()))

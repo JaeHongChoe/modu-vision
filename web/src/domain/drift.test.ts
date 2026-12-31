@@ -34,7 +34,6 @@ describe('변화 감지 기간 요약', () => {
   it('기록이 없으면 모든 항목이 아직 알 수 없음입니다', () => {
     const s = summarizeWindow([day({ day: '2026-12-01' }), day({ day: '2026-12-02' })], t);
     expect(s.volume).toBe(0);
-    expect(s.state).toBe('unknown');
     expect(s.rates.map((r) => r.state)).toEqual(['unknown', 'unknown']);
     expect(s.rates[0]!.overall).toBeNull();
     expect(s.outCount).toBe(0);
@@ -67,8 +66,10 @@ describe('변화 감지 기간 요약', () => {
     });
     const s = summarizeWindow([closed], t);
     expect(s.rates[0]).toMatchObject({ overall: 1, outDays: 0, closedDays: 1, state: 'unknown' });
-    expect([s.state, s.outCount]).toEqual(['ok', 0]);
-    expect(summarizeWindow([{ ...closed, passToFailRate: null }], t).state).toBe('unknown');
+    expect(s.outCount).toBe(0);
+    const unasked = summarizeWindow([{ ...closed, passToFailRate: null }], t);
+    expect(unasked.rates.map((r) => r.state)).toEqual(['unknown', 'unknown']);
+    expect(unasked.outCount).toBe(0);
     const open = day({ day: '2026-12-02', volume: 10, reviewRate: 0.3 });
     expect(summarizeWindow([closed, open], t).rates[0]).toMatchObject({
       outDays: 1,
@@ -103,7 +104,7 @@ describe('변화 감지 기간 요약', () => {
     expect(review.peak).toEqual({ day: '2026-12-02', value: 0.3 });
     expect(s.mix).toEqual({ pass: 97, review: 16, fail: 7 });
     expect(s.volume).toBe(120);
-    expect(s.state).toBe('out');
+    expect(s.outCount).toBeGreaterThan(0);
   });
 
   it('이미 확정한 재검과 아직 남은 재검을 분리하고 기록이 없는 날을 전체에서 숨기지 않습니다', () => {
@@ -170,7 +171,7 @@ describe('변화 감지 기간 요약', () => {
     expect(flip.overall).toBeNull();
     expect(s.reviewed).toBe(10);
     expect(s.overturned).toBe(2);
-    expect(s.state).toBe('ok');
+    expect(s.outCount).toBe(0);
   });
 
   it('재검으로 온 사진의 확정은 뒤집은 판정으로 세지 않습니다', () => {
@@ -202,6 +203,15 @@ describe('변화 감지 기간 요약', () => {
       t,
     );
     expect(s.alerts.map((a) => a.day)).toEqual(['2026-12-02', '2026-12-01']);
+  });
+
+  it('읽을 수 없는 기록은 따로 세고 다른 숫자에는 넣지 않습니다', () => {
+    const s = summarizeWindow(
+      [day({ day: '2026-12-01', unreadableRecords: 2 }), day({ day: '2026-12-02', volume: 3 })],
+      t,
+    );
+    expect([s.unreadable, s.volume]).toEqual([2, 3]);
+    expect(M.volume.unreadable(s.unreadable)).toContain('2건을 읽지 못했습니다');
   });
 
   it('판정 구성 열쇠가 없으면 0장입니다', () => {

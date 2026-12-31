@@ -14,9 +14,11 @@ from pathlib import Path
 
 import pytest
 
-from backend import server_settings, upgrade_changes, upgrade_return
+from backend import release_gate, server_settings, upgrade_changes, upgrade_return
 from backend.api.v2 import approval_revision, inspection_retention, line_keys, photo_pages
 from backend.engine.shared_accounts import AccountStore
+
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 PROJECT, FOLDER, USER = "0123abcd", "line-0123abcd", "u1"
 LEDGER = f"projects/{FOLDER}/v2/line-decisions.sqlite"
@@ -57,7 +59,10 @@ def site(tmp_path):
         db.execute("create table sso_accounts(user_id text primary key, origin text, approved integer, "
                    "password_login integer, at real, label text)")
         db.execute("insert into sso_accounts values(?,'created',1,1,0,'')", (USER,))
-    line_keys.issue(data / "projects", PROJECT, "admin", "라인 1", monitor=True)
+    # An installation that served a line holds a key. This release issues none, so the gate opens for this one line only.
+    with pytest.MonkeyPatch.context() as release:
+        release.setattr(release_gate, "LINE", True)
+        line_keys.issue(data / "projects", PROJECT, "admin", "라인 1", monitor=True)
     sql(data / upgrade_changes.FOLDERS,
         "create table folders(id text primary key, name text, input text, output text, legacy integer, outputName text)",
         "insert into folders values('f','입력','/in','/out',0,null)",

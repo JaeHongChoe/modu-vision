@@ -10,6 +10,8 @@ from backend.tests.test_crosscheck_lineorig_2026_12_22 import ledger
 from backend.tests.test_line_originals import fresh, line, sha  # noqa: F401  (fixtures)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 STATEMENT = dict(partChecked=True, note="부품을 꺼내 표면을 확인했습니다.")
 
 

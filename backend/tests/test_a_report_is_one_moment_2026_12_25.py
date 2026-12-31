@@ -2,10 +2,14 @@
 model among it, it is written again, three times in all, and then none is stored."""
 import time
 
+import pytest
+
 from backend.api.v2 import model_binding, report_tables, reports
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_one_verdict_at_every_exit import reviewers, stored_evaluation_pass, team  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 
 def judged(case, count):

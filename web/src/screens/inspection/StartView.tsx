@@ -35,6 +35,7 @@ import { inspection as M } from '../../messages';
 import { operation as O } from '../../messages.operation';
 import { line as L } from '../../messages.line';
 import { RunsTable } from './RunsTable';
+import { useReception } from './useReception';
 import { runStart as RS } from '../../messages.review';
 import { ModelNote } from '../result/ModelNote';
 import { operatingStopped } from '../operation/FilesChangedNotice';
@@ -116,6 +117,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
     (runs.data ?? []).find(
       (r) => r.state === 'accepted' || r.state === 'running' || r.state === 'stopping',
     );
+  const reception = useReception(project.id, active ? [active] : []);
   const canStart =
     hasModel &&
     !forbidden &&
@@ -194,7 +196,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             {RS.runIdTitle(formatShortId(active.id))}
           </b>
           <p>
-            {runStateText(active)} ·{' '}
+            {runStateText(active, reception.of(active.id))} ·{' '}
             {active.watch
               ? watchHistory.processed(active.processed)
               : M.runProgress(active.processed, active.total)}

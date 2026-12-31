@@ -105,16 +105,24 @@ class RejectHolds(BaseModel):
     pictures: int
 
 
+class ProjectHolds(RejectHolds):
+    secondChecks: int | None = None
+    undecided: int | None = None
+
+
 class RemovalSummary(BaseModel):
     name: str
     excluded: int
     photos: int
     models: int
-    holds: RejectHolds | None
+    holds: ProjectHolds | None
     # What still waits in the project, and whether a model is in operation. None: the records cannot be read.
     undecided: int | None = None
     secondChecks: int | None = None
     operating: bool | None = None
+    undeliveredCorrections: int | None = None
+    correctionIds: list[str] = []
+    correctionMessage: str = ""
 
 
 class ArtifactEvent(BaseModel):
@@ -313,10 +321,12 @@ def pending_model_cleanup(project, jobs):
 
 
 def project_bytes(project, seen, *, include_shared):
-    root = store.v2_dir(project)
-    state = store.read_state(project)
-    models = (mid for mid, job in state["jobs"].items() if job["kind"] == "training")
-    caches = model_cache_files(project, models) if include_shared else ()
+    """Measured on the files themselves. Only the caches that projects share are found by the settings (``include_shared``): the
+    page of the whole server asks no project for them, so it waits for nobody who holds the lock of one (OM10)."""
+    root, caches = store.v2_dir(project), ()
+    if include_shared:
+        state = store.read_state(project)
+        caches = model_cache_files(project, (mid for mid, job in state["jobs"].items() if job["kind"] == "training"))
     return dict(
         photos=sum(file_bytes(path, seen) for path in (store.photos_dir(project),store.unlabeled_dir(project),root / "originals")),
         models=sum(file_bytes(path, seen) for path in (Path(project["models_dir"]), root / "manifests", root / "upright", root / "family-inputs",
@@ -520,14 +530,12 @@ def verify_cleanup(entry, deleted_at):
 
 @router.get(PROJECT + "/removal-holds", openapi_extra=policy("direct", role="admin"))
 def removal_holds(project_id: str, request: Request, run: str | None = None, includeProject: bool = False) -> RejectHolds | RemovalSummary | None:
-    from .project_removal import ending_holds, open_work, summary
-    project = routes._project(request)
+    from .project_removal import ending_holds, summary
+    project = routes._project(request, removing=includeProject and run is None)
     with store.project_lock(project):
         if includeProject and run is None:
             state = store.read_state(project)
-            work = open_work(project) or (None, None)
-            return dict(summary(project, state), secondChecks=work[0], undecided=work[1],
-                        operating=bool(state.get("activeModelId")))
+            return dict(summary(project, state), operating=bool(state.get("activeModelId")))
         return ending_holds(project, store.metadata(project)[0], run)
 
 
@@ -642,7 +650,7 @@ def deletion_releases(project, jid, state):
 def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: str | None = None,
                       expectedReviewCount: int | None = None):
     project = routes._project(request)
-    from . import carried, decision_records, field_evidence, held_now, inspection_counts
+    from . import carried, decision_records, field_evidence, held_now, inspection_counts, record_recovery
     if not re.fullmatch("[a-f0-9]{32}", jid):
         raise ApiV2Error(404, "not_found", "검사 작업을 찾을 수 없습니다.")
     if cleanupOf is None:   # that one only removes what a finished deletion left
@@ -677,12 +685,15 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
             from .project_removal import ending_holds
             holds = dict(unidentified=0, fileNames=0, pictures=0)
             directory = store.v2_dir(project)
+            owed = set()
             if (directory / decision_records.FILE).is_file():
                 with decision_records.connection(directory) as db:
                     if field_evidence.pending_run_review(db, jid, state):
                         raise ApiV2Error(409, "inspection_evidence_pending",
                                          "현장 근거에 필요한 확인이 남아 있어 삭제하지 않았습니다. "
                                          "이 검사의 재검과 필요한 두 사람 확인을 먼저 마치십시오.")
+                owed = carried.settle_before_removal(project, root, state)
+                with decision_records.connection(directory) as db:
                     # Its rejects go on stopping a pass of the same picture. They count from the deletion on, below.
                     holds = ending_holds(project, state, jid, db)
                     _keep_words(project, db, jid, state)
@@ -692,10 +703,12 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
             with store.transaction(project) as fresh:
                 # A pass that still waits for its second person is kept as waiting, never as a pass: nobody can
                 # confirm it any more once the photos are gone.
-                summary = inspection.status(root, check_state=fresh, held_passes=held_now.read(project, fresh))
+                held = held_now.read(project, fresh)
+                held.persons.update((key, held_now.Hold(record_recovery.UNMATCHED)) for key in owed)
+                summary = inspection.status(root, check_state=fresh, held_passes=held)
                 for field in ("secondChecks", "unconfirmedPassCount", "othersRejectCount"):   # no check is left to do
                     summary.pop(field, None)
-                fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=summary)
+                fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=summary, passesHeld=held.release)
                 append_audit(fresh, row)
         root = inspection.home(project) / jid
         if root.parent.is_symlink():

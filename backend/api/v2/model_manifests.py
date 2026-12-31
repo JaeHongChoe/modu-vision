@@ -175,11 +175,14 @@ def criterion(state, model_id):
                 if calibration else {})
 
 
+# The settings that a training and an evaluation read, beside the photos.
+SETTINGS = ("labels", "normal_label", "normal_aliases", "explicit_roles", "review_threshold", "missRateTarget", "targetReviewShare",
+            "customSplit", "enhancementRecipe", "fieldHoldout", "directionEnabled", "variant", "uprightPixels", "autoOkOverride",
+            "passRuleRevision", "fieldFrozenAt", "labelRenames")
+
+
 def freeze(project, state, options, *, edit_baseline=None):
-    snapshot = {key: state[key] for key in ("photos", "labels", "normal_label", "normal_aliases", "explicit_roles",
-                "review_threshold", "missRateTarget", "targetReviewShare", "customSplit", "enhancementRecipe", "fieldHoldout",
-                "directionEnabled", "variant", "uprightPixels", "autoOkOverride", "passRuleRevision", "fieldFrozenAt", "labelRenames")
-                if key in state}
+    snapshot = {key: state[key] for key in ("photos", *SETTINGS) if key in state}
     if options.get("evaluationOf") and state.get("calibrations"):
         snapshot["calibrations"] = state["calibrations"]
     from .inspection_region import APPLIED, applied, place_photo
@@ -221,6 +224,7 @@ def freeze(project, state, options, *, edit_baseline=None):
     stage = Path(tempfile.mkdtemp(prefix=".stage-", dir=root.parent))
     try:
         folders = {}
+        staged = {}
         for photo in photos.values():
             if flag(photo, "unreadable"):
                 continue  # A recorded miss without its picture is counted as a miss, not read.
@@ -231,6 +235,16 @@ def freeze(project, state, options, *, edit_baseline=None):
                 dest = stage / "photos" / folder / photo["file"]
                 if photo.get("storageFolder"):
                     folders[folder] = photo["label"]
+                if options.get("evaluationOf"):
+                    # A surviving copy can stand for a deleted miss and for itself. Keep both test
+                    # IDs in the manifest and scores, but stage their common picture only once.
+                    key = folder, photo["file"]
+                    if key in staged:
+                        if staged[key] != photo["sha256"]:
+                            raise ApiV2Error(409, "photo_integrity",
+                                             "서로 다른 시험 사진의 저장 위치가 같아 평가할 수 없습니다. 원본 사진을 확인하십시오.")
+                        continue
+                    staged[key] = photo["sha256"]
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 place_photo(original, dest, snapshot.get(APPLIED))
         if folders:
@@ -524,11 +538,13 @@ def _shapes(value):
             for shape in value]
 
 
-def _names_of_marks(photo):
-    """Normalize only the comparison copy. The project and the frozen answers keep the original spelling."""
+def _names_of_marks(photo, others=frozenset()):
+    """Normalize only the comparison copy. The project and the frozen answers keep the original spelling. ``others``:
+    ``label_names.apart``."""
     marks = {k: photo[k] for k in ("label", "boxes", "maskClasses", "reviewed", "defectPixels") if k in photo}
     if marks.get("label"):
-        marks["label"] = _name(marks["label"])
+        from .label_names import meaning
+        marks["label"] = meaning(marks["label"], others)
     if marks.get("boxes"):
         marks["boxes"] = [dict(box, cls=_name(box["cls"])) if "cls" in box else box for box in marks["boxes"]]
     if marks.get("maskClasses"):
@@ -559,11 +575,12 @@ def _good_keys(state, names):
     return [_name(name) for name in names] if names is not None else None
 
 
-def truth(photo, *, stored=False):
+def truth(photo, *, stored=False, others=frozenset()):
     """Comparable semantic annotation components, excluding reviewer and revision metadata. ``stored``: with the names
-    as they are written, for the digest that a restore compares with the one an earlier version wrote into the backup."""
+    as they are written, for the digest that a restore compares with the one an earlier version wrote into the backup.
+    ``others``: the names that only look like the good one (``label_names.apart``)."""
     if not stored:
-        photo = {**photo, **_names_of_marks(photo), "labelmeShapes": _shapes(photo.get("labelmeShapes"))}
+        photo = {**photo, **_names_of_marks(photo, others), "labelmeShapes": _shapes(photo.get("labelmeShapes"))}
     fields = ("label", "maskClasses", "maskPng", "labelmeShapes", "acceptedText")
     parts = [encoded([key, photo[key]]) for key in fields if photo.get(key) is not None]
     for box in photo.get("boxes", []):
@@ -603,9 +620,9 @@ def reevaluation_inputs(project, job, cohort, live, evidence):
     return included, excluded, counterpart
 
 
-def _marks(photo, memo=None):
+def _marks(photo, memo=None, others=frozenset()):
     """Keep no masks, transcripts or shape documents. A live value is hashed once per write."""
-    marks = _names_of_marks(photo)
+    marks = _names_of_marks(photo, others)
     for key in ("maskPng", "labelmeShapes", "acceptedText"):
         value = photo.get(key)
         if value is None:
@@ -620,10 +637,10 @@ def _marks(photo, memo=None):
     return marks
 
 
-def _compared_rows(rows, memo=None):
+def _compared_rows(rows, memo=None, others=frozenset()):
     result = {}
     for pid, photo in rows.items():
-        marks = _marks(photo, memo)
+        marks = _marks(photo, memo, others)
         result[pid] = hashlib.sha256(encoded([photo.get("sha256"), marks.get("reviewed"), marks.get("defectPixels"),
                                               [part.decode() for part in truth(marks)]])).digest()
     return result
@@ -652,7 +669,8 @@ def measured_otherwise(project, job, item, live, evidence, cohort, measured, mem
     pids = [*whole, *excluded]
     before = dict(zip(pids, measured.find(pids)))
     wrong |= {pid for pid in excluded if before[pid] >= 0}
-    rows = _compared_rows(whole, memo)
+    from .label_names import apart
+    rows = _compared_rows(whole, memo, apart(live) if project["task"] == "classification" else frozenset())
     return wrong | {pid for pid, row in rows.items() if before[pid] < 0 or measured.tables["measured"][before[pid]].tobytes() != row}
 
 
@@ -667,8 +685,8 @@ def _fits(item, trained, measured):
 def compare_later(project, state, db, memo, look=None):
     """Check complete later measurements when the catalogue changes, never by opening photos on a list. ``look(job, item,
     trained, measured)``: the photos that are seen in another way by now, where somebody kept what was found before."""
-    from . import missed_evidence
-    evidence = []
+    from . import label_names, missed_evidence
+    evidence, others = [], label_names.apart(state) if project["task"] == "classification" else frozenset()
 
     def everything(job, item, trained, measured):
         if not evidence:
@@ -680,7 +698,8 @@ def compare_later(project, state, db, memo, look=None):
         try:
             trained, measured = _projection(project, job["manifestDigest"]), _projection(project, item["manifestDigest"])
             if not measured.measured or not len(measured) or (project["task"] == "classification" and
-                                         measured.normal_names != _good_keys(state, store.normal_names(state))):
+                                         (measured.normal_names != _good_keys(state, store.normal_names(state)) or
+                                          not others.isdisjoint(measured.good))):
                 continue
             if _fits(item, trained, measured) and not (look or everything)(job, item, trained, measured):
                 state["evaluationInputs"][item["manifestDigest"]] = dict(
@@ -731,37 +750,42 @@ class Comparison:
     """The validation and test photos of each record, against photos of the project under the names of today."""
 
     def __init__(self, project, state, memo=None):
+        from . import label_names
         self.project, self.state, self.names = project, state, store.all_labels(state)
         self.memo = {} if memo is None else memo
         self.renames = len(state.get("labelRenames") or ())
+        self.others = label_names.apart(state) if project["task"] == "classification" else frozenset()
         self._renamed = dict(state, labelRenames=[(_name(old), _name(new)) for old, new in state.get("labelRenames") or ()])
         self._compared = [_name(name) for name in self.names]
         self._names, self._told, self._said = {}, {}, {}
 
     def other_good(self, cohort):
         """The good label is another one than in the training."""
-        from . import missed_evidence
+        from . import label_names, missed_evidence
         state = self.state
         if self.project["task"] != "classification" or not (
                 cohort.explicit or state.get("normal_label") or store.explicit_roles(state)):
             return False
         good, labels = ([missed_evidence.present_name(state, name, self.names, renames=cohort.start) for name in found]
                         for found in (cohort.good, cohort.labels))
-        return {_name(name) for name in good} != {_name(name) for name in _good_in_force(state, labels)}
+        now = _good_in_force(state, labels)
+        return {label_names.meaning(name, self.others) for name in good} != {label_names.meaning(name, self.others) for name in now}
 
     def today(self, original, name, start):
         """The name of today of a class in a record: of a class by its exact spelling, or by its comparison key."""
-        from . import missed_evidence
+        from . import label_names, missed_evidence
         if not original and start > self.renames:
             start = 0   # as ``missed_evidence.renamed`` reads a number that the log does not have
         key = original, name, start
         if key not in self._names:
-            self._names[key] = (_name(missed_evidence.present_name(self.state, name, self.names, renames=start)) if original else
+            self._names[key] = (label_names.meaning(missed_evidence.present_name(self.state, name, self.names, renames=start), self.others) if original else
                                 missed_evidence.present_name(self._renamed, name, self._compared, renames=start))
         return self._names[key]
 
     def follows(self, cohort):
         """The names of today of every class in this record. While they are the same, only a changed photo changes an answer."""
+        if self.others:   # Then each label is followed by its spelling: whatever happened to the names, it is counted anew.
+            return [self.renames, sorted(self.others)]
         if self.renames == cohort.start:
             return None
         return [self.today(bool(original), name, cohort.start) for original, name in cohort.names]
@@ -780,13 +804,13 @@ class Comparison:
             return 2
         if old is None:
             return 3 if missed_evidence.confirmed(self.project, photo) else None
-        if self.renames != cohort.start:
-            if "originalLabel" in old:
+        if self.others or self.renames != cohort.start:
+            if "originalLabel" in old and (self.others or cohort.twins):
                 old = dict(old, label=self.today(True, old["originalLabel"], cohort.start))
             else:
                 old = self._renamed_marks(old, cohort.start)
         spatial = self.project["task"] in ("detection", "segmentation")
-        return None if _same_marks(old, _marks(photo, self.memo), spatial) else 3
+        return None if _same_marks(old, _marks(photo, self.memo, self.others), spatial) else 3
 
     def _renamed_marks(self, old, start):
         """``missed_evidence.renamed`` with each name looked up once."""

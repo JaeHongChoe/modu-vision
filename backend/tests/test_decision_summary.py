@@ -7,7 +7,7 @@ import sqlite3
 
 import pytest
 
-from backend.api.v2 import carried, store
+from backend.api.v2 import carried, operation_trends, store
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_v2_operation_trends import line, seed
 
@@ -35,10 +35,18 @@ def test_summary_includes_last_line_and_watch_beyond_ten_pages(server):
             dict(line("trial-1", "합격", when=LAST, trial=True), source="run"),
         ):
             ledger.save(db, row)
+    # The 10,000 records were written past the index. A request helps to read them for some seconds at most and then says
+    # that they are being prepared. The running server reads the rest behind the pages. Once that is done, one request answers.
+    first = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY)
+    assert first.status_code == 200 or (first.status_code, first.json()["code"]) == (503, "records_preparing"), first.text
+    with ledger.connection(directory) as db:
+        while operation_trends.prepare(db, directory=directory) is not None or not operation_trends._fill_lookup(db):
+            pass
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY)
     assert response.status_code == 200, response.text
+    assert first.status_code == 503 or first.json() == response.json()
     assert response.json() == dict(inspected=10003, passed=0, failed=10001, sorted=0, waiting=2,
-                                   confirmed=0, trial=1, lineLast=LAST, lastByWatch={"input-one": LAST}, unreadable=[],
+                                   confirmed=0, quick=0, trial=1, lineLast=LAST, lastByWatch={"input-one": LAST}, unreadable=[],
                                    unreadableLines=[], unreadableFailed=[],
                                    uncounted=0, uncountedRecords=[], humanPasses=dict(withoutEnlargement=0, unknownScale=0))
     assert len(response.content) < 500
@@ -75,6 +83,7 @@ def test_transferred_decisions_are_not_new_confirmation_or_review_candidates(ser
     assert len(api.get(path + "/decisions").json()["items"]) == 4
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damage", [
     {"source": "unknown"}, {"trial": 1}, {"trial": "false"}, {"modelId": []}, {"modelId": ""},
     {"time": "2026-12-05T02:10:00+00:00"}, {"time": "2026-12-05T24:00:00Z"},
@@ -150,6 +159,7 @@ def history(photo, decision, **more):
     return [dict(pid=photo, revision=1, event="decision", previous=None, decision=decision, actor="reviewer", at=FIRST, **more)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_summary_counts_current_direct_decisions_and_frozen_categories(server):
     app, api = server
     pid, _, directory, ledger = seed(app, api)
@@ -186,7 +196,7 @@ def test_summary_counts_current_direct_decisions_and_frozen_categories(server):
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY)
     assert response.status_code == 200, response.text
     assert response.json() == dict(inspected=10, passed=2, failed=1, sorted=4, waiting=3,
-                                   confirmed=4, trial=0, lineLast=FIRST, lastByWatch={"new": FIRST}, unreadable=[],
+                                   confirmed=4, quick=0, trial=0, lineLast=FIRST, lastByWatch={"new": FIRST}, unreadable=[],
                                    unreadableLines=[], unreadableFailed=[],
                                    uncounted=0, uncountedRecords=[], humanPasses=dict(withoutEnlargement=0, unknownScale=1))
     with ledger.connection(directory) as db:
@@ -236,6 +246,6 @@ def test_summary_accepts_a_day_with_fall_back(server):
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=day)
     assert response.status_code == 200, response.text
     assert response.json() == dict(inspected=0, passed=0, failed=0, sorted=0, waiting=0,
-                                   confirmed=0, trial=0, lineLast=None, lastByWatch={}, unreadable=[],
+                                   confirmed=0, quick=0, trial=0, lineLast=None, lastByWatch={}, unreadable=[],
                                    unreadableLines=[], unreadableFailed=[],
                                    uncounted=0, uncountedRecords=[], humanPasses=dict(withoutEnlargement=0, unknownScale=0))

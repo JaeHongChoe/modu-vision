@@ -26,6 +26,14 @@ export const startChecks = {
         : '')
     );
   },
+  /** 학습 화면의 ‘부족한 것’ 줄: 사진 화면이 주황으로 알리는 때와 같은 조건, 같은 수로 말한다. */
+  evaluationShort: ({ defects, good, minimum }: EvaluationSample, defectsSaid = false) => {
+    const short = [
+      good < minimum && `양품 ${num(good)}장`,
+      defects < minimum && !defectsSaid && `불량 ${num(defects)}장`,
+    ].filter(Boolean);
+    return short.length > 0 && `평가에 쓸 ${short.join(', ')}(판단하려면 ${num(minimum)}장 이상)`;
+  },
   duplicates: {
     title: '같은 사진이 서로 다른 이름표로 들어 있습니다',
     body: (count: number) =>

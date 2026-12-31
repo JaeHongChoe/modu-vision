@@ -34,8 +34,9 @@ class Review:
             if current.columns.get(key) != values:
                 raise changed(key)
 
-    def lines(self):
-        return [f"사진 {pid}" + "".join(
+    def lines(self, names):
+        """``names``: the file name of each photo by its number, as the pages show it."""
+        return [f"사진 {'‘' + names[pid] + '’' if names.get(pid) else '이름 없음'}" + "".join(
             f" · {key} {'없음' if values[i] is None else values[i]}" for key, values in self.columns.items()
             if key not in {"사진 기록", "사진 원본"}) for i, pid in enumerate(self.ids)]
 

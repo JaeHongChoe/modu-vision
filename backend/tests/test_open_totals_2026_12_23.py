@@ -68,10 +68,10 @@ def report(api, base, run):
     return re.sub(r"RPT-\w+", "RPT", text)
 
 
-def refused_report(api, base, run, issued):
+def refused_report(api, base, run, issued, code="report_photos_open"):
     """No report is made for this person, and one that somebody else had made is not handed out to them either."""
     for answer in (api.post(run + "/reports"), api.get(f"{base}/report-jobs/{issued}/html")):
-        assert (answer.status_code, answer.json()["code"]) == (403, "blind_second_check"), answer.text
+        assert (answer.status_code, answer.json()["code"]) == (403, code), answer.text
         assert "admin" not in answer.text
 
 
@@ -97,7 +97,7 @@ def test_a_report_is_whole_or_refused(three, role):
     # A manager who holds a second check is not shown the first opinion until they decided or gave the photo back.
     items = [item for item in api.get(base + "/review").json()["items"] if item["kind"] == "second"]
     act(api, base, items[0], "claim").raise_for_status()
-    refused_report(api, base, run, issued)
+    refused_report(api, base, run, issued, "blind_second_check")
     act(api, base, items[0], "release").raise_for_status()
     assert report(api, base, run) == stored
 

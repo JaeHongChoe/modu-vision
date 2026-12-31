@@ -2,16 +2,18 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { evalCharts } from '../messages.evalcharts';
-import type { ThresholdPreview } from '../api/evaluationCharts';
+import type { OutcomeCounts, SweepPoint, ThresholdPreview } from '../api/evaluationCharts';
 import {
   binOf,
   canFoldPreview,
   canReset,
   countOutcomes,
+  countsCalledGood,
   formatThreshold,
   histogramLanes,
   laneZones,
   measuredPreview,
+  modelCounts,
   outcomeCells,
   photoOutcome,
   saveBlock,
@@ -21,14 +23,14 @@ import {
 it('저장과 되돌리기에서 접수 시점, 재검과 자동 합격 조건을 구분한다', () => {
   const save = evalCharts.confirmBody('59%', '58%', ['0장', '0장'], ['1장', '1장'], [2, 3]);
   const reset = evalCharts.confirmReset('60%', '60%');
-  expect(save).toContain('자동 합격을 가정한 검증 결과');
+  expect(save).not.toContain('자동 합격을 가정한');
   expect(reset).toContain('지금보다 합격이 쉬워지지 않습니다.');
   expect(reset).not.toContain('더 엄격');
   for (const message of [save, reset]) {
     expect(message).toContain('다음 접수부터');
     expect(message).toContain('새 판정 기준의 현장 근거는 처음부터 다시 모읍니다.');
     expect(message).toContain('이미 접수');
-    expect(message).toContain('자동 합격이 보류되고');
+    expect(message).toContain('판정 중인 사진의 합격 후보는 재검으로 넘어갑니다.');
     expect(message).toContain('재검');
     expect(message).not.toContain('운영 중인 검사에도 바로');
   }
@@ -44,7 +46,7 @@ it('놓친 불량 사진에서 기준 근처의 점수를 0%나 100%로 반올�
 });
 
 it('시험에서 놓칠 불량과 재검, 미측정을 구분하고 검증의 수로 대체하지 않는다', () => {
-  const test = {
+  const counts = {
     total: 12,
     defects: 6,
     missed: 1,
@@ -54,15 +56,18 @@ it('시험에서 놓칠 불량과 재검, 미측정을 구분하고 검증의 �
     reviewGood: 2,
     reviewDefect: 3,
   };
+  const at = (test: OutcomeCounts | null) => ({ test }) as SweepPoint;
+  const test = at(counts);
   expect(evalCharts.testImpact(test)).toContain(
     '시험 사진 12장 · 불량 6장 중 1장이 합격 후보입니다.',
   );
   expect(evalCharts.testImpact(test)).toContain('재검 5장 · 과검출 2장');
-  expect(evalCharts.testImpact(test)).toContain('불량이 통과할 수 있습니다.');
-  expect(evalCharts.testImpact({ ...test, missed: 0 }, test)).toContain(
+  expect(evalCharts.testImpact(test, undefined, true)).toContain('불량이 통과할 수 있습니다.');
+  expect(evalCharts.testImpact(test)).toContain('합격 후보는 사람이 확인합니다.');
+  expect(evalCharts.testImpact(at({ ...counts, missed: 0 }), test)).toContain(
     '저장된 판정 기준에서는 1장',
   );
-  for (const sample of [null, undefined, { ...test, defects: 0 }]) {
+  for (const sample of [at(null), undefined, at({ ...counts, defects: 0 })]) {
     expect(evalCharts.testImpact(sample)).toContain('미측정');
     expect(evalCharts.testImpact(sample)).not.toContain('0장이 합격');
   }
@@ -82,7 +87,17 @@ const calm = (): ThresholdPreview => {
     ...base,
     photos: rows,
     automaticPassHeld: false,
-    sweep: [{ threshold: base.currentThreshold, opened: counts, held: counts, test: counts }],
+    sweep: [
+      {
+        threshold: base.currentThreshold,
+        opened: counts,
+        held: counts,
+        test: counts,
+        passCandidateDefects: counts.missed,
+        testDefects: counts.defects,
+        testPassCandidateDefects: counts.missed,
+      },
+    ],
     source: 'training',
     selectedThreshold: base.currentThreshold,
     fixedReason: null,
@@ -122,7 +137,12 @@ describe('판정 기준 카드 접기', () => {
   it('시험 사진에서 놓친 불량이 있거나 시험을 재지 못했으면 펼친다', () => {
     const p = calm();
     const counts = countOutcomes(p, p.currentThreshold, false);
-    const point = { threshold: p.currentThreshold, opened: counts, held: counts };
+    const point = {
+      threshold: p.currentThreshold,
+      opened: counts,
+      held: counts,
+      passCandidateDefects: counts.missed,
+    };
     const missed = { ...counts, missed: 1 };
     expect(canFoldPreview({ ...p, sweep: [{ ...point, test: counts }] }, none)).toBe(true);
     const undetermined = { ...counts, defects: 0, missed: 0 };
@@ -303,9 +323,7 @@ describe('저장 규칙: 합격을 쉽게 만드는 저장은 하지 않는다',
   it('놓친 불량이 늘어나는 값은 막는다 (방향이 맞아도)', () => {
     const broken = {
       ...p,
-      sweep: p.sweep.map((s) =>
-        s.threshold === 0.9 ? { ...s, opened: { ...s.opened, missed: 99 } } : s,
-      ),
+      sweep: p.sweep.map((s) => (s.threshold === 0.9 ? { ...s, passCandidateDefects: 99 } : s)),
     };
     expect(saveBlock(broken, 0.9, true)).toBe('more_missed');
     expect(canReset({ ...broken, selectedThreshold: 0.9 }, true)).toBe(false);
@@ -354,4 +372,49 @@ it('학습 기록의 양품 이름표가 다르면 확신도와 구분한다', (
   const reason = saveBlock(p, 1, true)!;
   expect(evalCharts.blocked[reason]).toContain('다시 학습하십시오');
   expect(evalCharts.blocked[reason]).not.toContain('100%');
+});
+
+describe('자동 합격을 열지 않는 버전의 답에서도 놓친 불량은 서버가 센 수다', () => {
+  const closed = (p: ThresholdPreview): ThresholdPreview => ({
+    ...p,
+    sweep: p.sweep.map((point) => ({ ...point, opened: null, test: null })),
+  });
+
+  it('opened를 뺀 답에서 얻은 수가 모든 기준값에서 서버의 opened와 같다', () => {
+    for (const [name, value] of Object.entries(fixture)) {
+      const p = value as ThresholdPreview;
+      if (!p?.sweep?.some((point) => point.opened)) continue;
+      for (const point of p.sweep)
+        expect(modelCounts(closed(p), point.threshold), `${name} ${point.threshold}`).toEqual(
+          modelCounts(p, point.threshold),
+        );
+    }
+  });
+
+  it('합격 기준이 없는 모델이 낮은 확신도로 양품이라 한 불량도 놓친 불량이며 그 사진을 보인다', () => {
+    const base = closed(calm());
+    const row = base.photos.find((photo) => photo.defective)!;
+    const photo = { ...row, predicted: base.normalLabels[0]!, score: 0.55 };
+    const held = countOutcomes({ ...base, currentThreshold: 0.6 }, 0.6, true, [photo]);
+    const p: ThresholdPreview = {
+      ...base,
+      noPassLine: true,
+      currentThreshold: 0.6,
+      photos: [photo],
+      sweep: [{ threshold: 0.6, opened: null, held, test: null, passCandidateDefects: 1 }],
+    };
+    expect(held).toMatchObject({ missed: 0, reviewDefect: 1 });
+    expect(modelCounts(p, 0.6)).toMatchObject({ defects: 1, missed: 1, review: 0 });
+    expect(countsCalledGood(p)).toBe(true);
+    expect(outcomeCells(p, 0.6, false).defect.pass).toEqual([photo]);
+    expect(canFoldPreview(p, { missed: 0 })).toBe(false);
+  });
+
+  it('서버가 세지 않은 놓친 불량은 0장이 아니라 모르는 수다', () => {
+    const p = { ...calm(), sweep: [] };
+    const counts = modelCounts(p, p.currentThreshold);
+    expect(counts.missed).toBeNull();
+    expect(measuredPreview(p, p.currentThreshold, counts).missed).toBeNull();
+    expect(canFoldPreview(p, { missed: 0 })).toBe(false);
+  });
 });

@@ -68,7 +68,7 @@ describe('현재 기준으로 다시 평가한 수치', () => {
     expect(said({ ...counts, missed: 2 })).toEqual([
       '시험 사진 1,200장',
       '놓친 불량 2장',
-      '재검 5장',
+      '사람이 확인할 사진 5장',
     ]);
     expect(said({ ...counts, missed: null })[1]).toBe('놓친 불량 미측정');
     expect(said({ total: 1200, wrong: null, missed: null, review: 5 })[1]).toBe('놓친 불량 미측정');
@@ -81,10 +81,10 @@ const say = (facts: Partial<EvaluationFilesNotice>) =>
   record.evaluationFiles({ ...other, ...facts });
 
 describe('모델 파일과 평가', () => {
-  it('두 단계를 모두 말한다: 지금 파일의 결과는 다시 평가, 자동 합격은 다시 학습', () => {
+  it('지금 파일의 결과는 다시 평가로 보고, 그 결과가 자동 합격의 근거는 아니라고 말한다', () => {
     for (const status of ['other', 'unrecorded'] as const) {
       expect(say({ status })).toContain('다시 평가하십시오');
-      expect(say({ status })).toContain('자동 합격의 근거로 쓰려면 다시 학습하십시오.');
+      expect(say({ status })).toContain('다시 평가한 결과는 자동 합격의 근거로 쓰지 않습니다.');
     }
     expect(say({ status: 'unrecorded' })).toContain('기록이 없습니다');
   });
@@ -113,8 +113,20 @@ it('열지 못한 원본만 자동으로 다시 확인하며 학습 방향이 �
     expect(text).toContain('2장');
     expect(text).toContain('원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다.');
     expect(text).toContain(
-      '이 안내가 계속 남으면 다시 학습하십시오. 그때까지 자동 합격은 보류됩니다.',
+      '이 안내가 계속 남으면 다시 학습하십시오. 이 모델의 자동 합격은 보류됩니다.',
     );
+  }
+});
+
+it('학습할 수 없는 사람에게는 새 학습을 시키지 않고 누가 하는지 말한다 (R745)', () => {
+  for (const learned of [
+    { status: 'affected', photos: 12, unread: 0 },
+    { status: 'unknown', photos: 0, unread: 2 },
+  ] as const) {
+    expect(record.orientationTraining(learned)).toContain('다시 학습하십시오.');
+    const told = record.orientationTraining(learned, true);
+    expect(told).toContain('담당자가 다시 학습해야 합니다. 이 모델의 자동 합격은 보류됩니다.');
+    expect(told).not.toContain('하십시오');
   }
 });
 
@@ -123,7 +135,7 @@ it('평가 방향이 계속 미확인이면 다시 평가할 수 있는지에 �
   const start =
     '평가 사진 3장의 방향 정보를 확인하지 못해 이 평가의 수치가 검사 성능을 나타내는지 알 수 없습니다. 원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다. 이 안내가 계속 남으면 ';
   expect(record.orientation({ ...unread, canReevaluate: true })).toBe(
-    start + '다시 평가하십시오. 자동 합격에는 새 학습이 필요합니다.',
+    start + '다시 평가하십시오. 다시 평가한 결과는 자동 합격의 근거로 쓰지 않습니다.',
   );
   expect(record.orientation({ ...unread, canReevaluate: false })).toBe(
     start + '다시 학습하십시오.',

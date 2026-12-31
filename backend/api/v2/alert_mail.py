@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend import mail_transport
 from backend.assistant.catalogue import policy
-from . import alert_retries, mail_recipients, model_binding, routes, store, unread_notices
+from . import at_rest, alert_retries, mail_recipients, model_binding, routes, store, unread_notices
 from .alert_retries import AlertKind as MailAlertType
 from .display_names import local_timestamp
 from .errors import ApiV2Error, not_found
@@ -101,8 +101,9 @@ _ROUNDS = """from mes.mail_failed f join mes.mail_first_failure a using(id) left
 def _anything_due(db, now):
     """Can ``readmit`` or the sender have something to do? Asked every second of every project, without the write lock."""
     return bool(db.execute(f"""select exists(select 1 from mes.mail_route) and (
-        exists(select 1 from mes.mail_outbox where due<=:now or due>:late)
-        or exists(select 1 {_EXPIRED}) or exists(select 1 {_ROUNDS}))""", _ledger()._times(now)).fetchone()[0])
+        exists(select 1 from mes.mail_outbox where (due<=:now or due>:late) and {alert_retries.sent_now("body")})
+        or exists(select 1 {_EXPIRED} and {alert_retries.sent_now("o.body")})
+        or exists(select 1 {_ROUNDS} and {alert_retries.sent_now("f.body")}))""", _ledger()._times(now)).fetchone()[0])
 
 
 def readmit(db, now):
@@ -110,7 +111,7 @@ def readmit(db, now):
     ledger = _ledger()
     if not db.execute("select 1 from mes.mail_route").fetchone():
         return
-    expired = db.execute(f"select o.id, o.body, a.at, o.attempts {_EXPIRED}", ledger._times(now)).fetchall()
+    expired = db.execute(f"select o.id, o.body, a.at, o.attempts {_EXPIRED} and {alert_retries.sent_now('o.body')}", ledger._times(now)).fetchall()
     for oid, body, first, attempts in expired:
         kind = (unread_notices.read(body) or {}).get("type")
         if kind is None:
@@ -121,7 +122,7 @@ def readmit(db, now):
         at = last[0] if last else datetime.fromtimestamp(first, timezone.utc).isoformat()
         db.execute("insert or replace into mes.mail_failed values(?,?,?,?,?)", (oid, kind, body, at, attempts))
         db.execute("delete from mes.mail_outbox where id=?", (oid,))
-    rows = db.execute(f"select f.id,f.body {_ROUNDS}", ledger._times(now)).fetchall()
+    rows = db.execute(f"select f.id,f.body {_ROUNDS} and {alert_retries.sent_now('f.body')}", ledger._times(now)).fetchall()
     db.executemany("insert or replace into mes.mail_round_start values(?,?)", ((oid, now) for oid, _ in rows))
     db.executemany("insert into mes.mail_outbox(id,body) values(?,?)", rows)
     db.executemany("delete from mes.mail_failed where id=?", ((oid,) for oid, _ in rows))
@@ -132,6 +133,7 @@ def readmit(db, now):
 TITLES = {
     "inspection_on_cpu": "검사 판정 장치 변경",
     "input_stopped": "검사 입력 중지",
+    "watch_behind": "폴더 감시 지연",
     "frozen_camera": "카메라 멈춤 의심",
     "backup_failed": "예약 백업 실패",
     "backup_overdue": "백업 기한 초과",
@@ -154,8 +156,9 @@ TITLES = {
 ACTIONS = {
     "inspection_on_cpu": "서버 관리자에게 GPU 상태 확인을 요청하십시오.",
     "daily_rejections": "운영 → 현황에서 오늘 검사한 사진의 불합격 수를 확인하고 촬영 조건과 모델을 점검하십시오.",
+    "watch_behind": "운영 → 현황에서 기다리는 사진 수와 처리 속도를 확인하십시오. 판정하지 않은 부품은 합격으로 내보내지 마십시오.",
     "input_stopped": "운영 → 현황에서 검사 입력 상태를 확인하고, 카메라·폴더·라인 장비를 점검하십시오.",
-    "frozen_camera": "운영 → 기록에서 건너뛴 사진을 찾고 해당 부품을 다시 촬영해 검사하십시오.",
+    "frozen_camera": "운영 → 결정 기록에서 건너뛴 사진을 찾고 해당 부품을 다시 촬영해 검사하십시오.",
     "backup_failed": "서버의 백업 로그를 확인하고 백업을 다시 실행하십시오.",
     "backup_overdue": "예약 백업이 동작하는지 서버 관리자에게 확인을 요청하십시오.",
     "certificate_ending": "서버에서 새 인증서로 바꾸고 서비스를 다시 시작하십시오. 사용 설명서의 ‘Windows PC에서 접속하기’ 3절에 순서가 있습니다.",
@@ -245,12 +248,18 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
     lines += [f"프로젝트: {name}", f"알림: {title}"]
     if body.get("time"):
         lines.append(f"발생 시각: {_when(body['time'])}")
-    if kind in ("input_stopped", "frozen_camera"):
+    if kind in ("input_stopped", "frozen_camera", "watch_behind"):
         source = "라인 키" if body.get("inputType") == "line" else "실시간 검사 폴더"
         label = _plain(body.get("inputName") or body.get("inputId") or "", 120)
         lines.append(f"입력: {source} {label}".rstrip())
         if kind == "input_stopped":
             lines.append(f"마지막 사진: {_when(body.get('lastPhotoAt'))}")
+        if kind == "watch_behind":
+            lines.append(f"가장 오래 기다린 사진을 확인한 시각: {_when(body.get('oldestWaitingAt'))}")
+            lines.append(f"기다리는 사진: {int(body.get('waiting') or 0):,}장")
+            if body.get("lost"):
+                lines.append(f"확보하기 전에 없어진 사진: {int(body['lost']):,}장")
+            lines.append(f"알림 기준: {int(body.get('limitSeconds') or 0):,}초")
         if body.get("expectedIntervalSeconds"):
             lines.append(f"예상 사진 간격: {int(body['expectedIntervalSeconds'])}초")
     if kind == "drift_alert":
@@ -348,9 +357,10 @@ def _deliver_one(directory, origin):
             return
         db.execute("begin immediate")
         readmit(db, now)
-        while row := db.execute("""select o.id,o.body,o.attempts,r.recipients,r.updated_at
+        while row := db.execute(f"""select o.id,o.body,o.attempts,r.recipients,r.updated_at
                                    from mes.mail_outbox o, mes.mail_route r
-                                   where o.due<=? or o.due>? order by o.id limit 1""",
+                                   where (o.due<=? or o.due>?) and {alert_retries.sent_now("o.body")}
+                                   order by o.id limit 1""",
                                 (now, now + ledger.DUE_HORIZON)).fetchone():
             oid, body, attempts, recipients, updated_at = row
             if (notice := unread_notices.read(body)) is not None:
@@ -416,17 +426,29 @@ def _deliver_one(directory, origin):
                        (time.time() + min(3600, 2 ** min(attempts + 1, 12)), oid))
 
 
-def _dispatch_file(file, origin):
+def _nothing_waits(directory):
+    """Is there no mail that time alone makes due?"""
+    with _ledger().connection(directory) as db:
+        return not db.execute("select 1 from mes.mail_route").fetchone() or not (
+            db.execute("select 1 from mes.mail_outbox limit 1").fetchone()
+            or db.execute("select 1 from mes.mail_failed limit 1").fetchone())
+
+
+def _dispatch_file(file, origin, resting=None):
     from . import unstarted
 
-    step = "Alert mail ledger unavailable"
+    step, directory = "Alert mail ledger unavailable", file.parent
+    resting = resting or at_rest.Resting()
     try:
-        if file.is_symlink() or file.parent.parent.is_symlink() or _ledger().opening(file.parent):
+        at, marks = at_rest.now(), (at_rest.records(directory), at_rest.by_heart(directory))
+        if resting.holds(directory, marks) or at_rest.linked(directory) or _ledger().opening(directory):
             return
-        if deliver(file.parent, origin):
-            unstarted.works(file.parent, step)
+        if deliver(directory, origin):
+            unstarted.works(directory, step)
+            if at_rest.settled(marks, at):
+                resting.keep(directory, marks, at, float("inf") if _nothing_waits(directory) and not unstarted.failing(directory) else None)
     except Exception as exc:
-        unstarted.say(file.parent, step, exc)
+        unstarted.say(directory, step, exc)
 
 
 def dispatch(app):
@@ -435,13 +457,14 @@ def dispatch(app):
     stop = app.state.inspection_shutdown
 
     def loop():
+        resting = at_rest.Resting()
         while not stop.wait(1):
             origin = getattr(app.state, "public_origin", None)
-            for file in Path(app.state.project_dir).glob("*/v2/" + _ledger().FILE):
+            for directory in at_rest.ledgers(app.state.project_dir):
                 if stop.is_set():
                     return
                 # One damaged project never ends every project's mail.
-                _dispatch_file(file, origin)
+                _dispatch_file(directory / _ledger().FILE, origin, resting)
 
     thread = threading.Thread(target=loop, name="AlertMail", daemon=True)
     thread.start()
@@ -629,6 +652,7 @@ def retry_alert_mail(project_id: str, delivery_id: int, request: Request) -> Mai
         row = db.execute("select body,unixepoch(failed_at) from mes.mail_failed where id=?", (delivery_id,)).fetchone()
         if not row:
             raise not_found("전송 실패 메일")
+        alert_retries.refuse_line_input(db, row[0])
         if not db.execute("select 1 from mes.mail_route").fetchone():
             raise ApiV2Error(409, "mail_disabled", "메일 받을 주소를 먼저 저장하십시오.")
         if not mail_transport.summary()["configured"]:

@@ -98,7 +98,7 @@ function fieldChange(
   if (scope === 'stored') return [...lines, F.storedSampling];
   if (scope === 'sorting') lines.push(F.savedSampling);
   if (scope !== 'anomaly') lines.push(F.modelSampling);
-  else if (m2 === 'pass_while_unverified') lines.push(F.mode.pass_while_unverified.cost());
+  else if (m2 === 'pass_while_unverified') lines.push(F.mode.pass_while_unverified.cost);
   else if (m1 !== m2) lines.push(M.hold);
   if (p2 < p1) lines.push(M.fieldRisk);
   if (h2 > h1) lines.push(M.deadline);

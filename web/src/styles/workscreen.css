@@ -139,7 +139,7 @@ div.shortcut-sheet {
   main > .data-screen.has-board {
     gap: var(--s-2);
   }
-  .has-board > div:first-child .lead {
+  .has-board > :is(div:first-child, .lead-below) .lead {
     margin-top: var(--s-1);
   }
   .data-screen.has-board .drop.compact {
@@ -511,14 +511,21 @@ main:has(.inspection .review-grid) {
     order: -1;
   }
 
-  /* 아직 확정한 것이 없으면 '방금 확정' 줄의 자리를 비우지 않는다: 단추는 아래에서부터 쌓이므로 줄이 나와도 제자리다. */
-  .review .review-last.no-last {
-    display: none;
-  }
   .review .review-side:has(> .review-info) > .review-decide > .review-done {
     order: 8;
     flex: none;
     overflow: visible;
+  }
+}
+/* 영역 확인이 있는 사진: 방금 확정한 줄이 나와도 판정 표지가 잘리지 않는다. 그 줄의 여백과 영역 설명이 자리를 내준다. */
+@media (min-width: 1061px) and (min-height: 691px) {
+  .review .review-side:has(> .carry-panel) > .review-info {
+    min-height: 40px;
+  }
+  .review .review-side:has(> .review-info):has(> .carry-panel) > .review-last {
+    min-height: 0;
+    padding-block: var(--s-1);
+    gap: var(--s-1);
   }
 }
 /* 영역마다의 확인 단추를 설명보다 먼저 둔다: 칸이 짧아도 단추가 보이고, 설명은 그 아래에서 이어 읽는다. */
@@ -625,9 +632,6 @@ main:has(.inspection .review-grid) {
   .review .review-info {
     gap: var(--s-2);
   }
-  .review .review-last.no-last {
-    display: none;
-  }
   .review .review-last {
     padding: var(--s-1) var(--s-2);
     gap: var(--s-1);
@@ -696,13 +700,15 @@ main:has(.inspection .review-grid) {
   }
 }
 /*
- * 낮은 창(600~690px): '방금 확정' 줄이 나올 자리를 비워 둔다. 첫 확정과 저장하는 동안에도 위의 글이
+ * 옆 칸이 사진 옆에 있는 낮은 창(600~690px): '방금 확정' 줄이 나올 자리를 비워 둔다. 첫 확정과 저장하는 동안에도 위의 글이
  * 움직이지 않는다. 더 낮은 창과 영역 확인이 있는 사진에서는 그 자리를 정리 양식과 영역 확인 단추가 쓴다.
  */
 @media (min-height: 600px) and (max-height: 690px) {
   .review {
     --last-h: 68px;
   }
+}
+@media (min-width: 1061px) and (min-height: 600px) and (max-height: 690px) {
   .review
     .review-side:not(:has(> .carry-panel, > .unsaved-decisions:not(:empty)))
     > .review-last.no-last {
@@ -754,6 +760,19 @@ main:has(.inspection .review-grid) {
   .review .review-side {
     gap: var(--s-1);
   }
+  /* 재검 이유는 여기서도 다 보인다. 그 자리는 줄 간격, 영역 목록, 종류 묶음이 내어 확정 단추가 밀려나지 않는다. */
+  .review .review-top {
+    gap: 0;
+  }
+  .review .review-why {
+    line-height: 1.3;
+  }
+  .review .review-side:has(.decide-armed) > .carry-panel {
+    min-height: 0;
+  }
+  .review .review-side:has(> .review-info) > .review-decide > .decide-buttons:has(.kind) {
+    max-height: 38%;
+  }
   .review :is(.review-decide > form, .settle-form) .field {
     gap: 2px;
     font-size: var(--fs-sm);
@@ -771,6 +790,16 @@ main:has(.inspection .review-grid) {
   }
   .review .review-done {
     padding: var(--s-1) var(--s-2);
+  }
+  /* 되짚어 연 사진에서는 확정 단추와 함께 있다: 둘이 한 화면에 들어와 확정 단추가 밀려나지 않는다. */
+  .review .review-end {
+    gap: var(--s-1);
+  }
+  .review .review-end > .stack-sm {
+    gap: var(--s-1);
+  }
+  .review .review-end > .stack-sm > .btn {
+    min-height: 32px;
   }
   .review .decide-armed {
     padding: var(--s-1) var(--s-2);
@@ -799,6 +828,72 @@ main:has(.inspection .review-grid) {
     position: sticky;
     top: 0;
     z-index: 1;
+  }
+}
+
+/* 휴대전화 너비: 사진, 확정 단추, 재검으로 온 이유가 옮기지 않은 첫 화면에 함께 들어온다. 합격은 사진 전체가 보여야 받으므로
+   그 사이에 다른 것을 두지 않는다. 단추는 사진 바로 아래에 있어 이유의 줄 수가 달라도 움직이지 않는다.
+   묶음 줄은 `목록으로`에, 순서 설명은 위치 표시의 풀이말에 있고, 보류 안내는 사진과 단추 다음에 온다. */
+@media (max-width: 600px) and (min-height: 601px) {
+  main:has(.inspection .review-grid) {
+    padding-top: var(--s-2);
+  }
+  main:has(.inspection .review-grid) .op-tabs {
+    display: none;
+  }
+  .screen.inspection:has(> h1 + .review) {
+    gap: 0;
+  }
+  .review {
+    gap: var(--s-2);
+  }
+  .review .review-head {
+    gap: var(--s-1);
+  }
+  .review .review-head > .row:last-child {
+    gap: var(--s-1) var(--s-2);
+    margin-left: 0;
+  }
+  .review .review-nav {
+    gap: var(--s-1);
+  }
+  .review .review-nav kbd {
+    display: none;
+  }
+  .review > .review-notes {
+    display: contents;
+  }
+  .review > .review-notes > :is(.order-note, p.muted) {
+    display: none;
+  }
+  .review > .review-notes > .held-note {
+    order: 1;
+  }
+  .review .review-grid {
+    gap: var(--s-2);
+  }
+  .review .review-side {
+    padding: var(--s-3);
+  }
+  .review .review-side:has(> .review-info) > .review-decide:not(.review-check) {
+    display: contents;
+  }
+  .review .review-side:has(> .review-info) > .review-decide:not(.review-check) > * {
+    order: -4;
+  }
+  .review
+    .review-side:has(> .review-info)
+    > .review-decide:not(.review-check)
+    > :is(.decide-buttons, .review-done, form) {
+    order: -6;
+  }
+  .review
+    .review-side:has(> .review-info)
+    > .review-decide:not(.review-check, :has(> .decide-buttons, > .review-done, > form))::before {
+    order: -6;
+  }
+  .review .review-side:has(> .review-info) > .review-top {
+    order: -5;
   }
 }
 

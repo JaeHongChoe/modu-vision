@@ -25,6 +25,7 @@ def test_own_calls(task, good, defects, missed, expected):
     assert use["missed"] == (missed if defects else None)
     assert use["rangeOnly"] == (good < 5)
     assert use["goodPassed"] == good
+    assert (use["split"], use["total"]) == ("val", good + defects)
 
 
 @pytest.mark.parametrize("unknown", ["good", "defects", "missed", "reviewGood", "review", "rejected", "total"])
@@ -49,6 +50,29 @@ def test_hidden_and_changed():
     assert from_evaluation(project, result, dict(everyPhotoAsked="normal_label_changed"), [], False) is None
 
 
+@pytest.mark.parametrize("split, other", [("test", "val"), ("val", "test")])
+def test_only_the_evaluated_photos_speak_for_a_model(split, other):
+    """Clean figures of the other part, or of an earlier count of the same one, never cover a miss that the evaluation records."""
+    named = dict(test="testCounts", val="counts")
+    facts = dict(split=split, defects=6, missed=1)
+    for figures in ({named[other]: counts(9, 9)}, {named[split]: counts(6, 6)}, {named[split]: counts(6, 6), named[other]: counts(9, 9)}, {}):
+        use = from_evaluation(dict(task="classification"), dict(split=split, evaluationFacts=facts, validationPolicy=figures), {}, [], False)
+        assert (use["split"], use["missed"]) == (split, 1) and use["code"] != "usable", figures
+
+
+@pytest.mark.parametrize("task", ["classification", "anomaly", "detection", "segmentation"])
+@pytest.mark.parametrize("left_out", [dict(countsComplete=False), dict(unreadResults=["x"])])
+def test_a_model_with_incomplete_counts_is_never_usable(task, left_out):
+    """However clean the figures are that were counted."""
+    rows = [dict(defective=i >= 6, verdictAtThreshold="NG" if i >= 6 else "OK", verdict="NG" if i >= 6 else "OK", score=.1 if i < 6 else .9)
+            for i in range(12)]
+    whole = dict(split="test", validationPolicy=dict(testCounts=counts(6, 6), counts=counts(6, 6)), evaluationFacts=dict(defects=6, missed=0))
+    policy = dict(automaticPassSuspended=True, reviewThreshold=.5, defectThreshold=.7)
+    assert from_evaluation(dict(task=task), whole, policy, rows, True)["code"] == "usable"
+    use = from_evaluation(dict(task=task), dict(whole, **left_out), policy, rows, True)
+    assert use["code"] == "too_few" and use["missed"] is None and use["total"] is None
+
+
 @pytest.mark.parametrize("size,errors,wrong", [(4, 4, []), (5, 4, []), (5, 5, ["good"])])
 def test_whole_class(size, errors, wrong):
     # One other good photo passes so the independent no-good-pass rule does not decide this case.
@@ -67,7 +91,7 @@ def test_pretraining_and_partial_counts():
     policy = dict(counts=counts(), reason="trained_from_nothing", noPassLine=True)
     # A classifier without a file may be the operating model: its own figures say what it is worth.
     use = from_evaluation(dict(task="classification"), dict(split="val", validationPolicy=policy), {}, [], False)
-    assert use == answer(counts(), no_line=True) and "사람이 확인합니다" in use["sentence"]
+    assert use == answer(counts(), no_line=True, split="val") and "사람이 확인합니다" in use["sentence"]
     unused = dict(used=False, reason="file_missing")   # the other record of the same fact says the same
     assert use == from_evaluation(dict(task="classification"), dict(split="val", validationPolicy=policy, pretrainedWeights=unused),
                                   {}, [], False)
@@ -86,6 +110,7 @@ def test_segmentation_compares_validation_photos_at_current_threshold():
     assert use["missed"] == 5
     assert use["code"] == "not_usable"
     assert "검증 사진" in use["sentence"]
+    assert (use["split"], use["total"]) == ("val", 10) and sum(use["cells"].values()) == 10
 
 
 def test_clean_validation_cannot_erase_test_misses_at_the_current_threshold():
@@ -96,6 +121,7 @@ def test_clean_validation_cannot_erase_test_misses_at_the_current_threshold():
     assert use["missed"] == use["defects"] == 7
     assert use["code"] == "not_usable"
     assert "검증 사진" not in use["sentence"]
+    assert (use["split"], use["total"]) == ("test", 12) and sum(use["cells"].values()) == 12
 
 
 def test_the_table_holds_every_compared_photo_once():
@@ -112,13 +138,19 @@ def test_the_table_holds_every_compared_photo_once():
 def test_the_bound_is_one_number_with_and_without_misses():
     clean = answer(counts(defects=9))
     assert clean["missUpper95"] == 28.4 and "28.4%" in clean["bound"]
+    assert clean["missUnits"] == 9
     parts = answer(counts(defects=9), units=6)
     assert parts["missUpper95"] == 39.4 and "39.4%" in parts["bound"]
+    assert parts["missUnits"] == 6
     missed = answer(counts(good=8, defects=9, missed=4))
     assert missed["bound"] is None and missed["missUpper95"] == 74.9
+    assert missed["missUnits"] == 9
     # A missed photo is not assigned to a part.
     assert answer(counts(good=8, defects=9, missed=4), units=6)["missUpper95"] is None
     assert answer(counts(good=8, defects=9, missed=4), units=9)["missUpper95"] == 74.9
+    # The percentage and what it was counted on come and go together.
+    unknown = answer(counts(good=8, defects=9, missed=4), units=6)
+    assert unknown["missUpper95"] is None and unknown["missUnits"] is None and answer({})["missUnits"] is None
     assert answer(counts(6, 0))["missUpper95"] is None and answer({})["missUpper95"] is None
 
 
@@ -133,3 +165,12 @@ def test_the_bound_is_one_number_with_and_without_misses():
 ])
 def test_the_step_and_the_short_class_come_with_the_sentence(use, step, short):
     assert (use["step"], use["short"], use["shortLabel"]) == (step, short, None)
+
+
+def test_the_next_step_of_a_good_model_names_a_way_to_automatic_pass_only_where_there_is_one(monkeypatch):
+    from backend import release_gate
+
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    assert answer(counts(6, 6))["action"] == "검사에서 합격 후보를 확인하십시오."
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", True)
+    assert answer(counts(6, 6))["action"] == "자동 합격 조건을 확인하십시오."

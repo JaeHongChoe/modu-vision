@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { expect, type Page, type Route } from '@playwright/test';
 import { sbStart } from '../src/messages.sbStart';
 import { partImage, png } from './images';
+import { OPENED_ENV } from './opened';
 
 /** 실제 백엔드로 도는 사이트 기능 시험의 공통 도구. 사진은 모두 시험이 만든 합성 PNG다. */
 export const DOCS = resolve(fileURLToPath(new URL('../docs', import.meta.url)));
@@ -67,7 +68,15 @@ export async function unrouteSettled(page: Page) {
 export async function fixture(module: string, ...args: string[]): Promise<string> {
   const { stdout } = await run(
     (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
-    ['-m', 'web.e2e-http.' + module, join(process.env.MV_E2E_TMP!, 'projects'), ...args],
+    [
+      '-m',
+      // 두 잠금을 연 서버의 자료는 같은 값으로 연 프로세스가 쓴다.
+      ...(process.env.MV_E2E_TMP === process.env[OPENED_ENV + 'MV_E2E_TMP']
+        ? ['web.e2e-line.serve_opened', module]
+        : ['web.e2e-http.' + module]),
+      join(process.env.MV_E2E_TMP!, 'projects'),
+      ...args,
+    ],
     { cwd: resolve('..'), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
   );
   return stdout;
@@ -201,20 +210,39 @@ export async function untilWhileMoving<T>(
   }
 }
 
+/** 프로젝트에서 지금 도는 학습의 상태·단계·회차·스텝. 자동 학습이면 후보마다의 것이다. */
+async function trainingMoves(projectId: string) {
+  interface Moves {
+    state: string;
+    stage?: string | null;
+    epoch?: number | null;
+    step?: number | null;
+  }
+  const project = await api<{ latestSearchId: string | null; latestJob: { id: string } | null }>(
+    `/projects/${projectId}`,
+  );
+  const said = (m: Moves) => [m.state, m.stage, m.epoch, m.step].join(' ');
+  const moves = [];
+  for (const id of [project.latestSearchId, project.latestJob?.id])
+    if (id) {
+      const job = await api<Moves & { candidates?: { state: string; progress?: Moves }[] }>(
+        `/projects/${projectId}/jobs/${id}`,
+      );
+      moves.push(said(job), ...(job.candidates ?? []).map((c) => said(c.progress ?? c)));
+    }
+  return moves.join(' | ');
+}
+
 /**
- * 화면에서 시작한 실제 CPU 학습이 끝나 결과 화면이 열릴 때까지 기다린다. 진행 막대가 2분 안에 움직이는 동안에는
- * 기한의 4배까지 더 기다리고, 멈춘 학습은 기한에 실패한다.
+ * 화면에서 시작한 실제 CPU 학습이 끝나 결과 화면이 열릴 때까지 기다린다. 서버가 2분 안에 새 단계·회차·스텝을 알리는 동안에는
+ * 기한의 4배까지 더 기다리고, 멈춘 학습은 기한에 실패한다. 화면의 막대로는 알 수 없다: 처음부터 학습하는 모델은 첫 단계의
+ * 길이를 몰라 회차만 말하고 막대에 값을 두지 않는다 (4코어 CPU에서 53초부터 692초까지였고, 학습은 952초에 끝났다).
  */
 export async function resultWhileMoving(page: Page, ms: number) {
+  const projectId = /\/p\/([^/]+)/.exec(page.url())?.[1] as string;
   await untilWhileMoving(
     '학습 뒤 결과 화면',
-    async () => ({
-      url: page.url(),
-      progress: await page
-        .locator('#main [role="progressbar"]')
-        .evaluateAll((bars) => bars.map((b) => b.getAttribute('aria-valuenow')).join(','))
-        .catch(() => ''),
-    }),
+    async () => ({ url: page.url(), progress: await trainingMoves(projectId) }),
     (v) => /\/result$/.test(new URL(v.url).pathname),
     (v) => v.progress,
     ms,
@@ -367,7 +395,8 @@ export async function confirmScratchStart(page: Page, waitMs = 15_000) {
     ? page.locator('.adv-screen').filter({
         hasNot: page.getByText('현재 사진 수와 학습 조건을 확인하고 있습니다.'),
       })
-    : page.locator('.s3:not(.adv-screen):has(.recap)');
+    : // 세 줄의 자리는 읽는 동안에도 있다. 학습 조건을 다 읽은 뒤에야 확인란이 있는지 알 수 있다.
+      page.locator('.s3:not(.adv-screen):has(.recap[aria-busy="false"])');
   const selector = '.start-confirm input[type=checkbox]';
   const required = await screen.evaluate((el, css) => !!el.querySelector(css), selector, {
     timeout: waitMs,
@@ -425,13 +454,16 @@ export async function requirePassCandidates(
   }
 }
 
-/** 학습을 시작하고 끝날 때까지 기다린다. 끝난 모델 id를 돌려준다. */
+/**
+ * 학습을 시작하고, 그 학습이 완료되어 프로젝트의 최근 모델이 될 때까지 기다린다. 그 모델의 id를 돌려준다.
+ * 실패하거나 중지된 학습은 상태와 이유를 적어 실패시킨다. 그때 프로젝트의 최근 모델은 이전 학습의 것이다.
+ */
 export async function trainFast(projectId: string): Promise<string> {
   const job = await api<{ id: string }>(`/projects/${projectId}/training`, {
     speed: 'fast',
     confirmations: ['pretrained_required'],
   });
-  await untilWhileMoving(
+  const ended = await untilWhileMoving(
     '학습',
     () =>
       api<{
@@ -439,15 +471,24 @@ export async function trainFast(projectId: string): Promise<string> {
         stage?: string | null;
         epoch?: number | null;
         step?: number | null;
-        error?: string;
+        code?: string | null;
+        error?: string | null;
       }>(`/projects/${projectId}/jobs/${job.id}`),
     (j) => ['done', 'failed', 'stopped'].includes(j.state),
     (j) => [j.state, j.stage, j.epoch, j.step].join('|'),
     600_000,
   );
-  const project = await api<{ latestModelId: string | null }>(`/projects/${projectId}`);
-  if (!project.latestModelId) throw new Error('학습한 모델이 없습니다.');
-  return project.latestModelId;
+  if (ended.state !== 'done')
+    throw new Error(
+      `학습이 완료되지 않았습니다: ${job.id} ${ended.state} ${ended.code ?? ''} ${ended.error ?? ''}`,
+    );
+  await until(
+    '학습한 모델이 최근 모델이 됨',
+    () => api<{ latestModelId: string | null }>(`/projects/${projectId}`),
+    (project) => project.latestModelId === job.id,
+    60_000,
+  );
+  return job.id;
 }
 
 /** 회전한 긴 막대 하나가 있는 128×128 합성 부품 사진. 막대의 정답 회전 박스를 함께 돌려준다. */

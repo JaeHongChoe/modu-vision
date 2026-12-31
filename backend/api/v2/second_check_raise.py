@@ -25,7 +25,7 @@ import json
 import sqlite3
 from contextlib import closing
 
-from . import decision_records, live_copies, notice_follow, review_claims, store
+from . import carried, decision_records, live_copies, notice_follow, review_claims, store
 
 REASON, OFF = "second_check_pending", "second_check_off"
 FOLLOW = "secondCheckFollow"
@@ -57,6 +57,18 @@ def _spec(db):
         return {}
 
 
+def _inspected_passes(db):
+    """The records of inspected photos a person passed, from the index of the inspected ones and a page at a time: while a
+    reading of the ledger goes on, nothing can be stored there. The index still names a record that was damaged in the file
+    since, which is no pass whatever the setting."""
+    after = ""
+    while page := db.execute(f"""select id,case when json_valid(body) then
+                                               case when json_extract(body,'$.humanVerdict')='OK' then body end end
+                                 from mes.decisions where {carried.INSPECTED} and id>? order by id limit 500""", (after,)).fetchall():
+        after = page[-1][0]
+        yield from (row for row in page if row[1])
+
+
 def single_passes(project, state, other):
     """The people's passes whose waiting for a second person differs between the two states of the project's settings, and
     those of them that wait with ``other``: two sets of record identifiers. Read from the ledger, which keeps the records
@@ -65,9 +77,7 @@ def single_passes(project, state, other):
     if not (directory / decision_records.FILE).is_file():
         return changed, waiting
     with decision_records.connection(directory) as db:
-        for identifier, body in db.execute("""select id,body from (select id,case when json_valid(body) then body end as body
-                                              from mes.decisions) where json_extract(body,'$.humanVerdict')='OK'
-                                              and json_extract(body,'$.source') in ('run','watch')"""):
+        for identifier, body in _inspected_passes(db):
             row = json.loads(body)
             decision_records.restore_sorting(row, directory, modes)
             if row.get("sorting"):
@@ -160,11 +170,39 @@ def _follow(project, actor):
                 unread += 1
                 unstarted.say(store.v2_dir(project), what, exc)
         moved += live_copies.compare(project)   # the copies of deleted inspections follow their records too
+        _corrections(project, state)
     if not unread:
         _done(project, intent)
     if moved:
         live_copies.settle(project)
     return moved
+
+
+def _corrections(project, state):
+    """The setting changes the shown verdict without rewriting its body.
+    Include deleted inspections and photos without a copy. Read the same
+    index as the preview and release the writer after each page.
+    """
+    from . import record_recovery
+
+    with decision_records.connection(store.v2_dir(project)) as db:
+        if not db.execute("select 1 from mes.notice_told limit 1").fetchone():
+            return
+        after = ""
+        while True:
+            db.execute("begin immediate")
+            rows = db.execute(f"""select id,cast(body as blob) from mes.decisions
+                where {carried.INSPECTED} and id>? order by id limit ?""", (after, notice_follow.STEP)).fetchall()
+            changed = {}
+            for identifier, body in rows:
+                row = record_recovery.readable(body) or {}
+                if row.get("humanVerdict") == "OK" and not row.get("sorting"):
+                    changed[identifier] = decision_records.correction_pass(row, state)
+            decision_records.correction_warnings(db, changed=changed)
+            db.commit()
+            if len(rows) < notice_follow.STEP:
+                break
+            after = rows[-1][0]
 
 
 def _done(project, intent):

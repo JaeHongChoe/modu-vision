@@ -3,6 +3,8 @@
 # returned, the real release goes through, and a person returns from it: at once, after a photo was passed and copied, and
 # from the backup. Everything is installed, started and stopped in a private scratch folder; no systemd unit is registered.
 # Usage (development server, private TMPDIR):  upgrade_comparison.sh OLD_COMMIT NEW_COMMIT
+# No evidence for a release: the hosted customer life does not run it (docs/rebuild/customer-life-2026-12-30.md). It is kept
+# for the one thing that journey has not, a release that lets rejects through and is blocked by the comparison of the update.
 # The service is always stopped. The scratch folder is removed after success and kept after a failure.
 set -euo pipefail
 umask 077
@@ -212,18 +214,36 @@ with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
     said = dict(decision="OK", revision=0, policyRevision=require(api.get(run))["policyRevision"], override=True)
     rejected = next(row for row in require(api.get(run + "/photos"))["items"] if row["decision"] is None and row["verdict"] != "OK")
     require(api.post(f"{run}/photos/{rejected['id']}/decision", json=said))
+    kept, = [row for row in require(api.get(run + "/photos"))["items"] if row["decision"] == "OK" and row["id"] != rejected["id"]]
+    (data.parent / "photos").write_text("".join(f"{line}\n" for line in (   # the file names of the copies (live_copies)
+        f"{kept['id']}-{kept['name']}", f"{rejected['id']}-{rejected['name']}",
+        "불합격" if rejected["verdict"] == "NG" else "재검")), encoding="utf-8")
     require(api.post(run + "/copy", json={"folder": "sorted"}))
     live_copies.settle(_load_project_unfenced(folder), wait=None, join=True)
 PY
     "$root/controller" start
     running "$new"
-    [[ $(find "$root/out" -path "*/합격/*" -type f | wc -l) == 2 ]] || { find "$root/out" >&2; exit 1; }
+    copies_expected || { find "$root/out" >&2; exit 1; }
+}
+copies() { (cd "$root/out" && find . -type f -exec sha256sum {} + | LC_ALL=C sort); }
+# What has to lie where after the return, by photo and content: every copy as it was made, only that of the overridden
+# photo with the photos of its own verdict. Before the return both, the old pass and the new one, are in the pass folder.
+copies_expected() {
+    local kept given folder digest file
+    { read -r kept; read -r given; read -r folder; } < "$root/photos"
+    [[ $(find "$root/out" -path "*/합격/*" -type f -printf '%f\n' | LC_ALL=C sort) == \
+        "$(printf '%s\n' "$kept" "$given" | LC_ALL=C sort)" ]] || return 1
+    copies | while read -r digest file; do
+        if [[ ${file##*/} == "$given" ]]; then file="${file%/*/*}/$folder/$given"; fi
+        printf '%s  %s\n' "$digest" "$file"
+    done | LC_ALL=C sort > "$root/expected-copies"
 }
 # After the return the photo is a reject again and its copy lies with the rejects; the pass of the old release stays.
 copies_follow() {
-    if [[ $(find "$root/out" -path "*/합격/*" -type f | wc -l) != 1 || $(find "$root/out" -type f | wc -l) != 10 ||
+    if [[ ! -s $root/expected-copies || $(copies) != "$(cat "$root/expected-copies")" ||
+          $(find "$root/out" -path "*/합격/*" -type f | wc -l) != 1 || $(find "$root/out" -type f | wc -l) != 10 ||
           -n $(find "$root/out" -name ".*" -print -quit) ]] || ! grep -q "합격 폴더의 사본 1장을 뺐습니다" "$1"; then
-        find "$root/out" >&2; tail -60 "$1" >&2; exit 1
+        echo "the copies do not follow the return"; find "$root/out"; tail -60 "$1"; exit 1
     fi
 }
 

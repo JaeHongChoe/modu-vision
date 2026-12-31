@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openDecidedElsewhere } from './confirm';
 
 test('다른 사람의 불합격을 되돌리기 전에 다른 의견으로 기록됨을 알립니다', async ({ page }) => {
   await page.goto(
@@ -19,10 +20,7 @@ test('다른 사람의 불합격을 되돌리기 전에 다른 의견으로 기�
     page.getByText(/다른 곳에서 먼저 확정되거나 되돌려져 기록하지 않았습니다/).first(),
   ).toBeVisible();
   await page.keyboard.press('Escape');
-  const rejected = page.locator('table.run-table tbody tr', {
-    hasText: '불합격으로 확정 · 다른 사용자',
-  });
-  await rejected.getByRole('button').first().click();
+  await openDecidedElsewhere(page);
   await expect(review).toContainText('다른 사용자');
   // X11: 단추와 안내가 되돌리기가 아니라 다른 의견의 기록이라고 누르기 전에 말한다.
   await expect(review.getByRole('button', { name: '확정 되돌리기' })).toHaveCount(0);

@@ -10,14 +10,18 @@ import { weak as W } from '../../messages.weak';
  */
 export function DenseReadingView({ reading: d, unit }: { reading: DenseReading; unit: string }) {
   const admin = useCanAdminister();
-  if (d.next === 'boxLimit')
+  const next = d.next && (
+    <p className="weak-next">
+      <strong>{W.nextTitle}</strong>{' '}
+      {d.next === 'pretrainedServer' && !admin ? P.serverAfter : W.next[d.next]}
+    </p>
+  );
+  if (d.incomplete)
     return (
       <div className="dense-reading" data-testid="dense-reading">
         <p>{W.limited}</p>
         {d.pretrained && <p className="small muted">{W.pretrainedFact[d.pretrained]}</p>}
-        <p className="weak-next">
-          <strong>{W.nextTitle}</strong> {W.next.boxLimit}
-        </p>
+        {next}
       </div>
     );
   const split = server.splitWord(d.split);
@@ -62,12 +66,7 @@ export function DenseReadingView({ reading: d, unit }: { reading: DenseReading; 
       {!causeInTitle && d.pretrained && (
         <p className="small muted">{W.pretrainedFact[d.pretrained]}</p>
       )}
-      {d.next && (
-        <p className="weak-next">
-          <strong>{W.nextTitle}</strong>{' '}
-          {d.next === 'pretrainedServer' && !admin ? P.serverAfter : W.next[d.next]}
-        </p>
-      )}
+      {next}
     </div>
   );
 }

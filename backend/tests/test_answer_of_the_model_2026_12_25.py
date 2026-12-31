@@ -159,6 +159,7 @@ def test_a_confirmed_reject_of_the_model_is_a_catch_only_for_files_that_are_prov
     assert after(plant, run, "NG", override=True) == gives(caught=int(change == SAME))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("change", CHANGES)
 def test_a_pass_that_the_files_took_back_is_a_miss_of_that_pass(plant, monkeypatch, change):   # noqa: F811
     """Automatic pass is open: the photo would have passed without anybody looking. A reject says what a reject of a pass that
@@ -231,6 +232,61 @@ def test_a_learned_enhancement_keeps_the_answer_of_the_model(plant, monkeypatch,
     assert field_evidence.model_answer(result, dict(task="classification", policy={})) is good
 
 
+@pytest.mark.parametrize("reason", ["model_deleted", "not_found", "line_model_mode", "enhancement_mismatch", "unsupported_model"])
+def test_no_field_draw_for_a_model_that_could_not_judge(plant, monkeypatch, reason):  # noqa: F811
+    judging(monkeypatch, plant.project, dict(verdict="REVIEW", reason=reason, processingError=reason))
+    run = inspected(plant)
+    assert photo(plant.manager, run)["verdict"] == "REVIEW"
+    assert not stored(plant, run).get("fieldAssignment")
+
+
+def test_learned_enhancement_does_not_open_a_field_draw(plant, monkeypatch):  # noqa: F811
+    from backend.api.v2.enhancement_options import EnhancementRecipe
+
+    spec = EnhancementRecipe(name="화질 개선", method="realesrnet").resolved()
+    write_model(weights(plant.project).parent, enhancement=spec)
+    with store.edit_job(plant.project, "model") as job:
+        job["enhancement"] = spec
+    monkeypatch.setattr(inspection, "classifier", lambda *_: None)
+    monkeypatch.setattr(routes, "_field_policy", lambda *_: dict(fieldConfig=config("model"), effectiveThreshold=.8,
+                                                               effectiveDefectThreshold=.8, reviewAllNormal=False))
+    monkeypatch.setattr(inspection, "run_policy", inspection.policy_view)
+    judging(monkeypatch, plant.project, dict(GOOD["classification"], verdict="REVIEW",
+                                           reason="learned_enhancement_requires_review", heldModelGood=True))
+    run = inspected(plant)
+    assert photo(plant.manager, run)["verdict"] == "REVIEW"
+    assert not stored(plant, run).get("fieldAssignment")
+
+
+@pytest.mark.parametrize("reason", ["calibration_processing_failed", "insufficient_good_score_variation"])
+@pytest.mark.parametrize("good, word", [(True, "OK"), (True, "NG"), (False, "NG")])
+def test_a_held_score_can_charge_a_miss_but_never_give_credit(plant, monkeypatch, reason, good, word):  # noqa: F811
+    from backend.api.v2 import anomaly
+
+    scores = [.2, .2] if reason == "insufficient_good_score_variation" else [.2, .3, None]
+    rows = [dict(photoId=f"g{i}", split="val", label="good", score=score) for i, score in enumerate(scores)]
+    rows.extend(dict(photoId=split, split=split, label="defect", score=.9) for split in ("val", "test"))
+    facts = anomaly.assessment(rows, {}, "model", .1, require_release=True, field_gate=True)
+    assert facts["reason"] == reason
+    policy = field_evidence.configuration("model", facts, {})
+    assert policy["baseReason"] == reason
+    monkeypatch.setattr(inspection, "run_policy", lambda *_: dict(
+        fieldConfig=policy, fieldReason=reason, reviewThreshold=facts["threshold"],
+        normalLabel="good", automaticPassSuspended=True))
+    score = .1 if good else .7
+    verdict = anomaly.decision(score, facts)
+    assert verdict == "REVIEW"
+    would_pass = anomaly.decision(score, dict(facts, reason=None)) == "OK"
+    judging(monkeypatch, plant.project, dict(facts, score=score, regions=[], verdict=verdict, heldModelGood=would_pass),
+            task="anomaly")
+    run = inspected(plant)
+    assert photo(plant.manager, run)["verdict"] == "REVIEW"
+    record = stored(plant, run)
+    assert record["fieldAssignment"]["wouldPass"] is good
+    assert after(plant, run, word) == gives(missed=int(good and word == "NG"))
+
+
+@pytest.mark.usefixtures("opened_release")
 def test_a_hold_after_the_draw_leaves_the_miss_of_the_pass(plant, monkeypatch):   # noqa: F811
     """Automatic pass is open and a part of the picture is hidden from the model: the pass it gave is held afterwards."""
     open_rule(plant)
@@ -274,6 +330,7 @@ def test_the_same_in_a_live_inspection(plant, monkeypatch, tmp_path_factory, cha
 
 # ---------------------------------------------------------------- the line
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("word", ["NG", "OK"])
 @pytest.mark.parametrize("change", CHANGES)
 def test_the_same_on_the_line(sender, monkeypatch, change, word):   # noqa: F811
@@ -328,6 +385,7 @@ def is_observed(project, identifier, reject):
     assert {name: now[name] - before[name] for name in COUNTS} == gives(observedPassMiss=1, missed=1)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_answer_that_repeats_a_persons_reject_is_a_pass_taken_back_on_the_line(sender, monkeypatch):   # noqa: F811
     api, base, project, infer, _ = sender
     answer = repeats_a_reject(api, base, project, monkeypatch,
@@ -336,6 +394,7 @@ def test_an_answer_that_repeats_a_persons_reject_is_a_pass_taken_back_on_the_lin
         base + f"/line-decisions/{answer['decisionId']}/confirmation", json=dict(revision=0, verdict="NG")))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_answer_that_repeats_a_persons_reject_is_a_pass_taken_back_in_a_folder(plant, monkeypatch):   # noqa: F811
     api = plant.manager
     open_rule(plant)

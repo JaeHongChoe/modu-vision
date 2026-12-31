@@ -1,14 +1,16 @@
+import { countWaiting } from './waitingCount';
 /**
  * 폴더 검사의 순수 계산. 서버 규칙(backend/api/v2/inspection.py)을 따른다:
  * - 처리하지 못한 사진은 합격이 아니라 재검(이유 code)으로 기록된다 (fail closed).
  * - 재검은 사람이 한 번 확정할 수 있다 (합격/불합격, 종류 분류에서는 모델 종류 하나).
  */
-import { inputState } from '../messages.inputState';
+import { inputState, liveTitle } from '../messages.inputState';
 import { formatShortId } from './format';
 import { modelNumber } from './modelNames';
 import { carryNotice, stoppedRun, watchHistory } from '../messages.inspect';
 import { calibration } from '../messages.calibration';
 import { evidence } from '../messages.evidence';
+import { release } from '../messages.release';
 import { watchPeriod } from '../messages.sfRun';
 import type {
   CarriedDecision,
@@ -17,7 +19,7 @@ import type {
   InspectionRun,
   InspectionVerdict,
 } from '../api/inspection';
-import { isActiveRun } from '../api/inspection';
+import { isActiveRun, isOpenRun } from '../api/inspection';
 import { inspection as M, verdictWord } from '../messages';
 import { overview } from '../messages.operation';
 import type { TaskKind, Verdict } from '../api/types';
@@ -190,14 +192,16 @@ export const openReviewCount = (
 export const waitsToStore = (run: Pick<InspectionRun, 'state' | 'waitsForFile'>): boolean =>
   run.state === 'running' && Boolean(run.waitsForFile);
 
+/** 실시간 검사에 새 사진이 오는가 (서버의 판단). 답을 받지 못했으면 받는 중이라고 하지 않는다. */
+export type Reception = 'receiving' | 'silent' | 'checking' | 'unknown';
+
 /** 검사의 상태를 한 마디로 (오늘, 검사 목록, 운영 현황) */
 export const runStateText = (
   run: Pick<InspectionRun, 'state' | 'waitsForFile' | 'watch'>,
-  silent = false,
+  reception: Reception = 'unknown',
 ): string => {
   if (waitsToStore(run)) return M.waitingState;
-  if (run.watch && run.state === 'running')
-    return silent ? inputState.silent : inputState.receiving;
+  if (run.watch && run.state === 'running') return inputState[reception];
   return M.state[run.state];
 };
 
@@ -214,16 +218,16 @@ export function reviewQueue(runs: readonly InspectionRun[]) {
       (b.createdAt ?? '').localeCompare(a.createdAt ?? '') ||
       b.id.localeCompare(a.id),
   )[0];
-  return {
-    first,
-    runs: open.length,
-    total: open.reduce((n, r) => n + r.reviewCount, 0),
-    /** total 가운데 다른 사람만 끝낼 수 있는 합격: 두 번째 사람의 확인(판정하는 검사자에게는 알리지 않는다)이나 불합격을 판정한 사람의 판정이 남았다 */
-    waiting: open.reduce((n, r) => n + r.reviewCount - openReviewCount(r), 0),
-    /** waiting 가운데 같은 사진을 불합격으로 판정한 사람의 판정을 기다리는 합격 */
-    others: open.reduce((n, r) => n + (r.othersRejectCount ?? 0), 0) || undefined,
-    trialCount: open.reduce((n, r) => n + (r.trial ? r.reviewCount : 0), 0),
-  };
+  const { total, trialCount, waiting, others } = countWaiting(
+    open.map((r) => ({
+      total: r.reviewCount,
+      trialCount: r.trial ? r.reviewCount : 0,
+      // 다른 사람만 끝낼 수 있는 합격 가운데 같은 사진의 불합격을 판정한 사람을 기다리는 수가 others다.
+      waiting: r.reviewCount - openReviewCount(r),
+      others: r.othersRejectCount ?? 0,
+    })),
+  );
+  return { first, runs: open.length, total, trialCount, waiting, others: others || undefined };
 }
 
 export function secondCheckAttention(run: InspectionRun) {
@@ -282,6 +286,15 @@ export function runHeadline(run: InspectionRun): RunHeadline {
   }
 }
 
+/** 한 검사의 화면 제목. 실시간 검사는 새 사진이 들어온다고 서버가 답한 때에만 검사하는 중이라고 한다. */
+export function runTitle(run: InspectionRun, reception: Reception = 'unknown'): string {
+  if (isOpenRun(run) && waitsToStore(run)) return M.runTitle.waiting;
+  const headline = runHeadline(run);
+  return headline === 'watching' && reception !== 'receiving'
+    ? liveTitle(reception)
+    : M.runTitle[headline];
+}
+
 /** 처리하지 못한(판정되지 않은) 사진 수. 진행 중에는 아직 처리 전이므로 0으로 센다. */
 export const unprocessedCount = (run: InspectionRun): number =>
   isActiveRun(run.state) ? 0 : Math.max(0, run.total - run.processed);
@@ -297,12 +310,12 @@ export const unadmittedCount = (run: InspectionRun) =>
     : 0;
 
 /** 처리 중·중단·중지 여부와 재검 대기 수에 포함되지 않는 사진을 한 장씩 확인 중에도 알린다. */
-export function reviewRunStatus(run: InspectionRun) {
+export function reviewRunStatus(run: InspectionRun, reception: Reception = 'unknown') {
   if (isActiveRun(run.state)) {
     const status = waitsToStore(run)
       ? M.waitingState
       : run.watch && run.state === 'running'
-        ? M.runTitle.watching
+        ? runTitle(run, reception)
         : M.state[run.state];
     return {
       warning: false,
@@ -361,6 +374,20 @@ export function reviewReason({
   if (reason && Object.hasOwn(M.reasons, reason)) return M.reasons[reason];
   if (reason && reasonCode === reason && reasonMessage?.trim()) return reasonMessage;
   return M.reasonUnknown;
+}
+
+/** 자동 합격을 열지 않는 버전의 문장이 든 사유인가 */
+export const saysHold = (reason: string | null | undefined): boolean =>
+  !!reason?.includes(release.automaticPass);
+
+/**
+ * 그 문장은 한 화면에 한 번만 온전히 쓴다. 표의 행과 이미 말한 화면에서는 짧은 표시로 바꾼다.
+ * 남는 사유가 자동 합격을 보류한다고 이미 말하면 짧은 표시도 덧붙이지 않는다.
+ */
+export function shortHold(reason: string): string {
+  if (!saysHold(reason)) return reason;
+  const rest = reason.replaceAll(release.automaticPass, '').trim();
+  return /자동 합격을 보류/.test(rest) ? rest : `${rest} ${evidence.flag.held}.`.trim();
 }
 
 /**
@@ -656,6 +683,7 @@ const UNJUDGED = new Set([
   'removed_before_inspection',
   'stopped_without_copy',
   'kept_photo_unused',
+  'secured_copy_changed',
   'model_evidence_unavailable',
   'model_not_ready',
 ]);
@@ -665,6 +693,7 @@ const WITHOUT_PHOTO = new Set([
   'removed_before_inspection',
   'stopped_without_copy',
   'kept_photo_unused',
+  'secured_copy_changed',
 ]);
 
 /** 사진 없이 남은 기록. 판정할 수 없어 사람은 부품을 어떻게 처리했는지 적고 닫기만 한다 (판정이 아니다). */
@@ -692,6 +721,10 @@ export const isUnconfirmedReject = (row: InspectionRow): boolean =>
 
 export const canDecide = (row: InspectionRow): boolean =>
   asksDecision(row) || isCarried(row) || canOverride(row);
+
+/** 목록의 단추가 ‘확인’인가: 사람의 판정이나 두 번째 확인이 남은 사진이다. 나머지는 열어 보는 것뿐이므로 ‘보기’다. */
+export const asksReview = (row: InspectionRow): boolean =>
+  asksDecision(row) || (!row.handled && row.secondCheck === 'pending');
 
 /** 되돌리기를 서버가 받는가. 이전 서버는 알려 주지 않으므로 받는 것으로 둔다. */
 export const canUndo = (row: InspectionRow): boolean =>

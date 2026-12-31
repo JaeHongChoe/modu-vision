@@ -55,6 +55,17 @@ for (const keep of [true, false]) {
     await expect(panel).toContainText('‘양품’으로 이미 저장한 25장은 그대로 남습니다.');
     await expect(panel).toContainText('‘양품’으로 올리던 사진 2장이 남아 있습니다.');
     expect(sent).toBe(1);
+    if (keep && process.env.MV_CAPTURE_DIR)
+      for (const [width, height] of [
+        [1366, 768],
+        [1920, 1080],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        await page.screenshot({
+          path: `${process.env.MV_CAPTURE_DIR}/photos-interrupted-upload-question-${width}-light.png`,
+          animations: 'disabled',
+        });
+      }
     const name = keep ? '‘양품’으로 이어서 보내기' : '앞선 전송을 그만두고 ‘불량’으로 2장 보내기';
     await panel.getByRole('button', { name }).click();
     await expect.poll(async () => (await read()).length).toBe(27);

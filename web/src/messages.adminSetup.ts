@@ -43,6 +43,14 @@ export const summary = {
       disabled: '쓰기 제한을 켜면 서비스가 시작되지 않아 제한 없이 등록했습니다.',
       unknown: '서비스 등록 시 쓰기 제한이 적용되었는지 확인할 수 없습니다.',
     },
+    /** 쓰기 제한을 확인하지 못했을 때 할 일. 설명서의 절 이름은 administrator.md와 같다. */
+    remedy: {
+      unknown:
+        '관리자 안내의 ‘서비스 쓰기 제한’에 따라 서비스 등록(deploy/install-service)을 다시 실행하십시오.',
+      server:
+        '관리자 안내의 ‘서비스 쓰기 제한’에 따라 서버 설정을 확인하고 서비스 등록(deploy/install-service)을 다시 실행하십시오.',
+    },
+    remedyOpen: '쓰기 제한 안내',
     incomplete: '저장 공간을 확인할 수 없습니다. 저장 공간을 열어 다시 확인하십시오.',
     value: (free: string, total: string) => `여유 ${free} · 전체 ${total}`,
     low: (minimum: string) =>
@@ -54,7 +62,7 @@ export const summary = {
       `출력 폴더 ‘${name}’에 검사 사본을 쓰지 못했습니다. ${
         cause === 'full'
           ? '출력 폴더가 있는 디스크의 여유 공간이 부족합니다.'
-          : '출력 폴더를 열거나 쓸 수 없습니다.'
+          : '출력 폴더를 열거나 쓸 수 없습니다. 폴더 경로와 공유 연결, 서비스 계정의 쓰기 권한을 확인하십시오.'
       } 기다리는 사본 ${ko(count)}장.`,
     answer: '사본 정리 확인',
   },
@@ -105,12 +113,12 @@ export const summary = {
   },
   alerts: {
     title: '알림',
-    openSettings: '라인 연동 열기',
+    openSettings: '통보 설정 열기',
     verifyDelivery: '복원 후 웹훅 수신 확인',
     restoreUnknown:
-      '복원 기록에서 웹훅 설정의 제외 여부를 확인할 수 없습니다. 라인 연동에서 수신 주소와 서명 암호를 확인하고 ‘시험 전송’으로 수신 여부를 확인하십시오.',
+      '복원 기록에서 웹훅 설정의 제외 여부를 확인할 수 없습니다. 통보(웹훅)의 수신 주소와 서명 암호를 확인하고 ‘시험 전송’으로 수신 여부를 확인하십시오.',
     restored:
-      '복원 당시 웹훅 설정이 제외되었습니다. 라인 연동에서 수신 주소와 서명 암호를 확인하고 ‘시험 전송’으로 수신 여부를 확인하십시오.',
+      '복원 당시 웹훅 설정이 제외되었습니다. 통보(웹훅)의 수신 주소와 서명 암호를 확인하고 ‘시험 전송’으로 수신 여부를 확인하십시오.',
     none: (projects: number) =>
       projects
         ? `확인한 프로젝트 ${ko(projects)}개에 조치할 알림이 없습니다.`
@@ -474,15 +482,19 @@ export const backups = {
       ? `프로젝트 ${project} · 라인 사진의 보관 기록을 읽지 못해 빠진 사진이 있는지 확인하지 못했습니다. 서버의 로그를 확인하십시오.`
       : `프로젝트 ${project} · 재검·불합격이거나 사람이 판정한 라인 기록 ${ko(n)}건의 보관한 사진이 없거나 검사 당시와 다릅니다. 부품을 직접 확인하십시오. 결정 번호 ${decisions.slice(0, 5).join(', ')}${n > 5 ? ` 외 ${ko(n - Math.min(5, decisions.length))}건` : ''}`,
   accessTitle: '백업할 때로 되돌아온 접근 권한',
-  accessLead: (when: string | null) =>
-    `${when ? `백업 시각 ${when}` : '백업 시각(확인 불가)'} 뒤에 회수한 라인 키, 사용 중지한 계정, 변경한 비밀번호와 회수한 역할은 모두 백업할 때의 상태로 되돌아왔습니다. 회수했던 라인 키로 다시 판정을 요청할 수 있고, 사용 중지했던 계정과 이전 비밀번호로 다시 로그인할 수 있습니다. 목록을 확인하고 라인 키 회수, 계정 사용 중지, 비밀번호와 역할 변경을 다시 하십시오.`,
-  accessMissing:
-    '이 복원 기록에는 되돌아온 라인 키와 계정의 목록이 없습니다. 라인 연동과 사용자 화면에서 직접 확인하십시오.',
+  accessLead: (when: string | null, line: boolean) =>
+    `${when ? `백업 시각 ${when}` : '백업 시각(확인 불가)'} 뒤에 회수한 라인 키, 사용 중지한 계정, 변경한 비밀번호와 회수한 역할은 모두 백업할 때의 상태로 되돌아왔습니다. ${
+      line
+        ? '회수했던 라인 키로 다시 판정을 요청할 수 있고, 사용 중지했던 계정과 이전 비밀번호로 다시 로그인할 수 있습니다. 목록을'
+        : `회수했던 라인 키도 회수하기 전으로 되돌아왔습니다. 이번 버전은 라인에 판정을 보내지 않지만 키는 남아 있으므로, 회수했던 키를 아래 '회수하지 않은 라인 키'에서 찾아 다시 회수하십시오. 사용 중지했던 계정과 이전 비밀번호로는 다시 로그인할 수 있습니다. 아래 목록을`
+    } 확인하고 라인 키 회수, 계정 사용 중지, 비밀번호와 역할 변경을 다시 하십시오.`,
+  accessMissing: (line: boolean) =>
+    `이 복원 기록에는 되돌아온 라인 키와 계정의 목록이 없습니다. ${line ? '라인 연동' : '통보 설정'}과 사용자 화면에서 직접 확인하십시오.`,
   accessScope: '아래는 복원 당시의 목록입니다. 그 뒤에 바꾼 내용은 반영하지 않습니다.',
-  accessKeys: (n: number | null) =>
-    n == null
-      ? '사용할 수 있는 라인 키 · 확인 불가'
-      : `사용할 수 있는 라인 키 ${n ? `${ko(n)}개` : '없음'}`,
+  accessKeys: (n: number | null, line: boolean) => {
+    const listed = line ? '사용할 수 있는 라인 키' : '회수하지 않은 라인 키';
+    return n == null ? `${listed} · 확인 불가` : `${listed} ${n ? `${ko(n)}개` : '없음'}`;
+  },
   accessAccounts: (n: number | null) =>
     n == null ? '계정과 역할 · 확인 불가' : `계정과 역할 ${n ? `${ko(n)}개` : '없음'}`,
   accessOpen: (n: number | null) =>
@@ -570,6 +582,8 @@ export const upgradeComparison = {
     capture_failed: '이전 버전의 답을 기록하지 못함',
     comparison_failed: '새 버전에서 대조를 마치지 못함',
   },
+  /** 보고서의 notices: 대조 결과와 관계없이 이 버전이 바꾸는 것. 문장은 서버가 쓴 그대로 보인다. */
+  noticesTitle: '업그레이드 뒤 달라지는 점',
   findingsTitle: '전환을 막은 항목',
   photosTitle: '판정이 바뀐 사진',
   change: {
@@ -594,6 +608,9 @@ export const upgradeComparison = {
   photos: (judged: number, photos: number) => `${ko(judged)} / ${ko(photos)}장`,
   notPassed: (n: number) =>
     n ? `당시 판정이 불합격·재검 ${ko(n)}장` : '당시 판정이 불합격·재검인 사진 없음',
+  /** held: 두 버전 모두 합격 후보여서 사람이 확인하는 사진. 이 수를 세기 전의 보고서는 모른다(null). */
+  unchanged: (n: number, held: number | null) =>
+    `판정이 같은 사진 ${ko(n)}장 · 그중 합격 후보 ${held === null ? '기록 없음' : `${ko(held)}장`}`,
   count: (n: number) => `${ko(n)}장`,
   score: (n: number, most: number) => (n ? `${ko(n)}장 · 최대 ${most.toFixed(4)}` : '없음'),
   basis: {
@@ -604,9 +621,10 @@ export const upgradeComparison = {
   },
   approvedBy: (by: string, when: string) => `승인 ${by} · ${when}`,
   approve: '이 결과를 승인하고 전환 허용…',
+  newerReport: '더 최근에 작성된 보고서가 있으므로 승인할 때 최신 보고서도 확인하십시오.',
   approveTitle: '막힌 전환 승인',
   approveBody:
-    '표시된 항목만 승인합니다. 승인한 뒤 서버에서 같은 버전으로 업그레이드를 다시 실행하십시오. 그때 대조한 사진에서 승인하지 않은 변화가 나오면 다시 막습니다. 승인한 사람과 사유는 기록에 남습니다.',
+    '표시된 항목만 승인합니다. 승인한 뒤 서버에서 같은 버전으로 업그레이드를 다시 실행하십시오. 승인하지 않은 변화나 새로 읽지 못한 기록이 있으면 전환을 다시 막습니다. 같은 프로젝트와 모델에서 대조한 사진이 줄거나 대조하지 못한 사진이 늘어도 전환을 막습니다. 승인한 사람과 사유는 기록에 남습니다.',
   withoutComparison:
     '이 결과를 승인하면 대조 없이 전환합니다. 다시 실행할 때도 대조하지 못하면 어느 프로젝트에서 사진이 합격으로 바뀌어도 알리거나 막지 않습니다. 먼저 원인을 해결하고 업그레이드를 다시 실행하십시오.',
   withoutBody:
@@ -616,15 +634,32 @@ export const upgradeComparison = {
   unread: (n: number) => `읽을 수 없어 제외한 기록 ${ko(n)}건`,
   unreadNames: (names: string[], total: number) =>
     names.join(', ') + (total > names.length ? ` 외 ${ko(total - names.length)}건` : ''),
-  unreadApproval: '다음 기록은 읽을 수 없어 대조하지 않았습니다. 승인해도 확인한 것이 아닙니다.',
+  unreadApproval:
+    '다음 기록은 읽을 수 없어 판정이 바뀌었는지 알 수 없습니다. 승인해도 확인한 것이 아닙니다.',
   reason: '승인 사유',
   reasonHint: '확인한 사진과 판단 근거를 10자 이상 적으십시오.',
   password: '본인 비밀번호',
   submit: '승인',
   submitting: '승인하는 중',
   cancel: '취소',
+  /** 화면의 보고서를 다시 읽는 동안에는 승인을 보내지 않는다. */
+  rereading: '대조 보고서를 다시 읽고 있습니다. 다 읽은 뒤에 승인할 수 있습니다.',
+  notReread: '대조 보고서를 다시 읽지 못했습니다. 다시 읽은 뒤에 승인할 수 있습니다.',
+  otherSending: '다른 보고서의 승인을 보내고 있습니다.',
+  reportChanged: '대조 보고서가 바뀌었습니다.',
+  /** 적던 승인 칸의 보고서가 목록에서 없어졌다 */
+  reportGone: (older: boolean) =>
+    `승인 사유를 적던 ${older ? '이전 ' : ''}보고서를 더 이상 읽을 수 없습니다. 적은 승인 사유는 지웠습니다.`,
+  /** 마지막으로 보낸 승인이 어떻게 되었는지 */
+  sentApproval: {
+    recorded: '방금 보낸 승인을 기록했습니다.',
+    notRecorded: '방금 보낸 승인은 기록되지 않았습니다.',
+    unknown: '방금 보낸 승인이 기록되었는지 확인할 수 없습니다.',
+  },
+  readChanged:
+    '새 보고서의 내용을 처음부터 확인하십시오. 앞의 보고서에 적은 승인 사유는 지웠습니다.',
   approveFailed: '승인하지 못했습니다. 잠시 뒤 다시 시도하십시오.',
-  approved: '승인을 기록했습니다. 서버에서 같은 버전으로 업그레이드를 다시 실행하십시오.',
+  approved: '승인된 보고서입니다. 서버에서 같은 버전으로 업그레이드를 다시 실행하십시오.',
   referenceTitle: '대조할 기준 자료',
   referenceLead: (recent: number, notPassed: number) =>
     `고정하지 않으면 운영 모델마다 최근 판정한 사진 ${ko(recent)}장과, 그 밖의 불합격·재검 사진을 최근 순으로 ${ko(notPassed)}장까지 대조합니다. 불량 사진이 들어 있는 검사를 고정하면 업그레이드마다 같은 사진으로 대조합니다.`,
@@ -651,7 +686,7 @@ export const upgradeComparison = {
   kept: (previous: string, when: string | null) =>
     `이전 버전 ${previous.slice(0, 12)}의 코드와 데이터를 ${when ?? '확인하지 못한 시각'}까지 보관합니다.`,
   keptOpen:
-    '라인 입력을 다시 연 뒤에는 자동으로 되돌리지 않습니다. 서버에서 아래 명령을 실행하면 먼저 사라질 판정, 놓침, 보류와 취소될 권한·설정 변경의 목록을 표시하고, 그 목록을 확인한 사람이 다시 실행해야 되돌립니다.',
+    '서비스를 다시 연 뒤에는 자동으로 되돌리지 않습니다. 서버에서 아래 명령을 실행하면 먼저 사라질 판정, 놓침, 보류와 취소될 권한·설정 변경의 목록을 표시하고, 그 목록을 확인한 사람이 다시 실행해야 되돌립니다.',
   keptUnfinished:
     '끝나지 않은 업그레이드의 사본입니다. 서버에서 아래 명령으로 이전 버전으로 되돌린 뒤 다시 업그레이드하십시오.',
 };

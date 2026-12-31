@@ -19,11 +19,12 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
+from backend import release_gate
 from backend.api.v2 import stored_values
 
-from . import own_page
+from . import own_page, records_preparing
 DECISIONS = {"review_inspection", "undo_inspection", "review_region", "confirm_line"}
-UNAVAILABLE = "판정 대상이나 변경할 내용을 확인할 수 없습니다. 검사 번호와 사진, 판정 내용을 확인한 뒤 다시 요청하십시오."
+UNAVAILABLE = "판정 대상이나 변경할 내용을 확인할 수 없습니다. 검사와 사진, 판정 내용을 확인한 뒤 다시 요청하십시오."
 CHANGED = "판정이나 검사 기준이 바뀌어 적용하지 않았습니다. 최신 기록을 확인한 뒤 다시 요청하십시오."
 CLAIMED = "다른 사람이 검토 중이므로 판정을 바꾸지 않았습니다. 검토가 끝난 뒤 최신 기록을 확인하십시오."
 IMAGE = "판정할 사진과 검사 기록이 일치하는지 확인할 수 없습니다. 사진 원본과 최신 기록을 확인하십시오."
@@ -431,8 +432,9 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
     recipe = inspection.photo_recipe(db, spec, pid)
     stored_values.apply_photo(row, recipe)
     _require(target.get("decision") != "OK" or row.get("reason") != stored_values.UNREADABLE, stored_values.MESSAGE)
+    if reader and spec.get("mode") != "sorting":   # as the photo gives it (R195)
+        revision = review_claims.told_numbers(db, state or {}, jid, reader, {pid: row["decision"]}).get(pid, revision)
     if plain:
-        revision = review_claims.shown_revisions(db, state or {}, jid, plain, [pid])[pid]   # as the photo gives it (R195)
         row = dict(row, verdict="REVIEW", decision=None, reviewer=None, reviewedAt=None)
         evidence = dict(evidence, regions=decision_records.unanswered_regions(evidence.get("regions"), plain))
     if reader and evidence.get("needsReview") and evidence.get("returnedFor") == SOURCE_WAITING:
@@ -585,6 +587,9 @@ def decision_preview(core, user, name, target):
     from backend.api.v2 import access, decision_records, inspection, line_inference, pass_releases, pass_stops, read_form, review_claims, store
     from backend.api.v2.errors import ApiV2Error
 
+    if name == "confirm_line" and not release_gate.line():
+        # The route refuses it as well. A card would ask a person for a decision that nothing can store.
+        raise HTTPException(403, release_gate.LINE_MESSAGE)
     request = Request({"type": "http", "app": core, "state": {"team_actor": user}})
     project = core.state.context_registry.local_project(target["project_id"], request)
     _require(store.is_v2_project(Path(project["project_dir"])))
@@ -648,6 +653,7 @@ def decision_preview(core, user, name, target):
     except (ValueError, TypeError, KeyError, IndexError, OverflowError):
         raise HTTPException(422, UNAVAILABLE) from None
     except ApiV2Error as exc:
+        records_preparing.refused(exc.status, exc.code)
         if exc.status == 404:
             raise HTTPException(422, UNAVAILABLE) from None
         raise HTTPException(exc.status, exc.message) from None

@@ -26,7 +26,9 @@ import type { LabelChanges, LabelRequestsApi, RecordedMisses } from './labelRequ
 import type { LabelUndoApi } from './labelUndo';
 import type { AccelerationApi } from './acceleration';
 import type { EffectiveAccess, OperationsStatus, ShownNotice, ValidationFacts } from './generated';
+import type { WatchLimit, WatchLimitChange } from './generated';
 import type { PassEvidence } from './passEvidence';
+import type { Release } from './release';
 import type { RoutingForecast, RemovalSummary } from './generated';
 import type { DesignationHistory, DesignationInput, DesignationPreview } from './designation';
 import type { PassCopyAcknowledgement, PassCopyIssues, ReviewedCriterionChange } from './generated';
@@ -217,13 +219,13 @@ export interface Project {
   passEvidence?: PassEvidence | null;
   /** 근거(passEvidence)가 없을 때만: unknown 평가 중이라 아직 모른다 · held 평가하지 못해 자동 합격을 보류한다 */
   passState?: 'unknown' | 'held';
-  /** 목표 미검률 (0~1, 기본 0.05). 담당자가 바꾼다. */
+  /** 놓친 불량 비율 목표 (0~1, 기본 0.05). 담당자가 바꾼다. */
   missRateTarget?: number;
   /** 이 프로젝트 상세와 함께 읽은 판정 기준 버전. HTTP 응답에 없으면 null. */
   policyRevision?: string | null;
   /** 이상 영역: 사람이 확인할 양품 비율 (0~1, 기본 0.1). 다음 학습부터 적용된다. */
   targetReviewShare?: number;
-  /** 담당자에게만: 목표 미검률을 강화하기 전에 자동 합격으로 기록된 판정 번호 (서버 passesBeforeTightening) */
+  /** 담당자에게만: 놓친 불량 비율 목표를 강화하기 전에 자동 합격으로 기록된 판정 번호 (서버 passesBeforeTightening) */
   passesBeforeTightening?: string[];
   /**
    * 학습 중인 모델과 운영 모델의 학습 자료에 견준 지금의 차이 (서버의 inputChanges).
@@ -281,6 +283,8 @@ export interface DownloadedFile {
 }
 
 export interface SampleInfo {
+  /** 이번 버전이 제공하는가 (GET /capabilities의 line, automaticPass) */
+  release: Release;
   unavailableTasks?: Partial<Record<TaskKind, string>>;
   /** 서버가 샘플 프로젝트를 만들 수 있다 (실제 서버는 GET /capabilities의 sampleProject) */
   available: boolean;
@@ -411,7 +415,12 @@ export interface DatasetPage {
 
 /** 프로젝트를 지운 결과: 서버가 지운 양 (영구 삭제) */
 export interface DeleteProjectResult {
+  secondChecks?: number | null;
+  undecided?: number | null;
   name: string;
+  undeliveredCorrections?: number | null;
+  correctionIds?: string[];
+  correctionMessage?: string;
   photos: number;
   models: number;
 }
@@ -692,12 +701,14 @@ export interface Explanation {
     | 'unsupported_model'
     | 'model_missing'
     | 'no_prediction'
+    | 'not_evaluated'
     | 'unreadable'
     | 'no_evidence'
     | 'time_limit'
     | 'busy'
     | 'failed'
     | 'second_check'
+    | 'undecided'
     | 'blind_sample'
     | 'model_files_changed'
     | 'photo_changed'
@@ -893,6 +904,8 @@ export interface JudgeResult {
 export class ApiError extends Error {
   readonly code: string;
   readonly details: string[];
+  /** 서버가 답한 HTTP 상태. 답이 오지 않았으면 없다. */
+  status?: number;
   constructor(code: string, message: string, details: string[] = []) {
     super(message);
     this.name = 'ApiError';
@@ -1001,7 +1014,10 @@ export interface Reevaluation {
     wrong?: number | null;
     missed?: number | null;
     falseRejects?: number | null;
+    /** 사람이 확인할 사진 전체. 부르는 말은 domain/reviewCount가 정한다 */
     review?: number | null;
+    modelReview?: number | null;
+    recordedReview?: number | null;
   } | null;
 }
 
@@ -1235,7 +1251,9 @@ export interface Api {
     input: ReviewedCriterionChange,
     approvalRevision?: string,
   ): Promise<void>;
-  operationsStatus(projectId: string): Promise<OperationsStatus>;
+  operationsStatus(projectId: string, signal?: AbortSignal): Promise<OperationsStatus>;
+  /** 폴더 감시를 지연으로 알리는 기준(초). expected가 지금 값과 다르면 서버가 거절한다 (watch_limit_changed). */
+  saveWatchLimit(projectId: string, input: WatchLimitChange): Promise<WatchLimit>;
   retryOperationalAlert(projectId: string, deliveryId: number): Promise<void>;
   /** 합격 폴더에 없던 사본을 담당자가 확인했다는 기록을 남긴다. 기록하면 운영 현황의 알림에서 빠진다. */
   acknowledgePassCopies(projectId: string, input: PassCopyAcknowledgement): Promise<void>;
@@ -1315,7 +1333,7 @@ export interface Api {
   ): Promise<void | string>;
   setAnomalyOverride?(projectId: string, modelId: string, input: OverrideInput): Promise<void>;
   /**
-   * 담당자: 목표 미검률(0.001~0.5)과 이상 영역의 확인할 양품 비율(0~1)을 바꾼다. 목표를 바꾸면 서버가
+   * 담당자: 놓친 불량 비율 목표(0.001~0.5)과 이상 영역의 확인할 양품 비율(0~1)을 바꾼다. 목표를 바꾸면 서버가
    * 자동 합격의 허용 여부만 다시 판단하고 먼저 허용한 기록을 지운다. 확인할 양품 비율은 다음 학습부터 쓴다.
    */
   setPassTargets?(

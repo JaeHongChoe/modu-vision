@@ -36,6 +36,13 @@ async function sha256(data: ArrayBuffer): Promise<string> {
 
 const fail = (code: string, message: string) => new ApiError(code, message);
 
+/** 서버가 보고서의 notices에 싣는 문장 (backend/upgrade_comparison.py). 프로젝트 이름은 서버처럼 문장 안에 있다. */
+export const FAKE_UPGRADE_NOTICES: readonly string[] = [
+  '이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.',
+  '2공장 조립 라인 외관 검사(체결 부품 앞면과 뒷면) · 판정 기록을 다시 집계해 확인한 양품 12,480개와 검출한 불량 317개를 현장 근거에서 제외했습니다.',
+  '2공장 포장 라인 인쇄 검사(상자 옆면과 윗면) · 판정 기록이 부족해 현장 근거에서 제외한 양품과 불량 수를 알 수 없습니다. 판정 기록과 백업을 확인하십시오.',
+];
+
 export function createFakeSetup(opts: {
   speedUp: number;
   noPretrained: boolean;
@@ -45,6 +52,8 @@ export function createFakeSetup(opts: {
   /** 운영 현황의 사본 알림에 남은 사본의 수. 서버의 관리 요약도 같은 수를 센다 (server_setup._copy_notices) */
   copyNotices?: () => number;
   upgradeBlocked?: boolean;
+  /** 대조 보고서의 notices. 없으면 이 항목이 생기기 전의 보고서처럼 싣지 않는다. */
+  upgradeNotices?: readonly string[];
   copiesQuestion?: boolean;
   unreadable?: boolean;
   operating?: () => Array<{ projectId: string; projectName: string; modelId: string }>;
@@ -222,6 +231,7 @@ export function createFakeSetup(opts: {
                   notPassed: 31,
                   judged: 120,
                   unchanged: blocked ? 117 : 118,
+                  heldCandidates: 14,
                   newPass: blocked ? 1 : 0,
                   lostPass: 2,
                   changed: 0,
@@ -269,6 +279,7 @@ export function createFakeSetup(opts: {
                   ]
                 : [],
               approval,
+              ...(opts.upgradeNotices && { notices: [...opts.upgradeNotices] }),
             },
           ]
         : [],
@@ -296,7 +307,7 @@ export function createFakeSetup(opts: {
   let daysSaved: { days: number; at: string; included: number | null } | null = null;
   const EXISTING_COPIES = 1284;
   // 한 번에 지울 사본이 많아 멈춘 정리. 확인하면 다음에 읽을 때 지운 결과를 보인다.
-  const REMOVAL = { count: 1_250, total: 1_260 };
+  const REMOVAL = { count: 1_250, total: 1_260, until: Date.now() / 1000 - 90 * 86400 };
   let removal: 'asked' | 'confirmed' | 'done' | null = opts.copiesQuestion ? 'asked' : null;
   const reports = (): CopyReports => {
     const now = Date.now() / 1000;
@@ -304,6 +315,7 @@ export function createFakeSetup(opts: {
     return {
       items: [
         {
+          folderId: 'inspection-output',
           name: '검사 결과 보관',
           output: '/srv/inspection/sorted',
           checkedAt: now - 1200,
@@ -645,10 +657,10 @@ export function createFakeSetup(opts: {
       if (removal === 'confirmed') removal = 'done';
       return now;
     },
-    async confirmCopyRemoval(password, _name, count) {
+    async confirmCopyRemoval(password, seen) {
       await sleep(120 / opts.speedUp);
       if (opts.team) confirmed(password);
-      if (removal !== 'asked' || count !== REMOVAL.count)
+      if (removal !== 'asked' || seen.count !== REMOVAL.count)
         throw fail('copy_removal_not_waiting', '확인을 기다리는 사본 정리가 없습니다.');
       removal = 'confirmed';
       return reports();

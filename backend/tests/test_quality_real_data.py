@@ -120,7 +120,13 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         assert held_out["defects"] == result["evaluationFacts"]["defects"] > 0
         assert held_out["missed"] == result["evaluationFacts"]["missed"]
         assert "testCounts" not in current
-        assert dict(current, testCounts=held_out) == dict(policy, releaseRevision=current["releaseRevision"])
+        # What follows the control in force stands apart from the evidence and names the settings it was computed for.
+        forecast = result["settingsForecast"]
+        revision = lambda: api.get(base + f"/models/{job}/routing-forecast").json()["settingsRevision"]  # noqa: E731
+        assert "ordinaryThreshold" not in policy and forecast["settingsRevision"] == revision()
+        assert dict(current, testCounts=held_out) == dict(policy, releaseRevision=current["releaseRevision"],
+                                                          ordinaryThreshold=forecast["ordinaryThreshold"])
+        assert (forecast["counts"], forecast["testCounts"]) == (policy["counts"], held_out)   # nobody has set a threshold yet
         # Without a training cutoff the threshold in force is 1: anything below it would be looser and is refused.
         assert api.patch(base, json={"reviewThreshold": .99}).json()["code"] == "looser_pass_rule"
         changed = api.patch(base, json={"reviewThreshold": 1}).json()["validationPolicy"]
@@ -128,7 +134,17 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         assert changed == api.get(base).json()["validationPolicy"]
         assert changed["reason"] == "trained_from_nothing" and changed["reviewAllNormal"]
         assert changed["effectiveThreshold"] == policy["effectiveThreshold"]
-        assert api.get(endpoint).json() == result
+        # The measured part of the answer is the same to the last figure. Only the forecast moved: it gives what the
+        # control now in force gives and names that revision.
+        after = api.get(endpoint).json()
+        moved = after.pop("settingsForecast")
+        assert after == {key: value for key, value in result.items() if key != "settingsForecast"}
+        assert moved["ordinaryThreshold"] == changed["ordinaryThreshold"] == 1 and moved["counts"] == changed["counts"]
+        assert moved["settingsRevision"] == revision() != forecast["settingsRevision"]
+        for now, before in ((moved["counts"], policy["counts"]), (moved["testCounts"], held_out)):
+            # A higher ordinary threshold sends more photos to a person. It changes neither the photos nor the misses.
+            assert all(now[key] == before[key] for key in ("total", "good", "defects", "missed")) and now["review"] >= before["review"]
+        assert moved["counts"]["review"] + moved["testCounts"]["review"] > policy["counts"]["review"] + held_out["review"]
         from zipfile import ZipFile
         package = api.get(base + f"/models/{job}/package")
         assert package.status_code == 200
@@ -140,12 +156,14 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         restored = api.patch(base, json={"reviewThreshold": None}).json()["validationPolicy"]
         # Restoring a cutoff restores the evidence, never the right to approve from
         # a dialog opened before either edit. Verify the entire policy on a fresh read.
-        revision = api.get(base).json()["validationPolicy"]["releaseRevision"]
-        assert revision.startswith('"release-')
-        assert revision not in (current["releaseRevision"], changed["releaseRevision"])
-        assert restored == dict(current, releaseRevision=revision)
+        released = api.get(base).json()["validationPolicy"]["releaseRevision"]
+        assert released.startswith('"release-')
+        assert released not in (current["releaseRevision"], changed["releaseRevision"])
+        assert restored == dict(current, releaseRevision=released)
         assert restored["reason"] == "trained_from_nothing" and restored["reviewAllNormal"]
-        assert api.get(endpoint).json() == result
+        back = api.get(endpoint).json()
+        assert back.pop("settingsForecast") == dict(forecast, settingsRevision=revision())
+        assert back == {key: value for key, value in result.items() if key != "settingsForecast"}
 
 
 def test_pretrained_preset_uses_operator_cache_and_explicit_setting(tmp_path, monkeypatch):

@@ -80,7 +80,11 @@ def cutoff_remedy(reason, state):
 
 
 def unlearned_defect(state, classes, *, spatial=False):
-    """Compare current names, respecting exact ownership of old names even after a rename or deletion."""
+    """Whether a label with photos is none of the classes that the model learned.
+
+    Each class of the model is taken to the one label of today that it is (``label_names.present``: by its exact name, then by
+    the log, then by another spelling), and only that label is learned. An old catalogue can hold several labels of the same
+    letters, two kinds of defect among them: the spelling of one says nothing about the other."""
     used = state.get("photoLabels")
     if not isinstance(used, list):
         return True
@@ -89,11 +93,10 @@ def unlearned_defect(state, classes, *, spatial=False):
     if not used or not classes or (not spatial and store.explicit_roles(state) and not state.get("normal_label")):
         return False
     current = dict(state, photos={}, labels=list(dict.fromkeys([*state.get("labels", []), *used])))
-    # Resolve exact ownership before comparing spellings. A frozen recipe can contain both forms.
-    known = {store.label_key(label_names.present(current, name, current["labels"])) for name in classes}
-    if not spatial and (good := store.normal_label(current)):
-        known.add(store.label_key(good))
-    return any(store.label_key(name) not in known for name in used)
+    known = {label_names.present(current, name, current["labels"]) for name in classes}
+    if not spatial:
+        known.add(store.normal_label(current))
+    return not known.issuperset(used)
 
 
 def policy(rows, normal, meta, groups, state, model_id):

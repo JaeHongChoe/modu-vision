@@ -8,6 +8,7 @@ import time
 import pytest
 from PIL import Image
 
+from backend import release_gate
 from backend.api.v2 import inspection, routes, store, training_options
 from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import save_good_label, create, png, server, wait
@@ -235,11 +236,13 @@ def test_training_preview_and_estimate_never_submit(server, monkeypatch, install
         "designationBlocker": None, "largePhotos": None,
         "fromNothing": from_nothing,
 
+        # This release opens no automatic pass, so the numbers of its condition are left out and the answer says why
+        # (test_held_out_outlook_2026_12_22 has them for a release that opens it).
         "heldOutOutlook": {
-            "defects": 0, "minimum": 30, "need": 200, "changeable": True, "enough": None,
+            "defects": 0, "minimum": None, "need": None, "changeable": True, "enough": None,
             "now": {"ratios": [.75, .25, 0.], "trainPhotos": 0, "trainDefects": 0, "validationDefects": 0,
                     "testDefects": 0},
-            "notice": None,
+            "notice": None, "notShown": release_gate.AUTOMATIC_PASS_CODE,
         },
         "passLineNotice": None,
     }

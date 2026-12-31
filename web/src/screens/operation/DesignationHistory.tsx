@@ -10,6 +10,7 @@ import { formatDateTime, formatStampSeconds } from '../../domain/format';
 import { operation as M, overview } from '../../messages.operation';
 import { inspection as I, training as T } from '../../messages';
 import { modelNumber, numberedModelTitle, recordedModelName } from '../../domain/modelNames';
+import { separateErrors } from '../../domain/training';
 import { usePersonName } from '../TeamSession';
 import { DesignateDialog } from './DesignateDialog';
 import { HistoryItem as CalibrationHistoryItem } from './CalibrationPanel';
@@ -207,8 +208,8 @@ function Basis({ basis, task }: { basis: ApprovalBasis; task?: TaskKind }) {
       <br />
       {facts ? (
         <>
-          {facts.misclassifiedDefects != null && (
-            <>{M.dialog.wrongGoodCount(facts.misclassifiedDefects)} · </>
+          {separateErrors(facts.misclassifiedDefects, facts.missed) !== null && (
+            <>{M.dialog.wrongGoodCount(facts.misclassifiedDefects!)} · </>
           )}
           {history.approvedPhotos(facts.split, facts.defects, facts.missed)}
           {facts.missedLocations != null && copy.located(facts.missedLocations)}
@@ -298,8 +299,8 @@ function Row({
                       {M.dialog.roleThen} · {M.dialog.normal(e.training?.normal ?? [])}
                     </div>
                     <div>
-                      {trained?.misclassifiedDefects != null && (
-                        <>{M.dialog.wrongGoodCount(trained.misclassifiedDefects)} · </>
+                      {separateErrors(trained?.misclassifiedDefects, trained?.missed) !== null && (
+                        <>{M.dialog.wrongGoodCount(trained!.misclassifiedDefects!)} · </>
                       )}
                       {trained
                         ? M.dialog.splitMissed(trained.split, trained.missed)
@@ -310,8 +311,11 @@ function Row({
                 {threshold != null && <div>{M.dialog.passCutoff(thresholdPercent(threshold))}</div>}
                 {validationMissed != null && trained?.split !== 'val' && (
                   <div>
-                    {e.training?.validationMisclassifiedDefects != null && (
-                      <>{M.dialog.wrongGoodCount(e.training.validationMisclassifiedDefects)} · </>
+                    {separateErrors(
+                      e.training?.validationMisclassifiedDefects,
+                      validationMissed,
+                    ) !== null && (
+                      <>{M.dialog.wrongGoodCount(e.training!.validationMisclassifiedDefects!)} · </>
                     )}
                     {M.dialog.splitMissed('val', validationMissed)}
                   </div>

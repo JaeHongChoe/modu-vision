@@ -34,6 +34,7 @@ import { SegmentationEditor } from './SegmentationEditor';
 import { ReadingData } from '../reading/ReadingData';
 import { EnhancementData } from '../enhancement/EnhancementData';
 import { EmptyDrop, ImportError } from './ImportStates';
+import { PhotoOutcomeNotice } from './PhotoOutcomeNotice';
 import { UploadPanel } from './UploadPanel';
 import { useUpload } from './useUpload';
 import { dataTraining } from '../../domain/dataTraining';
@@ -63,7 +64,8 @@ type Tool = 'import' | 'export' | 'synthetic' | 'snapshots' | 'infoCsv' | 'exclu
 export function DataScreen() {
   const { projectId = '' } = useParams();
   const project = useProject(projectId);
-  if (project.data?.task === 'reading') return <ReadingData project={project.data} />;
+  if (project.data?.task === 'reading')
+    return <ReadingData key={projectId} project={project.data} />;
   if (project.data?.task === 'enhancement') return <EnhancementData project={project.data} />;
   return <GenericDataScreen key={projectId} />;
 }
@@ -275,6 +277,7 @@ function GenericDataScreen() {
 
   const openImport = () => {
     setPickError(null);
+    if (state.phase === 'error' && !isUnknownOutcome(state.error)) dismiss();
     setTool('import');
   };
   const prepare = (files?: File[], labelId?: string) => {
@@ -325,6 +328,7 @@ function GenericDataScreen() {
     ) {
       const detected = anomalyFolderRoles(files);
       if (detected.good + detected.defect + detected.other > 0) {
+        if (state.phase === 'error' && !isUnknownOutcome(state.error)) dismiss();
         setPending({ files, roles: detected, name: selectedFolder(files) });
         return;
       }
@@ -516,6 +520,17 @@ function GenericDataScreen() {
           ? M.leadLocation
           : M.leadClassify
     : needsLabels && (labels.length ? M.leadSecondLabel : M.leadFirstLabel);
+  const leadLine = openingBoard ? (
+    <p className="lead" role="status">
+      {U.openingBoard}
+    </p>
+  ) : ds.inputIssues ? null : goodOnly ? (
+    <GoodOnlyLead confirmed={experiment === 'available'} />
+  ) : (
+    lead && <p className="lead">{lead}</p>
+  );
+  // 사진 칸을 다 읽으면 이 줄이 바뀌거나 없어진다. 전송 결과가 있는 동안에는 그 아래에 두어, 펼친 실패 목록이 움직이지 않게 한다.
+  const leadBelow = state.phase === 'finished';
   return (
     <section className={showBoard ? 'screen data-screen has-board' : 'screen data-screen'}>
       <div>
@@ -554,15 +569,7 @@ function GenericDataScreen() {
           )}
           <MenuButton label={D.tools} items={tools} disabled={work?.busy || org.editorHeld} />
         </div>
-        {openingBoard && (
-          <p className="lead" role="status">
-            {U.openingBoard}
-          </p>
-        )}
-        {!openingBoard && !ds.inputIssues && goodOnly && (
-          <GoodOnlyLead confirmed={experiment === 'available'} />
-        )}
-        {!openingBoard && !ds.inputIssues && !goodOnly && lead && <p className="lead">{lead}</p>}
+        {!leadBelow && leadLine}
       </div>
       {ds.inputIssues && (
         <FormatNotice
@@ -579,6 +586,7 @@ function GenericDataScreen() {
           </Button>
         </div>
       )}
+      <PhotoOutcomeNotice projectId={projectId} />
       <TrainingEditsLine project={project.data} />
       <SampleLine project={project.data} />
       {/* 첫 사진을 읽어 칸을 그릴 때도 펼친 전송 결과와 검색·쪽·단추 초점을 유지한다. */}
@@ -589,6 +597,7 @@ function GenericDataScreen() {
         allowance={empty && !showBoard && task !== 'anomaly' && !importError}
         labelFilesHint={labelFilesHint}
       />
+      {leadBelow && leadLine && <div className="lead-below">{leadLine}</div>}
       {conflictingFolders && (
         <Drawer
           open

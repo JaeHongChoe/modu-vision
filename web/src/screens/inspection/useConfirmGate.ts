@@ -15,6 +15,7 @@ import {
   ConfirmGate,
   LastAct,
   MIN_DWELL_MS,
+  keepsEarly,
   type ConfirmToken,
   type Gate,
   type Press,
@@ -118,10 +119,12 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
   const recheck = useRef<(() => void) | null>(null);
 
   // 사진이 바뀌면 그리기 전에 바로 가린다: 이전 사진에 묶인 입력이 새 사진에 닿지 않는다.
+  const shownBefore = useRef<string | null>(null);
   useLayoutEffect(() => {
     g.hide();
     lastAct.turned();
-    setEarly(false);
+    if (!keepsEarly(shownBefore.current, photo)) setEarly(false);
+    shownBefore.current = photo;
     setCovered(false);
     setRefused(null);
     setReady(null);
@@ -249,6 +252,8 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
     },
     [g, note, takes],
   );
+  /** 사진이 나온 직후라 아직 꺼져 있는 확정 단추를 눌렀다. 꺼진 단추는 click을 보내지 않으므로 단추 묶음이 알린다. */
+  const tooSoon = useCallback(() => setEarly(true), []);
   /** 지금 사진이 합격을 받을 수 있게 되었다 (사진 칸 전체가 보인 지 정한 시간이 지났다) */
   const open = photo !== null && ready === photo;
   /** 지금 사진이 불합격을 받을 수 있게 되었다 */
@@ -265,9 +270,10 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
       press,
       point,
       takes,
+      tooSoon,
       pointed,
     }),
-    [g, early, covered, refused, open, rejectOpen, press, point, takes],
+    [g, early, covered, refused, open, rejectOpen, press, point, takes, tooSoon],
   );
 }
 

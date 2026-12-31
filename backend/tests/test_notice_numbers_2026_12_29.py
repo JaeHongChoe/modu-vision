@@ -8,6 +8,8 @@ from backend.tests.test_notice_follow_2026_12_23 import (
     OWN, PERSON, announced, drain, line, mails, many, percent, settings, team, with_mail,  # noqa: F401
 )
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def spoken_about(case, *ids):
     """Somebody says something on the pictures of these records: the next round compares them (``notice_look``)."""
@@ -22,12 +24,12 @@ def told_of(case, ids):
 
 @pytest.fixture
 def announce(reviewers, line, monkeypatch):  # noqa: F811
-    def made(make, count):
+    def made(make, count, step=1):
         case = make(reviewers, line, monkeypatch)
         announced(case)
         ids = many(case, count)
         with_mail(case)
-        monkeypatch.setattr(notice_follow, "STEP", 1)
+        monkeypatch.setattr(notice_follow, "STEP", step)
         drain(case)
         case.receiver.sent.clear()
         return case, ids
@@ -51,6 +53,24 @@ def test_the_number_counts_what_another_round_queued(announce, spoken):
     assert told_of(case, ids) == sorted(ids)
     assert (message["ended"], message["notices"]) == (4, 4)
     assert "합격이던 기록 4건이" in message["message"] and "4건은 통보 주소에 보냅니다" in message["message"]
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["one change of the settings", "what follows is stored after it"])
+def test_a_change_that_one_round_compares_has_its_number(announce, monkeypatch, again):
+    """The first round is the last one as well where the project has fewer passes than one round compares. The check by two
+    persons moves the settings twice (``secondCheckFollow``): a round between the two leaves one message with its number."""
+    from backend.api.v2 import second_check_raise
+
+    case, ids = announce(PERSON, 4, 50)
+    if again:
+        follow = second_check_raise.follow
+        monkeypatch.setattr(second_check_raise, "follow", lambda *args: (drain(case), follow(*args)))
+    monkeypatch.setattr(notice_follow, "_evidence_follows", lambda *_: True)
+    percent(case.api, case.base, 100)
+    drain(case)
+    message = the_message(case)
+    assert told_of(case, ids) == sorted(ids)
+    assert (message["ended"], message["notices"]) == (4, 4)
 
 
 @pytest.mark.parametrize("spoken", [0, 2])

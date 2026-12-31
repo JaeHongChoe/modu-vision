@@ -69,7 +69,6 @@ export const reading = {
     needRegion: '읽을 영역이 하나 이상 있어야 합니다.',
     ready: (n: number) =>
       `영역 ${num(n)}개와 규칙을 정했습니다. 학습 단계에서 정답을 입력하고 리더를 만듭니다.`,
-    draftNote: '리더를 만들기 전까지 영역과 규칙은 이 브라우저에만 임시로 저장됩니다.',
     sizeNote: (w: number, h: number) => `참조 사진 크기 ${w} × ${h} 픽셀`,
     uploadFailed: '사진을 올리지 못했습니다.',
     loadFailed: '사진을 불러오지 못했습니다.',

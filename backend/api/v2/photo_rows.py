@@ -59,13 +59,13 @@ class Photos(MutableMapping):
         if read_form.active():
             return
         if self._db is not None:
-            input_answers._store(self._db, name, body)
+            input_answers._keep(self._db, name, body)
             return
         with photo_pages.connection(self.project) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(f"SELECT coalesce(json_extract(body,'$.{photo_pages.REVISION}'),0) FROM meta").fetchone()
-            if row[0] == self.revision and input_answers._load(db, input_answers.BASE) and not input_answers._changes(db):
-                input_answers._store(db, name, body)
+            if row[0] == self.revision and input_answers.kept(db) and not input_answers._changes(db):
+                input_answers._keep(db, name, body)
 
     # ------------------------------------------------------------ single photos
 

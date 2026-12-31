@@ -50,6 +50,8 @@ export interface VerdictMix {
 export interface WindowSummary {
   days: DriftDay[];
   volume: number;
+  /** 읽을 수 없는 판정 기록 수. 다른 숫자에는 들어 있지 않다. */
+  unreadable: number;
   /** 다른 운영 모델이 판정한 사진. 서버가 아직 세고 있으면 null이며 어느 수에도 들어가지 않는다. */
   otherModels: number | null;
   mix: VerdictMix;
@@ -68,7 +70,6 @@ export interface WindowSummary {
   alerts: { day: string; alert: DriftAlert }[];
   /** 벗어난 항목 수 (재검률·합격→불합격·사진 특성) */
   outCount: number;
-  state: MetricState;
 }
 
 /** 서버의 판정 구성 열쇠는 한국어 판정 이름이다 (결정 기록의 verdict). */
@@ -166,6 +167,7 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
   let sortedByPerson: number | null = 0;
   let classified = 0;
   let volume = 0;
+  let unreadable = 0;
   let otherModels: number | null = 0;
   let reviewed = 0;
   let passToFail = 0;
@@ -184,6 +186,7 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
     if (d.volume && d.sortedByPerson == null) sortedByPerson = null;
     else if (sortedByPerson != null) sortedByPerson += d.sortedByPerson ?? 0;
     volume += d.volume;
+    unreadable += d.unreadableRecords ?? 0;
     if (d.otherModels == null) otherModels = null;
     else if (otherModels != null) otherModels += d.otherModels;
     reviewed += d.reviewed;
@@ -196,21 +199,10 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
   const alerts = days.flatMap((d) => d.alerts.map((alert) => ({ day: d.day, alert }))).reverse();
   const all = [...rates, ...inputs];
   const outCount = all.filter((m) => m.state === 'out').length;
-  const sortingOnly = volume > 0 && sortingCount === volume;
-  const state: MetricState = outCount
-    ? 'out'
-    : rates.some((m) => m.state === 'ok') &&
-        rates.every(
-          (m) =>
-            m.state === 'ok' ||
-            (m.closedDays > 0 && m.closedDays === m.knownDays) ||
-            (sortingOnly && m.metric === 'passToFailRate'),
-        )
-      ? 'ok'
-      : 'unknown';
   return {
     days,
     volume,
+    unreadable,
     otherModels,
     mix,
     sortingCount,
@@ -225,7 +217,6 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
     inputs,
     alerts,
     outCount,
-    state,
   };
 }
 

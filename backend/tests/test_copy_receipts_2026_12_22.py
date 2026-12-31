@@ -20,6 +20,7 @@ def counted(project, run):
     return live_copies.to_move(project, [f"{name}-1", f"{name}-2"], into_pass_folder=False)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("case,state,still_there", [
     ("moved", ("moved", None), 0),
     ("taken on", ("missing", "not_in_pass_folder"), 0),
@@ -60,6 +61,7 @@ def test_a_receipt_of_an_earlier_version_stays_unknown_and_is_listed(tmp_path):
         assert live_copies._unlisted(db, "run") == {1, 5}
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("stopped", [False, True])
 def test_the_project_is_asked_after_the_copy_is_staged_and_before_it_appears(line, monkeypatch, stopped):  # noqa: F811
     _, project, run, share, _, _ = line

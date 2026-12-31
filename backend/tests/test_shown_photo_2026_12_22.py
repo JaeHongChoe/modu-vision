@@ -366,9 +366,12 @@ def test_a_statement_beside_a_waiting_pass_is_refused_as_on_a_photo_nobody_decid
     look(api, path, 1)
     decide(api, path, summary, 1, "OK", 0, seen=False).raise_for_status()
     api.headers.update(login(api, "member"))
-    answers = [decide(api, path, summary, photo, "OK", revision, **STATED, seen=False) for photo, revision in ((1, 1), (2, 0))]
+    rows = api.get(path + "/photos").json()["items"][:2]
+    assert [row["decisionRevision"] for row in rows] == [0, 0]   # the number does not say either that somebody passed it
+    answers = [decide(api, path, summary, row["id"], "OK", row["decisionRevision"], **STATED, seen=False) for row in rows]
     assert refused(answers[0], NOT_HERE) == refused(answers[1], NOT_HERE)
-    assert api.get(path + "/photos").json()["items"][0]["decisionRevision"] == 1 and checks(api, path) == (1, 0)
+    assert api.get(path + "/photos").json()["items"][0]["decisionRevision"] == 0 and checks(api, path) == (1, 0)
+    assert api.get(path + "/photos").json()["items"][0]["decisionRevision"] == 1   # as the manager reads it
 
 
 @pytest.mark.parametrize("hidden", [True, False], ids=["blind", "open"])
@@ -396,6 +399,7 @@ def test_no_statement_takes_the_place_of_the_waiting_pass(run, hidden):
     assert waiting() == dict(stood, decisionRevision=2) and checks(api, path) == (1, 0)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.usefixtures("line_passes")   # a pass of the line, which the product does not release yet
 def test_a_line_record_without_a_photo(team, monkeypatch):  # noqa: F811
     app, api = team
@@ -429,6 +433,7 @@ def test_a_line_record_without_a_photo(team, monkeypatch):  # noqa: F811
 
 
 # With a kept photo a statement is refused for everybody (``part_check_not_available``), so that half is closed.
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kept", [pytest.param(True, id="photo-kept"), pytest.param(False, id="photo-not-kept", marks=pytest.mark.xfail(
     strict=True, raises=AssertionError, reason=(
         "R32, turn 'first commit in which a line record can be a pass': whoever has spoken on a line record can use the "
@@ -473,6 +478,7 @@ def test_r32_no_statement_after_another_persons_pass_on_a_line_record(team, monk
     assert stated.status_code != 200 and after == before, "the statement took the waiting place"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_photo_is_recorded_when_its_review_picture_is_sent(team, monkeypatch):  # noqa: F811
     from backend.api.v2 import line_inference
     app, api = team

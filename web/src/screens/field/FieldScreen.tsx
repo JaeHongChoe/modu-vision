@@ -7,8 +7,10 @@ import { CandidateReview } from './CandidateReview';
 import { WaitingTruths } from './WaitingTruths';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '../../api/cacheWrite';
 import { useApi } from '../../api/context';
+import { useRelease } from '../../api/release';
 import { useModels, useProject } from '../../api/hooks';
 import { DesignateDialog } from '../operation/DesignateDialog';
 import { useDecisions } from '../../api/lineHooks';
@@ -35,6 +37,7 @@ import { ConfirmDialog } from '../../components/Dialogs';
 import { fieldCandidateStatus, unreportedTestCount } from '../../domain/training';
 import type { FieldCounts, FieldHoldout } from '../../api/generated';
 import { usePageTitle } from '../../usePageTitle';
+import { NotOffered, notOffered } from '../StorageReadNotice';
 
 const TONE: Record<string, Verdict> = { OK: 'ok', NG: 'bad', REVIEW: 'recheck' };
 
@@ -265,6 +268,7 @@ function SendSection({
   const [freezeConfirm, setFreezeConfirm] = useState(false);
   const [open, setOpen] = useState(false);
   const lineApi = useApi().lineOriginals;
+  const lineOffered = useRelease().line;
   const [fromLine, setFromLine] = useState(false);
   const inspected = useDecisions(open && !fromLine ? id : undefined, {
     limit: 20,
@@ -386,7 +390,7 @@ function SendSection({
     setSelection(undefined);
     reset();
   };
-  const sourcePick = lineApi && (
+  const sourcePick = lineApi && lineOffered && (
     <>
       <span className="form-label" id={pickId + '-source'}>
         {lineOriginals.send.source}
@@ -424,7 +428,9 @@ function SendSection({
             {M.compare.frozen(holdout.count)} · {M.send.fixed}
           </p>
         )}
-        {records.error ? (
+        {notOffered(records.error) ? (
+          <NotOffered error={records.error} />
+        ) : records.error ? (
           <ErrorBlock message={records.error.message} onRetry={() => void records.refetch()} />
         ) : !records.data || records.isPlaceholderData ? (
           <p className="muted small" role="status">

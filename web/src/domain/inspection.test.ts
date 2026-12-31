@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { carryNotice, stoppedRun } from '../messages.inspect';
+import { release } from '../messages.release';
 import {
   isOpenRun,
   isInterruptedWatch,
@@ -18,6 +19,8 @@ import {
   reviewRunStatus,
   reviewListLabel,
   reviewReason,
+  saysHold,
+  shortHold,
   secondCheckText,
   runReviewLead,
   isWaitingPass,
@@ -197,7 +200,7 @@ describe('검사 목록의 판정 출처', () => {
   it('확정 기록과 별개로 재검으로 보낸 당시의 보류 사유를 설명한다', () => {
     const held = row(1, { verdict: 'REVIEW', reason: 'redesignation_confirmation_required' });
     const expected =
-      '운영 모델을 다시 지정한 뒤 받은 사진입니다. 자동 합격을 다시 허용하기 전에 사람이 판정을 확인합니다.';
+      '운영 모델을 다시 지정한 뒤 확인한 새 부품만으로는 불량을 놓칠 위험이 목표 이내라고 확인할 수 없어 자동 합격을 보류합니다.';
     expect(reviewReason(held)).toBe(expected);
     expect(
       reviewReason({
@@ -211,9 +214,17 @@ describe('검사 목록의 판정 출처', () => {
     expect(reviewReason(row(1, { reason: 'automatic_pass_override_revoked' }))).toContain('예외');
     expect(reviewReason(row(1, { reason: 'model_not_designated' }))).toContain('운영 모델');
   });
-  it('합격 기준을 정하지 못하는 모델의 합격 후보에는 근거가 갖추어질 때까지라고 하지 않는다 (S478)', () => {
+  it('합격 후보에는 잠금의 문장을, 합격 기준을 정하지 못하는 모델의 합격 후보에는 그 까닭을 말한다 (S478)', () => {
     const held = row(1, { verdict: 'REVIEW', reason: 'pass_candidate_held' });
-    expect(reviewReason(held)).toContain('갖추어질 때까지');
+    expect(reviewReason(held)).toContain('이번 버전은 자동 합격을 열지 않습니다.');
+    // 표의 행에서는 그 문장 대신 짧은 표시를 쓴다
+    expect(saysHold(reviewReason(held))).toBe(true);
+    expect(shortHold(reviewReason(held)!)).toBe('모델은 합격으로 보았습니다. 자동 합격 보류.');
+    expect(shortHold('흐림')).toBe('흐림');
+    // 사유가 보류를 이미 말하면 같은 말을 덧붙이지 않는다
+    expect(shortHold(`자동 합격을 보류합니다. ${release.automaticPass}`)).toBe(
+      '자동 합격을 보류합니다.',
+    );
     for (const [passHoldReason, says] of [
       ['more_than_two_labels', '이전 버전에서 이름표 3개 이상으로 학습한'],
       ['no_training_pass_cutoff', '학습 사진으로 합격 기준을 정하지 못한'],
@@ -221,7 +232,7 @@ describe('검사 목록의 판정 출처', () => {
       ['model_without_pass_cutoff', '합격 기준을 정하지 않는'],
     ] as const) {
       expect(reviewReason({ ...held, passHoldReason })).toContain(says);
-      expect(reviewReason({ ...held, passHoldReason })).not.toContain('갖추어질 때까지');
+      expect(reviewReason({ ...held, passHoldReason })).not.toMatch(/때까지/);
     }
   });
   it('접수 때의 표본 확인 비율이 100%면 전수 확인을 설명하며 점수와 무관한 표본은 판정을 숨긴다', () => {
@@ -1341,8 +1352,12 @@ describe('기다리는 검사와 다른 사람의 불합격으로 보류한 합�
     expect(runStateText(run({ state: 'stopping', waitsForFile }))).toBe('중지하는 중');
     expect(runStateText(run({ state: 'paused', waitsForFile }))).toBe('멈춤');
     const watch = { folder: '1라인' } as InspectionRun['watch'];
-    expect(runStateText(run({ state: 'running', watch }))).toBe('받는 중');
-    expect(runStateText(run({ state: 'running', watch }), true)).toBe('사진 없음');
+    const live = run({ state: 'running', watch });
+    expect(runStateText(live, 'receiving')).toBe('받는 중');
+    expect(runStateText(live, 'silent')).toBe('사진 없음');
+    expect(runStateText(live, 'checking')).toBe('수신 확인 중');
+    // 새 사진이 오는지 모르면 받는 중이라고 하지 않는다.
+    expect(runStateText(live)).toBe('수신 미확인');
     expect(reviewRunStatus(run({ state: 'running', waitsForFile }))?.text).toBe('저장 대기');
   });
 

@@ -27,6 +27,7 @@ from backend.team_server import make_app
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import run_id
+from backend.tests.test_crosscheck_paths import publish
 from backend.tests.test_crosscheck_verdict import held_pass, model_pass, stand_in, stored_evaluation_pass, terminal  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
@@ -393,6 +394,7 @@ def test_a_restored_project_without_an_address_is_not_waited_for(case):
     assert notice_follow.corrected(case.receiver.directory)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_inspection_made_after_the_restore_is_told_as_ever(case):
     passed_by_a_person(case)
     announced(case)
@@ -450,7 +452,7 @@ class Live(Case):
             return restored_passes.first_photo(db, run_id(self.run))
 
     def arrives(self, name, dot, number, judged=True):
-        (self.inbox / name).write_bytes(png(dot=dot))
+        publish(self.inbox / name, png(dot=dot))
         self.number = self.record_id = None
         until(lambda: any(row["name"] == name for row in self.photos()))
         self.number = next(row["id"] for row in self.photos() if row["name"] == name)
@@ -499,7 +501,8 @@ def live(reviewers, monkeypatch, tmp_path_factory):  # noqa: F811
         return model_pass(name)
 
     stand_in(monkeypatch, judged)
-    started = made.api.post(made.base + "/models/model/inspections/watch", json=dict(folder="cam", quietSeconds=.1))
+    started = made.api.post(made.base + "/models/model/inspections/watch",
+                             json=dict(folder="cam", quietSeconds=.1, publication="rename"))
     assert started.status_code == 202, started.text
     made.run = f"{made.base}/inspections/{started.json()['id']}"
     yield made
@@ -522,6 +525,7 @@ def resumed(live):
     return before
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_photo_that_was_not_judged_yet_in_the_backup_is_held(live):
     live.arrives("first.png", 1, 1)
     assert told(live) == [PASS]
@@ -542,6 +546,7 @@ def test_a_photo_that_was_not_judged_yet_in_the_backup_is_held(live):
     assert all(held_by_receiver(live, **kind) == REJECT for kind in KINDS)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_photo_that_arrives_after_the_restore_gets_a_number_the_original_server_never_used(live):
     live.arrives("first.png", 1, 1)
     backed_up(live)
@@ -563,6 +568,7 @@ def test_a_photo_that_arrives_after_the_restore_gets_a_number_the_original_serve
     assert live.api.get(live.run).json()["processed"] == 3
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_what_lies_in_the_folder_at_the_first_look_waits_for_a_person_and_what_arrives_later_does_not(live):
     """``second.png`` stayed in the folder, ``between.png`` came after the restore: the original server can have judged both.
     The folder is copied to the new machine before the first start, so every file there is newer than the restore."""
@@ -572,11 +578,11 @@ def test_what_lies_in_the_folder_at_the_first_look_waits_for_a_person_and_what_a
     live.rejected_by_a_person()
     live.ends()
     before = restored(live)
-    (live.inbox / "between.png").write_bytes(png(dot=3))
+    publish(live.inbox / "between.png", png(dot=3))
     kept = {path.name: path.read_bytes() for path in live.inbox.iterdir()}
     for name, data in kept.items():
         (live.inbox / name).unlink()
-        (live.inbox / name).write_bytes(data)
+        publish(live.inbox / name, data)
     live.api.post(live.run + "/watch/resume").raise_for_status()
     until(lambda: {row["name"] for row in live.photos() if row["result"]} == {"first.png", "second.png", "between.png"})
     drain(live)
@@ -591,6 +597,7 @@ def test_what_lies_in_the_folder_at_the_first_look_waits_for_a_person_and_what_a
     assert since(live, before) == [REJECT] and held_names(live) == ["between.png"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_each_folder_is_held_once_and_in_every_later_inspection_of_it(live):
     """The second folder is looked into for the first time when the first one has been in use for long."""
     live.arrives("first.png", 1, 1)
@@ -611,12 +618,12 @@ def test_each_folder_is_held_once_and_in_every_later_inspection_of_it(live):
         return verdicts
 
     assert inspected("cam") == {"first.png": []}
-    (live.other_inbox / "lay.png").write_bytes(png(dot=5))
+    publish(live.other_inbox / "lay.png", png(dot=5))
     assert inspected("cam2") == {"lay.png": []}
     assert held_names(live) == ["first.png", "lay.png"]
-    (live.other_inbox / "new.png").write_bytes(png(dot=6))
+    publish(live.other_inbox / "new.png", png(dot=6))
     assert inspected("cam2") == {"lay.png": [], "new.png": [PASS]}
-    (live.inbox / "later.png").write_bytes(png(dot=7))
+    publish(live.inbox / "later.png", png(dot=7))
     assert inspected("cam") == {"first.png": [], "later.png": [PASS]}
 
 
@@ -719,13 +726,14 @@ def running_after_the_restore(live):
     return mounted, before
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_volume_exchanged_under_a_running_watch_is_a_new_folder(live, caplog):
     """The rounds wait in a pause while the volume is exchanged, so none sees the file on the first volume."""
     mounted, before = running_after_the_restore(live)
     mounted.goes_on()
     assert mounted.walks == 1, "the folder is walked once, not in every round"
     live.api.post(live.run + "/watch/pause").raise_for_status()
-    (live.inbox / "lay.png").write_bytes(png(dot=3))
+    publish(live.inbox / "lay.png", png(dot=3))
     mounted.volume = 2
     live.api.post(live.run + "/watch/resume").raise_for_status()
     until(lambda: any(row["name"] == "lay.png" and row["result"] for row in live.photos()))
@@ -741,6 +749,7 @@ def test_a_volume_exchanged_under_a_running_watch_is_a_new_folder(live, caplog):
     assert str(live.inbox) not in said[0] and "/" not in said[0]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_volume_that_cannot_be_read_under_a_running_watch_is_asked_again_in_the_next_round(live):
     mounted, before = running_after_the_restore(live)
     looked, unreadable = restored_passes.lying, True
@@ -978,6 +987,7 @@ def test_a_clock_before_the_time_of_the_backup_stops_the_restore_before_it_begin
     assert "복원 완료" in accepted.stdout and "이 서버의 시각은 " in accepted.stdout and (place / "data/projects").is_dir()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_pass_waiting_after_restore_is_listed_and_can_be_rejected(two_projects, tmp_path):  # noqa: F811
     from backend.tests.test_restore_followup import client, moved
 

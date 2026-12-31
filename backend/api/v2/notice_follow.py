@@ -35,21 +35,24 @@ import time
 from contextlib import closing
 from datetime import datetime, timezone
 
-from . import store
+from . import store, stored_values
 from .decision_reasons import reason_details
 from .errors import ApiV2Error
 
-PASS = ("합격", "OK")
+PASS = stored_values.PASS
 KNOWN = (*PASS, "재검", "불합격", "REVIEW", "NG", "")   # what a notice can have said of a part
 STEP = 200           # records compared before one delivery while something changed
 ROLL = 50            # ... and otherwise, once in ``ROLL_SECONDS``
 ROLL_SECONDS = 2
 LOCK_SECONDS = .5
+PAGE = 500           # records of one reading for a question
+# What the conditions that read the field evidence ask of a pass (``pass_stops.evidence_lets``): the same here, the same answer.
+EVIDENCE_OF = """'$.source','$.modelId','$.lineKey','$.intake.input','$.intake.modelId','$.policy','$.fieldAssignment.config'"""
 KEPT = 20            # changes whose lists are kept
 # What a new version itself changes in the records it finds. A version that ships a condition (a lock that is shut, or
 # opens) adds the name of that change here, and nothing else: ``first_start`` then compares every record once at the
 # first start of that version and tells each receiver and the managers one number with one list.
-CHANGES = ("carried-passes-end-2026-12", "model-files-2026-12")
+CHANGES = ("carried-passes-end-2026-12", "model-files-2026-12", "models-own-pass-closed-2026-12")
 UPGRADE, SETTING = "upgrade", "setting"
 ALERT = "passes_changed"
 # What people do in the project all the time and no pass depends on: a change of it alone compares nothing again. A
@@ -115,11 +118,17 @@ def _create(db):
              and p.pid=json_extract(body,'$.rowId')))
         from (select id,case when json_valid(body) then body end as body from mes.decisions)
         where json_extract(body,'$.verdict')='합격' and exists(select 1 from mes.hook)""")
-    # One comparison covers everything this version ships. The other names are for a ledger that an earlier version with
-    # these tables left: opened here too, they would count what is judged from now on as changed by the upgrade.
+    # The other names are for a ledger that an earlier version with these tables left: opened here too, they would count
+    # what is judged from now on as changed by the upgrade.
     _open(db, CHANGES[0])
-    db.executemany("insert or ignore into mes.notice_changes(change,kind,at,done) values(?,?,?,1)",
-                   ((change, UPGRADE, datetime.now(timezone.utc).isoformat()) for change in CHANGES[1:]))
+    # Before delivery receipts existed a withdrawn pass could already have
+    # reached the receiver. Unknown is not a confirmed re-check. These are
+    # not changes made by this upgrade, so do not include them in its count.
+    # No known verdict: do not invent an offer to a newly registered address.
+    db.execute("""insert or ignore into mes.notice_told(id,verdict,sure)
+        select id,'',0
+        from (select id,case when json_valid(body) then body end as body from mes.decisions)
+        where coalesce(json_extract(body,'$.sorting'),0)=0""")
     for table, row, pixels in (
             ("photo_decisions", "new", "new.pixels"), ("photo_decisions", "old", "old.pixels"),
             ("line_words", "new", "new.pixels"), ("line_words", "old", "old.pixels"),
@@ -182,28 +191,13 @@ def expected(project, state, identifiers):
         listens = db.execute("select 1 from mes.hook").fetchone() is not None
         evidence = field_reviews.supposed(directory, state)
         models = sorted({json.loads(key)[0] for key in evidence})
-        # Only with other evidence is every pass of the model asked: that reads the whole ledger once.
-        rows = db.execute("""with own as (select value as id from json_each(:ids)),
-                                  pictures as (select id,pixels from mes.notice_told union
-                                               select run||'-'||pid,pixels from mes.photo_decisions union
-                                               select run||'-'||pid,pixels from mes.copy_files),
-                                  seen as (select pixels from pictures where id in (select id from own) and pixels is not null),
-                                  asked as (select id from own union
-                                            select id from pictures where pixels in (select pixels from seen)""" + ("""
-                                            union select id from (select id,case when json_valid(body) then body end as body
-                                                                  from mes.decisions)
-                                            where json_extract(body,'$.humanVerdict') is null
-                                              and json_extract(body,'$.modelId') in (select value from json_each(:models))"""
-                                            if models else "") + """)
-                             select d.id,t.verdict,d.body from asked join mes.decisions d using(id)
-                             left join mes.notice_told t using(id) where json_valid(d.body)""",
-                          dict(ids=json.dumps(sorted(identifiers)), **(dict(models=json.dumps(models)) if models else {}))).fetchall()
-        now = store.metadata(project)[0]
+        stops = {name: (pass_stops.Stops(project, settings, db), settings, {}) for name, settings in (
+            ("now", store.metadata(project)[0]), ("then", state))}
 
-        def passes(settings):
-            stops, modes = pass_stops.Stops(project, settings, db), {}
-            with stops.originals():
-                return [one(record_recovery.readable(body), settings, stops, modes) for *_, body in rows]
+        def passes(name, rows):
+            asked, settings, modes = stops[name]
+            with asked.originals():
+                return [one(record_recovery.readable(body), settings, asked, modes) for *_, body in rows]
 
         def one(item, *given):
             try:
@@ -211,19 +205,92 @@ def expected(project, state, identifiers):
             except decision_records.ODD:
                 return False   # no pass with either setting, as ``_differing`` says it
 
-        before, token = passes(now), field_evidence.supposed.set(evidence)
-        try:
-            after = passes(state)
-        finally:
-            field_evidence.supposed.reset(token)
-        kept = {row[0] for row in rows if restored_passes.waits(db, row[0], row[2])}   # no pass of them is told
-    found = dict(ended=set(), standing=set(), notices=0)
-    for (identifier, told, _), was, then in zip(rows, before, after):
-        if was in (None, WAITS) or then in (None, WAITS) or then == was:
-            continue
-        found["standing" if then else "ended"].add(identifier)
-        found["notices"] += listens and told is not None and then != (told in PASS) and not (then and identifier in kept)
+        def opens(name, item):
+            asked, *_ = stops[name]
+            try:
+                return pass_stops.evidence_lets(asked, item)
+            except decision_records.ODD:
+                return None
+
+        def differs(body):
+            """Does the other evidence change what it says of this pass of a model?"""
+            item, answers = record_recovery.readable(body), []
+            for name, said in (("now", None), ("then", evidence)):
+                token = said is not None and field_evidence.supposed.set(said)
+                try:
+                    answers.append(opens(name, item))
+                finally:
+                    if token:
+                        field_evidence.supposed.reset(token)
+            return None in answers or answers[0] != answers[1]
+
+        found = dict(ended=set(), standing=set(), notices=0)
+        for rows in _concerned(db, identifiers, models, differs):
+            before, token = passes("now", rows), field_evidence.supposed.set(evidence)
+            try:
+                after = passes("then", rows)
+            finally:
+                field_evidence.supposed.reset(token)
+            for (identifier, told, body), was, then in zip(rows, before, after):
+                if was in (None, WAITS) or then in (None, WAITS) or then == was:
+                    continue
+                found["standing" if then else "ended"].add(identifier)
+                found["notices"] += listens and told is not None and then != (told in PASS) and not (
+                    then and restored_passes.waits(db, identifier, body))   # no pass of them is told
     return found
+
+
+def _concerned(db, identifiers, models, differs):
+    """``[(identifier, what was told of it, the record)]``, a page at a time: these records, those of the same pictures, and the
+    passes of these models that no person decided, which only other evidence concerns: that goes through the whole ledger. What
+    the evidence says is one answer for all that came the same way and were judged by the same rule: ``differs`` is asked of
+    one record of each such group. Each reading is a short one: while it goes on, nothing can be stored in the ledger."""
+    def pages(values):
+        values = sorted(values)
+        return (values[start:start + PAGE] for start in range(0, len(values), PAGE))
+
+    pictures, asked = set(), set(identifiers)
+    for page in pages(identifiers):
+        photos = [(run, int(pid)) for run, _, pid in (identifier.rpartition("-") for identifier in page)
+                  if pid.isascii() and pid.isdecimal() and len(pid) < 18]
+        pictures.update(pixels for pixels, in db.execute("""
+            select t.pixels from json_each(:ids) j cross join mes.notice_told t on t.id=j.value
+            union select p.pixels from json_each(:photos) j cross join mes.photo_decisions p
+                on p.run=json_extract(j.value,'$[0]') and p.pid=json_extract(j.value,'$[1]')
+            union select p.pixels from json_each(:photos) j cross join mes.copy_files p
+                on p.run=json_extract(j.value,'$[0]') and p.pid=json_extract(j.value,'$[1]')""",
+                                                         dict(ids=json.dumps(page), photos=json.dumps(photos))) if pixels is not None)
+    for page in pages(pictures):
+        asked.update(identifier for identifier, in db.execute("""
+            select id from mes.notice_told where pixels in (select value from json_each(:pictures))
+            union select run||'-'||pid from mes.photo_decisions where pixels in (select value from json_each(:pictures))
+            union select run||'-'||pid from mes.copy_files where pixels in (select value from json_each(:pictures))""",
+                                                              dict(pictures=json.dumps(page))))
+    place, groups = 0, {}
+    while models:
+        end, = db.execute("select max(rowid) from (select rowid from mes.decisions where rowid>? order by rowid limit ?)",
+                          (place, PAGE)).fetchone()
+        if end is None:
+            break
+        for identifier, group, whole in db.execute(f"""
+                select id,json_extract(body,{EVIDENCE_OF}),
+                    json_extract(body,'$.source') is not 'api' and json_extract(body,'$.passBasis') is null from (
+                    select id,case when json_valid(body) then body end as body from mes.decisions where rowid>? and rowid<=?)
+                where json_extract(body,'$.humanVerdict') is null and json_extract(body,'$.verdict') in ('합격','OK')
+                  and json_extract(body,'$.modelId') in (select value from json_each(?))""",
+                                            (place, end, json.dumps(models))).fetchall():
+            if whole:   # an old record: what it was judged by stands in its inspection
+                asked.add(identifier)
+                continue
+            if group not in groups:
+                body, = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
+                groups[group] = differs(body)
+            if groups[group]:
+                asked.add(identifier)
+        place = end
+    for page in pages(asked):
+        yield db.execute("""select d.id,t.verdict,d.body from json_each(?) j join mes.decisions d on d.id=j.value
+                            left join mes.notice_told t on t.id=d.id where json_valid(d.body)""", (json.dumps(page),)).fetchall()
 
 
 def follow(directory):
@@ -241,6 +308,11 @@ def follow(directory):
     # Where the passes are lost nothing has to be compared to say so: the project may never have come to its comparison.
     if not lost and (not (directory / "catalog.sqlite").is_file() or not carried.ready(project)):
         return
+    # What this process remembers is of one ledger file (``_seen``). Another one in its place was compared with nothing yet.
+    ledger = decision_records.known_file(directory)
+    if not decision_records.same_file(_seen.setdefault(str(directory), {}).get("ledger"), ledger):
+        _seen[str(directory)] = {}
+    _seen[str(directory)]["ledger"] = ledger
     if evaluation_orientation.checking(project):
         return _beside(directory, lost)
     for change in CHANGES:
@@ -278,6 +350,28 @@ def follow(directory):
         place = dict(place, after="" if done else page[sure - 1][0] if sure else place["after"], done=done,
                      every=_changed(directory, place["change"]) if done else None)
     _queue(directory, looked, answered, {row[0] for row in page}, place)
+
+
+def next_round(directory, db):
+    """In how many seconds ``follow`` has something to do for this project although nothing is written in it: 0 at once, None
+    never. What only time changes is a pass that a receiver was told of (the slow round over ``notice_told``), or one that
+    waits for a person since a restore."""
+    from . import carried, evaluation_orientation, pass_stops, restored_passes
+
+    project = dict(project_dir=str(directory.parent))
+    if (_lost(directory) or pass_stops.starting(project) or not carried.ready(project) or evaluation_orientation.checking(project)
+            or not (directory / "catalog.sqlite").is_file()):
+        return 0
+    seen = _seen.get(str(directory), {})
+    row = db.execute("select mark,change from mes.notice_place where id=1").fetchone()
+    if (not seen.get("changes", set()).issuperset(CHANGES) or not row or row[1] or row[0] != settings_mark(directory, db)
+            or db.execute("select 1 from mes.notice_look limit 1").fetchone()):
+        return 0
+    if not db.execute("select 1 from mes.hook").fetchone():
+        if not restored_passes.floor(db) or not db.execute("select 1 from mes.restored_records limit 1").fetchone():
+            return None
+        return 0 if seen.get("heldFast", True) else ROLL_SECONDS
+    return ROLL_SECONDS if db.execute("select 1 from mes.notice_told limit 1").fetchone() else None
 
 
 def _beside(directory, lost):
@@ -473,9 +567,13 @@ def settings_mark(directory, db):
     return f"{seen['percent']}/" + hashlib.sha256(f"{seen['settings']}/{stops}".encode()).hexdigest()
 
 
-def _keep(db, place):
+def _began(db, place):
     if place["change"] and place.get("start"):
         db.execute("insert or ignore into mes.notice_start values(?,?,?)", (place["change"], *place["start"]))
+
+
+def _keep(db, place):
+    _began(db, place)
     db.execute("insert or replace into mes.notice_place values(1,?,?,?)", (place["mark"], place["after"], place["change"]))
 
 
@@ -498,6 +596,8 @@ def _differing(directory, db, rows):
     stops, modes, found, waits = pass_stops.Stops(project, state, db), {}, {}, set()
     with stops.originals():
         for identifier, verdict, sure, oid, body in rows:
+            if verdict == "" and not sure and oid is None:
+                continue   # no delivery history: keep the warning, do not replay the ledger
             if oid is not None and db.execute("select 1 from mes.outbox where id=?", (oid,)).fetchone():
                 continue   # the newest notice is on its way and will say what stands then
             item = record_recovery.readable(body)
@@ -629,6 +729,7 @@ def _queue(directory, looked, identifiers, page, place, *, only=None):
                 if passes and restored_passes.hold(db, identifier):
                     continue
                 restored_passes.let_go(db, identifier)
+                decision_records.correction_warnings(db, changed={identifier: passes})
                 if not passes and identifier in sure and before[identifier] in KNOWN and before[identifier] not in PASS:
                     continue   # it was held, and the receiver holds the re-check
                 known = (unread_notices.read(bodies[identifier]) or {}).get("decisionId") == identifier
@@ -643,6 +744,7 @@ def _queue(directory, looked, identifiers, page, place, *, only=None):
             noted = {row[5] for row in rows if row[0] in waits}   # looked at again when the drift watch answers
             db.executemany("delete from mes.notice_look where pixels=?", ((pixels,) for pixels in looked if pixels not in noted))
             if place["change"] and place.get("done"):
+                _began(db, place)   # one round can be the first and the last of a change
                 _tell_people(directory, db, place["change"], place["every"], lost=place["mark"].startswith(UNREAD))
                 _seen.setdefault(str(directory), {})["quiet"] = _last_notice(db), 1
                 place = dict(place, change=None)
@@ -661,22 +763,24 @@ def _changes(db, change, identifier, before, passes):
                (change, identifier, before, "합격" if passes else "재검"))
 
 
-def _derived(change):
-    """Can every record of this change be derived when it was compared (``_changed``)? Else it has those the rounds find."""
-    return change.removeprefix(SETTING + "-").partition("-")[2].isdigit()
+def _derived(place):
+    """Can every record of this change be derived when it was compared (``_changed``)? Only when the two-person check itself
+    is another one than before (``mark`` names the one of now). Else the change has the records that the rounds find."""
+    before = place["change"].removeprefix(SETTING + "-").partition("-")[2]
+    return before.isdigit() and before != place["mark"].partition("/")[0]
 
 
 def _ahead(place, identifier):
     """The comparison of the change has not come to this record, whose picture somebody spoke about: it is compared with the
     settings of now for the first time here, and the comparison itself finds its notice in the queue and goes on."""
-    return not _derived(place["change"]) and not place.get("done") and identifier > place["after"]
+    return not _derived(place) and not place.get("done") and identifier > place["after"]
 
 
 def _on_their_way(directory, db, place, rows):
     """Those of these records about which another round queued a notice since the change began that has not left yet: the
     comparison of the change goes past them (``_differing``)."""
     start = place.get("start") or db.execute("select after from mes.notice_start where change=?", (place["change"],)).fetchone()
-    if start is None or _derived(place["change"]):
+    if start is None or _derived(place):
         return {}
     waiting = {oid for oid, in db.execute("select id from mes.outbox where follow=1 and id>?", (start[0],))}
     return _differing(directory, db, [(identifier, verdict, 1, None, body)
@@ -684,15 +788,23 @@ def _on_their_way(directory, db, place, rows):
 
 
 def _open(db, change):
-    """Which records have to be compared with what the new version makes of them: those the receiver was told of, and
-    without a receiver those that say pass."""
+    """Which records have to be compared with what the new version makes of them: those the receiver was told of, and for
+    the people of the project all the others that say pass. A receiver may have been registered after such a pass, or never.
+    A record that ended being a pass with an earlier version is not counted again, unless somebody decided it since."""
     db.execute("insert or ignore into mes.notice_changes(change,kind,at,done) values(?,?,?,0)",
                (change, UPGRADE, datetime.now(timezone.utc).isoformat()))
     db.execute("""insert or ignore into mes.notice_change_items(change,id,before)
                   select ?,id,verdict from mes.notice_told""", (change,))
     db.execute("""insert or ignore into mes.notice_change_items(change,id,before)
-        select ?,id,'합격' from (select id,case when json_valid(body) then body end as body from mes.decisions)
-        where json_extract(body,'$.verdict')='합격' and not exists(select 1 from mes.hook)""", (change,))
+        select ?,id,'합격' from (select id,case when json_valid(body) then body end as body from mes.decisions) d
+        where json_extract(body,'$.verdict') in (?,?) and not exists(
+            select 1 from mes.notice_change_items i join mes.notice_changes c using(change)
+            where i.id=d.id and c.kind=? and c.done=1 and i.verdict='재검'
+              and coalesce(json_extract(d.body,'$.overrideHistory[#-1].at'),'')<=c.at)""", (change, *PASS, UPGRADE))
+    # One comparison covers everything this version ships, so the names that come after this one have nothing to add.
+    db.executemany("insert or ignore into mes.notice_changes(change,kind,at,done) values(?,?,?,1)",
+                   ((later, UPGRADE, datetime.now(timezone.utc).isoformat())
+                    for later in CHANGES[CHANGES.index(change) + 1:]))
 
 
 def first_start(directory, change):
@@ -730,6 +842,8 @@ def first_start(directory, change):
     try:
         with decision_records.connection(directory) as db:
             db.execute("begin immediate")
+            if db.execute("select done from mes.notice_changes where change=?", (change,)).fetchone() == (1,):
+                return True   # it was ended, and announced, since it was asked above
             rows = read(db)
             differs, waits = _differing(directory, db, rows)
             if differs is None:
@@ -799,15 +913,28 @@ def _finish(directory, db, change, *, to_receiver, whole=True, cause="새 버전
     project = _project_id(directory)
     # A change of another setting is known only where a notice said something else before: that is what is counted then.
     was = "이던" if whole else "으로 통보한"
-    said = [f"합격{was} 기록 {ended:,}건이 재검으로 바뀌었습니다." if ended else "",
+
+    def message(ended, standing):
+        return " ".join(filter(None, (
+            cause, f"합격{was} 기록 {ended:,}건이 재검으로 바뀌었습니다." if ended else "",
             f"재검{was} 기록 {standing:,}건이 합격으로 확정되었습니다." if standing else "",
-            f"이 가운데 {notices:,}건은 통보 주소에 보냅니다." if notices is not None else ""]
+            f"이 가운데 {notices:,}건은 통보 주소에 보냅니다." if notices is not None else "")))
+
     body = dict(type=ALERT, time=at, project=project, change=change, cause=kind, ended=ended, standing=standing, lines=lines,
                 **(dict(notices=notices) if notices is not None else {}),
-                list=f"/api/v2/projects/{project}/decision-search?change={change}", message=" ".join(filter(None, (cause, *said))))
-    if to_receiver:
-        db.execute("insert into mes.outbox(body) select ? where exists(select 1 from mes.hook)",
-                   (json.dumps(body, ensure_ascii=False),))
+                list=f"/api/v2/projects/{project}/decision-search?change={change}", message=message(ended, standing))
+    if to_receiver:   # its number: the records it was told of (``first_start`` notes the change with each)
+        told = dict(db.execute("""select i.verdict,count(*) from mes.notice_change_items i join mes.notice_told t using(id)
+                                  where i.change=? and t.counted=? group by i.verdict""", (change, change)))
+        api = db.execute("""select count(*) from mes.notice_change_items i join mes.notice_told t using(id)
+                            join mes.decisions d using(id) where i.change=? and t.counted=?
+                            and case when json_valid(d.body) then json_extract(d.body,'$.source') end='api'""",
+                         (change, change)).fetchone()[0]
+        mine = (told.get("재검", 0), told.get("합격", 0))
+        if any(mine):
+            db.execute("insert into mes.outbox(body) select ? where exists(select 1 from mes.hook)",
+                       (json.dumps(dict(body, ended=mine[0], standing=mine[1], lines=api, message=message(*mine)),
+                                   ensure_ascii=False),))
     alert_mail.enqueue(db, dict(body, items=_items(db, change)))
 
 

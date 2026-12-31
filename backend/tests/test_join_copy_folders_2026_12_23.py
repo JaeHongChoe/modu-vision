@@ -26,7 +26,7 @@ from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import (  # noqa: 
 from backend.tests.test_crosscheck_allowed_folders_round2_2026_12_22 import (  # noqa: F401  (fixtures)
     line, reject, sorted_pass, status_of_copy,
 )
-from backend.tests.test_crosscheck_paths import decide, shade, stop, until
+from backend.tests.test_crosscheck_paths import decide, publish, shade, stop, until
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
     allow_exception, goodbad, model_pass, stand_in, stored_evaluation_pass,
 )
@@ -111,6 +111,7 @@ def without_settings(monkeypatch):
 
 # ------------------------------------------------------------------ a planned pass that is nowhere
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("first", ["the watch that goes on", "the round over interrupted copies", "a move that waited"])
 def test_a_planned_pass_that_is_nowhere_is_not_copied_again(unclear, monkeypatch, first):  # noqa: F811
     """Three places meet such a plan. Each of them used to copy the photo a second time."""
@@ -132,7 +133,7 @@ def test_a_planned_pass_that_is_nowhere_is_not_copied_again(unclear, monkeypatch
     if first != "the watch that goes on":
         assert status_of_copy(project)[0] == "unclear" and shown(api, run)["unclear"] == 1
     api.post(run + "/watch/resume").raise_for_status()
-    (share / "in" / "next.png").write_bytes(shade(210))
+    publish(share / "in" / "next.png", shade(210))
     until(lambda: list((share / "out" / "합격").glob("*next.png")))
     stop(api, run)
     a_start(project)
@@ -155,7 +156,7 @@ def test_another_planned_file_that_is_nowhere_is_copied_again(line, monkeypatch,
         return replace(source, src_dir_fd, name, dst_dir_fd, file)
 
     monkeypatch.setattr(live_copies, "_rename", cut)
-    (share / "in" / "part.png").write_bytes(shade(200))
+    publish(share / "in" / "part.png", shade(200))
     until(lambda: lost and not inspection._workers)
     assert shown(api, run) is None
     api.post(run + "/watch/resume").raise_for_status()
@@ -164,6 +165,7 @@ def test_another_planned_file_that_is_nowhere_is_copied_again(line, monkeypatch,
 
 # ------------------------------------------------------------------ a drive that was away
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("recorded", [False, True])
 def test_a_pass_folder_that_comes_back_is_looked_into_again(sorted_pass, recorded):  # noqa: F811
     """The part was reported as gone, because its pass folder was empty: the drive below it was not connected. A person's
@@ -186,6 +188,7 @@ def test_a_pass_folder_that_comes_back_is_looked_into_again(sorted_pass, recorde
     assert status_of_copy(project)[0] == "moved" and shown(api, run) is None and len(alerts(project)) == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_pass_the_project_holds_leaves_the_pass_folder_when_that_is_back(sorted_pass, monkeypatch):  # noqa: F811
     api, project, run, share, _, _, copy = sorted_pass
     away = share / "away"
@@ -310,6 +313,7 @@ def test_a_start_puts_no_file_back_into_the_pass_folder(floor, kind, folder, rec
     floor.check(part, PASS)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_hold_of_the_project_does_not_bring_that_file_back_when_it_ends(floor, monkeypatch):  # noqa: F811
     part = a_pass_of_the_model(floor, monkeypatch)
     file, = floor.out.rglob("*.png")
@@ -433,6 +437,7 @@ def test_a_folder_that_is_not_mounted_was_not_looked_into(floor, monkeypatch, mi
     assert not looks and not findings(floor)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_released_folder_is_looked_into_when_it_is_registered_again(sorted_pass):  # noqa: F811
     api, project, run, share, _, registration, copy = sorted_pass
     reject(api, run, project)
@@ -503,6 +508,7 @@ def test_a_file_that_is_no_copy_of_its_photo_leaves_the_pass_folder_and_follows_
 
 # ------------------------------------------------------------------ one project whose look raises
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_project_whose_folders_cannot_be_compared_stops_no_other_at_a_start(tmp_path, monkeypatch, caplog):
     """A real start of the service with two projects that both have a file to take out of the pass folder."""
     data = tmp_path / "data"
@@ -519,10 +525,11 @@ def test_a_project_whose_folders_cannot_be_compared_stops_no_other_at_a_start(tm
             api.post(REG, json=dict(name=name, input=str(share / "in"), output=str(share / "out"))).raise_for_status()
             _, base, project = goodbad(api.app.core, api, name)
             assert allow_exception(api, base).status_code == 200
-            started = api.post(base + "/models/model/inspections/watch", json=dict(folder=name, copyTo=name, quietSeconds=.1))
+            started = api.post(base + "/models/model/inspections/watch", json=dict(
+                folder=name, copyTo=name, quietSeconds=.1, publication="rename"))
             assert started.status_code == 202, started.text
             run = base + "/inspections/" + started.json()["id"]
-            (share / "in" / "part.png").write_bytes(shade(200))
+            publish(share / "in" / "part.png", shade(200))
             until(lambda: list((share / "out" / PASS).glob("*part.png")))
             stop(api, run)
             reject(api, run, project)
@@ -713,6 +720,7 @@ def test_the_file_of_an_open_finding_moves_when_its_pass_is_confirmed_on_the_pag
     assert photo(floor.api, part.run, part.pid).get("copyFolder") is None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_one_press_moves_the_file_of_an_open_finding_when_the_program_gave_the_pass(floor, monkeypatch):  # noqa: F811
     part = a_pass_of_the_model(floor, monkeypatch)
     lies_elsewhere(floor, part)
@@ -766,6 +774,7 @@ def test_a_restored_move_into_the_pass_folder_leaves_a_file_that_lies_elsewhere(
     stays_until_a_person_confirms(floor, part, lies_in)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("backed_up", ["the move out of the pass folder waited", "the file was moved out"])
 def test_a_restored_hold_does_not_bring_a_rejected_file_back_when_it_ends(floor, monkeypatch, backed_up):  # noqa: F811
     """Not in one step into the pass folder, and not in two: first to the folder of the hold and then back with its end."""
@@ -856,6 +865,7 @@ def on_the_list(floor):
         return [row[0] for row in db.execute("select label from mes.copy_files")]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("held_by", ["the project", "the second check"])
 def test_a_file_of_that_name_in_another_folder_says_nothing_about_the_copy(floor, monkeypatch, held_by):  # noqa: F811
     """Another folder is connected at the path of the registered one and has a file of the copy's name in 불합격, while the
@@ -886,6 +896,7 @@ def test_a_file_of_that_name_in_another_folder_says_nothing_about_the_copy(floor
         assert floor.issues() == (1, 0, [("missing", None, None)])
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_file_elsewhere_in_a_folder_that_was_never_recorded_is_not_followed_out_of_the_pass_folder(  # noqa: F811
         floor, monkeypatch):
     """An earlier version did not write down which folder it was. The file is not moved and the list not changed; a person

@@ -41,7 +41,9 @@ for (const [width, height] of [
     await expect(line).toContainText('학습 강도 꼼꼼하게');
     await expect(strip.locator('[data-model-use]')).toHaveAttribute('data-model-use', 'misses');
     await expect(wrong).toBeVisible();
-    await expect(page.locator('.usebar, .tester')).toHaveCount(0);
+    // 카드는 이 모델의 결론만 말한다. 운영 모델로 하는 일의 단추는 카드에 없고, 지정은 제목 줄에서 이 모델만 한다.
+    await expect(page.locator('.tester')).toHaveCount(0);
+    await expect(strip.getByRole('button')).toHaveCount(0);
     await expect(page.locator('.result-context')).toContainText('사진을 256×256');
     await page.locator('.result-figures > summary').click();
     await expect(page.locator('.cm caption')).toHaveText(/행: 정답, 열: 모델 판정.*칸을 누르면/);
@@ -78,8 +80,9 @@ for (const [width, height] of [
     await expect(designate).toHaveCount(0);
     await expect(strip.locator('[data-model-use]')).toHaveAttribute('data-model-use', 'misses');
     await line.getByRole('link', { name: '모델 목록' }).click();
-    const storedLink = page.getByRole('link', { name: /결과 보기$/ }).first();
-    await expect(storedLink).toHaveAttribute('href', path + '/result/model/' + active);
+    // 목록에는 두 모델의 결과로 가는 연결이 각각 있다. 바꾸기 전의 운영 모델도 자기 결과로 간다.
+    const storedLink = page.locator(`a.model-result-link[href="${path}/result/model/${active}"]`);
+    await expect(storedLink).toHaveText(/결과 보기$/);
     await page.locator('tr.in-use').getByRole('button', { name: '평가·설정 보기' }).click();
     await expect(page.locator('.recorded')).toContainText('사진을 256×256');
     await expect(page.locator('.recorded')).toContainText('학습 강도 꼼꼼하게');
@@ -142,3 +145,37 @@ for (const [width, height] of [
     await capture('unreadable');
   });
 }
+
+test('비교표는 보류한 합격 후보가 많아도 확신하지 못한 사진이 적은 모델을 앞에 둔다 (R739)', async ({
+  page,
+}) => {
+  const { pid, more, less } = JSON.parse(await fixture('named_result_fixture', '--work'));
+  await page.goto(`/p/${pid}/operate/model`);
+  const picks = page
+    .getByRole('table', { name: '완료한 모델' })
+    .getByRole('checkbox', { name: /비교에 넣기/ });
+  await expect(picks).toHaveCount(2);
+  for (const pick of await picks.all()) await pick.check();
+  const compared = page.waitForResponse((r) => r.url().endsWith('/models/compare'));
+  await page.getByRole('button', { name: '선택한 모델 비교' }).click();
+  const { models } = (await (await compared).json()) as {
+    models: { modelId: string; review: number; modelReview: number; heldPasses: number }[];
+  };
+  const of = (id: string) => {
+    const { review, modelReview, heldPasses } = models.find((m) => m.modelId === id)!;
+    return { review, modelReview, heldPasses };
+  };
+  // 서버의 수가 이 경우다: 앞에 둘 모델의 `review`가 더 크다
+  expect(of(more)).toEqual({ review: 6, modelReview: 3, heldPasses: 3 });
+  expect(of(less)).toEqual({ review: 8, modelReview: 2, heldPasses: 6 });
+  const rows = page.getByRole('table', { name: '모델별 비교' }).locator('tbody tr');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('8장');
+  await expect(rows.nth(0)).toContainText('재검 2 + 보류한 합격 후보 6');
+  await expect(rows.nth(0)).toContainText('동률 중 재검 최소');
+  await expect(rows.nth(1)).toContainText('재검 3 + 보류한 합격 후보 3');
+  await expect(rows.nth(1)).not.toContainText('동률 중');
+  await expect(page.getByTestId('compare-conclusion')).toContainText(
+    /모델이 확신하지 못한 사진은 ‘.+’에서 2장으로 가장 적습니다\(2장, 3장\)\./,
+  );
+});

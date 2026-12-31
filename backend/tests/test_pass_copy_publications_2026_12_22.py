@@ -62,6 +62,7 @@ def unclear(line, monkeypatch):  # noqa: F811
     return api, project, run, share
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_person_is_told_at_once_and_the_plan_stays(unclear):
     api, project, run, share = unclear
     done, label, stage = receipt(project, run)
@@ -73,6 +74,7 @@ def test_a_person_is_told_at_once_and_the_plan_stays(unclear):
     assert alerts(project) == []  # the photo is a pass; nothing was withdrawn
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_it_is_neither_receipted_nor_copied_again_and_the_watch_goes_on(unclear):
     api, project, run, share = unclear
     api.post(run + "/watch/resume").raise_for_status()
@@ -92,6 +94,7 @@ def test_it_is_neither_receipted_nor_copied_again_and_the_watch_goes_on(unclear)
     assert record(api, run, item).status_code == 200
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_rejected_afterwards_it_is_reported_as_gone_from_the_pass_folder(unclear):
     api, project, run, _ = unclear
     record(api, run, shown(api, run)["items"][0]).raise_for_status()
@@ -101,6 +104,7 @@ def test_rejected_afterwards_it_is_reported_as_gone_from_the_pass_folder(unclear
     assert len(alerts(project)) == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_file_that_comes_back_settles_it(unclear):
     api, project, run, share = unclear
     copy = share / "out" / "합격" / shown(api, run)["items"][0]["file"]
@@ -110,6 +114,7 @@ def test_a_file_that_comes_back_settles_it(unclear):
     assert shown(api, run) is None and copy.read_bytes() == shade(200)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_file_with_other_bytes_is_not_the_copy(unclear):
     api, project, run, share = unclear
     copy = share / "out" / "합격" / shown(api, run)["items"][0]["file"]
@@ -119,6 +124,7 @@ def test_a_file_with_other_bytes_is_not_the_copy(unclear):
     assert receipt(project, run)[2] and shown(api, run)["unclear"] == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("error", [errno.ENOSPC, errno.EIO], ids=["full", "write error"])
 def test_an_error_before_the_rename_took_effect_leaves_nothing_behind(line, monkeypatch, error):  # noqa: F811
     api, project, run, share, _, _ = line
@@ -141,6 +147,7 @@ def test_an_error_before_the_rename_took_effect_leaves_nothing_behind(line, monk
     assert len(list((share / "out" / "합격").iterdir())) == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("error,published", [(errno.EIO, False), (errno.EINVAL, True)])
 def test_a_pass_is_planned_only_when_the_drive_has_its_staged_file(line, monkeypatch, error, published):  # noqa: F811
     """A write error stops the watch before the plan. A file system that cannot flush a folder is passed over."""
@@ -160,6 +167,7 @@ def test_a_pass_is_planned_only_when_the_drive_has_its_staged_file(line, monkeyp
     assert len(list((share / "out").glob("합격/*.png"))) == published and staged(share) == []
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_drive_that_takes_its_time_holds_up_no_decision(line, monkeypatch):  # noqa: F811
     """What waits for the drive around a publication is done without the project lock."""
     api, project, run, share, _, _ = line
@@ -182,6 +190,7 @@ def test_a_drive_that_takes_its_time_holds_up_no_decision(line, monkeypatch):  #
     assert len(free) == 2  # the staged file before the plan, the pass folder before the receipt
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_write_error_after_the_publication_keeps_the_plan(line, monkeypatch):  # noqa: F811
     api, project, run, share, _, _ = line
 
@@ -197,6 +206,7 @@ def test_a_write_error_after_the_publication_keeps_the_plan(line, monkeypatch): 
     assert not copy.exists() and status_of_copy(project) == ("moved", None)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_stop_of_the_project_between_the_two_looks_is_not_a_pass(line, monkeypatch):  # noqa: F811
     _, project, run, share, _, _ = line
     asked, whole = [], inspection.watch_copy_label
@@ -212,6 +222,7 @@ def test_a_stop_of_the_project_between_the_two_looks_is_not_a_pass(line, monkeyp
     assert receipt(project, run) == (1, "재검", None) and not list((share / "out").glob("합격/*.png"))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_folder_that_takes_its_time_holds_up_the_ledger_only_for_the_bound(line, monkeypatch):  # noqa: F811
     """The plan is committed before the rename. The rename itself has the ledger, so that no hold is stored between the last
     question and the moment the file can be taken (AC1), but only for ``LOCKED_SECONDS``: an output folder that takes its
@@ -261,6 +272,7 @@ def test_a_pass_is_asked_about_with_the_model_that_gave_it(line, monkeypatch):  
     assert changed and receipt(project, run) == (1, "재검", None) and not list((share / "out").glob("합격/*.png"))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_stop_of_the_project_after_the_publication_takes_the_copy_back(line, monkeypatch):  # noqa: F811
     """C3 and C5: the look that puts the copy on record asks everything that stops a pass, not the photo alone."""
     _, project, run, share, _, _ = line
@@ -307,6 +319,7 @@ def test_the_record_of_an_earlier_version_is_kept_with_its_rows(tmp_path):
             db.execute("insert into mes.live_copy_returns(run,pid,name,folder,state,at) values('r',1,'a','f','pending','4')")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_two_open_copies_of_a_photo_are_recorded_one_by_one(sorted_pass):  # noqa: F811
     api, project, run, _, _, _, copy = sorted_pass
     copy.unlink()
@@ -341,6 +354,7 @@ def rejected_with_its_removal_lost(api, run, monkeypatch):
         assert decide(api, run, api.get(run).json(), 1, "NG", 0, override=True).status_code == 200
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("named", [True, False])
 def test_a_start_finds_the_second_removal_that_was_lost_and_does_not_repeat_it(sorted_pass, monkeypatch, named):  # noqa: F811
     """The photo was withdrawn once before. Its second rejection was kept and the removal of the second copy was not.
@@ -361,6 +375,7 @@ def test_a_start_finds_the_second_removal_that_was_lost_and_does_not_repeat_it(s
     assert rows(project) == found and alerts(project) == [] and shown(api, run) is None
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("state,detail", [("failed", "timeout"), ("missing", "pass_folder_missing"), ("failed", "folder_released")])
 def test_an_open_removal_without_a_name_is_this_copys(sorted_pass, monkeypatch, state, detail):  # noqa: F811
     """A second row for the same copy would be a second alert, and one more to record."""
@@ -376,6 +391,7 @@ def test_an_open_removal_without_a_name_is_this_copys(sorted_pass, monkeypatch, 
 
 # ------------------------------------------------------------------ what an earlier version did not record
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_copy_of_an_unrecorded_folder_waits_for_a_person_who_took_it_out(sorted_pass):  # noqa: F811
     api, project, run, share, _, registration, copy = sorted_pass
     listen(project)
@@ -402,6 +418,7 @@ def test_a_copy_of_an_unrecorded_folder_waits_for_a_person_who_took_it_out(sorte
 
 # ------------------------------------------------------------------ the list
 
+@pytest.mark.usefixtures("opened_release")
 def test_every_copy_can_be_reached_and_those_for_a_person_come_first(sorted_pass):  # noqa: F811
     api, project, run, _, _, _, _ = sorted_pass
     kinds = [("missing", "not_in_pass_folder"), ("failed", "folder_released"), ("failed", "output_unconfirmed"),

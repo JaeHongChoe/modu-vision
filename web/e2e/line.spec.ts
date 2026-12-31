@@ -44,8 +44,28 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
   await expect(panel).toContainText('들어오는 방식 완료 표시');
   // 판정한 사진이 늘어난다
   await expect(panel.getByText('처리한 사진 (재검 포함)')).toBeVisible();
-  const processed = panel.locator('.run-counts > div').first().locator('b');
+  const processed = panel.locator('.watch-counts > div').first().locator('b');
   await expect.poll(async () => Number(await processed.textContent())).toBeGreaterThan(3);
+  // 숫자 칸은 판정 한 줄뿐이고, 0장인 칸에는 판정색 테두리가 없다
+  const tiles = page.locator('.run-counts > div');
+  const drawn = await tiles.evaluateAll((all) =>
+    all.map((tile) => ({
+      top: Math.round(tile.getBoundingClientRect().top),
+      zero: tile.querySelector('b')?.textContent === '0',
+      edge: getComputedStyle(tile).borderLeftColor,
+    })),
+  );
+  expect(new Set(drawn.map((tile) => tile.top)).size).toBe(1);
+  const plain = await page.evaluate(() => {
+    const tile = document.createElement('div');
+    tile.className = 'n';
+    document.querySelector('.run-counts')!.append(tile);
+    const edge = getComputedStyle(tile).borderLeftColor;
+    tile.remove();
+    return edge;
+  });
+  expect(drawn.filter((tile) => tile.zero && tile.edge !== plain)).toEqual([]);
+  await expect(panel.locator('.run-counts')).toHaveCount(0);
 
   await panel.getByRole('button', { name: '일시 정지' }).click();
   await expect(
@@ -88,7 +108,7 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
 test('라인 연동: 발급하면 키를 한 번만 보이고, 그 뒤에 호출 예를 보이며, 회수한다', async ({
   page,
 }) => {
-  await page.goto('/admin/line-keys?fake=fast');
+  await page.goto('/admin/line-keys?fake=fast,opened');
   await expect(page.getByRole('heading', { level: 1, name: '라인 연동' })).toBeVisible();
   // 호출 예는 키를 발급한 뒤에만, Python 하나로, 응답 기한은 한 값으로 보인다
   await expect(page.getByText(/requests\.post/)).toHaveCount(0);
@@ -146,6 +166,18 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   const scroller = table.locator('..');
   expect(await scroller.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   await expect(page.locator('.decision-position')).toContainText('최신 기록부터');
+  // R605: 관리 화면의 좁은 표에서도 시각, 출처, 판정은 온전히 보인다
+  const usual = page.viewportSize()!;
+  await page.setViewportSize({ width: 1366, height: 768 });
+  for (const column of [1, 4, 5])
+    expect(
+      await table
+        .locator(`tr > :nth-child(${column})`)
+        .evaluateAll((cells) =>
+          cells.filter((c) => c.scrollWidth > c.clientWidth).map((c) => c.textContent),
+        ),
+    ).toEqual([]);
+  await page.setViewportSize(usual);
   await expect(
     table.locator('tbody tr').first().getByRole('button', {
       name: 'CAM_00230.jpg · 결정 번호 d00229 · 상세 보기',
@@ -159,7 +191,7 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await expect(stopped.getByRole('cell', { name: '합격', exact: true })).toHaveCount(0);
   const why = '검사 영역이 바뀐 뒤 운영 모델을 다시 평가하지 않아 자동 합격을 보류했습니다.';
   const once = async (place: Locator) => {
-    for (const said of ['당시 판정 합격', why])
+    for (const said of ['당시 판정: 합격', why])
       expect((await place.innerText()).split(said)).toHaveLength(2);
   };
   await expect(stopped).toContainText(why);
@@ -185,7 +217,10 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await history.click();
   const dialog = page.getByRole('dialog', { name: '판정 이력' });
   await expect(dialog.getByRole('listitem').first()).toContainText(/(불)?합격 확정/);
-  await expect(dialog.getByRole('listitem').first()).toContainText(/\d{2}:\d{2}:\d{2} · /);
+  // 누가, 언제(초까지) 바꾸었는지를 한 줄로 적는다
+  await expect(dialog.getByRole('listitem').first()).toContainText(
+    /민수 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/,
+  );
   await page.keyboard.press('Escape');
   await expect(history).toBeFocused();
   await page.getByRole('button', { name: '다음', exact: true }).click();
@@ -201,6 +236,8 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await expect(table.locator('tbody tr').first().locator('td').first()).toHaveText(
     /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
   );
+  // 무엇을 세는지와 날짜 쓰는 법은 찾기 칸 아래에 접혀 있다
+  await page.locator('details.decision-help > summary').click();
   await expect(page.getByText(/삭제한 검사의 결정 기록도 포함합니다/)).toBeVisible();
   await page.getByLabel('시작일').fill('2099-01-01');
   await page.getByRole('button', { name: '조회', exact: true }).click();

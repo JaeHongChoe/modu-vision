@@ -3,9 +3,10 @@ import { expect, test, type Page } from '@playwright/test';
 // 운영 현황의 변화 감지: 상태 하나(정상 · 주의 · 자동 합격 보류), 바뀐 것과 사진 수, 막대그림, 다음 할 일. 가짜 어댑터.
 
 const card = (page: Page) => page.getByRole('region', { name: '변화 감지' });
-const open = (page: Page, scene = '', role = '') =>
+const open = (page: Page, scene = '', role = '', daily = 'quiet') =>
   page.goto(
-    `/p/recent-screw/operate?fake=fast&record=today${scene ? `&watch=${scene}` : ''}${role ? `&role=${role}` : ''}`,
+    // 날짜별 판정 변화(field=)도 허용 범위 안인 장면이다. 벗어난 항목이 있는 장면은 따로 시험한다.
+    `/p/recent-screw/operate?fake=fast&record=today&field=${daily}${scene ? `&watch=${scene}` : ''}${role ? `&role=${role}` : ''}`,
   );
 
 test('정상: 최근 사진이 평가 사진과 같은 범위이고 할 일이 없다', async ({ page }) => {
@@ -18,7 +19,7 @@ test('정상: 최근 사진이 평가 사진과 같은 범위이고 할 일이 �
   await expect(c).toContainText('판정하지 못한 사진 1장');
   await expect(c.getByRole('group', { name: '다음 할 일' })).toContainText('할 일이 없습니다.');
   await expect(c.getByRole('button', { name: /보류 해제/ })).toHaveCount(0);
-  await expect(c.getByRole('link', { name: '날짜별 판정 변화' })).toHaveAttribute(
+  await expect(c.getByRole('link', { name: '변화 감지', exact: true })).toHaveAttribute(
     'href',
     '/p/recent-screw/operate/drift',
   );
@@ -90,7 +91,7 @@ test('자동 합격 보류: 담당자가 확인한 내용을 적어 해제하고
   await expect(c).toContainText('변화를 판단할 사진을 모으고 있습니다.');
   await expect(c.getByRole('status').filter({ hasText: '보류를 해제했습니다' })).toBeFocused();
   await expect(c).toContainText(
-    '라인 검사대 1: 사진 37장을 비교했습니다. 변화는 100장부터 판단하고, 합격 후보는 200장이 평가 사진과 같은 범위에 있을 때까지 사람이 확인합니다.',
+    '라인 검사대 1: 사진 37장을 비교했습니다. 변화는 100장부터 판단하고, 200장을 확인할 때까지 비교를 계속합니다.',
   );
   await c.getByText('자세히').click();
   await expect(c).toContainText('admin 계정이 해제: 조명을 교체하고 같은 조건으로 다시 촬영함');
@@ -120,7 +121,7 @@ test('비교 기준 없음: 합격 후보를 사람이 확인하고, 담당자�
   await open(page, 'no-reference');
   const c = card(page);
   await expect(c.locator('.drift-watch-state')).toContainText('비교 기준 없음');
-  await expect(c).toContainText('비교 기준이 없는 동안에는 합격 후보를 모두 사람이 확인합니다.');
+  await expect(c).toContainText('비교 기준이 없어 최근 사진이 달라졌는지 판단할 수 없습니다.');
   await c.getByRole('button', { name: '비교 기준 만들기' }).click();
   await expect(c.locator('.drift-watch-state')).toContainText('판단 전');
 });
@@ -154,4 +155,60 @@ test('보류하기 전의 자동 합격: 담당자가 아니면 목록만 본다
   const earlier = card(page).getByRole('group', { name: '보류하기 전의 자동 합격' });
   await expect(earlier).toContainText('사진 42장은 다시 확인해야 합니다.');
   await expect(earlier.getByRole('button')).toHaveCount(0);
+});
+
+test('날짜별로 벗어난 항목은 정상을 앞서고, 보류나 불합격이 몰린 날의 문장은 앞서지 않는다', async ({
+  page,
+}) => {
+  const beyond = '허용 범위를 벗어난 항목이 2개 있습니다 (재검률, 밝기 변화).';
+  const state = card(page).locator('.drift-watch-state');
+  await open(page, '', '', 'alert');
+  await expect(state).toContainText('범위 벗어남' + beyond);
+  await expect(card(page)).toContainText('최근 사진 200장이 평가 사진과 같은 범위에 있습니다.');
+  await expect(card(page).getByRole('group', { name: '다음 할 일' })).toContainText('근거 사진');
+  for (const [scene, words] of [
+    ['held', '자동 합격 보류최근 사진 200장의 모델 점수가'],
+    ['caution', '주의최근 사진 200장 중 32장'],
+    ['no-reference', '비교 기준 없음이 운영 모델에는 비교 기준이 없습니다.'],
+    ['rejected', '확인 필요오늘 검사한 20장 중 18장이 불합격입니다.'],
+  ] as const) {
+    await open(page, scene, '', 'alert');
+    await expect(state).toContainText(words);
+    await expect(state).not.toContainText(beyond);
+    await expect(card(page)).toContainText(beyond);
+  }
+});
+
+test('운영 현황의 칸과 변화 감지 화면은 같은 상태를 말한다', async ({ page }) => {
+  for (const scene of ['', 'held', 'caution', 'no-reference', 'rejected', 'collecting']) {
+    await open(page, scene);
+    const state = card(page).locator('.drift-watch-state');
+    await expect(state.locator('.pill')).toBeVisible();
+    const said = [await state.locator('.pill').innerText(), await state.locator('p').innerText()];
+    await page.goto(
+      `/p/recent-screw/operate/drift?fake=fast&field=quiet${scene ? '&watch=' + scene : ''}`,
+    );
+    const top = page.locator('.drift-watch-state');
+    await expect(top.locator('.pill')).toHaveText(said[0]!);
+    await expect(page.locator('#drift-state')).toHaveText(said[1]!);
+  }
+});
+
+test('앞선 합격을 재검으로 보내면서 사본을 옮기지 못하면 프로젝트의 경고 한 곳에 남는다', async ({
+  page,
+}) => {
+  await page.goto(
+    '/p/recent-screw/operate?fake=fast&record=today,pass-copy-leaving&field=quiet&watch=held',
+  );
+  const c = card(page);
+  const warnings = page.locator('[data-withdrawal]').getByRole('alert');
+  await expect(warnings).toHaveCount(1);
+  await expect(warnings).toBeInViewport({ ratio: 1 });
+  await c.getByRole('button', { name: '모두 재검으로 보내기…' }).click();
+  await c.getByRole('button', { name: '재검으로 보내기', exact: true }).click();
+  await page.waitForTimeout(500);
+  await expect(warnings).toHaveCount(1);
+  await expect(warnings).toContainText('합격 폴더에서 사본을 옮기지 못했습니다.');
+  await expect(warnings.locator('button, a, summary')).toHaveCount(0);
+  await expect(c.locator('[data-withdrawal]')).toHaveCount(0);
 });

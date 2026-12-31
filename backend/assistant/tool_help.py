@@ -15,7 +15,7 @@ AREAS = {
                           "is trained): a person sets it on its own page, and calling this ends the run with a link. Values that are stored "
                           "already are left out of the change; when none is left, the run ends and nothing is saved."),
         "delete_project": "Delete this project and its contents after approval by a user with project management permission.",
-        "home_summary": "List accessible projects with their next action and pending review counts.",
+        "home_summary": "List accessible projects with their next action and pending review counts. The numbers of a project in uncounted or stoppedProjects, and of the placesWithoutNumbers, are not known now (not_complete: a part is missing): say so, never zero or nothing to review.",
     },
     "photos": {
         "reserve_import": "Reserve an import job and return its ID for a subsequent upload.",
@@ -108,7 +108,7 @@ AREAS = {
             "Unknown is not zero. Use mistakeCount for all mistakes. The list contains at most 100 examples."
         ),
         "evaluation_charts": "Read the model's validation score distribution with missed defects, over-rejections and review counts at each threshold, and the photo IDs behind each confusion cell.",
-        "routing_forecast": "Read how many photos per day the current setting sends to a person, and what evidence automatic pass still needs with the fastest way to get it.",
+        "routing_forecast": "Read how many photos per day the current setting sends to a person. With notShown, this version does not open automatic pass: say only that, never what is missing or when. Otherwise also report the evidence automatic pass still needs and the fastest way to get it.",
         "calibration_preview": "Read the day-one calibration of the operating model: confirmed field photos, current and fitted reject and pass cut-offs, and what changes on the same photos. Applying it needs a person on the screen.",
         "reject_safety": "Read which models have automatic rejection stopped, by calibration or because sampled rejects were overturned too often.",
         "model_photo": "Get a server-only handle for a photo preserved with the selected model.",
@@ -187,7 +187,7 @@ AREAS = {
         "audit_enhancement": "Compare the same model with and without enhancement on fixed cohorts after approval.",
     },
     "review": {
-        "review_queue": "List personal review items, optionally by kind. Use summary for the first available item and full counts per group. A visible focus ID selects its group representative. Always match the returned ID before acting. Only managers and administrators can include other claims or restrict the list to claimed items.",
+        "review_queue": "List personal review items, optionally by kind. Use summary for the first available item and full counts per group. A visible focus ID selects its group representative. Always match the returned ID before acting. Only managers and administrators can include other claims or restrict the list to claimed items. The numbers of a project in unavailable are not known now, and the photos in leftOut wait outside every list and count: say so, never zero or nothing to review.",
         "get_field_settings": "Read the audit sample floor and the good-only model starting mode.",
         "field_settings": "After manager approval, raise the sample floor or shorten its deadline. A lower floor or a longer deadline makes a pass easier: a person sets it on the settings page, and calling this then ends the run with a link.",
         "confirm_line": "Record the human reviewer's explicit line reject, or revert their verdict, at the specified revision after approval. A pass (OK) is never recorded here: a person confirms it on the line review screen, and calling this with OK ends the run with a link to the record. Do not promise a pass. Where this would let another photo or line record count as passed, the run ends with a link instead: a person does it on the page. Say so and do not try another tool for it.",
@@ -195,7 +195,7 @@ AREAS = {
         "review_settings": "After approval, turn the two-person check on (secondCheckPercent 100; no other value than 0 or 100 is accepted), hide the first person's opinion (secondCheckBlind true) or end passes by checking the part itself (partCheckAllowed false). The other direction of each makes a pass easier: a person sets it on the settings page, and calling this then ends the run with a link.",
         "flag_expert": "Never recorded here: the person types the question for the expert beside the photo. Calling this with the photoId ends the run with a link to the photo. Do not promise a request.",
         "disagreements": "List second-review disagreements and their item IDs.",
-        "review_action": "After approval, claim or release an item, or resolve an expert question. A second person’s agree, disagree or decide is refused here: it is given on the two-person check screen, looking at the photo. Give no note: a person writes one on the page. For releases use expectedClaim \"mine\". For a manager's approved handoff or release of someone else's claim send the displayed claimedBy and claimedAt together in expectedClaim. Never act as a second person for the first reviewer.",
+        "review_action": "After approval, claim, release or take over an item. An expert question is never ended here: a person types the answer on the page, so resolve makes no card and shows the person the way to the question on Today. A second person’s agree, disagree or decide is refused here: it is given on the two-person check screen, looking at the photo. Give no note: a person writes one on the page. For releases use expectedClaim \"mine\". For a manager's approved handoff or release of someone else's claim send the displayed claimedBy and claimedAt together in expectedClaim. Never act as a second person for the first reviewer.",
         "ask_label_confirmation": "Never recorded here: the person types the reason on the page, for a different person who confirms the label change or not. Calling this ends the run with a link to the page, or says why these photos cannot be asked about. For boxes and masks propose no_defect or revise. Do not promise a request.",
         "list_label_requests": "List label confirmation requests with their state: open, confirmed, kept, withdrawn or outdated. Only a person can confirm one, on screen.",
         "label_queue": "Rank photos for labelling given a model and optional comparison model.",

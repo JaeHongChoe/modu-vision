@@ -6,7 +6,10 @@ import { expect, test, type Page } from '@playwright/test';
  */
 async function openReview(page: Page, query = '') {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast' + query);
-  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  const folder = page.getByRole('radio', { name: '서버 폴더' });
+  // 좁은 창에서는 아래에 붙은 시작 막대가 이 선택을 가린다: 사람처럼 스크롤해 보이게 한 뒤 고른다
+  await folder.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await folder.check({ force: true });
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('button', { name: '확인 시작' }).first().click();

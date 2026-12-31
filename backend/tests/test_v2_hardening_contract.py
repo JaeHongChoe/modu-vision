@@ -3,10 +3,15 @@ from pathlib import Path
 
 import pytest
 
+from backend import release_gate
+from backend.tests.test_acceptance_route_matrix import release  # noqa: F401  (fixture)
 from backend.tests.test_team_server import http_routes, login, team
 
 
-def test_v2_browser_route_table_rejects_missing_csrf(team):
+BY_KEY = ("/infer", "/line-commissioning", "/line-answers/not-delivered")
+
+
+def test_v2_browser_route_table_rejects_missing_csrf(team, release):  # noqa: F811
     app, client = team
     login(client, "member")
     for listener in (app, app.state.core):
@@ -14,7 +19,8 @@ def test_v2_browser_route_table_rejects_missing_csrf(team):
             if not template.startswith("/api/v2/") or method in ("GET", "HEAD"):
                 continue
             path = re.sub(r"\{[^}]+\}", "12345678", template)
-            expected = 401 if path.endswith(("/infer", "/line-commissioning", "/line-answers/not-delivered")) else 403
+            refused_first = not release_gate.line() and path.endswith(BY_KEY)
+            expected = 401 if not refused_first and path.endswith(BY_KEY) else 403
             assert client.request(method, path).status_code == expected, (method, path)
 
 

@@ -16,7 +16,7 @@ import threading
 import time
 from weakref import WeakValueDictionary
 
-from . import field_evidence as evidence, field_tally as tally, record_wait, stored_values
+from . import field_evidence as evidence, field_links, field_tally as tally, record_wait, stored_values
 
 INLINE = 5_000
 SLICE = .040   # leave room for closing the cursors and transaction
@@ -127,14 +127,20 @@ def _unit_ids(db, after):
         yield unit
 
 
+def _groups(db, members):
+    """``{rule: [(all the names that tie a record, its id)]}``: its own, and those its bundles were put under (``field_links``)."""
+    groups, known = {}, {}
+    for rule, identifier, raw in members:
+        groups.setdefault(rule, []).append((field_links.names_above(db, [raw[i:i+12] for i in range(0, len(raw), 12)], known), identifier))
+    return groups
+
+
 def _unit(db, unit, *, repair=False):
     """Both directions matter: no stray name, no link to another unit, no unrelated rows grouped together."""
     members = db.execute("select rule,id,names from mes.field_tally_rows where unit=?", (unit,)).fetchall()
     names = {(rule, name) for rule, name in db.execute(
         "select rule,name from mes.field_tally_names where space=1 and unit=?", (unit,))}
-    groups = {}
-    for rule, identifier, raw in members:
-        groups.setdefault(rule, []).append(([raw[i:i+12] for i in range(0, len(raw), 12)], identifier))
+    groups = _groups(db, members)
     links = {(rule, name) for rule, rows in groups.items() for keys, _ in rows for name in keys}
     split = len(groups) > 1 or any(index for rows in groups.values() if len(rows) > 1
                                    for _, index, _ in tally._joined(rows))
@@ -143,10 +149,14 @@ def _unit(db, unit, *, repair=False):
             return True
         db.execute("delete from mes.field_tally_names where space=1 and unit=?", (unit,))
         # A stray mapping must not merge an unrelated component. Actual shared names do join their owners.
+        owned = {}
         for rule, name in links - names:
-            db.execute("""delete from mes.field_tally_names where rule=? and space=1 and name=? and not exists
-                (select 1 from mes.field_tally_rows r where r.unit=field_tally_names.unit and r.rule=? and instr(r.names,?))""",
-                       (rule, name, rule, name))
+            owner = db.execute("select unit from mes.field_tally_names where rule=? and space=1 and name=?", (rule, name)).fetchone()
+            if owner and owner[0] not in owned:
+                owned[owner[0]] = {(of, own) for of, rows in _groups(db, db.execute(
+                    "select rule,id,names from mes.field_tally_rows where unit=?", owner)).items() for keys, _ in rows for own in keys}
+            if owner and (rule, name) not in owned[owner[0]]:
+                db.execute("delete from mes.field_tally_names where rule=? and space=1 and name=?", (rule, name))
         for rule, rows in groups.items():
             for keys, identifier in rows:
                 target, gone = tally._unit_of(db, rule, 1, keys)
@@ -311,6 +321,16 @@ def start(directory, rules, stop):
     return job
 
 
+def launch(directory, make):
+    """Start another thread that works like ``Proof`` on this ledger (``field_reviews.Recount``). ``make``: of what ends it."""
+    from . import decision_records
+    app = _apps.get(directory.parent.parent)
+    job = make(app.state.inspection_shutdown.is_set if app else None)
+    job.start()
+    if app:
+        decision_records.background(app, job)
+
+
 class Proof(threading.Thread):
     failure = None
 
@@ -414,7 +434,7 @@ class Proof(threading.Thread):
             try:
                 # A reader waiting for a writer can spend the entire slice in
                 # SQLite before seeing even one row. Retry outside the transaction.
-                with closing(sqlite3.connect(":memory:", uri=True, timeout=SLICE)) as db:
+                with closing(sqlite3.connect(":memory:", uri=True, timeout=SLICE, factory=record_wait.Ledger)) as db:
                     record_recovery.as_text(db, self.directory)
                     db.execute("attach database ? as mes", (Path(self.path).as_uri() + "?mode=rw",))
                     if refresh:

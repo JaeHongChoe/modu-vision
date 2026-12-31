@@ -1,5 +1,6 @@
 import { inputState } from '../../messages.inputState';
-import { useSilentInputs } from './useSilentInputs';
+import { ReceptionFailure } from './ReceptionFailure';
+import { useReception } from './useReception';
 import { useState } from 'react';
 import {
   ApiError,
@@ -25,7 +26,8 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
   const cancel = useCancelInspection(projectId);
   const folders = useInspectionFolders(projectId);
   const [confirm, setConfirm] = useState(false);
-  const silent = useSilentInputs(projectId, run.state === 'running').has(run.id);
+  const input = useReception(projectId, [run]);
+  const reception = input.of(run.id);
   const watch = run.watch;
   if (!watch) return null;
   const paused = run.state === 'paused';
@@ -42,7 +44,15 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
       <div className="run-head">
         <h2 id="watch-title" className="h3">
           {L.live.title}{' '}
-          <Pill tone={interrupted ? 'bad' : paused || stopping || waits || silent ? 'warn' : 'ok'}>
+          <Pill
+            tone={
+              interrupted
+                ? 'bad'
+                : paused || stopping || waits || reception !== 'receiving'
+                  ? 'warn'
+                  : 'ok'
+            }
+          >
             {interrupted
               ? L.live.interrupted
               : stopping
@@ -51,9 +61,7 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
                   ? L.live.paused
                   : waits
                     ? runStateText(run)
-                    : silent
-                      ? inputState.silent
-                      : L.live.watching}
+                    : inputState[reception]}
           </Pill>
         </h2>
         <div className="row">
@@ -82,37 +90,34 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
           </Button>
         </div>
       </div>
-      <div className="run-counts" role="group" aria-label={L.live.title} aria-live="polite">
-        <div className="n">
-          <b>{run.processed - replaced}</b>
-          <span>{L.live.processed}</span>
+      <div className="watch-counts small" role="group" aria-label={L.live.title} aria-live="polite">
+        <div>
+          <span>{L.live.processed}</span> <b>{run.processed - replaced}</b>
         </div>
         {replaced > 0 && (
-          <div className="c">
-            <b>{replaced}</b>
-            <span>{L.live.replacedLabel}</span>
+          <div>
+            <span>{L.live.replacedLabel}</span> <b>{replaced}</b>
           </div>
         )}
         {run.duplicateFrames && (
-          <div className="c">
-            <b>{run.duplicateFrames.skipped}</b>
-            <span>{L.live.duplicateLabel}</span>
+          <div>
+            <span>{L.live.duplicateLabel}</span> <b>{run.duplicateFrames.skipped}</b>
           </div>
         )}
-        <div className="c">
-          <b>{interrupted ? '—' : (run.queueLength ?? '—')}</b>
+        <div>
           <span>
             {L.live.queue}
-            {paused && ` · ${L.live.lastScan}`}
-          </span>
+            {resume && ` · ${L.live.lastScan}`}
+          </span>{' '}
+          <b>{run.queueLength ?? '—'}</b>
         </div>
         {marker && (
-          <div className="c">
-            <b>{interrupted ? '—' : (run.waitingForMarker ?? '—')}</b>
+          <div>
             <span>
               {L.live.marker}
               {paused && ` · ${L.live.lastScan}`}
-            </span>
+            </span>{' '}
+            <b>{interrupted ? '—' : (run.waitingForMarker ?? '—')}</b>
           </div>
         )}
       </div>
@@ -134,6 +139,7 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
           {L.live.markerUnknown}
         </p>
       )}
+      <ReceptionFailure projectId={projectId} reception={input} />
       {paused && <p role="status">{L.live.pausedBody}</p>}
       {interrupted && <p className="small warn">{L.live.interruptedBody}</p>}
       {!resume && !stopping && <p className="small muted">{L.live.pauseNote}</p>}

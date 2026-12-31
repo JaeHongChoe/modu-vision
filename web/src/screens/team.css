@@ -407,7 +407,8 @@ main:has(.team-account) {
 }
 
 /* 계정 사용 여부는 비밀번호 양식과 다른 줄에 둔다. */
-@container directory (min-width: 1061px) {
+/* 이름과 로그인 방식이 모두 긴 줄도 이 너비부터 모든 열과 입력 칸이 함께 들어간다. */
+@container directory (min-width: 1161px) {
   .team-user-list td:last-child > .row {
     gap: var(--s-2);
   }
@@ -417,7 +418,7 @@ main:has(.team-account) {
     gap: var(--s-2);
   }
 }
-@container directory (max-width: 1060px) {
+@container directory (max-width: 1160px) {
   .team-user-list.card.pad {
     padding-inline: var(--s-2);
   }

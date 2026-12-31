@@ -1,8 +1,8 @@
 """What a listed photo says of why it is a re-check, read by the screens (``web/src/domain/inspection.ts``).
 
 - A decision taken back from a photo that the model itself sent to a person: the photo is the model's re-check again and
-  has no reason code of its own. The answer says it (``undoneToRecheck``), and never in place of a first opinion that is
-  hidden from the reader.
+  has no reason code of its own. The answer says it (``undoneToRecheck``), and goes on saying it to a reader from whom a
+  later first opinion is hidden.
 - A pass that waits for its second person: only a reader who may see that sign is told (``isWaitingPass``).
 - The home screen names the reason of the photos sent back, and says whether it is the reason of all of them."""
 from __future__ import annotations
@@ -53,17 +53,21 @@ def test_only_a_reader_who_may_see_it_is_told_that_a_pass_waits(team, monkeypatc
     assign(app, api, base)
     api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
     pid = rows["a.png"]["id"]
-    # A pass, taken back and given again: for the second person the photo is an ordinary re-check, not an undone one.
+    # A pass, taken back and given again. Whoever can still be the second person gets one answer about the photo before and
+    # after the pass that waits: the undone photo with the number of the undo (R195). A mark or a number that changed there
+    # would tell that somebody has answered.
     decide(api, run, summary, pid, "OK", 0, visibleMs=600).raise_for_status()
     api.delete(f"{run}/photos/{pid}/decision",
                params=dict(revision=1, policyRevision=summary["policyRevision"])).raise_for_status()
+    api.headers.update(login(api, "member"))
+    before = listed(api, run, "a.png")
+    assert before["decision"] is None and before["decisionRevision"] == 2 and undone_to_recheck(before), before
+    api.headers.update(login(api, "admin"))
     decide(api, run, summary, pid, "OK", 2, visibleMs=600).raise_for_status()
     first = listed(api, run, "a.png")
     assert (first["decision"], first["recordedVerdict"], first["secondCheck"]) == ("REVIEW", "OK", "pending"), first
     api.headers.update(login(api, "member"))
-    second = listed(api, run, "a.png")
-    assert second["decision"] is None and second.get("recordedVerdict") is None and second["reviewer"] is None, second
-    assert second["decisionRevision"] == 3 and not undone_to_recheck(second), second
+    assert listed(api, run, "a.png") == before
 
 
 def test_a_group_says_whether_its_reason_is_the_reason_of_all():

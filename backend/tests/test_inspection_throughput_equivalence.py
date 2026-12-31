@@ -317,7 +317,8 @@ def test_a_published_file_is_admitted_unchanged_after_the_quiet_wait(tmp_path, m
 
 
 def test_photos_arriving_together_are_first_noted_individually_and_admitted_as_before(tmp_path, monkeypatch):
-    """Six photos seen in one scan are noted with six commits; each admission keeps its own commit (with a skipped
+    """Six photos seen in one scan are noted with twelve commits: the row of each stands before its file is read, and what the
+    file says about its end is stored after it. Each admission keeps its own commit (with a skipped
     duplicate's journal in the same transaction), and what is admitted, in which order and with which arrival
     time, is as before."""
     from backend.api.v2 import watch
@@ -333,16 +334,16 @@ def test_photos_arriving_together_are_first_noted_individually_and_admitted_as_b
     for index, data in enumerate(images):
         (folder / f"{index}.png").write_bytes(data)
     watch.scan(root, db, str(folder), options, {".png"}, 10 ** 7)
-    assert db.commits == 6
+    assert db.commits == 12
     with sqlite3.connect(root / "run.sqlite") as other:  # committed: another connection sees every arrival
         assert other.execute("select name, due, done from arrivals order by name").fetchall() == [
             (f"{i}.png", 1005.0, 0) for i in range(6)]
     clock[0] = 1004.0
     watch.scan(root, db, str(folder), options, {".png"}, 10 ** 7)
-    assert db.commits == 6 and db.execute("select count(*) from photos").fetchone()[0] == 0
+    assert db.commits == 12 and db.execute("select count(*) from photos").fetchone()[0] == 0
     clock[0] = 1005.0
     watch.scan(root, db, str(folder), options, {".png"}, 10 ** 7)
-    assert db.commits == 6 + 6
+    assert db.commits == 12 + 6
     admitted = db.execute("""select name, digest, receivedAt from photos join snapshots on pid=photos.id
                              order by photos.id""").fetchall()
     import hashlib
@@ -405,6 +406,7 @@ def test_a_detector_shared_by_line_workers_keeps_each_photos_overflow_score(monk
 
 # ------------------------------------------------------------------------------------------- line key store
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_key_writes_of_each_photo_and_key_changes_are_full_sync(tmp_path, monkeypatch):
     from backend.api.v2 import line_keys
     projects = tmp_path / "projects"

@@ -65,11 +65,14 @@ export function RegionCanvas({
     width: `${((b[2] - b[0]) / width) * 100}%`,
     height: `${((b[3] - b[1]) / height) * 100}%`,
   });
-  const update = (id: string, box: ReadingBox, group?: string) =>
+  // 고르기만 한 누름은 옮긴 것이 아니다. 저장하면 서버의 판이 바뀌어 다른 창이 까닭 없이 묻는다
+  const update = (id: string, box: ReadingBox, group?: string) => {
+    if (regions.find((r) => r.id === id)?.box?.every((v, i) => v === box[i])) return;
     onChange(
       regions.map((r) => (r.id === id ? { ...r, box } : r)),
       group,
     );
+  };
 
   const preview = (): { id: string | null; box: ReadingBox } | null => {
     if (!drag) return null;

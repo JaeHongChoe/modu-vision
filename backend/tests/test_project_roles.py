@@ -1,4 +1,6 @@
+from backend import release_gate
 from backend.api.v2.access import ROUTES
+from backend.tests.test_acceptance_route_matrix import OF_THE_LINE, closed
 from backend.tests.test_team_server import login, team
 import pytest
 
@@ -13,6 +15,7 @@ def test_every_v2_operation_has_a_role(team):
                     assert name in ROUTES, (path,name)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("role,edit,flag", [("viewer",403,403),("inspector",403,403),
                                             ("labeller",403,404),("manager",200,404)])
 def test_project_assignment(team,role,edit,flag):
@@ -241,6 +244,10 @@ def test_schema_project_denials(assigned_session, method, template, name):
     from backend.api.v2.scope import not_found_body
     client, pid, headers, assigned, shared, foreign = assigned_session
     path = re.sub(r"\{[^}]+}", "1", template.replace("{project_id}", pid))
+    if closed(name):   # whoever asks, before anybody looks who it is
+        response = client.request(method, path, headers=headers, json={})
+        assert (response.status_code, response.json()["code"]) == (403, release_gate.LINE_CODE)
+        return
     if name in ("infer", "line_commissioning_window", "line_answer_not_delivered"):
         assert client.post(path, headers=headers).status_code == 401
     elif assigned is None or name == "activate_model" or ROUTES[name] not in allowed_actions(assigned):
@@ -282,6 +289,11 @@ def test_schema_project_denials(assigned_session, method, template, name):
         missing = client.get(child_url(False))
         assert other.status_code == missing.status_code, template
         assert other.content == missing.content, template
+
+
+@pytest.mark.parametrize("method,template,name", [case for case in project_operations() if case.values[2] in OF_THE_LINE])
+def test_the_roles_of_a_line_that_is_open(assigned_session, method, template, name, opened_release):
+    test_schema_project_denials(assigned_session, method, template, name)
 
 
 def test_private_project_rejected_before_body_parsing(team):
@@ -353,6 +365,7 @@ def test_cached_explanation_is_reauthorized_on_conditional_and_range_reads(team,
             assert not {"etag","last-modified","accept-ranges","content-range"} & hidden.headers.keys()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_key_is_only_accepted_for_its_own_project_inference(team):
     import re
     app, client = team
@@ -438,6 +451,7 @@ def test_team_default_does_not_grant_project_management(team):
         assert response.status_code == 403, response.text
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_default_role_changes_only_unassigned_members(team):
     app, client = team
     admin = login(client, "admin")

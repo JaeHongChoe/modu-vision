@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { OperationsStatus, ValidationFacts } from '../src/api/generated';
 import { fixture } from './site-helpers';
 
+const LOCKED = '이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.';
 const model = 'job_browser_saved_evaluation';
 const cohorts = ['missed', 'zero', 'unmeasured', 'legacy'] as const;
 
@@ -96,6 +97,12 @@ for (const [width, height] of [
       page.getByText('저장된 평가 결과를 읽을 수 없습니다', { exact: true }),
     ).toBeVisible();
     await expect(page.getByText(/목록과 수치에는 읽을 수 있는 사진만 있어/)).toBeVisible();
+    // 카드는 다 읽지 못한 평가의 장수를 말하지 않는다. 읽은 사진만 센 수는 접은 칸에 그 말과 함께 있다.
+    const strip = page.getByTestId('decision-strip');
+    await expect(strip.locator('[data-figure="miss"]')).toHaveText(/판단할 수 없습니다\.$/);
+    await expect(strip).not.toContainText(/불량 \d+장|놓친 사진이 없습니다/);
+    await expect(strip.getByRole('table')).toHaveCount(0);
+    await page.getByText('사진별 판정과 판정 기준', { exact: true }).click();
     await expect(page.getByText('읽을 수 있는 시험 불량 1장 중 1장 검출').first()).toBeVisible();
     await expect(page.getByText('시험 불량 1장 중 1장 검출', { exact: true })).toHaveCount(0);
     // 제목 아래의 문장도 읽은 사진만 센 수임을 밝히고 초록으로 표시하지 않는다.
@@ -134,7 +141,8 @@ for (const [width, height] of [
       const fold = page.locator('[data-testid="threshold-fold"] > summary');
       if (await fold.count()) await fold.click();
       await expect(preview).toBeVisible();
-      await expect(mistakes).toBeVisible();
+      // 놓치거나 잘못 검출한 사진이 없는 온전한 평가에는 빈 카드를 두지 않는다
+      await expect(mistakes).toHaveCount(damage === 'nothing' ? 0 : 1);
       await expect(
         page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/).filter({ visible: true }),
       ).toHaveCount(0);
@@ -145,7 +153,6 @@ for (const [width, height] of [
     await open('nothing');
     await expect(clear).toHaveClass('tp-clear');
     await expect(preview.locator('.tp-tile.is-clear')).toContainText('0장');
-    await expect(mistakes.getByRole('heading')).toContainText('0장');
 
     // 목록을 읽을 수 없다: 점수 기록은 읽을 수 있어 미리 보기가 있다.
     await open('list');
@@ -196,9 +203,11 @@ for (const [width, height] of [
     await look('unread-detector-tiles');
     const cost = preview.locator('.tp-cost').first();
     await expect(cost.getByRole('heading')).toHaveText(
-      '자동 합격을 허용하면 불량 최소 2장이 합격 처리됩니다',
+      '이 기준에서 불량 최소 2장이 합격 후보가 됩니다.',
     );
-    await expect(cost).toContainText('검증 불량 30장 중 최소 2장이 사람의 확인 없이');
+    await expect(cost).toContainText(
+      '검증 불량 30장 중 최소 2장입니다. 합격 후보는 사람이 확인합니다.',
+    );
     await cost.evaluate((card) => card.scrollIntoView({ block: 'center' }));
     await look('unread-detector-missed');
 
@@ -217,7 +226,13 @@ for (const [width, height] of [
     // 영역 분할의 제목도 읽은 사진만 센 수임을 밝힌다.
     const masks = (await fixture('evaluation_fixture', 'unread-results', 'segmentation')).trim();
     await page.goto(`/p/${masks}/result`);
-    await expect(title).toHaveText(/^읽을 수 있는 사진 기준 · /);
+    await expect(
+      page.getByText('저장된 평가 결과를 읽을 수 없습니다', { exact: true }),
+    ).toBeVisible();
+    await page.getByText('종류별 표, 사진별 판정과 판정 기준', { exact: true }).click();
+    await expect(
+      page.getByRole('heading', { level: 3, name: /^읽을 수 있는 사진 기준 · / }),
+    ).toBeVisible();
     await expect(none).toHaveCount(0);
     await expect(
       page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/).filter({ visible: true }),
@@ -250,9 +265,7 @@ test('갱신 때 정하지 못한 양품 이름표는 운영 현황에서 지정
     await expect(warning).toBeInViewport();
     await expect(page.getByRole('heading', { name: '자동 합격 기준', exact: true })).toBeVisible();
     await expect(warning).toBeInViewport();
-    await expect(
-      page.getByText(/지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다/),
-    ).toBeVisible();
+    await expect(page.getByText(/지정할 때까지 사진을 재검으로 보냅니다/)).toBeVisible();
     const link = page.getByRole('link', { name: '사진과 이름표에서 양품 이름표 확인' });
     await expect(link).toHaveAttribute('href', `/p/${pending}/data#normal-label`);
     if (process.env.MV_CAPTURE_DIR) {
@@ -265,7 +278,7 @@ test('갱신 때 정하지 못한 양품 이름표는 운영 현황에서 지정
     await expect(choice).toBeInViewport();
     await expect(choice).toHaveValue('');
     await expect(
-      page.getByText('양품 이름표를 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.'),
+      page.getByText('양품 이름표를 지정할 때까지 사진을 재검으로 보냅니다.'),
     ).toBeVisible();
     if (theme === 'dark') {
       await choice.selectOption('OK');
@@ -312,7 +325,7 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
 
         const list = await request.get(`${api}/models`);
         await expect(list).toBeOK();
-        const metrics = (await list.json()).items[0].metrics;
+        const { metrics, modelUse } = (await list.json()).items[0];
         expect(metrics.val?.missed ?? null).toBe(facts?.missed ?? null);
         await page.setViewportSize({
           width: cohort === 'zero' || cohort === 'legacy' ? 1920 : 1280,
@@ -334,18 +347,9 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
           const criterion = page.locator('.card').filter({
             has: page.getByRole('heading', { name: '자동 합격 기준', exact: true }),
           });
-          await expect(criterion).toContainText(
-            '운영 모델을 지정하면 그 모델의 저장 평가 결과를 여기에 표시합니다.',
-          );
-          await expect(criterion).not.toContainText('미측정');
-          await criterion.getByText('최소 불량 사진 수 변경').click();
-          const minimum = criterion.getByRole('textbox', {
-            name: '최소 불량 사진 수',
-            exact: true,
-          });
-          await expect(minimum).toHaveAttribute('inputmode', 'numeric');
-          await expect(minimum).toHaveAttribute('placeholder', '30');
-          await expect(criterion.getByRole('checkbox')).toHaveCount(0);
+          await expect(criterion).toContainText(LOCKED);
+          await expect(criterion).not.toContainText(/미측정|저장 평가/);
+          await expect(criterion.getByRole('link')).toHaveCount(0);
         }
         await page.goto(`/p/${id}/operate/model`);
         const modelTable = page.getByRole('table', { name: '완료한 모델' });
@@ -354,10 +358,16 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
         const shot = (name: string) =>
           join(captures!, `${method}-${theme}-${page.viewportSize()!.width}-${name}.png`);
         const evaluation = modelTable.locator('tbody tr').first();
-        if (facts) await expect(evaluation).toContainText(`놓친 불량 ${facts.missed}장`);
+        // 놓친 불량은 그 이름의 칸에 있다. 분모를 알면 서버의 불량 장수와 같아야 한다.
+        const missedColumn = await modelTable
+          .getByRole('columnheader', { name: '놓친 불량', exact: true })
+          .evaluate((head) => (head as HTMLTableCellElement).cellIndex);
+        const listed = evaluation.locator('th, td').nth(missedColumn);
+        if (facts)
+          await expect(listed).toHaveText(new RegExp(`^${facts.missed}(장| / ${facts.defects}장)`));
         else {
-          await expect(evaluation).toContainText('놓친 불량 미측정');
-          await expect(evaluation).not.toContainText(/놓친 불량\s*0/);
+          await expect(listed).toContainText('미측정');
+          await expect(listed).not.toContainText(/\d/);
         }
 
         if (captures) await modelTable.screenshot({ path: shot('list') });
@@ -371,16 +381,19 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
           .getByRole('row', { name: /^놓친 불량/ })
           .getByRole('cell')
           .first();
-        // 분류는 같은 평가에서 센 '불량을 양품으로 오분류' 수를 놓친 불량 앞에 함께 보인다.
-        const errors = facts?.misclassifiedDefects;
         await expect(missed).toHaveText(
-          facts
-            ? (errors == null ? '' : `불량을 양품으로 오분류 ${errors}장 · `) +
-                `검증에서 놓친 불량 ${facts.missed}장`
-            : '미측정',
+          facts ? `검증 ${facts.missed}장 / ${facts.defects}장` : '미측정',
         );
+        // 분류는 같은 평가에서 센 '불량을 양품으로 오분류' 수를 자세히 안에 적는다. 같은 수이면 한 번만 말한다.
+        const errors = facts?.misclassifiedDefects;
+        if (facts)
+          await expect(dialog.getByTestId('designation-saved-misses')).toContainText(
+            (errors == null || errors === facts.missed
+              ? ''
+              : `불량을 양품으로 오분류 ${errors}장 · `) + `검증에서 놓친 불량 ${facts.missed}장`,
+          );
         for (const [label, count] of [
-          ['평가 사진의 불량', facts?.defects],
+          ...(facts ? [] : ([['평가 사진의 불량', undefined]] as const)),
           ['과검출', facts?.overcalls],
         ] as const) {
           const row = dialog.getByRole('row', { name: new RegExp('^' + label) });
@@ -395,7 +408,16 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
         }
         if (captures) await dialog.screenshot({ path: shot('dialog') });
         if (facts?.missed !== 0) await dialog.getByLabel(/지정 사유/).fill('저장된 평가 결과 확인');
-        await dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }).click();
+        const designate = dialog.getByRole('button', { name: '운영 모델로 지정', exact: true });
+        // 검사에 쓰지 말라는 모델은 그 사실을 확인했다고 표시해야 지정할 수 있다.
+        const unfit = dialog.getByRole('checkbox', {
+          name: '검사에 쓰지 말라는 모델임을 확인했습니다',
+        });
+        if (modelUse?.code === 'not_usable') {
+          await expect(designate).toBeDisabled();
+          await unfit.check();
+        } else await expect(unfit).toHaveCount(0);
+        await designate.click();
         await expect(dialog).toBeHidden();
         const history = await request.get(`${api}/designations`);
         await expect(history).toBeOK();
@@ -415,7 +437,18 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
             Boolean(project.validationPolicy.reason && !project.validationPolicy.autoOkOverride);
           expect(expectedHeld).toBe(true);
           expect(card.automaticPassHeld).toBe(expectedHeld);
+          const opened = Date.now();
           await page.goto('/');
+          // 이어하기 줄은 첫 화면이 다 읽은 뒤에 나온다. 서버는 `/projects`와 `/home`마다 프로젝트 하나에 50~60ms를 쓰고
+          // (두 프로세서에서 잰 값), 이 서버에는 앞선 시험 95건까지의 프로젝트가 남아 있다. 읽기가 끝나기를 먼저 기다린다.
+          await expect(
+            page.locator('section[aria-labelledby="home-resume"][aria-busy="false"]'),
+          ).toBeVisible({ timeout: 60_000 });
+          const reading = Date.now() - opened;
+          if (reading > 15_000)
+            console.log(
+              `첫 화면을 읽는 데 ${(reading / 1000).toFixed(1)}초, 서버의 프로젝트 ${home.items.length}개`,
+            );
           // 담당자 첫 화면은 보류를 자동 합격 목록에서 한 번만 말하고, 이어하기 줄은 되풀이하지 않는다
           await expect(page.locator('.recent-open').first()).toBeVisible();
           // 단일 모드의 사용자는 모든 프로젝트의 담당자이므로 자동 합격 줄이 반드시 뜬다
@@ -432,8 +465,10 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
             .filter({ has: page.locator('#op-pass-criterion') });
           await expect(savedCard.getByRole('link')).toHaveAttribute(
             'href',
-            '/help/auto-pass#' + encodeURIComponent('저장-평가-기준-변경'),
+            `/p/${id}/result#pass-evidence`,
           );
+          await expect(savedCard).toContainText(LOCKED);
+          await expect(savedCard).not.toContainText(/저장 평가|놓친 불량|30장/);
           if (facts) {
             const checkedStatus = await request.get(`${api}/operations-status`);
             await expect(checkedStatus).toBeOK();
@@ -443,31 +478,11 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
               defects: facts.defects,
               missed: facts.missed,
             });
-            await expect(savedCard).toContainText('검증 사진');
-            await expect(savedCard).toContainText(
-              `비교한 불량 사진 ${facts.defects}장 · 놓친 불량 ${facts.missed}장`,
-            );
-            if (method === 'detection' || method === 'segmentation') {
+            if (method === 'detection' || method === 'segmentation')
               expect(facts.missedLocations).toBe(0);
-              await expect(savedCard).toContainText('위치를 찾지 못한 불량 사진 0장');
-              await expect(savedCard).not.toContainText(
-                '이 평가에는 위치를 찾지 못한 불량 사진 수가 없습니다.',
-              );
-              await expect(savedCard).toContainText('같은 사진이 두 수에 모두');
-            }
-          }
-          if (unmeasuredGoodOnly) {
-            await expect(
-              page.getByText('저장 평가의 불량 비교 결과가 미측정입니다.'),
-            ).toBeVisible();
           }
           if (method === 'detection' || method === 'segmentation') {
             // 어떤 유형에도 담당자 예외가 없다: 선택란이 없고, 서버는 직접 요청도 거절한다.
-            await page.getByText('기준 변경').click();
-            await expect(page.getByRole('checkbox')).toHaveCount(0);
-            await expect(
-              page.getByText(/자동 합격 예외는 어떤 유형에서도 허용하지 않습니다/),
-            ).toBeVisible();
             const refusedStatus = (await (
               await request.get(`${api}/operations-status`)
             ).json()) as OperationsStatus;
@@ -502,12 +517,9 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
             const card = page
               .locator('.card')
               .filter({ has: page.getByRole('heading', { name: '자동 합격 기준', exact: true }) });
-            await expect(card).toContainText(
-              '불량 사진을 30장 이상 비교하고 한 장도 놓치지 않아야 합니다.',
-            );
-            // 보류 여부는 위 상태 카드가 한 번 말한다. 기준 카드는 기준과 잰 값만 보이고 충족·예외로 읽히지 않는다
-            await expect(card).not.toContainText('저장 평가 기준 충족');
-            await expect(card).not.toContainText('담당자 서면 예외 허용');
+            // 기준 카드는 잠금 문장만 말하고, 조건이나 잰 값을 적지 않는다
+            await expect(card).toContainText(LOCKED);
+            await expect(card).not.toContainText(/저장 평가|30장|담당자 서면 예외 허용/);
             await expect(page.getByText('보류', { exact: true }).first()).toBeVisible();
             expect(
               await page.evaluate(() => document.documentElement.scrollWidth),
@@ -553,8 +565,7 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
               '담당자 서면 예외 허용',
             );
             const held = await change({ minimumDefects: 30 });
-            await expect(held).toContainText('불량 사진을 30장 이상 비교하고');
-            await expect(held).not.toContainText('저장 평가 기준 충족');
+            await expect(held).toContainText(LOCKED);
             await expect(page.getByText('보류', { exact: true }).first()).toBeVisible();
           }
           await page.setViewportSize({ width, height: 900 });

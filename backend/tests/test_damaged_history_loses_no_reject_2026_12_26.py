@@ -16,6 +16,7 @@ from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REVIEW
 from backend.tests.test_crosscheck_paths import shade, until
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
+from backend.tests.drift_seed import WATCH_OFF
 from backend.tests.test_older_file_loses_no_reject_2026_12_25 import (
     again, never_passes, newest_put_back, notice, said_of,
 )
@@ -157,6 +158,10 @@ NAMES_NOTHING = ("reject, back, reject", "first gone", "nothing")   # its undo i
 
 
 def at_the_start(older, index):  # noqa: F811
+    # A damaged history loses no reject: the change watch's own timing (a look that is late or meets a locked ledger holds
+    # every pass) is no part of that, so the watch only tells here.
+    with store.transaction(older.part.project) as state:
+        state.update(WATCH_OFF)
     many = Many(older, CASES)
     many.said()
 
@@ -173,10 +178,12 @@ def at_the_start(older, index):  # noqa: F811
     many.held()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_damaged_history_loses_no_reject_that_the_index_holds(older):  # noqa: F811
     at_the_start(older, True)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("word", WORDS)
 def test_nor_when_the_next_person_is_the_first_to_meet_the_older_file(older, monkeypatch, word):  # noqa: F811
     """No start and no round came before: each case is an inspection of its own, since one refusal compares all of it."""
@@ -194,11 +201,13 @@ def test_nor_when_the_next_person_is_the_first_to_meet_the_older_file(older, mon
 
 # ------------------------------------------------------------------ R352: and the index has no row for the photo
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_damaged_history_loses_no_reject_at_the_update(older):  # noqa: F811
     """The index is built at the first start of the new version. No person is needed for a pass: the start alone made it."""
     at_the_start(older, False)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("index", (True, False), ids=("index", "no index"))
 @pytest.mark.parametrize("judged", (True, False), ids=("judged", "not judged"))
 @pytest.mark.parametrize("picture", ("same", "other"))
@@ -229,6 +238,7 @@ def test_a_reject_without_any_history(older, index, judged, picture):  # noqa: F
     never_passes(older, 110)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("form", ("emptied", "key gone", "null", "text", "object"))
 def test_nor_what_people_differed_about(older, form):  # noqa: F811
     """One rejects, another calls it good: the record is a re-check, and nothing but its reason says why."""
@@ -275,6 +285,7 @@ def test_an_index_without_the_row_makes_no_reject_of_a_word_that_was_taken_back(
 
 # ------------------------------------------------------------------ R362: a release whose place is damaged
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("lacks", ("both", "confirmation"))
 @pytest.mark.parametrize("damaged", ("release later", "release without a place", "confirmation earlier", "nothing"))
 def test_no_release_comes_behind_the_confirmation_that_follows_it(older, damaged, lacks):  # noqa: F811
@@ -361,6 +372,7 @@ def linked_when_met_again(older, value, entry):  # noqa: F811
     assert carried.idle(30) and not notice(older) and said_of(older, run) == (PASS, "OK")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_reject_known_by_the_bytes_of_its_picture_alone(older):  # noqa: F811
     """The number is judged again after the start, with another picture in its file."""
     older.folder()
@@ -376,6 +388,7 @@ def test_a_reject_known_by_the_bytes_of_its_picture_alone(older):  # noqa: F811
     linked_when_met_again(older, 110, (2, "two.png"))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_nor_when_the_other_picture_was_judged_before(older):  # noqa: F811
     """Nothing is judged again: the comparison of the start alone meets the record. (The rejected picture does not lie in the
     camera's folder any more: the live inspection would take it up again, and the reject would be linked at once.)"""
@@ -384,6 +397,7 @@ def test_nor_when_the_other_picture_was_judged_before(older):  # noqa: F811
     linked_when_met_again(older, 160, (2, "other.png"))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_picture_file_that_was_exchanged_afterwards_says_nothing(older):  # noqa: F811
     """The photo that was judged is the rejected one: its reject stands where it is, and nothing is unlinked."""
     older.folder(completed=True)
@@ -396,6 +410,7 @@ def test_a_picture_file_that_was_exchanged_afterwards_says_nothing(older):  # no
         older.ledger("update mes.carry_runs set mark=null where run=?", older.name)
     older.plant.restarted(between)
     assert carried.idle(30)
-    assert not unlinked(older) and not notice(older) and older.told()["said"] == REJECT
+    told = older.told()
+    assert not unlinked(older) and not notice(older) and told["said"] == REJECT and told["copy"] is None   # not the judged photo
     assert again(older, 77)[0] == (PASS, "OK")
     never_passes(older, 110)

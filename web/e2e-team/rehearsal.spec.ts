@@ -151,6 +151,8 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
     await page.locator('.model-card[title*="efficientnet_b0"]').click();
     await page.getByRole('button', { name: '이 설정으로 학습', exact: true }).click();
     await expect(page).toHaveURL(/\/result$/, { timeout: 220_000 });
+    // 맞힌 장수는 접힌 `기준 적용 전 판정과 상세 수치`에 있다
+    await page.locator('.result-figures > summary').click();
     await expect(page.locator('.score')).toBeVisible();
     const trained = (await send(page, projectPath)).value;
     const projectFolder = readdirSync(join(root, 'projects')).find((name) =>

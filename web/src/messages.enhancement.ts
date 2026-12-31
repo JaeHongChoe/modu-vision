@@ -109,8 +109,7 @@ export const enhancement = {
 
   // 검사 전처리
   recipeTitle: '검사 전처리',
-  recipeLead:
-    '설정하면 다음 학습부터 모델에 고정되고, 폴더 검사와 라인 검사에도 같은 보정이 적용됩니다.',
+  recipeLead: '설정하면 다음 학습부터 모델에 고정되고, 검사에도 같은 보정이 적용됩니다.',
   recipeOff: '꺼짐',
   recipeOffDefault: '꺼짐 (기본)',
   recipeOn: '켜짐',
@@ -267,7 +266,7 @@ export const enhancement = {
   impactTitle: '검사 영향 확인',
   impactLead:
     '학습한 검사 모델이 검증·시험 사진을 보정 없이 판정할 때와 보정해서 판정할 때를 비교합니다. 모델과 검사 기준은 그대로 두고 전처리만 바꿉니다.',
-  impactBack: '결과로 돌아가기',
+  impactBack: '결과 확인',
   impactOpen: '검사 영향 확인',
   impactModel: '비교할 검사 모델',
   impactModeUnknown: '이 모델로 양품과 불량을 판정할 수 있는지 확인하지 못했습니다.',
@@ -412,7 +411,8 @@ export const enhancementErrors: Record<string, string> = {
   enhancement_audit_labels: '검증과 시험에 각각 양품과 불량 사진이 있어야 비교할 수 있습니다.',
   enhancement_audit_failed:
     '검증·시험 사진에서 판정 비교를 끝내지 못했습니다. 사진 파일이 바뀌었는지 확인하십시오.',
-  enhancement_mismatch: '모델에 기록된 보정 설정과 파일이 맞지 않습니다. 다시 학습하십시오.',
+  enhancement_mismatch:
+    '학습 기록과 모델 파일의 화질 개선 설정이 다릅니다. 모델 담당자가 다시 학습해야 합니다.',
   invalid_restoration_pair: '같은 장면의 서로 다른 입력 사진과 목표 사진을 지정하십시오.',
   scene_conflict:
     '같은 사진이나 같은 부품이 서로 다른 장면에 들어 있습니다. 한 장면으로 묶으십시오.',

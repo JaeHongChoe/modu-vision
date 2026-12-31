@@ -25,6 +25,8 @@ from backend.tests.test_line_capture_2026_12_22 import waiting
 from backend.tests.test_line_prerequisites_2026_12_22 import check, line_key, must, own_pass, recorded  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 HELD = "재검", ["line_pass_not_released"]
 RUN = "0123456789abcdef"
 

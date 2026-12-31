@@ -24,7 +24,7 @@ from backend.tests.test_review_claude_drift_2026_12_22 import earn, in_pass_fold
 from backend.tests.test_team_server import login, team  # noqa: F401
 
 # "line_passes": the pass path of a line, which the product does not release yet
-pytestmark = pytest.mark.usefixtures("real_watch", "line_passes")
+pytestmark = pytest.mark.usefixtures("opened_release", "real_watch", "line_passes")
 
 
 def stopped(reply):
@@ -59,7 +59,11 @@ def stop_watching(project, event, monkeypatch):
 @pytest.mark.parametrize("event", ["waiting", "baseline", "number", "released", "ended"])
 def test_finished_copy(watching, monkeypatch, event):  # noqa: F811
     api, base, project, _, _, copies = watching
+    # This test supplies the full window and the change during copying. An intervening
+    # service look at the empty ledger would supersede earn() before its confirmation lands.
+    monkeypatch.setattr(watch, "tick", lambda *args, **kwargs: None)
     ready(project, monkeypatch)
+    assert watch.unwatched(store.metadata(project)[0], "model", "run") is None
     run = upload(api, base, ["a.png"])
     terminal(api, run)
     assert passed(api, run) == 1

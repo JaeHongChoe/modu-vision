@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.api.v2 import line_keys
 from backend.team_server import make_app
 
 
@@ -117,7 +118,9 @@ def test_anonymous_route_table(team):
     assert any(path.endswith('/original') for _, path in routes)
     for method, template in routes:
         path = re.sub(r'\{[^}]+}', '12345678', template)
-        assert client.request(method, path).status_code == 401, (method, path)
+        # An address this release does not offer is refused before the sign-in is looked at (line_keys.refused).
+        expected = 403 if line_keys.refused(method, path) else 401
+        assert client.request(method, path).status_code == expected, (method, path)
     for method, path in [('GET', 'me'), ('POST', 'logout'), ('GET', 'users'),
                          ('POST', 'users'), ('PATCH', 'users/id'), ('PUT', 'users/id/password')]:
         assert client.request(method, '/api/session/' + path).status_code == 401

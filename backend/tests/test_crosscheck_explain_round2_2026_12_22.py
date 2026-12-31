@@ -44,14 +44,17 @@ def local_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(image_cache, "THUMBNAIL_CACHE_DIR", tmp_path / "maps")
 
 
-def reviewers(team, monkeypatch, role="inspector"):
+def reviewers(team, monkeypatch, role="manager"):
     app, owner = team
     owner.headers.update(login(owner, "admin"))
     project, _, _, url = inspected(app.state.core, owner, monkeypatch)
     run = url.split("/photos/")[0]
     base = run.split("/inspections/")[0]
-    other = join(app, owner, base, "inspector" if role == "admin" else role)
-    owner.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
+    other = join(app, owner, base, {"admin": "inspector", "team": None}.get(role, role))
+    # Where first opinions are hidden an inspector is offered no map of an undecided photo, before the first one either
+    # (test_explanation_access_2026_12_22): here they are shown to that person.
+    owner.put(base + "/review/settings", json=dict(
+        secondCheckPercent=100, secondCheckBlind=role not in ("inspector", "team"))).raise_for_status()
     if role == "admin":
         return project, other, owner, base, run, url
     return project, owner, other, base, run, url
@@ -66,7 +69,7 @@ def hidden(client, url):
 
 @pytest.mark.parametrize("role", ["viewer", "labeller", "inspector", "manager", "admin", "team"])
 def test_pending_and_undo(team, monkeypatch, role):  # noqa: F811
-    project, first, other, _, run, url = reviewers(team, monkeypatch, None if role == "team" else role)
+    project, first, other, _, run, url = reviewers(team, monkeypatch, role)
     if role == "team":
         with store.transaction(project) as state:
             state["teamDefaultRole"] = "team"

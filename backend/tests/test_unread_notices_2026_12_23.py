@@ -131,7 +131,7 @@ def test_a_told_pass_whose_record_is_damaged_is_corrected_and_the_others_are_com
     now = REVIEW if damage is lose_field else PASS
     assert [heard(case, pid)[n:] for pid, n in zip((1, 2, 3), before)] == [[], [now], [REJECT]]
     drain(case)
-    assert len([r for r in caplog.records if "cannot be read; its receiver" in r.getMessage()]) == 1
+    assert len([r for r in caplog.records if "cannot be read; its receiver" in r.getMessage()]) == (damage is lose_field)
 
 
 def test_a_told_pass_whose_record_is_no_text_is_told_what_the_comparison_makes_of_it(reviewers, monkeypatch):  # noqa: F811
@@ -152,6 +152,7 @@ def test_a_told_pass_whose_record_is_no_text_is_told_what_the_comparison_makes_o
     assert (heard(case, 1)[-1], heard(case, 2)[-1]) == (PASS, REJECT)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_note_of_what_was_told_that_is_damaged_loses_no_correction(reviewers, line, monkeypatch):  # noqa: F811
     monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 0)
     case = PERSON(reviewers, line, monkeypatch)

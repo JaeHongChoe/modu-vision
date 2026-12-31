@@ -106,7 +106,7 @@ def test_the_first_word_of_two_decides_no_sample(drawn):
     assert not answer.get("prediction")
     for person in (owner, other):
         says_nothing(person, run, evaluation)
-    decide(other, run, summary, 1, "OK", 1).raise_for_status()
+    decide(other, run, summary, 1, "OK", 0).raise_for_status()   # the number that they are shown (R195)
     says_all(owner, run, evaluation)
 
 

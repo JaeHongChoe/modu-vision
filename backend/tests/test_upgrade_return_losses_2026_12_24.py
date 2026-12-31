@@ -56,6 +56,7 @@ def moved(site):  # noqa: F811
 NAMED = [f"{OUT}/합격/moved.png", f"{OUT}/{SNAPSHOT}/합격/4-new.png"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_files_that_stay_in_a_pass_folder_are_named_before_and_after_a_return(moved):
     data, checkout = moved
     upgrade_return.mark(data, checkout, phase="opened")
@@ -73,6 +74,7 @@ def test_the_files_that_stay_in_a_pass_folder_are_named_before_and_after_a_retur
     assert "라인 입력을 열기 전에 빼십시오" in written and all(f"- {name}" in written for name in NAMED)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_start_that_nobody_confirmed_is_taken_back_and_names_them_too(moved):
     data, checkout = moved
     upgrade_return.mark(data, checkout, phase="starting")
@@ -81,6 +83,7 @@ def test_a_start_that_nobody_confirmed_is_taken_back_and_names_them_too(moved):
     assert all(f"- {name}" in again.read_text(encoding="utf-8") for name in NAMED)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_record_of_the_line_still_stops_that_return(moved):
     data, checkout = moved
     sql(data / LEDGER, "create table decisions(id text primary key, at text, body text)",
@@ -90,6 +93,7 @@ def test_a_record_of_the_line_still_stops_that_return(moved):
         upgrade_return.put_back(data, checkout)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_previous_release_without_the_list_says_by_its_receipts_what_was_a_pass(moved):
     data, _ = moved
     sql(kept(data, LEDGER), "drop table copy_files")
@@ -102,6 +106,7 @@ def test_a_previous_release_without_the_list_says_by_its_receipts_what_was_a_pas
     assert [row["id"] for row in upgrade_return.losses(data)] == NAMED[:1]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_move_into_the_pass_folder_that_had_not_ended_is_named_as_unsure(moved):
     data, _ = moved
     copies(data / LEDGER, queue=[(3, "reject.png", "failed", "합격")])
@@ -109,6 +114,7 @@ def test_a_move_into_the_pass_folder_that_had_not_ended_is_named_as_unsure(moved
     assert f"- {OUT}/합격/reject.png (옮기던 중이어서 다른 판정 폴더에 있을 수 있음)" in text
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("why", [live_copies.NO_PROOF, live_copies.TAKEN])
 def test_a_copy_that_was_not_let_into_the_pass_folder_is_not_named(moved, why):
     data, _ = moved
@@ -117,6 +123,7 @@ def test_a_copy_that_was_not_let_into_the_pass_folder_is_not_named(moved, why):
     assert sorted(row["id"] for row in upgrade_return.losses(data)) == sorted(NAMED)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_long_list_is_counted_on_the_screen_and_whole_in_the_file(moved):
     data, _ = moved
     copies(data / LEDGER, *[(pid, "", f"{pid}.png", "합격") for pid in range(100, 200)])
@@ -126,6 +133,7 @@ def test_a_long_list_is_counted_on_the_screen_and_whole_in_the_file(moved):
     assert upgrade_return.again_text(rows).count("- /srv/") == 102
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_removed_registration_is_named_by_its_name(moved):
     data, _ = moved
     sql(data / upgrade_changes.FOLDERS, "delete from folders where id='o'")
@@ -138,6 +146,7 @@ def job(data, identifier, **body):
     sql(data / CATALOG, ("insert or replace into jobs values(?,0,0,?)", (identifier, json.dumps(body))))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("before,after,listed,asks", [
     (dict(last_state="running"), dict(last_state="done"), True, True),
     (dict(last_state="done"), dict(last_state="done", note="기준 모델"), True, False),
@@ -159,6 +168,7 @@ def test_a_job_that_changed_is_listed(site, before, after, listed, asks):  # noq
         upgrade_return.put_back(data, checkout)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("opinions", ["read", "unreadable"])
 def test_what_a_person_rejected_comes_first_and_by_name(site, monkeypatch, opinions):  # noqa: F811
     data, _ = site
@@ -188,6 +198,7 @@ def test_what_a_person_rejected_comes_first_and_by_name(site, monkeypatch, opini
     assert again.count("line-reject.png") == 1 and "라인 입력을 열기 전에 다시 불합격으로 판정하십시오" in again
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_every_record_that_cannot_be_read_is_named_and_the_others_are_listed(site):  # noqa: F811
     data, _ = site
     sql(data / LEDGER, "create table decisions(id text primary key, at text, body text)",
@@ -205,6 +216,7 @@ def test_every_record_that_cannot_be_read_is_named_and_the_others_are_listed(sit
     assert "비교하지 못함: 판정 · 검사 · bad-1" in text and "재검 목록과 자동 판정 보류" in text
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_project_that_lost_its_description_is_compared_under_its_earlier_name(site):  # noqa: F811
     data, _ = site
     (data / "projects" / FOLDER / "project.json").unlink()
@@ -216,6 +228,7 @@ def test_a_project_that_lost_its_description_is_compared_under_its_earlier_name(
 
 # ---------- the exchange ----------
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_kept_entry_that_is_gone_stops_the_return_before_anything_moves(site):  # noqa: F811
     data, checkout = site
     kept(data, "projects").rename(data / "elsewhere")
@@ -228,6 +241,7 @@ def test_a_kept_entry_that_is_gone_stops_the_return_before_anything_moves(site):
     assert upgrade_return.record(data)["phase"] == "opened"
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("live", ["of the new release", "missing"])
 def test_a_return_that_goes_on_does_not_take_the_new_release_for_what_was_put_back(site, monkeypatch, live):  # noqa: F811
     data, checkout = site
@@ -251,6 +265,7 @@ def test_a_return_that_goes_on_does_not_take_the_new_release_for_what_was_put_ba
     assert (data / upgrade_return.MARKER_FILE).exists()  # no server starts on it
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_return_that_was_cut_after_one_entry_goes_on(site, monkeypatch):  # noqa: F811
     data, checkout = site
     upgrade_return.mark(data, checkout, phase="opened")
@@ -273,6 +288,7 @@ def test_a_return_that_was_cut_after_one_entry_goes_on(site, monkeypatch):  # no
     assert (data / LEDGER).is_file()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_data_set_aside_never_shares_a_folder_with_an_earlier_return(site, monkeypatch):  # noqa: F811
     data, checkout = site
     upgrade_return.mark(data, checkout, phase="opened")
@@ -296,6 +312,7 @@ NG_AFTER = [dict(actor="reviewer", at="2099-01-01T00:00:00+00:00", decision="NG"
 BEFORE = [dict(actor="reviewer", at="2020-01-01T00:00:00+00:00", decision="NG")]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("history, phase, stops", [
     ([], "starting", False), (BEFORE, "starting", False), (NG_AFTER, "starting", True),
     ([dict(actor="reviewer", decision="NG")], "starting", True),   # nobody can tell when
@@ -320,6 +337,7 @@ def test_a_record_written_again_from_its_inspection_stops_no_return_by_itself(si
     assert "비교하지 못함: 판정 · 검사 · d1" in again.read_text(encoding="utf-8")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_exchange_marks_the_kept_decisions_and_raises_both_numbers(site, monkeypatch):  # noqa: F811
     data, checkout = site
     for root in (data, data / upgrade_return.KEPT / "data"):
@@ -363,6 +381,7 @@ def test_a_return_keeps_the_first_delivery_number_also_without_an_address(site, 
     assert number > before + upgrade_return.restore_notices.AHEAD
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_backup_prepared_earlier_gets_the_time_of_the_exchange(site):  # noqa: F811
     from datetime import datetime, timezone
 
@@ -432,6 +451,34 @@ def test_a_part_key_that_a_return_loses_is_named_with_its_photo(site, before, af
     text = "\n".join(upgrade_return.loss_text(rows))
     assert "부품 키를 바꾼 사진 1건" in text and "같은 부품 키를 다시 입력하십시오" in text
     assert "부품 키를 바꾼 사진 · " in upgrade_return.again_text(rows) and "전면.png" in upgrade_return.again_text(rows)
+
+
+# What a return repeats or makes wrong beside the records it loses, by the kind of record that brings the sentence.
+ADVICE = {
+    "miss": "놓침과 보류의 기록이 빠지면", "hold": "놓침과 보류의 기록이 빠지면", "part_key": "부품 키가 빠지면",
+    "job": "가져오기 번호가 빠지면 이미 끝난 가져오기가 같은 번호로 다시 실행될 수 있습니다.",
+}
+
+
+@pytest.mark.parametrize("kind", upgrade_return.KINDS)
+def test_every_kind_brings_its_own_sentence_and_no_other(kind):
+    lines = upgrade_return.loss_text([dict(kind=kind, projectName="검사", id="a")])
+    said = [line.strip() for line in lines if line.startswith("  ") and not line.startswith("  - ")]
+    assert said.pop().startswith("감사 기록과 도우미 대화의 변경은 세지 않았습니다.")
+    assert len(said) == (kind in ADVICE) and all(line.startswith(ADVICE[kind]) for line in said)
+
+
+def test_an_import_since_the_update_says_that_its_number_can_run_again(site):  # noqa: F811
+    from backend.tests.test_upgrade_changes_2026_12_23 import settings
+
+    data, _ = site
+    job(data / upgrade_return.KEPT / "data", "earlier", kind="import", last_state="done")
+    job(data, "earlier", kind="import", last_state="done")
+    assert ADVICE["job"] not in "\n".join(upgrade_return.loss_text(upgrade_return.losses(data)))
+    job(data, "late", kind="import", last_state="done")
+    settings(data, import_keys={"number": dict(job_id="late")})
+    text = "\n".join(upgrade_return.loss_text(upgrade_return.losses(data)))
+    assert "학습·가져오기 작업 1건" in text and ADVICE["job"] in text
 
 
 def test_masks_and_drafts_are_streamed_and_only_digests_remain(tmp_path):

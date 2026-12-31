@@ -57,11 +57,13 @@ def change(project, fields):
         state.update(fields)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_without_a_hold_a_photo_passes_at_every_door(site):  # noqa: F811
     answers = site(NFC, NFD, missed=0).answers()
     assert {door: verdict for door, (verdict, _) in answers.items()} == dict.fromkeys(DOORS, "OK"), answers
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("hold", HOLDS)
 def test_six_doors_hold_a_photo_for_one_reason(site, hold):  # noqa: F811
     place, (fields, reason) = site(NFC, NFD, missed=0), HOLDS[hold]
@@ -70,6 +72,7 @@ def test_six_doors_hold_a_photo_for_one_reason(site, hold):  # noqa: F811
     assert place.answers() == dict.fromkeys(DOORS, ("REVIEW", reason))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_no_good_label(site):  # noqa: F811
     """The line takes no photo without one."""
     place = site(NFC, NFD, missed=0)
@@ -79,6 +82,7 @@ def test_no_good_label(site):  # noqa: F811
     assert place.answers() == {door: refused if door.startswith("line") else held for door in DOORS}
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_miss_in_the_stored_evaluation_holds_at_six_doors(site, monkeypatch):  # noqa: F811
     """The network is surer of this photo than of the two that it missed: the cut-off alone does not hold it."""
     from backend.engine.getitune_runtime import Classifier
@@ -87,6 +91,7 @@ def test_a_miss_in_the_stored_evaluation_holds_at_six_doors(site, monkeypatch): 
     assert place.answers() == dict.fromkeys(DOORS, ("REVIEW", "pass_candidate_held"))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_evidence_that_is_not_confirmed_holds_at_six_doors(site, monkeypatch):  # noqa: F811
     place, counted = site(NFC, NFD, missed=0), field_evidence.read
     monkeypatch.setattr(field_evidence, "read", lambda db, key: dict(counted(db, key), caught=0))
@@ -94,6 +99,7 @@ def test_evidence_that_is_not_confirmed_holds_at_six_doors(site, monkeypatch):  
     assert place.answers() == dict.fromkeys(DOORS, ("REVIEW", "pass_candidate_held"))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("other", ["job_other", None])
 def test_a_model_that_is_not_in_operation(site, other):  # noqa: F811
     """Live and the line take no photo for it. The other doors are a trial."""
@@ -110,6 +116,7 @@ def test_a_model_that_is_not_in_operation(site, other):  # noqa: F811
     assert answers["line"][0] != "OK"  # This address asks the operating model.
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_single_photo_leaves_nothing_behind(site):  # noqa: F811
     """No sample is drawn, and no photo is counted for a bundle or as evidence."""
     from backend.api.v2 import decision_records
@@ -194,6 +201,7 @@ def doors(two, server, answering, monkeypatch, line_passes):  # noqa: F811
 KINDS = ("detection", "segmentation", "anomaly")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("task", ["anomaly", "segmentation"])
 def test_even_a_network_answer_is_not_a_pass_without_a_model_identity(doors, task):
     from backend.api.v2 import model_binding
@@ -203,12 +211,14 @@ def test_even_a_network_answer_is_not_a_pass_without_a_model_identity(doors, tas
     assert answers["single"][1] == answers["line"][1] == model_binding.UNCONFIRMED
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("task", KINDS)
 def test_the_other_kinds_pass_without_a_hold(doors, task):
     answers, _ = doors(task)[1]()
     assert {door: verdict for door, (verdict, _) in answers.items()} == dict.fromkeys(("upload", "single", "line"), "OK"), answers
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("hold", HOLDS)
 @pytest.mark.parametrize("task", KINDS)
 def test_the_other_kinds_hold_a_photo_for_one_reason(doors, task, hold):
@@ -229,6 +239,7 @@ def test_the_other_kinds_out_of_operation(doors, task):
     assert one["heldModelGood"] is True
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("operating", [True, False])
 @pytest.mark.parametrize("task", ["classification", "segmentation", "anomaly"])
 def test_a_patch_model_passes_nothing_at_any_door(doors, monkeypatch, task, operating):
@@ -259,6 +270,7 @@ def test_a_patch_model_passes_nothing_at_any_door(doors, monkeypatch, task, oper
     assert set(answers.values()) == {("REVIEW", "automatic_pass_suspended")} and one["heldModelGood"] is True
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("when", ["before", "during", "stop", "same bytes", "region", "unreadable"])
 def test_a_single_answer_does_not_outlive_the_files_or_region_it_read(site, monkeypatch, when):  # noqa: F811
     from backend.api.v2 import model_binding

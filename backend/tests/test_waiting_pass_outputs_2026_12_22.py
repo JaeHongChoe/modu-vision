@@ -26,6 +26,9 @@ from backend.tests.test_review_verdict_fixes_2026_12_18 import other_photo
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_verdict_enumeration import STATED
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 WAITS = ["second_check_pending"]
 
 
@@ -227,6 +230,50 @@ def test_webhook_retry_after_reject(tmp_path, monkeypatch):
     with decision_records.connection(tmp_path) as db:
         assert db.execute("select error from mes.delivery_attempts order by id desc").fetchone()[0] == "superseded"
         assert not db.execute("select 1 from mes.outbox").fetchone()
+
+
+def test_no_number_leaves_the_queue_without_an_attempt_that_says_why(reviewers, receiver):
+    """Two notices of one decision wait. A later one alone does not take the earlier one's place: each number that is gone was
+    delivered, or has an attempt that says that it was superseded."""
+    api, _, base, project = reviewers
+    run, summary = first_pass(api, base)
+    receiver.status = 503
+    receiver.deliver()
+    decide(api, run, summary, 1, "NG", 1, override=True).raise_for_status()
+
+    def numbers():
+        with decision_records.connection(receiver.directory) as db:
+            return {row[0] for row in db.execute("select id from mes.outbox")}
+    known, left = numbers(), {}
+    assert len(known) > 1
+    for status in (503, 204, 204, 204):
+        receiver.status = status
+        receiver.deliver(due=True)
+        known |= numbers()
+        gone = known - numbers()
+        left = {number: [row for row in receiver.attempts() if row[0] == number and (row[2] == 204 or row[3] == "superseded")] for number in gone}
+        assert all(len(rows) == 1 for rows in left.values()), left
+    assert known == left.keys() and {row[3] for rows in left.values() for row in rows} == {None, "superseded"}
+
+
+def test_a_notice_whose_answer_was_lost_waits_and_is_sent_again_under_its_number(reviewers, receiver, monkeypatch):
+    """That the receiver has it proves nothing to the server: the row stays until an answer says so."""
+    api, _, base, _ = reviewers
+    run, summary = first_pass(api, base)
+    decide(api, run, summary, 1, "NG", 1, override=True).raise_for_status()
+    post = receiver.post
+
+    def lost(*args):
+        post(*args)
+        raise TimeoutError
+    monkeypatch.setattr(decision_records.webhook_transport, "post", lost)
+    receiver.deliver(due=True)
+    number, sent = receiver.numbers[-1], receiver.sent[-1]
+    with decision_records.connection(receiver.directory) as db:
+        assert db.execute("select attempts from mes.outbox where id=?", (int(number),)).fetchone()[0] >= 1
+    monkeypatch.setattr(decision_records.webhook_transport, "post", post)
+    receiver.deliver(due=True)
+    assert receiver.numbers[-1] == number and receiver.sent[-1] == sent and not receiver.queued()
 
 
 def test_a_correction_after_the_pass_left_has_a_higher_revision(reviewers, receiver, monkeypatch):

@@ -11,12 +11,13 @@ from .evaluation_orientation import EvaluationOrientation, EvaluationRequired
 from .model_binding import CurrentEvaluation, EvaluationFilesNotice
 from .unstarted import StoppedProject
 from .evaluation_jobs import EvaluationPending  # noqa: F401  (output.EvaluationPending)
-from .inspection_contract import PatchCandidate
+from .inspection_contract import PatchCandidate, ReturnedFor
 from .enhancement_options import ResolvedEnhancementRecipe
 from .model_kind import ModelKind
 from .model_use import EvaluationSample, ModelUse
 from .model_timing import ModelTiming
 from .progress_estimate import TimeEstimate
+from .release_answers import NotShown
 from .splits import HeldOutOutlook
 from .synthesis_options import Synthesis
 from .duplicate_labels import DuplicateConflicts
@@ -143,7 +144,7 @@ class ProjectListResponse(BaseModel):
 class ProjectDeleted(BaseModel):
     deleted: str
     name: str
-    removed: dict[str, int]
+    removed: dict[str, int | list[str] | str | None]
     recoverable: bool
     complete: bool
     kept: list[str]
@@ -546,8 +547,8 @@ class ExplanationResponse(BaseModel):
     # The stored answer the map argues for. Evidence for any other answer is not drawn.
     target: str | None = None
     label: str
-    reasonCode: Literal["unsupported_model", "model_missing", "no_prediction", "unreadable", "no_evidence",
-                        "time_limit", "busy", "failed", "second_check", "blind_sample", "model_files_changed", "photo_changed",
+    reasonCode: Literal["unsupported_model", "model_missing", "no_prediction", "not_evaluated", "unreadable", "no_evidence",
+                        "time_limit", "busy", "failed", "second_check", "undecided", "blind_sample", "model_files_changed", "photo_changed",
                         "unrecorded", "answer_changed"] | None = None
     reason: str | None = None
     photoContent: str | None = None
@@ -561,6 +562,10 @@ class WaitingForFieldReview(BaseModel):
     runId: str | None = None
     rowId: int | str | None = None
     decisionId: str | None = None
+    # Why the photo waits, in the words of an inspected photo. None: nobody has judged it, or its second person is asked.
+    returnedFor: ReturnedFor | None = None
+    # The caught defective parts that are missing from ``caught`` only because this photo waits before them (or shows them).
+    heldCaught: int | None = None
 
 
 class FieldEvidence(BaseModel):
@@ -595,7 +600,9 @@ class ReentryEvidence(BaseModel):
     missed: int
     confirmedGood: int
     missRateUpper95: float | None
-    additionalZeroMissDefectsNeeded: int
+    additionalZeroMissDefectsNeeded: int | None
+    notShown: NotShown | None = None
+    """Why the number of defects still needed is None here: this release opens no automatic pass."""
 
 
 class PassLineAdvice(BaseModel):
@@ -634,6 +641,7 @@ class OperatingEvidence(BaseModel):
     caught: int | None = None
     missRateUpper95: float | None = None
     additionalZeroMissDefectsNeeded: int | None = None
+    notShown: NotShown | None = None
     threshold: float | None = None
     onlyGoodCalibration: bool | None = None
     targetReviewShare: float | None = None
@@ -669,6 +677,16 @@ class CorrectionTarget(BaseModel):
     label: str | None
     revision: int
     predictionAvailable: bool
+
+
+class SettingsForecast(BaseModel):
+    """What a model without a pass line would do with the settings in force when this was asked. It is no part of what was
+    measured of the model: another ordinary threshold gives other counts."""
+    settingsRevision: str
+    """The same value as in the routing forecast and in the ETag of the project."""
+    ordinaryThreshold: float
+    counts: dict[str, int]
+    testCounts: dict[str, int] | None = None
 
 
 class ModelResultsResponse(Extensible):
@@ -723,6 +741,7 @@ class ModelResultsResponse(Extensible):
     deletedAt: str | None = None
     cleanupPending: bool = False
     validationPolicy: dict | None = None
+    settingsForecast: SettingsForecast | None = None
     photos: list[ResultPhoto] | None = None
     explanationPhotos: list[ExplanationPhoto] | None = None
     mistakes: list[dict] | None = None
@@ -967,6 +986,13 @@ class ComparedModel(ModelMetric):
     goods: int | None = None
     rejectedGoods: int | None = None
     """Good photos the model answered at least as strictly as its strictest answer to a defect, before any hold."""
+    modelReview: int | None = None
+    heldPasses: int | None = None
+    """The two parts of ``review``: the model was not sure, or it called the photo good and the pass is held. Candidates are
+    ranked by ``modelReview``, without the hold."""
+    recordedReview: int | None = None
+    """``review`` as it was counted without the hold of this release, where that is another number. It ranks a model
+    without ``modelReview``."""
     locationHits: int | None = None
     photos: list[ComparedPhotoResult] | None = None
     timing: ModelTiming | None = None

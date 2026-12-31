@@ -1,13 +1,14 @@
+import { PassNote } from '../../components/ReleaseNote';
 import { periodicRead, useRefreshAtMidnight } from '../../api/siteRefresh';
 import { retainedProject } from '../../api/projectFile';
 import { PassSettings } from '../operation/PassSettings';
 import { ProjectLineKeys } from '../admin/LineKeysPanel';
 import { RegionCard } from '../data/RegionCard';
 import { SmallestDefectCard } from './SmallestDefectCard';
-import { fieldNeeded } from '../../domain/sequentialGate';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation, useWaitingQuery } from '../../api/cacheWrite';
 import {
   useApi,
   useCapabilities,
@@ -16,6 +17,7 @@ import {
   useWebhook,
   usePassTargets,
   useReloadPassCriteria,
+  useRelease,
   useProject,
   useSaveFieldSettings,
   type Project,
@@ -335,8 +337,8 @@ function StoredSampling({ id, kinds }: { id: string; kinds: boolean }) {
 }
 
 /**
- * 자동 합격 기준 (담당자): 목표 미검률, 현장 표본 비율과 이상 영역의 확인할 양품 비율. 검출·영역 분할도 같은 목표와 표본을 쓴다. 목표를 바꾸면 서버는 허용 여부만 다시 판단한다.
- * 결과 화면의 "목표 미검률 바꾸기"가 #pass-targets로 이곳을 연다.
+ * 자동 합격 기준 (담당자): 놓친 불량 비율 목표, 현장 표본 비율과 이상 영역의 확인할 양품 비율. 검출·영역 분할도 같은 목표와 표본을 쓴다. 목표를 바꾸면 서버는 허용 여부만 다시 판단한다.
+ * 결과 화면의 "놓친 불량 비율 목표 바꾸기"가 #pass-targets로 이곳을 연다.
  */
 function PassTargets({ project, backTo }: { project: Project; backTo: string | null }) {
   const current = useFieldSettings(project.id);
@@ -425,6 +427,13 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
     latest.revision === null ||
     changed.length === 0 ||
     !valid;
+
+  // 고칠 값과 지금 적용되는 비율만 칸 아래에 적는다. 항목의 뜻과 바꾸면 생기는 일은 설명서에 있다.
+  const auditHint = !auditValid
+    ? E.settings.auditRange
+    : secondPercent > auditValue
+      ? E.settings.auditSecond(secondPercent)
+      : null;
 
   const clear = () => {
     setSaveResult(undefined);
@@ -527,9 +536,7 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
         <span className="pill">{E.settings.current(rateText(target))}</span>
       </div>
       <p className="small muted">{E.settings.lead}</p>
-      {project.task === 'goodbad' && project.targetReviewShare !== undefined && (
-        <p className="small">{E.settings.reviewShare(rateText(project.targetReviewShare))}</p>
-      )}
+      <PassNote />
       {reading && (
         <p role="status" className="small muted">
           {E.settings.reading}
@@ -587,22 +594,23 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
               required
               value={miss}
               aria-invalid={miss !== '' && !missValid}
-              aria-describedby={`${missId}-hint ${missId}-effect`}
+              aria-describedby={missValid ? undefined : missId + '-hint'}
               onChange={(e) => edit({ miss: e.target.value })}
             />
             <span>%</span>
           </span>
-          <p className="hint" id={missId + '-hint'}>
-            {missValid
-              ? E.settings.missHint(missValue)
-              : missRange
-                ? E.settings.missStep
-                : E.settings.missRange}
-          </p>
-          <p className="hint" id={missId + '-effect'}>
-            {E.settings.missEffect}
-          </p>
+          {!missValid && (
+            <p className="hint" id={missId + '-hint'}>
+              {missRange ? E.settings.missStep : E.settings.missRange}
+            </p>
+          )}
         </div>
+        {project.task === 'goodbad' && project.targetReviewShare !== undefined && (
+          <>
+            <span className="form-label">{E.settings.shareLabel}</span>
+            <div className="form-control">{rateText(project.targetReviewShare)}</div>
+          </>
+        )}
         {anomaly && (
           <>
             <label className="form-label" htmlFor={shareId}>
@@ -622,18 +630,16 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
                   required
                   value={share}
                   aria-invalid={share !== '' && !shareValid}
-                  aria-describedby={shareId + '-hint'}
+                  aria-describedby={shareValid ? undefined : shareId + '-hint'}
                   onChange={(e) => edit({ share: e.target.value })}
                 />
                 <span>%</span>
               </span>
-              <p className="hint" id={shareId + '-hint'}>
-                {shareValid
-                  ? E.settings.shareHint(String(shareValue))
-                  : shareRange
-                    ? E.settings.shareStep
-                    : E.settings.shareRange}
-              </p>
+              {!shareValid && (
+                <p className="hint" id={shareId + '-hint'}>
+                  {shareRange ? E.settings.shareStep : E.settings.shareRange}
+                </p>
+              )}
             </div>
           </>
         )}
@@ -656,20 +662,16 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
                   required
                   value={percent}
                   aria-invalid={percent !== '' && !auditValid}
-                  aria-describedby={`${percentId}-hint ${percentId}-caveat`}
+                  aria-describedby={auditHint ? percentId + '-hint' : undefined}
                   onChange={(e) => edit({ audit: e.target.value })}
                 />
                 <span>%</span>
               </span>
-              <p className="hint" id={percentId + '-hint'}>
-                {auditValid ? E.settings.auditHint : E.settings.auditRange}
-                {auditValid && secondPercent > auditValue
-                  ? ` ${E.settings.auditSecond(secondPercent)}`
-                  : ''}
-              </p>
-              <p className="hint" id={percentId + '-caveat'}>
-                {E.settings.auditCaveat}
-              </p>
+              {auditHint && (
+                <p className="hint" id={percentId + '-hint'}>
+                  {auditHint}
+                </p>
+              )}
             </div>
             {hasHours && (
               <>
@@ -690,14 +692,16 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
                       required
                       value={hours}
                       aria-invalid={hours !== '' && !hoursValid}
-                      aria-describedby={hoursId + '-hint'}
+                      aria-describedby={hoursValid ? undefined : hoursId + '-hint'}
                       onChange={(e) => edit({ hours: e.target.value })}
                     />
                     <span>{E.settings.hoursUnit}</span>
                   </span>
-                  <p className="hint" id={hoursId + '-hint'}>
-                    {hoursValid ? E.settings.pendingHoursHint : E.settings.pendingHoursRange}
-                  </p>
+                  {!hoursValid && (
+                    <p className="hint" id={hoursId + '-hint'}>
+                      {E.settings.pendingHoursRange}
+                    </p>
+                  )}
                 </div>
               </>
             )}
@@ -720,18 +724,11 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
                         value={m}
                         checked={chosen === m}
                         aria-labelledby={`${modeName}-${m}-label`}
-                        aria-describedby={`${modeName}-${m}`}
                         onChange={() => edit({ mode: m })}
                       />
                       <span id={`${modeName}-${m}-label`}>{E.settings.mode[m].label}</span>
-                      <span className="hint" id={`${modeName}-${m}`}>
-                        {missValid
-                          ? E.settings.mode[m].cost(fieldNeeded(0, 0, missRate), rateText(missRate))
-                          : E.settings.mode[m].needTarget}
-                      </span>
                     </label>
                   ))}
-                  <p className="hint">{E.settings.modeFixed}</p>
                 </div>
               </>
             )}
@@ -1272,7 +1269,10 @@ function PeopleCard({
     );
   };
   const q = search.trim();
-  const matches = q ? s.users.filter((u) => person(u.username).includes(q)) : s.users;
+  // 표에는 표시 이름만 보이지만 로그인 아이디로도 찾는다.
+  const matches = q
+    ? s.users.filter((u) => person(u.username).includes(q) || u.username.includes(q))
+    : s.users;
   const pages = Math.max(1, Math.ceil(matches.length / PAGE));
   const at = Math.min(page, pages - 1);
   const shown = matches.slice(at * PAGE, at * PAGE + PAGE);
@@ -1500,7 +1500,7 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
       if (!confirmed) return;
       setSaved({ value, message: M.second.saved(value, now()) });
       // 비율만 보냈으므로 서버는 가림 설정을 그대로 둔다. 캐시도 그 값을 남긴다.
-      cache.setQueryData<CheckSettings>(key, (old) => ({ ...old, secondCheckPercent: value }));
+      storeWrite<CheckSettings>(cache, key, (old) => ({ ...old, secondCheckPercent: value }));
       setDraft(undefined);
       void copies.refetch();
     },
@@ -1519,6 +1519,7 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
   // 첫 확인자의 이름과 의견 표시 안 함. 서버는 처음에 켜 둔다. 저장 경로는 비율을 함께 받으므로 방금 읽은 비율을 그대로 보낸다.
   const blind = current.isSuccess ? current.data.secondCheckBlind !== false : undefined;
   const partCheck = current.isSuccess ? current.data.partCheckAllowed !== false : undefined;
+  const { line } = useRelease();
   const [switchDone, setSwitchDone] = useState<{ name: CheckSwitch; message: string }>();
   const saveSwitch = useMutation({
     mutationFn: async ({
@@ -1544,7 +1545,7 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
         setSwitchDone({ name, message: M.second.blindChanged });
         return;
       }
-      cache.setQueryData<CheckSettings>(key, (old) => (old ? { ...old, [name]: on } : old));
+      storeWrite<CheckSettings>(cache, key, (old) => (old ? { ...old, [name]: on } : old));
       setSwitchDone({
         name,
         message: (name === 'secondCheckBlind' ? M.second.blindSaved : M.second.partSaved)(
@@ -1694,38 +1695,41 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
                 ['secondCheckBlind', blind, M.second.blind, M.second.blindHint],
                 ['partCheckAllowed', partCheck, M.second.part, M.second.partHint],
               ] as const
-            ).map(([name, value, label, hint]) => {
-              const saving = saveSwitch.variables?.name === name;
-              const done = switchDone?.name === name ? switchDone.message : '';
-              return (
-                <div className="field" key={name}>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={value ?? true}
-                      disabled={value === undefined || saveSwitch.isPending || save.isPending}
-                      aria-describedby={field + '-' + name}
-                      onChange={(e) => {
-                        if (value === undefined) return;
-                        setSwitchDone(undefined);
-                        saveSwitch.mutate({ name, before: value, on: e.target.checked });
-                      }}
-                    />
-                    {label}
-                  </label>
-                  <p className="hint" id={field + '-' + name}>
-                    {hint}
-                  </p>
-                  {((saving && (saveSwitch.isPending || saveSwitch.error)) || done) && (
-                    <SaveLine
-                      pending={saving && saveSwitch.isPending}
-                      error={saving ? saveSwitch.error : null}
-                      done={done}
-                    />
-                  )}
-                </div>
-              );
-            })}
+            )
+              // 부품 직접 확인은 라인 기록에만 적용하는 설정이다.
+              .filter(([name]) => line || name !== 'partCheckAllowed')
+              .map(([name, value, label, hint]) => {
+                const saving = saveSwitch.variables?.name === name;
+                const done = switchDone?.name === name ? switchDone.message : '';
+                return (
+                  <div className="field" key={name}>
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={value ?? true}
+                        disabled={value === undefined || saveSwitch.isPending || save.isPending}
+                        aria-describedby={field + '-' + name}
+                        onChange={(e) => {
+                          if (value === undefined) return;
+                          setSwitchDone(undefined);
+                          saveSwitch.mutate({ name, before: value, on: e.target.checked });
+                        }}
+                      />
+                      {label}
+                    </label>
+                    <p className="hint" id={field + '-' + name}>
+                      {hint}
+                    </p>
+                    {((saving && (saveSwitch.isPending || saveSwitch.error)) || done) && (
+                      <SaveLine
+                        pending={saving && saveSwitch.isPending}
+                        error={saving ? saveSwitch.error : null}
+                        done={done}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             {open && api.reviewPace && <ReviewPace id={id} read={api.reviewPace} />}
             <h3 className="h4">{M.second.disagreements}</h3>
             {disputes.error ? (
@@ -1965,6 +1969,8 @@ function Connections({
   admin: boolean;
 }) {
   const person = usePersonName();
+  const { line } = useRelease();
+  const words = line ? M.connections : M.connections.notices;
   const [open, setOpen] = useState(false);
   // 연동 양식과 같은 프로젝트별 조회를 쓴다. 저장·발급·회수 직후 요약도 함께 갱신된다.
   const live = Boolean(useApi().site);
@@ -1989,12 +1995,12 @@ function Connections({
   return (
     <details className="adv line-settings" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
-        {M.connections.summary} <span className="muted small">{M.connections.note}</span>
+        {words.summary} <span className="muted small">{words.note}</span>
       </summary>
       <div className="body stack">
-        <p className="small muted">{M.connections.lead}</p>
+        {line && <p className="small muted">{M.connections.lead}</p>}
         {failed ? (
-          <RetryNotice message={M.connections.failed} onRetry={retry} />
+          <RetryNotice message={words.failed} onRetry={retry} />
         ) : !all || !hook ? (
           <p className="muted small" role="status">
             {common.loading}
@@ -2009,11 +2015,17 @@ function Connections({
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <th scope="row">{M.connections.keys}</th>
-                <td>{keys.length ? M.connections.keysOn(keys.length) : M.connections.off}</td>
-                <td>{keys.length ? whoKeys || M.connections.whoUnknown : '—'}</td>
-              </tr>
+              {(line || keys.length > 0) && (
+                <tr>
+                  <th scope="row">{M.connections.keys}</th>
+                  <td>
+                    {keys.length
+                      ? (line ? M.connections.keysOn : M.connections.notices.keysLeft)(keys.length)
+                      : M.connections.off}
+                  </td>
+                  <td>{keys.length ? whoKeys || M.connections.whoUnknown : '—'}</td>
+                </tr>
+              )}
               <tr>
                 <th scope="row">{M.connections.hook}</th>
                 <td>{hook?.enabled ? M.connections.on : M.connections.off}</td>
@@ -2028,7 +2040,7 @@ function Connections({
           {admin && (
             <Link
               className="btn sm"
-              to={`/admin/line-keys?project=${encodeURIComponent(id)}#line-key-title`}
+              to={`/admin/line-keys?project=${encodeURIComponent(id)}#${line || keys.length ? 'line-key-title' : 'webhook-title'}`}
             >
               {M.connections.manage}
             </Link>
@@ -2166,7 +2178,7 @@ function Claims({ id, api }: { id: string; api: ProjectAccessApi }) {
   const [note, setNote] = useState('');
   const [done, setDone] = useState<{ text: string; item: QueueItem; taken: boolean } | null>(null);
   const noteId = useId();
-  const q = useQuery({
+  const q = useWaitingQuery({
     queryKey: ['review-queue', id, 'claimed'],
     queryFn: () => api.queue(id, { includeClaimed: true, claimedOnly: true }),
     enabled: open,

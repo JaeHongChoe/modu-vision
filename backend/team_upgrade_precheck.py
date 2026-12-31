@@ -4,8 +4,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import sys
+import tempfile
 import unicodedata
 
 
@@ -238,7 +240,7 @@ LINE_UNLINKED = ("json_extract(body,'$.source')='api' and json_extract(body,'$.v
                  "and json_extract(body,'$.carriedDecision') is null "
                  "and json_extract(body,'$.initialCarriedDecision') is null "
                  "and json_extract(body,'$.sourceDecisionChanged') is null "
-                 "and json_extract(body,'$.initialReasons[0]')='operator_decision'")
+                 "and coalesce(json_extract(body,'$.initialReasons[0]'),json_extract(body,'$.initialReasons'))='operator_decision'")
 
 
 def _unlinked(item):
@@ -364,6 +366,239 @@ def single_person_line_passes(project_dir, unread=None):
         return 0  # never guessed at
 
 
+# ------------------------------------------------------------------ what this release does not open
+
+# This release answers no line, so it opens no installation that holds records of one, or data of a newer release
+# (docs/rebuild/design-release-locks-2026-12-23.md, section 2). ``refusals`` only reads. ``UNKNOWN`` is what nobody can
+# answer: this check before an update refuses it too. A start, a return and a restore do not (``line_records.refuse``): one
+# damaged project never stops the others.
+LEDGER_VERSION = 9   # the newest form of the ledger's index this release knows: ``carried.VERSION``
+UNKNOWN, NEWER = "unknown", "newer"
+LINE_NUMBER = re.compile(r"[0-9a-f]{32}")
+LINE_ID = "length({0})=32 and {0} not glob '*[^0-9a-f]*'"      # a photo's record is named <inspection>-<photo>
+PHOTO_ID = re.compile(r"[0-9a-f]{32}-(?:[1-9][0-9]{0,17}|skip-[0-9]{12,})")
+# Every row of these is about a line record: the table and the column that holds the record's number (None: it has none).
+LINE_TABLES = (("line_requests", "decision_id"), ("line_findings", "decision"), ("line_copies", "id"), ("line_words", "id"),
+               ("line_single_passes", "id"), ("carry_lines", None))
+# These hold records of photos too: a number of 32 characters is a line record's.
+MIXED_TABLES = (("trend_facts", "id"), ("decision_revisions", "id"), ("field_checks", "check_id"), ("damaged_decisions", "id"),
+                ("notice_told", "id"), ("notice_change_items", "id"), ("restored_records", "id"))
+NOTICE_TABLES = ("outbox", "failed_alerts", "mail_outbox", "mail_failed")
+NEWER_TABLES = ("earlier_lines", "earlier_line_requests", "unknown_records")
+# Every body of a ledger is read once. A mark in the ledger then says that this question (its version) was asked of all of
+# them and that none was a line's. Two triggers take the mark away with the first body that is not plainly a photo's: they
+# lie in the file, so an earlier version that writes there takes it away too. ``line_records`` writes them.
+# Another question about the bodies needs another number here.
+QUESTION, QUESTION_TABLE = 1, "line_question"
+_OF_A_PHOTO = """coalesce(case when json_valid(new.body) then json_type(new.body)='object'
+    and json_extract(new.body,'$.source') in ('run','watch') and json_extract(new.body,'$.recordFormat') is null end,0)"""
+QUESTION_TRIGGERS = {f"{QUESTION_TABLE}_{event.split()[0]}": (
+    f"{QUESTION_TABLE}_{event.split()[0]} after {event} on decisions when not {_OF_A_PHOTO} "
+    f"begin delete from {QUESTION_TABLE}; end") for event in ("insert", "update of id,body")}
+
+
+def _store(path):
+    """A connection that reads the store and writes nothing beside it. SQLite follows a link to a store, not one to its log."""
+    logs = [path.with_name(path.name + end) for end in ("-wal", "-journal")]
+    if any(log.is_symlink() for log in logs):
+        raise OSError("a link stands in the place of a log")
+    whole = not any(log.exists() and log.stat().st_size for log in logs)   # nothing is waiting beside the file
+    return sqlite3.connect(f"{path.as_uri()}?mode=ro" + ("&immutable=1" if whole else ""), uri=True)
+
+
+def _read(path, ask):
+    """``ask`` of the store. Again when it cannot be read: the running service may have written meanwhile. A store with an
+    unfinished change in its journal cannot be read in place without finishing it: a copy elsewhere is asked."""
+    path = path.resolve()   # the logs lie beside the store itself
+    for last in (False, True):
+        db = _store(path)
+        try:
+            return ask(db)
+        except sqlite3.Error:
+            if last and not path.with_name(path.name + "-journal").exists():
+                raise
+        finally:
+            db.close()
+    with tempfile.TemporaryDirectory() as folder:
+        copy = Path(folder) / path.name
+        for end in ("", "-journal"):
+            shutil.copyfile(path.with_name(path.name + end), copy.with_name(copy.name + end))
+        db = sqlite3.connect(copy)
+        try:
+            return ask(db)
+        finally:
+            db.close()
+
+
+def _tables(db):
+    db.text_factory = _undecoded
+    if db.execute("pragma schema_version").fetchone()[0] == 0:   # also the first look into the file: it must be a database
+        return {}
+    return {name: {row[1]: row[5] for row in db.execute(f"pragma table_info({name})")}   # its place in the primary key
+            for name, in db.execute("select name from sqlite_master where type='table'")}
+
+
+def asked_before(db):
+    """Did this question read every body of the ledger already, and has nothing been written since that could answer it
+    differently? The mark counts only with both triggers as they were made."""
+    if not db.execute("select 1 from sqlite_master where type='table' and name=?", (QUESTION_TABLE,)).fetchone():
+        return False
+    made = dict(db.execute("select name,sql from sqlite_master where type='trigger' and tbl_name='decisions'"))
+    return (all(made.get(name) == "CREATE TRIGGER " + text for name, text in QUESTION_TRIGGERS.items())
+            and db.execute(f"select 1 from {QUESTION_TABLE} where version=?", (QUESTION,)).fetchone() is not None)
+
+
+def _line_numbers(table, column, ordered):
+    """The numbers of line records in a table that has as many rows as there are photos. In their order the photos of an
+    inspection follow the bare number (``-`` comes before ``.``), so one look for each inspection finds every bare one."""
+    if not ordered:
+        return f"select {column} from {table} where {LINE_ID.format(column)}"
+    return f"""with recursive first(id) as (select min({column}) from {table} union all
+        select (select min({column}) from {table} where {column}>max(first.id,substr(first.id,1,32)||'.')) from first where id is not null)
+        select id from first where {LINE_ID.format('id')}"""
+
+
+def _line_records(db, found=None):
+    """``(NEWER, UNKNOWN or None, the numbers of the line records the ledger holds)``. A table that cannot be read hides
+    nothing of the others: ``found`` has theirs when the error is raised."""
+    tables, found, unread, errors = _tables(db), set() if found is None else found, False, []
+
+    def rows(statement):
+        try:
+            yield from db.execute(statement)
+        except sqlite3.Error as error:
+            errors.append(error)
+
+    if any(True for name in NEWER_TABLES if name in tables for _ in rows(f"select 1 from {name} limit 1")):
+        return NEWER, found
+    if "carry_index" in tables:
+        for version, in rows("select version from carry_index where id=1"):
+            if type(version) is not int or version > LEDGER_VERSION:
+                return NEWER, found
+    if "decisions" in tables and not asked_before(db):
+        for identifier, readable, form in rows("""
+                select id, json is not null, json_extract(json,'$.recordFormat') is not null from (
+                    select id, case when json_valid(body) then case when json_type(body)='object' then body end end as json
+                    from decisions)
+                where json is null or coalesce(json_extract(json,'$.source'),'') not in ('run','watch')
+                   or json_extract(json,'$.recordFormat') is not null"""):
+            number = identifier if isinstance(identifier, str) else ""
+            if form:
+                return NEWER, found
+            if readable or LINE_NUMBER.fullmatch(number):
+                found.add(identifier)
+            elif not PHOTO_ID.fullmatch(number):
+                unread = True   # neither the body nor the number says what it is
+    for table, column in LINE_TABLES:
+        if table in tables:
+            found.update(name or None for name, in rows(f"select {column if column in tables[table] else 'null'} from {table}"))
+    if "legacy_held" in tables:
+        found.update(name for name, in rows("select id from legacy_held where kind='line'"))
+    if "trend_line_reviews" in tables:
+        known = "unreadable=0" if "unreadable" in tables["trend_line_reviews"] else "1"
+        found.update(name for name, in rows(f"select id from trend_line_reviews where {known}"))
+    for table, column in MIXED_TABLES:
+        if table in tables:
+            found.update(name for name, in rows(_line_numbers(table, column, tables[table].get(column) == 1)))
+    for table in NOTICE_TABLES:
+        if table in tables:   # one that cannot be read is no evidence of its own: the records were asked above
+            found.update(name or None for name, in rows(f"""select json_extract(body,'$.decisionId') from (
+                    select case when json_valid(body) then body end as body from {table})
+                where json_extract(body,'$.source')='api' or json_extract(body,'$.type')='line_pass_withdrawn'"""))
+    if errors:
+        raise errors[0]
+    return (UNKNOWN if unread else None), found
+
+
+def _line_photos(db):
+    tables = _tables(db)
+    return {row[0] for table in ("uses", "named") if table in tables for row in db.execute(f"select id from {table}")}
+
+
+def _there(path):
+    """Links are followed, as the product follows them. What may not be looked at, or a link that leads nowhere, raises."""
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        if os.path.islink(path):
+            raise
+        return False
+    return True
+
+
+def project_refusal(folder):
+    """What this release says of the project: ``NEWER``, the number of its line records, ``UNKNOWN`` or None. The files of
+    its records are asked. That its ``project.json`` is damaged says nothing about a line."""
+    found, unknown, home = set(), False, folder / "v2"
+
+    def ledger(path):
+        why, _ = _read(path, lambda db: _line_records(db, found))
+        return why
+
+    def photos(path):
+        if _there(path / "index.sqlite"):
+            found.update(_read(path / "index.sqlite", _line_photos))
+        elif any(files for *_, files in os.walk(path, onerror=_raise)):
+            return UNKNOWN   # photos of a line, and nothing that says of which records
+        return None
+
+    try:
+        if not _there(folder) or not _there(home):
+            return None
+        os.listdir(home)
+    except OSError:
+        return UNKNOWN
+    for name, ask in (("line-decisions.sqlite", ledger), ("line-originals", photos)):
+        try:
+            why = ask(home / name) if _there(home / name) else None
+        except DAMAGED:
+            why = UNKNOWN
+        if why == NEWER:
+            return NEWER
+        unknown |= why == UNKNOWN
+    if found:
+        return max(1, len(found - {None}))
+    return UNKNOWN if unknown else None
+
+
+def _raise(error):
+    raise error
+
+
+def refusals(data, *, projects=None, ask=project_refusal):
+    """``(name of the project's folder, UNKNOWN, NEWER or the number of its line records)``, for each of which there is
+    something to say. Read it to the end before the first change of the data."""
+    projects = Path(data) / "projects" if projects is None else Path(projects)
+    try:
+        if not _there(projects):
+            return
+        folders = sorted(projects.iterdir())
+    except OSError:
+        yield projects.name, UNKNOWN
+        return
+    for folder in folders:
+        if (why := ask(folder)) is not None:
+            yield folder.name, why
+
+
+def refusal_lines(found):
+    for name, why in found:
+        said = {UNKNOWN: "판정 기록을 읽을 수 없어 라인 기록이 있는지 확인하지 못했습니다.",
+                NEWER: "더 새로운 버전이 저장한 자료입니다."}.get(why, f"라인 기록 {why:,}건" if isinstance(why, int) else "")
+        yield f"이 버전으로 올릴 수 없는 프로젝트 | {name if one_line(name) else ascii(name)} | {said}"
+
+
+STOPPED = ("라인 기록 때문에 업그레이드를 멈췄습니다. 이번 버전은 라인 연동을 제공하지 않으며, 라인 기록이 있는 설치를 열지 않습니다. "
+           "대상 버전으로 전환하거나 자료를 변환하지 않았습니다. 지금 버전을 계속 사용하거나, 새 데이터 폴더에 이 버전을 따로 설치하십시오.")
+
+
+# What this release changes for everybody who upgrades to it. This file runs by itself, taken from the target commit, so
+# the text is that of the target whatever release is installed. The first sentence is ``release_gate``'s; empty once it
+# opens automatic pass (backend/tests/test_release_lock_upgrade.py holds the two together). It refuses nothing.
+RELEASE_NOTICES = ("이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.",
+                   "자동 합격을 사용하던 프로젝트에서는 사람이 확인할 사진이 늘어납니다.")
+
+
 def service_setting(data, name):
     """The upgrade runs in a terminal. The service that starts afterwards reads its own environment file."""
     file = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "modu-team/env"
@@ -435,6 +670,11 @@ def signing_certificate(data):
 
 if __name__ == "__main__":
     data = Path(sys.argv[1])
+    if found := list(refusals(data)):   # before anything else is said: nothing of it would happen
+        print(*refusal_lines(found), STOPPED, sep="\n", file=sys.stderr)
+        sys.exit(3)
+    if RELEASE_NOTICES and "--again" not in sys.argv[2:]:   # the upgrade runs this check twice
+        print("업그레이드 뒤 달라지는 점:", *RELEASE_NOTICES, file=sys.stderr)
     for name in closed_registrations(data):
         print(f"업그레이드 후 열 수 없는 서버 폴더 | {name} | 등록할 수 있는 경로 밖에 있습니다. 업그레이드한 뒤 "
               "관리 → 서버 폴더에서 입력과 복사 경로를 각각 추가하십시오. 그 전에는 이 폴더로 검사할 수 없습니다.", file=sys.stderr)

@@ -8,6 +8,9 @@ Each result is read under today's labels and region. A photo that a person has c
 and one that was corrected to a defect is one if the model called it good. A result of another inspection region says
 nothing about the present one. Where a photo, or the record of its answer, is gone, the miss stands as it was recorded.
 
+Each answer is judged under one role: the good label may be another one than when the model answered. A good photo that the
+model called good by the name of its own label is no miss, although that label is a defect class today.
+
 A miss that only today's labels show is in no record of its own. ``found_misses`` names it for one photo, so that one person
 alone does not take it back (``label_requests``).
 """
@@ -43,8 +46,8 @@ def misses(project, state, model_id):
     for kind, stored in (("evaluation", _evaluations(project, entry, today)),
                          ("comparison", _comparisons(project, model_id, entry, today))):
         results = []
-        for facts, scores, answered in stored:
-            missed, wrong = today.count(scores, answered, comparison=kind == "comparison")
+        for facts, scores, answered, good in stored:
+            missed, wrong = today.count(scores, answered, good=good, comparison=kind == "comparison")
             results.append(dict(facts, missed=missed, misclassifiedDefects=wrong))
         worst = max(results, key=lambda item: (item["missed"], item["misclassifiedDefects"]), default=None)
         if worst and (worst["missed"] or worst["misclassifiedDefects"]):
@@ -68,8 +71,8 @@ def found_misses(project, state, photos):
         entry = stored_results.row(project, model_id, job)
         for stored, comparison in ((_evaluations(project, entry, today), False),
                                    (_comparisons(project, model_id, entry, today), True)):
-            for _, scores, answered in stored:
-                for pid, missed, wrong in today.judged(scores, answered, comparison=comparison):
+            for _, scores, answered, good in stored:
+                for pid, missed, wrong in today.judged(scores, answered, good=good, comparison=comparison):
                     if missed or comparison and wrong:
                         found.setdefault(pid, model_id)
                 today.only.difference_update(found)   # one model is enough
@@ -81,18 +84,19 @@ class _Today:
 
     def __init__(self, project, state, only=None):
         self.only = only   # The photos asked about; None: all of them.
-        self._asked, self._records = frozenset(only or ()), {}
+        self._asked, self._records, self._now = frozenset(only or ()), {}, {}
         self.task, self.photos, self._state, self._answers = project["task"], state["photos"], state, None
         self.region = _region(state.get(inspection_region.KEY))
 
     def record(self, project, digest):
         """``_frozen``. Where some photos only are asked about, what is needed of it is kept for the next result."""
         if self.only is None:
-            return _frozen(project, digest)
+            state = _frozen(project, digest)
+            return state and dict(state, goodNames=_good_names(state))
         if digest not in self._records:
             state = _frozen(project, digest)
             self._records[digest] = state and {
-                inspection_region.APPLIED: state.get(inspection_region.APPLIED),
+                inspection_region.APPLIED: state.get(inspection_region.APPLIED), "goodNames": _good_names(state),
                 "photos": {pid: state["photos"][pid] for pid in self._asked if pid in state["photos"]}}
         return self._records[digest]
 
@@ -118,21 +122,34 @@ class _Today:
 
     def _called_good(self, row):
         return (self.task == "classification" and isinstance(row.get("prediction"), str)
-                and row["prediction"].casefold() in self.answers.good)
+                and self.answers.called_good(row["prediction"]))
 
     def concerns(self, scores):
         return self.only is None or bool(self.rows(scores))
 
-    def count(self, scores, answered, *, comparison=False):
+    def _right_then(self, row, photo, good):
+        """The model called this photo good by the name of its own label, which was a good name then (``good``) and is a
+        defect class today. A name that can mean another label by now is no such answer."""
+        name, label = row.get("prediction"), photo.get("label")
+        if (self.task != "classification" or not isinstance(name, str) or not label or photo.get(missed_evidence.FLAG)
+                or store.role_key(name) not in good):
+            return False
+        if name not in self._now:   # asked once for each class, not for each photo
+            names, log = store.all_labels(self._state), self._state.get("labelRenames") or ()
+            now = missed_evidence.present_name(self._state, name, names)
+            self._now[name] = now if (now == name or name not in names) and [name, None] not in map(list, log) else None
+        return self._now[name] == label
+
+    def count(self, scores, answered, *, good=frozenset(), comparison=False):
         """(missed, defects classified as good) of one result. ``answered``: its photos with the answers it was
-        measured by."""
+        measured by; ``good``: the good names of that time."""
         if self.rows(scores) is None:
             total = scores.get("missed")  # an earlier version kept the totals only
             return (total if type(total) is int and total > 0 else 0), 0
-        judged = list(self.judged(scores, answered, comparison=comparison))
+        judged = list(self.judged(scores, answered, good=good, comparison=comparison))
         return sum(missed for _, missed, _ in judged), sum(wrong for *_, wrong in judged) if comparison else 0
 
-    def judged(self, scores, answered, *, comparison=False):
+    def judged(self, scores, answered, *, good=frozenset(), comparison=False):
         """(photo, missed, classified as good) for every answer of one result, under today's labels."""
         for row in self.rows(scores) or ():
             recorded = row.get("missed") is True
@@ -141,9 +158,12 @@ class _Today:
             before, now = answered.get(row.get("photoId")), self.photos.get(row.get("photoId"))
             known = bool(before and now and before.get("sha256") == now.get("sha256")
                          and (now.get("reviewed") or now.get("label")))
-            if known and row["photoId"] in self.answers.defective:
+            if known and row["photoId"] in self.answers.defective and self._right_then(row, now, good):
+                recorded = called_good = False
+            elif known and row["photoId"] in self.answers.defective:
                 recorded, called_good = recorded or passed, recorded or passed or called_good
-            elif known and model_manifests.truth(before) != model_manifests.truth(now):
+            elif known and (
+                    model_manifests.truth(before, others=self.answers.others) != model_manifests.truth(now, others=self.answers.others)):
                 recorded = called_good = False  # corrected to good
             else:
                 # The same answer, or none to ask: another normal class does not take a recorded miss away.
@@ -158,6 +178,13 @@ def _region(region):
         return None
 
 
+def _good_names(state):
+    try:
+        return frozenset(store.role_key(name) for name in store.normal_names(state) or ())
+    except missed_evidence.ODD:
+        return frozenset()
+
+
 def _frozen(project, digest):
     """The input record behind a result, or an empty one where it cannot be read."""
     try:
@@ -168,7 +195,8 @@ def _frozen(project, digest):
 
 
 def _evaluations(project, entry, today):
-    """(what the result says of itself, its scores, the photos with the answers it was measured by) of each evaluation."""
+    """(what the result says of itself, its scores, the photos with the answers it was measured by, the good names of that
+    time) of each evaluation."""
     items = entry.get("evaluations")
     for item in items if isinstance(items, list) else []:
         scores = item.get("metrics") if isinstance(item, dict) else None
@@ -179,7 +207,7 @@ def _evaluations(project, entry, today):
             continue
         at = item.get("evaluatedAt")
         yield (dict(split="test", evaluatedAt=datetime.fromtimestamp(at, timezone.utc).isoformat()
-                    if type(at) in (int, float) else None), scores, frozen.get("photos", {}))
+                    if type(at) in (int, float) else None), scores, frozen.get("photos", {}), frozen.get("goodNames", frozenset()))
 
 
 def _comparisons(project, model_id, entry, today):
@@ -198,6 +226,7 @@ def _comparisons(project, model_id, entry, today):
         for scores in models if isinstance(models, list) else []:
             if isinstance(scores, dict) and scores.get("modelId", model_id) == model_id and today.concerns(scores):
                 if answered is None:
-                    answered = today.record(project, entry.get("manifestDigest")).get("photos", {})
+                    answered = today.record(project, entry.get("manifestDigest"))
                 split = result.get("split")
-                yield dict(split=split if split in ("val", "test") else None, evaluatedAt=None), scores, answered
+                yield (dict(split=split if split in ("val", "test") else None, evaluatedAt=None), scores,
+                       answered.get("photos", {}), answered.get("goodNames", frozenset()))

@@ -112,6 +112,7 @@ def _first(api, run):
     return api.get(run + "/photos").raise_for_status().json()["items"][0]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("make,happen", [(Case.automatic, rejected_elsewhere), (Case.by_person, rejected_elsewhere),
                                          (Case.by_person, passed_again)])
 def test_a_photo_held_by_a_reject_elsewhere_names_the_photo_of_that_reject(make, happen, reviewers, monkeypatch):  # noqa: F811
@@ -126,6 +127,7 @@ def test_a_photo_held_by_a_reject_elsewhere_names_the_photo_of_that_reject(make,
     assert not _first(case.api, f"{case.base}/inspections/{there['id']}").get("rejectElsewhere")   # it stands on its own
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_who_gives_an_independent_opinion_is_not_told_of_it(reviewers, monkeypatch):  # noqa: F811
     """The check is on: the reject elsewhere waits for a second person, and the one who may be that person learns nothing."""
     case = Case(reviewers, monkeypatch).automatic()
@@ -138,6 +140,7 @@ def test_who_gives_an_independent_opinion_is_not_told_of_it(reviewers, monkeypat
     assert inspector["reasonCode"] == manager["reasonCode"] == "conflicting_decisions"   # today's sentence
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("passed_by_one", (False, True))
 def test_a_photo_of_the_blind_sample_says_no_more_than_one_that_only_waits(passed_by_one, reviewers, monkeypatch):  # noqa: F811
     """The same picture is rejected elsewhere. The one who still owes an answer cannot tell from it which photo was drawn."""
@@ -180,6 +183,7 @@ def test_the_list_says_how_many_photos_of_unreadable_inspections_it_leaves_out(s
     assert not today().get("leftOut")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_list_names_an_inspection_the_last_comparison_could_not_read(reviewers, monkeypatch):  # noqa: F811
     """Its file opens now, and every pass in it says re-check until the next comparison (``unread_runs``)."""
     case = Case(reviewers, monkeypatch).automatic()
@@ -197,6 +201,7 @@ def test_the_list_names_an_inspection_the_last_comparison_could_not_read(reviewe
 
 # ---------------------------------------------------------------- a comparison that becomes due while a photo is read
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("act", ("the list", "a decision", "a photo of the blind sample"))
 def test_a_request_that_has_the_inspection_open_waits_for_no_comparison(act, shift, monkeypatch):  # noqa: F811
     """The comparison reads the inspection, and the request had it open: both waited, and the answer was "come back"."""
@@ -224,6 +229,7 @@ def test_a_request_that_has_the_inspection_open_waits_for_no_comparison(act, shi
     assert _first(manager, case.run)["decision"] == ("NG" if act == "a decision" else row.get("decision"))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_who_holds_the_project_does_not_wait_for_a_comparison_that_needs_it(reviewers, monkeypatch):  # noqa: F811
     case = Case(reviewers, monkeypatch).automatic()
     with store.project_lock(case.project):
@@ -235,6 +241,7 @@ def test_who_holds_the_project_does_not_wait_for_a_comparison_that_needs_it(revi
 
 # ---------------------------------------------------------------- a record that nobody can read
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damage", (lambda body: body.replace(b"part.png", b"p\xffrt.png"), lambda body: body[:-1] + b",}"),
                          ids=("no UTF-8", "a trailing comma"))
 @pytest.mark.parametrize("make", (Case.automatic, Case.by_person))
@@ -298,6 +305,10 @@ def _in_list(api, base, run):
     return [item for item in api.get(base + "/review?limit=100").raise_for_status().json()["items"] if item.get("run") == run_id(run)]
 
 
+def _passed(row):
+    return row["decision"] == "OK" and not row.get("handoutStop")
+
+
 def _agreed_reject_then_passed(plant):
     """``first`` passes and ``mgr`` agrees; ``first`` rejects and ``second`` agrees; ``first`` passes again. Then the check goes off."""
     share = lambda value: plant.admin.put(  # noqa: E731
@@ -325,7 +336,7 @@ def test_a_good_said_before_the_agreed_reject_takes_nobody_off_the_list(four):
     assert item["reason"] == "conflicting_decisions" and "지정하거나" not in item["reasonText"]
     assert not _in_list(four.first, four.base, run) and not _in_list(four.second, four.base, run)
     _says(four.mgr, run, "OK").raise_for_status()   # and what the list asks for ends it
-    assert _first(four.mgr, run)["verdict"] == "OK" and not _in_list(four.mgr, four.base, run)
+    assert _passed(_first(four.mgr, run)) and not _in_list(four.mgr, four.base, run)
 
 
 def test_when_nobody_is_left_to_say_good_the_manager_is_told_what_ends_it(four):
@@ -395,13 +406,15 @@ def test_its_author_alone_is_asked_while_they_can_act(four):
     assert _in_list(four.mgr, four.base, run)
     four.role("first", "inspector")   # what the sentence says ends it
     _says(four.first, run, "OK").raise_for_status()
-    assert _first(four.mgr, run)["verdict"] == "OK" and not _in_list(four.mgr, four.base, run)
+    assert _passed(_first(four.mgr, run)) and not _in_list(four.mgr, four.base, run)
 
 
-@pytest.mark.xfail(strict=True, reason="not built: a manager's settlement of a reject whose inspection is gone and whose author cannot act")
 def test_a_manager_settles_such_a_reject_with_a_reason(four):
-    """What is to be built is in ``docs/rebuild/two-person-pages-2026-12-29.md``."""
+    """The manager cannot settle a deleted inspection's reject on another photo."""
     run, _ = _rejected_and_gone(four, lambda plant: plant.role("first", "viewer"))
     answer = _says(four.mgr, run, "OK", settle="부품을 다시 확인했습니다.")
-    assert answer.status_code == 200, answer.text
-    assert _first(four.mgr, run)["verdict"] == "OK"
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["code"] == "nothing_to_settle"
+    assert answer.json()["message"] == "정리할 이견이 없습니다. 최신 판정을 다시 확인하십시오."
+    assert _first(four.mgr, run)["handoutStop"]["code"] == "deleted_inspection_reject"
+    assert _in_list(four.mgr, four.base, run)

@@ -35,7 +35,7 @@ test('첫 검출 학습 전에 시험 사진을 따로 둘 수 있고 비워 둔
   expect(sends).toMatchObject([{ splitRatios: [0.6, 0.2, 0.2] }]);
   await expect(page.getByText('학습·검증·시험 비율 60% / 20% / 20%')).toBeVisible();
   await expect(train.locator('../../..')).not.toContainText('자동으로 정함');
-  await page.getByRole('button', { name: /학습으로 돌아가기/ }).click();
+  await page.locator('.page-over').getByRole('link', { name: '학습', exact: true }).click();
   // 이동이 끝나기 전의 고급 화면에 있는 확인 상자를 누르지 않도록 기다린다
   await expect(page).toHaveURL(/\/train$/);
   await confirmScratchStart(page);
@@ -214,9 +214,12 @@ test('고급 화면에서 돌아오면 새 학습 조건을 기다리고 장치�
   });
   const start = page.getByRole('button', { name: '학습 시작', exact: true });
   try {
-    await page.getByRole('button', { name: /학습으로 돌아가기/ }).click();
+    await page.locator('.page-over').getByRole('link', { name: '학습', exact: true }).click();
     await expect(page).toHaveURL(/\/train$/);
-    await expect(page.getByText(/현재 사진 수와 학습 조건을 확인/)).toBeVisible();
+    // 읽는 동안에는 세 줄이 제자리에서 확인하는 중이라고 말한다.
+    const recap = page.locator('.recap[aria-busy="true"]');
+    await expect(recap).toBeVisible();
+    await expect(recap.getByText('확인하는 중', { exact: true })).toHaveCount(3);
     await expect(start).toBeDisabled();
   } finally {
     release();

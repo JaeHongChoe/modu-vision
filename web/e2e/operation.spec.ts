@@ -9,7 +9,13 @@ test('팀원의 폴더 검사에서 모델 정보와 지정 권한은 서로 다
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
-  await expect(page.getByTestId('decision-strip')).not.toContainText('지정할 수 있');
+  // 카드의 판단은 지정할 수 없는 사람에게 지정을 시키지 않고, 권한은 자기 줄에서 한 번만 말한다
+  const strip = page.getByTestId('decision-strip');
+  await expect(strip.locator('.use-copy')).toContainText('놓쳤습니다.');
+  await expect(strip.locator('.use-copy')).not.toContainText('지정');
+  await expect(strip.locator('p').filter({ hasText: '지정' })).toHaveText([
+    '운영 권한이 있는 프로젝트 소유자 또는 관리자만 지정할 수 있습니다.',
+  ]);
   await page.getByRole('button', { name: '운영', exact: true }).click();
   await tabs(page).getByRole('link', { name: '검사' }).click();
   const model = page.locator('.model-note').first();
@@ -40,7 +46,7 @@ test('여정은 결과 확인과 운영을 나누고, 현황은 할 일 · 상�
   await journey.getByRole('button', { name: '운영', exact: true }).click();
   await expect(page).toHaveURL(/\/p\/recent-screw\/operate$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 현황');
-  await expect(tabs(page).getByRole('link')).toHaveText(['현황', '검사', '모델', '기록']);
+  await expect(tabs(page).getByRole('link')).toHaveText(['현황', '검사', '모델', '결정 기록']);
   await expect(tabs(page).getByRole('link', { name: '현황' })).toHaveAttribute(
     'aria-current',
     'page',
@@ -60,9 +66,7 @@ test('여정은 결과 확인과 운영을 나누고, 현황은 할 일 · 상�
   const today = page.getByRole('region', { name: '오늘 검사' });
   await expect(today.locator('.op-stats > div')).toHaveCount(5);
   await expect(today.getByText('운영 검사', { exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: '입력' })).toContainText(
-    /라인 판정 오늘 마지막 요청 \d\d:\d\d/,
-  );
+  await expect(page.getByRole('region', { name: '입력' })).not.toContainText('라인');
   const day = (await today.innerText()).match(/\d{4}-\d{2}-\d{2}/)?.[0];
   expect(day).toBeTruthy();
   await today.getByRole('link', { name: '기록 보기' }).click();
@@ -112,15 +116,16 @@ test('이전 주소는 운영의 새 주소로 넘어간다', async ({ page }) =
   await expect(page.getByRole('heading', { level: 2, name: '모델 목록' })).toBeVisible();
   const models = page.getByRole('table', { name: '완료한 모델' });
   await expect(models.locator('tr.in-use')).toContainText('시험 사진 40장으로 평가');
-  await expect(models.locator('tr.in-use td.num').first()).toHaveText(/^1 \/ \d+장$/);
+  await expect(models.locator('tr.in-use td.num').first()).toHaveText('1장');
   await models.getByRole('button', { name: '운영 모델로 지정…' }).first().click();
   const dialog = page.getByRole('alertdialog');
-  await expect(dialog.getByRole('row', { name: /^놓친 불량/ })).toContainText(
+  // 놓친 불량은 전체 장수와 함께 한 번만 말한다: 같은 장수를 다음 줄에 되풀이하지 않는다
+  await expect(dialog.getByRole('row', { name: /^놓친 불량/ })).toContainText('시험 1장 / 7장');
+  await expect(dialog.getByRole('row', { name: /^평가 사진의 불량/ })).toHaveCount(0);
+  await expect(dialog.getByTestId('designation-saved-misses')).toContainText(
     '시험에서 놓친 불량 1장',
   );
   for (const column of [0, 1]) {
-    const counts = dialog.getByRole('row', { name: /^평가 사진의 불량/ }).getByRole('cell');
-    await expect(counts.nth(column)).toHaveText('시험 7장검증 7장');
     const overcalls = dialog.getByRole('row', { name: /^과검출/ }).getByRole('cell');
     await expect(overcalls.nth(column)).toHaveText('시험 1장검증 1장');
   }
@@ -152,6 +157,10 @@ test('검사자는 운영에서 할 일과 검사 기록, 지정 이력, 이 프
     '운영 모델이 언제, 왜 바뀌었는지 지정 이력에서 확인합니다.',
   );
   await expect(page.getByRole('button', { name: /운영 모델로 지정|되돌리기/ })).toHaveCount(0);
+  // 다른 화면으로 가는 연결은 한 칸에 모여 있다
+  await expect(
+    page.getByRole('region', { name: '그 밖의 작업' }).getByRole('link', { name: '모델 패키지' }),
+  ).toBeVisible();
   await tabs(page).getByRole('link', { name: '결정 기록' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
   await expect(page.locator('table.decision-table tbody tr').first()).toBeVisible();
@@ -192,7 +201,7 @@ test('좁은 화면에서 키보드로 운영 묶음을 이동합니다', async 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/p/recent-screw/operate?fake=fast');
   await tabs(page).getByRole('link', { name: '현황' }).focus();
-  for (const name of ['검사', '모델', '기록']) {
+  for (const name of ['검사', '모델', '결정 기록']) {
     await page.keyboard.press('Tab');
     const link = tabs(page).getByRole('link', { name, exact: true });
     await expect(link).toBeFocused();
@@ -212,7 +221,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/p/recent-screw/operate?fake=fast&record=failed-alert&role=inspector');
-    const failures = page.getByRole('region', { name: '운영 알림 전송 실패' });
+    const failures = page.getByRole('region', { name: '웹훅 통보 전송 실패' });
     await expect(failures).toContainText('예약 백업 실패 · 전송 번호 42');
     await expect(failures).toContainText(/\d\d:\d\d · 10회 시도/);
     await expect(failures.getByRole('button', { name: '다시 전송 요청' })).toHaveCount(0);
@@ -238,7 +247,7 @@ for (const theme of ['light', 'dark'] as const) {
     await failures.getByRole('button', { name: '다시 전송 요청' }).click();
     await expect(failures.getByRole('status')).toHaveText('다시 전송을 요청했습니다.');
     await expect(failures.getByText(/전송 번호 42/)).toHaveCount(0);
-    await expect(failures.getByRole('heading')).toHaveText('운영 알림 전송 실패 후 재전송');
+    await expect(failures.getByRole('heading')).toHaveText('웹훅 통보 전송 실패 후 재전송');
     await expect(failures).toContainText('예약 백업 실패 · #42');
     await expect(failures).toContainText('새 전송 결과를 아직 확인하지 못했습니다.');
     await expect(failures.getByRole('link', { name: '웹훅 설정 확인' })).toBeVisible();
@@ -258,7 +267,7 @@ test('자동 합격 예외는 어떤 유형에도 없다고 말하고, 올린 �
   const main = page.locator('#main');
   for (const name of [
     /자동 합격 예외를 해제/,
-    /목표 미검률을 기본값/,
+    /놓친 불량 비율 목표를 기본값/,
     /최소 불량 장수를 30장/,
     /현장 확인 결과를 다시 세어/,
   ]) {
@@ -276,7 +285,7 @@ test('자동 합격 예외는 어떤 유형에도 없다고 말하고, 올린 �
       },
     ),
   ).toBeVisible();
-  await expect(main.getByText('목표 미검률을 기본값으로 되돌렸습니다')).toBeVisible();
+  await expect(main.getByText('놓친 불량 비율 목표를 기본값으로 되돌렸습니다')).toBeVisible();
   await expect(
     main.getByText('저장되어 있던 값 10% → 지금 값 5%.', { exact: false }),
   ).toBeVisible();
@@ -295,7 +304,7 @@ test('자동 합격 예외는 어떤 유형에도 없다고 말하고, 올린 �
   await expect(main.getByText('자동 합격 2개를 닫았습니다', { exact: false })).toBeVisible();
   // 읽었다고 기록하면 세 알림이 빠진다. 다시 센 현장 확인 알림은 따로 남는다.
   await main.getByRole('button', { name: '위 알림을 확인했습니다' }).click();
-  await expect(main.getByText('목표 미검률을 기본값으로 되돌렸습니다')).toHaveCount(0);
+  await expect(main.getByText('놓친 불량 비율 목표를 기본값으로 되돌렸습니다')).toHaveCount(0);
   await expect(main.getByText('최소 불량 장수를 30장으로 올렸습니다')).toHaveCount(0);
   await expect(main.getByText('이전에 허용한 예외를 해제했습니다.', { exact: false })).toHaveCount(
     0,

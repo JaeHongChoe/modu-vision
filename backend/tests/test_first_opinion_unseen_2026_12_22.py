@@ -25,6 +25,7 @@ QUERIES = ("/decisions?format=csv", "/decisions?format=jsonl", "/decisions?verdi
            "/inspections?archive=all", *(path for paths in OPEN_TOTALS.values() for path in paths))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kept", [True, False], ids=["photo", "part"])
 @pytest.mark.parametrize("reader", ["inspector", "manager"])
 def test_a_first_pass_of_a_line_photo_reads_as_a_recheck_without_what_was_said(line_records, reader, kept):
@@ -146,6 +147,7 @@ def test_a_deleted_inspection_keeps_one_set_of_counts(team, monkeypatch):
 # ------------------------------------------------------------------ line records
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_first_pass_is_found_as_a_recheck_and_keeps_a_reason(line_records):
     app, api, by, put, first_pass, _ = line_records
     base, decision = put(True)
@@ -164,6 +166,7 @@ def test_a_first_pass_is_found_as_a_recheck_and_keeps_a_reason(line_records):
     assert row["verdict"] == "재검" and row["reasons"] == before and before
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_number_of_a_line_record_is_the_plain_count_for_everybody(line_records):
     """An inspector gets the number of the stored record with the queue, not the history it counts, and answers with it."""
     _, api, by, put, first_pass, confirm = line_records
@@ -181,6 +184,7 @@ def test_the_number_of_a_line_record_is_the_plain_count_for_everybody(line_recor
     assert agreed.json()["revision"] == len(agreed.json()["overrideHistory"]) == 2
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("line", [False, True], ids=["inspection", "line"])
 def test_taking_back_a_pass_of_somebody_else_that_waits_is_refused_and_leaves_no_trace(line_records, line):
     """``DELETE`` answers a possible second person as on a photo nobody decided (SB-rc-guard-1-1): neither the answer
@@ -201,7 +205,7 @@ def test_taking_back_a_pass_of_somebody_else_that_waits_is_refused_and_leaves_no
     stored = api.get(base + "/decisions").json()
     by("member")
     refused = (confirm(base, decision, revision=1, verdict=None) if line else
-               api.delete(run + "/photos/1/decision", params=dict(revision=3, policyRevision=policy)))
+               api.delete(run + "/photos/1/decision", params=dict(revision=2, policyRevision=policy)))   # as they are shown it
     assert refused.status_code == 409 and "admin" not in refused.text and "합격" not in refused.text, refused.text
     assert refused.json()["code"] == ("revision_conflict" if line else "no_decision")
     if not line:
@@ -241,6 +245,7 @@ def carried(answer):
     return found
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_record_answers_an_undo_as_undecided_and_the_reject_of_the_same_person_is_an_objection(line_records):
     """An undo says "somebody has decided" when it is taken as an objection (``verdicts.undo_action``). So it is that only
     from who is shown the first opinion. The case for a photo is above; its reject is in ``test_first_opinion_reader``."""
@@ -318,6 +323,7 @@ def test_taking_back_a_reject_of_somebody_else_is_the_second_opinion_and_the_pho
             "decision", "disagreement"], record
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_who_still_has_a_second_opinion_to_give_settles_nothing_and_does_not_control_the_watch(line_records, monkeypatch):
     """An inspector is refused by role. A manager who holds a second check gives their own opinion first."""
     app, api, by, put, _, confirm = line_records

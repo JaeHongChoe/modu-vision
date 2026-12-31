@@ -60,7 +60,10 @@ class Waiting:
         for step in (dict(action="claim"), dict(action="decide", verdict=word, visibleMs=600)):
             self.act(self.other, self.key(LIST), **step).raise_for_status()
 
-    def in_the_review(self, word, revision=1, **more):
+    def in_the_review(self, word, revision=None, **more):
+        """With the number the second person is shown, unless a test names another one (R195)."""
+        if revision is None:
+            revision = self.photos(self.other)[REVIEW]["decisionRevision"]
         return decide(self.other, self.run, self.summary, REVIEW, word, revision, **{"visibleMs": 600, **more})
 
     def left(self, pid):
@@ -122,8 +125,9 @@ def test_the_photo_that_waits_looks_like_one_nobody_decided(waiting):
 
 def test_what_is_refused_leaves_nothing_behind(waiting, monkeypatch):
     before = waiting.left(REVIEW)
+    shown = waiting.photos(waiting.other)[REVIEW]["decisionRevision"]
     refused = [waiting.in_the_review("OK", seen=False), waiting.in_the_review("OK", visibleMs=100),
-               waiting.in_the_review("OK", revision=5), waiting.in_the_review("maybe"), decide(waiting.other, waiting.run, dict(policyRevision="0" * 64), REVIEW, "OK", 1),
+               waiting.in_the_review("OK", revision=5), waiting.in_the_review("maybe"), decide(waiting.other, waiting.run, dict(policyRevision="0" * 64), REVIEW, "OK", shown),
                decide(waiting.api, waiting.run, waiting.summary, REVIEW, "OK", 1)]   # the first person is not the second one
     assert [(answer.status_code, answer.json()["code"]) for answer in refused] == [
         (422, "photo_not_shown"), (422, "pass_too_fast"), (409, "revision_conflict"), (422, "invalid_decision"),
@@ -183,7 +187,8 @@ def test_the_card_of_the_assistant_is_the_card_of_any_recheck(word, waiting):
         view = decision_preview(app.state.core, user, "review_inspection", target)["review"]
         return {key: value for key, value in view.items() if key not in ("photoName", "revision", "blind", "reviewAfterUndo")}
 
-    assert card(REVIEW, 1) == card(NOBODY, 0)
+    shown = {pid: row["decisionRevision"] for pid, row in waiting.photos(waiting.other).items()}
+    assert shown[REVIEW] == shown[NOBODY] == 0 and card(REVIEW, shown[REVIEW]) == card(NOBODY, shown[NOBODY])
 
 
 ACTIONS = [dict(action="claim"), dict(action="release"), dict(action="takeover"), dict(action="resolve", note="확인했습니다."),

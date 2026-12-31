@@ -12,7 +12,7 @@ from backend.tests.test_line_answers_2026_12_22 import receiver, sender  # noqa:
 from backend.tests.test_line_prerequisites_2026_12_22 import own_pass, recorded  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
-pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+pytestmark = pytest.mark.usefixtures("opened_release", "line_passes")  # the pass path, which the product does not release yet
 
 
 @pytest.mark.parametrize("announced", [False, True], ids=["quiet", "announced"])

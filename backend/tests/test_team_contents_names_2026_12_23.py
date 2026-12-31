@@ -28,7 +28,7 @@ INSIDE = {
         anomaly-results.json patch-results.json segmentation-results.json detection_evaluation.json validation_scores.json
         validation-only.json validation-groups.json test-source.json heatmaps patch-heatmaps runtime-check.json
         local_job.json run.json runs progress.jsonl .journal.lock learning-check-failed""",
-    INSPECTION: "run.sqlite .worker.lock .spool .room .read-again",
+    INSPECTION: "run.sqlite intake.sqlite .worker.lock .spool .room .read-again",
     "projects/p/v2/line-originals": "index.sqlite .*.part",
     "projects/p/v2/line-passes": ".*.part",
     "projects/p/v2/label-staging/key": "paths.json review-*",
@@ -59,7 +59,7 @@ NOT_DATA = {
     "in the installation checkout, what deploy/upgrade keeps for a return": """.team-previous .upgrade-returns tools seal.json
         web-dist new copies.jsonl""",
     "a project that is being deleted at this moment": ".deleted-*-*",
-    "a temporary folder": "data files file certificate sample record.json image.png mask.png preview.png project-*",
+    "a temporary folder": "data files file certificate sample record.json image.png mask.png preview.png project project-*",
     "a package or export that is handed to a person": "metadata.json",
     "the installation: its code, web files and licences": """assets index.html favicon.svg web renderer native-helper build
         node_modules main compiler.tsbuildinfo third_party common_passwords.txt sample_photos dense_patch.py

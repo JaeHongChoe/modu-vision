@@ -346,6 +346,7 @@ def add_as_admin(api, headers, share):
     return ROOTS + "/" + response.json()["id"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_team_roles_and_stale_requests(team, shared):
     app, api = team
     headers = login(api, "admin")
@@ -605,7 +606,8 @@ class TestInstall:
         assert command[0] == str(root / "deploy/run")
         assert command[command.index("--cert") + 1] == str(Path(env["MV_DATA"]) / "tls/server.crt")
         assert command[command.index("--key") + 1] == str(Path(env["MV_DATA"]) / "tls/server.key")
-        assert shlex.split(values["ReadWritePaths"]) == [env["MV_DATA"]]
+        # The dash lets the service start while a late disk is not there yet; a folder with a space stays one word.
+        assert shlex.split(values["ReadWritePaths"]) == ["-" + env["MV_DATA"]]
 
     def test_another_service_under_same_parent(self, site):
         root, env, _ = site

@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from backend import release_gate
 from backend.api.v2 import (
     carried, decision_records, field_evidence, history_entries, inspection, inspection_evidence, opinions, pass_stops, photo_history,
     review_claims, verdicts,
@@ -134,9 +135,13 @@ def odd_in_sql(db, record):
     return bool(db.execute(f"select {field_evidence.ODD_ASSIGNMENT} from (select ? as body)", (json.dumps(record["ledger"]),)).fetchone()[0])
 
 
-@lru_cache(maxsize=None)
 def compared(name):
     """Every record with the verdict its version showed, the one of now, and why it is that."""
+    return _compared(name, release_gate.line(), release_gate.automatic_pass())
+
+
+@lru_cache(maxsize=None)
+def _compared(name, *release):
     out = []
     with decision_records.preview_connection(Path("nowhere")) as ledger:
         for record in corpus(name):
@@ -290,12 +295,19 @@ def test_every_sample_assignment_is_whole_and_the_query_says_the_same(name):
     assert not odd
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("name", FILES)
 def test_the_verdict_is_the_one_that_was_shown_or_its_difference_is_listed(name):
     found = {what: number for what, number in differences(name).items() if what.split(": ")[1] not in FAULTS}
     assert not [what for what in found if what.startswith("B")], "what was no pass is one now"
     assert found == LISTED[name]
     assert {what.split(": ")[1] for what in found} <= set(SENTENCES)
+
+
+@pytest.mark.parametrize("name", FILES)
+def test_a_release_without_a_line_or_a_pass_of_its_own_makes_no_pass_of_any(name):
+    """The values this release ships with: it takes passes away, and gives none that an earlier version did not."""
+    assert not [what for what in differences(name) if what.startswith("B")]
 
 
 @pytest.mark.parametrize("cause", SENTENCES)

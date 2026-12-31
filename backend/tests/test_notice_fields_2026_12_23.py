@@ -82,6 +82,20 @@ def test_every_other_notice_carries_only_its_named_fields(tmp_path, monkeypatch,
     assert set(sent) == set(named) | {"type"}
 
 
+def test_a_line_notice_keeps_the_review_reason_and_its_sentence(tmp_path, monkeypatch):
+    from backend.api.v2 import decision_reasons
+    from backend.tests.test_crosscheck_openmarks_2026_12_30 import EIGHT
+
+    for code in EIGHT:
+        directory = tmp_path / code
+        directory.mkdir()
+        details = decision_reasons.reason_details([code])
+        notice = dict(record(), verdict="재검", humanVerdict=None, reasons=[code],
+                      reasonDetails=[dict(details[0], actor=WHO)])
+        sent = deliver(directory, monkeypatch, notice)
+        assert (sent["verdict"], sent["reasons"], sent["reasonDetails"]) == ("재검", [code], details)
+
+
 def test_every_kind_of_notice_is_named():
     """A kind added later is named together with its fields, or this fails."""
     assert set(notice_body.ALERTS) == {"test", *FIELD, *alert_retries.ALERT_KINDS}
@@ -100,8 +114,9 @@ def test_every_operating_notice_has_a_body_mail_and_page_names(tmp_path, monkeyp
     assert kinds == unread_notices.ALERT_KINDS == alert_mail.MAIL_ALERTS
     assert kinds == set(alert_mail.ACTIONS) == set(alert_mail.TITLES) - {'test'}
     manual = (root / 'docs/manual/administrator.md').read_text(encoding='utf-8').split('### 통보(메일)', 1)[-1]
-    pages = [(root / 'web/src' / f'messages.{name}.ts').read_text(encoding='utf-8')
-             for name in ('notify', 'operation')]
+    names = (root / 'web/src/messages.operation.ts').read_text(encoding='utf-8')
+    # The page about mail takes the same names from there instead of keeping a second list.
+    assert 'overview.deliveryFailures' in (root / 'web/src/messages.notify.ts').read_text(encoding='utf-8')
     monkeypatch.setattr(alert_mail.mail_transport, 'settings', lambda: {'sender': address('sender')})
     origin = link_first(GIVEN, NUMBER)[0]
     for kind in kinds:
@@ -115,8 +130,7 @@ def test_every_operating_notice_has_a_body_mail_and_page_names(tmp_path, monkeyp
         mail = message_from_bytes(raw, policy=policy.default)
         assert title in str(mail['Subject']) and alert_mail.ACTIONS[kind] in mail.get_content(), kind
         assert NUMBER + '/p/project/' in mail.get_content(), kind
-        for page in pages:
-            assert f"{kind}: '{title}'" in page, kind
+        assert f"{kind}: '{title}'" in names, kind
 
 
 def test_cpu_fallback_is_queued_once_per_change(tmp_path, monkeypatch):

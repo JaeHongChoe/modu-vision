@@ -6,7 +6,9 @@ reading the others again:
 
 - ``field_tally_rows``: what the count reads of one record.
 - ``field_tally_names``: what makes photos one unit (their bundle and the bundles it is linked with, the same bytes, the
-  same lot), and the unit that has it. All records link their unit, including those that do not count.
+  same lot), and the unit that has it. All records link their unit, including those that do not count. A row has the names
+  that its record says itself; a unit has also those that its bundles were put under (``field_links``), so that the joining
+  of two groups joins their units and changes no row of the records before it (``linked``).
 - ``field_tally_units``: what one unit counts for, and its place in the order of arrival. A catch counts only as far as
   every unit before it was reviewed, so the first unit that waits is looked up and the ones before it are counted.
 - ``field_tallies``: the sums of a rule.
@@ -19,7 +21,11 @@ A unit belongs to a returning model only if even its earliest receipt is recent 
 the two formats. Older sums are never used as if their parts had been converted."""
 import hashlib
 import json
+import sqlite3
+from contextlib import closing
 from datetime import datetime
+
+from . import field_links
 
 STREAMS = {"unsampled": 0, "audit": 1}   # any other one is reviewed like a sample, without its clock
 ADDED = ("missed", "unsampledConfirmations", "unsampledGood", "unsampledDefects", "auditBundles", "auditMissed", "auditPending",
@@ -65,7 +71,7 @@ def schema(db):
 
 def _names(row):
     a = row["fieldAssignment"]
-    said = [("b", a["bundle"]), *(("b", linked) for linked in a.get("linkedBundles", ())), ("h", row["photoHash"]), ("g", a["group"])]
+    said = [*(("b", bundle) for bundle in field_links.named(a)), ("h", row["photoHash"]), ("g", a["group"])]
     return tuple(dict.fromkeys(hashlib.blake2b(f"{tag}{value}".encode("utf-8", "surrogatepass"), digest_size=12).digest()
                                for tag, value in said if value))
 
@@ -138,24 +144,34 @@ def confirmed_parts(db, key, since, received=0):
     return count, first
 
 
-def build(db, key, since, rows, *, stream=False):
+PROGRESS_EVERY = 1024
+
+
+def build(db, key, since, rows, *, stream=False, progress=None):
     """Keep the parts of ``rows``, all the records of the rule in their order."""
     drop(db, key)
     rule = db.execute("insert into mes.field_tallies(key,since,sums) values(?,?,'{}')", (key, since)).lastrowid
     if stream:
         # On an upgrade, link the records on disk. No list of all assignments or all units.
+        known = {}
         for row, word in rows:
             if word["seen"]:
                 names = _names(row)
-                unit, gone = _unit_of(db, rule, 1, names)
+                unit, gone = _unit_of(db, rule, 1, field_links.names_above(db, names, known))
+                known.clear() if len(known) > 50_000 else None
                 for other in gone:
                     db.execute("update mes.field_tally_rows set unit=? where unit=?", (unit, other))
                 _put(db, rule, row, word, unit, names)
     else:
         _load(db, rule, rows)
     sums = dict.fromkeys(ADDED, 0) | {"receipts": True}
-    for unit in _measured(db, "rule=?", (rule,)):
+    if progress:
+        total = db.execute("select count(distinct unit) from mes.field_tally_rows where rule=? and counted=1",
+                           (rule,)).fetchone()[0]
+    for done, unit in enumerate(_measured(db, "rule=?", (rule,)), 1):
         _add(sums, _store(db, rule, unit), 1)
+        if progress and (done == total or done % PROGRESS_EVERY == 0):
+            progress(done, total)
     db.execute("update mes.field_tallies set sums=?,since=? where rule=?", (json.dumps(sums), since, rule))
     return _totals(db, rule, sums, since)
 
@@ -197,9 +213,10 @@ def _joined(named):
 
 def _load(db, rule, rows):
     """Units of their own for these records. No other record of the rule has a name of theirs. Returns the units."""
-    first, named, kept = _next(db, 1), {}, []
-    for names, unit, (row, facts) in _joined([(_names(row), (row, _facts(row, word))) for row, word in rows if word["seen"]]):
-        named.update(dict.fromkeys(names, first + unit))
+    first, named, kept, known = _next(db, 1), {}, [], {}
+    for every, unit, (names, row, facts) in _joined([(field_links.names_above(db, names := _names(row), known),
+                                                      (names, row, _facts(row, word))) for row, word in rows if word["seen"]]):
+        named.update(dict.fromkeys(every, first + unit))
         kept.append((rule, row["decisionId"], _place(row), first + unit, b"".join(names), *(facts[name] for name in FACTS)))
     db.executemany(f"insert into mes.field_tally_rows values({','.join('?' * (5 + len(FACTS)))})", kept)
     db.executemany("insert into mes.field_tally_names values(?,1,?,?)", ((rule, name, unit) for name, unit in named.items()))
@@ -277,8 +294,8 @@ def _totals(db, rule, sums, since):
         totals["missScores"] = [score for score, in db.execute(f"select score {missed} order by place", (rule,))]
     first = one("place,unit", "pending=1 order by place limit 1") or ()
     totals.update(caught=before("caught", first), auditEligibleCaught=before("eligible", first))
-    if first and one("1", "caught=1 and place>=? limit 1", first[0]):
-        totals["waitingForReview"] = _waiting(db, first[1])
+    if first and (held := one("count(*)", "caught=1 and place>=?", first[0])[0]):
+        totals["waitingForReview"] = _waiting(db, first[1], held)
     totals["pendingDeadline"], totals["pendingSince"] = one("min(deadline),max(assigned)", "deadline is not null")
     totals["lastChange"] = one("max(changed)", "changed is not null")[0]
     totals["auditUpper95"] = field_evidence.upper95(totals["auditMissed"], totals["auditEligibleCaught"] + totals["auditMissed"])
@@ -291,15 +308,19 @@ def _totals(db, rule, sums, since):
     return totals
 
 
-def _waiting(db, unit):
-    """The first photo of a unit that waits for a person."""
-    found = db.execute("""select r.second,json_extract(d.body,'$.runId'),json_extract(d.body,'$.rowId'),d.id
+def _waiting(db, unit, held):
+    """The first photo of a unit that waits for a person, why it waits, and how many catches (``held``) wait with it."""
+    from . import field_evidence
+
+    found = db.execute("""select r.second,json_extract(d.body,'$.reasons','$.runId','$.rowId'),d.id
         from mes.field_tally_rows r join mes.decisions d on d.id=r.id
         where r.unit=? and r.counted=1 and r.pending=1 order by r.place limit 1""", (unit,)).fetchone()
     if not found:  # another unit may still await repair at startup
         return None
-    second, run, row, identifier = found
-    return dict(runId=run, rowId=row, decisionId=identifier, **({"secondCheck": True} if second else {}))
+    second, body, identifier = found
+    reasons, run, row = json.loads(body)
+    return dict(runId=run, rowId=row, decisionId=identifier, returnedFor=field_evidence.returned_for(reasons), heldCaught=held,
+                **({"secondCheck": True} if second else {}))
 
 
 def _put(db, rule, row, word, unit, names):
@@ -309,9 +330,9 @@ def _put(db, rule, row, word, unit, names):
         rule, identifier, _place(row), unit, b"".join(names), *(facts[name] for name in FACTS)))
 
 
-def change(db, key, since, row, word, fetch):
+def change(db, key, since, row, word, fetch, *, totals=True):
     """The sums after one record was written, or None when they have to be counted anew. ``fetch(ids)``: those records as
-    the count reads them."""
+    the count reads them. ``totals`` False: more records follow, and what the sums say is asked after the last (``totals_of``)."""
     found = db.execute("select rule,since,sums from mes.field_tallies where key=?", (key,)).fetchone()
     if found is None or not (sums := json.loads(found[2])).get("receipts"):
         return None
@@ -330,7 +351,7 @@ def change(db, key, since, row, word, fetch):
         if kept:
             unit = kept[0]
         else:
-            unit, gone = _unit_of(db, rule, 1, names)
+            unit, gone = _unit_of(db, rule, 1, field_links.names_above(db, names))
             for other in gone:
                 _forget(db, sums, other)
                 db.execute("update mes.field_tally_rows set unit=? where unit=?", (unit, other))
@@ -342,7 +363,105 @@ def change(db, key, since, row, word, fetch):
         for measured in _measured(db, "unit=?", (unit,)):
             _add(sums, _store(db, rule, measured), 1)
     db.execute("update mes.field_tallies set sums=?,since=? where rule=?", (json.dumps(sums), since, rule))
-    return _totals(db, rule, sums, since)
+    return _totals(db, rule, sums, since) if totals else sums
+
+
+def linked(db, key, bundles):
+    """``bundles`` were just put under another one (``field_links.join``): the units that have them are one with its unit from
+    now on, in the same transaction. Nothing to do where no record of the rule has one of them yet."""
+    found = _sums(db, key)
+    if not found:
+        return   # the rule is counted from its records, and they are read with the links
+    (rule, sums), units = found, set()
+    for bundle in bundles:
+        name = field_links.name_of(bundle)
+        if not db.execute("select 1 from mes.field_tally_names where rule=? and space=1 and name=?", (rule, name)).fetchone():
+            continue
+        unit, gone = _unit_of(db, rule, 1, field_links.names_above(db, (name,)))
+        for other in gone:
+            _forget(db, sums, other)
+            db.execute("update mes.field_tally_rows set unit=? where unit=?", (unit, other))
+        units -= gone
+        if gone:
+            units.add(unit)
+    for unit in units:
+        _forget(db, sums, unit)
+        for measured in _measured(db, "unit=?", (unit,)):
+            _add(sums, _store(db, rule, measured), 1)
+    if units:
+        db.execute("update mes.field_tallies set sums=? where rule=?", (json.dumps(sums), rule))
+
+
+def _sums(db, key):
+    found = db.execute("select rule,sums from mes.field_tallies where key=?", (key,)).fetchone()
+    return (found[0], sums) if found and (sums := json.loads(found[1])).get("receipts") else None
+
+
+def totals_kept(db, key):
+    return _sums(db, key) is not None
+
+
+def totals_of(db, key, since):
+    """What the kept parts of a rule say, or None where none are kept."""
+    return _totals(db, *found, since) if (found := _sums(db, key)) else None
+
+
+def supposed(db, key, since, said):
+    """What the parts would say if the count read this of these records: ``said`` has each as ``(row, word)``. The ledger is only
+    read: the units that change, and what the totals ask of the others, are laid beside it in memory. None: it cannot be said
+    from the parts."""
+    if not (found := _sums(db, key)):
+        return None
+    rule, sums = found
+    with closing(sqlite3.connect(":memory:")) as own:
+        own.execute("attach database ':memory:' as mes")
+        schema(own)
+        own.execute("create table mes.decisions(id text primary key, body text)")
+
+        def lay(table, rows):
+            for row in rows:
+                own.execute(f"insert or replace into mes.{table} values({','.join('?' * len(row))})", row)
+
+        def members(unit):
+            lay("field_tally_rows", db.execute("select * from mes.field_tally_rows where unit=? and rule=?", (unit, rule)))
+
+        lay("field_tally_rows", db.execute("select * from mes.field_tally_rows where rule=? and missed=1 and counted=1", (rule,)))
+        units, after = set(), 0
+        while page := db.execute("""select * from (select * from mes.field_tally_units where unit>? order by unit limit 5000)
+                                    where rule=? and (pending=1 or caught=1 or eligible=1 or whole=1 or deadline is not null
+                                                      or changed is not null)""", (after, rule)).fetchall():
+            lay("field_tally_units", page)
+            after = page[-1][0]
+        for row, word in said:
+            kept = db.execute("select unit,names from mes.field_tally_rows where rule=? and id=?",
+                              (rule, row["decisionId"])).fetchone()
+            if kept is None:
+                continue   # it is none of this rule
+            if not word["seen"] or kept[1] != b"".join(_names(row)):
+                return None
+            if kept[0] not in units:
+                members(kept[0])
+                units.add(kept[0])
+            _put(own, rule, row, word, kept[0], _names(row))
+        for unit in units:
+            before = db.execute("select sums from mes.field_tally_units where unit=?", (unit,)).fetchone()
+            if before:
+                _add(sums, json.loads(before[0]), -1)
+            own.execute("delete from mes.field_tally_units where unit=?", (unit,))
+            for measured in _measured(own, "unit=?", (unit,)):
+                _add(sums, _store(own, rule, measured), 1)
+        if first := own.execute("""select unit from mes.field_tally_units where rule=? and pending=1
+                                   order by place limit 1""", (rule,)).fetchone():
+            if first[0] not in units:
+                members(first[0])
+            supposed_rows = {row["decisionId"]: row for row, _ in said}
+            for identifier, body in db.execute("""select id,json_extract(body,'$.reasons','$.runId','$.rowId') from mes.decisions
+                    where id in (select id from mes.field_tally_rows where unit=? and rule=?)""", (*first, rule)).fetchall():
+                kept = dict(zip(("reasons", "runId", "rowId"), json.loads(body)))
+                if identifier in supposed_rows:   # why it waits is part of what is supposed
+                    kept["reasons"] = supposed_rows[identifier].get("reasons")
+                lay("decisions", [(identifier, json.dumps(kept))])
+        return _totals(own, rule, sums, since)
 
 
 # While a reader sums the units in slices, changes to units it already read have to travel with

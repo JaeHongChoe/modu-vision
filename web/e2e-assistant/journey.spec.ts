@@ -81,14 +81,53 @@ async function toolsSpan(page: Page): Promise<[number, number]> {
  */
 async function pressApprove(card: Locator) {
   const button = card.getByRole('button', { name: '승인하고 실행' });
+  await showEnd(card);
   await button.scrollIntoViewIfNeeded({ timeout: 30000 });
   await button.click({ timeout: 30000 });
+}
+
+/** 창보다 긴 카드는 내용의 끝을 본 뒤에 승인을 받는다. 사람처럼 끝까지 내린다. */
+const showEnd = (card: Locator) => card.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+
+/**
+ * `승인 내용 더 보기`를 끝까지 누른다. 몇 번인지는 글꼴과 창의 높이에 달려 있어 세지 않는다. 누를 때마다 앞으로 나아가고,
+ * 단추 줄 바로 뒤에 있던 첫 줄이 창 안에 남는다: 읽지 않은 줄을 건너뛰지 않는다.
+ */
+async function readToEnd(panel: Locator, card: Locator) {
+  const more = panel.getByRole('button', { name: '승인 내용 더 보기' });
+  const first = panel.getByRole('button', { name: '승인 내용 처음 보기' });
+  /** 카드의 위 끝에서 잰, 지금 보이는 내용의 위와 아래 */
+  const seen = () =>
+    card.evaluate((el) => {
+      const top = el.getBoundingClientRect().top;
+      const body = el.closest('.ap-body')!.getBoundingClientRect();
+      const bar = el.querySelector('.tl-actbar')!.getBoundingClientRect();
+      return { from: body.top - top, to: Math.min(body.bottom, bar.top) - top };
+    });
+  /** 남은 거리가 글이 보이는 높이 안이면 한 번에 끝에 닿는다 */
+  const near = () =>
+    card.evaluate((el) => {
+      const area = el.closest('.ap-body')!;
+      const end = area.getBoundingClientRect().top + area.clientHeight;
+      return el.getBoundingClientRect().bottom - end + 8 <= area.clientHeight;
+    });
+  let last = false;
+  for (let presses = 0; presses < 12; presses += 1) {
+    await expect(more.or(first)).toBeInViewport({ ratio: 1 });
+    if (last) await expect(first).toBeVisible();
+    if (await first.isVisible()) return;
+    last = await near();
+    const before = await seen();
+    await more.click({ timeout: 5000 });
+    await expect.poll(async () => (await seen()).from).toBeGreaterThan(before.from);
+    expect((await seen()).from).toBeLessThanOrEqual(before.to + 1);
+  }
+  await expect(first).toBeVisible();
 }
 
 async function approveWrite(panel: Locator, line: string | RegExp) {
   const card = panel.locator('[data-approval]').filter({ hasText: line }).last();
   await expect(card).toBeVisible({ timeout: 90000 });
-  await expect(card.locator('[data-approval-values] summary')).toContainText('실행할 값');
   // 앞 승인의 자리에 다음 카드의 단추가 와 있으면, 포인터를 옮기기 전의 누름은 받지 않는다
   await panel.page().mouse.move(0, 0);
   await pressApprove(card);
@@ -98,11 +137,16 @@ async function approveTraining(panel: Locator, speed: '빠르게' | '정밀하�
   const card = panel.locator('[data-approval]').filter({
     hasText: '모델 학습 작업을 승인하시겠습니까?',
   });
-  const values = card.locator('[data-approval-values]');
+  await expect(card).toBeVisible({ timeout: 30000 });
+  // 기본값과 같은 학습 방식은 나머지 설정에 있다
+  if (speed === '빠르게') await card.locator('[data-approval-rest] > summary').click();
+  const values = card.locator(
+    speed === '빠르게' ? '[data-approval-rest]' : '[data-approval-values]',
+  );
   await expect(values.getByText('학습 방식', { exact: true })).toBeVisible({ timeout: 30000 });
   const value = values.locator('dl > div').filter({ hasText: '학습 방식' }).locator('bdi');
   await expect(value).toBeVisible();
-  await expect(value).toHaveText(speed);
+  await expect(value).toHaveText(speed === '빠르게' ? speed : '기본값 빠르게 → ' + speed);
   // 앞 승인의 자리에 다음 카드의 단추가 와 있으면, 포인터를 옮기기 전의 누름은 받지 않는다
   await panel.page().mouse.move(0, 0);
   await pressApprove(card);
@@ -295,7 +339,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
         `/api/v2/projects/${projectId(page)}/models/${model.latestModelId}/results`,
       );
       expect(results.status()).toBe(200);
-      const { evaluationFacts: facts } = await results.json();
+      const { evaluationFacts: facts, correct, total } = await results.json();
       expect(facts).toMatchObject({ split: 'val', defects: 2, total: 4 });
       expect(facts.missed).toBeGreaterThanOrEqual(0);
       expect(facts.missed).toBeLessThanOrEqual(facts.defects);
@@ -312,7 +356,10 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           .getByText(/검증 사진 \d+장 중 \d+장을 맞혔습니다/),
       ).toBeVisible();
       await expect(page).toHaveURL(/\/p\/[^/]+\/result$/);
+      // 맞힌 장수는 접힌 `기준 적용 전 판정과 상세 수치`에 있다
+      await page.locator('.result-figures > summary').click();
       await expect(page.locator('.score').first()).toBeVisible();
+      await expect(page.locator('.score').first()).toContainText(`${correct} / ${total}`);
       await shot(page, 'done');
     });
 
@@ -534,9 +581,8 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
             photo.name,
             other.name,
           ]);
-          await expect(approval).toContainText(
-            '모델 번호 · ' + meta.latestModelId.replace(/^job_/, '').slice(0, 6),
-          );
+          await expect(approval).toContainText('학습 시작 ');
+          await expect(approval).not.toContainText('모델 번호');
           await expect(approval).toContainText(
             '비운영 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.',
           );
@@ -550,7 +596,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           await expect(stopNote).not.toContainText('학습');
           await expect(stopNote).toBeInViewport({ ratio: 1 });
           await shot(member, 'inspection-approval');
-          await approval.getByRole('button', { name: '승인하고 실행' }).click();
+          await pressApprove(approval);
           await expect(dock.getByLabel('도우미에게 요청')).toBeEnabled({ timeout: 60000 });
           await expect(approval.locator('[data-approval-files]')).toHaveCount(0);
           const rows = await inspections();
@@ -574,7 +620,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           const progress = dock.locator('.tl-step').filter({ hasText: '검사 진행 확인' });
           await expect(progress).toContainText('사진 처리 완료 · 2장 중 2장 처리');
           await expect(progress).toContainText('조회 당시');
-          await expect(progress).toContainText('검사 번호 ' + row.id.slice(0, 6));
+          await expect(progress).toContainText('사진 업로드 검사 · ');
           await expect(
             progress.getByRole('progressbar', { name: '사진 처리 진행률' }),
           ).toHaveAttribute('aria-valuenow', '100');
@@ -685,6 +731,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           });
           await expect(decision).toBeInViewport({ ratio: 1 });
           await shot(preview, alreadyReviewed ? 'labels-decline' : 'labels-approval');
+          if (!alreadyReviewed) await showEnd(approval);
           await decision.click();
           await expect(dock.getByLabel('도우미에게 요청')).toBeEnabled({ timeout: 30000 });
           if (alreadyReviewed) expect(await photos()).toHaveLength(0);
@@ -783,10 +830,29 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       const button = card.getByRole('button', { name: '승인하고 실행' });
       await expect(heading).toBeInViewport({ ratio: 1 });
       await expect(more).toBeInViewport({ ratio: 1 });
-      await more.click();
+      await expect(button).toBeInViewport({ ratio: 1 });
+      // 끝에서 한 줄 모자란 자리에서는 Enter로도 실행하지 않는다 (V12)
+      await card.evaluate((el) => {
+        const bar = el.querySelector('.tl-actbar')!;
+        const covered = () =>
+          bar.previousElementSibling!.getBoundingClientRect().bottom -
+          bar.getBoundingClientRect().top;
+        el.closest('.ap-body')!.scrollTop += covered() - 20;
+      });
+      await page.waitForTimeout(700);
+      await expect(button).toHaveAttribute('aria-disabled', 'true');
+      await button.evaluate((el) => el.focus({ preventScroll: true }));
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(700);
+      await expect(button).toHaveAttribute('aria-disabled', 'true');
+      await expect(page.locator('#main').getByText('전체 16장')).toBeVisible();
+      await button.evaluate((el) => (el as HTMLElement).blur());
+      await card.evaluate((node) => node.scrollIntoView({ block: 'start' }));
+      await readToEnd(panel, card);
       await expect(button).toBeInViewport({ ratio: 1 });
       await expect(button).not.toBeFocused();
-      await first.click();
+      await expect(first).toBeVisible();
+      await first.click({ timeout: 5000 });
       await expect(heading).toBeInViewport({ ratio: 1 });
       await expect(card).toBeVisible();
       await expect(page.locator('#main').getByText('전체 16장')).toBeVisible();
@@ -798,7 +864,9 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       await expect(targets.locator('bdi')).toHaveText([/\.png$/i, /\.png$/i]);
       const warning = card.getByText('삭제한 뒤에는 복구할 수 없습니다.', { exact: true });
       const approve = card.getByRole('button', { name: '승인하고 실행' });
-      await approve.scrollIntoViewIfNeeded();
+      // 카드가 창보다 길다. 전에는 이 문장이 떠 있는 단추 줄 밑에 가린 채로도 화면 안이라고 세었다.
+      await showEnd(card);
+      await expect(approve).toBeInViewport({ ratio: 1 });
       await expect(warning).toBeInViewport({ ratio: 1 });
       expect(
         await card.evaluate((el) => {
@@ -807,9 +875,15 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           return lines.getBoundingClientRect().top >= targets.getBoundingClientRect().bottom - 1;
         }),
       ).toBe(true);
-      await card.getByRole('button', { name: '화면에서 보기' }).click();
+      await expect(card.getByRole('button', { name: '화면에서 보기' })).toBeVisible();
+      await card.getByRole('button', { name: '화면에서 보기' }).click({ timeout: 5000 });
       await expect(page.locator('.thumb[aria-pressed="true"]')).toHaveCount(2);
-      await panel.getByRole('button', { name: /확인이 필요한 항목 1건으로 이동/ }).click();
+      await expect(
+        panel.getByRole('button', { name: /확인이 필요한 항목 1건으로 이동/ }),
+      ).toBeVisible();
+      await panel
+        .getByRole('button', { name: /확인이 필요한 항목 1건으로 이동/ })
+        .click({ timeout: 5000 });
       await expect(card.getByRole('button', { name: '거절' })).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(card.getByRole('button', { name: '승인하고 실행' })).toBeFocused();
@@ -1418,7 +1492,7 @@ test('작은 화면에서 도우미에게 프로젝트 목록을 요청하면 �
   }
 });
 
-test('도우미가 가져오기 작업의 중지 승인 전후에 같은 번호와 상태를 확인한다', async ({
+test('도우미가 가져오기 작업의 중지 승인 전후에 같은 작업과 상태를 확인한다', async ({
   browser,
 }) => {
   const { ctx, page, headers, panel } = await enabledAssistant(browser);
@@ -1445,7 +1519,13 @@ test('도우미가 가져오기 작업의 중지 승인 전후에 같은 번호�
         await ask(page, prompt);
         await expect(card).toContainText('이 작업을 중지하시겠습니까?');
         await expect(card).toContainText('사진 가져오기 · 대기 중');
-        await expect(card).toContainText('작업 번호 ' + job);
+        // 작업의 종류를 알면서 이름이 없다고 말하지 않는다
+        await expect(card).not.toContainText('이름을 확인할 수 없는');
+        // 관리자의 접힌 기술 정보를 열기 전에는 작업 번호가 보이지 않는다
+        const technical = card.locator('[data-approval-technical]');
+        await expect(technical).not.toHaveAttribute('open');
+        await expect(technical.getByText(job, { exact: true })).toBeHidden();
+        await expect(card).not.toContainText(job, { useInnerText: true });
         await expect(card).not.toContainText('진행 중인 학습 작업');
         await expect(status()).resolves.toMatchObject({ id: job, kind: 'import', state: 'queued' });
         if (changed) {
@@ -1453,7 +1533,7 @@ test('도우미가 가져오기 작업의 중지 승인 전후에 같은 번호�
           expect(other.status()).toBe(202);
           await expect(status()).resolves.toMatchObject({ id: job, state: 'stopped' });
         }
-        await card.getByRole('button', { name: '승인하고 실행' }).click();
+        await pressApprove(card);
         if (changed) {
           const stale = panel.locator('.tl-card.ending');
           await expect(stale).toContainText('프로젝트나 작업 상태가 바뀌었습니다');
@@ -1472,7 +1552,7 @@ test('도우미가 가져오기 작업의 중지 승인 전후에 같은 번호�
             await verify.click();
             expect((await read).status()).toBe(200);
             await expect(current).toContainText('최근 조회 · 사진 가져오기 · 중지됨');
-            await expect(current).toContainText('작업 번호 ' + job);
+            await expect(current).not.toContainText(job);
             await expect(current).toContainText('조회 시각');
             await expect(current).toBeInViewport({ ratio: 1 });
             await expect(warning).toHaveCount(0);
@@ -1484,8 +1564,10 @@ test('도우미가 가져오기 작업의 중지 승인 전후에 같은 번호�
             { times: 1 },
           );
           await verify.click();
-          await expect(warning).toContainText('같은 번호의 작업을 확인할 수 없습니다.');
-          await expect(warning).toContainText('작업 번호 ' + job);
+          await expect(warning).toContainText('승인한 작업을 찾을 수 없습니다.');
+          // 예약만 한 가져오기에는 접수 시각이 없다. 안내는 화면에 있는 것만 알려 달라고 한다.
+          await expect(warning.getByText('사진 가져오기', { exact: true })).toBeVisible();
+          await expect(warning).not.toContainText(job);
           await expect(stale).not.toContainText('중지됨');
           await expect(current).toHaveCount(0);
           await check();
@@ -1626,6 +1708,94 @@ test('도우미는 내려받을 때 권한과 저장 상태를 다시 확인하�
   }
 });
 
+test('질문을 끝내 달라고 하면 도우미는 카드 없이 오늘의 그 질문을 열고, 화면에서 적은 답을 물은 사람이 읽는다', async ({
+  browser,
+}) => {
+  const { ctx, page, headers, panel } = await enabledAssistant(browser);
+  const other = await newContext(browser, MAIN());
+  try {
+    const created = await page.request.post('/api/v2/projects', {
+      headers,
+      data: { name: '질문과 답', task: 'classification' },
+    });
+    const project = (await created.json()).id;
+    const base = '/api/v2/projects/' + project;
+    await page.request.put(base + '/access', {
+      headers,
+      data: { mode: 'team', defaultRole: 'labeller' },
+    });
+    for (const i of [1, 2]) {
+      const file = {
+        name: `질문-${i}.png`,
+        mimeType: 'image/png',
+        buffer: partImage(700 + i, false),
+      };
+      const sent = await page.request.post(base + '/imports', {
+        headers,
+        multipart: { files: file },
+      });
+      expect(sent.status()).toBe(202);
+    }
+    const photos = async () =>
+      (await (await page.request.get(base + '/photos')).json()).items as { id: string }[];
+    await expect.poll(async () => (await photos()).length).toBe(2);
+    const member = await other.newPage();
+    await member.goto('/');
+    await login(member, 'member');
+    const theirs = {
+      'X-CSRF-Token': (await other.cookies()).find((c) => c.name === '__Host-mv-csrf')!.value,
+      Origin: new URL(member.url()).origin,
+    };
+    for (const [i, photo] of (await photos()).entries()) {
+      const data = { photoId: photo.id, reason: `${i + 1}번째 질문입니다.` };
+      const flagged = await member.request.post(base + '/review/flag', { headers: theirs, data });
+      expect(flagged.ok()).toBe(true);
+    }
+    const open = (await (await page.request.get(base + '/review')).json()).items.filter(
+      (row: { kind: string }) => row.kind === 'expert',
+    ) as { id: string; photoName: string; reason: string }[];
+    // 오늘의 줄이 스스로 여는 첫 질문이 아닌 질문
+    const asked = open[1]!;
+
+    await page.goto(`/p/${project}/data`);
+    await showPanel(page);
+    const args = { project_id: project, body: { item: asked.id, action: 'resolve' } };
+    await ask(page, '[호출] ' + JSON.stringify({ tool: 'review_action', args }));
+    const ending = panel.locator('.tl-card.ending').last();
+    await expect(ending).toContainText(`사진 ‘${asked.photoName}’에 대한 질문의 답은 사람이`, {
+      timeout: 40_000,
+    });
+    await expect(panel.locator('[data-approval]')).toHaveCount(0);
+    await ending.getByRole('link', { name: '오늘에서 질문 열기' }).click();
+    const row = page.locator('.queue-row', { hasText: '질문과 답' }).filter({
+      hasText: '전문가 확인',
+    });
+    await expect(row).toContainText(`${asked.photoName} · 요청 이유: ${asked.reason}`);
+    await expect(row).toBeFocused();
+    await expect(row).toBeInViewport();
+    await row.getByRole('button', { name: /맡고 확인 시작/ }).click();
+    const task = page.locator('.claim-bar').first();
+    await expect(task).toContainText(asked.reason);
+    await task.getByLabel('답 (필수)').fill('가공 자국입니다.');
+    const send = task.getByRole('button', { name: '답 보내기' });
+    await expect(async () => {
+      if (new URL(page.url()).pathname === '/') return;
+      if (await send.isVisible()) await send.click({ timeout: 2000 });
+      await expect(page).toHaveURL(new RegExp('/$'), { timeout: 2000 });
+    }).toPass({ timeout: 30_000 });
+    // 답한 질문은 목록에서 빠지고, 남은 질문이 그 줄에 온다
+    await expect(row).toContainText(open[0]!.reason);
+    await member.goto('/');
+    const answers = member.locator('.asked-answers li').filter({ hasText: '질문과 답' });
+    await expect(answers).toHaveCount(1);
+    await expect(answers).toContainText('가공 자국입니다.');
+    await expect(member.getByText('의견 없이 확인을 마쳤습니다.')).toHaveCount(0);
+  } finally {
+    await other.close();
+    await ctx.close();
+  }
+});
+
 test('도우미는 공동 수정 중 다른 사람이 바꾼 판정과 아직 읽지 않은 사진을 보호하고 목록을 다시 읽는다', async ({
   browser,
 }) => {
@@ -1750,7 +1920,7 @@ test('도우미는 분류를 바꾸기 전에 사진 수와 기존 → 새 분�
     await expect(approval).toContainText('‘이름표 없음’ → ‘확인’ · 사진 1장');
     await expect(approval).toContainText('바뀐 분류는 다음 학습의 정답으로 쓰입니다.');
     expect(await label()).toBeNull();
-    await approval.getByRole('button', { name: '승인하고 실행' }).click();
+    await pressApprove(approval);
     await expect(panel.locator('.tl-card.final')).toContainText('사진의 이름표를 변경했습니다.');
     expect(await label()).toBe('확인');
   } finally {
@@ -2268,6 +2438,14 @@ test('도우미는 저장 공간 부족으로 연결 상태나 집계를 읽을 
   }
 });
 
+const noLostCorrections = {
+  secondChecks: 0,
+  undecided: 0,
+  undeliveredCorrections: 0,
+  correctionIds: [],
+  correctionMessage: '',
+};
+
 test('삭제 응답을 잃은 관리자는 본인이 승인한 삭제의 저장된 결과를 대조한다', async ({
   browser,
 }) => {
@@ -2290,11 +2468,11 @@ test('삭제 응답을 잃은 관리자는 본인이 승인한 삭제의 저장�
       const response = await route.fetch();
       expect(await response.json()).toEqual({
         accepted: true,
-        removal: { project: id, complete: true },
+        removal: { project: id, complete: true, ...noLostCorrections },
       });
       await route.abort('connectionreset');
     });
-    await pending.getByRole('button', { name: '승인하고 실행' }).click();
+    await pressApprove(pending);
     await expect
       .poll(async () => (await page.request.get('/api/v2/projects/' + id)).status())
       .toBe(404);
@@ -2304,14 +2482,14 @@ test('삭제 응답을 잃은 관리자는 본인이 승인한 삭제의 저장�
       expect.arrayContaining([
         expect.objectContaining({
           type: 'result',
-          result: { deleted: id, complete: true, recoverable: false },
+          result: { deleted: id, complete: true, recoverable: false, ...noLostCorrections },
         }),
       ]),
     );
     await expect(page).toHaveURL(MAIN() + '/');
     await expect(
       panel.getByRole('status').filter({ hasText: '프로젝트를 삭제했습니다.' }),
-    ).toContainText(id);
+    ).toContainText('프로젝트 ‘삭제 확인 자료’');
     await expect(page.locator('#main')).not.toContainText('삭제 확인 자료');
     expect(calls).toBe(1);
   } finally {
@@ -2355,7 +2533,7 @@ test('담당자가 기록 변경 뒤 다시 승인하면 삭제 결과만 받고
       data: { name: '정정한 프로젝트 이름' },
     });
     expect(changed.status()).toBe(200);
-    await button.click();
+    await pressApprove(card);
     await expect(panel.getByRole('alert')).toContainText('프로젝트를 삭제하지 않았습니다');
     expect((await page.request.get(path)).status()).toBe(200);
     await ask(member, prompt);
@@ -2376,10 +2554,13 @@ test('담당자가 기록 변경 뒤 다시 승인하면 삭제 결과만 받고
       await route.fulfill({ response });
     });
     try {
-      await button.click();
+      await pressApprove(card);
       await expect
         .poll(() => receipt)
-        .toEqual({ accepted: true, removal: { project: id, complete: true } });
+        .toEqual({
+          accepted: true,
+          removal: { project: id, complete: true, ...noLostCorrections },
+        });
       await expect(card.getByRole('heading')).toHaveText('삭제 결과 확인 중');
       await expect(card).not.toContainText('승인하시겠습니까?');
       await expect(button).toBeDisabled();
@@ -2397,7 +2578,7 @@ test('담당자가 기록 변경 뒤 다시 승인하면 삭제 결과만 받고
     await expect(member).toHaveURL(MAIN() + '/');
     await expect(
       panel.getByRole('status').filter({ hasText: '프로젝트를 삭제했습니다.' }),
-    ).toContainText(id);
+    ).toContainText('프로젝트 ‘정정한 프로젝트 이름’');
     await expect(panel).not.toContainText('이 기록을 열 수 없습니다');
     await expect(panel.locator('[data-approval]')).toHaveCount(0);
     await expect(member.locator('#main')).not.toContainText('정정한 프로젝트 이름');
@@ -2428,7 +2609,6 @@ test('프로젝트 설정 변경을 승인하기 전에 이름과 확인 비율�
     const status = async () => (await page.request.get(url)).json();
     await page.goto('/p/' + project + '/operate');
     const card = panel.locator('[data-approval]');
-    const accept = card.getByRole('button', { name: '승인하고 실행' });
     const prompt = '[설정 확인] 이름과 확인으로 보낼 양품 비율을 변경하십시오.';
     await ask(page, prompt);
     await expect(card).toContainText('프로젝트 이름 · ‘초기 검사’ → ‘표면 검사’');
@@ -2437,12 +2617,12 @@ test('프로젝트 설정 변경을 승인하기 전에 이름과 확인 비율�
     expect(await status()).toMatchObject({ name: '초기 검사', targetReviewShare: 0.12 });
     const updated = await page.request.patch(url, { headers, data: { targetReviewShare: 0.14 } });
     expect(updated.status()).toBe(200);
-    await accept.click();
+    await pressApprove(card);
     await expect(panel.locator('.tl-card.ending')).toContainText('프로젝트가 바뀌었습니다');
     expect(await status()).toMatchObject({ name: '초기 검사', targetReviewShare: 0.14 });
     await ask(page, prompt);
     await expect(card).toContainText('확인으로 보낼 양품 비율 · 14% → 15%');
-    await accept.click();
+    await pressApprove(card);
     await expect(panel.locator('.tl-card.final')).toContainText('설정을 변경했습니다.');
     expect(await status()).toMatchObject({ name: '표면 검사', targetReviewShare: 0.15 });
     const view = panel.getByRole('link', { name: '자동 합격 기준 보기' });
@@ -2450,8 +2630,8 @@ test('프로젝트 설정 변경을 승인하기 전에 이름과 확인 비율�
     await view.click();
     const targets = page.locator('#pass-targets');
     await expect(targets).toBeFocused();
-    await expect(targets).toContainText('표면 검사');
-    await expect(targets).toContainText('확인으로 보낼 양품 비율은 15%');
+    await expect(page.locator('.page-head')).toContainText('표면 검사');
+    await expect(targets).toContainText('확인으로 보낼 양품 비율은 15%입니다.');
   } finally {
     await ctx.close();
   }
@@ -2484,7 +2664,6 @@ test('도우미가 재검률만 변경하고 승인 중에 바뀐 다른 허용 
     expect(await edit({ ...first, revision: 0 })).toEqual(first);
     await page.goto(`/p/${project}/operate/drift`);
     const card = panel.locator('[data-approval]');
-    const accept = card.getByRole('button', { name: '승인하고 실행' });
     const prompt = '[재검률 변경] 재검률만 0.1%로 바꾸십시오.';
     await ask(page, prompt);
     await expect(card).toContainText('재검률 · 7% → 0.1%');
@@ -2494,7 +2673,7 @@ test('도우미가 재검률만 변경하고 승인 중에 바뀐 다른 허용 
     expect(await read()).toEqual(first);
     const second = { ...first, inputRelativeChange: 0.63, revision: 2 };
     expect(await edit({ revision: 1, inputRelativeChange: 0.63 })).toEqual(second);
-    await accept.click();
+    await pressApprove(card);
     await expect(panel.locator('.tl-card.ending')).toContainText(
       '확인한 프로젝트나 설정이 바뀌었습니다',
     );
@@ -2503,7 +2682,7 @@ test('도우미가 재검률만 변경하고 승인 중에 바뀐 다른 허용 
     await expect(card).toContainText('사진 특성 변화 · 63% → 63% (현재 값 유지)');
     await expect(card).toContainText('합격 → 불합격 변경률 · 0.5% → 0.5% (현재 값 유지)');
     await shot(page, 'drift-approval');
-    await accept.click();
+    await pressApprove(card);
     await expect(panel.locator('.tl-card.final')).toContainText('재검률만 변경했습니다.');
     expect(await read()).toEqual({ ...second, reviewRate: 0.001, revision: 3 });
     await expect(panel).toContainText('저장한 허용 범위');
@@ -2559,7 +2738,9 @@ test('도우미 창을 줄여도 실패 사유와 다음 동작이 보이고 앞
   }
 });
 
-test('승인할 값의 기본값과 마지막 사진까지 펼쳐 보고 거절할 수 있다', async ({ browser }) => {
+test('승인할 값은 마지막 사진까지 펼쳐 있고 기본값과 다른 값을 확인한 뒤 거절할 수 있다', async ({
+  browser,
+}) => {
   const { ctx, page, headers, panel } = await enabledAssistant(browser);
   try {
     await page.setViewportSize({ width: 1366, height: 768 });
@@ -2573,38 +2754,30 @@ test('승인할 값의 기본값과 마지막 사진까지 펼쳐 보고 거절�
     await showPanel(page);
     const card = panel.locator('.tl-card.approval');
     const values = card.locator('[data-approval-values]');
-    const summary = values.locator('summary');
     const reject = card.getByRole('button', { name: '거절' });
     await ask(page, '[예약 값 확인] 표면 사진 35장을 가져올 작업을 예약하십시오.');
-    await expect(summary).toContainText('실행할 값 36개');
-    await summary.click();
-    await expect(values.locator('dt')).toHaveCount(30);
+    // 정하는 값은 접지도 나누지도 않는다: 35장의 경로가 모두 펼쳐 있다
+    await expect(values.locator('dd').filter({ hasText: /^표면\/\d\d\.png$/ })).toHaveCount(35);
     await expect(values).toContainText('표면/01.png');
-    await values.getByRole('button', { name: '다음 항목' }).click();
-    await expect(summary).toBeFocused();
-    await expect(summary).toBeInViewport({ ratio: 1 });
-    await expect(values.locator('dt')).toHaveCount(6);
-    await expect(values).toContainText('표면/35.png');
-    await expect(values.getByRole('button', { name: '다음 항목' })).toBeDisabled();
-    await values.getByRole('button', { name: '이전 항목' }).click();
-    await expect(summary).toBeFocused();
-    await expect(summary).toBeInViewport({ ratio: 1 });
-    await expect(values).toContainText('표면/01.png');
+    await values.getByText('표면/35.png').scrollIntoViewIfNeeded();
+    await expect(values.getByText('표면/35.png')).toBeInViewport({ ratio: 1 });
     await reject.click();
     await expect(card).toHaveCount(0);
     await ask(
       page,
       '[학습 값 확인] 정밀 학습 후보 2개, 입력 크기 256, 학습 8회, 사전 학습 없이 시작하십시오.',
     );
-    await expect(summary).toContainText('기본값과 다른 항목 5개');
     await expect(values.locator('dl')).toBeVisible();
-    await expect(values).toContainText('정밀하게');
-    await expect(values).toContainText('기본값과 다름 · 기본값 빠르게');
+    await expect(values).toContainText('기본값 빠르게 → 정밀하게');
     await expect(values).toContainText('사전 학습 사용');
     await expect(values).toContainText('사용 안 함');
     await expect(values).toContainText('256');
-    await expect(values).toContainText('학습 횟수');
-    await expect(values.getByText('8', { exact: true })).toBeVisible();
+    await expect(values.locator('dl > div').filter({ hasText: '학습 횟수' })).toContainText('8');
+    // 접힌 곳에는 기본값과 같은 설정과 이미 표시한 대상만 있다
+    const rest = card.locator('[data-approval-rest]');
+    await expect(rest.locator('dl')).toBeHidden();
+    await rest.locator('summary').click();
+    await expect(rest).not.toContainText('→');
     await reject.click();
     await expect(card).toHaveCount(0);
     const saved = await page.request.get('/api/v2/projects/' + project);
@@ -2631,7 +2804,6 @@ test('도우미의 기본 역할 승인에서 권한과 명단을 확인하고 �
     expect(people.length).toBeGreaterThan(0);
     await page.goto('/p/' + project + '/operate');
     const card = panel.locator('.tl-card.approval');
-    const accept = card.getByRole('button', { name: '승인하고 실행' });
     const prompt = '[기본 변경] 기본 역할을 검사자로 바꾸십시오.';
     await ask(page, prompt);
     await expect(card).toContainText('팀 전체 기본 역할 · 보기 전용 → 검사자');
@@ -2645,12 +2817,12 @@ test('도우미의 기본 역할 승인에서 권한과 명단을 확인하고 �
       data: { mode: 'team', defaultRole: 'labeller' },
     });
     expect(updated.status()).toBe(200);
-    await accept.click();
+    await pressApprove(card);
     await expect(panel.locator('.tl-card.ending')).toContainText('프로젝트가 바뀌었습니다');
     expect((await status()).defaultRole).toBe('labeller');
     await ask(page, prompt);
     await expect(card).toContainText('팀 전체 기본 역할 · 라벨러 → 검사자');
-    await accept.click();
+    await pressApprove(card);
     await expect(panel.locator('.tl-card.final')).toContainText('기본 역할을 변경했습니다.');
     expect((await status()).defaultRole).toBe('inspector');
     const view = panel.getByRole('link', { name: '프로젝트 접근 보기' });
@@ -2658,7 +2830,7 @@ test('도우미의 기본 역할 승인에서 권한과 명단을 확인하고 �
     await view.click();
     const access = page.locator('#project-access');
     await expect(access).toBeFocused();
-    await expect(access).toContainText('담당 범위 확인');
+    await expect(page.locator('.page-head')).toContainText('담당 범위 확인');
     // 이동한 곳의 제목이 고정 머리글에 덮이지 않는다. 사람과 역할도 같은 위치에 연다.
     for (const target of [access, page.locator('#project-members')]) {
       if (target !== access) {
@@ -2688,7 +2860,7 @@ test('도우미가 미검률을 강화하면 열린 설정은 따라가고 작�
   const { ctx, page, headers, panel } = await enabledAssistant(browser);
   try {
     const card = page.getByRole('region', { name: '자동 합격 기준' });
-    const input = card.getByLabel('목표 미검률 (%)');
+    const input = card.getByLabel('놓친 불량 비율 목표 (%)');
     const save = card.getByRole('button', { name: '저장', exact: true });
     for (const editing of [true, false]) {
       const created = await page.request.post('/api/v2/projects', {
@@ -2705,11 +2877,13 @@ test('도우미가 미검률을 강화하면 열린 설정은 따라가고 작�
       await page.goto('/p/' + id + '/settings#pass-targets');
       await expect(input).toHaveValue('5');
       if (editing) await input.fill('8');
-      await ask(page, '[목표 변경] 목표 미검률을 2%로 변경해 주십시오.');
+      await ask(page, '[목표 변경] 놓친 불량 비율 목표를 2%로 변경해 주십시오.');
       const approval = panel.locator('.tl-card.approval');
-      await expect(approval).toContainText('목표 미검률 · 5% → 2%');
-      await approval.getByRole('button', { name: '승인하고 실행' }).click();
-      await expect(panel.locator('.tl-card.final')).toContainText('목표 미검률을 변경했습니다.');
+      await expect(approval).toContainText('놓친 불량 비율 목표 · 5% → 2%');
+      await pressApprove(approval);
+      await expect(panel.locator('.tl-card.final')).toContainText(
+        '놓친 불량 비율 목표를 변경했습니다.',
+      );
       await expect(card).toContainText('지금 목표 2%');
       await expect(save).toBeDisabled();
       if (editing) {

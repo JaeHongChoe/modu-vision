@@ -29,7 +29,7 @@ export const trends = {
   methodLines: [
     '운영 검사만 셉니다. 비운영 검사와 종류만 분류한 검사는 뺍니다. 삭제한 검사의 결정 기록은 포함합니다.',
     '판정 번호마다 마지막 판정만 셉니다. 같은 사진도 다시 검사하면 따로 셉니다.',
-    '확정분 수율은 합격 ÷ (합격 + 불합격)입니다. 합격 후보가 확인을 기다리는 동안에는 표시하지 않습니다.',
+    '확정분 수율은 합격 ÷ (합격 + 불합격)입니다. 합격 후보가 확인을 기다리면 모두 불합격일 때부터 모두 합격일 때까지의 범위로 적고, 그림에는 낮은 값을 그립니다. 범위가 5%p보다 넓으면 표시하지 않습니다.',
     '재검률은 처음에 재검으로 보낸 장수 ÷ 전체 검사 장수입니다. 이후 확정한 사진도 포함합니다.',
   ],
   confirmed: (passed: number, failed: number) =>
@@ -37,7 +37,7 @@ export const trends = {
       ? `판정이 정해진 ${n(passed + failed)}장 중 합격 ${n(passed)}장`
       : '확정한 사진 없음',
   routed: (routed: number, total: number) => `전체 ${n(total)}장 중 ${n(routed)}장`,
-  back: '운영 현황으로',
+  back: '운영 현황',
   period: '기간',
   periods: { 7: '7일', 30: '30일', 90: '90일', 365: '1년' } as Record<number, string>,
   zone: (zone: string) => `현장 시간대 ${zone} · 매일 0시 기준`,
@@ -65,8 +65,13 @@ export const trends = {
   },
   pendingShare: (share: string) => `확인 대기 ${share}`,
   waiting: (count: number) => `확인 대기 ${n(count)}장`,
-  yieldCaution: (share: string) =>
-    `확인 대기가 검사의 ${share}입니다. 확정분 수율은 확정된 사진만으로 계산하므로 라인의 양품 비율과 다를 수 있습니다.`,
+  /** candidates: 수율의 범위에 넣은 합격 후보 (review_counts.rates) */
+  yieldCaution: (share: string, decided: number, candidates: number) =>
+    `확인 대기가 검사의 ${share}입니다. 확정분 수율은 ${
+      candidates
+        ? `확정된 사진 ${n(decided)}장과 확인을 기다리는 합격 후보 ${n(candidates)}장으로 계산한 범위이므로`
+        : '확정된 사진만으로 계산하므로'
+    } 라인의 양품 비율과 다를 수 있습니다.`,
   deletedPending: (k: number) =>
     `확인 대기 중 ${n(k)}장은 삭제한 검사의 기록입니다. 해당 검사에서 사진을 열거나 판정을 확정할 수 없습니다.`,
   volume: {
@@ -236,7 +241,7 @@ export const search = {
   field: { any: '전체', part: '부품 번호', name: '사진 이름', decision: '결정 번호' } as const,
   submit: '검색',
   clear: '검색 해제',
-  note: '부품 번호는 앞부분이 같으면, 사진 이름은 어디에든 들어 있으면 찾습니다. 결정 번호는 전체를 입력하십시오. 위의 기간을 함께 적용하며 새 기록부터 보입니다. 부품 번호는 라인 판정 요청이 보낸 값입니다.',
+  note: '부품 번호는 앞부분이 같으면, 사진 이름은 어디에든 들어 있으면 찾습니다. 결정 번호는 전체를 입력하십시오. 위의 기간을 함께 적용하며 새 기록부터 보입니다.',
   activeTitle: '검색 조건',
   active: {
     q: (q: string) => `검색어 "${q}"`,

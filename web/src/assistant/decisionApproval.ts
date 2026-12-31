@@ -3,6 +3,7 @@ import { modelOpinion } from '../domain/reviewOpinion';
 import { scorePercentText } from '../domain/thresholdText';
 import { formatEventTime } from '../domain/format';
 import { modelNumber } from '../domain/modelNames';
+import { cardName, unnamedModel } from './cardNames';
 import { num } from '../domain/num';
 import { inspection as I } from '../messages';
 import { assistantLocal as L } from '../messages.assistantLocal';
@@ -60,6 +61,8 @@ function opinionLine(raw: unknown, sorting: boolean) {
 }
 
 export type Verification = {
+  /** 사진을 부르는 말. 없으면 ‘판정할 사진’이다. */
+  title?: string;
   opinion?: string;
   url: string | null;
   photo: string;
@@ -239,7 +242,7 @@ function fromLine(target: ApprovalItem['target'], review: Record<string, unknown
   )
     return null;
   const lines = [
-    '라인 검사 · 결정 번호 ' + id.slice(0, 8),
+    '라인 검사',
     lineReview.part(partId ?? lineReview.noPhoto.unknown),
     stamp,
     ...differ,
@@ -274,7 +277,8 @@ function fromLine(target: ApprovalItem['target'], review: Record<string, unknown
 }
 
 /** 사람이 확인할 결정은 서버에서 읽은 기록과 실행 요청이 일치할 때만 제시한다. */
-export function decisionChange({ tool, target }: ApprovalItem) {
+export function decisionChange(item: ApprovalItem) {
+  const { tool, target } = item;
   const {
     project_id: project,
     review,
@@ -301,10 +305,9 @@ export function decisionChange({ tool, target }: ApprovalItem) {
     return null;
   const base = '/api/v2/projects/' + encodeURIComponent(project);
   const name = review.photoName;
-  const model = '모델 번호 ' + modelNumber(review.modelId);
   if (tool === 'confirm_line') {
     const line = fromLine(target, review, base);
-    return line ? { ...line, lines: [name, ...line.lines, model] } : null;
+    return line ? { ...line, lines: [name, ...line.lines, ...unnamedModel(target)] } : null;
   }
   const {
     mode,
@@ -347,7 +350,8 @@ export function decisionChange({ tool, target }: ApprovalItem) {
   const current = needsReview ? '재검토 필요' : (human ?? machine);
   const lines = [
     name,
-    (watch ? '실시간 검사 ' : '검사 ') + jid.slice(0, 8) + ' · 사진 ' + num(pid) + ' · ' + model,
+    (cardName(item, jid) ?? L.unnamed.run) + ' · 사진 ' + num(pid),
+    ...unnamedModel(target),
     ...differ,
   ];
   const verification: Verification = {

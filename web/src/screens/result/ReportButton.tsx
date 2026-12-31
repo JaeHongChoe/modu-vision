@@ -19,7 +19,12 @@ import { openBlankWindow, showForPrint } from './printReport';
 
 const M = lifecycle.report;
 
-type Snapshot = { id: string; revision: string | null };
+type Snapshot = {
+  id: string;
+  revision: string | null;
+  /** 사람이 창을 닫았다. 운영 모델을 지정해 화면을 다시 그려도 첫 카드의 단추 위에 다시 펼치지 않는다 */
+  closed?: boolean;
+};
 
 function useReportMemory() {
   const [reports, setReports] = useState<ReadonlyMap<string, Snapshot>>(() => new Map());
@@ -44,8 +49,12 @@ interface ReportProps {
   taskSummary?: boolean;
   trial?: boolean;
   sorting?: boolean;
+  /** 보고서 단추와 한 줄에 놓을 다른 내려받기 */
+  beside?: ReactNode;
   /** 제목 줄: 보고서의 범위는 단추의 설명으로만 둔다 */
   compact?: boolean;
+  /** 만든 문서를 단추 아래의 창에 연다: 아래의 판단과 표가 움직이지 않는다 */
+  floating?: boolean;
 }
 
 export function ReportButton(props: ReportProps) {
@@ -66,7 +75,9 @@ function ReportJob({
   trial = false,
   taskSummary = false,
   sorting: runSorting = false,
+  beside,
   compact = false,
+  floating = false,
 }: ReportProps) {
   const site = useApi().site;
   const { project, revision, refresh } = useReportSource(projectId, target);
@@ -94,8 +105,14 @@ function ReportJob({
       (project.activeModelId ?? project.latestModelId) === target.modelId
     : runSorting;
   const [saved, setSaved] = useState<string | null>(null);
+  // 이미 만든 문서가 있는 채로 화면을 다시 그리면(운영 모델 지정 직후) 창은 사람이 둔 그대로다
+  const [shown, setShown] = useState(!snapshot?.closed);
+  const show = (open: boolean) => {
+    setShown(open);
+    if (snapshot) remember({ ...snapshot, closed: !open });
+  };
   const [printing, setPrinting] = useState<'opening' | 'opened' | 'blocked' | null>(null);
-  if (!site) return null;
+  if (!site) return beside ?? null;
   const job = report.data;
   const documentNumber = job ? reportNumber(job.id) : null;
   const active = start.isPending || (job ? isActiveReport(job.state) : false);
@@ -192,6 +209,25 @@ function ReportJob({
           : sorting
             ? M.sortingScope
             : M.inspectionScope;
+  // 창을 닫은 뒤의 첫 번째 누름은 만든 문서를 다시 연다. 새로 만드는 것은 열린 창에서 한 번 더 누를 때다.
+  const closed = floating && !shown && job?.state === 'completed' && !active;
+  const has = active || !!job || !!error || printing === 'blocked';
+  const place = (content: ReactNode) =>
+    !floating ? (
+      content
+    ) : has && shown ? (
+      <div
+        className="card pad stack report-panel"
+        role="group"
+        aria-label={kind}
+        onKeyDown={(e) => e.key === 'Escape' && show(false)}
+      >
+        {content}
+        <Button size="sm" className="report-close" onClick={() => show(false)}>
+          {M.close}
+        </Button>
+      </div>
+    ) : null;
   return (
     <div className={compact ? 'report-box is-compact' : 'report-box stack'} aria-label={kind}>
       <div className="row">
@@ -199,7 +235,13 @@ function ReportJob({
           size="sm"
           title={compact ? scope : undefined}
           disabled={active || download.isPending}
+          aria-expanded={floating && job ? shown : undefined}
           onClick={() => {
+            if (closed) {
+              show(true);
+              return;
+            }
+            setShown(true);
             setSaved(null);
             setPrinting(null);
             download.reset();
@@ -208,59 +250,64 @@ function ReportJob({
           }}
         >
           {kind}
-          {job?.state === 'completed' ? ` · ${M.again}` : ''}
+          {job?.state === 'completed' && !closed ? ` · ${M.again}` : ''}
         </Button>
+        {beside}
       </div>
-      {active && (
-        <p className="small" role="status">
-          {M.creating}
-        </p>
-      )}
-      {!start.isPending && job?.state === 'completed' && (
-        <div className="stack" role="status">
-          {(requestedAt || documentNumber) && (
-            <p className="small muted">
-              {[
-                documentNumber && M.number(documentNumber),
-                requestedAt && M.requestedAt(requestedAt),
-              ]
-                .filter(Boolean)
-                .join(' · ')}
+      {place(
+        <>
+          {active && (
+            <p className="small" role="status">
+              {M.creating}
             </p>
           )}
-          {issuedAt && <p className="small muted">{M.issuedAt(issuedAt)}</p>}
-          {changed ? (
-            <>
-              <p className="small warn">{model ? M.changedModel : M.changedRun}</p>
-              <details className="adv">
-                <summary>{M.previous}</summary>
-                <div className="body stack">{controls}</div>
-              </details>
-            </>
-          ) : (
-            <>
-              <p className="small">{M.ready}</p>
-              {controls}
-            </>
+          {!start.isPending && job?.state === 'completed' && (
+            <div className="stack" role="status">
+              {(requestedAt || documentNumber) && (
+                <p className="small muted">
+                  {[
+                    documentNumber && M.number(documentNumber),
+                    requestedAt && M.requestedAt(requestedAt),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
+              {issuedAt && <p className="small muted">{M.issuedAt(issuedAt)}</p>}
+              {changed ? (
+                <>
+                  <p className="small warn">{model ? M.changedModel : M.changedRun}</p>
+                  <details className="adv">
+                    <summary>{M.previous}</summary>
+                    <div className="body stack">{controls}</div>
+                  </details>
+                </>
+              ) : (
+                <>
+                  <p className="small">{M.ready}</p>
+                  {controls}
+                </>
+              )}
+            </div>
           )}
-        </div>
+          {(job?.state === 'failed' || job?.state === 'interrupted') && (
+            <p className="small" role="alert">
+              {job.state === 'interrupted' ? M.interrupted : (job.error ?? M.failed)}
+            </p>
+          )}
+          {printing === 'blocked' && (
+            <p className="small" role="alert">
+              {P.blocked}
+            </p>
+          )}
+          {error && (
+            <p className="small" role="alert">
+              {error instanceof ApiError ? error.message : M.failed}
+            </p>
+          )}
+          {(!compact || job) && <p className="small muted">{scope}</p>}
+        </>,
       )}
-      {(job?.state === 'failed' || job?.state === 'interrupted') && (
-        <p className="small" role="alert">
-          {job.state === 'interrupted' ? M.interrupted : (job.error ?? M.failed)}
-        </p>
-      )}
-      {printing === 'blocked' && (
-        <p className="small" role="alert">
-          {P.blocked}
-        </p>
-      )}
-      {error && (
-        <p className="small" role="alert">
-          {error instanceof ApiError ? error.message : M.failed}
-        </p>
-      )}
-      {(!compact || job) && <p className="small muted">{scope}</p>}
     </div>
   );
 }

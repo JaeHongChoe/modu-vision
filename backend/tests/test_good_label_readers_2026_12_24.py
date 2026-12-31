@@ -9,12 +9,15 @@ NAMES = {"normal_names", "project_normal_classes", "normal_label"}
 CALLERS = {
     "asks the record of misses, or its photos carry the mark of the record": """
         api/v2/automatic_training.py:candidates
+        api/v2/designation.py:_keep_misses_of
         api/v2/unseen_comparison.py:roles
         api/v2/enhancement_audit.py:cohort
         api/v2/evidence_units.py:_good
         api/v2/inspection_region.py:evaluation_answers
         api/v2/label_requests.py:_changes_between
         api/v2/label_requests.py:is_good
+        api/v2/label_requests.py:keep_all_found_misses
+        api/v2/label_requests.py:refuse_good_class
         api/v2/model_manifests.py:compare_later
         api/v2/missed_evidence.py:_found
         api/v2/missed_evidence.py:keep_misses
@@ -57,6 +60,8 @@ CALLERS = {
         api/v2/inspection_region.py:_normal_changed
         api/v2/pass_line.py:before_default
         api/v2/pass_line.py:before_training
+        api/v2/label_names.py:apart
+        api/v2/label_names.py:is_good
         api/v2/label_names.py:keep_aliases
         api/v2/label_names.py:names_of
         api/v2/label_names.py:of_others
@@ -64,11 +69,13 @@ CALLERS = {
         api/v2/label_names.py:present
         api/v2/label_names.py:theirs
         api/v2/label_names.py:unshared
+        api/v2/later_results.py:_good_names
         api/v2/missed_evidence.py:_good_names
         api/v2/missed_evidence.py:keep_found
         api/v2/missed_evidence.py:require_all_read
         api/v2/model_use.py:listed
         api/v2/report_tables.py:model_rows
+        api/v2/routes.py:_brief_roles
         api/v2/routes.py:_delete_label
         api/v2/routes.py:_patch_project
         api/v2/routes.py:_project_view

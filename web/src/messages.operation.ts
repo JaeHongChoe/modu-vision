@@ -35,7 +35,7 @@ export const operation = {
   reportForInspection: '모델 정보 및 보고서',
   noneTrained: '학습을 마친 모델이 없습니다.',
   noneNote:
-    '실시간 검사와 라인 판정은 운영 모델로만 합니다. 지정하기 전에 하는 사진·폴더 검사는 비운영 검사로 기록되며 자동 합격 근거가 되지 않습니다.',
+    '실시간 검사는 운영 모델로만 합니다. 지정하기 전에 하는 사진·폴더 검사는 비운영 검사로 기록되며 자동 합격 근거가 되지 않습니다.',
   showing: '이 화면의 모델',
   latest: '가장 최근 학습',
   autoSelected: '자동 학습에서 선택',
@@ -131,12 +131,13 @@ export const operation = {
     to: '새 운영 모델',
     rollbackTo: '되돌릴 모델',
     confirmNotUsable: '검사에 쓰지 말라는 모델임을 확인했습니다',
+    confirmMissing: '확인란을 선택하십시오.',
     noneYet: '없음',
     effects: [
       '새로 시작하는 실시간 검사와 사진·폴더 검사가 새 운영 모델을 씁니다. 다시 학습해도 운영 모델은 바뀌지 않습니다.',
       '실시간 검사는 접수한 사진을 처리한 뒤 새 운영 모델을 사용합니다. 모델을 불러오지 못하거나 검사 방식이 달라지면 운영 현황에서 중지 사유를 확인하십시오.',
       '이전 운영 모델을 지정한 라인 요청은 판정 없이 거절됩니다. 현재 운영 모델을 확인하고 같은 요청 키와 사진으로 다시 보내십시오.',
-      '자동 합격은 새 운영 모델의 평가와 현장 확인 결과에 따릅니다. 이전 모델의 평가와 현장 확인 결과는 이어지지 않습니다.',
+      '이전 모델의 평가와 현장 확인 결과는 새 운영 모델로 이어지지 않습니다.',
     ],
     passAfter: '지정 후 자동 합격:',
     passStopped: '보류 · 저장 평가 기준을 충족해도 합격 후보는 사람이 확인합니다.',
@@ -167,6 +168,10 @@ export const operation = {
       '학습 당시와 현재의 양품 이름표로 같은 평가 사진을 확인한 결과입니다. 두 기준의 장수를 더하지 마십시오.',
     splitMissed: (split: string | null | undefined, n: number) =>
       `${split === 'test' ? '시험' : split === 'val' ? '검증' : '기록된 평가'}에서 놓친 불량 ${num(n)}장`,
+    split: (split: string | null | undefined) =>
+      split === 'test' ? '시험' : split === 'val' ? '검증' : '기록된 평가',
+    total: (n: number) => ` / ${num(n)}장`,
+    savedMisses: '저장된 평가의 놓친 불량',
     rowOvercalls: '과검출',
     anomalyOvercalls:
       '과검출은 이상 점수가 합격 후보 기준 이상인 양품입니다. 실제 검사에서는 재검 또는 불합격 후보가 됩니다.',
@@ -266,7 +271,7 @@ export const operation = {
       modelFiles.restore +
       ' ' +
       (earlier ? '표시한 평가는 바뀌기 전 파일의 결과입니다. ' : '') +
-      '다시 지정하면 지금 파일로 검사하고, 새 부품의 판정을 확인할 때까지 자동 합격을 보류합니다.',
+      '다시 지정하면 지금 파일로 검사하며, 그 뒤에 들어온 새 부품만 따로 셉니다.',
     notUprightTitle: '다시 평가가 필요한 모델입니다',
     confirm: '운영 모델로 지정',
     confirmRollback: '이전 모델로 되돌리기',
@@ -317,7 +322,7 @@ export const operation = {
     reevaluated: (count: number, missed?: number | null) =>
       `다시 평가한 시험 사진 ${num(count)}장 · ${missed == null ? '놓친 불량 미측정' : `놓친 불량 ${num(missed)}장`}`,
     basis: (minimum: number, target: string) =>
-      `허용 당시 불량 사진 최소 ${num(minimum)}장 · 목표 미검률 ${target}`,
+      `허용 당시 불량 사진 최소 ${num(minimum)}장 · 놓친 불량 비율 목표 ${target}`,
     cutoff: (reject: boolean, value: string) => `${reject ? '불합격' : '판정'} 기준 ${value}`,
     noCutoff: '판정 기준 미기록',
     regionRevision: (revision: number) => `검사 영역 판 ${num(revision)}`,
@@ -379,18 +384,26 @@ const lastPhoto = (time: string) => `마지막 사진 · ${time}`;
 export const overview = {
   ledgerLoss: {
     title: (address: boolean) =>
-      address ? '라인 판정 기록과 통보 주소가 유실되었습니다' : '라인 판정 기록이 유실되었습니다',
-    body: (at: string) =>
-      `${at}에 판정 기록 파일이 없어진 것을 확인했습니다. 검사에 남은 판정은 다시 기록했습니다. 라인 판정과 전송 대기 중이던 통보는 복구할 수 없습니다. 라인 담당자와 누락된 판정을 대조하십시오.`,
+      address ? '판정 기록과 통보 주소가 유실되었습니다' : '판정 기록이 유실되었습니다',
+    body: (at: string, line: boolean) =>
+      `${at}에 판정 기록 파일이 없어진 것을 확인했습니다. 검사에 남은 판정은 다시 기록했습니다. ${
+        line
+          ? '라인 판정과 전송 대기 중이던 통보는 복구할 수 없습니다. 라인 담당자와 누락된 판정을 대조하십시오.'
+          : '전송 대기 중이던 통보는 복구할 수 없습니다. 통보를 받는 곳과 누락된 판정을 대조하십시오.'
+      }`,
     address: (at: string) =>
       `수신처에 ${at}부터 주소를 다시 등록할 때까지 통보를 보내지 못했다고 알리십시오. 통보 주소를 다시 입력하고 새 서명 암호를 수신처에 등록한 뒤 시험 전송으로 확인하십시오.`,
     settings: '통보 주소 설정',
     acknowledge: '판정 기록 유실을 확인했습니다',
     tag: '판정 기록 유실',
-    home: (address: boolean) =>
-      address
-        ? '라인 판정을 대조하고 통보 주소를 다시 입력하십시오.'
-        : '라인 담당자와 누락된 판정을 대조하십시오.',
+    home: (address: boolean, line: boolean) => {
+      const check = line ? '라인 판정을' : '통보를 받는 곳과 누락된 판정을';
+      return address
+        ? `${check} 대조하고 통보 주소를 다시 입력하십시오.`
+        : line
+          ? '라인 담당자와 누락된 판정을 대조하십시오.'
+          : `${check} 대조하십시오.`;
+    },
   },
   omittedTitle: '상태를 계산하지 못해 목록에서 제외한 검사가 있습니다',
   noticeKinds: (count: number) => `운영 알림 ${num(count)}종`,
@@ -400,7 +413,7 @@ export const overview = {
   title: '운영 현황',
   normalRequired: {
     title: '양품 이름표를 지정하십시오',
-    body: '현재 양품으로 지정된 이름표가 없습니다. 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.',
+    body: '현재 양품으로 지정된 이름표가 없습니다. 지정할 때까지 사진을 재검으로 보냅니다.',
   },
   loading: '운영 현황을 불러오는 중…',
   modelsFailed: '모델 목록을 불러오지 못했습니다.',
@@ -412,7 +425,7 @@ export const overview = {
   checkSpace: '저장 공간 확인 (새 탭)',
   statusLoading: '검사 입력 상태와 운영 알림을 확인하는 중입니다.',
   statusFailed:
-    '운영 상태를 불러오지 못했습니다. 자동 합격 기준, 검사 입력 상태와 운영 알림을 확인하지 못했습니다.',
+    '운영 상태를 불러오지 못했습니다. 자동 합격 기준, 합격 취소의 경고, 검사 입력 상태와 운영 알림을 확인하지 못했습니다.',
   reloadStatus: '운영 상태 다시 불러오기',
   runsFailed: '검사 목록을 읽지 못해 확인 대기 장수와 실시간 검사 상태를 확인할 수 없습니다.',
   restoration: {
@@ -590,7 +603,7 @@ export const overview = {
     samplesUnknown: '표본 확인 대기 여부를 알 수 없습니다. 자동 합격 근거를 다시 확인하십시오.',
     samplesNote: '부품 하나에 여러 사진이 있을 수 있습니다. 기한을 넘기면 자동 합격을 보류합니다.',
     samplesElsewhere:
-      '검사 목록에 확인 대기 사진은 없습니다. 결정 기록에서 라인 판정과 보관한 검사를 확인하십시오.',
+      '검사 목록에 확인 대기 사진은 없습니다. 결정 기록에서 보관한 검사를 확인하십시오.',
     pendingOnly: '표본 확인 대기',
     records: '결정 기록 보기',
   },
@@ -622,7 +635,7 @@ export const overview = {
     checkingEvidence: '자동 합격 근거를 확인하는 중입니다.',
     checkEvidence: '근거 확인 필요',
     conflictingEvidence:
-      '자동 합격 근거와 현재 기준이 일치하는지 확인할 수 없습니다. 확인이 끝날 때까지 합격 후보도 사람이 확인하십시오.',
+      '자동 합격 근거와 현재 기준이 일치하는지 확인할 수 없습니다. 합격 후보는 사람이 확인하십시오.',
     inconsistentMiss:
       '합격으로 본 불량이 보고되었으나 수량을 확인할 수 없습니다. 확인이 끝날 때까지 해당 부품의 출하를 보류하십시오.',
     openUncertain:
@@ -633,13 +646,15 @@ export const overview = {
     targetValue: (v: number) => evidenceRate.format(v) + ' 이하',
     damaged: '불량 수를 확인할 수 없습니다. 입력 사진과 판정 기록을 대조하십시오.',
     reentryHelp: '재지정 확인 기준',
-    reentryHold: (counts: ReentryEvidence | null | undefined) => {
+    /** offered: 자동 합격을 여는 버전에서만 더 확인할 수를 말한다 */
+    reentryHold: (counts: ReentryEvidence | null | undefined, offered = true) => {
       if (!counts)
         return '재지정 후 확인 수를 불러오지 못했습니다. 합격 후보도 사람이 확인하십시오.';
+      if (!offered) return '다시 지정한 뒤 처음 들어온 부품만 따로 셉니다.';
       if (counts.missed > 0)
         return '재지정 후 놓친 불량이 있어 확인 수를 늘려도 이번 보류를 해제할 수 없습니다. 합격 후보도 사람이 확인하십시오.';
       const rest = [
-        counts.additionalZeroMissDefectsNeeded > 0
+        counts.additionalZeroMissDefectsNeeded
           ? `불량 부품 ${ko(counts.additionalZeroMissDefectsNeeded)}개`
           : '',
         counts.confirmedGood < 1 ? '양품 부품 1개' : '',
@@ -659,8 +674,6 @@ export const overview = {
     watch: '실시간 검사',
     watchState: {
       accepted: '시작하는 중',
-      running: inputState.receiving,
-      silent: inputState.silent,
       paused: inputState.stopped,
       stopping: inputState.stopping,
       failed: inputState.stopped,
@@ -695,6 +708,8 @@ export const overview = {
   /** 입력이 멈췄거나 운영 모델과 다른 모델로 도는 입력의 경고 한 줄 */
   passCriterion: {
     title: '자동 합격 기준',
+    /** 자동 합격을 열지 않는 버전: 잠금 문장 다음에 붙는, 지금 확인을 기다리는 수 */
+    waiting: (n: number) => `지금 확인을 기다리는 사진은 ${num(n)}장입니다.`,
     check: '근거 다시 확인',
     conflict: '저장 기준과 프로젝트에서 읽은 근거가 일치하지 않습니다. 근거를 다시 확인하십시오.',
     invalid:
@@ -756,12 +771,10 @@ export const overview = {
       `현재 ${reject ? '불합격' : '판정'} 기준 ${threshold}.`,
     ruleScope:
       '이 기준은 현재 검사 조건의 저장 평가에 적용합니다. 판정 기준이나 검사 영역을 바꾸면 평가를 다시 확인해야 합니다.',
-    beforeRaise:
-      '지금 최소 불량 사진 수를 높이면 자동 합격 보류 사유를 해결할 때까지 다시 낮출 수 없습니다.',
+    beforeRaise: '자동 합격을 보류하는 동안에는 높인 최소 불량 사진 수를 다시 낮출 수 없습니다.',
     noLowering:
-      '지금은 최소 불량 사진 수를 낮출 수 없습니다. 자동 합격을 보류한 사유와 해제 조건을 확인하십시오.',
-    unavailable:
-      '자동 합격 예외는 허용하지 않습니다. 합격 후보는 저장 평가와 현장 확인 조건을 모두 충족할 때까지 사람이 확인합니다.',
+      '지금은 최소 불량 사진 수를 낮출 수 없습니다. 자동 합격을 보류한 사유를 확인하십시오.',
+    unavailable: '자동 합격 예외는 허용하지 않습니다. 합격 후보는 사람이 확인합니다.',
     confirmModel: (project: string, number: string) => `${project} · 운영 모델 번호 ${number}`,
     confirmMinimum: (count: number) => `최소 불량 사진 수 ${num(count)}장`,
     unknownField: '현장에서 확인한 불량과 놓친 불량은 미측정입니다.',
@@ -769,8 +782,7 @@ export const overview = {
     revisionUnavailable:
       '기준의 변경 여부를 확인할 수 없습니다. 다시 확인해도 같으면 서버 관리자에게 업데이트 여부를 문의하십시오.',
     digits: '소수점과 기호를 빼고 숫자만 입력하십시오.',
-    belowFloor:
-      '최소 불량 사진 수는 30장보다 적게 정할 수 없습니다. 불량 사진 30장보다 적은 평가로는 자동 합격을 열 수 없습니다. 30장 이상으로 입력하십시오.',
+    belowFloor: '최소 불량 사진 수는 30장보다 적게 정할 수 없습니다. 30장 이상으로 입력하십시오.',
     tooMany: '정확히 저장할 수 있는 장수를 넘었습니다. 더 작은 수를 입력하십시오.',
     noChange: '장수가 현재 기준과 같습니다.',
     oldMinimum:
@@ -808,6 +820,7 @@ export const overview = {
     savedSetting: (n: number | string) => `최소 ${num(n)}장`,
     savedDifferent:
       '이 화면에서 저장한 값이 현재 기준과 다릅니다. 변경 이력에서 모델과 장수를 대조하십시오.',
+    savedReading: '저장했습니다. 현재 기준을 다시 읽는 중입니다.',
     savedUnverified: '저장을 마쳤지만 현재 기준을 확인할 수 없습니다. 다시 확인하십시오.',
     history: '모델 화면에서 변경 이력 보기',
     historyInTab: '모델 화면에서 변경 이력 보기 (새 탭)',
@@ -833,7 +846,7 @@ export const overview = {
   },
   /** 서버를 올리거나 기록을 복원할 때 기본값보다 느슨한 목표를 되돌렸다는 알림 */
   missTargetReset: {
-    title: '목표 미검률을 기본값으로 되돌렸습니다',
+    title: '놓친 불량 비율 목표를 기본값으로 되돌렸습니다',
     values: (previous: string, now: string) => `저장되어 있던 값 ${previous} → 지금 값 ${now}.`,
   },
   /** 서버를 올릴 때 30장보다 적게 저장된 최소 불량 장수를 30장으로 올렸다는 알림 */
@@ -1119,7 +1132,7 @@ export const overview = {
       `${since ? `${since}부터 ` : ''}프로젝트 설정을 읽을 수 없어 합격 폴더의 사본을 재검 폴더로 옮겼습니다. 관리자는 사용 설명서의 ‘관리자 안내 → 백업과 다른 경로·서버로 복구’를 참고하여 백업에서 프로젝트 설정을 복원하십시오. 서버가 1분마다 다시 확인하며, 설정을 다시 읽으면 합격인 사진의 사본은 합격 폴더로 돌아갑니다.`,
     /** 합격이 끝난 사진의 사본 가운데 아직 합격 폴더에 있는 것. 다른 알림보다 먼저 보인다. */
     inPassFolder: (count: number) =>
-      `합격이 아니게 된 사진의 사본 ${num(count)}개가 아직 합격 폴더에 있습니다. 서버가 먼저 합격 폴더 밖으로 옮기고 있습니다. 이 안내가 없어질 때까지 합격 폴더의 파일을 다음 공정에 쓰지 마십시오.`,
+      `합격이 아니게 된 사진의 사본 ${num(count)}개가 아직 합격 폴더에 있습니다.`,
     missing: (count: number) =>
       `합격 판정을 거둔 사진 ${num(count)}장의 사본이 판정별 복사 폴더의 합격 폴더에 없습니다. 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오. 서버가 합격 폴더 밖으로 옮긴 파일일 수도 있으니 재검 폴더와 불합격 폴더에 이름에 ‘합격에서_옮김’이 들어 있는 파일이 있는지도 확인하십시오.`,
     waiting: (count: number) =>
@@ -1298,11 +1311,11 @@ export const overview = {
     number: (id: number) => `#${id}`,
   },
   deliveryFailures: {
-    title: '운영 알림 전송 실패',
+    title: '웹훅 통보 전송 실패',
     /** 프로젝트 설정을 읽지 못해 보내지도 고치지도 않고 기다리는 합격 통보 */
     heldTitle: '보류한 합격 통보',
     heldNotices: (n: number) => `보류한 합격 통보 ${ko(n)}건`,
-    retried: '운영 알림 전송 실패 후 재전송',
+    retried: '웹훅 통보 전송 실패 후 재전송',
     retrying: '웹훅 재전송 대기',
     blocked: '웹훅 전송 보류',
     configure:
@@ -1315,6 +1328,7 @@ export const overview = {
     unknown: '운영 알림',
     types: {
       input_stopped: '검사 입력 중지',
+      watch_behind: '폴더 감시 지연',
       frozen_camera: '카메라 멈춤 의심',
       backup_failed: '예약 백업 실패',
       designation_removed: '운영 모델 지정 해제',
@@ -1353,12 +1367,21 @@ export const overview = {
     },
     copyQuestion: (name: string, count: number) =>
       `출력 폴더 ‘${name}’의 사본 정리가 확인을 기다립니다. 지울 사본 ${num(count)}장. 관리자가 관리 → 저장 공간에서 답해야 합니다.`,
-    copiesWaiting: (name: string, cause: 'full' | 'unavailable', count: number) =>
-      `출력 폴더 ‘${name}’에 검사 사본을 쓰지 못했습니다. ${
+    copiesWaiting: (
+      name: string,
+      cause: 'full' | 'unavailable',
+      count: number,
+      stopReason?: string | null,
+    ) => {
+      const prefix = `출력 폴더 ‘${name}’에 검사 사본을 쓰지 못했습니다.`;
+      const waiting = `기다리는 사본 ${num(count)}장.`;
+      if (cause === 'unavailable' && stopReason?.startsWith(prefix)) return waiting;
+      const remedy =
         cause === 'full'
           ? '출력 폴더가 있는 디스크의 여유 공간이 부족합니다.'
-          : '출력 폴더를 열거나 쓸 수 없습니다.'
-      } 기다리는 사본 ${num(count)}장.`,
+          : '출력 폴더를 열거나 쓸 수 없습니다. 폴더 경로와 공유 연결, 서비스 계정의 쓰기 권한을 확인하십시오.';
+      return `${prefix} ${remedy} ${waiting}`;
+    },
     resumeLine: '라인 입력 재개',
     resumeFailed: '검사 입력을 재개하지 못했습니다.',
     resumeUnknown: '입력 재개 결과를 확인하지 못했습니다.',
@@ -1411,10 +1434,12 @@ export const overview = {
     loading: '오늘 판정을 읽는 중입니다.',
     method: '세는 방법',
     methodLines: [
-      '표시된 날짜의 실시간 검사, 폴더 검사, 라인 판정을 셉니다. 삭제한 검사의 결정 기록도 포함합니다.',
+      '표시된 날짜의 실시간 검사와 폴더 검사를 셉니다. 삭제한 검사의 결정 기록도 포함합니다.',
       '‘사람이 확정’은 사람이 확정하거나 고친 판정이 남은 사진입니다. 합격·불합격에도 들어 있으므로 더하지 마십시오. 되돌리거나 이어받은 판정은 뺍니다.',
-      '라인 재검에는 시간 초과 등으로 판정하지 못한 사진도 들어갑니다. ‘지금 할 일’의 라인 재검은 전체 기간 중 직접 확인할 수 있는 사진입니다.',
     ],
+    /** 라인 연동을 제공하는 버전에서만 덧붙인다 */
+    methodLine:
+      '라인 판정도 셉니다. 라인 재검에는 시간 초과 등으로 판정하지 못한 사진도 들어갑니다. ‘지금 할 일’의 라인 재검은 전체 기간 중 직접 확인할 수 있는 사진입니다.',
     quick: (n: number) => `이 중 ${ko(n)}장은 사진이 나온 지 1초 안에 판정했습니다.`,
     trial: (n: number) => `비운영 검사 ${ko(n)}장은 세지 않았습니다.`,
     capped: (n: number) =>

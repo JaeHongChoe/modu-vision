@@ -51,7 +51,7 @@ def visible(project, actor):
     from . import unstarted
     if not store.is_v2_project(Path(project["project_dir"])):
         return False
-    return bool(role(unstarted.settings(project), actor))
+    return bool(role(unstarted.roles(project), actor))
 
 
 def check_photo_claim(request, state, photo_id):
@@ -76,7 +76,7 @@ def enforce(request: Request):
     if project:
         from . import unstarted
         from .photo_pages import connection, metadata
-        state = unstarted.admitted(request, project, actor, ("operations_status", "project_start_check"))
+        state = unstarted.admitted(request, project, actor, ("operations_status", "list_pass_copies", "project_start_check"))
         if state is None:
             return   # the route answers with what keeps the project from being read
         assigned = role(state, actor)
@@ -115,8 +115,10 @@ def enforce(request: Request):
             request.state.blind_reader = blind
             if route_name in {"create_inspection_report", "create_model_report", "create_evaluation_sheet_report", "download_report"}:
                 # No report with rows left out is issued: a manager who holds a second check decides or releases it first.
-                from .decision_records import require_unmasked_document
-                require_unmasked_document(project, state, blind)
+                # Whoever may be the second person is asked by the report itself, by its photos (``report_access``).
+                if not plain:
+                    from .decision_records import require_unmasked_document
+                    require_unmasked_document(project, state, blind)
             elif assigned in ("manager", "admin"):
                 # A manager who holds a second check gives their own opinion first.
                 if route_name in ("review_region", "settle_inspection") and str(params.get("pid")).isdecimal():
@@ -702,7 +704,7 @@ ROUTES = {
     "pretrained_files": "read", "start_pretrained_upload": "admin", "pretrained_upload_status": "admin",
     "append_pretrained_upload": "admin", "complete_pretrained_upload": "admin",
     "cancel_pretrained_upload": "admin", "approve_pretrained_file": "admin",
-    "server_backups": "admin", "admin_summary": "admin",
+    "server_backups": "admin", "admin_summary": "admin", "held_work": "admin",
     "server_certificate": "admin",
     "upgrade_comparisons": "admin", "approve_upgrade_comparison": "admin", "set_upgrade_reference": "admin",
     "copy_reports": "admin",
@@ -723,7 +725,7 @@ ROUTES = {
     "test_connection": "admin",
     "test_webhook": "manage",
     "acknowledge_ledger_loss": "manage",
-    "retry_operational_alert": "admin", "acknowledge_pass_copies": "manage", "acknowledge_upgrade_notices": "manage",
+    "retry_operational_alert": "admin", "acknowledge_pass_copies": "manage", "save_watch_limit": "manage", "acknowledge_upgrade_notices": "manage",
     "alert_mail_state": "manage", "set_alert_mail": "manage", "test_alert_mail": "manage",
     "alert_mail_failures": "read", "retry_alert_mail": "admin",
     "line_pass_basis": "read",

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ApiError,
   useEvaluationCharts,
+  useRelease,
   useReviewThreshold,
   type EvaluationCharts,
   type Mark,
@@ -22,13 +23,15 @@ import {
   canFoldPreview,
   canReset,
   countOutcomes,
+  countsCalledGood,
   histogramLanes,
   judgedNormal,
   laneZones,
   measuredPreview,
+  modelCounts,
+  modelOutcome,
   nearestThreshold,
   outcomeCells,
-  photoOutcome,
   pointAt,
   saveBlock,
   selectableThresholds,
@@ -127,9 +130,10 @@ export function ThresholdPreviewCard({
   if (charts.isPending && charts.fetchStatus === 'idle') return null; // 서버가 제공하지 않는다
   if (charts.isPending || (charts.isFetching && !charts.isFetchedAfterMount))
     return (
-      <Card pad className="threshold-preview" aria-busy="true">
-        <p className="muted">{M.loading}</p>
-      </Card>
+      // 다 읽은 뒤의 접힌 상자와 같은 높이여서 아래가 움직이지 않는다
+      <p className="tp-waiting muted" aria-busy="true">
+        {M.loading}
+      </p>
     );
   if (charts.isError)
     return (
@@ -190,7 +194,7 @@ export function ThresholdPreviewCard({
     />
   );
   return data.preview.previousRegion ? (
-    <details className="adv detail-metrics" data-testid="previous-region-preview">
+    <details className="adv" data-testid="previous-region-preview">
       <summary>{M.previousTitle}</summary>
       {preview}
     </details>
@@ -241,6 +245,7 @@ function PreviewBody({
   incomplete: boolean;
 }) {
   const toast = useToast();
+  const { automaticPass } = useRelease();
   const save = useReviewThreshold(project.id, project.settingsRevision, {
     saved: (value, refusal) => {
       const saved = value === null ? M.resetDone : M.savedBeforeWarning;
@@ -263,10 +268,15 @@ function PreviewBody({
   const busy = save.isPending || project.status === 'training';
   const point = pointAt(p, t);
   const now = pointAt(p, p.currentThreshold);
-  const opened_ = point?.opened ?? countOutcomes(p, t, false);
+  // 놓친 불량은 서버가 센 수만 쓴다. 서버가 세지 않았으면 모르는 것이지 0장이 아니다.
+  const opened_ = modelCounts(p, t);
+  const called = countsCalledGood(p);
   const held_ = point?.held ?? countOutcomes(p, t, true);
-  const base = now?.opened ?? countOutcomes(p, p.currentThreshold, false);
+  const heldBase = now?.held ?? countOutcomes(p, p.currentThreshold, true);
+  const base = modelCounts(p, p.currentThreshold);
   const cells = useMemo(() => outcomeCells(p, t, false), [p, t]);
+  // 사진 묶음이 서버가 센 수와 다르면 그 사진을 놓친 불량이라고 보이지 않는다. 수는 서버의 것 그대로다.
+  const missedPhotos = cells.defect.pass.length === opened_.missed ? cells.defect.pass : [];
   // 운영 구간: 점수가 한쪽 끝에 몰리면 기준값들이 들어가는 좁은 구간을 확대한다 (기본). 전체 범위로 바꿀 수 있다.
   const focus = useMemo(
     () =>
@@ -285,11 +295,12 @@ function PreviewBody({
   const overview = useMemo(() => {
     const bins = Array.from({ length: BIN_COUNT }, () => 0);
     const missed = Array.from({ length: BIN_COUNT }, () => 0);
+    const judge = modelOutcome(p, t);
     for (const row of p.photos) {
       const i = binOf(row.score);
       if (i === null || i < 0) continue;
       bins[i]! += 1;
-      if (row.defective && photoOutcome(p, row, t, false) === 'pass') missed[i]! += 1;
+      if (row.defective && judge(row) === 'pass') missed[i]! += 1;
     }
     return { bins, missed };
   }, [p, t]);
@@ -318,11 +329,23 @@ function PreviewBody({
     [base.total, p],
   );
   const testErrors =
-    testFacts && testFacts.defects === now?.test?.defects && testFacts.total === now?.test?.total
+    testFacts &&
+    !p.testUnavailable &&
+    testFacts.defects === (now?.test?.defects ?? now?.testDefects) &&
+    (!now?.test || testFacts.total === now.test.total)
       ? testFacts.misclassifiedDefects
       : null;
   const proposed = confirm === 'reset' ? pointAt(p, p.selectedThreshold) : point;
-  const testMissed = (point?.test?.missed ?? 0) > 0;
+  // 시험 사진이 학습 때의 사진과 맞지 않으면 어느 기준에서도 수 대신 까닭을 말한다
+  const testText = (at: typeof point) => {
+    const u = p.testUnavailable;
+    if (!u) return M.testImpact(at, now, automaticPass);
+    return u.reason === 'manifest_mismatch'
+      ? operation.dialog.heldOutNotRecomputed(u.rows, u.unmatched, u.reason)
+      : M.testUnavailable(u.rows, u.unmatched, u.reason);
+  };
+  const testMissed = (point?.test?.missed ?? point?.testPassCandidateDefects ?? 0) > 0;
+  const proposedMissed = proposed?.test?.missed ?? proposed?.testPassCandidateDefects;
   const shown = measuredPreview(p, t, opened_);
   const saved = measuredPreview(p, p.currentThreshold, base);
   const zeroLimited =
@@ -351,7 +374,7 @@ function PreviewBody({
     setOpened({
       title:
         (p.previousRegion ? M.previousPhotos + ' · ' : '') +
-        M.caption.preview(title, fmt(t), p.automaticPassHeld),
+        M.caption.preview(title, fmt(t), automaticPass && p.automaticPassHeld),
       photos: list,
       caption: (photo) => {
         const row = byId.get(photo.id);
@@ -360,7 +383,7 @@ function PreviewBody({
           truthLabel(row),
           p.task === 'classification' && row.predicted ? M.caption.predicted(row.predicted) : null,
           M.caption.score(p.task, row.score),
-          M.caption.outcome(photoOutcome(p, row, t, false)),
+          M.caption.outcome(modelOutcome(p, t)(row), called),
         ]
           .filter(Boolean)
           .join(' · ');
@@ -388,8 +411,13 @@ function PreviewBody({
         ? M.noDefectPhotos
         : shown.limited
           ? M.limit
-          : M.tileOf(opened_.missed, opened_.defects, '검증 불량', atLeast),
-      photos: cells.defect.pass,
+          : M.tileOf(
+              opened_.missed ?? 0,
+              opened_.defects,
+              '검증 불량',
+              atLeast || opened_.missed === null,
+            ),
+      photos: missedPhotos,
       worseWhenUp: true,
     },
     {
@@ -405,19 +433,35 @@ function PreviewBody({
       photos: cells.good.fail,
       worseWhenUp: false,
     },
-    {
-      key: 'review',
-      label: M.tiles.review,
-      n: opened_.review,
-      was: base.review,
-      sub: countScope.previewReview(
-        opened_.total,
-        p.automaticPassHeld,
-        M.tileReviewSplit(opened_.reviewGood, opened_.reviewDefect),
-      ),
-      photos: [...cells.defect.review, ...cells.good.review],
-      worseWhenUp: false,
-    },
+    automaticPass
+      ? {
+          key: 'review',
+          label: M.tiles.review,
+          n: opened_.review,
+          was: base.review,
+          sub: countScope.previewReview(
+            opened_.total,
+            p.automaticPassHeld,
+            M.tileReviewSplit(opened_.reviewGood, opened_.reviewDefect),
+          ),
+          photos: [...cells.defect.review, ...cells.good.review],
+          worseWhenUp: false,
+        }
+      : {
+          // 자동 합격을 열지 않는 버전: 합격 후보도 사람이 확인하는 실제 장수
+          key: 'review',
+          label: M.tiles.review,
+          n: held_.review,
+          was: heldBase.review,
+          sub: M.tileReviewAll(held_.total),
+          photos: [
+            ...cells.defect.pass,
+            ...cells.defect.review,
+            ...cells.good.review,
+            ...cells.good.pass,
+          ],
+          worseWhenUp: false,
+        },
     {
       key: 'passed',
       label: M.tiles.passed,
@@ -440,7 +484,8 @@ function PreviewBody({
     zones: laneZones(p, lane.key, t),
   }));
   const savedLabel =
-    p.source === 'training'
+    // 합격 기준이 없는 모델은 학습 때 정한 기준이 없다
+    p.source === 'training' && !p.noPassLine
       ? M.control.savedTraining
       : p.source === 'calibration'
         ? M.control.savedCalibration
@@ -468,11 +513,13 @@ function PreviewBody({
           )}
         </div>
       </div>
-      {(p.previousRegion || p.automaticPassHeld || shown.limited > 0) && (
+      {(p.previousRegion || p.automaticPassHeld || !automaticPass || shown.limited > 0) && (
         <div className="tp-notices">
           {p.previousRegion && <p className="tp-notice is-held">{M.previousNote}</p>}
-          {p.automaticPassHeld && !p.previousRegion && (
-            <p className="tp-notice is-held">{M.heldNote(held_.review, held_.total)}</p>
+          {(p.automaticPassHeld || !automaticPass) && !p.previousRegion && (
+            <p className="tp-notice is-held">
+              {(automaticPass ? M.heldNote : M.lockNote)(held_.review, held_.total)}
+            </p>
           )}
           {shown.limited > 0 && (
             <p className="tp-notice is-held" role="status">
@@ -530,16 +577,16 @@ function PreviewBody({
       </div>
 
       <div className="tp-effects stack">
-        {opened_.missed > 0 ? (
+        {opened_.missed ? (
           <section
             className="tp-cost"
             role="alert"
-            aria-label={M.missedCostTitle(opened_.missed, atLeast)}
+            aria-label={M.missedCostTitle(opened_.missed, atLeast, called)}
           >
-            <h3>{M.missedCostTitle(opened_.missed, atLeast)}</h3>
-            <p>{M.missedCost(opened_.missed, opened_.defects, atLeast)}</p>
+            <h3>{M.missedCostTitle(opened_.missed, atLeast, called)}</h3>
+            <p>{M.missedCost(opened_.missed, opened_.defects, atLeast, automaticPass, called)}</p>
             <ul className="tp-cost-photos" aria-label={M.missedListTitle}>
-              {cells.defect.pass.map((row, i) => {
+              {missedPhotos.map((row, i) => {
                 const ref = row.photoId ? charts.photos[row.photoId] : undefined;
                 return (
                   <li key={row.photoId ?? `row-${i}`}>
@@ -549,7 +596,7 @@ function PreviewBody({
                       onClick={() =>
                         show(
                           M.missedListTitle,
-                          cells.defect.pass.slice(i).concat(cells.defect.pass.slice(0, i)),
+                          missedPhotos.slice(i).concat(missedPhotos.slice(0, i)),
                         )
                       }
                     >
@@ -565,6 +612,7 @@ function PreviewBody({
         ) : opened_.defects === 0 ? (
           <p className="small muted">{M.noDefects}</p>
         ) : (
+          opened_.missed === 0 &&
           !p.previousRegion &&
           !shown.limited &&
           !testMissed && (
@@ -578,11 +626,13 @@ function PreviewBody({
           <p
             data-testid="tp-test"
             role={testMissed ? 'alert' : 'status'}
-            className={testMissed ? 'tp-cost' : testErrors ? 'small warn-text' : 'small'}
+            className={
+              testMissed ? 'tp-cost' : testErrors || p.testUnavailable ? 'small warn-text' : 'small'
+            }
           >
             {testErrors != null && <>{classReview.count(testErrors)} · </>}
-            {M.testImpact(point?.test, now?.test)}
-            {point?.test && p.automaticPassHeld && ` ${countScope.testAssumed}`}
+            {testText(point)}
+            {automaticPass && point?.test && p.automaticPassHeld && ` ${countScope.testAssumed}`}
           </p>
         )}
       </div>
@@ -625,7 +675,7 @@ function PreviewBody({
           xLabel={M.xLabel[p.task]}
           noneLabel={M.noneLabel[p.task]}
           showNone={p.task === 'detection'}
-          held={p.automaticPassHeld}
+          held={!automaticPass || p.automaticPassHeld}
           summary={M.chartSummary(
             laneViews.map((l) => l.label).join(', '),
             opened_.total,
@@ -633,7 +683,11 @@ function PreviewBody({
             fmt(t),
           )}
           onAxis={setAxis}
-          onThreshold={(v) => setT(p.sweep[sweepIndex(p.sweep, v)]?.threshold ?? v)}
+          {...(p.noPassLine
+            ? {}
+            : {
+                onThreshold: (v: number) => setT(p.sweep[sweepIndex(p.sweep, v)]?.threshold ?? v),
+              })}
           onOpen={(photos, title) => show(title, photos)}
         />
         <ul className="tp-legend">
@@ -654,51 +708,66 @@ function PreviewBody({
             {M.legend.saved}
           </li>
         </ul>
-        <div className="tp-control">
-          <label htmlFor={`tp-range-${project.id}`}>{M.control.label}</label>
-          <input
-            id={`tp-range-${project.id}`}
-            type="range"
-            min={domain.from}
-            max={domain.to}
-            step="any"
-            // 손잡이의 가운데가 그래프의 기준선과 같은 자리에 온다
-            style={
-              axis ? { marginLeft: axis.left - THUMB / 2, width: axis.width + THUMB } : undefined
-            }
-            value={t}
-            disabled={save.isPending}
-            aria-valuetext={M.control.value(fmt(t))}
-            onChange={(e) => setT(nearestThreshold(selectable, e.target.valueAsNumber) ?? t)}
-            onKeyDown={(e) => {
-              if (e.altKey || e.ctrlKey || e.metaKey) return;
-              const next = thresholdByKey(selectable, t, e.key, domain);
-              if (next === undefined) return;
-              e.preventDefault();
-              setT(next);
-            }}
-          />
-          <output className="tp-value" htmlFor={`tp-range-${project.id}`} data-testid="tp-value">
-            {fmt(t)}
-          </output>
-        </div>
-        <div className="tp-jumps">
-          <LinkButton onClick={() => setT(p.currentThreshold)}>
-            {savedLabel(fmt(p.currentThreshold))}
-          </LinkButton>
-          {incomplete ? null : p.zeroMissThreshold !== null ? (
-            <LinkButton onClick={() => setT(p.zeroMissThreshold as number)}>
-              {zeroLimited ? M.control.jumpLimited : M.control.jumpZero} {fmt(p.zeroMissThreshold)}
-            </LinkButton>
-          ) : (
-            <span className="muted">{opened_.defects ? M.control.zeroNone : M.noDefects}</span>
-          )}
-          {p.selectedThreshold !== p.currentThreshold && (
-            <LinkButton onClick={() => setT(p.selectedThreshold)}>
-              {M.control.server(fmt(p.selectedThreshold))}
-            </LinkButton>
-          )}
-        </div>
+        {p.noPassLine ? (
+          <p className="small" data-testid="tp-no-line">
+            {M.control.noLine}
+          </p>
+        ) : (
+          <>
+            <div className="tp-control">
+              <label htmlFor={`tp-range-${project.id}`}>{M.control.label}</label>
+              <input
+                id={`tp-range-${project.id}`}
+                type="range"
+                min={domain.from}
+                max={domain.to}
+                step="any"
+                // 손잡이의 가운데가 그래프의 기준선과 같은 자리에 온다
+                style={
+                  axis
+                    ? { marginLeft: axis.left - THUMB / 2, width: axis.width + THUMB }
+                    : undefined
+                }
+                value={t}
+                disabled={save.isPending}
+                aria-valuetext={M.control.value(fmt(t))}
+                onChange={(e) => setT(nearestThreshold(selectable, e.target.valueAsNumber) ?? t)}
+                onKeyDown={(e) => {
+                  if (e.altKey || e.ctrlKey || e.metaKey) return;
+                  const next = thresholdByKey(selectable, t, e.key, domain);
+                  if (next === undefined) return;
+                  e.preventDefault();
+                  setT(next);
+                }}
+              />
+              <output
+                className="tp-value"
+                htmlFor={`tp-range-${project.id}`}
+                data-testid="tp-value"
+              >
+                {fmt(t)}
+              </output>
+            </div>
+            <div className="tp-jumps">
+              <LinkButton onClick={() => setT(p.currentThreshold)}>
+                {savedLabel(fmt(p.currentThreshold))}
+              </LinkButton>
+              {incomplete ? null : p.zeroMissThreshold !== null ? (
+                <LinkButton onClick={() => setT(p.zeroMissThreshold as number)}>
+                  {zeroLimited ? M.control.jumpLimited : M.control.jumpZero}{' '}
+                  {fmt(p.zeroMissThreshold)}
+                </LinkButton>
+              ) : (
+                <span className="muted">{opened_.defects ? M.control.zeroNone : M.noDefects}</span>
+              )}
+              {p.selectedThreshold !== p.currentThreshold && (
+                <LinkButton onClick={() => setT(p.selectedThreshold)}>
+                  {M.control.server(fmt(p.selectedThreshold))}
+                </LinkButton>
+              )}
+            </div>
+          </>
+        )}
         {p.zeroMissThreshold !== null && !zeroLimited && !incomplete && (
           <p className="small muted">{M.control.boundary}</p>
         )}
@@ -727,15 +796,16 @@ function PreviewBody({
                 <tr key={truth}>
                   <th scope="row">{M.matrix[truth]}</th>
                   {outcomes.map((o) => {
-                    const photos = cells[truth][o];
-                    const tag =
-                      truth === 'defect' && o === 'pass'
-                        ? M.matrix.missedTag
-                        : truth === 'good' && o === 'fail'
-                          ? M.matrix.rejectedTag
-                          : null;
+                    const missedCell = truth === 'defect' && o === 'pass';
+                    const photos = missedCell ? missedPhotos : cells[truth][o];
+                    const count = missedCell ? opened_.missed : photos.length;
+                    const tag = missedCell
+                      ? M.matrix.missedTag
+                      : truth === 'good' && o === 'fail'
+                        ? M.matrix.rejectedTag
+                        : null;
                     const cls =
-                      truth === 'defect' && o === 'pass' && photos.length
+                      missedCell && count
                         ? 'is-missed'
                         : truth === 'good' && o === 'fail' && photos.length
                           ? 'is-rejected'
@@ -756,13 +826,13 @@ function PreviewBody({
                             {tag && <small className="tp-tag">{tag}</small>}
                           </button>
                         ) : (
-                          <span>0</span>
+                          <span>{count ?? M.unmeasured}</span>
                         )}
                       </td>
                     );
                   })}
                   <td>
-                    <span>{outcomes.reduce((n, o) => n + cells[truth][o].length, 0)}</span>
+                    <span>{opened_[truth === 'good' ? 'good' : 'defects']}</span>
                   </td>
                 </tr>
               ))}
@@ -773,7 +843,8 @@ function PreviewBody({
           {p.previousRegion && <p className="small muted">{M.previousSave}</p>}
           <p className="small">
             {savedLabel(fmt(p.currentThreshold))}
-            {p.selectedThreshold !== p.currentThreshold &&
+            {!p.noPassLine &&
+              p.selectedThreshold !== p.currentThreshold &&
               ` · ${M.control.server(fmt(p.selectedThreshold))}`}
           </p>
           {block === 'same' && (resetBlock === 'looser' || resetBlock === 'more_missed') && (
@@ -781,7 +852,7 @@ function PreviewBody({
               {resetBlock === 'looser' ? M.resetLooser : M.blocked.more_missed}
             </p>
           )}
-          {block && block !== 'same' && (
+          {block && block !== 'same' && !(p.noPassLine && block === 'training_cutoff') && (
             <p className="small muted" role="note" data-testid="tp-block">
               {M.blocked[block]}
             </p>
@@ -832,14 +903,13 @@ function PreviewBody({
                     photoCount(saved.rejected, saved.limited),
                     photoCount(shown.rejected, shown.limited),
                   ],
-                  [base.review, opened_.review],
+                  automaticPass ? [base.review, opened_.review] : [heldBase.review, held_.review],
+                  automaticPass,
                 )}
             {test && (
-              <strong
-                className={proposed?.test?.missed ? 'bad tp-confirm-test' : 'tp-confirm-test'}
-              >
+              <strong className={proposedMissed ? 'bad tp-confirm-test' : 'tp-confirm-test'}>
                 {testErrors != null && <>{classReview.count(testErrors)} · </>}
-                {M.testImpact(proposed?.test, now?.test)}
+                {testText(proposed)}
               </strong>
             )}
             {p.previousRegion && <strong className="tp-confirm-test">{M.previousNote}</strong>}

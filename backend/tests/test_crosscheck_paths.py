@@ -33,7 +33,8 @@ from backend.tests.test_crosscheck_verdict import (
 from backend.tests.test_getitune_journey import daemon, trained, unlearned_is_kept  # noqa: F401  (fixtures)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
-pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+# The stops of a model's own pass and the pass path of the line are the subject; the product releases neither yet.
+pytestmark = pytest.mark.usefixtures("line_passes", "opened_release")
 
 # What a person states to pass a line record whose photo was not kept.
 PART_CHECKED = dict(partChecked=True, note="부품을 꺼내 직접 확인했습니다.")
@@ -45,6 +46,13 @@ def until(predicate, seconds=20):
     while not predicate():
         assert time.monotonic() < deadline
         time.sleep(.05)
+
+
+def publish(path, data):
+    """Puts a photo under its final name in one step, as a sender does for a watch with ``rename``: one without a completion
+    signal gives no pass by itself."""
+    (path.parent / "next.tmp").write_bytes(data)
+    os.replace(path.parent / "next.tmp", path)
 
 
 @pytest.fixture
@@ -66,14 +74,15 @@ def watching(tmp_path, monkeypatch):
     with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
         _, base, project = goodbad(app, api, "실시간 검사")
 
-        def start():
+        def start(publication="rename"):
+            """By default with a completion signal: a photo taken in without one never passes by itself."""
             started = api.post(base + "/models/model/inspections/watch",
-                               json={"folder": "cam", "quietSeconds": .1, "copyTo": "sorted"})
+                               json={"folder": "cam", "quietSeconds": .1, "copyTo": "sorted", "publication": publication})
             assert started.status_code == 202, started.text
             return base + "/inspections/" + started.json()["id"]
 
         def drop(name, value, note=None):
-            (inbox / name).write_bytes(shade(value, note))
+            publish(inbox / name, shade(value, note))
 
         def copies():
             # A copy is written under a hidden temporary name first; that is no copy yet.

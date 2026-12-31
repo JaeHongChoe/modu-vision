@@ -20,9 +20,11 @@ async function sampleResult(page: Page) {
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(
+  await expect(page.locator('[data-figure="miss"]')).toHaveText('불량 1장을 놓쳤습니다.');
+  await expect(page.getByTestId('stored-summary')).toHaveText(
     '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
   );
+  await expect(page.getByTestId('stored-summary')).toBeInViewport();
 }
 
 /** 자동 합격이 열린 장면에서 검사한다 (보류면 합격 후보도 모두 재검이 되어 숫자가 달라진다) */
@@ -60,23 +62,13 @@ test.describe('한 장씩 확인', () => {
     await expect(page.getByText('확인 단축키 보기')).toHaveCount(0);
     await page.keyboard.press('?');
     const keys = page.getByRole('dialog');
-    await expect(keys).toContainText('합격으로 확정 (모델이 양품으로 본 사진은 한 번');
+    await expect(keys).toContainText('합격으로 확정 (모델이 합격으로 본 사진은 한 번');
     await expect(keys).toContainText('불합격으로 확정');
     await expect(keys).toContainText('방금 확정한 것 되돌리기');
     await page.keyboard.press('Escape');
     // 사진이 창 높이의 60% 이상을 쓴다
     const photo = (await page.locator('.review .zs-viewport').boundingBox())!;
     expect(photo.height).toBeGreaterThanOrEqual(0.6 * 768);
-    // 순서와 보류는 한 줄이다
-    const notes = page.locator('.review-notes > *');
-    const tops = await notes.evaluateAll((all) =>
-      all.map((n) => {
-        const box = n.getBoundingClientRect();
-        return Math.round(box.top + box.height / 2);
-      }),
-    );
-    expect(tops.length).toBeGreaterThan(1);
-    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(2);
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollHeight - innerHeight))
       .toBeLessThanOrEqual(1);
@@ -315,14 +307,17 @@ test.describe('결과 화면', () => {
   test('놓친 불량의 조치는 확인 요청 하나이고, 이유와 함께 보인다', async ({ page }) => {
     await sampleResult(page);
     const first = page.locator('article.wrong').first();
-    await expect(first.locator('.why').first()).not.toBeEmpty();
+    // 이유는 정답과 모델의 판정, 확신도 한 줄이다. 같은 내용을 문장으로 되풀이하지 않는다
+    await expect(first.locator('.vs')).toHaveText(/정답.*불량.*→.*양품.*확신도 \d+(\.\d)?%/);
     await expect(first.locator('.acts').getByRole('button')).toHaveText(['이름표 확인 요청']);
     await expect(first.getByRole('button', { name: /크게 보기/ })).toBeVisible();
   });
 
   test('정답·오판정은 색 없이도 칸마다 글자로 말한다 (혼동 행렬)', async ({ page }) => {
     await sampleResult(page);
+    await page.locator('.result-figures > summary').click();
     const cm = page.locator('table.cm');
+    await expect(cm).toBeVisible();
     await expect(cm.locator('td.hit .cm-tag').first()).toHaveText('정답');
     await expect(cm.locator('td.miss .cm-tag').first()).toHaveText('오판정');
     const gaps = await cm

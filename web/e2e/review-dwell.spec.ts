@@ -152,6 +152,16 @@ test.describe('확정 입력 보호', () => {
     await expect(page.locator('.review-last')).toContainText(`${first} · 불합격으로 확정`);
     expect(await remaining(page)).toBe(before - 1);
     await expect(review.locator('.decide-saved')).toHaveCount(0);
+    // 꺼진 단추를 누른 것도 받지 않았다고 말하고, 단추는 제자리에 있다. 다음에 받은 누름과 함께 사라진다.
+    const status = review.locator('.decide-status');
+    await expect(status).toContainText('사진이 화면에 나온 직후의 누름은 받지 않았습니다');
+    const place = await reject.boundingBox();
+    await expect(reject).toBeEnabled();
+    await reject.click();
+    await expect.poll(() => remaining(page)).toBe(before - 2);
+    await expect(status).not.toContainText('직후의 누름');
+    await expect(reject).toBeVisible();
+    expect(await reject.boundingBox()).toEqual(place);
   });
 });
 

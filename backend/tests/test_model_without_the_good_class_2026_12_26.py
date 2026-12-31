@@ -20,7 +20,7 @@ from backend.engine.class_semantics import class_semantics_record
 from backend.api.v2.enhancement_options import EnhancementRecipe
 from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_api_v2 import move_photos, photos
-from backend.tests.test_crosscheck_paths import until
+from backend.tests.test_crosscheck_paths import publish, until
 from backend.tests.test_crosscheck_verdict import decide, terminal
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import (  # noqa: F401
     CRACK, DOORS, GOOD, MODEL, OLD, SCRATCH, earlier_version, left_behind, renamed, site,
@@ -85,6 +85,7 @@ CHANGES = [pytest.param(name_taken, OLD, id="name taken"), pytest.param(name_tak
            pytest.param(never_learned, None, id="label never learned")]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("change, name", CHANGES)
 def test_every_photo_goes_to_a_person_at_every_door(site, monkeypatch, change, name):  # noqa: F811
     place = site(OLD)
@@ -218,11 +219,11 @@ def test_a_live_inspection_goes_on_with_a_person_after_the_change(site, monkeypa
     place = site(OLD)
     place.train()
     monkeypatch.setattr(Classifier, "predict", lambda self, image: (CRACK, .99))
-    sent = place.api.post(f"{place.base}/models/{MODEL}/inspections/watch", json=dict(folder="cam", quietSeconds=.1))
+    sent = place.api.post(f"{place.base}/models/{MODEL}/inspections/watch", json=dict(folder="cam", quietSeconds=.1, publication="rename"))
     run = f"{place.base}/inspections/{sent.raise_for_status().json()['id']}"
 
     def photo(number):
-        (place.inbox / f"live-{number}.png").write_bytes(place.picture())
+        publish(place.inbox / f"live-{number}.png", place.picture())
         until(lambda: (view := place.api.get(run).json()).get("processed") == number or view.get("error") or view.get("watchError"), 60)
         items = place.api.get(run + "/photos").json()["items"]
         return {row["name"]: (row["verdict"], row["reasonCode"]) for row in items}
@@ -312,6 +313,7 @@ def test_the_pages_and_the_reports_of_such_a_project_answer(site, monkeypatch): 
 
 # ---------------------------------------------------------------- the line
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("change", [lambda place, monkeypatch: never_learned(place, monkeypatch, None), lambda place, monkeypatch: two_names(place)],
                          ids=["no good class", "two good classes"])
 def test_the_line_refuses_such_a_model(site, monkeypatch, change):  # noqa: F811
@@ -355,6 +357,7 @@ def without_a_role_policy(place):
             state.pop(key, None)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("named", ["good", CRACK])
 def test_naming_the_good_label_that_was_in_force_anyway_changes_nothing(site, monkeypatch, named):  # noqa: F811
     """The known name was the good class when the model was evaluated. Naming another one is a change."""
@@ -373,10 +376,11 @@ def test_naming_the_good_label_that_was_in_force_anyway_changes_nothing(site, mo
         assert answers(place, monkeypatch, "good", CRACK) == {"good": everywhere("OK"), CRACK: everywhere("NG")}
     else:
         assert (after["rule"], after["facts"], after["certification"]["reason"]) == ("held", None, "other_criterion")
-        assert after["certification"]["notice"] == "평가한 뒤 양품 이름표가 바뀌었습니다. 자동 합격을 위해 다시 학습하십시오."
+        assert after["certification"]["notice"] == "평가한 뒤 양품 이름표가 바뀌었습니다. 다시 학습하십시오."
         assert answers(place, monkeypatch, "good", CRACK) == {"good": everywhere("NG"), CRACK: everywhere(*ASKED)}
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_start_that_records_the_good_label_in_force_changes_nothing(site, monkeypatch):  # noqa: F811
     """A good/bad project of an earlier version judged by the known name. The update writes that name down."""
     place = site("good")
@@ -396,6 +400,7 @@ def test_the_start_that_records_the_good_label_in_force_changes_nothing(site, mo
     assert answers(place, monkeypatch, "good", CRACK) == {"good": everywhere("OK"), CRACK: everywhere("NG")}
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("good", ["good", OLD])
 def test_a_project_without_a_role_policy_keeps_its_fallback(site, monkeypatch, good):  # noqa: F811
     place = site(good)
@@ -406,6 +411,7 @@ def test_a_project_without_a_role_policy_keeps_its_fallback(site, monkeypatch, g
     assert found == {good: everywhere("OK" if known else None), CRACK: everywhere("NG" if known else None)}
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_model_that_knows_a_standing_earlier_name_passes(site, monkeypatch):  # noqa: F811
     place = site(OLD)
     place.train()

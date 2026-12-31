@@ -56,6 +56,8 @@ REASONS = {  # the same sentences as the screen (web/src/messages.explanation.ts
     "busy": "다른 사진을 계산하는 중입니다. 잠시 뒤 다시 켜십시오.",
     "failed": "이 사진은 표시할 수 없습니다.",
     "second_check": "두 사람 확인이 끝나면 볼 수 있습니다.",
+    # For somebody who may be the second person and is not told that a first one has answered: the same before and after that.
+    "undecided": "이 사진의 판정이 끝나면 볼 수 있습니다.",
     "blind_sample": "같은 사진이 표본 확인을 기다립니다. 그 사진의 판정을 확정하면 볼 수 있습니다.",
     model_binding.REASON: "검사한 뒤에 모델 파일이 바뀌어 표시할 수 없습니다.",
     "photo_changed": "검사한 뒤에 보관된 사진이 바뀌어 표시할 수 없습니다.",
@@ -64,6 +66,7 @@ REASONS = {  # the same sentences as the screen (web/src/messages.explanation.ts
 }
 # What an evaluation says instead: its photos are evaluated again, not inspected again.
 EVALUATED = {
+    "not_evaluated": "이 사진은 이번 평가 대상에 포함되지 않았습니다.",
     "model_missing": "평가한 모델을 찾을 수 없어 표시할 수 없습니다.",
     model_binding.REASON: "평가한 뒤에 모델 파일이 바뀌어 표시할 수 없습니다. 다시 평가하면 볼 수 있습니다.",
     "photo_changed": "평가한 뒤에 사진이 바뀌어 표시할 수 없습니다.",
@@ -71,7 +74,7 @@ EVALUATED = {
 }
 # A retry can succeed; every other reason is a property of the stored model and photo.
 TRANSIENT = {"time_limit", "busy", "failed"}
-WITHHELD = {"second_check", "blind_sample", model_binding.REASON, "photo_changed", "unrecorded", "answer_changed"}
+WITHHELD = {"second_check", "undecided", "blind_sample", model_binding.REASON, "photo_changed", "unrecorded", "answer_changed"}
 _known = OrderedDict()
 _known_guard = threading.Lock()
 
@@ -261,6 +264,13 @@ def _evaluated_with(project, model_id, entry, photo_id):
 
     entry = stored_results.row(project, model_id, entry)
     member = _members(entry).get(photo_id)
+    if member is None:
+        # The reader drops a row without a prediction. Only the frozen split proves the photo was out of scope.
+        split = (entry.get("evaluation") or {}).get("split")
+        if split in ("val", "test") and (digest := entry.get("manifestDigest")):
+            photo = model_manifests.read(project, digest)["state"]["photos"].get(photo_id)
+            if not photo or photo.get("split") != split:
+                raise Unavailable("not_evaluated")
     if not member or not member[1]:
         raise Unavailable("no_prediction")
     answer, noted = member[1], (entry.get("evaluation") or {}).get(model_binding.EVALUATED)
@@ -286,7 +296,7 @@ def _evaluated_with(project, model_id, entry, photo_id):
     raise Unavailable(model_binding.REASON if noted else "unrecorded")
 
 
-def _result_source(project, model_id, photo_id, reader):
+def _result_source(project, model_id, photo_id, request):
     from . import inspection_region, model_manifests, photo_pages
     entry = _ready(project, model_id)
     if not supported(_model(project, model_id)):
@@ -314,7 +324,7 @@ def _result_source(project, model_id, photo_id, reader):
 
     def check():
         _same_model(project, model_id, noted)
-        explanation_access.require_free(project, reader, current())
+        explanation_access.require_free(project, request, current())
 
     return model, current(), target, state.get(inspection_region.APPLIED), check
 
@@ -334,7 +344,7 @@ def _saved_overlay(grid, data):
         return overlay(grid, ImageOps.exif_transpose(source).size)
 
 
-def _inspection_source(project, jid, pid, archives, reader):
+def _inspection_source(project, jid, pid, archives, request):
     from . import field_evidence
     from . import inspection, inspection_region
     from .original_input import stored_issue
@@ -350,7 +360,9 @@ def _inspection_source(project, jid, pid, archives, reader):
         row = db.execute("SELECT * FROM photos WHERE id=?", (pid,)).fetchone()
         if not row or not row["result"]:
             raise Unavailable("no_prediction")
-        if explanation_access.awaiting_second(db, state, jid, reader, [pid]):
+        if explanation_access.unsettled(db, state, jid, request, [pid]):
+            raise Unavailable("undecided")
+        if explanation_access.awaiting_second(db, state, jid, inspection.actor(request), [pid]):
             raise Unavailable("second_check")
         details = inspection.carry.read(db, pid) or {}
         item = inspection.checked_result(inspection.values(row), details)
@@ -382,7 +394,7 @@ def _inspection_source(project, jid, pid, archives, reader):
                 raise Unavailable("unrecorded")
             if _read(path) != data or explanation_access.picture(data) != details["pixels"]:
                 raise Unavailable("photo_changed")
-            explanation_access.require_free(project, reader, data, row=(jid, pid))
+            explanation_access.require_free(project, request, data, row=(jid, pid))
 
         return _SavedMap(item["classificationCAM"]), data, item["prediction"], region, check_saved
     model = _load(project, model_id, details.get("mapModel"))
@@ -392,19 +404,17 @@ def _inspection_source(project, jid, pid, archives, reader):
         current = _read(path)
         explanation_access.require_recorded(project, model_id, details, current)
         # The row itself is asked in its own run: that holds even where the ledger's index is behind.
-        explanation_access.require_free(project, reader, current, row=(jid, pid))
+        explanation_access.require_free(project, request, current, row=(jid, pid))
 
     return model, _read(path), item["prediction"], region, check
 
 
 def _inspected(jid, pid, request):
-    from .inspection import actor
-    return lambda project: _inspection_source(project, jid, pid, request.state.inspection_archives, actor(request))
+    return lambda project: _inspection_source(project, jid, pid, request.state.inspection_archives, request)
 
 
 def _evaluated(model_id, photo_id, request):
-    from .inspection import actor
-    return lambda project: _result_source(project, model_id, photo_id, actor(request))
+    return lambda project: _result_source(project, model_id, photo_id, request)
 
 
 def _answer(request, source, url, *, evaluation=False, picture=False, wanted=None):
@@ -433,6 +443,8 @@ def _answer(request, source, url, *, evaluation=False, picture=False, wanted=Non
         png, reason = None, "failed"
     except Unavailable as exc:
         png, reason = None, str(exc)
+        if reason == "second_check":
+            reason = explanation_access.reason_for(store.metadata(routes._project(request, read_only=True))[0], request, reason)
     except Exception:
         logging.getLogger(__name__).exception("Classification map unavailable")
         png, reason = None, "failed"
@@ -564,16 +576,16 @@ def uploaded_preview(project_id: str, model_id: str, key: str, request: Request)
 
 
 def _require_free_preview(project, request, path):
-    from .inspection import actor
     with Image.open(path) as image:
         image.load()
         record = json.loads(image.info.get(PREVIEW) or "null")
     if record and record["kind"] == "photo":
         return
     if record:
-        waiting = explanation_access.held_by(project, store.metadata(project)[0], actor(request),
+        waiting = explanation_access.held_by(project, store.metadata(project)[0], request,
                                              record["picture"], file=record["file"])
     else:  # saved by an earlier version, which did not write down whether it is a map and of which photo
         waiting = explanation_access.anything_waits(project)
     if waiting:
+        waiting = explanation_access.reason_for(store.metadata(project)[0], request, waiting)
         raise ApiV2Error(422, "explanation_unavailable", REASONS[waiting])

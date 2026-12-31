@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
-from . import own_page
+from . import own_page, records_preparing
 
 FOLDERS = {"start_watch", "inspect_folder", "copy_inspection"}
 RETIRE = {"archive_inspection", "delete_inspection"}
@@ -146,14 +146,15 @@ def _holds_passes(project, jid):
 
 
 def _run(project, user, name, target, state):
-    from backend.api.v2 import access, inspection
+    from backend.api.v2 import access, held_now, inspection
     from backend.engine.job_store import ledger
 
     jid = target["jid"]
     archive = state.get("archivedInspections", {}).get(jid)
     _require(not (archive and archive.get("deletedAt")), DELETED)
     root = inspection.receipt(project, jid)
-    status = inspection.status(root, check_state=state)
+    # With what holds a pass from outside the inspection, so the card says the numbers of the page.
+    status = inspection.status(root, check_state=state, held_passes=held_now.read(project, state))
     watch = status.get("watch")
     running = ledger().get(jid).state in ("accepted", "running")
     if name == "watch_control":
@@ -237,6 +238,7 @@ def operation_preview(core, user, name, target):
             info.update(_directories(request, name, target))
         return info
     except ApiV2Error as exc:
+        records_preparing.refused(exc.status, exc.code)
         if exc.status == 404:
             raise HTTPException(422, UNAVAILABLE) from None
         raise HTTPException(exc.status, exc.message) from None

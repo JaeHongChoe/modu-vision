@@ -13,7 +13,7 @@ import './run-read-error.css';
 /** 저장하지 못한 사진의 수와 앞 세 이름, 첫 사진을 여는 단추 */
 function Unstored({ names, open }: { names: string[]; open: () => void }) {
   const line = useRef<HTMLDivElement>(null);
-  usePressAfterMove(line);
+  usePressAfterMove(line, true);
   return (
     <div ref={line} className="unsaved-decisions small" role="status" data-keep-clear="">
       {names[0] !== undefined && (

@@ -5,15 +5,16 @@ import { UnsavedNotice } from './UnsavedNotice';
 import { useAnswerSeen } from '../access/unsavedAnswers';
 import { readError } from '../../messages.sfRun';
 import { storageWarning } from '../../api/errors';
-import { CurrentSecondCheck } from './SecondCheckNotice';
+import { CurrentSecondCheck, tellsSecondCheck } from './SecondCheckNotice';
 import { HeldPhoto } from './ReviewClaim';
 import { ReviewedRegion } from './InspectionRegionNotice';
 import { RegionLegend, RegionOutline } from './RegionOutline';
 import { useAccount, usePersonName } from '../TeamSession';
 import { CheckIcon, SortIcon } from '../../components/icons';
+import { mayTakeFocus } from '../../assistant/keepFocus';
 import { evidence as E } from '../../messages.evidence';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
-import { HeldNote } from '../result/PassEvidence';
+import { HeldNote, isHeld } from '../result/PassEvidence';
 import {
   ExplanationControls,
   ExplanationLayer,
@@ -23,7 +24,6 @@ import { weak as W } from '../../messages.weak';
 import {
   type ReactNode,
   useContext,
-  useSyncExternalStore,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -83,12 +83,14 @@ import {
   reviewPrefetchCount,
   reviewRunStatus,
   reviewReason,
+  shortHold,
   unsupportedPhoto,
   nextPending,
   step,
   suspicionLevel,
 } from '../../domain/inspection';
 import { CarryPanel } from './CarryPanel';
+import { useReception } from './useReception';
 import { EarlierVerdict } from './EarlierVerdict';
 import { LastSettlement, SettlePanel } from './SettlePanel';
 import { common, inspection as M, photoPreparation } from '../../messages';
@@ -124,14 +126,14 @@ import {
   type PassButton,
 } from '../../domain/reviewOpinion';
 import { intoView, onePress, useReviewSteps } from './useReviewSteps';
-import { afterUndo, nextStep, previousStep, type Step } from '../../domain/reviewSteps';
+import { afterUndo, endsOn, nextStep, previousStep, type Step } from '../../domain/reviewSteps';
 import { reviewSteps as ST } from '../../messages.steps';
 import { shortcutKey } from '../../domain/reviewKeys';
 import { returnedCause, returnedWithoutCause } from '../../domain/returnedPass';
 import { reviewNext as RN } from '../../messages.reviewnext';
 import { AfterSettlement, CopyAway, NextRun, ReviewEnd, answerCounts } from './ReviewNext';
-import { useSecondCheckOn } from './useSecondCheckOn';
 import { DefinitionToggle, useDefinition } from './Definition';
+import { WithdrawalMark, WithdrawalOfRun } from './WithdrawalWarnings';
 
 /** 되돌리기 단추의 일: 본인의 확정을 되돌리거나, 다른 사람의 확정에 다른 의견을 기록한다. */
 const undoAct = (row: InspectionRow) => (row.undoRecords === 'disagreement' ? 'dispute' : 'undo');
@@ -227,8 +229,7 @@ export function ReviewMode({
     else if (loaded[i]!.decisionRevision < item.decisionRevision) loaded[i] = item;
   }
   const person = usePersonName();
-  const team = useSecondCheckOn(project.id);
-  const runStatus = reviewRunStatus(run);
+  const runStatus = reviewRunStatus(run, useReception(project.id, [run]).of(run.id));
   const notify = useDismissibleToast();
   const {
     last: latest,
@@ -266,19 +267,16 @@ export function ReviewMode({
   const summary = useInspection(project.id, run.id);
   const summaryAt = summary.dataUpdatedAt;
   const readLost = disconnected(summary.error) || disconnected(linkedError);
-  const online = useSyncExternalStore(
-    (listen) => onlineManager.subscribe(listen),
-    () => onlineManager.isOnline(),
-    () => true,
+  // 브라우저가 연결이 끊겼다고 알리면 서버에 물어본다. 판정을 막는 것은 닿지 않은 요청이며 그 표시가 아니다. 다시 연결되었을
+  // 때에는 모든 조회가 스스로 다시 읽는다. 가고 있는 조회는 끊지 않는다: 안내가 두 번 나타나면 누름을 그만큼 더 거절한다.
+  const { refetch: askServer } = summary;
+  useEffect(
+    () => onlineManager.subscribe((online) => void (online || askServer({ cancelRefetch: false }))),
+    [askServer],
   );
   const offline =
     !secondCheck &&
-    (!online ||
-      readLost ||
-      summary.isPaused ||
-      lostAt > summaryAt ||
-      disconnected(more?.error) ||
-      disconnected(more?.syncError));
+    (readLost || lostAt > summaryAt || disconnected(more?.error) || disconnected(more?.syncError));
   const retryRows = useRef(more);
   retryRows.current = more;
   useEffect(() => {
@@ -336,6 +334,8 @@ export function ReviewMode({
     const el = root.current;
     if (!el) return;
     const active = document.activeElement;
+    // 사진이 늦게 준비되거나 바뀌어도 도우미에 적고 있는 사람의 초점은 가져오지 않는다. 가져오면 이어서 누른 키가 판정이 된다.
+    if (!force && !mayTakeFocus()) return;
     if (!force && active && active !== document.body && active !== el && el.contains(active)) {
       if (!active.classList.contains('zs-viewport')) return;
     }
@@ -992,6 +992,7 @@ export function ReviewMode({
   if (!row)
     return (
       <Card pad className="stack">
+        <WithdrawalOfRun projectId={project.id} run={run.id} />
         <p>{M.reviewStartNone}</p>
         <div>
           <Button onClick={onClose}>{closeLabel}</Button>
@@ -1038,6 +1039,15 @@ export function ReviewMode({
           row.failThreshold !== undefined
         ? RF.opinion.bandReview
         : reviewReason(row);
+  /** 사진 위의 보류 안내가 이번 버전의 문장을 이미 말하는 때에는 짧은 표시로 쓴다 */
+  const shownReason =
+    modelReason &&
+    !sorting &&
+    !check &&
+    !period?.label &&
+    (run.automaticPassHeld ?? isHeld(project))
+      ? shortHold(modelReason)
+      : modelReason;
   /** 합격으로 판정했지만 지금은 재검인 사진: 무엇을 기다리는지가 지금의 이유다 */
   const stopped = !rejectOnly && !!row.recordedVerdict && !!row.handoutStop?.message;
   const again = rejectOnly
@@ -1046,12 +1056,13 @@ export function ReviewMode({
       : carryNotice.recheckReason.record_unmatched
     : (returned ?? (opinionsDiffer(row) && isPending(row) ? RF.returned : null));
   /** 위에 다른 이유를 적었거나 확정한 사진이면 모델의 이유는 아래에 처음의 이유로 적는다 */
-  const firstReason = again || stopped || (confirmed && !independent) ? modelReason : null;
+  const firstReason = again || stopped || (confirmed && !independent) ? shownReason : null;
   /** 이 창에서 저장한 판정: 이 사람이 누른 대로 센다 */
   const given = [...saved.keys()].map((id) => answers.current.get(id));
   const finished = !check && !more?.syncError && !undoing && closing;
-  /** 확정할 것이 없는 마지막 사진: 단추 자리에서 마쳤다고 말한다. 되짚어 보는 사진에는 그 사진의 단추를 둔다. */
-  const endsHere = finished && !rowPending && opened.from === null;
+  /** 확정할 것이 없는 마지막 사진: 단추 자리에서 마쳤다고 말한다. 되짚어 보는 사진은 endsOn이
+   *  정한다. */
+  const endsHere = finished && !rowPending && endsOn(opened, decided);
   return (
     <div
       className="review"
@@ -1150,6 +1161,7 @@ export function ReviewMode({
           </Button>
         </div>
       </div>
+      <WithdrawalOfRun projectId={project.id} run={run.id} />
       <div className="review-notes">
         {more?.syncError && (
           <p className="small form-error" role="alert">
@@ -1302,7 +1314,7 @@ export function ReviewMode({
               <RecordedVerdict row={row} />
             ) : again || (modelReason && (!confirmed || independent)) ? (
               <p className="review-why small">
-                <span className="muted">{RF.reasonTitle}</span> {again ?? modelReason}
+                <span className="muted">{RF.reasonTitle}</span> {again ?? shownReason}
               </p>
             ) : null}
             {isAuditSample(row) && (
@@ -1317,6 +1329,7 @@ export function ReviewMode({
           <div className="review-info">
             <div className="row review-verdict">
               <VerdictBadge tone={tone}>{word}</VerdictBadge>
+              <WithdrawalMark projectId={project.id} run={run.id} photo={row.id} />
               {row.needsReview && <Pill tone="warn">{M.decisionRecheck}</Pill>}
               {patch && <Pill tone="warn">{M.experimentalTag}</Pill>}
               {!blind && !independent && project.task !== 'anomaly' && ranked && rank && (
@@ -1498,7 +1511,10 @@ export function ReviewMode({
                   </span>
                 </p>
               )}
-              {!settlesHere && <DefinitionToggle definition={definition} />}
+              {/* 마친 뒤에는 정할 것이 없다. 펼쳐 둔 정의는 접을 수 있게 남긴다. */}
+              {!settlesHere && (!endsHere || definition.open) && (
+                <DefinitionToggle definition={definition} />
+              )}
               {finished && (endsHere || rowPending) && (
                 <ReviewEnd
                   waiting={!!(recheckLeft || unchecked || rejects.others)}
@@ -1509,6 +1525,7 @@ export function ReviewMode({
                   }
                   next={<NextRun projectId={project.id} run={run} takes={takes} />}
                   backLabel={returnToToday ? M.reviewToday : RF.doneBack}
+                  backShort={returnToToday ? M.reviewToday : RF.doneBackShort}
                   onBack={() => {
                     if (takes('leave')) onClose();
                   }}
@@ -1530,7 +1547,6 @@ export function ReviewMode({
                       </Link>
                     </p>
                   ) : (
-                    team &&
                     [...saved.values()].some((r) => r.secondCheck === 'pending') && (
                       <p className="small">{RF.doneTeam}</p>
                     )
@@ -1542,6 +1558,11 @@ export function ReviewMode({
                   className="row decide-buttons"
                   ref={kinds.group}
                   onScroll={sorting ? kinds.scrolled : undefined}
+                  onPointerDownCapture={(e) => {
+                    const off = (e.target as Element).closest('button')?.disabled;
+                    if (off && rowPending && !undoing && !imageFailed && armed !== row.id)
+                      confirmGate.tooSoon();
+                  }}
                 >
                   {choices.map((c, i) => {
                     const text = sorting
@@ -1642,9 +1663,7 @@ export function ReviewMode({
                     </span>
                     {!canUndo(row) && !rejectOnly && <span className="muted">{RF.noUndo}</span>}
                     <span className="muted">
-                      {!canUndo(row) ? null : team &&
-                        !processFailed &&
-                        (!mine || row.secondCheck) ? (
+                      {!canUndo(row) ? null : !processFailed && tellsSecondCheck(run, row, mine) ? (
                         <CurrentSecondCheck projectId={project.id} run={run} row={row} />
                       ) : (
                         !mine && RF.savedNote

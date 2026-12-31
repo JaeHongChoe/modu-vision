@@ -77,7 +77,7 @@ export const settings = {
   singleLead: '이 프로젝트의 검사 기준, 이름표 품질과 검사 영역을 관리합니다.',
   teamLead: '이 프로젝트의 검사 기준, 접근 권한, 확인 규칙과 현장 연동을 관리합니다.',
   back: '오늘',
-  backToResult: '결과 확인으로 돌아가기',
+  backToResult: '결과 확인',
   backToResultAfterSave: '결과 확인으로 이동',
   saving: '저장 중…',
 
@@ -169,9 +169,11 @@ export const settings = {
         ? '이미 내린 판정 중 재검이 되는 합격은 없습니다. 켠 뒤에 내리는 합격은 모두 두 번째 확인을 기다립니다.'
         : [
             `지금 합격인 판정 ${r.ended}건이 재검이 됩니다.`,
-            // 기다리는 판정에는 다른 이유로 이미 재검인 것도 있다. 그래서 위의 수보다 클 수 있다.
+            // 기다리는 판정에는 다른 이유로 이미 재검인 것도 있을 수 있다. 그때만 위의 수보다 큰 까닭을 말한다.
             r.waiting > 0 &&
-              `한 사람이 합격으로 확정한 판정 ${r.waiting}건은 두 번째 확인을 기다리며, 이 수에는 이미 재검인 판정도 들어 있습니다.`,
+              `한 사람이 합격으로 확정한 판정 ${r.waiting}건은 두 번째 확인을 기다립니다.${
+                r.waiting > r.ended - r.fallen ? ' 이 수에는 이미 재검인 판정도 들어 있습니다.' : ''
+              }`,
             deletedInspection.beforeSwitch(r.ended, r.deleted ?? 0),
             r.fallen > 0 &&
               `모델의 합격 ${r.fallen}건은 한 사람만 확인한 불량이 자동 합격의 근거에서 빠져 재검이 됩니다.`,
@@ -182,7 +184,7 @@ export const settings = {
             r.notices > 0
               ? `통보 주소에는 정정 통보 ${r.notices}건을 보냅니다.`
               : '통보 주소에 새로 보내는 정정 통보는 없습니다.',
-            '라인 장비가 이미 받은 답은 바뀌지 않으며, 다음 공정으로 넘어간 부품은 통보로 되돌아오지 않습니다.',
+            '이미 다음 공정으로 넘어간 부품은 통보로 되돌아오지 않습니다.',
           ]
             .filter(Boolean)
             .join(' '),
@@ -328,6 +330,13 @@ export const settings = {
     whoUnknown: '기록 없음',
     lead: '키 수는 회수하지 않은 라인 키의 수입니다. 장비의 사진 도착과 입력 중지 여부는 운영 현황에서 확인하십시오.',
     failed: '라인 연동 상태를 읽지 못했습니다.',
+    /** 라인 연동을 제공하지 않는 버전 */
+    notices: {
+      summary: '통보 설정',
+      note: '통보 방식(웹훅, 메일)을 확인합니다.',
+      failed: '통보 설정을 읽지 못했습니다.',
+      keysLeft: (n: number) => `회수하지 않음 ${num(n)}개`,
+    },
     overview: '운영 현황',
     manage: '관리 화면에서 바꾸기',
   },
@@ -336,12 +345,48 @@ export const settings = {
     title: '프로젝트 설정은 담당자가 바꿉니다',
     refresh: '내 권한 다시 확인',
     body: (role: string) =>
-      `이 프로젝트에서 내 역할은 ‘${role}’입니다. 프로젝트 소유자의 역할을 복구하려면 서버 관리자에게 요청하십시오. 그 밖의 구성원 역할은 프로젝트 담당자도 바꿀 수 있습니다.`,
+      `이 프로젝트에서 내 역할은 ‘${role}’입니다. 설정이나 역할을 바꾸려면 프로젝트 담당자나 서버 관리자에게 요청하십시오.`,
     back: '오늘로',
   },
 } as const;
 
+export const modelHold = {
+  count: (n: number) => `합격 ${num(n)}장 보류`,
+  unknown: '보류 사유와 조치 방법을 프로젝트 담당자에게 확인하십시오.',
+  reason: {
+    model_not_designated: '운영 모델이 바뀌었습니다. 현재 운영 모델을 확인하십시오.',
+    pass_rule_changed: '판정 기준이나 자동 합격 목표가 바뀌었습니다. 저장한 기준을 확인하십시오.',
+    normal_label_required: '양품 이름표가 없습니다. 양품 이름표를 지정하십시오.',
+    normal_label_changed: '양품 이름표가 바뀌었습니다. 학습 때의 이름표와 대조하십시오.',
+    inspection_region_hidden: '검사 영역에 가린 곳이 있습니다. 가린 영역을 확인하십시오.',
+    inspection_region_changed: '검사 영역이 바뀌었습니다. 현재 영역으로 모델을 다시 평가하십시오.',
+    inspection_region_unreadable:
+      '판정 당시의 검사 영역을 읽을 수 없습니다. 영역 설정을 확인하십시오.',
+    model_files_changed:
+      '운영 모델 파일이 없거나 바뀌었습니다. 확인된 사본을 복원하고 모델을 다시 지정하십시오.',
+    model_files_unconfirmed:
+      '운영 모델 파일이 판정 당시와 같은지 확인할 수 없습니다. 모델 파일을 확인하십시오.',
+    pass_candidate_held:
+      '저장한 평가가 자동 합격 기준에 미치지 못합니다. 평가 결과를 확인하십시오.',
+    label_added_after_training:
+      '학습 뒤 새 불량 이름표가 추가되었습니다. 평가 근거를 확인하고 다시 학습하십시오.',
+  } as Record<string, string>,
+  link: {
+    model: '운영 모델 확인',
+    settings: '자동 합격 기준 확인',
+    region: '검사 영역 확인',
+    evidence: '자동 합격 근거 확인',
+    normal: '양품 이름표 확인',
+  },
+  available: '직접 확인할 수 있는 사진만 셉니다. 다른 사람이 맡은 사진은 열 수 없습니다.',
+  unavailable:
+    '현재 이 목록에서 직접 확인할 수 있는 재검 사진이 없습니다. 위의 보류 사유를 확인하십시오.',
+  fileWarning:
+    '운영 모델 파일이 판정 당시와 같은지 확인할 수 없습니다. 이전에 자동으로 합격한 사진을 한 장씩 확인하십시오.',
+} as const;
+
 export const queue = {
+  preparing: '이전 결정 기록을 정리하는 중입니다. 잠시 후 자동으로 다시 확인합니다.',
   /** 오늘의 확인 목록은 할 수 있는 일로 나눈다: 검사 사진(재검)이 먼저, 그다음 이름표 */
   loading: '재검과 이름표 확인 목록을 불러오고 있습니다.',
   partial: '불러온 항목',
@@ -508,6 +553,9 @@ export const limited = {
     verdict: '판정',
     open: '확인',
     openAria: (name: string) => `${name} 확인`,
+    /** 판정할 것이 남지 않은 사진: 여는 것뿐이다 */
+    view: '보기',
+    viewAria: (name: string) => `${name} 보기`,
     more: '더 보기',
     empty: '이 검사에는 사진이 없습니다.',
     claimed: '맡은 검사 사진',

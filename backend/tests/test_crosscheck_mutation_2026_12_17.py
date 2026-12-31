@@ -17,7 +17,8 @@ from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.whole_records import drawn
 
-pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+# The stops of a model's own pass and the pass path of the line are the subject; the product releases neither yet.
+pytestmark = pytest.mark.usefixtures("line_passes", "opened_release")
 
 
 def test_detection_box_exactly_at_the_review_floor_goes_to_review():
@@ -497,13 +498,11 @@ def _region_rows(flags):
 def test_a_region_reevaluation_must_agree_with_the_frozen_answers_on_every_miss():
     # Faults: the per-photo miss flags and the miss total were no longer compared with the frozen answers; a
     # stored total of zero then released the region hold although the answers showed a passed defect.
-    from types import SimpleNamespace
-
     from backend.api.v2 import inspection_region
 
     project = {"task": "classification"}
     item = dict(evaluated=2, originalTotal=2)
-    answers = SimpleNamespace(defective={"a"}, task="classification", ids={"a", "b"}, good={"good"})
+    answers = inspection_region.EvaluationAnswers("classification", None, frozenset("ab"), frozenset("a"), frozenset({"good"}))
 
     def scored(missed, flags):
         metrics = dict(missed=missed, total=2, photos=_region_rows(flags))

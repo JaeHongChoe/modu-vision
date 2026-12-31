@@ -43,7 +43,7 @@ test('변화 감지: 기간마다 상태 한 줄, 추세, 허용 범위와 비�
   await many.getByRole('button', { name: '다음', exact: true }).click();
   await expect(many.getByText('9–11 / 11장')).toBeVisible();
 
-  await page.getByRole('radio', { name: '최근 30일' }).check({ force: true });
+  await page.getByRole('radio', { name: '30일' }).check({ force: true });
   await expect(page.locator('.trend-bars g[data-total]')).toHaveCount(30);
   await expect(page.locator('#drift-state')).toHaveText('허용 범위를 벗어난 항목이 3개 있습니다');
   await expect(alerts).toHaveCount(3);
@@ -99,18 +99,31 @@ test('변화 감지의 빈 상태는 무엇이 언제 생기는지 한 번만 �
   await expect(page.locator('#main')).not.toContainText('알 수 없음');
   await expect(page.locator('summary', { hasText: '허용 범위' })).toBeVisible();
 
+  // 집계만 지정 전이면 모델이 없다고 하지 않고 다시 확인한다.
   await page.goto(drift('none'));
+  await expect(page.getByText('운영 모델이 바뀌어 상태를 다시 확인하고 있습니다.')).toBeVisible();
+  await expect(page.locator('#main')).not.toContainText('운영 모델이 아직 없습니다');
+
+  const undesignated = (role: string) =>
+    `/p/sample-detection/operate/drift?fake=fast&record=dense-moderate,saved-evaluation&field=none&role=${role}`;
+  await page.goto(undesignated('manager'));
   await expect(page.getByRole('heading', { name: '운영 모델이 아직 없습니다' })).toBeVisible();
   await expect(page.getByRole('link', { name: '결과 확인으로' })).toBeVisible();
 
-  await page.goto(drift('none', 'viewer'));
+  await page.goto(undesignated('viewer'));
   await expect(
     page.getByText('운영 모델은 운영 권한이 있는 프로젝트 소유자 또는 관리자가 지정합니다.'),
   ).toBeVisible();
   await expect(page.getByRole('link', { name: '결과 확인으로' })).toHaveCount(0);
 
   await page.goto(drift('short'));
-  await expect(page.locator('#drift-state')).toHaveText('아직 판단할 기록이 부족합니다');
+  // 맨 위는 운영 현황의 칸과 같은 상태를 말하고, 모르는 항목은 그 줄이 이유와 함께 말한다
+  await expect(page.locator('#drift-state')).toHaveText(
+    '최근 사진 200장이 평가 사진과 같은 범위에 있습니다.',
+  );
+  await expect(page.getByRole('row', { name: /^합격 → 불합격 변경률/ })).toContainText(
+    '아직 알 수 없음',
+  );
   await expect(page.getByRole('row', { name: /^합격 → 불합격 변경률/ })).toContainText(
     '모델이 합격으로 본 사진을 사람이 다시 확인한 기록이 아직 없습니다.',
   );

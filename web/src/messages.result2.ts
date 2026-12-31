@@ -27,12 +27,14 @@ export const result2 = {
     tooFew: '사진이 적어 판단할 수 없습니다.',
     unknown: '판단할 수 없습니다.',
     /** 지정과 학습을 할 수 없는 사람에게 */
-    replacing: '모든 사진을 사람이 확인합니다. 담당자가 모델을 교체합니다.',
+    // 자동 합격을 보류해도 불합격으로 판정한 사진은 표본을 빼고 사람에게 가지 않는다.
+    replacing: '불합격 외의 사진은 모두 사람이 확인합니다. 담당자가 모델을 교체합니다.',
     checkingBadge: '확인 중',
     addPhotos: '사진 추가',
     addClass: { defect: '불량 사진 추가', good: '양품 사진 추가' },
     addLabel: (label: string) => `‘${label}’ 사진 추가`,
     openSettings: '학습 설정 열기',
+    openRecords: '평가 기록 확인',
     openMissed: '놓친 불량 사진 보기',
     /** 합계가 맞는 표 하나 */
     table: {
@@ -45,11 +47,15 @@ export const result2 = {
       review: '재검',
       rejected: '불합격',
       missedTag: '놓침',
+      openTag: '사진 보기',
       foundTag: '찾음',
       overcallTag: '과검출',
     },
     bound: (upper: string) => `놓칠 수 있는 비율 최대 ${upper}%`,
     boundBasis: '95% 신뢰, 번호 없는 사진 포함',
+    /** 상한을 센 수. 같은 부품의 사진을 묶어 센 수가 불량 사진 수보다 적으면 `독립 불량`이다 */
+    boundOnPhotos: (count: number) => `불량 ${n(count)}장 기준`,
+    boundOnParts: (count: number) => `독립 불량 ${n(count)}건 기준`,
     badge: {
       ready: '평가 통과',
       caution: '확인 필요',
@@ -75,7 +81,7 @@ export const result2 = {
     verdictWhyBoxLimit: '박스 수가 한도를 넘은 사진이 있어 불량을 찾는 비율을 확인하지 못했습니다.',
     verdictWhyPretrained: '승인된 사전 학습 파일 없이 학습한 모델이라 운영 검사에 쓸 수 없습니다.',
     /** 합격 기준을 정하지 못하는 모델 */
-    verdictWhyNeverOpens: '이 모델은 사진을 늘려도 자동 합격이 열리지 않습니다.',
+    verdictWhyNeverOpens: '이 모델에는 합격 기준이 없습니다.',
     /** 평가 사진에 불량이 없어 조건부일 때의 이유 */
     noDefects: '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다.',
     review: '사람이 얼마나 확인하는가 · 운영 검사 예상',
@@ -167,8 +173,6 @@ export const result2 = {
     current: '지금 운영 모델',
     verdictOk: '평가에서 놓친 불량이 없습니다.',
     verdictHeld: '자동 합격 보류 중입니다. 합격 후보도 사람이 확인합니다.',
-    splitRisk: (test: number, validation: number) =>
-      `합격 후보로 본 불량 · 시험 ${n(test)}장 · 검증 ${n(validation)}장`,
     verdictMissed: (missed: number) => `불량 ${n(missed)}장이 합격 후보입니다.`,
     allWarnings: '다른 주의 사항 보기',
     /** 놓친 불량은 없고 위치만 놓친 검출·분할 모델 (경고 전문은 자세히 안에 있다) */

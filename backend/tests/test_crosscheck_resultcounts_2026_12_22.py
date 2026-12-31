@@ -114,6 +114,7 @@ def test_blind_repeat(team, monkeypatch, first):
         assert api.get(repeat).raise_for_status().json()["counts"] == {"REVIEW": 1}
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("surface", ["sent", "unseen"])
 def test_withdrawn_automatic_pass(server, monkeypatch, surface):
     app, api = server
@@ -151,6 +152,7 @@ def test_pace_excludes_the_whole_ineligible_part(tmp_path):
     assert rate == gate["caught"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_write_between_forecast_and_progress(one, monkeypatch):
     _, _, project, _, _, _ = one
     state = store.read_state(project)
@@ -170,6 +172,7 @@ def test_pace_first_day_has_records():
     compare(result["windowDays"] > 0 or result.get("hasRecords", False), True)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_wait_agree_and_disagree(two_people):
     api, base, _, send, by, confirm, _, _ = two_people
     for index, vote in enumerate(("OK", "NG")):
@@ -389,6 +392,7 @@ def test_replaced_photo_does_not_reuse_the_pass(one):
     assert trends(api, base)["passed"] == trends(api, base)["pending"] == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_no_stored_evidence_is_not_zero(one, monkeypatch):
     _, _, project, _, _, _ = one
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {})
@@ -471,7 +475,8 @@ def test_unknown_truth_cannot_be_counted_as_reviewed_good():
     if known:
         assert rows[0]["defective"] is None and rows[0]["verdict"] == "REVIEW"
         counts = review_counts.routed_counts(rows, True, 0)
-        compare((counts["good"], counts["reviewGood"], counts["review"]), (0, 0, 1))
+        # Whether it is a good photo is not known: 0 would say that there is none (P4, result-facts-2026-12-30.md).
+        compare((counts["good"], counts["reviewGood"], counts["reviewUnknown"], counts["review"]), (None, 0, 1, 1))
 
 
 def test_passes_of_a_deleted_inspection_that_wait_are_counted_and_named_before_the_switch(server, monkeypatch):

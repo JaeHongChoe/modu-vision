@@ -41,6 +41,8 @@ test('모든 기기에서 로그아웃은 다른 브라우저의 로그인도 �
         await expect(
           menu(page).getByRole('button', { name: '모든 기기에서 로그아웃' }),
         ).toBeVisible();
+        // 메뉴의 단추는 모두 같은 모양이다
+        await expect(menu(page).locator('.btn.ghost')).toHaveCount(0);
         await expect(menu(page)).toContainText('다른 브라우저와 기기의 로그인도 함께 끝납니다.');
         await page.screenshot({
           path: `docs/contracts/account-menu-${width}-${scheme}.png`,

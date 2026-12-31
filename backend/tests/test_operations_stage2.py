@@ -13,7 +13,7 @@ def test_old_field_evidence_cannot_open_a_redesignated_model():
     old = field_evidence.empty() | dict(caught=200, confirmedGood=100)
     gate = field_evidence.permission(config, old)
     assert gate["reason"] == "redesignation_confirmation_required"
-    assert "불량을 놓치지 않으면서 놓침 상한이 목표 이내" in decision_reasons.MESSAGES[gate["reason"]]
+    assert "목표 이내라고 확인할 수 없어" in decision_reasons.MESSAGES[gate["reason"]]
     assert gate["independentDefects"] == 200
     assert gate["reviewAllNormal"]
 
@@ -34,6 +34,7 @@ def test_input_status_at_deadline(last, state, stopped):
     assert (row["lastPhotoAt"] is None) == (last is None)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_reentry_counts_only_new_confirmed_bundles(tmp_path):
     import time
     from backend.api.v2 import decision_records
@@ -69,6 +70,7 @@ def camera_root(tmp_path_factory):
     return tmp_path_factory.mktemp("camera")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("source", ["folder", "watch", "line"])
 def test_a_b_a_holds_real_intake_paths(server, monkeypatch, tmp_path, source):
     from contextlib import contextmanager
@@ -162,6 +164,7 @@ def test_a_b_a_holds_real_intake_paths(server, monkeypatch, tmp_path, source):
     assert decision["fieldAssignment"]["stream"] == "held"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_input_stop_queues_once_then_rearms(server, monkeypatch):
     from pathlib import Path
     from types import SimpleNamespace
@@ -207,6 +210,7 @@ def test_line_input_stop_queues_once_then_rearms(server, monkeypatch):
     assert not operations_status.status(project, now=300.)["lineKeys"][0]["inputStopped"]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damaged", ["name", "error"])
 def test_one_damaged_text_of_a_line_key_hides_no_line_and_stops_no_alert(server, monkeypatch, damaged):
     """One byte that is not UTF-8 in the name or the error text of a line: the page answers, the alerts of that line and of
@@ -479,6 +483,7 @@ def test_live_sorting_copies_class_names_separately_from_verdicts_and_keeps_revi
     assert not (output / "합격").exists() and not (output / "불합격").exists()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_operational_alerts_reach_receiver_once_after_retry(server, tmp_path, monkeypatch):
     from collections import Counter
     from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -849,6 +854,7 @@ def test_automatic_alert_readmission_respects_interval_and_first_failure(tmp_pat
         assert db.execute("select id from mes.failed_alerts order by id").fetchall() == [(2,), (3,)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_publication_checks_the_current_stored_evaluation_minimum(server, monkeypatch):
     from backend.api.v2 import carried, decision_records, line_inference, store
     from backend.tests.drift_seed import WATCH_OFF
@@ -887,6 +893,7 @@ def test_line_publication_checks_the_current_stored_evaluation_minimum(server, m
     assert publish()["verdict"] == "재검"
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("source", ["upload", "folder", "watch", "line"])
 @pytest.mark.parametrize(("change", "model_call", "expected"), [
     ("none", "OK", "합격"), ("minimum", "OK", "재검"), ("evaluation", "OK", "재검"),
@@ -983,7 +990,7 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
         else:
             body = dict(folder="camera")
             if source == "watch":
-                body["quietSeconds"] = .1
+                body.update(quietSeconds=.1, publication="rename")
             response = api.post(post, json=body)
         response.raise_for_status()
         run = base + "/inspections/" + response.json()["id"]

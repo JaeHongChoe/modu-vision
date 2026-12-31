@@ -1,4 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { useRelease } from '../../api/release';
+import { release } from '../../messages.release';
+import { PassNote } from '../../components/ReleaseNote';
 import { storageWarning } from '../../api/errors';
 import { FolderSelect } from '../../components/FolderSelect';
 import { overview } from '../../messages.operation';
@@ -9,6 +12,9 @@ import { permission } from '../../messages.access';
 import { usePersonName } from '../TeamSession';
 import { DeletedRun, RunLifecycle } from './RunLifecycle';
 import { WatchPanel } from './WatchPanel';
+import { ReceptionFailure } from './ReceptionFailure';
+import { useReception } from './useReception';
+import { liveLead } from '../../messages.inputState';
 import { CopyFolderHold } from './CopyFolderHold';
 import { useReviewEntry, useReviewReturn } from './useReviewEntry';
 import { entryReady, useStartWait } from './useStartWait';
@@ -50,7 +56,7 @@ import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { SortIcon, VerdictShape, type ShapeTone } from '../../components/icons';
 import { evidence as E } from '../../messages.evidence';
-import { RunRejectNotice } from '../operation/RejectSafetyNotice';
+import { RejectStopWords, hasRejectStop } from '../operation/RejectSafetyNotice';
 import { SecondCheckNotice } from './SecondCheckNotice';
 import { CheckRejects } from './ReviewNext';
 import { reviewNext as RN } from '../../messages.reviewnext';
@@ -60,6 +66,7 @@ import { Fold } from '../../components/Fold';
 import { limited as L2 } from '../../messages.access';
 import { WarningBox } from '../../components/Warning';
 import {
+  asksReview,
   isPending,
   heldPassCount,
   openReviewCount,
@@ -67,6 +74,7 @@ import {
   policyLines,
   policyThreshold,
   runHeadline,
+  runTitle,
   runReviewLead,
   unsupportedPhoto,
   reviewListLabel,
@@ -82,6 +90,9 @@ import {
 import {
   carriedDecisionOf,
   commonReason,
+  reviewReason,
+  saysHold,
+  shortHold,
   defaultRowFilter,
   rowVerdict,
   rowVerdictSpoken,
@@ -117,6 +128,7 @@ import { operation as O } from '../../messages.operation';
 import { useFolderChoice } from './useFolderChoice';
 import { UnsavedNotice } from './UnsavedNotice';
 import { ReviewMode } from './ReviewMode';
+import { WithdrawalMark, WithdrawalOfRun } from './WithdrawalWarnings';
 import { DisplacedRejectNotice, WaitingNotice } from '../operation/RecordNotices';
 import { useReviewRows, type useRunRows } from './useRunRows';
 import { outputFolderLabel } from './folderNames';
@@ -198,6 +210,9 @@ function Run({
     reviewing: review !== null,
   });
   const headline = runHeadline(run);
+  const input = useReception(project.id, [run]);
+  const reception = input.of(run.id);
+  const interval = input.interval(run.id);
   const emptyFolder = !run.watch && !!run.folder && !run.total;
   const receiving = active && emptyFolder && run.state !== 'stopping';
   const waits = active ? run.waitsForFile : null;
@@ -273,7 +288,7 @@ function Run({
         : shownRows;
     return (
       <section className="screen inspection">
-        <h1 className="sr">{M.runTitle[waiting ? 'waiting' : headline]}</h1>
+        <h1 className="sr">{runTitle(run, reception)}</h1>
         <ReviewMode
           project={project}
           run={run}
@@ -302,7 +317,7 @@ function Run({
         <PageHead
           back={{ onClick: onBack, label: M.backToRuns }}
           above={`${M.eyebrow(project.name)} · ${formatRunName(run.createdAt, run.id)} · ${RS.runIdTitle(formatShortId(run.id))}`}
-          title={same ? RN.allSame[same] : M.runTitle[waiting ? 'waiting' : headline]}
+          title={same ? RN.allSame[same] : runTitle(run, reception)}
         >
           <p className="small muted">{runSource(run)}</p>
           <AppliedRegion
@@ -336,7 +351,13 @@ function Run({
             </p>
           ) : (
             <p className={watchedHere || run.watch ? 'lead run-lead-kept' : 'lead'} role="status">
-              {run.mode === 'sorting' && headline === 'watching' ? O.sorting.watching : lead}
+              {headline === 'watching' && reception !== 'receiving'
+                ? reception === 'silent' && interval !== null
+                  ? overview.alerts.watchStopped(interval)
+                  : liveLead
+                : run.mode === 'sorting' && headline === 'watching'
+                  ? O.sorting.watching
+                  : lead}
             </p>
           )}
           {run.trial && (
@@ -369,6 +390,7 @@ function Run({
           />
         )}
       </div>
+      <WithdrawalOfRun projectId={project.id} run={run.id} />
 
       {!run.watch && (active || run.processed < run.total || finishedHere) && (
         <Card pad className={watchedHere ? 'stack run-progress-kept' : 'stack'}>
@@ -470,7 +492,10 @@ function Run({
             (manage ? (
               <WatchPanel projectId={project.id} run={run} />
             ) : (
-              <p className="small muted">{permission.manage}</p>
+              <>
+                <ReceptionFailure projectId={project.id} reception={input} />
+                <p className="small muted">{permission.manage}</p>
+              </>
             ))}
           {/* 처리 속도·남은 시간은 서버가 잰다 (backend/api/v2/progress_estimate.py) */}
           {run.watch && headline === 'watching' && run.pace && !waiting && (
@@ -543,19 +568,7 @@ function Run({
           )}
           <SecondCheckNotice projectId={project.id} run={run} />
           {/* 검사 당시의 보류 여부와 그 수는 서버의 검사 요약을 따른다. 이전 서버는 지금 프로젝트의 근거로 정한다. */}
-          {run.mode !== 'sorting' &&
-            switches === 0 &&
-            run.reviewCount > 0 &&
-            !(run.modelInputReviewCount && !run.heldGoodReviewCount) && (
-              <HeldPart project={project} run={run} />
-            )}
-          {run.mode !== 'sorting' &&
-            switches > 0 &&
-            run.reviewCount > 0 &&
-            !!run.heldGoodReviewCount && (
-              <p className="held-note">{watchHistory.held(run.heldGoodReviewCount)}</p>
-            )}
-          <RunRejectNotice run={run} />
+          <HoldNote run={run} project={project} switches={switches} />
           <Results
             projectId={project.id}
             run={run}
@@ -585,6 +598,7 @@ function Run({
             list={list}
             hideStart={pendingStart}
             anomaly={project.task === 'anomaly'}
+            noted={holdNoted(project, run, switches)}
             ranked={ranked}
             rank={rank}
             onOpen={openRow}
@@ -650,11 +664,12 @@ function StartAction({
  * 아직 아무도 판정하지 않은 검사에서만 지금의 재검 수와 견준다: 서버의 장수는 이후의 확정과 무관하다.
  */
 function HeldPart({ project, run }: { project: Project; run: InspectionRun }) {
-  if (!(run.automaticPassHeld ?? isHeld(project))) return null;
+  const { automaticPass } = useRelease();
   const sent = run.heldGoodReviewCount ?? 0;
   return (
-    <p className="held-note">
+    <>
       <Pill tone="warn">{E.flag.held}</Pill>
+      {!automaticPass && <span>{release.automaticPass}</span>}
       {sent > 0 && (
         <span>
           {!run.decisionVersion && sent <= run.reviewCount
@@ -665,6 +680,38 @@ function HeldPart({ project, run }: { project: Project; run: InspectionRun }) {
       <Link className="link" to={evidencePath(project.id)}>
         {E.held.link}
       </Link>
+    </>
+  );
+}
+
+/** 목록 위의 안내가 자동 합격 보류를 말하는가. 마지막 사진까지 정한 뒤에도 그때 보류한 수와 근거로 가는 길은 남는다. */
+const holdNoted = (project: Project, run: InspectionRun, switches: number): boolean =>
+  run.mode !== 'sorting' &&
+  switches === 0 &&
+  (run.reviewCount > 0 || !!run.heldGoodReviewCount) &&
+  !(run.modelInputReviewCount && !run.heldGoodReviewCount) &&
+  (run.automaticPassHeld ?? isHeld(project));
+
+/** 사진이 사람에게 온 까닭은 한 안내에 모은다: 자동 합격 보류와 검사 당시의 자동 불합격 중지. */
+function HoldNote({
+  project,
+  run,
+  switches,
+}: {
+  project: Project;
+  run: InspectionRun;
+  switches: number;
+}) {
+  const waiting = run.mode !== 'sorting' && run.reviewCount > 0;
+  const held = holdNoted(project, run, switches);
+  const heldEarlier = waiting && switches > 0 ? (run.heldGoodReviewCount ?? 0) : 0;
+  const stopped = hasRejectStop(run);
+  if (!held && !heldEarlier && !stopped) return null;
+  return (
+    <p className="held-note">
+      {held && <HeldPart project={project} run={run} />}
+      {heldEarlier > 0 && <span>{watchHistory.held(heldEarlier)}</span>}
+      {stopped && <RejectStopWords run={run} />}
     </p>
   );
 }
@@ -726,7 +773,7 @@ function Summary({ run, unprocessed }: { run: InspectionRun; unprocessed: number
   return (
     <div className="run-counts" role="group" aria-label={M.summaryAria}>
       {shown.map((t) => (
-        <div key={t.key} className={t.cls}>
+        <div key={t.key} className={t.value > 0 ? t.cls : `${t.cls} zero`}>
           <span>
             {t.shape && <VerdictShape tone={t.shape} />}
             {t.label}
@@ -829,12 +876,15 @@ function Results({
   list,
   hideStart,
   anomaly,
+  noted,
   ranked,
   rank,
   onOpen,
 }: {
   projectId: string;
   anomaly: boolean;
+  /** 위의 안내가 이번 버전의 자동 합격 문장을 이미 말했다 */
+  noted: boolean;
   ranked: boolean;
   rank: (row: InspectionRow) => number | null;
   run: InspectionRun;
@@ -999,7 +1049,10 @@ function Results({
           list.rows.length > 0 &&
           shownRows.length === 0 &&
           (list.hasMore ? <LoadingBlock /> : <p className="muted">{C.carriedEmpty}</p>)}
-        {usual && <p className="small">{RS.commonReason(usual)}</p>}
+        {!noted && !saysHold(usual) && pageRows.some((r) => saysHold(reviewReason(r))) && (
+          <PassNote />
+        )}
+        {usual && <p className="small">{RS.commonReason(noted ? shortHold(usual) : usual)}</p>}
         {shownRows.length > 0 && (
           <div className="table-scroll">
             <table className="data-table run-table">
@@ -1034,6 +1087,7 @@ function Results({
                   <Row
                     key={r.id}
                     projectId={projectId}
+                    runId={run.id}
                     row={r}
                     periodLabel={period(r).label}
                     claim={run.reviewClaims?.[r.id]}
@@ -1081,6 +1135,7 @@ function Results({
 
 function Row({
   projectId,
+  runId,
   claim,
   sorting,
   trial,
@@ -1092,6 +1147,7 @@ function Row({
   onOpen,
 }: {
   projectId: string;
+  runId: string;
   row: InspectionRow;
   periodLabel: string | null;
   claim?: 'mine' | 'other';
@@ -1106,6 +1162,7 @@ function Row({
 }) {
   const person = usePersonName();
   const pendingRow = isPending(row);
+  const action = asksReview(row) ? L2.rows.open : L2.rows.view;
   const decided = row.decision !== null && !row.needsReview ? row.decision : null;
   const { tone, text: word, machineWord } = rowVerdict(row, sorting);
   return (
@@ -1146,6 +1203,7 @@ function Row({
           <SuspicionCell score={score} />
         ))}
       <td className="small">
+        <WithdrawalMark projectId={projectId} run={runId} photo={row.id} />{' '}
         <span>
           {row.needsReview ? (
             <CarryMarker row={row} sorting={sorting} />
@@ -1208,10 +1266,10 @@ function Row({
         <Button
           size="sm"
           className="row-open"
-          aria-label={`${M.rowAria(row.id, row.name, rowVerdictSpoken(row, sorting))} · ${L2.rows.open}`}
+          aria-label={`${M.rowAria(row.id, row.name, rowVerdictSpoken(row, sorting))} · ${action}`}
           onClick={onOpen}
         >
-          {L2.rows.open}
+          {action}
         </Button>
       </td>
     </tr>
@@ -1259,23 +1317,26 @@ function RunFiles({ project, run }: { project: Project; run: InspectionRun }) {
   return (
     <div className="run-files" role="group" aria-label={RS.files}>
       <ReportButton
+        compact
         projectId={project.id}
         target={{ kind: 'inspection', runId: run.id }}
         trial={!!run.trial}
         sorting={run.mode === 'sorting'}
+        beside={
+          <a
+            className="btn sm"
+            href={urls.csv}
+            download={csvName}
+            aria-busy={csv.isPending}
+            onClick={(event) => {
+              event.preventDefault();
+              if (!csv.isPending) csv.mutate();
+            }}
+          >
+            {csv.isPending ? M.csvReceiving : M.csv}
+          </a>
+        }
       />
-      <a
-        className="btn"
-        href={urls.csv}
-        download={csvName}
-        aria-busy={csv.isPending}
-        onClick={(event) => {
-          event.preventDefault();
-          if (!csv.isPending) csv.mutate();
-        }}
-      >
-        {csv.isPending ? M.csvReceiving : M.csv}
-      </a>
       {(active || empty) && (
         <span className="small muted">{active ? M.csvActive : M.csvEmpty}</span>
       )}
@@ -1316,8 +1377,11 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
   const active = isOpenRun(run);
   const blocked = run.needsReviewCount ?? 0;
   const copyError = copy.error instanceof ApiError ? copy.error : null;
+  const changedPhotos = copy.data?.notCopied ?? [];
   const missingOriginals = copy.data?.copied
-    ? run.processed - Object.values(copy.data.copied).reduce((total, n) => total + n, 0)
+    ? run.processed -
+      changedPhotos.length -
+      Object.values(copy.data.copied).reduce((total, n) => total + n, 0)
     : 0;
   const copiedTo = copy.data ? outputFolderLabel(folders.data, copy.data.folder) : '';
   return (
@@ -1401,10 +1465,18 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
         </div>
       )}
       {copy.data && !copy.isPending && (
-        <div className="stack small" role={missingOriginals ? 'alert' : 'status'}>
+        <div
+          className="stack small"
+          role={missingOriginals || changedPhotos.length ? 'alert' : 'status'}
+        >
           <strong className={missingOriginals ? 'form-error' : undefined}>
             {missingOriginals ? CR.partial(copiedTo, missingOriginals) : CR.done(copiedTo)}
           </strong>
+          {changedPhotos.length > 0 && (
+            <strong className="form-error">
+              {CR.changed(changedPhotos.map((photo) => photo.name))}
+            </strong>
+          )}
           <span className="mono">{CR.where(copy.data.snapshot)}</span>
           {copy.data.copied && <span>{CR.counts(copy.data.copied)}</span>}
           {!!copy.data.regionHeld && <span>{CR.regionHeld(copy.data.regionHeld)}</span>}

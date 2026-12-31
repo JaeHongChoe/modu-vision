@@ -149,7 +149,7 @@ test.describe('도우미', () => {
       'assistant-approve',
       'quality',
       `${main}/settings`,
-      (p) => ask(p, '[목표 변경] 목표 미검률을 바꿔 주십시오.'),
+      (p) => ask(p, '[목표 변경] 놓친 불량 비율 목표를 바꿔 주십시오.'),
     ],
     ['assistant-operate', 'inspector', `${main}/operate`, panel],
   ];

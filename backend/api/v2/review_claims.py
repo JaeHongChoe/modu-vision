@@ -398,13 +398,14 @@ def read_after(project, state):
     request is kept when nothing was saved since (the same project state revision)."""
     if project is None or state is None:
         return state
-    from . import photo_pages
+    from . import photo_pages, store
     with photo_pages.connection(project) as db:
         revision = db.execute(f"select coalesce(json_extract(body,'$.{photo_pages.REVISION}'),0) from meta").fetchone()[0]
         if revision == (state.get(photo_pages.REVISION) or 0):
             return state
         fresh, _ = photo_pages.metadata(db)
-    return {**{key: state[key] for key in ("photos", "jobs") if key in state}, **fresh}
+    # ``store.State``: the settings know their project's folder, where the change watch keeps what it confirmed (H8).
+    return store.copied(fresh, **{key: state[key] for key in ("photos", "jobs") if key in state and key not in fresh})
 
 
 def inspection_check_outcome(state, run_id, row):
@@ -549,16 +550,59 @@ def numbers_shown(state, run_id, pid, reader):
                     and type(answer.get("afterRevision")) is int]
 
 
+def untold(decision, previous, own):
+    """An action of somebody else that left the photo the re-check it was, like a pass against a reject that two people
+    already differ about: nothing changed for a reader who is not told of it."""
+    return decision is None and previous is None and not own
+
+
 def shown_revisions(db, state, run_id, reader, photo_ids):
     """``{photo: shown_number}`` of these photos of a run, whose pass waits and is not told to ``reader``. The number on the
     row and the one a decision of theirs is compared with (R195): both are asked here."""
     rows = {pid: [] for pid in photo_ids}
     if db.execute("select 1 from main.sqlite_master where name='decisions' and type='table'").fetchone():
-        for pid, number, decision, actor in db.execute("""select pid,revision,decision,actor from main.decisions
+        for pid, number, decision, actor, previous in db.execute("""select pid,revision,decision,actor,previous from main.decisions
                 where pid in (select value from json_each(?)) order by pid,revision""", (json.dumps(list(rows)),)):
-            rows[pid].append((number, decision, actor == reader))
+            if not untold(decision, previous, actor == reader):
+                rows[pid].append((number, decision, actor == reader))
     return {pid: shown_number(said, said[-1][0] if said else 1, numbers_shown(state, run_id, pid, reader))
             for pid, said in rows.items()}
+
+
+def told_numbers(db, state, run_id, reader, decisions):
+    """``{photo: number}`` for those of these photos (``{photo: its decision}``) whose last action is not told to ``reader``
+    (``access.plain_reader``): a pass that waits, or one that changed nothing for them (``untold``). The number is that of
+    the last action they are told of. A photo that is not in it has its own number."""
+    if not reader:
+        return {}
+    passed = [pid for pid, decision in decisions.items() if decision == "OK"]
+    hidden = hidden_checks(db, state, run_id, reader, passed) if passed else ()
+    found = shown_revisions(db, state, run_id, reader, hidden) if hidden else {}
+    open_ones = [pid for pid, decision in decisions.items() if decision is None]
+    if open_ones and db.execute("select 1 from main.sqlite_master where name='decisions' and type='table'").fetchone():
+        last, own = {}, {}
+        for pid, number, decision, actor, previous in db.execute("""select pid,revision,decision,actor,previous from main.decisions
+                where pid in (select value from json_each(?)) order by pid,revision""", (json.dumps(open_ones),)):
+            last[pid] = number
+            if not untold(decision, previous, actor == reader):
+                own[pid] = number
+        found.update((pid, own[pid]) for pid, number in last.items() if own.get(pid, number) != number)
+        # A pass that waited and that a comparison ended since, because it cannot be matched: the photo keeps the number it was
+        # shown with. The comparison can come between the list and the answer, and the real number would say that somebody acted.
+        if ended := _ended_unmatched(db, state, reader, list(last)):
+            found.update(shown_revisions(db, state, run_id, reader, ended))
+    return found
+
+
+def _ended_unmatched(db, state, reader, photo_ids):
+    """``decision_records.ended_unmatched`` for photos without a decision: what each waits for is in its evidence."""
+    from . import decision_records
+
+    if not photo_ids or not db.execute("select 1 from main.sqlite_master where name='evidence' and type='table'").fetchone():
+        return set()
+    return decision_records.ended_unmatched(db, state, reader, dict(tuple(row) for row in db.execute(
+        """select pid,case when json_valid(details) then json_extract(details,'$.returnedFor') end from main.evidence
+           where pid in (select value from json_each(?))""", (json.dumps(photo_ids),))))
 
 
 def _ledger(db):

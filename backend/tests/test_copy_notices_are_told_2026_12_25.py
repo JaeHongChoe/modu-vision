@@ -46,6 +46,7 @@ def test_a_folder_that_waits_for_an_administrator_is_told_wherever_it_is_used(li
     assert home(api, project)["copyFolderHold"] is None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_pass_copy_that_waits_for_a_person_is_counted(sorted_pass):  # noqa: F811
     api, project, run, _, _, _, copy = sorted_pass
     copy.unlink()

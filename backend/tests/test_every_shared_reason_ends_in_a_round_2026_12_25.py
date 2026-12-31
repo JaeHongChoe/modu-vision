@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend import release_gate
 from backend.api.v2 import (
     decision_reasons, decision_records, designation, drift_gate, drift_watch, field_evidence as evidence, inspection_region, live_copies as copies,
     model_binding, pass_stops, record_recovery, store,
@@ -19,7 +20,7 @@ from backend.tests import drift_seed
 from backend.tests.test_copy_folder_mark_2026_12_24 import again
 from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import isolated, local  # noqa: F401
 from backend.tests.test_crosscheck_allowed_folders_round2_2026_12_22 import line, sorted_pass  # noqa: F401
-from backend.tests.test_crosscheck_paths import shade, stop as stop_watch, until
+from backend.tests.test_crosscheck_paths import publish, shade, stop as stop_watch, until
 from backend.tests.test_crosscheck_verdict import _STORED_EVALUATION_PASSES, decide, held_pass, stand_in, stored_evaluation_pass  # noqa: F401
 from backend.tests.test_drift_hold_paths import hold
 from backend.tests.test_ended_basis_compares_at_once_2026_12_25 import far_from_due, weights
@@ -27,6 +28,9 @@ from backend.tests.test_field_evidence import confirm, inspect
 from backend.tests.test_inspection_region import LEFT_HALF
 from backend.tests.test_one_verdict_at_every_exit import MASKED
 from backend.tests.test_pass_copy_place_2026_12_22 import no_round_by_itself  # noqa: F401
+
+# The passes of the model alone are the subject: this release ships them closed.
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 FACTS = dict(independentDefects=12, independentMisses=0, missRateUpper95=None, threshold=.8, reason="miss_bound_exceeded")
 
@@ -226,6 +230,7 @@ CASES = {
     "label_added_after_training": (nothing, new_defect),
     "pass_candidate_held": (nothing, evaluated_again),   # one of the five
     record_recovery.UNLINKED: (nothing, an_unlinked_reject),                                   # one of the five
+    release_gate.AUTOMATIC_PASS_CODE: (nothing, lambda site: site.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)),
 }
 FIVE = ("unmeasured_pass_miss", "overdue_audit", "miss_bound_exceeded", "pass_candidate_held", record_recovery.UNLINKED)
 SEEN_BY_THE_SETTING = {pass_stops.SECOND_PERSON}   # asked of the record before every other question, never by ``ended_together``
@@ -270,6 +275,13 @@ def test_every_shared_reason_has_a_case():
     assert CASES.keys() == {reason for reason, whom in pass_stops.REASONS.items() if whom == pass_stops.EVERY}
 
 
+def test_a_photo_sent_back_for_its_model_or_score_ends_only_its_own_record():
+    from backend.tests.test_crosscheck_openmarks_2026_12_30 import EIGHT
+
+    for reason in EIGHT:
+        assert pass_stops.REASONS[reason] == pass_stops.RECORD
+
+
 @pytest.mark.parametrize("site, reason", [(reason, reason) for reason in CASES], indirect=["site"], ids=CASES)
 def test_the_file_leaves_in_the_next_round(site, reason):
     change = ready(site, reason)
@@ -289,7 +301,7 @@ def test_the_answer_alone_is_enough_and_without_it_the_file_stays(site, reason, 
     change(site)
     with site.ledger() as db:
         answers = {why for _, why in copies._ended_together(site.project, store.metadata(site.project)[0], db)}
-    assert answers == {reason} if reason in FIVE else reason in answers, answers
+    assert answers == {reason} if reason in (*FIVE, release_gate.AUTOMATIC_PASS_CODE) else reason in answers, answers
     with monkeypatch.context() as patch:
         alone(patch, without=answers)
         again(site.project)
@@ -305,7 +317,7 @@ def test_a_pass_that_a_person_gave_since_the_comparison_leaves_as_well(line, mon
     """No pass stood when the files were compared; this one's copy went into the pass folder afterwards."""
     api, project, run, share, *_ = line
     stand_in(monkeypatch, held_pass)
-    (share / "in" / "part.png").write_bytes(shade(200))
+    publish(share / "in" / "part.png", shade(200))
     out = share / "out"
     until(lambda: len(list((out / copies.REVIEW).glob("*.png"))) == 1)
     stop_watch(api, run)
@@ -322,7 +334,7 @@ def test_a_round_that_breaks_off_forgets_no_pass_that_entered(line, monkeypatch,
     """The ledger is busy once, in the first round of a hold. The next round asks for the file again, and it leaves then."""
     api, project, run, share, *_ = line
     stand_in(monkeypatch, held_pass)
-    (share / "in" / "part.png").write_bytes(shade(200))
+    publish(share / "in" / "part.png", shade(200))
     out, key = share / "out", str(store.v2_dir(project))
     until(lambda: len(list((out / copies.REVIEW).glob("*.png"))) == 1)
     stop_watch(api, run)

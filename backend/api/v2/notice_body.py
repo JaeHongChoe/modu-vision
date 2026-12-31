@@ -35,11 +35,13 @@ DECISION = {
 _ALERT = ("type", "time", "project", "message")
 _INPUT = ("inputType", "inputId", "modelId")
 _FIELD = ("type", "time", "modelId", "decisionId", "runId", "rowId", "lineDecisionId", "goodOnlyUnverified",
-          "goodOnlyFirstMiss", "gate", "previousGate")
+          "goodOnlyFirstMiss", "gate", "previousGate", "history", "message")
+FIELD_NOTICES = ("field_gate_opened", "field_gate_closed", "field_pass_miss")
 # The fields of every other kind of notice, by its ``type``.
 ALERTS = {
     "test": ("type", "project", "time"),
     "input_stopped": (*_ALERT, *_INPUT, "lastPhotoAt", "expectedIntervalSeconds"),
+    "watch_behind": (*_ALERT, *_INPUT, "oldestWaitingAt", "waiting", "lost", "limitSeconds"),
     "frozen_camera": (*_ALERT, *_INPUT, "consecutive"),
     "designation_removed": _ALERT, "model_files_changed": _ALERT,
     "backup_failed": _ALERT, "backup_overdue": _ALERT, "low_disk_space": _ALERT,
@@ -54,7 +56,7 @@ ALERTS = {
     "line_pass_withdrawn": (*_ALERT, "decisionId", "name", "partId", "reason"),
     # Many records at once (``notice_follow``): how many, and where the list is. No name of a photo or a part.
     "passes_changed": (*_ALERT, "change", "cause", "ended", "standing", "lines", "notices", "list"),
-    "field_gate_opened": _FIELD, "field_gate_closed": _FIELD, "field_pass_miss": _FIELD,
+    **dict.fromkeys(FIELD_NOTICES, _FIELD),
 }
 
 
@@ -70,7 +72,12 @@ def _named(value, fields):
 
 def decision(record):
     """A decision notice from a record of the ledger (or from what an earlier version queued)."""
-    return _named(record, DECISION)
+    from . import stored_values
+    notice = _named(record, DECISION)
+    if notice and "verdict" in notice and not notice.get("sorting"):
+        word = stored_values.verdict(notice["verdict"])
+        notice["verdict"] = word if word in stored_values.LABELS else "재검"
+    return notice
 
 
 def alert(notice):

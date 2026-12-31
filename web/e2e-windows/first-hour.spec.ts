@@ -1,4 +1,4 @@
-import { chromium, expect, test, type Download } from '@playwright/test';
+import { chromium, expect, test, type Locator } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +17,6 @@ import {
   connection,
   csvRows,
   NOT_GIVEN,
-  openRunFolds,
   outFolder,
   signIn,
   signInAsAdmin,
@@ -70,7 +69,11 @@ test('서버의 개인 키로 서명한 다른 사이트의 인증서는 신뢰�
  * Windows PC에서 보내는 처음 한 시간: 첫 계정, 프로젝트, 사진, 학습, 검사, 한 장의 판정, 운영 화면, 기록과 보고서.
  * 인증서를 신뢰한 뒤에 돈다. 사진은 모두 시험이 만든 합성 PNG이고, 파일과 폴더 이름에는 한글과 빈칸이 있다.
  */
-test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 한다', async ({ browser }, info) => {
+test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 한다', async ({
+  browser,
+  actionTimeout,
+  navigationTimeout,
+}, info) => {
   test.setTimeout(1_800_000);
   const tag = randomBytes(3).toString('hex');
   const work = mkdtempSync(join(tmpdir(), '윈도 사진 '));
@@ -87,21 +90,27 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       baseURL: process.env.MV_TEAM_URL!,
       acceptDownloads: true,
     });
+    // 직접 연 프로필과 다시 연 프로필에도 시험 설정의 제한 시간을 적용한다.
+    opened.setDefaultTimeout(actionTimeout);
+    opened.setDefaultNavigationTimeout(navigationTimeout);
     const first = opened.pages()[0] ?? (await opened.newPage());
     first.on('pageerror', (error) => errors.push(error.message));
     return [opened, first] as const;
   };
   let [context, page] = await open();
   /** Windows가 받아들이는 이름으로 저장하고 내용을 돌려준다 */
-  const keep = async (download: Promise<Download>) => {
-    const file = await download;
+  const keep = async (button: Locator) => {
+    const [file] = await Promise.all([
+      page.waitForEvent('download', { timeout: 30_000 }),
+      button.click(),
+    ]);
     const path = join(outFolder('downloads', info.project.name), file.suggestedFilename());
-    await file.saveAs(path);
+    await test.step('내려받은 파일 저장', () => file.saveAs(path), { timeout: 30_000 });
     console.log(`saved: ${file.suggestedFilename()}`);
     return { path, bytes: readFileSync(path) };
   };
-  const csv = async (download: Promise<Download>) => {
-    const { bytes } = await keep(download);
+  const csv = async (button: Locator) => {
+    const { bytes } = await keep(button);
     // 바이트 순서 표시(BOM)가 있어야 Windows의 표 계산 프로그램이 UTF-8로 읽는다
     expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -154,17 +163,19 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       await expect(page).toHaveURL(/\/data$/);
       id = /\/p\/([^/]+)/.exec(page.url())![1]!;
       console.time('사진 16장 가져오기');
-      const chooser = page.waitForEvent('filechooser');
-      await page.getByRole('button', { name: '폴더 선택' }).click();
-      await (await chooser).setFiles(writeFolder(work, 8, undefined, false, Date.now() % 100_000));
-      await expect(page.getByText(/사진 16장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
+      const [chooser] = await Promise.all([
+        page.waitForEvent('filechooser', { timeout: 30_000 }),
+        page.getByRole('button', { name: '폴더 선택' }).click(),
+      ]);
+      await chooser.setFiles(writeFolder(work, 8, undefined, false, Date.now() % 100_000));
+      await expect(page.getByText(/사진 16장을 가져왔습니다/)).toBeVisible();
       console.timeEnd('사진 16장 가져오기');
     });
 
     await test.step('사진 목록: 제안한 양품 이름표를 사람이 확인하고 사진을 본다', async () => {
       const normal = page.getByLabel('양품 이름표', { exact: true });
       await expect(page.getByText(/이름으로 보아 ‘정상’을 제안합니다/)).toBeVisible();
-      await expect(normal).toHaveValue('');
+      await expect(normal).toHaveCount(0);
       expect((await ask(page, '/projects/' + id)).value.normalLabel).toBeNull();
       await answerNormal(page, '정상');
       await expect(normal).toHaveValue('정상');
@@ -185,6 +196,8 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       console.time('학습 결과 표시');
       await page.getByRole('button', { name: '학습 시작', exact: true }).click();
       await expect(page).toHaveURL(/\/result$/, { timeout: 1_200_000 });
+      // 맞힌 장수는 접힌 `기준 적용 전 판정과 상세 수치`에 있다
+      await page.locator('.result-figures > summary').click();
       await expect(page.locator('.score')).toBeVisible();
       console.timeEnd('학습 결과 표시');
       await resultInspection(page);
@@ -226,16 +239,18 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       files.forEach((file, i) => writeFileSync(file, partImage(7000 + i, false)));
       await page.goto(`/p/${id}/operate/inspect`);
       await page.getByRole('radio', { name: '내 컴퓨터의 사진' }).check({ force: true });
-      const chooser = page.waitForEvent('filechooser');
-      await page.getByRole('button', { name: '사진 선택' }).click();
-      await (await chooser).setFiles(files);
+      const [chooser] = await Promise.all([
+        page.waitForEvent('filechooser', { timeout: 30_000 }),
+        page.getByRole('button', { name: '사진 선택' }).click(),
+      ]);
+      await chooser.setFiles(files);
       console.time('사진 6장 검사');
       await page.getByRole('button', { name: '검사 시작', exact: true }).click();
-      await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/, { timeout: 60_000 });
+      await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
       run = page.url().split('/').pop()!;
       await expect
         .poll(async () => (await ask(page, `/projects/${id}/inspections/${run}`)).value.state, {
-          timeout: 180_000,
+          timeout: 45_000,
         })
         .toMatch(/^(completed|needs_review)$/);
       console.timeEnd('사진 6장 검사');
@@ -271,21 +286,17 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       await expect(page.getByRole('region', { name: '지금 할 일' })).toContainText('재검 5장');
     });
 
+    const files = page.getByRole('group', { name: '보고서와 CSV', exact: true });
     await test.step('검사 결과와 결정 기록을 CSV로 내려받는다: 확정한 사진의 줄에 불합격과 사람이 있다', async () => {
       await page.goto(`/p/${id}/operate/inspect/${run}`);
-      await openRunFolds(page);
-      let file = page.waitForEvent('download');
-      await page.getByRole('link', { name: '결과 파일(CSV) 내려받기' }).click();
-      const results = await csv(file);
+      const results = await csv(files.getByRole('link', { name: '결과 파일(CSV) 내려받기' }));
       expect(results).toHaveLength(6);
       expect(results.filter((row) => row['검토자']).map((row) => row['사진'])).toEqual([photo]);
       const result = results.find((row) => row['사진'] === photo)!;
       expect(result).toMatchObject({ '수정 판정': '불합격', '현재 판정': '불합격' });
       expect(result['검토자']).toContain('admin');
       await page.goto(`/p/${id}/operate/records`);
-      file = page.waitForEvent('download');
-      await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
-      const records = await csv(file);
+      const records = await csv(page.getByRole('button', { name: 'CSV로 내려받기' }));
       expect(records.map((row) => row['사진']).sort()).toEqual(
         results.map((row) => row['사진']).sort(),
       );
@@ -306,25 +317,24 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
         window.print = () => undefined;
       });
       await page.goto(`/p/${id}/operate/inspect/${run}`);
-      await openRunFolds(page);
-      const card = page.getByRole('heading', { name: '검사 보관' }).locator('..');
+      const report = files.getByRole('button', { name: '현장 검사 보고서', exact: true });
+      await expect(report).toBeVisible();
+      await expect(report).toBeEnabled();
       console.time('보고서 만들기');
-      await card.getByRole('button', { name: '현장 검사 보고서', exact: true }).click();
-      await expect(card.getByText('보고서를 만들었습니다.')).toBeVisible({ timeout: 120_000 });
+      await report.click();
+      await expect(files.getByText('보고서를 만들었습니다.')).toBeVisible({ timeout: 120_000 });
       console.timeEnd('보고서 만들기');
-      const opened = context.waitForEvent('page');
-      await card.getByRole('button', { name: '인쇄·PDF로 저장' }).click();
-      const popup = await opened;
+      const [popup] = await Promise.all([
+        page.waitForEvent('popup', { timeout: 30_000 }),
+        files.getByRole('button', { name: '인쇄·PDF로 저장' }).click(),
+      ]);
       await expect(popup.locator('section.cover').getByRole('heading', { level: 1 })).toContainText(
         '현장 검사 보고서',
       );
       await popup.close();
-      let file = page.waitForEvent('download');
-      await card.getByRole('button', { name: 'XLSX로 내려받기' }).click();
-      expect((await keep(file)).bytes.subarray(0, 2).toString()).toBe('PK');
-      file = page.waitForEvent('download');
-      await card.getByRole('button', { name: 'HTML로 내려받기' }).click();
-      const saved = await keep(file);
+      const workbook = await keep(files.getByRole('button', { name: 'XLSX로 내려받기' }));
+      expect(workbook.bytes.subarray(0, 2).toString()).toBe('PK');
+      const saved = await keep(files.getByRole('button', { name: 'HTML로 내려받기' }));
       const local = await context.newPage();
       await local.goto(pathToFileURL(saved.path).href);
       await expect(local.getByRole('heading', { level: 1 })).toContainText('현장 검사 보고서');

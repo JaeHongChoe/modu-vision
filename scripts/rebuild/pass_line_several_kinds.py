@@ -84,7 +84,8 @@ def fitted(folder, engine, rows, classes, tests):
                                                         frozenBackbone="resnet18")), encoding="utf-8")
     (folder / "tests.json").write_text(json.dumps(tests), encoding="utf-8")
     ran = subprocess.run([os.environ["MODU_ANOMALY_PYTHON"], "-c", FIT, str(engine), str(folder / "recipe.json"), str(folder / "tests.json")],
-                         check=True, capture_output=True, text=True, env=dict(os.environ, CUDA_VISIBLE_DEVICES=""))
+                         check=True, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                         env=dict(os.environ, CUDA_VISIBLE_DEVICES=""))
     return json.loads((folder / "model_meta.json").read_text(encoding="utf-8")), json.loads(ran.stdout.splitlines()[-1])
 
 

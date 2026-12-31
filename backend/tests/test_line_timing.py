@@ -46,8 +46,9 @@ FAILURES = {"processing_failed", "engine_error", "no_verdict", "unreadable", "to
             "training_history_unavailable", "duplicate_content", "derived_image", "synthetic", "unsupported_format",
             "no_photo", "photo_incomplete", "invalid_request_key", "model_files_changed", "inspection_region_unreadable",
             "stored_unreadable", "model_not_ready",  # no model could judge it
+            "model_deleted", "not_found", "line_model_mode", "enhancement_mismatch", "unsupported_model",
             "removed_before_inspection", "replaced_before_inspection",
-            "stopped_before_inspection", "stopped_without_copy", "kept_photo_unused",  # the model never saw the photo
+            "stopped_before_inspection", "stopped_without_copy", "kept_photo_unused", "secured_copy_changed",  # the model never saw the photo
             "record_damaged",  # nobody can read what was decided: not known is not judged
             *INPUT_GUIDANCE}
 # Placed before the work that brings them is merged; there each of them has a message.
@@ -113,9 +114,8 @@ def test_every_reason_of_the_product_is_placed():
     assert T.JUDGED_REASONS.isdisjoint(FAILURES)
     placed = T.JUDGED_REASONS | FAILURES
     assert set(MESSAGES) <= placed, sorted(set(MESSAGES) - placed)
-    # Those with a message, and three that only the code knows: nothing stays placed that no longer exists.
-    assert placed - set(MESSAGES) - ARRIVING == {
-        "learned_enhancement_requires_review", "calibration_processing_failed", "insufficient_good_score_variation"}
+    # Nothing stays placed that no longer exists.
+    assert not placed - set(MESSAGES) - ARRIVING
     # A reason may also be written without a message: read the modules that give a line's photo its reason.
     written = {}
     kept_photos = V2 / "line_originals.py"  # its reasons say why a photo was not kept, not what came of it
@@ -632,6 +632,7 @@ def outcomes(line, *names):
     return [tuple(note[name] for name in ("outcome", *names)) for note in kept["rows"]]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_shorter_of_the_two_times_a_request_carries_is_its_deadline(line):
     line.send(timeout=5, params=dict(remainingMs=60_000))
     line.send(timeout=2, params=dict(remainingMs=60_000))
@@ -654,6 +655,7 @@ def test_the_shorter_of_the_two_times_a_request_carries_is_its_deadline(line):
     assert (totals["judged"], totals["late"], totals["timeout"], totals["timed"]) == (3, 1, 1, 4)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_refused_photo_leaves_a_note_with_its_reason(line):
     """With a request key it is answered 200 from a record, without one it is refused; neither is a judgment."""
     client = TestClient(line.app, base_url=ORIGIN)
@@ -668,6 +670,7 @@ def test_a_refused_photo_leaves_a_note_with_its_reason(line):
     assert outcomes(line, "reason")[:2] == [("failed", "no_photo"), ("failed", "too_large")]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_evaluation_that_does_not_end_leaves_a_note_for_every_request(line, monkeypatch):
     begun, release = threading.Event(), threading.Event()
     line.act.during = lambda: (begun.set(), release.wait(30))
@@ -687,6 +690,7 @@ def test_an_evaluation_that_does_not_end_leaves_a_note_for_every_request(line, m
     assert outcomes(line, "slotMs")[0][1] >= 300
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_write_of_a_reject_is_part_of_the_time_the_slot_is_held(line, monkeypatch):
     """Another writer holds the ledger while the reject of the model is written: the slot is held as long, and the next
     line is answered busy."""
@@ -727,6 +731,7 @@ def test_the_write_of_a_reject_is_part_of_the_time_the_slot_is_held(line, monkey
     assert (outcome, busy) == ("judged", ("busy", None)) and slot >= 500
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_reject_found_again_is_no_second_judgment(line, monkeypatch):
     """The model rejected the photo and the record could not be written. The same request is answered from what was kept."""
     evaluate = line_inference.evaluate
@@ -745,6 +750,7 @@ def test_a_reject_found_again_is_no_second_judgment(line, monkeypatch):
     assert outcomes(line, "reason") == [("failed", "decision_pending"), ("resent", None)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_answer_without_readable_settings_is_noted_and_no_judgment(line, monkeypatch):
     def unreadable(project):
         raise line_inference.SettingsUnreadable
@@ -755,6 +761,7 @@ def test_an_answer_without_readable_settings_is_noted_and_no_judgment(line, monk
     assert outcomes(line, "reason") == [("failed", "no_verdict")]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_each_kind_of_answer_is_counted_once(line):
     assert line.numbers()["state"] == "none" and line.numbers()["totals"] is None
     begun, release = threading.Event(), threading.Event()
@@ -792,6 +799,7 @@ def test_each_kind_of_answer_is_counted_once(line):
     assert out["keyLimitPerMinute"] == line_keys.PER_MINUTE == 120 and out["lines"][0]["cycleMs"] is None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_assumed_deadline_applies_only_to_requests_that_carried_none(line):
     line.send(timeout=None)
     line.send()
@@ -805,6 +813,7 @@ def test_an_assumed_deadline_applies_only_to_requests_that_carried_none(line):
     assert bare[10] == own[10] == ""
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_inference_that_outlives_its_deadline_is_measured_to_its_end(line):
     release = threading.Event()
     line.act.during = lambda: release.wait(10)
@@ -819,6 +828,7 @@ def test_an_inference_that_outlives_its_deadline_is_measured_to_its_end(line):
     assert kept["outcome"] == "timeout" and kept["slotMs"] >= 400
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_over_the_key_limit_is_counted_and_is_no_verdict(line):
     with line_keys.connect(line.core.state.project_dir) as db:
         # Whichever minute the request falls in, the window is full.
@@ -831,6 +841,7 @@ def test_over_the_key_limit_is_counted_and_is_no_verdict(line):
     assert totals["limited"] >= 1 and totals["limited"] + totals["judged"] == totals["requests"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_commissioning_requests_are_left_out_and_named(line):
     window = line.base + "/line-commissioning"
     run = "0123456789abcdef"
@@ -851,6 +862,7 @@ def test_download_names_an_answer_after_its_deadline_late():
     assert [item[3] for item in csv.reader(io.StringIO(text))][1:] == ["늦게 판정", "제시간에 판정"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_download_lists_every_request_and_no_verdict(line):
     line.send()
     line.numbers()
@@ -860,6 +872,7 @@ def test_download_lists_every_request_and_no_verdict(line):
     assert "재검" not in text and "low_confidence" not in text
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("reason", T.GAPS)
 def test_an_incomplete_period_has_no_total_and_says_when_and_why(line, monkeypatch, reason):
     line.send()
@@ -878,6 +891,7 @@ def test_an_incomplete_period_has_no_total_and_says_when_and_why(line, monkeypat
     assert [datetime.fromisoformat(side).timestamp() for side in last[10].split(" ~ ")] == pytest.approx([at, at + 60], abs=.01)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_only_people_of_the_project_read_it(line):
     line.send()
     member = TestClient(line.app, base_url=ORIGIN)
@@ -895,6 +909,7 @@ def test_only_people_of_the_project_read_it(line):
     assert keyed.status_code == 401
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_damaged_file_is_said_and_answers_go_on(line):
     T.store_path(line.core.state.project_dir).write_bytes(b"not a database" * 100)
     assert line.send().json()["reasons"] == ["low_confidence"]
@@ -902,6 +917,7 @@ def test_a_damaged_file_is_said_and_answers_go_on(line):
     assert (refused.status_code, refused.json()["code"]) == (503, "line_response_unavailable")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damage", ["outcome='nothing'", "ms='soon'", "deadline=9e999", "reason=x'ff'", "key=x'ff'",
                                     "outcome=cast(x'ff' as text)", "commissioning='x'"])
 def test_a_note_that_cannot_be_used_is_left_out_and_named(line, damage):
@@ -920,6 +936,7 @@ def test_a_note_that_cannot_be_used_is_left_out_and_named(line, damage):
     assert file.status_code == 200 and file.headers["X-Record-Count"] == "2"
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damage", ["update requests set at='x'||at where id=(select id from requests limit 1)",
                                     "update requests set at=1e12 where id=(select id from requests limit 1)",
                                     "update requests set at=9e999 where id=(select id from requests limit 1)",
@@ -947,6 +964,7 @@ def plain(response):
     return response.status_code, {k: v for k, v in response.json().items() if k not in VOLATILE}
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("broken", ["observe", "sent", "put", "released", "disk"])
 def test_a_failure_to_record_changes_no_answer(line, monkeypatch, broken):
     control = plain(line.send())
@@ -968,6 +986,7 @@ def test_a_failure_to_record_changes_no_answer(line, monkeypatch, broken):
     assert broken != "released" or out["totals"]["requests"] == 2
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_no_answer_waits_for_a_lock_of_the_recorder(line, monkeypatch):
     """Every lock the recorder has, and the write lock of its file, are held from before the request until after it."""
     recorder = T.Recorder()
@@ -1003,6 +1022,7 @@ def test_no_answer_waits_for_a_lock_of_the_recorder(line, monkeypatch):
     assert (totals["requests"], totals["judged"], totals["late"]) == (3, 3, 0)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_no_clock_the_observation_reads_can_change_an_answer(line, monkeypatch):
     control = plain(line.send())
 
@@ -1021,6 +1041,7 @@ def test_no_clock_the_observation_reads_can_change_an_answer(line, monkeypatch):
     assert [gap["reason"] for gap in out["incomplete"]] == ["unwritten"] and out["totals"]["judged"] == 3
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_server_marks_its_start_and_its_clean_stop(line):
     path = T.store_path(line.core.state.project_dir)
 
@@ -1036,6 +1057,7 @@ def test_the_server_marks_its_start_and_its_clean_stop(line):
     assert asyncio.run(life()) == 1 and running() == 0
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_failing_recorder_stops_neither_the_start_nor_the_stop_of_the_server(line, monkeypatch):
     """The server starts, answers the line and, when it stops, still closes the assistant and the training jobs."""
     from backend.api.routes_training import training_job_manager
@@ -1067,6 +1089,7 @@ def test_a_failing_recorder_stops_neither_the_start_nor_the_stop_of_the_server(l
     assert asked == ["flush", "close"] and closed == ["assistant", "training"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_stuck_recorder_delays_no_answer(line, monkeypatch):
     line.send()  # loads what the first request loads
     stuck = threading.Event()
@@ -1092,6 +1115,7 @@ def test_a_stuck_recorder_delays_no_answer(line, monkeypatch):
         stuck.set()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_inference_error_passes_through_the_observation(line):
     def fail():
         raise RuntimeError("engine")

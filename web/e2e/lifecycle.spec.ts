@@ -17,7 +17,7 @@ test('모델 삭제: 사용 중인 모델은 이유와 함께 거절하고 그 �
   // 운영 모델은 삭제를 거절한다 (예시 프로젝트는 업그레이드 때 이전한 운영 모델이 있다)
   const inUse = rows.filter({ hasText: '운영 중' }).first();
   await expect(inUse).toBeVisible();
-  const number = (await inUse.getByRole('rowheader').innerText()).match(/번호 \S+/)?.[0];
+  const number = (await inUse.getByRole('rowheader').innerText()).match(/번호 [0-9a-z]+/)?.[0];
   expect(number).toBeTruthy();
   await inUse.getByRole('button', { name: '평가·설정 보기' }).click();
   await expect(page.getByText(/지금 사용 중입니다/)).toBeVisible();

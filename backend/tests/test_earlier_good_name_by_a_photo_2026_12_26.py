@@ -21,7 +21,7 @@ from backend.engine.class_semantics import class_semantics_record
 from backend.engine.getitune_runtime import Classifier
 from backend.engine.pass_cutoff import learned_good
 from backend.tests.test_api_v2 import create, folder_drop, move_photos, photos, png, wait
-from backend.tests.test_crosscheck_paths import until
+from backend.tests.test_crosscheck_paths import publish, until
 from backend.tests.test_crosscheck_verdict import project_of, terminal
 from backend.tests.test_team_server import ORIGIN, PASSWORD, login
 
@@ -118,9 +118,10 @@ class Site:
                 path.unlink()
 
         def live():
-            sent = api.post(model + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1)).raise_for_status()
+            sent = api.post(model + "/inspections/watch",
+                            json=dict(folder="cam", quietSeconds=.1, publication="rename")).raise_for_status()
             run, path = f"{self.base}/inspections/{sent.json()['id']}", self.inbox / "live.png"
-            path.write_bytes(self.picture())
+            publish(path, self.picture())
             until(lambda: api.get(run).json().get("processed") == 1, 60)
             answer = told(run)
             api.post(run + "/cancel")
@@ -292,6 +293,7 @@ def earlier_version(monkeypatch):
         from backend.api.v2 import label_names
         earlier.setattr(label_names, "good_aliases", lambda state: state.get("normal_aliases", []))
         earlier.setattr(label_names, "of_others", lambda *args: set())
+        earlier.setattr(label_names, "apart", lambda state: frozenset())   # the verdict asks this one since 2026-12-30
         earlier.setattr(designation, "_end_taken_names", lambda project, meta, db: False, raising=False)
         earlier.setattr(model_manifests, "input_change", lambda state, entry: None)
         for module in (verdict, inspection):
@@ -327,6 +329,7 @@ RECORDS = {
 }
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("name, record", [(OLD, "no record of its own"), ("FINE", "no record of its own"), (OLD, "roles"), (OLD, "pass line")])
 def test_a_model_trained_in_that_state_passes_nothing_by_the_name_after_a_start(site, monkeypatch, name, record):
     place = site(OLD)
@@ -350,6 +353,7 @@ def test_a_model_trained_in_that_state_passes_nothing_by_the_name_after_a_start(
     assert asked(place.state()) == asked(state)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_defects_that_such_a_model_took_for_good_count_as_missed_after_a_start(site, monkeypatch):
     """Between two good labels no answer was wrong. Now the two are missed defects, and they hold the pass of the good label too."""
     place = site(OLD)
@@ -363,6 +367,7 @@ def test_the_defects_that_such_a_model_took_for_good_count_as_missed_after_a_sta
     assert said(place, monkeypatch, GOOD) == {GOOD: dict.fromkeys(DOORS, "REVIEW")}
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("name", [OLD, "FINE"])
 def test_a_model_trained_after_the_start_passes_nothing_by_the_name(site, monkeypatch, name):
     place = site(OLD)
@@ -373,6 +378,7 @@ def test_a_model_trained_after_the_start_passes_nothing_by_the_name(site, monkey
     assert said(place, monkeypatch, GOOD, name) == {GOOD: dict.fromkeys(DOORS, "OK"), name: dict.fromkeys(DOORS, "NG")}
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_model_from_before_the_rename_passes_nothing_by_the_name_after_a_start(site, monkeypatch):
     """Its class "Fine" was the good one. The name went to a defect, as when a new label takes it: this model has no good class
     (``test_model_without_the_good_class_2026_12_26``)."""
@@ -388,7 +394,7 @@ def test_a_model_from_before_the_rename_passes_nothing_by_the_name_after_a_start
     assert said(place, monkeypatch, OLD) == {OLD: dict.fromkeys(DOORS, "REVIEW")}
     found = designation.operating_criterion(place.project, place.state(), MODEL)
     assert (found["rule"], found["facts"], found["certification"]["reason"]) == ("held", None, "other_criterion")
-    assert found["certification"]["notice"] == "평가한 뒤 사진 4장의 이름표가 바뀌었습니다. 자동 합격을 위해 다시 학습하십시오."
+    assert found["certification"]["notice"] == "평가한 뒤 사진 4장의 이름표가 바뀌었습니다. 다시 학습하십시오."
 
 
 def test_a_project_of_an_earlier_version_is_repaired_when_it_is_opened(site, monkeypatch):

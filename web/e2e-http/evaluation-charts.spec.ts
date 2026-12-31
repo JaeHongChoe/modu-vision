@@ -9,6 +9,7 @@ import { fixture, holdResults } from './site-helpers';
 // 저장 경로는 분류와 같은 PATCH이며 그 저장은 첫 시험이 확인한다.
 // 저장은 기존 프로젝트 설정 경로(PATCH reviewThreshold, If-Match)를 그대로 지나고, 서버가 새 기준을 돌려주는지 본다.
 
+const LOCKED = '이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.';
 const model = 'job_browser_saved_evaluation';
 const card = (page: Page) => page.getByTestId('threshold-preview');
 // 판정 기준은 반올림해 100%가 되지 않도록 소수 자릿수만큼 백분율 자릿수를 늘린다 (예: 0.7401 → 74.01%)
@@ -39,8 +40,10 @@ const saveStricter = async (page: Page, key: 'ArrowRight' | 'ArrowLeft', from: n
   await save.click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText(`판정 기준을 ${value(from)}에서`);
-  await expect(dialog).toContainText('자동 합격이 보류되고');
-  await expect(dialog).toContainText('자동 합격을 가정한 검증 결과');
+  await expect(dialog).toContainText(
+    '이미 접수해 판정 중인 사진의 합격 후보는 재검으로 넘어갑니다.',
+  );
+  await expect(dialog).not.toContainText('자동 합격');
   await expect(dialog).toContainText('다음 접수부터');
   await expect(dialog).toContainText('새 판정 기준의 현장 근거는 처음부터 다시 모읍니다.');
   await expect(dialog).toContainText('시험 사진의 판정 기록이 없어 놓친 불량은 미측정입니다.');
@@ -66,9 +69,9 @@ test('분류: 서버가 계산한 분포·놓친 불량을 보여 주고, 엄격
   ]);
   expect(p.photos).toHaveLength(16);
   expect(p.photos.every((photo) => photo.photoId)).toBe(true);
-  // 칸의 숫자는 자동 합격이 열렸을 때의 처리이고, 보류 중이면 보류 안내가 그때의 재검 수를 말한다
+  // 자동 합격을 열지 않는 버전: 서버는 열렸을 때의 수를 보내지 않고, 칸에는 합격 후보인 불량과 사람이 확인하는 장수가 선다
   const at = p.sweep.find((s) => s.threshold === p.currentThreshold)!;
-  const counts = at.opened;
+  expect(at.opened).toBeNull();
 
   for (const [width, theme] of [
     [1366, 'light'],
@@ -94,20 +97,18 @@ test('분류: 서버가 계산한 분포·놓친 불량을 보여 주고, 엄격
     const rawBox = (await raw.boundingBox())!;
     const criterionBox = (await card(page).locator('[data-tile="missed"]').boundingBox())!;
     expect(rawBox.y + rawBox.height).toBeLessThanOrEqual(criterionBox.y);
-    await expect(card(page).locator('[data-tile="missed"]')).toContainText(`${counts.missed}장`);
-    await expect(card(page).locator('[data-tile="review"]')).toContainText(`${counts.review}장`);
-    if (p.automaticPassHeld) {
-      await expect(card(page)).toContainText(`이 기준에서 재검 ${at.held.review}장`);
-      await expect(card(page)).toContainText(
-        '재검 수에는 현장에서 사람이 확인하려고 합격·불합격 후보 중 따로 뽑는 사진이 포함되지 않습니다.',
-      );
-      await expect(card(page)).toContainText(
-        `검증 사진 16장 중 이 기준에서 재검 ${at.held.review}장`,
-      );
-      await expect(card(page).locator('.tp-notice.is-held')).toContainText(
-        '아래 네 항목은 자동 합격을 허용한다고 가정한 미리 보기입니다.',
-      );
-    }
+    await expect(card(page).locator('[data-tile="missed"]')).toContainText(
+      `${at.passCandidateDefects}장`,
+    );
+    const review = card(page).locator('[data-tile="review"]');
+    await expect(review).toContainText(`${at.held.review}장`);
+    await expect(review).toContainText('합격 후보 포함');
+    await expect(card(page).locator('.tp-notice.is-held')).toHaveText(
+      `${LOCKED} 검증 사진 16장 중 이 기준에서 재검은 ${at.held.review}장입니다.`,
+    );
+    await expect(card(page)).toContainText(
+      '재검 수에는 현장에서 사람이 확인하려고 합격·불합격 후보 중 따로 뽑는 사진이 포함되지 않습니다.',
+    );
     if (process.env.MV_CAPTURE_DIR)
       await card(page).screenshot({
         path: join(process.env.MV_CAPTURE_DIR, `http-classification-${theme}-${width}.png`),
@@ -139,6 +140,8 @@ test('분류: 서버가 계산한 분포·놓친 불량을 보여 주고, 엄격
   );
 
   // 결과 머리의 혼동 행렬: 칸을 누르면 서버의 사진이 열린다
+  // 행렬은 접어 둔 상세 수치 안에 있다
+  await page.locator('.result-figures > summary').click();
   const matrix = page.locator('table.cm');
   await expect(matrix).toContainText('칸을 누르면 그 사진이 열립니다.');
   await matrix.locator('button.cm-open').first().click();
@@ -180,7 +183,9 @@ test('위치 검출: 서버의 점수 분포를 보여 주고, 낮은 쪽이 엄
     await expect(card(page).locator('[data-lane="all"]')).toHaveCount(1);
     await expect(card(page).locator('g[data-bin="none"]')).toHaveCount(1);
     await expect(card(page).getByTestId('tp-value')).toHaveText(value(p.currentThreshold));
-    await expect(card(page).locator('[data-tile="missed"]')).toContainText(`${at.opened.missed}장`);
+    await expect(card(page).locator('[data-tile="missed"]')).toContainText(
+      `${at.passCandidateDefects}장`,
+    );
     if (process.env.MV_CAPTURE_DIR)
       await card(page).screenshot({
         path: join(process.env.MV_CAPTURE_DIR, `http-detection-${theme}-1366.png`),
@@ -208,7 +213,7 @@ test('검출 한도와 자동 합격 보류 안내가 동시에 보이고 수치
   await page.goto(`/p/${id}/result`);
   await page.locator('[data-testid="threshold-fold"] > summary').click();
   const preview = card(page);
-  const held = preview.getByText(/지금은 자동 합격이 보류되어 있어/);
+  const held = preview.getByText(LOCKED);
   const limited = preview.getByText(/검증 사진 1장에서 박스 수가 한도를 넘어/);
   await expect(held).toBeVisible();
   await expect(limited).toBeVisible();
@@ -260,14 +265,18 @@ test('분류가 틀린 불량을 모두 재검하더라도 오분류를 먼저 �
     missed: 0,
   });
   const strip = page.getByTestId('decision-strip');
-  await expect(strip.locator('[data-figure="miss"]')).toHaveText(
-    '불량 8장 중 놓친 사진이 없습니다.',
+  // 가장 엄격한 기준에서는 양품도 합격으로 보지 못한다. 놓친 불량이 없다는 말이 아니라 쓸 수 없다는 결론이 앞에 선다.
+  await expect(strip.locator('[data-figure="miss"]')).toHaveText('이 모델로 검사하지 마십시오.');
+  await expect(strip.locator('.decision-sub').first()).toContainText(
+    '합격으로 본 사진이 없습니다.',
   );
   // 모델이 양품으로 본 불량 2장은 판정 기준에 걸려 재검에 있다
   await expect(strip.locator('[data-row="defect"] td').first()).toHaveText('0');
   await expect(page.locator('body')).not.toContainText('평가에서 놓친 불량 없음');
   await expect(page.locator('body')).not.toContainText('평가 사진의 불량은 모두 찾았습니다');
   const wrong = page.locator('.wrong-group.missed');
+  await expect(wrong.getByRole('heading', { name: /불량을 양품으로 오분류/ })).toBeVisible();
+  await expect(page.locator('.wrong-group').first()).toHaveClass(/missed/);
   await expect(wrong.getByRole('button', { name: /사진 열기/ })).toHaveCount(2);
 });
 
@@ -336,9 +345,11 @@ test('두 모델의 판정이 모두 같아도 오분류한 불량을 열고 전
   const warnings = table.locator('.compare-class-count.warn-text');
   await expect(warnings).toHaveCount(2);
   await expect(table).not.toContainText('공동 최소');
+  // 두 모델의 불량 장수가 같으므로 분모는 그 칸의 머리에 한 번 적는다.
+  await expect(table.getByRole('columnheader', { name: /시험 불량 사진 8장 중/ })).toHaveCount(1);
   for (const warning of await warnings.all()) {
     await expect(warning).toContainText(
-      /시험 불량 사진 8장 중\s*불량을 양품으로 오분류 2장\s*저장한 판정 기준에서 놓친 불량 0장/,
+      /불량을 양품으로 오분류 2장\s*저장한 판정 기준에서 놓친 불량 0장/,
     );
     await expect(warning).toContainText('오분류한 불량을 모두 재검으로 보냅니다');
   }
@@ -421,7 +432,7 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
   await card(page).getByRole('button', { name: '검증 경계 93%' }).click();
   await expect(card(page).getByTestId('tp-value')).toHaveText('93%');
   await expect(card(page).locator('[data-tile="missed"] .tp-num')).toHaveText('0장');
-  const risk = '시험 사진 16장 · 불량 8장 중 1장이 합격 후보입니다.';
+  const risk = '시험 사진 · 불량 8장 중 1장이 합격 후보입니다.';
   await expect(card(page).getByTestId('tp-test')).toContainText(risk);
   await expect(card(page)).not.toContainText('검증 불량을 모두 재검이나 불합격으로');
   await card(page).getByRole('button', { name: '판정 기준 저장…' }).click();
@@ -441,7 +452,7 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
   await expect(headline).toHaveText(`불량 8장 중 ${heldOut}장을 놓쳤습니다.`);
   await page.goto(`/p/${id}/operate/model`);
   const models = page.getByRole('table', { name: '완료한 모델' });
-  await expect(models.locator('tbody td.num').first()).toHaveText(/^1 \/ (8|16)장$/);
+  await expect(models.locator('tbody td.num').first()).toHaveText(/^1 \/ 8장$/);
   await models.getByRole('button', { name: '평가·설정 보기' }).click();
   await expect(models).toContainText(`검증 16장: 놓친 불량 ${val}장 · 오분류 3장`);
   await expect(models).toContainText(`시험 16장: 놓친 불량 ${heldOut}장 · 오분류 3장`);
@@ -528,5 +539,7 @@ test('이름표를 고친 뒤에도 재평가 전후에 판정 기준을 저장�
   await expect(notice).toContainText('다시 평가한 뒤 판정 기준이 바뀌었습니다.');
   await expect(page.getByTestId('current-evaluation')).toHaveCount(0);
   await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await expect(page.locator('.record-history > summary').first()).toContainText('평가 당시 합격선');
+  await expect(page.locator('.record-history > summary').first()).toContainText(
+    '평가 당시 합격으로 보는 기준',
+  );
 });

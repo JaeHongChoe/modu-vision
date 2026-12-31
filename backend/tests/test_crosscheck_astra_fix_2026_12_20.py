@@ -32,6 +32,7 @@ def check(matches, evidence):
         raise Mismatch(evidence)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("percent", [0, 100])
 def test_line_resend_follows_project_sampling(team, monkeypatch, percent):
     app, api = team
@@ -330,7 +331,8 @@ def test_assignment_undo_names_the_restored_assignee_and_photo(session, two_phot
     saved = client.post(base + "/assign", json=dict(selection=selection, person=None)).json()
     assert saved["previous"] == [dict(person=person, ids=ids[:1])]
     displayed = [*values(card).values(), *card["target"]["writeChange"]["lines"]]
-    check(any(person in row for row in displayed) and any(ids[0] in row for row in displayed), displayed)
+    # The card names the photo as a person knows it; its number stands in the part for administrators.
+    check(any(person in row for row in displayed) and any("first.png" in row for row in displayed), displayed)
 
 
 def test_normalized_tag_list_matches_storage(session, two_photos):  # noqa: F811

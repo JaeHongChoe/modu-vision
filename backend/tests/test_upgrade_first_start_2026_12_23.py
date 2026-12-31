@@ -135,6 +135,7 @@ def lost(data):
     return [(item["kind"], item["id"]) for item in upgrade_return.losses(data)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_what_the_first_start_writes_by_itself_is_no_loss(both):
     data, kept = both
     repeated = row("kim", "carried", "OK")
@@ -149,6 +150,7 @@ def test_what_the_first_start_writes_by_itself_is_no_loss(both):
     assert upgrade_return.losses(data) == []
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_persons_word_after_the_first_start_is_a_loss(both):
     data, kept = both
     store(kept, record(row("kim", "carried", "OK")))
@@ -159,6 +161,7 @@ def test_a_persons_word_after_the_first_start_is_a_loss(both):
     assert "당시 판정 불합격" in text
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("history, miss", [
     ([row("kim", "decide", "NG")], True),
     # Rejected, then found good by two other people: the opinion no longer counts (``opinions``).
@@ -174,6 +177,7 @@ def test_a_miss_is_a_defect_opinion_that_counts_and_not_what_stands_on_the_recor
     assert ("decision", f"{RUN}-1") in lost(data)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_answer_to_a_region_is_a_loss_and_an_earlier_one_is_not(both):
     data, kept = both
     said = [dict(id=1, evidenceHash="r1", decision="reject", actor="kim", at=AT(1), after=None)]
@@ -185,6 +189,7 @@ def test_an_answer_to_a_region_is_a_loss_and_an_earlier_one_is_not(both):
     assert lost(data) == [("decision", f"{RUN}-1"), ("miss", f"{RUN}-1")]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_second_persons_agreement_is_a_loss(both):
     data, kept = both
     first = dict(who="lee", at=AT(1), action="agree", kind="second")
@@ -197,6 +202,7 @@ def test_a_second_persons_agreement_is_a_loss(both):
     assert "재검 목록에서 남긴 확인 1건" in "\n".join(upgrade_return.loss_text([found]))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_opinion_that_cannot_be_read_is_asked_about(both, monkeypatch):
     data, kept = both
     store(kept, record(humanVerdict=None))
@@ -206,6 +212,7 @@ def test_an_opinion_that_cannot_be_read_is_asked_about(both, monkeypatch):
     assert [item["label"] for item in told] == ["놓침으로 확인한 불량"]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("now, before, words", [
     (100, 0, "지금 모든 합격 → 되돌리면 꺼짐"),
     (0, 30, "지금 꺼짐 → 되돌리면 모든 합격(저장된 비율 30)"),
@@ -216,3 +223,17 @@ def test_the_second_check_is_off_or_every_pass(both, now, before, words):
     settings(data, secondCheckPercent=now)
     found, = upgrade_return.losses(data)
     assert upgrade_changes.sentence(found).endswith(": " + words)
+
+
+def test_comparison_neither_retries_moves_nor_contacts_a_receiver(monkeypatch, tmp_path):
+    from backend.api.v2 import decision_records
+
+    monkeypatch.setenv("MODU_UPGRADE_COMPARISON", "1")
+    project = {"project_dir": str(tmp_path)}
+    monkeypatch.setattr(live_copies, "settle", lambda *a, **kw: pytest.fail("scheduled a move"))
+    monkeypatch.setattr(decision_records, "connection", lambda *a: pytest.fail("claimed a notice"))
+    assert live_copies.retry_withdrawals(project) == live_copies.retry_waiting(project) == 0
+    assert not decision_records.deliver(tmp_path)
+    assert not decision_records._deliver_one(tmp_path, correction=1)
+    with pytest.raises(OSError):
+        live_copies._rename("old", -1, "new", -1)

@@ -14,7 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from . import (
-    anomaly, decision_records, field_evidence, inspection, inspection_region, missed_evidence, pass_stops,
+    anomaly, decision_records, field_evidence, inspection, inspection_region, label_names, missed_evidence, pass_stops,
     report_cover, report_first_page, report_sorting, review_claims, review_counts, routes, store, stored_results,
     stored_values, verdict,
 )
@@ -63,7 +63,15 @@ def thumb(path, root):
     if path is None or path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
         return None
     try:
-        with Image.open(path) as image:
+        source = path
+        if path.name.isdecimal() and (root / "run.sqlite").is_file():   # a photo beside its verdict
+            from .errors import ApiV2Error
+            from .image_cache import judged_bytes
+            try:
+                source = io.BytesIO(judged_bytes(root, int(path.name)))
+            except ApiV2Error:
+                return None
+        with Image.open(source) as image:
             from .photo_format import representation_error
             if representation_error(image):
                 return None
@@ -252,7 +260,7 @@ def rows_for_model(project, model_id, result, entry, state, policy):
     if not normal or policy.get("reviewThreshold") is None:
         return [dict(row, verdict=None, verdictAtThreshold=None, defective=None) for row in raw], False
     # No pass line: the ordinary decision, and a defect called good is missed (``verdict.called_good_counts``).
-    ordinary = (result.get("validationPolicy") or {}).get("ordinaryThreshold")
+    ordinary = (result.get("settingsForecast") or {}).get("ordinaryThreshold")
     from .missed_evidence import still_missed
     kept = still_missed(project, model_id, {r["photoId"] for r in raw if r.get("photoId") and r["truth"] in normal})
     result_rows = []
@@ -336,7 +344,9 @@ def model_rows(request, project, model_id, *, recorded_result=None):
         policy["patch"] = True
     elif project["task"] == "classification" and policy.get("normalLabel"):
         original = store.normal_names(state)
-        if original != [] and store.named(original or [], policy["normalLabel"]) is None:
+        others = label_names.apart(state)
+        if original != [] and label_names.meaning(policy["normalLabel"], others) not in {
+                label_names.meaning(name, others) for name in original or ()}:
             policy["savedNormalLabel"] = store.normal_label(state)
     if (segmentation and result.get("threshold") is not None and policy.get("reviewThreshold") is not None
             and result["threshold"] != policy["reviewThreshold"]):
@@ -482,7 +492,11 @@ def make_model(request, project, model_id, generated, job_id=None):
             numbers.append(("놓친 불량", scores.get("missed")))
         if judged:
             numbers.append(("과검출", scores.get("falseRejects")))
-        numbers.append(("재검" if judged else "재검 예상", scores.get("review")))
+        review = scores.get("review")
+        measured = next((item.get("metrics") for item in entry.get("evaluations") or () if item.get("id") == fresh.get("id")), None)
+        if measured and policy.get("automaticPassSuspended") is not False:
+            review = review_counts.held_review(measured)
+        numbers.append(("재검" if judged else "재검 예상", review))
         info.rows.extend([["현재 기준으로 다시 평가", date]] +
                          [[name, value if value is not None else "미측정"] for name, value in numbers])
         tables = Tables([info])
@@ -492,7 +506,7 @@ def make_model(request, project, model_id, generated, job_id=None):
                                       date, "review") for name, value in numbers
                       # The first page has room for five. The table above keeps this one.
                       if name != "정답과 같게 분류한 사진" or not judged or scores.get("defects") is None]
-        cover.notes = [f"{date}에 현재 기준으로 다시 평가했습니다. 자동 합격을 위해서는 다시 학습하십시오."]
+        cover.notes = [f"{date}에 현재 기준으로 다시 평가했습니다. 이 평가는 자동 합격의 근거로 쓰지 않습니다."]
         cover.charts = []
         tables.cover = cover
         return tables
@@ -845,7 +859,7 @@ def make_inspection(request, project, root, generated, job_id=None):
     zone = display_zone(request)
     timestamp = partial(local_timestamp, zone=zone)
     jid = root.name
-    with inspection.connection(root) as db:
+    with decision_records.beside_inspection(root.parent.parent) as ledger, inspection.connection(root) as db:
         # Second opinions and the decision journal are committed under this same lock.
         # Release it as soon as both snapshots are fixed, before walking the photos.
         with store.project_lock(project):
@@ -949,18 +963,17 @@ def make_inspection(request, project, root, generated, job_id=None):
         unconfirmed, stopped, heading, stops = set(), {}, pass_stops.HEADING, None
         if not sorting:
             # A new report says the verdicts of now. Why a pass is none any more is named beside it.
-            with decision_records.connection(store.v2_dir(project)) as ledger:
-                unconfirmed, stopped, stops = _standing(project, db, spec, jid, current, ledger)
-                heading = stops.heading
-                from . import operation_trends, record_recovery
-                # The same per-photo facts as the operating totals. A later return to review cannot
-                # turn an automatic pass at intake into a held pass candidate.
-                intake = {
-                    identifier: (routed, operation_trends.held_as(dict(held=held, human=human_word, miss=miss)))
-                    for identifier, routed, held, human_word, miss in ledger.execute(
-                        "select id,routed,held,human,miss from mes.trend_facts where id>=? and id<? and trial=0",
-                        record_recovery.keys(jid))
-                }
+            unconfirmed, stopped, stops = _standing(project, db, spec, jid, current, ledger)
+            heading = stops.heading
+            from . import operation_trends, record_recovery
+            # The same per-photo facts as the operating totals. A later return to review cannot
+            # turn an automatic pass at intake into a held pass candidate.
+            intake = {
+                identifier: (routed, operation_trends.held_as(dict(held=held, human=human_word, miss=miss)))
+                for identifier, routed, held, human_word, miss in ledger.execute(
+                    "select id,routed,held,human,miss from mes.trend_facts where id>=? and id<? and trial=0",
+                    record_recovery.keys(jid))
+            }
         standing, recorded = (set(unconfirmed), dict(stopped), heading), {}
         taken = report_first_page.TakenBack(actions, current, jid, histories, spec.get("createdAt"))
         for raw in db.execute("select * from photos order by id"):

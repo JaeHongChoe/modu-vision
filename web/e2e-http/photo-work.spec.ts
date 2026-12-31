@@ -460,11 +460,21 @@ test('분류 사진 아래쪽을 두 번 눌러도 이동 단추가 사진 위�
   );
   await page.goto(`/p/${id}/data`);
   await expect(thumbs(page)).toHaveCount(28);
-  // 두 번째 줄은 스크롤하기 전부터 목표보다 위에 있습니다. 같은 열의 다음 줄을 끌어올립니다.
-  const thumb = page.locator('[id="bin-l:불량"] button.thumb').nth(15);
   const dock = page.locator('.footdock');
   const top = () => dock.evaluate((e) => e.getBoundingClientRect().top);
   const edge = await top();
+  // 스크롤하기 전에 가운데가 목표보다 아래에 있는 첫 사진을 끌어올립니다. 위쪽 줄은 이미 목표를 지나 있습니다.
+  const all = page.locator('[id="bin-l:불량"] button.thumb');
+  const below = await all.evaluateAll(
+    (cells, goal) =>
+      cells.findIndex((cell) => {
+        const { top, height } = cell.getBoundingClientRect();
+        return top + height / 2 > goal + 1;
+      }),
+    edge - 29,
+  );
+  expect(below).toBeGreaterThan(0);
+  const thumb = all.nth(below);
   const rect = (await thumb.boundingBox())!;
   const name = await thumb.getAttribute('aria-label');
   const x = rect.x + rect.width * 0.82;

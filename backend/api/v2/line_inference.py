@@ -92,6 +92,8 @@ class LineAnswer(BaseModel):
 
 class LineDecision(LineAnswer):
     """The record as people read it, with its history. ``verdict`` is the current one, as in every list (``pass_stops``)."""
+    passCopyWarning: str | None = None
+    correctionWarning: str | None = None
     handoutStop: DecisionReason | None = None
     recordedVerdict: str | None = None
     overrideHistory: list[dict]
@@ -149,12 +151,14 @@ def list_inference_keys(project_id: str, request: Request, limit: Limit = 100, o
 
 @router.post("/inference-keys", openapi_extra=policy("direct", KeySettings))
 def create_inference_key(project_id: str, request: Request, body: KeySettings) -> KeyIssued:
+    line_keys.require_line()
     routes._project(request)
     return line_keys.issue(request.app.state.project_dir, project_id, inspection.actor(request), body.name, body.monitor)
 
 
 @router.put("/inference-keys/{kid}", openapi_extra=policy("destructive", KeySettings))
 def configure_inference_key(project_id: str, kid: str, request: Request, body: KeySettings) -> KeySettings:
+    line_keys.require_line()
     routes._project(request)
     if not line_keys.configure(request.app.state.project_dir, project_id, kid, inspection.actor(request),
                                body.name, body.monitor, expected=request.headers.get(line_keys.KEY_REVISION)):
@@ -200,6 +204,7 @@ def prepare_line_model(request, project, model_id):
 
 @router.post("/inference-keys/{kid}/resume", response_model=bool, openapi_extra=policy("direct"))
 def resume_inference_key(project_id: str, kid: str, request: Request, expectedError: int | None = None):
+    line_keys.require_line()
     project = routes._project(request)
     folder = request.app.state.project_dir
     # Read before the look at the requests in flight: an error found after this point is newer than what the person
@@ -554,7 +559,7 @@ def automatic_pass_held(project, state, record, ledger):
                           config, state, stream=drift_watch.stream_of(record), enforce_designation=True)),
                       inputsKnown=field_evidence.excluded_inputs(project, model)[2])
         gate = field_evidence.permission(config, field_evidence.read(ledger, config["key"]))
-        if gate["reviewAllNormal"]:
+        if field_evidence.held_on_evidence(gate):   # the release lock is the last entry of ``pass_stops.CONDITIONS``
             return gate["reason"] if gate["reason"] in field_evidence.AUTHORITY_REASONS else "pass_candidate_held"
     criterion = designation.model_criterion(project, state, model, designation.stored_pass_facts(project, state, model))
     # (What the drift watch holds is the answer of the next entry, ``change_watch``.)
@@ -815,7 +820,9 @@ def _record_line(project, item, key=None, *, group=None, data=None, part_id=None
             item.update(verdict="재검", reasons=["model_not_designated"])
             if "fieldAssignment" in item:
                 item["fieldAssignment"]["automaticPass"] = False
-        if item["verdict"] == "합격" and not item.get("decisionSourceRun"):
+        # A candidate that only the release lock holds is asked too: the reason of the evaluation or the region goes first.
+        if (item["verdict"] == "합격" or item["reasons"] == ["pass_candidate_held"] and field_evidence.held_by_release_only(
+                item.get("fieldAssignment") or {})) and not item.get("decisionSourceRun"):
             facts = designation.stored_pass_facts(project, state, item["modelId"])
             criterion = designation.model_criterion(project, state, item["modelId"], facts)
             # A change between inference and the decision commit can supersede even a verified score.
@@ -957,6 +964,7 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
           capture: Annotated[str | None, Query(description=(
               "사진이 이 부품의 촬영인지 장비가 증명할 수 있는지. 보낼 값은 unproven이며, 이 항목이 있으면 값과 관계없이 "
               "합격으로 답하지 않습니다."))] = None):
+    line_keys.require_line()
     if not getattr(request.state, "line_key_id", None):
         raise ApiV2Error(401, "key_required", "라인 키가 필요합니다.")
     # Not part of the fingerprint: a resend has less time left and is still the same request.
@@ -967,8 +975,9 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
         try:
             answer = _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key, bundleId, partId,
                             commissioningRun, deadline, capture is not None)
-        except BaseException:
-            _release(request)
+        except BaseException as exc:
+            # A refusal is an answer; what the server could not do is none, and ends as a re-check (``line_answers._unanswered``).
+            _release(request, exc.code if isinstance(exc, ApiV2Error) and exc.status < 500 else None)
             raise
     # Commissioning is a trial apart from production.
     answer = answer if commissioningRun is not None else handed_out(answer)
@@ -983,14 +992,14 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
     return decision_records.for_line(answer)
 
 
-def _release(request):
+def _release(request, refused=None):
     """The request ends without an answer, whatever the reason: its key is free for the same request (``release_request``)."""
     held = getattr(request.state, "line_request", None)
     if held is None:
         return
     request.state.line_request = None
     try:
-        line_answers.release_request(*held)
+        line_answers.release_request(*held, refused)
     except Exception:
         logging.exception("A line request key could not be released")
 
@@ -1077,6 +1086,9 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
             unnamed = True
             line_photo.require_photo(data, routes.MAX_FILE_BYTES)
             unnamed = False
+        if data and len(data) <= routes.MAX_FILE_BYTES:
+            # Before anything else can fail: whatever becomes of this request, it can be compared with what the device sent.
+            item["photoHash"] = hashlib.sha256(data).hexdigest()
         if data and (refused or len(data) <= routes.MAX_FILE_BYTES) and commissioning is None and former is None:
             _photo_arrived(key_folder, key_id, model_id, received.timestamp())
         if idempotency_key is not None and not line_photo.REQUEST_KEY.fullmatch(idempotency_key):
@@ -1092,11 +1104,13 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
             fingerprint = json.dumps(identity)
             taken = line_answers.take_request(project, idempotency_key, fingerprint, key_id, owner=_PROCESS_INSTANCE,
                                               decision_id=item["decisionId"], unproven=unproven,
+                                              arrived=dict(item, approximatePart=partId is None, **({"partId": partId} if partId else {})),
                                               only_key=lambda: _only_key(key_folder, project_id, key_id))
             replay = taken.answer
             if replay is not None:
                 if line_answers.is_open(replay["decisionId"]):
-                    raise ApiV2Error(503, "decision_pending", "이 키의 검사가 아직 확정되지 않았습니다.")
+                    raise ApiV2Error(503, "decision_pending", "이 키의 검사가 아직 확정되지 않았습니다.",
+                                     details=dict(decisionId=replay["decisionId"]))
                 if taken.unproven and not replay.get("capture"):
                     # The same request, now with what the device knows of its photo.
                     line_answers.mark_unproven(project, idempotency_key, replay["decisionId"], data=data)
@@ -1144,12 +1158,8 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
             if not item.get("linePixels"):
                 item["linePixels"] = _pixels(data)  # the process ended before the picture was compared
         elif unread:
-            if data and not refused:
-                item["photoHash"] = hashlib.sha256(data).hexdigest()
             item.update(reasons=[refused or STOP_UNCONFIRMED])
         elif refused:
-            if data and len(data) <= routes.MAX_FILE_BYTES:
-                item["photoHash"] = hashlib.sha256(data).hexdigest()
             if not follows_designation:
                 try:
                     routes.require_model_kind(project, model_id, kind="inspection")
@@ -1161,7 +1171,6 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
         elif len(data) > routes.MAX_FILE_BYTES:
             item.update(reasons=["too_large"])
         else:
-            item["photoHash"] = hashlib.sha256(data).hexdigest()
             routes.require_model_kind(project, model_id, kind="inspection")
             if not follows_designation:
                 designation.require_designated(project, model_id, "line")
@@ -1238,7 +1247,8 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
             raise
         logging.exception("A line decision could not be recorded")
         raise ApiV2Error(503, "decision_pending",
-                         "판정을 기록하지 못했습니다. 같은 요청 키와 사진으로 다시 보내십시오.") from exc
+                         "판정을 기록하지 못했습니다. 같은 요청 키와 사진으로 다시 보내십시오.",
+                         details=dict(decisionId=item["decisionId"]) if reserved else None) from exc
     if data and item.get("photoHash") and commissioning is None:
         evaluation_newness.note(project, data)  # the record is kept; read by a thread of its own, after the answer
     if item["verdict"] != "합격":
@@ -1294,6 +1304,7 @@ def _commissioning_closed(project, project_id, model_id, file, part_id, run):
 def line_commissioning_window(project_id: str, body: line_commissioning.WindowRequest,
                               request: Request) -> line_commissioning.Window:
     """Open, renew or close this line key's commissioning window (line key only)."""
+    line_keys.require_line()
     if not getattr(request.state, "line_key_id", None):
         raise ApiV2Error(401, "key_required", "라인 키가 필요합니다.")
     project = routes._project(request)
@@ -1322,6 +1333,7 @@ class NotDeliveredResult(BaseModel):
 @router.post("/line-answers/not-delivered", openapi_extra=policy("direct", NotDelivered))
 def line_answer_not_delivered(project_id: str, body: NotDelivered, request: Request) -> NotDeliveredResult:
     """A stored pass becomes a re-check (``not_delivered``) because it did not reach the controller in time (line key only)."""
+    line_keys.require_line()
     if not getattr(request.state, "line_key_id", None):
         raise ApiV2Error(401, "key_required", "라인 키가 필요합니다.")
     project = routes._project(request)
@@ -1719,6 +1731,7 @@ def part_check_not_available(item):
 
 
 @router.put("/line-decisions/{decision_id}/confirmation", openapi_extra=policy("write", LineConfirmation))
+@line_keys.for_the_line
 @line_stops.announces(lambda given: given["body"].verdict != "OK")
 def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, request: Request) -> LineConfirmed:
     project = routes._project(request)
@@ -1852,7 +1865,12 @@ def _told_a_person(request, project, state, db, item):
         told["reasonDetails"] = [*told["reasonDetails"], dict(code="first_answer_rejected", message=(
             f"사람 의견: 양품 ({who}, {display_names.local_timestamp(last['at'], display_names.display_zone(request))}). 라인에 불합격으로 답한 부품이므로 "
             "판정은 불합격입니다. 부품을 다시 쓰려면 새 요청으로 다시 검사하십시오."))]
-    return decision_records.as_sent(told)
+    answer = decision_records.as_sent(told)
+    if warning := getattr(db, "withdraw_warning", None):
+        answer["passCopyWarning"] = warning
+    if warning := getattr(db, "correction_warning", None):
+        answer["correctionWarning"] = warning
+    return answer
 
 
 class LineSettlement(BaseModel):
@@ -1868,6 +1886,7 @@ class LineSettlement(BaseModel):
 
 
 @router.put("/line-decisions/{decision_id}/settlement", openapi_extra=policy("write", LineSettlement))
+@line_keys.for_the_line
 @line_stops.announces(lambda given: given["body"].verdict != "OK")
 def settle_line(project_id: str, decision_id: str, body: LineSettlement, request: Request) -> LineDecision:
     """A manager settles a disagreement on a line record (이견 정리) with a decision and a written reason. A settlement as good
@@ -1928,6 +1947,7 @@ def settle_line(project_id: str, decision_id: str, body: LineSettlement, request
 
 @router.get("/line-decisions/{decision_id}/photo", response_class=Response, responses={200: {"content": {"image/png": {}}}}, openapi_extra=policy("read"))
 def line_review_photo(project_id: str, decision_id: str, request: Request):
+    line_keys.require_line()
     from io import BytesIO
     from PIL import Image, ImageOps
     from .access import role

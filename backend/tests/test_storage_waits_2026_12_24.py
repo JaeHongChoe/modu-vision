@@ -1,8 +1,10 @@
 """What waits for a person or for a disk is shown at the summary, in the operation status and in the notices, and it ends
 by itself: the question of the clean-up (P1, P3), copies that cannot be written (R141), backups that cannot be read."""
+import errno
 import json
 import sys
 import time
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 import pytest
@@ -196,13 +198,65 @@ def test_in_an_installation_without_a_team_the_person_at_it_answers(tmp_path, mo
         return retention.check(site.request, site.data, row, [], retention.rule(site.data), survey_due=False)
     assert check()["question"]["count"] == 25
     address = "/api/v2/server/copy-reports/confirm"
-    refused = api.post(address, json=dict(name="보관함", count=24))
+    seen, = api.get("/api/v2/server/copy-reports").json()["items"]
+    answer = dict(folderId=seen["folderId"], name="보관함", until=seen["question"]["until"])
+    refused = api.post(address, json=dict(answer, count=24))
     assert (refused.status_code, refused.json()["code"]) == (409, "copy_removal_changed")
     assert len(list(out.rglob("*.png"))) == 25
-    answered = api.post(address, json=dict(name="보관함", count=25))
+    answered = api.post(address, json=dict(answer, count=25))
     assert answered.status_code == 200, answered.text
     assert answered.json()["items"][0]["question"]["confirmedAt"]
     assert check()["removed"] == 25 and not list(out.rglob("*.png"))
+
+
+def test_an_answer_does_not_move_to_the_folder_that_has_the_name_now(tmp_path, monkeypatch):
+    """R586: two outputs with the same number of copies, their names exchanged between the look and the approval."""
+    from backend.main import create_app
+
+    monkeypatch.delenv("MODU_INSPECTION_FOLDERS", raising=False)
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path / "outputs"))
+    monkeypatch.setattr(retention, "check_now", lambda _: None)
+    app = create_app(project_dir=str(tmp_path / "data" / "projects"))
+    site = Installation(app.state.project_dir)
+    source = tmp_path / "source"
+    source.write_bytes(b"photo")
+    outputs = {name: tmp_path / "outputs" / place for name, place in (("보관 1", "a"), ("보관 2", "b"))}
+    for name, out in outputs.items():
+        (out / "재검").mkdir(parents=True)
+        site.register(name, output=out)
+        with opened(out) as root, opened(out / "재검") as dest:
+            site.records(name, root).wrote([(f"재검/{n}.png", inspection.copy_file(source, dest, f"{n}.png")) for n in range(25)])
+    with copy_records.connection(site.data) as db, db:
+        db.execute("update copies set written_at=?", (time.time() - 40 * DAY,))
+    server_settings.save(site.data, retention.SETTING, 30, "", after=0)
+    api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
+    now = time.time()
+
+    def check():
+        # Both folders are looked at at the same moment, so that only the registration tells them apart.
+        return [retention.check(site.request, site.data, row, [], retention.rule(site.data), survey_due=False)
+                for row in site.folders()]
+
+    def there():
+        return [len(list(out.rglob("*.png"))) for out in outputs.values()]
+
+    monkeypatch.setattr(retention, "time", SimpleNamespace(**{**vars(time), "time": lambda: now}))
+    assert [report["question"]["count"] for report in check()] == [25, 25]
+    seen = api.get("/api/v2/server/copy-reports").json()["items"][0]
+    assert (seen["name"], seen["output"]) == ("보관 1", str(outputs["보관 1"]))
+    answer = dict(folderId=seen["folderId"], name=seen["name"], count=25, until=seen["question"]["until"])
+    with inspection_folders.registry(site.request) as db, db:
+        for before, after in (("보관 1", "x"), ("보관 2", "보관 1"), ("x", "보관 2")):
+            db.execute("update folders set name=? where name=?", (after, before))
+    address = "/api/v2/server/copy-reports/confirm"
+    refused = api.post(address, json=answer)
+    assert (refused.status_code, refused.json()["code"]) == (409, "copy_removal_changed"), refused.text
+    assert api.post(address, json=dict(name="보관 1", count=25)).status_code == 422, "a name and a number say too little"
+    assert all(report["question"] for report in check()) and there() == [25, 25]
+    # Read again, the page names the same folder by its new name; only that one is emptied.
+    assert api.post(address, json=dict(answer, name="보관 2")).status_code == 200
+    check()
+    assert there() == [0, 25]
 
 
 def test_an_unreadable_watch_does_not_end_its_copy_alert(mailed, monkeypatch):
@@ -227,3 +281,25 @@ def test_an_unreadable_watch_does_not_end_its_copy_alert(mailed, monkeypatch):
     with decision_records.connection(directory) as db:
         for table in ("input_stopped", "mail_active"):
             assert db.execute(f"select 1 from mes.{table} where kind='copies_not_written' and id=?", (run,)).fetchone()
+
+
+@pytest.mark.parametrize("code, expected", [(errno.EACCES, "권한"), (errno.ENOTDIR, "파일"),
+                                             (errno.ESTALE, "공유 서버"), (errno.EROFS, "읽기 전용")])
+def test_a_copy_notice_keeps_the_specific_reason_for_the_stop(monkeypatch, code, expected):
+    from contextlib import nullcontext
+
+    def refused(*args):
+        raise ApiV2Error(422, "folder_unavailable", "서버에서 폴더를 열 수 없습니다.") from OSError(code, "refused")
+
+    monkeypatch.setattr(inspection_folders, "registered", refused)
+    monkeypatch.setattr(inspection, "_copies_wait", lambda *args: None)
+    writes = SimpleNamespace(store=lambda *_: nullcontext())
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(inspection_writes=writes)))
+    with pytest.raises(ApiV2Error) as stopped:
+        inspection.write_watch_copies(request, {}, SimpleNamespace(name="run"), None, dict(watch=dict(copyTo="보관함")))
+    row = dict(name="보관함", cause="unavailable", count=7)
+    watch = dict(id="watch", copiesWaiting=row, stopReason=stopped.value.message)
+    notices = operations_status._storage_notices(dict(storageIssues=[], watches=[watch]))
+    message = notices["copies_not_written", "watch"][1]
+    assert expected in stopped.value.message and stopped.value.message in message
+    assert ("서비스를 다시 시작" in message) is (code == errno.EROFS)

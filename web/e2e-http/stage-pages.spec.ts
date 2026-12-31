@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { png } from './images';
+import { OPENED, OPENED_PREFIX } from './opened';
 import { api, backend, fixture, seedDetection, token, trainFast, until } from './site-helpers';
 
 /**
@@ -165,7 +166,10 @@ const known = (pixels: number | null) =>
   );
 
 test.beforeAll(async () => {
-  test.setTimeout(900_000);
+  // 기능을 연 서버에서 도는 라인 확인은 이 프로젝트를 쓰지 않는다. 쓰지 않을 학습에 십여 분을 들이지 않는다.
+  if (test.info().project.name.startsWith(OPENED_PREFIX)) return;
+  // 이 학습은 4코어 CPU에서 757초가 걸린 적이 있다. trainFast가 진행 중인 학습을 기다리는 2,400초보다 먼저 끊지 않는다.
+  test.setTimeout(2_700_000);
   project = (await seedDetection('e2e 사진을 본 만큼', 40, 28)).id;
   model = await trainFast(project);
 });
@@ -644,32 +648,36 @@ async function passed(page: Page, run: Run, name: string, absent: string[]) {
   return ['judgement'];
 }
 
-test('라인 확인: 일부만 보았으면 늘 묻는 안내에 그 사유를 더하고, 두 번에 기록한다', async ({
-  page,
-}) => {
-  const { id } = await api<{ id: string }>('/projects', {
-    name: 'e2e 라인에서 본 만큼',
-    task: 'classification',
-  });
-  const [first] = JSON.parse(await fixture('line_review_fixture', id, '1')) as [string];
-  await page.goto(`/p/${id}/operate/inspect/line/${first}`);
-  await ready64(page);
-  for (let i = 0; i < 4; i++) await page.keyboard.press('+');
-  await page.keyboard.press('p');
-  await expect(armed(page)).toHaveCount(1);
-  await expect(armed(page)).toContainText(PART);
-  await expect(armed(page)).toContainText('라인 재검은 모델의 판단을 표시하지 않으므로');
-  await page.waitForTimeout(500);
-  await page.keyboard.press('Enter');
-  await expect(page.locator('.decide-status')).toContainText('합격으로 확정했습니다.');
-  const { items } = await api<{ items: { overrideHistory: Record<string, unknown>[] }[] }>(
-    `/projects/${id}/decisions`,
-  );
-  // 본 만큼은 검사 사진과 같이 그 판정의 기록에 남는다
-  expect(items[0]!.overrideHistory.at(-1)).toMatchObject({
-    decision: 'OK',
-    seen: { reasons: expect.arrayContaining(['part']), overlayOn: false },
-  });
-});
+test(
+  '라인 확인: 일부만 보았으면 늘 묻는 안내에 그 사유를 더하고, 두 번에 기록한다',
+  {
+    tag: OPENED,
+  },
+  async ({ page }) => {
+    const { id } = await api<{ id: string }>('/projects', {
+      name: 'e2e 라인에서 본 만큼',
+      task: 'classification',
+    });
+    const [first] = JSON.parse(await fixture('line_review_fixture', id, '1')) as [string];
+    await page.goto(`/p/${id}/operate/inspect/line/${first}`);
+    await ready64(page);
+    for (let i = 0; i < 4; i++) await page.keyboard.press('+');
+    await page.keyboard.press('p');
+    await expect(armed(page)).toHaveCount(1);
+    await expect(armed(page)).toContainText(PART);
+    await expect(armed(page)).toContainText('라인 재검은 모델의 판단을 표시하지 않으므로');
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.decide-status')).toContainText('합격으로 확정했습니다.');
+    const { items } = await api<{ items: { overrideHistory: Record<string, unknown>[] }[] }>(
+      `/projects/${id}/decisions`,
+    );
+    // 본 만큼은 검사 사진과 같이 그 판정의 기록에 남는다
+    expect(items[0]!.overrideHistory.at(-1)).toMatchObject({
+      decision: 'OK',
+      seen: { reasons: expect.arrayContaining(['part']), overlayOn: false },
+    });
+  },
+);
 const ready64 = (page: Page) =>
   expect(page.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();

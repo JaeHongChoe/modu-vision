@@ -3,10 +3,14 @@ import { region } from '../../messages.region';
 import { classReview, routing } from '../../messages.routing';
 import { evidence as E } from '../../messages.evidence';
 import { evidenceState, isModelStop } from '../../domain/passEvidence';
-import { ReentryDetails } from '../result/PassEvidence';
+import { CountStopped, evidencePath, ReentryDetails } from '../result/PassEvidence';
 import { useFieldLimit } from './useFieldLimit';
 import { fieldSample } from './evidenceSample';
-import { useApi, type Project } from '../../api';
+import { useApi, useInspections, type Project } from '../../api';
+import { reviewQueue } from '../../domain/inspection';
+import { useRelease } from '../../api/release';
+import { release } from '../../messages.release';
+import { inspectionWork } from './inspectionWork';
 import type { OperatingModel } from '../../messages.designated';
 import type { OverviewPassCriterion as PassCriterion } from '../../api/generated';
 import { Button } from '../../components/Button';
@@ -132,21 +136,7 @@ export function SavedCriterion({
   );
 }
 
-/**
- * 자동 합격 기준과 그 변경. 지금 보류인지 열렸는지는 바로 위 상태 카드가 한 번 말하므로, 여기서는 기준과 잰 값만 보인다
- * (보류 규칙의 이름 "기준 미충족 · 합격 후보 재검"을 되풀이하지 않는다).
- */
-export function PassCriterionCard({
-  project,
-  modelId,
-  criterion,
-  revision,
-  stale,
-  conflict,
-  modelPending,
-  onCheck,
-  operating,
-}: {
+interface CardProps {
   project: Project;
   modelId: string | null;
   /** 현장 확인 수가 어느 모델의 수인지 (지정 이력) */
@@ -157,7 +147,64 @@ export function PassCriterionCard({
   conflict: boolean;
   modelPending: boolean;
   onCheck: () => Promise<unknown>;
-}) {
+}
+
+/** 자동 합격을 열지 않는 버전에서는 이 기준으로 되는 일이 없다. 한 문장과 지금 기다리는 사진 수, 근거로 가는 길만 둔다. */
+export function PassCriterionCard(props: CardProps) {
+  return useRelease().automaticPass ? (
+    <OpenCriterionCard {...props} />
+  ) : (
+    <HeldCriterion {...props} />
+  );
+}
+
+function HeldCriterion({ project, modelId }: CardProps) {
+  useSettingsAnchor('op-pass-criterion', true);
+  const runs = useInspections(project.id);
+  const removed = useInspections(project.id, 'deleted');
+  const Heading = modelId ? 'h3' : 'h2';
+  const restoration = project.task === 'enhancement';
+  // '지금 할 일'의 재검과 같은 수다. 목록을 다 읽지 못했으면 수를 말하지 않는다.
+  const work = inspectionWork(runs.data ?? [], removed.data ?? []);
+  const waiting =
+    runs.isSuccess && removed.isSuccess && !work.unknownReviews ? reviewQueue(work.open).total : 0;
+  const operate = project.access?.actions.includes('operate') ?? true;
+  return (
+    <Card pad className="stack op-criterion">
+      <Heading id="op-pass-criterion" tabIndex={-1} className="h3">
+        {copy.title}
+      </Heading>
+      <p className="small">
+        {restoration ? copy.enhancement : release.automaticPass}
+        {!restoration && waiting > 0 && <> {copy.waiting(waiting)}</>}
+        {!restoration && modelId && operate && (
+          <>
+            {' '}
+            <Link className="link" to={evidencePath(project.id)}>
+              {M.state.evidence}
+            </Link>
+          </>
+        )}
+      </p>
+    </Card>
+  );
+}
+
+/**
+ * 자동 합격 기준과 그 변경. 지금 보류인지 열렸는지는 바로 위 상태 카드가 한 번 말하므로, 여기서는 기준과 잰 값만 보인다
+ * (보류 규칙의 이름 "기준 미충족 · 합격 후보 재검"을 되풀이하지 않는다).
+ */
+function OpenCriterionCard({
+  project,
+  modelId,
+  criterion,
+  revision,
+  stale,
+  conflict,
+  modelPending,
+  onCheck,
+  operating,
+}: CardProps) {
   useSettingsAnchor('op-pass-criterion', true);
   const api = useApi();
   const invalid = !readableCriterion(criterion, modelId);
@@ -246,9 +293,7 @@ export function PassCriterionCard({
               {!field.field?.deletedReview && field.field?.waitingForReview && (
                 <>
                   {' '}
-                  {field.field.waitingForReview.secondCheck
-                    ? E.field.earlierSecond
-                    : routing.fieldPending}
+                  <CountStopped projectId={project.id} waiting={field.field.waitingForReview} />
                 </>
               )}
               {field.field?.secondChecksPending && (

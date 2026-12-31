@@ -47,6 +47,7 @@ def test_the_rename_of_a_label_that_looks_like_the_good_one_ends_the_role(site, 
     assert said(place, monkeypatch, GOOD, COMPOSED) == {GOOD: HELD, COMPOSED: HELD}
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_person_names_the_good_label_again(site, monkeypatch):  # noqa: F811
     place = recorded_in_other_letters(site)
     place.rename(APART, GOOD)
@@ -87,6 +88,7 @@ def test_the_rename_of_the_good_label_to_other_letters_keeps_its_earlier_name(si
     assert (state["normal_label"], state["normal_aliases"]) == (APART, [COMPOSED]) and not state.get("normalLabelRequired")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("left_by_an_earlier_version", [False, True])
 def test_an_earlier_name_ends_when_a_defect_has_it_by_the_case_comparison(site, monkeypatch, left_by_an_earlier_version):  # noqa: F811
     assert IOTA.casefold() == FOLDED.casefold() and store.label_key(IOTA) != store.label_key(FOLDED)

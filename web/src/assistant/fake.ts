@@ -22,6 +22,7 @@ export type Scenario =
   | 'question'
   | 'approval'
   | 'approvals'
+  | 'decision'
   | 'rejected'
   | 'training'
   | 'budget'
@@ -47,6 +48,7 @@ const SCENARIOS: readonly string[] = [
   'question',
   'approval',
   'approvals',
+  'decision',
   'rejected',
   'training',
   'budget',
@@ -233,7 +235,14 @@ export function createFakeAssistant(
       return handles;
     };
     const fail = (status: number | null) =>
-      emit({ type: 'error', text: '요청을 수행할 수 없어 중단했습니다.', status }, 'failed');
+      emit(
+        {
+          type: 'error',
+          text: '요청을 처리하지 못해 멈췄습니다. 작업 기록을 확인한 뒤 다시 요청하십시오.',
+          status,
+        },
+        'failed',
+      );
     const stopped = () => run.cancelled;
     try {
       emit({ type: 'plan', text: '요청 내용을 확인하고 실행할 수 있는 작업인지 판단합니다.' });
@@ -294,7 +303,13 @@ export function createFakeAssistant(
           emit(done(tool, 1600, r));
           await pause(300);
         }
-        emit({ type: 'final', text: '관리자가 설정한 실행 한도에 도달했습니다.' }, 'budget');
+        emit(
+          {
+            type: 'final',
+            text: '관리자가 정한 실행 한도에 도달해 멈췄습니다. 요청을 나누어 다시 보내십시오.',
+          },
+          'budget',
+        );
         return;
       }
       if (scenario === 'files') {
@@ -436,7 +451,7 @@ export function createFakeAssistant(
           );
           if (stopped()) return;
         }
-        emit(call('model_results', 2600, '검사 결과 확인 작업을 요청했습니다.'));
+        emit(call('model_results', 2600, '모델 평가 결과 확인 작업을 요청했습니다.'));
         await pause(400);
         if (project && data) {
           const text = await projectSummary(data, project.id).catch(() => null);
@@ -502,6 +517,49 @@ export function createFakeAssistant(
           emit(done(tool, 400, {}));
         }
         emit({ type: 'final', text: '두 작업을 마쳤습니다.', usage: 500 }, 'done');
+        return;
+      }
+      // 사진을 보고 승인하는 판정 변경. 사진은 시험이 준다.
+      if (scenario === 'decision') {
+        const policyRevision = 'a'.repeat(64);
+        const ok = await approve({
+          type: 'approval',
+          tool: 'review_inspection',
+          text: '판정 변경',
+          target: {
+            project_id: run.project ?? 'a1b2c3d4',
+            jid: 'd'.repeat(32),
+            pid: 2,
+            recordDigest: 'b'.repeat(64),
+            override: true,
+            revision: 1,
+            policyRevision,
+            decision: 'NG',
+            closureReason: null,
+            review: {
+              photoName: 'IMG_002.jpg',
+              modelId: 'job_abcdef0123',
+              revision: 1,
+              policyRevision,
+              mode: 'inspection',
+              trial: false,
+              watch: false,
+              processingFailed: false,
+              imageAvailable: true,
+              previous: 'OK',
+              initial: 'REVIEW',
+              initialClass: false,
+              needsReview: false,
+              inherited: false,
+              reviewAfterUndo: false,
+              outcome: { verdict: 'NG', secondCheck: null },
+            },
+          },
+        });
+        if (!ok) return fail(403);
+        emit(call('review_inspection', 300, '판정 변경 작업을 요청했습니다.'));
+        emit(done('review_inspection', 400, {}));
+        emit({ type: 'final', text: '판정을 바꿨습니다.', usage: 500 }, 'done');
         return;
       }
       if (scenario === 'approval' || scenario === 'rejected') {

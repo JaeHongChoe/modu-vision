@@ -156,7 +156,7 @@
 | `PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement` | 직접 사용 | write | — | 구성원 | manage | 이견 정리는 담당자가 두 판정을 화면에서 보고 사유를 직접 입력해 기록합니다. |
 | `GET /api/v2/projects/{project_id}/line-originals` | 직접 사용 | read | — | 구성원 | read | 라인 사진 보관 현황은 저장 공간과 운영 현황 화면에서 확인합니다. |
 | `PUT /api/v2/projects/{project_id}/line-originals/settings` | 직접 사용 | direct | — | 관리자 | admin | 라인 사진의 보관 기간과 한도는 서버 관리자가 저장 공간 화면에서 직접 정합니다. |
-| `GET /api/v2/projects/{project_id}/line-originals/{decision_id}` | 직접 사용 | read | — | 구성원 | read | 라인 사진의 보관 여부는 판정 기록 화면에서 사진과 함께 확인합니다. |
+| `GET /api/v2/projects/{project_id}/line-originals/{decision_id}` | 직접 사용 | read | — | 구성원 | read | 라인 사진의 보관 여부는 결정 기록 화면에서 사진과 함께 확인합니다. |
 | `GET /api/v2/projects/{project_id}/line-response` | `line_response` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/models` | `project_models` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/models/compare` | `compare_models` | compute | 필수 | 구성원 | operate | — |
@@ -220,6 +220,7 @@
 | `POST /api/v2/projects/{project_id}/operations-status/pass-copies/acknowledge` | 직접 사용 | direct | — | 구성원 | manage | 합격 폴더에 없던 사본은 담당자가 해당 부품을 확인한 뒤 화면에서 직접 확인 내용을 기록합니다. |
 | `PUT /api/v2/projects/{project_id}/operations-status/pass-criterion` | 직접 사용 | direct | — | 구성원 | operate | 운영 현황에서 담당자가 자동 합격 기준을 대조하고 사유를 직접 입력합니다. |
 | `POST /api/v2/projects/{project_id}/operations-status/upgrade-notices/acknowledge` | 직접 사용 | direct | — | 구성원 | manage | 업데이트가 끄거나 되돌린 자동 합격 설정은 담당자가 알림을 읽은 뒤 화면에서 직접 확인합니다. |
+| `PUT /api/v2/projects/{project_id}/operations-status/watch-limit` | 직접 사용 | direct | — | 구성원 | manage | 감시 지연을 알리는 기준은 담당자가 화면에서 직접 정합니다. |
 | `PUT /api/v2/projects/{project_id}/pass-criterion` | 직접 사용 | direct | — | 구성원 | operate | 운영 모델 지정 담당자가 화면에서 사유를 입력하고 자동 합격 기준을 변경합니다. |
 | `GET /api/v2/projects/{project_id}/photo-facets` | `photo_facets` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/photo-organize/apply` | `apply_photo_info` | write | 필수 | 구성원 | label | — |
@@ -329,7 +330,7 @@
 | `GET /api/v2/server/gpus` | `server_gpus` | read | — | 구성원 | read | — |
 | `GET /api/v2/server/gpus/settings` | `get_gpu_settings` | read | — | 구성원 | read | — |
 | `PUT /api/v2/server/gpus/settings` | `set_gpu_settings` | capacity | 필수 | 관리자 | admin | — |
-| `GET /api/v2/server/held-work` | 직접 사용 | direct | — | 관리자 | — | 맡은 확인의 수는 관리자가 사용자 관리에서 사용을 중지할 때 확인합니다. |
+| `GET /api/v2/server/held-work` | 직접 사용 | direct | — | 관리자 | admin | 맡은 확인의 수는 관리자가 사용자 관리에서 사용을 중지할 때 확인합니다. |
 | `GET /api/v2/server/inspection-folders` | `list_registered_folders` | read | — | 관리자 | admin | — |
 | `POST /api/v2/server/inspection-folders` | 직접 사용 | direct | — | 관리자 | admin | 서버 파일에 접근할 경로는 관리자가 직접 등록합니다. |
 | `POST /api/v2/server/inspection-folders/roots` | 직접 사용 | direct | — | 관리자 | admin | 서버가 읽을 수 있는 경로는 관리자가 비밀번호를 다시 입력하고 직접 허용합니다. |
@@ -353,5 +354,5 @@
 | `GET /api/v2/server/upgrade-readiness` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 준비 상태와 명령은 관리 화면에서 확인합니다. |
 | `POST /api/v2/server/upgrade-readiness/check` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 사전 점검은 관리자가 화면에서 직접 실행합니다. |
 
-전체 348개 중 도구 183개.
+전체 349개 중 도구 183개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

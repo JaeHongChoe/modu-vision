@@ -57,7 +57,7 @@ const CASES: Case[] = [
     open: async (page) => {
       await page.goto('/p/recent-screw/operate/inspect?fake=fast&assistant=idle');
       await inspectFolder(page, /^검사를 마쳤/);
-      await page.getByRole('button', { name: '← 검사 목록' }).click();
+      await page.getByRole('button', { name: '검사 목록', exact: true }).click();
       await inspectFolder(page, '자동 검사 후 다시 판정할 사진이 있습니다');
       await page.getByRole('button', { name: /^9번 / }).click();
       await expect(page.getByText('영역 2 · 아직 정하지 않음', { exact: true })).toBeVisible();
@@ -269,3 +269,37 @@ for (const { name, open, keys, works, leave } of CASES)
     await page.keyboard.press(works);
     await expect.poll(screen).not.toBe(still);
   });
+
+/** 뒤의 화면이 사진을 새로 열어도 도우미에 적던 사람의 초점을 가져가면 이어서 누른 키가 판정이 된다 (R731). */
+test('도우미에 적는 동안 뒤의 사진이 바뀌어도 초점은 도우미에 남고 키가 판정을 기록하지 않는다', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast&assistant=idle');
+  await inspectFolder(page, /^검사를 마쳤|^자동 검사 후/);
+  await page.getByRole('button', { name: '확인 시작' }).first().click();
+  const photo = page.locator('.review h2 .mono');
+  await expect(page.locator('.review[data-confirm-photo]')).toBeVisible();
+  const first = await photo.innerText();
+  const panel = page.locator('[data-assistant-panel]');
+  const input = panel.getByLabel('도우미에게 요청');
+  await input.click();
+  // 초점을 옮기지 않고 사진만 바꾼다: 늦게 열린 사진과 같은 일이다.
+  await page
+    .locator('.review')
+    .getByRole('button', { name: /^다음/ })
+    .first()
+    .evaluate((button: HTMLElement) => button.click());
+  await expect(photo).not.toHaveText(first);
+  await page.waitForTimeout(1_000);
+  await expect(input).toBeFocused();
+  const second = await photo.innerText();
+  await page.keyboard.type('pf');
+  await expect(input).toHaveValue('pf');
+  await expect(photo).toHaveText(second);
+  // 화면으로 돌아온 뒤에는 넘긴 사진 보기가 다시 초점을 받는다.
+  await page.locator('.review h2').click();
+  await page.keyboard.press(']');
+  await expect(photo).not.toHaveText(second);
+  await expect(page.locator('.review .zs-viewport')).toBeFocused();
+});

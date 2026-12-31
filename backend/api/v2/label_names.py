@@ -6,7 +6,9 @@ a name that was in use before. A name that such a record knows for one label is 
 whose it was, and a rename alone changes no count, no miss and no verdict (R186). ``store.label_key`` says whether two
 names are the same; where two labels of an old project look the same, the exact spelling says which one is meant: a name
 known exactly for one label is that label's before any other spelling is compared (``theirs``). That holds for a deleted
-label too, also after another label took the name it was deleted under (R305)."""
+label too, also after another label took the name it was deleted under (R305).
+
+Whether two names mean the same for a verdict is asked of ``meaning`` alone (R571)."""
 import json
 import sqlite3
 from collections import Counter
@@ -165,6 +167,42 @@ def of_others(state, names=None):
     wanted = {store.role_key(name) for name in good}
     known = {*theirs(state, store.normal_label(state)), *(state.get("namesOfOthers") or ())}
     return {name for name in (known if names is None else known & set(names)) if name not in good and store.role_key(name) in wanted}
+
+
+def apart(state):
+    """The names that look like the good label, or like an earlier name of its own, and are another label's: a project of an
+    earlier version can hold the good label twice, in two spellings of the same letters. The one that was named is good."""
+    good = store.normal_names(state)
+    if not good:
+        return frozenset()
+    like = {store.label_key(name) for name in good}
+    known = {*store.all_labels(state), *theirs(state, store.normal_label(state)), *(state.get("namesOfOthers") or ())}
+    return frozenset(name for name in known.difference(good) if store.label_key(name) in like)
+
+
+def called_good(name, good, others):
+    """The one answer to "does this class of a model, or this name from outside, mean the good label", for the verdict and
+    for the evaluation. ``good``: ``store.normal_names``; ``others``: ``apart``. One of the good names means it exactly.
+    Another spelling means it too, but not where the project has or had another label of the same letters: nobody can tell
+    then which of them it is, and what is not known to be good passes nothing."""
+    if name in good or name in others:
+        return name in good
+    key = store.label_key(name)
+    return any(store.label_key(own) == key for own in good) and all(store.label_key(other) != key for other in others)
+
+
+def is_good(state, label):
+    """Whether this name is the good label of today itself, not one that only looks like it."""
+    good = store.normal_label(state)
+    return bool(good and label) and called_good(label, [good], apart(state))
+
+
+def meaning(name, others=frozenset()):
+    """The one answer to "do these two names mean the same": names with equal answers do. They are one name in whatever
+    Unicode form or case (``store.label_key``), but for the names in ``others`` (``apart``): those only look like the good
+    one. No label has the character that sets them apart (``store.clean_label``)."""
+    key = store.label_key(name)
+    return key + "\0" if name in others else key
 
 
 def keep_aliases(state):

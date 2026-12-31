@@ -24,7 +24,7 @@ from backend.tests.test_api_v2 import create
 from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import (  # noqa: F401
     REG, ROOTS, add_as_admin, allow, client_for, isolated, local, register, shared,
 )
-from backend.tests.test_crosscheck_paths import returns, shade, stop, until
+from backend.tests.test_crosscheck_paths import publish, returns, shade, stop, until
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401
     allow_exception, decide, goodbad, model_pass, passed, stand_in, stored_evaluation_pass,
 )
@@ -214,7 +214,7 @@ def line(local, monkeypatch):
     _, base, project = goodbad(api.app.core, api, "회수 시험")
     assert allow_exception(api, base).status_code == 200
     started = api.post(base + "/models/model/inspections/watch",
-                       json=dict(folder="검사", copyTo="검사", quietSeconds=.1))
+                       json=dict(folder="검사", copyTo="검사", quietSeconds=.1, publication="rename"))
     assert started.status_code == 202, started.text
     run = base + "/inspections/" + started.json()["id"]
     try:
@@ -225,7 +225,7 @@ def line(local, monkeypatch):
 
 
 def deliver(share):
-    (share / "in" / "part.png").write_bytes(shade(200))
+    publish(share / "in" / "part.png", shade(200))
     folder = share / "out" / "합격"
     until(lambda: len(list(folder.glob("*.png"))) == 1)
     return next(folder.glob("*.png"))
@@ -255,6 +255,7 @@ def status_of_copy(project):
     return tuple(row)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_double_rename_without_reuse(sorted_pass):
     api, project, run, _, _, registration, copy = sorted_pass
     for name in ("중간", "마지막"):
@@ -263,6 +264,7 @@ def test_double_rename_without_reuse(sorted_pass):
     assert not copy.exists() and (copy.parents[1] / "불합격" / copy.name).exists()   # adjusted: a reject is in 불합격
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("how", ["current", "former", "reregister"])
 def test_reused_name(sorted_pass, how):
     api, project, run, share, root, registration, copy = sorted_pass
@@ -287,6 +289,7 @@ def test_reused_name(sorted_pass, how):
     assert not copy.exists() or live_copies.issues(project)[left] == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_reconnected_share_with_empty_pass_subfolder(sorted_pass):
     api, project, run, share, _, _, copy = sorted_pass
     away, back = replace_folder(share / "out")
@@ -300,6 +303,7 @@ def test_reconnected_share_with_empty_pass_subfolder(sorted_pass):
     assert not copy.exists()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_unavailable_is_not_acknowledgeable(sorted_pass):
     api, project, run, share, _, _, copy = sorted_pass
     away, back = replace_folder(share / "out")
@@ -318,6 +322,7 @@ def test_unavailable_is_not_acknowledgeable(sorted_pass):
     assert not copy.exists()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_moved_means_the_pass_entry_is_gone(sorted_pass):
     api, project, run, share, _, _, copy = sorted_pass
     review = share / "out" / "재검"
@@ -330,6 +335,7 @@ def test_moved_means_the_pass_entry_is_gone(sorted_pass):
     assert not copy.exists() or live_copies.issues(project)["waiting"] == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_symlink_is_not_proof_of_a_move(sorted_pass, tmp_path):
     api, project, run, share, _, _, copy = sorted_pass
     outside = tmp_path / "elsewhere"
@@ -344,6 +350,7 @@ def test_symlink_is_not_proof_of_a_move(sorted_pass, tmp_path):
     assert live_copies.issues(project) is not None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_full_output_retries_and_blocks_release_during_move(sorted_pass, monkeypatch):
     api, project, run, _, _, registration, copy = sorted_pass
     original = live_copies._rename
@@ -364,6 +371,7 @@ def test_full_output_retries_and_blocks_release_during_move(sorted_pass, monkeyp
     assert not copy.exists() and status_of_copy(project)[0] == "moved"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_full_receipt_then_reject_and_resume(line, monkeypatch):
     api, project, run, share, _, _ = line
     failed = Event()
@@ -404,6 +412,7 @@ def test_explicit_migrate_of_raw_copy(tmp_path, layout):
         # Only the registry was brought over. Neither a location record nor a project names the source.
         raw = tmp_path / "copy"
         (raw / "projects").mkdir(parents=True)
+        shutil.copytree(data / "accounts", raw / "accounts")
         shutil.copy2(data / "inspection-folders.sqlite", raw)
     with client_for(data) as api:
         assert api.delete(root).status_code == 204
@@ -616,6 +625,7 @@ def test_assistant_approval_cannot_be_reused_for_another_registration(local):
     assert error.value.status == 412
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_restart_after_publish_before_recheck(tmp_path, monkeypatch):
     data, share = tmp_path / "data", tmp_path / "share"
     for directory in (data / "projects", share / "in", share / "out"):
@@ -628,7 +638,7 @@ def test_restart_after_publish_before_recheck(tmp_path, monkeypatch):
         _, base, project = goodbad(api.app.core, api, "재시작 시험")
         assert allow_exception(api, base).status_code == 200
         started = api.post(base + "/models/model/inspections/watch",
-                           json=dict(folder="검사", copyTo="검사", quietSeconds=.1))
+                           json=dict(folder="검사", copyTo="검사", quietSeconds=.1, publication="rename"))
         assert started.status_code == 202
         run = base + "/inspections/" + started.json()["id"]
         confirm, take_back = live_copies.StagedCopy.confirm, live_copies.take_back
@@ -649,7 +659,7 @@ def test_restart_after_publish_before_recheck(tmp_path, monkeypatch):
         with monkeypatch.context() as patch:
             patch.setattr(live_copies.StagedCopy, "confirm", reject_after_publish)
             patch.setattr(live_copies, "take_back", fail_recheck)
-            (share / "in" / "part.png").write_bytes(shade(200))
+            publish(share / "in" / "part.png", shade(200))
             assert cut.wait(30)
             until(lambda: not inspection._workers)
         assert rejected == [200]
@@ -657,7 +667,7 @@ def test_restart_after_publish_before_recheck(tmp_path, monkeypatch):
     with client_for(data) as api:
         try:
             api.post(run + "/watch/resume").raise_for_status()
-            (share / "in" / "ng.png").write_bytes(shade(20))
+            publish(share / "in" / "ng.png", shade(20))
             until(lambda: len(list((share / "out" / "불합격").glob("*.png"))) >= 1)
             assert passed(api, run) == 0
             photos = api.get(run + "/photos").json()["items"]
@@ -689,16 +699,16 @@ def _watch_on_two_devices(base):
         register(api, share)
         _, base_url, project = goodbad(api.app.core, api, "출력 연결")
         started = api.post(base_url + "/models/model/inspections/watch",
-                           json=dict(folder="검사", copyTo="검사", quietSeconds=.1))
+                           json=dict(folder="검사", copyTo="검사", quietSeconds=.1, publication="rename"))
         assert started.status_code == 202
         run = base_url + "/inspections/" + started.json()["id"]
         try:
-            (share / "in" / "ng1.png").write_bytes(shade(10))
+            publish(share / "in" / "ng1.png", shade(10))
             until(lambda: len(list(out.rglob("*.png"))) == 1)
             second = mount()
             assert first.st_dev != second.st_dev and first.st_ino == second.st_ino
             assert not list(out.iterdir())
-            (share / "in" / "ng2.png").write_bytes(shade(20))
+            publish(share / "in" / "ng2.png", shade(20))
             until(lambda: list(out.rglob("*.png")) or api.get(run).json()["state"] in ("failed", "interrupted"))
             if list(out.rglob("*.png")):
                 root = inspection.home(project) / started.json()["id"]

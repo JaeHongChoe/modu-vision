@@ -20,6 +20,8 @@ export const admin = {
   groups: {
     server: '서버',
     line: '생산 라인',
+    /** 라인 연동을 제공하지 않는 버전에서 같은 묶음의 이름 */
+    inspection: '검사와 통보',
     people: '사용자',
     assistant: '도우미',
   },

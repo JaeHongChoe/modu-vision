@@ -20,7 +20,7 @@ const page = () =>
     <MemoryRouter>
       <BackupCard />
     </MemoryRouter>,
-  );
+  ).replaceAll('&#x27;', "'");
 
 describe('백업 파일 전체 크기', () => {
   beforeEach(() => {
@@ -229,7 +229,9 @@ describe('예약 상태와 관리 작업', () => {
     };
     data.lastRestore = { ...receipt, access };
     let html = page();
-    expect(html).toContain(M.accessLead(formatEventTime(access.backedUpAt)));
+    expect(html.replaceAll('&#x27;', "'")).toContain(
+      M.accessLead(formatEventTime(access.backedUpAt), false),
+    );
     expect(html).toContain('1호기');
     expect(html).toContain(M.accessUnnamed('k2'));
     expect(html).toContain('하우징 검사자');
@@ -241,11 +243,11 @@ describe('예약 상태와 관리 작업', () => {
       access: { ...access, lineKeysCount: null, lineKeys: null, accounts: null, listed: false },
     };
     html = page();
-    expect(html).toContain(M.accessKeys(null));
-    expect(html).not.toContain(M.accessKeys(0));
+    expect(html).toContain(M.accessKeys(null, false));
+    expect(html).not.toContain(M.accessKeys(0, false));
     expect(html).toContain(M.accessTooLong);
     data.lastRestore = receipt;
-    expect(page()).toContain(M.accessMissing);
+    expect(page()).toContain(M.accessMissing(false));
   });
 
   it('학습이 실행 중이면 확인하기 전에는 시작할 수 없다', () => {

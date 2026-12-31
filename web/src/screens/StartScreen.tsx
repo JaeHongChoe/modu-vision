@@ -1,7 +1,14 @@
+import { countWaiting } from '../domain/waitingCount';
 import { record } from '../messages.record';
 import { useRemovalSummary } from '../api/lifecycleHooks';
+import { useRelease } from '../api/release';
 import { FEW_PHOTOS } from '../domain/resultOutcome';
-import { projectRemovalWork, readingHolds, removalWarning } from '../messages.lifecycle';
+import {
+  removalStatement,
+  projectRemovalWork,
+  readingHolds,
+  removalWarning,
+} from '../messages.lifecycle';
 import { InspectionHistoryWarning } from './inspection/InspectionHistoryWarning';
 import { calibration } from '../messages.calibration';
 import { operatePath } from './operation/paths';
@@ -15,6 +22,7 @@ import { UnsavedAnswers } from './inspection/UnsavedNotice';
 import { useGoneKeeps } from './data/useGoneKeeps';
 import { showsCreateBlock } from '../domain/teamStart';
 import { limitedHome as LH } from '../messages.team';
+import { PreparingRecords } from './access/recordPreparation';
 import { ExpertAnswers, useExpertAnswers } from './access/ExpertAnswers';
 import { HeldLine, LeftOutNote, TodayQueue, heldNamed, useQueueRows } from './access/TodayQueue';
 import { evidencePath } from './result/PassEvidence';
@@ -44,7 +52,7 @@ import { Button } from '../components/Button';
 import { FormError } from '../components/FormError';
 import { Card } from '../components/Card';
 import { MenuButton } from '../components/MenuButton';
-import { ConfirmDialog } from '../components/Dialogs';
+import { ConfirmDialog, Drawer } from '../components/Dialogs';
 import { useToast } from '../components/Toast';
 import { PageHeading } from '../components/PageHeading';
 import { usePageTitle } from '../usePageTitle';
@@ -67,7 +75,7 @@ import { onePress, common, inspection, start as M } from '../messages';
 import { operation as O, overview } from '../messages.operation';
 import { home as H } from '../messages.home';
 import { TASKS, defaultProjectName } from '../domain/tasks';
-import { matchingProjects, operatingFirst, resumeRows } from '../domain/resumeRows';
+import { matchingProjects, operatingFirst, resumeRows, shownAbove } from '../domain/resumeRows';
 import { formatDateTime, formatShortId } from '../domain/format';
 import { trainingState as TS } from '../messages.trainingState';
 import { synthetic as SY } from '../messages.synthetic';
@@ -81,6 +89,7 @@ import {
 import { reviewEntryState } from './inspection/useReviewEntry';
 import { passLineProjects } from '../domain/nextStep';
 import { PretrainedCreateWarning } from '../components/PretrainedPath';
+import { WatchBehindToday } from './operation/WatchDelay';
 
 /** 첫 줄 세 카드. 분류 카드는 양품/불량과 종류 분류를 함께 맡는다(분류 방식은 카드를 고른 뒤 정한다). */
 const MAIN: TaskKind[] = ['goodbad', 'location', 'segmentation'];
@@ -97,6 +106,7 @@ function focusCreateHeading(heading: HTMLElement | null) {
 /** 첫 화면(오늘): 남은 재검 → 이어하기 → 새 검사 */
 export function StartScreen() {
   usePageTitle(H.title);
+  const { line } = useRelease();
   const preview = useFirstProjects();
   const projects = useProjects();
   useGoneKeeps(projects.data);
@@ -105,12 +115,18 @@ export function StartScreen() {
   const queue = useHome(projects.data);
   const reviewQueue = useQueueRows(access ? (projects.data ?? []) : []);
   const answers = useExpertAnswers(projects.data ?? []);
+  const summaryUnknown = hasSummary && (queue.failed || !!queue.preparing);
   const readFailed = projects.isError || queue.failed || answers.isError;
   const combined =
     readFailed &&
     reviewQueue.failed &&
     !reviewQueue.loaded &&
+    !reviewQueue.preparingProjects?.length &&
     reviewQueue.missing.every((item) => !item.noPhoto && !item.checking);
+  // 확인 목록이 이전 기록을 정리하는 중이라고 답한 프로젝트는 그 문장 하나로 말한다 (LG11). 세지 못했다는 사실(queue.uncounted)은
+  // 다음 할 일과 보류를 고를 때 그대로 쓴다.
+  const preparing = new Set(reviewQueue.preparingProjects?.map((p) => p.id));
+  const uncounted = queue.uncounted.filter((p) => !preparing.has(p.projectId));
   const hasProjects = (projects.data?.length ?? 0) > 0;
   const account = useAccount();
   const teamSettings = Boolean(useCapabilities().teamSettings);
@@ -127,7 +143,7 @@ export function StartScreen() {
   if (createAt === null && projects.isSuccess && (!hasProjects || !pending)) {
     setCreateAt('end');
   }
-  // 위 확인 목록에 이미 나온 프로젝트는 이어하기에서 접어 둔다 (모두 보기를 누르면 보인다).
+  // 재검이 남은 프로젝트: 이어하기의 다음 할 일에서 그 재검을 되풀이해 권하지 않는다.
   const listed = new Set([
     ...reviewQueue.rows.map((r) => r.project.id),
     ...queue.entries.map((e) => e.project.id),
@@ -141,6 +157,8 @@ export function StartScreen() {
     (p) => !named.has(p.id),
   );
   const [drafting, setDrafting] = useState(false);
+  // 마지막 프로젝트를 삭제하면 이어하기 목록도 사라진다. 정정 안내는 그 밖에 둔다.
+  const [receipt, setReceipt] = useState<{ title: string; message: string }>();
 
   return (
     <section className="screen home" aria-labelledby="h1">
@@ -171,6 +189,7 @@ export function StartScreen() {
       {firstPage && createAt !== 'top' && (
         <FirstProjects projects={firstPage} pending={opening || pending} />
       )}
+      {queue.preparing && !reviewQueue.preparing && <PreparingRecords />}
       {readFailed && (
         <HomeReadFailure
           projects={projects}
@@ -186,8 +205,9 @@ export function StartScreen() {
         ) : null,
       )}
       <LeftOutNote leftOut={reviewQueue.leftOut} />
+      <WatchBehindToday />
       <FieldNoticeLine notices={queue.notices} projects={projects.data ?? []} />
-      {queue.uncounted.map(({ projectId, name }) => (
+      {uncounted.map(({ projectId, name }) => (
         <p className="held-note" key={projectId} role="status">
           <Pill tone="warn">{H.passUnknown}</Pill>
           <strong className="note-line">{name}</strong>
@@ -209,7 +229,7 @@ export function StartScreen() {
         <p className="held-note" key={projectId} role="status">
           <Pill tone="warn">{overview.ledgerLoss.tag}</Pill>
           <strong className="note-line">{name}</strong>
-          {overview.ledgerLoss.home(!!ledgerLoss?.hadAddress)}
+          {overview.ledgerLoss.home(!!ledgerLoss?.hadAddress, line)}
           <Link to={`${operatePath(projectId)}#op-notices`}>{copyHold.openStatus}</Link>
         </p>
       ))}
@@ -231,24 +251,25 @@ export function StartScreen() {
         </div>
       )}
       <UnsavedAnswers projects={projects.data ?? []} />
-      {access
-        ? !combined && (
-            <TodayQueue
-              queue={reviewQueue}
-              inspectionTotals={queue.summarized && !teamSettings ? queue.entries : []}
-              {...(queue.summarized
-                ? { held: queue.held, uncounted: queue.uncounted }
-                : hasSummary && queue.failed
-                  ? { held: null }
-                  : {})}
-            />
-          )
-        : queue.entries.length > 0 && (
-            <ReviewBlock
-              entries={queue.entries}
-              {...(queue.summarized ? { held: queue.held } : {})}
-            />
-          )}
+      {access ? (
+        <TodayQueue
+          covered={combined}
+          queue={reviewQueue}
+          inspectionTotals={queue.summarized && !teamSettings ? queue.entries : []}
+          {...(queue.summarized
+            ? { held: queue.held, uncounted: queue.uncounted }
+            : summaryUnknown
+              ? { held: null }
+              : {})}
+        />
+      ) : (
+        queue.entries.length > 0 && (
+          <ReviewBlock
+            entries={queue.entries}
+            {...(queue.summarized ? { held: queue.held } : {})}
+          />
+        )
+      )}
       <ExpertAnswers answers={answers} />
       <TrainingAlerts projects={projects.data ?? []} />
       {projects.isPending && !firstPage && (
@@ -263,18 +284,31 @@ export function StartScreen() {
           </p>
         </section>
       )}
+      <Drawer
+        open={!!receipt}
+        title={receipt?.title ?? ''}
+        closeLabel={common.close}
+        onOpenChange={(open) => {
+          if (!open) setReceipt(undefined);
+        }}
+      >
+        <p role="alert">{receipt?.message}</p>
+      </Drawer>
       {hasProjects && (
         <ResumeBlock
+          showReceipt={setReceipt}
           projects={projects.data ?? []}
           pending={pending}
-          summaryFailed={hasSummary && queue.failed}
+          summaryFailed={summaryUnknown}
           uncounted={queue.uncounted}
+          preparing={preparing}
           next={queue.next}
           held={queue.held}
           passAuthority={queue.passAuthority}
           passReasons={queue.passReasons}
           waiting={queue.waiting}
           listed={listed}
+          above={shownAbove(!!access, reviewQueue.rows, queue.entries)}
           passShown={new Set([...named, ...passRows.map((p) => p.id)])}
         />
       )}
@@ -348,22 +382,16 @@ function TrainingAlerts({
   const alerts = projects.filter((p) => unfinished(p.lastTraining));
   const { fresh, old } = splitByAge(alerts.filter(canTrain), now);
   if (!past) return <TrainingList rows={fresh} />;
-  return (
-    <>
-      <TrainingList rows={old} folded />
-      <TrainingList rows={alerts.filter((p) => !canTrain(p))} folded readOnly />
-    </>
-  );
+  // 학습할 수 없는 프로젝트의 기록은 새것도 접어 둔다. 접기는 어느 역할에나 하나이고 이름도 같다.
+  return <TrainingList rows={[...old, ...alerts.filter((p) => !canTrain(p))]} folded />;
 }
 
 function TrainingList({
   rows: found,
   folded = false,
-  readOnly = false,
 }: {
   rows: ProjectSummary[];
   folded?: boolean;
-  readOnly?: boolean;
 }) {
   const navigate = useNavigate();
   const { ordered, rest, failed: otherFailures, stopped } = orderTrainingAlerts(found);
@@ -374,6 +402,7 @@ function TrainingList({
         const run = p.lastTraining as NonNullable<ProjectSummary['lastTraining']>;
         const at = runTime(run) ?? '';
         const failed = run.state === 'failed';
+        const readOnly = !canTrain(p);
         return (
           <li key={p.id} className={failed ? 'warn training-note' : 'warn info training-note'}>
             <b>
@@ -410,12 +439,7 @@ function TrainingList({
       })}
     </ul>
   );
-  if (folded)
-    return (
-      <Fold summary={(readOnly ? TS.home.readOnly : TS.home.past)(ordered.length)}>
-        {list(ordered)}
-      </Fold>
-    );
+  if (folded) return <Fold summary={TS.home.past(ordered.length)}>{list(ordered)}</Fold>;
   return (
     <section className="home-block" aria-labelledby="home-training">
       <div className="home-head">
@@ -450,6 +474,7 @@ function FieldNoticeLine({
   notices: HomeState['notices'];
   projects: ProjectSummary[];
 }) {
+  const { automaticPass } = useRelease();
   const [dismissed, setDismissed] = useState(readDismissed);
   const names = new Map(projects.map((p) => [p.id, p.name]));
   const shown = notices
@@ -480,7 +505,7 @@ function FieldNoticeLine({
       role="status"
     >
       <p>
-        {E.notice[n.kind](name, n.missSource)}
+        {E.notice[n.kind](name, n.missSource, automaticPass)}
         {n.basis && E.notice.openedBasis(n.basis.defects, n.basis.misses)}
         {when && <span className="muted">{E.notice.at(when)}</span>}{' '}
         <Link className="link" to={evidencePath(shown.projectId)}>
@@ -585,18 +610,19 @@ function ReviewBlock({ entries, held }: { entries: ReviewEntry[]; held?: PassHol
       </div>
       <ul className="review-queue">
         {entries.map((e, index) => {
+          const { total, runCount, trialCount } = countWaiting([e], e.runId);
           const when = formatDateTime(e.runCreatedAt);
           const runLabel = e.runName ?? (when ? H.review.runAt(when) : H.review.runUnknown);
           return (
             <li key={e.project.id} className="card review-item">
-              <span className="review-count">{H.review.count(e.total)}</span>
+              <span className="review-count">{H.review.count(total)}</span>
               <span className="meta">
                 <span className="nm">{e.project.name}</span>
                 <span className="st">
                   {TASKS[e.project.task].title} · {runLabel}
-                  {!!e.trialCount && ` · ${O.trial.count(e.trialCount)}`}
-                  {e.runCount !== null && e.runCount < e.total
-                    ? ` · ${H.review.openingRun(formatShortId(e.runId), e.runCount)}`
+                  {!!trialCount && ` · ${O.trial.count(trialCount)}`}
+                  {runCount !== null && runCount < total
+                    ? ` · ${H.review.openingRun(formatShortId(e.runId), runCount)}`
                     : e.runs !== null && e.runs > 1
                       ? ` · ${H.review.otherRuns(e.runs - 1)}`
                       : ''}
@@ -604,7 +630,7 @@ function ReviewBlock({ entries, held }: { entries: ReviewEntry[]; held?: PassHol
               </span>
               <Button
                 variant={index === 0 ? 'primary' : 'default'}
-                aria-label={H.review.openAria(e.project.name, e.total)}
+                aria-label={H.review.openAria(e.project.name, total)}
                 onClick={() =>
                   navigate(`/p/${e.project.id}/operate/inspect/${e.runId}`, {
                     state: reviewEntryState,
@@ -648,31 +674,39 @@ function PassFlag({
 type Next = HomeState['next'];
 
 function ResumeBlock({
+  showReceipt,
   projects: everything,
   pending,
   summaryFailed,
   uncounted,
+  preparing,
   next,
   held,
   passAuthority,
   passReasons,
   waiting,
   listed,
+  above,
   passShown,
 }: {
+  showReceipt: (receipt: { title: string; message: string }) => void;
   projects: ProjectSummary[];
   pending: boolean;
   summaryFailed: boolean;
   /** 요약은 왔지만 이번에 세지 못한 프로젝트 */
   uncounted: HomeState['uncounted'];
+  /** 이전 기록을 정리하는 중이라고 위에서 이미 말한 프로젝트 */
+  preparing: ReadonlySet<string>;
   next: Next;
   /** 프로젝트 요약의 자동 합격 보류 여부 (근거가 있는 프로젝트만) */
   held: PassHolds;
   passAuthority: HomeState['passAuthority'];
   passReasons: HomeState['passReasons'];
   waiting: HomeState['waiting'];
-  /** 위 확인 목록에 이미 나온 프로젝트 (모두 보기 전에는 빼 둔다) */
+  /** 재검이 남은 프로젝트 */
   listed: ReadonlySet<string>;
+  /** 위 확인 목록에 이름이 나온 프로젝트 (모두 보기 전에는 빼 둔다) */
+  above: ReadonlySet<string>;
   /** 자동 합격 줄에 이미 나온 프로젝트: 이어하기 줄에서 자동 합격 상태를 되풀이하지 않는다 */
   passShown: ReadonlySet<string>;
 }) {
@@ -744,6 +778,7 @@ function ResumeBlock({
     summaryFailed || uncounted.some((u) => u.projectId === p.id);
   const unconfirmed = (p: ProjectSummary) =>
     unread(p) &&
+    (summaryFailed || !preparing.has(p.id)) &&
     (p.activeModelId || p.resumeAt === 'result') &&
     p.task !== 'reading' &&
     p.task !== 'enhancement';
@@ -783,7 +818,7 @@ function ResumeBlock({
   const sorted = [...everything].sort((a, b) => (place.get(a.id) ?? 0) - (place.get(b.id) ?? 0));
   const shown = searching
     ? matchingProjects(sorted, query)
-    : resumeRows(sorted, listed, all, RECENT_SHOWN);
+    : resumeRows(sorted, above, all, RECENT_SHOWN);
 
   return (
     <section className="home-block" aria-labelledby="home-resume" aria-busy={pending}>
@@ -1039,17 +1074,38 @@ function ResumeBlock({
         onConfirm={() => {
           const target = deleting;
           if (!target || !preview.data) return;
+          const seen = preview.data;
           remove.mutate(
-            { id: target.id, seen: preview.data },
+            { id: target.id, seen },
             {
               onSuccess: (r) => {
                 const index = shown.findIndex((p) => p.id === target.id);
                 const next = shown[index + 1] ?? shown[index - 1];
                 setFocus({ id: next?.id ?? '', removed: target.id });
-                toast(M.deleted(r.name, r.photos, r.models));
+                const title = M.deleted(r.name, r.photos, r.models);
+                const message = removalStatement(r);
+                if (
+                  r.correctionMessage ||
+                  r.undeliveredCorrections !== 0 ||
+                  r.secondChecks !== 0 ||
+                  r.undecided !== 0
+                )
+                  showReceipt({ title, message });
+                else toast(title + ' ' + message);
               },
               onError: (err) => {
-                toast(err instanceof ApiError ? err.message : M.deleteFailed);
+                if (
+                  !(err instanceof ApiError) ||
+                  err.code === 'unreachable' ||
+                  /^http-5/.test(err.code)
+                ) {
+                  showReceipt({
+                    title: `‘${seen.name}’ 프로젝트의 삭제 결과를 확인하지 못했습니다.`,
+                    message: removalStatement(seen, 'lost'),
+                  });
+                  return;
+                }
+                toast(err.message || M.deleteFailed);
                 const row = everything.find((p) => p.id === target.id);
                 if (row && err instanceof ApiError && err.code === 'project_removal_changed')
                   reviewRemoval(row);

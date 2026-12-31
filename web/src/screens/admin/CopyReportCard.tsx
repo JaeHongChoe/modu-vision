@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError } from '../../api';
 import type { CopyReport } from '../../api/setup';
@@ -6,6 +6,7 @@ import { useConfirmCopyRemoval, useCopyReports } from '../../api/setupHooks';
 import { Card } from '../../components/Card';
 import { LoadingBlock } from '../../components/StateMessage';
 import { ReadFailure } from '../StorageReadNotice';
+import { SharedReadCode } from '../sharedReadCode';
 import { formatEventTime } from '../../domain/format';
 import { copyReports as M } from '../../messages.adminSetup';
 import { CareForm } from './CareForm';
@@ -19,19 +20,22 @@ const FOLDERS = 20;
 
 /** 한 번에 너무 많은 사본을 지우게 된 점검은 멈추고 묻는다. 서버 날짜가 앞서가도 똑같이 보이기 때문이다. */
 function RemovalQuestion({
+  folderId,
   name,
   question,
   team,
 }: {
+  folderId: string;
   name: string;
   question: NonNullable<CopyReport['question']>;
   team: boolean;
 }) {
   const confirm = useConfirmCopyRemoval();
-  // 확인한 장수. 다음 점검에서 장수가 달라지면 다시 확인한다.
-  const [checked, setChecked] = useState<number | null>(null);
+  // 확인한 폴더와 점검. 이름이 바뀌거나 새로 점검하면 확인란을 비우고 다시 묻는다.
+  const [checked, setChecked] = useState<string | null>(null);
   const Q = M.question;
-  const { count, total, confirmedAt } = question;
+  const { count, total, until, confirmedAt } = question;
+  const asked = JSON.stringify([folderId, name, count, until]);
   if (confirmedAt != null) {
     return (
       <p role="status" className="small">
@@ -72,17 +76,20 @@ function RemovalQuestion({
         submit={Q.submit}
         danger
         busy={confirm.isPending}
-        disabled={checked !== count}
+        disabled={checked !== asked}
         error={confirm.error}
         onSubmit={(password) =>
-          confirm.mutate({ password, name, count }, { onError: () => setChecked(null) })
+          confirm.mutate(
+            { password, seen: { folderId, name, count, until } },
+            { onError: () => setChecked(null) },
+          )
         }
       >
         <label className="check">
           <input
             type="checkbox"
-            checked={checked === count}
-            onChange={(event) => setChecked(event.target.checked ? count : null)}
+            checked={checked === asked}
+            onChange={(event) => setChecked(event.target.checked ? asked : null)}
           />
           <span>{Q.confirm(count)}</span>
         </label>
@@ -125,7 +132,7 @@ function OutputReport({ report, team }: { report: CopyReport; team: boolean }) {
           <tr>
             <th scope="row">{M.left}</th>
             <td>
-              {outside
+              {outside || (report.checkedAt == null && left.length === 0)
                 ? M.unchecked
                 : left.length === 0
                   ? M.leftNone
@@ -141,7 +148,12 @@ function OutputReport({ report, team }: { report: CopyReport; team: boolean }) {
         </tbody>
       </table>
       {report.question && (
-        <RemovalQuestion name={report.name} question={report.question} team={team} />
+        <RemovalQuestion
+          folderId={report.folderId}
+          name={report.name}
+          question={report.question}
+          team={team}
+        />
       )}
       {report.error && (
         <p role="alert" className="prelabel-note warn">
@@ -181,6 +193,7 @@ function OutputReport({ report, team }: { report: CopyReport; team: boolean }) {
 /** 저장 공간 화면의 검사 사본: 출력 폴더마다 지운 사본, 남긴 사본과 이유, 직접 지워야 하는 사본. */
 export function CopyReportCard({ team }: { team: boolean }) {
   const reports = useCopyReports();
+  const shared = useContext(SharedReadCode);
   const items = reports.isSuccess ? reports.data.items : null;
   useSettingsAnchor('copy-reports-title', !reports.isPending, 'start');
   return (
@@ -195,13 +208,17 @@ export function CopyReportCard({ team }: { team: boolean }) {
           block
           standalone
           error={reports.error}
-          message={reports.error instanceof ApiError ? reports.error.message : M.failed}
+          message={
+            reports.error instanceof ApiError && !shared?.(reports.error)
+              ? reports.error.message
+              : M.failed
+          }
           onRetry={() => void reports.refetch()}
         />
       )}
       {items?.length === 0 && <p className="muted">{M.empty}</p>}
       {items?.map((report) => (
-        <OutputReport key={report.name} report={report} team={team} />
+        <OutputReport key={report.folderId} report={report} team={team} />
       ))}
     </section>
   );

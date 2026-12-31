@@ -42,7 +42,7 @@ export const watchHistory = {
   entireImage: '이 구간의 위치 검출 성능을 확인할 수 없습니다. 사진 전체를 확인하십시오.',
   suspended: '이 구간을 시작할 때 자동 불합격이 중지되어 있었습니다.',
   previousRules:
-    '자동 합격 여부는 각 사진의 판정 시점에 따라 다릅니다. 자동 불합격을 중지하면 이후의 불합격 후보도 사람이 확인합니다.',
+    '각 사진은 판정할 때의 기준을 따릅니다. 자동 불합격을 중지하면 이후의 불합격 후보도 사람이 확인합니다.',
   permitted: '이 구간을 시작할 때 자동 합격을 허용했습니다.',
   held: (n: number) => `전체 구간에서 자동 합격 보류로 재검에 보낸 사진 ${num(n)}장`,
   heldPhoto: '자동 합격을 보류해 재검으로 보낸 사진입니다.',
@@ -231,6 +231,11 @@ export const copyResult = {
     `${folder.endsWith('폴더') ? folder : `‘${folder}’ 폴더`}에 판정별 복사를 마쳤습니다.`,
   partial: (folder: string, missing: number) =>
     `‘${folder}’에 일부 사진만 복사했습니다. 저장된 원본이 없는 ${num(missing)}장은 복사하지 못했습니다. 입력 폴더와 검사 기록을 확인하십시오.`,
+  /** 저장된 파일이 판정한 사진과 다른 사진 */
+  changed: (names: readonly string[]) =>
+    `저장된 파일이 판정한 사진과 달라 ${num(names.length)}장은 복사하지 않았습니다: ${names.slice(0, 3).join(', ')}${
+      names.length > 3 ? ` 외 ${num(names.length - 3)}장` : ''
+    }. 서버에 보관한 검사 사진을 바꾼 작업이 있었는지 확인하십시오.`,
   where: (snapshot: string) => `만든 하위 폴더: ${snapshot}`,
   /** 하위 폴더(합격·불합격·재검 또는 종류)마다 복사한 사진 수와 합계 */
   counts: (copied: Readonly<Record<string, number>>) => {
@@ -281,6 +286,8 @@ export const secondCheck = {
   tooEarly: '사진이 화면에 나온 직후의 누름은 받지 않았습니다. 사진을 확인한 뒤 다시 누르십시오.',
   opening: '다음 두 사람 확인을 여는 중입니다.',
   nextFailed: '다음 사진을 열지 못했습니다.',
+  /** 열린 사진과 다른 검사의 사진: 검사마다 번호가 1부터라 번호만으로는 열린 사진과 같은 사진으로 보인다 */
+  otherRun: (no: string) => `다른 검사의 ${no}`,
   /** 본인이 방금 기록한 답 한 줄. 첫 의견과 같은지는 말하지 않는다. */
   recorded: (no: string, action: 'agree' | 'disagree' | 'OK' | 'NG') =>
     `${no} · ${{ OK: '합격으로', NG: '불합격으로', agree: '동의로', disagree: '다른 의견으로' }[action]} 기록했습니다`,

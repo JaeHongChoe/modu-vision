@@ -104,7 +104,8 @@ def test_previous_content_under_reused_name_retries_the_whole_skip(tmp_path):
         assert db.execute("select count(*) from photos").fetchone()[0] == 2
 
 
-def test_unpublished_file_stops_counting_and_can_return(tmp_path):
+def test_a_secured_photo_is_judged_although_its_marker_was_taken_back(tmp_path):
+    """Ruling on Z5 of 2026-12-30: it does not go back to waiting for its marker."""
     import sqlite3
     from contextlib import closing
     from backend.api.v2 import watch
@@ -127,7 +128,8 @@ def test_unpublished_file_stops_counting_and_can_return(tmp_path):
         marker.unlink()
         watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
         assert db.execute("select count(*) from arrivals where done=0").fetchone()[0] == 0
-        assert watch.waiting_for_marker(db) == 1
+        assert watch.waiting_for_marker(db) == 0
+        assert db.execute("select count(*) from photos").fetchone()[0] == 1
         marker.touch()
         watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
         watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
@@ -881,7 +883,7 @@ def test_a_rename_at_the_first_look_is_copied_and_held_in_both_inspections(tmp_p
             assert photo.stat().st_ctime_ns == original
 
 
-def test_a_pause_drops_only_the_copy_not_yet_registered(tmp_path, monkeypatch):
+def test_a_pause_keeps_the_copy_whose_row_was_stored_before_it(tmp_path, monkeypatch):
     import sqlite3
     from contextlib import closing
     from backend.api.v2 import watch
@@ -909,8 +911,14 @@ def test_a_pause_drops_only_the_copy_not_yet_registered(tmp_path, monkeypatch):
         monkeypatch.setattr(watch, "secure", pause)
         with pytest.raises(watch.Paused):
             watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
-        assert [p.name for p in (tmp_path / watch.SPOOL).iterdir()] == [spool]
-        assert [r[0] for r in db.execute("select name from arrivals")] == ["first.jpg"]
+        copy, = {p.name for p in (tmp_path / watch.SPOOL).iterdir()} - {spool}
+        watch.clean_spool(tmp_path, db)
+        db.execute("update watch_state set paused=0")
+        db.commit()
+        monkeypatch.setattr(watch, "secure", secure)
+        (folder / "next.jpg").unlink()
+        watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
+        assert dict(db.execute("select name,spool from arrivals").fetchall()) == {"first.jpg": spool, "next.jpg": copy}
 
 
 @pytest.mark.parametrize("earlier", [None, 0, -50])

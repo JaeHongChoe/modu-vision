@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { manage, openNewUser } from './users';
 import { randomBytes } from 'node:crypto';
+import { OPENED } from '../e2e-http/opened';
 
 // 팀 서버의 관리 요약, 백업 기록, 사전 학습 파일 화면과 구성원의 읽기 전용 경계.
 
@@ -612,122 +613,123 @@ test('관리자: 요약은 서버의 계정·백업·사전 학습 상태와 같
   }
 });
 
-test('앞선 관리자의 라인 키 발급 거절은 공용 기기의 다음 로그인을 끊거나 발급을 되풀이하지 않는다', async ({
-  page,
-  browser,
-}) => {
-  test.setTimeout(55000);
-  await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
-  await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
-  const label = () => 'trial-' + randomBytes(5).toString('hex');
-  const pass = () => 'P6!' + randomBytes(15).toString('hex');
-  const first = label(),
-    second = label(),
-    initial = pass(),
-    temporary = pass();
-  for (const [username, password] of [
-    [first, initial],
-    [second, temporary],
-  ] as const) {
-    const created = await send(page, '/api/session/users', 'POST', {
-      username,
-      password,
-      administrator: username === first,
-    });
-    expect(created.status).toBe(200);
-  }
-  const project = await send(page, '/api/v2/projects', 'POST', {
-    name: '장비 요청 대조 ' + label(),
-    task: 'classification',
-  });
-  expect(project.status).toBe(201);
-  const id = project.value.id;
-  const person = await browser.newPage({
-    baseURL: new URL(page.url()).origin,
-    ignoreHTTPSErrors: true,
-    viewport: { width: 1366, height: 768 },
-  });
-  let release!: () => void;
-  const hold = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  try {
-    const change = async () => {
-      const next = pass();
-      await person.getByLabel('새 비밀번호', { exact: true }).fill(next);
-      await person.getByLabel('새 비밀번호 확인', { exact: true }).fill(next);
-      await person.getByRole('button', { name: '비밀번호 바꾸기' }).click();
-    };
-    await login(person, first, initial);
-    await change();
-    await expect(person.getByLabel(/계정 메뉴/)).toHaveAccessibleName(new RegExp(first));
-    await page.goto('/admin/users');
-    const row = page.locator('.team-user-list').getByRole('row').filter({ hasText: first });
-    await manage(row);
-    await expect(row).toContainText('사용 중');
-    await person.goto('/admin/line-keys?project=' + id);
-    const issue = person.getByRole('button', { name: '키 발급', exact: true });
-    await person.getByLabel('라인 키 이름', { exact: true }).fill('공정 확인');
-    await expect(issue).toBeEnabled();
-    const path = '/api/v2/projects/' + id + '/inference-keys';
-    let refused = 0,
-      writes = 0;
-    await person.route('**' + path, async (route) => {
-      if (route.request().method() !== 'POST') return route.continue();
-      writes++;
-      await row.getByRole('button', { name: '사용 중지', exact: true }).click();
-      await confirmStop(page);
-      await expect(row).toContainText('사용 중지됨');
-      const response = await route.fetch();
-      refused = response.status();
-      await hold;
-      await route.fulfill({ response });
-    });
-    await issue.click();
-    await expect.poll(() => refused).toBe(401);
-    await person.evaluate(() => window.dispatchEvent(new Event('focus')));
-    // 같은 창에서 페이지를 다시 열지 않고 로그인해야 앞선 응답이 남아 있다.
-    await person.locator('#login-user').fill(second);
-    await person.locator('#login-password').fill(temporary);
-    await person.getByRole('button', { name: '로그인', exact: true }).click();
-    await expect(person.locator('.password-form')).toContainText(second);
-    const result = person.waitForResponse(
-      (r) => r.url().endsWith(path) && r.request().method() === 'POST',
-    );
-    release();
-    expect(await (await result).finished()).toBeNull();
-    await expect(person.locator('.password-form')).toContainText(second);
-    await change();
-    await expect(person.getByLabel(/계정 메뉴/)).toHaveAccessibleName(new RegExp(second));
-    const notice = person.getByRole('alert').filter({ hasText: '앞선 로그인이 끝나' });
-    await expect(notice).toContainText('변경 요청은 저장되지 않았습니다');
-    await expect(notice).toContainText('본인의 작업이면 로그인 아이디와 대상을 확인');
-    await expect(notice).not.toContainText(first);
-    // 앞사람이 보던 라인 키 화면이 아니라 오늘에서 시작한다
-    await expect(person).toHaveURL('/');
-    const heading = person.getByRole('heading', { level: 1, name: '오늘', exact: true });
-    await expect(heading).toBeVisible();
-    for (const width of [390, 1366, 1920, 2560]) {
-      await person.setViewportSize({ width, height: 768 });
-      await expect(notice).toBeInViewport({ ratio: 1 });
-      const box = (await notice.boundingBox())!;
-      const title = (await heading.boundingBox())!;
-      expect(box.y + box.height).toBeLessThanOrEqual(title.y);
-      expect(await person.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-        width,
-      );
+test(
+  '앞선 관리자의 라인 키 발급 거절은 공용 기기의 다음 로그인을 끊거나 발급을 되풀이하지 않는다',
+  { tag: OPENED },
+  async ({ page, browser }) => {
+    test.setTimeout(55000);
+    await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
+    await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
+    const label = () => 'trial-' + randomBytes(5).toString('hex');
+    const pass = () => 'P6!' + randomBytes(15).toString('hex');
+    const first = label(),
+      second = label(),
+      initial = pass(),
+      temporary = pass();
+    for (const [username, password] of [
+      [first, initial],
+      [second, temporary],
+    ] as const) {
+      const created = await send(page, '/api/session/users', 'POST', {
+        username,
+        password,
+        administrator: username === first,
+      });
+      expect(created.status).toBe(200);
     }
-    await notice.getByRole('button', { name: '닫기' }).click();
-    await expect(notice).toHaveCount(0);
-    expect(writes).toBe(1);
-    expect((await send(page, path)).value.items).toEqual([]);
-    expect((await person.request.get('/api/v2/server/queue')).status()).toBe(403);
-  } finally {
-    release();
-    await person.close();
-    expect((await send(page, '/api/v2/projects/' + id, 'DELETE')).status).toBe(200);
-  }
-});
+    const project = await send(page, '/api/v2/projects', 'POST', {
+      name: '장비 요청 대조 ' + label(),
+      task: 'classification',
+    });
+    expect(project.status).toBe(201);
+    const id = project.value.id;
+    const person = await browser.newPage({
+      baseURL: new URL(page.url()).origin,
+      ignoreHTTPSErrors: true,
+      viewport: { width: 1366, height: 768 },
+    });
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      const change = async () => {
+        const next = pass();
+        await person.getByLabel('새 비밀번호', { exact: true }).fill(next);
+        await person.getByLabel('새 비밀번호 확인', { exact: true }).fill(next);
+        await person.getByRole('button', { name: '비밀번호 바꾸기' }).click();
+      };
+      await login(person, first, initial);
+      await change();
+      await expect(person.getByLabel(/계정 메뉴/)).toHaveAccessibleName(new RegExp(first));
+      await page.goto('/admin/users');
+      const row = page.locator('.team-user-list').getByRole('row').filter({ hasText: first });
+      await manage(row);
+      await expect(row).toContainText('사용 중');
+      await person.goto('/admin/line-keys?project=' + id);
+      const issue = person.getByRole('button', { name: '키 발급', exact: true });
+      await person.getByLabel('라인 키 이름', { exact: true }).fill('공정 확인');
+      await expect(issue).toBeEnabled();
+      const path = '/api/v2/projects/' + id + '/inference-keys';
+      let refused = 0,
+        writes = 0;
+      await person.route('**' + path, async (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        writes++;
+        await row.getByRole('button', { name: '사용 중지', exact: true }).click();
+        await confirmStop(page);
+        await expect(row).toContainText('사용 중지됨');
+        const response = await route.fetch();
+        refused = response.status();
+        await hold;
+        await route.fulfill({ response });
+      });
+      await issue.click();
+      await expect.poll(() => refused).toBe(401);
+      await person.evaluate(() => window.dispatchEvent(new Event('focus')));
+      // 같은 창에서 페이지를 다시 열지 않고 로그인해야 앞선 응답이 남아 있다.
+      await person.locator('#login-user').fill(second);
+      await person.locator('#login-password').fill(temporary);
+      await person.getByRole('button', { name: '로그인', exact: true }).click();
+      await expect(person.locator('.password-form')).toContainText(second);
+      const result = person.waitForResponse(
+        (r) => r.url().endsWith(path) && r.request().method() === 'POST',
+      );
+      release();
+      expect(await (await result).finished()).toBeNull();
+      await expect(person.locator('.password-form')).toContainText(second);
+      await change();
+      await expect(person.getByLabel(/계정 메뉴/)).toHaveAccessibleName(new RegExp(second));
+      const notice = person.getByRole('alert').filter({ hasText: '앞선 로그인이 끝나' });
+      await expect(notice).toContainText('변경 요청은 저장되지 않았습니다');
+      await expect(notice).toContainText('본인의 작업이면 로그인 아이디와 대상을 확인');
+      await expect(notice).not.toContainText(first);
+      // 앞사람이 보던 라인 키 화면이 아니라 오늘에서 시작한다
+      await expect(person).toHaveURL('/');
+      const heading = person.getByRole('heading', { level: 1, name: '오늘', exact: true });
+      await expect(heading).toBeVisible();
+      for (const width of [390, 1366, 1920, 2560]) {
+        await person.setViewportSize({ width, height: 768 });
+        await expect(notice).toBeInViewport({ ratio: 1 });
+        const box = (await notice.boundingBox())!;
+        const title = (await heading.boundingBox())!;
+        expect(box.y + box.height).toBeLessThanOrEqual(title.y);
+        expect(
+          await person.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(width);
+      }
+      await notice.getByRole('button', { name: '닫기' }).click();
+      await expect(notice).toHaveCount(0);
+      expect(writes).toBe(1);
+      expect((await send(page, path)).value.items).toEqual([]);
+      expect((await person.request.get('/api/v2/server/queue')).status()).toBe(403);
+    } finally {
+      release();
+      await person.close();
+      expect((await send(page, '/api/v2/projects/' + id, 'DELETE')).status).toBe(200);
+    }
+  },
+);
 
 test('관리자 본인의 재설정은 확인 전에는 저장하지 않고 완료하면 모든 로그인을 끝낸다', async ({
   page,
@@ -838,6 +840,8 @@ test('관리자 본인의 재설정은 확인 전에는 저장하지 않고 완�
       await wait;
       await route.continue();
     });
+    // 다시 로그인한 화면에서는 줄의 `관리`가 접혀 있다
+    await manage(row);
     await field.fill(another);
     await field.press('Enter');
     await confirmation.fill(another);

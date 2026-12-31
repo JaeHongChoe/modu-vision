@@ -1,3 +1,4 @@
+import { OPENED } from './opened';
 import { expect, test } from '@playwright/test';
 import { partImage } from './images';
 import {
@@ -66,7 +67,7 @@ test('운영 추이에서 기간을 바꾸다 조회가 끊겨도 검색어가 �
   await page.goto(path);
   await page.getByText('부품 번호·사진 이름 검색', { exact: true }).click();
   const input = page.getByRole('searchbox', { name: '검색어' });
-  const submit = page.getByRole('search').getByRole('button', { name: '조회', exact: true });
+  const submit = page.getByRole('search').getByRole('button', { name: '검색', exact: true });
   const phrase = '안쪽_홈%2';
   await input.fill(phrase);
 
@@ -117,610 +118,621 @@ test('운영 추이에서 기간을 바꾸다 조회가 끊겨도 검색어가 �
 const rate = (v: number | null) => (v == null ? '—' : `${(v * 100).toFixed(1)}%`);
 const count = (n: number) => `${n.toLocaleString('ko-KR')}장`;
 
-test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같고, 결정 기록을 사진 이름으로 찾는다', async ({
-  page,
-}) => {
-  test.setTimeout(900_000);
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+// 뒤의 절반은 라인 요청의 시각과 자동 합격을 허용한 상태의 화면이므로 두 잠금을 연 서버에서 돈다.
+test(
+  '운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같고, 결정 기록을 사진 이름으로 찾는다',
+  { tag: OPENED },
+  async ({ page }) => {
+    test.setTimeout(900_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
 
-  const { id } = await api<{ id: string }>('/projects', {
-    name: 'e2e 운영 추이',
-    task: 'classification',
-    normalLabel: '양품',
-  });
-  const base = `/projects/${id}`;
-  // 30장이 안 되어야 저장 평가가 검증 사진의 것이다 (아래의 '검증 사진').
-  await uploadGoodAndBad(id, '양품', '불량', 10);
-  const model = await trainFast(id);
-  // 자동 합격 보류의 대조에는 모델이 합격으로 본 사진이 있어야 한다.
-  await requirePassCandidates(id, model, { 추이1: partImage(701, false) });
-
-  // 기록이 없으면 운영 추이는 비어 있다고 말한다
-  await page.goto(`/p/${id}/operate/trends`);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 추이');
-  await expect(page.getByRole('heading', { name: '이 기간에 검사 기록이 없습니다' })).toBeVisible();
-
-  await api(`${base}/models/${model}/active`, { reason: '운영 추이 시험' }, 'PUT');
-  const form = new FormData();
-  for (const i of Array.from({ length: 11 }, (_, k) => k))
-    form.append(
-      'files',
-      new Blob([new Uint8Array(partImage(700 + i, i % 2 === 0))]),
-      `추이${i}.png`,
-    );
-  const start = await call<{ id: string }>(`${base}/models/${model}/inspections/upload`, {
-    method: 'POST',
-    body: form,
-  });
-  expect(start.status).toBeLessThan(300);
-  const run = `${base}/inspections/${start.body.id}`;
-  await until(
-    '운영 검사',
-    () => api<{ processed: number; state: string }>(run),
-    (r) => r.processed === 11 && r.state !== 'running' && r.state !== 'accepted',
-  );
-  // 재검 사진의 앞 절반은 불합격, 나머지는 합격으로 사람이 확정하고 하나는 남긴다
-  const info = await api<{ policyRevision: string }>(run);
-  const review = (await api<{ items: Row[] }>(`${run}/photos?verdict=REVIEW&limit=100`)).items;
-  const decided = review.slice(0, Math.max(0, review.length - 1));
-  await openPhotos(
-    run,
-    decided.map((r) => r.id),
-  );
-  for (const [k, r] of decided.entries())
-    await api(`${run}/photos/${r.id}/decision`, {
-      decision: k % 2 === 0 ? 'NG' : 'OK',
-      revision: r.decisionRevision,
-      policyRevision: info.policyRevision,
+    const { id } = await api<{ id: string }>('/projects', {
+      name: 'e2e 운영 추이',
+      task: 'classification',
+      normalLabel: '양품',
     });
+    const base = `/projects/${id}`;
+    // 30장이 안 되어야 저장 평가가 검증 사진의 것이다 (아래의 '검증 사진').
+    await uploadGoodAndBad(id, '양품', '불량', 10);
+    const model = await trainFast(id);
+    // 자동 합격 보류의 대조에는 모델이 합격으로 본 사진이 있어야 한다.
+    await requirePassCandidates(id, model, { 추이1: partImage(701, false) });
 
-  const reader = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
-  const clock = await api<Clock>(base + '/operation-day');
-  const zone = clock.timeZone;
-  const server = await call<Trends>(`${base}/operation-trends?days=30`, {
-    headers: { 'X-Modu-Timezone': reader },
-  });
-  expect(server.status).toBe(200);
-  const trends = server.body;
-  expect(trends.preparing).toBeNull();
-  expect(trends.timeZone).toBe(zone);
-  expect(trends.end).toBe(clock.day);
-  expect(trends.totals.total).toBe(11);
-  expect(trends.totals.routed).toBe(review.length);
-  expect(trends.totals.passed + trends.totals.failed + trends.totals.pending).toBe(11);
-  expect(trends.totals.pending).toBe(review.length - decided.length);
+    // 기록이 없으면 운영 추이는 비어 있다고 말한다
+    await page.goto(`/p/${id}/operate/trends`);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 추이');
+    await expect(
+      page.getByRole('heading', { name: '이 기간에 검사 기록이 없습니다' }),
+    ).toBeVisible();
 
-  // 도우미가 연 기간은 30일로 바뀌면 안 된다. 지원하지 않는 값은 기본값을 사용한다.
-  for (const days of [1, 14, 366, 0, 367]) {
-    const period = days > 0 && days <= 366 ? days : 30;
-    const loaded = page.waitForResponse((response) =>
-      response.url().endsWith(`/operation-trends?days=${period}`),
+    await api(`${base}/models/${model}/active`, { reason: '운영 추이 시험' }, 'PUT');
+    const form = new FormData();
+    for (const i of Array.from({ length: 11 }, (_, k) => k))
+      form.append(
+        'files',
+        new Blob([new Uint8Array(partImage(700 + i, i % 2 === 0))]),
+        `추이${i}.png`,
+      );
+    const start = await call<{ id: string }>(`${base}/models/${model}/inspections/upload`, {
+      method: 'POST',
+      body: form,
+    });
+    expect(start.status).toBeLessThan(300);
+    const run = `${base}/inspections/${start.body.id}`;
+    await until(
+      '운영 검사',
+      () => api<{ processed: number; state: string }>(run),
+      (r) => r.processed === 11 && r.state !== 'running' && r.state !== 'accepted',
     );
-    await page.goto(`/p/${id}/operate/trends?days=${days}`);
-    expect((await loaded).status()).toBe(200);
-    await expect(page.getByRole('radio', { name: `${period}일`, exact: true })).toBeChecked();
-    await expect(page.locator('.trends-kpis b').first()).toHaveText(count(trends.totals.total));
-  }
+    // 재검 사진의 앞 절반은 불합격, 나머지는 합격으로 사람이 확정하고 하나는 남긴다
+    const info = await api<{ policyRevision: string }>(run);
+    const review = (await api<{ items: Row[] }>(`${run}/photos?verdict=REVIEW&limit=100`)).items;
+    const decided = review.slice(0, Math.max(0, review.length - 1));
+    await openPhotos(
+      run,
+      decided.map((r) => r.id),
+    );
+    for (const [k, r] of decided.entries())
+      await api(`${run}/photos/${r.id}/decision`, {
+        decision: k % 2 === 0 ? 'NG' : 'OK',
+        revision: r.decisionRevision,
+        policyRevision: info.policyRevision,
+      });
 
-  // 화면: 다섯 숫자가 서버와 같다
-  await page.goto(`/p/${id}/operate/trends?days=30`);
-  await expect(page.getByRole('radio', { name: '30일' })).toBeChecked();
-  const kpis = page.locator('.trends-kpis > div');
-  await expect(kpis).toHaveCount(5);
-  await expect(kpis.nth(0).locator('b')).toHaveText(count(trends.totals.total));
-  await expect(kpis.nth(1).locator('b')).toHaveText(rate(trends.totals.yieldRate));
-  await expect(kpis.nth(1).locator('span')).toHaveText('확정분 수율');
-  await expect(kpis.nth(2).locator('b')).toHaveText(rate(trends.totals.reviewRate));
-  await expect(kpis.nth(3).locator('b')).toHaveText(count(trends.totals.failed));
-  await expect(kpis.nth(4).locator('b')).toHaveText(count(trends.totals.pending));
-  // 합격 후보가 확인을 기다리면 수율 대신 확인 대기 장수를, 아니면 수율의 근거와 확인 대기의 몫을 보인다
-  await expect(kpis.nth(1)).toContainText(
-    trends.totals.yieldRate === null
-      ? `확인 대기 ${count(trends.totals.pending)}`
-      : `판정이 정해진 ${count(trends.totals.passed + trends.totals.failed)} 중 합격 ${count(trends.totals.passed)}`,
-  );
-  if (trends.totals.yieldRate !== null)
+    const reader = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const clock = await api<Clock>(base + '/operation-day');
+    const zone = clock.timeZone;
+    const server = await call<Trends>(`${base}/operation-trends?days=30`, {
+      headers: { 'X-Modu-Timezone': reader },
+    });
+    expect(server.status).toBe(200);
+    const trends = server.body;
+    expect(trends.preparing).toBeNull();
+    expect(trends.timeZone).toBe(zone);
+    expect(trends.end).toBe(clock.day);
+    expect(trends.totals.total).toBe(11);
+    expect(trends.totals.routed).toBe(review.length);
+    expect(trends.totals.passed + trends.totals.failed + trends.totals.pending).toBe(11);
+    expect(trends.totals.pending).toBe(review.length - decided.length);
+
+    // 도우미가 연 기간은 30일로 바뀌면 안 된다. 지원하지 않는 값은 기본값을 사용한다.
+    for (const days of [1, 14, 366, 0, 367]) {
+      const period = days > 0 && days <= 366 ? days : 30;
+      const loaded = page.waitForResponse((response) =>
+        response.url().endsWith(`/operation-trends?days=${period}`),
+      );
+      await page.goto(`/p/${id}/operate/trends?days=${days}`);
+      expect((await loaded).status()).toBe(200);
+      await expect(page.getByRole('radio', { name: `${period}일`, exact: true })).toBeChecked();
+      await expect(page.locator('.trends-kpis b').first()).toHaveText(count(trends.totals.total));
+    }
+
+    // 화면: 다섯 숫자가 서버와 같다
+    await page.goto(`/p/${id}/operate/trends?days=30`);
+    await expect(page.getByRole('radio', { name: '30일' })).toBeChecked();
+    const kpis = page.locator('.trends-kpis > div');
+    await expect(kpis).toHaveCount(5);
+    await expect(kpis.nth(0).locator('b')).toHaveText(count(trends.totals.total));
+    await expect(kpis.nth(1).locator('b')).toHaveText(rate(trends.totals.yieldRate));
+    await expect(kpis.nth(1).locator('span')).toHaveText('확정분 수율');
+    await expect(kpis.nth(2).locator('b')).toHaveText(rate(trends.totals.reviewRate));
+    await expect(kpis.nth(3).locator('b')).toHaveText(count(trends.totals.failed));
+    await expect(kpis.nth(4).locator('b')).toHaveText(count(trends.totals.pending));
+    // 합격 후보가 확인을 기다리면 수율 대신 확인 대기 장수를, 아니면 수율의 근거와 확인 대기의 몫을 보인다
     await expect(kpis.nth(1)).toContainText(
-      `확인 대기 ${rate(trends.totals.pending / trends.totals.total)}`,
+      trends.totals.yieldRate === null
+        ? `확인 대기 ${count(trends.totals.pending)}`
+        : `판정이 정해진 ${count(trends.totals.passed + trends.totals.failed)} 중 합격 ${count(trends.totals.passed)}`,
     );
-  await expect(kpis.nth(2)).toContainText(`전체 11장 중 ${count(review.length)}`);
-  const scale = page.getByRole('checkbox', {
-    name: '수율과 재검률의 세로축을 0~100%로 고정',
-    exact: true,
-  });
-  await expect(scale).not.toBeChecked();
-  const pair = page.locator('.trends-pair .axis-chart');
-  await expect(pair).toHaveCount(2);
-  const auto = await pair.locator('text.ac-axis-name').allTextContents();
-  await scale.check();
-  for (const chart of await pair.all()) {
-    await expect(chart.locator('text.ac-tick').filter({ hasText: /%$/ })).toHaveText([
-      '0.0%',
-      '25.0%',
-      '50.0%',
-      '75.0%',
-      '100.0%',
-    ]);
-    await expect(chart).not.toContainText('구간 확대');
-  }
-  await expect(kpis.nth(1).locator('b')).toHaveText(rate(trends.totals.yieldRate));
-  await expect(kpis.nth(2).locator('b')).toHaveText(rate(trends.totals.reviewRate));
-  const annual = '**/operation-trends?days=365';
-  let release!: () => void;
-  const waiting = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route(annual, async (route) => {
-    await waiting;
-    await route.fulfill({ status: 503, json: {} });
-  });
-  await page.getByRole('radio', { name: '1년' }).click();
-  try {
-    await expect(page.getByText('운영 추이를 불러오는 중…')).toBeVisible();
-    await expect(kpis).toHaveCount(0);
-  } finally {
-    release();
-  }
-  await expect(page.getByRole('button', { name: '다시 시도' })).toBeVisible();
-  await page.getByRole('radio', { name: '30일' }).click();
-  await expect(kpis).toHaveCount(5);
-  await expect(scale).toBeChecked();
-  await scale.uncheck();
-  await expect(pair.locator('text.ac-axis-name')).toHaveText(auto);
-  const daily = page.getByRole('group', { name: /^검사 장수와 판정\./ });
-  await expect(daily).toBeVisible();
-
-  // 보류 기간 대조: 기준을 바꾸지 않는다는 문장은 늘 보이고, 숫자는 서버와 같다
-  const holdCard = page.locator('.card', {
-    has: page.getByRole('heading', { name: '자동 합격 보류 기간의 모델 판단 대조' }),
-  });
-  await expect(holdCard).toContainText('자동 합격 기준을 바꾸지 않으며');
-  await expect(holdCard).not.toContainText(/절감|줄일 수|열어도|권장/);
-  // 새 프로젝트는 자동 합격이 보류되어 있어 모델이 합격으로 본 사진도 사람에게 간다
-  expect(trends.hold).not.toBeNull();
-  const hold = trends.hold!;
-  expect(hold.held).toBeGreaterThan(0);
-  expect(hold.confirmedPass + hold.confirmedFail + hold.open).toBe(hold.held);
-  const figures = holdCard.locator('.hold-figures > div');
-  await expect(figures).toHaveCount(4);
-  await expect(figures.nth(0).locator('dd')).toHaveText(count(hold.confirmedFail));
-  await expect(figures.nth(1).locator('dd')).toHaveText(count(hold.confirmedPass));
-  await expect(figures.nth(2).locator('dd')).toHaveText(count(hold.open));
-  await expect(figures.nth(3).locator('dd')).toHaveText(count(hold.held));
-
-  // 표본 및 예전 모델이 섞이지 않도록 실제 조회의 모델과 양 끝 시각을 검증한다.
-  const fold = holdCard.locator('summary', { hasText: '현재 운영 모델 기록만 보기' });
-  const opened = page.waitForResponse((res) => res.url().includes('/decision-search?'));
-  await fold.click();
-  const res = await opened;
-  expect(res.status()).toBe(200);
-  const params = new URL(res.url()).searchParams;
-  expect(params.get('modelId')).toBe(model);
-  expect(params.get('held')).toBe('true');
-  expect(params.get('verdict')).toBe(hold.confirmedFail ? '불합격' : null);
-  expectStart(params.get('start'), trends.start, zone);
-  expect(params.get('end')).toBe(new Date(clock.end).toISOString());
-  const items = (await res.json()).items;
-  const rowsShown = holdCard
-    .getByRole('table', { name: '현재 운영 모델 기록만 보기' })
-    .locator('tbody tr');
-  await expect(rowsShown).toHaveCount(Math.min(10, hold.confirmedFail || hold.held));
-  await page.locator('summary').filter({ hasText: '세는 방법' }).click();
-  await expect(page.getByText(/^운영 검사만 셉니다\./)).toBeVisible();
-  await expect(page.getByText(/같은 사진도 다시 검사하면 따로 셉니다\./)).toBeVisible();
-  const tableHeld = holdCard.getByRole('table', { name: '현재 운영 모델 기록만 보기' });
-  await expect(tableHeld.getByRole('columnheader', { name: '시각 (' + zone + ')' })).toBeVisible();
-  await expect(tableHeld.getByRole('columnheader', { name: '판정 번호' })).toBeVisible();
-  await expect(
-    tableHeld.getByRole('columnheader', { name: '사진 해시 (앞 10자리)' }),
-  ).toBeVisible();
-  for (const [index, item] of items.entries()) {
-    expect(item.photoHash).toMatch(/^[a-f0-9]{64}$/);
-    const cells = rowsShown.nth(index).getByRole('cell');
-    await expect(cells.first()).toHaveText(/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/);
-    await expect(cells.nth(4)).toHaveText(item.decisionId);
-    await expect(cells.last()).toHaveText(item.photoHash.slice(0, 10));
-    expect(item.modelId).toBe(model);
-    await expect(rowsShown.nth(index)).toContainText(item.name);
-    await expect(rowsShown.nth(index)).toContainText(
-      item.verdict === '재검' ? '확인 대기' : item.verdict,
-    );
-  }
-  const full = holdCard.getByRole('checkbox', { name: '사진 해시 전체 보기' });
-  await full.focus();
-  await full.press('Space');
-  await expect(full).toBeChecked();
-  await expect(tableHeld.getByRole('columnheader', { name: '사진 해시 (SHA-256)' })).toBeVisible();
-  for (const [index, item] of items.entries()) {
-    await expect(rowsShown.nth(index).getByRole('cell').last()).toHaveText(item.photoHash);
-  }
-  expect(
-    await tableHeld.evaluate((el) => el.parentElement!.scrollWidth - el.parentElement!.clientWidth),
-  ).toBeLessThanOrEqual(1);
-  // 해시가 길어져도 짧은 파일 이름이나 판정 번호의 끝만 따로 다음 줄에 남기지 않는다.
-  const dimensions = page.viewportSize()!;
-  await page.setViewportSize({ width: 1366, height: 768 });
-  const fit = await rowsShown.evaluateAll((rows) =>
-    rows.map((row) => {
-      const lines = (target: Element) => {
-        const r = document.createRange();
-        r.selectNodeContents(target);
-        return new Set(Array.from(r.getClientRects(), (b) => Math.round(b.top))).size;
-      };
-      return [
-        lines(row.querySelector('td:nth-child(2) bdi')!),
-        lines(row.querySelector('td:nth-child(5) bdi')!),
-      ];
-    }),
-  );
-  expect(fit).toEqual(items.map(() => [1, 1]));
-  expect(
-    await tableHeld.evaluate((el) => el.parentElement!.scrollWidth - el.parentElement!.clientWidth),
-  ).toBeLessThanOrEqual(1);
-  await page.setViewportSize(dimensions);
-  await full.uncheck();
-  await expect(rowsShown.first().getByRole('cell').last()).toHaveText(
-    items[0].photoHash.slice(0, 10),
-  );
-  await fold.click();
-
-  // 불량 종류: 불합격이 있으면 표의 장수 합이 불합격 수와 같다
-  if (trends.totals.failed > 0) {
-    expect(trends.pareto.reduce((a, p) => a + p.count, 0)).toBe(trends.totals.failed);
-    const table = page.getByRole('table', { name: '불량 종류별 불합격' });
-    await expect(table.locator('tbody tr')).toHaveCount(trends.pareto.length);
-  }
-
-  // 결정 기록: 사진 이름으로 찾는다 (서버 검색과 화면이 같은 한 줄)
-  const found = await api<{ items: { name: string }[] }>(
-    `${base}/decision-search?q=${encodeURIComponent('추이10')}&field=name`,
-  );
-  expect(found.items.map((i) => i.name)).toEqual(['추이10.png']);
-  const searchEntry = page.getByText('부품 번호·사진 이름 검색', { exact: true });
-  await expect(searchEntry).toBeVisible();
-  await searchEntry.click();
-  const finder = page.getByRole('search');
-  await expect(finder.locator('..')).toContainText(
-    '검색 중에는 위 기간과 검색 조건에 맞는 기록을 최신순으로 최대 200건씩 내려받습니다. 검색을 해제하면 조회한 기간의 결정 기록 전체를 표와 같은 순서로 최대 1,000건씩 내려받습니다.',
-  );
-  await finder.getByRole('searchbox', { name: '검색어' }).fill('    ');
-  await expect(finder.getByRole('button', { name: '조회', exact: true })).toBeDisabled();
-  await finder.getByRole('searchbox', { name: '검색어' }).fill(' 추이10 ');
-  await finder.getByRole('searchbox').press('Enter');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
-  const selected = new URL(page.url()).searchParams;
-  expect([selected.get('q'), selected.get('from'), selected.get('to')]).toEqual([
-    '추이10',
-    trends.start,
-    trends.end,
-  ]);
-  await expect(page.locator('table.decision-table tbody tr')).toHaveCount(1);
-  await expect(page.locator('table.decision-table tbody tr')).toContainText('추이10.png');
-
-  // 운영 추이에서 보낸 검색어를 바꿀 때 먼저 찾은 사진을 새 조건의 결과로 보여 주지 않는다.
-  const nextSearch = '**/decision-search?*';
-  let endSearchPause!: () => void;
-  const searchGate = new Promise<void>((release) => (endSearchPause = release));
-  await page.route(nextSearch, async (route) => {
-    await searchGate;
-    await route.continue();
-  });
-  const nextTerm = page.getByRole('searchbox', { name: '검색어' });
-  const queryText = '추이9'.normalize('NFD');
-  try {
-    const requested = page.waitForRequest(nextSearch);
-    await nextTerm.fill(queryText);
-    await nextTerm.press('Enter');
-    expect(new URL((await requested).url()).searchParams.get('q')).toBe(queryText);
-    await expect(page.locator('p', { hasText: '검색 조건:' })).toContainText(queryText);
-    await expect(page.locator('table.decision-table tbody tr')).toHaveCount(0);
-    await expect(page.getByText('결정 기록을 읽는 중입니다.')).toBeVisible();
-  } finally {
-    endSearchPause();
-  }
-  await expect(page.locator('table.decision-table tbody tr')).toHaveCount(1);
-  await expect(page.locator('table.decision-table tbody tr')).toContainText('추이9.png');
-  await unrouteSettled(page);
-  await page.goto(`/p/${id}/operate/records`);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
-  await expect(
-    page.getByText(`현장 시간대 ${zone} · 매일 0시 기준`, { exact: false }),
-  ).toBeVisible();
-  const search = page.getByRole('search');
-  await search.getByRole('searchbox', { name: '검색어' }).fill('추이10');
-  await search.getByLabel('찾을 곳').selectOption('name');
-  await search.getByRole('button', { name: '조회', exact: true }).click();
-  const rows = page.locator('table.decision-table tbody tr');
-  await expect(rows).toHaveCount(1);
-  await expect(rows.first()).toContainText('추이10.png');
-  // 조건 없는 검색은 서버가 거절한다
-  const empty = await call<{ code: string }>(`${base}/decision-search`);
-  expect(empty.status).toBe(422);
-  expect(empty.body.code).toBe('search_required');
-  // 두 조회가 각각 늦고 실패하는 동안에 다른 경고와 대기 수를 그대로 읽을 수 있다.
-  const delayed = /\/(decision-summary\?.*|operation-trends\?days=14)$/;
-  let resume!: () => void;
-  const delayedData = new Promise<void>((resolve) => (resume = resolve));
-  await page.route(delayed, async (r) => {
-    await delayedData;
-    await r.abort('connectionreset');
-  });
-  const today = page.getByRole('region', { name: '오늘 검사' });
-  const fortnight = page.getByRole('region', { name: '운영 추이' });
-  const inputs = page.getByRole('region', { name: '입력' });
-  try {
-    await page.goto('/p/' + id + '/operate');
-    await expect(today).toContainText('오늘 판정을 읽는 중입니다.');
-    await expect(inputs).toContainText('판정 기록을 읽는 중입니다.');
-    await expect(inputs).not.toContainText(/알 수 없습니다|요청이 없습니다/);
-    await expect(fortnight).toContainText('운영 추이를 불러오는 중');
-  } finally {
-    resume();
-  }
-  await expect(today).toContainText('오늘 판정을 불러오지 못했습니다.');
-  await expect(inputs).toContainText('판정 기록을 읽지 못해 마지막 시각을 알 수 없습니다.');
-  await expect(fortnight.getByRole('status')).toContainText('14일');
-  const retry = page.getByRole('button', { name: '다시 시도', exact: true });
-  await expect(retry).toHaveCount(1);
-  await unrouteSettled(page);
-  await retry.click();
-  await expect(today.locator('.op-stats b')).toHaveText(
-    [11, trends.totals.passed, trends.totals.failed, trends.totals.pending, decided.length].map(
-      count,
-    ),
-  );
-  await expect(retry).toHaveCount(0);
-  await expect(fortnight).toContainText('전체 11장 중 ' + count(review.length));
-  await expect(fortnight).toContainText(
-    trends.totals.yieldRate === null
-      ? '확인 대기 ' + count(trends.totals.pending)
-      : '판정이 정해진 ' +
-          count(11 - trends.totals.pending) +
-          ' 중 합격 ' +
-          count(trends.totals.passed),
-  );
-  await expect(fortnight).toContainText('대기 ' + count(trends.totals.pending));
-  await expect(fortnight.getByRole('alert')).toHaveCount(0);
-  await expect(today).not.toContainText(
-    '전체 기간에 빠진 기록이 있는지는 아직 확인하지 못했습니다.',
-  );
-  // 오늘 수량의 하한과 14일 수율에서 빠진 근거를 구분한다.
-  const fortnightPath = '**/operation-trends?days=14';
-  await page.route(fortnightPath, async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({
-      response,
-      json: { ...(await response.json()), uncertainRecords: 1, openLineReviews: null },
+    if (trends.totals.yieldRate !== null)
+      await expect(kpis.nth(1)).toContainText(
+        `확인 대기 ${rate(trends.totals.pending / trends.totals.total)}`,
+      );
+    await expect(kpis.nth(2)).toContainText(`전체 11장 중 ${count(review.length)}`);
+    const scale = page.getByRole('checkbox', {
+      name: '수율과 재검률의 세로축을 0~100%로 고정',
+      exact: true,
     });
-  });
-  await page.reload();
-  await expect(today).toContainText('전체 기간의 결정 기록 1건');
-  await expect(today).toContainText('오늘 확인한 최소 수량');
-  await expect(today.locator('.op-stats b').first()).toHaveText('11장 이상');
-  await expect(fortnight).toContainText('전체 기간의 결정 기록 1건');
-  await expect(fortnight).toContainText('현장 기록과 대조');
-  await expect(fortnight.locator('.op-trend-stats')).toBeHidden();
-  await unrouteSettled(page);
-  await page.reload();
-  await expect(today.locator('.op-stats b').first()).toHaveText('11장');
-  await expect(fortnight.locator('.op-trend-stats')).toBeVisible();
-  // 저장 평가의 사진과 누적 현장 확인의 부품은 다른 근거다.
-  const detail = await api<{
-    activeModelId: string;
-    validationPolicy: {
-      fieldEvidence: { missed: number; approximateUnits: boolean };
-      passCriterion: { facts: { defects: number; missed: number; split: string } };
-    };
-  }>(base);
-  expect(detail.activeModelId).toBe(model);
-  const { fieldEvidence, passCriterion } = detail.validationPolicy;
-  expect(fieldEvidence.missed).toBeGreaterThan(0);
-  expect(fieldEvidence.approximateUnits).toBe(true);
-  const evidence = page.getByRole('region', { name: '상태', exact: true });
-  await expect
-    .soft(evidence)
-    .toContainText('현장 확인 누적 · 모델이 합격으로 본 불량 부품 ' + fieldEvidence.missed + '개');
-  await expect.soft(evidence).toContainText('실제 부품 수와 다를 수 있습니다.');
-  const grouping = evidence.getByRole('link', { name: '현장 확인을 묶는 기준', exact: true });
-  await expect
-    .soft(grouping)
-    .toHaveAttribute('href', '/help/auto-pass#' + encodeURIComponent('현장-확인을-묶는-기준'));
-  const saved = passCriterion.facts;
-  expect(saved.split).toBe('val');
-  await expect(page.locator('.card', { has: page.locator('#op-pass-criterion') })).toContainText(
-    '검증 사진',
-  );
-  await expect
-    .soft(
-      page.getByText(
-        '저장 평가 · 비교한 불량 사진 ' + saved.defects + '장 · 놓친 불량 ' + saved.missed + '장',
+    await expect(scale).not.toBeChecked();
+    const pair = page.locator('.trends-pair .axis-chart');
+    await expect(pair).toHaveCount(2);
+    const auto = await pair.locator('text.ac-axis-name').allTextContents();
+    await scale.check();
+    for (const chart of await pair.all()) {
+      await expect(chart.locator('text.ac-tick').filter({ hasText: /%$/ })).toHaveText([
+        '0.0%',
+        '25.0%',
+        '50.0%',
+        '75.0%',
+        '100.0%',
+      ]);
+      await expect(chart).not.toContainText('구간 확대');
+    }
+    await expect(kpis.nth(1).locator('b')).toHaveText(rate(trends.totals.yieldRate));
+    await expect(kpis.nth(2).locator('b')).toHaveText(rate(trends.totals.reviewRate));
+    const annual = '**/operation-trends?days=365';
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(annual, async (route) => {
+      await waiting;
+      await route.fulfill({ status: 503, json: {} });
+    });
+    await page.getByRole('radio', { name: '1년' }).click();
+    try {
+      await expect(page.getByText('운영 추이를 불러오는 중…')).toBeVisible();
+      await expect(kpis).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(page.getByRole('button', { name: '다시 시도' })).toBeVisible();
+    await page.getByRole('radio', { name: '30일' }).click();
+    await expect(kpis).toHaveCount(5);
+    await expect(scale).toBeChecked();
+    await scale.uncheck();
+    await expect(pair.locator('text.ac-axis-name')).toHaveText(auto);
+    const daily = page.getByRole('group', { name: /^검사 장수와 판정\./ });
+    await expect(daily).toBeVisible();
+
+    // 보류 기간 대조: 기준을 바꾸지 않는다는 문장은 늘 보이고, 숫자는 서버와 같다
+    const holdCard = page.locator('.card', {
+      has: page.getByRole('heading', { name: '자동 합격 보류 기간의 모델 판단 대조' }),
+    });
+    await expect(holdCard).toContainText('자동 합격 기준을 바꾸지 않으며');
+    await expect(holdCard).not.toContainText(/절감|줄일 수|열어도|권장/);
+    // 새 프로젝트는 자동 합격이 보류되어 있어 모델이 합격으로 본 사진도 사람에게 간다
+    expect(trends.hold).not.toBeNull();
+    const hold = trends.hold!;
+    expect(hold.held).toBeGreaterThan(0);
+    expect(hold.confirmedPass + hold.confirmedFail + hold.open).toBe(hold.held);
+    const figures = holdCard.locator('.hold-figures > div');
+    await expect(figures).toHaveCount(4);
+    await expect(figures.nth(0).locator('dd')).toHaveText(count(hold.confirmedFail));
+    await expect(figures.nth(1).locator('dd')).toHaveText(count(hold.confirmedPass));
+    await expect(figures.nth(2).locator('dd')).toHaveText(count(hold.open));
+    await expect(figures.nth(3).locator('dd')).toHaveText(count(hold.held));
+
+    // 표본 및 예전 모델이 섞이지 않도록 실제 조회의 모델과 양 끝 시각을 검증한다.
+    const fold = holdCard.locator('summary', { hasText: '현재 운영 모델 기록만 보기' });
+    const opened = page.waitForResponse((res) => res.url().includes('/decision-search?'));
+    await fold.click();
+    const res = await opened;
+    expect(res.status()).toBe(200);
+    const params = new URL(res.url()).searchParams;
+    expect(params.get('modelId')).toBe(model);
+    expect(params.get('held')).toBe('true');
+    expect(params.get('verdict')).toBe(hold.confirmedFail ? '불합격' : null);
+    expectStart(params.get('start'), trends.start, zone);
+    expect(params.get('end')).toBe(new Date(clock.end).toISOString());
+    const items = (await res.json()).items;
+    const rowsShown = holdCard
+      .getByRole('table', { name: '현재 운영 모델 기록만 보기' })
+      .locator('tbody tr');
+    await expect(rowsShown).toHaveCount(Math.min(10, hold.confirmedFail || hold.held));
+    await page.locator('summary').filter({ hasText: '세는 방법' }).click();
+    await expect(page.getByText(/^운영 검사만 셉니다\./)).toBeVisible();
+    await expect(page.getByText(/같은 사진도 다시 검사하면 따로 셉니다\./)).toBeVisible();
+    const tableHeld = holdCard.getByRole('table', { name: '현재 운영 모델 기록만 보기' });
+    await expect(
+      tableHeld.getByRole('columnheader', { name: '시각 (' + zone + ')' }),
+    ).toBeVisible();
+    await expect(tableHeld.getByRole('columnheader', { name: '판정 번호' })).toBeVisible();
+    await expect(
+      tableHeld.getByRole('columnheader', { name: '사진 해시 (앞 10자리)' }),
+    ).toBeVisible();
+    for (const [index, item] of items.entries()) {
+      expect(item.photoHash).toMatch(/^[a-f0-9]{64}$/);
+      const cells = rowsShown.nth(index).getByRole('cell');
+      await expect(cells.first()).toHaveText(/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/);
+      await expect(cells.nth(4)).toHaveText(item.decisionId);
+      await expect(cells.last()).toHaveText(item.photoHash.slice(0, 10));
+      expect(item.modelId).toBe(model);
+      await expect(rowsShown.nth(index)).toContainText(item.name);
+      await expect(rowsShown.nth(index)).toContainText(
+        item.verdict === '재검' ? '확인 대기' : item.verdict,
+      );
+    }
+    const full = holdCard.getByRole('checkbox', { name: '사진 해시 전체 보기' });
+    await full.focus();
+    await full.press('Space');
+    await expect(full).toBeChecked();
+    await expect(
+      tableHeld.getByRole('columnheader', { name: '사진 해시 (SHA-256)' }),
+    ).toBeVisible();
+    for (const [index, item] of items.entries()) {
+      await expect(rowsShown.nth(index).getByRole('cell').last()).toHaveText(item.photoHash);
+    }
+    expect(
+      await tableHeld.evaluate(
+        (el) => el.parentElement!.scrollWidth - el.parentElement!.clientWidth,
       ),
-    )
-    .toBeVisible();
-  // 누적 확인 값이 불완전하거나 다른 모델의 근거일 때 수를 추정하지 않는다.
-  const projection = '**/api/v2' + base;
-  // 하위 폴더 이름이나 별도 번호로 묶은 사진도 실제 부품 수와 다를 수 있다.
-  const setProject = await switchableRoute(page, projection);
-  setProject(async (route) => {
-    const response = await route.fetch();
-    const data = await response.json();
-    data.validationPolicy.fieldEvidence.approximateUnits = false;
-    await route.fulfill({ response, json: data });
-  });
-  await page.goto('/p/' + id + '/operate');
-  await expect
-    .soft(evidence)
-    .toContainText(
-      '하위 폴더 이름이나 부품 번호를 여러 부품에 쓰면 실제 부품 수와 다를 수 있습니다.',
+    ).toBeLessThanOrEqual(1);
+    // 해시가 길어져도 짧은 파일 이름이나 판정 번호의 끝만 따로 다음 줄에 남기지 않는다.
+    const dimensions = page.viewportSize()!;
+    await page.setViewportSize({ width: 1366, height: 768 });
+    const fit = await rowsShown.evaluateAll((rows) =>
+      rows.map((row) => {
+        const lines = (target: Element) => {
+          const r = document.createRange();
+          r.selectNodeContents(target);
+          return new Set(Array.from(r.getClientRects(), (b) => Math.round(b.top))).size;
+        };
+        return [
+          lines(row.querySelector('td:nth-child(2) bdi')!),
+          lines(row.querySelector('td:nth-child(5) bdi')!),
+        ];
+      }),
     );
-  await expect.soft(grouping).toHaveCount(1);
-  for (const change of [
-    { missed: null },
-    { missed: 1.5 },
-    { missed: -1 },
-    { modelId: 'another' },
-  ]) {
-    setProject(async (route) => {
-      const response = await route.fetch();
-      const data = await response.json();
-      const policy = data.validationPolicy;
-      if ('modelId' in change) policy.modelId = change.modelId;
-      else policy.fieldEvidence.missed = change.missed;
-      await route.fulfill({ response, json: data });
+    expect(fit).toEqual(items.map(() => [1, 1]));
+    expect(
+      await tableHeld.evaluate(
+        (el) => el.parentElement!.scrollWidth - el.parentElement!.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(1);
+    await page.setViewportSize(dimensions);
+    await full.uncheck();
+    await expect(rowsShown.first().getByRole('cell').last()).toHaveText(
+      items[0].photoHash.slice(0, 10),
+    );
+    await fold.click();
+
+    // 불량 종류: 불합격이 있으면 표의 장수 합이 불합격 수와 같다
+    if (trends.totals.failed > 0) {
+      expect(trends.pareto.reduce((a, p) => a + p.count, 0)).toBe(trends.totals.failed);
+      const table = page.getByRole('table', { name: '불량 종류별 불합격' });
+      await expect(table.locator('tbody tr')).toHaveCount(trends.pareto.length);
+    }
+
+    // 결정 기록: 사진 이름으로 찾는다 (서버 검색과 화면이 같은 한 줄)
+    const found = await api<{ items: { name: string }[] }>(
+      `${base}/decision-search?q=${encodeURIComponent('추이10')}&field=name`,
+    );
+    expect(found.items.map((i) => i.name)).toEqual(['추이10.png']);
+    const searchEntry = page.getByText('부품 번호·사진 이름 검색', { exact: true });
+    await expect(searchEntry).toBeVisible();
+    await searchEntry.click();
+    const finder = page.getByRole('search');
+    await expect(finder.locator('..')).toContainText(
+      '검색 중에는 위 기간과 검색 조건에 맞는 기록을 최신순으로 최대 200건씩 내려받습니다. 검색을 해제하면 조회한 기간의 결정 기록 전체를 표와 같은 순서로 최대 1,000건씩 내려받습니다.',
+    );
+    await finder.getByRole('searchbox', { name: '검색어' }).fill('    ');
+    await expect(finder.getByRole('button', { name: '검색', exact: true })).toBeDisabled();
+    await finder.getByRole('searchbox', { name: '검색어' }).fill(' 추이10 ');
+    await finder.getByRole('searchbox').press('Enter');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
+    const selected = new URL(page.url()).searchParams;
+    expect([selected.get('q'), selected.get('from'), selected.get('to')]).toEqual([
+      '추이10',
+      trends.start,
+      trends.end,
+    ]);
+    await expect(page.locator('table.decision-table tbody tr')).toHaveCount(1);
+    await expect(page.locator('table.decision-table tbody tr')).toContainText('추이10.png');
+
+    // 운영 추이에서 보낸 검색어를 바꿀 때 먼저 찾은 사진을 새 조건의 결과로 보여 주지 않는다.
+    const nextSearch = '**/decision-search?*';
+    let endSearchPause!: () => void;
+    const searchGate = new Promise<void>((release) => (endSearchPause = release));
+    await page.route(nextSearch, async (route) => {
+      await searchGate;
+      await route.continue();
     });
-    await page.goto('/p/' + id + '/operate');
-    await expect(evidence).toContainText('자동 합격');
-    await expect(evidence).not.toContainText('현장 확인 누적');
-  }
-  // 서버가 허용을 표시해도 근거가 서로 맞지 않으면 검증된 허용처럼 안내하지 않는다.
-  const statusUrl = projection + '/operations-status';
-  let finishStatus!: () => void;
-  const firstStatus = new Promise<void>((done) => (finishStatus = done));
-  await page.route(statusUrl, async (route) => {
-    await firstStatus;
-    const response = await route.fetch();
-    const data = await response.json();
-    data.passCriterion = {
-      ...data.passCriterion,
-      rule: 'stored_evaluation',
-      facts: { split: 'test', defects: 120, missed: 0 },
-      certification: { met: true, cohort: 'test', reason: null, notice: null },
-    };
-    await route.fulfill({ response, json: data });
-  });
-  const field = { ...fieldEvidence, caught: 120, missed: 0 };
-  const proof = '목표 범위 안에 있음을 확인했습니다.';
-  for (const change of [
-    null,
-    { fieldEvidence: { ...field, caught: 1, missed: 1 } },
-    { independentMisses: 2 },
-    { missRateUpper95: 0.002 },
-    { verified: false },
-    { reviewAllNormal: true },
-    { missRateTarget: null },
-    { additionalZeroMissDefectsNeeded: 5 },
-    { missRateTarget: 0.03 },
-    { passCriterion: { rule: 'held' } },
-    { passCriterion: { rule: 'stored_evaluation', minimumDefects: 60 } },
-    {
-      passCriterion: {
-        rule: 'stored_evaluation',
-        exceptionEnabled: true,
-        exceptionReason: '다른 기준',
-      },
-    },
-    {
-      passCriterion: {
-        rule: 'stored_evaluation',
-        facts: { split: 'test', defects: 121, missed: 0 },
-      },
-    },
-    {
-      reason: 'miss_bound_exceeded',
-      autoOkOverride: { actor: '담당자', at: 1, writtenReason: '시험' },
-      verified: false,
-      passCriterion: { rule: 'manager_exception', reason: '시험' },
-    },
-  ]) {
-    setProject(async (route) => {
-      const response = await route.fetch();
-      const data = await response.json();
-      data.validationPolicy = {
-        ...data.validationPolicy,
-        independentDefects: 120,
-        independentMisses: 0,
-        additionalZeroMissDefectsNeeded: 0,
-        missRateUpper95: 0.04042782559026982,
-        fieldEvidence: field,
-        reason: null,
-        reviewAllNormal: false,
-        verified: true,
-        closedAgainReason: null,
-        missRateTarget: 0.05,
-        passCriterion: { rule: 'stored_evaluation' },
-        ...change,
-      };
-      await route.fulfill({ response, json: data });
+    const nextTerm = page.getByRole('searchbox', { name: '검색어' });
+    const queryText = '추이9'.normalize('NFD');
+    try {
+      const requested = page.waitForRequest(nextSearch);
+      await nextTerm.fill(queryText);
+      await nextTerm.press('Enter');
+      expect(new URL((await requested).url()).searchParams.get('q')).toBe(queryText);
+      await expect(page.locator('p', { hasText: '검색 조건:' })).toContainText(queryText);
+      await expect(page.locator('table.decision-table tbody tr')).toHaveCount(0);
+      await expect(page.getByText('결정 기록을 읽는 중입니다.')).toBeVisible();
+    } finally {
+      endSearchPause();
+    }
+    await expect(page.locator('table.decision-table tbody tr')).toHaveCount(1);
+    await expect(page.locator('table.decision-table tbody tr')).toContainText('추이9.png');
+    await unrouteSettled(page);
+    await page.goto(`/p/${id}/operate/records`);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
+    await page.getByText('검색 안내', { exact: true }).click();
+    await expect(
+      page.getByText(`현장 시간대 ${zone} · 매일 0시 기준`, { exact: false }),
+    ).toBeVisible();
+    const search = page.getByRole('search');
+    await search.getByRole('searchbox', { name: '검색어' }).fill('추이10');
+    await search.getByLabel('찾을 곳').selectOption('name');
+    await search.getByRole('button', { name: '조회', exact: true }).click();
+    const rows = page.locator('table.decision-table tbody tr');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('추이10.png');
+    // 조건 없는 검색은 서버가 거절한다
+    const empty = await call<{ code: string }>(`${base}/decision-search`);
+    expect(empty.status).toBe(422);
+    expect(empty.body.code).toBe('search_required');
+    // 두 조회가 각각 늦고 실패하는 동안에 다른 경고와 대기 수를 그대로 읽을 수 있다.
+    const delayed = /\/(decision-summary\?.*|operation-trends\?days=14)$/;
+    let resume!: () => void;
+    const delayedData = new Promise<void>((resolve) => (resume = resolve));
+    await page.route(delayed, async (r) => {
+      await delayedData;
+      await r.abort('connectionreset');
     });
+    const today = page.getByRole('region', { name: '오늘 검사' });
+    const fortnight = page.getByRole('region', { name: '운영 추이' });
+    const inputs = page.getByRole('region', { name: '입력' });
     try {
       await page.goto('/p/' + id + '/operate');
-      if (!change) {
-        await expect(evidence).toContainText('자동 합격 근거를 확인하는 중입니다.');
-        await expect(evidence).not.toContainText('근거 확인 필요');
-        await expect(evidence).not.toContainText(proof);
-      }
+      await expect(today).toContainText('오늘 판정을 읽는 중입니다.');
+      await expect(inputs).toContainText('판정 기록을 읽는 중입니다.');
+      await expect(inputs).not.toContainText(/알 수 없습니다|요청이 없습니다/);
+      await expect(fortnight).toContainText('운영 추이를 불러오는 중');
     } finally {
-      finishStatus();
+      resume();
     }
-    await expect(evidence.getByRole('link', { name: '근거 보기', exact: true })).toHaveAttribute(
-      'href',
-      '/p/' + id + '/result#pass-evidence',
+    await expect(today).toContainText('오늘 판정을 불러오지 못했습니다.');
+    await expect(inputs).toContainText('판정 기록을 읽지 못해 마지막 시각을 알 수 없습니다.');
+    await expect(fortnight.getByRole('status')).toContainText('14일');
+    const retry = page.getByRole('button', { name: '다시 시도', exact: true });
+    await expect(retry).toHaveCount(1);
+    await unrouteSettled(page);
+    await retry.click();
+    await expect(today.locator('.op-stats b')).toHaveText(
+      [11, trends.totals.passed, trends.totals.failed, trends.totals.pending, decided.length].map(
+        count,
+      ),
     );
-    if (change) {
-      await expect(evidence).toContainText('근거 확인 필요');
-      await expect(evidence).not.toContainText(proof);
-      await expect(evidence).not.toContainText('담당자 허용');
-      await expect(evidence).toContainText('합격 후보도 사람이 확인하십시오.');
-    } else await expect(evidence).toContainText(proof);
-  }
-  await unrouteSettled(page);
-  // 한도를 넘는 날에는 끝 쪽을 모르므로 마지막 시각과 일부 수를 전체처럼 말하지 않는다.
-  const status = await api<{ passCriterion: { rule: string } }>(base + '/operations-status');
-  expect(status.passCriterion.rule).toBe('held');
-  await page.route('**/projects/' + id, async (route) => {
-    const response = await route.fetch();
-    const project = await response.json();
-    delete project.validationPolicy;
-    await route.fulfill({ response, json: project });
-  });
-  let pages = 0;
-  let confirmed = true;
-  // 전체 집계 경로가 없는 이전 서버에서 쪽별로 읽을 때도 한도와 날짜 경계를 지킨다.
-  await page.route(/\/decision-summary\?.*/, (r) => r.fulfill({ status: 404, json: {} }));
-  const bounds: [string | null, string | null][] = [];
-  await page.route(/\/decisions\?.*/, (r) => {
-    const params = new URL(r.request().url()).searchParams;
-    bounds.push([params.get('start'), params.get('end')]);
-    const n = pages++;
-    const items = Array.from({ length: 1000 }, (_, i) => ({
-      decisionId: 'part-' + n + '-' + i,
-      modelId: model,
-      time: new Date().toISOString(),
-      source: i % 2 === 0 ? 'api' : 'run',
-      trial: i === 999,
-      verdict: i < 300 ? '합격' : i < 700 ? '불합격' : '재검',
-      overrideHistory: confirmed && i < 100 ? [{ decision: 'OK' }] : [],
-    }));
-    return r.fulfill({ json: { items, nextCursor: items.at(-1)?.decisionId } });
-  });
-  await page.reload();
-  await expect(today.locator('.op-stats b')).toHaveText([
-    '9,990장 이상',
-    '10장 이상',
-    '3,000장 이상',
-    '4,000장 이상',
-    '2,990장 이상',
-    '1,000장 이상',
-  ]);
-  expect(pages).toBe(10);
-  const todayBounds = [clock.start, clock.end];
-  await expect(today).toContainText(`${clock.day} 00:00부터 · 현장 시간대 ${zone}`);
-  expect(bounds).toEqual(Array(10).fill(todayBounds));
-  await expect(page.getByRole('region', { name: '상태', exact: true })).toContainText(
-    '기준 미충족 · 합격 후보 재검',
-  );
-  await expect(today).toContainText('처음 10,000장');
-  await expect(today.locator('.op-stats > div').nth(1)).toHaveText('10장 이상비운영 검사');
-  await expect(inputs).toContainText('일부 기록만 읽어 마지막 시각을 알 수 없습니다.');
-  await expect(inputs).not.toContainText('오늘 마지막 요청');
-  confirmed = false;
-  await page.reload();
-  await expect(today.locator('.op-stats b').last()).toHaveText('확인 불가');
-  await expect(today).toContainText('표로 보기');
+    await expect(retry).toHaveCount(0);
+    await expect(fortnight).toContainText('전체 11장 중 ' + count(review.length));
+    await expect(fortnight).toContainText(
+      trends.totals.yieldRate === null
+        ? '확인 대기 ' + count(trends.totals.pending)
+        : '판정이 정해진 ' +
+            count(11 - trends.totals.pending) +
+            ' 중 합격 ' +
+            count(trends.totals.passed),
+    );
+    await expect(fortnight).toContainText('대기 ' + count(trends.totals.pending));
+    await expect(fortnight.getByRole('alert')).toHaveCount(0);
+    await expect(today).not.toContainText(
+      '전체 기간에 빠진 기록이 있는지는 아직 확인하지 못했습니다.',
+    );
+    // 오늘 수량의 하한과 14일 수율에서 빠진 근거를 구분한다.
+    const fortnightPath = '**/operation-trends?days=14';
+    await page.route(fortnightPath, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), uncertainRecords: 1, openLineReviews: null },
+      });
+    });
+    await page.reload();
+    await expect(today).toContainText('전체 기간의 결정 기록 1건');
+    await expect(today).toContainText('오늘 확인한 최소 수량');
+    await expect(today.locator('.op-stats b').first()).toHaveText('11장 이상');
+    await expect(fortnight).toContainText('전체 기간의 결정 기록 1건');
+    await expect(fortnight).toContainText('현장 기록과 대조');
+    await expect(fortnight.locator('.op-trend-stats')).toBeHidden();
+    await unrouteSettled(page);
+    await page.reload();
+    await expect(today.locator('.op-stats b').first()).toHaveText('11장');
+    await expect(fortnight.locator('.op-trend-stats')).toBeVisible();
+    // 저장 평가의 사진과 누적 현장 확인의 부품은 다른 근거다.
+    const detail = await api<{
+      activeModelId: string;
+      validationPolicy: {
+        fieldEvidence: { missed: number; approximateUnits: boolean };
+        passCriterion: { facts: { defects: number; missed: number; split: string } };
+      };
+    }>(base);
+    expect(detail.activeModelId).toBe(model);
+    const { fieldEvidence, passCriterion } = detail.validationPolicy;
+    expect(fieldEvidence.missed).toBeGreaterThan(0);
+    expect(fieldEvidence.approximateUnits).toBe(true);
+    const evidence = page.getByRole('region', { name: '상태', exact: true });
+    await expect
+      .soft(evidence)
+      .toContainText(
+        '현장 확인 누적 · 모델이 합격으로 본 불량 부품 ' + fieldEvidence.missed + '개',
+      );
+    await expect.soft(evidence).toContainText('실제 부품 수와 다를 수 있습니다.');
+    const grouping = evidence.getByRole('link', { name: '현장 확인을 묶는 기준', exact: true });
+    await expect
+      .soft(grouping)
+      .toHaveAttribute('href', '/help/auto-pass#' + encodeURIComponent('현장-확인을-묶는-기준'));
+    const saved = passCriterion.facts;
+    expect(saved.split).toBe('val');
+    const criterion = page.locator('.card', { has: page.locator('#op-pass-criterion') });
+    await expect(criterion).toContainText('검증 사진');
+    await expect(criterion).toContainText(
+      '저장 평가 · 비교한 불량 사진 ' + saved.defects + '장 · 놓친 불량 ' + saved.missed + '장',
+    );
+    // 누적 확인 값이 불완전하거나 다른 모델의 근거일 때 수를 추정하지 않는다.
+    const projection = '**/api/v2' + base;
+    // 하위 폴더 이름이나 별도 번호로 묶은 사진도 실제 부품 수와 다를 수 있다.
+    const setProject = await switchableRoute(page, projection);
+    setProject(async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      data.validationPolicy.fieldEvidence.approximateUnits = false;
+      await route.fulfill({ response, json: data });
+    });
+    await page.goto('/p/' + id + '/operate');
+    await expect
+      .soft(evidence)
+      .toContainText(
+        '하위 폴더 이름이나 부품 번호를 여러 부품에 쓰면 실제 부품 수와 다를 수 있습니다.',
+      );
+    await expect.soft(grouping).toHaveCount(1);
+    for (const change of [
+      { missed: null },
+      { missed: 1.5 },
+      { missed: -1 },
+      { modelId: 'another' },
+    ]) {
+      setProject(async (route) => {
+        const response = await route.fetch();
+        const data = await response.json();
+        const policy = data.validationPolicy;
+        if ('modelId' in change) policy.modelId = change.modelId;
+        else policy.fieldEvidence.missed = change.missed;
+        await route.fulfill({ response, json: data });
+      });
+      await page.goto('/p/' + id + '/operate');
+      await expect(evidence).toContainText('자동 합격');
+      await expect(evidence).not.toContainText('현장 확인 누적');
+    }
+    // 서버가 허용을 표시해도 근거가 서로 맞지 않으면 검증된 허용처럼 안내하지 않는다.
+    const statusUrl = projection + '/operations-status';
+    let finishStatus!: () => void;
+    const firstStatus = new Promise<void>((done) => (finishStatus = done));
+    await page.route(statusUrl, async (route) => {
+      await firstStatus;
+      const response = await route.fetch();
+      const data = await response.json();
+      data.passCriterion = {
+        ...data.passCriterion,
+        rule: 'stored_evaluation',
+        facts: { split: 'test', defects: 120, missed: 0 },
+        certification: { met: true, cohort: 'test', reason: null, notice: null },
+      };
+      await route.fulfill({ response, json: data });
+    });
+    const field = { ...fieldEvidence, caught: 120, missed: 0 };
+    const proof = '목표 범위 안에 있음을 확인했습니다.';
+    for (const change of [
+      null,
+      { fieldEvidence: { ...field, caught: 1, missed: 1 } },
+      { independentMisses: 2 },
+      { missRateUpper95: 0.002 },
+      { verified: false },
+      { reviewAllNormal: true },
+      { missRateTarget: null },
+      { additionalZeroMissDefectsNeeded: 5 },
+      { missRateTarget: 0.03 },
+      { passCriterion: { rule: 'held' } },
+      { passCriterion: { rule: 'stored_evaluation', minimumDefects: 60 } },
+      {
+        passCriterion: {
+          rule: 'stored_evaluation',
+          exceptionEnabled: true,
+          exceptionReason: '다른 기준',
+        },
+      },
+      {
+        passCriterion: {
+          rule: 'stored_evaluation',
+          facts: { split: 'test', defects: 121, missed: 0 },
+        },
+      },
+      {
+        reason: 'miss_bound_exceeded',
+        autoOkOverride: { actor: '담당자', at: 1, writtenReason: '시험' },
+        verified: false,
+        passCriterion: { rule: 'manager_exception', reason: '시험' },
+      },
+    ]) {
+      setProject(async (route) => {
+        const response = await route.fetch();
+        const data = await response.json();
+        data.validationPolicy = {
+          ...data.validationPolicy,
+          independentDefects: 120,
+          independentMisses: 0,
+          additionalZeroMissDefectsNeeded: 0,
+          missRateUpper95: 0.04042782559026982,
+          fieldEvidence: field,
+          reason: null,
+          reviewAllNormal: false,
+          verified: true,
+          closedAgainReason: null,
+          missRateTarget: 0.05,
+          passCriterion: { rule: 'stored_evaluation' },
+          ...change,
+        };
+        await route.fulfill({ response, json: data });
+      });
+      try {
+        await page.goto('/p/' + id + '/operate');
+        if (!change) {
+          await expect(evidence).toContainText('자동 합격 근거를 확인하는 중입니다.');
+          await expect(evidence).not.toContainText('근거 확인 필요');
+          await expect(evidence).not.toContainText(proof);
+        }
+      } finally {
+        finishStatus();
+      }
+      await expect(evidence.getByRole('link', { name: '근거 보기', exact: true })).toHaveAttribute(
+        'href',
+        '/p/' + id + '/result#pass-evidence',
+      );
+      if (change) {
+        await expect(evidence).toContainText('근거 확인 필요');
+        await expect(evidence).not.toContainText(proof);
+        await expect(evidence).not.toContainText('담당자 허용');
+        await expect(evidence).toContainText(/합격 후보[는도] 사람이 확인하십시오\./);
+      } else await expect(evidence).toContainText(proof);
+    }
+    await unrouteSettled(page);
+    // 한도를 넘는 날에는 끝 쪽을 모르므로 마지막 시각과 일부 수를 전체처럼 말하지 않는다.
+    const status = await api<{ passCriterion: { rule: string } }>(base + '/operations-status');
+    expect(status.passCriterion.rule).toBe('held');
+    await page.route('**/projects/' + id, async (route) => {
+      const response = await route.fetch();
+      const project = await response.json();
+      delete project.validationPolicy;
+      await route.fulfill({ response, json: project });
+    });
+    let pages = 0;
+    let confirmed = true;
+    // 전체 집계 경로가 없는 이전 서버에서 쪽별로 읽을 때도 한도와 날짜 경계를 지킨다.
+    await page.route(/\/decision-summary\?.*/, (r) => r.fulfill({ status: 404, json: {} }));
+    const bounds: [string | null, string | null][] = [];
+    await page.route(/\/decisions\?.*/, (r) => {
+      const params = new URL(r.request().url()).searchParams;
+      bounds.push([params.get('start'), params.get('end')]);
+      const n = pages++;
+      const items = Array.from({ length: 1000 }, (_, i) => ({
+        decisionId: 'part-' + n + '-' + i,
+        modelId: model,
+        time: new Date().toISOString(),
+        source: i % 2 === 0 ? 'api' : 'run',
+        trial: i === 999,
+        verdict: i < 300 ? '합격' : i < 700 ? '불합격' : '재검',
+        overrideHistory: confirmed && i < 100 ? [{ decision: 'OK' }] : [],
+      }));
+      return r.fulfill({ json: { items, nextCursor: items.at(-1)?.decisionId } });
+    });
+    await page.reload();
+    await expect(today.locator('.op-stats b')).toHaveText([
+      '9,990장 이상',
+      '10장 이상',
+      '3,000장 이상',
+      '4,000장 이상',
+      '2,990장 이상',
+      '1,000장 이상',
+    ]);
+    expect(pages).toBe(10);
+    const todayBounds = [clock.start, clock.end];
+    await expect(today).toContainText(`${clock.day} 00:00부터 · 현장 시간대 ${zone}`);
+    expect(bounds).toEqual(Array(10).fill(todayBounds));
+    await expect(page.getByRole('region', { name: '상태', exact: true })).toContainText(
+      '기준 미충족 · 합격 후보 재검',
+    );
+    await expect(today).toContainText('처음 10,000장');
+    await expect(today.locator('.op-stats > div').nth(1)).toHaveText('10장 이상비운영 검사');
+    await expect(inputs).toContainText('일부 기록만 읽어 마지막 시각을 알 수 없습니다.');
+    await expect(inputs).not.toContainText('오늘 마지막 요청');
+    confirmed = false;
+    await page.reload();
+    await expect(today.locator('.op-stats b').last()).toHaveText('확인 불가');
+    await expect(today).toContainText('표로 보기');
 
-  expect(errors).toEqual([]);
-});
+    expect(errors).toEqual([]);
+  },
+);
 
 test('판정이 손상되면 누락 범위를 알리고 집계된 확정분만 펼쳐 보며 복구 뒤 수율을 다시 표시한다', async ({
   page,

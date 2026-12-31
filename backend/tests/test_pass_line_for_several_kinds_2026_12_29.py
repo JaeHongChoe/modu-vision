@@ -12,7 +12,7 @@ import subprocess
 from fastapi.testclient import TestClient
 import pytest
 
-from backend import webhook_transport
+from backend import release_gate, webhook_transport
 from backend.api.v2 import classification_gate, decision_reasons, field_evidence, model_manifests, pass_line, store, training_options
 from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_api_v2 import save_good_label
@@ -24,6 +24,8 @@ from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import (  # noqa
 from backend.tests.test_every_page_answers_as_the_doors_2026_12_26 import evaluated, forecast, model, report
 from backend.tests.test_split_record_2026_12_22 import project_state
 from backend.tests.test_team_server import ORIGIN
+
+pytestmark = pytest.mark.usefixtures("opened_release")   # with --shipped-release the same cases say "never a pass"
 
 ENGINE = Path(__file__).resolve().parents[1] / "engine"
 FAST = dict(engine="frozen_classifier", recipe="frozen_resnet18", pretrained=True, targetReviewShare=.1)
@@ -58,6 +60,11 @@ def place(site, monkeypatch):  # noqa: F811
             entry[model_manifests.PIXELS] = model_manifests.UPRIGHT
     made.train = train
     return made
+
+
+def passes():
+    """What the doors say of a photo that the model may pass by itself: a re-check while the release keeps that closed."""
+    return "OK" if release_gate.automatic_pass() else "REVIEW"
 
 
 def says(monkeypatch, label, confidence):
@@ -227,8 +234,10 @@ def test_a_photo_called_good_is_a_recheck_at_every_exit_while_automatic_pass_is_
     place.train(**record)
     says(monkeypatch, GOOD, 1.)
     assert place.doors() == dict.fromkeys(DOORS, "REVIEW")
-    answer = line(place, "설비")
-    assert answer["verdict"] == "재검", answer
+    exits = len(DOORS) - 1   # the check of a single photo keeps no record
+    if release_gate.line():   # closed, there is no key and no answer to the line
+        answer, exits = line(place, "설비"), exits + 1
+        assert answer["verdict"] == "재검", answer
     run = place.runs[0]
     row, = place.api.get(run + "/photos").json()["items"]
     assert (row["verdict"], row["reasonCode"], row["passHoldReason"]) == ("REVIEW", "pass_candidate_held", reason)
@@ -236,16 +245,16 @@ def test_a_photo_called_good_is_a_recheck_at_every_exit_while_automatic_pass_is_
         assert row["reasonMessage"] == decision_reasons.NEVER_OPENS[reason]
     table = list(csv.DictReader(io.StringIO(place.api.get(run + "/results.csv").content.decode("utf-8-sig"))))
     decisions = place.api.get(place.base + "/decisions?format=json").json()["items"]
-    assert len(table) == 1 and len(decisions) >= 4
+    assert len(table) == 1 and len(decisions) >= exits
     assert "합격" not in table[0].values() and {item["verdict"] for item in decisions} == {"재검"}
     place.api.post(run + "/copy", json=dict(folder="sorted")).raise_for_status()
-    assert {file.parent.name for file in out.rglob("*") if file.is_file() and not file.name.startswith(".")} == {"재검"}
+    assert {file.parent.name for file in out.rglob("*.png")} == {"재검"}
     made = place.api.post(run + "/reports").raise_for_status().json()["id"]
     view = f"{place.base}/report-jobs/{made}"
     until(lambda: place.api.get(view).json()["state"] in ("completed", "failed"), 60)
     html = place.api.get(view + "/html").raise_for_status().text
     assert '<td>합격</td>' not in html.split("합격 후보")[-1] and "재검" in html
-    until(lambda: len([notice for notice in sent if notice.get("decisionId")]) >= 4, 60)
+    until(lambda: len([notice for notice in sent if notice.get("decisionId")]) >= exits, 60)
     assert {notice["verdict"] for notice in sent if notice.get("decisionId")} == {"재검"}
 
 
@@ -255,14 +264,15 @@ def test_a_model_without_a_line_never_passes_whatever_the_field_confirmed(place,
     monkeypatch.setattr(field_evidence, "read", place.opened)
     place.train(**dict(FAST, passGate=LINE))
     says(monkeypatch, GOOD, 1.)
-    assert place.doors() == dict.fromkeys(DOORS, "OK")
+    assert place.doors() == dict.fromkeys(DOORS, passes())
     says(monkeypatch, GOOD, .9)   # below the line
     assert place.doors() == dict.fromkeys(DOORS, "REVIEW")
     place.train(**record)
     says(monkeypatch, GOOD, 1.)
     assert place.doors() == dict.fromkeys(DOORS, "REVIEW")
     told = forecast(place)
-    assert told["held"] and told["remedy"] == (None if reason == "no_training_pass_cutoff" else "fast_classifier")
+    helps = reason != "no_training_pass_cutoff" and release_gate.automatic_pass()   # closed: no way to a pass is named
+    assert told["held"] and told["remedy"] == ("fast_classifier" if helps else None)
 
 
 DAMAGED = ["text", [1], None, {}, dict(cutoff="0.9", normalClass=GOOD), dict(cutoff=True, normalClass=GOOD),
@@ -292,7 +302,7 @@ def test_the_line_of_three_labels_follows_a_new_name_and_ends_with_another_good_
     place.train(**dict(FAST, passGate=LINE))
     says(monkeypatch, GOOD, 1.)
     place.rename(GOOD, "합격품")
-    assert place.doors() == dict.fromkeys(DOORS, "OK")   # the same label under a new name
+    assert place.doors() == dict.fromkeys(DOORS, passes())   # the same label under a new name
     save_good_label(place.api, place.base, CRACK).raise_for_status()   # exchanged
     for label in (GOOD, CRACK):
         says(monkeypatch, label, 1.)
@@ -332,7 +342,9 @@ def test_every_page_counts_the_defects_that_a_model_without_a_line_called_good(p
     assert results["evaluationFacts"]["missed"] == 2
     preview = place.api.get(model(place) + "/evaluation-charts").raise_for_status().json()["preview"]
     now = next(point for point in preview["sweep"] if point["threshold"] == preview["currentThreshold"])
-    assert (preview["currentThreshold"], now["opened"]["missed"], now["opened"]["review"], now["held"]["missed"]) == (.6, 2, 0, 0)
+    assert (preview["currentThreshold"], now["held"]["missed"], now["passCandidateDefects"]) == (.6, 0, 2)
+    opened = now["opened"] and (now["opened"]["missed"], now["opened"]["review"])
+    assert opened == ((2, 0) if release_gate.automatic_pass() else None)
     uses = dict(result=forecast(place)["modelUse"], list=listed(place)["modelUse"])
     assert None not in uses.values(), uses
     for where, use in uses.items():
@@ -362,7 +374,7 @@ def test_an_evaluation_anew_counts_as_the_first_one(place, monkeypatch, record, 
 def test_the_report_says_that_the_model_proposes_no_pass(place, record, reason):
     place.train(missed=SCRATCH, **record)
     html = report(place)
-    assert "합격선 없음" in html and "모델이 양품으로 본" in html
+    assert "합격 기준 없음" in html and "모델이 양품으로 본" in html
     assert "<td>합격 후보</td><td>0" not in html
 
 

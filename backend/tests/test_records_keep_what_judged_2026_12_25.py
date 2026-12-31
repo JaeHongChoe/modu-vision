@@ -16,6 +16,8 @@ from backend.tests.test_line_dispute_2026_12_24 import Line
 from backend.tests.test_one_verdict_at_every_exit import Case
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 PASS, REVIEW, REJECT = "합격", "재검", "불합격"
 FILES = "f" * 64
 

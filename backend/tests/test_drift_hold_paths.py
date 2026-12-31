@@ -31,7 +31,8 @@ from backend.tests.test_crosscheck_verdict import (
     goodbad, model_pass, passed, rows, stand_in, terminal, upload)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
-pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+# The stops of a model's own pass and the pass path of the line are the subject; the product releases neither yet.
+pytestmark = pytest.mark.usefixtures("line_passes", "opened_release")
 
 NOTE = "카메라와 조명을 점검했습니다."
 

@@ -3,7 +3,16 @@ import { acted, confirmButtonHandlers, useConfirmGate } from '../screens/inspect
 import { shownFor } from '../api/inspection';
 import { lowWindow as LW } from '../messages.lowwindow';
 import { usePersonName } from '../screens/TeamSession';
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as KeyPress,
+  type ReactNode,
+  type WheelEvent,
+} from 'react';
 import { FilesRequest } from './FilesRequest';
 import { DownloadAction } from './DownloadAction';
 import { stepFile } from './downloads';
@@ -13,6 +22,7 @@ import { Button } from '../components/Button';
 import { ProgressBar } from '../components/ProgressBar';
 import { friendlyMessage } from '../api/errors';
 import { record } from '../messages.record';
+import { release } from '../messages.release';
 import { type ActionProblem, spaceWarning } from '../api/storageWarning';
 import { ActionMessage } from '../screens/StorageReadNotice';
 import { assistant as M } from '../messages';
@@ -29,6 +39,7 @@ import { removalNeedsAttention } from './removal';
 import { copyNeedsAttention } from './operationApproval';
 import { ownPageLink } from './ownPage';
 import { approvalPreview, type WriteValue } from './approvalPreview';
+import { cardValues, type CardValues } from './cardValues';
 import { DecisionCheck } from './DecisionCheck';
 import { BoxDrawing } from './BoxDrawing';
 import { ApprovalTargets, ExcludedTargets, SelectionPhotos } from './ApprovalTargets';
@@ -204,15 +215,6 @@ function Item({
           <h3>{M.final.heading}</h3>
           <Reply reply={reply} />
           {stop && <JobStatusCheck key={stop.job.id} job={stop.job} admin={props.isAdmin} />}
-          <p className="muted small">
-            {item.usage === null
-              ? L.tokensMissing
-              : item.usageSource === 'estimated'
-                ? L.tokensEstimated(item.usage)
-                : item.usageSource === 'legacy'
-                  ? L.tokensLegacy(item.usage)
-                  : M.final.tokens(item.usage)}
-          </p>
         </div>
       );
     }
@@ -605,14 +607,50 @@ function Question({
   );
 }
 
-function WriteValues({
+/** 값 하나를 화면의 말로: 저장된 값이나 기본값과 다르면 이전 → 이후 */
+function ValueRows({ rows }: { rows: readonly WriteValue[] }) {
+  return (
+    <dl>
+      {rows.map(({ path, label, value, defaultValue, storedValue }) => (
+        <div key={path}>
+          <dt>{label}</dt>
+          <dd>
+            {storedValue !== undefined && storedValue !== value ? (
+              <bdi>{L.writeChange.changed(storedValue, value)}</bdi>
+            ) : storedValue === undefined &&
+              defaultValue !== undefined &&
+              defaultValue !== value ? (
+              <bdi>{L.writeChange.fromDefault(defaultValue, value)}</bdi>
+            ) : (
+              <>
+                <bdi>{value}</bdi>
+                {(storedValue ?? defaultValue) !== undefined && (
+                  <span className="small muted">
+                    {storedValue === undefined ? L.writeChange.same : L.writeChange.kept}
+                  </span>
+                )}
+              </>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** 접어 두는 목록. 결정을 바꾸는 값은 여기에 넣지 않는다 (cardValues). */
+function FoldedValues({
   rows,
-  expanded,
-  files = false,
+  title,
+  note,
+  kind,
+  expanded = false,
 }: {
-  rows: WriteValue[];
-  expanded: boolean;
-  files?: boolean;
+  rows: readonly WriteValue[];
+  title: string;
+  note?: string;
+  kind: 'files' | 'rest' | 'technical';
+  expanded?: boolean;
 }) {
   const [start, setStart] = useState(0);
   const details = useRef<HTMLDetailsElement>(null);
@@ -624,38 +662,19 @@ function WriteValues({
     summary?.focus({ preventScroll: true });
     summary?.scrollIntoView({ block: 'start' });
   };
-  const changed = rows.filter(
-    (row) => row.defaultValue !== undefined && row.defaultValue !== row.value,
-  );
+  if (!rows.length) return null;
   return (
     <details
       ref={details}
       className="tl-label-options tl-write-values"
       open={expanded}
-      data-approval-values={files ? undefined : true}
-      data-approval-files={files || undefined}
+      data-approval-rest={kind === 'rest' || undefined}
+      data-approval-files={kind === 'files' || undefined}
+      data-approval-technical={kind === 'technical' || undefined}
     >
-      <summary>
-        {files
-          ? L.writeChange.files(rows.length)
-          : L.writeChange.values(rows.length, changed.length)}
-      </summary>
-      <dl>
-        {rows.slice(start, end).map(({ path, label, value, defaultValue }) => (
-          <div key={path}>
-            <dt>{label}</dt>
-            <dd>
-              <bdi>{value}</bdi>
-              {defaultValue !== undefined &&
-                (defaultValue === value ? (
-                  <span className="small muted">{L.writeChange.same}</span>
-                ) : (
-                  <strong className="small">{L.writeChange.different(defaultValue)}</strong>
-                ))}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <summary>{title}</summary>
+      {note && <p className="small muted">{note}</p>}
+      <ValueRows rows={rows.slice(start, end)} />
       {rows.length > size && (
         <div className="tl-acts">
           <Button size="sm" disabled={!start} onClick={() => page(start - size)}>
@@ -668,6 +687,27 @@ function WriteValues({
         </div>
       )}
     </details>
+  );
+}
+
+function WriteValues({ values, admin }: { values: CardValues; admin: boolean }) {
+  const { open, rest, technical } = values;
+  return (
+    <>
+      {open.length > 0 && (
+        <div className="tl-write-values" data-approval-values>
+          <b>{L.writeChange.values}</b>
+          <ValueRows rows={open} />
+        </div>
+      )}
+      <FoldedValues
+        kind="rest"
+        rows={rest}
+        title={L.writeChange.rest}
+        note={L.writeChange.restNote}
+      />
+      {admin && <FoldedValues kind="technical" rows={technical} title={L.writeChange.technical} />}
+    </>
   );
 }
 
@@ -710,6 +750,95 @@ export function approvalAct(
   return `approve:${tool}:${stable([Object.fromEntries(kept), review?.recordedAs])}`;
 }
 
+/** 단추 줄 앞의 글. 늦게 열린 섬네일과, 화면을 옮길 때 나왔다 없어지는 안내(data-passing)는 내용이 바뀐 것이 아니다. */
+const contentOf = (bar: HTMLElement) =>
+  [...(bar.parentElement?.children ?? [])]
+    .filter((part) => part !== bar && !part.hasAttribute('data-passing'))
+    .map((part) => part.textContent)
+    .join('|');
+
+/** 도우미 창에서 글이 보이는 자리. 창 아래에 따로 둔 단추 줄의 자리(아래 테두리)는 들어가지 않는다. */
+export const viewOf = (area: HTMLElement) => {
+  const top = area.getBoundingClientRect().top + area.clientTop;
+  return { top, bottom: top + area.clientHeight, height: area.clientHeight };
+};
+
+/** 단추 줄에 초점을 둔 채 글을 옮기는 키. 줄은 스크롤되는 칸의 밖에 있어 브라우저가 대신 옮기지 않는다. */
+const SCROLL_KEYS: Record<string, (area: HTMLElement) => number> = {
+  End: (area) => area.scrollHeight,
+  Home: () => 0,
+  PageDown: (area) => area.scrollTop + Math.max(24, area.clientHeight - 24),
+  PageUp: (area) => area.scrollTop - Math.max(24, area.clientHeight - 24),
+  ArrowDown: (area) => area.scrollTop + 40,
+  ArrowUp: (area) => area.scrollTop - 40,
+};
+
+/**
+ * 승인 카드가 창보다 길면 단추 줄은 창의 아래에 자기 자리를 따로 가진다(docked). 스크롤되는 칸이 그만큼 낮아지므로 어떤
+ * 배율에서도 글이 줄 밑에 놓이지 않는다. 창에 다 들어오는 카드에서는 글 바로 아래에 있다.
+ * 승인은 글의 끝까지 내린 뒤부터 받는다. 한 번 끝까지 보았으면 같은 글에서는 다시 묻지 않고(V23), 글이 바뀌면 새 끝까지
+ * 내릴 때까지 다시 받지 않는다. 거절은 언제나 받는다.
+ */
+function useReadEnd(pending: boolean, ready: boolean) {
+  const row = useRef<HTMLDivElement>(null);
+  const [read, setRead] = useState(false);
+  const [docked, setDocked] = useState(false);
+  useLayoutEffect(() => {
+    const bar = row.current;
+    const card = bar?.parentElement;
+    const area = bar?.closest<HTMLElement>('.ap-body');
+    const acts = bar?.querySelector<HTMLElement>('.tl-acts');
+    if (!pending || !bar || !card || !area || !acts) return;
+    let seen: string | null = null;
+    const measure = () => {
+      const end = () => bar.previousElementSibling?.getBoundingClientRect().bottom ?? 0;
+      const { paddingTop, paddingBottom } = getComputedStyle(bar);
+      const needed =
+        end() -
+        card.getBoundingClientRect().top +
+        acts.offsetHeight +
+        parseFloat(paddingTop) +
+        parseFloat(paddingBottom);
+      const dock = needed > area.offsetHeight;
+      bar.classList.toggle('docked', dock);
+      area.style.borderBottomWidth = dock ? `${bar.offsetHeight}px` : '';
+      setDocked(dock);
+      const content = contentOf(bar);
+      // 안내가 줄에 들어오면 글의 자리가 더 낮아진다. 그 뒤에 잰 것만 끝을 본 것으로 친다.
+      const settled = !dock || seen === content || !!bar.querySelector('[data-unread]');
+      // 1px은 소수 자리의 어긋남이다.
+      if (ready && settled && end() <= viewOf(area).bottom + 1) seen = content;
+      setRead(seen === content);
+    };
+    // 처음에는 지켜보기를 시작할 때 잰다: 그때는 창이 카드의 자리로 이미 옮겨져 있다.
+    const sizes = new ResizeObserver(measure);
+    for (const part of [area, card, bar]) sizes.observe(part);
+    const changes = new MutationObserver(measure);
+    changes.observe(card, { childList: true, subtree: true, characterData: true });
+    area.addEventListener('scroll', measure);
+    return () => {
+      sizes.disconnect();
+      changes.disconnect();
+      area.removeEventListener('scroll', measure);
+      area.style.borderBottomWidth = '';
+    };
+  }, [pending, ready]);
+  const onKeyDown = (event: KeyPress<HTMLElement>) => {
+    const area = event.currentTarget.closest<HTMLElement>('.ap-body');
+    const to = SCROLL_KEYS[event.key];
+    if (!docked || !area || !to || event.ctrlKey || event.metaKey || event.altKey) return;
+    event.preventDefault();
+    area.scrollTop = to(area);
+  };
+  // 포인터가 단추 줄 위에 있어도 휠은 글을 옮긴다.
+  const onWheel = (event: WheelEvent<HTMLElement>) => {
+    const area = event.currentTarget.closest<HTMLElement>('.ap-body');
+    if (docked && area && !event.ctrlKey)
+      area.scrollTop += event.deltaY * (event.deltaMode === 1 ? 16 : 1);
+  };
+  return { row, read: pending && ready && read, docked, moves: { onKeyDown, onWheel } };
+}
+
 function Approval({
   item,
   props,
@@ -738,6 +867,15 @@ function Approval({
   } = approvalPreview(item, props.project, person);
   const checkingDecision = pending && props.checkingDecision === item.requestId;
   const checking = pending && item.tool === 'delete_project' && props.checkingRemoval;
+  // 삭제 후 오늘 화면으로 돌아갈 때 작은 창에서도 정정 안내를 읽을 수 있어야 한다.
+  const removal = item.target.removal;
+  const keepPanel =
+    pending &&
+    item.tool === 'delete_project' &&
+    removal &&
+    typeof removal === 'object' &&
+    'correctionMessage' in removal &&
+    removal.correctionMessage;
   const summary = warning
     ? []
     : [
@@ -755,21 +893,34 @@ function Approval({
   const [loaded, setLoaded] = useState(false);
   const picture = pending && verification?.url ? item.requestId + verification.url : null;
   // 사진이 없는 카드는 승인 단추가 놓인 줄이 화면에 나온 때부터 같은 시간을 잰다.
-  const shown = picture ?? (pending && !warning ? item.requestId : null);
+  const end = useReadEnd(pending, !(drawing || verification?.url) || loaded);
+  const shown = picture ?? (pending && !warning && end.read ? item.requestId : null);
   const guard = useConfirmGate(picture && !loaded ? null : shown);
+  // 끝을 재기 전의 아주 이른 누름도 까닭을 말하게, 재기 전에도 문에 묻는다. 문은 끝을 본 뒤에만 받는다.
+  const asked = end.read
+    ? shown
+    : pending && !picture && !warning && !end.docked
+      ? item.requestId
+      : null;
   // 안내는 단추 아래에 두고 다음 누름에도 지우지 않는다. 누르는 동안 단추가 움직이면 그 누름을 잃는다.
   const [tooEarly, setTooEarly] = useState(false);
   if (!picture && guard.early && !tooEarly) setTooEarly(true);
+  // 같은 자리의 누름을 받지 않았다는 안내도 다음 누름을 받을 때까지 둔다. 누르는 순간에 지우면 카드가 줄어
+  // 단추가 포인터 아래에서 벗어날 수 있고, 그러면 포인터를 옮겨 다시 누른 승인이나 거절이 사라진다.
+  const [samePlace, setSamePlace] = useState(guard.refused);
+  if (guard.refused && samePlace !== guard.refused) setSamePlace(guard.refused);
   const canApprove =
     !checkingDecision &&
     !props.unavailable &&
     !warning &&
     (!drawing || loaded) &&
     (!verification || checked) &&
-    (!picture || guard.open);
+    (!picture || guard.open || !end.read);
   const decide = async (approve: boolean, visibleMs?: number) => {
-    if (!pending || busy || checking || checkingDecision || (approve && !canApprove)) return;
+    if (!pending || busy || checking || checkingDecision || (approve && !(canApprove && end.read)))
+      return;
     acted(approvalAct(item, approve));
+    setSamePlace(null);
     setBusy(true);
     setFailed(await props.onDecide(item.requestId, approve, visibleMs));
     setBusy(false);
@@ -821,9 +972,28 @@ function Approval({
             </ul>
           )}
           {pending && attachments && (
-            <WriteValues rows={attachments} expanded={attachments.length <= 4} files />
+            <FoldedValues
+              kind="files"
+              rows={attachments}
+              title={L.writeChange.files(attachments.length)}
+              expanded
+            />
           )}
-          {values && <WriteValues rows={values} expanded={!summary.length && !transcript} />}
+          {values && (
+            <WriteValues
+              admin={props.isAdmin}
+              values={cardValues(item.tool, values, {
+                lines: [
+                  ...summary,
+                  ...(verification ? [verification.photo] : []),
+                  projectName ?? '',
+                ],
+                ids: new Set([...(selection ?? []), ...(photos ?? [])].map((p) => p.id)),
+                drawn: !!drawing && pending,
+                texts: !!transcript && pending,
+              })}
+            />
+          )}
         </>
       )}
       {lists?.map((list) => (
@@ -840,12 +1010,45 @@ function Approval({
       ))}
     </>
   );
+  const unread = end.docked && !end.read && !warning;
+  // 창 아래에 둔 줄은 아래 끝이 정해져 있어 안내를 단추 위에, 글 아래의 줄은 단추 아래에 둔다: 어느 쪽도 단추를 옮기지 않는다.
+  const notes = (
+    <>
+      {unread && (
+        <p id={`ap-unread-${item.id}`} className="small muted" data-unread>
+          {L.approvalUnread}
+        </p>
+      )}
+      {samePlace && (
+        <p className="tl-note" role="status">
+          <PlaceNote by={samePlace} approval />
+        </p>
+      )}
+      {tooEarly && !samePlace && (
+        <p className="tl-note" role="status">
+          {L.approvalTooEarly}
+        </p>
+      )}
+      {checkingDecision || (busy && !checking) ? (
+        <p className="tl-note" role="status">
+          {M.approval.checking}
+        </p>
+      ) : (
+        failed && (
+          <p className="tl-note" role="alert">
+            <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />
+          </p>
+        )
+      )}
+    </>
+  );
   return (
     <div
       className={pending ? 'tl-card approval' : 'tl-card'}
       role="group"
       aria-labelledby={`ap-${item.id}`}
       data-approval
+      data-keeps-panel={keepPanel ? '' : undefined}
     >
       <h3 id={`ap-${item.id}`}>
         {checking
@@ -879,51 +1082,39 @@ function Approval({
           {!warning && loss && !summary.some((line) => line.endsWith(loss)) && (
             <p className="tl-note">{loss}</p>
           )}
-          {picture && guard.covered && <p className="tl-note">{LW.approvalNotInView}</p>}
-          <div className="tl-acts" ref={picture ? undefined : guard.viewport}>
-            <Button
-              size="sm"
-              disabled={busy || checking || checkingDecision}
-              onClick={() => guard.takes(approvalAct(item, false)) && void decide(false)}
-            >
-              {M.approval.reject}
-            </Button>
-            <Button
-              size="sm"
-              variant="danger"
-              disabled={busy || !canApprove}
-              aria-disabled={!guard.open || undefined}
-              {...confirmButtonHandlers(
-                { ...guard, photo: shown },
-                shown,
-                (token) => void decide(true, picture ? shownFor(token.visibleMs) : undefined),
-                { act: approvalAct(item, true) },
-              )}
-            >
-              {M.approval.approve}
-            </Button>
+          {picture && guard.covered && (
+            <p className="tl-note" data-passing>
+              {LW.approvalNotInView}
+            </p>
+          )}
+          <div className="tl-actbar" ref={end.row} {...end.moves}>
+            {end.docked && notes}
+            <div className="tl-acts" ref={picture ? undefined : guard.viewport}>
+              <Button
+                size="sm"
+                disabled={busy || checking || checkingDecision}
+                onClick={() => guard.takes(approvalAct(item, false)) && void decide(false)}
+              >
+                {M.approval.reject}
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={busy || !canApprove}
+                aria-disabled={!guard.open || !end.read || undefined}
+                aria-describedby={unread ? `ap-unread-${item.id}` : undefined}
+                {...confirmButtonHandlers(
+                  { ...guard, photo: asked },
+                  asked,
+                  (token) => void decide(true, picture ? shownFor(token.visibleMs) : undefined),
+                  { act: approvalAct(item, true) },
+                )}
+              >
+                {M.approval.approve}
+              </Button>
+            </div>
+            {!end.docked && notes}
           </div>
-          {guard.refused && (
-            <p className="tl-note" role="status">
-              <PlaceNote by={guard.refused} approval />
-            </p>
-          )}
-          {tooEarly && !guard.refused && (
-            <p className="tl-note" role="status">
-              {L.approvalTooEarly}
-            </p>
-          )}
-          {checkingDecision || (busy && !checking) ? (
-            <p className="tl-note" role="status">
-              {M.approval.checking}
-            </p>
-          ) : (
-            failed && (
-              <p className="tl-note" role="alert">
-                <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />
-              </p>
-            )
-          )}
         </>
       ) : (
         <>
@@ -995,6 +1186,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     ...L.lineKey.endings,
     ...L.jobApproval.endings,
     ...L.ownPage.endings,
+    reviewItem: { title: L.reviewItem.ending, body: L.reviewItem.endingBody },
   };
   let key: keyof typeof endings | null = null;
   if (state === 'cancelled') key = 'cancelled';
@@ -1019,6 +1211,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     else if (last?.code === 'assistant_copy_incomplete') key = 'operationIncomplete';
     else if (last?.code === 'assistant_own_page') key = 'ownPage';
     else if (last?.code === 'assistant_missed_defect') key = 'missedDefect';
+    else if (last?.code === 'assistant_review_item') key = 'reviewItem';
     else if (last?.code === 'assistant_decision_changed') key = 'decisionChanged';
     else if (last?.code === 'assistant_drawing_unavailable') key = 'drawingUnavailable';
     else if (last?.code === 'assistant_archive_first') key = 'operationArchiveFirst';
@@ -1099,7 +1292,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
   // 사진·모델의 이름은 서버가 보낸 문장에 있다. 화면의 문장은 그 문장이 없을 때만 쓴다.
   const onPage = key === 'ownPage' || key === 'missedDefect';
   const own = onPage ? ownPageLink(project, last?.place) : null;
-  const told = onPage && last?.text ? last.text : undefined;
+  const told = (onPage || key === 'reviewItem') && last?.text ? last.text : undefined;
   const stop =
     key === 'jobChanged' || key === 'jobUnknown' ? reviewedStop(timeline, project) : null;
   const screen = stop
@@ -1158,7 +1351,9 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
       ? L.cannotCreate
       : last?.code === 'assistant_admin_required'
         ? L.adminRequired
-        : undefined);
+        : last?.code === 'line_not_offered'
+          ? release.line
+          : undefined);
   const body =
     (key === 'cancelled' && cancelledAdvice(timeline)) ||
     told ||
@@ -1180,7 +1375,9 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
         role={last?.status === 412 ? 'alert' : undefined}
       >
         <h3>{ending.title}</h3>
-        {(last?.status === 412 || key === 'goodLabelUnread' || key === 'inspectionRefused') &&
+        {((last?.status === 412 && !told) ||
+          key === 'goodLabelUnread' ||
+          key === 'inspectionRefused') &&
           last?.text && <p>{last.text}</p>}
         <p>{stop ? L.jobApproval.verify[key === 'jobChanged' ? 'changed' : 'unknown'] : body}</p>
         {stop && <JobStatusCheck key={stop.job.id} job={stop.job} admin={isAdmin} />}
@@ -1196,6 +1393,11 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
             key === 'recipeTask') && (
             <Link className="link" to="/">
               {L.removal.projects}
+            </Link>
+          )}
+          {key === 'reviewItem' && (
+            <Link className="link" to="/">
+              {L.reviewItem.today}
             </Link>
           )}
           {(key === 'removalChanged' || key === 'removalUnavailable' || key === 'removalExpired') &&

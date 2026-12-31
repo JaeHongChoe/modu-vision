@@ -168,7 +168,7 @@ test('서버 폴더: 관리에서 서버 폴더를 등록·이름 변경·해제
   await page.getByLabel('이름', { exact: true }).fill('3라인 입고');
   await page.getByLabel('입력 폴더 경로').fill('/tmp/elsewhere');
   await page.getByRole('button', { name: '등록', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('허용한 경로 안의 폴더');
+  await expect(page.getByRole('alert')).toContainText('허용하지 않은 경로입니다.');
   await page.getByLabel('입력 폴더 경로').fill('/srv/modu/line/line3/incoming');
   await page.getByRole('button', { name: '등록', exact: true }).click();
   await expect(page.getByText("'3라인 입고'를 등록했습니다.")).toBeVisible();

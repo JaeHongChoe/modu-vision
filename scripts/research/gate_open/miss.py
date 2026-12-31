@@ -1,3 +1,4 @@
+# Not maintained since 2026-12-26: it sends a pass without having fetched the photo, which the server refuses now. Do not quote its numbers.
 """After automatic pass opened: one part the model passes is confirmed as a defect. What happens then, and what opens it again.
 
 The photos hold no defect the model passes, so a good part plays it: the person says "defect" for a part the model called

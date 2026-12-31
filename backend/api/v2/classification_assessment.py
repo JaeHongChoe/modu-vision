@@ -11,9 +11,19 @@ from pathlib import Path
 from . import verdict
 
 
-def test_rows(entry, classes):
-    """Use only a complete, already recorded held-out evaluation of this model."""
-    return replay(entry, classes)[0]
+def other_photos(project, entry, seen):
+    """How many of the tested photos ``seen`` are not those set apart at the training of this model. None: they are the same,
+    or the model has no record of its training."""
+    from . import model_manifests
+    from .errors import ApiV2Error
+
+    if not (digest := entry.get("manifestDigest")):
+        return None
+    try:
+        expected = model_manifests.test_photo_ids(project, digest)
+    except (ApiV2Error, OSError, ValueError, KeyError, TypeError):
+        return len(seen)
+    return None if seen == expected else len(seen - expected) or len(seen)
 
 
 def replay(entry, classes, *, project=None):
@@ -78,16 +88,8 @@ def replay(entry, classes, *, project=None):
     if frozen and (frozen.get("split") != "test" or frozen.get("confusion") != matrix
                    or frozen.get("total", len(listed)) != len(listed) or frozen.get("usedForSelection")):
         return unusable("fixed_results_mismatch")
-    if project and (digest := entry.get("manifestDigest")):
-        from . import model_manifests
-        from .errors import ApiV2Error
-
-        try:
-            expected = model_manifests.test_photo_ids(project, digest)
-        except (ApiV2Error, OSError, ValueError, KeyError, TypeError):
-            return unusable("manifest_mismatch")
-        if seen != expected:
-            return unusable("manifest_mismatch", len(seen - expected) or count)
+    if project and (others := other_photos(project, entry, seen)) is not None:
+        return unusable("manifest_mismatch", others)
     return scores, None
 
 
@@ -100,6 +102,9 @@ class Assessment:
     held_out_problem: dict | None = None
     classes: list | None = None
     published_split: str | None = None
+    forecast: dict | None = None
+    """A model without a pass line at the ordinary threshold in force now, apart from ``policy``: it follows a control that a
+    person may change after the training."""
 
     def unavailable(self, entry):
         """Why this model's recorded held-out result could not be replayed, or None.
@@ -170,6 +175,15 @@ def read(project, state, model_id, entry, *, recorded_roles=None):
     policy["testCounts"] = (None if not held_out else
                             verdict.called_good_counts(held_out, normal, policy["ordinaryThreshold"], reject)
                             if policy.get("noPassLine") else verdict.validation_counts(held_out, normal, cutoff, reject))
+    forecast = None
+    if policy.get("noPassLine"):
+        # What was measured is counted at the program's own ordinary threshold and never moves. The counts at the
+        # project's threshold tell what would happen now.
+        forecast = {"ordinaryThreshold": policy["ordinaryThreshold"], **{key: policy[key] for key in ("counts", "testCounts")}}
+        policy = {key: value for key, value in policy.items() if key != "ordinaryThreshold"}
+        for key, scores in (("counts", rows), ("testCounts", held_out)):
+            if policy[key] is not None:
+                policy[key] = verdict.called_good_counts(scores, normal, verdict.DEFAULT_REVIEW_THRESHOLD, reject)
     from . import evaluation_orientation, model_binding
     if model_binding.other_files(project, model_id, entry) or (
             policy.get("reason") not in verdict.NO_VALID_CUTOFF and not evaluation_orientation.stands(project, model_id, entry)):
@@ -178,4 +192,4 @@ def read(project, state, model_id, entry, *, recorded_roles=None):
     evaluation = entry.get("evaluation") or {}
     prior = (entry.get(model_binding.NOTED) or {}).get("origin") == "upgrade" and model_binding.EVALUATED not in evaluation
     return Assessment(policy, normal, rows, held_out, problem, list(model.metadata["classes"]),
-                      evaluation.get("split") if prior else None)
+                      evaluation.get("split") if prior else None, forecast)

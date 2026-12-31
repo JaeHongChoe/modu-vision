@@ -47,6 +47,8 @@ import {
 import { heldReason } from '../../domain/heldReason';
 import { formatUnix } from '../../domain/format';
 import { evidenceState, folderPassHeld } from '../../domain/passEvidence';
+import { useRelease } from '../../api/release';
+import { release } from '../../messages.release';
 import { anomaly as M, app, common, result as R } from '../../messages';
 import { mistake as MK } from '../../messages.review';
 import { ConfusionCell } from '../../components/ScoreBlock';
@@ -57,6 +59,7 @@ import { usePageTitle } from '../../usePageTitle';
 import { ApplyBar, ModelRecords } from './ApplyBar';
 import { applyBar as AB } from '../../messages.review';
 import { DecisionStrip } from './DecisionStrip';
+import { ReviewEstimate } from './RoutingForecast';
 import { decisionVerdict } from '../../domain/resultDecision';
 import { PassEvidencePanel } from './PassEvidence';
 import { sfResult } from '../../messages.sfResult';
@@ -118,6 +121,7 @@ export function AnomalyReview({
         })}
         holdReason={evidence?.reason}
         basis={basis}
+        passCard={!pinned}
         missed={
           anomalyMissed === undefined && anomalyDefects == null
             ? null
@@ -143,6 +147,7 @@ export function AnomalyReview({
         {!evidence && (
           <p className="small muted">{M.matrixCaption(fmt(facts.threshold), facts.threshold)}</p>
         )}
+        <ReviewEstimate project={project} />
         <div className="s4-grid">
           <AnomalyPhotos projectId={project.id} facts={facts} fmt={fmt} />
           {!pinned && (
@@ -316,6 +321,7 @@ function AutoOkNotice({
   facts: AnomalyResults;
   fmt: (n: number) => string;
 }) {
+  const { automaticPass } = useRelease();
   const person = usePersonName();
   const change = useAnomalyChange(project.id);
   const toast = useToast();
@@ -327,7 +333,17 @@ function AutoOkNotice({
   const reason = (policy ? policy.reason : facts.reason) as AnomalyResults['reason'];
   const override = (policy ? policy.autoOkOverride : facts.autoOkOverride) as
     AnomalyResults['autoOkOverride'] | null;
-  if (!reason || !M.reasons[reason]) return null;
+  const why = reason && M.reasons[reason];
+  // 자동 합격을 열지 않는 버전에는 예외를 적는 칸과 단추가 없다.
+  if (!automaticPass)
+    return (
+      <WarningBox
+        tone="warn"
+        title={M.suspended}
+        body={[why, release.automaticPass].filter(Boolean).join(' ')}
+      />
+    );
+  if (!reason || !why) return null;
   const manage = project.access?.canDesignate ?? true;
   const locked = !manage || change.isPending || project.status === 'training';
   const save = (enabled: boolean) =>

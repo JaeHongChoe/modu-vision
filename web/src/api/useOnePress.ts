@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { newIdempotencyKey } from '../domain/idempotency';
-import { onePress } from '../messages';
+import { REREAD_LIMIT_MS, within } from '../domain/within';
+import { common, onePress } from '../messages';
 import { ApiError } from './types';
 import { isUnknownOutcome } from './unknownOutcome';
 
@@ -18,8 +19,10 @@ function signature(input: unknown) {
 
 export type Press = { key: string; retry: boolean };
 
-export function useOnePress(subject: string) {
-  const current = useRef<{ input: string; key: string } | null>(null);
+/** shared: 같은 일의 단추가 화면의 다른 자리로 옮겨 가도 이어지는 요청. 없으면 이 단추만의 것이다. */
+export function useOnePress(subject: string, shared?: { current: Intent | null }) {
+  const own = useRef<Intent | null>(null);
+  const current = shared ?? own;
   const [checking, setChecking] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -29,11 +32,22 @@ export function useOnePress(subject: string) {
     };
   }, []);
 
-  const send = sender(subject, current, setChecking, () => mounted.current);
+  const send = sender(subject, current, setChecking, () => !!shared || mounted.current);
   return {
     send,
     checking: checking ? onePress.checking(subject) : null,
   };
+}
+
+/**
+ * 다시 보낸 요청은 정한 시간까지만 기다린다. 처음 요청이 접수되었는지 묻는 것이라 답이 없으면 답을 잃은 것과 같고, 같은
+ * 번호로 또 보내도 일은 한 번만 만들어진다. 처음 요청은 오래 걸리는 일일 수 있어 끊지 않는다.
+ */
+async function answerOf<T>(attempt: number, submit: () => Promise<T>): Promise<T> {
+  if (attempt === 0) return submit();
+  const answer = await within(REREAD_LIMIT_MS, async () => ({ result: await submit() }));
+  if (!answer) throw new ApiError('unreachable', common.serverUnreachable);
+  return answer.result;
 }
 
 type Intent = { input: string; key: string };
@@ -56,7 +70,9 @@ function sender(
     try {
       for (let attempt = 0; ; attempt++) {
         try {
-          const result = await submit({ key: act.key, retry: !!prior || attempt > 0 });
+          const result = await answerOf(attempt, () =>
+            submit({ key: act.key, retry: !!prior || attempt > 0 }),
+          );
           if (current.current === act) current.current = null;
           return result;
         } catch (error) {

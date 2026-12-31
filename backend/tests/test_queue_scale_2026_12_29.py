@@ -74,7 +74,7 @@ def files(plant, *numbers):
 
 
 def listed(plant, state=None, actor=None, **more):
-    request = SimpleNamespace(state=SimpleNamespace(**({"team_actor": actor} if actor else {})))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()), state=SimpleNamespace(**({"team_actor": actor} if actor else {})))
     return list(review_queue.entries(plant.project, {"photos": {}, **(state or {})}, request, **more))
 
 
@@ -119,9 +119,52 @@ def test_a_page_costs_the_same_whatever_was_decided_before(plant, steps, path):
     write(plant, decisions(200, 3000))
     many, after = steps(lambda: plant.api.get(plant.base + path).json())
     assert after == before and (before["items"] or "disagreements" in path)
-    # Today reads every project of this application, and each case of this file leaves one.
-    projects = len(list(plant.directory.parent.parent.glob("*/v2"))) if "Other" in path else 1
-    assert many < few * 1.5 + 20 and many < 600 * projects, (few, many, projects)   # more than 1,000 when all is read
+    # 2,800 more decisions are more than 1,000 when all is read. Today opens every project of this application, and each case
+    # of this file leaves one: what those cost depends on the order of the cases, so only what the decisions add is held there.
+    assert many - few < 300 and (many < 600 or "Other" in path), (few, many)
+
+
+def test_what_the_watch_holds_costs_the_same_whatever_the_number_of_passes(plant, steps):
+    """Nearly every page asks it. One record says for all whose photos came in alike, so it goes from one kind to the next;
+    SQLite read and sorted every pass of the model for each step (19 s for a page over 1,000,000)."""
+    passes = lambda first, last: (  # noqa: E731
+        photo(n, "합격", intake=dict(modelId="active", input=f"folder:{n % 5}", driftSeen=dict(held=None, holds=0))) for n in range(first, last))
+    asked = lambda: held_now.read(plant.project, store.metadata(plant.project)[0])  # noqa: E731
+    write(plant, passes(0, 200))
+    asked()
+    few, before = steps(asked)
+    write(plant, passes(200, 3000))
+    many, after = steps(asked)
+    assert before.ready and len(before.watch.said) == len(after.watch.said) == 5
+    assert many < few * 1.5 + 20, (few, many)
+
+
+@pytest.mark.usefixtures("opened_release")   # a pass by the model alone is a re-check while the release opens none
+def test_a_search_of_the_rechecks_does_not_look_at_every_pass(plant, steps):
+    """Few of many records are re-checks: they are named first. It looked through all of them from the newest back
+    (3.6 s for 100,000)."""
+    passes = lambda first, last: (photo(n, "합격") for n in range(first, last))  # noqa: E731
+    search = lambda: plant.api.get(plant.base + "/decision-search", params=dict(verdict="재검")).raise_for_status().json()  # noqa: E731
+    write(plant, [*passes(0, 200), photo(9001, "재검"), photo(9002, "합격", [said(9002, "OK")])])
+    search()
+    few, before = steps(search)
+    write(plant, passes(200, 3000))
+    many, after = steps(search)
+    assert [item["decisionId"] for item in after["items"]] == [item["decisionId"] for item in before["items"]] == [f"{RUN}-9001"]
+    assert (many - few) * 100 / 2800 < 20, (few, many)
+
+
+@pytest.mark.usefixtures("opened_release")   # a pass by the model alone is a re-check while the release opens none
+@pytest.mark.parametrize("some", range(9))
+def test_a_search_of_the_rechecks_finds_them_all_however_many_there_are(plant, monkeypatch, some):
+    """A record that two of the lists name counts once, so a list that was cut is never taken for a whole one."""
+    monkeypatch.setattr(trends, "SOME", some)
+    signed = [photo(n, "합격", [said(n, "OK")]) for n in range(4)]
+    write(plant, [*signed, *(photo(n, "재검") for n in range(10, 13)), *(photo(n, "합격") for n in range(20, 40))])
+    with store.transaction(plant.project) as state:
+        state["secondCheckPercent"] = 100   # what a person passed waits for a second one
+    found = plant.api.get(plant.base + "/decision-search", params=dict(verdict="재검")).raise_for_status().json()["items"]
+    assert {item["decisionId"] for item in found} == {f"{RUN}-{n}" for n in (0, 1, 2, 3, 10, 11, 12)}
 
 
 def test_a_claim_costs_the_same_whatever_was_decided_before(plant, steps):
@@ -185,6 +228,7 @@ def photographed(team, monkeypatch):  # noqa: F811
     return line_, sent, decoded
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_after_a_start_only_the_photos_of_the_page_are_read(photographed):
     line_, sent, decoded = photographed
     get = lambda query: line_.api.get(line_.base + "/review?" + query).json()  # noqa: E731
@@ -198,6 +242,7 @@ def test_after_a_start_only_the_photos_of_the_page_are_read(photographed):
     assert focused["items"][0]["id"] == f"line/{sent[10]['decisionId']}" and len(decoded) == 7
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_unreadable_photo_is_named_when_its_page_is_shown_and_no_record_is_lost(photographed):
     line_, sent, decoded = photographed
     with ledger.connection(store.v2_dir(line_.project)) as db:
@@ -224,6 +269,7 @@ def test_an_unreadable_photo_is_named_when_its_page_is_shown_and_no_record_is_lo
     assert summary() == ({"line": 11, "lineWithoutPhoto": 1}, first)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_photo_that_is_put_back_is_looked_at_again(photographed):
     line_, sent, _ = photographed
     with ledger.connection(store.v2_dir(line_.project)) as db:
@@ -240,7 +286,10 @@ def test_a_photo_that_is_put_back_is_looked_at_again(photographed):
 # ------------------------------------------------------------------ the same photos
 
 def whole(monkeypatch, call):
+    """The list read from every record. What holds a pass (``held_now``) is asked as before: while the index is not whole all of
+    the model's passes wait (test_sums_while_the_index_is_filled_2026_12_30.py)."""
     with monkeypatch.context() as slow:
+        slow.setattr(held_now, "waiting_records", SimpleNamespace(**vars(waiting_records)))
         slow.setattr(waiting_records, "ready", lambda db: False)
         return call()
 
@@ -306,6 +355,7 @@ def ready(plant):
         return waiting_records.ready(db)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_every_kind_that_waits_is_named(plant, monkeypatch):
     items = kinds()
     files(plant, *range(20))
@@ -345,6 +395,7 @@ def earlier():
             yield item, answers
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_records_of_earlier_versions(plant, monkeypatch):
     rows = list(earlier())
     items, answers = [item for item, _ in rows], rows[-1][1]
@@ -377,6 +428,7 @@ def test_the_records_of_earlier_versions(plant, monkeypatch):
     compare(plant, monkeypatch, everything)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_changes_past_the_index_are_seen_at_once(plant, monkeypatch):
     """A repair, an older version or another tool writes the ledger: the trigger names the record until it is read anew."""
     files(plant, *range(20))
@@ -506,8 +558,8 @@ def test_a_group_counts_and_opens_only_photos_whose_file_is_there(plant, monkeyp
         assert group() == ([left] if left else []) and len(listed(plant)) == (left[1] if left else 0), gone
     files(plant, *range(1, 13))
     os.utime(root, (1, 1))   # nothing changed it for a while: it is listed once
-    asked, real = [], os.listdir
-    monkeypatch.setattr(held_now.os, "listdir", lambda path: asked.append(path) or real(path))
+    asked, real = [], os.scandir
+    monkeypatch.setattr(held_now.os, "scandir", lambda path: asked.append(path) or real(path))
     assert [group(), group()] == [[(f"inspection/{RUN}-1", 12)]] * 2 and asked == [root]
     (root / "3").unlink()
     assert group() == [(f"inspection/{RUN}-1", 11)] and len(asked) == 2
@@ -627,3 +679,14 @@ def test_a_pass_whose_entry_is_not_whole_is_found_although_nobody_answered(plant
     found = ledger.unmatched_passes(plant.project, state)
     assert ledger.unmatched(row, state)
     assert found and [item["decisionId"] for item in found["items"]] == [f"{RUN}-12"]
+
+
+def test_shipped_release_counts_the_tail_in_arrival_order(plant):  # noqa: F811
+    files(plant, 1, 2, 3)
+    write(plant, [photo(1, "합격"), photo(2, "OK", time="2026-12-02T00:00:00+00:00"), photo(3, "REVIEW")])
+    with ledger.connection(plant.directory) as db:
+        db.execute("update mes.decisions set at=at where id=?", (f"{RUN}-2",))
+    page = plant.api.get(plant.base + "/review").raise_for_status().json()
+    summary = plant.api.get(plant.base + "/review", params=dict(summary=True)).raise_for_status().json()
+    assert [row["photoId"] for row in page["items"]] == ["3", "1", "2"]
+    assert page["counts"] == summary["counts"] == {"inspection": 3}

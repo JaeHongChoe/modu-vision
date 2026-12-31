@@ -83,6 +83,7 @@ test('백업의 마지막 성공과 그 뒤의 미완료를 구분하고 새 설
     await delay;
     await route.continue();
   });
+  const disk = page.waitForResponse('**/server/disk-usage');
   await tile.getByRole('link', { name: '백업 열기' }).click();
   const heading = page.getByRole('heading', { name: '백업', exact: true });
   try {
@@ -91,10 +92,13 @@ test('백업의 마지막 성공과 그 뒤의 미완료를 구분하고 새 설
   } finally {
     resume();
   }
-  await expect(page.locator('[aria-labelledby="disk-server"] table')).toBeVisible();
+  // 백업은 용량과 따로 열린다. 늦게 온 용량이 백업의 제목에서 초점과 자리를 빼앗지 않는다.
+  await (await disk).finished();
+  await expect(page.locator('[aria-labelledby="disk-server"]')).toHaveCount(0);
   await expect(heading).toBeFocused();
   const top = () => heading.evaluate((h) => h.getBoundingClientRect().top);
-  await expect.poll(top).toBeLessThan(195);
+  // 제목은 화면 이름과 두 구분 바로 아래에 있다: 고정된 머리글에 가리지 않고 화면의 위쪽 절반에 보인다
+  await expect.poll(top).toBeLessThan(768 / 2);
   expect(await top()).toBeGreaterThanOrEqual(65);
   const region = page.getByRole('region', { name: '백업' });
   const history = region.locator('table.backup-history tbody tr');
@@ -265,7 +269,7 @@ test('복원한 백업의 기준 시각과 첫 판정 시각을 대조한 뒤 �
   await expect(box).toContainText(
     '백업 시각 ' + (await stamp(full.access.backedUpAt)) + ' 뒤에 회수한 라인 키',
   );
-  await box.getByText('사용할 수 있는 라인 키 1개', { exact: true }).click();
+  await box.getByText('회수하지 않은 라인 키 1개', { exact: true }).click();
   await expect(box.getByText('1호기', { exact: true })).toBeVisible();
   await box.getByText('계정과 역할 1개', { exact: true }).click();
   await expect(box.getByRole('listitem').filter({ hasText: 'member' })).toContainText(
@@ -501,6 +505,11 @@ test('백업에 실패한 프로젝트의 원본만 열고 오류 문장만으�
   await expect(region).not.toContainText(other.id);
   await region.getByRole('button', { name: '사진 폴더 확인' }).click();
   await expect(region).toContainText('색인과 같습니다');
+  // 원본은 `용량과 보관`에 있다. 백업 기록으로 돌아가 다음 기록을 연다
+  await page
+    .getByRole('navigation', { name: '저장 공간의 구분' })
+    .getByRole('link', { name: '백업', exact: true })
+    .click();
   await rows.last().getByRole('link', { name: '사진 원본 확인' }).click();
   await expect(selected).toHaveValue('');
   const missing = page.getByRole('alert').filter({ hasText: '프로젝트를 찾을 수 없습니다' });
@@ -639,8 +648,8 @@ test('관리 요약에서 200개 이후의 알림 조회를 다시 시도하고 
   await expect(tile).toContainText('조회하지 못한 프로젝트 1개');
   await expect(tile).not.toContainText('정상');
   await expect(next).toHaveCount(0);
-  const settings = tile.getByRole('link', { name: '라인 연동 열기', exact: true });
-  await expect(settings).toHaveText('라인 연동 열기');
+  const settings = tile.getByRole('link', { name: '통보 설정 열기', exact: true });
+  await expect(settings).toHaveText('통보 설정 열기');
   await expect(settings).toHaveAttribute('href', '/admin/line-keys');
   await expect(tile.getByRole('link', { name: '상태 미확인 운영 현황' })).toBeVisible();
   const group = tile.locator('details').filter({ hasText: '첫 알림' });
@@ -718,8 +727,8 @@ test('관리 요약은 조치할 알림 수와 복원 뒤 웹훅 수신 확인�
   await expect(alerts).toContainText('시험 전송');
   await expect(alerts).not.toContainText('정상');
   await expect(alerts.getByRole('link')).toHaveAttribute('href', '/admin/line-keys#webhook-title');
-  await expect(alerts.getByRole('link')).toHaveText('라인 연동 열기');
-  await expect(alerts.getByRole('link')).toHaveAccessibleName('라인 연동 열기');
+  await expect(alerts.getByRole('link')).toHaveText('통보 설정 열기');
+  await expect(alerts.getByRole('link')).toHaveAccessibleName('통보 설정 열기');
   resetItems = ['assistant'];
   await page.reload();
   await expect(alerts).toContainText('조치할 알림이 없습니다.');

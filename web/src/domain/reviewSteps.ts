@@ -88,6 +88,13 @@ export function nextStep(walk: Walk): Step | null {
   return back === undefined ? null : { open: back, from: null };
 }
 
+/**
+ * 마친 안내를 열린 사진의 단추 자리에 둘 수 있는가. 되짚어 보는 사진에는 그 사진의 단추를 두고(누를 수 없으면 꺼져 있고 옆에
+ * 이유가 있다), 되짚어 가서 방금 확정한 사진이면 그 확정으로 마친 것이므로 둔다. 앞서 확정한 사진을 다시 연 것과는 다르다.
+ */
+export const endsOn = ({ open, from }: Step, decided: readonly number[]): boolean =>
+  from === null || decided[decided.length - 1] === open;
+
 /** 되돌린 뒤에는 되돌린 사진에 선다. 다음에 누르는 키는 그 사진에 대한 것이다. */
 export const afterUndo = (taken: number): Step => ({ open: taken, from: null });
 

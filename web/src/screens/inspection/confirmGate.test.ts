@@ -6,7 +6,15 @@ import {
   QUESTION_READ_MS,
   dwellFor,
   photoKey,
+  keepsEarly,
 } from './confirmGate';
+
+it('다음 사진을 그리는 동안의 이른 누름은 그 사진이 나온 뒤에도 말하고, 사진을 떠나면 지운다', () => {
+  expect(keepsEarly(null, '2@0')).toBe(true);
+  expect(keepsEarly('2@0', '2@0')).toBe(true);
+  expect(keepsEarly('1@0', null)).toBe(false);
+  expect(keepsEarly('1@0', '2@0')).toBe(false);
+});
 
 function clock(start = 1000) {
   let t = start;

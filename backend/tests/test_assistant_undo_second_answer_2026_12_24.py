@@ -36,7 +36,10 @@ class Second:
         decide(self.client, self.run, self.summary, self.photo, first, 0, visibleMs=900).raise_for_status()
         self.member()
         self.sent = sent
-        decide(self.client, self.run, self.summary, self.photo, answer, 1, visibleMs=900).raise_for_status()
+        # Whoever is not told of a first pass is shown the number 0 as well. A reject is one at once, for everybody.
+        shown = self.row()["decisionRevision"]
+        assert shown == (0 if hidden and first == "OK" else 1)
+        decide(self.client, self.run, self.summary, self.photo, answer, shown, visibleMs=900).raise_for_status()
 
     def settings(self, percent, hidden):
         self.client.put(self.base + "/review/settings", json=dict(

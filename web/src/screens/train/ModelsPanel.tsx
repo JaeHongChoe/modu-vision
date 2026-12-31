@@ -22,6 +22,7 @@ import { Button } from '../../components/Button';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { Fold } from '../../components/Fold';
+import { ModelStanding } from '../../components/ModelStanding';
 import { Pill } from '../../components/Tag';
 import { SynthesisRecordView } from '../result/SynthesisRecord';
 import { ModelDescriptionForm } from './ModelDescriptionForm';
@@ -68,7 +69,7 @@ import { record as R } from '../../messages.record';
 import { operation as O } from '../../messages.operation';
 import { sfResult } from '../../messages.sfResult';
 import { DesignateDialog } from '../operation/DesignateDialog';
-import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
+import { operatingStopped } from '../operation/FilesChangedNotice';
 import { useDesignationHistory } from '../operation/DesignationHistory';
 import { operatePath } from '../operation/paths';
 import { ModelTimingDetails } from './ModelTimingView';
@@ -231,6 +232,7 @@ export function ModelsPanel({
       });
     else compare.mutate(picked);
   };
+  const columns = figureColumns(items);
   const rowProps = (m: ModelListItem): RowProps => ({
     projectId: project.id,
     task: project.task,
@@ -243,6 +245,7 @@ export function ModelsPanel({
     designated: m.id === active,
     previous: m.id === history.previous,
     back: m.id === active && active === history.active ? history.back : null,
+    columns,
     stopped: m.id === active && (operatingStopped(project) || !!m.filesUnreadable),
     latest: m.id === latestId,
     checked: picked.includes(m.id),
@@ -445,15 +448,11 @@ export function ModelsPanel({
               <tr>
                 <th scope="col">{M.colPick}</th>
                 <th scope="col">{M.colModel}</th>
-                <th scope="col" className="num">
-                  {MC.missed}
-                </th>
-                <th scope="col" className="num">
-                  {M.colOvercalls}
-                </th>
-                <th scope="col" className="num">
-                  {M.colReview}
-                </th>
+                {columns.map((label) => (
+                  <th key={label} scope="col" className="num">
+                    {label}
+                  </th>
+                ))}
                 <th scope="col">{M.colState}</th>
                 <th scope="col">
                   <span className="sr">{M.colActions}</span>
@@ -522,6 +521,8 @@ function savedFilter(key: string) {
 }
 
 interface RowProps {
+  /** 이 목록에 둘 숫자 칸의 이름 */
+  columns: string[];
   previous: boolean;
   back: ReactNode;
   editor: ModelEditor;
@@ -592,15 +593,24 @@ function NameCell({
         <span className="model-fact">{M.modelNumber(modelNumber(item.id))}</span>
         {!title.endsWith(when ?? '') && <span className="model-fact">{when}</span>}
         <span className="model-fact">{group ? M.splitGroup(group) : M.splitUnknown}</span>
-        {figures && (
+        {figures && !item.evaluationRequired && (
           <span className="model-fact">{M.evaluatedOn(figures.split, figures.total)}</span>
         )}
         {previous && !designated && <span className="model-fact">{M.previousOperating}</span>}
+        {designated && item.learningCheckFailed && (
+          <span className="model-fact warn-text" title={R.learningCheckFailed}>
+            {M.state.unchecked}
+          </span>
+        )}
         {latest && <span className="model-fact">{item.searchId ? O.autoSelected : M.latest}</span>}
         {item.searchId !== null && !designated && (
           <span className="model-fact" title={M.candidateTagNote}>
             {M.candidateTag}
           </span>
+        )}
+        {/* 시험 사진을 이미 썼다는 사실은 이 모델의 시험 성적을 읽는 조건이다. 펼치지 않아도 보인다. */}
+        {!!item.testPhotoUses?.length && (
+          <span className="model-fact warn-text">{M.holdout.uses(item.testPhotoUses)}</span>
         )}
       </div>
       {item.note && <span className="small muted note-line">{item.note}</span>}
@@ -611,66 +621,55 @@ function NameCell({
   );
 }
 
-/** 한 모델의 상태는 하나만 보인다. 가장 무거운 것이 이기고, 이유와 할 일은 펼친 칸에 둔다. */
-function ModelState({
-  item,
-  designated,
-  stopped,
-}: Pick<RowProps, 'item' | 'designated' | 'stopped'>) {
-  if (item.inputFormatBlocked)
-    return (
-      <Pill tone="warn" title={result.inputHold.reason}>
-        {result.inputHold.tag}
-      </Pill>
-    );
-  if (designated && stopped) return <OperatingPill stopped />;
-  if (designated)
-    return item.modelUse?.code === 'not_usable' ? (
-      <Pill tone="warn" title={item.modelUse.sentence}>
-        {M.state.replace}
-      </Pill>
-    ) : (
-      <OperatingPill stopped={false} />
-    );
-  if (item.filesUnreadable) return <Pill tone="bad">{M.state.unreadable}</Pill>;
-  if (item.modelUse?.code === 'not_usable')
-    return (
-      <Pill tone="warn" title={item.modelUse.sentence}>
-        {item.modelUse.name}
-      </Pill>
-    );
-  if (item.evaluationRequired) return <Pill tone="warn">{M.state.again}</Pill>;
-  if (item.inspectionRefusal)
-    return (
-      <Pill tone="warn" title={item.inspectionRefusal.message}>
-        {M.state.refused}
-      </Pill>
-    );
-  if (item.learningCheckFailed)
-    return (
-      <Pill tone="warn" title={R.learningCheckFailed}>
-        {M.state.unchecked}
-      </Pill>
-    );
-  if (!item.modelUse) return <span className="small muted">{M.state.none}</span>;
-  return (
-    <Pill
-      title={item.modelUse.sentence}
-      {...(item.modelUse.code === 'usable' ? {} : { tone: 'warn' as const })}
-    >
-      {item.modelUse.name}
-    </Pill>
-  );
+interface FigureCell {
+  label: string;
+  value: number | null;
+  of: number | null;
+  warn?: boolean;
+  /** 숫자만 보면 놓치는 사실: 위치를 못 찾은 사진, 이전 평가에서 놓친 불량 */
+  note?: string | null;
 }
 
-/** 숫자 칸. 분모를 함께 적고, 기록이 없으면 0이 아니라 미측정이라고 한다. */
-function Figure({ value, of, warn }: { value: number | null; of: number | null; warn?: boolean }) {
-  if (value === null) return <span className="small muted">{M.compareNoEvidence}</span>;
+/**
+ * 목록에 둘 숫자 칸. 종류 분류에는 놓친 불량이 없으므로 오분류 한 칸이다. 과검출은 서버가 어느 모델에도 주지 않으면
+ * 칸을 두지 않는다. 평가한 모델마다 미측정이라고 하면 사실과 다르다.
+ */
+function figureColumns(items: ModelListItem[]) {
+  if (items.length > 0 && items.every(recordedSorting)) return [M.colWrong];
+  const overcalls = items.some((item) => listedFigures(item)?.falseRejects != null);
+  return [MC.missed, ...(overcalls ? [M.colOvercalls] : []), M.colReview];
+}
+
+function figureCells(item: ModelListItem, columns: string[]): FigureCell[] {
+  const f = listedFigures(item);
+  const note = f?.earlierMissed
+    ? `${M.earlierMetric} · ${M.countOf(f.earlierMissed)}`
+    : f?.missedLocations
+      ? MC.locationsShort(f.missedLocations)
+      : null;
+  const cells: FigureCell[] = [
+    { label: M.colWrong, value: f?.wrong ?? null, of: f?.total ?? null },
+    { label: MC.missed, value: f?.missed ?? null, of: f?.missedOf ?? null, warn: true, note },
+    { label: M.colOvercalls, value: f?.falseRejects ?? null, of: f?.falseOf ?? null },
+    { label: M.colReview, value: f?.review ?? null, of: f?.total ?? null },
+  ];
+  return cells.filter((cell) => columns.includes(cell.label));
+}
+
+/** 숫자 칸. 아는 분모를 함께 적고, 기록이 없으면 0이 아니라 미측정이라고 한다. */
+function Figure({ value, of, warn, note }: Omit<FigureCell, 'label'>) {
   return (
-    <span className={warn && value ? 'miss' : undefined}>
-      <b>{value.toLocaleString('ko-KR')}</b>
-      {of !== null && <span className="small muted"> / {M.countOf(of)}</span>}
-    </span>
+    <>
+      {value === null ? (
+        <span className="small muted">{M.compareNoEvidence}</span>
+      ) : (
+        <span className={warn && value ? 'miss' : undefined}>
+          <b>{of === null ? M.countOf(value) : value.toLocaleString('ko-KR')}</b>
+          {of !== null && <span className="small muted"> / {M.countOf(of)}</span>}
+        </span>
+      )}
+      {note && <div className="small warn-text">{note}</div>}
+    </>
   );
 }
 
@@ -692,16 +691,8 @@ export function Metrics({ item }: { item: ModelListItem }) {
   if (item.inspectionRefusal?.reason === 'evaluation_unreadable')
     return <MetricLine warn>{item.inspectionRefusal.message}</MetricLine>;
   if (item.filesUnreadable) return <span className="muted">{M.metricUnmeasured}</span>;
-  const uses = !!item.testPhotoUses?.length && (
-    <MetricLine warn>{M.holdout.uses(item.testPhotoUses)}</MetricLine>
-  );
   if (item.currentEvaluation)
-    return (
-      <>
-        <MetricLine>{R.currentEvaluation(item.currentEvaluation)}</MetricLine>
-        {uses}
-      </>
-    );
+    return <MetricLine>{R.currentEvaluation(item.currentEvaluation)}</MetricLine>;
   const again = item.evaluationRequired;
   const val = metricLine('val', item.metrics.val);
   const test = metricLine('test', item.metrics.test);
@@ -719,7 +710,6 @@ export function Metrics({ item }: { item: ModelListItem }) {
       {unreported > 0 && (
         <MetricLine warn>{M.holdout.record(unreported, !!item.testPhotoUses?.length)}</MetricLine>
       )}
-      {uses}
       {!measured && !again && (
         <span className="metric-line muted">
           {recordedSorting(item) ? M.metricSorting : M.metricUnmeasured}
@@ -767,7 +757,6 @@ function RowActions({
 function ModelCard(props: RowProps) {
   const { item, catalogue, designated, checked, disabledPick, onPick, expanded } = props;
   const name = numberedModelTitle(item, catalogue);
-  const figures = listedFigures(item);
   return (
     <li className={designated ? 'model-card in-use' : 'model-card'}>
       <div className="model-card-head">
@@ -776,20 +765,16 @@ function ModelCard(props: RowProps) {
       <dl className="facts-list small">
         <dt>{M.colState}</dt>
         <dd>
-          <ModelState {...props} />
+          <ModelStanding item={props.item} operating={props.designated} stopped={props.stopped} />
         </dd>
-        <dt>{MC.missed}</dt>
-        <dd>
-          <Figure value={figures?.missed ?? null} of={figures?.missedOf ?? null} warn />
-        </dd>
-        <dt>{M.colOvercalls}</dt>
-        <dd>
-          <Figure value={figures?.falseRejects ?? null} of={figures?.falseOf ?? null} />
-        </dd>
-        <dt>{M.colReview}</dt>
-        <dd>
-          <Figure value={figures?.review ?? null} of={figures?.total ?? null} />
-        </dd>
+        {figureCells(item, props.columns).map((cell) => (
+          <Fragment key={cell.label}>
+            <dt>{cell.label}</dt>
+            <dd>
+              <Figure {...cell} />
+            </dd>
+          </Fragment>
+        ))}
       </dl>
       {item.filesUnreadable && (
         <p role="status" className="small warn-text">
@@ -827,7 +812,6 @@ function ModelRow(props: RowProps) {
   const { projectId, editor, remove, item, catalogue, support, designated } = props;
   const { checked, pickRef, expanded, disabledPick, onPick } = props;
   const name = numberedModelTitle(item, catalogue);
-  const figures = listedFigures(item);
   return (
     <>
       <tr className={designated ? 'in-use' : undefined}>
@@ -844,17 +828,13 @@ function ModelRow(props: RowProps) {
         <th scope="row">
           <NameCell {...props} />
         </th>
-        <td className="num">
-          <Figure value={figures?.missed ?? null} of={figures?.missedOf ?? null} warn />
-        </td>
-        <td className="num">
-          <Figure value={figures?.falseRejects ?? null} of={figures?.falseOf ?? null} />
-        </td>
-        <td className="num">
-          <Figure value={figures?.review ?? null} of={figures?.total ?? null} />
-        </td>
+        {figureCells(item, props.columns).map((cell) => (
+          <td key={cell.label} className="num">
+            <Figure {...cell} />
+          </td>
+        ))}
         <td>
-          <ModelState {...props} />
+          <ModelStanding item={props.item} operating={props.designated} stopped={props.stopped} />
           {item.filesUnreadable && (
             <p role="status" className="small warn-text">
               {result.filesUnreadable}
@@ -867,7 +847,7 @@ function ModelRow(props: RowProps) {
       </tr>
       {expanded && (
         <tr>
-          <td colSpan={7}>
+          <td colSpan={4 + props.columns.length}>
             <Recorded
               remove={remove}
               editor={editor}

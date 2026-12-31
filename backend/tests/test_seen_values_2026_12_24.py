@@ -106,7 +106,8 @@ def test_a_second_check_is_stored_without_values_that_do_not_fit(waiting, word):
 
 @pytest.mark.parametrize("word", ["OK", "NG"])
 def test_a_second_check_in_the_review_is_stored_without_values_that_do_not_fit(waiting, word):  # noqa: F811
-    press(waiting.other, waiting.run, word, misfit(dict(betweenPressesMs=86_400_001)), REVIEW, 1).raise_for_status()
+    press(waiting.other, waiting.run, word, misfit(dict(betweenPressesMs=86_400_001)), REVIEW,
+          photo(waiting.other, waiting.run, REVIEW)["decisionRevision"]).raise_for_status()
     if word == "OK":
         kept = store.metadata(waiting.project)[0]["reviewResults"][waiting.key(REVIEW)]
         assert kept["visibleMs"] == 700 and kept["seen"] is None
@@ -176,6 +177,19 @@ def test_a_recovered_record_keeps_the_values(reviewers):  # noqa: F811
     assert entries and entries[0]["seen"] == SEEN
     with decision_records.connection(store.v2_dir(project)) as db:
         assert db.execute("select count(*) from mes.decisions").fetchone()[0] == 1
+
+
+def test_what_an_update_left_on_the_server_is_told_to_its_managers(reviewers, monkeypatch):  # noqa: F811
+    """As on the page. An inspector reads that the disk is nearly full, and nothing of the folders on the server."""
+    from backend.api.v2 import operations_status, upgrade_space
+
+    api, other, base, _ = reviewers
+    left = "되돌린 업데이트가 남긴 폴더 2개"
+    monkeypatch.setattr(operations_status, "storage_issues", lambda *_, **__: ["low_disk_space"])
+    monkeypatch.setattr(upgrade_space, "notice", lambda *_: left)
+    told = [client.get(base + "/operations-status").raise_for_status().json() for client in (api, other)]
+    assert [one["storageIssues"] for one in told] == [["low_disk_space"]] * 2
+    assert [one.get("afterUpgrade") for one in told] == [left, None]
 
 
 def test_original_still_arriving():

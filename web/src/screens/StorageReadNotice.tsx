@@ -3,7 +3,7 @@ import { useQueryClient, type QueryFilters } from '@tanstack/react-query';
 import { Link, useLocation } from 'react-router-dom';
 import { SharedReadCode } from './sharedReadCode';
 import { common } from '../messages';
-import { useCanAdminister } from '../api';
+import { ApiError, useCanAdminister } from '../api';
 import { spaceWarning, storageWarning, type ActionProblem } from '../api/storageWarning';
 import { Button } from '../components/Button';
 import { ErrorBlock, RetryNotice } from '../components/StateMessage';
@@ -141,6 +141,17 @@ function StorageProblem({
   );
 }
 
+/** 이 버전이 제공하지 않는 기능은 고장이 아니다. 서버의 문장만 보이고 다시 읽기를 권하지 않는다. */
+export const notOffered = (error: unknown): error is ApiError =>
+  error instanceof ApiError && error.code === 'line_not_offered';
+export function NotOffered({ error }: { error: ApiError }) {
+  return (
+    <p className="small muted" role="status">
+      {error.message}
+    </p>
+  );
+}
+
 /** 공통 상태 경고에 다시 읽기 단추가 있으므로 해당 구역에는 읽지 못한 내용만 표시한다. */
 export function ReadFailure({
   error,
@@ -162,6 +173,7 @@ export function ReadFailure({
 }) {
   const warning = storageWarning(error);
   const shared = useContext(SharedReadCode);
+  if (notOffered(error)) return <NotOffered error={error} />;
   if (shared && shared(error))
     return (
       <p className="small muted" role="status">

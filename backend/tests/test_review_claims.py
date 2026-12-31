@@ -126,7 +126,9 @@ def test_takeover_permissions_audit_and_expiry(team, monkeypatch):
     assert client.get("/api/v2/server/held-work", params=dict(person="member")).status_code == 403
     admin = login(client, "admin")
     # What the dialog that stops a person says: how much they hold, where, and when it is free by itself.
-    work = client.get("/api/v2/server/held-work", params=dict(person="member")).json()
+    answer = client.get("/api/v2/server/held-work", params=dict(person="member"))
+    assert answer.status_code == 200, answer.text
+    work = answer.json()
     assert (work["count"], work["projects"], work["unread"]) == (
         1, [dict(id=project["id"], name="Review claims", count=1)], 0)
     assert datetime.fromisoformat(work["freeAt"]) == datetime.fromisoformat(claim["claimExpiresAt"])

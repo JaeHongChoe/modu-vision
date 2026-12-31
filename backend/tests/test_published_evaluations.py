@@ -190,3 +190,83 @@ print(json.dumps(routes._evaluate(None, project, mid)))
     scores, problem = classification_assessment.replay(entry, ["NG", "OK"], project=project)
     assert not problem and len(scores) == len(seed["photos"])
     assert {row["photoId"] for row in result["predictionRows"]} == set(seed["photos"])
+
+
+FORECAST = """
+import json, sys
+from backend.api.v2 import calibration, designation, report_tables, routing_forecast, store
+inputs = json.load(sys.stdin)
+rows = inputs["rows"]
+photos = {row["photoId"]: dict(sha256=row["photoId"]) for row in rows}
+report_tables.model_rows = lambda *_: (dict(split="test"), dict(photos=photos), {}, dict(automaticPassSuspended=True), rows, True)
+store.read_state = lambda *_: dict(fieldAuditPercent=inputs["percent"])
+store.job_entry = lambda _, model: dict(id=model, kind="training")
+designation.stored_pass_facts = lambda *_: None
+routing_forecast.field_gate = lambda *_: {}
+routing_forecast.daily_volume = lambda *_: None
+calibration.project_reject_hold = lambda *_: False
+print(json.dumps(routing_forecast.forecast(None, dict(task="detection", project_dir=inputs["folder"]), "model")))
+"""
+
+
+@pytest.mark.parametrize("review, rejected, percent", [
+    (8, 0, 5), (6, 10, 50), (6, 10, 0), (0, 10, 100), (6, 10, 100),
+    (8, 0, 0), (8, 0, 100), (0, 10, 0), (0, 10, 50),   # no reject; no good photo
+    (1, 0, 0), (1, 0, 50), (1, 0, 100), (0, 1, 0), (0, 1, 50), (0, 1, 100)])   # one photo
+def test_an_update_moves_the_photos_for_a_person_by_the_sample_of_the_rejects_only(
+        published, tmp_path, review, rejected, percent):
+    """The same evaluation, held, without a pass line. The published release sent none of its rejects to a person (R669)."""
+    from scripts.acceptance import customer_api
+
+    rows = [dict(verdict=verdict, defective=verdict == "NG", photoId=f"{number:064x}")
+            for number, verdict in enumerate(["REVIEW"] * review + ["NG"] * rejected)]
+    inputs = dict(rows=rows, percent=percent, folder=str(tmp_path))
+    before = published(FORECAST, **inputs)
+    base = Path(__file__).resolve().parents[2]
+    env = dict(os.environ, PYTHONPATH=str(base), VISION_AI_STUDIO_USER_DATA_DIR=str(tmp_path / "data"))
+    after = json.loads(subprocess.run([sys.executable, "-c", FORECAST], cwd=base, env=env, text=True, input=json.dumps(inputs),
+                                      stdout=subprocess.PIPE, check=True).stdout.splitlines()[-1])
+    assert before["evaluation"]["rejectSample"] == 0
+
+    def moved(answer):
+        return {field for field in customer_api.changes(before, answer)
+                if field.startswith((".daily", ".evaluation.")) and not field.endswith("+")}
+    if not rejected:   # what the customer installation met
+        assert moved(after) == ({".daily.toPersonLow", ".evaluation.personShareLow"} if percent else set())
+        assert after["evaluation"]["personShareLow"] == pytest.approx(
+            percent / 100 + (1 - percent / 100) * before["evaluation"]["personShareLow"])
+    else:
+        drawn = after["evaluation"]["rejectSample"]
+        assert bool(moved(after)) == bool(drawn) and (percent % 100 or drawn == rejected * percent / 100)
+    assert after["evaluation"]["goodRejectUpper95"] == before["evaluation"]["goodRejectUpper95"]
+    if percent == 100:   # nothing is left to chance
+        assert (after["evaluation"]["personShareLow"], after["evaluation"]["personShareHigh"]) == (1, 1)
+    assert not moved(customer_api.sampled_rejects(before, after))
+    # A figure that moved for another reason stays a difference.
+    for part, key in (("evaluation", "personShareLow"), ("evaluation", "review"), ("daily", "toPersonHigh")):
+        wrong = dict(after, **{part: dict(after[part], **{key: after[part][key] - .01})})
+        assert f".{part}.{key}" in moved(customer_api.sampled_rejects(before, wrong))
+    assert customer_api.sampled_rejects(before, dict(after, held=False)) == dict(after, held=False)
+
+
+@pytest.mark.parametrize("percent, drawn", [(0, 0), (0, 3), (50, 3), (100, 9), (100, 10)])
+def test_the_number_drawn_has_to_be_the_one_that_the_share_leaves(percent, drawn):
+    """An answer that agrees with itself and drew some at 0 %, or not all at 100 %, is a real difference."""
+    from backend.api.v2 import calibration
+    from scripts.acceptance import customer_api
+
+    def answer(sample, low, high):
+        share = (6 + sample) / 16
+        return dict(held=True, auditPercent=percent, evaluation=dict(
+            photos=16, passed=0, rejected=10, review=6, good=6, goodRejected=0, rejectSample=sample, toPerson=6 + sample,
+            personShare=share, personShareLow=low, personShareHigh=high), daily=dict(
+            photos=1000, toPerson=round(1000 * share), toPersonLow=round(1000 * low), toPersonHigh=round(1000 * high)))
+    before = answer(0, *calibration.interval95(6, 16))
+    observed = answer(drawn, *calibration.interval95(6 + drawn, 16))
+    certain = answer(drawn, *calibration.person_interval95(6, 16, percent))
+    right = observed if percent < 100 else certain
+    agrees = (percent, drawn) not in ((0, 3), (100, 9))
+    assert (customer_api.sampled_rejects(before, right) == before) == agrees
+    if percent:   # the interval of the other rule is refused
+        other = certain if percent < 100 else observed
+        assert customer_api.sampled_rejects(before, other) == other != before

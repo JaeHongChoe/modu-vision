@@ -7,9 +7,16 @@ import { HELD_GATE, OPEN_GATE, fakeEvidence } from './evidence';
 import { routingErrors, routingReasons } from '../../messages.routing';
 import { inspection } from '../../messages';
 import { friendlyMessage } from '../errors';
+import { opened } from '../release.fixture';
 
 const view = (f: ReturnType<typeof fakeRoutingForecast>, compact: boolean) =>
-  createElement(ForecastView, { forecast: f, variant: compact ? 'dialog' : 'full', titleId: 't' });
+  opened(
+    createElement(ForecastView, {
+      forecast: f,
+      variant: compact ? 'dialog' : 'full',
+      titleId: 't',
+    }),
+  );
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
 describe('사람이 확인할 양', () => {

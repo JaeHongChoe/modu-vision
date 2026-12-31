@@ -45,17 +45,21 @@ def test_second_person_cannot_obtain_the_map_before_deciding(team, monkeypatch, 
     def row(client):
         return client.get(run + "/photos").json()["items"][0]
 
-    # Nobody has decided yet: this is an ordinary first look and the map is offered.
-    assert row(second)["explanationUrl"] and second.get(url).json()["available"]
+    # Nobody has decided yet: this is an ordinary first look and the map is offered. An inspector who is not told of a first
+    # opinion gets none: they would learn of the opinion from a map that disappears.
+    untold = blind and role == "inspector"
+    before = row(second).get("explanationUrl"), second.get(url).json()
+    assert (bool(before[0]), before[1]["available"]) == (not untold, not untold)
     decide(first, run, first.get(run).json(), 1, "NG", 0, visibleMs=900).raise_for_status()
 
     assert row(second).get("explanationUrl") is None
     status = second.get(url)
+    assert not untold or status.json() == before[1]
     assert not status.json().get("available") and not status.json().get("mapUrl"), status.text
     picture = second.get(url + ".png")
     assert picture.status_code in (403, 422) and picture.headers["content-type"] != "image/png"
     # The other photo is not being checked, and the first person has already seen this one.
-    assert second.get(url.replace("/1/", "/2/")).json()["available"]
+    assert second.get(url.replace("/1/", "/2/")).json()["available"] is not untold
     assert row(first)["explanationUrl"] and first.get(url + ".png").is_success
 
     item = second_item(second, base)

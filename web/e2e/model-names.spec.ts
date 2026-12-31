@@ -187,6 +187,13 @@ test('자동 확인을 마치지 못한 모델에만 검증 사진 확인 안내
     '학습 성과를 자동으로 확인하지 못했습니다. 검증 사진의 결과를 직접 확인한 뒤 사용하십시오.',
     { exact: true },
   );
+  // 표에는 짧은 표시가 있고, 문장은 펼친 칸에 있다
+  await expect(table.getByText('학습 확인 필요', { exact: true })).toHaveCount(1);
+  await table
+    .getByRole('row')
+    .filter({ hasText: '학습 확인 필요' })
+    .getByRole('button', { name: '평가·설정 보기' })
+    .click();
   await expect(warning).toBeVisible();
   await expect(table.getByRole('row').filter({ hasText: '학습 성과를 자동으로' })).toHaveCount(1);
 });

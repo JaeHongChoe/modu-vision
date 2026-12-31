@@ -17,6 +17,8 @@ from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa
 from backend.tests.test_pass_copy_place_2026_12_22 import no_round_by_itself  # noqa: F401
 from backend.tests.test_replaced_copy_2026_12_25 import saved_again
 
+pytestmark = pytest.mark.usefixtures("opened_release")   # the files are passes of the model alone
+
 PASS, REJECT, REVIEW = copies.FOLDERS
 PARTS = 5
 
@@ -71,12 +73,20 @@ class Floor:
         return listed, receipt
 
     def reject(self, monkeypatch, word="NG"):
-        """A person decides about every photo, and nothing is moved yet."""
+        """The drive refuses the first move, including its fallback. The test runs the next round."""
+        refused = set()
+
+        def unavailable(source, *args, **kwargs):
+            refused.add(source)
+            raise PermissionError("output drive is read-only")
+
         with monkeypatch.context() as patch:
+            patch.setattr(copies, "_rename", unavailable)
             patch.setattr(copies, "settle", lambda *args, **kwargs: 0)
             for row in self.api.get(self.run + "/photos").json()["items"]:
                 decide(self.api, self.run, self.api.get(self.run).json(), row["id"], word, row["decisionRevision"],
                        override=True, visibleMs=700).raise_for_status()
+        assert refused == {path.name for path in self.files}
 
     def told(self):
         found = copies.issues(self.project)
@@ -184,6 +194,31 @@ def test_a_stop_at_any_point_loses_nothing(floor, monkeypatch, point):
     assert floor.labels() == ([REVIEW] * (PARTS - 1) + [PASS],) * 2   # nobody says that this photo lies in 재검
     again(floor.project, start=True)
     assert floor.lies() == found and floor.told() == [("replaced", REVIEW)]
+
+
+@pytest.mark.parametrize("point", POINTS)
+def test_a_stop_while_the_copies_of_an_earlier_release_leave(floor, monkeypatch, point):
+    """The passes of the model alone end with the release (docs/rebuild/design-release-locks-2026-12-23.md, D7): wherever its
+    first start stops, no file is lost, none is brought back, and the next start ends what was begun."""
+    from backend import release_gate
+
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    monkeypatch.setattr(release_gate, "LINE", False)
+    names = [path.name for path in floor.files]
+    before = {path.name: path.read_bytes() for path in floor.files}
+    with monkeypatch.context() as patch:
+        stopped = cut_at(patch, point)
+        with pytest.raises(Cut):
+            again(floor.project)
+        assert stopped
+    cut = floor.lies()
+    assert sorted(cut[PASS] + cut[REVIEW]) == names and cut[REJECT] == []
+    copies._passes.clear()
+    for _ in range(2):
+        again(floor.project, start=True)
+        assert floor.lies() == {PASS: [], REJECT: [], REVIEW: names}
+        assert {name: (floor.root / REVIEW / name).read_bytes() for name in names} == before
+        assert floor.labels() == ([REVIEW] * PARTS,) * 2 and floor.told() == []
 
 
 @pytest.mark.parametrize("cut", [False, True])

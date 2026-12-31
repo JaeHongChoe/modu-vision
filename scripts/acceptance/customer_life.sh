@@ -44,6 +44,10 @@ api() {
     PYTHONPATH="$src" .team-backend/bin/python "$src/scripts/acceptance/customer_api.py" "$step" "$@" 2>"$LIFE/api.err" ||
         fail "API driver stopped (line $(grep -oE 'line [0-9]+' "$LIFE/api.err" | tail -1))"
 }
+serving() {
+    # Which server knows the receiver from now on: published, released or nobody. Between start and end it can be either.
+    if [[ -f $LIFE/url ]]; then api serving "$1" "$2"; fi
+}
 health() {
     curl -fs --max-time 2 --cacert "$MV_DATA/tls/server.crt" "$origin/health" | jq -r .revision
 }
@@ -59,6 +63,43 @@ ready() {
     done
     fail "no HTTPS answer, status=$(systemctl --user show modu-team -p ExecMainStatus --value)"
     return 1
+}
+RECOVERY_WAIT=30   # seconds a start may need until it prints the way back. The product promises no time.
+recovery() {
+    # $1: the moment before the restart, as journalctl reads it. The four seconds are the least time the server is asked
+    # whether it answers: a command that is printed early does not shorten that look.
+    local since=$1 begun=$SECONDS answered='' found=''
+    while :; do
+        if health >/dev/null; then answered=yes; fi
+        # Without the machine's name (cat). Read whole into a file: a pipe that ends early would look like a missing line.
+        journalctl --user -u modu-team --since "$since" --no-pager -o cat > "$LIFE/journal" || true
+        if grep -Fq 'tools/upgrade --return' "$LIFE/journal"; then found=${found:-$((SECONDS-begun))}; fi
+        if [[ -n $found ]] && ((SECONDS-begun >= 4)); then break; fi
+        if ((SECONDS-begun >= RECOVERY_WAIT)); then break; fi
+        sleep 1
+    done
+    result "after interruption revision=$(health || echo offline)"
+    if [[ -n $answered ]]; then fail "answered before recovery"; fi
+    if [[ -n $found ]]; then
+        result "recovery command in journal after ${found}s"
+        return 0
+    fi
+    result "no recovery command within ${RECOVERY_WAIT}s, $(systemctl --user show modu-team -p ActiveState -p SubState -p ExecMainStatus -p NRestarts | tr '\n' ' ' || true)"
+    journalctl --user --since "$since" --no-pager -o cat > "$LIFE/journal.all" || true
+    result "the command in lines without the unit's name: $(grep -Fc 'tools/upgrade --return' "$LIFE/journal.all" || true)"
+    said < "$LIFE/journal"
+    fail "missing recovery command in journal"
+}
+said() {
+    # What the product said, for a public log: customer_run.py's rule for lines, and of a path only its last name.
+    local lines shown
+    lines=$(cat)
+    shown=$(grep -Eiv 'onnxruntime:Default|RuntimeWarning|://|[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+|password|token|secret|key=|^[[:alnum:]_]+=' <<< "$lines" |
+        sed -E 's/\b[A-Z][A-Z_0-9]*=[^ ]+/[setting]/g; s#/home/[^/ ]+#[home]#g; s#(\[home\])?/([^/ ]+/)+#[path]/#g') || true
+    result "journal since the restart: $(grep -c . <<< "$lines" || true) lines, $(grep -c . <<< "$shown" || true) of them may be shown, the last 40 follow"
+    while IFS= read -r line; do
+        if [[ -n $line ]]; then result "journal: ${line:0:280}"; fi
+    done < <(tail -n 40 <<< "$shown")
 }
 listener() {
     # A directly connected pair, no route beyond this machine. The product refuses loopback webhooks.
@@ -78,7 +119,34 @@ listener() {
     # shellcheck disable=SC2024
     sudo ip netns exec receipt sudo -u "$USER" python3 "$src/scripts/acceptance/customer_api.py" listen "$LIFE" "$peer" \
         >"$LIFE/listener.log" 2>&1 &
+    # Every step counts on this receiver, so its silence has to say why before the first notice.
+    local code=0
+    for _ in {1..20}; do
+        code=0
+        curl -s -o /dev/null --max-time 2 --cacert "$LIFE/ca.crt" "https://$peer:9443" || code=$?
+        ((code)) || break
+        sleep 1
+    done
+    if ((code)); then
+        fail "receiver does not answer: curl=$code process=$(cat "$LIFE/listener.pid" 2>/dev/null || echo none) $(grep -oE '^[A-Za-z.]+(Error|Exception)|sudo: [a-z ]+' "$LIFE/listener.log" | tail -1 || true)"
+    fi
     printf 'MODU_WEBHOOK_ALLOWLIST=%s\nSSL_CERT_FILE=%s/ca.crt\n' "$peer" "$LIFE" >> "$config"
+}
+readable() {
+    # The machine's own python3 runs the receiver and the recorder of the commands. On Ubuntu 22.04 it is 3.10, older than
+    # the product's. A script it cannot read has to stop the journey here, not to look like a silent receiver later.
+    local file said
+    for file in "$src"/scripts/acceptance/customer_*.py; do
+        if ! said=$(python3 -c 'import sys
+name = sys.argv[1]
+try:
+    compile(open(name, encoding="utf-8").read(), name, "exec")
+except SyntaxError as error:
+    sys.exit("line %s: %s" % (error.lineno, (error.text or "").strip()))' "$file" 2>&1); then
+            fail "$(python3 --version) of this machine cannot read ${file##*/} $said"
+            exit 1
+        fi
+    done
 }
 certificate() {
     mkdir -p "$MV_DATA/tls"
@@ -91,8 +159,12 @@ register() {
     MV_TIMEZONE=UTC deploy/install-service --host 127.0.0.1 --port 8443 --origin "$origin" \
         --cert "$MV_DATA/tls/server.crt" --key "$MV_DATA/tls/server.key" >"$LIFE/register" 2>&1 ||
         fail "register exit=$?"
-    # The published unit exits with status 218 on stock Ubuntu 24.04 (docs/deploy.md §3).
-    sleep 3
+    # The published unit exits with status 218 on stock Ubuntu 24.04 (docs/deploy.md §3). A slow machine says so late:
+    # wait for that or for an answer. A server that needs longer than this is waited for by ready.
+    for _ in {1..15}; do
+        if [[ $(systemctl --user show modu-team -p ExecMainStatus --value) == 218 ]] || health >/dev/null; then break; fi
+        sleep 1
+    done
     if [[ $(systemctl --user show modu-team -p ExecMainStatus --value) == 218 ]]; then
         [[ $(git rev-parse HEAD 2>/dev/null || true) == "$old" ]] || fail "new unit failed with status 218"
         result "published unit status=218, retry without ProtectKernelModules as in section 3"
@@ -146,10 +218,12 @@ upgrade() {
     git fetch -q origin
     upgrade_tool=$(mktemp)
     git show "${MV_RELEASE}:deploy/upgrade" > "$upgrade_tool"
+    serving released start
     python3 "$src/scripts/acceptance/customer_run.py" "$step" bash "$upgrade_tool" "$PWD" "$PWD/deploy/teamctl" "$MV_RELEASE" || rc=$?
     rm -f "$upgrade_tool"
     if ((rc)); then fail "upgrade exit=$rc"; fi
     ready "$MV_RELEASE"
+    serving released end
     systemctl --user start modu-team-backup.timer
     [[ $(git rev-parse HEAD) == "$MV_RELEASE" ]]
 }
@@ -168,19 +242,33 @@ return_old() {
     fi
     ready "$MV_RELEASE"
     step="return"
+    api serving published start
     python3 "$src/scripts/acceptance/customer_run.py" "$step" deploy/upgrade --return --accept-loss "$digest" "$PWD" "$PWD/deploy/teamctl" ||
         fail "return exit=$?"
-    if [[ $(git rev-parse HEAD) == "$old" ]]; then
-        ready "$old"
-        api compare before
-        step=update-again
-        upgrade
+    # A command that says nothing is wrong and changes nothing is no return: neither the comparison nor what follows it
+    # would say anything about one.
+    if [[ $(git rev-parse HEAD) != "$old" ]]; then
+        fail "the return left the program at $(git rev-parse HEAD)"
+        exit 1
     fi
+    ready "$old"
+    if [[ $(health) != "$old" ]]; then
+        fail "the returned server does not run the published version"
+        exit 1
+    fi
+    api serving published end
+    api compare before
+    step=update-again
+    upgrade
 }
 restore() {
     local previous=$MV_DATA code=0
     step="restore-$1"
+    serving nobody start
     systemctl --user stop modu-team-backup.timer modu-team
+    serving nobody end
+    # What had arrived when the last server that knows the address was stopped. A restore sends nothing.
+    if [[ -f $LIFE/received ]]; then cp "$LIFE/received" "$LIFE/$step.received"; else : > "$LIFE/$step.received"; fi
     MV_DATA="$LIFE/$step-data"
     deploy/restore "$LIFE/published.tar.gz" "$(cut -d' ' -f1 "$LIFE/published.sha")" >"$LIFE/$step.log" 2>&1 || code=$?
     result "restore exit=$code matches=$(grep -c '일치 · 사진' "$LIFE/$step.log" || true)"
@@ -201,6 +289,7 @@ restore() {
 remove_install() {
     step=remove
     backup removal
+    api notices retained "$LIFE/removal.tar.gz"
     api save retained
     deploy/uninstall >"$LIFE/remove.log" 2>&1 || fail "uninstall exit=$?"
     while read -r line; do result "$line"; done < "$LIFE/remove.log"
@@ -216,9 +305,11 @@ remove_install() {
     register
     ready "$MV_RELEASE"
     api compare retained
+    step=inspect-last
+    api last
 }
 interruptions() {
-    local code digest started unit="$units/modu-team.service"
+    local code digest started since unit="$units/modu-team.service"
     systemctl --user stop modu-team-backup.timer
     printf '\n# local service choice\n[Service]\nRestartSec=6\n' >> "$unit"
     printf 'MV_TIMEZONE=UTC\n' >> "$config"
@@ -243,14 +334,10 @@ interruptions() {
             [[ $code != 0 && $(systemctl --user show modu-team -p MainPID --value) == "$started" ]] || fail "expected refusal before stop"
         elif [[ $step == kill-* ]]; then
             [[ $code == 247 ]] || fail "not killed by SIGKILL ($code)"
+            since=@$(date +%s.%6N)
             systemctl --user restart modu-team || true
-            sleep 4
-            result "after interruption revision=$(health || echo offline)"
             if [[ $step != kill-backup ]]; then
-                if health >/dev/null; then fail "answered before recovery"; fi
-                if ! journalctl --user -u modu-team --since '-10 sec' --no-pager | grep -F 'tools/upgrade --return' >/dev/null; then
-                    fail "missing recovery command in journal"
-                fi
+                recovery "$since"
                 systemctl --user stop modu-team
                 digest="$PWD/.team-previous/tools/upgrade"
                 if [[ -x $digest ]]; then
@@ -393,6 +480,7 @@ qualify() {
 }
 if [[ ${1:-} == isolated ]]; then nested=yes; isolated "$2"; exit; fi
 if [[ ${1:-} == qualify ]]; then nested=yes; qualify "$2"; exit; fi
+readable
 openssl rand -hex 24 > "$LIFE/admin-password"
 if [[ $PART == B ]]; then offline; exit; fi
 if [[ $PART == C ]]; then
@@ -416,6 +504,7 @@ api save before
 step=backup
 backup published
 sha256sum "$LIFE/published.tar.gz" > "$LIFE/published.sha"
+api notices before "$LIFE/published.tar.gz"
 step=update
 api admin
 upgrade

@@ -14,6 +14,8 @@ from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, pa
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import infer
 from backend.tests.test_server_care_2026_12_22 import ORIGIN, backed_up, server, signed_in, units  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def stored(root, project, *wanted):
     """What the ledger file of a data folder says, read without the server."""

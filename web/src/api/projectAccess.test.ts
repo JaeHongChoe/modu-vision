@@ -135,3 +135,21 @@ it('오늘은 프로젝트 수와 관계없이 한 번만 읽고 빈 목록과 �
   expect(today.groups).toEqual({ p0: [first], p1: [], p609: [last] });
   expect(today.unavailable).toEqual({ p2: 'review_origin_missing' });
 });
+
+it('오늘과 작업 목록의 요약과 쪽에서 사유별 보류를 그대로 받고 이전 응답도 읽는다', async () => {
+  const modelStops = [{ projectId: 'p', reason: 'model_not_designated', count: 7, page: 'model' }];
+  const modelWarnings = { p: 'model_files_unconfirmed' };
+  for (const reply of [{ items: [], modelStops }, { items: [], modelWarnings }, { items: [] }]) {
+    const api = projectAccessHttp(new Http({ fetch: async () => Response.json(reply) }));
+    const today = await api.today(['p']);
+    expect(today.groups).toEqual({ p: [] });
+    expect(today.modelStops).toEqual(reply.modelStops);
+    expect(today.modelWarnings).toEqual(reply.modelWarnings);
+    for (const options of [{ summary: true }, { page: { offset: 0, limit: 10 } }]) {
+      const queue = await api.queue('p', options);
+      expect(queue.items).toEqual([]);
+      expect(queue.modelStops).toEqual(reply.modelStops);
+      expect(queue.modelWarnings).toEqual(reply.modelWarnings);
+    }
+  }
+});

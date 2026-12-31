@@ -52,6 +52,24 @@ _SESSION_STORE_ENV = {name: os.environ.get(name) for name in (
 )}
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items):
+    """Two tests with one name cannot be told apart in the results (scripts/ci/record.py)."""
+    from scripts.ci.record import refuse_doubled
+
+    refuse_doubled(items)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def steady_disk():
+    """Keep the real capacity calculation and all its import aliases. Cases can override either layer."""
+    from backend.tests.steady_disk.sitecustomize import disk_usage
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(shutil, "disk_usage", disk_usage)
+        yield
+
+
 def pytest_runtest_logfinish():
     """Let the applications of a finished test be freed.
 
@@ -69,6 +87,7 @@ def pytest_runtest_logfinish():
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
     """Restore the session stores before fixtures; their per-case monkeypatches still take precedence."""
+    begin_as_shipped()
     for name, value in _SESSION_STORE_ENV.items():
         if value is None:
             os.environ.pop(name, None)
@@ -124,6 +143,56 @@ def real_watch():
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+
+# Before collection imports any model code. Ordinary Python workers load the same
+# setup at startup, including grandchildren launched by a test server.
+from backend.tests.thread_limits import sitecustomize as _pools  # noqa: E402
+
+os.environ['PYTHONPATH'] = _pools.worker_path(os.environ)
+
+
+SHIPPED = '--shipped-release'
+_shipped = {}
+
+
+def begin_as_shipped():
+    """Every test begins on the values of backend/release_gate.py as they ship. A test that opens them (``opened_release``) and
+    closes them itself with ``monkeypatch`` leaves them open: that one is undone last, and puts back what it had found. Each
+    later test of the process would run opened then, and could not fail for the lock."""
+    from backend import release_gate
+
+    if not _shipped:
+        _shipped.update(LINE=release_gate.LINE, AUTOMATIC_PASS=release_gate.AUTOMATIC_PASS)
+    for name, value in _shipped.items():
+        setattr(release_gate, name, value)
+
+
+def pytest_addoption(parser):
+    parser.addoption(SHIPPED, action='store_true', default=False, help=(
+        'the fixture opened_release opens nothing: every test meets the values this release ships with'))
+
+
+@pytest.fixture(scope='session', autouse=True)
+def _release_mode_on_record(request, record_testsuite_property):
+    """Which of the two ways this run (this shard) went, in its result file."""
+    record_testsuite_property('release_values', 'shipped' if request.config.getoption(SHIPPED) else 'opened by name')
+
+
+@pytest.fixture
+def opened_release(request):
+    """Both values of backend/release_gate.py open for one test, for what this release ships closed and a later one
+    opens: a pass by the model alone, an answer to the line. Never on by itself: a test (or a file, with
+    ``pytestmark = pytest.mark.usefixtures("opened_release")``) names it. A child process does not inherit it."""
+    if request.config.getoption(SHIPPED):
+        yield
+        return
+    from backend import release_gate
+
+    with pytest.MonkeyPatch.context() as values:
+        values.setattr(release_gate, 'LINE', True)
+        values.setattr(release_gate, 'AUTOMATIC_PASS', True)
+        yield
 
 
 def pytest_configure(config):

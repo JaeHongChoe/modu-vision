@@ -1,6 +1,7 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '../../api/cacheWrite';
 import { Link } from 'react-router-dom';
-import { useApi, type Project } from '../../api';
+import { useApi, useRelease, type Project } from '../../api';
 import type { LedgerLoss } from '../../api/generated';
 import { Button } from '../../components/Button';
 import { WarningBox } from '../../components/Warning';
@@ -21,6 +22,7 @@ export function LedgerLossNotice({
   onChanged: () => unknown;
 }) {
   const api = useApi();
+  const { line } = useRelease();
   const cache = useQueryClient();
   const manage = project.access?.actions.includes('manage') ?? true;
   const admin = project.access?.actions.includes('admin') ?? true;
@@ -37,7 +39,7 @@ export function LedgerLossNotice({
     <WarningBox
       tone="warn"
       title={compact ? '' : copy.title(loss.hadAddress)}
-      body={copy.body(formatEventTime(loss.foundAt, true) ?? loss.foundAt)}
+      body={copy.body(formatEventTime(loss.foundAt, true) ?? loss.foundAt, line)}
     >
       {loss.hadAddress && (
         <p>

@@ -68,6 +68,11 @@ test('비운영 검사 표시는 그 검사를 여는 확인 목록의 줄에 �
   const row = await resumeRow(page, name);
   // 위 확인 목록이 그 검사를 이미 권하므로 이어하기는 검사를 한 번 더 권하지 않는다
   const waiting = page.locator('.queue-row', { hasText: name });
+  // 비운영 검사의 줄은 운영의 줄 뒤에 있다. 목록은 처음에 다섯 줄만 보인다.
+  const all = page
+    .locator('section[aria-labelledby="home-review"]')
+    .getByRole('button', { name: /목록 모두 보기 \(\d+개\)$/ });
+  if (await all.count()) await all.click();
   await expect(waiting).toHaveCount(1);
   await expect(waiting).toContainText(mark);
   await expect(row.locator('.next')).toHaveText('프로젝트 열기');
@@ -121,8 +126,20 @@ test('작은 사진을 받지 못한 줄에는 깨진 그림 대신 빈 사진 �
 test('프로젝트 파일을 잠시 읽지 못해도 열린 설정은 유지하고 다시 시도한다', async ({ page }) => {
   const name = '읽기 복구 ' + Date.now().toString(36);
   const { id } = await api<{ id: string }>('/projects', { name, task: 'classification' });
+  // 읽는 동안의 화면도 같은 제목을 쓴다. 첫 읽기를 늦추어 그 제목을 열린 설정으로 잡지 않는지 본다.
+  await page.route(
+    `**/api/v2/projects/${id}`,
+    async (route) => {
+      await new Promise((done) => setTimeout(done, 700));
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await page.goto(`/p/${id}/settings`);
   const heading = page.getByRole('heading', { level: 1, name: '프로젝트 설정' });
+  // 프로젝트 이름은 다 읽은 설정에만 있다
+  await expect(page.locator('#main .screen').getByText(name, { exact: true })).toBeVisible();
+  await expect(page.locator('#main .screen[aria-busy="true"]')).toHaveCount(0);
   await expect(heading).toBeVisible();
   const original = await heading.elementHandle();
   const path = `**/api/v2/projects/${id}`;
