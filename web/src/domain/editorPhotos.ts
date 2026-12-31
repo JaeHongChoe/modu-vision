@@ -1,4 +1,16 @@
+import { board, detection } from '../messages';
+import { labelEdit as L } from '../messages.labeledit';
 import type { Photo } from '../api/types';
+
+export function detectionStripLabel(
+  photo: Pick<Photo, 'file' | 'duplicateOf'>,
+  reviewed: boolean,
+  boxes = 0,
+) {
+  const count = photo.duplicateOf && reviewed ? `, ${L.boxes(boxes)}` : '';
+  const state = reviewed ? detection.reviewedAria : boxes ? L.openBoxesAria(boxes) : '';
+  return photo.file + count + state + (photo.duplicateOf ? board.duplicateAria : '');
+}
 
 type EditorPhoto = Pick<Photo, 'id' | 'inputIssue'>;
 type Reviewed = (id: string) => boolean;

@@ -39,9 +39,11 @@ export function segmentationPhoto(p: SegmentationServerPhoto): Photo {
 export function segmentationDataset(
   items: SegmentationServerPhoto[],
   counts: SegmentationCounts,
+  duplicateCount?: number,
 ): SegmentationDataset {
   return {
     kind: 'segmentation',
+    ...(duplicateCount === undefined ? {} : { duplicateCount }),
     classes: Object.keys(counts.photosPerClass),
     photos: items.map(segmentationPhoto),
     masks: Object.fromEntries(items.map((p) => [p.id, maskInfo(p)])),

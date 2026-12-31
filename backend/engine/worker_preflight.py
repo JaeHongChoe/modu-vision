@@ -28,6 +28,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any, Optional
 
+from backend.engine.native_threads import allowed_threads
 from backend.engine.runtime_process_control import atomic_private_json
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -321,7 +322,7 @@ def run_stages(task: str, device: str, workdir: Path, stages: tuple[str, ...] = 
                 for stage in PREFLIGHT_STAGES if stage in stages}
     from backend.engine.device import get_device
     from backend.engine.trainer import UnifiedAutoMLTrainer, infer
-    torch.set_num_threads(max(1, min(4, os.cpu_count() or 1)))
+    torch.set_num_threads(allowed_threads(max(1, min(4, os.cpu_count() or 1))))
     results: dict[str, dict] = {}
     model: Optional[Path] = None
     dataset, image = build_dataset(task, workdir / 'data')

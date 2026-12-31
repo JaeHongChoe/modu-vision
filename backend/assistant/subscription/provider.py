@@ -6,6 +6,7 @@ import secrets
 from fastapi import HTTPException
 
 from ..provider import REPLY_STYLE
+from ..records_preparing import RecordsPreparing
 from ..replies import InvalidReply, require_text
 from .subscription_config import config
 from .subscription_rpc import Unavailable
@@ -103,7 +104,7 @@ class SubscriptionProvider:
                     except HTTPException as exc:
                         # A failed or conflicting write must not turn into a successful provider reply.
                         # A user declining an approval can still receive an explanation.
-                        if exc.status_code in (401, 409, 412, 422, 507):
+                        if exc.status_code in (401, 409, 412, 422, 507) or isinstance(exc, RecordsPreparing):
                             failed_action = exc
                             stop.set()
                         raise

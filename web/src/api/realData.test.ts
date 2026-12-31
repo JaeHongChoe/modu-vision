@@ -14,6 +14,21 @@ it('원래 이름표를 그대로 쓸 때와 이름을 합칠 때의 안내를 �
   );
 });
 
+it('같게 보이는 철자와 지원하지 않는 이름표 형식을 한국어 한 문장으로 말한다', () => {
+  expect(exchange.spelling('긁힘·', 1, '긁힘')).toBe(
+    '‘긁힘·’ 이름표 1개는 ‘긁힘’ 이름표와 같게 보입니다.',
+  );
+  expect(friendlyMessage('label_spellings', 'server')).toContain('같게 보이는 이름표가 있어');
+  const refused = friendlyMessage('invalid_labels', '서버 문장', {
+    relativePath: 'export.json',
+    reason: 'unsupported_format',
+  });
+  expect(refused).toBe(
+    '이 형식은 지원하지 않습니다. 해당 도구에서 COCO 또는 YOLO로 내보낸 뒤 그 파일을 가져오십시오.',
+  );
+  expect(friendlyMessage('invalid_labels', '', { relativePath: 'a.xml' })).toContain('a.xml');
+});
+
 it('사진 한 장과 묶음 전체의 전송 한도를 구별한다', () => {
   expect(friendlyMessage('too_large', '크기 초과')).toContain('50 MiB');
   const message = friendlyMessage('too_large', '크기 초과', {
@@ -21,7 +36,7 @@ it('사진 한 장과 묶음 전체의 전송 한도를 구별한다', () => {
     limitBytes: 256 * 1024 ** 2,
   });
   expect(message).toContain('256 MiB');
-  expect(message).toContain('짝을 맞춰');
+  expect(message).toContain('서버에 등록한 폴더');
   expect(message).not.toContain('50 MiB');
 });
 
@@ -51,6 +66,31 @@ describe('이름표 가져오기: 쓸 수 없는 클래스 이름', () => {
     expect(friendlyMessage('invalid_label', '이름표는 글자여야 합니다.')).toBe(
       '이름표 이름을 확인하십시오.',
     );
+  });
+});
+
+describe('관리자가 정하지 않은 주소에서 로그인', () => {
+  const refused = (code: string, details?: Record<string, unknown>) =>
+    accountError(new SessionError(403, 'Forbidden', code, details), 'login');
+  it('권한이 아니라 주소가 까닭임을 말하고 접속할 주소를 모두 알려 준다', () => {
+    expect(
+      refused('address_not_allowed', {
+        addresses: ['https://vision.example.internal:8443', 'https://192.0.2.10:8443'],
+      }),
+    ).toBe(
+      '이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오: ' +
+        'https://vision.example.internal:8443, https://192.0.2.10:8443',
+    );
+  });
+  it('주소가 오지 않았거나 주소가 아닌 값이면 문장만 보인다', () => {
+    for (const details of [undefined, { addresses: 'x' }, { addresses: [1, 'javascript:0'] }])
+      expect(refused('address_not_allowed', details)).toBe(
+        '이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오.',
+      );
+  });
+  it('서버가 주소를 확인하지 못한 때와 권한이 없는 때는 문장이 다르다', () => {
+    expect(refused('address_unconfirmed')).toContain('접속 주소를 확인하지 못했습니다');
+    expect(refused('forbidden')).toBe('관리자만 볼 수 있는 화면입니다.');
   });
 });
 

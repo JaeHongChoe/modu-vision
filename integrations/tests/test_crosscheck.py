@@ -22,7 +22,6 @@ from pathlib import Path
 import struct
 import subprocess
 import threading
-import time
 
 import pytest
 
@@ -30,7 +29,8 @@ import enip
 import melsec
 import xgt
 from families import FamilyServer
-from linesim import FaultProxy, free_port
+from bound_listeners import start_external
+from linesim import FaultProxy
 
 
 def _have(name):
@@ -333,24 +333,29 @@ def cip_requests(frames):
     return out
 
 
+# One whole command and one whole status block, with a different value in every word (handshake.py).
+COMMAND = [41, 7, 3, 12, 1, 25, 25]
+STATUS = [41, 0, 3, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14, 2, 26, 26]
+
+
 @needs_pylogix
 def test_pylogix_reads_and_writes_the_line_tags_over_a_connection():
     from pylogix import PLC
     with simulator("ethernet-ip") as (server, frames, port, _):
-        server.plc.set_words("ModuCommand", [41, 7])
+        server.plc.set_words("ModuCommand", COMMAND)
         with PLC("127.0.0.1", port=port, timeout=2) as comm:
-            command = comm.Read("ModuCommand", 2)
-            assert command.Status == "Success" and command.Value == [41, 7]
-            status = [41, 0, 1, 9, 0, 1, 2, 3, 4, 5, 6, 7, -8]
+            command = comm.Read("ModuCommand", len(COMMAND))
+            assert command.Status == "Success" and command.Value == COMMAND
+            status = STATUS[:-1] + [-8]
             written = comm.Write("ModuStatus", status)
             assert written.Status == "Success", written.Status
-            back = comm.Read("ModuStatus", 13)
+            back = comm.Read("ModuStatus", len(status))
             assert back.Value == status
             missing = comm.Read("NoSuchTag")
             assert missing.Status != "Success"
             single = comm.Read("ModuStatus[4]")
             assert single.Status == "Success" and single.Value == 0
-        assert server.plc.words("ModuStatus")[12] == 0x10000 - 8
+        assert server.plc.words("ModuStatus")[17] == 0x10000 - 8
         services = {request[0] for request in cip_requests(frames)}
     # pylogix opened a connection and used connected Read Tag (or Read Tag Fragmented) and Write Tag.
     assert {0x54, 0x5B} & services
@@ -413,25 +418,17 @@ AB_SERVER = os.environ.get("MODU_AB_SERVER")
 
 @pytest.mark.skipif(not AB_SERVER, reason="set MODU_AB_SERVER to libplctag's ab_server built from source")
 @pytest.mark.parametrize("split", [None, True], ids=["whole", "single-byte-segments"])
-def test_our_gateway_link_against_libplctag_ab_server(split):
+def test_our_gateway_link_against_libplctag_ab_server(split, tmp_path):
     """Independent controller on the other side of our client: libplctag's ab_server."""
-    port = free_port()
-    process = subprocess.Popen(
-        [AB_SERVER, "--plc=ControlLogix", "--path=1,0", f"--port={port}",
-         "--tag=ModuCommand:INT[2]", "--tag=ModuStatus:INT[13]"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def launch(port, log):
+        return subprocess.Popen(
+            [AB_SERVER, "--plc=ControlLogix", "--path=1,0", f"--port={port}",
+             f"--tag=ModuCommand:INT[{len(COMMAND)}]", f"--tag=ModuStatus:INT[{len(STATUS)}]"],
+            stdout=log, stderr=subprocess.STDOUT)
+
+    process, port = start_external(launch, tmp_path / "ab_server.log")
 
     async def body():
-        deadline = time.monotonic() + 10
-        while True:
-            try:
-                _, probe = await asyncio.open_connection("127.0.0.1", port)
-                probe.close()
-                break
-            except OSError:
-                if time.monotonic() > deadline:
-                    raise
-                await asyncio.sleep(.1)
         proxy = None
         target = port
         if split:
@@ -442,15 +439,15 @@ def test_our_gateway_link_against_libplctag_ab_server(split):
         link = enip.EipLink(reader, writer, route="1,0")
         try:
             await link.register()
-            assert await link.read() == [0, 0]
-            frame = [41, 1, 3, 9, 0, 1, 2, 3, 4, 5, 6, 7, 0xFFF8]
+            assert await link.read() == [0] * len(COMMAND)
+            frame = STATUS[:-1] + [0xFFF8]
             await link.write(frame)
-            again = await link.request(enip.read_tag("ModuStatus", 13), enip.READ_TAG)
+            again = await link.request(enip.read_tag("ModuStatus", len(STATUS)), enip.READ_TAG)
             assert struct.unpack_from("<H", again)[0] == enip.TYPES["INT"][0]
-            assert list(struct.unpack_from("<13H", again, 2)) == frame
+            assert list(struct.unpack_from(f"<{len(STATUS)}H", again, 2)) == frame
             with pytest.raises(enip.CipError):
                 await link.request(enip.read_tag("NoSuchTag", 1), enip.READ_TAG)
-            assert await link.read() == [0, 0]
+            assert await link.read() == [0] * len(COMMAND)
             if proxy is not None:
                 assert proxy.counts["split"] > 0
         finally:

@@ -19,8 +19,12 @@ from torch import nn
 from safetensors.torch import load_file
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __name__ == "__main__":
+    import stay_offline
+    stay_offline.install()
 from anomalib_recipes import RECIPES, verify_weights
 from dense_backbones import BACKBONES
+from native_threads import allowed_threads
 from patchcore_tiles import tiles
 
 
@@ -121,7 +125,7 @@ def fit(recipe, method, folder):
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
-    torch.set_num_threads(int(os.environ.get("OMP_NUM_THREADS", 2)))
+    torch.set_num_threads(allowed_threads(int(os.environ.get("OMP_NUM_THREADS", 2))))
     size = recipe["tileSize"]
     paths = recipe["paths"]
     from anomaly_input import input_policy
@@ -180,7 +184,7 @@ def fit(recipe, method, folder):
         torch.onnx.export(mapped, sample, folder / "patchcore.onnx", opset_version=17, dynamo=False)
     import onnxruntime as ort
     options = ort.SessionOptions()
-    options.intra_op_num_threads = int(os.environ.get("OMP_NUM_THREADS", 2))
+    options.intra_op_num_threads = allowed_threads(int(os.environ.get("OMP_NUM_THREADS", 2)))
     session = ort.InferenceSession(str(folder / "patchcore.onnx"), options, providers=["CPUExecutionProvider"])
     # Compare graph implementations on the same CPU precision. CUDA convolution
     # may use TF32 and introduce device arithmetic differences on real inputs.

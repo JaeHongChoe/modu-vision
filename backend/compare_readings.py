@@ -11,6 +11,9 @@ import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 
+from backend.kept_line_photos import kept_photo
+from backend.upgrade_comparison import DAMAGED, CheckNotDone, ask, in_process
+
 
 PREDICTION_FIELDS = (
     "verdict", "verdictAtThreshold", "prediction", "confidence", "score",
@@ -23,6 +26,8 @@ def readonly(path):
 
 
 def saved_photos(project):
+    """(record, photo, stored answer, model, original) of every record. Without a stored answer where the record or the
+    ledger that has it cannot be read: that one is named, and the rest is read."""
     v2 = project / "v2"
     for folder in sorted((v2 / "inspections").glob("[!.]*")):
         if not re.fullmatch("[a-f0-9]{32}", folder.name) or folder.is_symlink():
@@ -30,29 +35,49 @@ def saved_photos(project):
         db_path = folder / "run.sqlite"
         if not db_path.is_file() or db_path.is_symlink():
             continue
-        with readonly(db_path) as db:
-            spec, = db.execute("select spec from run").fetchone()
-            model = json.loads(spec).get("modelId")
-            for pid, name, raw, decision in db.execute(
-                "select id,name,result,decision from photos where result is not null order by id"
-            ):
-                source = folder / str(pid)
-                data = source.read_bytes() if source.is_file() and not source.is_symlink() else None
-                yield f"{folder.name}/{pid}", name, dict(json.loads(raw), decision=decision), model, data
+        try:
+            with readonly(db_path) as db:
+                db.text_factory = bytes     # a text that is none would end the reading of the whole ledger
+                spec, = db.execute("select spec from run").fetchone()
+                model = json.loads(spec).get("modelId")
+                for pid, name, raw, decision in db.execute(
+                    "select id,name,result,decision from photos where result is not null order by id"
+                ):
+                    record, name = f"{folder.name}/{pid}", (name or b"").decode("utf-8", "replace")
+                    try:
+                        recorded = dict(json.loads(raw), decision=decision.decode() if decision is not None else None)
+                    except (ValueError, TypeError):
+                        yield record, name, None, model, None
+                        continue
+                    source = folder / str(pid)
+                    try:
+                        data = source.read_bytes() if source.is_file() and not source.is_symlink() else None
+                    except OSError:
+                        data = None
+                    yield record, name, recorded, model, data
+        except DAMAGED:
+            yield folder.name, None, None, None, None
 
     db_path = v2 / "line-decisions.sqlite"
     if not db_path.is_file() or db_path.is_symlink():
         return
-    with readonly(db_path) as db:
-        has_images = db.execute("select 1 from sqlite_master where name='field_images'").fetchone()
-        for row, in db.execute("select body from decisions order by at,id"):
-            entry = json.loads(row)
-            if entry.get("runId"):
-                continue
-            image = db.execute("select data from field_images where digest=?", (entry.get("photoHash"),)
-                               ).fetchone() if has_images else None
-            recorded = {"verdict": entry.get("modelVerdict"), "decision": entry.get("verdict")}
-            yield entry["decisionId"], entry["name"], recorded, entry.get("modelId"), image[0] if image else None
+    try:
+        with readonly(db_path) as db:
+            # Preserve unreadable records for the report. Leave the ledger path as text for kept_photo.
+            for identifier, row in db.execute("select cast(id as blob),cast(body as blob) from decisions order by at,id"):
+                try:
+                    entry = json.loads(row)
+                    if entry.get("runId"):
+                        continue
+                    image = kept_photo(db, entry.get("photoHash"))
+                    recorded = {"verdict": entry.get("modelVerdict"), "decision": entry.get("verdict")}
+                    found = entry["decisionId"], entry["name"], recorded, entry.get("modelId"), image
+                except DAMAGED:
+                    found = (identifier.decode("utf-8", "replace") if isinstance(identifier, bytes) else str(identifier),
+                             None, None, None, None)
+                yield found
+    except DAMAGED:
+        yield db_path.name, None, None, None, None
 
 
 def changes(recorded, current):
@@ -65,10 +90,16 @@ def changes(recorded, current):
 def replay(project, model, predict, output):
     counts = Counter(compared=0, changed=0, unavailable=0)
     for identifier, name, recorded, recorded_model, image in saved_photos(project):
+        if recorded is None:
+            counts["unavailable"] += 1
+            output(dict(record=identifier, unavailable="record_unreadable"))
+            continue
         item = dict(record=identifier, photo=name, modelId=model,
-                    recordedModelId=recorded.get("modelId") or recorded_model,
-                    recordedDecision=recorded.get("decision"))
-        if image is None:
+                    recordedModelId=(recorded or {}).get("modelId") or recorded_model,
+                    recordedDecision=(recorded or {}).get("decision"))
+        if recorded is None:
+            outcome = {"unavailable": "record_unreadable"}
+        elif image is None:
             outcome = {"unavailable": "original_unavailable"}
         else:
             current = predict(name, image)
@@ -110,6 +141,8 @@ def main():
             ("MV_DATA", "."),
         ):
             os.environ[variable] = str(data / folder)
+        # As in the comparison of an upgrade: nothing the records ask for is carried out in a folder outside the copy.
+        os.environ["MODU_UPGRADE_COMPARISON"] = "1"
         # The restore inventory itself imports API modules. Bind their global
         # stores before restoring, so model recovery reads the temporary data.
         with redirect_stdout(sys.stderr):
@@ -118,7 +151,6 @@ def main():
         if ocr.is_dir():
             os.environ["MODU_OCR_WEIGHTS"] = str(ocr)
 
-        from fastapi.testclient import TestClient
         from backend.api.routes_training import training_job_manager
         from backend.engine.local_training_worker import recover_local_jobs
         from backend.main import create_app
@@ -133,12 +165,10 @@ def main():
         # Register the selected completed model's restored journal without
         # starting the app's input workers or webhook dispatcher.
         recover_local_jobs(training_job_manager, job_id=args.model)
-        client = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
-        endpoint = f"/api/v2/projects/{args.project}/models/{args.model}/predict"
+        client = in_process(app, raises=True, **{"X-Vision-Token": app.state.api_token})
 
         def predict(name, image):
-            response = client.post(endpoint, files={"file": (name, image)})
-            body = response.json()
+            response, body = ask(client, "POST", args.project, f"/models/{args.model}/predict", files={"file": (name, image)})
             if not response.is_success:
                 return {"requestError": body.get("code") or str(response.status_code)}
             if body.get("boxes"):
@@ -147,7 +177,14 @@ def main():
 
         # Do not start the app lifespan or any background input and delivery jobs.
         try:
+            # A backup of an earlier release is first brought up to date with the rules of this one. That is done before
+            # the records are read: it writes them, and an open reading would hold it up. The list of photos needs no model.
+            response, _ = ask(client, "GET", args.project, "/photos?limit=1")
+            if not response.is_success:
+                raise CheckNotDone(f"프로젝트를 열지 못했습니다({response.status_code}).")
             emit({"summary": replay(project, args.model, predict, emit)})
+        except CheckNotDone as exc:
+            parser.exit(1, f"사진을 다시 판독하지 못했습니다. {exc} 비교를 마치지 못했습니다.\n")
         finally:
             client.close()
 

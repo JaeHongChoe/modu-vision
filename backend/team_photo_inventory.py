@@ -3,34 +3,20 @@
 from contextlib import closing, contextmanager
 import hashlib
 import json
-import re
 import sqlite3
 
+from backend import data_names
 from backend.api.v2 import model_manifests, original_verification, photo_pages, store
 from backend.api.v2.errors import ApiV2Error
 
 
 def project_manifests(projects):
     """A damaged web project must not disappear from an otherwise successful backup."""
-    marks = ("state.json", "catalog.sqlite", "catalog.sqlite-wal", "catalog.sqlite-journal",
-             "photos", "unlabeled", "manifests", "originals", "originals-ready")
     for folder in sorted(projects.iterdir()):
         if not folder.is_dir():
             continue
-        v2 = folder / "v2"
-        if folder.is_symlink() or v2.is_symlink():
-            raise ValueError("프로젝트 폴더는 바로 가기를 사용할 수 없습니다.")
-        if not any((v2 / name).exists() or (v2 / name).is_symlink() for name in marks):
-            # Desktop-only projects are still included in the archive.
-            continue
-        manifest, state = folder / "project.json", v2 / "state.json"
-        if manifest.is_symlink() or state.is_symlink():
-            raise ValueError("프로젝트 정보와 상태 파일은 바로 가기를 사용할 수 없습니다.")
-        if not manifest.is_file() or not state.is_file():
-            suffix = re.search(r"[0-9a-f]{8}$", folder.name)
-            target = f"프로젝트 {suffix.group()} · " if suffix else ""
-            raise ValueError(f"재확인 필요 · {target}프로젝트 정보 또는 상태 파일 누락")
-        yield manifest
+        if manifest := data_names.web_manifest(folder):
+            yield manifest
 
 
 def _legacy(db, project):
@@ -51,6 +37,13 @@ def _legacy(db, project):
     db.commit()
 
 
+def access_digest(state):
+    """Who may open the project and with which role: access mode, team default role, individual roles, owner."""
+    access = dict(mode=state.get("accessMode", "team"), defaultRole=state.get("teamDefaultRole"),
+                  roles=state.get("projectRoles", {}), owner=state.get("projectOwner", state.get("created_by")))
+    return hashlib.sha256(json.dumps(access, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
 @contextmanager
 def _catalogue(project):
     path = store.v2_dir(project) / "catalog.sqlite"
@@ -64,7 +57,9 @@ def _catalogue(project):
         else:
             _legacy(db, project)
         db.execute("begin")
-        if db.execute("select id from meta").fetchmany(2) != [(1,)]:
+        # A server that was stopped while it created the project leaves the file without its tables (photo_pages.create).
+        there = db.execute("select 1 from sqlite_master where type='table' and name='meta'").fetchone()
+        if not there or db.execute("select id from meta").fetchmany(2) != [(1,)]:
             raise ValueError(f"재확인 필요 · 프로젝트 {project['id']} · 사진 목록 정보 누락")
         yield db
 
@@ -103,7 +98,7 @@ def _photos(db, project, labels, checked, inventory):
         # The split column is authoritative even when the cached body predates a repartition.
         identity = [key, photo["file"], photo.get("storageFolder"), label, split, photo.get("reviewed"), content, present]
         inventory.update(model_manifests.encoded(identity))
-        for part in model_manifests.truth(photo):
+        for part in model_manifests.truth(photo, stored=True):
             inventory.update(part)
         if project["task"] == "classification" and label:
             labels.add(label)
@@ -139,6 +134,6 @@ def inspect(project):
                 raise ValueError(f"재확인 필요 · 프로젝트 {project['id']} · 사진 목록 수량 불일치")
             models = _models(db, project, checked, inventory)
             label_count = len(labels) if project["task"] == "classification" else len(state.get("labels", []))
-            return total, label_count, inventory.hexdigest(), models
+            return total, label_count, inventory.hexdigest(), models, access_digest(state)
     except (sqlite3.Error, OSError, KeyError, TypeError, AttributeError, json.JSONDecodeError, ApiV2Error) as exc:
         raise ValueError(f"재확인 필요 · 프로젝트 {project['id']} · 사진 목록이나 학습 입력 기록을 읽을 수 없습니다.") from exc

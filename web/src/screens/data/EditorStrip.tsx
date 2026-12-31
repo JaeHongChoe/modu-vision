@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Photo } from '../../api/types';
 import { PhotoThumb } from '../../components/PhotoThumb';
+import { board } from '../../messages';
+import { labelEdit as L } from '../../messages.labeledit';
 import { strip as M } from '../../messages.editor';
 import { usePhotoSummary } from '../../api';
 import { Button, LinkButton } from '../../components/Button';
@@ -60,8 +62,8 @@ export function EditorStrip({
   reviewed: (id: string) => boolean;
   onFilter: (unreviewedOnly: boolean) => void;
   onPick: (id: string) => void;
-  /** 번호(1부터)로 간다. 갈 수 없으면 이유 문장 */
-  onJump: (n: number) => string | null;
+  /** 번호(1부터)로 간다. */
+  onJump: (n: number) => void;
   flag: (p: Photo) => ReactNode;
   ariaLabel: (p: Photo) => string;
   label: string;
@@ -89,10 +91,9 @@ export function EditorStrip({
   const go = () => {
     const n = photoNumber(jump, total);
     if (n === null) return setJumpError(M.jumpInvalid(total));
-    if (retry && n > allCount) return setJumpError(null);
-    const problem = onJump(n);
-    setJumpError(problem);
-    if (!problem) setJump('');
+    onJump(n);
+    setJumpError(null);
+    setJump('');
   };
   return (
     <div className="det-strip">
@@ -176,7 +177,10 @@ export function EditorStrip({
             {M.nextUnreviewed}
           </Button>
         )}
-        <StripOrganize currentId={currentId} />
+        <StripOrganize
+          currentId={currentId}
+          duplicate={Boolean(list.find((p) => p.id === currentId)?.duplicateOf)}
+        />
       </div>
       <VirtualStrip
         list={visible}
@@ -240,7 +244,7 @@ function VirtualStrip({
   const index = list.findIndex((p) => p.id === currentId);
 
   // 지금 사진이 띠에 보이게 한다 (키로 넘기거나 번호로 갈 때).
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el || index < 0) return;
     const at = PAD + index * step;
@@ -249,6 +253,7 @@ function VirtualStrip({
     if (at >= pos && at + thumb <= pos + view) return;
     const next = Math.max(0, at - (view - thumb) / 2);
     el.scrollTo(frame.row ? { left: next } : { top: next });
+    setFrame((f) => ({ ...f, scroll: frame.row ? el.scrollLeft : el.scrollTop }));
   }, [index, step, thumb, view, frame.row]);
 
   const items = [];
@@ -274,7 +279,16 @@ function VirtualStrip({
           pressedLabel={M.current}
           current={p.id === currentId}
           onToggle={() => onPick(p.id)}
-          flag={flag(p)}
+          flag={
+            p.duplicateOf ? (
+              <>
+                <span className="strip-duplicate">{board.duplicateFlag}</span>
+                {flag(p)}
+              </>
+            ) : (
+              flag(p)
+            )
+          }
           ariaLabel={ariaLabel(p)}
         />
       </div>,
@@ -306,7 +320,7 @@ function VirtualStrip({
  * 자료 정리: 조건이 걸려 있으면 그 사실과 지우기, 그리고 지금 사진의 태그·촬영 정보와 지정 단추.
  * 편집기 목록(앞뒤 이동·번호로 가기)은 DataScreen이 조건에 맞는 사진만 넘겨 준다.
  */
-function StripOrganize({ currentId }: { currentId: string }) {
+function StripOrganize({ currentId, duplicate }: { currentId: string; duplicate: boolean }) {
   const organize = useOrganizeContext();
   const summary = usePhotoSummary(
     organize?.projectId ?? '',
@@ -337,6 +351,15 @@ function StripOrganize({ currentId }: { currentId: string }) {
       {currentId && (
         <div className="strip-info" aria-label={S.region} role="group">
           {s && (lines.length ? lines.map((line) => <p key={line}>{line}</p>) : <p>{S.none}</p>)}
+          {duplicate && organize.reviewCopy && (
+            <Button
+              size="sm"
+              disabled={organize.editorHeld || organize.work?.busy}
+              onClick={() => organize.reviewCopy?.(currentId)}
+            >
+              {L.pair}
+            </Button>
+          )}
           {organize.canEdit && (
             <Button
               size="sm"

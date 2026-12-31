@@ -4,7 +4,10 @@ import {
   applyStroke,
   classColor,
   comparisonTruth,
+  countAreas,
   emptyRaster,
+  sameAreas,
+  sameMask,
   paletteAfter,
   pixelsPerClass,
   rasterToRgba,
@@ -198,4 +201,62 @@ describe('색', () => {
     r.data[0] = 1;
     expect(rasterToRgba(r, ['a'], ['a'], 1, new Set())[3]).toBe(0);
   });
+});
+
+describe('칠한 영역의 수', () => {
+  const count = (width: number, rows: string[]) =>
+    countAreas({
+      width,
+      height: rows.length,
+      data: Uint8Array.from(rows.join(''), Number),
+    });
+
+  it('빈 마스크는 0곳이다', () => {
+    expect(count(3, ['000', '000'])).toBe(0);
+  });
+
+  it('떨어진 덩어리를 따로, 대각선으로 닿은 픽셀을 함께 센다', () => {
+    expect(count(5, ['11000', '00000', '00011'])).toBe(2);
+    expect(count(4, ['1000', '0100', '0010'])).toBe(1);
+    expect(count(4, ['0010', '0100', '1000'])).toBe(1);
+  });
+
+  it('나중에 이어지는 갈래와 가운데가 빈 고리를 한 곳으로 센다', () => {
+    expect(count(5, ['10101', '10101', '11111'])).toBe(1);
+    expect(count(5, ['11111', '10001', '11111'])).toBe(1);
+  });
+
+  it('닿아 있어도 종류가 다르면 따로 센다', () => {
+    expect(count(4, ['1122', '1122'])).toBe(2);
+    expect(count(3, ['121', '121'])).toBe(3);
+  });
+});
+
+it('종류 순서만 바뀐 영역은 같고 같은 넓이도 위치나 종류가 다르면 바뀐 것이다', () => {
+  const a = emptyRaster(2, 1);
+  const b = emptyRaster(2, 1);
+  a.data[0] = 1;
+  b.data[0] = 2;
+  expect(sameAreas(a, ['점'], b, ['선', '점'])).toBe(true);
+  expect(sameAreas(a, ['점'], b, ['점', '선'])).toBe(false);
+  b.data.set([0, 1]);
+  expect(sameAreas(a, ['점'], b, ['점'])).toBe(false);
+});
+
+it('서로 다른 색인 번호의 4,000 × 3,000 마스크를 100ms 안에 대조한다', () => {
+  const a = emptyRaster(4000, 3000);
+  const b = emptyRaster(4000, 3000);
+  a.data.fill(1);
+  b.data.fill(2);
+  const sent = { raster: a, classes: ['흠'] };
+  const edit = { reviewed: false, strokes: [] };
+  const saved = { raster: b, classes: ['점', '흠'], reviewed: false };
+  const start = performance.now();
+  const same = sameMask(sent, edit, saved);
+  const elapsed = performance.now() - start;
+  expect(same).toBe(true);
+  expect(elapsed).toBeLessThan(100);
+  expect(sameMask(sent, { ...edit, reviewed: true }, saved)).toBe(false);
+  b.data[b.data.length - 1] = 1;
+  expect(sameMask(sent, edit, saved)).toBe(false);
 });

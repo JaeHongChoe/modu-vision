@@ -1,8 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { EnhancementAuditResponse, PhotoResponse } from '../src/api/generated';
-import { partImage } from './images';
+import type {
+  EnhancementAuditResponse,
+  EvaluationCharts,
+  PhotoResponse,
+} from '../src/api/generated';
+import { colourImage, partImage } from './images';
 import {
+  SHORT_DETECTOR,
   api,
+  confirmScratchStart,
+  fixture,
+  resultWhileMoving,
   seedDetection,
   shot,
   trainFast,
@@ -11,6 +19,9 @@ import {
   upload,
 } from './site-helpers';
 import { chooseTask } from '../e2e/home';
+import { reportTraining, watchTraining } from './training-evidence';
+
+test.afterEach(reportTraining);
 
 /**
  * 진짜 백엔드의 화질 개선: 방법 목록과 설치 상태, 원본과 파생 미리보기, 검사 전처리 설정, 사진 쌍 학습과 복원 전후 수치,
@@ -36,43 +47,61 @@ const errorsOf = (page: Page) => {
 test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 보정 확인 전에 사용 여부를 묻는다', async ({
   page,
 }) => {
-  test.setTimeout(900_000);
-  // 결함이 없는 합성 배경은 12장마다 같아집니다. 독립 사진 32장으로 시험 8장을 만듭니다.
-  const { id, items } = await seedDetection('검출 시험 보호', 32, 20);
-  expect(new Set(items.map(({ buffer }) => buffer.toString('base64'))).size).toBe(32);
+  test.setTimeout(1_500_000);
+  // 결함이 없는 합성 배경은 12장마다 같아집니다. 독립 사진 40장(불량 30장)으로 학습 24장, 검증 8장, 시험 8장을 만듭니다.
+  const { id, items } = await seedDetection('검출 시험 보호', 40, 30);
+  expect(new Set(items.map(({ buffer }) => buffer.toString('base64'))).size).toBe(40);
   const base = '/projects/' + id;
-  for (const epochs of [1, 2]) {
-    const job = await api<{ id: string }>(base + '/training', {
+  const read = watchTraining(page, id);
+  for (const epochs of [80, 90]) {
+    const job = await read<{ id: string }>(base + '/training', {
       speed: 'fast',
-      advanced: { epochs, splitRatios: [0.5, 0.25, 0.25] },
+      confirmations: ['pretrained_required'],
+      advanced: { ...SHORT_DETECTOR, epochs, splitRatios: [0.6, 0.2, 0.2] },
     });
     const training = await untilWhileMoving(
       '검출 학습',
       () =>
-        api<{ state: string; stage?: string; epoch?: number; step?: number }>(
-          base + '/jobs/' + job.id,
-        ),
+        read<{
+          state: string;
+          stage?: string;
+          epoch?: number;
+          step?: number;
+          error?: string | null;
+          failure?: { code: string } | null;
+        }>(base + '/jobs/' + job.id),
       (v) => ['done', 'failed', 'stopped'].includes(v.state),
       (v) => [v.state, v.stage, v.epoch, v.step].join('|'),
-      360_000,
+      600_000,
     );
-    expect(training.state).toBe('done');
+    expect(training.state, `${training.failure?.code} ${training.error}`).toBe('done');
   }
   const models = async () =>
     (
-      await api<{
+      await read<{
         items: {
+          id: string;
           validationOnly: boolean;
+          unreadResults?: string[];
           splitCounts: { test: number };
-          metrics: { test: unknown };
+          metrics: { test: { total: number } | null };
           testPhotoUses?: string[];
         }[];
       }>(base + '/models')
     ).items;
+  const current = await models();
+  expect(current).toHaveLength(2);
+  for (const item of current) {
+    expect(item.metrics.test?.total).toBe(8);
+    expect(item.testPhotoUses ?? []).toEqual([]);
+  }
+  // 이전 버전은 시험 사진을 따로 두어도 검증 성적만 보관했다. 이런 모델은 첫 사용 전에 묻는다.
+  await fixture('legacy_detection_fixture', id, ...current.map((item) => item.id));
   const before = await models();
   expect(before).toHaveLength(2);
   for (const item of before) {
     expect(item.validationOnly).toBe(false);
+    expect(item.unreadResults ?? []).toEqual([]);
     expect(item.splitCounts.test).toBe(8);
     expect(item.metrics.test).toBeNull();
     expect(item.testPhotoUses ?? []).toEqual([]);
@@ -91,13 +120,14 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
   await expect(run).toBeFocused();
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`/p/${id}/operate/model`);
-  await expect(page.getByText('별도 시험 사진 8장 · 시험 기록 없음')).toHaveCount(2);
   const numbers = page.locator('.model-table .model-fact').filter({ hasText: /번호 \w{6}/ });
   await expect(numbers).toHaveCount(2);
+  await page.getByRole('button', { name: '평가·설정 보기' }).first().click();
+  await expect(page.getByText('별도 시험 사진 8장 · 시험 기록 없음')).toBeVisible();
   const counts = page
     .locator('.model-table .metric-part')
     .filter({ hasText: '별도 시험 사진 8장' });
-  await expect(counts).toHaveCount(2);
+  await expect(counts).toHaveCount(1);
   for (const fact of await numbers.or(counts).all()) {
     expect(
       await fact.evaluate((el) => {
@@ -125,9 +155,9 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
 test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 쓰지 않고 실행한 뒤에만 기록한다', async ({
   page,
 }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(2_700_000);
   const { id } = await api<{ id: string }>('/projects', {
-    name: '보정 방법 대조',
+    name: '보정 방법 대조 (여러 후보)',
     task: 'classification',
     variant: 'goodbad',
   });
@@ -136,14 +166,17 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
     Array.from({ length: 64 }, (_, i) => ({
       name: `${i}.png`,
       path: (i < 32 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(400 + i, i >= 32),
+      buffer: colourImage(400 + i, i >= 32),
     })),
   );
+  const read = watchTraining(page, id);
   const base = '/projects/' + id;
   await api(base, { normalLabel: '양품' }, 'PATCH');
   await page.goto(`/p/${id}/train`);
+  await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
-  await expect(page).toHaveURL(/\/result$/, { timeout: 600_000 });
+  await resultWhileMoving(page, 600_000);
+  await expect(page).toHaveURL(/\/result$/);
   await expect(page.getByTestId('decision-strip')).toBeVisible({ timeout: 120_000 });
   type Item = {
     id: string;
@@ -151,7 +184,13 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
     metrics: { test: { total: number } | null; val: { missed: number; total: number } };
     testPhotoUses?: string[];
   };
-  const list = async () => (await api<{ items: Item[] }>(base + '/models')).items;
+  const list = async () => (await read<{ items: Item[] }>(base + '/models')).items;
+  const { latestSearchId } = await read<{ latestSearchId: string }>(base);
+  const search = await read<{
+    candidates: { jobId: string; state: string; error?: string; validation: { missed: number } }[];
+  }>(`${base}/jobs/${latestSearchId}`);
+  // 모델 없이 끝난 후보가 있으면 서버가 적은 이유를 시험 결과에 남긴다
+  expect(search.candidates.map((c) => c.error ?? c.state)).toEqual(['done', 'done']);
   const first = await list();
   expect(first).toHaveLength(2);
   const candidate = first.find((m) => !m.metrics.test)!;
@@ -189,7 +228,7 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
   await warning.getByRole('button', { name: '시험 사진을 사용해 비교' }).click();
   await expect(page.locator('.enh-impact')).toBeVisible({ timeout: 240_000 });
   await expect(page.locator('.enh-impact')).toContainText(
-    '재검한 사진도 모델이 불량을 양품으로 분류했거나 합격 후보로 판단했으면 놓친 불량에 함께 셉니다.',
+    '양품으로 본 불량에는 판정 기준을 적용하면 합격 후보가 되는 불량과 양품으로 오분류해 재검으로 보낸 불량을 모두 포함합니다.',
   );
   await expect(page.locator('.enh-impact')).toContainText('보정 전후 각각 준비 판정 1장 제외');
   const firstTable = page.locator('.enh-impact table').first();
@@ -198,9 +237,18 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
   for (const i of [0, 1]) await expect(times.nth(i)).toHaveText(/^[\d,]+\.\d ms( 미만)?$/);
   await expect(times.last()).toHaveText('추천 기준에서 제외');
   expect(candidate.metrics.val.total).toBeGreaterThan(0);
-  await expect(firstTable.locator('tbody tr').first().getByRole('cell').first()).toHaveText(
-    String(candidate.metrics.val.missed),
+  const misclassified = search.candidates.find((c) => c.jobId === candidateId)!.validation.missed;
+  // 결과 화면을 새로 열어 시험 사진을 평가하지 않고 기존 검증 사진의 판정 기준을 대조한다.
+  const { preview } = await read<EvaluationCharts>(
+    `${base}/models/${candidateId}/evaluation-charts`,
   );
+  const criterion = preview!.sweep.find((step) => step.threshold === preview!.currentThreshold)!;
+  expect(candidate.metrics.val.missed).toBe(criterion.passCandidateDefects);
+  expect(misclassified).toBeGreaterThanOrEqual(candidate.metrics.val.missed);
+  const firstRow = firstTable.locator('tbody tr').first();
+  await expect(firstRow).toContainText('양품으로 본 불량');
+  await expect(firstRow).not.toContainText('놓친 불량');
+  await expect(firstRow.getByRole('cell').first()).toHaveText(String(misclassified));
   expect(requests).toEqual(['audit']);
   expect((await record()).metrics.test).toBeNull();
   expect((await record()).testPhotoUses).toEqual(['enhancement']);
@@ -208,7 +256,7 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
   const row = page.getByRole('row').filter({ hasText: number });
   await expect(row).toContainText('시험 사진 사용 · 검사 영향 확인');
   await expect(row).not.toContainText('시험 기록 없음');
-  expect((await api<{ activeModelId: string | null }>(base)).activeModelId).toBeNull();
+  expect((await read<{ activeModelId: string | null }>(base)).activeModelId).toBeNull();
 });
 
 test('검사 프로젝트: 미리보기, 검사 전처리 설정·끄기, 검사 영향 확인이 서버 값과 같다', async ({
@@ -471,7 +519,7 @@ test('검사 프로젝트: 미리보기, 검사 전처리 설정·끄기, 검사
     else await expect(verdict).toContainText('이 보정을 추천하지 않습니다');
     if (increased)
       await expect(verdict).toContainText(
-        '놓친 불량이 늘었습니다. 한 장이라도 늘면 추천하지 않습니다.',
+        '양품으로 본 불량이 늘었습니다. 한 장이라도 늘면 추천하지 않습니다.',
       );
     await expect(verdict).toHaveAttribute('title', `사유 코드 ${server.reason}`);
 
@@ -483,7 +531,9 @@ test('검사 프로젝트: 미리보기, 검사 전처리 설정·끄기, 검사
         await expect(cells.nth(1)).toHaveText(String(split.after[key]));
       }
       await expect(report.locator('.enh-new')).toContainText(
-        split.newMisses > 0 ? `새로 놓친 불량 ${split.newMisses}장` : '새로 놓친 불량은 없습니다',
+        split.newMisses > 0
+          ? `미검 위험이 커진 불량 ${split.newMisses}장`
+          : '미검 위험이 커진 불량은 없습니다',
       );
     }
     const newBeforeTable = await report.evaluate((el) =>
@@ -500,7 +550,7 @@ test('검사 프로젝트: 미리보기, 검사 전처리 설정·끄기, 검사
       const picker = report.getByRole('combobox', { name: '판정이 바뀐 사진' });
       await expect(picker.getByRole('option')).toHaveCount(changes);
       if (server.validation.newMisses + server.test.newMisses > 0)
-        await expect(picker.getByRole('option').first()).toContainText('새로 놓친 불량');
+        await expect(picker.getByRole('option').first()).toContainText('미검 위험이 커진 불량');
       await report.getByRole('button', { name: '보정 전후 보기' }).click();
       await expect(report.getByRole('img', { name: /보정한 사진 \(파생\)/ })).toBeVisible();
     } else {
@@ -698,7 +748,7 @@ test('사진 복원 프로젝트: 시작에서 만들고 기준 사진과 합성
     if (checkModels) {
       release();
       await expect(section).toContainText('학습을 마쳤습니다');
-      await page.unroute('**/jobs/*');
+      await page.unrouteAll({ behavior: 'wait' });
       expect(requests).toBe(1);
     }
     const retry = page.getByRole('button', { name: '다시 시도' });
@@ -872,7 +922,7 @@ test('사진 복원 프로젝트: 시작에서 만들고 기준 사진과 합성
   const file = page.waitForEvent('download');
   await page.getByRole('link', { name: 'zip 내려받기' }).click();
   expect((await file).suggestedFilename()).toBe(`model-${number}.zip`);
-  await page.getByRole('button', { name: '← 결과 확인' }).click();
+  await page.locator('#main').getByRole('button', { name: '결과 확인', exact: true }).click();
   await expect(select).toHaveValue(model.id);
   expect(errors).toEqual([]);
 });
