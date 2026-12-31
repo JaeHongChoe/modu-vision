@@ -145,7 +145,16 @@ for (const task of ['detection', 'segmentation'] as const)
           splitRatios: [0.5, 0.25, 0.25],
           ...(task === 'segmentation'
             ? { epochs: 20, inputSize: 256, batchSize: 4, augmentation: 'none', seed: 42 }
-            : { epochs: 2 }),
+            : {
+                // 보이는 긁힘은 배우고, 보이지 않는 긁힘은 언제나 놓친다. 두 회차로는 아무것도 배우지 못해 서버가 거절한다.
+                model: 'yolox_tiny',
+                epochs: 60,
+                inputSize: 320,
+                batchSize: 4,
+                learningRate: 0.001,
+                augmentation: 'none',
+                seed: 472,
+              }),
         },
       });
       const evaluations = `${project}/models/${model}/evaluations`;

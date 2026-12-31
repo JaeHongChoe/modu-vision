@@ -455,40 +455,64 @@ export async function requirePassCandidates(
 }
 
 /**
- * 학습을 시작하고, 그 학습이 완료되어 프로젝트의 최근 모델이 될 때까지 기다린다. 그 모델의 id를 돌려준다.
- * 실패하거나 중지된 학습은 상태와 이유를 적어 실패시킨다. 그때 프로젝트의 최근 모델은 이전 학습의 것이다.
+ * 합성 사진 몇십 장으로도 흠집을 배우는 검출 설정. 기본 빠른 학습은 CPU에서 250걸음쯤이고, 사진이 적으면
+ * 아무것도 배우지 못한 채 끝나 서버가 그 모델을 거절하는 일이 잦다. 거절은 제품의 옳은 답이므로 시험의 학습을 고친다.
  */
-export async function trainFast(projectId: string): Promise<string> {
+export const SHORT_DETECTOR = {
+  model: 'yolox_tiny',
+  inputSize: 320,
+  batchSize: 4,
+  epochs: 30,
+  seed: 472,
+  learningRate: 0.001,
+  augmentation: 'none',
+};
+
+type TrainingEnd = {
+  id: string;
+  state: string;
+  stage?: string | null;
+  epoch?: number | null;
+  step?: number | null;
+  error?: string | null;
+  failure?: { code: string } | null;
+};
+
+/** 빠른 학습 한 번을 끝까지 기다려 서버가 말한 끝(완료, 실패 코드)을 그대로 돌려준다. */
+export async function endOfFast(projectId: string, advanced?: object): Promise<TrainingEnd> {
   const job = await api<{ id: string }>(`/projects/${projectId}/training`, {
     speed: 'fast',
     confirmations: ['pretrained_required'],
+    ...(advanced ? { advanced } : {}),
   });
   const ended = await untilWhileMoving(
     '학습',
-    () =>
-      api<{
-        state: string;
-        stage?: string | null;
-        epoch?: number | null;
-        step?: number | null;
-        code?: string | null;
-        error?: string | null;
-      }>(`/projects/${projectId}/jobs/${job.id}`),
+    () => api<TrainingEnd>(`/projects/${projectId}/jobs/${job.id}`),
     (j) => ['done', 'failed', 'stopped'].includes(j.state),
     (j) => [j.state, j.stage, j.epoch, j.step].join('|'),
     600_000,
   );
+  if (ended.state === 'done')
+    await until(
+      '학습한 모델이 최근 모델이 됨',
+      () => api<{ latestModelId: string | null }>(`/projects/${projectId}`),
+      (project) => project.latestModelId === job.id,
+      60_000,
+    );
+  return { ...ended, id: job.id };
+}
+
+/**
+ * 학습을 시작하고, 그 학습이 완료되어 프로젝트의 최근 모델이 될 때까지 기다린다. 그 모델의 id를 돌려준다.
+ * 실패하거나 중지된 학습은 상태와 이유를 적어 실패시킨다. 그때 프로젝트의 최근 모델은 이전 학습의 것이다.
+ */
+export async function trainFast(projectId: string, advanced?: object): Promise<string> {
+  const ended = await endOfFast(projectId, advanced);
   if (ended.state !== 'done')
     throw new Error(
-      `학습이 완료되지 않았습니다: ${job.id} ${ended.state} ${ended.code ?? ''} ${ended.error ?? ''}`,
+      `학습이 완료되지 않았습니다: ${ended.id} ${ended.state} ${ended.failure?.code ?? ''} ${ended.error ?? ''}`,
     );
-  await until(
-    '학습한 모델이 최근 모델이 됨',
-    () => api<{ latestModelId: string | null }>(`/projects/${projectId}`),
-    (project) => project.latestModelId === job.id,
-    60_000,
-  );
-  return job.id;
+  return ended.id;
 }
 
 /** 회전한 긴 막대 하나가 있는 128×128 합성 부품 사진. 막대의 정답 회전 박스를 함께 돌려준다. */

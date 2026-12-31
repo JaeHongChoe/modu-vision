@@ -1,6 +1,6 @@
 import { capture } from '../e2e-support/assist';
 import { expect, test } from '@playwright/test';
-import { api, call, seedDetection, shot, trainFast, until } from './site-helpers';
+import { api, call, endOfFast, seedDetection, shot, until } from './site-helpers';
 
 type Calibration = {
   status: string;
@@ -21,51 +21,57 @@ type Calibration = {
 test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·확인을 서버에 남긴다', async ({
   page,
 }) => {
-  test.setTimeout(1_800_000);
-  const { id } = await seedDetection('e2e 사전 박스');
-  let modelId = await trainFast(id);
-
-  await page.goto(`/p/${id}/data`);
+  // 독립한 시도 네 번(시도마다 학습 4분 남짓)이 모두 실패해도 시간 초과가 아니라 그 까닭으로 실패한다
+  test.setTimeout(2_400_000);
   const panel = page.locator('.prelabel-panel');
-  await expect(panel).toBeVisible();
-  await expect(panel.getByText(/사전 박스 · 제안할 사진이 없습니다/)).toBeVisible();
-  await panel.locator('summary').first().click();
-  await shot(page, 'prelabel-1-start');
-
   const startRecommended = page.getByRole('button', { name: /^사전 박스 만들기 \(/ });
+  let id: string;
+  let modelId: string;
   let calibration: Calibration;
-  // 이 서버는 사전 학습 가중치 없이 CPU에서 10회차(300걸음)만 학습한다. 그 결과는 실행마다 크게 달라서
-  // (같은 절차의 검증 mAP50이 0.01에서 1.0까지 나왔다) 검증 사진 어디에서도 점수 하한을 넘는 박스를 내지
-  // 못한 모델이 나오기도 한다. 그때 제품은 기준값을 비워 두고 다시 학습하라고 안내한다. 이 시험은 사전
-  // 박스의 흐름을 걷는 시험이지 그 학습의 품질을 재는 시험이 아니므로, 안내대로 다시 학습해 이어 간다.
+  // 이 서버는 사전 학습 가중치 없이 CPU에서 10회차만 학습한다. 드물게 아무 흠집도 찾지 못하는 모델이 나오고,
+  // 서버는 그런 학습을 거절하거나(nothing_learned) 사전 박스의 기준값을 비워 둔다. 같은 프로젝트에서 다시
+  // 학습하면 사진 순서와 시드가 같아 똑같은 모델이 나오므로, 시도마다 새 프로젝트를 만들어 서로 독립이 되게 한다.
+  // 네 번 모두 기준을 얻지 못하면 제품이 기준을 내지 못하는 것이므로 시험은 실패한다.
   const unusable: string[] = [];
   for (;;) {
-    const server = await api<{ status: string; budgets: unknown[] }>(
-      `/projects/${id}/models/${modelId}/prelabel-calibration`,
-    );
-    expect(server.status).toBe('not_calibrated');
-    await expect(panel).toContainText('마치면 사전 박스를 만들 수 있습니다');
-    await page.getByRole('button', { name: '초안 정확도 맞추기', exact: true }).click();
-    await expect(page.getByRole('progressbar')).toBeVisible();
-    await expect(panel.getByText('다른 개수 선택')).toBeVisible({ timeout: 300_000 });
-    await expect(startRecommended).toHaveCount(0);
-    calibration = await api<Calibration>(`/projects/${id}/models/${modelId}/prelabel-calibration`);
-    expect(calibration.status).toBe('ready');
-    // 한 장에 정답이 여러 개일 수 있어 불량 사진 수와 정답 박스 수를 구별한다.
-    expect(calibration.truthBoxes).toBeGreaterThan(0);
-    if (calibration.budgets.find((b) => b.budget === 3)!.threshold !== null) break;
-    unusable.push(JSON.stringify(calibration.budgets.map((b) => [b.budget, b.threshold])));
+    ({ id } = await seedDetection(`e2e 사전 박스 ${unusable.length + 1}`));
+    const ended = await endOfFast(id);
+    if (ended.state === 'done') {
+      modelId = ended.id;
+      await page.goto(`/p/${id}/data`);
+      await expect(panel).toBeVisible();
+      await expect(panel.getByText(/사전 박스 · 제안할 사진이 없습니다/)).toBeVisible();
+      await panel.locator('summary').first().click();
+      await shot(page, 'prelabel-1-start');
+      const server = await api<{ status: string; budgets: unknown[] }>(
+        `/projects/${id}/models/${modelId}/prelabel-calibration`,
+      );
+      expect(server.status).toBe('not_calibrated');
+      await expect(panel).toContainText('마치면 사전 박스를 만들 수 있습니다');
+      await page.getByRole('button', { name: '초안 정확도 맞추기', exact: true }).click();
+      await expect(page.getByRole('progressbar')).toBeVisible();
+      await expect(panel.getByText('다른 개수 선택')).toBeVisible({ timeout: 300_000 });
+      await expect(startRecommended).toHaveCount(0);
+      calibration = await api<Calibration>(
+        `/projects/${id}/models/${modelId}/prelabel-calibration`,
+      );
+      expect(calibration.status).toBe('ready');
+      // 한 장에 정답이 여러 개일 수 있어 불량 사진 수와 정답 박스 수를 구별한다.
+      expect(calibration.truthBoxes).toBeGreaterThan(0);
+      if (calibration.budgets.find((b) => b.budget === 3)!.threshold !== null) break;
+      unusable.push(JSON.stringify(calibration.budgets.map((b) => [b.budget, b.threshold])));
+    } else {
+      // 다른 까닭의 실패는 다시 시도하지 않는다
+      expect(ended.failure?.code, `${ended.state} ${ended.error}`).toBe('nothing_learned');
+      unusable.push('nothing_learned');
+    }
     expect(
       unusable.length,
-      `학습을 ${unusable.length}번 했지만 사진당 3개 예산의 기준을 얻지 못했습니다: ${unusable.join(' ')}`,
+      `프로젝트 ${unusable.length}개에서 학습했지만 사진당 3개 예산의 기준을 얻지 못했습니다: ${unusable.join(' ')}`,
     ).toBeLessThan(4);
-    modelId = await trainFast(id);
-    await page.reload();
-    await expect(panel).toBeVisible();
-    await panel.locator('summary').first().click();
   }
   test.info().annotations.push({
-    type: '기준을 얻지 못해 다시 학습한 횟수',
+    type: '기준을 얻지 못해 새 프로젝트에서 다시 학습한 횟수',
     description: `${unusable.length}${unusable.length ? ` (${unusable.join(' ')})` : ''}`,
   });
   const three = calibration.budgets.find((b) => b.budget === 3)!;

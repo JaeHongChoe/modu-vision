@@ -197,7 +197,10 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   if (row.angleMedian !== null)
     await expect(tr).toContainText(`${(Math.round(row.angleMedian * 10) / 10).toFixed(1)}°`);
   const decision = page.getByTestId('decision-strip');
-  await expect(decision).toContainText(/이 모델로 검사하지 마십시오\.|비운영 검사만 가능합니다\./);
+  // 놓친 불량이 있으면 큰 글자는 그 수를 말하고 금지는 옆의 `운영 검사 불가`가 말한다
+  await expect(decision).toContainText(
+    /운영 검사 불가|이 모델로 검사하지 마십시오\.|비운영 검사만 가능합니다\./,
+  );
   await expect(decision).toContainText('승인된 사전 학습 파일을 사용하는 위치 검출 모델');
   await expect(page.locator('.usebar')).toContainText(
     '이 회전 박스 모델은 사전 학습을 지원하지 않아 운영 모델로 지정할 수 없습니다.',

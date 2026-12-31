@@ -6,6 +6,7 @@ import type {
 } from '../src/api/generated';
 import { colourImage, partImage } from './images';
 import {
+  SHORT_DETECTOR,
   api,
   confirmScratchStart,
   fixture,
@@ -48,23 +49,28 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
   const { id, items } = await seedDetection('검출 시험 보호', 32, 20);
   expect(new Set(items.map(({ buffer }) => buffer.toString('base64'))).size).toBe(32);
   const base = '/projects/' + id;
-  for (const epochs of [1, 2]) {
+  for (const epochs of [40, 60]) {
     const job = await api<{ id: string }>(base + '/training', {
       speed: 'fast',
       confirmations: ['pretrained_required'],
-      advanced: { epochs, splitRatios: [0.5, 0.25, 0.25] },
+      advanced: { ...SHORT_DETECTOR, epochs, splitRatios: [0.5, 0.25, 0.25] },
     });
     const training = await untilWhileMoving(
       '검출 학습',
       () =>
-        api<{ state: string; stage?: string; epoch?: number; step?: number }>(
-          base + '/jobs/' + job.id,
-        ),
+        api<{
+          state: string;
+          stage?: string;
+          epoch?: number;
+          step?: number;
+          error?: string | null;
+          failure?: { code: string } | null;
+        }>(base + '/jobs/' + job.id),
       (v) => ['done', 'failed', 'stopped'].includes(v.state),
       (v) => [v.state, v.stage, v.epoch, v.step].join('|'),
       360_000,
     );
-    expect(training.state).toBe('done');
+    expect(training.state, `${training.failure?.code} ${training.error}`).toBe('done');
   }
   const models = async () =>
     (
