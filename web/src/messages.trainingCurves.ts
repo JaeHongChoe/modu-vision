@@ -12,6 +12,7 @@ export type ScoreKey =
 
 export const curves = {
   title: '학습 곡선',
+  noneLatest: '학습 곡선 · 최근 학습에는 없음',
   lead: '회차별 학습 손실과 검증을 진행한 회차의 점수를 표시합니다. 끝난 학습의 곡선도 보관합니다.',
   runPick: '볼 학습',
   runOption: (number: string, at: string, kind: string, state: string) =>
@@ -27,7 +28,7 @@ export const curves = {
   },
   score: {
     title: '검증 점수',
-    unit: '점수 (%, 높을수록 좋음)',
+    unit: '점수 (%, 높을수록 좋음) · 모델을 고르는 데 쓴 검증 사진',
     read: '검증 점수 읽는 법',
     caution:
       '점수가 높아도 불량을 놓칠 수 있습니다. 결과 확인에서 놓친 불량 수와 해당 사진을 함께 확인하십시오.',
@@ -64,10 +65,10 @@ export const curves = {
   verdicts: {
     title: '검증 사진 판정',
     unit: '사진 수 (장, 낮을수록 좋음)',
-    missed: '놓친 불량',
-    rejected: '과검출',
+    missed: '불량을 양품으로 오분류',
+    rejected: '양품을 불량으로 오분류',
     basis: (epoch: number, defects: number, goods: number) =>
-      `${ko(epoch)}회차에는 불량 ${ko(defects)}장과 양품 ${ko(goods)}장으로 검증했습니다. 놓친 불량과 과검출은 합격 기준을 적용하기 전, 확신도가 가장 높은 이름표로 집계합니다.`,
+      `${ko(epoch)}회차에는 불량 ${ko(defects)}장과 양품 ${ko(goods)}장으로 검증했습니다. 오분류는 판정 기준을 적용하기 전, 확신도가 가장 높은 이름표로 집계합니다.`,
   },
   sparseValidation: (validated: number, recorded: number, last: number) =>
     `학습 ${ko(recorded)}회 중 ${ko(validated)}번 검증했습니다. 마지막 검증은 ${ko(last)}회차입니다. 사진 수에 따라 검증 간격이 달라집니다. 점수가 없는 회차는 비워 두고 검증한 회차끼리 선으로 잇습니다.`,

@@ -5,7 +5,7 @@ import json
 import os
 from contextlib import contextmanager
 
-from . import store
+from . import read_form, store
 
 # The journal of the request that is moving photo files right now (single-photo saves; see ``journaled``).
 _ACTIVE = contextvars.ContextVar("photo_move_journal", default=None)
@@ -22,9 +22,16 @@ def recover(project):
     with store.project_lock(project):
         if not path.exists():
             return
+        # The files of a cut-off change may lie in either place until it is settled.
+        read_form.require_write()
         root = store.v2_dir(project)
+        entries = json.loads(path.read_text(encoding="utf-8"))
+        if entries and entries[0][3:] == ["purge"]:
+            _finish_purge(project, entries)
+            path.unlink()
+            return
         state = store.read_state(project)
-        for entry in json.loads(path.read_text(encoding="utf-8")):
+        for entry in entries:
             pid, before, after = entry[:3]
             src, dest = root / before, root / after
             if entry[3:] == ["delete"]:
@@ -79,15 +86,41 @@ def journaled(project):
         journal(project).unlink(missing_ok=True)
 
 
+@contextmanager
+def deletion_plan(project):
+    """Only defer_delete is allowed here. It touches no files until after catalogue commit."""
+    active = _ACTIVE.get()
+    if active is None or active[0] is not project or active[1]:
+        raise RuntimeError("start the deletion plan in a fresh journal")
+    entries = active[1]
+    token = _ACTIVE.set((project, entries, set()))
+    try:
+        yield
+        if entries:
+            _write(project, entries)
+    finally:
+        _ACTIVE.reset(token)
+
+
 def _journal(project, entry):
     active = _ACTIVE.get()
     if active is None or active[0] is not project:
         raise RuntimeError("photo files change only inside moves.journaled(project)")
+    if len(active) == 3:
+        if entry[3:] != ("delete",):
+            raise RuntimeError("only deferred deletions can share a plan")
+        active[2].add(entry[1])
+        active[1].append(entry)
+        return
     active[1].append(entry)
+    _write(project, active[1])
+
+
+def _write(project, entries):
     path = journal(project)
     tmp = path.with_suffix(".tmp")
     with tmp.open("w", encoding="utf-8") as stream:
-        json.dump(active[1], stream)
+        json.dump(entries, stream)
         stream.flush()
         os.fsync(stream.fileno())
     os.replace(tmp, path)
@@ -106,6 +139,17 @@ def record_exclusion(project, pid, source, target, restoring=False):
                        "restore" if restoring else "exclude"))
 
 
+def record_exclusions(project, entries, restoring=False):
+    """``record_exclusion`` for ``(photo, source, target)`` of a whole request, written once before the first file moves."""
+    active, root = _ACTIVE.get(), store.v2_dir(project)
+    if active is None or active[0] is not project or len(active) == 3:
+        raise RuntimeError("photo files change only inside moves.journaled(project)")
+    if entries:
+        active[1].extend((pid, str(source.relative_to(root)), str(target.relative_to(root)), "restore" if restoring else "exclude")
+                         for pid, source, target in entries)
+        _write(project, active[1])
+
+
 def defer_delete(project, pid, source, retired=None):
     """Plan the removal of a deleted photo's file (or its move to ``retired``) for after the catalogue commit."""
     root = store.v2_dir(project)
@@ -119,6 +163,8 @@ def deleting(project, path):
     if active is None or active[0] is not project:
         return False
     relative = str(path.relative_to(store.v2_dir(project)))
+    if len(active) == 3:
+        return relative in active[2]
     return any(entry[3:] == ("delete",) and entry[1] == relative for entry in active[1])
 
 
@@ -138,9 +184,10 @@ def _remove_empty(project, folder):
     if (
         folder not in (store.photos_dir(project), store.unlabeled_dir(project))
         and folder.exists()
-        and not any(folder.iterdir())
     ):
-        folder.rmdir()
+        with os.scandir(folder) as entries:
+            if next(entries, None) is None:
+                folder.rmdir()
 
 
 def apply(project, state, selected, label, *, keep_old_labels=True):
@@ -148,7 +195,9 @@ def apply(project, state, selected, label, *, keep_old_labels=True):
     folder = (
         store.photos_dir(project) / store.class_folder(label) if label else store.unlabeled_dir(project)
     )
-    taken = {p.name.casefold() for p in folder.iterdir()} if folder.exists() else set()
+    taken = store.names_in(folder) if folder.exists() else set()
+    if hasattr(state["photos"], "load"):
+        state["photos"].load(selected)
     plan = []
     for pid in selected:
         p = state["photos"][pid]
@@ -176,10 +225,13 @@ def apply(project, state, selected, label, *, keep_old_labels=True):
     os.replace(tmp, path)
     try:
         folder.mkdir(exist_ok=True)
+        sources = set()
         for _, before, after in plan:
             src = root / before
             os.replace(src, root / after)
-            _remove_empty(project, src.parent)
+            sources.add(src.parent)
+        for source in sources:
+            _remove_empty(project, source)
         from .routes import _assign
 
         _assign(project, state)
@@ -189,3 +241,46 @@ def apply(project, state, selected, label, *, keep_old_labels=True):
     except BaseException:
         recover(project)
         raise
+
+
+def check_selected(photos, ids, revisions, *, excluded=False):
+    if revisions is None:
+        return
+    from .errors import ApiV2Error
+    current = {pid: photos[pid].get("revision", 0) if pid in photos else None for pid in ids}
+    changed = {pid: rev for pid, rev in current.items() if rev is None or revisions.get(pid) != rev}
+    if changed:
+        raise ApiV2Error(409, "exclusion_changed" if excluded else "photo_selection_changed",
+                         "제외한 사진이 달라졌으니 제외함을 다시 확인하십시오." if excluded else
+                         "선택한 사진이 달라졌으니 목록을 다시 확인하십시오.", details={"revisions": changed})
+
+
+def _finish_purge(project, entries):
+    """An absent file commits its own deletion. A file still on disk keeps its row."""
+    from . import photo_pages
+    root = store.v2_dir(project)
+    removed = []
+    for pid, before, _, _ in entries:
+        try:
+            (root / before).lstat()
+        except FileNotFoundError:
+            removed.append((pid,))
+    with photo_pages.connection(project) as db:
+        db.executemany("DELETE FROM excluded_photos WHERE id=?", removed)
+
+
+def purge(project, files):
+    """Under the project lock persist every intent before unlinking any excluded file."""
+    from .errors import ApiV2Error
+    root = store.v2_dir(project)
+    entries = [(pid, str(path.relative_to(root)), "", "purge") for pid, path in files.items()]
+    _write(project, entries)
+    try:
+        for path in files.values():
+            path.unlink(missing_ok=True)
+    except OSError as exc:
+        raise ApiV2Error(503, "excluded_file_busy",
+                         "지우지 못한 사진은 제외함에 남아 있으니 목록을 확인한 뒤 다시 시도하십시오.") from exc
+    finally:
+        _finish_purge(project, entries)
+        journal(project).unlink(missing_ok=True)

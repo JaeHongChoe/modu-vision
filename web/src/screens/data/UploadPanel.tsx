@@ -3,7 +3,8 @@ import { Button } from '../../components/Button';
 import { ProgressBar } from '../../components/ProgressBar';
 import { RichText } from '../../components/RichText';
 import { formatBytes } from '../../domain/format';
-import { upload as M } from '../../messages';
+import { board as B, upload as M } from '../../messages';
+import { recorded as recordedMiss } from '../../messages.labelRequests';
 import { photoWork as W } from '../../messages.photowork';
 import type { Uploader } from './useUpload';
 import { FileRows } from './FileRows';
@@ -12,29 +13,76 @@ import { FileRows } from './FileRows';
 export function UploadPanel({
   uploader,
   allowance = true,
+  inDrop = false,
   labelFilesHint,
 }: {
   uploader: Uploader;
+  /** 사진이 없을 때에는 진행 상태를 큰 사진 추가 칸에 표시한다. */
+  inDrop?: boolean;
   /** 건너뛴 파일에 박스 파일(JSON·XML·TXT)이 있을 때 건너뜀 목록 위에 보일 안내 (불량 위치 검출) */
   labelFilesHint?: string;
-  /** false: 남은 허용량 줄은 화면의 사진 추가 칸이 직접 보인다 (머리에 줄을 하나 더 쌓지 않는다) */
+  /** false: 남은 허용량 줄은 화면에서 따로 보인다 (머리에 줄을 하나 더 쌓지 않는다) */
   allowance?: boolean;
 }) {
   const quota = allowance ? <AllowanceLine kind="uploads" /> : null;
-  const { state } = uploader;
+  const { state, choice } = uploader;
+  if (choice) {
+    const { old, destination, saved, remaining, checking, uncertain, photos: n } = choice;
+    return (
+      <div className="upload warn" role="alert">
+        <p>
+          <b>{choice.reason}</b>
+        </p>
+        {saved.map(([dest, count]) => (
+          <p key={dest}>{M.savedUnder(dest, count)}</p>
+        ))}
+        {checking ? (
+          <p>{M.checkEarlier}</p>
+        ) : (
+          <>
+            {uncertain && <p>{M.stillUnknown}</p>}
+            {remaining > 0 && <p>{M.remaining(old, remaining)}</p>}
+            {!n && <p>{M.allStored}</p>}
+            <div className="acts">
+              {remaining > 0 && (
+                // 앞의 것이 저장되었는지 모르면, 두 번 들어가지 않는 이어서 보내기를 앞세운다.
+                <Button
+                  size="sm"
+                  variant={uncertain ? 'primary' : undefined}
+                  onClick={uploader.resume}
+                >
+                  {M.previousDrop(old)}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant={uncertain && remaining > 0 ? undefined : 'primary'}
+                onClick={uploader.replace}
+              >
+                {n ? M.newDrop(destination, n) : M.dismiss}
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
   if (state.phase === 'running') {
     const { done, total, bytesDone, bytesTotal, current, failed, phase } = state.progress;
-    const fraction = bytesTotal ? (bytesDone ?? 0) / bytesTotal : total ? done / total : 0;
-    return (
+    const fraction =
+      bytesTotal && bytesDone != null ? bytesDone / bytesTotal : total ? done / total : null;
+    const progress = (
       <div className="upload" role="region" aria-label={M.regionLabel}>
         <div className="upload-head">
-          <b>{state.cancelling ? M.cancelling : M.running}</b>
+          <b>{M.running}</b>
           <span className="upload-count" aria-live="polite">
             {M.count(done, total || '?')}
-            {bytesTotal ? ` · ${formatBytes(bytesDone ?? 0)} / ${formatBytes(bytesTotal)}` : ''}
+            {bytesTotal && bytesDone != null
+              ? ` · ${formatBytes(bytesDone)} / ${formatBytes(bytesTotal)}`
+              : ''}
           </span>
           <span className="sp" />
-          <Button size="sm" disabled={state.cancelling} onClick={uploader.cancel}>
+          <Button size="sm" onClick={uploader.cancel}>
             {M.cancel}
           </Button>
         </div>
@@ -56,6 +104,7 @@ export function UploadPanel({
         <p className="small muted">{M.keepOpen}</p>
       </div>
     );
+    return inDrop ? <div className="drop">{progress}</div> : progress;
   }
   // 올리기 전에는 이 계정의 남은 허용량을 한 줄로 보인다 (제한이 없으면 아무것도 없다).
   if (state.phase !== 'finished') return quota;
@@ -64,7 +113,9 @@ export function UploadPanel({
   const skipped = result.skippedLines ?? [];
   // 폴더 이름을 이름표로 쓰지 않은 경우만 알린다 (이름표와 같은 이름이면 늘 하던 대로다)
   const lone = result.loneFolder?.asLabel === false ? result.loneFolder : undefined;
-  if (!result.cancelled && failed.length === 0 && skipped.length === 0 && !lone) return quota;
+  const recorded = result.recordedDefects ?? 0;
+  if (!result.cancelled && failed.length === 0 && skipped.length === 0 && !lone && !recorded)
+    return quota;
   const close = (
     <Button size="sm" onClick={uploader.dismiss}>
       {M.dismiss}
@@ -77,18 +128,32 @@ export function UploadPanel({
     >
       {result.cancelled && (
         <p>
-          <b>{M.cancelledTitle}</b> {M.cancelledBody(result.added)}
+          <b>{M.cancelledTitle}</b>{' '}
+          {state.count === 'checking'
+            ? M.cancelChecking
+            : state.count === 'unknown'
+              ? result.added > 0
+                ? M.cancelPartly(result.added)
+                : M.cancelUnknown
+              : M.cancelledBody(result.added)}
         </p>
       )}
+      {recorded > 0 && <p className="upload-lone">{recordedMiss.imported(recorded)}</p>}
       {lone && result.added > 0 && (
         <p className="upload-lone">{W.import.loneFolder(lone.name, result.added)}</p>
       )}
       {failed.length > 0 && (
         <>
           {/* 결과 한 줄 바로 아래에 다시 보내기. 파일마다의 이유는 접어 두고 펼쳐서 본다. */}
-          {result.interrupted && <p>{M.interrupted}</p>}
+          {result.interrupted && (
+            <p>{result.retryOriginal ? M.interruptedUnknown : M.interrupted}</p>
+          )}
           <p>
-            <b>{M.partialSummary(result.added, failed.length)}</b>
+            <b>
+              {result.retryOriginal
+                ? M.unchecked(failed.length)
+                : M.partialSummary(result.added, failed.length)}
+            </b>
           </p>
           <div className="acts">
             <Button size="sm" variant="primary" onClick={uploader.retryFailed}>
@@ -106,7 +171,13 @@ export function UploadPanel({
               <p>{M.noReceivedFiles}</p>
             ))}
           <details>
-            <summary>{result.interrupted ? M.resendFiles : M.failedList}</summary>
+            <summary>
+              {result.retryOriginal
+                ? M.checkFiles
+                : result.interrupted
+                  ? M.resendFiles
+                  : M.failedList}
+            </summary>
             <FileRows
               className="upload-list"
               files={failed}
@@ -132,7 +203,16 @@ export function UploadPanel({
           />
         </details>
       )}
-      {!failed.length && <div className="acts">{close}</div>}
+      {!failed.length && (
+        <div className="acts">
+          {state.count === 'unknown' && (
+            <Button size="sm" disabled={uploader.reading} onClick={uploader.readList}>
+              {uploader.reading ? B.readingList : B.readList}
+            </Button>
+          )}
+          {close}
+        </div>
+      )}
     </div>
   );
 }

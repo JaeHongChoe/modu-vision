@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { storeWrite, useMutation, useQuery } from './cacheWrite';
 import { useApi } from './context';
-import { keys } from './hooks';
+import { keys, newerPhoto } from './hooks';
 import {
   isActivePrelabel,
   type PhotoPrelabel,
@@ -64,7 +65,7 @@ export function useStartPrelabel(projectId: string) {
     mutationFn: (input: { modelId: string; budget?: PrelabelBudget }) =>
       api.startPrelabel(projectId, input),
     onSuccess: (job) => {
-      qc.setQueryData(prelabelKeys.job(projectId, job.id), job);
+      storeWrite(qc, prelabelKeys.job(projectId, job.id), job);
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
     },
   });
@@ -75,7 +76,7 @@ export function useCancelPrelabel(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (jobId: string) => api.cancelPrelabelJob(projectId, jobId),
-    onSuccess: (job) => qc.setQueryData(prelabelKeys.job(projectId, job.id), job),
+    onSuccess: (job) => storeWrite(qc, prelabelKeys.job(projectId, job.id), job),
   });
 }
 
@@ -119,22 +120,27 @@ export function useReviewPrelabel() {
     },
     onSuccess: (view: PhotoPrelabel, { projectId, photoId, input }) => {
       if (view.photo.id !== photoId) return;
-      qc.setQueryData(prelabelKeys.photo(projectId, photoId), view);
+      storeWrite(qc, prelabelKeys.photo(projectId, photoId), view);
       if (input.action === 'shown') return;
       if (input.action === 'confirm')
         void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
       // 채택한 박스는 사람의 이름표가 된다. 그 사진의 박스·리비전은 응답으로 바로 바꾸고(편집기가 다음 저장에 새
       // 리비전을 쓴다), 박스 수·준비 상태는 목록을 다시 읽어 맞춘다.
-      qc.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
-        d?.kind === 'detection'
-          ? {
-              ...d,
-              annotations: {
-                ...d.annotations,
-                [photoId]: detectionAnnotation(view.photo as unknown as DetectionPhoto),
-              },
-            }
-          : d,
+      const annotation = detectionAnnotation(view.photo as unknown as DetectionPhoto);
+      storeWrite<Dataset>(
+        qc,
+        keys.dataset(projectId),
+        (d) =>
+          d?.kind === 'detection'
+            ? {
+                ...d,
+                annotations: {
+                  ...d.annotations,
+                  [photoId]: annotation,
+                },
+              }
+            : d,
+        { newer: newerPhoto(photoId, annotation.revision) },
       );
       void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });
     },

@@ -1,5 +1,6 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, keys, useApi } from '../../api';
+import { beginRequest, storeRead, useQuery } from '../../api/cacheWrite';
 
 /**
  * 다른 작업자가 재검을 확정해도 목록과 합격 근거를 새로 읽는다.
@@ -21,6 +22,7 @@ export function useReviewUpdates(id: string, poll: boolean) {
     refetchOnReconnect: poll,
     queryFn: async ({ signal }) => {
       const key = keys.project(id);
+      const since = beginRequest();
       const revision = cache.getQueryState(key)?.dataUpdateCount;
       void cache.invalidateQueries({ queryKey: keys.inspections(id) }, { cancelRefetch: false });
       try {
@@ -32,7 +34,7 @@ export function useReviewUpdates(id: string, poll: boolean) {
           current?.fetchStatus === 'idle' &&
           current.dataUpdateCount === revision
         )
-          cache.setQueryData(key, updated);
+          storeRead(cache, key, since, updated);
         return updated.id;
       } catch (error) {
         if (
